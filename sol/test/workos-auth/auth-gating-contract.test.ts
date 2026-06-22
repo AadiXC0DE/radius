@@ -121,6 +121,10 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
     authGateSource.indexOf('className="sol-auth-gate__social-row"') < authGateSource.indexOf('className="sol-auth-gate__signup"'),
     'account mode toggle should render below the social auth buttons',
   )
+  assert.ok(
+    authGateSource.indexOf('className="sol-auth-gate__lower"') < authGateSource.indexOf('className="sol-auth-gate__error"'),
+    'auth errors should append below the credential and social controls',
+  )
   assert.match(browserShellCssSource, /\.sol-auth-gate\s*\{/)
   assert.match(browserShellCssSource, /font-family: var\(--sol-font-display\)/)
   assert.match(browserShellCssSource, /text-transform: uppercase/)
@@ -129,6 +133,7 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
   assert.match(browserShellCssSource, /\.sol-auth-gate__back-button \{/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__hint \{/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__hint \{[\s\S]*display: grid;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__card \{[\s\S]*position: relative;/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__card\[data-auth-step='verify-email'\] \.sol-auth-gate__credential-stack \{[\s\S]*align-content: start;/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__stack \{[\s\S]*gap: 0;/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__credential-stack \{[\s\S]*min-height: 300px;[\s\S]*align-content: end;/)
@@ -152,7 +157,9 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
   assert.match(browserShellCssSource, /grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__signup \{[\s\S]*display: flex;[\s\S]*justify-content: center;[\s\S]*white-space: nowrap;/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__signup button \{[\s\S]*text-align: center;/)
+  assert.match(browserShellCssSource, /\.sol-auth-gate__error \{[\s\S]*position: absolute;[\s\S]*top: calc\(100% \+ 12px\);[\s\S]*right: 48px;[\s\S]*left: 48px;/)
   assert.match(browserShellCssSource, /\.sol-auth-gate__error \{[\s\S]*border: 0;[\s\S]*background: transparent;[\s\S]*text-align: center;/)
+  assert.match(browserShellCssSource, /@media \(max-width: 520px\) \{[\s\S]*\.sol-auth-gate__error \{[\s\S]*right: 28px;[\s\S]*left: 28px;/)
   assert.match(browserShellCssSource, /grid-template-columns: minmax\(480px, 1fr\) minmax\(420px, 1fr\)/)
   assert.match(browserShellCssSource, /ocean_waves_auth\.png/)
   assert.doesNotMatch(browserShellCssSource, /wildflower_trail_cliffs\.png/)

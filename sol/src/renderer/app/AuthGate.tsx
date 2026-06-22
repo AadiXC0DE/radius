@@ -446,65 +446,61 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
               </div>
             )}
 
-            {!isVerifyingEmail || error ? (
+            {!isVerifyingEmail ? (
               <div className="sol-auth-gate__lower">
-                {!isVerifyingEmail ? (
-                  <>
-                    <div className="sol-auth-gate__divider" aria-hidden="true">
-                      <span />
-                      <strong>OR</strong>
-                      <span />
-                    </div>
+                <div className="sol-auth-gate__divider" aria-hidden="true">
+                  <span />
+                  <strong>OR</strong>
+                  <span />
+                </div>
 
-                    <div className="sol-auth-gate__social-row">
-                      <button
-                        className="sol-auth-gate__secondary"
-                        disabled={busy}
-                        onClick={() => {
-                          void startGoogleAuth()
-                        }}
-                        type="button"
-                      >
-                        <GoogleOriginalIcon className="sol-auth-gate__provider-icon" aria-hidden="true" />
-                        {pending === 'google' ? 'Opening...' : 'Google'}
-                      </button>
+                <div className="sol-auth-gate__social-row">
+                  <button
+                    className="sol-auth-gate__secondary"
+                    disabled={busy}
+                    onClick={() => {
+                      void startGoogleAuth()
+                    }}
+                    type="button"
+                  >
+                    <GoogleOriginalIcon className="sol-auth-gate__provider-icon" aria-hidden="true" />
+                    {pending === 'google' ? 'Opening...' : 'Google'}
+                  </button>
 
-                      <button
-                        className="sol-auth-gate__secondary"
-                        disabled={busy}
-                        onClick={() => {
-                          void startGitHubAuth()
-                        }}
-                        type="button"
-                      >
-                        <GithubOriginalIcon className="sol-auth-gate__provider-icon" aria-hidden="true" />
-                        {pending === 'github' ? 'Opening...' : 'GitHub'}
-                      </button>
-                    </div>
+                  <button
+                    className="sol-auth-gate__secondary"
+                    disabled={busy}
+                    onClick={() => {
+                      void startGitHubAuth()
+                    }}
+                    type="button"
+                  >
+                    <GithubOriginalIcon className="sol-auth-gate__provider-icon" aria-hidden="true" />
+                    {pending === 'github' ? 'Opening...' : 'GitHub'}
+                  </button>
+                </div>
 
-                    <p className="sol-auth-gate__signup">
-                      {isSignup ? 'Already have an account?' : 'Don\'t have an account?'}{' '}
-                      <button
-                        disabled={busy}
-                        onClick={() => {
-                          setMode((current) => current === 'signin' ? 'signup' : 'signin')
-                          setConfirmPassword('')
-                          setError(null)
-                        }}
-                        type="button"
-                      >
-                        {isSignup ? 'Sign in' : 'Create an account'}
-                      </button>
-                    </p>
-                  </>
-                ) : null}
-
-                {error ? (
-                  <p className="sol-auth-gate__error" role="alert">
-                    {error}
-                  </p>
-                ) : null}
+                <p className="sol-auth-gate__signup">
+                  {isSignup ? 'Already have an account?' : 'Don\'t have an account?'}{' '}
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      setMode((current) => current === 'signin' ? 'signup' : 'signin')
+                      setConfirmPassword('')
+                      setError(null)
+                    }}
+                    type="button"
+                  >
+                    {isSignup ? 'Sign in' : 'Create an account'}
+                  </button>
+                </p>
               </div>
+            ) : null}
+
+            {error ? (
+              <p className="sol-auth-gate__error" role="alert">
+                {error}
+              </p>
             ) : null}
           </form>
         </div>
