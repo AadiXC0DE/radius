@@ -32,7 +32,7 @@ import { resolveProfileColor } from '@shared/profiles/palette'
 import { buildProfileFrameStyle } from '@renderer/features/profiles/lib/profile-frame-style'
 import type { PwaWindowContext } from '@shared/pwa/contracts'
 import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
-// import { AuthGate } from './AuthGate'
+import { AuthGate } from './AuthGate'
 
 const SIDEBAR_OVERLAY_PROMPT_ID = 'sidebar-overlay:hover'
 
@@ -1026,8 +1026,9 @@ export default function App() {
         <ChatConversationsProvider>
           <ChatPanelProvider>
             <AppShortcuts>
-              {/* Temporarily bypass AuthGate while debugging native tab restore. */}
-              <AppShell />
+              <AuthGate>
+                <AppShell />
+              </AuthGate>
             </AppShortcuts>
           </ChatPanelProvider>
         </ChatConversationsProvider>
