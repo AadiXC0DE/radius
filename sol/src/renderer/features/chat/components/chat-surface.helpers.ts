@@ -7,6 +7,7 @@
 
 import type * as React from 'react'
 
+import type { PageReferenceLike } from '@inspector/chat-ui/UserMessage'
 import type { ChatAttachment, ChatMessage } from '@inspector/contracts'
 import type {
   AgentEventItem,
@@ -37,6 +38,7 @@ export interface UserMessageEntry {
   modelId?: string
   sentAt?: number
   imageAttachments: ChatAttachment[]
+  pageReferences?: PageReferenceLike[]
 }
 
 export interface UserMessageEntryRecord {
@@ -140,6 +142,49 @@ function getMessageImageAttachments(message: ChatMessage): ChatAttachment[] {
   return message.metadata?.imageAttachments?.map(snapshotAttachment) ?? []
 }
 
+function snapshotPageReference(reference: PageReferenceLike): PageReferenceLike {
+  return { ...reference }
+}
+
+function getMessagePageReferences(message: ChatMessage): PageReferenceLike[] {
+  const references = message.metadata?.pageReferences
+  if (!Array.isArray(references)) return []
+  return references.flatMap((reference, index) => {
+    if (!reference || typeof reference !== 'object') return []
+    const record = reference as Record<string, unknown>
+    const path = typeof record.path === 'string' ? record.path : ''
+    const label = typeof record.label === 'string' ? record.label : ''
+    if (!path || !label) return []
+    return [{
+      id: typeof record.id === 'string' ? record.id : `${path}:${index}`,
+      path,
+      label,
+      ...(typeof record.workspacePath === 'string' ? { workspacePath: record.workspacePath } : {}),
+      ...(typeof record.favicon === 'string' ? { favicon: record.favicon } : {}),
+      ...(typeof record.url === 'string' ? { url: record.url } : {}),
+    }]
+  })
+}
+
+function arePageReferencesEqual(
+  left: readonly PageReferenceLike[],
+  right: readonly PageReferenceLike[],
+): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  return left.every((reference, index) => {
+    const other = right[index]
+    return (
+      reference.id === other.id
+      && reference.path === other.path
+      && reference.workspacePath === other.workspacePath
+      && reference.label === other.label
+      && reference.favicon === other.favicon
+      && reference.url === other.url
+    )
+  })
+}
+
 function areImageAttachmentsEqual(
   left: readonly ChatAttachment[],
   right: readonly ChatAttachment[],
@@ -173,6 +218,7 @@ function shouldReuseUserMessageEntry(
   const modelId = getMessageModelId(message)
   const sentAt = getMessageSentAt(message)
   const imageAttachments = getMessageImageAttachments(message)
+  const pageReferences = getMessagePageReferences(message)
 
   if (
     previousEntry.key !== message.id
@@ -185,6 +231,7 @@ function shouldReuseUserMessageEntry(
     || previousEntry.modelId !== modelId
     || previousEntry.sentAt !== sentAt
     || !areImageAttachmentsEqual(previousEntry.imageAttachments, imageAttachments)
+    || !arePageReferencesEqual(previousEntry.pageReferences ?? [], pageReferences)
   ) {
     return false
   }
@@ -212,6 +259,7 @@ function createUserMessageEntry(
     modelId: getMessageModelId(message),
     sentAt: getMessageSentAt(message),
     imageAttachments: getMessageImageAttachments(message),
+    pageReferences: getMessagePageReferences(message).map(snapshotPageReference),
   }
 }
 

@@ -14,6 +14,8 @@
  */
 
 import type {
+  BrowserPageAttachmentDescriptor,
+  BrowserShellSurfaceMode,
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
   ChatMessageLike,
@@ -148,6 +150,10 @@ export interface SendMessageOptions {
     }
     /** Other open browser tabs visible in the same Inspector window */
     openBrowserTabs?: Array<{ tabId: string; title: string; url: string }>
+    /** Surface that submitted the message: full chat page, sidechat, newtab, etc. */
+    surfaceMode?: BrowserShellSurfaceMode
+    /** User-visible page cards attached to this turn, including internal pages. */
+    attachedPages?: BrowserPageAttachmentDescriptor[]
     /**
      * Tab attachment descriptors (unresolved). Sent from the chat
      * composer when the user @-mentions a tab/tab-group/all-tabs chip;
@@ -1100,6 +1106,8 @@ class StreamingSessionServiceImpl<
         visibleBrowserTabs: options?.body?.visibleBrowserTabs,
         browserViewContext: options?.body?.browserViewContext,
         openBrowserTabs: options?.body?.openBrowserTabs,
+        surfaceMode: options?.body?.surfaceMode,
+        attachedPages: options?.body?.attachedPages,
         tabAttachments: options?.body?.tabAttachments,
         devServerRunning: options?.body?.devServerRunning,
         devServerUrl: options?.body?.devServerUrl,

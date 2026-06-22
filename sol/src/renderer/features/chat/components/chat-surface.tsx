@@ -140,11 +140,7 @@ function getPreparedImageAttachments(prepared: PreparedChatSend): ChatAttachment
 
 function isMentionableBrowserTabUrl(rawUrl: string | undefined): boolean {
   const url = rawUrl?.trim()
-  if (!url) return false
-  if (/^browser-shell:\/\//i.test(url)) return false
-  if (/^(about:(blank|newtab)|data:|chrome:|devtools:)/i.test(url)) return false
-  if (/^sol:\/\/newtab(?:[/?#]|$)/i.test(url)) return false
-  return true
+  return Boolean(url)
 }
 
 export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermissionOption> = [
@@ -202,7 +198,9 @@ interface ChatSurfaceProps {
   conversationIdentity?: ActiveConversationIdentity | null
   fadeOutContent?: boolean
   presentation?: 'default' | 'fullscreen'
+  scrollToBottomOnMount?: boolean
   showBranchControls?: boolean
+  surfaceId?: string
 }
 
 export function ChatSurface({
@@ -210,7 +208,9 @@ export function ChatSurface({
   conversationIdentity,
   fadeOutContent = false,
   presentation = 'default',
+  scrollToBottomOnMount = true,
   showBranchControls = true,
+  surfaceId,
 }: ChatSurfaceProps) {
   return (
     <ShellChatSurfaceAdapter
@@ -218,7 +218,9 @@ export function ChatSurface({
       conversationIdentity={conversationIdentity}
       fadeOutContent={fadeOutContent}
       presentation={presentation}
+      scrollToBottomOnMount={scrollToBottomOnMount}
       showBranchControls={showBranchControls}
+      surfaceId={surfaceId}
     />
   )
 }
@@ -228,7 +230,9 @@ export function ShellChatSurfaceAdapter({
   conversationIdentity,
   fadeOutContent = false,
   presentation = 'default',
+  scrollToBottomOnMount = true,
   showBranchControls = true,
+  surfaceId,
 }: ChatSurfaceProps) {
   const { activeConversation } = useChatConversations()
   const resolvedConversation = conversationIdentity ?? activeConversation
@@ -244,7 +248,9 @@ export function ShellChatSurfaceAdapter({
         className,
         fadeOutContent,
         presentation,
+        scrollToBottomOnMount,
         showBranchControls,
+        surfaceId,
       }}
     />
   )
@@ -255,7 +261,9 @@ interface ShellChatSurfaceController {
   className?: string
   fadeOutContent: boolean
   presentation: 'default' | 'fullscreen'
+  scrollToBottomOnMount: boolean
   showBranchControls: boolean
+  surfaceId?: string
 }
 
 export function ChatSurfaceCore({
@@ -336,7 +344,9 @@ function ShellChatSurfaceControllerHost({
     className,
     fadeOutContent,
     presentation,
+    scrollToBottomOnMount,
     showBranchControls,
+    surfaceId,
   } = controller
   const host = useBrowserShellChatHost()
   const hostActions = useChatHostActions()
@@ -889,6 +899,11 @@ function ShellChatSurfaceControllerHost({
                 showIntelligence={showIntelligence}
                 showSpeed={showSpeed}
                 speedOptions={speedOptions}
+                surfaceId={surfaceId ?? (
+                  activeConversation.browserViewContext
+                    ? `sidechat:${activeConversation.browserViewContext.id}`
+                    : `chat-page:${activeConversation.browserTabId}`
+                )}
               />
             ),
         toolHost: {
@@ -924,6 +939,7 @@ interface ShellChatComposerControllerHostProps {
   showIntelligence: boolean
   showSpeed: boolean
   speedOptions: ReturnType<typeof speedOptionsForPiRuntimeModel>
+  surfaceId: string
 }
 
 export interface ChatComposerController {
@@ -975,6 +991,7 @@ function ShellChatComposerControllerHost({
   showIntelligence,
   showSpeed,
   speedOptions,
+  surfaceId,
 }: ShellChatComposerControllerHostProps) {
   // The composer only invokes chat-host actions; subscribing to the action
   // bag avoids unnecessary re-renders when unrelated chat-host state churns.
@@ -992,7 +1009,7 @@ function ShellChatComposerControllerHost({
     setInput,
     commitInput,
     flushInput,
-  } = useDraftInput(activeConversation, updateConversationInputState)
+  } = useDraftInput(activeConversation, updateConversationInputState, surfaceId)
   const {
     attachments: imageAttachments,
     clearAttachments,
@@ -1140,6 +1157,36 @@ function ShellChatComposerControllerHost({
     }),
     [activeBrowserViewTabIdsRef, mentionTabsRef, restorePageAttachmentRef],
   )
+
+  // Auto-attach each visible browser page as a `PageReferenceCard` (favicon +
+  // title + domain). These cards sit ahead of any image attachments so the
+  // primary "what pages are we talking about" context reads first. Removing a
+  // card dismisses only that tab's implicit context (handled by the host via
+  // `dismissCurrentTabAttachment`); re-attach by `@`-mentioning the tab.
+  //
+  // Keep this before `useChatSend`: the send hook snapshots the visible page
+  // cards into sent-message metadata.
+  const pageAttachmentBrowserTabIds = React.useMemo(
+    () => activeConversation.browserViewContext?.visibleBrowserTabIds ?? [activeConversation.browserTabId],
+    [activeConversation.browserTabId, activeConversation.browserViewContext],
+  )
+  const {
+    pageItem: currentTabPageItem,
+    pageItems: currentTabPageItems,
+    pageReferences: currentTabPageReferences,
+    removeCurrentTabAttachment,
+  } =
+    useBrowserShellPageAttachment({
+      conversationId: activeConversation.conversation.id,
+      browserTabId: activeConversation.browserTabId,
+      browserTabIds: pageAttachmentBrowserTabIds,
+    })
+
+  const clearCurrentTabPageAttachments = React.useCallback(() => {
+    if (currentTabPageItems.length === 0) return
+    removeCurrentTabAttachment()
+  }, [currentTabPageItems.length, removeCurrentTabAttachment])
+
   const {
     prepareSendWithContent,
     handleSend,
@@ -1154,7 +1201,9 @@ function ShellChatComposerControllerHost({
     chatContext,
     pendingSeed,
     imageAttachments,
+    pageReferences: currentTabPageReferences,
     clearAttachments,
+    clearPageAttachments: clearCurrentTabPageAttachments,
     persistInput: commitInput,
     updateConversationLabel,
     markConversationMessageActivity,
@@ -1180,8 +1229,9 @@ function ShellChatComposerControllerHost({
       ])
       commitInput('')
       clearAttachments()
+      clearCurrentTabPageAttachments()
     },
-    [clearAttachments, commitInput, prepareSendWithContent],
+    [clearAttachments, clearCurrentTabPageAttachments, commitInput, prepareSendWithContent],
   )
 
   React.useEffect(() => {
@@ -1326,21 +1376,6 @@ function ShellChatComposerControllerHost({
     [attachments, capabilities.images],
   )
 
-  // Auto-attach each visible browser page as a `PageReferenceCard` (favicon +
-  // title + domain). These cards sit ahead of any image attachments so the
-  // primary "what pages are we talking about" context reads first. Removing a
-  // card dismisses only that tab's implicit context (handled by the host via
-  // `dismissCurrentTabAttachment`); re-attach by `@`-mentioning the tab.
-  const pageAttachmentBrowserTabIds = React.useMemo(
-    () => activeConversation.browserViewContext?.visibleBrowserTabIds ?? [activeConversation.browserTabId],
-    [activeConversation.browserTabId, activeConversation.browserViewContext],
-  )
-  const { pageItem: currentTabPageItem, pageItems: currentTabPageItems, removeCurrentTabAttachment } =
-    useBrowserShellPageAttachment({
-      conversationId: activeConversation.conversation.id,
-      browserTabId: activeConversation.browserTabId,
-      browserTabIds: pageAttachmentBrowserTabIds,
-    })
   const currentTabPageAttachmentTabIds = React.useMemo(
     () => currentTabPageItems.flatMap((item) => {
       const tabId = browserTabIdFromPageAttachmentId(item.id)

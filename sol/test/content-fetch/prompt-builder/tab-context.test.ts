@@ -130,6 +130,59 @@ test('preparePiPrompt prioritizes visible browser-view tabs over global open tab
   assert.doesNotMatch(availableBlock, /Preview \(https:\/\/preview\.example\.com\)/)
 })
 
+test('preparePiPrompt anchors side mode to attached internal Sol pages', async () => {
+  const request: BrowserShellChatStartRequest = {
+    ...BASE_REQUEST,
+    context: {
+      ...BASE_REQUEST.context,
+      surfaceMode: 'side',
+      currentBrowserTab: { tabId: 'tab:103', title: 'Chat', url: 'sol://chat/' },
+      visibleBrowserTabs: [
+        { tabId: 'tab:103', title: 'Chat', url: 'sol://chat/' },
+      ],
+      openBrowserTabs: [
+        { tabId: 'tab:103', title: 'Chat', url: 'sol://chat/' },
+        { tabId: 'tab:201', title: 'example on X', url: 'https://x.com/example' },
+      ],
+    },
+    request: {
+      ...BASE_REQUEST.request,
+      surfaceMode: 'side',
+      attachedPages: [
+        {
+          id: 'tab:103',
+          path: 'browser-tab',
+          label: 'Chat',
+          url: 'sol://chat/',
+          tabId: 'tab:103',
+          source: 'implicit-current-page',
+        },
+      ],
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          parts: [{ type: 'text', text: 'what is on this attached page?' }],
+        },
+      ],
+    },
+  }
+
+  const prepared = await preparePiPrompt(request, '/tmp/root')
+  assert.ok(prepared)
+  const text = prepared.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
+  assert.match(text, /\[Side Mode\]/)
+  assert.match(text, /Treat attached pages as the primary referent/)
+  assert.match(text, /Do not choose another open tab/)
+  assert.match(text, /\[Attached Page Context\]/)
+  assert.match(text, /Chat - sol:\/\/chat\//)
+  assert.match(text, /Internal Sol page; visible as an attached context target/)
+  assert.match(text, /Focused visible tab:/)
+  assert.match(text, /Chat \(sol:\/\/chat\/\)/)
+  assert.match(text, /\[Other Browser Tabs Available\]/)
+  assert.match(text, /example on X \(https:\/\/x\.com\/example\)/)
+})
+
 test('preparePiPrompt emits [Tab Context Failed] block when buildTabContext throws', async () => {
   const explodingTab = {
     ...RESOLVED_TAB,

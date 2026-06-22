@@ -2,6 +2,8 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
 import type {
+  BrowserPageAttachmentDescriptor,
+  BrowserShellSurfaceMode,
   BrowserTabContext,
   MentionContextDescriptor,
   ResolvedAttachmentContent,
@@ -185,6 +187,109 @@ function requestVisibleBrowserTabs(request: BrowserShellChatStartRequest): Brows
     : request.context.visibleBrowserTabs
 }
 
+function requestSurfaceMode(request: BrowserShellChatStartRequest): BrowserShellSurfaceMode | undefined {
+  return request.request.surfaceMode ?? request.context.surfaceMode
+}
+
+function browserContextIntro(surfaceMode: BrowserShellSurfaceMode | undefined): string {
+  switch (surfaceMode) {
+    case 'side':
+      return 'You are working inside Sol sidechat, a lightweight chat surface attached to the current browser view.'
+    case 'btw':
+      return 'You are working inside Sol BTW mode, a lightweight chat surface attached to the current browser view.'
+    case 'chat-page':
+      return 'You are working inside a full Sol chat page. Browser context comes from attached pages and the current browser view.'
+    case 'newtab':
+      return 'You are working inside Sol newtab chat. Browser context comes from attached pages and the current browser view.'
+    default:
+      return 'You are working inside Sol, an AI chat sidebar attached to the current browser view.'
+  }
+}
+
+function buildSurfaceModeContext(request: BrowserShellChatStartRequest): string | undefined {
+  const surfaceMode = requestSurfaceMode(request)
+  if (surfaceMode !== 'side' && surfaceMode !== 'btw') return undefined
+
+  const label = surfaceMode === 'btw' ? 'BTW Mode' : 'Side Mode'
+  const surfaceName = surfaceMode === 'btw' ? 'BTW mode' : 'sidechat'
+  return [
+    `[${label}]`,
+    `This turn was sent from Sol ${surfaceName}, a lightweight surface anchored to the current browser view.`,
+    'Treat attached pages as the primary referent for phrases like "this page", "attached page", "what is this", and "here".',
+    'Do not choose another open tab as the answer target unless the user explicitly names or mentions it.',
+    'If an attached page is internal to Sol or cannot be inspected, say that clearly when no [Tab Context] content is available for it.',
+  ].join('\n')
+}
+
+function requestAttachedPages(request: BrowserShellChatStartRequest): BrowserPageAttachmentDescriptor[] {
+  const pages = request.request.attachedPages?.length
+    ? request.request.attachedPages
+    : request.context.attachedPages
+  if (!pages?.length) return []
+
+  const seen = new Set<string>()
+  const result: BrowserPageAttachmentDescriptor[] = []
+  for (const page of pages) {
+    const label = page.label?.trim() || page.url?.trim()
+    if (!label) continue
+    const id = page.id?.trim() || page.tabId?.trim() || page.url?.trim() || label
+    const url = page.url?.trim()
+    const key = `${id}:${url ?? ''}:${label}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push({
+      id,
+      label,
+      ...(page.path?.trim() ? { path: page.path.trim() } : {}),
+      ...(url ? { url } : {}),
+      ...(page.favicon?.trim() ? { favicon: page.favicon.trim() } : {}),
+      ...(page.tabId?.trim() ? { tabId: page.tabId.trim() } : {}),
+      ...(page.source ? { source: page.source } : {}),
+    })
+  }
+  return result
+}
+
+function inspectabilityForAttachedPage(page: BrowserPageAttachmentDescriptor): string {
+  const url = page.url?.trim()
+  if (!url) return 'No URL was supplied; only the visible attachment card label is available.'
+  try {
+    const protocol = new URL(url).protocol.toLowerCase()
+    if (protocol === 'http:' || protocol === 'https:') {
+      return 'Inspectable web page; extracted content appears in [Tab Context] when available.'
+    }
+    if (protocol === 'sol:') {
+      return 'Internal Sol page; visible as an attached context target but not directly extractable as web content.'
+    }
+    if (protocol === 'browser-shell:') {
+      return 'Sol implementation page; visible as attachment metadata but not a user-facing page to extract.'
+    }
+    return `Protocol ${protocol || 'unknown'} is not directly extractable as web content.`
+  } catch {
+    return 'URL could not be parsed; only the visible attachment card label is available.'
+  }
+}
+
+function formatAttachedPageLine(page: BrowserPageAttachmentDescriptor, index: number): string {
+  const url = page.url?.trim()
+  const tabId = page.tabId?.trim()
+  const source = page.source ? ` [source: ${page.source}]` : ''
+  const tab = tabId ? ` [tabId: ${tabId}]` : ''
+  const target = url ? `${page.label} - ${url}` : page.label
+  return `${index}. ${target}${tab}${source}\nInspectability: ${inspectabilityForAttachedPage(page)}`
+}
+
+function buildAttachedPageContext(request: BrowserShellChatStartRequest): string | undefined {
+  const pages = requestAttachedPages(request)
+  if (pages.length === 0) return undefined
+
+  return [
+    '[Attached Page Context]',
+    'These are the user-visible page cards attached to this turn. Treat them as the primary attached context for referential phrases.',
+    ...pages.map((page, index) => formatAttachedPageLine(page, index + 1)),
+  ].join('\n')
+}
+
 function buildBrowserContext(request: BrowserShellChatStartRequest): string | undefined {
   const chatRequest = request.request
   const rawCurrentTab = normalizeTab(chatRequest.currentBrowserTab ?? request.context.currentBrowserTab)
@@ -205,9 +310,10 @@ function buildBrowserContext(request: BrowserShellChatStartRequest): string | un
 
   const agentExecutionMode =
     chatRequest.agentExecutionMode ?? request.context.runtime.agentExecutionMode
+  const surfaceMode = requestSurfaceMode(request)
   const lines: string[] = [
     '[Browser Context]',
-    'You are working inside Sol, an AI chat sidebar attached to the current browser view.',
+    browserContextIntro(surfaceMode),
   ]
 
   if (agentExecutionMode === 'no-project-browsing') {
@@ -564,6 +670,8 @@ export async function preparePiPrompt(
   const memoryContext = buildMemoryDeveloperInstructions(solMemoryRoot())
 
   const contexts = [
+    buildSurfaceModeContext(request),
+    buildAttachedPageContext(request),
     buildBrowserContext(request),
     buildDevServerContext(request),
     buildMonorepoContext(request),

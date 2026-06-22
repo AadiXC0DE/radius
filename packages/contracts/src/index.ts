@@ -115,6 +115,24 @@ export interface BrowserTabContext {
   favicon?: string
 }
 
+export type BrowserShellSurfaceMode = 'chat-page' | 'side' | 'btw' | 'newtab'
+
+/**
+ * A user-visible page/context card that was attached to the current turn.
+ * Unlike `BrowserTabAttachmentDescriptor`, this descriptor is allowed to point
+ * at internal or otherwise non-fetchable pages so the prompt can still name the
+ * exact page the user attached.
+ */
+export interface BrowserPageAttachmentDescriptor {
+  id: string
+  path?: string
+  label: string
+  url?: string
+  favicon?: string
+  tabId?: string
+  source?: 'implicit-current-page' | 'mention' | 'manual'
+}
+
 export type MentionContextKind =
   | 'file'
   | 'browser-tab'
@@ -289,6 +307,8 @@ export interface ChatRequest<TMessage = ChatMessage, TMetadata = ChatMessageMeta
   mentionContexts?: MentionContextDescriptor[]
   /** Tab attachment descriptors (unresolved); main runs the content-fetch pipeline. */
   tabAttachments?: BrowserTabAttachmentDescriptor[]
+  /** User-visible page cards attached to this turn, including internal pages. */
+  attachedPages?: BrowserPageAttachmentDescriptor[]
   /**
    * Optionally pre-resolved tab attachments. When present the prompt builder
    * SHOULD prefer these and skip its own resolution pass (used by tests +
@@ -311,6 +331,7 @@ export interface ChatRequest<TMessage = ChatMessage, TMetadata = ChatMessageMeta
   devServerUrl?: string
   monorepoSubfolder?: string
   agentExecutionMode?: 'project' | 'no-project-browsing'
+  surfaceMode?: BrowserShellSurfaceMode
   metadata?: TMetadata
 }
 
