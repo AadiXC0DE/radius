@@ -324,6 +324,28 @@ function getSolCoreSurfaceScope(
   }
 }
 
+function isAuthorizedSubscriptionSurfaceCurrent(
+  wc: SolCoreSurfaceHostApiWebContents,
+  surfaceName: SolCoreSurfaceName,
+  authorizationSource: SolCoreSurfaceAuthorizationSource,
+): boolean {
+  if (authorizationSource === 'page-info') return true
+  if (authorizationSource === 'host-instance') {
+    const hostOwnedSurfaceName = getHostOwnedSolCoreSurfaceName(wc)
+    if (hostOwnedSurfaceName) return hostOwnedSurfaceName === surfaceName
+    const activeSurfaceName = getActiveSolCoreSurfaceName(wc)
+    return !activeSurfaceName || activeSurfaceName === surfaceName
+  }
+
+  const activeSurfaceName = getActiveSolCoreSurfaceName(wc)
+  if (activeSurfaceName) return activeSurfaceName === surfaceName
+
+  const hostOwnedSurfaceName = getHostOwnedSolCoreSurfaceName(wc)
+  if (hostOwnedSurfaceName) return hostOwnedSurfaceName === surfaceName
+
+  return false
+}
+
 function getPlatformApiScope(
   wc: SolCoreSurfaceHostApiWebContents,
   surfaceName: SolCoreSurfaceName | null,
@@ -392,7 +414,11 @@ function installElectronContentViewPlatformApiBridge(
       emit,
       getSolCoreSurfaceScope(wc, context.surfaceName),
     ),
-    isContextCurrent: (context) => getActiveSolCoreSurfaceName(wc) === context.surfaceName,
+    isContextCurrent: (context) => Boolean(
+      context.surfaceName &&
+      context.authorizationSource &&
+      isAuthorizedSubscriptionSurfaceCurrent(wc, context.surfaceName, context.authorizationSource),
+    ),
     classifyError: (error) => /Missing Corona capability|not allowed/u.test(errorMessage(error))
       ? 'MISSING_CAPABILITY'
       : null,
@@ -523,6 +549,7 @@ function attachSolCoreSurfaceHostApiBridgeHandlers(
     cleanupSubscription(request.subscriptionId)
     const authorization = getRequestSurfaceAuthorization(wc, pageInfo)
     const surfaceName = authorization?.surfaceName ?? null
+    const authorizationSource = authorization?.source ?? null
     if (!surfaceName || !isSolCoreHostApiPathAllowedForSurface(surfaceName, request.path, 'subscription')) {
       postSubscriptionEvent(wc, {
         subscriptionId: request.subscriptionId,
@@ -539,7 +566,10 @@ function attachSolCoreSurfaceHostApiBridgeHandlers(
         request.path,
         request.args ?? [],
         (eventPayload) => {
-          if (getActiveSolCoreSurfaceName(wc) !== surfaceName) {
+          if (
+            !authorizationSource ||
+            !isAuthorizedSubscriptionSurfaceCurrent(wc, surfaceName, authorizationSource)
+          ) {
             cleanupSubscription(request.subscriptionId)
             return
           }

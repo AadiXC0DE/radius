@@ -24,6 +24,7 @@ import {
 } from '@renderer/features/tabs/hooks/use-active-tab-host-sync'
 import { useChatTabDisplayMetadata } from '@renderer/features/tabs/hooks/use-chat-tab-display-metadata'
 import { useChatInternalPageBridge } from '@renderer/features/tabs/hooks/use-chat-internal-page-bridge'
+import { useChatPageVisibilityStateBridge } from '@renderer/features/tabs/hooks/use-chat-page-visibility-state-bridge'
 import {
   useChatTabRouting,
   type OpenChatPanelForActiveTabOptions,
@@ -57,8 +58,16 @@ import {
   useBookmarkState,
 } from '@renderer/features/bookmarks/hooks/use-bookmark-state'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
+import {
+  BROWSER_SHORTCUT_UNHANDLED_EVENT,
+  type BrowserShortcutUnhandledEventDetail,
+} from '@renderer/lib/shortcuts/browser-shortcuts-provider'
 import { runFocusedTerminalShortcut as runFocusedLocalTerminalShortcut } from '@renderer/features/terminal/terminal-shortcut-scope'
 import { dispatchNewtabAttachProject } from '@renderer/features/tabs/internal-pages/newtab-events'
+import {
+  fanOutInternalPageMessage,
+  type NewtabHostWebContents,
+} from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 import type {
   BeginTearOutPreviewResponse,
   ScreenPoint,
@@ -66,7 +75,14 @@ import type {
   TabsOrientation,
 } from '@shared/tabs/tab-tearout'
 import type { BrowserShellRecentlyClosedEntryType } from '@shared/tabs/recently-closed'
-import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
+import {
+  isNewtabUrl,
+  LEGACY_BROWSER_SHELL_URL_PREFIX,
+  NEWTAB_URL,
+  SOL_URL_PREFIX,
+} from '@shared/internal-pages/urls'
+import { isSolCoreExtensionSurfaceUrl } from '@shared/sol-core-surfaces'
+import { BROWSER_SHORTCUT_TRIGGER_CHANNEL } from '@shared/shortcuts/contracts'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { resolvePinnedTabCloseShortcutTarget } from '@renderer/features/tabs/lib/pinned-tab-close-shortcut'
 import type { BrowserTabDisplayMetadata } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
@@ -101,6 +117,28 @@ export const DEFAULT_TAB_URL = NEWTAB_URL
 const OPEN_ACTIVE_SPLIT_MENU_EVENT = 'browser-shell:open-active-split-menu'
 const BENCHMARK_TAB_LOAD_POLL_MS = 250
 const BENCHMARK_DEFAULT_TAB_LOAD_TIMEOUT_MS = 45_000
+
+function shouldForwardShortcutToWebContents(
+  webContents: WebContentsHandle | null | undefined,
+): boolean {
+  const rawUrl = (webContents as { url?: unknown } | null | undefined)?.url
+  if (typeof rawUrl !== 'string') return false
+  return rawUrl.startsWith(SOL_URL_PREFIX) ||
+    rawUrl.startsWith(LEGACY_BROWSER_SHELL_URL_PREFIX) ||
+    isSolCoreExtensionSurfaceUrl(rawUrl)
+}
+
+function forwardUnhandledShortcutToInternalPage(
+  webContents: WebContentsHandle | null | undefined,
+  event: BrowserShortcutUnhandledEventDetail,
+): void {
+  if (!shouldForwardShortcutToWebContents(webContents)) return
+  fanOutInternalPageMessage(
+    webContents as NewtabHostWebContents,
+    BROWSER_SHORTCUT_TRIGGER_CHANNEL,
+    event,
+  )
+}
 
 type ContentViewRuntime = ReturnType<typeof useContentViewRuntime>
 
@@ -838,6 +876,20 @@ export function TabsContextProvider({
   )
   const activeTabId = runtime.activeTabId ?? activeTab?.tabId ?? null
   const activeTabUrl = activeTab?.url ?? null
+  const activeWebContentsRef = React.useRef<WebContentsHandle | null>(runtime.activeWebContents)
+  activeWebContentsRef.current = runtime.activeWebContents
+  React.useEffect(() => {
+    const handleUnhandledShortcut = (event: Event) => {
+      const detail = (event as CustomEvent<BrowserShortcutUnhandledEventDetail>).detail
+      if (!detail?.id) return
+      forwardUnhandledShortcutToInternalPage(activeWebContentsRef.current, detail)
+    }
+
+    window.addEventListener(BROWSER_SHORTCUT_UNHANDLED_EVENT, handleUnhandledShortcut)
+    return () => {
+      window.removeEventListener(BROWSER_SHORTCUT_UNHANDLED_EVENT, handleUnhandledShortcut)
+    }
+  }, [])
   const bookmark = useBookmarkState(
     runtime.activeWebContents as Parameters<typeof useBookmarkState>[0],
     activeTab?.url ?? runtime.browser.currentUrl,
@@ -1063,6 +1115,11 @@ export function TabsContextProvider({
     browserTabs: hostBrowserTabs,
     openChatSplit,
     openChatInCurrentTab,
+  })
+  useChatPageVisibilityStateBridge({
+    tabs: runtime.browser.tabs,
+    activeTabId,
+    getWebContentsById: runtimeGetWebContentsById,
   })
   useNewtabStartChatSubscription(openChatInCurrentTab)
   useNewtabAttachProjectSubscription(

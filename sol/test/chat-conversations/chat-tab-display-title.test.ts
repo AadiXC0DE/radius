@@ -13,6 +13,7 @@ import {
   deriveChatAddressBarDisplayMetadata,
   deriveChatTabDisplayMetadata,
 } from '../../src/renderer/features/tabs/lib/chat-tab-display-title.ts'
+import { CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
 
 const EMPTY_STATE = {
   conversationsByScopeId: {},
@@ -92,12 +93,28 @@ test('chat tab title can come from history', () => {
   )
 })
 
+test('chat tab metadata uses the chat favicon after first message activity', () => {
+  assert.deepEqual(
+    deriveChatTabDisplayMetadata('sol://chat/?id=chat-2', {
+      conversationsByScopeId: {},
+      conversationHistoryByScopeId: {
+        project: [{ id: 'chat-2', label: 'Login Flow Cleanup', lastMessageAt: 123 }],
+      },
+    }),
+    {
+      displayTitle: 'Login Flow Cleanup',
+      displayTitleSource: 'chat',
+      faviconOverride: CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI,
+    },
+  )
+})
+
 test('chat tab metadata includes favicon response state for known conversations', () => {
   assert.deepEqual(
     deriveChatTabDisplayMetadata('sol://chat/?id=chat-2', {
       conversationsByScopeId: {},
       conversationHistoryByScopeId: {
-        project: [{ id: 'chat-2', label: 'Login Flow Cleanup' }],
+        project: [{ id: 'chat-2', label: 'Login Flow Cleanup', lastMessageAt: 123 }],
       },
       conversationFaviconStatusById: {
         'chat-2': 'done',

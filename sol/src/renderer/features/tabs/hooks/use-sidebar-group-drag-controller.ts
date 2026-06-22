@@ -81,15 +81,16 @@ export function useSidebarGroupDragController({
         return
       }
       const draggedItemId = `group:${group.id}`
+      const dragItems = getSidebarDragItems()
+      const draggedItem = dragItems.find((item) => item.id === draggedItemId)
+      const draggedTabIds = draggedItem?.tabIds ?? group.tabIds
       onBeforeDragStart({
         activeDrag: {
           blockDraggedItemId: draggedItemId,
-          draggedTabIds: group.tabIds,
+          draggedTabIds,
           sourceGroupId: group.id,
         },
       })
-      const dragItems = getSidebarDragItems()
-      const draggedItem = dragItems.find((item) => item.id === draggedItemId)
       const groupRect =
         readGroupClientRect(group.id) ??
         event.currentTarget.getBoundingClientRect()
@@ -115,7 +116,7 @@ export function useSidebarGroupDragController({
         })
       }
       groupDragSessionRef.current = createPressedSidebarGroupDragSession({
-        draggedTabIds: draggedItem?.tabIds ?? group.tabIds,
+        draggedTabIds,
         grabOffsetY: event.clientY - groupRect.top,
         groupId: group.id,
         groupRect,
@@ -128,7 +129,7 @@ export function useSidebarGroupDragController({
       logSidebarDragDebug('group-drag:pointerdown:start', {
         dragItems: dragItems.map((item) => ({ id: item.id, tabIds: item.tabIds })),
         draggedItemId,
-        draggedTabIds: draggedItem?.tabIds ?? group.tabIds,
+        draggedTabIds,
         groupCollapsed: group.collapsed,
         groupId: group.id,
         groupPinned: group.pinned ?? false,

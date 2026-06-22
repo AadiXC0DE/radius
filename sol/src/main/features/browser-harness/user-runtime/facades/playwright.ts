@@ -3,10 +3,22 @@ import type { WebContents } from 'electron'
 import { getBrowserPageSession } from '../../page-session/index.ts'
 import { sleep, urlMatchesPattern, withTimeout } from '../../operations/browser-harness-utils.ts'
 import {
+  BROWSER_RUN_INPUT_TIMEOUT_MS,
   BROWSER_RUN_VISIBLE_DOM_LIMIT,
   BROWSER_RUN_WAIT_TIMEOUT_MS,
 } from '../constants.ts'
-import { clampTimeout } from '../inputs.ts'
+import {
+  clampTimeout,
+  parseBrowserRunClickInput,
+  parseBrowserRunMoveInput,
+  parseBrowserRunScrollInput,
+} from '../inputs.ts'
+import {
+  sendClickToWebContents,
+  sendScrollToWebContents,
+  showBrowserRunCursor,
+  type BrowserRunCursorMove,
+} from '../native-input.ts'
 import {
   createBrowserRunFrameLocator,
   createBrowserRunLocator,
@@ -23,12 +35,13 @@ import { ensureBrowserRunCommandAllowed } from '../security/command-guard.ts'
 
 export type PlaywrightFacadeOptions = {
   wc: WebContents
+  cursor?: { move: BrowserRunCursorMove }
   getVisibleDom: (maxChars: number) => Promise<Record<string, unknown>>
   recordAction?: BrowserRunActionTraceRecorder
 }
 
 const PLAYWRIGHT_API_HINT =
-  'evaluate, locator, frameLocator, getByRole, getByText, getByLabel, getByPlaceholder, getByTestId, ' +
+  'evaluate, locator, frameLocator, getByRole, getByText, getByLabel, getByPlaceholder, getByTestId, mouse, ' +
   'waitForLoadState, waitForURL, waitForTimeout, domSnapshot'
 
 // Methods worth a targeted redirect instead of the generic hint.
@@ -102,6 +115,59 @@ async function waitForEvaluableDocument(wc: WebContents): Promise<void> {
   }
 }
 
+function createPlaywrightMouseFacade(options: PlaywrightFacadeOptions): Record<string, unknown> {
+  const { wc } = options
+  return {
+    move: async (input: unknown, ...rest: unknown[]) => {
+      const parsed = parseBrowserRunMoveInput(input, ...rest)
+      await withTimeout((async () => {
+        await showBrowserRunCursor(options.cursor?.move, { action: 'move', x: parsed.x, y: parsed.y })
+        await getBrowserPageSession(wc).dispatchMouseMove({ x: parsed.x, y: parsed.y })
+      })(), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.playwright.mouse.move')
+      await options.recordAction?.({
+        action: 'MOVE',
+        source: 'tab.playwright.mouse.move',
+        ok: true,
+        target: `viewport (${Math.round(parsed.x)}, ${Math.round(parsed.y)})`,
+        x: parsed.x,
+        y: parsed.y,
+      })
+      return { ok: true, action: 'move', x: parsed.x, y: parsed.y }
+    },
+    click: async (input: unknown, ...rest: unknown[]) => {
+      const parsed = parseBrowserRunClickInput(input, ...rest)
+      await withTimeout(sendClickToWebContents(wc, parsed, options.cursor?.move), BROWSER_RUN_INPUT_TIMEOUT_MS, 'tab.playwright.mouse.click')
+      await options.recordAction?.({
+        action: 'CLICK',
+        source: 'tab.playwright.mouse.click',
+        ok: true,
+        target: `viewport (${Math.round(parsed.x)}, ${Math.round(parsed.y)})`,
+        x: parsed.x,
+        y: parsed.y,
+        button: parsed.button,
+        clickCount: parsed.clickCount,
+      })
+      return { ok: true, action: 'click', x: parsed.x, y: parsed.y, button: parsed.button, clickCount: parsed.clickCount }
+    },
+    wheel: async (input: unknown, ...rest: unknown[]) => {
+      const parsed = parseBrowserRunScrollInput(input, ...rest)
+      const scrolled = await withTimeout(
+        sendScrollToWebContents(wc, parsed, options.cursor?.move, 'scroll'),
+        BROWSER_RUN_INPUT_TIMEOUT_MS,
+        'tab.playwright.mouse.wheel',
+      )
+      await options.recordAction?.({
+        action: 'SCROLL',
+        source: 'tab.playwright.mouse.wheel',
+        ok: true,
+        deltaX: parsed.deltaX,
+        deltaY: parsed.deltaY,
+      })
+      return { ok: true, ...scrolled }
+    },
+  }
+}
+
 export function createPlaywrightFacade(options: PlaywrightFacadeOptions): Record<string, unknown> {
   const { wc } = options
   const trace = { source: 'tab.playwright', recordAction: options.recordAction }
@@ -126,6 +192,7 @@ export function createPlaywrightFacade(options: PlaywrightFacadeOptions): Record
       return getBrowserPageSession(wc).evaluatePageFunction(source, args)
     },
     locator,
+    mouse: createPlaywrightMouseFacade(options),
     frameLocator: (frameSelector: string) => createBrowserRunFrameLocator(wc, [String(frameSelector)], trace),
     getByRole: (role: string, locatorOptions: BrowserRunLocatorOptions = {}) => createBrowserRunLocator(wc, {
       kind: 'role',

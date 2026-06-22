@@ -151,6 +151,7 @@ function BrowserShellUserMessageImpl({
       attachments={entry.imageAttachments}
       sentAt={entry.sentAt}
       copyText={args.copyText}
+      getCopyText={args.getCopyText}
       providerOptions={PROVIDER_OPTIONS}
       modelOptions={initialModelOptions}
       defaultProvider={provider}

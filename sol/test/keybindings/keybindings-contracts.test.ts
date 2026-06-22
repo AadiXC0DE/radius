@@ -103,7 +103,11 @@ test('platform defaults and remapping flags are exposed from the catalog', () =>
   assert.equal(getDefaultShortcutAccelerator('tabs.new', 'darwin'), 'CommandOrControl+T')
   assert.equal(getDefaultShortcutAccelerator('chat.toggle-side-panel', 'darwin'), 'CommandOrControl+Shift+E')
   assert.equal(getDefaultShortcutAccelerator('chat.attach-project', 'darwin'), 'CommandOrControl+O')
-  assert.equal(getDefaultShortcutAccelerator('chat.copy-branch', 'darwin'), 'CommandOrControl+Shift+.')
+  assert.equal(
+    getDefaultShortcutAccelerator('chat.copy-branch', 'darwin'),
+    null,
+    'copy branch should ship unbound so web apps can own Cmd+Shift+Period',
+  )
   assert.equal(getDefaultShortcutAccelerator('app.new-incognito-window', 'darwin'), 'CommandOrControl+Shift+N')
   assert.equal(getDefaultShortcutAccelerator('page.zoom-in', 'darwin'), 'CommandOrControl+Plus')
   assert.equal(getDefaultShortcutAccelerator('page.zoom-out', 'darwin'), 'CommandOrControl+-')

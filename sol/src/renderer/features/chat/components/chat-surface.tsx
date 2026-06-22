@@ -83,7 +83,6 @@ import {
   shouldShowPiIntelligenceControl,
   speedOptionsForPiRuntimeModel,
 } from '@shared/pi/codex-models'
-import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
 import { useOptionalProjectGitDiffDock } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
@@ -153,6 +152,35 @@ export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermi
     icon: <ShieldCheck className="size-3.5" strokeWidth={1.8} />,
   },
 ]
+
+const BACKGROUND_CHAT_RENDER_WINDOW_TURNS = 8
+const BACKGROUND_CHAT_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem'
+const VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS = 12
+const VISIBLE_CHAT_DEFERRED_AGENT_BATCH_SIZE = 4
+const VISIBLE_CHAT_DEFERRED_AGENT_BATCH_DELAY_MS = 80
+
+function getDocumentVisible(): boolean {
+  return typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
+}
+
+function subscribeDocumentVisible(onStoreChange: () => void): () => void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return () => {}
+
+  document.addEventListener('visibilitychange', onStoreChange)
+  window.addEventListener('pageshow', onStoreChange)
+  window.addEventListener('focus', onStoreChange)
+  window.addEventListener('blur', onStoreChange)
+  return () => {
+    document.removeEventListener('visibilitychange', onStoreChange)
+    window.removeEventListener('pageshow', onStoreChange)
+    window.removeEventListener('focus', onStoreChange)
+    window.removeEventListener('blur', onStoreChange)
+  }
+}
+
+function useDocumentVisible(): boolean {
+  return React.useSyncExternalStore(subscribeDocumentVisible, getDocumentVisible, () => true)
+}
 
 interface ChatSurfaceProps {
   className?: string
@@ -330,6 +358,7 @@ function ShellChatSurfaceControllerHost({
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
+  const isDocumentVisible = useDocumentVisible()
   const focusChatInput = React.useCallback(() => {
     const focusInput = () => {
       ;(editorRef.current as BrowserShellRichEditorHandle | null)?.commands?.focus?.('end')
@@ -406,8 +435,13 @@ function ShellChatSurfaceControllerHost({
     [resolveModelLabel, userMessageEntries],
   )
   const pendingPermissionSurface = React.useMemo(
-    () => buildPendingPermissionSurface(agentRuns),
-    [agentRuns],
+    () => isDocumentVisible
+      ? buildPendingPermissionSurface(agentRuns)
+      : {
+          pendingPermissionItem: null,
+          transcriptAgentRuns: agentRuns,
+        },
+    [agentRuns, isDocumentVisible],
   )
   const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
   const { activePlanReply, handlePlanReply, handlePlanDismiss } = usePlanReplyFlow({
@@ -561,6 +595,23 @@ function ShellChatSurfaceControllerHost({
   const displayedAgentRuns = syntheticMarkdownStream.agentRuns ?? transcriptAgentRuns
   const isSyntheticMarkdownStreaming = Boolean(syntheticMarkdownStream.agentRuns)
   const displayedIsStreaming = isSyntheticMarkdownStreaming ? syntheticMarkdownStream.isStreaming : isStreaming
+  const transcriptIsStreaming = isDocumentVisible ? displayedIsStreaming : false
+  const transcriptRenderWindow = !isDocumentVisible && displayedUserMessageEntries.length > BACKGROUND_CHAT_RENDER_WINDOW_TURNS
+    ? {
+        maxTurnGroups: BACKGROUND_CHAT_RENDER_WINDOW_TURNS,
+        label: `${displayedUserMessageEntries.length - BACKGROUND_CHAT_RENDER_WINDOW_TURNS} older turns not mounted while this chat is in the background.`,
+      }
+    : undefined
+  const deferHistoricalAgentContent = isDocumentVisible && displayedUserMessageEntries.length > VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS
+    ? {
+        initialTailTurnGroups: VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS,
+        batchSize: VISIBLE_CHAT_DEFERRED_AGENT_BATCH_SIZE,
+        batchDelayMs: VISIBLE_CHAT_DEFERRED_AGENT_BATCH_DELAY_MS,
+      }
+    : undefined
+  const suspendAgentContent = isDocumentVisible
+    ? undefined
+    : { placeholderMinHeight: BACKGROUND_CHAT_AGENT_PLACEHOLDER_MIN_HEIGHT }
 
   const messagesContent = (
     <CitationSourceProvider sources={citationSources}>
@@ -570,8 +621,10 @@ function ShellChatSurfaceControllerHost({
         modelChangeEvents={syntheticMarkdownStream.userMessageEntries ? [] : modelChangeEvents}
         renderUserMessage={renderUserMessage}
         renderAgentItem={renderAgentItem}
-        isStreaming={displayedIsStreaming}
+        isStreaming={transcriptIsStreaming}
         isAwaitingAgentEvent={
+          isDocumentVisible
+          &&
           !isSyntheticMarkdownStreaming
           && isStreaming
           && (
@@ -585,7 +638,10 @@ function ShellChatSurfaceControllerHost({
         onReviewFileChanges={canOpenReviewDiffDrawer ? handleReviewFileChanges : undefined}
         suppressAgentRunCopyButton={Boolean(activePlanReply) || fadeOutContent}
         suppressEmptyState
-        scrollToBottomOnMount
+        scrollToBottomOnMount={isDocumentVisible && scrollToBottomOnMount}
+        renderWindow={transcriptRenderWindow}
+        deferHistoricalAgentContent={deferHistoricalAgentContent}
+        suspendAgentContent={suspendAgentContent}
       />
     </CitationSourceProvider>
   )
@@ -858,15 +914,6 @@ function ShellChatComposerControllerHost({
       })
     },
     [activeConversation.conversation.id, hostActions, runtime.model],
-  )
-
-  const handlePermissionModeChange = React.useCallback(
-    (nextPermissionMode: string) => {
-      hostActions.setRuntimeSelection(activeConversation.conversation.id, {
-        permissionMode: nextPermissionMode as BrowserShellPermissionMode,
-      })
-    },
-    [activeConversation.conversation.id, hostActions],
   )
 
   // Intelligence/speed arrive already clamped to runtime.model: getRuntimeSelection
@@ -1168,15 +1215,6 @@ function ShellChatComposerControllerHost({
       removeCurrentTabAttachment,
     ],
   )
-  const permissionsFeature = React.useMemo(
-    () => ({
-      value: runtime.permissionMode ?? 'default',
-      options: BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
-      onChange: handlePermissionModeChange,
-      openDirection: 'up' as const,
-    }),
-    [handlePermissionModeChange, runtime.permissionMode],
-  )
   const chatModeOptions = React.useMemo(
     () => chatModeOptionsForProvider(runtime.provider),
     [runtime.provider],
@@ -1290,7 +1328,7 @@ function ShellChatComposerControllerHost({
       onStop: session.stop,
       sendDisabled: false,
       projectContext: projectContextFeature,
-      permissions: permissionsFeature,
+      permissions: false,
       providers: modesFeature,
       models: modelsFeature,
       intelligence: intelligenceFeature,
@@ -1315,7 +1353,6 @@ function ShellChatComposerControllerHost({
       isStreaming,
       modelsFeature,
       modesFeature,
-      permissionsFeature,
       projectContextFeature,
       queueFeature,
       session.stop,

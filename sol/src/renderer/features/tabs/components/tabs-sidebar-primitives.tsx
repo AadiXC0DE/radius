@@ -58,8 +58,31 @@ export function SidebarCloseIcon() {
   )
 }
 
-export function SidebarAudioIndicator({ audible }: { audible: boolean }) {
-  return <TabAudioIndicator audible={audible} className="tabs-sidebar__audio-indicator" />
+export function SidebarAudioIndicator({
+  audible,
+  muted = false,
+  onToggleMuted,
+}: {
+  audible: boolean
+  muted?: boolean
+  onToggleMuted?: () => void
+}) {
+  return (
+    <TabAudioIndicator
+      audible={audible}
+      muted={muted}
+      className="tabs-sidebar__audio-indicator"
+      onPointerDown={onToggleMuted ? (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+      } : undefined}
+      onClick={onToggleMuted ? (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        onToggleMuted()
+      } : undefined}
+    />
+  )
 }
 
 export function SidebarGroupFaviconPreview({

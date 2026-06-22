@@ -109,11 +109,27 @@ export function TabsSidebarUngroupedTabRow({
             leaves={slotLeaves}
             onCloseSplitTab={actions.closeTab}
             onSelectSplitTab={(tabId, cellId) => actions.selectTab(tabId, { focusedCellId: cellId })}
+            onToggleSplitTabMuted={(tabId, muted) => actions.toggleTabMuted(tabId, muted)}
+            onSplitTabPointerDown={(tabId, cellId, event) => {
+              dragHandlers.ungroupedTabPointerDown(event, item.entry, {
+                selectTab: {
+                  tabId,
+                  options: { focusedCellId: cellId },
+                },
+              })
+            }}
             tabById={state.tabById}
           />
         ) : (
           <>
-            <SidebarFavicon src={favicon} />
+            <span className="tabs-sidebar__favicon-cluster">
+              <SidebarFavicon src={favicon} />
+              <SidebarAudioIndicator
+                audible={tab.audible === true}
+                muted={tab.muted === true}
+                onToggleMuted={() => actions.toggleTabMuted(tab.tabId, tab.muted === true)}
+              />
+            </span>
             <span className="tabs-sidebar__title-cluster">
               <BrowserChromeTitleText
                 animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
@@ -121,7 +137,6 @@ export function TabsSidebarUngroupedTabRow({
                 className="tabs-sidebar__title"
                 title={tabTitle}
               />
-              <SidebarAudioIndicator audible={tab.audible === true} />
             </span>
           </>
         )}

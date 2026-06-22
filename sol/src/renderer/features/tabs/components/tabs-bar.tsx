@@ -939,6 +939,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                     />
                     <TabAudioIndicator
                       audible={childTab?.audible === true}
+                      muted={childTab?.muted === true}
                       className="tab-audio-indicator"
                     />
                   </button>
@@ -986,7 +987,11 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                 className="tab-title"
                 title={tabTitle}
               />
-              <TabAudioIndicator audible={tab.audible === true} className="tab-audio-indicator" />
+              <TabAudioIndicator
+                audible={tab.audible === true}
+                muted={tab.muted === true}
+                className="tab-audio-indicator"
+              />
             </span>
           </div>
         )}
@@ -4270,6 +4275,7 @@ export const TabsBar = memo(function TabsBar() {
                       />
                       <TabAudioIndicator
                         audible={childTab?.audible === true}
+                        muted={childTab?.muted === true}
                         className="tab-audio-indicator"
                       />
                     </div>
