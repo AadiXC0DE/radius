@@ -8030,7 +8030,8 @@ html, body, #app {
 }
 
 .browser-shell-skill-menu-title {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
   color: #525252;
@@ -8041,8 +8042,12 @@ html, body, #app {
   white-space: nowrap;
 }
 
+.browser-shell-skill-menu-title:has(+ .browser-shell-skill-menu-description) {
+  max-width: min(220px, 70%);
+}
+
 .browser-shell-skill-menu-description {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   color: #9f9f9f;
