@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-import { app } from 'electron'
+import * as electron from 'electron'
 
 import type { ChatAttachment, ChatAttachmentExtraction, ChatAttachmentKind } from '@inspector/contracts'
 import {
@@ -55,10 +55,13 @@ function safeFileName(name: string): string {
 
 function attachmentScratchRoot(): string {
   try {
-    return path.join(app.getPath('userData'), 'chat-attachments')
+    if (electron.app) {
+      return path.join(electron.app.getPath('userData'), 'chat-attachments')
+    }
   } catch {
     return path.join(os.tmpdir(), 'sol-chat-attachments')
   }
+  return path.join(os.tmpdir(), 'sol-chat-attachments')
 }
 
 async function ensureAttachmentDirectory(attachment: ChatAttachment): Promise<string> {

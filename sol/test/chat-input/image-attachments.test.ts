@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import {
   buildChatInputAttachmentFeature,
   getSupportedImageFilesFromDataTransfer,
+  isSupportedAttachmentFile,
   isSupportedImageFile,
   materializeImageAttachmentsForSend,
   stripTransientAttachmentData,
@@ -57,6 +58,11 @@ test('browser-shell attachment helper extracts supported files from DataTransfer
   } as unknown as DataTransfer
 
   assert.deepEqual(getSupportedImageFilesFromDataTransfer(dataTransfer), [pngFile, textFile, svgFile])
+})
+
+test('browser-shell attachment helper rejects archives until archive extraction is supported', () => {
+  assert.equal(isSupportedAttachmentFile(new File(['x'], 'bundle.zip', { type: 'application/zip' })), false)
+  assert.equal(isSupportedAttachmentFile(new File(['x'], 'notes.md', { type: 'text/markdown' })), true)
 })
 
 test('browser-shell image attachment helper strips transient data URLs', () => {

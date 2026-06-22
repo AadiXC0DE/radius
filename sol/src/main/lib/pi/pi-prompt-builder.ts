@@ -125,6 +125,15 @@ function collectCurrentTurnAttachments(request: BrowserShellChatStartRequest): C
   return result
 }
 
+function isAgentFileAttachment(attachment: ChatAttachment): boolean {
+  const kind = classifyChatAttachmentKind({
+    originalName: attachment.originalName,
+    mimeType: attachment.mimeType,
+    attachmentKind: attachment.attachmentKind,
+  })
+  return !isImageAttachmentKind(kind, attachment.mimeType)
+}
+
 async function currentTurnImages(attachments: readonly ChatAttachment[]): Promise<{
   images: PreparedImageAttachment[]
   parts: PiPromptFilePart[]
@@ -616,8 +625,9 @@ export async function preparePiPrompt(
   ].filter((part): part is string => Boolean(part?.trim()))
 
   const currentTurnAttachments = collectCurrentTurnAttachments(request)
+  const currentTurnFileAttachments = currentTurnAttachments.filter(isAgentFileAttachment)
   const [fileAttachmentResult, imageResult] = await Promise.all([
-    prepareFileAttachmentsForAgent(currentTurnAttachments),
+    prepareFileAttachmentsForAgent(currentTurnFileAttachments),
     currentTurnImages(currentTurnAttachments),
   ])
   const attachedFilesContext = buildAttachedFilesPromptBlock(fileAttachmentResult.files)
@@ -626,7 +636,7 @@ export async function preparePiPrompt(
     ...imageResult.sourceTextParts,
     attachedFilesContext,
     ...contexts,
-  ].join('\n\n')
+  ].filter((part): part is string => Boolean(part?.trim())).join('\n\n')
   const system = [extractSystemText(request), memoryContext, selectedSkillContext]
     .filter((part): part is string => Boolean(part?.trim()))
     .join('\n\n')

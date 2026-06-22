@@ -110,14 +110,6 @@ export const ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES = [
   '.xlsx',
   '.xlsm',
   '.xls',
-  '.zip',
-  '.tar',
-  '.tgz',
-  '.gz',
-  '.bz2',
-  '.xz',
-  '.7z',
-  '.rar',
 ].join(',')
 
 function extensionKind(fileName: string): ChatAttachmentKind | null {
@@ -180,7 +172,8 @@ export function isSupportedBrowserShellAttachment(input: {
   mimeType?: string | null
   attachmentKind?: ChatAttachmentKind | null
 }): boolean {
-  return classifyChatAttachmentKind(input) !== 'unknown'
+  const kind = classifyChatAttachmentKind(input)
+  return kind !== 'unknown' && kind !== 'archive'
 }
 
 export function isImageAttachmentKind(kind?: ChatAttachmentKind | null, mimeType?: string | null): boolean {

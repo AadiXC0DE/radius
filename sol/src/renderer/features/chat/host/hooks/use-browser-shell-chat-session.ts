@@ -331,8 +331,7 @@ function useBoundChatSession(
       // 3. Build the body the backend expects, then merge in the host
       //    runtime/context bits.
       const merged = mergeOptionsWithHostBody(buildResubmitSendOptions(body), chatContext)
-      const { preflight: ignoredPreflightFlag, ...mergedForPreflight } = merged
-      void ignoredPreflightFlag
+      const { preflight: _preflight, ...mergedForPreflight } = merged
 
       // 4. Send.
       await baseSession.sendMessageWithPreflight(
