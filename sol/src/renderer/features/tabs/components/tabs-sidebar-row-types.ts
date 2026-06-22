@@ -77,6 +77,15 @@ export type TabsSidebarRowActions = {
 
 export type TabsSidebarRowDragHandlers = {
   groupHeaderPointerDown: (event: ReactPointerEvent<HTMLElement>, group: TabGroup) => void
-  groupTabPointerDown: (event: ReactPointerEvent<HTMLElement>, group: TabGroup, entry: TabSlotEntry) => void
-  ungroupedTabPointerDown: (event: ReactPointerEvent<HTMLElement>, entry: TabSlotEntry) => void
+  groupTabPointerDown: (
+    event: ReactPointerEvent<HTMLElement>,
+    group: TabGroup,
+    entry: TabSlotEntry,
+    options?: { selectTab?: { tabId: number; options?: BrowserTabSelectionOptions } },
+  ) => void
+  ungroupedTabPointerDown: (
+    event: ReactPointerEvent<HTMLElement>,
+    entry: TabSlotEntry,
+    options?: { selectTab?: { tabId: number; options?: BrowserTabSelectionOptions } },
+  ) => void
 }

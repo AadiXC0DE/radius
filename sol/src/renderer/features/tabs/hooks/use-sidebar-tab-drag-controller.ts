@@ -14,7 +14,10 @@ import {
 } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
 import type { SidebarSourceGroupPlaceholder } from '@renderer/features/tabs/lib/sidebar-layout-model'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
-import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
+import type {
+  BrowserTab,
+  BrowserTabSelectionOptions,
+} from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 
 type SidebarTabHoverController = {
@@ -68,10 +71,17 @@ type UseSidebarTabDragControllerOptions = {
     dragSourceGroupPlaceholder?: SidebarSourceGroupPlaceholder | null
   }) => void
   readNormalSidebarSlotScreenRect: (top?: number) => { x: number; y: number; width: number; height: number } | null
-  setActiveTab: (tabId: number) => Promise<void>
+  setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => Promise<void>
   tabElementRefs: RefObject<Map<number, HTMLElement>>
   tabHoverCard: SidebarTabHoverController
   tabs: readonly BrowserTab[]
+}
+
+type SidebarTabPointerDownOptions = {
+  selectTab?: {
+    options?: BrowserTabSelectionOptions
+    tabId: number
+  }
 }
 
 export function useSidebarTabDragController({
@@ -86,22 +96,28 @@ export function useSidebarTabDragController({
 }: UseSidebarTabDragControllerOptions) {
   const dragSessionRef = useRef<SidebarTabDragSession | null>(null)
   const selectTabSynchronously = useCallback(
-    (tabId: number) => {
+    (tabId: number, options?: BrowserTabSelectionOptions) => {
       flushSync(() => {
-        void setActiveTab(tabId)
+        void setActiveTab(tabId, options)
       })
     },
     [setActiveTab],
   )
 
   const handleGroupTabPointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLElement>, group: TabGroup, entry: TabSlotEntry) => {
+    (
+      event: ReactPointerEvent<HTMLElement>,
+      group: TabGroup,
+      entry: TabSlotEntry,
+      options: SidebarTabPointerDownOptions = {},
+    ) => {
       if (event.button !== 0) return
       tabHoverCard.hide()
       const tab = entry.tab
+      const selection = options.selectTab ?? { tabId: tab.tabId }
       const tabElement = tabElementRefs.current.get(tab.tabId) ?? null
       const tabRect = readPointerDownTabRect(event, tabElement)
-      selectTabSynchronously(tab.tabId)
+      selectTabSynchronously(selection.tabId, selection.options)
       const sourceGroupPlaceholder = buildSidebarDragSourceGroupPlaceholder({
         group,
         leaves: entry.leaves,
@@ -126,6 +142,7 @@ export function useSidebarTabDragController({
         },
         tabElementFound: Boolean(tabElement),
         tabId: tab.tabId,
+        selectedTabId: selection.tabId,
         tabIndexInTabs: tabs.findIndex((candidate) => candidate.tabId === tab.tabId),
         tabRect: summarizeDomRect(tabRect),
         totalTabs: tabs.length,
@@ -174,13 +191,18 @@ export function useSidebarTabDragController({
   )
 
   const handleUngroupedTabPointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLElement>, entry: TabSlotEntry) => {
+    (
+      event: ReactPointerEvent<HTMLElement>,
+      entry: TabSlotEntry,
+      options: SidebarTabPointerDownOptions = {},
+    ) => {
       if (event.button !== 0) return
       tabHoverCard.hide()
       const tab = entry.tab
+      const selection = options.selectTab ?? { tabId: tab.tabId }
       const tabElement = tabElementRefs.current.get(tab.tabId) ?? null
       const tabRect = readPointerDownTabRect(event, tabElement)
-      selectTabSynchronously(tab.tabId)
+      selectTabSynchronously(selection.tabId, selection.options)
       onBeforeDragStart({
         activeDrag: {
           draggedTabIds: entry.leaves.map((leaf) => leaf.tabId),
@@ -196,6 +218,7 @@ export function useSidebarTabDragController({
         ),
         tabElementFound: Boolean(tabElement),
         tabId: tab.tabId,
+        selectedTabId: selection.tabId,
         tabIndexInTabs: tabs.findIndex((candidate) => candidate.tabId === tab.tabId),
         tabRect: summarizeDomRect(tabRect),
         totalTabs: tabs.length,
