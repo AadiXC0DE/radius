@@ -138,6 +138,7 @@ import {
   type ActiveGuestFocusMode,
   type ActiveGuestFocusReason,
 } from '@renderer/features/tabs/lib/active-guest-focus'
+import { focusTerminalContentView } from '@renderer/features/tabs/lib/terminal-contentview-focus'
 import type { BrowserPopupOpenEvent } from '@renderer/features/tabs/popups/popup-events'
 import type {
   BrowserTabDisplayMetadata,
@@ -1442,7 +1443,9 @@ export function useContentViewRuntime(options: {
   const [terminalShortcutFocusTabId, setTerminalShortcutFocusTabId] = React.useState<number | null>(null)
   const terminalShortcutFocusTabIdRef = React.useRef<number | null>(null)
   terminalShortcutFocusTabIdRef.current = terminalShortcutFocusTabId
-  const openUrlInSplitRef = React.useRef<((url: string) => Promise<number | null>) | null>(null)
+  const openUrlInSplitRef = React.useRef<(
+    (url: string, options?: { anchorTabId?: number | null }) => Promise<number | null>
+  ) | null>(null)
   const didAttemptRestoreRef = React.useRef(false)
   const restoreInFlightRef = React.useRef(false)
   const hostedPrintPreviewIdsRef = React.useRef<Set<number>>(new Set())
@@ -1523,7 +1526,11 @@ export function useContentViewRuntime(options: {
       }
 
       const activeContentView = activeContentViewRegistry.getActive()
-      const focusedGuest = focusContentViewGuest(activeContentView)
+      const focusedGuest = focusTerminalContentView(
+        activeContentView,
+        request.targetUrl,
+        { expectedWebContentsId: request.targetTabId ?? activeTabIdNow },
+      ) || focusContentViewGuest(activeContentView)
       recordBenchmarkEvent('activeGuestFocus.attempt', {
         activeTabId: activeTabIdNow,
         focusedGuest,
@@ -2663,7 +2670,7 @@ export function useContentViewRuntime(options: {
         state: newtabCommandStateRef.current,
         onOpenUrl: (url, options) => openUrlInActiveTab(activeWebContents, url, options),
         onOpenUrlInSplit: (url) => {
-                    void openUrlInSplitRef.current?.(url)
+          void openUrlInSplitRef.current?.(url, { anchorTabId: activeWebContents.id })
         },
         onCloseBrowserTab: ({ browserTabId }) => {
           closeBrowserTabFromInternalPageRef.current?.(browserTabId)
@@ -2763,22 +2770,42 @@ export function useContentViewRuntime(options: {
   ])
 
   React.useEffect(() => {
-    const activeWebContents = getActiveWebContents()
-    if (!activeWebContents) return
     let disposed = false
-    let unsubscribeNewtabCommands = () => {}
-    const newtabCommands = buildNewtabCommands(activeWebContents)
+    const pending = new Set<WebContentsHandle>()
+    const unsubscribers = new Map<WebContentsHandle, () => void>()
 
-    void newtabCommands.subscribe().then((unsubscribe) => {
-      if (disposed) return
-      unsubscribeNewtabCommands = unsubscribe
-    })
+    const subscribeWebContents = (webContents: WebContentsHandle) => {
+      if (pending.has(webContents) || unsubscribers.has(webContents)) return
+      pending.add(webContents)
+      const newtabCommands = buildNewtabCommands(webContents)
+      void newtabCommands.subscribe().then((unsubscribe) => {
+        pending.delete(webContents)
+        if (disposed || !manager.has(webContents)) {
+          unsubscribe()
+          return
+        }
+        unsubscribers.set(webContents, unsubscribe)
+      })
+    }
+
+    const unsubscribeWebContents = (webContents: WebContentsHandle) => {
+      pending.delete(webContents)
+      unsubscribers.get(webContents)?.()
+      unsubscribers.delete(webContents)
+    }
+
+    for (const webContents of manager.list()) subscribeWebContents(webContents)
+    const offTabAdded = manager.onTabAdded(subscribeWebContents)
+    const offTabRemoved = manager.onTabRemoved(unsubscribeWebContents)
 
     return () => {
       disposed = true
-      unsubscribeNewtabCommands()
+      offTabAdded()
+      offTabRemoved()
+      for (const unsubscribe of unsubscribers.values()) unsubscribe()
+      unsubscribers.clear()
     }
-  }, [activeTabId, buildNewtabCommands, getActiveWebContents])
+  }, [buildNewtabCommands, manager])
 
   const consumePendingTearOutAdoption = React.useCallback(async () => {
     if (!webContentsReady) return
@@ -4153,9 +4180,21 @@ export function useContentViewRuntime(options: {
   )
 
   const splitTabWithUrl = React.useCallback(
-    async (rawValue: string, direction: SplitDirection = 'right') => {
+    async (
+      rawValue: string,
+      direction: SplitDirection = 'right',
+      options?: { anchorTabId?: number | null },
+    ) => {
       const initialLayout = tabSlotsRef.current
-      const anchorTabId = getFocusedLeaf(initialLayout)?.tabId ?? activeTabIdRef.current
+      const requestedAnchorTabId =
+        typeof options?.anchorTabId === 'number' &&
+        findSlotContainingTab(initialLayout, options.anchorTabId)
+          ? options.anchorTabId
+          : null
+      const anchorTabId = requestedAnchorTabId ?? getFocusedLeaf(initialLayout)?.tabId ?? activeTabIdRef.current
+      const sourceLayout = anchorTabId !== null
+        ? setActiveTabSlot(initialLayout, anchorTabId)
+        : initialLayout
       markSplitLayoutMutationQuietWindow()
       const wc = await createInactiveTabForSplit(buildSplitTabUrl(rawValue))
       if (wc === null) {
@@ -4163,7 +4202,7 @@ export function useContentViewRuntime(options: {
       }
       const tabId = wc.id
       if (anchorTabId !== null) {
-        const nextLayout = splitFocusedCellWithTab(tabSlotsRef.current, tabId, direction)
+        const nextLayout = splitFocusedCellWithTab(sourceLayout, tabId, direction)
         commitSplitLayoutBeforeNative(nextLayout, tabId, anchorTabId)
       } else {
         activeTabIdRef.current = tabId
@@ -4220,9 +4259,12 @@ export function useContentViewRuntime(options: {
       // Focus the bound native guest before React/native tab-state churn so
       // the pointer sequence that activated this split cell still reaches it.
       const focusedContentView = activeContentViewRegistry.getCell(cellId)
-      const focusedGuest = typeof focusedContentView?.focusGuest === 'function'
-        ? focusedContentView.focusGuest()
-        : false
+      const targetHandle = handles.find((handle) => handle.id === targetTabId) as BrowserWebContentsHandle | undefined
+      const focusedGuest = focusTerminalContentView(
+        focusedContentView ?? targetHandle,
+        targetHandle?.url ?? null,
+        { expectedWebContentsId: targetTabId },
+      ) || focusContentViewGuest(focusedContentView)
       recordBenchmarkEvent('focusSplitCell.focusGuest', {
         cellId,
         focusedGuest,

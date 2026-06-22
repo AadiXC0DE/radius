@@ -409,6 +409,47 @@ test('Corona terminal subscriptions use explicit unsubscribe', async () => {
   }
 })
 
+test('Corona terminal API preserves direct contentview preload terminal on Sol Core pages', async () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    let directTerminalSubscribeCount = 0
+    const directTerminal = {
+      onData: () => {
+        directTerminalSubscribeCount += 1
+        return () => {}
+      },
+    }
+    installedShimWindow().browserShell = {
+      terminal: directTerminal,
+    }
+
+    installSolCoreSurfaceBrowserShellShim()
+    const corona = installedChromeCorona()
+    const terminal = corona.terminal as {
+      onData: (terminalId: string, callback: (payload: unknown) => void) => () => void
+    }
+
+    assert.notEqual(installedShimWindow().browserShell?.terminal, terminal)
+    assert.equal(installedShimWindow().browserShell?.terminal, directTerminal)
+
+    const unsubscribe = terminal.onData('terminal-1', () => {})
+    await waitForMicrotasks()
+    unsubscribe()
+
+    const subscribeRequests = page.posted.filter((entry) => entry.channel === SOL_CORE_API_SUBSCRIBE_CHANNEL)
+    assert.equal(subscribeRequests.length, 1)
+    assert.equal(directTerminalSubscribeCount, 0)
+
+    const directUnsubscribe = (installedShimWindow().browserShell?.terminal as typeof directTerminal)
+      .onData('terminal-1', () => {})
+    directUnsubscribe()
+    assert.equal(directTerminalSubscribeCount, 1)
+  } finally {
+    restoreWindow()
+  }
+})
+
 test('Corona capabilities and typed errors are surfaced through the SDK', async () => {
   const page = createFakeContentViewPage()
   const restoreWindow = installFakeWindow(page)
