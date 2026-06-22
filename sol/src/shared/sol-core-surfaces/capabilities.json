@@ -122,6 +122,11 @@
         "tabs.openSavedGroup",
         "tabs.removeSavedGroup"
       ],
+      "credentials": [
+        "credentials.getSuggestions",
+        "credentials.choose",
+        "credentials.fill"
+      ],
       "windowsRead": [
         "windows.getSnapshot",
         "windows.list",
@@ -265,6 +270,7 @@
         "views",
         "tabsRead",
         "tabsMutate",
+        "credentials",
         "windowsRead",
         "windowsMutate",
         "profilesRead",

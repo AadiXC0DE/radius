@@ -136,7 +136,7 @@ test('Sol Core internal page metadata is stamped from user-facing aliases', () =
   }))
 })
 
-test('downloads stay on the Chrome-owned route', () => {
+test('downloads stay on the Chrome-owned WebUI route', () => {
   assert.equal(CHROME_DOWNLOADS_URL, 'chrome://downloads')
   assert.equal(DOWNLOADS_URL, CHROME_DOWNLOADS_URL)
   assert.equal(resolveInternalPageAlias('chrome://downloads'), 'chrome://downloads')

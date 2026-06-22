@@ -28,6 +28,9 @@ import {
   isSolCoreHostApiPathAllowedForSurface,
 } from '../../src/renderer/features/sol-core-surfaces/host-api-capabilities'
 import {
+  invokeSolCoreBrowserShellPath,
+} from '../../src/renderer/features/sol-core-surfaces/host-api-dispatch'
+import {
   SOL_CORE_API_EVENT_CHANNEL,
   SOL_CORE_API_REQUEST_CHANNEL,
   SOL_CORE_API_RESPONSE_CHANNEL,
@@ -85,6 +88,10 @@ const chatCommandBridgeSource = readFileSync(
 )
 const solCoreSurfaceCapabilitiesSource = readFileSync(
   resolve(repoRoot, 'src/shared/sol-core-surfaces/capabilities.ts'),
+  'utf8',
+)
+const solCoreSurfacesSource = readFileSync(
+  resolve(repoRoot, 'src/shared/sol-core-surfaces/surfaces.json'),
   'utf8',
 )
 const solCoreSurfaceCapabilitiesConfigSource = readFileSync(
@@ -212,8 +219,8 @@ test('Sol core extension manifest declares stable identity and surface metadata'
   assert.match(buildScriptSource, /sol-core-contentview-bridge\.js/)
   assert.match(buildScriptSource, /sol-core-theme-bootstrap\.js/)
   assert.match(buildScriptSource, /sol-core-contentview-preload\.js/)
-  assert.doesNotMatch(buildScriptSource, /name: 'downloads'/)
-  assert.doesNotMatch(buildScriptSource, /sol\.downloads/)
+  assert.doesNotMatch(solCoreSurfacesSource, /"name": "downloads"/)
+  assert.doesNotMatch(solCoreSurfacesSource, /"sol\.downloads"/)
 })
 
 test('Sol Core surface bridge scripts live beside the surface manifest', () => {
@@ -280,14 +287,22 @@ test('sol.json parser builds extension surface URLs with query and hash', () => 
         restore: 'restorable',
         requiredPermissions: ['sol.terminal', 'sol.workspace'],
       },
+      diffs: {
+        path: 'pages/diffs/index.html',
+        title: 'Diffs',
+        placements: ['tab', 'dock'],
+        restore: 'restorable',
+        requiredPermissions: ['sol.diffs', 'sol.workspace'],
+      },
     },
-    permissions: ['sol.chat', 'sol.terminal', 'sol.workspace'],
+    permissions: ['sol.chat', 'sol.terminal', 'sol.diffs', 'sol.workspace'],
   })
 
   assert.ok(manifest)
   assert.deepEqual(manifest.surfaces.chat.requiredPermissions, ['sol.chat', 'sol.terminal', 'sol.workspace'])
   assert.deepEqual(manifest.surfaces.chat.placements, ['tab', 'split'])
   assert.deepEqual(manifest.surfaces.terminal.placements, ['tab', 'split', 'dock', 'popout'])
+  assert.deepEqual(manifest.surfaces.diffs.requiredPermissions, ['sol.diffs', 'sol.workspace'])
   assert.equal(
     buildSolExtensionSurfaceUrl(SOL_CORE_EXTENSION_ID, manifest, 'chat', {
       query: { id: 'chat:abc 123', ignored: null },
@@ -301,10 +316,13 @@ test('sol.json parser builds extension surface URLs with query and hash', () => 
     }),
     'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html?scopeId=scope-1',
   )
-  assert.equal(buildSolExtensionSurfaceUrl(SOL_CORE_EXTENSION_ID, manifest, 'downloads'), null)
+  assert.equal(
+    buildSolExtensionSurfaceUrl(SOL_CORE_EXTENSION_ID, manifest, 'diffs'),
+    'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html',
+  )
 })
 
-test('Sol core surface registry is focused on chat, terminal, and diffs', () => {
+test('Sol core surface registry includes first-party tab surfaces', () => {
   assert.equal(isSolCoreSurfaceName('chat'), true)
   assert.equal(isSolCoreSurfaceName('terminal'), true)
   assert.equal(isSolCoreSurfaceName('diffs'), true)
@@ -316,6 +334,7 @@ test('Sol core surface registry is focused on chat, terminal, and diffs', () => 
     }),
     'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html?projectPath=%2Frepo%2Fapp&mode=branch',
   )
+  assert.equal(buildSolCoreExtensionSurfaceUrl('downloads'), null)
 })
 
 test('Sol core surface URLs round-trip chat, terminal, and diffs payloads', () => {
@@ -413,9 +432,12 @@ test('Sol Core API paths are scoped to their first-party surface', () => {
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"runtime\.onSurfaceStateChanged"/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"capabilities\.require"/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"agent\.hydrateConversation"/)
+  assert.match(solCoreSurfaceCapabilitiesConfigSource, /"credentials\.getSuggestions"/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"projectGitTelemetry"/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"debugLog\.record"/)
   assert.match(solCoreSurfaceCapabilitiesConfigSource, /"skills.onChanged"/)
+  assert.doesNotMatch(solCoreSurfaceCapabilitiesConfigSource, /"downloads\.list"/)
+  assert.doesNotMatch(solCoreSurfaceCapabilitiesConfigSource, /"downloads\.onUpdated"/)
 
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'runtime.getContext', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'runtime.getSurfaceState', 'request'), true)
@@ -430,6 +452,7 @@ test('Sol Core API paths are scoped to their first-party surface', () => {
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'projectGit.onChanged', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'settings.getPreferences', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'settings.onPreferencesUpdated', 'subscription'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'credentials.getSuggestions', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'terminal.start', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'terminal.onData', 'subscription'), false)
 
@@ -444,12 +467,16 @@ test('Sol Core API paths are scoped to their first-party surface', () => {
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'debugLog.record', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'projectGit.onChanged', 'subscription'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'settings.getPreferences', 'request'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('terminal', 'credentials.getSuggestions', 'request'), false)
 
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'runtime.getContext', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'runtime.onSurfaceStateChanged', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'agent.hydrateConversation', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'agent.turnEvents', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'profiles.list', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'credentials.getSuggestions', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'credentials.choose', 'request'), true)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'credentials.fill', 'request'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'projectGit.status', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'debugLog.record', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'terminal.start', 'request'), true)
@@ -458,6 +485,91 @@ test('Sol Core API paths are scoped to their first-party surface', () => {
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'settings.getPreferences', 'request'), false)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'terminal.onData', 'subscription'), true)
   assert.equal(isSolCoreHostApiPathAllowedForSurface('chat', 'skills.onChanged', 'subscription'), true)
+
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'downloads.list', 'request'), false)
+  assert.equal(isSolCoreHostApiPathAllowedForSurface('diffs', 'downloads.onUpdated', 'subscription'), false)
+})
+
+test('Corona credentials host path delegates refs to native and remains fill-only', async () => {
+  const fillRequests: unknown[] = []
+  const chooseRequests: unknown[] = []
+  const suggestion = {
+    id: 'credential-ref:native-choice',
+    kind: 'password',
+    username: 'quentin@example.test',
+    site: 'example.test',
+  }
+  const restoreWindow = installFakeBrowserShell({
+    browserShell: {
+      nativeBrowser: {
+        getTabsSnapshot: async () => ({
+          tabs: [{ id: 7, url: 'https://example.test/login' }],
+          surfaceTabs: [],
+          groups: [],
+          windowId: 1,
+        }),
+        getCredentialSuggestions: async () => ({ suggestions: [suggestion] }),
+        chooseCredential: async (request: unknown) => {
+          chooseRequests.push(request)
+          return {
+            credentialRef: 'credential-ref:native-choice',
+            username: 'quentin@example.test',
+          }
+        },
+        fillCredential: async (request: unknown) => {
+          fillRequests.push(request)
+          return { success: true, filledFields: ['password'] }
+        },
+      },
+    },
+  })
+  try {
+    const scope = {
+      surfaceName: 'chat',
+      chatConversationId: 'chat:abc',
+      href: 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html?id=chat%3Aabc',
+    } as const
+    assert.deepEqual(
+      await invokeSolCoreBrowserShellPath('credentials.getSuggestions', [{ tabId: 7, reason: 'login' }], scope),
+      { suggestions: [suggestion] },
+    )
+    const choice = await invokeSolCoreBrowserShellPath(
+      'credentials.choose',
+      [{ tabId: 7, suggestionId: 'credential-ref:native-choice' }],
+      scope,
+    ) as { credentialRef: string; username: string }
+    assert.equal(choice.username, 'quentin@example.test')
+    assert.equal(choice.credentialRef, 'credential-ref:native-choice')
+
+    assert.deepEqual(
+      await invokeSolCoreBrowserShellPath(
+        'credentials.fill',
+        [{
+          tabId: 7,
+          credentialRef: choice.credentialRef,
+          suggestionId: 'attempted-other-row',
+          fieldHint: 'password',
+          submit: true,
+          password: 'must-not-cross-native-browser',
+        }],
+        scope,
+      ),
+      { success: true, filledFields: ['password'] },
+    )
+    assert.deepEqual(chooseRequests, [{
+      tabId: 7,
+      suggestionId: 'credential-ref:native-choice',
+    }])
+    assert.deepEqual(fillRequests, [{
+      tabId: 7,
+      credentialRef: 'credential-ref:native-choice',
+      suggestionId: 'attempted-other-row',
+      fieldHint: 'password',
+      submit: true,
+    }])
+  } finally {
+    restoreWindow()
+  }
 })
 
 test('Sol Core surface host API bridge waits for extension contentview readiness', () => {
@@ -539,6 +651,50 @@ test('Sol Core surface host API bridge delegates generic lifecycle plumbing to E
 
   cleanup()
   assert.equal(platformCleanupCalled, true)
+})
+
+test('Sol Core surface platform API authorizes against the live URL when page info is stale', async () => {
+  const diffsUrl = buildSolCoreExtensionSurfaceUrl('diffs') ?? ''
+  const chatUrl = buildSolCoreExtensionSurfaceUrl('chat') ?? ''
+  assert.ok(diffsUrl)
+  assert.ok(chatUrl)
+
+  const { wc } = createFakeSolCoreWebContents(diffsUrl)
+  const installs: unknown[] = []
+  ;(wc as typeof wc & { platformApis?: unknown }).platformApis = {
+    install(options: unknown) {
+      installs.push(options)
+      return () => {}
+    },
+  }
+
+  const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+  const options = installs[0] as {
+    resolveContext(input: { webContents: unknown; page: Record<string, unknown> | null }): Promise<Record<string, unknown>> | Record<string, unknown>
+    getCapabilities(context: Record<string, unknown>): { actions: string[] }
+    isAllowed(path: string, kind: 'request' | 'subscription', context: Record<string, unknown>, capabilities: unknown): boolean
+  }
+
+  const staleChatPageInfo = {
+    scheme: 'chrome-extension',
+    url: chatUrl,
+    path: '/pages/chat/index.html',
+    pattern: '/pages/chat/index.html',
+    params: {},
+    query: {},
+    allowedEmbedderChannels: [],
+    allowedPageChannels: [],
+  }
+  const context = await options.resolveContext({ webContents: wc, page: staleChatPageInfo })
+  assert.equal(context.surfaceName, 'diffs')
+  assert.equal(context.authorizationSource, 'url')
+
+  const capabilities = options.getCapabilities(context)
+  assert.equal(capabilities.actions.includes('projectGit.status'), true)
+  assert.equal(options.isAllowed('projectGit.status', 'request', context, capabilities), true)
+  assert.equal(options.isAllowed('chat.hydrateConversation', 'request', context, capabilities), false)
+
+  cleanup()
 })
 
 test('Sol Core surface host API bridge recognizes restored Diffs display aliases', async () => {

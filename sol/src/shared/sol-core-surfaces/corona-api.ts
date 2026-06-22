@@ -140,6 +140,31 @@ export type CoronaPermissionResult = {
   reason?: string
 }
 
+export type CoronaCredentialSuggestion = {
+  id: string
+  kind: 'password'
+  username: string
+  displayName?: string
+  site: string
+  source?: 'profile' | 'account' | 'system'
+  locked?: boolean
+}
+
+export type CoronaCredentialSuggestionsResult = {
+  suggestions: CoronaCredentialSuggestion[]
+}
+
+export type CoronaCredentialChoice = {
+  credentialRef: string
+  username: string
+}
+
+export type CoronaCredentialFillResult = {
+  success: boolean
+  reason?: string
+  filledFields?: Array<'username' | 'password'>
+}
+
 export type CoronaLiveState<T> = {
   getSnapshot(): Promise<T>
   subscribe(callback: (snapshot: T) => void): () => void
@@ -238,6 +263,13 @@ export const CORONA_DOMAIN_REGISTRY = {
     },
     subscriptions: {
       onChanged: 'tabs.onChanged',
+    },
+  },
+  credentials: {
+    actions: {
+      getSuggestions: 'credentials.getSuggestions',
+      choose: 'credentials.choose',
+      fill: 'credentials.fill',
     },
   },
   windows: {
@@ -486,14 +518,14 @@ export function hasCoronaRegistryPath(path: string, kind?: CoronaRegistryPathKin
 export function allCoronaRegistryPaths(kind: CoronaRegistryPathKind): string[] {
   const paths: string[] = []
   for (const registration of Object.values(CORONA_DOMAIN_REGISTRY)) {
-    const values = registration[kind]
+    const values = registration[kind] as Record<string, string> | undefined
     if (values) paths.push(...Object.values(values))
   }
   return [...new Set(paths)].sort()
 }
 
 export function allCoronaStateDomains(): string[] {
-  return Object.entries(CORONA_DOMAIN_REGISTRY)
+  return (Object.entries(CORONA_DOMAIN_REGISTRY) as Array<[string, CoronaDomainRegistration]>)
     .filter(([, registration]) => Boolean(registration.state))
     .map(([domain]) => domain)
     .sort()

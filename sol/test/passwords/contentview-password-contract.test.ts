@@ -5,12 +5,22 @@ import { resolve } from 'node:path'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
 
+function resolveBrowserShellSource(path: string): string {
+  const primary = resolve(repoRoot, path)
+  if (existsSync(primary)) return primary
+  if (path.startsWith('../src/')) {
+    const electronDev = resolve(repoRoot, '../electron-dev/src', path.slice('../src/'.length))
+    if (existsSync(electronDev)) return electronDev
+  }
+  return primary
+}
+
 function readBrowserShellSource(path: string): string {
-  return readFileSync(resolve(repoRoot, path), 'utf8')
+  return readFileSync(resolveBrowserShellSource(path), 'utf8')
 }
 
 function skipWhenSourceMissing(path: string): string | false {
-  return existsSync(resolve(repoRoot, path))
+  return existsSync(resolveBrowserShellSource(path))
     ? false
     : 'Full Electron/Chromium source checkout is not available in this workspace.'
 }
@@ -152,11 +162,44 @@ test('native autofill handoff is browser-owned and opaque', {
 }, () => {
   const clientHeader = readBrowserShellSource('../src/electron/shell/browser/electron_content_autofill_client.h')
   const clientSource = readBrowserShellSource('../src/electron/shell/browser/electron_content_autofill_client.cc')
+  const passwordClientHeader = readBrowserShellSource(
+    '../src/electron/shell/browser/password_manager/electron_password_manager_client.h',
+  )
+  const passwordClientSource = readBrowserShellSource(
+    '../src/electron/shell/browser/password_manager/electron_password_manager_client.cc',
+  )
+  const passwordAutofillManagerSource = readBrowserShellSource(
+    '../src/components/password_manager/core/browser/password_autofill_manager.cc',
+  )
+  const passwordDriverHeader = readBrowserShellSource(
+    '../src/components/password_manager/core/browser/password_manager_driver.h',
+  )
+  const autofillAgentMojom = readBrowserShellSource(
+    '../src/components/autofill/content/common/mojom/autofill_agent.mojom',
+  )
+  const autofillAgentSource = readBrowserShellSource(
+    '../src/components/autofill/content/renderer/password_autofill_agent.cc',
+  )
   const webContentsSource = readBrowserShellSource('../src/electron/shell/browser/api/electron_api_web_contents.cc')
 
   assert.match(clientHeader, /GetAutofillHandoffState\(\) const/)
   assert.match(clientHeader, /AcceptAutofillSuggestionForHandoff/)
   assert.match(clientHeader, /FillBestMatchingPasswordForHandoff/)
+  assert.match(passwordClientHeader, /GetCredentialSuggestionsForHandoff/)
+  assert.match(passwordClientHeader, /ChooseCredentialForHandoff/)
+  assert.match(passwordClientHeader, /FillCredentialForHandoff/)
+  assert.match(passwordClientSource, /PasswordFormDigest/)
+  assert.match(passwordClientSource, /credential-ref:/)
+  assert.match(passwordClientSource, /driver->TriggerFormSubmission\(\)/)
+  assert.match(passwordClientSource, /CanFillSuggestionForHandoff/)
+  assert.match(passwordClientSource, /FillSuggestionForHandoff/)
+  assert.match(passwordAutofillManagerSource, /FillSuggestionWithCallback/)
+  assert.match(passwordAutofillManagerSource, /OnPasswordCredentialSuggestionAcceptedForHandoff/)
+  assert.match(passwordDriverHeader, /virtual void TriggerFormSubmission\(\) \{\}/)
+  assert.doesNotMatch(passwordDriverHeader, /BUILDFLAG\(IS_ANDROID\)[\s\S]{0,120}TriggerFormSubmission/)
+  assert.match(autofillAgentMojom, /TriggerFormSubmission\(\);/)
+  assert.doesNotMatch(autofillAgentMojom, /\[EnableIf=is_android\][\s\S]{0,80}TriggerFormSubmission/)
+  assert.match(autofillAgentSource, /input\.DispatchSimulatedEnter\(\)/)
   assert.match(clientSource, /base::UnguessableToken::Create\(\)\.ToString\(\)/)
   assert.match(clientSource, /current_handoff_suggestion_id_to_index_/)
   assert.match(clientSource, /delegate->DidAcceptSuggestion\(suggestion, metadata\)/)
@@ -164,6 +207,9 @@ test('native autofill handoff is browser-owned and opaque', {
   assert.match(webContentsSource, /SetMethod\("_autofillState", &WebContents::GetAutofillState\)/)
   assert.match(webContentsSource, /SetMethod\("_autofillAccept", &WebContents::AcceptAutofillSuggestion\)/)
   assert.match(webContentsSource, /SetMethod\("_passwordsFillBestMatch",/)
+  assert.match(webContentsSource, /SetMethod\("_credentialsGetSuggestions",/)
+  assert.match(webContentsSource, /SetMethod\("_credentialsChoose",/)
+  assert.match(webContentsSource, /SetMethod\("_credentialsFill",/)
   assert.doesNotMatch(webContentsSource, /SetMethod\("autofillState"/)
   assert.doesNotMatch(webContentsSource, /SetMethod\("passwordsFillBestMatch"/)
 })

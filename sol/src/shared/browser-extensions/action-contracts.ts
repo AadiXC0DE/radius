@@ -5,6 +5,8 @@ export const EXTENSION_ACTIONS_EXECUTE_CHANNEL = 'browser-shell:extensions:actio
 export const EXTENSION_ACTIONS_SHOW_POPUP_CHANNEL = 'browser-shell:extensions:actions:show-popup'
 export const EXTENSION_ACTIONS_HIDE_POPUP_CHANNEL = 'browser-shell:extensions:actions:hide-popup'
 export const EXTENSION_ACTIONS_INSPECT_POPUP_CHANNEL = 'browser-shell:extensions:actions:inspect-popup'
+export const EXTENSION_ACTIONS_SET_PINNED_CHANNEL = 'browser-shell:extensions:actions:set-pinned'
+export const EXTENSION_ACTIONS_SHOW_MENU_CHANNEL = 'browser-shell:extensions:actions:show-menu'
 export const EXTENSION_ACTIONS_SHOW_CONTEXT_MENU_CHANNEL =
   'browser-shell:extensions:actions:show-context-menu'
 export const EXTENSION_ACTIONS_CHANGED_EVENT = 'browser-shell:extensions:actions:changed'
@@ -35,6 +37,8 @@ export interface BrowserShellExtensionActionMetadata {
   title: string
   enabled: boolean
   visible: boolean
+  pinned: boolean
+  toolbarOrder: number
   badgeText: string
   badgeBackgroundColor: [number, number, number, number]
   badgeTextColor: [number, number, number, number]
@@ -116,7 +120,44 @@ export interface BrowserShellExtensionActionInspectPopupResponse {
   error?: string
 }
 
+export interface BrowserShellExtensionActionSetPinnedRequest {
+  extensionId: string
+  pinned: boolean
+}
+
+export interface BrowserShellExtensionActionSetPinnedResponse {
+  success: boolean
+  error?: string
+}
+
+export interface BrowserShellExtensionActionMenuItem {
+  extensionId: string
+  extensionName: string
+  title: string
+  enabled: boolean
+  pinned: boolean
+}
+
+export type BrowserShellExtensionActionMenuAction =
+  | 'execute'
+  | 'pin'
+  | 'unpin'
+
+export interface BrowserShellExtensionActionMenuShowRequest {
+  screenX: number
+  screenY: number
+  kind?: 'actions' | 'pinning'
+  actions: BrowserShellExtensionActionMenuItem[]
+}
+
+export interface BrowserShellExtensionActionMenuShowResponse {
+  action: BrowserShellExtensionActionMenuAction | null
+  extensionId?: string
+}
+
 export type BrowserShellExtensionActionContextMenuAction =
+  | 'pin'
+  | 'unpin'
   | 'remove'
   | 'manage'
   | 'view-web-permissions'
@@ -127,12 +168,15 @@ export interface BrowserShellExtensionActionContextMenuShowRequest {
   extensionName: string
   screenX: number
   screenY: number
+  actions?: BrowserShellExtensionActionMenuItem[]
+  pinned?: boolean
   canInspectPopup?: boolean
   canReadSiteData?: boolean
 }
 
 export interface BrowserShellExtensionActionContextMenuShowResponse {
   action: BrowserShellExtensionActionContextMenuAction | null
+  extensionId?: string
 }
 
 export type BrowserShellExtensionActionPopupClosedReason =
@@ -154,6 +198,7 @@ export interface BrowserShellExtensionActionPopupClosedEvent {
 export type BrowserShellExtensionActionsChangedReason =
   | 'action-updated'
   | 'extension-loaded'
+  | 'preferences-updated'
   | 'extension-ready'
   | 'extension-unloaded'
 

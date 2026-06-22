@@ -274,6 +274,7 @@ export function createMockCorona(options: MockCoronaOptions = {}) {
       ...createActionDomain('tabs', handlers, requests, strictHandlers),
       list: async () => tabsState.getSnapshot().then((snapshot) => (snapshot as { tabs?: unknown[] }).tabs ?? []),
     },
+    credentials: createActionDomain('credentials', handlers, requests, strictHandlers),
     windows: {
       ...windowsState,
       ...createActionDomain('windows', handlers, requests, strictHandlers),

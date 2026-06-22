@@ -338,7 +338,11 @@ import type {
   BrowserShellExtensionActionInspectPopupResponse,
   BrowserShellExtensionActionListRequest,
   BrowserShellExtensionActionListResponse,
+  BrowserShellExtensionActionMenuShowRequest,
+  BrowserShellExtensionActionMenuShowResponse,
   BrowserShellExtensionActionPopupClosedEvent,
+  BrowserShellExtensionActionSetPinnedRequest,
+  BrowserShellExtensionActionSetPinnedResponse,
   BrowserShellExtensionActionShowPopupRequest,
   BrowserShellExtensionActionShowPopupResponse,
 } from '@shared/browser-extensions/action-contracts'
@@ -358,6 +362,12 @@ import type {
   BrowserShellContentBlockingSiteState,
 } from '@shared/content-blocking/contracts'
 import type {
+  NativeBrowserCredentialChooseRequest,
+  NativeBrowserCredentialChooseResponse,
+  NativeBrowserCredentialFillRequest,
+  NativeBrowserCredentialFillResponse,
+  NativeBrowserCredentialSuggestionsRequest,
+  NativeBrowserCredentialSuggestionsResponse,
   NativeBrowserGroupTabsRequest,
   NativeBrowserMoveGroupRequest,
   NativeBrowserOpenSavedGroupRequest,
@@ -1312,6 +1322,15 @@ declare global {
         saveGroup: (groupId: number) => Promise<unknown>
         openSavedGroup: (request: NativeBrowserOpenSavedGroupRequest) => Promise<unknown>
         removeSavedGroup: (request: NativeBrowserSavedGroupRequest) => Promise<boolean>
+        getCredentialSuggestions: (
+          request: NativeBrowserCredentialSuggestionsRequest,
+        ) => Promise<NativeBrowserCredentialSuggestionsResponse>
+        chooseCredential: (
+          request: NativeBrowserCredentialChooseRequest,
+        ) => Promise<NativeBrowserCredentialChooseResponse>
+        fillCredential: (
+          request: NativeBrowserCredentialFillRequest,
+        ) => Promise<NativeBrowserCredentialFillResponse>
       }
       extensions: {
         list: () => Promise<unknown[]>
@@ -1344,6 +1363,12 @@ declare global {
         inspectPopup: (
           request?: BrowserShellExtensionActionInspectPopupRequest,
         ) => Promise<BrowserShellExtensionActionInspectPopupResponse>
+        setPinned: (
+          request: BrowserShellExtensionActionSetPinnedRequest,
+        ) => Promise<BrowserShellExtensionActionSetPinnedResponse>
+        showMenu: (
+          request: BrowserShellExtensionActionMenuShowRequest,
+        ) => Promise<BrowserShellExtensionActionMenuShowResponse>
         showContextMenu: (
           request: BrowserShellExtensionActionContextMenuShowRequest,
         ) => Promise<BrowserShellExtensionActionContextMenuShowResponse>

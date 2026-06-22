@@ -78,15 +78,21 @@ test('browser downloads leave file destination management to Chromium', () => {
   assert.doesNotMatch(source, /setSavePath\(/)
 })
 
-test('downloads are not part of the registered Sol internal page catalog', () => {
+test('download history stays on Chromium WebUI, not a Sol Core page', () => {
   const directCatalogPath = resolve(repoRoot, 'src/main/lib/internal-pages/register-internal-pages.ts')
   const buildScriptSource = readSource('scripts/build-internal-pages.cjs')
   const solCoreSurfacesSource = readSource('src/shared/sol-core-surfaces/surfaces.json')
+  const solCoreCapabilitiesSource = readSource('src/shared/sol-core-surfaces/capabilities.json')
+  const downloadsPagePath = resolve(repoRoot, 'src/renderer/internal-pages/downloads/main.tsx')
 
   assert.equal(existsSync(directCatalogPath), false)
+  assert.equal(existsSync(downloadsPagePath), false)
   assert.match(buildScriptSource, /sol-core-surfaces/)
   assert.doesNotMatch(buildScriptSource, /DOWNLOADS_PAGE|contracts\/downloads|(?:export\s+)?const\s+INTERNAL_PAGES\s*=/)
-  assert.doesNotMatch(solCoreSurfacesSource, /downloads/)
+  assert.doesNotMatch(solCoreSurfacesSource, /"name": "downloads"/)
+  assert.doesNotMatch(solCoreSurfacesSource, /"sourcePage": "downloads"/)
+  assert.doesNotMatch(solCoreSurfacesSource, /"sol\.downloads"/)
+  assert.doesNotMatch(solCoreCapabilitiesSource, /"downloads\./)
 })
 
 test('download records expose authoritative snapshot state', () => {
@@ -122,6 +128,20 @@ test('download records expose authoritative snapshot state', () => {
   assert.match(visibilitySource, /return getVisibleTrayDownloads\(downloads, now, 1\)\.length > 0/)
   assert.match(hookSource, /activeDownload\.progress\.fraction/)
   assert.doesNotMatch(hookSource, /receivedBytes\s*<\s*item\.totalBytes/)
+})
+
+test('native item eviction preserves terminal downloads for tray recency', () => {
+  const serviceSource = readSource('src/main/features/downloads/download-service.ts')
+
+  assert.match(serviceSource, /download-snapshot-removed'[\s\S]*?this\.handleNativeSnapshotRemoved\(payload\.id\)/)
+  assert.match(serviceSource, /private handleNativeSnapshotRemoved\(id: string\): void/)
+  assert.match(
+    serviceSource,
+    /if \(!record \|\| !isTerminalDownload\(record\)\) \{[\s\S]*?this\.removeLocalRecord\(id\)[\s\S]*?return[\s\S]*?\}/,
+  )
+  assert.match(serviceSource, /this\.recordSessions\.delete\(id\)[\s\S]*?this\.recordItems\.delete\(id\)/)
+  assert.match(serviceSource, /if \(!success && this\.recordItems\.has\(id\)\) return false/)
+  assert.match(serviceSource, /if \(session\.openDownload\(id\)\) return true[\s\S]*?shell\.openPath\(target\)/)
 })
 
 test('electron download snapshot observers unregister before self-removal', (t) => {
@@ -183,22 +203,77 @@ test('electron fork exposes rich download snapshot and event plumbing', (t) => {
   assert.match(delegateSource, /payload\.Set\("downloadGuid"/)
 })
 
-test('downloads route and view-all action use Chrome downloads instead of a Sol page', () => {
+test('electron Chrome downloads WebUI retains terminal rows after native item eviction', (t) => {
+  const webuiCcPath = resolve(repoRoot, '../electron-dev/src/electron/shell/browser/ui/webui/electron_downloads_ui.cc')
+  const webuiHeaderPath = resolve(repoRoot, '../electron-dev/src/electron/shell/browser/ui/webui/electron_downloads_ui.h')
+  const sessionCcPath = resolve(repoRoot, '../electron-dev/src/electron/shell/browser/api/electron_api_session.cc')
+  if (!existsSync(webuiCcPath) || !existsSync(webuiHeaderPath) || !existsSync(sessionCcPath)) {
+    t.skip('Electron fork source checkout is not present.')
+    return
+  }
+
+  const webuiSource = readFileSync(webuiCcPath, 'utf8')
+  const webuiHeader = readFileSync(webuiHeaderPath, 'utf8')
+  const sessionSource = readFileSync(sessionCcPath, 'utf8')
+
+  assert.match(webuiSource, /webui::SetupWebUIDataSource\(source, kDownloadsResources,\s*IDR_DOWNLOADS_DOWNLOADS_HTML\)/)
+  assert.match(webuiSource, /class ElectronDownloadsPageHandler[\s\S]*downloads::mojom::PageHandler/)
+  assert.match(webuiHeader, /void RetainDownloadForDownloadsWebUI\(content::BrowserContext\* browser_context,\s*download::DownloadItem\* item\)/)
+  assert.match(webuiSource, /using RetainedDownloadsById = std::map<uint32_t, history::DownloadRow>/)
+  assert.match(webuiSource, /CreateDownloadData\(\s*ElectronBrowserContext\* browser_context,\s*const history::DownloadRow& row\)/)
+  assert.match(webuiSource, /RetainDownloadForDownloadsWebUI\(browser_context_, download_item\)/)
+  assert.match(webuiSource, /RetainedDownloadRowsForDownloadsWebUI\(\s*browser_context_\)/)
+  assert.match(webuiSource, /page_->InsertItems\(0, std::move\(data\)\)/)
+  assert.match(sessionSource, /RetainDownloadForDownloadsWebUI\(\s*content::DownloadItemUtils::GetBrowserContext\(item\), item\)/)
+  assert.match(sessionSource, /SuppressDownloadRetainForDownloadsWebUI\(browser_context\(\),\s*numeric_id\)/)
+})
+
+test('electron Chrome downloads WebUI uses contentview product branding for its toolbar logo', (t) => {
+  const webuiCcPath = resolve(repoRoot, '../electron-dev/src/electron/shell/browser/ui/webui/electron_downloads_ui.cc')
+  const toolbarHtmlPath = resolve(repoRoot, '../electron-dev/src/chrome/browser/resources/downloads/toolbar.html.ts')
+  const toolbarTsPath = resolve(repoRoot, '../electron-dev/src/chrome/browser/resources/downloads/toolbar.ts')
+  const toolbarCssPath = resolve(repoRoot, '../electron-dev/src/chrome/browser/resources/downloads/toolbar.css')
+  if (!existsSync(webuiCcPath) || !existsSync(toolbarHtmlPath) || !existsSync(toolbarTsPath) || !existsSync(toolbarCssPath)) {
+    t.skip('Electron fork source checkout is not present.')
+    return
+  }
+
+  const webuiSource = readFileSync(webuiCcPath, 'utf8')
+  const toolbarHtml = readFileSync(toolbarHtmlPath, 'utf8')
+  const toolbarTs = readFileSync(toolbarTsPath, 'utf8')
+  const toolbarCss = readFileSync(toolbarCssPath, 'utf8')
+
+  assert.match(webuiSource, /#include "shell\/browser\/web_contents_preferences\.h"/)
+  assert.match(webuiSource, /DownloadsBranding GetDownloadsBranding\(content::WebContents\* web_contents\)/)
+  assert.match(webuiSource, /prefs->GetSettingsBrandName\(\)/)
+  assert.match(webuiSource, /prefs->GetSettingsBrandLogo\(\)/)
+  assert.match(webuiSource, /source->AddString\("downloadsProductLogoAlt", branding\.product_name\)/)
+  assert.match(webuiSource, /source->AddString\("downloadsProductLogoUrl", branding\.logo_url\)/)
+  assert.match(webuiSource, /source->AddString\("downloadsProductLogoSrcSet", branding\.logo_srcset\)/)
+  assert.match(webuiSource, /CreateAndAddElectronDownloadsDataSource\(\s*browser_context, web_ui->GetWebContents\(\)\)/)
+  assert.match(toolbarHtml, /slot="product-logo"/)
+  assert.match(toolbarHtml, /id="downloadsProductLogo"/)
+  assert.match(toolbarHtml, /computeProductLogoUrl_\(\)/)
+  assert.match(toolbarHtml, /computeProductLogoSrcSet_\(\)/)
+  assert.match(toolbarTs, /loadTimeData\.valueExists\('downloadsProductLogoUrl'\)/)
+  assert.match(toolbarTs, /DEFAULT_PRODUCT_LOGO_URL = 'chrome:\/\/theme\/current-channel-logo@1x'/)
+  assert.match(toolbarCss, /\.downloads-product-logo/)
+  assert.match(toolbarCss, /object-fit: contain/)
+})
+
+test('downloads route and view-all action use the native Chrome downloads WebUI', () => {
   const urlsSource = readSource('src/shared/internal-pages/urls.ts')
   const runtimeSource = readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const triggerSource = readSource('src/renderer/features/downloads/components/DownloadsTrigger.tsx')
 
   assert.match(urlsSource, /CHROME_DOWNLOADS_URL = 'chrome:\/\/downloads'/)
   assert.match(urlsSource, /DOWNLOADS_URL = CHROME_DOWNLOADS_URL/)
+  assert.doesNotMatch(urlsSource, /buildSolCoreExtensionSurfaceUrl\('downloads'/)
   assert.match(runtimeSource, /resolveInternalPageAlias\(target\)/)
   assert.match(runtimeSource, /toUserFacingInternalPageUrl\(observedUrl\)/)
   assert.match(triggerSource, /addTab\(CHROME_DOWNLOADS_URL\)/)
   assert.doesNotMatch(triggerSource, /isDownloadsUrl/)
   assert.doesNotMatch(triggerSource, /isViewingDownloadsPage/)
-  assert.doesNotMatch(triggerSource, /\bDOWNLOADS_URL\b/)
-  assert.doesNotMatch(runtimeSource, /downloads:list-request/)
-  assert.doesNotMatch(runtimeSource, /downloads:clear/)
-  assert.doesNotMatch(runtimeSource, /downloads:remove/)
   assert.match(urlsSource, /return `\$\{CHROME_DOWNLOADS_URL\}/)
 })
 

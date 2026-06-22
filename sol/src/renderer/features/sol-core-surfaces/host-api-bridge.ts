@@ -294,6 +294,11 @@ function getRequestSurfaceAuthorization(
   wc: SolCoreSurfaceHostApiWebContents,
   pageInfo?: Record<string, unknown>,
 ): SolCoreSurfaceAuthorization | null {
+  const urlSurfaceName = getActiveSolCoreSurfaceName(wc)
+  if (urlSurfaceName) {
+    return { surfaceName: urlSurfaceName, source: 'url' }
+  }
+
   const metadataSurfaceName = getHostOwnedSolCoreSurfaceName(wc)
   if (metadataSurfaceName) {
     return { surfaceName: metadataSurfaceName, source: 'host-instance' }
@@ -304,8 +309,7 @@ function getRequestSurfaceAuthorization(
     return { surfaceName: pageSurfaceName, source: 'page-info' }
   }
 
-  const urlSurfaceName = getActiveSolCoreSurfaceName(wc)
-  return urlSurfaceName ? { surfaceName: urlSurfaceName, source: 'url' } : null
+  return null
 }
 
 /**

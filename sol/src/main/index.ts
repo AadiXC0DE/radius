@@ -22,6 +22,7 @@ if (browserShellUserDataDir) {
 }
 
 const LOCAL_ELECTRON_DISABLED_BLINK_FEATURES = ['ExtendedShapeCache'] as const
+const SOL_ENABLED_CHROMIUM_FEATURES = ['ExperimentalOmniboxLabs'] as const
 
 function appendUniqueCommaSeparatedSwitch(name: string, values: readonly string[]): void {
   const current = app.commandLine.getSwitchValue(name)
@@ -49,6 +50,7 @@ function configureLocalElectronBlinkWorkarounds(): void {
 }
 
 configureLocalElectronBlinkWorkarounds()
+appendUniqueCommaSeparatedSwitch('enable-features', SOL_ENABLED_CHROMIUM_FEATURES)
 if (process.env.SOL_DEBUG_INPUT_ROUTING === '1') {
   app.commandLine.appendSwitch('enable-logging', 'stderr')
   app.commandLine.appendSwitch('v', '1')
@@ -1913,6 +1915,9 @@ function recordBrowserShellDebugLog(payload: BrowserShellDebugLogPayload): void 
   }
   browserShellDebugLogEvents.push(entry)
   if (browserShellDebugLogEvents.length > 1000) browserShellDebugLogEvents.shift()
+  if (payload.runId.startsWith('omnibox-keyword-label')) {
+    console.log('[browser-shell:omnibar-keyword-debug]', JSON.stringify(entry))
+  }
 }
 
 function recordChatSendDebugEvent(event: string, detail: Record<string, unknown> = {}): void {
