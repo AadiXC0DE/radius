@@ -110,18 +110,28 @@ function latestUserTextFromRequest(request: BrowserShellChatTurnStartRequest): s
 function steerImagesFromRequest(
   request: BrowserShellChatTurnStartRequest,
 ): NonNullable<BrowserShellChatTurnSteerRequest['images']> | undefined {
-  const attachments = (request.request as { imageAttachments?: unknown }).imageAttachments
+  const requestWithAttachments = request.request as { attachments?: unknown; imageAttachments?: unknown }
+  const attachments = Array.isArray(requestWithAttachments.imageAttachments)
+    ? requestWithAttachments.imageAttachments
+    : requestWithAttachments.attachments
   if (!Array.isArray(attachments)) return undefined
   const images = attachments.flatMap((attachment) => {
     if (!attachment || typeof attachment !== 'object') return []
-    const typed = attachment as { dataUrl?: unknown; mimeType?: unknown }
+    const typed = attachment as { attachmentKind?: unknown; dataUrl?: unknown; mimeType?: unknown }
     const dataUrl = typeof typed.dataUrl === 'string' ? typed.dataUrl : ''
-    const mimeType = typeof typed.mimeType === 'string' ? typed.mimeType : ''
+    const declaredMimeType = typeof typed.mimeType === 'string' ? typed.mimeType : ''
     const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
     if (!match) return []
+    const mimeType = declaredMimeType || match[1]
+    if (
+      (typeof typed.attachmentKind === 'string' && typed.attachmentKind !== 'image') ||
+      !/^image\//i.test(mimeType)
+    ) {
+      return []
+    }
     return [{
       type: 'image' as const,
-      mimeType: mimeType || match[1],
+      mimeType,
       data: match[2],
     }]
   })

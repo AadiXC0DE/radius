@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { ArrowUp, Camera, Check, ChevronDown, ChevronUp, Copy, Maximize2, MousePointer2, Pencil, SquareTerminal, } from 'lucide-react';
+import { ArrowUp, Camera, Check, ChevronDown, ChevronUp, Copy, FileText, Maximize2, MousePointer2, Pencil, SquareTerminal, } from 'lucide-react';
 import { Button, cn } from '@inspector/ui';
 import { ImagePreviewCard } from '../components/ImagePreviewCard';
 import { ImagePreviewModal } from '../components/ImagePreviewModal';
+import { FileAttachmentCard } from '../components/FileAttachmentCard';
 import { ModelSelector } from '../composer/ModelSelector';
 import { PageReferenceCard } from '../components/PageReferenceCard';
 import { ProviderSelector } from '../composer/ProviderSelector';
@@ -20,10 +21,16 @@ const SENT_ATTACHMENT_STACK_LAYOUTS = [
 ];
 function getSentAttachmentTitle(title) {
     const trimmed = title?.trim();
-    return trimmed || 'Screenshot';
+    return trimmed || 'Attachment';
+}
+function isImageAttachmentLike(attachment) {
+    return attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/') === true;
 }
 function SentAttachmentCard({ item, className, }) {
     const [isModalOpen, setIsModalOpen] = React.useState(false);
+    if (item.kind === 'file') {
+        return (<FileAttachmentCard title={item.title} subtitle={item.subtitle} icon={<FileText className="h-5 w-5" strokeWidth={1.8}/>} className={className}/>);
+    }
     return (<>
       <button type="button" className={cn('flex h-[54px] min-w-0 items-center gap-2 overflow-hidden rounded-[9px] bg-neutral-100/95 px-2 py-1.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] backdrop-blur-sm transition-colors hover:bg-neutral-200/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-neutral-800/95 dark:ring-white/[0.05] dark:hover:bg-neutral-700/95', className)} data-prevent-edit="true" onClick={(event) => {
             event.preventDefault();
@@ -166,15 +173,17 @@ export const UserMessage = (props) => {
     const sentAttachmentPreviewItems = React.useMemo(() => [
         ...activeExistingAttachments.map((attachment) => ({
             id: attachment.id,
+            kind: isImageAttachmentLike(attachment) ? 'image' : 'file',
             src: resolveAttachmentUrl(attachment),
             title: getSentAttachmentTitle(attachment.originalName),
-            subtitle: 'Capture',
+            subtitle: isImageAttachmentLike(attachment) ? 'Image attachment' : 'File attachment',
         })),
         ...newAttachments.map((attachment) => ({
             id: attachment.id,
-            src: attachment.previewUrl,
+            kind: isImageAttachmentLike(attachment) ? 'image' : 'file',
+            src: attachment.previewUrl ?? '',
             title: getSentAttachmentTitle(attachment.originalName),
-            subtitle: 'Capture',
+            subtitle: isImageAttachmentLike(attachment) ? 'Image attachment' : 'File attachment',
         })),
     ], [activeExistingAttachments, newAttachments, resolveAttachmentUrl]);
     const sentAttachmentPreviewKey = `${messageKey ?? ''}:${sentAttachmentPreviewItems.map((item) => item.id).join(',')}`;
@@ -252,8 +261,8 @@ export const UserMessage = (props) => {
               </div>) : null}
 
             {hasAnyAttachments && !shouldRenderReadOnlyAttachmentPreview && (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">
-                {activeExistingAttachments.map((attachment) => (<ImagePreviewCard key={attachment.id} src={resolveAttachmentUrl(attachment)} alt={attachment.originalName} onRemove={isEditing ? () => handleRemoveExistingAttachment(attachment.id) : undefined}/>))}
-                {newAttachments.map((attachment) => (<ImagePreviewCard key={attachment.id} src={attachment.previewUrl} onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}/>))}
+                {activeExistingAttachments.map((attachment) => (isImageAttachmentLike(attachment) ? (<ImagePreviewCard key={attachment.id} src={resolveAttachmentUrl(attachment)} alt={attachment.originalName} onRemove={isEditing ? () => handleRemoveExistingAttachment(attachment.id) : undefined}/>) : (<FileAttachmentCard key={attachment.id} title={attachment.originalName} subtitle="File attachment" onRemove={isEditing ? () => handleRemoveExistingAttachment(attachment.id) : undefined}/>)))}
+                {newAttachments.map((attachment) => (isImageAttachmentLike(attachment) ? (<ImagePreviewCard key={attachment.id} src={attachment.previewUrl ?? ''} alt={attachment.originalName} onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}/>) : (<FileAttachmentCard key={attachment.id} title={attachment.originalName} subtitle="File attachment" onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}/>)))}
               </div>)}
 
             <TipTapEditor value={isEditing ? draftText : contentAsHTML ? '' : text} htmlValue={isEditing ? draftHTML : contentAsHTML ? text : undefined} onChange={(value) => {
