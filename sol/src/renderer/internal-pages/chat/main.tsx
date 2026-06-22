@@ -1001,7 +1001,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       seededImageAttachmentCount: options.imageAttachments?.length ?? 0,
       liveImageAttachmentCount: attachments.attachments.length,
     })
-    if (!resolvedChatId || isStreaming) {
+    if (isStreaming) {
       warnChatSend('internal-page:submit-blocked', {
         chatId: resolvedChatId || null,
         isStreaming,
@@ -1037,6 +1037,30 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const tabAttachments = buildTabAttachments(mentionContexts)
     const htmlContent = (options.htmlContent ?? content.html).trim() || undefined
     const displayText = trimmed || attachmentNote || 'Attachment'
+    if (!resolvedChatId) {
+      if (isStartSurface) {
+        beginStartTransition()
+      }
+      updateDraft('')
+      clearEditorContent(editorRef.current)
+      attachments.clearAttachments()
+      post('newtab:start-chat', {
+        prompt: combinedMessage,
+        runtime: {
+          provider: runtime.provider,
+          model: runtime.model,
+          intelligenceLevel: runtime.intelligenceLevel,
+          speed: runtime.speed,
+          permissionMode: runtime.permissionMode,
+          chatMode: runtime.chatMode,
+        },
+        ...(mentionContexts.length ? { mentionContexts } : {}),
+        ...(htmlContent ? { htmlContent } : {}),
+        ...(imageAttachments.length ? { imageAttachments } : {}),
+      })
+      return
+    }
+
     const clientMessageId = createClientMessageId()
     debugChatSend('internal-page:submit-prepared', {
       chatId: resolvedChatId,
@@ -1102,10 +1126,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     isStreaming,
     isStartSurface,
     postChatCommand,
+    post,
     requestChatTitle,
     resolvedChatId,
+    runtime.chatMode,
+    runtime.intelligenceLevel,
     runtime.model,
+    runtime.permissionMode,
     runtime.provider,
+    runtime.speed,
     updateDraft,
   ])
 
@@ -1475,7 +1504,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       if (!resolvedChatId) return
       postChatCommand({ type: 'cancel', chatId: resolvedChatId })
     },
-    sendDisabled: attachments.hasPendingAttachments || !resolvedChatId,
+    sendDisabled: attachments.hasPendingAttachments,
     projectContext: projectContextFeature,
     permissions: false,
     providers: modesFeature,
