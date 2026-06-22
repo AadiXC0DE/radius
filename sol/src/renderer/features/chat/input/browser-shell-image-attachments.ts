@@ -333,6 +333,15 @@ export async function materializeImageAttachmentsForSend(
           return null
         })
       if (!dataUrl) return null
+      if (typeof indexedDB !== 'undefined') {
+        await storeImageAttachment(attachment.file, attachment.metadata).catch((error) => {
+          debugImageAttachments('failed to store image attachment during send materialization', {
+            id: attachment.id,
+            name: attachment.metadata.originalName,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        })
+      }
       return { ...attachment.metadata, dataUrl }
     }),
   )

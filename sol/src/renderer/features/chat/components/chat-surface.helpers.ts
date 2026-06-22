@@ -7,6 +7,7 @@
 
 import type * as React from 'react'
 
+import type { PageReferenceLike } from '@inspector/chat-ui/UserMessage'
 import type { ChatAttachment, ChatMessage } from '@inspector/contracts'
 import type {
   AgentEventItem,
@@ -38,6 +39,7 @@ export interface UserMessageEntry {
   sentAt?: number
   attachments?: ChatAttachment[]
   imageAttachments: ChatAttachment[]
+  pageReferences?: PageReferenceLike[]
 }
 
 export interface UserMessageEntryRecord {
@@ -146,6 +148,49 @@ function getMessageImageAttachments(message: ChatMessage): ChatAttachment[] {
   return getMessageAttachments(message)
 }
 
+function snapshotPageReference(reference: PageReferenceLike): PageReferenceLike {
+  return { ...reference }
+}
+
+function getMessagePageReferences(message: ChatMessage): PageReferenceLike[] {
+  const references = message.metadata?.pageReferences
+  if (!Array.isArray(references)) return []
+  return references.flatMap((reference, index) => {
+    if (!reference || typeof reference !== 'object') return []
+    const record = reference as Record<string, unknown>
+    const path = typeof record.path === 'string' ? record.path : ''
+    const label = typeof record.label === 'string' ? record.label : ''
+    if (!path || !label) return []
+    return [{
+      id: typeof record.id === 'string' ? record.id : `${path}:${index}`,
+      path,
+      label,
+      ...(typeof record.workspacePath === 'string' ? { workspacePath: record.workspacePath } : {}),
+      ...(typeof record.favicon === 'string' ? { favicon: record.favicon } : {}),
+      ...(typeof record.url === 'string' ? { url: record.url } : {}),
+    }]
+  })
+}
+
+function arePageReferencesEqual(
+  left: readonly PageReferenceLike[],
+  right: readonly PageReferenceLike[],
+): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  return left.every((reference, index) => {
+    const other = right[index]
+    return (
+      reference.id === other.id
+      && reference.path === other.path
+      && reference.workspacePath === other.workspacePath
+      && reference.label === other.label
+      && reference.favicon === other.favicon
+      && reference.url === other.url
+    )
+  })
+}
+
 function areImageAttachmentsEqual(
   left: readonly ChatAttachment[],
   right: readonly ChatAttachment[],
@@ -181,6 +226,7 @@ function shouldReuseUserMessageEntry(
   const modelId = getMessageModelId(message)
   const sentAt = getMessageSentAt(message)
   const attachments = getMessageAttachments(message)
+  const pageReferences = getMessagePageReferences(message)
 
   if (
     previousEntry.key !== message.id
@@ -193,6 +239,7 @@ function shouldReuseUserMessageEntry(
     || previousEntry.modelId !== modelId
     || previousEntry.sentAt !== sentAt
     || !areImageAttachmentsEqual(previousEntry.attachments ?? previousEntry.imageAttachments, attachments)
+    || !arePageReferencesEqual(previousEntry.pageReferences ?? [], pageReferences)
   ) {
     return false
   }
@@ -222,6 +269,7 @@ function createUserMessageEntry(
     sentAt: getMessageSentAt(message),
     attachments,
     imageAttachments: getMessageImageAttachments(message),
+    pageReferences: getMessagePageReferences(message).map(snapshotPageReference),
   }
 }
 
@@ -610,13 +658,28 @@ export function getLastUserText(messages: readonly ChatMessage[]): { index: numb
   return null
 }
 
+function isAttachmentNoteImage(attachment: {
+  originalName: string
+  attachmentKind?: string
+  mimeType?: string
+}): boolean {
+  return attachment.attachmentKind === 'image'
+    || attachment.mimeType?.startsWith('image/') === true
+    || /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|svg|webp)$/i.test(attachment.originalName)
+}
+
 /**
  * Build the trailing attachment note appended to the user's message body.
  */
-export function buildAttachmentNote(attachments: Array<{ originalName: string }>): string {
+export function buildAttachmentNote(attachments: Array<{
+  originalName: string
+  attachmentKind?: string
+  mimeType?: string
+}>): string {
   if (attachments.length === 0) return ''
+  const noun = attachments.every(isAttachmentNoteImage) ? 'image' : 'file'
   return [
-    `Attached file${attachments.length > 1 ? 's' : ''}:`,
+    `Attached ${noun}${attachments.length > 1 ? 's' : ''}:`,
     ...attachments.map((attachment, index) => `${index + 1}. ${attachment.originalName}`),
   ].join('\n')
 }

@@ -599,6 +599,106 @@ describe('explore event model', () => {
     })
   })
 
+  it('drops empty tool-content envelopes from shell command output', () => {
+    const command = 'pnpm dlx postcss-cli input.css -o output.css'
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'empty-content-output',
+        toolName: 'CodexCommandExec',
+        label: `Ran ${command}`,
+        payload: {
+          args: { command },
+          result: {
+            success: {
+              command,
+              stdout: '{\n  "content": []\n}',
+              stderr: { content: [] },
+              exitCode: 0,
+            },
+          },
+        },
+        tool: { kind: 'terminal', protocol: 'bash', isExploreLike: true, command },
+      }),
+    ])
+
+    expect(__sharedInterleavedExploreViewTest.commandOutputFromTool(model.details[0].tool!)).toMatchObject({
+      command,
+      output: '',
+      exitCode: 0,
+      hasError: false,
+    })
+  })
+
+  it('prefers final tool content over noisy shell streaming output', () => {
+    const command = "printf 'Terminal test OK\\n'; pwd; date; uname -srm; ls | head -10"
+    const finalOutput = [
+      'Terminal test OK',
+      '/Users/dev/yoCode',
+      'Sun Jun 21 22:55:44 PDT 2026',
+      'Darwin 24.6.0 arm64',
+      'AGENTS.md',
+      'CLAUDE.md',
+      'CONTRIBUTING.md',
+      'LICENSE',
+      'README.md',
+      'assets',
+      'build',
+      'bun.lock',
+      'bun.lockb',
+      'drizzle',
+      '',
+    ].join('\n')
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'bash-content-streaming-output',
+        toolName: 'bash',
+        label: 'Reading -10',
+        payload: {
+          args: { command, timeout: 10 },
+          result: {
+            success: {
+              content: [{ type: 'text', text: finalOutput }],
+            },
+          },
+          streamingOutput: `{\n  "content": []\n}${finalOutput}Terminal test OK\n/Users/dev/yoCode`,
+        },
+        tool: { kind: 'terminal', protocol: 'bash', isExploreLike: false },
+      }),
+    ])
+
+    expect(__sharedInterleavedExploreViewTest.commandOutputFromTool(model.details[0].tool!)).toMatchObject({
+      command,
+      output: finalOutput,
+    })
+  })
+
+  it('preserves real JSON printed by shell commands', () => {
+    const command = 'node -e "console.log(JSON.stringify({ name: \\"inspector\\" }))"'
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([
+      tool({
+        callId: 'json-output',
+        toolName: 'CodexCommandExec',
+        label: `Ran ${command}`,
+        payload: {
+          args: { command },
+          result: {
+            success: {
+              command,
+              stdout: '{ "name": "inspector" }',
+              stderr: '',
+              exitCode: 0,
+            },
+          },
+        },
+        tool: { kind: 'terminal', protocol: 'bash', isExploreLike: true, command },
+      }),
+    ])
+
+    expect(__sharedInterleavedExploreViewTest.commandOutputFromTool(model.details[0].tool!)).toMatchObject({
+      output: '{ "name": "inspector" }',
+    })
+  })
+
   it('summarizes memory file reads without exposing implementation filenames', () => {
     const model = __sharedInterleavedExploreViewTest.buildWorkModel([
       tool({

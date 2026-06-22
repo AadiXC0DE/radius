@@ -18,7 +18,7 @@ import { WebSearchToolPresentation } from '../tools/WebSearch';
 import { WriteToolPresentation } from '../tools/Write';
 import { SharedAssistantTextView } from './SharedAssistantTextView';
 import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdownComponents';
-import { bytesWrittenFromToolContent, deriveFileResultViewModel, deriveIsNewFile, extractFileResults, fileContentFromToolContent, getDomain, getFileName, mergeToolResultDetails, toolContentToString, } from '../helpers/toolViewUtils';
+import { bytesWrittenFromToolContent, commandOutputToString, deriveFileResultViewModel, deriveIsNewFile, extractFileResults, fileContentFromToolContent, getDomain, getFileName, mergeToolResultDetails, toolContentToString, } from '../helpers/toolViewUtils';
 import { normalizeLanguage } from '../helpers/diffUtils';
 import { getSetiIconData } from './setiFileIcon';
 const assistantMarkdownComponents = createAssistantMarkdownComponents();
@@ -165,7 +165,9 @@ function SharedToolItemView({ item, nestedInSharedHeading, }) {
     }
     if (/(?:^|_)(bash|terminal|run|exec|shell)(?:$|_)/.test(toolName)) {
         const command = String(args.command ?? '');
-        const output = String(success.output ?? success.stdout ?? '');
+        const output = commandOutputToString(success.stdout) ||
+            commandOutputToString(success.content) ||
+            commandOutputToString(success.output);
         return <TerminalToolPresentation active={active} wasCancelled={wasCancelled} hasError={hasError} command={command} output={output}/>;
     }
     if (/(?:^|_)(write|create|edit|patch)(?:$|_)/.test(toolName) ||

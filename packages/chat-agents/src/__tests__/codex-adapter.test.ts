@@ -391,6 +391,40 @@ describe('CodexAgentAdapter', () => {
     })
   })
 
+  it('ignores non-string command stdout wrappers', () => {
+    const event = codexAdapter.normalizeEvent({
+      __adapter: 'codex',
+      method: 'item/completed',
+      params: {
+        item: {
+          id: 'cmd-empty-content',
+          type: 'commandExecution',
+          status: 'completed',
+          command: 'pnpm dlx postcss-cli input.css -o output.css',
+          result: {
+            stdout: { content: [] },
+            stderr: { content: [] },
+            exitCode: 0,
+          },
+        },
+      },
+      inspector_run_id: 'run-command-empty-content',
+    })
+
+    expect(event).toMatchObject({
+      type: 'tool_call',
+      subtype: 'completed',
+      toolName: 'CodexCommandExec',
+      result: {
+        success: {
+          stdout: '',
+          stderr: '',
+          exitCode: 0,
+        },
+      },
+    })
+  })
+
   it('normalizes native plan mode deltas as CodexPlan markdown', () => {
     const first = codexAdapter.normalizeEvent({
       __adapter: 'codex',

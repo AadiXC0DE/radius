@@ -1,11 +1,14 @@
 import * as React from 'react'
 
 import type {
+  BrowserChatPageAttachmentSnapshot,
+  BrowserPageAttachmentDescriptor,
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
   ChatMessageMetadata,
   MentionContextDescriptor,
 } from '@inspector/contracts'
+import type { PageReferenceLike } from '@inspector/chat-ui/UserMessage'
 import type { SendMessageOptions } from '@inspector/chat-core'
 import type { BrowserShellChatContextPayload } from '@shared/chat/contracts'
 
@@ -41,8 +44,11 @@ interface UseChatSendOptions {
   chatContext: BrowserShellChatContextPayload
   pendingSeed: string | null
   imageAttachments: BrowserShellImageAttachment[]
+  pageReferences?: PageReferenceLike[]
   clearAttachments: () => void
+  clearPageAttachments?: () => void
   persistInput: (value: string) => void
+  resolveAttachedChatPages?: (pageReferences: readonly PageReferenceLike[]) => BrowserChatPageAttachmentSnapshot[]
   updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
   markConversationMessageActivity: (scopeId: string, conversationId: string) => void
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
@@ -80,6 +86,7 @@ interface SendTextOptions {
   attachments?: ChatAttachment[]
   /** @deprecated Prefer `attachments`; retained for seeded image sends. */
   imageAttachments?: ChatAttachment[]
+  pageReferences?: PageReferenceLike[]
 }
 
 export interface PreparedChatSend {
@@ -99,6 +106,52 @@ function preparedRuntimeMetadata(
   return {
     provider: chatContext.runtime.provider,
     model: chatContext.runtime.model,
+  }
+}
+
+function pageReferenceFromTabMention(mention: MentionContextDescriptor): PageReferenceLike | null {
+  const label = mention.label?.trim() || mention.url?.trim()
+  if (!label) return null
+  return {
+    id: mention.tabId ?? mention.id ?? `${mention.path}:${label}`,
+    path: mention.path,
+    label,
+    ...(mention.url ? { url: mention.url } : {}),
+    ...(mention.favicon ? { favicon: mention.favicon } : {}),
+  }
+}
+
+function dedupePageReferences(references: readonly PageReferenceLike[]): PageReferenceLike[] {
+  const seen = new Set<string>()
+  const result: PageReferenceLike[] = []
+  for (const reference of references) {
+    const key = `${reference.path}:${reference.id}:${reference.url ?? ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(reference)
+  }
+  return result
+}
+
+function tabIdFromPageReference(reference: PageReferenceLike): string | undefined {
+  if (reference.id.startsWith('tab:')) return reference.id
+  return undefined
+}
+
+function attachedPageFromReference(
+  reference: PageReferenceLike,
+): BrowserPageAttachmentDescriptor | null {
+  const label = reference.label?.trim() || reference.url?.trim()
+  if (!label) return null
+  const tabId = tabIdFromPageReference(reference)
+  return {
+    id: reference.id,
+    path: reference.path,
+    label,
+    ...(reference.url ? { url: reference.url } : {}),
+    ...(reference.favicon ? { favicon: reference.favicon } : {}),
+    ...(tabId ? { tabId } : {}),
+    source: reference.path === 'browser-tab' ? 'implicit-current-page' : 'manual',
   }
 }
 
@@ -137,6 +190,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const opts = optionsRef.current
       const {
         imageAttachments,
+        pageReferences: currentPageReferences = [],
       } = opts
 
       const trimmed = text.trim()
@@ -160,6 +214,12 @@ export function useChatSend(options: UseChatSendOptions): {
       if (!combinedMessage) return null
 
       const { tabMentions } = partitionMentionContexts(mentionContexts)
+      const pageReferences = dedupePageReferences([
+        ...(sendOptions.pageReferences ?? currentPageReferences),
+        ...tabMentions
+          .map(pageReferenceFromTabMention)
+          .filter((reference): reference is PageReferenceLike => reference !== null),
+      ])
       const tabAttachments = tabMentions
         .map((mention) =>
           descriptorToTabAttachment(mention, {
@@ -172,12 +232,17 @@ export function useChatSend(options: UseChatSendOptions): {
           (attachment): attachment is BrowserTabAttachmentDescriptor =>
             attachment !== null && attachment.tabIds.length > 0,
         )
+      const attachedPages = pageReferences
+        .map(attachedPageFromReference)
+        .filter((attachment): attachment is BrowserPageAttachmentDescriptor => attachment !== null)
+      const attachedChatPages = opts.resolveAttachedChatPages?.(pageReferences) ?? []
 
       const trimmedHtmlContent = sendOptions.htmlContent?.trim() || undefined
-      const messageMetadata = (attachmentMetadata.length > 0 || trimmedHtmlContent)
+      const messageMetadata = (attachmentMetadata.length > 0 || pageReferences.length > 0 || trimmedHtmlContent)
         ? {
             ...(attachmentMetadata.length > 0 ? { attachments: attachmentMetadata } : {}),
             ...(imageAttachmentMetadata.length > 0 ? { imageAttachments: imageAttachmentMetadata } : {}),
+            ...(pageReferences.length > 0 ? { pageReferences } : {}),
             ...(trimmedHtmlContent ? { htmlContent: trimmedHtmlContent } : {}),
           }
         : undefined
@@ -188,6 +253,8 @@ export function useChatSend(options: UseChatSendOptions): {
         metadata: messageMetadata,
         body: {
           ...(mentionContexts.length > 0 ? { mentionContexts } : {}),
+          ...(attachedPages.length > 0 ? { attachedPages } : {}),
+          ...(attachedChatPages.length > 0 ? { attachedChatPages } : {}),
           ...(tabAttachments.length > 0 ? { tabAttachments } : {}),
           ...(attachmentsWithData.length > 0 ? { attachments: attachmentsWithData } : {}),
           ...(imageAttachmentsWithData.length > 0 ? { imageAttachments: imageAttachmentsWithData } : {}),
@@ -295,6 +362,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const {
         session: { isStreaming },
         clearAttachments,
+        clearPageAttachments,
         persistInput,
       } = opts
       if (isStreaming) return
@@ -304,6 +372,7 @@ export function useChatSend(options: UseChatSendOptions): {
 
       persistInput('')
       clearAttachments()
+      clearPageAttachments?.()
       await handleSendPrepared(prepared)
     },
     [handleSendPrepared, optionsRef, prepareSendText],
@@ -333,6 +402,7 @@ export function useChatSend(options: UseChatSendOptions): {
       if (steered) {
         opts.persistInput('')
         opts.clearAttachments()
+        opts.clearPageAttachments?.()
       }
       return steered
     },

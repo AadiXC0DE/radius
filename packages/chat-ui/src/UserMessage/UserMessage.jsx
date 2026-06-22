@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ArrowUp, Camera, Check, ChevronDown, ChevronUp, Copy, FileText, Maximize2, MousePointer2, Pencil, SquareTerminal, } from 'lucide-react';
+import { ArrowUp, Camera, Check, ChevronDown, ChevronUp, Copy, FileText, Globe2, Maximize2, MousePointer2, Pencil, SquareTerminal, } from 'lucide-react';
 import { Button, cn } from '@inspector/ui';
 import { ImagePreviewCard } from '../components/ImagePreviewCard';
 import { ImagePreviewModal } from '../components/ImagePreviewModal';
@@ -13,7 +13,7 @@ import { useUserMessageState } from './useUserMessageState';
 const READ_ONLY_SENT_MESSAGE_LINE_HEIGHT_PX = 24;
 const COLLAPSED_SENT_MESSAGE_LINE_COUNT = 20;
 const COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX = READ_ONLY_SENT_MESSAGE_LINE_HEIGHT_PX * COLLAPSED_SENT_MESSAGE_LINE_COUNT;
-const defaultResolveAttachmentUrl = (attachment) => attachment.absolutePath ?? '';
+const defaultResolveAttachmentUrl = (attachment) => attachment.dataUrl ?? attachment.absolutePath ?? '';
 const SENT_ATTACHMENT_STACK_LAYOUTS = [
     { right: 0, top: 38, rotate: 0, scale: 1, opacity: 1 },
     { right: -8, top: 19, rotate: 3, scale: 0.92, opacity: 1 },
@@ -28,29 +28,40 @@ function isImageAttachmentLike(attachment) {
 }
 function SentAttachmentCard({ item, className, }) {
     const [isModalOpen, setIsModalOpen] = React.useState(false);
+    const isImage = item.kind === 'image';
+    const thumbnail = isImage && item.src
+        ? (<span className="h-full w-full bg-cover bg-center" aria-hidden="true" style={{ backgroundImage: `url("${item.src}")` }}/>)
+        : item.src
+            ? (<span className="h-5 w-5 rounded-[4px] bg-cover bg-center" aria-hidden="true" style={{ backgroundImage: `url("${item.src}")` }}/>)
+            : <Globe2 className="h-5 w-5 text-blue-500" aria-hidden="true"/>;
+    const content = (<>
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[7px] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.10)] dark:bg-neutral-900">
+        {thumbnail}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[13px] font-medium leading-4 text-neutral-900 dark:text-neutral-100" title={item.title}>
+          {item.title}
+        </span>
+        <span className="block truncate text-[13px] leading-4 text-neutral-500 dark:text-neutral-400" title={item.subtitle}>
+          {item.subtitle}
+        </span>
+      </span>
+    </>);
     if (item.kind === 'file') {
         return (<FileAttachmentCard title={item.title} subtitle={item.subtitle} icon={<FileText className="h-5 w-5" strokeWidth={1.8}/>} className={className}/>);
     }
     return (<>
-      <button type="button" className={cn('flex h-[54px] min-w-0 items-center gap-2 overflow-hidden rounded-[9px] bg-neutral-100/95 px-2 py-1.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] backdrop-blur-sm transition-colors hover:bg-neutral-200/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-neutral-800/95 dark:ring-white/[0.05] dark:hover:bg-neutral-700/95', className)} data-prevent-edit="true" onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            setIsModalOpen(true);
-        }} aria-label={`Preview ${item.title}`}>
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[7px] bg-white shadow-[0_1px_2px_rgba(15,23,42,0.10)] dark:bg-neutral-900">
-          <span className="h-full w-full bg-cover bg-center" aria-hidden="true" style={{ backgroundImage: `url("${item.src}")` }}/>
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium leading-4 text-neutral-900 dark:text-neutral-100" title={item.title}>
-            {item.title}
-          </span>
-          <span className="block truncate text-[13px] leading-4 text-neutral-500 dark:text-neutral-400" title={item.subtitle}>
-            {item.subtitle}
-          </span>
-        </span>
-      </button>
+      {isImage ? (<button type="button" className={cn('flex h-[54px] min-w-0 items-center gap-2 overflow-hidden rounded-[9px] bg-neutral-100/95 px-2 py-1.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] backdrop-blur-sm transition-colors hover:bg-neutral-200/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:bg-neutral-800/95 dark:ring-white/[0.05] dark:hover:bg-neutral-700/95', className)} data-prevent-edit="true" onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                setIsModalOpen(true);
+            }} aria-label={`Preview ${item.title}`}>
+          {content}
+        </button>) : (<div className={cn('flex h-[54px] min-w-0 items-center gap-2 overflow-hidden rounded-[9px] bg-neutral-100/95 px-2 py-1.5 text-left shadow-[0_2px_8px_rgba(15,23,42,0.13)] ring-1 ring-black/[0.03] backdrop-blur-sm dark:bg-neutral-800/95 dark:ring-white/[0.05]', className)} data-prevent-edit="true" aria-label={`Attached page ${item.title}`}>
+          {content}
+        </div>)}
 
-      <ImagePreviewModal open={isModalOpen} src={item.src} alt={item.title} onClose={() => setIsModalOpen(false)}/>
+      {isImage && item.src ? (<ImagePreviewModal open={isModalOpen} src={item.src} alt={item.title} onClose={() => setIsModalOpen(false)}/>) : null}
     </>);
 }
 function SentAttachmentPreview({ items, }) {
@@ -169,23 +180,37 @@ export const UserMessage = (props) => {
     const inlineActionButtonClassName = 'inline-flex size-6 items-center justify-center rounded-[9px] text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-neutral-200';
     const inlineActionIconClassName = 'size-3.5 translate-y-[0.5px]';
     const shouldRenderRuntimeSelectors = shouldShowToolbar && !isEditing;
-    const shouldRenderReadOnlyAttachmentPreview = isInlineReadOnly && hasAnyAttachments;
+    const hasPageReferences = pageReferences.length > 0;
+    const shouldRenderReadOnlyAttachmentPreview = isInlineReadOnly && (hasAnyAttachments || hasPageReferences);
     const sentAttachmentPreviewItems = React.useMemo(() => [
-        ...activeExistingAttachments.map((attachment) => ({
-            id: attachment.id,
-            kind: isImageAttachmentLike(attachment) ? 'image' : 'file',
-            src: resolveAttachmentUrl(attachment),
-            title: getSentAttachmentTitle(attachment.originalName),
-            subtitle: isImageAttachmentLike(attachment) ? 'Image attachment' : 'File attachment',
+        ...activeExistingAttachments.map((attachment) => {
+            const isImage = isImageAttachmentLike(attachment);
+            return {
+                kind: isImage ? 'image' : 'file',
+                id: attachment.id,
+                src: resolveAttachmentUrl(attachment),
+                title: getSentAttachmentTitle(attachment.originalName),
+                subtitle: isImage ? 'Image attachment' : 'File attachment',
+            };
+        }),
+        ...newAttachments.map((attachment) => {
+            const isImage = isImageAttachmentLike(attachment);
+            return {
+                kind: isImage ? 'image' : 'file',
+                id: attachment.id,
+                src: attachment.previewUrl ?? '',
+                title: getSentAttachmentTitle(attachment.originalName),
+                subtitle: isImage ? 'Image attachment' : 'File attachment',
+            };
+        }),
+        ...pageReferences.map((reference) => ({
+            kind: 'page',
+            id: reference.id,
+            src: reference.favicon,
+            title: getSentAttachmentTitle(reference.label),
+            subtitle: reference.url ?? reference.path,
         })),
-        ...newAttachments.map((attachment) => ({
-            id: attachment.id,
-            kind: isImageAttachmentLike(attachment) ? 'image' : 'file',
-            src: attachment.previewUrl ?? '',
-            title: getSentAttachmentTitle(attachment.originalName),
-            subtitle: isImageAttachmentLike(attachment) ? 'Image attachment' : 'File attachment',
-        })),
-    ], [activeExistingAttachments, newAttachments, resolveAttachmentUrl]);
+    ], [activeExistingAttachments, newAttachments, pageReferences, resolveAttachmentUrl]);
     const sentAttachmentPreviewKey = `${messageKey ?? ''}:${sentAttachmentPreviewItems.map((item) => item.id).join(',')}`;
     // Collapse long sent messages; the editor owns measurement (it owns the DOM) and
     // reports overflow back here so we only keep the show-more affordance as policy.
@@ -256,7 +281,7 @@ export const UserMessage = (props) => {
           {endAdornment}
 
           <div className={cn('user-message-editor flex flex-col gap-1', !isEditing && visualStyle !== 'inline-start' && 'pr-2', hasEndAdornment && 'pr-8')}>
-            {pageReferences.length > 0 ? (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">
+            {hasPageReferences && !shouldRenderReadOnlyAttachmentPreview ? (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">
                 {pageReferences.map((reference) => (<PageReferenceCard key={reference.id} title={reference.label} subtitle={reference.url}/>))}
               </div>) : null}
 

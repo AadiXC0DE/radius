@@ -1,4 +1,11 @@
-import type { BrowserTabContext, ChatAttachment, ChatMessage, ChatRequest } from '@inspector/contracts'
+import type {
+  BrowserPageAttachmentDescriptor,
+  BrowserShellSurfaceMode as ContractBrowserShellSurfaceMode,
+  BrowserTabContext,
+  ChatAttachment,
+  ChatMessage,
+  ChatRequest,
+} from '@inspector/contracts'
 import type { AgentPermissionDecisionId, CanonicalSolAgentEvent } from '@inspector/chat-core'
 import type {
   PiCodexIntelligenceLevel,
@@ -31,6 +38,7 @@ export const chatTurnEndChannel = (turnId: string): string =>
 
 export type BrowserShellRuntimeProvider = 'pi'
 export type BrowserShellChatMode = 'agent' | 'plan'
+export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
 
 /**
  * Coarse permission policy chosen by the user for the conversation.
@@ -120,11 +128,13 @@ export interface BrowserShellBrowserViewContext {
 export interface BrowserShellChatContextPayload {
   identity: BrowserShellChatIdentity
   runtime: BrowserShellRuntimeSelection
+  surfaceMode?: BrowserShellSurfaceMode
   currentBrowserTab?: BrowserTabContext
   /** Browser tabs currently visible to the user in the active browser view/split. */
   visibleBrowserTabs?: BrowserTabContext[]
   browserViewContext?: BrowserShellBrowserViewContext
   openBrowserTabs: BrowserTabContext[]
+  attachedPages?: BrowserPageAttachmentDescriptor[]
   browserUrl?: string
   capabilities?: {
     images?: boolean

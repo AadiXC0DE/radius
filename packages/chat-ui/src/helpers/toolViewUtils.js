@@ -78,6 +78,91 @@ export function toolContentToString(value) {
     }
     return textFromContentBlock(value);
 }
+function isEmptyToolContentEnvelope(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+        return false;
+    const record = value;
+    if (!Array.isArray(record.content) || record.content.length > 0)
+        return false;
+    return Object.entries(record).every(([key, entry]) => {
+        if (key === 'content')
+            return true;
+        if (key === 'isError' && entry === false)
+            return true;
+        return entry === undefined || entry === null;
+    });
+}
+function parseJsonValue(value) {
+    const trimmed = value.trim();
+    if (!trimmed || !/^[{[]/.test(trimmed))
+        return undefined;
+    try {
+        return JSON.parse(trimmed);
+    }
+    catch {
+        return undefined;
+    }
+}
+function parseLeadingJsonValue(value) {
+    const startIndex = value.search(/\S/);
+    if (startIndex === -1)
+        return null;
+    const opening = value[startIndex];
+    const closing = opening === '{' ? '}' : opening === '[' ? ']' : '';
+    if (!closing)
+        return null;
+    let depth = 0;
+    let inString = false;
+    let escaping = false;
+    for (let index = startIndex; index < value.length; index += 1) {
+        const char = value[index];
+        if (inString) {
+            if (escaping) {
+                escaping = false;
+            }
+            else if (char === '\\') {
+                escaping = true;
+            }
+            else if (char === '"') {
+                inString = false;
+            }
+            continue;
+        }
+        if (char === '"') {
+            inString = true;
+            continue;
+        }
+        if (char === opening) {
+            depth += 1;
+        }
+        else if (char === closing) {
+            depth -= 1;
+            if (depth === 0) {
+                const endIndex = index + 1;
+                try {
+                    return { parsed: JSON.parse(value.slice(startIndex, endIndex)), endIndex };
+                }
+                catch {
+                    return null;
+                }
+            }
+        }
+    }
+    return null;
+}
+export function commandOutputToString(value) {
+    if (isEmptyToolContentEnvelope(value))
+        return '';
+    if (typeof value === 'string') {
+        const leading = parseLeadingJsonValue(value);
+        if (leading && isEmptyToolContentEnvelope(leading.parsed)) {
+            return commandOutputToString(value.slice(leading.endIndex).replace(/^\s+/, ''));
+        }
+        const parsed = parseJsonValue(value);
+        return isEmptyToolContentEnvelope(parsed) ? '' : value;
+    }
+    return toolContentToString(value);
+}
 export function mergeToolResultDetails(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value))
         return value;

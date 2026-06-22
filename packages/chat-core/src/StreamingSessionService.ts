@@ -14,6 +14,9 @@
  */
 
 import type {
+  BrowserChatPageAttachmentSnapshot,
+  BrowserPageAttachmentDescriptor,
+  BrowserShellSurfaceMode,
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
   ChatMessageLike,
@@ -121,7 +124,7 @@ export type StreamingSessionListener<TMessage = ChatMessageLike> = (
   state: StreamingSessionState<TMessage>,
 ) => void
 
-export interface SendMessageOptions {
+export interface SendMessageOptions<TMessage = ChatMessageLike> {
   /** When true, the message enters a preflighting phase before submission */
   preflight?: boolean
   /** Explicit filesystem cwd for this chat run. Once set, the session reuses it. */
@@ -150,6 +153,12 @@ export interface SendMessageOptions {
     }
     /** Other open browser tabs visible in the same Inspector window */
     openBrowserTabs?: Array<{ tabId: string; title: string; url: string }>
+    /** Surface that submitted the message: full chat page, sidechat, newtab, etc. */
+    surfaceMode?: BrowserShellSurfaceMode
+    /** User-visible page cards attached to this turn, including internal pages. */
+    attachedPages?: BrowserPageAttachmentDescriptor[]
+    /** Message snapshots for attached internal Sol chat pages. */
+    attachedChatPages?: BrowserChatPageAttachmentSnapshot<TMessage>[]
     /**
      * Tab attachment descriptors (unresolved). Sent from the chat
      * composer when the user @-mentions a tab/tab-group/all-tabs chip;
@@ -169,7 +178,7 @@ export interface SendMessageOptions {
 }
 
 export interface SendMessageWithPreflightOptions<TMessage = ChatMessageLike>
-  extends Omit<SendMessageOptions, 'preflight'> {
+  extends Omit<SendMessageOptions<TMessage>, 'preflight'> {
   baseMessages?: TMessage[]
   kind?: 'send' | 'resubmit'
   preflight?: () => Promise<void>
@@ -938,7 +947,7 @@ class StreamingSessionServiceImpl<
     scopeId: string,
     sessionId: string,
     input: MessageInput,
-    options?: SendMessageOptions,
+    options?: SendMessageOptions<TMessage>,
     cwdPath?: string,
   ): Promise<void> {
     const { preflight: _preflight, cwdPath: optionsCwdPath, ...rest } = options ?? {}
@@ -1103,6 +1112,9 @@ class StreamingSessionServiceImpl<
         visibleBrowserTabs: options?.body?.visibleBrowserTabs,
         browserViewContext: options?.body?.browserViewContext,
         openBrowserTabs: options?.body?.openBrowserTabs,
+        surfaceMode: options?.body?.surfaceMode,
+        attachedPages: options?.body?.attachedPages,
+        attachedChatPages: options?.body?.attachedChatPages,
         tabAttachments: options?.body?.tabAttachments,
         devServerRunning: options?.body?.devServerRunning,
         devServerUrl: options?.body?.devServerUrl,

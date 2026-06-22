@@ -1072,6 +1072,7 @@ export function installChatCommandBridge(
         visibleBrowserTabs: session.context.visibleBrowserTabs,
         browserViewContext: session.context.browserViewContext,
         openBrowserTabs: session.context.openBrowserTabs,
+        surfaceMode: session.context.surfaceMode,
         agentExecutionMode: session.context.runtime.agentExecutionMode,
         ...(command.mentionContexts?.length ? { mentionContexts: command.mentionContexts } : {}),
         ...(command.imageAttachments?.length ? { imageAttachments: command.imageAttachments } : {}),

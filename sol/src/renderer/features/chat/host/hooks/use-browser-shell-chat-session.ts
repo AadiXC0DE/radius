@@ -86,6 +86,7 @@ function mergeOptionsWithHostBody<T extends OptionsWithBody>(
       visibleBrowserTabs: host.visibleBrowserTabs?.length ? host.visibleBrowserTabs : options?.body?.visibleBrowserTabs,
       browserViewContext: host.browserViewContext ?? options?.body?.browserViewContext,
       openBrowserTabs: host.openBrowserTabs.length > 0 ? host.openBrowserTabs : options?.body?.openBrowserTabs,
+      surfaceMode: host.surfaceMode ?? options?.body?.surfaceMode,
       agentExecutionMode: host.runtime.agentExecutionMode,
     },
   } as T & { body: NonNullable<SendMessageOptions['body']> }
@@ -346,6 +347,9 @@ function useBoundChatSession(
                     : {}),
                   ...(metadata.imageAttachments
                     ? { imageAttachments: metadata.imageAttachments }
+                    : {}),
+                  ...(metadata.pageReferences
+                    ? { pageReferences: metadata.pageReferences }
                     : {}),
                 },
               }
