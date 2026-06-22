@@ -22,11 +22,11 @@ import {
 
 /**
  * Backing implementation for the `browser_claim_tab` tool. One claim path:
- * the renderer resolves and commits the tab-strip claim (group move, borrowed
- * ownership) and the session binds the resolved WebContents as the durable
- * active target. Chat surfaces are refused at claim time — the only URL-based
- * target guard left in the harness. Without an active turn, an explicit
- * `targetId` can still bind a live WebContents directly.
+ * the renderer resolves and commits borrowed ownership in-place, then the
+ * session binds the resolved WebContents as the durable active target. Chat
+ * surfaces are refused at claim time — the only URL-based target guard left in
+ * the harness. Without an active turn, an explicit `targetId` can still bind a
+ * live WebContents directly.
  */
 export async function claimTab(
   context: SolAgentHostBrowserHarnessContext | undefined,

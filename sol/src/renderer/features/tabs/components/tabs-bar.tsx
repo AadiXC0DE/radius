@@ -25,6 +25,7 @@ import TabSearchButton from '@renderer/features/tabs/components/tab-search-butto
 import { SplitTabIcon } from '@renderer/features/tabs/components/tabs-split-icon'
 import { BrowserUpdateButton } from '@renderer/features/updates/components/BrowserUpdateButton'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
+import { useAgentClaimedTabIds } from '@renderer/features/tabs/agent-tabs/use-agent-claimed-tab-ids'
 import { useTabsBar } from '@renderer/features/tabs/context/tabs-context'
 import type {
   BrowserTab,
@@ -515,6 +516,7 @@ type HorizontalTabItemProps = {
     tabId: number,
     group: TabGroup | null,
   ) => void
+  isAgentClaimed: boolean
   isTabDragInProgress: boolean
   layoutWidth?: number
   popoverPreviewTabId: number | null
@@ -545,6 +547,7 @@ type HorizontalTabItemElementCacheEntry = {
     tabId: number,
     group: TabGroup | null,
   ) => void
+  isAgentClaimed: boolean
   isDraggingTab: boolean
   isPopoverPreviewTab: boolean
   isReorderingTab: boolean
@@ -601,6 +604,7 @@ function firstHorizontalTabItemCacheMissReason({
   handleCloseTab,
   handleSelectTab,
   handleShowTabContextMenu,
+  isAgentClaimed,
   isTabDragInProgress,
   layoutWidth,
   popoverPreviewTabId,
@@ -630,6 +634,7 @@ function firstHorizontalTabItemCacheMissReason({
     tabId: number,
     group: TabGroup | null,
   ) => void
+  isAgentClaimed: boolean
   isTabDragInProgress: boolean
   layoutWidth?: number
   popoverPreviewTabId: number | null
@@ -659,6 +664,7 @@ function firstHorizontalTabItemCacheMissReason({
   if (cached.handleSelectTab !== handleSelectTab) return 'handleSelect'
   if (cached.handleCloseTab !== handleCloseTab) return 'handleClose'
   if (cached.handleShowTabContextMenu !== handleShowTabContextMenu) return 'handleContextMenu'
+  if (cached.isAgentClaimed !== isAgentClaimed) return 'agentClaimed'
   if (cached.setTabElementRef !== setTabElementRef) return 'setTabElementRef'
   if (cached.setDragSourceGroupPlaceholder !== setDragSourceGroupPlaceholder) return 'setDragSourceGroupPlaceholder'
   if (cached.readStableGroupRects !== readStableGroupRects) return 'readStableGroupRects'
@@ -682,6 +688,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
   handleCloseTab,
   handleSelectTab,
   handleShowTabContextMenu,
+  isAgentClaimed,
   isTabDragInProgress,
   layoutWidth,
   popoverPreviewTabId,
@@ -734,6 +741,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
       ref={(element) => setTabElementRef(tab.tabId, element)}
       className="tab"
       data-active={isActiveSlot}
+      data-agent-claimed={isAgentClaimed ? 'true' : undefined}
       data-dragging={draggingTabId === tab.tabId ? 'true' : 'false'}
       data-hovered={
         !isTabDragInProgress &&
@@ -1017,6 +1025,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
     previous.handleSelectTab === next.handleSelectTab &&
     previous.handleCloseTab === next.handleCloseTab &&
     previous.handleShowTabContextMenu === next.handleShowTabContextMenu &&
+    previous.isAgentClaimed === next.isAgentClaimed &&
     previous.setTabElementRef === next.setTabElementRef &&
     previous.setDragSourceGroupPlaceholder === next.setDragSourceGroupPlaceholder &&
     previous.readStableGroupRects === next.readStableGroupRects &&
@@ -1173,6 +1182,7 @@ export const TabsBar = memo(function TabsBar() {
     () => ({ activeCellId, activeTabId }),
     [activeCellId, activeTabId],
   )
+  const agentClaimedTabIds = useAgentClaimedTabIds()
   const [horizontalLayoutContainerWidth, setHorizontalLayoutContainerWidth] = useState<number | null>(null)
   const handleHorizontalLayoutContainerWidthChange = useCallback((width: number) => {
     const roundedWidth = Math.round(width * 100) / 100
@@ -3803,6 +3813,7 @@ export const TabsBar = memo(function TabsBar() {
         })
       : undefined
     const isActiveSlot = isTabSlotEntryActive(entry.leaves, activeSlotState)
+    const isAgentClaimed = entry.leaves.some((leaf) => agentClaimedTabIds.has(leaf.tabId))
     const isReordering = reorderingTabId === tab.tabId
     const isTornOut = tornOutTabId === tab.tabId
     const isVisuallyHovered =
@@ -3828,6 +3839,7 @@ export const TabsBar = memo(function TabsBar() {
         type="button"
         className="horizontal-pinned-tab"
         data-active={isActiveSlot ? 'true' : 'false'}
+        data-agent-claimed={isAgentClaimed ? 'true' : undefined}
         data-favicon-border={isActiveSlot && faviconBorderColors ? 'true' : 'false'}
         data-hovered={isVisuallyHovered ? 'true' : 'false'}
         data-reordering={isReordering ? 'true' : 'false'}
@@ -4011,6 +4023,7 @@ export const TabsBar = memo(function TabsBar() {
     const tabId = entry.tab.tabId
     const activeLeafId = horizontalTabActiveSignature(entry, activeSlotState)
     const splitChildSignature = splitChildTabSignature(entry, tabById)
+    const isAgentClaimed = entry.leaves.some((leaf) => agentClaimedTabIds.has(leaf.tabId))
     const layoutWidth = horizontalTabLayoutWidthById.get(tabId)
     const cached = horizontalTabItemElementCacheRef.current.get(tabId)
     if (
@@ -4022,6 +4035,7 @@ export const TabsBar = memo(function TabsBar() {
       cached.handleCloseTab === handleCloseTab &&
       cached.handleSelectTab === handleSelectTab &&
       cached.handleShowTabContextMenu === handleShowTabContextMenu &&
+      cached.isAgentClaimed === isAgentClaimed &&
       cached.isDraggingTab === (draggingTabId === tabId) &&
       cached.isPopoverPreviewTab === (popoverPreviewTabId === tabId) &&
       cached.isReorderingTab === (reorderingTabId === tabId) &&
@@ -4053,6 +4067,7 @@ export const TabsBar = memo(function TabsBar() {
       handleCloseTab,
       handleSelectTab,
       handleShowTabContextMenu,
+      isAgentClaimed,
       isTabDragInProgress,
       layoutWidth,
       popoverPreviewTabId,
@@ -4083,6 +4098,7 @@ export const TabsBar = memo(function TabsBar() {
         handleCloseTab={handleCloseTab}
         handleSelectTab={handleSelectTab}
         handleShowTabContextMenu={handleShowTabContextMenu}
+        isAgentClaimed={isAgentClaimed}
         isTabDragInProgress={isTabDragInProgress}
         layoutWidth={horizontalTabLayoutWidthById.get(entry.tab.tabId)}
         popoverPreviewTabId={popoverPreviewTabId}
@@ -4109,6 +4125,7 @@ export const TabsBar = memo(function TabsBar() {
       handleCloseTab,
       handleSelectTab,
       handleShowTabContextMenu,
+      isAgentClaimed,
       isDraggingTab: draggingTabId === tabId,
       isPopoverPreviewTab: popoverPreviewTabId === tabId,
       isReorderingTab: reorderingTabId === tabId,
@@ -4131,6 +4148,7 @@ export const TabsBar = memo(function TabsBar() {
     return node
   }, [
     activeSlotState,
+    agentClaimedTabIds,
     allTabSlotEntriesRef,
     draggingTabId,
     handleCloseTab,

@@ -23,6 +23,7 @@ import {
 } from '@renderer/features/tabs/components/tabs-sidebar-drag-ghost'
 import { TabsSidebarPinnedSection } from '@renderer/features/tabs/components/tabs-sidebar-pinned-section'
 import { TabsSidebarSectionBoundary } from '@renderer/features/tabs/components/tabs-sidebar-section-boundary'
+import { useAgentClaimedTabIds } from '@renderer/features/tabs/agent-tabs/use-agent-claimed-tab-ids'
 import { useTabs } from '@renderer/features/tabs/context/tabs-context'
 import { useTabHoverCard } from '@renderer/features/tabs/hooks/use-tab-hover-card'
 import { useSidebarCollapsedGroupDwell } from '@renderer/features/tabs/hooks/use-sidebar-collapsed-group-dwell'
@@ -797,6 +798,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     () => buildSidebarTabGroupIdByTabId(tabs, sidebarTabGroups),
     [sidebarTabGroups, tabs],
   )
+  const agentClaimedTabIds = useAgentClaimedTabIds()
   const tabById = useMemo(() => new Map(tabs.map((tab) => [tab.tabId, tab])), [tabs])
   const unpinnedTabs = useMemo(() => tabs.filter((tab) => !tab.pinned), [tabs])
 
@@ -2633,6 +2635,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   } = useSidebarRowProps({
     activeCellId,
     activeTabId,
+    agentClaimedTabIds,
     draggingGroupVisual,
     draggingTabId,
     editingTabGroupId,
@@ -2769,6 +2772,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         isTabDragInProgress={isTabDragInProgress}
         onPinnedTabPointerDown={handlePinnedTabPointerDown}
         pinnedEntries={pinnedTabSlotEntries}
+        agentClaimedTabIds={agentClaimedTabIds}
         popoverPreviewTabId={popoverPreviewTabId}
         previewInsertionIndex={pinnedDropPreviewIndex}
         refs={pinnedSectionRefs}

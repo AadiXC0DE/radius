@@ -68,6 +68,7 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
       'browser_claim_tab: select an allowed existing Sol browser tab by tabId/browserTabId, targetId, or exact URL for agent control; it does not focus the user-visible tab and cannot claim the chat page.',
     promptGuidelines: [
       'Use browserTabId for user-visible Sol tabs; use targetId/targetWebContentsId only as verified harness target handles returned in observations, targetDelta, or Agent Tabs responses.',
+      'Always release each claimed existing user tab at the end of every turn with browser.tabs.release({ tabId|browserTabId|targetId }) before yielding back to the user, so Sol unclaims the tab and stops its claimed-tab indicator.',
       'Do not call browser_claim_tab after browser.tabs.open(...); open already selects the new background Agent Tab for subsequent browser harness calls.',
       'browser_claim_tab cannot claim a chat-page tab; use browser_navigate or browser.tabs.open({ background: true }) to create an agent browser target first.',
     ],
@@ -89,6 +90,7 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
       'For Headless UI/Radix/shadcn-style combobox/listbox/menu flows, try await tab.solwright.selectOption({ control: /label/i, option: /name/i }) before coordinate clicks or custom DOM probing.',
       'Use await browser.tabs.open({ url, background: true }) to create an inactive real Sol tab in the Agent Tabs group. The opened tab becomes the agent-selected browser target for later browser harness calls without focusing the UI.',
       'Use browser.tabs.claim({ tabId|browserTabId|targetId|url }) only for existing user tabs or popups you did not just open; claim selects the agent target but does not focus the UI. Use browser.tabs.focus(...) only when the user explicitly wants the tab brought to the foreground.',
+      'Always release each claimed existing user tab at the end of every turn with browser.tabs.release({ tabId|browserTabId|targetId }) before yielding back to the user, so the tab is unclaimed and its claimed-tab indicator stops.',
       'Wrap clicks that should open a tab/window in await tab.solwright.expectPopup(async () => locator.click()); then claim result.targetDelta.opened[0].targetId with browser.tabs.claim(...) only if the popup was not already selected.',
       'Use tab.playwright.evaluate/locator/frameLocator/getByRole/getByText/waitForLoadState/waitForURL for compact route crawls, form audits, iframe work, and deterministic DOM work.',
       'Locators traverse open shadow roots, locator.click/fill/type/press auto-scroll matching elements into view, and locator.scrollIntoViewIfNeeded() is available when scroll position matters.',

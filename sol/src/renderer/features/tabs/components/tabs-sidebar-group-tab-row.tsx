@@ -57,6 +57,7 @@ export function TabsSidebarGroupTabRow({
     : undefined
   const visibleActiveState = getTabSlotVisibleActiveState(groupSlotLeaves, state)
   const groupIsActive = isTabSlotEntryVisiblyActive(groupSlotLeaves, state)
+  const groupIsAgentClaimed = groupSlotLeaves.some((leaf) => state.agentClaimedTabIds.has(leaf.tabId))
   const draggingGroupVisual = state.draggingGroupVisual
   const wholeGroupIsDragging = draggingGroupVisual?.groupId === item.group.id
   const isNormalGroupDragPreview = state.normalGroupDragPreviewGroupId === item.group.id
@@ -103,6 +104,7 @@ export function TabsSidebarGroupTabRow({
           tabIndex={0}
           className="tabs-sidebar__tab"
           data-active={groupIsActive ? 'true' : 'false'}
+          data-agent-claimed={groupIsAgentClaimed ? 'true' : undefined}
           data-dragging={state.draggingTabId === groupTab.tabId ? 'true' : 'false'}
           data-hovered={!state.isTabDragInProgress && groupIsVisuallyHovered ? 'true' : 'false'}
           data-in-group="true"
