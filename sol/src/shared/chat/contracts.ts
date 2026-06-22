@@ -203,6 +203,7 @@ export interface BrowserShellChatTurnActiveForConversationResponse {
   ok: boolean
   turnId: string | null
   requestId?: string | null
+  activeTurnIndex?: number | null
   error?: string
 }
 
