@@ -90,7 +90,7 @@ import { useConversationSources } from '@renderer/features/chat/components/use-c
 import type { UserMessageAdapters } from '@renderer/features/chat/host/hooks/use-user-message-adapters'
 import type { BrowserShellChatEditorHandle } from '@renderer/features/chat/host/types'
 import {
-  ACCEPTED_BROWSER_SHELL_IMAGE_TYPES,
+  ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES,
   buildChatInputAttachmentFeature,
   materializeImageAttachmentsForSend,
   persistImageAttachmentDataUrls,
@@ -206,8 +206,8 @@ function summarizeChatCommand(command: ChatPageCommand): Record<string, unknown>
       mentionContextCount: command.mentionContexts?.length ?? 0,
       imageAttachmentCount: command.imageAttachments?.length ?? 0,
       tabAttachmentCount: command.tabAttachments?.length ?? 0,
-      isResubmit: Boolean(command.resubmit),
-      resubmitMessageIndex: command.resubmit?.messageIndex ?? null,
+      isResubmit: command.type === 'send' && Boolean(command.resubmit),
+      resubmitMessageIndex: command.type === 'send' ? command.resubmit?.messageIndex ?? null : null,
     }
   }
   if ('chatId' in command) {
@@ -1841,7 +1841,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       ref={fileInputRef}
       type="file"
       aria-label="Attach files"
-      accept={ACCEPTED_BROWSER_SHELL_IMAGE_TYPES}
+      accept={ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES}
       multiple
       className="hidden"
       onChange={(event) => {

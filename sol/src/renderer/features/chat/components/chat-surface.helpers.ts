@@ -36,6 +36,7 @@ export interface UserMessageEntry {
   providerId?: string
   modelId?: string
   sentAt?: number
+  attachments?: ChatAttachment[]
   imageAttachments: ChatAttachment[]
 }
 
@@ -136,8 +137,13 @@ function snapshotAttachment(attachment: ChatAttachment): ChatAttachment {
   return { ...attachment }
 }
 
+function getMessageAttachments(message: ChatMessage): ChatAttachment[] {
+  const metadata = message.metadata as (ChatMessage['metadata'] & { attachments?: ChatAttachment[] }) | undefined
+  return (metadata?.attachments ?? message.metadata?.imageAttachments ?? []).map(snapshotAttachment)
+}
+
 function getMessageImageAttachments(message: ChatMessage): ChatAttachment[] {
-  return message.metadata?.imageAttachments?.map(snapshotAttachment) ?? []
+  return getMessageAttachments(message)
 }
 
 function areImageAttachmentsEqual(
@@ -152,7 +158,9 @@ function areImageAttachmentsEqual(
       attachment.id === other.id
       && attachment.absolutePath === other.absolutePath
       && attachment.relativePath === other.relativePath
+      && attachment.materializedPath === other.materializedPath
       && attachment.originalName === other.originalName
+      && attachment.attachmentKind === other.attachmentKind
       && attachment.mimeType === other.mimeType
       && attachment.size === other.size
       && attachment.createdAt === other.createdAt
@@ -172,7 +180,7 @@ function shouldReuseUserMessageEntry(
   const providerId = getMessageProviderId(message)
   const modelId = getMessageModelId(message)
   const sentAt = getMessageSentAt(message)
-  const imageAttachments = getMessageImageAttachments(message)
+  const attachments = getMessageAttachments(message)
 
   if (
     previousEntry.key !== message.id
@@ -184,7 +192,7 @@ function shouldReuseUserMessageEntry(
     || previousEntry.providerId !== providerId
     || previousEntry.modelId !== modelId
     || previousEntry.sentAt !== sentAt
-    || !areImageAttachmentsEqual(previousEntry.imageAttachments, imageAttachments)
+    || !areImageAttachmentsEqual(previousEntry.attachments ?? previousEntry.imageAttachments, attachments)
   ) {
     return false
   }
@@ -199,6 +207,7 @@ function createUserMessageEntry(
 ): UserMessageEntry {
   const text = extractTextFromParts(message.parts)
   const htmlContent = getMessageHtmlContent(message)
+  const attachments = getMessageAttachments(message)
 
   return {
     key: message.id,
@@ -211,6 +220,7 @@ function createUserMessageEntry(
     providerId: getMessageProviderId(message),
     modelId: getMessageModelId(message),
     sentAt: getMessageSentAt(message),
+    attachments,
     imageAttachments: getMessageImageAttachments(message),
   }
 }
@@ -601,13 +611,12 @@ export function getLastUserText(messages: readonly ChatMessage[]): { index: numb
 }
 
 /**
- * Build the trailing "Attached images:" note appended to the user's
- * message body when image attachments are present.
+ * Build the trailing attachment note appended to the user's message body.
  */
 export function buildAttachmentNote(attachments: Array<{ originalName: string }>): string {
   if (attachments.length === 0) return ''
   return [
-    `Attached image${attachments.length > 1 ? 's' : ''}:`,
+    `Attached file${attachments.length > 1 ? 's' : ''}:`,
     ...attachments.map((attachment, index) => `${index + 1}. ${attachment.originalName}`),
   ].join('\n')
 }

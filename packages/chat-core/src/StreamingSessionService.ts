@@ -132,6 +132,8 @@ export interface SendMessageOptions {
     intelligenceLevel?: string
     speed?: string
     mentionContexts?: Array<{ path: string; label?: string; startLine?: number; endLine?: number }>
+    attachments?: ChatAttachment[]
+    /** @deprecated Prefer `attachments`; retained for image-provider compatibility. */
     imageAttachments?: ChatAttachment[]
     /** Current browser URL the user is viewing (e.g., localhost:3000/blog) */
     browserUrl?: string
@@ -998,7 +1000,7 @@ class StreamingSessionServiceImpl<
     this.telemetry.onMessageSent?.({
       sessionId,
       messageLength: input.text.length,
-      hasAttachments: Boolean(options?.body?.imageAttachments?.length),
+      hasAttachments: Boolean(options?.body?.attachments?.length || options?.body?.imageAttachments?.length),
       hasMentions: Boolean(options?.body?.mentionContexts?.length),
       model: options?.body?.model,
       provider: options?.body?.provider,
@@ -1094,6 +1096,7 @@ class StreamingSessionServiceImpl<
         activeTurnIndex: activeTurnIndex ?? undefined,
         ...(lifecycleKind === 'resubmit' ? { restartPolicy: 'replace-active' as const } : {}),
         mentionContexts: options?.body?.mentionContexts,
+        attachments: options?.body?.attachments,
         imageAttachments: options?.body?.imageAttachments,
         browserUrl: options?.body?.browserUrl,
         currentBrowserTab: options?.body?.currentBrowserTab,

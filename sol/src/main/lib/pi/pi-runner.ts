@@ -264,6 +264,11 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
         `[browser-shell:pi] ignored ${preparedRequest.ignoredImageAttachmentCount} image attachment(s) with unsupported data.`,
       )
     }
+    if (preparedRequest.ignoredFileAttachmentCount > 0) {
+      console.warn(
+        `[browser-shell:pi] ignored ${preparedRequest.ignoredFileAttachmentCount} file attachment(s) with unsupported data.`,
+      )
+    }
 
     const preferences = getNativeSettingsPreferences()
     const hideReasoningEvents = preferences.hideReasoningEvents

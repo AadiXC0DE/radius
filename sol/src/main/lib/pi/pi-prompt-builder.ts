@@ -3,6 +3,7 @@ import path from 'node:path'
 
 import type {
   BrowserTabContext,
+  ChatAttachment,
   MentionContextDescriptor,
   ResolvedAttachmentContent,
 } from '@inspector/contracts'
@@ -12,6 +13,14 @@ import {
   normalizeChatAttachmentForProvider,
   sourceTextPartForNormalizedImage,
 } from '../chat/image-normalization.ts'
+import {
+  buildAttachedFilesPromptBlock,
+  prepareFileAttachmentsForAgent,
+} from '../chat/file-attachment-processing.ts'
+import {
+  classifyChatAttachmentKind,
+  isImageAttachmentKind,
+} from '../../../shared/chat/attachment-kinds.ts'
 import { getSkill } from '../skills/skills-service.ts'
 import { getTokenizerRegistry } from '../content-fetch/tokenizer.ts'
 import { solMemoryRoot } from '../memory/memory-config.ts'
@@ -49,6 +58,7 @@ export interface PreparedPiPrompt {
   images: PreparedImageAttachment[]
   system: string
   ignoredImageAttachmentCount: number
+  ignoredFileAttachmentCount: number
 }
 
 function textFromParts(parts: unknown): string {
@@ -85,21 +95,55 @@ function extractSystemText(request: BrowserShellChatStartRequest): string {
     .join('\n\n')
 }
 
-async function currentTurnImages(request: BrowserShellChatStartRequest): Promise<{
+function collectCurrentTurnAttachments(request: BrowserShellChatStartRequest): ChatAttachment[] {
+  const requestWithAttachments = request.request as {
+    attachments?: unknown
+    imageAttachments?: unknown
+  }
+  const attachments = Array.isArray(requestWithAttachments.attachments)
+    ? requestWithAttachments.attachments.filter((attachment): attachment is ChatAttachment =>
+      Boolean(attachment) && typeof attachment === 'object' && typeof (attachment as ChatAttachment).originalName === 'string',
+    )
+    : []
+  const imageAttachments = Array.isArray(requestWithAttachments.imageAttachments)
+    ? requestWithAttachments.imageAttachments.filter((attachment): attachment is ChatAttachment =>
+      Boolean(attachment) && typeof attachment === 'object' && typeof (attachment as ChatAttachment).originalName === 'string',
+    )
+    : []
+
+  const seen = new Set<string>()
+  const result: ChatAttachment[] = []
+  for (const attachment of [...attachments, ...imageAttachments]) {
+    const key = attachment.id
+      ?? attachment.materializedPath
+      ?? attachment.absolutePath
+      ?? `${attachment.originalName}:${attachment.size ?? ''}:${attachment.createdAt ?? ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(attachment)
+  }
+  return result
+}
+
+async function currentTurnImages(attachments: readonly ChatAttachment[]): Promise<{
   images: PreparedImageAttachment[]
   parts: PiPromptFilePart[]
   sourceTextParts: string[]
   ignoredCount: number
 }> {
-  const attachments = Array.isArray(request.request.imageAttachments)
-    ? request.request.imageAttachments
-    : []
   const images: PreparedImageAttachment[] = []
   const parts: PiPromptFilePart[] = []
   const sourceTextParts: string[] = []
   let ignoredCount = 0
 
   for (const attachment of attachments) {
+    const kind = classifyChatAttachmentKind({
+      originalName: attachment.originalName,
+      mimeType: attachment.mimeType,
+      attachmentKind: attachment.attachmentKind,
+    })
+    if (!isImageAttachmentKind(kind, attachment.mimeType)) continue
+
     const normalized = await normalizeChatAttachmentForProvider(attachment)
     if (!normalized) {
       ignoredCount += 1
@@ -571,10 +615,16 @@ export async function preparePiPrompt(
     await buildMentionContext(cwd, fileMentionContexts),
   ].filter((part): part is string => Boolean(part?.trim()))
 
-  const imageResult = await currentTurnImages(request)
+  const currentTurnAttachments = collectCurrentTurnAttachments(request)
+  const [fileAttachmentResult, imageResult] = await Promise.all([
+    prepareFileAttachmentsForAgent(currentTurnAttachments),
+    currentTurnImages(currentTurnAttachments),
+  ])
+  const attachedFilesContext = buildAttachedFilesPromptBlock(fileAttachmentResult.files)
   const promptText = [
     normalizePiSkillCommandText(currentUserText),
     ...imageResult.sourceTextParts,
+    attachedFilesContext,
     ...contexts,
   ].join('\n\n')
   const system = [extractSystemText(request), memoryContext, selectedSkillContext]
@@ -590,6 +640,7 @@ export async function preparePiPrompt(
     images: imageResult.images,
     system,
     ignoredImageAttachmentCount: imageResult.ignoredCount,
+    ignoredFileAttachmentCount: fileAttachmentResult.ignoredCount,
   }
 }
 

@@ -110,7 +110,10 @@ function latestUserTextFromRequest(request: BrowserShellChatTurnStartRequest): s
 function steerImagesFromRequest(
   request: BrowserShellChatTurnStartRequest,
 ): NonNullable<BrowserShellChatTurnSteerRequest['images']> | undefined {
-  const attachments = (request.request as { imageAttachments?: unknown }).imageAttachments
+  const requestWithAttachments = request.request as { attachments?: unknown; imageAttachments?: unknown }
+  const attachments = Array.isArray(requestWithAttachments.imageAttachments)
+    ? requestWithAttachments.imageAttachments
+    : requestWithAttachments.attachments
   if (!Array.isArray(attachments)) return undefined
   const images = attachments.flatMap((attachment) => {
     if (!attachment || typeof attachment !== 'object') return []
