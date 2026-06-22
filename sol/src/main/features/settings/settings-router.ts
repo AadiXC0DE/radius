@@ -68,9 +68,15 @@ type ElectronProcess = NodeJS.Process & {
   resourcesPath?: string
 }
 
+type MacPresenterRefreshOptions = {
+  preserveFocus?: boolean
+}
+
 let macPresenter: SettingsWindowPresenter | null = null
 let latestMacOptions: SettingsWindowShowOptions | undefined
 let macRefreshTimer: NodeJS.Timeout | null = null
+let macRefreshPreserveFocus = false
+let activeNativeActionPreservesSettingsFocus = false
 let piConfigRefreshTimer: NodeJS.Timeout | null = null
 let piConfigWatcher: chokidar.FSWatcher | null = null
 let solDialogIcon: NativeImage | null | undefined
@@ -305,18 +311,22 @@ async function stopPiConfigRefreshWatcher(): Promise<void> {
   }
 }
 
-function scheduleMacPresenterRefresh(): void {
+function scheduleMacPresenterRefresh(options: MacPresenterRefreshOptions = {}): void {
   if (!macPresenter) {
     return
   }
+
+  macRefreshPreserveFocus ||= options.preserveFocus === true || activeNativeActionPreservesSettingsFocus
 
   if (macRefreshTimer) {
     clearTimeout(macRefreshTimer)
   }
 
   macRefreshTimer = setTimeout(() => {
+    const preserveFocus = macRefreshPreserveFocus
     macRefreshTimer = null
-    macPresenter?.refresh(latestMacOptions)
+    macRefreshPreserveFocus = false
+    macPresenter?.refresh(latestMacOptions, { preserveFocus })
   }, 0)
 }
 
@@ -325,7 +335,35 @@ function closeMacPresenterAfterAccountSignOut(): void {
     clearTimeout(macRefreshTimer)
     macRefreshTimer = null
   }
+  macRefreshPreserveFocus = false
   macPresenter?.close()
+}
+
+function focusMacPresenter(): void {
+  if (!macPresenter) {
+    return
+  }
+  try {
+    macPresenter.focus()
+  } catch (error) {
+    console.warn('[settings-router] failed to refocus native settings window', error)
+  }
+}
+
+function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): boolean {
+  switch (action.type) {
+    case 'open-url':
+    case 'connect-workos-auth':
+    case 'disconnect-workos-auth':
+    case 'connect-agent':
+    case 'open-provider-config':
+    case 'open-profile-window':
+    case 'open-profile-url':
+    case 'import-chrome-profile':
+      return false
+    default:
+      return true
+  }
 }
 
 async function runQuietSettingsUpdate(action: () => Promise<unknown>): Promise<void> {
@@ -367,11 +405,26 @@ async function handleMacNativeActionFailure(action: NativeSettingsAction, error:
   })
 
   if (macPresenter) {
-    macPresenter.refresh(latestMacOptions)
+    macPresenter.refresh(latestMacOptions, { preserveFocus: shouldPreserveSettingsFocusAfterAction(action) })
   }
 }
 
 async function handleMacNativeAction(action: NativeSettingsAction): Promise<void> {
+  const preserveSettingsFocus = shouldPreserveSettingsFocusAfterAction(action)
+  const previousPreserveSettingsFocus = activeNativeActionPreservesSettingsFocus
+  activeNativeActionPreservesSettingsFocus = previousPreserveSettingsFocus || preserveSettingsFocus
+
+  try {
+    await handleMacNativeActionImpl(action)
+  } finally {
+    activeNativeActionPreservesSettingsFocus = previousPreserveSettingsFocus
+    if (preserveSettingsFocus) {
+      focusMacPresenter()
+    }
+  }
+}
+
+async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<void> {
   switch (action.type) {
     case 'check-for-updates':
       await runQuietSettingsUpdate(() => checkForBrowserShellUpdatesManually({ showNativePrompt: false }))

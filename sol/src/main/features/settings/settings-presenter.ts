@@ -37,8 +37,8 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
     this.deps.bridge.closeWindow()
   }
 
-  refresh(options?: SettingsWindowShowOptions): null {
-    void this.refreshAsync(options).catch(() => {
+  refresh(options?: SettingsWindowShowOptions, behavior?: { preserveFocus?: boolean }): null {
+    void this.refreshAsync(options, behavior).catch(() => {
       this.deps.onBridgeUnavailable?.()
     })
     return null
@@ -57,13 +57,20 @@ export class MacNativeSettingsPresenter implements SettingsWindowPresenter {
     }
   }
 
-  private async refreshAsync(options?: SettingsWindowShowOptions): Promise<void> {
+  private async refreshAsync(
+    options?: SettingsWindowShowOptions,
+    behavior?: { preserveFocus?: boolean },
+  ): Promise<void> {
     this.latestOptions = options ? { ...this.latestOptions, ...options } : this.latestOptions
     const snapshot = await this.buildSnapshot(this.latestOptions)
     const didUpdateWindow = this.deps.bridge.updateWindow(snapshot)
     if (!didUpdateWindow) {
       this.deps.onBridgeUnavailable?.()
       throw new Error('Native settings bridge was unable to refresh the macOS settings window')
+    }
+    if (behavior?.preserveFocus && !this.deps.bridge.focusWindow()) {
+      this.deps.onBridgeUnavailable?.()
+      throw new Error('Native settings bridge was unable to refocus the macOS settings window')
     }
   }
 
