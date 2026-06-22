@@ -1160,6 +1160,8 @@ export function TabsContextProvider({
     browserTabs: hostBrowserTabs,
     openChatSplit,
     openChatInCurrentTab,
+    openUrlInSplit: (url) => runtime.splitTabWithUrl(url, 'right'),
+    getWebContentsById: runtimeGetWebContentsById,
   })
   useChatPageVisibilityStateBridge({
     tabs: runtime.browser.tabs,
