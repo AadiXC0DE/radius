@@ -764,7 +764,12 @@ const AgentItemContentShell = React.memo(function AgentItemContentShell({ agentI
     const rendered = renderAgentItem(agentItem, isLast);
     if (!rendered)
         return null;
-    return (<div className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', isBlockEvent ? 'py-1.5' : 'pb-1', dimmedClasses)} style={dimmedStyle}>
+    return (<div className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 
+        // Uniform vertical rhythm for every work item: bottom-only padding so
+        // the gap between any two items (paired with the container's space-y-1)
+        // is consistent. Block events previously used symmetric py-1.5, which
+        // left a visibly larger gap after a collapsed tool row than after text.
+        'pb-1', dimmedClasses)} style={dimmedStyle}>
       <AgentEventPayloadWrapper item={agentItem}>
         {rendered}
       </AgentEventPayloadWrapper>
