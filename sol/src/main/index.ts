@@ -13,7 +13,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type Rectangle, type SaveDialogOptions } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type Rectangle, type SaveDialogOptions } from 'electron'
 import { writeUtf8File } from '@main/lib/encoding/safe-utf8'
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
@@ -1008,6 +1008,7 @@ function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { t
   void connectNativeSettingsAgent(action.provider, {
     suppressInstructionDialog: true,
     suppressResultDialog: true,
+    openDeviceCodeInBrowser: false,
     onDeviceCode: (info) => {
       const updated = bridge.updateNuxWindow({
         phase: 'subscription',
@@ -1095,6 +1096,11 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
 
   if (action.type === 'connect-api-key') {
     await handleNativeNuxApiKeyConnect(action)
+    return
+  }
+
+  if (action.type === 'open-device-code-url') {
+    await shell.openExternal(action.url)
     return
   }
 

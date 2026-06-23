@@ -36,6 +36,7 @@ export type AgentAuthDeviceCodeInfo = {
 
 export type AgentAuthConnectOptions = {
   onDeviceCode?: (info: AgentAuthDeviceCodeInfo) => void
+  openDeviceCodeInBrowser?: boolean
   suppressInstructionDialog?: boolean
   suppressResultDialog?: boolean
 }
@@ -183,6 +184,7 @@ async function connectAgentAuthOnce(
         }).catch(() => {})
       },
       onDeviceCode: options.onDeviceCode,
+      openDeviceCodeInBrowser: options.openDeviceCodeInBrowser,
       onProgress: (message) => {
         console.info(`[browser-shell:pi-auth:${providerId}]`, message)
       },

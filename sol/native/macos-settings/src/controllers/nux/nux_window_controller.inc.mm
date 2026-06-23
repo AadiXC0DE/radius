@@ -2526,6 +2526,14 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   [[NSPasteboard generalPasteboard] clearContents];
   [[NSPasteboard generalPasteboard] setString:code forType:NSPasteboardTypeString];
 
+  NSString* url = self.subscriptionDeviceCodeUrl ?: @"";
+  if (url.length > 0) {
+    EmitNuxActionPayload(@{
+      @"type" : @"open-device-code-url",
+      @"url" : url,
+    });
+  }
+
   NSString* originalTitle = button.title ?: code;
   button.title = @"Copied!";
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -2553,7 +2561,7 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   self.subscriptionDeviceCodeOverlay = overlay;
 
   const CGFloat modalWidth = 430.0;
-  const CGFloat modalHeight = 304.0;
+  const CGFloat modalHeight = 294.0;
   FlippedView* modal = [[FlippedView alloc] initWithFrame:NSMakeRect(floor((NSWidth(overlay.bounds) - modalWidth) / 2.0),
                                                             floor((NSHeight(overlay.bounds) - modalHeight) / 2.0),
                                                             modalWidth,
@@ -2583,10 +2591,13 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   title.maximumNumberOfLines = 1;
   [modal addSubview:title];
 
-  NSTextField* body = [NSTextField wrappingLabelWithString:@"Copy this code into GitHub to finish connecting."];
-  body.frame = NSMakeRect(94.0, 58.0, modalWidth - 146.0, 40.0);
-  body.font = [NSFont systemFontOfSize:13.5 weight:NSFontWeightRegular];
-  body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
+  NSTextField* body = SolNuxLabel(@"auth will open in system browser",
+    NSMakeRect(94.0, 58.0, modalWidth - 146.0, 22.0),
+    [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular],
+    [[NSColor blackColor] colorWithAlphaComponent:0.56],
+    NSTextAlignmentLeft);
+  body.maximumNumberOfLines = 1;
+  body.lineBreakMode = NSLineBreakByTruncatingTail;
   [modal addSubview:body];
 
   NSButton* closeButton = [NSButton buttonWithTitle:@"" target:self action:@selector(dismissSubscriptionDeviceCodeModal:)];
@@ -2616,10 +2627,9 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   codeButton.layer.borderWidth = 1.0;
   codeButton.layer.borderColor = HexColor(0xBFD0FF).CGColor;
   codeButton.contentTintColor = HexColor(0x1D1D1F);
-  codeButton.toolTip = @"Click to copy code";
   [modal addSubview:codeButton];
 
-  NSTextField* copyHint = SolNuxLabel(@"Click the code to copy it",
+  NSTextField* copyHint = SolNuxLabel(@"Click the code to copy + continue",
     NSMakeRect(28.0, 194.0, modalWidth - 56.0, 22.0),
     [NSFont systemFontOfSize:13.5 weight:NSFontWeightMedium],
     HexColor(0x2F6BFF),

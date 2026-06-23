@@ -106,6 +106,7 @@ export type NativeNuxAction =
   | { type: 'start-import' }
   | { type: 'connect-subscription'; provider: NativeNuxSubscriptionProvider }
   | { type: 'connect-api-key'; provider: NativeNuxApiKeyProvider; apiKey: string }
+  | { type: 'open-device-code-url'; url: string }
   | { type: 'set-default-browser' }
   | { type: 'close' }
 
@@ -327,6 +328,15 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
         type: 'connect-api-key',
         provider,
         apiKey,
+      }
+    }
+
+    if (parsed.type === 'open-device-code-url') {
+      const url = requiredString(parsed.url)
+      if (!url) return { type: 'close' }
+      return {
+        type: 'open-device-code-url',
+        url,
       }
     }
   } catch {
