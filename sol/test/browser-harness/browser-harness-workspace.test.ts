@@ -367,6 +367,7 @@ test('browser harness skill hint resolves bundled site skills from the current b
     assert.match(linearHint, /# Linear/)
     assert.match(linearHint, /Source skill path: .*sol\/assets\/default-skills\/linear\/SKILL\.md/)
     assert.doesNotMatch(linearHint, /# Figma/)
+    assert.doesNotMatch(linearHint, /# GitHub/)
 
     const nonLinearHint = await buildBrowserHarnessSkillHint(
       workspaceRoot,
