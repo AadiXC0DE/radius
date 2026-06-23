@@ -564,7 +564,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       scheduleMacPresenterRefresh()
       return
     case 'connect-agent': {
-      connectNativeSettingsAgent(action.agent)
+      void connectNativeSettingsAgent(action.agent)
       return
     }
     case 'cancel-agent': {

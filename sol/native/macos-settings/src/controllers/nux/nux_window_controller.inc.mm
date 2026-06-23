@@ -902,6 +902,517 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
 
 @end
 
+static const CGFloat SolNuxStampScratchRadius = 18.0;
+static const CGFloat SolNuxStampScratchMinDistance = 9.0;
+static const CGFloat SolNuxStampScratchSampleSpacing = 12.0;
+static const CGFloat SolNuxStampUnlockCoverage = 0.58;
+static const NSTimeInterval SolNuxStampIdleWiggleDelay = 1.1;
+static const CFTimeInterval SolNuxStampIdleWiggleDuration = 2.2;
+static const NSTimeInterval SolNuxStampRevealAnimationDuration = 0.72;
+static const CGFloat SolNuxStampScratchHintY = 462.0;
+static const CGFloat SolNuxStampHoverMaxTiltDegrees = 1.15;
+static const CFTimeInterval SolNuxStampHoverSettleDuration = 0.18;
+static const CGFloat SolNuxStampHoverPadding = 32.0;
+static const CGFloat SolNuxStampHoverLayerZPosition = 100.0;
+static const NSTimeInterval SolNuxStampShimmerDuration = 0.9;
+
+static CGFloat SolNuxEaseOutCubic(CGFloat progress) {
+  CGFloat clamped = MAX(0.0, MIN(1.0, progress));
+  CGFloat remaining = 1.0 - clamped;
+  return 1.0 - remaining * remaining * remaining;
+}
+
+static void SolNuxFillStampShimmerBand(NSRect stampRect, CGFloat centerX, CGFloat halfWidth, CGFloat alpha) {
+  if (alpha <= 0.0 || halfWidth <= 0.0) return;
+  CGFloat slant = NSHeight(stampRect) * 0.34;
+  NSBezierPath* band = [NSBezierPath bezierPath];
+  [band moveToPoint:NSMakePoint(centerX - halfWidth - slant, NSMinY(stampRect))];
+  [band lineToPoint:NSMakePoint(centerX + halfWidth - slant, NSMinY(stampRect))];
+  [band lineToPoint:NSMakePoint(centerX + halfWidth + slant, NSMaxY(stampRect))];
+  [band lineToPoint:NSMakePoint(centerX - halfWidth + slant, NSMaxY(stampRect))];
+  [band closePath];
+  [[NSColor colorWithCalibratedWhite:1.0 alpha:alpha] setFill];
+  [band fill];
+}
+
+static CGImageRef SolNuxCreateConfettiImage(NSColor* color, NSSize size) {
+  NSImage* image = [[NSImage alloc] initWithSize:size];
+  [image lockFocus];
+  NSBezierPath* shape = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0.0, 0.0, size.width, size.height)
+                                                        xRadius:1.0
+                                                        yRadius:1.0];
+  [color setFill];
+  [shape fill];
+  [image unlockFocus];
+
+  CGImageRef cgImage = [image CGImageForProposedRect:NULL context:nil hints:nil];
+  return cgImage ? CGImageRetain(cgImage) : nil;
+}
+
+static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSString* name) {
+  CAEmitterCell* cell = [CAEmitterCell emitterCell];
+  cell.name = name;
+  cell.birthRate = 9.0;
+  cell.lifetime = 3.4;
+  cell.lifetimeRange = 0.45;
+  cell.velocity = 118.0;
+  cell.velocityRange = 42.0;
+  cell.emissionLongitude = (CGFloat)M_PI_2;
+  cell.emissionRange = (CGFloat)M_PI / 5.0;
+  cell.spin = 4.0;
+  cell.spinRange = 9.0;
+  cell.scale = 1.0;
+  cell.scaleRange = 0.26;
+  cell.alphaSpeed = -0.24;
+  cell.yAcceleration = 82.0;
+
+  CGImageRef cgImage = SolNuxCreateConfettiImage(color, size);
+  if (cgImage) {
+    cell.contents = (__bridge id)cgImage;
+    CGImageRelease(cgImage);
+  }
+  return cell;
+}
+
+@interface SolNuxConfettiOverlayView : FlippedView
+@end
+
+@implementation SolNuxConfettiOverlayView
+
+- (NSView*)hitTest:(NSPoint)point {
+  (void)point;
+  return nil;
+}
+
+@end
+
+@interface SolNuxStampScratchView : NSView
+@property(nonatomic, strong) NSImage* colorImage;
+@property(nonatomic, strong) NSImage* grayImage;
+@property(nonatomic, strong) NSMutableArray<NSValue*>* scratchPoints;
+@property(nonatomic, weak) id revealTarget;
+@property(nonatomic, assign) SEL revealAction;
+@property(nonatomic, assign) CGFloat scratchCoverage;
+@property(nonatomic, assign) CGFloat revealProgress;
+@property(nonatomic, assign) NSTimeInterval revealAnimationStartTime;
+@property(nonatomic, strong) NSTimer* revealAnimationTimer;
+@property(nonatomic, assign) NSTimeInterval shimmerAnimationStartTime;
+@property(nonatomic, strong) NSTimer* shimmerAnimationTimer;
+@property(nonatomic, assign) CGFloat shimmerProgress;
+@property(nonatomic, strong) NSTimer* idleWiggleTimer;
+@property(nonatomic, strong) NSTrackingArea* trackingArea;
+@property(nonatomic, assign) BOOL revealed;
+@property(nonatomic, assign) BOOL didNotifyReveal;
+@property(nonatomic, assign) BOOL scratchInteractionActive;
+@property(nonatomic, assign) BOOL hoveringStamp;
+@property(nonatomic, assign) BOOL stampHoverTiltArmed;
+- (instancetype)initWithFrame:(NSRect)frame
+                   colorImage:(NSImage*)colorImage
+                    grayImage:(NSImage*)grayImage
+                       target:(id)target
+                       action:(SEL)action;
+- (BOOL)canUseStampHoverTilt;
+- (void)startRevealShimmer;
+- (void)updateStampHoverTiltForEvent:(NSEvent*)event animated:(BOOL)animated;
+- (void)resetStampHoverTiltAnimated:(BOOL)animated;
+@end
+
+@implementation SolNuxStampScratchView
+
+- (void)dealloc {
+  [self.revealAnimationTimer invalidate];
+  [self.shimmerAnimationTimer invalidate];
+  [self.idleWiggleTimer invalidate];
+}
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  (void)event;
+  return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame
+                   colorImage:(NSImage*)colorImage
+                    grayImage:(NSImage*)grayImage
+                       target:(id)target
+                       action:(SEL)action {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.colorImage = colorImage;
+    self.grayImage = grayImage;
+    self.scratchPoints = [NSMutableArray array];
+    self.revealTarget = target;
+    self.revealAction = action;
+    self.revealed = colorImage != nil && grayImage == nil;
+    self.stampHoverTiltArmed = self.revealed;
+    self.revealProgress = self.revealed ? 1.0 : 0.0;
+    self.wantsLayer = YES;
+    self.layer.backgroundColor = NSColor.clearColor.CGColor;
+    self.layer.masksToBounds = NO;
+    self.layer.allowsEdgeAntialiasing = YES;
+    self.layer.doubleSided = YES;
+    self.layer.zPosition = SolNuxStampHoverLayerZPosition;
+    self.layer.shadowColor = NSColor.blackColor.CGColor;
+    self.layer.shadowOpacity = 0.18;
+    self.layer.shadowRadius = 10.0;
+    self.layer.shadowOffset = NSMakeSize(0.0, -5.0);
+    self.accessibilityLabel = @"Scratch to reveal your Sol stamp";
+    [self scheduleIdleWiggle];
+  }
+  return self;
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.trackingArea) {
+    [self removeTrackingArea:self.trackingArea];
+  }
+  self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                   options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                                     owner:self
+                                                  userInfo:nil];
+  [self addTrackingArea:self.trackingArea];
+}
+
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor];
+}
+
+- (NSRect)stampImageRect {
+  NSImage* image = self.colorImage ?: self.grayImage;
+  NSSize imageSize = SolNuxImagePixelSize(image);
+  if (imageSize.width <= 0.0 || imageSize.height <= 0.0) {
+    imageSize = NSMakeSize(416.0, 624.0);
+  }
+  NSRect stampBounds = NSInsetRect(self.bounds, SolNuxStampHoverPadding, SolNuxStampHoverPadding);
+  if (NSWidth(stampBounds) <= 0.0 || NSHeight(stampBounds) <= 0.0) {
+    stampBounds = self.bounds;
+  }
+  return SolNuxAspectFitRect(imageSize, stampBounds);
+}
+
+- (void)addScratchPointForEvent:(NSEvent*)event {
+  if (self.revealed) return;
+  NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+  if (!NSPointInRect(point, [self stampImageRect])) return;
+  NSValue* lastValue = self.scratchPoints.lastObject;
+  if (lastValue) {
+    NSPoint lastPoint = lastValue.pointValue;
+    CGFloat dx = point.x - lastPoint.x;
+    CGFloat dy = point.y - lastPoint.y;
+    if (dx * dx + dy * dy < SolNuxStampScratchMinDistance * SolNuxStampScratchMinDistance) {
+      return;
+    }
+  }
+
+  [self.scratchPoints addObject:[NSValue valueWithPoint:point]];
+  self.scratchCoverage = [self estimatedScratchCoverage];
+  if (self.scratchCoverage >= SolNuxStampUnlockCoverage) {
+    [self revealStamp];
+  } else {
+    self.needsDisplay = YES;
+  }
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  [self.window makeFirstResponder:self];
+  self.scratchInteractionActive = YES;
+  [self stopIdleWiggle];
+  [self addScratchPointForEvent:event];
+}
+
+- (void)mouseDragged:(NSEvent*)event {
+  [self stopIdleWiggle];
+  [self addScratchPointForEvent:event];
+}
+
+- (void)mouseUp:(NSEvent*)event {
+  (void)event;
+  self.scratchInteractionActive = NO;
+  if (self.hoveringStamp && [self canUseStampHoverTilt]) {
+    [self updateStampHoverTiltForEvent:event animated:YES];
+  } else {
+    [self scheduleIdleWiggle];
+  }
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  self.hoveringStamp = YES;
+  if ([self canUseStampHoverTilt]) {
+    [self stopIdleWiggle];
+    [self updateStampHoverTiltForEvent:event animated:YES];
+  }
+}
+
+- (void)mouseMoved:(NSEvent*)event {
+  [self updateStampHoverTiltForEvent:event animated:NO];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+  self.hoveringStamp = NO;
+  if (self.revealed) {
+    self.stampHoverTiltArmed = YES;
+  }
+  [self resetStampHoverTiltAnimated:YES];
+  [self scheduleIdleWiggle];
+}
+
+- (void)revealStamp {
+  if (self.revealed) return;
+  self.revealed = YES;
+  self.stampHoverTiltArmed = NO;
+  [self stopIdleWiggle];
+  if (!self.colorImage || !self.grayImage || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    self.revealProgress = 1.0;
+    self.needsDisplay = YES;
+    [self startRevealShimmer];
+  } else {
+    self.revealAnimationStartTime = NSProcessInfo.processInfo.systemUptime;
+    [self.revealAnimationTimer invalidate];
+    self.revealAnimationTimer = [NSTimer timerWithTimeInterval:1.0 / 60.0
+                                                        target:self
+                                                      selector:@selector(advanceRevealAnimation:)
+                                                      userInfo:nil
+                                                       repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:self.revealAnimationTimer forMode:NSRunLoopCommonModes];
+    [self.revealAnimationTimer fire];
+  }
+  if (!self.didNotifyReveal && self.revealTarget && self.revealAction && [self.revealTarget respondsToSelector:self.revealAction]) {
+    self.didNotifyReveal = YES;
+    [NSApp sendAction:self.revealAction to:self.revealTarget from:self];
+  }
+}
+
+- (void)scheduleIdleWiggle {
+  [self.idleWiggleTimer invalidate];
+  self.idleWiggleTimer = nil;
+  if (self.revealed || self.scratchInteractionActive || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+  self.idleWiggleTimer = [NSTimer timerWithTimeInterval:SolNuxStampIdleWiggleDelay
+                                                 target:self
+                                               selector:@selector(startIdleWiggle:)
+                                               userInfo:nil
+                                                repeats:NO];
+  [NSRunLoop.mainRunLoop addTimer:self.idleWiggleTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)stopIdleWiggle {
+  [self.idleWiggleTimer invalidate];
+  self.idleWiggleTimer = nil;
+  [self.layer removeAnimationForKey:@"nux-stamp-idle-wiggle"];
+}
+
+- (void)startIdleWiggle:(NSTimer*)timer {
+  if (timer != self.idleWiggleTimer) return;
+  self.idleWiggleTimer = nil;
+  if (self.revealed || self.scratchInteractionActive || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+
+  CGFloat angle = SolNuxDegreesToRadians(2.1);
+  CAKeyframeAnimation* wiggle = [CAKeyframeAnimation animationWithKeyPath:@"transform.rotation.z"];
+  wiggle.values = @[ @0.0, @0.0, @(-angle), @(angle * 0.75), @(-angle * 0.38), @0.0, @0.0 ];
+  wiggle.keyTimes = @[ @0.0, @0.28, @0.38, @0.48, @0.58, @0.68, @1.0 ];
+  wiggle.duration = SolNuxStampIdleWiggleDuration;
+  wiggle.repeatCount = HUGE_VALF;
+  wiggle.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+  [self.layer addAnimation:wiggle forKey:@"nux-stamp-idle-wiggle"];
+}
+
+- (CATransform3D)stampHoverTransformWithTiltX:(CGFloat)tiltX tiltY:(CGFloat)tiltY scale:(CGFloat)scale {
+  CATransform3D transform = CATransform3DIdentity;
+  transform.m34 = -1.0 / 680.0;
+  transform = CATransform3DRotate(transform, tiltX, 1.0, 0.0, 0.0);
+  transform = CATransform3DRotate(transform, tiltY, 0.0, 1.0, 0.0);
+  transform = CATransform3DScale(transform, scale, scale, 1.0);
+  return transform;
+}
+
+- (void)setStampHoverTransform:(CATransform3D)transform animated:(BOOL)animated {
+  [CATransaction begin];
+  [CATransaction setDisableActions:!animated];
+  [CATransaction setAnimationDuration:animated ? SolNuxStampHoverSettleDuration : 0.0];
+  [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
+  self.layer.transform = transform;
+  [CATransaction commit];
+}
+
+- (BOOL)canUseStampHoverTilt {
+  return self.revealed && self.stampHoverTiltArmed && !self.scratchInteractionActive && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+
+- (void)updateStampHoverTiltForEvent:(NSEvent*)event animated:(BOOL)animated {
+  if (![self canUseStampHoverTilt]) return;
+  NSRect stampRect = [self stampImageRect];
+  if (NSWidth(stampRect) <= 0.0 || NSHeight(stampRect) <= 0.0) return;
+
+  NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+  CGFloat unitX = ((point.x - NSMidX(stampRect)) / (NSWidth(stampRect) / 2.0));
+  CGFloat unitY = ((point.y - NSMidY(stampRect)) / (NSHeight(stampRect) / 2.0));
+  unitX = MAX(-1.0, MIN(1.0, unitX));
+  unitY = MAX(-1.0, MIN(1.0, unitY));
+
+  CGFloat maxTilt = SolNuxDegreesToRadians(SolNuxStampHoverMaxTiltDegrees);
+  CATransform3D transform = [self stampHoverTransformWithTiltX:(-unitY * maxTilt)
+                                                         tiltY:(unitX * maxTilt)
+                                                         scale:1.0];
+  [self setStampHoverTransform:transform animated:animated];
+}
+
+- (void)resetStampHoverTiltAnimated:(BOOL)animated {
+  [self setStampHoverTransform:CATransform3DIdentity animated:animated && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion];
+}
+
+- (void)startRevealShimmer {
+  if (!self.colorImage || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+  [self.shimmerAnimationTimer invalidate];
+  self.shimmerProgress = 0.0;
+  self.shimmerAnimationStartTime = NSProcessInfo.processInfo.systemUptime;
+  self.shimmerAnimationTimer = [NSTimer timerWithTimeInterval:1.0 / 60.0
+                                                       target:self
+                                                     selector:@selector(advanceShimmerAnimation:)
+                                                     userInfo:nil
+                                                      repeats:YES];
+  [NSRunLoop.mainRunLoop addTimer:self.shimmerAnimationTimer forMode:NSRunLoopCommonModes];
+  [self.shimmerAnimationTimer fire];
+}
+
+- (void)advanceRevealAnimation:(NSTimer*)timer {
+  NSTimeInterval elapsed = NSProcessInfo.processInfo.systemUptime - self.revealAnimationStartTime;
+  CGFloat linearProgress = (CGFloat)(elapsed / SolNuxStampRevealAnimationDuration);
+  linearProgress = MAX(0.0, MIN(1.0, linearProgress));
+  CGFloat remaining = 1.0 - linearProgress;
+  self.revealProgress = 1.0 - remaining * remaining;
+  self.needsDisplay = YES;
+  if (linearProgress >= 1.0) {
+    self.revealProgress = 1.0;
+    [timer invalidate];
+    if (self.revealAnimationTimer == timer) {
+      self.revealAnimationTimer = nil;
+    }
+    [self startRevealShimmer];
+  }
+}
+
+- (void)advanceShimmerAnimation:(NSTimer*)timer {
+  NSTimeInterval elapsed = NSProcessInfo.processInfo.systemUptime - self.shimmerAnimationStartTime;
+  CGFloat linearProgress = (CGFloat)(elapsed / SolNuxStampShimmerDuration);
+  self.shimmerProgress = MAX(0.0, MIN(1.0, linearProgress));
+  self.needsDisplay = YES;
+  if (linearProgress >= 1.0) {
+    [timer invalidate];
+    if (self.shimmerAnimationTimer == timer) {
+      self.shimmerAnimationTimer = nil;
+    }
+    self.needsDisplay = YES;
+  }
+}
+
+- (void)drawStampImage:(NSImage*)image inRect:(NSRect)rect fraction:(CGFloat)fraction {
+  if (!image) return;
+  NSSize imageSize = SolNuxImagePixelSize(image);
+  if (imageSize.width <= 0.0 || imageSize.height <= 0.0) {
+    imageSize = image.size;
+  }
+  [image drawInRect:rect
+           fromRect:NSMakeRect(0.0, 0.0, imageSize.width, imageSize.height)
+          operation:NSCompositingOperationSourceOver
+           fraction:fraction
+     respectFlipped:YES
+              hints:@{NSImageHintInterpolation : @(NSImageInterpolationHigh)}];
+}
+
+- (CGFloat)estimatedScratchCoverage {
+  if (self.scratchPoints.count == 0) return 0.0;
+  NSRect stampRect = [self stampImageRect];
+  if (NSWidth(stampRect) <= 0.0 || NSHeight(stampRect) <= 0.0) return 0.0;
+
+  NSInteger coveredSamples = 0;
+  NSInteger totalSamples = 0;
+  CGFloat radiusSquared = SolNuxStampScratchRadius * SolNuxStampScratchRadius;
+
+  // Sample the stamp area so unlock progress follows coverage, not drag event frequency.
+  for (CGFloat y = NSMinY(stampRect) + SolNuxStampScratchSampleSpacing / 2.0; y < NSMaxY(stampRect);
+       y += SolNuxStampScratchSampleSpacing) {
+    for (CGFloat x = NSMinX(stampRect) + SolNuxStampScratchSampleSpacing / 2.0; x < NSMaxX(stampRect);
+         x += SolNuxStampScratchSampleSpacing) {
+      totalSamples += 1;
+      for (NSValue* value in self.scratchPoints) {
+        NSPoint point = value.pointValue;
+        CGFloat dx = x - point.x;
+        CGFloat dy = y - point.y;
+        if (dx * dx + dy * dy <= radiusSquared) {
+          coveredSamples += 1;
+          break;
+        }
+      }
+    }
+  }
+
+  if (totalSamples == 0) return 0.0;
+  return (CGFloat)coveredSamples / (CGFloat)totalSamples;
+}
+
+- (NSBezierPath*)scratchPath {
+  NSBezierPath* path = [NSBezierPath bezierPath];
+  for (NSValue* value in self.scratchPoints) {
+    NSPoint point = value.pointValue;
+    [path appendBezierPathWithOvalInRect:NSMakeRect(point.x - SolNuxStampScratchRadius,
+                                                    point.y - SolNuxStampScratchRadius,
+                                                    SolNuxStampScratchRadius * 2.0,
+                                                    SolNuxStampScratchRadius * 2.0)];
+  }
+  return path;
+}
+
+- (void)drawRevealShimmerInRect:(NSRect)stampRect {
+  if (!self.shimmerAnimationTimer || self.shimmerProgress <= 0.0 || self.shimmerProgress >= 1.0) return;
+  CGFloat easedProgress = SolNuxEaseOutCubic(self.shimmerProgress);
+  CGFloat phaseAlpha = sin(self.shimmerProgress * (CGFloat)M_PI);
+  CGFloat travel = NSWidth(stampRect) * 2.0;
+  CGFloat centerX = NSMinX(stampRect) - NSWidth(stampRect) * 0.52 + travel * easedProgress;
+
+  [NSGraphicsContext saveGraphicsState];
+  [[NSGraphicsContext currentContext] setCompositingOperation:NSCompositingOperationSourceAtop];
+  SolNuxFillStampShimmerBand(stampRect, centerX, NSWidth(stampRect) * 0.18, 0.055 * phaseAlpha);
+  SolNuxFillStampShimmerBand(stampRect, centerX, NSWidth(stampRect) * 0.055, 0.14 * phaseAlpha);
+  [NSGraphicsContext restoreGraphicsState];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  (void)dirtyRect;
+  NSRect stampRect = [self stampImageRect];
+  if (!self.colorImage && !self.grayImage) {
+    return;
+  }
+  CGPathRef shadowPath = CGPathCreateWithRect(NSRectToCGRect(NSInsetRect(stampRect, 2.0, 2.0)), NULL);
+  self.layer.shadowPath = shadowPath;
+  CGPathRelease(shadowPath);
+
+  [self drawStampImage:(self.colorImage ?: self.grayImage) inRect:stampRect fraction:1.0];
+  if (self.grayImage) {
+    CGFloat grayFraction = self.revealed ? (1.0 - self.revealProgress) : 1.0;
+    if (grayFraction > 0.01) {
+      [self drawStampImage:self.grayImage inRect:stampRect fraction:grayFraction];
+    }
+  }
+  if (self.scratchPoints.count > 0 && self.colorImage) {
+    [NSGraphicsContext saveGraphicsState];
+    [[self scratchPath] addClip];
+    [self drawStampImage:self.colorImage inRect:stampRect fraction:1.0];
+    [NSGraphicsContext restoreGraphicsState];
+  }
+  [self drawRevealShimmerInRect:stampRect];
+}
+
+@end
+
 @interface SolNuxWindowController : NSObject <NSWindowDelegate>
 @property(nonatomic, strong) NSPanel* panel;
 @property(nonatomic, strong) NuxBrowserImportBackdropView* backdropView;
@@ -921,6 +1432,8 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
 @property(nonatomic, assign) NSInteger readingCardStep;
 @property(nonatomic, assign) BOOL stampPlaced;
 @property(nonatomic, assign) BOOL stampAnimationShown;
+@property(nonatomic, assign) BOOL stampScratchUnlocked;
+@property(nonatomic, assign) BOOL stampConfettiShown;
 @property(nonatomic, assign) BOOL hasRenderedPostcardCard;
 @property(nonatomic, assign) CGFloat lastPostcardCardWidth;
 @property(nonatomic, assign) NSInteger lastPostcardReadingStep;
@@ -946,6 +1459,10 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
 @property(nonatomic, strong) NSMutableDictionary<NSString*, SolNuxDefaultBrowserOptionButton*>* defaultBrowserOptionButtons;
 @property(nonatomic, copy) NSString* selectedDefaultBrowserChoice;
 @property(nonatomic, strong) NSButton* defaultBrowserNextButton;
+@property(nonatomic, strong) NSButton* stampFinishButton;
+@property(nonatomic, strong) NSTextField* stampScratchHintLabel;
+@property(nonatomic, strong) NSArray<NSButton*>* stampActionButtons;
+@property(nonatomic, strong) NSSharingServicePicker* stampSharingPicker;
 @property(nonatomic, strong) ModalScrimView* apiKeyOverlay;
 @property(nonatomic, strong) FlippedView* apiKeyModal;
 @property(nonatomic, strong) NSTextField* apiKeyField;
@@ -997,6 +1514,18 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
 - (BOOL)forgetPanelIfPanel:(NSPanel*)panel notifyClose:(BOOL)notifyClose;
 - (void)renderSubscriptionScene;
 - (void)renderDefaultBrowserScene;
+- (void)renderStampRevealScene;
+- (NSButton*)stampActionButtonWithSymbol:(NSString*)symbol fallbackTitle:(NSString*)fallbackTitle toolTip:(NSString*)toolTip action:(SEL)action;
+- (NSString*)currentStampExportPath;
+- (NSString*)currentStampId;
+- (NSString*)stampDownloadDestinationPathForSourcePath:(NSString*)sourcePath;
+- (void)setStampActionControlsVisible:(BOOL)visible animated:(BOOL)animated;
+- (void)showStampConfettiInView:(NSView*)view;
+- (void)shareStamp:(id)sender;
+- (void)downloadStamp:(id)sender;
+- (void)rerollStamp:(id)sender;
+- (void)stampScratchUnlocked:(id)sender;
+- (void)finishNux:(id)sender;
 - (void)updateSubscriptionDeviceCode:(NSString*)code url:(NSString*)url provider:(NSString*)provider;
 - (void)copySubscriptionDeviceCode:(id)sender;
 - (void)showSubscriptionDeviceCodeModalAnimated:(BOOL)animated;
@@ -1050,9 +1579,15 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   self.firstName = NativeString(DictionaryValue(data, @"firstName"), @"there");
   NSString* requestedPhase = NativeString(DictionaryValue(data, @"phase"), @"splash");
   requestedPhase = requestedPhase.length > 0 ? requestedPhase : @"splash";
-  self.subscriptionSceneReached = [requestedPhase isEqualToString:@"subscription"] || [requestedPhase isEqualToString:@"default-browser"];
+  self.subscriptionSceneReached = [requestedPhase isEqualToString:@"subscription"] || [requestedPhase isEqualToString:@"default-browser"] || [requestedPhase isEqualToString:@"stamp"];
   self.selectedDefaultBrowserChoice = @"";
   self.defaultBrowserNextButton = nil;
+  self.stampFinishButton = nil;
+  self.stampScratchHintLabel = nil;
+  self.stampActionButtons = @[];
+  self.stampSharingPicker = nil;
+  self.stampScratchUnlocked = NO;
+  self.stampConfettiShown = NO;
   [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
 
   if (!self.panel) {
@@ -1094,6 +1629,8 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
     [self renderSubscriptionScene];
   } else if ([requestedPhase isEqualToString:@"default-browser"]) {
     [self renderDefaultBrowserScene];
+  } else if ([requestedPhase isEqualToString:@"stamp"]) {
+    [self renderStampRevealScene];
   } else if ([requestedPhase isEqualToString:@"auth"]) {
     [self renderAuthFormSceneWithMode:@"signup" email:@"" error:@"" busy:NO];
   } else if ([requestedPhase isEqualToString:@"intro"]) {
@@ -1131,6 +1668,10 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
                                                        selector:@selector(placePostcardStamp:)
                                                        userInfo:nil
                                                         repeats:NO];
+    }
+    if ([self.phase isEqualToString:@"stamp"]) {
+      self.stampScratchUnlocked = NO;
+      [self renderStampRevealScene];
     }
     return YES;
   }
@@ -1170,6 +1711,11 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   }
   if ([phase isEqualToString:@"default-browser"]) {
     [self renderDefaultBrowserScene];
+    return YES;
+  }
+  if ([phase isEqualToString:@"stamp"]) {
+    self.stampScratchUnlocked = NO;
+    [self renderStampRevealScene];
     return YES;
   }
   if ([phase isEqualToString:@"postcard"]) {
@@ -1212,6 +1758,12 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   self.embeddedImportContentView = nil;
   self.embeddedImportForwardActionButton = nil;
   self.defaultBrowserNextButton = nil;
+  self.stampFinishButton = nil;
+  self.stampScratchHintLabel = nil;
+  self.stampActionButtons = @[];
+  self.stampSharingPicker = nil;
+  self.stampScratchUnlocked = NO;
+  self.stampConfettiShown = NO;
   self.selectedDefaultBrowserChoice = @"";
   self.subscriptionDeviceCodeOverlay = nil;
   self.subscriptionDeviceCodeModal = nil;
@@ -1375,6 +1927,11 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   self.sceneView = nil;
   self.currentSceneContainer = nil;
   self.embeddedImportContentView = nil;
+  self.stampFinishButton = nil;
+  self.stampScratchHintLabel = nil;
+  self.stampActionButtons = @[];
+  self.stampSharingPicker = nil;
+  self.stampScratchUnlocked = NO;
   if (notifyClose) {
     InvokeNuxCloseCallback();
   }
@@ -1389,6 +1946,11 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   self.sceneView = nil;
   self.currentSceneContainer = nil;
   self.embeddedImportContentView = nil;
+  self.stampFinishButton = nil;
+  self.stampScratchHintLabel = nil;
+  self.stampActionButtons = @[];
+  self.stampSharingPicker = nil;
+  self.stampScratchUnlocked = NO;
   InvokeNuxCloseCallback();
 }
 
@@ -1472,8 +2034,11 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
     @"postcardBackPath",
     @"postmarkLinesPath",
     @"stampImagePath",
+    @"stampGrayImagePath",
+    @"stampColorImagePath",
     @"subscriptionHeroImagePath",
     @"defaultBrowserHeroImagePath",
+    @"stampPageBackgroundImagePath",
   ];
   for (NSString* key in keys) {
     NSString* path = NativeString(DictionaryValue(assets, key), @"");
@@ -1666,10 +2231,7 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
 
 - (BOOL)shouldShowBottomNavigation {
   NSString* phase = self.phase ?: @"";
-  return [phase isEqualToString:@"postcard"]
-         || [phase isEqualToString:@"import"]
-         || [phase isEqualToString:@"subscription"]
-         || [phase isEqualToString:@"default-browser"];
+  return [phase isEqualToString:@"postcard"] || [phase isEqualToString:@"import"] || [phase isEqualToString:@"subscription"] || [phase isEqualToString:@"default-browser"] || [phase isEqualToString:@"stamp"];
 }
 
 - (NSButton*)visiblePrimaryReturnButtonInView:(NSView*)view {
@@ -1699,6 +2261,9 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   if ([phase isEqualToString:@"default-browser"]) {
     return self.defaultBrowserNextButton;
   }
+  if ([phase isEqualToString:@"stamp"]) {
+    return self.stampFinishButton;
+  }
   return nil;
 }
 
@@ -1706,13 +2271,14 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   NSString* phase = self.phase ?: @"";
   if (![self shouldShowBottomNavigation]) return NO;
   if ([phase isEqualToString:@"postcard"] || [phase isEqualToString:@"import"]) return NO;
-  return [phase isEqualToString:@"subscription"] || [phase isEqualToString:@"default-browser"];
+  return [phase isEqualToString:@"subscription"] || [phase isEqualToString:@"default-browser"] || [phase isEqualToString:@"stamp"];
 }
 
 - (BOOL)canNavigateForward {
   NSString* phase = self.phase ?: @"";
   if (![self shouldShowBottomNavigation]) return NO;
   if ([phase isEqualToString:@"postcard"]) return [self postcardForwardReady];
+  if ([phase isEqualToString:@"stamp"]) return self.stampScratchUnlocked;
   if ([phase isEqualToString:@"import"]) {
     NSButton* importForwardButton = [self activeForwardActionButton];
     if (importForwardButton) return importForwardButton.enabled;
@@ -2772,11 +3338,20 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   }
   self.subscriptionOptionButtons = [NSMutableDictionary dictionaryWithCapacity:providers.count];
 
-  NSScrollView* agentScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(34.0, 154.0, 492.0, 300.0)];
+  const CGFloat optionTargetDocWidth = 492.0;
+  const BOOL agentScrollNeedsVerticalScroller = providers.count > 6;
+  const CGFloat agentVerticalScrollerWidth = agentScrollNeedsVerticalScroller
+    ? [NSScroller scrollerWidthForControlSize:NSControlSizeRegular scrollerStyle:NSScroller.preferredScrollerStyle]
+    : 0.0;
+  NSScrollView* agentScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(34.0, 154.0, optionTargetDocWidth + agentVerticalScrollerWidth, 300.0)];
   agentScroll.drawsBackground = NO;
-  agentScroll.hasVerticalScroller = providers.count > 6;
+  agentScroll.hasVerticalScroller = agentScrollNeedsVerticalScroller;
+  agentScroll.hasHorizontalScroller = NO;
   agentScroll.autohidesScrollers = YES;
   agentScroll.borderType = NSNoBorder;
+  agentScroll.usesPredominantAxisScrolling = YES;
+  agentScroll.horizontalScrollElasticity = NSScrollElasticityNone;
+  agentScroll.verticalScrollElasticity = NSScrollElasticityNone;
   [card addSubview:agentScroll];
 
   const CGFloat optionWidth = 240.0;
@@ -2963,6 +3538,158 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   [self selectDefaultBrowserChoice:self.selectedDefaultBrowserChoice ?: @""];
 
   [self addBottomNavigationToScene:scene];
+}
+
+- (void)renderStampRevealScene {
+  [self.apiKeyOverlay removeFromSuperview];
+  self.apiKeyOverlay = nil;
+  self.apiKeyModal = nil;
+  self.apiKeyField = nil;
+  self.apiKeyErrorLabel = nil;
+  [self hideSubscriptionDeviceCodeModalAnimated:NO];
+
+  FlippedView* scene = [self sceneContainerForPhase:@"stamp"
+                                           animated:[self shouldAnimateToPhase:@"stamp"]
+                                          direction:1.0
+                                        resetTimers:YES];
+  NSRect bounds = scene.bounds;
+  const CGFloat cardWidth = 940.0;
+  const CGFloat cardHeight = 545.0;
+  const CGFloat leftWidth = 500.0;
+  NSRect cardFrame = NSMakeRect(NSMidX(bounds) - cardWidth / 2.0, NSMidY(bounds) - cardHeight / 2.0, cardWidth, cardHeight);
+
+  FlippedView* shadowHost = [[FlippedView alloc] initWithFrame:cardFrame];
+  shadowHost.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+  shadowHost.wantsLayer = YES;
+  shadowHost.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.16].CGColor;
+  shadowHost.layer.shadowOpacity = 1.0;
+  shadowHost.layer.shadowRadius = 24.0;
+  shadowHost.layer.shadowOffset = NSMakeSize(0.0, -10.0);
+  [scene addSubview:shadowHost];
+
+  FlippedView* card = [[FlippedView alloc] initWithFrame:shadowHost.bounds];
+  card.wantsLayer = YES;
+  card.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  card.layer.cornerRadius = SolNuxLargeCardCornerRadius;
+  card.layer.masksToBounds = YES;
+  [shadowHost addSubview:card];
+
+  CGFloat heroX = leftWidth;
+  CGFloat heroWidth = cardWidth - heroX;
+  NSImage* heroImage = [self imageForAssetKey:@"stampPageBackgroundImagePath" fallbackAccountAsset:@""];
+  if (!heroImage) {
+    heroImage = SettingsAssetImage(@"settings/nux/stamp_page_background.png");
+  }
+  if (heroImage) {
+    NSImageView* heroView = [[NSImageView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)];
+    heroView.image = heroImage;
+    heroView.imageScaling = NSImageScaleAxesIndependently;
+    [card addSubview:heroView];
+  } else {
+    FlippedView* heroFallback = [[FlippedView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)];
+    heroFallback.wantsLayer = YES;
+    heroFallback.layer.backgroundColor = HexColor(0xEFE6D5).CGColor;
+    [card addSubview:heroFallback];
+  }
+
+  NSString* rawName = self.firstName.length > 0 ? self.firstName : @"there";
+  NSString* titleText = [NSString stringWithFormat:@"You're all set, %@", rawName];
+  NSTextField* title = SolNuxLabel(SolNuxDisplayText(titleText),
+    NSMakeRect(38.0, 74.0, leftWidth - 76.0, 36.0),
+    SolNuxDisplayFont(25.0, NSFontWeightBlack),
+    HexColor(0x3A3A3D),
+    NSTextAlignmentLeft);
+  title.maximumNumberOfLines = 1;
+  [card addSubview:title];
+
+  NSTextField* body = [NSTextField wrappingLabelWithString:
+      @"You're ready to experience a new way to work. Here's a Sol Stamp. Collect them all by opening Sol in new cities.\n\nCode, browse, and orchestrate agents all in one place.\n\nSol is the center of your workday."];
+  body.frame = NSMakeRect(38.0, 136.0, leftWidth - 110.0, 188.0);
+  body.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightRegular];
+  body.textColor = HexColor(0x303033);
+  body.lineBreakMode = NSLineBreakByWordWrapping;
+  [card addSubview:body];
+
+  NSString* colorPath = NativeString(DictionaryValue([self assetDictionary], @"stampColorImagePath"), @"");
+  if (colorPath.length == 0) {
+    colorPath = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"");
+  }
+  NSString* grayPath = NativeString(DictionaryValue([self assetDictionary], @"stampGrayImagePath"), @"");
+  NSImage* colorStamp = colorPath.length > 0 ? [self cachedImageForPath:colorPath] : nil;
+  NSImage* grayStamp = grayPath.length > 0 ? [self cachedImageForPath:grayPath] : nil;
+  BOOL hasScratchPair = colorStamp != nil && grayStamp != nil;
+  if (!hasScratchPair && (colorStamp || grayStamp)) {
+    self.stampScratchUnlocked = YES;
+  }
+
+  const CGFloat stampWidth = 224.0;
+  const CGFloat stampHeight = 336.0;
+  NSRect stampContentFrame = NSMakeRect(heroX + floor((heroWidth - stampWidth) / 2.0), 70.0, stampWidth, stampHeight);
+  NSRect scratchFrame = NSInsetRect(stampContentFrame, -SolNuxStampHoverPadding, -SolNuxStampHoverPadding);
+  SolNuxStampScratchView* scratchView = [[SolNuxStampScratchView alloc] initWithFrame:scratchFrame
+                                                                           colorImage:colorStamp
+                                                                            grayImage:grayStamp
+                                                                               target:self
+                                                                               action:@selector(stampScratchUnlocked:)];
+  [card addSubview:scratchView];
+
+  if (!colorStamp && !grayStamp) {
+    NSTextField* fallback = SolNuxLabel(@"SOL",
+      NSMakeRect(NSMinX(stampContentFrame), NSMidY(stampContentFrame) - 24.0, NSWidth(stampContentFrame), 48.0),
+      SolNuxDisplayFont(34.0, NSFontWeightBlack),
+      [[NSColor blackColor] colorWithAlphaComponent:0.30],
+      NSTextAlignmentCenter);
+    fallback.maximumNumberOfLines = 1;
+    [card addSubview:fallback];
+    self.stampScratchUnlocked = YES;
+  }
+
+  NSString* scratchHint = self.stampScratchUnlocked ? @"Unlocked" : @"Scratch to unlock!";
+  self.stampScratchHintLabel = SolNuxLabel(scratchHint,
+    NSMakeRect(heroX, SolNuxStampScratchHintY, heroWidth, 24.0),
+    [NSFont systemFontOfSize:15.0
+                      weight:NSFontWeightMedium],
+    HexColor(0x2F2F32),
+    NSTextAlignmentCenter);
+  self.stampScratchHintLabel.maximumNumberOfLines = 1;
+  [card addSubview:self.stampScratchHintLabel];
+
+  const CGFloat stampActionButtonSize = 28.0;
+  const CGFloat stampActionButtonGap = 12.0;
+  NSArray<NSButton*>* actionButtons = @[
+    [self stampActionButtonWithSymbol:@"square.and.arrow.up" fallbackTitle:@"S" toolTip:@"Share stamp" action:@selector(shareStamp:)],
+    [self stampActionButtonWithSymbol:@"arrow.down.to.line" fallbackTitle:@"D" toolTip:@"Save stamp" action:@selector(downloadStamp:)],
+    [self stampActionButtonWithSymbol:@"arrow.triangle.2.circlepath" fallbackTitle:@"R" toolTip:@"Reroll stamp" action:@selector(rerollStamp:)],
+  ];
+  CGFloat actionRowWidth = actionButtons.count * stampActionButtonSize + (actionButtons.count - 1) * stampActionButtonGap;
+  CGFloat actionX = heroX + floor((heroWidth - actionRowWidth) / 2.0);
+  for (NSButton* button in actionButtons) {
+    button.frame = NSMakeRect(actionX, 424.0, stampActionButtonSize, stampActionButtonSize);
+    [card addSubview:button];
+    actionX += stampActionButtonSize + stampActionButtonGap;
+  }
+  self.stampActionButtons = actionButtons;
+  [self setStampActionControlsVisible:self.stampScratchUnlocked animated:NO];
+
+  const CGFloat finishButtonWidth = 130.0;
+  NSButton* finishButton = [NSButton buttonWithTitle:@"Enter Sol ↩" target:self action:@selector(finishNux:)];
+  finishButton.frame = NSMakeRect(leftWidth - 38.0 - finishButtonWidth, 454.0, finishButtonWidth, 38.0);
+  finishButton.bordered = NO;
+  finishButton.focusRingType = NSFocusRingTypeNone;
+  finishButton.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
+  finishButton.wantsLayer = YES;
+  finishButton.layer.cornerRadius = 8.0;
+  finishButton.layer.backgroundColor = [NSColor blackColor].CGColor;
+  finishButton.contentTintColor = NSColor.whiteColor;
+  finishButton.enabled = self.stampScratchUnlocked;
+  finishButton.alphaValue = self.stampScratchUnlocked ? 1.0 : 0.42;
+  AdjustTrailingReturnGlyphForButton(finishButton, -1.0);
+  [card addSubview:finishButton];
+  self.stampFinishButton = finishButton;
+
+  [self addBottomNavigationToScene:scene];
+  [self refreshBottomNavigationState];
+  [self showStampConfettiInView:scene];
 }
 
 - (NSArray<NSString*>*)cardOpeningFramePaths {
@@ -3293,6 +4020,12 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   }
   if ([phase isEqualToString:@"default-browser"]) {
     [self renderSubscriptionScene];
+    return;
+  }
+  if ([phase isEqualToString:@"stamp"]) {
+    self.stampConfettiShown = NO;
+    [self renderDefaultBrowserScene];
+    return;
   }
 }
 
@@ -3335,6 +4068,10 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   }
   if ([phase isEqualToString:@"default-browser"]) {
     [self confirmDefaultBrowserChoice:sender];
+    return;
+  }
+  if ([phase isEqualToString:@"stamp"]) {
+    [self finishNux:sender];
   }
 }
 
@@ -3417,6 +4154,182 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   self.importStartRequested = YES;
   [self refreshBottomNavigationState];
   EmitNuxActionPayload(@{@"type" : @"start-import"});
+}
+
+- (NSButton*)stampActionButtonWithSymbol:(NSString*)symbol fallbackTitle:(NSString*)fallbackTitle toolTip:(NSString*)toolTip action:(SEL)action {
+  NSButton* button = [NSButton buttonWithTitle:@"" target:self action:action];
+  button.bordered = NO;
+  button.focusRingType = NSFocusRingTypeNone;
+  button.wantsLayer = YES;
+  button.layer.backgroundColor = NSColor.clearColor.CGColor;
+  button.toolTip = toolTip;
+  if (@available(macOS 11.0, *)) {
+    button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:toolTip];
+    button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:14.0 weight:NSFontWeightSemibold];
+    button.imagePosition = NSImageOnly;
+    button.contentTintColor = HexColor(0x3A9676);
+  } else {
+    button.title = fallbackTitle;
+    button.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightSemibold];
+    button.contentTintColor = HexColor(0x3A9676);
+  }
+  button.alphaValue = 0.0;
+  button.enabled = NO;
+  return button;
+}
+
+- (NSString*)currentStampExportPath {
+  NSString* colorPath = NativeString(DictionaryValue([self assetDictionary], @"stampColorImagePath"), @"");
+  if (colorPath.length > 0) return colorPath;
+  return NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"");
+}
+
+- (NSString*)currentStampId {
+  return NativeString(DictionaryValue([self assetDictionary], @"stampId"), @"");
+}
+
+- (NSString*)stampDownloadDestinationPathForSourcePath:(NSString*)sourcePath {
+  NSArray<NSString*>* downloadsDirectories = NSSearchPathForDirectoriesInDomains(NSDownloadsDirectory, NSUserDomainMask, YES);
+  NSString* downloadsDirectory = downloadsDirectories.firstObject ?: NSHomeDirectory();
+  NSString* displayName = NativeString(DictionaryValue([self assetDictionary], @"stampDisplayName"), @"Sol Stamp");
+  NSCharacterSet* invalidCharacters = [NSCharacterSet characterSetWithCharactersInString:@"/\\?%*|\"<>:"];
+  NSString* safeName = [[displayName componentsSeparatedByCharactersInSet:invalidCharacters] componentsJoinedByString:@" "];
+  safeName = [safeName stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (safeName.length == 0) safeName = @"Sol Stamp";
+
+  NSString* extension = sourcePath.pathExtension.length > 0 ? sourcePath.pathExtension : @"png";
+  NSString* baseName = [NSString stringWithFormat:@"Sol Stamp - %@", safeName];
+  NSFileManager* fileManager = NSFileManager.defaultManager;
+  for (NSInteger index = 0; index < 1000; index += 1) {
+    NSString* fileName = index == 0
+      ? [baseName stringByAppendingPathExtension:extension]
+      : [[NSString stringWithFormat:@"%@ %ld", baseName, (long)(index + 1)] stringByAppendingPathExtension:extension];
+    NSString* destination = [downloadsDirectory stringByAppendingPathComponent:fileName];
+    if (![fileManager fileExistsAtPath:destination]) return destination;
+  }
+  return [downloadsDirectory stringByAppendingPathComponent:[baseName stringByAppendingPathExtension:extension]];
+}
+
+- (void)setStampActionControlsVisible:(BOOL)visible animated:(BOOL)animated {
+  NSString* exportPath = [self currentStampExportPath];
+  BOOL canExport = visible && exportPath.length > 0 && [NSFileManager.defaultManager fileExistsAtPath:exportPath];
+  for (NSButton* button in self.stampActionButtons ?: @[]) {
+    BOOL isReroll = button.action == @selector(rerollStamp:);
+    BOOL enabled = visible && (isReroll || canExport);
+    button.enabled = enabled;
+    CGFloat targetAlpha = visible ? (enabled ? 1.0 : 0.34) : 0.0;
+    if (animated) {
+      [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+        context.duration = 0.18;
+        button.animator.alphaValue = targetAlpha;
+      }];
+    } else {
+      button.alphaValue = targetAlpha;
+    }
+  }
+}
+
+- (void)showStampConfettiInView:(NSView*)view {
+  if (!view || self.stampConfettiShown || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+  self.stampConfettiShown = YES;
+
+  SolNuxConfettiOverlayView* overlay = [[SolNuxConfettiOverlayView alloc] initWithFrame:view.bounds];
+  overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  overlay.wantsLayer = YES;
+  overlay.layer.backgroundColor = NSColor.clearColor.CGColor;
+  overlay.layer.masksToBounds = YES;
+  [view addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
+
+  CAEmitterLayer* emitter = [CAEmitterLayer layer];
+  emitter.name = @"nux-stamp-confetti";
+  emitter.frame = overlay.bounds;
+  emitter.masksToBounds = YES;
+  emitter.emitterShape = kCAEmitterLayerLine;
+  emitter.emitterMode = kCAEmitterLayerSurface;
+  emitter.renderMode = kCAEmitterLayerUnordered;
+  emitter.emitterPosition = CGPointMake(NSMidX(overlay.bounds), -16.0);
+  emitter.emitterSize = CGSizeMake(NSWidth(overlay.bounds) + 80.0, 1.0);
+  emitter.birthRate = 1.0;
+  emitter.beginTime = CACurrentMediaTime();
+
+  NSArray<NSColor*>* colors = @[
+    HexColor(0x3A9676),
+    HexColor(0xF0C84B),
+    HexColor(0xE66D8E),
+    HexColor(0x61A9C9),
+    HexColor(0xF48F45),
+  ];
+  NSMutableArray<CAEmitterCell*>* cells = [NSMutableArray arrayWithCapacity:colors.count];
+  [colors enumerateObjectsUsingBlock:^(NSColor* color, NSUInteger index, BOOL* stop) {
+    (void)stop;
+    NSSize size = index % 2 == 0 ? NSMakeSize(5.0, 9.0) : NSMakeSize(8.0, 4.0);
+    [cells addObject:SolNuxConfettiEmitterCell(color, size, [NSString stringWithFormat:@"stamp-confetti-%lu", (unsigned long)index])];
+  }];
+  emitter.emitterCells = cells;
+  [overlay.layer addSublayer:emitter];
+
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.52 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    emitter.birthRate = 0.0;
+  });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [emitter removeFromSuperlayer];
+    [overlay removeFromSuperview];
+  });
+}
+
+- (void)shareStamp:(id)sender {
+  if (!self.stampScratchUnlocked) return;
+  NSString* exportPath = [self currentStampExportPath];
+  if (exportPath.length == 0 || ![NSFileManager.defaultManager fileExistsAtPath:exportPath]) return;
+  NSURL* fileUrl = [NSURL fileURLWithPath:exportPath];
+  self.stampSharingPicker = [[NSSharingServicePicker alloc] initWithItems:@[ fileUrl ]];
+  NSView* anchorView = [sender isKindOfClass:NSView.class] ? (NSView*)sender : self.panel.contentView;
+  [self.stampSharingPicker showRelativeToRect:anchorView.bounds ofView:anchorView preferredEdge:NSMinYEdge];
+}
+
+- (void)downloadStamp:(id)sender {
+  (void)sender;
+  if (!self.stampScratchUnlocked) return;
+  NSString* exportPath = [self currentStampExportPath];
+  if (exportPath.length == 0 || ![NSFileManager.defaultManager fileExistsAtPath:exportPath]) return;
+  NSString* destination = [self stampDownloadDestinationPathForSourcePath:exportPath];
+  if ([NSFileManager.defaultManager copyItemAtPath:exportPath toPath:destination error:nil]) {
+    self.stampScratchHintLabel.stringValue = @"Saved to Downloads";
+  } else {
+    self.stampScratchHintLabel.stringValue = @"Could not save stamp";
+  }
+}
+
+- (void)rerollStamp:(id)sender {
+  (void)sender;
+  if (!self.stampScratchUnlocked) return;
+  self.stampScratchHintLabel.stringValue = @"Finding another stamp...";
+  [self setStampActionControlsVisible:NO animated:YES];
+  NSString* stampId = [self currentStampId];
+  EmitNuxActionPayload(@{
+    @"type" : @"reroll-stamp",
+    @"stampId" : stampId ?: @"",
+  });
+}
+
+- (void)stampScratchUnlocked:(id)sender {
+  (void)sender;
+  self.stampScratchUnlocked = YES;
+  self.stampScratchHintLabel.stringValue = @"Unlocked";
+  self.stampScratchHintLabel.frame = NSMakeRect(NSMinX(self.stampScratchHintLabel.frame),
+    SolNuxStampScratchHintY,
+    NSWidth(self.stampScratchHintLabel.frame),
+    NSHeight(self.stampScratchHintLabel.frame));
+  [self setStampActionControlsVisible:YES animated:YES];
+  self.stampFinishButton.enabled = YES;
+  self.stampFinishButton.alphaValue = 1.0;
+  [self refreshBottomNavigationState];
+}
+
+- (void)finishNux:(id)sender {
+  (void)sender;
+  if (!self.stampScratchUnlocked) return;
+  EmitNuxActionPayload(@{@"type" : @"close"});
 }
 
 - (void)selectSubscriptionProviderId:(NSString*)providerId {
@@ -3530,7 +4443,8 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
     EmitNuxActionPayload(@{@"type" : @"set-default-browser"});
     return;
   }
-  EmitNuxActionPayload(@{@"type" : @"close"});
+  self.stampScratchUnlocked = NO;
+  [self renderStampRevealScene];
 }
 
 - (void)clearSubscriptionOptionHoverStates {

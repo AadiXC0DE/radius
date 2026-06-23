@@ -83,6 +83,7 @@ export type NativeNuxPhase =
   | 'import'
   | 'subscription'
   | 'default-browser'
+  | 'stamp'
 
 export type NativeNuxSubscriptionProvider = 'openai-codex' | 'anthropic' | 'github-copilot'
 export type NativeNuxApiKeyProvider =
@@ -108,6 +109,7 @@ export type NativeNuxAction =
   | { type: 'connect-api-key'; provider: NativeNuxApiKeyProvider; apiKey: string }
   | { type: 'open-device-code-url'; url: string }
   | { type: 'set-default-browser' }
+  | { type: 'reroll-stamp'; stampId?: string }
   | { type: 'close' }
 
 export type NativeNuxAuthMode = 'signup' | 'signin'
@@ -124,7 +126,12 @@ export type NativeNuxWindowData = {
     postcardBackPath?: string
     subscriptionHeroImagePath?: string
     defaultBrowserHeroImagePath?: string
+    stampPageBackgroundImagePath?: string
+    stampId?: string
+    stampDisplayName?: string
     stampImagePath?: string
+    stampGrayImagePath?: string
+    stampColorImagePath?: string
   }
 }
 
@@ -286,6 +293,13 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
       || parsed.type === 'close'
     ) {
       return { type: parsed.type }
+    }
+
+    if (parsed.type === 'reroll-stamp') {
+      return {
+        type: 'reroll-stamp',
+        stampId: optionalString(parsed.stampId),
+      }
     }
 
     if (parsed.type === 'auth-password') {

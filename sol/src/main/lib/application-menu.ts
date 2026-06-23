@@ -20,6 +20,7 @@ export type DevNuxReplaySection =
   | 'import'
   | 'subscription'
   | 'default-browser'
+  | 'stamp'
 
 type ApplicationMenuDeps = {
   createWindow: (profileId?: string) => BrowserWindow
@@ -128,6 +129,7 @@ const DEV_NUX_REPLAY_SECTIONS: { label: string; section: DevNuxReplaySection }[]
   { label: 'NUX 6: Import', section: 'import' },
   { label: 'NUX 7: Subscription', section: 'subscription' },
   { label: 'NUX 8: Default Browser', section: 'default-browser' },
+  { label: 'NUX 9: Stamp', section: 'stamp' },
 ]
 
 // Build the menu items contributed by `BROWSER_SHORTCUTS` for a given
