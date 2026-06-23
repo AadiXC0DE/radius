@@ -548,14 +548,15 @@ static NSColor* SolNuxSubscriptionLogoPlateColor(NSString* logoId) {
 }
 
 static void SolNuxDrawAgentLogo(NSString* logoId, NSRect plateRect) {
+  NSString* normalizedLogoId = logoId ?: @"codex";
   NSBezierPath* plate = [NSBezierPath bezierPathWithRoundedRect:plateRect xRadius:14.0 yRadius:14.0];
-  [SolNuxSubscriptionLogoPlateColor(logoId ?: @"codex") setFill];
+  [SolNuxSubscriptionLogoPlateColor(normalizedLogoId) setFill];
   [plate fill];
   [[[NSColor whiteColor] colorWithAlphaComponent:0.72] setStroke];
   plate.lineWidth = 1.0;
   [plate stroke];
 
-  NSImage* image = AgentLogoImage(logoId ?: @"codex");
+  NSImage* image = AgentLogoImage(normalizedLogoId);
   if (!image) return;
 
   NSRect logoRect = NSInsetRect(plateRect, 12.0, 12.0);
@@ -721,7 +722,7 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
 }
 
 - (void)mouseEntered:(NSEvent*)event {
-  (void)event;
+  if (!ViewOwnsCurrentHitForEvent(self, event)) return;
   self.hoveringOption = YES;
   self.needsDisplay = YES;
 }
@@ -1006,6 +1007,7 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
 - (void)skipSubscription:(id)sender;
 - (void)showApiKeyModalForSelectedProvider;
 - (void)hideApiKeyModalAnimated:(BOOL)animated;
+- (void)clearSubscriptionOptionHoverStates;
 - (BOOL)focusAuthFieldForEvent:(NSEvent*)event;
 - (void)chooseDefaultBrowserOption:(id)sender;
 - (void)selectDefaultBrowserChoice:(NSString*)choice;
@@ -3521,6 +3523,14 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   EmitNuxActionPayload(@{@"type" : @"close"});
 }
 
+- (void)clearSubscriptionOptionHoverStates {
+  for (SolNuxSubscriptionOptionButton* option in self.subscriptionOptionButtons.allValues) {
+    if (!option.hoveringOption) continue;
+    option.hoveringOption = NO;
+    option.needsDisplay = YES;
+  }
+}
+
 - (void)showApiKeyModalForSelectedProvider {
   NSString* provider = self.selectedApiKeyProvider ?: @"";
   if (provider.length == 0) return;
@@ -3528,6 +3538,7 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
 
   NSView* parentView = self.currentSceneContainer ?: self.sceneView;
   if (!parentView) return;
+  [self clearSubscriptionOptionHoverStates];
 
   ModalScrimView* overlay = [[ModalScrimView alloc] initWithFrame:parentView.bounds];
   overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;

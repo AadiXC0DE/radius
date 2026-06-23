@@ -199,6 +199,27 @@ test('NUX provider connection advances and sets the connected default provider',
 
   assert.match(nativeSettingsBridge, /\| 'anthropic'\n  \| 'openai'/)
   assert.match(nativeBridge, /@\{@"provider" : @"anthropic", @"logo" : @"anthropic", @"label" : @"Anthropic", @"subtitle" : @"API key"\}/)
+  const appKitSafeLogoStart = nativeBridge.indexOf('static NSString* AppKitSafeProviderLogoSvg')
+  const appKitSafeLogoEnd = nativeBridge.indexOf('static NSString* LobeHubProviderLogoSvg', appKitSafeLogoStart)
+  const appKitSafeLogoSource = nativeBridge.slice(appKitSafeLogoStart, appKitSafeLogoEnd)
+  const agentLogoImageStart = nativeBridge.indexOf('static NSImage* AgentLogoImage')
+  const agentLogoImageEnd = nativeBridge.indexOf('static NSRect AgentLogoFrame', agentLogoImageStart)
+  const agentLogoImageSource = nativeBridge.slice(agentLogoImageStart, agentLogoImageEnd)
+  const drawLogoStart = nativeBridge.indexOf('static void SolNuxDrawAgentLogo')
+  const drawLogoEnd = nativeBridge.indexOf('static NSArray<NSDictionary', drawLogoStart)
+  const drawLogoSource = nativeBridge.slice(drawLogoStart, drawLogoEnd)
+  assert.match(appKitSafeLogoSource, /if \(\[logoId isEqualToString:@"deepseek"\]\)/)
+  assert.match(appKitSafeLogoSource, /a5\.526 5\.526 0 0 1 -1\.736 -1\.18/)
+  assert.doesNotMatch(appKitSafeLogoSource, /a5\.526 5\.526 0 01-1\.736-1\.18/)
+  assert.match(agentLogoImageSource, /static NSMutableDictionary<NSString\*, NSImage\*>\* cache/)
+  assert.match(agentLogoImageSource, /NSImage\* cachedImage = cache\[cacheKey\]/)
+  assert.match(agentLogoImageSource, /if \(image\) cache\[cacheKey\] = image/)
+  assertOrdered(drawLogoSource, [
+    /NSImage\* image = AgentLogoImage\(normalizedLogoId\)/,
+    /NSRect logoRect = NSInsetRect\(plateRect, 12\.0, 12\.0\)/,
+    /logoRect = SolNuxAspectFitRect\(imageSize, logoRect\)/,
+  ], 'NUX provider cards keep real provider logo images')
+  assert.doesNotMatch(nativeBridge, /SolNux(?:ShouldDrawNativeProviderBadge|DrawNativeProviderBadge)/)
   assert.match(main, /function finishNativeNuxProviderConnection\(providerId: PiInferenceProviderId\): void \{[\s\S]*?updateNativeSettingsPreferences\(\{ defaultInferenceProvider: providerId \}\)[\s\S]*?bridge\.updateNuxWindow\(\{\s*phase: 'default-browser'/)
   assert.match(main, /function handleNativeNuxSubscriptionConnect\([\s\S]*?connectNativeSettingsAgent\(action\.provider,[\s\S]*?\.then\(\(result\) => \{[\s\S]*?finishNativeNuxProviderConnection\(action\.provider\)/)
   assert.match(main, /async function handleNativeNuxApiKeyConnect\([\s\S]*?savePiProviderApiKey\(action\.provider, action\.apiKey\)[\s\S]*?finishNativeNuxProviderConnection\(action\.provider\)/)
@@ -227,6 +248,10 @@ test('NUX provider connection advances and sets the connected default provider',
   assert.match(nativeBridge, /- \(void\)sanitizeInputToSingleLine \{[\s\S]*?SolNuxSingleLineInputString\(current\)/)
   assert.match(nativeBridge, /CGFloat apiKeyLinkWidth = ceil\(\[apiKeyLinkTitle sizeWithAttributes:/)
   assert.doesNotMatch(nativeBridge, /apiKey\.frame = NSMakeRect\(34\.0, 488\.0, 280\.0, 28\.0\)/)
+  assert.match(nativeBridge, /@implementation ModalScrimView[\s\S]*?addCursorRect:self\.bounds cursor:NSCursor\.arrowCursor/)
+  assert.match(nativeBridge, /- \(void\)mouseEntered:\(NSEvent\*\)event \{\s*if \(!ViewOwnsCurrentHitForEvent\(self, event\)\) return;\s*self\.hoveringOption = YES;/)
+  assert.match(nativeBridge, /- \(void\)clearSubscriptionOptionHoverStates \{[\s\S]*?option\.hoveringOption = NO;[\s\S]*?option\.needsDisplay = YES;/)
+  assert.match(nativeBridge, /- \(void\)showApiKeyModalForSelectedProvider \{[\s\S]*?\[self clearSubscriptionOptionHoverStates\];[\s\S]*?ModalScrimView\* overlay = \[\[ModalScrimView alloc\] initWithFrame:parentView\.bounds\]/)
 })
 
 test('NUX navigation arrows are hidden early and mirror the active primary action later', () => {
