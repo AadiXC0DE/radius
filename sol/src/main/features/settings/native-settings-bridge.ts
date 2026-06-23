@@ -86,6 +86,7 @@ export type NativeNuxPhase =
 
 export type NativeNuxSubscriptionProvider = 'openai-codex' | 'anthropic' | 'github-copilot'
 export type NativeNuxApiKeyProvider =
+  | 'anthropic'
   | 'openai'
   | 'deepseek'
   | 'google'
@@ -256,7 +257,8 @@ function nativeNuxSubscriptionProvider(value: unknown): NativeNuxSubscriptionPro
 
 function nativeNuxApiKeyProvider(value: unknown): NativeNuxApiKeyProvider | null {
   if (
-    value === 'openai'
+    value === 'anthropic'
+    || value === 'openai'
     || value === 'deepseek'
     || value === 'google'
     || value === 'mistral'

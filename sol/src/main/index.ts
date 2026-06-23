@@ -319,8 +319,8 @@ import {
 import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
 import { savePiProviderApiKey } from '@main/lib/pi/pi-auth'
-import { prewarmPi } from '@main/lib/pi/pi-runner'
-import { getPiInferenceProviderDefinition } from '@shared/pi/inference-providers'
+import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
+import { getPiInferenceProviderDefinition, type PiInferenceProviderId } from '@shared/pi/inference-providers'
 import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
 import { registerDevToolsHandlers } from '@main/features/devtools/devtools'
 import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/browser-extensions/extensions'
@@ -846,6 +846,48 @@ function showNativeNuxWelcomeAfterAuth(
   }
 }
 
+function broadcastSettingsPreferencesUpdated(): void {
+  const payload = getSettingsPreferencesPayload()
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) {
+      window.webContents.send('settings-preferences-updated', payload)
+    }
+  }
+}
+
+function finishNativeNuxProviderConnection(providerId: PiInferenceProviderId): void {
+  updateNativeSettingsPreferences({ defaultInferenceProvider: providerId })
+  broadcastSettingsPreferencesUpdated()
+  resetIdlePiSessions()
+  emitAgentAuthChanged()
+
+  const bridge = createMacNativeSettingsBridge()
+  const updated = bridge.updateNuxWindow({
+    phase: 'default-browser',
+    assets: nativeNuxAssets(),
+  })
+  if (updated) {
+    bridge.focusNuxWindow()
+  }
+}
+
+async function showNativeNuxProviderConnectionError(
+  providerId: PiInferenceProviderId,
+  message?: string,
+): Promise<void> {
+  const provider = getPiInferenceProviderDefinition(providerId)
+  const bridge = createMacNativeSettingsBridge()
+  bridge.focusNuxWindow()
+  await dialog.showMessageBox(BrowserWindow.getFocusedWindow() ?? undefined, {
+    type: 'error',
+    message: `Could not connect ${provider.shortLabel}`,
+    detail: message || `Try connecting ${provider.shortLabel} again, or skip this step and add it later in Settings.`,
+    buttons: ['OK'],
+    defaultId: 0,
+    cancelId: 0,
+  })
+}
+
 let nativeNuxImportInFlight = false
 let nativeNuxAuthInFlight = false
 
@@ -946,30 +988,24 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
 }
 
 async function handleNativeNuxApiKeyConnect(action: Extract<NativeNuxAction, { type: 'connect-api-key' }>): Promise<void> {
-  const provider = getPiInferenceProviderDefinition(action.provider)
   try {
     const authPath = await savePiProviderApiKey(action.provider, action.apiKey)
-    emitAgentAuthChanged()
     console.info('[browser-shell:nux] API key provider connected', {
       providerId: action.provider,
       authPath,
     })
+    finishNativeNuxProviderConnection(action.provider)
   } catch (error) {
-    createMacNativeSettingsBridge().focusNuxWindow()
-    await dialog.showMessageBox(BrowserWindow.getFocusedWindow() ?? undefined, {
-      type: 'error',
-      message: `Could not connect ${provider.shortLabel}`,
-      detail: error instanceof Error ? error.message : String(error),
-      buttons: ['OK'],
-      defaultId: 0,
-      cancelId: 0,
-    })
+    await showNativeNuxProviderConnectionError(
+      action.provider,
+      error instanceof Error ? error.message : String(error),
+    )
   }
 }
 
 function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { type: 'connect-subscription' }>): void {
   const bridge = createMacNativeSettingsBridge()
-  connectNativeSettingsAgent(action.provider, {
+  void connectNativeSettingsAgent(action.provider, {
     suppressInstructionDialog: true,
     suppressResultDialog: true,
     onDeviceCode: (info) => {
@@ -982,6 +1018,19 @@ function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { t
       })
       if (updated) bridge.focusNuxWindow()
     },
+  }).then((result) => {
+    if (result.ok) {
+      finishNativeNuxProviderConnection(action.provider)
+      return
+    }
+    if (!result.canceled) {
+      void showNativeNuxProviderConnectionError(action.provider, result.message)
+    }
+  }).catch((error) => {
+    void showNativeNuxProviderConnectionError(
+      action.provider,
+      error instanceof Error ? error.message : String(error),
+    )
   })
 }
 

@@ -582,6 +582,7 @@ static NSArray<NSDictionary<NSString*, NSString*>*>* SolNuxSubscriptionProviders
 
 static NSArray<NSDictionary<NSString*, NSString*>*>* SolNuxApiKeyProviders(void) {
   return @[
+    @{@"provider" : @"anthropic", @"logo" : @"anthropic", @"label" : @"Anthropic", @"subtitle" : @"API key"},
     @{@"provider" : @"openai", @"logo" : @"openai", @"label" : @"OpenAI", @"subtitle" : @"API key"},
     @{@"provider" : @"deepseek", @"logo" : @"deepseek", @"label" : @"DeepSeek", @"subtitle" : @"API key"},
     @{@"provider" : @"google", @"logo" : @"gemini", @"label" : @"Gemini", @"subtitle" : @"API key"},
@@ -2797,13 +2798,15 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
 
   [self selectSubscriptionProviderId:selectedProvider ?: @""];
 
-  NSButton* apiKey = [NSButton buttonWithTitle:(apiKeyMode ? @"Use a subscription instead →" : @"Use an API key instead →")
+  NSString* apiKeyLinkTitle = apiKeyMode ? @"Use a subscription instead →" : @"Use an API key instead →";
+  NSButton* apiKey = [NSButton buttonWithTitle:apiKeyLinkTitle
                                         target:self
                                         action:(apiKeyMode ? @selector(connectSubscriptionWithLogin:) : @selector(connectSubscriptionWithApiKey:))];
-  apiKey.frame = NSMakeRect(34.0, 488.0, 280.0, 28.0);
   apiKey.bordered = NO;
   apiKey.focusRingType = NSFocusRingTypeNone;
   apiKey.font = [NSFont systemFontOfSize:15.0 weight:NSFontWeightMedium];
+  CGFloat apiKeyLinkWidth = ceil([apiKeyLinkTitle sizeWithAttributes:@{NSFontAttributeName : apiKey.font}].width) + 6.0;
+  apiKey.frame = NSMakeRect(34.0, 488.0, MIN(apiKeyLinkWidth, leftWidth - 68.0), 28.0);
   apiKey.contentTintColor = HexColor(0x2F6BFF);
   apiKey.alignment = NSTextAlignmentLeft;
   [card addSubview:apiKey];

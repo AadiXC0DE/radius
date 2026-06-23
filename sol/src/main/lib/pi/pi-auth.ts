@@ -1178,7 +1178,8 @@ export async function savePiProviderApiKey(
   }
 
   const provider = getPiInferenceProviderDefinition(providerId)
-  if (provider.authKind !== 'api-key') {
+  const acceptsPastedApiKey = provider.authKind === 'api-key' || providerId === PI_ANTHROPIC_PROVIDER_ID
+  if (!acceptsPastedApiKey) {
     throw new Error(`${provider.shortLabel} does not accept a pasted API key.`)
   }
 

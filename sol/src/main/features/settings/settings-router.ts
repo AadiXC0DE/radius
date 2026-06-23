@@ -410,16 +410,21 @@ async function handleMacNativeActionFailure(action: NativeSettingsAction, error:
   }
 }
 
-export function connectNativeSettingsAgent(agent: unknown, options: AgentAuthConnectOptions = {}): void {
+type NativeSettingsAgentConnectionResult = Awaited<ReturnType<typeof connectAgentAuth>>
+
+export function connectNativeSettingsAgent(
+  agent: unknown,
+  options: AgentAuthConnectOptions = {},
+): Promise<NativeSettingsAgentConnectionResult> {
   const providerId = parsePiInferenceProviderId(agent)
   const provider = getPiInferenceProviderDefinition(providerId)
   setNativeChatAgentConnectState(providerId, 'running')
   scheduleMacPresenterRefresh()
-  void connectAgentAuth(providerId, options)
+  const handled = connectAgentAuth(providerId, options)
     .then((result) => {
       setNativeChatAgentConnectState(providerId, result.ok ? 'success' : 'idle')
       scheduleMacPresenterRefresh()
-      if (result.canceled) return
+      if (result.canceled) return result
       if (!options.suppressResultDialog) {
         const focusedWindow = BrowserWindow.getFocusedWindow()
         void dialog.showMessageBox(focusedWindow ?? undefined, {
@@ -433,21 +438,30 @@ export function connectNativeSettingsAgent(agent: unknown, options: AgentAuthCon
         setNativeChatAgentConnectState(providerId, 'idle')
         scheduleMacPresenterRefresh()
       }, 1500)
+      return result
     })
     .catch((error) => {
       setNativeChatAgentConnectState(providerId, 'idle')
       scheduleMacPresenterRefresh()
-      if (options.suppressResultDialog) return
-      const focusedWindow = BrowserWindow.getFocusedWindow()
-      void dialog
-        .showMessageBox(focusedWindow ?? undefined, {
-          type: 'error',
-          icon: getSolDialogIcon(),
-          message: `${provider.label} login failed`,
-          detail: error instanceof Error ? error.message : String(error),
-        })
-        .catch(() => {})
+      const message = error instanceof Error ? error.message : String(error)
+      if (!options.suppressResultDialog) {
+        const focusedWindow = BrowserWindow.getFocusedWindow()
+        void dialog
+          .showMessageBox(focusedWindow ?? undefined, {
+            type: 'error',
+            icon: getSolDialogIcon(),
+            message: `${provider.label} login failed`,
+            detail: message,
+          })
+          .catch(() => {})
+      }
+      return {
+        ok: false,
+        message,
+      }
     })
+  void handled
+  return handled
 }
 
 async function handleMacNativeAction(action: NativeSettingsAction): Promise<void> {
