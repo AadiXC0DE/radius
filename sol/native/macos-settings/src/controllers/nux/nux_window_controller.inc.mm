@@ -1747,6 +1747,10 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (BOOL)focus {
   if (!self.panel) return NO;
   [NSApp activateIgnoringOtherApps:YES];
+  if (self.panel.isMiniaturized) {
+    [self.panel deminiaturize:nil];
+  }
+  [self.panel orderFrontRegardless];
   [self.panel makeKeyAndOrderFront:nil];
   return YES;
 }

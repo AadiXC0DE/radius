@@ -254,6 +254,7 @@ import { installTesseractOCRBackend } from '@main/lib/content-fetch/pdf/tesserac
 import { installContentFetchCachePersistence } from '@main/lib/content-fetch/cache-bootstrap'
 import {
   emitAgentAuthChanged,
+  getAgentAuthStatuses,
   onAgentAuthChanged,
   registerAgentAuthIpcHandlers,
 } from '@main/lib/agent-auth/agent-auth-service'
@@ -1006,6 +1007,13 @@ function broadcastSettingsPreferencesUpdated(): void {
   }
 }
 
+function focusNativeNuxWindowAfterProviderConnection(bridge: MacNativeSettingsBridge): void {
+  bridge.focusNuxWindow()
+  setTimeout(() => {
+    bridge.focusNuxWindow()
+  }, 250)
+}
+
 function finishNativeNuxProviderConnection(providerId: PiInferenceProviderId): void {
   updateNativeSettingsPreferences({ defaultInferenceProvider: providerId })
   broadcastSettingsPreferencesUpdated()
@@ -1018,7 +1026,7 @@ function finishNativeNuxProviderConnection(providerId: PiInferenceProviderId): v
     assets: nativeNuxAssets(),
   })
   if (updated) {
-    bridge.focusNuxWindow()
+    focusNativeNuxWindowAfterProviderConnection(bridge)
   }
 }
 
@@ -1041,6 +1049,19 @@ async function showNativeNuxProviderConnectionError(
 
 let nativeNuxImportInFlight = false
 let nativeNuxAuthInFlight = false
+let nativeNuxPendingSubscriptionProvider: PiInferenceProviderId | null = null
+
+async function finishNativeNuxPendingSubscriptionProviderFromAuthChange(): Promise<void> {
+  const providerId = nativeNuxPendingSubscriptionProvider
+  if (!providerId) return
+
+  const statuses = await getAgentAuthStatuses()
+  if (nativeNuxPendingSubscriptionProvider !== providerId) return
+  if (statuses[providerId]?.connected !== true) return
+
+  nativeNuxPendingSubscriptionProvider = null
+  finishNativeNuxProviderConnection(providerId)
+}
 
 async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { type: 'auth-password' }>): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
@@ -1156,6 +1177,7 @@ async function handleNativeNuxApiKeyConnect(action: Extract<NativeNuxAction, { t
 
 function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { type: 'connect-subscription' }>): void {
   const bridge = createMacNativeSettingsBridge()
+  nativeNuxPendingSubscriptionProvider = action.provider
   void connectNativeSettingsAgent(action.provider, {
     suppressInstructionDialog: true,
     suppressResultDialog: true,
@@ -1172,13 +1194,22 @@ function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { t
     },
   }).then((result) => {
     if (result.ok) {
-      finishNativeNuxProviderConnection(action.provider)
+      if (nativeNuxPendingSubscriptionProvider === action.provider) {
+        nativeNuxPendingSubscriptionProvider = null
+        finishNativeNuxProviderConnection(action.provider)
+      }
       return
+    }
+    if (nativeNuxPendingSubscriptionProvider === action.provider) {
+      nativeNuxPendingSubscriptionProvider = null
     }
     if (!result.canceled) {
       void showNativeNuxProviderConnectionError(action.provider, result.message)
     }
   }).catch((error) => {
+    if (nativeNuxPendingSubscriptionProvider === action.provider) {
+      nativeNuxPendingSubscriptionProvider = null
+    }
     void showNativeNuxProviderConnectionError(
       action.provider,
       error instanceof Error ? error.message : String(error),
@@ -3135,6 +3166,9 @@ app.whenReady().then(async () => {
   onAgentAuthChanged(() => {
     refreshSettingsWindow({
       profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+    })
+    void finishNativeNuxPendingSubscriptionProviderFromAuthChange().catch((error) => {
+      console.warn('[browser-shell:nux] failed to finish pending provider connection:', error)
     })
   })
   configureProfileSettingsActions({
