@@ -1,18 +1,15 @@
 import * as React from 'react'
 import type { ExploreItem, ThinkingChildItem, ToolItem } from '@inspector/chat-core'
 
-import { MarkdownMessage } from '../markdown/MarkdownMessage'
-import { shimmerTextStyles } from '../styles/shimmerStyles'
 import type { SharedToolRenderOptions } from './SharedStreamingAgentItemRenderer'
-import { thinkingMarkdownComponents } from '../markdown/thinkingMarkdownComponents'
-import {
-  preprocessThinkingText,
-} from '../helpers/streamingTextUtils'
-import { useStreamingDrain } from '../hooks/useStreamingDrain'
 
-// Pipeline (top -> bottom):
-//   text  ->  preprocessThinkingText  ->  useStreamingDrain  ->  MarkdownMessage
-//   (raw)     (drop fences, etc.)         (merge + rate-equalize)  (rehype + CSS fade)
+// Reasoning is surfaced ONLY as a generic "Thinking" shimmer while it is
+// streaming — the actual reasoning text is never rendered. The moment the
+// reasoning completes the shimmer vanishes, leaving the next tool-call header or
+// top-level update to take its place (codex-style hand-off).
+//
+// Note: top-level updates (assistant commentary/preambles) are NOT reasoning;
+// they flow through the assistant-text path and are unaffected by this view.
 
 export interface SharedThinkingViewProps {
   text?: string
@@ -47,35 +44,24 @@ function ThinkingChildRenderer({
 }
 
 export function SharedThinkingView({
-  text,
   isActive,
-  runId,
   children: childItems,
-  isLastItem,
-  isGlobalStreaming = false,
   renderTool,
   renderExplore,
 }: SharedThinkingViewProps) {
-  // `preprocessThinkingText` is monotonic on monotonically-growing input
-  // (it strips known noise patterns); we apply it to the raw upstream text
-  // BEFORE handing to the drain so the drain's merge sees a clean source.
-  const resolvedText = preprocessThinkingText(text ?? '')
-  const { displayText: renderText } = useStreamingDrain({
-    text: resolvedText,
-    isFinal: !isActive,
-    segmentKey: runId,
-  })
-  const hasChildren = childItems && childItems.length > 0
+  const hasChildren = Boolean(childItems && childItems.length > 0)
 
-  if (!resolvedText && !hasChildren) return null
+  // Once reasoning is no longer active the shimmer is gone — reasoning never
+  // persists in the transcript. Nested tool/explore children (if any) are not
+  // reasoning prose and keep rendering as their own collapsed headers.
+  if (!isActive && !hasChildren) return null
 
   return (
     <div
       data-streaming-style-part="thinking-inline"
       className="space-y-1 text-sm leading-6 text-(--chat-message-text)"
-      style={isLastItem && isGlobalStreaming ? shimmerTextStyles : undefined}
     >
-      {hasChildren && childItems.map((childItem) => (
+      {hasChildren && childItems!.map((childItem) => (
         <ThinkingChildRenderer
           key={childItem.key}
           item={childItem}
@@ -84,20 +70,11 @@ export function SharedThinkingView({
           exploreRenderer={renderExplore}
         />
       ))}
-      {renderText && (
-        <div
-          data-streaming-style-part="thinking-markdown-wrapper"
-          className="text-sm leading-6 text-(--chat-message-text)"
-        >
-          <div data-streaming-style-part="thinking-markdown">
-            <MarkdownMessage
-              text={renderText}
-              variant="thinking"
-              components={thinkingMarkdownComponents}
-              isStreaming={isActive}
-              className="text-sm leading-6"
-            />
-          </div>
+      {isActive && (
+        <div className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 dark:text-neutral-500">
+          <span data-streaming-style-part="thinking-shimmer" className="shimmer-text min-w-0 select-none truncate font-normal">
+            Thinking
+          </span>
         </div>
       )}
     </div>
