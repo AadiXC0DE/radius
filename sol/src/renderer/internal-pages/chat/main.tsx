@@ -6,7 +6,7 @@ import type {
   MentionContextDescriptor,
 } from '@inspector/contracts'
 import type { AgentEventItem, AgentRunEntry } from '@inspector/chat-core'
-import { ChatScrollableTranscript } from '@inspector/chat-ui'
+import { ChatScrollableTranscript, type ChatFileChangeSummaryActionContext } from '@inspector/chat-ui'
 import { PermissionApprovalCard, PlanReplyCard } from '@inspector/chat-ui/tools'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
@@ -90,7 +90,7 @@ import { useConversationSources } from '@renderer/features/chat/components/use-c
 import type { UserMessageAdapters } from '@renderer/features/chat/host/hooks/use-user-message-adapters'
 import type { BrowserShellChatEditorHandle } from '@renderer/features/chat/host/types'
 import {
-  ACCEPTED_BROWSER_SHELL_IMAGE_TYPES,
+  ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES,
   buildChatInputAttachmentFeature,
   materializeImageAttachmentsForSend,
   persistImageAttachmentDataUrls,
@@ -206,8 +206,20 @@ function summarizeChatCommand(command: ChatPageCommand): Record<string, unknown>
       mentionContextCount: command.mentionContexts?.length ?? 0,
       imageAttachmentCount: command.imageAttachments?.length ?? 0,
       tabAttachmentCount: command.tabAttachments?.length ?? 0,
-      isResubmit: Boolean(command.resubmit),
-      resubmitMessageIndex: command.resubmit?.messageIndex ?? null,
+      isResubmit: command.type === 'send' && Boolean(command.resubmit),
+      resubmitMessageIndex: command.type === 'send' ? command.resubmit?.messageIndex ?? null : null,
+    }
+  }
+  if (command.type === 'open-review-diff') {
+    return {
+      type: command.type,
+      chatId: command.chatId,
+      projectPath: command.projectPath,
+      projectLabel: command.projectLabel ?? null,
+      turnId: command.turnId ?? null,
+      initialFilePath: command.initialFilePath ?? null,
+      fileCount: command.files.length,
+      filePaths: command.files.map((file) => file.path).slice(0, 25),
     }
   }
   if ('chatId' in command) {
@@ -217,6 +229,17 @@ function summarizeChatCommand(command: ChatPageCommand): Record<string, unknown>
     }
   }
   return { type: command.type }
+}
+
+function reviewDiffFilesForCommand(context: ChatFileChangeSummaryActionContext) {
+  return context.files.map((file) => ({
+    path: file.path,
+    additions: file.additions,
+    deletions: file.deletions,
+    ...(typeof file.displayDiffContent === 'string' ? { displayDiffContent: file.displayDiffContent } : {}),
+    ...(typeof file.diffContent === 'string' ? { diffContent: file.diffContent } : {}),
+    ...(typeof file.firstChangedLine === 'number' ? { firstChangedLine: file.firstChangedLine } : {}),
+  }))
 }
 
 function getProjectLabel(projectPath: string): string {
@@ -799,6 +822,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     resolvedChatId,
     snapshot?.session?.activeTurnId ?? null,
     snapshot?.context?.identity.sessionId ?? null,
+    snapshot?.session?.activeTurnIndex ?? null,
   )
   const liveAgentRuns = surfaceTurns.agentRuns.length > 0
     ? surfaceTurns.agentRuns
@@ -882,6 +906,73 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const composerBranchName = currentBranch ?? surfaceGit?.currentBranch ?? null
   const branchTriggerLabel = composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
   const showBranchControl = hasAttachedProject
+  const canOpenReviewDiff = Boolean(conversationId && projectPath)
+
+  React.useEffect(() => {
+    const latestRun = transcriptAgentRuns[transcriptAgentRuns.length - 1]
+    debugChatSend('review-diff:handler-state', {
+      chatId: conversationId ?? null,
+      projectPath,
+      projectLabel: projectLabel ?? null,
+      enabled: canOpenReviewDiff,
+      disabledReason: canOpenReviewDiff
+        ? null
+        : !conversationId
+          ? 'missing-conversation-id'
+          : 'missing-project-path',
+      isStreaming,
+      transcriptAgentRunCount: transcriptAgentRuns.length,
+      latestRunId: latestRun?.runId ?? null,
+      latestTurnId: latestRun?.turnId ?? null,
+      latestItemCount: latestRun?.items.length ?? 0,
+    })
+  }, [
+    canOpenReviewDiff,
+    conversationId,
+    isStreaming,
+    projectLabel,
+    projectPath,
+    transcriptAgentRuns,
+  ])
+
+  const handleReviewFileChanges = React.useCallback((context: ChatFileChangeSummaryActionContext) => {
+    const turnId = context.turnId ?? context.run.turnId ?? null
+    const files = reviewDiffFilesForCommand(context)
+    debugChatSend('review-diff:click', {
+      chatId: conversationId ?? null,
+      projectPath,
+      projectLabel: projectLabel ?? null,
+      canOpenReviewDiff,
+      disabledReason: canOpenReviewDiff
+        ? null
+        : !conversationId
+          ? 'missing-conversation-id'
+          : 'missing-project-path',
+      runId: context.run.runId,
+      turnId,
+      selectedFilePath: context.selectedFilePath ?? null,
+      fileCount: files.length,
+      filePaths: files.map((file) => file.path).slice(0, 25),
+      additions: context.additions,
+      deletions: context.deletions,
+    })
+    if (!conversationId || !projectPath) return
+    postChatCommand({
+      type: 'open-review-diff',
+      chatId: conversationId,
+      projectPath,
+      projectLabel: projectLabel ?? null,
+      turnId,
+      initialFilePath: context.selectedFilePath ?? null,
+      files,
+    })
+  }, [
+    canOpenReviewDiff,
+    conversationId,
+    postChatCommand,
+    projectLabel,
+    projectPath,
+  ])
 
   const handleAttachProject = React.useCallback(() => {
     sendChatSurfaceAttachProject(post)
@@ -1001,7 +1092,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       seededImageAttachmentCount: options.imageAttachments?.length ?? 0,
       liveImageAttachmentCount: attachments.attachments.length,
     })
-    if (!resolvedChatId || isStreaming) {
+    if (isStreaming) {
       warnChatSend('internal-page:submit-blocked', {
         chatId: resolvedChatId || null,
         isStreaming,
@@ -1037,6 +1128,30 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const tabAttachments = buildTabAttachments(mentionContexts)
     const htmlContent = (options.htmlContent ?? content.html).trim() || undefined
     const displayText = trimmed || attachmentNote || 'Attachment'
+    if (!resolvedChatId) {
+      if (isStartSurface) {
+        beginStartTransition()
+      }
+      updateDraft('')
+      clearEditorContent(editorRef.current)
+      attachments.clearAttachments()
+      post('newtab:start-chat', {
+        prompt: combinedMessage,
+        runtime: {
+          provider: runtime.provider,
+          model: runtime.model,
+          intelligenceLevel: runtime.intelligenceLevel,
+          speed: runtime.speed,
+          permissionMode: runtime.permissionMode,
+          chatMode: runtime.chatMode,
+        },
+        ...(mentionContexts.length ? { mentionContexts } : {}),
+        ...(htmlContent ? { htmlContent } : {}),
+        ...(imageAttachments.length ? { imageAttachments } : {}),
+      })
+      return
+    }
+
     const clientMessageId = createClientMessageId()
     debugChatSend('internal-page:submit-prepared', {
       chatId: resolvedChatId,
@@ -1102,10 +1217,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     isStreaming,
     isStartSurface,
     postChatCommand,
+    post,
     requestChatTitle,
     resolvedChatId,
+    runtime.chatMode,
+    runtime.intelligenceLevel,
     runtime.model,
+    runtime.permissionMode,
     runtime.provider,
+    runtime.speed,
     updateDraft,
   ])
 
@@ -1475,7 +1595,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       if (!resolvedChatId) return
       postChatCommand({ type: 'cancel', chatId: resolvedChatId })
     },
-    sendDisabled: attachments.hasPendingAttachments || !resolvedChatId,
+    sendDisabled: attachments.hasPendingAttachments,
     projectContext: projectContextFeature,
     permissions: false,
     providers: modesFeature,
@@ -1791,6 +1911,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         } : undefined}
         visualStyle="inline-start"
         stickyUserMessage={false}
+        onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
         suppressAgentRunCopyButton={Boolean(activePlanReply)}
         suppressEmptyState
         scrollToBottomOnMount={isInternalChatPageVisible}
@@ -1812,7 +1933,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       ref={fileInputRef}
       type="file"
       aria-label="Attach files"
-      accept={ACCEPTED_BROWSER_SHELL_IMAGE_TYPES}
+      accept={ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES}
       multiple
       className="hidden"
       onChange={(event) => {

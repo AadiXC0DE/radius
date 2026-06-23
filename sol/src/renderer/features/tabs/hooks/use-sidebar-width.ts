@@ -10,6 +10,7 @@ import {
 
 import {
   clampSidebarWidth,
+  getMinimumSidebarWidth,
   readPersistedSidebarWidth,
   writePersistedSidebarWidth,
 } from '@renderer/features/tabs/lib/sidebar-width'
@@ -26,12 +27,31 @@ export function useSidebarWidth(): {
   handleResizePointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void
   isResizingSidebar: boolean
   setSidebarWidth: Dispatch<SetStateAction<number>>
+  sidebarMinimumWidth: number
   sidebarWidth: number
 } {
-  const [sidebarWidth, setSidebarWidth] = useState<number>(() => readPersistedSidebarWidth())
+  const sidebarMinimumWidth = getMinimumSidebarWidth(
+    window.browserShell.platform.macOSMajorVersion,
+  )
+  const [sidebarWidth, setRawSidebarWidth] = useState<number>(() =>
+    readPersistedSidebarWidth(sidebarMinimumWidth)
+  )
   const [isResizingSidebar, setIsResizingSidebar] = useState(false)
   const resizeStateRef = useRef<SidebarResizeSession | null>(null)
   const lastPersistedWidthRef = useRef(sidebarWidth)
+
+  const setSidebarWidth = useCallback<Dispatch<SetStateAction<number>>>((nextWidth) => {
+    setRawSidebarWidth((previousWidth) => {
+      const nextValue = typeof nextWidth === 'function'
+        ? nextWidth(previousWidth)
+        : nextWidth
+      return clampSidebarWidth(nextValue, sidebarMinimumWidth)
+    })
+  }, [sidebarMinimumWidth])
+
+  useEffect(() => {
+    setRawSidebarWidth((previousWidth) => clampSidebarWidth(previousWidth, sidebarMinimumWidth))
+  }, [sidebarMinimumWidth])
 
   useEffect(() => {
     if (isResizingSidebar) return
@@ -46,19 +66,19 @@ export function useSidebarWidth(): {
       session.rafId = null
     }
     setSidebarWidth(session.latestWidth)
-  }, [])
+  }, [setSidebarWidth])
 
   const handleResizePointerMove = useCallback((event: PointerEvent) => {
     const session = resizeStateRef.current
     if (!session || event.pointerId !== session.pointerId) return
     const delta = event.clientX - session.startClientX
-    session.latestWidth = clampSidebarWidth(session.startWidth + delta)
+    session.latestWidth = clampSidebarWidth(session.startWidth + delta, sidebarMinimumWidth)
     if (session.rafId !== null) return
     session.rafId = window.requestAnimationFrame(() => {
       session.rafId = null
       setSidebarWidth(session.latestWidth)
     })
-  }, [])
+  }, [setSidebarWidth, sidebarMinimumWidth])
 
   const handleResizePointerEnd = useCallback(
     (event: PointerEvent) => {
@@ -116,6 +136,7 @@ export function useSidebarWidth(): {
     handleResizePointerDown,
     isResizingSidebar,
     setSidebarWidth,
+    sidebarMinimumWidth,
     sidebarWidth,
   }
 }

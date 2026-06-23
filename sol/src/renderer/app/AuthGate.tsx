@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { GithubOriginalIcon, GoogleOriginalIcon } from '@devicon/react'
-import { Eye, EyeOff } from 'lucide-react'
+import { ArrowLeft, Eye, EyeOff } from 'lucide-react'
 
 import type {
   BrowserShellWorkOSAuthPasswordResult,
@@ -12,26 +12,15 @@ const EMPTY_SESSION: BrowserShellWorkOSAuthSession = {
   user: null,
   expiresAt: null,
   sessionId: null,
+  pendingEmailVerification: null,
 }
 
-type PendingAction = 'password' | 'google' | 'github' | 'signup' | null
+type PendingAction = 'password' | 'google' | 'github' | 'signup' | 'verify-email' | null
 type AuthMode = 'signin' | 'signup'
-
-function startupDebug(event: string, detail: Record<string, unknown> = {}): void {
-  const payload = {
-    event,
-    source: 'renderer:auth-gate',
-    at: new Date().toISOString(),
-    performanceNowMs: Math.round(performance.now()),
-    href: window.location.href,
-    readyState: document.readyState,
-    ...detail,
-  }
-  try {
-    console.info('[browser-shell:startup]', JSON.stringify(payload))
-  } catch {
-    console.info('[browser-shell:startup]', event, detail)
-  }
+type EmailVerificationState = {
+  pendingAuthenticationToken: string
+  email: string
+  mode: AuthMode
 }
 
 function getPasswordAuthErrorMessage(
@@ -76,71 +65,29 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const [password, setPassword] = React.useState('')
   const [confirmPassword, setConfirmPassword] = React.useState('')
   const [showPassword, setShowPassword] = React.useState(false)
+  const [emailVerification, setEmailVerification] = React.useState<EmailVerificationState | null>(null)
+  const [verificationCode, setVerificationCode] = React.useState('')
   const [error, setError] = React.useState<string | null>(null)
-  const renderCountRef = React.useRef(0)
-  renderCountRef.current += 1
-
-  React.useEffect(() => {
-    startupDebug('auth-gate:commit', {
-      renderCount: renderCountRef.current,
-      checking,
-      authenticated: session.authenticated,
-      hasUser: Boolean(session.user),
-      hasSessionId: Boolean(session.sessionId),
-      pending,
-      mode,
-      hasError: Boolean(error),
-    })
-  })
 
   React.useEffect(() => {
     let mounted = true
-    const startedAt = performance.now()
-    startupDebug('auth-gate:get-session:start')
     void window.browserShell.auth.getSession()
       .then((nextSession) => {
-        startupDebug('auth-gate:get-session:resolved', {
-          elapsedMs: Math.round(performance.now() - startedAt),
-          authenticated: nextSession.authenticated,
-          hasUser: Boolean(nextSession.user),
-          hasSessionId: Boolean(nextSession.sessionId),
-          expiresAt: nextSession.expiresAt,
-          mounted,
-        })
         if (mounted) setSession(nextSession)
       })
       .catch((caught) => {
-        startupDebug('auth-gate:get-session:rejected', {
-          elapsedMs: Math.round(performance.now() - startedAt),
-          error: caught instanceof Error
-            ? { name: caught.name, message: caught.message, stack: caught.stack }
-            : { message: String(caught) },
-          mounted,
-        })
         if (mounted) setError(caught instanceof Error ? caught.message : String(caught))
       })
       .finally(() => {
-        startupDebug('auth-gate:get-session:finally', {
-          elapsedMs: Math.round(performance.now() - startedAt),
-          mounted,
-        })
         if (mounted) setChecking(false)
       })
 
-    startupDebug('auth-gate:on-changed:subscribe')
     const unsubscribe = window.browserShell.auth.onChanged((nextSession) => {
-      startupDebug('auth-gate:on-changed:event', {
-        authenticated: nextSession.authenticated,
-        hasUser: Boolean(nextSession.user),
-        hasSessionId: Boolean(nextSession.sessionId),
-        expiresAt: nextSession.expiresAt,
-      })
       setSession(nextSession)
       if (nextSession.authenticated) setError(null)
     })
 
     return () => {
-      startupDebug('auth-gate:cleanup')
       mounted = false
       unsubscribe()
     }
@@ -170,6 +117,19 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         setSession(result.session)
         setPassword('')
         setConfirmPassword('')
+        setEmailVerification(null)
+        setVerificationCode('')
+        return
+      }
+
+      if (result.reason === 'email-verification-required') {
+        setEmailVerification({
+          pendingAuthenticationToken: result.pendingAuthenticationToken,
+          email: result.email || trimmedEmail,
+          mode,
+        })
+        setVerificationCode('')
+        setError(null)
         return
       }
 
@@ -182,6 +142,55 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       setPending(null)
     }
   }, [confirmPassword, email, mode, password])
+
+  const startEmailVerification = React.useCallback(async () => {
+    if (!emailVerification) return
+    const trimmedCode = verificationCode.trim()
+    if (!trimmedCode) {
+      setError('Enter the verification code from your email.')
+      return
+    }
+
+    setPending('verify-email')
+    setError(null)
+    try {
+      const result = await window.browserShell.auth.verifyEmail({
+        pendingAuthenticationToken: emailVerification.pendingAuthenticationToken,
+        code: trimmedCode,
+      })
+      if (result.success) {
+        setSession(result.session)
+        setPassword('')
+        setConfirmPassword('')
+        setVerificationCode('')
+        setEmailVerification(null)
+        return
+      }
+
+      if (result.reason === 'email-verification-required') {
+        setEmailVerification({
+          pendingAuthenticationToken: result.pendingAuthenticationToken,
+          email: result.email || emailVerification.email,
+          mode: emailVerification.mode,
+        })
+      }
+      setError(result.error || 'Sol could not verify that code. Check the email and try again.')
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Sol could not verify that code.')
+    } finally {
+      setPending(null)
+    }
+  }, [emailVerification, verificationCode])
+
+  const goBackToCredentialStep = React.useCallback(() => {
+    if (emailVerification) {
+      setMode(emailVerification.mode)
+      setEmail(emailVerification.email)
+    }
+    setEmailVerification(null)
+    setVerificationCode('')
+    setError(null)
+  }, [emailVerification])
 
   const startGoogleAuth = React.useCallback(async () => {
     setPending('google')
@@ -227,6 +236,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   const busy = checking || pending !== null
   const isSignup = mode === 'signup'
+  const isVerifyingEmail = emailVerification !== null
 
   return (
     <main className="sol-auth-gate" data-brand="sol" aria-busy={busy}>
@@ -235,80 +245,91 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           <form
             className="sol-auth-gate__card"
             data-auth-mode={mode}
+            data-auth-step={emailVerification ? 'verify-email' : 'credentials'}
             onSubmit={(event) => {
               event.preventDefault()
-              void startPasswordAuth()
+              if (emailVerification) {
+                void startEmailVerification()
+              } else {
+                void startPasswordAuth()
+              }
             }}
           >
-            <div className="sol-auth-gate__credential-stack">
-              <h1 className="sol-auth-gate__title">{isSignup ? 'Create an account' : 'Sign in'}</h1>
+            {emailVerification ? (
+              <div className="sol-auth-gate__credential-stack">
+                <div className="sol-auth-gate__title-row">
+                  <button
+                    aria-label={emailVerification.mode === 'signup' ? 'Back to create account' : 'Back to sign in'}
+                    className="sol-auth-gate__back-button"
+                    disabled={busy}
+                    onClick={goBackToCredentialStep}
+                    type="button"
+                  >
+                    <ArrowLeft aria-hidden="true" size={18} strokeWidth={1.9} />
+                  </button>
+                  <h1 className="sol-auth-gate__title">Verify email</h1>
+                </div>
 
-              <label className="sol-auth-gate__field">
-                <input
-                  aria-label="Email"
-                  autoComplete="email"
-                  disabled={busy}
-                  name="email"
-                  onChange={(event) => setEmail(event.currentTarget.value)}
-                  placeholder=" "
-                  type="email"
-                  value={email}
-                />
-                <span>Email</span>
-              </label>
+                <p className="sol-auth-gate__hint">
+                  <span>A verification code has been sent to</span>
+                  <span>{emailVerification.email}</span>
+                </p>
 
-              <label className="sol-auth-gate__field">
-                <input
-                  aria-label="Password"
-                  autoComplete={isSignup ? 'new-password' : 'current-password'}
-                  disabled={busy}
-                  name="password"
-                  onChange={(event) => setPassword(event.currentTarget.value)}
-                  placeholder=" "
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                />
-                <span>Password</span>
-                <button
-                  type="button"
-                  className="sol-auth-gate__password-toggle"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  aria-pressed={showPassword}
-                  disabled={busy}
-                  onClick={() => setShowPassword((current) => !current)}
-                >
-                  {showPassword ? (
-                    <EyeOff aria-hidden="true" size={17} strokeWidth={1.9} />
-                  ) : (
-                    <Eye aria-hidden="true" size={17} strokeWidth={1.9} />
-                  )}
-                </button>
-              </label>
-
-              <div
-                className="sol-auth-gate__confirm-slot"
-                data-visible={isSignup ? 'true' : 'false'}
-                aria-hidden={!isSignup}
-              >
                 <label className="sol-auth-gate__field">
                   <input
-                    aria-label="Confirm Password"
-                    autoComplete="new-password"
-                    disabled={busy || !isSignup}
-                    name="confirm-password"
-                    onChange={(event) => setConfirmPassword(event.currentTarget.value)}
+                    aria-label="Verification code"
+                    autoComplete="one-time-code"
+                    disabled={busy}
+                    inputMode="numeric"
+                    name="verification-code"
+                    onChange={(event) => setVerificationCode(event.currentTarget.value)}
                     placeholder=" "
-                    tabIndex={isSignup ? 0 : -1}
-                    type={showPassword ? 'text' : 'password'}
-                    value={confirmPassword}
+                    type="text"
+                    value={verificationCode}
                   />
-                  <span>Confirm Password</span>
+                  <span>Verification code</span>
+                </label>
+
+                <button className="sol-auth-gate__primary" disabled={busy} type="submit">
+                  {pending === 'verify-email' ? 'Verifying...' : 'Verify email'}
+                </button>
+              </div>
+            ) : (
+              <div className="sol-auth-gate__credential-stack">
+                <h1 className="sol-auth-gate__title">{isSignup ? 'Create an account' : 'Sign in'}</h1>
+
+                <label className="sol-auth-gate__field">
+                  <input
+                    aria-label="Email"
+                    autoComplete="email"
+                    disabled={busy}
+                    name="email"
+                    onChange={(event) => setEmail(event.currentTarget.value)}
+                    placeholder=" "
+                    type="email"
+                    value={email}
+                  />
+                  <span>Email</span>
+                </label>
+
+                <label className="sol-auth-gate__field">
+                  <input
+                    aria-label="Password"
+                    autoComplete={isSignup ? 'new-password' : 'current-password'}
+                    disabled={busy}
+                    name="password"
+                    onChange={(event) => setPassword(event.currentTarget.value)}
+                    placeholder=" "
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                  />
+                  <span>Password</span>
                   <button
                     type="button"
                     className="sol-auth-gate__password-toggle"
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                     aria-pressed={showPassword}
-                    disabled={busy || !isSignup}
+                    disabled={busy}
                     onClick={() => setShowPassword((current) => !current)}
                   >
                     {showPassword ? (
@@ -318,71 +339,108 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                     )}
                   </button>
                 </label>
-              </div>
 
-              <button className="sol-auth-gate__primary" disabled={busy} type="submit">
-                {pending === 'signup'
-                  ? 'Creating account...'
-                  : pending === 'password'
-                    ? 'Signing in...'
-                    : isSignup ? 'Create an account' : 'Sign in'}
-              </button>
-            </div>
-
-            <div className="sol-auth-gate__lower">
-              <div className="sol-auth-gate__divider" aria-hidden="true">
-                <span />
-                <strong>OR</strong>
-                <span />
-              </div>
-
-              <div className="sol-auth-gate__social-row">
-                <button
-                  className="sol-auth-gate__secondary"
-                  disabled={busy}
-                  onClick={() => {
-                    void startGoogleAuth()
-                  }}
-                  type="button"
+                <div
+                  className="sol-auth-gate__confirm-slot"
+                  data-visible={isSignup ? 'true' : 'false'}
+                  aria-hidden={!isSignup}
                 >
-                  <GoogleOriginalIcon className="sol-auth-gate__provider-icon" aria-hidden="true" />
-                  {pending === 'google' ? 'Opening...' : 'Google'}
-                </button>
+                  <label className="sol-auth-gate__field">
+                    <input
+                      aria-label="Confirm Password"
+                      autoComplete="new-password"
+                      disabled={busy || !isSignup}
+                      name="confirm-password"
+                      onChange={(event) => setConfirmPassword(event.currentTarget.value)}
+                      placeholder=" "
+                      tabIndex={isSignup ? 0 : -1}
+                      type={showPassword ? 'text' : 'password'}
+                      value={confirmPassword}
+                    />
+                    <span>Confirm Password</span>
+                    <button
+                      type="button"
+                      className="sol-auth-gate__password-toggle"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-pressed={showPassword}
+                      disabled={busy || !isSignup}
+                      onClick={() => setShowPassword((current) => !current)}
+                    >
+                      {showPassword ? (
+                        <EyeOff aria-hidden="true" size={17} strokeWidth={1.9} />
+                      ) : (
+                        <Eye aria-hidden="true" size={17} strokeWidth={1.9} />
+                      )}
+                    </button>
+                  </label>
+                </div>
 
-                <button
-                  className="sol-auth-gate__secondary"
-                  disabled={busy}
-                  onClick={() => {
-                    void startGitHubAuth()
-                  }}
-                  type="button"
-                >
-                  <GithubOriginalIcon className="sol-auth-gate__provider-icon" aria-hidden="true" />
-                  {pending === 'github' ? 'Opening...' : 'GitHub'}
+                <button className="sol-auth-gate__primary" disabled={busy} type="submit">
+                  {pending === 'signup'
+                    ? 'Creating account...'
+                    : pending === 'password'
+                      ? 'Signing in...'
+                      : isSignup ? 'Create an account' : 'Sign in'}
                 </button>
               </div>
+            )}
 
-              <p className="sol-auth-gate__signup">
-                {isSignup ? 'Already have an account?' : 'Don\'t have an account?'}{' '}
-                <button
-                  disabled={busy}
-                  onClick={() => {
-                    setMode((current) => current === 'signin' ? 'signup' : 'signin')
-                    setConfirmPassword('')
-                    setError(null)
-                  }}
-                  type="button"
-                >
-                  {isSignup ? 'Sign in' : 'Create an account'}
-                </button>
-              </p>
+            {!isVerifyingEmail ? (
+              <div className="sol-auth-gate__lower">
+                <div className="sol-auth-gate__divider" aria-hidden="true">
+                  <span />
+                  <strong>OR</strong>
+                  <span />
+                </div>
 
-              {error ? (
-                <p className="sol-auth-gate__error" role="alert">
-                  {error}
+                <div className="sol-auth-gate__social-row">
+                  <button
+                    className="sol-auth-gate__secondary"
+                    disabled={busy}
+                    onClick={() => {
+                      void startGoogleAuth()
+                    }}
+                    type="button"
+                  >
+                    <GoogleOriginalIcon className="sol-auth-gate__provider-icon" aria-hidden="true" />
+                    {pending === 'google' ? 'Opening...' : 'Google'}
+                  </button>
+
+                  <button
+                    className="sol-auth-gate__secondary"
+                    disabled={busy}
+                    onClick={() => {
+                      void startGitHubAuth()
+                    }}
+                    type="button"
+                  >
+                    <GithubOriginalIcon className="sol-auth-gate__provider-icon" aria-hidden="true" />
+                    {pending === 'github' ? 'Opening...' : 'GitHub'}
+                  </button>
+                </div>
+
+                <p className="sol-auth-gate__signup">
+                  {isSignup ? 'Already have an account?' : 'Don\'t have an account?'}{' '}
+                  <button
+                    disabled={busy}
+                    onClick={() => {
+                      setMode((current) => current === 'signin' ? 'signup' : 'signin')
+                      setConfirmPassword('')
+                      setError(null)
+                    }}
+                    type="button"
+                  >
+                    {isSignup ? 'Sign in' : 'Create an account'}
+                  </button>
                 </p>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
+
+            {error ? (
+              <p className="sol-auth-gate__error" role="alert">
+                {error}
+              </p>
+            ) : null}
           </form>
         </div>
       </section>

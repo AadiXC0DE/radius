@@ -219,6 +219,8 @@ function withRuntimeRequestFields(
     visibleBrowserTabs: request.visibleBrowserTabs?.length ? request.visibleBrowserTabs : context.visibleBrowserTabs,
     browserViewContext: request.browserViewContext ?? context.browserViewContext,
     openBrowserTabs: request.openBrowserTabs?.length ? request.openBrowserTabs : context.openBrowserTabs,
+    surfaceMode: request.surfaceMode ?? context.surfaceMode,
+    attachedPages: request.attachedPages ?? context.attachedPages,
     agentExecutionMode: context.runtime.agentExecutionMode,
   } as ChatRequest<ChatMessage>
 }
@@ -293,6 +295,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       intelligenceLevel: context.runtime.intelligenceLevel,
       speed: context.runtime.speed,
       agentExecutionMode: context.runtime.agentExecutionMode,
+      surfaceMode: context.surfaceMode ?? null,
       openBrowserTabCount: context.openBrowserTabs?.length ?? 0,
       hasCurrentBrowserTab: Boolean(context.currentBrowserTab),
       hasBrowserUrl: Boolean(context.browserUrl),

@@ -29,6 +29,10 @@ const SETTINGS_ROUTER_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/features/settings/settings-router.ts'),
   'utf8',
 )
+const SETTINGS_PRESENTER_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/features/settings/settings-presenter.ts'),
+  'utf8',
+)
 const SETTINGS_PREFERENCES_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/features/settings/settings-preferences-store.ts'),
   'utf8',
@@ -340,6 +344,45 @@ test('info settings show stable update check feedback without layout shift', () 
   assert.match(
     NATIVE_SETTINGS_SOURCE,
     /checkmark\.circle\.fill/,
+  )
+})
+
+test('native settings refreshes preserve focus for in-panel actions', () => {
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /refresh\(options\?: SettingsWindowShowOptions, behavior\?: \{ preserveFocus\?: boolean \}\): unknown/,
+  )
+  assert.match(
+    SETTINGS_PRESENTER_SOURCE,
+    /if \(behavior\?\.preserveFocus && !this\.deps\.bridge\.focusWindow\(\)\)/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /let macRefreshPreserveFocus = false/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /activeNativeActionPreservesSettingsFocus/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /macRefreshPreserveFocus \|\|= options\.preserveFocus === true \|\| activeNativeActionPreservesSettingsFocus/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /macPresenter\?\.refresh\(latestMacOptions, \{ preserveFocus \}\)/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /function shouldPreserveSettingsFocusAfterAction\(action: NativeSettingsAction\): boolean[\s\S]*case 'open-url':[\s\S]*case 'open-provider-config':[\s\S]*case 'open-profile-url':[\s\S]*return false[\s\S]*default:[\s\S]*return true/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'check-for-updates':[\s\S]*runQuietSettingsUpdate\(\(\) => checkForBrowserShellUpdatesManually\(\{ showNativePrompt: false \}\)\)/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /finally \{[\s\S]*activeNativeActionPreservesSettingsFocus = previousPreserveSettingsFocus[\s\S]*if \(preserveSettingsFocus\) \{[\s\S]*focusMacPresenter\(\)/,
   )
 })
 

@@ -95,6 +95,12 @@ export interface ChatPageSessionSnapshot {
    */
   activeTurnId?: string | null
   /**
+   * Transcript turn index for `activeTurnId`. The internal chat surface reduces
+   * raw events locally, so it needs the same replacement boundary the host uses
+   * when a resubmit restarts from an earlier user message.
+   */
+  activeTurnIndex?: number | null
+  /**
    * @deprecated The surface now reduces agent runs locally from the raw turn
    * event stream (chrome.corona.agent.onTurnEvents). The host no longer pushes live
    * runs here; retained only for back-compat with older surface bundles.
@@ -136,6 +142,15 @@ export interface ChatPageGitSnapshot {
 export interface ChatPageSurfaceSnapshot {
   project: ChatPageProjectSnapshot
   git: ChatPageGitSnapshot
+}
+
+export interface ChatPageReviewDiffFile {
+  path: string
+  additions: number
+  deletions: number
+  displayDiffContent?: string | null
+  diffContent?: string | null
+  firstChangedLine?: number | null
 }
 
 export interface ChatPageVisibilityStatePayload {
@@ -190,6 +205,15 @@ export type ChatPageCommand =
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'generate-title'; chatId: string; userMessage: string }
   | { type: 'set-draft'; chatId: string; value: string }
+  | {
+      type: 'open-review-diff'
+      chatId: string
+      projectPath: string | null
+      projectLabel?: string | null
+      turnId?: string | null
+      initialFilePath?: string | null
+      files: ChatPageReviewDiffFile[]
+    }
   | { type: 'permission-reply'; payload: BrowserShellPermissionReplyPayload }
   | { type: 'open-settings'; section?: 'chat' | string }
 

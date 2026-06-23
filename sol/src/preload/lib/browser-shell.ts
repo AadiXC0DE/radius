@@ -520,8 +520,12 @@ import {
   EXTENSION_ACTIONS_INSPECT_POPUP_CHANNEL,
   EXTENSION_ACTIONS_LIST_CHANNEL,
   EXTENSION_ACTIONS_POPUP_CLOSED_EVENT,
+  EXTENSION_ACTIONS_SET_PINNED_CHANNEL,
   EXTENSION_ACTIONS_SHOW_CONTEXT_MENU_CHANNEL,
+  EXTENSION_ACTIONS_SHOW_MENU_CHANNEL,
   EXTENSION_ACTIONS_SHOW_POPUP_CHANNEL,
+  type BrowserShellExtensionActionMenuShowRequest,
+  type BrowserShellExtensionActionMenuShowResponse,
   type BrowserShellExtensionActionContextMenuShowRequest,
   type BrowserShellExtensionActionContextMenuShowResponse,
   type BrowserShellExtensionActionExecuteRequest,
@@ -533,6 +537,8 @@ import {
   type BrowserShellExtensionActionListResponse,
   type BrowserShellExtensionActionPopupClosedEvent,
   type BrowserShellExtensionActionsChangedEvent,
+  type BrowserShellExtensionActionSetPinnedRequest,
+  type BrowserShellExtensionActionSetPinnedResponse,
   type BrowserShellExtensionActionShowPopupRequest,
   type BrowserShellExtensionActionShowPopupResponse,
 } from '@shared/browser-extensions/action-contracts'
@@ -551,6 +557,9 @@ import {
   type BrowserShellContentBlockingSiteState,
 } from '@shared/content-blocking/contracts'
 import {
+  NATIVE_BROWSER_CREDENTIALS_CHOOSE_CHANNEL,
+  NATIVE_BROWSER_CREDENTIALS_FILL_CHANNEL,
+  NATIVE_BROWSER_CREDENTIALS_GET_SUGGESTIONS_CHANNEL,
   NATIVE_BROWSER_RECENTLY_CLOSED_GET_CHANNEL,
   NATIVE_BROWSER_SAVED_GROUPS_GET_CHANNEL,
   NATIVE_BROWSER_SAVED_GROUPS_OPEN_CHANNEL,
@@ -580,6 +589,12 @@ import {
   NATIVE_BROWSER_TABS_STOP_CHANNEL,
   NATIVE_BROWSER_TABS_UNGROUP_CHANNEL,
   NATIVE_BROWSER_TABS_UPDATE_GROUP_CHANNEL,
+  type NativeBrowserCredentialChooseRequest,
+  type NativeBrowserCredentialChooseResponse,
+  type NativeBrowserCredentialFillRequest,
+  type NativeBrowserCredentialFillResponse,
+  type NativeBrowserCredentialSuggestionsRequest,
+  type NativeBrowserCredentialSuggestionsResponse,
   type NativeBrowserGroupTabsRequest,
   type NativeBrowserMoveGroupRequest,
   type NativeBrowserOpenSavedGroupRequest,
@@ -689,6 +704,7 @@ import {
 } from '@preload/features/browser-harness/api'
 import { agentTabsApi } from '@preload/features/tabs/agent-tabs-api'
 import { profilesApi } from '@preload/features/profiles/api'
+import { parseMacOSMajorVersion } from '@shared/platform/macos-version'
 
 function decodeBase64UrlPayload(encoded: string): string {
   const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/')
@@ -825,7 +841,24 @@ function retainTerminalEventSubscription(channel: string): () => void {
   }
 }
 
+type ProcessWithSystemVersion = NodeJS.Process & {
+  getSystemVersion?: () => string
+}
+
+function getSystemVersion(): string | null {
+  const getSystemVersion = (process as ProcessWithSystemVersion).getSystemVersion
+  return typeof getSystemVersion === 'function' ? getSystemVersion() : null
+}
+
+const systemVersion = getSystemVersion()
+
 export const browserShell = {
+  platform: {
+    os: process.platform,
+    macOSMajorVersion: process.platform === 'darwin'
+      ? parseMacOSMajorVersion(systemVersion)
+      : null,
+  },
   debugLog: (payload: BrowserShellDebugLogPayload) => {
     return ipcRenderer.invoke(DEBUG_LOG_RECORD_CHANNEL, payload) as Promise<boolean>
   },
@@ -1375,6 +1408,24 @@ export const browserShell = {
     removeSavedGroup: (request: NativeBrowserSavedGroupRequest) => {
       return ipcRenderer.invoke(NATIVE_BROWSER_SAVED_GROUPS_REMOVE_CHANNEL, request) as Promise<boolean>
     },
+    getCredentialSuggestions: (request: NativeBrowserCredentialSuggestionsRequest) => {
+      return ipcRenderer.invoke(
+        NATIVE_BROWSER_CREDENTIALS_GET_SUGGESTIONS_CHANNEL,
+        request,
+      ) as Promise<NativeBrowserCredentialSuggestionsResponse>
+    },
+    chooseCredential: (request: NativeBrowserCredentialChooseRequest) => {
+      return ipcRenderer.invoke(
+        NATIVE_BROWSER_CREDENTIALS_CHOOSE_CHANNEL,
+        request,
+      ) as Promise<NativeBrowserCredentialChooseResponse>
+    },
+    fillCredential: (request: NativeBrowserCredentialFillRequest) => {
+      return ipcRenderer.invoke(
+        NATIVE_BROWSER_CREDENTIALS_FILL_CHANNEL,
+        request,
+      ) as Promise<NativeBrowserCredentialFillResponse>
+    },
   },
   extensions: {
     list: () => {
@@ -1455,6 +1506,18 @@ export const browserShell = {
         EXTENSION_ACTIONS_INSPECT_POPUP_CHANNEL,
         request,
       ) as Promise<BrowserShellExtensionActionInspectPopupResponse>
+    },
+    setPinned: (request: BrowserShellExtensionActionSetPinnedRequest) => {
+      return ipcRenderer.invoke(
+        EXTENSION_ACTIONS_SET_PINNED_CHANNEL,
+        request,
+      ) as Promise<BrowserShellExtensionActionSetPinnedResponse>
+    },
+    showMenu: (request: BrowserShellExtensionActionMenuShowRequest) => {
+      return ipcRenderer.invoke(
+        EXTENSION_ACTIONS_SHOW_MENU_CHANNEL,
+        request,
+      ) as Promise<BrowserShellExtensionActionMenuShowResponse>
     },
     showContextMenu: (request: BrowserShellExtensionActionContextMenuShowRequest) => {
       return ipcRenderer.invoke(

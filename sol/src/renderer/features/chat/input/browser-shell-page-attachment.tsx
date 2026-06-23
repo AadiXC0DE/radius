@@ -1,6 +1,7 @@
 import * as React from 'react'
 
 import type { ChatInputAttachmentItem } from '@inspector/chat-ui'
+import type { PageReferenceLike } from '@inspector/chat-ui/UserMessage'
 
 import {
   useChatHostActions,
@@ -14,6 +15,7 @@ import {
   nextStickyPageSnapshot,
   type StickyPageSnapshot,
 } from './browser-shell-page-attachment-state'
+import { BROWSER_SHELL_MENTION_PATHS } from './browser-shell-mention-paths'
 import { hostnameOrUrl } from './browser-shell-url-labels'
 import { dismissedCurrentTabKey } from '../host/browser-shell-chat-host-reducer'
 
@@ -42,10 +44,7 @@ export function browserTabIdFromPageAttachmentId(id: string): number | null {
 
 function isPageAttachmentEligibleUrl(rawUrl: string | undefined | null): boolean {
   const url = rawUrl?.trim()
-  if (!url) return false
-  if (/^(about:(blank|newtab)|data:|chrome:|devtools:|browser-shell:\/\/)/i.test(url)) return false
-  if (/^sol:\/\/newtab(?:[/?#]|$)/i.test(url)) return false
-  return true
+  return Boolean(url)
 }
 
 export interface UseBrowserShellPageAttachmentArgs {
@@ -57,6 +56,7 @@ export interface UseBrowserShellPageAttachmentArgs {
 export interface UseBrowserShellPageAttachmentResult {
   pageItem: ChatInputAttachmentItem | null
   pageItems: ChatInputAttachmentItem[]
+  pageReferences: PageReferenceLike[]
   removeCurrentTabAttachment: (attachmentId?: string) => void
 }
 
@@ -88,6 +88,18 @@ function pageItemForSnapshot(
         fallbackClassName="h-6 w-6 text-blue-500"
       />
     ),
+  }
+}
+
+function pageReferenceForSnapshot(displayedSource: StickyPageSnapshot): PageReferenceLike {
+  const subtitle = hostnameOrUrl(displayedSource.url)
+  const label = displayedSource.title?.trim() || subtitle || 'Page'
+  return {
+    id: `tab:${displayedSource.tabId}`,
+    path: BROWSER_SHELL_MENTION_PATHS.browserTab,
+    label,
+    url: displayedSource.url,
+    ...(displayedSource.favicon ? { favicon: displayedSource.favicon } : {}),
   }
 }
 
@@ -199,6 +211,10 @@ export function useBrowserShellPageAttachment({
     return displayedSources.map((source) => pageItemForSnapshot(conversationId, source))
   }, [conversationId, displayedSources])
   const pageItem = pageItems[0] ?? null
+  const pageReferences = React.useMemo<PageReferenceLike[]>(
+    () => displayedSources.map(pageReferenceForSnapshot),
+    [displayedSources],
+  )
 
   const removeCurrentTabAttachment = React.useCallback((attachmentId?: string) => {
     if (!conversationId) return
@@ -229,5 +245,5 @@ export function useBrowserShellPageAttachment({
     }
   }, [conversationId, publishedTabId, publishedUrl, publishedTitle, hostActions])
 
-  return { pageItem, pageItems, removeCurrentTabAttachment }
+  return { pageItem, pageItems, pageReferences, removeCurrentTabAttachment }
 }

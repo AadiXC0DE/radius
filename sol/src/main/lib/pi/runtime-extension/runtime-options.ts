@@ -19,6 +19,21 @@ export function readBrowserHarnessContext(): Record<string, unknown> | null {
   return context && typeof context === 'object' ? context : null
 }
 
+function normalizeSurfaceMode(value: unknown): 'side' | 'btw' | 'chat-page' | 'newtab' | undefined {
+  if (value === 'side' || value === 'btw' || value === 'chat-page' || value === 'newtab') {
+    return value
+  }
+  return undefined
+}
+
+export function runtimeSurfaceMode(): 'side' | 'btw' | 'chat-page' | 'newtab' | undefined {
+  const options = readRuntimeOptions()
+  const harness = options && typeof options.browserHarness === 'object' && options.browserHarness
+    ? options.browserHarness
+    : undefined
+  return normalizeSurfaceMode(harness?.surfaceMode)
+}
+
 export function runtimeChatMode(): 'agent' | 'plan' {
   const options = readRuntimeOptions()
   return options && options.chatMode === 'plan' ? 'plan' : 'agent'

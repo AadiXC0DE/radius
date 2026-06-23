@@ -13,11 +13,18 @@ export type BrowserShellWorkOSAuthOAuthProvider = 'authkit' | 'GoogleOAuth' | 'G
 
 export type BrowserShellWorkOSAuthUser = WorkOSAuthUser
 
+export type BrowserShellWorkOSAuthPendingEmailVerification = {
+  pendingAuthenticationToken: string
+  email: string
+  provider?: BrowserShellWorkOSAuthOAuthProvider
+}
+
 export type BrowserShellWorkOSAuthSession = {
   authenticated: boolean
   user: BrowserShellWorkOSAuthUser | null
   expiresAt: number | null
   sessionId: string | null
+  pendingEmailVerification?: BrowserShellWorkOSAuthPendingEmailVerification | null
 }
 
 export type BrowserShellWorkOSAuthSignInRequest = {
@@ -37,7 +44,11 @@ export type BrowserShellWorkOSAuthVerifyEmailRequest = {
 }
 
 export type BrowserShellWorkOSAuthActionResult =
-  | { success: true; session?: BrowserShellWorkOSAuthSession }
+  | {
+      success: true
+      session?: BrowserShellWorkOSAuthSession
+      pendingExternalBrowser?: boolean
+    }
   | { success: false; error: string }
 
 export type BrowserShellWorkOSAuthPasswordResult =

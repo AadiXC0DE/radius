@@ -12,6 +12,7 @@
  */
 
 import type {
+  BrowserPageAttachmentDescriptor,
   BrowserTabAttachmentDescriptor,
   ResolvedAttachmentContent,
 } from '@inspector/contracts'
@@ -50,10 +51,14 @@ export interface ResolveTabAttachmentsOptions {
  */
 export function getEffectiveTabAttachmentDescriptors(
   explicit: readonly BrowserTabAttachmentDescriptor[] | undefined,
+  attachedPages: readonly BrowserPageAttachmentDescriptor[] | undefined,
   currentBrowserTab: { tabId: string; title: string; url: string } | undefined,
   browserUrl: string | undefined,
 ): BrowserTabAttachmentDescriptor[] {
   if (explicit && explicit.length > 0) return [...explicit]
+
+  const attachedDescriptors = getWebDescriptorsFromAttachedPages(attachedPages)
+  if (attachedDescriptors.length > 0) return attachedDescriptors
 
   // Renderer strips `currentBrowserTab`/`browserUrl` on dismissal — if
   // we still see a value here, the user has not opted out of implicit
@@ -83,6 +88,48 @@ export function getEffectiveTabAttachmentDescriptors(
       title: candidate.title,
     },
   ]
+}
+
+function isWebPageUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false
+  try {
+    const protocol = new URL(rawUrl).protocol
+    return protocol === 'http:' || protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function normalizeAttachedPageTabId(page: BrowserPageAttachmentDescriptor): string {
+  if (page.tabId?.trim()) return page.tabId.trim()
+  if (page.id?.trim()) return page.id.trim()
+  return `tab:${page.url}`
+}
+
+function getWebDescriptorsFromAttachedPages(
+  attachedPages: readonly BrowserPageAttachmentDescriptor[] | undefined,
+): BrowserTabAttachmentDescriptor[] {
+  if (!attachedPages?.length) return []
+  const seen = new Set<string>()
+  const descriptors: BrowserTabAttachmentDescriptor[] = []
+  for (const page of attachedPages) {
+    const url = page.url?.trim()
+    if (!url || !isWebPageUrl(url)) continue
+    const tabId = normalizeAttachedPageTabId(page)
+    const key = `${tabId}:${url}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    descriptors.push({
+      kind: 'browser-tab',
+      tabId,
+      tabIds: [tabId],
+      url,
+      title: page.label,
+      label: page.label,
+      favicon: page.favicon,
+    })
+  }
+  return descriptors
 }
 
 export async function resolveTabAttachments(
@@ -189,6 +236,9 @@ export async function attachResolvedTabContextToRequest(
   const effective = getEffectiveTabAttachmentDescriptors(
     Array.isArray(explicit)
       ? (explicit as BrowserTabAttachmentDescriptor[])
+      : undefined,
+    Array.isArray(request.request.attachedPages)
+      ? request.request.attachedPages
       : undefined,
     request.request.currentBrowserTab ?? request.context.currentBrowserTab,
     request.request.browserUrl ?? request.context.browserUrl,

@@ -2,7 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { preparePiPrompt } from '../../../src/main/lib/pi/pi-prompt-builder.ts'
-import { resolveTabAttachments } from '../../../src/main/lib/content-fetch/resolve-tab-attachments.ts'
+import {
+  getEffectiveTabAttachmentDescriptors,
+  resolveTabAttachments,
+} from '../../../src/main/lib/content-fetch/resolve-tab-attachments.ts'
 import { setRendererTransport } from '../../../src/main/lib/content-fetch/content-fetch-controller.ts'
 import {
   buildAllTabsMentionContent,
@@ -224,6 +227,37 @@ test('extract → partition → descriptorToTabAttachment for a tab-group chip',
   assert.ok(att)
   assert.equal(att.kind, 'tab-group')
   assert.deepEqual(att.tabIds, ['tab:3', 'tab:4', 'tab:5'])
+})
+
+test('attached page cards resolve fetchable web pages and skip internal pages for extraction', () => {
+  const descriptors = getEffectiveTabAttachmentDescriptors(
+    undefined,
+    [
+      {
+        id: 'tab:10',
+        path: 'browser-tab',
+        label: 'Docs',
+        url: 'https://docs.example.com/page',
+        tabId: 'tab:10',
+        source: 'implicit-current-page',
+      },
+      {
+        id: 'tab:11',
+        path: 'browser-tab',
+        label: 'Chat',
+        url: 'sol://chat/',
+        tabId: 'tab:11',
+        source: 'implicit-current-page',
+      },
+    ],
+    { tabId: 'tab:99', title: 'Fallback', url: 'https://fallback.example.com' },
+    undefined,
+  )
+
+  assert.equal(descriptors.length, 1)
+  assert.equal(descriptors[0].tabId, 'tab:10')
+  assert.equal(descriptors[0].url, 'https://docs.example.com/page')
+  assert.equal(descriptors[0].title, 'Docs')
 })
 
 test('all-tabs mention resolves page bodies into the agent prompt', async () => {

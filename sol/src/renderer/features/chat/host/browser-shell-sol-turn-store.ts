@@ -56,6 +56,7 @@ export interface SolChatSessionSnapshot {
   sessionId: string
   activeTurnId: string | null
   activeRequestId: string | null
+  activeTurnIndex: number | null
   activeTurnHydrated: boolean
   isStreaming: boolean
   state: SolAgentEventReducerState
@@ -173,6 +174,9 @@ function createSnapshot(
     turnId: runTurnId.get(run.runId) ?? run.turnId,
     items: run.items.slice(),
   }))
+  const activeTurnIndex = session.activeTurnId
+    ? session.turnIndexByTurnId.get(session.activeTurnId) ?? null
+    : null
 
   return {
     version: session.version,
@@ -180,6 +184,7 @@ function createSnapshot(
     sessionId: session.sessionId,
     activeTurnId: session.activeTurnId,
     activeRequestId: session.activeRequestId,
+    activeTurnIndex,
     activeTurnHydrated: session.activeTurnHydrated,
     isStreaming: session.isStreaming,
     state,
@@ -196,6 +201,7 @@ function createEmptySnapshot(scopeId: string, sessionId: string): BrowserShellSo
     sessionId,
     activeTurnId: null,
     activeRequestId: null,
+    activeTurnIndex: null,
     activeTurnHydrated: false,
     isStreaming: false,
     state: createSolAgentEventReducerState(),

@@ -86,6 +86,7 @@ function mergeOptionsWithHostBody<T extends OptionsWithBody>(
       visibleBrowserTabs: host.visibleBrowserTabs?.length ? host.visibleBrowserTabs : options?.body?.visibleBrowserTabs,
       browserViewContext: host.browserViewContext ?? options?.body?.browserViewContext,
       openBrowserTabs: host.openBrowserTabs.length > 0 ? host.openBrowserTabs : options?.body?.openBrowserTabs,
+      surfaceMode: host.surfaceMode ?? options?.body?.surfaceMode,
       agentExecutionMode: host.runtime.agentExecutionMode,
     },
   } as T & { body: NonNullable<SendMessageOptions['body']> }
@@ -317,7 +318,7 @@ function useBoundChatSession(
     async ({ messageIndex, combinedMessage, metadata, body }: ResubmitMessageRequest) => {
       // 1. Validate the request: reject empty submissions and out-of-range indices.
       const trimmed = combinedMessage.trim()
-      if (!trimmed && !metadata?.imageAttachments?.length) return
+      if (!trimmed && !metadata?.attachments?.length && !metadata?.imageAttachments?.length) return
 
       const snapshot = baseSession.messages
       if (messageIndex < 0 || messageIndex >= snapshot.length) return
@@ -331,6 +332,7 @@ function useBoundChatSession(
       // 3. Build the body the backend expects, then merge in the host
       //    runtime/context bits.
       const merged = mergeOptionsWithHostBody(buildResubmitSendOptions(body), chatContext)
+      const { preflight: _preflight, ...mergedForPreflight } = merged
 
       // 4. Send.
       await baseSession.sendMessageWithPreflight(
@@ -340,15 +342,21 @@ function useBoundChatSession(
             ? {
                 metadata: {
                   ...(metadata.htmlContent ? { htmlContent: metadata.htmlContent } : {}),
+                  ...(metadata.attachments
+                    ? { attachments: metadata.attachments }
+                    : {}),
                   ...(metadata.imageAttachments
                     ? { imageAttachments: metadata.imageAttachments }
+                    : {}),
+                  ...(metadata.pageReferences
+                    ? { pageReferences: metadata.pageReferences }
                     : {}),
                 },
               }
             : {}),
         },
         {
-          ...merged,
+          ...mergedForPreflight,
           baseMessages,
           kind: 'resubmit',
           rollbackMessagesOnError: snapshot,

@@ -666,7 +666,7 @@ class StreamingSessionServiceImpl {
         this.telemetry.onMessageSent?.({
             sessionId,
             messageLength: input.text.length,
-            hasAttachments: Boolean(options?.body?.imageAttachments?.length),
+            hasAttachments: Boolean(options?.body?.attachments?.length || options?.body?.imageAttachments?.length),
             hasMentions: Boolean(options?.body?.mentionContexts?.length),
             model: options?.body?.model,
             provider: options?.body?.provider,
@@ -756,6 +756,7 @@ class StreamingSessionServiceImpl {
                 activeTurnIndex: activeTurnIndex ?? undefined,
                 ...(lifecycleKind === 'resubmit' ? { restartPolicy: 'replace-active' } : {}),
                 mentionContexts: options?.body?.mentionContexts,
+                attachments: options?.body?.attachments,
                 imageAttachments: options?.body?.imageAttachments,
                 browserUrl: options?.body?.browserUrl,
                 currentBrowserTab: options?.body?.currentBrowserTab,

@@ -83,6 +83,53 @@ test('active tab creation publishes pending active intent before syncing tab sna
   assert.ok(syncIndex > pendingIntentIndex, 'expected syncTabs to see the pending active tab intent')
 })
 
+test('pending active intent survives until native highlighted state is normalized', async () => {
+  const source = await readRuntimeSource()
+
+  assert.match(
+    source,
+    /const PENDING_ACTIVE_TAB_INTENT_MS =\n\s+ACTIVE_SWITCH_NATIVE_HIGHLIGHT_QUIET_MS \+ BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS/,
+    'expected pending active intent to outlive the delayed native highlighted cleanup',
+  )
+  assert.match(
+    source,
+    /expiresAtMs: nowMs \+ PENDING_ACTIVE_TAB_INTENT_MS/,
+    'expected pending active intent expiration to use the native-highlight-safe window',
+  )
+  assert.match(
+    source,
+    /schedulePostInteractionNativeHighlightSync\('pending-active-tab-intent-native-highlight-idle'\)/,
+    'expected active intents to schedule native highlighted-tab normalization',
+  )
+})
+
+test('native reconciliation defers stale snapshots that omit a fresh pending active tab', async () => {
+  const source = await readRuntimeSource()
+  const reconcileBody = source.match(
+    /const reconcileNativeWindowHandles = React\.useCallback\(\(webContentsIds\?: readonly number\[\]\) => \{(?<body>[\s\S]*?)\n\s*\}, \[enabled,/,
+  )?.groups?.body
+
+  assert.ok(reconcileBody, 'expected native window reconciliation callback')
+  assert.match(
+    reconcileBody,
+    /targetActiveTabIdForPendingIntent\(\n\s+pendingActiveTabIntentRef\.current,\n\s+beforeIds,\n\s+nowMs,/,
+    'expected stale-snapshot guard to evaluate the pending tab against the pre-reconcile local ids',
+  )
+  assert.match(
+    reconcileBody,
+    /webContentsIds !== undefined &&\n\s+pendingActiveTargetIdBeforeReconcile !== null &&\n\s+!nativeIds\.has\(pendingActiveTargetIdBeforeReconcile\)/,
+    'expected native event-id snapshots that omit the pending target to be treated as stale',
+  )
+
+  const deferIndex = reconcileBody.indexOf('reconcileNativeWindowHandles.defer-stale-pending-active-target')
+  const removalIndex = reconcileBody.indexOf('for (const handle of beforeHandles)')
+  assert.ok(deferIndex >= 0, 'expected stale pending target snapshots to be logged and deferred')
+  assert.ok(
+    deferIndex < removalIndex,
+    'expected stale pending target snapshots to be deferred before local handles are removed',
+  )
+})
+
 test('deleting the final tab group asks native close before closing the window', async () => {
   const source = await readRuntimeSource()
   const deleteGroupBody = source.match(

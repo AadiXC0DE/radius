@@ -58,6 +58,7 @@
   --sidebar-group-row-exit-duration: 130ms;
   --tabs-sidebar-toggle-duration: 180ms;
   --tabs-sidebar-traffic-light-inset: 72px;
+  --tabs-sidebar-profile-control-margin-left: 6px;
 
   /* Typography weights */
   --window-titlebar-font-weight: 500;
@@ -288,7 +289,61 @@
   text-transform: uppercase;
 }
 
+.sol-auth-gate__title-row {
+  position: relative;
+  display: grid;
+  min-height: 32px;
+  align-items: center;
+}
+
+.sol-auth-gate__title-row .sol-auth-gate__title {
+  margin-bottom: 0;
+}
+
+.sol-auth-gate__back-button {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgb(0 0 0 / 0.48);
+  transform: translateY(-50%);
+}
+
+.sol-auth-gate__back-button:hover:not(:disabled) {
+  background: rgb(0 0 0 / 0.04);
+  color: rgb(0 0 0 / 0.72);
+}
+
+.sol-auth-gate__back-button:focus-visible {
+  outline: 2px solid rgb(var(--sol-color-sky-rgb) / 0.76);
+  outline-offset: 2px;
+}
+
+.sol-auth-gate__back-button:disabled {
+  cursor: default;
+  opacity: 0.54;
+}
+
+.sol-auth-gate__hint {
+  display: grid;
+  min-width: 0;
+  margin: -2px 0 4px;
+  overflow-wrap: anywhere;
+  color: rgb(0 0 0 / 0.58);
+  font-size: 0.875rem;
+  line-height: 1.35;
+  text-align: center;
+}
+
 .sol-auth-gate__card {
+  position: relative;
   display: grid;
   width: 100%;
   box-sizing: border-box;
@@ -304,6 +359,10 @@
   min-height: 300px;
   align-content: end;
   gap: 12px;
+}
+
+.sol-auth-gate__card[data-auth-step='verify-email'] .sol-auth-gate__credential-stack {
+  align-content: start;
 }
 
 .sol-auth-gate__lower {
@@ -555,6 +614,10 @@
 }
 
 .sol-auth-gate__error {
+  position: absolute;
+  top: calc(100% + 12px);
+  right: 48px;
+  left: 48px;
   margin: 0;
   padding: 0 8px;
   border: 0;
@@ -616,6 +679,11 @@
 
   .sol-auth-gate__card {
     padding: 0 28px;
+  }
+
+  .sol-auth-gate__error {
+    right: 28px;
+    left: 28px;
   }
 }
 
@@ -987,6 +1055,11 @@ html, body, #app {
   transition: background var(--window-background-transition-duration) ease;
   border-radius: 10px;
   overflow: hidden;
+}
+
+.window-frame[data-macos-titlebar-spacing='expanded'] {
+  --window-mac-titlebar-controls-margin: 91px;
+  --tabs-sidebar-profile-control-margin-left: 12px;
 }
 
 :root.dark .window-frame {
@@ -3548,18 +3621,19 @@ html, body, #app {
 }
 
 /* Profile-switcher pill / icon sits directly to the right of the macOS
- * traffic lights. The traffic-light inset on the header (set inline
- * from `SIDEBAR_TRAFFIC_LIGHT_INSET_PX` in `tabs-sidebar.tsx`) covers
- * the lights themselves; this rule adds a small extra left margin so
- * the pill clears the lights with breathing room rather than crowding
- * them, and a tiny extra vertical nudge so the pill optically lines up
+ * traffic lights. The traffic-light inset on the header covers the
+ * lights themselves; this rule adds a small extra left margin so the
+ * pill clears the lights with breathing room rather than crowding
+ * them. macOS 26+ uses a larger margin via the outer frame's titlebar
+ * spacing attribute because its Liquid Glass chrome reads wider next
+ * to custom controls. The tiny extra vertical nudge lines the pill up
  * with the lights below — they read a hair lower than the row's
  * geometric centre even after `.tabs-sidebar__header-actions` has
  * already been shifted down. Keep this transform equal to
  * `.tabs-sidebar__header-trailing` so the profile selector and tab
  * search button share the same top and bottom edges. */
 .tabs-sidebar__header-actions > :first-child {
-  margin-left: 6px;
+  margin-left: var(--tabs-sidebar-profile-control-margin-left, 6px);
   transform: translateY(2px);
 }
 
@@ -4212,8 +4286,10 @@ html, body, #app {
 
 .tabs-sidebar__tab::after,
 .tabs-sidebar__pinned-tab::after,
+.tabs-sidebar__group-row--header::after,
 .tab::after,
-.horizontal-pinned-tab::after {
+.horizontal-pinned-tab::after,
+.tab-group-run::after {
   content: '';
   position: absolute;
   inset: var(--agent-tab-claimed-inset, 0);
@@ -4233,8 +4309,10 @@ html, body, #app {
 
 .tabs-sidebar__tab[data-agent-claimed='true']::after,
 .tabs-sidebar__pinned-tab[data-agent-claimed='true']::after,
+.tabs-sidebar__group-row--header[data-collapsed='true'][data-agent-claimed='true']::after,
 .tab[data-agent-claimed='true']::after,
-.horizontal-pinned-tab[data-agent-claimed='true']::after {
+.horizontal-pinned-tab[data-agent-claimed='true']::after,
+.tab-group-run[data-collapsed='true'][data-agent-claimed='true']::after {
   border-color: var(--agent-tab-claimed-border-color, rgba(47, 125, 255, 0.24));
   box-shadow:
     0 0 0 1px rgba(47, 125, 255, 0.035),
@@ -4263,8 +4341,10 @@ html, body, #app {
 @media (prefers-reduced-motion: reduce) {
   .tabs-sidebar__tab[data-agent-claimed='true']::after,
   .tabs-sidebar__pinned-tab[data-agent-claimed='true']::after,
+  .tabs-sidebar__group-row--header[data-collapsed='true'][data-agent-claimed='true']::after,
   .tab[data-agent-claimed='true']::after,
-  .horizontal-pinned-tab[data-agent-claimed='true']::after {
+  .horizontal-pinned-tab[data-agent-claimed='true']::after,
+  .tab-group-run[data-collapsed='true'][data-agent-claimed='true']::after {
     animation: none;
     opacity: 0.48;
   }
@@ -5537,6 +5617,11 @@ html, body, #app {
 
 .dark .browser-shell-diff-scroller::-webkit-scrollbar-thumb {
   background-color: rgba(163, 163, 163, 0.35);
+}
+
+.browser-shell-diff-content-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
 }
 
 /* =========================================================================== */

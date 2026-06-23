@@ -14,17 +14,6 @@ export type ChatChromeState = {
   hasMessageActivity: boolean
 }
 
-function getSurfaceConversationId(
-  rawUrl: string,
-  activeConversationIdByBrowserTabId: Record<number, string | undefined>,
-  browserTabId: number | null | undefined,
-): string | null {
-  const routedConversationId = parseChatPageUrl(rawUrl)
-  if (routedConversationId) return routedConversationId
-  if (browserTabId === null || browserTabId === undefined) return null
-  return activeConversationIdByBrowserTabId[browserTabId] ?? null
-}
-
 export function useChatChromeState({
   browserTabId,
   cellUrl,
@@ -62,10 +51,12 @@ export function useChatChromeState({
       tabExtrasById,
     ],
   )
-  const surfaceConversationId = React.useMemo(
-    () => getSurfaceConversationId(cellUrl, activeConversationIdByBrowserTabId, browserTabId),
-    [activeConversationIdByBrowserTabId, browserTabId, cellUrl],
-  )
+  const routedConversationId = React.useMemo(() => parseChatPageUrl(cellUrl), [cellUrl])
+  const fallbackConversationId =
+    browserTabId === null || browserTabId === undefined
+      ? null
+      : activeConversationIdByBrowserTabId[browserTabId] ?? null
+  const surfaceConversationId = routedConversationId ?? fallbackConversationId
   const hasMessageActivity = conversationHasMessageActivity(chatHostState, surfaceConversationId)
 
   return React.useMemo(

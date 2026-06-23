@@ -25,11 +25,15 @@ export type { SurfaceChatTurns }
  *                         Scopes active-turn discovery so the surface never
  *                         attaches to another window's run for the same
  *                         conversation.
+ * @param activeTurnIndexHint Transcript turn index for the active turn. Lets a
+ *                            resubmit prune stale locally-reduced runs before
+ *                            the replacement turn streams.
  */
 export function useSurfaceChatTurns(
   chatId: string | null,
   activeTurnIdHint: string | null | undefined,
   sessionId: string | null | undefined,
+  activeTurnIndexHint?: number | null | undefined,
 ): SurfaceChatTurns {
   const runtimeRef = React.useRef<SurfaceChatTurnRuntime | null>(null)
   if (runtimeRef.current === null) runtimeRef.current = new SurfaceChatTurnRuntime()
@@ -48,8 +52,8 @@ export function useSurfaceChatTurns(
   // (beginConversation deliberately clears the previous conversation's) and has
   // the session id in place before the async hydrate resolves.
   React.useEffect(() => {
-    runtime.setVolatileInputs(activeTurnIdHint ?? null, sessionId ?? null)
-  }, [runtime, activeTurnIdHint, sessionId])
+    runtime.setVolatileInputs(activeTurnIdHint ?? null, sessionId ?? null, activeTurnIndexHint ?? null)
+  }, [runtime, activeTurnIdHint, sessionId, activeTurnIndexHint])
 
   return React.useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
 }

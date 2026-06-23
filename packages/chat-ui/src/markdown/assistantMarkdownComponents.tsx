@@ -4,9 +4,11 @@ import { Check, Copy } from 'lucide-react'
 
 import { CodeBlock } from './CodeBlock'
 import { FileTreeView, isFileTreeContent } from '../agent-items/FileTreeView'
-import { CopyCodeButton, parseCodeReferenceLanguage } from '../helpers/markdownHelpers'
+import { parseCodeReferenceLanguage } from '../helpers/markdownHelpers'
 
 const SHELL_CODE_LANGUAGES = new Set(['bash', 'sh', 'shell', 'zsh', 'terminal', 'console'])
+const BLOCK_COPY_BUTTON_CLASS =
+  'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-neutral-500 opacity-0 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:opacity-100 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100'
 
 export function isShellCodeLanguage(language?: string): boolean {
   return SHELL_CODE_LANGUAGES.has((language ?? '').trim().toLowerCase())
@@ -58,6 +60,29 @@ function languageFromPath(path?: string): string | undefined {
   return undefined
 }
 
+function useBlockCopy(text: string) {
+  const [copied, setCopied] = React.useState(false)
+  const copyTimeoutRef = React.useRef<number | null>(null)
+
+  const copy = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    if (typeof navigator === 'undefined' || !navigator.clipboard) return
+
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopied(true)
+      if (copyTimeoutRef.current) {
+        clearTimeout(copyTimeoutRef.current)
+      }
+      copyTimeoutRef.current = window.setTimeout(() => {
+        setCopied(false)
+        copyTimeoutRef.current = null
+      }, 1200)
+    }).catch(() => {})
+  }, [copyTimeoutRef, text])
+
+  return { copied, copy }
+}
+
 function SharedCodeBlock({
   code,
   language,
@@ -69,51 +94,54 @@ function SharedCodeBlock({
   displayName?: string
   badge?: string
 }) {
+  const codeCopy = useBlockCopy(code)
+
   return (
-    <div className="group/code relative my-1.5 overflow-hidden rounded-lg border border-neutral-300 bg-white text-xs dark:border-neutral-700 dark:bg-neutral-900">
-      <header className="flex items-center gap-2 border-b border-neutral-200 bg-neutral-50 px-2 py-1 text-xs dark:border-neutral-700 dark:bg-neutral-800/50">
-        <span className="font-medium text-neutral-800 dark:text-neutral-100">{displayName || language || 'code'}</span>
-        {badge ? (
-          <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[9px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
-            {badge}
-          </span>
-        ) : null}
-        <div className="flex-1" />
-        <CopyCodeButton code={code} inHeader />
-      </header>
-      <div className="overflow-x-auto overflow-y-hidden bg-white py-1.5 font-mono text-[10px] leading-4 dark:bg-neutral-900">
-        <div className="min-w-max">
-          <CodeBlock
-            code={code}
-            language={language}
-            customStyle={{
-              maxHeight: '18rem',
-              borderRadius: 0,
-              margin: 0,
-              padding: '0 0.75rem',
-              fontSize: '10px',
-              lineHeight: '16px',
-              background: 'transparent',
-            }}
-          />
+    <div className="group/code relative my-2 overflow-hidden rounded-[14px] bg-neutral-100 px-3 pb-4 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
+      <div className="mb-3 flex items-center justify-between gap-2 text-sm leading-5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate">{displayName || language || 'Code'}</span>
+          {badge ? (
+            <span className="shrink-0 text-[11px] leading-4 text-neutral-500 dark:text-neutral-400">
+              {badge}
+            </span>
+          ) : null}
         </div>
+        <button
+          type="button"
+          aria-label="Copy code"
+          className={`${BLOCK_COPY_BUTTON_CLASS} group-hover/code:opacity-100`}
+          onClick={codeCopy.copy}
+        >
+          {codeCopy.copied ? <Check className="size-3.5" strokeWidth={1.8} /> : <Copy className="size-3.5" strokeWidth={1.8} />}
+        </button>
+      </div>
+      <div className="overflow-x-auto">
+        <CodeBlock
+          code={code}
+          language={language}
+          className="min-w-max"
+          containerClassName="m-0"
+          customStyle={{
+            maxHeight: '18rem',
+            borderRadius: 0,
+            margin: 0,
+            padding: 0,
+            fontSize: '13px',
+            lineHeight: '20px',
+            background: 'transparent',
+            overflowX: 'visible',
+          }}
+        />
       </div>
     </div>
   )
 }
 
 function ShellMarkdownBlock({ code }: { code: string }) {
-  const [copied, setCopied] = React.useState(false)
   const shellText = React.useMemo(() => formatShellCommandSnippet(code), [code])
   const copyText = React.useMemo(() => formatShellCommandCopyText(code), [code])
-
-  const copyShellText = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
-    event.stopPropagation()
-    void navigator.clipboard?.writeText(copyText).then(() => {
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1200)
-    }).catch(() => {})
-  }, [copyText])
+  const shellCopy = useBlockCopy(copyText)
 
   return (
     <div className="group/shell relative my-2 overflow-hidden rounded-[14px] bg-neutral-100 px-3 pb-4 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
@@ -122,10 +150,10 @@ function ShellMarkdownBlock({ code }: { code: string }) {
         <button
           type="button"
           aria-label="Copy shell commands"
-          className="inline-flex size-6 items-center justify-center rounded-md text-neutral-500 opacity-0 transition-colors hover:bg-black/5 hover:text-neutral-800 group-hover/shell:opacity-100 focus-visible:opacity-100 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100"
-          onClick={copyShellText}
+          className={`${BLOCK_COPY_BUTTON_CLASS} group-hover/shell:opacity-100`}
+          onClick={shellCopy.copy}
         >
-          {copied ? <Check className="size-3.5" strokeWidth={1.8} /> : <Copy className="size-3.5" strokeWidth={1.8} />}
+          {shellCopy.copied ? <Check className="size-3.5" strokeWidth={1.8} /> : <Copy className="size-3.5" strokeWidth={1.8} />}
         </button>
       </div>
       <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{shellText}</pre>

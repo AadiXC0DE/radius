@@ -10,11 +10,17 @@ import type {
   ChatPageConversationSnapshot,
   ChatPageGitSnapshot,
   ChatPageProjectSnapshot,
+  type ChatPageReviewDiffFile,
   ChatPageSeedSnapshot,
   ChatPageSnapshot,
 } from '@shared/internal-pages/contracts/chat'
+import {
+  PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL,
+  type ProjectGitDiffSetTurnFilesMessage,
+} from '@shared/internal-pages/contracts/diffs'
 import type { CommandOutcome } from '@shared/internal-pages/chat-command-handling'
 import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
+import { buildSolCoreProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
 import type {
   BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
@@ -35,7 +41,7 @@ import { browserShellChatPersistence } from '@renderer/features/chat/transport/b
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { debugChatSend as logChatSendDebug, warnChatSend as warnChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
-import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { DEFAULT_CHAT_CHROME_TITLE, getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
   postProfileStateToInternalPage,
   type InternalPageProfileStatePayload,
@@ -51,6 +57,7 @@ import {
   getCachedProjectGitSurfaceStatus,
   subscribeProjectGitSurfaceStatus,
 } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
+import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 import type { BrowserTab } from './use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
@@ -95,6 +102,19 @@ function summarizeChatPageCommand(command: ChatPageCommand | null): Record<strin
       tabAttachmentCount: command.tabAttachments?.length ?? 0,
       isResubmit: Boolean(command.resubmit),
       resubmitMessageIndex: command.resubmit?.messageIndex ?? null,
+    }
+  }
+  if (command.type === 'open-review-diff') {
+    return {
+      parsed: true,
+      type: command.type,
+      chatId: command.chatId,
+      projectPath: command.projectPath,
+      projectLabel: command.projectLabel ?? null,
+      turnId: command.turnId ?? null,
+      initialFilePath: command.initialFilePath ?? null,
+      fileCount: command.files.length,
+      filePaths: command.files.map((file) => file.path).slice(0, 25),
     }
   }
   if ('chatId' in command) {
@@ -157,6 +177,26 @@ function toChatAttachments(value: unknown): ChatAttachment[] | undefined {
     typeof (item as Partial<ChatAttachment>).originalName === 'string'
   ))
   return attachments.length > 0 ? attachments : undefined
+}
+
+function toReviewDiffFiles(value: unknown): ChatPageReviewDiffFile[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((item) => {
+    const record = toMessagePayload(item)
+    const path = typeof record.path === 'string' ? record.path.trim() : ''
+    if (!path) return []
+    const additions = Number(record.additions)
+    const deletions = Number(record.deletions)
+    const firstChangedLine = Number(record.firstChangedLine)
+    return [{
+      path,
+      additions: Number.isFinite(additions) ? additions : 0,
+      deletions: Number.isFinite(deletions) ? deletions : 0,
+      ...(typeof record.displayDiffContent === 'string' ? { displayDiffContent: record.displayDiffContent } : {}),
+      ...(typeof record.diffContent === 'string' ? { diffContent: record.diffContent } : {}),
+      ...(Number.isFinite(firstChangedLine) ? { firstChangedLine } : {}),
+    }]
+  })
 }
 
 function toTabAttachments(value: unknown): BrowserTabAttachmentDescriptor[] | undefined {
@@ -245,6 +285,17 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       return { type, chatId: message.chatId, userMessage }
     }
     return { type, chatId: message.chatId }
+  }
+  if (type === 'open-review-diff' && typeof message.chatId === 'string') {
+    return {
+      type,
+      chatId: message.chatId,
+      projectPath: typeof message.projectPath === 'string' ? message.projectPath : null,
+      projectLabel: typeof message.projectLabel === 'string' ? message.projectLabel : null,
+      turnId: typeof message.turnId === 'string' ? message.turnId : null,
+      initialFilePath: typeof message.initialFilePath === 'string' ? message.initialFilePath : null,
+      files: toReviewDiffFiles(message.files),
+    }
   }
   if (type === 'open-settings') {
     return {
@@ -391,6 +442,8 @@ export interface ChatCommandBridgeDeps {
     options?: { browserTabId?: number; navigationMode?: 'push' | 'replace'; transitionInPlace?: boolean }
   ) => Promise<number | null>
   openChatSplit: (options?: { chatId?: string }) => Promise<number | null>
+  openUrlInSplit: (url: string) => Promise<number | null>
+  getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
   selectConversationForTab: ChatHost['selectConversationForTab']
   resolveChatContext: ChatHost['resolveChatContext']
   getBrowserTabExtras: ChatHost['getBrowserTabExtras']
@@ -510,6 +563,7 @@ export function installChatCommandBridge(
         // fallback for older surface bundles — the surface reduces live runs
         // itself now.
         activeTurnId: solTurnSnapshot?.activeTurnId ?? null,
+        activeTurnIndex: solTurnSnapshot?.activeTurnIndex ?? null,
         agentRuns: solTurnSnapshot?.agentRuns ?? [],
       },
       ...(selected || seed?.prompt
@@ -722,7 +776,7 @@ export function installChatCommandBridge(
           context.identity.scopeId,
           context.identity.sessionId,
         )
-        const lifecycleKey = `${turnSnapshot.activeTurnId ?? ''}|${turnSnapshot.isStreaming}|${turnSnapshot.end ? 'ended' : 'live'}`
+        const lifecycleKey = `${turnSnapshot.activeTurnId ?? ''}|${turnSnapshot.activeTurnIndex ?? ''}|${turnSnapshot.isStreaming}|${turnSnapshot.end ? 'ended' : 'live'}`
         if (lifecycleKey === lastTurnLifecycleKey) return
         lastTurnLifecycleKey = lifecycleKey
         sendChatSnapshot(
@@ -807,7 +861,7 @@ export function installChatCommandBridge(
   const handleReady = (chatId: string | null) => {
     const activeTab = getActiveTab()
     if (!activeTab) return
-    const { getBrowserTabExtras, effectiveTheme, profilePayload, openChatInCurrentTab, selectConversationForTab } = getDeps()
+    const { getBrowserTabExtras, effectiveTheme, profilePayload, selectConversationForTab } = getDeps()
     const effectiveChatId = chatId ?? resolveReadyChatIdForActiveTab(activeTab, getBrowserTabExtras)
     logChatSendDebug('chat-bridge:ready', {
       browserTabId: activeTab.tabId,
@@ -822,14 +876,7 @@ export function installChatCommandBridge(
       profilePayload,
     )
     if (!effectiveChatId) {
-      logChatSendDebug('chat-bridge:ready-newtab-open-chat-current-tab', {
-        browserTabId: activeTab.tabId,
-      })
-      void openChatInCurrentTab({
-        browserTabId: activeTab.tabId,
-        navigationMode: 'replace',
-        transitionInPlace: true,
-      })
+      sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE)
       return
     }
     const selected = selectConversationForTab({ ...getRequest(activeTab), conversationId: effectiveChatId })
@@ -1078,6 +1125,7 @@ export function installChatCommandBridge(
         visibleBrowserTabs: session.context.visibleBrowserTabs,
         browserViewContext: session.context.browserViewContext,
         openBrowserTabs: session.context.openBrowserTabs,
+        surfaceMode: session.context.surfaceMode,
         agentExecutionMode: session.context.runtime.agentExecutionMode,
         ...(command.mentionContexts?.length ? { mentionContexts: command.mentionContexts } : {}),
         ...(command.imageAttachments?.length ? { imageAttachments: command.imageAttachments } : {}),
@@ -1175,6 +1223,67 @@ export function installChatCommandBridge(
     })
   }
 
+  const waitForInternalPageReady = async (
+    promise: Promise<unknown> | undefined,
+    timeoutMs: number,
+  ): Promise<void> => {
+    if (!promise) return
+    await new Promise<void>((resolve) => {
+      const timer = window.setTimeout(resolve, timeoutMs)
+      void promise
+        .catch(() => undefined)
+        .then(() => {
+          window.clearTimeout(timer)
+          resolve()
+        })
+    })
+  }
+
+  const postReviewDiffTurnFilesToSplit = async (
+    tabId: number,
+    payload: ProjectGitDiffSetTurnFilesMessage,
+  ): Promise<void> => {
+    let posted = false
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      if (disposed) return
+      const target = getDeps().getWebContentsById(tabId) as ChatBridgeWebContents | null
+      if (target) {
+        await waitForInternalPageReady(target.internalPages?.refreshInfo?.(), 75)
+        if (disposed) return
+        await waitForInternalPageReady(target.internalPages?.whenReady?.(), 75)
+        if (disposed) return
+        const canPost =
+          typeof target.internalPages?.postMessage === 'function' ||
+          typeof target.internalPages?.send === 'function' ||
+          typeof target.sendToInternalPage === 'function' ||
+          typeof target.executeJavaScript === 'function'
+        if (canPost) {
+          fanOutInternalPageMessage(target, PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL, payload)
+          if (!posted) {
+            posted = true
+            logChatSendDebug('chat-bridge:review-diff-turn-files-posted', {
+              tabId,
+              projectPath: payload.projectPath,
+              turnId: payload.turnId ?? null,
+              fileCount: payload.files.length,
+              attempt,
+            })
+          }
+          if (attempt >= 12) return
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    if (!posted) {
+      warnChatSendDebug('chat-bridge:review-diff-turn-files-post-failed', {
+        tabId,
+        projectPath: payload.projectPath,
+        turnId: payload.turnId ?? null,
+        fileCount: payload.files.length,
+      })
+    }
+  }
+
   // Exhaustive handler map: the mapped type forces one entry per
   // ChatPageCommand variant, so a new command cannot compile until it is
   // either handled here or declared a gap in CHAT_COMMAND_HANDLING.
@@ -1267,6 +1376,62 @@ export function installChatCommandBridge(
     },
     'permission-reply': (command) => {
       window.browserShell.chatPermissionReply(command.payload)
+      return { handled: true }
+    },
+    'open-review-diff': (command) => {
+      const session = ensureCommandSession(command.chatId)
+      if (!session) return { handled: false, reason: 'open-review-diff: no session for chat' }
+      const projectPath = command.projectPath?.trim() ||
+        session.context.identity.projectPath?.trim() ||
+        session.context.identity.cwdPath?.trim() ||
+        null
+      if (!projectPath) return { handled: false, reason: 'open-review-diff: no project path' }
+      const browserTabId = session.identity.browserTabId
+      const turnId = command.turnId?.trim() || null
+      const initialFilePath = command.initialFilePath?.trim() || null
+      const projectLabel = command.projectLabel ?? session.context.identity.projectLabel ?? null
+      const diffUrl = buildSolCoreProjectGitDiffPageUrl({
+        projectPath,
+        projectLabel,
+        turnId,
+        initialFilePath,
+        turnFiles: command.files,
+      })
+      logChatSendDebug('chat-bridge:review-diff-open', {
+        chatId: command.chatId,
+        browserTabId,
+        projectPath,
+        projectLabel,
+        turnId,
+        initialFilePath,
+        diffUrl,
+        fileCount: command.files.length,
+        filePaths: command.files.map((file) => file.path).slice(0, 25),
+      })
+      void getDeps().openUrlInSplit(diffUrl).then((tabId) => {
+        logChatSendDebug('chat-bridge:review-diff-split-result', {
+          chatId: command.chatId,
+          browserTabId,
+          tabId,
+          projectPath,
+          turnId,
+          fileCount: command.files.length,
+        })
+        if (tabId === null || command.files.length === 0) return
+        void postReviewDiffTurnFilesToSplit(tabId, {
+          projectPath,
+          turnId,
+          files: command.files,
+        })
+      }).catch((error) => {
+        warnChatSendDebug('chat-bridge:review-diff-split-error', {
+          chatId: command.chatId,
+          browserTabId,
+          projectPath,
+          turnId,
+          message: error instanceof Error ? error.message : String(error),
+        })
+      })
       return { handled: true }
     },
     'open-settings': (command) => {

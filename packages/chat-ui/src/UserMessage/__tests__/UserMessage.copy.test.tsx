@@ -164,6 +164,62 @@ describe('UserMessage copy button', () => {
     expect(bubble?.textContent).not.toContain('screenshot.png')
   })
 
+  it('uses attachment data URLs for sent image previews by default', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="look at this"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          attachments={[{
+            id: 'capture-1',
+            originalName: 'screenshot.png',
+            dataUrl: 'data:image/png;base64,preview',
+          }]}
+        />,
+      )
+    })
+
+    const previewSwatch = container.querySelector<HTMLElement>(
+      'button[aria-label="Preview screenshot.png"] span[aria-hidden="true"]',
+    )
+
+    expect(previewSwatch?.style.backgroundImage).toContain('data:image/png;base64,preview')
+  })
+
+  it('renders sent page references outside the read-only bubble with attachments', async () => {
+    await act(async () => {
+      root.render(
+        <UserMessage
+          text="what is this"
+          visualStyle="inline-start"
+          providerOptions={[]}
+          modelOptions={[]}
+          turnIndex={0}
+          pageReferences={[{
+            id: 'tab:2',
+            path: 'browser-tab',
+            label: 'Sol Custom Functions',
+            url: 'https://docs.google.com/document/d/abc',
+            favicon: 'data:image/png;base64,page',
+          }]}
+        />,
+      )
+    })
+
+    const pageCard = container.querySelector<HTMLElement>(
+      '[aria-label="Attached page Sol Custom Functions"]',
+    )
+    const bubble = container.querySelector<HTMLElement>('[data-chat-user-message-bubble="true"]')
+
+    expect(pageCard).not.toBeNull()
+    expect(pageCard?.textContent).toContain('Sol Custom Functions')
+    expect(bubble?.textContent).toContain('what is this')
+    expect(bubble?.textContent).not.toContain('Sol Custom Functions')
+  })
+
   it('expands stacked sent attachments with the see all button', async () => {
     await act(async () => {
       root.render(

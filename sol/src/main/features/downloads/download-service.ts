@@ -594,7 +594,7 @@ export class DownloadService {
       this.upsertSnapshot(snapshotSession, snapshot)
     })
     snapshotSession.on('download-snapshot-removed', (_event, payload) => {
-      if (payload?.id) this.removeLocalRecord(payload.id)
+      if (payload?.id) this.handleNativeSnapshotRemoved(payload.id)
     })
     snapshotSession.on('download-event', (_event, payload) => {
       this.handleNativeDownloadEvent(snapshotSession, payload)
@@ -617,7 +617,7 @@ export class DownloadService {
     const success = typeof session?.removeDownload === 'function'
       ? session.removeDownload(id)
       : true
-    if (!success) return false
+    if (!success && this.recordItems.has(id)) return false
 
     this.removeLocalRecord(id)
     return true
@@ -750,7 +750,11 @@ export class DownloadService {
 
     const session = this.recordSessions.get(id)
     if (typeof session?.openDownload === 'function') {
-      return session.openDownload(id)
+      try {
+        if (session.openDownload(id)) return true
+      } catch {
+        // Fall back to Sol's validated path below.
+      }
     }
 
     void shell.openPath(target)
@@ -888,6 +892,20 @@ export class DownloadService {
       changedFields: Array.isArray(payload.changedFields) ? payload.changedFields : [],
       occurredAt: normalizeEpochMs(payload.occurredAt, Date.now()) ?? Date.now(),
     })
+  }
+
+  private handleNativeSnapshotRemoved(id: string): void {
+    const record = this.records.get(id)
+    if (!record || !isTerminalDownload(record)) {
+      this.removeLocalRecord(id)
+      return
+    }
+
+    // Chromium can evict completed native DownloadItems shortly after completion.
+    // Keep Sol's terminal snapshot so tray recency, file actions, and explicit
+    // clear/remove flows stay controlled by Sol's 24-hour visibility window.
+    this.recordSessions.delete(id)
+    this.recordItems.delete(id)
   }
 
   private removeLocalRecord(id: string): void {

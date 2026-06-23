@@ -21,6 +21,26 @@
 }
 @end
 
+#pragma mark - Extension Actions Menu Helper
+
+@interface ExtensionActionsMenuHelper : NSObject
+@property(nonatomic, strong) NSString* selectedAction;
+@property(nonatomic, strong) NSString* selectedExtensionId;
+@end
+
+@implementation ExtensionActionsMenuHelper
+- (void)pickExtensionAction:(NSMenuItem*)sender {
+  id payload = objc_getAssociatedObject(sender, kActionPayloadKey);
+  if (![payload isKindOfClass:[NSDictionary class]]) return;
+  NSDictionary* dict = (NSDictionary*)payload;
+  NSString* action = NativeString(dict[@"action"], @"");
+  NSString* extensionId = NativeString(dict[@"extensionId"], @"");
+  if (action.length == 0 || extensionId.length == 0) return;
+  self.selectedAction = action;
+  self.selectedExtensionId = extensionId;
+}
+@end
+
 #pragma mark - Site Menu Helper
 
 // Mirrors `ProfileMenuHelper` for the per-tab site / page-info menu shown
