@@ -136,15 +136,17 @@ static NSColor* AgentLogoPlateColor(NSString* agentId) {
 }
 
 static NSImage* AgentLogoImage(NSString* agentId) {
-  NSString* cacheKey = agentId.length > 0 ? agentId : @"codex";
+  NSString* cacheKey = agentId ?: @"";
   static NSMutableDictionary<NSString*, NSImage*>* logoCache = nil;
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
     logoCache = [NSMutableDictionary dictionary];
   });
 
-  NSImage* cachedImage = logoCache[cacheKey];
-  if (cachedImage) return cachedImage;
+  @synchronized(logoCache) {
+    NSImage* cachedImage = logoCache[cacheKey];
+    if (cachedImage) return cachedImage;
+  }
 
   NSImage* image = nil;
   if ([cacheKey isEqualToString:@"codex"]) {
@@ -168,7 +170,12 @@ static NSImage* AgentLogoImage(NSString* agentId) {
     }
   }
 
-  if (image) logoCache[cacheKey] = image;
+  if (!image) return nil;
+  @synchronized(logoCache) {
+    NSImage* cachedImage = logoCache[cacheKey];
+    if (cachedImage) return cachedImage;
+    logoCache[cacheKey] = image;
+  }
   return image;
 }
 
