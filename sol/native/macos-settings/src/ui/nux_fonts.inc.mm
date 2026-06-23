@@ -52,14 +52,14 @@ static void SolNuxRegisterDisplayFontAtPath(NSString* fontPath) {
     attemptedFontPaths = [NSMutableSet set];
   });
 
-  @synchronized(attemptedFontPaths) {
-    if ([attemptedFontPaths containsObject:normalizedPath]) return;
-    [attemptedFontPaths addObject:normalizedPath];
-  }
-
   if (![NSFileManager.defaultManager fileExistsAtPath:normalizedPath]) {
     NSLog(@"[browser-shell:nux:fonts] display font asset missing path=%@", normalizedPath);
     return;
+  }
+
+  @synchronized(attemptedFontPaths) {
+    if ([attemptedFontPaths containsObject:normalizedPath]) return;
+    [attemptedFontPaths addObject:normalizedPath];
   }
 
   NSURL* fontURL = [NSURL fileURLWithPath:normalizedPath];

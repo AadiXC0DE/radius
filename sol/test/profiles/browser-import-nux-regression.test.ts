@@ -156,6 +156,7 @@ test('NUX finishes with default-browser choice and stamp scratch screens', () =>
   const applicationMenu = readBrowserShellSource('src/main/lib/application-menu.ts')
   const piAuth = readBrowserShellSource('src/main/lib/pi/pi-auth.ts')
   const agentAuth = readBrowserShellSource('src/main/lib/agent-auth/agent-auth-service.ts')
+  const nuxFonts = readBrowserShellSource('native/macos-settings/src/ui/nux_fonts.inc.mm')
   const nativeBridge = readNativeSettingsSource()
 
   assert.match(nativeSettingsBridge, /\| 'default-browser'/)
@@ -183,6 +184,11 @@ test('NUX finishes with default-browser choice and stamp scratch screens', () =>
   assert.match(nativeBridge, /#import <CoreText\/CoreText\.h>/)
   assert.match(nativeBridge, /CTFontManagerRegisterFontsForURL/)
   assert.match(nativeBridge, /SolNuxRegisterDisplayFontAtPath/)
+  assertOrdered(nuxFonts, [
+    /if \(!\[NSFileManager\.defaultManager fileExistsAtPath:normalizedPath\]\) \{[\s\S]*?return;[\s\S]*?\}/,
+    /@synchronized\(attemptedFontPaths\) \{[\s\S]*?\[attemptedFontPaths addObject:normalizedPath\];[\s\S]*?\}/,
+    /CTFontManagerRegisterFontsForURL/,
+  ], 'display font registration leaves missing assets retryable')
   assert.match(nativeBridge, /DictionaryValue\(\[self assetDictionary\], @"displayFontPath"\)/)
   assert.match(nativeBridge, /\[self registerDisplayFontFromAssets\]/)
   assert.match(nativeBridge, /- \(void\)renderDefaultBrowserScene/)
