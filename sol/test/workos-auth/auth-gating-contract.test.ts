@@ -44,6 +44,26 @@ const workOSContractsSource = readFileSync(
   'utf8',
 )
 const authGateSource = readFileSync(join(process.cwd(), 'src/renderer/app/AuthGate.tsx'), 'utf8')
+const contentViewRuntimeSource = readFileSync(
+  join(process.cwd(), 'src/renderer/features/tabs/hooks/use-contentview-runtime.ts'),
+  'utf8',
+)
+const newtabCommandsSource = readFileSync(
+  join(process.cwd(), 'src/shared/internal-pages/newtab-commands.ts'),
+  'utf8',
+)
+const newtabPageContractSource = readFileSync(
+  join(process.cwd(), 'src/shared/internal-pages/contracts/chat.ts'),
+  'utf8',
+)
+const newtabHostBridgeSource = readFileSync(
+  join(process.cwd(), 'src/renderer/features/tabs/internal-pages/newtab-host-bridge.ts'),
+  'utf8',
+)
+const newtabPageSource = readFileSync(
+  join(process.cwd(), 'src/renderer/internal-pages/newtab/NewTab.tsx'),
+  'utf8',
+)
 const authGateBackgroundPath = join(
   process.cwd(),
   '../packages/brand/src/assets/imagery/ocean_waves_auth.png',
@@ -185,6 +205,36 @@ test('WorkOS auth state gates the Sol renderer with a branded sign-in screen', (
   assert.equal(existsSync(authGateTexturePath), true)
 })
 
+test('WorkOS login completion advances the NUX once the newtab page is ready', () => {
+  assert.match(workOSContractsSource, /WORKOS_AUTH_LOGIN_COMPLETED_EVENT/)
+  assert.match(workOSContractsSource, /WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY/)
+  assert.match(authGateSource, /function markLoginCompletedForNux\(\)/)
+  assert.match(authGateSource, /window\.sessionStorage\.setItem\(WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY, '1'\)/)
+  assert.match(authGateSource, /window\.dispatchEvent\(new CustomEvent\(WORKOS_AUTH_LOGIN_COMPLETED_EVENT\)\)/)
+  assert.match(authGateSource, /const previousAuthenticatedRef = React\.useRef\(false\)/)
+  assert.match(authGateSource, /commitSession\(nextSession, \{ initial: true \}\)/)
+  assert.match(authGateSource, /!options\?\.initial && !wasAuthenticated && isAuthenticated/)
+  assert.match(authGateSource, /markLoginCompletedForNux\(\)/)
+
+  assert.match(newtabCommandsSource, /NEWTAB_AUTH_COMPLETED_CHANNEL/)
+  assert.match(newtabCommandsSource, /NEWTAB_AUTH_COMPLETED_DOM_EVENT/)
+  assert.match(newtabPageContractSource, /\[NEWTAB_AUTH_COMPLETED_CHANNEL\]: channel<\{ authenticated: true \}>/)
+  assert.match(newtabHostBridgeSource, /export function postAuthCompletedToNewtabPage/)
+  assert.match(newtabHostBridgeSource, /fanOutInternalPageMessage\(wc, NEWTAB_AUTH_COMPLETED_CHANNEL/)
+  assert.match(newtabPageSource, /\[NEWTAB_AUTH_COMPLETED_CHANNEL\]: \(payload\) =>/)
+  assert.match(newtabPageSource, /new CustomEvent\(NEWTAB_AUTH_COMPLETED_DOM_EVENT/)
+
+  assert.match(contentViewRuntimeSource, /const readyNewtabIdsRef = React\.useRef<Set<number>>\(new Set\(\)\)/)
+  assert.match(contentViewRuntimeSource, /const consumePendingAuthCompletedForNux = React\.useCallback/)
+  assert.match(contentViewRuntimeSource, /window\.sessionStorage\.getItem\(WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY\) === '1'/)
+  assert.match(contentViewRuntimeSource, /manager\.list\(\)\.filter\(\(handle\) => readyNewtabIds\.has\(handle\.id\)\)/)
+  assert.match(contentViewRuntimeSource, /postAuthCompletedToNewtabPage\(handle\)/)
+  assert.match(contentViewRuntimeSource, /window\.sessionStorage\.removeItem\(WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY\)/)
+  assert.match(contentViewRuntimeSource, /window\.addEventListener\(WORKOS_AUTH_LOGIN_COMPLETED_EVENT, handleAuthCompleted\)/)
+  assert.match(contentViewRuntimeSource, /readyNewtabIdsRef\.current\.add\(request\.browserTabId\)/)
+  assert.match(contentViewRuntimeSource, /consumePendingAuthCompletedForNux\('newtab-ready'\)/)
+})
+
 test('WorkOS auth state remains reported by native settings', () => {
   assert.match(settingsSnapshotSource, /getWorkOSAuthSession/)
   assert.match(
@@ -236,9 +286,17 @@ test('WorkOS native sign-in owns callbacks while ASWebAuthenticationSession is a
   assert.match(workOSMainSource, /callback-url:open-url-owned-by-native-session/)
   assert.match(workOSMainSource, /callback-url:open-url-ignored-native-owned/)
   assert.match(workOSMainSource, /beginNativeWorkOSAuthCallbackOwner\(\)[\s\S]*startMacAuthSession/)
-  assert.match(workOSMainSource, /finishNativeWorkOSAuthCallbackOwner\(nativeResult\.callbackUrl\)[\s\S]*handleWorkOSAuthCallbackUrl/)
+  assert.match(
+    workOSMainSource,
+    /finishNativeWorkOSAuthCallbackOwner\(nativeResult\.callbackUrl\)[\s\S]*handleWorkOSAuthCallbackUrl\(nativeResult\.callbackUrl, \{\s*focusFirstWindowOnSuccess: options\.focusFirstWindowOnCallback,\s*\}\)/,
+  )
+  assert.match(workOSMainSource, /if \(options\.focusFirstWindowOnSuccess !== false\) \{\s*focusFirstWindow\(\)\s*\}/)
   assert.match(mainProcessSource, /shouldHandleWorkOSAuthOpenUrlCallback/)
   assert.match(mainProcessSource, /if \(!shouldHandleWorkOSAuthOpenUrlCallback\(url\)\) return/)
+  assert.match(
+    mainProcessSource,
+    /signInToWorkOSAuth\(\s*\{[\s\S]*provider: action\.provider[\s\S]*\},\s*\{\s*focusFirstWindowOnCallback: false,\s*\},\s*\)/,
+  )
   assert.doesNotMatch(workOSAuthSource, /inflightCallbacks/)
   assert.doesNotMatch(workOSAuthSource, /callbackResults/)
 })

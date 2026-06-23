@@ -7,13 +7,14 @@ import type {
   BrowserImportRunResult,
   BrowserImportSource,
   BrowserImportSurface,
-  BrowserImportWarningDetail,
   BrowserShellProfileRecord,
   DiscoveredBrowserImportProfile,
+  DiscoverBrowserImportsResult,
 } from '@shared/profiles/contracts'
 import {
   type BrowserImportDialogCard,
   type BrowserImportDialogItem,
+  type BrowserImportDialogPresentationMode,
   type MacNativeSettingsBridge,
   createMacNativeSettingsBridge,
 } from '@main/features/settings/native-settings-bridge'
@@ -54,6 +55,12 @@ const BROWSER_LOGO_ASSETS: Partial<
 }
 
 const IMPORT_PROGRESS_PAINT_DELAY_MS = 50
+
+export type BrowserImportWizardOptions = {
+  presentationMode?: BrowserImportDialogPresentationMode
+  discovered?: DiscoverBrowserImportsResult
+}
+
 type ImportItemDef = {
   surface?: BrowserImportSurface
   id: string
@@ -64,8 +71,6 @@ type ImportItemDef = {
 
 const IMPORT_ITEM_DEFS: ImportItemDef[] = [
   { surface: 'bookmarks', id: 'bookmarks', label: 'Bookmarks', symbolName: 'bookmark' },
-  { surface: 'history', id: 'history', label: 'History', symbolName: 'book' },
-  { surface: 'downloadHistory', id: 'downloads', label: 'Downloads', symbolName: 'arrow.down.circle' },
   { surface: 'extensions', id: 'extensions', label: 'Extensions', symbolName: 'puzzlepiece.extension' },
   { surface: 'tabs', id: 'tabs', label: 'Tabs', symbolName: 'rectangle.stack' },
   { surface: 'tabGroups', id: 'tabGroups', label: 'Groups', symbolName: 'square.grid.2x2' },
@@ -93,8 +98,6 @@ const IMPORT_ITEM_DEFS: ImportItemDef[] = [
 ]
 
 const ARC_IMPORT_ITEM_DEFS: ImportItemDef[] = [
-  { surface: 'history', id: 'arc-history', label: 'History', symbolName: 'book' },
-  { surface: 'downloadHistory', id: 'arc-downloads', label: 'Downloads', symbolName: 'arrow.down.circle' },
   { surface: 'bookmarks', id: 'arc-favorites', label: 'Favorites', symbolName: 'star' },
   { surface: 'extensions', id: 'arc-extensions', label: 'Extensions', symbolName: 'puzzlepiece.extension' },
   { surface: 'tabs', id: 'arc-pinned-tabs', label: 'Pinned Tabs', symbolName: 'pin' },
@@ -110,7 +113,6 @@ const ARC_IMPORT_ITEM_DEFS: ImportItemDef[] = [
 
 const SAFARI_IMPORT_ITEM_DEFS: ImportItemDef[] = [
   { id: 'safari-passwords', label: 'Passwords', symbolName: 'key' },
-  { id: 'safari-history', label: 'History', symbolName: 'book' },
   { id: 'safari-bookmarks', label: 'Bookmarks', symbolName: 'bookmark' },
 ]
 
@@ -295,52 +297,6 @@ function removeOverwrittenProfiles(
   }
 }
 
-function browserImportWarningSourceLabel(detail: BrowserImportWarningDetail): string {
-  const browser = detail.sourceBrowser
-    ? detail.sourceBrowser[0].toUpperCase() + detail.sourceBrowser.slice(1)
-    : 'Browser'
-  const profileName = detail.sourceWorkspaceName ?? detail.sourceProfileName
-  return profileName ? `${browser} / ${profileName}` : browser
-}
-
-function browserImportWarningSurfaceLabel(surface: BrowserImportSurface | undefined): string {
-  if (surface === 'passwords') return 'passwords'
-  if (surface === 'cookies') return 'cookies'
-  if (surface === 'creditCards') return 'credit cards'
-  return surface ?? 'items'
-}
-
-function formatBrowserImportWarningDetail(detail: BrowserImportWarningDetail): string {
-  const count = typeof detail.count === 'number' && Number.isFinite(detail.count) && detail.count > 0
-    ? `${detail.count} `
-    : ''
-  return `${browserImportWarningSourceLabel(detail)}: ${count}${browserImportWarningSurfaceLabel(detail.surface)} skipped (${detail.reason})`
-}
-
-function browserImportWarningLines(result: BrowserImportRunResult): string[] {
-  const structured = (result.warningDetails ?? []).map(formatBrowserImportWarningDetail)
-  const seen = new Set(structured)
-  const unstructured = result.warnings.filter((warning) => {
-    const normalized = warning.trim()
-    if (!normalized) return false
-    if (seen.has(normalized)) return false
-    if (structured.length > 0 && /^\d+\s+(cookies|passwords|credit cards)\s+were skipped\.?$/i.test(normalized)) {
-      return false
-    }
-    return true
-  })
-  return [...structured, ...unstructured]
-}
-
-function browserImportWarningDetail(result: BrowserImportRunResult): string {
-  const lines = browserImportWarningLines(result)
-  const shown = lines.slice(0, 8)
-  const remaining = lines.length - shown.length
-  return remaining > 0
-    ? [...shown, `+ ${remaining} more warning${remaining === 1 ? '' : 's'}.`].join('\n')
-    : shown.join('\n')
-}
-
 function profileDialogLabel(profile: DiscoveredBrowserImportProfile): { name: string; detail?: string } {
   if (profile.workspaceName) {
     return {
@@ -472,12 +428,16 @@ function buildBrowserCards(profiles: readonly DiscoveredBrowserImportProfile[]):
   return cards
 }
 
-export async function runChromeBrowserImportWizard(): Promise<BrowserShellProfileRecord[]> {
-  return runBrowserImportWizard()
+export async function runChromeBrowserImportWizard(
+  options: BrowserImportWizardOptions = {},
+): Promise<BrowserShellProfileRecord[]> {
+  return runBrowserImportWizard(options)
 }
 
-export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecord[]> {
-  const discovered = discoverBrowserImports()
+export async function runBrowserImportWizard(
+  options: BrowserImportWizardOptions = {},
+): Promise<BrowserShellProfileRecord[]> {
+  const discovered = options.discovered ?? discoverBrowserImports()
   if (discovered.profiles.length === 0) {
     await dialog.showMessageBox({
       type: 'info',
@@ -493,6 +453,17 @@ export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecor
   }
 
   const browserCards = buildBrowserCards(discovered.profiles)
+  const presentationMode = options.presentationMode ?? 'standalone'
+  const nuxBackdropAssets = presentationMode === 'nux'
+    ? {
+      nuxBackdropImagePath: resolveBrowserShellAssetPath(
+        'settings/nux/ocean-waves-auth.png',
+      ),
+      nuxTextureImagePath: resolveBrowserShellAssetPath(
+        'settings/nux/cardboard-paper-texture.png',
+      ),
+    }
+    : {}
   const result = bridge.showBrowserImportDialog({
     profileCount: discovered.profiles.length,
     browserCount: browserCards.length,
@@ -505,6 +476,8 @@ export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecor
       'settings/browser-import/safari-export-menu.png',
     ),
     targetAppName: 'Sol',
+    presentationMode,
+    ...nuxBackdropAssets,
   })
 
   if (!result.confirmed) {
@@ -660,16 +633,6 @@ export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecor
   const prioritizedImportedProfiles = prioritizeImportedProfiles(importedProfiles, preferredImportedProfile)
   if (shouldOverwriteDuplicates) {
     removeOverwrittenProfiles(duplicateProfiles, prioritizedImportedProfiles)
-  }
-
-  const warningLines = browserImportWarningLines(importResult)
-  const warningCount = warningLines.length
-  if (warningCount > 0) {
-    await dialog.showMessageBox({
-      type: 'warning',
-      message: 'Browser import completed with warnings',
-      detail: browserImportWarningDetail(importResult),
-    })
   }
 
   return prioritizedImportedProfiles

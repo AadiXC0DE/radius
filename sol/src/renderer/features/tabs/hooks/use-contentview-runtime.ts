@@ -27,6 +27,9 @@ import {
   type NewtabCommandHandlerState,
 } from '@renderer/features/tabs/internal-pages/newtab-command-handlers'
 import {
+  postAuthCompletedToNewtabPage,
+} from '@renderer/features/tabs/internal-pages/newtab-host-bridge'
+import {
   dispatchNewtabAttachFiles,
   dispatchNewtabAttachProject,
   dispatchNewtabReady,
@@ -152,6 +155,10 @@ import type {
   TearOutGroupSnapshot,
   TearOutTabSnapshot,
 } from '@shared/tabs/tab-tearout'
+import {
+  WORKOS_AUTH_LOGIN_COMPLETED_EVENT,
+  WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY,
+} from '@shared/workos-auth/contracts'
 import type {
   BrowserShellRecentlyClosedTabGroupRecordRequest,
   BrowserShellRecentlyClosedTabRecordRequest,
@@ -212,6 +219,7 @@ function summarizeRuntimeTabIds(ids: readonly number[], limit = 10) {
     last: ids.length > limit ? ids.slice(-limit) : [],
   }
 }
+
 
 function summarizeRuntimeTabGroupsDetailed(groups: readonly TabGroup[]) {
   return groups.map((group, index) => ({
@@ -1453,7 +1461,11 @@ export function useContentViewRuntime(options: {
     handledDefaultBrowserRequestIds: new Set(),
   })
   const closeBrowserTabFromInternalPageRef = React.useRef<((tabId: number) => void) | null>(null)
+  const readyNewtabIdsRef = React.useRef<Set<number>>(new Set())
   const closingTabIdsRef = React.useRef<Set<number>>(new Set())
+  const lastTabReplacementOwnerRef = React.useRef<number | null>(null)
+  const lastTabWindowCloseInFlightRef = React.useRef(false)
+  const autoLastTabReplacementIdRef = React.useRef<number | null>(null)
   const [terminalShortcutFocusTabId, setTerminalShortcutFocusTabId] = React.useState<number | null>(null)
   const terminalShortcutFocusTabIdRef = React.useRef<number | null>(null)
   terminalShortcutFocusTabIdRef.current = terminalShortcutFocusTabId
@@ -1633,6 +1645,13 @@ export function useContentViewRuntime(options: {
     window.close()
   }, [closeWindowOnLastTab, managerSnapshot.tabs.length])
 
+  React.useEffect(() => {
+    const liveTabIds = new Set(managerSnapshot.tabs.map((handle) => handle.id))
+    for (const tabId of readyNewtabIdsRef.current) {
+      if (!liveTabIds.has(tabId)) readyNewtabIdsRef.current.delete(tabId)
+    }
+  }, [managerSnapshot.tabs])
+
   const getActiveWebContents = React.useCallback(() => {
     const id = activeTabId
     if (id === null) return null
@@ -1711,6 +1730,47 @@ export function useContentViewRuntime(options: {
       tabSlots: summarizeTabSlotsForFlickerDebug(tabSlotsRef.current),
     })
   }, [manager])
+
+  const clearAutoLastTabReplacement = React.useCallback((reason: string, tabId?: number | null) => {
+    const replacementTabId = autoLastTabReplacementIdRef.current
+    if (replacementTabId === null) return
+    if (typeof tabId === 'number' && tabId !== replacementTabId) {
+      return
+    }
+    autoLastTabReplacementIdRef.current = null
+    logTabSelectionDebug('auto-last-tab-replacement.clear', {
+      reason,
+      replacementTabId,
+    })
+  }, [logTabSelectionDebug])
+
+  React.useEffect(() => {
+    const replacementTabId = autoLastTabReplacementIdRef.current
+    if (replacementTabId === null) return
+    const tabs = managerSnapshot.tabs
+    if (tabs.length > 1) {
+      clearAutoLastTabReplacement('tab-count-increased', replacementTabId)
+      return
+    }
+    if (tabs.length === 1 && tabs[0]?.id !== replacementTabId) {
+      clearAutoLastTabReplacement('replacement-tab-missing', replacementTabId)
+    }
+  }, [clearAutoLastTabReplacement, managerSnapshot.tabs])
+
+  React.useEffect(() => {
+    const replacementTabId = autoLastTabReplacementIdRef.current
+    if (replacementTabId === null) return
+    const replacementHandle = managerSnapshot.tabs.find((handle) => handle.id === replacementTabId)
+    if (!replacementHandle) return
+
+    const observed = managerSnapshot.observedStates.get(replacementHandle)
+    const currentUrl = observed?.url ?? toUserFacingInternalPageUrl(replacementHandle.url)
+    const replacementUrl = toUserFacingInternalPageUrl(resolveInternalPageAlias(initialUrl))
+    if (!currentUrl || currentUrl === 'about:blank' || currentUrl === 'about:srcdoc') return
+    if (currentUrl !== replacementUrl) {
+      clearAutoLastTabReplacement('replacement-tab-navigated', replacementTabId)
+    }
+  }, [clearAutoLastTabReplacement, initialUrl, managerSnapshot])
 
   const markPendingActiveTabIntent = React.useCallback((targetTabId: number) => {
     const nowMs = window.performance.now()
@@ -2462,6 +2522,9 @@ export function useContentViewRuntime(options: {
       setPinnedTabIds([])
       setEditingTabGroupId(null)
       tearOutSourceClosePendingRef.current = false
+      lastTabReplacementOwnerRef.current = null
+      lastTabWindowCloseInFlightRef.current = false
+      autoLastTabReplacementIdRef.current = null
       didAttemptRestoreRef.current = false
       restoreInFlightRef.current = false
       return
@@ -2737,13 +2800,60 @@ export function useContentViewRuntime(options: {
       promoteTabToFullscreenSlot(activeWebContents.id)
     }
     const loadTarget = resolveInternalPageAlias(url)
+    clearAutoLastTabReplacement('active-tab-open-url', activeWebContents.id)
     activeWebContents.loadURL(loadTarget)
     scheduleActiveContentViewFocus({
       reason: 'active-tab-navigation',
       targetTabId: activeWebContents.id,
       targetUrl: loadTarget,
     })
-  }, [promoteTabToFullscreenSlot, scheduleActiveContentViewFocus])
+  }, [clearAutoLastTabReplacement, promoteTabToFullscreenSlot, scheduleActiveContentViewFocus])
+
+  const consumePendingAuthCompletedForNux = React.useCallback((reason: string): boolean => {
+    let pending = false
+    try {
+      pending = window.sessionStorage.getItem(WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY) === '1'
+    } catch {
+      pending = false
+    }
+    if (!pending) return false
+
+    const readyNewtabIds = readyNewtabIdsRef.current
+    const handles = manager.list().filter((handle) => readyNewtabIds.has(handle.id))
+    if (handles.length === 0) return false
+    for (const handle of handles) {
+      postAuthCompletedToNewtabPage(handle)
+    }
+    try {
+      window.sessionStorage.removeItem(WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY)
+    } catch {
+      // Safe to ignore; the in-memory event has already been delivered.
+    }
+    logTabSelectionDebug('workos-auth.login-completed-nux-delivered', {
+      reason,
+      tabIds: handles.map((handle) => handle.id),
+    })
+    return true
+  }, [logTabSelectionDebug, manager])
+
+  React.useEffect(() => {
+    if (!enabled || !webContentsReady) return
+
+    const handleAuthCompleted = () => {
+      consumePendingAuthCompletedForNux('auth-event')
+    }
+
+    consumePendingAuthCompletedForNux('runtime-ready')
+    window.addEventListener(WORKOS_AUTH_LOGIN_COMPLETED_EVENT, handleAuthCompleted)
+    return () => {
+      window.removeEventListener(WORKOS_AUTH_LOGIN_COMPLETED_EVENT, handleAuthCompleted)
+    }
+  }, [
+    consumePendingAuthCompletedForNux,
+    enabled,
+    managerSnapshot.tabs.length,
+    webContentsReady,
+  ])
 
   // Build the newtab command handler bound to a contentview. The handler is
   // cheap to create and shares state via `newtabCommandStateRef`, so the two
@@ -2775,9 +2885,13 @@ export function useContentViewRuntime(options: {
         onSelectRecentProject: dispatchNewtabSelectRecentProject,
         onDefaultBrowserStatusRequest: () => window.browserShell.getDefaultBrowserStatus(),
         onSetDefaultBrowser: () => window.browserShell.setDefaultBrowser(),
-        onReady: dispatchNewtabReady,
+        onReady: (request) => {
+          readyNewtabIdsRef.current.add(request.browserTabId)
+          dispatchNewtabReady(request)
+          consumePendingAuthCompletedForNux('newtab-ready')
+        },
       }),
-    [openUrlInActiveTab],
+    [consumePendingAuthCompletedForNux, openUrlInActiveTab],
   )
 
   const clearActiveContentViewCommandListeners = React.useCallback(() => {
@@ -3121,6 +3235,21 @@ export function useContentViewRuntime(options: {
     const reconciledHandles = manager.list()
     const reconciledIds = reconciledHandles.map((handle) => handle.id)
     if (reconciledIds.length === 0 && beforeHandles.length > 0) {
+      const intentionalLastTabCloseInFlight = beforeHandles.some((handle) =>
+        closingTabIdsRef.current.has(handle.id),
+      )
+      const closeTabOwnedLastTabReplacementInFlight = lastTabReplacementOwnerRef.current !== null
+      const closeWindowAfterLastTabInFlight = lastTabWindowCloseInFlightRef.current
+      if (
+        intentionalLastTabCloseInFlight ||
+        closeTabOwnedLastTabReplacementInFlight ||
+        closeWindowAfterLastTabInFlight
+      ) {
+        logTabSelectionDebug('reconcileNativeWindowHandles.skip-zero-tab-replacement-during-close', {
+          beforeIds,
+        })
+        return
+      }
       const replacement = manager.open(resolveInternalPageAlias(initialUrl))
       setActiveTabId(replacement.id)
       setTabSlots(tabSlotsFromTabIds([replacement.id], replacement.id))
@@ -3545,6 +3674,7 @@ export function useContentViewRuntime(options: {
       if (!target) return null
       const loadTarget = resolveInternalPageAlias(target)
       const displayTarget = toUserFacingInternalPageUrl(loadTarget)
+      clearAutoLastTabReplacement('tab-address-load', wc.id)
 
       if (!options?.tabId || options.tabId === activeTabId) {
         setBrowser((prev) => ({ ...prev, currentUrl: displayTarget, loading: true }))
@@ -3571,7 +3701,7 @@ export function useContentViewRuntime(options: {
       })
       return displayTarget
     },
-    [activeTabId, getTargetWebContents, initialUrl, scheduleActiveContentViewFocus],
+    [activeTabId, clearAutoLastTabReplacement, getTargetWebContents, initialUrl, scheduleActiveContentViewFocus],
   )
 
   const replaceAddressInPlace = React.useCallback(
@@ -3583,6 +3713,7 @@ export function useContentViewRuntime(options: {
       if (!target) return null
       const loadTarget = resolveInternalPageAlias(target)
       const displayTarget = toUserFacingInternalPageUrl(loadTarget)
+      clearAutoLastTabReplacement('tab-address-replace', wc.id)
       const typed = wc as BrowserWebContentsHandle
       const isChatRouteTransition = isSolCoreChatInPlaceRouteTransition(wc.url, loadTarget)
       if (!canReplaceHistoryInPlace(wc.url, loadTarget)) {
@@ -3645,7 +3776,7 @@ export function useContentViewRuntime(options: {
       })
       return isChatRouteTransition ? toUserFacingInternalPageUrl(wc.url) : displayTarget
     },
-    [activeTabId, getTargetWebContents, initialUrl, loadAddress, scheduleActiveContentViewFocus, syncTabs],
+    [activeTabId, clearAutoLastTabReplacement, getTargetWebContents, initialUrl, loadAddress, scheduleActiveContentViewFocus, syncTabs],
   )
 
   const reload = React.useCallback((opts?: { bypassCache?: boolean } & BrowserTabActionOptions) => {
@@ -3686,6 +3817,7 @@ export function useContentViewRuntime(options: {
       const target = await resolveTargetUrl(rawValue?.trim() || '', initialUrl)
       if (!target) return null
       const loadTarget = resolveInternalPageAlias(target)
+      clearAutoLastTabReplacement('tab-created')
 
       const wc = manager.open(loadTarget, {
         active: activate,
@@ -3727,7 +3859,7 @@ export function useContentViewRuntime(options: {
       }
       return wc.id
     },
-    [initialUrl, logTabSelectionDebug, manager, markPendingActiveTabIntent, scheduleActiveContentViewFocus, setTabSlots, syncTabs, webContentsReady],
+    [clearAutoLastTabReplacement, initialUrl, logTabSelectionDebug, manager, markPendingActiveTabIntent, scheduleActiveContentViewFocus, setTabSlots, syncTabs, webContentsReady],
   )
 
   const createInactiveTabForSplit = React.useCallback(
@@ -3740,10 +3872,11 @@ export function useContentViewRuntime(options: {
         return null
       }
       const loadTarget = resolveInternalPageAlias(target)
+      clearAutoLastTabReplacement('split-tab-created')
       const wc = manager.open(loadTarget, { active: false })
       return wc
     },
-    [initialUrl, manager, webContentsReady],
+    [clearAutoLastTabReplacement, initialUrl, manager, webContentsReady],
   )
 
   const markSplitLayoutMutationQuietWindow = React.useCallback(() => {
@@ -4090,25 +4223,47 @@ export function useContentViewRuntime(options: {
 
   const closeTab = React.useCallback(
     async (tabId: number): Promise<boolean> => {
-      if (closingTabIdsRef.current.has(tabId)) return false
+      if (closingTabIdsRef.current.has(tabId)) {
+        return false
+      }
       closingTabIdsRef.current.add(tabId)
       const requestNativeClose = async (wc: WebContentsHandle): Promise<boolean> => {
         try {
-          return await manager.requestClose(wc)
+          const closed = await manager.requestClose(wc)
+          return closed
         } catch (error) {
           console.warn('[browser-shell] failed to close tab', error)
           return false
         }
       }
 
+      let ownsLastTabReplacement = false
       try {
         const allTabs = manager.list()
         if (allTabs.length <= 1) {
           const onlyTab = allTabs.find((wc) => wc.id === tabId)
           if (!onlyTab) return false
-          if (closeWindowOnLastTab) {
+          const shouldCloseWindowForAutoReplacement = autoLastTabReplacementIdRef.current === tabId
+          if (shouldCloseWindowForAutoReplacement) {
+            lastTabWindowCloseInFlightRef.current = true
             const closed = await requestNativeClose(onlyTab)
-            if (!closed) return false
+            if (!closed) {
+              lastTabWindowCloseInFlightRef.current = false
+              return false
+            }
+            autoLastTabReplacementIdRef.current = null
+            setTabSlots((prev) => removeTabFromSlots(prev, tabId).state)
+            syncTabs({}, null)
+            window.close()
+            return true
+          }
+          if (closeWindowOnLastTab) {
+            lastTabWindowCloseInFlightRef.current = true
+            const closed = await requestNativeClose(onlyTab)
+            if (!closed) {
+              lastTabWindowCloseInFlightRef.current = false
+              return false
+            }
             setTabSlots((prev) => removeTabFromSlots(prev, tabId).state)
             syncTabs({}, null)
             window.close()
@@ -4117,12 +4272,37 @@ export function useContentViewRuntime(options: {
           const recentlyClosedRequest = isPrintPreviewUrl(onlyTab.url)
             ? null
             : recentlyClosedTabRequestForHandle(onlyTab, 0)
+          ownsLastTabReplacement = true
+          lastTabReplacementOwnerRef.current = tabId
           const closed = await requestNativeClose(onlyTab)
           if (!closed) return false
           await recordRecentlyClosedTabRequest(recentlyClosedRequest)
-          const replacementTabId = await createTab(undefined, true)
+          const existingReplacement = manager.list()[0] ?? null
+          const replacementTabId = existingReplacement?.id ?? await createTab(undefined, true)
           if (replacementTabId === null) return true
-          setTabSlots((prev) => removeTabFromSlots(prev, tabId).state)
+          markPendingActiveTabIntent(replacementTabId)
+          activeTabIdRef.current = replacementTabId
+          setActiveTabId(replacementTabId)
+          const replacementLayout = setActiveTabSlot(
+            tabSlotsFromTabIds(
+              manager.list().map((handle) => handle.id),
+              replacementTabId,
+              removeTabFromSlots(tabSlotsRef.current, tabId).state,
+            ),
+            replacementTabId,
+          )
+          tabSlotsRef.current = replacementLayout
+          setTabSlots(replacementLayout)
+          if (existingReplacement) {
+            window.setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('browser-shell:focus-active-address-bar'))
+            }, 0)
+          }
+          autoLastTabReplacementIdRef.current = replacementTabId
+          logTabSelectionDebug('auto-last-tab-replacement.mark', {
+            replacementTabId,
+            sourceTabId: tabId,
+          })
           setEditingTabGroupId((current) => {
             const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
             return current === sourceGroup?.id ? null : current
@@ -4133,7 +4313,9 @@ export function useContentViewRuntime(options: {
 
         const index = allTabs.findIndex((wc) => wc.id === tabId)
         const wc = allTabs[index]
-        if (!wc) return false
+        if (!wc) {
+          return false
+        }
         const openerTabId = typeof wc.openerTabId === 'number' ? wc.openerTabId : null
         const openerStillOpen = openerTabId !== null &&
           openerTabId !== tabId &&
@@ -4179,6 +4361,9 @@ export function useContentViewRuntime(options: {
         syncTabs({}, nextActiveTabId)
         return true
       } finally {
+        if (ownsLastTabReplacement && lastTabReplacementOwnerRef.current === tabId) {
+          lastTabReplacementOwnerRef.current = null
+        }
         closingTabIdsRef.current.delete(tabId)
       }
     },
@@ -4187,6 +4372,7 @@ export function useContentViewRuntime(options: {
       closeWindowOnLastTab,
       clearPendingActiveTabIntent,
       createTab,
+      logTabSelectionDebug,
       markPendingActiveTabIntent,
       manager,
       recentlyClosedTabRequestForHandle,
@@ -4215,7 +4401,7 @@ export function useContentViewRuntime(options: {
     return () => {
       for (const cleanup of cleanups) cleanup()
     }
-  }, [closeTab, managerSnapshot.tabs])
+  }, [closeTab, manager, managerSnapshot.tabs])
 
   const clearEditingTabGroupIfEmpty = React.useCallback(() => {
     const liveTabIds = new Set(manager.list().map((wc) => wc.id))
@@ -4998,6 +5184,7 @@ export function useContentViewRuntime(options: {
   const duplicateTab = React.useCallback(async (tabId: number) => {
     const source = manager.list().find((candidate) => candidate.id === tabId)
     if (!source || source.isDestroyed) return null
+    clearAutoLastTabReplacement('tab-duplicated')
     const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
     const sourceGroupTabIndex = sourceGroup?.tabIds.indexOf(tabId) ?? -1
     const duplicated = manager.duplicate(source, {
@@ -5044,7 +5231,7 @@ export function useContentViewRuntime(options: {
     setTabSlots(nextLayout)
     syncTabs({}, duplicatedTabId)
     return duplicatedTabId
-  }, [manager, markPendingActiveTabIntent, setTabSlots, syncTabs, tabGroups])
+  }, [clearAutoLastTabReplacement, manager, markPendingActiveTabIntent, setTabSlots, syncTabs, tabGroups])
 
   const addTabToRight = React.useCallback(async (tabId: number): Promise<number | null> => {
     const source = manager.list().find((candidate) => candidate.id === tabId)

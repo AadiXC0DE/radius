@@ -1,17 +1,34 @@
 #pragma mark - Browser Import Progress Hero
 
+static NSSize BrowserImportImageSourceSize(NSImage* image) {
+  if (!image) return NSMakeSize(0.0, 0.0);
+
+  for (NSImageRep* representation in image.representations) {
+    if (representation.pixelsWide > 0 && representation.pixelsHigh > 0) {
+      return NSMakeSize((CGFloat)representation.pixelsWide, (CGFloat)representation.pixelsHigh);
+    }
+  }
+
+  NSRect imageRect = NSMakeRect(0.0, 0.0, image.size.width, image.size.height);
+  CGImageRef imageRef = [image CGImageForProposedRect:&imageRect context:nil hints:nil];
+  if (imageRef) {
+    return NSMakeSize((CGFloat)CGImageGetWidth(imageRef), (CGFloat)CGImageGetHeight(imageRef));
+  }
+
+  return image.size;
+}
+
 @interface ImportFlowAnimationView : NSView
 @property(nonatomic, strong) NSImage* browserIcon;
 @property(nonatomic, strong) NSImage* flowImage;
 @property(nonatomic, strong) NSImage* folderBadgeImage;
 @property(nonatomic, strong) NSImage* clockBadgeImage;
 @property(nonatomic, strong) NSMutableArray<CALayer*>* flowDotLayers;
-@property(nonatomic, strong) CALayer* browserTileForegroundLayer;
-@property(nonatomic, strong) CALayer* browserIconForegroundLayer;
 @property(nonatomic, strong) CALayer* folderBadgeForegroundLayer;
 @property(nonatomic, strong) CALayer* clockBadgeForegroundLayer;
 @property(nonatomic, strong) CALayer* solIconForegroundLayer;
 @property(nonatomic, assign) BOOL flowAnimationsRunning;
+@property(nonatomic, assign) NSUInteger debugGeometryLogCount;
 - (void)startAnimation;
 - (void)stopAnimation;
 @end
@@ -26,15 +43,28 @@
   self.wantsLayer = YES;
   self.layer.backgroundColor = NSColor.whiteColor.CGColor;
   self.layer.masksToBounds = YES;
-  self.flowImage = SettingsAssetImage(@"settings/browser-import/password-import-flow.png");
-  self.folderBadgeImage = SettingsAssetImage(@"settings/browser-import/import-flow-folder-badge.png");
-  self.clockBadgeImage = SettingsAssetImage(@"settings/browser-import/import-flow-clock-badge.png");
+  NSString* flowImagePath = SettingsAssetPath(@"settings/browser-import/password-import-flow.png");
+  NSString* folderBadgePath = SettingsAssetPath(@"settings/browser-import/import-flow-folder-badge.png");
+  NSString* clockBadgePath = SettingsAssetPath(@"settings/browser-import/import-flow-clock-badge.png");
+  self.flowImage = flowImagePath ? [[NSImage alloc] initWithContentsOfFile:flowImagePath] : nil;
+  self.folderBadgeImage = folderBadgePath ? [[NSImage alloc] initWithContentsOfFile:folderBadgePath] : nil;
+  self.clockBadgeImage = clockBadgePath ? [[NSImage alloc] initWithContentsOfFile:clockBadgePath] : nil;
+  BrowserImportFlowDebugLog(@"assets flow=%@ size=%@ folder=%@ size=%@ clock=%@ size=%@",
+                            flowImagePath ?: @"(missing)",
+                            self.flowImage ? NSStringFromSize(self.flowImage.size) : @"(nil)",
+                            folderBadgePath ?: @"(missing)",
+                            self.folderBadgeImage ? NSStringFromSize(self.folderBadgeImage.size) : @"(nil)",
+                            clockBadgePath ?: @"(missing)",
+                            self.clockBadgeImage ? NSStringFromSize(self.clockBadgeImage.size) : @"(nil)");
   [self installFlowDotLayers];
-  [self installBrowserForegroundLayers];
   [self installBadgeForegroundLayers];
   [self installSolIconForegroundLayer];
   [self startAnimation];
   return self;
+}
+
+- (NSSize)flowImageSourceSize {
+  return BrowserImportImageSourceSize(self.flowImage);
 }
 
 - (void)setBrowserIcon:(NSImage*)browserIcon {
@@ -116,6 +146,8 @@
   imageLayer.minificationFilter = kCAFilterTrilinear;
   imageLayer.magnificationFilter = kCAFilterLinear;
   imageLayer.actions = @{
+    @"borderColor": [NSNull null],
+    @"borderWidth": [NSNull null],
     @"bounds": [NSNull null],
     @"cornerRadius": [NSNull null],
     @"contents": [NSNull null],
@@ -129,13 +161,79 @@
   return imageLayer;
 }
 
-- (void)installBrowserForegroundLayers {
-  if (!self.browserTileForegroundLayer) {
-    self.browserTileForegroundLayer = [self foregroundImageLayerWithZPosition:2.0];
+- (NSRect)browserIconDestinationRectForDestination:(NSRect)destination
+                                          scaleX:(CGFloat)scaleX
+                                          scaleY:(CGFloat)scaleY {
+  NSRect iconSlotSourceRect = ImportFlowBrowserIconSlotSourceRect();
+  return [self flowDestinationRectForSourceRect:iconSlotSourceRect
+                                    destination:destination
+                                         scaleX:scaleX
+                                         scaleY:scaleY];
+}
+
+- (void)drawBrowserIconInDestination:(NSRect)destination {
+  if (!self.flowImage || NSIsEmptyRect(destination)) return;
+
+  NSSize sourceSize = [self flowImageSourceSize];
+  if (sourceSize.width <= 0.0 || sourceSize.height <= 0.0) return;
+
+  CGFloat scaleX = NSWidth(destination) / sourceSize.width;
+  CGFloat scaleY = NSHeight(destination) / sourceSize.height;
+  NSRect tileFrame = [self flowDestinationRectForSourceRect:ImportFlowBrowserIconSourceRect()
+                                                destination:destination
+                                                     scaleX:scaleX
+                                                     scaleY:scaleY];
+  NSRect iconFrame = [self browserIconDestinationRectForDestination:destination
+                                                             scaleX:scaleX
+                                                             scaleY:scaleY];
+  BOOL hasIcon = self.browserIcon != nil;
+
+  if (BrowserImportFlowDebugEnabled() && self.debugGeometryLogCount < 12) {
+    self.debugGeometryLogCount += 1;
+    BrowserImportFlowDebugLog(@"draw icon geometry #%lu bounds=%@ destination=%@ scale=(%.4f, %.4f) tileFrame=%@ iconFrame=%@ iconCenter=(%.1f, %.1f) hasIcon=%d iconSize=%@",
+                              (unsigned long)self.debugGeometryLogCount,
+                              NSStringFromRect(self.bounds),
+                              NSStringFromRect(destination),
+                              scaleX,
+                              scaleY,
+                              NSStringFromRect(tileFrame),
+                              NSStringFromRect(iconFrame),
+                              NSMidX(iconFrame),
+                              NSMidY(iconFrame),
+                              hasIcon,
+                              hasIcon ? NSStringFromSize(self.browserIcon.size) : @"(nil)");
   }
-  if (!self.browserIconForegroundLayer) {
-    self.browserIconForegroundLayer = [self foregroundImageLayerWithZPosition:3.0];
-    self.browserIconForegroundLayer.contentsGravity = kCAGravityResizeAspect;
+
+  NSGraphicsContext* context = NSGraphicsContext.currentContext;
+  if (hasIcon) {
+    NSImageInterpolation previousInterpolation = context.imageInterpolation;
+    context.imageInterpolation = NSImageInterpolationHigh;
+    [NSGraphicsContext saveGraphicsState];
+    NSBezierPath* clipPath = [NSBezierPath bezierPathWithRoundedRect:iconFrame
+                                                             xRadius:NSWidth(iconFrame) / 2.0
+                                                             yRadius:NSHeight(iconFrame) / 2.0];
+    [clipPath addClip];
+    [self.browserIcon drawInRect:iconFrame
+                        fromRect:NSZeroRect
+                       operation:NSCompositingOperationSourceOver
+                        fraction:1.0
+                  respectFlipped:YES
+                           hints:@{ NSImageHintInterpolation: @(NSImageInterpolationHigh) }];
+    [NSGraphicsContext restoreGraphicsState];
+    context.imageInterpolation = previousInterpolation;
+  }
+
+  if (BrowserImportFlowDebugEnabled()) {
+    [[NSColor colorWithCalibratedRed:1.0 green:0.0 blue:0.0 alpha:0.92] setStroke];
+    NSBezierPath* tilePath = [NSBezierPath bezierPathWithRoundedRect:tileFrame
+                                                            xRadius:ImportFlowBrowserIconCornerRadius() * ((scaleX + scaleY) / 2.0)
+                                                            yRadius:ImportFlowBrowserIconCornerRadius() * ((scaleX + scaleY) / 2.0)];
+    tilePath.lineWidth = 2.0;
+    [tilePath stroke];
+    [[NSColor colorWithCalibratedRed:0.0 green:0.85 blue:0.15 alpha:0.95] setStroke];
+    NSBezierPath* iconPath = [NSBezierPath bezierPathWithOvalInRect:iconFrame];
+    iconPath.lineWidth = 2.0;
+    [iconPath stroke];
   }
 }
 
@@ -151,8 +249,9 @@
 }
 
 - (NSRect)flowImageDestinationForBounds:(NSRect)bounds {
-  if (!self.flowImage) return NSZeroRect;
-  return AspectFillRect(self.flowImage.size, bounds);
+  NSSize sourceSize = [self flowImageSourceSize];
+  if (!self.flowImage || sourceSize.width <= 0.0 || sourceSize.height <= 0.0) return NSZeroRect;
+  return AspectFillRect(sourceSize, bounds);
 }
 
 - (NSRect)flowDestinationRectForSourceRect:(NSRect)sourceRect
@@ -199,6 +298,8 @@
   [self installSolIconForegroundLayer];
   self.solIconForegroundLayer.hidden = !hasFlowImage;
   if (!hasFlowImage) return;
+  NSSize sourceSize = [self flowImageSourceSize];
+  if (sourceSize.width <= 0.0 || sourceSize.height <= 0.0) return;
 
   NSRect sourceRect = ImportFlowSolIconSourceRect();
   NSRect layerFrame = [self flowDestinationRectForSourceRect:sourceRect
@@ -212,53 +313,11 @@
   self.solIconForegroundLayer.contents = flowImageRef ? (__bridge id)flowImageRef : nil;
   self.solIconForegroundLayer.cornerRadius = ImportFlowSolIconCornerRadius() * ((scaleX + scaleY) / 2.0);
   self.solIconForegroundLayer.contentsRect = CGRectMake(
-    NSMinX(sourceRect) / self.flowImage.size.width,
-    NSMinY(sourceRect) / self.flowImage.size.height,
-    NSWidth(sourceRect) / self.flowImage.size.width,
-    NSHeight(sourceRect) / self.flowImage.size.height
+    NSMinX(sourceRect) / sourceSize.width,
+    NSMinY(sourceRect) / sourceSize.height,
+    NSWidth(sourceRect) / sourceSize.width,
+    NSHeight(sourceRect) / sourceSize.height
   );
-}
-
-- (void)updateBrowserForegroundLayersWithDestination:(NSRect)destination
-                                             scaleX:(CGFloat)scaleX
-                                             scaleY:(CGFloat)scaleY
-                                       backingScale:(CGFloat)backingScale
-                                       hasFlowImage:(BOOL)hasFlowImage {
-  [self installBrowserForegroundLayers];
-  self.browserTileForegroundLayer.hidden = !hasFlowImage;
-  self.browserIconForegroundLayer.hidden = !hasFlowImage || !self.browserIcon;
-  if (!hasFlowImage) return;
-
-  NSRect imageRect = NSMakeRect(0, 0, self.flowImage.size.width, self.flowImage.size.height);
-  CGImageRef flowImageRef = [self.flowImage CGImageForProposedRect:&imageRect context:nil hints:nil];
-  NSRect tileSourceRect = ImportFlowBrowserIconSourceRect();
-  NSRect tileFrame = [self flowDestinationRectForSourceRect:tileSourceRect
-                                                destination:destination
-                                                     scaleX:scaleX
-                                                     scaleY:scaleY];
-  self.browserTileForegroundLayer.frame = tileFrame;
-  self.browserTileForegroundLayer.contentsScale = backingScale;
-  self.browserTileForegroundLayer.contents = flowImageRef ? (__bridge id)flowImageRef : nil;
-  self.browserTileForegroundLayer.cornerRadius = ImportFlowBrowserIconCornerRadius() * ((scaleX + scaleY) / 2.0);
-  self.browserTileForegroundLayer.contentsRect = CGRectMake(
-    NSMinX(tileSourceRect) / self.flowImage.size.width,
-    NSMinY(tileSourceRect) / self.flowImage.size.height,
-    NSWidth(tileSourceRect) / self.flowImage.size.width,
-    NSHeight(tileSourceRect) / self.flowImage.size.height
-  );
-
-  if (!self.browserIcon) return;
-
-  NSRect iconSlotSourceRect = ImportFlowBrowserIconSlotSourceRect();
-  NSRect iconFrame = [self flowDestinationRectForSourceRect:iconSlotSourceRect
-                                                destination:destination
-                                                     scaleX:scaleX
-                                                     scaleY:scaleY];
-  NSRect iconImageRect = NSMakeRect(0, 0, self.browserIcon.size.width, self.browserIcon.size.height);
-  CGImageRef browserIconRef = self.browserIcon ? [self.browserIcon CGImageForProposedRect:&iconImageRect context:nil hints:nil] : nil;
-  self.browserIconForegroundLayer.frame = iconFrame;
-  self.browserIconForegroundLayer.contentsScale = backingScale;
-  self.browserIconForegroundLayer.contents = browserIconRef ? (__bridge id)browserIconRef : nil;
 }
 
 - (NSPoint)flowDotCenterForProgress:(CGFloat)progress
@@ -280,9 +339,10 @@
 
   NSRect bounds = self.bounds;
   NSRect destination = [self flowImageDestinationForBounds:bounds];
-  BOOL hasFlowImage = self.flowImage && !NSIsEmptyRect(destination);
-  CGFloat scaleX = hasFlowImage ? NSWidth(destination) / self.flowImage.size.width : 1.0;
-  CGFloat scaleY = hasFlowImage ? NSHeight(destination) / self.flowImage.size.height : 1.0;
+  NSSize sourceSize = [self flowImageSourceSize];
+  BOOL hasFlowImage = self.flowImage && !NSIsEmptyRect(destination) && sourceSize.width > 0.0 && sourceSize.height > 0.0;
+  CGFloat scaleX = hasFlowImage ? NSWidth(destination) / sourceSize.width : 1.0;
+  CGFloat scaleY = hasFlowImage ? NSHeight(destination) / sourceSize.height : 1.0;
   CGFloat averageScale = (scaleX + scaleY) / 2.0;
   CGFloat maxRadius = kImportFlowMaximumDotRadius * averageScale;
   CGFloat backingScale = self.window.backingScaleFactor;
@@ -291,11 +351,6 @@
 
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  [self updateBrowserForegroundLayersWithDestination:destination
-                                             scaleX:scaleX
-                                             scaleY:scaleY
-                                       backingScale:backingScale
-                                       hasFlowImage:hasFlowImage];
   [self updateBadgeForegroundLayer:self.folderBadgeForegroundLayer
                               image:self.folderBadgeImage
                          sourceRect:ImportFlowFolderBadgeSourceRect()
@@ -411,8 +466,10 @@
 - (void)restartFlowDotAnimations {
   NSRect destination = [self flowImageDestinationForBounds:self.bounds];
   if (!self.flowImage || NSIsEmptyRect(destination)) return;
-  CGFloat scaleX = NSWidth(destination) / self.flowImage.size.width;
-  CGFloat scaleY = NSHeight(destination) / self.flowImage.size.height;
+  NSSize sourceSize = [self flowImageSourceSize];
+  if (sourceSize.width <= 0.0 || sourceSize.height <= 0.0) return;
+  CGFloat scaleX = NSWidth(destination) / sourceSize.width;
+  CGFloat scaleY = NSHeight(destination) / sourceSize.height;
 
   for (NSUInteger index = 0; index < self.flowDotLayers.count; index++) {
     CALayer* dotLayer = self.flowDotLayers[index];
@@ -430,7 +487,8 @@
 
   NSRect bounds = self.bounds;
   if (self.flowImage) {
-    NSRect destination = AspectFillRect(self.flowImage.size, bounds);
+    NSRect destination = [self flowImageDestinationForBounds:bounds];
+    if (NSIsEmptyRect(destination)) return;
     NSDictionary* hints = @{ NSImageHintInterpolation: @(NSImageInterpolationHigh) };
     [self.flowImage drawInRect:destination
                        fromRect:NSZeroRect
@@ -438,6 +496,7 @@
                        fraction:1.0
                  respectFlipped:YES
                           hints:hints];
+    [self drawBrowserIconInDestination:destination];
     return;
   }
 

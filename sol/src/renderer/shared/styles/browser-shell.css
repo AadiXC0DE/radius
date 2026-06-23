@@ -289,6 +289,18 @@
   text-transform: uppercase;
 }
 
+.sol-auth-gate__description {
+  max-width: 280px;
+  margin: -2px auto 2px;
+  color: rgb(0 0 0 / 0.58);
+  font-family: var(--sol-font-sans);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.32;
+  text-align: center;
+}
+
 .sol-auth-gate__title-row {
   position: relative;
   display: grid;
@@ -480,6 +492,25 @@
 .sol-auth-gate__confirm-slot > .sol-auth-gate__field {
   min-height: 0;
   overflow: hidden;
+}
+
+.sol-auth-gate__terms {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: -1px 0 0;
+  color: rgb(0 0 0 / 0.5);
+  font-family: var(--sol-font-sans);
+  font-size: 0.6875rem;
+  line-height: 1.35;
+}
+
+.sol-auth-gate__terms input {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  margin: 1px 0 0;
+  accent-color: #5b58ff;
 }
 
 .sol-auth-gate__primary,

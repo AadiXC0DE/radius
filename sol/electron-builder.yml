@@ -45,6 +45,17 @@ extraResources:
     filter:
       - dm-sans-400.ttf
       - dm-sans-700.ttf
+  - from: ../packages/brand/src/fonts/atelia
+    to: assets/brand/fonts/atelia
+    filter:
+      - atelia-regular.woff2
+  - from: ../packages/brand/src/assets/ornaments
+    to: assets/brand/ornaments
+    filter:
+      - card-opening/*.png
+      - postmark-lines.png
+      - vintage-letter.png
+      - sol-postcard-back.png
   - from: native
     to: native
     filter:

@@ -124,6 +124,41 @@ function assistantRunWithPiEditDetails(key: string, turnIndex: number): AgentRun
   }
 }
 
+function timedInterleavedWorkRun(
+  key: string,
+  turnIndex: number,
+  startedAtMs: number,
+  completedAtMs?: number,
+): AgentRunEntry {
+  const isActive = completedAtMs === undefined
+  return {
+    key,
+    turnIndex,
+    runId: key,
+    items: [
+      {
+        kind: 'interleaved-explore',
+        key: `${key}-work`,
+        runId: key,
+        isActive,
+        startedAtMs,
+        completedAtMs,
+        items: [
+          {
+            kind: 'tool',
+            key: `${key}-tool`,
+            runId: key,
+            callId: `${key}-tool-call`,
+            label: 'Reading files',
+            status: isActive ? 'streaming' : 'completed',
+            toolName: 'read',
+          },
+        ],
+      },
+    ],
+  }
+}
+
 function renderAgentItem(item: AgentEventItem): React.ReactNode {
   if (item.kind === 'assistant') return <p>{item.text}</p>
   return null
@@ -510,6 +545,47 @@ describe('ChatScrollableTranscript assistant actions', () => {
 
     expect(renderedKinds).toContain('interleaved-explore')
     expect(container.textContent).toContain('Deferred work rendered')
+  })
+
+  it('keeps the active work duration from stepping backward when the turn completes', async () => {
+    vi.useFakeTimers()
+    const startedAtMs = Date.UTC(2026, 5, 22, 21, 20)
+    const completedAtMs = startedAtMs + 3200
+    vi.setSystemTime(completedAtMs)
+    const renderWorkItem = (item: AgentEventItem): React.ReactNode => (
+      item.kind === 'assistant' ? <p>{item.text}</p> : <div data-work-item="true">{item.kind}</div>
+    )
+
+    const renderTranscript = (isStreaming: boolean) => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 22, 21, 19)),
+          ]}
+          agentRunEntries={[
+            timedInterleavedWorkRun('run-1', 0, startedAtMs, isStreaming ? undefined : completedAtMs),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderWorkItem}
+          visualStyle="inline-start"
+          isStreaming={isStreaming}
+          suppressEmptyState
+        />,
+      )
+    }
+
+    await act(async () => {
+      renderTranscript(true)
+    })
+
+    expect(container.textContent).toContain('Working for 3s')
+    expect(container.textContent).not.toContain('Working for 4s')
+
+    await act(async () => {
+      renderTranscript(false)
+    })
+
+    expect(container.textContent).toContain('Worked for 3s')
   })
 
   it('renders compaction dividers with the model change divider chrome', async () => {

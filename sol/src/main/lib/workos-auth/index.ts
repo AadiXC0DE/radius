@@ -37,6 +37,14 @@ type WorkOSAuthRuntime = {
   onChanged?: () => void
 }
 
+type WorkOSAuthCallbackOptions = {
+  focusFirstWindowOnSuccess?: boolean
+}
+
+type WorkOSAuthSignInOptions = {
+  focusFirstWindowOnCallback?: boolean
+}
+
 type WorkOSAuthLaunchStrategy = 'native-auth-session' | 'external-browser'
 
 let runtime: WorkOSAuthRuntime = {}
@@ -190,6 +198,7 @@ export async function getWorkOSAuthSession(): Promise<BrowserShellWorkOSAuthSess
 
 export async function signInToWorkOSAuth(
   request: BrowserShellWorkOSAuthSignInRequest = {},
+  options: WorkOSAuthSignInOptions = {},
 ): Promise<BrowserShellWorkOSAuthActionResult> {
   try {
     const provider = request.provider ?? 'authkit'
@@ -234,7 +243,9 @@ export async function signInToWorkOSAuth(
 
     if (nativeResult.type === 'success') {
       finishNativeWorkOSAuthCallbackOwner(nativeResult.callbackUrl)
-      const callbackResult = await handleWorkOSAuthCallbackUrl(nativeResult.callbackUrl)
+      const callbackResult = await handleWorkOSAuthCallbackUrl(nativeResult.callbackUrl, {
+        focusFirstWindowOnSuccess: options.focusFirstWindowOnCallback,
+      })
       authDebug('sign-in:callback-result', {
         success: callbackResult.success,
         error: callbackResult.success ? undefined : callbackResult.error,
@@ -344,13 +355,18 @@ export async function signOutOfWorkOSAuth(): Promise<BrowserShellWorkOSAuthActio
   }
 }
 
-export async function handleWorkOSAuthCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallbackResult> {
+export async function handleWorkOSAuthCallbackUrl(
+  rawUrl: string,
+  options: WorkOSAuthCallbackOptions = {},
+): Promise<WorkOSAuthCallbackResult> {
   authDebug('callback-url:handle', {
     isWorkOSCallback: rawUrl.startsWith(`${WORKOS_AUTH_PROTOCOL}://`),
   })
   const result = await handleCallbackUrl(rawUrl)
   if (result.success) {
-    focusFirstWindow()
+    if (options.focusFirstWindowOnSuccess !== false) {
+      focusFirstWindow()
+    }
     await emitWorkOSAuthChanged()
   } else if (result.retryExternalUrl) {
     authDebug('callback-url:retry-external-browser:start', {
