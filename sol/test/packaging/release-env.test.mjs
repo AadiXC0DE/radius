@@ -17,6 +17,7 @@ test('release env script maps fallback public auth config into Vite main vars', 
     {
       SOL_WORKOS_CLIENT_ID: 'client_test',
       INSPECTOR_API_BASE_URL: 'https://solbrowser.test',
+      TCC_API_KEY: 'tcc_prod_test',
     },
   )
 
@@ -52,6 +53,7 @@ test('release env script fails before building an app without baked auth config'
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /MAIN_VITE_WORKOS_CLIENT_ID/)
   assert.match(result.stderr, /MAIN_VITE_INSPECTOR_API_BASE_URL/)
+  assert.match(result.stderr, /MAIN_VITE_TCC_API_KEY/)
   assert.match(result.stderr, /baked into Sol's Electron main bundle/)
 })
 
@@ -59,6 +61,7 @@ test('release env script rejects invalid backend base URLs', () => {
   const result = runShell(`. "${scriptPath}"`, {
     MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
     MAIN_VITE_INSPECTOR_API_BASE_URL: 'solbrowser.test',
+    MAIN_VITE_TCC_API_KEY: 'tcc_prod_test',
   })
 
   assert.notEqual(result.status, 0)
@@ -71,6 +74,7 @@ test('release env script rejects the Inspector WorkOS client for Sol builds', ()
     SOL_WORKOS_CLIENT_ID: 'client_sol',
     INSPECTOR_WORKOS_CLIENT_ID: 'client_inspector',
     MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://solbrowser.test',
+    MAIN_VITE_TCC_API_KEY: 'tcc_prod_test',
   })
 
   assert.notEqual(result.status, 0)
@@ -84,6 +88,7 @@ test('Mac Studio build uses Sol release env keys for packaged auth config', () =
   assert.match(source, /source sol\/scripts\/prepare-release-env\.sh/)
   assert.match(source, /MAIN_VITE_WORKOS_CLIENT_ID=\$MAIN_VITE_WORKOS_CLIENT_ID/)
   assert.match(source, /MAIN_VITE_INSPECTOR_API_BASE_URL=\$MAIN_VITE_INSPECTOR_API_BASE_URL/)
+  assert.match(source, /MAIN_VITE_TCC_API_KEY=\$TCC_API_KEY/)
   assert.doesNotMatch(source, /WORKOS_CLIENT_ID="\$\(grep "\^WORKOS_CLIENT_ID=/)
   assert.doesNotMatch(source, /API_URL="\$\(grep "\^API_URL=/)
 })

@@ -83,7 +83,11 @@ const alias = buildSolViteAliases({
 // build; when a var is unset the build still succeeds and the packaged app
 // throws at launch instead. Fail the build here so a misconfigured build
 // environment (e.g. ReleaseKit project env vars) can never ship.
-const REQUIRED_MAIN_BUILD_ENV = ['MAIN_VITE_WORKOS_CLIENT_ID', 'MAIN_VITE_INSPECTOR_API_BASE_URL']
+const REQUIRED_MAIN_BUILD_ENV = [
+  'MAIN_VITE_WORKOS_CLIENT_ID',
+  'MAIN_VITE_INSPECTOR_API_BASE_URL',
+  'MAIN_VITE_TCC_API_KEY',
+]
 
 function assertRequiredMainBuildEnv(mode: string): void {
   const fileEnv = loadEnv(mode, __dirname, '')
