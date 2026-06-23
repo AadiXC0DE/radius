@@ -357,6 +357,22 @@ test('browser harness skill hint resolves bundled site skills from the current b
     assert.match(figmaHint, /Source skill path: .*sol\/assets\/default-skills\/figma\/SKILL\.md/)
     assert.match(figmaHint, /Reference files available next to this skill:[\s\S]*sol\/assets\/default-skills\/figma\/references\/dev-mode-read\.md/)
     assert.doesNotMatch(figmaHint, /# GitHub/)
+
+    const linearHint = await buildBrowserHarnessSkillHint(
+      workspaceRoot,
+      makeContext('https://linear.app/acme/issue/ISSUE-0'),
+    )
+
+    assert.match(linearHint, /## Browser Harness Site Skill: linear\.app/)
+    assert.match(linearHint, /# Linear/)
+    assert.match(linearHint, /Source skill path: .*sol\/assets\/default-skills\/linear\/SKILL\.md/)
+    assert.doesNotMatch(linearHint, /# Figma/)
+
+    const nonLinearHint = await buildBrowserHarnessSkillHint(
+      workspaceRoot,
+      makeContext('https://linear.evil.com/acme/issue/ISSUE-0'),
+    )
+    assert.doesNotMatch(nonLinearHint, /## Browser Harness Site Skill: linear\.app/)
   })
 })
 
