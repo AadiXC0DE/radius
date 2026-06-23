@@ -190,11 +190,15 @@ export function ChatSidePanel() {
   }
 
   const isDocked = mode === 'docked'
+  const sideChatSurfaceId = activeConversation?.browserViewContext
+    ? `sidechat:${activeConversation.browserViewContext.id}`
+    : undefined
   const chatSurface = (
     <ChatSurface
       presentation="fullscreen"
       fadeOutContent={isNewChatFading}
       showBranchControls={false}
+      surfaceId={sideChatSurfaceId}
     />
   )
 

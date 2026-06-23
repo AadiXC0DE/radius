@@ -112,4 +112,5 @@ test('Pi prompt rasterizes SVG attachments to PNG and includes SVG source text',
   assert.match(text, /Attached SVG source for icon\.svg/)
   assert.match(text, /<svg_source>/)
   assert.match(text, /<circle cx="12" cy="12" r="10" fill="red"\/>/)
+  assert.doesNotMatch(text, /\[Attached Files\]/)
 })

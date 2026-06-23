@@ -30,7 +30,7 @@ import {
 import { getSearchDetailLabel } from './exploreEventModel'
 import { shimmerTextStyles } from '../styles/shimmerStyles'
 import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUtils'
-import { fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils'
+import { commandOutputToString, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils'
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay'
 import { useToolHostContext } from '../tools/ToolHostContext'
 
@@ -728,8 +728,8 @@ function WorkDetailRow({
 
 function memoryReadContentFromTool(item: ToolItem): string {
   const { success, error, streamingOutput } = extractPayload(item)
-  const stdout = String(success.stdout ?? error.stdout ?? '')
-  const stderr = String(success.stderr ?? error.stderr ?? '')
+  const stdout = commandOutputToString(success.stdout ?? error.stdout)
+  const stderr = commandOutputToString(success.stderr ?? error.stderr)
   const candidates = [
     streamingOutput ||
     fileContentFromToolContent(success.content) ||
@@ -1068,9 +1068,10 @@ function commandOutputFromTool(item: ToolItem): {
 } {
   const { args, success, error, streamingOutput } = extractPayload(item)
   const command = commandFromTool(item) || meaningfulToolLabel(String(args.command ?? args.cmd ?? item.label ?? '')) || 'command'
-  const stdout = String(success.stdout ?? error.stdout ?? '')
-  const stderr = String(success.stderr ?? error.stderr ?? '')
-  const output = streamingOutput || stdout || stderr
+  const stdout = commandOutputToString(success.stdout ?? error.stdout)
+  const stderr = commandOutputToString(success.stderr ?? error.stderr)
+  const content = commandOutputToString(success.content ?? error.content)
+  const output = stdout || stderr || content || commandOutputToString(streamingOutput)
   const successExitCode = typeof success.exitCode === 'number' ? success.exitCode : undefined
   const errorExitCode = typeof error.exitCode === 'number' ? error.exitCode : undefined
   const exitCode = successExitCode ?? errorExitCode

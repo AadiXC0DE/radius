@@ -45,6 +45,7 @@
 #import "bridge/napi/settings_window.inc.mm"
 #import "menus/profile_menu_napi.inc.mm"
 #import "bridge/napi/browser_import.inc.mm"
+#import "menus/extension_actions_menu_napi.inc.mm"
 #import "menus/site_menu_napi.inc.mm"
 #import "bridge/napi/certificate_panel.inc.mm"
 #import "bridge/napi/module_init.inc.mm"

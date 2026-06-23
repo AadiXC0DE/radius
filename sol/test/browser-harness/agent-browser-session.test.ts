@@ -2,7 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { WebContents } from 'electron'
 
-import { AgentBrowserSession, type AgentBrowserSessionDeps } from '../../src/main/features/browser-harness/session/agent-browser-session.ts'
+import {
+  AgentBrowserSession,
+  type AgentBrowserSessionDeps,
+  type CreateOwnedPageOptions,
+} from '../../src/main/features/browser-harness/session/agent-browser-session.ts'
 import { AgentPage } from '../../src/main/features/browser-harness/session/agent-page.ts'
 import { FakeCdp, FakeWebContents, makeHarnessContext } from './helpers/session-fakes.ts'
 
@@ -12,6 +16,7 @@ type Harness = {
   session: AgentBrowserSession
   tracked: Map<number, FakeWebContents>
   createdPages: AgentPage[]
+  createdPageOptions: CreateOwnedPageOptions[]
   releases: Array<{ wcId: number; closeOwned: boolean }>
   noteShellContexts: Array<unknown>
   addTracked: (wc: FakeWebContents) => void
@@ -23,6 +28,7 @@ function makeHarness(): Harness {
   const tracked = new Map<number, FakeWebContents>()
   const browserTabs = new Map<number, FakeWebContents>()
   const createdPages: AgentPage[] = []
+  const createdPageOptions: CreateOwnedPageOptions[] = []
   const releases: Array<{ wcId: number; closeOwned: boolean }> = []
   const noteShellContexts: Array<unknown> = []
   let beforeCreateReturns: (() => Promise<void>) | null = null
@@ -33,6 +39,7 @@ function makeHarness(): Harness {
       noteShellContexts.push(context)
     },
     createOwnedPage: async (options) => {
+      createdPageOptions.push(options)
       const wc = new FakeWebContents(nextOwnedId++, options.url ?? 'about:blank')
       tracked.set(wc.id, wc)
       const page = new AgentPage({
@@ -74,6 +81,7 @@ function makeHarness(): Harness {
     session: new AgentBrowserSession('scope-1::conv-1', deps),
     tracked,
     createdPages,
+    createdPageOptions,
     releases,
     noteShellContexts,
     addTracked: (wc) => tracked.set(wc.id, wc),
@@ -101,6 +109,25 @@ test('side chat seeds the hosting tab as a borrowed active page', async () => {
   assert.equal(harness.createdPages.length, 0)
 })
 
+test('group titles do not move existing context tabs into agent groups', async () => {
+  const harness = makeHarness()
+  const host = new FakeWebContents(7, 'https://example.com/')
+  harness.addTracked(host)
+
+  const context = makeHarnessContext({
+    currentBrowserTab: { tabId: '7', title: 'Example', url: 'https://example.com/' },
+  })
+  const { page, created } = await harness.session.ensureActivePageWithInfo(context, {
+    groupTitle: 'Research task',
+  })
+
+  assert.equal(created, false)
+  assert.equal(page.kind, 'borrowed')
+  assert.equal(page.wc.id, 7)
+  assert.equal(harness.createdPages.length, 0)
+  assert.deepEqual(harness.createdPageOptions, [])
+})
+
 test('fullscreen chat refuses the chat surface and creates an owned page', async () => {
   const harness = makeHarness()
   const chatHost = new FakeWebContents(5, CHAT_SURFACE_URL)
@@ -116,6 +143,21 @@ test('fullscreen chat refuses the chat surface and creates an owned page', async
   assert.equal(page.kind, 'owned')
   assert.notEqual(page.wc.id, 5)
   assert.equal(harness.session.activePage, page)
+})
+
+test('created owned pages carry the requested agent task group title', async () => {
+  const harness = makeHarness()
+
+  const { page, created } = await harness.session.ensureActivePageWithInfo(
+    makeHarnessContext({
+      currentBrowserTab: { tabId: '5', title: 'New Chat', url: CHAT_SURFACE_URL },
+    }),
+    { groupTitle: 'DMV appointment research' },
+  )
+
+  assert.equal(created, true)
+  assert.equal(page.kind, 'owned')
+  assert.deepEqual(harness.createdPageOptions, [{ groupTitle: 'DMV appointment research' }])
 })
 
 test('owned active page identity survives turn end and context drift', async () => {
@@ -183,19 +225,23 @@ test('releasePage unbinds and releases renderer-managed tab UI without closing b
   assert.deepEqual(harness.releases, [{ wcId: 22, closeOwned: false }])
 })
 
-test('turn-end release clears only claimed borrowed tabs', async () => {
+test('turn-end release clears borrowed and owned tab indicators without closing owned tabs', async () => {
   const harness = makeHarness()
   const userTab = new FakeWebContents(23, 'https://docs.example/')
   harness.addTracked(userTab)
   harness.session.bindWebContents(userTab.asWebContents(), { rendererManaged: true })
   const owned = await harness.session.createPage({}, makeHarnessContext({}))
 
-  const released = await harness.session.releaseBorrowedRendererManagedPages(makeHarnessContext({}))
+  const released = await harness.session.releaseAgentControlledTabsAtTurnEnd(makeHarnessContext({}))
 
-  assert.equal(released, 1)
-  assert.deepEqual(harness.releases, [{ wcId: 23, closeOwned: false }])
+  assert.equal(released, 2)
+  assert.deepEqual(harness.releases, [
+    { wcId: 23, closeOwned: false },
+    { wcId: owned.wc.id, closeOwned: false },
+  ])
   assert.equal(harness.session.activePage, owned)
   assert.equal(harness.session.pages.has(owned.wc.id), true)
+  assert.equal(owned.rendererManaged, false)
 })
 
 test('dispose on conversation-deleted closes owned pages; closed hands them to the user', async () => {

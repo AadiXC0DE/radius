@@ -46,9 +46,11 @@ export async function runCode(
   context: SolAgentHostBrowserHarnessContext | undefined,
   input: unknown,
 ): Promise<Record<string, unknown>> {
-  const { code, timeoutMs } = parseBrowserRunInput(input)
+  const { code, timeoutMs, groupTitle } = parseBrowserRunInput(input)
   const beforeTargets = getTargetSnapshots(context)
-  const { page, created } = await browserSessions.for(context).ensureActivePageWithInfo(context)
+  const { page, created } = await browserSessions.for(context).ensureActivePageWithInfo(context, {
+    ...(groupTitle ? { groupTitle } : {}),
+  })
   const wc = page.wc
   const workspaceRoot = getBrowserHarnessWorkspaceRoot(app.getPath('userData'), context)
   const helpers = await loadBrowserHarnessHelperModules(workspaceRoot)

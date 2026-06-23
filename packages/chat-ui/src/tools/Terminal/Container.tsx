@@ -3,6 +3,7 @@ import * as React from 'react'
 import { TerminalToolPresentation } from './Presentation'
 import type { ToolItem } from '@inspector/chat-core'
 import { useToolHostContext } from '../ToolHostContext'
+import { commandOutputToString } from '../../helpers/toolViewUtils'
 
 export const TerminalTool: React.FC<{ item: ToolItem; payload: any }> = ({ item, payload }) => {
   const { isGlobalStreaming, shimmerStyle } = useToolHostContext()
@@ -14,16 +15,17 @@ export const TerminalTool: React.FC<{ item: ToolItem; payload: any }> = ({ item,
   const success = result?.success
   const error = result?.error
   const hasError = Boolean(error)
-  const streamingOutput: string = payload?.streamingOutput ?? ''
+  const streamingOutput = commandOutputToString(payload?.streamingOutput)
   const command: string =
     success?.command ??
     args.command ??
     (Array.isArray(args.simpleCommands) ? args.simpleCommands.join(' ') : '') ??
     ''
-  const stdout: string = success?.stdout ?? error?.stdout ?? ''
-  const stderr: string = success?.stderr ?? error?.stderr ?? ''
+  const stdout = commandOutputToString(success?.stdout ?? error?.stdout)
+  const stderr = commandOutputToString(success?.stderr ?? error?.stderr)
+  const content = commandOutputToString(success?.content ?? error?.content)
 
-  const output = active ? streamingOutput : (stdout || stderr || streamingOutput || '')
+  const output = active ? streamingOutput : (stdout || stderr || content || streamingOutput || '')
 
   return (
     <TerminalToolPresentation

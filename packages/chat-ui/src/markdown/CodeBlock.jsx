@@ -37,7 +37,7 @@ function normalizeLanguage(language) {
         return 'bash';
     return trimmed;
 }
-export function CodeBlock({ code, language, wrapLongLines = false, className, customStyle, getLineProps, }) {
+export function CodeBlock({ code, language, wrapLongLines = false, className, containerClassName = 'my-1.5', customStyle, getLineProps, }) {
     const isDarkMode = useIsDarkMode();
     const mergedStyle = React.useMemo(() => {
         const base = {
@@ -55,7 +55,7 @@ export function CodeBlock({ code, language, wrapLongLines = false, className, cu
         return { ...base, ...customStyle };
     }, [customStyle]);
     const lines = React.useMemo(() => code.split('\n'), [code]);
-    return (<div className="my-1.5">
+    return (<div className={containerClassName}>
       <pre className={className} style={{
             ...mergedStyle,
             whiteSpace: wrapLongLines ? 'pre-wrap' : 'pre',
@@ -63,7 +63,7 @@ export function CodeBlock({ code, language, wrapLongLines = false, className, cu
         }} data-language={normalizeLanguage(language)}>
         <code style={{
             fontFamily: 'SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-            fontSize: '0.75rem',
+            fontSize: 'inherit',
         }}>
           {getLineProps
             ? lines.map((line, index) => (<div key={index} {...getLineProps(index + 1, isDarkMode)}>

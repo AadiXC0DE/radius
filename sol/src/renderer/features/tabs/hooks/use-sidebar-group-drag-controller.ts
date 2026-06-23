@@ -21,6 +21,12 @@ type UseSidebarGroupDragControllerOptions = {
   readGroupClientRect: (groupId: string) => DOMRect | null
 }
 
+export function shouldBlockSidebarGroupDragForManagedGroup(
+  group: Pick<TabGroup, 'kind' | 'managed' | 'pinned'>,
+): boolean {
+  return group.managed === true && group.kind !== 'agent' && group.pinned !== true
+}
+
 function findBlockSourceOrderIndex(
   items: readonly { id: string; tabIds: readonly number[] }[],
   itemId: string,
@@ -50,10 +56,9 @@ export function useSidebarGroupDragController({
         return
       }
       // Managed project groups are durable projections of conversation
-      // membership. Non-pinned managed groups still should not reorder via
-      // ordinary normal-list drags, but pinned managed groups participate in
-      // the pinned group section order.
-      if (group.managed && !group.pinned) {
+      // membership. Agent task groups are also managed, but they are transient
+      // working UI and should still reorder like ordinary tab groups.
+      if (shouldBlockSidebarGroupDragForManagedGroup(group)) {
         logSidebarDragDebug('group-drag:pointerdown:ignored-managed', {
           groupId: group.id,
           kind: group.kind ?? null,

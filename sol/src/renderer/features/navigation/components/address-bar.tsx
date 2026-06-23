@@ -9,6 +9,7 @@ import {
 } from '@renderer/features/navigation/lib/url'
 import {
   describeSearchError,
+  logOmniboxKeywordDebug,
   logSearchDebug,
 } from '@renderer/features/navigation/lib/search-debug-log'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
@@ -31,6 +32,7 @@ import type { SiteMenuAction } from '@shared/site-menu/contracts'
 import type {
   OmnibarOverlayShowResponse,
   OmnibarOverlayScope,
+  OmnibarOverlaySelectedSuggestion,
   OmnibarOverlaySelection,
   OmnibarSuggestionSessionState,
   OmnibarOverlaySuggestion,
@@ -157,6 +159,13 @@ function isOpenTabSuggestion(
 
 function isExtensionKeywordSuggestion(type: string | undefined): boolean {
   return type === 'extension-keyword' || type === 'extension-keyword-suggestion'
+}
+
+function isExtensionOmniboxSuggestion(
+  suggestion: Pick<OmnibarOverlaySuggestion, 'type' | 'provider'> | undefined,
+): boolean {
+  return suggestion?.provider === 'extension-omnibox' ||
+    isExtensionKeywordSuggestion(suggestion?.type)
 }
 
 function isEntitySuggestion(item: { type?: string; entityId?: string; websiteUri?: string }): boolean {
@@ -344,6 +353,79 @@ type OmniboxSelectionChangedEvent = {
   selection: OmniboxSessionSelection
 }
 
+function keywordDebugString(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  return value.length > 120 ? `${value.slice(0, 117)}...` : value
+}
+
+function summarizeKeywordDebugMode(
+  mode: NativeKeywordModeState | null | undefined,
+): Record<string, unknown> | null {
+  if (!mode) return null
+  return {
+    entryMethod: mode.entryMethod,
+    prefix: mode.prefix,
+    label: mode.label,
+  }
+}
+
+function summarizeNativeSuggestionForKeywordDebug(
+  item: OmniboxSuggestionResult['suggestions'][number],
+  index: number,
+): Record<string, unknown> {
+  return {
+    index,
+    type: item.type,
+    provider: item.provider,
+    keyword: item.keyword,
+    keywordMode: item.keywordMode,
+    keywordHint: item.keywordHint,
+    keywordPlaceholder: keywordDebugString(item.keywordPlaceholder),
+    contents: keywordDebugString(item.contents),
+    description: keywordDebugString(item.description),
+    fillIntoEdit: keywordDebugString(item.fillIntoEdit),
+    allowedToBeDefaultMatch: item.allowedToBeDefaultMatch,
+    nativeLineIndex: item.nativeLineIndex,
+    fromPrevious: item.fromPrevious,
+  }
+}
+
+function summarizeOverlaySuggestionForKeywordDebug(
+  suggestion: OmnibarOverlaySuggestion,
+  index: number,
+): Record<string, unknown> {
+  return {
+    index,
+    id: suggestion.id,
+    type: suggestion.type,
+    provider: suggestion.provider,
+    title: keywordDebugString(suggestion.title),
+    subtitle: keywordDebugString(suggestion.subtitle),
+    keyword: suggestion.keyword,
+    keywordMode: suggestion.keywordMode,
+    keywordHint: suggestion.keywordHint,
+    keywordPlaceholder: keywordDebugString(suggestion.keywordPlaceholder),
+    fillIntoEdit: keywordDebugString(suggestion.fillIntoEdit),
+    allowedToBeDefaultMatch: suggestion.allowedToBeDefaultMatch,
+    nativeLineIndex: suggestion.nativeLineIndex,
+    fromPrevious: suggestion.fromPrevious,
+  }
+}
+
+function summarizeSelectedSuggestionForKeywordDebug(
+  suggestion: OmnibarOverlaySelectedSuggestion | null | undefined,
+): Record<string, unknown> | null {
+  if (!suggestion) return null
+  return {
+    id: suggestion.id,
+    index: suggestion.index,
+    type: suggestion.type,
+    fillIntoEdit: keywordDebugString(suggestion.fillIntoEdit),
+    nativeLineIndex: suggestion.nativeLineIndex,
+    actionIndex: suggestion.actionIndex,
+  }
+}
+
 function normalizeSuggestionMatchUrl(value: string | undefined): string {
   const trimmed = String(value ?? '').trim()
   if (!trimmed) return ''
@@ -391,16 +473,68 @@ function keywordHintForValue(
   suggestions: readonly OmnibarOverlaySuggestion[],
 ): OmnibarOverlaySuggestion | null {
   if (!value) return null
-  return suggestions.find((suggestion) => {
-    if (!suggestion.keywordHint) return false
-    if (suggestion.fillIntoEdit && suggestion.fillIntoEdit === value) return true
-    return Boolean(suggestion.keyword && `${suggestion.keyword} ` === value)
-  }) ?? null
+  const candidates = suggestions.filter((suggestion) =>
+    keywordHintMatchesValue(value, suggestion))
+  const chosen = candidates.find(isExtensionOmniboxSuggestion) ?? candidates[0] ?? null
+  if (value.endsWith(' ')) {
+    logOmniboxKeywordDebug('address-bar.keyword-hint-candidates', 'matched cached keyword hints', {
+      value,
+      candidates: candidates.map((suggestion, index) =>
+        summarizeOverlaySuggestionForKeywordDebug(suggestion, index)),
+      chosen: chosen
+        ? summarizeOverlaySuggestionForKeywordDebug(chosen, candidates.indexOf(chosen))
+        : null,
+    })
+  }
+  return chosen
+}
+
+function keywordHintMatchesValue(
+  value: string,
+  suggestion: OmnibarOverlaySuggestion,
+): boolean {
+  if (!suggestion.keywordHint) return false
+  const normalizedValue = value.toLowerCase()
+  const normalizedPrefix = value.trim().toLowerCase()
+  const normalizedKeyword = suggestion.keyword?.trim().toLowerCase()
+  if (!normalizedPrefix || !normalizedKeyword) return false
+  if (`${normalizedKeyword} ` === normalizedValue) return true
+  return suggestion.fillIntoEdit === value && normalizedKeyword === normalizedPrefix
+}
+
+function shouldProbeNativeSpaceKeywordMode(input: string): boolean {
+  const trimmed = input.trim()
+  return input.endsWith(' ') && trimmed.length > 0 && !trimmed.includes(' ')
+}
+
+function extensionOmniboxScopeLabelForSuggestion(
+  suggestion: OmnibarOverlaySuggestion,
+): string | null {
+  if (!isExtensionOmniboxSuggestion(suggestion)) return null
+  const subtitleHint = suggestion.subtitle?.match(/^Press Tab to search\s+(.+)$/i)?.[1]?.trim()
+  if (subtitleHint) return subtitleHint
+  const subtitle = suggestion.subtitle?.trim()
+  const keyword = suggestion.keyword?.trim()
+  if (subtitle && subtitle.toLowerCase() !== keyword?.toLowerCase()) {
+    return subtitle
+  }
+  const placeholder = suggestion.keywordPlaceholder?.trim()
+  if (placeholder && placeholder.toLowerCase() !== keyword?.toLowerCase()) {
+    return placeholder
+  }
+  return null
 }
 
 function keywordScopeSubjectForSuggestion(
   suggestion: OmnibarOverlaySuggestion,
 ): string {
+  const titleSearchTarget = suggestion.title
+    .match(/^Search(?:\s+for(?:\s+.*?)?)?\s+on\s+(.+)$/i)?.[1]
+    ?.trim()
+  if (titleSearchTarget) {
+    return titleSearchTarget.replace(/\s+Search$/i, '').trim() || titleSearchTarget
+  }
+
   const builtInKeywordLabels: Record<string, string> = {
     '@bookmark': 'Bookmarks',
     '@bookmarks': 'Bookmarks',
@@ -413,7 +547,13 @@ function keywordScopeSubjectForSuggestion(
     ? builtInKeywordLabels[suggestion.keyword.trim().toLowerCase()]
     : undefined
   const subtitleHint = suggestion.subtitle?.match(/^Press Tab to search\s+(.+)$/i)?.[1]
+  const extensionLabel = isExtensionOmniboxSuggestion(suggestion) &&
+    suggestion.subtitle &&
+    suggestion.subtitle.trim().toLowerCase() !== suggestion.keyword?.trim().toLowerCase()
+    ? (subtitleHint || suggestion.subtitle)
+    : undefined
   const raw = (
+    extensionLabel ||
     suggestion.keywordPlaceholder ||
     keywordLabel ||
     subtitleHint ||
@@ -428,6 +568,8 @@ function keywordScopeSubjectForSuggestion(
 function keywordScopeLabelForSuggestion(
   suggestion: OmnibarOverlaySuggestion,
 ): string {
+  const extensionLabel = extensionOmniboxScopeLabelForSuggestion(suggestion)
+  if (extensionLabel) return extensionLabel
   const subject = keywordScopeSubjectForSuggestion(suggestion)
   return /^Search\s+/i.test(subject) ? subject : `Search ${subject}`
 }
@@ -441,11 +583,22 @@ function keywordModeForValue(
   value: string,
   suggestions: readonly OmnibarOverlaySuggestion[],
 ): NativeKeywordModeState | null {
+  const prefix = value.trim()
+  const nativeKeywordModeSuggestion = shouldProbeNativeSpaceKeywordMode(value)
+    ? keywordModeSuggestionForPrefix(suggestions, prefix)
+    : null
+  if (nativeKeywordModeSuggestion) {
+    return {
+      entryMethod: 'space-at-end',
+      prefix,
+      label: keywordScopeLabelForSuggestion(nativeKeywordModeSuggestion),
+    }
+  }
   const keywordHint = keywordHintForValue(value, suggestions)
   if (!keywordHint) return null
   return {
     entryMethod: 'tab',
-    prefix: value.trim(),
+    prefix,
     label: keywordScopeLabelForSuggestion(keywordHint),
   }
 }
@@ -477,6 +630,25 @@ function overlayScopeForKeywordMode(
 function keywordModeStateKey(keywordMode: NativeKeywordModeState | null): string {
   if (!keywordMode) return ''
   return `${keywordMode.entryMethod}\u0000${keywordMode.prefix}\u0000${keywordMode.label}`
+}
+
+function keywordModeSuggestionMatchesPrefix(
+  suggestion: OmnibarOverlaySuggestion,
+  prefix: string,
+): boolean {
+  const normalizedPrefix = prefix.trim().toLowerCase()
+  if (!normalizedPrefix || !suggestion.keywordMode) return false
+  return suggestion.keyword?.trim().toLowerCase() === normalizedPrefix
+}
+
+function keywordModeSuggestionForPrefix(
+  suggestions: readonly OmnibarOverlaySuggestion[],
+  prefix: string,
+): OmnibarOverlaySuggestion | null {
+  const candidates = suggestions.filter((candidate) =>
+    candidate.type !== 'keyword-scope-placeholder' &&
+    keywordModeSuggestionMatchesPrefix(candidate, prefix))
+  return candidates.find(isExtensionOmniboxSuggestion) ?? candidates[0] ?? null
 }
 
 function overlayPayloadSignature(
@@ -1120,6 +1292,124 @@ function AddressBar({
     nativeSuggestionByUrlRef.current = indexSuggestionsByUrl(suggestions)
   }, [])
 
+  const refreshNativeKeywordModeLabelFromSuggestions = useCallback((
+    suggestions: readonly OmnibarOverlaySuggestion[],
+  ): boolean => {
+    const keywordMode = nativeKeywordModeRef.current
+    if (!keywordMode) return false
+    const suggestion = keywordModeSuggestionForPrefix(suggestions, keywordMode.prefix)
+    if (!suggestion) return false
+    const label = keywordScopeLabelForSuggestion(suggestion)
+    if (!label || label === keywordMode.label) return false
+    nativeKeywordModeRef.current = {
+      ...keywordMode,
+      label,
+    }
+    return true
+  }, [])
+
+  const adoptNativeKeywordModeFromSuggestions = useCallback((
+    input: string,
+    suggestions: readonly OmnibarOverlaySuggestion[],
+  ): boolean => {
+    const prefix = input.trim()
+    const activeKeywordMode = nativeKeywordModeRef.current
+    const activePrefix = activeKeywordMode?.prefix.trim().toLowerCase()
+    const normalizedPrefix = prefix.toLowerCase()
+    const canAdoptSpaceKeyword =
+      keywordSpaceTriggeringEnabledRef.current &&
+      shouldProbeNativeSpaceKeywordMode(input)
+    const shouldLog = canAdoptSpaceKeyword || Boolean(activeKeywordMode)
+    if (!canAdoptSpaceKeyword && activePrefix !== normalizedPrefix) {
+      if (shouldLog) {
+        logOmniboxKeywordDebug('address-bar.keyword-adopt', 'skipped native keyword adoption', {
+          input,
+          prefix,
+          activeKeywordMode: summarizeKeywordDebugMode(activeKeywordMode),
+          keywordSpaceTriggeringEnabled: keywordSpaceTriggeringEnabledRef.current,
+          reason: 'input is neither a space keyword probe nor active keyword prefix',
+        })
+      }
+      return false
+    }
+    const suggestion = keywordModeSuggestionForPrefix(suggestions, prefix)
+    if (!suggestion) {
+      if (shouldLog) {
+        logOmniboxKeywordDebug('address-bar.keyword-adopt', 'no native keyword-mode suggestion for prefix', {
+          input,
+          prefix,
+          activeKeywordMode: summarizeKeywordDebugMode(activeKeywordMode),
+          keywordSpaceTriggeringEnabled: keywordSpaceTriggeringEnabledRef.current,
+          suggestions: suggestions.map((candidate, index) =>
+            summarizeOverlaySuggestionForKeywordDebug(candidate, index)),
+        })
+      }
+      return false
+    }
+    const entryMethod =
+      activeKeywordMode && activePrefix === normalizedPrefix
+        ? activeKeywordMode.entryMethod
+        : 'space-at-end'
+    const nextKeywordMode: NativeKeywordModeState = {
+      entryMethod,
+      prefix,
+      label: keywordScopeLabelForSuggestion(suggestion),
+    }
+    if (keywordModeStateKey(activeKeywordMode) === keywordModeStateKey(nextKeywordMode)) {
+      if (shouldLog) {
+        logOmniboxKeywordDebug('address-bar.keyword-adopt', 'native keyword mode already current', {
+          input,
+          prefix,
+          activeKeywordMode: summarizeKeywordDebugMode(activeKeywordMode),
+          suggestion: summarizeOverlaySuggestionForKeywordDebug(suggestion, suggestions.indexOf(suggestion)),
+        })
+      }
+      return false
+    }
+    nativeKeywordModeRef.current = nextKeywordMode
+    logOmniboxKeywordDebug('address-bar.keyword-adopt', 'adopted native keyword mode from suggestions', {
+      input,
+      prefix,
+      previousKeywordMode: summarizeKeywordDebugMode(activeKeywordMode),
+      nextKeywordMode: summarizeKeywordDebugMode(nextKeywordMode),
+      suggestion: summarizeOverlaySuggestionForKeywordDebug(suggestion, suggestions.indexOf(suggestion)),
+    })
+    return true
+  }, [])
+
+  const syncNativeKeywordModeFromSuggestions = useCallback((
+    input: string,
+    promptId: string,
+    suggestions: OmnibarOverlaySuggestion[],
+  ): OmnibarOverlaySuggestion[] => {
+    const beforeKeywordMode = nativeKeywordModeRef.current
+    const adopted = adoptNativeKeywordModeFromSuggestions(input, suggestions)
+    const refreshed = refreshNativeKeywordModeLabelFromSuggestions(suggestions)
+    if (!adopted && !refreshed) return suggestions
+    const nextSuggestions = applyKeywordScopePrimer(
+      suggestions,
+      promptId,
+      input,
+      nativeKeywordModeRef.current,
+    )
+    logOmniboxKeywordDebug('address-bar.keyword-sync', 'rebuilt suggestions after keyword mode sync', {
+      promptId,
+      input,
+      adopted,
+      refreshed,
+      beforeKeywordMode: summarizeKeywordDebugMode(beforeKeywordMode),
+      afterKeywordMode: summarizeKeywordDebugMode(nativeKeywordModeRef.current),
+      beforeRows: suggestions.map((suggestion, index) =>
+        summarizeOverlaySuggestionForKeywordDebug(suggestion, index)),
+      afterRows: nextSuggestions.map((suggestion, index) =>
+        summarizeOverlaySuggestionForKeywordDebug(suggestion, index)),
+    })
+    return nextSuggestions
+  }, [
+    adoptNativeKeywordModeFromSuggestions,
+    refreshNativeKeywordModeLabelFromSuggestions,
+  ])
+
   const updateNativeOmnibarOverlay = useCallback((
     promptId: string,
     suggestions: OmnibarOverlaySuggestion[],
@@ -1276,11 +1566,31 @@ function AddressBar({
   ): OmniboxSuggestParams => {
     const focusType = options.focusType ?? (input ? 'typed' : 'zero-suggest')
     const keywordMode = nativeKeywordModeRef.current
-    const keywordModeEntryMethod =
+    const activeKeywordModeEntryMethod =
       keywordMode && input.startsWith(keywordMode.prefix)
         ? keywordMode.entryMethod
         : undefined
-    const suppressKeyword = !keywordModeEntryMethod
+    const shouldProbeSpaceKeyword =
+      !activeKeywordModeEntryMethod &&
+      keywordSpaceTriggeringEnabledRef.current &&
+      shouldProbeNativeSpaceKeywordMode(input)
+    const keywordModeEntryMethod =
+      activeKeywordModeEntryMethod ??
+      (shouldProbeSpaceKeyword ? 'space-at-end' : undefined)
+    const preferKeyword = Boolean(keywordModeEntryMethod)
+    if (shouldProbeSpaceKeyword || keywordModeEntryMethod) {
+      logOmniboxKeywordDebug('address-bar.keyword-suggest-params', 'building native suggest params', {
+        input,
+        focusType,
+        keywordMode: summarizeKeywordDebugMode(keywordMode),
+        activeKeywordModeEntryMethod,
+        shouldProbeSpaceKeyword,
+        keywordModeEntryMethod,
+        preferKeyword,
+        preventInlineAutocomplete:
+          options.preventInlineAutocomplete === true || Boolean(keywordModeEntryMethod),
+      })
+    }
     return {
       input,
       cursorPosition: input.length,
@@ -1288,7 +1598,7 @@ function AddressBar({
       currentUrl: url,
       preventInlineAutocomplete:
         options.preventInlineAutocomplete === true || Boolean(keywordModeEntryMethod),
-      preferKeyword: !suppressKeyword,
+      preferKeyword,
       allowExactKeywordMatch: true,
       waitForDone: focusType === 'zero-suggest',
       maxResults: NATIVE_OMNIBOX_RESULT_BATCH_SIZE,
@@ -1338,7 +1648,11 @@ function AddressBar({
         searchHistoryProvider &&
         searchHistoryText,
       )
-      const keywordLabel = item.keywordPlaceholder || item.description || item.keyword
+      const isExtensionOmniboxItem = item.provider === 'extension-omnibox' ||
+        isExtensionKeywordSuggestion(item.type)
+      const keywordLabel = isExtensionOmniboxItem
+        ? item.description || item.keywordPlaceholder || item.keyword
+        : item.keywordPlaceholder || item.description || item.keyword
       const actionHint = item.actionHints?.find((hint) => hint.trim().length > 0) ||
         item.takeoverActionHint
       const primaryImageUrl = item.imageUrl || item.iconUrl
@@ -1523,8 +1837,32 @@ function AddressBar({
         count: result.suggestions.length,
         types: result.suggestions.slice(0, MAX_OMNIBAR_SUGGESTION_ROWS).map((item) => item.type),
       })
-      const finalSuggestions = await mapNativeSuggestionResult(result, input, promptId)
+      if (shouldProbeNativeSpaceKeywordMode(input) || nativeKeywordModeRef.current) {
+        logOmniboxKeywordDebug('address-bar.native-suggest-result', 'native suggest returned keyword candidates', {
+          promptId,
+          input,
+          done: result.done,
+          requestId: result.requestId,
+          defaultIndex: result.defaultIndex,
+          selection: result.selection,
+          keywordSpaceTriggeringEnabled: result.keywordSpaceTriggeringEnabled,
+          activeKeywordMode: summarizeKeywordDebugMode(nativeKeywordModeRef.current),
+          rows: result.suggestions.map((item, index) =>
+            summarizeNativeSuggestionForKeywordDebug(item, index)),
+        })
+      }
+      let finalSuggestions = await mapNativeSuggestionResult(result, input, promptId)
       if (!isCurrentRequest()) return null
+      finalSuggestions = syncNativeKeywordModeFromSuggestions(input, promptId, finalSuggestions)
+      if (shouldProbeNativeSpaceKeywordMode(input) || nativeKeywordModeRef.current) {
+        logOmniboxKeywordDebug('address-bar.native-final-suggestions', 'mapped suggestions ready for overlay', {
+          promptId,
+          input,
+          keywordMode: summarizeKeywordDebugMode(nativeKeywordModeRef.current),
+          rows: finalSuggestions.map((suggestion, index) =>
+            summarizeOverlaySuggestionForKeywordDebug(suggestion, index)),
+        })
+      }
       storeNativeSuggestions(finalSuggestions)
       return finalSuggestions
     },
@@ -1533,6 +1871,7 @@ function AddressBar({
       buildNativeSuggestParams,
       mapNativeSuggestionResult,
       storeNativeSuggestions,
+      syncNativeKeywordModeFromSuggestions,
       webContents,
     ],
   )
@@ -1677,6 +2016,21 @@ function AddressBar({
               done: event.result.done,
               types: event.result.suggestions.slice(0, MAX_OMNIBAR_SUGGESTION_ROWS).map((item) => item.type),
             })
+            if (shouldProbeNativeSpaceKeywordMode(resultInput) || nativeKeywordModeRef.current) {
+              logOmniboxKeywordDebug('address-bar.session-result', 'native session returned keyword candidates', {
+                promptId,
+                sessionId,
+                input: resultInput,
+                done: event.result.done,
+                requestId: event.result.requestId,
+                defaultIndex: event.result.defaultIndex,
+                selection: event.result.selection,
+                keywordSpaceTriggeringEnabled: event.result.keywordSpaceTriggeringEnabled,
+                activeKeywordMode: summarizeKeywordDebugMode(nativeKeywordModeRef.current),
+                rows: event.result.suggestions.map((item, index) =>
+                  summarizeNativeSuggestionForKeywordDebug(item, index)),
+              })
+            }
             const localScopedSuggestions = buildLocalScopedSuggestions(promptId, resultInput)
             if (localScopedSuggestions !== null) {
               storeNativeSuggestions(localScopedSuggestions)
@@ -1686,7 +2040,7 @@ function AddressBar({
               })
               return
             }
-            const next = await mapNativeSuggestionResult(event.result, resultInput, promptId, {
+            let next = await mapNativeSuggestionResult(event.result, resultInput, promptId, {
               preserveNativeAuthority: true,
             })
             if (
@@ -1695,6 +2049,17 @@ function AddressBar({
               latestQueryRef.current !== resultInput.trim()
             ) {
               return
+            }
+            next = syncNativeKeywordModeFromSuggestions(resultInput, promptId, next)
+            if (shouldProbeNativeSpaceKeywordMode(resultInput) || nativeKeywordModeRef.current) {
+              logOmniboxKeywordDebug('address-bar.session-final-suggestions', 'mapped session suggestions ready for overlay', {
+                promptId,
+                sessionId,
+                input: resultInput,
+                keywordMode: summarizeKeywordDebugMode(nativeKeywordModeRef.current),
+                rows: next.map((suggestion, index) =>
+                  summarizeOverlaySuggestionForKeywordDebug(suggestion, index)),
+              })
             }
             storeNativeSuggestions(next)
             await updateNativeOmnibarOverlay(promptId, next, {
@@ -1735,6 +2100,7 @@ function AddressBar({
     mapNativeSuggestionResult,
     requestNativeOmnibarUpdate,
     storeNativeSuggestions,
+    syncNativeKeywordModeFromSuggestions,
     updateNativeOmnibarOverlay,
     updateNativeOmniboxSessionInput,
     url,
@@ -2101,8 +2467,8 @@ function AddressBar({
         }
         setNativeOmniboxSessionSelection({
           line: event.selectedSuggestion?.nativeLineIndex ?? event.selectedSuggestion?.index ?? -1,
-          actionIndex: 0,
-          state: 'normal',
+          actionIndex: event.selectedSuggestion.actionIndex ?? 0,
+          state: event.selectedSuggestion.actionIndex !== undefined ? 'action' : 'normal',
           matchId: event.selectedSuggestion.id,
         })
         return
@@ -2161,7 +2527,8 @@ function AddressBar({
       const trimmedNextValue = nextValue.trim()
       latestQueryRef.current = trimmedNextValue
       latestOmnibarInputRef.current = nextValue
-      const previousKeywordModeKey = keywordModeStateKey(nativeKeywordModeRef.current)
+      const previousKeywordMode = nativeKeywordModeRef.current
+      const previousKeywordModeKey = keywordModeStateKey(previousKeywordMode)
       const keywordMode = keywordModeForValue(nextValue, nativeSuggestionsRef.current)
       const keywordModePrefix = keywordModePrefixForValue(nextValue, nativeSuggestionsRef.current)
       if (
@@ -2202,6 +2569,31 @@ function AddressBar({
       }
       const keywordModeChanged =
         previousKeywordModeKey !== keywordModeStateKey(nativeKeywordModeRef.current)
+      if (
+        nextValue.endsWith(' ') ||
+        previousKeywordMode ||
+        nativeKeywordModeRef.current ||
+        keywordMode ||
+        keywordModePrefix
+      ) {
+        logOmniboxKeywordDebug('address-bar.overlay-input', 'processed native overlay input event', {
+          promptId,
+          type: event.type ?? 'input',
+          value: nextValue,
+          trimmedValue: trimmedNextValue,
+          keywordHintActivated: event.keywordHintActivated === true,
+          preventInlineAutocomplete: event.preventInlineAutocomplete === true,
+          selectedSuggestion: summarizeSelectedSuggestionForKeywordDebug(event.selectedSuggestion),
+          keywordSpaceTriggeringEnabled: keywordSpaceTriggeringEnabledRef.current,
+          previousKeywordMode: summarizeKeywordDebugMode(previousKeywordMode),
+          cachedKeywordMode: summarizeKeywordDebugMode(keywordMode),
+          cachedKeywordModePrefix: keywordModePrefix,
+          nextKeywordMode: summarizeKeywordDebugMode(nativeKeywordModeRef.current),
+          keywordModeChanged,
+          cachedRows: nativeSuggestionsRef.current.map((suggestion, index) =>
+            summarizeOverlaySuggestionForKeywordDebug(suggestion, index)),
+        })
+      }
       latestOmnibarInputVersionRef.current += 1
       const inputVersion = latestOmnibarInputVersionRef.current
       if (!trimmedNextValue) {
@@ -2326,6 +2718,7 @@ function AddressBar({
           nativeSuggestionByUrlRef.current,
         )
         const selectedSuggestion = selectedNativeSuggestion.suggestion
+        const selectedActionIndex = response.selectedSuggestion?.actionIndex
         const activeKeywordPrefix =
           (nativeKeywordModeRef.current as NativeKeywordModeState | null)?.prefix
         const localSubmissionScope = parseLocalOmnibarScopeInput(
@@ -2380,8 +2773,8 @@ function AddressBar({
         ) {
           setNativeOmniboxSessionSelection({
             line: nativeLineIndex,
-            actionIndex: 0,
-            state: 'normal',
+            actionIndex: selectedActionIndex ?? 0,
+            state: selectedActionIndex !== undefined ? 'action' : 'normal',
             matchId: selectedSuggestion.id,
           })
         }
@@ -2392,6 +2785,25 @@ function AddressBar({
           } catch (error) {
             console.warn('[address-bar] native omnibox selection recording failed', error)
           }
+        }
+        if (selectedActionIndex !== undefined && selectionPayload) {
+          if (!omnibox?.executeAction) {
+            console.warn('[address-bar] native omnibox action is unavailable')
+            return true
+          }
+          const actionResult = await omnibox.executeAction({
+            ...selectionPayload,
+            actionIndex: selectedActionIndex,
+          })
+          if (actionResult.handled) {
+            await recordSelectionSafely()
+            if (actionResult.command) {
+              await handleNativeOmniboxActionCommand(actionResult.command)
+            }
+            return true
+          }
+          console.warn('[address-bar] native omnibox action was not handled', actionResult.error)
+          return true
         }
         if (
           selectedSuggestion?.hasTakeoverAction &&

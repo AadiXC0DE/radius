@@ -3,6 +3,7 @@ export const DRAFT_INPUT_PERSIST_DELAY_MS = 250
 export interface DraftInputPersistenceIdentity {
   scopeId: string
   conversationId: string
+  surfaceId?: string
 }
 
 interface CreateDraftInputPersistenceOptions {
@@ -18,6 +19,7 @@ function cloneIdentity(identity: DraftInputPersistenceIdentity): DraftInputPersi
   return {
     scopeId: identity.scopeId,
     conversationId: identity.conversationId,
+    ...(identity.surfaceId ? { surfaceId: identity.surfaceId } : {}),
   }
 }
 
@@ -29,7 +31,8 @@ function sameIdentity(
     first &&
       second &&
       first.scopeId === second.scopeId &&
-      first.conversationId === second.conversationId,
+      first.conversationId === second.conversationId &&
+      first.surfaceId === second.surfaceId,
   )
 }
 

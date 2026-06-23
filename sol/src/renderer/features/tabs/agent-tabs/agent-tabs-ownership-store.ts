@@ -2,6 +2,7 @@ import type { AgentTabOwnership } from '@shared/tabs/agent-tabs'
 
 export type AgentTabRecord = {
   ownership: AgentTabOwnership
+  groupTitle?: string
 }
 
 export class AgentTabsOwnershipStore {

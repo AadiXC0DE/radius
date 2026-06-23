@@ -31,6 +31,9 @@ export function prepareBrowserRunArguments(input: unknown): Record<string, unkno
         : ''
   const prepared: Record<string, unknown> = { code }
   if (isFiniteNumber(candidate.timeoutMs)) prepared.timeoutMs = candidate.timeoutMs
+  if (typeof candidate.groupTitle === 'string' && candidate.groupTitle.trim()) {
+    prepared.groupTitle = candidate.groupTitle.trim()
+  }
   return prepared
 }
 
@@ -40,6 +43,9 @@ export function prepareBrowserNavigateArguments(input: unknown): Record<string, 
     url: typeof candidate.url === 'string' ? candidate.url : '',
   }
   if (isFiniteNumber(candidate.timeoutMs)) prepared.timeoutMs = candidate.timeoutMs
+  if (typeof candidate.groupTitle === 'string' && candidate.groupTitle.trim()) {
+    prepared.groupTitle = candidate.groupTitle.trim()
+  }
   return prepared
 }
 

@@ -12,6 +12,7 @@ import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/lib/tab-manager'
 import type { PageZoomIndicatorState } from '@shared/page-zoom'
+import type { BrowserShellExtensionActionMetadata } from '@shared/browser-extensions/action-contracts'
 import {
   buildNavigationHistoryMenuEntries,
   goToNavigationHistoryIndex,
@@ -47,6 +48,10 @@ function DiffViewerIcon({ className }: { className?: string }) {
       <path d="M9 17h6" />
     </svg>
   )
+}
+
+function extensionActionLabel(action: BrowserShellExtensionActionMetadata): string {
+  return action.extensionName || action.title || action.extensionId
 }
 
 interface BrowserTopBarProps {
@@ -231,6 +236,59 @@ export default function BrowserTopBar({
     [onSubmit, webContents],
   )
 
+  const showExtensionPinningMenu = React.useCallback(
+    async (event: React.MouseEvent<HTMLDivElement>) => {
+      if (isPagePopupChrome) return
+
+      event.preventDefault()
+      const screenX = event.screenX
+      const screenY = event.screenY
+      const browserTabId =
+        typeof extensionActionTab?.browserTabId === 'number' &&
+        extensionActionTab.browserTabId > 0
+          ? extensionActionTab.browserTabId
+          : null
+
+      try {
+        const response = await window.browserShell.extensionActions.list({ tabId: browserTabId })
+        if (!response.supported) return
+
+        const actions = response.actions.filter((action) => action.visible || !browserTabId)
+        if (actions.length === 0) return
+
+        const result = await window.browserShell.extensionActions.showMenu({
+          kind: 'pinning',
+          screenX,
+          screenY,
+          actions: actions.map((action) => ({
+            extensionId: action.extensionId,
+            extensionName: extensionActionLabel(action),
+            title: action.title,
+            enabled: action.enabled,
+            pinned: action.pinned,
+          })),
+        })
+
+        if (!result.extensionId) return
+        if (result.action !== 'pin' && result.action !== 'unpin') return
+
+        const pinResponse = await window.browserShell.extensionActions.setPinned({
+          extensionId: result.extensionId,
+          pinned: result.action === 'pin',
+        })
+        if (!pinResponse.success) {
+          console.warn(
+            '[browser-shell] extension action pinning failed',
+            pinResponse.error ?? result.extensionId,
+          )
+        }
+      } catch (error) {
+        console.warn('[browser-shell] extension toolbar context menu failed', error)
+      }
+    },
+    [extensionActionTab?.browserTabId, isPagePopupChrome],
+  )
+
   return (
     <>
       <div
@@ -344,75 +402,80 @@ export default function BrowserTopBar({
           </BrowserFrameBenchmarkProfiler>
         </div>
         {!isPagePopupChrome ? (
-          <BrowserFrameBenchmarkProfiler id="ExtensionActionToolbar">
-            <ExtensionActionToolbar tab={extensionActionTab} onOpenUrl={onSubmit} />
-          </BrowserFrameBenchmarkProfiler>
-        ) : null}
-        {!isPagePopupChrome && showTerminalToggleButton ? (
-          <Tooltip
-            title="Toggle terminal"
-            shortcutId="terminal.toggle"
-          >
-            <button
-              type="button"
-              className={iconButtonClass(terminalToggleDisabled)}
-              onClick={onToggleTerminal}
-              disabled={terminalToggleDisabled}
-              aria-label="Toggle terminal"
-            >
-              <SquareTerminal className="size-[17px]" />
-            </button>
-          </Tooltip>
-        ) : null}
-        {!isPagePopupChrome && onToggleDiffPanel ? (
-          <Tooltip title="View diffs">
-            <button
-              type="button"
-              className={iconButtonClass(false)}
-              onClick={onToggleDiffPanel}
-              aria-label="Open diff viewer"
-            >
-              <DiffViewerIcon className="size-[17px]" />
-            </button>
-          </Tooltip>
-        ) : null}
-        {!isPagePopupChrome && onToggleChatPanel ? (
-          <Tooltip title="Open chat">
-            <button
-              type="button"
-              className="flex h-7 items-center gap-1.5 rounded-md bg-(--theme-surface-input) px-2 text-[13px] font-medium text-(--theme-fg-primary) transition-colors hover:bg-(--theme-surface-input-hover)"
-              onClick={onToggleChatPanel}
-              aria-label="Open chat"
-            >
-              <MessageCircle
-                className="size-[15px]"
-                fill="currentColor"
-                stroke="currentColor"
-                strokeWidth={1.8}
-                style={{
-                  color: 'var(--profile-loader-color, var(--profile-color, var(--chat-input-send-bg)))',
-                }}
-              />
-              <span>Chat</span>
-            </button>
-          </Tooltip>
-        ) : reserveChatButtonSlot ? (
           <div
-            aria-hidden="true"
-            className="h-7 w-[68px] shrink-0"
-          />
-        ) : null}
-        {!isPagePopupChrome && showSplitClose && onCloseSplit ? (
-          <Tooltip title="Close split tab">
-            <button
-              type="button"
-              className={iconButtonClass(false)}
-              onClick={onCloseSplit}
-              aria-label="Close split tab"
-            >
-              <X className="size-[17px]" />
-            </button>
-          </Tooltip>
+            className="flex shrink-0 items-center gap-1.5"
+            onContextMenu={showExtensionPinningMenu}
+          >
+            <BrowserFrameBenchmarkProfiler id="ExtensionActionToolbar">
+              <ExtensionActionToolbar tab={extensionActionTab} onOpenUrl={onSubmit} />
+            </BrowserFrameBenchmarkProfiler>
+            {showTerminalToggleButton ? (
+              <Tooltip
+                title="Toggle terminal"
+                shortcutId="terminal.toggle"
+              >
+                <button
+                  type="button"
+                  className={iconButtonClass(terminalToggleDisabled)}
+                  onClick={onToggleTerminal}
+                  disabled={terminalToggleDisabled}
+                  aria-label="Toggle terminal"
+                >
+                  <SquareTerminal className="size-[17px]" />
+                </button>
+              </Tooltip>
+            ) : null}
+            {onToggleDiffPanel ? (
+              <Tooltip title="View diffs">
+                <button
+                  type="button"
+                  className={iconButtonClass(false)}
+                  onClick={onToggleDiffPanel}
+                  aria-label="Open diff viewer"
+                >
+                  <DiffViewerIcon className="size-[17px]" />
+                </button>
+              </Tooltip>
+            ) : null}
+            {onToggleChatPanel ? (
+              <Tooltip title="Open chat">
+                <button
+                  type="button"
+                  className="flex h-7 items-center gap-1.5 rounded-md bg-(--theme-surface-input) px-2 text-[13px] font-medium text-(--theme-fg-primary) transition-colors hover:bg-(--theme-surface-input-hover)"
+                  onClick={onToggleChatPanel}
+                  aria-label="Open chat"
+                >
+                  <MessageCircle
+                    className="size-[15px]"
+                    fill="currentColor"
+                    stroke="currentColor"
+                    strokeWidth={1.8}
+                    style={{
+                      color: 'var(--profile-loader-color, var(--profile-color, var(--chat-input-send-bg)))',
+                    }}
+                  />
+                  <span>Chat</span>
+                </button>
+              </Tooltip>
+            ) : reserveChatButtonSlot ? (
+              <div
+                aria-hidden="true"
+                className="h-7 w-[68px] shrink-0"
+              />
+            ) : null}
+            {showSplitClose && onCloseSplit ? (
+              <Tooltip title="Close split tab">
+                <button
+                  type="button"
+                  className={iconButtonClass(false)}
+                  onClick={onCloseSplit}
+                  aria-label="Close split tab"
+                >
+                  <X className="size-[17px]" />
+                </button>
+              </Tooltip>
+            ) : null}
+          </div>
         ) : null}
         </div>
       </div>

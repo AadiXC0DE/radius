@@ -3,9 +3,7 @@ import type {
   SplitWithTabMenuShowResponse,
 } from '../../../../shared/split-with-tab/contracts.ts'
 import type { TabHoverCardButtonAction } from '../../../../shared/tab-hover-card/contracts.ts'
-import { parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
 import type { BrowserShellBrowserViewContext } from '../../../../shared/chat/contracts.ts'
-import { isNewtabUrl } from '../../../../shared/internal-pages/urls.ts'
 import { isBookmarkableUrl } from '../../bookmarks/lib/url.ts'
 import {
   getBrowserTabChromeTitle,
@@ -122,8 +120,7 @@ export function isSplitHoverCardButtonId(buttonId: string): boolean {
 }
 
 export function canChatWithTab(tab: HoverCardActionTab | null): boolean {
-  const url = tab?.url || ''
-  return Boolean(tab) && parseChatPageUrl(url) === null && !isNewtabUrl(url)
+  return Boolean(tab)
 }
 
 export async function toggleBookmarkForTab(

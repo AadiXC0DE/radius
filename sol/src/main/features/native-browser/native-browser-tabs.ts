@@ -16,6 +16,9 @@ import {
   NATIVE_BROWSER_SAVED_GROUPS_OPEN_CHANNEL,
   NATIVE_BROWSER_SAVED_GROUPS_REMOVE_CHANNEL,
   NATIVE_BROWSER_SAVED_GROUPS_SAVE_CHANNEL,
+  NATIVE_BROWSER_CREDENTIALS_CHOOSE_CHANNEL,
+  NATIVE_BROWSER_CREDENTIALS_FILL_CHANNEL,
+  NATIVE_BROWSER_CREDENTIALS_GET_SUGGESTIONS_CHANNEL,
   NATIVE_BROWSER_SESSION_GET_CHANNEL,
   NATIVE_BROWSER_SESSION_GET_WINDOW_CHANNEL,
   NATIVE_BROWSER_SESSION_GET_WINDOWS_CHANNEL,
@@ -40,6 +43,14 @@ import {
   NATIVE_BROWSER_TABS_STOP_CHANNEL,
   NATIVE_BROWSER_TABS_UNGROUP_CHANNEL,
   NATIVE_BROWSER_TABS_UPDATE_GROUP_CHANNEL,
+  type NativeBrowserCredentialChooseRequest,
+  type NativeBrowserCredentialChooseResponse,
+  type NativeBrowserCredentialFillRequest,
+  type NativeBrowserCredentialFillResponse,
+  type NativeBrowserCredentialFilledFieldKind,
+  type NativeBrowserCredentialSuggestion,
+  type NativeBrowserCredentialSuggestionsRequest,
+  type NativeBrowserCredentialSuggestionsResponse,
   type NativeBrowserGroupTabsRequest,
   type NativeBrowserMoveGroupRequest,
   type NativeBrowserOpenSavedGroupRequest,
@@ -135,6 +146,240 @@ function serializeGroup(group: BrowserTabGroup): NativeBrowserTabGroupSnapshot {
     title: String(group.title ?? ''),
     windowId: Number(group.windowId ?? -1),
   }
+}
+
+type NativeAutofillSuggestion = {
+  id: string
+  index: number
+  kind: string
+  label: string | null
+  sublabel: string | null
+  locked?: boolean
+}
+
+type NativeCredentialWebContents = {
+  _autofillState?: () => unknown
+  _autofillAccept?: (input: { id?: string; index?: number }) => unknown
+  _credentialsGetSuggestions?: (input: { reason?: 'login' }) => unknown
+  _credentialsChoose?: (input: { suggestionId?: string; id?: string }) => unknown
+  _credentialsFill?: (input: {
+    credentialRef?: string
+    suggestionId?: string
+    id?: string
+    username?: string
+    fieldHint?: 'username' | 'password'
+    submit?: boolean
+  }) => unknown
+}
+
+const CREDENTIAL_FILLED_FIELD_KINDS = new Set<NativeBrowserCredentialFilledFieldKind>([
+  'username',
+  'password',
+])
+
+function toRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
+}
+
+function normalizeString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function siteForTab(tab: BrowserTab): string {
+  const rawUrl = String(tab.url ?? '')
+  try {
+    const url = new URL(rawUrl)
+    return url.hostname || url.origin || rawUrl
+  } catch {
+    return rawUrl
+  }
+}
+
+function getTabForCredentialRequest(
+  window: NativeBrowserWindow,
+  request: { tabId: number },
+): BrowserTab | null {
+  const tabId = Number(request.tabId)
+  if (!Number.isFinite(tabId)) return null
+  return window.getBrowserTab?.(tabId) ?? null
+}
+
+function normalizeAutofillSuggestions(value: unknown): NativeAutofillSuggestion[] {
+  const raw = toRecord(value)
+  if (raw.visible !== true || !Array.isArray(raw.suggestions)) return []
+
+  return raw.suggestions.flatMap((item): NativeAutofillSuggestion[] => {
+    const suggestion = toRecord(item)
+    const id = normalizeString(suggestion.id)
+    const kind = normalizeString(suggestion.kind)
+    const index = typeof suggestion.index === 'number' && Number.isInteger(suggestion.index)
+      ? suggestion.index
+      : -1
+    if (!id || index < 0 || !kind) return []
+    return [{
+      id,
+      index,
+      kind,
+      label: normalizeString(suggestion.label) || null,
+      sublabel: normalizeString(suggestion.sublabel) || null,
+      ...(suggestion.locked === true ? { locked: true } : {}),
+    }]
+  })
+}
+
+function normalizeCredentialSuggestions(value: unknown): NativeBrowserCredentialSuggestion[] {
+  const raw = toRecord(value)
+  const suggestions = Array.isArray(raw.suggestions) ? raw.suggestions : []
+  return suggestions.flatMap((item): NativeBrowserCredentialSuggestion[] => {
+    const suggestion = toRecord(item)
+    const id = normalizeString(suggestion.id)
+    const username = normalizeString(suggestion.username)
+    const site = normalizeString(suggestion.site)
+    if (!id || !username || !site) return []
+    return [{
+      id,
+      kind: 'password',
+      username,
+      ...(normalizeString(suggestion.displayName) ? { displayName: normalizeString(suggestion.displayName) } : {}),
+      site,
+      ...(suggestion.source === 'profile' || suggestion.source === 'account' || suggestion.source === 'system'
+        ? { source: suggestion.source }
+        : {}),
+      ...(suggestion.locked === true ? { locked: true } : {}),
+    }]
+  })
+}
+
+async function readCredentialSuggestions(
+  tab: BrowserTab,
+  request: NativeBrowserCredentialSuggestionsRequest,
+): Promise<NativeBrowserCredentialSuggestion[]> {
+  const webContents = tab.webContents as NativeCredentialWebContents | undefined
+
+  if (typeof webContents?._credentialsGetSuggestions === 'function') {
+    return normalizeCredentialSuggestions(await webContents._credentialsGetSuggestions({
+      ...(request.reason === 'login' ? { reason: 'login' as const } : {}),
+    }))
+  }
+
+  if (typeof webContents?._autofillState !== 'function') return []
+
+  const fallbackSite = siteForTab(tab)
+  return normalizeAutofillSuggestions(webContents._autofillState())
+    .flatMap((suggestion): NativeBrowserCredentialSuggestion[] => {
+      if (suggestion.kind !== 'password') return []
+      if (!suggestion.label) return []
+      return [{
+        id: suggestion.id,
+        kind: 'password',
+        username: suggestion.label,
+        site: suggestion.sublabel ?? fallbackSite,
+        ...(suggestion.locked === true ? { locked: true } : {}),
+      }]
+    })
+}
+
+async function getCredentialSuggestions(
+  window: NativeBrowserWindow,
+  request: NativeBrowserCredentialSuggestionsRequest,
+): Promise<NativeBrowserCredentialSuggestionsResponse> {
+  const tab = getTabForCredentialRequest(window, request)
+  return {
+    suggestions: tab ? await readCredentialSuggestions(tab, request) : [],
+  }
+}
+
+function normalizeCredentialFillResponse(value: unknown): NativeBrowserCredentialFillResponse {
+  const raw = toRecord(value)
+  const result: NativeBrowserCredentialFillResponse = {
+    success: raw.success === true,
+  }
+  const reason = normalizeString(raw.reason)
+  if (reason) result.reason = reason
+  if (Array.isArray(raw.filledFields)) {
+    const filledFields = raw.filledFields.filter((field): field is NativeBrowserCredentialFilledFieldKind => (
+      typeof field === 'string' &&
+      CREDENTIAL_FILLED_FIELD_KINDS.has(field as NativeBrowserCredentialFilledFieldKind)
+    ))
+    if (filledFields.length > 0) {
+      result.filledFields = [...new Set(filledFields)]
+    }
+  }
+  return result
+}
+
+function normalizeCredentialChooseResponse(value: unknown): NativeBrowserCredentialChooseResponse {
+  const raw = toRecord(value)
+  const credentialRef = normalizeString(raw.credentialRef)
+  const username = normalizeString(raw.username)
+  const reason = normalizeString(raw.reason)
+  return {
+    credentialRef,
+    username,
+    ...(reason ? { reason } : {}),
+  }
+}
+
+function credentialFillFailure(reason: string): NativeBrowserCredentialFillResponse {
+  return { success: false, reason }
+}
+
+async function chooseCredential(
+  window: NativeBrowserWindow,
+  request: NativeBrowserCredentialChooseRequest,
+): Promise<NativeBrowserCredentialChooseResponse> {
+  const tab = getTabForCredentialRequest(window, request)
+  if (!tab) return { credentialRef: '', username: '', reason: 'no_matching_tab' }
+
+  const suggestionId = normalizeString(request.suggestionId)
+  const webContents = tab.webContents as NativeCredentialWebContents | undefined
+  if (typeof webContents?._credentialsChoose === 'function') {
+    return normalizeCredentialChooseResponse(await webContents._credentialsChoose({
+      suggestionId,
+      id: suggestionId,
+    }))
+  }
+
+  const suggestion = (await readCredentialSuggestions(tab, { tabId: request.tabId }))
+    .find((candidate) => candidate.id === suggestionId)
+  if (!suggestion) return { credentialRef: '', username: '', reason: 'no_matching_suggestion' }
+  return { credentialRef: suggestion.id, username: suggestion.username }
+}
+
+async function fillCredential(
+  window: NativeBrowserWindow,
+  request: NativeBrowserCredentialFillRequest,
+): Promise<NativeBrowserCredentialFillResponse> {
+  const tab = getTabForCredentialRequest(window, request)
+  if (!tab) return credentialFillFailure('no_matching_tab')
+
+  const webContents = tab.webContents as NativeCredentialWebContents | undefined
+  if (typeof webContents?._credentialsFill === 'function') {
+    return normalizeCredentialFillResponse(await webContents._credentialsFill({
+      ...(normalizeString(request.credentialRef) ? { credentialRef: normalizeString(request.credentialRef) } : {}),
+      ...(normalizeString(request.suggestionId) ? { suggestionId: normalizeString(request.suggestionId) } : {}),
+      ...(normalizeString(request.suggestionId) ? { id: normalizeString(request.suggestionId) } : {}),
+      ...(normalizeString(request.username) ? { username: normalizeString(request.username) } : {}),
+      ...(request.fieldHint === 'username' || request.fieldHint === 'password' ? { fieldHint: request.fieldHint } : {}),
+      submit: request.submit === true,
+    }))
+  }
+
+  const suggestions = await readCredentialSuggestions(tab, { tabId: request.tabId })
+  const suggestionId = normalizeString(request.suggestionId)
+  const username = normalizeString(request.username)
+  const suggestion = suggestionId
+    ? suggestions.find((candidate) => candidate.id === suggestionId)
+    : username
+      ? suggestions.find((candidate) => candidate.username === username)
+      : null
+  if (!suggestion) return credentialFillFailure('no_matching_suggestion')
+  if (suggestion.locked) return credentialFillFailure('locked')
+
+  if (typeof webContents?._autofillAccept !== 'function') {
+    return credentialFillFailure('no_suggestions')
+  }
+  return normalizeCredentialFillResponse(webContents._autofillAccept({ id: suggestion.id }))
 }
 
 function getSnapshot(window: NativeBrowserWindow): NativeBrowserTabsSnapshot {
@@ -348,5 +593,14 @@ export function registerNativeBrowserTabsHandlers(): void {
   })
   ipcMain.handle(NATIVE_BROWSER_SAVED_GROUPS_REMOVE_CHANNEL, (event, request: NativeBrowserSavedGroupRequest) => {
     return getProfileSessionForWindow(getWindow(event)).removeBrowserSavedTabGroup?.(request.id) ?? false
+  })
+  ipcMain.handle(NATIVE_BROWSER_CREDENTIALS_GET_SUGGESTIONS_CHANNEL, (event, request: NativeBrowserCredentialSuggestionsRequest) => {
+    return getCredentialSuggestions(getWindow(event), request)
+  })
+  ipcMain.handle(NATIVE_BROWSER_CREDENTIALS_CHOOSE_CHANNEL, (event, request: NativeBrowserCredentialChooseRequest) => {
+    return chooseCredential(getWindow(event), request)
+  })
+  ipcMain.handle(NATIVE_BROWSER_CREDENTIALS_FILL_CHANNEL, (event, request: NativeBrowserCredentialFillRequest) => {
+    return fillCredential(getWindow(event), request)
   })
 }

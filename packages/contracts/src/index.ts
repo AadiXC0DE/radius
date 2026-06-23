@@ -3,7 +3,9 @@ export type ChatRole = 'system' | 'user' | 'assistant'
 export type {
   WorkOSAuthCredentialResponse,
   WorkOSAuthEmailVerificationRequiredResponse,
+  WorkOSAuthExchangeResponse,
   WorkOSAuthExchangeRequest,
+  WorkOSAuthOAuthEmailVerificationBypassedResponse,
   WorkOSAuthPasswordRequest,
   WorkOSAuthRefreshRequest,
   WorkOSAuthSessionTokenResponse,
@@ -38,14 +40,41 @@ export type {
   TccRuntimeModelMetadata,
 } from './tcc-metadata.js'
 
+export type ChatAttachmentKind =
+  | 'image'
+  | 'pdf'
+  | 'text'
+  | 'code'
+  | 'log'
+  | 'document'
+  | 'spreadsheet'
+  | 'data'
+  | 'archive'
+  | 'unknown'
+
+export type ChatAttachmentSource = 'file-picker' | 'drop' | 'paste' | 'seed' | 'path' | 'unknown'
+
+export interface ChatAttachmentExtraction {
+  kind: 'text' | 'pdf-pages' | 'table-preview' | 'unsupported'
+  text?: string
+  textPath?: string
+  pageCount?: number
+  truncated?: boolean
+  warnings?: string[]
+}
+
 export interface ChatAttachment {
   id?: string
+  attachmentKind?: ChatAttachmentKind
+  source?: ChatAttachmentSource
   absolutePath?: string
   relativePath?: string
+  materializedPath?: string
   originalName: string
   mimeType?: string
   size?: number
   createdAt?: number
+  extraction?: ChatAttachmentExtraction
   /** Transient browser-shell payload used only for the current outbound request. */
   dataUrl?: string
 }
@@ -113,6 +142,24 @@ export interface BrowserTabContext {
   title: string
   url: string
   favicon?: string
+}
+
+export type BrowserShellSurfaceMode = 'chat-page' | 'side' | 'btw' | 'newtab'
+
+/**
+ * A user-visible page/context card that was attached to the current turn.
+ * Unlike `BrowserTabAttachmentDescriptor`, this descriptor is allowed to point
+ * at internal or otherwise non-fetchable pages so the prompt can still name the
+ * exact page the user attached.
+ */
+export interface BrowserPageAttachmentDescriptor {
+  id: string
+  path?: string
+  label: string
+  url?: string
+  favicon?: string
+  tabId?: string
+  source?: 'implicit-current-page' | 'mention' | 'manual'
 }
 
 export type MentionContextKind =
@@ -219,6 +266,8 @@ export interface ChatMessageMetadata {
   model?: string
   createdAt?: number
   htmlContent?: string
+  attachments?: ChatAttachment[]
+  /** @deprecated Prefer `attachments`; retained while older chat UI paths are migrated. */
   imageAttachments?: ChatAttachment[]
   checkpointRef?: string
   tokenUsage?: { inputTokens: number; outputTokens: number; cachedTokens?: number }
@@ -236,6 +285,18 @@ export interface ChatMessage<TMetadata = ChatMessageMetadata> {
   parts: ChatMessagePart[]
   metadata?: TMetadata
   createdAt?: Date | number | string
+}
+
+export interface BrowserChatPageAttachmentSnapshot<TMessage = ChatMessage> {
+  id: string
+  conversationId: string
+  scopeId: string
+  label: string
+  url?: string
+  tabId?: string
+  messages: TMessage[]
+  messageCount: number
+  truncatedFromStart?: boolean
 }
 
 /**
@@ -289,12 +350,18 @@ export interface ChatRequest<TMessage = ChatMessage, TMetadata = ChatMessageMeta
   mentionContexts?: MentionContextDescriptor[]
   /** Tab attachment descriptors (unresolved); main runs the content-fetch pipeline. */
   tabAttachments?: BrowserTabAttachmentDescriptor[]
+  /** User-visible page cards attached to this turn, including internal pages. */
+  attachedPages?: BrowserPageAttachmentDescriptor[]
+  /** Message snapshots for attached internal Sol chat pages. */
+  attachedChatPages?: BrowserChatPageAttachmentSnapshot<TMessage>[]
   /**
    * Optionally pre-resolved tab attachments. When present the prompt builder
    * SHOULD prefer these and skip its own resolution pass (used by tests +
    * the renderer-resolves Phase 1 simple path).
    */
   resolvedTabAttachments?: ResolvedAttachmentContent[]
+  attachments?: ChatAttachment[]
+  /** @deprecated Prefer `attachments`; retained for image-provider compatibility. */
   imageAttachments?: ChatAttachment[]
   browserUrl?: string
   currentBrowserTab?: BrowserTabContext
@@ -311,6 +378,7 @@ export interface ChatRequest<TMessage = ChatMessage, TMetadata = ChatMessageMeta
   devServerUrl?: string
   monorepoSubfolder?: string
   agentExecutionMode?: 'project' | 'no-project-browsing'
+  surfaceMode?: BrowserShellSurfaceMode
   metadata?: TMetadata
 }
 

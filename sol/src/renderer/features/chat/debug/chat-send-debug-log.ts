@@ -1,3 +1,8 @@
+import {
+  CHAT_SEND_DEBUG_ENABLED,
+  installChatReviewDiffDebugWindowFlag,
+} from './chat-debug-flags'
+
 type BrowserShellDebugLogApi = {
   debugLog?: (payload: {
     runId: string
@@ -14,6 +19,8 @@ type ChatSendDebugWindow = Window & {
 
 const CHAT_SEND_DEBUG_RUN_ID = 'chat-send-debug-v1'
 const CHAT_SEND_DEBUG_HYPOTHESIS_ID = 'message-send'
+
+installChatReviewDiffDebugWindowFlag()
 
 function forwardChatSendDebug(stage: string, level: 'info' | 'warn', detail: Record<string, unknown>): void {
   if (typeof window === 'undefined') return
@@ -32,11 +39,13 @@ function forwardChatSendDebug(stage: string, level: 'info' | 'warn', detail: Rec
 }
 
 export function debugChatSend(stage: string, detail: Record<string, unknown> = {}): void {
+  if (!CHAT_SEND_DEBUG_ENABLED) return
   console.info('[browser-shell:chat-send-debug]', stage, detail)
   forwardChatSendDebug(stage, 'info', detail)
 }
 
 export function warnChatSend(stage: string, detail: Record<string, unknown> = {}): void {
   console.warn('[browser-shell:chat-send-debug]', stage, detail)
+  if (!CHAT_SEND_DEBUG_ENABLED) return
   forwardChatSendDebug(stage, 'warn', detail)
 }

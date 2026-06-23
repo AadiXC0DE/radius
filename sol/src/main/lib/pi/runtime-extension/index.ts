@@ -15,7 +15,7 @@ import {
   PLAN_MODE_TOOLS,
   isBrowserHarnessToolName,
 } from './tools/tool-names.ts'
-import { readBrowserHarnessContext, runtimeChatMode } from './runtime-options.ts'
+import { readBrowserHarnessContext, runtimeChatMode, runtimeSurfaceMode } from './runtime-options.ts'
 import { isSafePlanCommand } from './policies/destructive-bash.ts'
 import {
   AGENT_BEHAVIOR_INSTRUCTIONS,
@@ -23,6 +23,7 @@ import {
   BROWSER_HARNESS_CONTEXT_MESSAGE,
   PLAN_MODE_CONTEXT_CUSTOM_TYPE,
   PLAN_MODE_CONTEXT_MESSAGE,
+  SIDE_MODE_CONTEXT_MESSAGE,
   isPlanModeContextMessage,
 } from './policies/plan-mode.ts'
 import { sanitizeProviderPayloadImages } from './policies/provider-images.ts'
@@ -87,6 +88,15 @@ function activeBrowserHarnessToolNames(): string[] {
   const names: string[] = [...BROWSER_HARNESS_TOOL_NAMES, ...HOSTED_WEB_SEARCH_TOOL_NAMES]
   if (isFigmaBrowserContext()) names.push(...FIGMA_BROWSER_TOOL_NAMES)
   return names
+}
+
+function browserHarnessContextMessage(): string {
+  const messages = [BROWSER_HARNESS_CONTEXT_MESSAGE]
+  const surfaceMode = runtimeSurfaceMode()
+  if (surfaceMode === 'side' || surfaceMode === 'btw') {
+    messages.push(SIDE_MODE_CONTEXT_MESSAGE)
+  }
+  return messages.join('\n\n')
 }
 
 function runtimePurpose(): 'chat' | 'memory-consolidation' | 'title-generation' {
@@ -284,7 +294,7 @@ function inspectorRuntimeSettings(pi: PiHost): void {
         ...(codingSystemPrompt ? { systemPrompt: codingSystemPrompt } : {}),
         message: {
           customType: BROWSER_HARNESS_CONTEXT_CUSTOM_TYPE,
-          content: BROWSER_HARNESS_CONTEXT_MESSAGE,
+          content: browserHarnessContextMessage(),
           display: false,
         },
       }

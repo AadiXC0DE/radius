@@ -1,7 +1,9 @@
 import type { BrowserShellWorkspaceKind } from '../worktrees/contracts'
+import type { ChatPageReviewDiffFile } from './contracts/chat'
 
 type ChatSurfaceOpenUrlPost = (channel: 'chat:open-url', payload: { url: string; fullscreen?: boolean }) => void
 type ChatSurfaceOpenUrlInSplitPost = (channel: 'chat:open-url-in-split', payload: { url: string }) => void
+type ChatSurfaceCommandPost = (channel: 'chat:command', payload: unknown) => void
 type ChatSurfaceTerminalFocusPost = (
   channel: 'chat:terminal-focus-changed',
   payload: { focused: boolean }
@@ -25,6 +27,28 @@ export function sendChatSurfaceOpenUrl(post: ChatSurfaceOpenUrlPost, url: string
 
 export function sendChatSurfaceOpenUrlInSplit(post: ChatSurfaceOpenUrlInSplitPost, url: string): void {
   post('chat:open-url-in-split', { url })
+}
+
+export function sendChatSurfaceOpenReviewDiff(
+  post: ChatSurfaceCommandPost,
+  payload: {
+    chatId: string
+    projectPath: string | null
+    projectLabel?: string | null
+    turnId?: string | null
+    initialFilePath?: string | null
+    files: ChatPageReviewDiffFile[]
+  },
+): void {
+  post('chat:command', {
+    type: 'open-review-diff',
+    chatId: payload.chatId,
+    projectPath: payload.projectPath,
+    projectLabel: payload.projectLabel ?? null,
+    turnId: payload.turnId ?? null,
+    initialFilePath: payload.initialFilePath ?? null,
+    files: payload.files,
+  })
 }
 
 export function sendChatSurfaceTerminalFocusChanged(

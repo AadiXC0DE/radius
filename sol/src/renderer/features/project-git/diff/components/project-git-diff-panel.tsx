@@ -1,10 +1,11 @@
 import * as React from 'react'
 import { WorkerPoolContextProvider } from '@pierre/diffs/react'
 import DiffsWorkerUrl from '../../project-git-diffs-worker.ts?worker&url'
-import { RefreshCw, X } from 'lucide-react'
+import { Folders, RefreshCw, X } from 'lucide-react'
 
 import type { ProjectGitDiffMode } from '@shared/project-git/contracts'
 import { DiffFileSection } from './project-git-diff-file-section'
+import { ProjectGitDiffFileTree } from './project-git-diff-file-tree'
 import { BranchCompareSelector, DiffScopeSelector } from './project-git-diff-panel-controls'
 import type { ProjectGitDiffPanelProps } from '../lib/project-git-diff-panel-types'
 import { DIFF_THEME } from '../lib/project-git-diff-rendering'
@@ -100,6 +101,8 @@ export function ProjectGitDiffPanel({
   const isTurnDiff = turnDiffActive
   const listRef = React.useRef<VirtualListHandle | null>(null)
   const [collapsedFileKeysByTargetKey, setCollapsedFileKeysByTargetKey] = React.useState<Record<string, ReadonlySet<string>>>({})
+  const [selectedFileKeysByTargetKey, setSelectedFileKeysByTargetKey] = React.useState<Record<string, string>>({})
+  const [fileTreeOpenByTargetKey, setFileTreeOpenByTargetKey] = React.useState<Record<string, boolean>>({})
   const selectedTargetFiles = React.useMemo(
     () => hasLoadedSelectedTarget ? state.files : [],
     [hasLoadedSelectedTarget, state.files],
@@ -120,7 +123,24 @@ export function ProjectGitDiffPanel({
       : -1,
     [normalizedInitialFilePath, selectedTargetFiles],
   )
-  const scrollTargetIdentity = `${state.loadedTarget?.kind ?? 'project'}|${state.loadedTarget?.projectPath ?? projectPath}|${state.loadedTarget?.mode ?? ''}|${state.loadedTarget?.baseBranch ?? ''}|${state.loadedTarget?.turnId ?? ''}|${state.baseCommitOid ?? ''}`
+  const fallbackSelectedFileKey = initialFileIndex >= 0
+    ? selectedTargetFiles[initialFileIndex]?.key ?? null
+    : selectedTargetFiles[0]?.key ?? null
+  const storedSelectedFileKey = collapseTargetKey
+    ? selectedFileKeysByTargetKey[collapseTargetKey] ?? null
+    : null
+  const selectedFileKey = React.useMemo(() => {
+    if (storedSelectedFileKey && selectedTargetFiles.some((file) => file.key === storedSelectedFileKey)) {
+      return storedSelectedFileKey
+    }
+    return fallbackSelectedFileKey
+  }, [fallbackSelectedFileKey, selectedTargetFiles, storedSelectedFileKey])
+  const selectedFileIndex = React.useMemo(
+    () => selectedFileKey ? selectedTargetFiles.findIndex((file) => file.key === selectedFileKey) : -1,
+    [selectedFileKey, selectedTargetFiles],
+  )
+  const renderedTargetFiles = selectedTargetFiles
+  const scrollTargetIdentity = `${state.loadedTarget?.kind ?? 'project'}|${state.loadedTarget?.projectPath ?? projectPath}|${state.loadedTarget?.mode ?? ''}|${state.loadedTarget?.baseBranch ?? ''}|${state.loadedTarget?.turnId ?? ''}|${state.baseCommitOid ?? ''}|${selectedFileKey ?? ''}`
   const previousScrollTargetIdentityRef = React.useRef<string | null>(null)
   const toggleFileCollapsed = React.useCallback((fileKey: string) => {
     if (!collapseTargetKey) return
@@ -143,29 +163,65 @@ export function ProjectGitDiffPanel({
       }
     })
   }, [collapseTargetKey])
+  const selectFileFromTree = React.useCallback((fileKey: string) => {
+    if (!collapseTargetKey) return
+    setSelectedFileKeysByTargetKey((current) => (
+      current[collapseTargetKey] === fileKey
+        ? current
+        : { ...current, [collapseTargetKey]: fileKey }
+    ))
+    setCollapsedFileKeysByTargetKey((current) => {
+      const currentKeys = current[collapseTargetKey]
+      if (!currentKeys?.has(fileKey)) return current
+      const nextKeys = new Set(currentKeys)
+      nextKeys.delete(fileKey)
+      if (nextKeys.size === 0) {
+        const { [collapseTargetKey]: _removed, ...rest } = current
+        return rest
+      }
+      return {
+        ...current,
+        [collapseTargetKey]: nextKeys,
+      }
+    })
+    requestFileLoad(fileKey)
+  }, [collapseTargetKey, requestFileLoad])
+  const showSelectedTargetContent = hasLoadedSelectedTarget
+  const showLoadingState = !showSelectedTargetContent
+  const hasFileTree = showSelectedTargetContent && selectedTargetFiles.length > 0 && Boolean(collapseTargetKey)
+  const fileTreeOpen = hasFileTree && collapseTargetKey
+    ? fileTreeOpenByTargetKey[collapseTargetKey] ?? false
+    : false
+  const toggleFileTree = React.useCallback(() => {
+    if (!collapseTargetKey || !hasFileTree) return
+    setFileTreeOpenByTargetKey((current) => ({
+      ...current,
+      [collapseTargetKey]: !(current[collapseTargetKey] ?? false),
+    }))
+  }, [collapseTargetKey, hasFileTree])
 
   const listRows = React.useMemo<VirtualListRow[]>(
-    () => selectedTargetFiles.map((entry) => ({
+    () => renderedTargetFiles.map((entry) => ({
       key: entry.key,
       estimatedHeight: estimateDiffRowHeight(entry, collapsedFileKeys.has(entry.key)),
     })),
-    [collapsedFileKeys, selectedTargetFiles],
+    [collapsedFileKeys, renderedTargetFiles],
   )
 
   // Height instrumentation: log expected (estimate) vs rendered (measured)
   // heights per file; see project-git-diff-height-trace.
   const loggedEstimatesRef = React.useRef(new Map<string, string>())
   React.useEffect(() => {
-    traceDiffRowEstimates(selectedTargetFiles, collapsedFileKeys, loggedEstimatesRef.current)
-  }, [collapsedFileKeys, selectedTargetFiles])
+    traceDiffRowEstimates(renderedTargetFiles, collapsedFileKeys, loggedEstimatesRef.current)
+  }, [collapsedFileKeys, renderedTargetFiles])
 
   const handleRowMeasured = React.useCallback((measurement: DiffRowMeasurement) => {
-    traceDiffRowMeasurement(selectedTargetFiles, measurement, collapsedFileKeys)
-  }, [collapsedFileKeys, selectedTargetFiles])
+    traceDiffRowMeasurement(renderedTargetFiles, measurement, collapsedFileKeys)
+  }, [collapsedFileKeys, renderedTargetFiles])
 
-  // Position the list exactly once per loaded target: at the requested file
-  // when one was given, at the top otherwise. Exact arithmetic through the
-  // virtual list — heights are known before content renders.
+  // Position the list exactly at the selected file for the loaded target.
+  // Exact arithmetic through the virtual list — heights are known before
+  // content renders.
   React.useLayoutEffect(() => {
     if (!hasLoadedSelectedTarget || selectedTargetFiles.length === 0) {
       // Re-arm positioning when the target unloads so the same identity
@@ -174,17 +230,16 @@ export function ProjectGitDiffPanel({
       return
     }
     if (previousScrollTargetIdentityRef.current === scrollTargetIdentity) return
-    if (normalizedInitialFilePath && initialFileIndex < 0) return
     previousScrollTargetIdentityRef.current = scrollTargetIdentity
-    if (initialFileIndex >= 0) {
-      listRef.current?.scrollToIndex(initialFileIndex)
+    if (selectedFileIndex >= 0) {
+      listRef.current?.scrollToIndex(selectedFileIndex)
     } else {
       listRef.current?.scrollToTop()
     }
   }, [
     hasLoadedSelectedTarget,
-    initialFileIndex,
-    normalizedInitialFilePath,
+    selectedFileIndex,
+    renderedTargetFiles.length,
     scrollTargetIdentity,
     selectedTargetFiles.length,
   ])
@@ -204,19 +259,19 @@ export function ProjectGitDiffPanel({
     if (!visibleRange || !hasLoadedSelectedTarget) return
     for (
       let index = visibleRange.startIndex;
-      index <= visibleRange.endIndex && index < selectedTargetFiles.length;
+      index <= visibleRange.endIndex && index < renderedTargetFiles.length;
       index += 1
     ) {
-      const entry = selectedTargetFiles[index]
+      const entry = renderedTargetFiles[index]
       if (collapsedFileKeys.has(entry.key)) continue
       if (entry.load.kind === 'pending' || entry.load.kind === 'refreshing') {
         requestFileLoad(entry.key)
       }
     }
-  }, [collapsedFileKeys, hasLoadedSelectedTarget, requestFileLoad, selectedTargetFiles, visibleRange])
+  }, [collapsedFileKeys, hasLoadedSelectedTarget, renderedTargetFiles, requestFileLoad, visibleRange])
 
   const renderListRow = React.useCallback((row: VirtualListRow, index: number) => {
-    const entry = selectedTargetFiles[index]
+    const entry = renderedTargetFiles[index]
     if (!entry || entry.key !== row.key) return null
     return (
       <DiffFileSection
@@ -230,10 +285,8 @@ export function ProjectGitDiffPanel({
         onToggleCollapsed={toggleFileCollapsed}
       />
     )
-  }, [collapsedFileKeys, preferredEditor, projectPath, requestFileLoad, selectedTargetFiles, toggleFileCollapsed])
+  }, [collapsedFileKeys, preferredEditor, projectPath, renderedTargetFiles, requestFileLoad, toggleFileCollapsed])
 
-  const showSelectedTargetContent = hasLoadedSelectedTarget
-  const showLoadingState = !showSelectedTargetContent
   const currentBranchFromOptions = React.useMemo(
     () => branchOptionsState.currentBranch
       ?? branchOptionsState.branches.find((branch) => branch.isCurrent)?.name
@@ -283,6 +336,24 @@ export function ProjectGitDiffPanel({
           <div data-project-git-diff-toolbar-actions="" className="flex shrink-0 items-center">
             <button
               type="button"
+              data-project-git-diff-file-tree-toggle=""
+              className={[
+                'grid size-7 shrink-0 place-items-center rounded-lg transition-colors',
+                fileTreeOpen
+                  ? 'bg-neutral-100 text-neutral-950 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-50 dark:hover:bg-neutral-700'
+                  : 'text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-50',
+                hasFileTree ? '' : 'cursor-default opacity-40',
+              ].filter(Boolean).join(' ')}
+              onClick={toggleFileTree}
+              disabled={!hasFileTree}
+              aria-label={fileTreeOpen ? 'Hide changed files' : 'Show changed files'}
+              aria-pressed={fileTreeOpen}
+              title={fileTreeOpen ? 'Hide changed files' : 'Show changed files'}
+            >
+              <Folders className="size-4" strokeWidth={2} />
+            </button>
+            <button
+              type="button"
               className="grid size-7 shrink-0 place-items-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
               onClick={refreshDiffPanel}
               disabled={state.loading}
@@ -323,29 +394,41 @@ export function ProjectGitDiffPanel({
       ) : null}
 
       <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-white dark:bg-neutral-950">
-        {showLoadingState ? (
-          <DiffPanelStatusMessage
-            title="Loading diffs"
-            subtitle="Checking changes..."
-          />
-        ) : selectedTargetFiles.length === 0 ? (
-          <EmptyDiffState mode={selectedDiffMode} turnActive={isTurnDiff} />
-        ) : (
-          <WorkerPoolContextProvider
-            poolOptions={DIFF_WORKER_POOL_OPTIONS}
-            highlighterOptions={DIFF_HIGHLIGHTER_OPTIONS}
-          >
-            <VirtualList
-              ref={listRef}
-              rows={listRows}
-              renderRow={renderListRow}
-              className={DIFF_SCROLLER_CLASS_NAME}
-              style={DIFF_SCROLLER_STYLE}
-              onVisibleRangeChange={handleVisibleRangeChange}
-              onRowMeasured={handleRowMeasured}
+        <div className={fileTreeOpen ? 'browser-shell-diff-content-grid h-full min-h-0 min-w-0' : 'h-full min-h-0 min-w-0'}>
+          <div className="relative min-h-0 min-w-0 overflow-hidden bg-white dark:bg-neutral-950">
+            {showLoadingState ? (
+              <DiffPanelStatusMessage
+                title="Loading diffs"
+                subtitle="Checking changes..."
+              />
+            ) : selectedTargetFiles.length === 0 ? (
+              <EmptyDiffState mode={selectedDiffMode} turnActive={isTurnDiff} />
+            ) : (
+              <WorkerPoolContextProvider
+                poolOptions={DIFF_WORKER_POOL_OPTIONS}
+                highlighterOptions={DIFF_HIGHLIGHTER_OPTIONS}
+              >
+                <VirtualList
+                  ref={listRef}
+                  rows={listRows}
+                  renderRow={renderListRow}
+                  className={DIFF_SCROLLER_CLASS_NAME}
+                  style={DIFF_SCROLLER_STYLE}
+                  onVisibleRangeChange={handleVisibleRangeChange}
+                  onRowMeasured={handleRowMeasured}
+                />
+              </WorkerPoolContextProvider>
+            )}
+          </div>
+          {fileTreeOpen && collapseTargetKey ? (
+            <ProjectGitDiffFileTree
+              key={collapseTargetKey}
+              files={selectedTargetFiles}
+              selectedFileKey={selectedFileKey}
+              onSelectFile={selectFileFromTree}
             />
-          </WorkerPoolContextProvider>
-        )}
+          ) : null}
+        </div>
       </main>
     </section>
   )

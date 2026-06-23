@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { TerminalToolPresentation } from './Presentation';
 import { useToolHostContext } from '../ToolHostContext';
+import { commandOutputToString } from '../../helpers/toolViewUtils';
 export const TerminalTool = ({ item, payload }) => {
     const { isGlobalStreaming, shimmerStyle } = useToolHostContext();
     const active = (item.status === 'started' || item.status === 'streaming') && isGlobalStreaming;
@@ -10,13 +11,14 @@ export const TerminalTool = ({ item, payload }) => {
     const success = result?.success;
     const error = result?.error;
     const hasError = Boolean(error);
-    const streamingOutput = payload?.streamingOutput ?? '';
+    const streamingOutput = commandOutputToString(payload?.streamingOutput);
     const command = success?.command ??
         args.command ??
         (Array.isArray(args.simpleCommands) ? args.simpleCommands.join(' ') : '') ??
         '';
-    const stdout = success?.stdout ?? error?.stdout ?? '';
-    const stderr = success?.stderr ?? error?.stderr ?? '';
-    const output = active ? streamingOutput : (stdout || stderr || streamingOutput || '');
+    const stdout = commandOutputToString(success?.stdout ?? error?.stdout);
+    const stderr = commandOutputToString(success?.stderr ?? error?.stderr);
+    const content = commandOutputToString(success?.content ?? error?.content);
+    const output = active ? streamingOutput : (stdout || stderr || content || streamingOutput || '');
     return (<TerminalToolPresentation active={active} wasCancelled={wasCancelled} hasError={hasError} command={command} output={output} shimmerStyle={shimmerStyle}/>);
 };

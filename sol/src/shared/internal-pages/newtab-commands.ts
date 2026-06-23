@@ -28,8 +28,10 @@ function isNewtabCommandUrl(url: URL): boolean {
  */
 export const NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT = 'browser-shell:newtab-global-snapshot'
 export const NEWTAB_TAB_SNAPSHOT_DOM_EVENT = 'browser-shell:newtab-tab-snapshot'
+export const NEWTAB_AUTH_COMPLETED_DOM_EVENT = 'browser-shell:newtab-auth-completed'
 export const NEWTAB_GLOBAL_SNAPSHOT_CHANNEL = 'newtab:global-snapshot'
 export const NEWTAB_TAB_SNAPSHOT_CHANNEL = 'newtab:tab-snapshot'
+export const NEWTAB_AUTH_COMPLETED_CHANNEL = 'newtab:auth-completed'
 
 export type NewtabRecentProject = {
   path: string

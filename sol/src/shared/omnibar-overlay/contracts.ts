@@ -91,6 +91,7 @@ export interface OmnibarOverlayShowRequest {
 export interface OmnibarOverlaySelectedSuggestion {
   id: string
   index: number
+  actionIndex?: number
   requestId?: string
   url?: string
   fillIntoEdit?: string

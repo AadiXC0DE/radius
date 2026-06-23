@@ -9,7 +9,7 @@ function readSolSource(path: string): string {
   return readFileSync(resolve(repoRoot, path), 'utf8')
 }
 
-test('chat bridge ready recovery resolves bare split chat pages', () => {
+test('chat bridge ready recovery keeps blank chat pages idle', () => {
   const bridgeSource = readSolSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
 
   assert.match(
@@ -22,10 +22,20 @@ test('chat bridge ready recovery resolves bare split chat pages', () => {
     /const runChatReadyForUrl = \(url: string \| undefined\) => \{[\s\S]*const urlChatId = parseChatPageUrl\(resolvedUrl\)[\s\S]*handleReady\(urlChatId\)/,
     'ready recovery should call handleReady even for a bare sol://chat/ URL',
   )
+  assert.match(
+    bridgeSource,
+    /if \(!effectiveChatId\) \{[\s\S]*sendChatSnapshot\(null, true, DEFAULT_CHAT_CHROME_TITLE\)[\s\S]*return/,
+    'blank chat pages should publish an idle snapshot instead of creating a conversation on ready',
+  )
   assert.doesNotMatch(
     bridgeSource,
-    /if \(urlChatId \|\| restoredChatId\) handleReady\(urlChatId\)/,
-    'bare split chat pages must not wait forever for a recoverable URL chat id',
+    /ready-newtab-open-chat-current-tab/,
+    'blank chat pages must not be promoted to conversation chats just because the page became ready',
+  )
+  assert.doesNotMatch(
+    bridgeSource,
+    /void openChatInCurrentTab\(\{[\s\S]*transitionInPlace: true/,
+    'ready handling must not navigate the tab in place unless the user actually starts a chat',
   )
 })
 

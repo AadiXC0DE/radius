@@ -10,10 +10,10 @@ import type { BrowserPopupOpenEvent } from '@renderer/features/tabs/popups/popup
 
 import type { AgentTabsOwnershipStore } from './agent-tabs-ownership-store.ts'
 import {
-  AGENT_TABS_GROUP_NAME,
+  agentTaskGroupTitle,
   claimableTabSnapshots,
   currentMembership,
-  findAgentGroup,
+  findAgentTaskGroup,
   parseTabId,
   snapshotTab,
 } from './agent-tabs-snapshots.ts'
@@ -30,7 +30,6 @@ export type AgentTabsRuntime = {
     options?: { name?: string; kind?: TabGroup['kind']; managed?: boolean; collapsed?: boolean; pinned?: boolean },
   ) => string | null
   addTabToGroup: (tabId: number, groupId: string, tabIndex?: number) => void
-  setTabGroupPinned: (groupId: string, pinned: boolean) => void
   setTabPinned: (tabId: number, pinned: boolean) => void
   subscribePopupOpened: (listener: (event: BrowserPopupOpenEvent) => void) => () => void
 }
@@ -156,27 +155,34 @@ export class AgentTabsRendererService {
     return wc ? fallbackTabFromWebContents(wc, current, options) : null
   }
 
-  private ensureAgentGroup(tab: BrowserTab): string | null {
+  private ensureAgentTaskGroup(tab: BrowserTab, rawGroupTitle: unknown): { groupId: string | null; title: string } {
     const current = this.runtimeProvider()
+    const title = agentTaskGroupTitle(rawGroupTitle)
     if (tab.pinned) {
       current.setTabPinned(tab.tabId, false)
     }
-    const existing = findAgentGroup(current.tabGroups)
+    const existing = findAgentTaskGroup(current.tabGroups, title)
     if (existing) {
-      if (!existing.pinned) {
-        current.setTabGroupPinned(existing.id, true)
-      }
       current.addTabToGroup(tab.tabId, existing.id)
-      return existing.id
+      return { groupId: existing.id, title }
     }
-    return current.createGroupWithTab(tab.tabId, {
-      name: AGENT_TABS_GROUP_NAME,
-      kind: 'agent',
-      managed: true,
-      // Collapsed while the agent works — the user can expand to watch live
-      // or audit afterwards without the strip filling with agent activity.
-      collapsed: true,
-      pinned: true,
+    return {
+      groupId: current.createGroupWithTab(tab.tabId, {
+        name: title,
+        kind: 'agent',
+        managed: true,
+        // Collapsed while the agent works — the task title stays visible
+        // without expanding all background agent activity into the strip.
+        collapsed: true,
+      }),
+      title,
+    }
+  }
+
+  private recordOwnedTab(tabId: number, groupTitle: string): void {
+    this.ownership.set(tabId, {
+      ownership: 'owned',
+      groupTitle,
     })
   }
 
@@ -218,8 +224,8 @@ export class AgentTabsRendererService {
         const tabId = await current.createTab(command.url, activate)
         const tab = tabId === null ? null : this.tabByRendererId(tabId, { active: activate })
         if (!tab) return { ok: false, requestId, error: 'Agent Tabs could not open a browser tab.' }
-        const groupId = this.ensureAgentGroup(tab)
-        this.ownership.set(tab.tabId, { ownership: 'owned' })
+        const { groupId, title } = this.ensureAgentTaskGroup(tab, command.groupTitle)
+        this.recordOwnedTab(tab.tabId, title)
         return this.responseForTab(requestId, tab, groupId)
       }
       case 'claim': {
@@ -270,9 +276,10 @@ export class AgentTabsRendererService {
     if (!tab) return
     this.ownership.set(tab.tabId, {
       ownership: source.ownership,
+      ...(source.groupTitle ? { groupTitle: source.groupTitle } : {}),
     })
     if (source.ownership === 'owned') {
-      this.ensureAgentGroup(tab)
+      this.ensureAgentTaskGroup(tab, source.groupTitle)
     }
   }
 }

@@ -33,6 +33,12 @@ function createDispatcher(
   const dispatcher: HoverCardActionDispatcher = {
     clearSplitMenuTimer: () => calls.push(['clearSplitMenuTimer']),
     getTabs: () => tabs,
+    getTabSlots: () => [
+      {
+        slotId: 'slot-1',
+        leaves: tabs.map((tab) => ({ tabId: tab.tabId })),
+      },
+    ],
     getWebContentsById: (tabId) => {
       calls.push(['getWebContentsById', tabId])
       return host
@@ -255,7 +261,7 @@ test('split menu entries exclude every tab already in the source split', () => {
   assert.deepEqual(entries.map((entry) => entry.tabId), [1])
 })
 
-test('chat action opens docked chat only for eligible tabs', async () => {
+test('chat action opens docked chat for any tab surface', async () => {
   const eligible = createDispatcher([{ tabId: 1, url: 'https://example.com/' }])
   await dispatchTabHoverCardAction(
     { action: 'click', buttonId: 'comment', tabId: 1 },
@@ -266,20 +272,25 @@ test('chat action opens docked chat only for eligible tabs', async () => {
     ['openDocked', undefined, 1],
   ])
 
-  assert.equal(canChatWithTab({ tabId: 2, url: 'sol://newtab/' }), false)
-  assert.equal(canChatWithTab({ tabId: 3, url: 'sol://chat/?id=chat-1' }), false)
+  assert.equal(canChatWithTab({ tabId: 2, url: 'sol://newtab/' }), true)
+  assert.equal(canChatWithTab({ tabId: 3, url: 'sol://chat/?id=chat-1' }), true)
 
-  const ineligible = createDispatcher([
+  const internal = createDispatcher([
     { tabId: 2, url: 'sol://newtab/' },
     { tabId: 3, url: 'sol://chat/?id=chat-1' },
   ])
   await dispatchTabHoverCardAction(
     { action: 'click', buttonId: 'comment', tabId: 2 },
-    ineligible.dispatcher,
+    internal.dispatcher,
   )
   await dispatchTabHoverCardAction(
     { action: 'click', buttonId: 'comment', tabId: 3 },
-    ineligible.dispatcher,
+    internal.dispatcher,
   )
-  assert.deepEqual(ineligible.calls, [])
+  assert.deepEqual(internal.calls, [
+    ['setActiveTab', 2],
+    ['openDocked', undefined, 2],
+    ['setActiveTab', 3],
+    ['openDocked', undefined, 3],
+  ])
 })

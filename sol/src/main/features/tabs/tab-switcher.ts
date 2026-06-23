@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, webContents as webContentsModule } from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, nativeImage, net, webContents as webContentsModule } from 'electron'
 
 import {
   TAB_SWITCHER_END_CHANNEL,
@@ -111,10 +111,41 @@ export function registerTabSwitcherHandlers(): void {
 
 const faviconCache = new Map<string, string | null>()
 
-function resolveFaviconToDataUri(url: string): Promise<string | null> {
+function isExtensionResourceUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'chrome-extension:'
+  } catch {
+    return false
+  }
+}
+
+async function resolveExtensionImageToDataUri(url: string): Promise<string | null> {
+  try {
+    const response = await net.fetch(url)
+    if (!response.ok) return null
+    const contentType = response.headers.get('content-type') ?? ''
+    if (contentType && !contentType.toLowerCase().startsWith('image/')) {
+      return null
+    }
+    const buffer = Buffer.from(await response.arrayBuffer())
+    const image = nativeImage.createFromBuffer(buffer)
+    if (image.isEmpty()) return null
+    return image.resize({ width: 18, height: 18 }).toDataURL()
+  } catch {
+    return null
+  }
+}
+
+async function resolveFaviconToDataUri(url: string): Promise<string | null> {
   if (typeof url !== 'string' || url.length === 0) return Promise.resolve(null)
   if (url.startsWith('data:')) return Promise.resolve(url)
   if (faviconCache.has(url)) return Promise.resolve(faviconCache.get(url) ?? null)
+  if (isExtensionResourceUrl(url)) {
+    const dataUri = await resolveExtensionImageToDataUri(url)
+    faviconCache.set(url, dataUri)
+    return dataUri
+  }
 
   // Remote favicon URLs must never be fetched from the Sol app process. The
   // renderer/contentview layer may resolve cached page favicon bytes via

@@ -50,9 +50,10 @@ const READ_ONLY_BUBBLE_EXTENSIONS = createBrowserShellChatInputExtensions({
 function toAttachedImageLike(attachment: BrowserShellImageAttachment): AttachedImageLike {
   return {
     id: attachment.id,
-    file: attachment.file,
-    previewUrl: attachment.previewUrl,
+    ...(attachment.file ? { file: attachment.file } : {}),
+    ...(attachment.previewUrl ? { previewUrl: attachment.previewUrl } : {}),
     originalName: attachment.metadata.originalName,
+    attachmentKind: attachment.metadata.attachmentKind,
     status: attachment.status,
     metadata: attachment.metadata,
   }
@@ -65,7 +66,7 @@ async function materializeBrowserShellUserMessageAttachment(
     ? await getStoredImageAttachmentDataUrl(attachment.id).catch(() => null)
     : null
 
-  if ('file' in attachment) {
+  if ('file' in attachment && attachment.file) {
     const metadata = attachment.metadata
     const dataUrl = storedDataUrl
       ?? await blobToDataUrl(attachment.file, attachment.file.type || metadata?.mimeType).catch(() => null)
@@ -73,6 +74,7 @@ async function materializeBrowserShellUserMessageAttachment(
       ...metadata,
       id: metadata?.id ?? attachment.id,
       originalName: metadata?.originalName ?? attachment.originalName,
+      attachmentKind: metadata?.attachmentKind ?? attachment.attachmentKind,
       mimeType: metadata?.mimeType ?? attachment.file.type,
       size: metadata?.size ?? attachment.file.size,
       createdAt: metadata?.createdAt ?? attachment.file.lastModified,
@@ -80,9 +82,13 @@ async function materializeBrowserShellUserMessageAttachment(
     }
   }
 
+  const existingDataUrl = 'dataUrl' in attachment && typeof attachment.dataUrl === 'string'
+    ? attachment.dataUrl
+    : undefined
+
   return {
     ...attachment,
-    ...(attachment.dataUrl || storedDataUrl ? { dataUrl: attachment.dataUrl ?? storedDataUrl ?? undefined } : {}),
+    ...(existingDataUrl || storedDataUrl ? { dataUrl: existingDataUrl ?? storedDataUrl ?? undefined } : {}),
   }
 }
 
@@ -148,7 +154,8 @@ function BrowserShellUserMessageImpl({
       messageIndex={args.index}
       historyIndex={entry.messageIndex}
       turnIndex={entry.turnIndex}
-      attachments={entry.imageAttachments}
+      attachments={entry.attachments ?? entry.imageAttachments}
+      pageReferences={entry.pageReferences ?? []}
       sentAt={entry.sentAt}
       copyText={args.copyText}
       getCopyText={args.getCopyText}

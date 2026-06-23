@@ -8,7 +8,7 @@ import type { ResubmitMessageRequest } from '@inspector/chat-ui/UserMessage'
  *
  * Only forwards the bits the chat backend actually consumes:
  *   - `mentionContexts` shaped down to the path/label/line-range tuple,
- *   - `imageAttachments` passed through verbatim.
+ *   - generic `attachments` plus legacy image-only attachments.
  */
 export function buildResubmitSendOptions(body: ResubmitMessageRequest['body']): SendMessageOptions {
   return {
@@ -23,6 +23,7 @@ export function buildResubmitSendOptions(body: ResubmitMessageRequest['body']): 
             })),
           }
         : {}),
+      ...(body.attachments ? { attachments: body.attachments } : {}),
       ...(body.imageAttachments ? { imageAttachments: body.imageAttachments } : {}),
     },
   }

@@ -7,7 +7,7 @@ import { SharedStreamingThinkingSegment } from './SharedStreamingThinkingSegment
 import { getSearchDetailLabel } from './exploreEventModel';
 import { shimmerTextStyles } from '../styles/shimmerStyles';
 import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUtils';
-import { fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils';
+import { commandOutputToString, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils';
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay';
 import { useToolHostContext } from '../tools/ToolHostContext';
 const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339CFF] decoration-[#339CFF] underline-offset-2 hover:underline focus-visible:underline';
@@ -527,8 +527,8 @@ function WorkDetailRow({ detail, renderTool, }) {
 }
 function memoryReadContentFromTool(item) {
     const { success, error, streamingOutput } = extractPayload(item);
-    const stdout = String(success.stdout ?? error.stdout ?? '');
-    const stderr = String(success.stderr ?? error.stderr ?? '');
+    const stdout = commandOutputToString(success.stdout ?? error.stdout);
+    const stderr = commandOutputToString(success.stderr ?? error.stderr);
     const candidates = [
         streamingOutput ||
             fileContentFromToolContent(success.content) ||
@@ -734,9 +734,10 @@ function activityIconForWorkModel(model, latestDetail, isActive) {
 function commandOutputFromTool(item) {
     const { args, success, error, streamingOutput } = extractPayload(item);
     const command = commandFromTool(item) || meaningfulToolLabel(String(args.command ?? args.cmd ?? item.label ?? '')) || 'command';
-    const stdout = String(success.stdout ?? error.stdout ?? '');
-    const stderr = String(success.stderr ?? error.stderr ?? '');
-    const output = streamingOutput || stdout || stderr;
+    const stdout = commandOutputToString(success.stdout ?? error.stdout);
+    const stderr = commandOutputToString(success.stderr ?? error.stderr);
+    const content = commandOutputToString(success.content ?? error.content);
+    const output = stdout || stderr || content || commandOutputToString(streamingOutput);
     const successExitCode = typeof success.exitCode === 'number' ? success.exitCode : undefined;
     const errorExitCode = typeof error.exitCode === 'number' ? error.exitCode : undefined;
     const exitCode = successExitCode ?? errorExitCode;
