@@ -1,17 +1,11 @@
 import {
   type BrowserShellNuxPersonalizedStamp,
   type BrowserShellNuxPersonalizedStampFailureReason,
-  type BrowserShellNuxPersonalizedStampLocation,
   type BrowserShellNuxPersonalizedStampResult,
   type BrowserShellNuxStampAsset,
 } from '@shared/nux/contracts'
 
 const STAMP_LOOKUP_TIMEOUT_MS = 8_000
-const DEFAULT_LOCAL_STAMP_LOCATION: BrowserShellNuxPersonalizedStampLocation = {
-  city: 'San Francisco',
-  country: 'United States',
-  continent: 'North America',
-}
 
 interface StampLookupAsset {
   url?: unknown
@@ -32,39 +26,37 @@ interface StampLookupResponse {
       gray?: StampLookupAsset
     }
   }
-  location?: BrowserShellNuxPersonalizedStampLocation
   error?: unknown
 }
 
-export async function getPersonalizedStamp(): Promise<BrowserShellNuxPersonalizedStampResult> {
+export async function getRandomStamp(options: { excludeId?: string } = {}): Promise<BrowserShellNuxPersonalizedStampResult> {
   const backendBaseUrl = getBackendBaseUrl()
   if (!backendBaseUrl) {
     return failure('missing-config', 'Missing MAIN_VITE_INSPECTOR_API_BASE_URL')
   }
 
   try {
-    const response = await fetch(getStampLookupUrl(backendBaseUrl), {
+    const response = await fetch(getStampLookupUrl(backendBaseUrl, options), {
       signal: AbortSignal.timeout(STAMP_LOOKUP_TIMEOUT_MS),
     })
     const body = await readLookupResponse(response)
 
     if (response.status === 404) {
-      return failure('not-found', stringFromUnknown(body.error) || 'Stamp not found', body.location)
+      return failure('not-found', stringFromUnknown(body.error) || 'Stamp not found')
     }
 
     if (!response.ok) {
-      return failure('network-error', `Stamp lookup failed with status ${response.status}`, body.location)
+      return failure('network-error', `Stamp lookup failed with status ${response.status}`)
     }
 
     const stamp = normalizeStamp(body)
     if (!stamp) {
-      return failure('invalid-response', 'Stamp lookup response was missing a usable stamp', body.location)
+      return failure('invalid-response', 'Stamp lookup response was missing a usable stamp')
     }
 
     return {
       success: true,
       stamp,
-      location: body.location,
     }
   } catch (error) {
     return failure('network-error', error instanceof Error ? error.message : String(error))
@@ -76,42 +68,12 @@ function getBackendBaseUrl(): string | null {
   return value ? value.replace(/\/$/, '') : null
 }
 
-function getStampLookupUrl(backendBaseUrl: string): string {
-  const url = new URL('/api/stamps/lookup/current', `${backendBaseUrl}/`)
-  url.searchParams.set('variant', 'color')
-
-  const location = getConfiguredStampLocation() ?? (isLocalBackendUrl(backendBaseUrl) ? DEFAULT_LOCAL_STAMP_LOCATION : null)
-  if (location?.city) url.searchParams.set('city', location.city)
-  if (location?.country) url.searchParams.set('country', location.country)
-  if (location?.continent) url.searchParams.set('continent', location.continent)
+function getStampLookupUrl(backendBaseUrl: string, options: { excludeId?: string }): string {
+  const url = new URL('/api/stamps/random', `${backendBaseUrl}/`)
+  url.searchParams.set('variant', 'both')
+  if (options.excludeId) url.searchParams.set('excludeId', options.excludeId)
 
   return url.toString()
-}
-
-function getConfiguredStampLocation(): BrowserShellNuxPersonalizedStampLocation | null {
-  const city = readMainEnv('MAIN_VITE_NUX_STAMP_CITY')
-  const country = readMainEnv('MAIN_VITE_NUX_STAMP_COUNTRY')
-  const continent = readMainEnv('MAIN_VITE_NUX_STAMP_CONTINENT')
-  if (!city && !country && !continent) return null
-  return {
-    city,
-    country,
-    continent,
-  }
-}
-
-function isLocalBackendUrl(value: string): boolean {
-  try {
-    const hostname = new URL(value).hostname
-    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0' || hostname === '[::1]'
-  } catch {
-    return false
-  }
-}
-
-function readMainEnv(name: string): string | undefined {
-  const importMetaEnv = import.meta.env as Record<string, string | undefined>
-  return (importMetaEnv[name] ?? process.env[name])?.trim() || undefined
 }
 
 async function readLookupResponse(response: Response): Promise<StampLookupResponse> {
@@ -126,8 +88,10 @@ function normalizeStamp(response: StampLookupResponse): BrowserShellNuxPersonali
   const stamp = response.stamp
   if (!stamp) return null
 
-  const asset = stamp.pair?.color ?? stamp.pair?.gray
-  if (!isStampAsset(asset)) return null
+  const colorAsset = isStampAsset(stamp.pair?.color) ? stamp.pair.color : undefined
+  const grayAsset = isStampAsset(stamp.pair?.gray) ? stamp.pair.gray : undefined
+  const asset = colorAsset ?? grayAsset
+  if (!asset) return null
   if (
     typeof stamp.id !== 'string'
     || typeof stamp.displayName !== 'string'
@@ -145,6 +109,8 @@ function normalizeStamp(response: StampLookupResponse): BrowserShellNuxPersonali
     country: stamp.country,
     continent: stamp.continent,
     asset,
+    ...(grayAsset ? { grayAsset } : {}),
+    ...(colorAsset ? { colorAsset } : {}),
   }
 }
 
@@ -161,13 +127,11 @@ function isStampAsset(asset: StampLookupAsset | undefined): asset is BrowserShel
 function failure(
   reason: BrowserShellNuxPersonalizedStampFailureReason,
   error: string,
-  location?: BrowserShellNuxPersonalizedStampLocation,
 ): BrowserShellNuxPersonalizedStampResult {
   return {
     success: false,
     reason,
     error,
-    location,
   }
 }
 

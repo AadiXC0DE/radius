@@ -177,7 +177,8 @@ import {
   type BrowserShellExtensionInstallConfirmRequest,
   type BrowserShellExtensionInstallConfirmResponse,
 } from '@shared/browser-extensions/install-contracts'
-import { getPersonalizedStamp } from '@main/features/nux/nux-stamps'
+import type { BrowserShellNuxStampAsset } from '@shared/nux/contracts'
+import { getRandomStamp } from '@main/features/nux/nux-stamps'
 import { installApplicationMenu, type DevNuxReplaySection } from '@main/lib/application-menu'
 import {
   extractDefaultBrowserUrlsFromArgv,
@@ -684,47 +685,90 @@ function nativeNuxAssets(): NonNullable<NativeNuxWindowData['assets']> {
     postcardBackPath: join(ornamentsPath, 'sol-postcard-back.png'),
     subscriptionHeroImagePath: resolveBrowserShellAssetPath('settings/nux/connect-agents-hero.png'),
     defaultBrowserHeroImagePath: resolveBrowserShellAssetPath('settings/nux/default-browser-hero.png'),
+    stampPageBackgroundImagePath: resolveBrowserShellAssetPath('settings/nux/stamp_page_background.png'),
   }
 }
 
-async function resolveNativeNuxStampImagePath(): Promise<string | undefined> {
+type NativeNuxStampImagePaths = Pick<
+  NonNullable<NativeNuxWindowData['assets']>,
+  'stampId' | 'stampDisplayName' | 'stampImagePath' | 'stampGrayImagePath' | 'stampColorImagePath'
+>
+
+async function downloadNativeNuxStampAsset(
+  asset: BrowserShellNuxStampAsset,
+  stampId: string,
+): Promise<string | undefined> {
+  const stampUrl = asset.url
+  if (stampUrl.startsWith('file://')) return fileURLToPath(stampUrl)
+  if (!/^https?:\/\//i.test(stampUrl)) return stampUrl || undefined
+
+  const response = await fetch(stampUrl, {
+    signal: AbortSignal.timeout(8_000),
+  })
+  if (!response.ok) return undefined
+
+  const bytes = Buffer.from(await response.arrayBuffer())
+  const hash = createHash('sha256').update(stampUrl).digest('hex').slice(0, 16)
+  const contentType = response.headers.get('content-type') ?? ''
+  const extension = contentType.includes('jpeg') || contentType.includes('jpg') ? 'jpg' : 'png'
+  const stampDir = join(app.getPath('userData'), 'nux-stamps')
+  mkdirSync(stampDir, { recursive: true })
+  const stampPath = join(stampDir, `${stampId}-${asset.variant}-${hash}.${extension}`)
+  writeFileSync(stampPath, bytes)
+  return stampPath
+}
+
+async function resolveNativeNuxStampImagePaths(options: { excludeId?: string } = {}): Promise<NativeNuxStampImagePaths | undefined> {
   try {
-    const result = await getPersonalizedStamp()
+    const result = await getRandomStamp(options)
     if (!result.success) return undefined
 
-    const stampUrl = result.stamp.asset.url
-    if (stampUrl.startsWith('file://')) return fileURLToPath(stampUrl)
-    if (!/^https?:\/\//i.test(stampUrl)) return stampUrl || undefined
+    const [defaultStampPath, grayStampPath, colorStampPath] = await Promise.all([
+      downloadNativeNuxStampAsset(result.stamp.asset, result.stamp.id),
+      result.stamp.grayAsset ? downloadNativeNuxStampAsset(result.stamp.grayAsset, result.stamp.id) : undefined,
+      result.stamp.colorAsset ? downloadNativeNuxStampAsset(result.stamp.colorAsset, result.stamp.id) : undefined,
+    ])
+    const stampImagePath = colorStampPath ?? defaultStampPath ?? grayStampPath
+    if (!stampImagePath && !grayStampPath && !colorStampPath) return undefined
 
-    const response = await fetch(stampUrl, {
-      signal: AbortSignal.timeout(8_000),
-    })
-    if (!response.ok) return undefined
-
-    const bytes = Buffer.from(await response.arrayBuffer())
-    const hash = createHash('sha256').update(stampUrl).digest('hex').slice(0, 16)
-    const contentType = response.headers.get('content-type') ?? ''
-    const extension = contentType.includes('jpeg') || contentType.includes('jpg') ? 'jpg' : 'png'
-    const stampDir = join(app.getPath('userData'), 'nux-stamps')
-    mkdirSync(stampDir, { recursive: true })
-    const stampPath = join(stampDir, `${result.stamp.id}-${hash}.${extension}`)
-    writeFileSync(stampPath, bytes)
-    return stampPath
+    const paths: NativeNuxStampImagePaths = {
+      stampId: result.stamp.id,
+      stampDisplayName: result.stamp.displayName,
+      ...(stampImagePath ? { stampImagePath } : {}),
+      ...(grayStampPath ? { stampGrayImagePath: grayStampPath } : {}),
+      ...(colorStampPath ? { stampColorImagePath: colorStampPath } : {}),
+    }
+    return paths
   } catch (error) {
-    console.warn('[browser-shell:nux] personalized stamp unavailable:', error)
+    console.warn('[browser-shell:nux] random stamp unavailable:', error)
     return undefined
   }
 }
 
 function hydrateNativeNuxStamp(bridge: MacNativeSettingsBridge): void {
-  void resolveNativeNuxStampImagePath().then((stampImagePath) => {
-    if (!stampImagePath) return
+  void resolveNativeNuxStampImagePaths().then((stampImagePaths) => {
+    if (!stampImagePaths) return
     bridge.updateNuxWindow({
-      assets: {
-        stampImagePath,
-      },
+      assets: stampImagePaths,
     })
   })
+}
+
+async function rerollNativeNuxStamp(bridge: MacNativeSettingsBridge, excludeId?: string): Promise<void> {
+  const stampImagePaths = await resolveNativeNuxStampImagePaths({ excludeId })
+  if (!stampImagePaths) {
+    console.warn('[browser-shell:nux] reroll stamp unavailable')
+    return
+  }
+
+  const updated = bridge.updateNuxWindow({
+    phase: 'stamp',
+    assets: {
+      ...nativeNuxAssets(),
+      ...stampImagePaths,
+    },
+  })
+  if (updated) bridge.focusNuxWindow()
 }
 
 const NATIVE_NUX_BROWSER_IMPORT_DISCOVERY_PREWARM_DELAY_MS = 750
@@ -1049,10 +1093,19 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
     return
   }
 
+  if (action.type === 'reroll-stamp') {
+    await rerollNativeNuxStamp(bridge, action.stampId)
+    return
+  }
+
   if (action.type === 'set-default-browser') {
     setDefaultBrowser()
     refreshApplicationMenu()
-    bridge.closeNuxWindow()
+    const updated = bridge.updateNuxWindow({
+      phase: 'stamp',
+      assets: nativeNuxAssets(),
+    })
+    if (updated) bridge.focusNuxWindow()
     return
   }
 

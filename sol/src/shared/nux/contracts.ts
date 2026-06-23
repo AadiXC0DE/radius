@@ -14,6 +14,8 @@ export interface BrowserShellNuxPersonalizedStamp {
   country: string
   continent: string
   asset: BrowserShellNuxStampAsset
+  grayAsset?: BrowserShellNuxStampAsset
+  colorAsset?: BrowserShellNuxStampAsset
 }
 
 export interface BrowserShellNuxPersonalizedStampLocation {
