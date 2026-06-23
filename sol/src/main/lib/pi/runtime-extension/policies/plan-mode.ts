@@ -10,11 +10,13 @@ export const BROWSER_HARNESS_CONTEXT_CUSTOM_TYPE = 'inspector-browser-harness-co
 const AGENT_SYSTEM_PROMPT_MARKDOWN = 'agent-system-prompt.md'
 const PLAN_MODE_SECTION = 'plan-mode-context-message'
 const BROWSER_HARNESS_SECTION = 'browser-harness-context-message'
+const AGENT_BEHAVIOR_SECTION = 'agent-behavior-context-message'
 const SIDE_MODE_SECTION = 'side-mode-context-message'
 
 interface AgentSystemPrompt {
   planMode: string
   browserHarness: string
+  behavior: string
   sideMode: string
 }
 
@@ -69,6 +71,7 @@ function loadAgentSystemPrompt(): AgentSystemPrompt {
   agentSystemPromptCache = {
     planMode: extractMarkdownSection(markdown, PLAN_MODE_SECTION),
     browserHarness: extractMarkdownSection(markdown, BROWSER_HARNESS_SECTION),
+    behavior: extractMarkdownSection(markdown, AGENT_BEHAVIOR_SECTION),
     sideMode: extractMarkdownSection(markdown, SIDE_MODE_SECTION),
   }
   return agentSystemPromptCache
@@ -76,6 +79,7 @@ function loadAgentSystemPrompt(): AgentSystemPrompt {
 
 export const PLAN_MODE_CONTEXT_MESSAGE = loadAgentSystemPrompt().planMode
 export const BROWSER_HARNESS_CONTEXT_MESSAGE = loadAgentSystemPrompt().browserHarness
+export const AGENT_BEHAVIOR_INSTRUCTIONS = loadAgentSystemPrompt().behavior
 export const SIDE_MODE_CONTEXT_MESSAGE = loadAgentSystemPrompt().sideMode
 
 export function isPlanModeContextMessage(message: PiMessage | null | undefined): boolean {

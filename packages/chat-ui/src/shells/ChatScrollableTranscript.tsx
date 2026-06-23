@@ -11,6 +11,7 @@
 import * as React from 'react'
 
 import clsx from 'clsx'
+import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowUpRight, Box, FileDiff, ChevronRight } from 'lucide-react'
 
 import type {
@@ -1107,13 +1108,39 @@ const WorkedActivityDisclosure: React.FC<{
   const [open, setOpen] = React.useState(defaultOpen)
   const [activeNowMs, setActiveNowMs] = React.useState<number | undefined>(() => (isActive ? Date.now() : undefined))
 
+  // While the turn is active the work block stays expanded and cannot be
+  // collapsed; once it completes it auto-collapses but remains re-expandable.
+  const wasActiveRef = React.useRef(isActive)
   React.useEffect(() => {
-    if (defaultOpen || hasError) {
+    const wasActive = wasActiveRef.current
+    wasActiveRef.current = isActive
+
+    if (isActive || hasError) {
       setOpen(true)
-    } else if (!isActive) {
-      setOpen(false)
+      return
     }
-  }, [defaultOpen, hasError, isActive])
+
+    if (wasActive) {
+      // active -> done. The parent has, in this same render, reorganized the run
+      // (the final answer is split out into its own block below this one). If we
+      // collapse now, the reorg and the height animation land in the same frame
+      // and framer never gets a painted expanded frame to animate *from*, so it
+      // just snaps shut. Hold the work detail open for one painted frame so the
+      // reorganized-but-still-expanded layout settles, then animate the drawer
+      // closed on the next frame.
+      setOpen(true)
+      let secondRaf = 0
+      const firstRaf = requestAnimationFrame(() => {
+        secondRaf = requestAnimationFrame(() => setOpen(false))
+      })
+      return () => {
+        cancelAnimationFrame(firstRaf)
+        cancelAnimationFrame(secondRaf)
+      }
+    }
+
+    setOpen(false)
+  }, [hasError, isActive])
 
   React.useEffect(() => {
     if (!isActive) return
@@ -1131,11 +1158,20 @@ const WorkedActivityDisclosure: React.FC<{
     startedAtMs !== undefined && resolvedCompletedAtMs !== undefined
       ? Math.max(0, resolvedCompletedAtMs - startedAtMs)
       : undefined
-  const labelPrefix = isActive && !completedAtMs ? 'Working' : hasError ? 'Failed' : 'Worked'
-  const label =
-    durationMs !== undefined && durationMs >= 1000
-      ? `${labelPrefix} for ${formatDurationShort(durationMs)}`
-      : labelPrefix
+  const isWorking = isActive && !completedAtMs
+  const labelPrefix = isWorking ? 'Working' : hasError ? 'Failed' : 'Worked'
+  let label = labelPrefix
+  const displayDurationMs = isWorking ? Math.max(durationMs ?? 0, 1000) : durationMs
+  if (displayDurationMs !== undefined && displayDurationMs >= 1000) {
+    // Active turns still show a duration immediately, but use the same rounded
+    // value completed turns will show so the label never steps backward.
+    label = `${labelPrefix} for ${formatDurationShort(displayDurationMs)}`
+  }
+
+  // Active turns render a static, non-collapsible status header (no chevron).
+  // Completed turns expose a re-expandable disclosure toggle instead.
+  const isInteractive = !isActive
+  const bodyVisible = isActive || open
   const shouldShowHeaderDivider = isActive
   const shouldShowFooterDivider = !isActive && hasFollowingContent
 
@@ -1147,24 +1183,35 @@ const WorkedActivityDisclosure: React.FC<{
         shouldShowFooterDivider && 'border-b border-neutral-200/80 dark:border-neutral-800/80',
       )}
     >
-      <button
-        type="button"
-        data-streaming-style-part="worked-disclosure-button"
-        aria-expanded={open}
-        className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100"
-        onClick={() => setOpen((prev) => !prev)}
-      >
-        <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
-          {label}
-        </span>
-        <ChevronRight
-          className={clsx(
-            'size-4 shrink-0 text-current opacity-70 transition-transform duration-200',
-            open && 'rotate-90',
-          )}
-          strokeWidth={1.8}
-        />
-      </button>
+      {isInteractive ? (
+        <button
+          type="button"
+          data-streaming-style-part="worked-disclosure-button"
+          aria-expanded={open}
+          className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100"
+          onClick={() => setOpen((prev) => !prev)}
+        >
+          <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
+            {label}
+          </span>
+          <ChevronRight
+            className={clsx(
+              'size-4 shrink-0 text-current opacity-70 transition-transform duration-200',
+              open && 'rotate-90',
+            )}
+            strokeWidth={1.8}
+          />
+        </button>
+      ) : (
+        <div
+          data-streaming-style-part="worked-disclosure-status"
+          className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-neutral-400 dark:text-neutral-500"
+        >
+          <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
+            {label}
+          </span>
+        </div>
+      )}
 
       {shouldShowHeaderDivider && (
         <div
@@ -1173,13 +1220,30 @@ const WorkedActivityDisclosure: React.FC<{
         />
       )}
 
-      {open && (
-        <div data-streaming-style-part="worked-disclosure-body" className={clsx('mt-2', bodyClassName)}>
-          <div className="space-y-1">
-            {children}
-          </div>
-        </div>
-      )}
+      {/* Collapse the work detail as a drawer: when the turn finishes (or the
+          user re-collapses) the body fades + slides its height to 0, and the
+          final answer rendered just below rides up into place. The final answer
+          is the body's last child while streaming, so its Y position is
+          continuous across the hand-off — no jump. */}
+      <AnimatePresence initial={false}>
+        {bodyVisible && (
+          <motion.div
+            key="worked-disclosure-body"
+            data-streaming-style-part="worked-disclosure-body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.5, ease: [0.19, 1, 0.22, 1] }}
+            style={{ overflow: 'hidden' }}
+          >
+            <div className={clsx('mt-2', bodyClassName)}>
+              <div className="space-y-1">
+                {children}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
@@ -1360,11 +1424,20 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
 
       const isLastOrderedItem = originalIdx === itemCount - 1 && orderedIdx === orderedAgentItems.length - 1
 
+      // While the last run is actively streaming we cannot yet tell an interim
+      // preamble apart from the real final answer — both are "the latest assistant
+      // text with no work after it (yet)". Rendering it as standalone final text
+      // now and then demoting it into the work block once a tool streams in is
+      // exactly what causes the "text jumps below the Working header" bump. So
+      // during active streaming nothing is final text: every assistant message
+      // lives inside the Working block, and the true final answer only settles
+      // out below the collapsed "Worked" block once the turn ends.
       const isFinalAssistantText =
         orderedAgentItem.kind === 'assistant' &&
         orderedAgentItem.text.trim().length > 0 &&
         (orderedAgentItem.isFinal || originalIdx === lastAssistantTextIndex) &&
-        !hasLaterRenderableWorkItem(item.entry.items, originalIdx, orderedIdx, orderedAgentItems)
+        !hasLaterRenderableWorkItem(item.entry.items, originalIdx, orderedIdx, orderedAgentItems) &&
+        !(isStreaming && isLastAgentRun)
       const isBlockEvent =
         orderedAgentItem.kind === 'tool' ||
         orderedAgentItem.kind === 'explore' ||
@@ -1465,11 +1538,18 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   let nextIntraTurnUserEntryIndex = 0
   let lastRenderedContentKind: 'agent' | 'intra-turn-user' | null = null
 
+  const lastWorkEntry = workEntries.length > 0 ? workEntries[workEntries.length - 1] : undefined
+
   const flushWorkEntries = (hasFollowingContent: boolean) => {
     if (pendingWorkEntries.length === 0) return
 
     const entries = pendingWorkEntries.splice(0, pendingWorkEntries.length)
-    const isActiveWorkBlock = isStreaming && isLastAgentRun && !hasFollowingContent
+    // The block holding the final work item stays "Working" (expanded) until the
+    // turn actually ends — interim assistant text streaming in below it must not
+    // flip it to "Worked"/collapsed. Earlier blocks superseded by later work do
+    // collapse once their successor block exists.
+    const containsLastWorkEntry = lastWorkEntry !== undefined && entries.includes(lastWorkEntry)
+    const isActiveWorkBlock = isStreaming && isLastAgentRun && containsLastWorkEntry
 
     renderedItems.push(
       <div
