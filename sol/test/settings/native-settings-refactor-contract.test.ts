@@ -119,5 +119,6 @@ test('Metal hero shader is an app asset, not inline Objective-C++ source', () =>
   assert.match(shaderSource, /vertex VertexOut vertexShader/)
   assert.match(shaderSource, /fragment float4 fragmentShader/)
   assert.match(builderConfig, /extraResources:[\s\S]*from: assets[\s\S]*to: assets/)
+  assert.match(builderConfig, /from: \.\.\/packages\/brand\/src\/fonts\/atelia[\s\S]*to: assets\/brand\/fonts\/atelia[\s\S]*atelia-regular\.woff2/)
   assert.equal(existsSync(join(root, 'assets/settings/hero/metal_hero_shader.metal')), true)
 })

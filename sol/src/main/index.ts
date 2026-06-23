@@ -754,12 +754,20 @@ function resolveBrowserShellAssetPath(relativePath: string): string {
   return join(assetsRoot, relativePath)
 }
 
+function resolveNativeNuxDisplayFontPath(): string {
+  if (app.isPackaged) {
+    return resolveBrowserShellAssetPath('brand/fonts/atelia/atelia-regular.woff2')
+  }
+  return join(app.getAppPath(), '../packages/brand/src/fonts/atelia/atelia-regular.woff2')
+}
+
 function nativeNuxAssets(): NonNullable<NativeNuxWindowData['assets']> {
   const appPath = app.getAppPath()
   const ornamentsPath = join(appPath, '../packages/brand/src/assets/ornaments')
   return {
     backdropImagePath: resolveBrowserShellAssetPath('settings/nux/ocean-waves-auth.png'),
     textureImagePath: resolveBrowserShellAssetPath('settings/nux/cardboard-paper-texture.png'),
+    displayFontPath: resolveNativeNuxDisplayFontPath(),
     cardOpeningFramePaths: Array.from({ length: 11 }, (_value, index) =>
       join(ornamentsPath, 'card-opening', `card_${String(index + 1).padStart(2, '0')}.png`),
     ),

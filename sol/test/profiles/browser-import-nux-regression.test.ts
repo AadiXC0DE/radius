@@ -156,6 +156,7 @@ test('NUX finishes with default-browser choice and stamp scratch screens', () =>
   const applicationMenu = readBrowserShellSource('src/main/lib/application-menu.ts')
   const piAuth = readBrowserShellSource('src/main/lib/pi/pi-auth.ts')
   const agentAuth = readBrowserShellSource('src/main/lib/agent-auth/agent-auth-service.ts')
+  const nuxFonts = readBrowserShellSource('native/macos-settings/src/ui/nux_fonts.inc.mm')
   const nativeBridge = readNativeSettingsSource()
 
   assert.match(nativeSettingsBridge, /\| 'default-browser'/)
@@ -163,6 +164,7 @@ test('NUX finishes with default-browser choice and stamp scratch screens', () =>
   assert.match(nativeSettingsBridge, /\| \{ type: 'set-default-browser' \}/)
   assert.match(nativeSettingsBridge, /defaultBrowserHeroImagePath\?: string/)
   assert.match(nativeSettingsBridge, /stampPageBackgroundImagePath\?: string/)
+  assert.match(nativeSettingsBridge, /displayFontPath\?: string/)
   assert.match(nativeSettingsBridge, /stampId\?: string/)
   assert.match(nativeSettingsBridge, /stampDisplayName\?: string/)
   assert.match(nativeSettingsBridge, /stampGrayImagePath\?: string/)
@@ -170,12 +172,25 @@ test('NUX finishes with default-browser choice and stamp scratch screens', () =>
   assert.match(nativeSettingsBridge, /\| \{ type: 'reroll-stamp'; stampId\?: string \}/)
   assert.match(main, /defaultBrowserHeroImagePath: resolveBrowserShellAssetPath\('settings\/nux\/default-browser-hero\.png'\)/)
   assert.match(main, /stampPageBackgroundImagePath: resolveBrowserShellAssetPath\('settings\/nux\/stamp_page_background\.png'\)/)
+  assert.match(main, /displayFontPath: resolveNativeNuxDisplayFontPath\(\)/)
+  assert.match(main, /resolveBrowserShellAssetPath\('brand\/fonts\/atelia\/atelia-regular\.woff2'\)/)
+  assert.match(main, /\.\.\/packages\/brand\/src\/fonts\/atelia\/atelia-regular\.woff2/)
   assert.match(main, /await rerollNativeNuxStamp\(bridge, action\.stampId\)/)
   assert.match(main, /if \(action\.type === 'set-default-browser'\) \{[\s\S]*?setDefaultBrowser\(\)[\s\S]*?refreshApplicationMenu\(\)[\s\S]*?phase: 'stamp'/)
   assert.match(main, /if \(action\.type === 'close'\) \{[\s\S]*?bridge\.closeNuxWindow\(\)/)
   assert.match(applicationMenu, /NUX 8: Default Browser/)
   assert.match(applicationMenu, /NUX 9: Stamp/)
 
+  assert.match(nativeBridge, /#import <CoreText\/CoreText\.h>/)
+  assert.match(nativeBridge, /CTFontManagerRegisterFontsForURL/)
+  assert.match(nativeBridge, /SolNuxRegisterDisplayFontAtPath/)
+  assertOrdered(nuxFonts, [
+    /if \(!\[NSFileManager\.defaultManager fileExistsAtPath:normalizedPath\]\) \{[\s\S]*?return;[\s\S]*?\}/,
+    /@synchronized\(attemptedFontPaths\) \{[\s\S]*?\[attemptedFontPaths addObject:normalizedPath\];[\s\S]*?\}/,
+    /CTFontManagerRegisterFontsForURL/,
+  ], 'display font registration leaves missing assets retryable')
+  assert.match(nativeBridge, /DictionaryValue\(\[self assetDictionary\], @"displayFontPath"\)/)
+  assert.match(nativeBridge, /\[self registerDisplayFontFromAssets\]/)
   assert.match(nativeBridge, /- \(void\)renderDefaultBrowserScene/)
   assert.match(nativeBridge, /SolNuxScreenTitleText\(YES, @"Settle down with Sol"\)/)
   assert.match(nativeBridge, /settings\/nux\/default-browser-hero\.png/)
