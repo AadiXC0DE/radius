@@ -28,8 +28,8 @@
                         targetAppName:(NSString*)targetAppName {
   self.targetAppName = targetAppName.length > 0 ? targetAppName : @"Sol";
 
-  NSTextField* title = [NSTextField labelWithString:@"Import from Safari"];
-  title.font = [NSFont systemFontOfSize:25.0 weight:NSFontWeightRegular];
+  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(self.embeddedInNux, @"Import from Safari")];
+  title.font = SolNuxScreenTitleFont(self.embeddedInNux, 25.0, NSFontWeightRegular);
   title.textColor = [NSColor labelColor];
   title.frame = NSMakeRect(35.0, 56.0, 420.0, 34.0);
   [parentView addSubview:title];
@@ -92,12 +92,7 @@
 }
 
 - (void)showSafariImportScreen {
-  self.sourceContent.hidden = YES;
-  self.arcSpacesContent.hidden = YES;
-  self.safariContent.hidden = YES;
-  self.passwordContent.hidden = YES;
-  self.importContent.hidden = YES;
-  self.safariContent.hidden = NO;
+  [self showImportStepView:self.safariContent direction:1.0 animated:YES];
 }
 
 - (void)finishSafariArchiveSelection:(NSString*)path fromWindow:(NSWindow*)panel {
@@ -201,11 +196,10 @@
 - (void)showImportProgressWithPasswords:(BOOL)includeSecrets
                           importItemIds:(NSArray<NSString*>*)importItemIds {
   if (!self.importContent) return;
-  self.sourceContent.hidden = YES;
-  self.arcSpacesContent.hidden = YES;
-  self.safariContent.hidden = YES;
-  self.passwordContent.hidden = YES;
-  self.importContent.hidden = NO;
+  // The browser-selection hero can contain large browser artwork near the right
+  // edge. Do not crossfade it underneath the progress hero, or that outgoing
+  // Chrome mark reads as a mispositioned progress icon.
+  [self showImportStepView:self.importContent direction:1.0 animated:NO];
 
   if (self.importFlowView) {
     [self.importFlowView stopAnimation];
@@ -232,6 +226,17 @@
   flowView.autoresizingMask = NSViewHeightSizable | NSViewMinXMargin;
   NSString* iconPath = self.browserIconPaths[browserId] ?: @"";
   NSImage* browserIcon = iconPath.length > 0 ? [[NSImage alloc] initWithContentsOfFile:iconPath] : nil;
+  if (BrowserImportFlowDebugEnabled()) {
+    BrowserImportFlowDebugLog(@"show progress browserId=%@ browserName=%@ iconPath=%@ iconLoaded=%d flowFrame=%@ importContentBounds=%@ selectedBrowsers=%@ importItemIds=%@",
+                              browserId,
+                              browserName,
+                              iconPath,
+                              browserIcon != nil,
+                              NSStringFromRect(flowView.frame),
+                              NSStringFromRect(self.importContent.bounds),
+                              [self.selectedBrowserIds componentsJoinedByString:@","],
+                              [importItemIds componentsJoinedByString:@","]);
+  }
   flowView.browserIcon = browserIcon;
   [self.importContent addSubview:flowView];
   self.importFlowView = flowView;
@@ -241,8 +246,8 @@
   divider.layer.backgroundColor = HexColor(0xE9E9EA).CGColor;
   [self.importContent addSubview:divider];
 
-  NSTextField* title = [NSTextField labelWithString:[NSString stringWithFormat:@"Importing from %@", browserName]];
-  title.font = [NSFont systemFontOfSize:23 weight:NSFontWeightRegular];
+  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(self.embeddedInNux, [NSString stringWithFormat:@"Importing from %@", browserName])];
+  title.font = SolNuxScreenTitleFont(self.embeddedInNux, 23.0, NSFontWeightRegular);
   title.textColor = [NSColor labelColor];
   title.frame = NSMakeRect(55, 72, leftWidth - 94, 30);
   [self.importContent addSubview:title];
@@ -283,6 +288,9 @@
   self.importPasswords = importPasswords;
   [NSApp stopModalWithCode:response];
   if (closePanel) {
+    if (self.embeddedInNux) {
+      return;
+    }
     [panel orderOut:nil];
     [panel close];
   }
@@ -319,6 +327,17 @@
   if (self.modalResponse == NSModalResponseCancel) {
     [NSApp stopModalWithCode:NSModalResponseCancel];
   }
+}
+
+- (BOOL)windowShouldClose:(id)sender {
+  if (!self.embeddedInNux) return YES;
+  if ([sender isKindOfClass:NSWindow.class]) {
+    [self finishWithResponse:NSModalResponseCancel
+                       panel:(NSWindow*)sender
+                  closePanel:NO
+             importPasswords:NO];
+  }
+  return NO;
 }
 
 @end

@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>
@@ -7,6 +8,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <math.h>
+#include <stdarg.h>
 #include <node_api.h>
 
 // Keep this file as the native addon entrypoint. The settings bridge itself is
@@ -19,9 +21,14 @@
 #import "bridge/action_callbacks.inc.mm"
 #import "ui/shortcut_recorder.inc.mm"
 #import "bridge/napi_utils.inc.mm"
+#import "bridge/nux_callbacks.inc.mm"
 #import "ui/metal_hero.inc.mm"
 #import "ui/browser_import_progress_hero.inc.mm"
 #import "ui/base_views.inc.mm"
+#import "ui/nux_fonts.inc.mm"
+#import "ui/nux_browser_import_host.inc.mm"
+#import "ui/nux_auth_controls.inc.mm"
+#import "controllers/nux/nux_window_controller.inc.mm"
 #import "menus/menu_helpers.inc.mm"
 #import "ui/hoverable_and_chat_views.inc.mm"
 #import "dialogs/browser-import/dialog_helper_core.inc.mm"
@@ -45,6 +52,7 @@
 #import "bridge/napi/settings_window.inc.mm"
 #import "menus/profile_menu_napi.inc.mm"
 #import "bridge/napi/browser_import.inc.mm"
+#import "bridge/napi/nux_host.inc.mm"
 #import "menus/extension_actions_menu_napi.inc.mm"
 #import "menus/site_menu_napi.inc.mm"
 #import "bridge/napi/certificate_panel.inc.mm"

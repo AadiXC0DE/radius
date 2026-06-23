@@ -286,9 +286,17 @@ test('WorkOS native sign-in owns callbacks while ASWebAuthenticationSession is a
   assert.match(workOSMainSource, /callback-url:open-url-owned-by-native-session/)
   assert.match(workOSMainSource, /callback-url:open-url-ignored-native-owned/)
   assert.match(workOSMainSource, /beginNativeWorkOSAuthCallbackOwner\(\)[\s\S]*startMacAuthSession/)
-  assert.match(workOSMainSource, /finishNativeWorkOSAuthCallbackOwner\(nativeResult\.callbackUrl\)[\s\S]*handleWorkOSAuthCallbackUrl/)
+  assert.match(
+    workOSMainSource,
+    /finishNativeWorkOSAuthCallbackOwner\(nativeResult\.callbackUrl\)[\s\S]*handleWorkOSAuthCallbackUrl\(nativeResult\.callbackUrl, \{\s*focusFirstWindowOnSuccess: options\.focusFirstWindowOnCallback,\s*\}\)/,
+  )
+  assert.match(workOSMainSource, /if \(options\.focusFirstWindowOnSuccess !== false\) \{\s*focusFirstWindow\(\)\s*\}/)
   assert.match(mainProcessSource, /shouldHandleWorkOSAuthOpenUrlCallback/)
   assert.match(mainProcessSource, /if \(!shouldHandleWorkOSAuthOpenUrlCallback\(url\)\) return/)
+  assert.match(
+    mainProcessSource,
+    /signInToWorkOSAuth\(\s*\{[\s\S]*provider: action\.provider[\s\S]*\},\s*\{\s*focusFirstWindowOnCallback: false,\s*\},\s*\)/,
+  )
   assert.doesNotMatch(workOSAuthSource, /inflightCallbacks/)
   assert.doesNotMatch(workOSAuthSource, /callbackResults/)
 })

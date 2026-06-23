@@ -29,6 +29,18 @@ type AgentAuthResult = {
   canceled?: boolean
 }
 
+export type AgentAuthDeviceCodeInfo = {
+  userCode: string
+  verificationUri: string
+}
+
+export type AgentAuthConnectOptions = {
+  onDeviceCode?: (info: AgentAuthDeviceCodeInfo) => void
+  openDeviceCodeInBrowser?: boolean
+  suppressInstructionDialog?: boolean
+  suppressResultDialog?: boolean
+}
+
 const listeners = new Set<() => void>()
 let registered = false
 const connectInFlightByProvider = new Map<PiInferenceProviderId, {
@@ -146,6 +158,7 @@ function isAgentAuthCancellationError(error: unknown): boolean {
 async function connectAgentAuthOnce(
   providerId: PiInferenceProviderId,
   signal: AbortSignal,
+  options: AgentAuthConnectOptions = {},
 ): Promise<AgentAuthResult> {
   const provider = getPiInferenceProviderDefinition(providerId)
   if (provider.authKind !== 'oauth') {
@@ -160,6 +173,7 @@ async function connectAgentAuthOnce(
       signal,
       openExternal: (url) => shell.openExternal(url),
       onAuth: (info) => {
+        if (options.suppressInstructionDialog) return
         if (!info.instructions) return
         const focusedWindow = BrowserWindow.getFocusedWindow()
         void dialog.showMessageBox(focusedWindow ?? undefined, {
@@ -169,6 +183,8 @@ async function connectAgentAuthOnce(
           detail: info.instructions,
         }).catch(() => {})
       },
+      onDeviceCode: options.onDeviceCode,
+      openDeviceCodeInBrowser: options.openDeviceCodeInBrowser,
       onProgress: (message) => {
         console.info(`[browser-shell:pi-auth:${providerId}]`, message)
       },
@@ -203,6 +219,7 @@ async function connectAgentAuthOnce(
 
 export function connectAgentAuth(
   provider: PiInferenceProviderId = PI_DEFAULT_INFERENCE_PROVIDER_ID,
+  options: AgentAuthConnectOptions = {},
 ): Promise<AgentAuthResult> {
   const providerId = parsePiInferenceProviderId(provider)
   const existing = connectInFlightByProvider.get(providerId)
@@ -211,7 +228,7 @@ export function connectAgentAuth(
   }
 
   const controller = new AbortController()
-  const promise = connectAgentAuthOnce(providerId, controller.signal).finally(() => {
+  const promise = connectAgentAuthOnce(providerId, controller.signal, options).finally(() => {
     if (connectInFlightByProvider.get(providerId)?.promise === promise) {
       connectInFlightByProvider.delete(providerId)
     }
