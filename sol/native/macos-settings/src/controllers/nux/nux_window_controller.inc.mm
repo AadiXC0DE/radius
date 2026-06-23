@@ -548,14 +548,15 @@ static NSColor* SolNuxSubscriptionLogoPlateColor(NSString* logoId) {
 }
 
 static void SolNuxDrawAgentLogo(NSString* logoId, NSRect plateRect) {
+  NSString* normalizedLogoId = logoId ?: @"codex";
   NSBezierPath* plate = [NSBezierPath bezierPathWithRoundedRect:plateRect xRadius:14.0 yRadius:14.0];
-  [SolNuxSubscriptionLogoPlateColor(logoId ?: @"codex") setFill];
+  [SolNuxSubscriptionLogoPlateColor(normalizedLogoId) setFill];
   [plate fill];
   [[[NSColor whiteColor] colorWithAlphaComponent:0.72] setStroke];
   plate.lineWidth = 1.0;
   [plate stroke];
 
-  NSImage* image = AgentLogoImage(logoId ?: @"codex");
+  NSImage* image = AgentLogoImage(normalizedLogoId);
   if (!image) return;
 
   NSRect logoRect = NSInsetRect(plateRect, 12.0, 12.0);
@@ -582,6 +583,7 @@ static NSArray<NSDictionary<NSString*, NSString*>*>* SolNuxSubscriptionProviders
 
 static NSArray<NSDictionary<NSString*, NSString*>*>* SolNuxApiKeyProviders(void) {
   return @[
+    @{@"provider" : @"anthropic", @"logo" : @"anthropic", @"label" : @"Anthropic", @"subtitle" : @"API key"},
     @{@"provider" : @"openai", @"logo" : @"openai", @"label" : @"OpenAI", @"subtitle" : @"API key"},
     @{@"provider" : @"deepseek", @"logo" : @"deepseek", @"label" : @"DeepSeek", @"subtitle" : @"API key"},
     @{@"provider" : @"google", @"logo" : @"gemini", @"label" : @"Gemini", @"subtitle" : @"API key"},
@@ -643,8 +645,10 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
 @end
 
 @interface SolNuxSubscriptionOptionButton : NSButton
+@property(nonatomic, strong) NSTrackingArea* trackingArea;
 @property(nonatomic, copy) NSString* logoId;
 @property(nonatomic, copy) NSString* subtitle;
+@property(nonatomic, assign) BOOL hoveringOption;
 @property(nonatomic, assign) BOOL agentSelected;
 - (instancetype)initWithFrame:(NSRect)frame
                         title:(NSString*)title
@@ -700,9 +704,33 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   self.needsDisplay = YES;
 }
 
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.trackingArea) {
+    [self removeTrackingArea:self.trackingArea];
+  }
+  self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                   options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                                     owner:self
+                                                  userInfo:nil];
+  [self addTrackingArea:self.trackingArea];
+}
+
 - (void)resetCursorRects {
   [super resetCursorRects];
   [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  if (!ViewOwnsCurrentHitForEvent(self, event)) return;
+  self.hoveringOption = YES;
+  self.needsDisplay = YES;
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+  self.hoveringOption = NO;
+  self.needsDisplay = YES;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -1508,6 +1536,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (void)skipSubscription:(id)sender;
 - (void)showApiKeyModalForSelectedProvider;
 - (void)hideApiKeyModalAnimated:(BOOL)animated;
+- (void)clearSubscriptionOptionHoverStates;
 - (BOOL)focusAuthFieldForEvent:(NSEvent*)event;
 - (void)chooseDefaultBrowserOption:(id)sender;
 - (void)selectDefaultBrowserChoice:(NSString*)choice;
@@ -3063,6 +3092,14 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
   [[NSPasteboard generalPasteboard] clearContents];
   [[NSPasteboard generalPasteboard] setString:code forType:NSPasteboardTypeString];
 
+  NSString* url = self.subscriptionDeviceCodeUrl ?: @"";
+  if (url.length > 0) {
+    EmitNuxActionPayload(@{
+      @"type" : @"open-device-code-url",
+      @"url" : url,
+    });
+  }
+
   NSString* originalTitle = button.title ?: code;
   button.title = @"Copied!";
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -3090,7 +3127,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
   self.subscriptionDeviceCodeOverlay = overlay;
 
   const CGFloat modalWidth = 430.0;
-  const CGFloat modalHeight = 304.0;
+  const CGFloat modalHeight = 294.0;
   FlippedView* modal = [[FlippedView alloc] initWithFrame:NSMakeRect(floor((NSWidth(overlay.bounds) - modalWidth) / 2.0),
                                                             floor((NSHeight(overlay.bounds) - modalHeight) / 2.0),
                                                             modalWidth,
@@ -3120,10 +3157,13 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
   title.maximumNumberOfLines = 1;
   [modal addSubview:title];
 
-  NSTextField* body = [NSTextField wrappingLabelWithString:@"Copy this code into GitHub to finish connecting."];
-  body.frame = NSMakeRect(94.0, 58.0, modalWidth - 146.0, 40.0);
-  body.font = [NSFont systemFontOfSize:13.5 weight:NSFontWeightRegular];
-  body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
+  NSTextField* body = SolNuxLabel(@"auth will open in system browser",
+    NSMakeRect(94.0, 58.0, modalWidth - 146.0, 22.0),
+    [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular],
+    [[NSColor blackColor] colorWithAlphaComponent:0.56],
+    NSTextAlignmentLeft);
+  body.maximumNumberOfLines = 1;
+  body.lineBreakMode = NSLineBreakByTruncatingTail;
   [modal addSubview:body];
 
   NSButton* closeButton = [NSButton buttonWithTitle:@"" target:self action:@selector(dismissSubscriptionDeviceCodeModal:)];
@@ -3153,10 +3193,9 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
   codeButton.layer.borderWidth = 1.0;
   codeButton.layer.borderColor = HexColor(0xBFD0FF).CGColor;
   codeButton.contentTintColor = HexColor(0x1D1D1F);
-  codeButton.toolTip = @"Click to copy code";
   [modal addSubview:codeButton];
 
-  NSTextField* copyHint = SolNuxLabel(@"Click the code to copy it",
+  NSTextField* copyHint = SolNuxLabel(@"Click the code to copy + continue",
     NSMakeRect(28.0, 194.0, modalWidth - 56.0, 22.0),
     [NSFont systemFontOfSize:13.5 weight:NSFontWeightMedium],
     HexColor(0x2F6BFF),
@@ -3346,13 +3385,15 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 
   [self selectSubscriptionProviderId:selectedProvider ?: @""];
 
-  NSButton* apiKey = [NSButton buttonWithTitle:(apiKeyMode ? @"Use a subscription instead →" : @"Use an API key instead →")
+  NSString* apiKeyLinkTitle = apiKeyMode ? @"Use a subscription instead →" : @"Use an API key instead →";
+  NSButton* apiKey = [NSButton buttonWithTitle:apiKeyLinkTitle
                                         target:self
                                         action:(apiKeyMode ? @selector(connectSubscriptionWithLogin:) : @selector(connectSubscriptionWithApiKey:))];
-  apiKey.frame = NSMakeRect(34.0, 488.0, 280.0, 28.0);
   apiKey.bordered = NO;
   apiKey.focusRingType = NSFocusRingTypeNone;
   apiKey.font = [NSFont systemFontOfSize:15.0 weight:NSFontWeightMedium];
+  CGFloat apiKeyLinkWidth = ceil([apiKeyLinkTitle sizeWithAttributes:@{NSFontAttributeName : apiKey.font}].width) + 6.0;
+  apiKey.frame = NSMakeRect(34.0, 488.0, MIN(apiKeyLinkWidth, leftWidth - 68.0), 28.0);
   apiKey.contentTintColor = HexColor(0x2F6BFF);
   apiKey.alignment = NSTextAlignmentLeft;
   [card addSubview:apiKey];
@@ -4406,6 +4447,14 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
   [self renderStampRevealScene];
 }
 
+- (void)clearSubscriptionOptionHoverStates {
+  for (SolNuxSubscriptionOptionButton* option in self.subscriptionOptionButtons.allValues) {
+    if (!option.hoveringOption) continue;
+    option.hoveringOption = NO;
+    option.needsDisplay = YES;
+  }
+}
+
 - (void)showApiKeyModalForSelectedProvider {
   NSString* provider = self.selectedApiKeyProvider ?: @"";
   if (provider.length == 0) return;
@@ -4413,6 +4462,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 
   NSView* parentView = self.currentSceneContainer ?: self.sceneView;
   if (!parentView) return;
+  [self clearSubscriptionOptionHoverStates];
 
   ModalScrimView* overlay = [[ModalScrimView alloc] initWithFrame:parentView.bounds];
   overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
