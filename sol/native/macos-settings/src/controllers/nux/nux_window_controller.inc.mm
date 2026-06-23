@@ -643,10 +643,8 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
 @end
 
 @interface SolNuxSubscriptionOptionButton : NSButton
-@property(nonatomic, strong) NSTrackingArea* trackingArea;
 @property(nonatomic, copy) NSString* logoId;
 @property(nonatomic, copy) NSString* subtitle;
-@property(nonatomic, assign) BOOL hoveringOption;
 @property(nonatomic, assign) BOOL agentSelected;
 - (instancetype)initWithFrame:(NSRect)frame
                         title:(NSString*)title
@@ -702,33 +700,9 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   self.needsDisplay = YES;
 }
 
-- (void)updateTrackingAreas {
-  [super updateTrackingAreas];
-  if (self.trackingArea) {
-    [self removeTrackingArea:self.trackingArea];
-  }
-  self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
-                                                   options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
-                                                     owner:self
-                                                  userInfo:nil];
-  [self addTrackingArea:self.trackingArea];
-}
-
 - (void)resetCursorRects {
   [super resetCursorRects];
   [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
-}
-
-- (void)mouseEntered:(NSEvent*)event {
-  (void)event;
-  self.hoveringOption = YES;
-  self.needsDisplay = YES;
-}
-
-- (void)mouseExited:(NSEvent*)event {
-  (void)event;
-  self.hoveringOption = NO;
-  self.needsDisplay = YES;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -2759,11 +2733,20 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   }
   self.subscriptionOptionButtons = [NSMutableDictionary dictionaryWithCapacity:providers.count];
 
-  NSScrollView* agentScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(34.0, 154.0, 492.0, 300.0)];
+  const CGFloat optionTargetDocWidth = 492.0;
+  const BOOL agentScrollNeedsVerticalScroller = providers.count > 6;
+  const CGFloat agentVerticalScrollerWidth = agentScrollNeedsVerticalScroller
+    ? [NSScroller scrollerWidthForControlSize:NSControlSizeRegular scrollerStyle:NSScroller.preferredScrollerStyle]
+    : 0.0;
+  NSScrollView* agentScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(34.0, 154.0, optionTargetDocWidth + agentVerticalScrollerWidth, 300.0)];
   agentScroll.drawsBackground = NO;
-  agentScroll.hasVerticalScroller = providers.count > 6;
+  agentScroll.hasVerticalScroller = agentScrollNeedsVerticalScroller;
+  agentScroll.hasHorizontalScroller = NO;
   agentScroll.autohidesScrollers = YES;
   agentScroll.borderType = NSNoBorder;
+  agentScroll.usesPredominantAxisScrolling = YES;
+  agentScroll.horizontalScrollElasticity = NSScrollElasticityNone;
+  agentScroll.verticalScrollElasticity = NSScrollElasticityNone;
   [card addSubview:agentScroll];
 
   const CGFloat optionWidth = 240.0;

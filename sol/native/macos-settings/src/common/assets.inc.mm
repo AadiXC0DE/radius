@@ -136,25 +136,39 @@ static NSColor* AgentLogoPlateColor(NSString* agentId) {
 }
 
 static NSImage* AgentLogoImage(NSString* agentId) {
-  if ([agentId isEqualToString:@"codex"]) {
-    NSImage* assetImage = SettingsAssetImage(@"settings/provider-icons/codex-logo.png");
-    if (assetImage) return assetImage;
+  NSString* cacheKey = agentId.length > 0 ? agentId : @"codex";
+  static NSMutableDictionary<NSString*, NSImage*>* logoCache = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    logoCache = [NSMutableDictionary dictionary];
+  });
+
+  NSImage* cachedImage = logoCache[cacheKey];
+  if (cachedImage) return cachedImage;
+
+  NSImage* image = nil;
+  if ([cacheKey isEqualToString:@"codex"]) {
+    image = SettingsAssetImage(@"settings/provider-icons/codex-logo.png");
   }
 
-  NSString* svg = AgentLogoSvg(agentId);
-  NSData* data = [svg dataUsingEncoding:NSUTF8StringEncoding];
-  NSImage* image = [[NSImage alloc] initWithData:data];
-  // SVGs declared with only a viewBox (no width/height) have an ambiguous
-  // intrinsic size that CoreSVG resolves lazily at first draw. When that
-  // resolves to zero — or beats the view's -layout pass — the glyph
-  // rasterizes at a degenerate size and gradient (userSpaceOnUse) fills paint
-  // nothing, so the icon shows up blank on some opens. Pin an explicit size so
-  // rasterization is deterministic regardless of draw/layout ordering. The
-  // viewBox-only provider marks are all 24x24; images that already report a
-  // real size (e.g. pi/inspector, which carry width/height) are left as-is.
-  if (image && (image.size.width <= 0.0 || image.size.height <= 0.0)) {
-    image.size = NSMakeSize(24.0, 24.0);
+  if (!image) {
+    NSString* svg = AgentLogoSvg(cacheKey);
+    NSData* data = [svg dataUsingEncoding:NSUTF8StringEncoding];
+    image = [[NSImage alloc] initWithData:data];
+    // SVGs declared with only a viewBox (no width/height) have an ambiguous
+    // intrinsic size that CoreSVG resolves lazily at first draw. When that
+    // resolves to zero — or beats the view's -layout pass — the glyph
+    // rasterizes at a degenerate size and gradient (userSpaceOnUse) fills paint
+    // nothing, so the icon shows up blank on some opens. Pin an explicit size so
+    // rasterization is deterministic regardless of draw/layout ordering. The
+    // viewBox-only provider marks are all 24x24; images that already report a
+    // real size (e.g. pi/inspector, which carry width/height) are left as-is.
+    if (image && (image.size.width <= 0.0 || image.size.height <= 0.0)) {
+      image.size = NSMakeSize(24.0, 24.0);
+    }
   }
+
+  if (image) logoCache[cacheKey] = image;
   return image;
 }
 
