@@ -316,6 +316,18 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
   }
 }
 
+- (void)setImportStepView:(NSView*)view visible:(BOOL)visible {
+  if (!view) return;
+  view.wantsLayer = YES;
+  view.hidden = !visible;
+  view.alphaValue = visible ? 1.0 : 0.0;
+  if (view.layer) {
+    view.layer.hidden = !visible;
+    view.layer.opacity = visible ? 1.0 : 0.0;
+    if (visible) view.layer.transform = CATransform3DIdentity;
+  }
+}
+
 - (void)showImportOverlay:(NSView*)overlay modal:(NSView*)modal animated:(BOOL)animated {
   if (!overlay) return;
   overlay.hidden = NO;
@@ -428,14 +440,33 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
 
   BOOL shouldAnimate = animated && outgoingViews.count > 0 && self.currentImportStepContent != targetView;
   self.currentImportStepContent = targetView;
-  targetView.hidden = NO;
-  targetView.wantsLayer = YES;
+  if (targetView.superview) {
+    [targetView.superview addSubview:targetView positioned:NSWindowAbove relativeTo:nil];
+  }
+  [self setImportStepView:targetView visible:YES];
   [self resetImportStepLayer:targetView];
+
+  if (BrowserImportFlowDebugEnabled()) {
+    NSMutableArray<NSString*>* outgoingNames = [NSMutableArray arrayWithCapacity:outgoingViews.count];
+    for (FlippedView* view in outgoingViews) {
+      [outgoingNames addObject:[NSString stringWithFormat:@"%p hidden=%d layerHidden=%d alpha=%.2f opacity=%.2f",
+                                view,
+                                view.hidden,
+                                view.layer ? view.layer.hidden : NO,
+                                view.alphaValue,
+                                view.layer ? view.layer.opacity : 1.0]];
+    }
+    BrowserImportFlowDebugLog(@"show step target=%p animated=%d shouldAnimate=%d outgoing=[%@]",
+                              targetView,
+                              animated,
+                              shouldAnimate,
+                              [outgoingNames componentsJoinedByString:@"; "]);
+  }
 
   if (!shouldAnimate) {
     for (FlippedView* view in stepViews) {
       if (view == targetView) continue;
-      view.hidden = YES;
+      [self setImportStepView:view visible:NO];
       [self resetImportStepLayer:view];
     }
     [self refreshEmbeddedNuxNavigation];
@@ -466,8 +497,7 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
   [targetView.layer addAnimation:incomingTransform forKey:@"browser-import-step-position-in"];
 
   for (FlippedView* view in outgoingViews) {
-    view.hidden = NO;
-    view.wantsLayer = YES;
+    [self setImportStepView:view visible:YES];
     CABasicAnimation* outgoingOpacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
     outgoingOpacity.fromValue = @((CGFloat)view.layer.opacity);
     outgoingOpacity.toValue = @(0.0);
@@ -488,7 +518,7 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((duration + 0.04) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
     for (FlippedView* view in outgoingViews) {
       if (view != self.currentImportStepContent) {
-        view.hidden = YES;
+        [self setImportStepView:view visible:NO];
       }
       [self resetImportStepLayer:view];
     }

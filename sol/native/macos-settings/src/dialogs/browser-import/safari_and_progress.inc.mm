@@ -196,7 +196,10 @@
 - (void)showImportProgressWithPasswords:(BOOL)includeSecrets
                           importItemIds:(NSArray<NSString*>*)importItemIds {
   if (!self.importContent) return;
-  [self showImportStepView:self.importContent direction:1.0 animated:YES];
+  // The browser-selection hero can contain large browser artwork near the right
+  // edge. Do not crossfade it underneath the progress hero, or that outgoing
+  // Chrome mark reads as a mispositioned progress icon.
+  [self showImportStepView:self.importContent direction:1.0 animated:NO];
 
   if (self.importFlowView) {
     [self.importFlowView stopAnimation];
@@ -223,6 +226,17 @@
   flowView.autoresizingMask = NSViewHeightSizable | NSViewMinXMargin;
   NSString* iconPath = self.browserIconPaths[browserId] ?: @"";
   NSImage* browserIcon = iconPath.length > 0 ? [[NSImage alloc] initWithContentsOfFile:iconPath] : nil;
+  if (BrowserImportFlowDebugEnabled()) {
+    BrowserImportFlowDebugLog(@"show progress browserId=%@ browserName=%@ iconPath=%@ iconLoaded=%d flowFrame=%@ importContentBounds=%@ selectedBrowsers=%@ importItemIds=%@",
+                              browserId,
+                              browserName,
+                              iconPath,
+                              browserIcon != nil,
+                              NSStringFromRect(flowView.frame),
+                              NSStringFromRect(self.importContent.bounds),
+                              [self.selectedBrowserIds componentsJoinedByString:@","],
+                              [importItemIds componentsJoinedByString:@","]);
+  }
   flowView.browserIcon = browserIcon;
   [self.importContent addSubview:flowView];
   self.importFlowView = flowView;

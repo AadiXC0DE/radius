@@ -8,6 +8,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <math.h>
+#include <stdarg.h>
 #include <node_api.h>
 
 // Keep this file as the native addon entrypoint. The settings bridge itself is
