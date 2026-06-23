@@ -149,6 +149,8 @@ test('browser import progress paints and yields before heavy Chrome import work'
   assert.match(nativeBridge, /NSSize sourceSize = \[self flowImageSourceSize\]/)
   assert.match(nativeBridge, /CGFloat scaleX = NSWidth\(destination\) \/ sourceSize\.width/)
   assert.doesNotMatch(nativeBridge, /NSWidth\(destination\) \/ self\.flowImage\.size\.width/)
+  assert.match(nativeBridge, /NSRect destination = \[self flowImageDestinationForBounds:bounds\]/)
+  assert.doesNotMatch(nativeBridge, /AspectFillRect\(self\.flowImage\.size, bounds\)/)
   assert.match(nativeBridge, /drawBrowserIconInDestination/)
   assert.match(nativeBridge, /browserIconDestinationRectForDestination/)
   assert.match(nativeBridge, /\[self\.browserIcon drawInRect:iconFrame/)

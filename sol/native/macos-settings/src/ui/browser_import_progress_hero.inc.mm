@@ -487,7 +487,8 @@ static NSSize BrowserImportImageSourceSize(NSImage* image) {
 
   NSRect bounds = self.bounds;
   if (self.flowImage) {
-    NSRect destination = AspectFillRect(self.flowImage.size, bounds);
+    NSRect destination = [self flowImageDestinationForBounds:bounds];
+    if (NSIsEmptyRect(destination)) return;
     NSDictionary* hints = @{ NSImageHintInterpolation: @(NSImageInterpolationHigh) };
     [self.flowImage drawInRect:destination
                        fromRect:NSZeroRect
