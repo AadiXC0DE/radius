@@ -27,6 +27,11 @@ const BROWSER_HARNESS_SITE_SKILLS = [
     label: 'github.com',
     matches: (url: URL) => isGitHubHost(url.hostname),
   },
+  {
+    skillId: 'linear',
+    label: 'linear.app',
+    matches: (url: URL) => isLinearHost(url.hostname),
+  },
 ] as const
 
 let browserHarnessAgentPromptCache: string | null = null
@@ -127,6 +132,11 @@ function normalizeHostname(hostname: string): string {
 function isFigmaHost(hostname: string): boolean {
   const normalized = normalizeHostname(hostname)
   return normalized === 'figma.com' || normalized.endsWith('.figma.com')
+}
+
+function isLinearHost(hostname: string): boolean {
+  const normalized = normalizeHostname(hostname)
+  return normalized === 'linear.app' || normalized.endsWith('.linear.app')
 }
 
 function normalizeConfiguredHost(value: string): string | null {
