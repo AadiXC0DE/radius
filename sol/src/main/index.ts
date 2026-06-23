@@ -9,12 +9,12 @@ import '@main/lib/observability/fatal-signal-guard-install'
 
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type Rectangle, type SaveDialogOptions } from 'electron'
-import { writeUtf8File } from '@main/lib/encoding/safe-utf8'
+import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
 if (browserShellUserDataDir) {
@@ -517,8 +517,17 @@ let appQuitRequested = false
 let appQuitCleanupStarted = false
 let appQuitCleanupCompleted = false
 let updateRestartWindowCloseGuarded = false
+let startupNativeNuxInProgress = false
 
 const APP_QUIT_CLEANUP_TIMEOUT_MS = 2_500
+const NATIVE_NUX_STARTUP_STATE_FILE = 'native-nux-startup-state.json'
+const NATIVE_NUX_STARTUP_STATE_VERSION = 1
+
+type NativeNuxStartupState = {
+  version?: number
+  startedAtMs?: number
+  completedAtMs?: number
+}
 
 initSentryMain()
 // Flushes fatal-signal-listener registrations the guard blocked during
@@ -530,6 +539,80 @@ installFatalSignalGuardSentryReporter()
 // Some sign-in risk systems reject the Electron product token after submit.
 app.userAgentFallback = buildBrowserUserAgent(app.userAgentFallback)
 configurePictureInPictureExperience()
+
+function nativeNuxStartupStatePath(): string {
+  return join(app.getPath('userData'), NATIVE_NUX_STARTUP_STATE_FILE)
+}
+
+function readNativeNuxStartupState(): NativeNuxStartupState | null {
+  try {
+    const path = nativeNuxStartupStatePath()
+    if (!existsSync(path)) return null
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as NativeNuxStartupState | null
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function nativeNuxStartupTimestamp(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+function hasStartedNativeNuxStartup(state = readNativeNuxStartupState()): boolean {
+  return (
+    state?.version === NATIVE_NUX_STARTUP_STATE_VERSION &&
+    nativeNuxStartupTimestamp(state.startedAtMs) !== null
+  )
+}
+
+function hasCompletedNativeNuxStartup(state = readNativeNuxStartupState()): boolean {
+  return (
+    state?.version === NATIVE_NUX_STARTUP_STATE_VERSION &&
+    nativeNuxStartupTimestamp(state.completedAtMs) !== null
+  )
+}
+
+function shouldPlayNativeNuxOnStartup(hasStoredProfilesBeforeBootstrap: boolean): boolean {
+  const state = readNativeNuxStartupState()
+  if (hasCompletedNativeNuxStartup(state)) return false
+  if (hasStartedNativeNuxStartup(state)) return true
+  return !hasStoredProfilesBeforeBootstrap
+}
+
+function writeNativeNuxStartupState(state: NativeNuxStartupState): void {
+  try {
+    writeJsonAtomic(
+      nativeNuxStartupStatePath(),
+      {
+        version: NATIVE_NUX_STARTUP_STATE_VERSION,
+        ...state,
+      },
+      { space: 2, trailingNewline: false },
+    )
+  } catch (error) {
+    console.warn('[browser-shell:nux] failed to persist startup NUX state:', error)
+  }
+}
+
+function markNativeNuxStartupStarted(): void {
+  const state = readNativeNuxStartupState()
+  if (hasCompletedNativeNuxStartup(state)) return
+  writeNativeNuxStartupState({
+    ...(state ?? {}),
+    startedAtMs: nativeNuxStartupTimestamp(state?.startedAtMs) ?? Date.now(),
+  })
+}
+
+function markNativeNuxStartupCompleted(): void {
+  const state = readNativeNuxStartupState()
+  writeNativeNuxStartupState({
+    ...(state ?? {}),
+    startedAtMs: nativeNuxStartupTimestamp(state?.startedAtMs) ?? Date.now(),
+    completedAtMs: Date.now(),
+  })
+}
 
 function resolveProfileId(profileId?: string): string {
   const explicitProfileId = profileId && !isPrivateBrowsingProfileId(profileId)
@@ -1195,6 +1278,67 @@ function replayNuxFromDevMenu(section: DevNuxReplaySection = 'splash'): void {
   if (section === 'import') {
     void handleNativeNuxAction({ type: 'start-import' })
   }
+}
+
+async function playStartupNativeNux(): Promise<boolean> {
+  const bridge = createMacNativeSettingsBridge()
+  if (!bridge.isAvailable()) {
+    console.warn('[browser-shell:nux] startup NUX skipped because the native host is unavailable')
+    return false
+  }
+
+  markNativeNuxStartupStarted()
+  startupNativeNuxInProgress = true
+  return new Promise<boolean>((resolve) => {
+    let settled = false
+    const finish = (completed: boolean): void => {
+      if (settled) return
+      settled = true
+      startupNativeNuxInProgress = false
+      if (completed) markNativeNuxStartupCompleted()
+      resolve(completed)
+    }
+
+    const opened = bridge.showNuxWindow(
+      {
+        phase: 'splash',
+        firstName: 'there',
+        assets: nativeNuxAssets(),
+      },
+      {
+        onAction: (action) => {
+          void handleNativeNuxAction(action)
+        },
+        onClose: () => finish(true),
+      },
+    )
+    if (!opened) {
+      console.warn('[browser-shell:nux] startup NUX skipped because the native window did not open')
+      finish(false)
+      return
+    }
+
+    bridge.focusNuxWindow()
+    hydrateNativeNuxStamp(bridge)
+    scheduleNativeNuxBrowserImportDiscoveryPrewarm()
+  })
+}
+
+async function restoreStartupNuxOrInitialBrowserWindows(
+  hasStoredProfilesBeforeBootstrap: boolean,
+): Promise<void> {
+  if (shouldPlayNativeNuxOnStartup(hasStoredProfilesBeforeBootstrap)) {
+    startupDebug('main:startup-nux:start', {
+      hasStoredProfilesBeforeBootstrap,
+    })
+    const completed = await playStartupNativeNux()
+    startupDebug('main:startup-nux:end', {
+      completed,
+      windowCount: BrowserWindow.getAllWindows().length,
+    })
+  }
+
+  await restoreInitialBrowserWindows()
 }
 
 function refreshApplicationMenu(): void {
@@ -2916,9 +3060,11 @@ app.whenReady().then(async () => {
   })
   setDevelopmentDockIcon()
   setTelemetrySink(createSentryContentFetchTelemetrySink())
+  const hasStoredProfilesBeforeBootstrap = profileRegistry.listProfiles().length > 0
   ensureDefaultProfile(profileRegistry)
   enableChromeInternalPagesForAllProfiles(profileRegistry)
   startupDebug('main:profiles-and-internal-pages-prep', {
+    hasStoredProfilesBeforeBootstrap,
     profileCount: profileRegistry.listProfiles().length,
   })
   await registerDownloadsForAllProfiles(profileRegistry)
@@ -3417,7 +3563,7 @@ app.whenReady().then(async () => {
     windowCount: BrowserWindow.getAllWindows().length,
   })
   try {
-    await restoreInitialBrowserWindows()
+    await restoreStartupNuxOrInitialBrowserWindows(hasStoredProfilesBeforeBootstrap)
   } finally {
     // Even if restoring prior windows fails, mark routing ready and drain any queued
     // default-browser URLs so the handoff never stalls silently for the whole session.
@@ -3431,6 +3577,10 @@ app.whenReady().then(async () => {
     startupDebug('main:app-activate', {
       windowCount: BrowserWindow.getAllWindows().length,
     })
+    if (startupNativeNuxInProgress) {
+      createMacNativeSettingsBridge().focusNuxWindow()
+      return
+    }
     if (BrowserWindow.getAllWindows().length === 0) {
       createAndRegisterManagedWindow()
     }

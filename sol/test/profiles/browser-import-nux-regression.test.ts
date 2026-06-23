@@ -265,7 +265,7 @@ test('NUX provider connection advances and sets the connected default provider',
   const nativeSettingsBridge = readBrowserShellSource('src/main/features/settings/native-settings-bridge.ts')
   const nativeBridge = readNativeSettingsSource()
 
-  assert.match(nativeSettingsBridge, /\| 'anthropic'\n  \| 'openai'/)
+  assert.match(nativeSettingsBridge, /\| 'anthropic'\n {2}\| 'openai'/)
   assert.match(nativeBridge, /@\{@"provider" : @"anthropic", @"logo" : @"anthropic", @"label" : @"Anthropic", @"subtitle" : @"API key"\}/)
   const appKitSafeLogoStart = nativeBridge.indexOf('static NSString* AppKitSafeProviderLogoSvg')
   const appKitSafeLogoEnd = nativeBridge.indexOf('static NSString* LobeHubProviderLogoSvg', appKitSafeLogoStart)
@@ -363,4 +363,16 @@ test('NUX auth success keeps the login-to-card scene continuous', () => {
   assert.match(nativeBridge, /if \(\[self renderWelcomeSceneFromAuthContinuityIfPossible\]\) return;/)
   assert.doesNotMatch(continuitySource, /sceneContainerForPhase:@"welcome"/)
   assert.doesNotMatch(continuitySource, /finalLetterView/)
+})
+
+test('startup NUX is the first fresh-user surface before browser windows restore', () => {
+  const main = readBrowserShellSource('src/main/index.ts')
+
+  assert.match(main, /const NATIVE_NUX_STARTUP_STATE_FILE = 'native-nux-startup-state\.json'/)
+  assert.match(main, /function shouldPlayNativeNuxOnStartup\(hasStoredProfilesBeforeBootstrap: boolean\): boolean \{[\s\S]*?if \(hasCompletedNativeNuxStartup\(state\)\) return false[\s\S]*?if \(hasStartedNativeNuxStartup\(state\)\) return true[\s\S]*?return !hasStoredProfilesBeforeBootstrap/)
+  assert.match(main, /async function playStartupNativeNux\(\): Promise<boolean> \{[\s\S]*?markNativeNuxStartupStarted\(\)[\s\S]*?startupNativeNuxInProgress = true[\s\S]*?bridge\.showNuxWindow\([\s\S]*?phase: 'splash'[\s\S]*?onClose: \(\) => finish\(true\)[\s\S]*?hydrateNativeNuxStamp\(bridge\)[\s\S]*?scheduleNativeNuxBrowserImportDiscoveryPrewarm\(\)/)
+  assert.match(main, /async function restoreStartupNuxOrInitialBrowserWindows\([\s\S]*?await playStartupNativeNux\(\)[\s\S]*?await restoreInitialBrowserWindows\(\)/)
+  assert.match(main, /const hasStoredProfilesBeforeBootstrap = profileRegistry\.listProfiles\(\)\.length > 0[\s\S]*?ensureDefaultProfile\(profileRegistry\)/)
+  assert.match(main, /await restoreStartupNuxOrInitialBrowserWindows\(hasStoredProfilesBeforeBootstrap\)/)
+  assert.match(main, /if \(startupNativeNuxInProgress\) \{[\s\S]*?createMacNativeSettingsBridge\(\)\.focusNuxWindow\(\)[\s\S]*?return[\s\S]*?\}/)
 })
