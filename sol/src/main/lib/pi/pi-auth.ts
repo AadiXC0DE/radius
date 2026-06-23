@@ -202,6 +202,7 @@ export interface PiOAuthProviderLoginOptions {
   timeoutMs?: number
   onAuth?: (info: OAuthAuthInfo) => void
   onDeviceCode?: (info: { userCode: string; verificationUri: string }) => void
+  openDeviceCodeInBrowser?: boolean
   onProgress?: (message: string) => void
   onPrompt?: (prompt: OAuthPrompt) => Promise<string>
 }
@@ -1178,7 +1179,8 @@ export async function savePiProviderApiKey(
   }
 
   const provider = getPiInferenceProviderDefinition(providerId)
-  if (provider.authKind !== 'api-key') {
+  const acceptsPastedApiKey = provider.authKind === 'api-key' || providerId === PI_ANTHROPIC_PROVIDER_ID
+  if (!acceptsPastedApiKey) {
     throw new Error(`${provider.shortLabel} does not accept a pasted API key.`)
   }
 
@@ -2455,10 +2457,12 @@ export async function loginToPiOAuthProvider(
         userCode: info.userCode,
         verificationUri: info.verificationUri,
       })
-      handleAuthInfo({
-        url: info.verificationUri,
-        instructions: `Enter code: ${info.userCode}`,
-      })
+      if (options.openDeviceCodeInBrowser !== false) {
+        handleAuthInfo({
+          url: info.verificationUri,
+          instructions: `Enter code: ${info.userCode}`,
+        })
+      }
     },
     onSelect: async (prompt) => {
       const onPrompt = options.onPrompt

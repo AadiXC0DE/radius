@@ -38,6 +38,7 @@ import {
   refreshPiOAuthProviderAuth,
   savePiOAuthProviderAuth,
   savePiOpenAICodexAuth,
+  savePiProviderApiKey,
   writePiAuthFile,
   __piAnthropicAuthTest,
   __piOpenAICodexAuthTest,
@@ -227,6 +228,66 @@ test('saving inference provider OAuth credentials targets the selected provider'
   auth = await readPiAuthFile(authPath)
   assert.equal(auth.anthropic, undefined)
   assert.equal(await hasPiOpenAICodexAuth(authPath), true)
+})
+
+test('saving API key provider auth writes auth.json and prioritizes the selected provider', async () => {
+  const authPath = await tempAuthPath()
+
+  await writePiAuthFile({
+    deepseek: {
+      type: 'api_key',
+      key: 'sk-deepseek-existing',
+    },
+  }, authPath)
+
+  await savePiProviderApiKey(PI_OPENAI_API_PROVIDER_ID, '  sk-openai-nux  ', authPath)
+
+  const auth = await readPiAuthFile(authPath)
+  assert.deepEqual(Object.keys(auth), [PI_OPENAI_API_PROVIDER_ID, 'deepseek'])
+  assert.deepEqual(auth[PI_OPENAI_API_PROVIDER_ID], {
+    type: 'api_key',
+    key: 'sk-openai-nux',
+  })
+  assert.equal(auth.deepseek?.type === 'api_key' ? auth.deepseek.key : undefined, 'sk-deepseek-existing')
+  assert.deepEqual(await getPiProviderAuthStatus(PI_OPENAI_API_PROVIDER_ID, authPath), {
+    connected: true,
+    source: 'auth-file',
+    credentialType: 'api-key',
+  })
+})
+
+test('saving Anthropic API key auth selects the Claude API-key credential path', async () => {
+  const authPath = await tempAuthPath()
+
+  await writePiAuthFile({
+    [PI_ANTHROPIC_PROVIDER_ID]: {
+      type: 'oauth',
+      ...credentials({ access: 'claude-oauth-access' }),
+    },
+  }, authPath)
+
+  await savePiProviderApiKey(PI_ANTHROPIC_PROVIDER_ID, 'sk-anthropic-nux', authPath)
+
+  const auth = await readPiAuthFile(authPath)
+  assert.deepEqual(auth[PI_ANTHROPIC_PROVIDER_ID], {
+    type: 'api_key',
+    key: 'sk-anthropic-nux',
+  })
+  assert.deepEqual(await getPiProviderAuthStatus(PI_ANTHROPIC_PROVIDER_ID, authPath), {
+    connected: true,
+    source: 'auth-file',
+    credentialType: 'api-key',
+  })
+  assert.deepEqual(await getPiProviderCredentialAuthStatus(PI_ANTHROPIC_PROVIDER_ID, 'api-key', authPath), {
+    connected: true,
+    source: 'auth-file',
+    credentialType: 'api-key',
+  })
+  assert.deepEqual(await getPiProviderCredentialAuthStatus(PI_ANTHROPIC_PROVIDER_ID, 'oauth', authPath), {
+    connected: false,
+    source: 'none',
+    credentialType: 'none',
+  })
 })
 
 test('configured provider auth accepts API key fallback while OAuth check stays strict', async () => {

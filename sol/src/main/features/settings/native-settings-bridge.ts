@@ -87,6 +87,7 @@ export type NativeNuxPhase =
 
 export type NativeNuxSubscriptionProvider = 'openai-codex' | 'anthropic' | 'github-copilot'
 export type NativeNuxApiKeyProvider =
+  | 'anthropic'
   | 'openai'
   | 'deepseek'
   | 'google'
@@ -106,6 +107,7 @@ export type NativeNuxAction =
   | { type: 'start-import' }
   | { type: 'connect-subscription'; provider: NativeNuxSubscriptionProvider }
   | { type: 'connect-api-key'; provider: NativeNuxApiKeyProvider; apiKey: string }
+  | { type: 'open-device-code-url'; url: string }
   | { type: 'set-default-browser' }
   | { type: 'reroll-stamp'; stampId?: string }
   | { type: 'close' }
@@ -263,7 +265,8 @@ function nativeNuxSubscriptionProvider(value: unknown): NativeNuxSubscriptionPro
 
 function nativeNuxApiKeyProvider(value: unknown): NativeNuxApiKeyProvider | null {
   if (
-    value === 'openai'
+    value === 'anthropic'
+    || value === 'openai'
     || value === 'deepseek'
     || value === 'google'
     || value === 'mistral'
@@ -339,6 +342,15 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
         type: 'connect-api-key',
         provider,
         apiKey,
+      }
+    }
+
+    if (parsed.type === 'open-device-code-url') {
+      const url = requiredString(parsed.url)
+      if (!url) return { type: 'close' }
+      return {
+        type: 'open-device-code-url',
+        url,
       }
     }
   } catch {
