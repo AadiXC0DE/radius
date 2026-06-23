@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Security/Security.h>

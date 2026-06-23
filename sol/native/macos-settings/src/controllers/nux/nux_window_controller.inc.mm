@@ -2,9 +2,14 @@ static NSFont* SolNuxHandwritingFont(CGFloat size) {
   NSArray<NSString*>* preferredNames = @[ @"Bradley Hand", @"Noteworthy", @"Marker Felt" ];
   for (NSString* name in preferredNames) {
     NSFont* font = [NSFont fontWithName:name size:size];
-    if (font) return font;
+    if (font) {
+      SolNuxLogFontResolutionOnce(@"handwriting", @"handwriting accent font", preferredNames, name, font);
+      return font;
+    }
   }
-  return [NSFont systemFontOfSize:size weight:NSFontWeightRegular];
+  NSFont* fallback = [NSFont systemFontOfSize:size weight:NSFontWeightRegular];
+  SolNuxLogFontResolutionOnce(@"handwriting", @"handwriting accent font", preferredNames, nil, fallback);
+  return fallback;
 }
 
 static NSTextField* SolNuxLabel(NSString* string, NSRect frame, NSFont* font, NSColor* color, NSTextAlignment alignment) {
@@ -1488,6 +1493,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 + (instancetype)sharedController;
 - (BOOL)showWithData:(NSDictionary*)data;
 - (BOOL)updateWithData:(NSDictionary*)data;
+- (void)registerDisplayFontFromAssets;
 - (BOOL)focus;
 - (BOOL)close;
 - (BOOL)isVisible;
@@ -1576,6 +1582,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 
 - (BOOL)showWithData:(NSDictionary*)data {
   self.configuration = data ?: @{};
+  [self registerDisplayFontFromAssets];
   self.firstName = NativeString(DictionaryValue(data, @"firstName"), @"there");
   NSString* requestedPhase = NativeString(DictionaryValue(data, @"phase"), @"splash");
   requestedPhase = requestedPhase.length > 0 ? requestedPhase : @"splash";
@@ -1959,6 +1966,11 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
   return [assetsValue isKindOfClass:NSDictionary.class] ? (NSDictionary*)assetsValue : @{};
 }
 
+- (void)registerDisplayFontFromAssets {
+  NSString* displayFontPath = NativeString(DictionaryValue([self assetDictionary], @"displayFontPath"), @"");
+  SolNuxRegisterDisplayFontAtPath(displayFontPath);
+}
+
 - (void)mergeConfigurationWithData:(NSDictionary*)data {
   if (!data) return;
   NSMutableDictionary* merged = [self.configuration mutableCopy] ?: [NSMutableDictionary dictionary];
@@ -1971,6 +1983,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
   id firstNameValue = DictionaryValue(data, @"firstName");
   if (firstNameValue) merged[@"firstName"] = firstNameValue;
   self.configuration = merged;
+  [self registerDisplayFontFromAssets];
 }
 
 - (NSImage*)imageForAssetKey:(NSString*)key fallbackAccountAsset:(NSString*)fallback {

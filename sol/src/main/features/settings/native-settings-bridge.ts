@@ -120,6 +120,7 @@ export type NativeNuxWindowData = {
   assets?: {
     backdropImagePath?: string
     textureImagePath?: string
+    displayFontPath?: string
     cardOpeningFramePaths?: string[]
     postmarkLinesPath?: string
     vintageLetterPath?: string
