@@ -7,7 +7,6 @@ import type {
   BrowserImportRunResult,
   BrowserImportSource,
   BrowserImportSurface,
-  BrowserImportWarningDetail,
   BrowserShellProfileRecord,
   DiscoveredBrowserImportProfile,
   DiscoverBrowserImportsResult,
@@ -296,52 +295,6 @@ function removeOverwrittenProfiles(
     }
     registry.removeProfile(duplicate.id)
   }
-}
-
-function browserImportWarningSourceLabel(detail: BrowserImportWarningDetail): string {
-  const browser = detail.sourceBrowser
-    ? detail.sourceBrowser[0].toUpperCase() + detail.sourceBrowser.slice(1)
-    : 'Browser'
-  const profileName = detail.sourceWorkspaceName ?? detail.sourceProfileName
-  return profileName ? `${browser} / ${profileName}` : browser
-}
-
-function browserImportWarningSurfaceLabel(surface: BrowserImportSurface | undefined): string {
-  if (surface === 'passwords') return 'passwords'
-  if (surface === 'cookies') return 'cookies'
-  if (surface === 'creditCards') return 'credit cards'
-  return surface ?? 'items'
-}
-
-function formatBrowserImportWarningDetail(detail: BrowserImportWarningDetail): string {
-  const count = typeof detail.count === 'number' && Number.isFinite(detail.count) && detail.count > 0
-    ? `${detail.count} `
-    : ''
-  return `${browserImportWarningSourceLabel(detail)}: ${count}${browserImportWarningSurfaceLabel(detail.surface)} skipped (${detail.reason})`
-}
-
-function browserImportWarningLines(result: BrowserImportRunResult): string[] {
-  const structured = (result.warningDetails ?? []).map(formatBrowserImportWarningDetail)
-  const seen = new Set(structured)
-  const unstructured = result.warnings.filter((warning) => {
-    const normalized = warning.trim()
-    if (!normalized) return false
-    if (seen.has(normalized)) return false
-    if (structured.length > 0 && /^\d+\s+(cookies|passwords|credit cards)\s+were skipped\.?$/i.test(normalized)) {
-      return false
-    }
-    return true
-  })
-  return [...structured, ...unstructured]
-}
-
-function browserImportWarningDetail(result: BrowserImportRunResult): string {
-  const lines = browserImportWarningLines(result)
-  const shown = lines.slice(0, 8)
-  const remaining = lines.length - shown.length
-  return remaining > 0
-    ? [...shown, `+ ${remaining} more warning${remaining === 1 ? '' : 's'}.`].join('\n')
-    : shown.join('\n')
 }
 
 function profileDialogLabel(profile: DiscoveredBrowserImportProfile): { name: string; detail?: string } {
@@ -680,16 +633,6 @@ export async function runBrowserImportWizard(
   const prioritizedImportedProfiles = prioritizeImportedProfiles(importedProfiles, preferredImportedProfile)
   if (shouldOverwriteDuplicates) {
     removeOverwrittenProfiles(duplicateProfiles, prioritizedImportedProfiles)
-  }
-
-  const warningLines = browserImportWarningLines(importResult)
-  const warningCount = warningLines.length
-  if (warningCount > 0) {
-    await dialog.showMessageBox({
-      type: 'warning',
-      message: 'Browser import completed with warnings',
-      detail: browserImportWarningDetail(importResult),
-    })
   }
 
   return prioritizedImportedProfiles
