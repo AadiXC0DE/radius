@@ -1,7 +1,6 @@
 import * as React from 'react'
 
-import type { ChatInputModelOption } from '@inspector/chat-ui'
-import type { ResubmitMessageRequest } from '@inspector/chat-ui/UserMessage'
+import type { ChatInputModelOption, ResubmitMessageRequest } from '@inspector/chat-ui'
 
 import {
   isRuntimeProvider,
@@ -19,7 +18,7 @@ export interface UserMessageAdapters {
   /** Forward a re-submission payload through the bound chat session. */
   onResubmitMessage: (payload: ResubmitMessageRequest) => Promise<void>
   /** Resolve a preview URL for an attachment, with a transparent fallback. */
-  resolveAttachmentUrl: (attachment: { id: string; absolutePath?: string }) => string
+  resolveAttachmentUrl: (attachment: { id: string; absolutePath?: string; dataUrl?: string }) => string
 }
 
 /**
@@ -57,11 +56,11 @@ export function useUserMessageAdapters({
   )
 
   const resolveAttachmentUrl = React.useCallback(
-    (attachment: { id: string; absolutePath?: string }) => {
+    (attachment: { id: string; absolutePath?: string; dataUrl?: string }) => {
       if (attachment.id && messageAttachmentPreviewUrls.has(attachment.id)) {
         return messageAttachmentPreviewUrls.get(attachment.id) ?? TRANSPARENT_IMAGE_PLACEHOLDER
       }
-      return attachment.absolutePath ?? TRANSPARENT_IMAGE_PLACEHOLDER
+      return attachment.dataUrl ?? attachment.absolutePath ?? TRANSPARENT_IMAGE_PLACEHOLDER
     },
     [messageAttachmentPreviewUrls],
   )

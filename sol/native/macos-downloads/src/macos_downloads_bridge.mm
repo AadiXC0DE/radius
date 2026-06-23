@@ -23,6 +23,10 @@ static NSString* NativeString(id value, NSString* fallback) {
   return [value isKindOfClass:[NSString class]] && [((NSString*)value) length] > 0 ? (NSString*)value : fallback;
 }
 
+static BOOL NativeBool(id value, BOOL fallback) {
+  return [value respondsToSelector:@selector(boolValue)] ? [value boolValue] : fallback;
+}
+
 static NSColor* DownloadActionGlyphColor() {
   return [NSColor colorWithCalibratedRed:233.0 / 255.0 green:228.0 / 255.0 blue:227.0 / 255.0 alpha:0.72];
 }
@@ -767,9 +771,14 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
     NSString* secondaryText = NativeString(download[@"secondaryText"], @"");
     NSString* status = NativeString(download[@"status"], @"completed");
     NSString* fileIconDataUrl = NativeString(download[@"fileIconDataUrl"], @"");
+    BOOL canPause = NativeBool(download[@"canPause"], [status isEqualToString:@"progressing"]);
+    BOOL canResume = NativeBool(download[@"canResume"], [status isEqualToString:@"paused"]);
+    BOOL canCancel = NativeBool(download[@"canCancel"], [status isEqualToString:@"progressing"] || [status isEqualToString:@"paused"]);
+    BOOL canShowInFolder = NativeBool(download[@"canShowInFolder"], [status isEqualToString:@"completed"]);
     BOOL isActive = [status isEqualToString:@"progressing"] || [status isEqualToString:@"paused"];
-    BOOL isPaused = [status isEqualToString:@"paused"];
-    BOOL canOpen = [status isEqualToString:@"completed"];
+    BOOL isPaused = canResume;
+    BOOL canOpen = NativeBool(download[@"canOpen"], [status isEqualToString:@"completed"]);
+    BOOL showsTransferControls = canPause || canResume || canCancel;
 
     CGFloat rowHeight = 40;
     CGFloat rowWidth = panelWidth - rowInsetX * 2;
@@ -848,8 +857,8 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
     CGFloat actionColumnY = (rowHeight - actionColumnHeight) / 2 - 2;
     CGFloat actionRightX = rowWidth - actionColumnWidth - 9;
 
-    if (isActive) {
-      NSView* pauseResumeBtn = [self makeSmallIconButton:isPaused ? @"play.fill" : @"pause.fill"
+    if (showsTransferControls) {
+      NSView* pauseResumeBtn = [self makeSmallIconButton:canResume ? @"play.fill" : @"pause.fill"
                                                   action:@selector(pauseResumeDownload:)];
       objc_setAssociatedObject(pauseResumeBtn, kDownloadIdKey, downloadId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       pauseResumeBtn.frame = NSMakeRect(
@@ -857,16 +866,18 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
         actionColumnY,
         actionColumnWidth,
         actionColumnHeight);
-      pauseResumeBtn.hidden = YES;
+      pauseResumeBtn.hidden = !canResume;
       [row addSubview:pauseResumeBtn];
       row.pauseResumeButton = pauseResumeBtn;
 
-      NSView* cancelBtn = [self makeSmallIconButton:@"xmark" action:@selector(cancelDownload:)];
-      objc_setAssociatedObject(cancelBtn, kDownloadIdKey, downloadId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      cancelBtn.frame = NSMakeRect(actionRightX, actionColumnY, actionColumnWidth, actionColumnHeight);
-      [row addSubview:cancelBtn];
-      row.cancelButton = cancelBtn;
-    } else if (canOpen) {
+      if (canCancel) {
+        NSView* cancelBtn = [self makeSmallIconButton:@"xmark" action:@selector(cancelDownload:)];
+        objc_setAssociatedObject(cancelBtn, kDownloadIdKey, downloadId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        cancelBtn.frame = NSMakeRect(actionRightX, actionColumnY, actionColumnWidth, actionColumnHeight);
+        [row addSubview:cancelBtn];
+        row.cancelButton = cancelBtn;
+      }
+    } else if (canOpen || canShowInFolder) {
       NSView* finderBtn = [self makeFinderIconButton];
       objc_setAssociatedObject(finderBtn, kDownloadIdKey, downloadId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       finderBtn.frame = NSMakeRect(
@@ -1166,12 +1177,12 @@ static bool ValueIsFunction(napi_env env, napi_value value) {
     ? self.snapshot[@"downloads"] : @[];
   for (NSDictionary* dl in downloads) {
     if ([NativeString(dl[@"id"], @"") isEqualToString:downloadId]) {
-      BOOL isPaused = [NativeString(dl[@"status"], @"") isEqualToString:@"paused"];
-      EmitAction(@{ @"type": isPaused ? @"resume" : @"pause", @"id": downloadId });
+      BOOL shouldResume = NativeBool(dl[@"canResume"], [NativeString(dl[@"status"], @"") isEqualToString:@"paused"]);
+      EmitAction(@{ @"type": shouldResume ? @"resume" : @"pause", @"id": downloadId });
 
       if (@available(macOS 11.0, *)) {
-        NSString* newSymbol = isPaused ? @"pause.fill" : @"play.fill";
-        BOOL isPlay = !isPaused;
+        NSString* newSymbol = shouldResume ? @"pause.fill" : @"play.fill";
+        BOOL isPlay = !shouldResume;
         NSImage* img = [NSImage imageWithSystemSymbolName:newSymbol accessibilityDescription:nil];
         if (img) {
           NSImageSymbolConfiguration* config = [NSImageSymbolConfiguration configurationWithPointSize:8 weight:NSFontWeightBold];

@@ -94,6 +94,43 @@ export interface ContentViewRetainedPreviewHiddenDetail {
 
 const SOL_CONTENTVIEW_BRANDING = resolveSolWebUiBranding()
 
+function rectForDebug(element: Element | null | undefined) {
+  if (!element) return null
+  const rect = element.getBoundingClientRect()
+  return {
+    x: Math.round(rect.left),
+    y: Math.round(rect.top),
+    width: Math.round(rect.width),
+    height: Math.round(rect.height),
+  }
+}
+
+function rendererViewportForDebug() {
+  const root = document.documentElement
+  return {
+    innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
+    outerWidth: window.outerWidth,
+    outerHeight: window.outerHeight,
+    devicePixelRatio: window.devicePixelRatio,
+    screenWidth: window.screen.width,
+    screenHeight: window.screen.height,
+    screenAvailWidth: window.screen.availWidth,
+    screenAvailHeight: window.screen.availHeight,
+    rootClientWidth: root.clientWidth,
+    rootClientHeight: root.clientHeight,
+    rootDatasetFullscreen: root.dataset.contentviewHtmlFullscreen ?? null,
+    rootDatasetFullscreenWebContentsId:
+      root.dataset.contentviewHtmlFullscreenWebcontentsId ?? null,
+    documentFullscreenElement:
+      document.fullscreenElement instanceof Element
+        ? document.fullscreenElement.tagName
+        : null,
+  }
+}
+
+function logContentViewportDebug(_event: string, _data: Record<string, unknown> = {}) {}
+
 type NativeContentViewProps = Omit<
   React.JSX.IntrinsicElements['contentview'],
   'ref' | 'webContents' | 'inputMode'
@@ -115,8 +152,14 @@ export interface ContentViewportProps extends NativeContentViewProps {
   inputMode?: React.JSX.IntrinsicElements['contentview']['inputMode']
   useragent?: string
   onBound?: (element: BoundContentViewElement, webContents: WebContentsLike) => void
+  onBoundReady?: (element: BoundContentViewElement, webContents: WebContentsLike) => void
   onBindError?: (error: unknown) => void
   onGuestFocus?: (element: BoundContentViewElement, webContents: WebContentsLike) => void
+  onHtmlFullscreenChange?: (
+    fullscreen: boolean,
+    element: BoundContentViewElement,
+    webContents: WebContentsLike,
+  ) => void
   onNativeRetainedPreviewHidden?: (
     detail: ContentViewRetainedPreviewHiddenDetail,
     element: BoundContentViewElement,
@@ -152,8 +195,10 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
     {
       webContents,
       onBound,
+      onBoundReady,
       onBindError,
       onGuestFocus,
+      onHtmlFullscreenChange,
       onNativeRetainedPreviewHidden,
       browserLogo = SOL_CONTENTVIEW_BRANDING.browserLogo,
       browserName = SOL_CONTENTVIEW_BRANDING.browserName,
@@ -165,14 +210,18 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
   ) {
     const elementRef = useRef<BoundContentViewElement | null>(null)
     const onBoundRef = useRef(onBound)
+    const onBoundReadyRef = useRef(onBoundReady)
     const onBindErrorRef = useRef(onBindError)
     const onGuestFocusRef = useRef(onGuestFocus)
+    const onHtmlFullscreenChangeRef = useRef(onHtmlFullscreenChange)
     const onNativeRetainedPreviewHiddenRef = useRef(onNativeRetainedPreviewHidden)
     const [element, setElement] = useState<BoundContentViewElement | null>(null)
 
     onBoundRef.current = onBound
+    onBoundReadyRef.current = onBoundReady
     onBindErrorRef.current = onBindError
     onGuestFocusRef.current = onGuestFocus
+    onHtmlFullscreenChangeRef.current = onHtmlFullscreenChange
     onNativeRetainedPreviewHiddenRef.current = onNativeRetainedPreviewHidden
 
     const setElementRef = useCallback((value: ContentViewElement | null) => {
@@ -206,16 +255,34 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         unbound = true
         try {
           const startedAtMs = window.performance.now()
+          logContentViewportDebug('unbind:start', {
+            requestedWebContentsId: webContents.id,
+            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+            rect: rectForDebug(view),
+          })
           const result = view.unbindWebContents()
           recordBenchmarkDuration('contentViewport.unbindWebContents', startedAtMs, {
             webContentsId: webContents.id,
           })
+          logContentViewportDebug('unbind:returned', {
+            requestedWebContentsId: webContents.id,
+            elapsedMs: Math.round((window.performance.now() - startedAtMs) * 100) / 100,
+            hasPromise: Boolean(result && typeof result.then === 'function'),
+          })
           if (result && typeof result.then === 'function') {
             void result.catch((error) => {
+              logContentViewportDebug('unbind:error', {
+                requestedWebContentsId: webContents.id,
+                error: error instanceof Error ? error.message : String(error),
+              })
               onBindErrorRef.current?.(error)
             })
           }
         } catch (error) {
+          logContentViewportDebug('unbind:throw', {
+            requestedWebContentsId: webContents.id,
+            error: error instanceof Error ? error.message : String(error),
+          })
           onBindErrorRef.current?.(error)
         }
       }
@@ -223,6 +290,10 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         const diagnostics = (view as DiagnosticContentViewElement).getGuestDiagnostics?.()
         const bindResult = diagnostics?.lastBindResult
         if (!bindResult) return
+        logContentViewportDebug('bind:native-diagnostics', {
+          webContentsId: webContents.id,
+          bindResult,
+        })
         recordBenchmarkEvent('contentViewport.bind.nativeDiagnostics', {
           webContentsId: webContents.id,
           retainedFramePreviewAvailable: Boolean(bindResult.retainedFramePreviewAvailable),
@@ -273,39 +344,88 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
           localSurfaceIdValid: Boolean(bindResult.localSurfaceIdValid),
         })
       }
+      const notifyBoundReady = (view: BoundContentViewElement) => {
+        if (cancelled || webContents.isDestroyed) return
+        onBoundReadyRef.current?.(view, webContents)
+      }
       const bind = () => {
-        if (cancelled || !elementRef.current || webContents.isDestroyed) return
+        if (cancelled || !elementRef.current || webContents.isDestroyed) {
+          logContentViewportDebug('bind:skip', {
+            webContentsId: webContents.id,
+            cancelled,
+            hasElement: Boolean(elementRef.current),
+            isDestroyed: webContents.isDestroyed,
+          })
+          return
+        }
         try {
           const view = elementRef.current
           bindAttempted = true
+          logContentViewportDebug('bind:start', {
+            webContentsId: webContents.id,
+            webContentsUrl: (webContents as { url?: string }).url ?? null,
+            rect: rectForDebug(view),
+            currentBoundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+          })
           recordBenchmarkEvent('contentViewport.bind.start', { webContentsId: webContents.id })
           const startedAtMs = window.performance.now()
           const result = view.bindWebContents(webContents)
           recordBenchmarkDuration('contentViewport.bindWebContents', startedAtMs, {
             webContentsId: webContents.id,
           })
+          logContentViewportDebug('bind:returned', {
+            webContentsId: webContents.id,
+            elapsedMs: Math.round((window.performance.now() - startedAtMs) * 100) / 100,
+            hasPromise: Boolean(result && typeof result.then === 'function'),
+            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+          })
           if (cancelled || webContents.isDestroyed) {
+            logContentViewportDebug('bind:cancelled-after-return', {
+              webContentsId: webContents.id,
+              cancelled,
+              isDestroyed: webContents.isDestroyed,
+            })
             unbind(view)
             return
           }
           onBoundRef.current?.(view, webContents)
+          logContentViewportDebug('bind:on-bound-callback', {
+            webContentsId: webContents.id,
+            rect: rectForDebug(view),
+            boundWebContentsId: view.getBoundWebContentsId?.() ?? view.webContents?.id ?? null,
+          })
           if (result && typeof result.then === 'function') {
             void result.then(
               () => {
+                logContentViewportDebug('bind:diagnostic-ack', {
+                  webContentsId: webContents.id,
+                  elapsedMs: Math.round((window.performance.now() - startedAtMs) * 100) / 100,
+                })
                 recordBenchmarkEvent('contentViewport.bindWebContents.diagnosticAck', {
                   webContentsId: webContents.id,
                   elapsedMs: window.performance.now() - startedAtMs,
                 })
                 recordBindDiagnostics(view)
+                notifyBoundReady(view)
               },
               (error) => {
+                logContentViewportDebug('bind:promise-error', {
+                  webContentsId: webContents.id,
+                  cancelled,
+                  error: error instanceof Error ? error.message : String(error),
+                })
                 if (!cancelled) onBindErrorRef.current?.(error)
               },
             )
           } else {
             recordBindDiagnostics(view)
+            notifyBoundReady(view)
           }
         } catch (error) {
+          logContentViewportDebug('bind:throw', {
+            webContentsId: webContents.id,
+            error: error instanceof Error ? error.message : String(error),
+          })
           onBindErrorRef.current?.(error)
         }
       }
@@ -316,6 +436,12 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         cancelled = true
         const view = element
         const boundWebContentsId = view.getBoundWebContentsId?.() ?? view.webContents?.id
+        logContentViewportDebug('bind:cleanup', {
+          webContentsId: webContents.id,
+          bindAttempted,
+          boundWebContentsId: boundWebContentsId ?? null,
+          rect: rectForDebug(view),
+        })
         if (bindAttempted || boundWebContentsId === webContents.id) {
           unbind(view)
         }
@@ -398,6 +524,10 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
             ? localSurfaceIdChangeCountSinceBound
             : null,
         }
+        logContentViewportDebug('native-retained-preview-hidden', {
+          webContentsId: detail.webContentsId,
+          detail,
+        })
         recordBenchmarkEvent('contentViewport.nativeRetainedPreview.hidden', {
           webContentsId: detail.webContentsId,
           elapsedMs: detail.elapsedMs,
@@ -419,6 +549,10 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         if (Number.isFinite(eventWebContentsId) && eventWebContentsId !== webContents.id) return
         const bindResult = ev.bindResult ?? ev.detail?.bindResult ?? null
         if (!bindResult) return
+        logContentViewportDebug('native-bind-diagnostics-event', {
+          webContentsId: webContents.id,
+          bindResult,
+        })
         recordBenchmarkEvent('contentViewport.bind.nativeDiagnostics', {
           webContentsId: webContents.id,
           retainedFramePreviewAvailable: Boolean(bindResult.retainedFramePreviewAvailable),
@@ -479,6 +613,43 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
 
     useEffect(() => {
       if (!element || webContents.isDestroyed) return
+      const notify = (fullscreen: boolean, source: string) => {
+        logContentViewportDebug('[H18][H19] html-fullscreen-changed', {
+          webContentsId: webContents.id,
+          fullscreen,
+          source,
+          rect: rectForDebug(element),
+          rendererViewport: rendererViewportForDebug(),
+        })
+        recordBenchmarkEvent('contentViewport.htmlFullscreen.changed', {
+          webContentsId: webContents.id,
+          fullscreen,
+          source,
+        })
+        onHtmlFullscreenChangeRef.current?.(fullscreen, element, webContents)
+      }
+      const handleFullscreenChanged = (event: Event) => {
+        const ev = event as CustomEvent<{ isFullscreen?: boolean }> & {
+          isFullscreen?: boolean
+        }
+        const fullscreen = ev.isFullscreen ?? ev.detail?.isFullscreen
+        if (typeof fullscreen !== 'boolean') return
+        notify(fullscreen, 'fullscreen-changed')
+      }
+      const handleEnterHtmlFullscreen = () => notify(true, 'enter-html-full-screen')
+      const handleLeaveHtmlFullscreen = () => notify(false, 'leave-html-full-screen')
+      element.addEventListener('fullscreen-changed', handleFullscreenChanged)
+      element.addEventListener('enter-html-full-screen', handleEnterHtmlFullscreen)
+      element.addEventListener('leave-html-full-screen', handleLeaveHtmlFullscreen)
+      return () => {
+        element.removeEventListener('fullscreen-changed', handleFullscreenChanged)
+        element.removeEventListener('enter-html-full-screen', handleEnterHtmlFullscreen)
+        element.removeEventListener('leave-html-full-screen', handleLeaveHtmlFullscreen)
+      }
+    }, [element, webContents])
+
+    useEffect(() => {
+      if (!element || webContents.isDestroyed) return
       const handleGuestFocus = (event: Event) => {
         // The native `guest-focus` event surfaces the originating
         // contents id either as a direct property on the event (older
@@ -489,6 +660,10 @@ const ContentViewport = forwardRef<ContentViewportHandle, ContentViewportProps>(
         }
         const eventWebContentsId = Number(ev.webContentsId ?? ev.detail?.webContentsId)
         if (Number.isFinite(eventWebContentsId) && eventWebContentsId !== webContents.id) return
+        recordBenchmarkEvent('[CV][H2][H3] contentViewport.guestFocus', {
+          eventWebContentsId: Number.isFinite(eventWebContentsId) ? eventWebContentsId : null,
+          webContentsId: webContents.id,
+        })
         onGuestFocusRef.current?.(element, webContents)
       }
       element.addEventListener('guest-focus', handleGuestFocus)

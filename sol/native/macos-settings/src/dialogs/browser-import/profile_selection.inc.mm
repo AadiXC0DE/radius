@@ -6,6 +6,7 @@
   overlay.wantsLayer = YES;
   overlay.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.32].CGColor;
   overlay.hidden = YES;
+  overlay.alphaValue = 1.0;
   [parentView addSubview:overlay];
   self.profileSelectionOverlay = overlay;
 
@@ -156,13 +157,13 @@
   }
 
   [self centerProfileSelectionModal];
-  self.profileSelectionOverlay.hidden = NO;
+  [self showImportOverlay:self.profileSelectionOverlay modal:self.profileSelectionModal animated:YES];
   ClearCustomHoverStateInView(self.profileSelectionOverlay.superview);
 }
 
 - (void)hideProfileSelection:(id)sender {
-  self.profileSelectionOverlay.hidden = YES;
   self.profileSelectionBrowserId = nil;
+  [self hideImportOverlay:self.profileSelectionOverlay modal:self.profileSelectionModal animated:YES completion:nil];
 }
 
 - (NSString*)overwriteConfirmationDetailForProfileNames:(NSArray<NSString*>*)profileNames
@@ -204,14 +205,22 @@
 
 - (void)addNewProfileFromOverwriteConfirmation:(id)sender {
   self.overwriteConfirmationAccepted = NO;
-  self.overwriteConfirmationOverlay.hidden = YES;
-  [NSApp stopModalWithCode:NSModalResponseCancel];
+  [self hideImportOverlay:self.overwriteConfirmationOverlay
+                    modal:self.overwriteConfirmationOverlay.subviews.firstObject
+                 animated:YES
+               completion:^{
+                 [NSApp stopModalWithCode:NSModalResponseCancel];
+               }];
 }
 
 - (void)confirmOverwriteConfirmation:(id)sender {
   self.overwriteConfirmationAccepted = YES;
-  self.overwriteConfirmationOverlay.hidden = YES;
-  [NSApp stopModalWithCode:NSModalResponseOK];
+  [self hideImportOverlay:self.overwriteConfirmationOverlay
+                    modal:self.overwriteConfirmationOverlay.subviews.firstObject
+                 animated:YES
+               completion:^{
+                 [NSApp stopModalWithCode:NSModalResponseOK];
+               }];
 }
 
 - (BOOL)showOverwriteConfirmationWithProfileNames:(NSArray<NSString*>*)profileNames
@@ -230,6 +239,7 @@
   overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   overlay.wantsLayer = YES;
   overlay.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.30].CGColor;
+  overlay.hidden = YES;
   [parentView addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
   self.overwriteConfirmationOverlay = overlay;
   ClearCustomHoverStateInView(parentView);
@@ -290,6 +300,7 @@
   overwriteButton.frame = NSMakeRect(overwriteButtonX, buttonY, overwriteButtonWidth, 38);
   [modal addSubview:overwriteButton];
 
+  [self showImportOverlay:overlay modal:modal animated:YES];
   [panel makeKeyAndOrderFront:nil];
   NSModalResponse response = [NSApp runModalForWindow:panel];
   BOOL accepted = response == NSModalResponseOK && self.overwriteConfirmationAccepted;

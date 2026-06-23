@@ -1,5 +1,5 @@
 import type { BrowserShellBrowserSurface } from '@shared/browser-surfaces/contracts'
-import type { DownloadRecord } from './types'
+import type { DownloadEvent, DownloadRecord } from './types'
 
 export const DOWNLOADS_LIST_CHANNEL = 'browser-shell:downloads:list'
 export const DOWNLOADS_CANCEL_CHANNEL = 'browser-shell:downloads:cancel'
@@ -19,6 +19,7 @@ export const DOWNLOADS_TEST_CLEAR_ACTION_LOG_CHANNEL = 'browser-shell:downloads:
 
 export const DOWNLOADS_UPDATED_EVENT = 'browser-shell:downloads:updated'
 export const DOWNLOADS_REMOVED_EVENT = 'browser-shell:downloads:removed'
+export const DOWNLOADS_EVENT = 'browser-shell:downloads:event'
 export const DOWNLOADS_NATIVE_CLEARED_EVENT = 'browser-shell:downloads:native-cleared'
 export const DOWNLOADS_NATIVE_VIEW_ALL_EVENT = 'browser-shell:downloads:native-view-all'
 export const DOWNLOADS_NATIVE_POPOVER_CLOSED_EVENT = 'browser-shell:downloads:native-popover-closed'
@@ -62,6 +63,8 @@ export interface DownloadsShowNativePopoverResponse {
 export type DownloadsWarningKind = 'dangerous' | 'insecure' | 'mixed-content'
 
 export interface DownloadsShowWarningRequest {
+  downloadId?: string
+  downloadGuid?: string
   kind: DownloadsWarningKind
   origin: string
   browserSurface?: DownloadsWarningBrowserSurface
@@ -85,3 +88,4 @@ export interface DownloadTestActionLogEntry {
 }
 
 export type DownloadsListResponse = DownloadRecord[]
+export type DownloadsEventPayload = DownloadEvent

@@ -2,7 +2,7 @@ import type {
   BrowserTabAttachmentDescriptor,
   BrowserTabContext,
 } from '@inspector/contracts'
-import type { PageReferenceLike } from '@inspector/chat-ui/UserMessage'
+import type { PageReferenceLike } from '@inspector/chat-ui'
 
 import { BROWSER_SHELL_MENTION_PATHS } from './browser-shell-mention-paths.ts'
 import { hostnameOrUrl } from './browser-shell-url-labels'

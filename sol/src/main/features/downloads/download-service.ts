@@ -10,19 +10,25 @@ import {
 } from 'electron'
 
 import {
+  DOWNLOADS_EVENT,
   DOWNLOADS_REMOVED_EVENT,
   DOWNLOADS_UPDATED_EVENT,
+  type DownloadsEventPayload,
+  type DownloadsShowWarningRequest,
+  type DownloadsShowWarningResponse,
   type DownloadTestActionLogEntry,
 } from '@shared/downloads/contracts'
 import type {
+  DownloadEventType,
   DownloadRecord,
   DownloadSnapshot,
   DownloadSnapshotState,
   DownloadStatus,
+  DownloadLifecycleStage,
 } from '@shared/downloads/types'
 
 type SnapshotSession = Session & {
-  getDownloadSnapshots?: () => Promise<DownloadSnapshot[]>
+  getDownloadSnapshots?: (query?: { rich?: boolean }) => Promise<DownloadSnapshot[]>
   pauseDownload?: (id: string) => boolean
   resumeDownload?: (id: string) => boolean
   cancelDownload?: (id: string) => boolean
@@ -37,6 +43,16 @@ type SnapshotSession = Session & {
   on(
     event: 'download-snapshot-removed',
     listener: (event: unknown, payload: { id?: string }) => void,
+  ): SnapshotSession
+  on(
+    event: 'download-event',
+    listener: (event: unknown, payload: {
+      type?: string
+      snapshot?: DownloadSnapshot
+      id?: string
+      changedFields?: string[]
+      occurredAt?: number
+    }) => void,
   ): SnapshotSession
 }
 
@@ -77,36 +93,6 @@ function deriveDisplayFilename(item: DownloadItem, fallback: string): string {
     return toFilesystemSafeFilename(path.basename(savePath))
   }
   return deriveFilename(item) || fallback
-}
-
-function resolveDownloadsDirectory(): string {
-  const override = process.env.BSHELL_DOWNLOADS_DIR?.trim()
-  if (override) return override
-
-  try {
-    const homeDownloads = path.join(app.getPath('home'), 'Downloads')
-    fs.mkdirSync(homeDownloads, { recursive: true })
-    return homeDownloads
-  } catch {
-    return app.getPath('downloads')
-  }
-}
-
-function resolveUniqueDownloadPath(item: DownloadItem): string {
-  const downloadsDirectory = resolveDownloadsDirectory()
-  const filename = deriveFilename(item)
-  const extension = path.extname(filename)
-  const baseName = path.basename(filename, extension)
-
-  let attempt = 0
-  while (true) {
-    const candidateName = attempt === 0 ? filename : `${baseName} (${attempt})${extension}`
-    const candidatePath = path.join(downloadsDirectory, candidateName)
-    if (!fs.existsSync(candidatePath)) {
-      return candidatePath
-    }
-    attempt += 1
-  }
 }
 
 function statusFromSnapshotState(state: DownloadSnapshotState): DownloadStatus {
@@ -180,39 +166,131 @@ function normalizeProgress(snapshot: DownloadSnapshot): DownloadRecord['progress
       ? Math.max(0, Math.min(1, rawFraction))
       : Math.max(0, Math.min(1, receivedBytes / totalBytes))
 
-  return { receivedBytes, totalBytes, bytesPerSecond, fraction }
+  const rawTimeRemaining = Number(rawProgress.timeRemainingSeconds)
+  const timeRemainingSeconds = Number.isFinite(rawTimeRemaining) && rawTimeRemaining >= 0
+    ? rawTimeRemaining
+    : null
+  const receivedSlices = Array.isArray(rawProgress.receivedSlices)
+    ? rawProgress.receivedSlices
+      .map((slice) => ({
+        offset: Math.max(0, Number(slice?.offset) || 0),
+        receivedBytes: Math.max(0, Number(slice?.receivedBytes) || 0),
+        finished: Boolean(slice?.finished),
+      }))
+    : []
+
+  return {
+    receivedBytes,
+    totalBytes,
+    bytesPerSecond,
+    fraction,
+    percent: Number.isFinite(Number(rawProgress.percent))
+      ? Number(rawProgress.percent)
+      : fraction === null ? -1 : Math.round(fraction * 100),
+    timeRemainingSeconds,
+    uploadedBytes: Math.max(0, Number(rawProgress.uploadedBytes) || 0),
+    receivedSlices,
+    allDataSaved: Boolean(rawProgress.allDataSaved),
+    isUnknownSize: totalBytes === null || Boolean(rawProgress.isUnknownSize),
+    isFinalizing: Boolean(rawProgress.isFinalizing),
+  }
 }
 
 function normalizeCapabilities(
   snapshot: DownloadSnapshot,
   state: DownloadSnapshotState,
+  fileExists?: boolean,
 ): DownloadRecord['capabilities'] {
   const capabilities = snapshot.capabilities
   if (capabilities) {
+    const completedFileMissing = state === 'completed' && fileExists === false
     return {
       canPause: Boolean(capabilities.canPause),
       canResume: Boolean(capabilities.canResume),
       canCancel: Boolean(capabilities.canCancel),
-      canOpen: Boolean(capabilities.canOpen),
-      canShowInFolder: Boolean(capabilities.canShowInFolder),
+      canOpen: Boolean(capabilities.canOpen) && !completedFileMissing,
+      canShowInFolder: Boolean(capabilities.canShowInFolder) && !completedFileMissing,
+      canRemove: Boolean(capabilities.canRemove ?? state !== 'active'),
+      canRetry: Boolean(capabilities.canRetry ?? state === 'interrupted'),
+      canDiscard: Boolean(capabilities.canDiscard),
+      canKeep: Boolean(capabilities.canKeep),
     }
   }
 
-  return defaultCapabilitiesForState(state, snapshot.savePath)
+  return defaultCapabilitiesForState(state, snapshot.savePath, fileExists)
 }
 
 function defaultCapabilitiesForState(
   state: DownloadSnapshotState,
   savePath?: string,
+  fileExists?: boolean,
 ): DownloadRecord['capabilities'] {
-  const completedWithPath = state === 'completed' && Boolean(savePath)
+  const completedWithPath = state === 'completed' && Boolean(savePath) && fileExists !== false
   return {
     canPause: state === 'active',
-    canResume: state === 'paused',
+    canResume: state === 'paused' || state === 'interrupted',
     canCancel: state === 'active' || state === 'paused',
     canOpen: completedWithPath,
     canShowInFolder: completedWithPath,
+    canRemove: state !== 'active' && state !== 'paused',
+    canRetry: state === 'interrupted',
+    canDiscard: false,
+    canKeep: false,
   }
+}
+
+function getRevealableSavePath(record: DownloadRecord): string | null {
+  const target = (record.file?.targetPath || record.file?.savePath || record.savePath).trim()
+  if (!target || !path.isAbsolute(target)) return null
+  try {
+    return fs.existsSync(target) ? target : null
+  } catch {
+    return null
+  }
+}
+
+function completedFileExists(savePath: string, state: DownloadSnapshotState): boolean | undefined {
+  if (state !== 'completed') return undefined
+  if (!savePath || !path.isAbsolute(savePath)) return false
+  try {
+    return fs.existsSync(savePath)
+  } catch {
+    return false
+  }
+}
+
+function normalizeStringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === 'string')
+    : []
+}
+
+function deriveLifecycleStage(
+  state: DownloadSnapshotState,
+  progress: DownloadRecord['progress'],
+  capabilities: DownloadRecord['capabilities'],
+  safety: NonNullable<DownloadRecord['safety']>,
+  lifecycle: NonNullable<DownloadRecord['lifecycle']>,
+  fileExists?: boolean,
+): DownloadLifecycleStage {
+  if (state === 'active') {
+    if (safety.promptState === 'waiting' || safety.promptState === 'blocked') {
+      return 'waiting-for-decision'
+    }
+    if (progress.isFinalizing || progress.allDataSaved) return 'finalizing'
+    if (progress.totalBytes === null) return 'unknown-size'
+    return 'downloading'
+  }
+  if (state === 'paused') return 'paused'
+  if (state === 'interrupted') {
+    return capabilities.canResume ? 'interrupted-resumable' : 'interrupted'
+  }
+  if (state === 'completed') {
+    if (fileExists === false) return 'missing'
+    return lifecycle.opened || lifecycle.openWhenComplete ? 'completed-opened' : 'completed'
+  }
+  if (state === 'cancelled') return 'cancelled'
+  return 'failed'
 }
 
 function normalizeSnapshot(
@@ -225,25 +303,83 @@ function normalizeSnapshot(
   const state = isSnapshotState(snapshot.state) ? snapshot.state : 'failed'
   const progress = normalizeProgress({ ...snapshot, state })
   const filename = toFilesystemSafeFilename(
-    snapshot.filename ||
+    snapshot.file?.displayFilename ||
+      snapshot.filename ||
       (snapshot.savePath ? path.basename(snapshot.savePath) : '') ||
       'download',
   )
+  const savePath = String(snapshot.file?.savePath ?? snapshot.savePath ?? '')
   const startedAt = normalizeEpochMs(snapshot.startedAt, Date.now()) ?? Date.now()
   const completedAt = normalizeEpochMs(snapshot.completedAt)
   const importedAt = state !== 'active' && state !== 'paused'
     ? normalizeEpochMs(context.importedDownloadHistoryAtMs)
     : undefined
+  const fileExists = completedFileExists(savePath, state)
+  const identity = {
+    ...(snapshot.identity ?? {}),
+    id,
+    ...(snapshot.guid ? { guid: String(snapshot.guid) } : {}),
+    stableId: String(snapshot.identity?.stableId || snapshot.guid || id),
+  }
+  const source = {
+    ...(snapshot.source ?? {}),
+    url: String(snapshot.source?.url || snapshot.url || ''),
+    originalUrl: String(snapshot.source?.originalUrl || snapshot.originalUrl || snapshot.url || ''),
+    finalUrl: String(snapshot.source?.finalUrl || snapshot.finalUrl || snapshot.url || ''),
+    urlChain: normalizeStringArray(snapshot.source?.urlChain ?? snapshot.urlChain),
+  }
+  const file = {
+    ...(snapshot.file ?? {}),
+    filename,
+    displayFilename: filename,
+    savePath,
+    targetPath: String(snapshot.file?.targetPath || savePath),
+    exists: fileExists,
+  }
+  const lifecycle = {
+    ...(snapshot.lifecycle ?? {}),
+    state,
+    stateReason: String(snapshot.lifecycle?.stateReason || snapshot.stateReason || ''),
+    paused: state === 'paused',
+    resumable: Boolean(snapshot.lifecycle?.resumable ?? snapshot.capabilities?.canResume),
+    terminal: state !== 'active' && state !== 'paused',
+  }
+  const safety = {
+    ...(snapshot.safety ?? {}),
+    warningKind: snapshot.safety?.warningKind ?? 'none',
+    promptState: snapshot.safety?.promptState ?? 'none',
+    status: snapshot.safety?.status ?? 'none',
+  }
+  const capabilities = normalizeCapabilities(snapshot, state, fileExists)
+  const lifecycleStage = deriveLifecycleStage(
+    state,
+    progress,
+    capabilities,
+    safety,
+    lifecycle,
+    fileExists,
+  )
 
   return {
     id,
+    ...(snapshot.guid ? { guid: String(snapshot.guid) } : {}),
     url: String(snapshot.url ?? ''),
+    originalUrl: String(snapshot.originalUrl || source.originalUrl || ''),
+    finalUrl: String(snapshot.finalUrl || source.finalUrl || ''),
+    urlChain: source.urlChain,
     filename,
-    savePath: String(snapshot.savePath ?? ''),
+    savePath,
     state,
     ...(snapshot.stateReason ? { stateReason: String(snapshot.stateReason) } : {}),
     progress,
-    capabilities: normalizeCapabilities(snapshot, state),
+    capabilities,
+    identity,
+    source,
+    response: snapshot.response ?? {},
+    file,
+    lifecycle,
+    safety,
+    lifecycleStage,
     receivedBytes: progress.receivedBytes,
     totalBytes: progress.totalBytes ?? 0,
     bytesPerSecond: progress.bytesPerSecond,
@@ -259,6 +395,28 @@ function isNewProgressingDownload(item: DownloadItem): boolean {
     return item.getState() === 'progressing'
   } catch {
     return true
+  }
+}
+
+function normalizeDownloadEventType(value: unknown): DownloadEventType | null {
+  switch (value) {
+    case 'download-created':
+    case 'download-target-determined':
+    case 'download-progress':
+    case 'download-paused':
+    case 'download-resumed':
+    case 'download-danger-prompted':
+    case 'download-danger-resolved':
+    case 'download-completion-pending':
+    case 'download-completed':
+    case 'download-interrupted':
+    case 'download-cancelled':
+    case 'download-opened':
+    case 'download-removed':
+    case 'download-history-changed':
+      return value
+    default:
+      return null
   }
 }
 
@@ -313,14 +471,6 @@ export class DownloadService {
 
     ses.on('will-download', (_event, item) => {
       if (!isNewProgressingDownload(item)) return
-      try {
-        if (!item.getSavePath()) {
-          item.setSavePath(resolveUniqueDownloadPath(item))
-        }
-      } catch {
-        item.setSavePath(resolveUniqueDownloadPath(item))
-      }
-
       if (typeof snapshotSession.getDownloadSnapshots === 'function') return
 
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
@@ -354,6 +504,23 @@ export class DownloadService {
             snapshotStateFromStatus(status),
             item.getSavePath() || existing.savePath,
           ),
+          file: {
+            ...(existing.file ?? {}),
+            filename: deriveDisplayFilename(item, existing.filename),
+            displayFilename: deriveDisplayFilename(item, existing.filename),
+            savePath: item.getSavePath() || existing.savePath,
+            targetPath: item.getSavePath() || existing.savePath,
+          },
+          lifecycle: {
+            ...(existing.lifecycle ?? {}),
+            state: snapshotStateFromStatus(status),
+            paused: item.isPaused(),
+            resumable: item.canResume(),
+            terminal: false,
+          },
+          lifecycleStage: item.isPaused()
+            ? 'paused'
+            : progress.totalBytes === null ? 'unknown-size' : 'downloading',
           receivedBytes: progress.receivedBytes,
           totalBytes: progress.totalBytes ?? 0,
           bytesPerSecond: progress.bytesPerSecond,
@@ -387,6 +554,27 @@ export class DownloadService {
             snapshotState,
             item.getSavePath() || existing.savePath,
           ),
+          file: {
+            ...(existing.file ?? {}),
+            filename: deriveDisplayFilename(item, existing.filename),
+            displayFilename: deriveDisplayFilename(item, existing.filename),
+            savePath: item.getSavePath() || existing.savePath,
+            targetPath: item.getSavePath() || existing.savePath,
+          },
+          lifecycle: {
+            ...(existing.lifecycle ?? {}),
+            state: snapshotState,
+            paused: false,
+            resumable: item.canResume(),
+            terminal: true,
+          },
+          lifecycleStage: snapshotState === 'completed'
+            ? 'completed'
+            : snapshotState === 'interrupted' && item.canResume()
+              ? 'interrupted-resumable'
+              : snapshotState === 'interrupted'
+                ? 'interrupted'
+                : snapshotState === 'cancelled' ? 'cancelled' : 'failed',
           receivedBytes: progress.receivedBytes,
           totalBytes: progress.totalBytes ?? 0,
           bytesPerSecond: 0,
@@ -406,7 +594,10 @@ export class DownloadService {
       this.upsertSnapshot(snapshotSession, snapshot)
     })
     snapshotSession.on('download-snapshot-removed', (_event, payload) => {
-      if (payload?.id) this.removeLocalRecord(payload.id)
+      if (payload?.id) this.handleNativeSnapshotRemoved(payload.id)
+    })
+    snapshotSession.on('download-event', (_event, payload) => {
+      this.handleNativeDownloadEvent(snapshotSession, payload)
     })
 
     void this.hydrateSession(snapshotSession)
@@ -414,6 +605,7 @@ export class DownloadService {
 
   list(scopeId?: string | null): DownloadRecord[] {
     return Array.from(this.records.values())
+      .map((record) => this.refreshFileState(record))
       .filter((record) => !scopeId || this.recordScopes.get(record.id) === scopeId)
   }
 
@@ -425,7 +617,7 @@ export class DownloadService {
     const success = typeof session?.removeDownload === 'function'
       ? session.removeDownload(id)
       : true
-    if (!success) return false
+    if (!success && this.recordItems.has(id)) return false
 
     this.removeLocalRecord(id)
     return true
@@ -521,27 +713,35 @@ export class DownloadService {
     const record = this.records.get(id)
     if (!record?.capabilities.canShowInFolder) return false
 
-    const target = record.savePath || record.filename
-    if (!target) return false
-    if (process.env.BSHELL_DOWNLOAD_ACTIONS_FAKE === '1') {
+    const target = getRevealableSavePath(record)
+    if (process.env.BSHELL_DOWNLOAD_ACTIONS_FAKE === '1' && target) {
       this.testActionLog.push({ action: 'show-in-folder', id, target })
       return true
     }
 
     const session = this.recordSessions.get(id)
     if (typeof session?.showDownloadInFolder === 'function') {
-      return session.showDownloadInFolder(id)
+      try {
+        if (session.showDownloadInFolder(id)) return true
+      } catch {
+        // Fall back to Sol's validated savePath below.
+      }
     }
 
-    shell.showItemInFolder(target)
-    return true
+    if (!target) return false
+    try {
+      shell.showItemInFolder(target)
+      return true
+    } catch {
+      return false
+    }
   }
 
   open(id: string): boolean {
     const record = this.records.get(id)
     if (!record?.capabilities.canOpen) return false
 
-    const target = record.savePath || ''
+    const target = record.file?.targetPath || record.file?.savePath || record.savePath || ''
     if (!target) return false
     if (process.env.BSHELL_DOWNLOAD_ACTIONS_FAKE === '1') {
       this.testActionLog.push({ action: 'open', id, target })
@@ -550,7 +750,11 @@ export class DownloadService {
 
     const session = this.recordSessions.get(id)
     if (typeof session?.openDownload === 'function') {
-      return session.openDownload(id)
+      try {
+        if (session.openDownload(id)) return true
+      } catch {
+        // Fall back to Sol's validated path below.
+      }
     }
 
     void shell.openPath(target)
@@ -560,7 +764,7 @@ export class DownloadService {
   async getFileIconDataUrl(id: string): Promise<string | null> {
     const record = this.records.get(id)
     if (!record) return null
-    const target = record.savePath || record.filename
+    const target = getRevealableSavePath(record)
     if (!target) return null
 
     try {
@@ -571,9 +775,69 @@ export class DownloadService {
     }
   }
 
+  markWarningDecision(
+    request: DownloadsShowWarningRequest,
+    action: DownloadsShowWarningResponse['action'],
+  ): void {
+    const record = this.findRecordForWarning(request)
+    if (!record) return
+    const next: DownloadRecord = {
+      ...record,
+      safety: {
+        ...(record.safety ?? {}),
+        userDecision: action,
+        promptState: action === 'keep' ? 'kept' : 'discarded',
+      },
+      lifecycleStage: action === 'keep' ? record.lifecycleStage : 'cancelled',
+    }
+    this.records.set(next.id, next)
+    this.emitUpdate(next)
+    this.emitEvent({
+      type: 'download-danger-resolved',
+      snapshot: next,
+      changedFields: ['safety.userDecision', 'safety.promptState'],
+      occurredAt: Date.now(),
+    })
+  }
+
+  private findRecordForWarning(request: DownloadsShowWarningRequest): DownloadRecord | null {
+    const guid = request.downloadGuid?.trim()
+    const nativeId = request.downloadId?.trim()
+    for (const record of this.records.values()) {
+      if (guid && (record.guid === guid || record.identity?.guid === guid)) return record
+      if (nativeId && record.id === nativeId) return record
+      if (request.savePath && record.savePath === request.savePath) return record
+      if (request.url && record.url === request.url) return record
+    }
+    return null
+  }
+
+  private refreshFileState(record: DownloadRecord): DownloadRecord {
+    const fileExists = completedFileExists(record.file?.targetPath || record.savePath, record.state)
+    if (fileExists === undefined || record.file?.exists === fileExists) return record
+    const capabilities = normalizeCapabilities(record, record.state, fileExists)
+    const file = { ...(record.file ?? {}), exists: fileExists }
+    const lifecycleStage = deriveLifecycleStage(
+      record.state,
+      record.progress,
+      capabilities,
+      record.safety ?? { promptState: 'none', warningKind: 'none', status: 'none' },
+      record.lifecycle ?? { state: record.state },
+      fileExists,
+    )
+    const next: DownloadRecord = {
+      ...record,
+      file,
+      capabilities,
+      lifecycleStage,
+    }
+    this.records.set(record.id, next)
+    return next
+  }
+
   private async hydrateSession(session: SnapshotSession): Promise<void> {
     try {
-      const snapshots = await session.getDownloadSnapshots?.()
+      const snapshots = await session.getDownloadSnapshots?.({ rich: true })
       if (!snapshots) return
       for (const snapshot of snapshots) {
         this.upsertSnapshot(session, snapshot)
@@ -593,6 +857,55 @@ export class DownloadService {
       this.recordScopes.set(record.id, scopeId)
     }
     this.emitUpdate(record)
+  }
+
+  private handleNativeDownloadEvent(
+    session: SnapshotSession,
+    payload: {
+      type?: string
+      snapshot?: DownloadSnapshot
+      id?: string
+      changedFields?: string[]
+      occurredAt?: number
+    },
+  ): void {
+    let record: DownloadRecord | undefined
+    if (payload.snapshot) {
+      record = normalizeSnapshot(payload.snapshot, this.sessionContexts.get(session)) ?? undefined
+      if (record) {
+        this.records.set(record.id, record)
+        this.recordSessions.set(record.id, session)
+        const scopeId = this.sessionScopes.get(session)
+        if (scopeId) {
+          this.recordScopes.set(record.id, scopeId)
+        }
+        this.emitUpdate(record)
+      }
+    }
+
+    const type = normalizeDownloadEventType(payload.type)
+    if (!type) return
+    this.emitEvent({
+      type,
+      ...(record ? { snapshot: record } : {}),
+      ...(payload.id ? { id: String(payload.id) } : {}),
+      changedFields: Array.isArray(payload.changedFields) ? payload.changedFields : [],
+      occurredAt: normalizeEpochMs(payload.occurredAt, Date.now()) ?? Date.now(),
+    })
+  }
+
+  private handleNativeSnapshotRemoved(id: string): void {
+    const record = this.records.get(id)
+    if (!record || !isTerminalDownload(record)) {
+      this.removeLocalRecord(id)
+      return
+    }
+
+    // Chromium can evict completed native DownloadItems shortly after completion.
+    // Keep Sol's terminal snapshot so tray recency, file actions, and explicit
+    // clear/remove flows stay controlled by Sol's 24-hour visibility window.
+    this.recordSessions.delete(id)
+    this.recordItems.delete(id)
   }
 
   private removeLocalRecord(id: string): void {
@@ -615,6 +928,17 @@ export class DownloadService {
     }
 
     this.emitServiceChanged(record, scopeId)
+  }
+
+  private emitEvent(event: DownloadsEventPayload): void {
+    const scopeId = event.snapshot
+      ? this.recordScopes.get(event.snapshot.id) ?? null
+      : event.id ? this.recordScopes.get(event.id) ?? null : null
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed() && this.shouldNotifyWindow(window, scopeId)) {
+        window.webContents.send(DOWNLOADS_EVENT, event)
+      }
+    }
   }
 
   private emitRemoved(id: string, scopeId: string | null): void {
@@ -662,6 +986,32 @@ export class DownloadService {
       state,
       progress,
       capabilities: defaultCapabilitiesForState(state, item.getSavePath() || ''),
+      identity: { id, stableId: id },
+      source: { url: item.getURL(), finalUrl: item.getURL(), urlChain: [item.getURL()] },
+      response: {
+        mimeType: item.getMimeType(),
+        contentDisposition: typeof item.getContentDisposition === 'function'
+          ? item.getContentDisposition()
+          : '',
+      },
+      file: {
+        filename: deriveDisplayFilename(item, deriveFilename(item)),
+        displayFilename: deriveDisplayFilename(item, deriveFilename(item)),
+        savePath: item.getSavePath() || '',
+        targetPath: item.getSavePath() || '',
+      },
+      lifecycle: {
+        state,
+        paused: item.isPaused(),
+        resumable: item.canResume(),
+        terminal: false,
+      },
+      safety: {
+        warningKind: 'none',
+        promptState: 'none',
+        status: 'none',
+      },
+      lifecycleStage: state === 'paused' ? 'paused' : progress.totalBytes === null ? 'unknown-size' : 'downloading',
       receivedBytes,
       totalBytes: totalBytes ?? 0,
       bytesPerSecond: progress.bytesPerSecond,

@@ -6,15 +6,15 @@ import '@main/lib/swallow-stdio-epipe'
 // co.) that would turn native traps into event-loop livelocks instead of
 // crashes — install before any dependency can register one.
 import '@main/lib/observability/fatal-signal-guard-install'
-import '@main/lib/internal-pages/register-browser-shell-scheme'
 
+import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, session, type IpcMainEvent, type Rectangle, type SaveDialogOptions } from 'electron'
-import { writeUtf8File } from '@main/lib/encoding/safe-utf8'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type Rectangle, type SaveDialogOptions } from 'electron'
+import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
 if (browserShellUserDataDir) {
@@ -22,6 +22,42 @@ if (browserShellUserDataDir) {
   mkdirSync(resolvedUserDataDir, { recursive: true })
   app.setPath('userData', resolvedUserDataDir)
 }
+
+const LOCAL_ELECTRON_DISABLED_BLINK_FEATURES = ['ExtendedShapeCache'] as const
+const SOL_ENABLED_CHROMIUM_FEATURES = ['ExperimentalOmniboxLabs'] as const
+
+function appendUniqueCommaSeparatedSwitch(name: string, values: readonly string[]): void {
+  const current = app.commandLine.getSwitchValue(name)
+  const nextValues = new Set(
+    current
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean),
+  )
+  for (const value of values) nextValues.add(value)
+  app.commandLine.appendSwitch(name, [...nextValues].join(','))
+}
+
+function configureLocalElectronBlinkWorkarounds(): void {
+  if (app.isPackaged) return
+  if (!process.env.SOL_ELECTRON_EXEC_PATH?.trim()) return
+  if (process.env.SOL_DISABLE_LOCAL_ELECTRON_BLINK_WORKAROUNDS === '1') return
+
+  // Local debug Electron builds can enable expensive Blink DCHECKs; this avoids
+  // a renderer-fatal ExtendedShapeCache consistency assert in ng_shape_cache.h.
+  appendUniqueCommaSeparatedSwitch(
+    'disable-blink-features',
+    LOCAL_ELECTRON_DISABLED_BLINK_FEATURES,
+  )
+}
+
+configureLocalElectronBlinkWorkarounds()
+appendUniqueCommaSeparatedSwitch('enable-features', SOL_ENABLED_CHROMIUM_FEATURES)
+if (process.env.SOL_DEBUG_INPUT_ROUTING === '1') {
+  app.commandLine.appendSwitch('enable-logging', 'stderr')
+  app.commandLine.appendSwitch('v', '1')
+}
+app.commandLine.appendSwitch('enable-web-bluetooth')
 
 const SOL_WEBAUTHN_KEYCHAIN_ACCESS_GROUP = 'B4BHNQSDZ5.com.inspector.solbrowser.webauthn'
 
@@ -81,7 +117,10 @@ startupDebug('main:module-loaded', {
   hasCustomUserDataDir: Boolean(browserShellUserDataDir),
 })
 
-import type { OpenProfileWindowResult } from '@shared/profiles/contracts'
+import type {
+  DiscoverBrowserImportsResult,
+  OpenProfileWindowResult,
+} from '@shared/profiles/contracts'
 import { PROFILES_UPDATED_EVENT } from '@shared/profiles/channels'
 import {
   DEBUG_LOG_RECORD_CHANNEL,
@@ -100,6 +139,25 @@ import {
   OPEN_URL_IN_TAB_EVENT,
   type OpenUrlInTabRequest,
 } from '@shared/tabs/open-url-in-tab'
+import {
+  PAGE_POPUP_COMPLETED_EVENT,
+  PAGE_POPUP_COMPLETION_CLOSE_DELAY_MS,
+  PAGE_POPUP_OPEN_WINDOW_CHANNEL,
+  isPagePopupCompletionUrl,
+  pagePopupCompletionTargetForUrl,
+  pagePopupTitleForUrl,
+  type BrowserShellOpenPagePopupWindowRequest,
+  type BrowserShellOpenPagePopupWindowResponse,
+  type BrowserShellPagePopupCompletedEvent,
+  type BrowserShellPagePopupWindowFeatures,
+} from '@shared/tabs/page-popup'
+import {
+  SPLIT_CONTENTVIEW_CLICK_THROUGH_CHANNEL,
+  type SplitContentViewClickThroughButton,
+  type SplitContentViewClickThroughModifier,
+  type SplitContentViewClickThroughRequest,
+  type SplitContentViewClickThroughResponse,
+} from '@shared/tabs/split-contentview-input'
 import {
   PWA_CONFIRM_INSTALL_CHANNEL,
   PWA_CONFIRM_OPEN_APP_WINDOW_CHANNEL,
@@ -120,23 +178,27 @@ import {
   type BrowserShellExtensionBrowserDisplayNameResponse,
   type BrowserShellExtensionInstallConfirmRequest,
   type BrowserShellExtensionInstallConfirmResponse,
-} from '@shared/extensions/install-contracts'
+} from '@shared/browser-extensions/install-contracts'
+import type { BrowserShellNuxStampAsset } from '@shared/nux/contracts'
+import { getRandomStamp } from '@main/features/nux/nux-stamps'
+import { installApplicationMenu, type DevNuxReplaySection } from '@main/lib/application-menu'
 import {
-  DEFAULT_BROWSER_GET_STATUS_CHANNEL,
-  DEFAULT_BROWSER_SET_CHANNEL,
-  type DefaultBrowserStatus,
-  type SetDefaultBrowserResponse,
-} from '@shared/default-browser/contracts'
-import { installApplicationMenu } from '@main/lib/application-menu'
+  extractDefaultBrowserUrlsFromArgv,
+  getDefaultBrowserStatus,
+  handleDefaultBrowserOpenUrl,
+  markDefaultBrowserUrlRoutingReady,
+  openDefaultBrowserUrl,
+  registerDefaultBrowserHandlers,
+  setDefaultBrowser,
+  startDefaultBrowserDebugServer,
+} from '@main/features/default-browser/default-browser'
 import { findHostBrowserShellWindow, setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import {
   registerBrowserShortcuts,
   setChatPanelEscapeShortcutActive,
 } from '@main/lib/browser-shortcuts'
 import {
-  WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
-  type BrowserShellContentViewHtmlFullscreenRequest,
 } from '@shared/window-controls/contracts'
 import {
   createDevelopmentDockIconPath,
@@ -160,7 +222,10 @@ import {
   SqliteChatHistoryStore,
 } from '@main/lib/chat/chat-history'
 import { openAgentChatDatabase } from '@main/lib/chat/chat-sqlite'
-import { createChatImageAttachmentsFromPaths } from '@main/lib/chat/image-attachments'
+import {
+  createChatFileAttachmentsFromPaths,
+  createChatImageAttachmentsFromPaths,
+} from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
 import { closeAllProjectGitChangeWatches } from '@main/lib/project-git/project-git-change-service'
@@ -195,10 +260,24 @@ import {
 import {
   handleWorkOSAuthCallbackUrl,
   isWorkOSAuthCallbackUrl,
+  passwordSignInToWorkOSAuth,
+  passwordSignUpToWorkOSAuth,
   registerWorkOSAuthIpcHandlers,
   registerWorkOSAuthProtocol,
   shouldHandleWorkOSAuthOpenUrlCallback,
+  signInToWorkOSAuth,
 } from '@main/lib/workos-auth'
+import type {
+  BrowserShellWorkOSAuthPasswordResult,
+  BrowserShellWorkOSAuthSession,
+} from '@shared/workos-auth/contracts'
+import { getWorkOSAuthUserDisplayName } from '@shared/workos-auth/user'
+import {
+  createMacNativeSettingsBridge,
+  type MacNativeSettingsBridge,
+  type NativeNuxAction,
+  type NativeNuxWindowData,
+} from '@main/features/settings/native-settings-bridge'
 import {
   BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
@@ -210,8 +289,13 @@ import {
   CHAT_TURN_CONTINUE_CHANNEL,
   CHAT_TURN_HYDRATE_CHANNEL,
   CHAT_TURN_RESUME_CHANNEL,
+  CHAT_TURN_SUBSCRIBE_CHANNEL,
+  CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+  CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
+  type BrowserShellChatTurnSubscribeRequest,
+  type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellPermissionReplyPayload,
   type BrowserShellSaveTextFileRequest,
   type BrowserShellSaveTextFileResponse,
@@ -237,25 +321,28 @@ import {
 } from '@shared/chat/history-contracts'
 import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
-import { prewarmPi } from '@main/lib/pi/pi-runner'
+import { savePiProviderApiKey } from '@main/lib/pi/pi-auth'
+import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
+import { getPiInferenceProviderDefinition, type PiInferenceProviderId } from '@shared/pi/inference-providers'
 import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
 import { registerDevToolsHandlers } from '@main/features/devtools/devtools'
-import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/extensions/extensions'
+import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/browser-extensions/extensions'
 import {
   registerExtensionActionHandlers,
   type RefreshExtensionActionSessionListeners,
-} from '@main/features/extensions/extension-actions'
-import { showExtensionInstallDialog } from '@main/features/extensions/install-dialog'
+} from '@main/features/browser-extensions/extension-actions'
+import { showExtensionInstallDialog } from '@main/features/browser-extensions/install-dialog'
 import {
   createWindowForExtensionRequest,
   type ExtensionWindowCreateApi,
-} from '@main/features/extensions/window-create'
-import { loadStartupExtensionsForProfiles } from '@main/features/extensions/startup-extension-loader'
+} from '@main/features/browser-extensions/window-create'
+import { loadSolCoreExtensionForProfiles } from '@main/features/sol-core-surfaces/loader'
+import { loadStartupExtensionsForProfiles } from '@main/features/browser-extensions/startup-extension-loader'
 import {
   registerNewtabOverrideProfileRefreshHandlers,
   withProfileNewtabOverride,
-} from '@main/features/extensions/newtab-overrides'
-import { waitForRestoredExtensionTabsReady } from '@main/features/extensions/restored-extension-tabs'
+} from '@main/features/browser-extensions/newtab-overrides'
+import { waitForRestoredExtensionTabsReady } from '@main/features/browser-extensions/restored-extension-tabs'
 import { registerFindInPageHandlers } from '@main/features/find-in-page/find-in-page'
 import { registerNativeBrowserTabsHandlers } from '@main/features/native-browser/native-browser-tabs'
 import { registerExternalProtocolDialogHandlers } from '@main/features/navigation/external-protocol-dialog'
@@ -313,13 +400,15 @@ import { cleanupTabTearOutState, queuePendingTabAdoption, registerTabTearOutHand
 import { registerWindowDragHandlers } from '@main/features/window/window-drag'
 import { createBrowserWindow } from '@main/windows/create-browser-window'
 import {
+  applyTrafficLightPositionForPagePopup,
   applyTrafficLightPositionForLayout,
-  setContentViewHtmlFullscreen,
+  type BrowserWindowChromeStyle,
   setTrafficLightVisibility,
 } from '@main/windows/browser-window-options'
 import { buildBrowserUserAgent } from '@main/lib/browser-user-agent'
 import {
   configureProfileSettingsActions,
+  connectNativeSettingsAgent,
   openSettingsWindow,
   refreshSettingsWindow,
   shutdownSettingsRouter,
@@ -354,7 +443,9 @@ import {
   enableChromeInternalPagesForAllProfiles,
 } from '@main/features/profiles/import/create-or-import-profile'
 import { runChromeBrowserImportWizard } from '@main/features/profiles/import/browser-import-dialog'
+import { discoverBrowserImports } from '@main/features/profiles/import/browser-import-discovery'
 import {
+  type BrowserImportLaunchResult,
   runBrowserImportLaunch,
   type BrowserImportLaunchMode,
 } from '@main/features/profiles/import/browser-import-launch'
@@ -362,7 +453,6 @@ import { closeBrowserImportSourceWindow } from '@main/features/profiles/import/b
 import { registerProfileIpc } from '@main/features/profiles/ipc/register-profile-ipc'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
-import { registerInternalPagesForAllProfiles } from '@main/lib/internal-pages/register-internal-pages'
 import {
   getBrowserShellDevUpdateButtonOverride,
   setBrowserShellUpdateChannel,
@@ -381,6 +471,7 @@ app.setName(BROWSER_SHELL_APP_NAME)
 type CreateManagedWindowOptions = {
   bounds?: Rectangle
   browserTabSessionWindow?: BrowserShellTabSessionSnapshot
+  chromeStyle?: BrowserWindowChromeStyle
   profileId?: string
   show?: boolean
   tabSessionWindowId?: string
@@ -420,7 +511,7 @@ type IncognitoOptInExtensionApi = {
 
 const profileRegistry = getProfileRegistry()
 const profileWindowManager = getProfileWindowManager()
-const pwaWindowContexts = new Map<number, Extract<PwaWindowContext, { mode: 'pwa' }>>()
+const pwaWindowContexts = new Map<number, Exclude<PwaWindowContext, { mode: 'browser' }>>()
 let applicationMenuChatConversationIndex: SqliteChatConversationIndexStore | null = null
 let refreshExtensionActionSessionListeners: RefreshExtensionActionSessionListeners = () => {}
 let refreshNewtabOverrideSessionListeners: () => void = () => {}
@@ -428,8 +519,17 @@ let appQuitRequested = false
 let appQuitCleanupStarted = false
 let appQuitCleanupCompleted = false
 let updateRestartWindowCloseGuarded = false
+let startupNativeNuxInProgress = false
 
 const APP_QUIT_CLEANUP_TIMEOUT_MS = 2_500
+const NATIVE_NUX_STARTUP_STATE_FILE = 'native-nux-startup-state.json'
+const NATIVE_NUX_STARTUP_STATE_VERSION = 1
+
+type NativeNuxStartupState = {
+  version?: number
+  startedAtMs?: number
+  completedAtMs?: number
+}
 
 initSentryMain()
 // Flushes fatal-signal-listener registrations the guard blocked during
@@ -441,6 +541,80 @@ installFatalSignalGuardSentryReporter()
 // Some sign-in risk systems reject the Electron product token after submit.
 app.userAgentFallback = buildBrowserUserAgent(app.userAgentFallback)
 configurePictureInPictureExperience()
+
+function nativeNuxStartupStatePath(): string {
+  return join(app.getPath('userData'), NATIVE_NUX_STARTUP_STATE_FILE)
+}
+
+function readNativeNuxStartupState(): NativeNuxStartupState | null {
+  try {
+    const path = nativeNuxStartupStatePath()
+    if (!existsSync(path)) return null
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as NativeNuxStartupState | null
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function nativeNuxStartupTimestamp(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+function hasStartedNativeNuxStartup(state = readNativeNuxStartupState()): boolean {
+  return (
+    state?.version === NATIVE_NUX_STARTUP_STATE_VERSION &&
+    nativeNuxStartupTimestamp(state.startedAtMs) !== null
+  )
+}
+
+function hasCompletedNativeNuxStartup(state = readNativeNuxStartupState()): boolean {
+  return (
+    state?.version === NATIVE_NUX_STARTUP_STATE_VERSION &&
+    nativeNuxStartupTimestamp(state.completedAtMs) !== null
+  )
+}
+
+function shouldPlayNativeNuxOnStartup(hasStoredProfilesBeforeBootstrap: boolean): boolean {
+  const state = readNativeNuxStartupState()
+  if (hasCompletedNativeNuxStartup(state)) return false
+  if (hasStartedNativeNuxStartup(state)) return true
+  return !hasStoredProfilesBeforeBootstrap
+}
+
+function writeNativeNuxStartupState(state: NativeNuxStartupState): void {
+  try {
+    writeJsonAtomic(
+      nativeNuxStartupStatePath(),
+      {
+        version: NATIVE_NUX_STARTUP_STATE_VERSION,
+        ...state,
+      },
+      { space: 2, trailingNewline: false },
+    )
+  } catch (error) {
+    console.warn('[browser-shell:nux] failed to persist startup NUX state:', error)
+  }
+}
+
+function markNativeNuxStartupStarted(): void {
+  const state = readNativeNuxStartupState()
+  if (hasCompletedNativeNuxStartup(state)) return
+  writeNativeNuxStartupState({
+    ...(state ?? {}),
+    startedAtMs: nativeNuxStartupTimestamp(state?.startedAtMs) ?? Date.now(),
+  })
+}
+
+function markNativeNuxStartupCompleted(): void {
+  const state = readNativeNuxStartupState()
+  writeNativeNuxStartupState({
+    ...(state ?? {}),
+    startedAtMs: nativeNuxStartupTimestamp(state?.startedAtMs) ?? Date.now(),
+    completedAtMs: Date.now(),
+  })
+}
 
 function resolveProfileId(profileId?: string): string {
   const explicitProfileId = profileId && !isPrivateBrowsingProfileId(profileId)
@@ -573,6 +747,630 @@ function broadcastKeybindingsUpdated(): void {
   }
 }
 
+function resolveBrowserShellAssetPath(relativePath: string): string {
+  const packagedResourcesPath = (process as typeof process & { resourcesPath?: string }).resourcesPath
+  const assetsRoot = app.isPackaged
+    ? join(packagedResourcesPath ?? app.getAppPath(), 'assets')
+    : join(app.getAppPath(), 'assets')
+
+  return join(assetsRoot, relativePath)
+}
+
+function resolveNativeNuxDisplayFontPath(): string {
+  if (app.isPackaged) {
+    return resolveBrowserShellAssetPath('brand/fonts/atelia/atelia-regular.woff2')
+  }
+  return join(app.getAppPath(), '../packages/brand/src/fonts/atelia/atelia-regular.woff2')
+}
+
+function resolveNativeNuxOrnamentPath(relativePath: string): string {
+  if (app.isPackaged) {
+    return resolveBrowserShellAssetPath(join('brand/ornaments', relativePath))
+  }
+  return join(app.getAppPath(), '../packages/brand/src/assets/ornaments', relativePath)
+}
+
+function isAllowedNativeNuxExternalUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function nativeNuxAssets(): NonNullable<NativeNuxWindowData['assets']> {
+  return {
+    backdropImagePath: resolveBrowserShellAssetPath('settings/nux/ocean-waves-auth.png'),
+    textureImagePath: resolveBrowserShellAssetPath('settings/nux/cardboard-paper-texture.png'),
+    displayFontPath: resolveNativeNuxDisplayFontPath(),
+    cardOpeningFramePaths: Array.from({ length: 11 }, (_value, index) =>
+      resolveNativeNuxOrnamentPath(join('card-opening', `card_${String(index + 1).padStart(2, '0')}.png`)),
+    ),
+    postmarkLinesPath: resolveNativeNuxOrnamentPath('postmark-lines.png'),
+    vintageLetterPath: resolveNativeNuxOrnamentPath('vintage-letter.png'),
+    postcardBackPath: resolveNativeNuxOrnamentPath('sol-postcard-back.png'),
+    subscriptionHeroImagePath: resolveBrowserShellAssetPath('settings/nux/connect-agents-hero.png'),
+    defaultBrowserHeroImagePath: resolveBrowserShellAssetPath('settings/nux/default-browser-hero.png'),
+    stampPageBackgroundImagePath: resolveBrowserShellAssetPath('settings/nux/stamp_page_background.png'),
+  }
+}
+
+type NativeNuxStampImagePaths = Pick<
+  NonNullable<NativeNuxWindowData['assets']>,
+  'stampId' | 'stampDisplayName' | 'stampImagePath' | 'stampGrayImagePath' | 'stampColorImagePath'
+>
+
+async function downloadNativeNuxStampAsset(
+  asset: BrowserShellNuxStampAsset,
+  stampId: string,
+): Promise<string | undefined> {
+  const stampUrl = asset.url
+  if (stampUrl.startsWith('file://')) return fileURLToPath(stampUrl)
+  if (!/^https?:\/\//i.test(stampUrl)) return stampUrl || undefined
+
+  const response = await fetch(stampUrl, {
+    signal: AbortSignal.timeout(8_000),
+  })
+  if (!response.ok) return undefined
+
+  const bytes = Buffer.from(await response.arrayBuffer())
+  const hash = createHash('sha256').update(stampUrl).digest('hex').slice(0, 16)
+  const contentType = response.headers.get('content-type') ?? ''
+  const extension = contentType.includes('jpeg') || contentType.includes('jpg') ? 'jpg' : 'png'
+  const stampDir = join(app.getPath('userData'), 'nux-stamps')
+  mkdirSync(stampDir, { recursive: true })
+  const stampPath = join(stampDir, `${stampId}-${asset.variant}-${hash}.${extension}`)
+  writeFileSync(stampPath, bytes)
+  return stampPath
+}
+
+async function resolveNativeNuxStampImagePaths(options: { excludeId?: string } = {}): Promise<NativeNuxStampImagePaths | undefined> {
+  try {
+    const result = await getRandomStamp(options)
+    if (!result.success) return undefined
+
+    const [defaultStampPath, grayStampPath, colorStampPath] = await Promise.all([
+      downloadNativeNuxStampAsset(result.stamp.asset, result.stamp.id),
+      result.stamp.grayAsset ? downloadNativeNuxStampAsset(result.stamp.grayAsset, result.stamp.id) : undefined,
+      result.stamp.colorAsset ? downloadNativeNuxStampAsset(result.stamp.colorAsset, result.stamp.id) : undefined,
+    ])
+    const stampImagePath = colorStampPath ?? defaultStampPath ?? grayStampPath
+    if (!stampImagePath && !grayStampPath && !colorStampPath) return undefined
+
+    const paths: NativeNuxStampImagePaths = {
+      stampId: result.stamp.id,
+      stampDisplayName: result.stamp.displayName,
+      ...(stampImagePath ? { stampImagePath } : {}),
+      ...(grayStampPath ? { stampGrayImagePath: grayStampPath } : {}),
+      ...(colorStampPath ? { stampColorImagePath: colorStampPath } : {}),
+    }
+    return paths
+  } catch (error) {
+    console.warn('[browser-shell:nux] random stamp unavailable:', error)
+    return undefined
+  }
+}
+
+function hydrateNativeNuxStamp(bridge: MacNativeSettingsBridge): void {
+  void resolveNativeNuxStampImagePaths().then((stampImagePaths) => {
+    if (!stampImagePaths) return
+    bridge.updateNuxWindow({
+      assets: stampImagePaths,
+    })
+  })
+}
+
+async function rerollNativeNuxStamp(bridge: MacNativeSettingsBridge, excludeId?: string): Promise<void> {
+  const stampImagePaths = await resolveNativeNuxStampImagePaths({ excludeId })
+  if (!stampImagePaths) {
+    console.warn('[browser-shell:nux] reroll stamp unavailable')
+    return
+  }
+
+  const updated = bridge.updateNuxWindow({
+    phase: 'stamp',
+    assets: {
+      ...nativeNuxAssets(),
+      ...stampImagePaths,
+    },
+  })
+  if (updated) bridge.focusNuxWindow()
+}
+
+const NATIVE_NUX_BROWSER_IMPORT_DISCOVERY_PREWARM_DELAY_MS = 750
+let nativeNuxBrowserImportDiscoverySnapshot: DiscoverBrowserImportsResult | null = null
+let nativeNuxBrowserImportDiscoveryPromise: Promise<DiscoverBrowserImportsResult> | null = null
+let nativeNuxBrowserImportDiscoveryTimer: ReturnType<typeof setTimeout> | null = null
+
+function hasNativeNuxBrowserImportDiscoverySnapshot(): boolean {
+  return nativeNuxBrowserImportDiscoverySnapshot !== null
+}
+
+function startNativeNuxBrowserImportDiscovery(): Promise<DiscoverBrowserImportsResult> {
+  if (nativeNuxBrowserImportDiscoverySnapshot) {
+    return Promise.resolve(nativeNuxBrowserImportDiscoverySnapshot)
+  }
+  if (nativeNuxBrowserImportDiscoveryPromise) {
+    return nativeNuxBrowserImportDiscoveryPromise
+  }
+  if (nativeNuxBrowserImportDiscoveryTimer) {
+    clearTimeout(nativeNuxBrowserImportDiscoveryTimer)
+    nativeNuxBrowserImportDiscoveryTimer = null
+  }
+
+  nativeNuxBrowserImportDiscoveryPromise = new Promise<DiscoverBrowserImportsResult>((resolve, reject) => {
+    setTimeout(() => {
+      try {
+        resolve(discoverBrowserImports())
+      } catch (error) {
+        reject(error)
+      }
+    }, 0)
+  })
+    .then((discovery) => {
+      nativeNuxBrowserImportDiscoverySnapshot = discovery
+      return discovery
+    })
+    .catch((error) => {
+      nativeNuxBrowserImportDiscoveryPromise = null
+      throw error
+    })
+
+  return nativeNuxBrowserImportDiscoveryPromise
+}
+
+function scheduleNativeNuxBrowserImportDiscoveryPrewarm(): void {
+  if (
+    nativeNuxBrowserImportDiscoverySnapshot ||
+    nativeNuxBrowserImportDiscoveryPromise ||
+    nativeNuxBrowserImportDiscoveryTimer
+  ) {
+    return
+  }
+
+  nativeNuxBrowserImportDiscoveryTimer = setTimeout(() => {
+    nativeNuxBrowserImportDiscoveryTimer = null
+    void startNativeNuxBrowserImportDiscovery().catch((error) => {
+      console.warn('[browser-shell:nux] browser import discovery prewarm failed:', error)
+    })
+  }, NATIVE_NUX_BROWSER_IMPORT_DISCOVERY_PREWARM_DELAY_MS)
+}
+
+async function resolveNativeNuxBrowserImportDiscovery(): Promise<DiscoverBrowserImportsResult | undefined> {
+  try {
+    return await startNativeNuxBrowserImportDiscovery()
+  } catch (error) {
+    console.warn('[browser-shell:nux] browser import discovery unavailable:', error)
+    return undefined
+  }
+}
+
+function nativeNuxFirstName(session: BrowserShellWorkOSAuthSession): string {
+  const displayName = getWorkOSAuthUserDisplayName(session.user).trim()
+  if (!displayName) return 'there'
+  return displayName.split(/\s+/)[0]?.trim() || 'there'
+}
+
+function getNativeNuxPasswordAuthErrorMessage(
+  result: BrowserShellWorkOSAuthPasswordResult,
+  mode: 'signup' | 'signin',
+  email: string,
+): string {
+  if (result.success) return ''
+  if (result.reason === 'email-verification-required') {
+    return result.error || 'Check your email for the verification code to finish creating your account.'
+  }
+
+  const rawError = result.error.trim()
+  const lower = rawError.toLowerCase()
+  if (mode === 'signup') {
+    if (lower.includes('account already exists')) return rawError
+    if (lower.includes('invalid credentials')) {
+      return `An account already exists for ${email}. Sign in instead, or use the Google or GitHub button if that is how you created the account.`
+    }
+    if (lower.includes('stronger password') || lower.includes('password')) {
+      return rawError || 'Use a stronger password and try again.'
+    }
+    return rawError || 'Sol could not create that account. Check your details and try again.'
+  }
+
+  if (lower.includes('invalid credentials') || lower.includes('invalid email or password')) {
+    return 'That email and password do not match. Check your password, or use the provider you used to create the account.'
+  }
+
+  return rawError || 'Sol could not sign in with those credentials.'
+}
+
+function showNativeNuxWelcomeAfterAuth(
+  bridge: MacNativeSettingsBridge,
+  session: BrowserShellWorkOSAuthSession,
+): void {
+  scheduleNativeNuxBrowserImportDiscoveryPrewarm()
+  const updated = bridge.updateNuxWindow({
+    phase: 'welcome',
+    firstName: nativeNuxFirstName(session),
+    busy: false,
+  })
+  if (updated) {
+    bridge.focusNuxWindow()
+  }
+}
+
+function broadcastSettingsPreferencesUpdated(): void {
+  const payload = getSettingsPreferencesPayload()
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) {
+      window.webContents.send('settings-preferences-updated', payload)
+    }
+  }
+}
+
+function finishNativeNuxProviderConnection(providerId: PiInferenceProviderId): void {
+  updateNativeSettingsPreferences({ defaultInferenceProvider: providerId })
+  broadcastSettingsPreferencesUpdated()
+  resetIdlePiSessions()
+  emitAgentAuthChanged()
+
+  const bridge = createMacNativeSettingsBridge()
+  const updated = bridge.updateNuxWindow({
+    phase: 'default-browser',
+    assets: nativeNuxAssets(),
+  })
+  if (updated) {
+    bridge.focusNuxWindow()
+  }
+}
+
+async function showNativeNuxProviderConnectionError(
+  providerId: PiInferenceProviderId,
+  message?: string,
+): Promise<void> {
+  const provider = getPiInferenceProviderDefinition(providerId)
+  const bridge = createMacNativeSettingsBridge()
+  bridge.focusNuxWindow()
+  await dialog.showMessageBox(BrowserWindow.getFocusedWindow() ?? undefined, {
+    type: 'error',
+    message: `Could not connect ${provider.shortLabel}`,
+    detail: message || `Try connecting ${provider.shortLabel} again, or skip this step and add it later in Settings.`,
+    buttons: ['OK'],
+    defaultId: 0,
+    cancelId: 0,
+  })
+}
+
+let nativeNuxImportInFlight = false
+let nativeNuxAuthInFlight = false
+
+async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { type: 'auth-password' }>): Promise<void> {
+  const bridge = createMacNativeSettingsBridge()
+  if (nativeNuxAuthInFlight) return
+  nativeNuxAuthInFlight = true
+  bridge.updateNuxWindow({
+    phase: 'auth',
+    authMode: action.mode,
+    email: action.email,
+    busy: true,
+    error: '',
+  })
+
+  try {
+    const request = {
+      email: action.email,
+      password: action.password,
+    }
+    const result = action.mode === 'signup'
+      ? await passwordSignUpToWorkOSAuth(request)
+      : await passwordSignInToWorkOSAuth(request)
+
+    if (result.success) {
+      showNativeNuxWelcomeAfterAuth(bridge, result.session)
+      return
+    }
+
+    bridge.updateNuxWindow({
+      phase: 'auth',
+      authMode: action.mode,
+      email: action.email,
+      busy: false,
+      error: getNativeNuxPasswordAuthErrorMessage(result, action.mode, action.email),
+    })
+  } catch (error) {
+    bridge.updateNuxWindow({
+      phase: 'auth',
+      authMode: action.mode,
+      email: action.email,
+      busy: false,
+      error: error instanceof Error ? error.message : 'Sol could not finish that sign in.',
+    })
+  } finally {
+    nativeNuxAuthInFlight = false
+  }
+}
+
+async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type: 'auth-oauth' }>): Promise<void> {
+  const bridge = createMacNativeSettingsBridge()
+  if (nativeNuxAuthInFlight) return
+  nativeNuxAuthInFlight = true
+  bridge.updateNuxWindow({
+    phase: 'auth',
+    authMode: action.mode,
+    email: action.email ?? '',
+    busy: true,
+    error: '',
+  })
+
+  try {
+    const result = await signInToWorkOSAuth(
+      {
+        provider: action.provider,
+        loginHint: action.email?.trim() || undefined,
+        screenHint: action.mode === 'signin' ? 'sign-in' : 'sign-up',
+      },
+      {
+        focusFirstWindowOnCallback: false,
+      },
+    )
+    if (result.success && result.session) {
+      showNativeNuxWelcomeAfterAuth(bridge, result.session)
+      return
+    }
+
+    bridge.updateNuxWindow({
+      phase: 'auth',
+      authMode: action.mode,
+      email: action.email ?? '',
+      busy: false,
+      error: result.success
+        ? 'Finish sign in in the browser window to continue.'
+        : result.error,
+    })
+  } catch (error) {
+    bridge.updateNuxWindow({
+      phase: 'auth',
+      authMode: action.mode,
+      email: action.email ?? '',
+      busy: false,
+      error: error instanceof Error ? error.message : 'Sol could not open that sign in.',
+    })
+  } finally {
+    nativeNuxAuthInFlight = false
+  }
+}
+
+async function handleNativeNuxApiKeyConnect(action: Extract<NativeNuxAction, { type: 'connect-api-key' }>): Promise<void> {
+  try {
+    const authPath = await savePiProviderApiKey(action.provider, action.apiKey)
+    console.info('[browser-shell:nux] API key provider connected', {
+      providerId: action.provider,
+      authPath,
+    })
+    finishNativeNuxProviderConnection(action.provider)
+  } catch (error) {
+    await showNativeNuxProviderConnectionError(
+      action.provider,
+      error instanceof Error ? error.message : String(error),
+    )
+  }
+}
+
+function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { type: 'connect-subscription' }>): void {
+  const bridge = createMacNativeSettingsBridge()
+  void connectNativeSettingsAgent(action.provider, {
+    suppressInstructionDialog: true,
+    suppressResultDialog: true,
+    openDeviceCodeInBrowser: false,
+    onDeviceCode: (info) => {
+      const updated = bridge.updateNuxWindow({
+        phase: 'subscription',
+        subscriptionDeviceCode: info.userCode,
+        subscriptionDeviceCodeUrl: info.verificationUri,
+        subscriptionDeviceCodeProvider: action.provider,
+        assets: nativeNuxAssets(),
+      })
+      if (updated) bridge.focusNuxWindow()
+    },
+  }).then((result) => {
+    if (result.ok) {
+      finishNativeNuxProviderConnection(action.provider)
+      return
+    }
+    if (!result.canceled) {
+      void showNativeNuxProviderConnectionError(action.provider, result.message)
+    }
+  }).catch((error) => {
+    void showNativeNuxProviderConnectionError(
+      action.provider,
+      error instanceof Error ? error.message : String(error),
+    )
+  })
+}
+
+async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
+  const bridge = createMacNativeSettingsBridge()
+  if (action.type === 'start-auth') {
+    scheduleNativeNuxBrowserImportDiscoveryPrewarm()
+    bridge.updateNuxWindow({
+      phase: 'auth',
+      authMode: 'signup',
+      busy: false,
+      error: '',
+    })
+    return
+  }
+
+  if (action.type === 'auth-password') {
+    await handleNativeNuxPasswordAuth(action)
+    return
+  }
+
+  if (action.type === 'auth-oauth') {
+    await handleNativeNuxOAuthAuth(action)
+    return
+  }
+
+  if (action.type === 'start-import') {
+    if (nativeNuxImportInFlight) return
+    nativeNuxImportInFlight = true
+    try {
+      const discoveryIsReady = hasNativeNuxBrowserImportDiscoverySnapshot()
+      const updated = discoveryIsReady
+        ? true
+        : bridge.updateNuxWindow({
+            phase: 'import',
+            assets: nativeNuxAssets(),
+          })
+      const focused = bridge.focusNuxWindow()
+      if (!updated || !focused) {
+        console.warn('[browser-shell:nux] import skipped because the native NUX host is unavailable')
+        return
+      }
+      const discovered = await resolveNativeNuxBrowserImportDiscovery()
+      await importFromAnotherBrowser({
+        mode: 'nux',
+        ...(discovered ? { discovered } : {}),
+      })
+      bridge.updateNuxWindow({
+        phase: 'subscription',
+        assets: nativeNuxAssets(),
+      })
+    } finally {
+      nativeNuxImportInFlight = false
+    }
+    return
+  }
+
+  if (action.type === 'connect-subscription') {
+    handleNativeNuxSubscriptionConnect(action)
+    return
+  }
+
+  if (action.type === 'connect-api-key') {
+    await handleNativeNuxApiKeyConnect(action)
+    return
+  }
+
+  if (action.type === 'open-device-code-url') {
+    if (!isAllowedNativeNuxExternalUrl(action.url)) {
+      console.warn('[browser-shell:nux] refusing to open non-HTTPS device-code URL', {
+        url: action.url,
+      })
+      return
+    }
+    await shell.openExternal(action.url)
+    return
+  }
+
+  if (action.type === 'reroll-stamp') {
+    await rerollNativeNuxStamp(bridge, action.stampId)
+    return
+  }
+
+  if (action.type === 'set-default-browser') {
+    setDefaultBrowser()
+    refreshApplicationMenu()
+    const updated = bridge.updateNuxWindow({
+      phase: 'stamp',
+      assets: nativeNuxAssets(),
+    })
+    if (updated) bridge.focusNuxWindow()
+    return
+  }
+
+  if (action.type === 'close') {
+    bridge.closeNuxWindow()
+  }
+}
+
+function replayNuxFromDevMenu(section: DevNuxReplaySection = 'splash'): void {
+  const bridge = createMacNativeSettingsBridge()
+  const opened = bridge.showNuxWindow(
+    {
+      phase: section,
+      firstName: 'there',
+      assets: nativeNuxAssets(),
+    },
+    {
+      onAction: (action) => {
+        void handleNativeNuxAction(action)
+      },
+    },
+  )
+  if (!opened) {
+    console.warn('[browser-shell:nux] native replay window unavailable')
+    return
+  }
+  bridge.focusNuxWindow()
+  if (section !== 'import') {
+    hydrateNativeNuxStamp(bridge)
+    scheduleNativeNuxBrowserImportDiscoveryPrewarm()
+  }
+  if (section === 'import') {
+    void handleNativeNuxAction({ type: 'start-import' })
+  }
+}
+
+async function playStartupNativeNux(): Promise<boolean> {
+  const bridge = createMacNativeSettingsBridge()
+  if (!bridge.isAvailable()) {
+    console.warn('[browser-shell:nux] startup NUX skipped because the native host is unavailable')
+    return false
+  }
+
+  markNativeNuxStartupStarted()
+  startupNativeNuxInProgress = true
+  return new Promise<boolean>((resolve) => {
+    let settled = false
+    const finish = (completed: boolean): void => {
+      if (settled) return
+      settled = true
+      startupNativeNuxInProgress = false
+      if (completed) markNativeNuxStartupCompleted()
+      resolve(completed)
+    }
+
+    const opened = bridge.showNuxWindow(
+      {
+        phase: 'splash',
+        firstName: 'there',
+        assets: nativeNuxAssets(),
+      },
+      {
+        onAction: (action) => {
+          void handleNativeNuxAction(action)
+        },
+        onClose: () => finish(true),
+      },
+    )
+    if (!opened) {
+      console.warn('[browser-shell:nux] startup NUX skipped because the native window did not open')
+      finish(false)
+      return
+    }
+
+    bridge.focusNuxWindow()
+    hydrateNativeNuxStamp(bridge)
+    scheduleNativeNuxBrowserImportDiscoveryPrewarm()
+  })
+}
+
+async function restoreStartupNuxOrInitialBrowserWindows(
+  hasStoredProfilesBeforeBootstrap: boolean,
+): Promise<void> {
+  if (shouldPlayNativeNuxOnStartup(hasStoredProfilesBeforeBootstrap)) {
+    startupDebug('main:startup-nux:start', {
+      hasStoredProfilesBeforeBootstrap,
+    })
+    const completed = await playStartupNativeNux()
+    startupDebug('main:startup-nux:end', {
+      completed,
+      windowCount: BrowserWindow.getAllWindows().length,
+    })
+  }
+
+  await restoreInitialBrowserWindows()
+}
+
 function refreshApplicationMenu(): void {
   installApplicationMenu({
     createWindow: (profileId) => createAndRegisterManagedWindow({ profileId }),
@@ -626,6 +1424,7 @@ function refreshApplicationMenu(): void {
         }
         refreshApplicationMenu()
       },
+      replayNux: replayNuxFromDevMenu,
     },
   })
 }
@@ -645,6 +1444,7 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
   return createBrowserWindow({
     bounds: options.bounds,
     browserTabSessionWindow: options.browserTabSessionWindow,
+    chromeStyle: options.chromeStyle,
     partition: profile?.partition,
     profileId,
     show: options.show,
@@ -816,6 +1616,18 @@ function getWindowContext(window: BrowserWindow | null): PwaWindowContext {
   return pwaWindowContexts.get(window.id) ?? { mode: 'browser' }
 }
 
+function applyTrafficLightPositionForWindowContext(
+  window: BrowserWindow,
+  tabLayout: ReturnType<typeof getNativeSettingsPreferences>['tabLayout'],
+): void {
+  const context = getWindowContext(window)
+  if (context.mode === 'page-popup') {
+    applyTrafficLightPositionForPagePopup(window)
+    return
+  }
+  applyTrafficLightPositionForLayout(window, tabLayout)
+}
+
 function openProfileWindow(profileId: string): OpenProfileWindowResult {
   const profile = profileRegistry.getProfile(profileId)
   if (!profile) {
@@ -872,6 +1684,337 @@ function openRecentChatFromApplicationMenu(entry: ChatConversationOpenFromHistor
   window.show()
   window.focus()
   sendOpenChatFromHistory(window, entry)
+}
+
+const PAGE_POPUP_DEFAULT_WIDTH = 520
+const PAGE_POPUP_DEFAULT_HEIGHT = 620
+const PAGE_POPUP_FALLBACK_MAX_WIDTH = 760
+const PAGE_POPUP_FALLBACK_MAX_HEIGHT = 640
+const PAGE_POPUP_MIN_WIDTH = 320
+const PAGE_POPUP_MIN_HEIGHT = 240
+const PAGE_POPUP_SOURCE_OFFSET_X = 80
+const PAGE_POPUP_SOURCE_OFFSET_Y = 72
+
+function pagePopupFeatureNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.round(value)
+    : null
+}
+
+function pagePopupDimension(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const parsed = pagePopupFeatureNumber(value)
+  const candidate = parsed !== null && parsed > 0 ? parsed : fallback
+  return Math.min(Math.max(candidate, min), Math.max(min, max))
+}
+
+function clampPagePopupBoundsToWorkArea(bounds: Rectangle): Rectangle {
+  const display = screen.getDisplayMatching(bounds)
+  const workArea = display.workArea
+  const width = Math.min(
+    Math.max(bounds.width, Math.min(PAGE_POPUP_MIN_WIDTH, workArea.width)),
+    Math.max(1, workArea.width),
+  )
+  const height = Math.min(
+    Math.max(bounds.height, Math.min(PAGE_POPUP_MIN_HEIGHT, workArea.height)),
+    Math.max(1, workArea.height),
+  )
+  const minX = workArea.x
+  const minY = workArea.y
+  const maxX = workArea.x + workArea.width - width
+  const maxY = workArea.y + workArea.height - height
+  return {
+    x: Math.round(Math.min(Math.max(bounds.x, minX), Math.max(minX, maxX))),
+    y: Math.round(Math.min(Math.max(bounds.y, minY), Math.max(minY, maxY))),
+    width: Math.round(width),
+    height: Math.round(height),
+  }
+}
+
+function getPagePopupWindowBounds(
+  sourceWindow: BrowserWindow | null,
+  windowFeatures?: BrowserShellPagePopupWindowFeatures,
+): Rectangle {
+  const sourceBounds = sourceWindow && !sourceWindow.isDestroyed()
+    ? sourceWindow.getBounds()
+    : { x: 80, y: 80, width: 1200, height: 800 }
+  const fallbackWidth = Math.max(
+    PAGE_POPUP_MIN_WIDTH,
+    Math.min(PAGE_POPUP_FALLBACK_MAX_WIDTH, sourceBounds.width - 160, PAGE_POPUP_DEFAULT_WIDTH),
+  )
+  const fallbackHeight = Math.max(
+    PAGE_POPUP_MIN_HEIGHT,
+    Math.min(PAGE_POPUP_FALLBACK_MAX_HEIGHT, sourceBounds.height - 140, PAGE_POPUP_DEFAULT_HEIGHT),
+  )
+  const width = pagePopupDimension(
+    windowFeatures?.width,
+    fallbackWidth,
+    PAGE_POPUP_MIN_WIDTH,
+    screen.getDisplayMatching(sourceBounds).workArea.width,
+  )
+  const height = pagePopupDimension(
+    windowFeatures?.height,
+    fallbackHeight,
+    PAGE_POPUP_MIN_HEIGHT,
+    screen.getDisplayMatching(sourceBounds).workArea.height,
+  )
+  const requestedX = pagePopupFeatureNumber(windowFeatures?.x)
+  const requestedY = pagePopupFeatureNumber(windowFeatures?.y)
+  return clampPagePopupBoundsToWorkArea({
+    x: requestedX ?? Math.round(sourceBounds.x + PAGE_POPUP_SOURCE_OFFSET_X),
+    y: requestedY ?? Math.round(sourceBounds.y + PAGE_POPUP_SOURCE_OFFSET_Y),
+    width,
+    height,
+  })
+}
+
+function focusPagePopupSourceWindow(sourceWindowId: number | null): void {
+  if (sourceWindowId === null) return
+  const sourceWindow = BrowserWindow.fromId(sourceWindowId)
+  if (!sourceWindow || sourceWindow.isDestroyed()) return
+  if (sourceWindow.isMinimized()) sourceWindow.restore()
+  sourceWindow.show()
+  sourceWindow.focus()
+}
+
+function installPagePopupCompletionMonitor({
+  completionTarget,
+  popupWindow,
+  sourceTabId,
+  sourceWindowId,
+  targetWebContentsId,
+}: {
+  completionTarget: string | null
+  popupWindow: BrowserWindow
+  sourceTabId?: number
+  sourceWindowId: number | null
+  targetWebContentsId: number
+}): void {
+  if (!completionTarget) return
+  const targetWebContents = webContentsModule.fromId(targetWebContentsId)
+  if (!targetWebContents || targetWebContents.isDestroyed()) return
+
+  const targetEvents: Pick<NodeJS.EventEmitter, 'on' | 'once' | 'removeListener'> =
+    targetWebContents
+  let completed = false
+  let closeTimer: ReturnType<typeof setTimeout> | null = null
+
+  const removeNavigationListeners = () => {
+    targetEvents.removeListener('did-finish-load', handleDidFinishLoad)
+    targetEvents.removeListener('did-stop-loading', handleDidStopLoading)
+    targetEvents.removeListener('did-navigate-in-page', handleDidNavigateInPage)
+    targetEvents.removeListener('did-fail-load', handleDidFailLoad)
+  }
+
+  const cleanup = () => {
+    removeNavigationListeners()
+    if (closeTimer !== null) {
+      clearTimeout(closeTimer)
+      closeTimer = null
+    }
+  }
+
+  const complete = (completionUrl: string, reason: string) => {
+    if (completed || !isPagePopupCompletionUrl(completionUrl, completionTarget)) return
+    completed = true
+    removeNavigationListeners()
+
+    const payload: BrowserShellPagePopupCompletedEvent = {
+      completionTarget,
+      popupWindowId: popupWindow.id,
+      ...(typeof sourceTabId === 'number' ? { sourceTabId } : {}),
+      url: completionUrl,
+    }
+    const sourceWindow = sourceWindowId === null ? null : BrowserWindow.fromId(sourceWindowId)
+    if (sourceWindow && !sourceWindow.isDestroyed()) {
+      sourceWindow.webContents.send(PAGE_POPUP_COMPLETED_EVENT, payload)
+    }
+    startupDebug('page-popup:completion-detected', {
+      completionTarget,
+      popupWindowId: popupWindow.id,
+      reason,
+      sourceTabId,
+      sourceWindowId,
+      targetWebContentsId,
+      url: completionUrl,
+    })
+
+    closeTimer = setTimeout(() => {
+      focusPagePopupSourceWindow(sourceWindowId)
+      if (!popupWindow.isDestroyed()) {
+        popupWindow.close()
+      }
+      cleanup()
+    }, PAGE_POPUP_COMPLETION_CLOSE_DELAY_MS)
+  }
+
+  const completeFromCurrentUrl = (reason: string) => {
+    if (targetWebContents.isDestroyed()) return
+    complete(targetWebContents.getURL(), reason)
+  }
+
+  function handleDidFinishLoad() {
+    completeFromCurrentUrl('did-finish-load')
+  }
+
+  function handleDidStopLoading() {
+    completeFromCurrentUrl('did-stop-loading')
+  }
+
+  function handleDidNavigateInPage(...args: unknown[]) {
+    const rawUrl = typeof args[1] === 'string' ? args[1] : ''
+    const isMainFrame = typeof args[2] === 'boolean' ? args[2] : true
+    if (isMainFrame) complete(rawUrl, 'did-navigate-in-page')
+  }
+
+  function handleDidFailLoad(...args: unknown[]) {
+    const rawUrl = typeof args[3] === 'string' ? args[3] : targetWebContents.getURL()
+    const isMainFrame = typeof args[4] === 'boolean' ? args[4] : true
+    if (isMainFrame) complete(rawUrl, 'did-fail-load')
+  }
+
+  targetEvents.on('did-finish-load', handleDidFinishLoad)
+  targetEvents.on('did-stop-loading', handleDidStopLoading)
+  targetEvents.on('did-navigate-in-page', handleDidNavigateInPage)
+  targetEvents.on('did-fail-load', handleDidFailLoad)
+  targetEvents.once('destroyed', cleanup)
+  popupWindow.once('closed', cleanup)
+}
+
+function installPagePopupTitleMonitor({
+  fallbackTitle,
+  popupWindow,
+  targetWebContentsId,
+}: {
+  fallbackTitle: string
+  popupWindow: BrowserWindow
+  targetWebContentsId: number
+}): void {
+  const targetWebContents = webContentsModule.fromId(targetWebContentsId)
+  if (!targetWebContents || targetWebContents.isDestroyed()) return
+
+  const targetEvents: Pick<NodeJS.EventEmitter, 'on' | 'once' | 'removeListener'> =
+    targetWebContents
+
+  const titleForCurrentPage = (explicitTitle?: string): string => {
+    const title = explicitTitle?.trim() || targetWebContents.getTitle()?.trim()
+    if (title) return title
+    return pagePopupTitleForUrl(targetWebContents.getURL()) || fallbackTitle
+  }
+
+  const updateTitle = (explicitTitle?: string) => {
+    if (popupWindow.isDestroyed() || targetWebContents.isDestroyed()) return
+    popupWindow.setTitle(titleForCurrentPage(explicitTitle))
+  }
+
+  const cleanup = () => {
+    targetEvents.removeListener('page-title-updated', handlePageTitleUpdated)
+    targetEvents.removeListener('did-finish-load', handleDidFinishLoad)
+    targetEvents.removeListener('did-navigate', handleDidNavigate)
+    targetEvents.removeListener('did-navigate-in-page', handleDidNavigateInPage)
+  }
+
+  function handlePageTitleUpdated(...args: unknown[]) {
+    updateTitle(typeof args[1] === 'string' ? args[1] : undefined)
+  }
+
+  function handleDidFinishLoad() {
+    updateTitle()
+  }
+
+  function handleDidNavigate() {
+    updateTitle()
+  }
+
+  function handleDidNavigateInPage() {
+    updateTitle()
+  }
+
+  targetEvents.on('page-title-updated', handlePageTitleUpdated)
+  targetEvents.on('did-finish-load', handleDidFinishLoad)
+  targetEvents.on('did-navigate', handleDidNavigate)
+  targetEvents.on('did-navigate-in-page', handleDidNavigateInPage)
+  targetEvents.once('destroyed', cleanup)
+  popupWindow.once('closed', cleanup)
+  updateTitle()
+}
+
+function openPagePopupWindow(
+  sourceWindow: BrowserWindow | null,
+  request: BrowserShellOpenPagePopupWindowRequest,
+): BrowserShellOpenPagePopupWindowResponse {
+  const webContentsId = Number(request?.webContentsId)
+  const sourceTabId = Number(request?.sourceTabId)
+  const url = typeof request?.url === 'string' ? request.url : ''
+  if (!Number.isInteger(webContentsId) || webContentsId <= 0) {
+    return { opened: false, error: 'invalid-web-contents-id' }
+  }
+
+  const normalizedSourceTabId = Number.isInteger(sourceTabId) && sourceTabId > 0
+    ? sourceTabId
+    : undefined
+  const sourceWindowId = sourceWindow && !sourceWindow.isDestroyed()
+    ? sourceWindow.id
+    : null
+  const sourceProfileId = sourceWindow && !sourceWindow.isDestroyed()
+    ? profileWindowManager.getWindowProfileId(sourceWindow.id)
+    : null
+  const popupTitle = pagePopupTitleForUrl(url)
+  const completionTarget = pagePopupCompletionTargetForUrl(url)
+  const popupBounds = getPagePopupWindowBounds(sourceWindow, request.windowFeatures)
+  const popupWindow = createAndRegisterManagedWindow({
+    bounds: popupBounds,
+    chromeStyle: 'page-popup',
+    profileId: sourceProfileId ?? undefined,
+    show: true,
+    beforeLoad: (createdWindow) => {
+      pwaWindowContexts.set(createdWindow.id, {
+        completionTarget: completionTarget ?? undefined,
+        mode: 'page-popup',
+        openerTabId: normalizedSourceTabId,
+        openerWindowId: sourceWindowId ?? undefined,
+        title: popupTitle,
+        url,
+        windowFeatures: request.windowFeatures,
+      })
+      createdWindow.setTitle(popupTitle)
+      applyTrafficLightPositionForPagePopup(createdWindow)
+      createdWindow.once('closed', () => {
+        pwaWindowContexts.delete(createdWindow.id)
+      })
+    },
+  })
+  applyTrafficLightPositionForPagePopup(popupWindow)
+  popupWindow.setMinimumSize(PAGE_POPUP_MIN_WIDTH, PAGE_POPUP_MIN_HEIGHT)
+  popupWindow.setBounds(popupBounds)
+  installPagePopupCompletionMonitor({
+    completionTarget,
+    popupWindow,
+    sourceTabId: normalizedSourceTabId,
+    sourceWindowId,
+    targetWebContentsId: webContentsId,
+  })
+  installPagePopupTitleMonitor({
+    fallbackTitle: popupTitle,
+    popupWindow,
+    targetWebContentsId: webContentsId,
+  })
+  queuePendingTabAdoption(popupWindow, {
+    transferToken: `page-popup:${webContentsId}:${Date.now()}`,
+    tab: {
+      active: true,
+      favicons: [],
+      tabId: webContentsId,
+      title: '',
+      url,
+      webContentsId,
+    },
+  })
+  return { opened: true, windowId: popupWindow.id }
 }
 
 function openUrlInProfile(profileId: string, url: string): void {
@@ -1017,15 +2160,16 @@ async function restoreProfileBrowserWindows(
       index,
       restoredWindowId: restoredWindow.id,
       tabCount: restoredWindow.tabs.length,
-      activeTabIndex: restoredWindow.activeTabIndex,
+      activeTabId: restoredWindow.activeTabId,
       hasWindowState: Boolean(restoredWindow.window),
     })
     createAndRegisterManagedWindow({
       browserTabSessionWindow: {
-        version: 1,
+        version: 2,
         tabs: restoredWindow.tabs,
         groups: restoredWindow.groups,
-        activeTabIndex: restoredWindow.activeTabIndex,
+        activeTabId: restoredWindow.activeTabId,
+        ...(restoredWindow.layout ? { layout: restoredWindow.layout } : {}),
         ...(restoredWindow.window ? { window: restoredWindow.window } : {}),
       },
       profileId,
@@ -1061,7 +2205,8 @@ async function restoreUpdateRestartBrowserWindows(): Promise<boolean> {
       updatedAt: intent.createdAt,
       tabs: windowIntent.snapshot.tabs,
       groups: windowIntent.snapshot.groups,
-      activeTabIndex: windowIntent.snapshot.activeTabIndex,
+      activeTabId: windowIntent.snapshot.activeTabId,
+      ...(windowIntent.snapshot.layout ? { layout: windowIntent.snapshot.layout } : {}),
       ...(windowIntent.snapshot.window ? { window: windowIntent.snapshot.window } : {}),
     }
     windowsByProfileId.set(windowIntent.profileId, [
@@ -1185,7 +2330,7 @@ function restoreRecentlyClosedWindowEntry(
   entry: BrowserShellRecentlyClosedWindowEntry,
 ): { windowId: number } | null {
   const snapshot = tabSessionSnapshotForProfileWindow({
-    version: 1,
+    version: 2,
     windows: [entry.window],
     lastActiveWindowId: entry.window.id,
   }, entry.window.id)
@@ -1272,11 +2417,18 @@ async function confirmInstallExtension(
   return showExtensionInstallDialog(sourceWindow, request, appName)
 }
 
-async function importFromAnotherBrowser(options: { mode: BrowserImportLaunchMode }): Promise<void> {
+async function importFromAnotherBrowser(options: {
+  mode: BrowserImportLaunchMode
+  discovered?: DiscoverBrowserImportsResult
+}): Promise<BrowserImportLaunchResult | null> {
   const focusedWindow = BrowserWindow.getFocusedWindow()
   try {
-    await runBrowserImportLaunch(options, {
-      runBrowserImportWizard: runChromeBrowserImportWizard,
+    return await runBrowserImportLaunch(options, {
+      runBrowserImportWizard: () =>
+        runChromeBrowserImportWizard({
+          presentationMode: options.mode === 'nux' ? 'nux' : 'standalone',
+          ...(options.discovered ? { discovered: options.discovered } : {}),
+        }),
       setDefaultProfile: (profileId) => {
         profileRegistry.setDefaultProfile(profileId)
       },
@@ -1297,6 +2449,7 @@ async function importFromAnotherBrowser(options: { mode: BrowserImportLaunchMode
       message: 'Unable to import from another browser',
       detail: error instanceof Error ? error.message : 'Please try again.',
     })
+    return null
   }
 }
 
@@ -1437,7 +2590,7 @@ function registerSettingsHandlers(): void {
         // origin into every live window here so toggling Settings →
         // Tabs → Sidebar reflows the lights immediately, in lockstep
         // with the renderer's chrome change.
-        applyTrafficLightPositionForLayout(window, result.tabLayout)
+        applyTrafficLightPositionForWindowContext(window, result.tabLayout)
       }
     }
     return payload
@@ -1474,7 +2627,7 @@ function registerSettingsHandlers(): void {
   })
 
   ipcMain.on(BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL, (event) => {
-    event.returnValue = pathToFileURL(join(__dirname, '../preload/contentview-keybindings.js')).toString()
+    event.returnValue = join(__dirname, '../preload/contentview-keybindings.js')
   })
 
   ipcMain.on(BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL, (_event, active) => {
@@ -1490,135 +2643,63 @@ function registerSettingsHandlers(): void {
   })
 }
 
-const DEFAULT_BROWSER_SCHEMES = ['http', 'https'] as const
-const DEFAULT_BROWSER_DEBUG_PORT = Number(process.env.SOL_DEFAULT_BROWSER_DEBUG_PORT || 0)
 const BROWSER_SHELL_DEBUG_LOG_PORT = Number(process.env.SOL_DEBUG_LOG_PORT || 0)
+const CHAT_SEND_DEBUG_ENABLED =
+  process.env.SOL_CHAT_DEBUG === '1' ||
+  process.env.SOL_CHAT_SEND_DEBUG === '1'
 
-let defaultBrowserDebugServer: Server | null = null
-const pendingDefaultBrowserUrls: string[] = []
-const MAX_PENDING_DEFAULT_BROWSER_URLS = 32
-let defaultBrowserUrlRoutingReady = false
 let workOSAuthRoutingReady = false
 const pendingWorkOSAuthCallbackUrls: string[] = []
 let browserShellDebugLogServer: Server | null = null
-const defaultBrowserDebugEvents: Array<{
-  timestamp: string
-  event: string
-  detail: Record<string, unknown>
-}> = []
 const browserShellDebugLogEvents: Array<{
   timestamp: string
   payload: BrowserShellDebugLogPayload
 }> = []
 
-function recordDefaultBrowserDebugEvent(event: string, detail: Record<string, unknown>): void {
+function recordBrowserShellDebugLog(payload: BrowserShellDebugLogPayload): void {
   const entry = {
     timestamp: new Date().toISOString(),
-    event,
-    detail,
+    payload,
   }
-  defaultBrowserDebugEvents.push(entry)
-  if (defaultBrowserDebugEvents.length > 80) defaultBrowserDebugEvents.shift()
-  console.info('[browser-shell:default-browser]', event, detail)
-}
-
-function getDefaultBrowserStatus(): DefaultBrowserStatus {
-  const status = {
-    isDefault: DEFAULT_BROWSER_SCHEMES.every((scheme) => app.isDefaultProtocolClient(scheme)),
-    canPrompt: true,
-  }
-  recordDefaultBrowserDebugEvent('status', {
-    ...status,
-    protocols: Object.fromEntries(
-      DEFAULT_BROWSER_SCHEMES.map((scheme) => [scheme, app.isDefaultProtocolClient(scheme)]),
-    ),
-    appName: app.getName(),
-  })
-  return status
-}
-
-function isDefaultBrowserNavigationUrl(value: string): boolean {
-  try {
-    const url = new URL(value)
-    return DEFAULT_BROWSER_SCHEMES.includes(url.protocol.replace(':', '') as (typeof DEFAULT_BROWSER_SCHEMES)[number])
-  } catch {
-    return false
+  browserShellDebugLogEvents.push(entry)
+  if (browserShellDebugLogEvents.length > 1000) browserShellDebugLogEvents.shift()
+  if (payload.runId.startsWith('omnibox-keyword-label')) {
+    console.log('[browser-shell:omnibar-keyword-debug]', JSON.stringify(entry))
   }
 }
 
-function describeDefaultBrowserNavigationUrl(value: string): Record<string, unknown> {
-  try {
-    const url = new URL(value)
-    return {
-      origin: url.origin,
-      pathname: url.pathname,
-      queryKeys: Array.from(new Set(url.searchParams.keys())).sort(),
-      urlLength: value.length,
-    }
-  } catch {
-    return {
-      invalidUrl: true,
-      urlLength: value.length,
-    }
-  }
+function recordChatSendDebugEvent(event: string, detail: Record<string, unknown> = {}): void {
+  if (!CHAT_SEND_DEBUG_ENABLED) return
+  console.info('[browser-shell:chat-send-debug]', event, detail)
 }
 
-function openDefaultBrowserUrl(url: string): void {
-  if (!isDefaultBrowserNavigationUrl(url)) {
-    recordDefaultBrowserDebugEvent('incoming-url-ignored', describeDefaultBrowserNavigationUrl(url))
-    return
+function summarizeChatTurnStartRequest(request: BrowserShellChatTurnStartRequest): Record<string, unknown> {
+  const messages = request.request.messages ?? []
+  const lastMessage = messages[messages.length - 1]
+  const attachments = (request.request as { attachments?: unknown; imageAttachments?: unknown })
+  const lastTextLength = (lastMessage?.parts ?? []).reduce((total, part) => {
+    if (!part || typeof part !== 'object') return total
+    const typed = part as { type?: unknown; text?: unknown }
+    return total + (typed.type === 'text' && typeof typed.text === 'string' ? typed.text.length : 0)
+  }, 0)
+  return {
+    requestId: request.requestId,
+    conversationId: request.conversationId,
+    sessionId: request.sessionId,
+    scopeId: request.context.identity.scopeId,
+    cwdPath: request.context.identity.cwdPath ?? null,
+    projectPath: request.context.identity.projectPath ?? null,
+    provider: request.context.runtime.provider,
+    model: request.context.runtime.model,
+    intelligenceLevel: request.context.runtime.intelligenceLevel,
+    speed: request.context.runtime.speed,
+    agentExecutionMode: request.context.runtime.agentExecutionMode,
+    messageCount: messages.length,
+    lastRole: lastMessage?.role ?? null,
+    lastTextLength,
+    attachmentCount: Array.isArray(attachments.attachments) ? attachments.attachments.length : 0,
+    imageAttachmentCount: Array.isArray(attachments.imageAttachments) ? attachments.imageAttachments.length : 0,
   }
-
-  if (!app.isReady() || !defaultBrowserUrlRoutingReady) {
-    // Bound the queue and drop duplicates so a slow or failed startup can't grow it
-    // without limit; if the cap is exceeded, keep the most recent URLs.
-    if (!pendingDefaultBrowserUrls.includes(url)) {
-      pendingDefaultBrowserUrls.push(url)
-      if (pendingDefaultBrowserUrls.length > MAX_PENDING_DEFAULT_BROWSER_URLS) {
-        pendingDefaultBrowserUrls.shift()
-      }
-    }
-    recordDefaultBrowserDebugEvent('incoming-url-queued', describeDefaultBrowserNavigationUrl(url))
-    return
-  }
-
-  const profileId = resolveProfileId()
-  recordDefaultBrowserDebugEvent('incoming-url-opened', {
-    ...describeDefaultBrowserNavigationUrl(url),
-    profileId,
-  })
-  openUrlInProfile(profileId, url)
-}
-
-function flushPendingDefaultBrowserUrls(): void {
-  if (pendingDefaultBrowserUrls.length === 0) return
-  const urls = pendingDefaultBrowserUrls.splice(0)
-  for (const url of urls) {
-    openDefaultBrowserUrl(url)
-  }
-}
-
-function extractDefaultBrowserUrlsFromArgv(argv: readonly string[]): string[] {
-  return argv.filter(isDefaultBrowserNavigationUrl)
-}
-
-function registerDefaultBrowserHandlers(): void {
-  ipcMain.handle(DEFAULT_BROWSER_GET_STATUS_CHANNEL, () => getDefaultBrowserStatus())
-  ipcMain.handle(DEFAULT_BROWSER_SET_CHANNEL, (): SetDefaultBrowserResponse => setDefaultBrowser())
-}
-
-function setDefaultBrowser(): SetDefaultBrowserResponse {
-  const requested = DEFAULT_BROWSER_SCHEMES.map((scheme) => app.setAsDefaultProtocolClient(scheme))
-  const status = getDefaultBrowserStatus()
-  const response = {
-    ...status,
-    success: status.isDefault || requested.some(Boolean),
-  }
-  recordDefaultBrowserDebugEvent('set-request', {
-    requested,
-    ...response,
-  })
-  return response
 }
 
 app.on('open-url', (event, url) => {
@@ -1627,8 +2708,7 @@ app.on('open-url', (event, url) => {
     openWorkOSAuthCallbackUrl(url)
     return
   }
-  recordDefaultBrowserDebugEvent('open-url', describeDefaultBrowserNavigationUrl(url))
-  openDefaultBrowserUrl(url)
+  handleDefaultBrowserOpenUrl(url, { openUrlInProfile, resolveProfileId })
 })
 
 function openWorkOSAuthCallbackUrl(url: string): void {
@@ -1669,15 +2749,233 @@ function extractWorkOSAuthCallbackUrlsFromArgv(argv: readonly string[]): string[
 
 function registerBrowserShellDebugLogHandlers(): void {
   ipcMain.handle(DEBUG_LOG_RECORD_CHANNEL, (_event, payload: BrowserShellDebugLogPayload): boolean => {
-    const entry = {
-      timestamp: new Date().toISOString(),
-      payload,
-    }
-    browserShellDebugLogEvents.push(entry)
-    if (browserShellDebugLogEvents.length > 1000) browserShellDebugLogEvents.shift()
-    console.info('[browser-shell:debug-log]', payload.runId, payload.location, payload.data)
+    recordBrowserShellDebugLog(payload)
     return true
   })
+}
+
+function normalizeSplitClickThroughCoordinate(value: unknown): number | null {
+  const numberValue = Number(value)
+  if (!Number.isFinite(numberValue)) return null
+  if (numberValue < -100_000 || numberValue > 100_000) return null
+  return Math.round(numberValue)
+}
+
+function normalizeSplitClickThroughButton(
+  value: unknown,
+): SplitContentViewClickThroughButton {
+  return value === 'middle' || value === 'right' ? value : 'left'
+}
+
+function splitClickThroughButtonDownModifier(
+  button: SplitContentViewClickThroughButton,
+): NonNullable<MouseInputEvent['modifiers']>[number] {
+  if (button === 'middle') return 'middlebuttondown'
+  if (button === 'right') return 'rightbuttondown'
+  return 'leftbuttondown'
+}
+
+function normalizeSplitClickThroughModifiers(
+  modifiers: readonly SplitContentViewClickThroughModifier[] | undefined,
+): MouseInputEvent['modifiers'] {
+  const result: NonNullable<MouseInputEvent['modifiers']> = []
+  for (const modifier of modifiers ?? []) {
+    if (
+      modifier === 'shift' ||
+      modifier === 'control' ||
+      modifier === 'alt' ||
+      modifier === 'meta'
+    ) {
+      result.push(modifier)
+    }
+  }
+  return result
+}
+
+function registerSplitContentViewInputHandlers(): void {
+  ipcMain.handle(
+    SPLIT_CONTENTVIEW_CLICK_THROUGH_CHANNEL,
+    (event, request: SplitContentViewClickThroughRequest): SplitContentViewClickThroughResponse => {
+      const runId = typeof request?.runId === 'string' && request.runId.trim()
+        ? request.runId
+        : 'manual-sol-split-input'
+      const targetWebContentsId = Number(request?.targetWebContentsId)
+      recordBrowserShellDebugLog({
+        runId,
+        hypothesisId: 'H17',
+        location: 'main.splitContentViewClickThrough.entry',
+        message: 'Received split contentview click-through IPC in main process',
+        data: {
+          rawRequest: request as Record<string, unknown>,
+          senderId: event.sender.id,
+          senderUrl: event.sender.getURL(),
+        },
+      })
+      const hostX = normalizeSplitClickThroughCoordinate(request?.hostX)
+      const hostY = normalizeSplitClickThroughCoordinate(request?.hostY)
+      const guestX = normalizeSplitClickThroughCoordinate(request?.guestX)
+      const guestY = normalizeSplitClickThroughCoordinate(request?.guestY)
+      const button = normalizeSplitClickThroughButton(request?.button)
+      const clickCount = Math.max(1, Math.min(2, Math.round(Number(request?.clickCount) || 1)))
+      const modifiers = normalizeSplitClickThroughModifiers(request?.modifiers)
+      const responseData = {
+        button,
+        clickCount,
+        guestX,
+        guestY,
+        hostX,
+        hostY,
+        modifiers,
+        senderId: event.sender.id,
+        targetWebContentsId,
+      }
+
+      if (
+        !Number.isInteger(targetWebContentsId) ||
+        targetWebContentsId <= 0 ||
+        hostX === null ||
+        hostY === null ||
+        guestX === null ||
+        guestY === null
+      ) {
+        const error = 'invalid split contentview click-through request'
+        recordBrowserShellDebugLog({
+          runId,
+          hypothesisId: 'H13',
+          location: 'main.splitContentViewClickThrough.invalid',
+          message: error,
+          data: responseData,
+        })
+        return { ok: false, error }
+      }
+
+      const target = event.sender
+      if (target.isDestroyed()) {
+        const error = 'host webContents is destroyed'
+        recordBrowserShellDebugLog({
+          runId,
+          hypothesisId: 'H13',
+          location: 'main.splitContentViewClickThrough.destroyedHost',
+          message: error,
+          data: responseData,
+        })
+        return { ok: false, error }
+      }
+
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
+      const sourceBounds = sourceWindow?.getBounds()
+      const globalX = sourceBounds ? sourceBounds.x + hostX : hostX
+      const globalY = sourceBounds ? sourceBounds.y + hostY : hostY
+      const baseMouseEvent = {
+        x: hostX,
+        y: hostY,
+        globalX,
+        globalY,
+      }
+
+      try {
+        sourceWindow?.focus()
+        target.focus()
+        recordBrowserShellDebugLog({
+          runId,
+          hypothesisId: 'H17',
+          location: 'main.splitContentViewClickThrough.beforeMouseMove',
+          message: 'Dispatching host mouseMove for contentview routing',
+          data: {
+            ...responseData,
+            event: {
+              ...baseMouseEvent,
+              type: 'mouseMove',
+            },
+            hostUrl: target.getURL(),
+            windowId: sourceWindow?.id ?? null,
+          },
+        })
+        target.sendInputEvent({
+          ...baseMouseEvent,
+          type: 'mouseMove',
+          modifiers,
+        })
+        recordBrowserShellDebugLog({
+          runId,
+          hypothesisId: 'H17',
+          location: 'main.splitContentViewClickThrough.beforeMouseDown',
+          message: 'Dispatching host mouseDown for contentview routing',
+          data: {
+            ...responseData,
+            event: {
+              ...baseMouseEvent,
+              button,
+              clickCount,
+              modifiers: [...(modifiers ?? []), splitClickThroughButtonDownModifier(button)],
+              type: 'mouseDown',
+            },
+            hostUrl: target.getURL(),
+            windowId: sourceWindow?.id ?? null,
+          },
+        })
+        target.sendInputEvent({
+          ...baseMouseEvent,
+          type: 'mouseDown',
+          button,
+          clickCount,
+          modifiers: [...(modifiers ?? []), splitClickThroughButtonDownModifier(button)],
+        })
+        recordBrowserShellDebugLog({
+          runId,
+          hypothesisId: 'H17',
+          location: 'main.splitContentViewClickThrough.beforeMouseUp',
+          message: 'Dispatching host mouseUp for contentview routing',
+          data: {
+            ...responseData,
+            event: {
+              ...baseMouseEvent,
+              button,
+              clickCount,
+              modifiers,
+              type: 'mouseUp',
+            },
+            hostUrl: target.getURL(),
+            windowId: sourceWindow?.id ?? null,
+          },
+        })
+        target.sendInputEvent({
+          ...baseMouseEvent,
+          type: 'mouseUp',
+          button,
+          clickCount,
+          modifiers,
+        })
+        recordBrowserShellDebugLog({
+          runId,
+          hypothesisId: 'H13',
+          location: 'main.splitContentViewClickThrough.dispatch',
+          message: 'Dispatched native Electron mouse sequence to split guest webContents',
+          data: {
+            ...responseData,
+            globalX,
+            globalY,
+            hostUrl: target.getURL(),
+            windowId: sourceWindow?.id ?? null,
+          },
+        })
+        return { ok: true }
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error)
+        recordBrowserShellDebugLog({
+          runId,
+          hypothesisId: 'H13',
+          location: 'main.splitContentViewClickThrough.error',
+          message: 'Failed to dispatch native Electron mouse sequence',
+          data: {
+            ...responseData,
+            error: errorMessage,
+          },
+        })
+        return { ok: false, error: errorMessage }
+      }
+    },
+  )
 }
 
 function startBrowserShellDebugLogServer(): void {
@@ -1705,38 +3003,19 @@ function startBrowserShellDebugLogServer(): void {
     })
     response.end(payload)
   })
-  browserShellDebugLogServer.listen(BROWSER_SHELL_DEBUG_LOG_PORT, '127.0.0.1', () => {
-    console.info('[browser-shell:debug-log] debug server listening', {
-      url: `http://127.0.0.1:${BROWSER_SHELL_DEBUG_LOG_PORT}`,
+  browserShellDebugLogServer.on('listening', () => {
+    console.info('[browser-shell:debug-log] listening', {
+      port: BROWSER_SHELL_DEBUG_LOG_PORT,
     })
   })
   browserShellDebugLogServer.on('error', (error) => {
-    console.warn('[browser-shell:debug-log] debug server failed', error)
-  })
-}
-
-function startDefaultBrowserDebugServer(): void {
-  if (!DEFAULT_BROWSER_DEBUG_PORT || defaultBrowserDebugServer) return
-  defaultBrowserDebugServer = createServer((_request, response) => {
-    const status = getDefaultBrowserStatus()
-    const payload = JSON.stringify({
-      status,
-      events: defaultBrowserDebugEvents,
-    }, null, 2)
-    response.writeHead(200, {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-store',
+    console.warn('[browser-shell:debug-log] failed to listen', {
+      port: BROWSER_SHELL_DEBUG_LOG_PORT,
+      error: error instanceof Error ? error.message : String(error),
     })
-    response.end(payload)
+    browserShellDebugLogServer = null
   })
-  defaultBrowserDebugServer.listen(DEFAULT_BROWSER_DEBUG_PORT, '127.0.0.1', () => {
-    recordDefaultBrowserDebugEvent('debug-server-listening', {
-      url: `http://127.0.0.1:${DEFAULT_BROWSER_DEBUG_PORT}`,
-    })
-  })
-  defaultBrowserDebugServer.on('error', (error) => {
-    console.warn('[browser-shell:default-browser] debug server failed', error)
-  })
+  browserShellDebugLogServer.listen(BROWSER_SHELL_DEBUG_LOG_PORT, '127.0.0.1')
 }
 
 function registerPwaHandlers(): void {
@@ -1777,12 +3056,13 @@ function registerWindowControlHandlers(): void {
     return true
   })
 
+}
+
+function registerPagePopupHandlers(): void {
   ipcMain.handle(
-    WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
-    (event, request: BrowserShellContentViewHtmlFullscreenRequest) => {
-      const window = BrowserWindow.fromWebContents(event.sender)
-      if (!window) return false
-      return setContentViewHtmlFullscreen(window, request)
+    PAGE_POPUP_OPEN_WINDOW_CHANNEL,
+    (event, request: BrowserShellOpenPagePopupWindowRequest): BrowserShellOpenPagePopupWindowResponse => {
+      return openPagePopupWindow(BrowserWindow.fromWebContents(event.sender), request)
     },
   )
 }
@@ -1813,20 +3093,18 @@ app.whenReady().then(async () => {
   })
   setDevelopmentDockIcon()
   setTelemetrySink(createSentryContentFetchTelemetrySink())
+  const hasStoredProfilesBeforeBootstrap = profileRegistry.listProfiles().length > 0
   ensureDefaultProfile(profileRegistry)
   enableChromeInternalPagesForAllProfiles(profileRegistry)
   startupDebug('main:profiles-and-internal-pages-prep', {
+    hasStoredProfilesBeforeBootstrap,
     profileCount: profileRegistry.listProfiles().length,
   })
   await registerDownloadsForAllProfiles(profileRegistry)
   startupDebug('main:downloads-registered')
   await registerDisplayMediaForAllProfiles(profileRegistry)
   startupDebug('main:display-media-registered')
-  // Mount sol:// for any profile sessions that already existed
-  // before this launch. New profiles created after startup get registered
-  // through `enableChromeInternalPages` in create-or-import-profile.ts.
-  await registerInternalPagesForAllProfiles(profileRegistry)
-  startupDebug('main:internal-pages-registered')
+  await loadSolCoreExtensionForProfiles(profileRegistry.listProfiles())
   registerExtensionWindowCreateHandlers()
   registerExtensionPermissionRequestHandlers()
   refreshExtensionActionSessionListeners = registerExtensionActionHandlers({
@@ -1875,6 +3153,7 @@ app.whenReady().then(async () => {
   })
   registerSettingsHandlers()
   registerBrowserShellDebugLogHandlers()
+  registerSplitContentViewInputHandlers()
   startBrowserShellDebugLogServer()
   registerDefaultBrowserHandlers()
   registerWorkOSAuthIpcHandlers({
@@ -1891,7 +3170,7 @@ app.whenReady().then(async () => {
   }
   flushPendingWorkOSAuthCallbackUrls()
   for (const url of extractDefaultBrowserUrlsFromArgv(process.argv)) {
-    openDefaultBrowserUrl(url)
+    openDefaultBrowserUrl(url, { openUrlInProfile, resolveProfileId })
   }
   startDefaultBrowserDebugServer()
   registerContentBlockingHandlers({
@@ -1936,6 +3215,7 @@ app.whenReady().then(async () => {
     (windowId) => profileWindowManager.getWindowProfileId(windowId),
     (profileId) => profileWindowManager.getWindowsForProfile(profileId),
   )
+  registerPagePopupHandlers()
   setIsBrowserShellWindow((windowId) => profileWindowManager.getWindowProfileId(windowId) !== null)
   registerDownloadsHandlers({
     resolveScopeForWindow: resolveDownloadScopeForWindow,
@@ -2090,11 +3370,13 @@ app.whenReady().then(async () => {
         return { success: false, paths: [] }
       }
 
+      const attachments = await createChatFileAttachmentsFromPaths(result.filePaths)
       const imageAttachments = await createChatImageAttachmentsFromPaths(result.filePaths)
 
       return {
         success: true,
         paths: result.filePaths,
+        ...(attachments.length ? { attachments } : {}),
         ...(imageAttachments.length ? { imageAttachments } : {}),
       }
     },
@@ -2102,9 +3384,28 @@ app.whenReady().then(async () => {
   ipcMain.handle(
     CHAT_TURN_START_CHANNEL,
     async (event, request: BrowserShellChatTurnStartRequest): Promise<BrowserShellChatTurnStartResponse> => {
+      const startedAt = Date.now()
+      recordChatSendDebugEvent('main-ipc:chat-turn-start-received', {
+        senderId: event.sender.id,
+        ...summarizeChatTurnStartRequest(request),
+      })
       try {
-        return await chatTurnService.startTurn(request, event.sender)
+        const response = await chatTurnService.startTurn(request, event.sender)
+        recordChatSendDebugEvent('main-ipc:chat-turn-start-response', {
+          requestId: request.requestId,
+          ok: response.ok,
+          turnId: response.turnId ?? null,
+          eventCount: response.events?.length ?? 0,
+          error: response.error ?? null,
+          elapsedMs: Date.now() - startedAt,
+        })
+        return response
       } catch (err) {
+        recordChatSendDebugEvent('main-ipc:chat-turn-start-threw', {
+          requestId: request.requestId,
+          message: err instanceof Error ? err.message : String(err),
+          elapsedMs: Date.now() - startedAt,
+        })
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
     },
@@ -2112,9 +3413,25 @@ app.whenReady().then(async () => {
   ipcMain.handle(
     CHAT_TURN_CONTINUE_CHANNEL,
     (_event, request: BrowserShellChatTurnContinueRequest): BrowserShellChatTurnContinueResponse => {
+      const startedAt = Date.now()
+      recordChatSendDebugEvent('main-ipc:chat-turn-continue-received', {
+        turnId: request.turnId,
+      })
       try {
-        return chatTurnService.continueTurn(request)
+        const response = chatTurnService.continueTurn(request)
+        recordChatSendDebugEvent('main-ipc:chat-turn-continue-response', {
+          turnId: request.turnId,
+          ok: response.ok,
+          error: response.error ?? null,
+          elapsedMs: Date.now() - startedAt,
+        })
+        return response
       } catch (err) {
+        recordChatSendDebugEvent('main-ipc:chat-turn-continue-threw', {
+          turnId: request.turnId,
+          message: err instanceof Error ? err.message : String(err),
+          elapsedMs: Date.now() - startedAt,
+        })
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
     },
@@ -2123,13 +3440,55 @@ app.whenReady().then(async () => {
     CHAT_TURN_RESUME_CHANNEL,
     (_event, request: BrowserShellChatTurnResumeRequest): BrowserShellChatTurnResumeResponse => {
       try {
-        return chatTurnService.resumeTurn(request)
+        const response = chatTurnService.resumeTurn(request)
+        if (!response.ok || response.events.length > 0 || response.end) {
+          recordChatSendDebugEvent('main-ipc:chat-turn-resume-response', {
+            turnId: request.turnId,
+            afterSeq: request.afterSeq,
+            ok: response.ok,
+            eventCount: response.events.length,
+            hasEnd: Boolean(response.end),
+            error: response.error ?? null,
+          })
+        }
+        return response
       } catch (err) {
+        recordChatSendDebugEvent('main-ipc:chat-turn-resume-threw', {
+          turnId: request.turnId,
+          afterSeq: request.afterSeq,
+          message: err instanceof Error ? err.message : String(err),
+        })
         return {
           ok: false,
           events: [],
           error: err instanceof Error ? err.message : String(err),
         }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_SUBSCRIBE_CHANNEL,
+    (event, request: BrowserShellChatTurnSubscribeRequest) => {
+      try {
+        return chatTurnService.subscribeTurn(request, event.sender)
+      } catch (err) {
+        return { ok: false, active: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.on(
+    CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+    (event, request: BrowserShellChatTurnSubscribeRequest) => {
+      chatTurnService.unsubscribeTurn(request, event.sender)
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
+    (_event, request: BrowserShellChatTurnActiveForConversationRequest) => {
+      try {
+        return chatTurnService.activeTurnForConversation(request)
+      } catch (err) {
+        return { ok: false, turnId: null, error: err instanceof Error ? err.message : String(err) }
       }
     },
   )
@@ -2148,14 +3507,39 @@ app.whenReady().then(async () => {
     },
   )
   ipcMain.on(CHAT_TURN_CANCEL_CHANNEL, (_event, request: BrowserShellChatTurnCancelRequest) => {
+    recordChatSendDebugEvent('main-ipc:chat-turn-cancel-received', {
+      turnId: request.turnId ?? null,
+      requestId: request.requestId ?? null,
+    })
     chatTurnService.cancelTurn(request)
   })
   ipcMain.handle(
     CHAT_TURN_STEER_CHANNEL,
     async (_event, request: BrowserShellChatTurnSteerRequest): Promise<BrowserShellChatTurnSteerResponse> => {
+      const startedAt = Date.now()
+      recordChatSendDebugEvent('main-ipc:chat-turn-steer-received', {
+        turnId: request.turnId,
+        requestId: request.requestId,
+        messageLength: request.message.length,
+        imageCount: request.images?.length ?? 0,
+      })
       try {
-        return await chatTurnService.steerTurn(request)
+        const response = await chatTurnService.steerTurn(request)
+        recordChatSendDebugEvent('main-ipc:chat-turn-steer-response', {
+          turnId: request.turnId,
+          requestId: request.requestId,
+          ok: response.ok,
+          error: response.error ?? null,
+          elapsedMs: Date.now() - startedAt,
+        })
+        return response
       } catch (err) {
+        recordChatSendDebugEvent('main-ipc:chat-turn-steer-threw', {
+          turnId: request.turnId,
+          requestId: request.requestId,
+          message: err instanceof Error ? err.message : String(err),
+          elapsedMs: Date.now() - startedAt,
+        })
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
     },
@@ -2212,12 +3596,11 @@ app.whenReady().then(async () => {
     windowCount: BrowserWindow.getAllWindows().length,
   })
   try {
-    await restoreInitialBrowserWindows()
+    await restoreStartupNuxOrInitialBrowserWindows(hasStoredProfilesBeforeBootstrap)
   } finally {
     // Even if restoring prior windows fails, mark routing ready and drain any queued
     // default-browser URLs so the handoff never stalls silently for the whole session.
-    defaultBrowserUrlRoutingReady = true
-    flushPendingDefaultBrowserUrls()
+    markDefaultBrowserUrlRoutingReady({ openUrlInProfile, resolveProfileId })
     startupDebug('main:after-restore-initial-windows', {
       windowCount: BrowserWindow.getAllWindows().length,
     })
@@ -2227,6 +3610,10 @@ app.whenReady().then(async () => {
     startupDebug('main:app-activate', {
       windowCount: BrowserWindow.getAllWindows().length,
     })
+    if (startupNativeNuxInProgress) {
+      createMacNativeSettingsBridge().focusNuxWindow()
+      return
+    }
     if (BrowserWindow.getAllWindows().length === 0) {
       createAndRegisterManagedWindow()
     }
@@ -2289,3 +3676,16 @@ app.on('before-quit', (event) => {
       app.exit(0)
     })
 })
+
+function requestQuitFromSignal(signal: NodeJS.Signals): void {
+  startupDebug('main:signal-quit', { signal })
+  appQuitRequested = true
+  if (app.isReady()) {
+    app.quit()
+  } else {
+    app.exit(0)
+  }
+}
+
+process.once('SIGINT', () => requestQuitFromSignal('SIGINT'))
+process.once('SIGTERM', () => requestQuitFromSignal('SIGTERM'))

@@ -1,39 +1,337 @@
 import { initSentryRenderer } from '@renderer/lib/observability/sentry-runtime'
-import type { ChatMessage } from '@inspector/contracts'
+import type {
+  BrowserTabAttachmentDescriptor,
+  ChatAttachment,
+  ChatMessage,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
+import type { AgentEventItem, AgentRunEntry } from '@inspector/chat-core'
+import { ChatScrollableTranscript, type ChatFileChangeSummaryActionContext } from '@inspector/chat-ui'
+import { PermissionApprovalCard, PlanReplyCard } from '@inspector/chat-ui/tools'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
+import { ChevronDown, GitBranch, Plus, X } from 'lucide-react'
 
-import { CHAT_PAGE, type ChatPageSnapshot } from '@shared/internal-pages/contracts/chat'
+import {
+  CHAT_PAGE,
+  NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH,
+  type ChatPageCommand,
+  type ChatPageSnapshot,
+  type ChatPageVisibilityStatePayload,
+  type NewtabTabSnapshot,
+} from '@shared/internal-pages/contracts/chat'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
+import {
+  NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
+  NEWTAB_TAB_SNAPSHOT_CHANNEL,
+  sendNewtabSetDefaultBrowser,
+  type NewtabRecentProject,
+} from '@shared/internal-pages/newtab-commands'
+import {
+  sendChatSurfaceAttachProject,
+  sendChatSurfaceOpenUrl,
+  sendChatSurfaceOpenUrlInSplit,
+  sendChatSurfaceRemoveProject,
+  sendChatSurfaceSelectRecentProject,
+  sendChatSurfaceTerminalFocusChanged,
+} from '@shared/internal-pages/chat-surface-commands'
+import type {
+  BrowserShellRuntimeSelection,
+} from '@shared/chat/contracts'
+import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
+import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
+import {
+  PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+  clampPiCodexIntelligenceLevelForRuntimeModel,
+  clampPiCodexSpeedForRuntimeModel,
+  intelligenceOptionsForPiRuntimeModel,
+  shouldShowPiIntelligenceControl,
+  speedOptionsForPiRuntimeModel,
+} from '@shared/pi/codex-models'
+import {
+  PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
+  PI_CODEX_DEFAULT_SPEED,
+  isPiCodexIntelligenceLevel,
+  isPiCodexSpeed,
+} from '@shared/pi/codex-runtime-settings'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
+import { useSurfaceChatTurns } from './use-surface-chat-turns'
 import {
   applyInternalPagePrivateState,
   applyInternalPageTheme,
+  persistInternalPageAppearance,
   registerInternalPageThemeBootstrap,
 } from '@renderer/lib/internal-pages/theme'
 import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoundary'
-import NewTab from '../newtab/NewTab'
+import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortcuts-provider'
+import { useDocumentPasteWithin } from '@renderer/shared/hooks/use-document-paste-within'
+import {
+  ChatComposerCore,
+  ChatSurfaceCore,
+  type ChatComposerController,
+} from '@renderer/features/chat/components/chat-surface'
+import { usePlanReplyFlow } from '@renderer/features/chat/components/use-plan-reply-flow'
+import { AgentItemRenderer } from '@renderer/features/chat/components/agent-item-renderer'
+import { BrowserShellUserMessage } from '@renderer/features/chat/components/browser-shell-user-message'
+import { BrowserShellChatErrorBanner } from '@renderer/features/chat/components/chat-error-banner'
+import { CitationSourceProvider } from '@renderer/features/chat/components/citation-source-context'
+import {
+  TRANSPARENT_IMAGE_PLACEHOLDER,
+  buildAttachmentNote,
+  buildChatSurfaceAccentStyle,
+  buildChatSurfaceLayoutStyle,
+  buildModelChangeEvents,
+  buildPendingPermissionSurface,
+  buildProviderConnectionStatus,
+  buildUserMessageEntryRecords,
+  type UserMessageEntry,
+} from '@renderer/features/chat/components/chat-surface.helpers'
+import { useConversationSources } from '@renderer/features/chat/components/use-conversation-sources'
+import type { UserMessageAdapters } from '@renderer/features/chat/host/hooks/use-user-message-adapters'
+import type { BrowserShellChatEditorHandle } from '@renderer/features/chat/host/types'
+import {
+  ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES,
+  buildChatInputAttachmentFeature,
+  materializeImageAttachmentsForSend,
+  persistImageAttachmentDataUrls,
+  stripTransientAttachmentData,
+  useBrowserShellImageAttachments,
+  useBrowserShellMessageAttachmentPreviews,
+} from '@renderer/features/chat/input/browser-shell-image-attachments'
+import {
+  descriptorToTabAttachment,
+  extractMentionContextsFromJSON,
+  partitionMentionContexts,
+} from '@renderer/features/chat/input/browser-shell-mention-context'
+import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
+import type { BrowserShellMentionTab } from '@renderer/features/chat/input/browser-shell-mention-tabs'
+import { browserShellSkillSuggestionPluginKey } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
+import { browserTabMentionPluginKey } from '@renderer/features/chat/input/browser-shell-tab-mention-suggestion'
+import {
+  chatModeOptionsForProvider,
+  modelsForProvider,
+  modelsForRuntimeModel,
+} from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
+import { debugChatSend, warnChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
+import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/components/project-git-blocked-checkout-modal'
+import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
+import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/components/project-git-create-branch-modal'
+import {
+  ProjectTerminalDock,
+  type ProjectTerminalDockHandle,
+} from '@renderer/features/terminal/project-terminal-dock'
+import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
+import {
+  toRecentProjectWorkspaceOptions,
+  workspaceMetadataWithFallback,
+} from '@renderer/features/workspaces/lib/workspace-metadata'
+import { ProjectDropdown } from '../newtab/components/project-dropdown'
+import { ProjectGitBranchMenuPortal } from '../newtab/components/project-git-branch-menu-portal'
+import { logNewtabSplitDebug, summarizeDebugElement } from '../newtab/debug-log'
+import { SolLogoMark } from '../shared/SolLogoMark'
+import { useInternalPageMenuState } from '../shared/use-internal-page-menu-state'
+import { useProjectBranchWorkflow } from '../shared/use-project-branch-workflow'
+import { useNewtabSnapshot } from '../newtab/use-newtab-snapshot'
+import { useChatTitleRequest } from './use-chat-title-request'
+import {
+  loadChatPageState,
+  saveChatPageState,
+  type PersistedQueuedComposerMessage,
+} from './chat-page-state'
+import {
+  ChatRenderBenchmarkPage,
+  isChatRenderBenchmarkMode,
+} from './chat-render-benchmark'
+import {
+  getChatMessageText,
+  getConfirmedUserMessageIds,
+  isPendingUserMessageConfirmed,
+  type PendingUserMessage,
+} from './pending-user-message-reconciliation'
+import { installSolCoreSurfaceBrowserShellShim } from '@renderer/features/sol-core-surfaces/browser-shell-shim'
 import '@renderer/shared/styles/browser-shell.css'
 
 const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
+const DEFAULT_INTERNAL_CHAT_ACCENT = '#8ddfba'
+const INTERNAL_CHAT_TERMINAL_HEIGHT_PX = 240
+const EMPTY_CHAT_MESSAGES: readonly ChatMessage[] = []
+const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
+const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
+const BRANCH_TRIGGER_LABEL_FALLBACK = 'Choose a branch'
+const INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS = 8
+const INTERNAL_CHAT_BACKGROUND_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem'
+const INTERNAL_CHAT_VISIBLE_INITIAL_AGENT_TAIL_TURNS = 12
+const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_SIZE = 4
+const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_DELAY_MS = 80
+
+type DefaultBrowserPromptState = 'visible' | 'pending' | 'dismissed'
+type ChatProjectAttachment = NewtabTabSnapshot['projectAttachment']
+
+type ChatPageNewtabSnapshotHandlers = {
+  applyGlobalSnapshot: ReturnType<typeof useNewtabSnapshot>['applyGlobalSnapshot']
+  applyTabSnapshot: ReturnType<typeof useNewtabSnapshot>['applyTabSnapshot']
+}
+
+const DEFAULT_RUNTIME: BrowserShellRuntimeSelection = {
+  provider: 'pi',
+  model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+  intelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
+  speed: PI_CODEX_DEFAULT_SPEED,
+  agentExecutionMode: 'project',
+  chatMode: 'agent',
+  permissionMode: 'default',
+}
+
+function startComposerDropdownController(controller: ChatComposerController): ChatComposerController {
+  return {
+    ...controller,
+    showBranchDropdown: false,
+    providers: controller.providers
+      ? { ...controller.providers, openDirection: 'down' as const }
+      : controller.providers,
+    models: controller.models
+      ? { ...controller.models, openDirection: 'down' as const }
+      : controller.models,
+  }
+}
+
+function summarizeChatCommand(command: ChatPageCommand): Record<string, unknown> {
+  if (command.type === 'send' || command.type === 'steer') {
+    return {
+      type: command.type,
+      chatId: command.chatId,
+      clientMessageId: command.clientMessageId ?? null,
+      textLength: command.text.length,
+      hasHtmlContent: Boolean(command.htmlContent),
+      mentionContextCount: command.mentionContexts?.length ?? 0,
+      imageAttachmentCount: command.imageAttachments?.length ?? 0,
+      tabAttachmentCount: command.tabAttachments?.length ?? 0,
+      isResubmit: command.type === 'send' && Boolean(command.resubmit),
+      resubmitMessageIndex: command.type === 'send' ? command.resubmit?.messageIndex ?? null : null,
+    }
+  }
+  if (command.type === 'open-review-diff') {
+    return {
+      type: command.type,
+      chatId: command.chatId,
+      projectPath: command.projectPath,
+      projectLabel: command.projectLabel ?? null,
+      turnId: command.turnId ?? null,
+      initialFilePath: command.initialFilePath ?? null,
+      fileCount: command.files.length,
+      filePaths: command.files.map((file) => file.path).slice(0, 25),
+    }
+  }
+  if ('chatId' in command) {
+    return {
+      type: command.type,
+      chatId: command.chatId,
+    }
+  }
+  return { type: command.type }
+}
+
+function reviewDiffFilesForCommand(context: ChatFileChangeSummaryActionContext) {
+  return context.files.map((file) => ({
+    path: file.path,
+    additions: file.additions,
+    deletions: file.deletions,
+    ...(typeof file.displayDiffContent === 'string' ? { displayDiffContent: file.displayDiffContent } : {}),
+    ...(typeof file.diffContent === 'string' ? { diffContent: file.diffContent } : {}),
+    ...(typeof file.firstChangedLine === 'number' ? { firstChangedLine: file.firstChangedLine } : {}),
+  }))
+}
+
+function getProjectLabel(projectPath: string): string {
+  const normalized = projectPath.replace(/[\\/]+$/, '')
+  return normalized.split(/[\\/]/).pop() || projectPath
+}
+
+function hasProjectAttachment(attachment: ChatProjectAttachment | null | undefined): boolean {
+  return Boolean(attachment?.projectPath || attachment?.projectLabel)
+}
+
+function projectAttachmentFromChatContext(
+  context: ChatPageSnapshot['context'] | null | undefined,
+): ChatProjectAttachment | null {
+  const identity = context?.identity
+  const projectPath = identity?.projectPath?.trim() || null
+  const projectLabel = identity?.projectLabel?.trim() || null
+  if (!projectPath && !projectLabel) return null
+  return {
+    projectPath,
+    projectLabel,
+    workspaceKind: null,
+    workspaceId: null,
+    sourceProjectPath: null,
+  }
+}
 
 initSentryRenderer()
 registerInternalPageThemeBootstrap()
+installSolCoreSurfaceBrowserShellShim()
 
-document.documentElement.dataset.page = parseChatPageUrl(window.location.href) ? 'chat' : 'newtab'
+document.documentElement.dataset.page = 'chat'
 
-type PendingUserMessage = {
+type QueuedComposerMessage = {
   id: string
   text: string
-  createdAt: number
+  inputText: string
+  html: string
+  mentionContexts: MentionContextDescriptor[]
+  imageAttachments: ChatAttachment[]
 }
 
-type RenderedChatMessage = {
-  id: string
-  role: ChatMessage['role']
-  text: string
-  createdAt?: number
-  pending: boolean
+function queuedMessagesFromPersisted(
+  messages: readonly PersistedQueuedComposerMessage[],
+): QueuedComposerMessage[] {
+  return messages.map((message) => ({
+    id: message.id,
+    text: message.text,
+    inputText: message.inputText,
+    html: message.html,
+    mentionContexts: message.mentionContexts,
+    imageAttachments: message.imageAttachments,
+  }))
+}
+
+type SolCoreChatApi = {
+  sendCommand(command: ChatPageCommand): void
+  onSnapshot(listener: (snapshot: ChatPageSnapshot) => void): () => void
+}
+
+type BrowserShellTabMentionEditorHandle = BrowserShellChatEditorHandle & {
+  state?: Parameters<typeof browserTabMentionPluginKey.getState>[0]
+}
+
+type BrowserShellRichEditorHandle = BrowserShellChatEditorHandle & {
+  commands?: {
+    setContent?: (content: string, options?: { emitUpdate?: boolean }) => boolean
+    focus?: (position?: 'start' | 'end' | number) => boolean
+    blur?: () => boolean
+  }
+  view?: {
+    dom?: HTMLElement
+    focus?: () => void
+  }
+}
+
+function getSolCoreChatApi(): SolCoreChatApi | null {
+  const root = window as Window & {
+    chrome?: {
+      corona?: {
+        agent?: Partial<SolCoreChatApi>
+      }
+    }
+  }
+  const chat = root.chrome?.corona?.agent
+  if (
+    typeof chat?.sendCommand !== 'function' ||
+    typeof chat.onSnapshot !== 'function'
+  ) {
+    return null
+  }
+  return chat as SolCoreChatApi
 }
 
 function createClientMessageId(): string {
@@ -43,82 +341,391 @@ function createClientMessageId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-function getMessageText(message: ChatMessage): string {
-  const textParts: string[] = []
-  for (const part of message.parts ?? []) {
-    if (part?.type === 'text' && typeof (part as { text?: unknown }).text === 'string') {
-      textParts.push((part as { text: string }).text)
+function buildFallbackAgentRuns(messages: readonly ChatMessage[], isStreaming: boolean): AgentRunEntry[] {
+  let currentTurnIndex = -1
+  const runs: AgentRunEntry[] = []
+  messages.forEach((message, messageIndex) => {
+    if (message.role === 'user') {
+      currentTurnIndex += 1
+      return
     }
+    if (message.role !== 'assistant') return
+    const text = getChatMessageText(message).trim()
+    if (!text) return
+
+    const runId = typeof message.metadata?.runId === 'string'
+      ? message.metadata.runId
+      : `message-run-${message.id}`
+    const segmentId = typeof message.metadata?.callId === 'string'
+      ? message.metadata.callId
+      : `message-segment-${message.id}`
+    runs.push({
+      key: `message-run-${message.id}`,
+      runId,
+      turnIndex: Math.max(0, currentTurnIndex),
+      items: [
+        {
+          kind: 'assistant',
+          key: `message-assistant-${message.id}`,
+          runId,
+          segmentId,
+          text,
+          isFinal: !isStreaming || messageIndex < messages.length - 1,
+        },
+      ],
+    })
+  })
+  return runs
+}
+
+function pendingMessageToEntry(
+  message: PendingUserMessage,
+  index: number,
+  baseMessageIndex: number,
+  baseTurnIndex: number,
+): UserMessageEntry {
+  return {
+    key: message.clientMessageId,
+    turnIndex: baseTurnIndex + index,
+    messageIndex: baseMessageIndex + index,
+    text: message.htmlContent ?? message.displayText,
+    htmlContent: message.htmlContent,
+    contentAsHTML: Boolean(message.htmlContent),
+    providerId: message.providerId,
+    modelId: message.modelId,
+    sentAt: message.createdAt,
+    imageAttachments: message.imageAttachments,
   }
-  return textParts.join('\n')
 }
 
-function messageCreatedAt(message: ChatMessage): number | undefined {
-  const metadata = message.metadata as { createdAt?: unknown } | undefined
-  return typeof metadata?.createdAt === 'number' ? metadata.createdAt : undefined
+function buildTabAttachments(mentionContexts: readonly MentionContextDescriptor[]): BrowserTabAttachmentDescriptor[] {
+  const { tabMentions } = partitionMentionContexts(mentionContexts)
+  return tabMentions
+    .map((mention) => descriptorToTabAttachment(mention, { expandGroup: () => [] }))
+    .filter((attachment): attachment is BrowserTabAttachmentDescriptor => attachment !== null)
 }
 
-function ChatInternalPage({ chatId }: { chatId: string }) {
+function tabIdToMentionNumber(tabId: string, fallback: number): number {
+  const normalized = tabId.startsWith('tab:') ? tabId.slice('tab:'.length) : tabId
+  const parsed = Number.parseInt(normalized, 10)
+  return Number.isFinite(parsed) ? parsed : fallback
+}
+
+function useLatestValue<T>(value: T): React.MutableRefObject<T> {
+  const ref = React.useRef(value)
+  React.useEffect(() => {
+    ref.current = value
+  }, [value])
+  return ref
+}
+
+function getDocumentVisible(): boolean {
+  return typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
+}
+
+function clearEditorContent(editor: BrowserShellChatEditorHandle | null): void {
+  const richEditor = editor as BrowserShellRichEditorHandle | null
+  richEditor?.commands?.setContent?.('', { emitUpdate: false })
+}
+
+function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const [snapshot, setSnapshot] = React.useState<ChatPageSnapshot | null>(null)
   const [draft, setDraft] = React.useState('')
   const [showMissingChat, setShowMissingChat] = React.useState(false)
   const [pendingUserMessages, setPendingUserMessages] = React.useState<PendingUserMessage[]>([])
+  const [queuedMessages, setQueuedMessages] = React.useState<QueuedComposerMessage[]>([])
+  const [dismissedErrorMessage, setDismissedErrorMessage] = React.useState<string | null>(null)
+  const [profileColorHex, setProfileColorHex] = React.useState(DEFAULT_INTERNAL_CHAT_ACCENT)
+  const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
+  const [terminalHeightPx, setTerminalHeightPx] = React.useState(INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
+  const [defaultBrowserPromptState, setDefaultBrowserPromptState] =
+    React.useState<DefaultBrowserPromptState>('visible')
+  const [isStartTransitioning, setIsStartTransitioning] = React.useState(false)
+  const [hostVisibilityState, setHostVisibilityState] =
+    React.useState<ChatPageVisibilityStatePayload | null>(null)
   const dispatchedSeedRef = React.useRef<string | null>(null)
-  const { post } = useContentViewPage(CHAT_PAGE, {
+  const draftHydratedRef = React.useRef(false)
+  const didAutoFocusComposerRef = React.useRef(false)
+  const startTransitionTimerRef = React.useRef<number | null>(null)
+  const skipNextPageStatePersistRef = React.useRef(false)
+  const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
+  const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
+  const inputShellRef = React.useRef<HTMLDivElement | null>(null)
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null)
+  const projectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
+  const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
+  const newtabSnapshotHandlersRef = React.useRef<ChatPageNewtabSnapshotHandlers | null>(null)
+  const projectBranchesUpdatedRef = React.useRef<((payload: ProjectGitStatusResponse) => void) | null>(null)
+  const attachments = useBrowserShellImageAttachments()
+  const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useInternalPageMenuState()
+  const logProjectTriggerEvent = React.useCallback((
+    event: React.MouseEvent<HTMLButtonElement> | React.PointerEvent<HTMLButtonElement>,
+  ) => {
+    logNewtabSplitDebug('internal-chat-project-trigger', 'H9', event.type, {
+      activeMenu,
+      portalOwnerId,
+      button: 'button' in event ? event.button : null,
+      clientX: Math.round(event.clientX),
+      clientY: Math.round(event.clientY),
+      isTrusted: event.nativeEvent.isTrusted,
+      target: summarizeDebugElement(event.target),
+      currentTarget: summarizeDebugElement(event.currentTarget),
+      elementFromPoint: summarizeDebugElement(document.elementFromPoint(event.clientX, event.clientY)),
+      trigger: summarizeDebugElement(projectTriggerRef.current),
+    })
+  }, [activeMenu, portalOwnerId])
+
+  const focusChatInput = React.useCallback(() => {
+    const focusInput = () => {
+      const editor = editorRef.current as BrowserShellRichEditorHandle | null
+      editor?.commands?.focus?.('end')
+      editor?.view?.focus?.()
+      editor?.view?.dom?.focus?.()
+      inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror')?.focus()
+    }
+    window.requestAnimationFrame(() => {
+      focusInput()
+      window.setTimeout(focusInput, 0)
+    })
+  }, [])
+
+  const closeTerminalAndFocusChatInput = React.useCallback(() => {
+    setIsTerminalOpen(false)
+    focusChatInput()
+  }, [focusChatInput])
+
+  const toggleTerminal = React.useCallback(() => {
+    closeMenu()
+    setIsTerminalOpen((current) => {
+      const next = !current
+      if (next) {
+        const editor = editorRef.current as BrowserShellRichEditorHandle | null
+        editor?.commands?.blur?.()
+        window.getSelection()?.removeAllRanges()
+      } else {
+        focusChatInput()
+      }
+      return next
+    })
+  }, [closeMenu, focusChatInput])
+  const toggleTerminalRef = useLatestValue(toggleTerminal)
+
+  const { info, post, bridge } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': ({ theme }) => {
       applyInternalPageTheme(theme)
     },
-    'profiles:updated': ({ offTheRecord }) => {
+    'profiles:updated': ({ colorHex, offTheRecord }) => {
+      if (typeof colorHex === 'string' && colorHex.trim()) {
+        setProfileColorHex(colorHex)
+        persistInternalPageAppearance({ colorHex })
+      }
       applyInternalPagePrivateState(offTheRecord === true)
     },
-    'chat:snapshot': (payload) => {
-      if (payload.route.chatId !== chatId) return
-      setSnapshot(payload)
-      if (payload.composer?.draft) {
-        setDraft((current) => current || payload.composer?.draft || '')
-      }
+    'chat:toggle-terminal': () => {
+      toggleTerminalRef.current()
+    },
+    'chat:visibility-state': (payload) => {
+      setHostVisibilityState(payload)
+    },
+    'newtab:toggle-terminal': () => {
+      toggleTerminalRef.current()
+    },
+    'terminal:new-tab': () => {
+      terminalDockRef.current?.newTerminal()
+    },
+    'terminal:close-tab': () => {
+      terminalDockRef.current?.closeActiveTerminalTab()
+    },
+    'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
+      console.info('[internal-chat:default-browser] status', { isDefault, canPrompt })
+      setDefaultBrowserPromptState((current) => {
+        if (isDefault || !canPrompt) return 'dismissed'
+        if (current === 'pending') return 'visible'
+        return current
+      })
+    },
+    [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: (payload) => {
+      newtabSnapshotHandlersRef.current?.applyGlobalSnapshot(payload)
+    },
+    [NEWTAB_TAB_SNAPSHOT_CHANNEL]: (payload) => {
+      newtabSnapshotHandlersRef.current?.applyTabSnapshot(payload)
+    },
+    'project-branches:updated': (payload) => {
+      projectBranchesUpdatedRef.current?.(payload)
     },
   })
+  const isInternalChatPageVisible = hostVisibilityState
+    ? hostVisibilityState.pageVisible
+    : !bridge && getDocumentVisible()
 
-  React.useEffect(() => {
-    post('chat:command', { type: 'ready', chatId })
-  }, [chatId, post])
+  const handleTerminalFocusChange = React.useCallback((focused: boolean) => {
+    sendChatSurfaceTerminalFocusChanged(post, focused)
+  }, [post])
 
+  const {
+    global: newtabGlobalSnapshot,
+    tab: newtabTabSnapshot,
+    setProjectAttachment,
+    applyGlobalSnapshot,
+    applyTabSnapshot,
+  } = useNewtabSnapshot(info)
+  newtabSnapshotHandlersRef.current = { applyGlobalSnapshot, applyTabSnapshot }
+
+  const postChatCommand = React.useCallback((command: ChatPageCommand) => {
+    const chatApi = getSolCoreChatApi()
+    debugChatSend('internal-page:post-command', {
+      ...summarizeChatCommand(command),
+      transport: chatApi ? 'chrome.corona.agent' : 'contentViewPage',
+      pageUrl: window.location.href,
+    })
+    if (chatApi) {
+      chatApi.sendCommand(command)
+      return
+    }
+    post('chat:command', command)
+  }, [post])
+
+  const requestChatTitle = useChatTitleRequest({ chatId, snapshot, postChatCommand })
+
+  const restoreStoredPageState = React.useCallback((nextChatId: string | null) => {
+    skipNextPageStatePersistRef.current = true
+    if (!nextChatId) {
+      attachments.clearAttachments()
+      setQueuedMessages([])
+      setDraft('')
+      setIsTerminalOpen(false)
+      setTerminalHeightPx(INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
+      setDismissedErrorMessage(null)
+      draftHydratedRef.current = false
+      return
+    }
+
+    const stored = loadChatPageState(nextChatId)
+    const storedDraft = stored?.composer.draft ?? ''
+    setQueuedMessages(queuedMessagesFromPersisted(stored?.composer.queuedMessages ?? []))
+    setDraft(storedDraft)
+    setIsTerminalOpen(stored?.ui.terminalOpen ?? false)
+    setTerminalHeightPx(stored?.ui.terminalHeightPx ?? INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
+    setDismissedErrorMessage(stored?.ui.dismissedErrorMessage ?? null)
+    draftHydratedRef.current = Boolean(storedDraft)
+    attachments.clearAttachments()
+    if (stored?.composer.imageAttachments.length) {
+      void attachments.restoreAttachments(stored.composer.imageAttachments)
+    }
+    if (storedDraft) {
+      postChatCommand({ type: 'set-draft', chatId: nextChatId, value: storedDraft })
+    }
+  }, [attachments, postChatCommand])
+
+  const previousChatIdRef = React.useRef<string | null>(null)
   React.useEffect(() => {
+    const previousChatId = previousChatIdRef.current
+    previousChatIdRef.current = chatId
+    const isInitialResolvedChat = previousChatId === null && chatId !== null
+    if (isInitialResolvedChat) {
+      setShowMissingChat(false)
+      setDismissedErrorMessage(null)
+      restoreStoredPageState(chatId)
+      return
+    }
+    if (previousChatId === chatId) return
+
+    setSnapshot(null)
     setShowMissingChat(false)
+    setPendingUserMessages([])
+    restoreStoredPageState(chatId)
+  }, [chatId, restoreStoredPageState])
+
+  React.useEffect(() => {
+    const chatApi = getSolCoreChatApi()
+    if (!chatApi) return undefined
+    return chatApi.onSnapshot((payload) => {
+      if (chatId && payload.route.chatId !== chatId) return
+      setSnapshot(payload)
+      if (!draftHydratedRef.current && typeof payload.composer?.draft === 'string') {
+        draftHydratedRef.current = true
+        setDraft((current) => current || payload.composer?.draft || '')
+      }
+    })
   }, [chatId])
 
-  const submitText = React.useCallback((value: string, options?: { htmlContent?: string }) => {
-    const trimmed = value.trim()
-    if (!chatId || !trimmed || snapshot?.session?.isStreaming) return
-    const clientMessageId = createClientMessageId()
-    setPendingUserMessages((current) => [
-      ...current,
-      {
-        id: clientMessageId,
-        text: trimmed,
-        createdAt: Date.now(),
-      },
-    ])
-    setDraft('')
-    post('chat:command', {
-      type: 'send',
-      chatId,
-      clientMessageId,
-      text: trimmed,
-      ...(options?.htmlContent ? { htmlContent: options.htmlContent } : {}),
-    })
-  }, [chatId, post, snapshot?.session?.isStreaming])
+  React.useEffect(() => () => {
+    if (startTransitionTimerRef.current !== null) {
+      window.clearTimeout(startTransitionTimerRef.current)
+    }
+    document.documentElement.removeAttribute('data-internal-chat-start-transition')
+    document.documentElement.style.removeProperty('--internal-chat-first-message-offset-y')
+  }, [])
 
   React.useEffect(() => {
-    const seed = snapshot?.composer?.pendingSeed
-    const key = seed && chatId ? `${chatId}:${seed.prompt}:${seed.htmlContent ?? ''}` : null
-    if (!seed || !key || dispatchedSeedRef.current === key) return
-    dispatchedSeedRef.current = key
-    submitText(seed.prompt, { htmlContent: seed.htmlContent })
-  }, [chatId, snapshot?.composer?.pendingSeed, submitText])
+    postChatCommand({ type: 'ready', chatId })
+  }, [chatId, postChatCommand])
+
+  React.useEffect(() => {
+    post('newtab:default-browser-status-request', {})
+  }, [post])
 
   const state = snapshot?.route ?? null
+  const resolvedChatId = snapshot?.route.chatId ?? chatId
+  const context = snapshot?.context
+  const contextProjectAttachment = React.useMemo(
+    () => projectAttachmentFromChatContext(context),
+    [context],
+  )
+  const surfaceProjectAttachment = React.useMemo<ChatProjectAttachment | null>(() => {
+    const project = snapshot?.surface?.project
+    if (!project || !hasProjectAttachment(project)) return null
+    return project
+  }, [snapshot?.surface?.project])
+  const projectAttachment = React.useMemo<ChatProjectAttachment>(
+    () => surfaceProjectAttachment
+      ?? (hasProjectAttachment(newtabTabSnapshot.projectAttachment)
+      ? newtabTabSnapshot.projectAttachment
+      : contextProjectAttachment ?? newtabTabSnapshot.projectAttachment),
+    [contextProjectAttachment, newtabTabSnapshot.projectAttachment, surfaceProjectAttachment],
+  )
+  const surfaceGit = snapshot?.surface?.git
+  const recentProjects = newtabGlobalSnapshot.recentProjects
+  const hasAttachedProject = hasProjectAttachment(projectAttachment)
+  const projectAttachmentPath = projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
+    ? null
+    : projectAttachment.projectPath
+  const composerProjectPath = projectAttachmentPath ?? context?.identity.projectPath ?? null
+  const branchWorkflowProjectPath = composerProjectPath
+    ?? (hasAttachedProject ? NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH : null)
+  const {
+    branchOptions,
+    branchNames,
+    pendingBranchName,
+    branchError,
+    createBranchOpen,
+    newBranchName,
+    blockedCheckout,
+    isCommitModalOpen,
+    isCommitting,
+    commitError,
+    currentBranch,
+    isCreatingBranch,
+    setNewBranchName,
+    handleProjectBranchesUpdated,
+    resetProjectBranches,
+    refreshBranches,
+    selectBranch,
+    openCreateBranch,
+    closeCreateBranch,
+    submitCreateBranch,
+    openCommitFlow,
+    closeBlockedCheckout,
+    commitAndSwitchBranch,
+  } = useProjectBranchWorkflow({
+    projectPath: branchWorkflowProjectPath,
+    post,
+    isBranchMenuOpen: activeMenu === 'branch',
+    closeMenu,
+    surface: 'chat',
+  })
+  projectBranchesUpdatedRef.current = handleProjectBranchesUpdated
+
   React.useEffect(() => {
     if (state?.exists !== false) {
       setShowMissingChat(false)
@@ -129,127 +736,1335 @@ function ChatInternalPage({ chatId }: { chatId: string }) {
     return () => window.clearTimeout(id)
   }, [state?.exists])
 
-  const renderedMessages = React.useMemo(() => {
-    const confirmedMessages = snapshot?.session?.messages ?? []
-    const confirmedTexts = new Set<string>()
-    const messages: RenderedChatMessage[] = []
-    for (const message of confirmedMessages) {
-      const text = getMessageText(message)
-      if (!text.trim()) continue
-      if (message.role === 'user') confirmedTexts.add(text)
-      messages.push({
-        id: message.id,
-        role: message.role,
-        text,
-        createdAt: messageCreatedAt(message),
-        pending: false,
-      })
-    }
-    for (const message of pendingUserMessages) {
-      if (confirmedTexts.has(message.text)) continue
-      messages.push({
-        id: message.id,
-        role: 'user',
-        text: message.text,
-        createdAt: message.createdAt,
-        pending: true,
-      })
-    }
-    return messages
-  }, [pendingUserMessages, snapshot?.session?.messages])
+  const runtime = snapshot?.runtime ?? DEFAULT_RUNTIME
+  const capabilities = context?.capabilities ?? {}
+  const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES
+  const persistedComposerImageAttachments = React.useMemo(
+    () => stripTransientAttachmentData(attachments.attachments.map((attachment) => attachment.metadata)),
+    [attachments.attachments],
+  )
 
-  if (!snapshot || (state?.exists === false && !showMissingChat)) {
-    return <main className="internal-chat-page internal-chat-page--transition" aria-busy="true" />
+  React.useEffect(() => {
+    if (!resolvedChatId) return
+    if (skipNextPageStatePersistRef.current) {
+      skipNextPageStatePersistRef.current = false
+      return
+    }
+    saveChatPageState(resolvedChatId, {
+      composer: {
+        draft,
+        queuedMessages,
+        imageAttachments: persistedComposerImageAttachments,
+      },
+      ui: {
+        terminalOpen: isTerminalOpen,
+        terminalHeightPx,
+        dismissedErrorMessage,
+      },
+    })
+  }, [
+    dismissedErrorMessage,
+    draft,
+    isTerminalOpen,
+    persistedComposerImageAttachments,
+    queuedMessages,
+    resolvedChatId,
+    terminalHeightPx,
+  ])
+
+  const confirmedClientMessageIds = React.useMemo(
+    () => getConfirmedUserMessageIds(confirmedMessages),
+    [confirmedMessages],
+  )
+
+  React.useEffect(() => {
+    setPendingUserMessages((current) =>
+      current.filter((message) => !isPendingUserMessageConfirmed(message, confirmedClientMessageIds)),
+    )
+  }, [confirmedClientMessageIds])
+
+  const userMessageEntries = React.useMemo(() => {
+    const records = buildUserMessageEntryRecords(confirmedMessages)
+    const entries = records.map((record) => record.entry)
+    const pendingEntries = pendingUserMessages
+      .filter((message) => !isPendingUserMessageConfirmed(message, confirmedClientMessageIds))
+      .map((message, index) => pendingMessageToEntry(
+        message,
+        index,
+        confirmedMessages.length,
+        entries.length,
+      ))
+    return [...entries, ...pendingEntries]
+  }, [confirmedMessages, confirmedClientMessageIds, pendingUserMessages])
+
+  const modelOptions = React.useMemo(() => modelsForRuntimeModel(runtime.model), [runtime.model])
+  const intelligenceOptions = React.useMemo(
+    () => intelligenceOptionsForPiRuntimeModel(runtime.model),
+    [runtime.model],
+  )
+  const speedOptions = React.useMemo(
+    () => speedOptionsForPiRuntimeModel(runtime.model),
+    [runtime.model],
+  )
+  const showIntelligence = shouldShowPiIntelligenceControl(runtime.model)
+  const showSpeed = speedOptions.some((option) => option.id === 'fast')
+  const modelChangeEvents = React.useMemo(
+    () => buildModelChangeEvents(userMessageEntries),
+    [userMessageEntries],
+  )
+
+  // The surface owns its own reducer and subscribes directly to the raw turn
+  // event stream (relayed by the host, fanned out by main). This decouples live
+  // rendering from the host pushing a reduced snapshot — the dependency that
+  // froze streaming whenever the host stopped painting. The host snapshot's
+  // agentRuns is only a back-compat fallback for older host bundles.
+  const surfaceTurns = useSurfaceChatTurns(
+    resolvedChatId,
+    snapshot?.session?.activeTurnId ?? null,
+    snapshot?.context?.identity.sessionId ?? null,
+    snapshot?.session?.activeTurnIndex ?? null,
+  )
+  const liveAgentRuns = surfaceTurns.agentRuns.length > 0
+    ? surfaceTurns.agentRuns
+    : (snapshot?.session?.agentRuns ?? EMPTY_AGENT_RUNS)
+  const isStreaming = surfaceTurns.isStreaming || snapshot?.session?.isStreaming === true
+  const fallbackAgentRuns = React.useMemo(
+    () => buildFallbackAgentRuns(confirmedMessages, isStreaming),
+    [confirmedMessages, isStreaming],
+  )
+  const surfaceAgentRuns = liveAgentRuns.length > 0 ? liveAgentRuns : fallbackAgentRuns
+  const pendingPermissionSurface = React.useMemo(
+    () => isInternalChatPageVisible
+      ? buildPendingPermissionSurface(surfaceAgentRuns)
+      : {
+          pendingPermissionItem: null,
+          transcriptAgentRuns: surfaceAgentRuns,
+        },
+    [isInternalChatPageVisible, surfaceAgentRuns],
+  )
+  const transcriptAgentRuns = pendingPermissionSurface.transcriptAgentRuns
+  const transcriptIsStreaming = isInternalChatPageVisible ? isStreaming : false
+  const transcriptRenderWindow = !isInternalChatPageVisible &&
+    userMessageEntries.length > INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS
+    ? {
+        maxTurnGroups: INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS,
+        label: `${userMessageEntries.length - INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS} older turns not mounted while this chat is in the background.`,
+      }
+    : undefined
+  const deferHistoricalAgentContent = isInternalChatPageVisible &&
+    userMessageEntries.length > INTERNAL_CHAT_VISIBLE_INITIAL_AGENT_TAIL_TURNS
+    ? {
+        initialTailTurnGroups: INTERNAL_CHAT_VISIBLE_INITIAL_AGENT_TAIL_TURNS,
+        batchSize: INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_SIZE,
+        batchDelayMs: INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_DELAY_MS,
+      }
+    : undefined
+  const suspendAgentContent = isInternalChatPageVisible
+    ? undefined
+    : { placeholderMinHeight: INTERNAL_CHAT_BACKGROUND_AGENT_PLACEHOLDER_MIN_HEIGHT }
+  const citationSources = useConversationSources(snapshot?.conversation?.id ?? resolvedChatId)
+  const messageAttachmentPreviewUrls = useBrowserShellMessageAttachmentPreviews(confirmedMessages)
+  const providerConnectionStatus = React.useMemo(() => buildProviderConnectionStatus(null), [])
+  const visibleError = React.useMemo(() => {
+    const errorMessage = snapshot?.session?.errorMessage?.trim()
+    if (!errorMessage || dismissedErrorMessage === errorMessage) return null
+    return new Error(errorMessage)
+  }, [dismissedErrorMessage, snapshot?.session?.errorMessage])
+  // While an existing conversation is still resolving — we have a chat id (from
+  // the URL) but the host snapshot hasn't arrived yet — don't flash the new-chat
+  // hero; it would briefly replace the chat on every reload. A chat with no id
+  // yet is a genuine new chat and should show the start surface immediately.
+  const isResolvingExistingChat = snapshot === null && Boolean(resolvedChatId)
+  const isStartSurface = (
+    !isResolvingExistingChat
+    && state?.exists !== false
+    && userMessageEntries.length === 0
+    && transcriptAgentRuns.length === 0
+    && !isStreaming
+    && !visibleError
+    && !pendingPermissionSurface.pendingPermissionItem
+  )
+  const shouldUseStartComposerController = isStartSurface || isStartTransitioning
+  const shouldRenderStartComposerControls = isStartSurface || (isStartTransitioning && hasAttachedProject)
+  const attachedRecentProject = React.useMemo(
+    () => recentProjects.find((project) => project.path === projectAttachmentPath) ?? null,
+    [projectAttachmentPath, recentProjects],
+  )
+  const projectAttachmentWorkspace = React.useMemo(
+    () => workspaceMetadataWithFallback(projectAttachment, attachedRecentProject),
+    [attachedRecentProject, projectAttachment],
+  )
+  const composerProjectLabel = projectAttachment.projectLabel
+    ?? context?.identity.projectLabel
+    ?? (composerProjectPath ? getProjectLabel(composerProjectPath) : null)
+  const projectPath = composerProjectPath
+  const projectLabel = composerProjectLabel ?? (projectPath ? undefined : 'Home')
+  const conversationId = snapshot?.conversation?.id ?? resolvedChatId
+  const scopeId = snapshot?.conversation?.scopeId ?? context?.identity.scopeId ?? conversationId ?? 'new-chat'
+  const browserTabId = snapshot?.conversation?.browserTabId ?? context?.identity.browserTabId
+  const projectTriggerLabel = composerProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
+  const composerBranchName = currentBranch ?? surfaceGit?.currentBranch ?? null
+  const branchTriggerLabel = composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
+  const showBranchControl = hasAttachedProject
+  const canOpenReviewDiff = Boolean(conversationId && projectPath)
+
+  React.useEffect(() => {
+    const latestRun = transcriptAgentRuns[transcriptAgentRuns.length - 1]
+    debugChatSend('review-diff:handler-state', {
+      chatId: conversationId ?? null,
+      projectPath,
+      projectLabel: projectLabel ?? null,
+      enabled: canOpenReviewDiff,
+      disabledReason: canOpenReviewDiff
+        ? null
+        : !conversationId
+          ? 'missing-conversation-id'
+          : 'missing-project-path',
+      isStreaming,
+      transcriptAgentRunCount: transcriptAgentRuns.length,
+      latestRunId: latestRun?.runId ?? null,
+      latestTurnId: latestRun?.turnId ?? null,
+      latestItemCount: latestRun?.items.length ?? 0,
+    })
+  }, [
+    canOpenReviewDiff,
+    conversationId,
+    isStreaming,
+    projectLabel,
+    projectPath,
+    transcriptAgentRuns,
+  ])
+
+  const handleReviewFileChanges = React.useCallback((context: ChatFileChangeSummaryActionContext) => {
+    const turnId = context.turnId ?? context.run.turnId ?? null
+    const files = reviewDiffFilesForCommand(context)
+    debugChatSend('review-diff:click', {
+      chatId: conversationId ?? null,
+      projectPath,
+      projectLabel: projectLabel ?? null,
+      canOpenReviewDiff,
+      disabledReason: canOpenReviewDiff
+        ? null
+        : !conversationId
+          ? 'missing-conversation-id'
+          : 'missing-project-path',
+      runId: context.run.runId,
+      turnId,
+      selectedFilePath: context.selectedFilePath ?? null,
+      fileCount: files.length,
+      filePaths: files.map((file) => file.path).slice(0, 25),
+      additions: context.additions,
+      deletions: context.deletions,
+    })
+    if (!conversationId || !projectPath) return
+    postChatCommand({
+      type: 'open-review-diff',
+      chatId: conversationId,
+      projectPath,
+      projectLabel: projectLabel ?? null,
+      turnId,
+      initialFilePath: context.selectedFilePath ?? null,
+      files,
+    })
+  }, [
+    canOpenReviewDiff,
+    conversationId,
+    postChatCommand,
+    projectLabel,
+    projectPath,
+  ])
+
+  const handleAttachProject = React.useCallback(() => {
+    sendChatSurfaceAttachProject(post)
+    closeMenu()
+  }, [closeMenu, post])
+
+  const handleRemoveProject = React.useCallback(() => {
+    setProjectAttachment({
+      projectPath: null,
+      projectLabel: null,
+      workspaceKind: null,
+      workspaceId: null,
+      sourceProjectPath: null,
+    })
+    resetProjectBranches({ closeCreateBranch: true })
+    sendChatSurfaceRemoveProject(post)
+    closeMenu()
+  }, [closeMenu, post, resetProjectBranches, setProjectAttachment])
+
+  const handleSelectRecentProject = React.useCallback(
+    (project: NewtabRecentProject) => {
+      const workspaceOptions = toRecentProjectWorkspaceOptions(project)
+      setProjectAttachment({
+        projectPath: project.path,
+        projectLabel: project.name,
+        workspaceKind: workspaceOptions.kind ?? null,
+        workspaceId: workspaceOptions.workspaceId ?? null,
+        sourceProjectPath: workspaceOptions.sourceProjectPath ?? null,
+      })
+      sendChatSurfaceSelectRecentProject(post, {
+        path: project.path,
+        label: project.name,
+        ...workspaceOptions,
+      })
+      closeMenu()
+    },
+    [closeMenu, post, setProjectAttachment],
+  )
+
+  const toggleBranchMenu = React.useCallback(() => {
+    refreshBranches()
+    toggleMenu('branch')
+  }, [refreshBranches, toggleMenu])
+
+  const mentionTabs = React.useMemo<BrowserShellMentionTab[]>(() => {
+    const activeTabId = context?.currentBrowserTab?.tabId
+    return (context?.openBrowserTabs ?? []).map((tab, index) => ({
+      tabId: tabIdToMentionNumber(tab.tabId, index + 1),
+      title: tab.title?.trim() || tab.url || `Tab ${index + 1}`,
+      url: tab.url || '',
+      favicon: tab.favicon,
+      active: tab.tabId === activeTabId,
+    }))
+  }, [context?.currentBrowserTab?.tabId, context?.openBrowserTabs])
+  const mentionTabsRef = useLatestValue(mentionTabs)
+  const inputExtensions = React.useMemo(
+    () => createBrowserShellChatInputExtensions({
+      getMentionTabs: () => mentionTabsRef.current,
+    }),
+    [mentionTabsRef],
+  )
+
+  const getMentionContexts = React.useCallback((): MentionContextDescriptor[] => {
+    try {
+      return extractMentionContextsFromJSON(editorRef.current?.getJSON())
+    } catch {
+      return []
+    }
+  }, [])
+
+  const updateDraft = React.useCallback((value: string) => {
+    draftHydratedRef.current = true
+    setDraft(value)
+    if (!resolvedChatId) return
+    postChatCommand({ type: 'set-draft', chatId: resolvedChatId, value })
+  }, [postChatCommand, resolvedChatId])
+
+  const beginStartTransition = React.useCallback(() => {
+    const frameRect = inputShellRef.current?.getBoundingClientRect()
+    const firstMessageOffsetY = frameRect
+      ? Math.max(120, Math.min(360, Math.round(frameRect.top - 72)))
+      : 200
+
+    document.documentElement.setAttribute('data-internal-chat-start-transition', 'true')
+    document.documentElement.style.setProperty('--internal-chat-first-message-offset-y', `${firstMessageOffsetY}px`)
+    setIsStartTransitioning(true)
+
+    if (startTransitionTimerRef.current !== null) {
+      window.clearTimeout(startTransitionTimerRef.current)
+    }
+    startTransitionTimerRef.current = window.setTimeout(() => {
+      startTransitionTimerRef.current = null
+      setIsStartTransitioning(false)
+      document.documentElement.removeAttribute('data-internal-chat-start-transition')
+      document.documentElement.style.removeProperty('--internal-chat-first-message-offset-y')
+    }, 700)
+  }, [])
+
+  const submitContent = React.useCallback(async (
+    content: { text: string; html: string },
+    options: {
+      mentionContexts?: MentionContextDescriptor[]
+      imageAttachments?: ChatAttachment[]
+      htmlContent?: string
+      resubmit?: {
+        messageIndex: number
+      }
+    } = {},
+  ) => {
+    debugChatSend('internal-page:submit-content', {
+      chatId: resolvedChatId,
+      isStreaming,
+      textLength: content.text.length,
+      htmlLength: content.html.length,
+      isResubmit: Boolean(options.resubmit),
+      resubmitMessageIndex: options.resubmit?.messageIndex ?? null,
+      seededImageAttachmentCount: options.imageAttachments?.length ?? 0,
+      liveImageAttachmentCount: attachments.attachments.length,
+    })
+    if (isStreaming) {
+      warnChatSend('internal-page:submit-blocked', {
+        chatId: resolvedChatId || null,
+        isStreaming,
+      })
+      return
+    }
+
+    const trimmed = content.text.trim()
+    let liveAttachments: ChatAttachment[]
+    try {
+      liveAttachments = await materializeImageAttachmentsForSend(attachments.attachments)
+    } catch (error) {
+      warnChatSend('internal-page:materialize-attachments-failed', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+      throw error
+    }
+    const seededAttachments = await persistImageAttachmentDataUrls(options.imageAttachments ?? [])
+    const imageAttachments = [...liveAttachments, ...seededAttachments]
+    const imageAttachmentMetadata = stripTransientAttachmentData(imageAttachments)
+    const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
+    const combinedMessage = [trimmed, attachmentNote].filter(Boolean).join('\n\n')
+    if (!combinedMessage) {
+      warnChatSend('internal-page:submit-empty-after-normalize', {
+        chatId: resolvedChatId,
+        liveAttachmentCount: liveAttachments.length,
+        seededAttachmentCount: seededAttachments.length,
+      })
+      return
+    }
+
+    const mentionContexts = options.mentionContexts ?? getMentionContexts()
+    const tabAttachments = buildTabAttachments(mentionContexts)
+    const htmlContent = (options.htmlContent ?? content.html).trim() || undefined
+    const displayText = trimmed || attachmentNote || 'Attachment'
+    if (!resolvedChatId) {
+      if (isStartSurface) {
+        beginStartTransition()
+      }
+      updateDraft('')
+      clearEditorContent(editorRef.current)
+      attachments.clearAttachments()
+      post('newtab:start-chat', {
+        prompt: combinedMessage,
+        runtime: {
+          provider: runtime.provider,
+          model: runtime.model,
+          intelligenceLevel: runtime.intelligenceLevel,
+          speed: runtime.speed,
+          permissionMode: runtime.permissionMode,
+          chatMode: runtime.chatMode,
+        },
+        ...(mentionContexts.length ? { mentionContexts } : {}),
+        ...(htmlContent ? { htmlContent } : {}),
+        ...(imageAttachments.length ? { imageAttachments } : {}),
+      })
+      return
+    }
+
+    const clientMessageId = createClientMessageId()
+    debugChatSend('internal-page:submit-prepared', {
+      chatId: resolvedChatId,
+      clientMessageId,
+      combinedTextLength: combinedMessage.length,
+      displayTextLength: displayText.length,
+      hasHtmlContent: Boolean(htmlContent),
+      mentionContextCount: mentionContexts.length,
+      imageAttachmentCount: imageAttachments.length,
+      tabAttachmentCount: tabAttachments.length,
+      provider: runtime.provider,
+      model: runtime.model,
+      isResubmit: Boolean(options.resubmit),
+      resubmitMessageIndex: options.resubmit?.messageIndex ?? null,
+    })
+
+    if (isStartSurface) {
+      beginStartTransition()
+    }
+    if (options.resubmit) {
+      debugChatSend('internal-page:resubmit-prepared', {
+        chatId: resolvedChatId,
+        clientMessageId,
+        messageIndex: options.resubmit.messageIndex,
+        confirmedMessageCount: confirmedMessages.length,
+        confirmedUserCount: confirmedMessages.filter((message) => message.role === 'user').length,
+      })
+      setPendingUserMessages([])
+    } else {
+      setPendingUserMessages((current) => [
+        ...current,
+        {
+          clientMessageId,
+          displayText,
+          htmlContent,
+          createdAt: Date.now(),
+          imageAttachments: imageAttachmentMetadata,
+          providerId: runtime.provider,
+          modelId: runtime.model,
+        },
+      ])
+    }
+    updateDraft('')
+    clearEditorContent(editorRef.current)
+    attachments.clearAttachments()
+    requestChatTitle(combinedMessage)
+    postChatCommand({
+      type: 'send',
+      chatId: resolvedChatId,
+      clientMessageId,
+      text: combinedMessage,
+      ...(htmlContent ? { htmlContent } : {}),
+      ...(mentionContexts.length ? { mentionContexts } : {}),
+      ...(imageAttachments.length ? { imageAttachments } : {}),
+      ...(tabAttachments.length ? { tabAttachments } : {}),
+      ...(options.resubmit ? { resubmit: options.resubmit } : {}),
+    })
+  }, [
+    attachments,
+    confirmedMessages,
+    getMentionContexts,
+    beginStartTransition,
+    isStreaming,
+    isStartSurface,
+    postChatCommand,
+    post,
+    requestChatTitle,
+    resolvedChatId,
+    runtime.chatMode,
+    runtime.intelligenceLevel,
+    runtime.model,
+    runtime.permissionMode,
+    runtime.provider,
+    runtime.speed,
+    updateDraft,
+  ])
+
+  const submitText = React.useCallback((
+    value: string,
+    options?: {
+      htmlContent?: string
+      mentionContexts?: MentionContextDescriptor[]
+      imageAttachments?: ChatAttachment[]
+      resubmit?: {
+        messageIndex: number
+      }
+    },
+  ) => {
+    void submitContent(
+      { text: value, html: options?.htmlContent ?? '' },
+      options,
+    )
+  }, [submitContent])
+
+  const planReplyActiveConversation = React.useMemo(() => ({
+    browserTabId: typeof browserTabId === 'number' ? browserTabId : -1,
+    scopeId,
+    conversation: {
+      id: conversationId ?? 'new-chat',
+      label: snapshot?.conversation?.label ?? snapshot?.route.label ?? 'New Chat',
+      createdAt: snapshot?.conversation?.createdAt ?? 0,
+      lastUsedAt: snapshot?.conversation?.lastUsedAt ?? 0,
+      ...(snapshot?.conversation?.lastMessageAt
+        ? { lastMessageAt: snapshot.conversation.lastMessageAt }
+        : {}),
+    },
+  }), [
+    browserTabId,
+    conversationId,
+    scopeId,
+    snapshot?.conversation?.createdAt,
+    snapshot?.conversation?.label,
+    snapshot?.conversation?.lastMessageAt,
+    snapshot?.conversation?.lastUsedAt,
+    snapshot?.route.label,
+  ])
+  const planReplyHostActions = React.useMemo(() => ({
+    setRuntimeSelection: (
+      chatIdForRuntime: string,
+      runtimePatch: Partial<BrowserShellRuntimeSelection>,
+    ) => {
+      if (!chatIdForRuntime) return
+      postChatCommand({
+        type: 'update-runtime',
+        chatId: chatIdForRuntime,
+        runtime: runtimePatch,
+      })
+    },
+    setPendingSeedForBrowserTab: (_browserTabId: number, prompt: string | null | undefined) => {
+      if (!prompt) return
+      submitText(prompt)
+    },
+  }), [postChatCommand, submitText])
+  const { activePlanReply, handlePlanReply, handlePlanDismiss } = usePlanReplyFlow({
+    activeConversation: planReplyActiveConversation,
+    agentRuns: surfaceAgentRuns,
+    userMessageEntries,
+    isStreaming,
+    runtimeChatMode: runtime.chatMode,
+    lastTurnEnd: snapshot?.session?.lastTurnEnd ?? null,
+    hostActions: planReplyHostActions,
+  })
+
+  const queueContent = React.useCallback(async (content: { text: string; html: string }) => {
+    const inputText = content.text.trim()
+    if (!inputText) return
+
+    const mentionContexts = getMentionContexts()
+    let imageAttachments: ChatAttachment[]
+    try {
+      imageAttachments = await materializeImageAttachmentsForSend(attachments.attachments)
+    } catch (error) {
+      warnChatSend('internal-page:queue-materialize-attachments-failed', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return
+    }
+
+    const imageAttachmentMetadata = stripTransientAttachmentData(imageAttachments)
+    const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
+    const displayText = inputText || attachmentNote || 'Attachment'
+    setQueuedMessages((current) => [
+      ...current,
+      {
+        id: `queued-${Date.now()}-${current.length + 1}`,
+        text: displayText,
+        inputText,
+        html: content.html,
+        mentionContexts,
+        imageAttachments,
+      },
+    ])
+    updateDraft('')
+    clearEditorContent(editorRef.current)
+    attachments.clearAttachments()
+  }, [attachments, getMentionContexts, updateDraft])
+
+  const steerContent = React.useCallback(async (content: { text: string; html: string }) => {
+    const trimmed = content.text.trim()
+    if (!trimmed || !resolvedChatId) return
+
+    let liveAttachments: ChatAttachment[]
+    try {
+      liveAttachments = await materializeImageAttachmentsForSend(attachments.attachments)
+    } catch (error) {
+      warnChatSend('internal-page:steer-materialize-attachments-failed', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return
+    }
+    const imageAttachmentMetadata = stripTransientAttachmentData(liveAttachments)
+    const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
+    const combinedMessage = [trimmed, attachmentNote].filter(Boolean).join('\n\n')
+    if (!combinedMessage) return
+
+    const mentionContexts = getMentionContexts()
+    const tabAttachments = buildTabAttachments(mentionContexts)
+    postChatCommand({
+      type: 'steer',
+      chatId: resolvedChatId,
+      clientMessageId: createClientMessageId(),
+      text: combinedMessage,
+      ...(content.html.trim() ? { htmlContent: content.html } : {}),
+      ...(mentionContexts.length ? { mentionContexts } : {}),
+      ...(liveAttachments.length ? { imageAttachments: liveAttachments } : {}),
+      ...(tabAttachments.length ? { tabAttachments } : {}),
+    })
+    updateDraft('')
+    clearEditorContent(editorRef.current)
+    attachments.clearAttachments()
+  }, [attachments, getMentionContexts, postChatCommand, resolvedChatId, updateDraft])
+
+  React.useEffect(() => {
+    const seed = snapshot?.composer?.pendingSeed
+    const key = seed && resolvedChatId ? `${resolvedChatId}:${seed.prompt}:${seed.htmlContent ?? ''}` : null
+    if (!seed || !key || dispatchedSeedRef.current === key) return
+    dispatchedSeedRef.current = key
+    submitText(seed.prompt, {
+      htmlContent: seed.htmlContent,
+      mentionContexts: seed.mentionContexts,
+      imageAttachments: seed.imageAttachments,
+    })
+  }, [resolvedChatId, snapshot?.composer?.pendingSeed, submitText])
+
+  React.useEffect(() => {
+    if (isStreaming || queuedMessages.length === 0) return
+    const next = queuedMessages[0]
+    setQueuedMessages((current) => current[0]?.id === next.id ? current.slice(1) : current)
+    void submitContent(
+      { text: next.inputText, html: next.html },
+      {
+        mentionContexts: next.mentionContexts,
+        imageAttachments: next.imageAttachments,
+      },
+    )
+  }, [isStreaming, queuedMessages, submitContent])
+
+  const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
+    editorRef.current = ref.current as BrowserShellChatEditorHandle | null
+    if (didAutoFocusComposerRef.current || isTerminalOpen) return
+    didAutoFocusComposerRef.current = true
+    focusChatInput()
+  }, [focusChatInput, isTerminalOpen])
+
+  const handleModelChange = React.useCallback((nextModel: string) => {
+    if (!resolvedChatId) return
+    postChatCommand({
+      type: 'update-runtime',
+      chatId: resolvedChatId,
+      runtime: {
+        model: nextModel,
+        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
+        speed: clampPiCodexSpeedForRuntimeModel(nextModel, runtime.speed),
+      },
+    })
+  }, [postChatCommand, resolvedChatId, runtime.intelligenceLevel, runtime.speed])
+
+  const handleIntelligenceChange = React.useCallback((nextLevel: string) => {
+    if (!isPiCodexIntelligenceLevel(nextLevel)) return
+    if (!resolvedChatId) return
+    postChatCommand({
+      type: 'update-runtime',
+      chatId: resolvedChatId,
+      runtime: {
+        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
+      },
+    })
+  }, [postChatCommand, resolvedChatId, runtime.model])
+
+  const handleSpeedChange = React.useCallback((nextSpeed: string) => {
+    if (!isPiCodexSpeed(nextSpeed)) return
+    if (!resolvedChatId) return
+    postChatCommand({
+      type: 'update-runtime',
+      chatId: resolvedChatId,
+      runtime: {
+        speed: clampPiCodexSpeedForRuntimeModel(runtime.model, nextSpeed),
+      },
+    })
+  }, [postChatCommand, resolvedChatId, runtime.model])
+
+  const handleChatModeChange = React.useCallback((nextMode: string) => {
+    if (nextMode !== 'agent' && nextMode !== 'plan') return
+    if (!resolvedChatId) return
+    postChatCommand({ type: 'update-runtime', chatId: resolvedChatId, runtime: { chatMode: nextMode } })
+  }, [postChatCommand, resolvedChatId])
+
+  const attachmentFeature = React.useMemo(
+    () => buildChatInputAttachmentFeature(attachments, {
+      enabled: capabilities.images !== false,
+    }),
+    [attachments, capabilities.images],
+  )
+  useDocumentPasteWithin(inputShellRef, attachments.handlePaste)
+
+  const chatModeOptions = React.useMemo(
+    () => chatModeOptionsForProvider(runtime.provider),
+    [runtime.provider],
+  )
+  const modesFeature = React.useMemo(
+    () => ({
+      value: runtime.chatMode ?? 'agent',
+      options: chatModeOptions,
+      onChange: handleChatModeChange,
+      presentation: 'plan-toggle' as const,
+      settingsLabel: 'Chat Settings',
+      openDirection: 'up' as const,
+    }),
+    [chatModeOptions, handleChatModeChange, runtime.chatMode],
+  )
+  const modelsFeature = React.useMemo(
+    () => ({
+      value: runtime.model,
+      options: modelOptions,
+      onChange: handleModelChange,
+      openDirection: 'up' as const,
+    }),
+    [handleModelChange, modelOptions, runtime.model],
+  )
+  const intelligenceFeature = React.useMemo(
+    () => showIntelligence ? ({
+      value: runtime.intelligenceLevel,
+      options: intelligenceOptions,
+      onChange: handleIntelligenceChange,
+    }) : false,
+    [handleIntelligenceChange, intelligenceOptions, runtime.intelligenceLevel, showIntelligence],
+  )
+  const speedFeature = React.useMemo(
+    () => showSpeed ? ({
+      value: runtime.speed,
+      options: speedOptions,
+      onChange: handleSpeedChange,
+    }) : false,
+    [handleSpeedChange, runtime.speed, showSpeed, speedOptions],
+  )
+  const projectContextFeature = React.useMemo(
+    () => ({
+      picker: {
+        icon: <Plus className="size-4" />,
+        onClick: () => fileInputRef.current?.click(),
+        ariaLabel: 'Add context',
+        title: 'Add context',
+        disabled: capabilities.images === false,
+      },
+    }),
+    [capabilities.images],
+  )
+  const editorFeature = React.useMemo(
+    () => ({
+      workspacePath: context?.identity.cwdPath,
+      extensions: inputExtensions,
+      onEditorReady: handleEditorReady,
+      onSendWithContent: (content: { text: string; html: string }) => {
+        void submitContent(content)
+      },
+      onQueueWithContent: (content: { text: string; html: string }) => {
+        void queueContent(content)
+      },
+      onSteerWithContent: (content: { text: string; html: string }) => {
+        void steerContent(content)
+      },
+      isSendBlocked: (editor: BrowserShellTabMentionEditorHandle | null) => {
+        if (!editor?.state) return false
+        const mentionState = browserTabMentionPluginKey.getState(editor.state)
+        if (mentionState?.active === true) return true
+        const skillSuggestionState = browserShellSkillSuggestionPluginKey.getState(editor.state)
+        return skillSuggestionState?.active === true
+      },
+    }),
+    [
+      context?.identity.cwdPath,
+      handleEditorReady,
+      inputExtensions,
+      queueContent,
+      steerContent,
+      submitContent,
+    ],
+  )
+  const queueFeature = React.useMemo(
+    () => ({
+      messages: queuedMessages.map((message) => ({
+        id: message.id,
+        text: message.text,
+      })),
+      onDelete: (id: string) => setQueuedMessages((current) => current.filter((message) => message.id !== id)),
+      onEdit: (id: string) => {
+        const queued = queuedMessages.find((message) => message.id === id)
+        if (!queued) return
+        setQueuedMessages((current) => current.filter((message) => message.id !== id))
+        updateDraft(queued.inputText)
+        if (queued.imageAttachments.length > 0) {
+          void attachments.restoreAttachments(queued.imageAttachments)
+        }
+        window.requestAnimationFrame(() => {
+          const editor = editorRef.current as BrowserShellRichEditorHandle | null
+          editor?.commands?.setContent?.(queued.html || queued.inputText, { emitUpdate: true })
+          editor?.commands?.focus?.()
+        })
+      },
+      onSteer: (id: string) => {
+        const queued = queuedMessages.find((message) => message.id === id)
+        if (!queued) return
+        setQueuedMessages((current) => current.filter((message) => message.id !== id))
+        if (!isStreaming) {
+          void submitContent(
+            { text: queued.inputText, html: queued.html },
+            {
+              mentionContexts: queued.mentionContexts,
+              imageAttachments: queued.imageAttachments,
+            },
+          )
+          return
+        }
+        if (!resolvedChatId) return
+        const imageAttachmentMetadata = stripTransientAttachmentData(queued.imageAttachments)
+        const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
+        const combinedMessage = [queued.inputText, attachmentNote].filter(Boolean).join('\n\n')
+        const tabAttachments = buildTabAttachments(queued.mentionContexts)
+        postChatCommand({
+          type: 'steer',
+          chatId: resolvedChatId,
+          clientMessageId: createClientMessageId(),
+          text: combinedMessage,
+          ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
+          ...(queued.mentionContexts.length ? { mentionContexts: queued.mentionContexts } : {}),
+          ...(queued.imageAttachments.length ? { imageAttachments: queued.imageAttachments } : {}),
+          ...(tabAttachments.length ? { tabAttachments } : {}),
+        })
+      },
+      onTurnOffQueueing: () => setQueuedMessages([]),
+    }),
+    [attachments, isStreaming, postChatCommand, queuedMessages, resolvedChatId, submitContent, updateDraft],
+  )
+
+  const composerController = React.useMemo<ChatComposerController>(() => ({
+    input: draft,
+    setInput: updateDraft,
+    onSend: () => submitText(draft),
+    isStreaming,
+    onStop: () => {
+      if (!resolvedChatId) return
+      postChatCommand({ type: 'cancel', chatId: resolvedChatId })
+    },
+    sendDisabled: attachments.hasPendingAttachments,
+    projectContext: projectContextFeature,
+    permissions: false,
+    providers: modesFeature,
+    models: modelsFeature,
+    intelligence: intelligenceFeature,
+    speed: speedFeature,
+    contextUsage: false,
+    attachments: attachmentFeature,
+    queue: queueFeature,
+    editor: editorFeature,
+    shortcuts: undefined,
+    showBranchDropdown: true,
+    branchCopyToastContextKey: snapshot?.conversation?.browserTabId ?? resolvedChatId ?? 'new-chat',
+    branchFallbackName: composerBranchName,
+    branchProjectPath: composerProjectPath,
+  }), [
+    attachmentFeature,
+    attachments.hasPendingAttachments,
+    composerProjectPath,
+    composerBranchName,
+    draft,
+    editorFeature,
+    intelligenceFeature,
+    isStreaming,
+    modelsFeature,
+    modesFeature,
+    postChatCommand,
+    projectContextFeature,
+    queueFeature,
+    resolvedChatId,
+    snapshot?.conversation?.browserTabId,
+    speedFeature,
+    submitText,
+    updateDraft,
+  ])
+  const visibleComposerController = React.useMemo<ChatComposerController>(
+    () => shouldUseStartComposerController
+      ? startComposerDropdownController(composerController)
+      : composerController,
+    [composerController, shouldUseStartComposerController],
+  )
+
+  const startComposerProjectControls = shouldRenderStartComposerControls ? (
+    <>
+      <div className="newtab-controls">
+        <div className="newtab-menu-anchor">
+          <button
+            ref={projectTriggerRef}
+            type="button"
+            className="newtab-bottom-control newtab-project-control"
+            onPointerDown={logProjectTriggerEvent}
+            onMouseDown={logProjectTriggerEvent}
+            onClick={(event) => {
+              logProjectTriggerEvent(event)
+              toggleMenu('project')
+            }}
+            aria-expanded={activeMenu === 'project'}
+            aria-haspopup="menu"
+            title={projectTriggerLabel}
+          >
+            <WorkspaceIcon
+              fallback={hasAttachedProject ? 'folder' : 'folder-plus'}
+              size={14}
+              strokeWidth={1.8}
+              workspace={projectAttachmentWorkspace}
+            />
+            <span className="newtab-control-label">{projectTriggerLabel}</span>
+            <ChevronDown size={14} strokeWidth={1.8} />
+          </button>
+          <ProjectDropdown
+            isOpen={activeMenu === 'project'}
+            triggerRef={projectTriggerRef}
+            recentProjects={recentProjects}
+            attachedProjectPath={composerProjectPath}
+            attachedProjectLabel={composerProjectLabel}
+            menuId="project"
+            portalOwnerId={portalOwnerId}
+            onSelectRecentProject={handleSelectRecentProject}
+            onPickProject={handleAttachProject}
+            onClearAttachedProject={handleRemoveProject}
+            onDismiss={closeMenu}
+          />
+        </div>
+
+        {showBranchControl ? (
+          <div className="newtab-menu-anchor">
+            <button
+              ref={branchTriggerRef}
+              type="button"
+              className="newtab-bottom-control"
+              onClick={toggleBranchMenu}
+              aria-expanded={activeMenu === 'branch'}
+              aria-haspopup="menu"
+            >
+              <GitBranch size={15} strokeWidth={1.8} />
+              <span>{branchTriggerLabel}</span>
+              <ChevronDown size={14} strokeWidth={1.8} />
+            </button>
+            <ProjectGitBranchMenuPortal
+              isOpen={activeMenu === 'branch'}
+              triggerRef={branchTriggerRef}
+              branches={branchOptions}
+              classPrefix="newtab-branch"
+              currentBranch={composerBranchName ?? ''}
+              pendingBranchName={pendingBranchName}
+              menuId="branch"
+              portalOwnerId={portalOwnerId}
+              onSelect={selectBranch}
+              onCreateBranch={openCreateBranch}
+              onClose={closeMenu}
+              onRetry={refreshBranches}
+            />
+          </div>
+        ) : null}
+      </div>
+
+      {branchError && !createBranchOpen && !blockedCheckout ? (
+        <div className="newtab-branch-error" role="status">
+          {branchError}
+        </div>
+      ) : null}
+
+      {createBranchOpen ? (
+        <ProjectGitCreateBranchModal
+          branchNames={branchNames}
+          classPrefix="newtab-branch"
+          value={newBranchName}
+          error={branchError}
+          isCreating={isCreatingBranch}
+          onChange={setNewBranchName}
+          onClose={closeCreateBranch}
+          onSubmit={submitCreateBranch}
+        />
+      ) : null}
+
+      {blockedCheckout && !isCommitModalOpen ? (
+        <ProjectGitBlockedCheckoutModal
+          branchName={blockedCheckout.branchName}
+          classPrefix="newtab-branch"
+          error={blockedCheckout.error}
+          onClose={closeBlockedCheckout}
+          onCommitAndSwitch={openCommitFlow}
+        />
+      ) : null}
+
+      {blockedCheckout && isCommitModalOpen ? (
+        <ProjectGitCommitCheckoutModal
+          branchName={blockedCheckout.branchName}
+          classPrefix="newtab-branch"
+          error={blockedCheckout.error}
+          isCommitting={isCommitting}
+          commitError={commitError}
+          onClose={closeBlockedCheckout}
+          onCommit={commitAndSwitchBranch}
+        />
+      ) : null}
+    </>
+  ) : null
+
+  const composerInputContent = activePlanReply
+    ? (
+        <PlanReplyCard
+          key={activePlanReply.item.key}
+          markdown={activePlanReply.markdown}
+          runId={activePlanReply.item.runId}
+          callId={activePlanReply.item.callId}
+          planKey={activePlanReply.item.key}
+        />
+      )
+    : (
+        <div ref={cardRef}>
+          <ChatComposerCore controller={visibleComposerController} />
+          {startComposerProjectControls}
+        </div>
+      )
+
+  const userMessageAdapters = React.useMemo<UserMessageAdapters>(() => ({
+    onProviderChange: (provider: string) => modelsForProvider(provider as never),
+    onResubmitMessage: async (payload) => {
+      debugChatSend('internal-page:resubmit-requested', {
+        chatId: resolvedChatId,
+        messageIndex: payload.messageIndex,
+        action: payload.action,
+        combinedTextLength: payload.combinedMessage.length,
+        mentionContextCount: payload.body.mentionContexts?.length ?? 0,
+        imageAttachmentCount: payload.body.imageAttachments?.length ?? payload.metadata?.imageAttachments?.length ?? 0,
+      })
+      submitText(payload.combinedMessage, {
+        htmlContent: payload.metadata?.htmlContent,
+        imageAttachments: payload.body.imageAttachments ?? payload.metadata?.imageAttachments,
+        mentionContexts: payload.body.mentionContexts as MentionContextDescriptor[] | undefined,
+        resubmit: {
+          messageIndex: payload.messageIndex,
+        },
+      })
+    },
+    resolveAttachmentUrl: (attachment) => {
+      if (attachment.id && messageAttachmentPreviewUrls.has(attachment.id)) {
+        return messageAttachmentPreviewUrls.get(attachment.id) ?? TRANSPARENT_IMAGE_PLACEHOLDER
+      }
+      return attachment.absolutePath ?? TRANSPARENT_IMAGE_PLACEHOLDER
+    },
+  }), [messageAttachmentPreviewUrls, resolvedChatId, submitText])
+
+  const renderUserMessage = React.useCallback(
+    (
+      entry: UserMessageEntry,
+      args: Parameters<typeof BrowserShellUserMessage>[0]['args'],
+    ) => (
+      <BrowserShellUserMessage
+        entry={entry}
+        args={args}
+        runtime={runtime}
+        modelOptions={modelOptions}
+        providerConnectionStatus={providerConnectionStatus}
+        refreshConnectionStatus={() => {}}
+        workspacePath={context?.identity.cwdPath}
+        adapters={userMessageAdapters}
+      />
+    ),
+    [
+      context?.identity.cwdPath,
+      modelOptions,
+      providerConnectionStatus,
+      runtime,
+      userMessageAdapters,
+    ],
+  )
+
+  const renderAgentItem = React.useCallback(
+    (item: AgentEventItem, isLast: boolean) => (
+      <AgentItemRenderer item={item} isStreaming={isLast} />
+    ),
+    [],
+  )
+
+  const handleSetDefaultBrowserClick = React.useCallback(() => {
+    console.info('[internal-chat:default-browser] set-default-click', {
+      bridgeReady: Boolean(info),
+      internalPageUrl: info?.url ?? null,
+      promptState: defaultBrowserPromptState,
+    })
+    setDefaultBrowserPromptState('pending')
+    sendNewtabSetDefaultBrowser(post)
+  }, [defaultBrowserPromptState, info, post])
+
+  const shouldRenderStartOverlay = isStartSurface || isStartTransitioning
+  const startScreenContent = shouldRenderStartOverlay ? (
+    <div
+      className={
+        isStartTransitioning
+          ? 'internal-chat-start-screen internal-chat-start-screen--exiting'
+          : 'internal-chat-start-screen'
+      }
+    >
+      <SolLogoMark className="internal-chat-start-logo" />
+      {defaultBrowserPromptState !== 'dismissed' && !isTerminalOpen && !isStartTransitioning ? (
+        <section className="newtab-default-browser-prompt" aria-label="Default browser suggestion">
+          <div className="newtab-default-browser-copy">
+            <span>Sol works best as your default browser</span>
+          </div>
+          <div className="newtab-default-browser-actions">
+            <button
+              type="button"
+              className="newtab-default-browser-secondary"
+              onClick={handleSetDefaultBrowserClick}
+              disabled={defaultBrowserPromptState === 'pending'}
+            >
+              Try for 7 days
+            </button>
+            <button
+              type="button"
+              className="newtab-default-browser-primary"
+              onClick={handleSetDefaultBrowserClick}
+              disabled={defaultBrowserPromptState === 'pending'}
+            >
+              Set default
+            </button>
+            <button
+              type="button"
+              className="newtab-default-browser-dismiss"
+              onClick={() => setDefaultBrowserPromptState('dismissed')}
+              aria-label="Dismiss default browser suggestion"
+            >
+              <X size={16} strokeWidth={1.8} />
+            </button>
+          </div>
+        </section>
+      ) : null}
+    </div>
+  ) : null
+
+  const messagesContent = (
+    <CitationSourceProvider sources={citationSources}>
+      <ChatScrollableTranscript<UserMessageEntry>
+        userMessageEntries={userMessageEntries}
+        agentRunEntries={transcriptAgentRuns}
+        modelChangeEvents={modelChangeEvents}
+        renderUserMessage={renderUserMessage}
+        renderAgentItem={renderAgentItem}
+        isStreaming={transcriptIsStreaming}
+        isAwaitingAgentEvent={
+          isInternalChatPageVisible
+          && isStreaming
+          && (
+            transcriptAgentRuns.length === 0
+            || transcriptAgentRuns[transcriptAgentRuns.length - 1].items.length === 0
+          )
+        }
+        sessionLifecycle={isStartTransitioning ? {
+          phase: 'submitted',
+          activeTurnIndex: userMessageEntries[0]?.turnIndex ?? 0,
+        } : undefined}
+        visualStyle="inline-start"
+        stickyUserMessage={false}
+        onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
+        suppressAgentRunCopyButton={Boolean(activePlanReply)}
+        suppressEmptyState
+        scrollToBottomOnMount={isInternalChatPageVisible}
+        renderWindow={transcriptRenderWindow}
+        deferHistoricalAgentContent={deferHistoricalAgentContent}
+        suspendAgentContent={suspendAgentContent}
+      />
+    </CitationSourceProvider>
+  )
+  const surfaceMessagesContent = (
+    <>
+      {messagesContent}
+      {startScreenContent}
+    </>
+  )
+
+  const fileInput = (
+    <input
+      ref={fileInputRef}
+      type="file"
+      aria-label="Attach files"
+      accept={ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES}
+      multiple
+      className="hidden"
+      onChange={(event) => {
+        attachments.addFiles(event.currentTarget.files ?? [])
+        event.currentTarget.value = ''
+      }}
+    />
+  )
+
+  const chatLayoutStyle = React.useMemo(
+    () => buildChatSurfaceLayoutStyle(buildChatSurfaceAccentStyle(profileColorHex), { isDockedSideChat: false }),
+    [profileColorHex],
+  )
+  const canRenderTerminalDock = conversationId !== null && typeof browserTabId === 'number'
+
+  if (state?.exists === false && showMissingChat) {
+    return (
+      <main className="flex h-full min-h-0 items-center justify-center bg-[var(--chat-canvas,var(--theme-bg-primary,#fff))] text-sm text-neutral-500">
+        Chat not found
+      </main>
+    )
   }
 
   return (
-    <main className="internal-chat-page">
-      <section className="internal-chat-page__scroll">
-        <h1 className="internal-chat-page__title">
-          {state?.exists ? state.label || 'Inspector Agent' : 'Chat not found'}
-        </h1>
-        <p className="internal-chat-page__status">
-          {state?.exists
-            ? snapshot?.session?.isStreaming
-              ? 'Agent is working.'
-              : renderedMessages.length > 0
-                ? 'Ready.'
-                : 'Start the conversation in this tab.'
-            : chatId
-              ? 'This URL points to a chat id that is not in the local conversation index.'
-              : 'This chat URL is missing an id parameter.'}
-        </p>
-        <div className="internal-chat-page__messages">
-          {renderedMessages.map((message) => (
-            <article
-              className={[
-                'internal-chat-page__message',
-                message.role === 'user'
-                  ? 'internal-chat-page__message--user'
-                  : 'internal-chat-page__message--assistant',
-                message.pending ? 'internal-chat-page__message--pending' : '',
-              ].filter(Boolean).join(' ')}
-              key={message.id}
-            >
-              {message.text}
-            </article>
-          ))}
-        </div>
-      </section>
-      {state?.exists && chatId ? (
-        <form
-          className="internal-chat-page__composer"
-          onSubmit={(event) => {
-            event.preventDefault()
-            submitText(draft)
-          }}
-        >
-          <textarea
-            aria-label="Chat message"
-            className="internal-chat-page__textarea"
-            disabled={snapshot?.session?.isStreaming}
-            onChange={(event) => {
-              const value = event.currentTarget.value
-              setDraft(value)
-              post('chat:command', { type: 'set-draft', chatId, value })
+    <ChatSurfaceCore
+      controller={{
+        className: isStartSurface
+          ? 'internal-chat-surface internal-chat-surface--start'
+          : 'internal-chat-surface',
+        style: chatLayoutStyle,
+        presentation: 'fullscreen',
+        bottomDockHeight: canRenderTerminalDock && isTerminalOpen && !isStartSurface ? terminalHeightPx : 0,
+        bottomDockOpen: canRenderTerminalDock && isTerminalOpen,
+        bottomDock: canRenderTerminalDock ? (
+          <ProjectTerminalDock
+            ref={terminalDockRef}
+            allowHomeDirectory
+            browserTabId={browserTabId}
+            conversationId={conversationId}
+            height={terminalHeightPx}
+            isOpen={isTerminalOpen}
+            onClose={closeTerminalAndFocusChatInput}
+            onHeightChange={setTerminalHeightPx}
+            onOpenTerminalInSplit={(terminalInstanceId) => {
+              sendChatSurfaceOpenUrlInSplit(
+                post,
+                buildSolCoreTerminalPopoutPageUrl({
+                  scopeId,
+                  conversationId,
+                  terminalInstanceId,
+                  projectPath,
+                  projectLabel,
+                  allowHomeDirectory: true,
+                }),
+              )
             }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault()
-                submitText(draft)
-              }
+            onPopOutTerminal={(terminalInstanceId) => {
+              sendChatSurfaceOpenUrl(
+                post,
+                buildSolCoreTerminalPopoutPageUrl({
+                  scopeId,
+                  conversationId,
+                  terminalInstanceId,
+                  projectPath,
+                  projectLabel,
+                  allowHomeDirectory: true,
+                }),
+              )
             }}
-            placeholder={snapshot?.session?.isStreaming ? 'Agent is working...' : 'Message Inspector'}
-            rows={1}
-            value={draft}
+            onTerminalFocusChange={handleTerminalFocusChange}
+            projectLabel={projectLabel}
+            projectPath={projectPath}
+            scopeId={scopeId}
           />
-          <button
-            className="internal-chat-page__send"
-            disabled={!draft.trim() || snapshot?.session?.isStreaming}
-            type="submit"
-          >
-            Send
-          </button>
-          <button
-            className="internal-chat-page__panel"
-            type="button"
-            onClick={() => post('chat:command', { type: 'open-side-panel', chatId })}
-          >
-            Panel
-          </button>
-        </form>
-      ) : null}
-    </main>
+        ) : null,
+        compactInputGap: Boolean(activePlanReply),
+        messagesContent: surfaceMessagesContent,
+        permissionBanner: pendingPermissionSurface.pendingPermissionItem
+          ? (
+              <PermissionApprovalCard
+                key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
+                item={pendingPermissionSurface.pendingPermissionItem}
+              />
+            )
+          : null,
+        authFallbackBanner: null,
+        errorBanner: (
+          <BrowserShellChatErrorBanner
+            error={visibleError}
+            onRetry={() => {
+              const lastUserMessage = [...confirmedMessages].reverse().find((message) => message.role === 'user')
+              const text = lastUserMessage ? getChatMessageText(lastUserMessage).trim() : ''
+              if (text) submitText(text)
+            }}
+            onDismiss={() => setDismissedErrorMessage(visibleError?.message ?? null)}
+          />
+        ),
+        inputShellRef,
+        isDragOver: attachments.isDragOver,
+        dragHandlers: capabilities.images === false
+          ? undefined
+          : {
+              onDragEnterCapture: attachments.handleDragEnter,
+              onDragOverCapture: attachments.handleDragOver,
+              onDragLeaveCapture: attachments.handleDragLeave,
+              onDropCapture: attachments.handleDrop,
+            },
+        fileInput,
+        fadeOutContent: false,
+        inputContent: composerInputContent,
+        toolHost: {
+          isStreaming,
+          workspacePath: projectPath ?? context?.identity.cwdPath,
+          onPlanReply: handlePlanReply,
+          onPlanDismiss: handlePlanDismiss,
+        },
+      }}
+    />
   )
 }
 
 function ChatPageRoot() {
   const [chatId, setChatId] = React.useState(() => parseChatPageUrl(window.location.href))
+  const [isBenchmarkMode, setIsBenchmarkMode] = React.useState(() => isChatRenderBenchmarkMode())
 
   React.useEffect(() => {
     const handleRouteReplaced = (event: Event) => {
       const detail = (event as CustomEvent<{ chatId?: string | null; url?: string }>).detail
-      const nextChatId = detail?.chatId?.trim() || parseChatPageUrl(detail?.url ?? window.location.href)
+      const rawUrl = detail?.url ?? window.location.href
+      setIsBenchmarkMode(isChatRenderBenchmarkMode(rawUrl))
+      const nextChatId = detail?.chatId?.trim() || parseChatPageUrl(rawUrl)
       setChatId(nextChatId)
     }
 
@@ -262,14 +2077,14 @@ function ChatPageRoot() {
   }, [])
 
   React.useLayoutEffect(() => {
-    document.documentElement.dataset.page = chatId ? 'chat' : 'newtab'
-  }, [chatId])
+    document.documentElement.dataset.page = 'chat'
+  }, [])
 
-  if (!chatId) {
-    return <NewTab />
+  if (isBenchmarkMode) {
+    return <ChatRenderBenchmarkPage />
   }
 
-  return <ChatInternalPage key={chatId} chatId={chatId} />
+  return <ChatInternalPage chatId={chatId} />
 }
 
 const appElement = document.getElementById('app')
@@ -279,8 +2094,10 @@ if (!appElement) {
 
 createRoot(appElement).render(
   <React.StrictMode>
-    <SentryErrorBoundary boundaryName="internal-page-chat">
-      <ChatPageRoot />
-    </SentryErrorBoundary>
+    <BrowserShortcutsProvider>
+      <SentryErrorBoundary boundaryName="internal-page-chat">
+        <ChatPageRoot />
+      </SentryErrorBoundary>
+    </BrowserShortcutsProvider>
   </React.StrictMode>,
 )

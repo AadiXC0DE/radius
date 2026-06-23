@@ -1,6 +1,16 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -38,6 +48,19 @@ function assertFile(filePath, label, minBytes = 1) {
 
   if (stat.size < minBytes) {
     fail(`${label} is unexpectedly small (${stat.size} bytes) at ${filePath}`)
+  }
+
+  return stat
+}
+
+function assertDirectory(directoryPath, label) {
+  if (!existsSync(directoryPath)) {
+    fail(`${label} is missing at ${directoryPath}`)
+  }
+
+  const stat = statSync(directoryPath)
+  if (!stat.isDirectory()) {
+    fail(`${label} is not a directory at ${directoryPath}`)
   }
 
   return stat
@@ -205,6 +228,125 @@ function assertPackagedSharpRuntime(resourcesPath, arch) {
   )
 }
 
+function assertPackagedSolCoreExtension(resourcesPath) {
+  const extensionPath = path.join(resourcesPath, 'app.asar.unpacked', 'out', 'sol-core-extension')
+  assertDirectory(extensionPath, 'Sol Core extension')
+
+  for (const [relativePath, label] of [
+    ['manifest.json', 'Sol Core extension manifest'],
+    ['sol.json', 'Sol Core surface manifest'],
+    ['sol-core-contentview-bridge.js', 'Sol Core contentview bridge'],
+    ['sol-core-contentview-preload.js', 'Sol Core contentview preload bridge'],
+    [path.join('pages', 'chat', 'index.html'), 'Sol Core chat page'],
+    [path.join('pages', 'terminal', 'index.html'), 'Sol Core terminal page'],
+    [path.join('pages', 'diffs', 'index.html'), 'Sol Core diffs page'],
+  ]) {
+    assertFile(path.join(extensionPath, relativePath), label)
+  }
+}
+
+function alignAsarPickleInt(value) {
+  return value + ((4 - (value % 4)) % 4)
+}
+
+function readAsarHeader(asarPath) {
+  const fd = openSync(asarPath, 'r')
+  try {
+    const sizePickle = Buffer.alloc(8)
+    if (readSync(fd, sizePickle, 0, sizePickle.length, 0) !== sizePickle.length) {
+      fail(`could not read app.asar header size at ${asarPath}`)
+    }
+
+    const headerSize = sizePickle.readUInt32LE(4)
+    const headerPickle = Buffer.alloc(headerSize)
+    if (readSync(fd, headerPickle, 0, headerPickle.length, sizePickle.length) !== headerPickle.length) {
+      fail(`could not read app.asar header at ${asarPath}`)
+    }
+
+    const payloadSize = headerPickle.readUInt32LE(0)
+    const payloadOffset = headerPickle.length - payloadSize
+    const headerStringLength = headerPickle.readInt32LE(payloadOffset)
+    const headerStringOffset = payloadOffset + 4
+    const headerString = headerPickle.slice(headerStringOffset, headerStringOffset + headerStringLength).toString()
+    return {
+      header: JSON.parse(headerString),
+      headerSize,
+    }
+  } catch (error) {
+    fail(`could not parse app.asar header: ${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function getAsarEntry(header, relativePath) {
+  const parts = relativePath.split('/').filter(Boolean)
+  let entry = { files: header.files }
+  for (const part of parts) {
+    entry = entry.files?.[part]
+    if (!entry) return null
+  }
+  return entry
+}
+
+function listAsarFiles(header, relativePath = '') {
+  const entry = relativePath ? getAsarEntry(header, relativePath) : { files: header.files }
+  if (!entry?.files) return []
+
+  const files = []
+  for (const [name, child] of Object.entries(entry.files)) {
+    const childPath = relativePath ? `${relativePath}/${name}` : name
+    if (child.files) {
+      files.push(...listAsarFiles(header, childPath))
+    } else {
+      files.push(childPath)
+    }
+  }
+  return files
+}
+
+function readAsarFile(asarPath, headerInfo, relativePath) {
+  const entry = getAsarEntry(headerInfo.header, relativePath)
+  if (!entry || entry.files) {
+    fail(`app.asar file is missing: ${relativePath}`)
+  }
+
+  if (entry.unpacked) {
+    return readFileSync(path.join(`${asarPath}.unpacked`, relativePath))
+  }
+
+  const size = Number(entry.size ?? 0)
+  const buffer = Buffer.alloc(size)
+  if (size <= 0) return buffer
+
+  const fd = openSync(asarPath, 'r')
+  try {
+    const offset = 8 + headerInfo.headerSize + Number.parseInt(String(entry.offset ?? '0'), 10)
+    if (readSync(fd, buffer, 0, size, offset) !== size) {
+      fail(`could not read app.asar file: ${relativePath}`)
+    }
+    return buffer
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function assertPackagedTccBuildEnv(resourcesPath) {
+  const asarPath = path.join(resourcesPath, 'app.asar')
+  const headerInfo = readAsarHeader(asarPath)
+  const mainFiles = listAsarFiles(headerInfo.header, 'out/main')
+    .filter((relativePath) => relativePath.endsWith('.js'))
+
+  for (const relativePath of mainFiles) {
+    const source = readAsarFile(asarPath, headerInfo, relativePath).toString()
+    if (/"MAIN_VITE_TCC_API_KEY"\s*:\s*"[^"]+"/.test(source)) {
+      return
+    }
+  }
+
+  fail('MAIN_VITE_TCC_API_KEY is not baked into the packaged Electron main bundle')
+}
+
 function runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute }) {
   if (skipExecute) {
     console.log('Skipped packaged sharp require smoke (--skip-execute).')
@@ -258,8 +400,56 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
   const resourcesPath = path.join(appPath, 'Contents', 'Resources')
 
   assertPackagedSharpRuntime(resourcesPath, arch)
+  assertPackagedSolCoreExtension(resourcesPath)
+  assertPackagedTccBuildEnv(resourcesPath)
   runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute })
   console.log(`Verified packaged Sol native runtime: ${path.relative(projectRoot, appPath)} (${arch})`)
+}
+
+function createAsarPickleForUInt32(value) {
+  const buffer = Buffer.alloc(8)
+  buffer.writeUInt32LE(4, 0)
+  buffer.writeUInt32LE(value, 4)
+  return buffer
+}
+
+function createAsarPickleForString(value) {
+  const text = Buffer.from(value)
+  const payloadSize = 4 + alignAsarPickleInt(text.length)
+  const buffer = Buffer.alloc(4 + payloadSize)
+  buffer.writeUInt32LE(payloadSize, 0)
+  buffer.writeInt32LE(text.length, 4)
+  text.copy(buffer, 8)
+  return buffer
+}
+
+function writeFixtureAsar(asarPath, files) {
+  let offset = 0
+  const root = { files: {} }
+  const payloads = []
+
+  for (const [relativePath, content] of Object.entries(files)) {
+    const buffer = Buffer.isBuffer(content) ? content : Buffer.from(String(content))
+    const parts = relativePath.split('/').filter(Boolean)
+    let directory = root
+    for (const part of parts.slice(0, -1)) {
+      directory.files[part] ??= { files: {} }
+      directory = directory.files[part]
+    }
+    directory.files[parts.at(-1)] = {
+      size: buffer.length,
+      offset: String(offset),
+    }
+    payloads.push(buffer)
+    offset += buffer.length
+  }
+
+  const headerPickle = createAsarPickleForString(JSON.stringify(root))
+  writeFileSync(asarPath, Buffer.concat([
+    createAsarPickleForUInt32(headerPickle.length),
+    headerPickle,
+    ...payloads,
+  ]))
 }
 
 function makeFixture(root, arch) {
@@ -273,13 +463,30 @@ function makeFixture(root, arch) {
   mkdirSync(path.dirname(executablePath), { recursive: true })
   mkdirSync(resourcesPath, { recursive: true })
   writeFileSync(executablePath, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-  writeFileSync(path.join(resourcesPath, 'app.asar'), 'fake asar'.repeat(200))
+  writeFixtureAsar(path.join(resourcesPath, 'app.asar'), {
+    'out/main/main.js': 'const __vite_import_meta_env__ = { "MAIN_VITE_TCC_API_KEY": "tcc_prod_fixture" };\n'
+      + 'console.log("fixture");\n'.repeat(80),
+  })
   writeFileSync(path.join(resourcesPath, 'Info.plist'), '<plist></plist>')
 
   for (const relativePath of [runtime.bindingPath, runtime.libvipsPath]) {
     const filePath = path.join(resourcesPath, 'app.asar.unpacked', relativePath)
     mkdirSync(path.dirname(filePath), { recursive: true })
     writeFileSync(filePath, 'fake native runtime'.repeat(200))
+  }
+
+  for (const relativePath of [
+    path.join('out', 'sol-core-extension', 'manifest.json'),
+    path.join('out', 'sol-core-extension', 'sol.json'),
+    path.join('out', 'sol-core-extension', 'sol-core-contentview-bridge.js'),
+    path.join('out', 'sol-core-extension', 'sol-core-contentview-preload.js'),
+    path.join('out', 'sol-core-extension', 'pages', 'chat', 'index.html'),
+    path.join('out', 'sol-core-extension', 'pages', 'terminal', 'index.html'),
+    path.join('out', 'sol-core-extension', 'pages', 'diffs', 'index.html'),
+  ]) {
+    const filePath = path.join(resourcesPath, 'app.asar.unpacked', relativePath)
+    mkdirSync(path.dirname(filePath), { recursive: true })
+    writeFileSync(filePath, 'fake Sol Core extension file')
   }
 
   console.log(appPath)

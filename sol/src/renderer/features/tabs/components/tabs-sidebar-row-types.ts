@@ -5,7 +5,10 @@ import type {
   Ref,
 } from 'react'
 
-import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
+import type {
+  BrowserTab,
+  BrowserTabSelectionOptions,
+} from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { SidebarLayoutSnapshot } from '@renderer/features/tabs/lib/sidebar-layout-model'
 import type { SidebarPendingGroupDropProjection } from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
@@ -23,6 +26,8 @@ export type TabsSidebarUngroupedTabRowItem = Extract<TabsSidebarRenderRow, { kin
 export type TabsSidebarRowState = {
   activeCellId: string | null
   activeTabId: number | null
+  agentClaimedGroupIds: ReadonlySet<string>
+  agentClaimedTabIds: ReadonlySet<number>
   draggingGroupVisual: { groupId: string; offsetY: number } | null
   draggingTabId: number | null
   editingTabGroupId: string | null
@@ -51,12 +56,11 @@ export type TabsSidebarRowActions = {
   cancelGroupEditing: () => void
   closeTab: (tabId: number, event: ReactMouseEvent<HTMLButtonElement>) => void
   deleteGroup: (group: TabGroup) => void
-  focusSplitCell: (cellId: string) => void
   groupMouseEnter: (groupId: string) => void
   groupMouseLeave: (groupId: string) => void
   groupNameCommit: (group: TabGroup, value: string) => void
   consumeGroupHeaderClickSuppression: (groupId: string) => boolean
-  selectTab: (tabId: number) => void
+  selectTab: (tabId: number, options?: BrowserTabSelectionOptions) => void
   showGroupContextMenu: (event: ReactMouseEvent<HTMLElement>, group: TabGroup) => void
   showTabContextMenu: (event: ReactMouseEvent<HTMLElement>, tabId: number, group: TabGroup | null) => void
   tabMouseEnter: (
@@ -71,10 +75,20 @@ export type TabsSidebarRowActions = {
   ) => void
   tabMouseLeave: (tabId: number) => void
   toggleGroupCollapsed: (groupId: string) => void
+  toggleTabMuted: (tabId: number, muted: boolean) => void
 }
 
 export type TabsSidebarRowDragHandlers = {
   groupHeaderPointerDown: (event: ReactPointerEvent<HTMLElement>, group: TabGroup) => void
-  groupTabPointerDown: (event: ReactPointerEvent<HTMLElement>, group: TabGroup, entry: TabSlotEntry) => void
-  ungroupedTabPointerDown: (event: ReactPointerEvent<HTMLElement>, entry: TabSlotEntry) => void
+  groupTabPointerDown: (
+    event: ReactPointerEvent<HTMLElement>,
+    group: TabGroup,
+    entry: TabSlotEntry,
+    options?: { selectTab?: { tabId: number; options?: BrowserTabSelectionOptions } },
+  ) => void
+  ungroupedTabPointerDown: (
+    event: ReactPointerEvent<HTMLElement>,
+    entry: TabSlotEntry,
+    options?: { selectTab?: { tabId: number; options?: BrowserTabSelectionOptions } },
+  ) => void
 }

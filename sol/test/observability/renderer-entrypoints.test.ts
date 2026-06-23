@@ -29,9 +29,8 @@ test('every Sol-owned renderer entrypoint initializes Sentry before rendering Re
     entrypoints.map((path) => relative(rendererRoot, path).replaceAll('\\', '/')),
     [
       'internal-pages/chat/main.tsx',
-      'internal-pages/downloads/main.tsx',
-      'internal-pages/editing-events/main.tsx',
-      'internal-pages/tab-tearout-debug/main.tsx',
+      'internal-pages/diffs/main.tsx',
+      'internal-pages/terminal/main.tsx',
       'main.tsx',
     ],
   )

@@ -34,6 +34,11 @@ let nativeUpdatePromptInFlight: Promise<void> | null = null
 let activeNativeUpdatePromptKey: string | null = null
 let devForceUpdateButtonVisible = false
 let devUpdateProgressPreviewTimers: Array<ReturnType<typeof setTimeout>> = []
+let pendingPassiveNativeUpdatePrompt: {
+  state: BrowserShellUpdateState
+  options: ReleaseKitElectronUpdatePromptOptions
+} | null = null
+let passiveNativeUpdatePromptFocusListenerRegistered = false
 const dismissedNativeUpdatePrompts = new Set<string>()
 const buildMetadata = getSolBrowserBuildMetadata()
 const updateDebugLoggingEnabled =
@@ -62,7 +67,13 @@ function withSolUpdateState(next: ReleaseKitElectronUpdateState): BrowserShellUp
 function broadcastState(next: BrowserShellUpdateState): void {
   for (const window of BrowserWindow.getAllWindows()) {
     if (window.isDestroyed()) continue
-    window.webContents.send(UPDATE_STATE_EVENT, next)
+    const { webContents } = window
+    if (webContents.isDestroyed() || webContents.isCrashed()) continue
+    try {
+      webContents.send(UPDATE_STATE_EVENT, next)
+    } catch (error) {
+      console.warn('[updates] Failed to broadcast update state:', error)
+    }
   }
 }
 
@@ -138,10 +149,49 @@ function truncateUpdateDetail(value: string): string {
   return truncateReleaseKitElectronUpdateDetail(value)
 }
 
-function getNativeDialogParent(): BrowserWindow | undefined {
+type NativeUpdatePromptPresentation = {
+  parent: BrowserWindow | undefined
+  shouldShow: boolean
+  shouldActivateApp: boolean
+}
+
+function getNativeDialogParent(options: { allowVisibleFallback?: boolean } = {}): BrowserWindow | undefined {
   const focused = BrowserWindow.getFocusedWindow()
   if (focused && !focused.isDestroyed()) return focused
+  if (options.allowVisibleFallback === false) return undefined
   return BrowserWindow.getAllWindows().find((window) => !window.isDestroyed() && window.isVisible())
+}
+
+function resolveNativeUpdatePromptPresentation(options: { activateApp: boolean }): NativeUpdatePromptPresentation {
+  const parent = getNativeDialogParent({ allowVisibleFallback: options.activateApp })
+  if (!parent && !options.activateApp) {
+    return { parent, shouldShow: false, shouldActivateApp: false }
+  }
+  return { parent, shouldShow: true, shouldActivateApp: options.activateApp }
+}
+
+function flushPendingPassiveNativeUpdatePrompt(): void {
+  if (!pendingPassiveNativeUpdatePrompt) return
+  if (!getNativeDialogParent({ allowVisibleFallback: false })) return
+  if (nativeUpdatePromptInFlight) {
+    setTimeout(flushPendingPassiveNativeUpdatePrompt, 0)
+    return
+  }
+
+  const pending = pendingPassiveNativeUpdatePrompt
+  pendingPassiveNativeUpdatePrompt = null
+  maybeShowNativeUpdatePrompt(pending.state, pending.options)
+}
+
+function deferPassiveNativeUpdatePrompt(
+  nextState: BrowserShellUpdateState,
+  options: ReleaseKitElectronUpdatePromptOptions,
+): void {
+  pendingPassiveNativeUpdatePrompt = { state: nextState, options }
+
+  if (passiveNativeUpdatePromptFocusListenerRegistered) return
+  passiveNativeUpdatePromptFocusListenerRegistered = true
+  app.on('browser-window-focus', flushPendingPassiveNativeUpdatePrompt)
 }
 
 function focusNativeDialogParent(parent: BrowserWindow | undefined): void {
@@ -208,9 +258,9 @@ function maybeShowNativeUpdatePrompt(
     showNativeUpdatePrompt(`no-update:${nextState.currentVersion}:${nextState.channel}`, {
       allowDismiss: false,
       show: async () => {
-        const parent = getNativeDialogParent()
-        focusNativeDialogParent(parent)
-        await dialog.showMessageBox(parent, {
+        const presentation = resolveNativeUpdatePromptPresentation({ activateApp: true })
+        focusNativeDialogParent(presentation.parent)
+        await dialog.showMessageBox(presentation.parent, {
           type: 'info',
           message: 'Sol is up to date',
           detail: `You are running version ${nextState.currentVersion} on the ${nextState.channel} channel.`,
@@ -229,9 +279,9 @@ function maybeShowNativeUpdatePrompt(
       forced,
       allowDismiss: false,
       show: async () => {
-        const parent = getNativeDialogParent()
-        focusNativeDialogParent(parent)
-        const result = await dialog.showMessageBox(parent, {
+        const presentation = resolveNativeUpdatePromptPresentation({ activateApp: true })
+        focusNativeDialogParent(presentation.parent)
+        const result = await dialog.showMessageBox(presentation.parent, {
           type: 'warning',
           message: 'Unable to check for updates',
           detail: truncateUpdateDetail(nextState.error || nextState.message || 'Please try again later.'),
@@ -262,9 +312,17 @@ function maybeShowNativeUpdatePrompt(
       forced,
       allowDismiss: !forced,
       show: async () => {
-        const parent = getNativeDialogParent()
-        focusNativeDialogParent(parent)
-        const result = await dialog.showMessageBox(parent, {
+        const presentation = resolveNativeUpdatePromptPresentation({
+          activateApp: forced || options.manual === true,
+        })
+        if (!presentation.shouldShow) {
+          deferPassiveNativeUpdatePrompt(nextState, options)
+          return false
+        }
+        if (presentation.shouldActivateApp) {
+          focusNativeDialogParent(presentation.parent)
+        }
+        const result = await dialog.showMessageBox(presentation.parent, {
           type: forced ? 'warning' : 'info',
           message: forced ? 'Update required' : 'Update available',
           detail: buildUpdateDialogDetail(nextState),

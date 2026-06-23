@@ -16,7 +16,6 @@ import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-r
 import {
   DEFAULT_SIDEBAR_WIDTH_PX,
   MAX_SIDEBAR_WIDTH_PX,
-  MIN_SIDEBAR_WIDTH_PX,
 } from '@renderer/features/tabs/lib/sidebar-width'
 import {
   getSidebarProfileSwitcherVariant,
@@ -43,6 +42,7 @@ type TabsSidebarResizeHandleProps = {
   collapsed: boolean
   onResizePointerDown: PointerEventHandler<HTMLDivElement>
   onResetWidth: (width: number) => void
+  sidebarMinimumWidth: number
   sidebarWidth: number
 }
 
@@ -135,6 +135,7 @@ export function TabsSidebarResizeHandle({
   collapsed,
   onResizePointerDown,
   onResetWidth,
+  sidebarMinimumWidth,
   sidebarWidth,
 }: TabsSidebarResizeHandleProps) {
   return (
@@ -142,7 +143,7 @@ export function TabsSidebarResizeHandle({
       role="separator"
       aria-label="Resize tabs sidebar"
       aria-orientation="vertical"
-      aria-valuemin={MIN_SIDEBAR_WIDTH_PX}
+      aria-valuemin={sidebarMinimumWidth}
       aria-valuemax={MAX_SIDEBAR_WIDTH_PX}
       aria-valuenow={sidebarWidth}
       className="tabs-sidebar__resize-handle"

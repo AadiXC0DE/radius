@@ -15,13 +15,15 @@ import {
   PLAN_MODE_TOOLS,
   isBrowserHarnessToolName,
 } from './tools/tool-names.ts'
-import { readBrowserHarnessContext, runtimeChatMode } from './runtime-options.ts'
+import { readBrowserHarnessContext, runtimeChatMode, runtimeSurfaceMode } from './runtime-options.ts'
 import { isSafePlanCommand } from './policies/destructive-bash.ts'
 import {
+  AGENT_BEHAVIOR_INSTRUCTIONS,
   BROWSER_HARNESS_CONTEXT_CUSTOM_TYPE,
   BROWSER_HARNESS_CONTEXT_MESSAGE,
   PLAN_MODE_CONTEXT_CUSTOM_TYPE,
   PLAN_MODE_CONTEXT_MESSAGE,
+  SIDE_MODE_CONTEXT_MESSAGE,
   isPlanModeContextMessage,
 } from './policies/plan-mode.ts'
 import { sanitizeProviderPayloadImages } from './policies/provider-images.ts'
@@ -66,6 +68,12 @@ function isFigmaBrowserContext(): boolean {
   pushUrl(context.browserUrl)
   const currentTab = context.currentBrowserTab
   if (currentTab && typeof currentTab === 'object') pushUrl((currentTab as Record<string, unknown>).url)
+  const visibleTabs = context.visibleBrowserTabs
+  if (Array.isArray(visibleTabs)) {
+    for (const tab of visibleTabs) {
+      if (tab && typeof tab === 'object') pushUrl((tab as Record<string, unknown>).url)
+    }
+  }
   const openTabs = context.openBrowserTabs
   if (Array.isArray(openTabs)) {
     for (const tab of openTabs) {
@@ -80,6 +88,15 @@ function activeBrowserHarnessToolNames(): string[] {
   const names: string[] = [...BROWSER_HARNESS_TOOL_NAMES, ...HOSTED_WEB_SEARCH_TOOL_NAMES]
   if (isFigmaBrowserContext()) names.push(...FIGMA_BROWSER_TOOL_NAMES)
   return names
+}
+
+function browserHarnessContextMessage(): string {
+  const messages = [BROWSER_HARNESS_CONTEXT_MESSAGE]
+  const surfaceMode = runtimeSurfaceMode()
+  if (surfaceMode === 'side' || surfaceMode === 'btw') {
+    messages.push(SIDE_MODE_CONTEXT_MESSAGE)
+  }
+  return messages.join('\n\n')
 }
 
 function runtimePurpose(): 'chat' | 'memory-consolidation' | 'title-generation' {
@@ -256,6 +273,16 @@ function inspectorRuntimeSettings(pi: PiHost): void {
       return systemPrompt ? { systemPrompt } : undefined
     }
 
+    // For the interactive coding agent, append our behavior instructions
+    // (preamble + progress updates) on top of the (optionally skills-rewritten)
+    // base prompt. Fall back to the original prompt when the skills rewrite is a
+    // no-op so the instructions are always present.
+    const baseSystemPrompt = systemPrompt ?? (typeof event.systemPrompt === 'string' ? event.systemPrompt : undefined)
+    const codingSystemPrompt =
+      typeof baseSystemPrompt === 'string'
+        ? [baseSystemPrompt.trimEnd(), AGENT_BEHAVIOR_INSTRUCTIONS].filter(Boolean).join('\n\n')
+        : undefined
+
     const planModeEnabled = runtimeChatMode() === 'plan'
     pi.setActiveTools(
       planModeEnabled
@@ -264,17 +291,17 @@ function inspectorRuntimeSettings(pi: PiHost): void {
     )
     if (!planModeEnabled) {
       return {
-        ...(systemPrompt ? { systemPrompt } : {}),
+        ...(codingSystemPrompt ? { systemPrompt: codingSystemPrompt } : {}),
         message: {
           customType: BROWSER_HARNESS_CONTEXT_CUSTOM_TYPE,
-          content: BROWSER_HARNESS_CONTEXT_MESSAGE,
+          content: browserHarnessContextMessage(),
           display: false,
         },
       }
     }
 
     return {
-      ...(systemPrompt ? { systemPrompt } : {}),
+      ...(codingSystemPrompt ? { systemPrompt: codingSystemPrompt } : {}),
       message: {
         customType: PLAN_MODE_CONTEXT_CUSTOM_TYPE,
         content: PLAN_MODE_CONTEXT_MESSAGE,

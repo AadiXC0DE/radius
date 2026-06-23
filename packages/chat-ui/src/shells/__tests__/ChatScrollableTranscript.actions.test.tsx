@@ -124,6 +124,41 @@ function assistantRunWithPiEditDetails(key: string, turnIndex: number): AgentRun
   }
 }
 
+function timedInterleavedWorkRun(
+  key: string,
+  turnIndex: number,
+  startedAtMs: number,
+  completedAtMs?: number,
+): AgentRunEntry {
+  const isActive = completedAtMs === undefined
+  return {
+    key,
+    turnIndex,
+    runId: key,
+    items: [
+      {
+        kind: 'interleaved-explore',
+        key: `${key}-work`,
+        runId: key,
+        isActive,
+        startedAtMs,
+        completedAtMs,
+        items: [
+          {
+            kind: 'tool',
+            key: `${key}-tool`,
+            runId: key,
+            callId: `${key}-tool-call`,
+            label: 'Reading files',
+            status: isActive ? 'streaming' : 'completed',
+            toolName: 'read',
+          },
+        ],
+      },
+    ],
+  }
+}
+
 function renderAgentItem(item: AgentEventItem): React.ReactNode {
   if (item.kind === 'assistant') return <p>{item.text}</p>
   return null
@@ -153,6 +188,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
       root.unmount()
     })
     container.remove()
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -258,6 +294,298 @@ describe('ChatScrollableTranscript assistant actions', () => {
     ))
     expect(orderedNodes[0].dataset.chatModelChangeEvent).toBe('true')
     expect(orderedNodes[1].dataset.userEntry).toBe('user-2')
+  })
+
+  it('can render only a recent turn window for background chat surfaces', async () => {
+    const renderUserMessageSpy = vi.fn((entry) => <div>{entry.text}</div>)
+    const renderAgentItemSpy = vi.fn(renderAgentItem)
+
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+            userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 21)),
+            userEntry('user-3', 2, Date.UTC(2026, 5, 11, 18, 22)),
+          ]}
+          agentRunEntries={[
+            assistantRun('run-1', 0),
+            assistantRun('run-2', 1),
+            assistantRun('run-3', 2),
+          ]}
+          renderUserMessage={renderUserMessageSpy}
+          renderAgentItem={renderAgentItemSpy}
+          visualStyle="inline-start"
+          renderWindow={{ maxTurnGroups: 1 }}
+          suppressEmptyState
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('2 older turns not mounted')
+    expect(container.textContent).toContain('Prompt 2')
+    expect(container.textContent).toContain('Reply 2')
+    expect(container.textContent).not.toContain('Prompt 0')
+    expect(container.textContent).not.toContain('Reply 0')
+    expect(container.textContent).not.toContain('Prompt 1')
+    expect(container.textContent).not.toContain('Reply 1')
+    expect(renderUserMessageSpy).toHaveBeenCalledTimes(1)
+    expect(renderUserMessageSpy.mock.calls[0][0].key).toBe('user-3')
+    expect(renderAgentItemSpy).toHaveBeenCalledTimes(1)
+    expect(renderAgentItemSpy.mock.calls[0][0].key).toBe('run-3-assistant')
+  })
+
+  it('can suspend agent bodies while keeping recent background turn structure mounted', async () => {
+    const renderAgentItemSpy = vi.fn(renderAgentItem)
+
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+            userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 21)),
+            userEntry('user-3', 2, Date.UTC(2026, 5, 11, 18, 22)),
+          ]}
+          agentRunEntries={[
+            assistantRun('run-1', 0),
+            assistantRun('run-2', 1),
+            assistantRun('run-3', 2),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItemSpy}
+          visualStyle="inline-start"
+          renderWindow={{ maxTurnGroups: 2 }}
+          suspendAgentContent={{ placeholderMinHeight: '9rem' }}
+          suppressEmptyState
+        />,
+      )
+    })
+
+    expect(container.textContent).toContain('1 older turns not mounted')
+    expect(container.textContent).toContain('Prompt 1')
+    expect(container.textContent).toContain('Prompt 2')
+    expect(container.textContent).not.toContain('Reply 1')
+    expect(container.textContent).not.toContain('Reply 2')
+    expect(renderAgentItemSpy).not.toHaveBeenCalled()
+    const placeholders = container.querySelectorAll<HTMLElement>('[data-chat-suspended-agent-content="true"]')
+    expect(placeholders).toHaveLength(2)
+    expect(placeholders[0]?.style.minHeight).toBe('9rem')
+  })
+
+  it('contains historical non-sticky turn groups for offscreen layout and paint skipping', async () => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+            userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 21)),
+          ]}
+          agentRunEntries={[
+            assistantRun('run-1', 0),
+            assistantRun('run-2', 1),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const firstTurn = container.querySelector<HTMLElement>('[data-message-key="user-user-1"]')
+    const lastTurn = container.querySelector<HTMLElement>('[data-message-key="user-user-2"]')
+
+    expect(firstTurn?.dataset.chatTurnOffscreenContained).toBe('true')
+    expect(firstTurn?.style.contentVisibility).toBe('auto')
+    expect(firstTurn?.style.containIntrinsicSize).toContain('28rem')
+    expect(lastTurn?.dataset.chatTurnOffscreenContained).toBeUndefined()
+    expect(lastTurn?.style.contentVisibility).toBe('')
+  })
+
+  it('provides turn copy history lazily to user messages', async () => {
+    const copyGetters: Array<(() => string | undefined) | undefined> = []
+    const renderUserMessageSpy = vi.fn((entry, args) => {
+      copyGetters.push(args.getCopyText)
+      return <div>{entry.text}</div>
+    })
+
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+          ]}
+          agentRunEntries={[
+            assistantRun('run-1', 0),
+          ]}
+          renderUserMessage={renderUserMessageSpy}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    expect(renderUserMessageSpy).toHaveBeenCalledTimes(1)
+    expect(renderUserMessageSpy.mock.calls[0][1].copyText).toBeUndefined()
+    expect(copyGetters[0]).toBeTypeOf('function')
+    expect(copyGetters[0]?.()).toContain('Reply 0')
+  })
+
+  it('progressively mounts older historical agent content after the recent tail', async () => {
+    vi.useFakeTimers()
+    const originalRequestIdleCallback = (window as typeof window & { requestIdleCallback?: unknown }).requestIdleCallback
+    const originalCancelIdleCallback = (window as typeof window & { cancelIdleCallback?: unknown }).cancelIdleCallback
+    ;(window as typeof window & { requestIdleCallback?: unknown }).requestIdleCallback = undefined
+    ;(window as typeof window & { cancelIdleCallback?: unknown }).cancelIdleCallback = undefined
+
+    try {
+      const renderAgentItemSpy = vi.fn((item: AgentEventItem) => {
+        if (item.kind === 'assistant') return <p>{item.text}</p>
+        return null
+      })
+
+      await act(async () => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={[
+              userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+              userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 21)),
+              userEntry('user-3', 2, Date.UTC(2026, 5, 11, 18, 22)),
+            ]}
+            agentRunEntries={[
+              assistantRun('run-1', 0),
+              assistantRun('run-2', 1),
+              assistantRun('run-3', 2),
+            ]}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItemSpy}
+            visualStyle="inline-start"
+            suppressEmptyState
+            deferHistoricalAgentContent={{
+              initialTailTurnGroups: 1,
+              batchSize: 1,
+              batchDelayMs: 5,
+              placeholderMinHeight: '10rem',
+            }}
+          />,
+        )
+      })
+
+      expect(renderAgentItemSpy).toHaveBeenCalledTimes(1)
+      expect(container.textContent).toContain('Prompt 0')
+      expect(container.textContent).toContain('Reply 2')
+      expect(container.textContent).not.toContain('Reply 0')
+      expect(container.textContent).not.toContain('Reply 1')
+      expect(container.querySelectorAll('[data-chat-deferred-agent-content="true"]')).toHaveLength(2)
+      expect(
+        container.querySelector<HTMLElement>('[data-chat-deferred-agent-content="true"]')?.style.minHeight,
+      ).toBe('10rem')
+
+      await act(async () => {
+        vi.advanceTimersByTime(5)
+      })
+
+      expect(renderAgentItemSpy).toHaveBeenCalledTimes(2)
+      expect(container.textContent).toContain('Reply 1')
+      expect(container.textContent).not.toContain('Reply 0')
+      expect(container.querySelectorAll('[data-chat-deferred-agent-content="true"]')).toHaveLength(1)
+
+      await act(async () => {
+        vi.advanceTimersByTime(5)
+      })
+
+      expect(renderAgentItemSpy).toHaveBeenCalledTimes(3)
+      expect(container.textContent).toContain('Reply 0')
+      expect(container.querySelectorAll('[data-chat-deferred-agent-content="true"]')).toHaveLength(0)
+    } finally {
+      ;(window as typeof window & { requestIdleCallback?: unknown }).requestIdleCallback = originalRequestIdleCallback
+      ;(window as typeof window & { cancelIdleCallback?: unknown }).cancelIdleCallback = originalCancelIdleCallback
+      vi.useRealTimers()
+    }
+  })
+
+  it('defers rendering completed work item bodies until their disclosure opens', async () => {
+    const renderedKinds: string[] = []
+    const renderAgentItemSpy = vi.fn((item: AgentEventItem) => {
+      renderedKinds.push(item.kind)
+      if (item.kind === 'assistant') return <p>{item.text}</p>
+      return <div data-work-item-rendered="true">Deferred work rendered</div>
+    })
+
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 25)),
+          ]}
+          agentRunEntries={[
+            assistantRunWithPiEditDetails('run-1', 0),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItemSpy}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    expect(renderedKinds).toEqual(['assistant'])
+    expect(container.textContent).toContain('Worked')
+    expect(container.textContent).not.toContain('Deferred work rendered')
+
+    const disclosureButton = container.querySelector<HTMLButtonElement>(
+      '[data-streaming-style-part="worked-disclosure-button"]',
+    )
+    expect(disclosureButton).not.toBeNull()
+
+    await act(async () => {
+      disclosureButton?.click()
+    })
+
+    expect(renderedKinds).toContain('interleaved-explore')
+    expect(container.textContent).toContain('Deferred work rendered')
+  })
+
+  it('keeps the active work duration from stepping backward when the turn completes', async () => {
+    vi.useFakeTimers()
+    const startedAtMs = Date.UTC(2026, 5, 22, 21, 20)
+    const completedAtMs = startedAtMs + 3200
+    vi.setSystemTime(completedAtMs)
+    const renderWorkItem = (item: AgentEventItem): React.ReactNode => (
+      item.kind === 'assistant' ? <p>{item.text}</p> : <div data-work-item="true">{item.kind}</div>
+    )
+
+    const renderTranscript = (isStreaming: boolean) => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 22, 21, 19)),
+          ]}
+          agentRunEntries={[
+            timedInterleavedWorkRun('run-1', 0, startedAtMs, isStreaming ? undefined : completedAtMs),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderWorkItem}
+          visualStyle="inline-start"
+          isStreaming={isStreaming}
+          suppressEmptyState
+        />,
+      )
+    }
+
+    await act(async () => {
+      renderTranscript(true)
+    })
+
+    expect(container.textContent).toContain('Working for 3s')
+    expect(container.textContent).not.toContain('Working for 4s')
+
+    await act(async () => {
+      renderTranscript(false)
+    })
+
+    expect(container.textContent).toContain('Worked for 3s')
   })
 
   it('renders compaction dividers with the model change divider chrome', async () => {

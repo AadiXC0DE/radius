@@ -5,6 +5,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     {"focusSettingsWindow", nullptr, FocusSettingsWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"closeSettingsWindow", nullptr, CloseSettingsWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showProfileMenu", nullptr, ShowProfileMenu, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"showExtensionActionsMenu", nullptr, ShowExtensionActionsMenu, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showSiteMenu", nullptr, ShowSiteMenu, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showCertificatePanel", nullptr, ShowCertificatePanel, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showDeviceCodeDialog", nullptr, ShowDeviceCodeDialog, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -12,6 +13,10 @@ static napi_value Init(napi_env env, napi_value exports) {
     {"showBrowserImportProgress", nullptr, ShowBrowserImportProgress, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"showBrowserImportOverwriteConfirmation", nullptr, ShowBrowserImportOverwriteConfirmation, nullptr, nullptr, nullptr, napi_default, nullptr},
     {"closeBrowserImportDialog", nullptr, CloseBrowserImportDialog, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"showNuxWindow", nullptr, ShowNuxWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"updateNuxWindow", nullptr, UpdateNuxWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"focusNuxWindow", nullptr, FocusNuxWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
+    {"closeNuxWindow", nullptr, CloseNuxWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
   };
   napi_define_properties(env, exports, sizeof(descriptors) / sizeof(descriptors[0]), descriptors);
   return exports;

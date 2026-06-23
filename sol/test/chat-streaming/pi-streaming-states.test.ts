@@ -3,10 +3,16 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { isInterleavedAdapter } from '../../../packages/chat-core/src/agent/tool-detection.ts'
-import { groupInterleavedBatches } from '../../../packages/chat-core/src/agent/group-interleaved.ts'
+import * as toolDetectionModule from '../../../packages/chat-core/src/agent/tool-detection.ts'
+import * as groupInterleavedModule from '../../../packages/chat-core/src/agent/group-interleaved.ts'
 
 const repoRoot = join(import.meta.dirname, '../../..')
+const { isInterleavedAdapter } = (
+  toolDetectionModule as typeof toolDetectionModule & { default?: typeof toolDetectionModule }
+).default ?? toolDetectionModule
+const { groupInterleavedBatches } = (
+  groupInterleavedModule as typeof groupInterleavedModule & { default?: typeof groupInterleavedModule }
+).default ?? groupInterleavedModule
 
 function readTool(status: 'started' | 'completed' = 'started') {
   return {
@@ -112,10 +118,38 @@ test('Pi plan mode is passed to the hosted runtime and enforced by the extension
   assert.match(indexSource, /runtimeChatMode\(\) === 'plan'/)
   assert.match(
     indexSource,
-    /pi\.setActiveTools\(\s*planModeEnabled\s*\?\s*PLAN_MODE_TOOLS\s*:\s*NORMAL_MODE_TOOLS\.concat\(BROWSER_HARNESS_TOOL_NAMES, HOSTED_WEB_SEARCH_TOOL_NAMES\)/,
+    /pi\.setActiveTools\(\s*planModeEnabled\s*\?\s*PLAN_MODE_TOOLS\s*:\s*NORMAL_MODE_TOOLS\.concat\(activeBrowserHarnessToolNames\(\)\)/,
+  )
+  // Non-plan mode activates the browser-harness + hosted web-search tools; the
+  // set is composed by activeBrowserHarnessToolNames() (which also adds the
+  // Figma tools on figma.com tabs).
+  assert.match(
+    indexSource,
+    /function activeBrowserHarnessToolNames\(\)[\s\S]*?BROWSER_HARNESS_TOOL_NAMES[\s\S]*?HOSTED_WEB_SEARCH_TOOL_NAMES/,
   )
   assert.match(planModeSource, /\[PLAN MODE ACTIVE\]/)
   assert.match(indexSource, /Plan mode: command blocked because it is not read-only/)
+})
+
+test('Pi side surface mode is passed to the hosted runtime and injected into the extension context', async () => {
+  const runnerSource = await readFile(join(repoRoot, 'sol/src/main/lib/pi/pi-runner.ts'), 'utf8')
+  const runtimeExtensionDir = join(repoRoot, 'sol/src/main/lib/pi/runtime-extension')
+  const indexSource = await readFile(join(runtimeExtensionDir, 'index.ts'), 'utf8')
+  const runtimeOptionsSource = await readFile(join(runtimeExtensionDir, 'runtime-options.ts'), 'utf8')
+  const promptMarkdown = await readFile(join(runtimeExtensionDir, 'agent-system-prompt.md'), 'utf8')
+  const contractsSource = await readFile(
+    join(repoRoot, 'sol/src/shared/agent-runtime/agent-host-contracts.ts'),
+    'utf8',
+  )
+
+  assert.match(contractsSource, /'surfaceMode'/)
+  assert.match(contractsSource, /'attachedPages'/)
+  assert.match(runnerSource, /surfaceMode: chatRequest\.surfaceMode \?\? request\.context\.surfaceMode/)
+  assert.match(runnerSource, /attachedPages: chatRequest\.attachedPages\?\.length/)
+  assert.match(runtimeOptionsSource, /export function runtimeSurfaceMode/)
+  assert.match(indexSource, /SIDE_MODE_CONTEXT_MESSAGE/)
+  assert.match(indexSource, /surfaceMode === 'side' \|\| surfaceMode === 'btw'/)
+  assert.match(promptMarkdown, /\[SIDE OR BTW MODE ACTIVE\]/)
 })
 
 test('Pi steering uses the active Sol turn and emits a visible steering event', async () => {

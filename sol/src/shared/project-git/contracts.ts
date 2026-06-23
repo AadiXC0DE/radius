@@ -216,6 +216,8 @@ export interface ProjectGitBranchDiffEnumerateFile {
 
 /** Measured from `@@` hunk headers during enumerate; lets the renderer reserve exact diff body space before the patch loads. */
 export interface ProjectGitPatchHunkStats {
+  /** UTF-8 byte length of this file's single-file unified patch section. */
+  patchBytes: number
   /** Number of hunks in the unified=3 patch. */
   hunkCount: number
   /** Unified-view line rows: additions + deletions + patch context lines. */

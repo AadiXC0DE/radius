@@ -141,6 +141,10 @@ NSString* TitleForPermissionKind(NSString* host, NSString* kind) {
         stringWithFormat:@"Allow %@ to enter full screen automatically?",
                          hostLabel];
   }
+  if ([kind isEqualToString:@"keyboard-lock"]) {
+    return [NSString
+        stringWithFormat:@"Allow %@ to lock your keyboard?", hostLabel];
+  }
   if ([kind isEqualToString:@"protocol-handler"]) {
     return [NSString
         stringWithFormat:@"Allow %@ to open supported links?", hostLabel];
@@ -188,6 +192,7 @@ NSString* SymbolForPermissionKind(NSString* kind) {
   if ([kind isEqualToString:@"persistent-storage"]) return @"internaldrive.fill";
   if ([kind isEqualToString:@"storage-access"]) return @"lock.shield.fill";
   if ([kind isEqualToString:@"automatic-fullscreen"]) return @"arrow.up.left.and.arrow.down.right";
+  if ([kind isEqualToString:@"keyboard-lock"]) return @"keyboard.fill";
   if ([kind isEqualToString:@"protocol-handler"]) return @"link";
   if ([kind isEqualToString:@"midi-sysex"]) return @"music.note";
   if ([kind isEqualToString:@"idle-detection"]) return @"moon.zzz.fill";
@@ -435,10 +440,14 @@ NSMutableDictionary<NSString*, BSPermissionPopoverSession*>* PopoverSessions();
 }
 
 - (void)allowClicked:(id)sender {
+  NSLog(@"[permission-site-trace][sol.native.permission-popover] allow clicked kind=%@ host=%@",
+        self.kind, self.host);
   if (self.onDecision) self.onDecision(@"allow");
 }
 
 - (void)notNowClicked:(id)sender {
+  NSLog(@"[permission-site-trace][sol.native.permission-popover] not-now clicked kind=%@ host=%@",
+        self.kind, self.host);
   if (self.onDecision) self.onDecision(@"not-now");
 }
 
@@ -460,6 +469,8 @@ NSMutableDictionary<NSString*, BSPermissionPopoverSession*>* PopoverSessions();
 
 - (void)popoverDidClose:(NSNotification*)notification {
   if (!self.resolved && self.controller.onDecision) {
+    NSLog(@"[permission-site-trace][sol.native.permission-popover] popover dismissed promptId=%@ kind=%@",
+          self.promptId, self.controller.kind);
     self.controller.onDecision(@"dismiss");
   }
   // Drop the strong session reference so the popover deallocs.
@@ -503,14 +514,24 @@ void TsfnInvokeJsCallback(napi_env env, napi_value js_callback, void* /*ctx*/,
 bool ShowPopoverImpl(NSString* promptId, NSView* sourceView,
                      NSDictionary* payload,
                      napi_threadsafe_function tsfn) {
-  if (!promptId || !sourceView || !payload) return false;
+  if (!promptId || !sourceView || !payload) {
+    NSLog(@"[permission-site-trace][sol.native.permission-popover] show failed missing input promptId=%@ hasSource=%d hasPayload=%d",
+          promptId, sourceView != nil, payload != nil);
+    return false;
+  }
   NSWindow* window = sourceView.window;
-  if (!window) return false;
+  if (!window) {
+    NSLog(@"[permission-site-trace][sol.native.permission-popover] show failed missing window promptId=%@",
+          promptId);
+    return false;
+  }
 
   // Hide any existing popover with the same id (defensive — JS bridge
   // should call hide() first, but races are possible).
   BSPermissionPopoverSession* existing = PopoverSessions()[promptId];
   if (existing) {
+    NSLog(@"[permission-site-trace][sol.native.permission-popover] replacing existing popover promptId=%@",
+          promptId);
     [existing.popover close];
     [PopoverSessions() removeObjectForKey:promptId];
   }
@@ -518,6 +539,9 @@ bool ShowPopoverImpl(NSString* promptId, NSView* sourceView,
   NSString* host = payload[@"host"];
   NSString* kind = payload[@"kind"];
   NSRect anchorRect = AnchorRectFromPayload(payload);
+  NSLog(@"[permission-site-trace][sol.native.permission-popover] show promptId=%@ kind=%@ host=%@ anchor=%@ sourceBounds=%@",
+        promptId, kind, host, NSStringFromRect(anchorRect),
+        NSStringFromRect(sourceView.bounds));
   if (NSIsEmptyRect(anchorRect)) {
     // Fall back to centering on the source view if no anchor was supplied;
     // pages without a discoverable indicator still get a usable prompt.
@@ -549,6 +573,8 @@ bool ShowPopoverImpl(NSString* promptId, NSView* sourceView,
     if (!strongSession) return;
     if (strongSession.resolved) return;
     strongSession.resolved = YES;
+    NSLog(@"[permission-site-trace][sol.native.permission-popover] resolving promptId=%@ kind=%@ decision=%@",
+          strongSession.promptId, strongSession.controller.kind, decision);
 
     auto* payloadOut = new DecisionPayload{};
     payloadOut->decision = std::string([decision UTF8String]);
@@ -578,12 +604,20 @@ bool ShowPopoverImpl(NSString* promptId, NSView* sourceView,
   [popover showRelativeToRect:cocoaAnchor
                        ofView:sourceView
                 preferredEdge:NSRectEdgeMinY];
+  NSLog(@"[permission-site-trace][sol.native.permission-popover] shown promptId=%@ kind=%@ cocoaAnchor=%@",
+        promptId, kind, NSStringFromRect(cocoaAnchor));
   return true;
 }
 
 bool HidePopoverImpl(NSString* promptId) {
   BSPermissionPopoverSession* session = PopoverSessions()[promptId];
-  if (!session) return false;
+  if (!session) {
+    NSLog(@"[permission-site-trace][sol.native.permission-popover] hide missed promptId=%@",
+          promptId);
+    return false;
+  }
+  NSLog(@"[permission-site-trace][sol.native.permission-popover] hide promptId=%@ kind=%@",
+        promptId, session.controller.kind);
   session.resolved = YES;  // Suppress synthetic 'dismiss' from delegate.
   [session.popover close];
   [PopoverSessions() removeObjectForKey:promptId];
@@ -594,7 +628,11 @@ napi_value ShowPermissionPopover(napi_env env, napi_callback_info info) {
   size_t argc = 4;
   napi_value args[4];
   napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-  if (argc < 4) return CreateBoolean(env, false);
+  if (argc < 4) {
+    NSLog(@"[permission-site-trace][sol.native.permission-popover] show napi failed argc=%zu",
+          argc);
+    return CreateBoolean(env, false);
+  }
 
   NSString* promptId = GetStringArgument(env, args[0]);
   NSView* sourceView = SourceViewFromHandleBuffer(env, args[1]);
@@ -608,6 +646,8 @@ napi_value ShowPermissionPopover(napi_env env, napi_callback_info info) {
   if (napi_create_threadsafe_function(env, args[3], nullptr, resourceName, 0, 1,
                                       nullptr, nullptr, nullptr,
                                       &TsfnInvokeJsCallback, &tsfn) != napi_ok) {
+    NSLog(@"[permission-site-trace][sol.native.permission-popover] show napi failed to create tsfn promptId=%@",
+          promptId);
     return CreateBoolean(env, false);
   }
   napi_unref_threadsafe_function(env, tsfn);
@@ -624,6 +664,8 @@ napi_value ShowPermissionPopover(napi_env env, napi_callback_info info) {
       }
     });
   }
+  NSLog(@"[permission-site-trace][sol.native.permission-popover] show napi returned promptId=%@ result=%d",
+        promptId, result);
   return CreateBoolean(env, result);
 }
 
@@ -631,7 +673,11 @@ napi_value HidePermissionPopover(napi_env env, napi_callback_info info) {
   size_t argc = 1;
   napi_value args[1];
   napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-  if (argc < 1) return CreateBoolean(env, false);
+  if (argc < 1) {
+    NSLog(@"[permission-site-trace][sol.native.permission-popover] hide napi failed argc=%zu",
+          argc);
+    return CreateBoolean(env, false);
+  }
 
   NSString* promptId = GetStringArgument(env, args[0]);
   __block bool result = false;
@@ -646,6 +692,8 @@ napi_value HidePermissionPopover(napi_env env, napi_callback_info info) {
       }
     });
   }
+  NSLog(@"[permission-site-trace][sol.native.permission-popover] hide napi returned promptId=%@ result=%d",
+        promptId, result);
   return CreateBoolean(env, result);
 }
 

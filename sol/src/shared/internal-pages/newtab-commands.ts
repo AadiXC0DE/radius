@@ -1,11 +1,15 @@
 import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
+import { parseSolCoreExtensionSurfaceUrl } from '../sol-core-surfaces'
 import type { BrowserShellWorkspaceKind } from '../worktrees/contracts'
 
 export const NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://chat'
 export const LEGACY_NEWTAB_START_CHAT_COMMAND_ORIGIN = 'sol://newtab'
 
 function isNewtabCommandUrl(url: URL): boolean {
+  if (parseSolCoreExtensionSurfaceUrl(url.toString())?.surfaceName === 'chat') {
+    return true
+  }
   return (url.protocol === 'sol:' || url.protocol === 'browser-shell:') &&
     (url.hostname === 'chat' || url.hostname === 'newtab')
 }
@@ -24,8 +28,10 @@ function isNewtabCommandUrl(url: URL): boolean {
  */
 export const NEWTAB_GLOBAL_SNAPSHOT_DOM_EVENT = 'browser-shell:newtab-global-snapshot'
 export const NEWTAB_TAB_SNAPSHOT_DOM_EVENT = 'browser-shell:newtab-tab-snapshot'
+export const NEWTAB_AUTH_COMPLETED_DOM_EVENT = 'browser-shell:newtab-auth-completed'
 export const NEWTAB_GLOBAL_SNAPSHOT_CHANNEL = 'newtab:global-snapshot'
 export const NEWTAB_TAB_SNAPSHOT_CHANNEL = 'newtab:tab-snapshot'
+export const NEWTAB_AUTH_COMPLETED_CHANNEL = 'newtab:auth-completed'
 
 export type NewtabRecentProject = {
   path: string
@@ -55,7 +61,8 @@ export interface NewtabStartChatRuntime {
   chatMode?: BrowserShellChatMode
 }
 
-type NewtabOpenUrlPost = (channel: 'newtab:open-url', payload: { url: string }) => void
+type NewtabOpenUrlPost = (channel: 'newtab:open-url', payload: { url: string; fullscreen?: boolean }) => void
+type NewtabOpenUrlInSplitPost = (channel: 'newtab:open-url-in-split', payload: { url: string }) => void
 type NewtabStartChatPost = (
   channel: 'newtab:start-chat',
   payload: {
@@ -75,7 +82,7 @@ type NewtabDefaultBrowserStatusPost = (
 ) => void
 type NewtabSetDefaultBrowserPost = (
   channel: 'newtab:set-default-browser',
-  payload: Record<string, never>
+  payload: { requestId: string }
 ) => void
 type NewtabSelectRecentProjectPost = (
   channel: 'newtab:select-recent-project',
@@ -88,6 +95,12 @@ type NewtabSelectRecentProjectPost = (
   },
 ) => void
 
+type ContentViewPageCommandBridge = {
+  readonly info?: {
+    readonly allowedPageChannels?: readonly string[]
+  }
+}
+
 export function buildStartChatCommandUrl(prompt: string): string {
   const params = new URLSearchParams({ startChat: '1', prompt })
   return `${NEWTAB_START_CHAT_COMMAND_ORIGIN}/?${params.toString()}`
@@ -99,15 +112,19 @@ export const NEWTAB_REMOVE_PROJECT_HASH_PREFIX = 'remove-project'
 export const NEWTAB_SELECT_RECENT_PROJECT_HASH_PREFIX = 'select-recent-project'
 export const NEWTAB_START_CHAT_HASH_PREFIX = 'start-chat'
 export const NEWTAB_OPEN_URL_HASH_PREFIX = 'open-url'
+export const NEWTAB_OPEN_URL_IN_SPLIT_HASH_PREFIX = 'open-url-in-split'
+export const NEWTAB_SET_DEFAULT_BROWSER_HASH_PREFIX = 'set-default-browser'
 
 export function parseNewtabStartChatCommandUrl(rawUrl: string | undefined): string | null {
   try {
     if (!rawUrl) return null
     const url = new URL(rawUrl)
     if (!isNewtabCommandUrl(url)) return null
-    const isLegacyPathCommand = url.pathname === '/start-chat'
+    const isSolCoreChatCommand = parseSolCoreExtensionSurfaceUrl(rawUrl)?.surfaceName === 'chat'
+    const isLegacyPathCommand = !isSolCoreChatCommand && url.pathname === '/start-chat'
     const isRoutedQueryCommand =
-      (url.pathname === '/' || url.pathname === '') && url.searchParams.get('startChat') === '1'
+      (isSolCoreChatCommand || url.pathname === '/' || url.pathname === '') &&
+      url.searchParams.get('startChat') === '1'
     if (!isLegacyPathCommand && !isRoutedQueryCommand) return null
     const prompt = url.searchParams.get('prompt')?.trim()
     return prompt || null
@@ -234,6 +251,13 @@ export function parseNewtabOpenUrlHashCommandUrl(rawUrl: string | undefined): st
   })
 }
 
+export function parseNewtabOpenUrlInSplitHashCommandUrl(rawUrl: string | undefined): string | null {
+  return withNewtabHashUrl(rawUrl, NEWTAB_OPEN_URL_IN_SPLIT_HASH_PREFIX, (params) => {
+    const targetUrl = params.get('url')?.trim()
+    return targetUrl || null
+  })
+}
+
 function newtabHashSignal(rawUrl: string | undefined, prefix: string): boolean {
   try {
     if (!rawUrl) return false
@@ -303,9 +327,27 @@ export function parseNewtabSelectRecentProjectCommandUrl(
   })
 }
 
+export function parseNewtabSetDefaultBrowserCommandUrl(
+  rawUrl: string | undefined,
+): { requestId: string } | null {
+  return withNewtabHashUrl(rawUrl, NEWTAB_SET_DEFAULT_BROWSER_HASH_PREFIX, (params) => {
+    const requestId = params.get('requestId')?.trim()
+    return requestId ? { requestId } : null
+  })
+}
+
 export function sendNewtabOpenUrl(post: NewtabOpenUrlPost, url: string): void {
-  post('newtab:open-url', { url })
-  emitNewtabHashSignal(NEWTAB_OPEN_URL_HASH_PREFIX, new URLSearchParams({ url }))
+  post('newtab:open-url', { url, fullscreen: true })
+  emitNewtabHashFallback('newtab:open-url', NEWTAB_OPEN_URL_HASH_PREFIX, new URLSearchParams({ url }))
+}
+
+export function sendNewtabOpenUrlInSplit(post: NewtabOpenUrlInSplitPost, url: string): void {
+  post('newtab:open-url-in-split', { url })
+  emitNewtabHashFallback(
+    'newtab:open-url-in-split',
+    NEWTAB_OPEN_URL_IN_SPLIT_HASH_PREFIX,
+    new URLSearchParams({ url }),
+  )
 }
 
 export function sendNewtabStartChat(
@@ -352,7 +394,13 @@ export function sendNewtabDefaultBrowserStatusRequest(post: NewtabDefaultBrowser
 }
 
 export function sendNewtabSetDefaultBrowser(post: NewtabSetDefaultBrowserPost): void {
-  post('newtab:set-default-browser', {})
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const payload = { requestId }
+  post('newtab:set-default-browser', payload)
+  emitNewtabHashSignal(
+    NEWTAB_SET_DEFAULT_BROWSER_HASH_PREFIX,
+    new URLSearchParams(payload),
+  )
 }
 
 // Hash-only changes are same-document: they update the URL the host
@@ -362,6 +410,18 @@ export function sendNewtabSetDefaultBrowser(post: NewtabSetDefaultBrowserPost): 
 function emitNewtabHashSignal(prefix: string, params?: URLSearchParams): void {
   const query = params ? `?${params.toString()}` : ''
   window.location.hash = `${prefix}-${Date.now()}${query}`
+}
+
+function contentViewPageHasChannel(channel: string): boolean {
+  if (typeof window === 'undefined') return false
+  const bridge = (window as Window & { contentViewPage?: ContentViewPageCommandBridge }).contentViewPage
+  const allowedPageChannels = bridge?.info?.allowedPageChannels
+  return Array.isArray(allowedPageChannels) && allowedPageChannels.includes(channel)
+}
+
+function emitNewtabHashFallback(channel: string, prefix: string, params?: URLSearchParams): void {
+  if (contentViewPageHasChannel(channel)) return
+  emitNewtabHashSignal(prefix, params)
 }
 
 export function sendNewtabAttachProject(post: NewtabAttachProjectPost): void {

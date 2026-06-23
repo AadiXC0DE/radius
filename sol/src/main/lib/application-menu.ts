@@ -11,6 +11,17 @@ import { runBrowserShortcut } from '@main/lib/browser-shortcuts'
 import { getEffectiveShortcutEntries } from '@main/lib/keybindings/keybindings-store'
 import { buildReplayMenuItems } from '@main/lib/replay/replay-menu'
 
+export type DevNuxReplaySection =
+  | 'splash'
+  | 'intro'
+  | 'auth'
+  | 'welcome'
+  | 'postcard'
+  | 'import'
+  | 'subscription'
+  | 'default-browser'
+  | 'stamp'
+
 type ApplicationMenuDeps = {
   createWindow: (profileId?: string) => BrowserWindow
   createPrivateWindow: () => void
@@ -30,6 +41,7 @@ type ApplicationMenuDeps = {
     showUpdateProgressWindowPreview?: () => void
     downloadsPreviewVisible?: boolean
     setDownloadsPreviewVisible?: (enabled: boolean) => void
+    replayNux?: (section?: DevNuxReplaySection) => void
   }
 }
 
@@ -107,6 +119,18 @@ function buildChatHistoryMenuItems(
   }
   return menuItems
 }
+
+const DEV_NUX_REPLAY_SECTIONS: { label: string; section: DevNuxReplaySection }[] = [
+  { label: 'NUX 1: Splash', section: 'splash' },
+  { label: 'NUX 2: Intro', section: 'intro' },
+  { label: 'NUX 3: Create Account', section: 'auth' },
+  { label: 'NUX 4: Envelope', section: 'welcome' },
+  { label: 'NUX 5: Postcard', section: 'postcard' },
+  { label: 'NUX 6: Import', section: 'import' },
+  { label: 'NUX 7: Subscription', section: 'subscription' },
+  { label: 'NUX 8: Default Browser', section: 'default-browser' },
+  { label: 'NUX 9: Stamp', section: 'stamp' },
+]
 
 // Build the menu items contributed by `BROWSER_SHORTCUTS` for a given
 // menu id. Driving every menu accelerator off the shared registry
@@ -310,6 +334,20 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
                 click: (menuItem) => {
                   deps.dev?.setDownloadsPreviewVisible?.(menuItem.checked)
                 },
+              },
+            ]
+          : []),
+        ...(deps.dev?.replayNux
+          ? [
+              { type: 'separator' as const },
+              {
+                label: 'Replay NUX',
+                submenu: DEV_NUX_REPLAY_SECTIONS.map((item) => ({
+                  label: item.label,
+                  click: () => {
+                    deps.dev?.replayNux?.(item.section)
+                  },
+                })),
               },
             ]
           : []),

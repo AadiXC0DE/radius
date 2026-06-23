@@ -289,8 +289,10 @@ class StreamingSessionServiceImpl {
         if (pending.timer) {
             clearTimeout(pending.timer);
         }
-        // Apply the batched update
-        const messages = pending.messages;
+        // Apply the batched update, preserving any mid-turn injected user messages
+        // (the streaming rebuild works from a frozen snapshot and would otherwise
+        // drop them). No-op when nothing was injected.
+        const messages = this.withInjectedMessages(session, pending.messages);
         session.state = { ...session.state, messages };
         this.notifyListeners(session);
         this.broadcastState(session, { messages });
@@ -311,6 +313,47 @@ class StreamingSessionServiceImpl {
         // Update context tracking - skip compaction during history loading
         // Compaction should only run after the user sends a message and stream completes
         this.updateContextState(session, messages, { skipCompaction: true });
+    }
+    /**
+     * Merge mid-turn injected user messages into a message list, skipping any
+     * already present by id, appending the rest at the end. No-op when none.
+     */
+    withInjectedMessages(session, messages) {
+        const injected = session.injectedUserMessages;
+        if (!injected || injected.length === 0)
+            return messages;
+        // Dedup by id, but only consider defined ids — otherwise an undefined id in
+        // `messages` would land in the Set and cause any injected message that also
+        // lacks an id to be dropped as a false "already present". An injected message
+        // without an id is always kept.
+        const present = new Set(messages
+            .map((message) => message.id)
+            .filter((id) => id !== undefined));
+        const missing = injected.filter((message) => {
+            const id = message.id;
+            return id === undefined || !present.has(id);
+        });
+        return missing.length === 0 ? messages : [...messages, ...missing];
+    }
+    /**
+     * Inject a user message into a conversation while a turn is streaming (e.g. a
+     * steer). Unlike setMessages, the message is tracked so the streaming rebuild
+     * cannot clobber it (see withInjectedMessages / flushBatchedUpdates) and it
+     * persists with the conversation on stream end. This is the durable, service-
+     * owned home for a mid-turn user message — parallel to sendMessage's optimistic
+     * user-message add, but for an already-running turn.
+     */
+    injectUserMessage(scopeId, sessionId, input) {
+        const session = this.getSession(scopeId, sessionId);
+        if (!session)
+            return null;
+        const userMessage = this.messageBuilder.createUserMessage({
+            text: input.text,
+            metadata: input.metadata,
+        });
+        session.injectedUserMessages = [...(session.injectedUserMessages ?? []), userMessage];
+        this.updateState(session, { messages: [...session.state.messages, userMessage] });
+        return userMessage;
     }
     /**
      * Update context window state for a session
@@ -583,6 +626,9 @@ class StreamingSessionServiceImpl {
     }
     async sendMessageWithPreflight(scopeId, sessionId, input, options, cwdPath) {
         const session = this.getOrCreateSession(scopeId, sessionId, options?.cwdPath ?? cwdPath);
+        // Prior turn's injected (steer) messages are already baked into
+        // session.state.messages; reset the tracking list so it stays bounded.
+        session.injectedUserMessages = [];
         const baseMessages = options?.baseMessages ?? session.state.messages;
         const rollbackMessagesOnError = options?.rollbackMessagesOnError;
         const lifecycleKind = options?.kind ?? (options?.baseMessages ? 'resubmit' : 'send');
@@ -620,7 +666,7 @@ class StreamingSessionServiceImpl {
         this.telemetry.onMessageSent?.({
             sessionId,
             messageLength: input.text.length,
-            hasAttachments: Boolean(options?.body?.imageAttachments?.length),
+            hasAttachments: Boolean(options?.body?.attachments?.length || options?.body?.imageAttachments?.length),
             hasMentions: Boolean(options?.body?.mentionContexts?.length),
             model: options?.body?.model,
             provider: options?.body?.provider,
@@ -698,19 +744,28 @@ class StreamingSessionServiceImpl {
                 ? ConversationSummarizer.createSummaryMessage(session.conversationSummary)
                 : null;
             const apiMessages = summaryMessage ? [summaryMessage, ...preparedMessages] : preparedMessages;
+            const historyMessages = messagesWithUser;
             const request = {
                 id: sessionId,
                 scopeId,
                 cwdPath: resolvedCwdPath,
                 messages: apiMessages,
+                historyMessages,
                 model: options?.body?.model,
                 provider: options?.body?.provider,
                 activeTurnIndex: activeTurnIndex ?? undefined,
+                ...(lifecycleKind === 'resubmit' ? { restartPolicy: 'replace-active' } : {}),
                 mentionContexts: options?.body?.mentionContexts,
+                attachments: options?.body?.attachments,
                 imageAttachments: options?.body?.imageAttachments,
                 browserUrl: options?.body?.browserUrl,
                 currentBrowserTab: options?.body?.currentBrowserTab,
+                visibleBrowserTabs: options?.body?.visibleBrowserTabs,
+                browserViewContext: options?.body?.browserViewContext,
                 openBrowserTabs: options?.body?.openBrowserTabs,
+                surfaceMode: options?.body?.surfaceMode,
+                attachedPages: options?.body?.attachedPages,
+                attachedChatPages: options?.body?.attachedChatPages,
                 tabAttachments: options?.body?.tabAttachments,
                 devServerRunning: options?.body?.devServerRunning,
                 devServerUrl: options?.body?.devServerUrl,

@@ -15,6 +15,13 @@ namespace {
 
 static constexpr CGFloat kOmnibarRowIconX = 13.0;
 static constexpr CGFloat kOmnibarRowTextX = 37.0;
+static constexpr CGFloat kOmnibarRowTrailingInset = 12.0;
+static constexpr CGFloat kOmnibarActionButtonGap = 6.0;
+static constexpr CGFloat kOmnibarActionButtonHeight = 22.0;
+static constexpr CGFloat kOmnibarActionButtonMinWidth = 44.0;
+static constexpr CGFloat kOmnibarActionButtonMaxWidth = 112.0;
+static constexpr CGFloat kOmnibarDeleteButtonWidth = 22.0;
+static constexpr NSUInteger kOmnibarMaxActionButtons = 7;
 static constexpr CGFloat kOmnibarTailRowFallbackTextRatio = 0.32;
 static constexpr CGFloat kOmnibarTailRowMaxTextRatio = 0.42;
 static constexpr CGFloat kOmnibarTailRowMinTextWidth = 280.0;
@@ -229,6 +236,14 @@ NSColor* MixColors(NSColor* color, NSColor* otherColor, CGFloat otherAmount) {
                              alpha:(lhs.alphaComponent * keep) + (rhs.alphaComponent * amount)];
 }
 
+CGFloat OmnibarActionButtonWidth(NSString* title) {
+  NSFont* font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+  NSDictionary* attributes = @{ NSFontAttributeName: font };
+  CGFloat textWidth = ceil([title ?: @"" sizeWithAttributes:attributes].width);
+  return MIN(kOmnibarActionButtonMaxWidth,
+             MAX(kOmnibarActionButtonMinWidth, textWidth + 18.0));
+}
+
 NSDictionary* SelectedSuggestionPayload(NSDictionary* suggestion, NSInteger index) {
   if (![suggestion isKindOfClass:[NSDictionary class]] || index < 0) return nil;
   NSString* suggestionId = [suggestion[@"id"] isKindOfClass:[NSString class]]
@@ -253,7 +268,58 @@ NSDictionary* SelectedSuggestionPayload(NSDictionary* suggestion, NSInteger inde
       [nativeLineIndex integerValue] >= 0) {
     payload[@"nativeLineIndex"] = @([nativeLineIndex integerValue]);
   }
+  id actionIndex = suggestion[@"actionIndex"];
+  if ([actionIndex respondsToSelector:@selector(integerValue)] &&
+      [actionIndex integerValue] >= 0) {
+    payload[@"actionIndex"] = @([actionIndex integerValue]);
+  }
   return payload;
+}
+
+NSString* SuggestionStableIdentity(NSDictionary* suggestion) {
+  if (![suggestion isKindOfClass:[NSDictionary class]]) return @"";
+  NSString* identifier = [suggestion[@"id"] isKindOfClass:[NSString class]]
+      ? suggestion[@"id"]
+      : @"";
+  if (identifier.length == 0) return @"";
+  NSString* requestId = [suggestion[@"requestId"] isKindOfClass:[NSString class]]
+      ? suggestion[@"requestId"]
+      : @"";
+  return requestId.length > 0
+      ? [NSString stringWithFormat:@"%@:%@", requestId, identifier]
+      : identifier;
+}
+
+NSInteger SuggestionIndexForIdentity(NSArray<NSDictionary*>* suggestions,
+                                     NSString* identity) {
+  if (identity.length == 0) return -1;
+  for (NSUInteger index = 0; index < suggestions.count; ++index) {
+    if ([SuggestionStableIdentity(suggestions[index]) isEqualToString:identity]) {
+      return static_cast<NSInteger>(index);
+    }
+  }
+  return -1;
+}
+
+NSInteger SuggestionIndexForMatchId(NSArray<NSDictionary*>* suggestions,
+                                    NSString* matchId) {
+  if (matchId.length == 0) return -1;
+  for (NSUInteger index = 0; index < suggestions.count; ++index) {
+    NSDictionary* suggestion = suggestions[index];
+    NSString* identifier = [suggestion[@"id"] isKindOfClass:[NSString class]]
+        ? suggestion[@"id"]
+        : @"";
+    if ([identifier isEqualToString:matchId]) {
+      return static_cast<NSInteger>(index);
+    }
+  }
+  return -1;
+}
+
+NSInteger BoundedSuggestionIndex(NSInteger index,
+                                NSArray<NSDictionary*>* suggestions) {
+  if (index < 0 || index >= (NSInteger)suggestions.count) return -1;
+  return index;
 }
 
 NSString* SerializeResponse(NSString* action,
@@ -801,6 +867,8 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 @interface BSOmnibarResultRow : NSControl
 @property(nonatomic, copy) void (^onClick)(void);
 @property(nonatomic, copy) void (^onHover)(void);
+@property(nonatomic, copy) void (^onActionClick)(NSInteger actionIndex);
+@property(nonatomic, copy) void (^onDeleteClick)(void);
 @property(nonatomic, assign) BOOL selected;
 - (instancetype)initWithFrame:(NSRect)frame darkMode:(BOOL)darkMode;
 - (void)setAccentColor:(NSColor*)accentColor;
@@ -810,6 +878,8 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 @implementation BSOmnibarResultRow {
   NSTextField* _titleLabel;
   NSImageView* _iconView;
+  NSMutableArray<NSButton*>* _actionButtons;
+  NSButton* _deleteButton;
   NSColor* _hoverBackground;
   NSColor* _selectedBackground;
   BOOL _hovered;
@@ -847,6 +917,24 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
   _titleLabel.frame = NSMakeRect(kOmnibarRowTextX, 9, frame.size.width - (kOmnibarRowTextX + 18), 22);
   [self addSubview:_titleLabel];
+  _actionButtons = [NSMutableArray array];
+  _deleteButton = [[NSButton alloc] initWithFrame:NSZeroRect];
+  _deleteButton.bordered = NO;
+  _deleteButton.buttonType = NSButtonTypeMomentaryChange;
+  _deleteButton.imagePosition = NSImageOnly;
+  _deleteButton.focusRingType = NSFocusRingTypeNone;
+  _deleteButton.hidden = YES;
+  _deleteButton.target = self;
+  _deleteButton.action = @selector(omnibarDeleteButtonPressed:);
+  if (@available(macOS 11.0, *)) {
+    NSImage* image = [NSImage imageWithSystemSymbolName:@"xmark.circle.fill"
+                               accessibilityDescription:@"Delete suggestion"];
+    image.size = NSMakeSize(14, 14);
+    _deleteButton.image = image;
+  } else {
+    _deleteButton.title = @"×";
+  }
+  [self addSubview:_deleteButton];
   _usesTailLayout = NO;
   _tailTextX = kOmnibarRowTextX;
   return self;
@@ -910,13 +998,90 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
       colorWithAlphaComponent:_darkMode ? 0.44 : 0.55];
   _hoverBackground = [MixColors(baseAccent, mixBase, _darkMode ? 0.78 : 0.84)
       colorWithAlphaComponent:_darkMode ? 0.32 : 0.38];
+  NSColor* accessoryTint = OmnibarAdaptiveColor(
+      _darkMode, 0.44, 0.44, 0.44, 1.0, 0.70, 0.66, 0.76, 1.0);
+  _deleteButton.contentTintColor = accessoryTint;
+  for (NSButton* button in _actionButtons) {
+    button.contentTintColor = baseAccent;
+  }
   [self updateBackground];
+}
+
+- (void)clearActionButtons {
+  for (NSButton* button in _actionButtons) {
+    [button removeFromSuperview];
+  }
+  [_actionButtons removeAllObjects];
+}
+
+- (void)configureActionButtons:(NSArray*)actionHints {
+  [self clearActionButtons];
+  NSUInteger configuredCount = 0;
+  for (NSUInteger index = 0; index < actionHints.count; ++index) {
+    if (configuredCount >= kOmnibarMaxActionButtons) break;
+    id rawHint = actionHints[index];
+    if (![rawHint isKindOfClass:[NSString class]]) continue;
+    NSString* title = [(NSString*)rawHint
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (title.length == 0) continue;
+
+    NSButton* button = [[NSButton alloc] initWithFrame:NSZeroRect];
+    button.title = title;
+    button.tag = static_cast<NSInteger>(index);
+    button.bezelStyle = NSBezelStyleRounded;
+    button.controlSize = NSControlSizeSmall;
+    button.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+    button.focusRingType = NSFocusRingTypeNone;
+    button.target = self;
+    button.action = @selector(omnibarActionButtonPressed:);
+    button.toolTip = title;
+    if ([button.cell respondsToSelector:@selector(setLineBreakMode:)]) {
+      button.cell.lineBreakMode = NSLineBreakByTruncatingTail;
+    }
+    [_actionButtons addObject:button];
+    [self addSubview:button];
+    configuredCount++;
+  }
+}
+
+- (void)omnibarActionButtonPressed:(id)sender {
+  if (![sender isKindOfClass:[NSButton class]]) return;
+  if (self.onActionClick) self.onActionClick(((NSButton*)sender).tag);
+}
+
+- (void)omnibarDeleteButtonPressed:(id)sender {
+  if (self.onDeleteClick) self.onDeleteClick();
 }
 
 - (void)layoutContent {
   CGFloat textX = _usesTailLayout ? _tailTextX : kOmnibarRowTextX;
   _iconView.frame = NSMakeRect(kOmnibarRowIconX, 11, 16, 16);
-  _titleLabel.frame = NSMakeRect(textX, 9, MAX(0, self.bounds.size.width - (textX + 18)), 22);
+  CGFloat accessoryRight = self.bounds.size.width - kOmnibarRowTrailingInset;
+  CGFloat minAccessoryX = textX + 90.0;
+  if (!_deleteButton.hidden) {
+    CGFloat deleteX = accessoryRight - kOmnibarDeleteButtonWidth;
+    if (deleteX >= minAccessoryX) {
+      _deleteButton.frame = NSMakeRect(deleteX, 7,
+                                       kOmnibarDeleteButtonWidth,
+                                       kOmnibarDeleteButtonWidth);
+      accessoryRight = deleteX - kOmnibarActionButtonGap;
+    } else {
+      _deleteButton.hidden = YES;
+    }
+  }
+  for (NSButton* button in _actionButtons) {
+    CGFloat buttonWidth = OmnibarActionButtonWidth(button.title);
+    CGFloat buttonX = accessoryRight - buttonWidth;
+    if (buttonX < minAccessoryX) {
+      button.hidden = YES;
+      continue;
+    }
+    button.hidden = NO;
+    button.frame = NSMakeRect(buttonX, 7, buttonWidth,
+                              kOmnibarActionButtonHeight);
+    accessoryRight = buttonX - kOmnibarActionButtonGap;
+  }
+  _titleLabel.frame = NSMakeRect(textX, 9, MAX(0, accessoryRight - textX - 8), 22);
 }
 
 - (void)setSuggestion:(NSDictionary*)suggestion typedPrefix:(NSString*)typedPrefix {
@@ -947,15 +1112,12 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   NSArray* actionHints = [suggestion[@"actionHints"] isKindOfClass:[NSArray class]]
       ? suggestion[@"actionHints"]
       : @[];
-  if (affordance.length == 0) {
-    for (id actionHint in actionHints) {
-      if ([actionHint isKindOfClass:[NSString class]] &&
-          [(NSString*)actionHint length] > 0) {
-        affordance = (NSString*)actionHint;
-        break;
-      }
-    }
-  }
+  BOOL hasTakeoverAction =
+      [suggestion[@"hasTakeoverAction"] respondsToSelector:@selector(boolValue)] &&
+      [suggestion[@"hasTakeoverAction"] boolValue];
+  BOOL deletable =
+      [suggestion[@"deletable"] respondsToSelector:@selector(boolValue)] &&
+      [suggestion[@"deletable"] boolValue];
   NSInteger answerType = [suggestion[@"answerType"] respondsToSelector:@selector(integerValue)]
       ? [suggestion[@"answerType"] integerValue]
       : 0;
@@ -979,6 +1141,19 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   if (isTailSuggestion) {
     subtitle = @"";
     affordance = @"";
+  }
+  BOOL rendersActionButtons =
+      !hasTakeoverAction && !isTailSuggestion && actionHints.count > 0;
+  [self configureActionButtons:rendersActionButtons ? actionHints : @[]];
+  _deleteButton.hidden = isTailSuggestion || !deletable;
+  if (affordance.length == 0 && !rendersActionButtons) {
+    for (id actionHint in actionHints) {
+      if ([actionHint isKindOfClass:[NSString class]] &&
+          [(NSString*)actionHint length] > 0) {
+        affordance = (NSString*)actionHint;
+        break;
+      }
+    }
   }
   if (title.length == 0) title = [suggestion[@"url"] isKindOfClass:[NSString class]] ? suggestion[@"url"] : @"";
   NSString* prefix = [typedPrefix ?: @"" stringByTrimmingCharactersInSet:
@@ -1239,6 +1414,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 @property(nonatomic, assign) BOOL tabShortcutArmed;
 @property(nonatomic, assign) BOOL preventInlineAutocompleteForNextTextChange;
 @property(nonatomic, assign) NSInteger selectedSuggestionIndex;
+@property(nonatomic, copy) NSString* selectedSuggestionIdentity;
+@property(nonatomic, assign) BOOL hasNativeSelectionMetadata;
 @property(nonatomic, assign) NSUInteger renderedSuggestionCount;
 @property(nonatomic, assign) NSUInteger pendingShrinkSuggestionCount;
 @property(nonatomic, copy) NSString* plainPlaceholder;
@@ -1314,7 +1491,13 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 - (void)show;
 - (void)dismiss;
 - (void)updateSuggestions:(NSArray*)suggestions;
+- (void)updateSuggestions:(NSArray*)suggestions
+                selection:(NSDictionary*)selection
+             defaultIndex:(NSNumber*)defaultIndex;
 - (void)applyNormalizedSuggestions:(NSArray<NSDictionary*>*)normalized;
+- (void)applyNormalizedSuggestions:(NSArray<NSDictionary*>*)normalized
+                         selection:(NSDictionary*)selection
+                      defaultIndex:(NSNumber*)defaultIndex;
 - (void)scheduleResizeForSuggestionCount:(NSUInteger)count;
 - (void)resizeForSuggestionCount:(NSUInteger)count;
 - (void)syncShadowCanvasWithCardFrame;
@@ -1348,6 +1531,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.selectionChanged = selectionChanged;
   self.deleteSuggestion = deleteSuggestion;
   self.selectedSuggestionIndex = -1;
+  self.selectedSuggestionIdentity = @"";
+  self.hasNativeSelectionMetadata = NO;
   self.renderedSuggestionCount = 0;
   self.pendingShrinkSuggestionCount = 0;
   self.hasUserEditedInput = NO;
@@ -1533,6 +1718,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
     strongSelf.userTypedRawValue = rawValue;
     strongSelf.hasUserEditedInput = YES;
     strongSelf.selectedSuggestionIndex = -1;
+    strongSelf.selectedSuggestionIdentity = @"";
+    strongSelf.hasNativeSelectionMetadata = NO;
     strongSelf.selectionHighlightVisible = NO;
     [strongSelf.suggestionShrinkDebounceTimer invalidate];
     strongSelf.suggestionShrinkDebounceTimer = nil;
@@ -1569,12 +1756,47 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       NSString* url = [suggestion[@"url"] isKindOfClass:[NSString class]] ? suggestion[@"url"] : @"";
       NSString* fill = [suggestion[@"fillIntoEdit"] isKindOfClass:[NSString class]] ? suggestion[@"fillIntoEdit"] : @"";
       strongSelf.selectedSuggestionIndex = (NSInteger)rowIndex;
+      strongSelf.selectedSuggestionIdentity = SuggestionStableIdentity(suggestion);
       strongSelf.selectionHighlightVisible = YES;
       [strongSelf syncSelectedRow];
       [strongSelf finishWithAction:@"submit"
                               value:url.length > 0 ? url : fill
                  selectedSuggestion:suggestion
                               index:(NSInteger)rowIndex];
+    };
+    row.onActionClick = ^(NSInteger actionIndex) {
+      BSOmnibarOverlay* strongSelf = weakRowSelf;
+      BSOmnibarResultRow* strongRow = weakRow;
+      if (!strongSelf || !strongRow) return;
+      NSUInteger rowIndex = [strongSelf.resultRows indexOfObject:strongRow];
+      if (rowIndex == NSNotFound || rowIndex >= strongSelf.suggestions.count) return;
+      NSDictionary* suggestion = strongSelf.suggestions[rowIndex];
+      NSString* url = [suggestion[@"url"] isKindOfClass:[NSString class]] ? suggestion[@"url"] : @"";
+      NSString* fill = [suggestion[@"fillIntoEdit"] isKindOfClass:[NSString class]] ? suggestion[@"fillIntoEdit"] : @"";
+      NSMutableDictionary* actionSuggestion = [suggestion mutableCopy];
+      actionSuggestion[@"actionIndex"] = @(actionIndex);
+      strongSelf.selectedSuggestionIndex = (NSInteger)rowIndex;
+      strongSelf.selectedSuggestionIdentity = SuggestionStableIdentity(suggestion);
+      strongSelf.selectionHighlightVisible = YES;
+      [strongSelf syncSelectedRow];
+      NSString* value = url.length > 0 ? url : (fill.length > 0 ? fill : [strongSelf currentRawValue]);
+      [strongSelf finishWithAction:@"submit"
+                              value:value
+                 selectedSuggestion:actionSuggestion
+                              index:(NSInteger)rowIndex];
+    };
+    row.onDeleteClick = ^{
+      BSOmnibarOverlay* strongSelf = weakRowSelf;
+      BSOmnibarResultRow* strongRow = weakRow;
+      if (!strongSelf || !strongRow) return;
+      NSUInteger rowIndex = [strongSelf.resultRows indexOfObject:strongRow];
+      if (rowIndex == NSNotFound || rowIndex >= strongSelf.suggestions.count) return;
+      NSDictionary* suggestion = strongSelf.suggestions[rowIndex];
+      strongSelf.selectedSuggestionIndex = (NSInteger)rowIndex;
+      strongSelf.selectedSuggestionIdentity = SuggestionStableIdentity(suggestion);
+      strongSelf.selectionHighlightVisible = YES;
+      [strongSelf syncSelectedRow];
+      [strongSelf deleteSelectedSuggestionIfAvailable];
     };
     row.onHover = ^{
       BSOmnibarOverlay* strongSelf = weakRowSelf;
@@ -1584,6 +1806,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       if (rowIndex == NSNotFound || rowIndex >= strongSelf.suggestions.count) return;
       [strongSelf restoreUserTypedValueFromSelectionPreview];
       strongSelf.selectedSuggestionIndex = (NSInteger)rowIndex;
+      strongSelf.selectedSuggestionIdentity = SuggestionStableIdentity(strongSelf.suggestions[rowIndex]);
       strongSelf.selectionHighlightVisible = YES;
       [strongSelf syncSelectedRow];
       [strongSelf dispatchSelectionChanged];
@@ -1909,6 +2132,20 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 
 - (NSInteger)inlineAutocompletionSuggestionIndex {
   if ([self hasActiveScope]) return -1;
+  if (self.selectionHighlightVisible &&
+      self.selectedSuggestionIndex >= 0 &&
+      self.selectedSuggestionIndex < (NSInteger)self.suggestions.count) {
+    NSDictionary* selectedSuggestion =
+        self.suggestions[(NSUInteger)self.selectedSuggestionIndex];
+    NSString* inlineAutocompletion =
+        [selectedSuggestion[@"inlineAutocompletion"] isKindOfClass:[NSString class]]
+            ? selectedSuggestion[@"inlineAutocompletion"]
+            : @"";
+    return [self suggestionAllowsDefaultSelection:selectedSuggestion] &&
+            inlineAutocompletion.length > 0
+        ? self.selectedSuggestionIndex
+        : -1;
+  }
   for (NSUInteger index = 0; index < self.suggestions.count; ++index) {
     NSDictionary* suggestion = self.suggestions[index];
     if (![self suggestionAllowsDefaultSelection:suggestion]) continue;
@@ -2221,6 +2458,18 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   return [keyword stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
+- (BOOL)isExtensionOmniboxSuggestion:(NSDictionary*)suggestion {
+  NSString* provider = [suggestion[@"provider"] isKindOfClass:[NSString class]]
+      ? suggestion[@"provider"]
+      : @"";
+  NSString* type = [suggestion[@"type"] isKindOfClass:[NSString class]]
+      ? suggestion[@"type"]
+      : @"";
+  return [provider isEqualToString:@"extension-omnibox"] ||
+      [type isEqualToString:@"extension-keyword"] ||
+      [type isEqualToString:@"extension-keyword-suggestion"];
+}
+
 - (void)updateScopeFromPayload:(id)scopePayload {
   NSString* rawValue = self.textField
       ? (self.previewingSelectionValue ? (self.userTypedRawValue ?: @"") : [self currentRawValue])
@@ -2259,13 +2508,55 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   }
 }
 
+- (NSString*)scopeSubjectFromSearchTitle:(NSString*)title {
+  NSString* trimmed = [title ?: @""
+      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (trimmed.length == 0) return @"";
+  NSRange searchPrefix = [trimmed rangeOfString:@"Search"
+                                        options:NSCaseInsensitiveSearch | NSAnchoredSearch];
+  if (searchPrefix.location == NSNotFound) return @"";
+  NSRange onRange = [trimmed rangeOfString:@" on "
+                                   options:NSCaseInsensitiveSearch | NSBackwardsSearch];
+  if (onRange.location == NSNotFound || NSMaxRange(onRange) >= trimmed.length) return @"";
+  return [[trimmed substringFromIndex:NSMaxRange(onRange)]
+      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+- (NSString*)scopeSubjectFromPressTabSubtitle:(NSString*)subtitle {
+  NSString* trimmed = [subtitle ?: @""
+      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  NSRange prefix = [trimmed rangeOfString:@"Press Tab to search "
+                                  options:NSCaseInsensitiveSearch | NSAnchoredSearch];
+  if (prefix.location == NSNotFound) return @"";
+  return [[trimmed substringFromIndex:NSMaxRange(prefix)]
+      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
 - (NSString*)scopeLabelFromSuggestion:(NSDictionary*)suggestion {
+  NSString* title = [suggestion[@"title"] isKindOfClass:[NSString class]]
+      ? suggestion[@"title"]
+      : @"";
+  NSString* titleSubject = [self scopeSubjectFromSearchTitle:title];
   NSString* placeholder = [suggestion[@"keywordPlaceholder"] isKindOfClass:[NSString class]]
       ? suggestion[@"keywordPlaceholder"]
       : @"";
   NSString* keyword = [suggestion[@"keyword"] isKindOfClass:[NSString class]]
       ? suggestion[@"keyword"]
       : @"";
+  NSString* subtitle = [suggestion[@"subtitle"] isKindOfClass:[NSString class]]
+      ? suggestion[@"subtitle"]
+      : @"";
+  NSString* subtitleSubject = [self scopeSubjectFromPressTabSubtitle:subtitle];
+  NSString* extensionSubject = @"";
+  if ([self isExtensionOmniboxSuggestion:suggestion]) {
+    if (subtitleSubject.length > 0) {
+      extensionSubject = subtitleSubject;
+    } else if (subtitle.length > 0 &&
+               [subtitle caseInsensitiveCompare:keyword] != NSOrderedSame) {
+      extensionSubject = subtitle;
+    }
+  }
+  if (extensionSubject.length > 0) return extensionSubject;
   NSDictionary<NSString*, NSString*>* builtInLabels = @{
     @"@bookmark": @"Bookmarks",
     @"@bookmarks": @"Bookmarks",
@@ -2274,9 +2565,9 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
     @"@page": @"Page",
     @"@ask": @"Ask",
   };
-  NSString* subject = placeholder.length > 0
-      ? placeholder
-      : (builtInLabels[keyword.lowercaseString] ?: keyword);
+  NSString* subject = titleSubject;
+  if (subject.length == 0) subject = placeholder;
+  if (subject.length == 0) subject = builtInLabels[keyword.lowercaseString] ?: keyword;
   subject = [subject stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
   if ([subject hasPrefix:@"@"]) {
     subject = [subject substringFromIndex:1];
@@ -2319,6 +2610,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.previewingSelectionValue = NO;
   self.userTypedRawValue = displayValue;
   self.selectedSuggestionIndex = -1;
+  self.selectedSuggestionIdentity = @"";
+  self.hasNativeSelectionMetadata = NO;
   self.selectionHighlightVisible = NO;
   [self updateSuggestions:@[]];
   [self syncActionButtonsForValue:displayValue];
@@ -2411,6 +2704,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   if (next < 0) next = count - 1;
   if (next >= count) next = 0;
   self.selectedSuggestionIndex = next;
+  self.selectedSuggestionIdentity =
+      SuggestionStableIdentity(self.suggestions[(NSUInteger)next]);
   self.selectionHighlightVisible = YES;
   self.previewingSelectionValue = YES;
   [self applySelectionPreviewIfNeeded];
@@ -2419,6 +2714,12 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 }
 
 - (void)updateSuggestions:(NSArray*)suggestions {
+  [self updateSuggestions:suggestions selection:nil defaultIndex:nil];
+}
+
+- (void)updateSuggestions:(NSArray*)suggestions
+                selection:(NSDictionary*)selection
+             defaultIndex:(NSNumber*)defaultIndex {
   NSMutableArray<NSDictionary*>* normalized = [NSMutableArray array];
   NSString* currentValue = [self currentTrimmedRawValue];
   BOOL shouldShowSuggestions =
@@ -2444,7 +2745,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       @"url": currentValue,
       @"fillIntoEdit": currentValue,
       @"type": @"search",
-      @"allowedToBeDefaultMatch": @YES,
+      @"allowedToBeDefaultMatch": @NO,
     }];
   }
   if (normalized.count < self.suggestions.count && currentValue.length > 0) {
@@ -2460,29 +2761,66 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       strongSelf.suggestionShrinkDebounceTimer = nil;
       NSString* latestValue = [strongSelf currentTrimmedRawValue];
       if (![latestValue isEqualToString:scheduledValue]) return;
-      [strongSelf applyNormalizedSuggestions:normalized];
+      [strongSelf applyNormalizedSuggestions:normalized
+                                   selection:selection
+                                defaultIndex:defaultIndex];
     }];
     return;
   }
   [self.suggestionShrinkDebounceTimer invalidate];
   self.suggestionShrinkDebounceTimer = nil;
-  [self applyNormalizedSuggestions:normalized];
+  [self applyNormalizedSuggestions:normalized
+                         selection:selection
+                      defaultIndex:defaultIndex];
 }
 
 - (void)applyNormalizedSuggestions:(NSArray<NSDictionary*>*)normalized {
+  [self applyNormalizedSuggestions:normalized selection:nil defaultIndex:nil];
+}
+
+- (void)applyNormalizedSuggestions:(NSArray<NSDictionary*>*)normalized
+                         selection:(NSDictionary*)selection
+                      defaultIndex:(NSNumber*)defaultIndex {
+  NSString* previousIdentity = self.selectedSuggestionIdentity ?: @"";
   self.suggestions = normalized;
   [self scheduleResizeForSuggestionCount:normalized.count];
-  if (normalized.count == 0) {
-    self.selectionHighlightVisible = NO;
+
+  NSInteger nextSelectionIndex = -1;
+  BOOL hasNativeSelection = [selection isKindOfClass:[NSDictionary class]];
+  BOOL hasNativeDefault =
+      [defaultIndex respondsToSelector:@selector(integerValue)] &&
+      [defaultIndex integerValue] >= 0;
+  self.hasNativeSelectionMetadata = hasNativeSelection || hasNativeDefault;
+
+  if (hasNativeSelection) {
+    NSString* matchId = [selection[@"matchId"] isKindOfClass:[NSString class]]
+        ? selection[@"matchId"]
+        : @"";
+    nextSelectionIndex = SuggestionIndexForMatchId(normalized, matchId);
+    if (nextSelectionIndex < 0 &&
+        [selection[@"line"] respondsToSelector:@selector(integerValue)]) {
+      nextSelectionIndex =
+          BoundedSuggestionIndex([selection[@"line"] integerValue], normalized);
+    }
   }
-  if (self.selectedSuggestionIndex >= (NSInteger)normalized.count) {
-    self.selectedSuggestionIndex = normalized.count > 0 ? 0 : -1;
+  if (nextSelectionIndex < 0 && hasNativeDefault) {
+    nextSelectionIndex =
+        BoundedSuggestionIndex([defaultIndex integerValue], normalized);
   }
-  if (self.selectedSuggestionIndex < 0 && normalized.count > 0) {
-    self.selectedSuggestionIndex =
+  if (nextSelectionIndex < 0 && previousIdentity.length > 0) {
+    nextSelectionIndex = SuggestionIndexForIdentity(normalized, previousIdentity);
+  }
+  if (nextSelectionIndex < 0 && !self.hasNativeSelectionMetadata &&
+      normalized.count > 0) {
+    nextSelectionIndex =
         [self defaultSelectedSuggestionIndexForSuggestions:normalized];
   }
-  self.selectionHighlightVisible = self.selectedSuggestionIndex >= 0;
+  self.selectedSuggestionIndex = nextSelectionIndex;
+  self.selectedSuggestionIdentity =
+      nextSelectionIndex >= 0 && nextSelectionIndex < (NSInteger)normalized.count
+          ? SuggestionStableIdentity(normalized[(NSUInteger)nextSelectionIndex])
+          : @"";
+  self.selectionHighlightVisible = nextSelectionIndex >= 0;
   for (NSUInteger index = 0; index < self.resultRows.count; ++index) {
     BSOmnibarResultRow* row = self.resultRows[index];
     if (index < normalized.count) {
@@ -2610,6 +2948,16 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   return [raw respondsToSelector:@selector(boolValue)] && [raw boolValue];
 }
 
+- (NSDictionary*)keywordHintSuggestionForActivation {
+  NSDictionary* firstHint = nil;
+  for (NSDictionary* candidate in self.suggestions) {
+    if (![self isKeywordHintSuggestion:candidate]) continue;
+    if (!firstHint) firstHint = candidate;
+    if ([self isExtensionOmniboxSuggestion:candidate]) return candidate;
+  }
+  return firstHint;
+}
+
 - (BOOL)activateKeywordHintIfAvailable {
   NSDictionary* suggestion = nil;
   if (self.selectedSuggestionIndex >= 0 &&
@@ -2618,12 +2966,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
     suggestion = self.suggestions[self.selectedSuggestionIndex];
   }
   if (!suggestion) {
-    for (NSDictionary* candidate in self.suggestions) {
-      if ([self isKeywordHintSuggestion:candidate]) {
-        suggestion = candidate;
-        break;
-      }
-    }
+    suggestion = [self keywordHintSuggestionForActivation];
   }
   if (!suggestion) return NO;
 
@@ -2653,6 +2996,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.previewingSelectionValue = NO;
   self.hasUserEditedInput = YES;
   self.selectedSuggestionIndex = -1;
+  self.selectedSuggestionIdentity = @"";
+  self.hasNativeSelectionMetadata = NO;
   self.selectionHighlightVisible = NO;
   [self.suggestionShrinkDebounceTimer invalidate];
   self.suggestionShrinkDebounceTimer = nil;
@@ -2686,6 +3031,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   [remaining removeObjectAtIndex:(NSUInteger)deletedIndex];
   self.selectedSuggestionIndex = MIN(deletedIndex,
                                      (NSInteger)remaining.count - 1);
+  self.selectedSuggestionIdentity = @"";
+  self.hasNativeSelectionMetadata = NO;
   self.deleteSuggestion(suggestion, deletedIndex,
                         [self currentTrimmedRawValue]);
   [self.suggestionShrinkDebounceTimer invalidate];
@@ -2797,6 +3144,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.userTypedRawValue = rawValue;
   self.hasUserEditedInput = YES;
   self.selectedSuggestionIndex = -1;
+  self.selectedSuggestionIdentity = @"";
+  self.hasNativeSelectionMetadata = NO;
   self.selectionHighlightVisible = NO;
   [self.suggestionShrinkDebounceTimer invalidate];
   self.suggestionShrinkDebounceTimer = nil;
@@ -2837,8 +3186,18 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.previewingSelectionValue = NO;
   self.userTypedRawValue = value;
   self.hasUserEditedInput = YES;
-  self.selectedSuggestionIndex =
-      [self defaultSelectedSuggestionIndexForSuggestions:self.suggestions];
+  if (!self.hasNativeSelectionMetadata) {
+    self.selectedSuggestionIndex =
+        [self defaultSelectedSuggestionIndexForSuggestions:self.suggestions];
+  } else {
+    self.selectedSuggestionIndex =
+        BoundedSuggestionIndex(self.selectedSuggestionIndex, self.suggestions);
+  }
+  self.selectedSuggestionIdentity =
+      self.selectedSuggestionIndex >= 0 &&
+              self.selectedSuggestionIndex < (NSInteger)self.suggestions.count
+          ? SuggestionStableIdentity(self.suggestions[(NSUInteger)self.selectedSuggestionIndex])
+          : @"";
   self.selectionHighlightVisible = self.selectedSuggestionIndex >= 0;
   [self.suggestionShrinkDebounceTimer invalidate];
   self.suggestionShrinkDebounceTimer = nil;
@@ -3124,7 +3483,16 @@ bool UpdateOverlayImpl(NSString* promptId, NSDictionary* payload) {
   NSArray* suggestions = [payload[@"suggestions"] isKindOfClass:[NSArray class]]
       ? payload[@"suggestions"]
       : @[];
-  [overlay updateSuggestions:suggestions];
+  NSDictionary* selection = [payload[@"selection"] isKindOfClass:[NSDictionary class]]
+      ? payload[@"selection"]
+      : nil;
+  NSNumber* defaultIndex =
+      [payload[@"defaultIndex"] respondsToSelector:@selector(integerValue)]
+          ? payload[@"defaultIndex"]
+          : nil;
+  [overlay updateSuggestions:suggestions
+                   selection:selection
+                defaultIndex:defaultIndex];
   return true;
 }
 

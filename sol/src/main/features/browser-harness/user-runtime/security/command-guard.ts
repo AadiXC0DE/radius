@@ -71,7 +71,7 @@ export function classifyBrowserRunCommand(command: BrowserRunCommand): BrowserRu
   if (command.kind === 'targetUrl') {
     if (isChatSurfaceUrl(command.url)) {
       return deny(
-        `${command.action} to the chat page is not allowed. Use browser_navigate or browser.tabs.open({ background: true }) to create an agent browser target first.`,
+        `${command.action} to the chat page is not allowed. Use browser_navigate or browser.tabs.open({ background: true, groupTitle }) to create an agent browser target first.`,
       )
     }
     if (urlScheme(command.url) === 'file:') {

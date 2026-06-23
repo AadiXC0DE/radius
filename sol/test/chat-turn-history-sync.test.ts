@@ -13,7 +13,10 @@ import {
   persistChatTurnStartedHistory,
 } from '../src/main/lib/chat/chat-turn-history-sync.ts'
 
-function request(messages: BrowserShellChatTurnStartRequest['request']['messages']): BrowserShellChatTurnStartRequest {
+function request(
+  messages: BrowserShellChatTurnStartRequest['request']['messages'],
+  overrides: Partial<BrowserShellChatTurnStartRequest['request']> = {},
+): BrowserShellChatTurnStartRequest {
   return {
     requestId: 'request-1',
     conversationId: 'chat:conversation-1',
@@ -40,6 +43,7 @@ function request(messages: BrowserShellChatTurnStartRequest['request']['messages
       id: 'chat:conversation-1',
       scopeId: 'browser-shell:default',
       messages,
+      ...overrides,
     },
   }
 }
@@ -110,5 +114,40 @@ test('turn history sync appends assistant text and drops reasoning payloads', as
     assert.equal(assistant.parts[0]?.text, 'Latgalian')
     assert.equal(JSON.stringify(loaded.messages).includes('private thought'), false)
     assert.equal(JSON.stringify(loaded.messages).includes('web_search'), true)
+  })
+})
+
+test('turn history sync persists local visible transcript for overwritten turns', async () => {
+  await withStore(async (store) => {
+    const visibleMessages: BrowserShellChatTurnStartRequest['request']['messages'] = [
+      { id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'original question' }] },
+      { id: 'assistant-1', role: 'assistant', parts: [{ type: 'text', text: 'original answer' }] },
+      { id: 'user-2-edited', role: 'user', parts: [{ type: 'text', text: 'edited follow-up' }] },
+    ]
+    const started = request([
+      { id: 'summary-1', role: 'system', parts: [{ type: 'text', text: 'provider summary' }] },
+      { id: 'user-2-edited', role: 'user', parts: [{ type: 'text', text: 'edited follow-up' }] },
+    ], {
+      historyMessages: visibleMessages,
+      restartPolicy: 'replace-active',
+    })
+
+    await persistChatTurnCompletedHistory(started, [
+      event(1, 'message.completed', { itemId: 'message-1', text: 'replacement answer' }),
+    ], { ok: true, reason: 'completed' }, store)
+
+    const loaded = await store.load({
+      scopeId: started.context.identity.scopeId,
+      sessionId: started.context.identity.sessionId,
+      persistenceRootPath: started.context.identity.persistenceRootPath,
+    })
+    assert.deepEqual(loaded.messages.map((message) => message.id), [
+      'user-1',
+      'assistant-1',
+      'user-2-edited',
+      'assistant-request-1',
+    ])
+    assert.equal(JSON.stringify(loaded.messages).includes('provider summary'), false)
+    assert.equal(JSON.stringify(loaded.messages).includes('replacement answer'), true)
   })
 })

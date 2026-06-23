@@ -54,7 +54,7 @@ test('worktree create/delete dialogs use an AppKit overlay above content views',
 test('extension install dialog uses the worktree AppKit overlay bridge', () => {
   const nativeSource = readSource('native/macos-worktree-delete-dialog/src/worktree_delete_dialog_bridge.mm')
   const bridgeSource = readSource('src/main/features/worktrees/native-worktree-delete-dialog-bridge.ts')
-  const installDialogSource = readSource('src/main/features/extensions/install-dialog.ts')
+  const installDialogSource = readSource('src/main/features/browser-extensions/install-dialog.ts')
 
   assert.match(nativeSource, /showExtensionInstallDialog/)
   assert.match(nativeSource, /extension-install/)

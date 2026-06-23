@@ -19,6 +19,7 @@ import {
 } from './ConfirmResubmitDialog'
 import { MAX_CONSOLE_LOG_SNAPSHOTS, EMPTY_ATTACHMENTS } from './constants'
 import { getAutomaticResubmitAction } from './resubmitState'
+import { readResubmitDraft } from './resubmitDraft'
 import { mapExistingAttachments } from './utils'
 import type {
   AttachedImageLike,
@@ -60,12 +61,16 @@ const EMPTY_ATTACHMENT_FEATURE: UserMessageAttachmentsFeature = {
 function fallbackExistingAttachmentMetadata(attachment: ExistingAttachmentEntry): ChatAttachment {
   return {
     id: attachment.id,
+    ...(attachment.attachmentKind ? { attachmentKind: attachment.attachmentKind } : {}),
+    ...(attachment.source ? { source: attachment.source } : {}),
     originalName: attachment.originalName,
     ...(attachment.absolutePath ? { absolutePath: attachment.absolutePath } : {}),
     ...(attachment.relativePath ? { relativePath: attachment.relativePath } : {}),
+    ...(attachment.materializedPath ? { materializedPath: attachment.materializedPath } : {}),
     ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
     ...(typeof attachment.size === 'number' ? { size: attachment.size } : {}),
     ...(typeof attachment.createdAt === 'number' ? { createdAt: attachment.createdAt } : {}),
+    ...(attachment.extraction ? { extraction: attachment.extraction } : {}),
     ...(attachment.dataUrl ? { dataUrl: attachment.dataUrl } : {}),
   }
 }
@@ -74,6 +79,7 @@ function fallbackNewAttachmentMetadata(attachment: AttachedImageLike): ChatAttac
   return {
     ...attachment.metadata,
     id: attachment.metadata?.id ?? attachment.id,
+    attachmentKind: attachment.metadata?.attachmentKind ?? attachment.attachmentKind,
     originalName: attachment.metadata?.originalName ?? attachment.originalName,
     ...(attachment.absolutePath ? { absolutePath: attachment.absolutePath } : {}),
     ...(attachment.relativePath ? { relativePath: attachment.relativePath } : {}),
@@ -290,7 +296,9 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
         provider,
         existingAttachments: existingAttachmentsState,
         removedExistingAttachmentIds,
-        newAttachments: attachmentsFeature.attachments.map((a) => a.file),
+        newAttachments: attachmentsFeature.attachments
+          .map((a) => a.file)
+          .filter((file): file is File => Boolean(file)),
       })
     } else {
       editingStateContext.setEditingState(messageKey, null)
@@ -727,18 +735,23 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
     const editor = editorRef.current
     let mentionContexts: MentionContextDescriptor[] = []
     let messageHTML = draftHTML
+    let messageText = draftText
 
     if (editor) {
+      const currentDraft = readResubmitDraft(editor, { text: draftText, html: draftHTML })
+      messageText = currentDraft.text
+      messageHTML = currentDraft.html
+      setDraftTextState(messageText)
+      setDraftHTMLState(messageHTML)
+
       try {
         const doc = editor.getJSON()
         mentionContexts = extractMentionContexts(doc)
-        messageHTML = editor.getHTML()
-        setDraftHTMLState(messageHTML)
-        setDraftTextState(editor.getText())
       } catch (error) {
         log.error('[UserMessage] Failed to extract mention contexts for resubmit', error)
       }
     }
+    const trimmedMessageText = messageText.trim()
 
     const consoleLogMentions: MentionContextDescriptor[] = []
     const fileMentions: MentionContextDescriptor[] = []
@@ -798,7 +811,7 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
 
       const attachmentNote = attachmentMetadata.length
         ? [
-            `Attached image${attachmentMetadata.length > 1 ? 's' : ''}:`,
+            `Attached file${attachmentMetadata.length > 1 ? 's' : ''}:`,
             ...attachmentMetadata.map(
               (attachment, index) => `${index + 1}. ${attachment.absolutePath ?? attachment.originalName}`,
             ),
@@ -806,7 +819,7 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
         : ''
 
       const segments: string[] = []
-      if (trimmedDraft.length > 0) segments.push(trimmedDraft)
+      if (trimmedMessageText.length > 0) segments.push(trimmedMessageText)
       if (consoleLogSections.length > 0) segments.push(...consoleLogSections)
       if (attachmentNote) segments.push(attachmentNote)
 
@@ -815,7 +828,12 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
 
       const metadataPayload: ResubmitMessageMetadata = {}
       if (messageHTML) metadataPayload.htmlContent = messageHTML
-      if (attachmentMetadata.length) metadataPayload.imageAttachments = attachmentMetadata
+      if (attachmentMetadata.length) {
+        metadataPayload.attachments = attachmentMetadata
+        metadataPayload.imageAttachments = attachmentMetadata.filter((attachment) =>
+          attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/'),
+        )
+      }
       if (pageReferences && pageReferences.length > 0) {
         metadataPayload.pageReferences = pageReferences as PageReferenceLike[]
       }
@@ -842,7 +860,12 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
             ]
           : fileMentions
       if (allMentionContexts.length) body.mentionContexts = allMentionContexts
-      if (attachmentMetadata.length) body.imageAttachments = attachmentMetadata
+      if (attachmentMetadata.length) {
+        body.attachments = attachmentMetadata
+        body.imageAttachments = attachmentMetadata.filter((attachment) =>
+          attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/'),
+        )
+      }
 
       const basePayload: Omit<ResubmitMessageRequest, 'action'> = {
         messageIndex: historyIndex,
@@ -874,6 +897,7 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
     historyIndex,
     canSubmitContent,
     draftHTML,
+    draftText,
     trimmedDraft,
     hasAlreadyReverted,
     resubmitSkipConfirmation,

@@ -54,6 +54,7 @@ export type AgentTabsOpenCommand = {
   kind: 'open'
   url?: string
   background?: boolean
+  groupTitle?: string
 }
 
 export type AgentTabsClaimCommand = {

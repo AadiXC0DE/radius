@@ -27,11 +27,10 @@ import {
   stringifyBrowserHarnessJson,
 } from '@inspector/chat-core/agent/browser-harness'
 
-import { SharedStreamingThinkingSegment } from './SharedStreamingThinkingSegment'
 import { getSearchDetailLabel } from './exploreEventModel'
 import { shimmerTextStyles } from '../styles/shimmerStyles'
 import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUtils'
-import { fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils'
+import { commandOutputToString, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils'
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay'
 import { useToolHostContext } from '../tools/ToolHostContext'
 
@@ -304,7 +303,13 @@ function classifyTool(item: ToolItem): WorkDetail {
   }
 
   if ((path && isMemoryFilePath(path)) || (command && isMemoryReadShellCommand(command))) {
-    return { key: item.key, verb: 'explored', label: 'memory', isMemoryRead: true, tool: item }
+    return {
+      key: item.key,
+      verb: 'explored',
+      label: 'memory',
+      isMemoryRead: true,
+      tool: item,
+    }
   }
 
   if (command && isShellSedCommand(command)) {
@@ -320,7 +325,13 @@ function classifyTool(item: ToolItem): WorkDetail {
   if (kind === 'read') {
     const file = path || fileFromShellReadCommand(command) || stripToolLabelPrefix(label, /^read(?:ing)?\s+/i)
     if (isMemoryFilePath(file)) {
-      return { key: item.key, verb: 'explored', label: 'memory', isMemoryRead: true, tool: item }
+      return {
+        key: item.key,
+        verb: 'explored',
+        label: 'memory',
+        isMemoryRead: true,
+        tool: item,
+      }
     }
     if (file) return { key: item.key, verb: 'explored', label: getFileName(file) || file, tool: item }
     if (command) return { key: item.key, verb: 'ran', label: command, tool: item }
@@ -551,6 +562,7 @@ function hasOnlyRedundantSingleDetail(model: WorkModel, title: string, active: b
 
   const detail = model.details[0]
   if (!detail || detail.verb === 'ran') return false
+  if (detail.isMemoryRead) return false
   if (isFileChangeDetail(detail)) {
     return !shouldRenderFileChangeDisclosure(detail) &&
       normalizeDisplayText(detailTitle(detail, active)) === normalizeDisplayText(title)
@@ -653,7 +665,7 @@ function WorkDetailContent({
   return (
     <>
       <span className="shrink-0 text-(--browser-chrome-icon)">{prefix}</span>
-      <span className="min-w-0 truncate text-(--browser-chrome-icon)">{detail.label}</span>
+      <span className="min-w-0 truncate text-(--browser-chrome-icon)" title={detail.label}>{detail.label}</span>
     </>
   )
 }
@@ -666,6 +678,15 @@ function WorkDetailRow({
   renderTool?: InterleavedToolRenderer
 }) {
   const active = detail.isRunning === true
+
+  if (detail.isMemoryRead && detail.tool) {
+    return (
+      <MemoryReadDisclosure
+        detail={detail}
+        active={active}
+      />
+    )
+  }
 
   if (detail.fileName && detail.tool && renderTool && shouldRenderFileChangeDisclosure(detail)) {
     return (
@@ -705,6 +726,26 @@ function WorkDetailRow({
   )
 }
 
+function memoryReadContentFromTool(item: ToolItem): string {
+  const { success, error, streamingOutput } = extractPayload(item)
+  const stdout = commandOutputToString(success.stdout ?? error.stdout)
+  const stderr = commandOutputToString(success.stderr ?? error.stderr)
+  const candidates = [
+    streamingOutput ||
+    fileContentFromToolContent(success.content) ||
+    toolContentToString(success.output) ||
+    toolContentToString(success.text) ||
+    toolContentToString(success.message),
+    fileContentFromToolContent(error.content),
+    toolContentToString(error.output),
+    toolContentToString(error.text),
+    toolContentToString(error.message),
+    stdout,
+    stderr,
+  ]
+  return candidates.find((candidate) => candidate.trim().length > 0) ?? ''
+}
+
 function shouldRenderCommandShellDisclosure(detail: WorkDetail): boolean {
   if (!detail.tool || detail.isMemoryRead) return false
   if (detail.verb === 'ran') return true
@@ -724,6 +765,17 @@ function getDirectFileChangeDetail(model: WorkModel): (WorkDetail & { fileName: 
   if (model.details.length !== 1) return null
   const detail = model.details[0]
   return detail && shouldRenderFileChangeDisclosure(detail) ? detail : null
+}
+
+function shouldAutoShowInterleavedContent(_options: {
+  isActive: boolean
+  compactActiveFileChange: boolean
+  hasDirectCommandShellDetail: boolean
+}): boolean {
+  // Codex-style default: tool/explore activity collapses to a header
+  // ("Reading memory", "Ran …") and the sub-event detail stays hidden until the
+  // user expands it — rather than auto-streaming the detail open while active.
+  return false
 }
 
 function FileChangePanel({
@@ -934,6 +986,47 @@ function BrowserHarnessDisclosure({ detail, active }: { detail: WorkDetail; acti
   )
 }
 
+function MemoryReadDisclosure({ detail, active }: { detail: WorkDetail; active: boolean }) {
+  const [open, setOpen] = React.useState(false)
+  const content = React.useMemo(
+    () => detail.tool ? memoryReadContentFromTool(detail.tool) : '',
+    [detail.tool],
+  )
+
+  return (
+    <div data-streaming-style-part="interleaved-memory-row" className="min-w-0">
+      <button
+        type="button"
+        data-streaming-style-part="interleaved-memory-title"
+        aria-expanded={open}
+        className="group/memory-row flex w-full min-w-0 cursor-pointer cursor-interaction items-center gap-1 overflow-hidden text-left text-sm leading-6 text-(--browser-chrome-icon) transition-colors hover:text-(--chat-message-text) focus-visible:outline-none"
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span
+          className="min-w-0 truncate"
+          style={active ? shimmerTextStyles : undefined}
+          title="Read memory"
+        >
+          Read memory
+        </span>
+        <ChevronRight
+          className={`size-3.5 shrink-0 text-current opacity-70 transition-transform ${open ? 'rotate-90' : ''}`}
+          strokeWidth={1.8}
+        />
+      </button>
+
+      {open && (
+        <div
+          data-streaming-style-part="interleaved-memory-content"
+          className="mt-1 overflow-hidden rounded-lg bg-neutral-100 px-3 py-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300"
+        >
+          <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{content || 'No content'}</pre>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function activityIconForDetail(detail: WorkDetail) {
   if (detail.isMemoryRead) return BookOpenText
   if (isBrowserHarnessDetail(detail)) return Globe
@@ -975,9 +1068,10 @@ function commandOutputFromTool(item: ToolItem): {
 } {
   const { args, success, error, streamingOutput } = extractPayload(item)
   const command = commandFromTool(item) || meaningfulToolLabel(String(args.command ?? args.cmd ?? item.label ?? '')) || 'command'
-  const stdout = String(success.stdout ?? error.stdout ?? '')
-  const stderr = String(success.stderr ?? error.stderr ?? '')
-  const output = streamingOutput || stdout || stderr
+  const stdout = commandOutputToString(success.stdout ?? error.stdout)
+  const stderr = commandOutputToString(success.stderr ?? error.stderr)
+  const content = commandOutputToString(success.content ?? error.content)
+  const output = stdout || stderr || content || commandOutputToString(streamingOutput)
   const successExitCode = typeof success.exitCode === 'number' ? success.exitCode : undefined
   const errorExitCode = typeof error.exitCode === 'number' ? error.exitCode : undefined
   const exitCode = successExitCode ?? errorExitCode
@@ -1108,12 +1202,12 @@ export function SharedInterleavedExploreView({
 }: SharedInterleavedExploreViewProps) {
   const { items, isActive: itemIsActive, startedAtMs, completedAtMs } = item
   const isActive = itemIsActive && isStreaming
-  const [userToggled, setUserToggled] = React.useState(false)
+  const [userOpenOverride, setUserOpenOverride] = React.useState<boolean | null>(null)
   const { openInEditor, workspacePath } = useToolHostContext()
 
   const prevActiveRef = React.useRef(false)
   React.useEffect(() => {
-    if (isActive && !prevActiveRef.current) setUserToggled(false)
+    if (isActive && !prevActiveRef.current) setUserOpenOverride(null)
     prevActiveRef.current = isActive
   }, [isActive])
 
@@ -1160,9 +1254,23 @@ export function SharedInterleavedExploreView({
     if (startedAtMs && completedAtMs) return getThoughtTitle(completedAtMs - startedAtMs, summary)
     return 'Thought'
   }, [hasTools, singleFileChangeDetail, isActive, latestDetail, startedAtMs, completedAtMs, summary])
+
+  const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail)
+  const ActivityIcon = activityIconForWorkModel(workModel, latestDetail, isActive)
+  const hasDetailRows = workModel.details.length > 0
+  const directCommandShellDetail = getDirectCommandShellDetail(workModel)
+  const directFileChangeDetail = getDirectFileChangeDetail(workModel)
+  const isExpandable = hasDetailRows && !hasOnlyRedundantSingleDetail(workModel, titlePrefix, isActive)
+  const defaultShowContent = shouldAutoShowInterleavedContent({
+    isActive,
+    compactActiveFileChange,
+    hasDirectCommandShellDetail: Boolean(directCommandShellDetail),
+  })
+  const showContent = isExpandable && (userOpenOverride ?? defaultShowContent)
   const toggleSummary = React.useCallback(() => {
-    if (!isActive) setUserToggled((prev) => !prev)
-  }, [isActive])
+    if (!isExpandable) return
+    setUserOpenOverride((currentOverride) => !(currentOverride ?? defaultShowContent))
+  }, [defaultShowContent, isExpandable])
   const handleSummaryClick = React.useCallback((event: React.MouseEvent) => {
     const filePath = filePathFromEventTarget(event.target)
     if (filePath && openInEditor) {
@@ -1180,43 +1288,25 @@ export function SharedInterleavedExploreView({
     toggleSummary()
   }, [toggleSummary])
 
-  const renderInterleavedItem = (interleavedItem: InterleavedItem) => {
-    if (interleavedItem.kind === 'thinking-segment') {
-      if (!interleavedItem.text || interleavedItem.text.trim() === '') return null
-      return (
-        <SharedStreamingThinkingSegment
-          key={interleavedItem.key}
-          id={interleavedItem.key}
-          text={interleavedItem.text}
-          isStreaming={isActive}
-        />
-      )
-    }
-
-    if (interleavedItem.kind === 'tool') {
-      return null
-    }
-
-    return null
-  }
-
   if (!items.length || (!hasTools && !hasNonEmptyThinking)) return null
 
   if (!hasTools && hasNonEmptyThinking) {
+    // Reasoning is surfaced ONLY as a generic "Thinking" shimmer while active;
+    // the actual reasoning text is never rendered, and the line vanishes once
+    // the reasoning completes (no persisted "Thought" trace).
+    if (!isActive) return null
     return (
-      <div data-streaming-style-part="interleaved-thinking-inline" className="space-y-1 text-sm leading-6 text-(--chat-message-text)">
-        {items.map(renderInterleavedItem)}
+      <div
+        data-streaming-style-part="interleaved-thinking-inline"
+        className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 dark:text-neutral-500"
+      >
+        <span data-streaming-style-part="thinking-shimmer" className="shimmer-text min-w-0 select-none truncate font-normal">
+          Thinking
+        </span>
       </div>
     )
   }
 
-  const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail)
-  const ActivityIcon = activityIconForWorkModel(workModel, latestDetail, isActive)
-  const hasDetailRows = workModel.details.length > 0
-  const directCommandShellDetail = getDirectCommandShellDetail(workModel)
-  const directFileChangeDetail = getDirectFileChangeDetail(workModel)
-  const isExpandable = hasDetailRows && !hasOnlyRedundantSingleDetail(workModel, titlePrefix, isActive)
-  const showContent = isExpandable && ((!compactActiveFileChange && isActive) || userToggled)
   const summaryClassName = clsx(
     'group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 transition-colors focus-visible:outline-none dark:text-neutral-500',
     isExpandable
@@ -1267,7 +1357,7 @@ export function SharedInterleavedExploreView({
         {durationText && <span data-streaming-style-part="interleaved-duration" className="ml-1.5 font-normal text-current">{durationText}</span>}
       </span>
       {isExpandable ? (
-        <ChevronRight data-streaming-style-part="interleaved-chevron" className={`size-3.5 shrink-0 text-current opacity-0 transition group-hover/summary:opacity-100 ${showContent || (isActive && !compactActiveFileChange) ? 'rotate-90 opacity-60' : ''}`} strokeWidth={1.8} />
+        <ChevronRight data-streaming-style-part="interleaved-chevron" className={`size-3.5 shrink-0 text-current opacity-0 transition group-hover/summary:opacity-100 ${showContent ? 'rotate-90 opacity-60' : ''}`} strokeWidth={1.8} />
       ) : null}
     </>
   )
@@ -1341,6 +1431,8 @@ export const __sharedInterleavedExploreViewTest = {
   getDirectCommandShellDetail,
   getDirectFileChangeDetail,
   hasOnlyRedundantSingleDetail,
+  memoryReadContentFromTool,
   shouldRenderFileChangeDisclosure,
   shouldRenderCommandShellDisclosure,
+  shouldAutoShowInterleavedContent,
 }

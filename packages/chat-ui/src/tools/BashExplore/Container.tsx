@@ -3,6 +3,7 @@ import * as React from 'react'
 import { BashExploreToolPresentation } from './Presentation'
 import type { ToolItem } from '@inspector/chat-core'
 import { useToolHostContext } from '../ToolHostContext'
+import { commandOutputToString } from '../../helpers/toolViewUtils'
 
 function extractCommand(payload: unknown): string {
   if (!payload || typeof payload !== 'object') return ''
@@ -19,9 +20,10 @@ function extractOutput(payload: unknown): string {
   const result = p.result as Record<string, unknown> | undefined
   const success = result?.success as Record<string, unknown> | undefined
   const error = result?.error as Record<string, unknown> | undefined
-  const stdout = (success?.stdout ?? error?.stdout ?? '') as string
-  const stderr = (success?.stderr ?? error?.stderr ?? '') as string
-  return stdout || stderr || ''
+  const stdout = commandOutputToString(success?.stdout ?? error?.stdout)
+  const stderr = commandOutputToString(success?.stderr ?? error?.stderr)
+  const content = commandOutputToString(success?.content ?? error?.content)
+  return stdout || stderr || content || ''
 }
 
 function getCommandDescription(command: string): string {

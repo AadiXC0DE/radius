@@ -70,7 +70,7 @@ test('preparePiPrompt emits a [Tab Context] block when resolvedTabAttachments ar
   assert.match(text, /```markdown/)
 })
 
-test('preparePiPrompt emits a [Browser Tabs Available] block when openBrowserTabs are present', async () => {
+test('preparePiPrompt emits an [Other Browser Tabs Available] block when non-visible open tabs are present', async () => {
   const request: BrowserShellChatStartRequest = {
     ...BASE_REQUEST,
     context: {
@@ -84,9 +84,170 @@ test('preparePiPrompt emits a [Browser Tabs Available] block when openBrowserTab
   const prepared = await preparePiPrompt(request, '/tmp/root')
   assert.ok(prepared)
   const text = prepared.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
-  assert.match(text, /\[Browser Tabs Available\]/)
+  assert.match(text, /\[Other Browser Tabs Available\]/)
   assert.match(text, /Docs \(https:\/\/docs\.example\.com\)/)
   assert.match(text, /Issues \(https:\/\/issues\.example\.com\)/)
+})
+
+test('preparePiPrompt prioritizes visible browser-view tabs over global open tabs', async () => {
+  const request: BrowserShellChatStartRequest = {
+    ...BASE_REQUEST,
+    context: {
+      ...BASE_REQUEST.context,
+      currentBrowserTab: { tabId: '101', title: 'Docs', url: 'https://docs.example.com' },
+      visibleBrowserTabs: [
+        { tabId: '101', title: 'Docs', url: 'https://docs.example.com' },
+        { tabId: '102', title: 'Preview', url: 'https://preview.example.com' },
+        { tabId: '103', title: 'New Chat', url: 'sol://chat/?id=chat%3Aone' },
+      ],
+      browserViewContext: {
+        id: 'tab-slot:slot-a',
+        slotId: 'slot-a',
+        focusedBrowserTabId: 101,
+        visibleBrowserTabIds: [101, 102, 103],
+      },
+      openBrowserTabs: [
+        { tabId: '101', title: 'Docs', url: 'https://docs.example.com' },
+        { tabId: '102', title: 'Preview', url: 'https://preview.example.com' },
+        { tabId: '103', title: 'New Chat', url: 'sol://chat/?id=chat%3Aone' },
+        { tabId: '104', title: 'Issues', url: 'https://issues.example.com' },
+      ],
+    },
+  }
+  const prepared = await preparePiPrompt(request, '/tmp/root')
+  assert.ok(prepared)
+  const text = prepared.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
+  assert.match(text, /Focused visible tab:/)
+  assert.match(text, /Docs \(https:\/\/docs\.example\.com\)/)
+  assert.match(text, /Also visible in this browser view \(2\):/)
+  assert.match(text, /Preview \(https:\/\/preview\.example\.com\)/)
+  assert.match(text, /New Chat \(sol:\/\/chat\/\?id=chat%3Aone\)/)
+  assert.match(text, /\[Other Browser Tabs Available\]/)
+  assert.match(text, /Issues \(https:\/\/issues\.example\.com\)/)
+  const availableBlock = text.split('[Other Browser Tabs Available]')[1] ?? ''
+  assert.doesNotMatch(availableBlock, /New Chat \(sol:\/\/chat/)
+  assert.doesNotMatch(availableBlock, /Docs \(https:\/\/docs\.example\.com\)/)
+  assert.doesNotMatch(availableBlock, /Preview \(https:\/\/preview\.example\.com\)/)
+})
+
+test('preparePiPrompt anchors side mode to attached internal Sol pages', async () => {
+  const request: BrowserShellChatStartRequest = {
+    ...BASE_REQUEST,
+    context: {
+      ...BASE_REQUEST.context,
+      surfaceMode: 'side',
+      currentBrowserTab: { tabId: 'tab:103', title: 'Chat', url: 'sol://chat/' },
+      visibleBrowserTabs: [
+        { tabId: 'tab:103', title: 'Chat', url: 'sol://chat/' },
+      ],
+      openBrowserTabs: [
+        { tabId: 'tab:103', title: 'Chat', url: 'sol://chat/' },
+        { tabId: 'tab:201', title: 'example on X', url: 'https://x.com/example' },
+      ],
+    },
+    request: {
+      ...BASE_REQUEST.request,
+      surfaceMode: 'side',
+      attachedPages: [
+        {
+          id: 'tab:103',
+          path: 'browser-tab',
+          label: 'Chat',
+          url: 'sol://chat/',
+          tabId: 'tab:103',
+          source: 'implicit-current-page',
+        },
+      ],
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          parts: [{ type: 'text', text: 'what is on this attached page?' }],
+        },
+      ],
+    },
+  }
+
+  const prepared = await preparePiPrompt(request, '/tmp/root')
+  assert.ok(prepared)
+  const text = prepared.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
+  assert.match(text, /\[Side Mode\]/)
+  assert.match(text, /Treat attached pages as the primary referent/)
+  assert.match(text, /Do not choose another open tab/)
+  assert.match(text, /\[Attached Page Context\]/)
+  assert.match(text, /Chat - sol:\/\/chat\//)
+  assert.match(text, /Internal Sol chat page; message transcript appears in \[Attached Chat Page Messages\]/)
+  assert.match(text, /Focused visible tab:/)
+  assert.match(text, /Chat \(sol:\/\/chat\/\)/)
+  assert.match(text, /\[Other Browser Tabs Available\]/)
+  assert.match(text, /example on X \(https:\/\/x\.com\/example\)/)
+})
+
+test('preparePiPrompt emits attached Sol chat page messages when present', async () => {
+  const request: BrowserShellChatStartRequest = {
+    ...BASE_REQUEST,
+    context: {
+      ...BASE_REQUEST.context,
+      surfaceMode: 'side',
+      currentBrowserTab: { tabId: 'tab:7', title: 'Green Send Button', url: 'sol://chat/?id=chat%3Atarget' },
+      visibleBrowserTabs: [
+        { tabId: 'tab:7', title: 'Green Send Button', url: 'sol://chat/?id=chat%3Atarget' },
+      ],
+    },
+    request: {
+      ...BASE_REQUEST.request,
+      surfaceMode: 'side',
+      attachedPages: [
+        {
+          id: 'tab:7',
+          path: 'browser-tab',
+          label: 'Green Send Button',
+          url: 'sol://chat/?id=chat%3Atarget',
+          tabId: 'tab:7',
+          source: 'implicit-current-page',
+        },
+      ],
+      attachedChatPages: [
+        {
+          id: 'tab:7',
+          conversationId: 'chat:target',
+          scopeId: 'scope:default',
+          label: 'Green Send Button',
+          url: 'sol://chat/?id=chat%3Atarget',
+          tabId: 'tab:7',
+          messageCount: 2,
+          messages: [
+            {
+              id: 'target-u1',
+              role: 'user',
+              parts: [{ type: 'text', text: 'explain what is on the page' }],
+            },
+            {
+              id: 'target-a1',
+              role: 'assistant',
+              parts: [{ type: 'text', text: 'You asked about the page contents.' }],
+            },
+          ],
+        },
+      ],
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          parts: [{ type: 'text', text: 'what did I ask in the chat page?' }],
+        },
+      ],
+    },
+  }
+
+  const prepared = await preparePiPrompt(request, '/tmp/root')
+  assert.ok(prepared)
+  const text = prepared.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
+  assert.match(text, /\[Attached Chat Page Messages\]/)
+  assert.match(text, /Green Send Button - sol:\/\/chat\/\?id=chat%3Atarget/)
+  assert.match(text, /\[conversationId: chat:target\]/)
+  assert.match(text, /User:\nexplain what is on the page/)
+  assert.match(text, /Assistant:\nYou asked about the page contents\./)
 })
 
 test('preparePiPrompt emits [Tab Context Failed] block when buildTabContext throws', async () => {

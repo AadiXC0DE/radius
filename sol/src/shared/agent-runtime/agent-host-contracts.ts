@@ -17,7 +17,14 @@ export type SolAgentHostEnv = Record<string, string | undefined>
 
 export type SolAgentHostBrowserHarnessContext = Pick<
   BrowserShellChatContextPayload,
-  'identity' | 'currentBrowserTab' | 'openBrowserTabs' | 'browserUrl'
+  | 'identity'
+  | 'surfaceMode'
+  | 'currentBrowserTab'
+  | 'visibleBrowserTabs'
+  | 'browserViewContext'
+  | 'openBrowserTabs'
+  | 'attachedPages'
+  | 'browserUrl'
 > & {
   controlLease?: SolAgentHostBrowserHarnessControlLease
 }

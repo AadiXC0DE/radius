@@ -63,6 +63,12 @@ const watchIdsByWebContentsId = new Map<number, Set<string>>()
 let changeBroadcasterRegistered = false
 
 const HEIGHT_TRACE_FILE = '/tmp/sol-project-git-height-trace.jsonl'
+const DIFF_RESTORE_DEBUG_ENABLED = !app.isPackaged
+
+function logDiffRestoreDebug(event: string, details: Record<string, unknown> = {}): void {
+  if (!DIFF_RESTORE_DEBUG_ENABLED) return
+  console.info('[project-git:diff-restore-main]', event, details)
+}
 
 export function registerProjectGitHandlers(): void {
   registerChangeBroadcaster()
@@ -87,8 +93,33 @@ export function registerProjectGitHandlers(): void {
   )
   ipcMain.handle(
     PROJECT_GIT_BRANCH_DIFF_ENUMERATE_CHANNEL,
-    (_event, request: ProjectGitBranchDiffEnumerateRequest): Promise<ProjectGitBranchDiffEnumerateResponse> =>
-      enumerateBranchDiff(request?.projectPath ?? '', request?.baseBranch ?? null, request?.mode ?? 'branch'),
+    async (_event, request: ProjectGitBranchDiffEnumerateRequest): Promise<ProjectGitBranchDiffEnumerateResponse> => {
+      const startedAt = performance.now()
+      logDiffRestoreDebug('branch-diff-enumerate:start', {
+        projectPath: request?.projectPath ?? '',
+        baseBranch: request?.baseBranch ?? null,
+        mode: request?.mode ?? 'branch',
+      })
+      try {
+        const response = await enumerateBranchDiff(request?.projectPath ?? '', request?.baseBranch ?? null, request?.mode ?? 'branch')
+        logDiffRestoreDebug('branch-diff-enumerate:success', {
+          projectPath: response.projectPath,
+          success: response.success,
+          fileCount: response.success ? response.files.length : null,
+          currentBranch: response.success ? response.currentBranch : null,
+          baseBranch: response.success ? response.baseBranch : response.baseBranch,
+          error: response.success ? null : response.error,
+          elapsedMs: Math.round(performance.now() - startedAt),
+        })
+        return response
+      } catch (error) {
+        logDiffRestoreDebug('branch-diff-enumerate:throw', {
+          message: error instanceof Error ? error.message : String(error),
+          elapsedMs: Math.round(performance.now() - startedAt),
+        })
+        throw error
+      }
+    },
   )
   ipcMain.handle(
     PROJECT_GIT_BRANCH_DIFF_PATH_SUMMARY_CHANNEL,

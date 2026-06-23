@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const SEEDED_SOL_SKILL_IDS = ['sol-browser-harness', 'captcha-solver'] as const
-const BROWSER_HARNESS_SITE_SKILL_IDS = ['github', 'figma'] as const
+const BROWSER_HARNESS_SITE_SKILL_IDS = ['github', 'figma', 'linear'] as const
 const DEFAULT_SOL_SKILL_IDS = [
   ...SEEDED_SOL_SKILL_IDS,
   ...BROWSER_HARNESS_SITE_SKILL_IDS,

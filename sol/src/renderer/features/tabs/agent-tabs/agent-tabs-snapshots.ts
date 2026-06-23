@@ -5,7 +5,14 @@ import type {
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { TabGroup, TabGroupMembershipTarget } from '@renderer/features/tabs/groups/tab-groups'
 
-export const AGENT_TABS_GROUP_NAME = 'Agent Tabs'
+export const DEFAULT_AGENT_TASK_GROUP_NAME = 'Agent Task'
+const MAX_AGENT_TASK_GROUP_TITLE_LENGTH = 80
+
+export function agentTaskGroupTitle(value: unknown): string {
+  if (typeof value !== 'string') return DEFAULT_AGENT_TASK_GROUP_NAME
+  const title = value.trim().replace(/\s+/g, ' ').slice(0, MAX_AGENT_TASK_GROUP_TITLE_LENGTH)
+  return title || DEFAULT_AGENT_TASK_GROUP_NAME
+}
 
 export function parseTabId(value: unknown): number | null {
   if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return value
@@ -29,10 +36,16 @@ export function currentMembership(
   return null
 }
 
-export function findAgentGroup(tabGroups: readonly TabGroup[]): TabGroup | null {
-  return tabGroups.find((group) => group.kind === 'agent') ??
-    tabGroups.find((group) => group.name === AGENT_TABS_GROUP_NAME) ??
-    null
+export function findAgentTaskGroup(
+  tabGroups: readonly TabGroup[],
+  rawTitle: unknown,
+): TabGroup | null {
+  const title = agentTaskGroupTitle(rawTitle)
+  return tabGroups.find((group) => (
+    group.kind === 'agent' &&
+    !group.pinned &&
+    group.name === title
+  )) ?? null
 }
 
 function positiveIdentity(value: number | undefined | null): number | null {

@@ -4,6 +4,8 @@ export const TERMINAL_STOP_CHANNEL = 'browser-shell:terminal:stop'
 export const TERMINAL_STOP_SESSION_CHANNEL = 'browser-shell:terminal:stop-session'
 export const TERMINAL_RESIZE_CHANNEL = 'browser-shell:terminal:resize'
 export const TERMINAL_LIST_CHANNEL = 'browser-shell:terminal:list'
+export const TERMINAL_EVENT_SUBSCRIBE_CHANNEL = 'browser-shell:terminal:event-subscribe'
+export const TERMINAL_EVENT_UNSUBSCRIBE_CHANNEL = 'browser-shell:terminal:event-unsubscribe'
 
 export const terminalDataChannel = (terminalId: string): string =>
   `browser-shell:terminal:data:${terminalId}`
@@ -21,6 +23,10 @@ export type BrowserShellTerminalState =
 export interface BrowserShellTerminalDataEvent {
   terminalId: string
   data: string
+}
+
+export interface BrowserShellTerminalEventSubscriptionRequest {
+  channel: string
 }
 
 export interface BrowserShellTerminalSnapshot {

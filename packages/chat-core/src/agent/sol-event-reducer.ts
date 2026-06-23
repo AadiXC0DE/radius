@@ -217,48 +217,68 @@ export class SolAgentEventReducer {
       Math.max(this.lastSeqByTurnId.get(event.turnId) ?? 0, event.seq),
     )
 
-    if (event.kind === 'message.delta' || event.kind === 'message.completed') {
-      const segmentId = stringValue(event.payload.itemId, event.parentId ?? event.eventId)
-      if (!this.assistantSeenSegments.has(segmentId)) {
-        this.assistantSeenSegments.add(segmentId)
-        this.assistantSegmentOrder.push(segmentId)
-      }
-      const text = stringValue(event.payload.text)
-      if (text) {
-        if (event.kind === 'message.completed') {
-          this.assistantFinalTextBySegment.set(segmentId, text)
-        } else {
-          const deltas = this.assistantDeltaTextBySegment.get(segmentId) ?? []
-          deltas.push(text)
-          this.assistantDeltaTextBySegment.set(segmentId, deltas)
+    // Exhaustive over SolAgentEventKind: a new event kind must be classified
+    // here (even as an explicit no-op) or it is a compile error — no kind can be
+    // silently dropped from the reduced state.
+    switch (event.kind) {
+      case 'message.delta':
+      case 'message.completed': {
+        const segmentId = stringValue(event.payload.itemId, event.parentId ?? event.eventId)
+        if (!this.assistantSeenSegments.has(segmentId)) {
+          this.assistantSeenSegments.add(segmentId)
+          this.assistantSegmentOrder.push(segmentId)
         }
+        const text = stringValue(event.payload.text)
+        if (text) {
+          if (event.kind === 'message.completed') {
+            this.assistantFinalTextBySegment.set(segmentId, text)
+          } else {
+            const deltas = this.assistantDeltaTextBySegment.get(segmentId) ?? []
+            deltas.push(text)
+            this.assistantDeltaTextBySegment.set(segmentId, deltas)
+          }
+        }
+        return
       }
-      return
-    }
-
-    if (event.kind === 'context.updated') {
-      this.latestContextState = contextStateFromEvent(event)
-      return
-    }
-
-    if (event.kind.startsWith('permission.')) {
-      this.applyPermissionEvent(event)
-      return
-    }
-
-    if (event.kind.startsWith('tool.')) {
-      this.applyToolEvent(event)
-      return
-    }
-
-    if (event.kind === 'file.patch.updated') {
-      const fileChange = reduceFileChangeEvent(event)
-      if (fileChange) this.fileChangesByEventId.set(fileChange.eventId, fileChange)
-      return
-    }
-
-    if (event.kind === 'turn.completed' || event.kind === 'turn.error') {
-      this.terminalStatus = terminalStatusFromEvent(event)
+      case 'context.updated':
+        this.latestContextState = contextStateFromEvent(event)
+        return
+      case 'permission.requested':
+      case 'permission.resolved':
+      case 'permission.expired':
+      case 'permission.cancelled':
+        this.applyPermissionEvent(event)
+        return
+      case 'tool.started':
+      case 'tool.output.delta':
+      case 'tool.completed':
+        this.applyToolEvent(event)
+        return
+      case 'file.patch.updated': {
+        const fileChange = reduceFileChangeEvent(event)
+        if (fileChange) this.fileChangesByEventId.set(fileChange.eventId, fileChange)
+        return
+      }
+      case 'turn.completed':
+      case 'turn.error':
+        this.terminalStatus = terminalStatusFromEvent(event)
+        return
+      // Intentionally not tracked in the reduced state (no-ops, but explicit so
+      // the exhaustiveness check holds): lifecycle/heartbeat, message/reasoning
+      // start markers, and reasoning/system rows handled by the processor layer.
+      case 'turn.started':
+      case 'turn.heartbeat':
+      case 'message.started':
+      case 'reasoning.started':
+      case 'reasoning.delta':
+      case 'reasoning.completed':
+      case 'system.notice':
+        return
+      default: {
+        const _exhaustive: never = event.kind
+        void _exhaustive
+        return
+      }
     }
   }
 

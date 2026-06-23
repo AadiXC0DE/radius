@@ -7,6 +7,7 @@ import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import {
   buildBrowserWindowOptions,
+  type BrowserWindowChromeStyle,
   keepTrafficLightsVisibleInFullscreen,
 } from '@main/windows/browser-window-options'
 import { resolveInitialBrowserWindowState } from '@main/windows/window-session-state'
@@ -33,6 +34,7 @@ interface CreateBrowserWindowOptions {
   show?: boolean
   partition?: string
   profileId?: string
+  chromeStyle?: BrowserWindowChromeStyle
   browserTabSessionWindow?: BrowserShellTabSessionSnapshot
   tabSessionWindowId?: string
   onClosed?: (windowId: number, details: { tabSessionWindowId: string | null }) => void
@@ -106,6 +108,7 @@ export function buildWindowOptions(
   additionalArguments: string[] = [],
   browserTabSessionWindow: BrowserShellTabSessionSnapshot | null = null,
   partition?: string,
+  chromeStyle: BrowserWindowChromeStyle = 'browser',
 ): BrowserWindowConstructorOptions {
   // Read the persisted tab layout so the macOS traffic-light origin
   // is correct from the very first paint. The settings IPC also
@@ -120,6 +123,7 @@ export function buildWindowOptions(
     additionalArguments,
     browserTabSessionWindow,
     partition,
+    chromeStyle,
   )
 }
 
@@ -275,6 +279,14 @@ function readNativeBrowserTabRestoreDiagnostics(
   }
 }
 
+function readWebContentsDiagnostic<T>(read: () => T): T | null {
+  try {
+    return read()
+  } catch {
+    return null
+  }
+}
+
 function syncNativeBrowserTabRestore(
   window: BrowserWindow,
   snapshot: BrowserShellTabSessionSnapshot | null,
@@ -321,6 +333,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     beforeLoad,
     bounds,
     browserTabSessionWindow,
+    chromeStyle = 'browser',
     onClosed,
     partition,
     profileId,
@@ -334,6 +347,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     hasBounds: Boolean(bounds),
     show,
     partition,
+    chromeStyle,
     hasBrowserTabSessionWindow: Boolean(browserTabSessionWindow),
     tabSessionWindowId: tabSessionWindowId ?? null,
   })
@@ -356,6 +370,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     additionalArguments,
     initialTabSession,
     partition,
+    chromeStyle,
   )
   startupDebug('browser-window:options-resolved', {
     traceId,
@@ -368,11 +383,13 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     vibrancy: windowOptions.vibrancy,
     visualEffectState: windowOptions.visualEffectState,
     titleBarStyle: windowOptions.titleBarStyle,
+    frame: windowOptions.frame,
+    chromeStyle,
     hasPreload: Boolean(windowOptions.webPreferences?.preload),
     partition: windowOptions.webPreferences?.partition ?? null,
     argumentCount: additionalArguments.length,
     initialTabCount: initialTabSession?.tabs.length ?? 0,
-    initialActiveTabIndex: initialTabSession?.activeTabIndex ?? null,
+    initialActiveTabId: initialTabSession?.activeTabId ?? null,
     initialWindowState,
   })
   const window = new BrowserWindow(windowOptions)
@@ -563,7 +580,15 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
       profileId,
       details,
     })
-    console.error('[browser-shell] render-process-gone', JSON.stringify({ ...details, profileId }))
+    console.error('[browser-shell] render-process-gone', JSON.stringify({
+      ...details,
+      profileId,
+      windowId,
+      webContentsId: webContents.id,
+      url: readWebContentsDiagnostic(() => webContents.getURL()),
+      title: readWebContentsDiagnostic(() => webContents.getTitle()),
+      isCrashed: readWebContentsDiagnostic(() => webContents.isCrashed()),
+    }))
     captureHostWindowRenderProcessGone(webContents, details, { profileId, windowId })
   })
   webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {

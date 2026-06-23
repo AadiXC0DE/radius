@@ -14,31 +14,211 @@ test('newtab start-chat forces a fresh conversation in the current tab', () => {
     'src/renderer/features/tabs/hooks/use-newtab-start-chat-subscription.ts',
   )
   const routingSource = readSolSource('src/renderer/features/tabs/hooks/use-chat-tab-routing.ts')
+  const runtimeSource = readSolSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
 
   assert.match(subscriptionSource, /forceNewConversation:\s*true/)
   assert.match(subscriptionSource, /transitionInPlace:\s*true/)
   assert.match(routingSource, /forceNewConversation\?:\s*boolean/)
   assert.match(routingSource, /transitionInPlace\?:\s*boolean/)
   assert.match(routingSource, /runtime\.replaceAddressInPlace\(chatUrl/)
+  assert.match(runtimeSource, /function isSolCoreChatInPlaceRouteTransition/)
+  assert.match(runtimeSource, /function canReplaceHistoryInPlace/)
+  assert.match(
+    runtimeSource,
+    /isChatRouteTransition[\s\S]*window\.dispatchEvent\(new CustomEvent\('browser-shell:chat-route-replaced'/,
+    'Sol Core chat route transitions should wake the mounted extension page without changing location',
+  )
+  assert.match(
+    runtimeSource,
+    /currentUrl: isChatRouteTransition \? toUserFacingInternalPageUrl\(wc\.url\) : displayTarget/,
+    'Sol Core chat route transitions should keep the user-facing address at sol://chat/',
+  )
+  assert.match(
+    runtimeSource,
+    /!canReplaceHistoryInPlace\(wc\.url, loadTarget\)[\s\S]*loadAddress\(rawValue, \{ \.\.\.options, navigationMode: 'replace' \}\)/,
+  )
   assert.match(
     routingSource,
     /options\.forceNewConversation && !options\.chatId[\s\S]*\? createConversation\(request\)[\s\S]*: openConversationForSurface/,
   )
 })
 
-test('empty chat page owns the former newtab UI while conversation chats stay shell-rendered', () => {
+test('Sol Core chat page owns the former newtab UI and conversation chats', () => {
   const chatContractSource = readSolSource('src/shared/internal-pages/contracts/chat.ts')
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
-  const registrationSource = readSolSource('src/main/lib/internal-pages/register-internal-pages.ts')
+  const mainSource = readSolSource('src/main/index.ts')
+  const buildInternalPagesSource = readSolSource('scripts/build-internal-pages.cjs')
+  const urlSource = readSolSource('src/shared/internal-pages/urls.ts')
+  const stylesSource = readSolSource('src/renderer/shared/styles/browser-shell.css')
+  const chatSurfaceSource = readSolSource('src/renderer/features/chat/components/chat-surface.tsx')
+  const chatBranchDropdownSource = readSolSource('src/renderer/features/chat/components/chat-branch-dropdown.tsx')
+  const chatBridgeSource = readSolSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+  const chatTitleRequestSource = readSolSource('src/renderer/internal-pages/chat/use-chat-title-request.ts')
+  const commandHandlersSource = readSolSource('src/renderer/features/tabs/internal-pages/newtab-command-handlers.ts')
+  const projectGitBridgeSource = readSolSource('src/renderer/features/tabs/hooks/use-newtab-project-git-bridge.ts')
+  const projectGitSurfaceStateSource = readSolSource('src/renderer/features/tabs/internal-pages/project-git-surface-state.ts')
+  const projectBranchWorkflowSource = readSolSource('src/renderer/internal-pages/shared/use-project-branch-workflow.ts')
+  const inputFrameHeightSource = readSolSource(
+    'src/renderer/features/chat/host/hooks/use-input-frame-height-var.ts',
+  )
 
   assert.match(chatContractSource, /outputDir:\s*'chat'/)
   assert.match(chatContractSource, /'newtab:start-chat': channel/)
-  assert.match(chatPageSource, /import NewTab from '..\/newtab\/NewTab'/)
   assert.match(chatPageSource, /browser-shell:chat-route-replaced/)
   assert.match(chatPageSource, /const \[chatId, setChatId\]/)
-  assert.match(chatPageSource, /return <NewTab \/>/)
-  assert.doesNotMatch(registrationSource, /NEWTAB_PAGE/)
-  assert.doesNotMatch(chatPageSource, /ChatInput/)
+  assert.match(chatPageSource, /<ChatInternalPage chatId=\{chatId\} \/>/)
+  assert.match(chatPageSource, /<ChatSurfaceCore/)
+  assert.match(chatPageSource, /<ChatScrollableTranscript/)
+  assert.match(chatPageSource, /<ChatComposerCore/)
+  assert.match(chatPageSource, /useNewtabSnapshot\(info\)/)
+  assert.match(chatPageSource, /NEWTAB_GLOBAL_SNAPSHOT_CHANNEL/)
+  assert.match(chatPageSource, /NEWTAB_TAB_SNAPSHOT_CHANNEL/)
+  assert.match(chatPageSource, /ProjectDropdown/)
+  assert.match(chatPageSource, /sendChatSurfaceAttachProject/)
+  assert.match(chatPageSource, /sendChatSurfaceSelectRecentProject/)
+  assert.match(chatPageSource, /function projectAttachmentFromChatContext/)
+  assert.match(chatPageSource, /hasProjectAttachment\(newtabTabSnapshot\.projectAttachment\)[\s\S]*\? newtabTabSnapshot\.projectAttachment[\s\S]*: contextProjectAttachment \?\? newtabTabSnapshot\.projectAttachment/)
+  assert.match(chatPageSource, /useProjectBranchWorkflow/)
+  assert.doesNotMatch(chatPageSource, /use-newtab-project-branch-workflow/)
+  assert.match(chatPageSource, /useInternalPageMenuState/)
+  assert.doesNotMatch(chatPageSource, /use-newtab-menu-state/)
+  assert.match(chatPageSource, /'\.\.\/shared\/SolLogoMark'/)
+  assert.doesNotMatch(chatPageSource, /'\.\.\/newtab\/components\/SolLogoMark'/)
+  assert.match(chatPageSource, /projectPath: projectAttachment\.projectPath/)
+  assert.match(chatPageSource, /const projectTriggerLabel = composerProjectLabel \?\? PROJECT_TRIGGER_LABEL_FALLBACK/)
+  assert.match(chatPageSource, /attachedProjectPath=\{composerProjectPath\}/)
+  assert.match(chatPageSource, /attachedProjectLabel=\{composerProjectLabel\}/)
+  assert.match(chatPageSource, /ProjectGitBranchMenu/)
+  assert.match(chatPageSource, /const composerInputContent = activePlanReply/)
+  assert.match(chatPageSource, /<PlanReplyCard/)
+  assert.match(chatPageSource, /showBranchDropdown: false/)
+  assert.doesNotMatch(chatPageSource, /imagePicker:/)
+  assert.match(chatPageSource, /<BrowserShellUserMessage/)
+  assert.match(chatPageSource, /const isInitialResolvedChat = previousChatId === null && chatId !== null/)
+  assert.match(chatPageSource, /if \(isInitialResolvedChat\) \{[\s\S]*return[\s\S]*\}/)
+  assert.match(chatPageSource, /draftHydratedRef/)
+  assert.match(chatPageSource, /clearEditorContent\(editorRef\.current\)/)
+  assert.match(chatPageSource, /const queueContent = React\.useCallback/)
+  assert.match(chatPageSource, /materializeImageAttachmentsForSend\(attachments\.attachments\)[\s\S]*setQueuedMessages/)
+  assert.match(chatPageSource, /attachments\.restoreAttachments\(queued\.imageAttachments\)/)
+  assert.match(chatPageSource, /onSteer: \(id: string\) =>/)
+  assert.match(chatPageSource, /type: 'steer'[\s\S]*imageAttachments: queued\.imageAttachments/)
+  assert.match(chatPageSource, /useChatTitleRequest/)
+  assert.match(chatTitleRequestSource, /type: 'generate-title'/)
+  assert.match(chatPageSource, /didAutoFocusComposerRef/)
+  assert.match(chatPageSource, /focusChatInput\(\)/)
+  assert.match(chatPageSource, /querySelector<HTMLElement>\('\.ProseMirror'\)/)
+  assert.match(chatPageSource, /const editor = editorRef\.current as BrowserShellRichEditorHandle \| null[\s\S]*editor\?\.commands\?\.blur\?\.\(\)/)
+  assert.match(chatPageSource, /window\.getSelection\(\)\?\.removeAllRanges\(\)/)
+  assert.match(chatPageSource, /onClose=\{closeTerminalAndFocusChatInput\}/)
+  assert.match(chatPageSource, /closeMenu\(\)[\s\S]*setIsTerminalOpen/)
+  assert.match(chatPageSource, /if \(shouldRenderStartComposerControls\) \{[\s\S]*setBranchMenuStyle\(\{[\s\S]*width: BRANCH_MENU_WIDTH/)
+  assert.match(chatPageSource, /bottomDockHeight: canRenderTerminalDock && isTerminalOpen && !isStartSurface \? terminalHeightPx : 0/)
+  assert.match(chatContractSource, /export interface ChatPageSurfaceSnapshot/)
+  assert.match(chatContractSource, /surface\?: ChatPageSurfaceSnapshot/)
+  assert.match(chatBridgeSource, /function buildProjectSnapshot/)
+  assert.match(chatBridgeSource, /function resolveReadyChatIdForActiveTab/)
+  assert.match(chatBridgeSource, /getBrowserTabExtras\(activeTab\.tabId\)\?\.activeConversationId/)
+  assert.match(chatBridgeSource, /const effectiveChatId = chatId \?\? resolveReadyChatIdForActiveTab/)
+  assert.match(chatBridgeSource, /tabExtrasById,/)
+  assert.match(
+    chatBridgeSource,
+    /const restoredChatId = resolveReadyChatIdForActiveTab\(activeTab, getBrowserTabExtras\)[\s\S]*if \(chatId \|\| restoredChatId\) \{[\s\S]*handleReady\(chatId\)/,
+    'a restored bare sol://chat/ page should re-run ready after tab metadata hydrates so Send is enabled',
+  )
+  assert.match(chatBridgeSource, /function buildGitSnapshot/)
+  assert.match(chatBridgeSource, /surface: \{[\s\S]*project,[\s\S]*git,/)
+  assert.match(chatBridgeSource, /cacheProjectGitSurfaceStatus\(response\)/)
+  assert.match(chatBridgeSource, /subscribeProjectGitSurfaceStatus/)
+  assert.match(commandHandlersSource, /'chat:attach-project'/)
+  assert.match(commandHandlersSource, /'chat:select-recent-project'/)
+  assert.match(commandHandlersSource, /'chat:open-url-in-split'/)
+  assert.match(projectGitBridgeSource, /cacheProjectGitSurfaceStatus\(nextResponse\)/)
+  assert.match(projectGitSurfaceStateSource, /const STORAGE_KEY = 'browser-shell\.project-git\.surface-state\.v1'/)
+  assert.match(chatPageSource, /const surfaceProjectAttachment = React\.useMemo/)
+  assert.match(chatPageSource, /const project = snapshot\?\.surface\?\.project/)
+  assert.match(chatPageSource, /\(\) => surfaceProjectAttachment[\s\S]*\?\? \(hasProjectAttachment\(newtabTabSnapshot\.projectAttachment\)/)
+  assert.match(chatPageSource, /const surfaceGit = snapshot\?\.surface\?\.git/)
+  assert.match(chatPageSource, /const composerProjectPath = projectAttachment\.projectPath \?\? context\?\.identity\.projectPath \?\? null/)
+  assert.match(chatPageSource, /const composerBranchName = currentBranch \?\? surfaceGit\?\.currentBranch \?\? null/)
+  assert.doesNotMatch(chatPageSource, /stickyProjectAttachment/)
+  assert.doesNotMatch(chatPageSource, /stickyBranchName/)
+  assert.doesNotMatch(chatPageSource, /locked: true/)
+  assert.match(chatPageSource, /const startComposerProjectControls = shouldRenderStartComposerControls \? \(/)
+  assert.match(chatSurfaceSource, /branchFallbackName\?: string \| null/)
+  assert.match(chatSurfaceSource, /fallbackBranchName=\{controller\.branchFallbackName\}/)
+  assert.match(chatBranchDropdownSource, /fallbackBranchName\?: string \| null/)
+  assert.match(chatBranchDropdownSource, /const displayBranch = currentBranch \?\? fallbackBranchName\?\.trim\(\) \?\? null/)
+  assert.match(chatBranchDropdownSource, /const triggerLabel = displayBranch \?\? BRANCH_TRIGGER_LABEL_FALLBACK/)
+  assert.match(chatBranchDropdownSource, /if \(!projectPath\) \{/)
+  assert.match(chatBranchDropdownSource, /currentBranch=\{displayBranch \?\? ''\}/)
+  assert.doesNotMatch(chatBranchDropdownSource, /!nextStatus\.success \|\| !nextStatus\.currentBranch/)
+  assert.match(chatPageSource, /branchFallbackName: composerBranchName/)
+  assert.match(chatPageSource, /branchProjectPath: composerProjectPath/)
+  assert.match(chatPageSource, /const branchTriggerLabel = composerBranchName \?\? BRANCH_TRIGGER_LABEL_FALLBACK/)
+  assert.match(chatPageSource, /const showBranchControl = hasAttachedProject/)
+  assert.match(chatPageSource, /currentBranch=\{composerBranchName \?\? ''\}/)
+  assert.doesNotMatch(projectBranchWorkflowSource, /currentBranchMissing[\s\S]*closeMenu\(\)/)
+  assert.match(chatPageSource, /surface: 'chat'/)
+  assert.match(projectGitBridgeSource, /'chat:project-branch-checkout'/)
+  assert.match(chatContractSource, /'chat:project-branches-refresh': channel/)
+  assert.match(chatPageSource, /setDefaultBrowserPromptState\(\(current\) => \{[\s\S]*if \(isDefault \|\| !canPrompt\) return 'dismissed'/)
+  assert.match(chatPageSource, /data-internal-chat-start-transition/)
+  assert.match(chatPageSource, /sessionLifecycle=\{isStartTransitioning \? \{/)
+  assert.match(
+    chatPageSource,
+    /const surfaceMessagesContent = \([\s\S]*\{messagesContent\}[\s\S]*\{startScreenContent\}/,
+    'the transcript should stay mounted behind the start overlay instead of being inserted after send',
+  )
+  assert.doesNotMatch(chatPageSource, /surfaceMessagesContent = isStartSurface/)
+  assert.match(
+    stylesSource,
+    /\[data-internal-chat-start-transition='true'\][\s\S]*\[data-message-key\^='user-'\]/,
+    'the visible first user row should keep animating even if the pending message is replaced by the persisted message',
+  )
+  assert.match(stylesSource, /--internal-chat-start-input-translate-y/)
+  assert.match(stylesSource, /:root\[data-page='chat'\] \{[\s\S]*--newtab-control-hover-bg:/)
+  assert.match(stylesSource, /\.internal-chat-surface--start \{[\s\S]*--newtab-control-hover-bg:/)
+  assert.match(stylesSource, /\.internal-chat-surface \[data-chat-input-shell\] button:not\(:disabled\):not\(\[aria-label='Send message'\]\):not\(\[aria-label='Stop run'\]\):hover,[\s\S]*background: var\(--newtab-control-hover-bg\)/)
+  assert.match(stylesSource, /\.newtab-project-control:hover \{[\s\S]*background: var\(--newtab-control-hover-bg\)/)
+  assert.match(chatPageSource, /portalOwnerId=\{portalOwnerId\}/)
+  assert.match(chatPageSource, /menuId="project"/)
+  assert.match(
+    stylesSource,
+    /\.internal-chat-surface--start\[data-browser-shell-chat-presentation='fullscreen'\] \[data-chat-input-frame\] \{[\s\S]*transform: translateY\(var\(--internal-chat-start-input-translate-y\)\);[\s\S]*\}/,
+    'start chat input placement should stay bottom-anchored and animate only via transform',
+  )
+  assert.match(
+    stylesSource,
+    /:root\[data-internal-chat-start-transition='true'\][\s\S]*\[data-chat-input-frame\] \{[\s\S]*transform var\(--internal-chat-start-motion-duration/,
+    'the composer transform transition should only run during the send transition, not when the start page opens',
+  )
+  assert.match(stylesSource, /internalChatStartLogoEnter/)
+  assert.match(stylesSource, /translate3d\(-50%, 150px, 0\)/)
+  assert.match(
+    stylesSource,
+    /\.internal-chat-surface \[data-chat-input-shell\] button:not\(:disabled\):not\(\[aria-label='Send message'\]\):not\(\[aria-label='Stop run'\]\):hover/,
+    'internal-page chat controls should keep newtab hover parity even when rendered by the shared chat-ui composer',
+  )
+  assert.doesNotMatch(stylesSource, /bottom:\s*auto\s*!important/)
+  assert.match(inputFrameHeightSource, /--chat-input-frame-half-height/)
+  assert.match(inputFrameHeightSource, /--internal-chat-start-input-translate-y/)
+  assert.match(inputFrameHeightSource, /startBottomRef/)
+  assert.match(inputFrameHeightSource, /const groupHeight = logoHeight \+ START_LOGO_GAP_PX \+ inputFrameHeight/)
+  assert.match(inputFrameHeightSource, /const groupTop = \(surfaceHeight - groupHeight\) \/ 2 \+ START_GROUP_VERTICAL_OFFSET_PX/)
+  assert.match(inputFrameHeightSource, /restingInputBottom/)
+  assert.match(stylesSource, /--internal-chat-start-motion-duration:\s*325ms/)
+  assert.match(urlSource, /buildSolCoreExtensionSurfaceUrl\('chat'/)
+  assert.match(mainSource, /await loadSolCoreExtensionForProfiles\(profileRegistry\.listProfiles\(\)\)/)
+  assert.doesNotMatch(mainSource, /registerInternalPagesForAllProfiles/)
+  assert.match(buildInternalPagesSource, /sol-core-surfaces/)
+  assert.doesNotMatch(buildInternalPagesSource, /NEWTAB_PAGE|CHAT_PAGE|(?:export\s+)?const\s+INTERNAL_PAGES\s*=/)
+  assert.doesNotMatch(chatPageSource, /import NewTab from '..\/newtab\/NewTab'/)
+  assert.doesNotMatch(chatPageSource, /return <NewTab \/>/)
+  assert.doesNotMatch(chatPageSource, /key=\{chatId\}/)
+  assert.doesNotMatch(chatPageSource, /dataset\.page = chatId \? 'chat' : 'newtab'/)
+  assert.doesNotMatch(chatPageSource, /internal-chat-page/)
+  assert.doesNotMatch(chatPageSource, /<textarea/)
 })
 
 test('rich chat surface exposes core and shell adapter seams without changing the public surface', () => {
@@ -67,7 +247,7 @@ test('rich chat surface exposes core and shell adapter seams without changing th
 
 test('rich chat composer is promoted to a reusable core implementation', () => {
   const chatSurfaceSource = readSolSource('src/renderer/features/chat/components/chat-surface.tsx')
-  const startSurfaceSource = readSolSource('src/renderer/features/shell/components/start-chat-split-surface.tsx')
+  const newtabSource = readSolSource('src/renderer/internal-pages/newtab/NewTab.tsx')
   const chatLayoutSource = readSolSource('src/renderer/features/chat/components/chat-surface-layout.tsx')
 
   assert.match(chatSurfaceSource, /export interface ChatComposerCoreProps/)
@@ -77,8 +257,8 @@ test('rich chat composer is promoted to a reusable core implementation', () => {
   assert.match(chatSurfaceSource, /<ChatComposerCore/)
   assert.doesNotMatch(chatSurfaceSource, /<BrowserShellChatComposer/)
   assert.match(chatLayoutSource, /export function BrowserShellChatComposerFrame/)
-  assert.match(startSurfaceSource, /<BrowserShellChatComposerFrame/)
-  assert.match(startSurfaceSource, /inputContent=\{<ChatComposerCore controller=\{controller\} \/>\}/)
+  assert.match(newtabSource, /<TipTapEditor/)
+  assert.match(newtabSource, /sendNewtabStartChat\(post/)
 
   const composerCoreBody = chatSurfaceSource.slice(
     chatSurfaceSource.indexOf('export const ChatComposerCore'),
@@ -96,23 +276,52 @@ test('rich chat composer is promoted to a reusable core implementation', () => {
 
 test('chat internal-page bridge exposes one snapshot stream and one command lane', () => {
   const bridgeSource = readSolSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+  const turnHydrationSource = readSolSource('src/renderer/features/chat/host/browser-shell-chat-turn-hydration.ts')
+  const turnStoreSource = readSolSource('src/renderer/features/chat/host/browser-shell-sol-turn-store.ts')
   const chatContractSource = readSolSource('src/shared/internal-pages/contracts/chat.ts')
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+  const hostSyncSource = readSolSource('src/renderer/features/tabs/hooks/use-active-tab-host-sync.ts')
+  const chatHostSelectorsSource = readSolSource('src/renderer/features/chat/host/browser-shell-chat-host-selectors.ts')
 
   assert.match(bridgeSource, /chat:snapshot/)
   assert.match(bridgeSource, /chat:command/)
   assert.match(bridgeSource, /conversation: toConversationSnapshot\(selected\)/)
   assert.match(bridgeSource, /runtime: context\.runtime/)
-  assert.match(bridgeSource, /sessionState\?\.isStreaming \?\? faviconStatus === 'streaming'/)
+  assert.match(bridgeSource, /sessionState\?\.isStreaming \?\? solTurnSnapshot\?\.isStreaming \?\? faviconStatus === 'streaming'/)
+  assert.match(bridgeSource, /browserShellSolTurnStore\.subscribe/)
+  assert.match(bridgeSource, /hydrateBrowserShellChatTurnJournal/)
+  assert.match(bridgeSource, /subscribeHydratedBrowserShellActiveTurn/)
+  assert.match(turnHydrationSource, /window\.browserShell\.chatTurnHydrate/)
+  assert.match(turnHydrationSource, /browserShellSolTurnStore\.hydrateSession/)
+  assert.match(turnHydrationSource, /activeTurnIndex: turn\.activeTurnIndex/)
+  assert.match(turnStoreSource, /activeTurnIndex = Math\.max\(0, Math\.floor\(turn\.activeTurnIndex\)\)/)
+  assert.match(turnStoreSource, /session\.turnIndexByTurnId\.set\(turn\.turnId, activeTurnIndex\)/)
+  assert.match(turnHydrationSource, /window\.browserShell\.chatTurnResume/)
+  assert.match(turnHydrationSource, /window\.browserShell\.onChatTurnEvents/)
   assert.match(bridgeSource, /BrowserShellStreamingSessionService\.subscribe/)
   assert.match(bridgeSource, /BrowserShellStreamingSessionService\.sendMessage/)
+  assert.match(bridgeSource, /BrowserShellStreamingSessionService\.sendMessageWithPreflight/)
+  assert.match(bridgeSource, /baseMessages,\s*\n\s*kind: 'resubmit'/)
+  assert.match(bridgeSource, /chat-bridge:resubmit-message-start/)
+  assert.match(bridgeSource, /type === 'generate-title'/)
+  assert.match(bridgeSource, /maybeGenerateConversationTitle/)
+  assert.match(bridgeSource, /updateConversationLabel\(/)
+  assert.match(bridgeSource, /chat-bridge:send-message-resolved[\s\S]*sendChatSnapshot/)
+  assert.match(bridgeSource, /chat-bridge:send-message-rejected[\s\S]*sendChatSnapshot/)
+  assert.match(bridgeSource, /browserTabsRef\.current = browserTabs/)
+  assert.match(bridgeSource, /resolveChatContext\(selected, \{ browserTabs: browserTabsRef\.current \}\)/)
+  assert.doesNotMatch(bridgeSource, /refreshSelectedChatSnapshotRef/)
+  assert.match(
+    bridgeSource,
+    /selectedSessionStillCurrent[\s\S]*currentSelectedSession\.context\.identity\.scopeId === context\.identity\.scopeId[\s\S]*currentSelectedSession\.context\.identity\.projectPath === context\.identity\.projectPath/,
+    'send commands must refresh the cached live session after a project attachment migrates the same conversation into project scope',
+  )
   assert.match(bridgeSource, /browserShellChatPersistence\.load/)
   assert.match(bridgeSource, /browserShellChatPersistence\.save/)
-  assert.doesNotMatch(
-    bridgeSource,
-    /clearPendingSeedForBrowserTab\(activeTab\.tabId\)/,
-    'hidden chat internal-page bridge must not consume the shell chat seed before the visible surface sends it',
-  )
+  assert.match(bridgeSource, /getPendingSeedForBrowserTab\(activeTab\.tabId\)/)
+  assert.match(bridgeSource, /pendingSeedImageAttachmentsByBrowserTabId/)
+  assert.match(bridgeSource, /imageAttachments\.length \? \{ imageAttachments \}/)
+  assert.match(bridgeSource, /clearPendingSeedForBrowserTab\(session\.identity\.browserTabId\)/)
   assert.match(bridgeSource, /type === 'send' \|\| type === 'steer'/)
   assert.match(bridgeSource, /type === 'update-runtime'/)
   assert.match(bridgeSource, /type === 'set-draft'/)
@@ -120,24 +329,48 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatContractSource, /export interface ChatPageConversationSnapshot/)
   assert.match(chatContractSource, /export interface ChatPageSessionSnapshot/)
   assert.match(chatContractSource, /messages\?: ChatMessage\[\]/)
+  assert.match(chatContractSource, /agentRuns\?: AgentRunEntry\[\]/)
   assert.match(chatContractSource, /export interface ChatPageComposerSnapshot/)
+  assert.match(chatContractSource, /imageAttachments\?: ChatAttachment\[\]/)
   assert.match(chatContractSource, /export type ChatPageCommand/)
   assert.match(chatContractSource, /clientMessageId\?: string/)
   assert.match(chatContractSource, /type: 'send'/)
+  assert.match(chatContractSource, /resubmit\?: \{\s*messageIndex: number\s*\}/)
   assert.match(chatContractSource, /type: 'steer'/)
   assert.match(chatContractSource, /type: 'cancel'/)
   assert.match(chatContractSource, /type: 'continue'/)
   assert.match(chatContractSource, /type: 'update-runtime'/)
   assert.match(chatContractSource, /type: 'set-draft'/)
   assert.match(chatContractSource, /type: 'pick-files'/)
+  assert.match(chatContractSource, /type: 'permission-reply'/)
   assert.match(chatContractSource, /type: 'open-settings'/)
   assert.match(chatContractSource, /'chat:command': channel<ChatPageCommand>/)
   assert.match(chatContractSource, /'chat:snapshot': channel<ChatPageSnapshot>/)
-  assert.match(chatPageSource, /post\('chat:command', \{ type: 'ready', chatId \}\)/)
-  assert.match(chatPageSource, /'chat:snapshot':/)
+  assert.match(chatPageSource, /installSolCoreSurfaceBrowserShellShim\(\)/)
+  assert.match(chatPageSource, /function getSolCoreChatApi/)
+  assert.match(chatPageSource, /postChatCommand\(\{ type: 'ready', chatId \}\)/)
+  assert.match(chatPageSource, /chatApi\.onSnapshot/)
+  assert.match(chatPageSource, /post\('chat:command', command\)/)
   assert.match(chatPageSource, /pendingUserMessages/)
+  assert.match(chatPageSource, /internal-page:resubmit-requested/)
+  assert.match(chatPageSource, /resubmit: \{\s*messageIndex: payload\.messageIndex/)
+  assert.match(chatPageSource, /buildPendingPermissionSurface/)
   assert.match(chatPageSource, /clientMessageId/)
   assert.match(chatPageSource, /pendingSeed/)
+  assert.match(chatPageSource, /imageAttachments: seed\.imageAttachments/)
+  assert.match(chatPageSource, /favicon: tab\.favicon/)
+  assert.doesNotMatch(hostSyncSource, /ensureFaviconDataUri/)
+  assert.doesNotMatch(hostSyncSource, /resolvedFaviconByRaw/)
+  assert.match(hostSyncSource, /favicon: rawFavicon \? getCachedFaviconDataUri\(rawFavicon\) : undefined/)
+  assert.doesNotMatch(hostSyncSource, /getCachedFaviconDataUri\(rawFavicon\) \?\? rawFavicon/)
+  assert.match(chatHostSelectorsSource, /favicon: tab\.favicon/)
+  assert.match(chatPageSource, /loadChatPageState/)
+  assert.match(chatPageSource, /saveChatPageState/)
+  assert.match(
+    bridgeSource,
+    /ready-newtab-open-chat-current-tab[\s\S]*openChatInCurrentTab\(\{[\s\S]*transitionInPlace:\s*true/,
+    'bare sol://chat/ should resolve the conversation without reloading the extension page',
+  )
 })
 
 test('newtab explicit Pi browser harness tasks stay full-screen when browser navigation starts', () => {
@@ -153,28 +386,28 @@ test('newtab explicit Pi browser harness tasks stay full-screen when browser nav
   assert.doesNotMatch(routingSource, /options\.surface === 'docked'/)
 })
 
-test('chat tabs keep the full shell chat surface until the internal page reaches parity', () => {
+test('Sol Core chat tabs use the contentview without a shell chat fallback', () => {
   const cellContentSource = readSolSource('src/renderer/features/shell/components/browser-cell-content.tsx')
   const sidePanelSource = readSolSource('src/renderer/features/chat/components/chat-side-panel.tsx')
-  const stylesSource = readSolSource('src/renderer/shared/styles/browser-shell.css')
 
-  assert.match(cellContentSource, /<StartChatSplitSurface/)
-  assert.match(cellContentSource, /\{webContents && !chatId && !isNewtab && !terminalPopout \? \(/)
-  assert.match(cellContentSource, /ChatSplitSurface/)
-  assert.match(cellContentSource, /browser-chat-split-surface-layer/)
-  assert.match(sidePanelSource, /<ChatSurface presentation="fullscreen" \/>/)
-  assert.match(stylesSource, /\.browser-chat-split-surface-layer\s*\{[\s\S]*position:\s*absolute;[\s\S]*z-index:\s*1;/)
+  assert.match(cellContentSource, /\{webContents \? \(/)
+  assert.match(cellContentSource, /<ContentViewportPane/)
+  assert.doesNotMatch(cellContentSource, /StartChatSplitSurface/)
+  assert.doesNotMatch(cellContentSource, /hasActiveChatConversation/)
+  assert.doesNotMatch(cellContentSource, /shouldShowContentViewport/)
+  assert.doesNotMatch(cellContentSource, /shouldShowStartChat/)
+  assert.doesNotMatch(cellContentSource, /isNewtabUrl/)
+  assert.doesNotMatch(cellContentSource, /import \{ ChatSplitSurface \}/)
+  assert.doesNotMatch(cellContentSource, /<ChatSplitSurface/)
+  assert.doesNotMatch(cellContentSource, /parseSolCoreExtensionSurfaceUrl/)
+  assert.doesNotMatch(cellContentSource, /browser-chat-split-surface-layer/)
+  assert.match(sidePanelSource, /<ChatSurface presentation="fullscreen" fadeOutContent=\{isNewChatFading\} \/>/)
 })
 
-test('chat cells unmount the native contentview while rendering the React chat surface', () => {
+test('chat cells do not keep legacy terminal host surfaces', () => {
   const cellContentSource = readSolSource('src/renderer/features/shell/components/browser-cell-content.tsx')
-  const sidePanelSource = readSolSource('src/renderer/features/chat/components/chat-side-panel.tsx')
-  const stylesSource = readSolSource('src/renderer/shared/styles/browser-shell.css')
 
-  assert.match(cellContentSource, /<StartChatSplitSurface/)
-  assert.match(cellContentSource, /\{webContents && !chatId && !isNewtab && !terminalPopout \? \(/)
-  assert.match(cellContentSource, /ChatSplitSurface/)
-  assert.match(cellContentSource, /browser-chat-split-surface-layer/)
-  assert.match(sidePanelSource, /<ChatSurface presentation="fullscreen" \/>/)
-  assert.match(stylesSource, /\.browser-chat-split-surface-layer\s*\{[\s\S]*position:\s*absolute;[\s\S]*z-index:\s*1;/)
+  assert.match(cellContentSource, /\{webContents \? \(/)
+  assert.doesNotMatch(cellContentSource, /TerminalPopoutSurface/)
+  assert.doesNotMatch(cellContentSource, /parseTerminalPopoutPageUrl/)
 })

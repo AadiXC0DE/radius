@@ -5,22 +5,24 @@ import test from 'node:test'
 
 const repoRoot = resolve(import.meta.dirname, '..', '..')
 const installDialogSource = readFileSync(
-  resolve(repoRoot, 'src/main/features/extensions/install-dialog.ts'),
+  resolve(repoRoot, 'src/main/features/browser-extensions/install-dialog.ts'),
   'utf8',
 )
 
-test('extension install dialog has a URL-hash response fallback for button activation', () => {
-  assert.match(installDialogSource, /const ACCEPT_HASH = '#accept'/)
-  assert.match(installDialogSource, /const CANCEL_HASH = '#cancel'/)
-  assert.match(installDialogSource, /window\.location\.hash !== hash/)
-  assert.match(installDialogSource, /did-navigate-in-page/)
-  assert.match(installDialogSource, /responseFromDialogUrl\(url\)/)
+test('extension install dialog uses the native overlay bridge with an Electron fallback', () => {
+  assert.match(installDialogSource, /getNativeWorktreeDeleteDialogBridge/)
+  assert.match(installDialogSource, /bridge\.isExtensionInstallAvailable\(\)/)
+  assert.match(installDialogSource, /bridge\.showExtensionInstallDialog\(/)
+  assert.match(installDialogSource, /showElectronFallbackDialog\(parent, request, appName\)/)
+  assert.match(installDialogSource, /decision === 'show-failed'/)
+  assert.match(installDialogSource, /return \{ install: decision === 'accept' \}/)
 })
 
-test('extension install dialog is not served from a data URL', () => {
-  assert.match(installDialogSource, /const DIALOG_DOCUMENT_URL = 'about:blank'/)
-  assert.match(installDialogSource, /writeDialogDocumentScript/)
-  assert.match(installDialogSource, /executeJavaScript\(/)
-  assert.match(installDialogSource, /loadURL\(DIALOG_DOCUMENT_URL\)/)
+test('extension install dialog does not use a transparent HTML window fallback', () => {
+  assert.doesNotMatch(installDialogSource, /const DIALOG_DOCUMENT_URL = 'about:blank'/)
+  assert.doesNotMatch(installDialogSource, /writeDialogDocumentScript/)
+  assert.doesNotMatch(installDialogSource, /executeJavaScript\(/)
+  assert.doesNotMatch(installDialogSource, /loadURL\(DIALOG_DOCUMENT_URL\)/)
+  assert.doesNotMatch(installDialogSource, /did-navigate-in-page/)
   assert.doesNotMatch(installDialogSource, /data:text\/html/)
 })

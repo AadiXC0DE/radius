@@ -7,6 +7,26 @@ interface UseInputFrameHeightVarArgs {
   bottomInsetExtra?: number
 }
 
+const START_LOGO_GAP_PX = 32
+const START_LOGO_MIN_WIDTH_PX = 56
+const START_LOGO_MAX_WIDTH_PX = 78
+const START_LOGO_WIDTH_VIEWPORT_RATIO = 0.07
+const START_LOGO_HEIGHT_RATIO = 292 / 313
+const START_GROUP_VERTICAL_OFFSET_PX = -8
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max)
+}
+
+function getStartLogoHeightPx(viewportWidth: number): number {
+  const logoWidth = clamp(
+    viewportWidth * START_LOGO_WIDTH_VIEWPORT_RATIO,
+    START_LOGO_MIN_WIDTH_PX,
+    START_LOGO_MAX_WIDTH_PX,
+  )
+  return logoWidth * START_LOGO_HEIGHT_RATIO
+}
+
 /**
  * Publish the chat composer's measured height as the
  * `--chat-transcript-bottom-inset` CSS custom property on the
@@ -24,6 +44,16 @@ export function useInputFrameHeightVar({
   isFullscreen,
   bottomInsetExtra = 0,
 }: UseInputFrameHeightVarArgs): void {
+  const startBottomRef = React.useRef<{
+    bottomOffset: number
+    inputCenterY: number
+    inputFrameHeight: number
+    logoHeight: number
+    surfaceHeight: number
+    surfaceWidth: number
+    bottom: number
+  } | null>(null)
+
   React.useLayoutEffect(() => {
     if (!isFullscreen) return
 
@@ -31,8 +61,56 @@ export function useInputFrameHeightVar({
     if (!inputFrame) return
 
     const sync = () => {
-      const nextHeight = Math.ceil(inputFrame.getBoundingClientRect().height)
-      surfaceRef.current?.style.setProperty(
+      const surface = surfaceRef.current
+      if (!surface) return
+
+      const inputFrameHeight = inputFrame.getBoundingClientRect().height
+      const nextHeight = Math.ceil(inputFrameHeight)
+      const surfaceHeight = surface.getBoundingClientRect().height || window.innerHeight
+      const surfaceWidth = surface.getBoundingClientRect().width || window.innerWidth
+      const logoHeight = getStartLogoHeightPx(surfaceWidth)
+      const inputFrameStyle = window.getComputedStyle(inputFrame)
+      const bottomOffset = Number.parseFloat(inputFrameStyle.bottom)
+      const safeBottomOffset = Number.isFinite(bottomOffset) ? bottomOffset : 0
+      const startBottom = startBottomRef.current
+      const shouldRecalculateStartBottom =
+        !startBottom
+        || Math.abs(startBottom.surfaceHeight - surfaceHeight) > 1
+        || Math.abs(startBottom.surfaceWidth - surfaceWidth) > 1
+        || Math.abs(startBottom.bottomOffset - safeBottomOffset) > 1
+        || Math.abs(startBottom.inputFrameHeight - inputFrameHeight) > 1
+        || Math.abs(startBottom.logoHeight - logoHeight) > 1
+      const startGeometry = shouldRecalculateStartBottom
+        ? (() => {
+            const groupHeight = logoHeight + START_LOGO_GAP_PX + inputFrameHeight
+            const groupTop = (surfaceHeight - groupHeight) / 2 + START_GROUP_VERTICAL_OFFSET_PX
+            const inputTop = groupTop + logoHeight + START_LOGO_GAP_PX
+            const nextStartBottom = inputTop + inputFrameHeight
+            startBottomRef.current = {
+              bottom: nextStartBottom,
+              bottomOffset: safeBottomOffset,
+              inputCenterY: inputTop + inputFrameHeight / 2,
+              inputFrameHeight,
+              logoHeight,
+              surfaceHeight,
+              surfaceWidth,
+            }
+            return startBottomRef.current
+          })()
+        : startBottom
+      const pixelAlignedStartBottom = startGeometry.bottom
+      const restingInputBottom = surfaceHeight - safeBottomOffset
+      const startTranslateY = pixelAlignedStartBottom - restingInputBottom
+
+      surface.style.setProperty('--chat-input-frame-height', `${nextHeight}px`)
+      surface.style.setProperty('--chat-input-frame-half-height', `${nextHeight / 2}px`)
+      surface.style.setProperty('--internal-chat-start-logo-height', `${startGeometry.logoHeight}px`)
+      surface.style.setProperty(
+        '--internal-chat-start-input-top',
+        `${startGeometry.inputCenterY}px`,
+      )
+      surface.style.setProperty('--internal-chat-start-input-translate-y', `${startTranslateY}px`)
+      surface.style.setProperty(
         '--chat-transcript-bottom-inset',
         `${Math.max(nextHeight + bottomInsetExtra + 16, 96)}px`,
       )
@@ -43,6 +121,10 @@ export function useInputFrameHeightVar({
     if (typeof ResizeObserver === 'undefined') return
     const resizeObserver = new ResizeObserver(sync)
     resizeObserver.observe(inputFrame)
+    const surface = surfaceRef.current
+    if (surface) {
+      resizeObserver.observe(surface)
+    }
     return () => resizeObserver.disconnect()
   }, [bottomInsetExtra, inputFrameRef, isFullscreen, surfaceRef])
 }

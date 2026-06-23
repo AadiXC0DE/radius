@@ -6,8 +6,8 @@ export {
   detectLanguageFromPath,
   getLanguageIconComponent,
   getLanguageIconData,
-  getSetiIconData,
 } from './languageIcon'
+export { getSetiIconData } from './setiFileIcon'
 export { PlanningView } from './PlanningView'
 export { PlanningTransition } from './PlanningTransition'
 export { MemoryCitationsView, type MemoryCitationsViewProps } from './MemoryCitationsView'

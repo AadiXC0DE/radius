@@ -19,6 +19,9 @@ function emptyState(): ChatConversationsState {
     conversationHistoryByScopeId: {},
     activeConversationIdByBrowserTabId: {},
     tabExtrasById: {},
+    runtimeByConversationId: {},
+    dismissedCurrentTabByConversationId: {},
+    displayedCurrentTabByConversationId: {},
   }
 }
 

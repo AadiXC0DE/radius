@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { BashExploreToolPresentation } from './Presentation';
 import { useToolHostContext } from '../ToolHostContext';
+import { commandOutputToString } from '../../helpers/toolViewUtils';
 function extractCommand(payload) {
     if (!payload || typeof payload !== 'object')
         return '';
@@ -17,9 +18,10 @@ function extractOutput(payload) {
     const result = p.result;
     const success = result?.success;
     const error = result?.error;
-    const stdout = (success?.stdout ?? error?.stdout ?? '');
-    const stderr = (success?.stderr ?? error?.stderr ?? '');
-    return stdout || stderr || '';
+    const stdout = commandOutputToString(success?.stdout ?? error?.stdout);
+    const stderr = commandOutputToString(success?.stderr ?? error?.stderr);
+    const content = commandOutputToString(success?.content ?? error?.content);
+    return stdout || stderr || content || '';
 }
 function getCommandDescription(command) {
     const cmd = command.trim().split(/\s+/)[0];

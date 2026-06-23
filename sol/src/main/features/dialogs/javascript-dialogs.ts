@@ -1,6 +1,7 @@
 import {
   BrowserWindow,
   MessageChannelMain,
+  dialog,
   ipcMain,
 } from 'electron'
 
@@ -277,6 +278,28 @@ function showJavaScriptDialog(
   })
 }
 
+async function showBeforeUnloadDialog(
+  parent: BrowserWindow,
+  request: BrowserShellJavaScriptDialogRequest,
+): Promise<BrowserShellJavaScriptDialogResponse> {
+  try {
+    const { response } = await dialog.showMessageBox(parent, {
+      type: 'warning',
+      title: dialogTitle(request),
+      message: dialogTitle(request),
+      detail: `${displayOrigin(request.origin)}\n\n${dialogMessage(request)}`,
+      buttons: [primaryLabel(request), cancelLabel(request)],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    })
+    return response === 0 ? { action: 'accept' } : { action: 'cancel' }
+  } catch (error) {
+    console.warn('[browser-shell:dialogs] beforeunload dialog failed', error)
+    return { action: 'accept' }
+  }
+}
+
 export function registerJavaScriptDialogHandlers(): void {
   ipcMain.handle(
     JAVASCRIPT_DIALOG_SHOW_CHANNEL,
@@ -287,6 +310,9 @@ export function registerJavaScriptDialogHandlers(): void {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       if (!sourceWindow || sourceWindow.isDestroyed()) {
         return { action: request.kind === 'beforeunload' ? 'accept' : 'cancel' }
+      }
+      if (request.kind === 'beforeunload') {
+        return showBeforeUnloadDialog(sourceWindow, request)
       }
       return showJavaScriptDialog(sourceWindow, request)
     },

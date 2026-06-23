@@ -63,6 +63,13 @@ export interface OmnibarOverlayScope {
   placeholder?: string
 }
 
+export interface OmnibarOverlaySelection {
+  line: number
+  actionIndex?: number
+  state: 'normal' | 'keyword' | 'action'
+  matchId?: string
+}
+
 export interface OmnibarOverlayShowRequest {
   promptId: string
   anchorRect: {
@@ -84,6 +91,7 @@ export interface OmnibarOverlayShowRequest {
 export interface OmnibarOverlaySelectedSuggestion {
   id: string
   index: number
+  actionIndex?: number
   requestId?: string
   url?: string
   fillIntoEdit?: string
@@ -106,6 +114,8 @@ export interface OmnibarOverlayUpdateRequest {
   appearance?: 'light' | 'dark'
   suggestions: OmnibarOverlaySuggestion[]
   scope?: OmnibarOverlayScope | null
+  selection?: OmnibarOverlaySelection | null
+  defaultIndex?: number | null
 }
 
 export interface OmnibarOverlayInputEvent {

@@ -47,10 +47,35 @@ const FILE_BODY_BATCH_DELAY_MS = 16
 const AUTO_RELOAD_FILE_LIMIT = 500
 const AUTO_RELOAD_DIFF_PANEL = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_AUTO_RELOAD === '1'
 const PROJECT_GIT_TRACE_ENABLED = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1'
+const PROJECT_GIT_DIFF_DEBUG_ENABLED =
+  PROJECT_GIT_TRACE_ENABLED ||
+  import.meta.env?.VITE_INSPECTOR_PROJECT_GIT_DIFF_DEBUG === '1'
 
 function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
   if (!PROJECT_GIT_TRACE_ENABLED) return
   console.info('[project-git:diff-data]', event, details)
+}
+
+function logDiffDebug(event: string, details: Record<string, unknown> = {}) {
+  if (!PROJECT_GIT_DIFF_DEBUG_ENABLED) return
+  console.info('[project-git:diff-debug]', event, details)
+  void (window as Window & {
+    browserShell?: {
+      debugLog?: (payload: {
+        runId: string
+        hypothesisId: string
+        location: string
+        message: string
+        data: Record<string, unknown>
+      }) => Promise<boolean>
+    }
+  }).browserShell?.debugLog?.({
+    runId: 'project-git-diff-restore-v2',
+    hypothesisId: 'diffs-restore-hook',
+    location: event,
+    message: event,
+    data: details,
+  }).catch(() => undefined)
 }
 
 type PendingFileBodyRequest = {
@@ -261,11 +286,15 @@ function fallbackFileResponse(
 
 export function useProjectGitDiffData({
   projectPath,
+  initialDiffMode,
+  initialBaseBranch,
   turnId,
   turnFiles,
   onInitialContentReady,
 }: {
   projectPath: string
+  initialDiffMode?: ProjectGitDiffMode | null
+  initialBaseBranch?: string | null
   turnId?: string | null
   turnFiles?: ProjectGitDiffTurnFile[]
   onInitialContentReady?: () => void
@@ -274,9 +303,14 @@ export function useProjectGitDiffData({
   const [branchOptionsState, setBranchOptionsState] =
     React.useState<BranchOptionsState>(EMPTY_BRANCH_OPTIONS_STATE)
   const [requestedBaseBranch, setRequestedBaseBranch] =
-    React.useState<{ projectPath: string, branch: string } | null>(null)
+    React.useState<{ projectPath: string, branch: string } | null>(() => {
+      const normalizedBaseBranch = initialBaseBranch?.trim()
+      return normalizedBaseBranch ? { projectPath, branch: normalizedBaseBranch } : null
+    })
   const [selectedDiffMode, setSelectedDiffMode] =
-    React.useState<ProjectGitDiffMode>('branch')
+    React.useState<ProjectGitDiffMode>(() =>
+      initialDiffMode === 'staged' || initialDiffMode === 'unstaged' ? initialDiffMode : 'branch'
+    )
   const [hasStartedLoad, setHasStartedLoad] = React.useState(false)
   const requestIdRef = React.useRef(0)
   const branchRequestIdRef = React.useRef(0)
@@ -302,7 +336,6 @@ export function useProjectGitDiffData({
     requestedBaseBranch?.projectPath === projectPath ? requestedBaseBranch.branch : null
   const inputTurnId = turnId?.trim() || null
   const [clearedTurnScopeId, setClearedTurnScopeId] = React.useState<string | null>(null)
-  const normalizedTurnId = inputTurnId && clearedTurnScopeId !== inputTurnId ? inputTurnId : null
   const normalizedTurnFallbackFiles = React.useMemo(
     () => normalizeTurnFallbackFiles(turnFiles),
     [turnFiles],
@@ -311,21 +344,42 @@ export function useProjectGitDiffData({
     () => turnFallbackSignature(normalizedTurnFallbackFiles),
     [normalizedTurnFallbackFiles],
   )
+  const fallbackTurnScopeId = normalizedTurnFallbackSignature
+    ? `fallback:${normalizedTurnFallbackSignature}`
+    : null
+  const normalizedTurnId = inputTurnId && clearedTurnScopeId !== inputTurnId ? inputTurnId : null
+  const turnFallbackActive = !inputTurnId &&
+    fallbackTurnScopeId !== null &&
+    clearedTurnScopeId !== fallbackTurnScopeId
+  const turnDiffActive = Boolean(normalizedTurnId || turnFallbackActive)
   const turnFallbackFilesRef = React.useRef(normalizedTurnFallbackFiles)
   const requestedTarget = React.useMemo(
-    () => createDiffTarget(
-      projectPath,
-      normalizedTurnId ? 'branch' : selectedDiffMode,
-      normalizedTurnId ? null : selectedDiffMode === 'branch' ? selectedBaseBranch : null,
-      normalizedTurnId,
-    ),
-    [normalizedTurnId, projectPath, selectedBaseBranch, selectedDiffMode],
+    (): DiffTarget => turnDiffActive
+      ? {
+          kind: 'turn',
+          projectPath,
+          mode: 'branch',
+          baseBranch: null,
+          turnId: normalizedTurnId,
+        }
+      : createDiffTarget(
+        projectPath,
+        selectedDiffMode,
+        selectedDiffMode === 'branch' ? selectedBaseBranch : null,
+      ),
+    [normalizedTurnId, projectPath, selectedBaseBranch, selectedDiffMode, turnDiffActive],
   )
   const requestedTargetRef = React.useRef(requestedTarget)
 
   React.useEffect(() => {
     turnFallbackFilesRef.current = normalizedTurnFallbackFiles
-  }, [normalizedTurnFallbackFiles])
+    logDiffDebug('hook:fallback-files', {
+      projectPath,
+      turnId: normalizedTurnId,
+      fallbackFileCount: normalizedTurnFallbackFiles.length,
+      fallbackSignature: normalizedTurnFallbackSignature,
+    })
+  }, [normalizedTurnFallbackFiles, normalizedTurnFallbackSignature, normalizedTurnId, projectPath])
 
   React.useEffect(() => {
     requestedTargetRef.current = requestedTarget
@@ -402,8 +456,9 @@ export function useProjectGitDiffData({
       const loadedState = stateRef.current
       const snapshotBaseCommitOid =
         diffTargetsEqual(loadedState.loadedTarget, target) ? loadedState.baseCommitOid : null
-      batchPromise = target.kind === 'turn' && target.turnId
-        ? window.browserShell.projectGit.turnDiffFiles({
+      batchPromise = target.kind === 'turn'
+        ? target.turnId
+          ? window.browserShell.projectGit.turnDiffFiles({
           projectPath: target.projectPath,
           turnId: target.turnId,
           files,
@@ -437,6 +492,29 @@ export function useProjectGitDiffData({
             }),
           }
         })
+          : Promise.resolve({
+            success: true,
+            files: files.map((file) => {
+              const path = normalizeTurnFilePath(file.path) ?? file.path
+              const fallback = turnFallbackFilesRef.current.find((candidate) => candidate.path === path)
+              const fallbackResponse = fallback
+                ? fallbackFileResponse(target.projectPath, fallback, file.mode ?? target.mode)
+                : null
+              return fallbackResponse ?? {
+                success: false,
+                projectPath: target.projectPath,
+                path,
+                mode: file.mode ?? target.mode,
+                baseBlobOid: file.baseBlobOid ?? null,
+                patch: null,
+                baseContent: null,
+                currentContent: null,
+                isBinary: false,
+                error: 'No fallback diff content for this file.',
+                errorType: 'git-command-failed',
+              }
+            }),
+          })
         : typeof window.browserShell.projectGit.branchDiffFiles === 'function'
         ? window.browserShell.projectGit.branchDiffFiles({
           projectPath: target.projectPath,
@@ -541,10 +619,17 @@ export function useProjectGitDiffData({
       mode: target.mode,
       baseBranch: target.baseBranch,
     })
+    logDiffDebug('hook:load:start', {
+      requestId,
+      target,
+      requestedTarget,
+      fallbackSignature: normalizedTurnFallbackSignature,
+    })
 
     try {
-      const response: ProjectGitBranchDiffEnumerateResponse = target.kind === 'turn' && target.turnId
-        ? await window.browserShell.projectGit.turnDiffEnumerate({
+      const response: ProjectGitBranchDiffEnumerateResponse = target.kind === 'turn'
+        ? target.turnId
+          ? await window.browserShell.projectGit.turnDiffEnumerate({
           projectPath: target.projectPath,
           turnId: target.turnId,
         }).then((turnResponse): ProjectGitBranchDiffEnumerateResponse => turnResponse.success
@@ -569,7 +654,19 @@ export function useProjectGitDiffData({
               files: [],
               error: turnResponse.error,
               errorType: turnResponse.errorType,
-            }).then((response) => mergeTurnEnumerateWithFallback(target, response, normalizedTurnFallbackFiles))
+            }).then((response) => mergeTurnEnumerateWithFallback(target, response, turnFallbackFilesRef.current))
+          : mergeTurnEnumerateWithFallback(target, {
+            success: false,
+            projectPath: target.projectPath,
+            isGitRepository: true,
+            mode: target.mode,
+            currentBranch: null,
+            baseBranch: null,
+            baseCommitOid: null,
+            files: [],
+            error: 'No saved turn id for this review.',
+            errorType: 'git-command-failed',
+          }, turnFallbackFilesRef.current)
         : await window.browserShell.projectGit.branchDiffEnumerate({
           projectPath: target.projectPath,
           mode: target.mode,
@@ -582,6 +679,16 @@ export function useProjectGitDiffData({
         target,
         success: response.success,
         fileCount: response.success ? response.files.length : 0,
+        error: response.success ? null : response.error,
+        elapsedMs: Math.round(performance.now() - startedAt),
+      })
+      logDiffDebug('hook:load:enumerate-response', {
+        requestId,
+        target,
+        success: response.success,
+        fileCount: response.success ? response.files.length : 0,
+        currentBranch: response.success ? response.currentBranch : null,
+        baseBranch: response.success ? response.baseBranch : null,
         error: response.success ? null : response.error,
         elapsedMs: Math.round(performance.now() - startedAt),
       })
@@ -603,11 +710,23 @@ export function useProjectGitDiffData({
         knownChangedBytes: summaryMetrics.knownChangedBytes,
         elapsedMs: Math.round(performance.now() - startedAt),
       })
+      logDiffDebug('hook:load:commit-success', {
+        requestId,
+        targetKey,
+        fileCount: response.files.length,
+        elapsedMs: Math.round(performance.now() - startedAt),
+      })
 
       setState((current) => commitSummarySuccess(current, target, targetKey, response, requestId))
     } catch (error) {
       if (requestId !== requestIdRef.current || !diffTargetsEqual(target, requestedTargetRef.current)) return
       traceProjectGit('load:error', {
+        requestId,
+        target,
+        elapsedMs: Math.round(performance.now() - startedAt),
+        message: error instanceof Error ? error.message : String(error),
+      })
+      logDiffDebug('hook:load:error', {
         requestId,
         target,
         elapsedMs: Math.round(performance.now() - startedAt),
@@ -623,14 +742,20 @@ export function useProjectGitDiffData({
         }
       }
     }
-  }, [clearFileBodyBatch, clearPendingAutomaticLoadCommits, normalizedTurnFallbackFiles, projectPath, requestedTarget])
+  }, [
+    clearFileBodyBatch,
+    clearPendingAutomaticLoadCommits,
+    normalizedTurnFallbackSignature,
+    projectPath,
+    requestedTarget,
+  ])
 
   React.useEffect(() => {
     loadDiffRef.current = loadDiff
   }, [loadDiff])
 
   const loadBranchOptions = React.useCallback(async () => {
-    if (normalizedTurnId) {
+    if (turnDiffActive) {
       setBranchOptionsState(EMPTY_BRANCH_OPTIONS_STATE)
       return
     }
@@ -641,10 +766,20 @@ export function useProjectGitDiffData({
 
     const requestId = ++branchRequestIdRef.current
     setBranchOptionsState((current) => ({ ...current, loading: true, error: null }))
+    logDiffDebug('hook:branches:start', { requestId, projectPath })
 
     try {
       const response = await window.browserShell.projectGit.status({ projectPath })
       if (requestId !== branchRequestIdRef.current) return
+      logDiffDebug('hook:branches:response', {
+        requestId,
+        success: response.success,
+        isGitRepository: response.isGitRepository,
+        currentBranch: response.success ? response.currentBranch : null,
+        defaultBranch: response.success ? response.defaultBranch : null,
+        branchCount: response.success ? response.branches.length : null,
+        error: response.success ? null : response.error,
+      })
 
       if (!response.success || !response.isGitRepository) {
         setBranchOptionsState({
@@ -666,6 +801,10 @@ export function useProjectGitDiffData({
       })
     } catch (error) {
       if (requestId !== branchRequestIdRef.current) return
+      logDiffDebug('hook:branches:error', {
+        requestId,
+        message: error instanceof Error ? error.message : 'Unable to load branches.',
+      })
       setBranchOptionsState({
         loading: false,
         branches: [],
@@ -674,7 +813,7 @@ export function useProjectGitDiffData({
         error: error instanceof Error ? error.message : 'Unable to load branches.',
       })
     }
-  }, [normalizedTurnId, projectPath])
+  }, [projectPath, turnDiffActive])
 
   const patchSummaryForChangedPaths = React.useCallback(async (event: ProjectGitChangedEvent): Promise<boolean> => {
     const paths = Array.isArray(event.paths) ? event.paths : []
@@ -746,7 +885,7 @@ export function useProjectGitDiffData({
 
   React.useEffect(() => {
     void loadDiff()
-  }, [loadDiff])
+  }, [loadDiff, normalizedTurnFallbackSignature])
 
   React.useEffect(() => {
     void loadBranchOptions()
@@ -794,7 +933,7 @@ export function useProjectGitDiffData({
   }, [loadBranchOptions, loadDiff])
 
   const selectBaseBranch = React.useCallback((branchName: string) => {
-    if (normalizedTurnId) return
+    if (turnDiffActive) return
     if (!projectPath) return
     const target = createDiffTarget(projectPath, 'branch', branchName)
     const requestId = ++requestIdRef.current
@@ -805,12 +944,18 @@ export function useProjectGitDiffData({
     autoLoadActiveKeysRef.current = new Set()
     setState((current) => beginLoadingState(current, target, requestId))
     setRequestedBaseBranch({ projectPath, branch: branchName })
-  }, [clearFileBodyBatch, clearPendingAutomaticLoadCommits, normalizedTurnId, projectPath])
+  }, [clearFileBodyBatch, clearPendingAutomaticLoadCommits, projectPath, turnDiffActive])
 
   const selectDiffMode = React.useCallback((mode: ProjectGitDiffMode | 'last-turn') => {
     if (mode === 'last-turn') {
-      if (!inputTurnId) return
-      const target = createDiffTarget(projectPath, 'branch', null, inputTurnId)
+      if (!inputTurnId && !fallbackTurnScopeId) return
+      const target: DiffTarget = {
+        kind: 'turn',
+        projectPath,
+        mode: 'branch',
+        baseBranch: null,
+        turnId: inputTurnId,
+      }
       const requestId = ++requestIdRef.current
       clearFileBodyBatch()
       clearPendingAutomaticLoadCommits()
@@ -834,9 +979,9 @@ export function useProjectGitDiffData({
     autoLoadQueueRef.current = []
     autoLoadActiveKeysRef.current = new Set()
     setState((current) => beginLoadingState(current, target, requestId))
-    if (inputTurnId) setClearedTurnScopeId(inputTurnId)
+    if (inputTurnId || fallbackTurnScopeId) setClearedTurnScopeId(inputTurnId ?? fallbackTurnScopeId)
     setSelectedDiffMode(mode)
-  }, [clearFileBodyBatch, clearPendingAutomaticLoadCommits, inputTurnId, projectPath, selectedBaseBranch])
+  }, [clearFileBodyBatch, clearPendingAutomaticLoadCommits, fallbackTurnScopeId, inputTurnId, projectPath, selectedBaseBranch])
 
   const drainAutoLoadQueueRef = React.useRef<() => void>(() => undefined)
   const startFileLoad = React.useCallback((fileKey: string, target: FileEntry, automatic: boolean) => {
@@ -980,7 +1125,7 @@ export function useProjectGitDiffData({
     selectedDiffMode,
     state,
     turnDiffActive: requestedTarget.kind === 'turn',
-    turnDiffAvailable: Boolean(inputTurnId),
+    turnDiffAvailable: Boolean(inputTurnId || fallbackTurnScopeId),
   }
 }
 

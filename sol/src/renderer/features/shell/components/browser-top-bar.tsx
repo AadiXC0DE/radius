@@ -2,7 +2,7 @@ import React from 'react'
 import { MessageCircle, RotateCw, SquareTerminal, X } from 'lucide-react'
 import AddressBar from '@renderer/features/navigation/components/address-bar'
 import BookmarksBar, { type BookmarkBarItem } from '@renderer/features/bookmarks/components/bookmarks-bar'
-import { ExtensionActionToolbar } from '@renderer/features/extensions/components/extension-action-toolbar'
+import { ExtensionActionToolbar } from '@renderer/features/browser-extensions/components/extension-action-toolbar'
 import type { PendingPermissionPrompt } from '@renderer/features/permissions/use-permission-prompts'
 import type { PwaInstallAffordance } from '@renderer/features/pwa/use-pwa-install-affordance'
 import type { UseBookmarkStateResult } from '@renderer/features/bookmarks/hooks/use-bookmark-state'
@@ -12,6 +12,7 @@ import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/lib/tab-manager'
 import type { PageZoomIndicatorState } from '@shared/page-zoom'
+import type { BrowserShellExtensionActionMetadata } from '@shared/browser-extensions/action-contracts'
 import {
   buildNavigationHistoryMenuEntries,
   goToNavigationHistoryIndex,
@@ -49,7 +50,12 @@ function DiffViewerIcon({ className }: { className?: string }) {
   )
 }
 
+function extensionActionLabel(action: BrowserShellExtensionActionMetadata): string {
+  return action.extensionName || action.title || action.extensionId
+}
+
 interface BrowserTopBarProps {
+  variant?: 'browser' | 'page-popup'
   displayTitle?: string | null
   displaySubtitle?: string | null
   displayPathLabel?: string | null
@@ -120,6 +126,7 @@ function SidebarToggleIcon({ className }: { className?: string }) {
 }
 
 export default function BrowserTopBar({
+  variant = 'browser',
   displayTitle = null,
   displaySubtitle = null,
   displayPathLabel = null,
@@ -173,8 +180,9 @@ export default function BrowserTopBar({
   shortcutsEnabled = true,
   newtabBookmarkItems,
 }: BrowserTopBarProps) {
+  const isPagePopupChrome = variant === 'page-popup'
   const newtabBookmarks = newtabBookmarkItems ?? []
-  const showNewtabBookmarksBar = typeof newtabBookmarkItems !== 'undefined'
+  const showNewtabBookmarksBar = !isPagePopupChrome && typeof newtabBookmarkItems !== 'undefined'
   const reloadAddressBar = React.useCallback(() => {
     onReload()
   }, [onReload])
@@ -228,10 +236,65 @@ export default function BrowserTopBar({
     [onSubmit, webContents],
   )
 
+  const showExtensionPinningMenu = React.useCallback(
+    async (event: React.MouseEvent<HTMLDivElement>) => {
+      if (isPagePopupChrome) return
+
+      event.preventDefault()
+      const screenX = event.screenX
+      const screenY = event.screenY
+      const browserTabId =
+        typeof extensionActionTab?.browserTabId === 'number' &&
+        extensionActionTab.browserTabId > 0
+          ? extensionActionTab.browserTabId
+          : null
+
+      try {
+        const response = await window.browserShell.extensionActions.list({ tabId: browserTabId })
+        if (!response.supported) return
+
+        const actions = response.actions.filter((action) => action.visible || !browserTabId)
+        if (actions.length === 0) return
+
+        const result = await window.browserShell.extensionActions.showMenu({
+          kind: 'pinning',
+          screenX,
+          screenY,
+          actions: actions.map((action) => ({
+            extensionId: action.extensionId,
+            extensionName: extensionActionLabel(action),
+            title: action.title,
+            enabled: action.enabled,
+            pinned: action.pinned,
+          })),
+        })
+
+        if (!result.extensionId) return
+        if (result.action !== 'pin' && result.action !== 'unpin') return
+
+        const pinResponse = await window.browserShell.extensionActions.setPinned({
+          extensionId: result.extensionId,
+          pinned: result.action === 'pin',
+        })
+        if (!pinResponse.success) {
+          console.warn(
+            '[browser-shell] extension action pinning failed',
+            pinResponse.error ?? result.extensionId,
+          )
+        }
+      } catch (error) {
+        console.warn('[browser-shell] extension toolbar context menu failed', error)
+      }
+    },
+    [extensionActionTab?.browserTabId, isPagePopupChrome],
+  )
+
   return (
     <>
       <div
-        className={`browser-top-bar relative z-10 w-full overflow-visible rounded-t-md py-[3px] transition-all duration-200 ease-in-out ${
+        className={`browser-top-bar ${
+          isPagePopupChrome ? 'browser-top-bar--page-popup' : ''
+        } relative z-10 w-full overflow-visible rounded-t-md py-[3px] transition-all duration-200 ease-in-out ${
           showNewtabBookmarksBar ? '' : 'border-b'
         }`}
         style={{
@@ -240,8 +303,12 @@ export default function BrowserTopBar({
         }}
         onPointerDown={handleTopBarPointerDown}
       >
-        <div className="flex items-center gap-1.5 px-1.5">
-        {showSidebarToggle && onToggleSidebar ? (
+        <div
+          className={`browser-top-bar__controls flex items-center gap-1.5 px-1.5 ${
+            isPagePopupChrome ? 'browser-top-bar__controls--page-popup' : ''
+          }`}
+        >
+        {!isPagePopupChrome && showSidebarToggle && onToggleSidebar ? (
           <Tooltip title="Toggle Sidebar" shortcutId="sidebar.toggle">
             <button
               type="button"
@@ -254,36 +321,40 @@ export default function BrowserTopBar({
             </button>
           </Tooltip>
         ) : null}
-        <Tooltip title="Click to go back" shortcutId="nav.back">
-          <NavArrowButton
-            direction="back"
-            disabled={!canGoBack}
-            onClick={goBack}
-            onShowHistoryMenu={showNavigationHistoryMenu}
-            aria-label="Back"
-          />
-        </Tooltip>
-        <Tooltip title="Click to go forward" shortcutId="nav.forward">
-          <NavArrowButton
-            direction="forward"
-            disabled={!canGoForward}
-            onClick={goForward}
-            onShowHistoryMenu={showNavigationHistoryMenu}
-            aria-label="Forward"
-          />
-        </Tooltip>
+        {!isPagePopupChrome ? (
+          <>
+            <Tooltip title="Click to go back" shortcutId="nav.back">
+              <NavArrowButton
+                direction="back"
+                disabled={!canGoBack}
+                onClick={goBack}
+                onShowHistoryMenu={showNavigationHistoryMenu}
+                aria-label="Back"
+              />
+            </Tooltip>
+            <Tooltip title="Click to go forward" shortcutId="nav.forward">
+              <NavArrowButton
+                direction="forward"
+                disabled={!canGoForward}
+                onClick={goForward}
+                onShowHistoryMenu={showNavigationHistoryMenu}
+                aria-label="Forward"
+              />
+            </Tooltip>
 
-        {isLoading ? (
-          <Tooltip title="Stop loading" shortcutId="nav.stop">
-            <button type="button" className={iconButtonClass(false)} onClick={reloadAddressBar} aria-label="Stop">
-              <X className="size-[17px]" />
-            </button>
-          </Tooltip>
-        ) : (
-          <Tooltip title="Reload this page" shortcutId="tabs.reload">
-            <ReloadButton onReload={reloadAddressBar} />
-          </Tooltip>
-        )}
+            {isLoading ? (
+              <Tooltip title="Stop loading" shortcutId="nav.stop">
+                <button type="button" className={iconButtonClass(false)} onClick={reloadAddressBar} aria-label="Stop">
+                  <X className="size-[17px]" />
+                </button>
+              </Tooltip>
+            ) : (
+              <Tooltip title="Reload this page" shortcutId="tabs.reload">
+                <ReloadButton onReload={reloadAddressBar} />
+              </Tooltip>
+            )}
+          </>
+        ) : null}
 
         <div className="min-w-0 flex-1">
           <BrowserFrameBenchmarkProfiler id="AddressBar">
@@ -321,78 +392,90 @@ export default function BrowserTopBar({
               onSwitchToTab={onSwitchToTab}
               onSplitWithTab={onSplitWithTab}
               onSplitWithNewTab={onSplitWithNewTab}
+              chromeVariant={isPagePopupChrome ? 'page-popup' : 'browser'}
+              alwaysShowSiteInfo={isPagePopupChrome}
+              showInstallAction={!isPagePopupChrome}
+              showBookmarkAction={!isPagePopupChrome}
+              showSplitAction={!isPagePopupChrome}
               shortcutsEnabled={shortcutsEnabled}
             />
           </BrowserFrameBenchmarkProfiler>
         </div>
-        <BrowserFrameBenchmarkProfiler id="ExtensionActionToolbar">
-          <ExtensionActionToolbar tab={extensionActionTab} onOpenUrl={onSubmit} />
-        </BrowserFrameBenchmarkProfiler>
-        {showTerminalToggleButton ? (
-          <Tooltip
-            title="Toggle terminal"
-            shortcutId="terminal.toggle"
-          >
-            <button
-              type="button"
-              className={iconButtonClass(terminalToggleDisabled)}
-              onClick={onToggleTerminal}
-              disabled={terminalToggleDisabled}
-              aria-label="Toggle terminal"
-            >
-              <SquareTerminal className="size-[17px]" />
-            </button>
-          </Tooltip>
-        ) : null}
-        {onToggleDiffPanel ? (
-          <Tooltip title="View diffs">
-            <button
-              type="button"
-              className={iconButtonClass(false)}
-              onClick={onToggleDiffPanel}
-              aria-label="Open diff viewer"
-            >
-              <DiffViewerIcon className="size-[17px]" />
-            </button>
-          </Tooltip>
-        ) : null}
-        {onToggleChatPanel ? (
-          <Tooltip title="Open chat">
-            <button
-              type="button"
-              className="flex h-7 items-center gap-1.5 rounded-md bg-(--theme-surface-input) px-2 text-[13px] font-medium text-(--theme-fg-primary) transition-colors hover:bg-(--theme-surface-input-hover)"
-              onClick={onToggleChatPanel}
-              aria-label="Open chat"
-            >
-              <MessageCircle
-                className="size-[15px]"
-                fill="currentColor"
-                stroke="currentColor"
-                strokeWidth={1.8}
-                style={{
-                  color: 'var(--profile-loader-color, var(--profile-color, var(--chat-input-send-bg)))',
-                }}
-              />
-              <span>Chat</span>
-            </button>
-          </Tooltip>
-        ) : reserveChatButtonSlot ? (
+        {!isPagePopupChrome ? (
           <div
-            aria-hidden="true"
-            className="h-7 w-[68px] shrink-0"
-          />
-        ) : null}
-        {showSplitClose && onCloseSplit ? (
-          <Tooltip title="Close split tab">
-            <button
-              type="button"
-              className={iconButtonClass(false)}
-              onClick={onCloseSplit}
-              aria-label="Close split tab"
-            >
-              <X className="size-[17px]" />
-            </button>
-          </Tooltip>
+            className="flex shrink-0 items-center gap-1.5"
+            onContextMenu={showExtensionPinningMenu}
+          >
+            <BrowserFrameBenchmarkProfiler id="ExtensionActionToolbar">
+              <ExtensionActionToolbar tab={extensionActionTab} onOpenUrl={onSubmit} />
+            </BrowserFrameBenchmarkProfiler>
+            {showTerminalToggleButton ? (
+              <Tooltip
+                title="Toggle terminal"
+                shortcutId="terminal.toggle"
+              >
+                <button
+                  type="button"
+                  className={iconButtonClass(terminalToggleDisabled)}
+                  onClick={onToggleTerminal}
+                  disabled={terminalToggleDisabled}
+                  aria-label="Toggle terminal"
+                >
+                  <SquareTerminal className="size-[17px]" />
+                </button>
+              </Tooltip>
+            ) : null}
+            {onToggleDiffPanel ? (
+              <Tooltip title="View diffs">
+                <button
+                  type="button"
+                  className={iconButtonClass(false)}
+                  onClick={onToggleDiffPanel}
+                  aria-label="Open diff viewer"
+                >
+                  <DiffViewerIcon className="size-[17px]" />
+                </button>
+              </Tooltip>
+            ) : null}
+            {onToggleChatPanel ? (
+              <Tooltip title="Open chat">
+                <button
+                  type="button"
+                  className="flex h-7 items-center gap-1.5 rounded-md bg-(--theme-surface-input) px-2 text-[13px] font-medium text-(--theme-fg-primary) transition-colors hover:bg-(--theme-surface-input-hover)"
+                  onClick={onToggleChatPanel}
+                  aria-label="Open chat"
+                >
+                  <MessageCircle
+                    className="size-[15px]"
+                    fill="currentColor"
+                    stroke="currentColor"
+                    strokeWidth={1.8}
+                    style={{
+                      color: 'var(--profile-loader-color, var(--profile-color, var(--chat-input-send-bg)))',
+                    }}
+                  />
+                  <span>Chat</span>
+                </button>
+              </Tooltip>
+            ) : reserveChatButtonSlot ? (
+              <div
+                aria-hidden="true"
+                className="h-7 w-[68px] shrink-0"
+              />
+            ) : null}
+            {showSplitClose && onCloseSplit ? (
+              <Tooltip title="Close split tab">
+                <button
+                  type="button"
+                  className={iconButtonClass(false)}
+                  onClick={onCloseSplit}
+                  aria-label="Close split tab"
+                >
+                  <X className="size-[17px]" />
+                </button>
+              </Tooltip>
+            ) : null}
+          </div>
         ) : null}
         </div>
       </div>

@@ -4,10 +4,15 @@ import {
   useBrowserShellChatHost,
   type BrowserShellRuntimeProvider,
 } from '@renderer/features/chat/host/browser-shell-chat-host'
+import { debugChatSend as logChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { isRuntimeProvider } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
-import { buildChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
-import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
+import { buildSolCoreChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
+import type {
+  BrowserShellBrowserViewContext,
+  BrowserShellChatMode,
+  BrowserShellPermissionMode,
+} from '@shared/chat/contracts'
 import type { BrowserShellChatConversationIndexEntry } from '@shared/chat/history-contracts'
 import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import {
@@ -63,6 +68,7 @@ function normalizeChatTabRuntime(
 type ContentViewRuntime = ReturnType<typeof useContentViewRuntime>
 
 export interface OpenChatSplitOptions {
+  browserTabId?: number
   chatId?: string
   direction?: SplitDirection
   seedPrompt?: string
@@ -98,7 +104,11 @@ export interface OpenChatPanelForActiveTabOptions {
   seedPrompt?: string
 }
 
-export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: BrowserTab | null) {
+export function useChatTabRouting(
+  runtime: ContentViewRuntime,
+  activeTab: BrowserTab | null,
+  activeBrowserViewContext: BrowserShellBrowserViewContext | null,
+) {
   const currentProfile = useCurrentProfile()
   const {
     createConversation,
@@ -114,10 +124,11 @@ export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: Browse
     async (options: OpenChatSplitOptions = {}) => {
       if (!activeTab) return null
       const direction = options.direction ?? 'right'
+      const sourceBrowserTabId = options.browserTabId ?? activeTab.tabId
       const normalizedSeed = options.seedPrompt?.trim() || null
-      const extras = getBrowserTabExtras(activeTab.tabId)
+      const extras = getBrowserTabExtras(sourceBrowserTabId)
       const request = {
-        browserTabId: activeTab.tabId,
+        browserTabId: sourceBrowserTabId,
         profileId: currentProfile?.id ?? null,
         projectPath: extras?.projectPath,
         projectLabel: extras?.projectLabel,
@@ -132,7 +143,11 @@ export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: Browse
       const activeChatId = parseChatPageUrl(activeTab.url)
 
       if (activeChatId === identity.conversation.id) {
-        selectConversationForTab({ ...request, conversationId: identity.conversation.id })
+        selectConversationForTab({
+          ...request,
+          browserTabId: activeTab.tabId,
+          conversationId: identity.conversation.id,
+        })
         if (normalizedSeed) setPendingSeedForBrowserTab(activeTab.tabId, normalizedSeed)
         return activeTab.tabId
       }
@@ -149,7 +164,7 @@ export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: Browse
         return existingTab.tabId
       }
 
-      const chatUrl = buildChatPageUrl(identity.conversation.id)
+      const chatUrl = buildSolCoreChatPageUrl(identity.conversation.id)
       const chatTabId = await runtime.createTab(chatUrl, false)
       if (chatTabId === null) return null
       selectConversationForTab({
@@ -175,7 +190,21 @@ export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: Browse
   const openChatInCurrentTab = React.useCallback(
     async (options: OpenChatInCurrentTabOptions = {}) => {
       const browserTabId = options.browserTabId ?? activeTab?.tabId ?? null
-      if (browserTabId === null) return null
+      logChatSendDebug('chat-routing:open-current-request', {
+        browserTabId,
+        chatId: options.chatId ?? null,
+        seedPromptLength: options.seedPrompt?.trim().length ?? 0,
+        forceNewConversation: options.forceNewConversation === true,
+        navigationMode: options.navigationMode ?? null,
+        transitionInPlace: options.transitionInPlace === true,
+        hasRuntime: Boolean(options.runtime),
+        mentionContextCount: options.seedMentionContexts?.length ?? 0,
+        imageAttachmentCount: options.seedImageAttachments?.length ?? 0,
+      })
+      if (browserTabId === null) {
+        logChatSendDebug('chat-routing:open-current-missing-tab')
+        return null
+      }
 
       const normalizedSeed = options.seedPrompt?.trim() || null
       const extras = getBrowserTabExtras(browserTabId)
@@ -194,7 +223,15 @@ export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: Browse
             ...request,
             conversationId: options.chatId,
           })
-      const chatUrl = buildChatPageUrl(identity.conversation.id)
+      const chatUrl = buildSolCoreChatPageUrl(identity.conversation.id)
+      logChatSendDebug('chat-routing:conversation-selected', {
+        browserTabId,
+        chatId: identity.conversation.id,
+        scopeId: identity.scopeId,
+        sessionId: identity.sessionId,
+        url: chatUrl,
+        hasSeed: Boolean(normalizedSeed),
+      })
 
       selectConversationForTab({
         ...request,
@@ -223,6 +260,12 @@ export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: Browse
             tabId: browserTabId,
             navigationMode: options.navigationMode ?? 'push',
           })
+      logChatSendDebug('chat-routing:open-current-navigation-complete', {
+        browserTabId,
+        chatId: identity.conversation.id,
+        loadedUrl,
+        transitionInPlace: options.transitionInPlace === true,
+      })
       if (!loadedUrl) return null
       return browserTabId
     },
@@ -259,7 +302,7 @@ export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: Browse
         ...request,
         conversationId: options.chatId,
       })
-      const chatUrl = buildChatPageUrl(identity.conversation.id)
+      const chatUrl = buildSolCoreChatPageUrl(identity.conversation.id)
       const chatTabId = await runtime.createTab(chatUrl)
       if (chatTabId === null) return null
 
@@ -330,7 +373,7 @@ export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: Browse
         return existingTab.tabId
       }
 
-      const chatUrl = buildChatPageUrl(identity.conversation.id)
+      const chatUrl = buildSolCoreChatPageUrl(identity.conversation.id)
       const chatTabId = await runtime.createTab(chatUrl)
       if (chatTabId === null) return null
 
@@ -358,10 +401,10 @@ export function useChatTabRouting(runtime: ContentViewRuntime, activeTab: Browse
   const openChatPanelForActiveTab = React.useCallback(
     async (options: OpenChatPanelForActiveTabOptions = {}) => {
       if (!activeTab) return null
-      openDocked(options.seedPrompt, activeTab.tabId)
+      openDocked(options.seedPrompt, activeTab.tabId, activeBrowserViewContext)
       return activeTab.tabId
     },
-    [activeTab, openDocked],
+    [activeBrowserViewContext, activeTab, openDocked],
   )
 
   return {

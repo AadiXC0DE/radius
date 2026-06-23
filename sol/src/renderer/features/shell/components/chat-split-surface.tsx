@@ -91,5 +91,5 @@ export function ChatSplitSurface({
     )
   }
 
-  return <ChatSurface conversationIdentity={identity} presentation="fullscreen" />
+  return <ChatSurface conversationIdentity={identity} presentation="fullscreen" surfaceId={`chat-page:${browserTabId}`} />
 }

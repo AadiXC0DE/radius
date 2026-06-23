@@ -2,7 +2,8 @@ import * as React from 'react'
 
 import { EditToolPresentation } from '../Edit/Presentation'
 import { WriteToolPresentation } from './Presentation'
-import { detectLanguageFromPath, getSetiIconData } from '../../agent-items/languageIcon'
+import { detectLanguageFromPath } from '../../agent-items/languageIcon'
+import { getSetiIconData } from '../../agent-items/setiFileIcon'
 import { normalizeLanguage } from '../../helpers/diffUtils'
 import {
   bytesWrittenFromToolContent,

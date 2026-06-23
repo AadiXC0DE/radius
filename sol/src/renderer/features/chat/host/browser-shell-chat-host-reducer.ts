@@ -39,13 +39,27 @@ export interface ChatHostReducerDeps {
   normalizeSpeed: (speed?: string | null, model?: string | null) => PiCodexSpeed
 }
 
+export function dismissedCurrentTabKey(
+  conversationId: string,
+  browserTabId?: number | null,
+): string {
+  return browserTabId == null ? conversationId : `${conversationId}:tab:${browserTabId}`
+}
+
+export function isDismissedCurrentTabKeyForConversation(
+  key: string,
+  conversationId: string,
+): boolean {
+  return key === conversationId || key.startsWith(`${conversationId}:tab:`)
+}
+
 export type ChatHostAction =
-  | { kind: 'dismissCurrentTab'; conversationId: string }
-  | { kind: 'restoreCurrentTab'; conversationId: string }
+  | { kind: 'dismissCurrentTab'; conversationId: string; browserTabId?: number | null }
+  | { kind: 'restoreCurrentTab'; conversationId: string; browserTabId?: number | null }
   | {
       kind: 'setDisplayedCurrentTab'
       conversationId: string
-      snapshot: { url: string; title: string } | null
+      snapshot: { url: string; title: string; tabId?: string; favicon?: string } | null
     }
   | {
       kind: 'setRuntimeSelection'
@@ -72,19 +86,34 @@ export function chatHostReducer(
 ): BrowserShellChatHostState {
   switch (action.kind) {
     case 'dismissCurrentTab': {
-      if (state.dismissedCurrentTabByConversationId[action.conversationId]) return state
+      const key = dismissedCurrentTabKey(action.conversationId, action.browserTabId)
+      if (state.dismissedCurrentTabByConversationId[key]) return state
       return {
         ...state,
         dismissedCurrentTabByConversationId: {
           ...state.dismissedCurrentTabByConversationId,
-          [action.conversationId]: true,
+          [key]: true,
         },
       }
     }
     case 'restoreCurrentTab': {
-      if (!state.dismissedCurrentTabByConversationId[action.conversationId]) return state
-      const { [action.conversationId]: _removed, ...rest } =
-        state.dismissedCurrentTabByConversationId
+      if (action.browserTabId != null) {
+        const key = dismissedCurrentTabKey(action.conversationId, action.browserTabId)
+        if (!state.dismissedCurrentTabByConversationId[key]) return state
+        const { [key]: _removed, ...rest } = state.dismissedCurrentTabByConversationId
+        return { ...state, dismissedCurrentTabByConversationId: rest }
+      }
+
+      let changed = false
+      const rest: Record<string, true> = {}
+      for (const [key, value] of Object.entries(state.dismissedCurrentTabByConversationId)) {
+        if (isDismissedCurrentTabKeyForConversation(key, action.conversationId)) {
+          changed = true
+          continue
+        }
+        rest[key] = value
+      }
+      if (!changed) return state
       return { ...state, dismissedCurrentTabByConversationId: rest }
     }
     case 'setDisplayedCurrentTab': {
@@ -99,6 +128,8 @@ export function chatHostReducer(
         current
         && current.url === action.snapshot.url
         && current.title === action.snapshot.title
+        && (current.tabId ?? undefined) === (action.snapshot.tabId ?? undefined)
+        && (current.favicon ?? undefined) === (action.snapshot.favicon ?? undefined)
       ) {
         return state
       }
@@ -109,6 +140,8 @@ export function chatHostReducer(
           [action.conversationId]: {
             url: action.snapshot.url,
             title: action.snapshot.title,
+            ...(action.snapshot.tabId ? { tabId: action.snapshot.tabId } : {}),
+            ...(action.snapshot.favicon ? { favicon: action.snapshot.favicon } : {}),
           },
         },
       }

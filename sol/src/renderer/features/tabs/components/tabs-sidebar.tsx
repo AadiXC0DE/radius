@@ -23,6 +23,7 @@ import {
 } from '@renderer/features/tabs/components/tabs-sidebar-drag-ghost'
 import { TabsSidebarPinnedSection } from '@renderer/features/tabs/components/tabs-sidebar-pinned-section'
 import { TabsSidebarSectionBoundary } from '@renderer/features/tabs/components/tabs-sidebar-section-boundary'
+import { useAgentClaimedTabIds } from '@renderer/features/tabs/agent-tabs/use-agent-claimed-tab-ids'
 import { useTabs } from '@renderer/features/tabs/context/tabs-context'
 import { useTabHoverCard } from '@renderer/features/tabs/hooks/use-tab-hover-card'
 import { useSidebarCollapsedGroupDwell } from '@renderer/features/tabs/hooks/use-sidebar-collapsed-group-dwell'
@@ -600,7 +601,7 @@ function summarizeSidebarDebugGroups(groups: readonly { id: string; pinned?: boo
  *   2. Scrollable list of vertical tab rows (favicon + title + close).
  *   3. "+ New Tab" affordance in the footer below the tab list.
  *   4. Vertical drag handle pinned to the right edge — pointer-resizes
- *      the sidebar between `MIN_SIDEBAR_WIDTH_PX` and
+ *      the sidebar between its platform-adjusted minimum width and
  *      `MAX_SIDEBAR_WIDTH_PX`. Width persists across sessions via
  *      localStorage so the user's preferred size sticks.
  *
@@ -640,7 +641,6 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     returnTabTearOutToDockedReplica,
     setActiveTab,
     splitTabWithTab,
-    focusSplitCell,
     removeTab,
     commitTabGroupTearOut,
     closeOtherTabs,
@@ -681,6 +681,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     handleResizePointerDown,
     isResizingSidebar,
     setSidebarWidth,
+    sidebarMinimumWidth,
     sidebarWidth,
   } = useSidebarWidth()
 
@@ -762,6 +763,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   } = useSidebarTabReorderShims({
     tabs,
     tabGroups: sidebarTabGroups,
+    tabSlots,
     moveTabToSidebarSlot,
     reorderTabBlock,
     reorderTabGroup,
@@ -798,6 +800,15 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     () => buildSidebarTabGroupIdByTabId(tabs, sidebarTabGroups),
     [sidebarTabGroups, tabs],
   )
+  const agentClaimedTabIds = useAgentClaimedTabIds()
+  const agentClaimedGroupIds = useMemo(() => {
+    const groupIds = new Set<string>()
+    for (const tabId of agentClaimedTabIds) {
+      const groupId = tabGroupIdByTabId.get(tabId)
+      if (groupId) groupIds.add(groupId)
+    }
+    return groupIds
+  }, [agentClaimedTabIds, tabGroupIdByTabId])
   const tabById = useMemo(() => new Map(tabs.map((tab) => [tab.tabId, tab])), [tabs])
   const unpinnedTabs = useMemo(() => tabs.filter((tab) => !tab.pinned), [tabs])
 
@@ -2406,7 +2417,6 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     deleteTabGroup,
     dragSessionRef,
     duplicateTab,
-    focusSplitCell,
     removeTab,
     renameChatTab,
     renameTabGroup,
@@ -2635,6 +2645,8 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   } = useSidebarRowProps({
     activeCellId,
     activeTabId,
+    agentClaimedGroupIds,
+    agentClaimedTabIds,
     draggingGroupVisual,
     draggingTabId,
     editingTabGroupId,
@@ -2771,6 +2783,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         isTabDragInProgress={isTabDragInProgress}
         onPinnedTabPointerDown={handlePinnedTabPointerDown}
         pinnedEntries={pinnedTabSlotEntries}
+        agentClaimedTabIds={agentClaimedTabIds}
         popoverPreviewTabId={popoverPreviewTabId}
         previewInsertionIndex={pinnedDropPreviewIndex}
         refs={pinnedSectionRefs}
@@ -2844,6 +2857,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         collapsed={collapsed}
         onResizePointerDown={handleResizePointerDown}
         onResetWidth={setSidebarWidth}
+        sidebarMinimumWidth={sidebarMinimumWidth}
         sidebarWidth={sidebarWidth}
       />
     </aside>

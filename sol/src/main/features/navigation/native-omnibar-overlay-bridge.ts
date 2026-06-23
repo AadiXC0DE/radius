@@ -6,6 +6,7 @@ import { app } from 'electron'
 import type {
   OmnibarOverlayInputEvent,
   OmnibarOverlayScope,
+  OmnibarOverlaySelection,
   OmnibarOverlaySelectedSuggestion,
   OmnibarOverlayShowRequest,
   OmnibarOverlayShowResponse,
@@ -33,7 +34,12 @@ export type NativeOmnibarOverlayBridge = {
   ) => Promise<OmnibarOverlayShowResponse>
   updateOmnibarOverlay: (
     promptId: string,
-    payload: { suggestions: unknown[]; scope?: OmnibarOverlayScope | null },
+    payload: {
+      suggestions: unknown[]
+      scope?: OmnibarOverlayScope | null
+      selection?: OmnibarOverlaySelection | null
+      defaultIndex?: number | null
+    },
   ) => boolean
   hideOmnibarOverlay: (promptId: string) => boolean
 }
@@ -101,9 +107,16 @@ function parseSelectedSuggestion(value: unknown): OmnibarOverlaySelectedSuggesti
     candidate.nativeLineIndex >= 0
       ? candidate.nativeLineIndex
       : undefined
+  const actionIndex =
+    typeof candidate.actionIndex === 'number' &&
+    Number.isInteger(candidate.actionIndex) &&
+    candidate.actionIndex >= 0
+      ? candidate.actionIndex
+      : undefined
   return {
     id,
     index: rawIndex,
+    ...(actionIndex !== undefined ? { actionIndex } : {}),
     ...(requestId ? { requestId } : {}),
     ...(typeof candidate.url === 'string' ? { url: candidate.url } : {}),
     ...(typeof candidate.fillIntoEdit === 'string' ? { fillIntoEdit: candidate.fillIntoEdit } : {}),

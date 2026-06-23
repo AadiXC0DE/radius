@@ -407,6 +407,10 @@ export function useSidebarDragGeometry({
         groupByTabId.set(tabId, group)
       }
     }
+    const visibleSlotLeafIds = (slot: TabSlotView) =>
+      slot.leaves
+        .map((leaf) => leaf.tabId)
+        .filter((tabId) => visibleTabIdsForDrag.has(tabId))
 
     const visitedGroupIds = new Set<string>()
     const items: SidebarDragItem[] = []
@@ -419,11 +423,17 @@ export function useSidebarDragGeometry({
       if (group) {
         if (visitedGroupIds.has(group.id)) continue
         visitedGroupIds.add(group.id)
-        const groupTabIdSet = new Set(group.tabIds)
         const liveGroupTabIds: number[] = []
-        for (const tab of tabs) {
-          if (groupTabIdSet.has(tab.tabId)) {
-            liveGroupTabIds.push(tab.tabId)
+        const seenGroupTabIds = new Set<number>()
+        for (const candidateSlot of tabSlots) {
+          const candidatePrimaryTabId = candidateSlot.leaves[0]?.tabId
+          if (candidatePrimaryTabId === undefined) continue
+          const candidateGroup = groupByTabId.get(candidatePrimaryTabId)
+          if (candidateGroup?.id !== group.id) continue
+          for (const tabId of visibleSlotLeafIds(candidateSlot)) {
+            if (seenGroupTabIds.has(tabId)) continue
+            seenGroupTabIds.add(tabId)
+            liveGroupTabIds.push(tabId)
           }
         }
         if (liveGroupTabIds.length > 0) {
@@ -439,9 +449,7 @@ export function useSidebarDragGeometry({
       items.push({
         id: `slot:${slot.slotId}`,
         kind: 'tab-slot',
-        tabIds: slot.leaves
-          .map((leaf) => leaf.tabId)
-          .filter((tabId) => visibleTabIdsForDrag.has(tabId)),
+        tabIds: visibleSlotLeafIds(slot),
       })
     }
     return items

@@ -85,9 +85,7 @@ import {
   type BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
 import {
-  WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
-  type BrowserShellContentViewHtmlFullscreenRequest,
 } from '@shared/window-controls/contracts'
 import {
   FIND_IN_PAGE_EVENT_CHANNEL,
@@ -131,7 +129,9 @@ import {
   type RepostFormDialogResponse,
 } from '@shared/navigation/contracts'
 import {
+  CHOOSERS_HIDE_DIALOG_CHANNEL,
   CHOOSERS_SHOW_DIALOG_CHANNEL,
+  CHOOSERS_UPDATE_DIALOG_CHANNEL,
   type BrowserShellChooserDialogRequest,
   type BrowserShellChooserDialogResponse,
 } from '@shared/choosers/contracts'
@@ -153,9 +153,13 @@ import {
 import {
   BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_HIDE_POPOVER_CHANNEL,
+  BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL,
+  BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL,
   BOOKMARKS_SHOW_POPOVER_CHANNEL,
   type BookmarkContextMenuShowRequest,
   type BookmarkContextMenuShowResponse,
+  type BookmarkOverflowMenuShowRequest,
+  type BookmarkOverflowMenuShowResponse,
   type BookmarkPopoverHideRequest,
   type BookmarkPopoverShowRequest,
   type BookmarkPopoverShowResponse,
@@ -237,9 +241,22 @@ import {
   type OpenUrlInTabRequest,
 } from '@shared/tabs/open-url-in-tab'
 import {
+  PAGE_POPUP_COMPLETED_EVENT,
+  PAGE_POPUP_OPEN_WINDOW_CHANNEL,
+  type BrowserShellOpenPagePopupWindowRequest,
+  type BrowserShellOpenPagePopupWindowResponse,
+  type BrowserShellPagePopupCompletedEvent,
+} from '@shared/tabs/page-popup'
+import {
+  SPLIT_CONTENTVIEW_CLICK_THROUGH_CHANNEL,
+  type SplitContentViewClickThroughRequest,
+  type SplitContentViewClickThroughResponse,
+} from '@shared/tabs/split-contentview-input'
+import {
   DOWNLOADS_CANCEL_CHANNEL,
   DOWNLOADS_CLEAR_CHANNEL,
   DOWNLOADS_CLOSE_NATIVE_POPOVER_CHANNEL,
+  DOWNLOADS_EVENT,
   DOWNLOADS_FILE_ICON_CHANNEL,
   DOWNLOADS_IS_NATIVE_AVAILABLE_CHANNEL,
   DOWNLOADS_LIST_CHANNEL,
@@ -259,6 +276,7 @@ import {
   DOWNLOADS_UPDATED_EVENT,
   type DownloadActionResponse,
   type DownloadTestActionLogEntry,
+  type DownloadsEventPayload,
   type DownloadsBrowserSurface,
   type DownloadsClearResponse,
   type DownloadsListResponse,
@@ -279,6 +297,9 @@ import {
   CHAT_TURN_CONTINUE_CHANNEL,
   CHAT_TURN_HYDRATE_CHANNEL,
   CHAT_TURN_RESUME_CHANNEL,
+  CHAT_TURN_SUBSCRIBE_CHANNEL,
+  CHAT_TURN_UNSUBSCRIBE_CHANNEL,
+  CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
   chatTurnEndChannel,
@@ -300,6 +321,10 @@ import {
   type BrowserShellChatTurnHydrateResponse,
   type BrowserShellChatTurnResumeRequest,
   type BrowserShellChatTurnResumeResponse,
+  type BrowserShellChatTurnSubscribeRequest,
+  type BrowserShellChatTurnSubscribeResponse,
+  type BrowserShellChatTurnActiveForConversationRequest,
+  type BrowserShellChatTurnActiveForConversationResponse,
   type BrowserShellChatTurnStartRequest,
   type BrowserShellChatTurnStartResponse,
   type BrowserShellChatTurnSteerRequest,
@@ -419,6 +444,8 @@ import {
   type BrowserShellRemoveRecentWorkspaceRequest,
 } from '@shared/workspaces/recent-workspaces'
 import {
+  TERMINAL_EVENT_SUBSCRIBE_CHANNEL,
+  TERMINAL_EVENT_UNSUBSCRIBE_CHANNEL,
   TERMINAL_LIST_CHANNEL,
   TERMINAL_RESIZE_CHANNEL,
   TERMINAL_START_CHANNEL,
@@ -458,7 +485,7 @@ import {
   type BrowserShellExtensionBrowserDisplayNameResponse,
   type BrowserShellExtensionInstallConfirmRequest,
   type BrowserShellExtensionInstallConfirmResponse,
-} from '@shared/extensions/install-contracts'
+} from '@shared/browser-extensions/install-contracts'
 import {
   DEVTOOLS_CLOSE_WINDOW_CHANNEL,
   DEVTOOLS_OPEN_WINDOW_CHANNEL,
@@ -485,7 +512,7 @@ import {
   type BrowserShellExtensionRemoveRequest,
   type BrowserShellExtensionSetIncognitoAccessRequest,
   type BrowserShellExtensionTabScopedRequest,
-} from '@shared/extensions/contracts'
+} from '@shared/browser-extensions/contracts'
 import {
   EXTENSION_ACTIONS_CHANGED_EVENT,
   EXTENSION_ACTIONS_EXECUTE_CHANNEL,
@@ -493,8 +520,12 @@ import {
   EXTENSION_ACTIONS_INSPECT_POPUP_CHANNEL,
   EXTENSION_ACTIONS_LIST_CHANNEL,
   EXTENSION_ACTIONS_POPUP_CLOSED_EVENT,
+  EXTENSION_ACTIONS_SET_PINNED_CHANNEL,
   EXTENSION_ACTIONS_SHOW_CONTEXT_MENU_CHANNEL,
+  EXTENSION_ACTIONS_SHOW_MENU_CHANNEL,
   EXTENSION_ACTIONS_SHOW_POPUP_CHANNEL,
+  type BrowserShellExtensionActionMenuShowRequest,
+  type BrowserShellExtensionActionMenuShowResponse,
   type BrowserShellExtensionActionContextMenuShowRequest,
   type BrowserShellExtensionActionContextMenuShowResponse,
   type BrowserShellExtensionActionExecuteRequest,
@@ -506,9 +537,11 @@ import {
   type BrowserShellExtensionActionListResponse,
   type BrowserShellExtensionActionPopupClosedEvent,
   type BrowserShellExtensionActionsChangedEvent,
+  type BrowserShellExtensionActionSetPinnedRequest,
+  type BrowserShellExtensionActionSetPinnedResponse,
   type BrowserShellExtensionActionShowPopupRequest,
   type BrowserShellExtensionActionShowPopupResponse,
-} from '@shared/extensions/action-contracts'
+} from '@shared/browser-extensions/action-contracts'
 import {
   PRIVATE_BROWSING_CLOSE_WINDOWS_CHANNEL,
   PRIVATE_BROWSING_OPEN_WINDOW_CHANNEL,
@@ -524,6 +557,9 @@ import {
   type BrowserShellContentBlockingSiteState,
 } from '@shared/content-blocking/contracts'
 import {
+  NATIVE_BROWSER_CREDENTIALS_CHOOSE_CHANNEL,
+  NATIVE_BROWSER_CREDENTIALS_FILL_CHANNEL,
+  NATIVE_BROWSER_CREDENTIALS_GET_SUGGESTIONS_CHANNEL,
   NATIVE_BROWSER_RECENTLY_CLOSED_GET_CHANNEL,
   NATIVE_BROWSER_SAVED_GROUPS_GET_CHANNEL,
   NATIVE_BROWSER_SAVED_GROUPS_OPEN_CHANNEL,
@@ -553,6 +589,12 @@ import {
   NATIVE_BROWSER_TABS_STOP_CHANNEL,
   NATIVE_BROWSER_TABS_UNGROUP_CHANNEL,
   NATIVE_BROWSER_TABS_UPDATE_GROUP_CHANNEL,
+  type NativeBrowserCredentialChooseRequest,
+  type NativeBrowserCredentialChooseResponse,
+  type NativeBrowserCredentialFillRequest,
+  type NativeBrowserCredentialFillResponse,
+  type NativeBrowserCredentialSuggestionsRequest,
+  type NativeBrowserCredentialSuggestionsResponse,
   type NativeBrowserGroupTabsRequest,
   type NativeBrowserMoveGroupRequest,
   type NativeBrowserOpenSavedGroupRequest,
@@ -662,6 +704,7 @@ import {
 } from '@preload/features/browser-harness/api'
 import { agentTabsApi } from '@preload/features/tabs/agent-tabs-api'
 import { profilesApi } from '@preload/features/profiles/api'
+import { parseMacOSMajorVersion } from '@shared/platform/macos-version'
 
 function decodeBase64UrlPayload(encoded: string): string {
   const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/')
@@ -716,7 +759,106 @@ function onOpenChatFromHistory(callback: (request: ChatConversationOpenFromHisto
   }
 }
 
+function tracePermissionSitePreload(
+  message: string,
+  data: Record<string, unknown> = {},
+): void {
+  console.info('[permission-site-trace][sol.preload.browser-shell]', message, data)
+}
+
+function summarizePermissionPopoverRequest(
+  request: PermissionPopoverRequest,
+): Record<string, unknown> {
+  return {
+    kind: request?.kind,
+    host: request?.host,
+    anchorRect: request?.anchorRect,
+    browserSurface: request?.browserSurface
+      ? {
+        type: request.browserSurface.type,
+        permissionKind: request.browserSurface.permissionKind,
+        anchorHint: request.browserSurface.anchorHint,
+        ownerTabId: request.browserSurface.ownerTabId,
+        ownerWindowId: request.browserSurface.ownerWindowId,
+      }
+      : undefined,
+  }
+}
+
+function summarizeChooserRequest(
+  request: BrowserShellChooserDialogRequest,
+): Record<string, unknown> {
+  return {
+    promptId: request?.promptId,
+    kind: request?.kind,
+    origin: request?.origin,
+    deviceCount: request?.devices?.length ?? 0,
+    certificateCount: request?.certificates?.length ?? 0,
+  }
+}
+
+function summarizeFileDialogRequest(
+  request: BrowserShellFileDialogRequest,
+): Record<string, unknown> {
+  return {
+    kind: request?.kind,
+    origin: request?.origin,
+    mode: request?.mode,
+    multiple: request?.multiple,
+    acceptCount: request?.accept?.length ?? 0,
+    typeCount: request?.types?.length ?? 0,
+    hasDefaultFileName: Boolean(request?.defaultFileName),
+    hasSuggestedName: Boolean(request?.suggestedName),
+    hasStartIn: Boolean(request?.startIn),
+    hasHandlePath: Boolean(request?.handlePath),
+  }
+}
+
+function recordSplitContentViewPreloadDebug(
+  _location: string,
+  _message: string,
+  _data: Record<string, unknown> = {},
+  _runId = 'manual-sol-split-input',
+): void {}
+
+const terminalEventSubscriptionCounts = new Map<string, number>()
+
+function retainTerminalEventSubscription(channel: string): () => void {
+  const count = terminalEventSubscriptionCounts.get(channel) ?? 0
+  terminalEventSubscriptionCounts.set(channel, count + 1)
+  if (count === 0) {
+    ipcRenderer.send(TERMINAL_EVENT_SUBSCRIBE_CHANNEL, { channel })
+  }
+
+  return () => {
+    const current = terminalEventSubscriptionCounts.get(channel) ?? 0
+    if (current <= 1) {
+      terminalEventSubscriptionCounts.delete(channel)
+      ipcRenderer.send(TERMINAL_EVENT_UNSUBSCRIBE_CHANNEL, { channel })
+      return
+    }
+    terminalEventSubscriptionCounts.set(channel, current - 1)
+  }
+}
+
+type ProcessWithSystemVersion = NodeJS.Process & {
+  getSystemVersion?: () => string
+}
+
+function getSystemVersion(): string | null {
+  const getSystemVersion = (process as ProcessWithSystemVersion).getSystemVersion
+  return typeof getSystemVersion === 'function' ? getSystemVersion() : null
+}
+
+const systemVersion = getSystemVersion()
+
 export const browserShell = {
+  platform: {
+    os: process.platform,
+    macOSMajorVersion: process.platform === 'darwin'
+      ? parseMacOSMajorVersion(systemVersion)
+      : null,
+  },
   debugLog: (payload: BrowserShellDebugLogPayload) => {
     return ipcRenderer.invoke(DEBUG_LOG_RECORD_CHANNEL, payload) as Promise<boolean>
   },
@@ -737,6 +879,52 @@ export const browserShell = {
   },
   consumePendingTabTearOut: () => {
     return ipcRenderer.invoke(TEAROUT_CONSUME_PENDING_CHANNEL) as Promise<PendingTearOutAdoption | null>
+  },
+  openPagePopupWindow: (request: BrowserShellOpenPagePopupWindowRequest) => {
+    return ipcRenderer.invoke(PAGE_POPUP_OPEN_WINDOW_CHANNEL, request) as Promise<BrowserShellOpenPagePopupWindowResponse>
+  },
+  dispatchSplitContentViewClickThrough: (request: SplitContentViewClickThroughRequest) => {
+    const runId = request.runId || 'manual-sol-split-input'
+    recordSplitContentViewPreloadDebug(
+      'invoke',
+      'Renderer invoked split contentview click-through IPC',
+      { request },
+      runId,
+    )
+    return (ipcRenderer.invoke(
+      SPLIT_CONTENTVIEW_CLICK_THROUGH_CHANNEL,
+      request,
+    ) as Promise<SplitContentViewClickThroughResponse>)
+      .then((response) => {
+        recordSplitContentViewPreloadDebug(
+          'response',
+          'Main process returned split contentview click-through response',
+          { request, response },
+          runId,
+        )
+        return response
+      })
+      .catch((error: unknown) => {
+        recordSplitContentViewPreloadDebug(
+          'error',
+          'Split contentview click-through IPC rejected',
+          {
+            error: error instanceof Error ? error.message : String(error),
+            request,
+          },
+          runId,
+        )
+        throw error
+      })
+  },
+  onPagePopupCompleted: (callback: (event: BrowserShellPagePopupCompletedEvent) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserShellPagePopupCompletedEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(PAGE_POPUP_COMPLETED_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(PAGE_POPUP_COMPLETED_EVENT, handler)
+    }
   },
   hasPendingTabTearOut: () => {
     return ipcRenderer.sendSync(TEAROUT_HAS_PENDING_CHANNEL) as boolean
@@ -955,7 +1143,16 @@ export const browserShell = {
     return ipcRenderer.invoke(DEFAULT_BROWSER_GET_STATUS_CHANNEL) as Promise<DefaultBrowserStatus>
   },
   setDefaultBrowser: () => {
-    return ipcRenderer.invoke(DEFAULT_BROWSER_SET_CHANNEL) as Promise<SetDefaultBrowserResponse>
+    console.info('[browser-shell:default-browser] preload set invoke')
+    return (ipcRenderer.invoke(DEFAULT_BROWSER_SET_CHANNEL) as Promise<SetDefaultBrowserResponse>)
+      .then((response) => {
+        console.info('[browser-shell:default-browser] preload set response', response)
+        return response
+      })
+      .catch((error: unknown) => {
+        console.warn('[browser-shell:default-browser] preload set failed', error)
+        throw error
+      })
   },
   openPwaAppWindow: (request: PwaOpenAppWindowRequest) => {
     return ipcRenderer.invoke(PWA_OPEN_APP_WINDOW_CHANNEL, request) as Promise<PwaOpenAppWindowResponse>
@@ -1023,12 +1220,6 @@ export const browserShell = {
       visible,
     ) as Promise<boolean>
   },
-  setContentViewHtmlFullscreen: (request: BrowserShellContentViewHtmlFullscreenRequest) => {
-    return ipcRenderer.invoke(
-      WINDOW_CONTROLS_SET_CONTENTVIEW_HTML_FULLSCREEN_CHANNEL,
-      request,
-    ) as Promise<boolean>
-  },
   onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => {
     const handler = (_event: IpcRendererEvent, preferences: Record<string, unknown>) => {
       callback(preferences)
@@ -1048,13 +1239,50 @@ export const browserShell = {
     ) as Promise<BrowserShellJavaScriptDialogResponse>
   },
   showChooserDialog: (request: BrowserShellChooserDialogRequest) => {
-    return ipcRenderer.invoke(
+    tracePermissionSitePreload('showChooserDialog invoke', summarizeChooserRequest(request))
+    const pending = ipcRenderer.invoke(
       CHOOSERS_SHOW_DIALOG_CHANNEL,
       request,
     ) as Promise<BrowserShellChooserDialogResponse>
+    return pending.then((response) => {
+      tracePermissionSitePreload('showChooserDialog resolved', {
+        kind: request?.kind,
+        action: response?.action,
+      })
+      return response
+    })
+  },
+  updateChooserDialog: (promptId: string, request: BrowserShellChooserDialogRequest) => {
+    tracePermissionSitePreload('updateChooserDialog invoke', {
+      promptId,
+      ...summarizeChooserRequest(request),
+    })
+    return ipcRenderer.invoke(
+      CHOOSERS_UPDATE_DIALOG_CHANNEL,
+      promptId,
+      request,
+    ) as Promise<boolean>
+  },
+  hideChooserDialog: (promptId: string) => {
+    tracePermissionSitePreload('hideChooserDialog invoke', { promptId })
+    return ipcRenderer.invoke(CHOOSERS_HIDE_DIALOG_CHANNEL, promptId) as Promise<boolean>
   },
   showFileDialog: (request: BrowserShellFileDialogRequest) => {
-    return ipcRenderer.invoke(FILE_DIALOG_SHOW_CHANNEL, request) as Promise<BrowserShellFileDialogResponse>
+    tracePermissionSitePreload('showFileDialog invoke', summarizeFileDialogRequest(request))
+    const pending = ipcRenderer.invoke(FILE_DIALOG_SHOW_CHANNEL, request) as Promise<BrowserShellFileDialogResponse>
+    return pending.then((response) => {
+      tracePermissionSitePreload('showFileDialog resolved', {
+        kind: request?.kind,
+        action: response?.action,
+        pathCount: response?.action === 'select-paths'
+          ? response.paths.length
+          : response?.action === 'select-path'
+            ? 1
+            : 0,
+        decision: response?.action === 'decision' ? response.decision : undefined,
+      })
+      return response
+    })
   },
   showExternalProtocolDialog: (request: ExternalProtocolDialogRequest) => {
     return ipcRenderer.invoke(
@@ -1180,6 +1408,24 @@ export const browserShell = {
     removeSavedGroup: (request: NativeBrowserSavedGroupRequest) => {
       return ipcRenderer.invoke(NATIVE_BROWSER_SAVED_GROUPS_REMOVE_CHANNEL, request) as Promise<boolean>
     },
+    getCredentialSuggestions: (request: NativeBrowserCredentialSuggestionsRequest) => {
+      return ipcRenderer.invoke(
+        NATIVE_BROWSER_CREDENTIALS_GET_SUGGESTIONS_CHANNEL,
+        request,
+      ) as Promise<NativeBrowserCredentialSuggestionsResponse>
+    },
+    chooseCredential: (request: NativeBrowserCredentialChooseRequest) => {
+      return ipcRenderer.invoke(
+        NATIVE_BROWSER_CREDENTIALS_CHOOSE_CHANNEL,
+        request,
+      ) as Promise<NativeBrowserCredentialChooseResponse>
+    },
+    fillCredential: (request: NativeBrowserCredentialFillRequest) => {
+      return ipcRenderer.invoke(
+        NATIVE_BROWSER_CREDENTIALS_FILL_CHANNEL,
+        request,
+      ) as Promise<NativeBrowserCredentialFillResponse>
+    },
   },
   extensions: {
     list: () => {
@@ -1261,6 +1507,18 @@ export const browserShell = {
         request,
       ) as Promise<BrowserShellExtensionActionInspectPopupResponse>
     },
+    setPinned: (request: BrowserShellExtensionActionSetPinnedRequest) => {
+      return ipcRenderer.invoke(
+        EXTENSION_ACTIONS_SET_PINNED_CHANNEL,
+        request,
+      ) as Promise<BrowserShellExtensionActionSetPinnedResponse>
+    },
+    showMenu: (request: BrowserShellExtensionActionMenuShowRequest) => {
+      return ipcRenderer.invoke(
+        EXTENSION_ACTIONS_SHOW_MENU_CHANNEL,
+        request,
+      ) as Promise<BrowserShellExtensionActionMenuShowResponse>
+    },
     showContextMenu: (request: BrowserShellExtensionActionContextMenuShowRequest) => {
       return ipcRenderer.invoke(
         EXTENSION_ACTIONS_SHOW_CONTEXT_MENU_CHANNEL,
@@ -1336,13 +1594,27 @@ export const browserShell = {
     },
   },
   showPermissionPopover: (request: PermissionPopoverRequest) => {
-    return ipcRenderer.invoke(
+    tracePermissionSitePreload('showPermissionPopover invoke', summarizePermissionPopoverRequest(request))
+    const pending = ipcRenderer.invoke(
       PERMISSIONS_SHOW_PROMPT_CHANNEL,
       request,
     ) as Promise<PermissionPopoverDecision>
+    return pending.then((decision) => {
+      tracePermissionSitePreload('showPermissionPopover resolved', {
+        kind: request?.kind,
+        host: request?.host,
+        decision,
+      })
+      return decision
+    })
   },
   hidePermissionPopover: () => {
-    return ipcRenderer.invoke(PERMISSIONS_HIDE_PROMPT_CHANNEL) as Promise<boolean>
+    tracePermissionSitePreload('hidePermissionPopover invoke')
+    const pending = ipcRenderer.invoke(PERMISSIONS_HIDE_PROMPT_CHANNEL) as Promise<boolean>
+    return pending.then((ok) => {
+      tracePermissionSitePreload('hidePermissionPopover resolved', { ok })
+      return ok
+    })
   },
 
   showBookmarkPopover: (request: BookmarkPopoverShowRequest) => {
@@ -1359,6 +1631,15 @@ export const browserShell = {
       BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
       request,
     ) as Promise<BookmarkContextMenuShowResponse>
+  },
+  showBookmarkOverflowMenu: (request: BookmarkOverflowMenuShowRequest) => {
+    return ipcRenderer.invoke(
+      BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL,
+      request,
+    ) as Promise<BookmarkOverflowMenuShowResponse>
+  },
+  hideBookmarkOverflowMenu: () => {
+    return ipcRenderer.invoke(BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL) as Promise<boolean>
   },
 
   showSiteMenu: (request: SiteMenuShowRequest) => {
@@ -1659,6 +1940,15 @@ export const browserShell = {
         ipcRenderer.removeListener(DOWNLOADS_REMOVED_EVENT, handler)
       }
     },
+    onDownloadEvent: (callback: (payload: DownloadsEventPayload) => void) => {
+      const handler = (_event: IpcRendererEvent, payload: DownloadsEventPayload) => {
+        callback(payload)
+      }
+      ipcRenderer.on(DOWNLOADS_EVENT, handler)
+      return () => {
+        ipcRenderer.removeListener(DOWNLOADS_EVENT, handler)
+      }
+    },
     onNativeCleared: (callback: () => void) => {
       const handler = () => {
         callback()
@@ -1800,6 +2090,15 @@ export const browserShell = {
   },
   chatTurnResume: (request: BrowserShellChatTurnResumeRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_RESUME_CHANNEL, request) as Promise<BrowserShellChatTurnResumeResponse>
+  },
+  chatTurnSubscribe: (request: BrowserShellChatTurnSubscribeRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_SUBSCRIBE_CHANNEL, request) as Promise<BrowserShellChatTurnSubscribeResponse>
+  },
+  chatTurnUnsubscribe: (request: BrowserShellChatTurnSubscribeRequest) => {
+    ipcRenderer.send(CHAT_TURN_UNSUBSCRIBE_CHANNEL, request)
+  },
+  chatTurnActiveForConversation: (request: BrowserShellChatTurnActiveForConversationRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL, request) as Promise<BrowserShellChatTurnActiveForConversationResponse>
   },
   chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_HYDRATE_CHANNEL, request) as Promise<BrowserShellChatTurnHydrateResponse>
@@ -1981,9 +2280,11 @@ export const browserShell = {
       ) => {
         callback(payload)
       }
+      const releaseSubscription = retainTerminalEventSubscription(channel)
       ipcRenderer.on(channel, handler)
       return () => {
         ipcRenderer.removeListener(channel, handler)
+        releaseSubscription()
       }
     },
     onState: (
@@ -1994,9 +2295,11 @@ export const browserShell = {
       const handler = (_event: IpcRendererEvent, snapshot: BrowserShellTerminalSnapshot) => {
         callback(snapshot)
       }
+      const releaseSubscription = retainTerminalEventSubscription(channel)
       ipcRenderer.on(channel, handler)
       return () => {
         ipcRenderer.removeListener(channel, handler)
+        releaseSubscription()
       }
     },
   } satisfies BrowserShellTerminalApi),

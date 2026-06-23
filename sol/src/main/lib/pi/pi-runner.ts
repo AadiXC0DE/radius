@@ -29,7 +29,7 @@ import {
   type PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 
-import { resolveTabAttachments } from '@main/lib/content-fetch/resolve-tab-attachments'
+import { attachResolvedTabContextToRequest } from '@main/lib/content-fetch/resolve-tab-attachments'
 import { buildBrowserHarnessPromptHint } from '@main/features/browser-harness/register-browser-harness-feature'
 import { solAgentHostManager } from '@main/lib/agent-runtime/host/agent-host-manager'
 import { resolvePiTccTelemetryUser } from '@main/lib/observability/tcc/identity'
@@ -165,10 +165,18 @@ function toBrowserHarnessContext(
   const chatRequest = request.request
   return {
     identity: request.context.identity,
+    surfaceMode: chatRequest.surfaceMode ?? request.context.surfaceMode,
     currentBrowserTab: chatRequest.currentBrowserTab ?? request.context.currentBrowserTab,
+    visibleBrowserTabs: chatRequest.visibleBrowserTabs?.length
+      ? chatRequest.visibleBrowserTabs
+      : request.context.visibleBrowserTabs,
+    browserViewContext: chatRequest.browserViewContext ?? request.context.browserViewContext,
     openBrowserTabs: chatRequest.openBrowserTabs?.length
       ? chatRequest.openBrowserTabs
       : request.context.openBrowserTabs,
+    attachedPages: chatRequest.attachedPages?.length
+      ? chatRequest.attachedPages
+      : request.context.attachedPages,
     browserUrl: chatRequest.browserUrl ?? request.context.browserUrl,
     ...(controlLease ? { controlLease } : {}),
   }
@@ -185,14 +193,7 @@ function toPiImages(
 }
 
 async function resolveAttachmentContext(request: BrowserShellChatStartRequest): Promise<void> {
-  const tabAttachmentDescriptors = (request.request as { tabAttachments?: unknown }).tabAttachments
-  if (!Array.isArray(tabAttachmentDescriptors) || tabAttachmentDescriptors.length === 0) return
-
-  const resolved = await resolveTabAttachments(tabAttachmentDescriptors as Parameters<typeof resolveTabAttachments>[0], {
-    partition: request.context.identity.browsingSessionId ?? request.context.identity.profileId ?? undefined,
-    conversationId: request.conversationId,
-  })
-  ;(request.request as { resolvedTabAttachments?: unknown }).resolvedTabAttachments = resolved
+  await attachResolvedTabContextToRequest(request, { conversationId: request.conversationId })
 }
 
 export async function runPiChat(opts: RunOptions): Promise<void> {
@@ -260,9 +261,13 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
         `[browser-shell:pi] ignored ${preparedRequest.ignoredImageAttachmentCount} image attachment(s) with unsupported data.`,
       )
     }
+    if (preparedRequest.ignoredFileAttachmentCount > 0) {
+      console.warn(
+        `[browser-shell:pi] ignored ${preparedRequest.ignoredFileAttachmentCount} file attachment(s) with unsupported data.`,
+      )
+    }
 
     const preferences = getNativeSettingsPreferences()
-    const hideReasoningEvents = preferences.hideReasoningEvents
     const telemetryEnabled = shouldCreatePiTccTelemetrySession(preferences.shareChatTelemetry)
     const telemetryUser = telemetryEnabled ? await resolvePiTccTelemetryUser() : undefined
 
@@ -282,7 +287,9 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       telemetryUser,
     }, {
       onEvent: (event, eventModelId) => {
-        if (hideReasoningEvents && event.type === 'thinking') return
+        // Reasoning (`thinking`) events always flow through: they are never
+        // rendered as full traces in the UI — they only power the transient
+        // "thinking" shimmer, which then vanishes when the reasoning completes.
         sink.emitEvent(event, eventModelId)
       },
       onAuthFallback: (message) => {

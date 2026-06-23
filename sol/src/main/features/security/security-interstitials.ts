@@ -120,6 +120,20 @@ export function registerSecurityInterstitialHandlers(): void {
         return result.response === 1 ? { action: 'proceed' } : { action: 'deny' }
       }
 
+      if (request.kind === 'mixed-form') {
+        const result = await dialog.showMessageBox(sourceWindow, {
+          type: 'warning',
+          title: 'Submit form insecurely?',
+          message: 'Submit form insecurely?',
+          detail: insecureFormDetail(request),
+          buttons: ['Cancel', 'Send anyway'],
+          cancelId: 0,
+          defaultId: 0,
+          noLink: true,
+        })
+        return result.response === 1 ? { action: 'proceed' } : { action: 'deny' }
+      }
+
       if (request.kind === 'malicious-site') {
         const result = await dialog.showMessageBox(sourceWindow, {
           type: 'error',

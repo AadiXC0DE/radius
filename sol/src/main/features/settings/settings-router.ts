@@ -16,6 +16,7 @@ import {
   cancelAgentAuth,
   connectAgentAuth,
   disconnectAgentAuth,
+  type AgentAuthConnectOptions,
 } from '@main/lib/agent-auth/agent-auth-service'
 import {
   signInToWorkOSAuth,
@@ -68,9 +69,15 @@ type ElectronProcess = NodeJS.Process & {
   resourcesPath?: string
 }
 
+type MacPresenterRefreshOptions = {
+  preserveFocus?: boolean
+}
+
 let macPresenter: SettingsWindowPresenter | null = null
 let latestMacOptions: SettingsWindowShowOptions | undefined
 let macRefreshTimer: NodeJS.Timeout | null = null
+let macRefreshPreserveFocus = false
+let activeNativeActionPreservesSettingsFocus = false
 let piConfigRefreshTimer: NodeJS.Timeout | null = null
 let piConfigWatcher: chokidar.FSWatcher | null = null
 let solDialogIcon: NativeImage | null | undefined
@@ -305,18 +312,22 @@ async function stopPiConfigRefreshWatcher(): Promise<void> {
   }
 }
 
-function scheduleMacPresenterRefresh(): void {
+function scheduleMacPresenterRefresh(options: MacPresenterRefreshOptions = {}): void {
   if (!macPresenter) {
     return
   }
+
+  macRefreshPreserveFocus ||= options.preserveFocus === true || activeNativeActionPreservesSettingsFocus
 
   if (macRefreshTimer) {
     clearTimeout(macRefreshTimer)
   }
 
   macRefreshTimer = setTimeout(() => {
+    const preserveFocus = macRefreshPreserveFocus
     macRefreshTimer = null
-    macPresenter?.refresh(latestMacOptions)
+    macRefreshPreserveFocus = false
+    macPresenter?.refresh(latestMacOptions, { preserveFocus })
   }, 0)
 }
 
@@ -325,7 +336,35 @@ function closeMacPresenterAfterAccountSignOut(): void {
     clearTimeout(macRefreshTimer)
     macRefreshTimer = null
   }
+  macRefreshPreserveFocus = false
   macPresenter?.close()
+}
+
+function focusMacPresenter(): void {
+  if (!macPresenter) {
+    return
+  }
+  try {
+    macPresenter.focus()
+  } catch (error) {
+    console.warn('[settings-router] failed to refocus native settings window', error)
+  }
+}
+
+function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): boolean {
+  switch (action.type) {
+    case 'open-url':
+    case 'connect-workos-auth':
+    case 'disconnect-workos-auth':
+    case 'connect-agent':
+    case 'open-provider-config':
+    case 'open-profile-window':
+    case 'open-profile-url':
+    case 'import-chrome-profile':
+      return false
+    default:
+      return true
+  }
 }
 
 async function runQuietSettingsUpdate(action: () => Promise<unknown>): Promise<void> {
@@ -367,11 +406,80 @@ async function handleMacNativeActionFailure(action: NativeSettingsAction, error:
   })
 
   if (macPresenter) {
-    macPresenter.refresh(latestMacOptions)
+    macPresenter.refresh(latestMacOptions, { preserveFocus: shouldPreserveSettingsFocusAfterAction(action) })
   }
 }
 
+type NativeSettingsAgentConnectionResult = Awaited<ReturnType<typeof connectAgentAuth>>
+
+export function connectNativeSettingsAgent(
+  agent: unknown,
+  options: AgentAuthConnectOptions = {},
+): Promise<NativeSettingsAgentConnectionResult> {
+  const providerId = parsePiInferenceProviderId(agent)
+  const provider = getPiInferenceProviderDefinition(providerId)
+  setNativeChatAgentConnectState(providerId, 'running')
+  scheduleMacPresenterRefresh()
+  const handled = connectAgentAuth(providerId, options)
+    .then((result) => {
+      setNativeChatAgentConnectState(providerId, result.ok ? 'success' : 'idle')
+      scheduleMacPresenterRefresh()
+      if (result.canceled) return result
+      if (!options.suppressResultDialog) {
+        const focusedWindow = BrowserWindow.getFocusedWindow()
+        void dialog.showMessageBox(focusedWindow ?? undefined, {
+          type: result.ok ? 'info' : 'error',
+          icon: getSolDialogIcon(),
+          message: result.ok ? `${provider.label} connected` : `${provider.label} login failed`,
+          detail: result.message ?? `Complete the ${provider.label} login in your browser.`,
+        }).catch(() => {})
+      }
+      setTimeout(() => {
+        setNativeChatAgentConnectState(providerId, 'idle')
+        scheduleMacPresenterRefresh()
+      }, 1500)
+      return result
+    })
+    .catch((error) => {
+      setNativeChatAgentConnectState(providerId, 'idle')
+      scheduleMacPresenterRefresh()
+      const message = error instanceof Error ? error.message : String(error)
+      if (!options.suppressResultDialog) {
+        const focusedWindow = BrowserWindow.getFocusedWindow()
+        void dialog
+          .showMessageBox(focusedWindow ?? undefined, {
+            type: 'error',
+            icon: getSolDialogIcon(),
+            message: `${provider.label} login failed`,
+            detail: message,
+          })
+          .catch(() => {})
+      }
+      return {
+        ok: false,
+        message,
+      }
+    })
+  void handled
+  return handled
+}
+
 async function handleMacNativeAction(action: NativeSettingsAction): Promise<void> {
+  const preserveSettingsFocus = shouldPreserveSettingsFocusAfterAction(action)
+  const previousPreserveSettingsFocus = activeNativeActionPreservesSettingsFocus
+  activeNativeActionPreservesSettingsFocus = previousPreserveSettingsFocus || preserveSettingsFocus
+
+  try {
+    await handleMacNativeActionImpl(action)
+  } finally {
+    activeNativeActionPreservesSettingsFocus = previousPreserveSettingsFocus
+    if (preserveSettingsFocus) {
+      focusMacPresenter()
+    }
+  }
+}
+
+async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<void> {
   switch (action.type) {
     case 'check-for-updates':
       await runQuietSettingsUpdate(() => checkForBrowserShellUpdatesManually({ showNativePrompt: false }))
@@ -456,40 +564,7 @@ async function handleMacNativeAction(action: NativeSettingsAction): Promise<void
       scheduleMacPresenterRefresh()
       return
     case 'connect-agent': {
-      const providerId = parsePiInferenceProviderId(action.agent)
-      const provider = getPiInferenceProviderDefinition(providerId)
-      setNativeChatAgentConnectState(providerId, 'running')
-      scheduleMacPresenterRefresh()
-      void connectAgentAuth(providerId)
-        .then((result) => {
-          setNativeChatAgentConnectState(providerId, result.ok ? 'success' : 'idle')
-          scheduleMacPresenterRefresh()
-          if (result.canceled) return
-          const focusedWindow = BrowserWindow.getFocusedWindow()
-          void dialog.showMessageBox(focusedWindow ?? undefined, {
-            type: result.ok ? 'info' : 'error',
-            icon: getSolDialogIcon(),
-            message: result.ok ? `${provider.label} connected` : `${provider.label} login failed`,
-            detail: result.message ?? `Complete the ${provider.label} login in your browser.`,
-          }).catch(() => {})
-          setTimeout(() => {
-            setNativeChatAgentConnectState(providerId, 'idle')
-            scheduleMacPresenterRefresh()
-          }, 1500)
-        })
-        .catch((error) => {
-          setNativeChatAgentConnectState(providerId, 'idle')
-          scheduleMacPresenterRefresh()
-          const focusedWindow = BrowserWindow.getFocusedWindow()
-          void dialog
-            .showMessageBox(focusedWindow ?? undefined, {
-              type: 'error',
-              icon: getSolDialogIcon(),
-              message: `${provider.label} login failed`,
-              detail: error instanceof Error ? error.message : String(error),
-            })
-            .catch(() => {})
-        })
+      void connectNativeSettingsAgent(action.agent)
       return
     }
     case 'cancel-agent': {

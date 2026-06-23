@@ -1,12 +1,15 @@
 import { ipcMain } from 'electron'
 
 import {
+  TERMINAL_EVENT_SUBSCRIBE_CHANNEL,
+  TERMINAL_EVENT_UNSUBSCRIBE_CHANNEL,
   TERMINAL_LIST_CHANNEL,
   TERMINAL_RESIZE_CHANNEL,
   TERMINAL_START_CHANNEL,
   TERMINAL_STOP_CHANNEL,
   TERMINAL_STOP_SESSION_CHANNEL,
   TERMINAL_WRITE_CHANNEL,
+  type BrowserShellTerminalEventSubscriptionRequest,
   type BrowserShellTerminalActionResponse,
   type BrowserShellTerminalListRequest,
   type BrowserShellTerminalResizeRequest,
@@ -18,8 +21,31 @@ import {
   type BrowserShellTerminalWriteRequest,
 } from '@shared/terminal/contracts'
 import { browserShellTerminalService } from './terminal-service.ts'
+import {
+  subscribeTerminalEvent,
+  unsubscribeTerminalEvent,
+} from './terminal-session.ts'
+
+function isTerminalEventChannel(channel: string): boolean {
+  return channel.startsWith('browser-shell:terminal:data:') ||
+    channel.startsWith('browser-shell:terminal:state:')
+}
 
 export function registerTerminalHandlers(): void {
+  ipcMain.on(
+    TERMINAL_EVENT_SUBSCRIBE_CHANNEL,
+    (event, request: BrowserShellTerminalEventSubscriptionRequest) => {
+      if (!request?.channel || !isTerminalEventChannel(request.channel)) return
+      subscribeTerminalEvent(request.channel, event.sender)
+    },
+  )
+  ipcMain.on(
+    TERMINAL_EVENT_UNSUBSCRIBE_CHANNEL,
+    (event, request: BrowserShellTerminalEventSubscriptionRequest) => {
+      if (!request?.channel || !isTerminalEventChannel(request.channel)) return
+      unsubscribeTerminalEvent(request.channel, event.sender)
+    },
+  )
   ipcMain.handle(
     TERMINAL_START_CHANNEL,
     (_event, request: BrowserShellTerminalStartRequest): BrowserShellTerminalStartResponse =>

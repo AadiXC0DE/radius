@@ -1,6 +1,6 @@
 {
   "extends": "@electron-toolkit/tsconfig/tsconfig.node.json",
-  "include": ["test/**/*"],
+  "include": ["test/**/*", "src/shared/**/*.json"],
   "compilerOptions": {
     "baseUrl": ".",
     "ignoreDeprecations": "6.0",
@@ -20,6 +20,7 @@
       "@sandbox-technologies/release-kit/desktop": ["../release-kit/packages/desktop-updates/src/index.ts"],
       "@inspector/chat-core": ["../packages/chat-core/src/index.ts"],
       "@inspector/chat-ui": ["../packages/chat-ui/src/index.ts"],
+      "@inspector/chat-ui/agent-items/seti-file-icon": ["../packages/chat-ui/src/agent-items/setiFileIcon.tsx"],
       "@inspector/chat-ui/*": ["../packages/chat-ui/*"],
       "@inspector/ui": ["src/renderer/shared/inspector-stubs/ui.tsx"],
       "@inspector/logger": ["src/renderer/shared/inspector-stubs/logger.ts"]

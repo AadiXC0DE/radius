@@ -16,19 +16,19 @@ import {
   SOL_VITE_RESOLVE_EXTENSIONS,
 } from './build/sol-vite-aliases.ts'
 
-// Each Sol internal page is built as its own self-contained bundle so
-// that asset URLs resolve correctly under the `sol://<page>` scheme
+// Each Sol Core extension source page is built as its own self-contained bundle so
+// that asset URLs resolve correctly once copied into the built-in extension
 // (vite's multi-page mode shares an `assets/` dir at outDir root, which would
-// not resolve once mapped through `contentViewPages.registerPage({ directory })`).
+// not resolve from each surface directory).
 //
 // Build a single page per invocation, selected by INTERNAL_PAGE.
 //   pnpm vite build --config internal-pages.vite.config.ts --mode production
-//   INTERNAL_PAGE=newtab pnpm vite build --config internal-pages.vite.config.ts
+//   INTERNAL_PAGE=chat pnpm vite build --config internal-pages.vite.config.ts
 //
-// Add new pages by creating `src/renderer/internal-pages/<name>/index.html`
-// and re-running this build with INTERNAL_PAGE=<name>.
+// Add new source pages by declaring a Sol Core surface in
+// `src/shared/sol-core-surfaces/surfaces.json`.
 
-const PAGE = process.env.INTERNAL_PAGE ?? 'newtab'
+const PAGE = process.env.INTERNAL_PAGE ?? 'chat'
 
 // Mirror the chat-related aliases from electron.vite.config.ts so the
 // internal pages can import inspector packages and the shared TipTap composer
@@ -63,6 +63,9 @@ export default defineConfig({
   },
   define: rendererSentryDefines,
   plugins: [react(), tailwindcss(), createSentrySourceMapPlugin(packageVersion)].filter(Boolean),
+  worker: {
+    format: 'es',
+  },
   build: {
     outDir: resolve(__dirname, `out/internal-pages/${PAGE}`),
     emptyOutDir: true,

@@ -7,19 +7,28 @@
 // intent flows back as the IPC return value, which the renderer
 // translates into `cv.bookmarks.{update,move,create,remove}` calls.
 
-import { BrowserWindow, Menu, ipcMain, type MenuItemConstructorOptions } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 
 import {
   BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_HIDE_POPOVER_CHANNEL,
+  BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL,
+  BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL,
   BOOKMARKS_SHOW_POPOVER_CHANNEL,
-  type BookmarkContextMenuAction,
   type BookmarkContextMenuShowRequest,
   type BookmarkContextMenuShowResponse,
+  type BookmarkOverflowMenuShowRequest,
+  type BookmarkOverflowMenuShowResponse,
   type BookmarkPopoverHideRequest,
   type BookmarkPopoverShowRequest,
   type BookmarkPopoverShowResponse,
 } from '@shared/bookmarks/contracts'
+import {
+  popupMenuPositionFromScreen,
+  hideBookmarkOverflowMenu,
+  showBookmarkContextMenuAt,
+  showBookmarkOverflowMenu,
+} from '@main/features/bookmarks/bookmark-overflow-menu'
 import { getNativeBookmarkPopoverBridge } from '@main/features/bookmarks/native-bookmark-popover-bridge'
 
 const DISMISSED_RESPONSE: BookmarkPopoverShowResponse = {
@@ -43,32 +52,25 @@ export function registerBookmarkHandlers(): void {
         return { action: null }
       }
 
-      return new Promise<BookmarkContextMenuShowResponse>((resolve) => {
-        const resolveAction = (action: BookmarkContextMenuAction) => resolve({ action })
-        const items: MenuItemConstructorOptions[] = [
-          {
-            label: 'Rename...',
-            click: () => resolveAction('rename'),
-          },
-          {
-            label: 'Edit Address...',
-            click: () => resolveAction('edit-address'),
-          },
-          { type: 'separator' },
-          {
-            label: 'Delete',
-            click: () => resolveAction('delete'),
-          },
-        ]
-        const menu = Menu.buildFromTemplate(items)
+      const position = popupMenuPositionFromScreen(sourceWindow, request?.screenX, request?.screenY)
+      return showBookmarkContextMenuAt(sourceWindow, position.x, position.y)
+    },
+  )
 
-        menu.popup({
-          window: sourceWindow,
-          x: Math.round(Number(request?.screenX ?? 0) - sourceWindow.getBounds().x),
-          y: Math.round(Number(request?.screenY ?? 0) - sourceWindow.getBounds().y),
-          callback: () => resolve({ action: null }),
-        })
-      })
+  ipcMain.handle(
+    BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL,
+    async (
+      event,
+      request: BookmarkOverflowMenuShowRequest,
+    ): Promise<BookmarkOverflowMenuShowResponse> => {
+      return showBookmarkOverflowMenu(event, request)
+    },
+  )
+
+  ipcMain.handle(
+    BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL,
+    (event): boolean => {
+      return hideBookmarkOverflowMenu(event)
     },
   )
 

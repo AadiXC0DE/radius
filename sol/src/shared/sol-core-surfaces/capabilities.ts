@@ -1,0 +1,314 @@
+import capabilitiesConfig from './capabilities.json'
+import type { CoronaCapabilitySnapshot } from './corona-api'
+import { publicPathDomain } from './corona-api'
+import type { SolCoreSurfaceName } from './manifest'
+
+export type SolCoreHostApiPathKind = 'request' | 'subscription'
+
+interface SolCoreSurfaceCapabilityDeclaration {
+  pageChannelGroups?: readonly string[]
+  hostChannelGroups?: readonly string[]
+  requestGroups?: readonly string[]
+  subscriptionGroups?: readonly string[]
+  requestPaths?: readonly string[]
+  subscriptionPaths?: readonly string[]
+}
+
+const channelGroups = capabilitiesConfig.channelGroups as Record<string, readonly string[]>
+const requestPathGroups = capabilitiesConfig.apiPathGroups.request as Record<string, readonly string[]>
+const subscriptionPathGroups =
+  capabilitiesConfig.apiPathGroups.subscription as Record<string, readonly string[]>
+const surfaceCapabilities =
+  capabilitiesConfig.surfaces as Record<string, SolCoreSurfaceCapabilityDeclaration>
+
+function unique(values: readonly string[]): readonly string[] {
+  return [...new Set(values.filter(Boolean))]
+}
+
+function readSurfaceCapabilities(
+  surfaceName: SolCoreSurfaceName,
+): SolCoreSurfaceCapabilityDeclaration {
+  const capabilities = surfaceCapabilities[surfaceName]
+  if (!capabilities) {
+    throw new Error(`Unknown Sol Core surface capabilities: ${surfaceName}`)
+  }
+  return capabilities
+}
+
+function resolveGroups(
+  groupMap: Record<string, readonly string[]>,
+  groupNames: readonly string[] | undefined,
+  context: string,
+): readonly string[] {
+  const values: string[] = []
+  for (const groupName of groupNames ?? []) {
+    const group = groupMap[groupName]
+    if (!group) {
+      throw new Error(`Unknown Sol Core capability group "${groupName}" for ${context}`)
+    }
+    values.push(...group)
+  }
+  return unique(values)
+}
+
+function apiPathGroupsForKind(
+  kind: SolCoreHostApiPathKind,
+): Record<string, readonly string[]> {
+  return kind === 'request' ? requestPathGroups : subscriptionPathGroups
+}
+
+function surfaceApiPathGroups(
+  capabilities: SolCoreSurfaceCapabilityDeclaration,
+  kind: SolCoreHostApiPathKind,
+): readonly string[] | undefined {
+  return kind === 'request' ? capabilities.requestGroups : capabilities.subscriptionGroups
+}
+
+function surfaceApiPaths(
+  capabilities: SolCoreSurfaceCapabilityDeclaration,
+  kind: SolCoreHostApiPathKind,
+): readonly string[] | undefined {
+  return kind === 'request' ? capabilities.requestPaths : capabilities.subscriptionPaths
+}
+
+export function getSolCoreSurfaceAllowedPageChannels(
+  surfaceName: SolCoreSurfaceName,
+): readonly string[] {
+  return resolveGroups(
+    channelGroups,
+    readSurfaceCapabilities(surfaceName).pageChannelGroups,
+    `${surfaceName} page channels`,
+  )
+}
+
+export function getSolCoreSurfaceAllowedHostChannels(
+  surfaceName: SolCoreSurfaceName,
+): readonly string[] {
+  return resolveGroups(
+    channelGroups,
+    readSurfaceCapabilities(surfaceName).hostChannelGroups,
+    `${surfaceName} host channels`,
+  )
+}
+
+/**
+ * Compile-time union of every sol-core host-API path. `capabilities.json` is the
+ * runtime allow-list, but its JSON import widens arrays to `string[]`, so these
+ * `as const` tuples are the typed mirror. `assertSolCorePathParity` (used by the
+ * bridge-coverage test) asserts the two never drift — adding a path to the JSON
+ * without adding it here (or vice versa) fails the test, and typing the dispatch
+ * params against these unions makes an unknown path a compile error.
+ */
+export const SOL_CORE_REQUEST_PATHS = [
+  'runtime.getContext',
+  'runtime.getSurfaceState',
+  'runtime.explain',
+  'capabilities.get',
+  'capabilities.list',
+  'capabilities.has',
+  'capabilities.require',
+  'permissions.query',
+  'permissions.request',
+  'permissions.revoke',
+  'views.openSettings',
+  'tabs.getSnapshot',
+  'tabs.list',
+  'tabs.get',
+  'tabs.getSession',
+  'tabs.getSessionWindow',
+  'tabs.getSessionWindows',
+  'tabs.getRecentlyClosed',
+  'tabs.getSavedGroups',
+  'tabs.activate',
+  'tabs.update',
+  'tabs.move',
+  'tabs.close',
+  'tabs.duplicate',
+  'tabs.navigate',
+  'tabs.reload',
+  'tabs.goBack',
+  'tabs.goForward',
+  'tabs.stop',
+  'tabs.group',
+  'tabs.ungroup',
+  'tabs.updateGroup',
+  'tabs.moveGroup',
+  'tabs.setSessionWindow',
+  'tabs.openSavedGroup',
+  'tabs.removeSavedGroup',
+  'credentials.getSuggestions',
+  'credentials.choose',
+  'credentials.fill',
+  'windows.getSnapshot',
+  'windows.list',
+  'windows.get',
+  'windows.focus',
+  'windows.update',
+  'profiles.list',
+  'profiles.getCurrent',
+  'profiles.openWindow',
+  'profiles.switch',
+  'commands.list',
+  'commands.execute',
+  'workspace.getSnapshot',
+  'workspace.listRecent',
+  'workspace.recordRecent',
+  'workspace.removeRecent',
+  'workspace.clearRecent',
+  'agent.start',
+  'agent.send',
+  'agent.steer',
+  'agent.stop',
+  'agent.resumeTurn',
+  'agent.activeTurnForConversation',
+  'agent.hydrateConversation',
+  'projectGit.status',
+  'projectGit.branchDiff',
+  'projectGit.branchDiffEnumerate',
+  'projectGit.branchDiffPathSummary',
+  'projectGit.branchDiffFile',
+  'projectGit.branchDiffFiles',
+  'projectGit.turnDiffEnumerate',
+  'projectGit.turnDiffFiles',
+  'projectGit.openFile',
+  'projectGit.watchChanges',
+  'projectGit.unwatchChanges',
+  'projectGit.checkoutBranch',
+  'projectGit.createAndCheckoutBranch',
+  'projectGit.commitAndCheckoutBranch',
+  'projectGit.reportHeightTrace',
+  'debugLog.record',
+  'terminal.start',
+  'terminal.write',
+  'terminal.resize',
+  'terminal.stop',
+  'terminal.stopSession',
+  'terminal.list',
+  'settings.getPreferences',
+  'skills.load',
+  'skills.get',
+  'chat.resumeTurn',
+  'chat.activeTurnForConversation',
+  'chat.hydrateConversation',
+] as const
+
+export const SOL_CORE_SUBSCRIPTION_PATHS = [
+  'runtime.onSurfaceStateChanged',
+  'permissions.onChanged',
+  'tabs.onChanged',
+  'windows.onChanged',
+  'profiles.onChanged',
+  'commands.onChanged',
+  'workspace.onChanged',
+  'agent.turnEvents',
+  'agent.turnEnd',
+  'agent.onChanged',
+  'projectGit.onChanged',
+  'terminal.onData',
+  'terminal.onState',
+  'settings.onPreferencesUpdated',
+  'skills.onChanged',
+  'chat.turnEvents',
+  'chat.turnEnd',
+] as const
+
+export type SolCoreRequestPath = (typeof SOL_CORE_REQUEST_PATHS)[number]
+export type SolCoreSubscriptionPath = (typeof SOL_CORE_SUBSCRIPTION_PATHS)[number]
+
+/** All request paths configured across every group in capabilities.json. */
+export function allConfiguredRequestPaths(): readonly string[] {
+  return unique(Object.values(requestPathGroups).flat())
+}
+
+/** All subscription paths configured across every group in capabilities.json. */
+export function allConfiguredSubscriptionPaths(): readonly string[] {
+  return unique(Object.values(subscriptionPathGroups).flat())
+}
+
+export function getSolCoreHostApiRequestGroupPaths(groupName: string): readonly string[] {
+  return resolveGroups(requestPathGroups, [groupName], `request group ${groupName}`)
+}
+
+export function getSolCoreHostApiSubscriptionGroupPaths(groupName: string): readonly string[] {
+  return resolveGroups(subscriptionPathGroups, [groupName], `subscription group ${groupName}`)
+}
+
+export function getSolCoreSurfaceAllowedRequestPaths(
+  surfaceName: SolCoreSurfaceName,
+): readonly string[] {
+  const capabilities = readSurfaceCapabilities(surfaceName)
+  return unique([
+    ...resolveGroups(
+      apiPathGroupsForKind('request'),
+      surfaceApiPathGroups(capabilities, 'request'),
+      `${surfaceName} request paths`,
+    ),
+    ...(surfaceApiPaths(capabilities, 'request') ?? []),
+  ])
+}
+
+export function getSolCoreSurfaceAllowedSubscriptionPaths(
+  surfaceName: SolCoreSurfaceName,
+): readonly string[] {
+  const capabilities = readSurfaceCapabilities(surfaceName)
+  return unique([
+    ...resolveGroups(
+      apiPathGroupsForKind('subscription'),
+      surfaceApiPathGroups(capabilities, 'subscription'),
+      `${surfaceName} subscription paths`,
+    ),
+    ...(surfaceApiPaths(capabilities, 'subscription') ?? []),
+  ])
+}
+
+export function isSolCoreHostApiPathAllowedForSurface(
+  surfaceName: SolCoreSurfaceName,
+  path: string,
+  kind: SolCoreHostApiPathKind,
+): boolean {
+  const allowedPaths = kind === 'request'
+    ? getSolCoreSurfaceAllowedRequestPaths(surfaceName)
+    : getSolCoreSurfaceAllowedSubscriptionPaths(surfaceName)
+  return allowedPaths.includes(path)
+}
+
+function uniqueSorted(values: readonly string[]): string[] {
+  return [...new Set(values.filter(Boolean))].sort()
+}
+
+export function getCoronaSurfaceCapabilitySnapshot(
+  surfaceName: SolCoreSurfaceName | null,
+): CoronaCapabilitySnapshot {
+  if (!surfaceName) {
+    return {
+      surfaceName: null,
+      domains: [],
+      actions: [],
+      subscriptions: [],
+      requestPaths: [],
+      subscriptionPaths: [],
+    }
+  }
+  const requestPaths = [...getSolCoreSurfaceAllowedRequestPaths(surfaceName)]
+  const subscriptionPaths = [...getSolCoreSurfaceAllowedSubscriptionPaths(surfaceName)]
+  return {
+    surfaceName,
+    domains: uniqueSorted([
+      ...requestPaths.map(publicPathDomain),
+      ...subscriptionPaths.map(publicPathDomain),
+    ]),
+    actions: uniqueSorted(requestPaths),
+    subscriptions: uniqueSorted(subscriptionPaths),
+    requestPaths: uniqueSorted(requestPaths),
+    subscriptionPaths: uniqueSorted(subscriptionPaths),
+  }
+}
+
+export function isCoronaCapabilityAllowedForSurface(
+  surfaceName: SolCoreSurfaceName | null,
+  capability: string,
+): boolean {
+  if (!surfaceName || !capability) return false
+  return isSolCoreHostApiPathAllowedForSurface(surfaceName, capability, 'request') ||
+    isSolCoreHostApiPathAllowedForSurface(surfaceName, capability, 'subscription')
+}

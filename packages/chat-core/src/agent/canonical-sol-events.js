@@ -97,6 +97,65 @@ function normalizePatchPath(value) {
         return '';
     return normalized;
 }
+function normalizePatchHeaderPath(value) {
+    if (!value)
+        return '';
+    let label = value.trim().split('\t')[0]?.trim() ?? '';
+    if ((label.startsWith('"') && label.endsWith('"')) || (label.startsWith("'") && label.endsWith("'"))) {
+        label = label.slice(1, -1);
+    }
+    if (label === '/dev/null')
+        return '';
+    if (label.startsWith('a/') || label.startsWith('b/'))
+        label = label.slice(2);
+    return normalizePatchPath(label);
+}
+function inferPatchPathFromUnifiedPatch(patch) {
+    if (!patch)
+        return '';
+    let oldPath = '';
+    let newPath = '';
+    for (const line of patch.split('\n')) {
+        if (line.startsWith('diff --git ')) {
+            const parts = line.slice('diff --git '.length).trim().split(/\s+/);
+            oldPath ||= normalizePatchHeaderPath(parts[0]);
+            newPath ||= normalizePatchHeaderPath(parts[1]);
+            continue;
+        }
+        if (line.startsWith('--- '))
+            oldPath ||= normalizePatchHeaderPath(line.slice(4));
+        if (line.startsWith('+++ '))
+            newPath ||= normalizePatchHeaderPath(line.slice(4));
+        if (oldPath && newPath)
+            break;
+    }
+    return newPath || oldPath;
+}
+function textFromToolContent(value) {
+    if (typeof value === 'string')
+        return value;
+    if (!Array.isArray(value))
+        return '';
+    return value
+        .map((item) => {
+        const record = recordPayload(item);
+        return typeof record?.text === 'string' ? record.text : '';
+    })
+        .filter(Boolean)
+        .join('\n');
+}
+function inferPatchPathFromToolText(text) {
+    if (!text)
+        return '';
+    const candidates = text.match(/\b(?:in|to|from)\s+([A-Za-z0-9_./@+-]+\/[A-Za-z0-9_./@+-]+)(?=[\s.)]|$)/g) ?? [];
+    for (let index = candidates.length - 1; index >= 0; index--) {
+        const candidate = candidates[index].replace(/^(?:in|to|from)\s+/, '').replace(/[.)]+$/, '');
+        const path = normalizePatchPath(candidate);
+        if (path)
+            return path;
+    }
+    return '';
+}
 function normalizePatchKind(value, payload) {
     if (value === 'add' || value === 'added' || value === 'new')
         return 'add';
@@ -208,15 +267,17 @@ function isUnifiedPatch(value) {
 }
 function filePatchFromPayload(payload) {
     const mergedPayload = mergeToolDetails(payload);
-    const path = normalizePatchPath(mergedPayload.path ?? mergedPayload.file_path ?? mergedPayload.filePath);
-    if (!path)
-        return null;
-    const kind = normalizePatchKind(mergedPayload.kind ?? mergedPayload.status, mergedPayload);
     const explicitPatch = stringPayload(mergedPayload.patch)
         || (isUnifiedPatch(stringPayload(mergedPayload.diffString)) ? stringPayload(mergedPayload.diffString) : '')
         || (isUnifiedPatch(stringPayload(mergedPayload.diff)) ? stringPayload(mergedPayload.diff) : '');
     const displayDiff = stringPayload(mergedPayload.diff)
         || stringPayload(mergedPayload.diffString);
+    const path = normalizePatchPath(mergedPayload.path ?? mergedPayload.file_path ?? mergedPayload.filePath)
+        || inferPatchPathFromUnifiedPatch(explicitPatch)
+        || inferPatchPathFromToolText(stringPayload(mergedPayload.text) || textFromToolContent(mergedPayload.content));
+    if (!path)
+        return null;
+    const kind = normalizePatchKind(mergedPayload.kind ?? mergedPayload.status, mergedPayload);
     const firstChangedLine = numberPayload(mergedPayload.firstChangedLine);
     const beforeContent = typeof mergedPayload.beforeFullFileContent === 'string' ? mergedPayload.beforeFullFileContent : undefined;
     const afterContent = typeof mergedPayload.afterFullFileContent === 'string'

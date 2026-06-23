@@ -50,7 +50,10 @@ type BrowserRunLocatorTraceOptions = {
 const RECORDED_LOCATOR_ACTIONS = new Set([
   'click',
   'dblclick',
+  'hover',
   'fill',
+  'clear',
+  'replaceText',
   'type',
   'press',
   'selectOption',
@@ -64,9 +67,12 @@ const RECORDED_LOCATOR_ACTIONS = new Set([
 const SETTLE_LOOP_ACTIONS = new Set([
   'click',
   'dblclick',
+  'hover',
   'type',
   'press',
   'fill',
+  'clear',
+  'replaceText',
   'check',
   'uncheck',
 ])
@@ -82,8 +88,12 @@ function traceActionName(action: string): string {
     case 'dblclick':
       return 'DOUBLE_CLICK'
     case 'fill':
+    case 'clear':
+    case 'replaceText':
     case 'type':
       return 'TYPE'
+    case 'hover':
+      return 'HOVER'
     case 'press':
       return 'KEYPRESS'
     case 'selectOption':
@@ -97,15 +107,15 @@ function traceActionName(action: string): string {
 }
 
 const LOCATOR_API_HINT =
-  'click, dblclick, fill, type, press, selectOption, check, uncheck, isChecked, getAttribute, ' +
+  'click, dblclick, hover, fill, clear, replaceText, type, press, selectOption, check, uncheck, isChecked, getAttribute, ' +
   'innerText, textContent, isVisible, isEnabled, focus, boundingBox, count, all, first, last, nth, ' +
   'filter, scrollIntoViewIfNeeded, waitFor, evaluate, evaluateAll, ' +
   'locator/getByRole/getByText/getByLabel/getByPlaceholder/getByAltText/getByTitle/getByTestId'
 
 /**
  * Wraps a locator facade so accessing an unsupported method (e.g. Playwright's
- * `hover`, `screenshot`, `check`) throws a message that names the supported
- * subset and points at `tab.playwright.evaluate(...)` as the escape hatch,
+ * `screenshot`) throws a message that names the supported subset and points at
+ * `tab.playwright.evaluate(...)` as the escape hatch,
  * instead of the opaque "X is not a function". `then` and symbol access are
  * passed through untouched so the object never looks like a thenable and stays
  * safe to inspect.
@@ -184,7 +194,7 @@ export function createBrowserRunLocator(
         target: descriptorTargetSummary(descriptor),
         elementHtml: typeof record.elementHtml === 'string' ? record.elementHtml : undefined,
         node_id: typeof record.nodeId === 'string' ? record.nodeId : undefined,
-        value: typeof payload.value === 'string' && (action === 'fill' || action === 'type') ? payload.value : undefined,
+        value: typeof payload.value === 'string' && (action === 'fill' || action === 'replaceText' || action === 'type') ? payload.value : undefined,
         option: typeof payload.value === 'string' && action === 'selectOption' ? payload.value : undefined,
         valueCharCount: safeStringLength(payload.value),
         optionValueCharCount: action === 'selectOption' ? safeStringLength(payload.value) : undefined,
@@ -262,7 +272,10 @@ export function createBrowserRunLocator(
     },
     click: (options: { force?: boolean } = {}) => expectNode('click', options.force ? { force: true } : {}),
     dblclick: (options: { force?: boolean } = {}) => expectNode('dblclick', options.force ? { force: true } : {}),
+    hover: (options: { force?: boolean } = {}) => expectNode('hover', options.force ? { force: true } : {}),
     fill: (value: string) => expectNode('fill', { value }),
+    clear: () => expectNode('clear'),
+    replaceText: (value: string) => expectNode('replaceText', { value }),
     type: (value: string) => expectNode('type', { value }),
     press: (key: string, options: { modifiers?: Array<'alt' | 'control' | 'meta' | 'shift'> } = {}) => {
       const combo = parseBrowserRunKeyCombo(key, Array.isArray(options.modifiers) ? options.modifiers : [])

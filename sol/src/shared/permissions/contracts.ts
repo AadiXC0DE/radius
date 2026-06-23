@@ -26,6 +26,7 @@ export const PERMISSION_POPOVER_KINDS = [
   'persistent-storage',
   'storage-access',
   'automatic-fullscreen',
+  'keyboard-lock',
   'protocol-handler',
   'midi-sysex',
   'idle-detection',

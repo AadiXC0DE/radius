@@ -2,6 +2,31 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { loadInitialChatConversationsState } from '../../src/renderer/features/chat/context/chat-conversations-state.ts'
+import { resolveTabChatRestoreConversationId } from '../../src/renderer/features/chat/tab-restore/use-chat-tab-restore.ts'
+
+test('chat restore can identify in-place Sol Core chat routes from tab extras', () => {
+  assert.equal(
+    resolveTabChatRestoreConversationId(
+      { url: 'sol://chat/' },
+      { activeConversationId: 'chat:project' },
+    ),
+    'chat:project',
+  )
+  assert.equal(
+    resolveTabChatRestoreConversationId(
+      { url: 'sol://chat/?id=chat%3Aurl' },
+      { activeConversationId: 'chat:extras' },
+    ),
+    'chat:url',
+  )
+  assert.equal(
+    resolveTabChatRestoreConversationId(
+      { url: 'https://example.com/' },
+      { activeConversationId: 'chat:nope' },
+    ),
+    null,
+  )
+})
 
 test('tab selected chat ids are session-scoped when loading persisted chat state', () => {
   const storage = new Map<string, string>()
@@ -40,6 +65,22 @@ test('tab selected chat ids are session-scoped when loading persisted chat state
           persistenceRootPath: '/tmp/project',
         },
       },
+      runtimeByConversationId: {
+        'chat:persisted': {
+          provider: 'pi',
+          model: 'openai-codex/gpt-5.5',
+          permissionMode: 'ask',
+        },
+      },
+      dismissedCurrentTabByConversationId: {
+        'chat:persisted': true,
+      },
+      displayedCurrentTabByConversationId: {
+        'chat:persisted': {
+          url: 'https://example.com/',
+          title: 'Example',
+        },
+      },
     }),
   )
 
@@ -51,6 +92,13 @@ test('tab selected chat ids are session-scoped when loading persisted chat state
     assert.equal(state.tabExtrasById[1]?.projectPath, '/tmp/project')
     assert.equal(state.tabExtrasById[1]?.persistenceRootPath, '/tmp/project')
     assert.equal(state.tabExtrasById[1]?.activeConversationId, undefined)
+    assert.equal(state.runtimeByConversationId['chat:persisted']?.model, 'openai-codex/gpt-5.5')
+    assert.equal(state.runtimeByConversationId['chat:persisted']?.permissionMode, 'ask')
+    assert.equal(state.dismissedCurrentTabByConversationId['chat:persisted'], true)
+    assert.deepEqual(state.displayedCurrentTabByConversationId['chat:persisted'], {
+      url: 'https://example.com/',
+      title: 'Example',
+    })
   } finally {
     if (previousWindow === undefined) {
       delete (globalThis as { window?: unknown }).window

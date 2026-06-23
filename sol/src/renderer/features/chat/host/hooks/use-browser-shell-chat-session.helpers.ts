@@ -4,7 +4,7 @@ import type {
   ChatMessageMetadata,
   MentionContextDescriptor,
 } from '@inspector/contracts'
-import type { ResubmitMessageRequest } from '@inspector/chat-ui/UserMessage'
+import type { ResubmitMessageRequest } from '@inspector/chat-ui'
 
 import {
   descriptorToTabAttachment,
@@ -48,7 +48,8 @@ function tabAttachmentsFromMentionContexts(
  *
  * Only forwards the bits the chat backend actually consumes:
  *   - `mentionContexts` shaped down to the tab/file fields the prompt path consumes,
- *   - `imageAttachments` passed through verbatim.
+ *   - derived tab attachment descriptors for browser-tab mentions,
+ *   - generic `attachments` plus legacy image-only attachments.
  */
 export function buildResubmitSendOptions(body: ResubmitMessageRequest['body']): SendMessageOptions {
   const mentionContexts = body.mentionContexts?.map(resubmitMentionContext) ?? []
@@ -58,6 +59,7 @@ export function buildResubmitSendOptions(body: ResubmitMessageRequest['body']): 
     body: {
       ...(mentionContexts.length > 0 ? { mentionContexts } : {}),
       ...(tabAttachments.length > 0 ? { tabAttachments } : {}),
+      ...(body.attachments ? { attachments: body.attachments } : {}),
       ...(body.imageAttachments ? { imageAttachments: body.imageAttachments } : {}),
     },
   }
@@ -70,6 +72,9 @@ export function buildResubmitMessageInput({
   const messageMetadata: ChatMessageMetadata | undefined = metadata
     ? {
         ...(metadata.htmlContent ? { htmlContent: metadata.htmlContent } : {}),
+        ...(metadata.attachments
+          ? { attachments: metadata.attachments }
+          : {}),
         ...(metadata.imageAttachments
           ? { imageAttachments: metadata.imageAttachments }
           : {}),

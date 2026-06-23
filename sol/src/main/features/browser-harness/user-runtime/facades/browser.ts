@@ -39,6 +39,11 @@ export function createBrowserMetaFacade(options: BrowserMetaFacadeOptions): {
 } {
   const { wc, context, currentTab, agentTabs } = options
   const tabCapabilities = BROWSER_RUN_TAB_CAPABILITIES
+  const visibleTabIds = new Set((context?.visibleBrowserTabs ?? []).map((tab) => String(tab.tabId)))
+  const isCurrentTab = (tab: { tabId?: unknown }) => (
+    context?.currentBrowserTab?.tabId !== undefined && String(tab.tabId) === String(context.currentBrowserTab.tabId)
+  )
+  const isVisibleTab = (tab: { tabId?: unknown }) => visibleTabIds.has(String(tab.tabId))
   const browser: Record<string, unknown> = {
     id: 'sol',
     name: 'Sol Browser',
@@ -47,15 +52,30 @@ export function createBrowserMetaFacade(options: BrowserMetaFacadeOptions): {
     tabs: {
       list: async () => {
         const live = await agentTabs?.list()
-        if (live?.ok) return live
+        if (live?.ok) {
+          return Array.isArray(live.tabs)
+            ? {
+                ...live,
+                visibleBrowserTabs: context?.visibleBrowserTabs ?? [],
+                browserViewContext: context?.browserViewContext ?? null,
+                tabs: live.tabs.map((tab: Record<string, unknown>) => ({
+                  ...tab,
+                  visible: isVisibleTab(tab) || visibleTabIds.has(String(tab.browserTabId)),
+                })),
+              }
+            : live
+        }
         return {
           ok: true,
           currentBrowserTab: context?.currentBrowserTab ?? null,
+          visibleBrowserTabs: context?.visibleBrowserTabs ?? [],
+          browserViewContext: context?.browserViewContext ?? null,
           tabs: (context?.openBrowserTabs ?? []).map((tab) => ({
             tabId: String(tab.tabId ?? ''),
             title: typeof tab.title === 'string' ? tab.title : '',
             url: typeof tab.url === 'string' ? tab.url : '',
-            current: context?.currentBrowserTab?.tabId !== undefined && String(tab.tabId) === String(context.currentBrowserTab.tabId),
+            current: isCurrentTab(tab),
+            visible: isVisibleTab(tab),
           })).filter((tab) => tab.tabId || tab.url),
         }
       },
@@ -83,7 +103,15 @@ export function createBrowserMetaFacade(options: BrowserMetaFacadeOptions): {
         tabId: String(tab.tabId ?? ''),
         title: typeof tab.title === 'string' ? tab.title : '',
         url: typeof tab.url === 'string' ? tab.url : '',
-        current: context?.currentBrowserTab?.tabId !== undefined && String(tab.tabId) === String(context.currentBrowserTab.tabId),
+        current: isCurrentTab(tab),
+        visible: isVisibleTab(tab),
+      })).filter((tab) => tab.tabId || tab.url),
+      visibleTabs: () => (context?.visibleBrowserTabs ?? []).map((tab) => ({
+        tabId: String(tab.tabId ?? ''),
+        title: typeof tab.title === 'string' ? tab.title : '',
+        url: typeof tab.url === 'string' ? tab.url : '',
+        current: isCurrentTab(tab),
+        visible: true,
       })).filter((tab) => tab.tabId || tab.url),
     },
     nameSession: (name: string) => ({ ok: true, name: String(name || '').slice(0, 120) }),

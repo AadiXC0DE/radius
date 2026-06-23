@@ -70,7 +70,7 @@ test('in-app browser import opens the imported profile and closes the source win
   ])
 })
 
-test('NUX browser import makes the imported profile default before opening it', async () => {
+test('NUX browser import makes the imported profile default without opening it yet', async () => {
   const imported = profile('imported-chrome')
   const { deps, events } = createDeps({
     profiles: [imported],
@@ -84,7 +84,6 @@ test('NUX browser import makes the imported profile default before opening it', 
   assert.deepEqual(events, [
     'run-wizard',
     `set-default:${imported.id}`,
-    `open:${imported.id}`,
     'refresh-menu',
     `refresh-settings:${imported.id}:profiles`,
   ])

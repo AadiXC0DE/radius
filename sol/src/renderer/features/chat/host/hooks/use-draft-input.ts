@@ -29,7 +29,25 @@ function sameIdentity(
   first: DraftInputPersistenceIdentity,
   second: DraftInputPersistenceIdentity,
 ): boolean {
-  return first.scopeId === second.scopeId && first.conversationId === second.conversationId
+  return first.scopeId === second.scopeId &&
+    first.conversationId === second.conversationId &&
+    first.surfaceId === second.surfaceId
+}
+
+const surfaceDraftInputByKey = new Map<string, DraftInputPersistenceValue>()
+
+function surfaceDraftInputKey(identity: DraftInputPersistenceIdentity): string | null {
+  return identity.surfaceId
+    ? `${identity.surfaceId}:${identity.scopeId}:${identity.conversationId}`
+    : null
+}
+
+function readInitialDraftValue(
+  identity: DraftInputPersistenceIdentity,
+  persistedValue: DraftInputPersistenceValue,
+): DraftInputPersistenceValue {
+  const surfaceKey = surfaceDraftInputKey(identity)
+  return surfaceKey ? surfaceDraftInputByKey.get(surfaceKey) ?? persistedValue : persistedValue
 }
 
 export function normalizeDraftInputHtmlValue(
@@ -45,7 +63,9 @@ export function normalizeDraftInputHtmlValue(
 
 /**
  * Bridge between the per-conversation persisted draft input value and
- * the controlled `<ChatInput value=... onChange=...>` state.
+ * the controlled `<ChatInput value=... onChange=...>` state. When a
+ * `surfaceId` is provided, unsent input is keyed to that mounted surface
+ * instead of the portable conversation transcript.
  *
  * Keystrokes stay local to the composer. Conversation context is only
  * updated on the debounce boundary, or synchronously when the draft has
@@ -54,6 +74,7 @@ export function normalizeDraftInputHtmlValue(
 export function useDraftInput(
   activeConversation: ActiveConversationIdentity,
   updateInputState: UpdateInputState,
+  surfaceId?: string,
 ): UseDraftInputResult {
   const conversationId = activeConversation.conversation.id
   const scopeId = activeConversation.scopeId
@@ -63,20 +84,24 @@ export function useDraftInput(
     persistedValue,
   )
   const initialIdentity = React.useMemo<DraftInputPersistenceIdentity>(
-    () => ({ scopeId, conversationId }),
-    [conversationId, scopeId],
+    () => ({ scopeId, conversationId, ...(surfaceId ? { surfaceId } : {}) }),
+    [conversationId, scopeId, surfaceId],
   )
-  const initialDraftValue = React.useMemo<DraftInputPersistenceValue>(
+  const persistedDraftValue = React.useMemo<DraftInputPersistenceValue>(
     () => ({
       inputValue: persistedValue,
       ...(persistedHtmlValue ? { inputHtmlValue: persistedHtmlValue } : {}),
     }),
     [persistedHtmlValue, persistedValue],
   )
+  const initialDraftValue = React.useMemo<DraftInputPersistenceValue>(
+    () => readInitialDraftValue(initialIdentity, persistedDraftValue),
+    [initialIdentity, persistedDraftValue],
+  )
   const updateInputStateRef = React.useRef(updateInputState)
   const identityRef = React.useRef<DraftInputPersistenceIdentity>(initialIdentity)
-  const [input, setInputState] = React.useState(() => persistedValue)
-  const [inputHtmlValue, setInputHtmlValueState] = React.useState<string | undefined>(() => persistedHtmlValue)
+  const [input, setInputState] = React.useState(() => initialDraftValue.inputValue)
+  const [inputHtmlValue, setInputHtmlValueState] = React.useState<string | undefined>(() => initialDraftValue.inputHtmlValue)
   const persistenceRef = React.useRef<ReturnType<typeof createDraftInputPersistence> | null>(null)
 
   React.useEffect(() => {
@@ -86,6 +111,11 @@ export function useDraftInput(
   if (!persistenceRef.current) {
     persistenceRef.current = createDraftInputPersistence({
       persist: (identity, value) => {
+        const surfaceKey = surfaceDraftInputKey(identity)
+        if (surfaceKey) {
+          surfaceDraftInputByKey.set(surfaceKey, value)
+          return
+        }
         updateInputStateRef.current(identity.scopeId, identity.conversationId, value)
       },
     })

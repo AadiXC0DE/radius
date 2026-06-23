@@ -22,7 +22,7 @@ export interface ExternalProtocolDialogRequest {
 
 export type ExternalProtocolDialogResponse =
   | { action: 'cancel' }
-  | { action: 'open' }
+  | { action: 'open'; rememberChoice?: boolean }
 
 export type ProtocolHandlerPickerBrowserSurface = BrowserShellBrowserSurface & {
   type: 'protocol-handler-picker'

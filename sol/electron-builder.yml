@@ -5,6 +5,10 @@ electronDist: node_modules/electron/dist
 directories:
   output: dist
   buildResources: resources/build
+protocols:
+  - name: Sol WorkOS Auth
+    schemes:
+      - sol-workos-auth
 afterPack: scripts/normalize-mac-frameworks.cjs
 files:
   - out/**
@@ -41,6 +45,17 @@ extraResources:
     filter:
       - dm-sans-400.ttf
       - dm-sans-700.ttf
+  - from: ../packages/brand/src/fonts/atelia
+    to: assets/brand/fonts/atelia
+    filter:
+      - atelia-regular.woff2
+  - from: ../packages/brand/src/assets/ornaments
+    to: assets/brand/ornaments
+    filter:
+      - card-opening/*.png
+      - postmark-lines.png
+      - vintage-letter.png
+      - sol-postcard-back.png
   - from: native
     to: native
     filter:
@@ -68,6 +83,10 @@ asarUnpack:
   # bundled CJS extension has to live in the unpacked tree. Output dir is `out/pi/`
   # rather than `out/main/` so electron-vite's main-build outDir cleanup does not wipe it.
   - 'out/pi/pi-inspector-runtime-extension.cjs'
+  # Chromium loads unpacked extensions from normal filesystem paths. Keep the
+  # first-party Sol core extension outside app.asar so session.extensions can
+  # load its manifest, sol.json, and page assets in packaged builds.
+  - 'out/sol-core-extension/**'
 mac:
   icon: resources/build/icons/sol-prod.icns
   target:

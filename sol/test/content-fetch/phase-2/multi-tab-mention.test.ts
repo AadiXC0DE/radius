@@ -2,7 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { preparePiPrompt } from '../../../src/main/lib/pi/pi-prompt-builder.ts'
-import { resolveTabAttachments } from '../../../src/main/lib/content-fetch/resolve-tab-attachments.ts'
+import {
+  getEffectiveTabAttachmentDescriptors,
+  resolveTabAttachments,
+} from '../../../src/main/lib/content-fetch/resolve-tab-attachments.ts'
 import { setRendererTransport } from '../../../src/main/lib/content-fetch/content-fetch-controller.ts'
 import {
   buildAllTabsMentionContent,
@@ -157,7 +160,7 @@ test('buildAllTabsMentionContent produces a TipTap node with comma-encoded tabId
     label: 'All',
     tabIds: [1, 2, 3],
     tabs: [
-      { tabId: 1, title: 'A', url: 'https://a', favicon: undefined, active: true },
+      { tabId: 1, title: 'A', url: 'https://a', favicon: 'data:image/png;base64,a', active: true },
       { tabId: 2, title: 'B', url: 'https://b', favicon: undefined, active: false },
       { tabId: 3, title: 'C', url: 'https://c', favicon: undefined, active: false },
     ],
@@ -167,6 +170,7 @@ test('buildAllTabsMentionContent produces a TipTap node with comma-encoded tabId
   assert.equal(node.attrs.kind, 'all-tabs')
   assert.equal(node.attrs.tabIds, 'tab:1,tab:2,tab:3')
   assert.match(node.attrs.tabContexts, /"url":"https:\/\/a"/)
+  assert.match(node.attrs.tabContexts, /"favicon":"data:image\/png;base64,a"/)
 })
 
 test('buildTabGroupMentionContent stamps the group id + tabIds', () => {
@@ -176,7 +180,7 @@ test('buildTabGroupMentionContent stamps the group id + tabIds', () => {
     label: 'Foo',
     tabIds: [9, 11],
     tabs: [
-      { tabId: 9, title: 'Nine', url: 'https://nine.test', favicon: undefined, active: false },
+      { tabId: 9, title: 'Nine', url: 'https://nine.test', favicon: 'data:image/png;base64,nine', active: false },
       {
         tabId: 11,
         title: 'Eleven',
@@ -190,6 +194,7 @@ test('buildTabGroupMentionContent stamps the group id + tabIds', () => {
   assert.equal(node.attrs.kind, 'tab-group')
   assert.equal(node.attrs.tabIds, 'tab:9,tab:11')
   assert.match(node.attrs.tabContexts, /"tabId":"tab:11"/)
+  assert.match(node.attrs.tabContexts, /"favicon":"data:image\/png;base64,nine"/)
 })
 
 test('extract → partition → descriptorToTabAttachment for an all-tabs chip', () => {
@@ -222,6 +227,37 @@ test('extract → partition → descriptorToTabAttachment for a tab-group chip',
   assert.ok(att)
   assert.equal(att.kind, 'tab-group')
   assert.deepEqual(att.tabIds, ['tab:3', 'tab:4', 'tab:5'])
+})
+
+test('attached page cards resolve fetchable web pages and skip internal pages for extraction', () => {
+  const descriptors = getEffectiveTabAttachmentDescriptors(
+    undefined,
+    [
+      {
+        id: 'tab:10',
+        path: 'browser-tab',
+        label: 'Docs',
+        url: 'https://docs.example.com/page',
+        tabId: 'tab:10',
+        source: 'implicit-current-page',
+      },
+      {
+        id: 'tab:11',
+        path: 'browser-tab',
+        label: 'Chat',
+        url: 'sol://chat/',
+        tabId: 'tab:11',
+        source: 'implicit-current-page',
+      },
+    ],
+    { tabId: 'tab:99', title: 'Fallback', url: 'https://fallback.example.com' },
+    undefined,
+  )
+
+  assert.equal(descriptors.length, 1)
+  assert.equal(descriptors[0].tabId, 'tab:10')
+  assert.equal(descriptors[0].url, 'https://docs.example.com/page')
+  assert.equal(descriptors[0].title, 'Docs')
 })
 
 test('all-tabs mention resolves page bodies into the agent prompt', async () => {

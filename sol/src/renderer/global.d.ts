@@ -51,6 +51,15 @@ import type {
   UpdateTearOutPreviewRequest,
 } from '@shared/tabs/tab-tearout'
 import type {
+  BrowserShellOpenPagePopupWindowRequest,
+  BrowserShellOpenPagePopupWindowResponse,
+  BrowserShellPagePopupCompletedEvent,
+} from '@shared/tabs/page-popup'
+import type {
+  SplitContentViewClickThroughRequest,
+  SplitContentViewClickThroughResponse,
+} from '@shared/tabs/split-contentview-input'
+import type {
   DeepPartial,
   TabTearOutDebugConfig,
   TabTearOutDebugExportFormat,
@@ -69,9 +78,6 @@ import type {
   BrowserShortcutId,
   BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
-import type {
-  BrowserShellContentViewHtmlFullscreenRequest,
-} from '@shared/window-controls/contracts'
 import type {
   FindInPageHideRequest,
   FindInPageNativeEvent,
@@ -119,6 +125,8 @@ import type {
 import type {
   BookmarkContextMenuShowRequest,
   BookmarkContextMenuShowResponse,
+  BookmarkOverflowMenuShowRequest,
+  BookmarkOverflowMenuShowResponse,
   BookmarkPopoverHideRequest,
   BookmarkPopoverShowRequest,
   BookmarkPopoverShowResponse,
@@ -191,6 +199,7 @@ import type { OpenUrlInTabRequest } from '@shared/tabs/open-url-in-tab'
 import type {
   DownloadActionResponse,
   DownloadTestActionLogEntry,
+  DownloadsEventPayload,
   DownloadsBrowserSurface,
   DownloadsClearResponse,
   DownloadsListResponse,
@@ -217,6 +226,10 @@ import type {
   BrowserShellChatTurnHydrateResponse,
   BrowserShellChatTurnResumeRequest,
   BrowserShellChatTurnResumeResponse,
+  BrowserShellChatTurnSubscribeRequest,
+  BrowserShellChatTurnSubscribeResponse,
+  BrowserShellChatTurnActiveForConversationRequest,
+  BrowserShellChatTurnActiveForConversationResponse,
   BrowserShellChatTurnStartRequest,
   BrowserShellChatTurnStartResponse,
   BrowserShellChatTurnSteerRequest,
@@ -313,7 +326,7 @@ import type {
   BrowserShellExtensionRemoveRequest,
   BrowserShellExtensionSetIncognitoAccessRequest,
   BrowserShellExtensionTabScopedRequest,
-} from '@shared/extensions/contracts'
+} from '@shared/browser-extensions/contracts'
 import type {
   BrowserShellExtensionActionsChangedEvent,
   BrowserShellExtensionActionContextMenuShowRequest,
@@ -325,15 +338,19 @@ import type {
   BrowserShellExtensionActionInspectPopupResponse,
   BrowserShellExtensionActionListRequest,
   BrowserShellExtensionActionListResponse,
+  BrowserShellExtensionActionMenuShowRequest,
+  BrowserShellExtensionActionMenuShowResponse,
   BrowserShellExtensionActionPopupClosedEvent,
+  BrowserShellExtensionActionSetPinnedRequest,
+  BrowserShellExtensionActionSetPinnedResponse,
   BrowserShellExtensionActionShowPopupRequest,
   BrowserShellExtensionActionShowPopupResponse,
-} from '@shared/extensions/action-contracts'
+} from '@shared/browser-extensions/action-contracts'
 import type {
   BrowserShellExtensionBrowserDisplayNameResponse,
   BrowserShellExtensionInstallConfirmRequest,
   BrowserShellExtensionInstallConfirmResponse,
-} from '@shared/extensions/install-contracts'
+} from '@shared/browser-extensions/install-contracts'
 import type {
   BrowserShellClosePrivateWindowsResponse,
   BrowserShellOpenPrivateWindowRequest,
@@ -345,6 +362,12 @@ import type {
   BrowserShellContentBlockingSiteState,
 } from '@shared/content-blocking/contracts'
 import type {
+  NativeBrowserCredentialChooseRequest,
+  NativeBrowserCredentialChooseResponse,
+  NativeBrowserCredentialFillRequest,
+  NativeBrowserCredentialFillResponse,
+  NativeBrowserCredentialSuggestionsRequest,
+  NativeBrowserCredentialSuggestionsResponse,
   NativeBrowserGroupTabsRequest,
   NativeBrowserMoveGroupRequest,
   NativeBrowserOpenSavedGroupRequest,
@@ -417,6 +440,7 @@ type ContentViewIntrinsicProps = Omit<
   useragent?: string
   inputMode?: ContentViewInputMode
   'webcontents-only'?: string | boolean
+  'auto-close-window-on-empty'?: string | boolean
   allowchromewebui?: string | boolean
   allowchromehistory?: string | boolean
   allowchromesettings?: string | boolean
@@ -708,6 +732,8 @@ declare global {
     __browserShellBenchmark?: BrowserShellBenchmarkBridge
     __browserShellBenchmarkDiagnostics?: BrowserShellBenchmarkDiagnosticsStore
     __browserShellBenchmarkProfilerEnabled?: boolean
+    __browserShellSplitDebugLogEnabled?: boolean
+    __browserShellSplitDebugLogRunId?: string
   }
 
   // The Electron fork ships richer typings for the <contentview> element in
@@ -723,6 +749,15 @@ declare global {
   interface ElectronWebContentsFaviconImageResult {
     faviconUrl: string | null
     pngData: Uint8Array | null
+  }
+
+  interface ElectronWebContentsCloseOptions {
+    waitForBeforeUnload?: boolean
+  }
+
+  interface ElectronWebContentsCloseResult {
+    closed: boolean
+    reason?: string
   }
 
   interface ElectronWebContents extends EventTarget {
@@ -777,8 +812,10 @@ declare global {
     discard?(): boolean
     setNeedsAttention?(needsAttention: boolean): boolean
     setAutoDiscardable?(autoDiscardable: boolean): boolean
+    setMetadata?(metadata: unknown): boolean
     setOpener?(opener: ElectronWebContents | number | null): boolean
     setAudioMuted?(muted: boolean): void
+    close?(options?: ElectronWebContentsCloseOptions): Promise<ElectronWebContentsCloseResult>
     destroy(): void
     observeState(callback: (state: ElectronWebContentsObservedState) => void): () => void
     getFaviconImage?(size?: number): Promise<ElectronWebContentsFaviconImageResult>
@@ -789,9 +826,46 @@ declare global {
     readonly ready?: boolean
     whenReady?: () => Promise<void>
     favicons?: ReadonlyArray<string>
+    readonly metadata?: unknown
   }
 
   type BrowserShellElectronWebContentsRef = number | ElectronWebContents
+  type BrowserShellElectronWebContentsTabLayoutAxis = 'horizontal' | 'vertical'
+  type BrowserShellElectronWebContentsTabSplitDirection = 'left' | 'right' | 'up' | 'down'
+
+  interface BrowserShellElectronWebContentsTabLayoutLeaf {
+    kind: 'leaf'
+    id: string
+    tabId: number
+  }
+
+  interface BrowserShellElectronWebContentsTabLayoutSplit {
+    kind: 'split'
+    id: string
+    axis: BrowserShellElectronWebContentsTabLayoutAxis
+    children: BrowserShellElectronWebContentsTabLayoutNode[]
+    sizes?: number[]
+  }
+
+  type BrowserShellElectronWebContentsTabLayoutNode =
+    | BrowserShellElectronWebContentsTabLayoutLeaf
+    | BrowserShellElectronWebContentsTabLayoutSplit
+
+  interface BrowserShellElectronWebContentsTabLayoutSlot {
+    id: string
+    root: BrowserShellElectronWebContentsTabLayoutNode
+  }
+
+  interface BrowserShellElectronWebContentsTabLayoutState {
+    slots: BrowserShellElectronWebContentsTabLayoutSlot[]
+    activeSlotId: string | null
+    focusedCellId: string | null
+  }
+
+  interface BrowserShellElectronWebContentsTabLayoutSnapshot {
+    layout: BrowserShellElectronWebContentsTabLayoutState
+    revision: number
+  }
 
   type BrowserShellElectronWebContentsPlacement =
     | number
@@ -808,6 +882,7 @@ declare global {
     title?: string
     color?: string
     collapsed?: boolean
+    metadata?: unknown
   }
 
   type BrowserShellElectronWebContentsCreateTabGroup =
@@ -826,6 +901,7 @@ declare global {
     allowChromeWebUI?: boolean
     browserName?: string
     browserLogo?: string
+    webPreferences?: string
     preload?: string
     preloadPath?: string
     muted?: boolean
@@ -836,6 +912,7 @@ declare global {
     pinned?: boolean
     initialObservedState?: Partial<ElectronWebContentsObservedState>
     initialHydration?: 'full' | 'identity' | 'none'
+    metadata?: unknown
   }
 
   interface BrowserShellElectronWebContentsMoveTabsResult {
@@ -864,6 +941,7 @@ declare global {
       allowChromeWebUI?: boolean
       browserName?: string
       browserLogo?: string
+      webPreferences?: string
       preload?: string
       preloadPath?: string
     }): ElectronWebContents
@@ -900,6 +978,7 @@ declare global {
         allowChromeWebUI?: boolean
         browserName?: string
         browserLogo?: string
+        webPreferences?: string
         preloadPath?: string
         maxTabs?: number
       },
@@ -915,11 +994,37 @@ declare global {
         color: string
         title?: string
         shared: boolean
+        metadata?: unknown
       }>
       groupIdMap: Record<string, number>
+      layout: BrowserShellElectronWebContentsTabLayoutState
       errors: string[]
     }
     onCurrentWindowChanged(callback: (webContentsIds: number[]) => void): () => void
+    getTabLayoutSnapshot(
+      anchor?: BrowserShellElectronWebContentsRef,
+    ): BrowserShellElectronWebContentsTabLayoutSnapshot
+    setTabLayoutSnapshot(
+      layout: BrowserShellElectronWebContentsTabLayoutState,
+      anchor?: BrowserShellElectronWebContentsRef,
+    ): BrowserShellElectronWebContentsTabLayoutSnapshot
+    onCurrentWindowLayoutChanged(
+      callback: (layout: BrowserShellElectronWebContentsTabLayoutState, revision: number) => void,
+    ): () => void
+    splitTabs(
+      anchorTab: BrowserShellElectronWebContentsRef,
+      targetTab: BrowserShellElectronWebContentsRef,
+      options?: { direction?: BrowserShellElectronWebContentsTabSplitDirection },
+    ): BrowserShellElectronWebContentsTabLayoutState
+    unsplitTab(
+      tab: BrowserShellElectronWebContentsRef,
+      options?: { closeEmptyWindow?: boolean },
+    ): BrowserShellElectronWebContentsTabLayoutState
+    setSplitSizes(
+      splitId: string,
+      sizes: readonly number[],
+      anchor?: BrowserShellElectronWebContentsRef,
+    ): BrowserShellElectronWebContentsTabLayoutState
     groupTabs(
       tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>,
       options?: BrowserShellElectronWebContentsTabGroupOptions,
@@ -943,10 +1048,11 @@ declare global {
       color: string
       title?: string
       shared: boolean
+      metadata?: unknown
     }>
     updateTabGroup(
       groupId: number,
-      properties: { collapsed?: boolean; color?: string; title?: string },
+      properties: { collapsed?: boolean; color?: string; title?: string; metadata?: unknown },
       anchor?: BrowserShellElectronWebContentsRef,
     ): {
       id: number
@@ -956,6 +1062,7 @@ declare global {
       color: string
       title?: string
       shared: boolean
+      metadata?: unknown
     }
     moveTabGroup(
       groupId: number,
@@ -986,6 +1093,7 @@ declare global {
     send?(channel: string, payload?: unknown): void
     getBoundWebContentsId?(): number | undefined
     focusGuest?(): boolean
+    whenReady?(): Promise<void>
     loadURL(url: string): Promise<void>
     reload(): void
     reloadIgnoringCache?(): void
@@ -1043,6 +1151,10 @@ declare global {
     webContents?: ElectronWebContentsNamespace
     __browserShellExtensionActionIconUrls?: Map<string, string>
     browserShell: {
+      platform: {
+        os: NodeJS.Platform
+        macOSMajorVersion: number | null
+      }
       debugLog: (payload: {
         runId: string
         hypothesisId: string
@@ -1056,6 +1168,13 @@ declare global {
       primeTabTearOutPreview: (request?: PrimeTearOutPreviewRequest) => Promise<void>
       discardTabTearOutPrime: () => Promise<void>
       consumePendingTabTearOut: () => Promise<PendingTearOutAdoption | null>
+      openPagePopupWindow: (
+        request: BrowserShellOpenPagePopupWindowRequest,
+      ) => Promise<BrowserShellOpenPagePopupWindowResponse>
+      dispatchSplitContentViewClickThrough: (
+        request: SplitContentViewClickThroughRequest,
+      ) => Promise<SplitContentViewClickThroughResponse>
+      onPagePopupCompleted: (callback: (event: BrowserShellPagePopupCompletedEvent) => void) => () => void
       hasPendingTabTearOut: () => boolean
       cancelTabTearOutPreview: (request: CancelTearOutPreviewRequest) => Promise<void>
       getTabTearOutSplitIntent: (request: GetTearOutSplitIntentRequest) => Promise<'left' | 'right' | null>
@@ -1145,9 +1264,6 @@ declare global {
       getSettingsPreferences: () => Promise<Record<string, unknown>>
       updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
       setTrafficLightsVisible: (visible: boolean) => Promise<boolean>
-      setContentViewHtmlFullscreen: (
-        request: BrowserShellContentViewHtmlFullscreenRequest,
-      ) => Promise<boolean>
       onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => () => void
       showAuthDialog: (
         request: BrowserShellAuthDialogRequest,
@@ -1158,6 +1274,11 @@ declare global {
       showChooserDialog: (
         request: BrowserShellChooserDialogRequest,
       ) => Promise<BrowserShellChooserDialogResponse>
+      updateChooserDialog: (
+        promptId: string,
+        request: BrowserShellChooserDialogRequest,
+      ) => Promise<boolean>
+      hideChooserDialog: (promptId: string) => Promise<boolean>
       showFileDialog: (
         request: BrowserShellFileDialogRequest,
       ) => Promise<BrowserShellFileDialogResponse>
@@ -1206,6 +1327,15 @@ declare global {
         saveGroup: (groupId: number) => Promise<unknown>
         openSavedGroup: (request: NativeBrowserOpenSavedGroupRequest) => Promise<unknown>
         removeSavedGroup: (request: NativeBrowserSavedGroupRequest) => Promise<boolean>
+        getCredentialSuggestions: (
+          request: NativeBrowserCredentialSuggestionsRequest,
+        ) => Promise<NativeBrowserCredentialSuggestionsResponse>
+        chooseCredential: (
+          request: NativeBrowserCredentialChooseRequest,
+        ) => Promise<NativeBrowserCredentialChooseResponse>
+        fillCredential: (
+          request: NativeBrowserCredentialFillRequest,
+        ) => Promise<NativeBrowserCredentialFillResponse>
       }
       extensions: {
         list: () => Promise<unknown[]>
@@ -1238,6 +1368,12 @@ declare global {
         inspectPopup: (
           request?: BrowserShellExtensionActionInspectPopupRequest,
         ) => Promise<BrowserShellExtensionActionInspectPopupResponse>
+        setPinned: (
+          request: BrowserShellExtensionActionSetPinnedRequest,
+        ) => Promise<BrowserShellExtensionActionSetPinnedResponse>
+        showMenu: (
+          request: BrowserShellExtensionActionMenuShowRequest,
+        ) => Promise<BrowserShellExtensionActionMenuShowResponse>
         showContextMenu: (
           request: BrowserShellExtensionActionContextMenuShowRequest,
         ) => Promise<BrowserShellExtensionActionContextMenuShowResponse>
@@ -1279,6 +1415,10 @@ declare global {
       showBookmarkContextMenu: (
         request: BookmarkContextMenuShowRequest,
       ) => Promise<BookmarkContextMenuShowResponse>
+      showBookmarkOverflowMenu: (
+        request: BookmarkOverflowMenuShowRequest,
+      ) => Promise<BookmarkOverflowMenuShowResponse>
+      hideBookmarkOverflowMenu: () => Promise<boolean>
 
       showSiteMenu: (request: SiteMenuShowRequest) => Promise<SiteMenuShowResponse>
       showSiteCertificatePanel: (
@@ -1385,6 +1525,7 @@ declare global {
         clearTestActionLog: () => Promise<void>
         onDownloadUpdated: (callback: (download: DownloadRecord) => void) => () => void
         onDownloadRemoved: (callback: (payload: { id: string }) => void) => () => void
+        onDownloadEvent: (callback: (payload: DownloadsEventPayload) => void) => () => void
         onNativeCleared: (callback: () => void) => () => void
         onNativeViewAll: (callback: () => void) => () => void
         onNativePopoverClosed: (callback: () => void) => () => void
@@ -1464,6 +1605,9 @@ declare global {
       chatTurnStart: (request: BrowserShellChatTurnStartRequest) => Promise<BrowserShellChatTurnStartResponse>
       chatTurnContinue: (request: BrowserShellChatTurnContinueRequest) => Promise<BrowserShellChatTurnContinueResponse>
       chatTurnResume: (request: BrowserShellChatTurnResumeRequest) => Promise<BrowserShellChatTurnResumeResponse>
+      chatTurnSubscribe: (request: BrowserShellChatTurnSubscribeRequest) => Promise<BrowserShellChatTurnSubscribeResponse>
+      chatTurnUnsubscribe: (request: BrowserShellChatTurnSubscribeRequest) => void
+      chatTurnActiveForConversation: (request: BrowserShellChatTurnActiveForConversationRequest) => Promise<BrowserShellChatTurnActiveForConversationResponse>
       chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => Promise<BrowserShellChatTurnHydrateResponse>
       chatTurnCancel: (request: BrowserShellChatTurnCancelRequest) => void
       chatTurnSteer: (request: BrowserShellChatTurnSteerRequest) => Promise<BrowserShellChatTurnSteerResponse>
@@ -1587,5 +1731,6 @@ declare global {
     muted?: boolean
     mediaCapture?: unknown
     topEdgeColor?: string | null
+    metadata?: unknown
   }
 }

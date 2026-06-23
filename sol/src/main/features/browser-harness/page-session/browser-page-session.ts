@@ -183,8 +183,8 @@ export class BrowserPageSession {
     const offsetX = target?.offsetX ?? 0
     const offsetY = target?.offsetY ?? 0
 
-    if (action === 'click' || action === 'dblclick') {
-      const prep = valueRecord(await runHelper(action === 'click' ? 'clickPrep' : 'dblclickPrep'))
+    if (action === 'click' || action === 'dblclick' || action === 'hover') {
+      const prep = valueRecord(await runHelper(action === 'dblclick' ? 'dblclickPrep' : action === 'hover' ? 'hoverPrep' : 'clickPrep'))
       if (prep.ok !== true) return prep
       const point = valueRecord(prep.point)
       const x = offsetX + Number(point.x)
@@ -200,8 +200,41 @@ export class BrowserPageSession {
       }
       if (action === 'dblclick') {
         await this.dispatchDoubleClick({ x, y })
+      } else if (action === 'hover') {
+        await this.dispatchMouseMove({ x, y })
       } else {
         await this.dispatchMouseClick({ x, y })
+      }
+      return prep
+    }
+    if (action === 'fill' || action === 'clear' || action === 'replaceText') {
+      const prep = valueRecord(await runHelper('fillPrep'))
+      if (prep.ok !== true) return prep
+      const point = valueRecord(prep.point)
+      const x = offsetX + Number(point.x)
+      const y = offsetY + Number(point.y)
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        return {
+          ...prep,
+          ok: false,
+          error: typeof prep.error === 'string'
+            ? prep.error
+            : 'element does not have a clickable bounding box',
+        }
+      }
+      // Use native input for replacement so Slate/ProseMirror/Discord-style
+      // editors observe real focus, selection, beforeinput/input, and text
+      // insertion instead of an unsafe DOM textContent/value assignment.
+      await this.dispatchMouseClick({ x, y })
+      await this.dispatchKeypress({
+        key: 'A',
+        modifiers: [process.platform === 'darwin' ? 'meta' : 'control'],
+      })
+      const value = action === 'clear' ? '' : String(payload.value ?? '')
+      if (value) {
+        await this.insertText(value)
+      } else {
+        await this.dispatchKeypress({ key: 'Backspace', modifiers: [] })
       }
       return prep
     }

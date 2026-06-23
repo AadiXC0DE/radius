@@ -201,6 +201,8 @@ export interface PiOAuthProviderLoginOptions {
   signal?: AbortSignal
   timeoutMs?: number
   onAuth?: (info: OAuthAuthInfo) => void
+  onDeviceCode?: (info: { userCode: string; verificationUri: string }) => void
+  openDeviceCodeInBrowser?: boolean
   onProgress?: (message: string) => void
   onPrompt?: (prompt: OAuthPrompt) => Promise<string>
 }
@@ -1160,6 +1162,33 @@ export async function ensurePiProviderAuthConfig(
     prioritizeRecordEntry<PiAuthCredential>(auth, providerId, {
       type: 'api_key',
       key: '',
+    }),
+    authPath,
+  )
+  return authPath
+}
+
+export async function savePiProviderApiKey(
+  providerId: PiInferenceProviderId,
+  apiKey: string,
+  authPath = getPiAuthPath(),
+): Promise<string> {
+  const trimmedApiKey = apiKey.trim()
+  if (!trimmedApiKey) {
+    throw new Error('Paste an API key to continue.')
+  }
+
+  const provider = getPiInferenceProviderDefinition(providerId)
+  const acceptsPastedApiKey = provider.authKind === 'api-key' || providerId === PI_ANTHROPIC_PROVIDER_ID
+  if (!acceptsPastedApiKey) {
+    throw new Error(`${provider.shortLabel} does not accept a pasted API key.`)
+  }
+
+  const auth = await readPiAuthFile(authPath)
+  await writePiAuthFile(
+    prioritizeRecordEntry<PiAuthCredential>(auth, providerId, {
+      type: 'api_key',
+      key: trimmedApiKey,
     }),
     authPath,
   )
@@ -2424,10 +2453,16 @@ export async function loginToPiOAuthProvider(
     // Device-code providers (GitHub Copilot) report the verification URL and
     // user code here instead of onAuth.
     onDeviceCode: (info) => {
-      handleAuthInfo({
-        url: info.verificationUri,
-        instructions: `Enter code: ${info.userCode}`,
+      options.onDeviceCode?.({
+        userCode: info.userCode,
+        verificationUri: info.verificationUri,
       })
+      if (options.openDeviceCodeInBrowser !== false) {
+        handleAuthInfo({
+          url: info.verificationUri,
+          instructions: `Enter code: ${info.userCode}`,
+        })
+      }
     },
     onSelect: async (prompt) => {
       const onPrompt = options.onPrompt

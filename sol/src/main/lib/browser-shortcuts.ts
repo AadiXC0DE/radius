@@ -7,7 +7,10 @@ import {
   type BrowserShortcutId,
   type BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
-import { findHostBrowserShellWindow, isBrowserShellWindow } from '@main/lib/browser-shell-windows'
+import {
+  findHostBrowserShellWindow,
+  getFocusedBrowserShellWindow,
+} from '@main/lib/browser-shell-windows'
 import { logShortcutDebug, shouldLogShortcutDebug } from '@main/lib/shortcut-debug'
 import {
   clearShortcutRegistrationStatuses,
@@ -140,8 +143,7 @@ function unregisterAll(): void {
 }
 
 function isFocusedBrowserShellWindow(): boolean {
-  const focused = BrowserWindow.getFocusedWindow()
-  return !!(focused && isBrowserShellWindow(focused.id))
+  return Boolean(getFocusedBrowserShellWindow())
 }
 
 function unregisterChatPanelEscapeShortcut(): void {
