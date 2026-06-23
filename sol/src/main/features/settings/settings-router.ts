@@ -16,6 +16,7 @@ import {
   cancelAgentAuth,
   connectAgentAuth,
   disconnectAgentAuth,
+  type AgentAuthConnectOptions,
 } from '@main/lib/agent-auth/agent-auth-service'
 import {
   signInToWorkOSAuth,
@@ -409,23 +410,25 @@ async function handleMacNativeActionFailure(action: NativeSettingsAction, error:
   }
 }
 
-export function connectNativeSettingsAgent(agent: unknown): void {
+export function connectNativeSettingsAgent(agent: unknown, options: AgentAuthConnectOptions = {}): void {
   const providerId = parsePiInferenceProviderId(agent)
   const provider = getPiInferenceProviderDefinition(providerId)
   setNativeChatAgentConnectState(providerId, 'running')
   scheduleMacPresenterRefresh()
-  void connectAgentAuth(providerId)
+  void connectAgentAuth(providerId, options)
     .then((result) => {
       setNativeChatAgentConnectState(providerId, result.ok ? 'success' : 'idle')
       scheduleMacPresenterRefresh()
       if (result.canceled) return
-      const focusedWindow = BrowserWindow.getFocusedWindow()
-      void dialog.showMessageBox(focusedWindow ?? undefined, {
-        type: result.ok ? 'info' : 'error',
-        icon: getSolDialogIcon(),
-        message: result.ok ? `${provider.label} connected` : `${provider.label} login failed`,
-        detail: result.message ?? `Complete the ${provider.label} login in your browser.`,
-      }).catch(() => {})
+      if (!options.suppressResultDialog) {
+        const focusedWindow = BrowserWindow.getFocusedWindow()
+        void dialog.showMessageBox(focusedWindow ?? undefined, {
+          type: result.ok ? 'info' : 'error',
+          icon: getSolDialogIcon(),
+          message: result.ok ? `${provider.label} connected` : `${provider.label} login failed`,
+          detail: result.message ?? `Complete the ${provider.label} login in your browser.`,
+        }).catch(() => {})
+      }
       setTimeout(() => {
         setNativeChatAgentConnectState(providerId, 'idle')
         scheduleMacPresenterRefresh()
@@ -434,6 +437,7 @@ export function connectNativeSettingsAgent(agent: unknown): void {
     .catch((error) => {
       setNativeChatAgentConnectState(providerId, 'idle')
       scheduleMacPresenterRefresh()
+      if (options.suppressResultDialog) return
       const focusedWindow = BrowserWindow.getFocusedWindow()
       void dialog
         .showMessageBox(focusedWindow ?? undefined, {

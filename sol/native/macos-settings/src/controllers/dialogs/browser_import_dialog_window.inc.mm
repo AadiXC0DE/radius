@@ -440,11 +440,12 @@
 
   NSImage* promptImage = passwordPromptImagePath.length > 0 ? [[NSImage alloc] initWithContentsOfFile:passwordPromptImagePath] : nil;
   if (promptImage) {
-    NSImageView* promptImageView = [[NSImageView alloc] initWithFrame:NSMakeRect(540, 88, 260, 238)];
+    const CGFloat promptImageWidth = 360.0;
+    NSImageView* promptImageView = [[NSImageView alloc] initWithFrame:NSMakeRect(NSWidth(passwordContent.bounds) - promptImageWidth, 70, promptImageWidth, 330)];
     promptImageView.imageScaling = NSImageScaleProportionallyUpOrDown;
     promptImageView.image = promptImage;
     promptImageView.wantsLayer = YES;
-    promptImageView.layer.cornerRadius = 18.0;
+    promptImageView.layer.cornerRadius = 24.0;
     promptImageView.layer.masksToBounds = YES;
     [passwordContent addSubview:promptImageView];
   }

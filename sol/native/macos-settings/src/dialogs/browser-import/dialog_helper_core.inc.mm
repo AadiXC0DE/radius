@@ -67,6 +67,8 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
 - (BOOL)showOverwriteConfirmationWithProfileNames:(NSArray<NSString*>*)profileNames
                                           inPanel:(NSPanel*)panel
                                     targetAppName:(NSString*)targetAppName;
+- (void)refreshEmbeddedNuxNavigation;
+- (NSButton*)currentEmbeddedNuxForwardButton;
 @end
 
 @implementation BrowserImportDialogHelper
@@ -92,6 +94,35 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
   _arcSpaceCheckboxes = [NSMutableDictionary dictionary];
   _profileSelectionCheckboxes = [NSMutableDictionary dictionary];
   return self;
+}
+
+- (void)refreshEmbeddedNuxNavigation {
+  if (!self.embeddedInNux) return;
+  SolNuxWindowController* nuxController = [SolNuxWindowController sharedController];
+  [nuxController setEmbeddedImportForwardActionButton:[self currentEmbeddedNuxForwardButton]];
+}
+
+- (NSButton*)primaryReturnButtonInView:(NSView*)view {
+  if (!view || view.hidden || view.alphaValue <= 0.01) return nil;
+
+  NSArray<NSView*>* subviews = view.subviews;
+  for (NSInteger index = (NSInteger)subviews.count - 1; index >= 0; index -= 1) {
+    NSButton* nestedButton = [self primaryReturnButtonInView:subviews[(NSUInteger)index]];
+    if (nestedButton) return nestedButton;
+  }
+
+  if (![view isKindOfClass:NSButton.class]) return nil;
+  NSButton* button = (NSButton*)view;
+  return [button.title containsString:@"↩"] ? button : nil;
+}
+
+- (NSButton*)currentEmbeddedNuxForwardButton {
+  if (self.importContent && self.currentImportStepContent == self.importContent) return nil;
+  if (self.currentImportStepContent) {
+    NSButton* currentButton = [self primaryReturnButtonInView:self.currentImportStepContent];
+    if (currentButton) return currentButton;
+  }
+  return self.nextButton;
 }
 
 - (void)registerBrowserCard:(NSButton*)card
@@ -209,6 +240,7 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
   }
   self.nextButton.enabled = hasSelection;
   self.nextButton.alphaValue = hasSelection ? 1.0 : 0.42;
+  [self refreshEmbeddedNuxNavigation];
 }
 
 - (NSString*)profileButtonTitleForBrowserId:(NSString*)browserId {
@@ -294,6 +326,7 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
     modal.layer.opacity = 1.0;
     modal.layer.transform = CATransform3DIdentity;
   }
+  [self refreshEmbeddedNuxNavigation];
   if (!animated) return;
 
   CFTimeInterval duration = 0.22;
@@ -326,6 +359,10 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
     modalOpacity.timingFunction = timing;
     [modal.layer addAnimation:modalOpacity forKey:@"browser-import-overlay-modal-opacity-in"];
   }
+
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((duration + 0.04) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [self refreshEmbeddedNuxNavigation];
+  });
 }
 
 - (void)hideImportOverlay:(NSView*)overlay
@@ -339,6 +376,7 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
   if (!animated) {
     overlay.hidden = YES;
     overlay.alphaValue = 1.0;
+    [self refreshEmbeddedNuxNavigation];
     if (completion) completion();
     return;
   }
@@ -371,6 +409,7 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
         modal.layer.opacity = 1.0;
         modal.layer.transform = CATransform3DIdentity;
       }
+      [self refreshEmbeddedNuxNavigation];
       if (completion) completion();
     }];
 }
@@ -399,6 +438,7 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
       view.hidden = YES;
       [self resetImportStepLayer:view];
     }
+    [self refreshEmbeddedNuxNavigation];
     return;
   }
 
@@ -452,5 +492,7 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
       }
       [self resetImportStepLayer:view];
     }
+    [self refreshEmbeddedNuxNavigation];
   });
+  [self refreshEmbeddedNuxNavigation];
 }

@@ -134,6 +134,9 @@ export type NativeNuxWindowUpdate = {
   email?: string
   busy?: boolean
   error?: string
+  subscriptionDeviceCode?: string
+  subscriptionDeviceCodeUrl?: string
+  subscriptionDeviceCodeProvider?: NativeNuxSubscriptionProvider
   assets?: NativeNuxWindowData['assets']
 }
 

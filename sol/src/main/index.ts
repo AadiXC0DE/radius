@@ -967,6 +967,24 @@ async function handleNativeNuxApiKeyConnect(action: Extract<NativeNuxAction, { t
   }
 }
 
+function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { type: 'connect-subscription' }>): void {
+  const bridge = createMacNativeSettingsBridge()
+  connectNativeSettingsAgent(action.provider, {
+    suppressInstructionDialog: true,
+    suppressResultDialog: true,
+    onDeviceCode: (info) => {
+      const updated = bridge.updateNuxWindow({
+        phase: 'subscription',
+        subscriptionDeviceCode: info.userCode,
+        subscriptionDeviceCodeUrl: info.verificationUri,
+        subscriptionDeviceCodeProvider: action.provider,
+        assets: nativeNuxAssets(),
+      })
+      if (updated) bridge.focusNuxWindow()
+    },
+  })
+}
+
 async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
   if (action.type === 'start-auth') {
@@ -1022,7 +1040,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   }
 
   if (action.type === 'connect-subscription') {
-    connectNativeSettingsAgent(action.provider)
+    handleNativeNuxSubscriptionConnect(action)
     return
   }
 

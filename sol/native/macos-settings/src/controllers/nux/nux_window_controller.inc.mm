@@ -28,7 +28,6 @@ static const CGFloat SolNuxAuthFormWidth = 344.0;
 
 typedef struct {
   NSRect titleFrame;
-  NSRect descriptionFrame;
   NSRect emailFrame;
   NSRect passwordFrame;
   NSRect confirmFrame;
@@ -64,13 +63,10 @@ static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL s
   SolNuxAuthLayoutMetrics metrics = {};
 
   CGFloat formX = floor((NSWidth(paneBounds) - SolNuxAuthFormWidth) / 2.0);
-  CGFloat y = floor((NSHeight(paneBounds) - (signupMode ? 424.0 : 356.0)) / 2.0);
+  CGFloat y = floor((NSHeight(paneBounds) - (signupMode ? 364.0 : 296.0)) / 2.0);
 
   metrics.titleFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 34.0);
-  y += 38.0;
-
-  metrics.descriptionFrame = NSMakeRect(formX + floor((SolNuxAuthFormWidth - 280.0) / 2.0), y, 280.0, 54.0);
-  y += 76.0;
+  y += 54.0;
 
   metrics.emailFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 56.0);
   y += 68.0;
@@ -610,6 +606,42 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   return @"provider";
 }
 
+static NSString* SolNuxProviderLogoForId(NSString* providerId) {
+  NSString* normalizedProviderId = providerId ?: @"";
+  for (NSDictionary<NSString*, NSString*>* provider in [SolNuxSubscriptionProviders() arrayByAddingObjectsFromArray:SolNuxApiKeyProviders()]) {
+    if ([provider[@"provider"] isEqualToString:normalizedProviderId]) {
+      return provider[@"logo"] ?: @"codex";
+    }
+  }
+  return @"codex";
+}
+
+@interface SolNuxSubscriptionLogoView : NSView
+@property(nonatomic, copy) NSString* logoId;
+- (instancetype)initWithFrame:(NSRect)frame logoId:(NSString*)logoId;
+@end
+
+@implementation SolNuxSubscriptionLogoView
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame logoId:(NSString*)logoId {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.logoId = logoId ?: @"codex";
+  }
+  return self;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  (void)dirtyRect;
+  SolNuxDrawAgentLogo(self.logoId, self.bounds);
+}
+
+@end
+
 @interface SolNuxSubscriptionOptionButton : NSButton
 @property(nonatomic, strong) NSTrackingArea* trackingArea;
 @property(nonatomic, copy) NSString* logoId;
@@ -874,7 +906,9 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
 @property(nonatomic, strong) FlippedView* sceneView;
 @property(nonatomic, strong) FlippedView* currentSceneContainer;
 @property(nonatomic, weak) FlippedView* embeddedImportContentView;
+@property(nonatomic, weak) NSButton* embeddedImportForwardActionButton;
 @property(nonatomic, strong) NSTimer* splashTimer;
+@property(nonatomic, strong) NSTimer* introTimer;
 @property(nonatomic, strong) NSTimer* cardFrameTimer;
 @property(nonatomic, strong) NSTimer* readingCardTimer;
 @property(nonatomic, strong) NSTimer* stampTimer;
@@ -900,8 +934,13 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
 @property(nonatomic, strong) NSMutableDictionary<NSString*, SolNuxSubscriptionOptionButton*>* subscriptionOptionButtons;
 @property(nonatomic, copy) NSString* selectedSubscriptionProvider;
 @property(nonatomic, copy) NSString* selectedApiKeyProvider;
+@property(nonatomic, copy) NSString* subscriptionDeviceCode;
+@property(nonatomic, copy) NSString* subscriptionDeviceCodeUrl;
+@property(nonatomic, copy) NSString* subscriptionDeviceCodeProvider;
 @property(nonatomic, assign) BOOL subscriptionApiKeyMode;
 @property(nonatomic, strong) NSButton* subscriptionNextButton;
+@property(nonatomic, strong) ModalScrimView* subscriptionDeviceCodeOverlay;
+@property(nonatomic, strong) FlippedView* subscriptionDeviceCodeModal;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, SolNuxDefaultBrowserOptionButton*>* defaultBrowserOptionButtons;
 @property(nonatomic, copy) NSString* selectedDefaultBrowserChoice;
 @property(nonatomic, strong) NSButton* defaultBrowserNextButton;
@@ -911,7 +950,6 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
 @property(nonatomic, strong) NSTextField* apiKeyErrorLabel;
 @property(nonatomic, strong) NSView* authFormPane;
 @property(nonatomic, strong) NSTextField* authTitleLabel;
-@property(nonatomic, strong) NSTextField* authDescriptionLabel;
 @property(nonatomic, strong) NSView* authEmailHost;
 @property(nonatomic, strong) NSView* authPasswordHost;
 @property(nonatomic, strong) NSView* authConfirmHost;
@@ -942,19 +980,29 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
 - (NSArray<NSString*>*)cardOpeningFramePaths;
 - (void)resetPostcardAnimationState;
 - (void)animateIntroHeadlineRollIn:(NSTextField*)headline;
+- (void)advanceIntroToAuth:(NSTimer*)timer;
 - (void)installWelcomeLetterWiggleAnimation:(NSView*)letterView;
 - (void)fadeLayerForView:(NSView*)view opacity:(CGFloat)opacity duration:(CFTimeInterval)duration delay:(CFTimeInterval)delay key:(NSString*)key;
 - (SolNuxWelcomeLetterView*)welcomeLetterViewForBounds:(NSRect)bounds;
 - (BOOL)renderWelcomeSceneFromAuthContinuityIfPossible;
 - (void)addBottomNavigationToScene:(FlippedView*)scene;
 - (void)refreshBottomNavigationState;
+- (BOOL)shouldShowBottomNavigation;
+- (NSButton*)activeForwardActionButton;
+- (void)setEmbeddedImportForwardActionButton:(NSButton*)button;
 - (FlippedView*)installImportContentViewWithSize:(NSSize)contentSize delegate:(id<NSWindowDelegate>)delegate;
 - (BOOL)dismissImportContentAnimated:(BOOL)animated closeWindow:(BOOL)closeWindow;
 - (BOOL)forgetPanelIfPanel:(NSPanel*)panel notifyClose:(BOOL)notifyClose;
 - (void)renderSubscriptionScene;
 - (void)renderDefaultBrowserScene;
+- (void)updateSubscriptionDeviceCode:(NSString*)code url:(NSString*)url provider:(NSString*)provider;
+- (void)copySubscriptionDeviceCode:(id)sender;
+- (void)showSubscriptionDeviceCodeModalAnimated:(BOOL)animated;
+- (void)hideSubscriptionDeviceCodeModalAnimated:(BOOL)animated;
+- (void)dismissSubscriptionDeviceCodeModal:(id)sender;
 - (void)selectSubscriptionProviderId:(NSString*)providerId;
 - (void)updateSubscriptionNextButtonState;
+- (void)skipSubscription:(id)sender;
 - (void)showApiKeyModalForSelectedProvider;
 - (void)hideApiKeyModalAnimated:(BOOL)animated;
 - (BOOL)focusAuthFieldForEvent:(NSEvent*)event;
@@ -1002,6 +1050,7 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   self.subscriptionSceneReached = [requestedPhase isEqualToString:@"subscription"] || [requestedPhase isEqualToString:@"default-browser"];
   self.selectedDefaultBrowserChoice = @"";
   self.defaultBrowserNextButton = nil;
+  [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
 
   if (!self.panel) {
     const CGFloat panelWidth = 1180.0;
@@ -1109,6 +1158,10 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
     return YES;
   }
   if ([phase isEqualToString:@"subscription"]) {
+    NSString* deviceCode = NativeString(DictionaryValue(data, @"subscriptionDeviceCode"), @"");
+    NSString* deviceCodeUrl = NativeString(DictionaryValue(data, @"subscriptionDeviceCodeUrl"), @"");
+    NSString* deviceCodeProvider = NativeString(DictionaryValue(data, @"subscriptionDeviceCodeProvider"), @"");
+    [self updateSubscriptionDeviceCode:deviceCode url:deviceCodeUrl provider:deviceCodeProvider];
     [self renderSubscriptionScene];
     return YES;
   }
@@ -1154,8 +1207,12 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   self.sceneView = nil;
   self.currentSceneContainer = nil;
   self.embeddedImportContentView = nil;
+  self.embeddedImportForwardActionButton = nil;
   self.defaultBrowserNextButton = nil;
   self.selectedDefaultBrowserChoice = @"";
+  self.subscriptionDeviceCodeOverlay = nil;
+  self.subscriptionDeviceCodeModal = nil;
+  [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
   if (!panel) return NO;
   [panel orderOut:nil];
   [panel close];
@@ -1178,6 +1235,7 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
                              resetTimers:YES];
   }
   self.panel.delegate = delegate;
+  self.embeddedImportForwardActionButton = nil;
 
   NSRect bounds = scene.bounds;
   NSRect contentFrame = NSMakeRect(
@@ -1443,6 +1501,8 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
 - (void)invalidateTimers {
   [self.splashTimer invalidate];
   self.splashTimer = nil;
+  [self.introTimer invalidate];
+  self.introTimer = nil;
   [self.cardFrameTimer invalidate];
   self.cardFrameTimer = nil;
   [self.readingCardTimer invalidate];
@@ -1601,25 +1661,72 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   return self.readingCardStep >= 3 && stampReady && !self.importStartRequested;
 }
 
+- (BOOL)shouldShowBottomNavigation {
+  NSString* phase = self.phase ?: @"";
+  return [phase isEqualToString:@"postcard"]
+         || [phase isEqualToString:@"import"]
+         || [phase isEqualToString:@"subscription"]
+         || [phase isEqualToString:@"default-browser"];
+}
+
+- (NSButton*)visiblePrimaryReturnButtonInView:(NSView*)view {
+  if (!view || view.hidden || view.alphaValue <= 0.01) return nil;
+  if (view.layer && view.layer.opacity <= 0.01) return nil;
+
+  NSArray<NSView*>* subviews = view.subviews;
+  for (NSInteger index = (NSInteger)subviews.count - 1; index >= 0; index -= 1) {
+    NSButton* nestedButton = [self visiblePrimaryReturnButtonInView:subviews[(NSUInteger)index]];
+    if (nestedButton) return nestedButton;
+  }
+
+  if (![view isKindOfClass:NSButton.class]) return nil;
+  NSButton* button = (NSButton*)view;
+  return [button.title containsString:@"↩"] ? button : nil;
+}
+
+- (NSButton*)activeForwardActionButton {
+  NSString* phase = self.phase ?: @"";
+  if ([phase isEqualToString:@"import"] && self.embeddedImportContentView) {
+    return self.embeddedImportForwardActionButton ?: [self visiblePrimaryReturnButtonInView:self.embeddedImportContentView];
+  }
+  if ([phase isEqualToString:@"subscription"]) {
+    NSButton* modalButton = [self visiblePrimaryReturnButtonInView:self.apiKeyOverlay];
+    return modalButton ?: self.subscriptionNextButton;
+  }
+  if ([phase isEqualToString:@"default-browser"]) {
+    return self.defaultBrowserNextButton;
+  }
+  return nil;
+}
+
 - (BOOL)canNavigateBackward {
   NSString* phase = self.phase ?: @"";
-  if ([phase isEqualToString:@"splash"]) return NO;
-  if ([phase isEqualToString:@"auth"]) return !self.authBusy;
-  return phase.length > 0;
+  if (![self shouldShowBottomNavigation]) return NO;
+  if ([phase isEqualToString:@"postcard"] || [phase isEqualToString:@"import"]) return NO;
+  return [phase isEqualToString:@"subscription"] || [phase isEqualToString:@"default-browser"];
 }
 
 - (BOOL)canNavigateForward {
   NSString* phase = self.phase ?: @"";
-  if ([phase isEqualToString:@"splash"] || [phase isEqualToString:@"intro"]) return YES;
+  if (![self shouldShowBottomNavigation]) return NO;
   if ([phase isEqualToString:@"postcard"]) return [self postcardForwardReady];
-  if ([phase isEqualToString:@"import"]) return self.subscriptionSceneReached && self.embeddedImportContentView == nil;
-  if ([phase isEqualToString:@"subscription"]) return YES;
-  if ([phase isEqualToString:@"default-browser"]) return (self.selectedDefaultBrowserChoice ?: @"").length > 0;
+  if ([phase isEqualToString:@"import"]) {
+    NSButton* importForwardButton = [self activeForwardActionButton];
+    if (importForwardButton) return importForwardButton.enabled;
+    return self.subscriptionSceneReached && self.embeddedImportContentView == nil;
+  }
+  NSButton* actionButton = [self activeForwardActionButton];
+  if (actionButton) return actionButton.enabled;
   return NO;
 }
 
 - (void)addBottomNavigationToScene:(FlippedView*)scene {
   if (!scene) return;
+  if (![self shouldShowBottomNavigation]) {
+    self.navigationBackButton = nil;
+    self.navigationForwardButton = nil;
+    return;
+  }
 
   NSImage* arrowImage = self.navigationArrowImage;
   if (!arrowImage) return;
@@ -1650,7 +1757,17 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   [self refreshBottomNavigationState];
 }
 
+- (void)setEmbeddedImportForwardActionButton:(NSButton*)button {
+  _embeddedImportForwardActionButton = button;
+  [self refreshBottomNavigationState];
+}
+
 - (void)refreshBottomNavigationState {
+  BOOL shouldShowNavigation = [self shouldShowBottomNavigation];
+  self.navigationBackButton.hidden = !shouldShowNavigation;
+  self.navigationForwardButton.hidden = !shouldShowNavigation;
+  if (!shouldShowNavigation) return;
+
   BOOL backEnabled = [self canNavigateBackward];
   self.navigationBackButton.enabled = backEnabled;
   self.navigationBackButton.toolTip = backEnabled ? @"Back" : @"Back unavailable";
@@ -1717,6 +1834,19 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   }
 
   [self addBottomNavigationToScene:scene];
+
+  self.introTimer = [NSTimer scheduledTimerWithTimeInterval:1.65
+                                                     target:self
+                                                   selector:@selector(advanceIntroToAuth:)
+                                                   userInfo:nil
+                                                    repeats:NO];
+}
+
+- (void)advanceIntroToAuth:(NSTimer*)timer {
+  (void)timer;
+  self.introTimer = nil;
+  if (![self.phase isEqualToString:@"intro"]) return;
+  [self renderAuthFormSceneWithMode:@"signup" email:@"" error:@"" busy:NO];
 }
 
 - (void)animateIntroHeadlineRollIn:(NSTextField*)headline {
@@ -1925,7 +2055,6 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   void (^applyFrames)(BOOL useAnimator) = ^(BOOL useAnimator) {
     if (useAnimator) {
       self.authTitleLabel.animator.frame = layout.titleFrame;
-      self.authDescriptionLabel.animator.frame = layout.descriptionFrame;
       self.authEmailHost.animator.frame = layout.emailFrame;
       self.authPasswordHost.animator.frame = layout.passwordFrame;
       self.authConfirmHost.animator.frame = layout.confirmFrame;
@@ -1941,7 +2070,6 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
       self.authConfirmHost.animator.alphaValue = signupMode ? visibleConfirmAlpha : 0.0;
     } else {
       self.authTitleLabel.frame = layout.titleFrame;
-      self.authDescriptionLabel.frame = layout.descriptionFrame;
       self.authEmailHost.frame = layout.emailFrame;
       self.authPasswordHost.frame = layout.passwordFrame;
       self.authConfirmHost.frame = layout.confirmFrame;
@@ -2071,13 +2199,6 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   self.authTitleLabel = SolNuxLabel(SolNuxDisplayText(SolNuxAuthTitleText(self.authSignupMode)), layout.titleFrame, SolNuxDisplayFont(26.0, NSFontWeightRegular), HexColor(0x232323), NSTextAlignmentCenter);
   self.authTitleLabel.maximumNumberOfLines = 1;
   [formPane addSubview:self.authTitleLabel];
-
-  self.authDescriptionLabel = [NSTextField wrappingLabelWithString:@"Use accounts to sync tabs. They're accessible only to you, encrypted and secure. Learn more about how seriously we take privacy."];
-  self.authDescriptionLabel.frame = layout.descriptionFrame;
-  self.authDescriptionLabel.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular];
-  self.authDescriptionLabel.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.58];
-  self.authDescriptionLabel.alignment = NSTextAlignmentCenter;
-  [formPane addSubview:self.authDescriptionLabel];
 
   self.authEmailField = [self authTextFieldWithFrame:layout.emailFrame placeholder:@"Email" secure:NO parent:formPane];
   self.authEmailHost = self.authEmailField.superview;
@@ -2384,6 +2505,177 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   [self addBottomNavigationToScene:scene];
 }
 
+- (void)updateSubscriptionDeviceCode:(NSString*)code url:(NSString*)url provider:(NSString*)provider {
+  self.subscriptionDeviceCode = code ?: @"";
+  self.subscriptionDeviceCodeUrl = url ?: @"";
+  self.subscriptionDeviceCodeProvider = provider ?: @"";
+  if (self.subscriptionDeviceCodeProvider.length > 0) {
+    self.selectedSubscriptionProvider = self.subscriptionDeviceCodeProvider;
+  }
+}
+
+- (void)copySubscriptionDeviceCode:(id)sender {
+  if (![sender isKindOfClass:NSButton.class]) return;
+  NSButton* button = (NSButton*)sender;
+  NSString* code = self.subscriptionDeviceCode ?: @"";
+  if (code.length == 0) return;
+
+  [[NSPasteboard generalPasteboard] clearContents];
+  [[NSPasteboard generalPasteboard] setString:code forType:NSPasteboardTypeString];
+
+  NSString* originalTitle = button.title ?: code;
+  button.title = @"Copied!";
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if ([button.superview isDescendantOf:self.panel.contentView]) {
+      button.title = originalTitle;
+    }
+  });
+}
+
+- (void)showSubscriptionDeviceCodeModalAnimated:(BOOL)animated {
+  NSString* code = self.subscriptionDeviceCode ?: @"";
+  if (code.length == 0) return;
+  [self.subscriptionDeviceCodeOverlay removeFromSuperview];
+
+  NSView* parentView = self.currentSceneContainer ?: self.sceneView;
+  if (!parentView) return;
+
+  NSString* provider = self.subscriptionDeviceCodeProvider.length > 0 ? self.subscriptionDeviceCodeProvider : @"github-copilot";
+  ModalScrimView* overlay = [[ModalScrimView alloc] initWithFrame:parentView.bounds];
+  overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  overlay.wantsLayer = YES;
+  overlay.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.30].CGColor;
+  overlay.alphaValue = animated ? 0.0 : 1.0;
+  [parentView addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
+  self.subscriptionDeviceCodeOverlay = overlay;
+
+  const CGFloat modalWidth = 430.0;
+  const CGFloat modalHeight = 304.0;
+  FlippedView* modal = [[FlippedView alloc] initWithFrame:NSMakeRect(floor((NSWidth(overlay.bounds) - modalWidth) / 2.0),
+                                                            floor((NSHeight(overlay.bounds) - modalHeight) / 2.0),
+                                                            modalWidth,
+                                                            modalHeight)];
+  modal.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+  modal.wantsLayer = YES;
+  modal.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  modal.layer.cornerRadius = 14.0;
+  modal.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.20].CGColor;
+  modal.layer.shadowOpacity = 1.0;
+  modal.layer.shadowRadius = 22.0;
+  modal.layer.shadowOffset = NSMakeSize(0.0, -8.0);
+  modal.alphaValue = animated ? 0.0 : 1.0;
+  [overlay addSubview:modal];
+  self.subscriptionDeviceCodeModal = modal;
+
+  SolNuxSubscriptionLogoView* logoView = [[SolNuxSubscriptionLogoView alloc] initWithFrame:NSMakeRect(28.0, 28.0, 50.0, 50.0)
+                                                                                    logoId:SolNuxProviderLogoForId(provider)];
+  [modal addSubview:logoView];
+
+  NSString* providerLabel = SolNuxProviderLabelForId(provider);
+  NSTextField* title = SolNuxLabel([NSString stringWithFormat:@"%@ login", providerLabel],
+    NSMakeRect(94.0, 29.0, modalWidth - 146.0, 26.0),
+    [NSFont systemFontOfSize:19.0 weight:NSFontWeightSemibold],
+    HexColor(0x242629),
+    NSTextAlignmentLeft);
+  title.maximumNumberOfLines = 1;
+  [modal addSubview:title];
+
+  NSTextField* body = [NSTextField wrappingLabelWithString:@"Copy this code into GitHub to finish connecting."];
+  body.frame = NSMakeRect(94.0, 58.0, modalWidth - 146.0, 40.0);
+  body.font = [NSFont systemFontOfSize:13.5 weight:NSFontWeightRegular];
+  body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
+  [modal addSubview:body];
+
+  NSButton* closeButton = [NSButton buttonWithTitle:@"" target:self action:@selector(dismissSubscriptionDeviceCodeModal:)];
+  closeButton.bordered = NO;
+  closeButton.focusRingType = NSFocusRingTypeNone;
+  if (@available(macOS 11.0, *)) {
+    closeButton.image = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Close"];
+    closeButton.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:12.0 weight:NSFontWeightMedium];
+    closeButton.contentTintColor = [[NSColor blackColor] colorWithAlphaComponent:0.42];
+  } else {
+    closeButton.title = @"×";
+    closeButton.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightMedium];
+    closeButton.contentTintColor = [[NSColor blackColor] colorWithAlphaComponent:0.42];
+  }
+  closeButton.frame = NSMakeRect(modalWidth - 42.0, 20.0, 24.0, 24.0);
+  [modal addSubview:closeButton];
+
+  NSButton* codeButton = [NSButton buttonWithTitle:code target:self action:@selector(copySubscriptionDeviceCode:)];
+  codeButton.frame = NSMakeRect(28.0, 116.0, modalWidth - 56.0, 66.0);
+  codeButton.bordered = NO;
+  codeButton.focusRingType = NSFocusRingTypeNone;
+  codeButton.font = [NSFont monospacedSystemFontOfSize:28.0 weight:NSFontWeightBold];
+  codeButton.alignment = NSTextAlignmentCenter;
+  codeButton.wantsLayer = YES;
+  codeButton.layer.cornerRadius = 12.0;
+  codeButton.layer.backgroundColor = HexColor(0xF7F9FC).CGColor;
+  codeButton.layer.borderWidth = 1.0;
+  codeButton.layer.borderColor = HexColor(0xBFD0FF).CGColor;
+  codeButton.contentTintColor = HexColor(0x1D1D1F);
+  codeButton.toolTip = @"Click to copy code";
+  [modal addSubview:codeButton];
+
+  NSTextField* copyHint = SolNuxLabel(@"Click the code to copy it",
+    NSMakeRect(28.0, 194.0, modalWidth - 56.0, 22.0),
+    [NSFont systemFontOfSize:13.5 weight:NSFontWeightMedium],
+    HexColor(0x2F6BFF),
+    NSTextAlignmentCenter);
+  copyHint.maximumNumberOfLines = 1;
+  [modal addSubview:copyHint];
+
+  if (self.subscriptionDeviceCodeUrl.length > 0) {
+    NSTextField* urlHint = [NSTextField wrappingLabelWithString:self.subscriptionDeviceCodeUrl];
+    urlHint.frame = NSMakeRect(28.0, 232.0, modalWidth - 56.0, 34.0);
+    urlHint.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightRegular];
+    urlHint.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.42];
+    urlHint.alignment = NSTextAlignmentCenter;
+    [modal addSubview:urlHint];
+  }
+
+  if (animated) {
+    [NSAnimationContext
+      runAnimationGroup:^(NSAnimationContext* context) {
+        context.duration = 0.18;
+        context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        overlay.animator.alphaValue = 1.0;
+        modal.animator.alphaValue = 1.0;
+      }
+      completionHandler:nil];
+  }
+}
+
+- (void)hideSubscriptionDeviceCodeModalAnimated:(BOOL)animated {
+  ModalScrimView* overlay = self.subscriptionDeviceCodeOverlay;
+  if (!overlay) return;
+
+  void (^removeOverlay)(void) = ^{
+    [overlay removeFromSuperview];
+    if (self.subscriptionDeviceCodeOverlay == overlay) {
+      self.subscriptionDeviceCodeOverlay = nil;
+      self.subscriptionDeviceCodeModal = nil;
+    }
+  };
+
+  if (!animated) {
+    removeOverlay();
+    return;
+  }
+
+  [NSAnimationContext
+    runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = 0.14;
+      context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+      overlay.animator.alphaValue = 0.0;
+    }
+    completionHandler:removeOverlay];
+}
+
+- (void)dismissSubscriptionDeviceCodeModal:(id)sender {
+  (void)sender;
+  [self hideSubscriptionDeviceCodeModalAnimated:YES];
+}
+
 - (void)renderSubscriptionScene {
   self.subscriptionSceneReached = YES;
   [self.apiKeyOverlay removeFromSuperview];
@@ -2391,6 +2683,7 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   self.apiKeyModal = nil;
   self.apiKeyField = nil;
   self.apiKeyErrorLabel = nil;
+  [self hideSubscriptionDeviceCodeModalAnimated:NO];
 
   FlippedView* scene = [self sceneContainerForPhase:@"subscription"
                                            animated:[self shouldAnimateToPhase:@"subscription"]
@@ -2439,23 +2732,17 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   title.frame = NSMakeRect(34.0, 40.0, leftWidth - 68.0, 34.0);
   [card addSubview:title];
 
-  NSTextField* body = [NSTextField wrappingLabelWithString:apiKeyMode
-                                                             ? @"Choose an API key provider, then paste your key so Sol can start coding with your agent account. You can add more later in settings."
-                                                             : @"Connect the subscriptions you already use so Sol can start coding with your agent accounts. You can add more later in settings."];
+  NSString* bodyCopy = apiKeyMode
+                         ? @"Choose an API key provider, then paste your key so Sol can start coding with your agent account. You can add more later in settings."
+                         : @"Connect the subscriptions you already use so Sol can start coding with your agent accounts. You can add more later in settings.";
+  NSTextField* body = [NSTextField wrappingLabelWithString:bodyCopy];
   body.font = [NSFont systemFontOfSize:15.0];
   body.textColor = [NSColor secondaryLabelColor];
   body.preferredMaxLayoutWidth = leftWidth - 84.0;
   body.frame = NSMakeRect(34.0, 89.0, leftWidth - 84.0, 58.0);
   [card addSubview:body];
 
-  NSScrollView* agentScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(34.0, 154.0, 492.0, 300.0)];
-  agentScroll.drawsBackground = NO;
   NSArray<NSDictionary<NSString*, NSString*>*>* providers = apiKeyMode ? SolNuxApiKeyProviders() : SolNuxSubscriptionProviders();
-  agentScroll.hasVerticalScroller = providers.count > 6;
-  agentScroll.autohidesScrollers = YES;
-  agentScroll.borderType = NSNoBorder;
-  [card addSubview:agentScroll];
-
   NSMutableSet<NSString*>* providerIds = [NSMutableSet setWithCapacity:providers.count];
   for (NSDictionary<NSString*, NSString*>* provider in providers) {
     NSString* providerId = provider[@"provider"] ?: @"";
@@ -2471,6 +2758,13 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
     selectedProvider = @"";
   }
   self.subscriptionOptionButtons = [NSMutableDictionary dictionaryWithCapacity:providers.count];
+
+  NSScrollView* agentScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(34.0, 154.0, 492.0, 300.0)];
+  agentScroll.drawsBackground = NO;
+  agentScroll.hasVerticalScroller = providers.count > 6;
+  agentScroll.autohidesScrollers = YES;
+  agentScroll.borderType = NSNoBorder;
+  [card addSubview:agentScroll];
 
   const CGFloat optionWidth = 240.0;
   const CGFloat optionHeight = 92.0;
@@ -2514,8 +2808,9 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   apiKey.alignment = NSTextAlignmentLeft;
   [card addSubview:apiKey];
 
-  CGFloat nextButtonWidth = apiKeyMode ? 206.0 : 100.0;
-  NSButton* nextButton = [NSButton buttonWithTitle:(apiKeyMode ? @"Connect API Key ↩" : @"Log in ↩") target:self action:@selector(connectSelectedSubscriptionProvider:)];
+  CGFloat nextButtonWidth = apiKeyMode ? 188.0 : 100.0;
+  NSString* nextButtonTitle = apiKeyMode ? @"Connect API Key ↩" : @"Log in ↩";
+  NSButton* nextButton = [NSButton buttonWithTitle:nextButtonTitle target:self action:@selector(connectSelectedSubscriptionProvider:)];
   nextButton.frame = NSMakeRect(leftWidth - 34.0 - nextButtonWidth, 482.0, nextButtonWidth, 38.0);
   nextButton.bordered = NO;
   nextButton.focusRingType = NSFocusRingTypeNone;
@@ -2527,9 +2822,27 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   AdjustTrailingReturnGlyphForButton(nextButton, -1.0);
   [card addSubview:nextButton];
   self.subscriptionNextButton = nextButton;
+
+  if (!apiKeyMode) {
+    const CGFloat skipButtonWidth = 76.0;
+    NSButton* skipButton = [NSButton buttonWithTitle:@"Skip" target:self action:@selector(skipSubscription:)];
+    skipButton.frame = NSMakeRect(NSMinX(nextButton.frame) - 12.0 - skipButtonWidth, 482.0, skipButtonWidth, 38.0);
+    skipButton.bordered = NO;
+    skipButton.focusRingType = NSFocusRingTypeNone;
+    skipButton.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
+    skipButton.wantsLayer = YES;
+    skipButton.layer.cornerRadius = 8.0;
+    skipButton.layer.backgroundColor = HexColor(0xF0F1F3).CGColor;
+    skipButton.contentTintColor = HexColor(0x4E5258);
+    [card addSubview:skipButton];
+  }
+
   [self updateSubscriptionNextButtonState];
 
   [self addBottomNavigationToScene:scene];
+  if (!apiKeyMode && self.subscriptionDeviceCode.length > 0) {
+    [self showSubscriptionDeviceCodeModalAnimated:NO];
+  }
 }
 
 - (void)renderDefaultBrowserScene {
@@ -2538,6 +2851,7 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   self.apiKeyModal = nil;
   self.apiKeyField = nil;
   self.apiKeyErrorLabel = nil;
+  [self hideSubscriptionDeviceCodeModalAnimated:NO];
 
   FlippedView* scene = [self sceneContainerForPhase:@"default-browser"
                                            animated:[self shouldAnimateToPhase:@"default-browser"]
@@ -2985,11 +3299,23 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
     return;
   }
   if ([phase isEqualToString:@"import"]) {
+    NSButton* importForwardButton = [self activeForwardActionButton];
+    if (importForwardButton) {
+      [importForwardButton performClick:sender];
+      [self refreshBottomNavigationState];
+      return;
+    }
     [self renderSubscriptionScene];
     return;
   }
   if ([phase isEqualToString:@"subscription"]) {
-    [self renderDefaultBrowserScene];
+    NSButton* modalButton = [self visiblePrimaryReturnButtonInView:self.apiKeyOverlay];
+    if (modalButton) {
+      [modalButton performClick:sender];
+      [self refreshBottomNavigationState];
+      return;
+    }
+    [self connectSelectedSubscriptionProvider:sender];
     return;
   }
   if ([phase isEqualToString:@"default-browser"]) {
@@ -2998,7 +3324,8 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
 }
 
 - (void)continueFromIntro:(id)sender {
-  [self navigateForward:sender];
+  (void)sender;
+  [self renderAuthFormSceneWithMode:@"signup" email:@"" error:@"" busy:NO];
 }
 
 - (void)toggleAuthMode:(id)sender {
@@ -3101,6 +3428,7 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   BOOL hasSelection = selectedProvider.length > 0;
   self.subscriptionNextButton.enabled = hasSelection;
   self.subscriptionNextButton.alphaValue = hasSelection ? 1.0 : 0.42;
+  [self refreshBottomNavigationState];
 }
 
 - (void)connectSubscriptionProvider:(id)sender {
@@ -3127,14 +3455,22 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
 
 - (void)connectSubscriptionWithApiKey:(id)sender {
   (void)sender;
+  [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
   self.subscriptionApiKeyMode = YES;
   [self renderSubscriptionScene];
 }
 
 - (void)connectSubscriptionWithLogin:(id)sender {
   (void)sender;
+  [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
   self.subscriptionApiKeyMode = NO;
   [self renderSubscriptionScene];
+}
+
+- (void)skipSubscription:(id)sender {
+  (void)sender;
+  [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
+  [self renderDefaultBrowserScene];
 }
 
 - (void)chooseDefaultBrowserOption:(id)sender {

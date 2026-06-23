@@ -72,6 +72,10 @@ test('native settings N-API export surface stays aligned with the TypeScript bri
     'showBrowserImportProgress',
     'showBrowserImportOverwriteConfirmation',
     'closeBrowserImportDialog',
+    'showNuxWindow',
+    'updateNuxWindow',
+    'focusNuxWindow',
+    'closeNuxWindow',
   ]
 
   assert.deepEqual(exportedNames, expectedExports)

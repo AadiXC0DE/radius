@@ -137,7 +137,7 @@ static NSColor* AgentLogoPlateColor(NSString* agentId) {
 
 static NSImage* AgentLogoImage(NSString* agentId) {
   if ([agentId isEqualToString:@"codex"]) {
-    NSImage* assetImage = SettingsAssetImage(@"settings/provider-icons/codex-color.svg");
+    NSImage* assetImage = SettingsAssetImage(@"settings/provider-icons/codex-logo.png");
     if (assetImage) return assetImage;
   }
 

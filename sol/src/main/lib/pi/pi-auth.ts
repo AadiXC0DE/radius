@@ -201,6 +201,7 @@ export interface PiOAuthProviderLoginOptions {
   signal?: AbortSignal
   timeoutMs?: number
   onAuth?: (info: OAuthAuthInfo) => void
+  onDeviceCode?: (info: { userCode: string; verificationUri: string }) => void
   onProgress?: (message: string) => void
   onPrompt?: (prompt: OAuthPrompt) => Promise<string>
 }
@@ -2450,6 +2451,10 @@ export async function loginToPiOAuthProvider(
     // Device-code providers (GitHub Copilot) report the verification URL and
     // user code here instead of onAuth.
     onDeviceCode: (info) => {
+      options.onDeviceCode?.({
+        userCode: info.userCode,
+        verificationUri: info.verificationUri,
+      })
       handleAuthInfo({
         url: info.verificationUri,
         instructions: `Enter code: ${info.userCode}`,

@@ -186,9 +186,9 @@ static NSRect ImportFlowBrowserIconSourceRect(void) {
 
 static NSRect ImportFlowBrowserIconSlotSourceRect(void) {
   NSRect tileRect = ImportFlowBrowserIconSourceRect();
-  CGFloat iconSize = 60.0;
-  return NSMakeRect(NSMidX(tileRect) - iconSize / 2.0,
-                    NSMidY(tileRect) - iconSize / 2.0,
+  CGFloat iconSize = 46.0;
+  return NSMakeRect(NSMidX(tileRect) - iconSize / 2.0 - 28.0,
+                    NSMidY(tileRect) - iconSize / 2.0 - 16.0,
                     iconSize,
                     iconSize);
 }
