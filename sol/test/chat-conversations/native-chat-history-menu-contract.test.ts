@@ -1,0 +1,59 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+function source(path: string): string {
+  return readFileSync(join(process.cwd(), path), 'utf8')
+}
+
+const APPLICATION_MENU_SOURCE = source('src/main/lib/application-menu.ts')
+const MAIN_SOURCE = source('src/main/index.ts')
+const PRELOAD_SOURCE = source('src/preload/lib/browser-shell.ts')
+const TABS_CONTEXT_SOURCE = source('src/renderer/features/tabs/context/tabs-context.tsx')
+const CHAT_HOST_SOURCE = source('src/renderer/features/chat/host/browser-shell-chat-host.tsx')
+const CHAT_INDEX_SYNC_SOURCE = source('src/renderer/features/chat/host/chat-conversation-index-sync.ts')
+const HISTORY_CONTRACTS_SOURCE = source('src/shared/chat/history-contracts.ts')
+
+test('application menu exposes recent chat history from durable metadata only', () => {
+  assert.match(APPLICATION_MENU_SOURCE, /label:\s*'History'/)
+  assert.match(APPLICATION_MENU_SOURCE, /listRecentChats/)
+  assert.match(APPLICATION_MENU_SOURCE, /openRecentChat/)
+  assert.match(APPLICATION_MENU_SOURCE, /label:\s*'Recent Chats'/)
+  assert.match(APPLICATION_MENU_SOURCE, /label:\s*'See More'/)
+  assert.match(APPLICATION_MENU_SOURCE, /slice\(0,\s*RECENT_CHAT_MENU_LIMIT\)/)
+  assert.match(APPLICATION_MENU_SOURCE, /for \(const entry of recentChats\)/)
+  assert.match(APPLICATION_MENU_SOURCE, /dateMenuLabel\(entry\.createdAt\)/)
+  assert.doesNotMatch(APPLICATION_MENU_SOURCE, /dateMenuLabel\(entry\.updatedAt\)/)
+})
+
+test('main process backs the native chat menu with the shared SQLite index', () => {
+  assert.match(MAIN_SOURCE, /applicationMenuChatConversationIndex\.listRecent\(45\)/)
+  assert.match(MAIN_SOURCE, /openRecentChat:\s*openRecentChatFromApplicationMenu/)
+  assert.match(MAIN_SOURCE, /CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT/)
+  assert.match(MAIN_SOURCE, /sendOpenChatFromHistory/)
+  assert.match(MAIN_SOURCE, /const chatDatabase = openAgentChatDatabase\(\)/)
+  assert.match(MAIN_SOURCE, /new SqliteChatConversationIndexStore\(chatDatabase\)/)
+  assert.match(MAIN_SOURCE, /new SqliteChatHistoryStore\(chatDatabase,\s*chatConversationIndex\)/)
+  assert.match(MAIN_SOURCE, /onConversationIndexChanged:\s*refreshApplicationMenu/)
+})
+
+test('renderer publishes chat metadata and opens native history selections', () => {
+  assert.match(PRELOAD_SOURCE, /upsertChatConversations/)
+  assert.match(PRELOAD_SOURCE, /onOpenChatFromHistory/)
+  assert.match(PRELOAD_SOURCE, /pendingOpenChatFromHistoryRequests/)
+  assert.match(TABS_CONTEXT_SOURCE, /onOpenChatFromHistory/)
+  assert.match(TABS_CONTEXT_SOURCE, /openOrFocusChatTab\(\{\s*chatId:\s*historyItem\.conversationId,\s*historyItem,/)
+  assert.match(CHAT_HOST_SOURCE, /buildChatConversationIndexEntries/)
+  assert.match(CHAT_HOST_SOURCE, /upsertChatConversations/)
+  assert.match(CHAT_INDEX_SYNC_SOURCE, /conversationHistoryByScopeId/)
+  assert.match(CHAT_INDEX_SYNC_SOURCE, /persistenceRootForConversation/)
+})
+
+test('chat history contract contains durable conversation metadata channels', () => {
+  assert.match(HISTORY_CONTRACTS_SOURCE, /CHAT_CONVERSATIONS_UPSERT_CHANNEL/)
+  assert.match(HISTORY_CONTRACTS_SOURCE, /CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT/)
+  assert.match(HISTORY_CONTRACTS_SOURCE, /BrowserShellChatConversationIndexEntry/)
+  assert.match(HISTORY_CONTRACTS_SOURCE, /persistenceRootPath:\s*string/)
+  assert.match(HISTORY_CONTRACTS_SOURCE, /workspaceKind:\s*BrowserShellChatConversationWorkspaceKind/)
+})

@@ -1,0 +1,3331 @@
+static NSFont* SolNuxHandwritingFont(CGFloat size) {
+  NSArray<NSString*>* preferredNames = @[ @"Bradley Hand", @"Noteworthy", @"Marker Felt" ];
+  for (NSString* name in preferredNames) {
+    NSFont* font = [NSFont fontWithName:name size:size];
+    if (font) return font;
+  }
+  return [NSFont systemFontOfSize:size weight:NSFontWeightRegular];
+}
+
+static NSTextField* SolNuxLabel(NSString* string, NSRect frame, NSFont* font, NSColor* color, NSTextAlignment alignment) {
+  NSTextField* label = [NSTextField labelWithString:string ?: @""];
+  label.frame = frame;
+  label.font = font;
+  label.textColor = color;
+  label.alignment = alignment;
+  label.lineBreakMode = NSLineBreakByWordWrapping;
+  return label;
+}
+
+static CGFloat SolNuxDegreesToRadians(CGFloat degrees) {
+  return degrees * (CGFloat)M_PI / 180.0;
+}
+
+static const CGFloat SolNuxLargeCardCornerRadius = 16.0;
+static const CGFloat SolNuxCardCornerRadius = 12.0;
+static const CGFloat SolNuxRowCardCornerRadius = 8.0;
+static const CGFloat SolNuxAuthFormWidth = 344.0;
+
+typedef struct {
+  NSRect titleFrame;
+  NSRect descriptionFrame;
+  NSRect emailFrame;
+  NSRect passwordFrame;
+  NSRect confirmFrame;
+  NSRect submitFrame;
+  NSRect dividerLeftFrame;
+  NSRect dividerLabelFrame;
+  NSRect dividerRightFrame;
+  NSRect googleFrame;
+  NSRect githubFrame;
+  NSRect switchPromptFrame;
+  NSRect switchButtonFrame;
+  NSRect errorFrame;
+} SolNuxAuthLayoutMetrics;
+
+static NSString* SolNuxAuthTitleText(BOOL signupMode) {
+  return signupMode ? @"CREATE AN ACCOUNT" : @"SIGN IN";
+}
+
+static NSString* SolNuxAuthSubmitText(BOOL signupMode, BOOL busy) {
+  if (busy) return signupMode ? @"Creating account..." : @"Signing in...";
+  return signupMode ? @"Create an account" : @"Sign in";
+}
+
+static NSString* SolNuxAuthSwitchPromptText(BOOL signupMode) {
+  return signupMode ? @"Already have an account?" : @"Don't have an account?";
+}
+
+static NSString* SolNuxAuthSwitchActionText(BOOL signupMode) {
+  return signupMode ? @"Sign in" : @"Create an account";
+}
+
+static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL signupMode) {
+  SolNuxAuthLayoutMetrics metrics = {};
+
+  CGFloat formX = floor((NSWidth(paneBounds) - SolNuxAuthFormWidth) / 2.0);
+  CGFloat y = floor((NSHeight(paneBounds) - (signupMode ? 424.0 : 356.0)) / 2.0);
+
+  metrics.titleFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 34.0);
+  y += 38.0;
+
+  metrics.descriptionFrame = NSMakeRect(formX + floor((SolNuxAuthFormWidth - 280.0) / 2.0), y, 280.0, 54.0);
+  y += 76.0;
+
+  metrics.emailFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 56.0);
+  y += 68.0;
+
+  metrics.passwordFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 56.0);
+  y += 68.0;
+
+  metrics.confirmFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, signupMode ? 56.0 : 0.0);
+  if (signupMode) y += 68.0;
+
+  metrics.submitFrame = NSMakeRect(formX, y + 4.0, SolNuxAuthFormWidth, 40.0);
+  y += 60.0;
+
+  CGFloat dividerLabelWidth = 28.0;
+  CGFloat dividerGap = 12.0;
+  CGFloat dividerLineWidth = floor((SolNuxAuthFormWidth - dividerLabelWidth - dividerGap * 2.0) / 2.0);
+  metrics.dividerLeftFrame = NSMakeRect(formX, y + 8.0, dividerLineWidth, 1.0);
+  metrics.dividerLabelFrame = NSMakeRect(formX + dividerLineWidth + dividerGap, y, dividerLabelWidth, 16.0);
+  metrics.dividerRightFrame = NSMakeRect(formX + dividerLineWidth + dividerGap + dividerLabelWidth + dividerGap, y + 8.0, dividerLineWidth, 1.0);
+  y += 28.0;
+
+  metrics.googleFrame = NSMakeRect(formX, y, (SolNuxAuthFormWidth - 10.0) / 2.0, 40.0);
+  metrics.githubFrame = NSMakeRect(formX + (SolNuxAuthFormWidth + 10.0) / 2.0, y, (SolNuxAuthFormWidth - 10.0) / 2.0, 40.0);
+  y += 56.0;
+
+  NSFont* switchFont = [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular];
+  NSDictionary* switchAttributes = @{NSFontAttributeName : switchFont};
+  NSString* promptText = SolNuxAuthSwitchPromptText(signupMode);
+  NSString* actionText = SolNuxAuthSwitchActionText(signupMode);
+  CGFloat promptWidth = ceil([promptText sizeWithAttributes:switchAttributes].width) + 8.0;
+  CGFloat actionWidth = ceil([actionText sizeWithAttributes:switchAttributes].width) + 4.0;
+  CGFloat switchTotalWidth = promptWidth + 4.0 + actionWidth;
+  CGFloat switchX = formX + floor((SolNuxAuthFormWidth - switchTotalWidth) / 2.0);
+  metrics.switchPromptFrame = NSMakeRect(switchX, y, promptWidth, 20.0);
+  metrics.switchButtonFrame = NSMakeRect(switchX + promptWidth + 4.0, y - 1.0, actionWidth + 2.0, 22.0);
+  y += 34.0;
+
+  metrics.errorFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 58.0);
+  return metrics;
+}
+
+static NSSize SolNuxImagePixelSize(NSImage* image) {
+  if (!image) return NSZeroSize;
+  CGImageRef cgImage = [image CGImageForProposedRect:NULL context:nil hints:nil];
+  if (cgImage) {
+    return NSMakeSize((CGFloat)CGImageGetWidth(cgImage), (CGFloat)CGImageGetHeight(cgImage));
+  }
+  return image.size;
+}
+
+static NSRect SolNuxAspectFitRect(NSSize imageSize, NSRect containerRect) {
+  if (imageSize.width <= 0.0 || imageSize.height <= 0.0 || NSWidth(containerRect) <= 0.0 || NSHeight(containerRect) <= 0.0) {
+    return containerRect;
+  }
+
+  CGFloat imageAspect = imageSize.width / imageSize.height;
+  CGFloat containerAspect = NSWidth(containerRect) / NSHeight(containerRect);
+  CGFloat width = NSWidth(containerRect);
+  CGFloat height = NSHeight(containerRect);
+  if (imageAspect > containerAspect) {
+    height = width / imageAspect;
+  } else {
+    width = height * imageAspect;
+  }
+
+  return NSMakeRect(NSMidX(containerRect) - width / 2.0, NSMidY(containerRect) - height / 2.0, width, height);
+}
+
+static NSRect SolNuxVisibleRectForImageFrame(NSRect imageFrame, NSSize imageSize, NSRect visibleBounds) {
+  if (imageSize.width <= 0.0 || imageSize.height <= 0.0) return imageFrame;
+  CGFloat scaleX = NSWidth(imageFrame) / imageSize.width;
+  CGFloat scaleY = NSHeight(imageFrame) / imageSize.height;
+  return NSMakeRect(NSMinX(imageFrame) + NSMinX(visibleBounds) * scaleX,
+    NSMinY(imageFrame) + NSMinY(visibleBounds) * scaleY,
+    NSWidth(visibleBounds) * scaleX,
+    NSHeight(visibleBounds) * scaleY);
+}
+
+static NSRect SolNuxImageFrameForVisibleAnchor(NSSize imageSize, NSRect visibleBounds, NSRect targetVisibleRect) {
+  if (imageSize.width <= 0.0 || imageSize.height <= 0.0 || NSWidth(visibleBounds) <= 0.0 || NSWidth(targetVisibleRect) <= 0.0) {
+    return targetVisibleRect;
+  }
+
+  CGFloat scale = NSWidth(targetVisibleRect) / NSWidth(visibleBounds);
+  CGFloat x = NSMidX(targetVisibleRect) - NSMidX(visibleBounds) * scale;
+  CGFloat y = NSMaxY(targetVisibleRect) - NSMaxY(visibleBounds) * scale;
+  return NSMakeRect(x, y, imageSize.width * scale, imageSize.height * scale);
+}
+
+static NSRect SolNuxVintageLetterVisibleBounds(void) {
+  return NSMakeRect(217.0, 163.0, 2860.0, 2038.0);
+}
+
+static NSRect SolNuxWelcomeClosedLetterContainerFrame(NSRect bounds) {
+  return NSMakeRect(NSMidX(bounds) - 285.0, 195.0, 570.0, 322.0);
+}
+
+static NSRect SolNuxWelcomeClosedLetterFrame(NSRect bounds, NSImage* letter) {
+  return SolNuxAspectFitRect(SolNuxImagePixelSize(letter), SolNuxWelcomeClosedLetterContainerFrame(bounds));
+}
+
+static NSRect SolNuxCardOpeningVisibleBounds(NSString* framePath, NSImage* image) {
+  NSString* name = framePath.lastPathComponent ?: @"";
+  NSDictionary<NSString*, NSValue*>* boundsByName = @{
+    @"card_01.png" : [NSValue valueWithRect:NSMakeRect(61.0, 125.0, 736.0, 527.0)],
+    @"card_02.png" : [NSValue valueWithRect:NSMakeRect(26.0, 67.0, 736.0, 529.0)],
+    @"card_03.png" : [NSValue valueWithRect:NSMakeRect(39.0, 32.0, 733.0, 811.0)],
+    @"card_04.png" : [NSValue valueWithRect:NSMakeRect(63.0, 31.0, 734.0, 857.0)],
+    @"card_05.png" : [NSValue valueWithRect:NSMakeRect(28.0, 34.0, 735.0, 858.0)],
+    @"card_06.png" : [NSValue valueWithRect:NSMakeRect(7.0, 0.0, 754.0, 1045.0)],
+    @"card_07.png" : [NSValue valueWithRect:NSMakeRect(0.0, 0.0, 1014.0, 985.0)],
+    @"card_08.png" : [NSValue valueWithRect:NSMakeRect(0.0, 5.0, 960.0, 841.0)],
+    @"card_09.png" : [NSValue valueWithRect:NSMakeRect(9.0, 5.0, 905.0, 841.0)],
+    @"card_10.png" : [NSValue valueWithRect:NSMakeRect(10.0, 5.0, 856.0, 841.0)],
+    @"card_11.png" : [NSValue valueWithRect:NSMakeRect(12.0, 5.0, 985.0, 841.0)],
+  };
+  NSValue* bounds = boundsByName[name];
+  if (bounds) return bounds.rectValue;
+
+  NSSize imageSize = SolNuxImagePixelSize(image);
+  return NSMakeRect(0.0, 0.0, imageSize.width, imageSize.height);
+}
+
+static NSRect SolNuxWelcomePreviewLetterFrame(NSRect bounds, NSImage* letter, NSString* previewFramePath, NSImage* previewFrame) {
+  NSRect closedLetterFrame = SolNuxWelcomeClosedLetterFrame(bounds, letter);
+  if (!previewFrame) return closedLetterFrame;
+
+  NSRect targetEnvelopeRect = SolNuxVisibleRectForImageFrame(closedLetterFrame,
+    SolNuxImagePixelSize(letter),
+    SolNuxVintageLetterVisibleBounds());
+  return SolNuxImageFrameForVisibleAnchor(SolNuxImagePixelSize(previewFrame),
+    SolNuxCardOpeningVisibleBounds(previewFramePath, previewFrame),
+    targetEnvelopeRect);
+}
+
+static NSRect SolNuxAuthEnvelopeFrame(NSRect bounds, NSImage* letter) {
+  NSSize letterSize = SolNuxImagePixelSize(letter);
+  CGFloat envelopeWidth = MIN(MAX(NSWidth(bounds) * 0.5, 340.0), 680.0);
+  CGFloat envelopeHeight = letterSize.width > 0.0 ? envelopeWidth * (letterSize.height / letterSize.width) : envelopeWidth * 0.72;
+  CGFloat envelopeX = floor(NSWidth(bounds) * 0.78 - envelopeWidth / 2.0);
+  CGFloat envelopeY = floor(NSHeight(bounds) * 0.5 - envelopeHeight * 0.48);
+  NSRect envelopeFrame = NSMakeRect(envelopeX, envelopeY, envelopeWidth, envelopeHeight);
+  return envelopeFrame;
+}
+
+@interface SolNuxWelcomeLetterView : NSImageView
+@property(nonatomic, strong) NSTrackingArea* trackingArea;
+@property(nonatomic, strong) NSImage* closedImage;
+@property(nonatomic, strong) NSImage* hoverImage;
+@property(nonatomic, assign) NSRect closedFrame;
+@property(nonatomic, assign) NSRect hoverFrame;
+@property(nonatomic, weak) id clickTarget;
+@property(nonatomic, assign) SEL clickAction;
+@property(nonatomic, assign) BOOL previewOpen;
+- (instancetype)initWithFrame:(NSRect)frame
+                   hoverFrame:(NSRect)hoverFrame
+                  closedImage:(NSImage*)closedImage
+                   hoverImage:(NSImage*)hoverImage
+                       target:(id)target
+                       action:(SEL)action;
+- (void)setPreviewOpen:(BOOL)previewOpen;
+@end
+
+@implementation SolNuxWelcomeLetterView
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  (void)event;
+  return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame
+                   hoverFrame:(NSRect)hoverFrame
+                  closedImage:(NSImage*)closedImage
+                   hoverImage:(NSImage*)hoverImage
+                       target:(id)target
+                       action:(SEL)action {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.closedFrame = frame;
+    self.hoverFrame = hoverFrame;
+    self.closedImage = closedImage;
+    self.hoverImage = hoverImage;
+    self.clickTarget = target;
+    self.clickAction = action;
+    self.image = closedImage;
+    self.imageScaling = NSImageScaleAxesIndependently;
+    self.wantsLayer = YES;
+    self.layer.minificationFilter = kCAFilterTrilinear;
+    self.layer.magnificationFilter = kCAFilterLinear;
+    self.layer.allowsEdgeAntialiasing = YES;
+  }
+  return self;
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.trackingArea) {
+    [self removeTrackingArea:self.trackingArea];
+  }
+  self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                   options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                                     owner:self
+                                                  userInfo:nil];
+  [self addTrackingArea:self.trackingArea];
+}
+
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  (void)event;
+  [self setPreviewOpen:YES];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+  [self setPreviewOpen:NO];
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  (void)event;
+  if (self.clickTarget && self.clickAction) {
+    [NSApp sendAction:self.clickAction to:self.clickTarget from:self];
+  }
+}
+
+- (void)setPreviewOpen:(BOOL)previewOpen {
+  BOOL nextPreviewOpen = previewOpen && self.hoverImage != nil;
+
+  if (!nextPreviewOpen && !_previewOpen && self.hoverImage == nil) {
+    self.image = self.closedImage;
+    self.layer.opacity = 0.98;
+    self.needsDisplay = YES;
+    return;
+  }
+
+  _previewOpen = nextPreviewOpen;
+  self.frame = _previewOpen ? self.hoverFrame : self.closedFrame;
+  self.image = _previewOpen ? self.hoverImage : self.closedImage;
+  self.layer.opacity = _previewOpen ? 1.0 : 0.98;
+  self.needsDisplay = YES;
+}
+
+@end
+
+@interface SolNuxOpenCardHintButton : NSButton
+@property(nonatomic, strong) NSTrackingArea* trackingArea;
+@property(nonatomic, strong) NSImage* arrowImage;
+@property(nonatomic, weak) SolNuxWelcomeLetterView* previewView;
+@end
+
+@implementation SolNuxOpenCardHintButton
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  (void)event;
+  return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame target:(id)target action:(SEL)action {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.target = target;
+    self.action = action;
+    self.bordered = NO;
+    self.title = @"";
+    self.focusRingType = NSFocusRingTypeNone;
+    self.wantsLayer = YES;
+    self.layer.opacity = 0.92;
+  }
+  return self;
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.trackingArea) {
+    [self removeTrackingArea:self.trackingArea];
+  }
+  self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                   options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                                     owner:self
+                                                  userInfo:nil];
+  [self addTrackingArea:self.trackingArea];
+}
+
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  (void)event;
+  [self.previewView setPreviewOpen:YES];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+  [self.previewView setPreviewOpen:NO];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  (void)dirtyRect;
+  NSColor* ink = [NSColor colorWithCalibratedWhite:0.10 alpha:1.0];
+
+  NSString* text = @"Click to open!";
+  NSMutableParagraphStyle* style = [[NSMutableParagraphStyle alloc] init];
+  style.alignment = NSTextAlignmentCenter;
+  NSDictionary* attributes = @{
+    NSFontAttributeName : SolNuxHandwritingFont(30.0),
+    NSForegroundColorAttributeName : ink,
+    NSParagraphStyleAttributeName : style,
+  };
+  [text drawInRect:NSMakeRect(52.0, 0.0, 230.0, 44.0) withAttributes:attributes];
+
+  if (self.arrowImage) {
+    NSRect arrowRect = NSMakeRect(0.0, 34.0, 258.0, 206.0);
+    [NSGraphicsContext saveGraphicsState];
+    CGContextRef context = [NSGraphicsContext currentContext].CGContext;
+    CGContextBeginTransparencyLayer(context, NULL);
+    [self.arrowImage drawInRect:arrowRect
+                       fromRect:NSMakeRect(0.0, 0.0, self.arrowImage.size.width, self.arrowImage.size.height)
+                      operation:NSCompositingOperationSourceOver
+                       fraction:1.0
+                 respectFlipped:YES
+                          hints:nil];
+    [ink setFill];
+    NSRectFillUsingOperation(arrowRect, NSCompositingOperationSourceIn);
+    CGContextEndTransparencyLayer(context);
+    [NSGraphicsContext restoreGraphicsState];
+  }
+}
+
+@end
+
+@interface SolNuxNavigationArrowButton : NSButton
+@property(nonatomic, strong) NSTrackingArea* trackingArea;
+@property(nonatomic, strong) NSImage* arrowImage;
+@property(nonatomic, assign) BOOL hoveringArrow;
+@property(nonatomic, assign) BOOL pointsBackward;
+- (instancetype)initWithFrame:(NSRect)frame
+                   arrowImage:(NSImage*)arrowImage
+               pointsBackward:(BOOL)pointsBackward
+                       target:(id)target
+                       action:(SEL)action;
+@end
+
+@implementation SolNuxNavigationArrowButton
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  (void)event;
+  return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame
+                   arrowImage:(NSImage*)arrowImage
+               pointsBackward:(BOOL)pointsBackward
+                       target:(id)target
+                       action:(SEL)action {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.arrowImage = arrowImage;
+    self.pointsBackward = pointsBackward;
+    self.target = target;
+    self.action = action;
+    self.bordered = NO;
+    self.title = @"";
+    self.toolTip = pointsBackward ? @"Back" : @"Next";
+    self.focusRingType = NSFocusRingTypeNone;
+    self.wantsLayer = YES;
+    [self setButtonType:NSButtonTypeMomentaryChange];
+    [self setAccessibilityLabel:(pointsBackward ? @"Back" : @"Next")];
+  }
+  return self;
+}
+
+- (void)setEnabled:(BOOL)enabled {
+  [super setEnabled:enabled];
+  if (!enabled) {
+    self.hoveringArrow = NO;
+  }
+  self.needsDisplay = YES;
+  [self.window invalidateCursorRectsForView:self];
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.trackingArea) {
+    [self removeTrackingArea:self.trackingArea];
+  }
+  self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                   options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                                     owner:self
+                                                  userInfo:nil];
+  [self addTrackingArea:self.trackingArea];
+}
+
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  [self addCursorRect:self.bounds cursor:(self.enabled ? NSCursor.pointingHandCursor : NSCursor.arrowCursor)];
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  (void)event;
+  if (!self.enabled) return;
+  self.hoveringArrow = YES;
+  self.needsDisplay = YES;
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+  self.hoveringArrow = NO;
+  self.needsDisplay = YES;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  (void)dirtyRect;
+  if (!self.arrowImage) return;
+
+  NSRect bounds = self.bounds;
+  NSRect imageRect = SolNuxAspectFitRect(SolNuxImagePixelSize(self.arrowImage), NSInsetRect(bounds, 18.0, 3.0));
+  CGFloat pressOffset = self.highlighted ? 1.0 : 0.0;
+  imageRect.origin.y += pressOffset;
+
+  NSShadow* shadow = [[NSShadow alloc] init];
+  shadow.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:(self.enabled ? (self.hoveringArrow ? 0.36 : 0.24) : 0.12)];
+  shadow.shadowOffset = NSMakeSize(0.0, -2.0);
+  shadow.shadowBlurRadius = (self.enabled ? (self.hoveringArrow ? 10.0 : 7.0) : 5.0);
+  CGFloat fraction = self.enabled ? (self.highlighted ? 0.82 : (self.hoveringArrow ? 1.0 : 0.92)) : 0.28;
+
+  [NSGraphicsContext saveGraphicsState];
+  [shadow set];
+  if (self.pointsBackward) {
+    NSAffineTransform* transform = [NSAffineTransform transform];
+    [transform translateXBy:NSMidX(imageRect) yBy:NSMidY(imageRect)];
+    [transform scaleXBy:-1.0 yBy:1.0];
+    [transform translateXBy:-NSMidX(imageRect) yBy:-NSMidY(imageRect)];
+    [transform concat];
+  }
+  [self.arrowImage drawInRect:imageRect
+                     fromRect:NSMakeRect(0.0, 0.0, self.arrowImage.size.width, self.arrowImage.size.height)
+                    operation:NSCompositingOperationSourceOver
+                     fraction:fraction
+               respectFlipped:YES
+                        hints:@{NSImageHintInterpolation : @(NSImageInterpolationHigh)}];
+  [NSGraphicsContext restoreGraphicsState];
+}
+
+@end
+
+static NSColor* SolNuxSubscriptionLogoPlateColor(NSString* logoId) {
+  if ([logoId isEqualToString:@"claude"]) {
+    return HexColor(0xFFE0CF);
+  }
+  if ([logoId isEqualToString:@"github-copilot"]) {
+    return HexColor(0xDDEBFF);
+  }
+  return HexColor(0xE2E6FF);
+}
+
+static void SolNuxDrawAgentLogo(NSString* logoId, NSRect plateRect) {
+  NSBezierPath* plate = [NSBezierPath bezierPathWithRoundedRect:plateRect xRadius:14.0 yRadius:14.0];
+  [SolNuxSubscriptionLogoPlateColor(logoId ?: @"codex") setFill];
+  [plate fill];
+  [[[NSColor whiteColor] colorWithAlphaComponent:0.72] setStroke];
+  plate.lineWidth = 1.0;
+  [plate stroke];
+
+  NSImage* image = AgentLogoImage(logoId ?: @"codex");
+  if (!image) return;
+
+  NSRect logoRect = NSInsetRect(plateRect, 12.0, 12.0);
+  NSSize imageSize = image.size;
+  if (imageSize.width <= 0.0 || imageSize.height <= 0.0) {
+    imageSize = NSMakeSize(24.0, 24.0);
+  }
+  logoRect = SolNuxAspectFitRect(imageSize, logoRect);
+  [image drawInRect:logoRect
+           fromRect:NSMakeRect(0.0, 0.0, imageSize.width, imageSize.height)
+          operation:NSCompositingOperationSourceOver
+           fraction:1.0
+     respectFlipped:YES
+              hints:@{NSImageHintInterpolation : @(NSImageInterpolationHigh)}];
+}
+
+static NSArray<NSDictionary<NSString*, NSString*>*>* SolNuxSubscriptionProviders(void) {
+  return @[
+    @{@"provider" : @"openai-codex", @"logo" : @"codex", @"label" : @"Codex", @"subtitle" : @"Subscription"},
+    @{@"provider" : @"anthropic", @"logo" : @"claude", @"label" : @"Claude", @"subtitle" : @"Subscription"},
+    @{@"provider" : @"github-copilot", @"logo" : @"github-copilot", @"label" : @"Copilot", @"subtitle" : @"Subscription"},
+  ];
+}
+
+static NSArray<NSDictionary<NSString*, NSString*>*>* SolNuxApiKeyProviders(void) {
+  return @[
+    @{@"provider" : @"openai", @"logo" : @"openai", @"label" : @"OpenAI", @"subtitle" : @"API key"},
+    @{@"provider" : @"deepseek", @"logo" : @"deepseek", @"label" : @"DeepSeek", @"subtitle" : @"API key"},
+    @{@"provider" : @"google", @"logo" : @"gemini", @"label" : @"Gemini", @"subtitle" : @"API key"},
+    @{@"provider" : @"mistral", @"logo" : @"mistral", @"label" : @"Mistral", @"subtitle" : @"API key"},
+    @{@"provider" : @"xai", @"logo" : @"xai", @"label" : @"xAI", @"subtitle" : @"API key"},
+    @{@"provider" : @"openrouter", @"logo" : @"openrouter", @"label" : @"OpenRouter", @"subtitle" : @"API key"},
+    @{@"provider" : @"vercel-ai-gateway", @"logo" : @"vercel", @"label" : @"Vercel", @"subtitle" : @"API key"},
+    @{@"provider" : @"zai", @"logo" : @"zai", @"label" : @"ZAI", @"subtitle" : @"API key"},
+    @{@"provider" : @"kimi-coding", @"logo" : @"kimi", @"label" : @"Kimi", @"subtitle" : @"API key"},
+    @{@"provider" : @"moonshotai", @"logo" : @"moonshot", @"label" : @"Moonshot", @"subtitle" : @"API key"},
+    @{@"provider" : @"minimax", @"logo" : @"minimax", @"label" : @"MiniMax", @"subtitle" : @"API key"},
+  ];
+}
+
+static NSString* SolNuxProviderLabelForId(NSString* providerId) {
+  NSString* normalizedProviderId = providerId ?: @"";
+  for (NSDictionary<NSString*, NSString*>* provider in [SolNuxSubscriptionProviders() arrayByAddingObjectsFromArray:SolNuxApiKeyProviders()]) {
+    if ([provider[@"provider"] isEqualToString:normalizedProviderId]) {
+      return provider[@"label"] ?: @"provider";
+    }
+  }
+  return @"provider";
+}
+
+@interface SolNuxSubscriptionOptionButton : NSButton
+@property(nonatomic, strong) NSTrackingArea* trackingArea;
+@property(nonatomic, copy) NSString* logoId;
+@property(nonatomic, copy) NSString* subtitle;
+@property(nonatomic, assign) BOOL hoveringOption;
+@property(nonatomic, assign) BOOL agentSelected;
+- (instancetype)initWithFrame:(NSRect)frame
+                        title:(NSString*)title
+                     subtitle:(NSString*)subtitle
+                       logoId:(NSString*)logoId
+                       target:(id)target
+                       action:(SEL)action;
+@end
+
+@implementation SolNuxSubscriptionOptionButton
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  (void)event;
+  return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame
+                        title:(NSString*)title
+                     subtitle:(NSString*)subtitle
+                       logoId:(NSString*)logoId
+                       target:(id)target
+                       action:(SEL)action {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.title = title ?: @"";
+    self.subtitle = subtitle ?: @"";
+    self.logoId = logoId ?: @"codex";
+    self.target = target;
+    self.action = action;
+    self.bordered = NO;
+    self.focusRingType = NSFocusRingTypeNone;
+    [self setButtonType:NSButtonTypeMomentaryChange];
+    self.wantsLayer = YES;
+    self.layer.shadowColor = [NSColor clearColor].CGColor;
+    self.layer.shadowOpacity = 0.0;
+    self.layer.shadowRadius = 0.0;
+    self.layer.shadowOffset = NSMakeSize(0.0, 0.0);
+  }
+  return self;
+}
+
+- (void)setAgentSelected:(BOOL)agentSelected {
+  if (_agentSelected == agentSelected) return;
+  _agentSelected = agentSelected;
+  self.needsDisplay = YES;
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.trackingArea) {
+    [self removeTrackingArea:self.trackingArea];
+  }
+  self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                   options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                                     owner:self
+                                                  userInfo:nil];
+  [self addTrackingArea:self.trackingArea];
+}
+
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  (void)event;
+  self.hoveringOption = YES;
+  self.needsDisplay = YES;
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+  self.hoveringOption = NO;
+  self.needsDisplay = YES;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  (void)dirtyRect;
+  NSRect bounds = self.bounds;
+  NSBezierPath* background = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bounds, 0.5, 0.5) xRadius:SolNuxRowCardCornerRadius yRadius:SolNuxRowCardCornerRadius];
+  NSColor* fill = self.agentSelected ? HexColor(0xF1F4F8) : HexColor(0xF5F5F6);
+  [fill setFill];
+  [background fill];
+
+  if (self.agentSelected) {
+    [HexColor(0xC7D2E2) setStroke];
+    background.lineWidth = 1.0;
+    [background stroke];
+  }
+
+  NSRect selectorRect = NSMakeRect(NSWidth(bounds) - 52.0, 34.0, 24.0, 24.0);
+  NSBezierPath* selectorRing = [NSBezierPath bezierPathWithOvalInRect:selectorRect];
+  [NSColor.whiteColor setFill];
+  [selectorRing fill];
+  [(self.agentSelected ? HexColor(0x1D1D1F) : HexColor(0xB9BDC3)) setStroke];
+  selectorRing.lineWidth = 1.5;
+  [selectorRing stroke];
+  if (self.agentSelected) {
+    NSBezierPath* selectorDot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMinX(selectorRect) + 7.0, NSMinY(selectorRect) + 7.0, 10.0, 10.0)];
+    [HexColor(0x1D1D1F) setFill];
+    [selectorDot fill];
+  }
+
+  NSDictionary* titleAttributes = @{
+    NSFontAttributeName : [NSFont systemFontOfSize:17.0 weight:NSFontWeightSemibold],
+    NSForegroundColorAttributeName : HexColor(0x303033),
+  };
+  [self.title drawInRect:NSMakeRect(82.0, 26.0, NSWidth(bounds) - 128.0, 23.0)
+          withAttributes:titleAttributes];
+
+  if (self.subtitle.length > 0) {
+    NSDictionary* subtitleAttributes = @{
+      NSFontAttributeName : [NSFont systemFontOfSize:14.0 weight:NSFontWeightMedium],
+      NSForegroundColorAttributeName : [NSColor secondaryLabelColor],
+    };
+    [self.subtitle drawInRect:NSMakeRect(82.0, 50.0, NSWidth(bounds) - 128.0, 20.0)
+               withAttributes:subtitleAttributes];
+  }
+
+  SolNuxDrawAgentLogo(self.logoId, NSMakeRect(14.0, 16.0, 60.0, 60.0));
+}
+
+@end
+
+@interface SolNuxDefaultBrowserOptionButton : NSButton
+@property(nonatomic, strong) NSTrackingArea* trackingArea;
+@property(nonatomic, copy) NSString* optionTitle;
+@property(nonatomic, assign) BOOL choiceSelected;
+- (instancetype)initWithFrame:(NSRect)frame
+                        title:(NSString*)title
+                       target:(id)target
+                       action:(SEL)action;
+@end
+
+@implementation SolNuxDefaultBrowserOptionButton
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  (void)event;
+  return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame
+                        title:(NSString*)title
+                       target:(id)target
+                       action:(SEL)action {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.title = @"";
+    self.target = target;
+    self.action = action;
+    self.bordered = NO;
+    self.focusRingType = NSFocusRingTypeNone;
+    [self setButtonType:NSButtonTypeMomentaryChange];
+    [self setAccessibilityLabel:title ?: @""];
+    self.optionTitle = title ?: @"";
+    self.wantsLayer = YES;
+    self.layer.backgroundColor = NSColor.clearColor.CGColor;
+  }
+  return self;
+}
+
+- (void)setChoiceSelected:(BOOL)choiceSelected {
+  if (_choiceSelected == choiceSelected) return;
+  _choiceSelected = choiceSelected;
+  self.needsDisplay = YES;
+}
+
+- (NSAttributedString*)attributedOptionTitle {
+  NSString* optionTitle = self.optionTitle ?: @"";
+  NSMutableParagraphStyle* paragraphStyle = [[NSMutableParagraphStyle alloc] init];
+  paragraphStyle.lineBreakMode = NSLineBreakByWordWrapping;
+  NSMutableAttributedString* attributedTitle =
+    [[NSMutableAttributedString alloc] initWithString:optionTitle
+                                           attributes:@{
+                                             NSFontAttributeName : [NSFont systemFontOfSize:17.0 weight:NSFontWeightRegular],
+                                             NSForegroundColorAttributeName : HexColor(0x303033),
+                                             NSParagraphStyleAttributeName : paragraphStyle,
+                                           }];
+  NSString* emphasizedPrefix = [optionTitle hasPrefix:@"Yes"] ? @"Yes" : ([optionTitle hasPrefix:@"No"] ? @"No" : @"");
+  if (emphasizedPrefix.length > 0) {
+    [attributedTitle addAttribute:NSFontAttributeName
+                            value:[NSFont systemFontOfSize:17.0 weight:NSFontWeightBold]
+                            range:NSMakeRange(0, emphasizedPrefix.length)];
+  }
+  return attributedTitle;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  (void)dirtyRect;
+  NSRect bounds = self.bounds;
+  NSBezierPath* background = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bounds, 0.5, 0.5) xRadius:SolNuxRowCardCornerRadius yRadius:SolNuxRowCardCornerRadius];
+  [(self.choiceSelected ? HexColor(0xF1F4F8) : HexColor(0xF5F5F6)) setFill];
+  [background fill];
+
+  if (self.choiceSelected) {
+    [HexColor(0xC7D2E2) setStroke];
+    background.lineWidth = 1.0;
+    [background stroke];
+  }
+
+  NSRect selectorRect = NSMakeRect(20.0, 34.0, 24.0, 24.0);
+  NSBezierPath* selectorRing = [NSBezierPath bezierPathWithOvalInRect:selectorRect];
+  [NSColor.whiteColor setFill];
+  [selectorRing fill];
+  [(self.choiceSelected ? HexColor(0x1D1D1F) : HexColor(0xB9BDC3)) setStroke];
+  selectorRing.lineWidth = 1.5;
+  [selectorRing stroke];
+
+  if (self.choiceSelected) {
+    NSBezierPath* selectorDot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(NSMinX(selectorRect) + 7.0, NSMinY(selectorRect) + 7.0, 10.0, 10.0)];
+    [HexColor(0x1D1D1F) setFill];
+    [selectorDot fill];
+  }
+
+  [[self attributedOptionTitle] drawWithRect:NSMakeRect(56.0, 24.0, NSWidth(bounds) - 72.0, 44.0)
+                                     options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading];
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.trackingArea) {
+    [self removeTrackingArea:self.trackingArea];
+  }
+  self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                   options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                                     owner:self
+                                                  userInfo:nil];
+  [self addTrackingArea:self.trackingArea];
+}
+
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
+}
+
+@end
+
+@interface SolNuxWindowController : NSObject <NSWindowDelegate>
+@property(nonatomic, strong) NSPanel* panel;
+@property(nonatomic, strong) NuxBrowserImportBackdropView* backdropView;
+@property(nonatomic, strong) FlippedView* sceneView;
+@property(nonatomic, strong) FlippedView* currentSceneContainer;
+@property(nonatomic, weak) FlippedView* embeddedImportContentView;
+@property(nonatomic, strong) NSTimer* splashTimer;
+@property(nonatomic, strong) NSTimer* cardFrameTimer;
+@property(nonatomic, strong) NSTimer* readingCardTimer;
+@property(nonatomic, strong) NSTimer* stampTimer;
+@property(nonatomic, copy) NSDictionary* configuration;
+@property(nonatomic, copy) NSString* firstName;
+@property(nonatomic, copy) NSString* phase;
+@property(nonatomic, assign) NSInteger cardFrameIndex;
+@property(nonatomic, assign) NSInteger readingCardStep;
+@property(nonatomic, assign) BOOL stampPlaced;
+@property(nonatomic, assign) BOOL stampAnimationShown;
+@property(nonatomic, assign) BOOL hasRenderedPostcardCard;
+@property(nonatomic, assign) CGFloat lastPostcardCardWidth;
+@property(nonatomic, assign) NSInteger lastPostcardReadingStep;
+@property(nonatomic, assign) BOOL importStartRequested;
+@property(nonatomic, assign) BOOL subscriptionSceneReached;
+@property(nonatomic, assign) BOOL authSignupMode;
+@property(nonatomic, assign) BOOL authBusy;
+@property(nonatomic, assign) NSUInteger sceneTransitionGeneration;
+@property(nonatomic, strong) NSMutableDictionary<NSString*, NSImage*>* assetImageCache;
+@property(nonatomic, strong) NSImage* navigationArrowImage;
+@property(nonatomic, weak) SolNuxNavigationArrowButton* navigationBackButton;
+@property(nonatomic, weak) SolNuxNavigationArrowButton* navigationForwardButton;
+@property(nonatomic, strong) NSMutableDictionary<NSString*, SolNuxSubscriptionOptionButton*>* subscriptionOptionButtons;
+@property(nonatomic, copy) NSString* selectedSubscriptionProvider;
+@property(nonatomic, copy) NSString* selectedApiKeyProvider;
+@property(nonatomic, assign) BOOL subscriptionApiKeyMode;
+@property(nonatomic, strong) NSButton* subscriptionNextButton;
+@property(nonatomic, strong) NSMutableDictionary<NSString*, SolNuxDefaultBrowserOptionButton*>* defaultBrowserOptionButtons;
+@property(nonatomic, copy) NSString* selectedDefaultBrowserChoice;
+@property(nonatomic, strong) NSButton* defaultBrowserNextButton;
+@property(nonatomic, strong) ModalScrimView* apiKeyOverlay;
+@property(nonatomic, strong) FlippedView* apiKeyModal;
+@property(nonatomic, strong) NSTextField* apiKeyField;
+@property(nonatomic, strong) NSTextField* apiKeyErrorLabel;
+@property(nonatomic, strong) NSView* authFormPane;
+@property(nonatomic, strong) NSTextField* authTitleLabel;
+@property(nonatomic, strong) NSTextField* authDescriptionLabel;
+@property(nonatomic, strong) NSView* authEmailHost;
+@property(nonatomic, strong) NSView* authPasswordHost;
+@property(nonatomic, strong) NSView* authConfirmHost;
+@property(nonatomic, strong) NSTextField* authEmailField;
+@property(nonatomic, strong) NSSecureTextField* authPasswordField;
+@property(nonatomic, strong) NSSecureTextField* authConfirmField;
+@property(nonatomic, strong) NSTextField* authErrorLabel;
+@property(nonatomic, strong) NSButton* authSubmitButton;
+@property(nonatomic, strong) NSView* authDividerLeftLine;
+@property(nonatomic, strong) NSTextField* authDividerLabel;
+@property(nonatomic, strong) NSView* authDividerRightLine;
+@property(nonatomic, strong) NSButton* authModeButton;
+@property(nonatomic, strong) NSTextField* authSwitchPromptLabel;
+@property(nonatomic, strong) NSButton* authGoogleButton;
+@property(nonatomic, strong) NSButton* authGithubButton;
+@property(nonatomic, strong) SolNuxWelcomeLetterView* authEnvelopeView;
++ (instancetype)sharedController;
+- (BOOL)showWithData:(NSDictionary*)data;
+- (BOOL)updateWithData:(NSDictionary*)data;
+- (BOOL)focus;
+- (BOOL)close;
+- (BOOL)isVisible;
+- (NSImage*)cachedImageForPath:(NSString*)path;
+- (NSImage*)cachedAccountAssetImage:(NSString*)fileName;
+- (void)preloadImagePaths:(NSArray<NSString*>*)paths;
+- (void)preloadConfiguredNuxImages;
+- (void)scheduleConfiguredImagePreload;
+- (NSArray<NSString*>*)cardOpeningFramePaths;
+- (void)resetPostcardAnimationState;
+- (void)animateIntroHeadlineRollIn:(NSTextField*)headline;
+- (void)installWelcomeLetterWiggleAnimation:(NSView*)letterView;
+- (void)fadeLayerForView:(NSView*)view opacity:(CGFloat)opacity duration:(CFTimeInterval)duration delay:(CFTimeInterval)delay key:(NSString*)key;
+- (SolNuxWelcomeLetterView*)welcomeLetterViewForBounds:(NSRect)bounds;
+- (BOOL)renderWelcomeSceneFromAuthContinuityIfPossible;
+- (void)addBottomNavigationToScene:(FlippedView*)scene;
+- (void)refreshBottomNavigationState;
+- (FlippedView*)installImportContentViewWithSize:(NSSize)contentSize delegate:(id<NSWindowDelegate>)delegate;
+- (BOOL)dismissImportContentAnimated:(BOOL)animated closeWindow:(BOOL)closeWindow;
+- (BOOL)forgetPanelIfPanel:(NSPanel*)panel notifyClose:(BOOL)notifyClose;
+- (void)renderSubscriptionScene;
+- (void)renderDefaultBrowserScene;
+- (void)selectSubscriptionProviderId:(NSString*)providerId;
+- (void)updateSubscriptionNextButtonState;
+- (void)showApiKeyModalForSelectedProvider;
+- (void)hideApiKeyModalAnimated:(BOOL)animated;
+- (BOOL)focusAuthFieldForEvent:(NSEvent*)event;
+- (void)chooseDefaultBrowserOption:(id)sender;
+- (void)selectDefaultBrowserChoice:(NSString*)choice;
+- (void)updateDefaultBrowserNextButtonState;
+- (void)confirmDefaultBrowserChoice:(id)sender;
+@end
+
+@interface SolNuxAuthFormPaneView : FlippedView
+@property(nonatomic, weak) SolNuxWindowController* controller;
+@end
+
+@implementation SolNuxAuthFormPaneView
+
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  if ([self.controller focusAuthFieldForEvent:event]) {
+    return;
+  }
+  [super mouseDown:event];
+}
+
+@end
+
+@implementation SolNuxWindowController
+
++ (instancetype)sharedController {
+  static SolNuxWindowController* instance = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    instance = [[SolNuxWindowController alloc] init];
+  });
+  return instance;
+}
+
+- (BOOL)showWithData:(NSDictionary*)data {
+  self.configuration = data ?: @{};
+  self.firstName = NativeString(DictionaryValue(data, @"firstName"), @"there");
+  NSString* requestedPhase = NativeString(DictionaryValue(data, @"phase"), @"splash");
+  requestedPhase = requestedPhase.length > 0 ? requestedPhase : @"splash";
+  self.subscriptionSceneReached = [requestedPhase isEqualToString:@"subscription"] || [requestedPhase isEqualToString:@"default-browser"];
+  self.selectedDefaultBrowserChoice = @"";
+  self.defaultBrowserNextButton = nil;
+
+  if (!self.panel) {
+    const CGFloat panelWidth = 1180.0;
+    const CGFloat panelHeight = 720.0;
+    self.panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, panelWidth, panelHeight)
+                                            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView
+                                              backing:NSBackingStoreBuffered
+                                                defer:NO];
+    self.panel.titleVisibility = NSWindowTitleHidden;
+    self.panel.titlebarAppearsTransparent = YES;
+    self.panel.movableByWindowBackground = YES;
+    self.panel.becomesKeyOnlyIfNeeded = NO;
+    self.panel.releasedWhenClosed = NO;
+    self.panel.hidesOnDeactivate = NO;
+    self.panel.delegate = self;
+    self.panel.opaque = NO;
+    self.panel.backgroundColor = NSColor.clearColor;
+    self.panel.hasShadow = YES;
+
+    self.backdropView = [[NuxBrowserImportBackdropView alloc] initWithFrame:NSMakeRect(0, 0, panelWidth, panelHeight)];
+    self.backdropView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    self.panel.contentView = self.backdropView;
+
+    self.sceneView = [[FlippedView alloc] initWithFrame:self.backdropView.bounds];
+    self.sceneView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    self.sceneView.wantsLayer = YES;
+    self.sceneView.layer.backgroundColor = NSColor.clearColor.CGColor;
+    [self.backdropView addSubview:self.sceneView];
+  }
+  [self configureBackdropFromAssets];
+
+  [NSApp activateIgnoringOtherApps:YES];
+  [self.panel center];
+  [self.panel makeKeyAndOrderFront:nil];
+  if ([requestedPhase isEqualToString:@"import"]) {
+    [self renderImportLoadingScene];
+  } else if ([requestedPhase isEqualToString:@"subscription"]) {
+    [self renderSubscriptionScene];
+  } else if ([requestedPhase isEqualToString:@"default-browser"]) {
+    [self renderDefaultBrowserScene];
+  } else if ([requestedPhase isEqualToString:@"auth"]) {
+    [self renderAuthFormSceneWithMode:@"signup" email:@"" error:@"" busy:NO];
+  } else if ([requestedPhase isEqualToString:@"intro"]) {
+    [self renderIntroScene];
+  } else if ([requestedPhase isEqualToString:@"welcome"]) {
+    [self renderWelcomeScene];
+  } else if ([requestedPhase isEqualToString:@"postcard"]) {
+    [self resetPostcardAnimationState];
+    self.readingCardStep = 3;
+    self.stampPlaced = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"").length > 0;
+    self.stampAnimationShown = self.stampPlaced;
+    [self renderPostcardScene];
+  } else {
+    [self renderSplashScene];
+  }
+  [self scheduleConfiguredImagePreload];
+  return YES;
+}
+
+- (BOOL)updateWithData:(NSDictionary*)data {
+  if (!self.panel) return NO;
+  [self mergeConfigurationWithData:data ?: @{}];
+  [self configureBackdropFromAssets];
+  [self preloadConfiguredNuxImages];
+  NSString* phase = NativeString(DictionaryValue(data, @"phase"), @"");
+  NSString* firstName = NativeString(DictionaryValue(data, @"firstName"), self.firstName ?: @"there");
+  self.firstName = firstName.length > 0 ? firstName : @"there";
+
+  if (phase.length == 0) {
+    NSString* stampPath = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"");
+    if ([self.phase isEqualToString:@"postcard"] && self.readingCardStep >= 3 && !self.stampPlaced && stampPath.length > 0) {
+      [self.stampTimer invalidate];
+      self.stampTimer = [NSTimer scheduledTimerWithTimeInterval:0.18
+                                                         target:self
+                                                       selector:@selector(placePostcardStamp:)
+                                                       userInfo:nil
+                                                        repeats:NO];
+    }
+    return YES;
+  }
+
+  if ([phase isEqualToString:@"auth"]) {
+    NSString* authMode = NativeString(DictionaryValue(data, @"authMode"), self.authSignupMode ? @"signup" : @"signin");
+    NSString* email = NativeString(DictionaryValue(data, @"email"), self.authEmailField.stringValue ?: @"");
+    NSString* error = NativeString(DictionaryValue(data, @"error"), @"");
+    id busyValue = DictionaryValue(data, @"busy");
+    BOOL busy = [busyValue respondsToSelector:@selector(boolValue)] ? [busyValue boolValue] : NO;
+    BOOL nextSignupMode = ![authMode isEqualToString:@"signin"];
+    if ([self.phase isEqualToString:@"auth"] && self.authEmailField && self.authSignupMode == nextSignupMode) {
+      [self updateAuthFormWithEmail:email error:error busy:busy];
+      return YES;
+    }
+    [self renderAuthFormSceneWithMode:authMode email:email error:error busy:busy];
+    return YES;
+  }
+  if ([phase isEqualToString:@"welcome"]) {
+    [self renderWelcomeScene];
+    return YES;
+  }
+  if ([phase isEqualToString:@"import"]) {
+    if ([self.phase isEqualToString:@"import"] && self.currentSceneContainer.superview == self.sceneView) {
+      return YES;
+    }
+    [self renderImportLoadingScene];
+    return YES;
+  }
+  if ([phase isEqualToString:@"subscription"]) {
+    [self renderSubscriptionScene];
+    return YES;
+  }
+  if ([phase isEqualToString:@"default-browser"]) {
+    [self renderDefaultBrowserScene];
+    return YES;
+  }
+  if ([phase isEqualToString:@"postcard"]) {
+    self.readingCardStep = 3;
+    self.stampPlaced = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"").length > 0;
+    self.hasRenderedPostcardCard = NO;
+    self.stampAnimationShown = self.stampPlaced;
+    [self renderPostcardScene];
+    return YES;
+  }
+  if ([phase isEqualToString:@"intro"]) {
+    [self renderIntroScene];
+    return YES;
+  }
+  if ([phase isEqualToString:@"splash"]) {
+    [self renderSplashScene];
+    return YES;
+  }
+  return NO;
+}
+
+- (BOOL)focus {
+  if (!self.panel) return NO;
+  [NSApp activateIgnoringOtherApps:YES];
+  [self.panel makeKeyAndOrderFront:nil];
+  return YES;
+}
+
+- (BOOL)isVisible {
+  return self.panel != nil && self.panel.isVisible;
+}
+
+- (BOOL)close {
+  [self invalidateTimers];
+  NSPanel* panel = self.panel;
+  self.panel = nil;
+  self.backdropView = nil;
+  self.sceneView = nil;
+  self.currentSceneContainer = nil;
+  self.embeddedImportContentView = nil;
+  self.defaultBrowserNextButton = nil;
+  self.selectedDefaultBrowserChoice = @"";
+  if (!panel) return NO;
+  [panel orderOut:nil];
+  [panel close];
+  return YES;
+}
+
+- (FlippedView*)installImportContentViewWithSize:(NSSize)contentSize delegate:(id<NSWindowDelegate>)delegate {
+  if (!self.panel || !self.sceneView) return nil;
+  BOOL isAlreadyImportPhase = [self.phase isEqualToString:@"import"] && self.currentSceneContainer.superview == self.sceneView;
+  NSArray<NSView*>* outgoingImportViews = @[];
+  FlippedView* scene = nil;
+  if (isAlreadyImportPhase) {
+    [self invalidateTimers];
+    scene = self.currentSceneContainer;
+    outgoingImportViews = [scene.subviews copy];
+  } else {
+    scene = [self sceneContainerForPhase:@"import"
+                                animated:[self shouldAnimateToPhase:@"import"]
+                               direction:1.0
+                             resetTimers:YES];
+  }
+  self.panel.delegate = delegate;
+
+  NSRect bounds = scene.bounds;
+  NSRect contentFrame = NSMakeRect(
+    floor((NSWidth(bounds) - contentSize.width) / 2.0),
+    floor((NSHeight(bounds) - contentSize.height) / 2.0),
+    contentSize.width,
+    contentSize.height);
+  FlippedView* panelContent = [[FlippedView alloc] initWithFrame:contentFrame];
+  panelContent.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+  panelContent.wantsLayer = YES;
+  panelContent.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  panelContent.layer.cornerRadius = SolNuxCardCornerRadius;
+  panelContent.layer.masksToBounds = YES;
+  panelContent.layer.borderWidth = 1.0;
+  panelContent.layer.borderColor = [[NSColor whiteColor] colorWithAlphaComponent:0.36].CGColor;
+  [scene addSubview:panelContent];
+  self.embeddedImportContentView = panelContent;
+
+  if (isAlreadyImportPhase) {
+    panelContent.layer.opacity = 0.0;
+    panelContent.layer.transform = CATransform3DMakeScale(0.982, 0.982, 1.0);
+
+    CFTimeInterval duration = 0.32;
+    CAMediaTimingFunction* timing = [CAMediaTimingFunction functionWithControlPoints:0.16:1.0:0.3:1.0];
+    CABasicAnimation* incomingOpacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    incomingOpacity.fromValue = @(0.0);
+    incomingOpacity.toValue = @(1.0);
+    incomingOpacity.duration = duration;
+    incomingOpacity.timingFunction = timing;
+    panelContent.layer.opacity = 1.0;
+    [panelContent.layer addAnimation:incomingOpacity forKey:@"nux-import-content-opacity-in"];
+
+    CABasicAnimation* incomingScale = [CABasicAnimation animationWithKeyPath:@"transform"];
+    incomingScale.fromValue = [NSValue valueWithCATransform3D:CATransform3DMakeScale(0.982, 0.982, 1.0)];
+    incomingScale.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    incomingScale.duration = duration;
+    incomingScale.timingFunction = timing;
+    panelContent.layer.transform = CATransform3DIdentity;
+    [panelContent.layer addAnimation:incomingScale forKey:@"nux-import-content-scale-in"];
+
+    for (NSView* view in outgoingImportViews) {
+      if (view == panelContent) continue;
+      view.wantsLayer = YES;
+      CABasicAnimation* opacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
+      opacity.fromValue = @((CGFloat)view.layer.opacity);
+      opacity.toValue = @(0.0);
+      opacity.duration = 0.18;
+      opacity.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+      view.layer.opacity = 0.0;
+      [view.layer addAnimation:opacity forKey:@"nux-import-loading-opacity-out"];
+    }
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.22 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      for (NSView* view in outgoingImportViews) {
+        if (view.superview == scene && view != panelContent) {
+          [view removeFromSuperview];
+        }
+      }
+    });
+  }
+
+  [NSApp activateIgnoringOtherApps:YES];
+  [self.panel makeKeyAndOrderFront:nil];
+  [self addBottomNavigationToScene:scene];
+  return panelContent;
+}
+
+- (BOOL)dismissImportContentAnimated:(BOOL)animated closeWindow:(BOOL)closeWindow {
+  if (!self.panel) return NO;
+  NSPanel* panel = self.panel;
+  panel.delegate = self;
+  FlippedView* importContent = self.embeddedImportContentView;
+  self.embeddedImportContentView = nil;
+
+  void (^finish)(void) = ^{
+    if (importContent.superview) {
+      [importContent removeFromSuperview];
+    }
+    if (closeWindow) {
+      panel.alphaValue = 1.0;
+      [self close];
+    }
+  };
+
+  if (!animated) {
+    finish();
+    return YES;
+  }
+
+  if (importContent && importContent.superview) {
+    importContent.wantsLayer = YES;
+    importContent.layer.opacity = 1.0;
+    CABasicAnimation* opacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    opacity.fromValue = @(1.0);
+    opacity.toValue = @(0.0);
+    opacity.duration = 0.22;
+    opacity.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    importContent.layer.opacity = 0.0;
+    [importContent.layer addAnimation:opacity forKey:@"nux-import-card-opacity-out"];
+
+    CABasicAnimation* scale = [CABasicAnimation animationWithKeyPath:@"transform"];
+    scale.fromValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    scale.toValue = [NSValue valueWithCATransform3D:CATransform3DMakeScale(0.985, 0.985, 1.0)];
+    scale.duration = 0.22;
+    scale.timingFunction = opacity.timingFunction;
+    importContent.layer.transform = CATransform3DMakeScale(0.985, 0.985, 1.0);
+    [importContent.layer addAnimation:scale forKey:@"nux-import-card-scale-out"];
+  }
+
+  if (closeWindow) {
+    [NSAnimationContext
+      runAnimationGroup:^(NSAnimationContext* context) {
+        context.duration = 0.24;
+        context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        panel.animator.alphaValue = 0.0;
+      }
+      completionHandler:^{
+        finish();
+      }];
+  } else {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.26 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      finish();
+    });
+  }
+
+  return YES;
+}
+
+- (BOOL)forgetPanelIfPanel:(NSPanel*)panel notifyClose:(BOOL)notifyClose {
+  if (!panel || self.panel != panel) return NO;
+  [self invalidateTimers];
+  self.panel = nil;
+  self.backdropView = nil;
+  self.sceneView = nil;
+  self.currentSceneContainer = nil;
+  self.embeddedImportContentView = nil;
+  if (notifyClose) {
+    InvokeNuxCloseCallback();
+  }
+  return YES;
+}
+
+- (void)windowWillClose:(NSNotification*)notification {
+  (void)notification;
+  [self invalidateTimers];
+  self.panel = nil;
+  self.backdropView = nil;
+  self.sceneView = nil;
+  self.currentSceneContainer = nil;
+  self.embeddedImportContentView = nil;
+  InvokeNuxCloseCallback();
+}
+
+- (NSDictionary*)assetDictionary {
+  id assetsValue = DictionaryValue(self.configuration, @"assets");
+  return [assetsValue isKindOfClass:NSDictionary.class] ? (NSDictionary*)assetsValue : @{};
+}
+
+- (void)mergeConfigurationWithData:(NSDictionary*)data {
+  if (!data) return;
+  NSMutableDictionary* merged = [self.configuration mutableCopy] ?: [NSMutableDictionary dictionary];
+  id assetsValue = DictionaryValue(data, @"assets");
+  if ([assetsValue isKindOfClass:NSDictionary.class]) {
+    NSMutableDictionary* mergedAssets = [[self assetDictionary] mutableCopy] ?: [NSMutableDictionary dictionary];
+    [mergedAssets addEntriesFromDictionary:(NSDictionary*)assetsValue];
+    merged[@"assets"] = mergedAssets;
+  }
+  id firstNameValue = DictionaryValue(data, @"firstName");
+  if (firstNameValue) merged[@"firstName"] = firstNameValue;
+  self.configuration = merged;
+}
+
+- (NSImage*)imageForAssetKey:(NSString*)key fallbackAccountAsset:(NSString*)fallback {
+  NSString* path = NativeString(DictionaryValue([self assetDictionary], key), @"");
+  if (path.length > 0) {
+    NSImage* image = [self cachedImageForPath:path];
+    if (image) return image;
+  }
+  return fallback.length > 0 ? [self cachedAccountAssetImage:fallback] : nil;
+}
+
+- (NSMutableDictionary<NSString*, NSImage*>*)mutableAssetImageCache {
+  if (!self.assetImageCache) {
+    self.assetImageCache = [NSMutableDictionary dictionary];
+  }
+  return self.assetImageCache;
+}
+
+- (NSImage*)cachedImageForPath:(NSString*)path {
+  NSString* normalizedPath = path ?: @"";
+  if (normalizedPath.length == 0) return nil;
+
+  NSImage* cachedImage = self.assetImageCache[normalizedPath];
+  if (cachedImage) return cachedImage;
+
+  NSImage* image = [[NSImage alloc] initWithContentsOfFile:normalizedPath];
+  if (image) {
+    [image setCacheMode:NSImageCacheAlways];
+    [self.mutableAssetImageCache setObject:image forKey:normalizedPath];
+  }
+  return image;
+}
+
+- (NSImage*)cachedAccountAssetImage:(NSString*)fileName {
+  NSString* normalizedName = fileName ?: @"";
+  if (normalizedName.length == 0) return nil;
+
+  NSString* cacheKey = [@"account:" stringByAppendingString:normalizedName];
+  NSImage* cachedImage = self.assetImageCache[cacheKey];
+  if (cachedImage) return cachedImage;
+
+  NSImage* image = AccountHeroAssetImage(normalizedName);
+  if (image) {
+    [image setCacheMode:NSImageCacheAlways];
+    [self.mutableAssetImageCache setObject:image forKey:cacheKey];
+  }
+  return image;
+}
+
+- (void)preloadImagePaths:(NSArray<NSString*>*)paths {
+  for (NSString* path in paths ?: @[]) {
+    if (![path isKindOfClass:NSString.class] || path.length == 0) continue;
+    [self cachedImageForPath:path];
+  }
+}
+
+- (void)preloadConfiguredNuxImages {
+  NSDictionary* assets = [self assetDictionary];
+  NSArray<NSString*>* keys = @[
+    @"vintageLetterPath",
+    @"postcardBackPath",
+    @"postmarkLinesPath",
+    @"stampImagePath",
+    @"subscriptionHeroImagePath",
+    @"defaultBrowserHeroImagePath",
+  ];
+  for (NSString* key in keys) {
+    NSString* path = NativeString(DictionaryValue(assets, key), @"");
+    if (path.length > 0) {
+      [self cachedImageForPath:path];
+    }
+  }
+
+  [self preloadImagePaths:[self cardOpeningFramePaths]];
+  [self cachedAccountAssetImage:@"secondary-logo.png"];
+}
+
+- (void)scheduleConfiguredImagePreload {
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    if (!self.panel) return;
+    [self preloadConfiguredNuxImages];
+  });
+}
+
+- (void)configureBackdropFromAssets {
+  NSDictionary* assets = [self assetDictionary];
+  NSString* backdropImagePath = NativeString(DictionaryValue(assets, @"backdropImagePath"), @"");
+  NSString* textureImagePath = NativeString(DictionaryValue(assets, @"textureImagePath"), @"");
+  [self.backdropView configureWithBackdropImagePath:backdropImagePath
+                                   textureImagePath:textureImagePath];
+}
+
+- (void)invalidateTimers {
+  [self.splashTimer invalidate];
+  self.splashTimer = nil;
+  [self.cardFrameTimer invalidate];
+  self.cardFrameTimer = nil;
+  [self.readingCardTimer invalidate];
+  self.readingCardTimer = nil;
+  [self.stampTimer invalidate];
+  self.stampTimer = nil;
+}
+
+- (void)resetPostcardAnimationState {
+  self.cardFrameIndex = 0;
+  self.readingCardStep = 0;
+  self.stampPlaced = NO;
+  self.hasRenderedPostcardCard = NO;
+  self.lastPostcardCardWidth = 0.0;
+  self.lastPostcardReadingStep = 0;
+  self.stampAnimationShown = NO;
+  self.importStartRequested = NO;
+}
+
+- (void)removeSceneSubviews {
+  for (NSView* subview in [self.sceneView.subviews copy]) {
+    [subview removeFromSuperview];
+  }
+  self.currentSceneContainer = nil;
+}
+
+- (void)clearScene {
+  [self invalidateTimers];
+  [self removeSceneSubviews];
+}
+
+- (BOOL)shouldAnimateToPhase:(NSString*)phase {
+  return self.sceneView.subviews.count > 0 && ![self.phase isEqualToString:phase ?: @""];
+}
+
+- (FlippedView*)sceneContainerForPhase:(NSString*)phase
+                              animated:(BOOL)animated
+                             direction:(CGFloat)direction
+                           resetTimers:(BOOL)resetTimers {
+  if (resetTimers) {
+    [self invalidateTimers];
+  }
+
+  NSRect bounds = self.sceneView.bounds;
+  NSArray<NSView*>* outgoingViews = [self.sceneView.subviews copy];
+  FlippedView* incoming = [[FlippedView alloc] initWithFrame:bounds];
+  incoming.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  incoming.wantsLayer = YES;
+  incoming.layer.backgroundColor = NSColor.clearColor.CGColor;
+  self.phase = phase ?: @"";
+  self.currentSceneContainer = incoming;
+
+  if (!animated || outgoingViews.count == 0) {
+    for (NSView* view in outgoingViews) {
+      [view removeFromSuperview];
+    }
+    [self.sceneView addSubview:incoming];
+    return incoming;
+  }
+
+  self.sceneTransitionGeneration += 1;
+  CGFloat travel = direction == 0.0 ? 0.0 : 26.0 * (direction > 0.0 ? 1.0 : -1.0);
+  CFTimeInterval duration = 0.34;
+  CAMediaTimingFunction* timing = [CAMediaTimingFunction functionWithControlPoints:0.16:1.0:0.3:1.0];
+
+  incoming.layer.opacity = 1.0;
+  incoming.layer.transform = CATransform3DIdentity;
+  [self.sceneView addSubview:incoming positioned:NSWindowAbove relativeTo:nil];
+
+  CABasicAnimation* incomingOpacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  incomingOpacity.fromValue = @(0.0);
+  incomingOpacity.toValue = @(1.0);
+  incomingOpacity.duration = duration;
+  incomingOpacity.timingFunction = timing;
+  [incoming.layer addAnimation:incomingOpacity forKey:@"nux-scene-opacity-in"];
+
+  if (travel != 0.0) {
+    CABasicAnimation* incomingPosition = [CABasicAnimation animationWithKeyPath:@"transform"];
+    incomingPosition.fromValue = [NSValue valueWithCATransform3D:CATransform3DMakeTranslation(travel, 0.0, 0.0)];
+    incomingPosition.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    incomingPosition.duration = duration;
+    incomingPosition.timingFunction = timing;
+    [incoming.layer addAnimation:incomingPosition forKey:@"nux-scene-position-in"];
+  }
+
+  for (NSView* view in outgoingViews) {
+    view.wantsLayer = YES;
+    CABasicAnimation* outgoingOpacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    outgoingOpacity.fromValue = @((CGFloat)view.layer.opacity);
+    outgoingOpacity.toValue = @(0.0);
+    outgoingOpacity.duration = duration * 0.72;
+    outgoingOpacity.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    view.layer.opacity = 0.0;
+    [view.layer addAnimation:outgoingOpacity forKey:@"nux-scene-opacity-out"];
+  }
+
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((duration + 0.04) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    for (NSView* view in outgoingViews) {
+      if (view.superview == self.sceneView) {
+        [view removeFromSuperview];
+      }
+    }
+  });
+
+  return incoming;
+}
+
+- (FlippedView*)activeContentContainer {
+  if (self.currentSceneContainer && self.currentSceneContainer.superview == self.sceneView) {
+    return self.currentSceneContainer;
+  }
+  return self.sceneView;
+}
+
+- (void)removeActiveContentSubviews {
+  FlippedView* container = [self activeContentContainer];
+  for (NSView* subview in [container.subviews copy]) {
+    [subview removeFromSuperview];
+  }
+}
+
+- (void)fadeLayerForView:(NSView*)view
+                 opacity:(CGFloat)opacity
+                duration:(CFTimeInterval)duration
+                   delay:(CFTimeInterval)delay
+                     key:(NSString*)key {
+  if (!view) return;
+  view.wantsLayer = YES;
+
+  CGFloat fromOpacity = view.layer.opacity;
+  view.layer.opacity = (float)opacity;
+
+  CABasicAnimation* animation = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  animation.fromValue = @(fromOpacity);
+  animation.toValue = @(opacity);
+  animation.beginTime = CACurrentMediaTime() + delay;
+  animation.duration = duration;
+  animation.fillMode = kCAFillModeBackwards;
+  animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+  [view.layer addAnimation:animation forKey:key ?: @"nux-opacity"];
+}
+
+- (NSImage*)navigationArrowImage {
+  if (!_navigationArrowImage) {
+    _navigationArrowImage = SettingsAssetImage(@"settings/nux/onboarding-arrow.svg");
+    if (_navigationArrowImage && (_navigationArrowImage.size.width <= 0.0 || _navigationArrowImage.size.height <= 0.0)) {
+      _navigationArrowImage.size = NSMakeSize(249.0, 360.0);
+    }
+  }
+  return _navigationArrowImage;
+}
+
+- (BOOL)postcardForwardReady {
+  NSString* stampPath = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"");
+  BOOL stampReady = stampPath.length == 0 || self.stampPlaced;
+  return self.readingCardStep >= 3 && stampReady && !self.importStartRequested;
+}
+
+- (BOOL)canNavigateBackward {
+  NSString* phase = self.phase ?: @"";
+  if ([phase isEqualToString:@"splash"]) return NO;
+  if ([phase isEqualToString:@"auth"]) return !self.authBusy;
+  return phase.length > 0;
+}
+
+- (BOOL)canNavigateForward {
+  NSString* phase = self.phase ?: @"";
+  if ([phase isEqualToString:@"splash"] || [phase isEqualToString:@"intro"]) return YES;
+  if ([phase isEqualToString:@"postcard"]) return [self postcardForwardReady];
+  if ([phase isEqualToString:@"import"]) return self.subscriptionSceneReached && self.embeddedImportContentView == nil;
+  if ([phase isEqualToString:@"subscription"]) return YES;
+  if ([phase isEqualToString:@"default-browser"]) return (self.selectedDefaultBrowserChoice ?: @"").length > 0;
+  return NO;
+}
+
+- (void)addBottomNavigationToScene:(FlippedView*)scene {
+  if (!scene) return;
+
+  NSImage* arrowImage = self.navigationArrowImage;
+  if (!arrowImage) return;
+
+  NSRect bounds = scene.bounds;
+  const CGFloat buttonWidth = 82.0;
+  const CGFloat buttonHeight = 70.0;
+  const CGFloat buttonGap = 14.0;
+  CGFloat y = floor(NSHeight(bounds) - buttonHeight - 10.0);
+  CGFloat backX = floor(NSMidX(bounds) - buttonGap / 2.0 - buttonWidth);
+  CGFloat forwardX = floor(NSMidX(bounds) + buttonGap / 2.0);
+
+  SolNuxNavigationArrowButton* back = [[SolNuxNavigationArrowButton alloc] initWithFrame:NSMakeRect(backX, y, buttonWidth, buttonHeight)
+                                                                              arrowImage:arrowImage
+                                                                          pointsBackward:YES
+                                                                                  target:self
+                                                                                  action:@selector(navigateBackward:)];
+  self.navigationBackButton = back;
+  [scene addSubview:back positioned:NSWindowAbove relativeTo:nil];
+
+  SolNuxNavigationArrowButton* forward = [[SolNuxNavigationArrowButton alloc] initWithFrame:NSMakeRect(forwardX, y, buttonWidth, buttonHeight)
+                                                                                 arrowImage:arrowImage
+                                                                             pointsBackward:NO
+                                                                                     target:self
+                                                                                     action:@selector(navigateForward:)];
+  self.navigationForwardButton = forward;
+  [scene addSubview:forward positioned:NSWindowAbove relativeTo:nil];
+  [self refreshBottomNavigationState];
+}
+
+- (void)refreshBottomNavigationState {
+  BOOL backEnabled = [self canNavigateBackward];
+  self.navigationBackButton.enabled = backEnabled;
+  self.navigationBackButton.toolTip = backEnabled ? @"Back" : @"Back unavailable";
+
+  BOOL forwardEnabled = [self canNavigateForward];
+  self.navigationForwardButton.enabled = forwardEnabled;
+  self.navigationForwardButton.toolTip = forwardEnabled ? @"Next" : @"Complete this step to continue";
+}
+
+- (NSButton*)nuxButtonWithTitle:(NSString*)title frame:(NSRect)frame action:(SEL)action primary:(BOOL)primary {
+  NSButton* button = [NSButton buttonWithTitle:title target:self action:action];
+  button.frame = frame;
+  button.bordered = NO;
+  button.focusRingType = NSFocusRingTypeNone;
+  button.font = [NSFont systemFontOfSize:(primary ? 17.0 : 15.0) weight:NSFontWeightSemibold];
+  button.wantsLayer = YES;
+  button.layer.cornerRadius = primary ? 10.0 : 8.0;
+  button.layer.backgroundColor = (primary ? HexColor(0xFFFFFF) : [[NSColor whiteColor] colorWithAlphaComponent:0.82]).CGColor;
+  button.contentTintColor = HexColor(0x242629);
+  return button;
+}
+
+- (void)renderSplashScene {
+  [self resetPostcardAnimationState];
+  FlippedView* scene = [self sceneContainerForPhase:@"splash"
+                                           animated:[self shouldAnimateToPhase:@"splash"]
+                                          direction:-1.0
+                                        resetTimers:YES];
+  NSRect bounds = scene.bounds;
+  NSImage* logo = [[self cachedAccountAssetImage:@"secondary-logo.png"] copy];
+  if (logo) {
+    [logo setTemplate:YES];
+    NSImageView* logoView = [[NSImageView alloc] initWithFrame:NSMakeRect(NSMidX(bounds) - 120.0, NSMidY(bounds) - 75.0, 240.0, 150.0)];
+    logoView.image = logo;
+    logoView.imageScaling = NSImageScaleProportionallyUpOrDown;
+    logoView.contentTintColor = NSColor.whiteColor;
+    [scene addSubview:logoView];
+  } else {
+    NSTextField* fallback = SolNuxLabel(SolNuxDisplayText(@"SOL"), NSMakeRect(NSMidX(bounds) - 120.0, NSMidY(bounds) - 36.0, 240.0, 72.0), SolNuxDisplayFont(56.0, NSFontWeightBlack), NSColor.whiteColor, NSTextAlignmentCenter);
+    [scene addSubview:fallback];
+  }
+
+  [self addBottomNavigationToScene:scene];
+
+  self.splashTimer = [NSTimer scheduledTimerWithTimeInterval:2.2
+                                                      target:self
+                                                    selector:@selector(renderIntroScene)
+                                                    userInfo:nil
+                                                     repeats:NO];
+}
+
+- (void)renderIntroScene {
+  BOOL shouldAnimate = [self shouldAnimateToPhase:@"intro"];
+  FlippedView* scene = [self sceneContainerForPhase:@"intro"
+                                           animated:shouldAnimate
+                                          direction:0.0
+                                        resetTimers:YES];
+  NSRect bounds = scene.bounds;
+  NSTextField* headline = SolNuxLabel(SolNuxDisplayText(@"A NEW WAY TO WORK"), NSMakeRect(220.0, NSMidY(bounds) - 46.0, NSWidth(bounds) - 440.0, 58.0), SolNuxDisplayFont(36.0, NSFontWeightBlack), NSColor.whiteColor, NSTextAlignmentCenter);
+  headline.maximumNumberOfLines = 1;
+  [scene addSubview:headline];
+  if (shouldAnimate) {
+    [self animateIntroHeadlineRollIn:headline];
+  }
+
+  [self addBottomNavigationToScene:scene];
+}
+
+- (void)animateIntroHeadlineRollIn:(NSTextField*)headline {
+  if (!headline || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+
+  headline.wantsLayer = YES;
+  headline.layer.opacity = 1.0;
+  headline.layer.transform = CATransform3DIdentity;
+
+  CATransform3D startTransform = CATransform3DIdentity;
+  startTransform.m34 = -1.0 / 700.0;
+  startTransform = CATransform3DTranslate(startTransform, 0.0, -72.0, 0.0);
+  startTransform = CATransform3DRotate(startTransform, SolNuxDegreesToRadians(-54.0), 1.0, 0.0, 0.0);
+
+  CATransform3D settleTransform = CATransform3DIdentity;
+  settleTransform.m34 = -1.0 / 700.0;
+  settleTransform = CATransform3DTranslate(settleTransform, 0.0, 5.0, 0.0);
+  settleTransform = CATransform3DRotate(settleTransform, SolNuxDegreesToRadians(3.5), 1.0, 0.0, 0.0);
+
+  CFTimeInterval beginTime = CACurrentMediaTime() + 0.06;
+  CFTimeInterval duration = 0.64;
+
+  CAKeyframeAnimation* roll = [CAKeyframeAnimation animationWithKeyPath:@"transform"];
+  roll.values = @[
+    [NSValue valueWithCATransform3D:startTransform],
+    [NSValue valueWithCATransform3D:settleTransform],
+    [NSValue valueWithCATransform3D:CATransform3DIdentity],
+  ];
+  roll.keyTimes = @[ @0.0, @0.76, @1.0 ];
+  roll.beginTime = beginTime;
+  roll.duration = duration;
+  roll.fillMode = kCAFillModeBackwards;
+  roll.timingFunctions = @[
+    [CAMediaTimingFunction functionWithControlPoints:
+                                                0.16:1.0
+                                                    :0.3
+                                                    :1.0],
+    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut],
+  ];
+  [headline.layer addAnimation:roll forKey:@"nux-intro-headline-roll-in"];
+
+  CABasicAnimation* opacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  opacity.fromValue = @(0.0);
+  opacity.toValue = @(1.0);
+  opacity.beginTime = beginTime;
+  opacity.duration = 0.28;
+  opacity.fillMode = kCAFillModeBackwards;
+  opacity.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+  [headline.layer addAnimation:opacity forKey:@"nux-intro-headline-opacity"];
+}
+
+- (NSTextField*)authTextFieldWithFrame:(NSRect)frame placeholder:(NSString*)placeholder secure:(BOOL)secure parent:(NSView*)parent {
+  SolNuxAuthFieldHost* host = [[SolNuxAuthFieldHost alloc] initWithFrame:frame placeholder:placeholder secure:secure];
+  [parent addSubview:host];
+  return host.inputField;
+}
+
+- (NSButton*)authButtonWithTitle:(NSString*)title frame:(NSRect)frame primary:(BOOL)primary providerIcon:(SolNuxAuthProviderIcon)providerIcon action:(SEL)action {
+  SolNuxAuthButton* button = [[SolNuxAuthButton alloc] initWithFrame:frame
+                                                               title:title
+                                                             primary:primary
+                                                        providerIcon:providerIcon];
+  button.target = self;
+  button.action = action;
+  return button;
+}
+
+- (NSView*)authDividerLineWithFrame:(NSRect)frame {
+  NSView* line = [[NSView alloc] initWithFrame:frame];
+  line.wantsLayer = YES;
+  line.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.16].CGColor;
+  return line;
+}
+
+- (void)animateAuthFormPane:(NSView*)formPane paneWidth:(CGFloat)paneWidth {
+  formPane.layer.opacity = 1.0;
+  CABasicAnimation* opacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  opacity.fromValue = @(0.0);
+  opacity.toValue = @(1.0);
+  opacity.beginTime = CACurrentMediaTime() + 0.08;
+  opacity.duration = 0.76;
+  opacity.fillMode = kCAFillModeBackwards;
+  opacity.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.16:1.0:0.3:1.0];
+  [formPane.layer addAnimation:opacity forKey:@"nux-auth-form-opacity"];
+
+  CABasicAnimation* position = [CABasicAnimation animationWithKeyPath:@"transform"];
+  position.fromValue = [NSValue valueWithCATransform3D:CATransform3DMakeTranslation(-paneWidth, 0.0, 0.0)];
+  position.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+  position.beginTime = opacity.beginTime;
+  position.duration = opacity.duration;
+  position.fillMode = kCAFillModeBackwards;
+  position.timingFunction = opacity.timingFunction;
+  [formPane.layer addAnimation:position forKey:@"nux-auth-form-position"];
+}
+
+- (void)animateAuthEnvelope:(NSView*)envelope bounds:(NSRect)bounds {
+  CATransform3D finalTransform = CATransform3DMakeRotation(SolNuxDegreesToRadians(-1.0), 0.0, 0.0, 1.0);
+  envelope.layer.transform = finalTransform;
+  envelope.layer.opacity = 1.0;
+
+  CATransform3D startTransform = CATransform3DIdentity;
+  startTransform = CATransform3DTranslate(startTransform, NSWidth(bounds) * 0.54, 0.0, 0.0);
+  startTransform = CATransform3DRotate(startTransform, SolNuxDegreesToRadians(3.0), 0.0, 0.0, 1.0);
+  startTransform = CATransform3DScale(startTransform, 0.985, 0.985, 1.0);
+  CABasicAnimation* transform = [CABasicAnimation animationWithKeyPath:@"transform"];
+  transform.fromValue = [NSValue valueWithCATransform3D:startTransform];
+  transform.toValue = [NSValue valueWithCATransform3D:finalTransform];
+  transform.beginTime = CACurrentMediaTime() + 0.17;
+  transform.duration = 0.88;
+  transform.fillMode = kCAFillModeBackwards;
+  transform.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.16:1.0:0.3:1.0];
+  [envelope.layer addAnimation:transform forKey:@"nux-auth-envelope-transform"];
+
+  CABasicAnimation* opacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  opacity.fromValue = @(0.0);
+  opacity.toValue = @(1.0);
+  opacity.beginTime = transform.beginTime;
+  opacity.duration = 0.5;
+  opacity.fillMode = kCAFillModeBackwards;
+  opacity.timingFunction = transform.timingFunction;
+  [envelope.layer addAnimation:opacity forKey:@"nux-auth-envelope-opacity"];
+}
+
+- (BOOL)focusAuthFieldForEvent:(NSEvent*)event {
+  if (!event || event.window != self.panel) return NO;
+
+  BOOL (^tryFocusHost)(NSView*, NSString*) = ^BOOL(NSView* host, NSString* name) {
+    if (!host || host.hidden || host.alphaValue <= 0.01) return NO;
+    NSPoint point = [host convertPoint:event.locationInWindow fromView:nil];
+    if (!NSPointInRect(point, host.bounds)) return NO;
+    if (![host isKindOfClass:SolNuxAuthFieldHost.class]) return NO;
+
+    SolNuxAuthFieldHost* fieldHost = (SolNuxAuthFieldHost*)host;
+    if (!fieldHost.inputField.enabled) return NO;
+    [fieldHost focusInputWithEvent:event];
+    return YES;
+  };
+
+  if (tryFocusHost(self.authEmailHost, @"email")) return YES;
+  if (tryFocusHost(self.authPasswordHost, @"password")) return YES;
+  if (tryFocusHost(self.authConfirmHost, @"confirm")) return YES;
+  return NO;
+}
+
+- (void)setAuthControlsEnabled:(BOOL)enabled {
+  self.authEmailField.enabled = enabled;
+  self.authPasswordField.enabled = enabled;
+  self.authConfirmField.enabled = enabled && self.authSignupMode;
+  if ([self.authEmailField.superview isKindOfClass:SolNuxAuthFieldHost.class]) {
+    [(SolNuxAuthFieldHost*)self.authEmailField.superview setEnabled:enabled];
+  }
+  if ([self.authPasswordField.superview isKindOfClass:SolNuxAuthFieldHost.class]) {
+    [(SolNuxAuthFieldHost*)self.authPasswordField.superview setEnabled:enabled];
+  }
+  if ([self.authConfirmField.superview isKindOfClass:SolNuxAuthFieldHost.class]) {
+    [(SolNuxAuthFieldHost*)self.authConfirmField.superview setEnabled:enabled && self.authSignupMode];
+  }
+  self.authSubmitButton.enabled = enabled;
+  self.authModeButton.enabled = enabled;
+  self.authGoogleButton.enabled = enabled;
+  self.authGithubButton.enabled = enabled;
+}
+
+- (void)setAuthBusy:(BOOL)busy {
+  _authBusy = busy;
+  [self setAuthControlsEnabled:!busy];
+  self.authSubmitButton.title = SolNuxAuthSubmitText(self.authSignupMode, busy);
+  if (!busy) {
+    self.authGoogleButton.title = @"Google";
+    self.authGithubButton.title = @"GitHub";
+  }
+  [self refreshBottomNavigationState];
+}
+
+- (void)showAuthError:(NSString*)error {
+  self.authErrorLabel.stringValue = error ?: @"";
+  self.authErrorLabel.hidden = error.length == 0;
+}
+
+- (void)updateAuthModeCopyForSignupMode:(BOOL)signupMode busy:(BOOL)busy {
+  self.authTitleLabel.stringValue = SolNuxDisplayText(SolNuxAuthTitleText(signupMode));
+  self.authSubmitButton.title = SolNuxAuthSubmitText(signupMode, busy);
+  self.authSwitchPromptLabel.stringValue = SolNuxAuthSwitchPromptText(signupMode);
+  self.authModeButton.title = SolNuxAuthSwitchActionText(signupMode);
+}
+
+- (void)applyAuthFormLayoutForSignupMode:(BOOL)signupMode animated:(BOOL)animated {
+  if (!self.authFormPane) return;
+
+  SolNuxAuthLayoutMetrics layout = SolNuxAuthLayoutForPane(self.authFormPane.bounds, signupMode);
+  CGFloat visibleConfirmAlpha = self.authBusy ? 0.58 : 1.0;
+  BOOL shouldAnimate = animated && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+
+  if (signupMode) {
+    self.authConfirmHost.hidden = NO;
+    if (shouldAnimate) {
+      self.authConfirmHost.alphaValue = 0.0;
+    }
+  } else {
+    self.authConfirmHost.hidden = NO;
+    if (shouldAnimate) {
+      self.authConfirmHost.alphaValue = visibleConfirmAlpha;
+    }
+  }
+
+  void (^applyFrames)(BOOL useAnimator) = ^(BOOL useAnimator) {
+    if (useAnimator) {
+      self.authTitleLabel.animator.frame = layout.titleFrame;
+      self.authDescriptionLabel.animator.frame = layout.descriptionFrame;
+      self.authEmailHost.animator.frame = layout.emailFrame;
+      self.authPasswordHost.animator.frame = layout.passwordFrame;
+      self.authConfirmHost.animator.frame = layout.confirmFrame;
+      self.authSubmitButton.animator.frame = layout.submitFrame;
+      self.authDividerLeftLine.animator.frame = layout.dividerLeftFrame;
+      self.authDividerLabel.animator.frame = layout.dividerLabelFrame;
+      self.authDividerRightLine.animator.frame = layout.dividerRightFrame;
+      self.authGoogleButton.animator.frame = layout.googleFrame;
+      self.authGithubButton.animator.frame = layout.githubFrame;
+      self.authSwitchPromptLabel.animator.frame = layout.switchPromptFrame;
+      self.authModeButton.animator.frame = layout.switchButtonFrame;
+      self.authErrorLabel.animator.frame = layout.errorFrame;
+      self.authConfirmHost.animator.alphaValue = signupMode ? visibleConfirmAlpha : 0.0;
+    } else {
+      self.authTitleLabel.frame = layout.titleFrame;
+      self.authDescriptionLabel.frame = layout.descriptionFrame;
+      self.authEmailHost.frame = layout.emailFrame;
+      self.authPasswordHost.frame = layout.passwordFrame;
+      self.authConfirmHost.frame = layout.confirmFrame;
+      self.authSubmitButton.frame = layout.submitFrame;
+      self.authDividerLeftLine.frame = layout.dividerLeftFrame;
+      self.authDividerLabel.frame = layout.dividerLabelFrame;
+      self.authDividerRightLine.frame = layout.dividerRightFrame;
+      self.authGoogleButton.frame = layout.googleFrame;
+      self.authGithubButton.frame = layout.githubFrame;
+      self.authSwitchPromptLabel.frame = layout.switchPromptFrame;
+      self.authModeButton.frame = layout.switchButtonFrame;
+      self.authErrorLabel.frame = layout.errorFrame;
+      self.authConfirmHost.alphaValue = signupMode ? visibleConfirmAlpha : 0.0;
+    }
+  };
+
+  if (!shouldAnimate) {
+    applyFrames(NO);
+    self.authConfirmHost.hidden = !signupMode;
+    return;
+  }
+
+  [NSAnimationContext
+    runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = 0.18;
+      context.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.22:1.0:0.36:1.0];
+      applyFrames(YES);
+    }
+    completionHandler:^{
+      self.authConfirmHost.hidden = !signupMode;
+      self.authConfirmHost.alphaValue = signupMode ? visibleConfirmAlpha : 0.0;
+      self.authConfirmHost.frame = layout.confirmFrame;
+    }];
+}
+
+- (void)updateAuthFormWithEmail:(NSString*)email error:(NSString*)error busy:(BOOL)busy {
+  NSString* existingEmail = self.authEmailField.stringValue ?: @"";
+  if (email.length > 0 && ![existingEmail isEqualToString:email] && self.panel.firstResponder != self.authEmailField.currentEditor) {
+    self.authEmailField.stringValue = email;
+    if ([self.authEmailField.superview isKindOfClass:SolNuxAuthFieldHost.class]) {
+      [(SolNuxAuthFieldHost*)self.authEmailField.superview updateLabelAnimated:YES];
+    }
+  }
+  [self showAuthError:error ?: @""];
+  [self setAuthBusy:busy];
+}
+
+- (void)transitionAuthFormToSignupMode:(BOOL)nextSignupMode email:(NSString*)email error:(NSString*)error busy:(BOOL)busy {
+  if (!self.authFormPane || !self.authEmailField || !self.authPasswordField || !self.authConfirmField) return;
+
+  BOOL previousSignupMode = self.authSignupMode;
+  if (!nextSignupMode) {
+    id firstResponder = self.panel.firstResponder;
+    if (firstResponder == self.authConfirmField || firstResponder == self.authConfirmField.currentEditor) {
+      [self.panel makeFirstResponder:self.authPasswordField];
+    }
+  }
+
+  self.authSignupMode = nextSignupMode;
+  [self updateAuthModeCopyForSignupMode:nextSignupMode busy:busy];
+  if (previousSignupMode != nextSignupMode) {
+    self.authConfirmField.stringValue = @"";
+    if ([self.authConfirmHost isKindOfClass:SolNuxAuthFieldHost.class]) {
+      [(SolNuxAuthFieldHost*)self.authConfirmHost updateLabelAnimated:NO];
+    }
+  }
+  [self updateAuthFormWithEmail:email error:error busy:busy];
+  [self applyAuthFormLayoutForSignupMode:nextSignupMode animated:YES];
+}
+
+- (void)renderAuthFormSceneWithMode:(NSString*)mode email:(NSString*)email error:(NSString*)error busy:(BOOL)busy {
+  BOOL nextSignupMode = ![mode isEqualToString:@"signin"];
+  BOOL modeWillChange = [self.phase isEqualToString:@"auth"] && self.authEmailField && self.authSignupMode != nextSignupMode;
+  if (modeWillChange) {
+    [self transitionAuthFormToSignupMode:nextSignupMode email:email error:error busy:busy];
+    return;
+  }
+
+  BOOL shouldAnimate = [self shouldAnimateToPhase:@"auth"];
+  self.authEnvelopeView = nil;
+  FlippedView* scene = [self sceneContainerForPhase:@"auth"
+                                           animated:shouldAnimate
+                                          direction:1.0
+                                        resetTimers:YES];
+  self.authSignupMode = nextSignupMode;
+  _authBusy = busy;
+
+  NSRect bounds = scene.bounds;
+  const CGFloat paneWidth = floor(NSWidth(bounds) * 0.5);
+  SolNuxAuthFormPaneView* formPane = [[SolNuxAuthFormPaneView alloc] initWithFrame:NSMakeRect(0.0, 0.0, paneWidth, NSHeight(bounds))];
+  formPane.controller = self;
+  formPane.autoresizingMask = NSViewHeightSizable | NSViewMaxXMargin;
+  formPane.wantsLayer = YES;
+  formPane.layer.backgroundColor = HexColor(0xFBFBFB).CGColor;
+  [scene addSubview:formPane];
+  if (shouldAnimate) {
+    [self animateAuthFormPane:formPane paneWidth:paneWidth];
+  }
+
+  NSImage* letter = [self imageForAssetKey:@"vintageLetterPath" fallbackAccountAsset:@""];
+  if (letter) {
+    NSRect envelopeFrame = SolNuxAuthEnvelopeFrame(bounds, letter);
+    SolNuxWelcomeLetterView* envelope = [[SolNuxWelcomeLetterView alloc] initWithFrame:envelopeFrame
+                                                                            hoverFrame:envelopeFrame
+                                                                           closedImage:letter
+                                                                            hoverImage:nil
+                                                                                target:nil
+                                                                                action:NULL];
+    envelope.wantsLayer = YES;
+    envelope.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.2].CGColor;
+    envelope.layer.shadowOpacity = 1.0;
+    envelope.layer.shadowRadius = 38.0;
+    envelope.layer.shadowOffset = NSMakeSize(0.0, -20.0);
+    [scene addSubview:envelope];
+
+    self.authEnvelopeView = envelope;
+    if (shouldAnimate) {
+      [self animateAuthEnvelope:envelope bounds:bounds];
+    } else {
+      envelope.layer.transform = CATransform3DMakeRotation(SolNuxDegreesToRadians(-1.0), 0.0, 0.0, 1.0);
+    }
+  }
+
+  self.authFormPane = formPane;
+  SolNuxAuthLayoutMetrics layout = SolNuxAuthLayoutForPane(formPane.bounds, self.authSignupMode);
+
+  self.authTitleLabel = SolNuxLabel(SolNuxDisplayText(SolNuxAuthTitleText(self.authSignupMode)), layout.titleFrame, SolNuxDisplayFont(26.0, NSFontWeightRegular), HexColor(0x232323), NSTextAlignmentCenter);
+  self.authTitleLabel.maximumNumberOfLines = 1;
+  [formPane addSubview:self.authTitleLabel];
+
+  self.authDescriptionLabel = [NSTextField wrappingLabelWithString:@"Use accounts to sync tabs. They're accessible only to you, encrypted and secure. Learn more about how seriously we take privacy."];
+  self.authDescriptionLabel.frame = layout.descriptionFrame;
+  self.authDescriptionLabel.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular];
+  self.authDescriptionLabel.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.58];
+  self.authDescriptionLabel.alignment = NSTextAlignmentCenter;
+  [formPane addSubview:self.authDescriptionLabel];
+
+  self.authEmailField = [self authTextFieldWithFrame:layout.emailFrame placeholder:@"Email" secure:NO parent:formPane];
+  self.authEmailHost = self.authEmailField.superview;
+  self.authEmailField.stringValue = email ?: @"";
+  if ([self.authEmailField.superview isKindOfClass:SolNuxAuthFieldHost.class]) {
+    [(SolNuxAuthFieldHost*)self.authEmailField.superview updateLabelAnimated:NO];
+  }
+
+  self.authPasswordField = (NSSecureTextField*)[self authTextFieldWithFrame:layout.passwordFrame placeholder:@"Password" secure:YES parent:formPane];
+  self.authPasswordHost = self.authPasswordField.superview;
+
+  self.authConfirmField = (NSSecureTextField*)[self authTextFieldWithFrame:layout.confirmFrame placeholder:@"Confirm Password" secure:YES parent:formPane];
+  self.authConfirmHost = self.authConfirmField.superview;
+  self.authConfirmHost.hidden = !self.authSignupMode;
+  self.authConfirmHost.alphaValue = self.authSignupMode ? 1.0 : 0.0;
+  self.authConfirmHost.wantsLayer = YES;
+  self.authConfirmHost.layer.masksToBounds = YES;
+
+  self.authSubmitButton = [self authButtonWithTitle:SolNuxAuthSubmitText(self.authSignupMode, busy)
+                                              frame:layout.submitFrame
+                                            primary:YES
+                                       providerIcon:SolNuxAuthProviderIconNone
+                                             action:@selector(submitAuthForm:)];
+  [formPane addSubview:self.authSubmitButton];
+
+  self.authDividerLeftLine = [self authDividerLineWithFrame:layout.dividerLeftFrame];
+  [formPane addSubview:self.authDividerLeftLine];
+  self.authDividerLabel = SolNuxLabel(@"OR", layout.dividerLabelFrame, [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium], [[NSColor blackColor] colorWithAlphaComponent:0.56], NSTextAlignmentCenter);
+  self.authDividerLabel.maximumNumberOfLines = 1;
+  self.authDividerLabel.lineBreakMode = NSLineBreakByClipping;
+  [formPane addSubview:self.authDividerLabel];
+  self.authDividerRightLine = [self authDividerLineWithFrame:layout.dividerRightFrame];
+  [formPane addSubview:self.authDividerRightLine];
+
+  self.authGoogleButton = [self authButtonWithTitle:@"Google" frame:layout.googleFrame primary:NO providerIcon:SolNuxAuthProviderIconGoogle action:@selector(startGoogleAuth:)];
+  [formPane addSubview:self.authGoogleButton];
+  self.authGithubButton = [self authButtonWithTitle:@"GitHub" frame:layout.githubFrame primary:NO providerIcon:SolNuxAuthProviderIconGitHub action:@selector(startGitHubAuth:)];
+  [formPane addSubview:self.authGithubButton];
+
+  NSFont* switchFont = [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular];
+  self.authSwitchPromptLabel = SolNuxLabel(SolNuxAuthSwitchPromptText(self.authSignupMode), layout.switchPromptFrame, switchFont, [[NSColor blackColor] colorWithAlphaComponent:0.62], NSTextAlignmentLeft);
+  self.authSwitchPromptLabel.maximumNumberOfLines = 1;
+  self.authSwitchPromptLabel.lineBreakMode = NSLineBreakByClipping;
+  [formPane addSubview:self.authSwitchPromptLabel];
+  self.authModeButton = [[SolNuxAuthLinkButton alloc] initWithFrame:layout.switchButtonFrame
+                                                              title:SolNuxAuthSwitchActionText(self.authSignupMode)
+                                                             target:self
+                                                             action:@selector(toggleAuthMode:)];
+  [formPane addSubview:self.authModeButton];
+
+  self.authErrorLabel = [NSTextField wrappingLabelWithString:error ?: @""];
+  self.authErrorLabel.frame = layout.errorFrame;
+  self.authErrorLabel.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular];
+  self.authErrorLabel.textColor = HexColor(0x7F1D1D);
+  self.authErrorLabel.alignment = NSTextAlignmentCenter;
+  self.authErrorLabel.hidden = error.length == 0;
+  [formPane addSubview:self.authErrorLabel];
+
+  [self addBottomNavigationToScene:scene];
+  [self setAuthBusy:busy];
+  if (shouldAnimate && !busy) {
+    [self.panel makeFirstResponder:nil];
+  }
+}
+
+- (void)installWelcomeLetterWiggleAnimation:(NSView*)letterView {
+  if (!letterView) return;
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+
+  letterView.wantsLayer = YES;
+  letterView.layer.transform = CATransform3DIdentity;
+
+  CAKeyframeAnimation* wiggle = [CAKeyframeAnimation animationWithKeyPath:@"transform.rotation.z"];
+  wiggle.values = @[
+    @(0.0),
+    @(0.0),
+    @(-SolNuxDegreesToRadians(1.1)),
+    @(SolNuxDegreesToRadians(0.9)),
+    @(-SolNuxDegreesToRadians(0.45)),
+    @(0.0),
+    @(0.0),
+  ];
+  wiggle.keyTimes = @[ @(0.0), @(0.42), @(0.50), @(0.58), @(0.66), @(0.74), @(1.0) ];
+  wiggle.duration = 3.6;
+  wiggle.repeatCount = HUGE_VALF;
+  wiggle.timingFunctions = @[
+    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+    [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
+  ];
+  [letterView.layer addAnimation:wiggle forKey:@"nux-welcome-letter-wiggle"];
+}
+
+- (SolNuxWelcomeLetterView*)welcomeLetterViewForBounds:(NSRect)bounds {
+  NSImage* letter = [self imageForAssetKey:@"vintageLetterPath" fallbackAccountAsset:@""];
+  if (!letter) return nil;
+
+  NSArray<NSString*>* openingFrames = [self cardOpeningFramePaths];
+  NSString* previewFramePath = openingFrames.count > 1 ? openingFrames[1] : openingFrames.firstObject;
+  NSImage* previewFrame = previewFramePath.length > 0 ? [self cachedImageForPath:previewFramePath] : nil;
+  SolNuxWelcomeLetterView* letterView = [[SolNuxWelcomeLetterView alloc] initWithFrame:SolNuxWelcomeClosedLetterFrame(bounds, letter)
+                                                                            hoverFrame:SolNuxWelcomePreviewLetterFrame(bounds, letter, previewFramePath, previewFrame)
+                                                                           closedImage:letter
+                                                                            hoverImage:previewFrame
+                                                                                target:self
+                                                                                action:@selector(openPostcard:)];
+  letterView.toolTip = @"Click to open";
+  letterView.accessibilityLabel = @"Click to open";
+  return letterView;
+}
+
+- (BOOL)renderWelcomeSceneFromAuthContinuityIfPossible {
+  if (![self.phase isEqualToString:@"auth"]) return NO;
+  if (!self.currentSceneContainer || self.currentSceneContainer.superview != self.sceneView) return NO;
+  if (!self.authFormPane || !self.authEnvelopeView || self.authFormPane.superview != self.currentSceneContainer || self.authEnvelopeView.superview != self.currentSceneContainer) return NO;
+
+  [self resetPostcardAnimationState];
+  [self.panel makeFirstResponder:nil];
+
+  FlippedView* scene = self.currentSceneContainer;
+  NSRect bounds = scene.bounds;
+  NSView* formPane = self.authFormPane;
+  SolNuxWelcomeLetterView* movingCard = self.authEnvelopeView;
+  NSImage* letter = movingCard.closedImage ?: [self imageForAssetKey:@"vintageLetterPath" fallbackAccountAsset:@""];
+  if (!letter) return NO;
+  NSArray<NSString*>* openingFrames = [self cardOpeningFramePaths];
+  NSString* previewFramePath = openingFrames.count > 1 ? openingFrames[1] : openingFrames.firstObject;
+  NSImage* previewFrame = previewFramePath.length > 0 ? [self cachedImageForPath:previewFramePath] : nil;
+  NSRect movingCardTargetFrame = SolNuxWelcomeClosedLetterFrame(bounds, letter);
+  NSRect movingCardHoverFrame = SolNuxWelcomePreviewLetterFrame(bounds, letter, previewFramePath, previewFrame);
+  self.phase = @"welcome";
+  [self refreshBottomNavigationState];
+
+  SolNuxOpenCardHintButton* openHint = [[SolNuxOpenCardHintButton alloc] initWithFrame:NSMakeRect(NSMidX(bounds) + 236.0, 178.0, 322.0, 250.0)
+                                                                                target:self
+                                                                                action:@selector(openPostcard:)];
+  openHint.arrowImage = SettingsAssetImage(@"settings/nux/squiggle-arrow.png");
+  openHint.previewView = movingCard;
+  openHint.toolTip = @"Click to open";
+  openHint.accessibilityLabel = @"Click to open";
+  openHint.wantsLayer = YES;
+  [scene addSubview:openHint positioned:NSWindowBelow relativeTo:formPane];
+
+  BOOL shouldAnimate = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  if (!shouldAnimate) {
+    [formPane removeFromSuperview];
+    movingCard.frame = movingCardTargetFrame;
+    movingCard.closedFrame = movingCardTargetFrame;
+    movingCard.hoverFrame = movingCardHoverFrame;
+    movingCard.closedImage = letter;
+    movingCard.hoverImage = previewFrame;
+    movingCard.clickTarget = self;
+    movingCard.clickAction = @selector(openPostcard:);
+    movingCard.toolTip = @"Click to open";
+    movingCard.accessibilityLabel = @"Click to open";
+    [movingCard setPreviewOpen:NO];
+    [self installWelcomeLetterWiggleAnimation:movingCard];
+    openHint.layer.opacity = 0.92;
+    [self refreshBottomNavigationState];
+    return YES;
+  }
+
+  openHint.layer.opacity = 0.0;
+
+  NSRect formStartFrame = formPane.frame;
+  CALayer* movingCardPresentationLayer = movingCard.layer.presentationLayer;
+  NSPoint movingCardStartPosition = movingCardPresentationLayer ? movingCardPresentationLayer.position : movingCard.layer.position;
+  NSRect movingCardStartBounds = movingCardPresentationLayer ? movingCardPresentationLayer.bounds : movingCard.layer.bounds;
+  CATransform3D movingCardStartTransform = movingCardPresentationLayer ? movingCardPresentationLayer.transform : movingCard.layer.transform;
+  CFTimeInterval formDuration = 0.62;
+  CFTimeInterval cardDuration = 0.86;
+  CAMediaTimingFunction* formTiming = [CAMediaTimingFunction functionWithControlPoints:0.16:1.0:0.3:1.0];
+  CAMediaTimingFunction* cardTiming = [CAMediaTimingFunction functionWithControlPoints:0.28:0.0:0.12:1.0];
+  [movingCard.layer removeAnimationForKey:@"nux-auth-envelope-transform"];
+  NSPoint movingCardTargetPosition = NSMakePoint(NSMinX(movingCardTargetFrame), NSMinY(movingCardTargetFrame));
+  NSRect movingCardTargetBounds = NSMakeRect(0.0, 0.0, NSWidth(movingCardTargetFrame), NSHeight(movingCardTargetFrame));
+  CGFloat movingCardScaleX = NSWidth(movingCardTargetBounds) > 0.0 ? NSWidth(movingCardStartBounds) / NSWidth(movingCardTargetBounds) : 1.0;
+  CGFloat movingCardScaleY = NSHeight(movingCardTargetBounds) > 0.0 ? NSHeight(movingCardStartBounds) / NSHeight(movingCardTargetBounds) : 1.0;
+  CATransform3D movingCardStartScaleTransform = CATransform3DScale(movingCardStartTransform, movingCardScaleX, movingCardScaleY, 1.0);
+  __block BOOL finishedMovingCard = NO;
+  void (^finishMovingCard)(void) = ^{
+    if (finishedMovingCard) return;
+    finishedMovingCard = YES;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    movingCard.frame = movingCardTargetFrame;
+    movingCard.layer.transform = CATransform3DIdentity;
+    [CATransaction commit];
+    movingCard.hoverFrame = movingCardHoverFrame;
+    movingCard.hoverImage = previewFrame;
+    movingCard.clickTarget = self;
+    movingCard.clickAction = @selector(openPostcard:);
+    movingCard.toolTip = @"Click to open";
+    movingCard.accessibilityLabel = @"Click to open";
+    [movingCard setPreviewOpen:NO];
+    [self installWelcomeLetterWiggleAnimation:movingCard];
+    [self refreshBottomNavigationState];
+  };
+
+  [NSAnimationContext
+    runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = formDuration;
+      context.timingFunction = formTiming;
+      formPane.animator.frame = NSMakeRect(-NSWidth(formStartFrame) - 24.0, NSMinY(formStartFrame), NSWidth(formStartFrame), NSHeight(formStartFrame));
+    }
+    completionHandler:^{
+      if (formPane.superview == scene) {
+        [formPane removeFromSuperview];
+      }
+    }];
+
+  CABasicAnimation* cardPosition = [CABasicAnimation animationWithKeyPath:@"position"];
+  cardPosition.fromValue = [NSValue valueWithPoint:movingCardStartPosition];
+  cardPosition.toValue = [NSValue valueWithPoint:movingCardTargetPosition];
+  cardPosition.duration = cardDuration;
+  cardPosition.timingFunction = cardTiming;
+
+  CABasicAnimation* cardTransform = [CABasicAnimation animationWithKeyPath:@"transform"];
+  cardTransform.fromValue = [NSValue valueWithCATransform3D:movingCardStartScaleTransform];
+  cardTransform.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+  cardTransform.duration = cardDuration;
+  cardTransform.timingFunction = cardTiming;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [CATransaction setCompletionBlock:finishMovingCard];
+  movingCard.closedFrame = movingCardTargetFrame;
+  movingCard.hoverFrame = movingCardTargetFrame;
+  movingCard.closedImage = letter;
+  movingCard.hoverImage = nil;
+  movingCard.clickTarget = nil;
+  movingCard.clickAction = NULL;
+  movingCard.toolTip = nil;
+  movingCard.accessibilityLabel = nil;
+  [movingCard setPreviewOpen:NO];
+  movingCard.frame = movingCardTargetFrame;
+  movingCard.layer.transform = CATransform3DIdentity;
+  movingCard.layer.opacity = 1.0;
+  [movingCard.layer addAnimation:cardPosition forKey:@"nux-auth-to-welcome-card-position"];
+  [movingCard.layer addAnimation:cardTransform forKey:@"nux-auth-to-welcome-card-transform"];
+  [CATransaction commit];
+
+  [self fadeLayerForView:openHint opacity:0.92 duration:0.26 delay:0.46 key:@"nux-auth-to-welcome-hint-opacity"];
+  return YES;
+}
+
+- (void)renderWelcomeScene {
+  if ([self renderWelcomeSceneFromAuthContinuityIfPossible]) return;
+
+  [self resetPostcardAnimationState];
+  FlippedView* scene = [self sceneContainerForPhase:@"welcome"
+                                           animated:[self shouldAnimateToPhase:@"welcome"]
+                                          direction:1.0
+                                        resetTimers:YES];
+  NSRect bounds = scene.bounds;
+  SolNuxWelcomeLetterView* letterView = [self welcomeLetterViewForBounds:bounds];
+  if (letterView) {
+    [self installWelcomeLetterWiggleAnimation:letterView];
+    [scene addSubview:letterView];
+  }
+
+  SolNuxOpenCardHintButton* openHint = [[SolNuxOpenCardHintButton alloc] initWithFrame:NSMakeRect(NSMidX(bounds) + 236.0, 178.0, 322.0, 250.0)
+                                                                                target:self
+                                                                                action:@selector(openPostcard:)];
+  openHint.arrowImage = SettingsAssetImage(@"settings/nux/squiggle-arrow.png");
+  openHint.previewView = letterView;
+  openHint.toolTip = @"Click to open";
+  openHint.accessibilityLabel = @"Click to open";
+  [scene addSubview:openHint];
+  [self addBottomNavigationToScene:scene];
+}
+
+- (void)renderImportLoadingScene {
+  FlippedView* scene = [self sceneContainerForPhase:@"import"
+                                           animated:[self shouldAnimateToPhase:@"import"]
+                                          direction:1.0
+                                        resetTimers:YES];
+  NSRect bounds = scene.bounds;
+  const CGFloat cardWidth = 430.0;
+  const CGFloat cardHeight = 150.0;
+  FlippedView* card = [[FlippedView alloc] initWithFrame:NSMakeRect(NSMidX(bounds) - cardWidth / 2.0, NSMidY(bounds) - cardHeight / 2.0, cardWidth, cardHeight)];
+  card.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+  card.wantsLayer = YES;
+  card.layer.backgroundColor = [[NSColor whiteColor] colorWithAlphaComponent:0.96].CGColor;
+  card.layer.cornerRadius = SolNuxCardCornerRadius;
+  card.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.16].CGColor;
+  card.layer.shadowOpacity = 1.0;
+  card.layer.shadowRadius = 22.0;
+  card.layer.shadowOffset = NSMakeSize(0.0, -8.0);
+  [scene addSubview:card];
+
+  NSTextField* title = SolNuxLabel(SolNuxDisplayText(@"Getting import ready"), NSMakeRect(34.0, 34.0, cardWidth - 68.0, 30.0), SolNuxDisplayFont(22.0, NSFontWeightSemibold), HexColor(0x2A2A2A), NSTextAlignmentLeft);
+  title.maximumNumberOfLines = 1;
+  [card addSubview:title];
+
+  NSTextField* body = [NSTextField wrappingLabelWithString:@"Checking local browser profiles so the import flow can continue right here."];
+  body.frame = NSMakeRect(34.0, 70.0, cardWidth - 68.0, 44.0);
+  body.font = [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular];
+  body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.58];
+  body.lineBreakMode = NSLineBreakByWordWrapping;
+  [card addSubview:body];
+  [self addBottomNavigationToScene:scene];
+}
+
+- (void)renderSubscriptionScene {
+  self.subscriptionSceneReached = YES;
+  [self.apiKeyOverlay removeFromSuperview];
+  self.apiKeyOverlay = nil;
+  self.apiKeyModal = nil;
+  self.apiKeyField = nil;
+  self.apiKeyErrorLabel = nil;
+
+  FlippedView* scene = [self sceneContainerForPhase:@"subscription"
+                                           animated:[self shouldAnimateToPhase:@"subscription"]
+                                          direction:1.0
+                                        resetTimers:YES];
+  NSRect bounds = scene.bounds;
+  const CGFloat cardWidth = 940.0;
+  const CGFloat cardHeight = 545.0;
+  const CGFloat leftWidth = 560.0;
+  NSRect cardFrame = NSMakeRect(NSMidX(bounds) - cardWidth / 2.0, NSMidY(bounds) - cardHeight / 2.0, cardWidth, cardHeight);
+
+  FlippedView* shadowHost = [[FlippedView alloc] initWithFrame:cardFrame];
+  shadowHost.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+  shadowHost.wantsLayer = YES;
+  shadowHost.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.16].CGColor;
+  shadowHost.layer.shadowOpacity = 1.0;
+  shadowHost.layer.shadowRadius = 24.0;
+  shadowHost.layer.shadowOffset = NSMakeSize(0.0, -10.0);
+  [scene addSubview:shadowHost];
+
+  FlippedView* card = [[FlippedView alloc] initWithFrame:shadowHost.bounds];
+  card.wantsLayer = YES;
+  card.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  card.layer.cornerRadius = SolNuxLargeCardCornerRadius;
+  card.layer.masksToBounds = YES;
+  [shadowHost addSubview:card];
+
+  CGFloat heroX = leftWidth;
+  CGFloat heroWidth = cardWidth - heroX;
+  NSImage* heroImage = [self imageForAssetKey:@"subscriptionHeroImagePath" fallbackAccountAsset:@"brand-imagery.png"];
+  if (heroImage) {
+    BrandImportHeroView* heroView = [[BrandImportHeroView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)
+                                                                         image:heroImage];
+    [card addSubview:heroView];
+  } else {
+    FlippedView* heroFallback = [[FlippedView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)];
+    heroFallback.wantsLayer = YES;
+    heroFallback.layer.backgroundColor = HexColor(0xEEF4EE).CGColor;
+    [card addSubview:heroFallback];
+  }
+
+  BOOL apiKeyMode = self.subscriptionApiKeyMode;
+  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(YES, apiKeyMode ? @"Connect API Key" : @"Connect Your Agents")];
+  title.font = SolNuxScreenTitleFont(YES, 26.0, NSFontWeightSemibold);
+  title.textColor = [NSColor labelColor];
+  title.frame = NSMakeRect(34.0, 40.0, leftWidth - 68.0, 34.0);
+  [card addSubview:title];
+
+  NSTextField* body = [NSTextField wrappingLabelWithString:apiKeyMode
+                                                             ? @"Choose an API key provider, then paste your key so Sol can start coding with your agent account. You can add more later in settings."
+                                                             : @"Connect the subscriptions you already use so Sol can start coding with your agent accounts. You can add more later in settings."];
+  body.font = [NSFont systemFontOfSize:15.0];
+  body.textColor = [NSColor secondaryLabelColor];
+  body.preferredMaxLayoutWidth = leftWidth - 84.0;
+  body.frame = NSMakeRect(34.0, 89.0, leftWidth - 84.0, 58.0);
+  [card addSubview:body];
+
+  NSScrollView* agentScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(34.0, 154.0, 492.0, 300.0)];
+  agentScroll.drawsBackground = NO;
+  NSArray<NSDictionary<NSString*, NSString*>*>* providers = apiKeyMode ? SolNuxApiKeyProviders() : SolNuxSubscriptionProviders();
+  agentScroll.hasVerticalScroller = providers.count > 6;
+  agentScroll.autohidesScrollers = YES;
+  agentScroll.borderType = NSNoBorder;
+  [card addSubview:agentScroll];
+
+  NSMutableSet<NSString*>* providerIds = [NSMutableSet setWithCapacity:providers.count];
+  for (NSDictionary<NSString*, NSString*>* provider in providers) {
+    NSString* providerId = provider[@"provider"] ?: @"";
+    if (providerId.length > 0) [providerIds addObject:providerId];
+  }
+  NSString* selectedProvider = apiKeyMode ? self.selectedApiKeyProvider : self.selectedSubscriptionProvider;
+  if (selectedProvider.length > 0 && ![providerIds containsObject:selectedProvider]) {
+    if (apiKeyMode) {
+      self.selectedApiKeyProvider = @"";
+    } else {
+      self.selectedSubscriptionProvider = @"";
+    }
+    selectedProvider = @"";
+  }
+  self.subscriptionOptionButtons = [NSMutableDictionary dictionaryWithCapacity:providers.count];
+
+  const CGFloat optionWidth = 240.0;
+  const CGFloat optionHeight = 92.0;
+  const CGFloat optionGap = 12.0;
+  const NSUInteger optionColumnCount = 2;
+  const NSUInteger optionRowCount = (providers.count + optionColumnCount - 1) / optionColumnCount;
+  const CGFloat optionDocWidth = optionColumnCount * optionWidth + (optionColumnCount - 1) * optionGap;
+  const CGFloat optionDocHeight = MAX(agentScroll.frame.size.height, optionRowCount * optionHeight + (optionRowCount - 1) * optionGap);
+  FlippedView* agentList = [[FlippedView alloc] initWithFrame:NSMakeRect(0.0, 0.0, optionDocWidth, optionDocHeight)];
+  agentList.wantsLayer = YES;
+  agentList.layer.backgroundColor = NSColor.clearColor.CGColor;
+  agentScroll.documentView = agentList;
+
+  for (NSUInteger index = 0; index < providers.count; index += 1) {
+    NSDictionary<NSString*, NSString*>* provider = providers[index];
+    NSUInteger column = index % optionColumnCount;
+    NSUInteger row = index / optionColumnCount;
+    CGFloat optionX = (CGFloat)column * (optionWidth + optionGap);
+    CGFloat optionY = (CGFloat)row * (optionHeight + optionGap);
+    SolNuxSubscriptionOptionButton* option = [[SolNuxSubscriptionOptionButton alloc] initWithFrame:NSMakeRect(optionX, optionY, optionWidth, optionHeight)
+                                                                                             title:provider[@"label"]
+                                                                                          subtitle:provider[@"subtitle"]
+                                                                                            logoId:provider[@"logo"]
+                                                                                            target:self
+                                                                                            action:@selector(connectSubscriptionProvider:)];
+    option.identifier = provider[@"provider"];
+    self.subscriptionOptionButtons[option.identifier] = option;
+    [agentList addSubview:option];
+  }
+
+  [self selectSubscriptionProviderId:selectedProvider ?: @""];
+
+  NSButton* apiKey = [NSButton buttonWithTitle:(apiKeyMode ? @"Use a subscription instead →" : @"Use an API key instead →")
+                                        target:self
+                                        action:(apiKeyMode ? @selector(connectSubscriptionWithLogin:) : @selector(connectSubscriptionWithApiKey:))];
+  apiKey.frame = NSMakeRect(34.0, 488.0, 280.0, 28.0);
+  apiKey.bordered = NO;
+  apiKey.focusRingType = NSFocusRingTypeNone;
+  apiKey.font = [NSFont systemFontOfSize:15.0 weight:NSFontWeightMedium];
+  apiKey.contentTintColor = HexColor(0x2F6BFF);
+  apiKey.alignment = NSTextAlignmentLeft;
+  [card addSubview:apiKey];
+
+  CGFloat nextButtonWidth = apiKeyMode ? 206.0 : 100.0;
+  NSButton* nextButton = [NSButton buttonWithTitle:(apiKeyMode ? @"Connect API Key ↩" : @"Log in ↩") target:self action:@selector(connectSelectedSubscriptionProvider:)];
+  nextButton.frame = NSMakeRect(leftWidth - 34.0 - nextButtonWidth, 482.0, nextButtonWidth, 38.0);
+  nextButton.bordered = NO;
+  nextButton.focusRingType = NSFocusRingTypeNone;
+  nextButton.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
+  nextButton.wantsLayer = YES;
+  nextButton.layer.cornerRadius = 8.0;
+  nextButton.layer.backgroundColor = [NSColor blackColor].CGColor;
+  nextButton.contentTintColor = NSColor.whiteColor;
+  AdjustTrailingReturnGlyphForButton(nextButton, -1.0);
+  [card addSubview:nextButton];
+  self.subscriptionNextButton = nextButton;
+  [self updateSubscriptionNextButtonState];
+
+  [self addBottomNavigationToScene:scene];
+}
+
+- (void)renderDefaultBrowserScene {
+  [self.apiKeyOverlay removeFromSuperview];
+  self.apiKeyOverlay = nil;
+  self.apiKeyModal = nil;
+  self.apiKeyField = nil;
+  self.apiKeyErrorLabel = nil;
+
+  FlippedView* scene = [self sceneContainerForPhase:@"default-browser"
+                                           animated:[self shouldAnimateToPhase:@"default-browser"]
+                                          direction:1.0
+                                        resetTimers:YES];
+  NSRect bounds = scene.bounds;
+  const CGFloat cardWidth = 940.0;
+  const CGFloat cardHeight = 545.0;
+  const CGFloat leftWidth = 560.0;
+  NSRect cardFrame = NSMakeRect(NSMidX(bounds) - cardWidth / 2.0, NSMidY(bounds) - cardHeight / 2.0, cardWidth, cardHeight);
+
+  FlippedView* shadowHost = [[FlippedView alloc] initWithFrame:cardFrame];
+  shadowHost.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+  shadowHost.wantsLayer = YES;
+  shadowHost.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.16].CGColor;
+  shadowHost.layer.shadowOpacity = 1.0;
+  shadowHost.layer.shadowRadius = 24.0;
+  shadowHost.layer.shadowOffset = NSMakeSize(0.0, -10.0);
+  [scene addSubview:shadowHost];
+
+  FlippedView* card = [[FlippedView alloc] initWithFrame:shadowHost.bounds];
+  card.wantsLayer = YES;
+  card.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  card.layer.cornerRadius = SolNuxLargeCardCornerRadius;
+  card.layer.masksToBounds = YES;
+  [shadowHost addSubview:card];
+
+  CGFloat heroX = leftWidth;
+  CGFloat heroWidth = cardWidth - heroX;
+  NSImage* heroImage = [self imageForAssetKey:@"defaultBrowserHeroImagePath" fallbackAccountAsset:@""];
+  if (!heroImage) {
+    heroImage = SettingsAssetImage(@"settings/nux/default-browser-hero.png");
+  }
+  if (heroImage) {
+    BrandImportHeroView* heroView = [[BrandImportHeroView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)
+                                                                         image:heroImage];
+    [card addSubview:heroView];
+  } else {
+    FlippedView* heroFallback = [[FlippedView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)];
+    heroFallback.wantsLayer = YES;
+    heroFallback.layer.backgroundColor = HexColor(0xEEF4EE).CGColor;
+    [card addSubview:heroFallback];
+  }
+
+  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(YES, @"Settle down with Sol")];
+  title.font = SolNuxScreenTitleFont(YES, 26.0, NSFontWeightSemibold);
+  title.textColor = [NSColor labelColor];
+  title.frame = NSMakeRect(34.0, 40.0, leftWidth - 68.0, 34.0);
+  [card addSubview:title];
+
+  NSTextField* body = [NSTextField wrappingLabelWithString:@"Choose whether Sol should open links by default. You can change this later in System Settings."];
+  body.font = [NSFont systemFontOfSize:15.0];
+  body.textColor = [NSColor secondaryLabelColor];
+  body.preferredMaxLayoutWidth = leftWidth - 84.0;
+  body.frame = NSMakeRect(34.0, 89.0, leftWidth - 84.0, 46.0);
+  [card addSubview:body];
+
+  self.defaultBrowserOptionButtons = [NSMutableDictionary dictionaryWithCapacity:2];
+  const CGFloat optionWidth = 240.0;
+  const CGFloat optionHeight = 92.0;
+  const CGFloat optionGap = 12.0;
+  CGFloat optionX = 34.0;
+  CGFloat optionY = 166.0;
+
+  SolNuxDefaultBrowserOptionButton* yesOption = [[SolNuxDefaultBrowserOptionButton alloc] initWithFrame:NSMakeRect(optionX, optionY, optionWidth, optionHeight)
+                                                                                                  title:@"Yes, make Sol my default browser"
+                                                                                                 target:self
+                                                                                                 action:@selector(chooseDefaultBrowserOption:)];
+  yesOption.identifier = @"yes";
+  self.defaultBrowserOptionButtons[yesOption.identifier] = yesOption;
+  [card addSubview:yesOption];
+
+  SolNuxDefaultBrowserOptionButton* noOption = [[SolNuxDefaultBrowserOptionButton alloc] initWithFrame:NSMakeRect(optionX + optionWidth + optionGap, optionY, optionWidth, optionHeight)
+                                                                                                 title:@"No, still exploring my options"
+                                                                                                target:self
+                                                                                                action:@selector(chooseDefaultBrowserOption:)];
+  noOption.identifier = @"no";
+  self.defaultBrowserOptionButtons[noOption.identifier] = noOption;
+  [card addSubview:noOption];
+
+  CGFloat nextButtonWidth = 100.0;
+  NSButton* nextButton = [NSButton buttonWithTitle:@"Next ↩" target:self action:@selector(confirmDefaultBrowserChoice:)];
+  nextButton.frame = NSMakeRect(leftWidth - 34.0 - nextButtonWidth, 482.0, nextButtonWidth, 38.0);
+  nextButton.bordered = NO;
+  nextButton.focusRingType = NSFocusRingTypeNone;
+  nextButton.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
+  nextButton.wantsLayer = YES;
+  nextButton.layer.cornerRadius = 8.0;
+  nextButton.layer.backgroundColor = [NSColor blackColor].CGColor;
+  nextButton.contentTintColor = NSColor.whiteColor;
+  AdjustTrailingReturnGlyphForButton(nextButton, -1.0);
+  [card addSubview:nextButton];
+  self.defaultBrowserNextButton = nextButton;
+  [self selectDefaultBrowserChoice:self.selectedDefaultBrowserChoice ?: @""];
+
+  [self addBottomNavigationToScene:scene];
+}
+
+- (NSArray<NSString*>*)cardOpeningFramePaths {
+  NSArray* paths = NativeArray(DictionaryValue([self assetDictionary], @"cardOpeningFramePaths"));
+  NSMutableArray<NSString*>* stringPaths = [NSMutableArray array];
+  for (id path in paths ?: @[]) {
+    if ([path isKindOfClass:NSString.class] && [(NSString*)path length] > 0) {
+      [stringPaths addObject:(NSString*)path];
+    }
+  }
+  return stringPaths;
+}
+
+- (CGFloat)postcardWidthForReadingStep:(NSInteger)step {
+  switch (step) {
+  case 1:
+    return 650.0;
+  case 2:
+    return 720.0;
+  default:
+    return 795.0;
+  }
+}
+
+- (void)startCardOpeningScene {
+  [self invalidateTimers];
+  [self resetPostcardAnimationState];
+  NSArray<NSString*>* frames = [self cardOpeningFramePaths];
+  [self preloadImagePaths:frames];
+  [self renderCardOpeningFrame];
+
+  if (frames.count <= 1) {
+    [self beginReadingCardAnimation];
+    return;
+  }
+  self.cardFrameTimer = [NSTimer scheduledTimerWithTimeInterval:0.18
+                                                         target:self
+                                                       selector:@selector(advanceCardOpeningFrame:)
+                                                       userInfo:nil
+                                                        repeats:YES];
+}
+
+- (void)renderCardOpeningFrame {
+  BOOL shouldAnimate = [self shouldAnimateToPhase:@"postcard"];
+  FlippedView* scene = nil;
+  if (shouldAnimate) {
+    scene = [self sceneContainerForPhase:@"postcard" animated:YES direction:1.0 resetTimers:NO];
+  } else {
+    self.phase = @"postcard";
+    scene = [self activeContentContainer];
+    [self removeActiveContentSubviews];
+  }
+  NSRect bounds = scene.bounds;
+  NSArray<NSString*>* frames = [self cardOpeningFramePaths];
+  NSString* framePath = self.cardFrameIndex < (NSInteger)frames.count ? frames[(NSUInteger)self.cardFrameIndex] : nil;
+  NSImage* frameImage = framePath.length > 0 ? [self cachedImageForPath:framePath] : nil;
+
+  NSImage* letter = [self imageForAssetKey:@"vintageLetterPath" fallbackAccountAsset:@""];
+  NSRect closedLetterContainerFrame = NSMakeRect(NSMidX(bounds) - 285.0, 195.0, 570.0, 322.0);
+  NSSize closedImageSize = SolNuxImagePixelSize(letter);
+  NSRect closedLetterFrame = SolNuxAspectFitRect(closedImageSize, closedLetterContainerFrame);
+  NSRect targetEnvelopeRect = SolNuxVisibleRectForImageFrame(closedLetterFrame, closedImageSize, SolNuxVintageLetterVisibleBounds());
+  NSRect stageFrame = frameImage ? SolNuxImageFrameForVisibleAnchor(SolNuxImagePixelSize(frameImage),
+                                     SolNuxCardOpeningVisibleBounds(framePath, frameImage),
+                                     targetEnvelopeRect)
+                                 : closedLetterFrame;
+  NSView* stage = [[NSView alloc] initWithFrame:stageFrame];
+  stage.wantsLayer = YES;
+  stage.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.2].CGColor;
+  stage.layer.shadowOpacity = 1.0;
+  stage.layer.shadowRadius = 18.0;
+  stage.layer.shadowOffset = NSMakeSize(0.0, -8.0);
+  [scene addSubview:stage];
+
+  if (frameImage) {
+    NSImageView* frameView = [[NSImageView alloc] initWithFrame:stage.bounds];
+    frameView.image = frameImage;
+    frameView.imageScaling = NSImageScaleAxesIndependently;
+    [stage addSubview:frameView];
+  }
+  [self addBottomNavigationToScene:scene];
+}
+
+- (void)advanceCardOpeningFrame:(NSTimer*)timer {
+  (void)timer;
+  NSArray<NSString*>* frames = [self cardOpeningFramePaths];
+  if (self.cardFrameIndex >= (NSInteger)frames.count - 1) {
+    [self.cardFrameTimer invalidate];
+    self.cardFrameTimer = nil;
+    [self beginReadingCardAnimation];
+    return;
+  }
+  self.cardFrameIndex += 1;
+  [self renderCardOpeningFrame];
+}
+
+- (void)beginReadingCardAnimation {
+  self.readingCardStep = 2;
+  [self renderPostcardScene];
+
+  [self.readingCardTimer invalidate];
+  self.readingCardTimer = [NSTimer scheduledTimerWithTimeInterval:0.165
+                                                           target:self
+                                                         selector:@selector(finishReadingCardAnimation:)
+                                                         userInfo:nil
+                                                          repeats:NO];
+}
+
+- (void)finishReadingCardAnimation:(NSTimer*)timer {
+  (void)timer;
+  self.readingCardTimer = nil;
+  self.readingCardStep = 3;
+  [self renderPostcardScene];
+
+  NSString* stampPath = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"");
+  if (stampPath.length > 0) {
+    self.stampTimer = [NSTimer scheduledTimerWithTimeInterval:0.18
+                                                       target:self
+                                                     selector:@selector(placePostcardStamp:)
+                                                     userInfo:nil
+                                                      repeats:NO];
+  }
+}
+
+- (void)placePostcardStamp:(NSTimer*)timer {
+  (void)timer;
+  self.stampPlaced = YES;
+  [self renderPostcardScene];
+}
+
+- (void)animateStampGroup:(NSView*)stampGroup linesView:(NSView*)linesView {
+  stampGroup.layer.opacity = 0.0;
+  stampGroup.layer.transform = CATransform3DMakeAffineTransform(CGAffineTransformMakeTranslation(24.0, -8.0));
+
+  CABasicAnimation* opacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  opacity.fromValue = @(0.0);
+  opacity.toValue = @(1.0);
+  opacity.duration = 0.34;
+  opacity.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+  stampGroup.layer.opacity = 1.0;
+  [stampGroup.layer addAnimation:opacity forKey:@"nux-stamp-opacity"];
+
+  CABasicAnimation* position = [CABasicAnimation animationWithKeyPath:@"transform"];
+  position.fromValue = [NSValue valueWithCATransform3D:CATransform3DMakeAffineTransform(CGAffineTransformMakeTranslation(24.0, -8.0))];
+  position.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+  position.duration = 0.46;
+  position.timingFunction = [CAMediaTimingFunction functionWithControlPoints:
+                                                                        0.16:1.0
+                                                                            :0.3
+                                                                            :1.0];
+  stampGroup.layer.transform = CATransform3DIdentity;
+  [stampGroup.layer addAnimation:position forKey:@"nux-stamp-position"];
+
+  linesView.layer.opacity = 0.0;
+  linesView.layer.transform = CATransform3DMakeAffineTransform(CGAffineTransformMakeTranslation(0.0, -22.0));
+  CABasicAnimation* linesOpacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  linesOpacity.fromValue = @(0.0);
+  linesOpacity.toValue = @(1.0);
+  linesOpacity.beginTime = CACurrentMediaTime() + 0.42;
+  linesOpacity.duration = 0.32;
+  linesOpacity.fillMode = kCAFillModeBackwards;
+  linesOpacity.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+  linesView.layer.opacity = 1.0;
+  [linesView.layer addAnimation:linesOpacity forKey:@"nux-postmark-opacity"];
+
+  CABasicAnimation* linesPosition = [CABasicAnimation animationWithKeyPath:@"transform"];
+  linesPosition.fromValue = [NSValue valueWithCATransform3D:CATransform3DMakeAffineTransform(CGAffineTransformMakeTranslation(0.0, -22.0))];
+  linesPosition.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+  linesPosition.beginTime = linesOpacity.beginTime;
+  linesPosition.duration = 0.38;
+  linesPosition.fillMode = kCAFillModeBackwards;
+  linesPosition.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.16:1.0:0.3:1.0];
+  linesView.layer.transform = CATransform3DIdentity;
+  [linesView.layer addAnimation:linesPosition forKey:@"nux-postmark-position"];
+}
+
+- (void)addStampToCard:(FlippedView*)cardContainer cardWidth:(CGFloat)cardWidth cardHeight:(CGFloat)cardHeight animate:(BOOL)animate {
+  NSString* stampPath = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"");
+  NSImage* stampImage = stampPath.length > 0 ? [self cachedImageForPath:stampPath] : nil;
+  if (!stampImage) return;
+
+  CGFloat stampWidth = cardWidth * 0.198;
+  CGFloat stampX = cardWidth - (cardWidth * -0.006) - stampWidth;
+  CGFloat stampY = cardHeight * 0.022;
+  CGFloat linesWidth = stampWidth * 0.66;
+  CGFloat linesHeight = linesWidth * (80.0 / 132.0);
+  CGFloat stampRotationPadding = stampWidth * 0.18;
+  CGFloat stampLocalX = linesWidth * 0.72 + stampRotationPadding;
+  CGFloat stampLocalY = linesHeight * 0.04 + stampRotationPadding;
+  CGFloat linesX = stampLocalX - linesWidth / 2.0;
+  CGFloat linesY = stampLocalY + stampWidth * 0.42;
+  CGFloat groupWidth = MAX(stampLocalX + stampWidth + stampRotationPadding, linesX + linesWidth);
+  CGFloat groupHeight = MAX(stampLocalY + stampWidth + stampRotationPadding, linesY + linesHeight);
+  NSView* stampGroup = [[NSView alloc] initWithFrame:NSMakeRect(stampX - stampLocalX, stampY - stampLocalY, groupWidth, groupHeight)];
+  stampGroup.wantsLayer = YES;
+  [cardContainer addSubview:stampGroup];
+
+  NSView* stampHost = [[NSView alloc] initWithFrame:NSMakeRect(stampLocalX, stampLocalY, stampWidth, stampWidth)];
+  stampHost.wantsLayer = YES;
+  stampHost.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.1].CGColor;
+  stampHost.layer.shadowOpacity = 1.0;
+  stampHost.layer.shadowRadius = 4.0;
+  stampHost.layer.shadowOffset = NSMakeSize(0.0, -1.0);
+  stampHost.layer.transform = CATransform3DMakeRotation(SolNuxDegreesToRadians(18.0), 0.0, 0.0, 1.0);
+  [stampGroup addSubview:stampHost];
+
+  NSImageView* stampView = [[NSImageView alloc] initWithFrame:stampHost.bounds];
+  stampView.image = stampImage;
+  stampView.imageScaling = NSImageScaleProportionallyUpOrDown;
+  stampView.wantsLayer = YES;
+  [stampHost addSubview:stampView];
+
+  NSString* postmarkPath = NativeString(DictionaryValue([self assetDictionary], @"postmarkLinesPath"), @"");
+  NSImage* postmarkImage = postmarkPath.length > 0 ? [self cachedImageForPath:postmarkPath] : nil;
+  NSImageView* linesView = nil;
+  if (postmarkImage) {
+    linesView = [[NSImageView alloc] initWithFrame:NSMakeRect(linesX, linesY, linesWidth, linesHeight)];
+    linesView.image = postmarkImage;
+    linesView.imageScaling = NSImageScaleProportionallyUpOrDown;
+    linesView.wantsLayer = YES;
+    linesView.layer.zPosition = 2.0;
+    linesView.layer.compositingFilter = @"multiplyBlendMode";
+    [stampGroup addSubview:linesView];
+  }
+
+  if (animate) {
+    [self animateStampGroup:stampGroup linesView:linesView ?: stampView];
+  }
+}
+
+- (void)renderPostcardScene {
+  BOOL shouldAnimate = [self shouldAnimateToPhase:@"postcard"];
+  NSInteger step = MAX(1, self.readingCardStep);
+  FlippedView* scene = nil;
+  if (shouldAnimate) {
+    scene = [self sceneContainerForPhase:@"postcard" animated:YES direction:1.0 resetTimers:NO];
+  } else {
+    self.phase = @"postcard";
+    scene = [self activeContentContainer];
+    [self removeActiveContentSubviews];
+  }
+  NSRect bounds = scene.bounds;
+  const CGFloat cardWidth = [self postcardWidthForReadingStep:step];
+  const CGFloat cardHeight = cardWidth * (2661.0 / 3834.0);
+  FlippedView* cardContainer = [[FlippedView alloc] initWithFrame:NSMakeRect(NSMidX(bounds) - cardWidth / 2.0, floor((NSHeight(bounds) - cardHeight) / 2.0), cardWidth, cardHeight)];
+  cardContainer.wantsLayer = YES;
+  cardContainer.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.18].CGColor;
+  cardContainer.layer.shadowOpacity = 1.0;
+  cardContainer.layer.shadowRadius = 18.0;
+  cardContainer.layer.shadowOffset = NSMakeSize(0.0, -8.0);
+  cardContainer.layer.transform = CATransform3DMakeRotation(SolNuxDegreesToRadians(0.85), 0.0, 0.0, 1.0);
+  [scene addSubview:cardContainer];
+  self.hasRenderedPostcardCard = YES;
+  self.lastPostcardCardWidth = cardWidth;
+  self.lastPostcardReadingStep = step;
+
+  NSImage* postcard = [self imageForAssetKey:@"postcardBackPath" fallbackAccountAsset:@""];
+  if (postcard) {
+    NSImageView* imageView = [[NSImageView alloc] initWithFrame:cardContainer.bounds];
+    imageView.image = postcard;
+    imageView.imageScaling = NSImageScaleAxesIndependently;
+    [cardContainer addSubview:imageView];
+  } else {
+    cardContainer.layer.backgroundColor = [[NSColor colorWithCalibratedRed:0.96 green:0.90 blue:0.82 alpha:1.0] CGColor];
+  }
+
+  NSString* name = self.firstName.length > 0 ? self.firstName : @"there";
+  NSString* message = [NSString stringWithFormat:@"Dear %@,\n\nYour browser is the place where you spend much of your workday. We're grateful that you are trusting us with it.\n\nWe're building Sol because we believe the tools we use everyday should help us stay focused, creative, and in flow. Your feedback plays a huge role in shaping what we build next.\n\nWe're excited to have you with us.\n\nBest,\nQuentin & Michael", name];
+  NSTextField* messageLabel = [NSTextField wrappingLabelWithString:message];
+  messageLabel.frame = NSMakeRect(cardWidth * 0.525, cardHeight * 0.235, cardWidth * 0.43, cardHeight * 0.69);
+  messageLabel.font = SolNuxHandwritingFont(step >= 3 ? 18.0 : 16.5);
+  messageLabel.textColor = HexColor(0x171717);
+  messageLabel.lineBreakMode = NSLineBreakByWordWrapping;
+  [cardContainer addSubview:messageLabel];
+
+  if (self.stampPlaced) {
+    BOOL animateStamp = !self.stampAnimationShown;
+    [self addStampToCard:cardContainer cardWidth:cardWidth cardHeight:cardHeight animate:animateStamp];
+    self.stampAnimationShown = YES;
+  }
+
+  [self addBottomNavigationToScene:scene];
+}
+
+- (void)renderCompletedPostcardSceneForNavigation {
+  [self resetPostcardAnimationState];
+  self.readingCardStep = 3;
+  NSString* stampPath = NativeString(DictionaryValue([self assetDictionary], @"stampImagePath"), @"");
+  self.stampPlaced = stampPath.length > 0;
+  self.stampAnimationShown = self.stampPlaced;
+  [self renderPostcardScene];
+}
+
+- (void)navigateBackward:(id)sender {
+  (void)sender;
+  if (![self canNavigateBackward]) return;
+
+  NSString* phase = self.phase ?: @"";
+  if ([phase isEqualToString:@"intro"]) {
+    [self renderSplashScene];
+    return;
+  }
+  if ([phase isEqualToString:@"auth"]) {
+    [self renderIntroScene];
+    return;
+  }
+  if ([phase isEqualToString:@"welcome"]) {
+    NSString* email = self.authEmailField.stringValue ?: @"";
+    [self renderAuthFormSceneWithMode:(self.authSignupMode ? @"signup" : @"signin") email:email error:@"" busy:NO];
+    return;
+  }
+  if ([phase isEqualToString:@"postcard"]) {
+    [self renderWelcomeScene];
+    return;
+  }
+  if ([phase isEqualToString:@"import"]) {
+    self.panel.delegate = self;
+    self.embeddedImportContentView = nil;
+    [self renderCompletedPostcardSceneForNavigation];
+    return;
+  }
+  if ([phase isEqualToString:@"subscription"]) {
+    self.panel.delegate = self;
+    self.embeddedImportContentView = nil;
+    self.importStartRequested = NO;
+    [self renderImportLoadingScene];
+    return;
+  }
+  if ([phase isEqualToString:@"default-browser"]) {
+    [self renderSubscriptionScene];
+  }
+}
+
+- (void)navigateForward:(id)sender {
+  (void)sender;
+  if (![self canNavigateForward]) return;
+
+  NSString* phase = self.phase ?: @"";
+  if ([phase isEqualToString:@"splash"]) {
+    [self renderIntroScene];
+    return;
+  }
+  if ([phase isEqualToString:@"intro"]) {
+    [self renderAuthFormSceneWithMode:@"signup" email:@"" error:@"" busy:NO];
+    return;
+  }
+  if ([phase isEqualToString:@"postcard"]) {
+    [self startImport:sender];
+    return;
+  }
+  if ([phase isEqualToString:@"import"]) {
+    [self renderSubscriptionScene];
+    return;
+  }
+  if ([phase isEqualToString:@"subscription"]) {
+    [self renderDefaultBrowserScene];
+    return;
+  }
+  if ([phase isEqualToString:@"default-browser"]) {
+    [self confirmDefaultBrowserChoice:sender];
+  }
+}
+
+- (void)continueFromIntro:(id)sender {
+  [self navigateForward:sender];
+}
+
+- (void)toggleAuthMode:(id)sender {
+  (void)sender;
+  NSString* email = self.authEmailField.stringValue ?: @"";
+  NSString* nextMode = self.authSignupMode ? @"signin" : @"signup";
+  [self renderAuthFormSceneWithMode:nextMode email:email error:@"" busy:NO];
+}
+
+- (void)submitAuthForm:(id)sender {
+  (void)sender;
+  if (self.authBusy) return;
+
+  NSString* email = [self.authEmailField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+  NSString* password = self.authPasswordField.stringValue ?: @"";
+  NSString* confirmPassword = self.authConfirmField.stringValue ?: @"";
+  if (email.length == 0 || password.length == 0) {
+    [self showAuthError:@"Enter your email and password."];
+    return;
+  }
+  if (self.authSignupMode && ![password isEqualToString:confirmPassword]) {
+    [self showAuthError:@"Passwords do not match."];
+    return;
+  }
+
+  [self showAuthError:@""];
+  [self setAuthBusy:YES];
+  EmitNuxActionPayload(@{
+    @"type" : @"auth-password",
+    @"mode" : self.authSignupMode ? @"signup" : @"signin",
+    @"email" : email,
+    @"password" : password,
+  });
+}
+
+- (void)startGoogleAuth:(id)sender {
+  (void)sender;
+  if (self.authBusy) return;
+  [self showAuthError:@""];
+  [self setAuthBusy:YES];
+  self.authGoogleButton.title = @"Opening...";
+  NSString* email = [self.authEmailField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+  EmitNuxActionPayload(@{
+    @"type" : @"auth-oauth",
+    @"provider" : @"GoogleOAuth",
+    @"mode" : self.authSignupMode ? @"signup" : @"signin",
+    @"email" : email,
+  });
+}
+
+- (void)startGitHubAuth:(id)sender {
+  (void)sender;
+  if (self.authBusy) return;
+  [self showAuthError:@""];
+  [self setAuthBusy:YES];
+  self.authGithubButton.title = @"Opening...";
+  NSString* email = [self.authEmailField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+  EmitNuxActionPayload(@{
+    @"type" : @"auth-oauth",
+    @"provider" : @"GitHubOAuth",
+    @"mode" : self.authSignupMode ? @"signup" : @"signin",
+    @"email" : email,
+  });
+}
+
+- (void)openPostcard:(id)sender {
+  (void)sender;
+  [self startCardOpeningScene];
+}
+
+- (void)startImport:(id)sender {
+  (void)sender;
+  if (self.importStartRequested) return;
+  self.importStartRequested = YES;
+  [self refreshBottomNavigationState];
+  EmitNuxActionPayload(@{@"type" : @"start-import"});
+}
+
+- (void)selectSubscriptionProviderId:(NSString*)providerId {
+  NSString* normalizedProviderId = providerId ?: @"";
+  if (normalizedProviderId.length > 0 && !self.subscriptionOptionButtons[normalizedProviderId]) {
+    normalizedProviderId = @"";
+  }
+
+  if (self.subscriptionApiKeyMode) {
+    self.selectedApiKeyProvider = normalizedProviderId;
+  } else {
+    self.selectedSubscriptionProvider = normalizedProviderId;
+  }
+  for (NSString* optionProviderId in self.subscriptionOptionButtons) {
+    SolNuxSubscriptionOptionButton* option = self.subscriptionOptionButtons[optionProviderId];
+    option.agentSelected = [optionProviderId isEqualToString:normalizedProviderId];
+  }
+  [self updateSubscriptionNextButtonState];
+}
+
+- (void)updateSubscriptionNextButtonState {
+  if (!self.subscriptionNextButton) return;
+  NSString* selectedProvider = self.subscriptionApiKeyMode ? self.selectedApiKeyProvider : self.selectedSubscriptionProvider;
+  BOOL hasSelection = selectedProvider.length > 0;
+  self.subscriptionNextButton.enabled = hasSelection;
+  self.subscriptionNextButton.alphaValue = hasSelection ? 1.0 : 0.42;
+}
+
+- (void)connectSubscriptionProvider:(id)sender {
+  NSString* provider = @"";
+  if ([sender respondsToSelector:@selector(identifier)]) {
+    provider = [(NSButton*)sender identifier] ?: @"";
+  }
+  [self selectSubscriptionProviderId:provider];
+}
+
+- (void)connectSelectedSubscriptionProvider:(id)sender {
+  (void)sender;
+  NSString* provider = self.subscriptionApiKeyMode ? (self.selectedApiKeyProvider ?: @"") : (self.selectedSubscriptionProvider ?: @"");
+  if (provider.length == 0) return;
+  if (self.subscriptionApiKeyMode) {
+    [self showApiKeyModalForSelectedProvider];
+    return;
+  }
+  EmitNuxActionPayload(@{
+    @"type" : @"connect-subscription",
+    @"provider" : provider,
+  });
+}
+
+- (void)connectSubscriptionWithApiKey:(id)sender {
+  (void)sender;
+  self.subscriptionApiKeyMode = YES;
+  [self renderSubscriptionScene];
+}
+
+- (void)connectSubscriptionWithLogin:(id)sender {
+  (void)sender;
+  self.subscriptionApiKeyMode = NO;
+  [self renderSubscriptionScene];
+}
+
+- (void)chooseDefaultBrowserOption:(id)sender {
+  NSString* choice = @"";
+  if ([sender respondsToSelector:@selector(identifier)]) {
+    choice = [(NSButton*)sender identifier] ?: @"";
+  }
+  if (choice.length == 0 && [sender isKindOfClass:SolNuxDefaultBrowserOptionButton.class]) {
+    choice = ((SolNuxDefaultBrowserOptionButton*)sender).identifier ?: @"";
+  }
+
+  [self selectDefaultBrowserChoice:choice];
+}
+
+- (void)selectDefaultBrowserChoice:(NSString*)choice {
+  NSString* normalizedChoice = choice ?: @"";
+  if (normalizedChoice.length > 0 && !self.defaultBrowserOptionButtons[normalizedChoice]) {
+    normalizedChoice = @"";
+  }
+
+  self.selectedDefaultBrowserChoice = normalizedChoice;
+  for (NSString* optionId in self.defaultBrowserOptionButtons) {
+    SolNuxDefaultBrowserOptionButton* option = self.defaultBrowserOptionButtons[optionId];
+    option.choiceSelected = [optionId isEqualToString:normalizedChoice];
+  }
+  [self updateDefaultBrowserNextButtonState];
+  [self refreshBottomNavigationState];
+}
+
+- (void)updateDefaultBrowserNextButtonState {
+  if (!self.defaultBrowserNextButton) return;
+  BOOL hasSelection = (self.selectedDefaultBrowserChoice ?: @"").length > 0;
+  self.defaultBrowserNextButton.enabled = hasSelection;
+  self.defaultBrowserNextButton.alphaValue = hasSelection ? 1.0 : 0.42;
+}
+
+- (void)confirmDefaultBrowserChoice:(id)sender {
+  (void)sender;
+  NSString* choice = self.selectedDefaultBrowserChoice ?: @"";
+  if (choice.length == 0) return;
+  if ([choice isEqualToString:@"yes"]) {
+    EmitNuxActionPayload(@{@"type" : @"set-default-browser"});
+    return;
+  }
+  EmitNuxActionPayload(@{@"type" : @"close"});
+}
+
+- (void)showApiKeyModalForSelectedProvider {
+  NSString* provider = self.selectedApiKeyProvider ?: @"";
+  if (provider.length == 0) return;
+  [self.apiKeyOverlay removeFromSuperview];
+
+  NSView* parentView = self.currentSceneContainer ?: self.sceneView;
+  if (!parentView) return;
+
+  ModalScrimView* overlay = [[ModalScrimView alloc] initWithFrame:parentView.bounds];
+  overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  overlay.wantsLayer = YES;
+  overlay.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.30].CGColor;
+  overlay.alphaValue = 0.0;
+  [parentView addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
+  self.apiKeyOverlay = overlay;
+
+  const CGFloat modalWidth = 456.0;
+  const CGFloat modalHeight = 270.0;
+  FlippedView* modal = [[FlippedView alloc] initWithFrame:NSMakeRect(floor((NSWidth(overlay.bounds) - modalWidth) / 2.0),
+                                                            floor((NSHeight(overlay.bounds) - modalHeight) / 2.0),
+                                                            modalWidth,
+                                                            modalHeight)];
+  modal.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+  modal.wantsLayer = YES;
+  modal.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  modal.layer.cornerRadius = 14.0;
+  modal.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.20].CGColor;
+  modal.layer.shadowOpacity = 1.0;
+  modal.layer.shadowRadius = 22.0;
+  modal.layer.shadowOffset = NSMakeSize(0.0, -8.0);
+  modal.alphaValue = 0.0;
+  [overlay addSubview:modal];
+  self.apiKeyModal = modal;
+
+  NSString* providerLabel = SolNuxProviderLabelForId(provider);
+  NSTextField* title = SolNuxLabel([NSString stringWithFormat:@"Connect %@", providerLabel],
+    NSMakeRect(28.0, 26.0, modalWidth - 56.0, 30.0),
+    [NSFont systemFontOfSize:23.0
+                      weight:NSFontWeightSemibold],
+    HexColor(0x242426),
+    NSTextAlignmentLeft);
+  title.maximumNumberOfLines = 1;
+  [modal addSubview:title];
+
+  NSTextField* body = [NSTextField wrappingLabelWithString:@"Paste your API key below. Sol stores it in your local auth file."];
+  body.frame = NSMakeRect(28.0, 63.0, modalWidth - 56.0, 42.0);
+  body.font = [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular];
+  body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
+  body.lineBreakMode = NSLineBreakByWordWrapping;
+  [modal addSubview:body];
+
+  self.apiKeyField = [self authTextFieldWithFrame:NSMakeRect(28.0, 116.0, modalWidth - 56.0, 56.0)
+                                      placeholder:@"API key"
+                                           secure:NO
+                                           parent:modal];
+
+  NSTextField* errorLabel = [NSTextField wrappingLabelWithString:@""];
+  errorLabel.frame = NSMakeRect(28.0, 176.0, modalWidth - 56.0, 28.0);
+  errorLabel.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+  errorLabel.textColor = [NSColor systemRedColor];
+  errorLabel.hidden = YES;
+  [modal addSubview:errorLabel];
+  self.apiKeyErrorLabel = errorLabel;
+
+  NSButton* cancelButton = [self authButtonWithTitle:@"Cancel"
+                                               frame:NSMakeRect(modalWidth - 218.0, modalHeight - 62.0, 88.0, 38.0)
+                                             primary:NO
+                                        providerIcon:SolNuxAuthProviderIconNone
+                                              action:@selector(cancelApiKeyModal:)];
+  [modal addSubview:cancelButton];
+
+  NSButton* connectButton = [self authButtonWithTitle:@"Connect ↩"
+                                                frame:NSMakeRect(modalWidth - 118.0, modalHeight - 62.0, 90.0, 38.0)
+                                              primary:YES
+                                         providerIcon:SolNuxAuthProviderIconNone
+                                               action:@selector(submitApiKeyModal:)];
+  AdjustTrailingReturnGlyphForButton(connectButton, -1.0);
+  [modal addSubview:connectButton];
+
+  [NSAnimationContext
+    runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = 0.18;
+      context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+      overlay.animator.alphaValue = 1.0;
+      modal.animator.alphaValue = 1.0;
+    }
+    completionHandler:nil];
+
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [self.apiKeyField.window makeFirstResponder:self.apiKeyField];
+    [self.apiKeyField selectText:self];
+  });
+}
+
+- (void)hideApiKeyModalAnimated:(BOOL)animated {
+  ModalScrimView* overlay = self.apiKeyOverlay;
+  if (!overlay) return;
+
+  void (^removeOverlay)(void) = ^{
+    [overlay removeFromSuperview];
+    if (self.apiKeyOverlay == overlay) {
+      self.apiKeyOverlay = nil;
+      self.apiKeyModal = nil;
+      self.apiKeyField = nil;
+      self.apiKeyErrorLabel = nil;
+    }
+  };
+
+  if (!animated) {
+    removeOverlay();
+    return;
+  }
+
+  [NSAnimationContext
+    runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = 0.14;
+      context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+      overlay.animator.alphaValue = 0.0;
+    }
+    completionHandler:removeOverlay];
+}
+
+- (void)cancelApiKeyModal:(id)sender {
+  (void)sender;
+  [self hideApiKeyModalAnimated:YES];
+}
+
+- (void)submitApiKeyModal:(id)sender {
+  (void)sender;
+  NSString* provider = self.selectedApiKeyProvider ?: @"";
+  NSString* apiKey = [self.apiKeyField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+  if (provider.length == 0) return;
+  if (apiKey.length == 0) {
+    self.apiKeyErrorLabel.stringValue = @"Paste an API key to continue.";
+    self.apiKeyErrorLabel.hidden = NO;
+    return;
+  }
+
+  [self hideApiKeyModalAnimated:YES];
+  EmitNuxActionPayload(@{
+    @"type" : @"connect-api-key",
+    @"provider" : provider,
+    @"apiKey" : apiKey,
+  });
+}
+
+@end

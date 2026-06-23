@@ -20,8 +20,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { ensureFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
-import { parseChatPageUrl } from '@shared/chat/chat-url'
-import { isNewtabUrl } from '@shared/internal-pages/urls'
 import type {
   TabHoverCardButtonAction,
   TabHoverCardPlacement,
@@ -89,10 +87,6 @@ function getHostFromUrl(url: string): string {
   } catch {
     return ''
   }
-}
-
-function canChatWithUrl(url: string): boolean {
-  return parseChatPageUrl(url) === null && !isNewtabUrl(url)
 }
 
 async function resolveBookmarkFilled(payload: TabHoverCardPayload): Promise<boolean> {
@@ -334,7 +328,7 @@ export function useTabHoverCard(): TabHoverCardController {
             faviconDataUri: faviconDataUri ?? null,
             items,
             pinned: payload.pinned === true,
-            showChatAction: payload.showChatAction ?? canChatWithUrl(payload.url || ''),
+            showChatAction: payload.showChatAction ?? true,
             showBookmarkAction: payload.showBookmarkAction ?? true,
             bookmarkFilled,
             placement: payload.placement,

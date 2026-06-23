@@ -10,10 +10,12 @@ import type {
   BrowserImportWarningDetail,
   BrowserShellProfileRecord,
   DiscoveredBrowserImportProfile,
+  DiscoverBrowserImportsResult,
 } from '@shared/profiles/contracts'
 import {
   type BrowserImportDialogCard,
   type BrowserImportDialogItem,
+  type BrowserImportDialogPresentationMode,
   type MacNativeSettingsBridge,
   createMacNativeSettingsBridge,
 } from '@main/features/settings/native-settings-bridge'
@@ -54,6 +56,12 @@ const BROWSER_LOGO_ASSETS: Partial<
 }
 
 const IMPORT_PROGRESS_PAINT_DELAY_MS = 50
+
+export type BrowserImportWizardOptions = {
+  presentationMode?: BrowserImportDialogPresentationMode
+  discovered?: DiscoverBrowserImportsResult
+}
+
 type ImportItemDef = {
   surface?: BrowserImportSurface
   id: string
@@ -472,12 +480,16 @@ function buildBrowserCards(profiles: readonly DiscoveredBrowserImportProfile[]):
   return cards
 }
 
-export async function runChromeBrowserImportWizard(): Promise<BrowserShellProfileRecord[]> {
-  return runBrowserImportWizard()
+export async function runChromeBrowserImportWizard(
+  options: BrowserImportWizardOptions = {},
+): Promise<BrowserShellProfileRecord[]> {
+  return runBrowserImportWizard(options)
 }
 
-export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecord[]> {
-  const discovered = discoverBrowserImports()
+export async function runBrowserImportWizard(
+  options: BrowserImportWizardOptions = {},
+): Promise<BrowserShellProfileRecord[]> {
+  const discovered = options.discovered ?? discoverBrowserImports()
   if (discovered.profiles.length === 0) {
     await dialog.showMessageBox({
       type: 'info',
@@ -493,6 +505,17 @@ export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecor
   }
 
   const browserCards = buildBrowserCards(discovered.profiles)
+  const presentationMode = options.presentationMode ?? 'standalone'
+  const nuxBackdropAssets = presentationMode === 'nux'
+    ? {
+      nuxBackdropImagePath: resolveBrowserShellAssetPath(
+        'settings/nux/ocean-waves-auth.png',
+      ),
+      nuxTextureImagePath: resolveBrowserShellAssetPath(
+        'settings/nux/cardboard-paper-texture.png',
+      ),
+    }
+    : {}
   const result = bridge.showBrowserImportDialog({
     profileCount: discovered.profiles.length,
     browserCount: browserCards.length,
@@ -505,6 +528,8 @@ export async function runBrowserImportWizard(): Promise<BrowserShellProfileRecor
       'settings/browser-import/safari-export-menu.png',
     ),
     targetAppName: 'Sol',
+    presentationMode,
+    ...nuxBackdropAssets,
   })
 
   if (!result.confirmed) {

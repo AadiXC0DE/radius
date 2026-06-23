@@ -1,6 +1,6 @@
 import React, { useState, useRef, useCallback, useMemo, useEffect, useLayoutEffect } from 'react'
 import { AnimatePresence, LazyMotion, domAnimation, m } from 'framer-motion'
-import { Columns2, Download, Search } from 'lucide-react'
+import { Columns2, Download, Info, Search } from 'lucide-react'
 import {
   isBlankUrl,
   isValidAddressBarUrl,
@@ -31,6 +31,7 @@ import type { SiteMenuAction } from '@shared/site-menu/contracts'
 import type {
   OmnibarOverlayShowResponse,
   OmnibarOverlayScope,
+  OmnibarOverlaySelection,
   OmnibarSuggestionSessionState,
   OmnibarOverlaySuggestion,
 } from '@shared/omnibar-overlay/contracts'
@@ -102,9 +103,12 @@ type OmniboxSuggestionResult = {
   requestId: string
   input?: string
   done?: boolean
+  defaultIndex?: number | null
+  selection?: OmniboxSessionSelection | null
   keywordSpaceTriggeringEnabled?: boolean
   suggestions: Array<{
     matchId: string
+    nativeLineIndex?: number
     type: string
     provider?: string
     contents: string
@@ -326,7 +330,8 @@ type OmniboxSelectionPayload = {
 type OmniboxSessionSelection = {
   line: number
   actionIndex?: number
-  state?: 'normal' | string
+  state?: 'normal' | 'keyword' | 'action' | string
+  matchId?: string
 }
 
 type OmniboxResultChangedEvent = {
@@ -474,20 +479,11 @@ function keywordModeStateKey(keywordMode: NativeKeywordModeState | null): string
   return `${keywordMode.entryMethod}\u0000${keywordMode.prefix}\u0000${keywordMode.label}`
 }
 
-function isTypedPrimerSuggestion(suggestion: OmnibarOverlaySuggestion): boolean {
-  return suggestion.id.includes(':typed-search') ||
-    suggestion.type === 'keyword-scope-placeholder'
-}
-
-function shouldReplaceWithTypedPrimer(
-  suggestions: readonly OmnibarOverlaySuggestion[],
-): boolean {
-  return suggestions.length === 0 || suggestions.every(isTypedPrimerSuggestion)
-}
-
 function overlayPayloadSignature(
   suggestions: readonly OmnibarOverlaySuggestion[],
   scope: OmnibarOverlayScope | null,
+  selection: OmnibarOverlaySelection | null,
+  defaultIndex: number | null,
 ): string {
   return JSON.stringify({
     scope: scope
@@ -511,7 +507,52 @@ function overlayPayloadSignature(
       affordance: suggestion.affordance,
       hasFavicon: Boolean(suggestion.faviconDataUri),
     })),
+    selection: selection
+      ? {
+          line: selection.line,
+          actionIndex: selection.actionIndex,
+          state: selection.state,
+          matchId: selection.matchId,
+        }
+      : null,
+    defaultIndex,
   })
+}
+
+function overlaySelectionState(
+  state: OmniboxSessionSelection['state'],
+): OmnibarOverlaySelection['state'] {
+  if (state === 'keyword' || state === 'action') return state
+  return 'normal'
+}
+
+function overlaySelectionFromSessionResult(
+  selection: OmniboxSessionSelection | null | undefined,
+  suggestions: readonly OmnibarOverlaySuggestion[],
+): OmnibarOverlaySelection | null {
+  if (!selection || !Number.isInteger(selection.line) || selection.line < 0) {
+    return null
+  }
+  const selectedSuggestion = suggestions.find((suggestion) =>
+    suggestion.nativeLineIndex === selection.line ||
+    suggestion.id === selection.matchId,
+  ) ?? suggestions[selection.line]
+  return {
+    line: selection.line,
+    actionIndex: selection.actionIndex,
+    state: overlaySelectionState(selection.state),
+    matchId: selection.matchId || selectedSuggestion?.id,
+  }
+}
+
+function defaultIndexFromSessionResult(
+  defaultIndex: number | null | undefined,
+): number | null {
+  return typeof defaultIndex === 'number' &&
+    Number.isInteger(defaultIndex) &&
+    defaultIndex >= 0
+    ? defaultIndex
+    : null
 }
 
 function applyKeywordScopePrimer(
@@ -626,12 +667,12 @@ function copyAddressBarUrl(event: React.ClipboardEvent<HTMLInputElement>, value:
 //
 // As a result, this file works around (1) and (3) by maintaining a local
 // typed-search fallback (see `buildTypedSearchFallback`) that we push to
-// the overlay synchronously on every input event, and works around (2) by
-// dropping `suggest()` resolutions whose query no longer matches what the
-// user is currently looking at (see `latestQueryRef`). If the platform
-// exposes the streaming session API above, the typed fallback becomes a
-// short-lived visual primer and the request/response workaround below is
-// bypassed.
+// the overlay synchronously on every input event for the legacy `suggest()`
+// path, and works around (2) by dropping `suggest()` resolutions whose query
+// no longer matches what the user is currently looking at (see
+// `latestQueryRef`). When the platform exposes the streaming session API
+// above, Chromium owns the default match and renderer does not synthesize a
+// defaultable typed-search row.
 type OmniboxCapableWebContents = WebContentsHandle & {
   omnibox?: {
     startZeroSuggestPrefetch?: (params?: { currentUrl?: string }) => void
@@ -733,6 +774,7 @@ function SiteSettingsIcon({ className }: { className?: string }) {
 }
 
 interface SiteMenuTriggerButtonProps {
+  variant?: 'browser' | 'page-popup'
   pendingPermission: PendingPermissionPrompt | null
   privateBrowsing?: boolean
   registerPermissionAnchor?: (rect: DOMRect | null) => void
@@ -741,7 +783,14 @@ interface SiteMenuTriggerButtonProps {
 }
 const SiteMenuTriggerButton = React.forwardRef<HTMLButtonElement, SiteMenuTriggerButtonProps>(
   function SiteMenuTriggerButton(
-    { pendingPermission, privateBrowsing = false, registerPermissionAnchor, siteMenuOpen, onClick },
+    {
+      variant = 'browser',
+      pendingPermission,
+      privateBrowsing = false,
+      registerPermissionAnchor,
+      siteMenuOpen,
+      onClick,
+    },
     ref,
   ) {
     const localRef = useRef<HTMLButtonElement | null>(null)
@@ -791,7 +840,11 @@ const SiteMenuTriggerButton = React.forwardRef<HTMLButtonElement, SiteMenuTrigge
             onClick()
           }}
         >
-          <SiteSettingsIcon className="size-[16px]" />
+          {variant === 'page-popup' ? (
+            <Info className="size-[16px]" strokeWidth={2.1} />
+          ) : (
+            <SiteSettingsIcon className="size-[16px]" />
+          )}
           {privateBrowsing ? (
             <span className="browser-private-site-badge" aria-hidden="true">
               <HatGlasses size={9} strokeWidth={2.1} />
@@ -844,6 +897,11 @@ interface AddressBarProps {
   onSwitchToTab?: (tabId: number) => Promise<void> | void
   onSplitWithTab?: (tabId: number) => Promise<void> | void
   onSplitWithNewTab?: () => Promise<void> | void
+  chromeVariant?: 'browser' | 'page-popup'
+  alwaysShowSiteInfo?: boolean
+  showInstallAction?: boolean
+  showBookmarkAction?: boolean
+  showSplitAction?: boolean
   shortcutsEnabled?: boolean
 }
 
@@ -908,8 +966,14 @@ function AddressBar({
   onSwitchToTab,
   onSplitWithTab,
   onSplitWithNewTab,
+  chromeVariant = 'browser',
+  alwaysShowSiteInfo = false,
+  showInstallAction = true,
+  showBookmarkAction = true,
+  showSplitAction = true,
   shortcutsEnabled = true,
 }: AddressBarProps) {
+  const isPagePopupChrome = chromeVariant === 'page-popup'
   const [isHovered, setIsHovered] = useState(false)
   const [loadingBarState, setLoadingBarState] = useState<LoadingBarState>(initialLoadingBarState)
   const [visibleZoomIndicator, setVisibleZoomIndicator] = useState<PageZoomIndicatorState | null>(null)
@@ -917,7 +981,9 @@ function AddressBar({
   const [splitMenuOpen, setSplitMenuOpen] = useState(false)
   const siteMenuButtonRef = useRef<HTMLButtonElement>(null)
   const splitMenuButtonRef = useRef<HTMLButtonElement>(null)
-  const pwaInstallAvailable = Boolean(pwaInstall?.available)
+  const pwaInstallAvailable = showInstallAction && Boolean(pwaInstall?.available)
+  const bookmarkAvailable = showBookmarkAction && Boolean(bookmark)
+  const splitActionAvailable = showSplitAction
   const siteMenuAvailable = Boolean(
     onCopyLink
       && onShare
@@ -933,6 +999,19 @@ function AddressBar({
   const inputRef = useRef<HTMLInputElement>(null)
   const currentProfile = useCurrentProfile()
   const privateBrowsing = currentProfile?.offTheRecord === true
+  const rightPaddingClass = pendingPermission
+    ? isPagePopupChrome
+      ? 'pl-3.5 pr-3'
+      : 'pl-3.5 pr-41'
+    : isPagePopupChrome
+      ? 'pl-3.5 pr-3'
+      : pwaInstallAvailable
+        ? 'pl-3.5 pr-34'
+        : bookmarkAvailable || splitActionAvailable
+          ? 'pl-3.5 pr-28'
+          : alwaysShowSiteInfo
+            ? 'pl-3.5 pr-10'
+            : 'pl-3.5 pr-28'
   const profileSearchProvider = useMemo(
     () => resolveProfileSearchProvider(currentProfile as { searchProvider?: Partial<SearchProvider> | null } | null),
     [currentProfile],
@@ -947,6 +1026,8 @@ function AddressBar({
   const nativeOmniboxSessionStartingPromptRef = useRef<string | null>(null)
   const nativeSuggestionsRef = useRef<OmnibarOverlaySuggestion[]>([])
   const nativeSuggestionByUrlRef = useRef(new Map<string, OmnibarOverlaySuggestion>())
+  const nativeOmniboxSelectionRef = useRef<OmnibarOverlaySelection | null>(null)
+  const nativeOmniboxDefaultIndexRef = useRef<number | null>(null)
   const lastNativeOverlayPayloadSignatureRef = useRef('')
   const lastSearchDescriptionRef = useRef('Google Search')
   const suggestDebounceRef = useRef<number | null>(null)
@@ -1042,9 +1123,21 @@ function AddressBar({
   const updateNativeOmnibarOverlay = useCallback((
     promptId: string,
     suggestions: OmnibarOverlaySuggestion[],
+    metadata: {
+      selection?: OmnibarOverlaySelection | null
+      defaultIndex?: number | null
+    } = {},
   ): Promise<boolean> => {
+    if ('selection' in metadata) {
+      nativeOmniboxSelectionRef.current = metadata.selection ?? null
+    }
+    if ('defaultIndex' in metadata) {
+      nativeOmniboxDefaultIndexRef.current = metadata.defaultIndex ?? null
+    }
     const scope = overlayScopeForKeywordMode(nativeKeywordModeRef.current)
-    const signature = overlayPayloadSignature(suggestions, scope)
+    const selection = nativeOmniboxSelectionRef.current
+    const defaultIndex = nativeOmniboxDefaultIndexRef.current
+    const signature = overlayPayloadSignature(suggestions, scope, selection, defaultIndex)
     if (lastNativeOverlayPayloadSignatureRef.current === signature) {
       return Promise.resolve(true)
     }
@@ -1052,6 +1145,8 @@ function AddressBar({
       promptId,
       suggestions,
       scope,
+      selection,
+      defaultIndex,
     }).then((updated) => {
       if (updated) {
         lastNativeOverlayPayloadSignatureRef.current = signature
@@ -1137,6 +1232,8 @@ function AddressBar({
     latestQueryRef.current = ''
     latestOmnibarInputRef.current = ''
     nativeKeywordModeRef.current = null
+    nativeOmniboxSelectionRef.current = null
+    nativeOmniboxDefaultIndexRef.current = null
     lastNativeOverlayPayloadSignatureRef.current = ''
     latestOmnibarInputVersionRef.current += 1
     inputRef.current?.blur()
@@ -1203,14 +1300,20 @@ function AddressBar({
     result: OmniboxSuggestionResult,
     input: string,
     promptId: string,
+    options: {
+      preserveNativeAuthority?: boolean
+    } = {},
   ): Promise<OmnibarOverlaySuggestion[]> => {
+    const preserveNativeAuthority = options.preserveNativeAuthority === true
     const fallbackSearchSuggestion = (): OmnibarOverlaySuggestion[] =>
       buildTypedSearchFallback({
         id: `${promptId}:typed-search`,
         query: input.trim(),
         searchDescription: lastSearchDescriptionRef.current,
       })
-    const visibleNativeSuggestions = selectVisibleNativeSuggestions(result.suggestions, input)
+    const visibleNativeSuggestions = preserveNativeAuthority
+      ? result.suggestions
+      : selectVisibleNativeSuggestions(result.suggestions, input)
     const suggestions = await Promise.all(visibleNativeSuggestions.map(async (item, index): Promise<OmnibarOverlaySuggestion> => {
       const isPageLike = item.type.includes('history') ||
         item.type.includes('bookmark') ||
@@ -1223,7 +1326,9 @@ function AddressBar({
       const isGenericSearch = isGenericSearchSuggestion(item)
       const isTailSearch = item.type === 'search-suggest-tail'
       const searchText = item.fillIntoEdit || item.contents || input.trim()
-      const destinationUrl = isGenericSearch
+      const destinationUrl = preserveNativeAuthority
+        ? item.destinationUrl
+        : isGenericSearch
         ? normalizeAddressBarInput(searchText, isValidAddressBarUrl, { searchProvider })
         : item.destinationUrl
       const searchHistoryProvider = getBuiltInSearchProviderForSearchUrl(destinationUrl)
@@ -1297,7 +1402,7 @@ function AddressBar({
         inlineAutocompletion: item.inlineAutocompletion,
         type: isSearchEngineHistorySuggestion ? 'search-history' : item.type,
         provider: item.provider,
-        requestId: isGenericSearch ? undefined : result.requestId,
+        requestId: preserveNativeAuthority || !isGenericSearch ? result.requestId : undefined,
         allowedToBeDefaultMatch: item.allowedToBeDefaultMatch,
         providerDone: item.providerDone,
         fromPrevious: item.fromPrevious,
@@ -1321,13 +1426,13 @@ function AddressBar({
         keywordMode: item.keywordMode,
         keywordHint: item.keywordHint,
         keywordPlaceholder: item.keywordPlaceholder,
-        nativeLineIndex: index,
+        nativeLineIndex: item.nativeLineIndex ?? index,
         deletable: item.deletable,
       }
     }))
     const mappedSuggestions = suggestions.length > 0
-      ? dedupeSearchSuggestions(suggestions)
-      : fallbackSearchSuggestion()
+      ? preserveNativeAuthority ? suggestions : dedupeSearchSuggestions(suggestions)
+      : preserveNativeAuthority ? [] : fallbackSearchSuggestion()
     return applyKeywordScopePrimer(
       mappedSuggestions,
       promptId,
@@ -1451,7 +1556,10 @@ function AddressBar({
       if (latestQueryRef.current !== query.trim()) {
         return null
       }
-      const updated = await updateNativeOmnibarOverlay(targetPromptId, next)
+      const updated = await updateNativeOmnibarOverlay(targetPromptId, next, {
+        selection: null,
+        defaultIndex: null,
+      })
       return { count: next.length, updated: Boolean(updated) }
     },
     [loadNativeSuggestions, updateNativeOmnibarOverlay],
@@ -1572,10 +1680,15 @@ function AddressBar({
             const localScopedSuggestions = buildLocalScopedSuggestions(promptId, resultInput)
             if (localScopedSuggestions !== null) {
               storeNativeSuggestions(localScopedSuggestions)
-              await updateNativeOmnibarOverlay(promptId, localScopedSuggestions)
+              await updateNativeOmnibarOverlay(promptId, localScopedSuggestions, {
+                selection: null,
+                defaultIndex: null,
+              })
               return
             }
-            const next = await mapNativeSuggestionResult(event.result, resultInput, promptId)
+            const next = await mapNativeSuggestionResult(event.result, resultInput, promptId, {
+              preserveNativeAuthority: true,
+            })
             if (
               nativeOmnibarPromptRef.current !== promptId ||
               latestOmnibarInputRef.current !== resultInput ||
@@ -1584,7 +1697,10 @@ function AddressBar({
               return
             }
             storeNativeSuggestions(next)
-            await updateNativeOmnibarOverlay(promptId, next)
+            await updateNativeOmnibarOverlay(promptId, next, {
+              selection: overlaySelectionFromSessionResult(event.result.selection, next),
+              defaultIndex: defaultIndexFromSessionResult(event.result.defaultIndex),
+            })
           })().catch((error) => {
             console.warn('[address-bar] native omnibox session result failed', error)
           })
@@ -1900,6 +2016,7 @@ function AddressBar({
   const handleNativeOmnibar = useCallback(async (options: {
     selectInitialText?: boolean
   } = {}): Promise<boolean> => {
+    if (isPagePopupChrome) return false
     if (nativeOmnibarOpenRef.current) return true
     const node = addressBarRootRef.current
     if (!node || !window.browserShell?.showOmnibarOverlay) return false
@@ -1929,13 +2046,19 @@ function AddressBar({
     latestQueryRef.current = initialValue.trim()
     latestOmnibarInputRef.current = initialValue
     nativeKeywordModeRef.current = null
+    nativeOmniboxSelectionRef.current = null
+    nativeOmniboxDefaultIndexRef.current = null
     lastNativeOverlayPayloadSignatureRef.current = ''
     latestOmnibarInputVersionRef.current += 1
     const initialInputVersion = latestOmnibarInputVersionRef.current
     inputRef.current?.blur()
-    // Build a synchronous typed-search fallback so the overlay can open
-    // immediately with at least one suggestion. Real suggestions stream in
-    // via updateOmnibarOverlay below, in parallel with the show call.
+    const sessionCapableOmnibox = (webContents as OmniboxCapableWebContents | null)?.omnibox
+    const canUseStreamingOmniboxSession = !isShowingFriendlyUrlValue &&
+      Boolean(
+        sessionCapableOmnibox?.startSession &&
+        sessionCapableOmnibox.updateSessionInput &&
+        sessionCapableOmnibox.onResultChanged,
+      )
     const currentPageSuggestions: OmnibarOverlaySuggestion[] = isShowingFriendlyUrlValue
       ? [
           {
@@ -1950,6 +2073,8 @@ function AddressBar({
       : []
     const suggestions = currentPageSuggestions.length > 0
       ? currentPageSuggestions
+      : canUseStreamingOmniboxSession
+      ? []
       : buildTypedSearchFallback({
           id: `${promptId}:typed-search`,
           query: initialValue,
@@ -1959,19 +2084,9 @@ function AddressBar({
     lastNativeOverlayPayloadSignatureRef.current = overlayPayloadSignature(
       suggestions,
       overlayScopeForKeywordMode(nativeKeywordModeRef.current),
+      null,
+      null,
     )
-    // Kick off real suggestion load in parallel; update overlay when ready.
-    // Native streaming sessions own supersede-on-new-input when available.
-    const usesStreamingOmniboxSession = !isShowingFriendlyUrlValue &&
-      initialValue.trim().length > 0 &&
-      startNativeOmniboxSession(promptId, initialValue)
-    if (!isShowingFriendlyUrlValue && !usesStreamingOmniboxSession) {
-      void requestNativeOmnibarUpdate(promptId, initialValue, {
-        inputVersion: initialInputVersion,
-      }).catch((error) => {
-        console.warn('[address-bar] initial parallel suggestions failed', error)
-      })
-    }
     if (nativeOmnibarPromptRef.current !== promptId) {
       return true
     }
@@ -1988,6 +2103,7 @@ function AddressBar({
           line: event.selectedSuggestion?.nativeLineIndex ?? event.selectedSuggestion?.index ?? -1,
           actionIndex: 0,
           state: 'normal',
+          matchId: event.selectedSuggestion.id,
         })
         return
       }
@@ -2012,21 +2128,30 @@ function AddressBar({
             suggestion.id !== selectedSuggestion.id ||
             suggestion.requestId !== selectedSuggestion.requestId
           )
+          const hasStreamingSession = Boolean(nativeOmniboxSessionIdRef.current)
           const nextSuggestions = remaining.length > 0
             ? remaining
+            : hasStreamingSession
+            ? []
             : buildTypedSearchFallback({
                 id: `${promptId}:typed-search`,
                 query: latestOmnibarInputRef.current,
                 searchDescription: lastSearchDescriptionRef.current,
               })
           storeNativeSuggestions(nextSuggestions)
-          await updateNativeOmnibarOverlay(promptId, nextSuggestions)
+          await updateNativeOmnibarOverlay(promptId, nextSuggestions, {
+            selection: null,
+            defaultIndex: null,
+          })
           if (updateNativeOmniboxSessionInput(latestOmnibarInputRef.current)) {
             return
           }
           const refreshed = await loadNativeSuggestions(promptId, latestOmnibarInputRef.current)
           if (!refreshed || nativeOmnibarPromptRef.current !== promptId) return
-          await updateNativeOmnibarOverlay(promptId, refreshed)
+          await updateNativeOmnibarOverlay(promptId, refreshed, {
+            selection: null,
+            defaultIndex: null,
+          })
         })().catch((error) => {
           console.warn('[address-bar] native omnibar suggestion deletion failed', error)
         })
@@ -2053,6 +2178,7 @@ function AddressBar({
             line: event.selectedSuggestion.nativeLineIndex ?? event.selectedSuggestion.index,
             actionIndex: 0,
             state: 'keyword',
+            matchId: event.selectedSuggestion.id,
           })
         }
       } else if (keywordModePrefix && !event.keywordHintActivated) {
@@ -2080,36 +2206,42 @@ function AddressBar({
       const inputVersion = latestOmnibarInputVersionRef.current
       if (!trimmedNextValue) {
         storeNativeSuggestions([])
-        void updateNativeOmnibarOverlay(promptId, [])
+        void updateNativeOmnibarOverlay(promptId, [], {
+          selection: null,
+          defaultIndex: null,
+        })
         return
       }
       if (isShowingFriendlyUrlValue && trimmedNextValue === initialValue.trim()) {
         storeNativeSuggestions(suggestions)
-        void updateNativeOmnibarOverlay(promptId, suggestions)
+        void updateNativeOmnibarOverlay(promptId, suggestions, {
+          selection: null,
+          defaultIndex: null,
+        })
         return
       }
       const localScopedSuggestions = buildLocalScopedSuggestions(promptId, nextValue)
       if (localScopedSuggestions !== null) {
         storeNativeSuggestions(localScopedSuggestions)
-        void updateNativeOmnibarOverlay(promptId, localScopedSuggestions)
+        void updateNativeOmnibarOverlay(promptId, localScopedSuggestions, {
+          selection: null,
+          defaultIndex: null,
+        })
         return
       }
-      const shouldShowTypedPrimer = shouldReplaceWithTypedPrimer(nativeSuggestionsRef.current)
-      if (!shouldShowTypedPrimer) {
-        if (updateNativeOmniboxSessionInput(nextValue, {
-          preventInlineAutocomplete: event.preventInlineAutocomplete === true,
-        })) {
-          if (keywordModeChanged) {
-            void updateNativeOmnibarOverlay(promptId, nativeSuggestionsRef.current)
-          }
-          return
+      if (updateNativeOmniboxSessionInput(nextValue, {
+        preventInlineAutocomplete: event.preventInlineAutocomplete === true,
+      })) {
+        if (keywordModeChanged) {
+          void updateNativeOmnibarOverlay(promptId, nativeSuggestionsRef.current)
         }
-        if (startNativeOmniboxSession(promptId, nextValue)) {
-          if (keywordModeChanged) {
-            void updateNativeOmnibarOverlay(promptId, nativeSuggestionsRef.current)
-          }
-          return
+        return
+      }
+      if (startNativeOmniboxSession(promptId, nextValue)) {
+        if (keywordModeChanged) {
+          void updateNativeOmnibarOverlay(promptId, nativeSuggestionsRef.current)
         }
+        return
       }
       const fallbackSuggestions = applyKeywordScopePrimer(
         buildTypedSearchFallback({
@@ -2123,15 +2255,10 @@ function AddressBar({
       )
       if (fallbackSuggestions.length > 0) {
         storeNativeSuggestions(fallbackSuggestions)
-        void updateNativeOmnibarOverlay(promptId, fallbackSuggestions)
-      }
-      if (updateNativeOmniboxSessionInput(nextValue, {
-        preventInlineAutocomplete: event.preventInlineAutocomplete === true,
-      })) {
-        return
-      }
-      if (startNativeOmniboxSession(promptId, nextValue)) {
-        return
+        void updateNativeOmnibarOverlay(promptId, fallbackSuggestions, {
+          selection: null,
+          defaultIndex: null,
+        })
       }
       suggestDebounceRef.current = window.setTimeout(() => {
         suggestDebounceRef.current = null
@@ -2146,7 +2273,7 @@ function AddressBar({
     })
     nativeOmnibarInputUnsubscribeRef.current = unsubscribeInput
     try {
-      const response = await window.browserShell.showOmnibarOverlay({
+      const overlayResponse = window.browserShell.showOmnibarOverlay({
         promptId,
         anchorRect: {
           x: rect.left - 32,
@@ -2161,6 +2288,17 @@ function AddressBar({
         scope: overlayScopeForKeywordMode(nativeKeywordModeRef.current),
         suggestions,
       })
+      const usesStreamingOmniboxSession = canUseStreamingOmniboxSession &&
+        initialValue.trim().length > 0 &&
+        startNativeOmniboxSession(promptId, initialValue)
+      if (!isShowingFriendlyUrlValue && !usesStreamingOmniboxSession && initialValue.trim().length > 0) {
+        void requestNativeOmnibarUpdate(promptId, initialValue, {
+          inputVersion: initialInputVersion,
+        }).catch((error) => {
+          console.warn('[address-bar] initial parallel suggestions failed', error)
+        })
+      }
+      const response = await overlayResponse
 
       const responseAction = response.action as string
       if (responseAction === 'fallback') return false
@@ -2236,13 +2374,15 @@ function AddressBar({
           selectedSuggestionAliasTarget !== selectedSuggestion.url,
         )
         if (
+          selectedSuggestion &&
           selectedNativeSuggestion.index >= 0 &&
-          selectedSuggestion?.type !== 'keyword-scope-placeholder'
+          selectedSuggestion.type !== 'keyword-scope-placeholder'
         ) {
           setNativeOmniboxSessionSelection({
             line: nativeLineIndex,
             actionIndex: 0,
             state: 'normal',
+            matchId: selectedSuggestion.id,
           })
         }
         const recordSelectionSafely = async () => {
@@ -2333,6 +2473,8 @@ function AddressBar({
         nativeOmnibarOpenRef.current = false
         nativeOmnibarPromptRef.current = null
         nativeKeywordModeRef.current = null
+        nativeOmniboxSelectionRef.current = null
+        nativeOmniboxDefaultIndexRef.current = null
         storeNativeSuggestions([])
       }
     }
@@ -2346,6 +2488,7 @@ function AddressBar({
     handleNativeOmniboxActionCommand,
     clearNativeSuggestState,
     loadNativeSuggestions,
+    isPagePopupChrome,
     openPageSearch,
     onReload,
     onSubmit,
@@ -2363,10 +2506,11 @@ function AddressBar({
   ])
 
   const handleFocus = useCallback(() => {
+    if (isPagePopupChrome) return
     void (async () => {
       await handleNativeOmnibar({ selectInitialText: true })
     })()
-  }, [handleNativeOmnibar])
+  }, [handleNativeOmnibar, isPagePopupChrome])
 
   // Cmd+L is owned once by BrowserFrame and fanned out here. In split
   // mode every cell has an AddressBar, so only the active cell should
@@ -2445,6 +2589,7 @@ function AddressBar({
     onSwitchToTab,
     onSplitWithTab,
     onSplitWithNewTab,
+    chromeVariant,
     shortcutsEnabled,
     isHovered,
     siteMenuOpen,
@@ -2458,7 +2603,11 @@ function AddressBar({
   const addressBarSurface = (
     <>
       <div
-        className={`relative z-20 flex h-[31px] select-none items-center overflow-hidden rounded-[9px] border transition-colors ${addressBarBackgroundClass}`}
+        className={`relative z-20 flex select-none items-center overflow-hidden border transition-colors ${
+          isPagePopupChrome
+            ? 'h-[33px] rounded-none border-transparent bg-transparent'
+            : `h-[31px] rounded-[9px] ${addressBarBackgroundClass}`
+        }`}
         style={addressBarSurfaceStyle}
         onPointerDown={handleSurfacePointerDown}
         // Marker so the parent BrowserTopBar gesture's tree walk
@@ -2545,6 +2694,7 @@ function AddressBar({
                     url={url}
                     segments={segments}
                     isHovered={isHovered}
+                    variant={chromeVariant}
                   />
                 </m.div>
               )}
@@ -2562,21 +2712,27 @@ function AddressBar({
           // text anyway (StaticUrlDisplay shows the visible URL on a
           // sibling layer); copying the address goes through the site
           // menu's "Copy Link" action.
-          className={`absolute inset-0 z-0 h-full w-full select-none bg-transparent text-[14px] text-transparent outline-none placeholder:text-(--theme-fg-disabled) selection:bg-transparent transition-[padding] duration-100 ease-out ${
-            pendingPermission ? 'pl-3.5 pr-41' : pwaInstallAvailable ? 'pl-3.5 pr-34' : 'pl-3.5 pr-28'
-          }`}
+          className={`absolute inset-0 z-0 h-full w-full select-none bg-transparent text-[13px] text-transparent outline-none placeholder:text-(--theme-fg-disabled) selection:bg-transparent transition-[padding] duration-100 ease-out ${rightPaddingClass}`}
           value={url}
           onBlur={handleBlur}
           onCopy={(event) => copyAddressBarUrl(event, url)}
           placeholder={isBlankUrl(url) ? 'Search or enter URL' : ''}
           readOnly
+          tabIndex={isPagePopupChrome ? -1 : undefined}
           spellCheck={false}
           autoCorrect="off"
           autoCapitalize="none"
         />
 
         {(() => {
-          const showActionIcons = isHovered || siteMenuOpen || splitMenuOpen || Boolean(pendingPermission) || pwaInstallAvailable
+          const showActionIcons =
+            !isPagePopupChrome
+            && (alwaysShowSiteInfo ||
+              isHovered ||
+              siteMenuOpen ||
+              splitMenuOpen ||
+              Boolean(pendingPermission) ||
+              pwaInstallAvailable)
           return (
           <div
             className={`absolute right-1.5 top-1/2 z-20 flex -translate-y-1/2 items-center gap-0.5 transition-opacity duration-100 ease-out ${
@@ -2605,7 +2761,8 @@ function AddressBar({
                 </button>
               </Tooltip>
             )}
-            {bookmark && <BookmarkButton {...bookmark} />}
+            {showBookmarkAction && bookmark ? <BookmarkButton {...bookmark} /> : null}
+            {showSplitAction ? (
             <Tooltip title="Split with tab" shortcutId="tabs.split">
               <button
                 ref={splitMenuButtonRef}
@@ -2629,9 +2786,11 @@ function AddressBar({
                 <Columns2 className="h-[16px] w-[20px]" strokeWidth={1} />
               </button>
             </Tooltip>
-            {siteMenuAvailable && (
+            ) : null}
+            {!isPagePopupChrome && siteMenuAvailable && (
               <SiteMenuTriggerButton
                 ref={siteMenuButtonRef}
+                variant={chromeVariant}
                 pendingPermission={pendingPermission}
                 privateBrowsing={privateBrowsing}
                 registerPermissionAnchor={registerPermissionAnchor}

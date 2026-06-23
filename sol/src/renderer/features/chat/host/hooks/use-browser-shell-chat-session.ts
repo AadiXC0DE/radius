@@ -20,10 +20,13 @@ import {
 } from '../browser-shell-chat-context-registry'
 import { browserShellSolTurnStore } from '../browser-shell-sol-turn-store'
 import { useBrowserShellChatHost } from '../browser-shell-chat-host'
+import {
+  hydrateBrowserShellChatTurnJournal,
+  subscribeHydratedBrowserShellActiveTurn,
+} from '../browser-shell-chat-turn-hydration'
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-state'
 import {
   buildResubmitSendOptions,
-  truncateMessagesAt,
 } from './use-browser-shell-chat-session.helpers'
 import { useBrowserShellSolTurnSnapshot } from './use-browser-shell-sol-turn-snapshot'
 
@@ -80,7 +83,10 @@ function mergeOptionsWithHostBody<T extends OptionsWithBody>(
       speed: host.runtime.speed,
       browserUrl: host.browserUrl ?? options?.body?.browserUrl,
       currentBrowserTab: host.currentBrowserTab ?? options?.body?.currentBrowserTab,
+      visibleBrowserTabs: host.visibleBrowserTabs?.length ? host.visibleBrowserTabs : options?.body?.visibleBrowserTabs,
+      browserViewContext: host.browserViewContext ?? options?.body?.browserViewContext,
       openBrowserTabs: host.openBrowserTabs.length > 0 ? host.openBrowserTabs : options?.body?.openBrowserTabs,
+      surfaceMode: host.surfaceMode ?? options?.body?.surfaceMode,
       agentExecutionMode: host.runtime.agentExecutionMode,
     },
   } as T & { body: NonNullable<SendMessageOptions['body']> }
@@ -195,21 +201,11 @@ function useBoundChatSession(
     if (hydratedConversationRef.current === chatContext.identity.conversationId) return
     hydratedConversationRef.current = chatContext.identity.conversationId
     let cancelled = false
-    void window.browserShell.chatTurnHydrate({
+    void hydrateBrowserShellChatTurnJournal({
       conversationId: chatContext.identity.conversationId,
-    }).then((response) => {
-      if (cancelled || !response.ok || response.turns.length === 0) return
-      browserShellSolTurnStore.hydrateSession({
-        scopeId,
-        sessionId,
-        turns: response.turns.map((turn) => ({
-          turnId: turn.turnId,
-          requestId: turn.requestId,
-          status: turn.status,
-          events: turn.events,
-          end: turn.end,
-        })),
-      })
+      shouldHydrate: () => !cancelled,
+      scopeId,
+      sessionId,
     }).catch(() => {
       // Hydration is an optimization path; persisted chat messages still render.
     })
@@ -225,65 +221,7 @@ function useBoundChatSession(
   ])
 
   React.useEffect(() => {
-    const activeTurnId = solTurnSnapshot.activeTurnId
-    if (!solTurnSnapshot.activeTurnHydrated || !solTurnSnapshot.isStreaming || !activeTurnId) return
-
-    let disposed = false
-    const latestSeq = () => {
-      const snapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
-      return snapshot.state.events.reduce((max, event) => (
-        event.turnId === activeTurnId ? Math.max(max, event.seq) : max
-      ), 0)
-    }
-    const applyEvents = (events: Parameters<typeof browserShellSolTurnStore.applyEvents>[0]['events']) => {
-      if (disposed || events.length === 0) return
-      browserShellSolTurnStore.applyEvents({
-        scopeId,
-        sessionId,
-        turnId: activeTurnId,
-        events,
-        isStreaming: true,
-      })
-    }
-    const endTurn = (end: Parameters<typeof browserShellSolTurnStore.endTurn>[0]['end']) => {
-      if (disposed) return
-      browserShellSolTurnStore.endTurn({
-        scopeId,
-        sessionId,
-        turnId: activeTurnId,
-        end,
-      })
-    }
-    const resume = async () => {
-      try {
-        const response = await window.browserShell.chatTurnResume({
-          turnId: activeTurnId,
-          afterSeq: latestSeq(),
-        })
-        if (!response.ok || disposed) return
-        applyEvents(response.events)
-        if (response.end) endTurn(response.end)
-      } catch {
-        // The regular transport path owns user-facing errors; hydration resume
-        // only keeps recovered active turns live after a renderer refresh.
-      }
-    }
-
-    const offEvents = window.browserShell.onChatTurnEvents(activeTurnId, (payload) => {
-      applyEvents(payload.events)
-    })
-    const offEnd = window.browserShell.onChatTurnEnd(activeTurnId, endTurn)
-    const poll = window.setInterval(() => {
-      void resume()
-    }, 2_000)
-    void resume()
-
-    return () => {
-      disposed = true
-      offEvents()
-      offEnd()
-      window.clearInterval(poll)
-    }
+    return subscribeHydratedBrowserShellActiveTurn({ scopeId, sessionId }) ?? undefined
   }, [
     scopeId,
     sessionId,
@@ -380,7 +318,7 @@ function useBoundChatSession(
     async ({ messageIndex, combinedMessage, metadata, body }: ResubmitMessageRequest) => {
       // 1. Validate the request: reject empty submissions and out-of-range indices.
       const trimmed = combinedMessage.trim()
-      if (!trimmed && !metadata?.imageAttachments?.length) return
+      if (!trimmed && !metadata?.attachments?.length && !metadata?.imageAttachments?.length) return
 
       const snapshot = baseSession.messages
       if (messageIndex < 0 || messageIndex >= snapshot.length) return
@@ -388,29 +326,41 @@ function useBoundChatSession(
       const target = snapshot[messageIndex]
       if (!target || target.role !== 'user') return
 
-      // 2. Truncate everything after (and including) the failed turn.
-      truncateMessagesAt(baseSession.setMessages, snapshot, messageIndex)
+      // 2. Build the transcript prefix that the replacement run should use.
+      const baseMessages = snapshot.slice(0, messageIndex)
 
       // 3. Build the body the backend expects, then merge in the host
       //    runtime/context bits.
       const merged = mergeOptionsWithHostBody(buildResubmitSendOptions(body), chatContext)
+      const { preflight: _preflight, ...mergedForPreflight } = merged
 
       // 4. Send.
-      await baseSession.sendMessage(
+      await baseSession.sendMessageWithPreflight(
         {
           text: combinedMessage,
           ...(metadata
             ? {
                 metadata: {
                   ...(metadata.htmlContent ? { htmlContent: metadata.htmlContent } : {}),
+                  ...(metadata.attachments
+                    ? { attachments: metadata.attachments }
+                    : {}),
                   ...(metadata.imageAttachments
                     ? { imageAttachments: metadata.imageAttachments }
+                    : {}),
+                  ...(metadata.pageReferences
+                    ? { pageReferences: metadata.pageReferences }
                     : {}),
                 },
               }
             : {}),
         },
-        merged,
+        {
+          ...mergedForPreflight,
+          baseMessages,
+          kind: 'resubmit',
+          rollbackMessagesOnError: snapshot,
+        },
       )
     },
     [baseSession, chatContext],

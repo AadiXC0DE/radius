@@ -2,8 +2,10 @@ import {
   isNewtabAttachFilesCommandUrl,
   isNewtabRemoveProjectCommandUrl,
   parseNewtabOpenUrlHashCommandUrl,
+  parseNewtabOpenUrlInSplitHashCommandUrl,
   parseNewtabAttachProjectCommandUrl,
   parseNewtabSelectRecentProjectCommandUrl,
+  parseNewtabSetDefaultBrowserCommandUrl,
   parseNewtabStartChatHtmlContentFromHashUrl,
   parseNewtabStartChatHashCommandUrl,
   parseNewtabStartChatRuntimeFromHashUrl,
@@ -17,6 +19,11 @@ import {
   replaceWebContentsLocation,
   type NewtabHostWebContents,
 } from './newtab-host-bridge'
+import {
+  CONTENT_VIEW_INTERNAL_PAGE_CHANNEL,
+  normalizeInternalPageMessage,
+} from './internal-page-message-envelope'
+import { debugChatSend as logChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import type { DefaultBrowserStatus, SetDefaultBrowserResponse } from '@shared/default-browser/contracts'
 import { NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import {
@@ -33,12 +40,17 @@ import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
 export interface NewtabCommandHandlerState
   extends DedupeWindowState,
-    HandledUrlsState {}
+    HandledUrlsState {
+  handledDefaultBrowserRequestIds?: Set<string>
+}
 
 interface NewtabCommandCallbacks {
   activeWebContents: WebContentsHandle
   state: NewtabCommandHandlerState
-  onOpenUrl: (url: string) => void
+  onOpenUrl: (url: string, options?: { fullscreen?: boolean }) => void
+  onOpenUrlInSplit: (url: string) => void
+  onCloseBrowserTab: (request: { browserTabId: number }) => void
+  onTerminalFocusChanged: (request: { browserTabId: number; focused: boolean }) => void
   onStartChat: (request: NewtabStartChatRequest) => void
   onAttachFiles: (request: { browserTabId: number }) => void
   onAttachProject: (request: { browserTabId: number }) => void
@@ -56,12 +68,26 @@ interface NewtabCommandCallbacks {
   onReady: (request: { browserTabId: number }) => void
 }
 
+type RawIpcWebContents = WebContentsHandle & {
+  addEventListener?: (type: string, listener: EventListener) => void
+  removeEventListener?: (type: string, listener: EventListener) => void
+}
+
 /**
  * Channels emitted by the newtab page over the typed internal-page bridge.
  * Ordered so the message handlers and the subscribe fan-out stay in sync.
  */
 const PAGE_MESSAGE_CHANNELS = [
+  'chat:open-url',
+  'chat:open-url-in-split',
+  'chat:terminal-focus-changed',
+  'chat:attach-project',
+  'chat:remove-project',
+  'chat:select-recent-project',
   'newtab:open-url',
+  'newtab:open-url-in-split',
+  'terminal:close-browser-tab',
+  'terminal:focus-changed',
   'newtab:start-chat',
   'newtab:attach-files',
   'newtab:attach-project',
@@ -84,6 +110,9 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     activeWebContents,
     state,
     onOpenUrl,
+    onOpenUrlInSplit,
+    onCloseBrowserTab,
+    onTerminalFocusChanged,
     onStartChat,
     onAttachFiles,
     onAttachProject,
@@ -103,12 +132,45 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     const duplicate = shouldSkipDuplicateMessage('newtab:open-url', rawPayload)
     const url = String(payload?.url || '')
     if (duplicate) return
-    if (url) onOpenUrl(resolveInternalPageAlias(url))
+    if (url) onOpenUrl(resolveInternalPageAlias(url), {
+      fullscreen: payload?.fullscreen === true,
+    })
+  }
+
+  const handleOpenUrlInSplit = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    const duplicate = shouldSkipDuplicateMessage('newtab:open-url-in-split', rawPayload)
+    const url = String(payload?.url || '')
+    if (duplicate) return
+    if (url) onOpenUrlInSplit(resolveInternalPageAlias(url))
+  }
+
+  const handleCloseBrowserTab = (rawPayload: unknown) => {
+    const duplicate = shouldSkipDuplicateMessage('terminal:close-browser-tab', rawPayload)
+    if (duplicate) return
+    onCloseBrowserTab({ browserTabId: activeWebContents.id })
+  }
+
+  const handleTerminalFocusChanged = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    const duplicate = shouldSkipDuplicateMessage('terminal:focus-changed', rawPayload)
+    if (duplicate) return
+    onTerminalFocusChanged({
+      browserTabId: activeWebContents.id,
+      focused: payload?.focused === true,
+    })
   }
 
   const handleStartChat = (rawPayload: unknown) => {
     const rawPagePayload = toPageMessagePayload(rawPayload)
     const prompt = String(rawPagePayload?.prompt || '').trim()
+    logChatSendDebug('newtab-command:typed-start-chat-received', {
+      browserTabId: activeWebContents.id,
+      promptLength: prompt.length,
+      hasRuntime: Boolean(rawPagePayload.runtime),
+      mentionContextCount: Array.isArray(rawPagePayload.mentionContexts) ? rawPagePayload.mentionContexts.length : 0,
+      imageAttachmentCount: Array.isArray(rawPagePayload.imageAttachments) ? rawPagePayload.imageAttachments.length : 0,
+    })
     if (prompt) {
       const runtime = extractRuntimeFromPayload(rawPagePayload)
       const mentionContexts = extractMentionContextsFromPayload(rawPagePayload)
@@ -123,7 +185,21 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         ...(htmlContent ? { htmlContent } : {}),
       }
       const duplicate = shouldSkipDuplicateMessage('newtab:start-chat', payload)
-      if (duplicate) return
+      if (duplicate) {
+        logChatSendDebug('newtab-command:typed-start-chat-deduped', {
+          browserTabId: activeWebContents.id,
+          promptLength: prompt.length,
+        })
+        return
+      }
+      logChatSendDebug('newtab-command:dispatch-start-chat', {
+        browserTabId: activeWebContents.id,
+        promptLength: prompt.length,
+        navigationMode: 'replace',
+        hasRuntime: Boolean(runtime),
+        mentionContextCount: mentionContexts?.length ?? 0,
+        imageAttachmentCount: imageAttachments?.length ?? 0,
+      })
       onStartChat({
         prompt,
         browserTabId: activeWebContents.id,
@@ -146,8 +222,10 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
   }
 
   const handleAttachProject = dedupedTabIdHandler('newtab:attach-project', onAttachProject)
+  const handleChatAttachProject = dedupedTabIdHandler('chat:attach-project', onAttachProject)
   const handleAttachFiles = dedupedTabIdHandler('newtab:attach-files', onAttachFiles)
   const handleRemoveProject = dedupedTabIdHandler('newtab:remove-project', onRemoveProject)
+  const handleChatRemoveProject = dedupedTabIdHandler('chat:remove-project', onRemoveProject)
 
   const handleSelectRecentProject = (rawPayload: unknown) => {
     const payload = toPageMessagePayload(rawPayload)
@@ -189,8 +267,46 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
       })
   }
 
-  const handleSetDefaultBrowser = () => {
-    console.info('[browser-shell:newtab-command] default-browser set request')
+  const dispatchSetDefaultBrowser = (
+    rawPayload: unknown,
+    source: 'hash' | 'typed',
+  ) => {
+    const payload = toPageMessagePayload(rawPayload)
+    const requestId = typeof payload.requestId === 'string' ? payload.requestId.trim() : ''
+    if (requestId) {
+      const handledRequestIds = state.handledDefaultBrowserRequestIds ?? new Set<string>()
+      state.handledDefaultBrowserRequestIds = handledRequestIds
+      if (handledRequestIds.has(requestId)) {
+        console.info('[browser-shell:newtab-command] default-browser set request deduped', {
+          browserTabId: activeWebContents.id,
+          url: activeWebContents.url,
+          requestId,
+          source,
+        })
+        return
+      }
+      handledRequestIds.add(requestId)
+    }
+
+    const duplicate = shouldSkipDuplicateMessage(
+      'newtab:set-default-browser',
+      requestId ? { requestId } : {},
+    )
+    if (duplicate) {
+      console.info('[browser-shell:newtab-command] default-browser set request deduped', {
+        browserTabId: activeWebContents.id,
+        url: activeWebContents.url,
+        requestId: requestId || null,
+        source,
+      })
+      return
+    }
+    console.info('[browser-shell:newtab-command] default-browser set request', {
+      browserTabId: activeWebContents.id,
+      url: activeWebContents.url,
+      requestId: requestId || null,
+      source,
+    })
     void Promise.resolve(onSetDefaultBrowser())
       .then(postDefaultBrowserStatus)
       .catch((error: unknown) => {
@@ -198,8 +314,21 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
       })
   }
 
+  const handleSetDefaultBrowser = (rawPayload: unknown) => {
+    dispatchSetDefaultBrowser(rawPayload, 'typed')
+  }
+
   const messageHandlersByChannel: Record<PageMessageChannel, (payload: unknown) => void> = {
+    'chat:open-url': handleOpenUrl,
+    'chat:open-url-in-split': handleOpenUrlInSplit,
+    'chat:terminal-focus-changed': handleTerminalFocusChanged,
+    'chat:attach-project': handleChatAttachProject,
+    'chat:remove-project': handleChatRemoveProject,
+    'chat:select-recent-project': handleSelectRecentProject,
     'newtab:open-url': handleOpenUrl,
+    'newtab:open-url-in-split': handleOpenUrlInSplit,
+    'terminal:close-browser-tab': handleCloseBrowserTab,
+    'terminal:focus-changed': handleTerminalFocusChanged,
     'newtab:start-chat': handleStartChat,
     'newtab:attach-files': handleAttachFiles,
     'newtab:attach-project': handleAttachProject,
@@ -208,6 +337,15 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'newtab:default-browser-status-request': handleDefaultBrowserStatusRequest,
     'newtab:set-default-browser': handleSetDefaultBrowser,
     'newtab:ready': handleReady,
+  }
+
+  const handlePageMessage = (channel: string, payload: unknown): boolean => {
+    const message = normalizeInternalPageMessage(channel, payload)
+    if (!message) return false
+    const handler = messageHandlersByChannel[message.channel as PageMessageChannel]
+    if (!handler) return false
+    handler(message.payload)
+    return true
   }
 
   /**
@@ -259,10 +397,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
 
   return {
     handlePageMessage(channel: string, payload: unknown): boolean {
-      const handler = messageHandlersByChannel[channel as PageMessageChannel]
-      if (!handler) return false
-      handler(payload)
-      return true
+      return handlePageMessage(channel, payload)
     },
 
     async subscribe(): Promise<() => void> {
@@ -276,6 +411,19 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         const handler = messageHandlersByChannel[channel]
         return typed.internalPages?.onMessage?.(channel, handler) ?? (() => {})
       })
+      const rawWebContents = activeWebContents as RawIpcWebContents
+      if (
+        typeof rawWebContents.addEventListener === 'function' &&
+        typeof rawWebContents.removeEventListener === 'function'
+      ) {
+        const onRawIpcMessage = ((event: Event) => {
+          const rawEvent = event as Event & { channel?: unknown; args?: unknown }
+          if (rawEvent.channel !== CONTENT_VIEW_INTERNAL_PAGE_CHANNEL) return
+          handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, rawEvent.args)
+        }) as EventListener
+        rawWebContents.addEventListener('ipc-message', onRawIpcMessage)
+        unsubscribers.push(() => rawWebContents.removeEventListener?.('ipc-message', onRawIpcMessage))
+      }
 
       return () => {
         for (const unsubscribe of unsubscribers) unsubscribe()
@@ -283,9 +431,30 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     },
 
     observeStateUrl(rawUrl: string | undefined, options?: { source?: 'navigation' | 'state' }): boolean {
+      const openUrlInSplit = parseNewtabOpenUrlInSplitHashCommandUrl(rawUrl)
       const openUrl = parseNewtabOpenUrlHashCommandUrl(rawUrl)
+      const setDefaultBrowser = parseNewtabSetDefaultBrowserCommandUrl(rawUrl)
       const hashPrompt = parseNewtabStartChatHashCommandUrl(rawUrl)
       const prompt = parseNewtabStartChatCommandUrl(rawUrl)
+      if (setDefaultBrowser && rawUrl) {
+        if (markUrlHandledOnce(state, rawUrl)) return true
+        clearWebContentsHash(typed)
+        dispatchSetDefaultBrowser(setDefaultBrowser, 'hash')
+        return true
+      }
+
+      if (openUrlInSplit && rawUrl) {
+        if (state.handledCommandUrls.has(rawUrl)) return true
+        state.handledCommandUrls.add(rawUrl)
+        clearWebContentsHash(typed)
+        const payload = { url: openUrlInSplit }
+        if (shouldSkipDuplicateMessage('newtab:open-url-in-split', payload)) {
+          return true
+        }
+        onOpenUrlInSplit(resolveInternalPageAlias(openUrlInSplit))
+        return true
+      }
+
       if (openUrl && rawUrl) {
         if (state.handledCommandUrls.has(rawUrl)) return true
         state.handledCommandUrls.add(rawUrl)
@@ -310,8 +479,18 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
           ...(hashHtmlContent ? { htmlContent: hashHtmlContent } : {}),
         }
         if (shouldSkipDuplicateMessage('newtab:start-chat', payload)) {
+          logChatSendDebug('newtab-command:hash-start-chat-deduped', {
+            browserTabId: activeWebContents.id,
+            promptLength: hashPrompt.length,
+          })
           return true
         }
+        logChatSendDebug('newtab-command:hash-start-chat', {
+          browserTabId: activeWebContents.id,
+          promptLength: hashPrompt.length,
+          hasRuntime: Boolean(hashRuntime),
+          hasHtmlContent: Boolean(hashHtmlContent),
+        })
         onStartChat({
           prompt: hashPrompt,
           browserTabId: activeWebContents.id,
@@ -329,8 +508,19 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         }
         const payload = { prompt }
         if (shouldSkipDuplicateMessage('newtab:start-chat', payload)) {
+          logChatSendDebug('newtab-command:query-start-chat-deduped', {
+            browserTabId: activeWebContents.id,
+            promptLength: prompt.length,
+            source: options?.source ?? 'state',
+          })
           return true
         }
+        logChatSendDebug('newtab-command:query-start-chat', {
+          browserTabId: activeWebContents.id,
+          promptLength: prompt.length,
+          source: options?.source ?? 'state',
+          navigationMode: options?.source === 'navigation' ? 'push' : 'replace',
+        })
         onStartChat({
           prompt,
           browserTabId: activeWebContents.id,

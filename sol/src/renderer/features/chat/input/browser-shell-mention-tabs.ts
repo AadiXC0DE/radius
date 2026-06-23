@@ -40,6 +40,7 @@ function tabContextsFor(tabs: readonly BrowserShellMentionTab[] | undefined): st
       tabId: formatTabId(tab.tabId),
       title: tab.title?.trim() || tab.url || `Tab ${tab.tabId}`,
       url: tab.url,
+      ...(tab.favicon ? { favicon: tab.favicon } : {}),
     })),
   )
 }

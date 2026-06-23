@@ -9,6 +9,8 @@
 export const BOOKMARKS_SHOW_POPOVER_CHANNEL = 'browser-shell:bookmarks:show-popover'
 export const BOOKMARKS_HIDE_POPOVER_CHANNEL = 'browser-shell:bookmarks:hide-popover'
 export const BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL = 'browser-shell:bookmarks:context-menu:show'
+export const BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL = 'browser-shell:bookmarks:overflow-menu:show'
+export const BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL = 'browser-shell:bookmarks:overflow-menu:hide'
 
 export type BookmarkPopoverFolderEntry = {
   /** Stable bookmark-node id from cv.bookmarks. */
@@ -79,4 +81,23 @@ export interface BookmarkContextMenuShowRequest {
 
 export interface BookmarkContextMenuShowResponse {
   action: BookmarkContextMenuAction | null
+}
+
+export interface BookmarkOverflowMenuItem {
+  id: string
+  title: string
+  url: string
+  faviconUrl?: string | null
+}
+
+export interface BookmarkOverflowMenuShowRequest {
+  anchorRect: { x: number; y: number; width: number; height: number }
+  items: BookmarkOverflowMenuItem[]
+}
+
+export type BookmarkOverflowMenuAction = 'open' | BookmarkContextMenuAction
+
+export interface BookmarkOverflowMenuShowResponse {
+  action: BookmarkOverflowMenuAction | null
+  id: string | null
 }

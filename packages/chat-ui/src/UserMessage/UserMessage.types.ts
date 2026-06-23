@@ -10,6 +10,7 @@ import type { ResubmitAction } from './ConfirmResubmitDialog'
 
 export type ResubmitMessageMetadata = {
   htmlContent?: string
+  attachments?: ChatAttachment[]
   imageAttachments?: ChatAttachment[]
   pageReferences?: PageReferenceLike[]
   provider?: string
@@ -24,6 +25,7 @@ export type ResubmitMessageRequest = {
     model: string
     provider?: string
     mentionContexts?: MentionContextDescriptor[]
+    attachments?: ChatAttachment[]
     imageAttachments?: ChatAttachment[]
   }
   action: Exclude<ResubmitAction, 'cancel'>
@@ -44,9 +46,10 @@ export type PageReferenceLike = {
 
 export type AttachedImageLike = {
   id: string
-  file: File
-  previewUrl: string
+  file?: File
+  previewUrl?: string
   originalName: string
+  attachmentKind?: ChatAttachment['attachmentKind']
   status: 'pending' | 'ready' | 'error'
   absolutePath?: string
   relativePath?: string
@@ -161,6 +164,8 @@ export interface UserMessageProps {
   sentAt?: Date | number | string
   /** Optional host-provided copy body for the read-only message action. */
   copyText?: string
+  /** Optional lazy copy body for hosts where building the copy payload is expensive. */
+  getCopyText?: () => string | undefined
 
   // Identity
   messageKey?: string

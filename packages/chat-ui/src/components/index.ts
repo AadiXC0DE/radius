@@ -7,6 +7,7 @@ export {
 } from './ContextUsageIndicator'
 export { GeneratingIndicator } from './GeneratingIndicator'
 export { GradientSpinner } from './GradientSpinner'
+export { FileAttachmentCard } from './FileAttachmentCard'
 export { ImagePreviewCard } from './ImagePreviewCard'
 export { ImagePreviewModal } from './ImagePreviewModal'
 export { PageReferenceCard } from './PageReferenceCard'

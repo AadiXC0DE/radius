@@ -4,6 +4,7 @@ import { UserMessageEditingStateContext } from '../contexts/UserMessageEditingSt
 import { getResubmitDefaultAction, getResubmitSkipPreference, setResubmitDefaultAction, setResubmitSkipPreference, } from './ConfirmResubmitDialog';
 import { MAX_CONSOLE_LOG_SNAPSHOTS, EMPTY_ATTACHMENTS } from './constants';
 import { getAutomaticResubmitAction } from './resubmitState';
+import { readResubmitDraft } from './resubmitDraft';
 import { mapExistingAttachments } from './utils';
 const log = {
     warn: (...args) => console.warn(...args),
@@ -27,12 +28,16 @@ const EMPTY_ATTACHMENT_FEATURE = {
 function fallbackExistingAttachmentMetadata(attachment) {
     return {
         id: attachment.id,
+        ...(attachment.attachmentKind ? { attachmentKind: attachment.attachmentKind } : {}),
+        ...(attachment.source ? { source: attachment.source } : {}),
         originalName: attachment.originalName,
         ...(attachment.absolutePath ? { absolutePath: attachment.absolutePath } : {}),
         ...(attachment.relativePath ? { relativePath: attachment.relativePath } : {}),
+        ...(attachment.materializedPath ? { materializedPath: attachment.materializedPath } : {}),
         ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
         ...(typeof attachment.size === 'number' ? { size: attachment.size } : {}),
         ...(typeof attachment.createdAt === 'number' ? { createdAt: attachment.createdAt } : {}),
+        ...(attachment.extraction ? { extraction: attachment.extraction } : {}),
         ...(attachment.dataUrl ? { dataUrl: attachment.dataUrl } : {}),
     };
 }
@@ -40,6 +45,7 @@ function fallbackNewAttachmentMetadata(attachment) {
     return {
         ...attachment.metadata,
         id: attachment.metadata?.id ?? attachment.id,
+        attachmentKind: attachment.metadata?.attachmentKind ?? attachment.attachmentKind,
         originalName: attachment.metadata?.originalName ?? attachment.originalName,
         ...(attachment.absolutePath ? { absolutePath: attachment.absolutePath } : {}),
         ...(attachment.relativePath ? { relativePath: attachment.relativePath } : {}),
@@ -150,7 +156,9 @@ export const useUserMessageState = (props) => {
                 provider,
                 existingAttachments: existingAttachmentsState,
                 removedExistingAttachmentIds,
-                newAttachments: attachmentsFeature.attachments.map((a) => a.file),
+                newAttachments: attachmentsFeature.attachments
+                    .map((a) => a.file)
+                    .filter((file) => Boolean(file)),
             });
         }
         else {
@@ -538,18 +546,22 @@ export const useUserMessageState = (props) => {
         const editor = editorRef.current;
         let mentionContexts = [];
         let messageHTML = draftHTML;
+        let messageText = draftText;
         if (editor) {
+            const currentDraft = readResubmitDraft(editor, { text: draftText, html: draftHTML });
+            messageText = currentDraft.text;
+            messageHTML = currentDraft.html;
+            setDraftTextState(messageText);
+            setDraftHTMLState(messageHTML);
             try {
                 const doc = editor.getJSON();
                 mentionContexts = extractMentionContexts(doc);
-                messageHTML = editor.getHTML();
-                setDraftHTMLState(messageHTML);
-                setDraftTextState(editor.getText());
             }
             catch (error) {
                 log.error('[UserMessage] Failed to extract mention contexts for resubmit', error);
             }
         }
+        const trimmedMessageText = messageText.trim();
         const consoleLogMentions = [];
         const fileMentions = [];
         for (const mention of mentionContexts) {
@@ -595,13 +607,13 @@ export const useUserMessageState = (props) => {
             ];
             const attachmentNote = attachmentMetadata.length
                 ? [
-                    `Attached image${attachmentMetadata.length > 1 ? 's' : ''}:`,
+                    `Attached file${attachmentMetadata.length > 1 ? 's' : ''}:`,
                     ...attachmentMetadata.map((attachment, index) => `${index + 1}. ${attachment.absolutePath ?? attachment.originalName}`),
                 ].join('\n')
                 : '';
             const segments = [];
-            if (trimmedDraft.length > 0)
-                segments.push(trimmedDraft);
+            if (trimmedMessageText.length > 0)
+                segments.push(trimmedMessageText);
             if (consoleLogSections.length > 0)
                 segments.push(...consoleLogSections);
             if (attachmentNote)
@@ -612,8 +624,10 @@ export const useUserMessageState = (props) => {
             const metadataPayload = {};
             if (messageHTML)
                 metadataPayload.htmlContent = messageHTML;
-            if (attachmentMetadata.length)
-                metadataPayload.imageAttachments = attachmentMetadata;
+            if (attachmentMetadata.length) {
+                metadataPayload.attachments = attachmentMetadata;
+                metadataPayload.imageAttachments = attachmentMetadata.filter((attachment) => attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/'));
+            }
             if (pageReferences && pageReferences.length > 0) {
                 metadataPayload.pageReferences = pageReferences;
             }
@@ -635,8 +649,10 @@ export const useUserMessageState = (props) => {
                 : fileMentions;
             if (allMentionContexts.length)
                 body.mentionContexts = allMentionContexts;
-            if (attachmentMetadata.length)
-                body.imageAttachments = attachmentMetadata;
+            if (attachmentMetadata.length) {
+                body.attachments = attachmentMetadata;
+                body.imageAttachments = attachmentMetadata.filter((attachment) => attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/'));
+            }
             const basePayload = {
                 messageIndex: historyIndex,
                 combinedMessage,
@@ -664,6 +680,7 @@ export const useUserMessageState = (props) => {
         historyIndex,
         canSubmitContent,
         draftHTML,
+        draftText,
         trimmedDraft,
         hasAlreadyReverted,
         resubmitSkipConfirmation,

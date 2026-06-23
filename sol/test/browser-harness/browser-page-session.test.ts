@@ -4,6 +4,8 @@ import { EventEmitter } from 'node:events'
 import type { WebContents } from 'electron'
 
 import { BrowserPageSession } from '../../src/main/features/browser-harness/page-session/index.ts'
+import { createPlaywrightFacade } from '../../src/main/features/browser-harness/user-runtime/facades/playwright.ts'
+import { createBrowserRunStorageFacade } from '../../src/main/features/browser-harness/user-runtime/facades/storage.ts'
 
 type CdpCommand = {
   method: string
@@ -118,6 +120,76 @@ class FakeDebugger extends EventEmitter {
             border: [10, 20, 110, 20, 110, 60, 10, 60],
           },
         }
+      case 'IndexedDB.enable':
+        return {}
+      case 'IndexedDB.requestDatabaseNames':
+        return { databaseNames: ['linear', 'analytics'] }
+      case 'IndexedDB.requestDatabase':
+        return {
+          databaseWithObjectStores: {
+            name: params.databaseName,
+            version: 3,
+            objectStores: [{
+              name: 'issues',
+              keyPath: { type: 'string', string: 'id' },
+              autoIncrement: false,
+              indexes: [{ name: 'byState', keyPath: { type: 'string', string: 'state' }, unique: false, multiEntry: false }],
+            }],
+          },
+        }
+      case 'IndexedDB.requestData':
+        assert.deepEqual(params.keyRange, {
+          lower: { type: 'string', string: 'Done' },
+          upper: { type: 'string', string: 'Done' },
+          lowerOpen: false,
+          upperOpen: false,
+        })
+        return {
+          hasMore: true,
+          objectStoreDataEntries: [{
+            key: { type: 'string', value: 'issue-1' },
+            primaryKey: { type: 'number', value: 1 },
+            value: {
+              type: 'object',
+              objectId: 'object-issue-1',
+              description: 'Object',
+              preview: {
+                type: 'object',
+                overflow: true,
+                properties: [{ name: 'id', type: 'string', value: 'ISSUE-0' }],
+              },
+            },
+          }],
+        }
+      case 'Runtime.callFunctionOn': {
+        assert.equal(params.objectId, 'object-issue-1')
+        assert.equal(params.returnByValue, true)
+        assert.deepEqual((params.arguments as Array<{ value: unknown }>)[0]?.value, [
+          'id',
+          'title',
+          'author',
+          'authorId',
+          'authorName',
+          'authority',
+          'authoredAt',
+          'nested.state',
+        ])
+        return {
+          result: {
+            type: 'object',
+            value: {
+              id: 'ISSUE-0',
+              title: 'Fix hover menus',
+              author: 'Michael',
+              authorId: 'user-1',
+              authorName: 'Michael Klikushin',
+              authority: 'workspace-owner',
+              authoredAt: '2026-06-21T05:00:00Z',
+              'nested.state': 'Done',
+            },
+          },
+        }
+      }
       default:
         return {}
     }
@@ -129,7 +201,9 @@ function makeSession() {
   const wc = {
     id: 123,
     debugger: fakeDebugger,
+    getURL: () => 'https://example.test/path',
     isDestroyed: () => false,
+    once: () => undefined,
   } as unknown as WebContents
   return {
     fakeDebugger,
@@ -292,6 +366,71 @@ test('BrowserPageSession batches locator click prep through helper and dispatche
   )
 })
 
+test('BrowserPageSession dispatches locator hover as a native mouse move', async () => {
+  const { fakeDebugger, session } = makeSession()
+
+  const result = await session.performLocatorAction(
+    { kind: 'role', value: 'button', name: 'Menu' },
+    'hover',
+  )
+
+  assert.equal((result as { ok?: unknown }).ok, true)
+  assert.ok(fakeDebugger.commands.some((command) => (
+    command.method === 'Runtime.evaluate' &&
+    String(command.params.expression || '').includes('"hoverPrep"')
+  )))
+  assert.deepEqual(
+    fakeDebugger.commands
+      .filter((command) => command.method === 'Input.dispatchMouseEvent')
+      .map((command) => command.params.type),
+    ['mouseMoved'],
+  )
+})
+
+test('BrowserPageSession fills locator text through native select-all and insertText', async () => {
+  const { fakeDebugger, session } = makeSession()
+
+  const result = await session.performLocatorAction(
+    { kind: 'css', value: '#editor' },
+    'fill',
+    { value: 'hello editor' },
+  )
+
+  assert.equal((result as { ok?: unknown }).ok, true)
+  assert.ok(fakeDebugger.commands.some((command) => (
+    command.method === 'Runtime.evaluate' &&
+    String(command.params.expression || '').includes('"fillPrep"')
+  )))
+  assert.deepEqual(
+    fakeDebugger.commands
+      .filter((command) => command.method === 'Input.dispatchMouseEvent')
+      .map((command) => command.params.type),
+    ['mouseMoved', 'mousePressed', 'mouseReleased'],
+  )
+  assert.ok(fakeDebugger.commands.some((command) => (
+    command.method === 'Input.dispatchKeyEvent' &&
+    command.params.type === 'keyDown' &&
+    command.params.key === 'A'
+  )))
+  assert.ok(fakeDebugger.commands.some((command) => (
+    command.method === 'Input.insertText' &&
+    command.params.text === 'hello editor'
+  )))
+})
+
+test('BrowserPageSession clears locator text through native select-all and Backspace', async () => {
+  const { fakeDebugger, session } = makeSession()
+
+  const result = await session.performLocatorAction(
+    { kind: 'css', value: '#editor' },
+    'clear',
+  )
+
+  assert.equal((result as { ok?: unknown }).ok, true)
+  assert.ok(fakeDebugger.commands.some((command) => command.method === 'Input.dispatchKeyEvent' && command.params.key === 'Backspace'))
+  assert.equal(fakeDebugger.commands.some((command) => command.method === 'Input.insertText'), false)
+})
+
 test('BrowserPageSession preserves locator click prep errors without dispatching input', async () => {
   const { fakeDebugger, session } = makeSession()
   fakeDebugger.locatorActionResult = {
@@ -346,6 +485,119 @@ test('BrowserPageSession resolves css node geometry with DOM.getBoxModel before 
       .filter((command) => command.method.startsWith('DOM.'))
       .map((command) => command.method),
     ['DOM.enable', 'DOM.getDocument', 'DOM.querySelector', 'DOM.scrollIntoViewIfNeeded', 'DOM.getBoxModel'],
+  )
+})
+
+test('tab.playwright.mouse supports Playwright-style move/click/wheel shims', async () => {
+  const { fakeDebugger } = makeSession()
+  const wc = {
+    id: 789,
+    debugger: fakeDebugger,
+    getURL: () => 'https://example.test/app',
+    isDestroyed: () => false,
+    once: () => undefined,
+  } as unknown as WebContents
+  const playwright = createPlaywrightFacade({
+    wc,
+    getVisibleDom: async () => ({}),
+  })
+  const mouse = playwright.mouse as {
+    move: (input: unknown, ...rest: unknown[]) => Promise<unknown>
+    click: (input: unknown, ...rest: unknown[]) => Promise<unknown>
+    wheel: (input: unknown, ...rest: unknown[]) => Promise<unknown>
+  }
+
+  await mouse.move(10, 20)
+  await mouse.click({ x: 30, y: 40, button: 'right' })
+  await mouse.wheel(0, 250)
+
+  assert.deepEqual(
+    fakeDebugger.commands
+      .filter((command) => command.method === 'Input.dispatchMouseEvent')
+      .map((command) => command.params.type),
+    ['mouseMoved', 'mouseMoved', 'mousePressed', 'mouseReleased', 'mouseWheel'],
+  )
+  assert.ok(fakeDebugger.commands.some((command) => command.method === 'Input.dispatchMouseEvent' && command.params.deltaY === 250))
+})
+
+test('tab.storage.indexedDB exposes current-origin bounded metadata and redacted samples', async () => {
+  const { fakeDebugger } = makeSession()
+  const wc = {
+    id: 456,
+    debugger: fakeDebugger,
+    getURL: () => 'https://example.test/app',
+    isDestroyed: () => false,
+    once: () => undefined,
+  } as unknown as WebContents
+  const storage = createBrowserRunStorageFacade({ wc })
+  const indexedDB = storage.indexedDB as {
+    listDatabases: (input?: unknown) => Promise<Record<string, unknown>>
+    describeDatabase: (input: unknown) => Promise<Record<string, unknown>>
+    sampleStore: (input: unknown) => Promise<Record<string, unknown>>
+  }
+
+  const names = await indexedDB.listDatabases()
+  assert.deepEqual(names, { origin: 'https://example.test', databaseNames: ['linear', 'analytics'], databaseCount: 2 })
+
+  const described = await indexedDB.describeDatabase({ databaseName: 'linear' })
+  assert.equal(described.origin, 'https://example.test')
+  assert.equal(described.databaseName, 'linear')
+  assert.equal(described.objectStoreCount, 1)
+
+  const shapeSample = await indexedDB.sampleStore({
+    databaseName: 'linear',
+    objectStoreName: 'issues',
+    indexName: 'byState',
+    key: 'Done',
+    limit: 1,
+  })
+  const [shapeEntry] = shapeSample.entries as Array<{ value: { keys?: string[] } }>
+  assert.deepEqual(shapeEntry.value.keys, ['id'])
+
+  const sample = await indexedDB.sampleStore({
+    databaseName: 'linear',
+    objectStoreName: 'issues',
+    indexName: 'byState',
+    key: 'Done',
+    limit: 200,
+    fields: [
+      'id',
+      'title',
+      'author',
+      'authorId',
+      'authorName',
+      'authority',
+      'authoredAt',
+      'authToken',
+      'sessionId',
+      'csrfToken',
+      'apiKey',
+      'nested.state',
+    ],
+  })
+  assert.equal(sample.limit, 50)
+  assert.equal(sample.hasMore, true)
+  assert.equal(sample.returnedCount, 1)
+  const [entry] = sample.entries as Array<{ value: Record<string, unknown> }>
+  assert.deepEqual(entry.value.authToken, { redacted: true })
+  assert.deepEqual(entry.value.sessionId, { redacted: true })
+  assert.deepEqual(entry.value.csrfToken, { redacted: true })
+  assert.deepEqual(entry.value.apiKey, { redacted: true })
+  assert.deepEqual(entry.value.title, { type: 'string', charCount: 15, preview: 'Fix hover menus' })
+  assert.deepEqual(entry.value.author, { type: 'string', charCount: 7, preview: 'Michael' })
+  assert.deepEqual(entry.value.authorId, { type: 'string', charCount: 6, preview: 'user-1' })
+  assert.deepEqual(entry.value.authorName, { type: 'string', charCount: 17, preview: 'Michael Klikushin' })
+  assert.deepEqual(entry.value.authority, { type: 'string', charCount: 15, preview: 'workspace-owner' })
+  assert.deepEqual(entry.value.authoredAt, { type: 'string', charCount: 20, preview: '2026-06-21T05:00:00Z' })
+  assert.deepEqual(entry.value['nested.state'], { type: 'string', charCount: 4, preview: 'Done' })
+  assert.equal(
+    fakeDebugger.commands.some((command) => command.method === 'IndexedDB.requestData' && command.params.securityOrigin === 'https://example.test'),
+    true,
+  )
+
+  await assert.rejects(
+    () => indexedDB.listDatabases({ origin: 'https://other.test' }),
+    /only allows the current tab origin/,
   )
 })
 

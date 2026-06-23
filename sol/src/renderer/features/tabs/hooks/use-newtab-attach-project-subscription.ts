@@ -11,6 +11,7 @@ import {
   subscribeToNewtabRemoveProject,
   subscribeToNewtabSelectRecentProject,
 } from '@renderer/features/tabs/internal-pages/newtab-events'
+import { cacheProjectGitSurfaceStatus } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
 import { toAttachProjectWorkspaceOptions } from '@renderer/features/workspaces/lib/workspace-metadata'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
@@ -86,6 +87,7 @@ export function useNewtabAttachProjectSubscription(
         const webContents = resolveWebContents(browserTabId)
         if (webContents) {
           const branchStatus = await window.browserShell.projectGit.status({ projectPath: result.path })
+          cacheProjectGitSurfaceStatus(branchStatus)
           postProjectBranchesToNewtabPage(webContents, branchStatus)
         }
       })

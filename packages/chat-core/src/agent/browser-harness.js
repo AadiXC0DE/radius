@@ -6,9 +6,9 @@ export const BROWSER_HARNESS_ACTIVE_TOOL_NAMES = [
     'browser_run',
     'browser_save_skill',
     'figma_copy_svg',
-    'done',
 ];
 export const BROWSER_HARNESS_LEGACY_TOOL_NAMES = [
+    'done',
     'browser_state',
     'browser_screenshot',
     'browser_visible_dom',
@@ -110,7 +110,7 @@ const TOOL_METADATA = {
     done: {
         name: 'done',
         layer: 'task',
-        active: true,
+        active: false,
         noun: 'browser task',
         runningTitle: 'Completing browser task',
         completedTitle: 'Completed browser task',
@@ -310,7 +310,7 @@ function targetFromRecord(record) {
     const url = stringValue(record.url);
     const title = stringValue(record.title);
     const host = stringValue(record.host) || hostFromUrl(url);
-    const label = stringValue(record.label) || host || title;
+    const label = stringValue(record.label) || targetLabelFromUrl(url, title, host);
     if (!url && !title && !host && !label)
         return undefined;
     const id = numberValue(record.id);
@@ -330,12 +330,28 @@ function targetFromRecord(record) {
 }
 function targetFromUrl(url) {
     const host = hostFromUrl(url);
-    const label = host || url;
+    const label = targetLabelFromUrl(url, '', host) || url;
     return {
         url,
         ...(host ? { host } : {}),
         label,
     };
+}
+function targetLabelFromUrl(url, title, host) {
+    if (title && shouldPreferTitleForTargetUrl(url))
+        return title;
+    return host || title;
+}
+function shouldPreferTitleForTargetUrl(rawUrl) {
+    if (!rawUrl)
+        return false;
+    try {
+        const parsed = new URL(rawUrl);
+        return parsed.protocol !== 'http:' && parsed.protocol !== 'https:';
+    }
+    catch {
+        return false;
+    }
 }
 function hostFromUrl(rawUrl) {
     if (!rawUrl)

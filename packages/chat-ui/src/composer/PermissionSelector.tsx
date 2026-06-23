@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import { Check, ChevronDown } from 'lucide-react'
 
 import { Tooltip } from '@inspector/ui'
@@ -24,6 +25,17 @@ function getVisibleOptions(options: ReadonlyArray<ChatInputPermissionOption>) {
   return options.filter((option) => !option.hidden)
 }
 
+const PERMISSION_SELECTOR_DROPDOWN_Z_INDEX = 50
+const PERMISSION_SELECTOR_DROPDOWN_WIDTH = 178
+const PERMISSION_SELECTOR_DROPDOWN_GAP = 4
+const PERMISSION_SELECTOR_VIEWPORT_PADDING = 8
+const PERMISSION_SELECTOR_ROW_HEIGHT = 28
+const PERMISSION_SELECTOR_MENU_CHROME_HEIGHT = 12
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), Math.max(min, max))
+}
+
 export function PermissionSelector({
   value,
   options,
@@ -37,7 +49,9 @@ export function PermissionSelector({
   onChange,
 }: PermissionSelectorProps) {
   const [open, setOpen] = React.useState(false)
+  const [dropdownPos, setDropdownPos] = React.useState<{ top: number; left: number } | null>(null)
   const ref = React.useRef<HTMLDivElement | null>(null)
+  const dropdownRef = React.useRef<HTMLDivElement | null>(null)
 
   const visibleOptions = React.useMemo(() => getVisibleOptions(options), [options])
   const selectedOption = React.useMemo(
@@ -45,9 +59,56 @@ export function PermissionSelector({
     [value, visibleOptions],
   )
 
+  const estimatedDropdownHeight = React.useMemo(
+    () => Math.max(
+      PERMISSION_SELECTOR_ROW_HEIGHT,
+      (visibleOptions.length * PERMISSION_SELECTOR_ROW_HEIGHT) + PERMISSION_SELECTOR_MENU_CHROME_HEIGHT,
+    ),
+    [visibleOptions.length],
+  )
+
+  const updateDropdownPosition = React.useCallback(() => {
+    const anchor = ref.current
+    if (!anchor) {
+      setDropdownPos(null)
+      return
+    }
+
+    const rect = anchor.getBoundingClientRect()
+    const dropdownWidth = dropdownRef.current?.offsetWidth ?? PERMISSION_SELECTOR_DROPDOWN_WIDTH
+    const dropdownHeight = dropdownRef.current?.offsetHeight ?? estimatedDropdownHeight
+    const preferredTop = openDirection === 'up'
+      ? rect.top - dropdownHeight - PERMISSION_SELECTOR_DROPDOWN_GAP
+      : rect.bottom + PERMISSION_SELECTOR_DROPDOWN_GAP
+
+    const nextPosition = {
+      left: clamp(
+        rect.left,
+        PERMISSION_SELECTOR_VIEWPORT_PADDING,
+        window.innerWidth - dropdownWidth - PERMISSION_SELECTOR_VIEWPORT_PADDING,
+      ),
+      top: clamp(
+        preferredTop,
+        PERMISSION_SELECTOR_VIEWPORT_PADDING,
+        window.innerHeight - dropdownHeight - PERMISSION_SELECTOR_VIEWPORT_PADDING,
+      ),
+    }
+
+    setDropdownPos((current) => (
+      current?.left === nextPosition.left && current.top === nextPosition.top
+        ? current
+        : nextPosition
+    ))
+  }, [estimatedDropdownHeight, openDirection])
+
   React.useEffect(() => {
     const onDocClick = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
+      const target = event.target as Node
+      if (
+        ref.current
+        && !ref.current.contains(target)
+        && !dropdownRef.current?.contains(target)
+      ) {
         setOpen(false)
       }
     }
@@ -62,6 +123,29 @@ export function PermissionSelector({
       document.removeEventListener('keydown', onEsc)
     }
   }, [])
+
+  React.useLayoutEffect(() => {
+    if (!open) {
+      setDropdownPos(null)
+      return undefined
+    }
+
+    updateDropdownPosition()
+    window.addEventListener('resize', updateDropdownPosition)
+    window.addEventListener('scroll', updateDropdownPosition, true)
+    return () => {
+      window.removeEventListener('resize', updateDropdownPosition)
+      window.removeEventListener('scroll', updateDropdownPosition, true)
+    }
+  }, [open, updateDropdownPosition])
+
+  React.useLayoutEffect(() => {
+    if (!open || !dropdownRef.current) return undefined
+
+    updateDropdownPosition()
+    const animationFrame = window.requestAnimationFrame(updateDropdownPosition)
+    return () => window.cancelAnimationFrame(animationFrame)
+  }, [open, dropdownPos, updateDropdownPosition])
 
   if (!selectedOption) {
     return null
@@ -91,12 +175,17 @@ export function PermissionSelector({
         </button>
       </Tooltip>
 
-      {open ? (
+      {open && dropdownPos && typeof document !== 'undefined' ? createPortal(
         <div
+          ref={dropdownRef}
           role="menu"
-          className={`absolute left-0 z-50 min-w-[178px] rounded-[18px] border border-neutral-200/80 bg-white p-1.5 shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900 ${
-            openDirection === 'up' ? 'bottom-full mb-1' : 'top-full mt-1'
-          }`}
+          data-chat-permission-menu=""
+          className="fixed min-w-[178px] rounded-[18px] border border-neutral-200/80 bg-white p-1.5 shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900"
+          style={{
+            left: dropdownPos.left,
+            top: dropdownPos.top,
+            zIndex: PERMISSION_SELECTOR_DROPDOWN_Z_INDEX,
+          }}
         >
           <div className="space-y-0.5">
             {visibleOptions.map((option) => {
@@ -117,7 +206,7 @@ export function PermissionSelector({
                   className={`grid w-full grid-cols-[16px_minmax(0,1fr)_14px] items-center gap-2 rounded-[9px] px-3 py-[5px] text-left text-[13px] leading-[18px] ${
                     isDisabled
                       ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
-                      : 'text-neutral-800 hover:bg-[var(--chat-surface-muted)] active:bg-[var(--chat-surface-muted)] dark:text-neutral-100 dark:hover:bg-neutral-800 dark:active:bg-neutral-700'
+                      : 'text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] active:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800 dark:active:bg-neutral-700'
                   }`}
                 >
                   <span className="inline-flex items-center justify-center text-neutral-500 dark:text-neutral-400">
@@ -131,7 +220,8 @@ export function PermissionSelector({
               )
             })}
           </div>
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   )

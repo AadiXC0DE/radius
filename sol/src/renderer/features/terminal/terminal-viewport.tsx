@@ -5,6 +5,7 @@ interface TerminalViewportProps {
   canStartTerminal: boolean
   getTerminalContainerRef: (instanceId: string) => (container: HTMLDivElement | null) => void
   onFocusTerminal: () => void
+  onTerminalFocusChange?: (focused: boolean) => void
   tabs: readonly TerminalTab[]
 }
 
@@ -13,13 +14,25 @@ export function TerminalViewport({
   canStartTerminal,
   getTerminalContainerRef,
   onFocusTerminal,
+  onTerminalFocusChange,
   tabs,
 }: TerminalViewportProps) {
   return (
     <div
       className="relative min-h-0 flex-1 overflow-hidden bg-white px-3 py-2 dark:bg-neutral-950"
-      onPointerDownCapture={onFocusTerminal}
-      onFocusCapture={onFocusTerminal}
+      onPointerDownCapture={() => {
+        onFocusTerminal()
+        onTerminalFocusChange?.(true)
+      }}
+      onFocusCapture={() => {
+        onFocusTerminal()
+        onTerminalFocusChange?.(true)
+      }}
+      onBlurCapture={(event) => {
+        const nextTarget = event.relatedTarget
+        if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return
+        onTerminalFocusChange?.(false)
+      }}
     >
       {!canStartTerminal ? (
         <div className="flex h-full items-center justify-center text-[12px] text-neutral-400 dark:text-neutral-500">

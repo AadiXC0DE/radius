@@ -37,6 +37,14 @@ type WorkOSAuthRuntime = {
   onChanged?: () => void
 }
 
+type WorkOSAuthCallbackOptions = {
+  focusFirstWindowOnSuccess?: boolean
+}
+
+type WorkOSAuthSignInOptions = {
+  focusFirstWindowOnCallback?: boolean
+}
+
 let runtime: WorkOSAuthRuntime = {}
 const AUTH_DEBUG_ENABLED = process.env.SOL_WORKOS_AUTH_DEBUG === '1'
 const AUTH_LOG_PREFIX = '[browser-shell:workos-auth]'
@@ -158,6 +166,7 @@ export async function getWorkOSAuthSession(): Promise<BrowserShellWorkOSAuthSess
 
 export async function signInToWorkOSAuth(
   request: BrowserShellWorkOSAuthSignInRequest = {},
+  options: WorkOSAuthSignInOptions = {},
 ): Promise<BrowserShellWorkOSAuthActionResult> {
   try {
     authDebug('sign-in:start', {
@@ -188,7 +197,9 @@ export async function signInToWorkOSAuth(
 
     if (nativeResult.type === 'success') {
       finishNativeWorkOSAuthCallbackOwner(nativeResult.callbackUrl)
-      const callbackResult = await handleWorkOSAuthCallbackUrl(nativeResult.callbackUrl)
+      const callbackResult = await handleWorkOSAuthCallbackUrl(nativeResult.callbackUrl, {
+        focusFirstWindowOnSuccess: options.focusFirstWindowOnCallback,
+      })
       authDebug('sign-in:callback-result', {
         success: callbackResult.success,
         error: callbackResult.success ? undefined : callbackResult.error,
@@ -297,13 +308,18 @@ export async function signOutOfWorkOSAuth(): Promise<BrowserShellWorkOSAuthActio
   }
 }
 
-export async function handleWorkOSAuthCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallbackResult> {
+export async function handleWorkOSAuthCallbackUrl(
+  rawUrl: string,
+  options: WorkOSAuthCallbackOptions = {},
+): Promise<WorkOSAuthCallbackResult> {
   authDebug('callback-url:handle', {
     isWorkOSCallback: rawUrl.startsWith(`${WORKOS_AUTH_PROTOCOL}://`),
   })
   const result = await handleCallbackUrl(rawUrl)
   if (result.success) {
-    focusFirstWindow()
+    if (options.focusFirstWindowOnSuccess !== false) {
+      focusFirstWindow()
+    }
     await emitWorkOSAuthChanged()
   }
   return result

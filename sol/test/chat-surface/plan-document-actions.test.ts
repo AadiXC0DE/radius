@@ -34,6 +34,16 @@ test('native Codex plan document keeps artifact controls and exposes the reply c
   assert.match(replyCardSource, /handleGuidanceKeyDown/)
   assert.match(replyCardSource, /event\.stopPropagation\(\)/)
   assert.match(replyCardSource, /submitPlanReply\('revise'\)/)
+  assert.match(replyCardSource, /shouldIgnoreGlobalEnterTarget/)
+  assert.match(replyCardSource, /buildPlanReplyIdentity/)
+  assert.match(replyCardSource, /submittedPlanIdentityRef/)
+  assert.match(replyCardSource, /submitDisabled/)
+  assert.match(replyCardSource, /handleCardKeyDown/)
+  assert.match(replyCardSource, /event\.repeat/)
+  assert.match(replyCardSource, /tabIndex=\{-1\}/)
+  assert.doesNotMatch(replyCardSource, /document\.addEventListener\('keydown'/)
+  assert.doesNotMatch(replyCardSource, /React\.useEffect/)
+  assert.match(replyCardSource, /void submitPlanReply\(\)/)
   assert.match(replyCardSource, /onPlanDismiss/)
   assert.match(replyCardSource, /planKey/)
 })
@@ -41,6 +51,20 @@ test('native Codex plan document keeps artifact controls and exposes the reply c
 test('Sol plan actions replace the composer input and queue the correct mode', () => {
   const chatSurfaceSource = readSource(
     resolve(solRoot, 'src/renderer/features/chat/components/chat-surface.tsx'),
+  )
+  const internalChatPageSource = readSource(
+    resolve(solRoot, 'src/renderer/internal-pages/chat/main.tsx'),
+  )
+  const internalChatBridgeSource = readSource(
+    resolve(solRoot, 'src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts'),
+  )
+  // The command-dispatch + session logic lives in the chat-command bridge
+  // module (the hook is now just refs + a webContents-keyed connection effect).
+  const chatCommandBridgeSource = readSource(
+    resolve(solRoot, 'src/renderer/features/tabs/hooks/chat-command-bridge.ts'),
+  )
+  const internalChatContractSource = readSource(
+    resolve(solRoot, 'src/shared/internal-pages/contracts/chat.ts'),
   )
   const planReplyFlowSource = readSource(
     resolve(solRoot, 'src/renderer/features/chat/components/use-plan-reply-flow.ts'),
@@ -66,8 +90,20 @@ test('Sol plan actions replace the composer input and queue the correct mode', (
   assert.match(planReplyFlowSource, /setPendingSeedForBrowserTab\(\s*pendingPlanFollowup\.browserTabId/s)
   assert.match(chatSurfaceSource, /inputContent: activePlanReply/s)
   assert.match(chatSurfaceSource, /planKey=\{activePlanReply\.item\.key\}/)
-  assert.match(chatSurfaceSource, /suppressAgentRunCopyButton=\{Boolean\(activePlanReply\)\}/)
+  assert.match(chatSurfaceSource, /suppressAgentRunCopyButton=\{Boolean\(activePlanReply\) \|\| fadeOutContent\}/)
   assert.match(chatSurfaceSource, /compactInputGap: Boolean\(activePlanReply\)/)
+  assert.match(internalChatPageSource, /usePlanReplyFlow/)
+  assert.match(internalChatPageSource, /PlanReplyCard/)
+  assert.match(internalChatPageSource, /inputContent: composerInputContent/)
+  assert.match(internalChatPageSource, /compactInputGap: Boolean\(activePlanReply\)/)
+  assert.match(internalChatPageSource, /suppressAgentRunCopyButton=\{Boolean\(activePlanReply\)\}/)
+  assert.match(internalChatPageSource, /onPlanReply: handlePlanReply/)
+  assert.match(internalChatPageSource, /onPlanDismiss: handlePlanDismiss/)
+  assert.match(internalChatBridgeSource, /installChatCommandBridge/)
+  assert.match(chatCommandBridgeSource, /runtimeSelectionsEqual/)
+  assert.match(chatCommandBridgeSource, /runtimeSelectionsEqual\(currentSelectedSession\.context\.runtime, context\.runtime\)/)
+  assert.match(chatCommandBridgeSource, /lastTurnEnd: solTurnSnapshot\?\.end \?\? null/)
+  assert.match(internalChatContractSource, /lastTurnEnd\?: BrowserShellChatEndPayload \| null/)
 })
 
 test('Sol derives the latest completed Codex plan from agent runs', () => {

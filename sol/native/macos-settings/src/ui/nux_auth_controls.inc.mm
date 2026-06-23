@@ -1,0 +1,570 @@
+typedef NS_ENUM(NSInteger, SolNuxAuthProviderIcon) {
+  SolNuxAuthProviderIconNone = 0,
+  SolNuxAuthProviderIconGoogle,
+  SolNuxAuthProviderIconGitHub,
+};
+
+static NSString* SolNuxAuthProviderIconSvg(SolNuxAuthProviderIcon providerIcon) {
+  if (providerIcon == SolNuxAuthProviderIconGoogle) {
+    return @"<svg viewBox=\"0 0 18 18\" xmlns=\"http://www.w3.org/2000/svg\">"
+            "<path d=\"M17.64 9.2045c0-.6381-.0573-1.2518-.1636-1.8409H9v3.4818h4.8436c-.2086 1.125-.8427 2.0782-1.796 2.7164v2.2582h2.9087c1.7018-1.567 2.6837-3.874 2.6837-6.6155z\" fill=\"#4285F4\"/>"
+            "<path d=\"M9 18c2.43 0 4.4673-.8059 5.9564-2.18l-2.9087-2.2582c-.8059.54-1.8368.859-3.0477.859-2.344 0-4.3282-1.5832-5.036-3.7104H.9573v2.3318C2.4382 15.9832 5.4818 18 9 18z\" fill=\"#34A853\"/>"
+            "<path d=\"M3.964 10.7104c-.18-.54-.2822-1.1168-.2822-1.7104s.1023-1.1705.2823-1.7104V4.9577H.9573C.3477 6.1732 0 7.5477 0 9s.3477 2.8268.9573 4.0423l3.0068-2.3319z\" fill=\"#FBBC05\"/>"
+            "<path d=\"M9 3.5795c1.3214 0 2.5077.454 3.4405 1.3459l2.5813-2.5814C13.4632.8918 11.4259 0 9 0 5.4818 0 2.4382 2.0168.9573 4.9577L3.964 7.2896C4.6718 5.1623 6.656 3.5795 9 3.5795z\" fill=\"#EA4335\"/>"
+            "</svg>";
+  }
+  if (providerIcon == SolNuxAuthProviderIconGitHub) {
+    return @"<svg viewBox=\"0 0 128 128\" xmlns=\"http://www.w3.org/2000/svg\">"
+            "<path d=\"M64 5.103c-33.347 0-60.388 27.035-60.388 60.388 0 26.682 17.303 49.317 41.297 57.303 3.017.56 4.125-1.31 4.125-2.905 0-1.44-.056-6.197-.082-11.243-16.8 3.653-20.345-7.125-20.345-7.125-2.747-6.98-6.705-8.836-6.705-8.836-5.48-3.748.413-3.67.413-3.67 6.063.425 9.257 6.223 9.257 6.223 5.386 9.23 14.127 6.562 17.573 5.02.542-3.903 2.107-6.568 3.834-8.076-13.413-1.525-27.514-6.704-27.514-29.843 0-6.593 2.36-11.98 6.223-16.21-.628-1.52-2.695-7.662.584-15.98 0 0 5.07-1.623 16.61 6.19C53.7 35 58.867 34.327 64 34.304c5.13.023 10.3.694 15.127 2.033 11.526-7.813 16.59-6.19 16.59-6.19 3.287 8.317 1.22 14.46.593 15.98 3.872 4.23 6.215 9.617 6.215 16.21 0 23.194-14.127 28.3-27.574 29.796 2.167 1.874 4.097 5.55 4.097 11.183 0 8.08-.07 14.583-.07 16.572 0 1.607 1.088 3.49 4.148 2.897 23.98-7.994 41.263-30.622 41.263-57.294C124.388 32.14 97.35 5.104 64 5.104z\" fill=\"#181616\" fill-rule=\"evenodd\"/>"
+            "<path d=\"M26.484 91.806c-.133.3-.605.39-1.035.185-.44-.196-.685-.605-.543-.906.13-.31.603-.395 1.04-.188.44.197.69.61.537.91zm2.446 2.729c-.287.267-.85.143-1.232-.28-.396-.42-.47-.983-.177-1.254.298-.266.844-.14 1.24.28.394.426.472.984.17 1.255zM31.312 98.012c-.37.258-.976.017-1.35-.52-.37-.538-.37-1.183.01-1.44.373-.258.97-.025 1.35.507.368.545.368 1.19-.01 1.452zm3.261 3.361c-.33.365-1.036.267-1.552-.23-.527-.487-.674-1.18-.343-1.544.336-.366 1.045-.264 1.564.23.527.486.686 1.18.333 1.543zm4.5 1.951c-.147.473-.825.688-1.51.486-.683-.207-1.13-.76-.99-1.238.14-.477.823-.7 1.512-.485.683.206 1.13.756.988 1.237zm4.943.361c.017.498-.563.91-1.28.92-.723.017-1.308-.387-1.315-.877 0-.503.568-.91 1.29-.924.717-.013 1.306.387 1.306.88zm4.598-.782c.086.485-.413.984-1.126 1.117-.7.13-1.35-.172-1.44-.653-.086-.498.422-.997 1.122-1.126.714-.123 1.354.17 1.444.663zm0 0\" fill=\"#181616\"/>"
+            "</svg>";
+  }
+  return nil;
+}
+
+static NSImage* SolNuxAuthProviderIconImage(SolNuxAuthProviderIcon providerIcon) {
+  if (providerIcon == SolNuxAuthProviderIconNone) return nil;
+
+  static NSMutableDictionary<NSNumber*, NSImage*>* cache = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    cache = [NSMutableDictionary dictionary];
+  });
+
+  NSNumber* cacheKey = @(providerIcon);
+  NSImage* cachedImage = cache[cacheKey];
+  if (cachedImage) return cachedImage;
+
+  NSString* svg = SolNuxAuthProviderIconSvg(providerIcon);
+  NSData* data = [svg dataUsingEncoding:NSUTF8StringEncoding];
+  NSImage* image = data ? [[NSImage alloc] initWithData:data] : nil;
+  if (!image) return nil;
+
+  image.size = NSMakeSize(128.0, 128.0);
+  cache[cacheKey] = image;
+  return image;
+}
+
+@interface SolNuxAuthTextField : NSTextField
+@end
+
+@implementation SolNuxAuthTextField
+- (BOOL)acceptsFirstResponder {
+  return YES;
+}
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  (void)event;
+  return YES;
+}
+- (BOOL)canBecomeKeyView {
+  return YES;
+}
+- (BOOL)needsPanelToBecomeKey {
+  return YES;
+}
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+- (void)mouseDown:(NSEvent*)event {
+  [NSApp activateIgnoringOtherApps:YES];
+  [self.window makeKeyAndOrderFront:nil];
+  [self.window makeFirstResponder:self];
+  [super mouseDown:event];
+  if (!self.currentEditor) {
+    [self selectText:self];
+  }
+}
+@end
+
+@interface SolNuxAuthSecureTextField : NSSecureTextField
+@end
+
+@implementation SolNuxAuthSecureTextField
+- (BOOL)acceptsFirstResponder {
+  return YES;
+}
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  (void)event;
+  return YES;
+}
+- (BOOL)canBecomeKeyView {
+  return YES;
+}
+- (BOOL)needsPanelToBecomeKey {
+  return YES;
+}
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+- (void)mouseDown:(NSEvent*)event {
+  [NSApp activateIgnoringOtherApps:YES];
+  [self.window makeKeyAndOrderFront:nil];
+  [self.window makeFirstResponder:self];
+  [super mouseDown:event];
+  if (!self.currentEditor) {
+    [self selectText:self];
+  }
+}
+@end
+
+@interface SolNuxAuthFieldHost : NSView <NSTextFieldDelegate>
+@property(nonatomic, strong) NSTextField* inputField;
+@property(nonatomic, strong) NSTextField* floatingLabel;
+@property(nonatomic, strong) NSTrackingArea* trackingArea;
+@property(nonatomic, copy) NSString* labelText;
+@property(nonatomic, assign) BOOL editing;
+@property(nonatomic, assign) BOOL hovered;
+@property(nonatomic, assign) BOOL enabledState;
+- (instancetype)initWithFrame:(NSRect)frame placeholder:(NSString*)placeholder secure:(BOOL)secure;
+- (void)updateLabelAnimated:(BOOL)animated;
+- (void)focusInputWithEvent:(NSEvent*)event;
+@end
+
+@implementation SolNuxAuthFieldHost
+
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  (void)event;
+  return YES;
+}
+
+- (BOOL)acceptsFirstResponder {
+  return NO;
+}
+
+- (BOOL)needsPanelToBecomeKey {
+  return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame placeholder:(NSString*)placeholder secure:(BOOL)secure {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.labelText = placeholder ?: @"";
+    self.enabledState = YES;
+    self.wantsLayer = YES;
+    self.autoresizesSubviews = YES;
+
+    self.inputField = secure ? [[SolNuxAuthSecureTextField alloc] initWithFrame:NSMakeRect(14.0, 10.0, NSWidth(frame) - 58.0, 36.0)]
+                             : [[SolNuxAuthTextField alloc] initWithFrame:NSMakeRect(14.0, 10.0, NSWidth(frame) - 58.0, 36.0)];
+    self.inputField.bezeled = NO;
+    self.inputField.bordered = NO;
+    self.inputField.drawsBackground = NO;
+    self.inputField.editable = YES;
+    self.inputField.selectable = YES;
+    self.inputField.focusRingType = NSFocusRingTypeNone;
+    self.inputField.autoresizingMask = NSViewWidthSizable;
+    self.inputField.font = [NSFont systemFontOfSize:17.0 weight:NSFontWeightRegular];
+    self.inputField.textColor = HexColor(0x202020);
+    self.inputField.delegate = self;
+    self.inputField.placeholderString = @"";
+    [self addSubview:self.inputField];
+
+    self.floatingLabel = [NSTextField labelWithString:self.labelText];
+    self.floatingLabel.autoresizingMask = NSViewWidthSizable;
+    self.floatingLabel.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.38];
+    self.floatingLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.floatingLabel.editable = NO;
+    self.floatingLabel.selectable = NO;
+    [self addSubview:self.floatingLabel];
+    [self updateLabelAnimated:NO];
+  }
+  return self;
+}
+
+- (BOOL)hasActiveInputEditor {
+  NSText* editor = self.inputField.currentEditor;
+  if (!editor) return NO;
+  id firstResponder = self.window.firstResponder;
+  return firstResponder == editor || firstResponder == self.inputField;
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.trackingArea) {
+    [self removeTrackingArea:self.trackingArea];
+  }
+  self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                   options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                                     owner:self
+                                                  userInfo:nil];
+  [self addTrackingArea:self.trackingArea];
+}
+
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  if (self.enabledState) {
+    [self addCursorRect:self.bounds cursor:NSCursor.IBeamCursor];
+  }
+}
+
+- (NSView*)hitTest:(NSPoint)point {
+  if (!self.enabledState || self.hidden || self.alphaValue <= 0.01 || !NSPointInRect(point, self.bounds)) return nil;
+  if (!self.inputField.hidden && self.inputField.enabled) {
+    NSPoint inputPoint = [self.inputField convertPoint:point fromView:self];
+    if (NSPointInRect(inputPoint, self.inputField.bounds)) {
+      return self.inputField;
+    }
+  }
+  return self;
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  (void)event;
+  if (!self.enabledState) return;
+  self.hovered = YES;
+  [self setNeedsDisplay:YES];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+  self.hovered = NO;
+  [self setNeedsDisplay:YES];
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  if (!self.enabledState) return;
+  [self focusInputWithEvent:event];
+}
+
+- (void)focusInputWithEvent:(NSEvent*)event {
+  (void)event;
+  if (!self.enabledState || !self.inputField.enabled) return;
+
+  self.editing = YES;
+  [self updateLabelAnimated:YES];
+  [self setNeedsDisplay:YES];
+
+  [NSApp activateIgnoringOtherApps:YES];
+  if (!self.window.isKeyWindow) {
+    [self.window makeKeyAndOrderFront:nil];
+  }
+
+  [self.window makeFirstResponder:self.inputField];
+  [self.inputField selectText:self];
+
+  NSText* editor = self.inputField.currentEditor;
+  if ([editor isKindOfClass:NSText.class]) {
+    [editor setSelectedRange:NSMakeRange(self.inputField.stringValue.length, 0)];
+  }
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  (void)dirtyRect;
+  NSRect strokeRect = NSInsetRect(self.bounds, 0.5, 0.5);
+  NSBezierPath* fieldPath = [NSBezierPath bezierPathWithRoundedRect:strokeRect xRadius:8.0 yRadius:8.0];
+  [(self.hovered && self.enabledState ? HexColor(0xFDFDFD) : NSColor.whiteColor) setFill];
+  [fieldPath fill];
+  BOOL focused = self.editing || [self hasActiveInputEditor];
+  CGFloat borderAlpha = self.hovered && !focused ? 0.18 : 0.12;
+  [[[NSColor blackColor] colorWithAlphaComponent:borderAlpha] setStroke];
+  fieldPath.lineWidth = 1.0;
+  [fieldPath stroke];
+}
+
+- (void)setEnabled:(BOOL)enabled {
+  self.enabledState = enabled;
+  self.inputField.enabled = enabled;
+  self.alphaValue = enabled ? 1.0 : 0.58;
+  [self setNeedsDisplay:YES];
+  [self.window invalidateCursorRectsForView:self];
+}
+
+- (void)controlTextDidBeginEditing:(NSNotification*)notification {
+  (void)notification;
+  self.editing = YES;
+  [self updateLabelAnimated:YES];
+  [self setNeedsDisplay:YES];
+}
+
+- (void)controlTextDidEndEditing:(NSNotification*)notification {
+  (void)notification;
+  self.editing = NO;
+  [self updateLabelAnimated:YES];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (!self.editing && self.inputField.stringValue.length == 0) {
+      [self updateLabelAnimated:YES];
+    }
+  });
+  [self setNeedsDisplay:YES];
+}
+
+- (void)controlTextDidChange:(NSNotification*)notification {
+  (void)notification;
+  [self updateLabelAnimated:YES];
+}
+
+- (void)updateLabelAnimated:(BOOL)animated {
+  BOOL activeEditor = [self hasActiveInputEditor];
+  BOOL floating = self.editing || activeEditor || self.inputField.stringValue.length > 0;
+  NSRect labelFrame = floating ? NSMakeRect(14.0, 10.0, NSWidth(self.bounds) - 28.0, 15.0)
+                               : NSMakeRect(14.0, 19.0, NSWidth(self.bounds) - 28.0, 20.0);
+  NSRect fieldFrame = floating ? NSMakeRect(14.0, 25.0, NSWidth(self.bounds) - 58.0, 24.0)
+                               : NSMakeRect(14.0, 10.0, NSWidth(self.bounds) - 58.0, 36.0);
+  NSFont* labelFont = [NSFont systemFontOfSize:(floating ? 13.0 : 17.0) weight:NSFontWeightRegular];
+  NSColor* labelColor = [[NSColor blackColor] colorWithAlphaComponent:(floating ? 0.44 : 0.38)];
+  BOOL applyImmediately = animated && (self.editing || activeEditor);
+  void (^changes)(void) = ^{
+    self.floatingLabel.font = labelFont;
+    self.floatingLabel.textColor = labelColor;
+    if (animated && !applyImmediately) {
+      self.floatingLabel.animator.frame = labelFrame;
+      self.inputField.animator.frame = fieldFrame;
+    } else {
+      self.floatingLabel.frame = labelFrame;
+      self.inputField.frame = fieldFrame;
+    }
+  };
+  if (animated) {
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = 0.12;
+      context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+      changes();
+    }];
+  } else {
+    changes();
+  }
+}
+
+@end
+
+@interface SolNuxAuthButton : NSButton
+@property(nonatomic, assign) BOOL nuxPrimary;
+@property(nonatomic, assign) BOOL hovered;
+@property(nonatomic, assign) BOOL pressed;
+@property(nonatomic, assign) SolNuxAuthProviderIcon providerIcon;
+@property(nonatomic, strong) NSTrackingArea* trackingArea;
+- (instancetype)initWithFrame:(NSRect)frame title:(NSString*)title primary:(BOOL)primary providerIcon:(SolNuxAuthProviderIcon)providerIcon;
+@end
+
+@implementation SolNuxAuthButton
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  (void)event;
+  return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame title:(NSString*)title primary:(BOOL)primary providerIcon:(SolNuxAuthProviderIcon)providerIcon {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.nuxPrimary = primary;
+    self.providerIcon = providerIcon;
+    self.title = title ?: @"";
+    self.bordered = NO;
+    self.focusRingType = NSFocusRingTypeNone;
+    self.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightMedium];
+    self.wantsLayer = YES;
+  }
+  return self;
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.trackingArea) {
+    [self removeTrackingArea:self.trackingArea];
+  }
+  self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                   options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                                     owner:self
+                                                  userInfo:nil];
+  [self addTrackingArea:self.trackingArea];
+}
+
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  if (self.enabled) {
+    [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
+  }
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  (void)event;
+  if (!self.enabled) return;
+  self.hovered = YES;
+  [self setNeedsDisplay:YES];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+  self.hovered = NO;
+  self.pressed = NO;
+  [self setNeedsDisplay:YES];
+}
+
+- (void)mouseDown:(NSEvent*)event {
+  if (!self.enabled) return;
+  self.pressed = YES;
+  [self setNeedsDisplay:YES];
+  [super mouseDown:event];
+  self.pressed = NO;
+  [self setNeedsDisplay:YES];
+}
+
+- (void)setTitle:(NSString*)title {
+  [super setTitle:title ?: @""];
+  [self setNeedsDisplay:YES];
+}
+
+- (void)setEnabled:(BOOL)enabled {
+  [super setEnabled:enabled];
+  self.alphaValue = enabled ? 1.0 : 0.58;
+  [self.window invalidateCursorRectsForView:self];
+  [self setNeedsDisplay:YES];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+  (void)dirtyRect;
+  NSRect rect = NSInsetRect(self.bounds, 0.5, 0.5);
+  NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:8.0 yRadius:8.0];
+
+  if (self.nuxPrimary) {
+    NSColor* fill = self.hovered ? HexColor(0x171717) : HexColor(0x000000);
+    if (self.pressed) fill = HexColor(0x050505);
+    [fill setFill];
+    [path fill];
+    [HexColor(0xFFFFFF) setStroke];
+    path.lineWidth = 0.0;
+  } else {
+    NSColor* fill = self.hovered ? HexColor(0xF7F7F7) : NSColor.whiteColor;
+    if (self.pressed) fill = HexColor(0xF1F1F1);
+    [fill setFill];
+    [path fill];
+    [[[NSColor blackColor] colorWithAlphaComponent:(self.hovered ? 0.34 : 0.20)] setStroke];
+    path.lineWidth = 1.0;
+    [path stroke];
+  }
+
+  NSColor* textColor = self.nuxPrimary ? NSColor.whiteColor : HexColor(0x222222);
+  NSDictionary* textAttributes = @{
+    NSFontAttributeName : self.font ?: [NSFont systemFontOfSize:16.0 weight:NSFontWeightMedium],
+    NSForegroundColorAttributeName : textColor,
+  };
+  NSString* title = self.title ?: @"";
+  NSSize titleSize = [title sizeWithAttributes:textAttributes];
+  CGFloat iconSize = self.providerIcon == SolNuxAuthProviderIconNone ? 0.0 : 16.0;
+  CGFloat gap = iconSize > 0.0 ? 10.0 : 0.0;
+  CGFloat totalWidth = iconSize + gap + titleSize.width;
+  CGFloat x = floor((NSWidth(self.bounds) - totalWidth) / 2.0);
+  CGFloat centerY = floor((NSHeight(self.bounds) - MAX(iconSize, titleSize.height)) / 2.0);
+
+  if (self.providerIcon != SolNuxAuthProviderIconNone) {
+    NSRect iconRect = NSMakeRect(x, floor((NSHeight(self.bounds) - iconSize) / 2.0), iconSize, iconSize);
+    NSImage* providerImage = SolNuxAuthProviderIconImage(self.providerIcon);
+    if (providerImage) {
+      NSDictionary* hints = @{NSImageHintInterpolation : @(NSImageInterpolationHigh)};
+      [providerImage drawInRect:iconRect
+                       fromRect:NSZeroRect
+                      operation:NSCompositingOperationSourceOver
+                       fraction:1.0
+                 respectFlipped:YES
+                          hints:hints];
+    }
+    x += iconSize + gap;
+  }
+
+  [title drawInRect:NSMakeRect(x, centerY, ceil(titleSize.width) + 2.0, ceil(titleSize.height) + 2.0)
+     withAttributes:textAttributes];
+}
+
+@end
+
+@interface SolNuxAuthLinkButton : NSButton
+@property(nonatomic, strong) NSTrackingArea* trackingArea;
+@property(nonatomic, copy) NSString* plainTitle;
+@property(nonatomic, assign) BOOL hovered;
+- (instancetype)initWithFrame:(NSRect)frame title:(NSString*)title target:(id)target action:(SEL)action;
+@end
+
+@implementation SolNuxAuthLinkButton
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  (void)event;
+  return YES;
+}
+
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame title:(NSString*)title target:(id)target action:(SEL)action {
+  self = [super initWithFrame:frame];
+  if (self) {
+    self.plainTitle = title ?: @"";
+    self.target = target;
+    self.action = action;
+    self.bordered = NO;
+    self.focusRingType = NSFocusRingTypeNone;
+    self.font = [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular];
+    [self updateAttributedTitle];
+  }
+  return self;
+}
+
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  if (self.trackingArea) {
+    [self removeTrackingArea:self.trackingArea];
+  }
+  self.trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                   options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                                     owner:self
+                                                  userInfo:nil];
+  [self addTrackingArea:self.trackingArea];
+}
+
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  if (self.enabled) {
+    [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
+  }
+}
+
+- (void)mouseEntered:(NSEvent*)event {
+  (void)event;
+  if (!self.enabled) return;
+  self.hovered = YES;
+  [self updateAttributedTitle];
+}
+
+- (void)mouseExited:(NSEvent*)event {
+  (void)event;
+  self.hovered = NO;
+  [self updateAttributedTitle];
+}
+
+- (void)setTitle:(NSString*)title {
+  self.plainTitle = title ?: @"";
+  [super setTitle:self.plainTitle];
+  [self updateAttributedTitle];
+}
+
+- (void)setEnabled:(BOOL)enabled {
+  [super setEnabled:enabled];
+  self.alphaValue = enabled ? 1.0 : 0.58;
+  [self.window invalidateCursorRectsForView:self];
+  [self updateAttributedTitle];
+}
+
+- (void)updateAttributedTitle {
+  NSColor* color = self.hovered && self.enabled ? HexColor(0x174F8C) : HexColor(0x2563A9);
+  NSMutableDictionary* attributes = [@{
+    NSFontAttributeName : self.font ?: [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular],
+    NSForegroundColorAttributeName : color,
+  } mutableCopy];
+  if (self.hovered && self.enabled) {
+    attributes[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
+  }
+  self.attributedTitle = [[NSAttributedString alloc] initWithString:self.plainTitle ?: @"" attributes:attributes];
+}
+
+@end

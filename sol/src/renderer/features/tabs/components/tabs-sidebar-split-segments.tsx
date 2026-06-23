@@ -4,6 +4,7 @@ import type {
 } from 'react'
 
 import {
+  SidebarAudioIndicator,
   SidebarCloseIcon,
   SidebarFavicon,
 } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
@@ -24,7 +25,13 @@ type TabsSidebarSplitSegmentsProps = {
   leaves: TabSlotEntry['leaves']
   onCloseSplitTab?: (tabId: number, event: ReactMouseEvent<HTMLButtonElement>) => void
   onCloseSplitTabPointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void
-  onFocusSplitCell?: (cellId: string) => void
+  onSelectSplitTab?: (tabId: number, cellId: string) => void
+  onToggleSplitTabMuted?: (tabId: number, muted: boolean) => void
+  onSplitTabPointerDown?: (
+    tabId: number,
+    cellId: string,
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => void
   tabById: ReadonlyMap<number, BrowserTab>
 }
 
@@ -35,7 +42,9 @@ export function TabsSidebarSplitSegments({
   leaves,
   onCloseSplitTab,
   onCloseSplitTabPointerDown,
-  onFocusSplitCell,
+  onSelectSplitTab,
+  onToggleSplitTabMuted,
+  onSplitTabPointerDown,
   tabById,
 }: TabsSidebarSplitSegmentsProps) {
   return (
@@ -45,6 +54,7 @@ export function TabsSidebarSplitSegments({
         const childTitle = getBrowserTabChromeTitle(childTab)
         const childFavicon = childTab?.favicons[0] || ''
         const childActive = isTabSlotLeafActive(leaf, { activeCellId, activeTabId })
+        const selectLeaf = () => onSelectSplitTab?.(leaf.tabId, leaf.id)
         return (
           <div
             key={leaf.id}
@@ -56,9 +66,23 @@ export function TabsSidebarSplitSegments({
                 <button
                   type="button"
                   className="tabs-sidebar__split-focus"
+                  onPointerDown={(event) => {
+                    if (event.button !== 0) return
+                    event.stopPropagation()
+                    if (onSplitTabPointerDown) {
+                      onSplitTabPointerDown(leaf.tabId, leaf.id, event)
+                      return
+                    }
+                    selectLeaf()
+                  }}
                   onClick={(event) => {
                     event.stopPropagation()
-                    onFocusSplitCell?.(leaf.id)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' && event.key !== ' ') return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    selectLeaf()
                   }}
                   aria-label={`Focus split tab ${childTitle}`}
                 >
@@ -70,6 +94,13 @@ export function TabsSidebarSplitSegments({
                     title={childTitle}
                   />
                 </button>
+                <SidebarAudioIndicator
+                  audible={childTab?.audible === true}
+                  muted={childTab?.muted === true}
+                  onToggleMuted={onToggleSplitTabMuted
+                    ? () => onToggleSplitTabMuted(leaf.tabId, childTab?.muted === true)
+                    : undefined}
+                />
                 <button
                   type="button"
                   className="tabs-sidebar__split-close"
@@ -92,6 +123,10 @@ export function TabsSidebarSplitSegments({
                     animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                     className="tabs-sidebar__split-title"
                     title={childTitle}
+                  />
+                  <SidebarAudioIndicator
+                    audible={childTab?.audible === true}
+                    muted={childTab?.muted === true}
                   />
                 </span>
                 <span className="tabs-sidebar__split-close">

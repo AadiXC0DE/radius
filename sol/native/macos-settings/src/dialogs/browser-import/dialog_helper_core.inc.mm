@@ -27,7 +27,9 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
 @property(nonatomic, strong) FlippedView* safariContent;
 @property(nonatomic, strong) FlippedView* passwordContent;
 @property(nonatomic, strong) FlippedView* importContent;
+@property(nonatomic, strong) FlippedView* currentImportStepContent;
 @property(nonatomic, strong) ImportFlowAnimationView* importFlowView;
+@property(nonatomic, assign) BOOL embeddedInNux;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, NSButton*>* arcSpaceCheckboxes;
 @property(nonatomic, strong) FlippedView* arcSpacesList;
 @property(nonatomic, strong) FlippedView* arcSpacesPreviewContainer;
@@ -54,6 +56,14 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
 - (void)showSafariImportScreen;
 - (void)showImportProgressWithPasswords:(BOOL)includeSecrets
                           importItemIds:(NSArray<NSString*>*)importItemIds;
+- (void)showImportStepView:(FlippedView*)targetView
+                 direction:(CGFloat)direction
+                  animated:(BOOL)animated;
+- (void)showImportOverlay:(NSView*)overlay modal:(NSView*)modal animated:(BOOL)animated;
+- (void)hideImportOverlay:(NSView*)overlay
+                    modal:(NSView*)modal
+                 animated:(BOOL)animated
+               completion:(dispatch_block_t)completion;
 - (BOOL)showOverwriteConfirmationWithProfileNames:(NSArray<NSString*>*)profileNames
                                           inPanel:(NSPanel*)panel
                                     targetAppName:(NSString*)targetAppName;
@@ -254,4 +264,193 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
     }
   }
   return selectedProfileIds;
+}
+
+- (NSArray<FlippedView*>*)importStepViews {
+  NSMutableArray<FlippedView*>* views = [NSMutableArray array];
+  if (self.sourceContent) [views addObject:self.sourceContent];
+  if (self.arcSpacesContent) [views addObject:self.arcSpacesContent];
+  if (self.safariContent) [views addObject:self.safariContent];
+  if (self.passwordContent) [views addObject:self.passwordContent];
+  if (self.importContent) [views addObject:self.importContent];
+  return views;
+}
+
+- (void)resetImportStepLayer:(NSView*)view {
+  view.alphaValue = 1.0;
+  if (view.layer) {
+    view.layer.opacity = 1.0;
+    view.layer.transform = CATransform3DIdentity;
+  }
+}
+
+- (void)showImportOverlay:(NSView*)overlay modal:(NSView*)modal animated:(BOOL)animated {
+  if (!overlay) return;
+  overlay.hidden = NO;
+  overlay.wantsLayer = YES;
+  modal.wantsLayer = YES;
+  overlay.alphaValue = animated ? 0.0 : 1.0;
+  if (modal.layer) {
+    modal.layer.opacity = 1.0;
+    modal.layer.transform = CATransform3DIdentity;
+  }
+  if (!animated) return;
+
+  CFTimeInterval duration = 0.22;
+  CAMediaTimingFunction* timing = [CAMediaTimingFunction functionWithControlPoints:
+                                                                              0.16:1.0
+                                                                                  :0.3
+                                                                                  :1.0];
+  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
+    context.duration = duration;
+    context.timingFunction = timing;
+    overlay.animator.alphaValue = 1.0;
+  }];
+
+  if (modal.layer) {
+    CATransform3D startTransform = CATransform3DIdentity;
+    startTransform = CATransform3DTranslate(startTransform, 0.0, 8.0, 0.0);
+    startTransform = CATransform3DScale(startTransform, 0.975, 0.975, 1.0);
+
+    CABasicAnimation* modalTransform = [CABasicAnimation animationWithKeyPath:@"transform"];
+    modalTransform.fromValue = [NSValue valueWithCATransform3D:startTransform];
+    modalTransform.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    modalTransform.duration = duration;
+    modalTransform.timingFunction = timing;
+    [modal.layer addAnimation:modalTransform forKey:@"browser-import-overlay-modal-in"];
+
+    CABasicAnimation* modalOpacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    modalOpacity.fromValue = @(0.0);
+    modalOpacity.toValue = @(1.0);
+    modalOpacity.duration = duration * 0.82;
+    modalOpacity.timingFunction = timing;
+    [modal.layer addAnimation:modalOpacity forKey:@"browser-import-overlay-modal-opacity-in"];
+  }
+}
+
+- (void)hideImportOverlay:(NSView*)overlay
+                    modal:(NSView*)modal
+                 animated:(BOOL)animated
+               completion:(dispatch_block_t)completion {
+  if (!overlay) {
+    if (completion) completion();
+    return;
+  }
+  if (!animated) {
+    overlay.hidden = YES;
+    overlay.alphaValue = 1.0;
+    if (completion) completion();
+    return;
+  }
+
+  overlay.wantsLayer = YES;
+  modal.wantsLayer = YES;
+  CFTimeInterval duration = 0.18;
+  CAMediaTimingFunction* timing = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+
+  if (modal.layer) {
+    CABasicAnimation* modalTransform = [CABasicAnimation animationWithKeyPath:@"transform"];
+    modalTransform.fromValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    modalTransform.toValue = [NSValue valueWithCATransform3D:CATransform3DMakeScale(0.985, 0.985, 1.0)];
+    modalTransform.duration = duration;
+    modalTransform.timingFunction = timing;
+    modal.layer.transform = CATransform3DMakeScale(0.985, 0.985, 1.0);
+    [modal.layer addAnimation:modalTransform forKey:@"browser-import-overlay-modal-out"];
+  }
+
+  [NSAnimationContext
+    runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = duration;
+      context.timingFunction = timing;
+      overlay.animator.alphaValue = 0.0;
+    }
+    completionHandler:^{
+      overlay.hidden = YES;
+      overlay.alphaValue = 1.0;
+      if (modal.layer) {
+        modal.layer.opacity = 1.0;
+        modal.layer.transform = CATransform3DIdentity;
+      }
+      if (completion) completion();
+    }];
+}
+
+- (void)showImportStepView:(FlippedView*)targetView
+                 direction:(CGFloat)direction
+                  animated:(BOOL)animated {
+  if (!targetView) return;
+
+  NSArray<FlippedView*>* stepViews = [self importStepViews];
+  NSMutableArray<FlippedView*>* outgoingViews = [NSMutableArray array];
+  for (FlippedView* view in stepViews) {
+    if (view == targetView) continue;
+    if (!view.hidden) [outgoingViews addObject:view];
+  }
+
+  BOOL shouldAnimate = animated && outgoingViews.count > 0 && self.currentImportStepContent != targetView;
+  self.currentImportStepContent = targetView;
+  targetView.hidden = NO;
+  targetView.wantsLayer = YES;
+  [self resetImportStepLayer:targetView];
+
+  if (!shouldAnimate) {
+    for (FlippedView* view in stepViews) {
+      if (view == targetView) continue;
+      view.hidden = YES;
+      [self resetImportStepLayer:view];
+    }
+    return;
+  }
+
+  CGFloat sign = direction < 0.0 ? -1.0 : 1.0;
+  CGFloat incomingTravel = 24.0 * sign;
+  CGFloat outgoingTravel = -18.0 * sign;
+  CFTimeInterval duration = 0.3;
+  CAMediaTimingFunction* timing = [CAMediaTimingFunction functionWithControlPoints:
+                                                                              0.16:1.0
+                                                                                  :0.3
+                                                                                  :1.0];
+
+  CABasicAnimation* incomingOpacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  incomingOpacity.fromValue = @(0.0);
+  incomingOpacity.toValue = @(1.0);
+  incomingOpacity.duration = duration;
+  incomingOpacity.timingFunction = timing;
+  [targetView.layer addAnimation:incomingOpacity forKey:@"browser-import-step-opacity-in"];
+
+  CABasicAnimation* incomingTransform = [CABasicAnimation animationWithKeyPath:@"transform"];
+  incomingTransform.fromValue = [NSValue valueWithCATransform3D:CATransform3DMakeTranslation(incomingTravel, 0.0, 0.0)];
+  incomingTransform.toValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+  incomingTransform.duration = duration;
+  incomingTransform.timingFunction = timing;
+  [targetView.layer addAnimation:incomingTransform forKey:@"browser-import-step-position-in"];
+
+  for (FlippedView* view in outgoingViews) {
+    view.hidden = NO;
+    view.wantsLayer = YES;
+    CABasicAnimation* outgoingOpacity = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    outgoingOpacity.fromValue = @((CGFloat)view.layer.opacity);
+    outgoingOpacity.toValue = @(0.0);
+    outgoingOpacity.duration = duration * 0.82;
+    outgoingOpacity.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    view.layer.opacity = 0.0;
+    [view.layer addAnimation:outgoingOpacity forKey:@"browser-import-step-opacity-out"];
+
+    CABasicAnimation* outgoingTransform = [CABasicAnimation animationWithKeyPath:@"transform"];
+    outgoingTransform.fromValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    outgoingTransform.toValue = [NSValue valueWithCATransform3D:CATransform3DMakeTranslation(outgoingTravel, 0.0, 0.0)];
+    outgoingTransform.duration = duration * 0.82;
+    outgoingTransform.timingFunction = outgoingOpacity.timingFunction;
+    view.layer.transform = CATransform3DMakeTranslation(outgoingTravel, 0.0, 0.0);
+    [view.layer addAnimation:outgoingTransform forKey:@"browser-import-step-position-out"];
+  }
+
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((duration + 0.04) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    for (FlippedView* view in outgoingViews) {
+      if (view != self.currentImportStepContent) {
+        view.hidden = YES;
+      }
+      [self resetImportStepLayer:view];
+    }
+  });
 }

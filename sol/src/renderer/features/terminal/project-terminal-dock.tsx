@@ -8,6 +8,11 @@ import {
   MIN_TERMINAL_HEIGHT_PX,
 } from './terminal-constants'
 import { buildTerminalDockTabsKey } from './terminal-session-keys'
+import {
+  clearFocusedTerminalShortcutScope,
+  setFocusedTerminalShortcutScope,
+  type TerminalShortcutAction,
+} from './terminal-shortcut-scope'
 import { TerminalTabsHeader } from './terminal-tabs-header'
 import { TerminalViewport } from './terminal-viewport'
 import type { TerminalTab } from './terminal-types'
@@ -15,6 +20,11 @@ import { useTerminalResizeHeight } from './use-terminal-resize-height'
 import { useTerminalTabReorder } from './use-terminal-tab-reorder'
 import { useTerminalTabs } from './use-terminal-tabs'
 import { useTerminalXtermViews } from './use-terminal-xterm-views'
+
+export interface ProjectTerminalDockHandle {
+  closeActiveTerminalTab: () => void
+  newTerminal: () => void
+}
 
 interface ProjectTerminalDockProps {
   allowHomeDirectory?: boolean
@@ -25,13 +35,15 @@ interface ProjectTerminalDockProps {
   isOpen: boolean
   onClose: () => void
   onHeightChange: (height: number) => void
+  onOpenTerminalInSplit?: (instanceId: string) => void
   onPopOutTerminal?: (instanceId: string) => void
+  onTerminalFocusChange?: (focused: boolean) => void
   projectLabel?: string | null
   projectPath?: string | null
   scopeId: string
 }
 
-export function ProjectTerminalDock({
+export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, ProjectTerminalDockProps>(function ProjectTerminalDock({
   allowHomeDirectory = false,
   browserTabId,
   conversationId,
@@ -39,12 +51,17 @@ export function ProjectTerminalDock({
   isOpen,
   onClose,
   onHeightChange,
+  onOpenTerminalInSplit,
   onPopOutTerminal,
+  onTerminalFocusChange,
   projectLabel,
   projectPath,
   scopeId,
-}: ProjectTerminalDockProps) {
+}, ref) {
+  const shortcutScopeId = React.useId()
   const [isResizeHandleHovered, setIsResizeHandleHovered] = React.useState(false)
+  const onTerminalFocusChangeRef = React.useRef(onTerminalFocusChange)
+  const runTerminalShortcutRef = React.useRef<(action: TerminalShortcutAction) => void>(() => {})
   const tabsKey = buildTerminalDockTabsKey({ scopeId, conversationId, projectPath })
   const {
     activeInstanceId,
@@ -91,6 +108,41 @@ export function ProjectTerminalDock({
     closeTerminalTab(tab, stopTerminalInstance)
   }, [closeTerminalTab, stopTerminalInstance])
 
+  const closeActiveTerminalTab = React.useCallback(() => {
+    const activeTab = tabs.find((tab) => tab.instanceId === activeInstanceId)
+    if (!activeTab) return
+    handleCloseTerminalTab(activeTab)
+  }, [activeInstanceId, handleCloseTerminalTab, tabs])
+
+  runTerminalShortcutRef.current = (action) => {
+    if (action === 'new-tab') {
+      handleNewTerminal()
+      return
+    }
+    closeActiveTerminalTab()
+  }
+
+  React.useImperativeHandle(ref, () => ({
+    closeActiveTerminalTab,
+    newTerminal: handleNewTerminal,
+  }), [closeActiveTerminalTab, handleNewTerminal])
+
+  React.useEffect(() => {
+    onTerminalFocusChangeRef.current = onTerminalFocusChange
+  }, [onTerminalFocusChange])
+
+  const handleTerminalFocusChange = React.useCallback((focused: boolean) => {
+    if (focused) {
+      setFocusedTerminalShortcutScope({
+        id: shortcutScopeId,
+        run: (action) => runTerminalShortcutRef.current(action),
+      })
+    } else {
+      clearFocusedTerminalShortcutScope(shortcutScopeId)
+    }
+    onTerminalFocusChangeRef.current?.(focused)
+  }, [shortcutScopeId])
+
   const handleFocusTerminal = React.useCallback(() => {
     window.requestAnimationFrame(() => {
       focusTerminalInstance(activeInstanceId)
@@ -114,6 +166,17 @@ export function ProjectTerminalDock({
 
   const title = projectLabel?.trim() || (projectPath ? projectPath.split('/').filter(Boolean).at(-1) ?? 'Project' : 'Project')
   const canStartTerminal = Boolean(projectPath?.trim() || allowHomeDirectory)
+
+  React.useEffect(() => {
+    if (!isOpen) handleTerminalFocusChange(false)
+  }, [handleTerminalFocusChange, isOpen])
+
+  React.useEffect(() => {
+    return () => {
+      clearFocusedTerminalShortcutScope(shortcutScopeId)
+      onTerminalFocusChangeRef.current?.(false)
+    }
+  }, [shortcutScopeId])
 
   if (!isOpen) return null
 
@@ -160,6 +223,7 @@ export function ProjectTerminalDock({
         onCloseTerminalTab={handleCloseTerminalTab}
         onMinimizeTerminal={onClose}
         onNewTerminal={handleNewTerminal}
+        onOpenTerminalInSplit={onOpenTerminalInSplit ?? (() => {})}
         onPopOutTerminal={onPopOutTerminal ?? (() => {})}
         onSelectTerminal={setActiveInstanceId}
         onTabPointerCancel={finishTabReorder}
@@ -177,9 +241,10 @@ export function ProjectTerminalDock({
         activeInstanceId={activeInstanceId}
         canStartTerminal={canStartTerminal}
         onFocusTerminal={handleFocusTerminal}
+        onTerminalFocusChange={handleTerminalFocusChange}
         getTerminalContainerRef={getTerminalContainerRef}
         tabs={tabs}
       />
     </motion.section>
   )
-}
+})

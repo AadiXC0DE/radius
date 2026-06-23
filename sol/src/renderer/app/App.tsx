@@ -32,7 +32,6 @@ import { resolveProfileColor } from '@shared/profiles/palette'
 import { buildProfileFrameStyle } from '@renderer/features/profiles/lib/profile-frame-style'
 import type { PwaWindowContext } from '@shared/pwa/contracts'
 import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
-import { ReplayNuxOverlay } from '@renderer/features/nux/components/replay-nux-overlay'
 import { AuthGate } from './AuthGate'
 
 const SIDEBAR_OVERLAY_PROMPT_ID = 'sidebar-overlay:hover'
@@ -849,6 +848,12 @@ function AppShell() {
   const chatPanelOpen = chatPanel.mode !== 'closed'
   const rightPanelOpen = chatPanelOpen
   const isPwaWindow = windowContext.mode === 'pwa'
+  const isPagePopupWindow = windowContext.mode === 'page-popup'
+  const isStandaloneWindow = isPwaWindow || isPagePopupWindow
+  const standaloneInitialUrl =
+    windowContext.mode === 'pwa' || windowContext.mode === 'page-popup'
+      ? windowContext.url
+      : undefined
   const privateBrowsing = currentProfile?.offTheRecord === true
   const handleToggleSidebar = useCallback(() => {
     setSidebarCollapsed((prev) => !prev)
@@ -869,13 +874,15 @@ function AppShell() {
   }, [])
 
   useBrowserShortcut('sidebar.toggle', () => {
-    if (isPwaWindow || !isSidebar) return
+    if (isStandaloneWindow || !isSidebar) return
     handleToggleSidebar()
   })
 
   useEffect(() => {
-    void window.browserShell.setTrafficLightsVisible(!(isPwaWindow || (isSidebar && sidebarCollapsed)))
-  }, [isPwaWindow, isSidebar, sidebarCollapsed])
+    void window.browserShell.setTrafficLightsVisible(
+      !(isPwaWindow || (!isStandaloneWindow && isSidebar && sidebarCollapsed)),
+    )
+  }, [isPwaWindow, isSidebar, isStandaloneWindow, sidebarCollapsed])
 
   // CRITICAL: keep `<BrowserFrame />` (which owns the native
   // `<contentview>` element) at a STABLE position in the JSX tree
@@ -889,18 +896,23 @@ function AppShell() {
   // content pane and its child contentview are rendered exactly
   // once in the same parent slot in both branches.
   return (
-    <TabsContextProvider initialUrl={windowContext.mode === 'pwa' ? windowContext.url : undefined}>
-      <ActivePageTintFrameSync enabled={!isPwaWindow && !isSidebar && !privateBrowsing} />
+    <TabsContextProvider
+      closeWindowOnLastTab={isPagePopupWindow}
+      initialUrl={standaloneInitialUrl}
+    >
+      <ActivePageTintFrameSync enabled={!isStandaloneWindow && !isSidebar && !privateBrowsing} />
       <div
         className="window-frame"
         data-app-mode={windowContext.mode}
         data-private-browsing={privateBrowsing ? 'true' : 'false'}
-        data-tab-layout={tabLayout}
-        data-sidebar-collapsed={isSidebar && sidebarCollapsed ? 'true' : 'false'}
+        data-tab-layout={isStandaloneWindow ? 'top' : tabLayout}
+        data-sidebar-collapsed={
+          !isStandaloneWindow && isSidebar && sidebarCollapsed ? 'true' : 'false'
+        }
         style={frameStyle}
       >
-        <SidebarOverlayHotZone enabled={!isPwaWindow && isSidebar && sidebarCollapsed} />
-        {isPwaWindow ? (
+        <SidebarOverlayHotZone enabled={!isStandaloneWindow && isSidebar && sidebarCollapsed} />
+        {isPagePopupWindow ? null : isPwaWindow ? (
           <div className="window-titlebar window-titlebar--pwa" />
         ) : isSidebar ? (
           // Sidebar layout: tabs are pinned to the left, the content
@@ -919,14 +931,14 @@ function AppShell() {
         )}
         <div
           className={
-            isSidebar
+            !isStandaloneWindow && isSidebar
               ? 'window-content window-content--sidebar'
               : 'window-content'
           }
         >
           <TwoPaneLayout
-            open={!isPwaWindow && rightPanelOpen}
-            openStateKey={chatPanel.activeBrowserTabId}
+            open={!isStandaloneWindow && rightPanelOpen}
+            openStateKey={chatPanel.activeBrowserViewId}
             mode={chatPanel.mode}
             onOpenChange={(open) => {
               if (open) return
@@ -935,20 +947,21 @@ function AppShell() {
             leftContent={
               <BrowserBenchmarkProfiler id="BrowserFrame">
                 <BrowserFrame
-                  showSidebarToggle={!isPwaWindow && isSidebar}
+                  chromeVisible={!isPwaWindow}
+                  chromeVariant={isPagePopupWindow ? 'page-popup' : 'browser'}
+                  closeWindowOnLastTab={isPagePopupWindow}
+                  showSidebarToggle={!isStandaloneWindow && isSidebar}
                   sidebarCollapsed={sidebarCollapsed}
                   onToggleSidebar={handleToggleSidebar}
                 />
               </BrowserBenchmarkProfiler>
             }
             rightContent={
-              isPwaWindow
-                ? undefined
-                : (
-                  <BrowserBenchmarkProfiler id="ChatSidePanel">
-                    <ChatSidePanel />
-                  </BrowserBenchmarkProfiler>
-                )
+              isPwaWindow || isPagePopupWindow ? undefined : (
+                <BrowserBenchmarkProfiler id="ChatSidePanel">
+                  <ChatSidePanel />
+                </BrowserBenchmarkProfiler>
+              )
             }
           />
         </div>
@@ -991,7 +1004,6 @@ function AppShortcuts({ children }: { children: React.ReactNode }) {
   return (
     <BrowserShortcutsProvider handlers={handlers}>
       {children}
-      <ReplayNuxOverlay />
       <Toaster
         className="browser-shell-toast-host"
         position="bottom-right"

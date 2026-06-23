@@ -17,7 +17,7 @@ test('native omnibar card uses custom shadow without a border', () => {
 
   assert.match(source, /self\.panel\.hasShadow = NO;/)
   assert.match(source, /NSString\* suffix = \[NSString stringWithFormat:@"  —  %@", subtitle\];/)
-  assert.match(source, /NSFontAttributeName: \[NSFont systemFontOfSize:13 weight:NSFontWeightRegular\]/)
+  assert.match(source, /NSFontAttributeName: \[NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular\]/)
   assert.match(source, /NSImage\* favicon = ImageFromDataUri\(faviconDataUri\);/)
   assert.doesNotMatch(source, /NSImage\* favicon = \(isSearch/)
   assert.match(source, /kOmnibarShadowSideInset = 24\.0;/)

@@ -1,7 +1,12 @@
 import * as React from 'react'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
-import { useChatHostActions } from '@renderer/features/chat/host/browser-shell-chat-host'
+import {
+  useChatHostActions,
+  type BrowserShellHostBrowserTab,
+} from '@renderer/features/chat/host/browser-shell-chat-host'
 import { registerTabDestroyedCleanup } from '@renderer/features/tabs/state/tab-destroyed-cleanup'
+import { getCachedFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
+import type { BrowserShellBrowserViewContext } from '@shared/chat/contracts'
 import {
   DEFAULT_CHAT_CHROME_TITLE,
   getBrowserShellWindowTitle,
@@ -9,9 +14,29 @@ import {
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTab } from './use-contentview-runtime'
 
-export function useActiveTabHostSync(tabs: BrowserTab[], activeTab: BrowserTab | null) {
+export function browserHostTabFromBrowserTab(tab: BrowserTab): BrowserShellHostBrowserTab {
+  const rawFavicon = tab.favicons[0]
+  return {
+    tabId: tab.tabId,
+    title: getBrowserTabChromeTitle(tab),
+    url: tab.url,
+    favicon: rawFavicon ? getCachedFaviconDataUri(rawFavicon) : undefined,
+    active: tab.active,
+  }
+}
+
+export function useActiveTabHostSync(
+  tabs: BrowserTab[],
+  activeTab: BrowserTab | null,
+  activeBrowserViewContext: BrowserShellBrowserViewContext | null,
+) {
   const currentProfile = useCurrentProfile()
-  const { removeBrowserTab, setActiveBrowserTabContext, syncBrowserTabs } = useChatHostActions()
+  const {
+    removeBrowserTab,
+    setActiveBrowserTabContext,
+    setActiveBrowserViewContext,
+    syncBrowserTabs,
+  } = useChatHostActions()
   const activeTabId = activeTab?.tabId ?? null
   const activeTabDisplayTitle = activeTab?.displayTitle ?? null
   const activeTabTitle = activeTab?.title ?? null
@@ -28,10 +53,7 @@ export function useActiveTabHostSync(tabs: BrowserTab[], activeTab: BrowserTab |
     [activeTab],
   )
   const hostTabs = React.useMemo(
-    () => tabs.map((tab) => ({
-      ...tab,
-      title: getBrowserTabChromeTitle(tab),
-    })),
+    () => tabs.map(browserHostTabFromBrowserTab),
     [tabs],
   )
   const activeTabContext = React.useMemo(
@@ -67,6 +89,10 @@ export function useActiveTabHostSync(tabs: BrowserTab[], activeTab: BrowserTab |
     if (typeof document === 'undefined') return
     document.title = activeWindowTitle
   }, [activeWindowTitle])
+
+  React.useEffect(() => {
+    setActiveBrowserViewContext(activeBrowserViewContext)
+  }, [activeBrowserViewContext, setActiveBrowserViewContext])
 
   React.useEffect(() => {
     if (!activeTabContext) return

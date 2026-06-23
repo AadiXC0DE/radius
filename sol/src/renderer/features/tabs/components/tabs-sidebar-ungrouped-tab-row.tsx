@@ -1,4 +1,5 @@
 import {
+  SidebarAudioIndicator,
   SidebarCloseIcon,
   SidebarFavicon,
 } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
@@ -55,6 +56,7 @@ export function TabsSidebarUngroupedTabRow({
     : undefined
   const visibleActiveState = getTabSlotVisibleActiveState(slotLeaves, state)
   const isActive = isTabSlotEntryVisiblyActive(slotLeaves, state)
+  const isAgentClaimed = slotLeaves.some((leaf) => state.agentClaimedTabIds.has(leaf.tabId))
   const isTornOut = state.tornOutTabId === tab.tabId
   const isReordering = state.reorderingTabId === tab.tabId
   const isVisuallyHovered = state.popoverPreviewTabId === tab.tabId
@@ -81,6 +83,7 @@ export function TabsSidebarUngroupedTabRow({
         tabIndex={0}
         className="tabs-sidebar__tab"
         data-active={isActive ? 'true' : 'false'}
+        data-agent-claimed={isAgentClaimed ? 'true' : undefined}
         data-dragging={state.draggingTabId === tab.tabId ? 'true' : 'false'}
         data-hovered={!state.isTabDragInProgress && isVisuallyHovered ? 'true' : 'false'}
         data-in-group={tabGroup ? 'true' : 'false'}
@@ -105,37 +108,57 @@ export function TabsSidebarUngroupedTabRow({
             activeTabId={visibleActiveState.activeTabId}
             leaves={slotLeaves}
             onCloseSplitTab={actions.closeTab}
-            onFocusSplitCell={actions.focusSplitCell}
+            onSelectSplitTab={(tabId, cellId) => actions.selectTab(tabId, { focusedCellId: cellId })}
+            onToggleSplitTabMuted={(tabId, muted) => actions.toggleTabMuted(tabId, muted)}
+            onSplitTabPointerDown={(tabId, cellId, event) => {
+              dragHandlers.ungroupedTabPointerDown(event, item.entry, {
+                selectTab: {
+                  tabId,
+                  options: { focusedCellId: cellId },
+                },
+              })
+            }}
             tabById={state.tabById}
           />
         ) : (
           <>
-            <SidebarFavicon src={favicon} />
-            <BrowserChromeTitleText
-              animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
-              animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
-              className="tabs-sidebar__title"
-              title={tabTitle}
-            />
+            <span className="tabs-sidebar__favicon-cluster">
+              <SidebarFavicon src={favicon} />
+              <SidebarAudioIndicator
+                audible={tab.audible === true}
+                muted={tab.muted === true}
+                onToggleMuted={() => actions.toggleTabMuted(tab.tabId, tab.muted === true)}
+              />
+            </span>
+            <span className="tabs-sidebar__title-cluster">
+              <BrowserChromeTitleText
+                animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
+                className="tabs-sidebar__title"
+                title={tabTitle}
+              />
+            </span>
           </>
         )}
         {!isSplitGroup && (
-          <button
-            type="button"
-            className="tabs-sidebar__close"
-            onPointerDown={(event) => {
-              event.stopPropagation()
-            }}
-            onClick={(event) => {
-              actions.closeTab(
-                resolveSidebarCloseTabId(slotLeaves, state.activeCellId, state.activeTabId, tab.tabId),
-                event,
-              )
-            }}
-            aria-label="Close tab"
-          >
-            <SidebarCloseIcon />
-          </button>
+          <span className="tabs-sidebar__trailing-status">
+            <button
+              type="button"
+              className="tabs-sidebar__close"
+              onPointerDown={(event) => {
+                event.stopPropagation()
+              }}
+              onClick={(event) => {
+                actions.closeTab(
+                  resolveSidebarCloseTabId(slotLeaves, state.activeCellId, state.activeTabId, tab.tabId),
+                  event,
+                )
+              }}
+              aria-label="Close tab"
+            >
+              <SidebarCloseIcon />
+            </button>
+          </span>
         )}
       </div>
     </li>

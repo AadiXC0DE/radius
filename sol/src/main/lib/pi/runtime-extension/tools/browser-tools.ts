@@ -1,5 +1,4 @@
 import { getBrowserHarnessDisplayName } from '@inspector/chat-core/agent/browser-harness'
-import { browserHarnessToolResult } from '../browser-harness/redaction.ts'
 import { executeBrowserHarnessRpcTool } from '../browser-harness/rpc-client.ts'
 import {
   BrowserClaimTabParams,
@@ -8,7 +7,6 @@ import {
   BrowserRunParams,
   BrowserSaveSkillParams,
   BrowserTabsParams,
-  DoneParams,
   FigmaCopySvgParams,
 } from './parameter-schemas.ts'
 import {
@@ -18,7 +16,6 @@ import {
   prepareBrowserRunArguments,
   prepareBrowserSaveSkillArguments,
   prepareFigmaCopySvgArguments,
-  sanitizeObjectInput,
 } from './prepare-arguments.ts'
 import type { ToolDefinition } from '../types.ts'
 
@@ -43,10 +40,12 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
   {
     name: 'browser_navigate',
     description:
-      'Navigate the agent-selected Sol browser target to an absolute URL, selecting a persistent agent browser target. When starting from the full-screen chat page, this opens and selects a background Agent Tab while keeping the chat full-screen; that target stays selected for later turns.',
+      'Navigate the agent-selected Sol browser target to an absolute URL, selecting a persistent agent browser target. When starting from the full-screen chat page with no existing browser target, this opens and selects a background agent tab in a non-pinned task-titled group and keeps the chat full-screen; existing tabs keep their current tab and group layout.',
     promptSnippet:
-      'browser_navigate: navigate the agent-selected Sol browser target to a URL; from full-screen chat it opens a background Agent Tab and keeps the chat full-screen. The selected target persists across turns.',
+      'browser_navigate: navigate the agent-selected Sol browser target to a URL; include groupTitle only when this may need to create a new background agent tab. The selected target persists across turns.',
     promptGuidelines: [
+      'When browser_navigate may open a new agent tab, provide groupTitle as a concise task title chosen for the user request; Sol uses it as a non-pinned tab group title only for that newly created agent tab.',
+      'Do not use groupTitle to organize existing tabs: navigating, claiming, or acting on an existing user tab must preserve its current tab and group layout.',
       'Use browser_navigate for page navigation instead of calling CDP Page.navigate from browser_run.',
       'After browser_navigate completes, go directly to browser_run for page audits, route crawls, form summaries, or button inventories; reserve browser_observe for a quick sanity check.',
       'The target selected by browser_navigate persists across turns: in a later turn, run browser_run on it directly without re-navigating or calling browser_tabs/browser_claim_tab to re-select it.',
@@ -71,8 +70,9 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
       'browser_claim_tab: select an allowed existing Sol browser tab by tabId/browserTabId, targetId, or exact URL for agent control; it does not focus the user-visible tab and cannot claim the chat page.',
     promptGuidelines: [
       'Use browserTabId for user-visible Sol tabs; use targetId/targetWebContentsId only as verified harness target handles returned in observations, targetDelta, or Agent Tabs responses.',
-      'Do not call browser_claim_tab after browser.tabs.open(...); open already selects the new background Agent Tab for subsequent browser harness calls.',
-      'browser_claim_tab cannot claim a chat-page tab; use browser_navigate or browser.tabs.open({ background: true }) to create an agent browser target first.',
+      'Always release each tab under agent control at the end of every turn with browser.tabs.release({ tabId|browserTabId|targetId, closeOwned: false }) before yielding back to the user, including newly opened task-group tabs, so Sol unclaims the tab and stops its claimed-tab indicator without closing it.',
+      'Do not call browser_claim_tab after browser.tabs.open(...); open already selects the new background agent tab for subsequent browser harness calls.',
+      'browser_claim_tab cannot claim a chat-page tab; use browser_navigate or browser.tabs.open({ background: true, groupTitle }) to create an agent browser target first.',
     ],
     parameters: BrowserClaimTabParams,
     prepareArguments: prepareBrowserClaimTabArguments,
@@ -81,20 +81,22 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
   {
     name: 'browser_run',
     description:
-      'Run JavaScript in a persistent Sol browser workbench for the active tab. Globals include agent, browser, tab, page, helpers, context, sleep, fetch, AbortController, and cdp. agent.browsers exposes the Sol browser facade; tab.solwright exposes Playwright-shaped locators plus observe, snapshot, controls, selectOption, dragAndDrop, and expectPopup; tab.inspect/tab.inspectRoutes provide safe inventories; tab.playwright exposes compatibility locators and waits; tab.autofill/tab.passwords expose browser-owned autofill handoff; tab.cua/tab.dom_cua/tab.clipboard expose visible interaction fallbacks.',
+      'Run JavaScript in a persistent Sol browser workbench for the active tab. Globals include agent, browser, tab, page, helpers, context, sleep, fetch, AbortController, and cdp. agent.browsers exposes the Sol browser facade; tab.solwright exposes Playwright-shaped locators plus observe, snapshot, controls, selectOption, dragAndDrop, and expectPopup; tab.inspect/tab.inspectRoutes provide safe inventories; tab.playwright exposes compatibility locators, mouse, and waits; tab.storage.indexedDB exposes bounded current-origin IndexedDB helpers; tab.autofill/tab.passwords expose browser-owned autofill handoff; tab.cua/tab.dom_cua/tab.clipboard expose visible interaction fallbacks.',
     promptSnippet:
-      'browser_run: execute a persistent JavaScript cell with browser, tab, tab.solwright, tab.inspectRoutes, tab.playwright, page, helpers, context, sleep, fetch, and cdp. Use tab.solwright.getByRole/getByText/locator for interactions and globalThis.* for reusable state across calls.',
+      'browser_run: execute a persistent JavaScript cell with browser, tab, tab.solwright, tab.inspectRoutes, tab.playwright, tab.storage, page, helpers, context, sleep, fetch, and cdp. Use tab.solwright.getByRole/getByText/locator for interactions and globalThis.* for reusable state across calls.',
     promptGuidelines: [
       'If the Browser Context already names the active currentBrowserTab, use browser_run immediately; do not spend a tool call on browser_tabs or browser_claim_tab just to confirm it.',
       'Use tab.inspect() or tab.inspectRoutes({ urls, limit }) first for safe page audits, route crawls, form summaries, and button inventories; they avoid hidden/password values and restore the starting URL by default.',
       'Use tab.solwright.getByRole/getByText/getByLabel/locator as the default interaction layer; its terminal actions are backed by the browser transport instead of ad hoc page strings.',
       'Use tab.solwright.observe() or tab.solwright.controls() for the same semantic observation returned by browser_observe without a new tool call.',
       'For Headless UI/Radix/shadcn-style combobox/listbox/menu flows, try await tab.solwright.selectOption({ control: /label/i, option: /name/i }) before coordinate clicks or custom DOM probing.',
-      'Use await browser.tabs.open({ url, background: true }) to create an inactive real Sol tab in the Agent Tabs group. The opened tab becomes the agent-selected browser target for later browser harness calls without focusing the UI.',
-      'Use browser.tabs.claim({ tabId|browserTabId|targetId|url }) only for existing user tabs or popups you did not just open; claim selects the agent target but does not focus the UI. Use browser.tabs.focus(...) only when the user explicitly wants the tab brought to the foreground.',
+      'Use await browser.tabs.open({ url, background: true, groupTitle }) only when you need to open a new inactive real Sol tab; Sol places that new tab in a non-pinned group titled for the task and selects it as the browser target without focusing the UI.',
+      'When you are navigating or acting on an existing current/claimed tab, do not open a new tab or provide groupTitle; existing tabs stay in their current tab and group layout.',
+      'Use browser.tabs.claim({ tabId|browserTabId|targetId|url }) only for existing user tabs or popups you did not just open; claim selects the agent target but does not focus or regroup the UI tab. Use browser.tabs.focus(...) only when the user explicitly wants the tab brought to the foreground.',
+      'Always release each tab under agent control at the end of every turn with browser.tabs.release({ tabId|browserTabId|targetId, closeOwned: false }) before yielding back to the user, including newly opened task-group tabs, so the tab is unclaimed and its claimed-tab indicator stops without closing it.',
       'Wrap clicks that should open a tab/window in await tab.solwright.expectPopup(async () => locator.click()); then claim result.targetDelta.opened[0].targetId with browser.tabs.claim(...) only if the popup was not already selected.',
-      'Use tab.playwright.evaluate/locator/frameLocator/getByRole/getByText/waitForLoadState/waitForURL for compact route crawls, form audits, iframe work, and deterministic DOM work.',
-      'Locators traverse open shadow roots, locator.click/fill/type/press auto-scroll matching elements into view, and locator.scrollIntoViewIfNeeded() is available when scroll position matters.',
+      'Use tab.playwright.evaluate/locator/frameLocator/getByRole/getByText/waitForLoadState/waitForURL and tab.playwright.mouse/page.mouse for compact route crawls, form audits, iframe work, deterministic DOM work, and common Playwright mouse-move/click/wheel scripts.',
+      'Locators traverse open shadow roots, locator.click/hover/fill/clear/replaceText/type/press auto-scroll matching elements into view, and locator.scrollIntoViewIfNeeded() is available when scroll position matters.',
       'For visible controls in shadow-root, iframe, or scroll-heavy pages, try role/text locators first and only fall back to custom DOM topology probing when the locator fails.',
       'Use the observation and locator helpers to act directly; avoid spending a turn narrating DOM-topology guesses before acting.',
       'Use tab.goto(url) for in-tab navigation after browser_navigate or browser.tabs.open has selected an agent browser target; use browser_navigate when starting from full-screen chat.',
@@ -103,8 +105,8 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
       'Use globalThis.* for cached selectors, page summaries, helper functions, or workflow state that should survive the next browser_run call.',
       'After native actions or browser_run cells, inspect targetDelta/delta/observation before adding screenshot/wait churn.',
       'For browser-owned password/autofill suggestions, use tab.autofill.state/trigger/accept/dismiss or tab.passwords.fillBestMatch; do not select native popup rows with keyboard choreography or coordinates.',
-      'Use tab.screenshot(), tab.dom_cua, or tab.cua.click/drag only when visible UI fidelity or native input matters.',
-      'Do not return hidden input values, password values, cookies, auth codes, or tokens from page.evaluate; use page.safeDomSummary() or return labels/types/names only.',
+      'Use locator.hover() for hover-revealed controls and locator.clear()/replaceText() for rich text/contenteditable editors before falling back to tab.cua keyboard choreography.',
+      'Do not return hidden input values, password values, cookies, auth codes, storage secrets, or tokens from page.evaluate; use page.safeDomSummary() or return labels/types/names only. Page-eval storage globals stay blocked; use tab.storage.indexedDB.listDatabases/describeDatabase/sampleStore({ indexName?, key?, keyRange?, fields?, limit? }) for bounded current-origin IndexedDB metadata and projected samples when needed.',
     ],
     parameters: BrowserRunParams,
     prepareArguments: prepareBrowserRunArguments,
@@ -119,19 +121,6 @@ const BROWSER_HARNESS_TOOL_DEFINITIONS_RAW: Omit<ToolDefinition, 'label'>[] = [
     parameters: BrowserSaveSkillParams,
     prepareArguments: prepareBrowserSaveSkillArguments,
     execute: async (_toolCallId, params) => executeBrowserHarnessRpcTool('browser_save_skill', params),
-  },
-  {
-    name: 'done',
-    description: 'Signal that browser-harness work is complete.',
-    promptSnippet: 'done: signal that the browser harness task is complete.',
-    parameters: DoneParams,
-    prepareArguments: sanitizeObjectInput,
-    execute: async (_toolCallId, params) =>
-      browserHarnessToolResult({
-        ok: true,
-        done: true,
-        message: params && typeof params.message === 'string' ? params.message : 'Done.',
-      }),
   },
 ]
 

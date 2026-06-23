@@ -178,6 +178,7 @@ export function useTabHoverCardActions() {
       void dispatchTabHoverCardAction(event, {
         clearSplitMenuTimer,
         getTabs: () => tabsRef.current,
+        getTabSlots: () => tabSlotsRef.current,
         getWebContentsById: (tabId) =>
           latestActionsRef.current.getWebContentsById(tabId) as HoverCardBookmarksHost | null,
         hideOpenSplitMenu,

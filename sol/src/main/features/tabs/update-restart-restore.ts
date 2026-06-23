@@ -16,7 +16,7 @@ export type UpdateRestartRestoreWindow = {
 }
 
 export type UpdateRestartRestoreIntent = {
-  version: 1
+  version: 2
   createdAt: number
   windows: UpdateRestartRestoreWindow[]
 }
@@ -34,7 +34,7 @@ function nonEmptyString(value: unknown): string | null {
 function normalizeRestoreIntent(value: unknown): UpdateRestartRestoreIntent | null {
   if (!value || typeof value !== 'object') return null
   const record = value as Record<string, unknown>
-  if (record.version !== 1) return null
+  if (record.version !== 2) return null
   const createdAt = typeof record.createdAt === 'number' && Number.isFinite(record.createdAt)
     ? record.createdAt
     : 0
@@ -58,7 +58,7 @@ function normalizeRestoreIntent(value: unknown): UpdateRestartRestoreIntent | nu
 
   if (windows.length === 0) return null
   return {
-    version: 1,
+    version: 2,
     createdAt,
     windows,
   }
@@ -68,7 +68,7 @@ export function writeUpdateRestartRestoreIntent(
   windows: readonly UpdateRestartRestoreWindow[],
 ): boolean {
   const intent = normalizeRestoreIntent({
-    version: 1,
+    version: 2,
     createdAt: Date.now(),
     windows,
   })

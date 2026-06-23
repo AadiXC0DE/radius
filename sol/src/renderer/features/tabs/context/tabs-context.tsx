@@ -2,6 +2,7 @@ import React, { createContext, useContext, useMemo, useState } from 'react'
 import {
   type BrowserState,
   type BrowserTab,
+  type BrowserTabSelectionOptions,
   useContentViewRuntime,
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
@@ -17,14 +18,19 @@ import type {
 import { flattenLeaves } from '@renderer/features/tabs/lib/tab-slots'
 import { useTabSwitcher } from '@renderer/features/tabs/hooks/use-tab-switcher'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
-import { useActiveTabHostSync } from '@renderer/features/tabs/hooks/use-active-tab-host-sync'
+import {
+  browserHostTabFromBrowserTab,
+  useActiveTabHostSync,
+} from '@renderer/features/tabs/hooks/use-active-tab-host-sync'
 import { useChatTabDisplayMetadata } from '@renderer/features/tabs/hooks/use-chat-tab-display-metadata'
 import { useChatInternalPageBridge } from '@renderer/features/tabs/hooks/use-chat-internal-page-bridge'
+import { useChatPageVisibilityStateBridge } from '@renderer/features/tabs/hooks/use-chat-page-visibility-state-bridge'
 import {
   useChatTabRouting,
   type OpenChatPanelForActiveTabOptions,
   type OpenChatInCurrentTabOptions,
   type OpenChatInNewTabOptions,
+  type OpenOrFocusChatTabOptions,
   type OpenChatSplitOptions,
 } from '@renderer/features/tabs/hooks/use-chat-tab-routing'
 import {
@@ -41,6 +47,7 @@ import { useWorktreeDialogs } from '@renderer/features/tabs/hooks/use-worktree-d
 import { useRenameChatDialog } from '@renderer/features/tabs/hooks/use-rename-chat-dialog'
 import { findChatTabConversationMatch } from '@renderer/features/tabs/lib/chat-tab-conversation-match'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
+import type { BrowserShellBrowserViewContext } from '@shared/chat/contracts'
 import { consumePendingImportedTabs } from '@renderer/features/profiles/lib/profile-window-actions'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import {
@@ -52,7 +59,16 @@ import {
   useBookmarkState,
 } from '@renderer/features/bookmarks/hooks/use-bookmark-state'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
+import {
+  BROWSER_SHORTCUT_UNHANDLED_EVENT,
+  type BrowserShortcutUnhandledEventDetail,
+} from '@renderer/lib/shortcuts/browser-shortcuts-provider'
+import { runFocusedTerminalShortcut as runFocusedLocalTerminalShortcut } from '@renderer/features/terminal/terminal-shortcut-scope'
 import { dispatchNewtabAttachProject } from '@renderer/features/tabs/internal-pages/newtab-events'
+import {
+  fanOutInternalPageMessage,
+  type NewtabHostWebContents,
+} from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 import type {
   BeginTearOutPreviewResponse,
   ScreenPoint,
@@ -60,7 +76,14 @@ import type {
   TabsOrientation,
 } from '@shared/tabs/tab-tearout'
 import type { BrowserShellRecentlyClosedEntryType } from '@shared/tabs/recently-closed'
-import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
+import {
+  isNewtabUrl,
+  LEGACY_BROWSER_SHELL_URL_PREFIX,
+  NEWTAB_URL,
+  SOL_URL_PREFIX,
+} from '@shared/internal-pages/urls'
+import { isSolCoreExtensionSurfaceUrl } from '@shared/sol-core-surfaces'
+import { BROWSER_SHORTCUT_TRIGGER_CHANNEL } from '@shared/shortcuts/contracts'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { resolvePinnedTabCloseShortcutTarget } from '@renderer/features/tabs/lib/pinned-tab-close-shortcut'
 import type { BrowserTabDisplayMetadata } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
@@ -95,6 +118,28 @@ export const DEFAULT_TAB_URL = NEWTAB_URL
 const OPEN_ACTIVE_SPLIT_MENU_EVENT = 'browser-shell:open-active-split-menu'
 const BENCHMARK_TAB_LOAD_POLL_MS = 250
 const BENCHMARK_DEFAULT_TAB_LOAD_TIMEOUT_MS = 45_000
+
+function shouldForwardShortcutToWebContents(
+  webContents: WebContentsHandle | null | undefined,
+): boolean {
+  const rawUrl = (webContents as { url?: unknown } | null | undefined)?.url
+  if (typeof rawUrl !== 'string') return false
+  return rawUrl.startsWith(SOL_URL_PREFIX) ||
+    rawUrl.startsWith(LEGACY_BROWSER_SHELL_URL_PREFIX) ||
+    isSolCoreExtensionSurfaceUrl(rawUrl)
+}
+
+function forwardUnhandledShortcutToInternalPage(
+  webContents: WebContentsHandle | null | undefined,
+  event: BrowserShortcutUnhandledEventDetail,
+): void {
+  if (!shouldForwardShortcutToWebContents(webContents)) return
+  fanOutInternalPageMessage(
+    webContents as NewtabHostWebContents,
+    BROWSER_SHORTCUT_TRIGGER_CHANNEL,
+    event,
+  )
+}
 
 type ContentViewRuntime = ReturnType<typeof useContentViewRuntime>
 
@@ -430,6 +475,7 @@ interface TabsContextProps {
   activeTabId: number | null
   activeCellId: string | null
   activeTab: BrowserTab | null
+  activeBrowserViewContext: BrowserShellBrowserViewContext | null
   activeWebContents: WebContentsHandle | null
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
   /** Resolve the currently active cell's bound `<contentview>` element.
@@ -470,13 +516,14 @@ interface TabsContextProps {
     newIndex: number,
     targetGroup: TabGroupMembershipTarget,
   ) => void
-  setActiveTab: (tabId: number) => Promise<void>
+  setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => Promise<void>
   splitTabWithTab: (tabId: number, direction?: SplitDirection) => Promise<void>
   splitTabWithNewTab: (direction?: SplitDirection) => Promise<number | null>
+  splitTabWithUrl: (url: string, direction?: SplitDirection) => Promise<number | null>
   openChatSplit: (options?: OpenChatSplitOptions) => Promise<number | null>
   openChatInCurrentTab: (options?: OpenChatInCurrentTabOptions) => Promise<number | null>
   openChatInNewTab: (options?: OpenChatInNewTabOptions) => Promise<number | null>
-  openOrFocusChatTab: (options: { chatId: string; browserTabId?: number; seedPrompt?: string }) => Promise<number | null>
+  openOrFocusChatTab: (options: OpenOrFocusChatTabOptions) => Promise<number | null>
   openChatPanelForActiveTab: (options?: OpenChatPanelForActiveTabOptions) => Promise<number | null>
   focusSplitCell: (cellId: string) => Promise<void>
   closeSplitCell: (cellId: string) => Promise<void>
@@ -586,6 +633,7 @@ interface TabsContextProps {
   getAutoPipEnabled: (options?: { tabId?: number | null }) => Promise<boolean>
   setAutoPipEnabled: (enabled: boolean, options?: { tabId?: number | null }) => Promise<void>
   openAdvancedSettings: (options?: { tabId?: number | null }) => void
+  runFocusedTerminalShortcut: (action: 'new-tab' | 'close-tab') => boolean
   /** Bookmark icon state + open-popover handler for the address-bar icon cluster. */
   bookmark: UseBookmarkStateResult
   popoverPreviewTabId: number | null
@@ -672,6 +720,7 @@ type TabsFrameActionContextProps = Pick<
   | 'closeSplitCell'
   | 'splitTabWithTab'
   | 'splitTabWithNewTab'
+  | 'splitTabWithUrl'
   | 'setSplitSizes'
   | 'openChatPanelForActiveTab'
   | 'loadAddress'
@@ -706,6 +755,7 @@ type TabsFrameContextProps = Pick<
   | 'closeSplitCell'
   | 'splitTabWithTab'
   | 'splitTabWithNewTab'
+  | 'splitTabWithUrl'
   | 'setSplitSizes'
   | 'openChatPanelForActiveTab'
 >
@@ -739,6 +789,41 @@ function useStableTabsBarTabSlots(tabSlots: TabSlotView[]): TabSlotView[] {
   return stableTabSlotsRef.current
 }
 
+function createBrowserViewContext(
+  tabSlots: readonly TabSlotView[],
+  activeTabId: number | null,
+  focusedCellId: string | null,
+): BrowserShellBrowserViewContext | null {
+  const focusedSlot = focusedCellId
+    ? tabSlots.find((slot) => slot.leaves.some((leaf) => leaf.id === focusedCellId))
+    : null
+  const activeSlot = focusedSlot ??
+    tabSlots.find((slot) => slot.active) ??
+    (activeTabId === null
+      ? null
+      : tabSlots.find((slot) => slot.leaves.some((leaf) => leaf.tabId === activeTabId))) ??
+    null
+  if (!activeSlot) return null
+  const visibleBrowserTabIds: number[] = []
+  for (const leaf of activeSlot.leaves) {
+    if (!visibleBrowserTabIds.includes(leaf.tabId)) visibleBrowserTabIds.push(leaf.tabId)
+  }
+  if (visibleBrowserTabIds.length === 0) return null
+  const activeTabIsVisible = activeTabId !== null && visibleBrowserTabIds.includes(activeTabId)
+  const focusedLeaf = focusedCellId
+    ? activeSlot.leaves.find((leaf) => leaf.id === focusedCellId)
+    : undefined
+  const focusedBrowserTabId = focusedLeaf?.tabId ?? (
+    activeTabIsVisible ? activeTabId : visibleBrowserTabIds[0] ?? null
+  )
+  return {
+    id: `tab-slot:${activeSlot.slotId}`,
+    slotId: activeSlot.slotId,
+    focusedBrowserTabId,
+    visibleBrowserTabIds,
+  }
+}
+
 function readPageZoomValue(
   target: PageZoomTarget | null,
   method: 'getZoomFactor' | 'getZoomLevel',
@@ -754,9 +839,11 @@ function readPageZoomValue(
 
 export function TabsContextProvider({
   children,
+  closeWindowOnLastTab = false,
   initialUrl = DEFAULT_TAB_URL,
 }: {
   children: React.ReactNode
+  closeWindowOnLastTab?: boolean
   initialUrl?: string
 }) {
   const currentProfile = useCurrentProfile()
@@ -796,11 +883,24 @@ export function TabsContextProvider({
     allowChromeHistory: currentProfile?.allowChromeHistory !== false,
     allowChromeSettings: currentProfile?.allowChromeSettings !== false,
     allowChromeWebUI: currentProfile?.allowChromeWebUI !== false,
+    closeWindowOnLastTab,
     restoreSnapshot: currentProfile?.pendingImportedTabsSnapshot ?? null,
     onRestoreSnapshotConsumed: handleImportedTabsConsumed,
     getTabChatRestoreMetadata,
     onRestoredTabSnapshotEntries: handleRestoredTabSnapshotEntries,
   })
+  const runtimeTabs = runtime.browser.tabs
+  const switchRuntimeTab = runtime.switchTab
+  React.useEffect(() => {
+    return window.browserShell.onPagePopupCompleted((event) => {
+      const sourceTabId = typeof event.sourceTabId === 'number' ? event.sourceTabId : null
+      if (sourceTabId === null) return
+      if (!runtimeTabs.some((tab) => tab.tabId === sourceTabId)) return
+      void switchRuntimeTab(sourceTabId).catch((error) => {
+        console.warn('[browser-shell] failed to focus completed page popup source tab', error)
+      })
+    })
+  }, [runtimeTabs, switchRuntimeTab])
   const [popoverPreviewTabId, setPopoverPreviewTabId] = useState<number | null>(null)
 
 
@@ -812,7 +912,29 @@ export function TabsContextProvider({
     [runtime.activeTabId, runtime.browser.tabs],
   )
   const activeTabId = runtime.activeTabId ?? activeTab?.tabId ?? null
+  const activeBrowserViewContext = useMemo(
+    () => createBrowserViewContext(
+      runtime.tabSlots,
+      activeTabId,
+      runtime.splitLayout.focusedCellId,
+    ),
+    [activeTabId, runtime.splitLayout.focusedCellId, runtime.tabSlots],
+  )
   const activeTabUrl = activeTab?.url ?? null
+  const activeWebContentsRef = React.useRef<WebContentsHandle | null>(runtime.activeWebContents)
+  activeWebContentsRef.current = runtime.activeWebContents
+  React.useEffect(() => {
+    const handleUnhandledShortcut = (event: Event) => {
+      const detail = (event as CustomEvent<BrowserShortcutUnhandledEventDetail>).detail
+      if (!detail?.id) return
+      forwardUnhandledShortcutToInternalPage(activeWebContentsRef.current, detail)
+    }
+
+    window.addEventListener(BROWSER_SHORTCUT_UNHANDLED_EVENT, handleUnhandledShortcut)
+    return () => {
+      window.removeEventListener(BROWSER_SHORTCUT_UNHANDLED_EVENT, handleUnhandledShortcut)
+    }
+  }, [])
   const bookmark = useBookmarkState(
     runtime.activeWebContents as Parameters<typeof useBookmarkState>[0],
     activeTab?.url ?? runtime.browser.currentUrl,
@@ -827,7 +949,15 @@ export function TabsContextProvider({
     openChatInNewTab,
     openOrFocusChatTab,
     openChatPanelForActiveTab,
-  } = useChatTabRouting(runtime, activeTab)
+  } = useChatTabRouting(runtime, activeTab, activeBrowserViewContext)
+  React.useEffect(() => {
+    return window.browserShell.onOpenChatFromHistory((historyItem) => {
+      void openOrFocusChatTab({
+        chatId: historyItem.conversationId,
+        historyItem,
+      })
+    })
+  }, [openOrFocusChatTab])
   const activeTabExtras = activeTab ? tabExtrasById[activeTab.tabId] : null
   const { openRenameChatDialog, renameChatDialog } = useRenameChatDialog({ updateConversationLabel })
 
@@ -1019,12 +1149,24 @@ export function TabsContextProvider({
     return tabId
   }, [openWorkspaceTab, projectsById, removeBrowserTab, runtime])
 
-  useActiveTabHostSync(runtime.browser.tabs, activeTab)
+  const hostBrowserTabs = useMemo(
+    () => runtime.browser.tabs.map(browserHostTabFromBrowserTab),
+    [runtime.browser.tabs],
+  )
+  useActiveTabHostSync(runtime.browser.tabs, activeTab, activeBrowserViewContext)
   useChatInternalPageBridge({
     activeTab,
     activeWebContents: runtime.activeWebContents,
+    browserTabs: hostBrowserTabs,
     openChatSplit,
     openChatInCurrentTab,
+    openUrlInSplit: (url) => runtime.splitTabWithUrl(url, 'right'),
+    getWebContentsById: runtimeGetWebContentsById,
+  })
+  useChatPageVisibilityStateBridge({
+    tabs: runtime.browser.tabs,
+    activeTabId,
+    getWebContentsById: runtimeGetWebContentsById,
   })
   useNewtabStartChatSubscription(openChatInCurrentTab)
   useNewtabAttachProjectSubscription(
@@ -1094,9 +1236,13 @@ export function TabsContextProvider({
   // whenever an embedded <contentview> tab had focus, because compositor-
   // native tabs don't surface keys to the host renderer.
   useBrowserShortcut('tabs.new', () => {
+    if (runFocusedLocalTerminalShortcut('new-tab')) return
+    if (runtime.runFocusedTerminalShortcut('new-tab')) return
     void addTab()
   })
   useBrowserShortcut('tabs.close', () => {
+    if (runFocusedLocalTerminalShortcut('close-tab')) return
+    if (runtime.runFocusedTerminalShortcut('close-tab')) return
     if (!activeTab) return
     const pinnedCloseShortcutTarget = resolvePinnedTabCloseShortcutTarget(
       activeTab,
@@ -1240,6 +1386,7 @@ export function TabsContextProvider({
     activeTabId,
     activeCellId: runtime.activeCellId,
     activeTab,
+    activeBrowserViewContext,
     activeWebContents: runtime.activeWebContents,
     getWebContentsById: runtime.getWebContentsById,
     getContentViewElement: runtime.getContentViewElement,
@@ -1266,6 +1413,7 @@ export function TabsContextProvider({
     setActiveTab: runtime.switchTab,
     splitTabWithTab: runtime.splitTabWithTab,
     splitTabWithNewTab: runtime.splitTabWithNewTab,
+    splitTabWithUrl: runtime.splitTabWithUrl,
     openChatSplit,
     openChatInCurrentTab,
     openChatInNewTab,
@@ -1316,10 +1464,12 @@ export function TabsContextProvider({
     getAutoPipEnabled: runtime.getAutoPipEnabled,
     setAutoPipEnabled: runtime.setAutoPipEnabled,
     openAdvancedSettings: runtime.openAdvancedSettings,
+    runFocusedTerminalShortcut: runtime.runFocusedTerminalShortcut,
     bookmark,
     popoverPreviewTabId,
     setPopoverPreviewTabId,
   }), [
+    activeBrowserViewContext,
     activeTab,
     activeTabId,
     addTab,
@@ -1384,6 +1534,7 @@ export function TabsContextProvider({
     runtime.restoreLastRecentlyClosedEntry,
     runtime.restoreRecentlyClosedEntry,
     runtime.returnTabTearOutToDockedReplica,
+    runtime.runFocusedTerminalShortcut,
     runtime.setAdsBlocked,
     runtime.setAutoPipEnabled,
     runtime.setEditingTabGroupId,
@@ -1395,6 +1546,7 @@ export function TabsContextProvider({
     runtime.splitLayout,
     runtime.splitTabWithNewTab,
     runtime.splitTabWithTab,
+    runtime.splitTabWithUrl,
     runtime.stopTabMediaCapture,
     runtime.subscribeContentViewChange,
     runtime.switchTab,
@@ -1418,6 +1570,7 @@ export function TabsContextProvider({
     closeSplitCell: runtime.closeSplitCell,
     splitTabWithTab: runtime.splitTabWithTab,
     splitTabWithNewTab: runtime.splitTabWithNewTab,
+    splitTabWithUrl: runtime.splitTabWithUrl,
     setSplitSizes: runtime.setSplitSizes,
     openChatPanelForActiveTab,
     loadAddress: runtime.loadAddress,
@@ -1452,6 +1605,7 @@ export function TabsContextProvider({
       closeSplitCell: (...args) => currentActions().closeSplitCell(...args),
       splitTabWithTab: (...args) => currentActions().splitTabWithTab(...args),
       splitTabWithNewTab: (...args) => currentActions().splitTabWithNewTab(...args),
+      splitTabWithUrl: (...args) => currentActions().splitTabWithUrl(...args),
       setSplitSizes: (...args) => currentActions().setSplitSizes(...args),
       openChatPanelForActiveTab: (...args) => currentActions().openChatPanelForActiveTab(...args),
       loadAddress: (...args) => currentActions().loadAddress(...args),
@@ -1484,6 +1638,7 @@ export function TabsContextProvider({
     closeSplitCell: tabsFrameActions.closeSplitCell,
     splitTabWithTab: tabsFrameActions.splitTabWithTab,
     splitTabWithNewTab: tabsFrameActions.splitTabWithNewTab,
+    splitTabWithUrl: tabsFrameActions.splitTabWithUrl,
     setSplitSizes: tabsFrameActions.setSplitSizes,
     openChatPanelForActiveTab: tabsFrameActions.openChatPanelForActiveTab,
   }), [
@@ -1515,6 +1670,7 @@ export function TabsContextProvider({
     setTabPinned: runtime.setTabPinned,
     splitTabWithTab: runtime.splitTabWithTab,
     splitTabWithNewTab: runtime.splitTabWithNewTab,
+    splitTabWithUrl: runtime.splitTabWithUrl,
     focusSplitCell: runtime.focusSplitCell,
     removeTab: runtime.closeTab,
     commitTabGroupTearOut: runtime.commitTabGroupTearOut,

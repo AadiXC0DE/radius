@@ -1,16 +1,27 @@
 import {
-  createCanonicalSolAgentEvent,
-  createSolAgentEventReducerState,
-  SolAgentEventReducer,
   type AgentRunEntry,
   type CanonicalSolAgentEvent,
   type SolAgentEventReducerState,
 } from '@inspector/chat-core'
+import * as canonicalSolEventsModule from '../../../../../../packages/chat-core/src/agent/canonical-sol-events.ts'
+import * as solEventReducerModule from '../../../../../../packages/chat-core/src/agent/sol-event-reducer.ts'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
+import { scheduleCoalesced, type CoalescedSchedule } from '../lib/coalesced-schedule'
 import {
   buildStoppedChatStatusNoticePayload,
   getStoppedChatStatusEventId,
 } from '@shared/chat/stopped-turn'
+
+function resolveModuleNamespace<T extends object>(module: T): T {
+  const moduleExports = Reflect.get(module, 'module.exports')
+  if (moduleExports && typeof moduleExports === 'object') return moduleExports as T
+  const defaultExport = Reflect.get(module, 'default')
+  if (defaultExport && typeof defaultExport === 'object') return defaultExport as T
+  return module
+}
+
+const { createCanonicalSolAgentEvent } = resolveModuleNamespace(canonicalSolEventsModule)
+const { createSolAgentEventReducerState, SolAgentEventReducer } = resolveModuleNamespace(solEventReducerModule)
 
 type Listener = () => void
 
@@ -45,6 +56,7 @@ export interface SolChatSessionSnapshot {
   sessionId: string
   activeTurnId: string | null
   activeRequestId: string | null
+  activeTurnIndex: number | null
   activeTurnHydrated: boolean
   isStreaming: boolean
   state: SolAgentEventReducerState
@@ -61,7 +73,7 @@ interface SessionStore {
   sessionId: string
   reducer: SolAgentEventReducer
   listeners: Set<Listener>
-  publishTimer: number | ReturnType<typeof setTimeout> | null
+  publishTimer: CoalescedSchedule | null
   publishPending: boolean
   turnIndexByTurnId: Map<string, number>
   version: number
@@ -107,6 +119,7 @@ export interface HydrateBrowserShellSolTurnInput {
     status: 'running' | 'completed' | 'failed' | 'cancelled'
     events: CanonicalSolAgentEvent[]
     end?: BrowserShellChatEndPayload
+    activeTurnIndex: number
   }>
 }
 
@@ -161,6 +174,9 @@ function createSnapshot(
     turnId: runTurnId.get(run.runId) ?? run.turnId,
     items: run.items.slice(),
   }))
+  const activeTurnIndex = session.activeTurnId
+    ? session.turnIndexByTurnId.get(session.activeTurnId) ?? null
+    : null
 
   return {
     version: session.version,
@@ -168,6 +184,7 @@ function createSnapshot(
     sessionId: session.sessionId,
     activeTurnId: session.activeTurnId,
     activeRequestId: session.activeRequestId,
+    activeTurnIndex,
     activeTurnHydrated: session.activeTurnHydrated,
     isStreaming: session.isStreaming,
     state,
@@ -184,6 +201,7 @@ function createEmptySnapshot(scopeId: string, sessionId: string): BrowserShellSo
     sessionId,
     activeTurnId: null,
     activeRequestId: null,
+    activeTurnIndex: null,
     activeTurnHydrated: false,
     isStreaming: false,
     state: createSolAgentEventReducerState(),
@@ -264,6 +282,8 @@ class BrowserShellSolTurnStore {
   endTurn(input: EndBrowserShellSolTurnInput): void {
     const session = this.getOrCreateSession(input.scopeId, input.sessionId)
     if (session.activeTurnId === input.turnId) {
+      session.activeTurnId = null
+      session.activeRequestId = null
       session.isStreaming = false
       session.activeTurnHydrated = false
       session.end = input.end
@@ -296,6 +316,8 @@ class BrowserShellSolTurnStore {
         payload: buildStoppedChatStatusNoticePayload(durationMs),
       }),
     ], { isStreaming: false })
+    session.activeTurnId = null
+    session.activeRequestId = null
     session.isStreaming = false
     session.activeTurnHydrated = false
     session.end = {
@@ -335,8 +357,9 @@ class BrowserShellSolTurnStore {
 
     const events: CanonicalSolAgentEvent[] = []
     let runningTurn: { turnId: string; requestId: string } | null = null
-    for (const [index, turn] of input.turns.entries()) {
-      session.turnIndexByTurnId.set(turn.turnId, index)
+    for (const turn of input.turns) {
+      const activeTurnIndex = Math.max(0, Math.floor(turn.activeTurnIndex))
+      session.turnIndexByTurnId.set(turn.turnId, activeTurnIndex)
       events.push(...turn.events)
       if (turn.status === 'running' && !turn.end) {
         runningTurn = { turnId: turn.turnId, requestId: turn.requestId }
@@ -417,27 +440,21 @@ class BrowserShellSolTurnStore {
     }
     if (session.publishPending) return
     session.publishPending = true
-    const run = () => {
+    // Paint-independent scheduling: a streamed turn must keep publishing to
+    // subscribers even when this document is not painting (hidden/occluded, or
+    // a host shell whose visible content lives in a separate contentview).
+    // rAF alone would starve in those cases; scheduleCoalesced guarantees a
+    // timer-backed flush while still coalescing per-frame when visible.
+    session.publishTimer = scheduleCoalesced(() => {
       session.publishTimer = null
       session.publishPending = false
       this.flushPublish(session)
-    }
-    if (typeof requestAnimationFrame === 'function') {
-      session.publishTimer = requestAnimationFrame(run)
-    } else {
-      session.publishTimer = setTimeout(run, 16)
-    }
+    })
   }
 
   private cancelScheduledPublish(session: SessionStore): void {
     if (!session.publishPending) return
-    if (session.publishTimer !== null) {
-      if (typeof cancelAnimationFrame === 'function' && typeof session.publishTimer === 'number') {
-        cancelAnimationFrame(session.publishTimer)
-      } else {
-        clearTimeout(session.publishTimer as ReturnType<typeof setTimeout>)
-      }
-    }
+    session.publishTimer?.cancel()
     session.publishTimer = null
     session.publishPending = false
   }

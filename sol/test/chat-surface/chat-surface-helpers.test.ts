@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
+import type { ChatMessage } from '@inspector/contracts'
+
 import {
   buildAttachmentNote,
   buildModelChangeEvents,
@@ -66,6 +68,34 @@ test('buildUserMessageEntries surfaces htmlContent metadata when present', () =>
   assert.equal(entries[0].text, '<p>hello</p>')
 })
 
+test('buildUserMessageEntries surfaces page reference metadata when present', () => {
+  const entries = buildUserMessageEntries([
+    {
+      id: 'u1',
+      role: 'user',
+      parts: [{ type: 'text', text: 'what is this' } as never],
+      metadata: {
+        pageReferences: [{
+          id: 'tab:2',
+          path: 'browser-tab',
+          label: 'Sol Custom Functions',
+          url: 'https://docs.google.com/document/d/abc',
+          favicon: 'data:image/png;base64,page',
+        }],
+      },
+    } as never,
+  ])
+
+  assert.equal(entries.length, 1)
+  assert.deepEqual(entries[0].pageReferences, [{
+    id: 'tab:2',
+    path: 'browser-tab',
+    label: 'Sol Custom Functions',
+    url: 'https://docs.google.com/document/d/abc',
+    favicon: 'data:image/png;base64,page',
+  }])
+})
+
 test('buildUserMessageEntryRecords reuses unchanged entries when a follow-up is appended', () => {
   const firstUser = {
     id: 'u1',
@@ -92,6 +122,91 @@ test('buildUserMessageEntryRecords reuses unchanged entries when a follow-up is 
   assert.equal(followUpRecords.length, 2)
   assert.equal(followUpRecords[0].entry, initialRecords[0].entry)
   assert.equal(followUpRecords[1].entry.text, 'follow up')
+})
+
+test('buildUserMessageEntryRecords refreshes cached entries when runtime metadata changes', () => {
+  const firstUser: ChatMessage = {
+    id: 'u1',
+    role: 'user',
+    parts: [{ type: 'text', text: 'first' }],
+    metadata: { provider: 'pi', model: 'openai-codex/gpt-5.5' },
+  }
+  const secondUser: ChatMessage = {
+    id: 'u2',
+    role: 'user',
+    parts: [{ type: 'text', text: 'second' }],
+    metadata: { provider: 'pi', model: 'openai-codex/gpt-5.5' },
+  }
+
+  const initialRecords = buildUserMessageEntryRecords([firstUser, secondUser])
+  secondUser.metadata = {
+    ...secondUser.metadata,
+    model: 'openai-codex/gpt-5.4',
+  }
+  const refreshedRecords = buildUserMessageEntryRecords([firstUser, secondUser], initialRecords)
+  const events = buildModelChangeEvents(refreshedRecords.map((record) => record.entry))
+
+  assert.equal(refreshedRecords[0].entry, initialRecords[0].entry)
+  assert.notEqual(refreshedRecords[1].entry, initialRecords[1].entry)
+  assert.equal(refreshedRecords[1].entry.modelId, 'openai-codex/gpt-5.4')
+  assert.deepEqual(
+    events.map((event) => ({
+      beforeUserMessageKey: event.beforeUserMessageKey,
+      fromModelId: event.fromModelId,
+      toModelId: event.toModelId,
+    })),
+    [
+      {
+        beforeUserMessageKey: 'u2',
+        fromModelId: 'openai-codex/gpt-5.5',
+        toModelId: 'openai-codex/gpt-5.4',
+      },
+    ],
+  )
+})
+
+test('buildUserMessageEntryRecords refreshes cached entries when message ids change', () => {
+  const user: ChatMessage = {
+    id: 'original-user-id',
+    role: 'user',
+    parts: [{ type: 'text', text: 'hello' }],
+    metadata: { provider: 'pi', model: 'openai-codex/gpt-5.5' },
+  }
+
+  const initialRecords = buildUserMessageEntryRecords([user])
+  user.id = 'reconciled-user-id'
+  const refreshedRecords = buildUserMessageEntryRecords([user], initialRecords)
+
+  assert.notEqual(refreshedRecords[0].entry, initialRecords[0].entry)
+  assert.equal(refreshedRecords[0].entry.key, 'reconciled-user-id')
+})
+
+test('buildUserMessageEntryRecords refreshes cached entries when attachment metadata mutates in place', () => {
+  const attachment = {
+    id: 'attachment-1',
+    originalName: 'before.png',
+    absolutePath: '/tmp/before.png',
+    mimeType: 'image/png',
+  }
+  const attachments = [attachment]
+  const user: ChatMessage = {
+    id: 'u1',
+    role: 'user',
+    parts: [{ type: 'text', text: 'image' }],
+    metadata: { imageAttachments: attachments },
+  }
+
+  const initialRecords = buildUserMessageEntryRecords([user])
+  attachment.originalName = 'after.png'
+  attachment.absolutePath = '/tmp/after.png'
+  const refreshedRecords = buildUserMessageEntryRecords([user], initialRecords)
+
+  assert.notEqual(refreshedRecords[0].entry, initialRecords[0].entry)
+  assert.notEqual(initialRecords[0].entry.imageAttachments, attachments)
+  assert.notEqual(initialRecords[0].entry.imageAttachments[0], attachment)
+  assert.equal(initialRecords[0].entry.imageAttachments[0].originalName, 'before.png')
+  assert.equal(refreshedRecords[0].entry.imageAttachments[0].originalName, 'after.png')
+  assert.equal(refreshedRecords[0].entry.imageAttachments[0].absolutePath, '/tmp/after.png')
 })
 
 test('buildModelChangeEvents marks top-level user messages that switch models', () => {
@@ -353,6 +468,10 @@ test('buildAttachmentNote pluralizes and lists each name', () => {
   assert.equal(
     buildAttachmentNote([{ originalName: 'a.png' }, { originalName: 'b.png' }]),
     'Attached images:\n1. a.png\n2. b.png',
+  )
+  assert.equal(
+    buildAttachmentNote([{ originalName: 'notes.pdf' }]),
+    'Attached file:\n1. notes.pdf',
   )
 })
 

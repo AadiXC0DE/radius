@@ -7,6 +7,7 @@ import {
 } from 'react'
 
 import type { TabsSidebarRowActions } from '@renderer/features/tabs/components/tabs-sidebar-row-types'
+import type { BrowserTabSelectionOptions } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import { useTabFinderTargetState } from '@renderer/features/tabs/hooks/use-tab-finder-target-state'
 import { useTabHoverCardActions } from '@renderer/features/tabs/hooks/use-tab-hover-card-actions'
@@ -45,13 +46,12 @@ type UseSidebarRowActionsOptions = {
   deleteTabGroup: (groupId: string) => void
   dragSessionRef: SidebarDragSessionRef
   duplicateTab: (tabId: number) => void | Promise<unknown>
-  focusSplitCell: (cellId: string) => void | Promise<void>
   removeTab: (tabId: number) => void | Promise<void>
   renameChatTab: (tabId: number) => void
   renameTabGroup: (groupId: string, name: string) => void
   reload: (options?: { tabId?: number | null }) => void
   restoreLastRecentlyClosedEntry: () => void | Promise<unknown>
-  setActiveTab: (tabId: number) => void | Promise<void>
+  setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => void | Promise<void>
   setEditingTabGroupId: (groupId: string | null) => void
   setTabGroupPinned: (groupId: string, pinned: boolean) => void
   setTabMuted: (tabId: number, muted: boolean) => boolean
@@ -80,7 +80,6 @@ export function useSidebarRowActions({
   deleteTabGroup,
   dragSessionRef,
   duplicateTab,
-  focusSplitCell,
   removeTab,
   renameChatTab,
   renameTabGroup,
@@ -103,8 +102,8 @@ export function useSidebarRowActions({
   const tabHoverCardActions = useTabHoverCardActions()
 
   const handleSelectTab = useCallback(
-    (tabId: number) => {
-      void setActiveTab(tabId)
+    (tabId: number, options?: BrowserTabSelectionOptions) => {
+      void setActiveTab(tabId, options)
     },
     [setActiveTab],
   )
@@ -385,12 +384,9 @@ export function useSidebarRowActions({
     [tabHoverCard],
   )
 
-  const handleFocusSplitCell = useCallback(
-    (cellId: string) => {
-      void focusSplitCell(cellId)
-    },
-    [focusSplitCell],
-  )
+  const handleToggleTabMuted = useCallback((tabId: number, muted: boolean) => {
+    setTabMuted(tabId, !muted)
+  }, [setTabMuted])
 
   const rowActions: TabsSidebarRowActions = useMemo(() => ({
     addTabToGroupRight: handleAddTabToGroupRight,
@@ -398,7 +394,6 @@ export function useSidebarRowActions({
     closeTab: handleCloseTab,
     consumeGroupHeaderClickSuppression,
     deleteGroup: handleDeleteGroup,
-    focusSplitCell: handleFocusSplitCell,
     groupMouseEnter: handleGroupMouseEnter,
     groupMouseLeave: handleGroupMouseLeave,
     groupNameCommit: handleGroupNameCommit,
@@ -408,12 +403,12 @@ export function useSidebarRowActions({
     tabMouseEnter: handleTabMouseEnter,
     tabMouseLeave: handleTabMouseLeave,
     toggleGroupCollapsed: toggleTabGroupCollapsed,
+    toggleTabMuted: handleToggleTabMuted,
   }), [
     handleAddTabToGroupRight,
     handleCloseTab,
     consumeGroupHeaderClickSuppression,
     handleDeleteGroup,
-    handleFocusSplitCell,
     handleGroupMouseEnter,
     handleGroupMouseLeave,
     handleGroupNameCommit,
@@ -422,6 +417,7 @@ export function useSidebarRowActions({
     handleShowTabContextMenu,
     handleTabMouseEnter,
     handleTabMouseLeave,
+    handleToggleTabMuted,
     setEditingTabGroupId,
     toggleTabGroupCollapsed,
   ])

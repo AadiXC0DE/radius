@@ -20,6 +20,7 @@ import {
 import type { Editor } from '@tiptap/react'
 
 import { ImagePreviewCard } from '../components/ImagePreviewCard'
+import { FileAttachmentCard } from '../components/FileAttachmentCard'
 import { PageReferenceCard } from '../components/PageReferenceCard'
 import { QuoteReferenceCard } from '../components/QuoteReferenceCard'
 import { GeneratingIndicator } from '../components/GeneratingIndicator'
@@ -595,6 +596,19 @@ export function ChatInput({
                       <QuoteReferenceCard
                         key={attachmentItem.id}
                         text={attachmentItem.title ?? ''}
+                        onRemove={removeHandler}
+                      />
+                    )
+                  }
+
+                  if (attachmentItem.kind === 'file') {
+                    return (
+                      <FileAttachmentCard
+                        key={attachmentItem.id}
+                        title={attachmentItem.title ?? attachmentItem.alt ?? 'File'}
+                        subtitle={attachmentItem.subtitle}
+                        icon={attachmentItem.icon}
+                        warningText={attachmentItem.warningText}
                         onRemove={removeHandler}
                       />
                     )

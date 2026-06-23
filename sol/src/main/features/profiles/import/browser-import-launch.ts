@@ -24,6 +24,7 @@ export async function runBrowserImportLaunch(
   deps: BrowserImportLaunchDeps,
 ): Promise<BrowserImportLaunchResult | null> {
   const shouldSetDefaultProfile = options.mode === 'nux'
+  const shouldOpenProfileWindow = options.mode === 'in-app'
   const profiles = await deps.runBrowserImportWizard()
   const preferredProfile = profiles[0]
   if (!preferredProfile) {
@@ -33,7 +34,9 @@ export async function runBrowserImportLaunch(
   if (shouldSetDefaultProfile) {
     deps.setDefaultProfile(preferredProfile.id)
   }
-  const openResult = deps.openProfileWindow(preferredProfile.id)
+  const openResult = shouldOpenProfileWindow
+    ? deps.openProfileWindow(preferredProfile.id)
+    : undefined
   const importedWindowId = openResult && typeof openResult.windowId === 'number'
     ? openResult.windowId
     : null

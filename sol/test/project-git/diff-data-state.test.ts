@@ -7,6 +7,7 @@ import type {
 } from '../../src/shared/project-git/contracts.ts'
 
 import {
+  AUTO_LOAD_MAX_CONTENT_BYTES,
   EMPTY_STATE,
   beginLoadingState,
   commitSummaryFailure,
@@ -24,6 +25,12 @@ import {
   selectAutoLoadFileIndexes,
   updateFileLoad,
 } from '../../src/renderer/features/project-git/diff/lib/project-git-diff-data-state.ts'
+import {
+  buildProjectGitDiffFileTree,
+  filterProjectGitDiffFileTree,
+  flattenProjectGitDiffFileTree,
+  normalizeDiffFileTreePath,
+} from '../../src/renderer/features/project-git/diff/lib/project-git-diff-file-tree.ts'
 import type { FileEntry } from '../../src/renderer/features/project-git/diff/lib/project-git-diff-panel-types.ts'
 
 function makeFile(overrides: Partial<ProjectGitBranchDiffEnumerateFile> = {}): ProjectGitBranchDiffEnumerateFile {
@@ -237,6 +244,82 @@ test('auto-load and initial body policies keep large files deferred or blocked',
       maxChangedLineBytes: 10,
     }).kind,
     'too-large',
+  )
+})
+
+test('byte-sized files that would pause auto preview are deferred before first paint', () => {
+  const changedBytes = AUTO_LOAD_MAX_CONTENT_BYTES + 1
+  const knownContentSize = makeFile({
+    additions: 1,
+    deletions: 0,
+    changedBytes,
+  })
+
+  assert.equal(selectAutoLoadFileIndexes([knownContentSize]).has(0), false)
+  assert.deepEqual(
+    determineInitialLoadState(knownContentSize, { shouldAutoLoadBody: true }),
+    { kind: 'deferred', reason: 'content-size', canLoad: true },
+  )
+
+  const knownPatchSize = makeFile({
+    additions: 1,
+    deletions: 0,
+    changedBytes: null,
+    patchHunkStats: {
+      patchBytes: changedBytes,
+      hunkCount: 1,
+      lineRowCount: 1,
+      separatorCount: 0,
+    },
+  })
+
+  assert.equal(selectAutoLoadFileIndexes([knownPatchSize]).has(0), false)
+  assert.deepEqual(
+    determineInitialLoadState(knownPatchSize, { shouldAutoLoadBody: true }),
+    { kind: 'deferred', reason: 'content-size', canLoad: true },
+  )
+})
+
+test('diff file tree builds and filters changed files relative to the diff root', () => {
+  const tree = buildProjectGitDiffFileTree([
+    makeFile({ path: '/packages/chat-core/src/index.ts' }),
+    makeFile({ path: 'packages/chat-core/test/index.test.ts' }),
+    makeFile({ path: '.cursor/skills/SKILL.md' }),
+    makeFile({ path: 'README.md' }),
+  ].map((file) => ({
+    ...file,
+    key: `key:${file.path}`,
+  })))
+
+  assert.equal(normalizeDiffFileTreePath('/packages/chat-core/src/index.ts/'), 'packages/chat-core/src/index.ts')
+  assert.equal(tree.childFileCount, 4)
+  assert.deepEqual(
+    tree.children.map((node) => `${node.kind}:${node.name}`),
+    ['directory:.cursor', 'directory:packages', 'file:README.md'],
+  )
+
+  const collapsedRows = flattenProjectGitDiffFileTree(tree, new Set(['packages']))
+  assert.deepEqual(
+    collapsedRows.map((row) => `${row.depth}:${row.node.kind}:${row.node.path}`),
+    [
+      '0:directory:.cursor',
+      '1:directory:.cursor/skills',
+      '2:file:.cursor/skills/SKILL.md',
+      '0:directory:packages',
+      '0:file:README.md',
+    ],
+  )
+
+  const filteredRows = flattenProjectGitDiffFileTree(
+    filterProjectGitDiffFileTree(tree, 'chat index'),
+    new Set(),
+    { forceExpanded: true },
+  )
+  assert.deepEqual(
+    filteredRows
+      .filter((row) => row.node.kind === 'file')
+      .map((row) => row.node.path),
+    ['packages/chat-core/src/index.ts', 'packages/chat-core/test/index.test.ts'],
   )
 })
 

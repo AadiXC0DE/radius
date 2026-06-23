@@ -9,10 +9,10 @@ export const BROWSER_HARNESS_ACTIVE_TOOL_NAMES = [
   'browser_run',
   'browser_save_skill',
   'figma_copy_svg',
-  'done',
 ] as const
 
 export const BROWSER_HARNESS_LEGACY_TOOL_NAMES = [
+  'done',
   'browser_state',
   'browser_screenshot',
   'browser_visible_dom',
@@ -133,7 +133,7 @@ const TOOL_METADATA: Record<BrowserHarnessToolName, BrowserHarnessToolMetadata> 
   done: {
     name: 'done',
     layer: 'task',
-    active: true,
+    active: false,
     noun: 'browser task',
     runningTitle: 'Completing browser task',
     completedTitle: 'Completed browser task',
@@ -366,7 +366,7 @@ function targetFromRecord(record: Record<string, unknown> | null): BrowserToolTa
   const url = stringValue(record.url)
   const title = stringValue(record.title)
   const host = stringValue(record.host) || hostFromUrl(url)
-  const label = stringValue(record.label) || host || title
+  const label = stringValue(record.label) || targetLabelFromUrl(url, title, host)
   if (!url && !title && !host && !label) return undefined
 
   const id = numberValue(record.id)
@@ -387,11 +387,26 @@ function targetFromRecord(record: Record<string, unknown> | null): BrowserToolTa
 
 function targetFromUrl(url: string): BrowserToolTargetInfo | undefined {
   const host = hostFromUrl(url)
-  const label = host || url
+  const label = targetLabelFromUrl(url, '', host) || url
   return {
     url,
     ...(host ? { host } : {}),
     label,
+  }
+}
+
+function targetLabelFromUrl(url: string, title: string, host: string): string {
+  if (title && shouldPreferTitleForTargetUrl(url)) return title
+  return host || title
+}
+
+function shouldPreferTitleForTargetUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol !== 'http:' && parsed.protocol !== 'https:'
+  } catch {
+    return false
   }
 }
 

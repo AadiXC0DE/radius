@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { unstable_batchedUpdates } from 'react-dom'
+import { flushSync, unstable_batchedUpdates } from 'react-dom'
 import { agentTabsOwnershipStore } from '@renderer/features/tabs/agent-tabs/agent-tabs-ownership-store'
 import {
   closeDevToolsForWebContents,
@@ -7,11 +7,16 @@ import {
 } from '@renderer/features/contentview/lib/devtools-mode'
 import { isValidAddressBarUrl, normalizeAddressBarInput } from '@renderer/features/navigation/lib/url'
 import {
-  isDownloadsUrl,
+  buildSolCoreTerminalPopoutPageUrl,
   isPrintPreviewUrl,
+  metadataWithSolCoreSurfaceInstanceForInternalPageUrl,
+  parseTerminalPopoutPageUrl,
   resolveInternalPageAlias,
   toUserFacingInternalPageUrl,
 } from '@shared/internal-pages/urls'
+import {
+  parseSolCoreExtensionSurfaceUrl,
+} from '@shared/sol-core-surfaces'
 import {
   captureActiveTabThumbnail,
   pruneTabThumbnails,
@@ -38,6 +43,7 @@ import {
 import { useTabManagerSnapshot } from './use-tab-manager-snapshot'
 import { useDevToolsModePreference } from './use-devtools-mode-preference'
 import {
+  SOL_CONTENT_WEB_PREFERENCES,
   TabManager,
   type TabManagerSnapshot,
   type WebContentsHandle,
@@ -50,13 +56,18 @@ import {
 } from '@renderer/features/tabs/state/active-contentview-registry'
 import {
   EMPTY_TAB_SLOTS,
+  cloneTabSlotsState,
+  detachTabsPreservingSplitSlots,
+  tabSlotsStateEqual,
+  expandTabIdsToContainingSplitSlots,
   focusedLeaf as getFocusedLeaf,
+  findLeaf,
   findSlotContainingTab,
+  findSlotContainingCell,
   moveSlotContainingTab,
   removeTabFromSlots,
   setActiveCell,
   setActiveTab as setActiveTabSlot,
-  setSplitSizes as setSplitSizesInState,
   splitFocusedCellWithTab,
   tabSlotViews,
   tabSlotsFromTabIds,
@@ -66,13 +77,26 @@ import {
   type TabSlotsState,
 } from '@renderer/features/tabs/lib/tab-slots'
 import {
+  targetActiveTabIdForPendingIntent,
+  type PendingActiveTabIntent,
+} from '@renderer/features/tabs/lib/pending-active-tab-intent'
+import {
+  evaluateNativeTabLayoutEvent,
+  getNativeTabLayout as readNativeTabLayout,
+  getNativeTabLayoutSnapshot as readNativeTabLayoutSnapshot,
+  setNativeTabLayoutSnapshot as writeNativeTabLayoutSnapshot,
+  type NativeTabLayoutSnapshot,
+} from '@renderer/features/tabs/lib/native-tab-layout'
+import {
   addTabToGroup as addTabToGroupModel,
   buildTabGroupsFromNativeSnapshots,
+  chatRestoreMetadataFromNativeMetadata,
   createGroupWithTab as createGroupWithTabModel,
   createTabGroupId,
   defaultTabGroupName,
   deleteTabGroup as deleteTabGroupModel,
   mergeNativeAndProductTabGroups,
+  nativeMetadataForGroup,
   nativeIdFromTabGroupId,
   parseTabGroupsSnapshot,
   pruneTabGroups,
@@ -82,15 +106,15 @@ import {
   serializeTabGroupsSnapshot,
   setTabGroupPinned as setTabGroupPinnedModel,
   TAB_GROUPS_STORAGE_KEY,
+  tabMetadataWithChatRestore,
   type PersistedTabChatRestoreMetadata,
   type PersistedTabEntry,
   type PersistedTabGroupsSnapshot,
   tabToActivateAfterClosingTabGroup,
-  tabToActivateAfterSingleTabGroupCollapse,
+  tabToActivateAfterTabGroupCollapse,
   tabGroupIdFromNativeId,
   toggleTabGroupCollapsed as toggleTabGroupCollapsedModel,
   ungroupTab as ungroupTabModel,
-  moveTabGroupMembership,
   moveTabGroupMembershipBlock,
   orderTabIdsForGroupTabIndex,
   orderTabIdsWithPinnedGroups,
@@ -107,6 +131,13 @@ import {
   recordBenchmarkDuration,
   recordBenchmarkEvent,
 } from '@renderer/features/tabs/lib/benchmark-diagnostics'
+import {
+  focusContentViewGuest,
+  shouldFocusActiveGuest,
+  type ActiveGuestFocusMode,
+  type ActiveGuestFocusReason,
+} from '@renderer/features/tabs/lib/active-guest-focus'
+import { focusTerminalContentView } from '@renderer/features/tabs/lib/terminal-contentview-focus'
 import type { BrowserPopupOpenEvent } from '@renderer/features/tabs/popups/popup-events'
 import type {
   BrowserTabDisplayMetadata,
@@ -135,7 +166,11 @@ import {
   tabSessionSnapshotForRecentlyClosedTab,
   tabSessionSnapshotForRecentlyClosedTabGroup,
 } from '@shared/tabs/recently-closed'
-import type { BrowserShellPersistedNavigationHistory } from '@shared/tabs/tab-session'
+import type {
+  BrowserShellPersistedNavigationHistory,
+  BrowserShellPersistedTabLayoutNode,
+} from '@shared/tabs/tab-session'
+import { createTerminalInstanceId } from '@renderer/features/terminal/terminal-tabs-state'
 
 const PRINT_PREVIEW_SURFACE_WAIT_MS = 2500
 const PRINT_PREVIEW_SURFACE_POLL_MS = 50
@@ -146,15 +181,19 @@ const TAB_PREVIEW_WARM_MAX_TABS = 16
 const BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS = 250
 const ACTIVE_SWITCH_SYNC_QUIET_MS = 500
 const ACTIVE_SWITCH_NATIVE_HIGHLIGHT_QUIET_MS = 1500
-
-type InternalPageMessagePayload = Record<string, unknown>
-
-function toInternalPageMessagePayload(payload: unknown): InternalPageMessagePayload {
-  return payload !== null && typeof payload === 'object' ? payload as InternalPageMessagePayload : {}
-}
+const SPLIT_LAYOUT_MUTATION_SYNC_QUIET_MS = 500
 
 function areTabGroupsEqual(left: readonly TabGroup[], right: readonly TabGroup[]): boolean {
   return JSON.stringify(left) === JSON.stringify(right)
+}
+
+function buildSplitTabUrl(rawValue: string): string {
+  const terminalPayload = parseTerminalPopoutPageUrl(rawValue)
+  if (!terminalPayload) return rawValue
+  return buildSolCoreTerminalPopoutPageUrl({
+    ...terminalPayload,
+    terminalInstanceId: createTerminalInstanceId(),
+  })
 }
 
 function wait(ms: number): Promise<void> {
@@ -468,6 +507,8 @@ type BrowserWebContentsHandle = WebContentsHandle & {
   readonly audible?: boolean
   readonly mediaCapture?: BrowserTabMediaCaptureState
   readonly topEdgeColor?: string | null
+  readonly metadata?: unknown
+  setMetadata?: (metadata: unknown) => boolean
   setHighlighted?: (highlighted: boolean) => boolean
   setAudioMuted?: (muted: boolean) => void
   printOpenPreview?: (options?: { saveAsPdfPath?: string; selectionOnly?: boolean }) => Promise<boolean>
@@ -611,6 +652,7 @@ export type BrowserTab = {
   devToolsOpened: boolean
   favicons: string[]
   topEdgeColor?: string | null
+  metadata?: unknown
 }
 
 type SyncTabsOptions = {
@@ -717,12 +759,19 @@ function browserStatesEqual(left: BrowserState, right: BrowserState): boolean {
 export type BrowserTabNavigationMode = 'push' | 'replace'
 
 export type BrowserTabActionOptions = {
+  focus?: ActiveGuestFocusMode
   tabId?: number | null
   navigationMode?: BrowserTabNavigationMode
 }
 
+export type BrowserTabSelectionOptions = {
+  focus?: ActiveGuestFocusMode
+  focusedCellId?: string | null
+}
+
 const SITE_DETAILS_SETTINGS_URL = 'sol://settings/content/siteDetails?site='
 const LOG_NEWTAB_COMMANDS = import.meta.env.DEV
+const ACTIVE_GUEST_FOCUS_RETRY_DELAYS_MS = [0, 50, 150] as const
 
 function createInitialBrowserState(initialUrl: string): BrowserState {
   return {
@@ -775,6 +824,7 @@ function restoredObservedStateForTab(
     audible: false,
     muted: tab.muted === true,
     mediaCapture: EMPTY_BROWSER_TAB_MEDIA_CAPTURE_STATE,
+    metadata: tab.metadata,
   }
 }
 
@@ -837,6 +887,29 @@ async function resolveTargetUrl(
   return normalizeAddressBarInput(query, isValidAddressBarUrl)
 }
 
+function canReplaceHistoryInPlace(
+  currentRawUrl: string | undefined,
+  targetRawUrl: string,
+): boolean {
+  if (!currentRawUrl) return false
+  try {
+    const currentUrl = new URL(currentRawUrl)
+    const targetUrl = new URL(targetRawUrl)
+    return currentUrl.protocol === targetUrl.protocol && currentUrl.host === targetUrl.host
+  } catch {
+    return false
+  }
+}
+
+function isSolCoreChatInPlaceRouteTransition(
+  currentRawUrl: string | undefined,
+  targetRawUrl: string,
+): boolean {
+  const currentSurface = parseSolCoreExtensionSurfaceUrl(currentRawUrl)
+  const targetSurface = parseSolCoreExtensionSurfaceUrl(targetRawUrl)
+  return currentSurface?.surfaceName === 'chat' && targetSurface?.surfaceName === 'chat'
+}
+
 type LoadedPersistedSnapshot = {
   snapshot: PersistedTabGroupsSnapshot | null
   consumedExplicitRestoreSnapshot: boolean
@@ -849,6 +922,72 @@ function parsePersistedSnapshotValue(value: unknown): PersistedTabGroupsSnapshot
   } catch {
     return null
   }
+}
+
+function runtimeTabIdForPersistedActiveTab(
+  snapshot: PersistedTabGroupsSnapshot | null | undefined,
+  runtimeTabIds: readonly number[],
+): number | null {
+  if (!snapshot?.tabs.length) return null
+  const activeIndex = snapshot.tabs.findIndex((tab) => tab.id === snapshot.activeTabId)
+  return runtimeTabIds[activeIndex >= 0 ? activeIndex : 0] ?? runtimeTabIds[0] ?? null
+}
+
+function runtimeTabSlotNodeFromPersistedLayout(
+  node: BrowserShellPersistedTabLayoutNode,
+  runtimeTabIdByPersistedId: ReadonlyMap<string, number>,
+  emittedRuntimeTabIds: Set<number>,
+): TabSlotsState['slots'][number]['root'] | null {
+  if (node.kind === 'leaf') {
+    const tabId = runtimeTabIdByPersistedId.get(node.tabId)
+    if (typeof tabId !== 'number' || emittedRuntimeTabIds.has(tabId)) return null
+    emittedRuntimeTabIds.add(tabId)
+    return {
+      kind: 'leaf',
+      id: node.id,
+      tabId,
+    }
+  }
+
+  const children = node.children
+    .map((child) => runtimeTabSlotNodeFromPersistedLayout(child, runtimeTabIdByPersistedId, emittedRuntimeTabIds))
+    .filter((child): child is TabSlotsState['slots'][number]['root'] => Boolean(child))
+  if (children.length === 0) return null
+  if (children.length === 1) return children[0]
+  return {
+    kind: 'split',
+    id: node.id,
+    axis: node.axis,
+    children,
+    ...(node.sizes?.length === children.length ? { sizes: [...node.sizes] } : {}),
+  }
+}
+
+function tabSlotsFromPersistedLayout(
+  snapshot: PersistedTabGroupsSnapshot,
+  runtimeTabIds: readonly number[],
+  activeTabId: number | null,
+): TabSlotsState | null {
+  const layout = snapshot.layout
+  if (!layout) return null
+  const runtimeTabIdByPersistedId = new Map(
+    snapshot.tabs
+      .map((tab, index) => [tab.id, runtimeTabIds[index]] as const)
+      .filter((entry): entry is readonly [string, number] => typeof entry[1] === 'number'),
+  )
+  const emittedRuntimeTabIds = new Set<number>()
+  const slots = layout.slots
+    .map((slot) => {
+      const root = runtimeTabSlotNodeFromPersistedLayout(slot.root, runtimeTabIdByPersistedId, emittedRuntimeTabIds)
+      return root ? { id: slot.id, root } : null
+    })
+    .filter((slot): slot is TabSlotsState['slots'][number] => Boolean(slot))
+  if (slots.length === 0) return null
+  return tabSlotsFromTabIds(runtimeTabIds, activeTabId, {
+    slots,
+    activeSlotId: layout.activeSlotId,
+    focusedCellId: layout.focusedCellId,
+  })
 }
 
 function toUserFacingNavigationHistory(
@@ -886,14 +1025,23 @@ function resolvePersistedSnapshotLoadUrls(
   const tabs = snapshot.tabs.map((tab) => {
     const url = resolveInternalPageAlias(tab.url)
     const navigationHistory = resolveNavigationHistoryLoadUrls(tab.navigationHistory)
-    const tabChanged = url !== tab.url || navigationHistory !== tab.navigationHistory
+    const metadata = metadataWithSolCoreSurfaceInstanceForInternalPageUrl(tab.metadata, url)
+    const tabChanged = url !== tab.url ||
+      navigationHistory !== tab.navigationHistory ||
+      metadata !== tab.metadata
     if (!tabChanged) return tab
     changed = true
-    return {
+    const nextTab: PersistedTabEntry = {
       ...tab,
       url,
       ...(navigationHistory ? { navigationHistory } : {}),
     }
+    if (metadata !== undefined) {
+      nextTab.metadata = metadata
+    } else {
+      delete nextTab.metadata
+    }
+    return nextTab
   })
   return changed ? { ...snapshot, tabs } : snapshot
 }
@@ -907,6 +1055,12 @@ function writeLocalTabGroupsSnapshot(snapshot: PersistedTabGroupsSnapshot): void
   }
 }
 
+function consumeInitialTabSessionSnapshot(): PersistedTabGroupsSnapshot | null {
+  if (typeof window === 'undefined') return null
+  if (typeof window.browserShell?.consumeInitialTabSession !== 'function') return null
+  return parsePersistedSnapshotValue(window.browserShell.consumeInitialTabSession())
+}
+
 async function loadPersistedTabGroupsSnapshot(
   explicitRestoreSnapshot: PersistedTabGroupsSnapshot | null,
 ): Promise<LoadedPersistedSnapshot> {
@@ -914,11 +1068,9 @@ async function loadPersistedTabGroupsSnapshot(
     return { snapshot: null, consumedExplicitRestoreSnapshot: false }
   }
 
-  if (typeof window.browserShell?.consumeInitialTabSession === 'function') {
-    const snapshot = parsePersistedSnapshotValue(window.browserShell.consumeInitialTabSession())
-    if (snapshot?.tabs.length) {
-      return { snapshot, consumedExplicitRestoreSnapshot: false }
-    }
+  const initialSnapshot = consumeInitialTabSessionSnapshot()
+  if (initialSnapshot?.tabs.length) {
+    return { snapshot: initialSnapshot, consumedExplicitRestoreSnapshot: false }
   }
 
   const explicitSnapshot = parsePersistedSnapshotValue(explicitRestoreSnapshot)
@@ -1095,6 +1247,7 @@ function tabFromWebContents(
     observedState?.topEdgeColor !== undefined
       ? observedState.topEdgeColor
       : readNativeString(allowNativeRead, () => typed.topEdgeColor, '') || null
+  const metadata = observedState?.metadata ?? readNativeValue(allowNativeRead, () => typed.metadata)
   const url = observedState?.url ?? readNativeString(allowNativeRead, () => webContents.url)
   const title = observedState?.title ?? readNativeString(allowNativeRead, () => webContents.title)
   const loading = observedState?.loading ?? readNativeBoolean(allowNativeRead, () => webContents.loading, false)
@@ -1148,6 +1301,7 @@ function tabFromWebContents(
     devToolsOpened: Boolean(observedState?.devToolsOpened ?? readNativeBoolean(allowNativeRead, () => typed.devToolsOpened, false)),
     favicons,
     topEdgeColor,
+    metadata,
   }
 }
 
@@ -1165,6 +1319,12 @@ function hasWebContentsNamespace(): boolean {
     typeof namespace.fromId === 'function' &&
     typeof namespace.restoreWindowSession === 'function' &&
     typeof namespace.onCurrentWindowChanged === 'function' &&
+    typeof namespace.onCurrentWindowLayoutChanged === 'function' &&
+    typeof namespace.getTabLayoutSnapshot === 'function' &&
+    typeof namespace.setTabLayoutSnapshot === 'function' &&
+    typeof namespace.splitTabs === 'function' &&
+    typeof namespace.unsplitTab === 'function' &&
+    typeof namespace.setSplitSizes === 'function' &&
     typeof namespace.getTabGroups === 'function' &&
     typeof namespace.updateTabGroup === 'function' &&
     typeof namespace.moveTabGroup === 'function'
@@ -1177,6 +1337,23 @@ function getWebContentsNamespace(): ElectronWebContentsNamespace {
     throw new Error('[browser-shell] required fork tab APIs are not available')
   }
   return namespace
+}
+
+function getNativeTabLayout(anchor?: BrowserShellElectronWebContentsRef | null): TabSlotsState {
+  return readNativeTabLayout(getWebContentsNamespace(), anchor)
+}
+
+function getNativeTabLayoutSnapshot(
+  anchor?: BrowserShellElectronWebContentsRef | null,
+): NativeTabLayoutSnapshot {
+  return readNativeTabLayoutSnapshot(getWebContentsNamespace(), anchor)
+}
+
+function setNativeTabLayoutSnapshot(
+  layout: TabSlotsState,
+  anchor?: BrowserShellElectronWebContentsRef | null,
+): NativeTabLayoutSnapshot {
+  return writeNativeTabLayoutSnapshot(getWebContentsNamespace(), layout, anchor)
 }
 
 function syncRestoredPinnedStateToHandles(
@@ -1208,108 +1385,6 @@ function siteDetailsSettingsUrlFor(currentUrl: string | undefined): string {
   }
 }
 
-function postToInternalPage(
-  webContents: WebContentsHandle,
-  channel: string,
-  payload: unknown,
-): void {
-  const typed = webContents as BrowserWebContentsHandle
-  const postMessage = typed.internalPages?.postMessage ?? typed.internalPages?.send
-  if (postMessage) {
-    postMessage.call(typed.internalPages, channel, payload)
-    return
-  }
-  typed.sendToInternalPage?.(channel, payload)
-}
-
-function isDownloadsInternalPageInfo(info: unknown): boolean {
-  const page = info as { path?: unknown; pattern?: unknown; url?: unknown } | null
-  return page?.path === '/downloads' ||
-    page?.pattern === '/downloads' ||
-    (typeof page?.url === 'string' && isDownloadsUrl(page.url))
-}
-
-function isLegacyDownloadsFallbackPage(webContents: WebContentsHandle): boolean {
-  const typed = webContents as BrowserWebContentsHandle
-  if (isDownloadsInternalPageInfo(typed.internalPages?.getInfo?.())) return true
-  return isDownloadsUrl(webContents.url || '')
-}
-
-function postDownloadsListToInternalPage(webContents: WebContentsHandle): void {
-  const requestId = `host-refresh-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  void window.browserShell.downloads.list().then((downloads) => {
-    postToInternalPage(webContents, 'downloads:list-response', { requestId, downloads })
-  })
-}
-
-function installDownloadsActionFallback(webContents: WebContentsHandle): () => void {
-  const typed = webContents as BrowserWebContentsHandle
-  if (typeof typed.executeJavaScript !== 'function') return () => {}
-  const executeJavaScript = typed.executeJavaScript.bind(typed)
-
-  void executeJavaScript(`
-    (() => {
-      if (window.__browserShellDownloadsActionFallbackInstalled) return true;
-      window.__browserShellDownloadsActionFallbackInstalled = true;
-      window.__browserShellDownloadsActionQueue = [];
-      document.addEventListener('click', (event) => {
-        const target = event.target && event.target.closest
-          ? event.target.closest('[data-download-action]')
-          : null;
-        if (!target) return;
-        const action = target.getAttribute('data-download-action');
-        if (!action) return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        window.__browserShellDownloadsActionQueue.push({
-          action,
-          id: target.getAttribute('data-download-id') || '',
-        });
-      }, true);
-      return true;
-    })()
-  `).catch(() => {})
-
-  const drain = () => {
-    void executeJavaScript<Array<{ action: string; id: string }>>(`
-      (() => {
-        const queue = Array.isArray(window.__browserShellDownloadsActionQueue)
-          ? window.__browserShellDownloadsActionQueue
-          : [];
-        window.__browserShellDownloadsActionQueue = [];
-        return queue;
-      })()
-    `).then((actions) => {
-      for (const entry of actions ?? []) {
-        const id = String(entry?.id ?? '')
-        switch (entry?.action) {
-          case 'clear':
-            void window.browserShell.downloads.clear().then(() => {
-              postToInternalPage(webContents, 'downloads:cleared', {})
-            })
-            break
-          case 'remove':
-            void window.browserShell.downloads.remove(id).then(({ success }) => {
-              postToInternalPage(webContents, 'downloads:removed', { id, success })
-            })
-            break
-          case 'open':
-            void window.browserShell.downloads.open(id)
-            break
-          case 'show-in-folder':
-            void window.browserShell.downloads.showInFolder(id)
-            break
-        }
-      }
-    }).catch(() => {})
-  }
-
-  const intervalId = window.setInterval(drain, 100)
-  return () => {
-    window.clearInterval(intervalId)
-  }
-}
-
 export function useContentViewRuntime(options: {
   initialUrl: string
   partition?: string
@@ -1319,6 +1394,7 @@ export function useContentViewRuntime(options: {
   allowChromeHistory?: boolean
   allowChromeSettings?: boolean
   allowChromeWebUI?: boolean
+  closeWindowOnLastTab?: boolean
   restoreSnapshot?: PersistedTabGroupsSnapshot | null
   onRestoreSnapshotConsumed?: () => void
   getTabChatRestoreMetadata?: (tab: BrowserTab) => PersistedTabChatRestoreMetadata | null | undefined
@@ -1332,6 +1408,7 @@ export function useContentViewRuntime(options: {
     allowChromeHistory = true,
     allowChromeSettings = true,
     allowChromeWebUI = true,
+    closeWindowOnLastTab = false,
     restoreSnapshot = null,
     onRestoreSnapshotConsumed,
     getTabChatRestoreMetadata,
@@ -1358,7 +1435,16 @@ export function useContentViewRuntime(options: {
   const newtabCommandStateRef = React.useRef<NewtabCommandHandlerState>({
     lastInternalPageMessage: null,
     handledCommandUrls: new Set(),
+    handledDefaultBrowserRequestIds: new Set(),
   })
+  const closeBrowserTabFromInternalPageRef = React.useRef<((tabId: number) => void) | null>(null)
+  const closingTabIdsRef = React.useRef<Set<number>>(new Set())
+  const [terminalShortcutFocusTabId, setTerminalShortcutFocusTabId] = React.useState<number | null>(null)
+  const terminalShortcutFocusTabIdRef = React.useRef<number | null>(null)
+  terminalShortcutFocusTabIdRef.current = terminalShortcutFocusTabId
+  const openUrlInSplitRef = React.useRef<(
+    (url: string, options?: { anchorTabId?: number | null }) => Promise<number | null>
+  ) | null>(null)
   const didAttemptRestoreRef = React.useRef(false)
   const restoreInFlightRef = React.useRef(false)
   const hostedPrintPreviewIdsRef = React.useRef<Set<number>>(new Set())
@@ -1366,7 +1452,10 @@ export function useContentViewRuntime(options: {
   const [activeTabId, setActiveTabId] = React.useState<number | null>(null)
   const activeTabIdRef = React.useRef<number | null>(null)
   activeTabIdRef.current = activeTabId
+  const pendingActiveTabIntentRef = React.useRef<PendingActiveTabIntent | null>(null)
+  const tabSlotsRef = React.useRef<TabSlotsState>(EMPTY_TAB_SLOTS)
   const [tabSlots, setTabSlots] = React.useState<TabSlotsState>(EMPTY_TAB_SLOTS)
+  tabSlotsRef.current = tabSlots
   const [tabGroups, setTabGroups] = React.useState<TabGroup[]>([])
   const [pinnedTabIds, setPinnedTabIds] = React.useState<number[]>([])
   const pinnedTabIdSetRef = React.useRef<ReadonlySet<number>>(new Set())
@@ -1377,8 +1466,130 @@ export function useContentViewRuntime(options: {
   const [tabDisplayMetadataVersion, setTabDisplayMetadataVersion] = React.useState(0)
   const previousManagerSnapshotRef = React.useRef<TabManagerSnapshot | null>(null)
   const backgroundManagerSnapshotSyncTimerRef = React.useRef<number | null>(null)
+  const nativeLayoutChangeSyncTimerRef = React.useRef<number | null>(null)
   const nativeHighlightSyncTimerRef = React.useRef<number | null>(null)
   const activeSwitchSyncQuietUntilMsRef = React.useRef(0)
+  const splitLayoutMutationQuietUntilMsRef = React.useRef(0)
+  const acceptedNativeLayoutRevisionRef = React.useRef(0)
+  const activeGuestFocusRequestIdRef = React.useRef(0)
+  const activeGuestFocusTimerIdsRef = React.useRef<number[]>([])
+  const observedActiveTabUrlByIdRef = React.useRef(new Map<number, string>())
+
+  const markPendingActiveTabIntent = React.useCallback((targetTabId: number) => {
+    const nowMs = window.performance.now()
+    const expiresAtMs = nowMs + ACTIVE_SWITCH_SYNC_QUIET_MS
+    pendingActiveTabIntentRef.current = {
+      targetTabId,
+      expiresAtMs,
+    }
+    activeSwitchSyncQuietUntilMsRef.current = Math.max(
+      activeSwitchSyncQuietUntilMsRef.current,
+      expiresAtMs,
+    )
+  }, [])
+
+  const clearPendingActiveTabIntent = React.useCallback((targetTabId: number) => {
+    if (pendingActiveTabIntentRef.current?.targetTabId === targetTabId) {
+      pendingActiveTabIntentRef.current = null
+    }
+  }, [])
+
+  const clearScheduledActiveGuestFocus = React.useCallback(() => {
+    for (const timerId of activeGuestFocusTimerIdsRef.current) {
+      window.clearTimeout(timerId)
+    }
+    activeGuestFocusTimerIdsRef.current = []
+  }, [])
+
+  const tryFocusActiveContentView = React.useCallback(
+    (request: {
+      reason: ActiveGuestFocusReason
+      requestId: number
+      targetTabId?: number | null
+      targetUrl?: string | null
+    }) => {
+      if (request.requestId !== activeGuestFocusRequestIdRef.current) return false
+
+      const activeTabIdNow = activeTabIdRef.current
+      if (
+        typeof request.targetTabId === 'number' &&
+        activeTabIdNow !== request.targetTabId
+      ) {
+        recordBenchmarkEvent('activeGuestFocus.cancelled', {
+          activeTabId: activeTabIdNow,
+          reason: request.reason,
+          targetTabId: request.targetTabId,
+          targetUrl: request.targetUrl ?? null,
+        })
+        return true
+      }
+
+      const activeContentView = activeContentViewRegistry.getActive()
+      const focusedGuest = focusTerminalContentView(
+        activeContentView,
+        request.targetUrl,
+        { expectedWebContentsId: request.targetTabId ?? activeTabIdNow },
+      ) || focusContentViewGuest(activeContentView)
+      recordBenchmarkEvent('activeGuestFocus.attempt', {
+        activeTabId: activeTabIdNow,
+        focusedGuest,
+        hasContentView: Boolean(activeContentView),
+        reason: request.reason,
+        targetTabId: request.targetTabId ?? null,
+        targetUrl: request.targetUrl ?? null,
+      })
+      return focusedGuest
+    },
+    [activeContentViewRegistry],
+  )
+
+  const scheduleActiveContentViewFocus = React.useCallback(
+    (request: {
+      focusMode?: ActiveGuestFocusMode
+      reason: ActiveGuestFocusReason
+      targetTabId?: number | null
+      targetUrl?: string | null
+    }) => {
+      const activeTabIdNow = activeTabIdRef.current
+      activeGuestFocusRequestIdRef.current += 1
+      const requestId = activeGuestFocusRequestIdRef.current
+      clearScheduledActiveGuestFocus()
+
+      if (!shouldFocusActiveGuest({
+        activeTabId: activeTabIdNow,
+        focusMode: request.focusMode,
+        targetTabId: request.targetTabId,
+        targetUrl: request.targetUrl,
+      })) {
+        recordBenchmarkEvent('activeGuestFocus.skipped', {
+          activeTabId: activeTabIdNow,
+          focusMode: request.focusMode ?? null,
+          reason: request.reason,
+          targetTabId: request.targetTabId ?? null,
+          targetUrl: request.targetUrl ?? null,
+        })
+        return
+      }
+
+      for (const delayMs of ACTIVE_GUEST_FOCUS_RETRY_DELAYS_MS) {
+        const timerId = window.setTimeout(() => {
+          const completed = tryFocusActiveContentView({
+            reason: request.reason,
+            requestId,
+            targetTabId: request.targetTabId,
+            targetUrl: request.targetUrl,
+          })
+          if (completed) {
+            clearScheduledActiveGuestFocus()
+          }
+        }, delayMs)
+        activeGuestFocusTimerIdsRef.current.push(timerId)
+      }
+    },
+    [clearScheduledActiveGuestFocus, tryFocusActiveContentView],
+  )
+
+  React.useEffect(() => clearScheduledActiveGuestFocus, [clearScheduledActiveGuestFocus])
 
   const managerConfig = {
     allowChromeHistory,
@@ -1404,6 +1615,17 @@ export function useContentViewRuntime(options: {
   }, [initialUrl, manager])
 
   const managerSnapshot = useTabManagerSnapshot(manager)
+  const hasManagedAnyTabRef = React.useRef(false)
+
+  React.useEffect(() => {
+    if (!closeWindowOnLastTab) return
+    if (managerSnapshot.tabs.length > 0) {
+      hasManagedAnyTabRef.current = true
+      return
+    }
+    if (!hasManagedAnyTabRef.current) return
+    window.close()
+  }, [closeWindowOnLastTab, managerSnapshot.tabs.length])
 
   const getActiveWebContents = React.useCallback(() => {
     const id = activeTabId
@@ -1457,11 +1679,19 @@ export function useContentViewRuntime(options: {
       const previousActiveTabId = activeTabIdRef.current
       const requestedActiveId =
         activeTabIdOverride !== undefined ? activeTabIdOverride : previousActiveTabId
+      const handleIds = handles.map((handle) => handle.id)
+      const pendingActiveTargetId = targetActiveTabIdForPendingIntent(
+        pendingActiveTabIntentRef.current,
+        handleIds,
+        syncStartedAtMs,
+      )
       const currentActiveId =
-        requestedActiveId !== null && handles.some((wc) => wc.id === requestedActiveId)
+        pendingActiveTargetId ??
+        (requestedActiveId !== null && handleIds.includes(requestedActiveId)
           ? requestedActiveId
-          : handles[0]?.id ?? null
+          : handles[0]?.id ?? null)
       if (currentActiveId !== previousActiveTabId) {
+        activeTabIdRef.current = currentActiveId
         setActiveTabId(currentActiveId)
         schedulePostInteractionNativeHighlightSync('sync-tabs-active-change-native-highlight-idle')
       }
@@ -1498,16 +1728,20 @@ export function useContentViewRuntime(options: {
         forkPinnedTabIds.some((tabId, index) => tabId !== currentPinnedTabIds[index])
       ) {
         pinnedTabIdSetRef.current = new Set(forkPinnedTabIds)
-        setPinnedTabIds(forkPinnedTabIds)
+          setPinnedTabIds(forkPinnedTabIds)
       }
-      setTabSlots((prev) =>
+      const orderedTabIds = orderedTabs.map((tab) => tab.tabId)
+            setTabSlots((prev) =>
         benchmarkTime(
           'syncTabs.setTabSlots.reducer',
-          () => tabSlotsFromTabIds(
-            orderedTabs.map((tab) => tab.tabId),
-            currentActiveId,
-            prev,
-          ),
+          () => {
+            const next = tabSlotsFromTabIds(
+              orderedTabIds,
+              currentActiveId,
+              prev,
+            )
+            return next
+          },
           { activeTabId: currentActiveId, tabCount: orderedTabs.length },
         ),
       )
@@ -1558,7 +1792,7 @@ export function useContentViewRuntime(options: {
         { activeTabId: currentActiveId, tabCount: orderedTabs.length },
       )
     },
-    [manager, runNativeHighlightSync, schedulePostInteractionNativeHighlightSync],
+    [manager, runNativeHighlightSync, schedulePostInteractionNativeHighlightSync, setTabSlots],
   )
   const syncTabsRef = React.useRef(syncTabs)
   syncTabsRef.current = syncTabs
@@ -1572,6 +1806,28 @@ export function useContentViewRuntime(options: {
       syncTabsRef.current({}, undefined, syncOptions)
     }, delayMs)
   }, [])
+
+  const scheduleDeferredNativeLayoutSync = React.useCallback((delayMs: number) => {
+    if (nativeLayoutChangeSyncTimerRef.current !== null) {
+      window.clearTimeout(nativeLayoutChangeSyncTimerRef.current)
+    }
+    nativeLayoutChangeSyncTimerRef.current = window.setTimeout(() => {
+      nativeLayoutChangeSyncTimerRef.current = null
+      const snapshot = getNativeTabLayoutSnapshot(activeTabIdRef.current)
+      const decision = evaluateNativeTabLayoutEvent({
+        currentLayout: tabSlotsRef.current,
+        nextLayout: snapshot.layout,
+        eventRevision: snapshot.revision,
+        acceptedRevision: acceptedNativeLayoutRevisionRef.current,
+      })
+      if (decision.status === 'stale') {
+                return
+      }
+      acceptedNativeLayoutRevisionRef.current = decision.nextAcceptedRevision
+            if (!decision.wouldChangeState) return
+      setTabSlots(snapshot.layout)
+    }, delayMs)
+  }, [setTabSlots])
 
   const hostPrintPreviewSurface = React.useCallback(
     async (
@@ -1641,7 +1897,7 @@ export function useContentViewRuntime(options: {
         return false
       }
     },
-    [manager, syncTabs],
+    [manager, setTabSlots, syncTabs],
   )
 
   const setTabDisplayMetadata = React.useCallback((
@@ -1719,7 +1975,7 @@ export function useContentViewRuntime(options: {
       }
       syncTabs()
     },
-    [manager, reorderManagerToTabIds, syncTabs, tabSlots],
+    [manager, reorderManagerToTabIds, setTabSlots, syncTabs, tabSlots],
   )
 
   const reorderTabBlock = React.useCallback(
@@ -1739,7 +1995,7 @@ export function useContentViewRuntime(options: {
       setTabGroups((prev) => pruneTabGroups(prev, nextOrder))
       syncTabs()
     },
-    [manager, reorderManagerToTabIds, syncTabs],
+    [manager, reorderManagerToTabIds, setTabSlots, syncTabs],
   )
 
   const reorderTabGroup = React.useCallback(
@@ -1800,7 +2056,7 @@ export function useContentViewRuntime(options: {
       setTabGroups((prev) => pruneTabGroups(prev, nextOrder))
       syncTabs()
     },
-    [manager, reorderManagerToTabIds, syncTabs, tabGroups],
+    [manager, reorderManagerToTabIds, setTabSlots, syncTabs, tabGroups],
   )
 
   const moveTabToSidebarSlot = React.useCallback(
@@ -1872,7 +2128,7 @@ export function useContentViewRuntime(options: {
       })
       syncTabs()
     },
-    [manager, reorderManagerToTabIds, syncTabs, tabGroups],
+    [manager, reorderManagerToTabIds, setTabSlots, syncTabs, tabGroups],
   )
 
   const captureActiveTab = React.useCallback(async () => {
@@ -1963,13 +2219,24 @@ export function useContentViewRuntime(options: {
       syncImmediately &&
       !structuralSyncChange &&
       nowMs < activeSwitchSyncQuietUntilMsRef.current
+    const insideSplitLayoutMutationQuietWindow =
+      syncImmediately &&
+      nowMs < splitLayoutMutationQuietUntilMsRef.current
 
-    if (!syncImmediately || insideActiveSwitchQuietWindow) {
-      const delayMs = insideActiveSwitchQuietWindow
-        ? Math.max(BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS, activeSwitchSyncQuietUntilMsRef.current - nowMs)
+    if (!syncImmediately || insideActiveSwitchQuietWindow || insideSplitLayoutMutationQuietWindow) {
+      const quietUntilMs = insideSplitLayoutMutationQuietWindow
+        ? splitLayoutMutationQuietUntilMsRef.current
+        : activeSwitchSyncQuietUntilMsRef.current
+      const delayMs = insideActiveSwitchQuietWindow || insideSplitLayoutMutationQuietWindow
+        ? Math.max(BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS, quietUntilMs - nowMs)
         : BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS
-      scheduleDeferredSyncTabs(delayMs, {
-        reason: insideActiveSwitchQuietWindow ? 'active-switch-quiet-window' : 'background-manager-snapshot',
+      const reason = insideSplitLayoutMutationQuietWindow
+        ? 'split-layout-mutation-quiet-window'
+        : insideActiveSwitchQuietWindow
+          ? 'active-switch-quiet-window'
+          : 'background-manager-snapshot'
+            scheduleDeferredSyncTabs(delayMs, {
+        reason,
         syncNativeHighlight: false,
       })
       return undefined
@@ -1992,6 +2259,10 @@ export function useContentViewRuntime(options: {
         window.clearTimeout(backgroundManagerSnapshotSyncTimerRef.current)
         backgroundManagerSnapshotSyncTimerRef.current = null
       }
+      if (nativeLayoutChangeSyncTimerRef.current !== null) {
+        window.clearTimeout(nativeLayoutChangeSyncTimerRef.current)
+        nativeLayoutChangeSyncTimerRef.current = null
+      }
       if (nativeHighlightSyncTimerRef.current !== null) {
         window.clearTimeout(nativeHighlightSyncTimerRef.current)
         nativeHighlightSyncTimerRef.current = null
@@ -2004,16 +2275,18 @@ export function useContentViewRuntime(options: {
       const activate = disposition !== 'background-tab'
       const activeId = activate ? webContents.id : activeTabId
       if (activate) {
+        markPendingActiveTabIntent(webContents.id)
+        activeTabIdRef.current = webContents.id
         setActiveTabId(webContents.id)
       }
-      setTabSlots((prev) => {
-        const next = tabSlotsFromTabIds(
-          manager.list().map((handle) => handle.id),
-          activeId,
-          prev,
-        )
-        return activate ? setActiveTabSlot(next, webContents.id) : next
-      })
+      const nextLayout = tabSlotsFromTabIds(
+        manager.list().map((handle) => handle.id),
+        activeId,
+        tabSlotsRef.current,
+      )
+      const activeLayout = activate ? setActiveTabSlot(nextLayout, webContents.id) : nextLayout
+      tabSlotsRef.current = activeLayout
+      setTabSlots(activeLayout)
       syncTabs({}, activeId)
       for (const listener of popupOpenListenersRef.current) {
         listener({
@@ -2027,7 +2300,7 @@ export function useContentViewRuntime(options: {
     return () => {
       manager.setPopupOpenHandler(null)
     }
-  }, [activeTabId, manager, syncTabs])
+  }, [activeTabId, manager, markPendingActiveTabIntent, setTabSlots, syncTabs])
 
   React.useEffect(() => {
     const maybeHostPrintPreview = (handle: WebContentsHandle) => {
@@ -2113,11 +2386,17 @@ export function useContentViewRuntime(options: {
     const nativeWindowHandles = getCurrentWindowWebContentsHandles()
     if (nativeWindowHandles && nativeWindowHandles.length > 0) {
       didAttemptRestoreRef.current = true
-      const explicitSnapshot = parsePersistedSnapshotValue(restoreSnapshot)
-      const explicitActiveIndex = explicitSnapshot?.activeTabIndex ?? 0
+      const initialSnapshot = consumeInitialTabSessionSnapshot()
+      const rawExplicitSnapshot = initialSnapshot ?? parsePersistedSnapshotValue(restoreSnapshot)
+      const explicitSnapshot = rawExplicitSnapshot
+        ? resolvePersistedSnapshotLoadUrls(rawExplicitSnapshot)
+        : null
+      const explicitActiveIndex = explicitSnapshot?.tabs.findIndex((tab) => tab.id === explicitSnapshot.activeTabId) ?? 0
+      const normalizedExplicitActiveIndex = explicitActiveIndex >= 0 ? explicitActiveIndex : 0
       logSidebarDragDebug('restore:adopt-native-handles:start', {
-        explicitActiveIndex,
+        explicitActiveIndex: normalizedExplicitActiveIndex,
         explicitGroupCount: explicitSnapshot?.groups.length ?? 0,
+        explicitSnapshotSource: initialSnapshot ? 'initial-argument' : explicitSnapshot ? 'restore-prop' : 'none',
         explicitTabCount: explicitSnapshot?.tabs.length ?? 0,
         managerSizeBefore: manager.size(),
         nativeHandleIds: summarizeRuntimeTabIds(nativeWindowHandles.map((handle) => handle.id)),
@@ -2132,9 +2411,17 @@ export function useContentViewRuntime(options: {
       manager.batch(() => {
         for (const [index, handle] of nativeWindowHandles.entries()) {
           const tab = explicitSnapshot?.tabs[index]
+          if (tab?.metadata !== undefined) {
+            try {
+              const browserHandle = handle as BrowserWebContentsHandle
+              browserHandle.setMetadata?.(tab.metadata)
+            } catch {
+              // Best-effort native metadata backfill for precreated restored tabs.
+            }
+          }
           manager.adopt(handle, {
             initialObservedState: tab
-              ? restoredObservedStateForTab(tab, handle.id, index === explicitActiveIndex)
+              ? restoredObservedStateForTab(tab, handle.id, index === normalizedExplicitActiveIndex)
               : undefined,
             seedFromNative: !tab,
           })
@@ -2142,29 +2429,45 @@ export function useContentViewRuntime(options: {
         manager.reorderLocal(nativeWindowHandles)
       })
       const restoredIds = nativeWindowHandles.map((handle) => handle.id)
-      if (explicitSnapshot?.tabs.length) {
-        onRestoredTabSnapshotEntries?.(restoredIds.map((tabId, index) => {
-          const chat = explicitSnapshot.tabs[index]?.chat
-          return chat ? { tabId, chat } : { tabId }
-        }))
-      }
+      onRestoredTabSnapshotEntries?.(restoredIds.map((tabId, index) => {
+        const handle = nativeWindowHandles[index]
+        const observedState = handle ? manager.observedState(handle) : undefined
+        const chat = chatRestoreMetadataFromNativeMetadata(
+          explicitSnapshot?.tabs[index]?.metadata ??
+          observedState?.metadata ??
+          (handle as BrowserWebContentsHandle | undefined)?.metadata,
+        )
+        return chat ? { tabId, chat } : { tabId }
+      }))
       const nativeHighlightedActiveId =
         nativeWindowHandles.find((handle) => (handle as BrowserWebContentsHandle).highlighted)?.id ??
         nativeWindowHandles[0].id
       const restoredActiveId = explicitSnapshot?.tabs.length
-        ? restoredIds[explicitSnapshot.activeTabIndex ?? 0] ?? restoredIds[0]
+        ? runtimeTabIdForPersistedActiveTab(explicitSnapshot, restoredIds) ?? restoredIds[0]
         : nativeHighlightedActiveId
       setActiveTabId(restoredActiveId)
-      setTabSlots((prev) =>
-        tabSlotsFromTabIds(
-          restoredIds,
-          restoredActiveId,
-          prev,
-        ),
+      const restoredLayout = explicitSnapshot
+        ? tabSlotsFromPersistedLayout(explicitSnapshot, restoredIds, restoredActiveId)
+        : null
+      const nativeLayoutSnapshot = restoredLayout
+        ? setNativeTabLayoutSnapshot(restoredLayout, nativeWindowHandles[0])
+        : getNativeTabLayoutSnapshot(nativeWindowHandles[0])
+      acceptedNativeLayoutRevisionRef.current = Math.max(
+        acceptedNativeLayoutRevisionRef.current,
+        nativeLayoutSnapshot.revision,
       )
+      if (restoredLayout) {
+        setTabSlots(nativeLayoutSnapshot.layout)
+      } else {
+        setTabSlots(nativeLayoutSnapshot.layout)
+      }
       const restoredPinnedTabIds = explicitSnapshot?.tabs.length
         ? restorePinnedTabIdsFromSnapshot(explicitSnapshot, restoredIds)
-        : []
+        : nativeWindowHandles
+          .filter((handle) =>
+            manager.observedState(handle)?.pinned === true ||
+            (handle as BrowserWebContentsHandle).pinned === true)
+          .map((handle) => handle.id)
       syncRestoredPinnedStateToHandles(nativeWindowHandles, restoredPinnedTabIds, manager)
       pinnedTabIdSetRef.current = new Set(restoredPinnedTabIds)
       setPinnedTabIds(restoredPinnedTabIds)
@@ -2226,7 +2529,6 @@ export function useContentViewRuntime(options: {
           syncTabs({}, wc.id)
           return
         }
-        const activeIndex = snapshot.activeTabIndex ?? 0
         const restored = getWebContentsNamespace().restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot), {
           partition: manager.partition,
           allowPopups: true,
@@ -2235,6 +2537,7 @@ export function useContentViewRuntime(options: {
           allowChromeWebUI,
           browserName: manager.browserName,
           browserLogo: manager.browserLogo,
+          webPreferences: SOL_CONTENT_WEB_PREFERENCES,
           preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
           maxTabs: snapshot.tabs.length,
         })
@@ -2249,7 +2552,7 @@ export function useContentViewRuntime(options: {
                 ? restoredObservedStateForTab(
                     tab,
                     handle.id,
-                    index === (restored.activeIndex ?? activeIndex),
+                    index === restored.activeIndex,
                   )
                 : undefined,
               seedFromNative: false,
@@ -2262,13 +2565,13 @@ export function useContentViewRuntime(options: {
         }
         const restoredIds = restored.handles.map((handle) => handle.id)
         onRestoredTabSnapshotEntries?.(restoredIds.map((tabId, index) => {
-          const chat = snapshot.tabs[index]?.chat
+          const chat = chatRestoreMetadataFromNativeMetadata(snapshot.tabs[index]?.metadata)
           return chat ? { tabId, chat } : { tabId }
         }))
         const restoredActiveId =
           restored.active?.id ??
           restoredIds[restored.activeIndex] ??
-          restoredIds[activeIndex] ??
+          runtimeTabIdForPersistedActiveTab(snapshot, restoredIds) ??
           restoredIds[0] ??
           null
         if (restoredActiveId !== null) {
@@ -2293,9 +2596,7 @@ export function useContentViewRuntime(options: {
               }
             : group
         }))
-        setTabSlots((prev) =>
-          tabSlotsFromTabIds(restoredIds, restoredActiveId, prev),
-        )
+        setTabSlots(cloneTabSlotsState(restored.layout as TabSlotsState))
         if (result.consumedExplicitRestoreSnapshot) {
           onRestoreSnapshotConsumed?.()
         }
@@ -2316,7 +2617,45 @@ export function useContentViewRuntime(options: {
     setActiveTabId(wc.id)
     syncTabs({}, wc.id)
     return undefined
-  }, [allowChromeHistory, allowChromeSettings, allowChromeWebUI, enabled, initialUrl, manager, offTheRecord, onRestoreSnapshotConsumed, onRestoredTabSnapshotEntries, restoreSnapshot, syncTabs, webContentsReady])
+  }, [allowChromeHistory, allowChromeSettings, allowChromeWebUI, enabled, initialUrl, manager, offTheRecord, onRestoreSnapshotConsumed, onRestoredTabSnapshotEntries, restoreSnapshot, setTabSlots, syncTabs, webContentsReady])
+
+  const promoteTabToFullscreenSlot = React.useCallback((tabId: number) => {
+    const orderedTabIds = manager.list().map((handle) => handle.id)
+        if (!orderedTabIds.includes(tabId)) {
+            return
+    }
+    setTabSlots((prev) => {
+      const removed = removeTabFromSlots(prev, tabId, { closeEmptyWindow: false }).state
+      const next = setActiveTabSlot(
+        tabSlotsFromTabIds(
+          orderedTabIds,
+          tabId,
+          removed,
+        ),
+        tabId,
+      )
+            return next
+    })
+    setActiveTabId(tabId)
+    syncTabs({}, tabId)
+  }, [manager, setTabSlots, syncTabs])
+
+  const openUrlInActiveTab = React.useCallback((
+    activeWebContents: WebContentsHandle,
+    url: string,
+    options?: { fullscreen?: boolean },
+  ) => {
+    if (options?.fullscreen) {
+      promoteTabToFullscreenSlot(activeWebContents.id)
+    }
+    const loadTarget = resolveInternalPageAlias(url)
+    activeWebContents.loadURL(loadTarget)
+    scheduleActiveContentViewFocus({
+      reason: 'active-tab-navigation',
+      targetTabId: activeWebContents.id,
+      targetUrl: loadTarget,
+    })
+  }, [promoteTabToFullscreenSlot, scheduleActiveContentViewFocus])
 
   // Build the newtab command handler bound to a contentview. The handler is
   // cheap to create and shares state via `newtabCommandStateRef`, so the two
@@ -2328,7 +2667,19 @@ export function useContentViewRuntime(options: {
       createNewtabCommandHandlers({
         activeWebContents,
         state: newtabCommandStateRef.current,
-        onOpenUrl: (url) => activeWebContents.loadURL(resolveInternalPageAlias(url)),
+        onOpenUrl: (url, options) => openUrlInActiveTab(activeWebContents, url, options),
+        onOpenUrlInSplit: (url) => {
+          void openUrlInSplitRef.current?.(url, { anchorTabId: activeWebContents.id })
+        },
+        onCloseBrowserTab: ({ browserTabId }) => {
+          closeBrowserTabFromInternalPageRef.current?.(browserTabId)
+        },
+        onTerminalFocusChanged: ({ browserTabId, focused }) => {
+          setTerminalShortcutFocusTabId((current) => {
+            if (focused) return browserTabId
+            return current === browserTabId ? null : current
+          })
+        },
         onStartChat: dispatchNewtabStartChat,
         onAttachFiles: dispatchNewtabAttachFiles,
         onAttachProject: dispatchNewtabAttachProject,
@@ -2338,7 +2689,7 @@ export function useContentViewRuntime(options: {
         onSetDefaultBrowser: () => window.browserShell.setDefaultBrowser(),
         onReady: dispatchNewtabReady,
       }),
-    [],
+    [openUrlInActiveTab],
   )
 
   const clearActiveContentViewCommandListeners = React.useCallback(() => {
@@ -2418,22 +2769,42 @@ export function useContentViewRuntime(options: {
   ])
 
   React.useEffect(() => {
-    const activeWebContents = getActiveWebContents()
-    if (!activeWebContents) return
     let disposed = false
-    let unsubscribeNewtabCommands = () => {}
-    const newtabCommands = buildNewtabCommands(activeWebContents)
+    const pending = new Set<WebContentsHandle>()
+    const unsubscribers = new Map<WebContentsHandle, () => void>()
 
-    void newtabCommands.subscribe().then((unsubscribe) => {
-      if (disposed) return
-      unsubscribeNewtabCommands = unsubscribe
-    })
+    const subscribeWebContents = (webContents: WebContentsHandle) => {
+      if (pending.has(webContents) || unsubscribers.has(webContents)) return
+      pending.add(webContents)
+      const newtabCommands = buildNewtabCommands(webContents)
+      void newtabCommands.subscribe().then((unsubscribe) => {
+        pending.delete(webContents)
+        if (disposed || !manager.has(webContents)) {
+          unsubscribe()
+          return
+        }
+        unsubscribers.set(webContents, unsubscribe)
+      })
+    }
+
+    const unsubscribeWebContents = (webContents: WebContentsHandle) => {
+      pending.delete(webContents)
+      unsubscribers.get(webContents)?.()
+      unsubscribers.delete(webContents)
+    }
+
+    for (const webContents of manager.list()) subscribeWebContents(webContents)
+    const offTabAdded = manager.onTabAdded(subscribeWebContents)
+    const offTabRemoved = manager.onTabRemoved(unsubscribeWebContents)
 
     return () => {
       disposed = true
-      unsubscribeNewtabCommands()
+      offTabAdded()
+      offTabRemoved()
+      for (const unsubscribe of unsubscribers.values()) unsubscribe()
+      unsubscribers.clear()
     }
-  }, [activeTabId, buildNewtabCommands, getActiveWebContents])
+  }, [buildNewtabCommands, manager])
 
   const consumePendingTearOutAdoption = React.useCallback(async () => {
     if (!webContentsReady) return
@@ -2547,7 +2918,8 @@ export function useContentViewRuntime(options: {
 
     const adoption = adoptPendingTearOutTab({
       activeTabId,
-      lookupWebContentsById: (webContentsId) => getWebContentsNamespace().fromId(webContentsId),
+      lookupWebContentsById: (webContentsId) =>
+        getWebContentsNamespace().fromId(webContentsId, { adopt: true }),
       manager,
       pending,
     })
@@ -2568,7 +2940,7 @@ export function useContentViewRuntime(options: {
     )
     syncTabs({}, adoption.nextActiveTabId)
     await window.browserShell.markTabTearOutTargetAdopted({ previewSessionId: pending.previewSessionId })
-  }, [activeTabId, initialUrl, manager, syncTabs, tabGroups, webContentsReady])
+  }, [activeTabId, initialUrl, manager, setTabSlots, syncTabs, tabGroups, webContentsReady])
 
   React.useEffect(() => {
     if (!enabled || !webContentsReady) return
@@ -2637,18 +3009,45 @@ export function useContentViewRuntime(options: {
 
     const highlightedId =
       reconciledHandles.find((handle) => manager.observedState(handle)?.highlighted === true)?.id ?? null
-    let nextActiveId = reconciledIds[0] ?? null
-    if (activeTabId !== null && nativeIds.has(activeTabId)) {
-      nextActiveId = activeTabId
+    const nowMs = window.performance.now()
+    const pendingActiveTargetId = targetActiveTabIdForPendingIntent(
+      pendingActiveTabIntentRef.current,
+      reconciledIds,
+      nowMs,
+    )
+    const currentActiveTabId = activeTabIdRef.current
+    let nextActiveId = pendingActiveTargetId ?? reconciledIds[0] ?? null
+    if (
+      pendingActiveTargetId === null &&
+      currentActiveTabId !== null &&
+      nativeIds.has(currentActiveTabId)
+    ) {
+      nextActiveId = currentActiveTabId
     }
-    if (highlightedId !== null && nativeIds.has(highlightedId)) {
+    const insideActiveSwitchQuietWindow = nowMs < activeSwitchSyncQuietUntilMsRef.current
+    if (
+      pendingActiveTargetId === null &&
+      highlightedId !== null &&
+      nativeIds.has(highlightedId) &&
+      !insideActiveSwitchQuietWindow
+    ) {
       nextActiveId = highlightedId
     }
 
-    if (nextActiveId !== activeTabId) {
+    if (nextActiveId !== currentActiveTabId) {
+      activeTabIdRef.current = nextActiveId
       setActiveTabId(nextActiveId)
     }
-    setTabSlots((prev) => tabSlotsFromTabIds(reconciledIds, nextActiveId, prev))
+    const nativeLayoutSnapshot = getNativeTabLayoutSnapshot(reconciledHandles[0] ?? null)
+    acceptedNativeLayoutRevisionRef.current = Math.max(
+      acceptedNativeLayoutRevisionRef.current,
+      nativeLayoutSnapshot.revision,
+    )
+    const reconciledLayout = nextActiveId === null
+      ? nativeLayoutSnapshot.layout
+      : setActiveTabSlot(nativeLayoutSnapshot.layout, nextActiveId)
+    tabSlotsRef.current = reconciledLayout
+    setTabSlots(reconciledLayout)
     setTabGroups((prev) => {
       const nativeGroups = getNativeTabGroups(reconciledHandles[0] ?? null)
       const nativeSnapshots = reconciledHandles.map((handle) => ({
@@ -2662,7 +3061,7 @@ export function useContentViewRuntime(options: {
       return areTabGroupsEqual(prev, next) ? prev : next
     })
     syncTabs({}, nextActiveId)
-  }, [activeTabId, enabled, initialUrl, manager, syncTabs, webContentsReady])
+  }, [enabled, initialUrl, manager, setTabSlots, syncTabs, webContentsReady])
 
   React.useEffect(() => {
     if (
@@ -2694,6 +3093,39 @@ export function useContentViewRuntime(options: {
       unsubscribe()
     }
   }, [enabled, reconcileNativeWindowHandles, webContentsReady])
+
+  React.useEffect(() => {
+    if (
+      !enabled ||
+      !webContentsReady ||
+      typeof window === 'undefined' ||
+      !window.webContents
+    ) {
+      return
+    }
+    return getWebContentsNamespace().onCurrentWindowLayoutChanged((layout, revision = 0) => {
+      const nextLayout = cloneTabSlotsState(layout as TabSlotsState)
+      const decision = evaluateNativeTabLayoutEvent({
+        currentLayout: tabSlotsRef.current,
+        nextLayout,
+        eventRevision: revision,
+        acceptedRevision: acceptedNativeLayoutRevisionRef.current,
+      })
+      if (decision.status === 'stale') {
+                return
+      }
+      const nowMs = window.performance.now()
+      const quietRemainingMs = splitLayoutMutationQuietUntilMsRef.current - nowMs
+      if (quietRemainingMs > 0) {
+        const delayMs = Math.max(BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS, quietRemainingMs)
+                scheduleDeferredNativeLayoutSync(delayMs)
+        return
+      }
+      acceptedNativeLayoutRevisionRef.current = decision.nextAcceptedRevision
+            if (!decision.wouldChangeState) return
+      setTabSlots(nextLayout)
+    })
+  }, [enabled, scheduleDeferredNativeLayoutSync, setTabSlots, webContentsReady])
 
   React.useEffect(() => {
     const orderedTabIds = browser.tabs.map((tab) => tab.tabId)
@@ -2743,18 +3175,28 @@ export function useContentViewRuntime(options: {
 
   const saveCurrentTabSessionSnapshot = React.useCallback(async (): Promise<boolean> => {
     if (!browser.ready || offTheRecord || typeof window === 'undefined') return false
+    const nativeLayout = getNativeTabLayout(getActiveWebContents())
     return savePersistedTabGroupsSnapshot(serializeTabGroupsSnapshot(
-      browser.tabs.map((tab) => ({
-        ...tab,
-        chat: getTabChatRestoreMetadata?.(tab) ?? undefined,
-      })),
+      browser.tabs.map((tab) => {
+        const metadata = tabMetadataWithChatRestore(
+          tab.metadata,
+          getTabChatRestoreMetadata?.(tab) ?? undefined,
+        )
+        return {
+          ...tab,
+          metadata: metadataWithSolCoreSurfaceInstanceForInternalPageUrl(metadata, tab.url),
+        }
+      }),
       tabGroups,
       activeTabId,
       // Agent-owned pages belong to their conversation, not the window:
       // they never enter the restored session.
-      { excludeTabIds: agentTabsOwnershipStore.ownedTabIds() },
+      {
+        excludeTabIds: agentTabsOwnershipStore.ownedTabIds(),
+        layout: nativeLayout,
+      },
     ))
-  }, [activeTabId, browser.ready, browser.tabs, getTabChatRestoreMetadata, offTheRecord, tabGroups])
+  }, [activeTabId, browser.ready, browser.tabs, getActiveWebContents, getTabChatRestoreMetadata, offTheRecord, tabGroups])
 
   React.useEffect(() => {
     void saveCurrentTabSessionSnapshot()
@@ -2785,19 +3227,19 @@ export function useContentViewRuntime(options: {
   React.useEffect(() => {
     const activeWebContents = getActiveWebContents()
     if (!activeWebContents) return
-    const typed = activeWebContents as BrowserWebContentsHandle
     const newtabCommands = buildNewtabCommands(activeWebContents)
-    let downloadsActionFallbackCleanup: (() => void) | null = null
-    let disposed = false
-    const installDownloadsFallbackForCurrentPage = () => {
-      if (!isLegacyDownloadsFallbackPage(activeWebContents)) return
-      downloadsActionFallbackCleanup?.()
-      downloadsActionFallbackCleanup = installDownloadsActionFallback(activeWebContents)
-    }
 
     const unsubscribeState = activeWebContents.observeState((state) => {
       const currentActiveTabId = activeWebContents.id
       const observedUrl = state.url || ''
+      const previousObservedUrl =
+        observedActiveTabUrlByIdRef.current.get(currentActiveTabId) ?? ''
+      const observedUrlChanged = Boolean(
+        previousObservedUrl &&
+        observedUrl &&
+        previousObservedUrl !== observedUrl,
+      )
+      observedActiveTabUrlByIdRef.current.set(currentActiveTabId, observedUrl)
       const userFacingObservedUrl = toUserFacingInternalPageUrl(observedUrl)
       if (newtabCommands.observeStateUrl(observedUrl)) return
 
@@ -2912,84 +3354,27 @@ export function useContentViewRuntime(options: {
           }
         }, 250)
       }
-      if (loadFinished && isLegacyDownloadsFallbackPage(activeWebContents)) {
-        installDownloadsFallbackForCurrentPage()
+
+      if (observedUrlChanged) {
+        scheduleActiveContentViewFocus({
+          reason: 'observed-active-tab-navigation',
+          targetTabId: currentActiveTabId,
+          targetUrl: observedUrl,
+        })
       }
     })
 
-    const internalPageUnsubscribers: Array<() => void> = []
-    const installInternalPageHandlers = () => {
-      if (disposed) return
-      const onInternalPageMessage = typed.internalPages?.onMessage
-      if (!onInternalPageMessage) return
-      internalPageUnsubscribers.push(
-        onInternalPageMessage('newtab:open-url', (rawPayload: unknown) => {
-          const payload = toInternalPageMessagePayload(rawPayload)
-          const url = String(payload?.url || '')
-          if (url) activeWebContents.loadURL(resolveInternalPageAlias(url))
-        }),
-        onInternalPageMessage('downloads:list-request', (rawPayload: unknown) => {
-          const payload = toInternalPageMessagePayload(rawPayload)
-          const requestId = String(payload?.requestId ?? '')
-          void window.browserShell.downloads.list().then((downloads) => {
-            postToInternalPage(activeWebContents, 'downloads:list-response', { requestId, downloads })
-          })
-        }),
-        onInternalPageMessage('downloads:clear', () => {
-          void window.browserShell.downloads.clear().then(() => {
-            postToInternalPage(activeWebContents, 'downloads:cleared', {})
-          })
-        }),
-        onInternalPageMessage('downloads:remove', (rawPayload: unknown) => {
-          const payload = toInternalPageMessagePayload(rawPayload)
-          const id = String(payload?.id ?? '')
-          void window.browserShell.downloads.remove(id).then(({ success }) => {
-            postToInternalPage(activeWebContents, 'downloads:removed', { id, success })
-          })
-        }),
-        onInternalPageMessage('downloads:open', (rawPayload: unknown) => {
-          const payload = toInternalPageMessagePayload(rawPayload)
-          const id = String(payload?.id ?? '')
-          void window.browserShell.downloads.open(id)
-        }),
-        onInternalPageMessage('downloads:show-in-folder', (rawPayload: unknown) => {
-          const payload = toInternalPageMessagePayload(rawPayload)
-          const id = String(payload?.id ?? '')
-          void window.browserShell.downloads.showInFolder(id)
-        }),
-      )
-    }
-    const prepareInternalPageHandlers = async () => {
-      try {
-        await typed.internalPages?.refreshInfo?.()
-      } catch {
-        // Non-internal pages do not need bridge handlers.
-      }
-      try {
-        await typed.internalPages?.whenReady?.()
-      } catch {
-        // Fall through and attempt to install handlers for older builds.
-      }
-      installInternalPageHandlers()
-      if (isLegacyDownloadsFallbackPage(activeWebContents)) {
-        installDownloadsFallbackForCurrentPage()
-        postDownloadsListToInternalPage(activeWebContents)
-        window.setTimeout(() => {
-          if (!disposed) postDownloadsListToInternalPage(activeWebContents)
-        }, 250)
-      }
-    }
-    void prepareInternalPageHandlers()
-
     return () => {
-      disposed = true
-      downloadsActionFallbackCleanup?.()
       unsubscribeState()
-      for (const unsubscribe of internalPageUnsubscribers) {
-        unsubscribe()
-      }
     }
-  }, [activeContentViewRegistry, activeTabId, buildNewtabCommands, getActiveWebContents, syncTabs])
+  }, [
+    activeContentViewRegistry,
+    activeTabId,
+    buildNewtabCommands,
+    getActiveWebContents,
+    scheduleActiveContentViewFocus,
+    syncTabs,
+  ])
 
   const loadAddress = React.useCallback(
     async (rawValue: string, options?: BrowserTabActionOptions) => {
@@ -3018,9 +3403,15 @@ export function useContentViewRuntime(options: {
       } else {
         wc.loadURL(loadTarget)
       }
+      scheduleActiveContentViewFocus({
+        focusMode: options?.focus,
+        reason: 'active-tab-navigation',
+        targetTabId: wc.id,
+        targetUrl: loadTarget,
+      })
       return displayTarget
     },
-    [activeTabId, getTargetWebContents, initialUrl],
+    [activeTabId, getTargetWebContents, initialUrl, scheduleActiveContentViewFocus],
   )
 
   const replaceAddressInPlace = React.useCallback(
@@ -3033,13 +3424,35 @@ export function useContentViewRuntime(options: {
       const loadTarget = resolveInternalPageAlias(target)
       const displayTarget = toUserFacingInternalPageUrl(loadTarget)
       const typed = wc as BrowserWebContentsHandle
+      const isChatRouteTransition = isSolCoreChatInPlaceRouteTransition(wc.url, loadTarget)
+      if (!canReplaceHistoryInPlace(wc.url, loadTarget)) {
+        return loadAddress(rawValue, { ...options, navigationMode: 'replace' })
+      }
       if (typeof typed.executeJavaScript !== 'function') {
         return loadAddress(rawValue, { ...options, navigationMode: 'replace' })
       }
 
       try {
         await typed.executeJavaScript(
-          `(() => {
+          isChatRouteTransition
+            ? `(() => {
+            const targetUrl = ${JSON.stringify(loadTarget)};
+            // Keep the contentview URL in sync with the current conversation so
+            // it carries ?id= and survives reload AND restart (tabs restore by
+            // URL). Without this an in-place chat->chat transition left the URL
+            // pointing at the previous/empty chat, so restored tabs couldn't
+            // recover their conversation. replaceState is same-document — no
+            // reload — and the route-replaced event still drives the surface.
+            window.history.replaceState(window.history.state, '', targetUrl);
+            window.dispatchEvent(new CustomEvent('browser-shell:chat-route-replaced', {
+              detail: {
+                url: targetUrl,
+                chatId: ${JSON.stringify(options?.chatId ?? null)}
+              }
+            }));
+            return true;
+          })()`
+            : `(() => {
             const targetUrl = ${JSON.stringify(loadTarget)};
             window.history.replaceState(null, '', targetUrl);
             window.dispatchEvent(new CustomEvent('browser-shell:chat-route-replaced', {
@@ -3057,12 +3470,22 @@ export function useContentViewRuntime(options: {
       }
 
       if (!options?.tabId || options.tabId === activeTabId) {
-        setBrowser((prev) => ({ ...prev, currentUrl: displayTarget, loading: false }))
+        setBrowser((prev) => ({
+          ...prev,
+          currentUrl: isChatRouteTransition ? toUserFacingInternalPageUrl(wc.url) : displayTarget,
+          loading: false,
+        }))
       }
       syncTabs({ loading: false }, wc.id)
-      return displayTarget
+      scheduleActiveContentViewFocus({
+        focusMode: options?.focus,
+        reason: 'active-tab-navigation',
+        targetTabId: wc.id,
+        targetUrl: loadTarget,
+      })
+      return isChatRouteTransition ? toUserFacingInternalPageUrl(wc.url) : displayTarget
     },
-    [activeTabId, getTargetWebContents, initialUrl, loadAddress, syncTabs],
+    [activeTabId, getTargetWebContents, initialUrl, loadAddress, scheduleActiveContentViewFocus, syncTabs],
   )
 
   const reload = React.useCallback((opts?: { bypassCache?: boolean } & BrowserTabActionOptions) => {
@@ -3111,12 +3534,16 @@ export function useContentViewRuntime(options: {
         pinned: options.pinned,
       })
       if (activate) {
+        markPendingActiveTabIntent(wc.id)
+        activeTabIdRef.current = wc.id
         setActiveTabId(wc.id)
-        setTabSlots((prev) => setActiveTabSlot(tabSlotsFromTabIds(
+        const nextLayout = setActiveTabSlot(tabSlotsFromTabIds(
           manager.list().map((handle) => handle.id),
           wc.id,
-          prev,
-        ), wc.id))
+          tabSlotsRef.current,
+        ), wc.id)
+        tabSlotsRef.current = nextLayout
+        setTabSlots(nextLayout)
       }
       syncTabs({}, activate ? wc.id : undefined)
       if (activate && !rawValue?.trim()) {
@@ -3124,22 +3551,93 @@ export function useContentViewRuntime(options: {
           window.dispatchEvent(new CustomEvent('browser-shell:focus-active-address-bar'))
         }, 0)
       }
+      if (activate) {
+        scheduleActiveContentViewFocus({
+          reason: 'active-tab-create',
+          targetTabId: wc.id,
+          targetUrl: loadTarget,
+        })
+      }
       return wc.id
     },
-    [initialUrl, manager, syncTabs, webContentsReady],
+    [initialUrl, manager, markPendingActiveTabIntent, scheduleActiveContentViewFocus, setTabSlots, syncTabs, webContentsReady],
   )
 
+  const createInactiveTabForSplit = React.useCallback(
+    async (rawValue?: string) => {
+      if (!webContentsReady) {
+        return null
+      }
+      const target = await resolveTargetUrl(rawValue?.trim() || '', initialUrl)
+      if (!target) {
+        return null
+      }
+      const loadTarget = resolveInternalPageAlias(target)
+      const wc = manager.open(loadTarget, { active: false })
+      return wc
+    },
+    [initialUrl, manager, webContentsReady],
+  )
+
+  const markSplitLayoutMutationQuietWindow = React.useCallback(() => {
+    const nowMs = window.performance.now()
+    const untilMs = nowMs + SPLIT_LAYOUT_MUTATION_SYNC_QUIET_MS
+    splitLayoutMutationQuietUntilMsRef.current = Math.max(
+      splitLayoutMutationQuietUntilMsRef.current,
+      untilMs,
+    )
+  }, [])
+
+  const commitSplitLayoutBeforeNative = React.useCallback((
+    nextLayout: TabSlotsState,
+    activeTabIdForLayout: number,
+    anchorTabId: number,
+  ): TabSlotsState => {
+    activeTabIdRef.current = activeTabIdForLayout
+    tabSlotsRef.current = nextLayout
+    flushSync(() => {
+      setTabSlots(nextLayout)
+      setActiveTabId(activeTabIdForLayout)
+    })
+
+    const nativeSnapshot = setNativeTabLayoutSnapshot(nextLayout, anchorTabId)
+    acceptedNativeLayoutRevisionRef.current = Math.max(
+      acceptedNativeLayoutRevisionRef.current,
+      nativeSnapshot.revision,
+    )
+    if (!tabSlotsStateEqual(nextLayout, nativeSnapshot.layout)) {
+      activeTabIdRef.current = activeTabIdForLayout
+      tabSlotsRef.current = nativeSnapshot.layout
+      flushSync(() => {
+        setTabSlots(nativeSnapshot.layout)
+        setActiveTabId(activeTabIdForLayout)
+      })
+    }
+
+    return nativeSnapshot.layout
+  }, [setTabSlots])
+
   const switchTab = React.useCallback(
-    async (tabId: number) => {
+    async (tabId: number, options: BrowserTabSelectionOptions = {}) => {
       const switchStartedAtMs = window.performance.now()
       const handles = manager.list()
-      recordBenchmarkEvent('switchTab.start', { tabId, tabCount: handles.length })
-      if (!handles.some((wc) => wc.id === tabId)) {
+      const targetHandle = handles.find((wc) => wc.id === tabId) ?? null
+      const requestedFocusedCellId = options.focusedCellId ?? null
+      recordBenchmarkEvent('switchTab.start', {
+        focusedCellId: requestedFocusedCellId,
+        tabId,
+        tabCount: handles.length,
+      })
+      if (!targetHandle) {
         recordBenchmarkDuration('switchTab.missing', switchStartedAtMs, { tabId, tabCount: handles.length })
         return
       }
-      if (activeTabIdRef.current === tabId) {
+      if (
+        activeTabIdRef.current === tabId &&
+        (requestedFocusedCellId === null || tabSlotsRef.current.focusedCellId === requestedFocusedCellId)
+      ) {
         recordBenchmarkDuration('switchTab.noopActive', switchStartedAtMs, {
+          focusedCellId: requestedFocusedCellId,
           tabId,
           tabCount: handles.length,
         })
@@ -3149,25 +3647,62 @@ export function useContentViewRuntime(options: {
         activeSwitchSyncQuietUntilMsRef.current,
         switchStartedAtMs + ACTIVE_SWITCH_SYNC_QUIET_MS,
       )
+      markPendingActiveTabIntent(tabId)
+      const currentLayout = tabSlotsRef.current
+      const nextLayout = benchmarkTime('switchTab.setTabSlots.reducer', () => {
+        if (requestedFocusedCellId !== null) {
+          const targetSlot = findSlotContainingCell(currentLayout, requestedFocusedCellId)
+          const targetLeaf = targetSlot ? findLeaf(targetSlot.root, requestedFocusedCellId) : null
+          if (targetLeaf?.tabId === tabId) {
+            return setActiveCell(currentLayout, requestedFocusedCellId)
+          }
+        }
+        return setActiveTabSlot(currentLayout, tabId)
+      }, {
+        focusedCellId: requestedFocusedCellId,
+        tabId,
+        tabCount: handles.length,
+      })
+      activeTabIdRef.current = tabId
+      tabSlotsRef.current = nextLayout
+      activeContentViewRegistry.setActiveCellId(nextLayout.focusedCellId)
       unstable_batchedUpdates(() => {
         benchmarkTime('switchTab.setActiveTabId', () => {
           setActiveTabId(tabId)
         }, { tabId, tabCount: handles.length })
-        setTabSlots((prev) =>
-          benchmarkTime('switchTab.setTabSlots.reducer', () => setActiveTabSlot(prev, tabId), {
-            tabId,
-            tabCount: handles.length,
-          }),
-        )
+        setTabSlots(nextLayout)
       })
+      const nativeSnapshot = setNativeTabLayoutSnapshot(nextLayout, tabId)
+      acceptedNativeLayoutRevisionRef.current = Math.max(
+        acceptedNativeLayoutRevisionRef.current,
+        nativeSnapshot.revision,
+      )
       scheduleDeferredSyncTabs(ACTIVE_SWITCH_SYNC_QUIET_MS, {
         reason: 'switch-tab-quiet-window',
         syncNativeHighlight: false,
       })
       schedulePostInteractionNativeHighlightSync('switch-tab-native-highlight-idle')
-      recordBenchmarkDuration('switchTab.total', switchStartedAtMs, { tabId, tabCount: handles.length })
+      scheduleActiveContentViewFocus({
+        focusMode: options.focus,
+        reason: 'tab-switch',
+        targetTabId: tabId,
+        targetUrl: targetHandle.url,
+      })
+      recordBenchmarkDuration('switchTab.total', switchStartedAtMs, {
+        focusedCellId: requestedFocusedCellId,
+        tabId,
+        tabCount: handles.length,
+      })
     },
-    [manager, scheduleDeferredSyncTabs, schedulePostInteractionNativeHighlightSync],
+    [
+      activeContentViewRegistry,
+      markPendingActiveTabIntent,
+      manager,
+      scheduleActiveContentViewFocus,
+      scheduleDeferredSyncTabs,
+      schedulePostInteractionNativeHighlightSync,
+      setTabSlots,
+    ],
   )
 
   const recentlyClosedTabRequestForHandle = React.useCallback(
@@ -3202,53 +3737,22 @@ export function useContentViewRuntime(options: {
     [activeTabId, manager, tabGroups],
   )
 
-  const recordRecentlyClosedTab = React.useCallback(
-    async (wc: WebContentsHandle, tabIndex: number) => {
-      if (offTheRecord) return
-      const request = recentlyClosedTabRequestForHandle(wc, tabIndex)
+  const recordRecentlyClosedTabRequest = React.useCallback(
+    async (request: BrowserShellRecentlyClosedTabRecordRequest | null) => {
+      if (offTheRecord || !request) return
       try {
         await window.browserShell.recordRecentlyClosedTab(request)
       } catch (error) {
         console.warn('[browser-shell] failed to record recently closed tab', error)
       }
     },
-    [offTheRecord, recentlyClosedTabRequestForHandle],
-  )
-
-  const recordRecentlyClosedTabGroup = React.useCallback(
-    async (
-      group: TabGroup,
-      handlesToClose: readonly WebContentsHandle[],
-      allHandles: readonly WebContentsHandle[],
-    ) => {
-      if (offTheRecord) return
-      const request: BrowserShellRecentlyClosedTabGroupRecordRequest = {
-        groupId: group.id,
-        title: group.name,
-        collapsed: group.collapsed,
-        ...(group.color ? { color: group.color } : {}),
-        tabs: handlesToClose.map((handle) => ({
-          ...recentlyClosedTabRequestForHandle(
-            handle,
-            allHandles.findIndex((candidate) => candidate.id === handle.id),
-          ),
-          groupId: group.id,
-        })),
-      }
-      try {
-        await window.browserShell.recordRecentlyClosedTabGroup(request)
-      } catch (error) {
-        console.warn('[browser-shell] failed to record recently closed tab group', error)
-      }
-    },
-    [offTheRecord, recentlyClosedTabRequestForHandle],
+    [offTheRecord],
   )
 
   const restoreTabSessionSnapshot = React.useCallback(
     async (snapshot: PersistedTabGroupsSnapshot): Promise<number[]> => {
       if (snapshot.tabs.length === 0) return []
 
-      const activeIndex = snapshot.activeTabIndex ?? 0
       const restored = getWebContentsNamespace().restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot), {
         partition: manager.partition,
         allowPopups: true,
@@ -3257,6 +3761,7 @@ export function useContentViewRuntime(options: {
         allowChromeWebUI,
         browserName: manager.browserName,
         browserLogo: manager.browserLogo,
+        webPreferences: SOL_CONTENT_WEB_PREFERENCES,
         preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
         maxTabs: snapshot.tabs.length,
       })
@@ -3272,7 +3777,7 @@ export function useContentViewRuntime(options: {
       const restoredActiveId =
         restored.active?.id ??
         restoredIds[restored.activeIndex] ??
-        restoredIds[activeIndex] ??
+        runtimeTabIdForPersistedActiveTab(snapshot, restoredIds) ??
         restoredIds[0] ??
         null
       if (restoredActiveId !== null) {
@@ -3303,17 +3808,11 @@ export function useContentViewRuntime(options: {
         })
         return pruneTabGroups([...prev, ...nextGroups], manager.list().map((handle) => handle.id))
       })
-      setTabSlots((prev) =>
-        tabSlotsFromTabIds(
-          manager.list().map((handle) => handle.id),
-          restoredActiveId,
-          prev,
-        ),
-      )
+      setTabSlots(cloneTabSlotsState(restored.layout as TabSlotsState))
       syncTabs({}, restoredActiveId)
       return restoredIds
     },
-    [allowChromeHistory, allowChromeSettings, allowChromeWebUI, manager, syncTabs],
+    [allowChromeHistory, allowChromeSettings, allowChromeWebUI, manager, setTabSlots, syncTabs],
   )
 
   const restoreRecentlyClosedEntry = React.useCallback(
@@ -3412,55 +3911,117 @@ export function useContentViewRuntime(options: {
   }, [manager, managerVersion, switchTab])
 
   const closeTab = React.useCallback(
-    async (tabId: number) => {
-      const allTabs = manager.list()
-      if (allTabs.length <= 1) {
-        const onlyTab = allTabs.find((wc) => wc.id === tabId)
-        if (!onlyTab) return
-        await recordRecentlyClosedTab(onlyTab, 0)
-        const replacementTabId = await createTab(undefined, true)
-        if (replacementTabId === null) return
-        manager.close(onlyTab)
-        setTabSlots((prev) => removeTabFromSlots(prev, tabId).state)
-        setEditingTabGroupId((current) => {
-          const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
-          return current === sourceGroup?.id ? null : current
-        })
-        syncTabs({}, replacementTabId)
-        return
+    async (tabId: number): Promise<boolean> => {
+      if (closingTabIdsRef.current.has(tabId)) return false
+      closingTabIdsRef.current.add(tabId)
+      const requestNativeClose = async (wc: WebContentsHandle): Promise<boolean> => {
+        try {
+          return await manager.requestClose(wc)
+        } catch (error) {
+          console.warn('[browser-shell] failed to close tab', error)
+          return false
+        }
       }
 
-      const index = allTabs.findIndex((wc) => wc.id === tabId)
-      const wc = allTabs[index]
-      if (!wc) return
-      const openerTabId = typeof wc.openerTabId === 'number' ? wc.openerTabId : null
-      const openerStillOpen = openerTabId !== null &&
-        openerTabId !== tabId &&
-        allTabs.some((candidate) => candidate.id === openerTabId)
-      const nextActiveTabId = activeTabId === tabId
-        ? openerStillOpen
-          ? openerTabId
-          : tabToActivateAfterClosingTabSlot(
-              tabSlots,
-              tabId,
-              allTabs.map((tab) => tab.id),
-            )
-        : activeTabId
-      const slotsResult = removeTabFromSlots(tabSlots, tabId)
-      const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
-      if (!isPrintPreviewUrl(wc.url)) {
-        await recordRecentlyClosedTab(wc, index)
+      try {
+        const allTabs = manager.list()
+        if (allTabs.length <= 1) {
+          const onlyTab = allTabs.find((wc) => wc.id === tabId)
+          if (!onlyTab) return false
+          if (closeWindowOnLastTab) {
+            const closed = await requestNativeClose(onlyTab)
+            if (!closed) return false
+            setTabSlots((prev) => removeTabFromSlots(prev, tabId).state)
+            syncTabs({}, null)
+            window.close()
+            return true
+          }
+          const recentlyClosedRequest = isPrintPreviewUrl(onlyTab.url)
+            ? null
+            : recentlyClosedTabRequestForHandle(onlyTab, 0)
+          const closed = await requestNativeClose(onlyTab)
+          if (!closed) return false
+          await recordRecentlyClosedTabRequest(recentlyClosedRequest)
+          const replacementTabId = await createTab(undefined, true)
+          if (replacementTabId === null) return true
+          setTabSlots((prev) => removeTabFromSlots(prev, tabId).state)
+          setEditingTabGroupId((current) => {
+            const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
+            return current === sourceGroup?.id ? null : current
+          })
+          syncTabs({}, replacementTabId)
+          return true
+        }
+
+        const index = allTabs.findIndex((wc) => wc.id === tabId)
+        const wc = allTabs[index]
+        if (!wc) return false
+        const openerTabId = typeof wc.openerTabId === 'number' ? wc.openerTabId : null
+        const openerStillOpen = openerTabId !== null &&
+          openerTabId !== tabId &&
+          allTabs.some((candidate) => candidate.id === openerTabId)
+        const closingActiveTab = activeTabId === tabId
+        const nextActiveTabId = closingActiveTab
+          ? openerStillOpen
+            ? openerTabId
+            : tabToActivateAfterClosingTabSlot(
+                tabSlots,
+                tabId,
+                allTabs.map((tab) => tab.id),
+              )
+          : activeTabId
+        const slotsResult = removeTabFromSlots(tabSlots, tabId)
+        const nextSlotsState = closingActiveTab && nextActiveTabId !== null
+          ? setActiveTabSlot(slotsResult.state, nextActiveTabId)
+          : slotsResult.state
+        const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
+        const recentlyClosedRequest = isPrintPreviewUrl(wc.url)
+          ? null
+          : recentlyClosedTabRequestForHandle(wc, index)
+        if (closingActiveTab && nextActiveTabId !== null) {
+          markPendingActiveTabIntent(nextActiveTabId)
+        }
+        const closed = await requestNativeClose(wc)
+        if (!closed) {
+          if (closingActiveTab && nextActiveTabId !== null) {
+            clearPendingActiveTabIntent(nextActiveTabId)
+          }
+          return false
+        }
+        await recordRecentlyClosedTabRequest(recentlyClosedRequest)
+        if (sourceGroup?.tabIds.length === 1) {
+          setEditingTabGroupId((current) => (current === sourceGroup.id ? null : current))
+        }
+        if (closingActiveTab && nextActiveTabId !== null) {
+          activeTabIdRef.current = nextActiveTabId
+          setActiveTabId(nextActiveTabId)
+        }
+        tabSlotsRef.current = nextSlotsState
+        setTabSlots(nextSlotsState)
+        syncTabs({}, nextActiveTabId)
+        return true
+      } finally {
+        closingTabIdsRef.current.delete(tabId)
       }
-      manager.close(wc)
-      if (sourceGroup?.tabIds.length === 1) {
-        setEditingTabGroupId((current) => (current === sourceGroup.id ? null : current))
-      }
-      if (activeTabId === tabId && nextActiveTabId !== null) setActiveTabId(nextActiveTabId)
-      setTabSlots(slotsResult.state)
-      syncTabs({}, nextActiveTabId)
     },
-    [activeTabId, createTab, manager, recordRecentlyClosedTab, syncTabs, tabGroups, tabSlots],
+    [
+      activeTabId,
+      closeWindowOnLastTab,
+      clearPendingActiveTabIntent,
+      createTab,
+      markPendingActiveTabIntent,
+      manager,
+      recentlyClosedTabRequestForHandle,
+      recordRecentlyClosedTabRequest,
+      setTabSlots,
+      syncTabs,
+      tabGroups,
+      tabSlots,
+    ],
   )
+  closeBrowserTabFromInternalPageRef.current = (tabId) => {
+    void closeTab(tabId)
+  }
 
   React.useEffect(() => {
     const cleanups: Array<() => void> = []
@@ -3495,7 +4056,7 @@ export function useContentViewRuntime(options: {
         .map((wc) => wc.id)
         .filter((id) => id !== tabId)
       for (const id of tabIds) {
-        await closeTab(id)
+        if (!await closeTab(id)) break
       }
       if (manager.list().some((wc) => wc.id === tabId)) {
         await switchTab(tabId)
@@ -3512,7 +4073,7 @@ export function useContentViewRuntime(options: {
       if (index < 0) return
       const tabIds = allTabs.slice(index + 1).map((wc) => wc.id)
       for (const id of tabIds) {
-        await closeTab(id)
+        if (!await closeTab(id)) break
       }
       if (manager.list().some((wc) => wc.id === tabId)) {
         await switchTab(tabId)
@@ -3530,7 +4091,7 @@ export function useContentViewRuntime(options: {
         .map((wc) => wc.id)
         .filter((id) => !groupTabIdSet.has(id))
       for (const id of tabIds) {
-        await closeTab(id)
+        if (!await closeTab(id)) break
       }
       const firstLiveGroupTabId = manager.list().find((wc) => groupTabIdSet.has(wc.id))?.id
       if (firstLiveGroupTabId !== undefined) {
@@ -3551,7 +4112,7 @@ export function useContentViewRuntime(options: {
       if (lastGroupIndex < 0) return
       const tabIds = allTabs.slice(lastGroupIndex + 1).map((wc) => wc.id)
       for (const id of tabIds) {
-        await closeTab(id)
+        if (!await closeTab(id)) break
       }
       const firstLiveGroupTabId = manager.list().find((wc) => groupTabIdSet.has(wc.id))?.id
       if (firstLiveGroupTabId !== undefined) {
@@ -3565,55 +4126,156 @@ export function useContentViewRuntime(options: {
   const splitTabWithTab = React.useCallback(
     async (tabId: number, direction: SplitDirection = 'right') => {
       const hasTab = manager.list().some((wc) => wc.id === tabId)
-      const focusedBefore = getFocusedLeaf(tabSlots)
-      if (!hasTab) return
-      let anchorTabId: number | null = null
-      if (focusedBefore?.tabId === tabId) {
-        anchorTabId = await createTab(undefined, false)
+      const initialLayout = tabSlotsRef.current
+      const focusedBefore = getFocusedLeaf(initialLayout)
+      markSplitLayoutMutationQuietWindow()
+      if (!hasTab) {
+        return
       }
-      setTabSlots((prev) => {
-        const base = anchorTabId !== null ? setActiveTabSlot(prev, anchorTabId) : prev
-        return splitFocusedCellWithTab(base, tabId, direction)
-      })
-      setActiveTabId(tabId)
+      let anchorTabId = focusedBefore?.tabId ?? activeTabIdRef.current
+      let sourceLayout = initialLayout
+      if (anchorTabId === null || anchorTabId === tabId) {
+        const anchor = await createInactiveTabForSplit(undefined)
+        if (anchor === null) {
+          return
+        }
+        anchorTabId = anchor.id
+        sourceLayout = tabSlotsFromTabIds(
+          manager.list().map((handle) => handle.id),
+          anchor.id,
+          tabSlotsRef.current,
+        )
+      }
+      const nextLayout = splitFocusedCellWithTab(sourceLayout, tabId, direction)
+      commitSplitLayoutBeforeNative(nextLayout, tabId, anchorTabId)
       syncTabs({}, tabId)
     },
-    [createTab, manager, syncTabs, tabSlots],
+    [commitSplitLayoutBeforeNative, createInactiveTabForSplit, manager, markSplitLayoutMutationQuietWindow, syncTabs],
   )
 
   const splitTabWithNewTab = React.useCallback(
     async (direction: SplitDirection = 'right') => {
-      const tabId = await createTab(undefined, false)
-      if (tabId === null) return null
-      setTabSlots((prev) => splitFocusedCellWithTab(prev, tabId, direction))
-      setActiveTabId(tabId)
+      const initialLayout = tabSlotsRef.current
+      const anchorTabId = getFocusedLeaf(initialLayout)?.tabId ?? activeTabIdRef.current
+      markSplitLayoutMutationQuietWindow()
+      const wc = await createInactiveTabForSplit(undefined)
+      if (wc === null) {
+        return null
+      }
+      const tabId = wc.id
+      if (anchorTabId !== null) {
+        const nextLayout = splitFocusedCellWithTab(tabSlotsRef.current, tabId, direction)
+        commitSplitLayoutBeforeNative(nextLayout, tabId, anchorTabId)
+      } else {
+        activeTabIdRef.current = tabId
+        flushSync(() => {
+          setActiveTabId(tabId)
+        })
+      }
       syncTabs({}, tabId)
       return tabId
     },
-    [createTab, syncTabs],
+    [commitSplitLayoutBeforeNative, createInactiveTabForSplit, markSplitLayoutMutationQuietWindow, syncTabs],
   )
+
+  const splitTabWithUrl = React.useCallback(
+    async (
+      rawValue: string,
+      direction: SplitDirection = 'right',
+      options?: { anchorTabId?: number | null },
+    ) => {
+      const initialLayout = tabSlotsRef.current
+      const requestedAnchorTabId =
+        typeof options?.anchorTabId === 'number' &&
+        findSlotContainingTab(initialLayout, options.anchorTabId)
+          ? options.anchorTabId
+          : null
+      const anchorTabId = requestedAnchorTabId ?? getFocusedLeaf(initialLayout)?.tabId ?? activeTabIdRef.current
+      const sourceLayout = anchorTabId !== null
+        ? setActiveTabSlot(initialLayout, anchorTabId)
+        : initialLayout
+      markSplitLayoutMutationQuietWindow()
+      const wc = await createInactiveTabForSplit(buildSplitTabUrl(rawValue))
+      if (wc === null) {
+        return null
+      }
+      const tabId = wc.id
+      if (anchorTabId !== null) {
+        const nextLayout = splitFocusedCellWithTab(sourceLayout, tabId, direction)
+        commitSplitLayoutBeforeNative(nextLayout, tabId, anchorTabId)
+      } else {
+        activeTabIdRef.current = tabId
+        flushSync(() => {
+          setActiveTabId(tabId)
+        })
+      }
+      syncTabs({}, tabId)
+      return tabId
+    },
+    [commitSplitLayoutBeforeNative, createInactiveTabForSplit, markSplitLayoutMutationQuietWindow, syncTabs],
+  )
+  openUrlInSplitRef.current = splitTabWithUrl
 
   const focusSplitCell = React.useCallback(
     async (cellId: string) => {
       const focusStartedAtMs = window.performance.now()
       const handles = manager.list()
+      const currentLayout = tabSlotsRef.current
+      recordBenchmarkEvent('[CV][H1][H3] focusSplitCell.entry', {
+        activeTabId: activeTabIdRef.current,
+        cellId,
+        focusedCellId: currentLayout.focusedCellId,
+        tabCount: handles.length,
+      })
+      const targetSlot = findSlotContainingCell(currentLayout, cellId)
+      if (!targetSlot) {
+        recordBenchmarkDuration('focusSplitCell.staleCell', focusStartedAtMs, {
+          cellId,
+          tabCount: handles.length,
+        })
+        return
+      }
       let targetTabId: number | null = null
       activeSwitchSyncQuietUntilMsRef.current = Math.max(
         activeSwitchSyncQuietUntilMsRef.current,
         focusStartedAtMs + ACTIVE_SWITCH_SYNC_QUIET_MS,
       )
+      const nextLayout = benchmarkTime('focusSplitCell.setTabSlots.reducer', () => {
+        const next = setActiveCell(currentLayout, cellId)
+        targetTabId = getFocusedLeaf(next)?.tabId ?? null
+        return next
+      }, {
+        cellId,
+        tabCount: handles.length,
+      })
+      if (targetTabId === null) {
+        recordBenchmarkDuration('focusSplitCell.missingTargetTab', focusStartedAtMs, {
+          cellId,
+          tabCount: handles.length,
+        })
+        return
+      }
+      // Focus the bound native guest before React/native tab-state churn so
+      // the pointer sequence that activated this split cell still reaches it.
+      const focusedContentView = activeContentViewRegistry.getCell(cellId)
+      const targetHandle = handles.find((handle) => handle.id === targetTabId) as BrowserWebContentsHandle | undefined
+      const focusedGuest = focusTerminalContentView(
+        focusedContentView ?? targetHandle,
+        targetHandle?.url ?? null,
+        { expectedWebContentsId: targetTabId },
+      ) || focusContentViewGuest(focusedContentView)
+      recordBenchmarkEvent('focusSplitCell.focusGuest', {
+        cellId,
+        focusedGuest,
+        hasContentView: Boolean(focusedContentView),
+        tabCount: handles.length,
+        tabId: targetTabId,
+      })
+      tabSlotsRef.current = nextLayout
       unstable_batchedUpdates(() => {
-        setTabSlots((prev) =>
-          benchmarkTime('focusSplitCell.setTabSlots.reducer', () => {
-            const next = setActiveCell(prev, cellId)
-            targetTabId = getFocusedLeaf(next)?.tabId ?? null
-            return next
-          }, {
-            cellId,
-            tabCount: handles.length,
-          }),
-        )
-        if (targetTabId !== null && activeTabIdRef.current !== targetTabId) {
+        setTabSlots(nextLayout)
+        if (activeTabIdRef.current !== targetTabId) {
+          activeTabIdRef.current = targetTabId
           benchmarkTime('focusSplitCell.setActiveTabId', () => {
             setActiveTabId(targetTabId)
           }, {
@@ -3623,20 +4285,35 @@ export function useContentViewRuntime(options: {
           })
         }
       })
-      if (targetTabId !== null) {
-        scheduleDeferredSyncTabs(ACTIVE_SWITCH_SYNC_QUIET_MS, {
-          reason: 'focus-split-cell-quiet-window',
-          syncNativeHighlight: false,
-        })
-        schedulePostInteractionNativeHighlightSync('focus-split-cell-native-highlight-idle')
-      }
+      const nativeSnapshot = setNativeTabLayoutSnapshot(nextLayout, targetTabId ?? undefined)
+      recordBenchmarkEvent('[CV][H1][H3] focusSplitCell.nativeSnapshot', {
+        cellId,
+        focusedCellId: nextLayout.focusedCellId,
+        revision: nativeSnapshot.revision,
+        tabId: targetTabId,
+      })
+      acceptedNativeLayoutRevisionRef.current = Math.max(
+        acceptedNativeLayoutRevisionRef.current,
+        nativeSnapshot.revision,
+      )
+      scheduleDeferredSyncTabs(ACTIVE_SWITCH_SYNC_QUIET_MS, {
+        reason: 'focus-split-cell-quiet-window',
+        syncNativeHighlight: false,
+      })
+      schedulePostInteractionNativeHighlightSync('focus-split-cell-native-highlight-idle')
       recordBenchmarkDuration('focusSplitCell.total', focusStartedAtMs, {
         cellId,
         tabCount: handles.length,
         tabId: targetTabId,
       })
     },
-    [manager, scheduleDeferredSyncTabs, schedulePostInteractionNativeHighlightSync],
+    [
+      activeContentViewRegistry,
+      manager,
+      scheduleDeferredSyncTabs,
+      schedulePostInteractionNativeHighlightSync,
+      setTabSlots,
+    ],
   )
 
   const closeSplitCell = React.useCallback(
@@ -3652,9 +4329,10 @@ export function useContentViewRuntime(options: {
 
   const setSplitSizes = React.useCallback(
     (splitId: string, sizes: readonly number[]) => {
-      setTabSlots((prev) => setSplitSizesInState(prev, splitId, sizes))
+      const layout = getWebContentsNamespace().setSplitSizes(splitId, sizes, getFocusedLeaf(tabSlots)?.tabId ?? undefined)
+      setTabSlots(cloneTabSlotsState(layout as TabSlotsState))
     },
-    [],
+    [setTabSlots, tabSlots],
   )
 
   const createGroupWithTab = React.useCallback((tabId: number, options?: {
@@ -3669,12 +4347,35 @@ export function useContentViewRuntime(options: {
     let createdGroupId = createTabGroupId()
     let nativeGroupId: number | undefined
     const groupName = options?.name ?? defaultTabGroupName(tabGroups)
+    const createdAt = Date.now()
+    const liveTabIds = manager.list().map((handle) => handle.id)
+    const liveTabIdSet = new Set(liveTabIds)
+    const groupTabIds = expandTabIdsToContainingSplitSlots(tabSlots, [tabId], liveTabIds)
+      .filter((candidate) => liveTabIdSet.has(candidate))
+    if (groupTabIds.length === 0) groupTabIds.push(tabId)
     try {
-      const createdNativeGroupId = getWebContentsNamespace().groupTabs([tabId]) ?? -1
+      const createdNativeGroupId = getWebContentsNamespace().groupTabs(groupTabIds, {
+        title: groupName,
+        ...(options?.collapsed !== undefined ? { collapsed: options.collapsed } : {}),
+      }) ?? -1
       if (createdNativeGroupId > 0) {
         nativeGroupId = createdNativeGroupId
         createdGroupId = tabGroupIdFromNativeId(createdNativeGroupId)
         getWebContentsNamespace().updateTabGroup(createdNativeGroupId, {
+          ...(options?.collapsed !== undefined ? { collapsed: options.collapsed } : {}),
+          metadata: nativeMetadataForGroup({
+            id: createdGroupId,
+            nativeGroupId,
+            name: groupName,
+            tabIds: groupTabIds,
+            collapsed: options?.collapsed ?? false,
+            createdAt,
+            ...(options?.kind ? { kind: options.kind } : {}),
+            ...(options?.managed !== undefined ? { managed: options.managed } : {}),
+            ...(options?.pinned !== undefined ? { pinned: options.pinned } : {}),
+            ...(options?.projectId ? { projectId: options.projectId } : {}),
+            ...(options?.workspaceKind ? { workspaceKind: options.workspaceKind } : {}),
+          }),
           title: groupName,
         })
       }
@@ -3682,14 +4383,18 @@ export function useContentViewRuntime(options: {
       console.warn('[browser-shell] failed to create native tab group', error)
     }
     setTabGroups((prev) => {
-      const next = createGroupWithTabModel(prev, tabId, groupName, createdGroupId, {
+      let next = createGroupWithTabModel(prev, groupTabIds[0] ?? tabId, groupName, createdGroupId, {
         kind: options?.kind,
         managed: options?.managed,
         collapsed: options?.collapsed,
+        createdAt,
         pinned: options?.pinned,
         projectId: options?.projectId,
         workspaceKind: options?.workspaceKind,
       })
+      for (const memberTabId of groupTabIds.slice(1)) {
+        next = addTabToGroupModel(next, memberTabId, createdGroupId)
+      }
       return nativeGroupId
         ? next.map((group) => group.id === createdGroupId
           ? { ...group, nativeGroupId }
@@ -3698,7 +4403,7 @@ export function useContentViewRuntime(options: {
     })
     syncTabs()
     return createdGroupId
-  }, [syncTabs, tabGroups])
+  }, [manager, syncTabs, tabGroups, tabSlots])
 
   const renameTabGroup = React.useCallback((groupId: string, name: string) => {
     const group = tabGroups.find((candidate) => candidate.id === groupId)
@@ -3714,14 +4419,18 @@ export function useContentViewRuntime(options: {
   }, [tabGroups])
 
   const addTabToGroup = React.useCallback((tabId: number, groupId: string, tabIndex?: number) => {
-    const sourceGroup = tabGroups.find((group) =>
-      group.id !== groupId && group.tabIds.includes(tabId))
+    const liveTabIds = manager.list().map((handle) => handle.id)
+    const liveTabIdSet = new Set(liveTabIds)
+    const groupTabIds = expandTabIdsToContainingSplitSlots(tabSlots, [tabId], liveTabIds)
+      .filter((candidate) => liveTabIdSet.has(candidate))
+    if (groupTabIds.length === 0) groupTabIds.push(tabId)
+    const sourceGroups = tabGroups.filter((group) =>
+      group.id !== groupId && group.tabIds.some((candidate) => groupTabIds.includes(candidate)))
     const existing = tabGroups.find((candidate) => candidate.id === groupId)
     if (existing) {
-      const liveTabIds = manager.list().map((handle) => handle.id)
       const nextOrder = orderTabIdsForGroupTabIndex(
         liveTabIds,
-        [tabId],
+        groupTabIds,
         existing.tabIds,
         tabIndex,
       )
@@ -3737,24 +4446,35 @@ export function useContentViewRuntime(options: {
       return false
     }
     try {
-      getWebContentsNamespace().groupTabs([tabId], { groupId: nativeGroupId, index: tabIndex })
+      getWebContentsNamespace().groupTabs(groupTabIds, { groupId: nativeGroupId, index: tabIndex })
     } catch (error) {
       console.warn('[browser-shell] failed to add tab to native group', error)
       return false
     }
-    setTabGroups((prev) =>
-      addTabToGroupModel(prev, tabId, groupId, tabIndex).map((group) =>
+    setTabGroups((prev) => {
+      let next = prev
+      groupTabIds.forEach((memberTabId, memberIndex) => {
+        next = addTabToGroupModel(
+          next,
+          memberTabId,
+          groupId,
+          tabIndex === undefined ? undefined : tabIndex + memberIndex,
+        )
+      })
+      return next.map((group) =>
         group.id === groupId
           ? { ...group, nativeGroupId }
           : group
       )
-    )
-    if (sourceGroup?.tabIds.length === 1) {
-      setEditingTabGroupId((current) => (current === sourceGroup.id ? null : current))
+    })
+    const emptiedSourceGroup = sourceGroups.find((group) =>
+      group.tabIds.every((candidate) => groupTabIds.includes(candidate)))
+    if (emptiedSourceGroup) {
+      setEditingTabGroupId((current) => (current === emptiedSourceGroup.id ? null : current))
     }
     syncTabs()
     return true
-  }, [manager, reorderManagerToTabIds, syncTabs, tabGroups])
+  }, [manager, reorderManagerToTabIds, setTabSlots, syncTabs, tabGroups, tabSlots])
 
   const addTabToGroupRight = React.useCallback(async (groupId: string): Promise<number | null> => {
     const group = tabGroups.find((candidate) => candidate.id === groupId)
@@ -3771,51 +4491,146 @@ export function useContentViewRuntime(options: {
     })
     if (tabId === null) return null
     addTabToGroup(tabId, groupId, group.tabIds.length)
+    markPendingActiveTabIntent(tabId)
+    activeTabIdRef.current = tabId
     setActiveTabId(tabId)
-    setTabSlots((prev) => setActiveTabSlot(tabSlotsFromTabIds(
+    const nextLayout = setActiveTabSlot(tabSlotsFromTabIds(
       manager.list().map((handle) => handle.id),
       tabId,
-      prev,
-    ), tabId))
+      tabSlotsRef.current,
+    ), tabId)
+    tabSlotsRef.current = nextLayout
+    setTabSlots(nextLayout)
     syncTabs({}, tabId)
     return tabId
-  }, [addTabToGroup, createTab, manager, syncTabs, tabGroups])
+  }, [addTabToGroup, createTab, manager, markPendingActiveTabIntent, setTabSlots, syncTabs, tabGroups])
 
   const addTab = React.useCallback(async (rawValue?: string): Promise<number | null> => {
     return createTab(rawValue, true)
   }, [createTab])
 
   const toggleTabGroupCollapsed = React.useCallback((groupId: string) => {
-    const nextActiveTabId = tabToActivateAfterSingleTabGroupCollapse(
-      tabGroups,
-      manager.list().map((handle) => handle.id),
+    const group = tabGroups.find((candidate) => candidate.id === groupId)
+    const orderedTabIds = manager.list().map((handle) => handle.id)
+    const expandedGroupTabIds = group
+      ? expandTabIdsToContainingSplitSlots(tabSlots, group.tabIds, orderedTabIds)
+      : []
+    const missingSplitTabIds = group
+      ? expandedGroupTabIds.filter((tabId) => !group.tabIds.includes(tabId))
+      : []
+    const effectiveTabGroups = missingSplitTabIds.length > 0
+      ? tabGroups.map((candidate) =>
+          candidate.id === groupId
+            ? { ...candidate, tabIds: expandedGroupTabIds }
+            : candidate
+        )
+      : tabGroups
+    const effectiveGroup = effectiveTabGroups.find((candidate) => candidate.id === groupId)
+    const nextActiveTabId = tabToActivateAfterTabGroupCollapse(
+      effectiveTabGroups,
+      orderedTabIds,
       activeTabId,
       groupId,
     )
-    if (nextActiveTabId !== null) {
-      setActiveTabId(nextActiveTabId)
-      setTabSlots((prev) => setActiveTabSlot(prev, nextActiveTabId))
-      syncTabs({}, nextActiveTabId)
+    const collapsingTabIds = effectiveGroup && !effectiveGroup.collapsed ? effectiveGroup.tabIds : []
+    const targetActiveTabIdForNativeLayout = nextActiveTabId ?? activeTabId
+    let layoutToCommitAfterNativeGroupUpdate: TabSlotsState | null = null
+    let targetActiveTabIdAfterNativeGroupUpdate: number | null = null
+    if (collapsingTabIds.length > 0 || nextActiveTabId !== null) {
+      const collapseStartedAtMs = window.performance.now()
+      activeSwitchSyncQuietUntilMsRef.current = Math.max(
+        activeSwitchSyncQuietUntilMsRef.current,
+        collapseStartedAtMs + ACTIVE_SWITCH_SYNC_QUIET_MS,
+      )
+      const targetActiveTabId = targetActiveTabIdForNativeLayout
+      const prunedLayout = collapsingTabIds.length === 0
+        ? tabSlots
+        : detachTabsPreservingSplitSlots(tabSlots, collapsingTabIds, orderedTabIds, targetActiveTabId)
+      const nextLayout = targetActiveTabId !== null
+        ? setActiveTabSlot(prunedLayout, targetActiveTabId)
+        : prunedLayout
+      unstable_batchedUpdates(() => {
+        setActiveTabId(targetActiveTabId)
+        setTabSlots(nextLayout)
+      })
+      layoutToCommitAfterNativeGroupUpdate = nextLayout
+      targetActiveTabIdAfterNativeGroupUpdate = targetActiveTabId
     }
-    const group = tabGroups.find((candidate) => candidate.id === groupId)
-    const nativeGroupId = resolveNativeTabGroupId(group ?? groupId)
+    let nativeGroupId = resolveNativeTabGroupId(group ?? groupId)
+    if (group && missingSplitTabIds.length > 0) {
+      if (nativeGroupId === null || nativeGroupId <= 0) {
+        nativeGroupId = createNativeTabGroupForExistingGroup({
+          ...group,
+          tabIds: expandedGroupTabIds,
+        })
+      } else {
+        try {
+          getWebContentsNamespace().groupTabs(missingSplitTabIds, {
+            groupId: nativeGroupId,
+            index: group.tabIds.length,
+          })
+        } catch (error) {
+          console.warn('[browser-shell] failed to complete split tab group before collapse', error)
+        }
+      }
+    }
     if (nativeGroupId !== null) {
       try {
         getWebContentsNamespace().updateTabGroup(nativeGroupId, {
-          collapsed: !(group?.collapsed ?? false),
+          collapsed: !(effectiveGroup?.collapsed ?? false),
         })
       } catch (error) {
         console.warn('[browser-shell] failed to toggle native tab group', error)
       }
     }
-    setTabGroups((prev) => toggleTabGroupCollapsedModel(prev, groupId))
-  }, [activeTabId, manager, syncTabs, tabGroups])
+    if (layoutToCommitAfterNativeGroupUpdate !== null) {
+      syncTabs({}, targetActiveTabIdAfterNativeGroupUpdate, {
+        reason: 'collapse-tab-group-layout-prune',
+        syncNativeHighlight: true,
+      })
+      const nativeSnapshot = setNativeTabLayoutSnapshot(
+        layoutToCommitAfterNativeGroupUpdate,
+        targetActiveTabIdAfterNativeGroupUpdate,
+      )
+      acceptedNativeLayoutRevisionRef.current = Math.max(
+        acceptedNativeLayoutRevisionRef.current,
+        nativeSnapshot.revision,
+      )
+      setTabSlots(nativeSnapshot.layout)
+    }
+    setTabGroups((prev) => {
+      const normalized = missingSplitTabIds.length > 0
+        ? prev.map((candidate) =>
+            candidate.id === groupId
+              ? {
+                  ...candidate,
+                  tabIds: expandedGroupTabIds,
+                  ...(nativeGroupId !== null ? { nativeGroupId } : {}),
+                }
+              : candidate
+          )
+        : prev
+      return toggleTabGroupCollapsedModel(normalized, groupId)
+    })
+  }, [activeTabId, manager, setTabSlots, syncTabs, tabGroups, tabSlots])
 
   const setTabGroupPinned = React.useCallback((groupId: string, pinned: boolean) => {
     const group = tabGroups.find((candidate) => candidate.id === groupId)
     if (!group) {
       setTabGroups((prev) => setTabGroupPinnedModel(prev, groupId, pinned))
       return
+    }
+
+    const nextGroup = setTabGroupPinnedModel([group], groupId, pinned)[0] ?? group
+    const nativeGroupId = resolveNativeTabGroupId(group)
+    if (nativeGroupId !== null) {
+      try {
+        getWebContentsNamespace().updateTabGroup(nativeGroupId, {
+          metadata: nativeMetadataForGroup(nextGroup),
+        })
+      } catch (error) {
+        console.warn('[browser-shell] failed to update native tab group pinned metadata', error)
+      }
     }
 
     setTabGroups((prev) => setTabGroupPinnedModel(prev, groupId, pinned))
@@ -3866,25 +4681,6 @@ export function useContentViewRuntime(options: {
     }
     setTabGroups((prev) => deleteTabGroupModel(prev, groupId))
     setEditingTabGroupId((current) => (current === groupId ? null : current))
-  }, [tabGroups])
-
-  const restoreTabGroupMembership = React.useCallback((tabId: number, target: TabGroupMembershipTarget) => {
-    // The renderer model alone is not enough: the claim moved the tab in the
-    // NATIVE strip too (addTabToGroup → groupTabs), and native membership
-    // wins reconciliation — without the mirror call here the tab visibly
-    // stays in the Agent Tabs group after release.
-    const targetGroup = target ? tabGroups.find((group) => group.id === target.groupId) ?? null : null
-    const nativeGroupId = resolveNativeTabGroupId(targetGroup ?? target?.groupId ?? null)
-    try {
-      if (nativeGroupId !== null) {
-        getWebContentsNamespace().groupTabs([tabId], { groupId: nativeGroupId, index: target?.tabIndex })
-      } else {
-        getWebContentsNamespace().ungroupTabs([tabId])
-      }
-    } catch (error) {
-      console.warn('[browser-shell] failed to restore native tab group membership', error)
-    }
-    setTabGroups((prev) => moveTabGroupMembership(prev, tabId, target))
   }, [tabGroups])
 
   const subscribePopupOpened = React.useCallback((listener: (event: BrowserPopupOpenEvent) => void) => {
@@ -4002,7 +4798,7 @@ export function useContentViewRuntime(options: {
       })
       syncTabs()
     },
-    [manager, syncTabs],
+    [manager, setTabSlots, syncTabs],
   )
 
   const setTabMuted = React.useCallback((tabId: number, muted: boolean) => {
@@ -4034,6 +4830,8 @@ export function useContentViewRuntime(options: {
       muted: 'same',
     })
     const duplicatedTabId = duplicated.id
+    markPendingActiveTabIntent(duplicatedTabId)
+    activeTabIdRef.current = duplicatedTabId
     setActiveTabId(duplicatedTabId)
     if (sourceGroup && sourceGroupTabIndex >= 0) {
       setTabGroups((prev) => addTabToGroupModel(
@@ -4059,14 +4857,16 @@ export function useContentViewRuntime(options: {
     if ((source as BrowserWebContentsHandle).muted === true || observed?.muted === true) {
       manager.updateObservedState(duplicated, { muted: true })
     }
-    setTabSlots((prev) => setActiveTabSlot(tabSlotsFromTabIds(
+    const nextLayout = setActiveTabSlot(tabSlotsFromTabIds(
       manager.list().map((handle) => handle.id),
       duplicatedTabId,
-      prev,
-    ), duplicatedTabId))
+      tabSlotsRef.current,
+    ), duplicatedTabId)
+    tabSlotsRef.current = nextLayout
+    setTabSlots(nextLayout)
     syncTabs({}, duplicatedTabId)
     return duplicatedTabId
-  }, [manager, syncTabs, tabGroups])
+  }, [manager, markPendingActiveTabIntent, setTabSlots, syncTabs, tabGroups])
 
   const addTabToRight = React.useCallback(async (tabId: number): Promise<number | null> => {
     const source = manager.list().find((candidate) => candidate.id === tabId)
@@ -4102,14 +4902,41 @@ export function useContentViewRuntime(options: {
       closingTabIds,
     )
 
+    const recentlyClosedGroupRequest: BrowserShellRecentlyClosedTabGroupRecordRequest | null = offTheRecord
+      ? null
+      : {
+        groupId: group.id,
+        title: group.name,
+        collapsed: group.collapsed,
+        ...(group.color ? { color: group.color } : {}),
+        tabs: handlesToClose.map((handle) => ({
+          ...recentlyClosedTabRequestForHandle(
+            handle,
+            allHandles.findIndex((candidate) => candidate.id === handle.id),
+          ),
+          groupId: group.id,
+        })),
+      }
+    for (const handle of handlesToClose) {
+      try {
+        const closed = await manager.requestClose(handle)
+        if (!closed) return
+      } catch (error) {
+        console.warn('[browser-shell] failed to close tab group tab', error)
+        return
+      }
+    }
+    if (recentlyClosedGroupRequest) {
+      try {
+        await window.browserShell.recordRecentlyClosedTabGroup(recentlyClosedGroupRequest)
+      } catch (error) {
+        console.warn('[browser-shell] failed to record recently closed tab group', error)
+      }
+    }
     if (nextActiveTabId === null) {
+      syncTabs({}, null)
       window.close()
       return
-    }
-
-    await recordRecentlyClosedTabGroup(group, handlesToClose, allHandles)
-    for (const handle of handlesToClose) {
-      manager.close(handle)
     }
     const nextTabGroups = deleteTabGroupModel(tabGroups, groupId)
     const nextHandleOrder = orderTabIdsWithPinnedGroups(
@@ -4133,7 +4960,16 @@ export function useContentViewRuntime(options: {
     setTabGroups(nextTabGroups)
     setEditingTabGroupId((current) => (current === groupId ? null : current))
     syncTabs({}, nextActiveTabId)
-  }, [activeTabId, manager, pinnedTabIds, recordRecentlyClosedTabGroup, syncTabs, tabGroups])
+  }, [
+    activeTabId,
+    manager,
+    offTheRecord,
+    pinnedTabIds,
+    recentlyClosedTabRequestForHandle,
+    setTabSlots,
+    syncTabs,
+    tabGroups,
+  ])
 
   const beginTabTearOutPreview = React.useCallback(
     async (
@@ -4360,7 +5196,7 @@ export function useContentViewRuntime(options: {
         throw error
       }
     },
-    [activeTabId, buildTearOutTabSnapshot, manager, pinnedTabIds, syncTabs, tabGroups, tabSlots],
+    [activeTabId, buildTearOutTabSnapshot, manager, pinnedTabIds, setTabSlots, syncTabs, tabGroups, tabSlots],
   )
 
   const beginTabGroupTearOutPreview = React.useCallback(
@@ -4598,6 +5434,27 @@ export function useContentViewRuntime(options: {
     void loadAddress(siteDetailsSettingsUrlFor(url), options)
   }, [browser.currentUrl, getTargetWebContents, loadAddress])
 
+  const runFocusedTerminalShortcut = React.useCallback((action: 'new-tab' | 'close-tab'): boolean => {
+    const wc = getActiveWebContents() as BrowserWebContentsHandle | null
+    if (!wc) return false
+    const activeIsTerminalPage = parseTerminalPopoutPageUrl(wc.url) !== null
+    if (terminalShortcutFocusTabIdRef.current !== wc.id && !activeIsTerminalPage) return false
+    const canSend =
+      typeof wc.sendToInternalPage === 'function'
+      || typeof wc.internalPages?.postMessage === 'function'
+      || typeof wc.internalPages?.send === 'function'
+    if (!canSend) {
+      setTerminalShortcutFocusTabId(null)
+      return false
+    }
+
+    const channel = action === 'new-tab' ? 'terminal:new-tab' : 'terminal:close-tab'
+    wc.sendToInternalPage?.(channel, {})
+    wc.internalPages?.postMessage?.(channel, {})
+    wc.internalPages?.send?.(channel, {})
+    return true
+  }, [getActiveWebContents])
+
   const activeWebContents = getActiveWebContents()
   const tabSlotViewList = React.useMemo(() => tabSlotViews(tabSlots), [tabSlots])
 
@@ -4637,13 +5494,13 @@ export function useContentViewRuntime(options: {
     getRecentlyClosedEntryType,
     splitTabWithTab,
     splitTabWithNewTab,
+    splitTabWithUrl,
     focusSplitCell,
     closeSplitCell,
     setSplitSizes,
     createGroupWithTab,
     addTabToGroup,
     addTabToGroupRight,
-    restoreTabGroupMembership,
     renameTabGroup,
     toggleTabGroupCollapsed,
     setTabGroupPinned,
@@ -4680,6 +5537,7 @@ export function useContentViewRuntime(options: {
     getAutoPipEnabled,
     setAutoPipEnabled,
     openAdvancedSettings,
+    runFocusedTerminalShortcut,
   }), [
     activeTabId,
     activeWebContents,
@@ -4731,10 +5589,10 @@ export function useContentViewRuntime(options: {
     reorderTab,
     reorderTabBlock,
     reorderTabGroup,
-    restoreTabGroupMembership,
     restoreLastRecentlyClosedEntry,
     restoreRecentlyClosedEntry,
     returnTabTearOutToDockedReplica,
+    runFocusedTerminalShortcut,
     setAdsBlocked,
     setAutoPipEnabled,
     setSplitSizes,
@@ -4743,6 +5601,7 @@ export function useContentViewRuntime(options: {
     setTabMuted,
     setTabPinned,
     splitTabWithNewTab,
+    splitTabWithUrl,
     splitTabWithTab,
     stopTabMediaCapture,
     subscribePopupOpened,

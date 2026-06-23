@@ -398,6 +398,54 @@ describe('canonical Sol agent events', () => {
     })
   })
 
+  it('infers Pi edit file paths from patch metadata when tool args are absent', () => {
+    let seq = 0
+    const patch = [
+      '--- src/renderer/features/agents/components/agent-send-button.tsx',
+      '+++ src/renderer/features/agents/components/agent-send-button.tsx',
+      '@@ -219,2 +219,2 @@',
+      '-  // Mode-specific styling (agent=purple, plan=orange)',
+      '+  // Mode-specific styling (agent=blue, plan=orange)',
+    ].join('\n')
+    const canonical = agentEventToCanonicalSolEvents({
+      type: 'tool_call',
+      subtype: 'completed',
+      runId: 'run-1',
+      callId: 'tool-1',
+      toolName: 'edit',
+      toolLabel: 'edit',
+      result: {
+        success: {
+          content: [{
+            type: 'text',
+            text: 'Successfully replaced 1 block(s) in src/renderer/features/agents/components/agent-send-button.tsx.',
+          }],
+          details: {
+            diff: '-219 old\n+219 new',
+            patch,
+            firstChangedLine: 219,
+          },
+        },
+      },
+      tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+    } as AgentToolCallEvent, {
+      conversationId: 'conversation-1',
+      turnId: 'turn-1',
+      nextSeq: () => ++seq,
+    })
+
+    expect(canonical.map((event) => event.kind)).toEqual(['tool.completed', 'file.patch.updated'])
+    expect(canonical[1]?.payload.file).toMatchObject({
+      path: 'src/renderer/features/agents/components/agent-send-button.tsx',
+      kind: 'modify',
+      patch,
+      displayDiff: '-219 old\n+219 new',
+      firstChangedLine: 219,
+      linesAdded: 1,
+      linesRemoved: 1,
+    })
+  })
+
   it('converts Pi line-numbered display diffs to unified patches when patch metadata is absent', () => {
     let seq = 0
     const displayDiff = [

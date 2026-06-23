@@ -37,7 +37,7 @@ function assertOrdered(source: string, patterns: RegExp[], label: string): void 
   }
 }
 
-test('browser import NUX mode promotes Chrome last-used profile to default', () => {
+test('browser import NUX mode promotes Chrome last-used profile without opening a browser window', () => {
   const dialog = readBrowserShellSource('src/main/features/profiles/import/browser-import-dialog.ts')
   const discovery = readBrowserShellSource('src/main/features/profiles/import/browser-import-discovery.ts')
   const main = readBrowserShellSource('src/main/index.ts')
@@ -70,14 +70,16 @@ test('browser import NUX mode promotes Chrome last-used profile to default', () 
   assert.match(launch, /type BrowserImportLaunchMode = 'nux' \| 'in-app'/)
   assert.match(launch, /async function runBrowserImportLaunch/)
   assert.match(launch, /const shouldSetDefaultProfile = options\.mode === 'nux'/)
-  assert.match(main, /async function importFromAnotherBrowser\(options: \{ mode: BrowserImportLaunchMode \}\): Promise<void>/)
+  assert.match(launch, /const shouldOpenProfileWindow = options\.mode === 'in-app'/)
+  assert.match(main, /async function importFromAnotherBrowser\(options: \{[\s\S]*?mode: BrowserImportLaunchMode[\s\S]*?discovered\?: DiscoverBrowserImportsResult[\s\S]*?\}\): Promise<BrowserImportLaunchResult \| null>/)
 
   assertOrdered(launch, [
     /const shouldSetDefaultProfile = options\.mode === 'nux'/,
+    /const shouldOpenProfileWindow = options\.mode === 'in-app'/,
     /const profiles = await deps\.runBrowserImportWizard\(\)/,
     /const preferredProfile = profiles\[0\]/,
     /if \(shouldSetDefaultProfile\) \{\s*deps\.setDefaultProfile\(preferredProfile\.id\)\s*\}/,
-    /const openResult = deps\.openProfileWindow\(preferredProfile\.id\)/,
+    /const openResult = shouldOpenProfileWindow[\s\S]*?\? deps\.openProfileWindow\(preferredProfile\.id\)[\s\S]*?: undefined/,
     /deps\.refreshSettingsWindow\(\{ profileId: preferredProfile\.id, section: 'profiles' \}\)/,
   ], 'NUX import promotes imported profile to default')
 })
@@ -128,4 +130,78 @@ test('browser import progress paints and yields before heavy Chrome import work'
   assert.match(nativeBridge, /removeAnimationForKey:@"import-flow-dot"/)
   assert.doesNotMatch(nativeBridge, /NSTimer\* flowTimer/)
   assert.doesNotMatch(nativeBridge, /advanceFlow:/)
+})
+
+test('NUX import handoff keeps the existing panel in place', () => {
+  const main = readBrowserShellSource('src/main/index.ts')
+  const nativeBridge = readNativeSettingsSource()
+
+  assert.match(main, /scheduleNativeNuxBrowserImportDiscoveryPrewarm/)
+  assert.match(main, /const discovered = await resolveNativeNuxBrowserImportDiscovery\(\)/)
+  assert.match(main, /await importFromAnotherBrowser\(\{\s*mode: 'nux',\s*\.\.\.\(discovered \? \{ discovered \} : \{\}\),\s*\}\)/)
+  assert.match(main, /bridge\.updateNuxWindow\(\{\s*phase: 'subscription',\s*assets: nativeNuxAssets\(\),\s*\}\)/)
+  assert.match(nativeBridge, /- \(void\)startImport:\(id\)sender \{[\s\S]*?if \(self\.importStartRequested\) return;[\s\S]*?EmitNuxActionPayload\(@\{\@"type" : \@"start-import"\}\)/)
+  assert.doesNotMatch(nativeBridge, /- \(void\)startImport:\(id\)sender \{[\s\S]*?\[self renderImportLoadingScene\]/)
+  assert.match(nativeBridge, /renderSubscriptionScene/)
+  assert.match(nativeBridge, /closeWindow:NO/)
+  assert.match(nativeBridge, /BOOL isAlreadyImportPhase = \[self\.phase isEqualToString:@"import"\] && self\.currentSceneContainer\.superview == self\.sceneView/)
+  assert.match(nativeBridge, /nux-import-content-opacity-in/)
+  assert.match(nativeBridge, /if \(!isEmbeddedNuxPresentation\) \{\s*\[panel center\];\s*\}/)
+  assert.doesNotMatch(nativeBridge, /\[panel center\];\s*\[panel makeKeyAndOrderFront:nil\];/)
+})
+
+test('NUX finishes with a default-browser choice screen', () => {
+  const main = readBrowserShellSource('src/main/index.ts')
+  const nativeSettingsBridge = readBrowserShellSource('src/main/features/settings/native-settings-bridge.ts')
+  const applicationMenu = readBrowserShellSource('src/main/lib/application-menu.ts')
+  const nativeBridge = readNativeSettingsSource()
+
+  assert.match(nativeSettingsBridge, /\| 'default-browser'/)
+  assert.match(nativeSettingsBridge, /\| \{ type: 'set-default-browser' \}/)
+  assert.match(nativeSettingsBridge, /defaultBrowserHeroImagePath\?: string/)
+  assert.match(main, /defaultBrowserHeroImagePath: resolveBrowserShellAssetPath\('settings\/nux\/default-browser-hero\.png'\)/)
+  assert.match(main, /if \(action\.type === 'set-default-browser'\) \{[\s\S]*?setDefaultBrowser\(\)[\s\S]*?refreshApplicationMenu\(\)[\s\S]*?bridge\.closeNuxWindow\(\)/)
+  assert.match(main, /if \(action\.type === 'close'\) \{[\s\S]*?bridge\.closeNuxWindow\(\)/)
+  assert.match(applicationMenu, /NUX 8: Default Browser/)
+
+  assert.match(nativeBridge, /- \(void\)renderDefaultBrowserScene/)
+  assert.match(nativeBridge, /SolNuxScreenTitleText\(YES, @"Settle down with Sol"\)/)
+  assert.match(nativeBridge, /settings\/nux\/default-browser-hero\.png/)
+  assert.match(nativeBridge, /Yes, make Sol my default browser/)
+  assert.match(nativeBridge, /No, still exploring my options/)
+  assert.match(nativeBridge, /buttonWithTitle:@"Next ↩" target:self action:@selector\(confirmDefaultBrowserChoice:\)/)
+  assert.match(nativeBridge, /defaultBrowserNextButton\.enabled = hasSelection/)
+  assert.match(nativeBridge, /if \(\[phase isEqualToString:@"default-browser"\]\) return \(self\.selectedDefaultBrowserChoice \?: @""\)\.length > 0/)
+  assert.match(nativeBridge, /if \(\[phase isEqualToString:@"default-browser"\]\) \{[\s\S]*?\[self confirmDefaultBrowserChoice:sender\]/)
+  assert.match(nativeBridge, /- \(void\)chooseDefaultBrowserOption:\(id\)sender \{[\s\S]*?\[self selectDefaultBrowserChoice:choice\];[\s\S]*?\}/)
+  assert.match(nativeBridge, /- \(void\)confirmDefaultBrowserChoice:\(id\)sender \{[\s\S]*?EmitNuxActionPayload\(@\{\@"type" : \@"set-default-browser"\}\)[\s\S]*?EmitNuxActionPayload\(@\{\@"type" : \@"close"\}\)/)
+  assert.match(nativeBridge, /EmitNuxActionPayload\(@\{\@"type" : \@"set-default-browser"\}\)/)
+  assert.match(nativeBridge, /EmitNuxActionPayload\(@\{\@"type" : \@"close"\}\)/)
+  assert.match(nativeBridge, /if \(\[phase isEqualToString:@"subscription"\]\) \{[\s\S]*?\[self renderDefaultBrowserScene\]/)
+  assert.match(nativeBridge, /if \(\[phase isEqualToString:@"default-browser"\]\) \{[\s\S]*?\[self renderSubscriptionScene\]/)
+})
+
+test('NUX auth success keeps the login-to-card scene continuous', () => {
+  const nativeBridge = readNativeSettingsSource()
+  const continuityStart = nativeBridge.indexOf('- (BOOL)renderWelcomeSceneFromAuthContinuityIfPossible')
+  const continuityEnd = nativeBridge.indexOf('- (void)renderWelcomeScene', continuityStart)
+  const continuitySource = nativeBridge.slice(continuityStart, continuityEnd)
+
+  assert.match(nativeBridge, /SolNuxWelcomeLetterView\* envelope = \[\[SolNuxWelcomeLetterView alloc\] initWithFrame:envelopeFrame/)
+  assert.match(nativeBridge, /self\.authEnvelopeView = envelope/)
+  assert.ok(continuityStart >= 0 && continuityEnd > continuityStart)
+  assert.match(continuitySource, /self\.phase = @"welcome"[\s\S]*?formPane\.animator\.frame = NSMakeRect\(-NSWidth\(formStartFrame\) - 24\.0/)
+  assert.match(continuitySource, /NSPoint movingCardStartPosition = movingCardPresentationLayer \? movingCardPresentationLayer\.position : movingCard\.layer\.position/)
+  assert.match(nativeBridge, /NSRect envelopeFrame = SolNuxAuthEnvelopeFrame\(bounds, letter\)/)
+  assert.match(continuitySource, /CABasicAnimation\* cardPosition = \[CABasicAnimation animationWithKeyPath:@"position"\]/)
+  assert.match(continuitySource, /CGFloat movingCardScaleX = NSWidth\(movingCardTargetBounds\) > 0\.0 \? NSWidth\(movingCardStartBounds\) \/ NSWidth\(movingCardTargetBounds\) : 1\.0/)
+  assert.doesNotMatch(continuitySource, /CABasicAnimation\* cardBounds = \[CABasicAnimation animationWithKeyPath:@"bounds"\]/)
+  assert.match(continuitySource, /movingCard\.frame = movingCardTargetFrame/)
+  assert.doesNotMatch(continuitySource, /movingCard\.animator\.frame = movingCardTargetFrame/)
+  assert.match(continuitySource, /openHint\.previewView = movingCard/)
+  assert.match(continuitySource, /movingCard\.clickTarget = self/)
+  assert.match(continuitySource, /nux-auth-to-welcome-card-transform/)
+  assert.match(nativeBridge, /if \(\[self renderWelcomeSceneFromAuthContinuityIfPossible\]\) return;/)
+  assert.doesNotMatch(continuitySource, /sceneContainerForPhase:@"welcome"/)
+  assert.doesNotMatch(continuitySource, /finalLetterView/)
 })

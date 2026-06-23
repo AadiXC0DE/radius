@@ -12,6 +12,13 @@ function readAddressBarSource(): string {
   )
 }
 
+function readAddressBarOverlaysSource(): string {
+  return readFileSync(
+    resolve(repoRoot, 'src/renderer/features/navigation/components/address-bar-overlays.tsx'),
+    'utf8',
+  )
+}
+
 function readOmnibarContractsSource(): string {
   return readFileSync(
     resolve(repoRoot, 'src/shared/omnibar-overlay/contracts.ts'),
@@ -68,6 +75,36 @@ test('address bar surface stays transparent until hover', () => {
   assert.doesNotMatch(source, /backgroundColor:\s*['"]color-mix\(in srgb, var\(--theme-surface-input\)/)
 })
 
+test('address bar collapsed text reserves descender line-height', () => {
+  const source = readAddressBarOverlaysSource()
+
+  assert.match(source, /text-\[13px\] font-normal leading-\[17px\]/)
+  assert.doesNotMatch(source, /text-\[13px\] font-normal leading-none/)
+})
+
+test('native omnibar input font matches collapsed address bar text size', () => {
+  const addressBarOverlays = readAddressBarOverlaysSource()
+  const nativeOmnibarOverlay = readNativeOverlaySource()
+
+  assert.match(addressBarOverlays, /text-\[13px\] font-normal/)
+  assert.match(nativeOmnibarOverlay, /kOmnibarInputFontSize = 13\.0;/)
+  assert.match(nativeOmnibarOverlay, /self\.textField\.font = \[NSFont systemFontOfSize:kOmnibarInputFontSize weight:NSFontWeightRegular\]/)
+  assert.match(nativeOmnibarOverlay, /self\.scopeLabel\.font = \[NSFont systemFontOfSize:kOmnibarInputFontSize weight:NSFontWeightRegular\]/)
+  assert.doesNotMatch(nativeOmnibarOverlay, /kOmnibarInputFontSize = 15\.0;/)
+})
+
+test('native omnibar recommendations use the same regular 13pt typography', () => {
+  const nativeOmnibarOverlay = readNativeOverlaySource()
+
+  assert.match(nativeOmnibarOverlay, /kOmnibarSuggestionFontSize = kOmnibarInputFontSize;/)
+  assert.match(nativeOmnibarOverlay, /_titleLabel\.font = \[NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular\]/)
+  assert.match(nativeOmnibarOverlay, /NSFont\* titleRegularFont = \[NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular\]/)
+  assert.match(nativeOmnibarOverlay, /NSFont\* titleMatchFont = titleRegularFont;/)
+  assert.match(nativeOmnibarOverlay, /NSFontAttributeName: \[NSFont systemFontOfSize:kOmnibarSuggestionFontSize weight:NSFontWeightRegular\]/)
+  assert.doesNotMatch(nativeOmnibarOverlay, /titleBoldFont/)
+  assert.doesNotMatch(nativeOmnibarOverlay, /NSFontWeightSemibold/)
+})
+
 test('address bar routes focus to native omnibar instead of React editing', () => {
   const source = readAddressBarSource()
 
@@ -119,7 +156,10 @@ test('address bar keeps the empty native omnibar state suggestion-free', () => {
 
   assert.match(source, /const opensAsEmptyInput = isBlankUrl\(url\) \|\| isNewtabUrl\(url\)/)
   assert.match(source, /if \(!trimmed\) \{\s*storeNativeSuggestions\(\[\]\)\s*return \[\]\s*\}/)
-  assert.match(source, /if \(!trimmedNextValue\) \{\s*storeNativeSuggestions\(\[\]\)\s*void updateNativeOmnibarOverlay\(promptId, \[\]\)\s*return\s*\}/)
+  assert.match(
+    source,
+    /if \(!trimmedNextValue\) \{\s*storeNativeSuggestions\(\[\]\)\s*void updateNativeOmnibarOverlay\(promptId, \[\], \{\s*selection: null,\s*defaultIndex: null,\s*\}\)\s*return\s*\}/,
+  )
   assert.match(source, /placeholder: opensAsEmptyInput \? '' : 'Search or enter URL'/)
 })
 
@@ -128,7 +168,6 @@ test('address bar keeps a typed search fallback while native suggestions load', 
 
   assert.match(source, /lastSearchDescriptionRef/)
   assert.match(source, /typed-search/)
-  assert.match(source, /shouldReplaceWithTypedPrimer/)
   assert.match(source, /lastNativeOverlayPayloadSignatureRef/)
   assert.match(source, /overlayPayloadSignature/)
   assert.match(source, /fallbackSearchSuggestion/)
@@ -136,6 +175,7 @@ test('address bar keeps a typed search fallback while native suggestions load', 
   assert.match(source, /dedupeSearchSuggestions\(suggestions\)/)
   assert.match(source, /fallbackSearchSuggestion\(\)/)
   assert.match(source, /preventInlineAutocomplete: event\.preventInlineAutocomplete === true/)
+  assert.doesNotMatch(source, /shouldReplaceWithTypedPrimer/)
 })
 
 test('address bar can consume streaming native omnibox session batches', () => {
@@ -150,9 +190,28 @@ test('address bar can consume streaming native omnibox session batches', () => {
   assert.match(source, /nativeOmniboxSessionStartingPromptRef/)
   assert.match(source, /usesStreamingOmniboxSession/)
   assert.match(source, /address-bar\.session\.result/)
-  assert.match(source, /mapNativeSuggestionResult\(event\.result, resultInput, promptId\)/)
+  assert.match(source, /preserveNativeAuthority: true/)
+  assert.match(source, /overlaySelectionFromSessionResult\(event\.result\.selection, next\)/)
+  assert.match(source, /defaultIndexFromSessionResult\(event\.result\.defaultIndex\)/)
   assert.match(source, /startNativeOmniboxSession\(promptId, nextValue\)/)
   assert.match(source, /!usesStreamingOmniboxSession/)
+})
+
+test('address bar does not synthesize typed-search fallback in native session path', () => {
+  const source = readAddressBarSource()
+  const suggestionsBlock = source.slice(
+    source.indexOf('const suggestions = currentPageSuggestions.length > 0'),
+    source.indexOf('storeNativeSuggestions(suggestions)', source.indexOf('const suggestions = currentPageSuggestions.length > 0')),
+  )
+  const inputHandlerBlock = source.slice(
+    source.indexOf("if (updateNativeOmniboxSessionInput(nextValue"),
+    source.indexOf('const fallbackSuggestions = applyKeywordScopePrimer', source.indexOf("if (updateNativeOmniboxSessionInput(nextValue")),
+  )
+
+  assert.match(suggestionsBlock, /canUseStreamingOmniboxSession\s*\?\s*\[\]/)
+  assert.match(inputHandlerBlock, /if \(updateNativeOmniboxSessionInput\(nextValue/)
+  assert.match(inputHandlerBlock, /if \(startNativeOmniboxSession\(promptId, nextValue\)\)/)
+  assert.doesNotMatch(inputHandlerBlock, /buildTypedSearchFallback/)
 })
 
 test('address bar forwards rich native omnibox metadata and opens selected rows natively', () => {
@@ -223,13 +282,16 @@ test('address bar renders generic search rows with the active Sol search provide
   assert.match(source, /function isHttpWebsiteUrl/)
   assert.match(source, /getBuiltInSearchProviderForSearchUrl/)
   assert.match(source, /extractSearchTermsFromUrl/)
-  assert.match(source, /const destinationUrl = isGenericSearch/)
+  assert.match(
+    source,
+    /const destinationUrl = preserveNativeAuthority[\s\S]*?\? item\.destinationUrl[\s\S]*?: isGenericSearch[\s\S]*?\? normalizeAddressBarInput\(searchText, isValidAddressBarUrl, \{ searchProvider \}\)/,
+  )
   assert.match(source, /normalizeAddressBarInput\(searchText, isValidAddressBarUrl, \{ searchProvider \}\)/)
   assert.match(source, /const searchSuggestionHasWebsiteFavicon =/)
   assert.match(source, /isValidAddressBarUrl\(searchText\)/)
   assert.match(source, /!isGenericSearch && isHttpWebsiteUrl\(destinationUrl\)/)
   assert.match(source, /\$\{searchProvider\.name\} Search/)
-  assert.match(source, /requestId: isGenericSearch \? undefined : result\.requestId/)
+  assert.match(source, /requestId: preserveNativeAuthority \|\| !isGenericSearch \? result\.requestId : undefined/)
 })
 
 test('address bar resolves page suggestion favicons from native saved favicon storage', () => {
@@ -283,7 +345,8 @@ test('address bar supports native keyword activation and deletion events', () =>
   assert.match(source, /event\.type === 'delete-suggestion'/)
   assert.match(source, /deleteSuggestion\?: \(deletion:/)
   assert.match(source, /matchId: selectedSuggestion\.id/)
-  assert.match(source, /const nextSuggestions = remaining\.length > 0\s*\? remaining\s*: buildTypedSearchFallback/)
+  assert.match(source, /const hasStreamingSession = Boolean\(nativeOmniboxSessionIdRef\.current\)/)
+  assert.match(source, /const nextSuggestions = remaining\.length > 0[\s\S]*?\? remaining[\s\S]*?: hasStreamingSession[\s\S]*?\? \[\][\s\S]*?: buildTypedSearchFallback/)
   assert.match(source, /index: selectedSuggestion\.nativeLineIndex \?\? selectedSuggestion\.index/)
 })
 
@@ -316,6 +379,7 @@ test('local omnibar scope helpers build native tabs and page suggestions without
   assert.match(source, /type: 'tab-switch'/)
   assert.match(source, /hasTabMatch: true/)
   assert.match(source, /actionHints: \['Switch to this tab'\]/)
+  assert.match(source, /allowedToBeDefaultMatch: false/)
   assert.match(source, /getCachedFaviconDataUri\(rawFavicon\)/)
   assert.doesNotMatch(source, /ensureFaviconDataUri/)
 })
@@ -345,6 +409,9 @@ test('omnibar shared and bridge contracts preserve native selected-suggestion ev
   assert.match(contracts, /contentsPrefix\?: string/)
   assert.match(contracts, /OmnibarOverlayScope/)
   assert.match(contracts, /scope\?: OmnibarOverlayScope \| null/)
+  assert.match(contracts, /OmnibarOverlaySelection/)
+  assert.match(contracts, /selection\?: OmnibarOverlaySelection \| null/)
+  assert.match(contracts, /defaultIndex\?: number \| null/)
   assert.match(contracts, /nativeLineIndex\?: number/)
   assert.match(contracts, /keywordHintActivated\?: boolean/)
   assert.match(contracts, /preventInlineAutocomplete\?: boolean/)
@@ -364,6 +431,11 @@ test('omnibar shared and bridge contracts preserve native selected-suggestion ev
   assert.match(nativeOverlay, /preserveInlineAutocompletionThroughPrimerSuggestionsForTypedDisplay/)
   assert.match(nativeOverlay, /suggestionsAreInlineAutocompletionPrimersOnly/)
   assert.match(nativeOverlay, /defaultSelectedSuggestionIndexForSuggestions/)
+  assert.match(nativeOverlay, /SuggestionStableIdentity/)
+  assert.match(nativeOverlay, /updateSuggestions:\(NSArray\*\)suggestions\s+selection:\(NSDictionary\*\)selection\s+defaultIndex:\(NSNumber\*\)defaultIndex/)
+  assert.match(nativeOverlay, /self\.hasNativeSelectionMetadata = hasNativeSelection \|\| hasNativeDefault/)
+  assert.match(nativeOverlay, /SuggestionIndexForMatchId\(normalized, matchId\)/)
+  assert.match(nativeOverlay, /BoundedSuggestionIndex\(\[defaultIndex integerValue\], normalized\)/)
   assert.match(nativeOverlay, /selectedRangeMatchesInlineAutocompletion/)
   assert.match(nativeOverlay, /selectionHighlightVisible/)
   assert.match(nativeOverlay, /deleteToBeginningOfLineFromInlineAutocompletionIfNeeded/)
@@ -372,7 +444,7 @@ test('omnibar shared and bridge contracts preserve native selected-suggestion ev
   assert.match(nativeOverlay, /selectInitialTextOnShow/)
   assert.match(nativeOverlay, /scrollRangeToVisible:NSMakeRange\(location, 0\)/)
   assert.match(nativeOverlay, /typedPrefix:/)
-  assert.match(nativeOverlay, /NSFontWeightSemibold/)
+  assert.match(nativeOverlay, /titleMatchFont/)
   assert.match(nativeOverlay, /KeywordShortcutSymbolName/)
   assert.match(nativeOverlay, /@"@bookmark"/)
   assert.match(nativeOverlay, /@"clock\.arrow\.circlepath"/)

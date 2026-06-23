@@ -23,6 +23,7 @@ import {
   CHAT_SURFACE_TARGET_ERROR,
   isChatSurfaceUrl,
 } from '../../src/main/features/browser-harness/session/chat-surface-url.ts'
+import { buildSolCoreChatPageUrl } from '../../src/shared/chat/chat-url.ts'
 import type { SolAgentHostBrowserHarnessContext } from '../../src/shared/agent-runtime/agent-host-contracts.ts'
 
 const repoRoot = join(import.meta.dirname, '../../..')
@@ -258,6 +259,107 @@ test('browser harness skill hint loads only the matching domain and small workfl
   })
 })
 
+test('browser harness skill hint resolves bundled site skills from the current browser domain', async () => {
+  await withTempWorkspace(async (workspaceRoot) => {
+    const solBrowserHome = process.env.SOL_BROWSER_HOME
+    assert.ok(solBrowserHome)
+    const staleGithubSkillDir = join(solBrowserHome, 'skills', 'github')
+    await mkdir(staleGithubSkillDir, { recursive: true })
+    await writeFile(join(staleGithubSkillDir, 'SKILL.md'), [
+      '---',
+      'name: github',
+      'description: stale user copy',
+      '---',
+      '',
+      '# Stale user GitHub skill',
+      '',
+      'stale-user-github-marker',
+      '',
+    ].join('\n'), 'utf8')
+    emitSkillsChanged()
+
+    const githubHint = await buildBrowserHarnessSkillHint(
+      workspaceRoot,
+      makeContext('https://github.com/sandbox-technologies/inspector/pull/205'),
+    )
+
+    assert.match(githubHint, /## Browser Harness Site Skill: github\.com/)
+    assert.match(githubHint, /# GitHub/)
+    assert.match(githubHint, /Source skill path: .*sol\/assets\/default-skills\/github\/SKILL\.md/)
+    assert.match(githubHint, /Reference files available next to this skill:[\s\S]*sol\/assets\/default-skills\/github\/references\/pr-review\.md/)
+    assert.doesNotMatch(githubHint, /stale-user-github-marker/)
+    assert.doesNotMatch(githubHint, /# Figma/)
+
+    const staleCurrentTabContext = makeContext('about:blank')
+    staleCurrentTabContext.browserUrl = 'https://github.com/sandbox-technologies/inspector/pull/205'
+    const activeUrlHint = await buildBrowserHarnessSkillHint(workspaceRoot, staleCurrentTabContext)
+    assert.match(activeUrlHint, /## Browser Harness Site Skill: github\.com/)
+    assert.match(activeUrlHint, /# GitHub/)
+
+    const evilGitHubHint = await buildBrowserHarnessSkillHint(
+      workspaceRoot,
+      makeContext('https://github.evil.com/sandbox-technologies/inspector/pull/205'),
+    )
+    assert.doesNotMatch(evilGitHubHint, /## Browser Harness Site Skill: github\.com/)
+    assert.doesNotMatch(evilGitHubHint, /GH_HOST=<hostname>/)
+
+    const previousEnterpriseHosts = process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS
+    process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS = 'https://github.company.com:8443'
+    try {
+      const enterpriseGitHubHint = await buildBrowserHarnessSkillHint(
+        workspaceRoot,
+        makeContext('https://github.company.com/sandbox-technologies/inspector/pull/205'),
+      )
+      assert.match(enterpriseGitHubHint, /## Browser Harness Site Skill: github\.com/)
+      assert.match(enterpriseGitHubHint, /GH_HOST=<hostname>/)
+    } finally {
+      if (previousEnterpriseHosts === undefined) delete process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS
+      else process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS = previousEnterpriseHosts
+    }
+
+    const previousGhHostsPath = process.env.BROWSER_HARNESS_GH_HOSTS_PATH
+    const ghHostsPath = join(workspaceRoot, 'gh-hosts.yml')
+    process.env.BROWSER_HARNESS_GH_HOSTS_PATH = ghHostsPath
+    try {
+      const beforeGhHostsFile = await buildBrowserHarnessSkillHint(
+        workspaceRoot,
+        makeContext('https://github.internal.test/sandbox-technologies/inspector/pull/205'),
+      )
+      assert.doesNotMatch(beforeGhHostsFile, /## Browser Harness Site Skill: github\.com/)
+
+      await writeFile(ghHostsPath, [
+        'github.internal.test:',
+        '  git_protocol: https',
+        '  users:',
+        '    test-user:',
+        '  user: test-user',
+        '',
+      ].join('\n'), 'utf8')
+
+      const afterGhHostsFile = await buildBrowserHarnessSkillHint(
+        workspaceRoot,
+        makeContext('https://github.internal.test/sandbox-technologies/inspector/pull/205'),
+      )
+      assert.match(afterGhHostsFile, /## Browser Harness Site Skill: github\.com/)
+      assert.match(afterGhHostsFile, /GH_HOST=<hostname>/)
+    } finally {
+      if (previousGhHostsPath === undefined) delete process.env.BROWSER_HARNESS_GH_HOSTS_PATH
+      else process.env.BROWSER_HARNESS_GH_HOSTS_PATH = previousGhHostsPath
+    }
+
+    const figmaHint = await buildBrowserHarnessSkillHint(
+      workspaceRoot,
+      makeContext('https://www.figma.com/design/abc/Brand?node-id=2-2747'),
+    )
+
+    assert.match(figmaHint, /## Browser Harness Site Skill: figma\.com/)
+    assert.match(figmaHint, /# Figma/)
+    assert.match(figmaHint, /Source skill path: .*sol\/assets\/default-skills\/figma\/SKILL\.md/)
+    assert.match(figmaHint, /Reference files available next to this skill:[\s\S]*sol\/assets\/default-skills\/figma\/references\/dev-mode-read\.md/)
+    assert.doesNotMatch(figmaHint, /# GitHub/)
+  })
+})
+
 test('browser harness skill hint refreshes the system prompt after skills changes', async () => {
   await withTempWorkspace(async (workspaceRoot) => {
     const initial = await buildBrowserHarnessSkillHint(workspaceRoot, undefined)
@@ -345,6 +447,7 @@ test('browser harness refuses chat pages but allows newtab as a transient target
   // sol:// aliases browser-shell:// — the chat-surface exclusion must hold
   // for both schemes or the agent could navigate its own chat UI.
   assert.equal(isChatSurfaceUrl('sol://chat/?id=chat%3Aabc'), true)
+  assert.equal(isChatSurfaceUrl(buildSolCoreChatPageUrl('chat:abc')), true)
   assert.equal(isChatSurfaceUrl('sol://chat/'), false)
   assert.equal(isChatSurfaceUrl('sol://newtab/'), false)
   assert.equal(isChatSurfaceUrl('browser-shell://chat/?id=chat%3Aabc'), true)
@@ -395,15 +498,17 @@ test('browser harness keeps fullscreen chat fullscreen when browser tools start 
   assert.match(nativeSource, /browserSessions\.for\(context\)/)
   assert.doesNotMatch(nativeSource, /resolveTargetWebContents/)
   assert.doesNotMatch(nativeSource, /allowDisallowedInitialTarget/)
-  assert.match(nativeSource, /ensureActivePageWithInfo\(context\)/)
+  assert.match(nativeSource, /ensureActivePageWithInfo\(context, \{[\s\S]*groupTitle/)
   assert.match(nativeSource, /page\.goto\(url, \{ timeoutMs, label: 'browser_navigate' \}\)/)
   // browser_run reuses the durable session target — no chat-page fallback
   // fork, no second open path; user-code navigation shares goto.
-  assert.match(runSource, /ensureActivePageWithInfo\(context\)/)
+  assert.match(runSource, /ensureActivePageWithInfo\(context, \{[\s\S]*groupTitle/)
   assert.doesNotMatch(runSource, /isBrowserHarnessDisallowedTargetUrl/)
   assert.match(runSource, /gotoUrl: \(gotoTarget, gotoTimeoutMs, label\) => page\.goto\(/)
   assert.match(sessionTabsSource, /export function normalizedOpenedPage/)
   assert.match(runtimeExtensionAggregate, /export const BrowserNavigateParams: JsonSchema = \{/)
+  assert.match(runtimeExtensionAggregate, /groupTitle[\s\S]*?only if this call must open a new agent-owned tab/)
+  assert.match(runtimeExtensionAggregate, /Existing tabs keep their current tab and group layout/)
   assert.match(runtimeExtensionAggregate, /name: 'browser_navigate'/)
   assert.match(runtimeExtensionAggregate, /executeBrowserHarnessRpcTool\('browser_navigate'/)
   assert.match(runtimeExtensionAggregate, /keeps? the chat full-screen/)
@@ -460,7 +565,6 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
       'browser_claim_tab',
       'browser_run',
       'browser_save_skill',
-      'done',
     ],
   )
 
@@ -471,10 +575,10 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
     'browser_claim_tab',
     'browser_run',
     'browser_save_skill',
-    'done',
   ]) {
     assert.match(runtimeExtensionAggregate, new RegExp(`name: '${method}'`))
   }
+  assert.doesNotMatch(runtimeExtensionAggregate, /name: 'done'/)
 
   for (const method of [
     'browser_state',
@@ -508,7 +612,13 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
   assert.match(workspaceSource, /stripSkillFrontmatter/)
   assert.match(workspaceSource, /loadBrowserHarnessAgentPrompt/)
   assert.match(browserHarnessPrompt, /Browser tools: browser_observe, browser_navigate, browser_tabs, browser_claim_tab, browser_run, browser_save_skill, done/)
-  assert.match(browserHarnessPrompt, /tools:\n  - browser_observe[\s\S]*  - figma_copy_svg/)
+  assert.match(browserHarnessPrompt, /web_search is available for current and factual information/)
+  assert.match(browserHarnessPrompt, /Figma and GitHub browser site skills are intentionally not top-level agent skills/)
+  assert.match(browserHarnessPrompt, /tools:\n {2}- browser_observe[\s\S]* {2}- figma_copy_svg/)
+  assert.match(browserHarnessPrompt, /## Sharing progress updates/)
+  assert.match(browserHarnessPrompt, /Use existing browser authentication when available/)
+  assert.match(agentSystemPrompt, /Follow the injected Browser Harness system skill/)
+  assert.doesNotMatch(agentSystemPrompt, /The efficient default path is browser_run/)
   assert.match(browserHarnessPrompt, /tab\.query\.searchPage/)
   assert.match(browserHarnessPrompt, /tab\.query\.findText/)
   assert.match(browserHarnessPrompt, /tab\.query\.findElements/)
@@ -564,7 +674,7 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
   assert.doesNotMatch(nativeSource, /allowDisallowedInitialTarget: true \}\)\n\s*const viewport/)
   assert.match(runtimeExtensionAggregate, /redactedBrowserHarnessValue/)
   assert.match(runtimeExtensionAggregate, /\[image data omitted\]/)
-  assert.match(agentSystemPrompt, /Use existing browser authentication when available/)
+  assert.match(browserHarnessPrompt, /Use existing browser authentication when available/)
 })
 
 test('browser harness run VM exposes persistent Playwright-shaped workbench primitives', async () => {
@@ -595,8 +705,12 @@ test('browser harness run VM exposes persistent Playwright-shaped workbench prim
     join(repoRoot, 'sol/src/main/features/browser-harness/user-runtime/facades/clipboard.ts'),
     'utf8',
   )
-  const agentSystemPrompt = await readFile(
-    join(runtimeExtensionDir, 'agent-system-prompt.md'),
+  const browserHarnessPrompt = await readFile(
+    join(repoRoot, 'sol/assets/default-skills/sol-browser-harness/SKILL.md'),
+    'utf8',
+  )
+  const chatTurnServiceSource = await readFile(
+    join(repoRoot, 'sol/src/main/lib/chat/chat-turn-service.ts'),
     'utf8',
   )
   const runtimeExtensionAggregate = await readRuntimeExtensionAggregate()
@@ -631,9 +745,18 @@ test('browser harness run VM exposes persistent Playwright-shaped workbench prim
   assert.match(runtimeSource, /targetId: `wc:\$\{wc\.id\}`/)
   assert.match(runtimeSource, /isRegExpLike/)
   assert.match(runtimeSource, /namePattern/)
-  assert.match(agentSystemPrompt, /do not call browser_tabs or browser_claim_tab just to confirm/)
-  assert.match(agentSystemPrompt, /try tab\.solwright\.selectOption or tab\.solwright role\/text locators/)
-  assert.match(agentSystemPrompt, /avoid spending a turn narrating DOM-topology guesses/)
+  assert.match(browserHarnessPrompt, /do not call browser_tabs or browser_claim_tab just to confirm/)
+  assert.match(browserHarnessPrompt, /browser\.tabs\.open\(\{ url, background: true, groupTitle \}\)/)
+  assert.match(browserHarnessPrompt, /non-pinned group titled for the task/)
+  assert.match(browserHarnessPrompt, /Do not use groupTitle to organize existing tabs/)
+  assert.match(browserHarnessPrompt, /preserve its current tab and group layout/)
+  assert.match(runtimeExtensionAggregate, /BrowserRunParams[\s\S]*?groupTitle/)
+  assert.match(browserHarnessPrompt, /Always release each tab under agent control at the end of every turn/)
+  assert.match(browserHarnessPrompt, /including newly opened task-group tabs/)
+  assert.match(chatTurnServiceSource, /releaseAgentControlledTabsAtTurnEnd\(active\)/)
+  assert.match(chatTurnServiceSource, /releaseAgentControlledTabsAtTurnEnd\(context\)/)
+  assert.match(browserHarnessPrompt, /Use tab\.solwright\.selectOption/)
+  assert.match(browserHarnessPrompt, /avoid spending a turn narrating DOM-topology guesses/)
   assert.match(runtimeSource, /parseBrowserRunLocatorSelector/)
   assert.match(runtimeSource, /function locatorActionSucceeded/)
   assert.match(runtimeSource, /\(result as Record<string, unknown>\)\.ok === false/)
@@ -684,15 +807,15 @@ test('browser harness run VM exposes persistent Playwright-shaped workbench prim
   assert.match(runtimeSource, /document\.readyState !== "loading" && !!document\.body/)
   // keypress accepts the bare-string form, consistent with scroll's positional form
   assert.match(runtimeInputSource, /if \(typeof input === 'string'\) \{/)
-  assert.match(agentSystemPrompt, /persistent JavaScript workbench/)
-  assert.match(agentSystemPrompt, /tab\.solwright\.selectOption/)
-  assert.match(agentSystemPrompt, /tab\.solwright\.expectPopup/)
-  assert.match(agentSystemPrompt, /tab\.playwright/)
-  assert.match(agentSystemPrompt, /frameLocator/)
-  assert.match(agentSystemPrompt, /auto-scroll/)
-  assert.match(agentSystemPrompt, /globalThis\.\*/)
-  assert.match(agentSystemPrompt, /fetch/)
+  assert.match(browserHarnessPrompt, /persistent JavaScript workbench/)
+  assert.match(browserHarnessPrompt, /tab\.solwright\.selectOption/)
+  assert.match(browserHarnessPrompt, /tab\.solwright\.expectPopup/)
+  assert.match(browserHarnessPrompt, /tab\.playwright/)
+  assert.match(browserHarnessPrompt, /frameLocator/)
+  assert.match(browserHarnessPrompt, /auto-scroll/)
+  assert.match(browserHarnessPrompt, /globalThis\.\*/)
+  assert.match(browserHarnessPrompt, /fetch/)
   assert.match(runtimeExtensionAggregate, /AbortController/)
-  assert.match(agentSystemPrompt, /sleep/)
-  assert.match(agentSystemPrompt, /Never read, request, type, return, or expose hidden input values/)
+  assert.match(browserHarnessPrompt, /sleep/)
+  assert.match(browserHarnessPrompt, /Never read or return hidden input values/)
 })

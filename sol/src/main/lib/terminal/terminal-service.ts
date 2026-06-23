@@ -110,14 +110,15 @@ export class BrowserShellTerminalService {
     }
   }
 
-  list(request: BrowserShellTerminalListRequest = {}): BrowserShellTerminalSnapshot[] {
+  list(request: BrowserShellTerminalListRequest | null = {}): BrowserShellTerminalSnapshot[] {
+    const filters = request ?? {}
     return Array.from(this.sessionsById.values())
       .map((session) => session.getSnapshot())
       .filter((snapshot) => {
-        if (request.conversationId && snapshot.conversationId !== request.conversationId) return false
-        if (request.scopeId && snapshot.scopeId !== request.scopeId) return false
-        if (request.projectPath && snapshot.projectPath !== request.projectPath) return false
-        if (request.terminalInstanceId && snapshot.terminalInstanceId !== request.terminalInstanceId) return false
+        if (filters.conversationId && snapshot.conversationId !== filters.conversationId) return false
+        if (filters.scopeId && snapshot.scopeId !== filters.scopeId) return false
+        if (filters.projectPath && snapshot.projectPath !== filters.projectPath) return false
+        if (filters.terminalInstanceId && snapshot.terminalInstanceId !== filters.terminalInstanceId) return false
         return true
       })
       .sort((a, b) => b.createdAt - a.createdAt)

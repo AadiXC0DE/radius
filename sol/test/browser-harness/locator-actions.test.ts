@@ -87,6 +87,31 @@ test('fill on an editable input sets the value', async () => {
   }, { patchBox: true })
 })
 
+test('fill and clear work on contenteditable rich-editor surfaces', async () => {
+  await withHelper('<div id="editor" contenteditable="true">old text</div>', async (helper, doc) => {
+    const filled = await helper.performLocatorAction({ kind: 'css', value: '#editor' }, 'fill', { value: 'hello rich editor' }) as Record<string, unknown>
+    assert.equal(filled.ok, true)
+    assert.equal(doc.getElementById('editor')?.textContent, 'hello rich editor')
+
+    const cleared = await helper.performLocatorAction({ kind: 'css', value: '#editor' }, 'clear') as Record<string, unknown>
+    assert.equal(cleared.ok, true)
+    assert.equal(doc.getElementById('editor')?.textContent, '')
+  }, { patchBox: true })
+})
+
+test('hoverPrep resolves an actionable point without focusing the target', async () => {
+  await withHelper('<button id="menu">Open menu</button>', async (helper, doc) => {
+    Object.defineProperty(doc, 'elementFromPoint', {
+      value: () => doc.getElementById('menu'),
+      configurable: true,
+    })
+    const res = await helper.performLocatorAction({ kind: 'css', value: '#menu' }, 'hoverPrep') as Record<string, unknown>
+    assert.equal(res.ok, true)
+    assert.equal((res.point as { x?: unknown; y?: unknown }).x, 5)
+    assert.notEqual(doc.activeElement, doc.getElementById('menu'))
+  }, { patchBox: true })
+})
+
 test('check toggles a checkbox and verifies the resulting state', async () => {
   await withHelper('<input type="checkbox" id="cb">', async (helper, doc) => {
     const res = await helper.performLocatorAction({ kind: 'css', value: '#cb' }, 'check') as Record<string, unknown>

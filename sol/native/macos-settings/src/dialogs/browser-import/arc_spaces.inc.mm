@@ -321,8 +321,8 @@
   self.targetAppName = targetAppName.length > 0 ? targetAppName : @"Sol";
   const CGFloat contentX = 34.0;
 
-  NSTextField* title = [NSTextField labelWithString:@"Select spaces to import"];
-  title.font = [NSFont systemFontOfSize:25 weight:NSFontWeightRegular];
+  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(self.embeddedInNux, @"Select spaces to import")];
+  title.font = SolNuxScreenTitleFont(self.embeddedInNux, 25.0, NSFontWeightRegular);
   title.textColor = [NSColor labelColor];
   title.frame = NSMakeRect(contentX, 58.0, 480.0, 34.0);
   [parentView addSubview:title];
@@ -420,10 +420,7 @@
     }
     self.arcSpacesSelectionPrepared = YES;
   }
-  self.sourceContent.hidden = YES;
-  self.passwordContent.hidden = YES;
-  self.importContent.hidden = YES;
-  self.arcSpacesContent.hidden = NO;
+  [self showImportStepView:self.arcSpacesContent direction:1.0 animated:YES];
   [self updateArcSpacesSelectionUI];
 }
 
@@ -451,8 +448,7 @@
 
 - (void)arcSpacesBack:(id)sender {
   NSWindow* panel = [sender window];
-  self.arcSpacesContent.hidden = YES;
-  self.sourceContent.hidden = NO;
+  [self showImportStepView:self.sourceContent direction:-1.0 animated:YES];
   [self finishWithResponse:kBrowserImportBackResponse panel:panel closePanel:NO importPasswords:NO];
 }
 

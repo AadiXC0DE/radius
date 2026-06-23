@@ -22,6 +22,7 @@ import { buildSidebarPinnedSectionItems } from '@renderer/features/tabs/lib/side
 type TabsSidebarPinnedSectionProps = {
   activeCellId: string | null
   activeTabId: number | null
+  agentClaimedTabIds: ReadonlySet<number>
   collapseSingleDraggedOut: boolean
   draggingTabId: number | null
   draggedOutTabId: number | null
@@ -282,6 +283,7 @@ async function getPinnedFaviconBorderColors(
 function TabsSidebarPinnedSectionComponent({
   activeCellId,
   activeTabId,
+  agentClaimedTabIds,
   collapseSingleDraggedOut,
   draggingTabId,
   draggedOutTabId,
@@ -519,6 +521,7 @@ function TabsSidebarPinnedSectionComponent({
               draggingTabId,
               isTabDragInProgress,
             )
+            const isAgentClaimed = entry.leaves.some((leaf) => agentClaimedTabIds.has(leaf.tabId))
             const isReordering = reorderingTabId === tab.tabId
             const isTornOut = tornOutTabId === tab.tabId
             const isVisuallyHovered =
@@ -548,6 +551,7 @@ function TabsSidebarPinnedSectionComponent({
                 type="button"
                 className="tabs-sidebar__pinned-tab"
                 data-active={isActive ? 'true' : 'false'}
+                data-agent-claimed={isAgentClaimed ? 'true' : undefined}
                 data-favicon-border={isActive && faviconBorderColors ? 'true' : 'false'}
                 data-hovered={!isTabDragInProgress && isVisuallyHovered ? 'true' : 'false'}
                 data-reordering={isReordering ? 'true' : 'false'}

@@ -12,23 +12,42 @@ function optionInteractionClass(disabled, enabledCursorClass) {
 function optionNumberClass(isSelected) {
     return isSelected ? 'text-neutral-400 dark:text-neutral-500' : 'text-neutral-300 dark:text-neutral-600';
 }
+function shouldIgnoreGlobalEnterTarget(target) {
+    if (!(target instanceof Element))
+        return false;
+    const tagName = target.tagName.toLowerCase();
+    if (tagName === 'textarea' || tagName === 'input' || tagName === 'select' || tagName === 'button') {
+        return true;
+    }
+    return target.closest('[contenteditable="true"], [contenteditable="plaintext-only"]') !== null;
+}
+function buildPlanReplyIdentity({ markdown, runId, callId, planKey, }) {
+    return JSON.stringify([planKey ?? null, callId ?? null, runId ?? null, markdown]);
+}
 export const PlanReplyCard = ({ markdown, runId, callId, planKey, }) => {
     const { onPlanDismiss, onPlanReply } = useToolHostContext();
     const [selected, setSelected] = React.useState('execute');
     const [guidance, setGuidance] = React.useState('');
-    const [pending, setPending] = React.useState(false);
+    const [submission, setSubmission] = React.useState(null);
+    const submittedPlanIdentityRef = React.useRef(null);
+    const planIdentity = buildPlanReplyIdentity({ markdown, runId, callId, planKey });
+    const currentSubmission = submission?.planIdentity === planIdentity ? submission : null;
+    const pending = currentSubmission?.phase === 'pending';
+    const submitted = currentSubmission !== null;
     const trimmedGuidance = guidance.trim();
-    const disabled = pending || onPlanReply == null;
+    const disabled = pending || submitted || onPlanReply == null;
     const reviseDisabled = disabled || (selected === 'revise' && !trimmedGuidance);
+    const submitDisabled = selected === 'revise' ? reviseDisabled : disabled;
     const dismissPlan = React.useCallback(() => {
         onPlanDismiss?.({ runId, callId, planKey });
     }, [callId, onPlanDismiss, planKey, runId]);
     const submitPlanReply = React.useCallback(async (action = selected) => {
-        if (!onPlanReply || pending)
+        if (!onPlanReply || submittedPlanIdentityRef.current === planIdentity)
             return;
         if (action === 'revise' && !trimmedGuidance)
             return;
-        setPending(true);
+        submittedPlanIdentityRef.current = planIdentity;
+        setSubmission({ planIdentity, phase: 'pending' });
         try {
             await onPlanReply({
                 action,
@@ -38,11 +57,28 @@ export const PlanReplyCard = ({ markdown, runId, callId, planKey, }) => {
                 planKey,
                 ...(action === 'revise' ? { guidance: trimmedGuidance } : {}),
             });
+            if (submittedPlanIdentityRef.current === planIdentity) {
+                setSubmission({ planIdentity, phase: 'submitted' });
+            }
         }
-        finally {
-            setPending(false);
+        catch (error) {
+            if (submittedPlanIdentityRef.current === planIdentity) {
+                submittedPlanIdentityRef.current = null;
+                setSubmission(null);
+            }
+            throw error;
         }
-    }, [callId, markdown, onPlanReply, pending, planKey, runId, selected, trimmedGuidance]);
+    }, [callId, markdown, onPlanReply, planIdentity, planKey, runId, selected, trimmedGuidance]);
+    const captureCardElement = React.useCallback((node) => {
+        if (!node)
+            return;
+        const activeElement = document.activeElement;
+        if (activeElement === null
+            || activeElement === document.body
+            || activeElement === document.documentElement) {
+            node.focus();
+        }
+    }, []);
     const handleGuidanceKeyDown = React.useCallback((event) => {
         event.stopPropagation();
         if (event.key !== 'Enter' || event.shiftKey)
@@ -50,16 +86,31 @@ export const PlanReplyCard = ({ markdown, runId, callId, planKey, }) => {
         event.preventDefault();
         void submitPlanReply('revise');
     }, [submitPlanReply]);
+    const handleCardKeyDown = React.useCallback((event) => {
+        if (event.key !== 'Enter'
+            || event.shiftKey
+            || event.metaKey
+            || event.ctrlKey
+            || event.altKey
+            || event.repeat
+            || shouldIgnoreGlobalEnterTarget(event.target)) {
+            return;
+        }
+        if (submitDisabled)
+            return;
+        event.preventDefault();
+        void submitPlanReply();
+    }, [submitDisabled, submitPlanReply]);
     const actionButtons = (<div className="ml-auto flex shrink-0 items-center gap-3">
       <button type="button" onClick={dismissPlan} className="rounded-full px-2 py-1 text-sm text-neutral-500 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-400 dark:hover:text-neutral-100">
         Dismiss
       </button>
-      <button type="button" onClick={() => void submitPlanReply()} disabled={selected === 'revise' ? reviseDisabled : disabled} className="inline-flex h-9 items-center gap-2 rounded-full bg-neutral-950 px-3.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-neutral-200">
+      <button type="button" onClick={() => void submitPlanReply()} disabled={submitDisabled} className="inline-flex h-9 items-center gap-2 rounded-full bg-neutral-950 px-3.5 text-sm font-medium text-white shadow-sm transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-neutral-200">
         <span>{pending ? 'Submitting...' : 'Submit'}</span>
         <CornerDownLeft className="size-3.5 opacity-70"/>
       </button>
     </div>);
-    return (<div className="w-full overflow-hidden rounded-[1.35rem] border border-neutral-200 bg-white px-3.5 pb-3.5 pt-3 text-sm shadow-[0_1px_10px_rgba(15,23,42,0.08)] dark:border-neutral-800 dark:bg-neutral-950" data-plan-reply-card="">
+    return (<div ref={captureCardElement} className="w-full overflow-hidden rounded-[1.35rem] border border-neutral-200 bg-white px-3.5 pb-3.5 pt-3 text-sm shadow-[0_1px_10px_rgba(15,23,42,0.08)] dark:border-neutral-800 dark:bg-neutral-950" data-plan-reply-card="" tabIndex={-1} onKeyDown={handleCardKeyDown}>
       <div className="px-2 pb-2">
         <div className="text-[15px] font-medium leading-6 text-neutral-950 dark:text-neutral-50">
           Implement this plan?

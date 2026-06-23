@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 
@@ -15,14 +15,15 @@ test('contentview defaults Chromium-owned browser UI to the Sol logomark logo', 
   const tabManagerSource = readSource('src/renderer/features/tabs/runtime/tab-manager.ts')
   const runtimeSource = readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
   const typesSource = readSource('src/renderer/global.d.ts')
+  const browserLogoAsset = resolve(repoRoot, '../packages/brand/src/assets/logos/logomark.png')
 
   assert.match(brandingSource, /SOL_DEFAULT_BROWSER_NAME = DEFAULT_SOL_BROWSER_NAME/)
-  assert.match(brandingSource, /SOL_WEBUI_LOGO_SVG/)
-  assert.match(brandingSource, /viewBox="0 0 24 24\.0814"/)
-  assert.match(brandingSource, /fill="black" stroke="black"/)
-  assert.match(brandingSource, /fill="white" stroke="black"/)
-  assert.match(brandingSource, /data:image\/svg\+xml/)
+  assert.match(brandingSource, /logomark\.png\?inline/)
+  assert.match(brandingSource, /SOL_DEFAULT_BROWSER_LOGO = solLogomark/)
   assert.match(brandingSource, /resolveSolWebUiBranding/)
+  assert.doesNotMatch(brandingSource, /SOL_WEBUI_LOGO_SVG/)
+  assert.doesNotMatch(brandingSource, /data:image\/svg\+xml/)
+  assert.doesNotMatch(brandingSource, /encodeURIComponent/)
   assert.doesNotMatch(brandingSource, /<image /)
   assert.match(source, /resolveSolWebUiBranding/)
   assert.match(source, /browserLogo = SOL_CONTENTVIEW_BRANDING\.browserLogo/)
@@ -38,6 +39,7 @@ test('contentview defaults Chromium-owned browser UI to the Sol logomark logo', 
   assert.match(typesSource, /browserName\?: string/)
   assert.match(typesSource, /type ContentViewInputMode = 'browse' \| 'edit' \| 'none'/)
   assert.match(typesSource, /inputMode\?: ContentViewInputMode/)
+  assert.equal(existsSync(browserLogoAsset), true)
 })
 
 test('contentview wrapper uses React-safe native attribute spellings', () => {

@@ -12,11 +12,12 @@
 // sites only change the import path and, where useful, swap their
 // `description` prop for the new `shortcut` prop.
 //
-// If the native bridge is unavailable (non-darwin, or the .node
-// module failed to load), we fall back to the HTML `title`
-// attribute on the wrapper so we never ship without a tooltip.
+// If the native bridge is unavailable (internal pages, non-darwin,
+// or the .node module failed to load), we render a matching HTML
+// fallback so we never ship without a tooltip.
 
-import React, { useCallback, useEffect, useId, useRef } from 'react'
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
 import { useShortcutDisplay } from '@renderer/lib/shortcuts/keybindings-state'
@@ -55,6 +56,20 @@ function nativeTooltipAvailable(): boolean {
   return Boolean(api && typeof api.show === 'function')
 }
 
+function anchorRectFor(node: HTMLElement): DOMRect {
+  const rect = node.getBoundingClientRect()
+  if (rect.width > 0 || rect.height > 0) return rect
+  const child = node.firstElementChild
+  if (child instanceof HTMLElement) return child.getBoundingClientRect()
+  return rect
+}
+
+type FallbackTooltipState = {
+  left: number
+  top: number
+  transform: string
+}
+
 export default function NativeTooltip({
   title,
   shortcut,
@@ -69,6 +84,8 @@ export default function NativeTooltip({
   const promptId = `tooltip:${reactId}`
   const wrapperRef = useRef<HTMLDivElement>(null)
   const hoveringRef = useRef(false)
+  const fallbackTimerRef = useRef<number | null>(null)
+  const [fallbackTooltip, setFallbackTooltip] = useState<FallbackTooltipState | null>(null)
   const nativeReady = nativeTooltipAvailable()
 
   // `shortcutId` resolves to the registry's accelerator and beats
@@ -82,7 +99,7 @@ export default function NativeTooltip({
     if (disabled || !nativeReady) return
     const node = wrapperRef.current
     if (!node) return
-    const rect = node.getBoundingClientRect()
+    const rect = anchorRectFor(node)
     void window.browserShell.tooltip
       .show({
         promptId,
@@ -110,15 +127,58 @@ export default function NativeTooltip({
       .catch(() => {})
   }, [nativeReady, promptId])
 
+  const clearFallbackTimer = useCallback(() => {
+    if (fallbackTimerRef.current === null) return
+    window.clearTimeout(fallbackTimerRef.current)
+    fallbackTimerRef.current = null
+  }, [])
+
+  const showFallback = useCallback(() => {
+    if (disabled || nativeReady) return
+    const node = wrapperRef.current
+    if (!node) return
+    const rect = anchorRectFor(node)
+    const resolvedPlacement = placement ?? 'below'
+    const gap = 7
+    setFallbackTooltip({
+      left: rect.left + rect.width / 2,
+      top: resolvedPlacement === 'above' ? rect.top - gap : rect.bottom + gap,
+      transform: resolvedPlacement === 'above' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
+    })
+  }, [disabled, nativeReady, placement])
+
+  const scheduleFallbackShow = useCallback(() => {
+    clearFallbackTimer()
+    const delay = delayMs ?? 500
+    if (delay <= 0) {
+      showFallback()
+      return
+    }
+    fallbackTimerRef.current = window.setTimeout(() => {
+      fallbackTimerRef.current = null
+      showFallback()
+    }, delay)
+  }, [clearFallbackTimer, delayMs, showFallback])
+
+  const hideFallback = useCallback(() => {
+    clearFallbackTimer()
+    setFallbackTooltip(null)
+  }, [clearFallbackTimer])
+
   const handleMouseEnter = useCallback(() => {
     hoveringRef.current = true
-    sendShow()
-  }, [sendShow])
+    if (nativeReady) {
+      sendShow()
+    } else {
+      scheduleFallbackShow()
+    }
+  }, [nativeReady, scheduleFallbackShow, sendShow])
 
   const handleMouseLeave = useCallback(() => {
     hoveringRef.current = false
     sendHide()
-  }, [sendHide])
+    hideFallback()
+  }, [hideFallback, sendHide])
 
   // Clicks and mousedowns should dismiss the tooltip immediately —
   // leaving it up while the user is interacting feels stale (same
@@ -126,28 +186,68 @@ export default function NativeTooltip({
   const handleMouseDown = useCallback(() => {
     hoveringRef.current = false
     sendHide()
-  }, [sendHide])
+    hideFallback()
+  }, [hideFallback, sendHide])
 
   // Re-send show when the title / shortcut / placement change
   // while the pointer is still inside, so dynamic labels (e.g.
   // "Bookmark this page" → "Edit bookmark") update in place
   // without re-arming the 500ms delay.
   useEffect(() => {
-    if (hoveringRef.current) sendShow()
-  }, [sendShow])
+    if (!hoveringRef.current) return
+    if (nativeReady) {
+      sendShow()
+    }
+  }, [nativeReady, sendShow])
 
   // Hide on unmount so a tooltip never outlives its anchor.
   useEffect(() => {
     return () => {
+      hideFallback()
       sendHide()
     }
-  }, [sendHide])
-
-  const fallbackTitle = nativeReady || disabled ? undefined : title
+  }, [hideFallback, sendHide])
 
   const wrapperStyle: React.CSSProperties = fullWidth
     ? { width: '100%' }
     : { display: 'inline-flex' }
+
+  const fallbackNode =
+    fallbackTooltip && !nativeReady && !disabled && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            role="tooltip"
+            style={{
+              position: 'fixed',
+              left: fallbackTooltip.left,
+              top: fallbackTooltip.top,
+              transform: fallbackTooltip.transform,
+              zIndex: 2147483647,
+              pointerEvents: 'none',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              maxWidth: 280,
+              padding: '4px 7px',
+              borderRadius: 5,
+              background: 'rgba(0, 0, 0, 0.88)',
+              color: '#fff',
+              fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+              fontSize: 11,
+              fontWeight: 500,
+              lineHeight: '14px',
+              whiteSpace: 'nowrap',
+              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.22)',
+            }}
+          >
+            <span>{title}</span>
+            {resolvedShortcut ? (
+              <span style={{ color: 'rgba(255, 255, 255, 0.62)' }}>{resolvedShortcut}</span>
+            ) : null}
+          </div>,
+          document.body,
+        )
+      : null
 
   return (
     <div
@@ -155,11 +255,14 @@ export default function NativeTooltip({
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onMouseDown={handleMouseDown}
-      onBlur={sendHide}
+      onBlur={() => {
+        sendHide()
+        hideFallback()
+      }}
       style={wrapperStyle}
-      title={fallbackTitle}
     >
       {children}
+      {fallbackNode}
     </div>
   )
 }

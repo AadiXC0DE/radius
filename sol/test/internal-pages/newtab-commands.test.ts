@@ -6,15 +6,20 @@ import { join } from 'node:path'
 import {
   buildStartChatCommandUrl,
   parseNewtabAttachProjectCommandUrl,
+  parseNewtabOpenUrlInSplitHashCommandUrl,
+  parseNewtabSetDefaultBrowserCommandUrl,
   parseNewtabStartChatHtmlContentFromHashUrl,
   parseNewtabStartChatHashCommandUrl,
   parseNewtabStartChatCommandUrl,
   parseNewtabStartChatRuntimeFromHashUrl,
   sendNewtabAttachProject,
   sendNewtabDefaultBrowserStatusRequest,
+  sendNewtabOpenUrl,
+  sendNewtabOpenUrlInSplit,
   sendNewtabSetDefaultBrowser,
   sendNewtabStartChat,
 } from '../../src/shared/internal-pages/newtab-commands.ts'
+import { buildSolCoreExtensionSurfaceUrl } from '../../src/shared/sol-core-surfaces'
 
 const commandHandlersPath = join(
   import.meta.dirname,
@@ -36,9 +41,9 @@ const newtabPagePath = join(
   import.meta.dirname,
   '../../src/renderer/internal-pages/newtab/NewTab.tsx',
 )
-const startChatSurfacePath = join(
+const internalChatPagePath = join(
   import.meta.dirname,
-  '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
+  '../../src/renderer/internal-pages/chat/main.tsx',
 )
 const newtabHostBridgePath = join(
   import.meta.dirname,
@@ -80,8 +85,12 @@ const browserShellStylesPath = join(
 test('newtab start-chat parser extracts the prompt from a chat-command URL', () => {
   const routedUrl = 'sol://chat/?startChat=1&prompt=hello%20browser%20shell'
   const legacyUrl = 'sol://newtab/start-chat?prompt=hello%20browser%20shell'
+  const extensionUrl = buildSolCoreExtensionSurfaceUrl('chat', {
+    query: { startChat: '1', prompt: 'hello browser shell' },
+  })
   assert.equal(parseNewtabStartChatCommandUrl(routedUrl), 'hello browser shell')
   assert.equal(parseNewtabStartChatCommandUrl(legacyUrl), 'hello browser shell')
+  assert.equal(parseNewtabStartChatCommandUrl(extensionUrl ?? undefined), 'hello browser shell')
   assert.equal(
     parseNewtabStartChatCommandUrl('browser-shell://chat/?startChat=1&prompt=old%20scheme'),
     'old scheme',
@@ -103,8 +112,13 @@ test('newtab start-chat parser ignores unrelated URLs', () => {
 
 test('newtab start-chat hash parser extracts the prompt from same-page fallback URLs', () => {
   const url = 'sol://chat/#start-chat-123?prompt=hello%20fallback&htmlContent=%3Cp%3Ehello%20fallback%3C%2Fp%3E'
+  const extensionUrl = buildSolCoreExtensionSurfaceUrl('chat', {
+    hash: 'start-chat-123?prompt=hello%20fallback&htmlContent=%3Cp%3Ehello%20fallback%3C%2Fp%3E',
+  })
   assert.equal(parseNewtabStartChatHashCommandUrl(url), 'hello fallback')
+  assert.equal(parseNewtabStartChatHashCommandUrl(extensionUrl ?? undefined), 'hello fallback')
   assert.equal(parseNewtabStartChatHtmlContentFromHashUrl(url), '<p>hello fallback</p>')
+  assert.equal(parseNewtabStartChatHtmlContentFromHashUrl(extensionUrl ?? undefined), '<p>hello fallback</p>')
   assert.equal(parseNewtabStartChatHashCommandUrl('sol://newtab/#start-chat-123?prompt=legacy'), 'legacy')
   assert.equal(parseNewtabStartChatHashCommandUrl('browser-shell://newtab/#start-chat-123?prompt=old'), 'old')
   assert.equal(parseNewtabStartChatHashCommandUrl('sol://newtab/#attach-project-123'), null)
@@ -157,6 +171,93 @@ test('newtab attach-project fallback shares duplicate suppression with the typed
     commandHandlerSource,
     /shouldSkipDuplicateMessage\('newtab:attach-project', attachProject\)/,
   )
+})
+
+test('newtab open-url commands skip hash fallback when the typed bridge channel is allowed', () => {
+  const posted: Array<{ channel: string; payload: unknown }> = []
+  const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
+  let hash = ''
+
+  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+    contentViewPage: {
+      info: {
+        allowedPageChannels: ['newtab:open-url', 'newtab:open-url-in-split'],
+      },
+    },
+    location: {
+      set hash(next: string) {
+        hash = next
+      },
+      get hash() {
+        return hash
+      },
+    },
+  }
+
+  try {
+    sendNewtabOpenUrl((channel, payload) => posted.push({ channel, payload }), 'sol://terminal/')
+    sendNewtabOpenUrlInSplit((channel, payload) => posted.push({ channel, payload }), 'sol://terminal/')
+  } finally {
+    if (previousWindow === undefined) {
+      delete (globalThis as typeof globalThis & { window?: unknown }).window
+    } else {
+      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
+    }
+  }
+
+  assert.deepEqual(posted, [
+    {
+      channel: 'newtab:open-url',
+      payload: { url: 'sol://terminal/', fullscreen: true },
+    },
+    {
+      channel: 'newtab:open-url-in-split',
+      payload: { url: 'sol://terminal/' },
+    },
+  ])
+  assert.equal(hash, '')
+})
+
+test('newtab split open-url keeps hash fallback when the typed bridge channel is unavailable', () => {
+  const posted: Array<{ channel: string; payload: unknown }> = []
+  const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
+  let hash = ''
+  const url = 'sol://terminal/?scopeId=scope-1&terminalInstanceId=term-1'
+
+  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+    contentViewPage: {
+      info: {
+        allowedPageChannels: [],
+      },
+    },
+    location: {
+      set hash(next: string) {
+        hash = next
+      },
+      get hash() {
+        return hash
+      },
+    },
+  }
+
+  try {
+    sendNewtabOpenUrlInSplit((channel, payload) => posted.push({ channel, payload }), url)
+  } finally {
+    if (previousWindow === undefined) {
+      delete (globalThis as typeof globalThis & { window?: unknown }).window
+    } else {
+      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
+    }
+  }
+
+  assert.deepEqual(posted, [
+    {
+      channel: 'newtab:open-url-in-split',
+      payload: { url },
+    },
+  ])
+  assert.match(hash, /^open-url-in-split-\d+\?url=/)
+  assert.equal(parseNewtabOpenUrlInSplitHashCommandUrl(`sol://chat/#${hash}`), url)
 })
 
 test('newtab start-chat hash parser carries runtime settings', () => {
@@ -337,7 +438,6 @@ test('newtab start-chat carries image attachments through the typed bridge only'
 
 test('newtab image attachments flow from picker and drop into the seeded chat send', async () => {
   const newtabPageSource = await readFile(newtabPagePath, 'utf8')
-  const startChatSurfaceSource = await readFile(startChatSurfacePath, 'utf8')
   const hostBridgeSource = await readFile(newtabHostBridgePath, 'utf8')
   const subscriptionSource = await readFile(newtabStartChatSubscriptionPath, 'utf8')
   const routingSource = await readFile(chatTabRoutingPath, 'utf8')
@@ -363,19 +463,9 @@ test('newtab image attachments flow from picker and drop into the seeded chat se
     'dropped images on internal newtab should become outbound data URLs',
   )
   assert.match(
-    startChatSurfaceSource,
-    /ACCEPTED_BROWSER_SHELL_IMAGE_TYPES/,
-    'inline start-chat surface should expose the same image file picker as chat',
-  )
-  assert.match(
-    startChatSurfaceSource,
-    /materializeImageAttachmentsForSend/,
-    'inline start-chat surface should materialize image blobs before dispatch',
-  )
-  assert.match(
-    startChatSurfaceSource,
-    /imageAttachments\.length \? \{ imageAttachments \}/,
-    'inline start-chat dispatch should carry selected or dropped images',
+    newtabPageSource,
+    /sendNewtabStartChat\(post,[\s\S]*imageAttachments\)/,
+    'extension newtab dispatch should carry selected or dropped images',
   )
   assert.match(
     hostBridgeSource,
@@ -432,22 +522,61 @@ test('newtab image attachments flow from picker and drop into the seeded chat se
 test('newtab default-browser prompt uses typed bridge commands', async () => {
   const posted: Array<{ channel: string; payload: unknown }> = []
   const pageSource = await readFile(newtabPagePath, 'utf8')
+  const internalChatSource = await readFile(internalChatPagePath, 'utf8')
   const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
+  let hash = ''
 
-  sendNewtabDefaultBrowserStatusRequest((channel, payload) => posted.push({ channel, payload }))
-  sendNewtabSetDefaultBrowser((channel, payload) => posted.push({ channel, payload }))
+  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+    location: {
+      set hash(next: string) {
+        hash = next
+      },
+      get hash() {
+        return hash
+      },
+    },
+  }
 
-  assert.deepEqual(posted, [
-    { channel: 'newtab:default-browser-status-request', payload: {} },
-    { channel: 'newtab:set-default-browser', payload: {} },
-  ])
+  try {
+    sendNewtabDefaultBrowserStatusRequest((channel, payload) => posted.push({ channel, payload }))
+    sendNewtabSetDefaultBrowser((channel, payload) => posted.push({ channel, payload }))
+  } finally {
+    if (previousWindow === undefined) {
+      delete (globalThis as typeof globalThis & { window?: unknown }).window
+    } else {
+      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
+    }
+  }
+
+  assert.deepEqual(posted[0], { channel: 'newtab:default-browser-status-request', payload: {} })
+  assert.equal(posted[1]?.channel, 'newtab:set-default-browser')
+  const requestId = (posted[1]?.payload as { requestId?: string } | undefined)?.requestId
+  assert.equal(typeof requestId, 'string')
+  assert.ok(requestId?.length)
+  assert.match(hash, /^set-default-browser-\d+\?requestId=\d+-[a-z0-9]+$/)
   assert.match(pageSource, /newtab-default-browser-prompt/, 'newtab should render the bottom default-browser prompt')
   assert.match(pageSource, /Sol works best as your default browser/, 'prompt should clearly describe the default-browser action')
   assert.match(
     pageSource,
     /useState<DefaultBrowserPromptState>\('visible'\)/,
     'prompt should render by default instead of waiting forever on a bridge response',
+  )
+  assert.match(
+    pageSource,
+    /if \(isDefault \|\| !canPrompt\) return 'dismissed'[\s\S]*?if \(current === 'pending'\) return 'visible'/,
+    'newtab should dismiss completed or unavailable prompts and restore partial-registration prompts',
+  )
+  assert.match(
+    internalChatSource,
+    /if \(isDefault \|\| !canPrompt\) return 'dismissed'[\s\S]*?if \(current === 'pending'\) return 'visible'/,
+    'internal chat should keep partial-registration prompts available too',
+  )
+  assert.match(
+    pageSource,
+    /setDefaultBrowserPromptState\('pending'\)[\s\S]*?sendNewtabSetDefaultBrowser\(post\)/,
+    'prompt action should wait for completion status before dismissing',
   )
   assert.match(pageSource, /sendNewtabSetDefaultBrowser\(post\)/, 'prompt action should request the host action')
   assert.match(
@@ -459,6 +588,15 @@ test('newtab default-browser prompt uses typed bridge commands', async () => {
     runtimeSource,
     /onSetDefaultBrowser: \(\) => window\.browserShell\.setDefaultBrowser\(\)/,
     'newtab command handler should call the main-process default-browser API',
+  )
+  assert.match(
+    commandHandlerSource,
+    /parseNewtabSetDefaultBrowserCommandUrl/,
+    'host should consume the hash fallback when the typed bridge is unavailable',
+  )
+  assert.equal(
+    parseNewtabSetDefaultBrowserCommandUrl(`sol://chat/#set-default-browser-1?requestId=${requestId}`)?.requestId,
+    requestId,
   )
 })
 
@@ -511,10 +649,12 @@ test('newtab composer has the same file drop affordance as chat inputs', async (
 
   assert.match(styles, /\.newtab-composer-shell\s*\{[^}]*display: flex/)
   assert.match(styles, /\.newtab-composer-shell\s*\{[^}]*background: var\(--newtab-card-bg\)/)
+  assert.match(styles, /\.newtab-composer-shell\s*\{[^}]*box-shadow: none/)
   assert.match(styles, /\.newtab-composer-shell\s*\{[^}]*min-height: 106px/)
   assert.match(styles, /\.newtab-card--has-attachments \.newtab-composer-shell\s*\{[^}]*min-height: 178px/)
   const newtabDropStyle = styles.match(/\.newtab-composer-shell\[data-newtab-file-drop-active='true'\]\s*\{[^}]*\}/)?.[0] ?? ''
   assert.match(newtabDropStyle, /border-color: rgb\(96 165 250\)/)
+  assert.match(newtabDropStyle, /box-shadow: none/)
   assert.doesNotMatch(newtabDropStyle, /0 0 0 2px/, 'newtab drop stroke should match the normal input border width')
   const sharedDropStyle = styles.match(/\.browser-shell-chat-input-drop-outline\s*\{[^}]*\}/)?.[0] ?? ''
   assert.match(sharedDropStyle, /border-color: rgb\(96 165 250\)/)
@@ -591,6 +731,26 @@ test('newtab page messages are consumed from the bound contentview element', asy
   )
 })
 
+test('internal-page commands subscribe per tab and split from the emitting tab', async () => {
+  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+
+  assert.match(
+    runtimeSource,
+    /buildNewtabCommands\(webContents\)[\s\S]*newtabCommands\.subscribe\(\)[\s\S]*for \(const webContents of manager\.list\(\)\) subscribeWebContents\(webContents\)[\s\S]*manager\.onTabAdded\(subscribeWebContents\)/,
+    'typed internal-page commands should attach to every tab, including visible inactive split cells',
+  )
+  assert.match(
+    runtimeSource,
+    /openUrlInSplitRef\.current\?\.\(url, \{ anchorTabId: activeWebContents\.id \}\)/,
+    'split open-url commands should anchor to the tab that emitted the command',
+  )
+  assert.match(
+    runtimeSource,
+    /const requestedAnchorTabId[\s\S]*setActiveTabSlot\(initialLayout, anchorTabId\)[\s\S]*splitFocusedCellWithTab\(sourceLayout, tabId, direction\)/,
+    'splitTabWithUrl should focus the requested anchor before creating the split layout',
+  )
+})
+
 test('newtab open-url commands resolve sol chrome-webui aliases before navigation', async () => {
   const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
@@ -599,7 +759,7 @@ test('newtab open-url commands resolve sol chrome-webui aliases before navigatio
 
   assert.match(
     commandHandlerSource,
-    /onOpenUrl\(resolveInternalPageAlias\(url\)\)/,
+    /onOpenUrl\(resolveInternalPageAlias\(url\), \{\s*fullscreen: payload\?\.fullscreen === true,\s*\}\)/,
     'typed newtab open-url messages should resolve sol:// chrome-webui aliases before loading',
   )
   assert.match(
@@ -609,7 +769,7 @@ test('newtab open-url commands resolve sol chrome-webui aliases before navigatio
   )
   assert.match(
     runtimeSource,
-    /onOpenUrl: \(url\) => activeWebContents\.loadURL\(resolveInternalPageAlias\(url\)\)/,
+    /onOpenUrl: \(url, options\) => openUrlInActiveTab\(activeWebContents, url, options\)/,
     'runtime newtab open-url callback should not load user-facing sol:// chrome-webui aliases directly',
   )
   assert.match(
@@ -624,18 +784,24 @@ test('newtab open-url commands resolve sol chrome-webui aliases before navigatio
   )
 })
 
-test('start-chat submissions replace the empty start page with the conversation URL', async () => {
+test('start-chat submissions activate the current chat extension page in place', async () => {
   const source = await readFile(commandHandlersPath, 'utf8')
+  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
 
   assert.match(
     source,
     /handleStartChat[\s\S]*navigationMode: 'replace'/,
-    'typed Enter submit should replace the empty chat start URL',
+    'typed Enter submit should request replace semantics for the current chat tab',
   )
   assert.match(
     source,
     /parseNewtabStartChatHashCommandUrl\(rawUrl\)[\s\S]*navigationMode: 'replace'/,
     'same-page hash fallback should match typed Enter submit semantics',
+  )
+  assert.match(
+    runtimeSource,
+    /isSolCoreChatInPlaceRouteTransition\(wc\.url, loadTarget\)/,
+    'Sol Core chat transitions should stay inside the mounted extension page',
   )
 })
 

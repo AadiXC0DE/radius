@@ -54,6 +54,11 @@ export function useStreamingDrain({ text, isFinal, segmentKey, opts, }) {
     isFinalRef.current = isFinal;
     optsRef.current = opts;
     React.useEffect(() => {
+        if (isFinalRef.current && sourceLenRef.current <= displayLenRef.current) {
+            rafIdRef.current = null;
+            lastTickAtRef.current = null;
+            return undefined;
+        }
         const tick = (now) => {
             const lastAt = lastTickAtRef.current;
             const rawDt = lastAt == null ? 0 : now - lastAt;

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  buildAllTabsMentionContent,
   buildBrowserTabMentionContent,
   filterBrowserShellMentionTabs,
   type BrowserShellMentionTab,
@@ -145,4 +146,23 @@ test('extractMentionContextsFromJSON prefers explicit tabId and kind metadata wh
   assert.equal(contexts[0]?.kind, 'browser-tab')
   assert.equal(contexts[0]?.id, 'legacy-id')
   assert.equal(contexts[0]?.tabId, 'tab:99')
+})
+
+test('synthetic mention tabContexts preserve member favicons', () => {
+  const node = buildAllTabsMentionContent({
+    kind: 'all-tabs',
+    label: 'All',
+    tabIds: [1, 2],
+    tabs: SAMPLE_TABS,
+  })
+  const contexts = extractMentionContextsFromJSON({
+    type: 'doc',
+    content: [{ type: 'paragraph', content: [node] }],
+  })
+
+  assert.equal(contexts.length, 1)
+  assert.equal(
+    contexts[0]?.tabContexts?.[0]?.favicon,
+    'https://github.githubassets.com/favicon.ico',
+  )
 })

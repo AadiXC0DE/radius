@@ -4,6 +4,7 @@
     "src/main/**/*",
     "src/preload/**/*",
     "src/shared/**/*",
+    "src/shared/**/*.json",
     "build/**/*",
     "../packages/contracts/src/**/*",
     "../packages/profile-extractor/src/**/*",

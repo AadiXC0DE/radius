@@ -1,4 +1,4 @@
-import type { BrowserShellExtensionNewtabOverrideState } from '@shared/extensions/newtab-overrides'
+import type { BrowserShellExtensionNewtabOverrideState } from '@shared/browser-extensions/newtab-overrides'
 import type { SearchProvider } from '@shared/navigation/intent'
 
 export type BrowserImportSource = 'arc' | 'dia' | 'chrome' | 'brave' | 'safari' | 'firefox'

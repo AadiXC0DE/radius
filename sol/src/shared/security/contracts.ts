@@ -9,6 +9,7 @@ export type BrowserShellSecurityInterstitialKind =
   | 'insecure-form'
   | 'lookalike-url'
   | 'malicious-site'
+  | 'mixed-form'
   | 'ssl-error'
 
 export interface BrowserShellSecurityCertInfo {

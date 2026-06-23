@@ -150,6 +150,10 @@ function getCommandLabel(command?: string): string {
   return `Ran ${truncated}`
 }
 
+function stringField(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
 function summarizeDiff(diff?: string): { additions: number; deletions: number } {
   if (!diff) return { additions: 0, deletions: 0 }
   let additions = 0
@@ -776,8 +780,8 @@ export class CodexAgentAdapter extends BaseAgentAdapter {
           result: {
             success: {
               command: item.command,
-              stdout: (item.result as { stdout?: string })?.stdout ?? item.aggregated_output ?? '',
-              stderr: (item.result as { stderr?: string })?.stderr ?? '',
+              stdout: stringField((item.result as { stdout?: unknown } | undefined)?.stdout) || stringField(item.aggregated_output),
+              stderr: stringField((item.result as { stderr?: unknown } | undefined)?.stderr),
               exitCode: (item.result as { exitCode?: number })?.exitCode ?? item.exit_code ?? 0,
             },
           },

@@ -89,7 +89,7 @@ export async function maybeGenerateConversationTitle({
 }: MaybeGenerateConversationTitleOptions): Promise<void> {
   const firstUserMessage = userMessage.trim()
   if (!firstUserMessage) return
-  const genericLabels = new Set(['New Chat', 'New chat', firstUserMessage, pendingSeed?.trim()].filter(Boolean))
+  const genericLabels = new Set(['New Chat', 'New chat', 'Chat', firstUserMessage, pendingSeed?.trim()].filter(Boolean))
   const isGenerating = browserShellChatTitleService.isGenerating(conversationId)
   const cachedTitle = browserShellChatTitleService.getTitle(conversationId)
   const genericContainsCurrent = genericLabels.has(currentLabel)

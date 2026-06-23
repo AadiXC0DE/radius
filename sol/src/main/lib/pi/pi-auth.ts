@@ -1166,6 +1166,32 @@ export async function ensurePiProviderAuthConfig(
   return authPath
 }
 
+export async function savePiProviderApiKey(
+  providerId: PiInferenceProviderId,
+  apiKey: string,
+  authPath = getPiAuthPath(),
+): Promise<string> {
+  const trimmedApiKey = apiKey.trim()
+  if (!trimmedApiKey) {
+    throw new Error('Paste an API key to continue.')
+  }
+
+  const provider = getPiInferenceProviderDefinition(providerId)
+  if (provider.authKind !== 'api-key') {
+    throw new Error(`${provider.shortLabel} does not accept a pasted API key.`)
+  }
+
+  const auth = await readPiAuthFile(authPath)
+  await writePiAuthFile(
+    prioritizeRecordEntry<PiAuthCredential>(auth, providerId, {
+      type: 'api_key',
+      key: trimmedApiKey,
+    }),
+    authPath,
+  )
+  return authPath
+}
+
 export async function ensurePiAuthFile(authPath = getPiAuthPath()): Promise<string> {
   try {
     await readFile(authPath, 'utf8')

@@ -23,6 +23,13 @@ function fileFilters(accept: readonly string[] | undefined): Electron.FileFilter
   return extensions.length ? [{ name: 'Allowed files', extensions }] : undefined
 }
 
+function tracePermissionSiteFileDialog(
+  message: string,
+  data: Record<string, unknown> = {},
+): void {
+  console.info('[permission-site-trace][sol.main.file-dialogs]', message, data)
+}
+
 export function registerFileDialogHandlers(): void {
   ipcMain.handle(
     FILE_DIALOG_SHOW_CHANNEL,
@@ -31,7 +38,29 @@ export function registerFileDialogHandlers(): void {
       request: BrowserShellFileDialogRequest,
     ): Promise<BrowserShellFileDialogResponse> => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
-      if (!sourceWindow || sourceWindow.isDestroyed()) return { action: 'cancel' }
+      if (!sourceWindow || sourceWindow.isDestroyed()) {
+        tracePermissionSiteFileDialog('file dialog IPC cancelled: missing source window', {
+          senderId: event.sender.id,
+          kind: request?.kind,
+          origin: request?.origin,
+        })
+        return { action: 'cancel' }
+      }
+
+      tracePermissionSiteFileDialog('file dialog IPC received', {
+        senderId: event.sender.id,
+        windowId: sourceWindow.id,
+        kind: request.kind,
+        origin: request.origin,
+        mode: request.mode,
+        multiple: request.multiple,
+        acceptCount: request.accept?.length ?? 0,
+        typeCount: request.types?.length ?? 0,
+        hasDefaultFileName: Boolean(request.defaultFileName),
+        hasSuggestedName: Boolean(request.suggestedName),
+        hasStartIn: Boolean(request.startIn),
+        hasHandlePath: Boolean(request.handlePath),
+      })
 
       if (request.kind === 'fsa-write-permission') {
         const result = await dialog.showMessageBox(sourceWindow, {
@@ -44,6 +73,12 @@ export function registerFileDialogHandlers(): void {
           defaultId: 0,
           noLink: true,
         })
+        tracePermissionSiteFileDialog('file system access permission closed', {
+          senderId: event.sender.id,
+          windowId: sourceWindow.id,
+          responseIndex: result.response,
+          decision: result.response === 0 ? 'grant' : 'deny',
+        })
         return {
           action: 'decision',
           decision: result.response === 0 ? 'grant' : 'deny',
@@ -54,6 +89,12 @@ export function registerFileDialogHandlers(): void {
         const result = await dialog.showSaveDialog(sourceWindow, {
           title: request.title || 'Save file',
           defaultPath: request.suggestedName || request.defaultFileName,
+        })
+        tracePermissionSiteFileDialog('save dialog closed', {
+          senderId: event.sender.id,
+          windowId: sourceWindow.id,
+          cancelled: result.canceled || !result.filePath,
+          selectedCount: result.canceled || !result.filePath ? 0 : 1,
         })
         return result.canceled || !result.filePath
           ? { action: 'cancel' }
@@ -72,6 +113,13 @@ export function registerFileDialogHandlers(): void {
         defaultPath: request.startIn || request.defaultFileName,
         properties,
         filters: request.kind === 'open' ? fileFilters(request.accept) : undefined,
+      })
+      tracePermissionSiteFileDialog('open dialog closed', {
+        senderId: event.sender.id,
+        windowId: sourceWindow.id,
+        kind: request.kind,
+        cancelled: result.canceled || result.filePaths.length === 0,
+        selectedCount: result.filePaths.length,
       })
 
       if (result.canceled || result.filePaths.length === 0) return { action: 'cancel' }

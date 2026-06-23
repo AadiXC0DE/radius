@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI,
+  CHAT_PAGE_DONE_FAVICON_DATA_URI,
+  CHAT_PAGE_STREAMING_FAVICON_DATA_URI,
   SOL_INTERNAL_PAGE_FAVICON_DATA_URI,
   TERMINAL_PAGE_FAVICON_DATA_URI,
   getBrowserTabFaviconsForUrl,
@@ -11,7 +14,6 @@ import {
 test('sol internal page URLs use the Sol logomark favicon', () => {
   for (const url of [
     'sol://newtab/',
-    'sol://downloads/',
     'sol://chat/?id=chat-1',
     'browser-shell://chat/?id=legacy-chat-1',
   ]) {
@@ -49,7 +51,7 @@ test('chrome webui URLs use the Sol logomark favicon when Chromium emits no favi
   }
 })
 
-test('chat status metadata does not replace the internal-page logomark favicon', () => {
+test('chat streaming status swaps the tab favicon to the active agent indicator', () => {
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
       'sol://chat/?id=chat-1',
@@ -57,8 +59,23 @@ test('chat status metadata does not replace the internal-page logomark favicon',
       null,
       'streaming',
     ),
-    [SOL_INTERNAL_PAGE_FAVICON_DATA_URI],
+    [CHAT_PAGE_STREAMING_FAVICON_DATA_URI],
   )
+  assert.match(CHAT_PAGE_STREAMING_FAVICON_DATA_URI, /^data:image\/svg\+xml/)
+  assert.match(
+    decodeURIComponent(CHAT_PAGE_STREAMING_FAVICON_DATA_URI.split(',')[1] ?? ''),
+    /<circle cx="8" cy="20" r="3\.4".*<animate attributeName="cy"/,
+  )
+})
+
+test('chat conversation favicon uses the Lucide chat bubble without an unread dot', () => {
+  assert.match(CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI, /^data:image\/svg\+xml/)
+  const decoded = decodeURIComponent(CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI.split(',')[1] ?? '')
+  assert.match(decoded, /<path d="M7\.9 20A9 9 0 1 0 4 16\.1L2 22Z"/)
+  assert.doesNotMatch(decoded, /<circle /)
+})
+
+test('chat done status swaps the tab favicon to a chat bubble with a blue dot', () => {
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
       'sol://chat/?id=chat-1',
@@ -67,13 +84,20 @@ test('chat status metadata does not replace the internal-page logomark favicon',
       'done',
       '#7DAFEF',
     ),
-    [SOL_INTERNAL_PAGE_FAVICON_DATA_URI],
+    [CHAT_PAGE_DONE_FAVICON_DATA_URI],
   )
+  assert.match(CHAT_PAGE_DONE_FAVICON_DATA_URI, /^data:image\/svg\+xml/)
+  const decoded = decodeURIComponent(CHAT_PAGE_DONE_FAVICON_DATA_URI.split(',')[1] ?? '')
+  assert.match(decoded, /<path d="M7\.9 20A9 9 0 1 0 4 16\.1L2 22Z"/)
+  assert.match(decoded, /<circle cx="18\.5" cy="5\.5" r="4" fill="#2F80ED"/)
 })
 
 test('sol internal page favicon can be identified for chrome theming', () => {
   assert.equal(isSolInternalPageFavicon(SOL_INTERNAL_PAGE_FAVICON_DATA_URI), true)
   assert.equal(isSolInternalPageFavicon(` ${SOL_INTERNAL_PAGE_FAVICON_DATA_URI} `), true)
+  assert.equal(isSolInternalPageFavicon(CHAT_PAGE_STREAMING_FAVICON_DATA_URI), true)
+  assert.equal(isSolInternalPageFavicon(CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI), false)
+  assert.equal(isSolInternalPageFavicon(CHAT_PAGE_DONE_FAVICON_DATA_URI), false)
   assert.equal(isSolInternalPageFavicon(TERMINAL_PAGE_FAVICON_DATA_URI), false)
   assert.equal(isSolInternalPageFavicon('https://example.com/favicon.ico'), false)
   assert.equal(isSolInternalPageFavicon(null), false)

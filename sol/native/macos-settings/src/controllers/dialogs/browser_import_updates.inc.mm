@@ -33,6 +33,10 @@
   self.browserImportPanel = nil;
   self.browserImportDialogHelper = nil;
   if (!panel) return NO;
+  SolNuxWindowController* nuxController = [SolNuxWindowController sharedController];
+  if (nuxController.panel == panel) {
+    return [nuxController dismissImportContentAnimated:YES closeWindow:NO];
+  }
   [panel orderOut:nil];
   [panel close];
   return YES;

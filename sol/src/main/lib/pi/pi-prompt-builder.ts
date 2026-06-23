@@ -2,7 +2,12 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
 import type {
+  BrowserChatPageAttachmentSnapshot,
+  BrowserPageAttachmentDescriptor,
+  BrowserShellSurfaceMode,
+  ChatMessage,
   BrowserTabContext,
+  ChatAttachment,
   MentionContextDescriptor,
   ResolvedAttachmentContent,
 } from '@inspector/contracts'
@@ -12,6 +17,14 @@ import {
   normalizeChatAttachmentForProvider,
   sourceTextPartForNormalizedImage,
 } from '../chat/image-normalization.ts'
+import {
+  buildAttachedFilesPromptBlock,
+  prepareFileAttachmentsForAgent,
+} from '../chat/file-attachment-processing.ts'
+import {
+  classifyChatAttachmentKind,
+  isImageAttachmentKind,
+} from '../../../shared/chat/attachment-kinds.ts'
 import { getSkill } from '../skills/skills-service.ts'
 import { getTokenizerRegistry } from '../content-fetch/tokenizer.ts'
 import { solMemoryRoot } from '../memory/memory-config.ts'
@@ -21,6 +34,7 @@ const MAX_MENTION_LINES = 120
 const MAX_MENTION_CHARS = 8000
 const MAX_TAB_CONTEXT_TOKENS = 4000
 const MAX_TAB_CONTEXT_CHARS_HARD = 64_000
+const MAX_ATTACHED_CHAT_PAGE_CONTEXT_TOKENS = 3000
 
 export interface PiPromptTextPart {
   type: 'text'
@@ -49,6 +63,7 @@ export interface PreparedPiPrompt {
   images: PreparedImageAttachment[]
   system: string
   ignoredImageAttachmentCount: number
+  ignoredFileAttachmentCount: number
 }
 
 function textFromParts(parts: unknown): string {
@@ -85,21 +100,64 @@ function extractSystemText(request: BrowserShellChatStartRequest): string {
     .join('\n\n')
 }
 
-async function currentTurnImages(request: BrowserShellChatStartRequest): Promise<{
+function collectCurrentTurnAttachments(request: BrowserShellChatStartRequest): ChatAttachment[] {
+  const requestWithAttachments = request.request as {
+    attachments?: unknown
+    imageAttachments?: unknown
+  }
+  const attachments = Array.isArray(requestWithAttachments.attachments)
+    ? requestWithAttachments.attachments.filter((attachment): attachment is ChatAttachment =>
+      Boolean(attachment) && typeof attachment === 'object' && typeof (attachment as ChatAttachment).originalName === 'string',
+    )
+    : []
+  const imageAttachments = Array.isArray(requestWithAttachments.imageAttachments)
+    ? requestWithAttachments.imageAttachments.filter((attachment): attachment is ChatAttachment =>
+      Boolean(attachment) && typeof attachment === 'object' && typeof (attachment as ChatAttachment).originalName === 'string',
+    )
+    : []
+
+  const seen = new Set<string>()
+  const result: ChatAttachment[] = []
+  for (const attachment of [...attachments, ...imageAttachments]) {
+    const key = attachment.id
+      ?? attachment.materializedPath
+      ?? attachment.absolutePath
+      ?? `${attachment.originalName}:${attachment.size ?? ''}:${attachment.createdAt ?? ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(attachment)
+  }
+  return result
+}
+
+function isAgentFileAttachment(attachment: ChatAttachment): boolean {
+  const kind = classifyChatAttachmentKind({
+    originalName: attachment.originalName,
+    mimeType: attachment.mimeType,
+    attachmentKind: attachment.attachmentKind,
+  })
+  return !isImageAttachmentKind(kind, attachment.mimeType)
+}
+
+async function currentTurnImages(attachments: readonly ChatAttachment[]): Promise<{
   images: PreparedImageAttachment[]
   parts: PiPromptFilePart[]
   sourceTextParts: string[]
   ignoredCount: number
 }> {
-  const attachments = Array.isArray(request.request.imageAttachments)
-    ? request.request.imageAttachments
-    : []
   const images: PreparedImageAttachment[] = []
   const parts: PiPromptFilePart[] = []
   const sourceTextParts: string[] = []
   let ignoredCount = 0
 
   for (const attachment of attachments) {
+    const kind = classifyChatAttachmentKind({
+      originalName: attachment.originalName,
+      mimeType: attachment.mimeType,
+      attachmentKind: attachment.attachmentKind,
+    })
+    if (!isImageAttachmentKind(kind, attachment.mimeType)) continue
+
     const normalized = await normalizeChatAttachmentForProvider(attachment)
     if (!normalized) {
       ignoredCount += 1
@@ -158,29 +216,168 @@ function formatTabLine(tab: BrowserTabContext): string {
   return `- ${tab.title} (${tab.url}) [tabId: ${tab.tabId}]`
 }
 
+function isPromptEligibleBrowserTab(tab: BrowserTabContext | undefined): tab is BrowserTabContext {
+  if (!tab) return false
+  const url = tab.url.trim()
+  if (!url) return false
+  // Sol pages (chat, terminal, diffs, etc.) are visible browser surfaces too;
+  // include them when they are attached/visible. Still ignore empty or
+  // browser-shell implementation URLs that do not represent a user-facing page.
+  if (/^browser-shell:\/\//i.test(url)) return false
+  if (/^(about:(blank|newtab)|data:|chrome:|devtools:)/i.test(url)) return false
+  if (/^sol:\/\/newtab(?:[/?#]|$)/i.test(url)) return false
+  return true
+}
+
+function requestOpenBrowserTabs(request: BrowserShellChatStartRequest): BrowserTabContext[] | undefined {
+  const chatRequest = request.request
+  return chatRequest.openBrowserTabs?.length
+    ? chatRequest.openBrowserTabs
+    : request.context.openBrowserTabs
+}
+
+function requestVisibleBrowserTabs(request: BrowserShellChatStartRequest): BrowserTabContext[] | undefined {
+  const chatRequest = request.request
+  return chatRequest.visibleBrowserTabs?.length
+    ? chatRequest.visibleBrowserTabs
+    : request.context.visibleBrowserTabs
+}
+
+function requestSurfaceMode(request: BrowserShellChatStartRequest): BrowserShellSurfaceMode | undefined {
+  return request.request.surfaceMode ?? request.context.surfaceMode
+}
+
+function browserContextIntro(surfaceMode: BrowserShellSurfaceMode | undefined): string {
+  switch (surfaceMode) {
+    case 'side':
+      return 'You are working inside Sol sidechat, a lightweight chat surface attached to the current browser view.'
+    case 'btw':
+      return 'You are working inside Sol BTW mode, a lightweight chat surface attached to the current browser view.'
+    case 'chat-page':
+      return 'You are working inside a full Sol chat page. Browser context comes from attached pages and the current browser view.'
+    case 'newtab':
+      return 'You are working inside Sol newtab chat. Browser context comes from attached pages and the current browser view.'
+    default:
+      return 'You are working inside Sol, an AI chat sidebar attached to the current browser view.'
+  }
+}
+
+function buildSurfaceModeContext(request: BrowserShellChatStartRequest): string | undefined {
+  const surfaceMode = requestSurfaceMode(request)
+  if (surfaceMode !== 'side' && surfaceMode !== 'btw') return undefined
+
+  const label = surfaceMode === 'btw' ? 'BTW Mode' : 'Side Mode'
+  const surfaceName = surfaceMode === 'btw' ? 'BTW mode' : 'sidechat'
+  return [
+    `[${label}]`,
+    `This turn was sent from Sol ${surfaceName}, a lightweight surface anchored to the current browser view.`,
+    'Treat attached pages as the primary referent for phrases like "this page", "attached page", "what is this", and "here".',
+    'Do not choose another open tab as the answer target unless the user explicitly names or mentions it.',
+    'If an attached page is internal to Sol or cannot be inspected, say that clearly when no [Tab Context] content is available for it.',
+  ].join('\n')
+}
+
+function requestAttachedPages(request: BrowserShellChatStartRequest): BrowserPageAttachmentDescriptor[] {
+  const pages = request.request.attachedPages?.length
+    ? request.request.attachedPages
+    : request.context.attachedPages
+  if (!pages?.length) return []
+
+  const seen = new Set<string>()
+  const result: BrowserPageAttachmentDescriptor[] = []
+  for (const page of pages) {
+    const label = page.label?.trim() || page.url?.trim()
+    if (!label) continue
+    const id = page.id?.trim() || page.tabId?.trim() || page.url?.trim() || label
+    const url = page.url?.trim()
+    const key = `${id}:${url ?? ''}:${label}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push({
+      id,
+      label,
+      ...(page.path?.trim() ? { path: page.path.trim() } : {}),
+      ...(url ? { url } : {}),
+      ...(page.favicon?.trim() ? { favicon: page.favicon.trim() } : {}),
+      ...(page.tabId?.trim() ? { tabId: page.tabId.trim() } : {}),
+      ...(page.source ? { source: page.source } : {}),
+    })
+  }
+  return result
+}
+
+function inspectabilityForAttachedPage(page: BrowserPageAttachmentDescriptor): string {
+  const url = page.url?.trim()
+  if (!url) return 'No URL was supplied; only the visible attachment card label is available.'
+  try {
+    const protocol = new URL(url).protocol.toLowerCase()
+    if (protocol === 'http:' || protocol === 'https:') {
+      return 'Inspectable web page; extracted content appears in [Tab Context] when available.'
+    }
+    if (protocol === 'sol:') {
+      try {
+        const parsed = new URL(url)
+        if (parsed.hostname === 'chat') {
+          return 'Internal Sol chat page; message transcript appears in [Attached Chat Page Messages] when available.'
+        }
+      } catch {
+        // Fall through to the generic Sol-page copy below.
+      }
+      return 'Internal Sol page; visible as an attached context target but not directly extractable as web content.'
+    }
+    if (protocol === 'browser-shell:') {
+      return 'Sol implementation page; visible as attachment metadata but not a user-facing page to extract.'
+    }
+    return `Protocol ${protocol || 'unknown'} is not directly extractable as web content.`
+  } catch {
+    return 'URL could not be parsed; only the visible attachment card label is available.'
+  }
+}
+
+function formatAttachedPageLine(page: BrowserPageAttachmentDescriptor, index: number): string {
+  const url = page.url?.trim()
+  const tabId = page.tabId?.trim()
+  const source = page.source ? ` [source: ${page.source}]` : ''
+  const tab = tabId ? ` [tabId: ${tabId}]` : ''
+  const target = url ? `${page.label} - ${url}` : page.label
+  return `${index}. ${target}${tab}${source}\nInspectability: ${inspectabilityForAttachedPage(page)}`
+}
+
+function buildAttachedPageContext(request: BrowserShellChatStartRequest): string | undefined {
+  const pages = requestAttachedPages(request)
+  if (pages.length === 0) return undefined
+
+  return [
+    '[Attached Page Context]',
+    'These are the user-visible page cards attached to this turn. Treat them as the primary attached context for referential phrases.',
+    ...pages.map((page, index) => formatAttachedPageLine(page, index + 1)),
+  ].join('\n')
+}
+
 function buildBrowserContext(request: BrowserShellChatStartRequest): string | undefined {
   const chatRequest = request.request
-  const currentTab = normalizeTab(chatRequest.currentBrowserTab ?? request.context.currentBrowserTab)
+  const rawCurrentTab = normalizeTab(chatRequest.currentBrowserTab ?? request.context.currentBrowserTab)
     ?? (chatRequest.browserUrl ?? request.context.browserUrl
       ? {
           tabId: 'current-tab',
-          title: 'Active browser tab',
+          title: 'Focused visible tab',
           url: chatRequest.browserUrl ?? request.context.browserUrl ?? '',
         }
       : undefined)
-  const openTabs = chatRequest.openBrowserTabs?.length
-    ? chatRequest.openBrowserTabs
-    : request.context.openBrowserTabs
-  const tabs = dedupeTabs(openTabs ?? [], currentTab)
-  const siblingTabs = currentTab ? tabs.filter((tab) => tab.tabId !== currentTab.tabId) : tabs
-
-  if (!currentTab && siblingTabs.length === 0) return undefined
+  const currentTab = isPromptEligibleBrowserTab(rawCurrentTab) ? rawCurrentTab : undefined
+  const visibleTabs = dedupeTabs(requestVisibleBrowserTabs(request) ?? [], currentTab)
+    .filter(isPromptEligibleBrowserTab)
+  const focusedVisibleTab = currentTab ?? visibleTabs[0]
+  const alsoVisibleTabs = focusedVisibleTab
+    ? visibleTabs.filter((tab) => tab.tabId !== focusedVisibleTab.tabId)
+    : visibleTabs
 
   const agentExecutionMode =
     chatRequest.agentExecutionMode ?? request.context.runtime.agentExecutionMode
+  const surfaceMode = requestSurfaceMode(request)
   const lines: string[] = [
     '[Browser Context]',
-    'You are working inside Sol, an AI chat sidebar attached to a live browser window.',
+    browserContextIntro(surfaceMode),
   ]
 
   if (agentExecutionMode === 'no-project-browsing') {
@@ -189,18 +386,20 @@ function buildBrowserContext(request: BrowserShellChatStartRequest): string | un
     lines.push('The user may reference project files and browser tabs from this chat.')
   }
 
-  if (currentTab) {
-    lines.push('Active tab:')
-    lines.push(formatTabLine(currentTab))
+  if (focusedVisibleTab) {
+    lines.push('Focused visible tab:')
+    lines.push(formatTabLine(focusedVisibleTab))
+  } else {
+    lines.push('No eligible page is currently visible in this browser view.')
   }
 
-  if (siblingTabs.length > 0) {
-    lines.push(`Other open tabs in this window (${siblingTabs.length}):`)
-    for (const tab of siblingTabs.slice(0, 12)) {
+  if (alsoVisibleTabs.length > 0) {
+    lines.push(`Also visible in this browser view (${alsoVisibleTabs.length}):`)
+    for (const tab of alsoVisibleTabs.slice(0, 8)) {
       lines.push(formatTabLine(tab))
     }
-    if (siblingTabs.length > 12) {
-      lines.push(`- ${siblingTabs.length - 12} more open tabs not shown`)
+    if (alsoVisibleTabs.length > 8) {
+      lines.push(`- ${alsoVisibleTabs.length - 8} more visible tabs not shown`)
     }
   }
 
@@ -248,27 +447,124 @@ function clampTabSnippet(
   }
 }
 
+function requestAttachedChatPages(
+  request: BrowserShellChatStartRequest,
+): BrowserChatPageAttachmentSnapshot<ChatMessage>[] {
+  const snapshots = request.request.attachedChatPages
+  if (!Array.isArray(snapshots) || snapshots.length === 0) return []
+
+  const seen = new Set<string>()
+  const result: BrowserChatPageAttachmentSnapshot<ChatMessage>[] = []
+  for (const snapshot of snapshots) {
+    if (!snapshot || typeof snapshot !== 'object') continue
+    const conversationId = snapshot.conversationId?.trim()
+    const scopeId = snapshot.scopeId?.trim()
+    if (!conversationId || !scopeId) continue
+    const key = `${scopeId}:${conversationId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(snapshot)
+  }
+  return result
+}
+
+function attachedChatMessageRoleLabel(role: ChatMessage['role']): string {
+  if (role === 'assistant') return 'Assistant'
+  if (role === 'user') return 'User'
+  return 'System'
+}
+
+function formatAttachedChatPageMessages(
+  snapshot: BrowserChatPageAttachmentSnapshot<ChatMessage>,
+  modelId: string | undefined,
+): string {
+  const lines: string[] = []
+  const title = snapshot.label?.trim() || snapshot.url || snapshot.conversationId
+  const target = snapshot.url ? `${title} - ${snapshot.url}` : title
+  const tab = snapshot.tabId ? ` [tabId: ${snapshot.tabId}]` : ''
+  lines.push(`${target}${tab} [conversationId: ${snapshot.conversationId}]`)
+
+  const messages = snapshot.messages
+    .map((message, index) => {
+      const text = textFromParts(message.parts).trim()
+      if (!text) return ''
+      return `${index + 1}. ${attachedChatMessageRoleLabel(message.role)}:\n${text}`
+    })
+    .filter(Boolean)
+
+  if (messages.length === 0) {
+    lines.push('(No text messages were available from this attached chat page.)')
+    return lines.join('\n')
+  }
+
+  if (snapshot.truncatedFromStart || snapshot.messageCount > messages.length) {
+    lines.push(`Showing the latest ${messages.length} of ${snapshot.messageCount} text messages.`)
+  }
+
+  const transcript = messages.join('\n\n')
+  const tokenizer = getTokenizerRegistry().resolve(modelId)
+  const result = tokenizer.truncate(transcript, MAX_ATTACHED_CHAT_PAGE_CONTEXT_TOKENS)
+  lines.push('```text')
+  lines.push(result.text + (result.truncated ? '\n... (truncated)' : ''))
+  lines.push('```')
+  return lines.join('\n')
+}
+
+function buildAttachedChatPageContext(request: BrowserShellChatStartRequest): string | undefined {
+  const snapshots = requestAttachedChatPages(request)
+  if (snapshots.length === 0) return undefined
+  const modelId = request.request.model ?? request.context?.runtime?.model
+
+  return [
+    '[Attached Chat Page Messages]',
+    'These are message transcripts from internal Sol chat pages attached to this turn. Treat them as the primary content for references to an attached chat page.',
+    ...snapshots.map((snapshot, index) => {
+      return `${index + 1}. ${formatAttachedChatPageMessages(snapshot, modelId)}`
+    }),
+  ].join('\n')
+}
+
 function buildBrowserTabsAvailableBlock(
   request: BrowserShellChatStartRequest,
 ): string | undefined {
-  const chatRequest = request.request
-  const openTabs = chatRequest.openBrowserTabs?.length
-    ? chatRequest.openBrowserTabs
-    : request.context.openBrowserTabs
+  const openTabs = requestOpenBrowserTabs(request)
   if (!openTabs || openTabs.length === 0) return undefined
-  const lines: string[] = ['[Browser Tabs Available]']
-  for (const tab of openTabs.slice(0, 24)) {
-    const normalized = normalizeTab(tab)
-    if (!normalized) continue
-    lines.push(`- ${normalized.title} (${normalized.url}) [tabId: ${normalized.tabId}]`)
+  const visibleTabIds = new Set<string>()
+  const visibleTabUrls = new Set<string>()
+  for (const rawTab of requestVisibleBrowserTabs(request) ?? []) {
+    const tab = normalizeTab(rawTab)
+    if (!isPromptEligibleBrowserTab(tab)) continue
+    visibleTabIds.add(tab.tabId)
+    visibleTabUrls.add(tab.url)
   }
-  if (openTabs.length > 24) {
-    lines.push(`- ${openTabs.length - 24} more open tabs not shown`)
+  const currentTab = normalizeTab(request.request.currentBrowserTab ?? request.context.currentBrowserTab)
+    ?? (request.request.browserUrl ?? request.context.browserUrl
+      ? {
+          tabId: 'current-tab',
+          title: 'Focused visible tab',
+          url: request.request.browserUrl ?? request.context.browserUrl ?? '',
+        }
+      : undefined)
+  if (isPromptEligibleBrowserTab(currentTab)) {
+    visibleTabIds.add(currentTab.tabId)
+    visibleTabUrls.add(currentTab.url)
+  }
+  const mentionableTabs = dedupeTabs(openTabs)
+    .filter(isPromptEligibleBrowserTab)
+    .filter((tab) => !visibleTabIds.has(tab.tabId) && !visibleTabUrls.has(tab.url))
+  if (mentionableTabs.length === 0) return undefined
+
+  const lines: string[] = ['[Other Browser Tabs Available]']
+  for (const tab of mentionableTabs.slice(0, 24)) {
+    lines.push(formatTabLine(tab))
+  }
+  if (mentionableTabs.length > 24) {
+    lines.push(`- ${mentionableTabs.length - 24} more open tabs not shown`)
   }
   lines.push(
-    'These tabs are open but not yet attached. Reference them with @ mentions to pull in their contents.',
+    'These tabs are open but not visible in the current browser view. Reference them with @ mentions to pull in their contents.',
   )
-  return lines.length > 1 ? lines.join('\n') : undefined
+  return lines.join('\n')
 }
 
 function formatResolvedTabAttachment(
@@ -515,6 +811,9 @@ export async function preparePiPrompt(
   const memoryContext = buildMemoryDeveloperInstructions(solMemoryRoot())
 
   const contexts = [
+    buildSurfaceModeContext(request),
+    buildAttachedPageContext(request),
+    buildAttachedChatPageContext(request),
     buildBrowserContext(request),
     buildDevServerContext(request),
     buildMonorepoContext(request),
@@ -522,12 +821,19 @@ export async function preparePiPrompt(
     await buildMentionContext(cwd, fileMentionContexts),
   ].filter((part): part is string => Boolean(part?.trim()))
 
-  const imageResult = await currentTurnImages(request)
+  const currentTurnAttachments = collectCurrentTurnAttachments(request)
+  const currentTurnFileAttachments = currentTurnAttachments.filter(isAgentFileAttachment)
+  const [fileAttachmentResult, imageResult] = await Promise.all([
+    prepareFileAttachmentsForAgent(currentTurnFileAttachments),
+    currentTurnImages(currentTurnAttachments),
+  ])
+  const attachedFilesContext = buildAttachedFilesPromptBlock(fileAttachmentResult.files)
   const promptText = [
     normalizePiSkillCommandText(currentUserText),
     ...imageResult.sourceTextParts,
+    attachedFilesContext,
     ...contexts,
-  ].join('\n\n')
+  ].filter((part): part is string => Boolean(part?.trim())).join('\n\n')
   const system = [extractSystemText(request), memoryContext, selectedSkillContext]
     .filter((part): part is string => Boolean(part?.trim()))
     .join('\n\n')
@@ -541,6 +847,7 @@ export async function preparePiPrompt(
     images: imageResult.images,
     system,
     ignoredImageAttachmentCount: imageResult.ignoredCount,
+    ignoredFileAttachmentCount: fileAttachmentResult.ignoredCount,
   }
 }
 

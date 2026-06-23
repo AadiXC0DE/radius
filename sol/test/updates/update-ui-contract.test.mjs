@@ -98,7 +98,7 @@ test('browser update button uses macOS blue pill and compact icon styles', () =>
   )
 })
 
-test('browser update progress renders in a popped-out status window', () => {
+test('browser update progress renders in a parented status window', () => {
   assert.doesNotMatch(
     UPDATE_BUTTON_SOURCE,
     /browser-update-button-popover/,
@@ -110,6 +110,46 @@ test('browser update progress renders in a popped-out status window', () => {
   assert.match(
     UPDATE_PROGRESS_WINDOW_SOURCE,
     /new BrowserWindow\(\{/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /findHostBrowserShellWindow/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /createProgressWindow\(parent: BrowserWindow\)/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /parent,\s*modal: false,/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /if \(!parent\) \{[\s\S]*closeProgressWindow\(\{ preservePendingState: true \}\)[\s\S]*return[\s\S]*\}/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /setParentWindow\(parent\)/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /focusable: true/,
+  )
+  assert.doesNotMatch(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /progressWindow\.setBounds/,
+  )
+  assert.match(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /Only choose a computed position when creating the window/,
+  )
+  assert.doesNotMatch(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /alwaysOnTop/,
+  )
+  assert.doesNotMatch(
+    UPDATE_PROGRESS_WINDOW_SOURCE,
+    /setAlwaysOnTop/,
   )
   assert.match(
     UPDATE_PROGRESS_WINDOW_SOURCE,
@@ -174,5 +214,20 @@ test('browser update progress renders in a popped-out status window', () => {
   assert.doesNotMatch(
     BROWSER_SHELL_CSS,
     /browser-update-button-popover/,
+  )
+})
+
+test('update state broadcasts skip dead renderers', () => {
+  assert.match(
+    UPDATE_CONTROLLER_SOURCE,
+    /webContents\.isDestroyed\(\) \|\| webContents\.isCrashed\(\)/,
+  )
+  assert.match(
+    UPDATE_CONTROLLER_SOURCE,
+    /try \{[\s\S]*webContents\.send\(UPDATE_STATE_EVENT, next\)[\s\S]*\} catch \(error\) \{/,
+  )
+  assert.match(
+    UPDATE_CONTROLLER_SOURCE,
+    /\[updates\] Failed to broadcast update state:/,
   )
 })

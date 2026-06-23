@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import {
   buildChatInputAttachmentFeature,
   getSupportedImageFilesFromDataTransfer,
+  isSupportedAttachmentFile,
   isSupportedImageFile,
   materializeImageAttachmentsForSend,
   stripTransientAttachmentData,
@@ -44,7 +45,7 @@ test('browser-shell image attachment helper filters supported image files', () =
   assert.equal(isSupportedImageFile(new File(['x'], 'notes.txt', { type: 'text/plain' })), false)
 })
 
-test('browser-shell image attachment helper extracts files from DataTransfer files and items', () => {
+test('browser-shell attachment helper extracts supported files from DataTransfer files and items', () => {
   const pngFile = new File(['x'], 'photo.png', { type: 'image/png' })
   const svgFile = new File(['x'], 'vector.svg', { type: '' })
   const textFile = new File(['x'], 'notes.txt', { type: 'text/plain' })
@@ -56,7 +57,12 @@ test('browser-shell image attachment helper extracts files from DataTransfer fil
     ],
   } as unknown as DataTransfer
 
-  assert.deepEqual(getSupportedImageFilesFromDataTransfer(dataTransfer), [pngFile, svgFile])
+  assert.deepEqual(getSupportedImageFilesFromDataTransfer(dataTransfer), [pngFile, textFile, svgFile])
+})
+
+test('browser-shell attachment helper rejects archives until archive extraction is supported', () => {
+  assert.equal(isSupportedAttachmentFile(new File(['x'], 'bundle.zip', { type: 'application/zip' })), false)
+  assert.equal(isSupportedAttachmentFile(new File(['x'], 'notes.md', { type: 'text/markdown' })), true)
 })
 
 test('browser-shell image attachment helper strips transient data URLs', () => {
@@ -174,28 +180,46 @@ test('chat input file drag keeps the composer visible and uses the input border 
 })
 
 test('typed chat sends are not disabled by image attachment cache state', async () => {
-  const [chatSurfaceSource, startChatSurfaceSource, sendHookSource] = await Promise.all([
+  const [attachmentSource, chatSurfaceSource, newtabSource, sendHookSource] = await Promise.all([
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/input/browser-shell-image-attachments.ts'), 'utf8'),
     readFile(join(repoRoot, 'sol/src/renderer/features/chat/components/chat-surface.tsx'), 'utf8'),
-    readFile(join(repoRoot, 'sol/src/renderer/features/shell/components/start-chat-split-surface.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/internal-pages/newtab/NewTab.tsx'), 'utf8'),
     readFile(join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-chat-send.ts'), 'utf8'),
   ])
 
   assert.match(sendHookSource, /materializeImageAttachmentsForSend\(imageAttachments\)/)
+  assert.match(attachmentSource, /await storeImageAttachment\(attachment\.file, attachment\.metadata\)/)
   assert.doesNotMatch(sendHookSource, /hasPendingAttachments \|\| hasErroredAttachments/)
   assert.match(chatSurfaceSource, /sendDisabled: false/)
-  assert.match(startChatSurfaceSource, /sendDisabled: trimmedInput\.length === 0 \|\| isSubmitting/)
-  assert.doesNotMatch(startChatSurfaceSource, /hasPendingAttachments \|\| hasErroredAttachments/)
+  assert.match(newtabSource, /disabled=\{!hasTyped\}/)
+  assert.doesNotMatch(newtabSource, /hasPendingAttachments \|\| hasErroredAttachments/)
+})
+
+test('seeded image attachments are persisted before sent-message metadata is stripped', async () => {
+  const [attachmentSource, internalChatSource, sendHookSource] = await Promise.all([
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/input/browser-shell-image-attachments.ts'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/internal-pages/chat/main.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-chat-send.ts'), 'utf8'),
+  ])
+
+  assert.match(attachmentSource, /export async function persistImageAttachmentDataUrls/)
+  assert.match(internalChatSource, /await persistImageAttachmentDataUrls\(options\.imageAttachments \?\? \[\]\)/)
+  assert.match(internalChatSource, /useBrowserShellMessageAttachmentPreviews\(confirmedMessages\)/)
+  assert.match(internalChatSource, /messageAttachmentPreviewUrls\.has\(attachment\.id\)/)
+  assert.match(sendHookSource, /await persistImageAttachmentDataUrls/)
 })
 
 test('browser-shell edited user messages accept dragged image attachments', async () => {
-  const [userMessageSource, stateSource, browserShellUserMessageSource] = await Promise.all([
+  const [userMessageSource, stateSource, browserShellUserMessageSource, adaptersSource] = await Promise.all([
     readFile(join(repoRoot, 'packages/chat-ui/src/UserMessage/UserMessage.tsx'), 'utf8'),
     readFile(join(repoRoot, 'packages/chat-ui/src/UserMessage/useUserMessageState.ts'), 'utf8'),
     readFile(join(repoRoot, 'sol/src/renderer/features/chat/components/browser-shell-user-message.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-user-message-adapters.ts'), 'utf8'),
   ])
 
   assert.match(userMessageSource, /onDragEnter=\{isEditing \? handleDragEnter : undefined\}/)
   assert.match(userMessageSource, /isDragOver && 'border-\[rgb\(96_165_250\)\]'/)
+  assert.match(userMessageSource, /attachment\.dataUrl \?\? attachment\.absolutePath/)
   assert.doesNotMatch(userMessageSource, /bg-\[var\(--chat-browser-accent-soft\)\]/)
   assert.match(stateSource, /materializeAttachment/)
   assert.match(stateSource, /attachment\.absolutePath \?\? attachment\.originalName/)
@@ -204,4 +228,50 @@ test('browser-shell edited user messages accept dragged image attachments', asyn
   assert.match(browserShellUserMessageSource, /getStoredImageAttachmentDataUrl/)
   assert.match(browserShellUserMessageSource, /blobToDataUrl/)
   assert.match(browserShellUserMessageSource, /materializeBrowserShellUserMessageAttachment/)
+  assert.match(adaptersSource, /attachment\.dataUrl \?\? attachment\.absolutePath/)
+})
+
+test('sidechat sends current page cards as sent message page references', async () => {
+  const [chatSurfaceSource, pageAttachmentSource, sendHookSource, userMessageSource] = await Promise.all([
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/components/chat-surface.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/input/browser-shell-page-attachment.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-chat-send.ts'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/components/browser-shell-user-message.tsx'), 'utf8'),
+  ])
+
+  assert.match(pageAttachmentSource, /pageReferenceForSnapshot/)
+  assert.match(pageAttachmentSource, /path: BROWSER_SHELL_MENTION_PATHS\.browserTab/)
+  assert.match(pageAttachmentSource, /pageReferences: PageReferenceLike\[\]/)
+  assert.match(chatSurfaceSource, /pageReferences: currentTabPageReferences/)
+  assert.match(chatSurfaceSource, /const resolveAttachedChatPages = React\.useCallback/)
+  assert.match(chatSurfaceSource, /isChatPageUrl\(reference\.url\)/)
+  assert.match(chatSurfaceSource, /BrowserShellStreamingSessionService[\s\S]*\.getMessages\(scopeId, conversation\.id\)/)
+  assert.match(chatSurfaceSource, /clearPageAttachments: clearCurrentTabPageAttachments/)
+  assert.match(chatSurfaceSource, /resolveAttachedChatPages,/)
+  assert.match(chatSurfaceSource, /removeCurrentTabAttachment\(\)/)
+  assert.match(sendHookSource, /pageReferences\.length > 0 \? \{ pageReferences \}/)
+  assert.match(sendHookSource, /attachedChatPages\.length > 0 \? \{ attachedChatPages \}/)
+  assert.match(sendHookSource, /clearPageAttachments\?\.\(\)/)
+  assert.match(userMessageSource, /pageReferences=\{entry\.pageReferences \?\? \[\]\}/)
+})
+
+test('sidechat treats every non-empty tab URL as attachable page context', async () => {
+  const [chatSurfaceSource, pageAttachmentSource] = await Promise.all([
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/components/chat-surface.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/input/browser-shell-page-attachment.tsx'), 'utf8'),
+  ])
+
+  assert.match(pageAttachmentSource, /function isPageAttachmentEligibleUrl/)
+  assert.match(pageAttachmentSource, /return Boolean\(url\)/)
+  assert.equal(pageAttachmentSource.includes('^sol:\\/\\/'), false)
+  assert.equal(pageAttachmentSource.includes('browser-shell:\\/\\/'), false)
+  assert.equal(pageAttachmentSource.includes('chrome:'), false)
+  assert.equal(pageAttachmentSource.includes('devtools:'), false)
+
+  assert.match(chatSurfaceSource, /function isMentionableBrowserTabUrl/)
+  assert.match(chatSurfaceSource, /return Boolean\(url\)/)
+  assert.equal(chatSurfaceSource.includes('sol:\\/\\/newtab'), false)
+  assert.equal(chatSurfaceSource.includes('browser-shell:\\/\\/'), false)
+  assert.equal(chatSurfaceSource.includes('chrome:'), false)
+  assert.equal(chatSurfaceSource.includes('devtools:'), false)
 })

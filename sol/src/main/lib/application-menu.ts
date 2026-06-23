@@ -1,6 +1,7 @@
 import { Menu, app } from 'electron'
 import type { BrowserWindow, MenuItemConstructorOptions } from 'electron'
 
+import type { BrowserShellChatConversationIndexEntry } from '@shared/chat/history-contracts'
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import type { SettingsWindowShowOptions } from '@shared/settings/contracts'
 import {
@@ -9,6 +10,16 @@ import {
 import { runBrowserShortcut } from '@main/lib/browser-shortcuts'
 import { getEffectiveShortcutEntries } from '@main/lib/keybindings/keybindings-store'
 import { buildReplayMenuItems } from '@main/lib/replay/replay-menu'
+
+export type DevNuxReplaySection =
+  | 'splash'
+  | 'intro'
+  | 'auth'
+  | 'welcome'
+  | 'postcard'
+  | 'import'
+  | 'subscription'
+  | 'default-browser'
 
 type ApplicationMenuDeps = {
   createWindow: (profileId?: string) => BrowserWindow
@@ -20,6 +31,8 @@ type ApplicationMenuDeps = {
   isDefaultBrowser: () => boolean
   listProfiles: () => BrowserShellProfileRecord[]
   getFocusedProfileId: () => string | null
+  listRecentChats?: () => BrowserShellChatConversationIndexEntry[]
+  openRecentChat?: (entry: BrowserShellChatConversationIndexEntry) => void
   dev?: {
     showDevMenu: boolean
     forceUpdateButtonVisible: boolean
@@ -27,9 +40,95 @@ type ApplicationMenuDeps = {
     showUpdateProgressWindowPreview?: () => void
     downloadsPreviewVisible?: boolean
     setDownloadsPreviewVisible?: (enabled: boolean) => void
-    replayNux?: () => void
+    replayNux?: (section?: DevNuxReplaySection) => void
   }
 }
+
+const RECENT_CHAT_MENU_LIMIT = 5
+const HISTORY_MENU_LABEL_LENGTH = 70
+
+function truncateMenuLabel(label: string): string {
+  const normalized = label.trim() || 'New Chat'
+  return normalized.length > HISTORY_MENU_LABEL_LENGTH
+    ? `${normalized.slice(0, HISTORY_MENU_LABEL_LENGTH - 3)}...`
+    : normalized
+}
+
+function chatMenuLabel(entry: BrowserShellChatConversationIndexEntry): string {
+  const label = truncateMenuLabel(entry.label)
+  const context = entry.projectLabel?.trim() || entry.projectPath?.trim()
+  if (!context) return label
+  return `${label} (${truncateMenuLabel(context)})`
+}
+
+function dateMenuLabel(timestamp: number): string {
+  return new Date(timestamp).toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  })
+}
+
+function buildChatHistoryMenuItems(
+  deps: ApplicationMenuDeps,
+): MenuItemConstructorOptions[] {
+  const recentChats = deps.listRecentChats?.() ?? []
+  const openRecentChat = deps.openRecentChat
+  if (recentChats.length === 0 || !openRecentChat) {
+    return [
+      { label: 'Recent Chats', enabled: false },
+      { label: 'No Recent Chats', enabled: false },
+    ]
+  }
+
+  const topItems: MenuItemConstructorOptions[] = recentChats
+    .slice(0, RECENT_CHAT_MENU_LIMIT)
+    .map((entry) => ({
+      label: chatMenuLabel(entry),
+      click: () => openRecentChat(entry),
+    }))
+  const groupedHistoryItems = new Map<string, BrowserShellChatConversationIndexEntry[]>()
+  for (const entry of recentChats) {
+    const label = dateMenuLabel(entry.createdAt)
+    groupedHistoryItems.set(label, [...(groupedHistoryItems.get(label) ?? []), entry])
+  }
+
+  const menuItems: MenuItemConstructorOptions[] = [
+    { label: 'Recent Chats', enabled: false },
+    ...topItems,
+  ]
+  // Only surface the grouped "See More" archive when there are more chats than
+  // the top section already shows. Otherwise it would just repeat the same
+  // entries under a date grouping, reading as if extra chats exist.
+  if (recentChats.length > RECENT_CHAT_MENU_LIMIT) {
+    menuItems.push(
+      { type: 'separator' },
+      {
+        label: 'See More',
+        submenu: Array.from(groupedHistoryItems.entries()).map(([label, entries]) => ({
+          label,
+          submenu: entries.map((entry) => ({
+            label: chatMenuLabel(entry),
+            click: () => openRecentChat(entry),
+          })),
+        })),
+      },
+    )
+  }
+  return menuItems
+}
+
+const DEV_NUX_REPLAY_SECTIONS: { label: string; section: DevNuxReplaySection }[] = [
+  { label: 'NUX 1: Splash', section: 'splash' },
+  { label: 'NUX 2: Intro', section: 'intro' },
+  { label: 'NUX 3: Create Account', section: 'auth' },
+  { label: 'NUX 4: Envelope', section: 'welcome' },
+  { label: 'NUX 5: Postcard', section: 'postcard' },
+  { label: 'NUX 6: Import', section: 'import' },
+  { label: 'NUX 7: Subscription', section: 'subscription' },
+  { label: 'NUX 8: Default Browser', section: 'default-browser' },
+]
 
 // Build the menu items contributed by `BROWSER_SHORTCUTS` for a given
 // menu id. Driving every menu accelerator off the shared registry
@@ -197,6 +296,11 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
     ],
   })
 
+  template.push({
+    label: 'History',
+    submenu: buildChatHistoryMenuItems(deps),
+  })
+
   if (showDevMenu) {
     template.push({
       label: 'Dev',
@@ -236,9 +340,12 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
               { type: 'separator' as const },
               {
                 label: 'Replay NUX',
-                click: () => {
-                  deps.dev?.replayNux?.()
-                },
+                submenu: DEV_NUX_REPLAY_SECTIONS.map((item) => ({
+                  label: item.label,
+                  click: () => {
+                    deps.dev?.replayNux?.(item.section)
+                  },
+                })),
               },
             ]
           : []),

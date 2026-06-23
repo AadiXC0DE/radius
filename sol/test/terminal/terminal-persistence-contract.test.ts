@@ -35,9 +35,9 @@ const chatProjectTerminalDockPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/hooks/use-chat-project-terminal-dock.ts',
 )
-const startChatSurfacePath = join(
+const newtabPagePath = join(
   import.meta.dirname,
-  '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
+  '../../src/renderer/internal-pages/newtab/NewTab.tsx',
 )
 const tabDestroyedCleanupPath = join(
   import.meta.dirname,
@@ -167,16 +167,13 @@ test('dock open state and tab list persist across browser-tab switches', async (
 })
 
 test('the newtab terminal scope is stable per browser tab', async () => {
-  const startChatSource = await readFile(startChatSurfacePath, 'utf8')
+  const newtabSource = await readFile(newtabPagePath, 'utf8')
 
   assert.match(
-    startChatSource,
-    /`newtab-terminal-tab-\$\{browserTabId\}`/,
+    newtabSource,
+    /`newtab-terminal-tab-\$\{tab\.browserTabId\}`/,
     'the newtab terminal scope must be keyed by tab so remounts reattach the same ptys',
   )
-  assert.doesNotMatch(
-    startChatSource,
-    /newtab-terminal-\$\{crypto\.randomUUID\(\)\}/,
-    'a per-mount random scope orphans a running pty on every tab switch',
-  )
+  assert.match(newtabSource, /fallbackTerminalId/)
+  assert.match(newtabSource, /tab\.browserTabId !== null/)
 })

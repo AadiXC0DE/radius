@@ -10,12 +10,23 @@
 
 @implementation SolAuthSessionPresentationProvider
 
++ (BOOL)isPreferredPresentationAnchor:(NSWindow*)window {
+  return window && window.isVisible && ![window isKindOfClass:NSPanel.class];
+}
+
 + (NSWindow*)currentPresentationAnchor {
   NSWindow* keyWindow = [NSApp keyWindow];
-  if (keyWindow) return keyWindow;
+  if ([self isPreferredPresentationAnchor:keyWindow]) return keyWindow;
 
   NSWindow* mainWindow = [NSApp mainWindow];
-  if (mainWindow) return mainWindow;
+  if ([self isPreferredPresentationAnchor:mainWindow]) return mainWindow;
+
+  for (NSWindow* window in [NSApp windows]) {
+    if ([self isPreferredPresentationAnchor:window]) return window;
+  }
+
+  if (keyWindow && keyWindow.isVisible) return keyWindow;
+  if (mainWindow && mainWindow.isVisible) return mainWindow;
 
   for (NSWindow* window in [NSApp windows]) {
     if (window.isVisible) return window;

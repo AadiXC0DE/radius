@@ -7,9 +7,9 @@ const chatSurfacePath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/components/chat-surface.tsx',
 )
-const startChatSplitSurfacePath = join(
+const newtabPagePath = join(
   import.meta.dirname,
-  '../../src/renderer/features/shell/components/start-chat-split-surface.tsx',
+  '../../src/renderer/internal-pages/newtab/NewTab.tsx',
 )
 const extensionsPath = join(
   import.meta.dirname,
@@ -60,13 +60,12 @@ test('createBrowserShellChatInputExtensions defaults to the desktop ghost-text p
   )
 })
 
-test('start-chat surface wires live browser tabs into @ mention suggestions', async () => {
-  const source = await readFile(startChatSplitSurfacePath, 'utf8')
+test('extension newtab keeps @ mention nodes and mention contexts in seeded chats', async () => {
+  const source = await readFile(newtabPagePath, 'utf8')
 
-  assert.match(source, /useTabs\(\)/)
-  assert.match(source, /const mentionTabs = React\.useMemo<BrowserShellMentionTab\[\]>/)
-  assert.match(source, /getMentionTabs:\s*\(\)\s*=>\s*mentionTabsRef\.current/)
-  assert.doesNotMatch(source, /createBrowserShellChatInputExtensions\(\),/)
+  assert.match(source, /mentionNodeView: BrowserShellMentionNode/)
+  assert.match(source, /extractMentionContextsFromJSON\(editor\.getJSON\(\)\)/)
+  assert.match(source, /sendNewtabStartChat\(post,[\s\S]*mentionContexts/)
 })
 
 test('@inspector/brand-icons renders real SVG paths', async () => {

@@ -7,6 +7,7 @@
 
 import type * as React from 'react'
 
+import type { PageReferenceLike } from '@inspector/chat-ui/UserMessage'
 import type { ChatAttachment, ChatMessage } from '@inspector/contracts'
 import type {
   AgentEventItem,
@@ -36,7 +37,9 @@ export interface UserMessageEntry {
   providerId?: string
   modelId?: string
   sentAt?: number
+  attachments?: ChatAttachment[]
   imageAttachments: ChatAttachment[]
+  pageReferences?: PageReferenceLike[]
 }
 
 export interface UserMessageEntryRecord {
@@ -95,15 +98,13 @@ function extractTextFromParts(parts: ChatMessage['parts'] | undefined): string {
     .join('\n')
 }
 
-function createUserMessageEntry(
-  message: ChatMessage,
-  messageIndex: number,
-  turnIndex: number,
-): UserMessageEntry {
-  const text = extractTextFromParts(message.parts)
-  const htmlContent = typeof message.metadata?.htmlContent === 'string'
+function getMessageHtmlContent(message: ChatMessage): string | undefined {
+  return typeof message.metadata?.htmlContent === 'string'
     ? message.metadata.htmlContent
     : undefined
+}
+
+function getMessageSentAt(message: ChatMessage): number | undefined {
   const metadataCreatedAt = typeof message.metadata?.createdAt === 'number'
     ? message.metadata.createdAt
     : undefined
@@ -119,6 +120,141 @@ function createUserMessageEntry(
       ? messageCreatedAt
       : undefined
   )
+  return sentAt
+}
+
+function getMessageProviderId(message: ChatMessage): string | undefined {
+  return typeof message.metadata?.provider === 'string'
+    ? message.metadata.provider
+    : undefined
+}
+
+function getMessageModelId(message: ChatMessage): string | undefined {
+  return typeof message.metadata?.model === 'string'
+    ? message.metadata.model
+    : undefined
+}
+
+function snapshotAttachment(attachment: ChatAttachment): ChatAttachment {
+  return { ...attachment }
+}
+
+function getMessageAttachments(message: ChatMessage): ChatAttachment[] {
+  const metadata = message.metadata as (ChatMessage['metadata'] & { attachments?: ChatAttachment[] }) | undefined
+  return (metadata?.attachments ?? message.metadata?.imageAttachments ?? []).map(snapshotAttachment)
+}
+
+function getMessageImageAttachments(message: ChatMessage): ChatAttachment[] {
+  return getMessageAttachments(message)
+}
+
+function snapshotPageReference(reference: PageReferenceLike): PageReferenceLike {
+  return { ...reference }
+}
+
+function getMessagePageReferences(message: ChatMessage): PageReferenceLike[] {
+  const references = message.metadata?.pageReferences
+  if (!Array.isArray(references)) return []
+  return references.flatMap((reference, index) => {
+    if (!reference || typeof reference !== 'object') return []
+    const record = reference as Record<string, unknown>
+    const path = typeof record.path === 'string' ? record.path : ''
+    const label = typeof record.label === 'string' ? record.label : ''
+    if (!path || !label) return []
+    return [{
+      id: typeof record.id === 'string' ? record.id : `${path}:${index}`,
+      path,
+      label,
+      ...(typeof record.workspacePath === 'string' ? { workspacePath: record.workspacePath } : {}),
+      ...(typeof record.favicon === 'string' ? { favicon: record.favicon } : {}),
+      ...(typeof record.url === 'string' ? { url: record.url } : {}),
+    }]
+  })
+}
+
+function arePageReferencesEqual(
+  left: readonly PageReferenceLike[],
+  right: readonly PageReferenceLike[],
+): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  return left.every((reference, index) => {
+    const other = right[index]
+    return (
+      reference.id === other.id
+      && reference.path === other.path
+      && reference.workspacePath === other.workspacePath
+      && reference.label === other.label
+      && reference.favicon === other.favicon
+      && reference.url === other.url
+    )
+  })
+}
+
+function areImageAttachmentsEqual(
+  left: readonly ChatAttachment[],
+  right: readonly ChatAttachment[],
+): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  return left.every((attachment, index) => {
+    const other = right[index]
+    return (
+      attachment.id === other.id
+      && attachment.absolutePath === other.absolutePath
+      && attachment.relativePath === other.relativePath
+      && attachment.materializedPath === other.materializedPath
+      && attachment.originalName === other.originalName
+      && attachment.attachmentKind === other.attachmentKind
+      && attachment.mimeType === other.mimeType
+      && attachment.size === other.size
+      && attachment.createdAt === other.createdAt
+      && attachment.dataUrl === other.dataUrl
+    )
+  })
+}
+
+function shouldReuseUserMessageEntry(
+  message: ChatMessage,
+  previousEntry: UserMessageEntry,
+  messageIndex: number,
+  turnIndex: number,
+): boolean {
+  const htmlContent = getMessageHtmlContent(message)
+  const delivery = isSteeringUserMessage(message) ? 'steer' : undefined
+  const providerId = getMessageProviderId(message)
+  const modelId = getMessageModelId(message)
+  const sentAt = getMessageSentAt(message)
+  const attachments = getMessageAttachments(message)
+  const pageReferences = getMessagePageReferences(message)
+
+  if (
+    previousEntry.key !== message.id
+    || previousEntry.turnIndex !== turnIndex
+    || previousEntry.messageIndex !== messageIndex
+    || previousEntry.htmlContent !== htmlContent
+    || previousEntry.contentAsHTML !== Boolean(htmlContent)
+    || previousEntry.delivery !== delivery
+    || previousEntry.providerId !== providerId
+    || previousEntry.modelId !== modelId
+    || previousEntry.sentAt !== sentAt
+    || !areImageAttachmentsEqual(previousEntry.attachments ?? previousEntry.imageAttachments, attachments)
+    || !arePageReferencesEqual(previousEntry.pageReferences ?? [], pageReferences)
+  ) {
+    return false
+  }
+
+  return previousEntry.text === (htmlContent ?? extractTextFromParts(message.parts))
+}
+
+function createUserMessageEntry(
+  message: ChatMessage,
+  messageIndex: number,
+  turnIndex: number,
+): UserMessageEntry {
+  const text = extractTextFromParts(message.parts)
+  const htmlContent = getMessageHtmlContent(message)
+  const attachments = getMessageAttachments(message)
 
   return {
     key: message.id,
@@ -128,14 +264,12 @@ function createUserMessageEntry(
     htmlContent,
     contentAsHTML: Boolean(htmlContent),
     delivery: isSteeringUserMessage(message) ? 'steer' : undefined,
-    providerId: typeof message.metadata?.provider === 'string'
-      ? message.metadata.provider
-      : undefined,
-    modelId: typeof message.metadata?.model === 'string'
-      ? message.metadata.model
-      : undefined,
-    sentAt,
-    imageAttachments: message.metadata?.imageAttachments ?? [],
+    providerId: getMessageProviderId(message),
+    modelId: getMessageModelId(message),
+    sentAt: getMessageSentAt(message),
+    attachments,
+    imageAttachments: getMessageImageAttachments(message),
+    pageReferences: getMessagePageReferences(message).map(snapshotPageReference),
   }
 }
 
@@ -179,8 +313,7 @@ export function buildUserMessageEntryRecords(
     const previousEntry = previousByMessage.get(message)
     const entry =
       previousEntry &&
-      previousEntry.turnIndex === entryTurnIndex &&
-      previousEntry.messageIndex === messageIndex
+      shouldReuseUserMessageEntry(message, previousEntry, messageIndex, entryTurnIndex)
         ? previousEntry
         : createUserMessageEntry(message, messageIndex, entryTurnIndex)
     records.push({ message, entry })
@@ -525,14 +658,28 @@ export function getLastUserText(messages: readonly ChatMessage[]): { index: numb
   return null
 }
 
+function isAttachmentNoteImage(attachment: {
+  originalName: string
+  attachmentKind?: string
+  mimeType?: string
+}): boolean {
+  return attachment.attachmentKind === 'image'
+    || attachment.mimeType?.startsWith('image/') === true
+    || /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|svg|webp)$/i.test(attachment.originalName)
+}
+
 /**
- * Build the trailing "Attached images:" note appended to the user's
- * message body when image attachments are present.
+ * Build the trailing attachment note appended to the user's message body.
  */
-export function buildAttachmentNote(attachments: Array<{ originalName: string }>): string {
+export function buildAttachmentNote(attachments: Array<{
+  originalName: string
+  attachmentKind?: string
+  mimeType?: string
+}>): string {
   if (attachments.length === 0) return ''
+  const noun = attachments.every(isAttachmentNoteImage) ? 'image' : 'file'
   return [
-    `Attached image${attachments.length > 1 ? 's' : ''}:`,
+    `Attached ${noun}${attachments.length > 1 ? 's' : ''}:`,
     ...attachments.map((attachment, index) => `${index + 1}. ${attachment.originalName}`),
   ].join('\n')
 }

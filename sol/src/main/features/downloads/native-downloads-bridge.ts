@@ -49,7 +49,11 @@ export function createMacNativeDownloadsBridge(): MacNativeDownloadsBridge {
 
       return mod.showDownloadsPopover(JSON.stringify(snapshot), anchorX, anchorY, {
         onAction: callbacks?.onAction
-          ? (actionJson) => callbacks.onAction?.(parseNativeAction(actionJson, NOOP_ACTION))
+          ? (actionJson) => {
+              setImmediate(() => {
+                callbacks.onAction?.(parseNativeAction(actionJson, NOOP_ACTION))
+              })
+            }
           : undefined,
       })
     },

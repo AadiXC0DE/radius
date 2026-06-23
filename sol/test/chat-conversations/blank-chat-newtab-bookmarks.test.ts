@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import test from 'node:test'
+
+const repoRoot = resolve(import.meta.dirname, '../..')
+
+function readSolSource(path: string): string {
+  return readFileSync(resolve(repoRoot, path), 'utf8')
+}
+
+test('blank chat newtabs stay idle until the user submits', () => {
+  const bridgeSource = readSolSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
+  const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+
+  assert.match(
+    bridgeSource,
+    /if \(!effectiveChatId\) \{[\s\S]*sendChatSnapshot\(null, true, DEFAULT_CHAT_CHROME_TITLE\)[\s\S]*return/,
+    'blank chat pages should publish an idle snapshot instead of creating a conversation on ready',
+  )
+  assert.doesNotMatch(
+    bridgeSource,
+    /ready-newtab-open-chat-current-tab/,
+    'blank chat pages must not be promoted to conversation chats just because the page became ready',
+  )
+  assert.doesNotMatch(
+    bridgeSource,
+    /void openChatInCurrentTab\(\{[\s\S]*transitionInPlace: true/,
+    'ready handling must not navigate the tab in place unless the user actually starts a chat',
+  )
+
+  assert.match(
+    chatPageSource,
+    /if \(!resolvedChatId\) \{[\s\S]*post\('newtab:start-chat'/,
+    'the blank chat surface should create a conversation only when the user sends',
+  )
+  assert.match(chatPageSource, /sendDisabled: attachments\.hasPendingAttachments,/)
+  assert.doesNotMatch(chatPageSource, /sendDisabled: attachments\.hasPendingAttachments \|\| !resolvedChatId/)
+})

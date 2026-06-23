@@ -579,6 +579,17 @@ test('available-update prompts are native so they stay above browser content', (
   assert.doesNotMatch(source, /Update ready to install/)
 })
 
+test('background optional update prompts do not activate Sol over another app', () => {
+  const source = readSource('src/main/lib/updates/update-controller.ts')
+  assert.match(source, /function resolveNativeUpdatePromptPresentation/)
+  assert.match(source, /allowVisibleFallback: options\.activateApp/)
+  assert.match(source, /if \(!parent && !options\.activateApp\)/)
+  assert.match(source, /function deferPassiveNativeUpdatePrompt/)
+  assert.match(source, /app\.on\('browser-window-focus', flushPendingPassiveNativeUpdatePrompt\)/)
+  assert.match(source, /activateApp: forced \|\| options\.manual === true/)
+  assert.match(source, /deferPassiveNativeUpdatePrompt\(nextState, options\)/)
+})
+
 test('user-initiated updates install and relaunch after the download finishes', () => {
   const source = readSource('src/main/lib/updates/update-controller.ts')
   const mainSource = readSource('src/main/index.ts')
@@ -665,6 +676,8 @@ test('release builds choose the matching Sol app icon', () => {
   assert.match(builderConfig, /ElectronTeamID: "B4BHNQSDZ5"/)
   assert.doesNotMatch(macEntitlements, /keychain-access-groups/)
   assert.doesNotMatch(macEntitlements, /com\.inspector\.solbrowser\.webauthn/)
+  assert.match(macEntitlements, /com\.apple\.security\.device\.camera/)
+  assert.match(macEntitlements, /com\.apple\.security\.device\.audio-input/)
   assert.match(mainSource, /MAIN_VITE_ENABLE_TOUCH_ID_WEBAUTHN/)
   assert.match(mainSource, /SOL_ENABLE_TOUCH_ID_WEBAUTHN/)
   assert.match(mainSource, /CV_WEBAUTHN_PASSKEYS/)

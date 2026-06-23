@@ -3,17 +3,35 @@ import type {
   BrowserShellFileDialogRequest,
   BrowserShellFileDialogResponse,
 } from '../../../../shared/files/contracts.ts'
+import type {
+  DownloadsShowWarningRequest,
+  DownloadsWarningKind,
+} from '../../../../shared/downloads/contracts.ts'
 import {
   resolveInternalPageAlias,
   resolveNewtabLoadTarget,
   toUserFacingInternalPageUrl,
 } from '../../../../shared/internal-pages/urls.ts'
 import {
+  shouldOpenNavigationAsPagePopup,
+  type BrowserShellPagePopupWindowFeatures,
+} from '../../../../shared/tabs/page-popup.ts'
+import {
   resolveSolWebUiBranding,
   type SolWebUiBrandingOptions,
 } from '../../../shared/browser-branding.ts'
+import {
+  permissionSiteTrace,
+  summarizePromptPayload,
+} from '../../../shared/permission-site-trace'
+import { respondToBrowserSurfacePrompt } from '../../browser-surfaces/browser-surface-prompt-router'
+import { requestContentViewHtmlFullscreenSync } from '../../contentview/lib/html-fullscreen-events'
+import { installSolCoreSurfaceHostApiBridge } from '../../sol-core-surfaces/host-api-bridge'
+import { metadataWithSolCoreSurfaceInstance } from '../../../../shared/sol-core-surfaces/surface-metadata.ts'
 
 export type WebContentsHandle = ElectronWebContents
+
+export const SOL_CONTENT_WEB_PREFERENCES = 'enableBlinkFeatures=WebBluetooth'
 
 export interface WebContentsObservedState extends ElectronWebContentsObservedState {
   readonly url?: string
@@ -146,6 +164,8 @@ type PromptRequestEvent = Event & {
   id?: string
   kind?: string
   origin?: string
+  defaultAction?: string
+  timeoutMs?: number
   payload?: unknown
   respond?: (response: unknown) => Promise<void> | void
 }
@@ -159,6 +179,21 @@ function randomRequestId(prefix: string): string {
     return `${prefix}:${crypto.randomUUID()}`
   }
   return `${prefix}:${Date.now()}:${Math.random().toString(36).slice(2)}`
+}
+
+function tracePromptBase(
+  prompt: PromptRequestEvent,
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    id: prompt.id,
+    kind: prompt.kind,
+    origin: prompt.origin,
+    defaultAction: prompt.defaultAction,
+    timeoutMs: prompt.timeoutMs,
+    hasRespond: typeof prompt.respond === 'function',
+    payload: summarizePromptPayload(payload),
+  }
 }
 
 function scheduleManagerSnapshotEmit(callback: () => void): void {
@@ -179,6 +214,7 @@ type TabAttachOptions = {
   group?: BrowserShellElectronWebContentsCreateTabGroup
   pinned?: boolean
   muted?: boolean
+  metadata?: unknown
 }
 
 type ContiguousTabBlockMove = {
@@ -258,6 +294,7 @@ function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedSta
     readonly muted?: boolean
     readonly mediaCapture?: unknown
     readonly topEdgeColor?: string | null
+    readonly metadata?: unknown
     getBrowserIdentity?: () => { browserTabId?: number; browserWindowId?: number }
   }
   const state: Mutable<Partial<WebContentsObservedState>> = {}
@@ -367,6 +404,11 @@ function readInitialObservedState(wc: WebContentsHandle): WebContentsObservedSta
     // Best-effort cache seed.
   }
   try {
+    if (typed.metadata !== undefined) state.metadata = typed.metadata
+  } catch {
+    // Best-effort cache seed.
+  }
+  try {
     if (typeof typed.topEdgeColor === 'string') {
       state.topEdgeColor = typed.topEdgeColor
     } else if (typed.topEdgeColor === null) {
@@ -464,6 +506,22 @@ function getEventFavicons(event: Event): readonly string[] | undefined {
   return normalized.length > 0 ? normalized : undefined
 }
 
+function popupWindowFeaturesFromEvent(
+  value: unknown,
+): BrowserShellPagePopupWindowFeatures | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  const features: BrowserShellPagePopupWindowFeatures = {}
+  if (typeof record.isPopup === 'boolean') features.isPopup = record.isPopup
+  for (const key of ['width', 'height', 'x', 'y'] as const) {
+    const numberValue = record[key]
+    if (typeof numberValue === 'number' && Number.isFinite(numberValue)) {
+      features[key] = Math.round(numberValue)
+    }
+  }
+  return Object.keys(features).length > 0 ? features : undefined
+}
+
 function stringFromPayload(payload: Record<string, unknown>, key: string): string | undefined {
   const value = payload[key]
   return typeof value === 'string' && value ? value : undefined
@@ -490,8 +548,78 @@ function browserSurfaceFromPayload(
     : undefined
 }
 
+function downloadWarningKindFromPromptKind(kind: string | undefined): DownloadsWarningKind | null {
+  if (kind === 'download-dangerous') return 'dangerous'
+  if (kind === 'download-insecure') return 'insecure'
+  if (kind === 'download-mixed-content') return 'mixed-content'
+  return null
+}
+
 function promptOrigin(prompt: PromptRequestEvent): string {
   return typeof prompt.origin === 'string' && prompt.origin ? prompt.origin : ''
+}
+
+function respondToDownloadWarningPrompt(
+  prompt: PromptRequestEvent,
+  payload: Record<string, unknown>,
+): boolean {
+  const kind = downloadWarningKindFromPromptKind(prompt.kind)
+  if (!kind) return false
+
+  const showWarning = window.browserShell?.downloads?.showWarning
+  if (typeof showWarning !== 'function') {
+    permissionSiteTrace('sol.renderer.tab-manager', 'download warning prompt fallback deny', {
+      ...tracePromptBase(prompt, payload),
+      handledBy: 'downloads.showWarning',
+      reason: 'missing-api',
+    })
+    void prompt.respond?.({ keep: false })
+    return true
+  }
+
+  const status = payload.status === 'warn' || payload.status === 'block'
+    ? payload.status
+    : undefined
+  const request: DownloadsShowWarningRequest = {
+    downloadId: stringFromPayload(payload, 'downloadId'),
+    downloadGuid: stringFromPayload(payload, 'downloadGuid'),
+    kind,
+    origin: promptOrigin(prompt),
+    browserSurface: browserSurfaceFromPayload(payload) as DownloadsShowWarningRequest['browserSurface'],
+    url: stringFromPayload(payload, 'url') || '',
+    savePath: stringFromPayload(payload, 'savePath') || '',
+    suggestedFilename: stringFromPayload(payload, 'suggestedFilename'),
+    mimeType: stringFromPayload(payload, 'mimeType'),
+    dangerType: stringFromPayload(payload, 'dangerType'),
+    status,
+    initiatorOrigin: stringFromPayload(payload, 'initiatorOrigin'),
+  }
+
+  permissionSiteTrace('sol.renderer.tab-manager', 'download warning prompt handled', {
+    ...tracePromptBase(prompt, payload),
+    handledBy: 'downloads.showWarning',
+    requestKind: kind,
+    status,
+  })
+  void showWarning(request)
+    .then((response) => {
+      permissionSiteTrace('sol.renderer.tab-manager', 'download warning prompt resolved', {
+        id: prompt.id,
+        kind: prompt.kind,
+        action: response?.action,
+      })
+      return prompt.respond?.({ keep: response?.action === 'keep' })
+    })
+    .catch((error) => {
+      console.warn('[tab-manager] failed to handle download warning prompt', error)
+      permissionSiteTrace('sol.renderer.tab-manager', 'download warning prompt failed', {
+        id: prompt.id,
+        kind: prompt.kind,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      void prompt.respond?.({ keep: false })
+    })
+  return true
 }
 
 function respondToFileDialogPrompt(
@@ -509,6 +637,11 @@ function respondToFileDialogPrompt(
 
   const showFileDialog = window.browserShell?.showFileDialog
   if (typeof showFileDialog !== 'function') {
+    permissionSiteTrace('sol.renderer.tab-manager', 'file prompt fallback response', {
+      ...tracePromptBase(prompt, payload),
+      handledBy: 'showFileDialog',
+      reason: 'missing-api',
+    })
     if (prompt.kind === 'files-fsa-write-permission') {
       void prompt.respond?.({ decision: 'deny' })
     } else if (prompt.kind === 'files-open') {
@@ -562,6 +695,17 @@ function respondToFileDialogPrompt(
   }
 
   const respond = (response: BrowserShellFileDialogResponse) => {
+    permissionSiteTrace('sol.renderer.tab-manager', 'file prompt response received', {
+      id: prompt.id,
+      kind: prompt.kind,
+      action: response.action,
+      pathCount: response.action === 'select-paths'
+        ? response.paths.length
+        : response.action === 'select-path'
+          ? 1
+          : 0,
+      decision: response.action === 'decision' ? response.decision : undefined,
+    })
     if (prompt.kind === 'files-open') {
       if (response.action === 'select-paths') {
         return prompt.respond?.({ paths: response.paths })
@@ -583,10 +727,24 @@ function respondToFileDialogPrompt(
     })
   }
 
+  permissionSiteTrace('sol.renderer.tab-manager', 'file prompt handled', {
+    ...tracePromptBase(prompt, payload),
+    handledBy: 'showFileDialog',
+    requestKind: request.kind,
+    mode: request.mode,
+    multiple: request.kind === 'open' ? request.multiple : undefined,
+    acceptCount: request.kind === 'open' ? request.accept?.length ?? 0 : undefined,
+  })
   void showFileDialog(request)
     .then((response) => respond(response))
     .catch((error) => {
       console.warn('[tab-manager] failed to handle file dialog prompt', error)
+      permissionSiteTrace('sol.renderer.tab-manager', 'file prompt failed', {
+        id: prompt.id,
+        kind: prompt.kind,
+        requestKind: request.kind,
+        error: error instanceof Error ? error.message : String(error),
+      })
       if (prompt.kind === 'files-fsa-write-permission') {
         void prompt.respond?.({ decision: 'deny' })
       } else if (prompt.kind === 'files-open') {
@@ -835,6 +993,16 @@ export class TabManager {
 
   open(url?: string, options: TabAttachOptions = {}): WebContentsHandle {
     const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
+    const nativeMetadata = metadataWithSolCoreSurfaceInstance(
+      options.metadata ?? options.initialObservedState?.metadata,
+      targetUrl,
+    )
+    const initialObservedState = nativeMetadata === options.initialObservedState?.metadata
+      ? options.initialObservedState
+      : {
+          ...options.initialObservedState,
+          ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
+        }
     const placement = options.placement ??
       (typeof options.index === 'number' ? { index: options.index } : undefined)
     const handle = getWebContentsNamespace().createTab({
@@ -846,6 +1014,7 @@ export class TabManager {
       allowChromeWebUI: this.allowChromeWebUI,
       browserName: this.browserName,
       browserLogo: this.browserLogo,
+      webPreferences: SOL_CONTENT_WEB_PREFERENCES,
       preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
       active: options.active,
       opener: options.opener,
@@ -853,9 +1022,14 @@ export class TabManager {
       group: options.group,
       pinned: options.pinned,
       muted: options.muted,
-      initialObservedState: options.initialObservedState,
+      initialObservedState,
+      ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
     })
-    this.attach(handle, options)
+    this.attach(handle, {
+      ...options,
+      initialObservedState,
+      ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
+    })
     if (placement !== undefined || options.group !== undefined || options.pinned !== undefined) {
       this.syncLocalOrderFromNative()
     }
@@ -891,6 +1065,26 @@ export class TabManager {
     if (!wc.isDestroyed) {
       wc.destroy()
     }
+  }
+
+  async requestClose(wc: WebContentsHandle): Promise<boolean> {
+    if (wc.isDestroyed) {
+      this.detach(wc)
+      return true
+    }
+
+    const close = wc.close
+    if (typeof close !== 'function') {
+      this.close(wc)
+      return true
+    }
+
+    const result = await close.call(wc, { waitForBeforeUnload: true })
+    if (result.closed) {
+      this.detach(wc)
+      return true
+    }
+    return false
   }
 
   removeWithoutDestroy(wc: WebContentsHandle): WebContentsHandle | null {
@@ -1056,6 +1250,7 @@ export class TabManager {
     if (state.audible !== undefined) next.audible = state.audible
     if (state.muted !== undefined) next.muted = state.muted
     if (state.mediaCapture !== undefined) next.mediaCapture = state.mediaCapture
+    if (state.metadata !== undefined) next.metadata = state.metadata
     if (state.topEdgeColor !== undefined) {
       next.topEdgeColor = typeof state.topEdgeColor === 'string' ? state.topEdgeColor : null
     }
@@ -1161,6 +1356,7 @@ export class TabManager {
       ))
     })
     if (unsubscribePasswordSaveRequest) cleanups.push(unsubscribePasswordSaveRequest)
+    cleanups.push(installSolCoreSurfaceHostApiBridge(wc))
 
     const emit = () => this.emitSoon()
     const refreshChromeWebStoreBranding = () => {
@@ -1186,11 +1382,25 @@ export class TabManager {
       if (!favicons) refreshExtensionPageFavicon()
     }
     const requestContentViewHtmlFullscreen = (fullscreen: boolean) => {
-      void window.browserShell
-        .setContentViewHtmlFullscreen({ webContentsId: wc.id, fullscreen })
-        .catch((error) => {
-          console.warn('[tab-manager] failed to sync contentview HTML fullscreen', error)
+      permissionSiteTrace('sol.renderer.fullscreen', '[H18] tab-manager webcontents fullscreen event', {
+        webContentsId: wc.id,
+        fullscreen,
+        url: wc.url,
+      })
+      void requestContentViewHtmlFullscreenSync({
+        webContentsId: wc.id,
+        fullscreen,
+        source: 'webcontents-event',
+        url: wc.url,
+      }).catch((error) => {
+        console.warn('[tab-manager] failed to sync contentview HTML fullscreen', error)
+        permissionSiteTrace('sol.renderer.fullscreen', 'webcontents html fullscreen sync failed', {
+          webContentsId: wc.id,
+          fullscreen,
+          url: wc.url,
+          error: error instanceof Error ? error.message : String(error),
         })
+      })
     }
     const onDestroyed = () => {
       requestContentViewHtmlFullscreen(false)
@@ -1220,10 +1430,42 @@ export class TabManager {
         url?: unknown
         disposition?: unknown
         targetWebContentsId?: unknown
+        windowFeatures?: unknown
       }
       const url = typeof popupEvent.url === 'string' ? popupEvent.url : ''
       const targetUrl = url ? this.resolveLoadTarget(url) : ''
+      const disposition = typeof popupEvent.disposition === 'string'
+        ? popupEvent.disposition
+        : 'other'
       const targetWebContentsId = Number(popupEvent.targetWebContentsId)
+      const windowFeatures = popupWindowFeaturesFromEvent(popupEvent.windowFeatures)
+      const shouldOpenAsPagePopup = shouldOpenNavigationAsPagePopup(
+        targetUrl || url,
+        disposition,
+      )
+      if (
+        shouldOpenAsPagePopup &&
+        Number.isInteger(targetWebContentsId) &&
+        targetWebContentsId > 0
+      ) {
+        permissionSiteTrace('sol.renderer.tab-manager', 'new-window routed to page popup', {
+          sourceWebContentsId: wc.id,
+          targetWebContentsId,
+          disposition,
+          url: targetUrl || url,
+          authLike: disposition !== 'popup',
+          windowFeatures,
+        })
+        void window.browserShell.openPagePopupWindow({
+          webContentsId: targetWebContentsId,
+          sourceTabId: wc.id,
+          url: targetUrl || url,
+          windowFeatures,
+        }).catch((error) => {
+          console.warn('[browser-shell] failed to open page popup window', error)
+        })
+        return
+      }
       const sourceIndex = this.tabs.indexOf(wc)
       const popupIndex = sourceIndex >= 0 ? sourceIndex + 1 : this.tabs.length
       const opened = Number.isInteger(targetWebContentsId) && targetWebContentsId > 0
@@ -1244,9 +1486,7 @@ export class TabManager {
         source: wc,
         webContents,
         url: targetUrl || url,
-        disposition: typeof popupEvent.disposition === 'string'
-          ? popupEvent.disposition
-          : 'other',
+        disposition,
       })
     }
     const onPromptRequest = (event: Event) => {
@@ -1254,7 +1494,15 @@ export class TabManager {
       const payload = (prompt.payload && typeof prompt.payload === 'object')
         ? prompt.payload as Record<string, unknown>
         : {}
+      permissionSiteTrace('sol.renderer.tab-manager', 'prompt-request observed', {
+        ...tracePromptBase(prompt, payload),
+        webContentsId: wc.id,
+        tabUrl: wc.url,
+      })
       if (respondToFileDialogPrompt(prompt, payload)) {
+        return
+      }
+      if (respondToDownloadWarningPrompt(prompt, payload)) {
         return
       }
       if (prompt.kind === 'pwa-install') {
@@ -1263,6 +1511,11 @@ export class TabManager {
           : {}
         const startUrl = stringFromPayload(manifest, 'startUrl') || wc.url || ''
         const browserSurface = browserSurfaceFromPayload(payload)
+        permissionSiteTrace('sol.renderer.tab-manager', 'PWA install prompt handled', {
+          ...tracePromptBase(prompt, payload),
+          handledBy: 'confirmInstallPwa',
+          startUrl,
+        })
         void window.browserShell
           .confirmInstallPwa({
             browserSurface,
@@ -1273,6 +1526,12 @@ export class TabManager {
             url: startUrl,
           })
           .then(async (decision) => {
+            permissionSiteTrace('sol.renderer.tab-manager', 'PWA install prompt resolved', {
+              id: prompt.id,
+              kind: prompt.kind,
+              install: decision?.install === true,
+              openAfterInstall: decision?.openAfterInstall === true,
+            })
             if (!decision?.install) {
               await prompt.respond?.({ install: false })
               return
@@ -1288,11 +1547,20 @@ export class TabManager {
           })
           .catch((error) => {
             console.warn('[tab-manager] failed to handle PWA install prompt', error)
+            permissionSiteTrace('sol.renderer.tab-manager', 'PWA install prompt failed', {
+              id: prompt.id,
+              kind: prompt.kind,
+              error: error instanceof Error ? error.message : String(error),
+            })
             void prompt.respond?.({ install: false })
           })
         return
       }
       if (prompt.kind === 'extension-install') {
+        permissionSiteTrace('sol.renderer.tab-manager', 'extension install prompt handled', {
+          ...tracePromptBase(prompt, payload),
+          handledBy: 'confirmInstallExtension',
+        })
         void window.browserShell
           .confirmInstallExtension({
             browserSurface: browserSurfaceFromPayload(payload),
@@ -1303,17 +1571,45 @@ export class TabManager {
             warnings: stringArrayFromPayload(payload, 'warnings'),
           })
           .then((decision) => {
+            permissionSiteTrace('sol.renderer.tab-manager', 'extension install prompt resolved', {
+              id: prompt.id,
+              kind: prompt.kind,
+              install: decision?.install === true,
+            })
             return prompt.respond?.({ install: decision?.install === true })
           })
           .catch((error) => {
             console.warn('[tab-manager] failed to handle extension install prompt', error)
+            permissionSiteTrace('sol.renderer.tab-manager', 'extension install prompt failed', {
+              id: prompt.id,
+              kind: prompt.kind,
+              error: error instanceof Error ? error.message : String(error),
+            })
             void prompt.respond?.({ install: false })
           })
         return
       }
-      if (prompt.kind !== 'nav-pwa-launch') return
+      if (respondToBrowserSurfacePrompt(prompt)) {
+        return
+      }
+      if (prompt.kind !== 'nav-pwa-launch') {
+        const promptKind = typeof prompt.kind === 'string' ? prompt.kind : ''
+        const expectedElsewhere = promptKind.startsWith('permission-')
+          ? 'permission-hook'
+          : promptKind.startsWith('chooser-')
+            ? 'chooser-hook'
+            : undefined
+        permissionSiteTrace('sol.renderer.tab-manager', 'prompt not handled by tab-manager', {
+          ...tracePromptBase(prompt, payload),
+          expectedElsewhere,
+        })
+        return
+      }
       const url = typeof payload.url === 'string' ? payload.url : ''
       if (!url) {
+        permissionSiteTrace('sol.renderer.tab-manager', 'PWA launch prompt missing URL', {
+          ...tracePromptBase(prompt, payload),
+        })
         void prompt.respond?.({ openIn: 'tab' })
         return
       }
@@ -1330,19 +1626,38 @@ export class TabManager {
         ...request,
         browserSurface: browserSurfaceFromPayload(payload),
       }
+      permissionSiteTrace('sol.renderer.tab-manager', 'PWA launch prompt handled', {
+        ...tracePromptBase(prompt, payload),
+        handledBy: 'confirmOpenPwaAppWindow',
+      })
       void window.browserShell
         .confirmOpenPwaAppWindow(confirmRequest)
         .then((decision) => {
+          permissionSiteTrace('sol.renderer.tab-manager', 'PWA launch prompt decision', {
+            id: prompt.id,
+            kind: prompt.kind,
+            openIn: decision?.openIn,
+          })
           if (decision?.openIn !== 'pwa') {
             return { opened: false }
           }
           return window.browserShell.openPwaAppWindow(request)
         })
         .then((result) => {
+          permissionSiteTrace('sol.renderer.tab-manager', 'PWA launch prompt resolved', {
+            id: prompt.id,
+            kind: prompt.kind,
+            opened: result?.opened === true,
+          })
           return prompt.respond?.({ openIn: result?.opened ? 'pwa' : 'tab' })
         })
         .catch((error) => {
           console.warn('[tab-manager] failed to open PWA app window', error)
+          permissionSiteTrace('sol.renderer.tab-manager', 'PWA launch prompt failed', {
+            id: prompt.id,
+            kind: prompt.kind,
+            error: error instanceof Error ? error.message : String(error),
+          })
           void prompt.respond?.({ openIn: 'tab' })
         })
     }

@@ -8,6 +8,7 @@
 @property(nonatomic, strong) NSMutableArray<CALayer*>* flowDotLayers;
 @property(nonatomic, strong) CALayer* browserTileForegroundLayer;
 @property(nonatomic, strong) CALayer* browserIconForegroundLayer;
+@property(nonatomic, strong) NSImageView* browserIconView;
 @property(nonatomic, strong) CALayer* folderBadgeForegroundLayer;
 @property(nonatomic, strong) CALayer* clockBadgeForegroundLayer;
 @property(nonatomic, strong) CALayer* solIconForegroundLayer;
@@ -33,12 +34,15 @@
   [self installBrowserForegroundLayers];
   [self installBadgeForegroundLayers];
   [self installSolIconForegroundLayer];
+  [self installBrowserIconView];
   [self startAnimation];
   return self;
 }
 
 - (void)setBrowserIcon:(NSImage*)browserIcon {
   _browserIcon = browserIcon;
+  [self installBrowserIconView];
+  self.browserIconView.image = browserIcon;
   [self updateFlowDotLayerGeometry];
   [self setNeedsDisplay:YES];
 }
@@ -127,6 +131,16 @@
   };
   [self.layer addSublayer:imageLayer];
   return imageLayer;
+}
+
+- (void)installBrowserIconView {
+  if (self.browserIconView) return;
+  self.browserIconView = [[NSImageView alloc] initWithFrame:NSZeroRect];
+  self.browserIconView.imageScaling = NSImageScaleProportionallyUpOrDown;
+  self.browserIconView.hidden = YES;
+  self.browserIconView.wantsLayer = YES;
+  self.browserIconView.layer.zPosition = 4.0;
+  [self addSubview:self.browserIconView];
 }
 
 - (void)installBrowserForegroundLayers {
@@ -225,8 +239,10 @@
                                        backingScale:(CGFloat)backingScale
                                        hasFlowImage:(BOOL)hasFlowImage {
   [self installBrowserForegroundLayers];
+  [self installBrowserIconView];
   self.browserTileForegroundLayer.hidden = !hasFlowImage;
-  self.browserIconForegroundLayer.hidden = !hasFlowImage || !self.browserIcon;
+  self.browserIconForegroundLayer.hidden = YES;
+  self.browserIconView.hidden = !hasFlowImage || !self.browserIcon;
   if (!hasFlowImage) return;
 
   NSRect imageRect = NSMakeRect(0, 0, self.flowImage.size.width, self.flowImage.size.height);
@@ -254,11 +270,8 @@
                                                 destination:destination
                                                      scaleX:scaleX
                                                      scaleY:scaleY];
-  NSRect iconImageRect = NSMakeRect(0, 0, self.browserIcon.size.width, self.browserIcon.size.height);
-  CGImageRef browserIconRef = self.browserIcon ? [self.browserIcon CGImageForProposedRect:&iconImageRect context:nil hints:nil] : nil;
-  self.browserIconForegroundLayer.frame = iconFrame;
-  self.browserIconForegroundLayer.contentsScale = backingScale;
-  self.browserIconForegroundLayer.contents = browserIconRef ? (__bridge id)browserIconRef : nil;
+  self.browserIconView.frame = iconFrame;
+  self.browserIconView.layer.contentsScale = backingScale;
 }
 
 - (NSPoint)flowDotCenterForProgress:(CGFloat)progress

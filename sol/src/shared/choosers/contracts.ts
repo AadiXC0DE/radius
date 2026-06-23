@@ -1,6 +1,8 @@
 import type { BrowserShellBrowserSurface } from '@shared/browser-surfaces/contracts'
 
 export const CHOOSERS_SHOW_DIALOG_CHANNEL = 'browser-shell:choosers:show-dialog'
+export const CHOOSERS_UPDATE_DIALOG_CHANNEL = 'browser-shell:choosers:update-dialog'
+export const CHOOSERS_HIDE_DIALOG_CHANNEL = 'browser-shell:choosers:hide-dialog'
 
 export type BrowserShellChooserKind =
   | 'bluetooth-device'
@@ -29,6 +31,7 @@ export interface BrowserShellChooserCertificate {
 }
 
 export interface BrowserShellChooserDialogRequest {
+  promptId?: string
   kind: BrowserShellChooserKind
   origin: string
   browserSurface?: BrowserShellBrowserSurface

@@ -27,15 +27,19 @@ export function isMentionedTabAttachmentId(attachmentId: string): boolean {
 
 export function buildMentionedTabAttachmentItems(
   editorDoc: unknown,
-  options: { excludeTabId?: number | null } = {},
+  options: { excludeTabId?: number | null; excludeTabIds?: readonly number[] } = {},
 ): ChatInputAttachmentItem[] {
   const { tabMentions } = partitionMentionContexts(extractMentionContextsFromJSON(editorDoc))
-  const excludedTabId = options.excludeTabId == null ? undefined : `tab:${options.excludeTabId}`
+  const excludedTabIds = new Set<string>()
+  if (options.excludeTabId != null) excludedTabIds.add(`tab:${options.excludeTabId}`)
+  for (const tabId of options.excludeTabIds ?? []) {
+    excludedTabIds.add(`tab:${tabId}`)
+  }
   const seen = new Set<string>()
 
   return tabMentions.flatMap((mention) => {
     const tabId = mention.tabId ?? mention.id
-    if (!tabId || tabId === excludedTabId || seen.has(tabId)) return []
+    if (!tabId || excludedTabIds.has(tabId) || seen.has(tabId)) return []
     seen.add(tabId)
 
     const title = mention.label?.trim() || mention.url || 'Tab'

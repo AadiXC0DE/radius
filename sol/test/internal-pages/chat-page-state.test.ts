@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  loadChatPageState,
+  normalizeChatPageState,
+  saveChatPageState,
+} from '../../src/renderer/internal-pages/chat/chat-page-state.ts'
+
+function installLocalStorage() {
+  const storage = new Map<string, string>()
+  const previousWindow = (globalThis as { window?: unknown }).window
+
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      localStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+      },
+    },
+  })
+
+  return {
+    storage,
+    restore() {
+      if (previousWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window
+      } else {
+        Object.defineProperty(globalThis, 'window', {
+          configurable: true,
+          value: previousWindow,
+        })
+      }
+    },
+  }
+}
+
+test('chat page state normalizes a route-keyed durable composer document', () => {
+  const state = normalizeChatPageState('chat:one', {
+    updatedAt: 123,
+    composer: {
+      draft: 'hello',
+      queuedMessages: [
+        {
+          id: 'q1',
+          text: 'Queued',
+          inputText: 'Queued',
+          html: '<p>Queued</p>',
+          mentionContexts: [{ kind: 'tab', tabId: 'tab:1' }],
+          imageAttachments: [{ id: 'img1', originalName: 'a.png' }],
+        },
+        { id: 'empty', inputText: '   ' },
+      ],
+      imageAttachments: [{ id: 'img2', originalName: 'b.png' }],
+    },
+    ui: {
+      terminalOpen: true,
+      terminalHeightPx: 320,
+      dismissedErrorMessage: 'nope',
+    },
+  })
+
+  assert.equal(state.chatId, 'chat:one')
+  assert.equal(state.composer.draft, 'hello')
+  assert.equal(state.composer.queuedMessages.length, 1)
+  assert.equal(state.composer.queuedMessages[0]?.mentionContexts.length, 1)
+  assert.equal(state.composer.queuedMessages[0]?.imageAttachments[0]?.id, 'img1')
+  assert.equal(state.composer.imageAttachments[0]?.id, 'img2')
+  assert.equal(state.ui.terminalOpen, true)
+  assert.equal(state.ui.terminalHeightPx, 320)
+  assert.equal(state.ui.dismissedErrorMessage, 'nope')
+})
+
+test('chat page state saves patches into localStorage by chat id', () => {
+  const harness = installLocalStorage()
+  try {
+    saveChatPageState('chat:one', {
+      composer: {
+        draft: 'draft',
+        queuedMessages: [
+          {
+            id: 'q1',
+            text: 'Queued',
+            inputText: 'Queued',
+            html: '',
+            mentionContexts: [],
+            imageAttachments: [],
+          },
+        ],
+      },
+      ui: {
+        terminalOpen: true,
+      },
+    })
+
+    const state = loadChatPageState('chat:one')
+    assert.equal(state?.composer.draft, 'draft')
+    assert.equal(state?.composer.queuedMessages[0]?.id, 'q1')
+    assert.equal(state?.ui.terminalOpen, true)
+    assert.equal(state?.ui.terminalHeightPx, 240)
+    assert.equal(harness.storage.size, 1)
+  } finally {
+    harness.restore()
+  }
+})
