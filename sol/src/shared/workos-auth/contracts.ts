@@ -7,6 +7,8 @@ export const WORKOS_AUTH_PASSWORD_SIGN_UP_CHANNEL = 'browser-shell:workos-auth:p
 export const WORKOS_AUTH_VERIFY_EMAIL_CHANNEL = 'browser-shell:workos-auth:verify-email'
 export const WORKOS_AUTH_SIGN_OUT_CHANNEL = 'browser-shell:workos-auth:sign-out'
 export const WORKOS_AUTH_CHANGED_EVENT = 'browser-shell:workos-auth:changed'
+export const WORKOS_AUTH_LOGIN_COMPLETED_EVENT = 'browser-shell:workos-auth:login-completed'
+export const WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY = 'browser-shell:workos-auth:login-completed-pending'
 
 export type BrowserShellWorkOSAuthScreenHint = 'sign-in' | 'sign-up'
 export type BrowserShellWorkOSAuthOAuthProvider = 'authkit' | 'GoogleOAuth' | 'GitHubOAuth'

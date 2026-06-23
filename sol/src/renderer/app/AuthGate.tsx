@@ -2,9 +2,11 @@ import * as React from 'react'
 import { GithubOriginalIcon, GoogleOriginalIcon } from '@devicon/react'
 import { ArrowLeft, Eye, EyeOff } from 'lucide-react'
 
-import type {
-  BrowserShellWorkOSAuthPasswordResult,
-  BrowserShellWorkOSAuthSession,
+import {
+  WORKOS_AUTH_LOGIN_COMPLETED_EVENT,
+  WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY,
+  type BrowserShellWorkOSAuthPasswordResult,
+  type BrowserShellWorkOSAuthSession,
 } from '@shared/workos-auth/contracts'
 
 const EMPTY_SESSION: BrowserShellWorkOSAuthSession = {
@@ -21,6 +23,15 @@ type EmailVerificationState = {
   pendingAuthenticationToken: string
   email: string
   mode: AuthMode
+}
+
+function markLoginCompletedForNux(): void {
+  try {
+    window.sessionStorage.setItem(WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY, '1')
+  } catch {
+    // Session storage can be unavailable in unusual renderer states.
+  }
+  window.dispatchEvent(new CustomEvent(WORKOS_AUTH_LOGIN_COMPLETED_EVENT))
 }
 
 function getPasswordAuthErrorMessage(
@@ -68,12 +79,26 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const [emailVerification, setEmailVerification] = React.useState<EmailVerificationState | null>(null)
   const [verificationCode, setVerificationCode] = React.useState('')
   const [error, setError] = React.useState<string | null>(null)
+  const previousAuthenticatedRef = React.useRef(false)
+
+  const commitSession = React.useCallback((
+    nextSession: BrowserShellWorkOSAuthSession,
+    options?: { initial?: boolean },
+  ) => {
+    const wasAuthenticated = previousAuthenticatedRef.current
+    const isAuthenticated = nextSession.authenticated
+    previousAuthenticatedRef.current = isAuthenticated
+    setSession(nextSession)
+    if (!options?.initial && !wasAuthenticated && isAuthenticated) {
+      markLoginCompletedForNux()
+    }
+  }, [])
 
   React.useEffect(() => {
     let mounted = true
     void window.browserShell.auth.getSession()
       .then((nextSession) => {
-        if (mounted) setSession(nextSession)
+        if (mounted) commitSession(nextSession, { initial: true })
       })
       .catch((caught) => {
         if (mounted) setError(caught instanceof Error ? caught.message : String(caught))
@@ -83,7 +108,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       })
 
     const unsubscribe = window.browserShell.auth.onChanged((nextSession) => {
-      setSession(nextSession)
+      commitSession(nextSession)
       if (nextSession.authenticated) setError(null)
     })
 
@@ -91,7 +116,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       mounted = false
       unsubscribe()
     }
-  }, [])
+  }, [commitSession])
 
   const startPasswordAuth = React.useCallback(async () => {
     const trimmedEmail = email.trim()
@@ -114,7 +139,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         ? await window.browserShell.auth.passwordSignUp(request)
         : await window.browserShell.auth.passwordSignIn(request)
       if (result.success) {
-        setSession(result.session)
+        commitSession(result.session)
         setPassword('')
         setConfirmPassword('')
         setEmailVerification(null)
@@ -141,7 +166,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     } finally {
       setPending(null)
     }
-  }, [confirmPassword, email, mode, password])
+  }, [commitSession, confirmPassword, email, mode, password])
 
   const startEmailVerification = React.useCallback(async () => {
     if (!emailVerification) return
@@ -159,7 +184,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         code: trimmedCode,
       })
       if (result.success) {
-        setSession(result.session)
+        commitSession(result.session)
         setPassword('')
         setConfirmPassword('')
         setVerificationCode('')
@@ -180,7 +205,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     } finally {
       setPending(null)
     }
-  }, [emailVerification, verificationCode])
+  }, [commitSession, emailVerification, verificationCode])
 
   const goBackToCredentialStep = React.useCallback(() => {
     if (emailVerification) {
