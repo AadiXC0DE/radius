@@ -72,8 +72,6 @@ type ImportItemDef = {
 
 const IMPORT_ITEM_DEFS: ImportItemDef[] = [
   { surface: 'bookmarks', id: 'bookmarks', label: 'Bookmarks', symbolName: 'bookmark' },
-  { surface: 'history', id: 'history', label: 'History', symbolName: 'book' },
-  { surface: 'downloadHistory', id: 'downloads', label: 'Downloads', symbolName: 'arrow.down.circle' },
   { surface: 'extensions', id: 'extensions', label: 'Extensions', symbolName: 'puzzlepiece.extension' },
   { surface: 'tabs', id: 'tabs', label: 'Tabs', symbolName: 'rectangle.stack' },
   { surface: 'tabGroups', id: 'tabGroups', label: 'Groups', symbolName: 'square.grid.2x2' },
@@ -101,8 +99,6 @@ const IMPORT_ITEM_DEFS: ImportItemDef[] = [
 ]
 
 const ARC_IMPORT_ITEM_DEFS: ImportItemDef[] = [
-  { surface: 'history', id: 'arc-history', label: 'History', symbolName: 'book' },
-  { surface: 'downloadHistory', id: 'arc-downloads', label: 'Downloads', symbolName: 'arrow.down.circle' },
   { surface: 'bookmarks', id: 'arc-favorites', label: 'Favorites', symbolName: 'star' },
   { surface: 'extensions', id: 'arc-extensions', label: 'Extensions', symbolName: 'puzzlepiece.extension' },
   { surface: 'tabs', id: 'arc-pinned-tabs', label: 'Pinned Tabs', symbolName: 'pin' },
@@ -118,7 +114,6 @@ const ARC_IMPORT_ITEM_DEFS: ImportItemDef[] = [
 
 const SAFARI_IMPORT_ITEM_DEFS: ImportItemDef[] = [
   { id: 'safari-passwords', label: 'Passwords', symbolName: 'key' },
-  { id: 'safari-history', label: 'History', symbolName: 'book' },
   { id: 'safari-bookmarks', label: 'Bookmarks', symbolName: 'bookmark' },
 ]
 
