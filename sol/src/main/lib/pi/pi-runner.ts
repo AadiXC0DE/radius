@@ -268,7 +268,6 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
     }
 
     const preferences = getNativeSettingsPreferences()
-    const hideReasoningEvents = preferences.hideReasoningEvents
     const telemetryEnabled = shouldCreatePiTccTelemetrySession(preferences.shareChatTelemetry)
     const telemetryUser = telemetryEnabled ? await resolvePiTccTelemetryUser() : undefined
 
@@ -288,7 +287,9 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       telemetryUser,
     }, {
       onEvent: (event, eventModelId) => {
-        if (hideReasoningEvents && event.type === 'thinking') return
+        // Reasoning (`thinking`) events always flow through: they are never
+        // rendered as full traces in the UI — they only power the transient
+        // "thinking" shimmer, which then vanishes when the reasoning completes.
         sink.emitEvent(event, eventModelId)
       },
       onAuthFallback: (message) => {

@@ -1,9 +1,4 @@
 import * as React from 'react';
-import { MarkdownMessage } from '../markdown/MarkdownMessage';
-import { shimmerTextStyles } from '../styles/shimmerStyles';
-import { thinkingMarkdownComponents } from '../markdown/thinkingMarkdownComponents';
-import { preprocessThinkingText, } from '../helpers/streamingTextUtils';
-import { useStreamingDrain } from '../hooks/useStreamingDrain';
 function ThinkingChildRenderer({ item, isActive, toolRenderer, exploreRenderer, }) {
     if (item.kind === 'tool') {
         return <>{toolRenderer(item, isActive, { nestedInSharedHeading: true })}</>;
@@ -12,25 +7,19 @@ function ThinkingChildRenderer({ item, isActive, toolRenderer, exploreRenderer, 
         return <>{exploreRenderer(item, isActive)}</>;
     return null;
 }
-export function SharedThinkingView({ text, isActive, runId, children: childItems, isLastItem, isGlobalStreaming = false, renderTool, renderExplore, }) {
-    // `preprocessThinkingText` is monotonic on monotonically-growing input
-    // (it strips known noise patterns); we apply it to the raw upstream text
-    // BEFORE handing to the drain so the drain's merge sees a clean source.
-    const resolvedText = preprocessThinkingText(text ?? '');
-    const { displayText: renderText } = useStreamingDrain({
-        text: resolvedText,
-        isFinal: !isActive,
-        segmentKey: runId,
-    });
-    const hasChildren = childItems && childItems.length > 0;
-    if (!resolvedText && !hasChildren)
+export function SharedThinkingView({ isActive, children: childItems, renderTool, renderExplore, }) {
+    const hasChildren = Boolean(childItems && childItems.length > 0);
+    // Once reasoning is no longer active the shimmer is gone — reasoning never
+    // persists in the transcript. Nested tool/explore children (if any) are not
+    // reasoning prose and keep rendering as their own collapsed headers.
+    if (!isActive && !hasChildren)
         return null;
-    return (<div data-streaming-style-part="thinking-inline" className="space-y-1 text-sm leading-6 text-(--chat-message-text)" style={isLastItem && isGlobalStreaming ? shimmerTextStyles : undefined}>
+    return (<div data-streaming-style-part="thinking-inline" className="space-y-1 text-sm leading-6 text-(--chat-message-text)">
       {hasChildren && childItems.map((childItem) => (<ThinkingChildRenderer key={childItem.key} item={childItem} isActive={isActive} toolRenderer={renderTool} exploreRenderer={renderExplore}/>))}
-      {renderText && (<div data-streaming-style-part="thinking-markdown-wrapper" className="text-sm leading-6 text-(--chat-message-text)">
-          <div data-streaming-style-part="thinking-markdown">
-            <MarkdownMessage text={renderText} variant="thinking" components={thinkingMarkdownComponents} isStreaming={isActive} className="text-sm leading-6"/>
-          </div>
+      {isActive && (<div className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 dark:text-neutral-500">
+          <span data-streaming-style-part="thinking-shimmer" className="shimmer-text min-w-0 select-none truncate font-normal">
+            Thinking
+          </span>
         </div>)}
     </div>);
 }
