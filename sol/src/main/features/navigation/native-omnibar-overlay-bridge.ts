@@ -107,9 +107,16 @@ function parseSelectedSuggestion(value: unknown): OmnibarOverlaySelectedSuggesti
     candidate.nativeLineIndex >= 0
       ? candidate.nativeLineIndex
       : undefined
+  const actionIndex =
+    typeof candidate.actionIndex === 'number' &&
+    Number.isInteger(candidate.actionIndex) &&
+    candidate.actionIndex >= 0
+      ? candidate.actionIndex
+      : undefined
   return {
     id,
     index: rawIndex,
+    ...(actionIndex !== undefined ? { actionIndex } : {}),
     ...(requestId ? { requestId } : {}),
     ...(typeof candidate.url === 'string' ? { url: candidate.url } : {}),
     ...(typeof candidate.fillIntoEdit === 'string' ? { fillIntoEdit: candidate.fillIntoEdit } : {}),

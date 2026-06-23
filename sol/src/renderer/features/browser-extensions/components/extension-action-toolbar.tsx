@@ -5,6 +5,7 @@ import type {
   BrowserShellExtensionActionsChangedEvent,
   BrowserShellExtensionActionMetadata,
   BrowserShellExtensionActionInvocation,
+  BrowserShellExtensionActionPopupAnchorRect,
   BrowserShellExtensionActionPopupClosedEvent,
 } from '@shared/browser-extensions/action-contracts'
 
@@ -76,15 +77,16 @@ export function ExtensionActionToolbar({
     const closeOnOutsidePointer = (event: MouseEvent) => {
       const target = event.target
       if (target instanceof Node && rootRef.current?.contains(target)) return
-      hideActionPopup(openPopup.extensionId)
+      if (openPopup) hideActionPopup(openPopup.extensionId)
     }
     const closeOnOutsideFocus = (event: FocusEvent) => {
       const target = event.target
       if (target instanceof Node && rootRef.current?.contains(target)) return
-      hideActionPopup(openPopup.extensionId)
+      if (openPopup) hideActionPopup(openPopup.extensionId)
     }
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') hideActionPopup(openPopup.extensionId)
+      if (event.key !== 'Escape') return
+      if (openPopup) hideActionPopup(openPopup.extensionId)
     }
     window.addEventListener('mousedown', closeOnOutsidePointer, true)
     window.addEventListener('focusin', closeOnOutsideFocus, true)
@@ -157,11 +159,14 @@ export function ExtensionActionToolbar({
     () => actions.filter((action) => action.visible || !browserTabId),
     [actions, browserTabId],
   )
-
+  const pinnedActions = React.useMemo(
+    () => visibleActions.filter((action) => action.pinned),
+    [visibleActions],
+  )
   const executeAction = React.useCallback(
     async (
       action: BrowserShellExtensionActionMetadata,
-      buttonElement: HTMLButtonElement,
+      anchorRect: BrowserShellExtensionActionPopupAnchorRect,
     ) => {
       if (executingExtensionId) return
       setExecutingExtensionId(action.extensionId)
@@ -186,7 +191,7 @@ export function ExtensionActionToolbar({
             windowId: response.result.windowId,
             popupUrl: response.result.popupUrl,
             popupSurface: response.result.popupSurface,
-            anchorRect: anchorRectFromElement(buttonElement),
+            anchorRect,
           })
           if (popupResponse.success) {
             setOpenPopup(response.result)
@@ -210,6 +215,29 @@ export function ExtensionActionToolbar({
     [browserTabId, executingExtensionId, hideActionPopup, refreshActions],
   )
 
+  const setActionPinned = React.useCallback(
+    async (action: BrowserShellExtensionActionMetadata, pinned: boolean) => {
+      try {
+        const response = await window.browserShell.extensionActions.setPinned({
+          extensionId: action.extensionId,
+          pinned,
+        })
+        if (!response.success) {
+          console.warn(
+            '[browser-shell] extension action pinning failed',
+            response.error ?? action.extensionId,
+          )
+          return
+        }
+        if (!pinned) hideActionPopup(action.extensionId)
+        await refreshActions()
+      } catch (error) {
+        console.warn('[browser-shell] extension action pinning failed', error)
+      }
+    },
+    [hideActionPopup, refreshActions],
+  )
+
   const showActionContextMenu = React.useCallback(
     async (
       action: BrowserShellExtensionActionMetadata,
@@ -223,10 +251,27 @@ export function ExtensionActionToolbar({
           extensionName: extensionTooltipLabel(action),
           screenX: event.screenX,
           screenY: event.screenY,
+          actions: visibleActions.map((item) => ({
+            extensionId: item.extensionId,
+            extensionName: extensionTooltipLabel(item),
+            title: item.title,
+            enabled: item.enabled,
+            pinned: item.pinned,
+          })),
+          pinned: action.pinned,
           canInspectPopup: openPopup?.extensionId === action.extensionId,
           canReadSiteData: false,
         })
+        const selectedAction = response.extensionId
+          ? (visibleActions.find((item) => item.extensionId === response.extensionId) ?? action)
+          : action
         switch (response.action) {
+          case 'pin':
+            await setActionPinned(selectedAction, true)
+            break
+          case 'unpin':
+            await setActionPinned(selectedAction, false)
+            break
           case 'remove': {
             hideActionPopup(action.extensionId)
             await window.browserShell.extensions.remove({ extensionId: action.extensionId })
@@ -258,14 +303,14 @@ export function ExtensionActionToolbar({
         console.warn('[browser-shell] extension action context menu failed', error)
       }
     },
-    [hideActionPopup, onOpenUrl, openPopup?.extensionId, refreshActions],
+    [hideActionPopup, onOpenUrl, openPopup?.extensionId, refreshActions, setActionPinned, visibleActions],
   )
 
   if (visibleActions.length === 0) return null
 
   return (
     <div ref={rootRef} className="relative flex shrink-0 items-center gap-1">
-      {visibleActions.map((action) => {
+      {pinnedActions.map((action) => {
         const disabled = !action.enabled || executingExtensionId === action.extensionId
         const popupOpen = openPopup?.extensionId === action.extensionId
         return (
@@ -275,7 +320,7 @@ export function ExtensionActionToolbar({
             disabled={disabled}
             popupOpen={popupOpen}
             onExecute={(selectedAction, buttonElement) => {
-              void executeAction(selectedAction, buttonElement)
+              void executeAction(selectedAction, anchorRectFromElement(buttonElement))
             }}
             onContextMenu={(selectedAction, event) => {
               void showActionContextMenu(selectedAction, event)

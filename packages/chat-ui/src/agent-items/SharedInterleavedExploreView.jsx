@@ -3,7 +3,6 @@ import clsx from 'clsx';
 import { BookOpenText, Check, ChevronRight, Copy, Globe, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react';
 import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
 import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
-import { SharedStreamingThinkingSegment } from './SharedStreamingThinkingSegment';
 import { getSearchDetailLabel } from './exploreEventModel';
 import { shimmerTextStyles } from '../styles/shimmerStyles';
 import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUtils';
@@ -566,8 +565,11 @@ function getDirectFileChangeDetail(model) {
     const detail = model.details[0];
     return detail && shouldRenderFileChangeDisclosure(detail) ? detail : null;
 }
-function shouldAutoShowInterleavedContent({ isActive, compactActiveFileChange, hasDirectCommandShellDetail, }) {
-    return isActive && !compactActiveFileChange && !hasDirectCommandShellDetail;
+function shouldAutoShowInterleavedContent(_options) {
+    // Codex-style default: tool/explore activity collapses to a header
+    // ("Reading memory", "Ran …") and the sub-event detail stays hidden until the
+    // user expands it — rather than auto-streaming the detail open while active.
+    return false;
 }
 function FileChangePanel({ detail, active, renderTool, flush = false, }) {
     const renderedTool = detail.tool
@@ -850,17 +852,6 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
             return getThoughtTitle(completedAtMs - startedAtMs, summary);
         return 'Thought';
     }, [hasTools, singleFileChangeDetail, isActive, latestDetail, startedAtMs, completedAtMs, summary]);
-    const renderInterleavedItem = (interleavedItem) => {
-        if (interleavedItem.kind === 'thinking-segment') {
-            if (!interleavedItem.text || interleavedItem.text.trim() === '')
-                return null;
-            return (<SharedStreamingThinkingSegment key={interleavedItem.key} id={interleavedItem.key} text={interleavedItem.text} isStreaming={isActive}/>);
-        }
-        if (interleavedItem.kind === 'tool') {
-            return null;
-        }
-        return null;
-    };
     const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail);
     const ActivityIcon = activityIconForWorkModel(workModel, latestDetail, isActive);
     const hasDetailRows = workModel.details.length > 0;
@@ -897,8 +888,15 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     if (!items.length || (!hasTools && !hasNonEmptyThinking))
         return null;
     if (!hasTools && hasNonEmptyThinking) {
-        return (<div data-streaming-style-part="interleaved-thinking-inline" className="space-y-1 text-sm leading-6 text-(--chat-message-text)">
-        {items.map(renderInterleavedItem)}
+        // Reasoning is surfaced ONLY as a generic "Thinking" shimmer while active;
+        // the actual reasoning text is never rendered, and the line vanishes once
+        // the reasoning completes (no persisted "Thought" trace).
+        if (!isActive)
+            return null;
+        return (<div data-streaming-style-part="interleaved-thinking-inline" className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 dark:text-neutral-500">
+        <span data-streaming-style-part="thinking-shimmer" className="shimmer-text min-w-0 select-none truncate font-normal">
+          Thinking
+        </span>
       </div>);
     }
     const summaryClassName = clsx('group/collapsed-tool-activity group/summary inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 transition-colors focus-visible:outline-none dark:text-neutral-500', isExpandable

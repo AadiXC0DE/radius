@@ -2,9 +2,11 @@ import * as React from 'react'
 import { GithubOriginalIcon, GoogleOriginalIcon } from '@devicon/react'
 import { ArrowLeft, Eye, EyeOff } from 'lucide-react'
 
-import type {
-  BrowserShellWorkOSAuthPasswordResult,
-  BrowserShellWorkOSAuthSession,
+import {
+  WORKOS_AUTH_LOGIN_COMPLETED_EVENT,
+  WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY,
+  type BrowserShellWorkOSAuthPasswordResult,
+  type BrowserShellWorkOSAuthSession,
 } from '@shared/workos-auth/contracts'
 
 const EMPTY_SESSION: BrowserShellWorkOSAuthSession = {
@@ -12,6 +14,7 @@ const EMPTY_SESSION: BrowserShellWorkOSAuthSession = {
   user: null,
   expiresAt: null,
   sessionId: null,
+  pendingEmailVerification: null,
 }
 
 type PendingAction = 'password' | 'google' | 'github' | 'signup' | 'verify-email' | null
@@ -20,6 +23,15 @@ type EmailVerificationState = {
   pendingAuthenticationToken: string
   email: string
   mode: AuthMode
+}
+
+function markLoginCompletedForNux(): void {
+  try {
+    window.sessionStorage.setItem(WORKOS_AUTH_LOGIN_COMPLETED_STORAGE_KEY, '1')
+  } catch {
+    // Session storage can be unavailable in unusual renderer states.
+  }
+  window.dispatchEvent(new CustomEvent(WORKOS_AUTH_LOGIN_COMPLETED_EVENT))
 }
 
 function startupDebug(event: string, detail: Record<string, unknown> = {}): void {
@@ -475,7 +487,21 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   const [checking, setChecking] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const renderCountRef = React.useRef(0)
+  const previousAuthenticatedRef = React.useRef(false)
   renderCountRef.current += 1
+
+  const commitSession = React.useCallback((
+    nextSession: BrowserShellWorkOSAuthSession,
+    options?: { initial?: boolean },
+  ) => {
+    const wasAuthenticated = previousAuthenticatedRef.current
+    const isAuthenticated = nextSession.authenticated
+    previousAuthenticatedRef.current = isAuthenticated
+    setSession(nextSession)
+    if (!options?.initial && !wasAuthenticated && isAuthenticated) {
+      markLoginCompletedForNux()
+    }
+  }, [])
 
   React.useEffect(() => {
     startupDebug('auth-gate:commit', {
@@ -502,7 +528,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           expiresAt: nextSession.expiresAt,
           mounted,
         })
-        if (mounted) setSession(nextSession)
+        if (mounted) commitSession(nextSession, { initial: true })
       })
       .catch((caught) => {
         startupDebug('auth-gate:get-session:rejected', {
@@ -530,7 +556,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         hasSessionId: Boolean(nextSession.sessionId),
         expiresAt: nextSession.expiresAt,
       })
-      setSession(nextSession)
+      commitSession(nextSession)
       if (nextSession.authenticated) setError(null)
     })
 
@@ -539,7 +565,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
       mounted = false
       unsubscribe()
     }
-  }, [])
+  }, [commitSession])
 
   if (session.authenticated) return <>{children}</>
   // Keep startup visually quiet while main resolves the persisted session.
@@ -558,7 +584,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           <AuthForm
             busy={checking}
             error={error}
-            onAuthenticated={setSession}
+            onAuthenticated={commitSession}
           />
         </div>
       </section>

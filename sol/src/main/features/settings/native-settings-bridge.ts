@@ -15,6 +15,9 @@ type NativeBridgeModule = {
   showProfileMenu: (
     dataJson: string,
   ) => { action: string | null; profileId: string | null }
+  showExtensionActionsMenu: (
+    dataJson: string,
+  ) => { action: string | null; extensionId: string | null }
   showSiteMenu: (dataJson: string) => { action: string | null }
   showCertificatePanel: (certificateChainDer: Buffer[]) => boolean
   showDeviceCodeDialog: (code: string, url: string) => boolean
@@ -161,6 +164,26 @@ export type ProfileMenuResult = {
   profileId: string | null
 }
 
+export type ExtensionActionsMenuAction = 'execute' | 'pin' | 'unpin'
+
+export type ExtensionActionsMenuData = {
+  kind?: 'actions' | 'pinning'
+  actions: {
+    extensionId: string
+    extensionName: string
+    title: string
+    enabled: boolean
+    pinned: boolean
+  }[]
+  screenX: number
+  screenY: number
+}
+
+export type ExtensionActionsMenuResult = {
+  action: ExtensionActionsMenuAction | null
+  extensionId: string | null
+}
+
 export type SiteMenuAction =
   | 'share'
   | 'copy-link'
@@ -204,6 +227,7 @@ export type MacNativeSettingsBridge = {
   closeWindow: () => boolean
   isAvailable: () => boolean
   showProfileMenu: (data: ProfileMenuData) => ProfileMenuResult
+  showExtensionActionsMenu: (data: ExtensionActionsMenuData) => ExtensionActionsMenuResult
   showSiteMenu: (data: SiteMenuData) => SiteMenuResult
   showCertificatePanel: (certificateChainDer: Buffer[]) => boolean
   showDeviceCodeDialog: (code: string, url: string) => boolean
@@ -395,6 +419,25 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
       const mod = load()
       if (!mod) return { action: null, profileId: null }
       return mod.showProfileMenu(JSON.stringify(data))
+    },
+    showExtensionActionsMenu(data) {
+      const mod = load()
+      if (!mod || typeof mod.showExtensionActionsMenu !== 'function') {
+        return { action: null, extensionId: null }
+      }
+      const raw = mod.showExtensionActionsMenu(JSON.stringify(data))
+      const action = raw?.action ?? null
+      const extensionId = typeof raw?.extensionId === 'string' && raw.extensionId
+        ? raw.extensionId
+        : null
+      const allowed: ExtensionActionsMenuAction[] = ['execute', 'pin', 'unpin']
+      const safeAction = allowed.includes(action as ExtensionActionsMenuAction)
+        ? (action as ExtensionActionsMenuAction)
+        : null
+      return {
+        action: safeAction,
+        extensionId: safeAction ? extensionId : null,
+      }
     },
     showSiteMenu(data) {
       const mod = load()

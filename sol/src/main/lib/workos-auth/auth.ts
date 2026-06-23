@@ -38,16 +38,26 @@ function requireConfig(name: string, value: string | undefined): string {
   return trimmed
 }
 
-const CLIENT_ID = requireConfig('MAIN_VITE_WORKOS_CLIENT_ID', import.meta.env.MAIN_VITE_WORKOS_CLIENT_ID)
+type ViteMainEnv = {
+  MAIN_VITE_WORKOS_CLIENT_ID?: string
+  MAIN_VITE_INSPECTOR_API_BASE_URL?: string
+}
+type ImportMetaWithViteMainEnv = ImportMeta & {
+  readonly env?: ViteMainEnv
+}
+
+const viteMainEnv = (import.meta as ImportMetaWithViteMainEnv).env ?? {}
+const CLIENT_ID = requireConfig('MAIN_VITE_WORKOS_CLIENT_ID', viteMainEnv.MAIN_VITE_WORKOS_CLIENT_ID)
 const BACKEND_BASE_URL = requireConfig(
   'MAIN_VITE_INSPECTOR_API_BASE_URL',
-  import.meta.env.MAIN_VITE_INSPECTOR_API_BASE_URL,
+  viteMainEnv.MAIN_VITE_INSPECTOR_API_BASE_URL,
 ).replace(/\/$/, '')
 const PKCE_TTL_MS = 10 * 60 * 1000
 const TOKEN_REFRESH_BUFFER_MS = 10 * 1000
 const AUTH_HTTP_TIMEOUT_MS = 30_000
 const AUTH_DEBUG_ENABLED = process.env.SOL_WORKOS_AUTH_DEBUG === '1'
 const AUTH_LOG_PREFIX = '[browser-shell:workos-auth]'
+const MAX_PROVIDER_MISMATCH_RETRIES = 1
 
 const workos = createWorkOS({ clientId: CLIENT_ID })
 const store = new Store<WorkOSAuthStoreSchema>({
@@ -63,22 +73,6 @@ let inflightRefresh: Promise<BrowserShellWorkOSAuthSession> | null = null
 function authDebug(event: string, detail: Record<string, unknown> = {}): void {
   if (!AUTH_DEBUG_ENABLED) return
   console.info(AUTH_LOG_PREFIX, event, detail)
-}
-
-function authStartupDebug(event: string, detail: Record<string, unknown> = {}): void {
-  const payload = {
-    event: `workos-auth:${event}`,
-    source: 'main:workos-auth',
-    at: new Date().toISOString(),
-    uptimeMs: Math.round(process.uptime() * 1000),
-    pid: process.pid,
-    ...detail,
-  }
-  try {
-    console.info('[browser-shell:startup]', JSON.stringify(payload))
-  } catch {
-    console.info('[browser-shell:startup]', `workos-auth:${event}`, detail)
-  }
 }
 
 function redactedTextPreview(text: string): string {
@@ -127,6 +121,8 @@ function describeRequestBody(body: Record<string, unknown>): Record<string, unkn
     hasCode: typeof body.code === 'string' && body.code.length > 0,
     hasCodeVerifier: typeof body.codeVerifier === 'string' && body.codeVerifier.length > 0,
     hasRefreshToken: typeof body.refreshToken === 'string' && body.refreshToken.length > 0,
+    expectedAuthenticationMethod:
+      typeof body.expectedAuthenticationMethod === 'string' ? body.expectedAuthenticationMethod : undefined,
     hasPendingAuthenticationToken:
       typeof body.pendingAuthenticationToken === 'string' && body.pendingAuthenticationToken.length > 0,
   }
@@ -181,6 +177,7 @@ function toPublicSession(session: StoredWorkOSAuthSession | null): BrowserShellW
       user: null,
       expiresAt: null,
       sessionId: null,
+      pendingEmailVerification: null,
     }
   }
 
@@ -190,6 +187,7 @@ function toPublicSession(session: StoredWorkOSAuthSession | null): BrowserShellW
     user: session.user,
     expiresAt: session.expiresAt,
     sessionId: session.sessionId,
+    pendingEmailVerification: null,
   }
 }
 
@@ -212,6 +210,7 @@ function persistTokenResponse(
     hasAccessToken: 'accessToken' in response && Boolean(response.accessToken),
     hasRefreshToken: 'refreshToken' in response && Boolean(response.refreshToken),
     hasUser: 'user' in response && Boolean(response.user),
+    authenticationMethod: 'authenticationMethod' in response ? response.authenticationMethod : undefined,
     needsEmailVerification: 'needsEmailVerification' in response ? response.needsEmailVerification : undefined,
   })
   if (!('accessToken' in response) || !response.accessToken || !response.refreshToken) {
@@ -227,6 +226,16 @@ function persistTokenResponse(
     expiresAt: session.expiresAt,
   })
   return toPublicSession(session)
+}
+
+class WorkOSAuthProviderMismatchRetryError extends Error {
+  readonly retryExternalUrl: string
+
+  constructor(message: string, retryExternalUrl: string) {
+    super(message)
+    this.name = 'WorkOSAuthProviderMismatchRetryError'
+    this.retryExternalUrl = retryExternalUrl
+  }
 }
 
 function randomState(): string {
@@ -246,7 +255,6 @@ async function postAuthJson(
     timeoutMs: AUTH_HTTP_TIMEOUT_MS,
     ...describeRequestBody(body),
   })
-
   let response: Response
   try {
     response = await fetch(url, {
@@ -292,7 +300,6 @@ async function postAuthJson(
     responseBytes: Buffer.byteLength(text),
     responsePreview: response.ok ? undefined : redactedTextPreview(text),
   })
-
   let parsed: Partial<BrowserShellWorkOSAuthBackendResponse> = {}
   try {
     parsed = text
@@ -315,14 +322,25 @@ async function postAuthJson(
   return parsed as BrowserShellWorkOSAuthBackendResponse
 }
 
-export async function getSignInUrl(request: BrowserShellWorkOSAuthSignInRequest = {}): Promise<string> {
+type WorkOSAuthSignInUrlRequest = BrowserShellWorkOSAuthSignInRequest & {
+  providerRetryCount?: number
+}
+
+export async function getSignInUrl(request: WorkOSAuthSignInUrlRequest = {}): Promise<string> {
   const { codeVerifier, codeChallenge } = await workos.pkce.generate()
   const state = randomState()
   const provider: BrowserShellWorkOSAuthOAuthProvider = request.provider ?? 'authkit'
   const loginHint = request.loginHint?.trim()
   const screenHint = provider === 'authkit' ? request.screenHint : undefined
 
-  store.set('pkce', { codeVerifier, state, expiresAt: Date.now() + PKCE_TTL_MS })
+  store.set('pkce', {
+    codeVerifier,
+    state,
+    expiresAt: Date.now() + PKCE_TTL_MS,
+    provider,
+    loginHint: loginHint || undefined,
+    providerRetryCount: request.providerRetryCount ?? 0,
+  })
   authDebug('authorization-url:create', {
     provider,
     clientId: CLIENT_ID,
@@ -331,6 +349,7 @@ export async function getSignInUrl(request: BrowserShellWorkOSAuthSignInRequest 
     hasLoginHint: Boolean(loginHint),
     screenHint,
     stateLength: state.length,
+    providerRetryCount: request.providerRetryCount ?? 0,
     pkceExpiresAt: Date.now() + PKCE_TTL_MS,
     codeChallengeLength: codeChallenge.length,
   })
@@ -353,6 +372,18 @@ export async function getSignInUrl(request: BrowserShellWorkOSAuthSignInRequest 
   return authorizationUrl
 }
 
+function getExpectedAuthenticationMethod(provider: string | undefined): string | undefined {
+  if (!provider || provider === 'authkit') return undefined
+  return provider
+}
+
+function shouldRetryProviderAfterAuthenticationMethodMismatch(
+  provider: string | undefined,
+  actualAuthenticationMethod: string | undefined,
+): boolean {
+  return provider === 'GitHubOAuth' && actualAuthenticationMethod !== 'GitHubOAuth'
+}
+
 export async function handleCallback(code: string, state: string | null): Promise<BrowserShellWorkOSAuthSession> {
   const pkce = store.get('pkce')
   if (!pkce) throw new Error('No PKCE state found')
@@ -369,17 +400,81 @@ export async function handleCallback(code: string, state: string | null): Promis
     stateLength: state?.length ?? 0,
     pkceExpiresInMs: pkce.expiresAt - Date.now(),
   })
-
+  const expectedAuthenticationMethod = getExpectedAuthenticationMethod(pkce.provider)
   const auth = await postAuthJson('exchange', {
     code,
     codeVerifier: pkce.codeVerifier,
+    expectedAuthenticationMethod,
   })
   authDebug('callback:exchange-complete', {
     hasAccessToken: 'accessToken' in auth && Boolean(auth.accessToken),
     hasRefreshToken: 'refreshToken' in auth && Boolean(auth.refreshToken),
     hasUser: 'user' in auth && Boolean(auth.user),
+    authenticationMethod: 'authenticationMethod' in auth ? auth.authenticationMethod : undefined,
+    expectedAuthenticationMethod,
     needsEmailVerification: 'needsEmailVerification' in auth ? auth.needsEmailVerification : undefined,
+    retryAuthentication: 'retryAuthentication' in auth ? auth.retryAuthentication : undefined,
+    reason: 'reason' in auth ? auth.reason : undefined,
   })
+  if ('retryAuthentication' in auth && auth.retryAuthentication) {
+    const providerRetryCount = pkce.providerRetryCount ?? 0
+    if (!pkce.provider || pkce.provider === 'authkit') {
+      throw new Error('OAuth email verification was bypassed, but no OAuth provider was available to retry.')
+    }
+    if (providerRetryCount >= MAX_PROVIDER_MISMATCH_RETRIES) {
+      throw new Error(
+        `WorkOS marked ${auth.email} verified for ${pkce.provider}, but did not return a session after retrying.`,
+      )
+    }
+    const retryExternalUrl = await getSignInUrl({
+      provider: pkce.provider as BrowserShellWorkOSAuthOAuthProvider,
+      loginHint: auth.email || pkce.loginHint,
+      providerRetryCount: providerRetryCount + 1,
+    })
+    authDebug('callback:oauth-email-verification-bypassed:retry', {
+      provider: pkce.provider,
+      email: auth.email,
+      expectedAuthenticationMethod,
+      providerRetryCount,
+    })
+    throw new WorkOSAuthProviderMismatchRetryError(
+      `WorkOS marked ${auth.email} verified for ${pkce.provider}. Retrying sign in.`,
+      retryExternalUrl,
+    )
+  }
+  if (auth.needsEmailVerification) {
+    throw new Error('Email verification is only supported for email/password sign-in.')
+  }
+  if (
+    'accessToken' in auth &&
+    auth.accessToken &&
+    shouldRetryProviderAfterAuthenticationMethodMismatch(pkce.provider, auth.authenticationMethod)
+  ) {
+    const providerRetryCount = pkce.providerRetryCount ?? 0
+    if (providerRetryCount >= MAX_PROVIDER_MISMATCH_RETRIES) {
+      throw new Error(
+        `WorkOS returned ${auth.authenticationMethod ?? 'an existing session'} instead of ${expectedAuthenticationMethod} after retrying GitHub sign in.`,
+      )
+    }
+    const brokerSessionId = getSessionIdFromToken(auth.accessToken)
+    const retryAuthorizationUrl = await getSignInUrl({
+      provider: pkce.provider as BrowserShellWorkOSAuthOAuthProvider,
+      loginHint: pkce.loginHint,
+      providerRetryCount: providerRetryCount + 1,
+    })
+    const retryExternalUrl = getLogoutUrl(brokerSessionId, retryAuthorizationUrl)
+    authDebug('callback:authentication-method-mismatch:retry', {
+      provider: pkce.provider,
+      authenticationMethod: auth.authenticationMethod,
+      expectedAuthenticationMethod,
+      brokerSessionId,
+      providerRetryCount,
+    })
+    throw new WorkOSAuthProviderMismatchRetryError(
+      `WorkOS returned ${auth.authenticationMethod ?? 'an existing session'} instead of ${expectedAuthenticationMethod}. Retrying GitHub sign in.`,
+      retryExternalUrl,
+    )
+  }
   return persistTokenResponse(auth)
 }
 
@@ -397,16 +492,18 @@ export async function handleCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallb
     return { success: true, session: await handleCallback(parsed.code, parsed.state) }
   } catch (error) {
     authDebug('callback-url:failed', describeAuthError(error))
+    if (error instanceof WorkOSAuthProviderMismatchRetryError) {
+      return {
+        success: false,
+        error: error.message,
+        retryExternalUrl: error.retryExternalUrl,
+      }
+    }
     return { success: false, error: error instanceof Error ? error.message : String(error) }
   }
 }
 
 async function refreshSession(session: StoredWorkOSAuthSession): Promise<BrowserShellWorkOSAuthSession> {
-  const startedAt = Date.now()
-  authStartupDebug('session-refresh:start', {
-    sessionId: session.sessionId,
-    expiresAt: session.expiresAt,
-  })
   authDebug('session:refresh:start', {
     sessionId: session.sessionId,
     expiresAt: session.expiresAt,
@@ -414,25 +511,13 @@ async function refreshSession(session: StoredWorkOSAuthSession): Promise<Browser
   const refreshed = await postAuthJson('refresh', {
     refreshToken: session.refreshToken,
   })
-  const publicSession = persistTokenResponse(refreshed)
-  authStartupDebug('session-refresh:resolved', {
-    elapsedMs: Date.now() - startedAt,
-    authenticated: publicSession.authenticated,
-    sessionId: publicSession.sessionId,
-    expiresAt: publicSession.expiresAt,
-  })
-  return publicSession
+  return persistTokenResponse(refreshed)
 }
 
 export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
-  const startedAt = Date.now()
-  authStartupDebug('session-get:start')
   const session = store.get('session')
   if (!session?.accessToken) {
     authDebug('session:get', { authenticated: false })
-    authStartupDebug('session-get:no-session', {
-      elapsedMs: Date.now() - startedAt,
-    })
     return toPublicSession(null)
   }
   assertStoredSession(session)
@@ -446,47 +531,18 @@ export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
     tokenExpired,
   })
   if (!tokenExpired) {
-    const publicSession = toPublicSession(session)
-    authStartupDebug('session-get:stored-session', {
-      elapsedMs: Date.now() - startedAt,
-      authenticated: publicSession.authenticated,
-      sessionId: publicSession.sessionId,
-      expiresAt: publicSession.expiresAt,
-      tokenExpired,
-    })
-    return publicSession
+    return toPublicSession(session)
   }
 
   try {
     if (!inflightRefresh) {
-      authStartupDebug('session-get:refresh-create', {
-        elapsedMs: Date.now() - startedAt,
-        sessionId: session.sessionId,
-        expiresAt: session.expiresAt,
-      })
       inflightRefresh = refreshSession(session).finally(() => {
         inflightRefresh = null
       })
-    } else {
-      authStartupDebug('session-get:refresh-reuse', {
-        elapsedMs: Date.now() - startedAt,
-        sessionId: session.sessionId,
-      })
     }
-    const publicSession = await inflightRefresh
-    authStartupDebug('session-get:refresh-resolved', {
-      elapsedMs: Date.now() - startedAt,
-      authenticated: publicSession.authenticated,
-      sessionId: publicSession.sessionId,
-      expiresAt: publicSession.expiresAt,
-    })
-    return publicSession
+    return await inflightRefresh
   } catch (error) {
     authDebug('session:refresh-failed', describeAuthError(error))
-    authStartupDebug('session-get:refresh-failed', {
-      elapsedMs: Date.now() - startedAt,
-      error: describeAuthError(error),
-    })
     clearSession()
     return toPublicSession(null)
   }
@@ -600,6 +656,6 @@ export function clearSession(): void {
   store.delete('pkce')
 }
 
-export function getLogoutUrl(sessionId: string): string {
-  return workos.userManagement.getLogoutUrl({ sessionId })
+export function getLogoutUrl(sessionId: string, returnTo?: string): string {
+  return workos.userManagement.getLogoutUrl({ sessionId, returnTo })
 }

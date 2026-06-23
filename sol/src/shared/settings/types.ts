@@ -262,7 +262,6 @@ export type NativeSettingsAction =
         | 'devServerPort'
         | 'agentCompletionSound'
         | 'shareChatTelemetry'
-        | 'hideReasoningEvents'
         | 'disableExtensionNewtabOverrides'
         | 'arrowKeysMoveElement'
         | 'tabLayout'

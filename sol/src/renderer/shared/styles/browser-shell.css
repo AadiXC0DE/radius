@@ -58,6 +58,7 @@
   --sidebar-group-row-exit-duration: 130ms;
   --tabs-sidebar-toggle-duration: 180ms;
   --tabs-sidebar-traffic-light-inset: 72px;
+  --tabs-sidebar-profile-control-margin-left: 6px;
 
   /* Typography weights */
   --window-titlebar-font-weight: 500;
@@ -1085,6 +1086,11 @@ html, body, #app {
   transition: background var(--window-background-transition-duration) ease;
   border-radius: 10px;
   overflow: hidden;
+}
+
+.window-frame[data-macos-titlebar-spacing='expanded'] {
+  --window-mac-titlebar-controls-margin: 91px;
+  --tabs-sidebar-profile-control-margin-left: 12px;
 }
 
 :root.dark .window-frame {
@@ -3646,18 +3652,19 @@ html, body, #app {
 }
 
 /* Profile-switcher pill / icon sits directly to the right of the macOS
- * traffic lights. The traffic-light inset on the header (set inline
- * from `SIDEBAR_TRAFFIC_LIGHT_INSET_PX` in `tabs-sidebar.tsx`) covers
- * the lights themselves; this rule adds a small extra left margin so
- * the pill clears the lights with breathing room rather than crowding
- * them, and a tiny extra vertical nudge so the pill optically lines up
+ * traffic lights. The traffic-light inset on the header covers the
+ * lights themselves; this rule adds a small extra left margin so the
+ * pill clears the lights with breathing room rather than crowding
+ * them. macOS 26+ uses a larger margin via the outer frame's titlebar
+ * spacing attribute because its Liquid Glass chrome reads wider next
+ * to custom controls. The tiny extra vertical nudge lines the pill up
  * with the lights below — they read a hair lower than the row's
  * geometric centre even after `.tabs-sidebar__header-actions` has
  * already been shifted down. Keep this transform equal to
  * `.tabs-sidebar__header-trailing` so the profile selector and tab
  * search button share the same top and bottom edges. */
 .tabs-sidebar__header-actions > :first-child {
-  margin-left: 6px;
+  margin-left: var(--tabs-sidebar-profile-control-margin-left, 6px);
   transform: translateY(2px);
 }
 

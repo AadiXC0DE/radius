@@ -19,6 +19,7 @@ import type {
 import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
 import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
 import {
+  NEWTAB_AUTH_COMPLETED_CHANNEL,
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
   type NewtabStartChatRuntime,
@@ -286,6 +287,7 @@ export const CHAT_PAGE = defineInternalPage({
     'project-branches:updated': channel<ProjectGitStatusResponse>(),
     [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: channel<NewtabGlobalSnapshot>(),
     [NEWTAB_TAB_SNAPSHOT_CHANNEL]: channel<NewtabTabSnapshot>(),
+    [NEWTAB_AUTH_COMPLETED_CHANNEL]: channel<{ authenticated: true }>(),
     'newtab:default-browser-status': channel<{
       isDefault: boolean
       canPrompt: boolean

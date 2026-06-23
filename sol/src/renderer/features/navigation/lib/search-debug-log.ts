@@ -1,4 +1,5 @@
 const SEARCH_DEBUG_RUN_ID = 'search-timeout-r1'
+const OMNIBOX_KEYWORD_LABEL_DEBUG_RUN_ID = 'omnibox-keyword-label-r1'
 
 type SearchHypothesisId = 'H1' | 'H2' | 'H3' | 'H4'
 
@@ -28,6 +29,22 @@ export function logSearchDebug(
     data,
   }
   console.info(`[SEARCH][${hypothesisId}] ${location}: ${message}`, data)
+  void (window as DebugLogWindow).browserShell?.debugLog?.(payload).catch(() => {})
+}
+
+export function logOmniboxKeywordDebug(
+  location: string,
+  message: string,
+  data: Record<string, unknown> = {},
+): void {
+  const payload = {
+    runId: OMNIBOX_KEYWORD_LABEL_DEBUG_RUN_ID,
+    hypothesisId: 'H4' as const,
+    location,
+    message,
+    data,
+  }
+  console.info(`[OMNIBOX-KEYWORD-LABEL] ${location}: ${message}`, data)
   void (window as DebugLogWindow).browserShell?.debugLog?.(payload).catch(() => {})
 }
 

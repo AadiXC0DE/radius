@@ -6,6 +6,7 @@
  */
 
 import {
+  NEWTAB_AUTH_COMPLETED_CHANNEL,
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
 } from '@shared/internal-pages/newtab-commands'
@@ -59,6 +60,14 @@ export function postTabSnapshotToNewtabPage(
   payload: NewtabTabSnapshot,
 ): void {
   fanOutInternalPageMessage(wc, NEWTAB_TAB_SNAPSHOT_CHANNEL, payload)
+}
+
+export function postAuthCompletedToNewtabPage(
+  wc: NewtabHostWebContents,
+): void {
+  fanOutInternalPageMessage(wc, NEWTAB_AUTH_COMPLETED_CHANNEL, {
+    authenticated: true,
+  })
 }
 
 /**

@@ -7,6 +7,12 @@ import {
 import { CORONA_API_VERSION } from '@shared/sol-core-surfaces/corona-api'
 import type { CoronaSurfaceState } from '@shared/sol-core-surfaces/corona-api'
 import type { SolCoreSurfaceName } from '@shared/sol-core-surfaces/manifest'
+import type {
+  NativeBrowserCredentialChooseRequest,
+  NativeBrowserCredentialChooseResponse,
+  NativeBrowserCredentialFillRequest,
+  NativeBrowserCredentialSuggestionsRequest,
+} from '@shared/native-browser/contracts'
 
 const runtimeMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('runtime'))
 const capabilityMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('capabilities'))
@@ -14,6 +20,7 @@ const permissionMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('permis
 const viewMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('views'))
 const tabsReadMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('tabsRead'))
 const tabsMutateMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('tabsMutate'))
+const credentialsMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('credentials'))
 const windowsReadMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('windowsRead'))
 const windowsMutateMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('windowsMutate'))
 const profilesReadMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('profilesRead'))
@@ -242,6 +249,60 @@ async function invokeTabsPath(path: string, args: unknown[]): Promise<unknown> {
   throw new Error(`Corona tabs method unavailable: ${path}`)
 }
 
+function suggestionIdFromRequest(request: Record<string, unknown>): string {
+  const suggestionId = toStringValue(request.suggestionId)
+  return suggestionId || toStringValue(request.id)
+}
+
+async function invokeCredentialsPath(path: string, args: unknown[]): Promise<unknown> {
+  const nativeBrowser = window.browserShell.nativeBrowser
+  const request = firstArg(args)
+  const tabId = nativeTabId(request)
+  if (path === 'credentials.getSuggestions') {
+    return await nativeBrowser.getCredentialSuggestions({
+      tabId,
+      ...(request.reason === 'login' ? { reason: 'login' as const } : {}),
+    } satisfies NativeBrowserCredentialSuggestionsRequest)
+  }
+
+  if (path === 'credentials.choose') {
+    const suggestionId = suggestionIdFromRequest(request)
+    if (!suggestionId) {
+      throw new Error('Corona credentials.choose requires a suggestionId')
+    }
+    const choice = await nativeBrowser.chooseCredential({
+      tabId,
+      suggestionId,
+    } satisfies NativeBrowserCredentialChooseRequest) as NativeBrowserCredentialChooseResponse
+    if (!choice.credentialRef || !choice.username) {
+      throw new Error(choice.reason || 'Corona credentials.choose could not find the requested suggestion')
+    }
+    return {
+      credentialRef: choice.credentialRef,
+      username: choice.username,
+    }
+  }
+
+  if (path === 'credentials.fill') {
+    const credentialRef = toStringValue(request.credentialRef)
+    const suggestionId = suggestionIdFromRequest(request)
+    const username = toStringValue(request.username)
+    const fieldHint = request.fieldHint === 'username' || request.fieldHint === 'password'
+      ? request.fieldHint
+      : null
+    return await nativeBrowser.fillCredential({
+      tabId,
+      ...(credentialRef ? { credentialRef } : {}),
+      ...(suggestionId ? { suggestionId } : {}),
+      ...(username ? { username } : {}),
+      ...(fieldHint ? { fieldHint } : {}),
+      submit: request.submit === true,
+    } satisfies NativeBrowserCredentialFillRequest)
+  }
+
+  throw new Error(`Corona credentials method unavailable: ${path}`)
+}
+
 async function invokeWindowsPath(path: string, args: unknown[]): Promise<unknown> {
   const nativeBrowser = window.browserShell.nativeBrowser
   if (path === 'windows.getSnapshot' || path === 'windows.list') return await nativeBrowser.getSessionWindows()
@@ -357,6 +418,7 @@ export async function invokeSolCoreBrowserShellPath(
     if (path === 'views.openSettings') return await browserShell.openSettings(firstArg(args))
   }
   if (tabsReadMethodPaths.has(path) || tabsMutateMethodPaths.has(path)) return await invokeTabsPath(path, args)
+  if (credentialsMethodPaths.has(path)) return await invokeCredentialsPath(path, args)
   if (windowsReadMethodPaths.has(path) || windowsMutateMethodPaths.has(path)) return await invokeWindowsPath(path, args)
   if (profilesReadMethodPaths.has(path) || profilesMutateMethodPaths.has(path)) return await invokeProfilesPath(path, args)
   if (commandsMethodPaths.has(path)) return await invokeCommandsPath(path, args)

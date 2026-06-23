@@ -27,6 +27,9 @@ export const NATIVE_BROWSER_SAVED_GROUPS_GET_CHANNEL = 'browser-shell:native-bro
 export const NATIVE_BROWSER_SAVED_GROUPS_SAVE_CHANNEL = 'browser-shell:native-browser-session:save-group'
 export const NATIVE_BROWSER_SAVED_GROUPS_OPEN_CHANNEL = 'browser-shell:native-browser-session:open-saved-group'
 export const NATIVE_BROWSER_SAVED_GROUPS_REMOVE_CHANNEL = 'browser-shell:native-browser-session:remove-saved-group'
+export const NATIVE_BROWSER_CREDENTIALS_GET_SUGGESTIONS_CHANNEL = 'browser-shell:native-browser-credentials:get-suggestions'
+export const NATIVE_BROWSER_CREDENTIALS_CHOOSE_CHANNEL = 'browser-shell:native-browser-credentials:choose'
+export const NATIVE_BROWSER_CREDENTIALS_FILL_CHANNEL = 'browser-shell:native-browser-credentials:fill'
 
 export type NativeBrowserTabSnapshot = {
   active: boolean
@@ -131,4 +134,53 @@ export type NativeBrowserSavedGroupRequest = {
 
 export type NativeBrowserOpenSavedGroupRequest = NativeBrowserSavedGroupRequest & {
   windowId?: number
+}
+
+export type NativeBrowserCredentialSource = 'profile' | 'account' | 'system'
+
+export type NativeBrowserCredentialSuggestion = {
+  id: string
+  kind: 'password'
+  username: string
+  displayName?: string
+  site: string
+  source?: NativeBrowserCredentialSource
+  locked?: boolean
+}
+
+export type NativeBrowserCredentialSuggestionsRequest = {
+  tabId: number
+  reason?: 'login'
+}
+
+export type NativeBrowserCredentialSuggestionsResponse = {
+  suggestions: NativeBrowserCredentialSuggestion[]
+}
+
+export type NativeBrowserCredentialChooseRequest = {
+  tabId: number
+  suggestionId: string
+}
+
+export type NativeBrowserCredentialChooseResponse = {
+  credentialRef: string
+  username: string
+  reason?: string
+}
+
+export type NativeBrowserCredentialFillRequest = {
+  tabId: number
+  suggestionId?: string
+  username?: string
+  credentialRef?: string
+  fieldHint?: 'username' | 'password'
+  submit?: boolean
+}
+
+export type NativeBrowserCredentialFilledFieldKind = 'username' | 'password'
+
+export type NativeBrowserCredentialFillResponse = {
+  success: boolean
+  reason?: string
+  filledFields?: NativeBrowserCredentialFilledFieldKind[]
 }

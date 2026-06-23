@@ -20,6 +20,7 @@ type InstrumentPiSession = typeof instrumentPiSession
 type PiTccTelemetryEnv = Record<string, string | undefined>
 type PiTccTelemetrySettings = {
   apiKey: string
+  endpoint?: string
   debug: boolean
   agentHarness: boolean
   worker?: string
@@ -70,13 +71,58 @@ function extractUuid(value: string): string {
   return value.match(UUID_PATTERN)?.[0] ?? value
 }
 
+function compactEnv(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed || undefined
+}
+
+function readMainBuildEnv(name: string): string | undefined {
+  const env = (import.meta as ImportMeta & {
+    env?: Record<string, string | undefined>
+  }).env
+  return compactEnv(env?.[name])
+}
+
+function readPiTccTelemetryEnv(env: PiTccTelemetryEnv = process.env): PiTccTelemetryEnv {
+  return {
+    ...env,
+    TCC_API_KEY: compactEnv(env.TCC_API_KEY) ?? readMainBuildEnv('MAIN_VITE_TCC_API_KEY'),
+    TCC_BASE_URL: compactEnv(env.TCC_BASE_URL) ?? readMainBuildEnv('MAIN_VITE_TCC_BASE_URL'),
+    TCC_PI_ENDPOINT: compactEnv(env.TCC_PI_ENDPOINT) ?? readMainBuildEnv('MAIN_VITE_TCC_PI_ENDPOINT'),
+    TCC_DEBUG: compactEnv(env.TCC_DEBUG) ?? readMainBuildEnv('MAIN_VITE_TCC_DEBUG'),
+  }
+}
+
+function appendPath(baseUrl: string, path: string): string {
+  return `${baseUrl.replace(/\/+$/, '')}${path}`
+}
+
+function readPiTccEndpoint(env: PiTccTelemetryEnv): string | undefined {
+  const explicitEndpoint = compactEnv(env.TCC_PI_ENDPOINT)
+  if (explicitEndpoint) return explicitEndpoint
+
+  const baseUrl = compactEnv(env.TCC_BASE_URL)
+  if (baseUrl) return appendPath(baseUrl, '/v1/pi')
+
+  const legacyUrl = compactEnv(env.TCC_URL)
+  if (legacyUrl?.endsWith('/v1/pi')) return legacyUrl
+
+  return undefined
+}
+
+function isTruthyEnv(value: string | undefined): boolean {
+  return value === '1' || value?.toLowerCase() === 'true'
+}
+
 function readPiTccTelemetrySettings(env: PiTccTelemetryEnv = process.env): PiTccTelemetrySettings {
-  const apiKey = env.TCC_API_KEY?.trim() ?? ''
-  const worker = env.INSPECTOR_AGENT_HARNESS_WORKER?.trim()
+  const resolvedEnv = readPiTccTelemetryEnv(env)
+  const apiKey = compactEnv(resolvedEnv.TCC_API_KEY) ?? ''
+  const worker = compactEnv(resolvedEnv.INSPECTOR_AGENT_HARNESS_WORKER)
   return {
     apiKey,
-    debug: env.TCC_PI_DEBUG === '1' || env.TCC_DEBUG === '1',
-    agentHarness: env.INSPECTOR_AGENT_HARNESS === '1',
+    endpoint: readPiTccEndpoint(resolvedEnv),
+    debug: isTruthyEnv(resolvedEnv.TCC_PI_DEBUG) || isTruthyEnv(resolvedEnv.TCC_DEBUG),
+    agentHarness: resolvedEnv.INSPECTOR_AGENT_HARNESS === '1',
     worker: worker || undefined,
     environment: tccEnvironmentFromApiKey(apiKey),
   }
@@ -149,6 +195,18 @@ export function buildPiTccTelemetryFingerprint(
   return tccMetadataFingerprint(buildPiTccTelemetryMetadata(env, context))
 }
 
+function buildPiTccTelemetrySessionFingerprint(
+  env: PiTccTelemetryEnv = process.env,
+  context: PiTccTelemetryMetadataContext = {},
+): string {
+  const settings = readPiTccTelemetrySettings(env)
+  return tccMetadataFingerprint({
+    ...buildPiTccTelemetryMetadata(env, context),
+    __tccApiKeyConfigured: settings.apiKey ? 'true' : undefined,
+    __tccEndpoint: settings.endpoint,
+  })
+}
+
 export function createPiTccTelemetrySession(
   sessionId: string,
   options: CreatePiTccTelemetrySessionOptions = {},
@@ -171,6 +229,8 @@ export function createPiTccTelemetrySession(
       }
     },
   }, {
+    apiKey: settings.apiKey,
+    ...(settings.endpoint ? { endpoint: settings.endpoint } : {}),
     sessionId,
     conversational: true,
     metadata,
@@ -179,7 +239,7 @@ export function createPiTccTelemetrySession(
 
   let disposed = false
   return {
-    metadataFingerprint: tccMetadataFingerprint(metadata),
+    metadataFingerprint: buildPiTccTelemetrySessionFingerprint(env, context),
     emit(event) {
       for (const listener of listeners) {
         try {
@@ -206,9 +266,10 @@ export function ensurePiTccTelemetrySession(
   current: PiTccTelemetrySession | undefined,
   sessionId: string,
   context: PiTccTelemetryMetadataContext = {},
+  env: PiTccTelemetryEnv = process.env,
 ): PiTccTelemetrySession | undefined {
-  const nextFingerprint = buildPiTccTelemetryFingerprint(process.env, context)
+  const nextFingerprint = buildPiTccTelemetrySessionFingerprint(env, context)
   if (current?.metadataFingerprint === nextFingerprint) return current
   current?.dispose()
-  return createPiTccTelemetrySession(sessionId, { context }) ?? undefined
+  return createPiTccTelemetrySession(sessionId, { context, env }) ?? undefined
 }

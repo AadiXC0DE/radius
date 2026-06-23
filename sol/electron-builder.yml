@@ -5,6 +5,10 @@ electronDist: node_modules/electron/dist
 directories:
   output: dist
   buildResources: resources/build
+protocols:
+  - name: Sol WorkOS Auth
+    schemes:
+      - sol-workos-auth
 afterPack: scripts/normalize-mac-frameworks.cjs
 files:
   - out/**
