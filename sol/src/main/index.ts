@@ -763,19 +763,33 @@ function resolveNativeNuxDisplayFontPath(): string {
   return join(app.getAppPath(), '../packages/brand/src/fonts/atelia/atelia-regular.woff2')
 }
 
+function resolveNativeNuxOrnamentPath(relativePath: string): string {
+  if (app.isPackaged) {
+    return resolveBrowserShellAssetPath(join('brand/ornaments', relativePath))
+  }
+  return join(app.getAppPath(), '../packages/brand/src/assets/ornaments', relativePath)
+}
+
+function isAllowedNativeNuxExternalUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
 function nativeNuxAssets(): NonNullable<NativeNuxWindowData['assets']> {
-  const appPath = app.getAppPath()
-  const ornamentsPath = join(appPath, '../packages/brand/src/assets/ornaments')
   return {
     backdropImagePath: resolveBrowserShellAssetPath('settings/nux/ocean-waves-auth.png'),
     textureImagePath: resolveBrowserShellAssetPath('settings/nux/cardboard-paper-texture.png'),
     displayFontPath: resolveNativeNuxDisplayFontPath(),
     cardOpeningFramePaths: Array.from({ length: 11 }, (_value, index) =>
-      join(ornamentsPath, 'card-opening', `card_${String(index + 1).padStart(2, '0')}.png`),
+      resolveNativeNuxOrnamentPath(join('card-opening', `card_${String(index + 1).padStart(2, '0')}.png`)),
     ),
-    postmarkLinesPath: join(ornamentsPath, 'postmark-lines.png'),
-    vintageLetterPath: join(ornamentsPath, 'vintage-letter.png'),
-    postcardBackPath: join(ornamentsPath, 'sol-postcard-back.png'),
+    postmarkLinesPath: resolveNativeNuxOrnamentPath('postmark-lines.png'),
+    vintageLetterPath: resolveNativeNuxOrnamentPath('vintage-letter.png'),
+    postcardBackPath: resolveNativeNuxOrnamentPath('sol-postcard-back.png'),
     subscriptionHeroImagePath: resolveBrowserShellAssetPath('settings/nux/connect-agents-hero.png'),
     defaultBrowserHeroImagePath: resolveBrowserShellAssetPath('settings/nux/default-browser-hero.png'),
     stampPageBackgroundImagePath: resolveBrowserShellAssetPath('settings/nux/stamp_page_background.png'),
@@ -1237,6 +1251,12 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   }
 
   if (action.type === 'open-device-code-url') {
+    if (!isAllowedNativeNuxExternalUrl(action.url)) {
+      console.warn('[browser-shell:nux] refusing to open non-HTTPS device-code URL', {
+        url: action.url,
+      })
+      return
+    }
     await shell.openExternal(action.url)
     return
   }
