@@ -1066,13 +1066,11 @@ const WorkedActivityDisclosure: React.FC<{
   const isWorking = isActive && !completedAtMs
   const labelPrefix = isWorking ? 'Working' : hasError ? 'Failed' : 'Worked'
   let label = labelPrefix
-  if (isWorking) {
-    // Always show a running duration starting at "Working for 1s" so the label
-    // never flips from a bare "Working" to "Working for 1s" after one second.
-    const seconds = Math.floor((durationMs ?? 0) / 1000) + 1
-    label = `${labelPrefix} for ${formatDurationShort(seconds * 1000)}`
-  } else if (durationMs !== undefined && durationMs >= 1000) {
-    label = `${labelPrefix} for ${formatDurationShort(durationMs)}`
+  const displayDurationMs = isWorking ? Math.max(durationMs ?? 0, 1000) : durationMs
+  if (displayDurationMs !== undefined && displayDurationMs >= 1000) {
+    // Active turns still show a duration immediately, but use the same rounded
+    // value completed turns will show so the label never steps backward.
+    label = `${labelPrefix} for ${formatDurationShort(displayDurationMs)}`
   }
 
   // Active turns render a static, non-collapsible status header (no chevron).
