@@ -497,8 +497,8 @@ function WorkDetailContent({ detail, active, fileNameMode = 'button', }) {
         return (<>
         <span className="shrink-0 text-(--browser-chrome-icon)">{prefix}</span>
         <FileNameLink detail={detail} mode={fileNameMode}/>
-        {typeof detail.plus === 'number' ? (<span className="shrink-0 text-emerald-600 dark:text-emerald-400">+{detail.plus}</span>) : null}
-        {typeof detail.minus === 'number' ? (<span className="shrink-0 text-red-500 dark:text-red-400">-{detail.minus}</span>) : null}
+        {typeof detail.plus === 'number' ? (<span className="shrink-0 text-emerald-600 tabular-nums dark:text-emerald-400">+{detail.plus}</span>) : null}
+        {typeof detail.minus === 'number' ? (<span className="shrink-0 text-red-500 tabular-nums dark:text-red-400">-{detail.minus}</span>) : null}
       </>);
     }
     return (<>
@@ -919,8 +919,8 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     const summaryTitleContent = fileChangeTitleDetail ? (<>
       <span className="shrink-0 text-current">{detailPrefix(fileChangeTitleDetail.verb, fileChangeTitleIsRunning)}</span>
       <FileNameLink detail={fileChangeTitleDetail} mode="target"/>
-      {typeof fileChangeTitleDetail.plus === 'number' ? (<span className="shrink-0 text-emerald-600 dark:text-emerald-400">+{fileChangeTitleDetail.plus}</span>) : null}
-      {typeof fileChangeTitleDetail.minus === 'number' ? (<span className="shrink-0 text-red-500 dark:text-red-400">-{fileChangeTitleDetail.minus}</span>) : null}
+      {typeof fileChangeTitleDetail.plus === 'number' ? (<span className="shrink-0 text-emerald-600 tabular-nums dark:text-emerald-400">+{fileChangeTitleDetail.plus}</span>) : null}
+      {typeof fileChangeTitleDetail.minus === 'number' ? (<span className="shrink-0 text-red-500 tabular-nums dark:text-red-400">-{fileChangeTitleDetail.minus}</span>) : null}
     </>) : (<span data-streaming-style-part="interleaved-title" className="font-normal text-current">{displayedTitlePrefix}</span>);
     const summaryContent = (<>
       <ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8}/>
