@@ -12,6 +12,7 @@ function readSolSource(path: string): string {
 test('blank chat newtabs stay idle until the user submits', () => {
   const bridgeSource = readSolSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+  const topBarSource = readSolSource('src/renderer/features/shell/components/browser-top-bar.tsx')
 
   assert.match(
     bridgeSource,
@@ -36,4 +37,8 @@ test('blank chat newtabs stay idle until the user submits', () => {
   )
   assert.match(chatPageSource, /sendDisabled: attachments\.hasPendingAttachments,/)
   assert.doesNotMatch(chatPageSource, /sendDisabled: attachments\.hasPendingAttachments \|\| !resolvedChatId/)
+
+  assert.match(topBarSource, /const newtabBookmarks = newtabBookmarkItems \?\? \[\]/)
+  assert.match(topBarSource, /const showNewtabBookmarksBar = !isPagePopupChrome && newtabBookmarks\.length > 0/)
+  assert.doesNotMatch(topBarSource, /typeof newtabBookmarkItems !== 'undefined'/)
 })

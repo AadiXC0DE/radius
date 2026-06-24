@@ -150,6 +150,51 @@ interface SessionState {
   orderedTabIds: number[]
 }
 
+// #region DEBUG
+function debugTabSwitcherError(error: unknown): string {
+  return error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+}
+
+function debugTabSwitcherSession(state: SessionState | null) {
+  return state
+    ? {
+        orderedTabIds: state.orderedTabIds,
+        selectedIndex: state.selectedIndex,
+        selectedTabId: state.orderedTabIds[state.selectedIndex] ?? null,
+        sessionId: state.sessionId,
+      }
+    : null
+}
+
+function debugTabSwitcherLog(
+  hypothesis: string,
+  event: string,
+  data: Record<string, unknown> = {},
+): void {
+  try {
+    if (typeof window === 'undefined') return
+    const writePromise = window.browserShell.logTabSwitcherDebug?.({
+      hypothesis,
+      event,
+      data: {
+        activeElementTag:
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement.tagName
+            : document.activeElement?.nodeName ?? null,
+        locationHref: window.location.href,
+        performanceNow: window.performance.now(),
+        ...data,
+      },
+    })
+    void writePromise?.catch(() => {
+      // Debug logging must never affect the tab switcher.
+    })
+  } catch {
+    // Debug logging must never affect the tab switcher.
+  }
+}
+// #endregion DEBUG
+
 export function useTabSwitcher(options: UseTabSwitcherOptions): void {
   const optionsRef = React.useRef(options)
   optionsRef.current = options
@@ -187,45 +232,124 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
         .filter((entry) => orderedSet.has(entry.leadTab.tabId))
         .sort((a, b) => state.orderedTabIds.indexOf(a.leadTab.tabId) - state.orderedTabIds.indexOf(b.leadTab.tabId))
       const tabs = buildSwitcherTabs(sessionEntries)
+      // #region DEBUG
+      debugTabSwitcherLog('H4', 'sendUpdate.enter', {
+        builtTabIds: tabs.map((tab) => tab.tabId),
+        session: debugTabSwitcherSession(state),
+      })
+      // #endregion DEBUG
       try {
-        await window.browserShell.updateTabSwitcher({
+        const ok = await window.browserShell.updateTabSwitcher({
           sessionId: state.sessionId,
           tabs,
           selectedIndex: state.selectedIndex,
         })
+        // #region DEBUG
+        debugTabSwitcherLog('H4', 'sendUpdate.result', {
+          ok,
+          session: debugTabSwitcherSession(state),
+        })
+        // #endregion DEBUG
       } catch {
+        // #region DEBUG
+        debugTabSwitcherLog('H4', 'sendUpdate.error', {
+          session: debugTabSwitcherSession(state),
+        })
+        // #endregion DEBUG
         // Ignore: native side may have torn down between calls.
       }
     }
 
     const sendIndex = async (state: SessionState) => {
+      // #region DEBUG
+      debugTabSwitcherLog('H2', 'sendIndex.enter', {
+        session: debugTabSwitcherSession(state),
+      })
+      // #endregion DEBUG
       try {
-        await window.browserShell.setTabSwitcherIndex({
+        const ok = await window.browserShell.setTabSwitcherIndex({
           sessionId: state.sessionId,
           selectedIndex: state.selectedIndex,
         })
+        // #region DEBUG
+        debugTabSwitcherLog('H2', 'sendIndex.result', {
+          ok,
+          session: debugTabSwitcherSession(state),
+        })
+        // #endregion DEBUG
       } catch {
+        // #region DEBUG
+        debugTabSwitcherLog('H2', 'sendIndex.error', {
+          session: debugTabSwitcherSession(state),
+        })
+        // #endregion DEBUG
         // Ignore.
       }
     }
 
     const closeSession = async (commit: boolean) => {
       const state = sessionRef.current
-      if (!state) return
+      // #region DEBUG
+      debugTabSwitcherLog(commit ? 'H5' : 'H1', 'closeSession.enter', {
+        commit,
+        session: debugTabSwitcherSession(state),
+      })
+      // #endregion DEBUG
+      if (!state) {
+        // #region DEBUG
+        debugTabSwitcherLog(commit ? 'H5' : 'H1', 'closeSession.noSession', {
+          commit,
+        })
+        // #endregion DEBUG
+        return
+      }
       sessionRef.current = null
 
       try {
-        await window.browserShell.endTabSwitcher({ sessionId: state.sessionId })
-      } catch {
+        const ok = await window.browserShell.endTabSwitcher({ sessionId: state.sessionId })
+        // #region DEBUG
+        debugTabSwitcherLog('H4', 'closeSession.endResult', {
+          commit,
+          ok,
+          session: debugTabSwitcherSession(state),
+        })
+        // #endregion DEBUG
+      } catch (error) {
+        // #region DEBUG
+        debugTabSwitcherLog('H4', 'closeSession.endError', {
+          commit,
+          error: debugTabSwitcherError(error),
+          session: debugTabSwitcherSession(state),
+        })
+        // #endregion DEBUG
         // Ignore.
       }
 
       if (commit) {
         const tabId = state.orderedTabIds[state.selectedIndex]
+        // #region DEBUG
+        debugTabSwitcherLog('H5', 'closeSession.commitTarget', {
+          session: debugTabSwitcherSession(state),
+          tabId: tabId ?? null,
+        })
+        // #endregion DEBUG
         if (tabId !== undefined) {
           try {
             await Promise.resolve(optionsRef.current.setActiveTab(tabId))
-          } catch {
+            // #region DEBUG
+            debugTabSwitcherLog('H5', 'closeSession.setActiveTabResult', {
+              session: debugTabSwitcherSession(state),
+              tabId,
+            })
+            // #endregion DEBUG
+          } catch (error) {
+            // #region DEBUG
+            debugTabSwitcherLog('H5', 'closeSession.setActiveTabError', {
+              error: debugTabSwitcherError(error),
+              session: debugTabSwitcherSession(state),
+              tabId,
+            })
+            // #endregion DEBUG
             // Ignore.
           }
         }
@@ -235,12 +359,36 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
     const advance = async (shiftKey: boolean) => {
       const direction: 1 | -1 = shiftKey ? -1 : 1
       const opts = optionsRef.current
+      // #region DEBUG
+      debugTabSwitcherLog('H2', 'advance.enter', {
+        activeTabId: opts.activeTabId,
+        currentSession: debugTabSwitcherSession(sessionRef.current),
+        shiftKey,
+        tabCount: opts.tabs.length,
+        tabSlotCount: opts.tabSlots.length,
+      })
+      // #endregion DEBUG
 
       if (sessionRef.current) {
         const state = sessionRef.current
         const count = state.orderedTabIds.length
-        if (count === 0) return
+        if (count === 0) {
+          // #region DEBUG
+          debugTabSwitcherLog('H2', 'advance.existingSessionEmpty', {
+            session: debugTabSwitcherSession(state),
+            shiftKey,
+          })
+          // #endregion DEBUG
+          return
+        }
         state.selectedIndex = (state.selectedIndex + direction + count) % count
+        // #region DEBUG
+        debugTabSwitcherLog('H2', 'advance.existingSessionNextIndex', {
+          direction,
+          session: debugTabSwitcherSession(state),
+          shiftKey,
+        })
+        // #endregion DEBUG
         void sendIndex(state)
         return
       }
@@ -248,7 +396,15 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
       // Pick the most-recently-used tabs (capped at MAX_VISIBLE_TABS).
       // Always include the active tab so the user has an anchor.
       const visibleEntries = selectMostRecentEntries(opts.tabSlots, opts.tabs, tabActivityRef.current)
-      if (visibleEntries.length < 2) return
+      if (visibleEntries.length < 2) {
+        // #region DEBUG
+        debugTabSwitcherLog('H2', 'advance.notEnoughEntries', {
+          activeTabId: opts.activeTabId,
+          visibleEntryCount: visibleEntries.length,
+        })
+        // #endregion DEBUG
+        return
+      }
 
       const orderedTabIds = visibleEntries.map((entry) => entry.leadTab.tabId)
       const activeId = opts.activeTabId
@@ -270,6 +426,15 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
       sessionRef.current = state
 
       const switcherTabs = buildSwitcherTabs(visibleEntries)
+      // #region DEBUG
+      debugTabSwitcherLog('H2', 'advance.startSession.enter', {
+        activeId,
+        activeIndex,
+        initialIndex,
+        session: debugTabSwitcherSession(state),
+        switcherTabIds: switcherTabs.map((tab) => tab.tabId),
+      })
+      // #endregion DEBUG
       let opened = false
       try {
         opened = await window.browserShell.startTabSwitcher({
@@ -277,21 +442,57 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
           tabs: switcherTabs,
           selectedIndex: state.selectedIndex,
         })
-      } catch {
+        // #region DEBUG
+        debugTabSwitcherLog('H4', 'advance.startSession.result', {
+          opened,
+          session: debugTabSwitcherSession(state),
+        })
+        // #endregion DEBUG
+      } catch (error) {
+        // #region DEBUG
+        debugTabSwitcherLog('H4', 'advance.startSession.error', {
+          error: debugTabSwitcherError(error),
+          session: debugTabSwitcherSession(state),
+        })
+        // #endregion DEBUG
         opened = false
       }
       if (!opened) {
         if (sessionRef.current?.sessionId === sessionId) {
           sessionRef.current = null
         }
+        // #region DEBUG
+        debugTabSwitcherLog('H4', 'advance.startSession.notOpened', {
+          currentSession: debugTabSwitcherSession(sessionRef.current),
+          sessionId,
+        })
+        // #endregion DEBUG
         return
       }
       if (sessionRef.current?.sessionId !== sessionId) {
         // Session was already cancelled while start was in flight. Close the
         // native overlay so it doesn't linger.
+        // #region DEBUG
+        debugTabSwitcherLog('H2', 'advance.startSession.sessionChanged', {
+          currentSession: debugTabSwitcherSession(sessionRef.current),
+          sessionId,
+        })
+        // #endregion DEBUG
         try {
-          await window.browserShell.endTabSwitcher({ sessionId })
-        } catch {
+          const ok = await window.browserShell.endTabSwitcher({ sessionId })
+          // #region DEBUG
+          debugTabSwitcherLog('H4', 'advance.startSession.cleanupResult', {
+            ok,
+            sessionId,
+          })
+          // #endregion DEBUG
+        } catch (error) {
+          // #region DEBUG
+          debugTabSwitcherLog('H4', 'advance.startSession.cleanupError', {
+            error: debugTabSwitcherError(error),
+            sessionId,
+          })
+          // #endregion DEBUG
           // Ignore.
         }
         return
@@ -308,6 +509,12 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
           }),
         ),
       ).then(() => {
+        // #region DEBUG
+        debugTabSwitcherLog('H4', 'advance.previewSources.settled', {
+          currentSession: debugTabSwitcherSession(sessionRef.current),
+          sessionId,
+        })
+        // #endregion DEBUG
         if (sessionRef.current?.sessionId === sessionId) {
           void sendUpdate(sessionRef.current)
         }
@@ -323,6 +530,14 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
         faviconUrls.map((url) => ensureFaviconDataUri(url)),
       )
       const anyFaviconResolved = faviconResults.some((value) => Boolean(value))
+      // #region DEBUG
+      debugTabSwitcherLog('H4', 'advance.favicons.resolved', {
+        anyFaviconResolved,
+        currentSession: debugTabSwitcherSession(sessionRef.current),
+        faviconCount: faviconUrls.length,
+        sessionId,
+      })
+      // #endregion DEBUG
       if (anyFaviconResolved && sessionRef.current?.sessionId === sessionId) {
         await sendUpdate(sessionRef.current)
       }
@@ -340,6 +555,14 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
         if (refreshed && activeTab) {
           setLiveCapturedTabPreviewSource(activeTab, refreshed)
         }
+        // #region DEBUG
+        debugTabSwitcherLog('H4', 'advance.activeThumbnail.refreshed', {
+          activeId,
+          currentSession: debugTabSwitcherSession(sessionRef.current),
+          refreshed: Boolean(refreshed),
+          sessionId,
+        })
+        // #endregion DEBUG
         if (refreshed && activeTab && sessionRef.current?.sessionId === sessionId) {
           await sendUpdate(sessionRef.current)
         }
@@ -347,6 +570,16 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
     }
 
     const handleInputEvent = (event: TabSwitcherInputEvent) => {
+      // #region DEBUG
+      debugTabSwitcherLog(
+        event.kind === 'commit' ? 'H5' : event.kind === 'advance' ? 'H2' : 'H1',
+        'inputEvent.received',
+        {
+          event,
+          currentSession: debugTabSwitcherSession(sessionRef.current),
+        },
+      )
+      // #endregion DEBUG
       switch (event.kind) {
         case 'advance':
           void advance(Boolean(event.shiftKey))
@@ -365,8 +598,13 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
     const unsubscribe = window.browserShell.onTabSwitcherInput(handleInputEvent)
 
     const handleBlur = () => {
+      // #region DEBUG
+      debugTabSwitcherLog('H5', 'window.blurCommit', {
+        currentSession: debugTabSwitcherSession(sessionRef.current),
+      })
+      // #endregion DEBUG
       if (sessionRef.current) {
-        void closeSession(false)
+        void closeSession(true)
       }
     }
     window.addEventListener('blur', handleBlur)
@@ -374,6 +612,11 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
     return () => {
       unsubscribe()
       window.removeEventListener('blur', handleBlur)
+      // #region DEBUG
+      debugTabSwitcherLog('H1', 'effect.cleanup', {
+        currentSession: debugTabSwitcherSession(sessionRef.current),
+      })
+      // #endregion DEBUG
       if (sessionRef.current) {
         void closeSession(false)
       }
