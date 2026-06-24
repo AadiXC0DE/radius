@@ -35,6 +35,24 @@ test('Sentry debug file uploader does not collect sibling architecture debug fil
   assert.doesNotMatch(result.stdout, /dist\/mac\/Sol\.app\.dSYM/)
 })
 
+test('Sentry debug file uploader keeps same-output debug companions', () => {
+  const fixture = createFixture()
+  const helperDsymPath = path.join(fixture.appOutDir, 'Sol Helper.app.dSYM', 'Contents', 'Resources', 'DWARF', 'Sol Helper')
+  const addonSymPath = path.join(fixture.appOutDir, 'native-addon.sym')
+  const addonDebugPath = path.join(fixture.appOutDir, 'native-addon.debug')
+  mkdirSync(path.dirname(helperDsymPath), { recursive: true })
+  writeFileSync(helperDsymPath, 'helper-debug')
+  writeFileSync(addonSymPath, 'addon-sym')
+  writeFileSync(addonDebugPath, 'addon-debug')
+
+  const result = runUploader([fixture.appOutDir, '--arch', 'arm64', '--dry-run'], {})
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /mac-arm64\/Sol Helper\.app\.dSYM/)
+  assert.match(result.stdout, /mac-arm64\/native-addon\.sym/)
+  assert.match(result.stdout, /mac-arm64\/native-addon\.debug/)
+})
+
 test('Sentry debug file uploader requires a token for production Release Kit builds', () => {
   const fixture = createFixture()
 
