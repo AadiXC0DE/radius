@@ -372,6 +372,11 @@ function isContextCompactionItem(item) {
 function isTranscriptStatusItem(item) {
     return item.kind === 'system' && item.display === 'status';
 }
+function isSteeringTranscriptStatusItem(item) {
+    return (isTranscriptStatusItem(item) &&
+        item.kind === 'system' &&
+        (item.presentation === 'steering' || item.message.trim() === 'Steered conversation'));
+}
 /**
  * Plan documents (plan-mode proposals) are turn results, not work activity:
  * they must stay visible after the run completes instead of collapsing into
@@ -382,6 +387,21 @@ function isPlanDocumentItem(item) {
 }
 function isSteeringTranscriptUserEntry(entry) {
     return entry.delivery === 'steer';
+}
+function mergeAgentRunIntoTurn(existing, next) {
+    if (!existing)
+        return { kind: 'agent', entry: next.entry };
+    const turnId = next.entry.turnId ?? existing.entry.turnId;
+    return {
+        kind: 'agent',
+        entry: {
+            key: next.entry.key,
+            runId: next.entry.runId,
+            ...(turnId ? { turnId } : {}),
+            turnIndex: next.entry.turnIndex,
+            items: [...existing.entry.items, ...next.entry.items],
+        },
+    };
 }
 function getLastRenderableInterleavedIndex(item) {
     for (let idx = item.items.length - 1; idx >= 0; idx -= 1) {
@@ -459,6 +479,10 @@ function expandInterleavedWorkInArrivalOrder(item) {
     return expanded.length > 0 ? expanded : [item];
 }
 function hasRenderableWorkSurface(item) {
+    // The "Steered conversation" notice is a collapsible work item (Codex steering
+    // model): it folds into "Worked for Xs" alongside tool calls.
+    if (isSteeringTranscriptStatusItem(item))
+        return true;
     return (hasRenderableAgentItemSurface(item) &&
         !isTranscriptStatusItem(item) &&
         !isContextCompactionItem(item) &&
@@ -740,7 +764,7 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
       </div>
     </div>);
 };
-const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, children }) => {
+const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, segments }) => {
     const [open, setOpen] = React.useState(defaultOpen);
     const [activeNowMs, setActiveNowMs] = React.useState(() => (isActive ? Date.now() : undefined));
     // While the turn is active the work block stays expanded and cannot be
@@ -814,20 +838,20 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
 
       {shouldShowHeaderDivider && (<div data-streaming-style-part="worked-disclosure-divider" className="mt-2 border-t border-neutral-200/80 dark:border-neutral-800/80"/>)}
 
-      {/* Collapse the work detail as a drawer: when the turn finishes (or the
-            user re-collapses) the body fades + slides its height to 0, and the
-            final answer rendered just below rides up into place. The final answer
-            is the body's last child while streaming, so its Y position is
-            continuous across the hand-off — no jump. */}
-      <AnimatePresence initial={false}>
-        {bodyVisible && (<motion.div key="worked-disclosure-body" data-streaming-style-part="worked-disclosure-body" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.5, ease: [0.19, 1, 0.22, 1] }} style={{ overflow: 'hidden' }}>
-            <div className={clsx('mt-2', bodyClassName)}>
-              <div className="space-y-1">
-                {children}
-              </div>
-            </div>
-          </motion.div>)}
-      </AnimatePresence>
+      {/* One header, multiple body segments. Work segments collapse as a drawer
+            (shared toggle); pinned segments — the steer user bubbles — stay
+            top-level and visible even when the work collapses, so a steer reads as
+            an inline message within one continuous "Worked for Xs" region (the
+            Codex steering model: an "invisible" continuation tied to one header). */}
+      {segments.map((segment) => segment.kind === 'pinned' ? (<div key={segment.key} data-streaming-style-part="worked-disclosure-pinned">
+            {segment.node}
+          </div>) : (<AnimatePresence key={segment.key} initial={false}>
+            {bodyVisible && (<motion.div key="body" data-streaming-style-part="worked-disclosure-body" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.5, ease: [0.19, 1, 0.22, 1] }} style={{ overflow: 'hidden' }}>
+                <div className={clsx('mt-2', bodyClassName)}>
+                  <div className="space-y-1">{segment.node}</div>
+                </div>
+              </motion.div>)}
+          </AnimatePresence>))}
     </div>);
 };
 const AgentItemContentShell = React.memo(function AgentItemContentShell({ agentItem, isLast, visualStyle, dimmedClasses, dimmedStyle, renderAgentItem, }) {
@@ -917,8 +941,11 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
                 content,
                 agentItem: orderedAgentItem,
                 isWorkItem: !isFinalAssistantText &&
-                    !isTranscriptStatusItem(orderedAgentItem) &&
-                    !isPlanDocumentItem(orderedAgentItem),
+                    !isPlanDocumentItem(orderedAgentItem) &&
+                    // The steering notice collapses into "Worked for Xs" like a tool call;
+                    // other status notices (stopped, provider-backoff) stay top-level.
+                    (!isTranscriptStatusItem(orderedAgentItem) ||
+                        isSteeringTranscriptStatusItem(orderedAgentItem)),
             });
         }
     }
@@ -969,25 +996,58 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         </div>)
         : null;
     const renderedItems = [];
-    const pendingWorkEntries = [];
+    const pendingSegments = [];
     let workBlockIndex = 0;
     let nextIntraTurnUserEntryIndex = 0;
     let lastRenderedContentKind = null;
     const lastWorkEntry = workEntries.length > 0 ? workEntries[workEntries.length - 1] : undefined;
     const flushWorkEntries = (hasFollowingContent) => {
-        if (pendingWorkEntries.length === 0)
+        if (pendingSegments.length === 0)
             return;
-        const entries = pendingWorkEntries.splice(0, pendingWorkEntries.length);
+        const segs = pendingSegments.splice(0, pendingSegments.length);
+        const workEntriesInBlock = segs.flatMap((seg) => (seg.kind === 'work' ? [seg.entry] : []));
+        if (workEntriesInBlock.length === 0) {
+            // Only pinned steer bubbles accumulated (no work yet) — render top-level.
+            for (const seg of segs) {
+                if (seg.kind === 'pinned') {
+                    renderedItems.push(seg.node);
+                    lastRenderedContentKind = 'intra-turn-user';
+                }
+            }
+            return;
+        }
         // The block holding the final work item stays "Working" (expanded) until the
         // turn actually ends — interim assistant text streaming in below it must not
         // flip it to "Worked"/collapsed. Earlier blocks superseded by later work do
         // collapse once their successor block exists.
-        const containsLastWorkEntry = lastWorkEntry !== undefined && entries.includes(lastWorkEntry);
+        const containsLastWorkEntry = lastWorkEntry !== undefined && workEntriesInBlock.includes(lastWorkEntry);
         const isActiveWorkBlock = isStreaming && isLastAgentRun && containsLastWorkEntry;
+        // Coalesce consecutive work entries into one collapsible body; a pinned steer
+        // bubble breaks the run but keeps the single shared header/toggle.
+        const disclosureSegments = [];
+        let workRun = [];
+        const flushWorkRun = () => {
+            if (workRun.length === 0)
+                return;
+            disclosureSegments.push({
+                kind: 'work',
+                key: `work-${workRun[0].key}`,
+                node: workRun.map((entry) => entry.content),
+            });
+            workRun = [];
+        };
+        for (const seg of segs) {
+            if (seg.kind === 'work') {
+                workRun.push(seg.entry);
+            }
+            else {
+                flushWorkRun();
+                disclosureSegments.push({ kind: 'pinned', key: seg.key, node: seg.node });
+            }
+        }
+        flushWorkRun();
         renderedItems.push(<div key={`${itemKey}-worked-${workBlockIndex++}`} className={workShellClassName} style={dimmedStyle}>
-        <WorkedActivityDisclosure workItems={entries.map((entry) => entry.agentItem)} isActive={isActiveWorkBlock} defaultOpen={isActiveWorkBlock} hasError={hasErrorWorkItem} hasFollowingContent={hasFollowingContent} bodyClassName={visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2'}>
-          {entries.map((entry) => entry.content)}
-        </WorkedActivityDisclosure>
+        <WorkedActivityDisclosure workItems={workEntriesInBlock.map((entry) => entry.agentItem)} isActive={isActiveWorkBlock} defaultOpen={isActiveWorkBlock} hasError={hasErrorWorkItem} hasFollowingContent={hasFollowingContent} bodyClassName={visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2'} segments={disclosureSegments}/>
       </div>);
         lastRenderedContentKind = 'agent';
     };
@@ -1007,23 +1067,42 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         renderedItems.push(renderIntraTurnUserEntry(entry));
         lastRenderedContentKind = 'intra-turn-user';
     };
+    const takeNextIntraTurnUserEntry = () => {
+        const entry = intraTurnUserEntries[nextIntraTurnUserEntryIndex];
+        if (!entry)
+            return null;
+        nextIntraTurnUserEntryIndex += 1;
+        return entry;
+    };
+    // Codex steering model: the steer user bubble is pinned inline (always visible)
+    // right before its "Steered conversation" notice, inside one continuous work
+    // region — the notice + surrounding tools collapse into "Worked for Xs" while
+    // the bubble stays top-level.
     for (const entry of renderedEntries) {
         if (entry.isWorkItem) {
-            pendingWorkEntries.push(entry);
+            if (isSteeringTranscriptStatusItem(entry.agentItem)) {
+                const bubble = takeNextIntraTurnUserEntry();
+                if (bubble) {
+                    pendingSegments.push({
+                        kind: 'pinned',
+                        key: `user-${bubble.key}`,
+                        node: renderIntraTurnUserEntry(bubble),
+                    });
+                }
+            }
+            pendingSegments.push({ kind: 'work', entry });
             continue;
         }
         flushWorkEntries(true);
-        if (isTranscriptStatusItem(entry.agentItem)) {
-            renderNextIntraTurnUserEntry();
-        }
         renderedItems.push(entry.content);
         lastRenderedContentKind = 'agent';
     }
+    flushWorkEntries(Boolean(fileChangeSummary));
+    // Steer bubbles whose "Steered conversation" notice has not arrived yet
+    // (optimistic, pre-round-trip) render top-level at the tail.
     while (nextIntraTurnUserEntryIndex < intraTurnUserEntries.length) {
-        flushWorkEntries(true);
         renderNextIntraTurnUserEntry();
     }
-    flushWorkEntries(false);
     if (fileChangeSummary) {
         renderedItems.push(fileChangeSummary);
         lastRenderedContentKind = 'agent';
@@ -1318,8 +1397,8 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const allItems = React.useMemo(() => {
         const topLevelUserEntries = groupedUserMessageEntries.filter((entry) => !isSteeringTranscriptUserEntry(entry));
         const items = [
-            ...topLevelUserEntries.map((entry) => ({ kind: 'user', entry })),
-            ...groupedAgentRunEntries.map((entry) => ({ kind: 'agent', entry })),
+            ...topLevelUserEntries.map((entry, order) => ({ kind: 'user', entry, order })),
+            ...groupedAgentRunEntries.map((entry, order) => ({ kind: 'agent', entry, order })),
         ];
         items.sort((a, b) => {
             const turnIndexA = a.entry.turnIndex;
@@ -1327,6 +1406,9 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             if (turnIndexA === turnIndexB) {
                 if (a.kind === 'user' && b.kind === 'user') {
                     return a.entry.messageIndex - b.entry.messageIndex;
+                }
+                if (a.kind === 'agent' && b.kind === 'agent') {
+                    return a.order - b.order;
                 }
                 return a.kind === 'user' ? -1 : 1;
             }
@@ -1345,6 +1427,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             if (shouldShowPlaceholder && !hasAgentRunWithContent) {
                 items.push({
                     kind: 'agent',
+                    order: groupedAgentRunEntries.length,
                     entry: {
                         key: 'pending-agent-run',
                         runId: 'pending',
@@ -1393,7 +1476,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                     }
                 }
                 if (existingGroup) {
-                    existingGroup.agentItem = item;
+                    existingGroup.agentItem = mergeAgentRunIntoTurn(existingGroup.agentItem, item);
                 }
             }
         }

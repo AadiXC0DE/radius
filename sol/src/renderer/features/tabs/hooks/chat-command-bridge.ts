@@ -1092,11 +1092,13 @@ export function installChatCommandBridge(
           ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
           // Mark as a steer (matches use-chat-send.ts) so the transcript treats
           // it as an intra-turn user entry: rendered INLINE within the active
-          // turn's agent content at the right position, and — crucially —
-          // buildUserMessageEntryRecords does NOT increment turnIndex for it,
-          // so it doesn't spawn a phantom new turn that desyncs the active
-          // turn's agent runs (the post-steer "taking longer than usual").
+          // turn's agent content at the right position.
           delivery: 'steer',
+          // Stamp the active turn so the transcript can anchor this steer bubble
+          // to its run deterministically (by turnId) instead of re-deriving turn
+          // membership from a fragile non-steer message counter, which desynced
+          // and produced stacked "Steered conversation" / "Worked" blocks.
+          turnId: activeTurnId,
           ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
           ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
         },

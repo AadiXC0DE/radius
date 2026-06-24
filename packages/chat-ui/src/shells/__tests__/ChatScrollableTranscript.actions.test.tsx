@@ -40,6 +40,61 @@ function assistantRun(key: string, turnIndex: number): AgentRunEntry {
   }
 }
 
+function steeringBoundaryRun(key: string, turnIndex: number): AgentRunEntry {
+  return {
+    key,
+    turnIndex,
+    runId: key,
+    items: [
+      {
+        kind: 'system',
+        key: `${key}-backoff`,
+        runId: key,
+        level: 'info',
+        message: 'Waiting for model capacity.',
+        display: 'status',
+        presentation: 'provider-backoff',
+      },
+      {
+        kind: 'system',
+        key: `${key}-steering`,
+        runId: key,
+        level: 'info',
+        message: 'Steered conversation',
+        display: 'status',
+        presentation: 'steering',
+      },
+      {
+        kind: 'interleaved-explore',
+        key: `${key}-post-steer-work`,
+        runId: key,
+        isActive: false,
+        startedAtMs: Date.UTC(2026, 5, 11, 18, 21),
+        completedAtMs: Date.UTC(2026, 5, 11, 18, 21, 1),
+        items: [
+          {
+            kind: 'tool',
+            key: `${key}-post-steer-tool`,
+            runId: key,
+            callId: `${key}-post-steer-tool-call`,
+            label: 'Reading after steer',
+            status: 'completed',
+            toolName: 'read',
+          },
+        ],
+      },
+      {
+        kind: 'assistant',
+        key: `${key}-assistant`,
+        runId: key,
+        segmentId: `${key}-segment`,
+        text: 'Reply after steer',
+        isFinal: true,
+      },
+    ],
+  }
+}
+
 function compactionRun(key: string, turnIndex: number): AgentRunEntry {
   return {
     key,
@@ -269,6 +324,54 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(row?.dataset.chatAgentRunActionsCurrent).toBe('true')
     expect(row?.className).toContain('opacity-0')
     expect(row?.className).toContain('pointer-events-none')
+  })
+
+  it('keeps steered turns in order when multiple agent runs share a turn', async () => {
+    const renderStatusAwareAgentItem = (item: AgentEventItem): React.ReactNode => {
+      if (item.kind === 'assistant') return <p>{item.text}</p>
+      if (item.kind === 'system') return <span>{item.message}</span>
+      return null
+    }
+
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+            {
+              ...userEntry('steer-1', 0, Date.UTC(2026, 5, 11, 18, 21)),
+              messageIndex: 1,
+              text: 'Please steer this turn',
+              delivery: 'steer',
+            },
+          ]}
+          agentRunEntries={[
+            assistantRun('run-before-steer', 0),
+            steeringBoundaryRun('run-1', 0),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderStatusAwareAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const transcriptText = container.textContent ?? ''
+    const initialReplyIndex = transcriptText.indexOf('Reply 0')
+    const providerStatusIndex = transcriptText.indexOf('Waiting for model capacity.')
+    const steerMarkerIndex = transcriptText.indexOf('Steered conversation')
+    const postSteerWorkedIndex = transcriptText.indexOf('Worked', steerMarkerIndex)
+    const steerBubbleIndex = transcriptText.indexOf('Please steer this turn')
+    const postSteerReplyIndex = transcriptText.indexOf('Reply after steer')
+
+    expect(initialReplyIndex).toBeGreaterThanOrEqual(0)
+    expect(providerStatusIndex).toBeGreaterThanOrEqual(0)
+    expect(providerStatusIndex).toBeGreaterThan(initialReplyIndex)
+    expect(steerMarkerIndex).toBeGreaterThan(providerStatusIndex)
+    expect(postSteerWorkedIndex).toBeGreaterThan(steerMarkerIndex)
+    expect(steerBubbleIndex).toBeGreaterThan(postSteerWorkedIndex)
+    expect(postSteerReplyIndex).toBeGreaterThan(steerBubbleIndex)
   })
 
   it('renders model change dividers before the message that switched models', async () => {

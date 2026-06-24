@@ -8,6 +8,16 @@ export type PendingUserMessage = {
   imageAttachments: ChatAttachment[]
   providerId?: string
   modelId?: string
+  /**
+   * Set for an optimistic steer so the bubble renders inline in the active turn
+   * immediately, instead of popping in after the host injects it and streams the
+   * "Steered conversation" notice back (which left the post-steer "Thinking"
+   * shimmer rendering above the not-yet-present steer bubble).
+   */
+  delivery?: 'steer'
+  /** Active turn this optimistic steer belongs to, mirrored from the runs. */
+  turnId?: string
+  turnIndex?: number
 }
 
 export function getChatMessageText(message: Pick<ChatMessage, 'parts'>): string {

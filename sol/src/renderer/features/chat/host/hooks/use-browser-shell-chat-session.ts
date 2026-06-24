@@ -246,9 +246,16 @@ function useBoundChatSession(
   const steerMessage = React.useCallback(
     async (input: MessageInput, options?: SendMessageOptions) => {
       const merged = mergeOptionsWithHostBody(options, chatContext)
+      // Stamp the active turn onto the steer message so the transcript can
+      // anchor this bubble to its run by turnId instead of re-deriving turn
+      // membership from a fragile non-steer message counter.
+      const steerSnapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+      const baseMetadata = (input.metadata as ChatMessageMetadata | undefined) ?? undefined
       const userMessage = webMessageBuilder.createUserMessage({
         text: input.text,
-        metadata: input.metadata as ChatMessageMetadata | undefined,
+        metadata: steerSnapshot.activeTurnId
+          ? ({ ...baseMetadata, turnId: steerSnapshot.activeTurnId } as ChatMessageMetadata)
+          : baseMetadata,
       })
       const steered = await steerActiveBrowserShellChatTurn({
         scopeId,
@@ -261,7 +268,9 @@ function useBoundChatSession(
 
       const { activeTurnId, activeRequestId, isStreaming } =
         browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
-      if (!isStreaming || !activeTurnId || !activeRequestId) return false
+      if (!isStreaming || !activeTurnId || !activeRequestId) {
+        return false
+      }
       const images = merged.body.imageAttachments
         ?.map(imageAttachmentToSteerImage)
         .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
