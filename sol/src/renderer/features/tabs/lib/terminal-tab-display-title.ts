@@ -1,7 +1,16 @@
 import type { BrowserTabDisplayMetadata } from './browser-tab-display-metadata'
-import { TERMINAL_PAGE_FAVICON_DATA_URI } from './chat-page-favicon'
+import {
+  getTerminalPageFaviconDataUri,
+  type BrowserTabFaviconTheme,
+} from './chat-page-favicon'
 import type { TerminalPopoutPageUrlPayload } from '../../../../shared/internal-pages/urls'
 import { parseTerminalPopoutPageUrl } from '../../../../shared/internal-pages/urls'
+
+type TerminalTabDisplayMetadataOptions = {
+  cwd?: string | null
+  sessionProjectPath?: string | null
+  faviconTheme?: BrowserTabFaviconTheme | null
+}
 
 function lastPathSegment(path: string | null | undefined): string | null {
   const normalized = path?.trim().replace(/\/+$/, '')
@@ -49,17 +58,18 @@ function getTerminalContextLabel(
 
 export function deriveTerminalTabDisplayMetadata(
   rawUrl: string | undefined | null,
+  options: TerminalTabDisplayMetadataOptions = {},
 ): BrowserTabDisplayMetadata | null {
   const payload = parseTerminalPopoutPageUrl(rawUrl)
-  return deriveTerminalTabDisplayMetadataForPayload(payload)
+  return deriveTerminalTabDisplayMetadataForPayload(payload, options)
 }
 
 export function deriveTerminalTabDisplayMetadataForTab(tab: {
   displayTitle?: string | null
   displayTitleSource?: string | null
   url?: string | null
-}): BrowserTabDisplayMetadata | null {
-  const metadata = deriveTerminalTabDisplayMetadata(tab.url)
+}, options: TerminalTabDisplayMetadataOptions = {}): BrowserTabDisplayMetadata | null {
+  const metadata = deriveTerminalTabDisplayMetadata(tab.url, options)
   if (!metadata) return null
 
   const displayTitle = tab.displayTitle?.trim()
@@ -73,10 +83,7 @@ export function deriveTerminalTabDisplayMetadataForTab(tab: {
 
 export function deriveTerminalTabDisplayMetadataForPayload(
   payload: TerminalPopoutPageUrlPayload | null,
-  options: {
-    cwd?: string | null
-    sessionProjectPath?: string | null
-  } = {},
+  options: TerminalTabDisplayMetadataOptions = {},
 ): BrowserTabDisplayMetadata | null {
   if (!payload) return null
 
@@ -84,6 +91,6 @@ export function deriveTerminalTabDisplayMetadataForPayload(
   return {
     displayTitle: contextLabel ?? 'Terminal',
     displayTitleSource: 'terminal',
-    faviconOverride: TERMINAL_PAGE_FAVICON_DATA_URI,
+    faviconOverride: getTerminalPageFaviconDataUri(options.faviconTheme),
   }
 }
