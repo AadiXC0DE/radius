@@ -59,7 +59,7 @@ export type ChatHostAction =
   | {
       kind: 'setDisplayedCurrentTab'
       conversationId: string
-      snapshot: { url: string; title: string; tabId?: string } | null
+      snapshot: { url: string; title: string; tabId?: string; favicon?: string } | null
     }
   | {
       kind: 'setRuntimeSelection'
@@ -129,6 +129,7 @@ export function chatHostReducer(
         && current.url === action.snapshot.url
         && current.title === action.snapshot.title
         && (current.tabId ?? undefined) === (action.snapshot.tabId ?? undefined)
+        && (current.favicon ?? undefined) === (action.snapshot.favicon ?? undefined)
       ) {
         return state
       }
@@ -140,6 +141,7 @@ export function chatHostReducer(
             url: action.snapshot.url,
             title: action.snapshot.title,
             ...(action.snapshot.tabId ? { tabId: action.snapshot.tabId } : {}),
+            ...(action.snapshot.favicon ? { favicon: action.snapshot.favicon } : {}),
           },
         },
       }

@@ -1,7 +1,6 @@
 import * as React from 'react'
 
-import type { ChatInputModelOption } from '@inspector/chat-ui'
-import type { ResubmitMessageRequest } from '@inspector/chat-ui/UserMessage'
+import type { ChatInputModelOption, ResubmitMessageRequest } from '@inspector/chat-ui'
 
 import {
   isRuntimeProvider,

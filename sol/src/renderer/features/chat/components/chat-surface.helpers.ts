@@ -7,7 +7,7 @@
 
 import type * as React from 'react'
 
-import type { PageReferenceLike } from '@inspector/chat-ui/UserMessage'
+import type { PageReferenceLike } from '@inspector/chat-ui'
 import type { ChatAttachment, ChatMessage } from '@inspector/contracts'
 import type {
   AgentEventItem,
@@ -155,16 +155,25 @@ function snapshotPageReference(reference: PageReferenceLike): PageReferenceLike 
 function getMessagePageReferences(message: ChatMessage): PageReferenceLike[] {
   const references = message.metadata?.pageReferences
   if (!Array.isArray(references)) return []
-  return references.flatMap((reference, index) => {
+  return references.flatMap((reference): PageReferenceLike[] => {
     if (!reference || typeof reference !== 'object') return []
-    const record = reference as Record<string, unknown>
-    const path = typeof record.path === 'string' ? record.path : ''
-    const label = typeof record.label === 'string' ? record.label : ''
-    if (!path || !label) return []
+    const record = reference as Partial<PageReferenceLike>
+    if (
+      typeof record.id !== 'string' ||
+      typeof record.path !== 'string' ||
+      typeof record.label !== 'string'
+    ) {
+      return []
+    }
+    const kind = record.kind
     return [{
-      id: typeof record.id === 'string' ? record.id : `${path}:${index}`,
-      path,
-      label,
+      id: record.id,
+      path: record.path,
+      label: record.label,
+      ...(kind === 'browser-tab' || kind === 'tab-group' || kind === 'all-tabs' || kind === 'web-url'
+        ? { kind }
+        : {}),
+      ...(typeof record.tabId === 'string' ? { tabId: record.tabId } : {}),
       ...(typeof record.workspacePath === 'string' ? { workspacePath: record.workspacePath } : {}),
       ...(typeof record.favicon === 'string' ? { favicon: record.favicon } : {}),
       ...(typeof record.url === 'string' ? { url: record.url } : {}),
@@ -178,15 +187,17 @@ function arePageReferencesEqual(
 ): boolean {
   if (left === right) return true
   if (left.length !== right.length) return false
-  return left.every((reference, index) => {
-    const other = right[index]
-    return (
-      reference.id === other.id
-      && reference.path === other.path
-      && reference.workspacePath === other.workspacePath
-      && reference.label === other.label
-      && reference.favicon === other.favicon
-      && reference.url === other.url
+	  return left.every((reference, index) => {
+	    const other = right[index]
+	    return (
+	      reference.id === other.id
+	      && reference.path === other.path
+	      && reference.kind === other.kind
+	      && reference.tabId === other.tabId
+	      && reference.workspacePath === other.workspacePath
+	      && reference.label === other.label
+	      && reference.favicon === other.favicon
+	      && reference.url === other.url
     )
   })
 }

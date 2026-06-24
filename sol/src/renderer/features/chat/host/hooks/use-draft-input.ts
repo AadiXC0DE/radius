@@ -3,21 +3,27 @@ import * as React from 'react'
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-context'
 import {
   createDraftInputPersistence,
+  type DraftInputPersistenceValue,
   type DraftInputPersistenceIdentity,
 } from './draft-input-persistence'
 
 type UpdateInputState = (
   scopeId: string,
   conversationId: string,
-  patch: { inputValue?: string },
+  patch: { inputValue?: string; inputHtmlValue?: string | undefined },
 ) => void
 
 interface UseDraftInputResult {
   input: string
+  inputHtmlValue?: string
   setInput: (next: string) => void
+  setInputContent: (next: { text: string; html?: string }) => void
   commitInput: (next: string) => void
+  commitInputContent: (next: { text: string; html?: string }) => void
   flushInput: () => void
 }
+
+export const MAX_DRAFT_INPUT_HTML_VALUE_LENGTH = 100_000
 
 function sameIdentity(
   first: DraftInputPersistenceIdentity,
@@ -28,7 +34,7 @@ function sameIdentity(
     first.surfaceId === second.surfaceId
 }
 
-const surfaceDraftInputByKey = new Map<string, string>()
+const surfaceDraftInputByKey = new Map<string, DraftInputPersistenceValue>()
 
 function surfaceDraftInputKey(identity: DraftInputPersistenceIdentity): string | null {
   return identity.surfaceId
@@ -36,9 +42,23 @@ function surfaceDraftInputKey(identity: DraftInputPersistenceIdentity): string |
     : null
 }
 
-function readInitialInputValue(identity: DraftInputPersistenceIdentity, persistedValue: string): string {
+function readInitialDraftValue(
+  identity: DraftInputPersistenceIdentity,
+  persistedValue: DraftInputPersistenceValue,
+): DraftInputPersistenceValue {
   const surfaceKey = surfaceDraftInputKey(identity)
   return surfaceKey ? surfaceDraftInputByKey.get(surfaceKey) ?? persistedValue : persistedValue
+}
+
+export function normalizeDraftInputHtmlValue(
+  html: string | null | undefined,
+  text: string,
+): string | undefined {
+  const trimmedText = text.trim()
+  const trimmedHtml = html?.trim()
+  if (!trimmedText || !trimmedHtml || trimmedHtml === '<p></p>') return undefined
+  if (trimmedHtml.length > MAX_DRAFT_INPUT_HTML_VALUE_LENGTH) return undefined
+  return trimmedHtml
 }
 
 /**
@@ -59,17 +79,29 @@ export function useDraftInput(
   const conversationId = activeConversation.conversation.id
   const scopeId = activeConversation.scopeId
   const persistedValue = activeConversation.conversation.inputState?.inputValue ?? ''
+  const persistedHtmlValue = normalizeDraftInputHtmlValue(
+    activeConversation.conversation.inputState?.inputHtmlValue,
+    persistedValue,
+  )
   const initialIdentity = React.useMemo<DraftInputPersistenceIdentity>(
     () => ({ scopeId, conversationId, ...(surfaceId ? { surfaceId } : {}) }),
     [conversationId, scopeId, surfaceId],
   )
-  const initialInputValue = React.useMemo(
-    () => readInitialInputValue(initialIdentity, persistedValue),
-    [initialIdentity, persistedValue],
+  const persistedDraftValue = React.useMemo<DraftInputPersistenceValue>(
+    () => ({
+      inputValue: persistedValue,
+      ...(persistedHtmlValue ? { inputHtmlValue: persistedHtmlValue } : {}),
+    }),
+    [persistedHtmlValue, persistedValue],
+  )
+  const initialDraftValue = React.useMemo<DraftInputPersistenceValue>(
+    () => readInitialDraftValue(initialIdentity, persistedDraftValue),
+    [initialIdentity, persistedDraftValue],
   )
   const updateInputStateRef = React.useRef(updateInputState)
   const identityRef = React.useRef<DraftInputPersistenceIdentity>(initialIdentity)
-  const [input, setInputState] = React.useState(() => initialInputValue)
+  const [input, setInputState] = React.useState(() => initialDraftValue.inputValue)
+  const [inputHtmlValue, setInputHtmlValueState] = React.useState<string | undefined>(() => initialDraftValue.inputHtmlValue)
   const persistenceRef = React.useRef<ReturnType<typeof createDraftInputPersistence> | null>(null)
 
   React.useEffect(() => {
@@ -84,10 +116,10 @@ export function useDraftInput(
           surfaceDraftInputByKey.set(surfaceKey, value)
           return
         }
-        updateInputStateRef.current(identity.scopeId, identity.conversationId, { inputValue: value })
+        updateInputStateRef.current(identity.scopeId, identity.conversationId, value)
       },
     })
-    persistenceRef.current.setBaseline(initialIdentity, initialInputValue)
+    persistenceRef.current.setBaseline(initialIdentity, initialDraftValue)
   }
 
   React.useLayoutEffect(() => {
@@ -98,9 +130,10 @@ export function useDraftInput(
 
     persistenceRef.current?.flush()
     identityRef.current = initialIdentity
-    persistenceRef.current?.setBaseline(initialIdentity, initialInputValue)
-    setInputState(initialInputValue)
-  }, [initialIdentity, initialInputValue])
+    persistenceRef.current?.setBaseline(initialIdentity, initialDraftValue)
+    setInputState(initialDraftValue.inputValue)
+    setInputHtmlValueState(initialDraftValue.inputHtmlValue)
+  }, [initialDraftValue, initialIdentity])
 
   React.useEffect(() => {
     return () => {
@@ -110,12 +143,40 @@ export function useDraftInput(
 
   const setInput = React.useCallback((next: string) => {
     setInputState(next)
-    persistenceRef.current?.schedule(identityRef.current, next)
+    setInputHtmlValueState(undefined)
+    persistenceRef.current?.schedule(identityRef.current, {
+      inputValue: next,
+      inputHtmlValue: undefined,
+    })
+  }, [])
+
+  const setInputContent = React.useCallback((next: { text: string; html?: string }) => {
+    const htmlValue = normalizeDraftInputHtmlValue(next.html, next.text)
+    setInputState(next.text)
+    setInputHtmlValueState(htmlValue)
+    persistenceRef.current?.schedule(identityRef.current, {
+      inputValue: next.text,
+      inputHtmlValue: htmlValue,
+    })
   }, [])
 
   const commitInput = React.useCallback((next: string) => {
     setInputState(next)
-    persistenceRef.current?.commit(identityRef.current, next)
+    setInputHtmlValueState(undefined)
+    persistenceRef.current?.commit(identityRef.current, {
+      inputValue: next,
+      inputHtmlValue: undefined,
+    })
+  }, [])
+
+  const commitInputContent = React.useCallback((next: { text: string; html?: string }) => {
+    const htmlValue = normalizeDraftInputHtmlValue(next.html, next.text)
+    setInputState(next.text)
+    setInputHtmlValueState(htmlValue)
+    persistenceRef.current?.commit(identityRef.current, {
+      inputValue: next.text,
+      inputHtmlValue: htmlValue,
+    })
   }, [])
 
   const flushInput = React.useCallback(() => {
@@ -124,8 +185,11 @@ export function useDraftInput(
 
   return {
     input,
+    inputHtmlValue,
     setInput,
+    setInputContent,
     commitInput,
+    commitInputContent,
     flushInput,
   }
 }

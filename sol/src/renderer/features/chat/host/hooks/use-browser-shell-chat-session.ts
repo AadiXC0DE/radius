@@ -4,7 +4,7 @@ import {
   useChatSession as useChatSessionBase,
   type UseChatSessionReturn,
 } from '@inspector/chat-ui'
-import type { ResubmitMessageRequest } from '@inspector/chat-ui/UserMessage'
+import type { ResubmitMessageRequest } from '@inspector/chat-ui'
 import type { ChatAttachment, ChatMessage, ChatMessageMetadata } from '@inspector/contracts'
 import type { MessageInput, SendMessageOptions, SendMessageWithPreflightOptions } from '@inspector/chat-core'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
@@ -26,6 +26,7 @@ import {
 } from '../browser-shell-chat-turn-hydration'
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-state'
 import {
+  buildResubmitMessageInput,
   buildResubmitSendOptions,
 } from './use-browser-shell-chat-session.helpers'
 import { useBrowserShellSolTurnSnapshot } from './use-browser-shell-sol-turn-snapshot'
@@ -336,25 +337,7 @@ function useBoundChatSession(
 
       // 4. Send.
       await baseSession.sendMessageWithPreflight(
-        {
-          text: combinedMessage,
-          ...(metadata
-            ? {
-                metadata: {
-                  ...(metadata.htmlContent ? { htmlContent: metadata.htmlContent } : {}),
-                  ...(metadata.attachments
-                    ? { attachments: metadata.attachments }
-                    : {}),
-                  ...(metadata.imageAttachments
-                    ? { imageAttachments: metadata.imageAttachments }
-                    : {}),
-                  ...(metadata.pageReferences
-                    ? { pageReferences: metadata.pageReferences }
-                    : {}),
-                },
-              }
-            : {}),
-        },
+        buildResubmitMessageInput({ combinedMessage, metadata }),
         {
           ...mergedForPreflight,
           baseMessages,

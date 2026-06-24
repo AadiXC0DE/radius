@@ -19,12 +19,24 @@ const SENT_ATTACHMENT_STACK_LAYOUTS = [
     { right: -8, top: 19, rotate: 3, scale: 0.92, opacity: 1 },
     { right: -14, top: 0, rotate: 8, scale: 0.84, opacity: 1 },
 ];
+function renderPageReferenceIcon(reference) {
+    if (reference.favicon) {
+        return (<img src={reference.favicon} alt="" className="h-6 w-6 rounded-md" draggable={false}/>);
+    }
+    return <Globe2 className="h-5 w-5 text-blue-500"/>;
+}
 function getSentAttachmentTitle(title) {
     const trimmed = title?.trim();
     return trimmed || 'Attachment';
 }
 function isImageAttachmentLike(attachment) {
-    return attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/') === true;
+    if (attachment.attachmentKind === 'file')
+        return false;
+    if (attachment.attachmentKind === 'image')
+        return true;
+    if (attachment.mimeType)
+        return attachment.mimeType.startsWith('image/');
+    return !attachment.attachmentKind;
 }
 function SentAttachmentCard({ item, className, }) {
     const [isModalOpen, setIsModalOpen] = React.useState(false);
@@ -183,6 +195,13 @@ export const UserMessage = (props) => {
     const hasPageReferences = pageReferences.length > 0;
     const shouldRenderReadOnlyAttachmentPreview = isInlineReadOnly && (hasAnyAttachments || hasPageReferences);
     const sentAttachmentPreviewItems = React.useMemo(() => [
+        ...pageReferences.map((reference) => ({
+            id: reference.id,
+            kind: 'page',
+            src: reference.favicon,
+            title: getSentAttachmentTitle(reference.label),
+            subtitle: reference.url ?? reference.path,
+        })),
         ...activeExistingAttachments.map((attachment) => {
             const isImage = isImageAttachmentLike(attachment);
             return {
@@ -203,13 +222,6 @@ export const UserMessage = (props) => {
                 subtitle: isImage ? 'Image attachment' : 'File attachment',
             };
         }),
-        ...pageReferences.map((reference) => ({
-            kind: 'page',
-            id: reference.id,
-            src: reference.favicon,
-            title: getSentAttachmentTitle(reference.label),
-            subtitle: reference.url ?? reference.path,
-        })),
     ], [activeExistingAttachments, newAttachments, pageReferences, resolveAttachmentUrl]);
     const sentAttachmentPreviewKey = `${messageKey ?? ''}:${sentAttachmentPreviewItems.map((item) => item.id).join(',')}`;
     // Collapse long sent messages; the editor owns measurement (it owns the DOM) and
@@ -282,7 +294,7 @@ export const UserMessage = (props) => {
 
           <div className={cn('user-message-editor flex flex-col gap-1', !isEditing && visualStyle !== 'inline-start' && 'pr-2', hasEndAdornment && 'pr-8')}>
             {hasPageReferences && !shouldRenderReadOnlyAttachmentPreview ? (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">
-                {pageReferences.map((reference) => (<PageReferenceCard key={reference.id} title={reference.label} subtitle={reference.url}/>))}
+                {pageReferences.map((reference) => (<PageReferenceCard key={reference.id} title={reference.label} subtitle={reference.url} icon={renderPageReferenceIcon(reference)}/>))}
               </div>) : null}
 
             {hasAnyAttachments && !shouldRenderReadOnlyAttachmentPreview && (<div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">

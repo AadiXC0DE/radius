@@ -848,10 +848,14 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
         pageReferences && pageReferences.length > 0
           ? [
               ...fileMentions,
-              ...pageReferences.map((reference) => ({
+              ...pageReferences.map((reference): MentionContextDescriptor => ({
                 path: reference.path,
                 label: reference.label,
                 id: reference.id,
+                ...(reference.kind ? { kind: reference.kind } : {}),
+                ...(reference.tabId ? { tabId: reference.tabId } : {}),
+                ...(reference.url ? { url: reference.url } : {}),
+                ...(reference.favicon ? { favicon: reference.favicon } : {}),
               })),
             ]
           : fileMentions

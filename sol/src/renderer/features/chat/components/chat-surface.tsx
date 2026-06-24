@@ -7,7 +7,7 @@ import type {
   ChatMessage,
   MentionContextDescriptor,
 } from '@inspector/contracts'
-import type { PageReferenceLike } from '@inspector/chat-ui/UserMessage'
+import type { PageReferenceLike } from '@inspector/chat-ui'
 import type { BrowserShellChatEditorHandle } from '@renderer/features/chat/host/types'
 
 // Tree-shaking via the chat-ui public surface (root barrel + per-area
@@ -133,6 +133,42 @@ type BrowserShellRichEditorHandle = BrowserShellChatEditorHandle & {
   }
 }
 
+function clearSubmittedComposerEditorContent(
+  editorRef: React.RefObject<BrowserShellChatEditorHandle | null>,
+): void {
+  const editor = editorRef.current as BrowserShellRichEditorHandle | null
+  editor?.commands?.setContent?.('', { emitUpdate: false })
+}
+
+function escapeEditorHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+}
+
+function editorHtmlFromText(value: string): string {
+  const blocks = value
+    .trim()
+    .split(/\n{2,}/)
+    .map((block) => block.trim())
+    .filter(Boolean)
+  return blocks
+    .map((block) => `<p>${block.split(/\n/).map(escapeEditorHtml).join('<br>')}</p>`)
+    .join('')
+}
+
+function editorHtmlFromContent(html: string | undefined, text: string): string {
+  const trimmedHtml = html?.trim()
+  if (trimmedHtml && trimmedHtml !== '<p></p>') return trimmedHtml
+  return editorHtmlFromText(text)
+}
+
+function joinEditorHtmlFragments(...fragments: string[]): string {
+  return fragments.map((fragment) => fragment.trim()).filter(Boolean).join('')
+}
+
 type QueuedComposerMessage = {
   id: string
   text: string
@@ -186,6 +222,51 @@ function sanitizeAttachedChatMessage(message: ChatMessage): ChatMessage | null {
     ...(message.metadata?.createdAt ? { metadata: { createdAt: message.metadata.createdAt } } : {}),
     ...(message.createdAt ? { createdAt: message.createdAt } : {}),
   }
+}
+
+function queuedMessageReferencesCurrentTab(
+  prepared: PreparedChatSend,
+  browserTabId: number | null | undefined,
+): boolean {
+  if (browserTabId == null) return false
+
+  const bareTabId = String(browserTabId)
+  const tokenTabId = `tab:${bareTabId}`
+  const rawPageReferences = prepared.metadata?.pageReferences
+  if (
+    Array.isArray(rawPageReferences) &&
+    rawPageReferences.some((reference) => {
+      if (!reference || typeof reference !== 'object') return false
+      const record = reference as { id?: unknown; tabId?: unknown }
+      return record.id === tokenTabId ||
+        record.id === bareTabId ||
+        record.tabId === tokenTabId ||
+        record.tabId === bareTabId
+    })
+  ) {
+    return true
+  }
+
+  if (
+    prepared.body.attachedPages?.some((page) =>
+      page.tabId === tokenTabId ||
+      page.tabId === bareTabId ||
+      page.id === tokenTabId ||
+      page.id === bareTabId,
+    )
+  ) {
+    return true
+  }
+
+  return Boolean(
+    prepared.body.tabAttachments?.some((attachment) => {
+      const ids = [
+        attachment.tabId,
+        ...attachment.tabIds,
+      ].filter((id): id is string => typeof id === 'string')
+      return ids.includes(bareTabId) || ids.includes(tokenTabId)
+    }),
+  )
 }
 
 export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermissionOption> = [
@@ -1145,8 +1226,11 @@ function ShellChatComposerControllerHost({
   } = useChatConversations()
   const {
     input,
+    inputHtmlValue,
     setInput,
+    setInputContent,
     commitInput,
+    commitInputContent,
     flushInput,
   } = useDraftInput(activeConversation, updateConversationInputState, surfaceId)
   const showPermissionSelector = !surfaceId.startsWith('sidechat:')
@@ -1400,6 +1484,7 @@ function ShellChatComposerControllerHost({
     updateConversationLabel,
     markConversationMessageActivity,
     editorRef,
+    clearEditorContent: () => clearSubmittedComposerEditorContent(editorRef),
   })
 
   const handleQueueWithContent = React.useCallback(
@@ -1420,10 +1505,11 @@ function ShellChatComposerControllerHost({
         },
       ])
       commitInput('')
+      clearSubmittedComposerEditorContent(editorRef)
       clearAttachments()
       clearCurrentTabPageAttachments()
     },
-    [clearAttachments, clearCurrentTabPageAttachments, commitInput, prepareSendWithContent],
+    [clearAttachments, clearCurrentTabPageAttachments, commitInput, editorRef, prepareSendWithContent],
   )
 
   React.useEffect(() => {
@@ -1471,15 +1557,28 @@ function ShellChatComposerControllerHost({
           return trimmed ? [trimmed] : []
         })
         .join('\n\n')
-      commitInput(nextInput)
+      const queuedHtml = editorHtmlFromContent(queuedMessage.html, queuedInput)
+      const existingHtml = input.trim()
+        ? editorHtmlFromContent(inputHtmlValue, input)
+        : ''
+      const restoredHtml = joinEditorHtmlFragments(queuedHtml, existingHtml)
+      commitInputContent({ text: nextInput, html: restoredHtml })
       const queuedImageAttachments = getPreparedImageAttachments(queuedMessage.prepared)
       if (queuedImageAttachments.length > 0) {
         void restoreAttachments(queuedImageAttachments)
       }
+      if (
+        queuedMessageReferencesCurrentTab(
+          queuedMessage.prepared,
+          activeConversation.browserTabId,
+        )
+      ) {
+        hostActions.restoreCurrentTabAttachment(activeConversation.conversation.id)
+      }
       const restoreEditorContent = () => {
         const editor = editorRef.current as BrowserShellRichEditorHandle | null
         if (!editor?.commands?.setContent) return
-        editor.commands.setContent(input.trim() ? nextInput : queuedMessage.html || queuedInput, {
+        editor.commands.setContent(restoredHtml || nextInput, {
           emitUpdate: true,
         })
         editor.commands.focus?.('end')
@@ -1490,7 +1589,17 @@ function ShellChatComposerControllerHost({
         window.setTimeout(restoreEditorContent, 0)
       }
     },
-    [commitInput, editorRef, input, queuedMessages, restoreAttachments],
+    [
+      activeConversation.browserTabId,
+      activeConversation.conversation.id,
+      commitInputContent,
+      editorRef,
+      hostActions,
+      input,
+      inputHtmlValue,
+      queuedMessages,
+      restoreAttachments,
+    ],
   )
 
   const handleQueuedSteer = React.useCallback(
@@ -1578,13 +1687,14 @@ function ShellChatComposerControllerHost({
   const mentionedTabPageItems = React.useMemo(() => {
     try {
       void input
+      void inputHtmlValue
       return buildMentionedTabAttachmentItems(editorRef.current?.getJSON(), {
         excludeTabIds: currentTabPageAttachmentTabIds,
       })
     } catch {
       return []
     }
-  }, [currentTabPageAttachmentTabIds, editorRef, input])
+  }, [currentTabPageAttachmentTabIds, editorRef, input, inputHtmlValue])
 
   const attachmentFeature = React.useMemo(
     () =>
@@ -1668,8 +1778,10 @@ function ShellChatComposerControllerHost({
   )
   const editorFeature = React.useMemo(
     () => ({
+      htmlValue: inputHtmlValue,
       workspacePath: chatContext.identity.cwdPath,
       extensions: inputExtensions,
+      onContentChange: setInputContent,
       onEditorReady: handleEditorReady,
       onFocus: prewarmChat,
       onSendWithContent: handleSendWithContent,
@@ -1691,8 +1803,10 @@ function ShellChatComposerControllerHost({
       handleQueueWithContent,
       handleSendWithContent,
       handleSteerWithContent,
+      inputHtmlValue,
       inputExtensions,
       prewarmChat,
+      setInputContent,
     ],
   )
   const shortcutsFeature = React.useMemo(
