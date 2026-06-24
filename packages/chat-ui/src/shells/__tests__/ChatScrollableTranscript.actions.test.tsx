@@ -164,6 +164,21 @@ function renderAgentItem(item: AgentEventItem): React.ReactNode {
   return null
 }
 
+function disableIdleSchedulingForTimers(): () => void {
+  const scheduler = window as typeof window & {
+    requestIdleCallback?: unknown
+    cancelIdleCallback?: unknown
+  }
+  const originalRequestIdleCallback = scheduler.requestIdleCallback
+  const originalCancelIdleCallback = scheduler.cancelIdleCallback
+  scheduler.requestIdleCallback = undefined
+  scheduler.cancelIdleCallback = undefined
+  return () => {
+    scheduler.requestIdleCallback = originalRequestIdleCallback
+    scheduler.cancelIdleCallback = originalCancelIdleCallback
+  }
+}
+
 describe('ChatScrollableTranscript assistant actions', () => {
   let container: HTMLDivElement
   let root: Root
@@ -402,6 +417,73 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(lastTurn?.style.contentVisibility).toBe('')
   })
 
+  it('keeps the measured height when the previous last turn becomes historical', async () => {
+    const originalOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get() {
+        const element = this as HTMLElement
+        return element.dataset.messageKey === 'user-user-2' ? 913 : 240
+      },
+    })
+    try {
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+        const element = this as HTMLElement
+        const height = element.dataset.messageKey === 'user-user-2' ? 913 : 240
+        return {
+          x: 0,
+          y: 0,
+          top: 0,
+          left: 0,
+          right: 100,
+          bottom: height,
+          width: 100,
+          height,
+          toJSON: () => ({}),
+        } as DOMRect
+      })
+
+      const renderTranscript = (turnCount: number) => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={Array.from({ length: turnCount }, (_, index) =>
+              userEntry(`user-${index + 1}`, index, Date.UTC(2026, 5, 11, 18, 20 + index)),
+            )}
+            agentRunEntries={Array.from({ length: turnCount }, (_, index) =>
+              assistantRun(`run-${index + 1}`, index),
+            )}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            suppressEmptyState
+          />,
+        )
+      }
+
+      await act(async () => {
+        renderTranscript(2)
+      })
+      await act(async () => {})
+
+      const secondTurnBeforeAppend = container.querySelector<HTMLElement>('[data-message-key="user-user-2"]')
+      expect(secondTurnBeforeAppend?.style.contentVisibility).toBe('')
+      expect(secondTurnBeforeAppend?.offsetHeight).toBe(913)
+
+      await act(async () => {
+        renderTranscript(3)
+      })
+
+      const secondTurnAfterAppend = container.querySelector<HTMLElement>('[data-message-key="user-user-2"]')
+      expect(secondTurnAfterAppend?.dataset.chatTurnOffscreenContained).toBe('true')
+      expect(secondTurnAfterAppend?.style.contentVisibility).toBe('auto')
+      expect(secondTurnAfterAppend?.style.containIntrinsicSize).toContain('913px')
+    } finally {
+      if (originalOffsetHeight) {
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight)
+      }
+    }
+  })
+
   it('provides turn copy history lazily to user messages', async () => {
     const copyGetters: Array<(() => string | undefined) | undefined> = []
     const renderUserMessageSpy = vi.fn((entry, args) => {
@@ -434,10 +516,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
 
   it('progressively mounts older historical agent content after the recent tail', async () => {
     vi.useFakeTimers()
-    const originalRequestIdleCallback = (window as typeof window & { requestIdleCallback?: unknown }).requestIdleCallback
-    const originalCancelIdleCallback = (window as typeof window & { cancelIdleCallback?: unknown }).cancelIdleCallback
-    ;(window as typeof window & { requestIdleCallback?: unknown }).requestIdleCallback = undefined
-    ;(window as typeof window & { cancelIdleCallback?: unknown }).cancelIdleCallback = undefined
+    const restoreIdleScheduling = disableIdleSchedulingForTimers()
 
     try {
       const renderAgentItemSpy = vi.fn((item: AgentEventItem) => {
@@ -499,8 +578,136 @@ describe('ChatScrollableTranscript assistant actions', () => {
       expect(container.textContent).toContain('Reply 0')
       expect(container.querySelectorAll('[data-chat-deferred-agent-content="true"]')).toHaveLength(0)
     } finally {
-      ;(window as typeof window & { requestIdleCallback?: unknown }).requestIdleCallback = originalRequestIdleCallback
-      ;(window as typeof window & { cancelIdleCallback?: unknown }).cancelIdleCallback = originalCancelIdleCallback
+      restoreIdleScheduling()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps mounted historical agent content mounted when a new turn is appended', async () => {
+    vi.useFakeTimers()
+    const restoreIdleScheduling = disableIdleSchedulingForTimers()
+
+    try {
+      const renderTranscript = (turnCount: number) => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={Array.from({ length: turnCount }, (_, index) =>
+              userEntry(`user-${index + 1}`, index, Date.UTC(2026, 5, 11, 18, 20 + index)),
+            )}
+            agentRunEntries={Array.from({ length: turnCount }, (_, index) =>
+              assistantRun(`run-${index + 1}`, index),
+            )}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            suppressEmptyState
+            deferHistoricalAgentContent={{
+              initialTailTurnGroups: 1,
+              batchSize: 1,
+              batchDelayMs: 5,
+              placeholderMinHeight: '10rem',
+            }}
+          />,
+        )
+      }
+
+      await act(async () => {
+        renderTranscript(3)
+      })
+
+      await act(async () => {
+        vi.advanceTimersByTime(5)
+      })
+      await act(async () => {
+        vi.advanceTimersByTime(5)
+      })
+
+      expect(container.querySelectorAll('[data-chat-deferred-agent-content="true"]')).toHaveLength(0)
+      expect(container.textContent).toContain('Reply 0')
+      expect(container.textContent).toContain('Reply 1')
+
+      await act(async () => {
+        renderTranscript(4)
+      })
+
+      expect(container.querySelectorAll('[data-chat-deferred-agent-content="true"]')).toHaveLength(0)
+      expect(container.textContent).toContain('Reply 0')
+      expect(container.textContent).toContain('Reply 1')
+      expect(container.textContent).toContain('Reply 2')
+      expect(container.textContent).toContain('Reply 3')
+    } finally {
+      restoreIdleScheduling()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps mounted historical agent content mounted after a background render window', async () => {
+    vi.useFakeTimers()
+    const restoreIdleScheduling = disableIdleSchedulingForTimers()
+
+    try {
+      const userMessageEntries = [
+        userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+        userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 21)),
+        userEntry('user-3', 2, Date.UTC(2026, 5, 11, 18, 22)),
+      ]
+      const agentRunEntries = [
+        assistantRun('run-1', 0),
+        assistantRun('run-2', 1),
+        assistantRun('run-3', 2),
+      ]
+      const renderTranscript = (visible: boolean) => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={userMessageEntries}
+            agentRunEntries={agentRunEntries}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            suppressEmptyState
+            renderWindow={visible ? undefined : { maxTurnGroups: 1 }}
+            deferHistoricalAgentContent={visible
+              ? {
+                  initialTailTurnGroups: 1,
+                  batchSize: 1,
+                  batchDelayMs: 5,
+                  placeholderMinHeight: '10rem',
+                }
+              : undefined}
+            suspendAgentContent={visible ? undefined : { placeholderMinHeight: '9rem' }}
+          />,
+        )
+      }
+
+      await act(async () => {
+        renderTranscript(true)
+      })
+
+      await act(async () => {
+        vi.advanceTimersByTime(5)
+      })
+      await act(async () => {
+        vi.advanceTimersByTime(5)
+      })
+
+      expect(container.querySelectorAll('[data-chat-deferred-agent-content="true"]')).toHaveLength(0)
+
+      await act(async () => {
+        renderTranscript(false)
+      })
+
+      expect(container.textContent).toContain('2 older turns not mounted')
+
+      await act(async () => {
+        renderTranscript(true)
+      })
+
+      expect(container.querySelectorAll('[data-chat-deferred-agent-content="true"]')).toHaveLength(0)
+      expect(container.textContent).toContain('Reply 0')
+      expect(container.textContent).toContain('Reply 1')
+      expect(container.textContent).toContain('Reply 2')
+    } finally {
+      restoreIdleScheduling()
       vi.useRealTimers()
     }
   })

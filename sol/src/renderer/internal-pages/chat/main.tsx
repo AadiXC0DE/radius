@@ -423,6 +423,18 @@ function getDocumentVisible(): boolean {
   return typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
 }
 
+function isChatPageForegroundForTranscript(
+  visibilityState: ChatPageVisibilityStatePayload | null,
+  hasHostBridge: boolean,
+): boolean {
+  if (!visibilityState) return !hasHostBridge && getDocumentVisible()
+
+  // `pageVisible` is native/compositor state and can lag a tab activation while
+  // the ContentView rebinds. Treat the active chat tab as foreground for
+  // transcript work so users never see hidden-tab agent placeholders flash in.
+  return visibilityState.pageVisible || visibilityState.active
+}
+
 function clearEditorContent(editor: BrowserShellChatEditorHandle | null): void {
   const richEditor = editor as BrowserShellRichEditorHandle | null
   richEditor?.commands?.setContent?.('', { emitUpdate: false })
@@ -556,9 +568,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       projectBranchesUpdatedRef.current?.(payload)
     },
   })
-  const isInternalChatPageVisible = hostVisibilityState
-    ? hostVisibilityState.pageVisible
-    : !bridge && getDocumentVisible()
+  const isInternalChatPageVisible = isChatPageForegroundForTranscript(
+    hostVisibilityState,
+    Boolean(bridge),
+  )
 
   const handleTerminalFocusChange = React.useCallback((focused: boolean) => {
     sendChatSurfaceTerminalFocusChanged(post, focused)

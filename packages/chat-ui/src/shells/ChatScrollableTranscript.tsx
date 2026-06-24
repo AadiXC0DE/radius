@@ -235,6 +235,7 @@ const STICKY_TRANSCRIPT_MASK_BOTTOM_OVERHANG = 2
 const EMPTY_MODEL_CHANGE_EVENTS: readonly ChatTranscriptModelChangeEvent[] = []
 const MIN_RENDER_WINDOW_TURN_GROUPS = 1
 const OFFSCREEN_TURN_GROUP_INTRINSIC_SIZE = 'auto 28rem'
+const MIN_MEASURED_TURN_GROUP_HEIGHT_PX = 1
 const MIN_DEFERRED_AGENT_TAIL_TURN_GROUPS = 1
 const DEFAULT_DEFERRED_AGENT_BATCH_SIZE = 4
 const DEFAULT_DEFERRED_AGENT_BATCH_DELAY_MS = 80
@@ -352,6 +353,111 @@ function scheduleDeferredAgentContentBatch(callback: () => void, delayMs: number
 
   const timer = window.setTimeout(callback, delayMs)
   return () => window.clearTimeout(timer)
+}
+
+interface DeferredAgentContentMountState {
+  key: string
+  hiddenCount: number
+}
+
+interface DeferredAgentContentWindowOptions {
+  enabled: boolean
+  candidateCount: number
+  firstUserEntryKey: string | undefined
+  tailTurnGroups: number
+  batchSize: number
+  batchDelayMs: number
+}
+
+function buildDeferredAgentContentKey({
+  enabled,
+  candidateCount,
+  firstUserEntryKey,
+  tailTurnGroups,
+  batchSize,
+  batchDelayMs,
+}: DeferredAgentContentWindowOptions): string {
+  if (!enabled || candidateCount <= 0) return ''
+  return [
+    firstUserEntryKey ?? '',
+    tailTurnGroups,
+    batchSize,
+    batchDelayMs,
+  ].join(':')
+}
+
+function useDeferredAgentContentHiddenCount({
+  enabled,
+  candidateCount,
+  firstUserEntryKey,
+  tailTurnGroups,
+  batchSize,
+  batchDelayMs,
+}: DeferredAgentContentWindowOptions): number {
+  const deferredAgentKey = React.useMemo(() => buildDeferredAgentContentKey({
+    enabled,
+    candidateCount,
+    firstUserEntryKey,
+    tailTurnGroups,
+    batchSize,
+    batchDelayMs,
+  }), [
+    batchDelayMs,
+    batchSize,
+    candidateCount,
+    enabled,
+    firstUserEntryKey,
+    tailTurnGroups,
+  ])
+  const [mountState, setMountState] = React.useState<DeferredAgentContentMountState>({
+    key: '',
+    hiddenCount: 0,
+  })
+  const hiddenCount = deferredAgentKey
+    ? mountState.key === deferredAgentKey
+      ? Math.min(candidateCount, mountState.hiddenCount)
+      : candidateCount
+    : 0
+
+  React.useEffect(() => {
+    if (!deferredAgentKey) return
+    setMountState((current) => {
+      const nextHiddenCount = current.key === deferredAgentKey
+        ? Math.min(candidateCount, current.hiddenCount)
+        : candidateCount
+
+      if (current.key === deferredAgentKey && current.hiddenCount === nextHiddenCount) {
+        return current
+      }
+
+      return {
+        key: deferredAgentKey,
+        hiddenCount: nextHiddenCount,
+      }
+    })
+  }, [candidateCount, deferredAgentKey])
+
+  React.useEffect(() => {
+    if (!deferredAgentKey || hiddenCount <= 0) return undefined
+    return scheduleDeferredAgentContentBatch(() => {
+      setMountState((current) => {
+        if (current.key !== deferredAgentKey) return current
+        const currentHiddenCount = Math.min(candidateCount, current.hiddenCount)
+        const nextHiddenCount = Math.max(0, currentHiddenCount - batchSize)
+        return nextHiddenCount === currentHiddenCount
+          ? current
+          : { key: current.key, hiddenCount: nextHiddenCount }
+      })
+    }, batchDelayMs)
+  }, [
+    batchDelayMs,
+    batchSize,
+    candidateCount,
+    deferredAgentKey,
+    hiddenCount,
+  ])
+
+  return hiddenCount
 }
 
 function resolveRenderWindowTurnCount(renderWindow: ChatScrollableTranscriptProps['renderWindow']): number | null {
@@ -1256,7 +1362,6 @@ interface AgentItemContentShellProps {
   agentItem: AgentEventItem
   isLast: boolean
   visualStyle: 'default' | 'inline-start'
-  isBlockEvent: boolean
   dimmedClasses: string
   dimmedStyle?: React.CSSProperties
   renderAgentItem: (item: AgentEventItem, isLast: boolean) => React.ReactNode
@@ -1268,7 +1373,6 @@ const AgentItemContentShell = React.memo(function AgentItemContentShell({
   agentItem,
   isLast,
   visualStyle,
-  isBlockEvent,
   dimmedClasses,
   dimmedStyle,
   renderAgentItem,
@@ -1442,10 +1546,6 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
         (orderedAgentItem.isFinal || originalIdx === lastAssistantTextIndex) &&
         !hasLaterRenderableWorkItem(item.entry.items, originalIdx, orderedIdx, orderedAgentItems) &&
         !(isStreaming && isLastAgentRun)
-      const isBlockEvent =
-        orderedAgentItem.kind === 'tool' ||
-        orderedAgentItem.kind === 'explore' ||
-        orderedAgentItem.kind === 'interleaved-explore'
       const itemReactKey = (orderedAgentItem as { key?: string }).key ?? `${originalIdx}-${orderedIdx}`
       const content = (
         <AgentItemContentShell
@@ -1453,7 +1553,6 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
           agentItem={orderedAgentItem}
           isLast={isStreaming && isLastAgentRun && isLastOrderedItem}
           visualStyle={visualStyle}
-          isBlockEvent={isBlockEvent}
           dimmedClasses={dimmedClasses}
           dimmedStyle={dimmedStyle}
           renderAgentItem={renderAgentItem}
@@ -1684,6 +1783,7 @@ interface TurnGroupContentProps<TUser extends ChatTranscriptUserEntry> {
   stickyMask: StickyTranscriptMask | null
   isLastGroup: boolean
   stickyUserMessage: boolean
+  measuredIntrinsicHeight?: number
   agentContentPlaceholderKind: AgentContentPlaceholderKind | null
   agentContentPlaceholderMinHeight: string
   animateUserMessageEntrance: boolean
@@ -1691,14 +1791,34 @@ interface TurnGroupContentProps<TUser extends ChatTranscriptUserEntry> {
   onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
   fileChangeSummaryActionsDisabled?: boolean
   suppressAgentRunCopyButton: boolean
+  onTurnGroupMeasuredHeightChange: (key: string, height: number) => void
   onStickyMaskMetricsChange: (metrics: StickyTranscriptMaskMetrics) => void
   renderUserMessage: (entry: TUser, args: ChatScrollableTranscriptUserMessageRenderArgs) => React.ReactNode
   renderAgentItem: (item: AgentEventItem, isLast: boolean) => React.ReactNode
 }
 
+function resolveTurnGroupIntrinsicSize(measuredHeight: number | undefined): string {
+  if (
+    measuredHeight !== undefined &&
+    Number.isFinite(measuredHeight) &&
+    measuredHeight >= MIN_MEASURED_TURN_GROUP_HEIGHT_PX
+  ) {
+    return `auto ${Math.ceil(measuredHeight)}px`
+  }
+  return OFFSCREEN_TURN_GROUP_INTRINSIC_SIZE
+}
+
+function measureTurnGroupElementHeight(element: HTMLElement): number {
+  return Math.max(
+    element.offsetHeight,
+    element.getBoundingClientRect().height,
+  )
+}
+
 function buildTurnGroupStyle(
   minHeight: number | undefined,
   containOffscreen: boolean,
+  measuredIntrinsicHeight: number | undefined,
 ): React.CSSProperties | undefined {
   if (!minHeight && !containOffscreen) return undefined
   return {
@@ -1706,7 +1826,7 @@ function buildTurnGroupStyle(
     ...(containOffscreen
       ? {
           contentVisibility: 'auto',
-          containIntrinsicSize: OFFSCREEN_TURN_GROUP_INTRINSIC_SIZE,
+          containIntrinsicSize: resolveTurnGroupIntrinsicSize(measuredIntrinsicHeight),
         }
       : {}),
   }
@@ -1723,6 +1843,7 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
   stickyMask,
   isLastGroup,
   stickyUserMessage,
+  measuredIntrinsicHeight,
   agentContentPlaceholderKind,
   agentContentPlaceholderMinHeight,
   animateUserMessageEntrance,
@@ -1730,10 +1851,12 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
   onReviewFileChanges,
   fileChangeSummaryActionsDisabled,
   suppressAgentRunCopyButton,
+  onTurnGroupMeasuredHeightChange,
   onStickyMaskMetricsChange,
   renderUserMessage,
   renderAgentItem,
 }: TurnGroupContentProps<TUser>) {
+  const turnGroupRef = React.useRef<HTMLDivElement | null>(null)
   const stickyRef = React.useRef<HTMLDivElement | null>(null)
   const userMessageFrameRef = React.useRef<HTMLDivElement | null>(null)
 
@@ -1781,9 +1904,39 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
   }, [group.agentItem, group.userEntry])
   const containOffscreen = !isLastGroup && !stickyUserMessage
   const turnGroupStyle = React.useMemo(
-    () => buildTurnGroupStyle(minHeight, containOffscreen),
-    [containOffscreen, minHeight],
+    () => buildTurnGroupStyle(minHeight, containOffscreen, measuredIntrinsicHeight),
+    [containOffscreen, measuredIntrinsicHeight, minHeight],
   )
+
+  const reportTurnGroupHeight = React.useCallback((element: HTMLElement) => {
+    const measuredHeight = measureTurnGroupElementHeight(element)
+    if (measuredHeight >= MIN_MEASURED_TURN_GROUP_HEIGHT_PX) {
+      onTurnGroupMeasuredHeightChange(group.userEntry.key, measuredHeight)
+    }
+  }, [group.userEntry.key, onTurnGroupMeasuredHeightChange])
+
+  const setTurnGroupElement = React.useCallback((element: HTMLDivElement | null) => {
+    turnGroupRef.current = element
+    if (element && !containOffscreen) {
+      reportTurnGroupHeight(element)
+    }
+  }, [containOffscreen, reportTurnGroupHeight])
+
+  React.useLayoutEffect(() => {
+    if (containOffscreen) return undefined
+    const element = turnGroupRef.current
+    if (!element) return undefined
+
+    reportTurnGroupHeight(element)
+
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const resizeObserver = new ResizeObserver(() => reportTurnGroupHeight(element))
+    resizeObserver.observe(element)
+    return () => resizeObserver.disconnect()
+  }, [
+    containOffscreen,
+    reportTurnGroupHeight,
+  ])
 
   React.useLayoutEffect(() => {
     if (visualStyle !== 'inline-start' || !isLastGroup || !stickyUserMessage) return
@@ -1830,6 +1983,7 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
 
   return (
     <div
+      ref={setTurnGroupElement}
       data-message-key={itemKey}
       data-chat-turn-group="true"
       data-chat-turn-offscreen-contained={containOffscreen ? 'true' : undefined}
@@ -1915,6 +2069,7 @@ function areTurnGroupContentPropsEqual<TUser extends ChatTranscriptUserEntry>(
     prev.stickyMask === next.stickyMask &&
     prev.isLastGroup === next.isLastGroup &&
     prev.stickyUserMessage === next.stickyUserMessage &&
+    prev.measuredIntrinsicHeight === next.measuredIntrinsicHeight &&
     prev.agentContentPlaceholderKind === next.agentContentPlaceholderKind &&
     prev.agentContentPlaceholderMinHeight === next.agentContentPlaceholderMinHeight &&
     prev.animateUserMessageEntrance === next.animateUserMessageEntrance &&
@@ -1922,6 +2077,7 @@ function areTurnGroupContentPropsEqual<TUser extends ChatTranscriptUserEntry>(
     prev.onReviewFileChanges === next.onReviewFileChanges &&
     prev.fileChangeSummaryActionsDisabled === next.fileChangeSummaryActionsDisabled &&
     prev.suppressAgentRunCopyButton === next.suppressAgentRunCopyButton &&
+    prev.onTurnGroupMeasuredHeightChange === next.onTurnGroupMeasuredHeightChange &&
     prev.onStickyMaskMetricsChange === next.onStickyMaskMetricsChange &&
     prev.renderUserMessage === next.renderUserMessage &&
     prev.renderAgentItem === next.renderAgentItem
@@ -1975,6 +2131,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   const prevUserMessageCountRef = React.useRef<number>(0)
   const firstUserMessageEntranceKeyRef = React.useRef<string | null>(null)
   const prevCountsForUndoBaselineRef = React.useRef<{ user: number; agent: number }>({ user: 0, agent: 0 })
+  const turnGroupMeasuredHeightByUserKeyRef = React.useRef<Map<string, number>>(new Map())
 
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null)
   const shouldAutoScrollRef = React.useRef(true)
@@ -1993,6 +2150,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     left: 0,
     right: 0,
   })
+  const [, bumpTurnGroupMeasuredHeightVersion] = React.useState(0)
 
   const [undoBaseline, setUndoBaseline] = React.useState<UndoBaseline | null>(null)
 
@@ -2225,51 +2383,14 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   const deferredAgentCandidateCount = shouldDeferHistoricalAgentContent
     ? Math.max(0, renderedTurnGroups.length - deferredAgentTailTurnGroups)
     : 0
-  const deferredAgentSignature = shouldDeferHistoricalAgentContent && deferredAgentCandidateCount > 0
-    ? [
-        renderedTurnGroups.length,
-        renderedTurnGroups[0]?.userEntry.key ?? '',
-        renderedTurnGroups[renderedTurnGroups.length - 1]?.userEntry.key ?? '',
-        deferredAgentTailTurnGroups,
-        deferredAgentBatchSize,
-        deferredAgentBatchDelayMs,
-      ].join(':')
-    : ''
-  const [deferredAgentMountState, setDeferredAgentMountState] = React.useState({
-    signature: '',
-    mountedCount: 0,
+  const hiddenDeferredAgentCount = useDeferredAgentContentHiddenCount({
+    enabled: shouldDeferHistoricalAgentContent,
+    candidateCount: deferredAgentCandidateCount,
+    firstUserEntryKey: renderedTurnGroups[0]?.userEntry.key,
+    tailTurnGroups: deferredAgentTailTurnGroups,
+    batchSize: deferredAgentBatchSize,
+    batchDelayMs: deferredAgentBatchDelayMs,
   })
-  let mountedDeferredAgentCount =
-    deferredAgentMountState.signature === deferredAgentSignature
-      ? deferredAgentMountState.mountedCount
-      : 0
-
-  if (deferredAgentMountState.signature !== deferredAgentSignature) {
-    mountedDeferredAgentCount = 0
-    setDeferredAgentMountState({ signature: deferredAgentSignature, mountedCount: 0 })
-  }
-
-  React.useEffect(() => {
-    if (!deferredAgentSignature || mountedDeferredAgentCount >= deferredAgentCandidateCount) return undefined
-    return scheduleDeferredAgentContentBatch(() => {
-      setDeferredAgentMountState((current) => {
-        if (current.signature !== deferredAgentSignature) return current
-        const nextMountedCount = Math.min(
-          deferredAgentCandidateCount,
-          current.mountedCount + deferredAgentBatchSize,
-        )
-        return nextMountedCount === current.mountedCount
-          ? current
-          : { signature: current.signature, mountedCount: nextMountedCount }
-      })
-    }, deferredAgentBatchDelayMs)
-  }, [
-    deferredAgentBatchDelayMs,
-    deferredAgentBatchSize,
-    deferredAgentCandidateCount,
-    deferredAgentSignature,
-    mountedDeferredAgentCount,
-  ])
 
   const stickyTranscriptMask = React.useMemo<StickyTranscriptMask | null>(() => {
     if (visualStyle !== 'inline-start' || !stickyUserMessage) return null
@@ -2298,6 +2419,31 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       return heightChanged || leftChanged || rightChanged ? metrics : prev
     })
   }, [])
+
+  const handleTurnGroupMeasuredHeightChange = React.useCallback((key: string, height: number) => {
+    if (!Number.isFinite(height) || height < MIN_MEASURED_TURN_GROUP_HEIGHT_PX) return
+    const nextHeight = Math.ceil(height)
+    const heightByUserKey = turnGroupMeasuredHeightByUserKeyRef.current
+    const prevHeight = heightByUserKey.get(key)
+    if (prevHeight !== undefined && Math.abs(prevHeight - nextHeight) < 1) return
+    heightByUserKey.set(key, nextHeight)
+    bumpTurnGroupMeasuredHeightVersion((version) => version + 1)
+  }, [])
+
+  React.useLayoutEffect(() => {
+    const container = scrollContainerRef.current
+    if (!container) return
+
+    container.querySelectorAll<HTMLElement>('[data-chat-turn-group="true"]').forEach((element) => {
+      if (element.dataset.chatTurnOffscreenContained === 'true') return
+      const messageKey = element.dataset.messageKey
+      if (!messageKey?.startsWith('user-')) return
+      handleTurnGroupMeasuredHeightChange(
+        messageKey.slice('user-'.length),
+        measureTurnGroupElementHeight(element),
+      )
+    })
+  }, [handleTurnGroupMeasuredHeightChange, renderedTurnGroups])
 
   // ----- Scroll: handle user scroll events -----
 
@@ -2645,8 +2791,8 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                         const modelChangeEvent = modelChangeEventsByUserKey.get(group.userEntry.key)
                         const deferAgentContent =
                           !stickyUserMessage &&
-                          deferredAgentCandidateCount > 0 &&
-                          renderedIndex < deferredAgentCandidateCount - mountedDeferredAgentCount
+                          hiddenDeferredAgentCount > 0 &&
+                          renderedIndex < hiddenDeferredAgentCount
                         const agentContentPlaceholderKind: AgentContentPlaceholderKind | null = suspendAgentContent
                           ? 'suspended'
                           : deferAgentContent ? 'deferred' : null
@@ -2676,6 +2822,9 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                               stickyMask={stickyTranscriptMask}
                               isLastGroup={renderedIndex === renderedTurnGroups.length - 1}
                               stickyUserMessage={stickyUserMessage}
+                              measuredIntrinsicHeight={turnGroupMeasuredHeightByUserKeyRef.current.get(
+                                group.userEntry.key,
+                              )}
                               agentContentPlaceholderKind={agentContentPlaceholderKind}
                               agentContentPlaceholderMinHeight={agentContentPlaceholderMinHeight}
                               animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey}
@@ -2683,6 +2832,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                               onReviewFileChanges={onReviewFileChanges}
                               fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled}
                               suppressAgentRunCopyButton={suppressAgentRunCopyButton}
+                              onTurnGroupMeasuredHeightChange={handleTurnGroupMeasuredHeightChange}
                               onStickyMaskMetricsChange={handleStickyMaskMetricsChange}
                               renderUserMessage={renderUserMessage}
                               renderAgentItem={renderAgentItem}
