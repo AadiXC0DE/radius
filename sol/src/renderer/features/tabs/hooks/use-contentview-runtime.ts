@@ -400,13 +400,20 @@ function nativeTabGroupColorFor(group: TabGroup): string | undefined {
   return group.color && group.color !== 'grey' ? group.color : undefined
 }
 
+function nativeTabGroupTitleProperties(group: TabGroup) {
+  return {
+    metadata: nativeMetadataForGroup(group),
+    title: group.name,
+  }
+}
+
 function createNativeTabGroupForExistingGroup(group: TabGroup): number | null {
   if (group.tabIds.length === 0) return null
   const color = nativeTabGroupColorFor(group)
   try {
     const nativeGroupId = getWebContentsNamespace().groupTabs(group.tabIds, {
       collapsed: group.collapsed,
-      title: group.name,
+      ...nativeTabGroupTitleProperties(group),
       ...(color ? { color } : {}),
     })
     return nativeGroupId > 0 ? nativeGroupId : null
@@ -430,16 +437,17 @@ function restoreNativeTabGroupModels(restoredGroups: readonly TabGroup[]): TabGr
       )
       if (nativeGroupId <= 0) return group
 
-      getWebContentsNamespace().updateTabGroup(nativeGroupId, {
-        collapsed: group.collapsed,
-        title: group.name,
-        ...(nativeTabGroupColorFor(group) ? { color: nativeTabGroupColorFor(group) } : {}),
-      })
-      return {
+      const restoredGroup = {
         ...group,
         id: tabGroupIdFromNativeId(nativeGroupId),
         nativeGroupId,
       }
+      getWebContentsNamespace().updateTabGroup(nativeGroupId, {
+        collapsed: group.collapsed,
+        ...nativeTabGroupTitleProperties(restoredGroup),
+        ...(nativeTabGroupColorFor(group) ? { color: nativeTabGroupColorFor(group) } : {}),
+      })
+      return restoredGroup
     } catch (error) {
       console.warn('[browser-shell] failed to restore native tab group', error)
       return group
@@ -3142,24 +3150,43 @@ export function useContentViewRuntime(options: {
         ? createTabGroupId()
         : pendingGroup.id
       let nativeGroupId = pendingGroup.nativeGroupId
+      const createdAt = Date.now()
       try {
         if (typeof nativeGroupId === 'number' && nativeGroupId > 0) {
           nextGroupId = tabGroupIdFromNativeId(nativeGroupId)
+          const nextGroup: TabGroup = {
+            collapsed: pendingGroup.collapsed,
+            ...(pendingGroup.color ? { color: pendingGroup.color } : {}),
+            createdAt,
+            id: nextGroupId,
+            nativeGroupId,
+            name: pendingGroup.name,
+            tabIds: adoptedTabIds,
+          }
           getWebContentsNamespace().groupTabs(adoptedTabIds, { groupId: nativeGroupId })
           getWebContentsNamespace().updateTabGroup(nativeGroupId, {
             collapsed: pendingGroup.collapsed,
             ...(pendingGroup.color ? { color: pendingGroup.color } : {}),
-            title: pendingGroup.name,
+            ...nativeTabGroupTitleProperties(nextGroup),
           })
         } else if (adoptedTabIds.length > 0) {
           const createdNativeGroupId = getWebContentsNamespace().groupTabs(adoptedTabIds) ?? -1
           if (createdNativeGroupId > 0) {
             nativeGroupId = createdNativeGroupId
             nextGroupId = tabGroupIdFromNativeId(createdNativeGroupId)
+            const nextGroup: TabGroup = {
+              collapsed: pendingGroup.collapsed,
+              ...(pendingGroup.color ? { color: pendingGroup.color } : {}),
+              createdAt,
+              id: nextGroupId,
+              nativeGroupId,
+              name: pendingGroup.name,
+              tabIds: adoptedTabIds,
+            }
             getWebContentsNamespace().updateTabGroup(createdNativeGroupId, {
               collapsed: pendingGroup.collapsed,
               ...(pendingGroup.color ? { color: pendingGroup.color } : {}),
-              title: pendingGroup.name,
+              ...nativeTabGroupTitleProperties(nextGroup),
             })
           }
         }
@@ -3171,7 +3198,7 @@ export function useContentViewRuntime(options: {
           {
             collapsed: pendingGroup.collapsed,
             ...(pendingGroup.color ? { color: pendingGroup.color } : {}),
-            createdAt: Date.now(),
+            createdAt,
             id: nextGroupId,
             ...(nativeGroupId ? { nativeGroupId } : {}),
             name: pendingGroup.name,
@@ -4819,22 +4846,22 @@ export function useContentViewRuntime(options: {
       if (createdNativeGroupId > 0) {
         nativeGroupId = createdNativeGroupId
         createdGroupId = tabGroupIdFromNativeId(createdNativeGroupId)
+        const createdGroup: TabGroup = {
+          id: createdGroupId,
+          nativeGroupId,
+          name: groupName,
+          tabIds: groupTabIds,
+          collapsed: options?.collapsed ?? false,
+          createdAt,
+          ...(options?.kind ? { kind: options.kind } : {}),
+          ...(options?.managed !== undefined ? { managed: options.managed } : {}),
+          ...(options?.pinned !== undefined ? { pinned: options.pinned } : {}),
+          ...(options?.projectId ? { projectId: options.projectId } : {}),
+          ...(options?.workspaceKind ? { workspaceKind: options.workspaceKind } : {}),
+        }
         getWebContentsNamespace().updateTabGroup(createdNativeGroupId, {
           ...(options?.collapsed !== undefined ? { collapsed: options.collapsed } : {}),
-          metadata: nativeMetadataForGroup({
-            id: createdGroupId,
-            nativeGroupId,
-            name: groupName,
-            tabIds: groupTabIds,
-            collapsed: options?.collapsed ?? false,
-            createdAt,
-            ...(options?.kind ? { kind: options.kind } : {}),
-            ...(options?.managed !== undefined ? { managed: options.managed } : {}),
-            ...(options?.pinned !== undefined ? { pinned: options.pinned } : {}),
-            ...(options?.projectId ? { projectId: options.projectId } : {}),
-            ...(options?.workspaceKind ? { workspaceKind: options.workspaceKind } : {}),
-          }),
-          title: groupName,
+          ...nativeTabGroupTitleProperties(createdGroup),
         })
       }
     } catch (error) {
@@ -4865,10 +4892,18 @@ export function useContentViewRuntime(options: {
 
   const renameTabGroup = React.useCallback((groupId: string, name: string) => {
     const group = tabGroups.find((candidate) => candidate.id === groupId)
+    const renamedGroup = group
+      ? renameTabGroupModel([group], groupId, name)[0] ?? group
+      : null
     const nativeGroupId = resolveNativeTabGroupId(group ?? groupId)
     if (nativeGroupId !== null) {
       try {
-        getWebContentsNamespace().updateTabGroup(nativeGroupId, { title: name })
+        getWebContentsNamespace().updateTabGroup(
+          nativeGroupId,
+          renamedGroup
+            ? nativeTabGroupTitleProperties(renamedGroup)
+            : { title: name.trim() },
+        )
       } catch (error) {
         console.warn('[browser-shell] failed to rename native tab group', error)
       }
