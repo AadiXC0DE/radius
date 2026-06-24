@@ -1,4 +1,5 @@
 import { isChatPageUrl } from '../../../../shared/chat/chat-url.ts'
+import { parseSolCoreExtensionSurfaceUrl } from '../../../../shared/sol-core-surfaces/urls.ts'
 
 const SOL_INTERNAL_PAGE_FAVICON_LIGHT_COLOR = '#22201A'
 const SOL_INTERNAL_PAGE_FAVICON_DARK_COLOR = '#FFFFFF'
@@ -83,6 +84,22 @@ export const CHAT_PAGE_FAVICON_DATA_URI = SOL_INTERNAL_PAGE_FAVICON_DATA_URI
 const TERMINAL_PAGE_FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" color="#24292f" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg>`
 
 export const TERMINAL_PAGE_FAVICON_DATA_URI = encodeSvgDataUri(TERMINAL_PAGE_FAVICON_SVG)
+export const DIFFS_PAGE_FAVICON_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAAACXBIWXMAAAPoAAAD6AG1e1JrAAABQklEQVR4nO2YsY3CMBiF3wgZIaNkhIzAJrDBlae4oTkluqRIMoFHYARKpBDJHQUURo5+R1bwcTmwERx+0pMby/+XZzcvQNBtigAsAXAA0oM3ABYvCxQD2HoCkRNvad5VaRi1JpSWa6WTOdYZC/K46WNXxKwredZXgvWVdOGs+64/d0VMEBpqZQPakNWGVMFkFhCtu6D2pSCohOapt3oh826RdVVtO8wF0OCu5JTSOPMq0E8Had19dftSTObOA5qjW6ECEPOREPP1qANQ/6CEmEP/CeiBkgHISUKnvJW+HYBOb5HQHL0n0PGrEU91Zc8GFB3zlvuEOeRN8xsQN5pqItZF7Cslda5cD60jNZrshVbksZeJAaqtXUEMzltOMGYvs9bqaLJJreoLXCuiPmbOea1ur6Vi1E3WtTk9Dx//DfC/dQYPvxW8Y+T3cAAAAABJRU5ErkJggg=='
+
+function isDiffsPageProtocol(url: URL): boolean {
+  return url.protocol === 'sol:' || url.protocol === 'browser-shell:'
+}
+
+function isDiffsPageUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false
+  try {
+    if (parseSolCoreExtensionSurfaceUrl(rawUrl)?.surfaceName === 'diffs') return true
+    const url = new URL(rawUrl)
+    return isDiffsPageProtocol(url) && url.hostname === 'diffs'
+  } catch {
+    return false
+  }
+}
 
 function isBrowserShellInternalPageUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) return false
@@ -121,6 +138,10 @@ export function getBrowserTabFaviconsForUrl(
     if (status === 'streaming') return [getChatPageStreamingFaviconDataUri(theme)]
     if (status === 'done') return [getChatPageDoneFaviconDataUri(badgeColor, theme)]
     return [SOL_INTERNAL_PAGE_FAVICON_DATA_URI]
+  }
+
+  if (isDiffsPageUrl(url)) {
+    return [DIFFS_PAGE_FAVICON_DATA_URI]
   }
 
   if (isBrowserShellInternalPageUrl(url)) {

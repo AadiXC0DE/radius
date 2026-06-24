@@ -129,7 +129,11 @@ import {
   getBrowserTabFaviconsForUrl,
   type BrowserTabFaviconTheme,
 } from '@renderer/features/tabs/lib/chat-page-favicon'
-import { registerFaviconSourceForWebContents } from '@renderer/shared/lib/favicon-cache'
+import {
+  ensureFaviconDataUri,
+  ensureSavedPageFaviconDataUri,
+  registerFaviconSourceForWebContents,
+} from '@renderer/shared/lib/favicon-cache'
 import {
   benchmarkTime,
   recordBenchmarkDuration,
@@ -849,6 +853,22 @@ function restoredObservedStateForTab(
     muted: tab.muted === true,
     mediaCapture: EMPTY_BROWSER_TAB_MEDIA_CAPTURE_STATE,
     metadata: tab.metadata,
+  }
+}
+
+function warmRestoredTabFavicons(
+  tabs: readonly PersistedTabEntry[],
+  handles: readonly WebContentsHandle[],
+): void {
+  for (const [index, handle] of handles.entries()) {
+    const tab = tabs[index]
+    if (!tab || handle.isDestroyed) continue
+    const favicons = tab.favicons?.filter((favicon) => favicon.length > 0) ?? []
+    for (const favicon of favicons) {
+      registerFaviconSourceForWebContents(favicon, handle)
+      void ensureFaviconDataUri(favicon)
+    }
+    void ensureSavedPageFaviconDataUri(tab.url, handle, undefined, favicons)
   }
 }
 
@@ -2718,6 +2738,7 @@ export function useContentViewRuntime(options: {
           }
           manager.reorderLocal(restored.handles)
         })
+        warmRestoredTabFavicons(snapshot.tabs, restored.handles)
         if (restored.errors.length > 0) {
           console.warn('[browser-shell] native window session restore completed with warnings', restored.errors)
         }
@@ -4087,10 +4108,21 @@ export function useContentViewRuntime(options: {
         throw new Error('[browser-shell] native tab session restore returned no handles')
       }
       manager.batch(() => {
-        for (const handle of restored.handles) {
-          manager.adopt(handle)
+        for (const [index, handle] of restored.handles.entries()) {
+          const tab = snapshot.tabs[index]
+          manager.adopt(handle, {
+            initialObservedState: tab
+              ? restoredObservedStateForTab(
+                  tab,
+                  handle.id,
+                  index === restored.activeIndex,
+                )
+              : undefined,
+            seedFromNative: false,
+          })
         }
       })
+      warmRestoredTabFavicons(snapshot.tabs, restored.handles)
       const restoredIds = restored.handles.map((handle) => handle.id)
       const restoredActiveId =
         restored.active?.id ??

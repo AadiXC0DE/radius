@@ -5,12 +5,27 @@ import test from 'node:test'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
 
-for (const page of ['chat']) {
-  test(`${page} internal page declares the logomark favicon asset`, () => {
+const faviconContracts = [
+  {
+    page: 'chat',
+    declaration: /<link rel="icon" type="image\/svg\+xml" href="\.\/assets\/favicon\.svg" \/>/,
+    assetPath: 'assets/favicon.svg',
+    description: 'the logomark favicon asset',
+  },
+  {
+    page: 'diffs',
+    declaration: /<link rel="icon" type="image\/png" sizes="36x36" href="\.\/assets\/favicon\.png" \/>/,
+    assetPath: 'assets/favicon.png',
+    description: 'the diffs favicon asset',
+  },
+] as const
+
+for (const { page, declaration, assetPath, description } of faviconContracts) {
+  test(`${page} internal page declares ${description}`, () => {
     const pageRoot = resolve(repoRoot, 'src/renderer/internal-pages', page)
     const html = readFileSync(resolve(pageRoot, 'index.html'), 'utf8')
 
-    assert.match(html, /<link rel="icon" type="image\/svg\+xml" href="\.\/assets\/favicon\.svg" \/>/)
-    assert.equal(existsSync(resolve(pageRoot, 'assets/favicon.svg')), true)
+    assert.match(html, declaration)
+    assert.equal(existsSync(resolve(pageRoot, assetPath)), true)
   })
 }

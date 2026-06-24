@@ -8,6 +8,7 @@ import {
   CHAT_PAGE_DONE_FAVICON_DATA_URI,
   CHAT_PAGE_STREAMING_DARK_FAVICON_DATA_URI,
   CHAT_PAGE_STREAMING_FAVICON_DATA_URI,
+  DIFFS_PAGE_FAVICON_DATA_URI,
   SOL_INTERNAL_PAGE_FAVICON_DATA_URI,
   TERMINAL_PAGE_FAVICON_DATA_URI,
   getBrowserTabFaviconsForUrl,
@@ -52,6 +53,26 @@ test('chrome webui URLs use the Sol logomark favicon when Chromium emits no favi
       [SOL_INTERNAL_PAGE_FAVICON_DATA_URI],
     )
   }
+})
+
+test('diffs page URLs use the diffs favicon asset', () => {
+  for (const url of [
+    'sol://diffs/',
+    'browser-shell://diffs/?projectPath=%2Frepo%2Fapp',
+    'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html?projectPath=%2Frepo%2Fapp',
+  ]) {
+    assert.deepEqual(
+      getBrowserTabFaviconsForUrl(
+        url,
+        ['data:image/png;base64,generic'],
+        null,
+      ),
+      [DIFFS_PAGE_FAVICON_DATA_URI],
+    )
+  }
+
+  assert.match(DIFFS_PAGE_FAVICON_DATA_URI, /^data:image\/png;base64,/)
+  assert.notEqual(DIFFS_PAGE_FAVICON_DATA_URI, SOL_INTERNAL_PAGE_FAVICON_DATA_URI)
 })
 
 test('chat streaming status swaps the tab favicon to the active agent indicator', () => {
@@ -137,6 +158,7 @@ test('sol internal page favicon can be identified for chrome theming', () => {
   assert.equal(isSolInternalPageFavicon(CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI), false)
   assert.equal(isSolInternalPageFavicon(CHAT_PAGE_DONE_FAVICON_DATA_URI), false)
   assert.equal(isSolInternalPageFavicon(TERMINAL_PAGE_FAVICON_DATA_URI), false)
+  assert.equal(isSolInternalPageFavicon(DIFFS_PAGE_FAVICON_DATA_URI), false)
   assert.equal(isSolInternalPageFavicon('https://example.com/favicon.ico'), false)
   assert.equal(isSolInternalPageFavicon(null), false)
 })
