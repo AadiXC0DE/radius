@@ -52,6 +52,18 @@ type CleanupResult = {
   keptCount: number
 }
 
+type PreparedWorktreeDeletion =
+  | {
+      success: true
+      record: BrowserShellWorkspaceRecord
+    }
+  | Extract<BrowserShellDeleteWorktreeResponse, { success: false }>
+
+export type StartedWorktreeDeletion = {
+  response: BrowserShellDeleteWorktreeResponse
+  completion?: Promise<BrowserShellDeleteWorktreeResponse>
+}
+
 class WorktreeGitError extends Error {
   readonly stdout: string
   readonly stderr: string
@@ -707,9 +719,7 @@ export async function createSolWorktree(
   }
 }
 
-export async function deleteSolWorktree(
-  request: BrowserShellDeleteWorktreeRequest,
-): Promise<BrowserShellDeleteWorktreeResponse> {
+function prepareSolWorktreeDeletion(request: BrowserShellDeleteWorktreeRequest): PreparedWorktreeDeletion {
   const record = findWorktreeRecord(request)
   if (!record) {
     return { success: false, error: 'Worktree was not found.', errorType: 'not-found' }
@@ -722,10 +732,18 @@ export async function deleteSolWorktree(
   }
 
   upsertWorktreeRecord(withWorktreeStatus(record, 'deleting', null))
+  return { success: true, record }
+}
+
+async function finishSolWorktreeDeletion(
+  record: BrowserShellWorkspaceRecord,
+): Promise<BrowserShellDeleteWorktreeResponse> {
   try {
     await removeWorktreeFromGit(record)
     removeWorktreeRecord(record.id)
-    forgetNewbornWorktree(record.worktree.path)
+    if (record.worktree?.path) {
+      forgetNewbornWorktree(record.worktree.path)
+    }
     return { success: true, workspaceId: record.id }
   } catch (error) {
     upsertWorktreeRecord(withWorktreeStatus(record, 'failed', getErrorMessage(error)))
@@ -735,6 +753,28 @@ export async function deleteSolWorktree(
       errorType: 'git-command-failed',
     }
   }
+}
+
+export function startDeletingSolWorktree(
+  request: BrowserShellDeleteWorktreeRequest,
+): StartedWorktreeDeletion {
+  const prepared = prepareSolWorktreeDeletion(request)
+  if (!prepared.success) {
+    return { response: prepared }
+  }
+
+  return {
+    response: { success: true, workspaceId: prepared.record.id },
+    completion: finishSolWorktreeDeletion(prepared.record),
+  }
+}
+
+export async function deleteSolWorktree(
+  request: BrowserShellDeleteWorktreeRequest,
+): Promise<BrowserShellDeleteWorktreeResponse> {
+  const deletion = startDeletingSolWorktree(request)
+  if (!deletion.response.success) return deletion.response
+  return deletion.completion ?? deletion.response
 }
 
 export async function cleanupSolWorktrees(options: CleanupOptions = {}): Promise<CleanupResult> {

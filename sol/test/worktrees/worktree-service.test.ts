@@ -19,6 +19,7 @@ import {
   createSolWorktree,
   deleteSolWorktree,
   listSolWorktrees,
+  startDeletingSolWorktree,
 } from '../../src/main/features/worktrees/worktree-service.ts'
 
 const GIT_ENV = {
@@ -317,6 +318,38 @@ test('delete removes a Sol-managed Git worktree and its metadata', async () => {
 
       const deleteResponse = await deleteSolWorktree({ workspaceId: response.workspace.id })
       assert.equal(deleteResponse.success, true)
+      assert.equal(existsSync(worktreePath), false)
+      assert.equal(listSolWorktrees().worktrees.length, 0)
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
+
+test('startDeletingSolWorktree returns after queuing deletion and exposes completion', async () => {
+  await withSolHome('start-delete', async () => {
+    const repoPath = createRepo('start-delete')
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'base\n')
+      commitAll(repoPath, 'initial commit')
+
+      const response = await createSolWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Delete In Background',
+        startingState: 'head',
+      })
+      assert.equal(response.success, true)
+      if (!response.success) return
+
+      const worktreePath = response.workspace.worktree?.path
+      assert.ok(worktreePath)
+
+      const deletion = startDeletingSolWorktree({ workspaceId: response.workspace.id })
+      assert.equal(deletion.response.success, true)
+      assert.ok(deletion.completion)
+
+      const completion = await deletion.completion
+      assert.equal(completion.success, true)
       assert.equal(existsSync(worktreePath), false)
       assert.equal(listSolWorktrees().worktrees.length, 0)
     } finally {

@@ -105,6 +105,56 @@ test('recent workspace list includes durable worktree metadata even before expli
   })
 })
 
+test('recent workspace list hides worktrees while deletion is in progress', async () => {
+  await withSolHome('hide-deleting-worktree', (solHome) => {
+    const readyRoot = path.join(solHome, 'worktrees', 'ready1234', 'inspector')
+    const deletingRoot = path.join(solHome, 'worktrees', 'deleting1234', 'inspector')
+    const readyWorkspace: BrowserShellWorkspaceRecord = {
+      id: `worktree:${encodeURIComponent(readyRoot)}`,
+      kind: 'worktree',
+      rootPath: readyRoot,
+      label: 'Ready Worktree',
+      createdAt: 10,
+      lastUsedAt: 20,
+      updatedAt: 30,
+      worktree: {
+        path: readyRoot,
+        gitRoot: '/Users/example/inspector',
+        managedBy: 'sol',
+        createdBy: 'sol',
+        status: 'ready',
+      },
+    }
+    const deletingWorkspace: BrowserShellWorkspaceRecord = {
+      id: `worktree:${encodeURIComponent(deletingRoot)}`,
+      kind: 'worktree',
+      rootPath: deletingRoot,
+      label: 'Deleting Worktree',
+      createdAt: 40,
+      lastUsedAt: 50,
+      updatedAt: 60,
+      worktree: {
+        path: deletingRoot,
+        gitRoot: '/Users/example/inspector',
+        managedBy: 'sol',
+        createdBy: 'sol',
+        status: 'deleting',
+      },
+    }
+    writeWorktreeMetadata(solHome, [readyWorkspace, deletingWorkspace])
+    recordRecentWorkspaceOpen({
+      path: deletingRoot,
+      name: 'Deleting Worktree',
+      lastOpened: 100,
+      kind: 'worktree',
+      workspaceId: deletingWorkspace.id,
+    })
+
+    const response = listRecentWorkspaces()
+    assert.deepEqual(response.recentWorkspaces.map((entry) => entry.path), [readyRoot])
+  })
+})
+
 test('recording a worktree open updates worktree last-used metadata', async () => {
   await withSolHome('touch-worktree', (solHome) => {
     const worktreeRoot = path.join(solHome, 'worktrees', 'abcd1234', 'inspector')
