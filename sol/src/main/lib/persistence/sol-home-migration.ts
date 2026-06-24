@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import {
   existsSync,
@@ -11,6 +12,10 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 
 import { writeUtf8Atomic } from '../encoding/safe-utf8.ts'
+import {
+  openSqliteDatabase,
+  type SqliteDatabaseLike,
+} from './sqlite-database.ts'
 
 const SOL_HOME_DIR_NAME = '.sol'
 const LEGACY_SOL_BROWSER_HOME_DIR_NAME = '.sol-browser'
@@ -27,6 +32,10 @@ const SOL_HOME_DATA_ENTRIES = new Set([
 
 type JsonObject = { [key: string]: JsonValue }
 type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject
+type SqliteRow = Record<string, unknown>
+
+const AGENT_CHAT_DB_NAME = 'agent-chat.sqlite'
+const MEMORY_STAGE1_JOB_KIND = 'memory_stage1'
 
 function isDirectory(candidate: string): boolean {
   try {
@@ -117,6 +126,11 @@ function isEncodedPathBoundaryAfter(value: string, index: number): boolean {
   return index >= value.length || value.slice(index, index + 3).toLowerCase() === '%2f'
 }
 
+function isPathInsideDirectory(parent: string, candidate: string): boolean {
+  const relative = path.relative(parent, candidate)
+  return relative === '' || (relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative))
+}
+
 function replaceSolHomeReferences(value: JsonValue, legacyHome: string, solHome: string): {
   changed: boolean
   value: JsonValue
@@ -158,6 +172,10 @@ function replaceSolHomeReferences(value: JsonValue, legacyHome: string, solHome:
   return { changed: false, value }
 }
 
+function replaceSolHomeStringReference(value: string, legacyHome: string, solHome: string): string {
+  return replaceSolHomeReferences(value, legacyHome, solHome).value as string
+}
+
 function rewriteJsonPathReferences(filePath: string, legacyHome: string, solHome: string): void {
   if (!existsSync(filePath)) return
 
@@ -182,6 +200,210 @@ function rewriteSolHomeMetadataReferences(solHome: string, legacyHome: string): 
       if (!entry.isFile() || (!entry.name.endsWith('.json') && !entry.name.endsWith('.json.bak'))) continue
       rewriteJsonPathReferences(path.join(dir, entry.name), legacyHome, solHome)
     }
+  }
+}
+
+function chatHistoryHashPart(value: string): string {
+  return createHash('sha256').update(value).digest('hex').slice(0, 24)
+}
+
+function hasSqliteTable(db: SqliteDatabaseLike, table: string): boolean {
+  return Boolean(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table))
+}
+
+function hasSqliteColumn(db: SqliteDatabaseLike, table: string, column: string): boolean {
+  return db.prepare(`PRAGMA table_info(${table})`).all()
+    .some((row) => typeof (row as { name?: unknown }).name === 'string' && (row as { name: string }).name === column)
+}
+
+function sqliteText(row: SqliteRow, column: string): string {
+  const value = row[column]
+  return typeof value === 'string' ? value : ''
+}
+
+function updateSqliteTextColumns(
+  db: SqliteDatabaseLike,
+  table: string,
+  columns: string[],
+  legacyHome: string,
+  solHome: string,
+): void {
+  if (!hasSqliteTable(db, table)) return
+  const existingColumns = columns.filter((column) => hasSqliteColumn(db, table, column))
+  if (existingColumns.length === 0) return
+
+  const rows = db.prepare(`SELECT rowid, ${existingColumns.join(', ')} FROM ${table}`).all() as SqliteRow[]
+  const update = db.prepare(`
+    UPDATE ${table}
+    SET ${existingColumns.map((column) => `${column} = ?`).join(', ')}
+    WHERE rowid = ?
+  `)
+
+  for (const row of rows) {
+    let changed = false
+    const values = existingColumns.map((column) => {
+      const previous = row[column]
+      if (typeof previous !== 'string') return previous ?? null
+      const next = replaceSolHomeStringReference(previous, legacyHome, solHome)
+      changed ||= next !== previous
+      return next
+    })
+    if (changed) update.run(...values, row.rowid)
+  }
+}
+
+function rewriteAgentChatSessionReferences(
+  db: SqliteDatabaseLike,
+  legacyHome: string,
+  solHome: string,
+): void {
+  if (!hasSqliteTable(db, 'chat_sessions')) return
+  const rows = db.prepare(`
+    SELECT rowid, scope_hash, session_hash, scope_id, session_id, persistence_root_path
+    FROM chat_sessions
+  `).all() as SqliteRow[]
+
+  const updateSession = db.prepare(`
+    UPDATE chat_sessions
+    SET scope_hash = ?,
+        scope_id = ?,
+        persistence_root_path = ?
+    WHERE rowid = ?
+  `)
+  const updateMessages = hasSqliteTable(db, 'chat_messages')
+    ? db.prepare('UPDATE chat_messages SET scope_hash = ? WHERE scope_hash = ? AND session_hash = ?')
+    : null
+  const updateMemoryJobs = hasSqliteTable(db, 'memory_jobs')
+    ? db.prepare('UPDATE memory_jobs SET job_key = ? WHERE kind = ? AND job_key = ?')
+    : null
+
+  for (const row of rows) {
+    const previousScopeHash = sqliteText(row, 'scope_hash')
+    const sessionHash = sqliteText(row, 'session_hash')
+    const previousScopeId = sqliteText(row, 'scope_id')
+    const previousPersistenceRootPath = sqliteText(row, 'persistence_root_path')
+    const nextPersistenceRootPath = replaceSolHomeStringReference(previousPersistenceRootPath, legacyHome, solHome)
+    const nextScopeId = replaceSolHomeStringReference(previousScopeId, legacyHome, solHome)
+    const nextScopeHash = nextPersistenceRootPath === previousPersistenceRootPath
+      ? previousScopeHash
+      : chatHistoryHashPart(nextPersistenceRootPath)
+
+    if (
+      nextScopeHash === previousScopeHash
+      && nextScopeId === previousScopeId
+      && nextPersistenceRootPath === previousPersistenceRootPath
+    ) {
+      continue
+    }
+
+    const previousThreadId = `${previousScopeHash}:${sessionHash}`
+    const nextThreadId = `${nextScopeHash}:${sessionHash}`
+    updateMessages?.run(nextScopeHash, previousScopeHash, sessionHash)
+    updateSqliteMemoryStage1RowsForThread(
+      db,
+      {
+        previousThreadId,
+        nextThreadId,
+        previousScopeHash,
+        nextScopeHash,
+        sessionHash,
+        nextScopeId,
+        nextPersistenceRootPath,
+      },
+      legacyHome,
+      solHome,
+    )
+    updateMemoryJobs?.run(nextThreadId, MEMORY_STAGE1_JOB_KIND, previousThreadId)
+    updateSession.run(nextScopeHash, nextScopeId, nextPersistenceRootPath, row.rowid)
+  }
+}
+
+function updateSqliteMemoryStage1RowsForThread(
+  db: SqliteDatabaseLike,
+  input: {
+    previousThreadId: string
+    nextThreadId: string
+    previousScopeHash: string
+    nextScopeHash: string
+    sessionHash: string
+    nextScopeId: string
+    nextPersistenceRootPath: string
+  },
+  legacyHome: string,
+  solHome: string,
+): void {
+  if (!hasSqliteTable(db, 'memory_stage1_outputs')) return
+  const rows = db.prepare(`
+    SELECT rowid, rollout_path, cwd
+    FROM memory_stage1_outputs
+    WHERE thread_id = ? OR (scope_hash = ? AND session_hash = ?)
+  `).all(input.previousThreadId, input.previousScopeHash, input.sessionHash) as SqliteRow[]
+  if (rows.length === 0) return
+
+  const update = db.prepare(`
+    UPDATE memory_stage1_outputs
+    SET thread_id = ?,
+        scope_hash = ?,
+        scope_id = ?,
+        persistence_root_path = ?,
+        rollout_path = ?,
+        cwd = ?
+    WHERE rowid = ?
+  `)
+
+  for (const row of rows) {
+    update.run(
+      input.nextThreadId,
+      input.nextScopeHash,
+      input.nextScopeId,
+      input.nextPersistenceRootPath,
+      replaceSolHomeStringReference(sqliteText(row, 'rollout_path'), legacyHome, solHome),
+      replaceSolHomeStringReference(sqliteText(row, 'cwd'), legacyHome, solHome),
+      row.rowid,
+    )
+  }
+}
+
+function rewriteAgentChatSqliteReferences(solHome: string, legacyHome: string): void {
+  const dbPath = path.join(solHome, 'state', AGENT_CHAT_DB_NAME)
+  if (!existsSync(dbPath)) return
+
+  try {
+    const db = openSqliteDatabase({ dbPath })
+    db.exec('PRAGMA foreign_keys = OFF')
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      rewriteAgentChatSessionReferences(db, legacyHome, solHome)
+      updateSqliteTextColumns(db, 'chat_conversations', [
+        'scope_id',
+        'persistence_root_path',
+        'project_path',
+      ], legacyHome, solHome)
+      updateSqliteTextColumns(db, 'turn_file_changes', ['project_path'], legacyHome, solHome)
+      updateSqliteTextColumns(db, 'memory_stage1_outputs', [
+        'scope_id',
+        'persistence_root_path',
+        'rollout_path',
+        'cwd',
+      ], legacyHome, solHome)
+      db.exec('COMMIT')
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK')
+      } catch {
+        // Preserve the migration rewrite failure.
+      }
+      throw error
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON')
+    }
+  } catch (error) {
+    console.warn('[sol-home-migration] failed to rewrite chat SQLite path references', {
+      dbPath,
+      legacyHome,
+      solHome,
+      error,
+    })
   }
 }
 
@@ -214,10 +436,10 @@ function collectMovedWorktreePathsFromFile(filePath: string, solHome: string): s
     if (!Array.isArray(parsed)) return []
 
     for (const record of parsed) {
-      if (typeof record.rootPath === 'string' && record.rootPath.startsWith(solHome)) {
+      if (typeof record.rootPath === 'string' && isPathInsideDirectory(solHome, record.rootPath)) {
         paths.add(record.rootPath)
       }
-      if (typeof record.worktree?.path === 'string' && record.worktree.path.startsWith(solHome)) {
+      if (typeof record.worktree?.path === 'string' && isPathInsideDirectory(solHome, record.worktree.path)) {
         paths.add(record.worktree.path)
       }
     }
@@ -277,6 +499,16 @@ function finishMigratedSolHome(solHome: string, legacyHome: string): string {
     rewriteSolHomeMetadataReferences(solHome, legacyHome)
   } catch (error) {
     console.warn('[sol-home-migration] migrated Sol home, but failed to rewrite all path references', {
+      legacyHome,
+      solHome,
+      error,
+    })
+  }
+
+  try {
+    rewriteAgentChatSqliteReferences(solHome, legacyHome)
+  } catch (error) {
+    console.warn('[sol-home-migration] migrated Sol home, but failed to rewrite chat SQLite references', {
       legacyHome,
       solHome,
       error,

@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
@@ -17,6 +18,10 @@ import path, { join } from 'node:path'
 import {
   _migrateDefaultSolHomeForTests,
 } from '../../src/main/lib/persistence/sol-home-migration.ts'
+import {
+  ensureAgentChatSchema,
+  openAgentChatDatabase,
+} from '../../src/main/lib/chat/chat-sqlite.ts'
 import {
   expandSolBrowserHomePath,
   solBrowserHome,
@@ -96,6 +101,10 @@ function readLinkedGitDir(worktreePath: string): string {
   const match = /^gitdir:\s*(.+)$/i.exec(gitFile)
   assert.ok(match)
   return path.resolve(worktreePath, match[1].trim())
+}
+
+function chatHistoryHashPart(value: string): string {
+  return createHash('sha256').update(value).digest('hex').slice(0, 24)
 }
 
 test('memory filesystem artifacts live under the Sol user-root config folder', () => {
@@ -310,9 +319,35 @@ test('default Sol home only rewrites paths inside the legacy home', () => {
   const legacyWorktreePath = join(legacyHome, 'worktrees', 'abc123', 'inspector')
   const solWorktreePath = join(solHome, 'worktrees', 'abc123', 'inspector')
   const externalSiblingPath = join(root, '.sol-browser-backup', 'repo')
+  const fakeBin = join(root, 'bin')
+  const fakeGitLog = join(root, 'git-repair.log')
+  const previousPath = process.env.PATH
 
   try {
     mkdirSync(legacyWorktreePath, { recursive: true })
+    mkdirSync(fakeBin, { recursive: true })
+    const fakeGitPath = join(fakeBin, 'git')
+    writeFileSync(fakeGitPath, `#!/bin/sh\nprintf '%s\\n' "$@" >> ${JSON.stringify(fakeGitLog)}\nexit 0\n`, 'utf8')
+    chmodSync(fakeGitPath, 0o755)
+    process.env.PATH = `${fakeBin}${path.delimiter}${previousPath ?? ''}`
+
+    const externalGitDir = join(root, 'external-gitdir')
+    mkdirSync(externalSiblingPath, { recursive: true })
+    mkdirSync(externalGitDir, { recursive: true })
+    writeFileSync(join(externalSiblingPath, '.git'), `gitdir: ${externalGitDir}\n`, 'utf8')
+    writeFileSync(join(externalGitDir, 'commondir'), '.\n', 'utf8')
+
+    writeJson(join(legacyHome, 'worktrees', 'worktrees.json'), [
+      {
+        id: `project:${encodeURIComponent(externalSiblingPath)}`,
+        kind: 'project',
+        rootPath: externalSiblingPath,
+        worktree: {
+          path: externalSiblingPath,
+          managedBy: 'external',
+        },
+      },
+    ])
     writeJson(join(legacyHome, 'state', 'recent-workspaces.json'), {
       version: 1,
       recentWorkspaces: [
@@ -339,6 +374,173 @@ test('default Sol home only rewrites paths inside the legacy home', () => {
     assert.equal(recent.recentWorkspaces[0].workspaceId, `worktree:${encodeURIComponent(solWorktreePath)}`)
     assert.equal(recent.recentWorkspaces[1].path, externalSiblingPath)
     assert.equal(recent.recentWorkspaces[1].workspaceId, `project:${encodeURIComponent(externalSiblingPath)}`)
+    assert.equal(existsSync(fakeGitLog), false)
+  } finally {
+    restoreEnv('PATH', previousPath)
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('default Sol home rewrites moved chat SQLite path references', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sol-home-sqlite-paths-'))
+  const legacyHome = join(root, '.sol-browser')
+  const solHome = join(root, '.sol')
+  const legacyWorktreePath = join(legacyHome, 'worktrees', 'abc123', 'inspector')
+  const solWorktreePath = join(solHome, 'worktrees', 'abc123', 'inspector')
+  const externalSiblingPath = join(root, '.sol-browser-backup', 'repo')
+  const sessionId = 'session-1'
+  const legacyScopeHash = chatHistoryHashPart(legacyWorktreePath)
+  const solScopeHash = chatHistoryHashPart(solWorktreePath)
+  const sessionHash = chatHistoryHashPart(sessionId)
+  const legacyThreadId = `${legacyScopeHash}:${sessionHash}`
+  const solThreadId = `${solScopeHash}:${sessionHash}`
+
+  try {
+    mkdirSync(join(legacyHome, 'state'), { recursive: true })
+    const db = openAgentChatDatabase({ dbPath: join(legacyHome, 'state', 'agent-chat.sqlite') })
+    ensureAgentChatSchema(db)
+    db.prepare(`
+      INSERT INTO chat_sessions (
+        scope_hash, session_hash, scope_id, session_id, persistence_root_path,
+        updated_at, created_at, memory_mode
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      legacyScopeHash,
+      sessionHash,
+      `scope:project:${legacyWorktreePath}`,
+      sessionId,
+      legacyWorktreePath,
+      2,
+      1,
+      'enabled',
+    )
+    db.prepare(`
+      INSERT INTO chat_messages (
+        scope_hash, session_hash, ordinal, message_id, role, message_json
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(legacyScopeHash, sessionHash, 0, 'message-1', 'user', '{"role":"user"}')
+    db.prepare(`
+      INSERT INTO chat_conversations (
+        conversation_id, session_id, scope_id, persistence_root_path, label,
+        preview, created_at, updated_at, last_used_at, workspace_kind, project_path
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      'conversation-1',
+      sessionId,
+      `scope:project:${legacyWorktreePath}`,
+      legacyWorktreePath,
+      'Moved Chat',
+      '',
+      1,
+      2,
+      2,
+      'project',
+      legacyWorktreePath,
+    )
+    db.prepare(`
+      INSERT INTO turn_file_changes (
+        turn_id, seq, event_id, run_id, project_path, path, status, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('turn-1', 0, 'event-1', 'run-1', legacyWorktreePath, 'file.ts', 'modified', 1)
+    db.prepare(`
+      INSERT INTO turn_file_changes (
+        turn_id, seq, event_id, run_id, project_path, path, status, created_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('turn-1', 1, 'event-2', 'run-1', externalSiblingPath, 'external.ts', 'modified', 1)
+    db.prepare(`
+      INSERT INTO memory_stage1_outputs (
+        thread_id, scope_hash, session_hash, scope_id, session_id,
+        persistence_root_path, rollout_path, source_updated_at, raw_memory,
+        rollout_summary, cwd, generated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      legacyThreadId,
+      legacyScopeHash,
+      sessionHash,
+      `scope:project:${legacyWorktreePath}`,
+      sessionId,
+      legacyWorktreePath,
+      join(legacyHome, 'memory-rollouts', 'rollout.jsonl'),
+      2,
+      'memory',
+      'summary',
+      legacyWorktreePath,
+      3,
+    )
+    db.prepare(`
+      INSERT INTO memory_jobs (kind, job_key, status, retry_remaining)
+      VALUES (?, ?, ?, ?)
+    `).run('memory_stage1', legacyThreadId, 'done', 3)
+
+    assert.equal(_migrateDefaultSolHomeForTests(root), solHome)
+
+    const migratedDb = openAgentChatDatabase({ dbPath: join(solHome, 'state', 'agent-chat.sqlite') })
+    const session = migratedDb.prepare(`
+      SELECT scope_id, persistence_root_path
+      FROM chat_sessions
+      WHERE scope_hash = ? AND session_hash = ?
+    `).get(solScopeHash, sessionHash) as { scope_id: string; persistence_root_path: string } | undefined
+    assert.equal(session?.scope_id, `scope:project:${solWorktreePath}`)
+    assert.equal(session?.persistence_root_path, solWorktreePath)
+    assert.equal(
+      (migratedDb.prepare(`
+        SELECT count(*) AS count
+        FROM chat_messages
+        WHERE scope_hash = ? AND session_hash = ?
+      `).get(solScopeHash, sessionHash) as { count: number }).count,
+      1,
+    )
+
+    const conversation = migratedDb.prepare(`
+      SELECT scope_id, persistence_root_path, project_path
+      FROM chat_conversations
+      WHERE conversation_id = ?
+    `).get('conversation-1') as {
+      scope_id: string
+      persistence_root_path: string
+      project_path: string
+    } | undefined
+    assert.equal(conversation?.scope_id, `scope:project:${solWorktreePath}`)
+    assert.equal(conversation?.persistence_root_path, solWorktreePath)
+    assert.equal(conversation?.project_path, solWorktreePath)
+    assert.equal(
+      (migratedDb.prepare('SELECT project_path FROM turn_file_changes WHERE event_id = ?')
+        .get('event-1') as { project_path: string }).project_path,
+      solWorktreePath,
+    )
+    assert.equal(
+      (migratedDb.prepare('SELECT project_path FROM turn_file_changes WHERE event_id = ?')
+        .get('event-2') as { project_path: string }).project_path,
+      externalSiblingPath,
+    )
+
+    const memoryOutput = migratedDb.prepare(`
+      SELECT scope_hash, scope_id, persistence_root_path, rollout_path, cwd
+      FROM memory_stage1_outputs
+      WHERE thread_id = ?
+    `).get(solThreadId) as {
+      scope_hash: string
+      scope_id: string
+      persistence_root_path: string
+      rollout_path: string
+      cwd: string
+    } | undefined
+    assert.equal(memoryOutput?.scope_hash, solScopeHash)
+    assert.equal(memoryOutput?.scope_id, `scope:project:${solWorktreePath}`)
+    assert.equal(memoryOutput?.persistence_root_path, solWorktreePath)
+    assert.equal(memoryOutput?.rollout_path, join(solHome, 'memory-rollouts', 'rollout.jsonl'))
+    assert.equal(memoryOutput?.cwd, solWorktreePath)
+    assert.equal(
+      (migratedDb.prepare('SELECT count(*) AS count FROM memory_jobs WHERE job_key = ?')
+        .get(solThreadId) as { count: number }).count,
+      1,
+    )
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
