@@ -1,0 +1,209 @@
+import { execFileSync } from 'node:child_process'
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  statSync,
+} from 'node:fs'
+import { homedir } from 'node:os'
+import path from 'node:path'
+
+import { writeUtf8Atomic } from '../encoding/safe-utf8.ts'
+
+const SOL_HOME_DIR_NAME = '.sol'
+const LEGACY_SOL_BROWSER_HOME_DIR_NAME = '.sol-browser'
+
+type JsonObject = { [key: string]: JsonValue }
+type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject
+
+function isDirectory(candidate: string): boolean {
+  try {
+    return statSync(candidate).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function replaceAll(value: string, from: string, to: string): string {
+  return from ? value.split(from).join(to) : value
+}
+
+function replaceSolHomeReferences(value: JsonValue, legacyHome: string, solHome: string): {
+  changed: boolean
+  value: JsonValue
+} {
+  const encodedLegacyHome = encodeURIComponent(legacyHome)
+  const encodedSolHome = encodeURIComponent(solHome)
+
+  if (typeof value === 'string') {
+    const next = replaceAll(
+      replaceAll(value, legacyHome, solHome),
+      encodedLegacyHome,
+      encodedSolHome,
+    )
+    return { changed: next !== value, value: next }
+  }
+
+  if (Array.isArray(value)) {
+    let changed = false
+    const next = value.map((item) => {
+      const replacement = replaceSolHomeReferences(item, legacyHome, solHome)
+      changed ||= replacement.changed
+      return replacement.value
+    })
+    return { changed, value: next }
+  }
+
+  if (value && typeof value === 'object') {
+    let changed = false
+    const next: JsonObject = {}
+    for (const [key, item] of Object.entries(value)) {
+      const replacement = replaceSolHomeReferences(item, legacyHome, solHome)
+      changed ||= replacement.changed
+      next[key] = replacement.value
+    }
+    return { changed, value: next }
+  }
+
+  return { changed: false, value }
+}
+
+function rewriteJsonPathReferences(filePath: string, legacyHome: string, solHome: string): void {
+  if (!existsSync(filePath)) return
+
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as JsonValue
+    const replacement = replaceSolHomeReferences(parsed, legacyHome, solHome)
+    if (replacement.changed) {
+      writeUtf8Atomic(filePath, `${JSON.stringify(replacement.value, null, 2)}\n`)
+    }
+  } catch (error) {
+    console.warn('[sol-home-migration] failed to rewrite persisted path references', {
+      filePath,
+      error,
+    })
+  }
+}
+
+function rewriteSolHomeMetadataReferences(solHome: string, legacyHome: string): void {
+  for (const dir of [path.join(solHome, 'state'), path.join(solHome, 'worktrees')]) {
+    if (!isDirectory(dir)) continue
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || (!entry.name.endsWith('.json') && !entry.name.endsWith('.json.bak'))) continue
+      rewriteJsonPathReferences(path.join(dir, entry.name), legacyHome, solHome)
+    }
+  }
+}
+
+function readLinkedWorktreeCommonGitDir(worktreePath: string): string | null {
+  try {
+    const gitFilePath = path.join(worktreePath, '.git')
+    if (!statSync(gitFilePath).isFile()) return null
+
+    const gitFile = readFileSync(gitFilePath, 'utf8').trim()
+    const gitDirMatch = /^gitdir:\s*(.+)$/i.exec(gitFile)
+    if (!gitDirMatch) return null
+
+    const gitDir = path.resolve(worktreePath, gitDirMatch[1].trim())
+    const commonDir = readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()
+    return path.resolve(gitDir, commonDir)
+  } catch {
+    return null
+  }
+}
+
+function collectMovedWorktreePathsFromFile(filePath: string, solHome: string): string[] {
+  const paths = new Set<string>()
+  if (!existsSync(filePath)) return []
+
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as Array<{
+      rootPath?: unknown
+      worktree?: { path?: unknown }
+    }>
+    if (!Array.isArray(parsed)) return []
+
+    for (const record of parsed) {
+      if (typeof record.rootPath === 'string' && record.rootPath.startsWith(solHome)) {
+        paths.add(record.rootPath)
+      }
+      if (typeof record.worktree?.path === 'string' && record.worktree.path.startsWith(solHome)) {
+        paths.add(record.worktree.path)
+      }
+    }
+  } catch (error) {
+    console.warn('[sol-home-migration] failed to read Sol worktree metadata', {
+      filePath,
+      error,
+    })
+  }
+
+  return [...paths]
+}
+
+function collectMovedWorktreePaths(solHome: string): string[] {
+  const metadataPath = path.join(solHome, 'worktrees', 'worktrees.json')
+  const metadataBackupPath = `${metadataPath}.bak`
+  const paths = new Set<string>()
+
+  for (const worktreePath of collectMovedWorktreePathsFromFile(metadataPath, solHome)) {
+    paths.add(worktreePath)
+  }
+  for (const worktreePath of collectMovedWorktreePathsFromFile(metadataBackupPath, solHome)) {
+    paths.add(worktreePath)
+  }
+
+  return [...paths]
+}
+
+function repairMovedSolWorktrees(solHome: string): void {
+  const worktreesByGitDir = new Map<string, string[]>()
+
+  for (const worktreePath of collectMovedWorktreePaths(solHome)) {
+    const commonGitDir = readLinkedWorktreeCommonGitDir(worktreePath)
+    if (!commonGitDir) continue
+    const paths = worktreesByGitDir.get(commonGitDir) ?? []
+    paths.push(worktreePath)
+    worktreesByGitDir.set(commonGitDir, paths)
+  }
+
+  for (const [commonGitDir, worktreePaths] of worktreesByGitDir) {
+    try {
+      execFileSync('git', ['--git-dir', commonGitDir, 'worktree', 'repair', ...worktreePaths], {
+        stdio: 'ignore',
+      })
+    } catch (error) {
+      console.warn('[sol-home-migration] failed to repair moved Sol worktrees', {
+        commonGitDir,
+        worktreePaths,
+        error,
+      })
+    }
+  }
+}
+
+export function migrateDefaultSolHome(userHome = homedir()): string {
+  const solHome = path.join(userHome, SOL_HOME_DIR_NAME)
+  const legacyHome = path.join(userHome, LEGACY_SOL_BROWSER_HOME_DIR_NAME)
+
+  if (existsSync(solHome) || !isDirectory(legacyHome)) return solHome
+
+  try {
+    renameSync(legacyHome, solHome)
+    rewriteSolHomeMetadataReferences(solHome, legacyHome)
+    repairMovedSolWorktrees(solHome)
+    return solHome
+  } catch (error) {
+    console.warn('[sol-home-migration] failed to migrate legacy Sol home; continuing with legacy path', {
+      legacyHome,
+      solHome,
+      error,
+    })
+    return legacyHome
+  }
+}
+
+export function _migrateDefaultSolHomeForTests(userHome: string): string {
+  return migrateDefaultSolHome(userHome)
+}
