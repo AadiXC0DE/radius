@@ -1325,15 +1325,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const queueContent = React.useCallback(async (content: { text: string; html: string }) => {
     const inputText = content.text.trim()
-    if (!inputText) {
-      debugChatSend('internal-page:queue-empty', {
-        chatId: resolvedChatId,
-        isStreaming,
-        queuedCount: queuedMessages.length,
-        htmlLength: content.html.trim().length,
-      })
-      return
-    }
+    if (!inputText) return
 
     const mentionContexts = getMentionContexts()
     let imageAttachments: ChatAttachment[]
@@ -1350,16 +1342,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
     const displayText = inputText || attachmentNote || 'Attachment'
     const queuedId = `queued-${Date.now()}-${++queuedMessageIdRef.current}`
-    debugChatSend('internal-page:queue-message-added', {
-      chatId: resolvedChatId,
-      queuedId,
-      isStreaming,
-      queuedCountBefore: queuedMessages.length,
-      textLength: inputText.length,
-      hasHtml: Boolean(content.html.trim()),
-      mentionContextCount: mentionContexts.length,
-      imageAttachmentCount: imageAttachments.length,
-    })
     setQueuedMessages((current) => [
       ...current,
       {
@@ -1378,24 +1360,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const steerContent = React.useCallback(async (content: { text: string; html: string }) => {
     const trimmed = content.text.trim()
-    if (!trimmed || !resolvedChatId) {
-      warnChatSend('internal-page:steer-blocked', {
-        chatId: resolvedChatId,
-        reason: !trimmed ? 'empty-text' : 'missing-chat-id',
-        isStreaming,
-        queuedCount: queuedMessages.length,
-      })
-      return
-    }
+    if (!trimmed || !resolvedChatId) return
 
     if (isStreaming && !canSteerActiveTurn) {
-      debugChatSend('internal-page:steer-queued-settling-turn', {
-        chatId: resolvedChatId,
-        queuedCount: queuedMessages.length,
-        agentRunCount: surfaceAgentRuns.length,
-        textLength: trimmed.length,
-        htmlLength: content.html.trim().length,
-      })
+      // Turn is settling — queue instead of steering so it drains as the next turn.
       await queueContent(content)
       return
     }
@@ -1417,16 +1385,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const mentionContexts = getMentionContexts()
     const tabAttachments = buildTabAttachments(mentionContexts)
     const clientMessageId = createClientMessageId()
-    debugChatSend('internal-page:steer-post-command', {
-      chatId: resolvedChatId,
-      clientMessageId,
-      isStreaming,
-      textLength: combinedMessage.length,
-      hasHtml: Boolean(content.html.trim()),
-      mentionContextCount: mentionContexts.length,
-      imageAttachmentCount: liveAttachments.length,
-      tabAttachmentCount: tabAttachments.length,
-    })
     // Optimistically render the steer bubble inline in the active turn so it
     // shows the instant you steer — parity with the send path. Without this the
     // bubble only appears after the host injects it and streams the notice back,
@@ -1512,15 +1470,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const next = queuedMessages[0]
     if (!next || drainingQueuedMessageRef.current) return
     drainingQueuedMessageRef.current = next.id
-    debugChatSend('internal-page:queued-drain-start', {
-      chatId: resolvedChatId,
-      queuedId: next.id,
-      queuedCountBefore: queuedMessages.length,
-      textLength: next.inputText.length,
-      hasHtml: Boolean(next.html.trim()),
-      mentionContextCount: next.mentionContexts.length,
-      imageAttachmentCount: next.imageAttachments.length,
-    })
     setQueuedMessages((current) => current[0]?.id === next.id ? current.slice(1) : current)
     void submitContent(
       { text: next.inputText, html: next.html },
@@ -1530,20 +1479,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       },
     )
       .then((sent) => {
-        debugChatSend('internal-page:queued-drain-result', {
-          chatId: resolvedChatId,
-          queuedId: next.id,
-          sent,
-        })
         if (sent) return
         restoreQueuedMessageAfterFailedDrain(next)
       })
-      .catch((error) => {
-        warnChatSend('internal-page:queued-drain-error', {
-          chatId: resolvedChatId,
-          queuedId: next.id,
-          message: error instanceof Error ? error.message : String(error),
-        })
+      .catch(() => {
         restoreQueuedMessageAfterFailedDrain(next)
       })
   }, [isStreaming, queuedMessages, resolvedChatId, restoreQueuedMessageAfterFailedDrain, submitContent])
@@ -1712,32 +1651,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       },
       onSteer: (id: string) => {
         const queued = queuedMessages.find((message) => message.id === id)
-        if (!queued) {
-          warnChatSend('internal-page:queued-steer-missing', {
-            chatId: resolvedChatId,
-            queuedId: id,
-            queuedCount: queuedMessages.length,
-            isStreaming,
-          })
-          return
-        }
-        debugChatSend('internal-page:queued-steer-requested', {
-          chatId: resolvedChatId,
-          queuedId: id,
-          queuedCountBefore: queuedMessages.length,
-          isStreaming,
-          textLength: queued.inputText.length,
-          hasHtml: Boolean(queued.html.trim()),
-          mentionContextCount: queued.mentionContexts.length,
-          imageAttachmentCount: queued.imageAttachments.length,
-        })
+        if (!queued) return
         if (isStreaming && !canSteerActiveTurn) {
-          debugChatSend('internal-page:queued-steer-deferred-settling-turn', {
-            chatId: resolvedChatId,
-            queuedId: id,
-            queuedCount: queuedMessages.length,
-            agentRunCount: surfaceAgentRuns.length,
-          })
+          // Turn is settling — leave it queued to drain as the next turn.
           return
         }
         setQueuedMessages((current) => current.filter((message) => message.id !== id))
@@ -1748,45 +1664,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
               mentionContexts: queued.mentionContexts,
               imageAttachments: queued.imageAttachments,
             },
-          )
-            .then((sent) => {
-              debugChatSend('internal-page:queued-steer-send-fallback-result', {
-                chatId: resolvedChatId,
-                queuedId: id,
-                sent,
-              })
-            })
-            .catch((error) => {
-              warnChatSend('internal-page:queued-steer-send-fallback-error', {
-                chatId: resolvedChatId,
-                queuedId: id,
-                message: error instanceof Error ? error.message : String(error),
-              })
-            })
+          ).catch(() => {})
           return
         }
-        if (!resolvedChatId) {
-          warnChatSend('internal-page:queued-steer-missing-chat-id', {
-            queuedId: id,
-            queuedCountAfterRemoval: Math.max(0, queuedMessages.length - 1),
-          })
-          return
-        }
+        if (!resolvedChatId) return
         const imageAttachmentMetadata = stripTransientAttachmentData(queued.imageAttachments)
         const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
         const combinedMessage = [queued.inputText, attachmentNote].filter(Boolean).join('\n\n')
         const tabAttachments = buildTabAttachments(queued.mentionContexts)
         const clientMessageId = createClientMessageId()
-        debugChatSend('internal-page:queued-steer-post-command', {
-          chatId: resolvedChatId,
-          queuedId: id,
-          clientMessageId,
-          textLength: combinedMessage.length,
-          hasHtml: Boolean(queued.html.trim()),
-          mentionContextCount: queued.mentionContexts.length,
-          imageAttachmentCount: queued.imageAttachments.length,
-          tabAttachmentCount: tabAttachments.length,
-        })
         postChatCommand({
           type: 'steer',
           chatId: resolvedChatId,

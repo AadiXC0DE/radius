@@ -100,7 +100,6 @@ import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
 import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
 import { debugChatReviewDiff, warnChatReviewDiff } from '@renderer/features/chat/debug/chat-review-diff-debug-log'
-import { debugChatSend, warnChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
 
 import { AgentItemRenderer } from './agent-item-renderer'
 import { CitationSourceProvider } from './citation-source-context'
@@ -1495,32 +1494,9 @@ function ShellChatComposerControllerHost({
   const handleQueueWithContent = React.useCallback(
     async (content: { text: string; html: string }) => {
       const prepared = await prepareSendWithContent(content)
-      if (!prepared) {
-        debugChatSend('chat-surface:queue-preparation-empty', {
-          surfaceId,
-          chatId: activeConversation.conversation.id,
-          isStreaming,
-          textLength: content.text.trim().length,
-          htmlLength: content.html.trim().length,
-          queuedCount: queuedMessages.length,
-        })
-        return
-      }
+      if (!prepared) return
 
       const id = `queued-${Date.now()}-${++queuedMessageIdRef.current}`
-      debugChatSend('chat-surface:queue-message-added', {
-        surfaceId,
-        chatId: activeConversation.conversation.id,
-        queuedId: id,
-        isStreaming,
-        queuedCountBefore: queuedMessages.length,
-        textLength: prepared.text.length,
-        displayTextLength: prepared.displayText.length,
-        hasHtml: Boolean(prepared.metadata?.htmlContent),
-        attachmentCount: prepared.body.attachments?.length ?? 0,
-        imageAttachmentCount: prepared.body.imageAttachments?.length ?? 0,
-        tabAttachmentCount: prepared.body.tabAttachments?.length ?? 0,
-      })
       setQueuedMessages((current) => [
         ...current,
         {
@@ -1553,14 +1529,8 @@ function ShellChatComposerControllerHost({
   const handleSteerWithContentOrQueue = React.useCallback(
     async (content: { text: string; html: string }): Promise<boolean> => {
       if (isStreaming && !canSteerActiveTurn) {
-        debugChatSend('chat-surface:steer-queued-settling-turn', {
-          surfaceId,
-          chatId: activeConversation.conversation.id,
-          queuedCount: queuedMessages.length,
-          agentRunCount: session.agentRuns.length,
-          textLength: content.text.trim().length,
-          htmlLength: content.html.trim().length,
-        })
+        // Turn is settling (final text produced, no active work) — queue instead
+        // of steering so the message drains as the next normal turn.
         await handleQueueWithContent(content)
         return false
       }
@@ -1585,36 +1555,15 @@ function ShellChatComposerControllerHost({
     if (!nextQueuedMessage || drainingQueuedMessageRef.current) return
 
     drainingQueuedMessageRef.current = nextQueuedMessage.id
-    debugChatSend('chat-surface:queued-drain-start', {
-      surfaceId,
-      chatId: activeConversation.conversation.id,
-      queuedId: nextQueuedMessage.id,
-      queuedCountBefore: queuedMessages.length,
-      textLength: nextQueuedMessage.prepared.text.length,
-      attachmentCount: nextQueuedMessage.prepared.body.attachments?.length ?? 0,
-      imageAttachmentCount: nextQueuedMessage.prepared.body.imageAttachments?.length ?? 0,
-    })
     setQueuedMessages((current) =>
       current[0]?.id === nextQueuedMessage.id ? current.slice(1) : current,
     )
     void handleSendPrepared(nextQueuedMessage.prepared)
       .then((sent) => {
-        debugChatSend('chat-surface:queued-drain-result', {
-          surfaceId,
-          chatId: activeConversation.conversation.id,
-          queuedId: nextQueuedMessage.id,
-          sent,
-        })
         if (sent) return
         setQueuedMessages((current) => [nextQueuedMessage, ...current])
       })
-      .catch((error) => {
-        warnChatSend('chat-surface:queued-drain-error', {
-          surfaceId,
-          chatId: activeConversation.conversation.id,
-          queuedId: nextQueuedMessage.id,
-          message: error instanceof Error ? error.message : String(error),
-        })
+      .catch(() => {
         setQueuedMessages((current) => [nextQueuedMessage, ...current])
       })
       .finally(() => {
@@ -1692,58 +1641,20 @@ function ShellChatComposerControllerHost({
   const handleQueuedSteer = React.useCallback(
     (id: string) => {
       const queuedMessage = queuedMessages.find((message) => message.id === id)
-      if (!queuedMessage) {
-        warnChatSend('chat-surface:queued-steer-missing', {
-          surfaceId,
-          chatId: activeConversation.conversation.id,
-          queuedId: id,
-          queuedCount: queuedMessages.length,
-          isStreaming,
-        })
-        return
-      }
+      if (!queuedMessage) return
 
-      debugChatSend('chat-surface:queued-steer-requested', {
-        surfaceId,
-        chatId: activeConversation.conversation.id,
-        queuedId: id,
-        queuedCountBefore: queuedMessages.length,
-        isStreaming,
-        textLength: queuedMessage.prepared.text.length,
-        attachmentCount: queuedMessage.prepared.body.attachments?.length ?? 0,
-        imageAttachmentCount: queuedMessage.prepared.body.imageAttachments?.length ?? 0,
-        tabAttachmentCount: queuedMessage.prepared.body.tabAttachments?.length ?? 0,
-      })
       if (isStreaming && !canSteerActiveTurn) {
-        debugChatSend('chat-surface:queued-steer-deferred-settling-turn', {
-          surfaceId,
-          chatId: activeConversation.conversation.id,
-          queuedId: id,
-          queuedCount: queuedMessages.length,
-          agentRunCount: session.agentRuns.length,
-        })
+        // Turn is settling — leave the message queued to drain as the next turn.
         return
       }
       setQueuedMessages((current) => current.filter((message) => message.id !== id))
       if (isStreaming) {
         void handleSteerPrepared(queuedMessage.prepared)
           .then((steered) => {
-            debugChatSend('chat-surface:queued-steer-result', {
-              surfaceId,
-              chatId: activeConversation.conversation.id,
-              queuedId: id,
-              steered,
-            })
             if (steered) return
             setQueuedMessages((current) => [queuedMessage, ...current])
           })
-          .catch((error) => {
-            warnChatSend('chat-surface:queued-steer-error', {
-              surfaceId,
-              chatId: activeConversation.conversation.id,
-              queuedId: id,
-              message: error instanceof Error ? error.message : String(error),
-            })
+          .catch(() => {
             setQueuedMessages((current) => [queuedMessage, ...current])
           })
         return
@@ -1751,22 +1662,10 @@ function ShellChatComposerControllerHost({
 
       void handleSendPrepared(queuedMessage.prepared)
         .then((sent) => {
-          debugChatSend('chat-surface:queued-steer-send-fallback-result', {
-            surfaceId,
-            chatId: activeConversation.conversation.id,
-            queuedId: id,
-            sent,
-          })
           if (sent) return
           setQueuedMessages((current) => [queuedMessage, ...current])
         })
-        .catch((error) => {
-          warnChatSend('chat-surface:queued-steer-send-fallback-error', {
-            surfaceId,
-            chatId: activeConversation.conversation.id,
-            queuedId: id,
-            message: error instanceof Error ? error.message : String(error),
-          })
+        .catch(() => {
           setQueuedMessages((current) => [queuedMessage, ...current])
         })
     },

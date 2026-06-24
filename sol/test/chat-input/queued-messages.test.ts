@@ -144,9 +144,9 @@ test('Sol composer prepares queued payloads once and drains them after the activ
   assert.match(surfaceSource, /restoreAttachments\(queuedImageAttachments\)/)
   assert.doesNotMatch(surfaceSource, /imageCount: getPreparedImageAttachments\(message\.prepared\)\.length/)
   assert.match(surfaceSource, /const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns\(session\.agentRuns\)/)
-  assert.match(surfaceSource, /if \(isStreaming && !canSteerActiveTurn\) \{[\s\S]*chat-surface:steer-queued-settling-turn[\s\S]*await handleQueueWithContent\(content\)[\s\S]*return false/)
+  assert.match(surfaceSource, /if \(isStreaming && !canSteerActiveTurn\) \{[\s\S]*await handleQueueWithContent\(content\)[\s\S]*return false/)
   assert.match(surfaceSource, /if \(sent\) return[\s\S]*setQueuedMessages\(\(current\) => \[nextQueuedMessage, \.\.\.current\]\)/)
-  assert.match(surfaceSource, /if \(isStreaming && !canSteerActiveTurn\) \{[\s\S]*chat-surface:queued-steer-deferred-settling-turn[\s\S]*return/)
+  assert.match(surfaceSource, /if \(isStreaming && !canSteerActiveTurn\) \{[\s\S]*return\s*\}[\s\S]*setQueuedMessages\(\(current\) => current\.filter/)
   assert.match(surfaceSource, /onSteerWithContent: handleSteerWithContentOrQueue/)
   assert.match(surfaceSource, /queue: queueFeature/)
   assert.match(surfaceSource, /queue=\{controller\.queue\}/)
@@ -155,13 +155,13 @@ test('Sol composer prepares queued payloads once and drains them after the activ
   assert.match(internalPageSource, /if \(message\.metadata\?\.delivery === 'steer'\) return[\s\S]*currentTurnIndex = nextTurnIndex[\s\S]*nextTurnIndex \+= 1/)
   assert.match(internalPageSource, /const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns\(surfaceAgentRuns\)/)
   assert.match(internalPageSource, /const submitContent = React\.useCallback\(async \([\s\S]*\): Promise<boolean> =>/)
-  assert.match(internalPageSource, /if \(isStreaming && !canSteerActiveTurn\) \{[\s\S]*internal-page:steer-queued-settling-turn[\s\S]*await queueContent\(content\)[\s\S]*return/)
+  assert.match(internalPageSource, /if \(isStreaming && !canSteerActiveTurn\) \{[\s\S]*await queueContent\(content\)[\s\S]*return/)
   assert.match(internalPageSource, /const restoreQueuedMessageAfterFailedDrain = React\.useCallback\(\(message: QueuedComposerMessage\) => \{[\s\S]*current\.some\(\(queuedMessage\) => queuedMessage\.id === message\.id\)[\s\S]*return \[message, \.\.\.current\]/)
   assert.match(internalPageSource, /if \(isStreaming\) \{[\s\S]*drainingQueuedMessageRef\.current = null[\s\S]*return/)
   assert.match(internalPageSource, /if \(queuedMessages\.length === 0\) return[\s\S]*if \(!next \|\| drainingQueuedMessageRef\.current\) return[\s\S]*drainingQueuedMessageRef\.current = next\.id[\s\S]*setQueuedMessages\(\(current\) => current\[0\]\?\.id === next\.id \? current\.slice\(1\) : current\)/)
   assert.match(internalPageSource, /void submitContent\([\s\S]*\.then\(\(sent\) => \{[\s\S]*if \(sent\) return[\s\S]*restoreQueuedMessageAfterFailedDrain\(next\)/)
-  assert.match(internalPageSource, /\.catch\(\(error\) => \{[\s\S]*warnChatSend\('internal-page:queued-drain-error'[\s\S]*restoreQueuedMessageAfterFailedDrain\(next\)/)
-  assert.match(internalPageSource, /if \(isStreaming && !canSteerActiveTurn\) \{[\s\S]*internal-page:queued-steer-deferred-settling-turn[\s\S]*return/)
+  assert.match(internalPageSource, /\.catch\(\(\) => \{[\s\S]*restoreQueuedMessageAfterFailedDrain\(next\)/)
+  assert.match(internalPageSource, /if \(isStreaming && !canSteerActiveTurn\) \{[\s\S]*return\s*\}[\s\S]*setQueuedMessages\(\(current\) => current\.filter/)
   // Optimistic steer bubble: steerContent enqueues a pending message flagged as
   // a steer anchored to the active run, so the bubble shows immediately instead
   // of flashing in after the host round-trip.

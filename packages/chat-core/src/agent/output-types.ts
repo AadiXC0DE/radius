@@ -148,7 +148,7 @@ export type SystemItem = {
   level: SystemNoticeLevel
   message: string
   display?: 'notice' | 'status'
-  presentation?: 'stopped' | 'provider-backoff' | 'steering' | 'steer-anchor'
+  presentation?: 'stopped' | 'provider-backoff' | 'steering'
   details?: Record<string, unknown>
   runId?: string
 }

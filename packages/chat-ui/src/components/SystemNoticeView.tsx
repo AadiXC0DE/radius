@@ -8,17 +8,13 @@ export type SharedSystemItem = {
   level: SharedSystemNoticeLevel
   message: string
   display?: 'notice' | 'status'
-  presentation?: 'stopped' | 'provider-backoff' | 'steering' | 'steer-anchor'
+  presentation?: 'stopped' | 'provider-backoff' | 'steering'
   details?: Record<string, unknown>
   runId?: string
 }
 
 export function SystemNoticeView({ item }: { item: SharedSystemItem }) {
   if (item.display === 'status') {
-    // The steer-anchor only positions the steer bubble in the stream; it has no
-    // visible row of its own (the "Steered conversation" marker is a separate
-    // item rendered at the pivot).
-    if (item.presentation === 'steer-anchor') return null
     if (item.presentation === 'stopped') {
       return (
         <output className="block border-b border-neutral-200/80 pb-2 text-right text-[15px] font-normal leading-6 text-neutral-500 dark:border-neutral-800/80 dark:text-neutral-400">
