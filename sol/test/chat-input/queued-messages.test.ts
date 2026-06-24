@@ -78,11 +78,12 @@ test('transcript renders steer bubbles inside the active agent turn at the steer
 })
 
 test('Sol composer prepares queued payloads once and drains them after the active turn', async () => {
-  const [surfaceSource, sendHookSource, sessionHookSource, streamingServiceSource] = await Promise.all([
+  const [surfaceSource, sendHookSource, sessionHookSource, streamingServiceSource, internalPageSource] = await Promise.all([
     readFile(join(repoRoot, 'sol/src/renderer/features/chat/components/chat-surface.tsx'), 'utf8'),
     readFile(join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-chat-send.ts'), 'utf8'),
     readFile(join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-browser-shell-chat-session.ts'), 'utf8'),
     readFile(join(repoRoot, 'packages/chat-core/src/StreamingSessionService.ts'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/internal-pages/chat/main.tsx'), 'utf8'),
   ])
 
   assert.match(sendHookSource, /export interface PreparedChatSend/)
@@ -117,6 +118,14 @@ test('Sol composer prepares queued payloads once and drains them after the activ
   assert.match(surfaceSource, /if \(sent\) return[\s\S]*setQueuedMessages\(\(current\) => \[nextQueuedMessage, \.\.\.current\]\)/)
   assert.match(surfaceSource, /queue: queueFeature/)
   assert.match(surfaceSource, /queue=\{controller\.queue\}/)
+  assert.match(internalPageSource, /const drainingQueuedMessageRef = React\.useRef<string \| null>\(null\)/)
+  assert.match(internalPageSource, /drainingQueuedMessageRef\.current = null[\s\S]*setQueuedMessages\(queuedMessagesFromPersisted/)
+  assert.match(internalPageSource, /const submitContent = React\.useCallback\(async \([\s\S]*\): Promise<boolean> =>/)
+  assert.match(internalPageSource, /const restoreQueuedMessageAfterFailedDrain = React\.useCallback\(\(message: QueuedComposerMessage\) => \{[\s\S]*current\.some\(\(queuedMessage\) => queuedMessage\.id === message\.id\)[\s\S]*return \[message, \.\.\.current\]/)
+  assert.match(internalPageSource, /if \(isStreaming\) \{[\s\S]*drainingQueuedMessageRef\.current = null[\s\S]*return/)
+  assert.match(internalPageSource, /if \(queuedMessages\.length === 0\) return[\s\S]*if \(!next \|\| drainingQueuedMessageRef\.current\) return[\s\S]*drainingQueuedMessageRef\.current = next\.id[\s\S]*setQueuedMessages\(\(current\) => current\[0\]\?\.id === next\.id \? current\.slice\(1\) : current\)/)
+  assert.match(internalPageSource, /void submitContent\([\s\S]*\.then\(\(sent\) => \{[\s\S]*if \(sent\) return[\s\S]*restoreQueuedMessageAfterFailedDrain\(next\)/)
+  assert.match(internalPageSource, /\.catch\(\(\) => \{[\s\S]*restoreQueuedMessageAfterFailedDrain\(next\)/)
   assert.match(sessionHookSource, /const effectiveIsStreaming = baseSession\.isStreaming \|\| solTurnSnapshot\.isStreaming/)
   assert.match(sessionHookSource, /window\.browserShell\.chatTurnCancel/)
   assert.match(sessionHookSource, /isStreaming: effectiveIsStreaming/)
