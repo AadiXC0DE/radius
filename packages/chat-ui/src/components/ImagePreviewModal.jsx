@@ -45,8 +45,7 @@ export function ImagePreviewModal({ open, src, alt = 'Image preview', onClose, }
     }, []);
     const handleImageMouseDown = React.useCallback((event) => {
         event.stopPropagation();
-        const isContextClick =
-            event.button === 2 || (event.button === 0 && event.ctrlKey);
+        const isContextClick = event.button === 2 || (event.button === 0 && event.ctrlKey);
         if (isContextClick) {
             // Prevent Chromium from node-selecting the fullscreen image before the
             // native image context menu opens. Leaving the contextmenu event's default
