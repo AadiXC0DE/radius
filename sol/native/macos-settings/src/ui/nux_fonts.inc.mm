@@ -140,3 +140,31 @@ static NSString* SolNuxScreenTitleText(BOOL useNuxTitleFont, NSString* string) {
   if (useNuxTitleFont) return SolNuxDisplayText(string);
   return string ?: @"";
 }
+
+static void BrowserImportRegisterDisplayFont(void) {
+  NSString* packagedPath = SettingsAssetPath(@"brand/fonts/atelia/atelia-regular.woff2");
+  if (packagedPath.length > 0) {
+    SolNuxRegisterDisplayFontAtPath(packagedPath);
+    return;
+  }
+
+  NSString* currentDirectory = [NSFileManager.defaultManager currentDirectoryPath];
+  NSArray<NSString*>* developmentPaths = @[
+    [currentDirectory stringByAppendingPathComponent:@"../packages/brand/src/fonts/atelia/atelia-regular.woff2"],
+    [currentDirectory stringByAppendingPathComponent:@"packages/brand/src/fonts/atelia/atelia-regular.woff2"],
+  ];
+  for (NSString* developmentPath in developmentPaths) {
+    if ([NSFileManager.defaultManager fileExistsAtPath:developmentPath]) {
+      SolNuxRegisterDisplayFontAtPath(developmentPath);
+      return;
+    }
+  }
+}
+
+static NSFont* BrowserImportDisplayTitleFont(CGFloat size, NSFontWeight weight) {
+  return SolNuxScreenTitleFont(YES, size, weight);
+}
+
+static NSString* BrowserImportDisplayTitleText(NSString* string) {
+  return SolNuxScreenTitleText(YES, string);
+}

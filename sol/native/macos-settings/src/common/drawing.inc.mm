@@ -76,6 +76,14 @@ static NSColor* SettingsListBorderColorForView(NSView* view) {
   return SettingsSeparatorColorForView(view, SettingsViewUsesDarkAppearance(view) ? 0.12 : 0.18);
 }
 
+static NSColor* BrowserImportLightPrimaryTextColor(void) {
+  return HexColor(0x1D1D1F);
+}
+
+static NSColor* BrowserImportLightSecondaryTextColor(void) {
+  return HexColor(0x6C6C70);
+}
+
 static NSView* SettingsListFooterSeparator(CGFloat width, NSView* appearanceSourceView) {
   // Lift the separator one pixel into the list viewport so it visually covers
   // the inset row divider that can sit directly above the footer controls.

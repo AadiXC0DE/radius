@@ -82,6 +82,7 @@ import {
   NEWTAB_URL,
   SOL_URL_PREFIX,
 } from '@shared/internal-pages/urls'
+import { importedTabsSnapshotToTabSessionSnapshot } from '@shared/profiles/imported-tabs-session'
 import { isSolCoreExtensionSurfaceUrl } from '@shared/sol-core-surfaces'
 import { BROWSER_SHORTCUT_TRIGGER_CHANNEL } from '@shared/shortcuts/contracts'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
@@ -847,6 +848,10 @@ export function TabsContextProvider({
   initialUrl?: string
 }) {
   const currentProfile = useCurrentProfile()
+  const importedRestoreSnapshot = React.useMemo(
+    () => importedTabsSnapshotToTabSessionSnapshot(currentProfile?.pendingImportedTabsSnapshot),
+    [currentProfile?.pendingImportedTabsSnapshot],
+  )
   const chatHost = useBrowserShellChatHost()
   const {
     activeConversation,
@@ -884,7 +889,7 @@ export function TabsContextProvider({
     allowChromeSettings: currentProfile?.allowChromeSettings !== false,
     allowChromeWebUI: currentProfile?.allowChromeWebUI !== false,
     closeWindowOnLastTab,
-    restoreSnapshot: currentProfile?.pendingImportedTabsSnapshot ?? null,
+    restoreSnapshot: importedRestoreSnapshot,
     onRestoreSnapshotConsumed: handleImportedTabsConsumed,
     getTabChatRestoreMetadata,
     onRestoredTabSnapshotEntries: handleRestoredTabSnapshotEntries,

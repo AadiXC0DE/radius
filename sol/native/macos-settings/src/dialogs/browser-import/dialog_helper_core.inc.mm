@@ -260,6 +260,12 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
   if (!button) return;
   button.title = [self profileButtonTitleForBrowserId:browserId];
   NSFont* font = button.font ?: [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+  button.contentTintColor = BrowserImportLightSecondaryTextColor();
+  button.attributedTitle = [[NSAttributedString alloc] initWithString:button.title
+                                                           attributes:@{
+                                                             NSFontAttributeName : font,
+                                                             NSForegroundColorAttributeName : BrowserImportLightSecondaryTextColor(),
+                                                           }];
   NSDictionary* attributes = @{NSFontAttributeName : font};
   CGFloat textWidth = ceil([button.title sizeWithAttributes:attributes].width);
   NSRect frame = button.frame;
