@@ -26,10 +26,12 @@ export const CHAT_COMMAND_HANDLING: Record<ChatPageCommand['type'], true | strin
   steer: true,
   cancel: true,
   continue: true,
+  'preview-tab': true,
   'update-runtime': true,
   'generate-title': true,
   'set-draft': true,
   'permission-reply': true,
+  'open-review-diff': true,
   'open-settings': true,
 }
 

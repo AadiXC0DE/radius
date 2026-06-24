@@ -20,6 +20,11 @@ export type CreateBrowserShellChatInputExtensionsOptions = {
    * current-tab card so it reappears above the composer.
    */
   onActiveTabMentioned?: () => void
+  /**
+   * Called as keyboard or pointer selection moves through the `@` tab
+   * suggestion menu, so browser chrome can mirror the previewed tab.
+   */
+  onMentionTabPreviewChange?: (tabId: number | null) => void
 }
 
 export function createBrowserShellChatInputExtensions(
@@ -32,13 +37,19 @@ export function createBrowserShellChatInputExtensions(
     getMentionTabs,
     getSplitTabIds,
     onActiveTabMentioned,
+    onMentionTabPreviewChange,
   } = options
 
   return createChatInputExtensions({
     placeholder,
     slashCommandSuggestion: enableSlashCommands ? slashCommandSuggestion : undefined,
     mentionSuggestion: enableBrowserTabMentions
-      ? createBrowserTabMentionSuggestion(getMentionTabs, getSplitTabIds, onActiveTabMentioned)
+      ? createBrowserTabMentionSuggestion(
+          getMentionTabs,
+          getSplitTabIds,
+          onActiveTabMentioned,
+          onMentionTabPreviewChange,
+        )
       : undefined,
     mentionNodeView: BrowserShellMentionNode,
     enableSlashCommands,

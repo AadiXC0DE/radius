@@ -1,4 +1,5 @@
 import type {
+  BrowserTabContext,
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
   ChatMessage,
@@ -22,9 +23,16 @@ import type { CommandOutcome } from '@shared/internal-pages/chat-command-handlin
 import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import { buildSolCoreProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
 import type {
+  BrowserShellChatContextPayload,
   BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
+import { getBrowserShellRuntimeCapabilities } from '@shared/chat/capabilities'
+import {
+  PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
+  PI_CODEX_DEFAULT_SPEED,
+} from '@shared/pi/codex-runtime-settings'
+import { PI_CODEX_DEFAULT_RUNTIME_MODEL_ID } from '@shared/pi/codex-models'
 import type {
   BrowserShellHostBrowserTab,
   useBrowserShellChatHost,
@@ -235,6 +243,15 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       chatId: message.chatId,
     }
   }
+  if (type === 'preview-tab') {
+    const tabId = typeof message.tabId === 'number' && Number.isFinite(message.tabId)
+      ? message.tabId
+      : null
+    return {
+      type,
+      tabId,
+    }
+  }
   if ((type === 'send' || type === 'steer') && typeof message.chatId === 'string') {
     const text = typeof message.text === 'string' ? message.text : ''
     if (!text.trim()) return null
@@ -369,6 +386,50 @@ function resolveReadyChatIdForActiveTab(
   return restoredChatId || null
 }
 
+function browserTabContextFromHostTab(tab: BrowserShellHostBrowserTab): BrowserTabContext {
+  return {
+    tabId: String(tab.tabId),
+    title: tab.title || 'Untitled',
+    url: tab.url || '',
+    ...(tab.favicon ? { favicon: tab.favicon } : {}),
+  }
+}
+
+function buildStartComposerContext(
+  activeTab: Pick<BrowserTab, 'tabId' | 'url'>,
+  browserTabs: readonly BrowserShellHostBrowserTab[],
+  profileId: string | null,
+): BrowserShellChatContextPayload {
+  const runtime: BrowserShellRuntimeSelection = {
+    provider: 'pi',
+    model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+    intelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
+    speed: PI_CODEX_DEFAULT_SPEED,
+    agentExecutionMode: 'project',
+    permissionMode: 'default',
+    chatMode: 'agent',
+  }
+  const openBrowserTabs = browserTabs.map(browserTabContextFromHostTab)
+  const currentBrowserTab = openBrowserTabs.find((tab) => tab.tabId === String(activeTab.tabId))
+
+  return {
+    identity: {
+      browserTabId: activeTab.tabId,
+      conversationId: '',
+      sessionId: `start:${activeTab.tabId}`,
+      scopeId: `start:${profileId ?? 'default-profile'}:${activeTab.tabId}`,
+      profileId: profileId ?? undefined,
+      persistenceRootPath: `browser-shell:start:${profileId ?? 'default-profile'}:${activeTab.tabId}`,
+    },
+    runtime,
+    currentBrowserTab,
+    visibleBrowserTabs: currentBrowserTab ? [currentBrowserTab] : undefined,
+    openBrowserTabs,
+    browserUrl: currentBrowserTab?.url || activeTab.url || undefined,
+    capabilities: getBrowserShellRuntimeCapabilities(runtime.provider),
+  }
+}
+
 function emptyGitSnapshot(projectPath: string | null): ChatPageGitSnapshot {
   return {
     projectPath,
@@ -452,6 +513,7 @@ export interface ChatCommandBridgeDeps {
   markConversationMessageActivity: ChatHost['markConversationMessageActivity']
   updateConversationLabel: ChatHost['updateConversationLabel']
   updateConversationInputState: ChatHost['updateConversationInputState']
+  setPopoverPreviewTabId: (tabId: number | null) => void
   clearPendingSeedForBrowserTab: ChatHost['clearPendingSeedForBrowserTab']
   pendingSeedByBrowserTabId: ChatHost['pendingSeedByBrowserTabId']
   pendingSeedHtmlContentByBrowserTabId: ChatHost['pendingSeedHtmlContentByBrowserTabId']
@@ -876,7 +938,8 @@ export function installChatCommandBridge(
       profilePayload,
     )
     if (!effectiveChatId) {
-      sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE)
+      const startContext = buildStartComposerContext(activeTab, getDeps().browserTabs, getDeps().currentProfileId)
+      sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE, undefined, startContext)
       return
     }
     const selected = selectConversationForTab({ ...getRequest(activeTab), conversationId: effectiveChatId })
@@ -1374,6 +1437,10 @@ export function installChatCommandBridge(
       void window.browserShell.chatTurnContinue({ turnId: activeTurnId })
       return { handled: true }
     },
+    'preview-tab': (command) => {
+      getDeps().setPopoverPreviewTabId(command.tabId)
+      return { handled: true }
+    },
     'permission-reply': (command) => {
       window.browserShell.chatPermissionReply(command.payload)
       return { handled: true }
@@ -1472,6 +1539,7 @@ export function installChatCommandBridge(
   }
   const commandCleanups: Array<() => void> = [
     () => chatCommandListenerCleanup?.(),
+    () => getDeps().setPopoverPreviewTabId(null),
   ]
   if (!attachChatCommandListener()) {
     void (async () => {

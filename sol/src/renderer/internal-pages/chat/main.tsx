@@ -1040,11 +1040,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }))
   }, [context?.currentBrowserTab?.tabId, context?.openBrowserTabs])
   const mentionTabsRef = useLatestValue(mentionTabs)
+  const handleMentionTabPreviewChange = React.useCallback((tabId: number | null) => {
+    post('chat:command', { type: 'preview-tab', tabId })
+  }, [post])
   const inputExtensions = React.useMemo(
     () => createBrowserShellChatInputExtensions({
       getMentionTabs: () => mentionTabsRef.current,
+      onMentionTabPreviewChange: handleMentionTabPreviewChange,
     }),
-    [mentionTabsRef],
+    [handleMentionTabPreviewChange, mentionTabsRef],
   )
 
   const getMentionContexts = React.useCallback((): MentionContextDescriptor[] => {

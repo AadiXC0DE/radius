@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import {
   buildAllTabsMentionContent,
@@ -8,6 +11,9 @@ import {
   type BrowserShellMentionTab,
 } from '../../src/renderer/features/chat/input/browser-shell-mention-tabs.ts'
 import { extractMentionContextsFromJSON } from '../../src/renderer/features/chat/input/browser-shell-mention-context.ts'
+
+const SOL_ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..')
+const sourcePath = (...segments: string[]) => join(SOL_ROOT, 'src', ...segments)
 
 const SAMPLE_TABS: BrowserShellMentionTab[] = [
   {
@@ -164,5 +170,117 @@ test('synthetic mention tabContexts preserve member favicons', () => {
   assert.equal(
     contexts[0]?.tabContexts?.[0]?.favicon,
     'https://github.githubassets.com/favicon.ico',
+  )
+})
+
+test('chat tab favicons reuse Sol internal dark-mode treatment', () => {
+  const faviconSource = readFileSync(sourcePath(
+    'renderer/features/chat/input/browser-shell-tab-favicon.tsx',
+  ), 'utf8')
+  const stylesSource = readFileSync(sourcePath(
+    'renderer/shared/styles/browser-shell.css',
+  ), 'utf8')
+
+  assert.match(
+    faviconSource,
+    /isSolInternalPageFavicon\(faviconSrc\)/,
+    'chat-rendered tab favicons should detect Sol internal favicon data URIs',
+  )
+  assert.match(
+    faviconSource,
+    /data-sol-internal-favicon=\{isSolFavicon \? 'true' : undefined\}/,
+    'chat-rendered Sol favicon images should opt into the shared dark-mode filter',
+  )
+  assert.match(
+    stylesSource,
+    /img\[data-sol-internal-favicon='true'\][\s\S]*?filter: brightness\(0\) invert\(1\);/,
+    'shared dark-mode Sol favicon CSS should also apply to directly-marked chat images',
+  )
+})
+
+test('tab mention menu previews the selected browser tab in tab chrome', () => {
+  const suggestionMenuSource = readFileSync(sourcePath(
+    'renderer/features/chat/input/browser-shell-suggestion-menu.tsx',
+  ), 'utf8')
+  const tabSuggestionSource = readFileSync(sourcePath(
+    'renderer/features/chat/input/browser-shell-tab-mention-suggestion.tsx',
+  ), 'utf8')
+  const inputExtensionsSource = readFileSync(sourcePath(
+    'renderer/features/chat/input/browser-shell-chat-input-extensions.ts',
+  ), 'utf8')
+  const chatSurfaceSource = readFileSync(sourcePath(
+    'renderer/features/chat/components/chat-surface.tsx',
+  ), 'utf8')
+  const internalChatSource = readFileSync(sourcePath(
+    'renderer/internal-pages/chat/main.tsx',
+  ), 'utf8')
+  const chatBridgeSource = readFileSync(sourcePath(
+    'renderer/features/tabs/hooks/chat-command-bridge.ts',
+  ), 'utf8')
+
+  assert.match(
+    suggestionMenuSource,
+    /onSelectedItemChange\?: \(item: TItem \| null\) => void/,
+    'shared suggestion menu should expose selected-item changes',
+  )
+  assert.match(
+    suggestionMenuSource,
+    /emitSelectedItemChange\(nextIndex\)/,
+    'shared suggestion menu should emit preview changes during keyboard navigation',
+  )
+  assert.match(
+    suggestionMenuSource,
+    /onMouseEnter=\{\(\) => \{\s*setSelectedIndex\(index\)\s*emitSelectedItemChange\(index\)/,
+    'shared suggestion menu should emit preview changes during pointer navigation',
+  )
+  assert.match(
+    tabSuggestionSource,
+    /function previewTabIdForMentionItem\(item: BrowserTabMentionItem \| null \| undefined\): number \| null \{\s*return item\?\.kind === 'tab' \? item\.tab\.tabId : null/,
+    'tab suggestion selection should preview only concrete browser-tab rows',
+  )
+  assert.match(
+    tabSuggestionSource,
+    /onMentionTabPreviewChange\(previewTabIdForMentionItem\(props\.items\[0\]\)\)/,
+    'tab suggestion renderer should preview the first result when the menu opens or updates',
+  )
+  assert.match(
+    tabSuggestionSource,
+    /onMentionTabPreviewChange\(null\)\s*component\?\.destroy\(\)/,
+    'tab suggestion renderer should clear previews when the menu is destroyed',
+  )
+  assert.match(
+    inputExtensionsSource,
+    /onMentionTabPreviewChange,\s*\)/,
+    'chat input extensions should forward the tab preview callback into the mention suggestion',
+  )
+  assert.match(
+    chatSurfaceSource,
+    /onMentionTabPreviewChange: setPopoverPreviewTabId/,
+    'host-rendered chat surfaces should drive the existing tab selector preview state',
+  )
+  assert.match(
+    internalChatSource,
+    /post\('chat:command', \{ type: 'preview-tab', tabId \}\)/,
+    'internal chat pages should send preview-tab commands directly to the host UI bridge',
+  )
+  assert.match(
+    chatBridgeSource,
+    /'preview-tab': \(command\) => \{[\s\S]*?getDeps\(\)\.setPopoverPreviewTabId\(command\.tabId\)/,
+    'internal chat preview-tab commands should update the host tab preview state',
+  )
+  assert.match(
+    chatBridgeSource,
+    /typeof message\.tabId === 'number' && Number\.isFinite\(message\.tabId\)/,
+    'preview-tab parsing should preserve null as a clear signal instead of coercing it to tab id 0',
+  )
+  assert.match(
+    chatBridgeSource,
+    /function buildStartComposerContext\([\s\S]*?openBrowserTabs = browserTabs\.map\(browserTabContextFromHostTab\)/,
+    'no-chat internal start composers should build mentionable open-tab context',
+  )
+  assert.match(
+    chatBridgeSource,
+    /const startContext = buildStartComposerContext\(activeTab, getDeps\(\)\.browserTabs, getDeps\(\)\.currentProfileId\)\s*sendChatSnapshot\(null, true, DEFAULT_CHAT_CHROME_TITLE, undefined, startContext\)/,
+    'no-chat internal snapshots should include start-composer tab context',
   )
 })

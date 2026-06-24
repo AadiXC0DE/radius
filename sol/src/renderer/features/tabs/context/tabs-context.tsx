@@ -1162,6 +1162,7 @@ export function TabsContextProvider({
     openChatInCurrentTab,
     openUrlInSplit: (url) => runtime.splitTabWithUrl(url, 'right'),
     getWebContentsById: runtimeGetWebContentsById,
+    setPopoverPreviewTabId,
   })
   useChatPageVisibilityStateBridge({
     tabs: runtime.browser.tabs,

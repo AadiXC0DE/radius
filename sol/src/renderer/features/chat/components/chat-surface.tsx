@@ -1345,6 +1345,7 @@ function ShellChatComposerControllerHost({
   const {
     tabs: openBrowserTabs,
     activeTabId: activeBrowserTabId,
+    setPopoverPreviewTabId,
   } = useTabs()
   const mentionTabs = React.useMemo<BrowserShellMentionTab[]>(() => {
     const mentionableTabs: BrowserShellMentionTab[] = []
@@ -1359,7 +1360,7 @@ function ShellChatComposerControllerHost({
       })
     }
     return mentionableTabs
-  }, [openBrowserTabs, activeBrowserTabId])
+  }, [activeBrowserTabId, openBrowserTabs])
   const activeBrowserViewTabIds = React.useMemo(
     () => activeConversation.browserViewContext?.visibleBrowserTabIds ?? [],
     [activeConversation.browserViewContext],
@@ -1378,8 +1379,9 @@ function ShellChatComposerControllerHost({
       getMentionTabs: () => mentionTabsRef.current,
       getSplitTabIds: () => activeBrowserViewTabIdsRef.current,
       onActiveTabMentioned: () => restorePageAttachmentRef.current(),
+      onMentionTabPreviewChange: setPopoverPreviewTabId,
     }),
-    [activeBrowserViewTabIdsRef, mentionTabsRef, restorePageAttachmentRef],
+    [activeBrowserViewTabIdsRef, mentionTabsRef, restorePageAttachmentRef, setPopoverPreviewTabId],
   )
 
   // Auto-attach each visible browser page as a `PageReferenceCard` (favicon +

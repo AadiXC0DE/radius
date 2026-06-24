@@ -47,18 +47,30 @@ function tabMentionMenuRow(item: BrowserTabMentionItem): BrowserShellSuggestionM
   }
 }
 
+function previewTabIdForMentionItem(item: BrowserTabMentionItem | null | undefined): number | null {
+  return item?.kind === 'tab' ? item.tab.tabId : null
+}
+
 const BrowserTabMentionList = React.forwardRef<
   BrowserShellSuggestionMenuRef,
-  Pick<SuggestionProps<BrowserTabMentionItem>, 'items' | 'command'>
+  Pick<SuggestionProps<BrowserTabMentionItem>, 'items' | 'command'> & {
+    onMentionTabPreviewChange: (tabId: number | null) => void
+  }
 >(function BrowserTabMentionList(props, ref) {
+  const { command, items, onMentionTabPreviewChange } = props
+  const handleSelectedItemChange = React.useCallback((item: BrowserTabMentionItem | null) => {
+    onMentionTabPreviewChange(previewTabIdForMentionItem(item))
+  }, [onMentionTabPreviewChange])
+
   return (
     <BrowserShellSuggestionMenu
       ref={ref}
-      items={props.items}
-      command={props.command}
+      items={items}
+      command={command}
       heading="Tabs"
       emptyLabel="No open tabs match"
       getRow={tabMentionMenuRow}
+      onSelectedItemChange={handleSelectedItemChange}
     />
   )
 })
@@ -67,6 +79,7 @@ export function createBrowserTabMentionSuggestion(
   getMentionTabs: GetMentionTabs = () => [],
   getSplitTabIds: GetSplitTabIds = () => [],
   onActiveTabMentioned: () => void = () => {},
+  onMentionTabPreviewChange: (tabId: number | null) => void = () => {},
 ) {
   return {
     char: '@',
@@ -102,8 +115,10 @@ export function createBrowserTabMentionSuggestion(
       }
     },
     items: ({ query }: { query?: string }): BrowserTabMentionItem[] => {
-      const tabs = filterBrowserShellMentionTabs(getMentionTabs(), query ?? '')
-      const synthetic = syntheticMentionsForTabs(getMentionTabs(), getSplitTabIds())
+      const rawTabs = getMentionTabs()
+      const splitTabIds = getSplitTabIds()
+      const tabs = filterBrowserShellMentionTabs(rawTabs, query ?? '')
+      const synthetic = syntheticMentionsForTabs(rawTabs, splitTabIds)
       const trimmed = (query ?? '').trim().toLowerCase()
       const syntheticItems: BrowserTabMentionItem[] = []
       for (const s of synthetic) {
@@ -145,19 +160,21 @@ export function createBrowserTabMentionSuggestion(
       }
 
       const showMenu = (props: SuggestionProps<BrowserTabMentionItem>) => {
+        onMentionTabPreviewChange(previewTabIdForMentionItem(props.items[0]))
         if (!component) {
           component = new ReactRenderer(BrowserTabMentionList, {
-            props: { ...props, ref: setListRef },
+            props: { ...props, ref: setListRef, onMentionTabPreviewChange },
             editor: props.editor,
           })
           document.body.appendChild(component.element)
         } else {
-          component.updateProps({ ...props, ref: setListRef })
+          component.updateProps({ ...props, ref: setListRef, onMentionTabPreviewChange })
         }
         if (component.element) scheduleBrowserShellSuggestionMenuPosition(props, component.element)
       }
 
       const destroyComponent = () => {
+        onMentionTabPreviewChange(null)
         component?.destroy()
         component = null
         listRef = null

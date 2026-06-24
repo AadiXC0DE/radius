@@ -4671,10 +4671,15 @@ html, body, #app {
 }
 
 :root.dark [data-sol-internal-favicon='true'] > img,
+:root.dark img[data-sol-internal-favicon='true'],
 :root[data-theme='dark'] [data-sol-internal-favicon='true'] > img,
+:root[data-theme='dark'] img[data-sol-internal-favicon='true'],
 :root[data-private-browsing='true'] [data-sol-internal-favicon='true'] > img,
+:root[data-private-browsing='true'] img[data-sol-internal-favicon='true'],
 .window-frame[data-private-browsing='true']:not([data-app-mode='pwa'])
-  [data-sol-internal-favicon='true'] > img {
+  [data-sol-internal-favicon='true'] > img,
+.window-frame[data-private-browsing='true']:not([data-app-mode='pwa'])
+  img[data-sol-internal-favicon='true'] {
   filter: brightness(0) invert(1);
 }
 

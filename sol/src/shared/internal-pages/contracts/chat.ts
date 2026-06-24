@@ -203,6 +203,7 @@ export type ChatPageCommand =
     }
   | { type: 'cancel'; chatId: string }
   | { type: 'continue'; chatId: string }
+  | { type: 'preview-tab'; tabId: number | null }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'generate-title'; chatId: string; userMessage: string }
   | { type: 'set-draft'; chatId: string; value: string }
