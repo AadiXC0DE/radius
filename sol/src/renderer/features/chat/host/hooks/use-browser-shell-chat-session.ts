@@ -132,10 +132,7 @@ export function useBrowserShellChatSession(
 ): BrowserShellUseChatSessionReturn {
   const host = useBrowserShellChatHost()
   const { resolveChatContext } = host
-  const chatContext = React.useMemo(
-    () => resolveChatContext(identity),
-    [identity, resolveChatContext],
-  )
+  const chatContext = resolveChatContext(identity)
   const resolveLatestChatContext = React.useCallback(
     () => resolveChatContext(identity),
     [identity, resolveChatContext],
@@ -156,10 +153,10 @@ export function useBrowserShellChatSession(
  */
 export function useActiveBrowserShellChatSession(): BrowserShellUseChatSessionReturn {
   const host = useBrowserShellChatHost()
-  const chatContext = host.activeChatContext
+  const { activeChatContext: chatContext, activeConversation, resolveChatContext } = host
   const resolveLatestChatContext = React.useCallback(
-    () => host.resolveChatContext(host.activeConversation),
-    [host],
+    () => resolveChatContext(activeConversation),
+    [activeConversation, resolveChatContext],
   )
 
   if (!chatContext) {
