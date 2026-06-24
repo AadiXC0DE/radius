@@ -44,12 +44,15 @@ function buildTemplate(
 
   appendLinkItems(items, params)
 
-  if (params.mediaType === 'image') {
-    appendImageItems(items, wc, params)
-  } else if (params.isEditable === true) {
+  // Preserve app-wide editor and selected-text menus first. Fullscreen chat image
+  // previews clear accidental selection before the context menu opens, so the
+  // image fallback below still provides Copy Image without stealing Copy text.
+  if (params.isEditable === true) {
     appendEditableItems(items, wc, params)
   } else if ((params.selectionText ?? '').length > 0) {
     appendSelectionItems(items, params)
+  } else if (params.mediaType === 'image') {
+    appendImageItems(items, wc, params)
   }
 
   return trimTrailingSeparators(items)
