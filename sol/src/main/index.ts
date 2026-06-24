@@ -172,6 +172,7 @@ import {
   type PwaWindowContext,
 } from '@shared/pwa/contracts'
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import { SOL_CORE_EXTENSION_ID } from '@shared/sol-core-surfaces'
 import {
   EXTENSION_CONFIRM_INSTALL_CHANNEL,
   EXTENSION_GET_BROWSER_DISPLAY_NAME_CHANNEL,
@@ -337,7 +338,10 @@ import {
   createWindowForExtensionRequest,
   type ExtensionWindowCreateApi,
 } from '@main/features/browser-extensions/window-create'
-import { loadSolCoreExtensionForProfiles } from '@main/features/sol-core-surfaces/loader'
+import {
+  loadSolCoreExtensionForProfile,
+  loadSolCoreExtensionForProfiles,
+} from '@main/features/sol-core-surfaces/loader'
 import { loadStartupExtensionsForProfiles } from '@main/features/browser-extensions/startup-extension-loader'
 import {
   registerNewtabOverrideProfileRefreshHandlers,
@@ -658,15 +662,20 @@ function extensionAccessAllowedForWindow(window: BrowserWindow | null): boolean 
   return profileAllowsExtensionAccess(profile)
 }
 
+function uniqueExtensionIds(extensionIds: readonly string[]): string[] {
+  return [...new Set(extensionIds
+    .map((entry) => String(entry || '').trim())
+    .filter(Boolean))]
+}
+
 function readIncognitoOptInExtensionIds(profile: OpenProfileWindowResult['profile'] | null): string[] {
   if (!profile || isPrivateBrowsingProfileId(profile.id)) return []
   const extensions = (session.fromPartition(profile.partition).extensions ?? {}) as IncognitoOptInExtensionApi
   if (!extensions.getAllIncognitoAccess) return []
   try {
-    return [...new Set(extensions.getAllIncognitoAccess()
+    return uniqueExtensionIds(extensions.getAllIncognitoAccess()
       .filter((entry) => entry?.enabled === true && typeof entry.extensionId === 'string')
-      .map((entry) => String(entry.extensionId || '').trim())
-      .filter(Boolean))]
+      .map((entry) => String(entry.extensionId || '').trim()))
   } catch (error) {
     console.warn('[browser-shell:private-browsing] failed to read incognito extension access', {
       profileId: profile.id,
@@ -674,6 +683,19 @@ function readIncognitoOptInExtensionIds(profile: OpenProfileWindowResult['profil
     })
     return []
   }
+}
+
+function privateAllowedExtensionIdsForIncognitoWindow(
+  incognitoOptInExtensionIds: readonly string[],
+): string[] {
+  return uniqueExtensionIds([SOL_CORE_EXTENSION_ID, ...incognitoOptInExtensionIds])
+}
+
+function incognitoOptInExtensionIdsForPrivateLoad(
+  incognitoOptInExtensionIds: readonly string[],
+): string[] {
+  return uniqueExtensionIds(incognitoOptInExtensionIds)
+    .filter((extensionId) => extensionId !== SOL_CORE_EXTENSION_ID)
 }
 
 async function loadIncognitoOptInExtensionsForPrivateProfile(
@@ -2064,12 +2086,14 @@ async function openPrivateBrowsingWindow(
   try {
     const sourceProfileId = resolveProfileId()
     const sourceProfile = profileRegistry.getProfile(sourceProfileId)
-    const privateAllowedExtensionIds = readIncognitoOptInExtensionIds(sourceProfile)
+    const incognitoOptInExtensionIds = readIncognitoOptInExtensionIds(sourceProfile)
+    const privateAllowedExtensionIds = privateAllowedExtensionIdsForIncognitoWindow(incognitoOptInExtensionIds)
     const profile = createPrivateBrowsingProfile({ privateAllowedExtensionIds })
+    await loadSolCoreExtensionForProfile(profile)
     await loadIncognitoOptInExtensionsForPrivateProfile(
       sourceProfile,
       profile,
-      privateAllowedExtensionIds,
+      incognitoOptInExtensionIdsForPrivateLoad(incognitoOptInExtensionIds),
     )
     let registered = false
     const window = createBrowserWindow({
