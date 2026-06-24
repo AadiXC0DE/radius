@@ -706,6 +706,10 @@ import { agentTabsApi } from '@preload/features/tabs/agent-tabs-api'
 import { profilesApi } from '@preload/features/profiles/api'
 import { parseMacOSMajorVersion } from '@shared/platform/macos-version'
 
+// #region DEBUG
+const TAB_SWITCHER_DEBUG_LOG_CHANNEL = 'browser-shell:tab-switcher:debug-log'
+// #endregion DEBUG
+
 function decodeBase64UrlPayload(encoded: string): string {
   const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/')
   const paddingLength = (4 - (normalized.length % 4)) % 4
@@ -1046,6 +1050,15 @@ export const browserShell = {
   endTabSwitcher: (request: TabSwitcherEndRequest) => {
     return ipcRenderer.invoke(TAB_SWITCHER_END_CHANNEL, request) as Promise<boolean>
   },
+  // #region DEBUG
+  logTabSwitcherDebug: (entry: {
+    hypothesis: string
+    event: string
+    data?: Record<string, unknown>
+  }) => {
+    return ipcRenderer.invoke(TAB_SWITCHER_DEBUG_LOG_CHANNEL, entry) as Promise<void>
+  },
+  // #endregion DEBUG
   resolveTabSwitcherFavicon: (url: string) => {
     return ipcRenderer.invoke(TAB_SWITCHER_RESOLVE_FAVICON_CHANNEL, url) as Promise<string | null>
   },

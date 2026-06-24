@@ -22,6 +22,12 @@ static NSTextField* SolNuxLabel(NSString* string, NSRect frame, NSFont* font, NS
   return label;
 }
 
+static void SolNuxApplyLightAppearance(NSWindow* window) {
+  NSAppearance* lightAppearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+  window.appearance = lightAppearance;
+  window.contentView.appearance = lightAppearance;
+}
+
 static CGFloat SolNuxDegreesToRadians(CGFloat degrees) {
   return degrees * (CGFloat)M_PI / 180.0;
 }
@@ -1625,6 +1631,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
     self.sceneView.layer.backgroundColor = NSColor.clearColor.CGColor;
     [self.backdropView addSubview:self.sceneView];
   }
+  SolNuxApplyLightAppearance(self.panel);
   [self configureBackdropFromAssets];
 
   [NSApp activateIgnoringOtherApps:YES];
@@ -1747,6 +1754,10 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (BOOL)focus {
   if (!self.panel) return NO;
   [NSApp activateIgnoringOtherApps:YES];
+  if (self.panel.isMiniaturized) {
+    [self.panel deminiaturize:nil];
+  }
+  [self.panel orderFrontRegardless];
   [self.panel makeKeyAndOrderFront:nil];
   return YES;
 }
@@ -3318,7 +3329,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
   }
 
   BOOL apiKeyMode = self.subscriptionApiKeyMode;
-  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(YES, apiKeyMode ? @"Connect API Key" : @"Connect Your Agents")];
+  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(YES, apiKeyMode ? @"Connect API Key" : @"Choose Your Default Provider")];
   title.font = SolNuxScreenTitleFont(YES, 26.0, NSFontWeightSemibold);
   title.textColor = [NSColor labelColor];
   title.frame = NSMakeRect(34.0, 40.0, leftWidth - 68.0, 34.0);
@@ -3326,7 +3337,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 
   NSString* bodyCopy = apiKeyMode
                          ? @"Choose an API key provider, then paste your key so Sol can start coding with your agent account. You can add more later in settings."
-                         : @"Connect the subscriptions you already use so Sol can start coding with your agent accounts. You can add more later in settings.";
+                         : @"Connect the provider you want Sol to use for coding. You can change it or add API keys later in Settings.";
   NSTextField* body = [NSTextField wrappingLabelWithString:bodyCopy];
   body.font = [NSFont systemFontOfSize:15.0];
   body.textColor = [NSColor secondaryLabelColor];

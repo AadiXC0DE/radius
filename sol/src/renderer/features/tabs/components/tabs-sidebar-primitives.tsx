@@ -1,6 +1,6 @@
 import type { DragEvent as ReactDragEvent } from 'react'
 import { TabAudioIndicator } from '@renderer/features/tabs/components/tab-audio-indicator'
-import { getRenderableFaviconSrc } from '@renderer/shared/lib/favicon-cache'
+import { useRenderableFavicon } from '@renderer/shared/hooks/use-renderable-favicon'
 import { isSolInternalPageFavicon } from '@renderer/features/tabs/lib/chat-page-favicon'
 
 type SidebarFaviconVariant = 'group-chip' | 'normal' | 'split'
@@ -23,7 +23,7 @@ function preventSidebarFaviconDrag(event: ReactDragEvent<HTMLImageElement>): voi
 }
 
 export function SidebarFavicon({ src = '', variant = 'normal' }: SidebarFaviconProps) {
-  const faviconSrc = getRenderableFaviconSrc(src)
+  const { faviconSrc, handleFaviconError } = useRenderableFavicon(src)
   const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
   const className = variant === 'split'
     ? 'tabs-sidebar__split-favicon'
@@ -40,7 +40,13 @@ export function SidebarFavicon({ src = '', variant = 'normal' }: SidebarFaviconP
       data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
     >
       {faviconSrc ? (
-        <img src={faviconSrc} alt="" draggable={false} onDragStart={preventSidebarFaviconDrag} />
+        <img
+          src={faviconSrc}
+          alt=""
+          draggable={false}
+          onError={handleFaviconError}
+          onDragStart={preventSidebarFaviconDrag}
+        />
       ) : (
         <svg width={fallbackSize} height={fallbackSize} viewBox="0 0 10 10" fill="currentColor">
           <circle cx="5" cy="5" r="4" opacity={fallbackOpacity} />

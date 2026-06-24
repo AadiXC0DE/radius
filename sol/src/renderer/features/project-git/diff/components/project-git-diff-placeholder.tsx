@@ -1,5 +1,6 @@
 import * as React from 'react'
 
+import type { DiffThemeType } from '../lib/project-git-diff-rendering'
 import type { FileDeferredLoadReason, FileEntry } from '../lib/project-git-diff-panel-types'
 import { estimateAutoLoadDiffBodyHeight } from '../lib/project-git-diff-row-height'
 
@@ -79,9 +80,11 @@ const DIFF_PLACEHOLDER_SKELETON_CHROME_HEIGHT = 62
 export function DiffFilePlaceholderBody({
   entry,
   onRetry,
+  themeType,
 }: {
   entry: FileEntry
   onRetry: () => void
+  themeType: DiffThemeType
 }) {
   const isError = entry.load.kind === 'error'
   const isBinary = entry.load.kind === 'binary'
@@ -91,14 +94,15 @@ export function DiffFilePlaceholderBody({
     entry.load.kind === 'pending'
     || (entry.load.kind === 'loading' && !entry.load.reason)
   const isLoading = entry.load.kind === 'loading' && !isAutoPreviewPending
+  const placeholderSurfaceStyle = React.useMemo<React.CSSProperties>(() => ({
+    backgroundColor: themeType === 'dark' ? '#181818' : '#ffffff',
+    borderColor: themeType === 'dark' ? '#262626' : '#e5e5e5',
+  }), [themeType])
   return (
     <div
       data-project-git-diff-placeholder-body=""
-      className="border-y text-[11px]"
-      style={{
-        background: 'var(--diffs-bg, #fff)',
-        borderColor: 'var(--window-c-separator, #e5e5e5)',
-      }}
+      className="border-y border-neutral-200 bg-white text-[11px] dark:border-neutral-800 dark:bg-[#181818]"
+      style={placeholderSurfaceStyle}
     >
       {isError ? (
         <div className="px-4 py-2 text-red-500 dark:text-red-400">

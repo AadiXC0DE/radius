@@ -182,7 +182,7 @@ export default function BrowserTopBar({
 }: BrowserTopBarProps) {
   const isPagePopupChrome = variant === 'page-popup'
   const newtabBookmarks = newtabBookmarkItems ?? []
-  const showNewtabBookmarksBar = !isPagePopupChrome && typeof newtabBookmarkItems !== 'undefined'
+  const showNewtabBookmarksBar = !isPagePopupChrome && newtabBookmarks.length > 0
   const reloadAddressBar = React.useCallback(() => {
     onReload()
   }, [onReload])

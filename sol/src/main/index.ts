@@ -172,6 +172,7 @@ import {
   type PwaWindowContext,
 } from '@shared/pwa/contracts'
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import { SOL_CORE_EXTENSION_ID } from '@shared/sol-core-surfaces'
 import {
   EXTENSION_CONFIRM_INSTALL_CHANNEL,
   EXTENSION_GET_BROWSER_DISPLAY_NAME_CHANNEL,
@@ -254,6 +255,7 @@ import { installTesseractOCRBackend } from '@main/lib/content-fetch/pdf/tesserac
 import { installContentFetchCachePersistence } from '@main/lib/content-fetch/cache-bootstrap'
 import {
   emitAgentAuthChanged,
+  getAgentAuthStatuses,
   onAgentAuthChanged,
   registerAgentAuthIpcHandlers,
 } from '@main/lib/agent-auth/agent-auth-service'
@@ -336,7 +338,10 @@ import {
   createWindowForExtensionRequest,
   type ExtensionWindowCreateApi,
 } from '@main/features/browser-extensions/window-create'
-import { loadSolCoreExtensionForProfiles } from '@main/features/sol-core-surfaces/loader'
+import {
+  loadSolCoreExtensionForProfile,
+  loadSolCoreExtensionForProfiles,
+} from '@main/features/sol-core-surfaces/loader'
 import { loadStartupExtensionsForProfiles } from '@main/features/browser-extensions/startup-extension-loader'
 import {
   registerNewtabOverrideProfileRefreshHandlers,
@@ -657,15 +662,20 @@ function extensionAccessAllowedForWindow(window: BrowserWindow | null): boolean 
   return profileAllowsExtensionAccess(profile)
 }
 
+function uniqueExtensionIds(extensionIds: readonly string[]): string[] {
+  return [...new Set(extensionIds
+    .map((entry) => String(entry || '').trim())
+    .filter(Boolean))]
+}
+
 function readIncognitoOptInExtensionIds(profile: OpenProfileWindowResult['profile'] | null): string[] {
   if (!profile || isPrivateBrowsingProfileId(profile.id)) return []
   const extensions = (session.fromPartition(profile.partition).extensions ?? {}) as IncognitoOptInExtensionApi
   if (!extensions.getAllIncognitoAccess) return []
   try {
-    return [...new Set(extensions.getAllIncognitoAccess()
+    return uniqueExtensionIds(extensions.getAllIncognitoAccess()
       .filter((entry) => entry?.enabled === true && typeof entry.extensionId === 'string')
-      .map((entry) => String(entry.extensionId || '').trim())
-      .filter(Boolean))]
+      .map((entry) => String(entry.extensionId || '').trim()))
   } catch (error) {
     console.warn('[browser-shell:private-browsing] failed to read incognito extension access', {
       profileId: profile.id,
@@ -673,6 +683,19 @@ function readIncognitoOptInExtensionIds(profile: OpenProfileWindowResult['profil
     })
     return []
   }
+}
+
+function privateAllowedExtensionIdsForIncognitoWindow(
+  incognitoOptInExtensionIds: readonly string[],
+): string[] {
+  return uniqueExtensionIds([SOL_CORE_EXTENSION_ID, ...incognitoOptInExtensionIds])
+}
+
+function incognitoOptInExtensionIdsForPrivateLoad(
+  incognitoOptInExtensionIds: readonly string[],
+): string[] {
+  return uniqueExtensionIds(incognitoOptInExtensionIds)
+    .filter((extensionId) => extensionId !== SOL_CORE_EXTENSION_ID)
 }
 
 async function loadIncognitoOptInExtensionsForPrivateProfile(
@@ -736,6 +759,9 @@ function handleSettingsPreferenceSideEffects(updates: Partial<NativeSettingsPref
   if ('disableExtensionNewtabOverrides' in updates) {
     registerExtensionWindowCreateHandlers()
     broadcastProfilesUpdated()
+  }
+  if ('addCoAuthorTrailer' in updates) {
+    resetIdlePiSessions()
   }
 }
 
@@ -1006,6 +1032,13 @@ function broadcastSettingsPreferencesUpdated(): void {
   }
 }
 
+function focusNativeNuxWindowAfterProviderConnection(bridge: MacNativeSettingsBridge): void {
+  bridge.focusNuxWindow()
+  setTimeout(() => {
+    bridge.focusNuxWindow()
+  }, 250)
+}
+
 function finishNativeNuxProviderConnection(providerId: PiInferenceProviderId): void {
   updateNativeSettingsPreferences({ defaultInferenceProvider: providerId })
   broadcastSettingsPreferencesUpdated()
@@ -1018,7 +1051,7 @@ function finishNativeNuxProviderConnection(providerId: PiInferenceProviderId): v
     assets: nativeNuxAssets(),
   })
   if (updated) {
-    bridge.focusNuxWindow()
+    focusNativeNuxWindowAfterProviderConnection(bridge)
   }
 }
 
@@ -1041,6 +1074,19 @@ async function showNativeNuxProviderConnectionError(
 
 let nativeNuxImportInFlight = false
 let nativeNuxAuthInFlight = false
+let nativeNuxPendingSubscriptionProvider: PiInferenceProviderId | null = null
+
+async function finishNativeNuxPendingSubscriptionProviderFromAuthChange(): Promise<void> {
+  const providerId = nativeNuxPendingSubscriptionProvider
+  if (!providerId) return
+
+  const statuses = await getAgentAuthStatuses()
+  if (nativeNuxPendingSubscriptionProvider !== providerId) return
+  if (statuses[providerId]?.connected !== true) return
+
+  nativeNuxPendingSubscriptionProvider = null
+  finishNativeNuxProviderConnection(providerId)
+}
 
 async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { type: 'auth-password' }>): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
@@ -1156,6 +1202,7 @@ async function handleNativeNuxApiKeyConnect(action: Extract<NativeNuxAction, { t
 
 function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { type: 'connect-subscription' }>): void {
   const bridge = createMacNativeSettingsBridge()
+  nativeNuxPendingSubscriptionProvider = action.provider
   void connectNativeSettingsAgent(action.provider, {
     suppressInstructionDialog: true,
     suppressResultDialog: true,
@@ -1172,13 +1219,22 @@ function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { t
     },
   }).then((result) => {
     if (result.ok) {
-      finishNativeNuxProviderConnection(action.provider)
+      if (nativeNuxPendingSubscriptionProvider === action.provider) {
+        nativeNuxPendingSubscriptionProvider = null
+        finishNativeNuxProviderConnection(action.provider)
+      }
       return
+    }
+    if (nativeNuxPendingSubscriptionProvider === action.provider) {
+      nativeNuxPendingSubscriptionProvider = null
     }
     if (!result.canceled) {
       void showNativeNuxProviderConnectionError(action.provider, result.message)
     }
   }).catch((error) => {
+    if (nativeNuxPendingSubscriptionProvider === action.provider) {
+      nativeNuxPendingSubscriptionProvider = null
+    }
     void showNativeNuxProviderConnectionError(
       action.provider,
       error instanceof Error ? error.message : String(error),
@@ -2030,12 +2086,14 @@ async function openPrivateBrowsingWindow(
   try {
     const sourceProfileId = resolveProfileId()
     const sourceProfile = profileRegistry.getProfile(sourceProfileId)
-    const privateAllowedExtensionIds = readIncognitoOptInExtensionIds(sourceProfile)
+    const incognitoOptInExtensionIds = readIncognitoOptInExtensionIds(sourceProfile)
+    const privateAllowedExtensionIds = privateAllowedExtensionIdsForIncognitoWindow(incognitoOptInExtensionIds)
     const profile = createPrivateBrowsingProfile({ privateAllowedExtensionIds })
+    await loadSolCoreExtensionForProfile(profile)
     await loadIncognitoOptInExtensionsForPrivateProfile(
       sourceProfile,
       profile,
-      privateAllowedExtensionIds,
+      incognitoOptInExtensionIdsForPrivateLoad(incognitoOptInExtensionIds),
     )
     let registered = false
     const window = createBrowserWindow({
@@ -3126,7 +3184,7 @@ app.whenReady().then(async () => {
   await loadStartupExtensionsForProfiles(profileRegistry.listProfiles())
   startupDebug('main:startup-extensions-loaded')
 
-  syncSentryUser()
+  void syncSentryUser()
   emitAgentAuthChanged()
   setupBrowserShellAutoUpdater({
     beforeInstall: prepareUpdateRestartBrowserRestore,
@@ -3135,6 +3193,9 @@ app.whenReady().then(async () => {
   onAgentAuthChanged(() => {
     refreshSettingsWindow({
       profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+    })
+    void finishNativeNuxPendingSubscriptionProviderFromAuthChange().catch((error) => {
+      console.warn('[browser-shell:nux] failed to finish pending provider connection:', error)
     })
   })
   configureProfileSettingsActions({
@@ -3158,6 +3219,7 @@ app.whenReady().then(async () => {
   registerDefaultBrowserHandlers()
   registerWorkOSAuthIpcHandlers({
     onChanged: () => {
+      void syncSentryUser()
       refreshSettingsWindow({
         profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
       })

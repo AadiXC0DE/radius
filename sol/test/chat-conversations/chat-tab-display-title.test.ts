@@ -13,7 +13,10 @@ import {
   deriveChatAddressBarDisplayMetadata,
   deriveChatTabDisplayMetadata,
 } from '../../src/renderer/features/tabs/lib/chat-tab-display-title.ts'
-import { CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
+import {
+  CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI,
+  CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI,
+} from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
 
 const EMPTY_STATE = {
   conversationsByScopeId: {},
@@ -109,6 +112,23 @@ test('chat tab metadata uses the chat favicon after first message activity', () 
   )
 })
 
+test('chat tab metadata uses the white chat favicon after first message activity in dark theme', () => {
+  assert.deepEqual(
+    deriveChatTabDisplayMetadata('sol://chat/?id=chat-2', {
+      conversationsByScopeId: {},
+      conversationHistoryByScopeId: {
+        project: [{ id: 'chat-2', label: 'Login Flow Cleanup', lastMessageAt: 123 }],
+      },
+      faviconTheme: 'dark',
+    }),
+    {
+      displayTitle: 'Login Flow Cleanup',
+      displayTitleSource: 'chat',
+      faviconOverride: CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI,
+    },
+  )
+})
+
 test('chat tab metadata includes favicon response state for known conversations', () => {
   assert.deepEqual(
     deriveChatTabDisplayMetadata('sol://chat/?id=chat-2', {
@@ -126,6 +146,29 @@ test('chat tab metadata includes favicon response state for known conversations'
       displayTitleSource: 'chat',
       faviconBadgeColor: '#7DAFEF',
       faviconStatus: 'done',
+    },
+  )
+})
+
+test('chat tab metadata carries dark favicon theme for response state', () => {
+  assert.deepEqual(
+    deriveChatTabDisplayMetadata('sol://chat/?id=chat-2', {
+      conversationsByScopeId: {},
+      conversationHistoryByScopeId: {
+        project: [{ id: 'chat-2', label: 'Login Flow Cleanup', lastMessageAt: 123 }],
+      },
+      conversationFaviconStatusById: {
+        'chat-2': 'done',
+      },
+      faviconBadgeColor: '#7DAFEF',
+      faviconTheme: 'dark',
+    }),
+    {
+      displayTitle: 'Login Flow Cleanup',
+      displayTitleSource: 'chat',
+      faviconBadgeColor: '#7DAFEF',
+      faviconStatus: 'done',
+      faviconTheme: 'dark',
     },
   )
 })

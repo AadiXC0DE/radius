@@ -2,9 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI,
   CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI,
+  CHAT_PAGE_DONE_DARK_FAVICON_DATA_URI,
   CHAT_PAGE_DONE_FAVICON_DATA_URI,
+  CHAT_PAGE_STREAMING_DARK_FAVICON_DATA_URI,
   CHAT_PAGE_STREAMING_FAVICON_DATA_URI,
+  DIFFS_PAGE_FAVICON_DATA_URI,
   SOL_INTERNAL_PAGE_FAVICON_DATA_URI,
   TERMINAL_PAGE_FAVICON_DATA_URI,
   getBrowserTabFaviconsForUrl,
@@ -51,6 +55,26 @@ test('chrome webui URLs use the Sol logomark favicon when Chromium emits no favi
   }
 })
 
+test('diffs page URLs use the diffs favicon asset', () => {
+  for (const url of [
+    'sol://diffs/',
+    'browser-shell://diffs/?projectPath=%2Frepo%2Fapp',
+    'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html?projectPath=%2Frepo%2Fapp',
+  ]) {
+    assert.deepEqual(
+      getBrowserTabFaviconsForUrl(
+        url,
+        ['data:image/png;base64,generic'],
+        null,
+      ),
+      [DIFFS_PAGE_FAVICON_DATA_URI],
+    )
+  }
+
+  assert.match(DIFFS_PAGE_FAVICON_DATA_URI, /^data:image\/png;base64,/)
+  assert.notEqual(DIFFS_PAGE_FAVICON_DATA_URI, SOL_INTERNAL_PAGE_FAVICON_DATA_URI)
+})
+
 test('chat streaming status swaps the tab favicon to the active agent indicator', () => {
   assert.deepEqual(
     getBrowserTabFaviconsForUrl(
@@ -92,6 +116,41 @@ test('chat done status swaps the tab favicon to a chat bubble with a blue dot', 
   assert.match(decoded, /<circle cx="18\.5" cy="5\.5" r="4" fill="#2F80ED"/)
 })
 
+test('chat dark theme favicons use white artwork while preserving the blue done dot', () => {
+  assert.deepEqual(
+    getBrowserTabFaviconsForUrl(
+      'sol://chat/?id=chat-1',
+      ['data:image/png;base64,generic'],
+      null,
+      'streaming',
+      null,
+      null,
+      'dark',
+    ),
+    [CHAT_PAGE_STREAMING_DARK_FAVICON_DATA_URI],
+  )
+  assert.deepEqual(
+    getBrowserTabFaviconsForUrl(
+      'sol://chat/?id=chat-1',
+      ['data:image/png;base64,generic'],
+      null,
+      'done',
+      '#7DAFEF',
+      null,
+      'dark',
+    ),
+    [CHAT_PAGE_DONE_DARK_FAVICON_DATA_URI],
+  )
+
+  const streaming = decodeURIComponent(CHAT_PAGE_STREAMING_DARK_FAVICON_DATA_URI.split(',')[1] ?? '')
+  const conversation = decodeURIComponent(CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI.split(',')[1] ?? '')
+  const done = decodeURIComponent(CHAT_PAGE_DONE_DARK_FAVICON_DATA_URI.split(',')[1] ?? '')
+  assert.match(streaming, /color="#FFFFFF"/)
+  assert.match(conversation, /stroke="#FFFFFF"/)
+  assert.match(done, /stroke="#FFFFFF"/)
+  assert.match(done, /fill="#2F80ED"/)
+})
+
 test('sol internal page favicon can be identified for chrome theming', () => {
   assert.equal(isSolInternalPageFavicon(SOL_INTERNAL_PAGE_FAVICON_DATA_URI), true)
   assert.equal(isSolInternalPageFavicon(` ${SOL_INTERNAL_PAGE_FAVICON_DATA_URI} `), true)
@@ -99,6 +158,7 @@ test('sol internal page favicon can be identified for chrome theming', () => {
   assert.equal(isSolInternalPageFavicon(CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI), false)
   assert.equal(isSolInternalPageFavicon(CHAT_PAGE_DONE_FAVICON_DATA_URI), false)
   assert.equal(isSolInternalPageFavicon(TERMINAL_PAGE_FAVICON_DATA_URI), false)
+  assert.equal(isSolInternalPageFavicon(DIFFS_PAGE_FAVICON_DATA_URI), false)
   assert.equal(isSolInternalPageFavicon('https://example.com/favicon.ico'), false)
   assert.equal(isSolInternalPageFavicon(null), false)
 })

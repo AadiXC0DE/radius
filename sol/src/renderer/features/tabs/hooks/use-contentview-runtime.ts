@@ -127,8 +127,13 @@ import {
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
   getBrowserTabFaviconsForUrl,
+  type BrowserTabFaviconTheme,
 } from '@renderer/features/tabs/lib/chat-page-favicon'
-import { registerFaviconSourceForWebContents } from '@renderer/shared/lib/favicon-cache'
+import {
+  ensureFaviconDataUri,
+  ensureSavedPageFaviconDataUri,
+  registerFaviconSourceForWebContents,
+} from '@renderer/shared/lib/favicon-cache'
 import {
   benchmarkTime,
   recordBenchmarkDuration,
@@ -851,6 +856,22 @@ function restoredObservedStateForTab(
   }
 }
 
+function warmRestoredTabFavicons(
+  tabs: readonly PersistedTabEntry[],
+  handles: readonly WebContentsHandle[],
+): void {
+  for (const [index, handle] of handles.entries()) {
+    const tab = tabs[index]
+    if (!tab || handle.isDestroyed) continue
+    const favicons = tab.favicons?.filter((favicon) => favicon.length > 0) ?? []
+    for (const favicon of favicons) {
+      registerFaviconSourceForWebContents(favicon, handle)
+      void ensureFaviconDataUri(favicon)
+    }
+    void ensureSavedPageFaviconDataUri(tab.url, handle, undefined, favicons)
+  }
+}
+
 function debugNewtabCommand(message: string, detail?: unknown): void {
   if (!LOG_NEWTAB_COMMANDS) return
   if (detail === undefined) {
@@ -1179,6 +1200,7 @@ function getWebContentsFavicons(
   faviconStatus?: BrowserTabFaviconStatus | null,
   faviconBadgeColor?: string | null,
   faviconOverride?: string | null,
+  faviconTheme?: BrowserTabFaviconTheme | null,
   allowNativeFallback = true,
 ): string[] {
   const typed = webContents as BrowserWebContentsHandle
@@ -1191,6 +1213,7 @@ function getWebContentsFavicons(
     faviconStatus,
     faviconBadgeColor,
     faviconOverride,
+    faviconTheme,
   )
   if (favicons.length > 0) return favicons
 
@@ -1285,6 +1308,7 @@ function tabFromWebContents(
     displayMetadata?.faviconStatus,
     displayMetadata?.faviconBadgeColor,
     displayMetadata?.faviconOverride,
+    displayMetadata?.faviconTheme,
     allowNativeRead,
   )
   for (const favicon of favicons) {
@@ -2040,13 +2064,15 @@ export function useContentViewRuntime(options: {
     const faviconOverride = metadata?.faviconOverride?.trim() || null
     const faviconStatus = metadata?.faviconStatus ?? null
     const faviconBadgeColor = metadata?.faviconBadgeColor?.trim() || null
-    const next = normalizedTitle || faviconStatus || faviconOverride
+    const faviconTheme: BrowserTabFaviconTheme | null = metadata?.faviconTheme === 'dark' ? 'dark' : null
+    const next = normalizedTitle || faviconStatus || faviconOverride || faviconTheme
       ? {
           ...(normalizedTitle ? { displayTitle: normalizedTitle } : {}),
           displayTitleSource: metadata?.displayTitleSource ?? null,
           faviconOverride,
           faviconStatus,
           faviconBadgeColor,
+          faviconTheme,
         }
       : null
     const current = tabDisplayMetadataRef.current[tabId] ?? null
@@ -2056,7 +2082,8 @@ export function useContentViewRuntime(options: {
       (current?.displayTitleSource ?? null) === (next?.displayTitleSource ?? null) &&
       (current?.faviconOverride ?? null) === (next?.faviconOverride ?? null) &&
       (current?.faviconStatus ?? null) === (next?.faviconStatus ?? null) &&
-      (current?.faviconBadgeColor ?? null) === (next?.faviconBadgeColor ?? null)
+      (current?.faviconBadgeColor ?? null) === (next?.faviconBadgeColor ?? null) &&
+      (current?.faviconTheme ?? null) === (next?.faviconTheme ?? null)
     ) {
       return
     }
@@ -2711,6 +2738,7 @@ export function useContentViewRuntime(options: {
           }
           manager.reorderLocal(restored.handles)
         })
+        warmRestoredTabFavicons(snapshot.tabs, restored.handles)
         if (restored.errors.length > 0) {
           console.warn('[browser-shell] native window session restore completed with warnings', restored.errors)
         }
@@ -4080,10 +4108,21 @@ export function useContentViewRuntime(options: {
         throw new Error('[browser-shell] native tab session restore returned no handles')
       }
       manager.batch(() => {
-        for (const handle of restored.handles) {
-          manager.adopt(handle)
+        for (const [index, handle] of restored.handles.entries()) {
+          const tab = snapshot.tabs[index]
+          manager.adopt(handle, {
+            initialObservedState: tab
+              ? restoredObservedStateForTab(
+                  tab,
+                  handle.id,
+                  index === restored.activeIndex,
+                )
+              : undefined,
+            seedFromNative: false,
+          })
         }
       })
+      warmRestoredTabFavicons(snapshot.tabs, restored.handles)
       const restoredIds = restored.handles.map((handle) => handle.id)
       const restoredActiveId =
         restored.active?.id ??

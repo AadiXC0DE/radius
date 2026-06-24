@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto'
 
-import { safeStorage } from 'electron'
 import { createWorkOS } from '@workos-inc/node'
 import Store from 'electron-store'
 
@@ -62,9 +61,6 @@ const MAX_PROVIDER_MISMATCH_RETRIES = 1
 const workos = createWorkOS({ clientId: CLIENT_ID })
 const store = new Store<WorkOSAuthStoreSchema>({
   name: 'workos-auth-session',
-  encryptionKey: safeStorage.isEncryptionAvailable()
-    ? safeStorage.encryptString('workos-auth-session-key').toString('base64')
-    : undefined,
   defaults: { session: null, pkce: null },
 })
 

@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import {
   getPiAuthPath,
+  migrateLegacyPiAgentConfigIfNeeded,
   PI_OPENAI_CODEX_PROVIDER_ID,
   refreshPiOAuthProviderAuth,
 } from '../pi/pi-auth.ts'
@@ -106,6 +107,7 @@ function openAICodexAccountId(token: string, credential: Record<string, unknown>
 }
 
 export function readSolOpenAICodexCredential(): CodexCredential | null {
+  migrateLegacyPiAgentConfigIfNeeded()
   const auth = safeJsonRead<Record<string, unknown>>(getPiAuthPath())
   const credential = auth && typeof auth === 'object'
     ? auth[PI_OPENAI_CODEX_PROVIDER_ID] as Record<string, unknown> | undefined
