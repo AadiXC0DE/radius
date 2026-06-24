@@ -546,6 +546,160 @@ test('default Sol home rewrites moved chat SQLite path references', () => {
   }
 })
 
+test('default Sol home handles duplicate SQLite destination sessions', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sol-home-sqlite-duplicate-'))
+  const legacyHome = join(root, '.sol-browser')
+  const solHome = join(root, '.sol')
+  const legacyWorktreePath = join(legacyHome, 'worktrees', 'abc123', 'inspector')
+  const solWorktreePath = join(solHome, 'worktrees', 'abc123', 'inspector')
+  const sessionId = 'session-1'
+  const legacyScopeHash = chatHistoryHashPart(legacyWorktreePath)
+  const solScopeHash = chatHistoryHashPart(solWorktreePath)
+  const sessionHash = chatHistoryHashPart(sessionId)
+  const legacyThreadId = `${legacyScopeHash}:${sessionHash}`
+  const solThreadId = `${solScopeHash}:${sessionHash}`
+
+  try {
+    mkdirSync(join(legacyHome, 'state'), { recursive: true })
+    const db = openAgentChatDatabase({ dbPath: join(legacyHome, 'state', 'agent-chat.sqlite') })
+    ensureAgentChatSchema(db)
+    for (const [scopeHash, scopeId, persistenceRootPath, createdAt] of [
+      [legacyScopeHash, `scope:project:${legacyWorktreePath}`, legacyWorktreePath, 1],
+      [solScopeHash, `scope:project:${solWorktreePath}`, solWorktreePath, 2],
+    ] as const) {
+      db.prepare(`
+        INSERT INTO chat_sessions (
+          scope_hash, session_hash, scope_id, session_id, persistence_root_path,
+          updated_at, created_at, memory_mode
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(scopeHash, sessionHash, scopeId, sessionId, persistenceRootPath, createdAt, createdAt, 'enabled')
+    }
+    db.prepare(`
+      INSERT INTO chat_messages (
+        scope_hash, session_hash, ordinal, message_id, role, message_json
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(solScopeHash, sessionHash, 0, 'destination-message', 'user', '{"id":"destination-message"}')
+    db.prepare(`
+      INSERT INTO chat_messages (
+        scope_hash, session_hash, ordinal, message_id, role, message_json
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(legacyScopeHash, sessionHash, 1, 'legacy-message', 'assistant', '{"id":"legacy-message"}')
+    for (const [threadId, scopeHash, persistenceRootPath] of [
+      [legacyThreadId, legacyScopeHash, legacyWorktreePath],
+      [solThreadId, solScopeHash, solWorktreePath],
+    ] as const) {
+      db.prepare(`
+        INSERT INTO memory_stage1_outputs (
+          thread_id, scope_hash, session_hash, scope_id, session_id,
+          persistence_root_path, rollout_path, source_updated_at, raw_memory,
+          rollout_summary, cwd, generated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        threadId,
+        scopeHash,
+        sessionHash,
+        `scope:project:${persistenceRootPath}`,
+        sessionId,
+        persistenceRootPath,
+        join(path.dirname(path.dirname(persistenceRootPath)), 'memory-rollouts', `${threadId}.jsonl`),
+        2,
+        'memory',
+        'summary',
+        persistenceRootPath,
+        3,
+      )
+    }
+    db.prepare(`
+      INSERT INTO memory_jobs (kind, job_key, status, retry_remaining)
+      VALUES (?, ?, ?, ?)
+    `).run('memory_stage1', legacyThreadId, 'done', 3)
+
+    assert.equal(withMutedConsoleWarn(() => _migrateDefaultSolHomeForTests(root)), solHome)
+
+    const migratedDb = openAgentChatDatabase({ dbPath: join(solHome, 'state', 'agent-chat.sqlite') })
+    assert.equal(
+      (migratedDb.prepare('SELECT count(*) AS count FROM chat_sessions WHERE scope_hash = ?')
+        .get(legacyScopeHash) as { count: number }).count,
+      0,
+    )
+    assert.equal(
+      (migratedDb.prepare('SELECT persistence_root_path FROM chat_sessions WHERE scope_hash = ? AND session_hash = ?')
+        .get(solScopeHash, sessionHash) as { persistence_root_path: string }).persistence_root_path,
+      solWorktreePath,
+    )
+    assert.equal(
+      (migratedDb.prepare('SELECT count(*) AS count FROM chat_messages WHERE scope_hash = ? AND session_hash = ?')
+        .get(solScopeHash, sessionHash) as { count: number }).count,
+      2,
+    )
+    assert.equal(
+      (migratedDb.prepare('SELECT count(*) AS count FROM memory_stage1_outputs WHERE thread_id = ?')
+        .get(legacyThreadId) as { count: number }).count,
+      0,
+    )
+    assert.equal(
+      (migratedDb.prepare('SELECT count(*) AS count FROM memory_stage1_outputs WHERE thread_id = ?')
+        .get(solThreadId) as { count: number }).count,
+      1,
+    )
+    assert.equal(
+      (migratedDb.prepare('SELECT count(*) AS count FROM memory_jobs WHERE job_key = ?')
+        .get(legacyThreadId) as { count: number }).count,
+      0,
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('default Sol home retries post-rename SQLite cleanup when legacy home is gone', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sol-home-sqlite-retry-'))
+  const legacyHome = join(root, '.sol-browser')
+  const solHome = join(root, '.sol')
+  const legacyWorktreePath = join(legacyHome, 'worktrees', 'abc123', 'inspector')
+  const solWorktreePath = join(solHome, 'worktrees', 'abc123', 'inspector')
+  const sessionId = 'session-1'
+  const legacyScopeHash = chatHistoryHashPart(legacyWorktreePath)
+  const solScopeHash = chatHistoryHashPart(solWorktreePath)
+  const sessionHash = chatHistoryHashPart(sessionId)
+
+  try {
+    mkdirSync(join(solHome, 'state'), { recursive: true })
+    const db = openAgentChatDatabase({ dbPath: join(solHome, 'state', 'agent-chat.sqlite') })
+    ensureAgentChatSchema(db)
+    db.prepare(`
+      INSERT INTO chat_sessions (
+        scope_hash, session_hash, scope_id, session_id, persistence_root_path,
+        updated_at, created_at, memory_mode
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      legacyScopeHash,
+      sessionHash,
+      `scope:project:${legacyWorktreePath}`,
+      sessionId,
+      legacyWorktreePath,
+      2,
+      1,
+      'enabled',
+    )
+
+    assert.equal(_migrateDefaultSolHomeForTests(root), solHome)
+    const migratedDb = openAgentChatDatabase({ dbPath: join(solHome, 'state', 'agent-chat.sqlite') })
+    assert.equal(
+      (migratedDb.prepare('SELECT persistence_root_path FROM chat_sessions WHERE scope_hash = ? AND session_hash = ?')
+        .get(solScopeHash, sessionHash) as { persistence_root_path: string }).persistence_root_path,
+      solWorktreePath,
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('default Sol home returns migrated .sol after post-rename cleanup failures', () => {
   const root = mkdtempSync(join(tmpdir(), 'sol-home-post-rename-failure-'))
   const legacyHome = join(root, '.sol-browser')

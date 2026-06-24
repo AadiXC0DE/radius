@@ -36,6 +36,7 @@ type SqliteRow = Record<string, unknown>
 
 const AGENT_CHAT_DB_NAME = 'agent-chat.sqlite'
 const MEMORY_STAGE1_JOB_KIND = 'memory_stage1'
+const postRenameCleanupAttemptedSolHomes = new Set<string>()
 
 function isDirectory(candidate: string): boolean {
   try {
@@ -221,6 +222,11 @@ function sqliteText(row: SqliteRow, column: string): string {
   return typeof value === 'string' ? value : ''
 }
 
+function sqliteTimestamp(row: SqliteRow, column: string): number {
+  const value = Number(row[column])
+  return Number.isFinite(value) && value > 0 ? value : 0
+}
+
 function updateSqliteTextColumns(
   db: SqliteDatabaseLike,
   table: string,
@@ -259,10 +265,16 @@ function rewriteAgentChatSessionReferences(
 ): void {
   if (!hasSqliteTable(db, 'chat_sessions')) return
   const rows = db.prepare(`
-    SELECT rowid, scope_hash, session_hash, scope_id, session_id, persistence_root_path
+    SELECT rowid, scope_hash, session_hash, scope_id, session_id,
+           persistence_root_path, updated_at, created_at
     FROM chat_sessions
   `).all() as SqliteRow[]
 
+  const selectDuplicateSession = db.prepare(`
+    SELECT rowid
+    FROM chat_sessions
+    WHERE scope_hash = ? AND session_hash = ? AND rowid != ?
+  `)
   const updateSession = db.prepare(`
     UPDATE chat_sessions
     SET scope_hash = ?,
@@ -270,11 +282,36 @@ function rewriteAgentChatSessionReferences(
         persistence_root_path = ?
     WHERE rowid = ?
   `)
+  const mergeDuplicateSession = db.prepare(`
+    UPDATE chat_sessions
+    SET scope_id = ?,
+        persistence_root_path = ?,
+        updated_at = MAX(updated_at, ?),
+        created_at = CASE
+          WHEN created_at > 0 AND ? > 0 THEN MIN(created_at, ?)
+          WHEN ? > 0 THEN ?
+          ELSE created_at
+        END
+    WHERE rowid = ?
+  `)
+  const deleteSession = db.prepare('DELETE FROM chat_sessions WHERE rowid = ?')
   const updateMessages = hasSqliteTable(db, 'chat_messages')
     ? db.prepare('UPDATE chat_messages SET scope_hash = ? WHERE scope_hash = ? AND session_hash = ?')
     : null
+  const updateMessagesIgnoringConflicts = hasSqliteTable(db, 'chat_messages')
+    ? db.prepare('UPDATE OR IGNORE chat_messages SET scope_hash = ? WHERE scope_hash = ? AND session_hash = ?')
+    : null
+  const deleteStaleMessages = hasSqliteTable(db, 'chat_messages')
+    ? db.prepare('DELETE FROM chat_messages WHERE scope_hash = ? AND session_hash = ?')
+    : null
   const updateMemoryJobs = hasSqliteTable(db, 'memory_jobs')
     ? db.prepare('UPDATE memory_jobs SET job_key = ? WHERE kind = ? AND job_key = ?')
+    : null
+  const updateMemoryJobsIgnoringConflicts = hasSqliteTable(db, 'memory_jobs')
+    ? db.prepare('UPDATE OR IGNORE memory_jobs SET job_key = ? WHERE kind = ? AND job_key = ?')
+    : null
+  const deleteStaleMemoryJobs = hasSqliteTable(db, 'memory_jobs')
+    ? db.prepare('DELETE FROM memory_jobs WHERE kind = ? AND job_key = ?')
     : null
 
   for (const row of rows) {
@@ -298,6 +335,44 @@ function rewriteAgentChatSessionReferences(
 
     const previousThreadId = `${previousScopeHash}:${sessionHash}`
     const nextThreadId = `${nextScopeHash}:${sessionHash}`
+    const duplicateSession = nextScopeHash === previousScopeHash
+      ? null
+      : selectDuplicateSession.get(nextScopeHash, sessionHash, row.rowid) as SqliteRow | undefined
+    if (duplicateSession) {
+      updateMessagesIgnoringConflicts?.run(nextScopeHash, previousScopeHash, sessionHash)
+      deleteStaleMessages?.run(previousScopeHash, sessionHash)
+      updateSqliteMemoryStage1RowsForThread(
+        db,
+        {
+          previousThreadId,
+          nextThreadId,
+          previousScopeHash,
+          nextScopeHash,
+          sessionHash,
+          nextScopeId,
+          nextPersistenceRootPath,
+        },
+        legacyHome,
+        solHome,
+        { ignoreConflicts: true },
+      )
+      updateMemoryJobsIgnoringConflicts?.run(nextThreadId, MEMORY_STAGE1_JOB_KIND, previousThreadId)
+      deleteStaleMemoryJobs?.run(MEMORY_STAGE1_JOB_KIND, previousThreadId)
+      const createdAt = sqliteTimestamp(row, 'created_at')
+      mergeDuplicateSession.run(
+        nextScopeId,
+        nextPersistenceRootPath,
+        sqliteTimestamp(row, 'updated_at'),
+        createdAt,
+        createdAt,
+        createdAt,
+        createdAt,
+        duplicateSession.rowid,
+      )
+      deleteSession.run(row.rowid)
+      continue
+    }
+
     updateMessages?.run(nextScopeHash, previousScopeHash, sessionHash)
     updateSqliteMemoryStage1RowsForThread(
       db,
@@ -331,6 +406,7 @@ function updateSqliteMemoryStage1RowsForThread(
   },
   legacyHome: string,
   solHome: string,
+  options: { ignoreConflicts?: boolean } = {},
 ): void {
   if (!hasSqliteTable(db, 'memory_stage1_outputs')) return
   const rows = db.prepare(`
@@ -340,8 +416,9 @@ function updateSqliteMemoryStage1RowsForThread(
   `).all(input.previousThreadId, input.previousScopeHash, input.sessionHash) as SqliteRow[]
   if (rows.length === 0) return
 
+  const updateVerb = options.ignoreConflicts ? 'UPDATE OR IGNORE' : 'UPDATE'
   const update = db.prepare(`
-    UPDATE memory_stage1_outputs
+    ${updateVerb} memory_stage1_outputs
     SET thread_id = ?,
         scope_hash = ?,
         scope_id = ?,
@@ -350,6 +427,13 @@ function updateSqliteMemoryStage1RowsForThread(
         cwd = ?
     WHERE rowid = ?
   `)
+  const deleteStale = options.ignoreConflicts
+    ? db.prepare(`
+      DELETE FROM memory_stage1_outputs
+      WHERE rowid = ?
+        AND (thread_id = ? OR (scope_hash = ? AND session_hash = ?))
+    `)
+    : null
 
   for (const row of rows) {
     update.run(
@@ -361,6 +445,7 @@ function updateSqliteMemoryStage1RowsForThread(
       replaceSolHomeStringReference(sqliteText(row, 'cwd'), legacyHome, solHome),
       row.rowid,
     )
+    deleteStale?.run(row.rowid, input.previousThreadId, input.previousScopeHash, input.sessionHash)
   }
 }
 
@@ -495,6 +580,8 @@ function repairMovedSolWorktrees(solHome: string): void {
 }
 
 function finishMigratedSolHome(solHome: string, legacyHome: string): string {
+  postRenameCleanupAttemptedSolHomes.add(solHome)
+
   try {
     rewriteSolHomeMetadataReferences(solHome, legacyHome)
   } catch (error) {
@@ -547,7 +634,16 @@ export function migrateDefaultSolHome(userHome = homedir()): string {
   const solHome = path.join(userHome, SOL_HOME_DIR_NAME)
   const legacyHome = path.join(userHome, LEGACY_SOL_BROWSER_HOME_DIR_NAME)
 
-  if (!isDirectory(legacyHome)) return solHome
+  if (!isDirectory(legacyHome)) {
+    if (
+      isDirectory(solHome)
+      && solHomeDirectoryHasData(solHome)
+      && !postRenameCleanupAttemptedSolHomes.has(solHome)
+    ) {
+      return finishMigratedSolHome(solHome, legacyHome)
+    }
+    return solHome
+  }
 
   if (isDirectory(solHome)) {
     if (solHomeDirectoryHasData(solHome)) return solHome
