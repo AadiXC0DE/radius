@@ -232,7 +232,9 @@ import { closeAllProjectGitChangeWatches } from '@main/lib/project-git/project-g
 import { registerTerminalHandlers } from '@main/lib/terminal/terminal-ipc'
 import { browserShellTerminalService } from '@main/lib/terminal/terminal-service'
 import { registerWorktreeHandlers } from '@main/features/worktrees/worktree-ipc'
+import { setWorktreeMetadataChangeListener } from '@main/features/worktrees/worktree-service'
 import { registerRecentWorkspaceHandlers } from '@main/features/workspaces/recent-workspaces-ipc'
+import { broadcastRecentWorkspacesChanged } from '@main/features/workspaces/recent-workspaces-service'
 import {
   applyReplayEnvAtStartup,
   getReplayController,
@@ -3318,6 +3320,10 @@ app.whenReady().then(async () => {
   registerProjectGitHandlers()
   registerWorktreeHandlers()
   registerRecentWorkspaceHandlers()
+  // Re-broadcast recent workspaces whenever a worktree is marked deleting,
+  // removed, or restored as failed, since those transitions change the merged
+  // recent-workspaces output but originate outside the recent-workspaces store.
+  setWorktreeMetadataChangeListener(broadcastRecentWorkspacesChanged)
   registerTerminalHandlers()
   registerBrowserHarnessFeature()
   startupDebug('main:feature-ipc-registered')

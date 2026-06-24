@@ -87,6 +87,21 @@ export function _clearNewbornWorktreeProtectionsForTests(): void {
   newbornWorktreePaths.clear()
 }
 
+// Worktree status transitions (deleting/removed/failed) change the merged
+// recent-workspaces output, but the recent-workspaces store has no way to know
+// a worktree mutated. A registered listener lets it re-broadcast so renderer
+// subscribers don't keep a stale snapshot. Kept as a one-way hook to avoid a
+// static import cycle between the two services.
+let worktreeMetadataChangeListener: (() => void) | null = null
+
+export function setWorktreeMetadataChangeListener(listener: (() => void) | null): void {
+  worktreeMetadataChangeListener = listener
+}
+
+function notifyWorktreeMetadataChanged(): void {
+  worktreeMetadataChangeListener?.()
+}
+
 function getErrorMessage(error: unknown): string {
   if (error instanceof WorktreeGitError && error.output) return error.output
   if (error instanceof Error) return error.message
@@ -732,6 +747,7 @@ function prepareSolWorktreeDeletion(request: BrowserShellDeleteWorktreeRequest):
   }
 
   upsertWorktreeRecord(withWorktreeStatus(record, 'deleting', null))
+  notifyWorktreeMetadataChanged()
   return { success: true, record }
 }
 
@@ -744,9 +760,11 @@ async function finishSolWorktreeDeletion(
     if (record.worktree?.path) {
       forgetNewbornWorktree(record.worktree.path)
     }
+    notifyWorktreeMetadataChanged()
     return { success: true, workspaceId: record.id }
   } catch (error) {
     upsertWorktreeRecord(withWorktreeStatus(record, 'failed', getErrorMessage(error)))
+    notifyWorktreeMetadataChanged()
     return {
       success: false,
       error: getErrorMessage(error),
@@ -814,9 +832,16 @@ export async function cleanupSolWorktrees(options: CleanupOptions = {}): Promise
   }
 
   if (deleteCandidates.length > 0) {
-    writeWorktreesMetadata(records
+    // Re-read metadata before the final write. Deletion now runs in the
+    // background, so an explicit delete (or another cleanup pass) can mutate the
+    // store while this pass is still awaiting Git removal. Rewriting the stale
+    // pre-await `records` snapshot would resurrect a just-deleted record, so
+    // apply only our own deleted/failed ids to the latest on-disk state.
+    const latest = readWorktreesMetadata()
+    writeWorktreesMetadata(latest
       .filter((record) => !deletedIds.has(record.id))
       .map((record) => failedRecords.get(record.id) ?? record))
+    notifyWorktreeMetadataChanged()
   }
 
   return {

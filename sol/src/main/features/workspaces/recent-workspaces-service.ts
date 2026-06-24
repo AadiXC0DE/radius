@@ -188,7 +188,7 @@ export function _setRecentWorkspacesBroadcasterForTests(
   broadcastOverride = broadcaster
 }
 
-function broadcastRecentWorkspacesChanged(): void {
+export function broadcastRecentWorkspacesChanged(): void {
   const payload = response()
   if (broadcastOverride) {
     broadcastOverride(payload)

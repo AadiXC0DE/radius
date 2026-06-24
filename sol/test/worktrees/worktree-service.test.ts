@@ -424,6 +424,54 @@ test('cleanup never prunes user-saved worktrees, even beyond the keep count', as
   })
 })
 
+test('cleanup does not resurrect a worktree deleted while it was awaiting Git removal', async () => {
+  await withSolHome('cleanup-race', async () => {
+    const repoPath = createRepo('cleanup-race')
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'base\n')
+      commitAll(repoPath, 'initial commit')
+
+      // 20 session worktrees keep 10 and prune the oldest 10. The single
+      // explicit delete below finishes well before cleanup's 10 sequential Git
+      // removals, so cleanup's final write lands after the record is gone —
+      // exactly the ordering that a stale pre-await snapshot would resurrect.
+      for (let index = 0; index < 20; index += 1) {
+        const response = await createSolWorktree({
+          sourceProjectPath: repoPath,
+          label: `Race ${index}`,
+          startingState: 'head',
+          origin: 'session',
+        })
+        assert.equal(response.success, true)
+      }
+      _clearNewbornWorktreeProtectionsForTests()
+
+      // Explicitly delete one of the kept (newest) worktrees — not a cleanup
+      // prune candidate — while cleanup is mid-flight.
+      const explicitlyDeleted = listSolWorktrees().worktrees[0]
+      assert.ok(explicitlyDeleted)
+      const deletedPath = explicitlyDeleted.worktree?.path
+      assert.ok(deletedPath)
+
+      // Start cleanup first so it captures its snapshot before the explicit
+      // delete removes the record, then let the explicit delete settle.
+      const cleanupPromise = cleanupSolWorktrees()
+      const deletion = await deleteSolWorktree({ workspaceId: explicitlyDeleted.id })
+      assert.equal(deletion.success, true)
+      const cleanup = await cleanupPromise
+      assert.equal(cleanup.deletedCount, 10)
+
+      // The explicitly deleted worktree must stay gone from metadata and disk.
+      const remaining = listSolWorktrees().worktrees
+      assert.equal(remaining.some((record) => record.id === explicitlyDeleted.id), false)
+      assert.equal(existsSync(deletedPath), false)
+      assert.equal(remaining.length, 9)
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
+
 test('a corrupt primary metadata file falls back to the atomic backup', async () => {
   await withSolHome('backup', async (solHome) => {
     const repoPath = createRepo('backup')
