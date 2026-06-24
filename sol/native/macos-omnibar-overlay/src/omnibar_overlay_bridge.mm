@@ -273,7 +273,58 @@ NSDictionary* SelectedSuggestionPayload(NSDictionary* suggestion, NSInteger inde
       [actionIndex integerValue] >= 0) {
     payload[@"actionIndex"] = @([actionIndex integerValue]);
   }
+  id tabSwitchConfirmed = suggestion[@"tabSwitchConfirmed"];
+  if ([tabSwitchConfirmed respondsToSelector:@selector(boolValue)] &&
+      [tabSwitchConfirmed boolValue]) {
+    payload[@"tabSwitchConfirmed"] = @YES;
+  }
   return payload;
+}
+
+BOOL IsSwitchToTabActionHint(NSString* hint) {
+  if (![hint isKindOfClass:[NSString class]]) return NO;
+  NSString* normalized = [[hint stringByTrimmingCharactersInSet:
+      NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
+  return [normalized isEqualToString:@"switch to this tab"];
+}
+
+BOOL IsOpenTabSuggestion(NSDictionary* suggestion) {
+  if (![suggestion isKindOfClass:[NSDictionary class]]) return NO;
+  NSString* type = [suggestion[@"type"] isKindOfClass:[NSString class]]
+      ? suggestion[@"type"]
+      : @"";
+  if ([type isEqualToString:@"open-tab"] || [type isEqualToString:@"tab-switch"]) {
+    return YES;
+  }
+  id hasTabMatch = suggestion[@"hasTabMatch"];
+  if ([hasTabMatch respondsToSelector:@selector(boolValue)] &&
+      [hasTabMatch boolValue]) {
+    return YES;
+  }
+  NSArray* actionHints = [suggestion[@"actionHints"] isKindOfClass:[NSArray class]]
+      ? suggestion[@"actionHints"]
+      : @[];
+  for (id hint in actionHints) {
+    if ([hint isKindOfClass:[NSString class]] &&
+        IsSwitchToTabActionHint((NSString*)hint)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
+BOOL SuggestionActionIndexIsSwitchToTab(NSDictionary* suggestion,
+                                        NSInteger actionIndex) {
+  if (![suggestion isKindOfClass:[NSDictionary class]] || actionIndex < 0) {
+    return NO;
+  }
+  NSArray* actionHints = [suggestion[@"actionHints"] isKindOfClass:[NSArray class]]
+      ? suggestion[@"actionHints"]
+      : @[];
+  if (actionIndex >= (NSInteger)actionHints.count) return NO;
+  id hint = actionHints[(NSUInteger)actionIndex];
+  return [hint isKindOfClass:[NSString class]] &&
+      IsSwitchToTabActionHint((NSString*)hint);
 }
 
 NSString* SuggestionStableIdentity(NSDictionary* suggestion) {
@@ -870,6 +921,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
 @property(nonatomic, copy) void (^onActionClick)(NSInteger actionIndex);
 @property(nonatomic, copy) void (^onDeleteClick)(void);
 @property(nonatomic, assign) BOOL selected;
+@property(nonatomic, assign) BOOL tabSwitchActionConfirmed;
 - (instancetype)initWithFrame:(NSRect)frame darkMode:(BOOL)darkMode;
 - (void)setAccentColor:(NSColor*)accentColor;
 - (void)setSuggestion:(NSDictionary*)suggestion typedPrefix:(NSString*)typedPrefix;
@@ -882,6 +934,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   NSButton* _deleteButton;
   NSColor* _hoverBackground;
   NSColor* _selectedBackground;
+  NSColor* _accentColor;
   BOOL _hovered;
   BOOL _usesTailLayout;
   CGFloat _tailTextX;
@@ -989,8 +1042,15 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   }
 }
 
+- (void)setTabSwitchActionConfirmed:(BOOL)tabSwitchActionConfirmed {
+  if (_tabSwitchActionConfirmed == tabSwitchActionConfirmed) return;
+  _tabSwitchActionConfirmed = tabSwitchActionConfirmed;
+  [self applyActionButtonStyles];
+}
+
 - (void)setAccentColor:(NSColor*)accentColor {
   NSColor* baseAccent = accentColor ?: NSColor.controlAccentColor;
+  _accentColor = baseAccent;
   NSColor* mixBase = _darkMode
       ? [NSColor colorWithSRGBRed:0.11 green:0.10 blue:0.15 alpha:1.0]
       : NSColor.whiteColor;
@@ -1004,6 +1064,7 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
   for (NSButton* button in _actionButtons) {
     button.contentTintColor = baseAccent;
   }
+  [self applyActionButtonStyles];
   [self updateBackground];
 }
 
@@ -1029,9 +1090,13 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
     button.title = title;
     button.tag = static_cast<NSInteger>(index);
     button.bezelStyle = NSBezelStyleRounded;
+    button.bordered = NO;
     button.controlSize = NSControlSizeSmall;
     button.font = [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
     button.focusRingType = NSFocusRingTypeNone;
+    button.wantsLayer = YES;
+    button.layer.cornerRadius = 6.0;
+    button.layer.masksToBounds = YES;
     button.target = self;
     button.action = @selector(omnibarActionButtonPressed:);
     button.toolTip = title;
@@ -1041,6 +1106,34 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
     [_actionButtons addObject:button];
     [self addSubview:button];
     configuredCount++;
+  }
+  [self applyActionButtonStyles];
+}
+
+- (void)applyActionButtonStyles {
+  NSColor* accent = _accentColor ?: NSColor.controlAccentColor;
+  NSColor* borderColor = [accent colorUsingColorSpace:[NSColorSpace sRGBColorSpace]] ?: accent;
+  NSColor* backgroundMixBase = _darkMode
+      ? [NSColor colorWithSRGBRed:0.22 green:0.20 blue:0.29 alpha:1.0]
+      : NSColor.whiteColor;
+  NSColor* buttonBackground = [MixColors(accent, backgroundMixBase, _darkMode ? 0.74 : 0.80)
+      colorWithAlphaComponent:_darkMode ? 0.68 : 0.78];
+  NSColor* titleColor = OmnibarAdaptiveColor(
+      _darkMode, 0.25, 0.23, 0.31, 1.0, 0.95, 0.92, 1.0, 1.0);
+  for (NSButton* button in _actionButtons) {
+    button.contentTintColor = accent;
+    button.attributedTitle = [[NSAttributedString alloc] initWithString:button.title
+                                                             attributes:@{
+      NSForegroundColorAttributeName: titleColor,
+      NSFontAttributeName: [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium],
+    }];
+    if (!button.layer) continue;
+    BOOL confirmedSwitchAction =
+        _tabSwitchActionConfirmed && IsSwitchToTabActionHint(button.title);
+    button.layer.backgroundColor = buttonBackground.CGColor;
+    button.layer.borderWidth = confirmedSwitchAction ? 1.5 : 0.0;
+    button.layer.borderColor =
+        confirmedSwitchAction ? borderColor.CGColor : NSColor.clearColor.CGColor;
   }
 }
 
@@ -1146,6 +1239,9 @@ NSRange TailSuggestionBoldRange(NSString* title, NSString* typedPrefix) {
       !hasTakeoverAction && !isTailSuggestion && actionHints.count > 0;
   [self configureActionButtons:rendersActionButtons ? actionHints : @[]];
   _deleteButton.hidden = isTailSuggestion || !deletable;
+  if (rendersActionButtons && IsOpenTabSuggestion(suggestion)) {
+    affordance = @"";
+  }
   if (affordance.length == 0 && !rendersActionButtons) {
     for (id actionHint in actionHints) {
       if ([actionHint isKindOfClass:[NSString class]] &&
@@ -1412,6 +1508,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 @property(nonatomic, assign) BOOL finished;
 @property(nonatomic, assign) BOOL hasUserEditedInput;
 @property(nonatomic, assign) BOOL tabShortcutArmed;
+@property(nonatomic, copy) NSString* tabSwitchConfirmationIdentity;
 @property(nonatomic, assign) BOOL preventInlineAutocompleteForNextTextChange;
 @property(nonatomic, assign) NSInteger selectedSuggestionIndex;
 @property(nonatomic, copy) NSString* selectedSuggestionIdentity;
@@ -1460,6 +1557,9 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
           selectedSuggestion:(NSDictionary*)selectedSuggestion
                        index:(NSInteger)selectedSuggestionIndex;
 - (void)dispatchSelectionChanged;
+- (void)clearTabSwitchConfirmation;
+- (BOOL)confirmSelectedTabSwitchIfAvailable;
+- (BOOL)isSelectedTabSwitchConfirmed;
 - (BOOL)activateKeywordHintIfAvailable;
 - (BOOL)deleteSelectedSuggestionIfAvailable;
 - (BOOL)acceptInlineAutocompletionIfAvailable;
@@ -1537,6 +1637,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.pendingShrinkSuggestionCount = 0;
   self.hasUserEditedInput = NO;
   self.tabShortcutArmed = NO;
+  self.tabSwitchConfirmationIdentity = @"";
   self.activeScopeKeyword = @"";
   self.activeScopeLabel = @"";
   self.activeScopePlaceholder = @"";
@@ -1719,6 +1820,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
     strongSelf.hasUserEditedInput = YES;
     strongSelf.selectedSuggestionIndex = -1;
     strongSelf.selectedSuggestionIdentity = @"";
+    [strongSelf clearTabSwitchConfirmation];
     strongSelf.hasNativeSelectionMetadata = NO;
     strongSelf.selectionHighlightVisible = NO;
     [strongSelf.suggestionShrinkDebounceTimer invalidate];
@@ -1757,6 +1859,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       NSString* fill = [suggestion[@"fillIntoEdit"] isKindOfClass:[NSString class]] ? suggestion[@"fillIntoEdit"] : @"";
       strongSelf.selectedSuggestionIndex = (NSInteger)rowIndex;
       strongSelf.selectedSuggestionIdentity = SuggestionStableIdentity(suggestion);
+      [strongSelf clearTabSwitchConfirmation];
       strongSelf.selectionHighlightVisible = YES;
       [strongSelf syncSelectedRow];
       [strongSelf finishWithAction:@"submit"
@@ -1775,8 +1878,12 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       NSString* fill = [suggestion[@"fillIntoEdit"] isKindOfClass:[NSString class]] ? suggestion[@"fillIntoEdit"] : @"";
       NSMutableDictionary* actionSuggestion = [suggestion mutableCopy];
       actionSuggestion[@"actionIndex"] = @(actionIndex);
+      if (SuggestionActionIndexIsSwitchToTab(suggestion, actionIndex)) {
+        actionSuggestion[@"tabSwitchConfirmed"] = @YES;
+      }
       strongSelf.selectedSuggestionIndex = (NSInteger)rowIndex;
       strongSelf.selectedSuggestionIdentity = SuggestionStableIdentity(suggestion);
+      [strongSelf clearTabSwitchConfirmation];
       strongSelf.selectionHighlightVisible = YES;
       [strongSelf syncSelectedRow];
       NSString* value = url.length > 0 ? url : (fill.length > 0 ? fill : [strongSelf currentRawValue]);
@@ -1794,6 +1901,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       NSDictionary* suggestion = strongSelf.suggestions[rowIndex];
       strongSelf.selectedSuggestionIndex = (NSInteger)rowIndex;
       strongSelf.selectedSuggestionIdentity = SuggestionStableIdentity(suggestion);
+      [strongSelf clearTabSwitchConfirmation];
       strongSelf.selectionHighlightVisible = YES;
       [strongSelf syncSelectedRow];
       [strongSelf deleteSelectedSuggestionIfAvailable];
@@ -1807,6 +1915,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       [strongSelf restoreUserTypedValueFromSelectionPreview];
       strongSelf.selectedSuggestionIndex = (NSInteger)rowIndex;
       strongSelf.selectedSuggestionIdentity = SuggestionStableIdentity(strongSelf.suggestions[rowIndex]);
+      [strongSelf clearTabSwitchConfirmation];
       strongSelf.selectionHighlightVisible = YES;
       [strongSelf syncSelectedRow];
       [strongSelf dispatchSelectionChanged];
@@ -2611,6 +2720,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.userTypedRawValue = displayValue;
   self.selectedSuggestionIndex = -1;
   self.selectedSuggestionIdentity = @"";
+  [self clearTabSwitchConfirmation];
   self.hasNativeSelectionMetadata = NO;
   self.selectionHighlightVisible = NO;
   [self updateSuggestions:@[]];
@@ -2629,6 +2739,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   if (self.finished) return;
   self.finished = YES;
   self.tabShortcutArmed = NO;
+  self.tabSwitchConfirmationIdentity = @"";
   [self.chatButton setTabPressed:NO];
   [self syncActionButtonsForValue:[self currentRawValue]];
   void (^resolveBlock)(NSString*, NSString*, NSDictionary*, NSInteger) = self.resolve;
@@ -2667,9 +2778,15 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
     NSString* fill = [suggestion[@"fillIntoEdit"] isKindOfClass:[NSString class]] ? suggestion[@"fillIntoEdit"] : @"";
     NSString* target = url.length > 0 ? url : fill;
     if (target.length > 0) {
+      NSDictionary* submittedSuggestion = suggestion;
+      if ([self isSelectedTabSwitchConfirmed]) {
+        NSMutableDictionary* confirmedSuggestion = [suggestion mutableCopy];
+        confirmedSuggestion[@"tabSwitchConfirmed"] = @YES;
+        submittedSuggestion = confirmedSuggestion;
+      }
       [self finishWithAction:@"submit"
                        value:target
-          selectedSuggestion:suggestion
+          selectedSuggestion:submittedSuggestion
                        index:self.selectedSuggestionIndex];
       return;
     }
@@ -2682,11 +2799,15 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 }
 
 - (void)syncSelectedRow {
+  BOOL selectedTabSwitchConfirmed = [self isSelectedTabSwitchConfirmed];
   for (NSUInteger index = 0; index < self.resultRows.count; ++index) {
-    self.resultRows[index].selected =
+    BOOL selected =
         self.selectionHighlightVisible &&
         self.selectedSuggestionIndex == (NSInteger)index &&
         index < self.suggestions.count;
+    self.resultRows[index].selected = selected;
+    self.resultRows[index].tabSwitchActionConfirmed =
+        selected && selectedTabSwitchConfirmed;
   }
 }
 
@@ -2703,6 +2824,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
              : (delta > 0 ? 0 : count - 1));
   if (next < 0) next = count - 1;
   if (next >= count) next = 0;
+  [self clearTabSwitchConfirmation];
   self.selectedSuggestionIndex = next;
   self.selectedSuggestionIdentity =
       SuggestionStableIdentity(self.suggestions[(NSUInteger)next]);
@@ -2820,6 +2942,9 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
       nextSelectionIndex >= 0 && nextSelectionIndex < (NSInteger)normalized.count
           ? SuggestionStableIdentity(normalized[(NSUInteger)nextSelectionIndex])
           : @"";
+  if (![self isSelectedTabSwitchConfirmed]) {
+    self.tabSwitchConfirmationIdentity = @"";
+  }
   self.selectionHighlightVisible = nextSelectionIndex >= 0;
   for (NSUInteger index = 0; index < self.resultRows.count; ++index) {
     BSOmnibarResultRow* row = self.resultRows[index];
@@ -2943,6 +3068,38 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.selectionChanged(suggestion, self.selectedSuggestionIndex, value);
 }
 
+- (void)clearTabSwitchConfirmation {
+  if (self.tabSwitchConfirmationIdentity.length == 0) return;
+  self.tabSwitchConfirmationIdentity = @"";
+}
+
+- (BOOL)isSelectedTabSwitchConfirmed {
+  if (self.tabSwitchConfirmationIdentity.length == 0 ||
+      self.selectedSuggestionIndex < 0 ||
+      self.selectedSuggestionIndex >= (NSInteger)self.suggestions.count) {
+    return NO;
+  }
+  NSDictionary* suggestion = self.suggestions[(NSUInteger)self.selectedSuggestionIndex];
+  if (!IsOpenTabSuggestion(suggestion)) return NO;
+  return [SuggestionStableIdentity(suggestion)
+      isEqualToString:self.tabSwitchConfirmationIdentity];
+}
+
+- (BOOL)confirmSelectedTabSwitchIfAvailable {
+  if (!self.selectionHighlightVisible ||
+      self.selectedSuggestionIndex < 0 ||
+      self.selectedSuggestionIndex >= (NSInteger)self.suggestions.count) {
+    return NO;
+  }
+  NSDictionary* suggestion = self.suggestions[(NSUInteger)self.selectedSuggestionIndex];
+  if (!IsOpenTabSuggestion(suggestion)) return NO;
+
+  self.selectedSuggestionIdentity = SuggestionStableIdentity(suggestion);
+  self.tabSwitchConfirmationIdentity = self.selectedSuggestionIdentity;
+  [self syncSelectedRow];
+  return YES;
+}
+
 - (BOOL)isKeywordHintSuggestion:(NSDictionary*)suggestion {
   id raw = suggestion[@"keywordHint"];
   return [raw respondsToSelector:@selector(boolValue)] && [raw boolValue];
@@ -2997,6 +3154,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.hasUserEditedInput = YES;
   self.selectedSuggestionIndex = -1;
   self.selectedSuggestionIdentity = @"";
+  [self clearTabSwitchConfirmation];
   self.hasNativeSelectionMetadata = NO;
   self.selectionHighlightVisible = NO;
   [self.suggestionShrinkDebounceTimer invalidate];
@@ -3032,6 +3190,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.selectedSuggestionIndex = MIN(deletedIndex,
                                      (NSInteger)remaining.count - 1);
   self.selectedSuggestionIdentity = @"";
+  [self clearTabSwitchConfirmation];
   self.hasNativeSelectionMetadata = NO;
   self.deleteSuggestion(suggestion, deletedIndex,
                         [self currentTrimmedRawValue]);
@@ -3145,6 +3304,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   self.hasUserEditedInput = YES;
   self.selectedSuggestionIndex = -1;
   self.selectedSuggestionIdentity = @"";
+  [self clearTabSwitchConfirmation];
   self.hasNativeSelectionMetadata = NO;
   self.selectionHighlightVisible = NO;
   [self.suggestionShrinkDebounceTimer invalidate];
@@ -3198,6 +3358,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
               self.selectedSuggestionIndex < (NSInteger)self.suggestions.count
           ? SuggestionStableIdentity(self.suggestions[(NSUInteger)self.selectedSuggestionIndex])
           : @"";
+  [self clearTabSwitchConfirmation];
   self.selectionHighlightVisible = self.selectedSuggestionIndex >= 0;
   [self.suggestionShrinkDebounceTimer invalidate];
   self.suggestionShrinkDebounceTimer = nil;
@@ -3225,6 +3386,9 @@ doCommandBySelector:(SEL)commandSelector {
   }
   if (commandSelector == @selector(insertTab:)) {
     NSString* value = [self currentTrimmedDisplayValue];
+    if (value.length > 0 && [self confirmSelectedTabSwitchIfAvailable]) {
+      return YES;
+    }
     if (value.length > 0 && [self acceptInlineAutocompletionIfAvailable]) {
       return YES;
     }
