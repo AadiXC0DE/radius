@@ -394,8 +394,15 @@ export function ProjectGitDiffPanel({
       ) : null}
 
       <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-white dark:bg-neutral-950">
-        <div className={fileTreeOpen ? 'browser-shell-diff-content-grid h-full min-h-0 min-w-0' : 'h-full min-h-0 min-w-0'}>
-          <div className="relative min-h-0 min-w-0 overflow-hidden bg-white dark:bg-neutral-950">
+        <div
+          className={[
+            'browser-shell-diff-content-grid h-full min-h-0 min-w-0',
+            fileTreeOpen
+              ? 'browser-shell-diff-content-grid--with-tree'
+              : 'browser-shell-diff-content-grid--single',
+          ].join(' ')}
+        >
+          <div className="relative h-full min-h-0 min-w-0 overflow-hidden bg-white dark:bg-neutral-950">
             {showLoadingState ? (
               <DiffPanelStatusMessage
                 title="Loading diffs"
