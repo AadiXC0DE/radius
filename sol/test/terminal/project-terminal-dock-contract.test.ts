@@ -39,6 +39,14 @@ const terminalCssPath = join(
   import.meta.dirname,
   '../../src/renderer/features/terminal/project-terminal-dock.css',
 )
+const terminalDockStorePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/terminal-dock-store.ts',
+)
+const terminalSessionKeysPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/terminal-session-keys.ts',
+)
 const browserShellCssPath = join(
   import.meta.dirname,
   '../../src/renderer/shared/styles/browser-shell.css',
@@ -364,18 +372,52 @@ test('project terminal tabs own isolated xterm views', async () => {
   )
 })
 
-test('project terminal split opens one fresh terminal session', async () => {
+test('project terminal split transfers the whole dock into the split tab', async () => {
+  const dockSource = await readFile(dockPath, 'utf8')
+  const dockStoreSource = await readFile(terminalDockStorePath, 'utf8')
+  const terminalPageSource = await readFile(terminalExtensionPagePath, 'utf8')
+  const terminalSessionKeysSource = await readFile(terminalSessionKeysPath, 'utf8')
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
 
   assert.match(
     runtimeSource,
-    /function buildSplitTabUrl\(rawValue: string\): string \{[\s\S]*parseTerminalPopoutPageUrl\(rawValue\)[\s\S]*terminalInstanceId: createTerminalInstanceId\(\)/,
-    'splitting a terminal URL should create a fresh terminal instance id instead of attaching another view to the same PTY',
+    /if \(!terminalPayload \|\| terminalPayload\.transferTerminalTabs\) return rawValue[\s\S]*terminalInstanceId: createTerminalInstanceId\(\)/,
+    'terminal handoff split URLs should preserve their instance id while ordinary terminal splits still get a fresh PTY',
   )
   assert.match(
     runtimeSource,
-    /createInactiveTabForSplit\(buildSplitTabUrl\(rawValue\)\)/,
+    /const splitUrl = buildSplitTabUrl\(rawValue\)[\s\S]*createInactiveTabForSplit\(splitUrl\)/,
     'all split-url entry points should pass through the fresh-terminal URL normalizer',
+  )
+  assert.match(
+    dockSource,
+    /onOpenTerminalInSplit\(terminalInstanceId, \{[\s\S]*terminalTabs: \{[\s\S]*tabs: tabs\.map[\s\S]*activeInstanceId: terminalInstanceId[\s\S]*nextOrdinal[\s\S]*transferTerminalTabs: true/,
+    'the dock split button should serialize the whole terminal tab list into the split URL payload',
+  )
+  assert.match(
+    dockSource,
+    /resetTerminalDockTabs\(tabsKey, createTerminalInstanceId\(\)\)[\s\S]*onClose\(\)/,
+    'after posting the split handoff, the source dock should reset to a fresh terminal identity and close without stopping the moved terminal sessions',
+  )
+  assert.match(
+    dockStoreSource,
+    /export function resetTerminalDockTabs[\s\S]*updateTerminalDockTabs\([\s\S]*cloneTabsEntry\(defaultTabsEntry\(replacementInstanceId\)\)/,
+    'terminal tab handoff should reset the source dock key without stopping the transferred sessions',
+  )
+  assert.match(
+    terminalSessionKeysSource,
+    /export function buildTerminalPageTabsKey[\s\S]*'terminal-page'[\s\S]*buildTerminalDockTabsKey\(input\)[\s\S]*input\.terminalInstanceId/,
+    'the dock and terminal page should share one helper for the split terminal tabs key shape',
+  )
+  assert.match(
+    terminalPageSource,
+    /initialTabsEntry: payload\?\.terminalTabs[\s\S]*browserTabId: payload\?\.ownerBrowserTabId \?\? undefined/,
+    'the terminal page should hydrate the transferred tab list and register the new split tab as the session owner',
+  )
+  assert.match(
+    runtimeSource,
+    /terminalTransferUrlWithOwner\(splitUrl, tabId\)[\s\S]*wc\.loadURL\(resolveInternalPageAlias\(transferUrl\)\)/,
+    'the tab runtime should add the created split tab id to terminal handoff URLs before the terminal page claims ownership',
   )
   assert.doesNotMatch(
     runtimeSource,

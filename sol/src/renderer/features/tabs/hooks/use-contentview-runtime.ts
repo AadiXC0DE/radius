@@ -204,10 +204,19 @@ function areTabGroupsEqual(left: readonly TabGroup[], right: readonly TabGroup[]
 
 function buildSplitTabUrl(rawValue: string): string {
   const terminalPayload = parseTerminalPopoutPageUrl(rawValue)
-  if (!terminalPayload) return rawValue
+  if (!terminalPayload || terminalPayload.transferTerminalTabs) return rawValue
   return buildSolCoreTerminalPopoutPageUrl({
     ...terminalPayload,
     terminalInstanceId: createTerminalInstanceId(),
+  })
+}
+
+function terminalTransferUrlWithOwner(rawValue: string, ownerBrowserTabId: number): string | null {
+  const terminalPayload = parseTerminalPopoutPageUrl(rawValue)
+  if (!terminalPayload?.transferTerminalTabs) return null
+  return buildSolCoreTerminalPopoutPageUrl({
+    ...terminalPayload,
+    ownerBrowserTabId,
   })
 }
 
@@ -4598,11 +4607,18 @@ export function useContentViewRuntime(options: {
         ? setActiveTabSlot(initialLayout, anchorTabId)
         : initialLayout
       markSplitLayoutMutationQuietWindow()
-      const wc = await createInactiveTabForSplit(buildSplitTabUrl(rawValue))
+      const splitUrl = buildSplitTabUrl(rawValue)
+      const wc = await createInactiveTabForSplit(splitUrl)
       if (wc === null) {
         return null
       }
       const tabId = wc.id
+      const transferUrl = terminalTransferUrlWithOwner(splitUrl, tabId)
+      if (transferUrl) {
+        await Promise.resolve(wc.loadURL(resolveInternalPageAlias(transferUrl))).catch((error) => {
+          console.error('[browser-shell] failed to apply terminal split owner url', error)
+        })
+      }
       if (anchorTabId !== null) {
         const nextLayout = splitFocusedCellWithTab(sourceLayout, tabId, direction)
         commitSplitLayoutBeforeNative(nextLayout, tabId, anchorTabId)
@@ -4617,7 +4633,7 @@ export function useContentViewRuntime(options: {
     },
     [commitSplitLayoutBeforeNative, createInactiveTabForSplit, markSplitLayoutMutationQuietWindow, syncTabs],
   )
-  openUrlInSplitRef.current = splitTabWithUrl
+  openUrlInSplitRef.current = (url, options) => splitTabWithUrl(url, 'right', options)
 
   const focusSplitCell = React.useCallback(
     async (cellId: string) => {

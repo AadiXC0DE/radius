@@ -6,7 +6,10 @@ import {
   DEFAULT_TERMINAL_DOCK_HEIGHT_PX,
   DEFAULT_TERMINAL_INSTANCE_ID,
 } from './terminal-constants'
-import { createDefaultTerminalTabs } from './terminal-tabs-state'
+import {
+  createDefaultTerminalTabs,
+  createTerminalInstanceId,
+} from './terminal-tabs-state'
 import type { TerminalTab } from './terminal-types'
 
 /**
@@ -77,6 +80,21 @@ function defaultTabsEntry(initialInstanceId: string = DEFAULT_TERMINAL_INSTANCE_
   return entry
 }
 
+function cloneTabsEntry(entry: TerminalDockTabsEntry): TerminalDockTabsEntry {
+  return {
+    tabs: entry.tabs.map((tab) => ({ ...tab })),
+    activeInstanceId: entry.activeInstanceId,
+    nextOrdinal: entry.nextOrdinal,
+  }
+}
+
+function initialTabsEntry(
+  initialInstanceId?: string,
+  initialEntry?: TerminalDockTabsEntry | null,
+): TerminalDockTabsEntry {
+  return initialEntry ? cloneTabsEntry(initialEntry) : defaultTabsEntry(initialInstanceId)
+}
+
 export function useTerminalDockUi(
   uiKey: string,
   defaultHeightPx: number = DEFAULT_TERMINAL_DOCK_HEIGHT_PX,
@@ -110,24 +128,37 @@ export function getTerminalDockUi(
 export function useTerminalDockTabs(
   tabsKey: string,
   initialInstanceId?: string,
+  initialEntry?: TerminalDockTabsEntry | null,
 ): TerminalDockTabsEntry {
   const entries = React.useSyncExternalStore(tabsStore.subscribe, tabsStore.getSnapshot)
-  return entries.get(tabsKey) ?? defaultTabsEntry(initialInstanceId)
+  return entries.get(tabsKey) ?? initialTabsEntry(initialInstanceId, initialEntry)
 }
 
 export function updateTerminalDockTabs(
   tabsKey: string,
   updater: (entry: TerminalDockTabsEntry) => TerminalDockTabsEntry,
   initialInstanceId?: string,
+  initialEntry?: TerminalDockTabsEntry | null,
 ): void {
   tabsStore.setState((previous) => {
-    const current = previous.get(tabsKey) ?? defaultTabsEntry(initialInstanceId)
+    const current = previous.get(tabsKey) ?? initialTabsEntry(initialInstanceId, initialEntry)
     const next = updater(current)
     if (next === current) return previous
     const map = new Map(previous)
     map.set(tabsKey, next)
     return map
   })
+}
+
+export function resetTerminalDockTabs(
+  tabsKey: string,
+  replacementInstanceId: string = createTerminalInstanceId(),
+): void {
+  updateTerminalDockTabs(
+    tabsKey,
+    () => cloneTabsEntry(defaultTabsEntry(replacementInstanceId)),
+    replacementInstanceId,
+  )
 }
 
 /** Drop all dock state for a conversation (ui + per-project tabs entries). */

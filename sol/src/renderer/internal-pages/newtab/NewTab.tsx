@@ -51,6 +51,7 @@ import Tooltip from '@renderer/components/native-tooltip'
 import {
   ProjectTerminalDock,
   type ProjectTerminalDockHandle,
+  type ProjectTerminalSplitOptions,
 } from '@renderer/features/terminal/project-terminal-dock'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
@@ -695,7 +696,10 @@ export default function NewTab() {
     }
   }, [toggleTerminal])
 
-  const buildTerminalPopoutUrl = React.useCallback((terminalInstanceId: string) => (
+  const buildTerminalPopoutUrl = React.useCallback((
+    terminalInstanceId: string,
+    options?: ProjectTerminalSplitOptions,
+  ) => (
     buildSolCoreTerminalPopoutPageUrl({
       scopeId: newtabTerminalId,
       conversationId: newtabTerminalId,
@@ -703,6 +707,8 @@ export default function NewTab() {
       projectPath: terminalProjectPath,
       projectLabel: terminalProjectLabel,
       allowHomeDirectory: true,
+      terminalTabs: options?.terminalTabs,
+      transferTerminalTabs: options?.transferTerminalTabs,
     })
   ), [
     newtabTerminalId,
@@ -710,8 +716,11 @@ export default function NewTab() {
     terminalProjectPath,
   ])
 
-  const handleOpenTerminalInSplit = React.useCallback((terminalInstanceId: string) => {
-    sendNewtabOpenUrlInSplit(post, buildTerminalPopoutUrl(terminalInstanceId))
+  const handleOpenTerminalInSplit = React.useCallback((
+    terminalInstanceId: string,
+    options?: ProjectTerminalSplitOptions,
+  ) => {
+    sendNewtabOpenUrlInSplit(post, buildTerminalPopoutUrl(terminalInstanceId, options))
   }, [
     buildTerminalPopoutUrl,
     post,

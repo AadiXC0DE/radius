@@ -11,7 +11,7 @@ import {
   registerInternalPageThemeBootstrap,
 } from '@renderer/lib/internal-pages/theme'
 import { installSolCoreSurfaceBrowserShellShim } from '@renderer/features/sol-core-surfaces/browser-shell-shim'
-import { buildTerminalDockTabsKey } from '@renderer/features/terminal/terminal-session-keys'
+import { buildTerminalPageTabsKey } from '@renderer/features/terminal/terminal-session-keys'
 import { TerminalTabsHeader } from '@renderer/features/terminal/terminal-tabs-header'
 import { TerminalViewport } from '@renderer/features/terminal/terminal-viewport'
 import type { TerminalTab } from '@renderer/features/terminal/terminal-types'
@@ -33,15 +33,12 @@ function TerminalPage() {
   const initialInstanceId = payload?.terminalInstanceId ?? ''
   const tabsKey = React.useMemo(() => {
     if (!payload) return 'terminal-page:unavailable'
-    return [
-      'terminal-page',
-      buildTerminalDockTabsKey({
-        scopeId: payload.scopeId,
-        conversationId: payload.conversationId,
-        projectPath: payload.projectPath,
-      }),
-      payload.terminalInstanceId,
-    ].join(':')
+    return buildTerminalPageTabsKey({
+      scopeId: payload.scopeId,
+      conversationId: payload.conversationId,
+      projectPath: payload.projectPath,
+      terminalInstanceId: payload.terminalInstanceId,
+    })
   }, [payload])
   const {
     activeInstanceId,
@@ -52,6 +49,7 @@ function TerminalPage() {
     tabs,
   } = useTerminalTabs({
     initialInstanceId,
+    initialTabsEntry: payload?.terminalTabs,
     tabsKey,
     onClose: () => closeBrowserTabRef.current(),
   })
@@ -62,6 +60,7 @@ function TerminalPage() {
   } = useTerminalXtermViews({
     activeInstanceId,
     allowHomeDirectory: payload?.allowHomeDirectory,
+    browserTabId: payload?.ownerBrowserTabId ?? undefined,
     conversationId: payload?.conversationId ?? '',
     isOpen: Boolean(payload),
     projectLabel: payload?.projectLabel,

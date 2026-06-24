@@ -47,11 +47,12 @@ test('terminal popout URLs round-trip same-session terminal identity', () => {
     projectPath: '/Users/example/demo',
     projectLabel: 'Demo',
     allowHomeDirectory: true,
+    transferTerminalTabs: true,
   })
 
   assert.equal(
     url,
-    'sol://terminal/?scopeId=scope%3Aproject%3Ademo&conversationId=chat%3Aabc+123&terminalInstanceId=terminal-2&projectPath=%2FUsers%2Fexample%2Fdemo&projectLabel=Demo&allowHomeDirectory=1',
+    'sol://terminal/?scopeId=scope%3Aproject%3Ademo&conversationId=chat%3Aabc+123&terminalInstanceId=terminal-2&projectPath=%2FUsers%2Fexample%2Fdemo&projectLabel=Demo&allowHomeDirectory=1&transferTerminalTabs=1',
   )
   assert.equal(TERMINAL_URL, 'sol://terminal/')
   assert.equal(isChatPageUrl(url), false)
@@ -63,6 +64,7 @@ test('terminal popout URLs round-trip same-session terminal identity', () => {
     projectPath: '/Users/example/demo',
     projectLabel: 'Demo',
     allowHomeDirectory: true,
+    transferTerminalTabs: true,
   })
   assert.equal(parseTerminalPopoutPageUrl(buildChatPageUrl('chat:abc')), null)
 })

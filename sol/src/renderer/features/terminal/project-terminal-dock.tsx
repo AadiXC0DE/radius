@@ -7,12 +7,18 @@ import {
   MAX_TERMINAL_HEIGHT_PX,
   MIN_TERMINAL_HEIGHT_PX,
 } from './terminal-constants'
-import { buildTerminalDockTabsKey } from './terminal-session-keys'
+import {
+  resetTerminalDockTabs,
+} from './terminal-dock-store'
+import {
+  buildTerminalDockTabsKey,
+} from './terminal-session-keys'
 import {
   clearFocusedTerminalShortcutScope,
   setFocusedTerminalShortcutScope,
   type TerminalShortcutAction,
 } from './terminal-shortcut-scope'
+import { createTerminalInstanceId } from './terminal-tabs-state'
 import { TerminalTabsHeader } from './terminal-tabs-header'
 import { TerminalViewport } from './terminal-viewport'
 import type { TerminalTab } from './terminal-types'
@@ -26,6 +32,15 @@ export interface ProjectTerminalDockHandle {
   newTerminal: () => void
 }
 
+export interface ProjectTerminalSplitOptions {
+  terminalTabs?: {
+    tabs: TerminalTab[]
+    activeInstanceId: string
+    nextOrdinal: number
+  }
+  transferTerminalTabs?: boolean
+}
+
 interface ProjectTerminalDockProps {
   allowHomeDirectory?: boolean
   /** Required in the browser shell; omitted on the standalone newtab page. */
@@ -35,7 +50,7 @@ interface ProjectTerminalDockProps {
   isOpen: boolean
   onClose: () => void
   onHeightChange: (height: number) => void
-  onOpenTerminalInSplit?: (instanceId: string) => void
+  onOpenTerminalInSplit?: (instanceId: string, options?: ProjectTerminalSplitOptions) => void
   onTerminalFocusChange?: (focused: boolean) => void
   projectLabel?: string | null
   projectPath?: string | null
@@ -66,6 +81,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     activeInstanceId,
     closeTerminalTab,
     handleNewTerminal,
+    nextOrdinal,
     setActiveInstanceId,
     setTabs,
     tabs,
@@ -154,6 +170,26 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     handleFocusTerminal()
   }, [handleFocusTerminal])
 
+  const handleOpenTerminalInSplit = React.useCallback((terminalInstanceId: string) => {
+    if (!onOpenTerminalInSplit) return
+    onOpenTerminalInSplit(terminalInstanceId, {
+      terminalTabs: {
+        tabs: tabs.map((tab) => ({ ...tab })),
+        activeInstanceId: terminalInstanceId,
+        nextOrdinal,
+      },
+      transferTerminalTabs: true,
+    })
+    resetTerminalDockTabs(tabsKey, createTerminalInstanceId())
+    onClose()
+  }, [
+    nextOrdinal,
+    onClose,
+    onOpenTerminalInSplit,
+    tabs,
+    tabsKey,
+  ])
+
   React.useEffect(() => {
     if (!isResizingTerminal && !isResizeHandleHovered && !isReorderingTabs) return undefined
     const previous = document.body.style.cursor
@@ -234,7 +270,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
         onFullscreenTerminal={handleToggleFullscreen}
         onMinimizeTerminal={onClose}
         onNewTerminal={handleNewTerminal}
-        onOpenTerminalInSplit={onOpenTerminalInSplit ?? (() => {})}
+        onOpenTerminalInSplit={handleOpenTerminalInSplit}
         onSelectTerminal={setActiveInstanceId}
         onTabPointerCancel={finishTabReorder}
         onTabPointerDown={handleTerminalTabPointerDown}

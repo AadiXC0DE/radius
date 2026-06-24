@@ -97,7 +97,10 @@ import {
 } from '@shared/pi/codex-models'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
-import { ProjectTerminalDock } from '@renderer/features/terminal/project-terminal-dock'
+import {
+  ProjectTerminalDock,
+  type ProjectTerminalSplitOptions,
+} from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
 import { debugChatReviewDiff, warnChatReviewDiff } from '@renderer/features/chat/debug/chat-review-diff-debug-log'
 
@@ -890,7 +893,10 @@ function ShellChatSurfaceControllerHost({
     reviewDiffTarget,
     splitTabWithUrl,
   ])
-  const buildTerminalPopoutUrl = React.useCallback((terminalInstanceId: string) => (
+  const buildTerminalPopoutUrl = React.useCallback((
+    terminalInstanceId: string,
+    options?: ProjectTerminalSplitOptions,
+  ) => (
     buildSolCoreTerminalPopoutPageUrl({
       scopeId: activeConversation.scopeId,
       conversationId: activeConversation.conversation.id,
@@ -898,6 +904,8 @@ function ShellChatSurfaceControllerHost({
       projectPath: chatContext.identity.projectPath,
       projectLabel: chatContext.identity.projectLabel,
       allowHomeDirectory: true,
+      terminalTabs: options?.terminalTabs,
+      transferTerminalTabs: options?.transferTerminalTabs,
     })
   ), [
     activeConversation.conversation.id,
@@ -906,8 +914,11 @@ function ShellChatSurfaceControllerHost({
     chatContext.identity.projectPath,
   ])
 
-  const handleOpenTerminalInSplit = React.useCallback((terminalInstanceId: string) => {
-    void splitTabWithUrl(buildTerminalPopoutUrl(terminalInstanceId), 'right')
+  const handleOpenTerminalInSplit = React.useCallback((
+    terminalInstanceId: string,
+    options?: ProjectTerminalSplitOptions,
+  ) => {
+    void splitTabWithUrl(buildTerminalPopoutUrl(terminalInstanceId, options), 'right')
   }, [
     buildTerminalPopoutUrl,
     splitTabWithUrl,

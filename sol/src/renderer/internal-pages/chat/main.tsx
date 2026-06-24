@@ -2058,7 +2058,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             isOpen={isTerminalOpen}
             onClose={closeTerminalAndFocusChatInput}
             onHeightChange={setTerminalHeightPx}
-            onOpenTerminalInSplit={(terminalInstanceId) => {
+            onOpenTerminalInSplit={(terminalInstanceId, options) => {
               sendChatSurfaceOpenUrlInSplit(
                 post,
                 buildSolCoreTerminalPopoutPageUrl({
@@ -2068,6 +2068,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
                   projectPath,
                   projectLabel,
                   allowHomeDirectory: true,
+                  terminalTabs: options?.terminalTabs,
+                  transferTerminalTabs: options?.transferTerminalTabs,
                 }),
               )
             }}
