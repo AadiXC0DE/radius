@@ -56,6 +56,33 @@ export function ImagePreviewModal({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [open, handleClose])
 
+  const clearDocumentSelection = React.useCallback(() => {
+    if (typeof window === 'undefined') return
+    window.getSelection()?.removeAllRanges()
+  }, [])
+
+  const handleImageMouseDown = React.useCallback(
+    (event: React.MouseEvent<HTMLImageElement>) => {
+      event.stopPropagation()
+
+      const isContextClick =
+        event.button === 2 || (event.button === 0 && event.ctrlKey)
+      if (isContextClick) {
+        // Prevent Chromium from node-selecting the fullscreen image before the
+        // native image context menu opens. Leaving the contextmenu event's default
+        // intact preserves Copy Image while avoiding a simultaneous selection copy.
+        event.preventDefault()
+        clearDocumentSelection()
+      }
+    },
+    [clearDocumentSelection],
+  )
+
+  const handleImageContextMenu = React.useCallback((event: React.MouseEvent<HTMLImageElement>) => {
+    event.stopPropagation()
+    clearDocumentSelection()
+  }, [clearDocumentSelection])
+
   const handleDownload = async (event: React.MouseEvent) => {
     event.stopPropagation()
 
@@ -87,7 +114,7 @@ export function ImagePreviewModal({
 
   return createPortal(
     <div
-      className={`fixed inset-0 z-[10000] flex items-center justify-center overflow-hidden transition-opacity duration-200 ${
+      className={`fixed inset-0 z-[10000] flex select-none items-center justify-center overflow-hidden transition-opacity duration-200 ${
         isClosing ? 'opacity-0' : 'opacity-100'
       }`}
       role="dialog"
@@ -130,8 +157,10 @@ export function ImagePreviewModal({
         <img
           src={src}
           alt={alt}
-          className="max-h-[85vh] max-w-[85vw] rounded-lg object-contain shadow-2xl"
+          className="max-h-[85vh] max-w-[85vw] select-none rounded-lg object-contain shadow-2xl"
           draggable={false}
+          onMouseDown={handleImageMouseDown}
+          onContextMenu={handleImageContextMenu}
           onClick={(event) => event.stopPropagation()}
         />
       </div>

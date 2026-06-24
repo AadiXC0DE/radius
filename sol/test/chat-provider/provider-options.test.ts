@@ -3,6 +3,25 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import {
+  PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
+  PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+} from '../../src/shared/pi/codex-models.ts'
+import type { PiInferenceProviderId } from '../../src/shared/pi/inference-providers.ts'
+import {
+  resolveBrowserShellRuntimeSelection,
+  resolveRuntimeModelForDefaultInferenceProvider,
+} from '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
+import {
+  defaultModelOptionForInferenceProvider,
+  modelIdForInferenceProvider,
+  modelOptionsForInferenceProvider,
+} from '../../src/renderer/internal-pages/newtab/helpers/control-options.ts'
+import {
+  settingsPreferencesRuntimeSignature,
+  settingsPreferencesSnapshotFromPreferences,
+} from '../../src/renderer/features/settings/state/settings-preferences-store.ts'
+
 const runtimeProvidersPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/runtime/browser-shell-runtime-providers.tsx',
@@ -11,6 +30,67 @@ const runtimeProviderDataPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/runtime/browser-shell-runtime-provider-data.ts',
 )
+
+test('browser-shell runtime selection follows the current settings inference provider', () => {
+  const defaultInferenceProvider = 'anthropic' as PiInferenceProviderId
+
+  assert.equal(
+    resolveRuntimeModelForDefaultInferenceProvider(PI_CODEX_DEFAULT_RUNTIME_MODEL_ID, defaultInferenceProvider),
+    PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
+  )
+  assert.equal(
+    resolveBrowserShellRuntimeSelection({
+      patch: { model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID },
+      defaultInferenceProvider,
+    }).model,
+    PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
+  )
+  assert.equal(
+    resolveBrowserShellRuntimeSelection({ defaultInferenceProvider }).model,
+    PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
+  )
+})
+
+test('newtab model selection uses runtime model ids instead of display labels', () => {
+  const defaultInferenceProvider = 'anthropic' as PiInferenceProviderId
+
+  assert.equal(
+    modelIdForInferenceProvider(defaultInferenceProvider, PI_CODEX_DEFAULT_RUNTIME_MODEL_ID),
+    PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
+  )
+  assert.equal(
+    defaultModelOptionForInferenceProvider(defaultInferenceProvider).runtimeModelId,
+    PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
+  )
+  assert.ok(
+    modelOptionsForInferenceProvider(defaultInferenceProvider)
+      .some((model) => model.runtimeModelId === PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID),
+  )
+})
+
+test('settings preferences snapshot derives chat defaults at the renderer boundary', () => {
+  const snapshot = settingsPreferencesSnapshotFromPreferences({
+    defaultChatAgent: 'Pi',
+    defaultInferenceProvider: 'anthropic',
+    piRuntimeModelOverrides: {
+      anthropic: [
+        {
+          modelId: 'claude-test',
+          runtimeModelId: 'anthropic/claude-test',
+          label: 'Claude Test',
+        },
+      ],
+    },
+  })
+
+  assert.equal(snapshot.defaultChatAgent, 'Pi')
+  assert.equal(snapshot.defaultInferenceProvider, 'anthropic')
+  assert.deepEqual(Object.keys(snapshot.piRuntimeModelOverrides), ['anthropic'])
+  assert.equal(
+    settingsPreferencesRuntimeSignature(snapshot),
+    JSON.stringify(['anthropic', snapshot.piRuntimeModelOverrides]),
+  )
+})
 
 test('browser-shell chat exposes Pi as the only implemented runtime provider', async () => {
   const source = await readFile(runtimeProviderDataPath, 'utf8')
@@ -68,8 +148,8 @@ test('browser-shell chat composer keeps Pi implicit and uses the newtab-style le
   assert.match(source, /projectContext: projectContextFeature/)
   assert.match(source, /projectContext=\{controller\.projectContext\}/)
   assert.match(source, /ariaLabel: 'Add context'/)
-  assert.match(source, /disabled: !capabilities\.images/)
-  assert.doesNotMatch(source, /disabled: isStreaming \|\| !capabilities\.images/)
+  assert.match(source, /disabled: !capabilities\.attachments/)
+  assert.doesNotMatch(source, /disabled: isStreaming \|\| !capabilities\.attachments/)
 })
 
 test('chat composer toolbar controls share the same hover surface', async () => {
@@ -276,31 +356,57 @@ test('browser-shell Pi catalog uses the current ChatGPT Codex model family', asy
 })
 
 test('browser-shell chat derives its default Pi model from the settings inference provider', async () => {
-  const source = await readFile(
-    join(
-      import.meta.dirname,
-      '../../src/renderer/features/chat/host/browser-shell-chat-host.tsx',
+  const [hostSource, settingsStoreSource] = await Promise.all([
+    readFile(
+      join(
+        import.meta.dirname,
+        '../../src/renderer/features/chat/host/browser-shell-chat-host.tsx',
+      ),
+      'utf8',
     ),
-    'utf8',
-  )
+    readFile(
+      join(
+        import.meta.dirname,
+        '../../src/renderer/features/settings/state/settings-preferences-store.ts',
+      ),
+      'utf8',
+    ),
+  ])
 
-  assert.match(source, /useDefaultInferenceProvider/)
-  assert.match(source, /getSettingsPreferences\(\)/)
-  assert.match(source, /onSettingsPreferencesUpdated/)
-  assert.match(source, /parsePiInferenceProviderId\(preferences\?\.defaultInferenceProvider\)/)
-  assert.match(source, /applyRuntimeProviderModelsFromSettingsPreferences\(preferences\)/)
-  assert.match(source, /modelForDefaultPiInferenceProvider\(patch\?\.model, defaultInferenceProvider\)/)
+  assert.match(hostSource, /useSettingsPreferencesSnapshot\(\)\.defaultInferenceProvider/)
+  assert.match(hostSource, /resolveBrowserShellRuntimeSelection\(\{ patch, defaultInferenceProvider \}\)/)
+  assert.match(hostSource, /defaultInferenceProvider: PiInferenceProviderId/)
+  assert.doesNotMatch(hostSource, /function useDefaultInferenceProvider/)
+  assert.doesNotMatch(hostSource, /getSettingsPreferences\(\)/)
+  assert.doesNotMatch(hostSource, /onSettingsPreferencesUpdated/)
+  assert.match(settingsStoreSource, /React\.useSyncExternalStore/)
+  assert.match(settingsStoreSource, /getSettingsPreferences\(\)/)
+  assert.match(settingsStoreSource, /onSettingsPreferencesUpdated/)
+  assert.match(settingsStoreSource, /parsePiInferenceProviderId\(normalized\.defaultInferenceProvider\)/)
+  assert.match(settingsStoreSource, /applyPiRuntimeModelOverridesFromSettingsPreferences\(preferences\)/)
 })
 
 test('extension newtab derives its Pi model menu from the settings inference provider', async () => {
-  const source = await readFile(
-    join(
-      import.meta.dirname,
-      '../../src/renderer/internal-pages/newtab/NewTab.tsx',
+  const [source, snapshotBridgeSource] = await Promise.all([
+    readFile(
+      join(
+        import.meta.dirname,
+        '../../src/renderer/internal-pages/newtab/NewTab.tsx',
+      ),
+      'utf8',
     ),
-    'utf8',
-  )
+    readFile(
+      join(
+        import.meta.dirname,
+        '../../src/renderer/features/tabs/hooks/use-newtab-snapshot-bridge.ts',
+      ),
+      'utf8',
+    ),
+  ])
 
+  assert.match(snapshotBridgeSource, /useSettingsPreferencesSnapshot/)
+  assert.doesNotMatch(snapshotBridgeSource, /function useDefaultInferenceProvider/)
+  assert.doesNotMatch(snapshotBridgeSource, /function useDefaultChatAgent/)
   assert.match(source, /const defaultInferenceProvider = global\.defaultInferenceProvider/)
   assert.match(source, /readNewtabModelCatalog\(defaultInferenceProvider, global\.piRuntimeModelOverrides\)/)
   assert.match(source, /defaultModelOptionForInferenceProvider\(provider/)
@@ -308,9 +414,12 @@ test('extension newtab derives its Pi model menu from the settings inference pro
   assert.match(source, /primaryModelOptionsForInferenceProvider\(provider\)/)
   assert.match(source, /otherModelOptionsForInferenceProvider\(provider\)/)
   assert.match(source, /fastModelOptionsForInferenceProvider\(provider\)/)
-  assert.match(source, /modelOptions\.includes\(modelLabel\)/)
-  assert.match(source, /modelIdForLabel\(defaultInferenceProvider, effectiveModelLabel\)/)
+  assert.match(source, /selectedRuntimeModelId/)
+  assert.match(source, /modelIdForInferenceProvider\(defaultInferenceProvider, selectedRuntimeModelId\)/)
+  assert.match(source, /modelOptionForRuntimeModelId\(defaultInferenceProvider, runtimeModelId\)/)
   assert.match(source, /primaryModelOptions=\{primaryModelOptions\}/)
+  assert.doesNotMatch(source, /modelOptions\.includes\(modelLabel\)/)
+  assert.doesNotMatch(source, /modelIdForLabel/)
   assert.doesNotMatch(source, /modelsForProvider\('pi'\)/)
 })
 
@@ -322,7 +431,7 @@ test('browser-shell bound chat sessions refresh when runtime selection changes',
     ),
     'utf8',
   )
-  assert.match(source, /host\.runtime\.model/)
-  assert.match(source, /host\.runtime\.provider/)
+  assert.match(source, /const chatContext = resolveChatContext\(identity\)/)
+  assert.doesNotMatch(source, /React\.useMemo\(\s*\(\) => resolveChatContext\(identity\)/)
   assert.match(source, /BrowserShellStreamingSessionService\.setModel\(scopeId, sessionId, chatContext\.runtime\.model\)/)
 })

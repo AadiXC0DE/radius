@@ -66,6 +66,10 @@ import {
   subscribeProjectGitSurfaceStatus,
 } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
+import {
+  settingsPreferencesRuntimeSignature,
+  settingsPreferencesStore,
+} from '@renderer/features/settings/state/settings-preferences-store'
 import type { BrowserTab } from './use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
@@ -1667,6 +1671,16 @@ export function installChatCommandBridge(
     if (becameReady) handleBecameReady(state.url)
   }) ?? null
   if (cleanupChatStateObserver) commandCleanups.push(cleanupChatStateObserver)
+
+  // Runtime defaults are derived from the settings store, not React state.
+  // Refresh only when the runtime-relevant settings slice changes.
+  let lastRuntimeSettingsSignature = settingsPreferencesRuntimeSignature(settingsPreferencesStore.getSnapshot())
+  commandCleanups.push(settingsPreferencesStore.subscribe(() => {
+    const nextRuntimeSettingsSignature = settingsPreferencesRuntimeSignature(settingsPreferencesStore.getSnapshot())
+    if (nextRuntimeSettingsSignature === lastRuntimeSettingsSignature) return
+    lastRuntimeSettingsSignature = nextRuntimeSettingsSignature
+    runChatReadyForUrl(getActiveTab()?.url)
+  }))
 
   return () => {
     disposed = true

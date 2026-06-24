@@ -137,13 +137,21 @@ function mergeRecentWorkspaces(
   worktrees: readonly BrowserShellWorkspaceRecord[],
 ): BrowserShellRecentWorkspaceRecord[] {
   const byPath = new Map<string, BrowserShellRecentWorkspaceRecord>()
+  const deletingWorktreePaths = new Set(
+    worktrees
+      .filter((workspace) => workspace.worktree?.status === 'deleting')
+      .map((workspace) => normalizeWorkspacePath(workspace.rootPath))
+      .filter((workspacePath): workspacePath is string => Boolean(workspacePath)),
+  )
 
   for (const workspace of worktrees) {
+    if (workspace.worktree?.status === 'deleting') continue
     const record = toRecentWorkspaceRecord(workspace)
     if (record) byPath.set(record.path, record)
   }
 
   for (const record of persisted) {
+    if (deletingWorktreePaths.has(record.path)) continue
     const existing = byPath.get(record.path)
     byPath.set(record.path, {
       ...existing,
@@ -180,7 +188,7 @@ export function _setRecentWorkspacesBroadcasterForTests(
   broadcastOverride = broadcaster
 }
 
-function broadcastRecentWorkspacesChanged(): void {
+export function broadcastRecentWorkspacesChanged(): void {
   const payload = response()
   if (broadcastOverride) {
     broadcastOverride(payload)
