@@ -268,6 +268,23 @@ test('default Sol home migrates when an empty .sol directory already exists', ()
   }
 })
 
+test('default Sol home preserves empty unknown directories in existing .sol', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sol-home-unknown-empty-target-'))
+  const legacyHome = join(root, '.sol-browser')
+  const solHome = join(root, '.sol')
+
+  try {
+    mkdirSync(legacyHome, { recursive: true })
+    mkdirSync(join(solHome, 'plugins'), { recursive: true })
+
+    assert.equal(withMutedConsoleWarn(() => _migrateDefaultSolHomeForTests(root)), legacyHome)
+    assert.equal(existsSync(legacyHome), true)
+    assert.equal(existsSync(join(solHome, 'plugins')), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('default Sol home keeps legacy state when .sol has non-Sol contents', () => {
   const root = mkdtempSync(join(tmpdir(), 'sol-home-non-sol-target-'))
   const legacyHome = join(root, '.sol-browser')
@@ -281,6 +298,47 @@ test('default Sol home keeps legacy state when .sol has non-Sol contents', () =>
     assert.equal(withMutedConsoleWarn(() => _migrateDefaultSolHomeForTests(root)), legacyHome)
     assert.equal(existsSync(legacyHome), true)
     assert.equal(readFileSync(join(solHome, 'README.txt'), 'utf8'), 'not owned by Sol\n')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('default Sol home only rewrites paths inside the legacy home', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sol-home-path-boundary-'))
+  const legacyHome = join(root, '.sol-browser')
+  const solHome = join(root, '.sol')
+  const legacyWorktreePath = join(legacyHome, 'worktrees', 'abc123', 'inspector')
+  const solWorktreePath = join(solHome, 'worktrees', 'abc123', 'inspector')
+  const externalSiblingPath = join(root, '.sol-browser-backup', 'repo')
+
+  try {
+    mkdirSync(legacyWorktreePath, { recursive: true })
+    writeJson(join(legacyHome, 'state', 'recent-workspaces.json'), {
+      version: 1,
+      recentWorkspaces: [
+        {
+          path: legacyWorktreePath,
+          workspaceId: `worktree:${encodeURIComponent(legacyWorktreePath)}`,
+        },
+        {
+          path: externalSiblingPath,
+          workspaceId: `project:${encodeURIComponent(externalSiblingPath)}`,
+        },
+      ],
+    })
+
+    assert.equal(_migrateDefaultSolHomeForTests(root), solHome)
+
+    const recent = readJson<{
+      recentWorkspaces: Array<{
+        path: string
+        workspaceId: string
+      }>
+    }>(join(solHome, 'state', 'recent-workspaces.json'))
+    assert.equal(recent.recentWorkspaces[0].path, solWorktreePath)
+    assert.equal(recent.recentWorkspaces[0].workspaceId, `worktree:${encodeURIComponent(solWorktreePath)}`)
+    assert.equal(recent.recentWorkspaces[1].path, externalSiblingPath)
+    assert.equal(recent.recentWorkspaces[1].workspaceId, `project:${encodeURIComponent(externalSiblingPath)}`)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

@@ -61,8 +61,60 @@ function isEffectivelyEmptyDirectory(dir: string): boolean {
   }
 }
 
-function replaceAll(value: string, from: string, to: string): string {
-  return from ? value.split(from).join(to) : value
+function solHomeDirectoryCanBeReplaced(solHome: string): boolean {
+  try {
+    return readdirSync(solHome, { withFileTypes: true }).every((entry) => {
+      if (entry.name === '.DS_Store') return true
+      if (!SOL_HOME_DATA_ENTRIES.has(entry.name)) return false
+      if (!entry.isDirectory()) return false
+      return isEffectivelyEmptyDirectory(path.join(solHome, entry.name))
+    })
+  } catch {
+    return false
+  }
+}
+
+function replaceBoundedPathOccurrences(
+  value: string,
+  from: string,
+  to: string,
+  isBoundaryAfter: (value: string, index: number) => boolean,
+): string {
+  if (!from) return value
+
+  let changed = false
+  let next = ''
+  let offset = 0
+
+  while (offset < value.length) {
+    const matchIndex = value.indexOf(from, offset)
+    if (matchIndex === -1) {
+      next += value.slice(offset)
+      break
+    }
+
+    const afterMatchIndex = matchIndex + from.length
+    next += value.slice(offset, matchIndex)
+
+    if (isBoundaryAfter(value, afterMatchIndex)) {
+      next += to
+      changed = true
+    } else {
+      next += from
+    }
+
+    offset = afterMatchIndex
+  }
+
+  return changed ? next : value
+}
+
+function isRawPathBoundaryAfter(value: string, index: number): boolean {
+  return index >= value.length || value[index] === path.sep
+}
+
+function isEncodedPathBoundaryAfter(value: string, index: number): boolean {
+  return index >= value.length || value.slice(index, index + 3).toLowerCase() === '%2f'
 }
 
 function replaceSolHomeReferences(value: JsonValue, legacyHome: string, solHome: string): {
@@ -73,10 +125,11 @@ function replaceSolHomeReferences(value: JsonValue, legacyHome: string, solHome:
   const encodedSolHome = encodeURIComponent(solHome)
 
   if (typeof value === 'string') {
-    const next = replaceAll(
-      replaceAll(value, legacyHome, solHome),
+    const next = replaceBoundedPathOccurrences(
+      replaceBoundedPathOccurrences(value, legacyHome, solHome, isRawPathBoundaryAfter),
       encodedLegacyHome,
       encodedSolHome,
+      isEncodedPathBoundaryAfter,
     )
     return { changed: next !== value, value: next }
   }
@@ -267,7 +320,7 @@ export function migrateDefaultSolHome(userHome = homedir()): string {
   if (isDirectory(solHome)) {
     if (solHomeDirectoryHasData(solHome)) return solHome
 
-    if (isEffectivelyEmptyDirectory(solHome)) {
+    if (solHomeDirectoryCanBeReplaced(solHome)) {
       try {
         rmSync(solHome, { recursive: true })
       } catch (error) {
