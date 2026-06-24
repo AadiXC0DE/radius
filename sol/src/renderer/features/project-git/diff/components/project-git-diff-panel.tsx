@@ -1,14 +1,14 @@
 import * as React from 'react'
 import { WorkerPoolContextProvider } from '@pierre/diffs/react'
 import DiffsWorkerUrl from '../../project-git-diffs-worker.ts?worker&url'
-import { Folders, RefreshCw, X } from 'lucide-react'
+import { Folders, RefreshCw } from 'lucide-react'
 
 import type { ProjectGitDiffMode } from '@shared/project-git/contracts'
 import { DiffFileSection } from './project-git-diff-file-section'
 import { ProjectGitDiffFileTree } from './project-git-diff-file-tree'
 import { BranchCompareSelector, DiffScopeSelector } from './project-git-diff-panel-controls'
 import type { ProjectGitDiffPanelProps } from '../lib/project-git-diff-panel-types'
-import { DIFF_THEME } from '../lib/project-git-diff-rendering'
+import { DIFF_THEME, type DiffThemeType } from '../lib/project-git-diff-rendering'
 import {
   traceDiffPanelMounted,
   traceDiffRowEstimates,
@@ -57,6 +57,33 @@ const DIFF_SCROLLER_CLASS_NAME = [
   'dark:[&::-webkit-scrollbar-thumb]:bg-neutral-400/35',
 ].join(' ')
 
+function readDiffThemeType(): DiffThemeType {
+  if (typeof document === 'undefined') return 'light'
+  const root = document.documentElement
+  return root.classList.contains('dark') || root.getAttribute('data-theme') === 'dark'
+    ? 'dark'
+    : 'light'
+}
+
+function subscribeDiffThemeType(notify: () => void): () => void {
+  if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return () => {}
+  const observer = new MutationObserver(notify)
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] })
+  return () => observer.disconnect()
+}
+
+function getServerDiffThemeTypeSnapshot(): DiffThemeType {
+  return 'light'
+}
+
+function useDiffThemeType(): DiffThemeType {
+  return React.useSyncExternalStore(
+    subscribeDiffThemeType,
+    readDiffThemeType,
+    getServerDiffThemeTypeSnapshot,
+  )
+}
+
 const EMPTY_COLLAPSED_FILE_KEYS = new Set<string>()
 
 export function ProjectGitDiffPanel({
@@ -66,7 +93,6 @@ export function ProjectGitDiffPanel({
   projectPath,
   turnId,
   turnFiles,
-  onClose,
   onInitialContentReady,
   onSelectionChange,
 }: ProjectGitDiffPanelProps) {
@@ -140,6 +166,7 @@ export function ProjectGitDiffPanel({
     [selectedFileKey, selectedTargetFiles],
   )
   const renderedTargetFiles = selectedTargetFiles
+  const diffThemeType = useDiffThemeType()
   const scrollTargetIdentity = `${state.loadedTarget?.kind ?? 'project'}|${state.loadedTarget?.projectPath ?? projectPath}|${state.loadedTarget?.mode ?? ''}|${state.loadedTarget?.baseBranch ?? ''}|${state.loadedTarget?.turnId ?? ''}|${state.baseCommitOid ?? ''}|${selectedFileKey ?? ''}`
   const previousScrollTargetIdentityRef = React.useRef<string | null>(null)
   const toggleFileCollapsed = React.useCallback((fileKey: string) => {
@@ -281,11 +308,12 @@ export function ProjectGitDiffPanel({
         entry={entry}
         projectPath={projectPath}
         preferredEditor={preferredEditor}
+        themeType={diffThemeType}
         onRequestLoad={requestFileLoad}
         onToggleCollapsed={toggleFileCollapsed}
       />
     )
-  }, [collapsedFileKeys, preferredEditor, projectPath, renderedTargetFiles, requestFileLoad, toggleFileCollapsed])
+  }, [collapsedFileKeys, diffThemeType, preferredEditor, projectPath, renderedTargetFiles, requestFileLoad, toggleFileCollapsed])
 
   const currentBranchFromOptions = React.useMemo(
     () => branchOptionsState.currentBranch
@@ -360,14 +388,6 @@ export function ProjectGitDiffPanel({
               aria-label="Refresh diffs"
             >
               <RefreshCw className={state.loading ? 'size-3.5 animate-spin' : 'size-3.5'} />
-            </button>
-            <button
-              type="button"
-              className="grid size-7 shrink-0 place-items-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
-              onClick={onClose}
-              aria-label="Close diff viewer"
-            >
-              <X className="size-4" />
             </button>
           </div>
         </div>
