@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
 import { createServer, get, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -237,6 +237,32 @@ test('legacy Pi auth and models config migrate into Sol Browser home', async () 
     assert.equal(await readFile(join(targetAgentDir, 'auth.json'), 'utf8'), legacyAuth)
     assert.equal(await readFile(join(targetAgentDir, 'models.json'), 'utf8'), legacyModels)
     assert.notEqual(getLegacyPiAgentDir(), targetAgentDir)
+  })
+})
+
+test('legacy Pi config migration skips individual copy failures', async () => {
+  const solHome = await mkdtemp(join(tmpdir(), 'sol-browser-home-'))
+  const legacyAgentDir = await mkdtemp(join(tmpdir(), 'legacy-pi-agent-'))
+  const legacyModels = `${JSON.stringify({
+    providers: {
+      [PI_OPENAI_API_PROVIDER_ID]: {
+        apiKey: 'OPENAI_API_KEY',
+      },
+    },
+  }, null, 2)}\n`
+
+  await mkdir(join(legacyAgentDir, 'auth.json'))
+  await writeFile(join(legacyAgentDir, 'models.json'), legacyModels)
+
+  await withEnv({
+    PI_CODING_AGENT_DIR: undefined,
+    SOL_BROWSER_HOME: solHome,
+  }, async () => {
+    migrateLegacyPiAgentConfigIfNeeded({ legacyAgentDir })
+
+    const targetAgentDir = join(solHome, 'pi', 'agent')
+    await assert.rejects(readFile(join(targetAgentDir, 'auth.json'), 'utf8'))
+    assert.equal(await readFile(join(targetAgentDir, 'models.json'), 'utf8'), legacyModels)
   })
 })
 

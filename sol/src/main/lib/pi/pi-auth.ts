@@ -60,6 +60,7 @@ const PI_ANTHROPIC_SCOPE = 'org:create_api_key user:profile user:inference user:
 const PI_ANTHROPIC_LOG_PREFIX = '[browser-shell:pi-auth:anthropic]'
 const PI_AGENT_DIR_ENV = 'PI_CODING_AGENT_DIR'
 const PI_AGENT_CONFIG_FILENAMES = ['auth.json', 'models.json'] as const
+const attemptedLegacyPiAgentMigrationKeys = new Set<string>()
 
 type PiOpenAICodexLogDetails = Record<string, boolean | number | string | string[] | null | undefined>
 
@@ -258,28 +259,43 @@ export function migrateLegacyPiAgentConfigIfNeeded({
   legacyAgentDir?: string
 } = {}): void {
   if (!isDefaultSolPiAgentDir(targetAgentDir)) return
-  if (path.resolve(targetAgentDir) === path.resolve(legacyAgentDir)) return
+  const resolvedTargetAgentDir = path.resolve(targetAgentDir)
+  const resolvedLegacyAgentDir = path.resolve(legacyAgentDir)
+  if (resolvedTargetAgentDir === resolvedLegacyAgentDir) return
+
+  const migrationKey = `${resolvedTargetAgentDir}\0${resolvedLegacyAgentDir}`
+  if (attemptedLegacyPiAgentMigrationKeys.has(migrationKey)) return
+  attemptedLegacyPiAgentMigrationKeys.add(migrationKey)
 
   const migratedFiles: string[] = []
   for (const fileName of PI_AGENT_CONFIG_FILENAMES) {
-    const sourcePath = path.join(legacyAgentDir, fileName)
-    const targetPath = path.join(targetAgentDir, fileName)
+    const sourcePath = path.join(resolvedLegacyAgentDir, fileName)
+    const targetPath = path.join(resolvedTargetAgentDir, fileName)
     if (existsSync(targetPath) || !existsSync(sourcePath)) continue
 
-    mkdirSync(path.dirname(targetPath), { recursive: true, mode: 0o700 })
-    copyFileSync(sourcePath, targetPath)
     try {
-      chmodSync(targetPath, 0o600)
-    } catch {
-      // Permissions are best-effort on non-POSIX filesystems.
+      mkdirSync(path.dirname(targetPath), { recursive: true, mode: 0o700 })
+      copyFileSync(sourcePath, targetPath)
+      try {
+        chmodSync(targetPath, 0o600)
+      } catch {
+        // Permissions are best-effort on non-POSIX filesystems.
+      }
+      migratedFiles.push(fileName)
+    } catch (error) {
+      console.warn('[browser-shell:pi-auth] skipped legacy Pi agent config migration', JSON.stringify({
+        legacyAgentDir: resolvedLegacyAgentDir,
+        targetAgentDir: resolvedTargetAgentDir,
+        fileName,
+        error: error instanceof Error ? error.message : String(error),
+      }))
     }
-    migratedFiles.push(fileName)
   }
 
   if (migratedFiles.length > 0) {
     console.info('[browser-shell:pi-auth] migrated legacy Pi agent config into Sol Browser home', JSON.stringify({
-      legacyAgentDir,
-      targetAgentDir,
+      legacyAgentDir: resolvedLegacyAgentDir,
+      targetAgentDir: resolvedTargetAgentDir,
       files: migratedFiles,
     }))
   }
