@@ -1,8 +1,13 @@
 import { withSentryMain } from './sentry-runtime'
+import { createSentryUserSynchronizer } from './sentry-user-sync'
 import { getInstallId } from '@main/lib/install-id'
+import { getWorkOSAuthSession } from '@main/lib/workos-auth'
 
-export function syncSentryUser(): void {
-  withSentryMain((Sentry) => {
-    Sentry.setUser({ id: getInstallId() })
-  })
-}
+export const syncSentryUser = createSentryUserSynchronizer({
+  getInstallId,
+  getWorkOSAuthSession,
+  onSessionReadError: (error) => {
+    console.warn('[sol:sentry-user] Failed to read WorkOS auth session:', error)
+  },
+  withSentryMain: (fn) => withSentryMain((Sentry) => fn(Sentry)),
+})
