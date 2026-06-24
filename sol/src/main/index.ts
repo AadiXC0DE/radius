@@ -3160,7 +3160,7 @@ app.whenReady().then(async () => {
   await loadStartupExtensionsForProfiles(profileRegistry.listProfiles())
   startupDebug('main:startup-extensions-loaded')
 
-  syncSentryUser()
+  void syncSentryUser()
   emitAgentAuthChanged()
   setupBrowserShellAutoUpdater({
     beforeInstall: prepareUpdateRestartBrowserRestore,
@@ -3195,6 +3195,7 @@ app.whenReady().then(async () => {
   registerDefaultBrowserHandlers()
   registerWorkOSAuthIpcHandlers({
     onChanged: () => {
+      void syncSentryUser()
       refreshSettingsWindow({
         profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
       })

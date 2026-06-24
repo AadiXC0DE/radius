@@ -82,6 +82,30 @@ test('release env script rejects the Inspector WorkOS client for Sol builds', ()
   assert.match(result.stderr, /Set MAIN_VITE_WORKOS_CLIENT_ID to SOL_WORKOS_CLIENT_ID/)
 })
 
+test('release env script requires Sentry token for production Release Kit builds', () => {
+  const result = runShell(`. "${scriptPath}"`, {
+    MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
+    MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://solbrowser.test',
+    MAIN_VITE_TCC_API_KEY: 'tcc_prod_test',
+    RELEASE_KIT_LANE: 'production',
+  })
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /SENTRY_AUTH_TOKEN/)
+  assert.match(result.stderr, /production Sentry sourcemaps and native debug files/)
+})
+
+test('release env script allows non-production Release Kit builds without Sentry token', () => {
+  const result = runShell(`. "${scriptPath}"`, {
+    MAIN_VITE_WORKOS_CLIENT_ID: 'client_test',
+    MAIN_VITE_INSPECTOR_API_BASE_URL: 'https://solbrowser.test',
+    MAIN_VITE_TCC_API_KEY: 'tcc_prod_test',
+    RELEASE_KIT_LANE: 'preview',
+  })
+
+  assert.equal(result.status, 0, result.stderr)
+})
+
 test('Mac Studio build uses Sol release env keys for packaged auth config', () => {
   const source = readFileSync(studioBuildScriptPath, 'utf8')
 
