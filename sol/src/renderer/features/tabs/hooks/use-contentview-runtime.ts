@@ -130,6 +130,10 @@ import {
   type BrowserTabFaviconTheme,
 } from '@renderer/features/tabs/lib/chat-page-favicon'
 import {
+  metadataWithTabTitleOverride,
+  tabTitleOverrideFromMetadata,
+} from '@renderer/features/tabs/lib/tab-title-override-metadata'
+import {
   ensureFaviconDataUri,
   ensureSavedPageFaviconDataUri,
   registerFaviconSourceForWebContents,
@@ -1233,7 +1237,6 @@ function tabFromWebContents(
   options: { allowNativeFallback?: boolean } = {},
 ): BrowserTab {
   const typed = webContents as BrowserWebContentsHandle
-  const displayTitle = displayMetadata?.displayTitle?.trim() || null
   const active = webContents.id === activeTabId
   const allowNativeRead = active && options.allowNativeFallback !== false
   const browserTabId =
@@ -1294,6 +1297,12 @@ function tabFromWebContents(
       ? observedState.topEdgeColor
       : readNativeString(allowNativeRead, () => typed.topEdgeColor, '') || null
   const metadata = observedState?.metadata ?? readNativeValue(allowNativeRead, () => typed.metadata)
+  const titleOverride = tabTitleOverrideFromMetadata(metadata)
+  const displayMetadataTitle = displayMetadata?.displayTitle?.trim() || null
+  const displayTitle = titleOverride ?? displayMetadataTitle
+  const displayTitleSource: BrowserTabDisplayTitleSource | null = titleOverride
+    ? 'user'
+    : displayMetadata?.displayTitleSource ?? null
   const url = observedState?.url ?? readNativeString(allowNativeRead, () => webContents.url)
   const title = observedState?.title ?? readNativeString(allowNativeRead, () => webContents.title)
   const loading = observedState?.loading ?? readNativeBoolean(allowNativeRead, () => webContents.loading, false)
@@ -1326,7 +1335,7 @@ function tabFromWebContents(
     ...(displayTitle
       ? {
           displayTitle,
-          displayTitleSource: displayMetadata?.displayTitleSource ?? null,
+          displayTitleSource,
         }
       : {}),
     navigationHistory: allowNativeRead ? navigationHistorySnapshotForWebContents(webContents) : undefined,
@@ -2104,6 +2113,36 @@ export function useContentViewRuntime(options: {
   React.useEffect(() => {
     syncTabsRef.current()
   }, [tabDisplayMetadataVersion])
+
+  const setTabTitleOverride = React.useCallback((tabId: number, title: string | null | undefined): boolean => {
+    const webContents = getWebContentsById(tabId)
+    if (!webContents || webContents.isDestroyed) return false
+
+    let nativeMetadata: unknown
+    try {
+      nativeMetadata = (webContents as BrowserWebContentsHandle).metadata
+    } catch {
+      nativeMetadata = undefined
+    }
+    const currentMetadata = manager.observedState(webContents)?.metadata ?? nativeMetadata
+    const nextMetadata = metadataWithTabTitleOverride(currentMetadata, title)
+    const setMetadata = (webContents as BrowserWebContentsHandle).setMetadata
+    if (typeof setMetadata !== 'function') {
+      console.warn('[browser-shell] cannot rename tab; native tab metadata API is unavailable', { tabId })
+      return false
+    }
+
+    try {
+      if (setMetadata.call(webContents, nextMetadata) === false) return false
+    } catch (error) {
+      console.warn('[browser-shell] failed to update native tab title metadata', { error, tabId })
+      return false
+    }
+
+    manager.updateObservedState(webContents, { metadata: nextMetadata })
+    syncTabsRef.current({}, undefined, { reason: 'tab-title-override' })
+    return true
+  }, [getWebContentsById, manager])
 
   const reorderManagerToTabIds = React.useCallback(
     (orderedTabIds: readonly number[]) => {
@@ -5877,6 +5916,7 @@ export function useContentViewRuntime(options: {
     subscribeContentViewChange,
     updateWebContentsObservedState,
     setTabDisplayMetadata,
+    setTabTitleOverride,
     loadAddress,
     replaceAddressInPlace,
     reload,
@@ -6001,6 +6041,7 @@ export function useContentViewRuntime(options: {
     setAutoPipEnabled,
     setSplitSizes,
     setTabDisplayMetadata,
+    setTabTitleOverride,
     setTabGroupPinned,
     setTabMuted,
     setTabPinned,

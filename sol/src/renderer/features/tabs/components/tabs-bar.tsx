@@ -20,6 +20,7 @@ import { SquarePen, X } from 'lucide-react'
 import ProfileSwitcherButton from '@renderer/features/profiles/components/profile-switcher-button'
 import { DownloadsTrigger } from '@renderer/features/downloads/components/DownloadsTrigger'
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
+import { TabTitleInlineEditor } from '@renderer/features/tabs/components/tab-title-inline-editor'
 import { TabAudioIndicator } from '@renderer/features/tabs/components/tab-audio-indicator'
 import TabSearchButton from '@renderer/features/tabs/components/tab-search-button'
 import { SplitTabIcon } from '@renderer/features/tabs/components/tabs-split-icon'
@@ -184,6 +185,18 @@ type HorizontalGroupRenderItem = {
 type ActiveSlotState = {
   activeCellId: string | null
   activeTabId: number | null
+}
+
+type TabTitleEditingState = {
+  tabId: number
+  value: string
+}
+
+type TabTitleEditingController = {
+  editing: TabTitleEditingState | null
+  onCancel: (tabId: number) => void
+  onChange: (tabId: number, value: string) => void
+  onCommit: (tabId: number, value: string) => void
 }
 
 type HorizontalTabDragSession = {
@@ -510,6 +523,7 @@ type HorizontalTabItemProps = {
   draggingTabId: number | null
   entry: HorizontalTabSlotEntry
   handleCloseTab: (tabId: number, event: React.MouseEvent<HTMLButtonElement>) => void
+  handleRenameTab: (tabId: number) => void
   handleSelectTab: (tabId: number, options?: BrowserTabSelectionOptions) => void
   handleShowTabContextMenu: (
     event: React.MouseEvent<HTMLElement>,
@@ -531,6 +545,7 @@ type HorizontalTabItemProps = {
   tabGroups: readonly TabGroup[]
   tabHoverCard: ReturnType<typeof useTabHoverCard>
   tabHoverCardActions: ReturnType<typeof useTabHoverCardActions>
+  tabTitleEditing: TabTitleEditingController
   tabSlotEntriesRef: MutableRefObject<readonly HorizontalTabSlotEntry[]>
   tornOutTabId: number | null
 }
@@ -541,6 +556,7 @@ type HorizontalTabItemElementCacheEntry = {
   dragSessionRef: MutableRefObject<HorizontalTabDragSession | null>
   entry: HorizontalTabSlotEntry
   handleCloseTab: (tabId: number, event: React.MouseEvent<HTMLButtonElement>) => void
+  handleRenameTab: (tabId: number) => void
   handleSelectTab: (tabId: number, options?: BrowserTabSelectionOptions) => void
   handleShowTabContextMenu: (
     event: React.MouseEvent<HTMLElement>,
@@ -564,6 +580,7 @@ type HorizontalTabItemElementCacheEntry = {
   tabGroups: readonly TabGroup[]
   tabHoverCard: ReturnType<typeof useTabHoverCard>
   tabHoverCardActions: ReturnType<typeof useTabHoverCardActions>
+  tabTitleEditing: TabTitleEditingController
   tabSlotEntriesRef: MutableRefObject<readonly HorizontalTabSlotEntry[]>
   splitChildSignature: string
 }
@@ -602,6 +619,7 @@ function firstHorizontalTabItemCacheMissReason({
   draggingTabId,
   entry,
   handleCloseTab,
+  handleRenameTab,
   handleSelectTab,
   handleShowTabContextMenu,
   isAgentClaimed,
@@ -619,6 +637,7 @@ function firstHorizontalTabItemCacheMissReason({
   tabGroups,
   tabHoverCard,
   tabHoverCardActions,
+  tabTitleEditing,
   tabId,
   tornOutTabId,
 }: {
@@ -628,6 +647,7 @@ function firstHorizontalTabItemCacheMissReason({
   draggingTabId: number | null
   entry: HorizontalTabSlotEntry
   handleCloseTab: (tabId: number, event: React.MouseEvent<HTMLButtonElement>) => void
+  handleRenameTab: (tabId: number) => void
   handleSelectTab: (tabId: number, options?: BrowserTabSelectionOptions) => void
   handleShowTabContextMenu: (
     event: React.MouseEvent<HTMLElement>,
@@ -649,6 +669,7 @@ function firstHorizontalTabItemCacheMissReason({
   tabGroups: readonly TabGroup[]
   tabHoverCard: ReturnType<typeof useTabHoverCard>
   tabHoverCardActions: ReturnType<typeof useTabHoverCardActions>
+  tabTitleEditing: TabTitleEditingController
   tabId: number
   tornOutTabId: number | null
 }): string {
@@ -661,7 +682,9 @@ function firstHorizontalTabItemCacheMissReason({
   if (cached.tabGroups !== tabGroups) return 'tabGroups'
   if (cached.tabHoverCard !== tabHoverCard) return 'tabHoverCard'
   if (cached.tabHoverCardActions !== tabHoverCardActions) return 'tabHoverCardActions'
+  if (cached.tabTitleEditing !== tabTitleEditing) return 'tabTitleEditing'
   if (cached.handleSelectTab !== handleSelectTab) return 'handleSelect'
+  if (cached.handleRenameTab !== handleRenameTab) return 'handleRename'
   if (cached.handleCloseTab !== handleCloseTab) return 'handleClose'
   if (cached.handleShowTabContextMenu !== handleShowTabContextMenu) return 'handleContextMenu'
   if (cached.isAgentClaimed !== isAgentClaimed) return 'agentClaimed'
@@ -686,6 +709,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
   draggingTabId,
   entry,
   handleCloseTab,
+  handleRenameTab,
   handleSelectTab,
   handleShowTabContextMenu,
   isAgentClaimed,
@@ -703,6 +727,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
   tabGroups,
   tabHoverCard,
   tabHoverCardActions,
+  tabTitleEditing,
   tabSlotEntriesRef,
   tornOutTabId,
 }: HorizontalTabItemProps) {
@@ -735,6 +760,10 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
     typeof layoutWidth === 'number' && Number.isFinite(layoutWidth)
       ? `${roundToHundredth(layoutWidth)}px`
       : undefined
+  const editingTitleValue =
+    tabTitleEditing.editing?.tabId === tab.tabId
+      ? tabTitleEditing.editing.value
+      : null
 
   return (
     <div
@@ -822,6 +851,12 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
         role="button"
         tabIndex={0}
         onClick={() => handleSelectTab(tab.tabId)}
+        onDoubleClick={(event) => {
+          if (isSplitGroup) return
+          event.preventDefault()
+          event.stopPropagation()
+          handleRenameTab(tab.tabId)
+        }}
         onContextMenu={(event) => handleShowTabContextMenu(event, tab.tabId, tabGroup)}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return
@@ -893,56 +928,100 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
               const childFaviconSrc = getRenderableFaviconSrc(childFavicon)
               const childIsSolFavicon = isSolInternalPageFavicon(childFaviconSrc)
               const childActive = isTabSlotLeafActive(leaf, activeSlotState)
+              const childEditingTitleValue =
+                tabTitleEditing.editing?.tabId === leaf.tabId
+                  ? tabTitleEditing.editing.value
+                  : null
               return (
                 <div
                   key={leaf.id}
                   className="tab-split-segment"
                   data-active={childActive ? 'true' : 'false'}
                 >
-                  <button
-                    type="button"
-                    className="tab-split-focus"
-                    onPointerDown={(event) => {
-                      if (event.button !== 0) return
-                      event.stopPropagation()
-                      handleSelectTab(leaf.tabId, { focusedCellId: leaf.id })
-                    }}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key !== 'Enter' && event.key !== ' ') return
-                      event.preventDefault()
-                      event.stopPropagation()
-                      handleSelectTab(leaf.tabId, { focusedCellId: leaf.id })
-                    }}
-                    aria-label={`Focus split tab ${childTitle}`}
-                  >
-                    <span
-                      className="tab-split-favicon"
-                      data-has-image={childFaviconSrc ? 'true' : 'false'}
-                      data-sol-internal-favicon={childIsSolFavicon ? 'true' : undefined}
+                  {childEditingTitleValue !== null ? (
+                    <div
+                      className="tab-split-focus tab-split-focus--editing"
+                      onClick={(event) => event.stopPropagation()}
+                      onPointerDown={(event) => event.stopPropagation()}
                     >
-                      {childFaviconSrc ? (
-                        <img src={childFaviconSrc} alt="" />
-                      ) : (
-                        <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor">
-                          <circle cx="5" cy="5" r="4" opacity="0.3" />
-                        </svg>
-                      )}
-                    </span>
-                    <BrowserChromeTitleText
-                      animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
-                      animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
-                      className="tab-split-title"
-                      title={childTitle}
-                    />
-                    <TabAudioIndicator
-                      audible={childTab?.audible === true}
-                      muted={childTab?.muted === true}
-                      className="tab-audio-indicator"
-                    />
-                  </button>
+                      <span
+                        className="tab-split-favicon"
+                        data-has-image={childFaviconSrc ? 'true' : 'false'}
+                        data-sol-internal-favicon={childIsSolFavicon ? 'true' : undefined}
+                      >
+                        {childFaviconSrc ? (
+                          <img src={childFaviconSrc} alt="" />
+                        ) : (
+                          <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor">
+                            <circle cx="5" cy="5" r="4" opacity="0.3" />
+                          </svg>
+                        )}
+                      </span>
+                      <TabTitleInlineEditor
+                        ariaLabel="Tab name"
+                        className="tab-split-title tab-title-input"
+                        value={childEditingTitleValue}
+                        onCancel={() => tabTitleEditing.onCancel(leaf.tabId)}
+                        onChange={(value) => tabTitleEditing.onChange(leaf.tabId, value)}
+                        onCommit={(value) => tabTitleEditing.onCommit(leaf.tabId, value)}
+                      />
+                      <TabAudioIndicator
+                        audible={childTab?.audible === true}
+                        muted={childTab?.muted === true}
+                        className="tab-audio-indicator"
+                      />
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="tab-split-focus"
+                      onPointerDown={(event) => {
+                        if (event.button !== 0) return
+                        event.stopPropagation()
+                        handleSelectTab(leaf.tabId, { focusedCellId: leaf.id })
+                      }}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                      }}
+                      onDoubleClick={(event) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        handleRenameTab(leaf.tabId)
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== 'Enter' && event.key !== ' ') return
+                        event.preventDefault()
+                        event.stopPropagation()
+                        handleSelectTab(leaf.tabId, { focusedCellId: leaf.id })
+                      }}
+                      aria-label={`Focus split tab ${childTitle}`}
+                    >
+                      <span
+                        className="tab-split-favicon"
+                        data-has-image={childFaviconSrc ? 'true' : 'false'}
+                        data-sol-internal-favicon={childIsSolFavicon ? 'true' : undefined}
+                      >
+                        {childFaviconSrc ? (
+                          <img src={childFaviconSrc} alt="" />
+                        ) : (
+                          <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor">
+                            <circle cx="5" cy="5" r="4" opacity="0.3" />
+                          </svg>
+                        )}
+                      </span>
+                      <BrowserChromeTitleText
+                        animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
+                        animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
+                        className="tab-split-title"
+                        title={childTitle}
+                      />
+                      <TabAudioIndicator
+                        audible={childTab?.audible === true}
+                        muted={childTab?.muted === true}
+                        className="tab-audio-indicator"
+                      />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="tab-split-close"
@@ -981,12 +1060,23 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
               )}
             </div>
             <span className="tab-title-cluster">
-              <BrowserChromeTitleText
-                animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
-                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
-                className="tab-title"
-                title={tabTitle}
-              />
+              {editingTitleValue !== null ? (
+                <TabTitleInlineEditor
+                  ariaLabel="Tab name"
+                  className="tab-title tab-title-input"
+                  value={editingTitleValue}
+                  onCancel={() => tabTitleEditing.onCancel(tab.tabId)}
+                  onChange={(value) => tabTitleEditing.onChange(tab.tabId, value)}
+                  onCommit={(value) => tabTitleEditing.onCommit(tab.tabId, value)}
+                />
+              ) : (
+                <BrowserChromeTitleText
+                  animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+                  animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
+                  className="tab-title"
+                  title={tabTitle}
+                />
+              )}
               <TabAudioIndicator
                 audible={tab.audible === true}
                 muted={tab.muted === true}
@@ -1027,7 +1117,9 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
       splitChildTabSignature(next.entry, next.tabById) &&
     previous.tabHoverCard === next.tabHoverCard &&
     previous.tabHoverCardActions === next.tabHoverCardActions &&
+    previous.tabTitleEditing === next.tabTitleEditing &&
     previous.handleSelectTab === next.handleSelectTab &&
+    previous.handleRenameTab === next.handleRenameTab &&
     previous.handleCloseTab === next.handleCloseTab &&
     previous.handleShowTabContextMenu === next.handleShowTabContextMenu &&
     previous.isAgentClaimed === next.isAgentClaimed &&
@@ -1085,7 +1177,7 @@ export const TabsBar = memo(function TabsBar() {
     deleteWorktreeFromProjectGroup,
     addTabToGroup,
     duplicateTab,
-    renameChatTab,
+    setTabTitleOverride,
     renameTabGroup,
     reload,
     restoreLastRecentlyClosedEntry,
@@ -1211,6 +1303,11 @@ export const TabsBar = memo(function TabsBar() {
     }),
     [tabs],
   )
+  const [editingTabTitle, setEditingTabTitle] = useState<TabTitleEditingState | null>(null)
+  const activeEditingTabTitle =
+    editingTabTitle && tabById.has(editingTabTitle.tabId)
+      ? editingTabTitle
+      : null
   const {
     applyGroupPreviewCandidate,
     commitPendingGroupDrop,
@@ -2333,6 +2430,45 @@ export const TabsBar = memo(function TabsBar() {
     [removeTab],
   )
 
+  const handleRenameTab = useCallback((tabId: number) => {
+    const tab = tabById.get(tabId)
+    if (!tab) return
+    tabHoverCard.hide()
+    setEditingTabTitle({
+      tabId,
+      value: getBrowserTabChromeTitle(tab),
+    })
+  }, [tabById, tabHoverCard])
+
+  const handleCancelEditingTabTitle = useCallback((tabId: number) => {
+    setEditingTabTitle((current) => current?.tabId === tabId ? null : current)
+  }, [])
+
+  const handleChangeEditingTabTitle = useCallback((tabId: number, value: string) => {
+    setEditingTabTitle((current) =>
+      current?.tabId === tabId
+        ? { ...current, value }
+        : current,
+    )
+  }, [])
+
+  const handleCommitEditingTabTitle = useCallback((tabId: number, value: string) => {
+    setTabTitleOverride(tabId, value)
+    setEditingTabTitle((current) => current?.tabId === tabId ? null : current)
+  }, [setTabTitleOverride])
+
+  const tabTitleEditing = useMemo<TabTitleEditingController>(() => ({
+    editing: activeEditingTabTitle,
+    onCancel: handleCancelEditingTabTitle,
+    onChange: handleChangeEditingTabTitle,
+    onCommit: handleCommitEditingTabTitle,
+  }), [
+    activeEditingTabTitle,
+    handleCancelEditingTabTitle,
+    handleChangeEditingTabTitle,
+    handleCommitEditingTabTitle,
+  ])
+
   const handleGroupNameCommit = useCallback(
     (group: TabGroup, value: string) => {
       renameTabGroup(group.id, value || group.name)
@@ -2353,7 +2489,7 @@ export const TabsBar = memo(function TabsBar() {
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
     duplicateTab,
-    renameChatTab,
+    renameTab: handleRenameTab,
     getFinderTargetState,
     reload,
     removeTab,
@@ -2381,7 +2517,7 @@ export const TabsBar = memo(function TabsBar() {
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
     duplicateTab,
-    renameChatTab,
+    renameTab: handleRenameTab,
     getFinderTargetState,
     reload,
     removeTab,
@@ -2426,7 +2562,7 @@ export const TabsBar = memo(function TabsBar() {
     } else if (result.action === 'duplicate-tab') {
       void state.duplicateTab(tabId)
     } else if (result.action === 'rename-tab') {
-      state.renameChatTab(tabId)
+      state.renameTab(tabId)
     } else if (result.action === 'copy-tab-url') {
       const url = tab?.url?.trim()
       if (url) void navigator.clipboard.writeText(url)
@@ -4047,6 +4183,7 @@ export const TabsBar = memo(function TabsBar() {
       cached.dragSessionRef === dragSessionRef &&
       cached.entry === entry &&
       cached.handleCloseTab === handleCloseTab &&
+      cached.handleRenameTab === handleRenameTab &&
       cached.handleSelectTab === handleSelectTab &&
       cached.handleShowTabContextMenu === handleShowTabContextMenu &&
       cached.isAgentClaimed === isAgentClaimed &&
@@ -4065,6 +4202,7 @@ export const TabsBar = memo(function TabsBar() {
       cached.tabGroups === tabGroups &&
       cached.tabHoverCard === tabHoverCard &&
       cached.tabHoverCardActions === tabHoverCardActions &&
+      cached.tabTitleEditing === tabTitleEditing &&
       cached.tabSlotEntriesRef === tabSlotEntriesRef &&
       cached.splitChildSignature === splitChildSignature
     ) {
@@ -4079,6 +4217,7 @@ export const TabsBar = memo(function TabsBar() {
       draggingTabId,
       entry,
       handleCloseTab,
+      handleRenameTab,
       handleSelectTab,
       handleShowTabContextMenu,
       isAgentClaimed,
@@ -4096,6 +4235,7 @@ export const TabsBar = memo(function TabsBar() {
       tabGroups,
       tabHoverCard,
       tabHoverCardActions,
+      tabTitleEditing,
       tabId,
       tornOutTabId,
     })
@@ -4110,6 +4250,7 @@ export const TabsBar = memo(function TabsBar() {
         draggingTabId={draggingTabId}
         entry={entry}
         handleCloseTab={handleCloseTab}
+        handleRenameTab={handleRenameTab}
         handleSelectTab={handleSelectTab}
         handleShowTabContextMenu={handleShowTabContextMenu}
         isAgentClaimed={isAgentClaimed}
@@ -4127,6 +4268,7 @@ export const TabsBar = memo(function TabsBar() {
         tabGroups={tabGroups}
         tabHoverCard={tabHoverCard}
         tabHoverCardActions={tabHoverCardActions}
+        tabTitleEditing={tabTitleEditing}
         tabSlotEntriesRef={tabSlotEntriesRef}
         tornOutTabId={tornOutTabId}
       />
@@ -4137,6 +4279,7 @@ export const TabsBar = memo(function TabsBar() {
       dragSessionRef,
       entry,
       handleCloseTab,
+      handleRenameTab,
       handleSelectTab,
       handleShowTabContextMenu,
       isAgentClaimed,
@@ -4156,6 +4299,7 @@ export const TabsBar = memo(function TabsBar() {
       tabGroups,
       tabHoverCard,
       tabHoverCardActions,
+      tabTitleEditing,
       tabSlotEntriesRef,
       splitChildSignature,
     })
@@ -4166,6 +4310,7 @@ export const TabsBar = memo(function TabsBar() {
     allTabSlotEntriesRef,
     draggingTabId,
     handleCloseTab,
+    handleRenameTab,
     handleSelectTab,
     handleShowTabContextMenu,
     horizontalTabLayoutWidthById,
@@ -4179,6 +4324,7 @@ export const TabsBar = memo(function TabsBar() {
     tabGroups,
     tabHoverCard,
     tabHoverCardActions,
+    tabTitleEditing,
     tabSlotEntriesRef,
     tornOutTabId,
     reorderingTabId,

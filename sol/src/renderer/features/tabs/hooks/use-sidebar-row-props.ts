@@ -17,6 +17,7 @@ type UseSidebarRowPropsOptions = {
   draggingGroupVisual: { groupId: string; offsetY: number } | null
   draggingTabId: number | null
   editingTabGroupId: string | null
+  editingTabTitle: TabsSidebarRowState['editingTabTitle']
   hoveredGroupId: string | null
   normalGroupDragPreviewGroupId: string | null
   pendingGroupDrop: SidebarPendingGroupDropProjection | null
@@ -45,6 +46,7 @@ export function useSidebarRowProps({
   draggingGroupVisual,
   draggingTabId,
   editingTabGroupId,
+  editingTabTitle,
   hoveredGroupId,
   normalGroupDragPreviewGroupId,
   pendingGroupDrop,
@@ -74,6 +76,7 @@ export function useSidebarRowProps({
     draggingGroupVisual,
     draggingTabId,
     editingTabGroupId,
+    editingTabTitle,
     hoveredGroupId,
     isTabDragInProgress,
     normalGroupDragPreviewGroupId,
@@ -91,6 +94,7 @@ export function useSidebarRowProps({
     draggingGroupVisual,
     draggingTabId,
     editingTabGroupId,
+    editingTabTitle,
     hoveredGroupId,
     isTabDragInProgress,
     normalGroupDragPreviewGroupId,

@@ -4,6 +4,7 @@ import {
   SidebarFavicon,
 } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
+import { TabTitleInlineEditor } from '@renderer/features/tabs/components/tab-title-inline-editor'
 import { TabsSidebarSplitSegments } from '@renderer/features/tabs/components/tabs-sidebar-split-segments'
 import {
   getBrowserTabChromeTitle,
@@ -60,6 +61,10 @@ export function TabsSidebarUngroupedTabRow({
   const isTornOut = state.tornOutTabId === tab.tabId
   const isReordering = state.reorderingTabId === tab.tabId
   const isVisuallyHovered = state.popoverPreviewTabId === tab.tabId
+  const editingTitleValue =
+    state.editingTabTitle?.tabId === tab.tabId
+      ? state.editingTabTitle.value
+      : null
 
   return (
     <li
@@ -94,6 +99,12 @@ export function TabsSidebarUngroupedTabRow({
         }}
         onMouseLeave={() => actions.tabMouseLeave(tab.tabId)}
         onClick={() => actions.selectTab(tab.tabId)}
+        onDoubleClick={(event) => {
+          if (isSplitGroup) return
+          event.preventDefault()
+          event.stopPropagation()
+          actions.renameTab(tab.tabId)
+        }}
         onContextMenu={(event) => actions.showTabContextMenu(event, tab.tabId, tabGroup)}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' && event.key !== ' ') return
@@ -108,6 +119,10 @@ export function TabsSidebarUngroupedTabRow({
             activeTabId={visibleActiveState.activeTabId}
             leaves={slotLeaves}
             onCloseSplitTab={actions.closeTab}
+            onCancelSplitTabTitleEdit={actions.cancelEditingTabTitle}
+            onChangeSplitTabTitleEdit={actions.changeEditingTabTitle}
+            onCommitSplitTabTitleEdit={actions.commitEditingTabTitle}
+            onRenameSplitTab={actions.renameTab}
             onSelectSplitTab={(tabId, cellId) => actions.selectTab(tabId, { focusedCellId: cellId })}
             onToggleSplitTabMuted={(tabId, muted) => actions.toggleTabMuted(tabId, muted)}
             onSplitTabPointerDown={(tabId, cellId, event) => {
@@ -119,6 +134,7 @@ export function TabsSidebarUngroupedTabRow({
               })
             }}
             tabById={state.tabById}
+            editingTabTitle={state.editingTabTitle}
           />
         ) : (
           <>
@@ -131,12 +147,23 @@ export function TabsSidebarUngroupedTabRow({
               />
             </span>
             <span className="tabs-sidebar__title-cluster">
-              <BrowserChromeTitleText
-                animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
-                animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
-                className="tabs-sidebar__title"
-                title={tabTitle}
-              />
+              {editingTitleValue !== null ? (
+                <TabTitleInlineEditor
+                  ariaLabel="Tab name"
+                  className="tabs-sidebar__title tabs-sidebar__title-input"
+                  value={editingTitleValue}
+                  onCancel={() => actions.cancelEditingTabTitle(tab.tabId)}
+                  onChange={(value) => actions.changeEditingTabTitle(tab.tabId, value)}
+                  onCommit={(value) => actions.commitEditingTabTitle(tab.tabId, value)}
+                />
+              ) : (
+                <BrowserChromeTitleText
+                  animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
+                  animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
+                  className="tabs-sidebar__title"
+                  title={tabTitle}
+                />
+              )}
             </span>
           </>
         )}

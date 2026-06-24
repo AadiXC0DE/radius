@@ -2,7 +2,7 @@ import type { BrowserTabFaviconStatus, BrowserTabFaviconTheme } from './chat-pag
 
 export type { BrowserTabFaviconStatus, BrowserTabFaviconTheme } from './chat-page-favicon'
 
-export type BrowserTabDisplayTitleSource = 'chat' | 'terminal'
+export type BrowserTabDisplayTitleSource = 'chat' | 'terminal' | 'user'
 
 export type BrowserTabDisplayMetadata = {
   displayTitle?: string | null
