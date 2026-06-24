@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer, get, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -263,6 +263,34 @@ test('legacy Pi config migration skips individual copy failures', async () => {
     const targetAgentDir = join(solHome, 'pi', 'agent')
     await assert.rejects(readFile(join(targetAgentDir, 'auth.json'), 'utf8'))
     assert.equal(await readFile(join(targetAgentDir, 'models.json'), 'utf8'), legacyModels)
+  })
+})
+
+test('legacy Pi config migration retries after copy failures', async () => {
+  const solHome = await mkdtemp(join(tmpdir(), 'sol-browser-home-'))
+  const legacyAgentDir = await mkdtemp(join(tmpdir(), 'legacy-pi-agent-'))
+  const legacyAuth = `${JSON.stringify({
+    [PI_OPENAI_CODEX_PROVIDER_ID]: {
+      type: 'oauth',
+      ...credentials(),
+    },
+  }, null, 2)}\n`
+
+  await mkdir(join(legacyAgentDir, 'auth.json'))
+
+  await withEnv({
+    PI_CODING_AGENT_DIR: undefined,
+    SOL_BROWSER_HOME: solHome,
+  }, async () => {
+    migrateLegacyPiAgentConfigIfNeeded({ legacyAgentDir })
+    const targetAgentDir = join(solHome, 'pi', 'agent')
+    await assert.rejects(readFile(join(targetAgentDir, 'auth.json'), 'utf8'))
+
+    await rm(join(legacyAgentDir, 'auth.json'), { recursive: true })
+    await writeFile(join(legacyAgentDir, 'auth.json'), legacyAuth)
+    migrateLegacyPiAgentConfigIfNeeded({ legacyAgentDir })
+
+    assert.equal(await readFile(join(targetAgentDir, 'auth.json'), 'utf8'), legacyAuth)
   })
 })
 

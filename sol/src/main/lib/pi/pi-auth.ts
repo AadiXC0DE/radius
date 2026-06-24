@@ -60,7 +60,7 @@ const PI_ANTHROPIC_SCOPE = 'org:create_api_key user:profile user:inference user:
 const PI_ANTHROPIC_LOG_PREFIX = '[browser-shell:pi-auth:anthropic]'
 const PI_AGENT_DIR_ENV = 'PI_CODING_AGENT_DIR'
 const PI_AGENT_CONFIG_FILENAMES = ['auth.json', 'models.json'] as const
-const attemptedLegacyPiAgentMigrationKeys = new Set<string>()
+const completedLegacyPiAgentMigrationKeys = new Set<string>()
 
 type PiOpenAICodexLogDetails = Record<string, boolean | number | string | string[] | null | undefined>
 
@@ -264,10 +264,10 @@ export function migrateLegacyPiAgentConfigIfNeeded({
   if (resolvedTargetAgentDir === resolvedLegacyAgentDir) return
 
   const migrationKey = `${resolvedTargetAgentDir}\0${resolvedLegacyAgentDir}`
-  if (attemptedLegacyPiAgentMigrationKeys.has(migrationKey)) return
-  attemptedLegacyPiAgentMigrationKeys.add(migrationKey)
+  if (completedLegacyPiAgentMigrationKeys.has(migrationKey)) return
 
   const migratedFiles: string[] = []
+  let hadCopyFailure = false
   for (const fileName of PI_AGENT_CONFIG_FILENAMES) {
     const sourcePath = path.join(resolvedLegacyAgentDir, fileName)
     const targetPath = path.join(resolvedTargetAgentDir, fileName)
@@ -283,6 +283,7 @@ export function migrateLegacyPiAgentConfigIfNeeded({
       }
       migratedFiles.push(fileName)
     } catch (error) {
+      hadCopyFailure = true
       console.warn('[browser-shell:pi-auth] skipped legacy Pi agent config migration', JSON.stringify({
         legacyAgentDir: resolvedLegacyAgentDir,
         targetAgentDir: resolvedTargetAgentDir,
@@ -298,6 +299,9 @@ export function migrateLegacyPiAgentConfigIfNeeded({
       targetAgentDir: resolvedTargetAgentDir,
       files: migratedFiles,
     }))
+  }
+  if (!hadCopyFailure) {
+    completedLegacyPiAgentMigrationKeys.add(migrationKey)
   }
 }
 
