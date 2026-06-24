@@ -240,7 +240,11 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
   cell.lineBreakMode = NSLineBreakByTruncatingTail;
   cell.scrollable = YES;
   cell.wraps = NO;
+  cell.editable = YES;
+  cell.selectable = YES;
   [self setCell:cell];
+  self.editable = YES;
+  self.selectable = YES;
 
   return self;
 }
