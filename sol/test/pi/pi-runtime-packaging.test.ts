@@ -204,6 +204,9 @@ test('Sol applies Codex intelligence and speed settings through Pi', async () =>
   assert.match(runtimeExtension, /supportsPrioritySpeed === true/)
   assert.match(runtimeExtension, /serviceTierForPiSpeed\(options\.speed\)/)
   assert.match(runtimeExtension, /speed === 'fast' \? 'priority' : 'default'/)
+  assert.match(runtimeExtension, /runtimeAddCoAuthorTrailer/)
+  assert.match(runtimeExtension, /COMMIT_ATTRIBUTION_INSTRUCTIONS/)
+  assert.match(runtimeExtension, /AGENT_BEHAVIOR_INSTRUCTIONS, attributionInstructions/)
 })
 
 test('Sol runs Pi through a long-lived background agent host sidecar', async () => {

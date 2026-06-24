@@ -1081,6 +1081,15 @@ export async function buildNativeSettingsSnapshot(
               },
             }),
             sectionHeader('advanced-chat-header', 'Chat'),
+            infoRow('add-co-author-trailer', 'Sol Browser commit attribution', {
+              description: 'Add Sol Browser as a co-author when the agent creates Git commits.',
+              checkboxValue: preferences.addCoAuthorTrailer,
+              actionPayload: {
+                type: 'update-preference',
+                key: 'addCoAuthorTrailer',
+                value: !preferences.addCoAuthorTrailer,
+              },
+            }),
             infoRow('share-chat-telemetry', 'Use my chats to improve Sol', {
               description: 'Share agent chat telemetry to help us improve Sol.',
               checkboxValue: preferences.shareChatTelemetry,

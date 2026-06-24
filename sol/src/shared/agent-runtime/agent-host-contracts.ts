@@ -54,6 +54,7 @@ export type SolAgentHostRuntimeSettings = {
   intelligenceLevel: PiCodexIntelligenceLevel
   speed: PiCodexSpeed
   chatMode: BrowserShellChatMode
+  addCoAuthorTrailer: boolean
   purpose?: 'chat' | 'memory-consolidation' | 'title-generation'
   memoryRoot?: string
 }

@@ -38,3 +38,8 @@ export function runtimeChatMode(): 'agent' | 'plan' {
   const options = readRuntimeOptions()
   return options && options.chatMode === 'plan' ? 'plan' : 'agent'
 }
+
+export function runtimeAddCoAuthorTrailer(): boolean {
+  const options = readRuntimeOptions()
+  return options?.addCoAuthorTrailer !== false
+}
