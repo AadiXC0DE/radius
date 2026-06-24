@@ -5652,6 +5652,13 @@ html, body, #app {
 
 .browser-shell-diff-content-grid {
   display: grid;
+}
+
+.browser-shell-diff-content-grid--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.browser-shell-diff-content-grid--with-tree {
   grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
 }
 
