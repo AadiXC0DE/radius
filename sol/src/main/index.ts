@@ -738,6 +738,9 @@ function handleSettingsPreferenceSideEffects(updates: Partial<NativeSettingsPref
     registerExtensionWindowCreateHandlers()
     broadcastProfilesUpdated()
   }
+  if ('addCoAuthorTrailer' in updates) {
+    resetIdlePiSessions()
+  }
 }
 
 function broadcastKeybindingsUpdated(): void {

@@ -69,6 +69,7 @@ type PiRuntimeSettings = {
   intelligenceLevel: PiCodexIntelligenceLevel
   speed: PiCodexSpeed
   chatMode: BrowserShellChatMode
+  addCoAuthorTrailer: boolean
 }
 
 interface RunOptions {
@@ -102,6 +103,7 @@ interface ActiveRun {
 const activeRuns = new Map<string, ActiveRun>()
 
 function parsePiRuntimeSettingsFromRuntime(runtime: BrowserShellRuntimeSelection): PiRuntimeSettings {
+  const preferences = getNativeSettingsPreferences()
   return {
     intelligenceLevel: parsePiCodexIntelligenceLevel(
       typeof runtime.intelligenceLevel === 'string'
@@ -114,10 +116,12 @@ function parsePiRuntimeSettingsFromRuntime(runtime: BrowserShellRuntimeSelection
         : PI_CODEX_DEFAULT_SPEED,
     ),
     chatMode: runtime.chatMode === 'plan' ? 'plan' : 'agent',
+    addCoAuthorTrailer: preferences.addCoAuthorTrailer,
   }
 }
 
 function parsePiRuntimeSettings(request: BrowserShellChatStartRequest): PiRuntimeSettings {
+  const preferences = getNativeSettingsPreferences()
   const requestExtras = request.request as {
     intelligenceLevel?: unknown
     speed?: unknown
@@ -142,6 +146,7 @@ function parsePiRuntimeSettings(request: BrowserShellChatStartRequest): PiRuntim
           : PI_CODEX_DEFAULT_SPEED,
     ),
     chatMode: request.context.runtime.chatMode === 'plan' ? 'plan' : 'agent',
+    addCoAuthorTrailer: preferences.addCoAuthorTrailer,
   }
 }
 
@@ -270,6 +275,7 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
     }
 
     const preferences = getNativeSettingsPreferences()
+    const hideReasoningEvents = preferences.hideReasoningEvents
     const telemetryEnabled = shouldCreatePiTccTelemetrySession(preferences.shareChatTelemetry)
     const telemetryUser = telemetryEnabled ? await resolvePiTccTelemetryUser() : undefined
 
@@ -289,9 +295,8 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       telemetryUser,
     }, {
       onEvent: (event, eventModelId) => {
-        // Reasoning (`thinking`) events always flow through: they are never
-        // rendered as full traces in the UI — they only power the transient
-        // "thinking" shimmer, which then vanishes when the reasoning completes.
+        if (hideReasoningEvents && event.type === 'thinking') return
+
         sink.emitEvent(event, eventModelId)
       },
       onAuthFallback: (message) => {
