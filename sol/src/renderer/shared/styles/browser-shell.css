@@ -1508,6 +1508,14 @@ html, body, #app {
   background: rgba(0, 0, 0, 0.36);
 }
 
+:root.dark .browser-bookmark-address-modal,
+:root[data-theme='dark'] .browser-bookmark-address-modal,
+.dark .browser-bookmark-address-modal {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(28, 29, 32, 0.98);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.48);
+}
+
 .browser-bookmark-address-modal-icon {
   display: inline-flex;
   align-items: center;
@@ -1518,6 +1526,13 @@ html, body, #app {
   border-radius: 7px;
   background: color-mix(in srgb, var(--theme-surface-input) 82%, white);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+:root.dark .browser-bookmark-address-modal-icon,
+:root[data-theme='dark'] .browser-bookmark-address-modal-icon,
+.dark .browser-bookmark-address-modal-icon {
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: none;
 }
 
 .browser-bookmark-address-modal h2 {
@@ -1539,6 +1554,12 @@ html, body, #app {
   font: inherit;
   font-size: 13px;
   line-height: 1.2;
+}
+
+:root.dark .browser-bookmark-address-modal-input,
+:root[data-theme='dark'] .browser-bookmark-address-modal-input,
+.dark .browser-bookmark-address-modal-input {
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .browser-bookmark-address-modal-actions {
@@ -1577,6 +1598,13 @@ html, body, #app {
   color: #ffffff;
 }
 
+:root.dark .browser-bookmark-address-modal-primary,
+:root[data-theme='dark'] .browser-bookmark-address-modal-primary,
+.dark .browser-bookmark-address-modal-primary {
+  background: #f8fafc;
+  color: #111827;
+}
+
 .browser-bookmark-address-modal-primary:disabled {
   opacity: 0.5;
   cursor: default;
@@ -1594,6 +1622,12 @@ html, body, #app {
   line-height: 1;
   opacity: 0.48;
   text-align: center;
+}
+
+:root.dark .browser-bookmark-address-modal-secondary kbd,
+:root[data-theme='dark'] .browser-bookmark-address-modal-secondary kbd,
+.dark .browser-bookmark-address-modal-secondary kbd {
+  background: rgba(255, 255, 255, 0.1);
 }
 
 .browser-bookmark-address-modal-return-glyph {
@@ -2833,7 +2867,9 @@ html, body, #app {
   -webkit-backdrop-filter: blur(18px);
 }
 
-:root.dark .browser-shell-chat-branch-menu {
+:root.dark .browser-shell-chat-branch-menu,
+:root[data-theme='dark'] .browser-shell-chat-branch-menu,
+.dark .browser-shell-chat-branch-menu {
   background: color-mix(in srgb, var(--chat-surface-elevated) 92%, rgba(255, 255, 255, 0.06));
   box-shadow:
     0 18px 42px rgba(0, 0, 0, 0.38),
@@ -3025,7 +3061,9 @@ html, body, #app {
   padding: 0;
 }
 
-:root.dark .browser-shell-chat-branch-copy-toast::before {
+:root.dark .browser-shell-chat-branch-copy-toast::before,
+:root[data-theme='dark'] .browser-shell-chat-branch-copy-toast::before,
+.dark .browser-shell-chat-branch-copy-toast::before {
   background: color-mix(in srgb, var(--chat-surface-elevated) 94%, rgba(255, 255, 255, 0.08));
   box-shadow:
     0 18px 42px rgba(0, 0, 0, 0.38),
@@ -3187,7 +3225,9 @@ html, body, #app {
   padding: 20px;
 }
 
-:root.dark .browser-shell-chat-branch-modal {
+:root.dark .browser-shell-chat-branch-modal,
+:root[data-theme='dark'] .browser-shell-chat-branch-modal,
+.dark .browser-shell-chat-branch-modal {
   background: #18181d;
   box-shadow: 0 22px 58px rgba(0, 0, 0, 0.44);
 }
@@ -3252,7 +3292,9 @@ html, body, #app {
   font-size: 14px;
 }
 
-:root.dark .browser-shell-chat-branch-modal-input {
+:root.dark .browser-shell-chat-branch-modal-input,
+:root[data-theme='dark'] .browser-shell-chat-branch-modal-input,
+.dark .browser-shell-chat-branch-modal-input {
   background: #101014;
 }
 
@@ -3280,7 +3322,9 @@ html, body, #app {
   line-height: 1.35;
 }
 
-:root.dark .browser-shell-chat-branch-modal-textarea {
+:root.dark .browser-shell-chat-branch-modal-textarea,
+:root[data-theme='dark'] .browser-shell-chat-branch-modal-textarea,
+.dark .browser-shell-chat-branch-modal-textarea {
   background: #101014;
 }
 
@@ -3347,7 +3391,9 @@ html, body, #app {
   color: #ffffff;
 }
 
-:root.dark .browser-shell-chat-branch-modal-primary {
+:root.dark .browser-shell-chat-branch-modal-primary,
+:root[data-theme='dark'] .browser-shell-chat-branch-modal-primary,
+.dark .browser-shell-chat-branch-modal-primary {
   background: #f5f5f6;
   color: #18181b;
 }
@@ -9271,9 +9317,13 @@ diffs-container {
   box-shadow: 0 22px 58px rgba(15, 23, 42, 0.22);
 }
 
+:root.dark .newtab-branch-modal,
+:root[data-theme='dark'] .newtab-branch-modal,
+.dark .newtab-branch-modal,
 :root[data-page='newtab'].dark .newtab-branch-modal,
 :root[data-page='newtab'][data-theme='dark'] .newtab-branch-modal {
   background: #19191d;
+  box-shadow: 0 22px 58px rgba(0, 0, 0, 0.44);
 }
 
 :root[data-page='newtab'][data-private-browsing='true'] .newtab-branch-modal {
@@ -9336,6 +9386,9 @@ diffs-container {
   font-size: 14px;
 }
 
+:root.dark .newtab-branch-modal-input,
+:root[data-theme='dark'] .newtab-branch-modal-input,
+.dark .newtab-branch-modal-input,
 :root[data-page='newtab'].dark .newtab-branch-modal-input,
 :root[data-page='newtab'][data-theme='dark'] .newtab-branch-modal-input {
   background: #101014;
@@ -9365,6 +9418,9 @@ diffs-container {
   line-height: 1.35;
 }
 
+:root.dark .newtab-branch-modal-textarea,
+:root[data-theme='dark'] .newtab-branch-modal-textarea,
+.dark .newtab-branch-modal-textarea,
 :root[data-page='newtab'].dark .newtab-branch-modal-textarea,
 :root[data-page='newtab'][data-theme='dark'] .newtab-branch-modal-textarea {
   background: #101014;
@@ -9433,6 +9489,15 @@ diffs-container {
   color: #ffffff;
 }
 
+:root.dark .newtab-branch-modal-primary,
+:root[data-theme='dark'] .newtab-branch-modal-primary,
+.dark .newtab-branch-modal-primary,
+:root[data-page='newtab'].dark .newtab-branch-modal-primary,
+:root[data-page='newtab'][data-theme='dark'] .newtab-branch-modal-primary {
+  background: #f5f5f6;
+  color: #18181b;
+}
+
 .newtab-branch-modal-primary:disabled {
   opacity: 0.5;
   cursor: default;
@@ -9455,6 +9520,12 @@ diffs-container {
   pointer-events: auto;
 }
 
+:root.dark .create-worktree-modal-backdrop,
+:root[data-theme='dark'] .create-worktree-modal-backdrop,
+.dark .create-worktree-modal-backdrop {
+  background: rgba(0, 0, 0, 0.34);
+}
+
 .create-worktree-modal {
   position: relative;
   width: min(420px, calc(100vw - 48px));
@@ -9466,6 +9537,14 @@ diffs-container {
   box-shadow: 0 22px 58px rgba(15, 23, 42, 0.24);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
+}
+
+:root.dark .create-worktree-modal,
+:root[data-theme='dark'] .create-worktree-modal,
+.dark .create-worktree-modal {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(28, 29, 32, 0.98);
+  box-shadow: 0 22px 58px rgba(0, 0, 0, 0.48);
 }
 
 .create-worktree-modal-header {
@@ -9527,6 +9606,12 @@ diffs-container {
   font-size: 14px;
 }
 
+:root.dark .create-worktree-modal-input,
+:root[data-theme='dark'] .create-worktree-modal-input,
+.dark .create-worktree-modal-input {
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .create-worktree-modal-input:focus {
   border-color: color-mix(in srgb, var(--theme-border-subtle) 76%, var(--theme-fg-primary) 18%);
   box-shadow: none;
@@ -9571,9 +9656,23 @@ diffs-container {
   color: var(--theme-fg-primary);
 }
 
+:root.dark .create-worktree-modal-secondary,
+:root[data-theme='dark'] .create-worktree-modal-secondary,
+.dark .create-worktree-modal-secondary {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .create-worktree-modal-primary {
   background: #1d1d20;
   color: #ffffff;
+}
+
+:root.dark .create-worktree-modal-primary,
+:root[data-theme='dark'] .create-worktree-modal-primary,
+.dark .create-worktree-modal-primary {
+  background: #f5f5f6;
+  color: #18181b;
 }
 
 .create-worktree-modal-primary:disabled,
