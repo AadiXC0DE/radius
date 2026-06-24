@@ -43,6 +43,25 @@ test('newtab start-chat forces a fresh conversation in the current tab', () => {
   )
 })
 
+test('blank Sol Core chat start surface keeps a fallback terminal dock identity', () => {
+  const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+
+  assert.match(chatPageSource, /const \[fallbackNewtabTerminalId\] = React\.useState\(\(\) => `newtab-terminal-\$\{createClientMessageId\(\)\}`\)/)
+  assert.match(chatPageSource, /const browserTabId = snapshot\?\.conversation\?\.browserTabId[\s\S]*\?\? newtabTabSnapshot\.browserTabId/)
+  assert.match(chatPageSource, /const newtabTerminalId = typeof browserTabId === 'number'[\s\S]*\? `newtab-terminal-tab-\$\{browserTabId\}`[\s\S]*: fallbackNewtabTerminalId/)
+  assert.match(chatPageSource, /const terminalConversationId = conversationId \?\? newtabTerminalId/)
+  assert.match(chatPageSource, /const terminalScopeId = conversationId \? scopeId : newtabTerminalId/)
+  assert.match(chatPageSource, /const canRenderTerminalDock = Boolean\(terminalConversationId\)/)
+  assert.match(chatPageSource, /const shouldReserveTerminalDockSpace = canRenderTerminalDock && isTerminalOpen && !isStartSurface/)
+  assert.match(chatPageSource, /bottomDockHeight: shouldReserveTerminalDockSpace \? terminalHeightPx : 0/)
+  assert.match(chatPageSource, /bottomDockOpen: shouldReserveTerminalDockSpace/)
+  assert.match(chatPageSource, /browserTabId=\{typeof browserTabId === 'number' \? browserTabId : undefined\}/)
+  assert.match(chatPageSource, /conversationId=\{terminalConversationId\}/)
+  assert.match(chatPageSource, /scopeId=\{terminalScopeId\}/)
+  assert.doesNotMatch(chatPageSource, /bottomDockHeight: canRenderTerminalDock && isTerminalOpen \? terminalHeightPx : 0/)
+  assert.doesNotMatch(chatPageSource, /const canRenderTerminalDock = conversationId !== null && typeof browserTabId === 'number'/)
+})
+
 test('Sol Core chat page owns the former newtab UI and conversation chats', () => {
   const chatContractSource = readSolSource('src/shared/internal-pages/contracts/chat.ts')
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
@@ -53,6 +72,7 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   const chatSurfaceSource = readSolSource('src/renderer/features/chat/components/chat-surface.tsx')
   const chatBranchDropdownSource = readSolSource('src/renderer/features/chat/components/chat-branch-dropdown.tsx')
   const chatBridgeSource = readSolSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+  const chatCommandBridgeSource = readSolSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
   const chatTitleRequestSource = readSolSource('src/renderer/internal-pages/chat/use-chat-title-request.ts')
   const commandHandlersSource = readSolSource('src/renderer/features/tabs/internal-pages/newtab-command-handlers.ts')
   const projectGitBridgeSource = readSolSource('src/renderer/features/tabs/hooks/use-newtab-project-git-bridge.ts')
@@ -84,7 +104,7 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.doesNotMatch(chatPageSource, /use-newtab-menu-state/)
   assert.match(chatPageSource, /'\.\.\/shared\/SolLogoMark'/)
   assert.doesNotMatch(chatPageSource, /'\.\.\/newtab\/components\/SolLogoMark'/)
-  assert.match(chatPageSource, /projectPath: projectAttachment\.projectPath/)
+  assert.match(chatPageSource, /const projectPath = composerProjectPath/)
   assert.match(chatPageSource, /const projectTriggerLabel = composerProjectLabel \?\? PROJECT_TRIGGER_LABEL_FALLBACK/)
   assert.match(chatPageSource, /attachedProjectPath=\{composerProjectPath\}/)
   assert.match(chatPageSource, /attachedProjectLabel=\{composerProjectLabel\}/)
@@ -112,24 +132,24 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(chatPageSource, /window\.getSelection\(\)\?\.removeAllRanges\(\)/)
   assert.match(chatPageSource, /onClose=\{closeTerminalAndFocusChatInput\}/)
   assert.match(chatPageSource, /closeMenu\(\)[\s\S]*setIsTerminalOpen/)
-  assert.match(chatPageSource, /if \(shouldRenderStartComposerControls\) \{[\s\S]*setBranchMenuStyle\(\{[\s\S]*width: BRANCH_MENU_WIDTH/)
-  assert.match(chatPageSource, /bottomDockHeight: canRenderTerminalDock && isTerminalOpen && !isStartSurface \? terminalHeightPx : 0/)
+  assert.match(chatPageSource, /<ProjectGitBranchMenuPortal[\s\S]*triggerRef=\{branchTriggerRef\}[\s\S]*classPrefix="newtab-branch"[\s\S]*portalOwnerId=\{portalOwnerId\}/)
   assert.match(chatContractSource, /export interface ChatPageSurfaceSnapshot/)
   assert.match(chatContractSource, /surface\?: ChatPageSurfaceSnapshot/)
-  assert.match(chatBridgeSource, /function buildProjectSnapshot/)
-  assert.match(chatBridgeSource, /function resolveReadyChatIdForActiveTab/)
-  assert.match(chatBridgeSource, /getBrowserTabExtras\(activeTab\.tabId\)\?\.activeConversationId/)
-  assert.match(chatBridgeSource, /const effectiveChatId = chatId \?\? resolveReadyChatIdForActiveTab/)
-  assert.match(chatBridgeSource, /tabExtrasById,/)
+  assert.match(chatBridgeSource, /installChatCommandBridge/)
+  assert.match(chatCommandBridgeSource, /function buildProjectSnapshot/)
+  assert.match(chatCommandBridgeSource, /function resolveReadyChatIdForActiveTab/)
+  assert.match(chatCommandBridgeSource, /getBrowserTabExtras\(activeTab\.tabId\)\?\.activeConversationId/)
+  assert.match(chatCommandBridgeSource, /const effectiveChatId = chatId \?\? resolveReadyChatIdForActiveTab/)
+  assert.match(chatCommandBridgeSource, /getBrowserTabExtras: ChatHost\['getBrowserTabExtras'\]/)
   assert.match(
-    chatBridgeSource,
-    /const restoredChatId = resolveReadyChatIdForActiveTab\(activeTab, getBrowserTabExtras\)[\s\S]*if \(chatId \|\| restoredChatId\) \{[\s\S]*handleReady\(chatId\)/,
+    chatCommandBridgeSource,
+    /if \(!effectiveChatId\) \{[\s\S]*sendChatSnapshot\(null, true, DEFAULT_CHAT_CHROME_TITLE\)[\s\S]*return[\s\S]*\}/,
     'a restored bare sol://chat/ page should re-run ready after tab metadata hydrates so Send is enabled',
   )
-  assert.match(chatBridgeSource, /function buildGitSnapshot/)
-  assert.match(chatBridgeSource, /surface: \{[\s\S]*project,[\s\S]*git,/)
-  assert.match(chatBridgeSource, /cacheProjectGitSurfaceStatus\(response\)/)
-  assert.match(chatBridgeSource, /subscribeProjectGitSurfaceStatus/)
+  assert.match(chatCommandBridgeSource, /function buildGitSnapshot/)
+  assert.match(chatCommandBridgeSource, /surface: \{[\s\S]*project,[\s\S]*git,/)
+  assert.match(chatCommandBridgeSource, /cacheProjectGitSurfaceStatus\(response\)/)
+  assert.match(chatCommandBridgeSource, /subscribeProjectGitSurfaceStatus/)
   assert.match(commandHandlersSource, /'chat:attach-project'/)
   assert.match(commandHandlersSource, /'chat:select-recent-project'/)
   assert.match(commandHandlersSource, /'chat:open-url-in-split'/)
@@ -139,7 +159,7 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(chatPageSource, /const project = snapshot\?\.surface\?\.project/)
   assert.match(chatPageSource, /\(\) => surfaceProjectAttachment[\s\S]*\?\? \(hasProjectAttachment\(newtabTabSnapshot\.projectAttachment\)/)
   assert.match(chatPageSource, /const surfaceGit = snapshot\?\.surface\?\.git/)
-  assert.match(chatPageSource, /const composerProjectPath = projectAttachment\.projectPath \?\? context\?\.identity\.projectPath \?\? null/)
+  assert.match(chatPageSource, /const projectAttachmentPath = projectAttachment\.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH[\s\S]*const composerProjectPath = projectAttachmentPath \?\? context\?\.identity\.projectPath \?\? null/)
   assert.match(chatPageSource, /const composerBranchName = currentBranch \?\? surfaceGit\?\.currentBranch \?\? null/)
   assert.doesNotMatch(chatPageSource, /stickyProjectAttachment/)
   assert.doesNotMatch(chatPageSource, /stickyBranchName/)
@@ -275,7 +295,8 @@ test('rich chat composer is promoted to a reusable core implementation', () => {
 })
 
 test('chat internal-page bridge exposes one snapshot stream and one command lane', () => {
-  const bridgeSource = readSolSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+  const bridgeSource = readSolSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
+  const hostBridgeSource = readSolSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
   const turnHydrationSource = readSolSource('src/renderer/features/chat/host/browser-shell-chat-turn-hydration.ts')
   const turnStoreSource = readSolSource('src/renderer/features/chat/host/browser-shell-sol-turn-store.ts')
   const chatContractSource = readSolSource('src/shared/internal-pages/contracts/chat.ts')
@@ -287,7 +308,7 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(bridgeSource, /chat:command/)
   assert.match(bridgeSource, /conversation: toConversationSnapshot\(selected\)/)
   assert.match(bridgeSource, /runtime: context\.runtime/)
-  assert.match(bridgeSource, /sessionState\?\.isStreaming \?\? solTurnSnapshot\?\.isStreaming \?\? faviconStatus === 'streaming'/)
+  assert.match(bridgeSource, /sessionState\?\.isStreaming \?\? solTurnSnapshot\?\.isStreaming \?\? storedFaviconStatus === 'streaming'/)
   assert.match(bridgeSource, /browserShellSolTurnStore\.subscribe/)
   assert.match(bridgeSource, /hydrateBrowserShellChatTurnJournal/)
   assert.match(bridgeSource, /subscribeHydratedBrowserShellActiveTurn/)
@@ -308,8 +329,8 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(bridgeSource, /updateConversationLabel\(/)
   assert.match(bridgeSource, /chat-bridge:send-message-resolved[\s\S]*sendChatSnapshot/)
   assert.match(bridgeSource, /chat-bridge:send-message-rejected[\s\S]*sendChatSnapshot/)
-  assert.match(bridgeSource, /browserTabsRef\.current = browserTabs/)
-  assert.match(bridgeSource, /resolveChatContext\(selected, \{ browserTabs: browserTabsRef\.current \}\)/)
+  assert.match(hostBridgeSource, /browserTabs,/)
+  assert.match(bridgeSource, /resolveChatContext\(selected, \{ browserTabs: getDeps\(\)\.browserTabs \}\)/)
   assert.doesNotMatch(bridgeSource, /refreshSelectedChatSnapshotRef/)
   assert.match(
     bridgeSource,
@@ -341,7 +362,7 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatContractSource, /type: 'continue'/)
   assert.match(chatContractSource, /type: 'update-runtime'/)
   assert.match(chatContractSource, /type: 'set-draft'/)
-  assert.match(chatContractSource, /type: 'pick-files'/)
+  assert.match(chatContractSource, /'newtab:attach-files': channel<Record<string, never>>\(\)/)
   assert.match(chatContractSource, /type: 'permission-reply'/)
   assert.match(chatContractSource, /type: 'open-settings'/)
   assert.match(chatContractSource, /'chat:command': channel<ChatPageCommand>/)
@@ -368,7 +389,7 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatPageSource, /saveChatPageState/)
   assert.match(
     bridgeSource,
-    /ready-newtab-open-chat-current-tab[\s\S]*openChatInCurrentTab\(\{[\s\S]*transitionInPlace:\s*true/,
+    /const effectiveChatId = chatId \?\? resolveReadyChatIdForActiveTab\(activeTab, getBrowserTabExtras\)[\s\S]*sendChatSnapshot\(effectiveChatId, Boolean\(selected\), selected\?\.conversation\.label, selected, context, seed\)/,
     'bare sol://chat/ should resolve the conversation without reloading the extension page',
   )
 })
@@ -401,7 +422,7 @@ test('Sol Core chat tabs use the contentview without a shell chat fallback', () 
   assert.doesNotMatch(cellContentSource, /<ChatSplitSurface/)
   assert.doesNotMatch(cellContentSource, /parseSolCoreExtensionSurfaceUrl/)
   assert.doesNotMatch(cellContentSource, /browser-chat-split-surface-layer/)
-  assert.match(sidePanelSource, /<ChatSurface presentation="fullscreen" fadeOutContent=\{isNewChatFading\} \/>/)
+  assert.match(sidePanelSource, /<ChatSurface[\s\S]*presentation="fullscreen"[\s\S]*fadeOutContent=\{isNewChatFading\}/)
 })
 
 test('chat cells do not keep legacy terminal host surfaces', () => {

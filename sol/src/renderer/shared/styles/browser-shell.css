@@ -8426,12 +8426,7 @@ diffs-container {
 }
 
 .newtab-root--terminal-open {
-  padding-top: clamp(44px, 9vh, 88px);
   padding-bottom: calc(var(--newtab-terminal-height, 280px) + 56px);
-}
-
-.newtab-root--terminal-open .newtab-title--logo {
-  margin-bottom: 24px;
 }
 
 .newtab-root::before,

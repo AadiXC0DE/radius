@@ -244,6 +244,14 @@ test('WorkOS auth state remains reported by native settings', () => {
   assert.match(settingsSnapshotSource, /actionPayload: \{ type: 'connect-workos-auth', screenHint: 'sign-in' \}/)
 })
 
+test('WorkOS auth session persists in electron-store without Electron safeStorage', () => {
+  assert.match(workOSAuthSource, /import Store from 'electron-store'/)
+  assert.match(workOSAuthSource, /new Store<WorkOSAuthStoreSchema>\(\{[\s\S]*name: 'workos-auth-session'/)
+  assert.doesNotMatch(workOSAuthSource, /safeStorage/)
+  assert.doesNotMatch(workOSAuthSource, /encryptionKey/)
+  assert.doesNotMatch(workOSAuthSource, /Sol Safe Storage/)
+})
+
 test('WorkOS signup errors identify the existing auth provider when possible', () => {
   assert.match(workOSVerifySource, /export async function getWorkOSUserIdentities/)
   assert.match(workOSVerifySource, /workos\.userManagement\.getUserIdentities\(userId\)/)

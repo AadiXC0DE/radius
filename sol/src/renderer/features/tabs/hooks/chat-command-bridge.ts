@@ -1503,20 +1503,30 @@ export function installChatCommandBridge(
     )
   }))
   const postTerminalToggleToInternalPage = () => {
+    if (typeof wc.sendToInternalPage === 'function') {
+      wc.sendToInternalPage('newtab:toggle-terminal', {})
+      return
+    }
     if (typeof wc.internalPages?.postMessage === 'function') {
       wc.internalPages.postMessage('newtab:toggle-terminal', {})
       return
     }
-    wc.internalPages?.send?.('newtab:toggle-terminal', {})
+    if (typeof wc.internalPages?.send === 'function') {
+      wc.internalPages.send('newtab:toggle-terminal', {})
+    }
   }
   const onNewtabTerminalToggle = (event: Event) => {
     const detail = (event as CustomEvent<{ browserTabId?: number }>).detail
-    if (detail?.browserTabId !== getActiveTab()?.tabId) return
+    const activeTab = getActiveTab()
+    const matchesActiveTab = detail?.browserTabId === activeTab?.tabId
+    if (!matchesActiveTab) return
     postTerminalToggleToInternalPage()
   }
   const onProjectTerminalToggle = (event: Event) => {
     const detail = (event as CustomEvent<{ browserTabId?: number }>).detail
-    if (detail?.browserTabId !== getActiveTab()?.tabId) return
+    const activeTab = getActiveTab()
+    const matchesActiveTab = detail?.browserTabId === activeTab?.tabId
+    if (!matchesActiveTab) return
     postTerminalToggleToInternalPage()
   }
   window.addEventListener('browser-shell:newtab-terminal-toggle', onNewtabTerminalToggle)
