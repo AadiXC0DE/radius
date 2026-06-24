@@ -602,11 +602,16 @@ export function ChatInput({
                   }
 
                   if (attachmentItem.kind === 'file') {
+                    const actionHandler = attachmentItem.actionLabel && attachmentFeature?.onOpen
+                      ? () => { attachmentFeature.onOpen?.(attachmentItem.id) }
+                      : undefined
                     return (
                       <FileAttachmentCard
                         key={attachmentItem.id}
                         title={attachmentItem.title ?? attachmentItem.alt ?? 'File'}
                         subtitle={attachmentItem.subtitle}
+                        actionLabel={attachmentItem.actionLabel}
+                        onAction={actionHandler}
                         icon={attachmentItem.icon}
                         warningText={attachmentItem.warningText}
                         onRemove={removeHandler}
@@ -631,6 +636,7 @@ export function ChatInput({
               value={value}
               onChange={onChange}
               onContentChange={editor?.onContentChange}
+              onLongTextPaste={editor?.onLongTextPaste}
               placeholder={placeholder}
               disabled={disabled}
               onKeyDown={handleEditorKeyDown}

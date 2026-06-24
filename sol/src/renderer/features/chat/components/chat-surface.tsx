@@ -1018,7 +1018,7 @@ function ShellChatSurfaceControllerHost({
       multiple
       className="hidden"
       onChange={(event) => {
-        addFiles(event.currentTarget.files ?? [])
+        addFiles(event.currentTarget.files ?? [], 'file-picker')
         event.currentTarget.value = ''
       }}
     />
@@ -1671,12 +1671,48 @@ function ShellChatComposerControllerHost({
     }),
     [capabilities.attachments, fileInputRef],
   )
+  const handleOpenAttachment = React.useCallback(async (id: string) => {
+    const attachmentText = await attachments.readAttachmentText(id)
+    if (!attachmentText) return
+
+    const existingText = input.trim()
+    const nextInput = existingText ? `${existingText}\n\n${attachmentText}` : attachmentText
+    const existingHtml = existingText
+      ? editorHtmlFromContent(inputHtmlValue, input)
+      : ''
+    const attachmentHtml = editorHtmlFromText(attachmentText)
+    const restoredHtml = joinEditorHtmlFragments(existingHtml, attachmentHtml)
+
+    commitInputContent({ text: nextInput, html: restoredHtml })
+    attachments.removeAttachment(id)
+
+    const restoreEditorContent = () => {
+      const editor = editorRef.current as BrowserShellRichEditorHandle | null
+      if (!editor?.commands?.setContent) return
+      editor.commands.setContent(restoredHtml || nextInput, {
+        emitUpdate: true,
+      })
+      editor.commands.focus?.('end')
+    }
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(restoreEditorContent)
+    } else {
+      window.setTimeout(restoreEditorContent, 0)
+    }
+  }, [
+    attachments,
+    commitInputContent,
+    editorRef,
+    input,
+    inputHtmlValue,
+  ])
   const baseAttachmentFeature = React.useMemo(
     () =>
       buildChatInputAttachmentFeature(attachments, {
         enabled: capabilities.attachments,
+        onOpen: handleOpenAttachment,
       }),
-    [attachments, capabilities.attachments],
+    [attachments, capabilities.attachments, handleOpenAttachment],
   )
 
   const currentTabPageAttachmentTabIds = React.useMemo(
@@ -1783,6 +1819,7 @@ function ShellChatComposerControllerHost({
       htmlValue: inputHtmlValue,
       workspacePath: chatContext.identity.cwdPath,
       extensions: inputExtensions,
+      onLongTextPaste: capabilities.attachments ? attachments.addPastedText : undefined,
       onContentChange: setInputContent,
       onEditorReady: handleEditorReady,
       onFocus: prewarmChat,
@@ -1807,6 +1844,8 @@ function ShellChatComposerControllerHost({
       handleSteerWithContent,
       inputHtmlValue,
       inputExtensions,
+      attachments.addPastedText,
+      capabilities.attachments,
       prewarmChat,
       setInputContent,
     ],

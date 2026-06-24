@@ -5,10 +5,13 @@ import { join } from 'node:path'
 
 import {
   buildChatInputAttachmentFeature,
+  createPastedTextAttachmentFile,
+  createPastedTextAttachmentTitle,
   getSupportedImageFilesFromDataTransfer,
   isSupportedAttachmentFile,
   isSupportedImageFile,
   materializeImageAttachmentsForSend,
+  shouldAttachPastedTextAsFile,
   stripTransientAttachmentData,
   useBrowserShellImageAttachments,
 } from '../../src/renderer/features/chat/input/browser-shell-image-attachments.ts'
@@ -27,6 +30,8 @@ function makeImageAttachmentState(
     hasErroredAttachments: false,
     isDragOver: false,
     addFiles: () => {},
+    addPastedText: () => false,
+    readAttachmentText: async () => null,
     clearAttachments: () => {},
     restoreAttachments: async () => {},
     removeAttachment: () => {},
@@ -63,6 +68,31 @@ test('browser-shell attachment helper extracts supported files from DataTransfer
 test('browser-shell attachment helper rejects archives until archive extraction is supported', () => {
   assert.equal(isSupportedAttachmentFile(new File(['x'], 'bundle.zip', { type: 'application/zip' })), false)
   assert.equal(isSupportedAttachmentFile(new File(['x'], 'notes.md', { type: 'text/markdown' })), true)
+})
+
+test('browser-shell long pasted text helper only attaches large text payloads', () => {
+  assert.equal(shouldAttachPastedTextAsFile('short pasted note'), false)
+  assert.equal(shouldAttachPastedTextAsFile(`${'x'.repeat(1999)}`), false)
+  assert.equal(shouldAttachPastedTextAsFile(`${'x'.repeat(2000)}`), true)
+  assert.equal(shouldAttachPastedTextAsFile(Array.from({ length: 30 }, (_, index) => `line ${index}`).join('\n')), true)
+})
+
+test('browser-shell long pasted text helper creates a text file attachment payload', async () => {
+  const file = createPastedTextAttachmentFile('hello\r\nworld', 42)
+
+  assert.equal(file.name, 'pasted-text.txt')
+  assert.equal(file.type, 'text/plain')
+  assert.equal(file.lastModified, 42)
+  assert.equal(await file.text(), 'hello\nworld')
+})
+
+test('browser-shell long pasted text helper creates a short visible title preview', () => {
+  assert.equal(createPastedTextAttachmentTitle('  short note  '), 'short note')
+  assert.equal(
+    createPastedTextAttachmentTitle('I do not think we are looking at the right failing path.'),
+    'I do not think we are looking...',
+  )
+  assert.equal(createPastedTextAttachmentTitle('\n\n'), 'pasted-text.txt')
 })
 
 test('browser-shell image attachment helper strips transient data URLs', () => {

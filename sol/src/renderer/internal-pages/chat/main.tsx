@@ -428,6 +428,27 @@ function clearEditorContent(editor: BrowserShellChatEditorHandle | null): void {
   richEditor?.commands?.setContent?.('', { emitUpdate: false })
 }
 
+function escapeEditorHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+}
+
+function editorHtmlFromText(value: string): string {
+  const blocks = value
+    .trim()
+    .split(/\n{2,}/)
+    .flatMap((block) => {
+      const trimmed = block.trim()
+      return trimmed ? [trimmed] : []
+    })
+  return blocks
+    .map((block) => `<p>${block.split(/\n/).map(escapeEditorHtml).join('<br>')}</p>`)
+    .join('')
+}
+
 function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const [snapshot, setSnapshot] = React.useState<ChatPageSnapshot | null>(null)
   const [draft, setDraft] = React.useState('')
@@ -1480,11 +1501,29 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     postChatCommand({ type: 'update-runtime', chatId: resolvedChatId, runtime: { chatMode: nextMode } })
   }, [postChatCommand, resolvedChatId])
 
+  const handleOpenAttachment = React.useCallback(async (id: string) => {
+    const attachmentText = await attachments.readAttachmentText(id)
+    if (!attachmentText) return
+
+    const existingText = draft.trim()
+    const nextDraft = existingText ? `${existingText}\n\n${attachmentText}` : attachmentText
+    updateDraft(nextDraft)
+    attachments.removeAttachment(id)
+
+    const restoredHtml = editorHtmlFromText(nextDraft)
+    window.requestAnimationFrame(() => {
+      const editor = editorRef.current as BrowserShellRichEditorHandle | null
+      editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
+      editor?.commands?.focus?.('end')
+    })
+  }, [attachments, draft, updateDraft])
+
   const attachmentFeature = React.useMemo(
     () => buildChatInputAttachmentFeature(attachments, {
       enabled: capabilities.images !== false,
+      onOpen: handleOpenAttachment,
     }),
-    [attachments, capabilities.images],
+    [attachments, capabilities.images, handleOpenAttachment],
   )
   useDocumentPasteWithin(inputShellRef, attachments.handlePaste)
 
@@ -1544,6 +1583,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => ({
       workspacePath: context?.identity.cwdPath,
       extensions: inputExtensions,
+      onLongTextPaste: capabilities.images !== false ? attachments.addPastedText : undefined,
       onEditorReady: handleEditorReady,
       onSendWithContent: (content: { text: string; html: string }) => {
         void submitContent(content)
@@ -1564,6 +1604,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }),
     [
       context?.identity.cwdPath,
+      attachments.addPastedText,
+      capabilities.images,
       handleEditorReady,
       inputExtensions,
       queueContent,
@@ -1978,7 +2020,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       multiple
       className="hidden"
       onChange={(event) => {
-        attachments.addFiles(event.currentTarget.files ?? [])
+        attachments.addFiles(event.currentTarget.files ?? [], 'file-picker')
         event.currentTarget.value = ''
       }}
     />
