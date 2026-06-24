@@ -120,7 +120,6 @@ import {
   ProjectTerminalDock,
   type ProjectTerminalDockHandle,
 } from '@renderer/features/terminal/project-terminal-dock'
-import { createTerminalDebugLogger } from '@renderer/features/terminal/terminal-debug-log'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
   toRecentProjectWorkspaceOptions,
@@ -164,8 +163,6 @@ const INTERNAL_CHAT_BACKGROUND_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem'
 const INTERNAL_CHAT_VISIBLE_INITIAL_AGENT_TAIL_TURNS = 12
 const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_SIZE = 4
 const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_DELAY_MS = 80
-
-const logTerminalDebug = createTerminalDebugLogger('internal-chat')
 
 type DefaultBrowserPromptState = 'visible' | 'pending' | 'dismissed'
 type ChatProjectAttachment = NewtabTabSnapshot['projectAttachment']
@@ -453,7 +450,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const skipNextPageStatePersistRef = React.useRef(false)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
-  const terminalDebugStateRef = React.useRef<Record<string, unknown>>({})
   const [fallbackNewtabTerminalId] = React.useState(() => `newtab-terminal-${createClientMessageId()}`)
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
@@ -503,11 +499,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     closeMenu()
     setIsTerminalOpen((current) => {
       const next = !current
-      logTerminalDebug('toggle requested', {
-        ...terminalDebugStateRef.current,
-        previousOpen: current,
-        nextOpen: next,
-      })
       if (next) {
         const editor = editorRef.current as BrowserShellRichEditorHandle | null
         editor?.commands?.blur?.()
@@ -524,7 +515,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     // This DOM listener is only for the executeJavaScript fallback when the
     // internal-page IPC bridge is unavailable.
     const handleToggleTerminalEvent = () => {
-      logTerminalDebug('received newtab:toggle-terminal DOM event', terminalDebugStateRef.current)
       toggleTerminalRef.current()
     }
     window.addEventListener('newtab:toggle-terminal', handleToggleTerminalEvent)
@@ -545,22 +535,18 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       applyInternalPagePrivateState(offTheRecord === true)
     },
     'chat:toggle-terminal': () => {
-      logTerminalDebug('received chat:toggle-terminal', terminalDebugStateRef.current)
       toggleTerminalRef.current()
     },
     'chat:visibility-state': (payload) => {
       setHostVisibilityState(payload)
     },
     'newtab:toggle-terminal': () => {
-      logTerminalDebug('received newtab:toggle-terminal', terminalDebugStateRef.current)
       toggleTerminalRef.current()
     },
     'terminal:new-tab': () => {
-      logTerminalDebug('received terminal:new-tab', terminalDebugStateRef.current)
       terminalDockRef.current?.newTerminal()
     },
     'terminal:close-tab': () => {
-      logTerminalDebug('received terminal:close-tab', terminalDebugStateRef.current)
       terminalDockRef.current?.closeActiveTerminalTab()
     },
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
@@ -938,24 +924,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const terminalScopeId = conversationId ? scopeId : newtabTerminalId
   const canRenderTerminalDock = Boolean(terminalConversationId)
   const shouldReserveTerminalDockSpace = canRenderTerminalDock && isTerminalOpen && !isStartSurface
-  terminalDebugStateRef.current = {
-    chatId,
-    resolvedChatId,
-    routeExists: state?.exists ?? null,
-    hasSnapshot: Boolean(snapshot),
-    isStartSurface,
-    isTerminalOpen,
-    conversationId,
-    scopeId,
-    browserTabId,
-    newtabTerminalId,
-    terminalConversationId,
-    terminalScopeId,
-    canRenderTerminalDock,
-    shouldReserveTerminalDockSpace,
-    projectPath,
-    projectLabel,
-  }
   const projectTriggerLabel = composerProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
   const composerBranchName = currentBranch ?? surfaceGit?.currentBranch ?? null
   const branchTriggerLabel = composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK

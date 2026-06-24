@@ -58,7 +58,6 @@ import {
   subscribeProjectGitSurfaceStatus,
 } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
-import { createTerminalDebugLogger } from '@renderer/features/terminal/terminal-debug-log'
 import type { BrowserTab } from './use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
@@ -76,8 +75,6 @@ type InternalPageRawIpcWebContents = WebContentsHandle & {
   addEventListener?: (type: string, listener: EventListener) => void
   removeEventListener?: (type: string, listener: EventListener) => void
 }
-
-const logTerminalDebug = createTerminalDebugLogger('chat-command-bridge')
 
 /** WebContents handle augmented with the internal-page bridge surface. */
 export type ChatBridgeWebContents = WebContentsHandle & {
@@ -1506,50 +1503,22 @@ export function installChatCommandBridge(
     )
   }))
   const postTerminalToggleToInternalPage = () => {
-    const activeTab = getActiveTab()
     if (typeof wc.sendToInternalPage === 'function') {
-      logTerminalDebug('posting toggle via sendToInternalPage', {
-        webContentsId: wc.id,
-        activeTabId: activeTab?.tabId ?? null,
-        activeTabUrl: activeTab?.url ?? null,
-      })
       wc.sendToInternalPage('newtab:toggle-terminal', {})
       return
     }
     if (typeof wc.internalPages?.postMessage === 'function') {
-      logTerminalDebug('posting toggle via internalPages.postMessage', {
-        webContentsId: wc.id,
-        activeTabId: activeTab?.tabId ?? null,
-        activeTabUrl: activeTab?.url ?? null,
-      })
       wc.internalPages.postMessage('newtab:toggle-terminal', {})
       return
     }
     if (typeof wc.internalPages?.send === 'function') {
-      logTerminalDebug('posting toggle via internalPages.send fallback', {
-        webContentsId: wc.id,
-        activeTabId: activeTab?.tabId ?? null,
-        activeTabUrl: activeTab?.url ?? null,
-      })
       wc.internalPages.send('newtab:toggle-terminal', {})
-      return
     }
-    logTerminalDebug('no internal-page toggle transport', {
-      webContentsId: wc.id,
-      activeTabId: activeTab?.tabId ?? null,
-      activeTabUrl: activeTab?.url ?? null,
-    })
   }
   const onNewtabTerminalToggle = (event: Event) => {
     const detail = (event as CustomEvent<{ browserTabId?: number }>).detail
     const activeTab = getActiveTab()
     const matchesActiveTab = detail?.browserTabId === activeTab?.tabId
-    logTerminalDebug('received newtab toggle event', {
-      eventBrowserTabId: detail?.browserTabId ?? null,
-      activeTabId: activeTab?.tabId ?? null,
-      activeTabUrl: activeTab?.url ?? null,
-      matchesActiveTab,
-    })
     if (!matchesActiveTab) return
     postTerminalToggleToInternalPage()
   }
@@ -1557,12 +1526,6 @@ export function installChatCommandBridge(
     const detail = (event as CustomEvent<{ browserTabId?: number }>).detail
     const activeTab = getActiveTab()
     const matchesActiveTab = detail?.browserTabId === activeTab?.tabId
-    logTerminalDebug('received project toggle event', {
-      eventBrowserTabId: detail?.browserTabId ?? null,
-      activeTabId: activeTab?.tabId ?? null,
-      activeTabUrl: activeTab?.url ?? null,
-      matchesActiveTab,
-    })
     if (!matchesActiveTab) return
     postTerminalToggleToInternalPage()
   }

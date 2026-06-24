@@ -22,10 +22,7 @@ import {
   type RetainedTerminalView,
   type TerminalDocumentTheme,
 } from './terminal-view-retention'
-import { createTerminalDebugLogger } from './terminal-debug-log'
 import type { TerminalSize } from './terminal-types'
-
-const logTerminalDebug = createTerminalDebugLogger('use-terminal-xterm-views')
 
 interface UseTerminalXtermViewsOptions {
   activeInstanceId: string
@@ -187,23 +184,7 @@ export function useTerminalXtermViews({
     const view = attachedViewFor(instanceId)
     const requestedProjectPath = projectPath?.trim() || null
     const canStartTerminal = Boolean(requestedProjectPath || allowHomeDirectory)
-    const debugDetails = {
-      allowHomeDirectory,
-      browserTabId: browserTabId ?? null,
-      canStartTerminal,
-      conversationId,
-      hasView: Boolean(view),
-      instanceId,
-      isOpen,
-      projectLabel: projectLabel ?? null,
-      projectPath: requestedProjectPath,
-      retentionScope,
-      scopeId,
-    }
-    if (!isOpen || !canStartTerminal || !view) {
-      logTerminalDebug('start skipped', debugDetails)
-      return
-    }
+    if (!isOpen || !canStartTerminal || !view) return
 
     const sessionKey = sessionKeyFor(instanceId)
     const hasManagedOwner = browserTabId !== undefined
@@ -236,14 +217,6 @@ export function useTerminalXtermViews({
     applyRetainedViewSnapshot(view, null)
     view.terminal.reset()
 
-    logTerminalDebug('start requested', {
-      ...debugDetails,
-      cols: size.cols,
-      hasManagedOwner,
-      rows: size.rows,
-      sessionKey,
-    })
-
     void window.browserShell.terminal
       .start({
         conversationId,
@@ -256,11 +229,6 @@ export function useTerminalXtermViews({
       })
       .then((response) => {
         if (!response.success) {
-          logTerminalDebug('start failed', {
-            ...debugDetails,
-            error: response.error,
-            sessionKey,
-          })
           const currentView = getRetainedTerminalView(buildTerminalViewRetainKey(sessionKey, retentionScope))
           if (!currentView || currentView.startToken !== token) return
           applyRetainedViewSnapshot(currentView, null)
@@ -275,13 +243,6 @@ export function useTerminalXtermViews({
 
         const currentView = getRetainedTerminalView(buildTerminalViewRetainKey(sessionKey, retentionScope))
         if (!currentView || currentView.startToken !== token) return
-
-        logTerminalDebug('start succeeded', {
-          ...debugDetails,
-          sessionKey,
-          state: response.snapshot.state,
-          terminalId: response.snapshot.id,
-        })
 
         currentView.startedSessionKey = sessionKey
         applyRetainedViewSnapshot(currentView, response.snapshot)
@@ -309,11 +270,6 @@ export function useTerminalXtermViews({
         })
       })
       .catch((err) => {
-        logTerminalDebug('start rejected', {
-          ...debugDetails,
-          error: err instanceof Error ? err.message : String(err),
-          sessionKey,
-        })
         const currentView = getRetainedTerminalView(buildTerminalViewRetainKey(sessionKey, retentionScope))
         if (!currentView || currentView.startToken !== token) return
         applyRetainedViewSnapshot(currentView, null)

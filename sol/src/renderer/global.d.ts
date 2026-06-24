@@ -475,8 +475,6 @@ declare global {
   interface ImportMetaEnv {
     readonly VITE_INSPECTOR_PROJECT_GIT_TRACE?: string
     readonly VITE_INSPECTOR_PROJECT_GIT_AUTO_RELOAD?: string
-    readonly VITE_INSPECTOR_TERMINAL_DEBUG?: string
-    readonly VITE_SOL_TERMINAL_DEBUG?: string
     readonly VITE_SOL_SHORTCUT_DEBUG?: string
     readonly VITE_SOL_SHORTCUT_DEBUG_URL?: string
   }
