@@ -204,6 +204,9 @@ test('Sol applies Codex intelligence and speed settings through Pi', async () =>
   assert.match(runtimeExtension, /supportsPrioritySpeed === true/)
   assert.match(runtimeExtension, /serviceTierForPiSpeed\(options\.speed\)/)
   assert.match(runtimeExtension, /speed === 'fast' \? 'priority' : 'default'/)
+  assert.match(runtimeExtension, /runtimeAddCoAuthorTrailer/)
+  assert.match(runtimeExtension, /COMMIT_ATTRIBUTION_INSTRUCTIONS/)
+  assert.match(runtimeExtension, /AGENT_BEHAVIOR_INSTRUCTIONS, attributionInstructions/)
 })
 
 test('Sol runs Pi through a long-lived background agent host sidecar', async () => {
@@ -337,6 +340,9 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(runtimeExtension, /agent-system-prompt\.md/)
   assert.match(agentSystemPrompt, /browser-harness-context-message/)
   assert.match(agentSystemPrompt, /Follow the injected Browser Harness system skill/)
+  assert.match(agentSystemPrompt, /Git commit attribution/)
+  assert.match(agentSystemPrompt, /preserve the user's configured Git author and committer metadata/)
+  assert.match(agentSystemPrompt, /Co-authored-by: Sol Browser <sol@solbrowser\.com>/)
   assert.doesNotMatch(agentSystemPrompt, /The efficient default path is browser_run/)
   assert.match(agentSystemPrompt, /plan-mode-context-message/)
   assert.match(browserHarnessPrompt, /name: sol-browser-harness/)
