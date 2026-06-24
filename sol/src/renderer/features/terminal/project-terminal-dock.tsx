@@ -15,15 +15,14 @@ import {
 } from './terminal-shortcut-scope'
 import { TerminalTabsHeader } from './terminal-tabs-header'
 import { TerminalViewport } from './terminal-viewport'
+import { createTerminalDebugLogger } from './terminal-debug-log'
 import type { TerminalTab } from './terminal-types'
 import { useTerminalResizeHeight } from './use-terminal-resize-height'
 import { useTerminalTabReorder } from './use-terminal-tab-reorder'
 import { useTerminalTabs } from './use-terminal-tabs'
 import { useTerminalXtermViews } from './use-terminal-xterm-views'
 
-function logTerminalDebug(event: string, details: Record<string, unknown>): void {
-  console.info(`[project-terminal-dock:terminal] ${event}`, JSON.stringify(details))
-}
+const logTerminalDebug = createTerminalDebugLogger('project-terminal-dock')
 
 export interface ProjectTerminalDockHandle {
   closeActiveTerminalTab: () => void

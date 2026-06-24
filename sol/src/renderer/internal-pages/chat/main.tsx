@@ -120,6 +120,7 @@ import {
   ProjectTerminalDock,
   type ProjectTerminalDockHandle,
 } from '@renderer/features/terminal/project-terminal-dock'
+import { createTerminalDebugLogger } from '@renderer/features/terminal/terminal-debug-log'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
   toRecentProjectWorkspaceOptions,
@@ -164,9 +165,7 @@ const INTERNAL_CHAT_VISIBLE_INITIAL_AGENT_TAIL_TURNS = 12
 const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_SIZE = 4
 const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_DELAY_MS = 80
 
-function logTerminalDebug(event: string, details: Record<string, unknown> = {}): void {
-  console.info(`[internal-chat:terminal] ${event}`, JSON.stringify(details))
-}
+const logTerminalDebug = createTerminalDebugLogger('internal-chat')
 
 type DefaultBrowserPromptState = 'visible' | 'pending' | 'dismissed'
 type ChatProjectAttachment = NewtabTabSnapshot['projectAttachment']
@@ -522,6 +521,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const toggleTerminalRef = useLatestValue(toggleTerminal)
 
   React.useEffect(() => {
+    // This DOM listener is only for the executeJavaScript fallback when the
+    // internal-page IPC bridge is unavailable.
     const handleToggleTerminalEvent = () => {
       logTerminalDebug('received newtab:toggle-terminal DOM event', terminalDebugStateRef.current)
       toggleTerminalRef.current()

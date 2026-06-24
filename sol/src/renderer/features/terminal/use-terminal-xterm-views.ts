@@ -22,11 +22,10 @@ import {
   type RetainedTerminalView,
   type TerminalDocumentTheme,
 } from './terminal-view-retention'
+import { createTerminalDebugLogger } from './terminal-debug-log'
 import type { TerminalSize } from './terminal-types'
 
-function logTerminalDebug(event: string, details: Record<string, unknown>): void {
-  console.info(`[use-terminal-xterm-views:terminal] ${event}`, JSON.stringify(details))
-}
+const logTerminalDebug = createTerminalDebugLogger('use-terminal-xterm-views')
 
 interface UseTerminalXtermViewsOptions {
   activeInstanceId: string

@@ -15,6 +15,7 @@ import { isChatPageUrl } from '@shared/chat/chat-url'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
+import { createTerminalDebugLogger } from '@renderer/features/terminal/terminal-debug-log'
 import {
   getCachedPageTopBarTintColor,
   rememberPageTopBarTintColor,
@@ -42,9 +43,7 @@ type InternalPageMessageWebContents = WebContentsHandle & {
   sendToInternalPage?: (channel: string, payload?: unknown) => void
 }
 
-function logTerminalDebug(event: string, details: Record<string, unknown>): void {
-  console.info(`[browser-cell-top-bar:terminal] ${event}`, JSON.stringify(details))
-}
+const logTerminalDebug = createTerminalDebugLogger('browser-cell-top-bar')
 
 function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
   if (!PROJECT_GIT_TRACE_ENABLED) return

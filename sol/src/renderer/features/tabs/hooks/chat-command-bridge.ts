@@ -58,6 +58,7 @@ import {
   subscribeProjectGitSurfaceStatus,
 } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
+import { createTerminalDebugLogger } from '@renderer/features/terminal/terminal-debug-log'
 import type { BrowserTab } from './use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
@@ -76,9 +77,7 @@ type InternalPageRawIpcWebContents = WebContentsHandle & {
   removeEventListener?: (type: string, listener: EventListener) => void
 }
 
-function logTerminalDebug(event: string, details: Record<string, unknown>): void {
-  console.info(`[chat-command-bridge:terminal] ${event}`, JSON.stringify(details))
-}
+const logTerminalDebug = createTerminalDebugLogger('chat-command-bridge')
 
 /** WebContents handle augmented with the internal-page bridge surface. */
 export type ChatBridgeWebContents = WebContentsHandle & {
