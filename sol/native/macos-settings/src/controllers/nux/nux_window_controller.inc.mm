@@ -22,6 +22,12 @@ static NSTextField* SolNuxLabel(NSString* string, NSRect frame, NSFont* font, NS
   return label;
 }
 
+static void SolNuxApplyLightAppearance(NSWindow* window) {
+  NSAppearance* lightAppearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+  window.appearance = lightAppearance;
+  window.contentView.appearance = lightAppearance;
+}
+
 static CGFloat SolNuxDegreesToRadians(CGFloat degrees) {
   return degrees * (CGFloat)M_PI / 180.0;
 }
@@ -1625,6 +1631,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
     self.sceneView.layer.backgroundColor = NSColor.clearColor.CGColor;
     [self.backdropView addSubview:self.sceneView];
   }
+  SolNuxApplyLightAppearance(self.panel);
   [self configureBackdropFromAssets];
 
   [NSApp activateIgnoringOtherApps:YES];

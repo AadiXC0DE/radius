@@ -167,6 +167,21 @@ test('browser import progress paints and yields before heavy Chrome import work'
   assert.doesNotMatch(nativeBridge, /advanceFlow:/)
 })
 
+test('native NUX pins its window to light appearance', () => {
+  const nativeNux = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
+
+  assert.match(
+    nativeNux,
+    /static void SolNuxApplyLightAppearance\(NSWindow\* window\) \{[\s\S]*?NSAppearance\* lightAppearance = \[NSAppearance appearanceNamed:NSAppearanceNameAqua\];[\s\S]*?window\.appearance = lightAppearance;[\s\S]*?window\.contentView\.appearance = lightAppearance;[\s\S]*?\}/,
+    'NUX should resolve dynamic AppKit text colors against Aqua even when the app is in dark mode',
+  )
+  assertOrdered(nativeNux, [
+    /if \(!self\.panel\) \{[\s\S]*?\[self\.backdropView addSubview:self\.sceneView\];[\s\S]*?\}/,
+    /SolNuxApplyLightAppearance\(self\.panel\);/,
+    /\[self configureBackdropFromAssets\];/,
+  ], 'NUX applies light appearance before rendering scenes')
+})
+
 test('NUX import handoff keeps the existing panel in place', () => {
   const main = readBrowserShellSource('src/main/index.ts')
   const nativeBridge = readNativeSettingsSource()
