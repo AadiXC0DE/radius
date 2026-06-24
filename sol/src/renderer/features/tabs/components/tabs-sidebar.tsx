@@ -2501,6 +2501,11 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     animateRowsDuringGroupDrag:
       Boolean(pinnedGroupMotionContext.animateRowsDuringGroupDrag) ||
       groupDragPreviewRecentlyActive,
+    suppressMeasuredContainerOffsetY:
+      !groupDragPreviewRecentlyActive &&
+      !pinnedGroupMotionContext.animateRowsDuringGroupDrag &&
+      !pinnedGroupMotionContext.draggingGroupId &&
+      !pinnedGroupMotionContext.isDraggingGroupVisual,
   }), [groupDragPreviewRecentlyActive, pinnedGroupMotionContext])
 
   useLayoutEffect(() => {
