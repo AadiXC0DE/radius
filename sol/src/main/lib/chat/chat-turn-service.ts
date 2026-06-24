@@ -73,6 +73,10 @@ import {
   persistChatTurnStartedHistory,
 } from './chat-turn-history-sync'
 
+const CHAT_SEND_DEBUG_ENABLED =
+  process.env.SOL_CHAT_DEBUG === '1' ||
+  process.env.SOL_CHAT_SEND_DEBUG === '1'
+
 const HEARTBEAT_INTERVAL_MS = 15_000
 
 function requestHasUserInput(request: BrowserShellChatTurnStartRequest): boolean {
@@ -110,18 +114,28 @@ function latestUserTextFromRequest(request: BrowserShellChatTurnStartRequest): s
 function steerImagesFromRequest(
   request: BrowserShellChatTurnStartRequest,
 ): NonNullable<BrowserShellChatTurnSteerRequest['images']> | undefined {
-  const attachments = (request.request as { imageAttachments?: unknown }).imageAttachments
+  const requestWithAttachments = request.request as { attachments?: unknown; imageAttachments?: unknown }
+  const attachments = Array.isArray(requestWithAttachments.imageAttachments)
+    ? requestWithAttachments.imageAttachments
+    : requestWithAttachments.attachments
   if (!Array.isArray(attachments)) return undefined
   const images = attachments.flatMap((attachment) => {
     if (!attachment || typeof attachment !== 'object') return []
-    const typed = attachment as { dataUrl?: unknown; mimeType?: unknown }
+    const typed = attachment as { attachmentKind?: unknown; dataUrl?: unknown; mimeType?: unknown }
     const dataUrl = typeof typed.dataUrl === 'string' ? typed.dataUrl : ''
-    const mimeType = typeof typed.mimeType === 'string' ? typed.mimeType : ''
+    const declaredMimeType = typeof typed.mimeType === 'string' ? typed.mimeType : ''
     const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
     if (!match) return []
+    const mimeType = declaredMimeType || match[1]
+    if (
+      (typeof typed.attachmentKind === 'string' && typed.attachmentKind !== 'image') ||
+      !/^image\//i.test(mimeType)
+    ) {
+      return []
+    }
     return [{
       type: 'image' as const,
-      mimeType: mimeType || match[1],
+      mimeType,
       data: match[2],
     }]
   })
@@ -143,6 +157,7 @@ function shouldStartMemoryTaskForTurn(request: BrowserShellChatTurnStartRequest)
 }
 
 function logChatSendDebug(stage: string, detail: Record<string, unknown> = {}): void {
+  if (!CHAT_SEND_DEBUG_ENABLED) return
   console.info('[browser-shell:chat-send-debug]', stage, detail)
 }
 
@@ -216,11 +231,10 @@ interface ActiveTurn {
    */
   subscribers: Map<WebContents, number>
   nextSeq: number
-  completedEmitted: boolean
-  errorEmitted: boolean
+  emittedTerminalEventKinds: Set<ActiveTurnTerminalEventKind>
   cwd: string
   request: BrowserShellChatTurnStartRequest
-  runStarted: boolean
+  phase: ActiveTurnPhase
   controlLease: SolAgentHostBrowserHarnessControlLease
   pendingPermissions: Map<string, { toolId?: string; request?: unknown }>
   heartbeat: NodeJS.Timeout
@@ -239,6 +253,17 @@ function turnStatusFromEnd(payload: BrowserShellChatEndPayload): ChatTurnStatus 
   if (payload.ok) return 'completed'
   if (payload.reason === 'aborted') return 'cancelled'
   return 'failed'
+}
+
+type ActiveTurnPhase = 'starting' | 'launching' | 'running' | 'canceling' | 'ended'
+type ActiveTurnTerminalEventKind = Extract<SolAgentEventKind, 'turn.completed' | 'turn.error'>
+
+function isTurnSteerable(active: { phase: ActiveTurnPhase }): boolean {
+  return active.phase === 'running'
+}
+
+function isTerminalTurnEventKind(kind: SolAgentEventKind): kind is ActiveTurnTerminalEventKind {
+  return kind === 'turn.completed' || kind === 'turn.error'
 }
 
 export class ChatTurnService {
@@ -261,13 +286,13 @@ export class ChatTurnService {
       if (request.request.restartPolicy === 'replace-active') {
         this.cancelActiveTurnForReplacement(existingActive, request.requestId)
       } else {
-        logChatSendDebug('chat-turn-service:start-turn-existing-active', {
-          requestId: request.requestId,
-          existingRequestId: existingActive.requestId,
-          turnId: existingActive.turnId,
-          runStarted: existingActive.runStarted,
-          cwd,
-        })
+	        logChatSendDebug('chat-turn-service:start-turn-existing-active', {
+	          requestId: request.requestId,
+	          existingRequestId: existingActive.requestId,
+	          turnId: existingActive.turnId,
+	          phase: existingActive.phase,
+	          cwd,
+	        })
         return await this.steerActiveTurnFromStartRequest(existingActive, request)
       }
     }
@@ -295,11 +320,10 @@ export class ChatTurnService {
       webContents,
       subscribers: new Map([[webContents, 1]]),
       nextSeq: 1,
-      completedEmitted: false,
-      errorEmitted: false,
+      emittedTerminalEventKinds: new Set(),
       cwd,
       request,
-      runStarted: false,
+      phase: 'starting',
       controlLease,
       pendingPermissions: new Map(),
       heartbeat: setInterval(() => {
@@ -357,23 +381,32 @@ export class ChatTurnService {
   continueTurn(request: BrowserShellChatTurnContinueRequest): BrowserShellChatTurnContinueResponse {
     logChatSendDebug('chat-turn-service:continue-turn-received', {
       turnId: request.turnId,
-    })
-    const active = this.activeByTurnId.get(request.turnId)
-    if (!active) {
-      warnChatSendDebug('chat-turn-service:continue-turn-unknown', {
-        turnId: request.turnId,
-      })
-      return { ok: false, error: 'Unknown chat turn.' }
-    }
-    if (active.runStarted) {
-      logChatSendDebug('chat-turn-service:continue-turn-already-started', {
-        requestId: active.requestId,
-        turnId: active.turnId,
-      })
-      return { ok: true }
-    }
-    refreshBrowserHarnessControlLease(active.controlLease)
-    active.runStarted = true
+	    })
+	    const active = this.activeByTurnId.get(request.turnId)
+	    if (!active) {
+	      warnChatSendDebug('chat-turn-service:continue-turn-unknown', {
+	        turnId: request.turnId,
+	      })
+	      return { ok: false, error: 'Unknown chat turn.' }
+	    }
+	    if (active.phase === 'launching' || active.phase === 'running') {
+	      logChatSendDebug('chat-turn-service:continue-turn-already-started', {
+	        requestId: active.requestId,
+	        turnId: active.turnId,
+	        phase: active.phase,
+	      })
+	      return { ok: true }
+	    }
+	    if (active.phase !== 'starting') {
+	      warnChatSendDebug('chat-turn-service:continue-turn-not-starting', {
+	        requestId: active.requestId,
+	        turnId: active.turnId,
+	        phase: active.phase,
+	      })
+	      return { ok: false, error: 'Chat turn is no longer accepting work.' }
+	    }
+	    refreshBrowserHarnessControlLease(active.controlLease)
+	    active.phase = 'launching'
 
     logChatSendDebug('chat-turn-service:continue-turn-scheduling-run', {
       requestId: active.requestId,
@@ -383,6 +416,12 @@ export class ChatTurnService {
       modelId: active.modelId,
     })
     setImmediate(() => {
+      if (active.phase === 'canceling') {
+        this.endTurn(active, { ok: false, reason: 'aborted' })
+        return
+      }
+      if (active.phase === 'ended') return
+      active.phase = 'running'
       void this.runPiTurn(active, active.request, active.cwd).catch((error) => {
         warnChatSendDebug('chat-turn-service:run-pi-turn-rejected', {
           requestId: active.requestId,
@@ -470,19 +509,25 @@ export class ChatTurnService {
     const active = request.turnId
       ? this.activeByTurnId.get(request.turnId)
       : request.requestId
-        ? this.activeByRequestId.get(request.requestId)
-        : undefined
-    if (!active) {
-      warnChatSendDebug('chat-turn-service:cancel-turn-missing-active', {
-        turnId: request.turnId ?? null,
-        requestId: request.requestId ?? null,
-      })
-      return
-    }
-    this.cancelPendingPermissions(active)
+	        ? this.activeByRequestId.get(request.requestId)
+	        : undefined
+	    if (!active) {
+	      warnChatSendDebug('chat-turn-service:cancel-turn-missing-active', {
+	        turnId: request.turnId ?? null,
+	        requestId: request.requestId ?? null,
+	      })
+	      return
+	    }
+	    if (active.phase === 'canceling' || active.phase === 'ended') return
+	    const shouldEndWithoutRuntime = active.phase === 'starting' || active.phase === 'launching'
+	    active.phase = 'canceling'
+	    this.cancelPendingPermissions(active)
     hideBrowserHarnessCursorForLease(active.controlLease)
     cancelPermissionsForRequest(active.requestId)
     abortPiRun(active.requestId)
+    if (shouldEndWithoutRuntime) {
+      this.endTurn(active, { ok: false, reason: 'aborted' })
+    }
   }
 
   async steerTurn(request: BrowserShellChatTurnSteerRequest): Promise<BrowserShellChatTurnSteerResponse> {
@@ -491,16 +536,24 @@ export class ChatTurnService {
       requestId: request.requestId,
       messageLength: request.message.length,
       imageCount: request.images?.length ?? 0,
-    })
-    const active = this.activeByTurnId.get(request.turnId)
-    if (!active || active.requestId !== request.requestId) {
-      warnChatSendDebug('chat-turn-service:steer-turn-unknown', {
-        turnId: request.turnId,
-        requestId: request.requestId,
-        activeRequestId: active?.requestId ?? null,
-      })
-      return { ok: false, error: 'Unknown active chat turn.' }
-    }
+	    })
+	    const active = this.activeByTurnId.get(request.turnId)
+	    if (!active || active.requestId !== request.requestId) {
+	      warnChatSendDebug('chat-turn-service:steer-turn-unknown', {
+	        turnId: request.turnId,
+	        requestId: request.requestId,
+	        activeRequestId: active?.requestId ?? null,
+	      })
+	      return { ok: false, error: 'Unknown active chat turn.' }
+	    }
+	    if (!isTurnSteerable(active)) {
+	      warnChatSendDebug('chat-turn-service:steer-turn-not-steerable', {
+	        turnId: request.turnId,
+	        requestId: request.requestId,
+	        phase: active.phase,
+	      })
+	      return { ok: false, error: 'Unknown active chat turn.' }
+	    }
 
     const message = request.message.trim()
     if (!message && !request.images?.length) {
@@ -626,6 +679,7 @@ export class ChatTurnService {
 
   private findActiveTurnForRequest(request: BrowserShellChatTurnStartRequest, cwd: string): ActiveTurn | null {
     for (const active of this.activeByTurnId.values()) {
+      if (!isTurnSteerable(active)) continue
       if (active.conversationId !== request.conversationId) continue
       if (active.cwd !== cwd) continue
       if (active.request.context.identity.sessionId !== request.context.identity.sessionId) continue
@@ -738,8 +792,9 @@ export class ChatTurnService {
           request: solEvent.payload.request,
         })
       }
-      if (solEvent.kind === 'turn.completed') active.completedEmitted = true
-      if (solEvent.kind === 'turn.error') active.errorEmitted = true
+      if (isTerminalTurnEventKind(solEvent.kind)) {
+        active.emittedTerminalEventKinds.add(solEvent.kind)
+      }
     }
     recordMemoryUsageFromCanonicalEvents(events)
     logChatSendDebug('chat-turn-service:append-agent-event', {
@@ -763,8 +818,7 @@ export class ChatTurnService {
     status?: CanonicalSolAgentEvent['status'],
     eventId?: string,
   ): CanonicalSolAgentEvent[] {
-    if (kind === 'turn.completed' && active.completedEmitted) return []
-    if (kind === 'turn.error' && active.errorEmitted) return []
+    if (isTerminalTurnEventKind(kind) && active.emittedTerminalEventKinds.has(kind)) return []
     const event = createCanonicalSolAgentEvent({
       conversationId: active.conversationId,
       turnId: active.turnId,
@@ -776,8 +830,9 @@ export class ChatTurnService {
       runId: active.runId,
       payload,
     })
-    if (kind === 'turn.completed') active.completedEmitted = true
-    if (kind === 'turn.error') active.errorEmitted = true
+    if (isTerminalTurnEventKind(kind)) {
+      active.emittedTerminalEventKinds.add(kind)
+    }
     logChatSendDebug('chat-turn-service:append-service-event', {
       requestId: active.requestId,
       turnId: active.turnId,
@@ -800,6 +855,7 @@ export class ChatTurnService {
       })
       return
     }
+    active.phase = 'ended'
     const status = turnStatusFromEnd(payload)
     const completedAt = Date.now()
     logChatSendDebug('chat-turn-service:end-turn', {
@@ -957,7 +1013,16 @@ export class ChatTurnService {
     for (const active of this.activeByTurnId.values()) {
       if (active.conversationId !== conversationId) continue
       if (request.sessionId && active.request.context.identity.sessionId !== request.sessionId) continue
-      return { ok: true, turnId: active.turnId, requestId: active.requestId }
+      return {
+        ok: true,
+        turnId: active.turnId,
+        requestId: active.requestId,
+        // Mirror the index the journal persisted for this turn (createTurn
+        // defaults to 0 when the request omits one). Returning null here would
+        // leave a discovery-attached surface unable to record the turn's index,
+        // so a later resubmit prune could never evict its run.
+        activeTurnIndex: activeTurnIndexForRequest(active.request) ?? 0,
+      }
     }
     return { ok: true, turnId: null }
   }
@@ -1013,11 +1078,11 @@ export class ChatTurnService {
     })
   }
 
-  private releaseClaimedUserTabsAtTurnEnd(active: ActiveTurn): void {
+  private releaseAgentControlledTabsAtTurnEnd(active: ActiveTurn): void {
     const context = browserHarnessContextForTurn(active.request, active.controlLease)
     const session = browserSessions.peek(context)
     if (!session) return
-    void session.releaseBorrowedRendererManagedPages(context).catch((error) => {
+    void session.releaseAgentControlledTabsAtTurnEnd(context).catch((error) => {
       warnChatSendDebug('chat-turn-service:release-claimed-tabs-failed', {
         requestId: active.requestId,
         turnId: active.turnId,
@@ -1033,7 +1098,7 @@ export class ChatTurnService {
       runId: active.runId,
       pendingPermissionCount: active.pendingPermissions.size,
     })
-    this.releaseClaimedUserTabsAtTurnEnd(active)
+    this.releaseAgentControlledTabsAtTurnEnd(active)
     clearInterval(active.heartbeat)
     unregisterBrowserHarnessCursorTurn(active.controlLease)
     releaseBrowserHarnessControlLease(active.controlLease)

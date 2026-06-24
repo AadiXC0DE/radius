@@ -8,6 +8,7 @@ import StarterKit from '@tiptap/starter-kit'
 type TipTapEditorProps = {
   value: string
   onChange: (value: string) => void
+  onContentChange?: (content: { text: string; html: string }) => void
   placeholder?: string
   disabled?: boolean
   onKeyDown?: (event: KeyboardEvent) => boolean | void
@@ -65,6 +66,7 @@ function createDefaultExtensions(placeholder: string) {
 export function TipTapEditor({
   value,
   onChange,
+  onContentChange,
   placeholder = 'Plan, @ for context, / for skills, ...',
   disabled = false,
   onKeyDown,
@@ -92,7 +94,9 @@ export function TipTapEditor({
     onFocus: () => onFocus?.(),
     onBlur: () => onBlur?.(),
     onUpdate: ({ editor: currentEditor }) => {
-      onChange(currentEditor.getText())
+      const text = currentEditor.getText()
+      onChange(text)
+      onContentChange?.({ text, html: currentEditor.getHTML() })
     },
     editorProps: {
       attributes: {

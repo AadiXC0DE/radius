@@ -29,10 +29,11 @@ import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortc
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkSample } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import { resolveProfileColor } from '@shared/profiles/palette'
+import { usesExpandedMacOSTitlebarSpacing } from '@shared/platform/macos-version'
 import { buildProfileFrameStyle } from '@renderer/features/profiles/lib/profile-frame-style'
 import type { PwaWindowContext } from '@shared/pwa/contracts'
 import type { BrowserShortcutId } from '@shared/shortcuts/contracts'
-// import { AuthGate } from './AuthGate'
+import { AuthGate } from './AuthGate'
 
 const SIDEBAR_OVERLAY_PROMPT_ID = 'sidebar-overlay:hover'
 
@@ -850,6 +851,11 @@ function AppShell() {
   const isPwaWindow = windowContext.mode === 'pwa'
   const isPagePopupWindow = windowContext.mode === 'page-popup'
   const isStandaloneWindow = isPwaWindow || isPagePopupWindow
+  const macOSTitlebarSpacing = usesExpandedMacOSTitlebarSpacing(
+    window.browserShell.platform.macOSMajorVersion,
+  )
+    ? 'expanded'
+    : 'default'
   const standaloneInitialUrl =
     windowContext.mode === 'pwa' || windowContext.mode === 'page-popup'
       ? windowContext.url
@@ -904,6 +910,7 @@ function AppShell() {
       <div
         className="window-frame"
         data-app-mode={windowContext.mode}
+        data-macos-titlebar-spacing={macOSTitlebarSpacing}
         data-private-browsing={privateBrowsing ? 'true' : 'false'}
         data-tab-layout={isStandaloneWindow ? 'top' : tabLayout}
         data-sidebar-collapsed={
@@ -1026,8 +1033,9 @@ export default function App() {
         <ChatConversationsProvider>
           <ChatPanelProvider>
             <AppShortcuts>
-              {/* Temporarily bypass AuthGate while debugging native tab restore. */}
-              <AppShell />
+              <AuthGate>
+                <AppShell />
+              </AuthGate>
             </AppShortcuts>
           </ChatPanelProvider>
         </ChatConversationsProvider>

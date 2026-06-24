@@ -46,7 +46,7 @@ async function withTempSkills(fn: (paths: {
   }
 }
 
-const DEFAULT_VISIBLE_SKILL_IDS = new Set(['captcha-solver'])
+const DEFAULT_VISIBLE_SKILL_IDS = new Set(['captcha-solver', 'figma', 'github', 'linear'])
 
 function nonDefaultSkillIds(
   skills: ReadonlyArray<{ id: string }> | undefined,
@@ -223,17 +223,23 @@ test('browser-shell skills service exposes enabled SKILL.md paths for Pi', async
     }), 'utf8')
 
     const paths = await loadEnabledSkillPaths()
+    const defaultPaths = getDefaultSkillPaths()
     const captchaSkillPath = paths.find((path) =>
       path === join(solSkillsDir, 'captcha-solver', 'SKILL.md')
     )
-    const githubSkillPath = join(solSkillsDir, 'github', 'SKILL.md')
-    const figmaSkillPath = join(solSkillsDir, 'figma', 'SKILL.md')
+    const bundledSiteSkillPaths = defaultPaths.filter((path) =>
+      path.endsWith(join('assets', 'default-skills', 'figma', 'SKILL.md')) ||
+      path.endsWith(join('assets', 'default-skills', 'github', 'SKILL.md')) ||
+      path.endsWith(join('assets', 'default-skills', 'linear', 'SKILL.md'))
+    )
 
     assert.ok(paths.includes(join(codexSkillsDir, 'codex-skill', 'SKILL.md')))
     assert.ok(captchaSkillPath)
     assert.equal(paths.filter((path) => path === captchaSkillPath).length, 1)
-    assert.equal(paths.includes(githubSkillPath), false)
-    assert.equal(paths.includes(figmaSkillPath), false)
+    assert.ok(bundledSiteSkillPaths.length >= 3)
+    for (const siteSkillPath of bundledSiteSkillPaths) {
+      assert.equal(paths.includes(siteSkillPath), false)
+    }
     assert.equal(paths.some((path) => path.includes('sol-browser-harness')), false)
   })
 })
@@ -249,7 +255,9 @@ test('browser-shell skills service preserves custom skills named like browser si
     const figma = await getSkill('figma')
 
     assert.equal(result.success, true)
-    assert.deepEqual(nonDefaultSkillIds(result.skills), ['figma', 'github'])
+    assert.equal(result.skills?.find((skill: { id: string }) => skill.id === 'github')?.description, 'custom Sol GitHub description')
+    assert.equal(result.skills?.find((skill: { id: string }) => skill.id === 'figma')?.description, 'custom Codex Figma description')
+    assert.equal(result.skills?.find((skill: { id: string }) => skill.id === 'linear')?.source, 'sol-bundled')
     assert.equal(github.success, true)
     assert.equal(github.skill?.source, 'sol-user')
     assert.match(github.content ?? '', /Custom Sol GitHub skill\./)
@@ -282,7 +290,7 @@ test('browser-shell skills service preserves no-author custom site skill ids', a
     const github = await getSkill('github')
 
     assert.equal(result.success, true)
-    assert.deepEqual(nonDefaultSkillIds(result.skills), ['github'])
+    assert.equal(result.skills?.find((skill: { id: string }) => skill.id === 'github')?.description, 'Custom no-author GitHub skill.')
     assert.equal(github.success, true)
     assert.equal(github.skill?.source, 'sol-user')
     assert.match(github.content ?? '', /Custom no-author GitHub skill\./)
@@ -360,6 +368,49 @@ test('browser-shell skills service keeps bundled github site skill available for
   })
 })
 
+test('browser-shell skills service exposes bundled browser site skills to slash suggestions', async () => {
+  await withTempSkills(async () => {
+    const result = await loadEnabledSkills()
+    const paths = await loadEnabledSkillPaths()
+    const figma = await getSkill('figma')
+    const github = await getSkill('github')
+    const linear = await getSkill('linear')
+
+    assert.equal(result.success, true)
+    for (const id of ['figma', 'github', 'linear']) {
+      const skill = result.skills?.find((item: { id: string }) => item.id === id)
+      assert.equal(skill?.source, 'sol-bundled')
+      assert.equal(skill?.readOnly, true)
+    }
+
+    assert.equal(figma.success, true)
+    assert.match(figma.content ?? '', /# Figma/)
+    assert.equal(github.success, true)
+    assert.match(github.content ?? '', /# GitHub/)
+    assert.equal(linear.success, true)
+    assert.match(linear.content ?? '', /# Linear/)
+
+    assert.equal(paths.some((path) => path.endsWith(join('default-skills', 'figma', 'SKILL.md'))), false)
+    assert.equal(paths.some((path) => path.endsWith(join('default-skills', 'github', 'SKILL.md'))), false)
+    assert.equal(paths.some((path) => path.endsWith(join('default-skills', 'linear', 'SKILL.md'))), false)
+  })
+})
+
+test('browser-shell skills service keeps bundled linear site skill available for the browser resolver', async () => {
+  await withTempSkills(async () => {
+    const defaultPaths = getDefaultSkillPaths()
+    const linearSkillPath = defaultPaths.find((path) =>
+      path.endsWith(join('assets', 'default-skills', 'linear', 'SKILL.md'))
+    )
+
+    assert.ok(linearSkillPath)
+    const content = await readFile(linearSkillPath, 'utf8')
+    assert.match(content, /name: linear/)
+    assert.match(content, /Linear is \*\*local-first\*\*/)
+    assert.match(content, /IndexedDB/)
+  })
+})
+
 test('browser-shell skills service seeds bundled Sol skills into the central Sol registry', async () => {
   await withTempSkills(async ({ solSkillsDir, codexSkillsDir }) => {
     await writeBundledSkillCopyInSkillsDir(solSkillsDir, 'figma')
@@ -371,20 +422,22 @@ test('browser-shell skills service seeds bundled Sol skills into the central Sol
     assert.equal(result.success, true)
     assert.deepEqual(
       result.skills?.map((skill: { id: string }) => skill.id),
-      ['captcha-solver', 'github'],
+      ['captcha-solver', 'figma', 'github', 'linear'],
     )
-    assert.equal(result.skills?.some((skill: { id: string }) => skill.id === 'figma'), false)
-    assert.equal(result.skills?.some((skill: { id: string }) => skill.id === 'github'), true)
 
     assert.match(await readFile(join(solSkillsDir, 'figma', 'SKILL.md'), 'utf8'), /name: figma/)
     assert.match(await readFile(join(solSkillsDir, 'github', 'SKILL.md'), 'utf8'), /name: github/)
 
     const figma = await getSkill('figma')
     const github = await getSkill('github')
-    assert.equal(figma.success, false)
+    const linear = await getSkill('linear')
+    assert.equal(figma.success, true)
+    assert.equal(figma.skill?.source, 'sol-bundled')
     assert.equal(github.success, true)
     assert.equal(github.skill?.source, 'codex')
     assert.match(github.content ?? '', /Custom Codex GitHub skill\./)
+    assert.equal(linear.success, true)
+    assert.equal(linear.skill?.source, 'sol-bundled')
 
     const harness = await getSkill('sol-browser-harness')
     assert.equal(harness.success, true)

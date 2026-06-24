@@ -76,6 +76,14 @@ static NSColor* SettingsListBorderColorForView(NSView* view) {
   return SettingsSeparatorColorForView(view, SettingsViewUsesDarkAppearance(view) ? 0.12 : 0.18);
 }
 
+static NSColor* BrowserImportLightPrimaryTextColor(void) {
+  return HexColor(0x1D1D1F);
+}
+
+static NSColor* BrowserImportLightSecondaryTextColor(void) {
+  return HexColor(0x6C6C70);
+}
+
 static NSView* SettingsListFooterSeparator(CGFloat width, NSView* appearanceSourceView) {
   // Lift the separator one pixel into the list viewport so it visually covers
   // the inset row divider that can sit directly above the footer controls.
@@ -180,6 +188,26 @@ static CGFloat ImportFlowDotPulse(CGFloat progress) {
   return MAX(0.0, MIN(1.0, pulse));
 }
 
+static BOOL BrowserImportFlowDebugEnabled(void) {
+  static BOOL checked = NO;
+  static BOOL enabled = NO;
+  if (!checked) {
+    const char* envValue = getenv("SOL_BROWSER_IMPORT_DEBUG");
+    enabled = envValue && envValue[0] != '\0' && !(envValue[0] == '0' && envValue[1] == '\0');
+    checked = YES;
+  }
+  return enabled;
+}
+
+static void BrowserImportFlowDebugLog(NSString* format, ...) {
+  if (!BrowserImportFlowDebugEnabled()) return;
+  va_list args;
+  va_start(args, format);
+  NSString* message = [[NSString alloc] initWithFormat:format arguments:args];
+  va_end(args);
+  NSLog(@"[browser-import-flow] %@", message);
+}
+
 static NSRect ImportFlowBrowserIconSourceRect(void) {
   return NSMakeRect(150.0, 36.0, 92.0, 86.0);
 }
@@ -213,9 +241,19 @@ static CGFloat ImportFlowSolIconCornerRadius(void) {
   return 19.0;
 }
 
+static CGFloat ImportFlowSolIconBubbleStrokeInset(void) {
+  return 12.0;
+}
+
+static CGFloat ImportFlowStreamDestinationY(void) {
+  return NSMaxY(ImportFlowSolIconSourceRect()) - ImportFlowSolIconBubbleStrokeInset();
+}
+
 static NSPoint ImportFlowLayerSourcePoint(CGFloat progress, NSUInteger index) {
   CGFloat clampedProgress = MAX(0.0, MIN(1.0, progress));
   CGFloat verticalJitter = sin((CGFloat)index * 1.71) * 5.0;
   CGFloat sourceStartY = NSMaxY(ImportFlowBrowserIconSourceRect());
-  return NSMakePoint(196.0 + ImportFlowDotOffset(index), sourceStartY + clampedProgress * 372.0 + verticalJitter);
+  CGFloat sourceEndY = ImportFlowStreamDestinationY();
+  return NSMakePoint(NSMidX(ImportFlowBrowserIconSourceRect()) + ImportFlowDotOffset(index),
+                     sourceStartY + clampedProgress * (sourceEndY - sourceStartY) + verticalJitter);
 }

@@ -321,16 +321,16 @@
   self.targetAppName = targetAppName.length > 0 ? targetAppName : @"Sol";
   const CGFloat contentX = 34.0;
 
-  NSTextField* title = [NSTextField labelWithString:@"Select spaces to import"];
-  title.font = [NSFont systemFontOfSize:25 weight:NSFontWeightRegular];
-  title.textColor = [NSColor labelColor];
+  NSTextField* title = [NSTextField labelWithString:BrowserImportDisplayTitleText(@"Select spaces to import")];
+  title.font = BrowserImportDisplayTitleFont(25.0, NSFontWeightSemibold);
+  title.textColor = BrowserImportLightPrimaryTextColor();
   title.frame = NSMakeRect(contentX, 58.0, 480.0, 34.0);
   [parentView addSubview:title];
 
-  NSString* subtitleText = [NSString stringWithFormat:@"We'll import your Arc spaces, tabs, and folders to %@.", self.targetAppName ?: @"Sol"];
+  NSString* subtitleText = [NSString stringWithFormat:@"Bring Arc spaces, tabs, and folders into %@.", self.targetAppName ?: @"Sol"];
   NSTextField* subtitle = [NSTextField labelWithString:subtitleText];
   subtitle.font = [NSFont systemFontOfSize:15.0 weight:NSFontWeightRegular];
-  subtitle.textColor = [NSColor secondaryLabelColor];
+  subtitle.textColor = BrowserImportLightSecondaryTextColor();
   subtitle.lineBreakMode = NSLineBreakByTruncatingTail;
   subtitle.frame = NSMakeRect(contentX, 111.0, 470.0, 22.0);
   [parentView addSubview:subtitle];
@@ -355,7 +355,7 @@
                                                                  NSFontAttributeName : [NSFont systemFontOfSize:14.5 weight:NSFontWeightSemibold],
                                                                  NSForegroundColorAttributeName : HexColor(0x6F6F72),
                                                                }];
-    checkbox.contentTintColor = [NSColor labelColor];
+    checkbox.contentTintColor = BrowserImportLightPrimaryTextColor();
     objc_setAssociatedObject(checkbox, "profileId", profileId, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [list addSubview:checkbox];
     if (profileId.length > 0) self.arcSpaceCheckboxes[profileId] = checkbox;
@@ -374,7 +374,7 @@
   skipButton.wantsLayer = YES;
   skipButton.layer.cornerRadius = 9.0;
   skipButton.layer.backgroundColor = HexColor(0xE8E8EA).CGColor;
-  skipButton.contentTintColor = [NSColor secondaryLabelColor];
+  skipButton.contentTintColor = BrowserImportLightSecondaryTextColor();
   skipButton.frame = NSMakeRect(contentX, 477.0, 58.0, 38.0);
   [parentView addSubview:skipButton];
 
@@ -386,7 +386,7 @@
   backButton.layer.borderWidth = 1.0;
   backButton.layer.borderColor = HexColor(0xE3E3E5).CGColor;
   backButton.layer.backgroundColor = NSColor.whiteColor.CGColor;
-  backButton.contentTintColor = [NSColor secondaryLabelColor];
+  backButton.contentTintColor = BrowserImportLightSecondaryTextColor();
   backButton.frame = NSMakeRect(contentX + 66.0, 477.0, 214.0, 38.0);
   [parentView addSubview:backButton];
 
@@ -420,10 +420,7 @@
     }
     self.arcSpacesSelectionPrepared = YES;
   }
-  self.sourceContent.hidden = YES;
-  self.passwordContent.hidden = YES;
-  self.importContent.hidden = YES;
-  self.arcSpacesContent.hidden = NO;
+  [self showImportStepView:self.arcSpacesContent direction:1.0 animated:YES];
   [self updateArcSpacesSelectionUI];
 }
 
@@ -451,8 +448,7 @@
 
 - (void)arcSpacesBack:(id)sender {
   NSWindow* panel = [sender window];
-  self.arcSpacesContent.hidden = YES;
-  self.sourceContent.hidden = NO;
+  [self showImportStepView:self.sourceContent direction:-1.0 animated:YES];
   [self finishWithResponse:kBrowserImportBackResponse panel:panel closePanel:NO importPasswords:NO];
 }
 

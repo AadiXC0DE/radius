@@ -24,6 +24,7 @@ export type SessionExtensionsApi = {
   getAllExtensions?: () => unknown
   getAllActions?: (options?: { tabId?: number }) => unknown
   executeAction?: (extensionId: string, options?: { tabId?: number }) => unknown
+  setActionPinned?: (extensionId: string, pinned: boolean) => boolean
   getAllCommands?: (options?: { tabId?: number }) => unknown
   executeCommand?: (extensionId: string, commandName: string, options?: { tabId?: number }) => unknown
 }
@@ -358,6 +359,8 @@ export async function normalizeAction(
     title: typeof raw.title === 'string' && raw.title ? raw.title : 'Extension action',
     enabled: raw.enabled !== false,
     visible: raw.visible !== false,
+    pinned: raw.pinned === true,
+    toolbarOrder: integerFromUnknown(raw.toolbarOrder) ?? 0,
     badgeText: typeof raw.badgeText === 'string' ? raw.badgeText : '',
     badgeBackgroundColor: rgbaFromUnknown(raw.badgeBackgroundColor),
     badgeTextColor: rgbaFromUnknown(raw.badgeTextColor),

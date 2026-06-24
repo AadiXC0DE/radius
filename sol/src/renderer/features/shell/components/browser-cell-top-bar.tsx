@@ -73,16 +73,16 @@ function useStableTopBarTabs(tabs: BrowserTab[]): BrowserTab[] {
 
 function postTerminalToggleToWebContents(webContents: WebContentsHandle | null | undefined): boolean {
   const wc = webContents as InternalPageMessageWebContents | null | undefined
+  if (typeof wc?.sendToInternalPage === 'function') {
+    wc.sendToInternalPage('newtab:toggle-terminal', {})
+    return true
+  }
   if (typeof wc?.internalPages?.postMessage === 'function') {
     wc.internalPages.postMessage('newtab:toggle-terminal', {})
     return true
   }
   if (typeof wc?.internalPages?.send === 'function') {
     wc.internalPages.send('newtab:toggle-terminal', {})
-    return true
-  }
-  if (typeof wc?.sendToInternalPage === 'function') {
-    wc.sendToInternalPage('newtab:toggle-terminal', {})
     return true
   }
   return false

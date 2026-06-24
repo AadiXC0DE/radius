@@ -5,9 +5,11 @@ import {
   clearFaviconCacheForTest,
   ensureFaviconDataUri,
   ensureSavedPageFaviconDataUri,
+  getFaviconCacheSnapshot,
   getCachedFaviconDataUri,
   getRenderableFaviconSrc,
   registerFaviconSourceForWebContents,
+  subscribeFaviconCache,
 } from '../../src/renderer/shared/lib/favicon-cache.ts'
 
 const globalWithWindow = globalThis as typeof globalThis & {
@@ -90,7 +92,13 @@ test('registered WebContents source resolves cached PNG bytes without passing a 
 test('saved page favicon lookup asks Chromium favicon storage for the page URL', async () => {
   const pageUrl = 'https://example.test/docs'
   const faviconUrl = 'https://example.test/favicon.ico'
+  const restoredFaviconUrl = 'https://example.test/assets/icon.png'
   const calls: unknown[][] = []
+  let cacheChangeCount = 0
+  const startVersion = getFaviconCacheSnapshot()
+  const unsubscribe = subscribeFaviconCache(() => {
+    cacheChangeCount += 1
+  })
   globalWithWindow.window = {
     browserShell: {
       resolveTabSwitcherFavicon: async () => null,
@@ -107,11 +115,16 @@ test('saved page favicon lookup asks Chromium favicon storage for the page URL',
   }
 
   assert.equal(
-    await ensureSavedPageFaviconDataUri(pageUrl, { id: 42 }),
+    await ensureSavedPageFaviconDataUri(pageUrl, { id: 42 }, 32, [restoredFaviconUrl]),
     'data:image/png;base64,BQYHCA==',
   )
+  unsubscribe()
   assert.deepEqual(calls, [[42, pageUrl, 32]])
+  assert.equal(cacheChangeCount, 1)
+  assert.equal(getFaviconCacheSnapshot(), startVersion + 1)
   assert.equal(getCachedFaviconDataUri(pageUrl), 'data:image/png;base64,BQYHCA==')
   assert.equal(getRenderableFaviconSrc(pageUrl), 'data:image/png;base64,BQYHCA==')
   assert.equal(getCachedFaviconDataUri(faviconUrl), 'data:image/png;base64,BQYHCA==')
+  assert.equal(getCachedFaviconDataUri(restoredFaviconUrl), 'data:image/png;base64,BQYHCA==')
+  assert.equal(getRenderableFaviconSrc(restoredFaviconUrl), 'data:image/png;base64,BQYHCA==')
 })

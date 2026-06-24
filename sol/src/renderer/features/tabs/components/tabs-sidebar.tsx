@@ -601,7 +601,7 @@ function summarizeSidebarDebugGroups(groups: readonly { id: string; pinned?: boo
  *   2. Scrollable list of vertical tab rows (favicon + title + close).
  *   3. "+ New Tab" affordance in the footer below the tab list.
  *   4. Vertical drag handle pinned to the right edge — pointer-resizes
- *      the sidebar between `MIN_SIDEBAR_WIDTH_PX` and
+ *      the sidebar between its platform-adjusted minimum width and
  *      `MAX_SIDEBAR_WIDTH_PX`. Width persists across sessions via
  *      localStorage so the user's preferred size sticks.
  *
@@ -681,6 +681,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     handleResizePointerDown,
     isResizingSidebar,
     setSidebarWidth,
+    sidebarMinimumWidth,
     sidebarWidth,
   } = useSidebarWidth()
 
@@ -800,6 +801,14 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     [sidebarTabGroups, tabs],
   )
   const agentClaimedTabIds = useAgentClaimedTabIds()
+  const agentClaimedGroupIds = useMemo(() => {
+    const groupIds = new Set<string>()
+    for (const tabId of agentClaimedTabIds) {
+      const groupId = tabGroupIdByTabId.get(tabId)
+      if (groupId) groupIds.add(groupId)
+    }
+    return groupIds
+  }, [agentClaimedTabIds, tabGroupIdByTabId])
   const tabById = useMemo(() => new Map(tabs.map((tab) => [tab.tabId, tab])), [tabs])
   const unpinnedTabs = useMemo(() => tabs.filter((tab) => !tab.pinned), [tabs])
 
@@ -2492,6 +2501,11 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     animateRowsDuringGroupDrag:
       Boolean(pinnedGroupMotionContext.animateRowsDuringGroupDrag) ||
       groupDragPreviewRecentlyActive,
+    suppressMeasuredContainerOffsetY:
+      !groupDragPreviewRecentlyActive &&
+      !pinnedGroupMotionContext.animateRowsDuringGroupDrag &&
+      !pinnedGroupMotionContext.draggingGroupId &&
+      !pinnedGroupMotionContext.isDraggingGroupVisual,
   }), [groupDragPreviewRecentlyActive, pinnedGroupMotionContext])
 
   useLayoutEffect(() => {
@@ -2636,6 +2650,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   } = useSidebarRowProps({
     activeCellId,
     activeTabId,
+    agentClaimedGroupIds,
     agentClaimedTabIds,
     draggingGroupVisual,
     draggingTabId,
@@ -2847,6 +2862,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         collapsed={collapsed}
         onResizePointerDown={handleResizePointerDown}
         onResetWidth={setSidebarWidth}
+        sidebarMinimumWidth={sidebarMinimumWidth}
         sidebarWidth={sidebarWidth}
       />
     </aside>

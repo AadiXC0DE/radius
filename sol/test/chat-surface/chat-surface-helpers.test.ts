@@ -73,27 +73,36 @@ test('buildUserMessageEntries surfaces page reference metadata when present', ()
     {
       id: 'u1',
       role: 'user',
-      parts: [{ type: 'text', text: 'what is this' } as never],
+      parts: [{ type: 'text', text: 'look here' } as never],
       metadata: {
-        pageReferences: [{
-          id: 'tab:2',
-          path: 'browser-tab',
-          label: 'Sol Custom Functions',
-          url: 'https://docs.google.com/document/d/abc',
-          favicon: 'data:image/png;base64,page',
-        }],
+        pageReferences: [
+          {
+            id: 'tab:4',
+            path: 'browser-tab',
+            kind: 'browser-tab',
+            tabId: 'tab:4',
+            label: 'X Home',
+            url: 'https://x.com/home',
+            favicon: 'data:image/png;base64,page',
+          },
+          { id: 123, path: 'browser-tab', label: 'bad' },
+        ],
       },
     } as never,
   ])
 
   assert.equal(entries.length, 1)
-  assert.deepEqual(entries[0].pageReferences, [{
-    id: 'tab:2',
-    path: 'browser-tab',
-    label: 'Sol Custom Functions',
-    url: 'https://docs.google.com/document/d/abc',
-    favicon: 'data:image/png;base64,page',
-  }])
+  assert.deepEqual(entries[0].pageReferences, [
+    {
+      id: 'tab:4',
+      path: 'browser-tab',
+      kind: 'browser-tab',
+      tabId: 'tab:4',
+      label: 'X Home',
+      url: 'https://x.com/home',
+      favicon: 'data:image/png;base64,page',
+    },
+  ])
 })
 
 test('buildUserMessageEntryRecords reuses unchanged entries when a follow-up is appended', () => {
@@ -468,6 +477,10 @@ test('buildAttachmentNote pluralizes and lists each name', () => {
   assert.equal(
     buildAttachmentNote([{ originalName: 'a.png' }, { originalName: 'b.png' }]),
     'Attached images:\n1. a.png\n2. b.png',
+  )
+  assert.equal(
+    buildAttachmentNote([{ originalName: 'notes.pdf' }]),
+    'Attached file:\n1. notes.pdf',
   )
 })
 

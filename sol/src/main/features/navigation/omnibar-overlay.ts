@@ -14,6 +14,7 @@ import {
   type OmnibarOverlayHideRequest,
   type OmnibarOverlayScope,
   type OmnibarOverlaySelection,
+  type OmnibarOverlaySuggestion,
   type OmnibarOverlayUpdateRequest,
   type OmnibarOverlayShowRequest,
   type OmnibarOverlayShowResponse,
@@ -77,6 +78,26 @@ function sanitizeDefaultIndex(rawDefaultIndex: unknown): number | null {
     return null
   }
   return rawDefaultIndex
+}
+
+function summarizeSuggestionForDebug(
+  suggestion: OmnibarOverlaySuggestion,
+  index: number,
+): Record<string, unknown> {
+  return {
+    index,
+    title: suggestion.title,
+    subtitle: suggestion.subtitle,
+    type: suggestion.type,
+    provider: suggestion.provider,
+    keyword: suggestion.keyword,
+    keywordMode: suggestion.keywordMode,
+    keywordHint: suggestion.keywordHint,
+    keywordPlaceholder: suggestion.keywordPlaceholder,
+    fillIntoEdit: suggestion.fillIntoEdit,
+    allowedToBeDefaultMatch: suggestion.allowedToBeDefaultMatch,
+    nativeLineIndex: suggestion.nativeLineIndex,
+  }
 }
 
 function sanitizeRequest(
@@ -148,13 +169,24 @@ export function registerOmnibarOverlayHandlers(): void {
         promptId: request.promptId,
         initialValue: request.initialValue,
         scope: request.scope?.keyword ?? null,
+        scopeLabel: request.scope?.label ?? null,
         suggestions: request.suggestions?.length ?? 0,
+        rows: request.suggestions.map((suggestion, index) =>
+          summarizeSuggestionForDebug(suggestion, index)),
       }))
       return bridge.showOmnibarOverlay(
         request.promptId,
         sourceWindow.getNativeWindowHandle(),
         request,
         (input) => {
+          console.log('[browser-shell:omnibar] input', JSON.stringify({
+            promptId: request.promptId,
+            type: input.type ?? 'input',
+            value: input.value,
+            keywordHintActivated: input.keywordHintActivated === true,
+            preventInlineAutocomplete: input.preventInlineAutocomplete === true,
+            selectedSuggestion: input.selectedSuggestion ?? null,
+          }))
           if (!sourceWindow.isDestroyed()) {
             sourceWindow.webContents.send(OMNIBAR_OVERLAY_INPUT_EVENT, input)
           }
@@ -176,10 +208,13 @@ export function registerOmnibarOverlayHandlers(): void {
     console.log('[browser-shell:omnibar] update', JSON.stringify({
       promptId,
       scope: scope?.keyword ?? null,
+      scopeLabel: scope?.label ?? null,
       suggestions: suggestions.length,
       selection: selection?.line ?? null,
       defaultIndex,
       titles: suggestions.map((suggestion) => suggestion.title),
+      rows: suggestions.map((suggestion, index) =>
+        summarizeSuggestionForDebug(suggestion, index)),
     }))
     return bridge.updateOmnibarOverlay(promptId, {
       appearance: getNativeAppearanceForWindow(sourceWindow),

@@ -15,11 +15,19 @@ import {
   PLAN_MODE_TOOLS,
   isBrowserHarnessToolName,
 } from './tools/tool-names.ts'
-import { readBrowserHarnessContext, runtimeChatMode, runtimeSurfaceMode } from './runtime-options.ts'
+import {
+  readBrowserHarnessContext,
+  readRuntimeOptions,
+  runtimeAddCoAuthorTrailer,
+  runtimeChatMode,
+  runtimeSurfaceMode,
+} from './runtime-options.ts'
 import { isSafePlanCommand } from './policies/destructive-bash.ts'
 import {
+  AGENT_BEHAVIOR_INSTRUCTIONS,
   BROWSER_HARNESS_CONTEXT_CUSTOM_TYPE,
   BROWSER_HARNESS_CONTEXT_MESSAGE,
+  COMMIT_ATTRIBUTION_INSTRUCTIONS,
   PLAN_MODE_CONTEXT_CUSTOM_TYPE,
   PLAN_MODE_CONTEXT_MESSAGE,
   SIDE_MODE_CONTEXT_MESSAGE,
@@ -37,7 +45,6 @@ import type {
   PiRuntimeOptions,
   PiToolCallEvent,
 } from './types.ts'
-import { readRuntimeOptions } from './runtime-options.ts'
 
 function registerBrowserHarnessTools(pi: PiHost): void {
   if (typeof pi.registerTool === 'function') {
@@ -272,6 +279,21 @@ function inspectorRuntimeSettings(pi: PiHost): void {
       return systemPrompt ? { systemPrompt } : undefined
     }
 
+    // For the interactive coding agent, append our behavior instructions
+    // (preamble + progress updates) on top of the (optionally skills-rewritten)
+    // base prompt. Fall back to the original prompt when the skills rewrite is a
+    // no-op so the instructions are always present.
+    const baseSystemPrompt = systemPrompt ?? (typeof event.systemPrompt === 'string' ? event.systemPrompt : undefined)
+    const attributionInstructions = runtimeAddCoAuthorTrailer()
+      ? COMMIT_ATTRIBUTION_INSTRUCTIONS
+      : undefined
+    const codingSystemPrompt =
+      typeof baseSystemPrompt === 'string'
+        ? [baseSystemPrompt.trimEnd(), AGENT_BEHAVIOR_INSTRUCTIONS, attributionInstructions]
+          .filter(Boolean)
+          .join('\n\n')
+        : undefined
+
     const planModeEnabled = runtimeChatMode() === 'plan'
     pi.setActiveTools(
       planModeEnabled
@@ -280,7 +302,7 @@ function inspectorRuntimeSettings(pi: PiHost): void {
     )
     if (!planModeEnabled) {
       return {
-        ...(systemPrompt ? { systemPrompt } : {}),
+        ...(codingSystemPrompt ? { systemPrompt: codingSystemPrompt } : {}),
         message: {
           customType: BROWSER_HARNESS_CONTEXT_CUSTOM_TYPE,
           content: browserHarnessContextMessage(),
@@ -290,7 +312,7 @@ function inspectorRuntimeSettings(pi: PiHost): void {
     }
 
     return {
-      ...(systemPrompt ? { systemPrompt } : {}),
+      ...(codingSystemPrompt ? { systemPrompt: codingSystemPrompt } : {}),
       message: {
         customType: PLAN_MODE_CONTEXT_CUSTOM_TYPE,
         content: PLAN_MODE_CONTEXT_MESSAGE,

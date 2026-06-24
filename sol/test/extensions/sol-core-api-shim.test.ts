@@ -137,6 +137,7 @@ test('Corona shim exposes chrome.corona and does not install chrome.sol', async 
       'state',
       'views',
       'tabs',
+      'credentials',
       'windows',
       'profiles',
       'commands',
@@ -261,6 +262,80 @@ test('Corona runtime live state is backed by host surface snapshots', async () =
 
     assert.deepEqual(snapshots, [initialSurfaceState, updatedSurfaceState])
     unsubscribe()
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('Corona credentials exposes suggestion, choice, and fill requests without password material', async () => {
+  const page = createFakeContentViewPage()
+  const restoreWindow = installFakeWindow(page)
+  try {
+    installSolCoreSurfaceBrowserShellShim()
+    const corona = installedChromeCorona()
+    const credentials = corona.credentials as {
+      getSuggestions: (request: unknown) => Promise<unknown>
+      choose: (request: unknown) => Promise<unknown>
+      fill: (request: unknown) => Promise<unknown>
+    }
+
+    const suggestionsPromise = credentials.getSuggestions({ tabId: 7, reason: 'login' })
+    const suggestionsRequest = await findApiRequest(page, 'credentials.getSuggestions')
+    assert.deepEqual(suggestionsRequest.args, [{ tabId: 7, reason: 'login' }])
+    page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
+      requestId: suggestionsRequest.requestId,
+      success: true,
+      result: {
+        suggestions: [{
+          id: 'opaque-id',
+          kind: 'password',
+          username: 'quentin@example.test',
+          site: 'example.test',
+        }],
+      },
+    })
+    assert.deepEqual(await suggestionsPromise, {
+      suggestions: [{
+        id: 'opaque-id',
+        kind: 'password',
+        username: 'quentin@example.test',
+        site: 'example.test',
+      }],
+    })
+
+    const choosePromise = credentials.choose({ tabId: 7, suggestionId: 'opaque-id' })
+    const chooseRequest = await findApiRequest(page, 'credentials.choose')
+    assert.deepEqual(chooseRequest.args, [{ tabId: 7, suggestionId: 'opaque-id' }])
+    page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
+      requestId: chooseRequest.requestId,
+      success: true,
+      result: { credentialRef: 'credential-ref:opaque', username: 'quentin@example.test' },
+    })
+    assert.deepEqual(await choosePromise, {
+      credentialRef: 'credential-ref:opaque',
+      username: 'quentin@example.test',
+    })
+
+    const fillPromise = credentials.fill({
+      tabId: 7,
+      credentialRef: 'credential-ref:opaque',
+      fieldHint: 'password',
+      submit: true,
+      password: 'must-not-cross-corona',
+    })
+    const fillRequest = await findApiRequest(page, 'credentials.fill')
+    assert.deepEqual(fillRequest.args, [{
+      tabId: 7,
+      credentialRef: 'credential-ref:opaque',
+      fieldHint: 'password',
+      submit: true,
+    }])
+    page.dispatch(SOL_CORE_API_RESPONSE_CHANNEL, {
+      requestId: fillRequest.requestId,
+      success: true,
+      result: { success: true, filledFields: ['password'] },
+    })
+    assert.deepEqual(await fillPromise, { success: true, filledFields: ['password'] })
   } finally {
     restoreWindow()
   }
@@ -707,10 +782,14 @@ test('Corona shim fails closed when no contentview bridge is available', async (
 
 test('Corona registry helpers and mock Corona make local development permissive by default', async () => {
   assert.equal(getCoronaActionPath('tabs', 'create'), 'tabs.create')
+  assert.equal(getCoronaActionPath('credentials', 'fill'), 'credentials.fill')
   assert.equal(allCoronaRegistryPaths('actions').includes('tabs.create'), true)
+  assert.equal(allCoronaRegistryPaths('actions').includes('credentials.getSuggestions'), true)
+  assert.equal(allCoronaRegistryPaths('actions').includes('downloads.list'), false)
 
   const corona = createMockCorona()
   assert.equal(await corona.capabilities.has('tabs.create'), true)
+  assert.equal(await corona.capabilities.has('credentials.fill'), true)
   await corona.capabilities.require('tabs.create')
   assert.equal((await corona.runtime.getSurfaceState()).namespace, 'corona')
 
@@ -737,6 +816,12 @@ test('Corona registry helpers and mock Corona make local development permissive 
   assert.deepEqual(corona.__mock.requests.at(-1), {
     path: 'tabs.create',
     args: [{ url: 'https://example.com' }],
+  })
+
+  await corona.credentials.getSuggestions({ tabId: 1, reason: 'login' })
+  assert.deepEqual(corona.__mock.requests.at(-1), {
+    path: 'credentials.getSuggestions',
+    args: [{ tabId: 1, reason: 'login' }],
   })
 
   corona.__mock.revoke('tabs.create')

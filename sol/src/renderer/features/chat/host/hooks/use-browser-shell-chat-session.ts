@@ -4,7 +4,7 @@ import {
   useChatSession as useChatSessionBase,
   type UseChatSessionReturn,
 } from '@inspector/chat-ui'
-import type { ResubmitMessageRequest } from '@inspector/chat-ui/UserMessage'
+import type { ResubmitMessageRequest } from '@inspector/chat-ui'
 import type { ChatAttachment, ChatMessage, ChatMessageMetadata } from '@inspector/contracts'
 import type { MessageInput, SendMessageOptions, SendMessageWithPreflightOptions } from '@inspector/chat-core'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
@@ -26,6 +26,7 @@ import {
 } from '../browser-shell-chat-turn-hydration'
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-state'
 import {
+  buildResubmitMessageInput,
   buildResubmitSendOptions,
 } from './use-browser-shell-chat-session.helpers'
 import { useBrowserShellSolTurnSnapshot } from './use-browser-shell-sol-turn-snapshot'
@@ -318,7 +319,7 @@ function useBoundChatSession(
     async ({ messageIndex, combinedMessage, metadata, body }: ResubmitMessageRequest) => {
       // 1. Validate the request: reject empty submissions and out-of-range indices.
       const trimmed = combinedMessage.trim()
-      if (!trimmed && !metadata?.imageAttachments?.length) return
+      if (!trimmed && !metadata?.attachments?.length && !metadata?.imageAttachments?.length) return
 
       const snapshot = baseSession.messages
       if (messageIndex < 0 || messageIndex >= snapshot.length) return
@@ -332,27 +333,13 @@ function useBoundChatSession(
       // 3. Build the body the backend expects, then merge in the host
       //    runtime/context bits.
       const merged = mergeOptionsWithHostBody(buildResubmitSendOptions(body), chatContext)
+      const { preflight: _preflight, ...mergedForPreflight } = merged
 
       // 4. Send.
       await baseSession.sendMessageWithPreflight(
+        buildResubmitMessageInput({ combinedMessage, metadata }),
         {
-          text: combinedMessage,
-          ...(metadata
-            ? {
-                metadata: {
-                  ...(metadata.htmlContent ? { htmlContent: metadata.htmlContent } : {}),
-                  ...(metadata.imageAttachments
-                    ? { imageAttachments: metadata.imageAttachments }
-                    : {}),
-                  ...(metadata.pageReferences
-                    ? { pageReferences: metadata.pageReferences }
-                    : {}),
-                },
-              }
-            : {}),
-        },
-        {
-          ...merged,
+          ...mergedForPreflight,
           baseMessages,
           kind: 'resubmit',
           rollbackMessagesOnError: snapshot,

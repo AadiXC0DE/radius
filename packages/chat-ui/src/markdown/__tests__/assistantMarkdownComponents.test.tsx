@@ -58,4 +58,29 @@ describe('assistant markdown shell blocks', () => {
     expect(rendered).toContain('$ cd sol &amp;&amp; pnpm test')
     expect(rendered).not.toContain('data-language')
   })
+
+  it('renders generic code fences with the shell-style block frame', () => {
+    const components = createAssistantMarkdownComponents()
+    const Pre = components.pre
+    expect(Pre).toBeTypeOf('function')
+
+    const rendered = renderToStaticMarkup(
+      <>
+        {Pre?.({
+          children: (
+            <code className="language-js">
+              {'CreateTweet\nDeleteTweet\nFavoriteTweet\n'}
+            </code>
+          ),
+        })}
+      </>,
+    )
+
+    expect(rendered).toContain('rounded-[14px]')
+    expect(rendered).toContain('js')
+    expect(rendered).toContain('CreateTweet')
+    expect(rendered).toContain('aria-label="Copy code"')
+    expect(rendered).not.toContain('<header')
+    expect(rendered).not.toContain('border-b')
+  })
 })

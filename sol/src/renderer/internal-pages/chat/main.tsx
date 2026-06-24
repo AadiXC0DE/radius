@@ -6,7 +6,7 @@ import type {
   MentionContextDescriptor,
 } from '@inspector/contracts'
 import type { AgentEventItem, AgentRunEntry } from '@inspector/chat-core'
-import { ChatScrollableTranscript } from '@inspector/chat-ui'
+import { ChatScrollableTranscript, type ChatFileChangeSummaryActionContext } from '@inspector/chat-ui'
 import { PermissionApprovalCard, PlanReplyCard } from '@inspector/chat-ui/tools'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
@@ -90,7 +90,7 @@ import { useConversationSources } from '@renderer/features/chat/components/use-c
 import type { UserMessageAdapters } from '@renderer/features/chat/host/hooks/use-user-message-adapters'
 import type { BrowserShellChatEditorHandle } from '@renderer/features/chat/host/types'
 import {
-  ACCEPTED_BROWSER_SHELL_IMAGE_TYPES,
+  ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES,
   buildChatInputAttachmentFeature,
   materializeImageAttachmentsForSend,
   persistImageAttachmentDataUrls,
@@ -206,8 +206,20 @@ function summarizeChatCommand(command: ChatPageCommand): Record<string, unknown>
       mentionContextCount: command.mentionContexts?.length ?? 0,
       imageAttachmentCount: command.imageAttachments?.length ?? 0,
       tabAttachmentCount: command.tabAttachments?.length ?? 0,
-      isResubmit: Boolean(command.resubmit),
-      resubmitMessageIndex: command.resubmit?.messageIndex ?? null,
+      isResubmit: command.type === 'send' && Boolean(command.resubmit),
+      resubmitMessageIndex: command.type === 'send' ? command.resubmit?.messageIndex ?? null : null,
+    }
+  }
+  if (command.type === 'open-review-diff') {
+    return {
+      type: command.type,
+      chatId: command.chatId,
+      projectPath: command.projectPath,
+      projectLabel: command.projectLabel ?? null,
+      turnId: command.turnId ?? null,
+      initialFilePath: command.initialFilePath ?? null,
+      fileCount: command.files.length,
+      filePaths: command.files.map((file) => file.path).slice(0, 25),
     }
   }
   if ('chatId' in command) {
@@ -217,6 +229,17 @@ function summarizeChatCommand(command: ChatPageCommand): Record<string, unknown>
     }
   }
   return { type: command.type }
+}
+
+function reviewDiffFilesForCommand(context: ChatFileChangeSummaryActionContext) {
+  return context.files.map((file) => ({
+    path: file.path,
+    additions: file.additions,
+    deletions: file.deletions,
+    ...(typeof file.displayDiffContent === 'string' ? { displayDiffContent: file.displayDiffContent } : {}),
+    ...(typeof file.diffContent === 'string' ? { diffContent: file.diffContent } : {}),
+    ...(typeof file.firstChangedLine === 'number' ? { firstChangedLine: file.firstChangedLine } : {}),
+  }))
 }
 
 function getProjectLabel(projectPath: string): string {
@@ -425,8 +448,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const didAutoFocusComposerRef = React.useRef(false)
   const startTransitionTimerRef = React.useRef<number | null>(null)
   const skipNextPageStatePersistRef = React.useRef(false)
+  const drainingQueuedMessageRef = React.useRef<string | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
+  const [fallbackNewtabTerminalId] = React.useState(() => `newtab-terminal-${createClientMessageId()}`)
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const projectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
@@ -566,6 +591,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const restoreStoredPageState = React.useCallback((nextChatId: string | null) => {
     skipNextPageStatePersistRef.current = true
+    drainingQueuedMessageRef.current = null
     if (!nextChatId) {
       attachments.clearAttachments()
       setQueuedMessages([])
@@ -799,6 +825,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     resolvedChatId,
     snapshot?.session?.activeTurnId ?? null,
     snapshot?.context?.identity.sessionId ?? null,
+    snapshot?.session?.activeTurnIndex ?? null,
   )
   const liveAgentRuns = surfaceTurns.agentRuns.length > 0
     ? surfaceTurns.agentRuns
@@ -877,11 +904,87 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const projectLabel = composerProjectLabel ?? (projectPath ? undefined : 'Home')
   const conversationId = snapshot?.conversation?.id ?? resolvedChatId
   const scopeId = snapshot?.conversation?.scopeId ?? context?.identity.scopeId ?? conversationId ?? 'new-chat'
-  const browserTabId = snapshot?.conversation?.browserTabId ?? context?.identity.browserTabId
+  const browserTabId = snapshot?.conversation?.browserTabId
+    ?? context?.identity.browserTabId
+    ?? newtabTabSnapshot.browserTabId
+  const newtabTerminalId = typeof browserTabId === 'number'
+    ? `newtab-terminal-tab-${browserTabId}`
+    : fallbackNewtabTerminalId
+  const terminalConversationId = conversationId ?? newtabTerminalId
+  const terminalScopeId = conversationId ? scopeId : newtabTerminalId
+  const canRenderTerminalDock = Boolean(terminalConversationId)
+  const shouldReserveTerminalDockSpace = canRenderTerminalDock && isTerminalOpen && !isStartSurface
   const projectTriggerLabel = composerProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
   const composerBranchName = currentBranch ?? surfaceGit?.currentBranch ?? null
   const branchTriggerLabel = composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
   const showBranchControl = hasAttachedProject
+  const canOpenReviewDiff = Boolean(conversationId && projectPath)
+
+  React.useEffect(() => {
+    const latestRun = transcriptAgentRuns[transcriptAgentRuns.length - 1]
+    debugChatSend('review-diff:handler-state', {
+      chatId: conversationId ?? null,
+      projectPath,
+      projectLabel: projectLabel ?? null,
+      enabled: canOpenReviewDiff,
+      disabledReason: canOpenReviewDiff
+        ? null
+        : !conversationId
+          ? 'missing-conversation-id'
+          : 'missing-project-path',
+      isStreaming,
+      transcriptAgentRunCount: transcriptAgentRuns.length,
+      latestRunId: latestRun?.runId ?? null,
+      latestTurnId: latestRun?.turnId ?? null,
+      latestItemCount: latestRun?.items.length ?? 0,
+    })
+  }, [
+    canOpenReviewDiff,
+    conversationId,
+    isStreaming,
+    projectLabel,
+    projectPath,
+    transcriptAgentRuns,
+  ])
+
+  const handleReviewFileChanges = React.useCallback((context: ChatFileChangeSummaryActionContext) => {
+    const turnId = context.turnId ?? context.run.turnId ?? null
+    const files = reviewDiffFilesForCommand(context)
+    debugChatSend('review-diff:click', {
+      chatId: conversationId ?? null,
+      projectPath,
+      projectLabel: projectLabel ?? null,
+      canOpenReviewDiff,
+      disabledReason: canOpenReviewDiff
+        ? null
+        : !conversationId
+          ? 'missing-conversation-id'
+          : 'missing-project-path',
+      runId: context.run.runId,
+      turnId,
+      selectedFilePath: context.selectedFilePath ?? null,
+      fileCount: files.length,
+      filePaths: files.map((file) => file.path).slice(0, 25),
+      additions: context.additions,
+      deletions: context.deletions,
+    })
+    if (!conversationId || !projectPath) return
+    postChatCommand({
+      type: 'open-review-diff',
+      chatId: conversationId,
+      projectPath,
+      projectLabel: projectLabel ?? null,
+      turnId,
+      initialFilePath: context.selectedFilePath ?? null,
+      files,
+    })
+  }, [
+    canOpenReviewDiff,
+    conversationId,
+    postChatCommand,
+    projectLabel,
+    projectPath,
+  ])
 
   const handleAttachProject = React.useCallback(() => {
     sendChatSurfaceAttachProject(post)
@@ -937,11 +1040,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }))
   }, [context?.currentBrowserTab?.tabId, context?.openBrowserTabs])
   const mentionTabsRef = useLatestValue(mentionTabs)
+  const handleMentionTabPreviewChange = React.useCallback((tabId: number | null) => {
+    post('chat:command', { type: 'preview-tab', tabId })
+  }, [post])
   const inputExtensions = React.useMemo(
     () => createBrowserShellChatInputExtensions({
       getMentionTabs: () => mentionTabsRef.current,
+      onMentionTabPreviewChange: handleMentionTabPreviewChange,
     }),
-    [mentionTabsRef],
+    [handleMentionTabPreviewChange, mentionTabsRef],
   )
 
   const getMentionContexts = React.useCallback((): MentionContextDescriptor[] => {
@@ -990,7 +1097,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         messageIndex: number
       }
     } = {},
-  ) => {
+  ): Promise<boolean> => {
     debugChatSend('internal-page:submit-content', {
       chatId: resolvedChatId,
       isStreaming,
@@ -1006,7 +1113,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         chatId: resolvedChatId || null,
         isStreaming,
       })
-      return
+      return false
     }
 
     const trimmed = content.text.trim()
@@ -1030,7 +1137,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         liveAttachmentCount: liveAttachments.length,
         seededAttachmentCount: seededAttachments.length,
       })
-      return
+      return false
     }
 
     const mentionContexts = options.mentionContexts ?? getMentionContexts()
@@ -1058,7 +1165,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ...(htmlContent ? { htmlContent } : {}),
         ...(imageAttachments.length ? { imageAttachments } : {}),
       })
-      return
+      return true
     }
 
     const clientMessageId = createClientMessageId()
@@ -1118,6 +1225,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       ...(tabAttachments.length ? { tabAttachments } : {}),
       ...(options.resubmit ? { resubmit: options.resubmit } : {}),
     })
+    return true
   }, [
     attachments,
     confirmedMessages,
@@ -1285,9 +1393,26 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     })
   }, [resolvedChatId, snapshot?.composer?.pendingSeed, submitText])
 
+  const restoreQueuedMessageAfterFailedDrain = React.useCallback((message: QueuedComposerMessage) => {
+    if (drainingQueuedMessageRef.current === message.id) {
+      drainingQueuedMessageRef.current = null
+    }
+    setQueuedMessages((current) => {
+      if (current.some((queuedMessage) => queuedMessage.id === message.id)) return current
+      return [message, ...current]
+    })
+  }, [])
+
   React.useEffect(() => {
-    if (isStreaming || queuedMessages.length === 0) return
+    if (isStreaming) {
+      drainingQueuedMessageRef.current = null
+      return
+    }
+
+    if (queuedMessages.length === 0) return
     const next = queuedMessages[0]
+    if (!next || drainingQueuedMessageRef.current) return
+    drainingQueuedMessageRef.current = next.id
     setQueuedMessages((current) => current[0]?.id === next.id ? current.slice(1) : current)
     void submitContent(
       { text: next.inputText, html: next.html },
@@ -1296,7 +1421,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         imageAttachments: next.imageAttachments,
       },
     )
-  }, [isStreaming, queuedMessages, submitContent])
+      .then((sent) => {
+        if (sent) return
+        restoreQueuedMessageAfterFailedDrain(next)
+      })
+      .catch(() => {
+        restoreQueuedMessageAfterFailedDrain(next)
+      })
+  }, [isStreaming, queuedMessages, restoreQueuedMessageAfterFailedDrain, submitContent])
 
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
     editorRef.current = ref.current as BrowserShellChatEditorHandle | null
@@ -1820,6 +1952,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         } : undefined}
         visualStyle="inline-start"
         stickyUserMessage={false}
+        onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
         suppressAgentRunCopyButton={Boolean(activePlanReply)}
         suppressEmptyState
         scrollToBottomOnMount={isInternalChatPageVisible}
@@ -1841,7 +1974,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       ref={fileInputRef}
       type="file"
       aria-label="Attach files"
-      accept={ACCEPTED_BROWSER_SHELL_IMAGE_TYPES}
+      accept={ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES}
       multiple
       className="hidden"
       onChange={(event) => {
@@ -1855,7 +1988,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => buildChatSurfaceLayoutStyle(buildChatSurfaceAccentStyle(profileColorHex), { isDockedSideChat: false }),
     [profileColorHex],
   )
-  const canRenderTerminalDock = conversationId !== null && typeof browserTabId === 'number'
 
   if (state?.exists === false && showMissingChat) {
     return (
@@ -1873,14 +2005,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           : 'internal-chat-surface',
         style: chatLayoutStyle,
         presentation: 'fullscreen',
-        bottomDockHeight: canRenderTerminalDock && isTerminalOpen && !isStartSurface ? terminalHeightPx : 0,
-        bottomDockOpen: canRenderTerminalDock && isTerminalOpen,
+        bottomDockHeight: shouldReserveTerminalDockSpace ? terminalHeightPx : 0,
+        bottomDockOpen: shouldReserveTerminalDockSpace,
         bottomDock: canRenderTerminalDock ? (
           <ProjectTerminalDock
             ref={terminalDockRef}
             allowHomeDirectory
-            browserTabId={browserTabId}
-            conversationId={conversationId}
+            browserTabId={typeof browserTabId === 'number' ? browserTabId : undefined}
+            conversationId={terminalConversationId}
             height={terminalHeightPx}
             isOpen={isTerminalOpen}
             onClose={closeTerminalAndFocusChatInput}
@@ -1889,8 +2021,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
               sendChatSurfaceOpenUrlInSplit(
                 post,
                 buildSolCoreTerminalPopoutPageUrl({
-                  scopeId,
-                  conversationId,
+                  scopeId: terminalScopeId,
+                  conversationId: terminalConversationId,
                   terminalInstanceId,
                   projectPath,
                   projectLabel,
@@ -1902,8 +2034,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
               sendChatSurfaceOpenUrl(
                 post,
                 buildSolCoreTerminalPopoutPageUrl({
-                  scopeId,
-                  conversationId,
+                  scopeId: terminalScopeId,
+                  conversationId: terminalConversationId,
                   terminalInstanceId,
                   projectPath,
                   projectLabel,
@@ -1914,7 +2046,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             onTerminalFocusChange={handleTerminalFocusChange}
             projectLabel={projectLabel}
             projectPath={projectPath}
-            scopeId={scopeId}
+            scopeId={terminalScopeId}
           />
         ) : null,
         compactInputGap: Boolean(activePlanReply),

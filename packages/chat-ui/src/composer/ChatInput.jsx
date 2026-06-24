@@ -3,6 +3,7 @@ import * as React from 'react';
 import { ArrowUp, Folder, Lightbulb, X, } from 'lucide-react';
 import { Button, Claude, Cursor, Inspector, OpenAI, ZLM, cn, } from '@inspector/ui';
 import { ImagePreviewCard } from '../components/ImagePreviewCard';
+import { FileAttachmentCard } from '../components/FileAttachmentCard';
 import { PageReferenceCard } from '../components/PageReferenceCard';
 import { QuoteReferenceCard } from '../components/QuoteReferenceCard';
 import { GeneratingIndicator } from '../components/GeneratingIndicator';
@@ -368,11 +369,14 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
                 if (attachmentItem.kind === 'quote') {
                     return (<QuoteReferenceCard key={attachmentItem.id} text={attachmentItem.title ?? ''} onRemove={removeHandler}/>);
                 }
+                if (attachmentItem.kind === 'file') {
+                    return (<FileAttachmentCard key={attachmentItem.id} title={attachmentItem.title ?? attachmentItem.alt ?? 'File'} subtitle={attachmentItem.subtitle} icon={attachmentItem.icon} warningText={attachmentItem.warningText} onRemove={removeHandler}/>);
+                }
                 return (<ImagePreviewCard key={attachmentItem.id} src={attachmentItem.previewUrl ?? ''} alt={attachmentItem.alt} warningText={attachmentItem.warningText} onRemove={removeHandler}/>);
             })}
               </div>) : null}
 
-            <TipTapEditor value={value} onChange={onChange} placeholder={placeholder} disabled={disabled} onKeyDown={handleEditorKeyDown} editorRef={editorRef} workspacePath={editor?.workspacePath} onEditorReady={(nextEditor) => {
+            <TipTapEditor value={value} onChange={onChange} onContentChange={editor?.onContentChange} placeholder={placeholder} disabled={disabled} onKeyDown={handleEditorKeyDown} editorRef={editorRef} workspacePath={editor?.workspacePath} onEditorReady={(nextEditor) => {
             editorRef.current = nextEditor;
             editor?.onEditorReady?.(editorRef);
         }} htmlValue={editor?.htmlValue} onFocus={() => {

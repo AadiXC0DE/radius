@@ -7,12 +7,14 @@ import '@main/lib/swallow-stdio-epipe'
 // crashes — install before any dependency can register one.
 import '@main/lib/observability/fatal-signal-guard-install'
 
+import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type Rectangle, type SaveDialogOptions } from 'electron'
-import { writeUtf8File } from '@main/lib/encoding/safe-utf8'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type Rectangle, type SaveDialogOptions } from 'electron'
+import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
 if (browserShellUserDataDir) {
@@ -22,6 +24,7 @@ if (browserShellUserDataDir) {
 }
 
 const LOCAL_ELECTRON_DISABLED_BLINK_FEATURES = ['ExtendedShapeCache'] as const
+const SOL_ENABLED_CHROMIUM_FEATURES = ['ExperimentalOmniboxLabs'] as const
 
 function appendUniqueCommaSeparatedSwitch(name: string, values: readonly string[]): void {
   const current = app.commandLine.getSwitchValue(name)
@@ -49,6 +52,7 @@ function configureLocalElectronBlinkWorkarounds(): void {
 }
 
 configureLocalElectronBlinkWorkarounds()
+appendUniqueCommaSeparatedSwitch('enable-features', SOL_ENABLED_CHROMIUM_FEATURES)
 if (process.env.SOL_DEBUG_INPUT_ROUTING === '1') {
   app.commandLine.appendSwitch('enable-logging', 'stderr')
   app.commandLine.appendSwitch('v', '1')
@@ -113,7 +117,10 @@ startupDebug('main:module-loaded', {
   hasCustomUserDataDir: Boolean(browserShellUserDataDir),
 })
 
-import type { OpenProfileWindowResult } from '@shared/profiles/contracts'
+import type {
+  DiscoverBrowserImportsResult,
+  OpenProfileWindowResult,
+} from '@shared/profiles/contracts'
 import { PROFILES_UPDATED_EVENT } from '@shared/profiles/channels'
 import {
   DEBUG_LOG_RECORD_CHANNEL,
@@ -165,6 +172,7 @@ import {
   type PwaWindowContext,
 } from '@shared/pwa/contracts'
 import { NEWTAB_URL } from '@shared/internal-pages/urls'
+import { SOL_CORE_EXTENSION_ID } from '@shared/sol-core-surfaces'
 import {
   EXTENSION_CONFIRM_INSTALL_CHANNEL,
   EXTENSION_GET_BROWSER_DISPLAY_NAME_CHANNEL,
@@ -172,7 +180,9 @@ import {
   type BrowserShellExtensionInstallConfirmRequest,
   type BrowserShellExtensionInstallConfirmResponse,
 } from '@shared/browser-extensions/install-contracts'
-import { installApplicationMenu } from '@main/lib/application-menu'
+import type { BrowserShellNuxStampAsset } from '@shared/nux/contracts'
+import { getRandomStamp } from '@main/features/nux/nux-stamps'
+import { installApplicationMenu, type DevNuxReplaySection } from '@main/lib/application-menu'
 import {
   extractDefaultBrowserUrlsFromArgv,
   getDefaultBrowserStatus,
@@ -213,7 +223,10 @@ import {
   SqliteChatHistoryStore,
 } from '@main/lib/chat/chat-history'
 import { openAgentChatDatabase } from '@main/lib/chat/chat-sqlite'
-import { createChatImageAttachmentsFromPaths } from '@main/lib/chat/image-attachments'
+import {
+  createChatFileAttachmentsFromPaths,
+  createChatImageAttachmentsFromPaths,
+} from '@main/lib/chat/image-attachments'
 import { registerChatTitleHandlers } from '@main/lib/chat/chat-title'
 import { registerProjectGitHandlers } from '@main/lib/project-git/project-git-ipc'
 import { closeAllProjectGitChangeWatches } from '@main/lib/project-git/project-git-change-service'
@@ -242,16 +255,31 @@ import { installTesseractOCRBackend } from '@main/lib/content-fetch/pdf/tesserac
 import { installContentFetchCachePersistence } from '@main/lib/content-fetch/cache-bootstrap'
 import {
   emitAgentAuthChanged,
+  getAgentAuthStatuses,
   onAgentAuthChanged,
   registerAgentAuthIpcHandlers,
 } from '@main/lib/agent-auth/agent-auth-service'
 import {
   handleWorkOSAuthCallbackUrl,
   isWorkOSAuthCallbackUrl,
+  passwordSignInToWorkOSAuth,
+  passwordSignUpToWorkOSAuth,
   registerWorkOSAuthIpcHandlers,
   registerWorkOSAuthProtocol,
   shouldHandleWorkOSAuthOpenUrlCallback,
+  signInToWorkOSAuth,
 } from '@main/lib/workos-auth'
+import type {
+  BrowserShellWorkOSAuthPasswordResult,
+  BrowserShellWorkOSAuthSession,
+} from '@shared/workos-auth/contracts'
+import { getWorkOSAuthUserDisplayName } from '@shared/workos-auth/user'
+import {
+  createMacNativeSettingsBridge,
+  type MacNativeSettingsBridge,
+  type NativeNuxAction,
+  type NativeNuxWindowData,
+} from '@main/features/settings/native-settings-bridge'
 import {
   BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
@@ -295,7 +323,9 @@ import {
 } from '@shared/chat/history-contracts'
 import { resolvePermissionReply } from '@main/lib/agent-runtime/permission-router'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
-import { prewarmPi } from '@main/lib/pi/pi-runner'
+import { savePiProviderApiKey } from '@main/lib/pi/pi-auth'
+import { prewarmPi, resetIdlePiSessions } from '@main/lib/pi/pi-runner'
+import { getPiInferenceProviderDefinition, type PiInferenceProviderId } from '@shared/pi/inference-providers'
 import { registerDisplayMediaForAllProfiles } from '@main/features/profiles/session/display-media'
 import { registerDevToolsHandlers } from '@main/features/devtools/devtools'
 import { registerExtensionsHandlers, loadPersistedExtensionsForAllProfiles } from '@main/features/browser-extensions/extensions'
@@ -308,7 +338,10 @@ import {
   createWindowForExtensionRequest,
   type ExtensionWindowCreateApi,
 } from '@main/features/browser-extensions/window-create'
-import { loadSolCoreExtensionForProfiles } from '@main/features/sol-core-surfaces/loader'
+import {
+  loadSolCoreExtensionForProfile,
+  loadSolCoreExtensionForProfiles,
+} from '@main/features/sol-core-surfaces/loader'
 import { loadStartupExtensionsForProfiles } from '@main/features/browser-extensions/startup-extension-loader'
 import {
   registerNewtabOverrideProfileRefreshHandlers,
@@ -380,6 +413,7 @@ import {
 import { buildBrowserUserAgent } from '@main/lib/browser-user-agent'
 import {
   configureProfileSettingsActions,
+  connectNativeSettingsAgent,
   openSettingsWindow,
   refreshSettingsWindow,
   shutdownSettingsRouter,
@@ -414,7 +448,9 @@ import {
   enableChromeInternalPagesForAllProfiles,
 } from '@main/features/profiles/import/create-or-import-profile'
 import { runChromeBrowserImportWizard } from '@main/features/profiles/import/browser-import-dialog'
+import { discoverBrowserImports } from '@main/features/profiles/import/browser-import-discovery'
 import {
+  type BrowserImportLaunchResult,
   runBrowserImportLaunch,
   type BrowserImportLaunchMode,
 } from '@main/features/profiles/import/browser-import-launch'
@@ -488,8 +524,17 @@ let appQuitRequested = false
 let appQuitCleanupStarted = false
 let appQuitCleanupCompleted = false
 let updateRestartWindowCloseGuarded = false
+let startupNativeNuxInProgress = false
 
 const APP_QUIT_CLEANUP_TIMEOUT_MS = 2_500
+const NATIVE_NUX_STARTUP_STATE_FILE = 'native-nux-startup-state.json'
+const NATIVE_NUX_STARTUP_STATE_VERSION = 1
+
+type NativeNuxStartupState = {
+  version?: number
+  startedAtMs?: number
+  completedAtMs?: number
+}
 
 initSentryMain()
 // Flushes fatal-signal-listener registrations the guard blocked during
@@ -501,6 +546,80 @@ installFatalSignalGuardSentryReporter()
 // Some sign-in risk systems reject the Electron product token after submit.
 app.userAgentFallback = buildBrowserUserAgent(app.userAgentFallback)
 configurePictureInPictureExperience()
+
+function nativeNuxStartupStatePath(): string {
+  return join(app.getPath('userData'), NATIVE_NUX_STARTUP_STATE_FILE)
+}
+
+function readNativeNuxStartupState(): NativeNuxStartupState | null {
+  try {
+    const path = nativeNuxStartupStatePath()
+    if (!existsSync(path)) return null
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as NativeNuxStartupState | null
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function nativeNuxStartupTimestamp(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+function hasStartedNativeNuxStartup(state = readNativeNuxStartupState()): boolean {
+  return (
+    state?.version === NATIVE_NUX_STARTUP_STATE_VERSION &&
+    nativeNuxStartupTimestamp(state.startedAtMs) !== null
+  )
+}
+
+function hasCompletedNativeNuxStartup(state = readNativeNuxStartupState()): boolean {
+  return (
+    state?.version === NATIVE_NUX_STARTUP_STATE_VERSION &&
+    nativeNuxStartupTimestamp(state.completedAtMs) !== null
+  )
+}
+
+function shouldPlayNativeNuxOnStartup(hasStoredProfilesBeforeBootstrap: boolean): boolean {
+  const state = readNativeNuxStartupState()
+  if (hasCompletedNativeNuxStartup(state)) return false
+  if (hasStartedNativeNuxStartup(state)) return true
+  return !hasStoredProfilesBeforeBootstrap
+}
+
+function writeNativeNuxStartupState(state: NativeNuxStartupState): void {
+  try {
+    writeJsonAtomic(
+      nativeNuxStartupStatePath(),
+      {
+        version: NATIVE_NUX_STARTUP_STATE_VERSION,
+        ...state,
+      },
+      { space: 2, trailingNewline: false },
+    )
+  } catch (error) {
+    console.warn('[browser-shell:nux] failed to persist startup NUX state:', error)
+  }
+}
+
+function markNativeNuxStartupStarted(): void {
+  const state = readNativeNuxStartupState()
+  if (hasCompletedNativeNuxStartup(state)) return
+  writeNativeNuxStartupState({
+    ...(state ?? {}),
+    startedAtMs: nativeNuxStartupTimestamp(state?.startedAtMs) ?? Date.now(),
+  })
+}
+
+function markNativeNuxStartupCompleted(): void {
+  const state = readNativeNuxStartupState()
+  writeNativeNuxStartupState({
+    ...(state ?? {}),
+    startedAtMs: nativeNuxStartupTimestamp(state?.startedAtMs) ?? Date.now(),
+    completedAtMs: Date.now(),
+  })
+}
 
 function resolveProfileId(profileId?: string): string {
   const explicitProfileId = profileId && !isPrivateBrowsingProfileId(profileId)
@@ -543,15 +662,20 @@ function extensionAccessAllowedForWindow(window: BrowserWindow | null): boolean 
   return profileAllowsExtensionAccess(profile)
 }
 
+function uniqueExtensionIds(extensionIds: readonly string[]): string[] {
+  return [...new Set(extensionIds
+    .map((entry) => String(entry || '').trim())
+    .filter(Boolean))]
+}
+
 function readIncognitoOptInExtensionIds(profile: OpenProfileWindowResult['profile'] | null): string[] {
   if (!profile || isPrivateBrowsingProfileId(profile.id)) return []
   const extensions = (session.fromPartition(profile.partition).extensions ?? {}) as IncognitoOptInExtensionApi
   if (!extensions.getAllIncognitoAccess) return []
   try {
-    return [...new Set(extensions.getAllIncognitoAccess()
+    return uniqueExtensionIds(extensions.getAllIncognitoAccess()
       .filter((entry) => entry?.enabled === true && typeof entry.extensionId === 'string')
-      .map((entry) => String(entry.extensionId || '').trim())
-      .filter(Boolean))]
+      .map((entry) => String(entry.extensionId || '').trim()))
   } catch (error) {
     console.warn('[browser-shell:private-browsing] failed to read incognito extension access', {
       profileId: profile.id,
@@ -559,6 +683,19 @@ function readIncognitoOptInExtensionIds(profile: OpenProfileWindowResult['profil
     })
     return []
   }
+}
+
+function privateAllowedExtensionIdsForIncognitoWindow(
+  incognitoOptInExtensionIds: readonly string[],
+): string[] {
+  return uniqueExtensionIds([SOL_CORE_EXTENSION_ID, ...incognitoOptInExtensionIds])
+}
+
+function incognitoOptInExtensionIdsForPrivateLoad(
+  incognitoOptInExtensionIds: readonly string[],
+): string[] {
+  return uniqueExtensionIds(incognitoOptInExtensionIds)
+    .filter((extensionId) => extensionId !== SOL_CORE_EXTENSION_ID)
 }
 
 async function loadIncognitoOptInExtensionsForPrivateProfile(
@@ -623,6 +760,9 @@ function handleSettingsPreferenceSideEffects(updates: Partial<NativeSettingsPref
     registerExtensionWindowCreateHandlers()
     broadcastProfilesUpdated()
   }
+  if ('addCoAuthorTrailer' in updates) {
+    resetIdlePiSessions()
+  }
 }
 
 function broadcastKeybindingsUpdated(): void {
@@ -631,6 +771,660 @@ function broadcastKeybindingsUpdated(): void {
     if (window.isDestroyed()) continue
     window.webContents.send(BROWSER_KEYBINDINGS_UPDATED_CHANNEL, snapshot)
   }
+}
+
+function resolveBrowserShellAssetPath(relativePath: string): string {
+  const packagedResourcesPath = (process as typeof process & { resourcesPath?: string }).resourcesPath
+  const assetsRoot = app.isPackaged
+    ? join(packagedResourcesPath ?? app.getAppPath(), 'assets')
+    : join(app.getAppPath(), 'assets')
+
+  return join(assetsRoot, relativePath)
+}
+
+function resolveNativeNuxDisplayFontPath(): string {
+  if (app.isPackaged) {
+    return resolveBrowserShellAssetPath('brand/fonts/atelia/atelia-regular.woff2')
+  }
+  return join(app.getAppPath(), '../packages/brand/src/fonts/atelia/atelia-regular.woff2')
+}
+
+function resolveNativeNuxOrnamentPath(relativePath: string): string {
+  if (app.isPackaged) {
+    return resolveBrowserShellAssetPath(join('brand/ornaments', relativePath))
+  }
+  return join(app.getAppPath(), '../packages/brand/src/assets/ornaments', relativePath)
+}
+
+function isAllowedNativeNuxExternalUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function nativeNuxAssets(): NonNullable<NativeNuxWindowData['assets']> {
+  return {
+    backdropImagePath: resolveBrowserShellAssetPath('settings/nux/ocean-waves-auth.png'),
+    textureImagePath: resolveBrowserShellAssetPath('settings/nux/cardboard-paper-texture.png'),
+    displayFontPath: resolveNativeNuxDisplayFontPath(),
+    cardOpeningFramePaths: Array.from({ length: 11 }, (_value, index) =>
+      resolveNativeNuxOrnamentPath(join('card-opening', `card_${String(index + 1).padStart(2, '0')}.png`)),
+    ),
+    postmarkLinesPath: resolveNativeNuxOrnamentPath('postmark-lines.png'),
+    vintageLetterPath: resolveNativeNuxOrnamentPath('vintage-letter.png'),
+    postcardBackPath: resolveNativeNuxOrnamentPath('sol-postcard-back.png'),
+    subscriptionHeroImagePath: resolveBrowserShellAssetPath('settings/nux/connect-agents-hero.png'),
+    defaultBrowserHeroImagePath: resolveBrowserShellAssetPath('settings/nux/default-browser-hero.png'),
+    stampPageBackgroundImagePath: resolveBrowserShellAssetPath('settings/nux/stamp_page_background.png'),
+  }
+}
+
+type NativeNuxStampImagePaths = Pick<
+  NonNullable<NativeNuxWindowData['assets']>,
+  'stampId' | 'stampDisplayName' | 'stampImagePath' | 'stampGrayImagePath' | 'stampColorImagePath'
+>
+
+async function downloadNativeNuxStampAsset(
+  asset: BrowserShellNuxStampAsset,
+  stampId: string,
+): Promise<string | undefined> {
+  const stampUrl = asset.url
+  if (stampUrl.startsWith('file://')) return fileURLToPath(stampUrl)
+  if (!/^https?:\/\//i.test(stampUrl)) return stampUrl || undefined
+
+  const response = await fetch(stampUrl, {
+    signal: AbortSignal.timeout(8_000),
+  })
+  if (!response.ok) return undefined
+
+  const bytes = Buffer.from(await response.arrayBuffer())
+  const hash = createHash('sha256').update(stampUrl).digest('hex').slice(0, 16)
+  const contentType = response.headers.get('content-type') ?? ''
+  const extension = contentType.includes('jpeg') || contentType.includes('jpg') ? 'jpg' : 'png'
+  const stampDir = join(app.getPath('userData'), 'nux-stamps')
+  mkdirSync(stampDir, { recursive: true })
+  const stampPath = join(stampDir, `${stampId}-${asset.variant}-${hash}.${extension}`)
+  writeFileSync(stampPath, bytes)
+  return stampPath
+}
+
+async function resolveNativeNuxStampImagePaths(options: { excludeId?: string } = {}): Promise<NativeNuxStampImagePaths | undefined> {
+  try {
+    const result = await getRandomStamp(options)
+    if (!result.success) return undefined
+
+    const [defaultStampPath, grayStampPath, colorStampPath] = await Promise.all([
+      downloadNativeNuxStampAsset(result.stamp.asset, result.stamp.id),
+      result.stamp.grayAsset ? downloadNativeNuxStampAsset(result.stamp.grayAsset, result.stamp.id) : undefined,
+      result.stamp.colorAsset ? downloadNativeNuxStampAsset(result.stamp.colorAsset, result.stamp.id) : undefined,
+    ])
+    const stampImagePath = colorStampPath ?? defaultStampPath ?? grayStampPath
+    if (!stampImagePath && !grayStampPath && !colorStampPath) return undefined
+
+    const paths: NativeNuxStampImagePaths = {
+      stampId: result.stamp.id,
+      stampDisplayName: result.stamp.displayName,
+      ...(stampImagePath ? { stampImagePath } : {}),
+      ...(grayStampPath ? { stampGrayImagePath: grayStampPath } : {}),
+      ...(colorStampPath ? { stampColorImagePath: colorStampPath } : {}),
+    }
+    return paths
+  } catch (error) {
+    console.warn('[browser-shell:nux] random stamp unavailable:', error)
+    return undefined
+  }
+}
+
+function hydrateNativeNuxStamp(bridge: MacNativeSettingsBridge): void {
+  void resolveNativeNuxStampImagePaths().then((stampImagePaths) => {
+    if (!stampImagePaths) return
+    bridge.updateNuxWindow({
+      assets: stampImagePaths,
+    })
+  })
+}
+
+async function rerollNativeNuxStamp(bridge: MacNativeSettingsBridge, excludeId?: string): Promise<void> {
+  const stampImagePaths = await resolveNativeNuxStampImagePaths({ excludeId })
+  if (!stampImagePaths) {
+    console.warn('[browser-shell:nux] reroll stamp unavailable')
+    return
+  }
+
+  const updated = bridge.updateNuxWindow({
+    phase: 'stamp',
+    assets: {
+      ...nativeNuxAssets(),
+      ...stampImagePaths,
+    },
+  })
+  if (updated) bridge.focusNuxWindow()
+}
+
+const NATIVE_NUX_BROWSER_IMPORT_DISCOVERY_PREWARM_DELAY_MS = 750
+let nativeNuxBrowserImportDiscoverySnapshot: DiscoverBrowserImportsResult | null = null
+let nativeNuxBrowserImportDiscoveryPromise: Promise<DiscoverBrowserImportsResult> | null = null
+let nativeNuxBrowserImportDiscoveryTimer: ReturnType<typeof setTimeout> | null = null
+
+function hasNativeNuxBrowserImportDiscoverySnapshot(): boolean {
+  return nativeNuxBrowserImportDiscoverySnapshot !== null
+}
+
+function startNativeNuxBrowserImportDiscovery(): Promise<DiscoverBrowserImportsResult> {
+  if (nativeNuxBrowserImportDiscoverySnapshot) {
+    return Promise.resolve(nativeNuxBrowserImportDiscoverySnapshot)
+  }
+  if (nativeNuxBrowserImportDiscoveryPromise) {
+    return nativeNuxBrowserImportDiscoveryPromise
+  }
+  if (nativeNuxBrowserImportDiscoveryTimer) {
+    clearTimeout(nativeNuxBrowserImportDiscoveryTimer)
+    nativeNuxBrowserImportDiscoveryTimer = null
+  }
+
+  nativeNuxBrowserImportDiscoveryPromise = new Promise<DiscoverBrowserImportsResult>((resolve, reject) => {
+    setTimeout(() => {
+      try {
+        resolve(discoverBrowserImports())
+      } catch (error) {
+        reject(error)
+      }
+    }, 0)
+  })
+    .then((discovery) => {
+      nativeNuxBrowserImportDiscoverySnapshot = discovery
+      return discovery
+    })
+    .catch((error) => {
+      nativeNuxBrowserImportDiscoveryPromise = null
+      throw error
+    })
+
+  return nativeNuxBrowserImportDiscoveryPromise
+}
+
+function scheduleNativeNuxBrowserImportDiscoveryPrewarm(): void {
+  if (
+    nativeNuxBrowserImportDiscoverySnapshot ||
+    nativeNuxBrowserImportDiscoveryPromise ||
+    nativeNuxBrowserImportDiscoveryTimer
+  ) {
+    return
+  }
+
+  nativeNuxBrowserImportDiscoveryTimer = setTimeout(() => {
+    nativeNuxBrowserImportDiscoveryTimer = null
+    void startNativeNuxBrowserImportDiscovery().catch((error) => {
+      console.warn('[browser-shell:nux] browser import discovery prewarm failed:', error)
+    })
+  }, NATIVE_NUX_BROWSER_IMPORT_DISCOVERY_PREWARM_DELAY_MS)
+}
+
+async function resolveNativeNuxBrowserImportDiscovery(): Promise<DiscoverBrowserImportsResult | undefined> {
+  try {
+    return await startNativeNuxBrowserImportDiscovery()
+  } catch (error) {
+    console.warn('[browser-shell:nux] browser import discovery unavailable:', error)
+    return undefined
+  }
+}
+
+function nativeNuxFirstName(session: BrowserShellWorkOSAuthSession): string {
+  const displayName = getWorkOSAuthUserDisplayName(session.user).trim()
+  if (!displayName) return 'there'
+  return displayName.split(/\s+/)[0]?.trim() || 'there'
+}
+
+function getNativeNuxPasswordAuthErrorMessage(
+  result: BrowserShellWorkOSAuthPasswordResult,
+  mode: 'signup' | 'signin',
+  email: string,
+): string {
+  if (result.success) return ''
+  if (result.reason === 'email-verification-required') {
+    return result.error || 'Check your email for the verification code to finish creating your account.'
+  }
+
+  const rawError = result.error.trim()
+  const lower = rawError.toLowerCase()
+  if (mode === 'signup') {
+    if (lower.includes('account already exists')) return rawError
+    if (lower.includes('invalid credentials')) {
+      return `An account already exists for ${email}. Sign in instead, or use the Google or GitHub button if that is how you created the account.`
+    }
+    if (lower.includes('stronger password') || lower.includes('password')) {
+      return rawError || 'Use a stronger password and try again.'
+    }
+    return rawError || 'Sol could not create that account. Check your details and try again.'
+  }
+
+  if (lower.includes('invalid credentials') || lower.includes('invalid email or password')) {
+    return 'That email and password do not match. Check your password, or use the provider you used to create the account.'
+  }
+
+  return rawError || 'Sol could not sign in with those credentials.'
+}
+
+function showNativeNuxWelcomeAfterAuth(
+  bridge: MacNativeSettingsBridge,
+  session: BrowserShellWorkOSAuthSession,
+): void {
+  scheduleNativeNuxBrowserImportDiscoveryPrewarm()
+  const updated = bridge.updateNuxWindow({
+    phase: 'welcome',
+    firstName: nativeNuxFirstName(session),
+    busy: false,
+  })
+  if (updated) {
+    bridge.focusNuxWindow()
+  }
+}
+
+function broadcastSettingsPreferencesUpdated(): void {
+  const payload = getSettingsPreferencesPayload()
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) {
+      window.webContents.send('settings-preferences-updated', payload)
+    }
+  }
+}
+
+function focusNativeNuxWindowAfterProviderConnection(bridge: MacNativeSettingsBridge): void {
+  bridge.focusNuxWindow()
+  setTimeout(() => {
+    bridge.focusNuxWindow()
+  }, 250)
+}
+
+function finishNativeNuxProviderConnection(providerId: PiInferenceProviderId): void {
+  updateNativeSettingsPreferences({ defaultInferenceProvider: providerId })
+  broadcastSettingsPreferencesUpdated()
+  resetIdlePiSessions()
+  emitAgentAuthChanged()
+
+  const bridge = createMacNativeSettingsBridge()
+  const updated = bridge.updateNuxWindow({
+    phase: 'default-browser',
+    assets: nativeNuxAssets(),
+  })
+  if (updated) {
+    focusNativeNuxWindowAfterProviderConnection(bridge)
+  }
+}
+
+async function showNativeNuxProviderConnectionError(
+  providerId: PiInferenceProviderId,
+  message?: string,
+): Promise<void> {
+  const provider = getPiInferenceProviderDefinition(providerId)
+  const bridge = createMacNativeSettingsBridge()
+  bridge.focusNuxWindow()
+  await dialog.showMessageBox(BrowserWindow.getFocusedWindow() ?? undefined, {
+    type: 'error',
+    message: `Could not connect ${provider.shortLabel}`,
+    detail: message || `Try connecting ${provider.shortLabel} again, or skip this step and add it later in Settings.`,
+    buttons: ['OK'],
+    defaultId: 0,
+    cancelId: 0,
+  })
+}
+
+let nativeNuxImportInFlight = false
+let nativeNuxAuthInFlight = false
+let nativeNuxPendingSubscriptionProvider: PiInferenceProviderId | null = null
+
+async function finishNativeNuxPendingSubscriptionProviderFromAuthChange(): Promise<void> {
+  const providerId = nativeNuxPendingSubscriptionProvider
+  if (!providerId) return
+
+  const statuses = await getAgentAuthStatuses()
+  if (nativeNuxPendingSubscriptionProvider !== providerId) return
+  if (statuses[providerId]?.connected !== true) return
+
+  nativeNuxPendingSubscriptionProvider = null
+  finishNativeNuxProviderConnection(providerId)
+}
+
+async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { type: 'auth-password' }>): Promise<void> {
+  const bridge = createMacNativeSettingsBridge()
+  if (nativeNuxAuthInFlight) return
+  nativeNuxAuthInFlight = true
+  bridge.updateNuxWindow({
+    phase: 'auth',
+    authMode: action.mode,
+    email: action.email,
+    busy: true,
+    error: '',
+  })
+
+  try {
+    const request = {
+      email: action.email,
+      password: action.password,
+    }
+    const result = action.mode === 'signup'
+      ? await passwordSignUpToWorkOSAuth(request)
+      : await passwordSignInToWorkOSAuth(request)
+
+    if (result.success) {
+      showNativeNuxWelcomeAfterAuth(bridge, result.session)
+      return
+    }
+
+    bridge.updateNuxWindow({
+      phase: 'auth',
+      authMode: action.mode,
+      email: action.email,
+      busy: false,
+      error: getNativeNuxPasswordAuthErrorMessage(result, action.mode, action.email),
+    })
+  } catch (error) {
+    bridge.updateNuxWindow({
+      phase: 'auth',
+      authMode: action.mode,
+      email: action.email,
+      busy: false,
+      error: error instanceof Error ? error.message : 'Sol could not finish that sign in.',
+    })
+  } finally {
+    nativeNuxAuthInFlight = false
+  }
+}
+
+async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type: 'auth-oauth' }>): Promise<void> {
+  const bridge = createMacNativeSettingsBridge()
+  if (nativeNuxAuthInFlight) return
+  nativeNuxAuthInFlight = true
+  bridge.updateNuxWindow({
+    phase: 'auth',
+    authMode: action.mode,
+    email: action.email ?? '',
+    busy: true,
+    error: '',
+  })
+
+  try {
+    const result = await signInToWorkOSAuth(
+      {
+        provider: action.provider,
+        loginHint: action.email?.trim() || undefined,
+        screenHint: action.mode === 'signin' ? 'sign-in' : 'sign-up',
+      },
+      {
+        focusFirstWindowOnCallback: false,
+      },
+    )
+    if (result.success && result.session) {
+      showNativeNuxWelcomeAfterAuth(bridge, result.session)
+      return
+    }
+
+    bridge.updateNuxWindow({
+      phase: 'auth',
+      authMode: action.mode,
+      email: action.email ?? '',
+      busy: false,
+      error: result.success
+        ? 'Finish sign in in the browser window to continue.'
+        : result.error,
+    })
+  } catch (error) {
+    bridge.updateNuxWindow({
+      phase: 'auth',
+      authMode: action.mode,
+      email: action.email ?? '',
+      busy: false,
+      error: error instanceof Error ? error.message : 'Sol could not open that sign in.',
+    })
+  } finally {
+    nativeNuxAuthInFlight = false
+  }
+}
+
+async function handleNativeNuxApiKeyConnect(action: Extract<NativeNuxAction, { type: 'connect-api-key' }>): Promise<void> {
+  try {
+    const authPath = await savePiProviderApiKey(action.provider, action.apiKey)
+    console.info('[browser-shell:nux] API key provider connected', {
+      providerId: action.provider,
+      authPath,
+    })
+    finishNativeNuxProviderConnection(action.provider)
+  } catch (error) {
+    await showNativeNuxProviderConnectionError(
+      action.provider,
+      error instanceof Error ? error.message : String(error),
+    )
+  }
+}
+
+function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { type: 'connect-subscription' }>): void {
+  const bridge = createMacNativeSettingsBridge()
+  nativeNuxPendingSubscriptionProvider = action.provider
+  void connectNativeSettingsAgent(action.provider, {
+    suppressInstructionDialog: true,
+    suppressResultDialog: true,
+    openDeviceCodeInBrowser: false,
+    onDeviceCode: (info) => {
+      const updated = bridge.updateNuxWindow({
+        phase: 'subscription',
+        subscriptionDeviceCode: info.userCode,
+        subscriptionDeviceCodeUrl: info.verificationUri,
+        subscriptionDeviceCodeProvider: action.provider,
+        assets: nativeNuxAssets(),
+      })
+      if (updated) bridge.focusNuxWindow()
+    },
+  }).then((result) => {
+    if (result.ok) {
+      if (nativeNuxPendingSubscriptionProvider === action.provider) {
+        nativeNuxPendingSubscriptionProvider = null
+        finishNativeNuxProviderConnection(action.provider)
+      }
+      return
+    }
+    if (nativeNuxPendingSubscriptionProvider === action.provider) {
+      nativeNuxPendingSubscriptionProvider = null
+    }
+    if (!result.canceled) {
+      void showNativeNuxProviderConnectionError(action.provider, result.message)
+    }
+  }).catch((error) => {
+    if (nativeNuxPendingSubscriptionProvider === action.provider) {
+      nativeNuxPendingSubscriptionProvider = null
+    }
+    void showNativeNuxProviderConnectionError(
+      action.provider,
+      error instanceof Error ? error.message : String(error),
+    )
+  })
+}
+
+async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
+  const bridge = createMacNativeSettingsBridge()
+  if (action.type === 'start-auth') {
+    scheduleNativeNuxBrowserImportDiscoveryPrewarm()
+    bridge.updateNuxWindow({
+      phase: 'auth',
+      authMode: 'signup',
+      busy: false,
+      error: '',
+    })
+    return
+  }
+
+  if (action.type === 'auth-password') {
+    await handleNativeNuxPasswordAuth(action)
+    return
+  }
+
+  if (action.type === 'auth-oauth') {
+    await handleNativeNuxOAuthAuth(action)
+    return
+  }
+
+  if (action.type === 'start-import') {
+    if (nativeNuxImportInFlight) return
+    nativeNuxImportInFlight = true
+    try {
+      const discoveryIsReady = hasNativeNuxBrowserImportDiscoverySnapshot()
+      const updated = discoveryIsReady
+        ? true
+        : bridge.updateNuxWindow({
+            phase: 'import',
+            assets: nativeNuxAssets(),
+          })
+      const focused = bridge.focusNuxWindow()
+      if (!updated || !focused) {
+        console.warn('[browser-shell:nux] import skipped because the native NUX host is unavailable')
+        return
+      }
+      const discovered = await resolveNativeNuxBrowserImportDiscovery()
+      await importFromAnotherBrowser({
+        mode: 'nux',
+        ...(discovered ? { discovered } : {}),
+      })
+      bridge.updateNuxWindow({
+        phase: 'subscription',
+        assets: nativeNuxAssets(),
+      })
+    } finally {
+      nativeNuxImportInFlight = false
+    }
+    return
+  }
+
+  if (action.type === 'connect-subscription') {
+    handleNativeNuxSubscriptionConnect(action)
+    return
+  }
+
+  if (action.type === 'connect-api-key') {
+    await handleNativeNuxApiKeyConnect(action)
+    return
+  }
+
+  if (action.type === 'open-device-code-url') {
+    if (!isAllowedNativeNuxExternalUrl(action.url)) {
+      console.warn('[browser-shell:nux] refusing to open non-HTTPS device-code URL', {
+        url: action.url,
+      })
+      return
+    }
+    await shell.openExternal(action.url)
+    return
+  }
+
+  if (action.type === 'reroll-stamp') {
+    await rerollNativeNuxStamp(bridge, action.stampId)
+    return
+  }
+
+  if (action.type === 'set-default-browser') {
+    setDefaultBrowser()
+    refreshApplicationMenu()
+    const updated = bridge.updateNuxWindow({
+      phase: 'stamp',
+      assets: nativeNuxAssets(),
+    })
+    if (updated) bridge.focusNuxWindow()
+    return
+  }
+
+  if (action.type === 'close') {
+    bridge.closeNuxWindow()
+  }
+}
+
+function replayNuxFromDevMenu(section: DevNuxReplaySection = 'splash'): void {
+  const bridge = createMacNativeSettingsBridge()
+  const opened = bridge.showNuxWindow(
+    {
+      phase: section,
+      firstName: 'there',
+      assets: nativeNuxAssets(),
+    },
+    {
+      onAction: (action) => {
+        void handleNativeNuxAction(action)
+      },
+    },
+  )
+  if (!opened) {
+    console.warn('[browser-shell:nux] native replay window unavailable')
+    return
+  }
+  bridge.focusNuxWindow()
+  if (section !== 'import') {
+    hydrateNativeNuxStamp(bridge)
+    scheduleNativeNuxBrowserImportDiscoveryPrewarm()
+  }
+  if (section === 'import') {
+    void handleNativeNuxAction({ type: 'start-import' })
+  }
+}
+
+async function playStartupNativeNux(): Promise<boolean> {
+  const bridge = createMacNativeSettingsBridge()
+  if (!bridge.isAvailable()) {
+    console.warn('[browser-shell:nux] startup NUX skipped because the native host is unavailable')
+    return false
+  }
+
+  markNativeNuxStartupStarted()
+  startupNativeNuxInProgress = true
+  return new Promise<boolean>((resolve) => {
+    let settled = false
+    const finish = (completed: boolean): void => {
+      if (settled) return
+      settled = true
+      startupNativeNuxInProgress = false
+      if (completed) markNativeNuxStartupCompleted()
+      resolve(completed)
+    }
+
+    const opened = bridge.showNuxWindow(
+      {
+        phase: 'splash',
+        firstName: 'there',
+        assets: nativeNuxAssets(),
+      },
+      {
+        onAction: (action) => {
+          void handleNativeNuxAction(action)
+        },
+        onClose: () => finish(true),
+      },
+    )
+    if (!opened) {
+      console.warn('[browser-shell:nux] startup NUX skipped because the native window did not open')
+      finish(false)
+      return
+    }
+
+    bridge.focusNuxWindow()
+    hydrateNativeNuxStamp(bridge)
+    scheduleNativeNuxBrowserImportDiscoveryPrewarm()
+  })
+}
+
+async function restoreStartupNuxOrInitialBrowserWindows(
+  hasStoredProfilesBeforeBootstrap: boolean,
+): Promise<void> {
+  if (shouldPlayNativeNuxOnStartup(hasStoredProfilesBeforeBootstrap)) {
+    startupDebug('main:startup-nux:start', {
+      hasStoredProfilesBeforeBootstrap,
+    })
+    const completed = await playStartupNativeNux()
+    startupDebug('main:startup-nux:end', {
+      completed,
+      windowCount: BrowserWindow.getAllWindows().length,
+    })
+  }
+
+  await restoreInitialBrowserWindows()
 }
 
 function refreshApplicationMenu(): void {
@@ -686,6 +1480,7 @@ function refreshApplicationMenu(): void {
         }
         refreshApplicationMenu()
       },
+      replayNux: replayNuxFromDevMenu,
     },
   })
 }
@@ -1291,12 +2086,14 @@ async function openPrivateBrowsingWindow(
   try {
     const sourceProfileId = resolveProfileId()
     const sourceProfile = profileRegistry.getProfile(sourceProfileId)
-    const privateAllowedExtensionIds = readIncognitoOptInExtensionIds(sourceProfile)
+    const incognitoOptInExtensionIds = readIncognitoOptInExtensionIds(sourceProfile)
+    const privateAllowedExtensionIds = privateAllowedExtensionIdsForIncognitoWindow(incognitoOptInExtensionIds)
     const profile = createPrivateBrowsingProfile({ privateAllowedExtensionIds })
+    await loadSolCoreExtensionForProfile(profile)
     await loadIncognitoOptInExtensionsForPrivateProfile(
       sourceProfile,
       profile,
-      privateAllowedExtensionIds,
+      incognitoOptInExtensionIdsForPrivateLoad(incognitoOptInExtensionIds),
     )
     let registered = false
     const window = createBrowserWindow({
@@ -1678,11 +2475,18 @@ async function confirmInstallExtension(
   return showExtensionInstallDialog(sourceWindow, request, appName)
 }
 
-async function importFromAnotherBrowser(options: { mode: BrowserImportLaunchMode }): Promise<void> {
+async function importFromAnotherBrowser(options: {
+  mode: BrowserImportLaunchMode
+  discovered?: DiscoverBrowserImportsResult
+}): Promise<BrowserImportLaunchResult | null> {
   const focusedWindow = BrowserWindow.getFocusedWindow()
   try {
-    await runBrowserImportLaunch(options, {
-      runBrowserImportWizard: runChromeBrowserImportWizard,
+    return await runBrowserImportLaunch(options, {
+      runBrowserImportWizard: () =>
+        runChromeBrowserImportWizard({
+          presentationMode: options.mode === 'nux' ? 'nux' : 'standalone',
+          ...(options.discovered ? { discovered: options.discovered } : {}),
+        }),
       setDefaultProfile: (profileId) => {
         profileRegistry.setDefaultProfile(profileId)
       },
@@ -1703,6 +2507,7 @@ async function importFromAnotherBrowser(options: { mode: BrowserImportLaunchMode
       message: 'Unable to import from another browser',
       detail: error instanceof Error ? error.message : 'Please try again.',
     })
+    return null
   }
 }
 
@@ -1897,6 +2702,9 @@ function registerSettingsHandlers(): void {
 }
 
 const BROWSER_SHELL_DEBUG_LOG_PORT = Number(process.env.SOL_DEBUG_LOG_PORT || 0)
+const CHAT_SEND_DEBUG_ENABLED =
+  process.env.SOL_CHAT_DEBUG === '1' ||
+  process.env.SOL_CHAT_SEND_DEBUG === '1'
 
 let workOSAuthRoutingReady = false
 const pendingWorkOSAuthCallbackUrls: string[] = []
@@ -1913,15 +2721,20 @@ function recordBrowserShellDebugLog(payload: BrowserShellDebugLogPayload): void 
   }
   browserShellDebugLogEvents.push(entry)
   if (browserShellDebugLogEvents.length > 1000) browserShellDebugLogEvents.shift()
+  if (payload.runId.startsWith('omnibox-keyword-label')) {
+    console.log('[browser-shell:omnibar-keyword-debug]', JSON.stringify(entry))
+  }
 }
 
 function recordChatSendDebugEvent(event: string, detail: Record<string, unknown> = {}): void {
+  if (!CHAT_SEND_DEBUG_ENABLED) return
   console.info('[browser-shell:chat-send-debug]', event, detail)
 }
 
 function summarizeChatTurnStartRequest(request: BrowserShellChatTurnStartRequest): Record<string, unknown> {
   const messages = request.request.messages ?? []
   const lastMessage = messages[messages.length - 1]
+  const attachments = (request.request as { attachments?: unknown; imageAttachments?: unknown })
   const lastTextLength = (lastMessage?.parts ?? []).reduce((total, part) => {
     if (!part || typeof part !== 'object') return total
     const typed = part as { type?: unknown; text?: unknown }
@@ -1942,6 +2755,8 @@ function summarizeChatTurnStartRequest(request: BrowserShellChatTurnStartRequest
     messageCount: messages.length,
     lastRole: lastMessage?.role ?? null,
     lastTextLength,
+    attachmentCount: Array.isArray(attachments.attachments) ? attachments.attachments.length : 0,
+    imageAttachmentCount: Array.isArray(attachments.imageAttachments) ? attachments.imageAttachments.length : 0,
   }
 }
 
@@ -2246,8 +3061,19 @@ function startBrowserShellDebugLogServer(): void {
     })
     response.end(payload)
   })
+  browserShellDebugLogServer.on('listening', () => {
+    console.info('[browser-shell:debug-log] listening', {
+      port: BROWSER_SHELL_DEBUG_LOG_PORT,
+    })
+  })
+  browserShellDebugLogServer.on('error', (error) => {
+    console.warn('[browser-shell:debug-log] failed to listen', {
+      port: BROWSER_SHELL_DEBUG_LOG_PORT,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    browserShellDebugLogServer = null
+  })
   browserShellDebugLogServer.listen(BROWSER_SHELL_DEBUG_LOG_PORT, '127.0.0.1')
-  browserShellDebugLogServer.on('error', () => {})
 }
 
 function registerPwaHandlers(): void {
@@ -2325,9 +3151,11 @@ app.whenReady().then(async () => {
   })
   setDevelopmentDockIcon()
   setTelemetrySink(createSentryContentFetchTelemetrySink())
+  const hasStoredProfilesBeforeBootstrap = profileRegistry.listProfiles().length > 0
   ensureDefaultProfile(profileRegistry)
   enableChromeInternalPagesForAllProfiles(profileRegistry)
   startupDebug('main:profiles-and-internal-pages-prep', {
+    hasStoredProfilesBeforeBootstrap,
     profileCount: profileRegistry.listProfiles().length,
   })
   await registerDownloadsForAllProfiles(profileRegistry)
@@ -2356,7 +3184,7 @@ app.whenReady().then(async () => {
   await loadStartupExtensionsForProfiles(profileRegistry.listProfiles())
   startupDebug('main:startup-extensions-loaded')
 
-  syncSentryUser()
+  void syncSentryUser()
   emitAgentAuthChanged()
   setupBrowserShellAutoUpdater({
     beforeInstall: prepareUpdateRestartBrowserRestore,
@@ -2365,6 +3193,9 @@ app.whenReady().then(async () => {
   onAgentAuthChanged(() => {
     refreshSettingsWindow({
       profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+    })
+    void finishNativeNuxPendingSubscriptionProviderFromAuthChange().catch((error) => {
+      console.warn('[browser-shell:nux] failed to finish pending provider connection:', error)
     })
   })
   configureProfileSettingsActions({
@@ -2388,6 +3219,7 @@ app.whenReady().then(async () => {
   registerDefaultBrowserHandlers()
   registerWorkOSAuthIpcHandlers({
     onChanged: () => {
+      void syncSentryUser()
       refreshSettingsWindow({
         profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
       })
@@ -2600,11 +3432,13 @@ app.whenReady().then(async () => {
         return { success: false, paths: [] }
       }
 
+      const attachments = await createChatFileAttachmentsFromPaths(result.filePaths)
       const imageAttachments = await createChatImageAttachmentsFromPaths(result.filePaths)
 
       return {
         success: true,
         paths: result.filePaths,
+        ...(attachments.length ? { attachments } : {}),
         ...(imageAttachments.length ? { imageAttachments } : {}),
       }
     },
@@ -2824,7 +3658,7 @@ app.whenReady().then(async () => {
     windowCount: BrowserWindow.getAllWindows().length,
   })
   try {
-    await restoreInitialBrowserWindows()
+    await restoreStartupNuxOrInitialBrowserWindows(hasStoredProfilesBeforeBootstrap)
   } finally {
     // Even if restoring prior windows fails, mark routing ready and drain any queued
     // default-browser URLs so the handoff never stalls silently for the whole session.
@@ -2838,6 +3672,10 @@ app.whenReady().then(async () => {
     startupDebug('main:app-activate', {
       windowCount: BrowserWindow.getAllWindows().length,
     })
+    if (startupNativeNuxInProgress) {
+      createMacNativeSettingsBridge().focusNuxWindow()
+      return
+    }
     if (BrowserWindow.getAllWindows().length === 0) {
       createAndRegisterManagedWindow()
     }

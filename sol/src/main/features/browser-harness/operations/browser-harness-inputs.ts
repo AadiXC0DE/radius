@@ -73,6 +73,12 @@ export type BrowserHarnessClaimTabInput = {
   url?: string
 }
 
+function parseOptionalAgentGroupTitle(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const title = value.trim().replace(/\s+/g, ' ').slice(0, 80)
+  return title ? title : undefined
+}
+
 export type BrowserHarnessDomNodeInput = {
   nodeId: string
 }
@@ -114,25 +120,30 @@ export type BrowserHarnessFindElementsInput = {
   timeoutMs: number
 }
 
-export function parseBrowserRunInput(input: unknown): { code: string; timeoutMs: number } {
+export function parseBrowserRunInput(input: unknown): { code: string; timeoutMs: number; groupTitle?: string } {
   if (!input || typeof input !== 'object') {
     throw new Error('browser_run expects an object input with a code string.')
   }
-  const candidate = input as { code?: unknown; timeoutMs?: unknown }
+  const candidate = input as { code?: unknown; timeoutMs?: unknown; groupTitle?: unknown }
   if (typeof candidate.code !== 'string' || candidate.code.trim().length === 0) {
     throw new Error('browser_run expects a non-empty code string.')
   }
   const timeoutMs = typeof candidate.timeoutMs === 'number' && Number.isFinite(candidate.timeoutMs)
     ? Math.max(1_000, Math.min(candidate.timeoutMs, BROWSER_RUN_TIMEOUT_MS))
     : BROWSER_RUN_TIMEOUT_MS
-  return { code: candidate.code, timeoutMs }
+  const groupTitle = parseOptionalAgentGroupTitle(candidate.groupTitle)
+  return {
+    code: candidate.code,
+    timeoutMs,
+    ...(groupTitle ? { groupTitle } : {}),
+  }
 }
 
-export function parseBrowserNavigateInput(input: unknown): { url: string; timeoutMs: number } {
+export function parseBrowserNavigateInput(input: unknown): { url: string; timeoutMs: number; groupTitle?: string } {
   const candidate = typeof input === 'string'
     ? { url: input }
     : input && typeof input === 'object'
-      ? input as { url?: unknown; timeoutMs?: unknown }
+      ? input as { url?: unknown; timeoutMs?: unknown; groupTitle?: unknown }
       : null
 
   if (!candidate || typeof candidate.url !== 'string' || candidate.url.trim().length === 0) {
@@ -165,7 +176,12 @@ export function parseBrowserNavigateInput(input: unknown): { url: string; timeou
   const timeoutMs = typeof candidate.timeoutMs === 'number' && Number.isFinite(candidate.timeoutMs)
     ? Math.max(1_000, Math.min(candidate.timeoutMs, BROWSER_NAVIGATE_TIMEOUT_MS))
     : BROWSER_NAVIGATE_TIMEOUT_MS
-  return { url: resolveInternalPageAlias(url), timeoutMs }
+  const groupTitle = parseOptionalAgentGroupTitle(candidate.groupTitle)
+  return {
+    url: resolveInternalPageAlias(url),
+    timeoutMs,
+    ...(groupTitle ? { groupTitle } : {}),
+  }
 }
 
 export function parseFigmaCopySvgInput(input: unknown): { nodeUrl: string | null; savePath: string | null } {

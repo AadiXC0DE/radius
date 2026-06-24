@@ -18,6 +18,7 @@ type BrowserShellSuggestionMenuProps<TItem> = Pick<SuggestionProps<TItem>, 'item
   heading: string
   emptyLabel: string
   getRow: (item: TItem) => BrowserShellSuggestionMenuRow
+  onSelectedItemChange?: (item: TItem | null) => void
 }
 
 const MENU_GAP_PX = 8
@@ -29,10 +30,18 @@ function BrowserShellSuggestionMenuInner<TItem>(
   props: BrowserShellSuggestionMenuProps<TItem>,
   ref: React.ForwardedRef<BrowserShellSuggestionMenuRef>,
 ) {
-  const { command, emptyLabel, getRow, heading, items } = props
+  const { command, emptyLabel, getRow, heading, items, onSelectedItemChange } = props
   const [selectedIndex, setSelectedIndex] = React.useState(0)
   const itemRefs = React.useRef<(HTMLButtonElement | null)[]>([])
   const itemCount = items.length
+  const normalizedSelectedIndex = itemCount ? Math.min(selectedIndex, itemCount - 1) : 0
+
+  const emitSelectedItemChange = React.useCallback(
+    (index: number) => {
+      onSelectedItemChange?.(itemCount ? items[index] ?? items[0] ?? null : null)
+    },
+    [itemCount, items, onSelectedItemChange],
+  )
 
   const selectItem = React.useCallback(
     (index: number) => {
@@ -42,21 +51,15 @@ function BrowserShellSuggestionMenuInner<TItem>(
     [command, items],
   )
 
-  React.useEffect(() => {
-    setSelectedIndex(0)
-  }, [items])
-
-  React.useEffect(() => {
-    itemRefs.current[selectedIndex]?.scrollIntoView({ block: 'nearest' })
-  }, [selectedIndex])
-
-  React.useImperativeHandle(ref, () => ({
-    onKeyDown: ({ event }: { event: KeyboardEvent }) => {
+  const handleMenuKeyDown = React.useCallback(
+    (event: KeyboardEvent): boolean => {
       if (event.key === 'ArrowUp') {
         event.preventDefault()
         event.stopPropagation()
         if (itemCount) {
-          setSelectedIndex((selectedIndex + itemCount - 1) % itemCount)
+          const nextIndex = (normalizedSelectedIndex + itemCount - 1) % itemCount
+          setSelectedIndex(nextIndex)
+          emitSelectedItemChange(nextIndex)
         }
         return true
       }
@@ -65,7 +68,9 @@ function BrowserShellSuggestionMenuInner<TItem>(
         event.preventDefault()
         event.stopPropagation()
         if (itemCount) {
-          setSelectedIndex((selectedIndex + 1) % itemCount)
+          const nextIndex = (normalizedSelectedIndex + 1) % itemCount
+          setSelectedIndex(nextIndex)
+          emitSelectedItemChange(nextIndex)
         }
         return true
       }
@@ -73,13 +78,26 @@ function BrowserShellSuggestionMenuInner<TItem>(
       if (event.key === 'Enter' || event.key === 'Tab') {
         event.preventDefault()
         event.stopPropagation()
-        selectItem(selectedIndex)
+        selectItem(normalizedSelectedIndex)
         return true
       }
 
       return false
     },
-  }), [itemCount, selectItem, selectedIndex])
+    [emitSelectedItemChange, itemCount, normalizedSelectedIndex, selectItem],
+  )
+
+  React.useEffect(() => {
+    setSelectedIndex(0)
+  }, [items])
+
+  React.useEffect(() => {
+    itemRefs.current[normalizedSelectedIndex]?.scrollIntoView({ block: 'nearest' })
+  }, [normalizedSelectedIndex])
+
+  React.useImperativeHandle(ref, () => ({
+    onKeyDown: ({ event }: { event: KeyboardEvent }) => handleMenuKeyDown(event),
+  }), [handleMenuKeyDown])
 
   return (
     <div
@@ -98,7 +116,7 @@ function BrowserShellSuggestionMenuInner<TItem>(
         >
           {itemCount ? (
             items.map((item, index) => {
-              const isSelected = index === selectedIndex
+              const isSelected = index === normalizedSelectedIndex
               const row = getRow(item)
               return (
                 <button
@@ -110,7 +128,10 @@ function BrowserShellSuggestionMenuInner<TItem>(
                   role="option"
                   aria-selected={isSelected}
                   onClick={() => selectItem(index)}
-                  onMouseEnter={() => setSelectedIndex(index)}
+                  onMouseEnter={() => {
+                    setSelectedIndex(index)
+                    emitSelectedItemChange(index)
+                  }}
                   className={`browser-shell-skill-menu-item${isSelected ? ' is-selected' : ''}`}
                 >
                   <span className="browser-shell-skill-menu-icon" aria-hidden="true">

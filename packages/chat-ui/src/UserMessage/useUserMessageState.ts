@@ -61,12 +61,16 @@ const EMPTY_ATTACHMENT_FEATURE: UserMessageAttachmentsFeature = {
 function fallbackExistingAttachmentMetadata(attachment: ExistingAttachmentEntry): ChatAttachment {
   return {
     id: attachment.id,
+    ...(attachment.attachmentKind ? { attachmentKind: attachment.attachmentKind } : {}),
+    ...(attachment.source ? { source: attachment.source } : {}),
     originalName: attachment.originalName,
     ...(attachment.absolutePath ? { absolutePath: attachment.absolutePath } : {}),
     ...(attachment.relativePath ? { relativePath: attachment.relativePath } : {}),
+    ...(attachment.materializedPath ? { materializedPath: attachment.materializedPath } : {}),
     ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
     ...(typeof attachment.size === 'number' ? { size: attachment.size } : {}),
     ...(typeof attachment.createdAt === 'number' ? { createdAt: attachment.createdAt } : {}),
+    ...(attachment.extraction ? { extraction: attachment.extraction } : {}),
     ...(attachment.dataUrl ? { dataUrl: attachment.dataUrl } : {}),
   }
 }
@@ -75,6 +79,7 @@ function fallbackNewAttachmentMetadata(attachment: AttachedImageLike): ChatAttac
   return {
     ...attachment.metadata,
     id: attachment.metadata?.id ?? attachment.id,
+    attachmentKind: attachment.metadata?.attachmentKind ?? attachment.attachmentKind,
     originalName: attachment.metadata?.originalName ?? attachment.originalName,
     ...(attachment.absolutePath ? { absolutePath: attachment.absolutePath } : {}),
     ...(attachment.relativePath ? { relativePath: attachment.relativePath } : {}),
@@ -291,7 +296,9 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
         provider,
         existingAttachments: existingAttachmentsState,
         removedExistingAttachmentIds,
-        newAttachments: attachmentsFeature.attachments.map((a) => a.file),
+        newAttachments: attachmentsFeature.attachments
+          .map((a) => a.file)
+          .filter((file): file is File => Boolean(file)),
       })
     } else {
       editingStateContext.setEditingState(messageKey, null)
@@ -804,7 +811,7 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
 
       const attachmentNote = attachmentMetadata.length
         ? [
-            `Attached image${attachmentMetadata.length > 1 ? 's' : ''}:`,
+            `Attached file${attachmentMetadata.length > 1 ? 's' : ''}:`,
             ...attachmentMetadata.map(
               (attachment, index) => `${index + 1}. ${attachment.absolutePath ?? attachment.originalName}`,
             ),
@@ -821,7 +828,12 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
 
       const metadataPayload: ResubmitMessageMetadata = {}
       if (messageHTML) metadataPayload.htmlContent = messageHTML
-      if (attachmentMetadata.length) metadataPayload.imageAttachments = attachmentMetadata
+      if (attachmentMetadata.length) {
+        metadataPayload.attachments = attachmentMetadata
+        metadataPayload.imageAttachments = attachmentMetadata.filter((attachment) =>
+          attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/'),
+        )
+      }
       if (pageReferences && pageReferences.length > 0) {
         metadataPayload.pageReferences = pageReferences as PageReferenceLike[]
       }
@@ -836,15 +848,24 @@ export const useUserMessageState = (props: UserMessageProps): UserMessageState =
         pageReferences && pageReferences.length > 0
           ? [
               ...fileMentions,
-              ...pageReferences.map((reference) => ({
+              ...pageReferences.map((reference): MentionContextDescriptor => ({
                 path: reference.path,
                 label: reference.label,
                 id: reference.id,
+                ...(reference.kind ? { kind: reference.kind } : {}),
+                ...(reference.tabId ? { tabId: reference.tabId } : {}),
+                ...(reference.url ? { url: reference.url } : {}),
+                ...(reference.favicon ? { favicon: reference.favicon } : {}),
               })),
             ]
           : fileMentions
       if (allMentionContexts.length) body.mentionContexts = allMentionContexts
-      if (attachmentMetadata.length) body.imageAttachments = attachmentMetadata
+      if (attachmentMetadata.length) {
+        body.attachments = attachmentMetadata
+        body.imageAttachments = attachmentMetadata.filter((attachment) =>
+          attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/'),
+        )
+      }
 
       const basePayload: Omit<ResubmitMessageRequest, 'action'> = {
         messageIndex: historyIndex,

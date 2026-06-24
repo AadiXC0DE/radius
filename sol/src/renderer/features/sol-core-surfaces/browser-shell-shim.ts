@@ -33,6 +33,13 @@ import {
   createCoronaLiveState,
 } from '@shared/sol-core-surfaces/corona-api'
 
+const CHAT_SEND_DEBUG_ENABLED =
+  import.meta.env?.VITE_INSPECTOR_CHAT_DEBUG === '1' ||
+  import.meta.env?.VITE_INSPECTOR_CHAT_SEND_DEBUG === '1'
+const PROJECT_GIT_DIFF_DEBUG_ENABLED =
+  import.meta.env?.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1' ||
+  import.meta.env?.VITE_INSPECTOR_PROJECT_GIT_DIFF_DEBUG === '1'
+
 type ContentViewPageLike = {
   postMessage(channel: string, payload?: unknown): void
   onMessage(channel: string, listener: (payload: unknown) => void): () => void
@@ -145,6 +152,7 @@ function onBrowserShortcutFromContentViewPage(
 }
 
 function logChatSendDebug(stage: string, detail: Record<string, unknown> = {}): void {
+  if (!CHAT_SEND_DEBUG_ENABLED) return
   console.info('[browser-shell:chat-send-debug]', stage, detail)
 }
 
@@ -175,6 +183,7 @@ function summarizeCoronaApiValue(value: unknown): Record<string, unknown> {
 }
 
 function logCoronaDiffDebug(event: string, detail: Record<string, unknown> = {}): void {
+  if (!PROJECT_GIT_DIFF_DEBUG_ENABLED) return
   const data = {
     href: window.location.href,
     hasContentViewPage: Boolean(window.contentViewPage),
@@ -558,6 +567,45 @@ function createRegistryActionDomain(
   ]))
 }
 
+function credentialSuggestionRequest(request: unknown): Record<string, unknown> {
+  const record = toRecord(request)
+  return {
+    tabId: record.tabId,
+    ...(record.reason === 'login' ? { reason: 'login' } : {}),
+  }
+}
+
+function credentialChoiceRequest(request: unknown): Record<string, unknown> {
+  const record = toRecord(request)
+  const suggestionId = typeof record.suggestionId === 'string'
+    ? record.suggestionId
+    : typeof record.id === 'string'
+      ? record.id
+      : undefined
+  return {
+    tabId: record.tabId,
+    ...(suggestionId ? { suggestionId } : {}),
+    ...(record.reason === 'login' ? { reason: 'login' } : {}),
+  }
+}
+
+function credentialFillRequest(request: unknown): Record<string, unknown> {
+  const record = toRecord(request)
+  const suggestionId = typeof record.suggestionId === 'string'
+    ? record.suggestionId
+    : typeof record.id === 'string'
+      ? record.id
+      : undefined
+  return {
+    tabId: record.tabId,
+    ...(suggestionId ? { suggestionId } : {}),
+    ...(typeof record.credentialRef === 'string' ? { credentialRef: record.credentialRef } : {}),
+    ...(typeof record.username === 'string' ? { username: record.username } : {}),
+    ...(record.fieldHint === 'username' || record.fieldHint === 'password' ? { fieldHint: record.fieldHint } : {}),
+    ...(record.submit === true ? { submit: true } : {}),
+  }
+}
+
 export function installSolCoreSurfaceBrowserShellShim(): void {
   const client = installCoronaBridgeClient()
   const runtimeState = createRegistryState<CoronaSurfaceState>(
@@ -757,6 +805,13 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
     removeSavedGroup: (request: unknown) => requestOne(client, 'tabs.removeSavedGroup', request),
   }
 
+  const credentials = {
+    getSuggestions: (request: unknown) =>
+      requestOne(client, 'credentials.getSuggestions', credentialSuggestionRequest(request)),
+    choose: (request: unknown) => requestOne(client, 'credentials.choose', credentialChoiceRequest(request)),
+    fill: (request: unknown) => requestOne(client, 'credentials.fill', credentialFillRequest(request)),
+  }
+
   const windows = {
     ...createRegistryState(client, 'windows', () => requestOne(client, 'windows.getSnapshot')),
     list: () => requestMany(client, 'windows.list'),
@@ -812,6 +867,7 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
     state,
     views,
     tabs,
+    credentials,
     windows,
     profiles,
     commands,

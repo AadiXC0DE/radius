@@ -40,6 +40,7 @@ import type {
   SolAgentHostImage,
 } from '@shared/agent-runtime/agent-host-contracts'
 import {
+  extractCurrentUserText,
   prepareBrowserShellTurn,
   type PreparedBrowserShellTurn,
 } from '@main/lib/pi/pi-prompt-builder'
@@ -68,6 +69,7 @@ type PiRuntimeSettings = {
   intelligenceLevel: PiCodexIntelligenceLevel
   speed: PiCodexSpeed
   chatMode: BrowserShellChatMode
+  addCoAuthorTrailer: boolean
 }
 
 interface RunOptions {
@@ -101,6 +103,7 @@ interface ActiveRun {
 const activeRuns = new Map<string, ActiveRun>()
 
 function parsePiRuntimeSettingsFromRuntime(runtime: BrowserShellRuntimeSelection): PiRuntimeSettings {
+  const preferences = getNativeSettingsPreferences()
   return {
     intelligenceLevel: parsePiCodexIntelligenceLevel(
       typeof runtime.intelligenceLevel === 'string'
@@ -113,10 +116,12 @@ function parsePiRuntimeSettingsFromRuntime(runtime: BrowserShellRuntimeSelection
         : PI_CODEX_DEFAULT_SPEED,
     ),
     chatMode: runtime.chatMode === 'plan' ? 'plan' : 'agent',
+    addCoAuthorTrailer: preferences.addCoAuthorTrailer,
   }
 }
 
 function parsePiRuntimeSettings(request: BrowserShellChatStartRequest): PiRuntimeSettings {
+  const preferences = getNativeSettingsPreferences()
   const requestExtras = request.request as {
     intelligenceLevel?: unknown
     speed?: unknown
@@ -141,6 +146,7 @@ function parsePiRuntimeSettings(request: BrowserShellChatStartRequest): PiRuntim
           : PI_CODEX_DEFAULT_SPEED,
     ),
     chatMode: request.context.runtime.chatMode === 'plan' ? 'plan' : 'agent',
+    addCoAuthorTrailer: preferences.addCoAuthorTrailer,
   }
 }
 
@@ -243,9 +249,10 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
 
     await resolveAttachmentContext(request)
     const browserHarness = toBrowserHarnessContext(request, opts.browserHarnessControlLease)
+    const currentUserText = extractCurrentUserText(request)
     const [preparedRequest, browserHarnessHint] = await Promise.all([
       prepareBrowserShellTurn(request, cwd),
-      buildBrowserHarnessPromptHint(browserHarness),
+      buildBrowserHarnessPromptHint(browserHarness, currentUserText),
     ])
     if (!preparedRequest) {
       sink.end({
@@ -259,6 +266,11 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
     if (preparedRequest.ignoredImageAttachmentCount > 0) {
       console.warn(
         `[browser-shell:pi] ignored ${preparedRequest.ignoredImageAttachmentCount} image attachment(s) with unsupported data.`,
+      )
+    }
+    if (preparedRequest.ignoredFileAttachmentCount > 0) {
+      console.warn(
+        `[browser-shell:pi] ignored ${preparedRequest.ignoredFileAttachmentCount} file attachment(s) with unsupported data.`,
       )
     }
 
@@ -284,6 +296,7 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
     }, {
       onEvent: (event, eventModelId) => {
         if (hideReasoningEvents && event.type === 'thinking') return
+
         sink.emitEvent(event, eventModelId)
       },
       onAuthFallback: (message) => {

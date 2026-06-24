@@ -10,6 +10,7 @@ import type { ResubmitAction } from './ConfirmResubmitDialog'
 
 export type ResubmitMessageMetadata = {
   htmlContent?: string
+  attachments?: ChatAttachment[]
   imageAttachments?: ChatAttachment[]
   pageReferences?: PageReferenceLike[]
   provider?: string
@@ -24,6 +25,7 @@ export type ResubmitMessageRequest = {
     model: string
     provider?: string
     mentionContexts?: MentionContextDescriptor[]
+    attachments?: ChatAttachment[]
     imageAttachments?: ChatAttachment[]
   }
   action: Exclude<ResubmitAction, 'cancel'>
@@ -36,6 +38,8 @@ export type ExistingAttachmentEntry = ChatAttachment & {
 export type PageReferenceLike = {
   id: string
   path: string
+  kind?: MentionContextDescriptor['kind']
+  tabId?: string
   workspacePath?: string
   label: string
   favicon?: string
@@ -44,9 +48,10 @@ export type PageReferenceLike = {
 
 export type AttachedImageLike = {
   id: string
-  file: File
-  previewUrl: string
+  file?: File
+  previewUrl?: string
   originalName: string
+  attachmentKind?: ChatAttachment['attachmentKind']
   status: 'pending' | 'ready' | 'error'
   absolutePath?: string
   relativePath?: string

@@ -59,7 +59,7 @@ export type ChatInputContextUsageFeature = {
 
 export type ChatInputAttachmentItem = {
   id: string
-  kind?: 'image' | 'page' | 'quote'
+  kind?: 'image' | 'file' | 'page' | 'quote'
   countsForSubmit?: boolean
   previewUrl?: string
   alt?: string
@@ -195,6 +195,7 @@ export type ChatInputQueueFeature = {
 
 export type ChatInputEditorFeature = {
   htmlValue?: string
+  onContentChange?: (content: { text: string; html: string }) => void
   onSendWithContent?: (content: { text: string; html: string }) => void
   onQueueWithContent?: (content: { text: string; html: string }) => void
   onSteerWithContent?: (content: { text: string; html: string }) => void

@@ -12,33 +12,59 @@
       }
     }
   }
-  NSInteger browserCount = [DictionaryValue(data, @"browserCount") respondsToSelector:@selector(integerValue)] ? [DictionaryValue(data, @"browserCount") integerValue] : (NSInteger)browserCards.count;
-  if (browserCount <= 0) browserCount = browserCards.count > 0 ? (NSInteger)browserCards.count : 1;
   NSString* passwordPromptImagePath = NativeString(DictionaryValue(data, @"passwordPromptImagePath"), @"");
   NSString* safariExportImagePath = NativeString(DictionaryValue(data, @"safariExportImagePath"), @"");
-  NSString* profileCountLabel = [NSString stringWithFormat:@"%ld profile%@", (long)profileCount, profileCount == 1 ? @"" : @"s"];
-  NSString* browserCountLabel = [NSString stringWithFormat:@"%ld browser%@", (long)browserCount, browserCount == 1 ? @"" : @"s"];
+  NSString* targetAppName = NativeString(DictionaryValue(data, @"targetAppName"), @"Sol");
+  NSString* presentationMode = NativeString(DictionaryValue(data, @"presentationMode"), @"standalone");
+  BOOL isNuxPresentation = [presentationMode isEqualToString:@"nux"];
+  BrowserImportRegisterDisplayFont();
 
-  const CGFloat panelWidth = 940.0;
-  const CGFloat panelHeight = 545.0;
+  const CGFloat importPanelWidth = 940.0;
+  const CGFloat importPanelHeight = 545.0;
+  const CGFloat panelWidth = importPanelWidth;
+  const CGFloat panelHeight = importPanelHeight;
   BrowserImportDialogHelper* dialogHelper = [[BrowserImportDialogHelper alloc] init];
-  NSPanel* panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, panelWidth, panelHeight)
-                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView
-                                                backing:NSBackingStoreBuffered
-                                                  defer:NO];
-  panel.titleVisibility = NSWindowTitleHidden;
-  panel.titlebarAppearsTransparent = YES;
-  panel.movableByWindowBackground = YES;
-  panel.delegate = dialogHelper;
-  panel.releasedWhenClosed = NO;
-  panel.opaque = YES;
-  panel.backgroundColor = NSColor.whiteColor;
+  NSPanel* panel = nil;
+  FlippedView* panelContent = nil;
+  BOOL isEmbeddedNuxPresentation = NO;
 
-  FlippedView* panelContent = [[FlippedView alloc] initWithFrame:panel.contentView.bounds];
-  panelContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  panelContent.wantsLayer = YES;
-  panelContent.layer.backgroundColor = NSColor.whiteColor.CGColor;
-  panel.contentView = panelContent;
+  if (isNuxPresentation && [[SolNuxWindowController sharedController] isVisible]) {
+    panelContent = [[SolNuxWindowController sharedController] installImportContentViewWithSize:NSMakeSize(importPanelWidth, importPanelHeight)
+                                                                                      delegate:dialogHelper];
+    panel = [SolNuxWindowController sharedController].panel;
+    isEmbeddedNuxPresentation = panelContent != nil && panel != nil;
+    dialogHelper.embeddedInNux = isEmbeddedNuxPresentation;
+  }
+
+  if (isNuxPresentation && !isEmbeddedNuxPresentation) {
+    return @{
+      @"confirmed" : @NO,
+      @"importPasswords" : @NO,
+      @"selectedBrowsers" : @[],
+      @"selectedProfileIds" : @[],
+      @"safariArchivePath" : @""
+    };
+  }
+  if (!panel || !panelContent) {
+    panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, panelWidth, panelHeight)
+                                       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView
+                                         backing:NSBackingStoreBuffered
+                                           defer:NO];
+    panel.titleVisibility = NSWindowTitleHidden;
+    panel.titlebarAppearsTransparent = YES;
+    panel.movableByWindowBackground = YES;
+    panel.delegate = dialogHelper;
+    panel.releasedWhenClosed = NO;
+    panel.opaque = YES;
+    panel.backgroundColor = NSColor.whiteColor;
+    panel.hasShadow = YES;
+
+    panelContent = [[FlippedView alloc] initWithFrame:panel.contentView.bounds];
+    panelContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    panel.contentView = panelContent;
+    panelContent.wantsLayer = YES;
+    panelContent.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  }
 
   FlippedView* sourceContent = [[FlippedView alloc] initWithFrame:panelContent.bounds];
   sourceContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -84,7 +110,10 @@
   CGFloat heroX = leftWidth;
   CGFloat heroWidth = NSWidth(sourceContent.bounds) - heroX;
   CGFloat heroHeight = NSHeight(sourceContent.bounds);
-  NSImage* brandHeroImage = AccountHeroAssetImage(@"brand-imagery.png");
+  NSImage* brandHeroImage = SettingsAssetImage(@"settings/browser-import/browser-import-source-hero.png");
+  if (!brandHeroImage) {
+    brandHeroImage = AccountHeroAssetImage(@"brand-imagery.png");
+  }
   if (brandHeroImage) {
     BrandImportHeroView* heroView = [[BrandImportHeroView alloc] initWithFrame:NSMakeRect(heroX, 0, heroWidth, heroHeight)
                                                                          image:brandHeroImage];
@@ -108,15 +137,16 @@
     [sourceContent addSubview:heroView];
   }
 
-  NSTextField* sourceTitle = [NSTextField labelWithString:@"Import now for a faster start"];
-  sourceTitle.font = [NSFont systemFontOfSize:26 weight:NSFontWeightSemibold];
-  sourceTitle.textColor = [NSColor labelColor];
+  NSTextField* sourceTitle = [NSTextField labelWithString:BrowserImportDisplayTitleText(@"Bring your workspace with you")];
+  sourceTitle.font = BrowserImportDisplayTitleFont(26.0, NSFontWeightSemibold);
+  sourceTitle.textColor = BrowserImportLightPrimaryTextColor();
   sourceTitle.frame = NSMakeRect(34, 40, leftWidth - 68, 34);
   [sourceContent addSubview:sourceTitle];
 
-  NSTextField* sourceBody = [NSTextField wrappingLabelWithString:[NSString stringWithFormat:@"A quick import brings over your most important stuff from %@ across %@ so you can settle in without missing a beat.", profileCountLabel, browserCountLabel]];
+  NSString* sourceBodyText = [NSString stringWithFormat:@"Import tabs, profiles, bookmarks, passwords, and history from your current browser so %@ feels familiar right away.", targetAppName];
+  NSTextField* sourceBody = [NSTextField wrappingLabelWithString:sourceBodyText];
   sourceBody.font = [NSFont systemFontOfSize:15];
-  sourceBody.textColor = [NSColor secondaryLabelColor];
+  sourceBody.textColor = BrowserImportLightSecondaryTextColor();
   sourceBody.preferredMaxLayoutWidth = leftWidth - 84;
   sourceBody.frame = NSMakeRect(34, 89, leftWidth - 84, 46);
   [sourceContent addSubview:sourceBody];
@@ -224,7 +254,7 @@
     BOOL hideProfileCount = [browserId isEqualToString:@"safari"];
     NSTextField* browserLabel = [NSTextField labelWithString:browserName];
     browserLabel.font = [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];
-    browserLabel.textColor = [NSColor labelColor];
+    browserLabel.textColor = BrowserImportLightPrimaryTextColor();
     browserLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     browserLabel.frame = NSMakeRect(82, hideProfileCount ? 34.0 : 26.0, 112, 22);
     [browserCard addSubview:browserLabel];
@@ -240,7 +270,7 @@
       NSString* pluralUnit = cardProfileCount == 1 ? countUnit : [NSString stringWithFormat:@"%@s", countUnit];
       NSTextField* profileLabel = [NSTextField labelWithString:[NSString stringWithFormat:@"%ld %@", (long)cardProfileCount, pluralUnit]];
       profileLabel.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
-      profileLabel.textColor = [NSColor secondaryLabelColor];
+      profileLabel.textColor = BrowserImportLightSecondaryTextColor();
       profileLabel.lineBreakMode = NSLineBreakByTruncatingTail;
       profileLabel.frame = NSMakeRect(82, 50, 112, 20);
       [browserCard addSubview:profileLabel];
@@ -258,7 +288,7 @@
       profileButton.focusRingType = NSFocusRingTypeNone;
       profileButton.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
       profileButton.alignment = NSTextAlignmentLeft;
-      profileButton.contentTintColor = [NSColor secondaryLabelColor];
+      profileButton.contentTintColor = BrowserImportLightSecondaryTextColor();
       if (@available(macOS 11.0, *)) {
         NSImage* pencilImage = [NSImage imageWithSystemSymbolName:@"pencil" accessibilityDescription:@"Edit profiles"];
         NSImageSymbolConfiguration* pencilConfig = [NSImageSymbolConfiguration configurationWithPointSize:12.5 weight:NSFontWeightSemibold];
@@ -372,25 +402,25 @@
   [self adjustTrailingReturnGlyphForButton:nextButton baselineOffset:-1.0];
   [sourceContent addSubview:nextButton];
   dialogHelper.nextButton = nextButton;
-  [dialogHelper installProfileSelectionOverlayInView:sourceContent targetAppName:NativeString(DictionaryValue(data, @"targetAppName"), @"Sol")];
-  [dialogHelper installArcSpacesViewInView:arcSpacesContent targetAppName:NativeString(DictionaryValue(data, @"targetAppName"), @"Sol")];
+  [dialogHelper installProfileSelectionOverlayInView:sourceContent targetAppName:targetAppName];
+  [dialogHelper installArcSpacesViewInView:arcSpacesContent targetAppName:targetAppName];
   [dialogHelper installSafariImportViewInView:safariContent
                                     imagePath:safariExportImagePath
-                                targetAppName:NativeString(DictionaryValue(data, @"targetAppName"), @"Sol")];
+                                targetAppName:targetAppName];
 
   NSString* fallbackAppName = [NSRunningApplication currentApplication].localizedName ?: @"Sol";
   if ([fallbackAppName isEqualToString:@"Electron"]) fallbackAppName = @"Sol";
-  NSString* importAppName = NativeString(DictionaryValue(data, @"targetAppName"), fallbackAppName);
-  NSTextField* passwordTitle = [NSTextField labelWithString:[NSString stringWithFormat:@"Import your saved passwords to %@", importAppName]];
-  passwordTitle.font = [NSFont systemFontOfSize:26 weight:NSFontWeightRegular];
-  passwordTitle.textColor = [NSColor labelColor];
+  NSString* importAppName = targetAppName.length > 0 ? targetAppName : fallbackAppName;
+  NSTextField* passwordTitle = [NSTextField labelWithString:BrowserImportDisplayTitleText(@"Import your passwords")];
+  passwordTitle.font = BrowserImportDisplayTitleFont(26.0, NSFontWeightRegular);
+  passwordTitle.textColor = BrowserImportLightPrimaryTextColor();
   passwordTitle.lineBreakMode = NSLineBreakByClipping;
   passwordTitle.frame = NSMakeRect(43, 56, 540, 36);
   [passwordContent addSubview:passwordTitle];
 
-  NSTextField* passwordIntro = [NSTextField wrappingLabelWithString:[NSString stringWithFormat:@"Import the passwords you've already saved in your browser. They'll remain secure on your device — %@ won't upload or view them.", importAppName]];
+  NSTextField* passwordIntro = [NSTextField wrappingLabelWithString:[NSString stringWithFormat:@"Bring over the passwords saved in your browser. They stay secure on this device; %@ won't upload or view them.", importAppName]];
   passwordIntro.font = [NSFont systemFontOfSize:15];
-  passwordIntro.textColor = [NSColor secondaryLabelColor];
+  passwordIntro.textColor = BrowserImportLightSecondaryTextColor();
   passwordIntro.preferredMaxLayoutWidth = 420.0;
   passwordIntro.frame = NSMakeRect(43, 111, 430, 76);
   [passwordContent addSubview:passwordIntro];
@@ -398,24 +428,25 @@
   NSString* passwordBodyText = @"To finish the import, macOS will ask for your computer password. Enter your password, then click \"Allow\" to continue.";
   NSTextField* passwordBody = [NSTextField wrappingLabelWithString:passwordBodyText];
   passwordBody.font = [NSFont systemFontOfSize:15];
-  passwordBody.textColor = [NSColor secondaryLabelColor];
+  passwordBody.textColor = BrowserImportLightSecondaryTextColor();
   passwordBody.preferredMaxLayoutWidth = 420.0;
   passwordBody.frame = NSMakeRect(43, 220, 430, 66);
   [passwordContent addSubview:passwordBody];
 
   NSTextField* passwordFootnote = [NSTextField labelWithString:@"You may be asked for your password more than once."];
   passwordFootnote.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
-  passwordFootnote.textColor = [NSColor secondaryLabelColor];
+  passwordFootnote.textColor = BrowserImportLightSecondaryTextColor();
   passwordFootnote.frame = NSMakeRect(43, 303, 430, 22);
   [passwordContent addSubview:passwordFootnote];
 
   NSImage* promptImage = passwordPromptImagePath.length > 0 ? [[NSImage alloc] initWithContentsOfFile:passwordPromptImagePath] : nil;
   if (promptImage) {
-    NSImageView* promptImageView = [[NSImageView alloc] initWithFrame:NSMakeRect(575, 118, 300, 280)];
+    const CGFloat promptImageWidth = 360.0;
+    NSImageView* promptImageView = [[NSImageView alloc] initWithFrame:NSMakeRect(NSWidth(passwordContent.bounds) - promptImageWidth, 70, promptImageWidth, 330)];
     promptImageView.imageScaling = NSImageScaleProportionallyUpOrDown;
     promptImageView.image = promptImage;
     promptImageView.wantsLayer = YES;
-    promptImageView.layer.cornerRadius = 18.0;
+    promptImageView.layer.cornerRadius = 24.0;
     promptImageView.layer.masksToBounds = YES;
     [passwordContent addSubview:promptImageView];
   }
@@ -427,7 +458,7 @@
   skipButton.wantsLayer = YES;
   skipButton.layer.cornerRadius = 8.0;
   skipButton.layer.backgroundColor = HexColor(0xE8E8ED).CGColor;
-  skipButton.contentTintColor = [NSColor secondaryLabelColor];
+  skipButton.contentTintColor = BrowserImportLightSecondaryTextColor();
   skipButton.frame = NSMakeRect(43, 473, 164, 38);
   [passwordContent addSubview:skipButton];
 
@@ -440,25 +471,33 @@
   [passwordContent addSubview:importButton];
 
   [NSApp activateIgnoringOtherApps:YES];
-  [panel center];
+  if (!isEmbeddedNuxPresentation) {
+    [panel center];
+  }
   [panel makeKeyAndOrderFront:nil];
   self.browserImportPanel = panel;
   self.browserImportDialogHelper = dialogHelper;
 
+  void (^clearImportDialogState)(BOOL) = ^(BOOL notifyNuxClose) {
+    self.browserImportPanel = nil;
+    self.browserImportDialogHelper = nil;
+    if (isEmbeddedNuxPresentation) {
+      [[SolNuxWindowController sharedController] dismissImportContentAnimated:YES closeWindow:notifyNuxClose];
+    }
+  };
+
   BOOL shouldShowPasswordPrompt = NO;
   while (!shouldShowPasswordPrompt) {
     dialogHelper.modalResponse = NSModalResponseCancel;
-    sourceContent.hidden = NO;
-    arcSpacesContent.hidden = YES;
-    safariContent.hidden = YES;
-    passwordContent.hidden = YES;
-    importContent.hidden = YES;
+    BOOL hasActiveImportStep = dialogHelper.currentImportStepContent != nil;
+    [dialogHelper showImportStepView:sourceContent
+                           direction:-1.0
+                            animated:hasActiveImportStep];
     [panel makeKeyAndOrderFront:nil];
 
     NSModalResponse sourceResponse = [NSApp runModalForWindow:panel];
     if (sourceResponse != kBrowserImportNextResponse) {
-      self.browserImportPanel = nil;
-      self.browserImportDialogHelper = nil;
+      clearImportDialogState(YES);
       return @{@"confirmed" : @NO,
         @"importPasswords" : @NO,
         @"selectedBrowsers" : @[]};
@@ -484,8 +523,7 @@
         continue;
       }
       if (arcResponse != kBrowserImportArcSpacesResponse) {
-        self.browserImportPanel = nil;
-        self.browserImportDialogHelper = nil;
+        clearImportDialogState(YES);
         return @{@"confirmed" : @NO,
           @"importPasswords" : @NO,
           @"selectedBrowsers" : @[]};
@@ -496,8 +534,7 @@
       [panel makeKeyAndOrderFront:nil];
       NSModalResponse safariResponse = [NSApp runModalForWindow:panel];
       if (safariResponse != kBrowserImportSafariArchiveResponse) {
-        self.browserImportPanel = nil;
-        self.browserImportDialogHelper = nil;
+        clearImportDialogState(YES);
         return @{@"confirmed" : @NO,
           @"importPasswords" : @NO,
           @"selectedBrowsers" : @[]};
@@ -515,15 +552,13 @@
   }
 
   dialogHelper.modalResponse = NSModalResponseCancel;
-  sourceContent.hidden = YES;
-  arcSpacesContent.hidden = YES;
-  safariContent.hidden = YES;
-  passwordContent.hidden = NO;
+  [dialogHelper showImportStepView:passwordContent
+                         direction:1.0
+                          animated:YES];
   [panel makeKeyAndOrderFront:nil];
   NSModalResponse passwordResponse = [NSApp runModalForWindow:panel];
   if (passwordResponse != NSModalResponseOK) {
-    self.browserImportPanel = nil;
-    self.browserImportDialogHelper = nil;
+    clearImportDialogState(YES);
     return @{@"confirmed" : @NO,
       @"importPasswords" : @NO,
       @"selectedBrowsers" : @[]};

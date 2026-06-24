@@ -50,6 +50,10 @@ const PANEL_FILE_HEADER_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-file-header.tsx'),
   'utf8',
 )
+const PANEL_FILE_TREE_COMPONENT_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-file-tree.tsx'),
+  'utf8',
+)
 const PANEL_PLACEHOLDER_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/features/project-git/diff/components/project-git-diff-placeholder.tsx'),
   'utf8',
@@ -69,6 +73,10 @@ const ROW_HEIGHT_SOURCE = readFileSync(
 )
 const PANEL_TYPES_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/features/project-git/diff/lib/project-git-diff-panel-types.ts'),
+  'utf8',
+)
+const PANEL_FILE_TREE_LIB_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/features/project-git/diff/lib/project-git-diff-file-tree.ts'),
   'utf8',
 )
 const PANEL_RENDERING_SOURCE = readFileSync(
@@ -97,6 +105,10 @@ const PRELOAD_SOURCE = readFileSync(
 )
 const GLOBAL_SOURCE = readFileSync(
   join(process.cwd(), 'src/renderer/global.d.ts'),
+  'utf8',
+)
+const BROWSER_SHELL_STYLES_SOURCE = readFileSync(
+  join(process.cwd(), 'src/renderer/shared/styles/browser-shell.css'),
   'utf8',
 )
 const SETTINGS_STORE_SOURCE = readFileSync(
@@ -291,7 +303,10 @@ test('diff panel keeps body rendering stable across automatic loads and cached t
   assert.match(PANEL_FILE_SECTION_SOURCE, /display: 'block'/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /className="block w-full min-w-0"/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /fileDiff=\{renderedMetadata\}/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /options=\{DIFF_OPTIONS\}/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /const diffOptions = React\.useMemo/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /\.\.\.DIFF_OPTIONS/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /themeType,/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /options=\{diffOptions\}/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /const renderedBodyIdentity = bodyMetadata \? getRenderedBodyIdentity\(entry, bodyMetadata\) : null/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /const shouldShowPlaceholderBody = !collapsed && !hasRenderedBody/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /paintedBodyIdentity/)
@@ -319,7 +334,7 @@ test('diff panel keeps body rendering stable across automatic loads and cached t
 test('diff panel positions scroll by exact arithmetic through the virtual list', () => {
   assert.match(PANEL_SOURCE, /const scrollTargetIdentity = `\$\{state\.loadedTarget\?\.kind \?\? 'project'\}/)
   assert.match(PANEL_SOURCE, /previousScrollTargetIdentityRef/)
-  assert.match(PANEL_SOURCE, /listRef\.current\?\.scrollToIndex\(initialFileIndex\)/)
+  assert.match(PANEL_SOURCE, /listRef\.current\?\.scrollToIndex\(selectedFileIndex\)/)
   assert.match(PANEL_SOURCE, /listRef\.current\?\.scrollToTop\(\)/)
   // Deterministic row heights: estimates come from hunk metadata before any
   // row renders, and the list self-corrects from measurements with exact
@@ -401,9 +416,13 @@ test('diff panel uses the centered status treatment for loading and empty states
   assert.doesNotMatch(PANEL_SOURCE, /px-3 py-3 text-xs text-neutral-500[^\\n]*Loading diffs/)
 })
 
-test('diff panel virtualizes every file row in one continuous list', () => {
+test('diff panel virtualizes all file rows and uses the file tree as the whole-diff index', () => {
   assert.match(PANEL_CONSTANTS_SOURCE, /export const PROJECT_GIT_DIFF_RENDERED_FILE_PAGE_SIZE = 50/)
   assert.match(PANEL_SOURCE, /import \{ WorkerPoolContextProvider \} from '@pierre\/diffs\/react'/)
+  assert.match(PANEL_SOURCE, /import \{ Folders, RefreshCw \} from 'lucide-react'/)
+  assert.doesNotMatch(PANEL_SOURCE, /Close diff viewer/)
+  assert.doesNotMatch(PANEL_SOURCE, /<X className="size-4"/)
+  assert.match(PANEL_SOURCE, /import \{ ProjectGitDiffFileTree \} from '\.\/project-git-diff-file-tree'/)
   assert.match(
     PANEL_SOURCE,
     /className="browser-shell-diff-panel relative flex h-full w-full min-w-0 flex-col overflow-hidden"/,
@@ -411,12 +430,62 @@ test('diff panel virtualizes every file row in one continuous list', () => {
   )
   assert.match(PANEL_SOURCE, /overflow-x-hidden overflow-y-scroll/)
   assert.doesNotMatch(PANEL_SOURCE, /overflow-x-auto overflow-y-scroll/)
-  // One continuous virtual list over the whole diff: no paging, no Pierre
-  // outer Virtualizer, no "Load 50 more diffs" footer.
+  // Every changed file row goes through the existing exact-height virtual list:
+  // no paging, no Pierre outer Virtualizer, no "Load 50 more diffs" footer.
+  assert.match(PANEL_SOURCE, /selectedFileKeysByTargetKey/)
+  assert.match(PANEL_SOURCE, /fileTreeOpenByTargetKey/)
+  assert.match(PANEL_SOURCE, /const hasFileTree = showSelectedTargetContent && selectedTargetFiles\.length > 0 && Boolean\(collapseTargetKey\)/)
+  assert.match(PANEL_SOURCE, /const fileTreeOpen = hasFileTree && collapseTargetKey/)
+  assert.match(PANEL_SOURCE, /fileTreeOpenByTargetKey\[collapseTargetKey\] \?\? false/)
+  assert.match(PANEL_SOURCE, /\[collapseTargetKey\]: !\(current\[collapseTargetKey\] \?\? false\)/)
+  assert.match(PANEL_SOURCE, /const toggleFileTree = React\.useCallback/)
+  assert.match(PANEL_SOURCE, /data-project-git-diff-file-tree-toggle/)
+  assert.match(PANEL_SOURCE, /aria-pressed=\{fileTreeOpen\}/)
+  assert.match(PANEL_SOURCE, /bg-neutral-100 text-neutral-950 hover:bg-neutral-200/)
+  assert.match(PANEL_SOURCE, /text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950/)
+  assert.match(PANEL_SOURCE, /<Folders className="size-4" strokeWidth=\{2\} \/>/)
+  assert.match(PANEL_SOURCE, /const selectedFileIndex = React\.useMemo/)
+  assert.match(PANEL_SOURCE, /const renderedTargetFiles = selectedTargetFiles/)
+  assert.doesNotMatch(PANEL_SOURCE, /selectedFileEntry \? \[selectedFileEntry\] : selectedTargetFiles\.slice\(0, 1\)/)
+  assert.match(PANEL_SOURCE, /const selectFileFromTree = React\.useCallback/)
+  assert.match(PANEL_SOURCE, /requestFileLoad\(fileKey\)/)
   assert.match(PANEL_SOURCE, /<VirtualList\s+ref=\{listRef\}/)
   assert.match(PANEL_SOURCE, /rows=\{listRows\}/)
   assert.match(PANEL_SOURCE, /renderRow=\{renderListRow\}/)
   assert.match(PANEL_SOURCE, /className=\{DIFF_SCROLLER_CLASS_NAME\}/)
+  assert.match(PANEL_SOURCE, /'browser-shell-diff-content-grid h-full min-h-0 min-w-0'/)
+  assert.match(PANEL_SOURCE, /\? 'browser-shell-diff-content-grid--with-tree'/)
+  assert.match(PANEL_SOURCE, /: 'browser-shell-diff-content-grid--single'/)
+  assert.match(PANEL_SOURCE, /className="relative h-full min-h-0 min-w-0 overflow-hidden bg-white dark:bg-neutral-950"/)
+  assert.match(PANEL_SOURCE, /\{fileTreeOpen && collapseTargetKey \? \(/)
+  assert.match(PANEL_SOURCE, /<ProjectGitDiffFileTree/)
+  assert.match(PANEL_SOURCE, /files=\{selectedTargetFiles\}/)
+  assert.match(BROWSER_SHELL_STYLES_SOURCE, /\.browser-shell-diff-content-grid \{[\s\S]*?display: grid;[\s\S]*?\}/)
+  assert.match(BROWSER_SHELL_STYLES_SOURCE, /\.browser-shell-diff-content-grid--single \{[\s\S]*?grid-template-columns: minmax\(0, 1fr\);/)
+  assert.match(BROWSER_SHELL_STYLES_SOURCE, /\.browser-shell-diff-content-grid--with-tree \{[\s\S]*?grid-template-columns: minmax\(0, 1fr\) minmax\(220px, 300px\);/)
+  assert.doesNotMatch(BROWSER_SHELL_STYLES_SOURCE, /\.browser-shell-diff-file-tree-panel \{[\s\S]*?display: none;/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /import \{ getSetiIconData \} from '@inspector\/chat-ui\/agent-items\/seti-file-icon'/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /buildProjectGitDiffFileTree\(files\)/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /filterProjectGitDiffFileTree\(tree, filterText\)/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /flattenProjectGitDiffFileTree/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /const \[collapsedDirectoryPaths, setCollapsedDirectoryPaths\] = React\.useState/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /onToggleDirectory=\{toggleDirectory\}/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /const expanded = !collapsedDirectoryPaths\.has\(node\.path\)/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /aria-expanded=\{expanded\}/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /onClick=\{\(\) => onToggleDirectory\(node\.path\)\}/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /setCollapsedDirectoryPaths\(EMPTY_COLLAPSED_DIRECTORY_PATHS\)/)
+  assert.doesNotMatch(PANEL_FILE_TREE_COMPONENT_SOURCE, /forceExpanded/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /const \{ component: Icon, colorClass \} = getSetiIconData\(node\.path\)/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /<Icon className=\{colorClass\} fontSize="19px" \/>/)
+  assert.doesNotMatch(PANEL_FILE_TREE_COMPONENT_SOURCE, /ring-1 ring-blue-200/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /'text-neutral-500 dark:text-neutral-500'/)
+  assert.doesNotMatch(PANEL_FILE_TREE_COMPONENT_SOURCE, /function getFileTypeBadge/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /<VirtualList/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /placeholder="Filter files\.\.\."/)
+  assert.match(PANEL_FILE_TREE_LIB_SOURCE, /export function normalizeDiffFileTreePath/)
+  assert.match(PANEL_FILE_TREE_LIB_SOURCE, /const directoriesByPath = new Map/)
+  assert.match(PANEL_FILE_TREE_LIB_SOURCE, /function filterDirectory/)
+  assert.match(PANEL_FILE_TREE_LIB_SOURCE, /function sortDirectoryChildren/)
   assert.doesNotMatch(PANEL_SOURCE, /renderedFileLimit/)
   assert.doesNotMatch(PANEL_SOURCE, /LoadMoreDiffFiles/)
   assert.doesNotMatch(PANEL_SOURCE, /useSharedViewportFileLoader/)
@@ -540,8 +609,13 @@ test('diff panel placeholder headers keep Pierre chrome with one line-stat sourc
 test('diff panel frames expanded diff bodies without boxing collapsed rows', () => {
   assert.match(PANEL_RENDERING_SOURCE, /\[data-code\] \{/)
   assert.match(PANEL_RENDERING_SOURCE, /box-sizing: border-box/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /className="border-y text-\[11px\]"/)
-  assert.match(PANEL_FILE_SECTION_SOURCE, /borderColor: 'var\(--window-c-separator, #e5e5e5\)'/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /className="border-y border-neutral-200 bg-white text-\[11px\] dark:border-neutral-800 dark:bg-\[#181818\]"/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /themeType: DiffThemeType/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /backgroundColor: themeType === 'dark' \? '#181818' : '#ffffff'/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /borderColor: themeType === 'dark' \? '#262626' : '#e5e5e5'/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /themeType=\{themeType\}/)
+  assert.match(PANEL_FILE_SECTION_SOURCE, /style=\{placeholderSurfaceStyle\}/)
+  assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /background: 'var\(--diffs-bg, #fff\)'/)
   assert.match(PANEL_FILE_SECTION_SOURCE, /\{shouldShowPlaceholderBody \? \(/)
   assert.doesNotMatch(PANEL_FILE_SECTION_SOURCE, /className="border-b"/)
 })

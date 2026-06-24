@@ -33,6 +33,8 @@ import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/c
 import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
 import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/components/project-git-create-branch-modal'
 import {
+  NEWTAB_AUTH_COMPLETED_CHANNEL,
+  NEWTAB_AUTH_COMPLETED_DOM_EVENT,
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
   sendNewtabAttachFiles,
@@ -314,6 +316,11 @@ export default function NewTab() {
     },
     [NEWTAB_TAB_SNAPSHOT_CHANNEL]: (payload) => {
       snapshotHandlersRef.current?.applyTabSnapshot(payload)
+    },
+    [NEWTAB_AUTH_COMPLETED_CHANNEL]: (payload) => {
+      window.dispatchEvent(new CustomEvent(NEWTAB_AUTH_COMPLETED_DOM_EVENT, {
+        detail: payload,
+      }))
     },
   })
 

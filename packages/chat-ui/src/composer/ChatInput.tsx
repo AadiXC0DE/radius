@@ -20,6 +20,7 @@ import {
 import type { Editor } from '@tiptap/react'
 
 import { ImagePreviewCard } from '../components/ImagePreviewCard'
+import { FileAttachmentCard } from '../components/FileAttachmentCard'
 import { PageReferenceCard } from '../components/PageReferenceCard'
 import { QuoteReferenceCard } from '../components/QuoteReferenceCard'
 import { GeneratingIndicator } from '../components/GeneratingIndicator'
@@ -600,6 +601,19 @@ export function ChatInput({
                     )
                   }
 
+                  if (attachmentItem.kind === 'file') {
+                    return (
+                      <FileAttachmentCard
+                        key={attachmentItem.id}
+                        title={attachmentItem.title ?? attachmentItem.alt ?? 'File'}
+                        subtitle={attachmentItem.subtitle}
+                        icon={attachmentItem.icon}
+                        warningText={attachmentItem.warningText}
+                        onRemove={removeHandler}
+                      />
+                    )
+                  }
+
                   return (
                     <ImagePreviewCard
                       key={attachmentItem.id}
@@ -616,6 +630,7 @@ export function ChatInput({
             <TipTapEditor
               value={value}
               onChange={onChange}
+              onContentChange={editor?.onContentChange}
               placeholder={placeholder}
               disabled={disabled}
               onKeyDown={handleEditorKeyDown}

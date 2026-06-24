@@ -135,13 +135,15 @@ export interface SendMessageOptions<TMessage = ChatMessageLike> {
     intelligenceLevel?: string
     speed?: string
     mentionContexts?: Array<{ path: string; label?: string; startLine?: number; endLine?: number }>
+    attachments?: ChatAttachment[]
+    /** @deprecated Prefer `attachments`; retained for image-provider compatibility. */
     imageAttachments?: ChatAttachment[]
     /** Current browser URL the user is viewing (e.g., localhost:3000/blog) */
     browserUrl?: string
     /** Active/focused browser tab metadata from the Inspector window */
-    currentBrowserTab?: { tabId: string; title: string; url: string }
+    currentBrowserTab?: { tabId: string; title: string; url: string; favicon?: string }
     /** Browser tabs currently visible in the user's active browser view/split */
-    visibleBrowserTabs?: Array<{ tabId: string; title: string; url: string }>
+    visibleBrowserTabs?: Array<{ tabId: string; title: string; url: string; favicon?: string }>
     /** Stable browser-view/TabSlot context for the current sidechat */
     browserViewContext?: {
       id: string
@@ -150,7 +152,7 @@ export interface SendMessageOptions<TMessage = ChatMessageLike> {
       visibleBrowserTabIds?: number[]
     }
     /** Other open browser tabs visible in the same Inspector window */
-    openBrowserTabs?: Array<{ tabId: string; title: string; url: string }>
+    openBrowserTabs?: Array<{ tabId: string; title: string; url: string; favicon?: string }>
     /** Surface that submitted the message: full chat page, sidechat, newtab, etc. */
     surfaceMode?: BrowserShellSurfaceMode
     /** User-visible page cards attached to this turn, including internal pages. */
@@ -176,7 +178,7 @@ export interface SendMessageOptions<TMessage = ChatMessageLike> {
 }
 
 export interface SendMessageWithPreflightOptions<TMessage = ChatMessageLike>
-  extends Omit<SendMessageOptions, 'preflight'> {
+  extends Omit<SendMessageOptions<TMessage>, 'preflight'> {
   baseMessages?: TMessage[]
   kind?: 'send' | 'resubmit'
   preflight?: () => Promise<void>
@@ -945,7 +947,7 @@ class StreamingSessionServiceImpl<
     scopeId: string,
     sessionId: string,
     input: MessageInput,
-    options?: SendMessageOptions,
+    options?: SendMessageOptions<TMessage>,
     cwdPath?: string,
   ): Promise<void> {
     const { preflight: _preflight, cwdPath: optionsCwdPath, ...rest } = options ?? {}
@@ -1007,7 +1009,7 @@ class StreamingSessionServiceImpl<
     this.telemetry.onMessageSent?.({
       sessionId,
       messageLength: input.text.length,
-      hasAttachments: Boolean(options?.body?.imageAttachments?.length),
+      hasAttachments: Boolean(options?.body?.attachments?.length || options?.body?.imageAttachments?.length),
       hasMentions: Boolean(options?.body?.mentionContexts?.length),
       model: options?.body?.model,
       provider: options?.body?.provider,
@@ -1103,6 +1105,7 @@ class StreamingSessionServiceImpl<
         activeTurnIndex: activeTurnIndex ?? undefined,
         ...(lifecycleKind === 'resubmit' ? { restartPolicy: 'replace-active' as const } : {}),
         mentionContexts: options?.body?.mentionContexts,
+        attachments: options?.body?.attachments,
         imageAttachments: options?.body?.imageAttachments,
         browserUrl: options?.body?.browserUrl,
         currentBrowserTab: options?.body?.currentBrowserTab,

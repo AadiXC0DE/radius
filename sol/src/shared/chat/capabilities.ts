@@ -2,6 +2,8 @@ import type { BrowserShellRuntimeProvider } from './contracts'
 
 export interface BrowserShellChatCapabilities {
   images: boolean
+  attachments: boolean
+  pdfs: boolean
   mcp: boolean
   skills: boolean
   checkpoints: boolean
@@ -13,6 +15,8 @@ export interface BrowserShellRuntimeCapabilityOptions {
 
 const UNSUPPORTED_CAPABILITIES: BrowserShellChatCapabilities = {
   images: false,
+  attachments: false,
+  pdfs: false,
   mcp: false,
   skills: false,
   checkpoints: false,
@@ -23,7 +27,7 @@ export function getBrowserShellRuntimeCapabilities(
   options: BrowserShellRuntimeCapabilityOptions = {},
 ): BrowserShellChatCapabilities {
   if (provider === 'pi') {
-    return { ...UNSUPPORTED_CAPABILITIES, images: true, skills: true }
+    return { ...UNSUPPORTED_CAPABILITIES, images: true, attachments: true, pdfs: true, skills: true }
   }
   void options
   return { ...UNSUPPORTED_CAPABILITIES }

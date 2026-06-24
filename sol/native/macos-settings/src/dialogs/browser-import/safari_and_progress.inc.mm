@@ -28,15 +28,16 @@
                         targetAppName:(NSString*)targetAppName {
   self.targetAppName = targetAppName.length > 0 ? targetAppName : @"Sol";
 
-  NSTextField* title = [NSTextField labelWithString:@"Import from Safari"];
-  title.font = [NSFont systemFontOfSize:25.0 weight:NSFontWeightRegular];
-  title.textColor = [NSColor labelColor];
+  NSTextField* title = [NSTextField labelWithString:BrowserImportDisplayTitleText(@"Import from Safari")];
+  title.font = BrowserImportDisplayTitleFont(25.0, NSFontWeightSemibold);
+  title.textColor = BrowserImportLightPrimaryTextColor();
   title.frame = NSMakeRect(35.0, 56.0, 420.0, 34.0);
   [parentView addSubview:title];
 
-  NSTextField* intro = [NSTextField wrappingLabelWithString:@"Open Safari and follow these steps to import your passwords, history, and bookmarks."];
+  NSString* introText = [NSString stringWithFormat:@"Open Safari, export your browsing data, and bring passwords, history, and bookmarks into %@.", self.targetAppName ?: @"Sol"];
+  NSTextField* intro = [NSTextField wrappingLabelWithString:introText];
   intro.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightRegular];
-  intro.textColor = [NSColor secondaryLabelColor];
+  intro.textColor = BrowserImportLightSecondaryTextColor();
   intro.preferredMaxLayoutWidth = 438.0;
   intro.frame = NSMakeRect(35.0, 112.0, 438.0, 56.0);
   [parentView addSubview:intro];
@@ -74,7 +75,7 @@
   cancelButton.wantsLayer = YES;
   cancelButton.layer.cornerRadius = 9.0;
   cancelButton.layer.backgroundColor = HexColor(0xE8E8EA).CGColor;
-  cancelButton.contentTintColor = [NSColor secondaryLabelColor];
+  cancelButton.contentTintColor = BrowserImportLightSecondaryTextColor();
   cancelButton.frame = NSMakeRect(35.0, 482.0, 70.0, 38.0);
   [parentView addSubview:cancelButton];
 
@@ -92,12 +93,7 @@
 }
 
 - (void)showSafariImportScreen {
-  self.sourceContent.hidden = YES;
-  self.arcSpacesContent.hidden = YES;
-  self.safariContent.hidden = YES;
-  self.passwordContent.hidden = YES;
-  self.importContent.hidden = YES;
-  self.safariContent.hidden = NO;
+  [self showImportStepView:self.safariContent direction:1.0 animated:YES];
 }
 
 - (void)finishSafariArchiveSelection:(NSString*)path fromWindow:(NSWindow*)panel {
@@ -179,7 +175,7 @@
 
   NSTextField* labelField = [NSTextField labelWithString:label];
   labelField.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
-  labelField.textColor = [NSColor labelColor];
+  labelField.textColor = BrowserImportLightPrimaryTextColor();
   labelField.lineBreakMode = NSLineBreakByTruncatingTail;
   labelField.frame = NSMakeRect(20, 56, frame.size.width - 40, 22);
   [card addSubview:labelField];
@@ -201,11 +197,10 @@
 - (void)showImportProgressWithPasswords:(BOOL)includeSecrets
                           importItemIds:(NSArray<NSString*>*)importItemIds {
   if (!self.importContent) return;
-  self.sourceContent.hidden = YES;
-  self.arcSpacesContent.hidden = YES;
-  self.safariContent.hidden = YES;
-  self.passwordContent.hidden = YES;
-  self.importContent.hidden = NO;
+  // The browser-selection hero can contain large browser artwork near the right
+  // edge. Do not crossfade it underneath the progress hero, or that outgoing
+  // Chrome mark reads as a mispositioned progress icon.
+  [self showImportStepView:self.importContent direction:1.0 animated:NO];
 
   if (self.importFlowView) {
     [self.importFlowView stopAnimation];
@@ -232,6 +227,17 @@
   flowView.autoresizingMask = NSViewHeightSizable | NSViewMinXMargin;
   NSString* iconPath = self.browserIconPaths[browserId] ?: @"";
   NSImage* browserIcon = iconPath.length > 0 ? [[NSImage alloc] initWithContentsOfFile:iconPath] : nil;
+  if (BrowserImportFlowDebugEnabled()) {
+    BrowserImportFlowDebugLog(@"show progress browserId=%@ browserName=%@ iconPath=%@ iconLoaded=%d flowFrame=%@ importContentBounds=%@ selectedBrowsers=%@ importItemIds=%@",
+                              browserId,
+                              browserName,
+                              iconPath,
+                              browserIcon != nil,
+                              NSStringFromRect(flowView.frame),
+                              NSStringFromRect(self.importContent.bounds),
+                              [self.selectedBrowserIds componentsJoinedByString:@","],
+                              [importItemIds componentsJoinedByString:@","]);
+  }
   flowView.browserIcon = browserIcon;
   [self.importContent addSubview:flowView];
   self.importFlowView = flowView;
@@ -241,9 +247,9 @@
   divider.layer.backgroundColor = HexColor(0xE9E9EA).CGColor;
   [self.importContent addSubview:divider];
 
-  NSTextField* title = [NSTextField labelWithString:[NSString stringWithFormat:@"Importing from %@", browserName]];
-  title.font = [NSFont systemFontOfSize:23 weight:NSFontWeightRegular];
-  title.textColor = [NSColor labelColor];
+  NSTextField* title = [NSTextField labelWithString:BrowserImportDisplayTitleText([NSString stringWithFormat:@"Importing from %@", browserName])];
+  title.font = BrowserImportDisplayTitleFont(23.0, NSFontWeightSemibold);
+  title.textColor = BrowserImportLightPrimaryTextColor();
   title.frame = NSMakeRect(55, 72, leftWidth - 94, 30);
   [self.importContent addSubview:title];
 
@@ -256,7 +262,7 @@
 
   NSTextField* status = [NSTextField labelWithString:@"Importing..."];
   status.font = [NSFont systemFontOfSize:16 weight:NSFontWeightMedium];
-  status.textColor = [NSColor secondaryLabelColor];
+  status.textColor = BrowserImportLightSecondaryTextColor();
   status.frame = NSMakeRect(78, 130, 180, 22);
   [self.importContent addSubview:status];
 
@@ -283,6 +289,9 @@
   self.importPasswords = importPasswords;
   [NSApp stopModalWithCode:response];
   if (closePanel) {
+    if (self.embeddedInNux) {
+      return;
+    }
     [panel orderOut:nil];
     [panel close];
   }
@@ -319,6 +328,17 @@
   if (self.modalResponse == NSModalResponseCancel) {
     [NSApp stopModalWithCode:NSModalResponseCancel];
   }
+}
+
+- (BOOL)windowShouldClose:(id)sender {
+  if (!self.embeddedInNux) return YES;
+  if ([sender isKindOfClass:NSWindow.class]) {
+    [self finishWithResponse:NSModalResponseCancel
+                       panel:(NSWindow*)sender
+                  closePanel:NO
+             importPasswords:NO];
+  }
+  return NO;
 }
 
 @end

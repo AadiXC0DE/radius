@@ -19,6 +19,7 @@ import type {
 import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
 import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
 import {
+  NEWTAB_AUTH_COMPLETED_CHANNEL,
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
   type NewtabStartChatRuntime,
@@ -95,6 +96,12 @@ export interface ChatPageSessionSnapshot {
    */
   activeTurnId?: string | null
   /**
+   * Transcript turn index for `activeTurnId`. The internal chat surface reduces
+   * raw events locally, so it needs the same replacement boundary the host uses
+   * when a resubmit restarts from an earlier user message.
+   */
+  activeTurnIndex?: number | null
+  /**
    * @deprecated The surface now reduces agent runs locally from the raw turn
    * event stream (chrome.corona.agent.onTurnEvents). The host no longer pushes live
    * runs here; retained only for back-compat with older surface bundles.
@@ -136,6 +143,15 @@ export interface ChatPageGitSnapshot {
 export interface ChatPageSurfaceSnapshot {
   project: ChatPageProjectSnapshot
   git: ChatPageGitSnapshot
+}
+
+export interface ChatPageReviewDiffFile {
+  path: string
+  additions: number
+  deletions: number
+  displayDiffContent?: string | null
+  diffContent?: string | null
+  firstChangedLine?: number | null
 }
 
 export interface ChatPageVisibilityStatePayload {
@@ -187,9 +203,19 @@ export type ChatPageCommand =
     }
   | { type: 'cancel'; chatId: string }
   | { type: 'continue'; chatId: string }
+  | { type: 'preview-tab'; tabId: number | null }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'generate-title'; chatId: string; userMessage: string }
   | { type: 'set-draft'; chatId: string; value: string }
+  | {
+      type: 'open-review-diff'
+      chatId: string
+      projectPath: string | null
+      projectLabel?: string | null
+      turnId?: string | null
+      initialFilePath?: string | null
+      files: ChatPageReviewDiffFile[]
+    }
   | { type: 'permission-reply'; payload: BrowserShellPermissionReplyPayload }
   | { type: 'open-settings'; section?: 'chat' | string }
 
@@ -262,6 +288,7 @@ export const CHAT_PAGE = defineInternalPage({
     'project-branches:updated': channel<ProjectGitStatusResponse>(),
     [NEWTAB_GLOBAL_SNAPSHOT_CHANNEL]: channel<NewtabGlobalSnapshot>(),
     [NEWTAB_TAB_SNAPSHOT_CHANNEL]: channel<NewtabTabSnapshot>(),
+    [NEWTAB_AUTH_COMPLETED_CHANNEL]: channel<{ authenticated: true }>(),
     'newtab:default-browser-status': channel<{
       isDefault: boolean
       canPrompt: boolean

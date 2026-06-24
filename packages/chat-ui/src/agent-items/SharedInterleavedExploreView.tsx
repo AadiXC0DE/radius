@@ -27,11 +27,10 @@ import {
   stringifyBrowserHarnessJson,
 } from '@inspector/chat-core/agent/browser-harness'
 
-import { SharedStreamingThinkingSegment } from './SharedStreamingThinkingSegment'
 import { getSearchDetailLabel } from './exploreEventModel'
 import { shimmerTextStyles } from '../styles/shimmerStyles'
 import { formatDurationShort, getThoughtTitle } from '../helpers/streamingTextUtils'
-import { fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils'
+import { commandOutputToString, fileContentFromToolContent, getFileName, mergeToolResultDetails, toolContentToString } from '../helpers/toolViewUtils'
 import { isMemoryFilePath, isMemoryReadShellCommand } from '../helpers/memoryDisplay'
 import { useToolHostContext } from '../tools/ToolHostContext'
 
@@ -729,8 +728,8 @@ function WorkDetailRow({
 
 function memoryReadContentFromTool(item: ToolItem): string {
   const { success, error, streamingOutput } = extractPayload(item)
-  const stdout = String(success.stdout ?? error.stdout ?? '')
-  const stderr = String(success.stderr ?? error.stderr ?? '')
+  const stdout = commandOutputToString(success.stdout ?? error.stdout)
+  const stderr = commandOutputToString(success.stderr ?? error.stderr)
   const candidates = [
     streamingOutput ||
     fileContentFromToolContent(success.content) ||
@@ -768,16 +767,15 @@ function getDirectFileChangeDetail(model: WorkModel): (WorkDetail & { fileName: 
   return detail && shouldRenderFileChangeDisclosure(detail) ? detail : null
 }
 
-function shouldAutoShowInterleavedContent({
-  isActive,
-  compactActiveFileChange,
-  hasDirectCommandShellDetail,
-}: {
+function shouldAutoShowInterleavedContent(_options: {
   isActive: boolean
   compactActiveFileChange: boolean
   hasDirectCommandShellDetail: boolean
 }): boolean {
-  return isActive && !compactActiveFileChange && !hasDirectCommandShellDetail
+  // Codex-style default: tool/explore activity collapses to a header
+  // ("Reading memory", "Ran …") and the sub-event detail stays hidden until the
+  // user expands it — rather than auto-streaming the detail open while active.
+  return false
 }
 
 function FileChangePanel({
@@ -1070,9 +1068,10 @@ function commandOutputFromTool(item: ToolItem): {
 } {
   const { args, success, error, streamingOutput } = extractPayload(item)
   const command = commandFromTool(item) || meaningfulToolLabel(String(args.command ?? args.cmd ?? item.label ?? '')) || 'command'
-  const stdout = String(success.stdout ?? error.stdout ?? '')
-  const stderr = String(success.stderr ?? error.stderr ?? '')
-  const output = streamingOutput || stdout || stderr
+  const stdout = commandOutputToString(success.stdout ?? error.stdout)
+  const stderr = commandOutputToString(success.stderr ?? error.stderr)
+  const content = commandOutputToString(success.content ?? error.content)
+  const output = stdout || stderr || content || commandOutputToString(streamingOutput)
   const successExitCode = typeof success.exitCode === 'number' ? success.exitCode : undefined
   const errorExitCode = typeof error.exitCode === 'number' ? error.exitCode : undefined
   const exitCode = successExitCode ?? errorExitCode
@@ -1256,26 +1255,6 @@ export function SharedInterleavedExploreView({
     return 'Thought'
   }, [hasTools, singleFileChangeDetail, isActive, latestDetail, startedAtMs, completedAtMs, summary])
 
-  const renderInterleavedItem = (interleavedItem: InterleavedItem) => {
-    if (interleavedItem.kind === 'thinking-segment') {
-      if (!interleavedItem.text || interleavedItem.text.trim() === '') return null
-      return (
-        <SharedStreamingThinkingSegment
-          key={interleavedItem.key}
-          id={interleavedItem.key}
-          text={interleavedItem.text}
-          isStreaming={isActive}
-        />
-      )
-    }
-
-    if (interleavedItem.kind === 'tool') {
-      return null
-    }
-
-    return null
-  }
-
   const compactActiveFileChange = isActive && isFileChangeDetail(latestDetail)
   const ActivityIcon = activityIconForWorkModel(workModel, latestDetail, isActive)
   const hasDetailRows = workModel.details.length > 0
@@ -1312,9 +1291,18 @@ export function SharedInterleavedExploreView({
   if (!items.length || (!hasTools && !hasNonEmptyThinking)) return null
 
   if (!hasTools && hasNonEmptyThinking) {
+    // Reasoning is surfaced ONLY as a generic "Thinking" shimmer while active;
+    // the actual reasoning text is never rendered, and the line vanishes once
+    // the reasoning completes (no persisted "Thought" trace).
+    if (!isActive) return null
     return (
-      <div data-streaming-style-part="interleaved-thinking-inline" className="space-y-1 text-sm leading-6 text-(--chat-message-text)">
-        {items.map(renderInterleavedItem)}
+      <div
+        data-streaming-style-part="interleaved-thinking-inline"
+        className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 dark:text-neutral-500"
+      >
+        <span data-streaming-style-part="thinking-shimmer" className="shimmer-text min-w-0 select-none truncate font-normal">
+          Thinking
+        </span>
       </div>
     )
   }

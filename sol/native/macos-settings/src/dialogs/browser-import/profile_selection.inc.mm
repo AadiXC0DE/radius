@@ -6,6 +6,7 @@
   overlay.wantsLayer = YES;
   overlay.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.32].CGColor;
   overlay.hidden = YES;
+  overlay.alphaValue = 1.0;
   [parentView addSubview:overlay];
   self.profileSelectionOverlay = overlay;
 
@@ -24,9 +25,9 @@
   [overlay addSubview:modal];
   self.profileSelectionModal = modal;
 
-  NSTextField* title = [NSTextField labelWithString:@"Import from Browser"];
+  NSTextField* title = [NSTextField labelWithString:@"Import from browser"];
   title.font = [NSFont systemFontOfSize:23 weight:NSFontWeightSemibold];
-  title.textColor = [NSColor labelColor];
+  title.textColor = BrowserImportLightPrimaryTextColor();
   title.lineBreakMode = NSLineBreakByTruncatingTail;
   title.frame = NSMakeRect(28, 27, 396, 30);
   [modal addSubview:title];
@@ -34,7 +35,7 @@
 
   NSTextField* subtitle = [NSTextField labelWithString:@""];
   subtitle.font = [NSFont systemFontOfSize:14];
-  subtitle.textColor = [NSColor secondaryLabelColor];
+  subtitle.textColor = BrowserImportLightSecondaryTextColor();
   subtitle.lineBreakMode = NSLineBreakByTruncatingTail;
   subtitle.frame = NSMakeRect(28, 60, 396, 22);
   [modal addSubview:subtitle];
@@ -90,7 +91,7 @@
 
   NSString* browserName = self.browserNames[browserId] ?: @"Browser";
   self.profileSelectionTitle.stringValue = [NSString stringWithFormat:@"Import from %@", browserName];
-  self.profileSelectionSubtitle.stringValue = [NSString stringWithFormat:@"Customize which profiles to bring over to %@", self.targetAppName ?: @"Sol"];
+  self.profileSelectionSubtitle.stringValue = [NSString stringWithFormat:@"Choose which profiles to bring into %@.", self.targetAppName ?: @"Sol"];
 
   for (NSView* subview in [self.profileSelectionList.subviews copy]) {
     [subview removeFromSuperview];
@@ -139,7 +140,7 @@
 
     NSTextField* nameLabel = [NSTextField labelWithString:profileName];
     nameLabel.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
-    nameLabel.textColor = [NSColor labelColor];
+    nameLabel.textColor = BrowserImportLightPrimaryTextColor();
     nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     CGFloat nameWidth = profileDetail.length > 0 ? MIN(120.0, MAX(68.0, profileName.length * 8.0)) : 300.0;
     nameLabel.frame = NSMakeRect(52, 18, nameWidth, 22);
@@ -148,7 +149,7 @@
     if (profileDetail.length > 0) {
       NSTextField* detailLabel = [NSTextField labelWithString:profileDetail];
       detailLabel.font = [NSFont systemFontOfSize:14];
-      detailLabel.textColor = [NSColor secondaryLabelColor];
+      detailLabel.textColor = BrowserImportLightSecondaryTextColor();
       detailLabel.lineBreakMode = NSLineBreakByTruncatingTail;
       detailLabel.frame = NSMakeRect(52 + nameWidth + 8, 18, rowWidth - nameWidth - 72, 22);
       [row addSubview:detailLabel];
@@ -156,13 +157,13 @@
   }
 
   [self centerProfileSelectionModal];
-  self.profileSelectionOverlay.hidden = NO;
+  [self showImportOverlay:self.profileSelectionOverlay modal:self.profileSelectionModal animated:YES];
   ClearCustomHoverStateInView(self.profileSelectionOverlay.superview);
 }
 
 - (void)hideProfileSelection:(id)sender {
-  self.profileSelectionOverlay.hidden = YES;
   self.profileSelectionBrowserId = nil;
+  [self hideImportOverlay:self.profileSelectionOverlay modal:self.profileSelectionModal animated:YES completion:nil];
 }
 
 - (NSString*)overwriteConfirmationDetailForProfileNames:(NSArray<NSString*>*)profileNames
@@ -204,14 +205,22 @@
 
 - (void)addNewProfileFromOverwriteConfirmation:(id)sender {
   self.overwriteConfirmationAccepted = NO;
-  self.overwriteConfirmationOverlay.hidden = YES;
-  [NSApp stopModalWithCode:NSModalResponseCancel];
+  [self hideImportOverlay:self.overwriteConfirmationOverlay
+                    modal:self.overwriteConfirmationOverlay.subviews.firstObject
+                 animated:YES
+               completion:^{
+                 [NSApp stopModalWithCode:NSModalResponseCancel];
+               }];
 }
 
 - (void)confirmOverwriteConfirmation:(id)sender {
   self.overwriteConfirmationAccepted = YES;
-  self.overwriteConfirmationOverlay.hidden = YES;
-  [NSApp stopModalWithCode:NSModalResponseOK];
+  [self hideImportOverlay:self.overwriteConfirmationOverlay
+                    modal:self.overwriteConfirmationOverlay.subviews.firstObject
+                 animated:YES
+               completion:^{
+                 [NSApp stopModalWithCode:NSModalResponseOK];
+               }];
 }
 
 - (BOOL)showOverwriteConfirmationWithProfileNames:(NSArray<NSString*>*)profileNames
@@ -230,6 +239,7 @@
   overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   overlay.wantsLayer = YES;
   overlay.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.30].CGColor;
+  overlay.hidden = YES;
   [parentView addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
   self.overwriteConfirmationOverlay = overlay;
   ClearCustomHoverStateInView(parentView);
@@ -250,7 +260,7 @@
 
   NSTextField* title = [NSTextField labelWithString:@"Overwrite existing profile?"];
   title.font = [NSFont systemFontOfSize:23 weight:NSFontWeightSemibold];
-  title.textColor = [NSColor labelColor];
+  title.textColor = BrowserImportLightPrimaryTextColor();
   title.lineBreakMode = NSLineBreakByTruncatingTail;
   title.frame = NSMakeRect(28, 28, modalWidth - 56, 30);
   [modal addSubview:title];
@@ -258,7 +268,7 @@
   NSTextField* detail = [NSTextField wrappingLabelWithString:[self overwriteConfirmationDetailForProfileNames:profileNames
                                                                                                 targetAppName:targetAppName]];
   detail.font = [NSFont systemFontOfSize:14];
-  detail.textColor = [NSColor secondaryLabelColor];
+  detail.textColor = BrowserImportLightSecondaryTextColor();
   detail.preferredMaxLayoutWidth = modalWidth - 56;
   detail.frame = NSMakeRect(28, 77, modalWidth - 56, 86);
   [modal addSubview:detail];
@@ -276,7 +286,7 @@
   addNewButton.wantsLayer = YES;
   addNewButton.layer.cornerRadius = 8.0;
   addNewButton.layer.backgroundColor = HexColor(0xE8E8ED).CGColor;
-  addNewButton.contentTintColor = [NSColor secondaryLabelColor];
+  addNewButton.contentTintColor = BrowserImportLightSecondaryTextColor();
   addNewButton.frame = NSMakeRect(addNewButtonX, buttonY, addNewButtonWidth, 38);
   [modal addSubview:addNewButton];
 
@@ -290,6 +300,7 @@
   overwriteButton.frame = NSMakeRect(overwriteButtonX, buttonY, overwriteButtonWidth, 38);
   [modal addSubview:overwriteButton];
 
+  [self showImportOverlay:overlay modal:modal animated:YES];
   [panel makeKeyAndOrderFront:nil];
   NSModalResponse response = [NSApp runModalForWindow:panel];
   BOOL accepted = response == NSModalResponseOK && self.overwriteConfirmationAccepted;

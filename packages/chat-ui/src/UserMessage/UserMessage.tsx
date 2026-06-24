@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  FileText,
   Globe2,
   Maximize2,
   MousePointer2,
@@ -17,6 +18,7 @@ import { Button, cn } from '@inspector/ui'
 
 import { ImagePreviewCard } from '../components/ImagePreviewCard'
 import { ImagePreviewModal } from '../components/ImagePreviewModal'
+import { FileAttachmentCard } from '../components/FileAttachmentCard'
 import { ModelSelector } from '../composer/ModelSelector'
 import { PageReferenceCard } from '../components/PageReferenceCard'
 import { ProviderSelector } from '../composer/ProviderSelector'
@@ -35,7 +37,7 @@ const defaultResolveAttachmentUrl = (attachment: ExistingAttachmentEntry): strin
   attachment.dataUrl ?? attachment.absolutePath ?? ''
 
 type SentAttachmentPreviewItem = {
-  kind: 'image' | 'page'
+  kind: 'image' | 'file' | 'page'
   id: string
   src?: string
   title: string
@@ -48,9 +50,30 @@ const SENT_ATTACHMENT_STACK_LAYOUTS = [
   { right: -14, top: 0, rotate: 8, scale: 0.84, opacity: 1 },
 ]
 
+function renderPageReferenceIcon(reference: { favicon?: string; label: string }): React.ReactNode {
+  if (reference.favicon) {
+    return (
+      <img
+        src={reference.favicon}
+        alt=""
+        className="h-6 w-6 rounded-md"
+        draggable={false}
+      />
+    )
+  }
+  return <Globe2 className="h-5 w-5 text-blue-500" />
+}
+
 function getSentAttachmentTitle(title: string | undefined): string {
   const trimmed = title?.trim()
-  return trimmed || 'Screenshot'
+  return trimmed || 'Attachment'
+}
+
+function isImageAttachmentLike(attachment: { attachmentKind?: string; mimeType?: string }): boolean {
+  if (attachment.attachmentKind === 'file') return false
+  if (attachment.attachmentKind === 'image') return true
+  if (attachment.mimeType) return attachment.mimeType.startsWith('image/')
+  return !attachment.attachmentKind
 }
 
 function SentAttachmentCard({
@@ -72,11 +95,10 @@ function SentAttachmentCard({
     )
     : item.src
       ? (
-        <img
-          src={item.src}
-          alt=""
-          className="h-5 w-5 rounded-[4px] object-cover"
-          draggable={false}
+        <span
+          className="h-5 w-5 rounded-[4px] bg-cover bg-center"
+          aria-hidden="true"
+          style={{ backgroundImage: `url("${item.src}")` }}
         />
       )
       : <Globe2 className="h-5 w-5 text-blue-500" aria-hidden="true" />
@@ -101,6 +123,17 @@ function SentAttachmentCard({
       </span>
     </>
   )
+
+  if (item.kind === 'file') {
+    return (
+      <FileAttachmentCard
+        title={item.title}
+        subtitle={item.subtitle}
+        icon={<FileText className="h-5 w-5" strokeWidth={1.8} />}
+        className={className}
+      />
+    )
+  }
 
   return (
     <>
@@ -374,27 +407,33 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
   const shouldRenderReadOnlyAttachmentPreview = isInlineReadOnly && (hasAnyAttachments || hasPageReferences)
   const sentAttachmentPreviewItems = React.useMemo<SentAttachmentPreviewItem[]>(
     () => [
-      ...activeExistingAttachments.map((attachment) => ({
-        kind: 'image' as const,
-        id: attachment.id,
-        src: resolveAttachmentUrl(attachment),
-        title: getSentAttachmentTitle(attachment.originalName),
-        subtitle: 'Capture',
-      })),
-      ...newAttachments.map((attachment) => ({
-        kind: 'image' as const,
-        id: attachment.id,
-        src: attachment.previewUrl,
-        title: getSentAttachmentTitle(attachment.originalName),
-        subtitle: 'Capture',
-      })),
       ...pageReferences.map((reference) => ({
-        kind: 'page' as const,
         id: reference.id,
+        kind: 'page' as const,
         src: reference.favicon,
         title: getSentAttachmentTitle(reference.label),
         subtitle: reference.url ?? reference.path,
       })),
+      ...activeExistingAttachments.map((attachment) => {
+        const isImage = isImageAttachmentLike(attachment)
+        return {
+          kind: isImage ? 'image' as const : 'file' as const,
+          id: attachment.id,
+          src: resolveAttachmentUrl(attachment),
+          title: getSentAttachmentTitle(attachment.originalName),
+          subtitle: isImage ? 'Image attachment' : 'File attachment',
+        }
+      }),
+      ...newAttachments.map((attachment) => {
+        const isImage = isImageAttachmentLike(attachment)
+        return {
+          kind: isImage ? 'image' as const : 'file' as const,
+          id: attachment.id,
+          src: attachment.previewUrl ?? '',
+          title: getSentAttachmentTitle(attachment.originalName),
+          subtitle: isImage ? 'Image attachment' : 'File attachment',
+        }
+      }),
     ],
     [activeExistingAttachments, newAttachments, pageReferences, resolveAttachmentUrl],
   )
@@ -538,6 +577,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
                     key={reference.id}
                     title={reference.label}
                     subtitle={reference.url}
+                    icon={renderPageReferenceIcon(reference)}
                   />
                 ))}
               </div>
@@ -546,21 +586,42 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
             {hasAnyAttachments && !shouldRenderReadOnlyAttachmentPreview && (
               <div className="-mx-1 flex flex-row gap-2 overflow-x-auto overflow-y-visible px-1 pt-1 scrollbar-hide">
                 {activeExistingAttachments.map((attachment) => (
-                  <ImagePreviewCard
-                    key={attachment.id}
-                    src={resolveAttachmentUrl(attachment)}
-                    alt={attachment.originalName}
-                    onRemove={
-                      isEditing ? () => handleRemoveExistingAttachment(attachment.id) : undefined
-                    }
-                  />
+                  isImageAttachmentLike(attachment) ? (
+                    <ImagePreviewCard
+                      key={attachment.id}
+                      src={resolveAttachmentUrl(attachment)}
+                      alt={attachment.originalName}
+                      onRemove={
+                        isEditing ? () => handleRemoveExistingAttachment(attachment.id) : undefined
+                      }
+                    />
+                  ) : (
+                    <FileAttachmentCard
+                      key={attachment.id}
+                      title={attachment.originalName}
+                      subtitle="File attachment"
+                      onRemove={
+                        isEditing ? () => handleRemoveExistingAttachment(attachment.id) : undefined
+                      }
+                    />
+                  )
                 ))}
                 {newAttachments.map((attachment) => (
-                  <ImagePreviewCard
-                    key={attachment.id}
-                    src={attachment.previewUrl}
-                    onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}
-                  />
+                  isImageAttachmentLike(attachment) ? (
+                    <ImagePreviewCard
+                      key={attachment.id}
+                      src={attachment.previewUrl ?? ''}
+                      alt={attachment.originalName}
+                      onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}
+                    />
+                  ) : (
+                    <FileAttachmentCard
+                      key={attachment.id}
+                      title={attachment.originalName}
+                      subtitle="File attachment"
+                      onRemove={isEditing ? () => handleRemoveAttachment(attachment.id) : undefined}
+                    />
+                  )
                 ))}
               </div>
             )}

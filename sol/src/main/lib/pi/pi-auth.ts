@@ -5,7 +5,7 @@ import type {
 } from '@earendil-works/pi-ai/oauth'
 import { getOAuthProvider } from '@earendil-works/pi-ai/oauth'
 import { createHash, randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { chmod, mkdir, readFile } from 'node:fs/promises'
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import { homedir } from 'node:os'
@@ -26,6 +26,7 @@ import type {
   PiRuntimeModelOverridesByProvider,
 } from '../../../shared/pi/codex-models.ts'
 import { writeUtf8File } from '../encoding/safe-utf8.ts'
+import { solBrowserHome } from '../persistence/sol-browser-state.ts'
 import {
   renderPiOAuthErrorHtml,
   renderPiOAuthSuccessHtml,
@@ -57,6 +58,9 @@ const PI_ANTHROPIC_AUTHORIZE_URL = 'https://claude.com/cai/oauth/authorize'
 const PI_ANTHROPIC_TOKEN_URL = 'https://platform.claude.com/v1/oauth/token'
 const PI_ANTHROPIC_SCOPE = 'org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload'
 const PI_ANTHROPIC_LOG_PREFIX = '[browser-shell:pi-auth:anthropic]'
+const PI_AGENT_DIR_ENV = 'PI_CODING_AGENT_DIR'
+const PI_AGENT_CONFIG_FILENAMES = ['auth.json', 'models.json'] as const
+const completedLegacyPiAgentMigrationKeys = new Set<string>()
 
 type PiOpenAICodexLogDetails = Record<string, boolean | number | string | string[] | null | undefined>
 
@@ -201,6 +205,8 @@ export interface PiOAuthProviderLoginOptions {
   signal?: AbortSignal
   timeoutMs?: number
   onAuth?: (info: OAuthAuthInfo) => void
+  onDeviceCode?: (info: { userCode: string; verificationUri: string }) => void
+  openDeviceCodeInBrowser?: boolean
   onProgress?: (message: string) => void
   onPrompt?: (prompt: OAuthPrompt) => Promise<string>
 }
@@ -216,8 +222,16 @@ function expandTildePath(value: string): string {
 }
 
 export function getPiAgentDir(): string {
-  const envDir = process.env.PI_CODING_AGENT_DIR
-  return envDir ? expandTildePath(envDir) : path.join(homedir(), '.pi', 'agent')
+  const envDir = process.env[PI_AGENT_DIR_ENV]?.trim()
+  return envDir ? expandTildePath(envDir) : getSolPiAgentDir()
+}
+
+export function getSolPiAgentDir(): string {
+  return path.join(solBrowserHome(), 'pi', 'agent')
+}
+
+export function getLegacyPiAgentDir(): string {
+  return path.join(homedir(), '.pi', 'agent')
 }
 
 export function getPiAuthPath(agentDir = getPiAgentDir()): string {
@@ -231,6 +245,70 @@ export function getPiModelsPath(agentDir = getPiAgentDir()): string {
 export async function ensurePiAgentDir(agentDir = getPiAgentDir()): Promise<string> {
   await mkdir(agentDir, { recursive: true, mode: 0o700 })
   return agentDir
+}
+
+function isDefaultSolPiAgentDir(agentDir: string): boolean {
+  return !process.env[PI_AGENT_DIR_ENV]?.trim() && path.resolve(agentDir) === path.resolve(getSolPiAgentDir())
+}
+
+export function migrateLegacyPiAgentConfigIfNeeded({
+  targetAgentDir = getPiAgentDir(),
+  legacyAgentDir = getLegacyPiAgentDir(),
+}: {
+  targetAgentDir?: string
+  legacyAgentDir?: string
+} = {}): void {
+  if (!isDefaultSolPiAgentDir(targetAgentDir)) return
+  const resolvedTargetAgentDir = path.resolve(targetAgentDir)
+  const resolvedLegacyAgentDir = path.resolve(legacyAgentDir)
+  if (resolvedTargetAgentDir === resolvedLegacyAgentDir) return
+
+  const migrationKey = `${resolvedTargetAgentDir}\0${resolvedLegacyAgentDir}`
+  if (completedLegacyPiAgentMigrationKeys.has(migrationKey)) return
+
+  const migratedFiles: string[] = []
+  let hadCopyFailure = false
+  for (const fileName of PI_AGENT_CONFIG_FILENAMES) {
+    const sourcePath = path.join(resolvedLegacyAgentDir, fileName)
+    const targetPath = path.join(resolvedTargetAgentDir, fileName)
+    if (existsSync(targetPath) || !existsSync(sourcePath)) continue
+
+    try {
+      mkdirSync(path.dirname(targetPath), { recursive: true, mode: 0o700 })
+      copyFileSync(sourcePath, targetPath)
+      try {
+        chmodSync(targetPath, 0o600)
+      } catch {
+        // Permissions are best-effort on non-POSIX filesystems.
+      }
+      migratedFiles.push(fileName)
+    } catch (error) {
+      hadCopyFailure = true
+      console.warn('[browser-shell:pi-auth] skipped legacy Pi agent config migration', JSON.stringify({
+        legacyAgentDir: resolvedLegacyAgentDir,
+        targetAgentDir: resolvedTargetAgentDir,
+        fileName,
+        error: error instanceof Error ? error.message : String(error),
+      }))
+    }
+  }
+
+  if (migratedFiles.length > 0) {
+    console.info('[browser-shell:pi-auth] migrated legacy Pi agent config into Sol Browser home', JSON.stringify({
+      legacyAgentDir: resolvedLegacyAgentDir,
+      targetAgentDir: resolvedTargetAgentDir,
+      files: migratedFiles,
+    }))
+  }
+  if (!hadCopyFailure) {
+    completedLegacyPiAgentMigrationKeys.add(migrationKey)
+  }
+}
+
+function migrateLegacyPiAgentConfigForPath(filePath: string): void {
+  const agentDir = path.dirname(filePath)
+  if (!isDefaultSolPiAgentDir(agentDir)) return
+  migrateLegacyPiAgentConfigIfNeeded({ targetAgentDir: agentDir })
 }
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
@@ -1111,6 +1189,8 @@ async function refreshPiAnthropicCredentials(refreshToken: string): Promise<OAut
 }
 
 export async function readPiAuthFile(authPath = getPiAuthPath()): Promise<PiAuthData> {
+  migrateLegacyPiAgentConfigForPath(authPath)
+
   let raw: string
   try {
     raw = await readFile(authPath, 'utf8')
@@ -1166,7 +1246,36 @@ export async function ensurePiProviderAuthConfig(
   return authPath
 }
 
+export async function savePiProviderApiKey(
+  providerId: PiInferenceProviderId,
+  apiKey: string,
+  authPath = getPiAuthPath(),
+): Promise<string> {
+  const trimmedApiKey = apiKey.trim()
+  if (!trimmedApiKey) {
+    throw new Error('Paste an API key to continue.')
+  }
+
+  const provider = getPiInferenceProviderDefinition(providerId)
+  const acceptsPastedApiKey = provider.authKind === 'api-key' || providerId === PI_ANTHROPIC_PROVIDER_ID
+  if (!acceptsPastedApiKey) {
+    throw new Error(`${provider.shortLabel} does not accept a pasted API key.`)
+  }
+
+  const auth = await readPiAuthFile(authPath)
+  await writePiAuthFile(
+    prioritizeRecordEntry<PiAuthCredential>(auth, providerId, {
+      type: 'api_key',
+      key: trimmedApiKey,
+    }),
+    authPath,
+  )
+  return authPath
+}
+
 export async function ensurePiAuthFile(authPath = getPiAuthPath()): Promise<string> {
+  migrateLegacyPiAgentConfigForPath(authPath)
+
   try {
     await readFile(authPath, 'utf8')
   } catch (error) {
@@ -1177,6 +1286,8 @@ export async function ensurePiAuthFile(authPath = getPiAuthPath()): Promise<stri
 }
 
 export async function ensurePiModelsConfigFile(modelsPath = getPiModelsPath()): Promise<string> {
+  migrateLegacyPiAgentConfigForPath(modelsPath)
+
   try {
     await readFile(modelsPath, 'utf8')
   } catch (error) {
@@ -1301,6 +1412,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 async function readPiModelsConfig(modelsPath = getPiModelsPath()): Promise<PiModelsConfig> {
+  migrateLegacyPiAgentConfigForPath(modelsPath)
+
   let raw: string
   try {
     raw = await readFile(modelsPath, 'utf8')
@@ -1314,6 +1427,8 @@ async function readPiModelsConfig(modelsPath = getPiModelsPath()): Promise<PiMod
 }
 
 function readPiModelsConfigSync(modelsPath = getPiModelsPath()): PiModelsConfig {
+  migrateLegacyPiAgentConfigForPath(modelsPath)
+
   let raw: string
   try {
     raw = readFileSync(modelsPath, 'utf8')
@@ -2424,10 +2539,16 @@ export async function loginToPiOAuthProvider(
     // Device-code providers (GitHub Copilot) report the verification URL and
     // user code here instead of onAuth.
     onDeviceCode: (info) => {
-      handleAuthInfo({
-        url: info.verificationUri,
-        instructions: `Enter code: ${info.userCode}`,
+      options.onDeviceCode?.({
+        userCode: info.userCode,
+        verificationUri: info.verificationUri,
       })
+      if (options.openDeviceCodeInBrowser !== false) {
+        handleAuthInfo({
+          url: info.verificationUri,
+          instructions: `Enter code: ${info.userCode}`,
+        })
+      }
     },
     onSelect: async (prompt) => {
       const onPrompt = options.onPrompt

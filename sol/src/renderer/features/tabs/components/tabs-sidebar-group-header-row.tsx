@@ -46,6 +46,7 @@ export function TabsSidebarGroupHeaderRow({
   const groupDragVisualOffsetY =
     isDraggingGroup ? state.draggingGroupVisual?.offsetY ?? 0 : 0
   const groupIsActive = isTabGroupVisiblyActive(item.group.tabIds, state)
+  const groupIsAgentClaimed = state.agentClaimedGroupIds.has(item.group.id)
   const groupIsHovered =
     state.hoveredGroupId === item.group.id ||
     item.group.tabIds.some((tabId) => state.popoverPreviewTabId === tabId)
@@ -91,6 +92,7 @@ export function TabsSidebarGroupHeaderRow({
       }}
       className="tabs-sidebar__group-row tabs-sidebar__group-row--header"
       data-active={headerDataActive}
+      data-agent-claimed={groupIsAgentClaimed ? 'true' : undefined}
       data-background-suppressed={groupBackgroundIsSuppressed ? 'true' : undefined}
       data-collapsed={item.group.collapsed ? 'true' : 'false'}
       data-dragging={isDraggingGroup ? 'true' : 'false'}

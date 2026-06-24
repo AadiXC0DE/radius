@@ -1,7 +1,6 @@
 import * as React from 'react'
 
-import type { ChatInputAttachmentItem } from '@inspector/chat-ui'
-import type { PageReferenceLike } from '@inspector/chat-ui/UserMessage'
+import type { ChatInputAttachmentItem, PageReferenceLike } from '@inspector/chat-ui'
 
 import {
   useChatHostActions,
@@ -232,6 +231,7 @@ export function useBrowserShellPageAttachment({
   const publishedTabId = publishedSource?.tabId
   const publishedUrl = publishedSource?.url
   const publishedTitle = publishedSource?.title
+  const publishedFavicon = publishedSource?.favicon
   React.useEffect(() => {
     if (!conversationId) return
     if (publishedTabId != null && publishedUrl && publishedTitle) {
@@ -239,11 +239,12 @@ export function useBrowserShellPageAttachment({
         tabId: String(publishedTabId),
         url: publishedUrl,
         title: publishedTitle,
+        ...(publishedFavicon ? { favicon: publishedFavicon } : {}),
       })
     } else {
       hostActions.setDisplayedCurrentTab(conversationId, null)
     }
-  }, [conversationId, publishedTabId, publishedUrl, publishedTitle, hostActions])
+  }, [conversationId, publishedFavicon, publishedTabId, publishedUrl, publishedTitle, hostActions])
 
   return { pageItem, pageItems, pageReferences, removeCurrentTabAttachment }
 }

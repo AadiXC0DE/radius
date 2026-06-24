@@ -5,6 +5,11 @@ import { basename, extname } from 'node:path'
 import { nativeImage } from 'electron'
 
 import type { ChatAttachment } from '@inspector/contracts'
+import {
+  classifyChatAttachmentKind,
+  isImageAttachmentKind,
+  isSupportedBrowserShellAttachment,
+} from '../../../shared/chat/attachment-kinds.ts'
 
 const CHAT_IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
   '.apng': 'image/apng',
@@ -17,6 +22,22 @@ const CHAT_IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.webp': 'image/webp',
+}
+
+const CHAT_FILE_MIME_BY_EXTENSION: Record<string, string> = {
+  '.pdf': 'application/pdf',
+  '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.markdown': 'text/markdown',
+  '.rtf': 'text/rtf',
+  '.csv': 'text/csv',
+  '.tsv': 'text/tab-separated-values',
+  '.json': 'application/json',
+  '.jsonl': 'application/x-ndjson',
+  '.ndjson': 'application/x-ndjson',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 }
 
 // Images at or below this size ship as-is; larger ones are downscaled so the
@@ -71,6 +92,41 @@ export async function createChatImageAttachmentsFromPaths(filePaths: string[]): 
   return attachments.filter((attachment): attachment is ChatAttachment => attachment !== null)
 }
 
+export async function createChatFileAttachmentsFromPaths(filePaths: string[]): Promise<ChatAttachment[]> {
+  const attachments = await Promise.all(filePaths.map((filePath) => createChatFileAttachmentFromPath(filePath)))
+  return attachments.filter((attachment): attachment is ChatAttachment => attachment !== null)
+}
+
+export async function createChatFileAttachmentFromPath(filePath: string): Promise<ChatAttachment | null> {
+  const extension = extname(filePath).toLowerCase()
+  const imageMimeType = CHAT_IMAGE_MIME_BY_EXTENSION[extension]
+  if (imageMimeType) return createChatImageAttachmentFromPath(filePath)
+
+  const mimeType = CHAT_FILE_MIME_BY_EXTENSION[extension] ?? 'application/octet-stream'
+  const attachmentKind = classifyChatAttachmentKind({
+    originalName: basename(filePath),
+    mimeType,
+  })
+  if (!isSupportedBrowserShellAttachment({ originalName: filePath, mimeType, attachmentKind })) return null
+
+  try {
+    const fileStats = await stat(filePath)
+    return {
+      id: `picked-file-${randomUUID()}`,
+      attachmentKind,
+      source: 'file-picker',
+      absolutePath: filePath,
+      originalName: basename(filePath) || 'attachment',
+      mimeType,
+      size: fileStats.size,
+      createdAt: Math.round(fileStats.mtimeMs),
+    }
+  } catch (error) {
+    console.warn('[browser-shell] failed to prepare picked file attachment', filePath, error)
+    return null
+  }
+}
+
 export async function createChatImageAttachmentFromPath(filePath: string): Promise<ChatAttachment | null> {
   const extension = extname(filePath).toLowerCase()
   const pickedMimeType = CHAT_IMAGE_MIME_BY_EXTENSION[extension]
@@ -97,8 +153,14 @@ export async function createChatImageAttachmentFromPath(filePath: string): Promi
     }
 
     const { mimeType, bytes } = prepared
+    const attachmentKind = classifyChatAttachmentKind({
+      originalName: basename(filePath),
+      mimeType,
+    })
     return {
       id: `picked-image-${randomUUID()}`,
+      attachmentKind: isImageAttachmentKind(attachmentKind, mimeType) ? 'image' : attachmentKind,
+      source: 'file-picker',
       absolutePath: filePath,
       originalName: basename(filePath) || 'image',
       mimeType,

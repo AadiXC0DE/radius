@@ -7,6 +7,8 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 
 const SOL_BROWSER_HOME_MODE = 0o700
+const SOL_HOME_ENV = 'SOL_HOME'
+const LEGACY_SOL_BROWSER_HOME_ENV = 'SOL_BROWSER_HOME'
 
 export function expandSolBrowserHomePath(value: string): string {
   if (value === '~') return homedir()
@@ -24,9 +26,19 @@ export function ensureSolBrowserDir(dir: string): string {
   return dir
 }
 
+function configuredSolBrowserHome(): string | null {
+  const solHome = process.env[SOL_HOME_ENV]?.trim()
+  if (solHome) return expandSolBrowserHomePath(solHome)
+
+  const legacyHome = process.env[LEGACY_SOL_BROWSER_HOME_ENV]?.trim()
+  if (legacyHome) return expandSolBrowserHomePath(legacyHome)
+
+  return null
+}
+
 export function solBrowserHome(): string {
-  const envRoot = process.env.SOL_BROWSER_HOME?.trim()
-  return ensureSolBrowserDir(envRoot ? expandSolBrowserHomePath(envRoot) : path.join(homedir(), '.sol-browser'))
+  const configuredHome = configuredSolBrowserHome()
+  return ensureSolBrowserDir(configuredHome ?? path.join(homedir(), '.sol'))
 }
 
 export function solBrowserStateDir(): string {

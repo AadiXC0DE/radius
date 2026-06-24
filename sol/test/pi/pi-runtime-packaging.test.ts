@@ -204,6 +204,9 @@ test('Sol applies Codex intelligence and speed settings through Pi', async () =>
   assert.match(runtimeExtension, /supportsPrioritySpeed === true/)
   assert.match(runtimeExtension, /serviceTierForPiSpeed\(options\.speed\)/)
   assert.match(runtimeExtension, /speed === 'fast' \? 'priority' : 'default'/)
+  assert.match(runtimeExtension, /runtimeAddCoAuthorTrailer/)
+  assert.match(runtimeExtension, /COMMIT_ATTRIBUTION_INSTRUCTIONS/)
+  assert.match(runtimeExtension, /AGENT_BEHAVIOR_INSTRUCTIONS, attributionInstructions/)
 })
 
 test('Sol runs Pi through a long-lived background agent host sidecar', async () => {
@@ -337,6 +340,9 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(runtimeExtension, /agent-system-prompt\.md/)
   assert.match(agentSystemPrompt, /browser-harness-context-message/)
   assert.match(agentSystemPrompt, /Follow the injected Browser Harness system skill/)
+  assert.match(agentSystemPrompt, /Git commit attribution/)
+  assert.match(agentSystemPrompt, /preserve the user's configured Git author and committer metadata/)
+  assert.match(agentSystemPrompt, /Co-authored-by: Sol Browser <sol@solbrowser\.com>/)
   assert.doesNotMatch(agentSystemPrompt, /The efficient default path is browser_run/)
   assert.match(agentSystemPrompt, /plan-mode-context-message/)
   assert.match(browserHarnessPrompt, /name: sol-browser-harness/)
@@ -426,7 +432,8 @@ test('Sol feeds enabled skills into Pi built-in skill loading', async () => {
   const runtimeExtension = await readRuntimeExtensionAggregate()
 
   assert.doesNotMatch(runner, /generateSkillHint/)
-  assert.match(runner, /buildBrowserHarnessPromptHint\(browserHarness\)/)
+  assert.match(runner, /extractCurrentUserText\(request\)/)
+  assert.match(runner, /buildBrowserHarnessPromptHint\(browserHarness, currentUserText\)/)
   assert.match(runner, /prompt: buildPiPrompt\(preparedRequest, browserHarnessHint\)/)
   assert.match(skillsService, /export async function loadEnabledSkillPaths/)
   assert.match(skillsService, /join\(skill\.path, 'SKILL\.md'\)/)
@@ -493,10 +500,13 @@ test('Sol starts Pi RPC with a background Node runtime instead of the main app e
   assert.match(host, /'--require', guardPath/)
   assert.match(host, /ensurePiFatalSignalGuard\(pi\.sessionsRoot\)/)
   assert.match(runner, /solAgentHostManager\.startPiTurn/)
-  assert.match(cli, /PI_CODING_AGENT_DIR: getPiAgentDir\(\)/)
+  assert.match(cli, /migrateLegacyPiAgentConfigIfNeeded\(\)/)
+  assert.match(cli, /const piAgentDir = getPiAgentDir\(\)/)
+  assert.match(cli, /PI_CODING_AGENT_DIR: piAgentDir/)
   assert.match(cli, /withPiNodeOptions/)
   assert.match(cli, /NODE_OPTIONS/)
   assert.match(cli, /--experimental-websocket/)
+  assert.match(host, /ensurePiTccTelemetrySession\([\s\S]*message\.pi\.env/)
 })
 
 test('Pi runner hides reasoning events for every provider when the setting is enabled', async () => {

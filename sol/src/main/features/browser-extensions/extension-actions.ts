@@ -11,7 +11,10 @@ import {
   type BrowserSurfacePopupDimensions,
   type BrowserSurfacePopupEntry,
 } from '../browser-surfaces/browser-surface-popup'
-import { showExtensionActionContextMenu } from './lib/action-context-menu'
+import {
+  showExtensionActionContextMenu,
+  showExtensionActionsMenu,
+} from './lib/action-context-menu'
 import {
   errorMessage,
   EXTENSION_ACTION_POPUP_CLOSE_REASONS,
@@ -44,8 +47,12 @@ import {
   EXTENSION_ACTIONS_INSPECT_POPUP_CHANNEL,
   EXTENSION_ACTIONS_LIST_CHANNEL,
   EXTENSION_ACTIONS_POPUP_CLOSED_EVENT,
+  EXTENSION_ACTIONS_SET_PINNED_CHANNEL,
   EXTENSION_ACTIONS_SHOW_CONTEXT_MENU_CHANNEL,
+  EXTENSION_ACTIONS_SHOW_MENU_CHANNEL,
   EXTENSION_ACTIONS_SHOW_POPUP_CHANNEL,
+  type BrowserShellExtensionActionMenuShowRequest,
+  type BrowserShellExtensionActionMenuShowResponse,
   type BrowserShellExtensionActionContextMenuShowRequest,
   type BrowserShellExtensionActionContextMenuShowResponse,
   type BrowserShellExtensionActionExecuteRequest,
@@ -61,6 +68,8 @@ import {
   type BrowserShellExtensionActionPopupAnchorRect,
   type BrowserShellExtensionActionPopupClosedEvent,
   type BrowserShellExtensionActionPopupClosedReason,
+  type BrowserShellExtensionActionSetPinnedRequest,
+  type BrowserShellExtensionActionSetPinnedResponse,
   type BrowserShellExtensionActionShowPopupRequest,
   type BrowserShellExtensionActionShowPopupResponse,
 } from '@shared/browser-extensions/action-contracts'
@@ -210,6 +219,22 @@ function createActionUpdatedListener(
         ...(action ? { action, extensionId: action.extensionId, extensionName: action.extensionName } : {}),
       })
     })()
+  }
+}
+
+function createActionPreferencesUpdatedListener(
+  options: RegisterExtensionActionHandlersOptions,
+  profileId: string,
+): (...args: unknown[]) => void {
+  return (_event, rawExtensionId) => {
+    const extensionId = typeof rawExtensionId === 'string' && rawExtensionId
+      ? rawExtensionId
+      : undefined
+    sendActionsChanged(options, profileId, {
+      reason: 'preferences-updated',
+      profileId,
+      ...(extensionId ? { extensionId } : {}),
+    })
   }
 }
 
@@ -410,6 +435,10 @@ export function registerExtensionActionHandlers(
             extensions,
             closePopupForActionUpdate,
           ),
+        },
+        {
+          eventName: 'extension-action-preferences-updated',
+          listener: createActionPreferencesUpdatedListener(options, profile.profileId),
         },
         {
           eventName: 'extension-command-updated',
@@ -636,6 +665,53 @@ export function registerExtensionActionHandlers(
 
       popupWebContents.openDevTools({ mode: 'detach', activate: true })
       return { success: true }
+    },
+  )
+
+  ipcMain.handle(
+    EXTENSION_ACTIONS_SET_PINNED_CHANNEL,
+    (
+      event,
+      request: BrowserShellExtensionActionSetPinnedRequest,
+    ): BrowserShellExtensionActionSetPinnedResponse => {
+      const extensionId = typeof request?.extensionId === 'string'
+        ? request.extensionId.trim()
+        : ''
+      if (!extensionId) {
+        return { success: false, error: 'Extension id is required.' }
+      }
+
+      const extensions = getExtensionsApi(event, options)
+      if (!extensions?.setActionPinned) {
+        return {
+          success: false,
+          error: 'Extension action pinning is not available for this profile.',
+        }
+      }
+
+      try {
+        const accepted = extensions.setActionPinned(extensionId, request?.pinned === true)
+        return accepted
+          ? { success: true }
+          : { success: false, error: 'Extension action pinning was rejected.' }
+      } catch (error) {
+        return { success: false, error: errorMessage(error) }
+      }
+    },
+  )
+
+  ipcMain.handle(
+    EXTENSION_ACTIONS_SHOW_MENU_CHANNEL,
+    async (
+      event,
+      request: BrowserShellExtensionActionMenuShowRequest,
+    ): Promise<BrowserShellExtensionActionMenuShowResponse> => {
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender)
+      if (!sourceWindow || sourceWindow.isDestroyed()) {
+        return { action: null }
+      }
+
+      return showExtensionActionsMenu(sourceWindow, request)
     },
   )
 

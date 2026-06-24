@@ -88,7 +88,7 @@ test('Pi TCC telemetry metadata identifies live agent harness dev runs', () => {
 })
 
 test('Pi TCC telemetry metadata identifies ordinary Sol Pi chat runs', () => {
-  assert.deepEqual(buildPiTccTelemetryMetadata({ TCC_API_KEY: 'tcc_prod_test-key' }), {
+  assert.deepEqual(buildPiTccTelemetryMetadata({ TCC_API_KEY: 'tcc_key_test-key' }), {
     'tcc.agent': 'sol-browser-pi',
     product: 'sol',
     agent: 'pi',
@@ -196,6 +196,7 @@ test('Pi TCC telemetry dispose is idempotent', () => {
   assert.equal(capturedConfig?.sessionId, 'session-id')
   assert.equal(capturedConfig?.conversational, true)
   assert.equal(capturedConfig?.debug, true)
+  assert.equal(capturedConfig?.apiKey, 'dev_test-key')
   assert.deepEqual(capturedConfig?.metadata, {
     'tcc.agent': 'sol-browser-pi',
     product: 'sol',
@@ -203,4 +204,27 @@ test('Pi TCC telemetry dispose is idempotent', () => {
     feature: 'chat',
     environment: 'development',
   })
+})
+
+test('Pi TCC telemetry passes explicit API key and custom Pi endpoint to SDK', () => {
+  let capturedConfig: Record<string, unknown> | undefined
+  const session = createPiTccTelemetrySession('session-id', {
+    instrument: ((source, config) => {
+      capturedConfig = config as Record<string, unknown>
+      const unsubscribe = source.subscribe(() => {})
+      return {
+        setRunId() {},
+        unsubscribe,
+      }
+    }) as never,
+    env: {
+      TCC_API_KEY: 'dev_test-key',
+      TCC_BASE_URL: 'https://example.test/',
+    },
+  })
+
+  assert.ok(session)
+  assert.equal(capturedConfig?.apiKey, 'dev_test-key')
+  assert.equal(capturedConfig?.endpoint, 'https://example.test/v1/pi')
+  session.dispose()
 })

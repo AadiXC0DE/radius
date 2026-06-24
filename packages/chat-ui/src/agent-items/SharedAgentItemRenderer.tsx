@@ -27,6 +27,7 @@ import { SharedAssistantTextView } from './SharedAssistantTextView'
 import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdownComponents'
 import {
   bytesWrittenFromToolContent,
+  commandOutputToString,
   deriveFileResultViewModel,
   deriveIsNewFile,
   extractFileResults,
@@ -37,7 +38,7 @@ import {
   toolContentToString,
 } from '../helpers/toolViewUtils'
 import { normalizeLanguage } from '../helpers/diffUtils'
-import { getSetiIconData } from './languageIcon'
+import { getSetiIconData } from './setiFileIcon'
 
 export interface SharedAgentItemRendererProps {
   item: AgentEventItem
@@ -302,7 +303,10 @@ function SharedToolItemView({
 
   if (/(?:^|_)(bash|terminal|run|exec|shell)(?:$|_)/.test(toolName)) {
     const command = String((args as { command?: unknown }).command ?? '')
-    const output = String((success as { output?: unknown; stdout?: unknown }).output ?? (success as { stdout?: unknown }).stdout ?? '')
+    const output =
+      commandOutputToString((success as { stdout?: unknown }).stdout) ||
+      commandOutputToString((success as { content?: unknown }).content) ||
+      commandOutputToString((success as { output?: unknown }).output)
     return <TerminalToolPresentation active={active} wasCancelled={wasCancelled} hasError={hasError} command={command} output={output} />
   }
 

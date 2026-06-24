@@ -16,6 +16,14 @@ const browserWindowSourcePath = join(
   repoRoot,
   'electron-dev/src/electron/shell/browser/api/electron_api_browser_window.cc',
 )
+const webContentsHolderSourcePath = join(
+  repoRoot,
+  'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
+)
+const webAuthnDelegateMacSourcePath = join(
+  repoRoot,
+  'electron-dev/src/electron/shell/browser/webauthn/electron_authenticator_request_delegate_mac.mm',
+)
 const browserContextSourcePath = join(
   repoRoot,
   'electron-dev/src/electron/shell/browser/electron_browser_context.cc',
@@ -57,6 +65,59 @@ test('Electron renderer restore seeds tab handles from session snapshots', async
     source,
     /options\.initialHydration === 'identity'[\s\S]*?this\._refreshBrowserIdentity\(\)[\s\S]*?options\.initialHydration !== 'none'/,
     'the WebContents constructor should support identity-only and no-hydration modes',
+  )
+})
+
+test('Electron native window restore seeds background tab URLs without eager loads', async () => {
+  const source = await readFile(webContentsHolderSourcePath, 'utf8')
+  const restoreStart = source.indexOf('WebContentsHolder::RestoreWindowSession(')
+  const restoreEnd = source.indexOf('// static\nWebContentsHolder* WebContentsHolder::FromId', restoreStart)
+  const restoreSource = source.slice(restoreStart, restoreEnd)
+
+  assert.match(
+    restoreSource,
+    /params->initial_url = GURL\("about:blank"\)/,
+    'restored holder construction should not navigate every saved URL eagerly',
+  )
+  assert.match(
+    restoreSource,
+    /const bool load_immediately = active;/,
+    'only the active restored tab should load during startup restore',
+  )
+  assert.match(
+    restoreSource,
+    /RestoreNavigationEntriesForTab\([\s\S]*?load_immediately/,
+    'restore should seed NavigationController entries and defer LoadIfNecessary for background tabs',
+  )
+  assert.match(
+    source,
+    /void WebContentsHolder::LoadRestoredNavigationIfNeeded\(\)[\s\S]*?web_contents_->GetController\(\)\.LoadIfNecessary\(\);/,
+    'deferred restored tabs should load when the holder is activated or bound to a visible viewport',
+  )
+})
+
+test('Electron macOS WebAuthn treats missing Touch ID entitlement as unavailable', async () => {
+  const source = await readFile(webAuthnDelegateMacSourcePath, 'utf8')
+  const functionStart = source.indexOf(
+    'ElectronWebAuthenticationDelegate::GetTouchIdAuthenticatorConfig',
+  )
+  const functionEnd = source.indexOf('\n}\n\n}  // namespace electron', functionStart)
+  const functionSource = source.slice(functionStart, functionEnd)
+
+  assert.match(
+    source,
+    /#include "crypto\/apple\/keychain_util\.h"/,
+    'the WebAuthn delegate should inspect the app entitlement before enabling Touch ID',
+  )
+  assert.match(
+    functionSource,
+    /ExecutableHasKeychainAccessGroupEntitlement\(\s*access_group\s*\)/,
+    'Touch ID WebAuthn should require a matching keychain-access-groups entitlement',
+  )
+  assert.match(
+    functionSource,
+    /return std::nullopt;[\s\S]*?std::string metadata_secret =/,
+    'missing entitlement should disable Touch ID before generating/storing metadata secrets',
   )
 })
 

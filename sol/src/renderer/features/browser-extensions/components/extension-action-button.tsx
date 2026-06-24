@@ -15,7 +15,7 @@ const actionButtonClass = (active: boolean, disabled: boolean) =>
         : 'text-[var(--browser-chrome-icon)] hover:bg-[var(--browser-chrome-hover-bg)] hover:text-[var(--browser-chrome-icon-hover)]'
   }`
 
-function ExtensionActionIcon({ action }: { action: BrowserShellExtensionActionMetadata }) {
+export function ExtensionActionIcon({ action }: { action: BrowserShellExtensionActionMetadata }) {
   const [failed, setFailed] = React.useState(false)
 
   React.useEffect(() => {

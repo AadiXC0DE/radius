@@ -313,7 +313,7 @@ export type BrowserShellChatHostState = ChatConversationsState & {
    * the live `browserTabs` snapshot has already advanced to the new URL.
    * Absence falls back to the live `browserTabs` entry as before.
    */
-  displayedCurrentTabByConversationId: Record<string, { url: string; title: string; tabId?: string }>
+  displayedCurrentTabByConversationId: Record<string, { url: string; title: string; tabId?: string; favicon?: string }>
   conversationFaviconStatusById: Record<string, BrowserTabFaviconStatus | null | undefined>
 }
 
@@ -445,7 +445,7 @@ export interface ChatHostActions {
   restoreCurrentTabAttachment: (conversationId: string, browserTabId?: number | null) => void
   setDisplayedCurrentTab: (
     conversationId: string,
-    snapshot: { url: string; title: string; tabId?: string } | null,
+    snapshot: { url: string; title: string; tabId?: string; favicon?: string } | null,
   ) => void
 }
 
@@ -1776,15 +1776,36 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   const updateConversationInputState = React.useCallback(
     (scopeId: string, conversationId: string, inputState: Partial<NonNullable<BrowserShellChatConversation['inputState']>>) => {
-      const nextInputState = typeof inputState.inputValue === 'string' ? { inputValue: inputState.inputValue } : undefined
-      if (!nextInputState) return
+      const hasInputValue = typeof inputState.inputValue === 'string'
+      const hasInputHtmlValue = Object.prototype.hasOwnProperty.call(inputState, 'inputHtmlValue')
+      if (!hasInputValue && !hasInputHtmlValue) return
+
+      const applyInputStatePatch = (
+        current: BrowserShellChatConversation['inputState'],
+      ): NonNullable<BrowserShellChatConversation['inputState']> => {
+        const nextInputState = {
+          inputValue: current?.inputValue ?? '',
+          ...(current?.inputHtmlValue ? { inputHtmlValue: current.inputHtmlValue } : {}),
+        }
+        if (hasInputValue) {
+          nextInputState.inputValue = inputState.inputValue ?? ''
+        }
+        if (hasInputHtmlValue) {
+          if (inputState.inputHtmlValue) {
+            nextInputState.inputHtmlValue = inputState.inputHtmlValue
+          } else {
+            delete nextInputState.inputHtmlValue
+          }
+        }
+        return nextInputState
+      }
       setState((prev) => ({
         ...prev,
         conversationsByScopeId: {
           ...prev.conversationsByScopeId,
           [scopeId]: (prev.conversationsByScopeId[scopeId] ?? []).map((conversation) =>
             conversation.id === conversationId
-              ? { ...conversation, inputState: { ...conversation.inputState, ...nextInputState } }
+              ? { ...conversation, inputState: applyInputStatePatch(conversation.inputState) }
               : conversation,
           ),
         },
@@ -2149,7 +2170,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
             // Drive) outrank the current browser view after the user switches
             // the sidechat to a different page.
             if (browserViewContext && !visibleTabIdSet.has(tabId)) return undefined
-            const favicon = openBrowserTabs.find((tab) => tab.tabId === tabId)?.favicon
+            const favicon = overrideTab.favicon ?? openBrowserTabs.find((tab) => tab.tabId === tabId)?.favicon
             return {
               tabId,
               title: overrideTab.title,

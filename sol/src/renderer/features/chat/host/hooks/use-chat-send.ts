@@ -8,7 +8,7 @@ import type {
   ChatMessageMetadata,
   MentionContextDescriptor,
 } from '@inspector/contracts'
-import type { PageReferenceLike } from '@inspector/chat-ui/UserMessage'
+import type { PageReferenceLike } from '@inspector/chat-ui'
 import type { SendMessageOptions } from '@inspector/chat-core'
 import type { BrowserShellChatContextPayload } from '@shared/chat/contracts'
 
@@ -52,6 +52,7 @@ interface UseChatSendOptions {
   updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
   markConversationMessageActivity: (scopeId: string, conversationId: string) => void
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
+  clearEditorContent?: () => void
   prepareSend?: (request: PrepareSendRequest) => Promise<BrowserShellPreflightBodyPatch | void>
 }
 
@@ -83,6 +84,8 @@ interface SendTextOptions {
    * to its label.
    */
   htmlContent?: string
+  attachments?: ChatAttachment[]
+  /** @deprecated Prefer `attachments`; retained for seeded image sends. */
   imageAttachments?: ChatAttachment[]
   pageReferences?: PageReferenceLike[]
 }
@@ -193,10 +196,7 @@ export function useChatSend(options: UseChatSendOptions): {
 
       const trimmed = text.trim()
       const seededAttachmentsWithData = await persistImageAttachmentDataUrls(
-        (sendOptions.imageAttachments ?? []).filter(
-          (attachment): attachment is ChatAttachment & { dataUrl: string } =>
-            typeof attachment.dataUrl === 'string' && attachment.dataUrl.length > 0,
-        ),
+        sendOptions.attachments ?? sendOptions.imageAttachments ?? [],
       )
       if (!trimmed && imageAttachments.length === 0 && seededAttachmentsWithData.length === 0) return null
 
@@ -204,6 +204,12 @@ export function useChatSend(options: UseChatSendOptions): {
       const attachmentsWithData = [...storedAttachmentsWithData, ...seededAttachmentsWithData]
 
       const attachmentMetadata = stripTransientAttachmentData(attachmentsWithData)
+      const imageAttachmentMetadata = attachmentMetadata.filter((attachment) =>
+        attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/'),
+      )
+      const imageAttachmentsWithData = attachmentsWithData.filter((attachment) =>
+        attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/'),
+      )
       const attachmentNote = buildAttachmentNote(attachmentMetadata)
       const combinedMessage = [trimmed, attachmentNote].filter(Boolean).join('\n\n')
       if (!combinedMessage) return null
@@ -218,8 +224,8 @@ export function useChatSend(options: UseChatSendOptions): {
       const tabAttachments = tabMentions
         .map((mention) =>
           descriptorToTabAttachment(mention, {
-            // tab-group / all-tabs expansion lands in Phase 7; v1 only
-            // resolves single-tab mentions.
+            // Synthetic tab mentions embed their member ids on the mention
+            // node; this fallback is only for older chips without that data.
             expandGroup: () => [],
           }),
         )
@@ -235,7 +241,8 @@ export function useChatSend(options: UseChatSendOptions): {
       const trimmedHtmlContent = sendOptions.htmlContent?.trim() || undefined
       const messageMetadata = (attachmentMetadata.length > 0 || pageReferences.length > 0 || trimmedHtmlContent)
         ? {
-            ...(attachmentMetadata.length > 0 ? { imageAttachments: attachmentMetadata } : {}),
+            ...(attachmentMetadata.length > 0 ? { attachments: attachmentMetadata } : {}),
+            ...(imageAttachmentMetadata.length > 0 ? { imageAttachments: imageAttachmentMetadata } : {}),
             ...(pageReferences.length > 0 ? { pageReferences } : {}),
             ...(trimmedHtmlContent ? { htmlContent: trimmedHtmlContent } : {}),
           }
@@ -250,7 +257,8 @@ export function useChatSend(options: UseChatSendOptions): {
           ...(attachedPages.length > 0 ? { attachedPages } : {}),
           ...(attachedChatPages.length > 0 ? { attachedChatPages } : {}),
           ...(tabAttachments.length > 0 ? { tabAttachments } : {}),
-          ...(attachmentsWithData.length > 0 ? { imageAttachments: attachmentsWithData } : {}),
+          ...(attachmentsWithData.length > 0 ? { attachments: attachmentsWithData } : {}),
+          ...(imageAttachmentsWithData.length > 0 ? { imageAttachments: imageAttachmentsWithData } : {}),
         },
       }
     },
@@ -324,16 +332,17 @@ export function useChatSend(options: UseChatSendOptions): {
 
   const handleSteerPrepared = React.useCallback(
     async (prepared: PreparedChatSend): Promise<boolean> => {
+      const opts = optionsRef.current
       const {
         session: { steerMessage },
-      } = optionsRef.current
+      } = opts
 
-      return steerMessage(
+      const steered = await steerMessage(
         {
           text: prepared.text,
           metadata: {
             ...prepared.metadata,
-            ...preparedRuntimeMetadata(optionsRef.current.chatContext),
+            ...preparedRuntimeMetadata(opts.chatContext),
             delivery: 'steer',
           },
         },
@@ -341,6 +350,7 @@ export function useChatSend(options: UseChatSendOptions): {
           body: prepared.body,
         },
       )
+      return steered
     },
     [optionsRef],
   )
@@ -355,6 +365,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const {
         session: { isStreaming },
         clearAttachments,
+        clearEditorContent,
         clearPageAttachments,
         persistInput,
       } = opts
@@ -364,6 +375,7 @@ export function useChatSend(options: UseChatSendOptions): {
       if (!prepared) return
 
       persistInput('')
+      clearEditorContent?.()
       clearAttachments()
       clearPageAttachments?.()
       await handleSendPrepared(prepared)
@@ -394,6 +406,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const steered = await handleSteerPrepared(prepared)
       if (steered) {
         opts.persistInput('')
+        opts.clearEditorContent?.()
         opts.clearAttachments()
         opts.clearPageAttachments?.()
       }

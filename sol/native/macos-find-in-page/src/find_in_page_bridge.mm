@@ -61,6 +61,72 @@ NSRect ViewportRectFromPayload(NSDictionary* payload) {
                     [rect[@"height"] doubleValue]);
 }
 
+NSAppearance* AppearanceForPayload(NSDictionary* payload) {
+  id raw = payload[@"appearance"];
+  if (![raw isKindOfClass:[NSString class]]) return nil;
+  if (![(NSString*)raw isEqualToString:@"dark"] &&
+      ![(NSString*)raw isEqualToString:@"light"]) {
+    return nil;
+  }
+  if (@available(macOS 10.14, *)) {
+    return [NSAppearance appearanceNamed:[(NSString*)raw isEqualToString:@"dark"]
+                                         ? NSAppearanceNameDarkAqua
+                                         : NSAppearanceNameAqua];
+  }
+  return nil;
+}
+
+BOOL AppearanceIsDark(NSAppearance* appearance) {
+  if (!appearance) appearance = NSApp.effectiveAppearance;
+  if (!appearance) return NO;
+  if (@available(macOS 10.14, *)) {
+    NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames:@[
+      NSAppearanceNameAqua,
+      NSAppearanceNameDarkAqua,
+    ]];
+    return [match isEqualToString:NSAppearanceNameDarkAqua];
+  }
+  return NO;
+}
+
+NSColor* ColorRGB(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha = 1.0) {
+  return [NSColor colorWithSRGBRed:red / 255.0
+                             green:green / 255.0
+                              blue:blue / 255.0
+                             alpha:alpha];
+}
+
+BOOL ViewUsesDarkAppearance(NSView* view) {
+  return AppearanceIsDark(view.effectiveAppearance ?: view.window.effectiveAppearance);
+}
+
+NSColor* PanelBackgroundColor(NSView* view) {
+  return ViewUsesDarkAppearance(view) ? ColorRGB(31, 31, 34, 0.98)
+                                      : ColorRGB(255, 255, 255, 0.98);
+}
+
+NSColor* PrimaryTextColor(NSView* view) {
+  return ViewUsesDarkAppearance(view) ? ColorRGB(245, 245, 245)
+                                      : ColorRGB(31, 35, 40);
+}
+
+NSColor* SecondaryTextColor(NSView* view) {
+  return ViewUsesDarkAppearance(view) ? [NSColor.whiteColor colorWithAlphaComponent:0.58]
+                                      : [NSColor.blackColor colorWithAlphaComponent:0.48];
+}
+
+NSColor* ButtonIconColor(NSView* view, BOOL enabled) {
+  if (ViewUsesDarkAppearance(view)) {
+    return [NSColor.whiteColor colorWithAlphaComponent:(enabled ? 0.90 : 0.42)];
+  }
+  return [NSColor.blackColor colorWithAlphaComponent:(enabled ? 0.68 : 0.30)];
+}
+
+NSColor* ButtonHoverBackgroundColor(NSView* view) {
+  return ViewUsesDarkAppearance(view) ? [NSColor.whiteColor colorWithAlphaComponent:0.12]
+                                      : [NSColor.blackColor colorWithAlphaComponent:0.07];
+}
+
 NSString* StringFromPayload(NSDictionary* payload, NSString* key,
                             NSString* fallback) {
   id value = payload[key];
@@ -101,6 +167,62 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
 }
 @end
 
+@interface BSFindInPageTextFieldCell : NSTextFieldCell
+@end
+
+@implementation BSFindInPageTextFieldCell
+- (NSRect)drawingRectForBounds:(NSRect)bounds {
+  NSRect rect = [super drawingRectForBounds:bounds];
+  NSAttributedString* measurement = nil;
+  if (self.attributedStringValue.length > 0) {
+    measurement = self.attributedStringValue;
+  } else if (self.placeholderAttributedString.length > 0) {
+    measurement = self.placeholderAttributedString;
+  } else {
+    measurement = [[NSAttributedString alloc]
+        initWithString:self.placeholderString.length > 0 ? self.placeholderString
+                                                         : @"Mg"
+            attributes:@{
+              NSFontAttributeName : self.font ?: [NSFont systemFontOfSize:13.0],
+            }];
+  }
+
+  CGFloat glyphHeight = ceil(measurement.size.height);
+  CGFloat heightDelta = rect.size.height - glyphHeight;
+  if (heightDelta > 0) {
+    rect.origin.y += floor(heightDelta / 2.0);
+    rect.size.height = glyphHeight;
+  }
+  return rect;
+}
+
+- (void)editWithFrame:(NSRect)rect
+               inView:(NSView*)controlView
+               editor:(NSText*)textObj
+             delegate:(id)delegate
+                event:(NSEvent*)event {
+  [super editWithFrame:[self drawingRectForBounds:rect]
+                inView:controlView
+                editor:textObj
+              delegate:delegate
+                 event:event];
+}
+
+- (void)selectWithFrame:(NSRect)rect
+                 inView:(NSView*)controlView
+                 editor:(NSText*)textObj
+               delegate:(id)delegate
+                  start:(NSInteger)selStart
+                 length:(NSInteger)selLength {
+  [super selectWithFrame:[self drawingRectForBounds:rect]
+                  inView:controlView
+                  editor:textObj
+                delegate:delegate
+                   start:selStart
+                  length:selLength];
+}
+@end
+
 @interface BSFindInPageTextField : NSTextField
 @property(nonatomic, copy) void (^onPrevious)(void);
 @property(nonatomic, copy) void (^onNext)(void);
@@ -108,6 +230,25 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
 @end
 
 @implementation BSFindInPageTextField
+- (instancetype)initWithFrame:(NSRect)frameRect {
+  self = [super initWithFrame:frameRect];
+  if (!self) return nil;
+
+  BSFindInPageTextFieldCell* cell =
+      [[BSFindInPageTextFieldCell alloc] initTextCell:@""];
+  cell.usesSingleLineMode = YES;
+  cell.lineBreakMode = NSLineBreakByTruncatingTail;
+  cell.scrollable = YES;
+  cell.wraps = NO;
+  cell.editable = YES;
+  cell.selectable = YES;
+  [self setCell:cell];
+  self.editable = YES;
+  self.selectable = YES;
+
+  return self;
+}
+
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
   if (event.keyCode == 53) {
     if (self.onClose) self.onClose();
@@ -179,13 +320,13 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
 - (void)updateVisualState {
   if (!self.enabled) {
     self.layer.backgroundColor = NSColor.clearColor.CGColor;
-    self.contentTintColor = NSColor.tertiaryLabelColor;
+    self.contentTintColor = ButtonIconColor(self, NO);
     return;
   }
-  self.contentTintColor = NSColor.labelColor;
-  self.layer.backgroundColor = self.hovering
-      ? [NSColor.labelColor colorWithAlphaComponent:0.10].CGColor
-      : NSColor.clearColor.CGColor;
+  self.contentTintColor = ButtonIconColor(self, YES);
+  self.layer.backgroundColor =
+      self.hovering ? ButtonHoverBackgroundColor(self).CGColor
+                    : NSColor.clearColor.CGColor;
 }
 @end
 
@@ -195,12 +336,13 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
 @property(nonatomic, strong) NSImageView* searchIconView;
 @property(nonatomic, strong) BSFindInPageTextField* searchField;
 @property(nonatomic, strong) NSTextField* countLabel;
-@property(nonatomic, strong) NSButton* previousButton;
-@property(nonatomic, strong) NSButton* nextButton;
-@property(nonatomic, strong) NSButton* closeButton;
+@property(nonatomic, strong) BSFindInPageIconButton* previousButton;
+@property(nonatomic, strong) BSFindInPageIconButton* nextButton;
+@property(nonatomic, strong) BSFindInPageIconButton* closeButton;
 @property(nonatomic, assign) BOOL suppressChangeEvent;
 @property(nonatomic, assign) NSInteger matchCount;
 @property(nonatomic, assign) NSInteger activeMatchOrdinal;
+- (void)applyAppearanceColors;
 - (void)updateValue:(NSString*)value matchCount:(NSInteger)matchCount active:(NSInteger)active;
 @end
 
@@ -214,7 +356,7 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
   self.layer.cornerRadius = 6.0;
   self.layer.masksToBounds = YES;
   self.layer.borderWidth = 0.0;
-  self.layer.backgroundColor = NSColor.controlBackgroundColor.CGColor;
+  self.layer.backgroundColor = PanelBackgroundColor(self).CGColor;
 
   _searchIconView = [[NSImageView alloc] initWithFrame:NSMakeRect(11, 8, 15, 15)];
   _searchIconView.imageScaling = NSImageScaleProportionallyDown;
@@ -226,10 +368,10 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
     _searchIconView.image = [image imageWithSymbolConfiguration:config];
     [_searchIconView.image setTemplate:YES];
   }
-  _searchIconView.contentTintColor = NSColor.secondaryLabelColor;
+  _searchIconView.contentTintColor = SecondaryTextColor(self);
   [self addSubview:_searchIconView];
 
-  _searchField = [[BSFindInPageTextField alloc] initWithFrame:NSMakeRect(32, 7, 232, 20)];
+  _searchField = [[BSFindInPageTextField alloc] initWithFrame:NSMakeRect(32, 6, 232, 20)];
   _searchField.placeholderString = @"Find in page...";
   _searchField.font = [NSFont systemFontOfSize:13.0];
   _searchField.delegate = self;
@@ -238,7 +380,7 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
   _searchField.drawsBackground = NO;
   _searchField.focusRingType = NSFocusRingTypeNone;
   _searchField.continuous = YES;
-  _searchField.textColor = NSColor.labelColor;
+  _searchField.textColor = PrimaryTextColor(self);
   [self addSubview:_searchField];
 
   __weak BSFindInPageView* weakSelf = self;
@@ -258,7 +400,7 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
   _countLabel = [NSTextField labelWithString:@""];
   _countLabel.frame = NSMakeRect(166, 8, 42, 18);
   _countLabel.font = [NSFont monospacedDigitSystemFontOfSize:12.0 weight:NSFontWeightRegular];
-  _countLabel.textColor = NSColor.secondaryLabelColor;
+  _countLabel.textColor = SecondaryTextColor(self);
   _countLabel.alignment = NSTextAlignmentRight;
   [self addSubview:_countLabel];
 
@@ -276,6 +418,8 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
   _closeButton.frame = NSMakeRect(268, 4, 24, 24);
   [self addSubview:_closeButton];
 
+  [self applyAppearanceColors];
+
   return self;
 }
 
@@ -285,18 +429,17 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
 
 - (void)viewDidChangeEffectiveAppearance {
   [super viewDidChangeEffectiveAppearance];
-  self.layer.backgroundColor = NSColor.controlBackgroundColor.CGColor;
-  self.searchIconView.contentTintColor = NSColor.secondaryLabelColor;
+  [self applyAppearanceColors];
 }
 
-- (NSButton*)makeImageButton:(NSString*)symbol action:(SEL)action {
+- (BSFindInPageIconButton*)makeImageButton:(NSString*)symbol action:(SEL)action {
   BSFindInPageIconButton* button = [[BSFindInPageIconButton alloc] initWithFrame:NSZeroRect];
   button.bezelStyle = NSBezelStyleRegularSquare;
   button.bordered = NO;
   button.target = self;
   button.action = action;
   button.imagePosition = NSImageOnly;
-  button.contentTintColor = NSColor.labelColor;
+  button.contentTintColor = ButtonIconColor(button, YES);
   if (@available(macOS 11.0, *)) {
     NSImage* image = [NSImage imageWithSystemSymbolName:symbol
                                 accessibilityDescription:nil];
@@ -307,6 +450,21 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
   }
   [button updateVisualState];
   return button;
+}
+
+- (void)applyAppearanceColors {
+  self.layer.backgroundColor = PanelBackgroundColor(self).CGColor;
+  self.searchIconView.contentTintColor = SecondaryTextColor(self);
+  self.searchField.textColor = PrimaryTextColor(self);
+  self.searchField.placeholderAttributedString =
+      [[NSAttributedString alloc] initWithString:@"Find in page..."
+                                      attributes:@{
+                                        NSForegroundColorAttributeName : SecondaryTextColor(self),
+                                      }];
+  self.countLabel.textColor = SecondaryTextColor(self);
+  [self.previousButton updateVisualState];
+  [self.nextButton updateVisualState];
+  [self.closeButton updateVisualState];
 }
 
 - (void)controlTextDidChange:(NSNotification*)notification {
@@ -337,8 +495,8 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
   self.suppressChangeEvent = NO;
 
   BOOL hasValue = self.searchField.stringValue.length > 0;
-  self.searchField.frame = hasValue ? NSMakeRect(32, 7, 128, 20)
-                                    : NSMakeRect(32, 7, 232, 20);
+  self.searchField.frame = hasValue ? NSMakeRect(32, 6, 128, 20)
+                                    : NSMakeRect(32, 6, 232, 20);
   self.countLabel.hidden = !hasValue;
   self.previousButton.hidden = !hasValue;
   self.nextButton.hidden = !hasValue;
@@ -529,9 +687,17 @@ bool ShowImpl(NSString* sessionId, NSView* sourceView, NSDictionary* payload,
   panel.level = sourceView.window.level + 1;
   panel.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
                              NSWindowCollectionBehaviorFullScreenAuxiliary;
+  NSAppearance* appearance = AppearanceForPayload(payload);
+  if (appearance) {
+    panel.appearance = appearance;
+  }
 
   BSFindInPageView* content =
       [[BSFindInPageView alloc] initWithFrame:NSMakeRect(0, 0, 300, 32)];
+  if (appearance) {
+    content.appearance = appearance;
+  }
+  [content applyAppearanceColors];
   content.sessionId = sessionId;
   session.content = content;
   session.panel = panel;

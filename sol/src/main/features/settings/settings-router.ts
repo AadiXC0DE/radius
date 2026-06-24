@@ -16,6 +16,7 @@ import {
   cancelAgentAuth,
   connectAgentAuth,
   disconnectAgentAuth,
+  type AgentAuthConnectOptions,
 } from '@main/lib/agent-auth/agent-auth-service'
 import {
   signInToWorkOSAuth,
@@ -409,6 +410,60 @@ async function handleMacNativeActionFailure(action: NativeSettingsAction, error:
   }
 }
 
+type NativeSettingsAgentConnectionResult = Awaited<ReturnType<typeof connectAgentAuth>>
+
+export function connectNativeSettingsAgent(
+  agent: unknown,
+  options: AgentAuthConnectOptions = {},
+): Promise<NativeSettingsAgentConnectionResult> {
+  const providerId = parsePiInferenceProviderId(agent)
+  const provider = getPiInferenceProviderDefinition(providerId)
+  setNativeChatAgentConnectState(providerId, 'running')
+  scheduleMacPresenterRefresh()
+  const handled = connectAgentAuth(providerId, options)
+    .then((result) => {
+      setNativeChatAgentConnectState(providerId, result.ok ? 'success' : 'idle')
+      scheduleMacPresenterRefresh()
+      if (result.canceled) return result
+      if (!options.suppressResultDialog) {
+        const focusedWindow = BrowserWindow.getFocusedWindow()
+        void dialog.showMessageBox(focusedWindow ?? undefined, {
+          type: result.ok ? 'info' : 'error',
+          icon: getSolDialogIcon(),
+          message: result.ok ? `${provider.label} connected` : `${provider.label} login failed`,
+          detail: result.message ?? `Complete the ${provider.label} login in your browser.`,
+        }).catch(() => {})
+      }
+      setTimeout(() => {
+        setNativeChatAgentConnectState(providerId, 'idle')
+        scheduleMacPresenterRefresh()
+      }, 1500)
+      return result
+    })
+    .catch((error) => {
+      setNativeChatAgentConnectState(providerId, 'idle')
+      scheduleMacPresenterRefresh()
+      const message = error instanceof Error ? error.message : String(error)
+      if (!options.suppressResultDialog) {
+        const focusedWindow = BrowserWindow.getFocusedWindow()
+        void dialog
+          .showMessageBox(focusedWindow ?? undefined, {
+            type: 'error',
+            icon: getSolDialogIcon(),
+            message: `${provider.label} login failed`,
+            detail: message,
+          })
+          .catch(() => {})
+      }
+      return {
+        ok: false,
+        message,
+      }
+    })
+  void handled
+  return handled
+}
+
 async function handleMacNativeAction(action: NativeSettingsAction): Promise<void> {
   const preserveSettingsFocus = shouldPreserveSettingsFocusAfterAction(action)
   const previousPreserveSettingsFocus = activeNativeActionPreservesSettingsFocus
@@ -509,40 +564,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       scheduleMacPresenterRefresh()
       return
     case 'connect-agent': {
-      const providerId = parsePiInferenceProviderId(action.agent)
-      const provider = getPiInferenceProviderDefinition(providerId)
-      setNativeChatAgentConnectState(providerId, 'running')
-      scheduleMacPresenterRefresh()
-      void connectAgentAuth(providerId)
-        .then((result) => {
-          setNativeChatAgentConnectState(providerId, result.ok ? 'success' : 'idle')
-          scheduleMacPresenterRefresh()
-          if (result.canceled) return
-          const focusedWindow = BrowserWindow.getFocusedWindow()
-          void dialog.showMessageBox(focusedWindow ?? undefined, {
-            type: result.ok ? 'info' : 'error',
-            icon: getSolDialogIcon(),
-            message: result.ok ? `${provider.label} connected` : `${provider.label} login failed`,
-            detail: result.message ?? `Complete the ${provider.label} login in your browser.`,
-          }).catch(() => {})
-          setTimeout(() => {
-            setNativeChatAgentConnectState(providerId, 'idle')
-            scheduleMacPresenterRefresh()
-          }, 1500)
-        })
-        .catch((error) => {
-          setNativeChatAgentConnectState(providerId, 'idle')
-          scheduleMacPresenterRefresh()
-          const focusedWindow = BrowserWindow.getFocusedWindow()
-          void dialog
-            .showMessageBox(focusedWindow ?? undefined, {
-              type: 'error',
-              icon: getSolDialogIcon(),
-              message: `${provider.label} login failed`,
-              detail: error instanceof Error ? error.message : String(error),
-            })
-            .catch(() => {})
-        })
+      void connectNativeSettingsAgent(action.agent)
       return
     }
     case 'cancel-agent': {

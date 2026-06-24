@@ -138,6 +138,8 @@ export interface BrowserShellChatContextPayload {
   browserUrl?: string
   capabilities?: {
     images?: boolean
+    attachments?: boolean
+    pdfs?: boolean
     mcp?: boolean
     skills?: boolean
     checkpoints?: boolean
@@ -213,6 +215,7 @@ export interface BrowserShellChatTurnActiveForConversationResponse {
   ok: boolean
   turnId: string | null
   requestId?: string | null
+  activeTurnIndex?: number | null
   error?: string
 }
 
@@ -284,7 +287,7 @@ export type BrowserShellPickProjectDirectoryResponse =
   | { success: false; path: null }
 
 export type BrowserShellPickFilesResponse =
-  | { success: true; paths: string[]; imageAttachments?: ChatAttachment[] }
+  | { success: true; paths: string[]; attachments?: ChatAttachment[]; imageAttachments?: ChatAttachment[] }
   | { success: false; paths: [] }
 
 export interface BrowserShellChatEndPayload {

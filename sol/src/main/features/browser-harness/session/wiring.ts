@@ -65,8 +65,8 @@ const resolveProviders: OwnedPageResolveProviders = {
 }
 
 /**
- * Once the user focuses an agent page (expanding the Agent Tabs group and
- * activating the tab), drop the offscreen emulation so they see real layout.
+ * Once the user focuses an agent page (expanding its task group and activating
+ * the tab), drop the offscreen emulation so they see real layout.
  * A page that has been laid out once keeps a usable viewport when
  * backgrounded again, so the override is not re-applied on blur.
  */
@@ -106,6 +106,7 @@ function createSessionDeps(): AgentBrowserSessionDeps {
       const response = await agentTabsController.openOwnedTab(context, {
         background: true,
         ...(options.url ? { url: options.url } : {}),
+        ...(options.groupTitle ? { groupTitle: options.groupTitle } : {}),
       })
       if (!response.ok) {
         throw new Error(`Could not open an agent browser page: ${response.error}`)

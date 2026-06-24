@@ -16,6 +16,7 @@ const profileCreateSource = readFileSync(
   resolve(repoRoot, 'src/main/features/profiles/import/create-or-import-profile.ts'),
   'utf8',
 )
+const mainSource = readFileSync(resolve(repoRoot, 'src/main/index.ts'), 'utf8')
 
 test('packaged Sol core extension path resolves to app.asar.unpacked', () => {
   assert.equal(
@@ -45,4 +46,31 @@ test('Sol core extension loader is profile-scoped and does not persist built-in 
 test('newly created profiles also receive the Sol core extension substrate', () => {
   assert.match(profileCreateSource, /void loadSolCoreExtensionForProfile\(record\)/)
   assert.match(profileCreateSource, /void loadSolCoreExtensionForProfile\(profile\)/)
+})
+
+test('private browsing windows preload Sol core before creating the first tab', () => {
+  const privateWindowSource = mainSource.slice(
+    mainSource.indexOf('async function openPrivateBrowsingWindow'),
+    mainSource.indexOf('function openPwaAppWindow'),
+  )
+
+  assert.match(mainSource, /import \{ SOL_CORE_EXTENSION_ID \} from '@shared\/sol-core-surfaces'/)
+  assert.match(mainSource, /function privateAllowedExtensionIdsForIncognitoWindow[\s\S]*SOL_CORE_EXTENSION_ID/)
+  assert.match(mainSource, /function incognitoOptInExtensionIdsForPrivateLoad[\s\S]*extensionId !== SOL_CORE_EXTENSION_ID/)
+  assert.match(privateWindowSource, /const incognitoOptInExtensionIds = readIncognitoOptInExtensionIds\(sourceProfile\)/)
+  assert.match(
+    privateWindowSource,
+    /const privateAllowedExtensionIds = privateAllowedExtensionIdsForIncognitoWindow\(incognitoOptInExtensionIds\)/,
+  )
+  assert.match(privateWindowSource, /const profile = createPrivateBrowsingProfile\(\{ privateAllowedExtensionIds \}\)/)
+  assert.match(privateWindowSource, /await loadSolCoreExtensionForProfile\(profile\)/)
+  assert.match(
+    privateWindowSource,
+    /await loadIncognitoOptInExtensionsForPrivateProfile\(\s*sourceProfile,\s*profile,\s*incognitoOptInExtensionIdsForPrivateLoad\(incognitoOptInExtensionIds\),/,
+  )
+  assert.ok(
+    privateWindowSource.indexOf('await loadSolCoreExtensionForProfile(profile)') <
+      privateWindowSource.indexOf('const window = createBrowserWindow({'),
+    'Sol core must load into the private partition before the private window creates its first tab',
+  )
 })

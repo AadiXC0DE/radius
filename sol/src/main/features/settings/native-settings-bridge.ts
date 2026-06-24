@@ -15,6 +15,9 @@ type NativeBridgeModule = {
   showProfileMenu: (
     dataJson: string,
   ) => { action: string | null; profileId: string | null }
+  showExtensionActionsMenu: (
+    dataJson: string,
+  ) => { action: string | null; extensionId: string | null }
   showSiteMenu: (dataJson: string) => { action: string | null }
   showCertificatePanel: (certificateChainDer: Buffer[]) => boolean
   showDeviceCodeDialog: (code: string, url: string) => boolean
@@ -30,6 +33,13 @@ type NativeBridgeModule = {
   showBrowserImportProgress: (dataJson: string) => boolean
   showBrowserImportOverwriteConfirmation?: (dataJson: string) => boolean
   closeBrowserImportDialog: () => boolean
+  showNuxWindow?: (
+    dataJson: string,
+    callbacks?: { onAction?: (actionJson: string) => void; onClose?: () => void },
+  ) => boolean
+  updateNuxWindow?: (dataJson: string) => boolean
+  focusNuxWindow?: () => boolean
+  closeNuxWindow?: () => boolean
 }
 
 export type BrowserImportDialogProfile = {
@@ -65,6 +75,84 @@ export type BrowserImportDialogCard = {
   colorHex?: number
 }
 
+export type BrowserImportDialogPresentationMode = 'standalone' | 'nux'
+
+export type NativeNuxPhase =
+  | 'splash'
+  | 'intro'
+  | 'auth'
+  | 'welcome'
+  | 'postcard'
+  | 'import'
+  | 'subscription'
+  | 'default-browser'
+  | 'stamp'
+
+export type NativeNuxSubscriptionProvider = 'openai-codex' | 'anthropic' | 'github-copilot'
+export type NativeNuxApiKeyProvider =
+  | 'anthropic'
+  | 'openai'
+  | 'deepseek'
+  | 'google'
+  | 'mistral'
+  | 'xai'
+  | 'openrouter'
+  | 'vercel-ai-gateway'
+  | 'zai'
+  | 'kimi-coding'
+  | 'moonshotai'
+  | 'minimax'
+
+export type NativeNuxAction =
+  | { type: 'start-auth' }
+  | { type: 'auth-password'; mode: 'signup' | 'signin'; email: string; password: string }
+  | { type: 'auth-oauth'; mode: 'signup' | 'signin'; provider: 'GoogleOAuth' | 'GitHubOAuth'; email?: string }
+  | { type: 'start-import' }
+  | { type: 'connect-subscription'; provider: NativeNuxSubscriptionProvider }
+  | { type: 'connect-api-key'; provider: NativeNuxApiKeyProvider; apiKey: string }
+  | { type: 'open-device-code-url'; url: string }
+  | { type: 'set-default-browser' }
+  | { type: 'reroll-stamp'; stampId?: string }
+  | { type: 'close' }
+
+export type NativeNuxAuthMode = 'signup' | 'signin'
+
+export type NativeNuxWindowData = {
+  phase?: NativeNuxPhase
+  firstName?: string
+  assets?: {
+    backdropImagePath?: string
+    textureImagePath?: string
+    displayFontPath?: string
+    cardOpeningFramePaths?: string[]
+    postmarkLinesPath?: string
+    vintageLetterPath?: string
+    postcardBackPath?: string
+    subscriptionHeroImagePath?: string
+    defaultBrowserHeroImagePath?: string
+    stampPageBackgroundImagePath?: string
+    stampId?: string
+    stampDisplayName?: string
+    stampImagePath?: string
+    stampGrayImagePath?: string
+    stampColorImagePath?: string
+  }
+}
+
+export type NativeNuxWindowUpdate = {
+  phase?: NativeNuxPhase
+  firstName?: string
+  message?: string
+  authMode?: NativeNuxAuthMode
+  email?: string
+  busy?: boolean
+  error?: string
+  subscriptionDeviceCode?: string
+  subscriptionDeviceCodeUrl?: string
+  subscriptionDeviceCodeProvider?: NativeNuxSubscriptionProvider
+  assets?: NativeNuxWindowData['assets']
+}
+
 export type ProfileMenuData = {
   profiles: { id: string; name: string; isActive: boolean; colorHex?: string }[]
   screenX: number
@@ -74,6 +162,26 @@ export type ProfileMenuData = {
 export type ProfileMenuResult = {
   action: string | null
   profileId: string | null
+}
+
+export type ExtensionActionsMenuAction = 'execute' | 'pin' | 'unpin'
+
+export type ExtensionActionsMenuData = {
+  kind?: 'actions' | 'pinning'
+  actions: {
+    extensionId: string
+    extensionName: string
+    title: string
+    enabled: boolean
+    pinned: boolean
+  }[]
+  screenX: number
+  screenY: number
+}
+
+export type ExtensionActionsMenuResult = {
+  action: ExtensionActionsMenuAction | null
+  extensionId: string | null
 }
 
 export type SiteMenuAction =
@@ -119,6 +227,7 @@ export type MacNativeSettingsBridge = {
   closeWindow: () => boolean
   isAvailable: () => boolean
   showProfileMenu: (data: ProfileMenuData) => ProfileMenuResult
+  showExtensionActionsMenu: (data: ExtensionActionsMenuData) => ExtensionActionsMenuResult
   showSiteMenu: (data: SiteMenuData) => SiteMenuResult
   showCertificatePanel: (certificateChainDer: Buffer[]) => boolean
   showDeviceCodeDialog: (code: string, url: string) => boolean
@@ -132,6 +241,9 @@ export type MacNativeSettingsBridge = {
     passwordPromptImagePath: string
     safariExportImagePath?: string
     targetAppName?: string
+    presentationMode?: BrowserImportDialogPresentationMode
+    nuxBackdropImagePath?: string
+    nuxTextureImagePath?: string
   }) => {
     confirmed: boolean
     importPasswords: boolean
@@ -148,9 +260,129 @@ export type MacNativeSettingsBridge = {
     targetAppName?: string
   }) => boolean
   closeBrowserImportDialog: () => boolean
+  showNuxWindow: (
+    data: NativeNuxWindowData,
+    callbacks?: { onAction?: (action: NativeNuxAction) => void; onClose?: () => void },
+  ) => boolean
+  updateNuxWindow: (data: NativeNuxWindowUpdate) => boolean
+  focusNuxWindow: () => boolean
+  closeNuxWindow: () => boolean
 }
 
 const NOOP_ACTION: NativeSettingsAction = { type: 'noop', reason: 'invalid-native-action' }
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
+}
+
+function requiredString(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+function nativeNuxAuthMode(value: unknown): NativeNuxAuthMode {
+  return value === 'signin' ? 'signin' : 'signup'
+}
+
+function nativeNuxSubscriptionProvider(value: unknown): NativeNuxSubscriptionProvider | null {
+  if (value === 'openai-codex' || value === 'anthropic' || value === 'github-copilot') return value
+  return null
+}
+
+function nativeNuxApiKeyProvider(value: unknown): NativeNuxApiKeyProvider | null {
+  if (
+    value === 'anthropic'
+    || value === 'openai'
+    || value === 'deepseek'
+    || value === 'google'
+    || value === 'mistral'
+    || value === 'xai'
+    || value === 'openrouter'
+    || value === 'vercel-ai-gateway'
+    || value === 'zai'
+    || value === 'kimi-coding'
+    || value === 'moonshotai'
+    || value === 'minimax'
+  ) {
+    return value
+  }
+  return null
+}
+
+function parseNativeNuxAction(actionJson: string): NativeNuxAction {
+  try {
+    const parsed = JSON.parse(actionJson) as Partial<NativeNuxAction>
+    if (
+      parsed.type === 'start-auth'
+      || parsed.type === 'start-import'
+      || parsed.type === 'set-default-browser'
+      || parsed.type === 'close'
+    ) {
+      return { type: parsed.type }
+    }
+
+    if (parsed.type === 'reroll-stamp') {
+      return {
+        type: 'reroll-stamp',
+        stampId: optionalString(parsed.stampId),
+      }
+    }
+
+    if (parsed.type === 'auth-password') {
+      const email = requiredString(parsed.email)
+      const password = requiredString(parsed.password)
+      if (!email || !password) return { type: 'close' }
+      return {
+        type: 'auth-password',
+        mode: nativeNuxAuthMode(parsed.mode),
+        email,
+        password,
+      }
+    }
+
+    if (parsed.type === 'auth-oauth') {
+      const provider = parsed.provider === 'GitHubOAuth' ? 'GitHubOAuth' : parsed.provider === 'GoogleOAuth' ? 'GoogleOAuth' : null
+      if (!provider) return { type: 'close' }
+      return {
+        type: 'auth-oauth',
+        mode: nativeNuxAuthMode(parsed.mode),
+        provider,
+        email: optionalString(parsed.email),
+      }
+    }
+
+    if (parsed.type === 'connect-subscription') {
+      const provider = nativeNuxSubscriptionProvider(parsed.provider)
+      if (!provider) return { type: 'close' }
+      return {
+        type: 'connect-subscription',
+        provider,
+      }
+    }
+
+    if (parsed.type === 'connect-api-key') {
+      const provider = nativeNuxApiKeyProvider(parsed.provider)
+      const apiKey = requiredString(parsed.apiKey)
+      if (!provider || !apiKey) return { type: 'close' }
+      return {
+        type: 'connect-api-key',
+        provider,
+        apiKey,
+      }
+    }
+
+    if (parsed.type === 'open-device-code-url') {
+      const url = requiredString(parsed.url)
+      if (!url) return { type: 'close' }
+      return {
+        type: 'open-device-code-url',
+        url,
+      }
+    }
+  } catch {
+    // fall through to close, which is the least surprising no-op action.
+  }
+  return { type: 'close' }
+}
 
 function load(): NativeBridgeModule | null {
   return loadNativeModule<NativeBridgeModule>('macos-settings', 'macos_settings_bridge.node')
@@ -187,6 +419,25 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
       const mod = load()
       if (!mod) return { action: null, profileId: null }
       return mod.showProfileMenu(JSON.stringify(data))
+    },
+    showExtensionActionsMenu(data) {
+      const mod = load()
+      if (!mod || typeof mod.showExtensionActionsMenu !== 'function') {
+        return { action: null, extensionId: null }
+      }
+      const raw = mod.showExtensionActionsMenu(JSON.stringify(data))
+      const action = raw?.action ?? null
+      const extensionId = typeof raw?.extensionId === 'string' && raw.extensionId
+        ? raw.extensionId
+        : null
+      const allowed: ExtensionActionsMenuAction[] = ['execute', 'pin', 'unpin']
+      const safeAction = allowed.includes(action as ExtensionActionsMenuAction)
+        ? (action as ExtensionActionsMenuAction)
+        : null
+      return {
+        action: safeAction,
+        extensionId: safeAction ? extensionId : null,
+      }
     },
     showSiteMenu(data) {
       const mod = load()
@@ -241,6 +492,31 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
       const mod = load()
       if (!mod) return false
       return mod.closeBrowserImportDialog()
+    },
+    showNuxWindow(data, callbacks) {
+      const mod = load()
+      if (!mod || typeof mod.showNuxWindow !== 'function') return false
+      return mod.showNuxWindow(JSON.stringify(data), {
+        onAction: callbacks?.onAction
+          ? (actionJson) => callbacks.onAction?.(parseNativeNuxAction(actionJson))
+          : undefined,
+        onClose: callbacks?.onClose,
+      })
+    },
+    updateNuxWindow(data) {
+      const mod = load()
+      if (!mod || typeof mod.updateNuxWindow !== 'function') return false
+      return mod.updateNuxWindow(JSON.stringify(data))
+    },
+    focusNuxWindow() {
+      const mod = load()
+      if (!mod || typeof mod.focusNuxWindow !== 'function') return false
+      return mod.focusNuxWindow()
+    },
+    closeNuxWindow() {
+      const mod = load()
+      if (!mod || typeof mod.closeNuxWindow !== 'function') return false
+      return mod.closeNuxWindow()
     },
   }
 }

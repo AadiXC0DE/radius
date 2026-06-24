@@ -150,6 +150,11 @@ static BOOL ViewOwnsCurrentHitForEvent(NSView* view, NSEvent* event) {
   return hitView ?: self;
 }
 
+- (void)resetCursorRects {
+  [super resetCursorRects];
+  [self addCursorRect:self.bounds cursor:NSCursor.arrowCursor];
+}
+
 - (void)mouseDown:(NSEvent*)event {
   (void)event;
 }

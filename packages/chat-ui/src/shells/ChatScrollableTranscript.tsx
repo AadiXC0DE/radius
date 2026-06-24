@@ -11,6 +11,7 @@
 import * as React from 'react'
 
 import clsx from 'clsx'
+import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowUpRight, Box, FileDiff, ChevronRight } from 'lucide-react'
 
 import type {
@@ -48,6 +49,55 @@ import { fileContentFromToolContent, mergeToolResultDetails, toolContentToString
 import type { SessionLifecycleLike } from '../UserMessage/UserMessage.types'
 import { buildChatHistoryString } from './copyChatHistory'
 import { setUserMessageEditingState } from './chatEditingStateCache'
+
+type ChatReviewDiffDebugWindow = Window & {
+  browserShell?: {
+    debugLog?: (payload: {
+      runId: string
+      hypothesisId: string
+      location: string
+      message: string
+      data: Record<string, unknown>
+    }) => Promise<boolean>
+  }
+  __BROWSER_SHELL_CHAT_REVIEW_DIFF_DEBUG_ENABLED__?: boolean
+}
+
+const CHAT_REVIEW_DIFF_DEBUG_RUN_ID = 'chat-review-diff-v1'
+const CHAT_REVIEW_DIFF_DEBUG_HYPOTHESIS_ID = 'review-last-turn-diff'
+
+function logChatReviewDiffTranscript(stage: string, detail: Record<string, unknown> = {}): void {
+  if (typeof window === 'undefined') return
+  const debugWindow = window as ChatReviewDiffDebugWindow
+  if (debugWindow.__BROWSER_SHELL_CHAT_REVIEW_DIFF_DEBUG_ENABLED__ !== true) return
+  console.info('[browser-shell:chat-review-diff-debug]', stage, detail)
+  const debugLog = debugWindow.browserShell?.debugLog
+  if (typeof debugLog !== 'function') return
+  void debugLog({
+    runId: CHAT_REVIEW_DIFF_DEBUG_RUN_ID,
+    hypothesisId: CHAT_REVIEW_DIFF_DEBUG_HYPOTHESIS_ID,
+    location: `transcript:${stage}`,
+    message: stage,
+    data: {
+      level: 'info',
+      ...detail,
+    },
+  }).catch(() => {})
+}
+
+function fileChangeSummaryDebugDetails(files: ChatFileChangeSummaryFile[]): {
+  fileCount: number
+  filePaths: string[]
+  additions: number
+  deletions: number
+} {
+  return {
+    fileCount: files.length,
+    filePaths: files.map((file) => file.path).slice(0, 25),
+    additions: files.reduce((total, file) => total + file.additions, 0),
+    deletions: files.reduce((total, file) => total + file.deletions, 0),
+  }
+}
 
 // ----------------------------------------------------------------------------
 // Public API
@@ -898,22 +948,68 @@ const FileChangesSummaryCard: React.FC<{
 }> = ({ run, files, onReviewFileChanges, actionsDisabled = false }) => {
   const additions = React.useMemo(() => files.reduce((total, file) => total + file.additions, 0), [files])
   const deletions = React.useMemo(() => files.reduce((total, file) => total + file.deletions, 0), [files])
+  const reviewDisabled = actionsDisabled || !onReviewFileChanges
+  const reviewDisabledReason = actionsDisabled
+    ? 'actions-disabled'
+    : !onReviewFileChanges
+      ? 'missing-review-handler'
+      : null
   const actionContext = React.useMemo<ChatFileChangeSummaryActionContext>(
     () => ({ run, turnId: run.turnId, files, additions, deletions }),
     [additions, deletions, files, run],
   )
 
+  React.useEffect(() => {
+    logChatReviewDiffTranscript('review-button-state', {
+      runId: run.runId,
+      turnId: run.turnId ?? null,
+      ...fileChangeSummaryDebugDetails(files),
+      hasReviewHandler: Boolean(onReviewFileChanges),
+      actionsDisabled,
+      disabled: reviewDisabled,
+      disabledReason: reviewDisabledReason,
+      buttonCount: files.length + 2,
+    })
+  }, [
+    actionsDisabled,
+    files,
+    onReviewFileChanges,
+    reviewDisabled,
+    reviewDisabledReason,
+    run.runId,
+    run.turnId,
+  ])
+
   const handleReview = React.useCallback(() => {
+    logChatReviewDiffTranscript('review-button-click', {
+      source: 'summary',
+      runId: run.runId,
+      turnId: run.turnId ?? null,
+      ...fileChangeSummaryDebugDetails(files),
+      disabled: reviewDisabled,
+      disabledReason: reviewDisabledReason,
+    })
     void onReviewFileChanges?.(actionContext)
-  }, [actionContext, onReviewFileChanges])
+  }, [actionContext, files, onReviewFileChanges, reviewDisabled, reviewDisabledReason, run.runId, run.turnId])
 
   const handleReviewFile = React.useCallback((file: ChatFileChangeSummaryFile) => {
+    logChatReviewDiffTranscript('review-button-click', {
+      source: 'file-row',
+      runId: run.runId,
+      turnId: run.turnId ?? null,
+      selectedFilePath: file.path,
+      selectedFileAdditions: file.additions,
+      selectedFileDeletions: file.deletions,
+      ...fileChangeSummaryDebugDetails(files),
+      disabled: reviewDisabled,
+      disabledReason: reviewDisabledReason,
+    })
     void onReviewFileChanges?.({
       ...actionContext,
       selectedFile: file,
       selectedFilePath: file.path,
     })
-  }, [actionContext, onReviewFileChanges])
+  }, [actionContext, files, onReviewFileChanges, reviewDisabled, reviewDisabledReason, run.runId, run.turnId])
 
   if (files.length === 0) return null
 
@@ -932,7 +1028,7 @@ const FileChangesSummaryCard: React.FC<{
           type="button"
           data-streaming-style-part="files-changed-summary-trigger"
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-none bg-transparent p-0 text-left text-current disabled:cursor-default"
-          disabled={actionsDisabled || !onReviewFileChanges}
+          disabled={reviewDisabled}
           onClick={handleReview}
           aria-label="Review file changes"
         >
@@ -965,7 +1061,7 @@ const FileChangesSummaryCard: React.FC<{
             type="button"
             data-streaming-style-part="files-changed-review"
             className="inline-flex min-h-7 items-center rounded-lg border border-neutral-200 bg-white px-2.5 text-sm leading-5 text-current shadow-[0_1px_1px_rgba(0,0,0,0.03)] transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-35 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:bg-neutral-900"
-            disabled={actionsDisabled || !onReviewFileChanges}
+            disabled={reviewDisabled}
             onClick={handleReview}
             aria-label="Review file changes"
           >
@@ -984,7 +1080,7 @@ const FileChangesSummaryCard: React.FC<{
               type="button"
               data-streaming-style-part="files-changed-row"
               className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-default disabled:hover:bg-transparent dark:text-neutral-100 dark:hover:bg-white/5"
-              disabled={actionsDisabled || !onReviewFileChanges}
+              disabled={reviewDisabled}
               onClick={() => handleReviewFile(file)}
               aria-label={`Review changes in ${file.path}`}
             >
@@ -1012,13 +1108,39 @@ const WorkedActivityDisclosure: React.FC<{
   const [open, setOpen] = React.useState(defaultOpen)
   const [activeNowMs, setActiveNowMs] = React.useState<number | undefined>(() => (isActive ? Date.now() : undefined))
 
+  // While the turn is active the work block stays expanded and cannot be
+  // collapsed; once it completes it auto-collapses but remains re-expandable.
+  const wasActiveRef = React.useRef(isActive)
   React.useEffect(() => {
-    if (defaultOpen || hasError) {
+    const wasActive = wasActiveRef.current
+    wasActiveRef.current = isActive
+
+    if (isActive || hasError) {
       setOpen(true)
-    } else if (!isActive) {
-      setOpen(false)
+      return
     }
-  }, [defaultOpen, hasError, isActive])
+
+    if (wasActive) {
+      // active -> done. The parent has, in this same render, reorganized the run
+      // (the final answer is split out into its own block below this one). If we
+      // collapse now, the reorg and the height animation land in the same frame
+      // and framer never gets a painted expanded frame to animate *from*, so it
+      // just snaps shut. Hold the work detail open for one painted frame so the
+      // reorganized-but-still-expanded layout settles, then animate the drawer
+      // closed on the next frame.
+      setOpen(true)
+      let secondRaf = 0
+      const firstRaf = requestAnimationFrame(() => {
+        secondRaf = requestAnimationFrame(() => setOpen(false))
+      })
+      return () => {
+        cancelAnimationFrame(firstRaf)
+        cancelAnimationFrame(secondRaf)
+      }
+    }
+
+    setOpen(false)
+  }, [hasError, isActive])
 
   React.useEffect(() => {
     if (!isActive) return
@@ -1036,11 +1158,20 @@ const WorkedActivityDisclosure: React.FC<{
     startedAtMs !== undefined && resolvedCompletedAtMs !== undefined
       ? Math.max(0, resolvedCompletedAtMs - startedAtMs)
       : undefined
-  const labelPrefix = isActive && !completedAtMs ? 'Working' : hasError ? 'Failed' : 'Worked'
-  const label =
-    durationMs !== undefined && durationMs >= 1000
-      ? `${labelPrefix} for ${formatDurationShort(durationMs)}`
-      : labelPrefix
+  const isWorking = isActive && !completedAtMs
+  const labelPrefix = isWorking ? 'Working' : hasError ? 'Failed' : 'Worked'
+  let label = labelPrefix
+  const displayDurationMs = isWorking ? Math.max(durationMs ?? 0, 1000) : durationMs
+  if (displayDurationMs !== undefined && displayDurationMs >= 1000) {
+    // Active turns still show a duration immediately, but use the same rounded
+    // value completed turns will show so the label never steps backward.
+    label = `${labelPrefix} for ${formatDurationShort(displayDurationMs)}`
+  }
+
+  // Active turns render a static, non-collapsible status header (no chevron).
+  // Completed turns expose a re-expandable disclosure toggle instead.
+  const isInteractive = !isActive
+  const bodyVisible = isActive || open
   const shouldShowHeaderDivider = isActive
   const shouldShowFooterDivider = !isActive && hasFollowingContent
 
@@ -1052,24 +1183,35 @@ const WorkedActivityDisclosure: React.FC<{
         shouldShowFooterDivider && 'border-b border-neutral-200/80 dark:border-neutral-800/80',
       )}
     >
-      <button
-        type="button"
-        data-streaming-style-part="worked-disclosure-button"
-        aria-expanded={open}
-        className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100"
-        onClick={() => setOpen((prev) => !prev)}
-      >
-        <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
-          {label}
-        </span>
-        <ChevronRight
-          className={clsx(
-            'size-4 shrink-0 text-current opacity-70 transition-transform duration-200',
-            open && 'rotate-90',
-          )}
-          strokeWidth={1.8}
-        />
-      </button>
+      {isInteractive ? (
+        <button
+          type="button"
+          data-streaming-style-part="worked-disclosure-button"
+          aria-expanded={open}
+          className="group/work inline-flex max-w-full cursor-pointer cursor-interaction items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 transition-colors hover:text-neutral-800 focus-visible:outline-none dark:text-neutral-500 dark:hover:text-neutral-100"
+          onClick={() => setOpen((prev) => !prev)}
+        >
+          <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
+            {label}
+          </span>
+          <ChevronRight
+            className={clsx(
+              'size-4 shrink-0 text-current opacity-70 transition-transform duration-200',
+              open && 'rotate-90',
+            )}
+            strokeWidth={1.8}
+          />
+        </button>
+      ) : (
+        <div
+          data-streaming-style-part="worked-disclosure-status"
+          className="inline-flex max-w-full items-center gap-1 text-[15px] leading-6 text-neutral-400 dark:text-neutral-500"
+        >
+          <span data-streaming-style-part="worked-disclosure-title" className="min-w-0 truncate font-normal">
+            {label}
+          </span>
+        </div>
+      )}
 
       {shouldShowHeaderDivider && (
         <div
@@ -1078,13 +1220,30 @@ const WorkedActivityDisclosure: React.FC<{
         />
       )}
 
-      {open && (
-        <div data-streaming-style-part="worked-disclosure-body" className={clsx('mt-2', bodyClassName)}>
-          <div className="space-y-1">
-            {children}
-          </div>
-        </div>
-      )}
+      {/* Collapse the work detail as a drawer: when the turn finishes (or the
+          user re-collapses) the body fades + slides its height to 0, and the
+          final answer rendered just below rides up into place. The final answer
+          is the body's last child while streaming, so its Y position is
+          continuous across the hand-off — no jump. */}
+      <AnimatePresence initial={false}>
+        {bodyVisible && (
+          <motion.div
+            key="worked-disclosure-body"
+            data-streaming-style-part="worked-disclosure-body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.5, ease: [0.19, 1, 0.22, 1] }}
+            style={{ overflow: 'hidden' }}
+          >
+            <div className={clsx('mt-2', bodyClassName)}>
+              <div className="space-y-1">
+                {children}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
@@ -1121,7 +1280,11 @@ const AgentItemContentShell = React.memo(function AgentItemContentShell({
     <div
       className={clsx(
         visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2',
-        isBlockEvent ? 'py-1.5' : 'pb-1',
+        // Uniform vertical rhythm for every work item: bottom-only padding so
+        // the gap between any two items (paired with the container's space-y-1)
+        // is consistent. Block events previously used symmetric py-1.5, which
+        // left a visibly larger gap after a collapsed tool row than after text.
+        'pb-1',
         dimmedClasses,
       )}
       style={dimmedStyle}
@@ -1265,11 +1428,20 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
 
       const isLastOrderedItem = originalIdx === itemCount - 1 && orderedIdx === orderedAgentItems.length - 1
 
+      // While the last run is actively streaming we cannot yet tell an interim
+      // preamble apart from the real final answer — both are "the latest assistant
+      // text with no work after it (yet)". Rendering it as standalone final text
+      // now and then demoting it into the work block once a tool streams in is
+      // exactly what causes the "text jumps below the Working header" bump. So
+      // during active streaming nothing is final text: every assistant message
+      // lives inside the Working block, and the true final answer only settles
+      // out below the collapsed "Worked" block once the turn ends.
       const isFinalAssistantText =
         orderedAgentItem.kind === 'assistant' &&
         orderedAgentItem.text.trim().length > 0 &&
         (orderedAgentItem.isFinal || originalIdx === lastAssistantTextIndex) &&
-        !hasLaterRenderableWorkItem(item.entry.items, originalIdx, orderedIdx, orderedAgentItems)
+        !hasLaterRenderableWorkItem(item.entry.items, originalIdx, orderedIdx, orderedAgentItems) &&
+        !(isStreaming && isLastAgentRun)
       const isBlockEvent =
         orderedAgentItem.kind === 'tool' ||
         orderedAgentItem.kind === 'explore' ||
@@ -1306,8 +1478,43 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error')
   const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem))
   const fileChanges = React.useMemo(() => collectFileChanges(item.entry.items), [item.entry.items])
+  const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0
 
-  const fileChangeSummary = hasFinalText && fileChanges.length > 0
+  React.useEffect(() => {
+    if (!isLastAgentRun && fileChanges.length === 0) return
+    const hasReviewHandler = isLastAgentRun && Boolean(onReviewFileChanges)
+    logChatReviewDiffTranscript('review-summary-state', {
+      runId: item.entry.runId,
+      turnId: item.entry.turnId ?? null,
+      itemKey,
+      isLastAgentRun,
+      isStreaming,
+      hasFinalText,
+      ...fileChangeSummaryDebugDetails(fileChanges),
+      available: reviewSummaryAvailable,
+      enabled: reviewSummaryAvailable && hasReviewHandler && !fileChangeSummaryActionsDisabled,
+      hasReviewHandler,
+      actionsDisabled: Boolean(fileChangeSummaryActionsDisabled),
+      hiddenReason: reviewSummaryAvailable
+        ? null
+        : !hasFinalText
+          ? 'waiting-for-final-text'
+          : 'no-file-changes',
+    })
+  }, [
+    fileChangeSummaryActionsDisabled,
+    fileChanges,
+    hasFinalText,
+    isLastAgentRun,
+    isStreaming,
+    item.entry.runId,
+    item.entry.turnId,
+    itemKey,
+    onReviewFileChanges,
+    reviewSummaryAvailable,
+  ])
+
+  const fileChangeSummary = reviewSummaryAvailable
     ? (
         <div
           key={`${itemKey}-files-changed`}
@@ -1335,11 +1542,18 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   let nextIntraTurnUserEntryIndex = 0
   let lastRenderedContentKind: 'agent' | 'intra-turn-user' | null = null
 
+  const lastWorkEntry = workEntries.length > 0 ? workEntries[workEntries.length - 1] : undefined
+
   const flushWorkEntries = (hasFollowingContent: boolean) => {
     if (pendingWorkEntries.length === 0) return
 
     const entries = pendingWorkEntries.splice(0, pendingWorkEntries.length)
-    const isActiveWorkBlock = isStreaming && isLastAgentRun && !hasFollowingContent
+    // The block holding the final work item stays "Working" (expanded) until the
+    // turn actually ends — interim assistant text streaming in below it must not
+    // flip it to "Worked"/collapsed. Earlier blocks superseded by later work do
+    // collapse once their successor block exists.
+    const containsLastWorkEntry = lastWorkEntry !== undefined && entries.includes(lastWorkEntry)
+    const isActiveWorkBlock = isStreaming && isLastAgentRun && containsLastWorkEntry
 
     renderedItems.push(
       <div

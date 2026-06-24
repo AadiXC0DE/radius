@@ -3,7 +3,9 @@ export type ChatRole = 'system' | 'user' | 'assistant'
 export type {
   WorkOSAuthCredentialResponse,
   WorkOSAuthEmailVerificationRequiredResponse,
+  WorkOSAuthExchangeResponse,
   WorkOSAuthExchangeRequest,
+  WorkOSAuthOAuthEmailVerificationBypassedResponse,
   WorkOSAuthPasswordRequest,
   WorkOSAuthRefreshRequest,
   WorkOSAuthSessionTokenResponse,
@@ -38,14 +40,41 @@ export type {
   TccRuntimeModelMetadata,
 } from './tcc-metadata.js'
 
+export type ChatAttachmentKind =
+  | 'image'
+  | 'pdf'
+  | 'text'
+  | 'code'
+  | 'log'
+  | 'document'
+  | 'spreadsheet'
+  | 'data'
+  | 'archive'
+  | 'unknown'
+
+export type ChatAttachmentSource = 'file-picker' | 'drop' | 'paste' | 'seed' | 'path' | 'unknown'
+
+export interface ChatAttachmentExtraction {
+  kind: 'text' | 'pdf-pages' | 'table-preview' | 'unsupported'
+  text?: string
+  textPath?: string
+  pageCount?: number
+  truncated?: boolean
+  warnings?: string[]
+}
+
 export interface ChatAttachment {
   id?: string
+  attachmentKind?: ChatAttachmentKind
+  source?: ChatAttachmentSource
   absolutePath?: string
   relativePath?: string
+  materializedPath?: string
   originalName: string
   mimeType?: string
   size?: number
   createdAt?: number
+  extraction?: ChatAttachmentExtraction
   /** Transient browser-shell payload used only for the current outbound request. */
   dataUrl?: string
 }
@@ -237,6 +266,8 @@ export interface ChatMessageMetadata {
   model?: string
   createdAt?: number
   htmlContent?: string
+  attachments?: ChatAttachment[]
+  /** @deprecated Prefer `attachments`; retained while older chat UI paths are migrated. */
   imageAttachments?: ChatAttachment[]
   checkpointRef?: string
   tokenUsage?: { inputTokens: number; outputTokens: number; cachedTokens?: number }
@@ -329,6 +360,8 @@ export interface ChatRequest<TMessage = ChatMessage, TMetadata = ChatMessageMeta
    * the renderer-resolves Phase 1 simple path).
    */
   resolvedTabAttachments?: ResolvedAttachmentContent[]
+  attachments?: ChatAttachment[]
+  /** @deprecated Prefer `attachments`; retained for image-provider compatibility. */
   imageAttachments?: ChatAttachment[]
   browserUrl?: string
   currentBrowserTab?: BrowserTabContext

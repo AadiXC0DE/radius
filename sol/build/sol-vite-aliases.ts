@@ -103,6 +103,7 @@ export function buildSolViteAliases(input: {
     { find: '@inspector/chat-ui/components', replacement: resolve(input.packagesDir, 'chat-ui/src/components/index.ts') },
     { find: '@inspector/chat-ui/composer', replacement: resolve(input.packagesDir, 'chat-ui/src/composer/index.ts') },
     { find: '@inspector/chat-ui/markdown', replacement: resolve(input.packagesDir, 'chat-ui/src/markdown/index.ts') },
+    { find: '@inspector/chat-ui/agent-items/seti-file-icon', replacement: resolve(input.packagesDir, 'chat-ui/src/agent-items/setiFileIcon.tsx') },
     { find: '@inspector/chat-ui/agent-items', replacement: resolve(input.packagesDir, 'chat-ui/src/agent-items/index.ts') },
     { find: '@inspector/chat-ui/shells', replacement: resolve(input.packagesDir, 'chat-ui/src/shells/index.ts') },
     { find: '@inspector/chat-ui/UserMessage', replacement: resolve(input.packagesDir, 'chat-ui/src/UserMessage/index.ts') },

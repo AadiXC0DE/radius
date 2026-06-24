@@ -48,5 +48,7 @@ test('useRenderableFavicon resets failed source when favicon disappears', async 
   const source = await readFile(new URL('../../src/renderer/shared/hooks/use-renderable-favicon.ts', import.meta.url), 'utf8')
 
   assert.match(source, /useEffect/)
-  assert.match(source, /if \(!rawFavicon\) setFailedSrc\(null\)/)
+  assert.match(source, /useSyncExternalStore/)
+  assert.match(source, /setFailedSrc\(null\)/)
+  assert.match(source, /ensureFaviconDataUri\(rawFavicon\)/)
 })
