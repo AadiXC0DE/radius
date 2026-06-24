@@ -1241,6 +1241,18 @@ export function TabsContextProvider({
   // renderer keydown listener. The renderer listener was silently broken
   // whenever an embedded <contentview> tab had focus, because compositor-
   // native tabs don't surface keys to the host renderer.
+  const switchToAdjacentTab = React.useCallback((direction: -1 | 1) => {
+    const tabs = runtime.browser.tabs
+    if (tabs.length < 2 || activeTabId === null) return
+    const currentIndex = tabs.findIndex((tab) => tab.tabId === activeTabId)
+    if (currentIndex < 0) return
+
+    const nextIndex = (currentIndex + direction + tabs.length) % tabs.length
+    const nextTabId = tabs[nextIndex]?.tabId
+    if (typeof nextTabId !== 'number' || nextTabId === activeTabId) return
+    void runtime.switchTab(nextTabId)
+  }, [activeTabId, runtime])
+
   useBrowserShortcut('tabs.new', () => {
     if (runFocusedLocalTerminalShortcut('new-tab')) return
     if (runtime.runFocusedTerminalShortcut('new-tab')) return
@@ -1275,6 +1287,12 @@ export function TabsContextProvider({
   })
   useBrowserShortcut('tabs.reload-bypass-cache', () => {
     runtime.reload({ bypassCache: true })
+  })
+  useBrowserShortcut('tabs.previous', () => {
+    switchToAdjacentTab(-1)
+  })
+  useBrowserShortcut('tabs.next', () => {
+    switchToAdjacentTab(1)
   })
 
   const pageZoomIndicatorSequenceRef = React.useRef(0)
