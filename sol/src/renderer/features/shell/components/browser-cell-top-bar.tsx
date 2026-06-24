@@ -34,7 +34,6 @@ const EMPTY_CHAT_CHROME_STATE: ChatChromeState = {
 }
 
 type InternalPageMessageWebContents = WebContentsHandle & {
-  executeJavaScript?: <T = unknown>(code: string, userGesture?: boolean) => Promise<T>
   internalPages?: {
     postMessage?: (channel: string, payload?: unknown) => void
     send?: (channel: string, payload?: unknown) => void
@@ -84,13 +83,6 @@ function postTerminalToggleToWebContents(webContents: WebContentsHandle | null |
   }
   if (typeof wc?.internalPages?.send === 'function') {
     wc.internalPages.send('newtab:toggle-terminal', {})
-    return true
-  }
-  if (typeof wc?.executeJavaScript === 'function') {
-    void wc.executeJavaScript(`
-      window.dispatchEvent(new CustomEvent('newtab:toggle-terminal', { detail: {} }));
-      true;
-    `).catch(() => {})
     return true
   }
   return false

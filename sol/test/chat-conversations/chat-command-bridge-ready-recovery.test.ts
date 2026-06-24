@@ -58,4 +58,9 @@ test('chat bridge terminal fallback sends one toggle message', () => {
     /typeof wc\?\.sendToInternalPage === 'function'[\s\S]*wc\.sendToInternalPage\('newtab:toggle-terminal'[\s\S]*return true[\s\S]*typeof wc\?\.internalPages\?\.postMessage === 'function'[\s\S]*return true[\s\S]*typeof wc\?\.internalPages\?\.send === 'function'[\s\S]*return true/,
     'chrome terminal button should also use exactly one available bridge transport',
   )
+  assert.doesNotMatch(
+    cellTopBarSource,
+    /executeJavaScript[\s\S]*newtab:toggle-terminal/,
+    'terminal toggles should stay on the internal-page bridge instead of injecting DOM events',
+  )
 })

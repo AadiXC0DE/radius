@@ -511,18 +511,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [closeMenu, focusChatInput])
   const toggleTerminalRef = useLatestValue(toggleTerminal)
 
-  React.useEffect(() => {
-    // This DOM listener is only for the executeJavaScript fallback when the
-    // internal-page IPC bridge is unavailable.
-    const handleToggleTerminalEvent = () => {
-      toggleTerminalRef.current()
-    }
-    window.addEventListener('newtab:toggle-terminal', handleToggleTerminalEvent)
-    return () => {
-      window.removeEventListener('newtab:toggle-terminal', handleToggleTerminalEvent)
-    }
-  }, [toggleTerminalRef])
-
   const { info, post, bridge } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': ({ theme }) => {
       applyInternalPageTheme(theme)
