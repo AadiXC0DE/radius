@@ -15,8 +15,9 @@ import {
 import type {
   BrowserTabDisplayMetadata,
   BrowserTabFaviconStatus,
+  BrowserTabFaviconTheme,
 } from './browser-tab-display-metadata'
-import { CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI } from './chat-page-favicon.ts'
+import { getChatPageConversationFaviconDataUri } from './chat-page-favicon.ts'
 
 export type ChatTabDisplayConversation = ChatTabConversation
 
@@ -29,6 +30,7 @@ export type ChatTabDisplayExtras = {
 export type ChatTabDisplayState = ChatTabConversationLookupState & {
   conversationFaviconStatusById?: Record<string, BrowserTabFaviconStatus | null | undefined>
   faviconBadgeColor?: string | null
+  faviconTheme?: BrowserTabFaviconTheme | null
   projectsById?: Record<string, { id: string; label: string; rootPath: string }>
   tabExtrasById?: Record<number, ChatTabDisplayExtras | undefined>
 }
@@ -146,13 +148,17 @@ export function deriveChatTabDisplayMetadata(
 
   const conversation = findChatTabConversation(chatId, state)
   const faviconStatus = conversation ? state.conversationFaviconStatusById?.[chatId] ?? null : null
+  const faviconTheme = state.faviconTheme === 'dark' ? 'dark' : null
   return {
     displayTitle: conversation
       ? normalizeChatChromeTitle(conversation.label)
       : CHAT_NOT_FOUND_CHROME_TITLE,
     displayTitleSource: 'chat',
     ...(faviconStatus ? { faviconStatus } : {}),
-    ...(!faviconStatus && conversation?.lastMessageAt ? { faviconOverride: CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI } : {}),
+    ...(faviconStatus && faviconTheme ? { faviconTheme } : {}),
+    ...(!faviconStatus && conversation?.lastMessageAt
+      ? { faviconOverride: getChatPageConversationFaviconDataUri(faviconTheme) }
+      : {}),
     ...(faviconStatus === 'done' && state.faviconBadgeColor ? { faviconBadgeColor: state.faviconBadgeColor } : {}),
   }
 }

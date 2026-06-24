@@ -127,6 +127,7 @@ import {
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import {
   getBrowserTabFaviconsForUrl,
+  type BrowserTabFaviconTheme,
 } from '@renderer/features/tabs/lib/chat-page-favicon'
 import { registerFaviconSourceForWebContents } from '@renderer/shared/lib/favicon-cache'
 import {
@@ -1179,6 +1180,7 @@ function getWebContentsFavicons(
   faviconStatus?: BrowserTabFaviconStatus | null,
   faviconBadgeColor?: string | null,
   faviconOverride?: string | null,
+  faviconTheme?: BrowserTabFaviconTheme | null,
   allowNativeFallback = true,
 ): string[] {
   const typed = webContents as BrowserWebContentsHandle
@@ -1191,6 +1193,7 @@ function getWebContentsFavicons(
     faviconStatus,
     faviconBadgeColor,
     faviconOverride,
+    faviconTheme,
   )
   if (favicons.length > 0) return favicons
 
@@ -1285,6 +1288,7 @@ function tabFromWebContents(
     displayMetadata?.faviconStatus,
     displayMetadata?.faviconBadgeColor,
     displayMetadata?.faviconOverride,
+    displayMetadata?.faviconTheme,
     allowNativeRead,
   )
   for (const favicon of favicons) {
@@ -2040,13 +2044,15 @@ export function useContentViewRuntime(options: {
     const faviconOverride = metadata?.faviconOverride?.trim() || null
     const faviconStatus = metadata?.faviconStatus ?? null
     const faviconBadgeColor = metadata?.faviconBadgeColor?.trim() || null
-    const next = normalizedTitle || faviconStatus || faviconOverride
+    const faviconTheme: BrowserTabFaviconTheme | null = metadata?.faviconTheme === 'dark' ? 'dark' : null
+    const next = normalizedTitle || faviconStatus || faviconOverride || faviconTheme
       ? {
           ...(normalizedTitle ? { displayTitle: normalizedTitle } : {}),
           displayTitleSource: metadata?.displayTitleSource ?? null,
           faviconOverride,
           faviconStatus,
           faviconBadgeColor,
+          faviconTheme,
         }
       : null
     const current = tabDisplayMetadataRef.current[tabId] ?? null
@@ -2056,7 +2062,8 @@ export function useContentViewRuntime(options: {
       (current?.displayTitleSource ?? null) === (next?.displayTitleSource ?? null) &&
       (current?.faviconOverride ?? null) === (next?.faviconOverride ?? null) &&
       (current?.faviconStatus ?? null) === (next?.faviconStatus ?? null) &&
-      (current?.faviconBadgeColor ?? null) === (next?.faviconBadgeColor ?? null)
+      (current?.faviconBadgeColor ?? null) === (next?.faviconBadgeColor ?? null) &&
+      (current?.faviconTheme ?? null) === (next?.faviconTheme ?? null)
     ) {
       return
     }

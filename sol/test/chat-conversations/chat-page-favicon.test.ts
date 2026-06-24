@@ -2,8 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI,
   CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI,
+  CHAT_PAGE_DONE_DARK_FAVICON_DATA_URI,
   CHAT_PAGE_DONE_FAVICON_DATA_URI,
+  CHAT_PAGE_STREAMING_DARK_FAVICON_DATA_URI,
   CHAT_PAGE_STREAMING_FAVICON_DATA_URI,
   SOL_INTERNAL_PAGE_FAVICON_DATA_URI,
   TERMINAL_PAGE_FAVICON_DATA_URI,
@@ -90,6 +93,41 @@ test('chat done status swaps the tab favicon to a chat bubble with a blue dot', 
   const decoded = decodeURIComponent(CHAT_PAGE_DONE_FAVICON_DATA_URI.split(',')[1] ?? '')
   assert.match(decoded, /<path d="M7\.9 20A9 9 0 1 0 4 16\.1L2 22Z"/)
   assert.match(decoded, /<circle cx="18\.5" cy="5\.5" r="4" fill="#2F80ED"/)
+})
+
+test('chat dark theme favicons use white artwork while preserving the blue done dot', () => {
+  assert.deepEqual(
+    getBrowserTabFaviconsForUrl(
+      'sol://chat/?id=chat-1',
+      ['data:image/png;base64,generic'],
+      null,
+      'streaming',
+      null,
+      null,
+      'dark',
+    ),
+    [CHAT_PAGE_STREAMING_DARK_FAVICON_DATA_URI],
+  )
+  assert.deepEqual(
+    getBrowserTabFaviconsForUrl(
+      'sol://chat/?id=chat-1',
+      ['data:image/png;base64,generic'],
+      null,
+      'done',
+      '#7DAFEF',
+      null,
+      'dark',
+    ),
+    [CHAT_PAGE_DONE_DARK_FAVICON_DATA_URI],
+  )
+
+  const streaming = decodeURIComponent(CHAT_PAGE_STREAMING_DARK_FAVICON_DATA_URI.split(',')[1] ?? '')
+  const conversation = decodeURIComponent(CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI.split(',')[1] ?? '')
+  const done = decodeURIComponent(CHAT_PAGE_DONE_DARK_FAVICON_DATA_URI.split(',')[1] ?? '')
+  assert.match(streaming, /color="#FFFFFF"/)
+  assert.match(conversation, /stroke="#FFFFFF"/)
+  assert.match(done, /stroke="#FFFFFF"/)
+  assert.match(done, /fill="#2F80ED"/)
 })
 
 test('sol internal page favicon can be identified for chrome theming', () => {
