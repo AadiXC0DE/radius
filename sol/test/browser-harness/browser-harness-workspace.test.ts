@@ -256,6 +256,11 @@ test('browser harness skill hint loads only the matching domain and small workfl
     assert.match(hint, /tab\.playwright\.evaluate/)
     assert.match(hint, /do not call browser_tabs or browser_claim_tab just to confirm/)
     assert.match(hint, /try Playwright-shaped role\/text locators/)
+    assert.match(hint, /## Browser Harness Site Skill Options/)
+    assert.match(hint, /- figma \(figma\.com\): Use for Figma design files/)
+    assert.match(hint, /- github \(github\.com\): Use for GitHub repositories/)
+    assert.match(hint, /- linear \(linear\.app\): Use for Linear issues/)
+    assert.doesNotMatch(hint, /## Browser Harness Site Skill: linear\.app/)
   })
 })
 
@@ -374,6 +379,65 @@ test('browser harness skill hint resolves bundled site skills from the current b
       makeContext('https://linear.evil.com/acme/issue/ISSUE-0'),
     )
     assert.doesNotMatch(nonLinearHint, /## Browser Harness Site Skill: linear\.app/)
+  })
+})
+
+test('browser harness skill hint resolves bundled site skills from explicit user intent', async () => {
+  await withTempWorkspace(async (workspaceRoot) => {
+    const neutralContext = makeContext('https://example.com/')
+
+    const neutralHint = await buildBrowserHarnessSkillHint(workspaceRoot, neutralContext)
+    assert.match(neutralHint, /## Browser Harness Site Skill Options/)
+    assert.match(neutralHint, /- figma \(figma\.com\): Use for Figma design files/)
+    assert.match(neutralHint, /- github \(github\.com\): Use for GitHub repositories/)
+    assert.match(neutralHint, /- linear \(linear\.app\): Use for Linear issues/)
+    assert.doesNotMatch(neutralHint, /## Browser Harness Site Skill:/)
+    assert.doesNotMatch(neutralHint, /# Linear/)
+    assert.doesNotMatch(neutralHint, /# GitHub/)
+    assert.doesNotMatch(neutralHint, /# Figma/)
+
+    const linearHint = await buildBrowserHarnessSkillHint(
+      workspaceRoot,
+      neutralContext,
+      'Use Linear to find ISSUE-0 and summarize its latest status.',
+    )
+
+    assert.match(linearHint, /## Browser Harness Site Skill: linear\.app/)
+    assert.match(linearHint, /# Linear/)
+    assert.doesNotMatch(linearHint, /# Figma/)
+    assert.doesNotMatch(linearHint, /# GitHub/)
+
+    const githubHint = await buildBrowserHarnessSkillHint(
+      workspaceRoot,
+      neutralContext,
+      'Review pr #265 and check the GitHub Actions run.',
+    )
+
+    assert.match(githubHint, /## Browser Harness Site Skill: github\.com/)
+    assert.match(githubHint, /# GitHub/)
+    assert.doesNotMatch(githubHint, /# Linear/)
+
+    const figmaHint = await buildBrowserHarnessSkillHint(
+      workspaceRoot,
+      neutralContext,
+      'Use the Figma design-to-code workflow for the attached frame.',
+    )
+
+    assert.match(figmaHint, /## Browser Harness Site Skill: figma\.com/)
+    assert.match(figmaHint, /# Figma/)
+    assert.doesNotMatch(figmaHint, /# Linear/)
+
+    const genericIssueHint = await buildBrowserHarnessSkillHint(
+      workspaceRoot,
+      neutralContext,
+      'Fix this issue in the current project.',
+    )
+
+    assert.match(genericIssueHint, /## Browser Harness Site Skill Options/)
+    assert.doesNotMatch(genericIssueHint, /## Browser Harness Site Skill:/)
+    assert.doesNotMatch(genericIssueHint, /# Linear/)
+    assert.doesNotMatch(genericIssueHint, /# GitHub/)
+    assert.doesNotMatch(genericIssueHint, /# Figma/)
   })
 })
 
@@ -628,9 +692,10 @@ test('browser harness exposes the active native surface and keeps legacy RPC ren
   assert.match(workspaceSource, /BROWSER_HARNESS_SYSTEM_SKILL_ID = 'sol-browser-harness'/)
   assert.match(workspaceSource, /stripSkillFrontmatter/)
   assert.match(workspaceSource, /loadBrowserHarnessAgentPrompt/)
+  assert.match(workspaceSource, /formatSiteSkillOptions/)
   assert.match(browserHarnessPrompt, /Browser tools: browser_observe, browser_navigate, browser_tabs, browser_claim_tab, browser_run, browser_save_skill, done/)
   assert.match(browserHarnessPrompt, /web_search is available for current and factual information/)
-  assert.match(browserHarnessPrompt, /Figma and GitHub browser site skills are intentionally not top-level agent skills/)
+  assert.match(browserHarnessPrompt, /Figma, GitHub, and Linear browser site skills are always visible as Browser Harness resolver options/)
   assert.match(browserHarnessPrompt, /tools:\n {2}- browser_observe[\s\S]* {2}- figma_copy_svg/)
   assert.match(browserHarnessPrompt, /## Sharing progress updates/)
   assert.match(browserHarnessPrompt, /Use existing browser authentication when available/)

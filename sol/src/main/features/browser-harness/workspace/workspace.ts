@@ -20,17 +20,38 @@ const BROWSER_HARNESS_SITE_SKILLS = [
   {
     skillId: 'figma',
     label: 'figma.com',
+    summary: 'Use for Figma design files, Dev Mode, SVG/code extraction, and design-to-code workflows.',
     matches: (url: URL) => isFigmaHost(url.hostname),
+    intentPatterns: [
+      /\bfigma(?:\.com)?\b/i,
+      /\bdesign[- ]to[- ]code\b/i,
+      /\bdesign tokens?\b/i,
+      /\bdev mode\b/i,
+    ],
   },
   {
     skillId: 'github',
     label: 'github.com',
+    summary: 'Use for GitHub repositories, pull requests, issues, Actions, releases, and repo settings.',
     matches: (url: URL) => isGitHubHost(url.hostname),
+    intentPatterns: [
+      /\bgithub(?:\.com)?\b/i,
+      /\bgh\s+(?:pr|issue|repo|run)\b/i,
+      /\bgithub actions?\b/i,
+      /\bworkflow run\b/i,
+      /\bpull request\b/i,
+      /\bpr\s*#?\d+\b/i,
+    ],
   },
   {
     skillId: 'linear',
     label: 'linear.app',
+    summary: 'Use for Linear issues, teams, projects, cycles, triage, assignments, and status updates.',
     matches: (url: URL) => isLinearHost(url.hostname),
+    intentPatterns: [
+      /\blinear(?:\.app)?\b/i,
+      /\b[A-Z][A-Z0-9]+-\d+\b/,
+    ],
   },
 ] as const
 
@@ -248,11 +269,23 @@ function formatBundledSiteSkillPrompt(skill: BundledSiteSkill): string {
   return parts.join('\n')
 }
 
+function formatSiteSkillOptions(): string {
+  return [
+    '## Browser Harness Site Skill Options',
+    '',
+    'These bundled browser site skills are always available as resolver options under Browser Harness, even when the active tab is elsewhere. The full site skill is injected below when the current browser context or user request matches.',
+    '',
+    ...BROWSER_HARNESS_SITE_SKILLS.map((rule) => `- ${rule.skillId} (${rule.label}): ${rule.summary}`),
+  ].join('\n')
+}
+
 async function loadResolvedSiteSkillPrompts(
   context: SolAgentHostBrowserHarnessContext | undefined,
+  userIntentText?: string,
 ): Promise<string[]> {
   const urls = urlsFromHarnessContext(context)
-  if (urls.length === 0) return []
+  const intentText = userIntentText?.trim() ?? ''
+  if (urls.length === 0 && intentText.length === 0) return []
 
   const parts: string[] = []
   for (const rule of BROWSER_HARNESS_SITE_SKILLS) {
@@ -262,6 +295,9 @@ async function loadResolvedSiteSkillPrompts(
         matched = true
         break
       }
+    }
+    if (!matched && intentText.length > 0) {
+      matched = rule.intentPatterns.some((pattern) => pattern.test(intentText))
     }
     if (!matched) continue
     const skill = await readBundledSiteSkill(rule.skillId)
@@ -440,10 +476,13 @@ async function readWorkflowSkills(workspaceRoot: string, limit: number): Promise
 export async function buildBrowserHarnessSkillHint(
   workspaceRoot: string,
   context: SolAgentHostBrowserHarnessContext | undefined,
+  userIntentText?: string,
 ): Promise<string> {
   const parts = [await loadBrowserHarnessAgentPrompt()]
 
-  parts.push(...(await loadResolvedSiteSkillPrompts(context)))
+  parts.push('', formatSiteSkillOptions())
+
+  parts.push(...(await loadResolvedSiteSkillPrompts(context, userIntentText)))
 
   const domain = domainFromHarnessContext(context)
   if (domain) {
