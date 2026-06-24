@@ -717,19 +717,19 @@ importers:
     devDependencies:
       '@electron-toolkit/preload':
         specifier: ^3.0.2
-        version: 3.0.2(@sandbox-technologies/electron@42.3.21)
+        version: 3.0.2(@sandbox-technologies/electron@42.3.22)
       '@electron-toolkit/tsconfig':
         specifier: ^2.0.0
         version: 2.0.0(@types/node@25.6.0)
       '@electron-toolkit/utils':
         specifier: ^4.0.0
-        version: 4.0.0(@sandbox-technologies/electron@42.3.21)
+        version: 4.0.0(@sandbox-technologies/electron@42.3.22)
       '@eslint/js':
         specifier: ^9.39.4
         version: 9.39.4
       '@sandbox-technologies/electron':
-        specifier: 42.3.21
-        version: 42.3.21
+        specifier: 42.3.22
+        version: 42.3.22
       '@sentry/vite-plugin':
         specifier: ^5.1.1
         version: 5.1.1(encoding@0.1.13)(rollup@4.60.2)
@@ -755,8 +755,8 @@ importers:
         specifier: ^5.2.0
         version: 5.2.0(vite@7.3.2(@types/node@25.6.0)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.0))
       electron:
-        specifier: npm:@sandbox-technologies/electron@42.3.21
-        version: '@sandbox-technologies/electron@42.3.21'
+        specifier: npm:@sandbox-technologies/electron@42.3.22
+        version: '@sandbox-technologies/electron@42.3.22'
       electron-builder:
         specifier: ^26.0.12
         version: 26.8.1(electron-builder-squirrel-windows@26.8.1)
@@ -3927,8 +3927,8 @@ packages:
   '@rushstack/eslint-patch@1.16.1':
     resolution: {integrity: sha512-TvZbIpeKqGQQ7X0zSCvPH9riMSFQFSggnfBjFZ1mEoILW+UuXCKwOoPcgjMwiUtRqFZ8jWhPJc4um14vC6I4ag==}
 
-  '@sandbox-technologies/electron@42.3.21':
-    resolution: {integrity: sha512-GWSjquxEXFkzgnJyN3hJ4Q2gUfAF5kv4/ULNWHHlXzXSOgI5tInaTDL7E5omRfE/J116U25CW2sKYhR7GFjspA==}
+  '@sandbox-technologies/electron@42.3.22':
+    resolution: {integrity: sha512-O/unaRVA8HWwT2katiHA+LPXHKSilpE3pyXzt9CxEEDRe3S+ih/l5W0dXYYDCc4W3yWgPwXitihsIwLj3ctS3Q==}
     engines: {node: '>= 22.12.0'}
     hasBin: true
 
@@ -11578,17 +11578,17 @@ snapshots:
 
   '@electric-sql/pglite@0.4.5': {}
 
-  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@42.3.21)':
+  '@electron-toolkit/preload@3.0.2(@sandbox-technologies/electron@42.3.22)':
     dependencies:
-      electron: '@sandbox-technologies/electron@42.3.21'
+      electron: '@sandbox-technologies/electron@42.3.22'
 
   '@electron-toolkit/tsconfig@2.0.0(@types/node@25.6.0)':
     dependencies:
       '@types/node': 25.6.0
 
-  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@42.3.21)':
+  '@electron-toolkit/utils@4.0.0(@sandbox-technologies/electron@42.3.22)':
     dependencies:
-      electron: '@sandbox-technologies/electron@42.3.21'
+      electron: '@sandbox-technologies/electron@42.3.22'
 
   '@electron/asar@3.4.1':
     dependencies:
@@ -14001,7 +14001,7 @@ snapshots:
 
   '@rushstack/eslint-patch@1.16.1': {}
 
-  '@sandbox-technologies/electron@42.3.21':
+  '@sandbox-technologies/electron@42.3.22':
     dependencies:
       '@electron/get': 5.0.0
       '@types/node': 24.10.13
