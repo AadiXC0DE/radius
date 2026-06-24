@@ -5,7 +5,7 @@ import type { FileDiffMetadata } from '@pierre/diffs'
 import type { ProjectGitOpenFileExternalApp } from '@shared/project-git/contracts'
 import { ProjectGitDiffFileHeader } from './project-git-diff-file-header'
 import { DiffFilePlaceholderBody } from './project-git-diff-placeholder'
-import { DIFF_OPTIONS, DIFF_STYLE } from '../lib/project-git-diff-rendering'
+import { DIFF_OPTIONS, DIFF_STYLE, type DiffThemeType } from '../lib/project-git-diff-rendering'
 import type { FileEntry } from '../lib/project-git-diff-panel-types'
 
 type DiffFileSectionProps = {
@@ -15,6 +15,7 @@ type DiffFileSectionProps = {
   entry: FileEntry
   projectPath: string
   preferredEditor: ProjectGitOpenFileExternalApp
+  themeType: DiffThemeType
   onRequestLoad: (fileKey: string) => void
   onToggleCollapsed: (fileKey: string) => void
 }
@@ -32,6 +33,7 @@ export const DiffFileSection = React.memo(function DiffFileSection({
   entry,
   projectPath,
   preferredEditor,
+  themeType,
   onRequestLoad,
   onToggleCollapsed,
 }: DiffFileSectionProps) {
@@ -55,6 +57,13 @@ export const DiffFileSection = React.memo(function DiffFileSection({
     [bodyMetadata, collapsed, entry],
   )
   const shouldShowPlaceholderBody = !collapsed && !hasRenderedBody
+  const diffOptions = React.useMemo(
+    () => ({
+      ...DIFF_OPTIONS,
+      themeType,
+    }),
+    [themeType],
+  )
 
   // The panel's own virtual list owns scrolling and row positioning; Pierre's
   // internal virtualization stays disabled for every row.
@@ -64,7 +73,7 @@ export const DiffFileSection = React.memo(function DiffFileSection({
         key={`${hasRenderedBody ? 'plain' : 'virtual'}:${renderedBodyIdentity ?? 'placeholder'}`}
         className="block w-full min-w-0"
         fileDiff={renderedMetadata}
-        options={DIFF_OPTIONS}
+        options={diffOptions}
         style={DIFF_FILE_STYLE}
       />
     </VirtualizerContext.Provider>
@@ -101,6 +110,7 @@ export const DiffFileSection = React.memo(function DiffFileSection({
         <DiffFilePlaceholderBody
           entry={entry}
           onRetry={() => onRequestLoad(fileKey)}
+          themeType={themeType}
         />
       ) : null}
     </div>

@@ -47,6 +47,8 @@ describe('EditToolPresentation', () => {
       root.unmount()
     })
     container.remove()
+    document.documentElement.classList.remove('dark')
+    document.documentElement.removeAttribute('data-theme')
     if (originalResizeObserver) {
       Object.defineProperty(globalThis, 'ResizeObserver', {
         configurable: true,
@@ -89,10 +91,53 @@ describe('EditToolPresentation', () => {
 
     expect(diffHost).not.toBeNull()
     expect(diffHost?.style.getPropertyValue('--diffs-light')).toBe('#1A1C1F')
-    expect(diffHost?.style.getPropertyValue('--diffs-addition-color-override')).toBe('#0EA54F')
-    expect(diffHost?.style.getPropertyValue('--diffs-deletion-color-override')).toBe('#D93036')
-    expect(diffHost?.style.getPropertyValue('--diffs-modified-color-override')).toBe('#339CFF')
+    expect(diffHost?.style.getPropertyValue('--diffs-addition-color-override')).toBe('light-dark(#0EA54F, #5ECC71)')
+    expect(diffHost?.style.getPropertyValue('--diffs-deletion-color-override')).toBe('light-dark(#D93036, #FF6762)')
+    expect(diffHost?.style.getPropertyValue('--diffs-modified-color-override')).toBe('light-dark(#339CFF, #69B1FF)')
+    expect(diffHost?.style.getPropertyValue('--diffs-bg-addition-override')).toContain('light-dark(#EAF7ED,')
     expect(container.querySelector('[data-diff-preview-row]')).toBeNull()
+  })
+
+  it('uses the Sol dark theme for completed diffs when the app is dark', async () => {
+    document.documentElement.classList.add('dark')
+    document.documentElement.setAttribute('data-theme', 'dark')
+
+    const diffContent = [
+      'diff --git a/src/Example.tsx b/src/Example.tsx',
+      '--- a/src/Example.tsx',
+      '+++ b/src/Example.tsx',
+      '@@ -1,3 +1,3 @@',
+      ' import * as React from "react"',
+      '-const label = "old"',
+      '+const label = "new"',
+      ' export function Example() { return <button>{label}</button> }',
+    ].join('\n')
+
+    await act(async () => {
+      root.render(
+        <EditToolPresentation
+          active={false}
+          wasCancelled={false}
+          hasError={false}
+          fileName="Example.tsx"
+          diffContent={diffContent}
+          language="tsx"
+          linesAdded={1}
+          linesRemoved={1}
+        />,
+      )
+    })
+
+    const diffHost = container.querySelector<HTMLElement>('diffs-container')
+    expect(diffHost).not.toBeNull()
+    expect(diffHost?.style.getPropertyValue('--diffs-bg-addition-override')).toContain(
+      'color-mix(in lab, var(--diffs-bg) 80%, var(--diffs-addition-base))',
+    )
+
+    await waitFor(
+      () => diffHost?.shadowRoot?.textContent?.includes('color-scheme: dark;') ?? false,
+      'dark diff theme',
+    )
   })
 
   it('omits unmodified-line count separators in inline chat diffs', async () => {
