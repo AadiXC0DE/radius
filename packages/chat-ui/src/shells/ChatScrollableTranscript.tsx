@@ -1035,7 +1035,7 @@ function pluralFiles(count: number): string {
 }
 
 const FileDeltaText: React.FC<{ additions?: number; deletions?: number }> = ({ additions = 0, deletions = 0 }) => (
-  <span className="inline-flex shrink-0 items-center gap-1 font-normal">
+  <span className="inline-flex shrink-0 items-center gap-1 font-normal tabular-nums">
     <span className="text-emerald-600 dark:text-emerald-400">+{additions}</span>
     <span className="text-red-500 dark:text-red-400">-{deletions}</span>
   </span>

@@ -3471,6 +3471,7 @@ html, body, #app {
 }
 
 .browser-shell-chat-branch-commit-file-stats {
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -3586,6 +3587,7 @@ html, body, #app {
 
 .browser-shell-chat-branch-blocked-file-stats {
   font-family: inherit;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -9793,6 +9795,7 @@ diffs-container {
 }
 
 .newtab-branch-commit-file-stats {
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -9908,6 +9911,7 @@ diffs-container {
 
 .newtab-branch-blocked-file-stats {
   font-family: inherit;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
