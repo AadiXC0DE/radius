@@ -40,7 +40,6 @@ import {
   sendNewtabAttachFiles,
   sendNewtabAttachProject,
   sendNewtabDefaultBrowserStatusRequest,
-  sendNewtabOpenUrl,
   sendNewtabOpenUrlInSplit,
   sendNewtabRemoveProject,
   sendNewtabSelectRecentProject,
@@ -711,13 +710,6 @@ export default function NewTab() {
     terminalProjectPath,
   ])
 
-  const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
-    sendNewtabOpenUrl(post, buildTerminalPopoutUrl(terminalInstanceId))
-  }, [
-    buildTerminalPopoutUrl,
-    post,
-  ])
-
   const handleOpenTerminalInSplit = React.useCallback((terminalInstanceId: string) => {
     sendNewtabOpenUrlInSplit(post, buildTerminalPopoutUrl(terminalInstanceId))
   }, [
@@ -1124,7 +1116,6 @@ export default function NewTab() {
         onClose={closeTerminalAndFocusInput}
         onHeightChange={setTerminalHeightPx}
         onOpenTerminalInSplit={handleOpenTerminalInSplit}
-        onPopOutTerminal={handlePopOutTerminal}
         onTerminalFocusChange={handleTerminalFocusChange}
         projectLabel={terminalProjectLabel}
         projectPath={terminalProjectPath}

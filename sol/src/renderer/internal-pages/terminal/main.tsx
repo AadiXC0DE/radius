@@ -143,10 +143,10 @@ function TerminalPage() {
         canStartTerminal={canStartTerminal}
         layoutGroupId={`terminal-page-${payload.scopeId}-${payload.conversationId}-terminal-tabs`}
         onCloseTerminalTab={handleCloseTerminalTab}
+        onFullscreenTerminal={() => {}}
         onMinimizeTerminal={() => {}}
         onNewTerminal={handleNewTerminal}
         onOpenTerminalInSplit={() => {}}
-        onPopOutTerminal={() => {}}
         onSelectTerminal={setActiveInstanceId}
         onTabPointerCancel={finishTabReorder}
         onTabPointerDown={handleTerminalTabPointerDown}

@@ -764,7 +764,7 @@ function ShellChatSurfaceControllerHost({
     projectPath: chatContext.identity.projectPath,
     scopeId: activeConversation.scopeId,
   })
-  const { addTab, splitTabWithUrl } = useTabs()
+  const { splitTabWithUrl } = useTabs()
   const reviewDiffTarget = React.useMemo(() => resolveChatReviewDiffTarget({
     identity: {
       projectPath: chatContext.identity.projectPath,
@@ -906,13 +906,6 @@ function ShellChatSurfaceControllerHost({
     chatContext.identity.projectPath,
   ])
 
-  const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
-    void addTab(buildTerminalPopoutUrl(terminalInstanceId))
-  }, [
-    addTab,
-    buildTerminalPopoutUrl,
-  ])
-
   const handleOpenTerminalInSplit = React.useCallback((terminalInstanceId: string) => {
     void splitTabWithUrl(buildTerminalPopoutUrl(terminalInstanceId), 'right')
   }, [
@@ -1042,7 +1035,6 @@ function ShellChatSurfaceControllerHost({
             onClose={closeTerminal}
             onHeightChange={setTerminalHeightPx}
             onOpenTerminalInSplit={handleOpenTerminalInSplit}
-            onPopOutTerminal={handlePopOutTerminal}
             projectLabel={chatContext.identity.projectLabel ?? (chatContext.identity.projectPath ? undefined : 'Home')}
             projectPath={chatContext.identity.projectPath}
             scopeId={activeConversation.scopeId}
