@@ -3,6 +3,10 @@ import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { writeUtf8File } from '../encoding/safe-utf8.ts'
+import {
+  SecureJsonStoreTimeoutError,
+  withSecureJsonStoreTimeout,
+} from './secure-json-store-timeout.ts'
 
 type StoreOptions<T> = {
   fileName: string
@@ -12,6 +16,7 @@ type StoreOptions<T> = {
 export class SecureJsonStore<T> {
   private cached: T | null = null
   private cacheLoaded = false
+  private loadPromise: Promise<T | null> | null = null
 
   constructor(private readonly options: StoreOptions<T>) {}
 
@@ -27,6 +32,14 @@ export class SecureJsonStore<T> {
 
   async load(): Promise<T | null> {
     if (this.cacheLoaded) return this.cached
+    if (this.loadPromise) return this.loadPromise
+    this.loadPromise = this.loadFresh().finally(() => {
+      this.loadPromise = null
+    })
+    return this.loadPromise
+  }
+
+  private async loadFresh(): Promise<T | null> {
     await this.waitForAppReady()
     this.cached = await this.readFromDisk()
     this.cacheLoaded = true
@@ -39,7 +52,14 @@ export class SecureJsonStore<T> {
     const filePath = this.filePath()
     await fs.mkdir(dirname(filePath), { recursive: true })
     if (safeStorage.isAsyncEncryptionAvailable()) {
-      await fs.writeFile(filePath, await safeStorage.encryptStringAsync(plaintext))
+      const encrypted = await withSecureJsonStoreTimeout(
+        safeStorage.encryptStringAsync(plaintext),
+        {
+          fileName: this.options.fileName,
+          operation: 'encrypt',
+        },
+      )
+      await fs.writeFile(filePath, encrypted)
     } else {
       await writeUtf8File(filePath, plaintext)
     }
@@ -66,7 +86,13 @@ export class SecureJsonStore<T> {
     }
 
     try {
-      const decrypted = await safeStorage.decryptStringAsync(buffer)
+      const decrypted = await withSecureJsonStoreTimeout(
+        safeStorage.decryptStringAsync(buffer),
+        {
+          fileName: this.options.fileName,
+          operation: 'decrypt',
+        },
+      )
       return decrypted.result
     } catch (error) {
       const legacyPlaintext = buffer.toString('utf8')
@@ -82,7 +108,13 @@ export class SecureJsonStore<T> {
       const buffer = await fs.readFile(this.filePath())
       const parsed = JSON.parse(await this.decode(buffer)) as unknown
       return this.options.validate(parsed) ? parsed : null
-    } catch {
+    } catch (error) {
+      if (error instanceof SecureJsonStoreTimeoutError) {
+        console.warn('[browser-shell:secure-json-store] timed out loading secure store; ignoring stale encrypted state', {
+          fileName: this.options.fileName,
+          message: error.message,
+        })
+      }
       return null
     }
   }
