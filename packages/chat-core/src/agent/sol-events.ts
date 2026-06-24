@@ -189,7 +189,7 @@ export interface SolSystemNoticeEvent extends SolAgentEventBase {
   level: 'info' | 'warning' | 'error'
   message: string
   display?: 'notice' | 'status'
-  presentation?: 'stopped' | 'provider-backoff'
+  presentation?: 'stopped' | 'provider-backoff' | 'steering' | 'steer-anchor'
   details?: Record<string, unknown>
 }
 

@@ -108,6 +108,52 @@ describe('copy chat history', () => {
     expect(copied).toContain('No active Sol browser tab')
   })
 
+  it('keeps steering entries in their parent turn and appends same-turn agent runs', () => {
+    const firstRun: AgentRunEntry = {
+      key: 'run-1',
+      runId: 'run-1',
+      turnIndex: 0,
+      items: [
+        {
+          kind: 'assistant',
+          key: 'assistant-1',
+          runId: 'run-1',
+          segmentId: 'assistant-1',
+          text: 'First reply.',
+          isFinal: true,
+        },
+      ],
+    }
+    const secondRun: AgentRunEntry = {
+      key: 'run-2',
+      runId: 'run-2',
+      turnIndex: 0,
+      items: [
+        {
+          kind: 'assistant',
+          key: 'assistant-2',
+          runId: 'run-2',
+          segmentId: 'assistant-2',
+          text: 'Steered reply.',
+          isFinal: true,
+        },
+      ],
+    }
+
+    const copied = buildChatHistoryString(
+      [
+        user({ key: 'user-1', text: 'hello' }),
+        user({ key: 'steer-1', messageIndex: 1, text: 'actually steer', delivery: 'steer' }),
+        user({ key: 'user-2', messageIndex: 2, turnIndex: 1, text: 'next turn' }),
+      ],
+      [firstRun, secondRun],
+    )
+
+    expect(copied).toContain('User: hello\n\nUser: actually steer')
+    expect(copied).toContain('First reply.\n\nSteered reply.')
+    expect(copied).toContain('---\n\nUser: next turn')
+  })
+
   it('redacts sensitive browser harness payloads when copying chat history', () => {
     const agentRun: AgentRunEntry = {
       key: 'run-1',

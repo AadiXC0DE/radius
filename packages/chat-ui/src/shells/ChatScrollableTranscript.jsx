@@ -302,6 +302,11 @@ function isContextCompactionItem(item) {
 function isTranscriptStatusItem(item) {
     return item.kind === 'system' && item.display === 'status';
 }
+function isSteeringTranscriptStatusItem(item) {
+    return (isTranscriptStatusItem(item) &&
+        item.kind === 'system' &&
+        (item.presentation === 'steering' || item.message.trim() === 'Steered conversation'));
+}
 /**
  * Plan documents (plan-mode proposals) are turn results, not work activity:
  * they must stay visible after the run completes instead of collapsing into
@@ -312,6 +317,21 @@ function isPlanDocumentItem(item) {
 }
 function isSteeringTranscriptUserEntry(entry) {
     return entry.delivery === 'steer';
+}
+function mergeAgentRunIntoTurn(existing, next) {
+    if (!existing)
+        return { kind: 'agent', entry: next.entry };
+    const turnId = next.entry.turnId ?? existing.entry.turnId;
+    return {
+        kind: 'agent',
+        entry: {
+            key: next.entry.key,
+            runId: next.entry.runId,
+            ...(turnId ? { turnId } : {}),
+            turnIndex: next.entry.turnIndex,
+            items: [...existing.entry.items, ...next.entry.items],
+        },
+    };
 }
 function getLastRenderableInterleavedIndex(item) {
     for (let idx = item.items.length - 1; idx >= 0; idx -= 1) {
@@ -397,13 +417,19 @@ function hasRenderableWorkSurface(item) {
 }
 function hasLaterRenderableWorkItem(items, originalIdx, orderedIdx, orderedAgentItems) {
     for (let idx = orderedIdx + 1; idx < orderedAgentItems.length; idx += 1) {
+        if (isSteeringTranscriptStatusItem(orderedAgentItems[idx]))
+            return false;
         if (hasRenderableWorkSurface(orderedAgentItems[idx]))
             return true;
     }
     for (let idx = originalIdx + 1; idx < items.length; idx += 1) {
         const laterItems = expandInterleavedWorkInArrivalOrder(items[idx]);
-        if (laterItems.some(hasRenderableWorkSurface))
-            return true;
+        for (const laterItem of laterItems) {
+            if (isSteeringTranscriptStatusItem(laterItem))
+                return false;
+            if (hasRenderableWorkSurface(laterItem))
+                return true;
+        }
     }
     return false;
 }
@@ -905,6 +931,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
     const pendingWorkEntries = [];
     let workBlockIndex = 0;
     let nextIntraTurnUserEntryIndex = 0;
+    let hasPendingSteeringUserEntry = false;
     let lastRenderedContentKind = null;
     const lastWorkEntry = workEntries.length > 0 ? workEntries[workEntries.length - 1] : undefined;
     const flushWorkEntries = (hasFollowingContent) => {
@@ -940,23 +967,42 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         renderedItems.push(renderIntraTurnUserEntry(entry));
         lastRenderedContentKind = 'intra-turn-user';
     };
+    const renderPendingSteeringUserEntry = () => {
+        if (!hasPendingSteeringUserEntry)
+            return;
+        hasPendingSteeringUserEntry = false;
+        renderNextIntraTurnUserEntry();
+    };
     for (const entry of renderedEntries) {
         if (entry.isWorkItem) {
             pendingWorkEntries.push(entry);
             continue;
         }
+        if (isSteeringTranscriptStatusItem(entry.agentItem)) {
+            flushWorkEntries(true);
+            renderPendingSteeringUserEntry();
+            renderedItems.push(entry.content);
+            lastRenderedContentKind = 'agent';
+            hasPendingSteeringUserEntry = true;
+            continue;
+        }
         flushWorkEntries(true);
-        if (isTranscriptStatusItem(entry.agentItem)) {
-            renderNextIntraTurnUserEntry();
+        if (!isTranscriptStatusItem(entry.agentItem)) {
+            renderPendingSteeringUserEntry();
         }
         renderedItems.push(entry.content);
         lastRenderedContentKind = 'agent';
     }
     while (nextIntraTurnUserEntryIndex < intraTurnUserEntries.length) {
         flushWorkEntries(true);
+        if (hasPendingSteeringUserEntry) {
+            renderPendingSteeringUserEntry();
+            continue;
+        }
         renderNextIntraTurnUserEntry();
     }
-    flushWorkEntries(false);
+    flushWorkEntries(hasPendingSteeringUserEntry || Boolean(fileChangeSummary));
+    renderPendingSteeringUserEntry();
     if (fileChangeSummary) {
         renderedItems.push(fileChangeSummary);
         lastRenderedContentKind = 'agent';
@@ -1207,8 +1253,8 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const allItems = React.useMemo(() => {
         const topLevelUserEntries = groupedUserMessageEntries.filter((entry) => !isSteeringTranscriptUserEntry(entry));
         const items = [
-            ...topLevelUserEntries.map((entry) => ({ kind: 'user', entry })),
-            ...groupedAgentRunEntries.map((entry) => ({ kind: 'agent', entry })),
+            ...topLevelUserEntries.map((entry, order) => ({ kind: 'user', entry, order })),
+            ...groupedAgentRunEntries.map((entry, order) => ({ kind: 'agent', entry, order })),
         ];
         items.sort((a, b) => {
             const turnIndexA = a.entry.turnIndex;
@@ -1216,6 +1262,9 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             if (turnIndexA === turnIndexB) {
                 if (a.kind === 'user' && b.kind === 'user') {
                     return a.entry.messageIndex - b.entry.messageIndex;
+                }
+                if (a.kind === 'agent' && b.kind === 'agent') {
+                    return a.order - b.order;
                 }
                 return a.kind === 'user' ? -1 : 1;
             }
@@ -1234,6 +1283,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             if (shouldShowPlaceholder && !hasAgentRunWithContent) {
                 items.push({
                     kind: 'agent',
+                    order: groupedAgentRunEntries.length,
                     entry: {
                         key: 'pending-agent-run',
                         runId: 'pending',
@@ -1282,7 +1332,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                     }
                 }
                 if (existingGroup) {
-                    existingGroup.agentItem = item;
+                    existingGroup.agentItem = mergeAgentRunIntoTurn(existingGroup.agentItem, item);
                 }
             }
         }

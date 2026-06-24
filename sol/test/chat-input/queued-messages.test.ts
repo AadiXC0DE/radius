@@ -55,30 +55,55 @@ test('transcript renders steer bubbles inside the active agent turn at the steer
 
   assert.match(helpersSource, /function isSteeringUserMessage/)
   assert.match(helpersSource, /message\.metadata\?\.delivery === 'steer'/)
+  assert.match(helpersSource, /function getClientMessageId/)
+  assert.match(helpersSource, /const seenSteeringClientMessageIds = new Set<string>\(\)/)
+  assert.match(helpersSource, /if \(isSteer\) \{[\s\S]*seenSteeringClientMessageIds\.add\(clientMessageId\)[\s\S]*\} else if \(clientMessageId && seenSteeringClientMessageIds\.has\(clientMessageId\)\) \{[\s\S]*return/)
   assert.match(helpersSource, /delivery: isSteeringUserMessage\(message\) \? 'steer' : undefined/)
-  assert.match(helpersSource, /Math\.max\(0, turnIndex - 1\)/)
-  assert.match(helpersSource, /if \(!isSteeringUserMessage\(message\)\) \{\s*turnIndex\+\+/)
+  // Steer entries anchor to their run via the stamped turnId; non-steer entries
+  // use the run-aligned non-steer ordinal. (Replaces the old turnIndex - 1 hack
+  // that desynced from the runs and stacked "Steered conversation" blocks.)
+  assert.match(helpersSource, /function getMessageTurnId/)
+  assert.match(helpersSource, /function buildTurnOrder/)
+  assert.match(helpersSource, /const stampedTurnId = getMessageTurnId\(message\)/)
+  assert.match(helpersSource, /entryTurnIndex = resolved \?\? currentTurnIndex/)
+  assert.match(helpersSource, /entryTurnIndex = nonSteerCount/)
   assert.match(transcriptSource, /function isSteeringTranscriptUserEntry/)
   assert.match(transcriptSource, /entry\.delivery === 'steer'/)
+  assert.match(transcriptSource, /function mergeAgentRunIntoTurn/)
+  assert.match(transcriptSource, /items: \[\.\.\.existing\.entry\.items, \.\.\.next\.entry\.items\]/)
   assert.match(transcriptSource, /const topLevelUserEntries = userMessageEntries\.filter\(\(entry\) => !isSteeringTranscriptUserEntry\(entry\)\)/)
   assert.match(transcriptSource, /const intraTurnUserEntriesByTurn = new Map<number, TUser\[\]>\(\)/)
   assert.match(transcriptSource, /intraTurnUserEntries: intraTurnUserEntriesByTurn\.get\(item\.entry\.turnIndex\) \?\? \[\]/)
   assert.match(transcriptSource, /a\.entry\.messageIndex - b\.entry\.messageIndex/)
+  assert.match(transcriptSource, /a\.kind === 'agent' && b\.kind === 'agent'[\s\S]*return a\.order - b\.order/)
   assert.match(transcriptSource, /for \(let groupIndex = groups\.length - 1; groupIndex >= 0; groupIndex -= 1\)/)
   assert.match(transcriptSource, /function isTranscriptStatusItem/)
   assert.match(transcriptSource, /item\.kind === 'system' && item\.display === 'status'/)
-  assert.match(transcriptSource, /!isFinalAssistantText &&\s*!isTranscriptStatusItem\(orderedAgentItem\) &&\s*!isPlanDocumentItem\(orderedAgentItem\)/)
+  assert.match(transcriptSource, /function isSteeringTranscriptStatusItem/)
+  assert.match(transcriptSource, /item\.presentation === 'steering' \|\| item\.message\.trim\(\) === 'Steered conversation'/)
+  // Codex steering model: the "Steered conversation" notice is a collapsible
+  // work item (folds into "Worked for Xs"), not a top-level row.
+  assert.match(transcriptSource, /if \(isSteeringTranscriptStatusItem\(item\)\) return true[\s\S]*hasRenderableAgentItemSurface\(item\)/)
+  assert.match(transcriptSource, /!isFinalAssistantText &&\s*!isPlanDocumentItem\(orderedAgentItem\) &&[\s\S]*\(!isTranscriptStatusItem\(orderedAgentItem\) \|\|\s*isSteeringTranscriptStatusItem\(orderedAgentItem\)\)/)
   assert.match(transcriptSource, /const flushWorkEntries = \(hasFollowingContent: boolean\)/)
-  assert.match(transcriptSource, /flushWorkEntries\(true\)[\s\S]*renderedItems\.push\(entry\.content\)/)
-  assert.match(transcriptSource, /if \(isTranscriptStatusItem\(entry\.agentItem\)\) \{\s*renderNextIntraTurnUserEntry\(\)/)
+  // One activity region with segments: work collapses under a shared header,
+  // pinned steer bubbles stay always-visible (Codex "invisible continuation").
+  assert.match(transcriptSource, /type WorkDisclosureSegment/)
+  assert.match(transcriptSource, /segment\.kind === 'pinned'/)
+  // Steer bubble pinned inline just before its "Steered conversation" notice.
+  assert.match(transcriptSource, /if \(isSteeringTranscriptStatusItem\(entry\.agentItem\)\) \{[\s\S]*takeNextIntraTurnUserEntry\(\)[\s\S]*kind: 'pinned'/)
+  assert.match(transcriptSource, /pendingSegments\.push\(\{ kind: 'work', entry \}\)/)
+  assert.doesNotMatch(transcriptSource, /isSteerAnchorStatusItem/)
+  assert.doesNotMatch(transcriptSource, /renderedSteerBubbles/)
   assert.match(transcriptSource, /lastRenderedContentKind = 'intra-turn-user'/)
   assert.match(transcriptSource, /if \(hasIntraTurnUserEntries && lastRenderedContentKind === 'agent'\) \{/)
   assert.match(transcriptSource, /renderTrailingCopyButton=\{!hasIntraTurnUserEntries\}/)
-  assert.match(transcriptSource, /flushWorkEntries\(false\)/)
+  assert.match(transcriptSource, /flushWorkEntries\(Boolean\(fileChangeSummary\)\)/)
 })
 
 test('Sol composer prepares queued payloads once and drains them after the active turn', async () => {
-  const [surfaceSource, sendHookSource, sessionHookSource, streamingServiceSource, internalPageSource] = await Promise.all([
+  const [helpersSource, surfaceSource, sendHookSource, sessionHookSource, streamingServiceSource, internalPageSource] = await Promise.all([
+    readFile(join(repoRoot, 'sol/src/renderer/features/chat/components/chat-surface.helpers.ts'), 'utf8'),
     readFile(join(repoRoot, 'sol/src/renderer/features/chat/components/chat-surface.tsx'), 'utf8'),
     readFile(join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-chat-send.ts'), 'utf8'),
     readFile(join(repoRoot, 'sol/src/renderer/features/chat/host/hooks/use-browser-shell-chat-session.ts'), 'utf8'),
@@ -92,6 +117,9 @@ test('Sol composer prepares queued payloads once and drains them after the activ
   assert.match(sendHookSource, /handleSendPrepared: \(prepared: PreparedChatSend\) => Promise<boolean>/)
   assert.match(sendHookSource, /if \(isStreaming\) return false/)
   assert.match(sendHookSource, /handleSteerPrepared/)
+  assert.match(helpersSource, /export function canSteerActiveAgentRuns/)
+  assert.match(helpersSource, /const ACTIVE_TOOL_STATUSES = new Set<ToolItem\['status'\]>/)
+  assert.match(helpersSource, /return !latestTurnRuns\.some\(\(run\) => run\.items\.some\(isFinalAssistantItem\)\)/)
   assert.match(surfaceSource, /type QueuedComposerMessage/)
   assert.match(surfaceSource, /inputText: string/)
   assert.match(surfaceSource, /html: string/)
@@ -115,17 +143,29 @@ test('Sol composer prepares queued payloads once and drains them after the activ
   assert.match(surfaceSource, /setContent\(restoredHtml \|\| nextInput/)
   assert.match(surfaceSource, /restoreAttachments\(queuedImageAttachments\)/)
   assert.doesNotMatch(surfaceSource, /imageCount: getPreparedImageAttachments\(message\.prepared\)\.length/)
+  assert.match(surfaceSource, /const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns\(session\.agentRuns\)/)
+  assert.match(surfaceSource, /if \(isStreaming && !canSteerActiveTurn\) \{[\s\S]*chat-surface:steer-queued-settling-turn[\s\S]*await handleQueueWithContent\(content\)[\s\S]*return false/)
   assert.match(surfaceSource, /if \(sent\) return[\s\S]*setQueuedMessages\(\(current\) => \[nextQueuedMessage, \.\.\.current\]\)/)
+  assert.match(surfaceSource, /if \(isStreaming && !canSteerActiveTurn\) \{[\s\S]*chat-surface:queued-steer-deferred-settling-turn[\s\S]*return/)
+  assert.match(surfaceSource, /onSteerWithContent: handleSteerWithContentOrQueue/)
   assert.match(surfaceSource, /queue: queueFeature/)
   assert.match(surfaceSource, /queue=\{controller\.queue\}/)
   assert.match(internalPageSource, /const drainingQueuedMessageRef = React\.useRef<string \| null>\(null\)/)
   assert.match(internalPageSource, /drainingQueuedMessageRef\.current = null[\s\S]*setQueuedMessages\(queuedMessagesFromPersisted/)
+  assert.match(internalPageSource, /if \(message\.metadata\?\.delivery === 'steer'\) return[\s\S]*currentTurnIndex = nextTurnIndex[\s\S]*nextTurnIndex \+= 1/)
+  assert.match(internalPageSource, /const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns\(surfaceAgentRuns\)/)
   assert.match(internalPageSource, /const submitContent = React\.useCallback\(async \([\s\S]*\): Promise<boolean> =>/)
+  assert.match(internalPageSource, /if \(isStreaming && !canSteerActiveTurn\) \{[\s\S]*internal-page:steer-queued-settling-turn[\s\S]*await queueContent\(content\)[\s\S]*return/)
   assert.match(internalPageSource, /const restoreQueuedMessageAfterFailedDrain = React\.useCallback\(\(message: QueuedComposerMessage\) => \{[\s\S]*current\.some\(\(queuedMessage\) => queuedMessage\.id === message\.id\)[\s\S]*return \[message, \.\.\.current\]/)
   assert.match(internalPageSource, /if \(isStreaming\) \{[\s\S]*drainingQueuedMessageRef\.current = null[\s\S]*return/)
   assert.match(internalPageSource, /if \(queuedMessages\.length === 0\) return[\s\S]*if \(!next \|\| drainingQueuedMessageRef\.current\) return[\s\S]*drainingQueuedMessageRef\.current = next\.id[\s\S]*setQueuedMessages\(\(current\) => current\[0\]\?\.id === next\.id \? current\.slice\(1\) : current\)/)
   assert.match(internalPageSource, /void submitContent\([\s\S]*\.then\(\(sent\) => \{[\s\S]*if \(sent\) return[\s\S]*restoreQueuedMessageAfterFailedDrain\(next\)/)
-  assert.match(internalPageSource, /\.catch\(\(\) => \{[\s\S]*restoreQueuedMessageAfterFailedDrain\(next\)/)
+  assert.match(internalPageSource, /\.catch\(\(error\) => \{[\s\S]*warnChatSend\('internal-page:queued-drain-error'[\s\S]*restoreQueuedMessageAfterFailedDrain\(next\)/)
+  assert.match(internalPageSource, /if \(isStreaming && !canSteerActiveTurn\) \{[\s\S]*internal-page:queued-steer-deferred-settling-turn[\s\S]*return/)
+  // Optimistic steer bubble: steerContent enqueues a pending message flagged as
+  // a steer anchored to the active run, so the bubble shows immediately instead
+  // of flashing in after the host round-trip.
+  assert.match(internalPageSource, /setPendingUserMessages\(\(current\) => \[[\s\S]*delivery: 'steer'/)
   assert.match(sessionHookSource, /const effectiveIsStreaming = baseSession\.isStreaming \|\| solTurnSnapshot\.isStreaming/)
   assert.match(sessionHookSource, /window\.browserShell\.chatTurnCancel/)
   assert.match(sessionHookSource, /isStreaming: effectiveIsStreaming/)

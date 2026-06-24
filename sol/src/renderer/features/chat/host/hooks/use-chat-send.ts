@@ -25,6 +25,7 @@ import {
   partitionMentionContexts,
 } from '@renderer/features/chat/input/browser-shell-mention-context'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
+import { debugChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
 
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-context'
 import { buildAttachmentNote } from '../../components/chat-surface.helpers'
@@ -335,8 +336,21 @@ export function useChatSend(options: UseChatSendOptions): {
       const opts = optionsRef.current
       const {
         session: { steerMessage },
+        activeConversation,
+        chatContext,
       } = opts
 
+      debugChatSend('chat-send:steer-prepared-start', {
+        chatId: activeConversation.conversation.id,
+        scopeId: activeConversation.scopeId,
+        sessionId: chatContext.identity.sessionId,
+        isStreaming: opts.session.isStreaming,
+        textLength: prepared.text.length,
+        hasHtml: Boolean(prepared.metadata?.htmlContent),
+        attachmentCount: prepared.body.attachments?.length ?? 0,
+        imageAttachmentCount: prepared.body.imageAttachments?.length ?? 0,
+        tabAttachmentCount: prepared.body.tabAttachments?.length ?? 0,
+      })
       const steered = await steerMessage(
         {
           text: prepared.text,
@@ -350,6 +364,12 @@ export function useChatSend(options: UseChatSendOptions): {
           body: prepared.body,
         },
       )
+      debugChatSend('chat-send:steer-prepared-result', {
+        chatId: activeConversation.conversation.id,
+        scopeId: activeConversation.scopeId,
+        sessionId: chatContext.identity.sessionId,
+        steered,
+      })
       return steered
     },
     [optionsRef],

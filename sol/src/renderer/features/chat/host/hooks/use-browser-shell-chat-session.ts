@@ -30,6 +30,7 @@ import {
   buildResubmitSendOptions,
 } from './use-browser-shell-chat-session.helpers'
 import { useBrowserShellSolTurnSnapshot } from './use-browser-shell-sol-turn-snapshot'
+import { debugChatSend, warnChatSend } from '../../debug/chat-send-debug-log'
 
 export type BrowserShellUseChatSessionReturn =
   Omit<UseChatSessionReturn<ChatMessage>, 'sendMessageWithPreflight'> & {
@@ -249,9 +250,24 @@ function useBoundChatSession(
   const steerMessage = React.useCallback(
     async (input: MessageInput, options?: SendMessageOptions) => {
       const merged = mergeOptionsWithHostBody(options, chatContext)
+      debugChatSend('browser-shell-session:steer-message-start', {
+        scopeId,
+        sessionId,
+        conversationId: chatContext.identity.conversationId,
+        textLength: input.text.trim().length,
+        delivery: typeof input.metadata?.delivery === 'string' ? input.metadata.delivery : null,
+        imageAttachmentCount: merged.body.imageAttachments?.length ?? 0,
+      })
+      // Stamp the active turn onto the steer message so the transcript can
+      // anchor this bubble to its run by turnId instead of re-deriving turn
+      // membership from a fragile non-steer message counter.
+      const steerSnapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+      const baseMetadata = (input.metadata as ChatMessageMetadata | undefined) ?? undefined
       const userMessage = webMessageBuilder.createUserMessage({
         text: input.text,
-        metadata: input.metadata as ChatMessageMetadata | undefined,
+        metadata: steerSnapshot.activeTurnId
+          ? ({ ...baseMetadata, turnId: steerSnapshot.activeTurnId } as ChatMessageMetadata)
+          : baseMetadata,
       })
       const steered = await steerActiveBrowserShellChatTurn({
         scopeId,
@@ -260,11 +276,35 @@ function useBoundChatSession(
         message: userMessage,
         imageAttachments: merged.body.imageAttachments,
       })
+      debugChatSend('browser-shell-session:steer-transport-result', {
+        scopeId,
+        sessionId,
+        conversationId: chatContext.identity.conversationId,
+        steered,
+      })
       if (steered) return true
 
       const { activeTurnId, activeRequestId, isStreaming } =
         browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
-      if (!isStreaming || !activeTurnId || !activeRequestId) return false
+      debugChatSend('browser-shell-session:steer-fallback-snapshot', {
+        scopeId,
+        sessionId,
+        conversationId: chatContext.identity.conversationId,
+        isStreaming,
+        activeTurnId: activeTurnId ?? null,
+        activeRequestId: activeRequestId ?? null,
+      })
+      if (!isStreaming || !activeTurnId || !activeRequestId) {
+        warnChatSend('browser-shell-session:steer-no-active-turn', {
+          scopeId,
+          sessionId,
+          conversationId: chatContext.identity.conversationId,
+          isStreaming,
+          activeTurnId: activeTurnId ?? null,
+          activeRequestId: activeRequestId ?? null,
+        })
+        return false
+      }
       const images = merged.body.imageAttachments
         ?.map(imageAttachmentToSteerImage)
         .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
@@ -273,6 +313,16 @@ function useBoundChatSession(
         requestId: activeRequestId,
         message: input.text,
         ...(images?.length ? { images } : {}),
+      })
+      debugChatSend('browser-shell-session:steer-fallback-response', {
+        scopeId,
+        sessionId,
+        conversationId: chatContext.identity.conversationId,
+        activeTurnId,
+        activeRequestId,
+        ok: response.ok,
+        error: response.ok ? null : response.error ?? null,
+        imageCount: images?.length ?? 0,
       })
       if (response.ok) {
         baseSession.setMessages([...baseSession.messages, userMessage])

@@ -968,6 +968,15 @@ export function installChatCommandBridge(
   const handleSteerCommand = (
     command: Extract<ChatPageCommand, { type: 'steer' }>,
   ): CommandOutcome => {
+    logChatSendDebug('chat-bridge:steer-command-received', {
+      chatId: command.chatId,
+      clientMessageId: command.clientMessageId ?? null,
+      textLength: command.text.trim().length,
+      hasHtml: Boolean(command.htmlContent?.trim()),
+      mentionContextCount: command.mentionContexts?.length ?? 0,
+      imageAttachmentCount: command.imageAttachments?.length ?? 0,
+      tabAttachmentCount: command.tabAttachments?.length ?? 0,
+    })
     // The bridge receives each chat:command twice (internalPages.onMessage +
     // the raw-IPC listener). handleSendCommand dedupes by clientMessageId;
     // steer must too, or one steer becomes two chatTurnSteer calls (two
@@ -983,13 +992,43 @@ export function installChatCommandBridge(
       handledClientMessageIds.add(command.clientMessageId)
     }
     const session = ensureCommandSession(command.chatId)
-    if (!session) return { handled: false, reason: 'steer: no session for chat' }
+    if (!session) {
+      warnChatSendDebug('chat-bridge:steer-no-session', {
+        chatId: command.chatId,
+        clientMessageId: command.clientMessageId ?? null,
+      })
+      return { handled: false, reason: 'steer: no session for chat' }
+    }
     const trimmed = command.text.trim()
-    if (!trimmed) return { handled: false, reason: 'steer: empty text' }
+    if (!trimmed) {
+      warnChatSendDebug('chat-bridge:steer-empty-text', {
+        chatId: command.chatId,
+        clientMessageId: command.clientMessageId ?? null,
+      })
+      return { handled: false, reason: 'steer: empty text' }
+    }
     const { scopeId, sessionId } = session.context.identity
     const { activeTurnId, activeRequestId, isStreaming } =
       browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+    logChatSendDebug('chat-bridge:steer-active-turn-snapshot', {
+      chatId: command.chatId,
+      clientMessageId: command.clientMessageId ?? null,
+      scopeId,
+      sessionId,
+      isStreaming,
+      activeTurnId: activeTurnId ?? null,
+      activeRequestId: activeRequestId ?? null,
+    })
     if (!isStreaming || !activeTurnId || !activeRequestId) {
+      warnChatSendDebug('chat-bridge:steer-no-active-turn', {
+        chatId: command.chatId,
+        clientMessageId: command.clientMessageId ?? null,
+        scopeId,
+        sessionId,
+        isStreaming,
+        activeTurnId: activeTurnId ?? null,
+        activeRequestId: activeRequestId ?? null,
+      })
       return { handled: false, reason: 'steer: no active turn to steer' }
     }
     const images = (command.imageAttachments ?? [])
@@ -1013,6 +1052,15 @@ export function installChatCommandBridge(
         })
         return
       }
+      logChatSendDebug('chat-bridge:steer-accepted', {
+        chatId: command.chatId,
+        clientMessageId: command.clientMessageId ?? null,
+        scopeId,
+        sessionId,
+        activeTurnId,
+        activeRequestId,
+        imageCount: images.length,
+      })
       // Durable, service-owned steer message: injectUserMessage adds it to the
       // conversation in a way the streaming rebuild preserves and that persists
       // on stream end — unlike a bridge-level setMessages append, which the
@@ -1025,14 +1073,26 @@ export function installChatCommandBridge(
           ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
           // Mark as a steer (matches use-chat-send.ts) so the transcript treats
           // it as an intra-turn user entry: rendered INLINE within the active
-          // turn's agent content at the right position, and — crucially —
-          // buildUserMessageEntryRecords does NOT increment turnIndex for it,
-          // so it doesn't spawn a phantom new turn that desyncs the active
-          // turn's agent runs (the post-steer "taking longer than usual").
+          // turn's agent content at the right position.
           delivery: 'steer',
+          // Stamp the active turn so the transcript can anchor this steer bubble
+          // to its run deterministically (by turnId) instead of re-deriving turn
+          // membership from a fragile non-steer message counter, which desynced
+          // and produced stacked "Steered conversation" / "Worked" blocks.
+          turnId: activeTurnId,
           ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
           ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
         },
+      })
+      logChatSendDebug('chat-bridge:steer-user-message-injected', {
+        chatId: command.chatId,
+        clientMessageId: command.clientMessageId ?? null,
+        scopeId,
+        sessionId,
+        activeTurnId,
+        textLength: trimmed.length,
+        hasHtml: Boolean(command.htmlContent?.trim()),
+        imageAttachmentCount: imageAttachmentMetadata.length,
       })
     }).catch((error) => {
       // Never leak an IPC rejection as an unhandled promise rejection.
