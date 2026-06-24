@@ -160,6 +160,30 @@ test('rename and collapse preserve group membership', () => {
   assert.deepEqual(collapsed[0].tabIds, [1, 2])
 })
 
+test('empty project folder groups can stay collapsed after reconciliation', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'native-12',
+      name: 'Project',
+      tabIds: [],
+      collapsed: false,
+      createdAt: 1,
+      kind: 'project-chat',
+      pinned: true,
+      projectId: 'project:%2Ftmp%2Fproject',
+      workspaceKind: 'project',
+    },
+  ]
+
+  const collapsed = toggleTabGroupCollapsed(groups, 'native-12')
+
+  assert.equal(collapsed[0].collapsed, true)
+  assert.deepEqual(pruneTabGroups(collapsed, [1, 2]), [{
+    ...groups[0],
+    collapsed: true,
+  }])
+})
+
 test('pinning a group preserves membership and can be reversed', () => {
   const groups: TabGroup[] = [
     { id: 'group', name: 'Group 1', tabIds: [1, 2], collapsed: false, createdAt: 1 },
@@ -368,6 +392,39 @@ test('pruning removes closed tabs and empty groups', () => {
 
   assert.deepEqual(pruneTabGroups(groups, [3, 1]), [
     { ...groups[0], tabIds: [3, 1] },
+  ])
+})
+
+test('pruning preserves empty project folder groups without remounting the header or collapse state', () => {
+  const groups: TabGroup[] = [
+    { id: 'keep', name: 'Keep', tabIds: [1], collapsed: false, createdAt: 1 },
+    {
+      id: 'native-12',
+      nativeGroupId: 12,
+      name: 'Project',
+      tabIds: [2],
+      collapsed: true,
+      createdAt: 2,
+      kind: 'project-chat',
+      pinned: true,
+      projectId: 'project:%2Ftmp%2Fproject',
+      workspaceKind: 'project',
+    },
+  ]
+
+  assert.deepEqual(pruneTabGroups(groups, [1]), [
+    groups[0],
+    {
+      id: 'native-12',
+      name: 'Project',
+      tabIds: [],
+      collapsed: true,
+      createdAt: 2,
+      kind: 'project-chat',
+      pinned: true,
+      projectId: 'project:%2Ftmp%2Fproject',
+      workspaceKind: 'project',
+    },
   ])
 })
 
@@ -689,6 +746,102 @@ test('collapsed sidebar slot projection keeps a group as one title slot', () => 
   assert.deepEqual(slots.map((slot) => slot.kind), [
     'ungrouped-tab-slot',
     'group-title-slot',
+    'ungrouped-tab-slot',
+  ])
+})
+
+test('sidebar slot projection includes empty project folders', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'project-chat:project:%2Ftmp%2Fproject',
+      name: 'Project',
+      tabIds: [],
+      collapsed: false,
+      createdAt: 1,
+      kind: 'project-chat',
+      pinned: true,
+      projectId: 'project:%2Ftmp%2Fproject',
+      workspaceKind: 'project',
+    },
+  ]
+  const entries = [{ tabId: 1 }, { tabId: 2 }]
+
+  const slots = buildSidebarTabGroupSlots(entries, groups, (entry) => entry.tabId)
+
+  assert.deepEqual(slots.map((slot) => slot.kind), [
+    'ungrouped-tab-slot',
+    'ungrouped-tab-slot',
+    'group-title-slot',
+  ])
+  const groupSlot = slots[2]
+  assert.equal(groupSlot.kind, 'group-title-slot')
+  assert.deepEqual(groupSlot.tabs, [])
+  assert.equal(groupSlot.representativeTab, null)
+})
+
+test('sidebar slot projection keeps a project folder visible while its last tab is closing', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'native-12',
+      nativeGroupId: 12,
+      name: 'Project',
+      tabIds: [2],
+      collapsed: false,
+      createdAt: 1,
+      kind: 'project-chat',
+      pinned: true,
+      projectId: 'project:%2Ftmp%2Fproject',
+      workspaceKind: 'project',
+    },
+  ]
+  const entries = [{ tabId: 1 }, { tabId: 3 }]
+
+  const slots = buildSidebarTabGroupSlots(entries, groups, (entry) => entry.tabId)
+
+  assert.deepEqual(slots.map((slot) => slot.kind), [
+    'ungrouped-tab-slot',
+    'ungrouped-tab-slot',
+    'group-title-slot',
+  ])
+  const groupSlot = slots[2]
+  assert.equal(groupSlot.kind, 'group-title-slot')
+  const expectedGroup = { ...groups[0], tabIds: [] }
+  delete expectedGroup.nativeGroupId
+  assert.deepEqual(groupSlot.group.tabIds, [])
+  assert.equal('nativeGroupId' in groupSlot.group, false)
+  assert.deepEqual(groupSlot.group, expectedGroup)
+  assert.deepEqual(groupSlot.tabs, [])
+  assert.equal(groupSlot.representativeTab, null)
+})
+
+test('sidebar slot projection keeps empty folders between neighboring groups', () => {
+  const groups: TabGroup[] = [
+    { id: 'first', name: 'First', tabIds: [1], collapsed: false, createdAt: 1 },
+    {
+      id: 'native-12',
+      name: 'Project',
+      tabIds: [],
+      collapsed: false,
+      createdAt: 2,
+      kind: 'project-chat',
+      pinned: true,
+      projectId: 'project:%2Ftmp%2Fproject',
+      workspaceKind: 'project',
+    },
+    { id: 'last', name: 'Last', tabIds: [2], collapsed: false, createdAt: 3 },
+  ]
+  const entries = [{ tabId: 1 }, { tabId: 2 }, { tabId: 3 }]
+
+  const slots = buildSidebarTabGroupSlots(entries, groups, (entry) => entry.tabId)
+
+  assert.deepEqual(slots.map((slot) =>
+    slot.kind === 'group-title-slot' ? `group:${slot.group.id}` : slot.kind,
+  ), [
+    'group:first',
+    'group-tab-slot',
+    'group:native-12',
+    'group:last',
+    'group-tab-slot',
     'ungrouped-tab-slot',
   ])
 })
@@ -1275,6 +1428,37 @@ test('moving tab membership out of a group prunes empty groups', () => {
   ])
 })
 
+test('moving the last tab out of a project folder group leaves an empty folder', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'native-12',
+      nativeGroupId: 12,
+      name: 'Project',
+      tabIds: [3],
+      collapsed: false,
+      createdAt: 2,
+      kind: 'project-chat',
+      pinned: true,
+      projectId: 'project:%2Ftmp%2Fproject',
+      workspaceKind: 'project',
+    },
+  ]
+
+  assert.deepEqual(moveTabGroupMembership(groups, 3, null), [
+    {
+      id: 'native-12',
+      name: 'Project',
+      tabIds: [],
+      collapsed: false,
+      createdAt: 2,
+      kind: 'project-chat',
+      pinned: true,
+      projectId: 'project:%2Ftmp%2Fproject',
+      workspaceKind: 'project',
+    },
+  ])
+})
+
 test('snapshot restore remaps persisted tab ids to live tab ids', () => {
   const groups: TabGroup[] = [
     { id: 'group', name: 'Group', tabIds: [20, 30], collapsed: true, createdAt: 1 },
@@ -1295,6 +1479,36 @@ test('snapshot restore remaps persisted tab ids to live tab ids', () => {
   assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101, 102, 103]), [
     { ...groups[0], tabIds: [102, 103] },
   ])
+})
+
+test('snapshot restore keeps empty project folders', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'project-chat:project:%2Ftmp%2Fproject',
+      name: 'Project',
+      tabIds: [],
+      collapsed: false,
+      createdAt: 1,
+      kind: 'project-chat',
+      pinned: true,
+      projectId: 'project:%2Ftmp%2Fproject',
+      workspaceKind: 'project',
+    },
+  ]
+  const snapshot = serializeTabGroupsSnapshot(
+    [
+      { tabId: 10, url: 'https://a.test' },
+    ],
+    groups,
+    10,
+  )
+
+  assert.equal(snapshot.groups.length, 1)
+  assert.deepEqual(snapshot.groups[0].tabIds, [])
+
+  const parsed = parseTabGroupsSnapshot(JSON.stringify(snapshot))
+  assert.ok(parsed)
+  assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, [101]), groups)
 })
 
 test('snapshot restore rejects legacy v1 snapshots', () => {

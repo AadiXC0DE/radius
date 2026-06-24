@@ -100,6 +100,38 @@ export function nativeIdFromTabGroupId(groupId: string): number | null {
   return Number.isInteger(value) && value > 0 ? value : null
 }
 
+function projectChatGroupId(projectId: string): string {
+  return `project-chat:${projectId}`
+}
+
+export function isProjectFolderTabGroup(group: Pick<
+  TabGroup,
+  'kind' | 'projectId'
+>): boolean {
+  return (
+    group.kind === 'project-chat' &&
+    typeof group.projectId === 'string' &&
+    group.projectId.length > 0
+  )
+}
+
+function normalizeEmptyProjectFolderTabGroup(group: TabGroup): TabGroup {
+  const next: TabGroup = {
+    ...group,
+    tabIds: [],
+  }
+  delete next.nativeGroupId
+  return next
+}
+
+function keepTabGroupAfterFiltering(group: TabGroup): boolean {
+  return group.tabIds.length > 0 || isProjectFolderTabGroup(group)
+}
+
+function normalizeTabGroupAfterFiltering(group: TabGroup): TabGroup {
+  return group.tabIds.length > 0 ? group : normalizeEmptyProjectFolderTabGroup(group)
+}
+
 export type NativeTabGroupSnapshot = {
   id?: number
   groupId?: number
@@ -272,7 +304,8 @@ export function createGroupWithTab(
       ...group,
       tabIds: group.tabIds.filter((candidate) => candidate !== tabId),
     }))
-    .filter((group) => group.tabIds.length > 0)
+    .filter(keepTabGroupAfterFiltering)
+    .map(normalizeTabGroupAfterFiltering)
 
   return [
     ...withoutTab,
@@ -445,23 +478,45 @@ export function pruneTabGroups(
 ): TabGroup[] {
   const live = new Set(orderedTabIds)
   const tabOrderIndex = new Map(orderedTabIds.map((tabId, index) => [tabId, index]))
-  return groups
+  const retainedGroups = groups
     .map((group) => ({
       ...group,
       tabIds: orderedTabIds.filter((tabId) => live.has(tabId) && group.tabIds.includes(tabId)),
     }))
-    .filter((group) => group.tabIds.length > 0)
+    .filter(keepTabGroupAfterFiltering)
+    .map(normalizeTabGroupAfterFiltering)
     .map((group, originalIndex) => ({ group, originalIndex }))
+
+  const sortIndexFor = (entry: { group: TabGroup; originalIndex: number }): number => {
+    if (entry.group.tabIds.length > 0) {
+      return Math.min(
+        ...entry.group.tabIds.map((tabId) => tabOrderIndex.get(tabId) ?? Number.MAX_SAFE_INTEGER),
+      )
+    }
+    const previousLiveGroup = retainedGroups
+      .slice(0, entry.originalIndex)
+      .reverse()
+      .find((candidate) => candidate.group.tabIds.length > 0)
+    if (previousLiveGroup) {
+      return sortIndexFor(previousLiveGroup) + 0.5
+    }
+    const nextLiveGroup = retainedGroups
+      .slice(entry.originalIndex + 1)
+      .find((candidate) => candidate.group.tabIds.length > 0)
+    if (nextLiveGroup) {
+      return sortIndexFor(nextLiveGroup) - 0.5
+    }
+    return Number.MAX_SAFE_INTEGER
+  }
+
+  const nextGroups = retainedGroups
     .sort((left, right) => {
-      const leftIndex = Math.min(
-        ...left.group.tabIds.map((tabId) => tabOrderIndex.get(tabId) ?? Number.MAX_SAFE_INTEGER),
-      )
-      const rightIndex = Math.min(
-        ...right.group.tabIds.map((tabId) => tabOrderIndex.get(tabId) ?? Number.MAX_SAFE_INTEGER),
-      )
+      const leftIndex = sortIndexFor(left)
+      const rightIndex = sortIndexFor(right)
       return leftIndex - rightIndex || left.originalIndex - right.originalIndex
     })
     .map((entry) => entry.group)
+  return nextGroups
 }
 
 function isManagedProjectTabGroup(group: TabGroup): boolean {
@@ -511,16 +566,13 @@ export function mergeNativeAndProductTabGroups(
       tabIds: group.tabIds.filter((tabId) =>
         liveTabIds.has(tabId) && !nativeGroupedTabIds.has(tabId)),
     }))
-    .filter((group) => group.tabIds.length > 0)
+    .filter(keepTabGroupAfterFiltering)
+    .map(normalizeTabGroupAfterFiltering)
 
   return pruneTabGroups([
     ...nativeWithoutProductTabs.filter((group) => !isManagedProjectTabGroup(group)),
     ...productGroups,
   ], orderedTabIds)
-}
-
-function projectChatGroupId(projectId: string): string {
-  return `project-chat:${projectId}`
 }
 
 export function reconcileProjectChatTabGroups(
@@ -554,8 +606,9 @@ export function reconcileProjectChatTabGroups(
       continue
     }
     const tabIds = group.tabIds.filter((tabId) => liveTabIds.has(tabId) && !projectTabIds.has(tabId))
-    if (tabIds.length === 0) continue
-    nextGroups.push({ ...group, tabIds })
+    const nextGroup = { ...group, tabIds }
+    if (!keepTabGroupAfterFiltering(nextGroup)) continue
+    nextGroups.push(normalizeTabGroupAfterFiltering(nextGroup))
   }
 
   const tabOrderIndex = new Map(orderedTabIds.map((tabId, index) => [tabId, index]))
@@ -720,6 +773,47 @@ export function buildSidebarTabGroupSlots<TabEntry>(
         tabId: getTabId(groupEntry),
       })
     }
+  }
+
+  const insertEmptyProjectFolderSlot = (group: TabGroup, groupIndex: number) => {
+    const placeholderGroup = normalizeEmptyProjectFolderTabGroup(group)
+    const previousGroupIds = new Set(groups.slice(0, groupIndex).map((candidate) => candidate.id))
+    for (let slotIndex = slots.length - 1; slotIndex >= 0; slotIndex--) {
+      const slot = slots[slotIndex]
+      if (
+        (slot.kind === 'group-title-slot' || slot.kind === 'group-tab-slot') &&
+        previousGroupIds.has(slot.group.id)
+      ) {
+        slots.splice(slotIndex + 1, 0, {
+          kind: 'group-title-slot',
+          group: placeholderGroup,
+          tabs: [],
+          representativeTab: null,
+        })
+        return
+      }
+    }
+
+    const nextGroupIds = new Set(groups.slice(groupIndex + 1).map((candidate) => candidate.id))
+    const nextGroupSlotIndex = slots.findIndex((slot) =>
+      (slot.kind === 'group-title-slot' || slot.kind === 'group-tab-slot') &&
+      nextGroupIds.has(slot.group.id)
+    )
+    slots.splice(nextGroupSlotIndex >= 0 ? nextGroupSlotIndex : slots.length, 0, {
+      kind: 'group-title-slot',
+      group: placeholderGroup,
+      tabs: [],
+      representativeTab: null,
+    })
+  }
+
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex++) {
+    const group = groups[groupIndex]
+    if (renderedGroups.has(group.id) || !isProjectFolderTabGroup(group)) {
+      continue
+    }
+    insertEmptyProjectFolderSlot(group, groupIndex)
+    renderedGroups.add(group.id)
   }
 
   return slots
@@ -894,7 +988,8 @@ export function moveTabGroupMembership(
         ],
       }
     })
-    .filter((group) => group.tabIds.length > 0)
+    .filter(keepTabGroupAfterFiltering)
+    .map(normalizeTabGroupAfterFiltering)
 }
 
 export function moveTabGroupMembershipBlock(
@@ -1189,24 +1284,32 @@ export function serializeTabGroupsSnapshot(
       }
     }),
     groups: groups
-      .filter((group) => !agentGroupIds.has(group.id))
+      .filter((group) =>
+        !agentGroupIds.has(group.id) &&
+        (group.tabIds.length > 0 || isProjectFolderTabGroup(group))
+      )
       .map((group) => {
-        const metadata = cloneJsonValue(nativeMetadataForGroup(group))
+        const persistedGroup = group.tabIds.length > 0
+          ? group
+          : normalizeEmptyProjectFolderTabGroup(group)
+        const metadata = cloneJsonValue(nativeMetadataForGroup(persistedGroup))
         return {
-          id: group.id,
-          ...(typeof group.nativeGroupId === 'number' ? { nativeGroupId: group.nativeGroupId } : {}),
-          name: group.name,
-          collapsed: group.collapsed,
-          ...(group.color ? { color: group.color } : {}),
-          createdAt: group.createdAt,
+          id: persistedGroup.id,
+          ...(typeof persistedGroup.nativeGroupId === 'number' ? { nativeGroupId: persistedGroup.nativeGroupId } : {}),
+          name: persistedGroup.name,
+          collapsed: persistedGroup.collapsed,
+          ...(persistedGroup.color ? { color: persistedGroup.color } : {}),
+          createdAt: persistedGroup.createdAt,
           ...(metadata !== undefined ? { metadata } : {}),
-          tabIds: group.tabIds
+          tabIds: persistedGroup.tabIds
             .filter((tabId) => !pinnedTabIds.has(tabId))
             .map((tabId) => persistedIdByRuntimeTabId.get(tabId))
             .filter((tabId): tabId is string => typeof tabId === 'string'),
         }
       })
-      .filter((group) => group.tabIds.length > 0),
+      .filter((group) => group.tabIds.length > 0 || isProjectFolderTabGroup(
+        groupMetadataFromNativeMetadata(group.metadata) ?? {},
+      )),
     activeTabId: activePersistedTabId,
     ...(layout ? { layout } : {}),
   }
@@ -1296,7 +1399,8 @@ export function restoreTabGroupsFromSnapshot(
           .filter((tabId): tabId is number => typeof tabId === 'number'),
       }
     })
-    .filter((group) => group.tabIds.length > 0)
+    .filter(keepTabGroupAfterFiltering)
+    .map(normalizeTabGroupAfterFiltering)
 }
 
 export function restorePinnedTabIdsFromSnapshot(

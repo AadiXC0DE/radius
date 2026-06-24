@@ -69,7 +69,7 @@ function group(id: string, tabIds: number[], collapsed = false): TabGroup {
 function snapshotRows(rows: readonly SidebarRenderRow<Entry>[]) {
   return rows.map((row) => ({
     groupId:
-      row.kind === 'group-header' || row.kind === 'group-tab'
+      row.kind === 'group-header' || row.kind === 'group-tab' || row.kind === 'group-empty'
         ? row.group.id
         : row.kind === 'group-spacer'
           ? row.groupId
@@ -246,6 +246,56 @@ test('collapsed groups hide member rows behind a single title row', () => {
     { groupId: 'g', height: 34, key: 'group-header:g', kind: 'group-header', pending: false, tabId: null, top: 46 },
     { groupId: null, height: 34, key: 'ungrouped-tab:e4', kind: 'ungrouped-tab', pending: false, tabId: 4, top: 84 },
   ])
+})
+
+test('empty project folder groups render a placeholder row', () => {
+  const result = layout(
+    [entry(1), entry(2)],
+    [{
+      collapsed: false,
+      createdAt: 1,
+      id: 'project-chat:project:%2Ftmp%2Fproject',
+      kind: 'project-chat',
+      name: 'Project',
+      pinned: true,
+      projectId: 'project:%2Ftmp%2Fproject',
+      tabIds: [],
+      workspaceKind: 'project',
+    }],
+  )
+
+  assert.deepEqual(snapshotRows(result.rows), [
+    { groupId: null, height: 34, key: 'ungrouped-tab:e1', kind: 'ungrouped-tab', pending: false, tabId: 1, top: 8 },
+    { groupId: null, height: 34, key: 'ungrouped-tab:e2', kind: 'ungrouped-tab', pending: false, tabId: 2, top: 46 },
+    { groupId: 'project-chat:project:%2Ftmp%2Fproject', height: 34, key: 'group-header:project-chat:project:%2Ftmp%2Fproject', kind: 'group-header', pending: false, tabId: null, top: 84 },
+    { groupId: 'project-chat:project:%2Ftmp%2Fproject', height: 34, key: 'group-empty:project-chat:project:%2Ftmp%2Fproject', kind: 'group-empty', pending: false, tabId: null, top: 122 },
+    { groupId: 'project-chat:project:%2Ftmp%2Fproject', height: 4, key: 'group-spacer:project-chat:project:%2Ftmp%2Fproject', kind: 'group-spacer', pending: false, tabId: null, top: 160 },
+  ])
+  assert.equal(result.totalHeight, 164)
+})
+
+test('collapsed empty project folder groups render only the header row', () => {
+  const result = layout(
+    [entry(1), entry(2)],
+    [{
+      collapsed: true,
+      createdAt: 1,
+      id: 'project-chat:project:%2Ftmp%2Fproject',
+      kind: 'project-chat',
+      name: 'Project',
+      pinned: true,
+      projectId: 'project:%2Ftmp%2Fproject',
+      tabIds: [],
+      workspaceKind: 'project',
+    }],
+  )
+
+  assert.deepEqual(snapshotRows(result.rows), [
+    { groupId: null, height: 34, key: 'ungrouped-tab:e1', kind: 'ungrouped-tab', pending: false, tabId: 1, top: 8 },
+    { groupId: null, height: 34, key: 'ungrouped-tab:e2', kind: 'ungrouped-tab', pending: false, tabId: 2, top: 46 },
+    { groupId: 'project-chat:project:%2Ftmp%2Fproject', height: 34, key: 'group-header:project-chat:project:%2Ftmp%2Fproject', kind: 'group-header', pending: false, tabId: null, top: 84 },
+  ])
+  assert.equal(result.totalHeight, 118)
 })
 
 test('pending group drops mark only the projected target tab row', () => {

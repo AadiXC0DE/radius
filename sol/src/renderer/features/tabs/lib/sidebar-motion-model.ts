@@ -140,7 +140,7 @@ export type SidebarMotionContext = {
 type SidebarRenderRowKind = SidebarRenderRow<{ slotId: string }>['kind']
 
 function rowGroupId<TabEntry extends { slotId: string }>(row: SidebarRenderRow<TabEntry>): string | null {
-  if (row.kind === 'group-header' || row.kind === 'group-tab') return row.group.id
+  if (row.kind === 'group-header' || row.kind === 'group-tab' || row.kind === 'group-empty') return row.group.id
   if (row.kind === 'group-spacer') return row.groupId
   return null
 }

@@ -1,4 +1,8 @@
-import type { TabGroup, TabGroupMembershipTarget } from '../groups/tab-groups.ts'
+import {
+  isProjectFolderTabGroup,
+  type TabGroup,
+  type TabGroupMembershipTarget,
+} from '../groups/tab-groups.ts'
 import type { SidebarSourceGroupPlaceholderSide } from './sidebar-layout-model.ts'
 
 export type SidebarDragDirection = 'down' | 'up'
@@ -366,7 +370,7 @@ export function projectSidebarTabGroupsForPreview(
         ],
       }
     })
-    .filter((group) => group.tabIds.length > 0)
+    .filter((group) => group.tabIds.length > 0 || isProjectFolderTabGroup(group))
 }
 
 function countGroupTabsBeforeOrderIndex(input: {

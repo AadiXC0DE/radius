@@ -95,6 +95,7 @@ import {
   createTabGroupId,
   defaultTabGroupName,
   deleteTabGroup as deleteTabGroupModel,
+  isProjectFolderTabGroup,
   mergeNativeAndProductTabGroups,
   nativeMetadataForGroup,
   nativeIdFromTabGroupId,
@@ -364,6 +365,9 @@ function resolveNativeTabGroupId(group: TabGroup | string | null | undefined): n
   if (typeof group !== 'string' && typeof group.nativeGroupId === 'number') {
     return group.nativeGroupId
   }
+  if (typeof group !== 'string' && group.tabIds.length === 0 && isProjectFolderTabGroup(group)) {
+    return null
+  }
   return nativeIdFromTabGroupId(typeof group === 'string' ? group : group.id)
 }
 
@@ -371,14 +375,18 @@ function nativeTabGroupColorFor(group: TabGroup): string | undefined {
   return group.color && group.color !== 'grey' ? group.color : undefined
 }
 
-function createNativeTabGroupForExistingGroup(group: TabGroup): number | null {
-  if (group.tabIds.length === 0) return null
+function createNativeTabGroupForExistingGroup(
+  group: TabGroup,
+  tabIds: readonly number[] = group.tabIds,
+): number | null {
+  if (tabIds.length === 0) return null
   const color = nativeTabGroupColorFor(group)
   try {
-    const nativeGroupId = getWebContentsNamespace().groupTabs(group.tabIds, {
+    const nativeGroupId = getWebContentsNamespace().groupTabs(tabIds, {
       collapsed: group.collapsed,
       title: group.name,
       ...(color ? { color } : {}),
+      metadata: nativeMetadataForGroup({ ...group, tabIds: [...tabIds] }),
     })
     return nativeGroupId > 0 ? nativeGroupId : null
   } catch (error) {
@@ -4419,18 +4427,23 @@ export function useContentViewRuntime(options: {
       setTabSlots((prev) => orderTabSlotsByTabIds(prev, nextOrder))
     }
     let nativeGroupId = resolveNativeTabGroupId(existing ?? groupId)
+    let groupedMovingTabsWhileCreatingNativeGroup = false
     if ((nativeGroupId === null || nativeGroupId <= 0) && existing) {
-      nativeGroupId = createNativeTabGroupForExistingGroup(existing)
+      const nativeGroupSeedTabIds = existing.tabIds.length > 0 ? existing.tabIds : groupTabIds
+      nativeGroupId = createNativeTabGroupForExistingGroup(existing, nativeGroupSeedTabIds)
+      groupedMovingTabsWhileCreatingNativeGroup = existing.tabIds.length === 0 && nativeGroupId !== null
     }
     if (nativeGroupId === null || nativeGroupId <= 0) {
       console.warn('[browser-shell] cannot add tab to group without a native tab group', { tabId, groupId })
       return false
     }
-    try {
-      getWebContentsNamespace().groupTabs(groupTabIds, { groupId: nativeGroupId, index: tabIndex })
-    } catch (error) {
-      console.warn('[browser-shell] failed to add tab to native group', error)
-      return false
+    if (!groupedMovingTabsWhileCreatingNativeGroup) {
+      try {
+        getWebContentsNamespace().groupTabs(groupTabIds, { groupId: nativeGroupId, index: tabIndex })
+      } catch (error) {
+        console.warn('[browser-shell] failed to add tab to native group', error)
+        return false
+      }
     }
     setTabGroups((prev) => {
       let next = prev

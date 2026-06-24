@@ -143,6 +143,24 @@ function cloneJsonValue(value: unknown): unknown | undefined {
   }
 }
 
+function recordValue(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null
+}
+
+function persistedProjectFolderIdFromGroupMetadata(metadata: unknown): string | null {
+  const sol = recordValue(recordValue(metadata)?.['sol'])
+  const group = recordValue(sol?.['group'])
+  const projectId = stringValue(group?.['projectId'])
+  return (
+    group?.['kind'] === 'project-chat' &&
+    projectId
+  )
+    ? projectId
+    : null
+}
+
 export function normalizeBrowserShellNavigationHistory(
   value: unknown,
   maxEntries = DEFAULT_MAX_NAVIGATION_ENTRIES,
@@ -228,15 +246,18 @@ function normalizeGroup(
   const tabIds = (Array.isArray(record['tabIds']) ? record['tabIds'] : [])
     .filter((tabId): tabId is string => typeof tabId === 'string' && liveTabIds.has(tabId))
     .slice(0, maxTabs)
-  if (tabIds.length === 0) return null
+  const metadata = cloneJsonValue(record['metadata'])
+  const emptyProjectFolderId = tabIds.length === 0
+    ? persistedProjectFolderIdFromGroupMetadata(metadata)
+    : null
+  if (tabIds.length === 0 && !emptyProjectFolderId) return null
   const nativeGroupId = numberValue(record['nativeGroupId'])
   const color = stringValue(record['color'])
-  const metadata = cloneJsonValue(record['metadata'])
   return {
-    id,
-    ...(nativeGroupId && nativeGroupId > 0 ? { nativeGroupId } : {}),
+    id: emptyProjectFolderId ? `project-chat:${emptyProjectFolderId}` : id,
+    ...(tabIds.length > 0 && nativeGroupId && nativeGroupId > 0 ? { nativeGroupId } : {}),
     name,
-    collapsed: Boolean(record['collapsed']),
+    collapsed: emptyProjectFolderId ? false : Boolean(record['collapsed']),
     ...(color ? { color } : {}),
     createdAt: numberValue(record['createdAt']) ?? Date.now(),
     tabIds,
