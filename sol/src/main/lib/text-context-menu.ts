@@ -44,10 +44,15 @@ function buildTemplate(
 
   appendLinkItems(items, params)
 
+  // Preserve app-wide editor and selected-text menus first. Fullscreen chat image
+  // previews clear accidental selection before the context menu opens, so the
+  // image fallback below still provides Copy Image without stealing Copy text.
   if (params.isEditable === true) {
     appendEditableItems(items, wc, params)
   } else if ((params.selectionText ?? '').length > 0) {
     appendSelectionItems(items, params)
+  } else if (params.mediaType === 'image') {
+    appendImageItems(items, wc, params)
   }
 
   return trimTrailingSeparators(items)
@@ -75,6 +80,38 @@ function appendLinkItems(
     },
     { type: 'separator' },
   )
+}
+
+function appendImageItems(
+  items: MenuItemConstructorOptions[],
+  wc: WebContents,
+  params: ContextMenuParams,
+): void {
+  const copyImageAt = (
+    wc as WebContents & { copyImageAt?: (x: number, y: number) => void }
+  ).copyImageAt
+  const srcURL = params.srcURL ?? ''
+  const canCopyImage = typeof copyImageAt === 'function'
+
+  items.push({
+    label: 'Copy Image',
+    enabled: canCopyImage,
+    click: () => {
+      if (!canCopyImage) return
+      copyImageAt.call(wc, params.x, params.y)
+    },
+  })
+
+  if (srcURL.length > 0 && !srcURL.toLowerCase().startsWith('data:')) {
+    items.push({
+      label: 'Copy Image Address',
+      click: () => {
+        clipboard.writeText(srcURL)
+      },
+    })
+  }
+
+  items.push({ type: 'separator' })
 }
 
 function appendEditableItems(

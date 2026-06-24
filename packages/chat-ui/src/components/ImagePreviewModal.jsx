@@ -38,6 +38,26 @@ export function ImagePreviewModal({ open, src, alt = 'Image preview', onClose, }
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
     }, [open, handleClose]);
+    const clearDocumentSelection = React.useCallback(() => {
+        if (typeof window === 'undefined')
+            return;
+        window.getSelection()?.removeAllRanges();
+    }, []);
+    const handleImageMouseDown = React.useCallback((event) => {
+        event.stopPropagation();
+        const isContextClick = event.button === 2 || (event.button === 0 && event.ctrlKey);
+        if (isContextClick) {
+            // Prevent Chromium from node-selecting the fullscreen image before the
+            // native image context menu opens. Leaving the contextmenu event's default
+            // intact preserves Copy Image while avoiding a simultaneous selection copy.
+            event.preventDefault();
+            clearDocumentSelection();
+        }
+    }, [clearDocumentSelection]);
+    const handleImageContextMenu = React.useCallback((event) => {
+        event.stopPropagation();
+        clearDocumentSelection();
+    }, [clearDocumentSelection]);
     const handleDownload = async (event) => {
         event.stopPropagation();
         try {
@@ -67,7 +87,7 @@ export function ImagePreviewModal({ open, src, alt = 'Image preview', onClose, }
         return null;
     if (!overlayRoot)
         return null;
-    return createPortal(<div className={`fixed inset-0 z-[10000] flex items-center justify-center overflow-hidden transition-opacity duration-200 ${isClosing ? 'opacity-0' : 'opacity-100'}`} role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
+    return createPortal(<div className={`fixed inset-0 z-[10000] flex select-none items-center justify-center overflow-hidden transition-opacity duration-200 ${isClosing ? 'opacity-0' : 'opacity-100'}`} role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
       <div className="absolute inset-0 bg-black/80 backdrop-blur-[2px] transition-opacity" onMouseDown={(event) => event.stopPropagation()} onClick={(event) => {
             event.stopPropagation();
             handleClose();
@@ -83,7 +103,7 @@ export function ImagePreviewModal({ open, src, alt = 'Image preview', onClose, }
           </button>
         </div>
 
-        <img src={src} alt={alt} className="max-h-[85vh] max-w-[85vw] rounded-lg object-contain shadow-2xl" draggable={false} onClick={(event) => event.stopPropagation()}/>
+        <img src={src} alt={alt} className="max-h-[85vh] max-w-[85vw] select-none rounded-lg object-contain shadow-2xl" draggable={false} onMouseDown={handleImageMouseDown} onContextMenu={handleImageContextMenu} onClick={(event) => event.stopPropagation()}/>
       </div>
     </div>, overlayRoot);
 }
