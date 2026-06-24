@@ -208,6 +208,10 @@ test('Dia encrypted tabs metadata is read only after the user selects Dia', () =
   assert.doesNotMatch(discoverBody, /readDiaEncryptedPinnedTabsSnapshot/)
   assert.doesNotMatch(discoverBody, /diaLivePinnedTabsSnapshot/)
   assert.match(refreshBody, /readDiaEncryptedPinnedTabsSnapshot/)
+  assert.doesNotMatch(source, /tell application "Dia" to activate/)
+  assert.doesNotMatch(source, /keystroke "\$\{shortcut\}" using control down/)
+  assert.doesNotMatch(source, /DIA_PROFILE_SHORTCUTS/)
+  assert.doesNotMatch(source, /diaPinnedTabsSnapshotBySwitchingToProfile/)
 })
 
 test('Dia encrypted tabs metadata and secret import share one Safe Storage cache', () => {

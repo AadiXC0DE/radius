@@ -1016,8 +1016,6 @@ return output
     : null
 }
 
-const DIA_PROFILE_SHORTCUTS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
-
 function normalizeDiaProfileLabel(value: string | undefined): string {
   return (value ?? '')
     .trim()
@@ -1056,32 +1054,6 @@ end tell
   }
 }
 
-function switchDiaProfileShortcut(shortcut: string): boolean {
-  const script = `
-tell application "Dia" to activate
-delay 0.1
-tell application "System Events"
-  if not (exists process "Dia") then return "missing"
-  tell process "Dia"
-    set frontmost to true
-    keystroke "${shortcut}" using control down
-  end tell
-end tell
-delay 0.35
-return "ok"
-`
-  try {
-    const output = execFileSync('/usr/bin/osascript', ['-e', script], {
-      encoding: 'utf8',
-      maxBuffer: 16 * 1024,
-      timeout: 3_000,
-    }).trim()
-    return output === 'ok'
-  } catch {
-    return false
-  }
-}
-
 function snapshotHasUrlOverlap(
   snapshot: BrowserShellImportedTabsSnapshot | null,
   pinnedSnapshot: BrowserShellImportedTabsSnapshot | null,
@@ -1098,20 +1070,6 @@ function diaPinnedTabsSnapshotForProfile(
 ): BrowserShellImportedTabsSnapshot | null {
   const flushedPinnedSnapshot = diaPinnedTabsSnapshot(userDataPath, profileDirectoryName)
   return snapshotHasUrlOverlap(sessionSnapshot, flushedPinnedSnapshot) ? flushedPinnedSnapshot : null
-}
-
-function diaPinnedTabsSnapshotBySwitchingToProfile(
-  profile: DiscoveredBrowserImportProfile,
-): BrowserShellImportedTabsSnapshot | null {
-  const sessionSnapshot = profile.pendingImportedTabsSnapshot ?? null
-  for (const shortcut of DIA_PROFILE_SHORTCUTS) {
-    if (!switchDiaProfileShortcut(shortcut)) continue
-    const livePinnedSnapshot = diaLivePinnedTabsSnapshot({ frontWindowOnly: true })
-    const frontWindowTitle = diaFrontWindowTitle()
-    if (diaProfileTitleMatches(frontWindowTitle, profile.profileName)) return livePinnedSnapshot
-    if (snapshotHasUrlOverlap(sessionSnapshot, livePinnedSnapshot)) return livePinnedSnapshot
-  }
-  return null
 }
 
 export function refreshDiaPinnedTabsForSelectedProfiles(
@@ -1138,7 +1096,7 @@ export function refreshDiaPinnedTabsForSelectedProfiles(
       ? livePinnedSnapshot
       : snapshotHasUrlOverlap(sessionSnapshot, livePinnedSnapshot)
       ? livePinnedSnapshot
-      : diaPinnedTabsSnapshotBySwitchingToProfile(profile)
+      : null
     if (!matchingLiveSnapshot) return profile
 
     return {
