@@ -1,4 +1,4 @@
-import { app, safeStorage } from 'electron'
+import * as electron from 'electron'
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 
@@ -7,10 +7,26 @@ import {
   SecureJsonStoreTimeoutError,
   withSecureJsonStoreTimeout,
 } from './secure-json-store-timeout.ts'
+import {
+  secureJsonStoreBufferLooksPlaintext,
+  shouldAllowSecureJsonStorePlaintextFallback,
+} from './secure-json-store-fallback.ts'
+
+const { app, safeStorage } = electron
 
 type StoreOptions<T> = {
   fileName: string
   validate: (value: unknown) => value is T
+}
+
+export type SecureJsonStoreRuntime = {
+  app: Pick<typeof app, 'getPath' | 'isPackaged' | 'isReady' | 'whenReady'>
+  safeStorage: Pick<typeof safeStorage, 'decryptStringAsync' | 'encryptStringAsync' | 'isAsyncEncryptionAvailable'>
+}
+
+const defaultRuntime: SecureJsonStoreRuntime = {
+  app,
+  safeStorage,
 }
 
 export class SecureJsonStore<T> {
@@ -18,16 +34,19 @@ export class SecureJsonStore<T> {
   private cacheLoaded = false
   private loadPromise: Promise<T | null> | null = null
 
-  constructor(private readonly options: StoreOptions<T>) {}
+  constructor(
+    private readonly options: StoreOptions<T>,
+    private readonly runtime: SecureJsonStoreRuntime = defaultRuntime,
+  ) {}
 
   private async waitForAppReady(): Promise<void> {
-    if (!app.isReady()) {
-      await app.whenReady()
+    if (!this.runtime.app.isReady()) {
+      await this.runtime.app.whenReady()
     }
   }
 
   private filePath(): string {
-    return join(app.getPath('userData'), this.options.fileName)
+    return join(this.runtime.app.getPath('userData'), this.options.fileName)
   }
 
   async load(): Promise<T | null> {
@@ -51,15 +70,30 @@ export class SecureJsonStore<T> {
     const plaintext = JSON.stringify(value)
     const filePath = this.filePath()
     await fs.mkdir(dirname(filePath), { recursive: true })
-    if (safeStorage.isAsyncEncryptionAvailable()) {
-      const encrypted = await withSecureJsonStoreTimeout(
-        safeStorage.encryptStringAsync(plaintext),
-        {
-          fileName: this.options.fileName,
-          operation: 'encrypt',
-        },
-      )
-      await fs.writeFile(filePath, encrypted)
+    if (this.runtime.safeStorage.isAsyncEncryptionAvailable()) {
+      try {
+        const encrypted = await withSecureJsonStoreTimeout(
+          this.runtime.safeStorage.encryptStringAsync(plaintext),
+          {
+            fileName: this.options.fileName,
+            operation: 'encrypt',
+          },
+        )
+        await fs.writeFile(filePath, encrypted)
+      } catch (error) {
+        if (
+          error instanceof SecureJsonStoreTimeoutError
+          && shouldAllowSecureJsonStorePlaintextFallback({ isPackaged: this.runtime.app.isPackaged })
+        ) {
+          console.warn('[browser-shell:secure-json-store] timed out saving secure store; writing plaintext fallback for local development', {
+            fileName: this.options.fileName,
+            message: error.message,
+          })
+          await writeUtf8File(filePath, plaintext)
+        } else {
+          throw error
+        }
+      }
     } else {
       await writeUtf8File(filePath, plaintext)
     }
@@ -81,26 +115,22 @@ export class SecureJsonStore<T> {
   }
 
   private async decode(buffer: Buffer): Promise<string> {
-    if (!safeStorage.isAsyncEncryptionAvailable()) {
+    if (secureJsonStoreBufferLooksPlaintext(buffer)) {
       return buffer.toString('utf8')
     }
 
-    try {
-      const decrypted = await withSecureJsonStoreTimeout(
-        safeStorage.decryptStringAsync(buffer),
-        {
-          fileName: this.options.fileName,
-          operation: 'decrypt',
-        },
-      )
-      return decrypted.result
-    } catch (error) {
-      const legacyPlaintext = buffer.toString('utf8')
-      if (legacyPlaintext.trimStart().startsWith('{')) {
-        return legacyPlaintext
-      }
-      throw error
+    if (!this.runtime.safeStorage.isAsyncEncryptionAvailable()) {
+      return buffer.toString('utf8')
     }
+
+    const decrypted = await withSecureJsonStoreTimeout(
+      this.runtime.safeStorage.decryptStringAsync(buffer),
+      {
+        fileName: this.options.fileName,
+        operation: 'decrypt',
+      },
+    )
+    return decrypted.result
   }
 
   private async readFromDisk(): Promise<T | null> {
