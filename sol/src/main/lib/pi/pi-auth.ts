@@ -1286,6 +1286,8 @@ export async function ensurePiAuthFile(authPath = getPiAuthPath()): Promise<stri
 }
 
 export async function ensurePiModelsConfigFile(modelsPath = getPiModelsPath()): Promise<string> {
+  migrateLegacyPiAgentConfigForPath(modelsPath)
+
   try {
     await readFile(modelsPath, 'utf8')
   } catch (error) {

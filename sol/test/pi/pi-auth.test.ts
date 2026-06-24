@@ -240,6 +240,32 @@ test('legacy Pi auth and models config migrate into Sol Browser home', async () 
   })
 })
 
+test('ensurePiModelsConfigFile migrates legacy models before creating fallback config', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'sol-home-'))
+  const solHome = await mkdtemp(join(tmpdir(), 'sol-browser-home-'))
+  const legacyAgentDir = join(home, '.pi', 'agent')
+  const legacyModels = `${JSON.stringify({
+    providers: {
+      [PI_OPENAI_API_PROVIDER_ID]: {
+        apiKey: 'OPENAI_API_KEY',
+      },
+    },
+  }, null, 2)}\n`
+
+  await mkdir(legacyAgentDir, { recursive: true })
+  await writeFile(join(legacyAgentDir, 'models.json'), legacyModels)
+
+  await withEnv({
+    HOME: home,
+    PI_CODING_AGENT_DIR: undefined,
+    SOL_BROWSER_HOME: solHome,
+  }, async () => {
+    const modelsPath = getPiModelsPath()
+    assert.equal(await ensurePiModelsConfigFile(), modelsPath)
+    assert.equal(await readFile(modelsPath, 'utf8'), legacyModels)
+  })
+})
+
 test('legacy Pi config migration skips individual copy failures', async () => {
   const solHome = await mkdtemp(join(tmpdir(), 'sol-browser-home-'))
   const legacyAgentDir = await mkdtemp(join(tmpdir(), 'legacy-pi-agent-'))
