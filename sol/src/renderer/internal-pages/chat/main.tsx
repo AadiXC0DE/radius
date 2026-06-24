@@ -448,6 +448,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const didAutoFocusComposerRef = React.useRef(false)
   const startTransitionTimerRef = React.useRef<number | null>(null)
   const skipNextPageStatePersistRef = React.useRef(false)
+  const drainingQueuedMessageRef = React.useRef<string | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
   const [fallbackNewtabTerminalId] = React.useState(() => `newtab-terminal-${createClientMessageId()}`)
@@ -590,6 +591,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const restoreStoredPageState = React.useCallback((nextChatId: string | null) => {
     skipNextPageStatePersistRef.current = true
+    drainingQueuedMessageRef.current = null
     if (!nextChatId) {
       attachments.clearAttachments()
       setQueuedMessages([])
@@ -1091,7 +1093,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         messageIndex: number
       }
     } = {},
-  ) => {
+  ): Promise<boolean> => {
     debugChatSend('internal-page:submit-content', {
       chatId: resolvedChatId,
       isStreaming,
@@ -1107,7 +1109,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         chatId: resolvedChatId || null,
         isStreaming,
       })
-      return
+      return false
     }
 
     const trimmed = content.text.trim()
@@ -1131,7 +1133,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         liveAttachmentCount: liveAttachments.length,
         seededAttachmentCount: seededAttachments.length,
       })
-      return
+      return false
     }
 
     const mentionContexts = options.mentionContexts ?? getMentionContexts()
@@ -1159,7 +1161,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ...(htmlContent ? { htmlContent } : {}),
         ...(imageAttachments.length ? { imageAttachments } : {}),
       })
-      return
+      return true
     }
 
     const clientMessageId = createClientMessageId()
@@ -1219,6 +1221,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       ...(tabAttachments.length ? { tabAttachments } : {}),
       ...(options.resubmit ? { resubmit: options.resubmit } : {}),
     })
+    return true
   }, [
     attachments,
     confirmedMessages,
@@ -1386,9 +1389,26 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     })
   }, [resolvedChatId, snapshot?.composer?.pendingSeed, submitText])
 
+  const restoreQueuedMessageAfterFailedDrain = React.useCallback((message: QueuedComposerMessage) => {
+    if (drainingQueuedMessageRef.current === message.id) {
+      drainingQueuedMessageRef.current = null
+    }
+    setQueuedMessages((current) => {
+      if (current.some((queuedMessage) => queuedMessage.id === message.id)) return current
+      return [message, ...current]
+    })
+  }, [])
+
   React.useEffect(() => {
-    if (isStreaming || queuedMessages.length === 0) return
+    if (isStreaming) {
+      drainingQueuedMessageRef.current = null
+      return
+    }
+
+    if (queuedMessages.length === 0) return
     const next = queuedMessages[0]
+    if (!next || drainingQueuedMessageRef.current) return
+    drainingQueuedMessageRef.current = next.id
     setQueuedMessages((current) => current[0]?.id === next.id ? current.slice(1) : current)
     void submitContent(
       { text: next.inputText, html: next.html },
@@ -1397,7 +1417,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         imageAttachments: next.imageAttachments,
       },
     )
-  }, [isStreaming, queuedMessages, submitContent])
+      .then((sent) => {
+        if (sent) return
+        restoreQueuedMessageAfterFailedDrain(next)
+      })
+      .catch(() => {
+        restoreQueuedMessageAfterFailedDrain(next)
+      })
+  }, [isStreaming, queuedMessages, restoreQueuedMessageAfterFailedDrain, submitContent])
 
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
     editorRef.current = ref.current as BrowserShellChatEditorHandle | null
