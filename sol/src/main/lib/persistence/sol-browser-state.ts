@@ -6,8 +6,6 @@ import {
 import { homedir } from 'node:os'
 import path from 'node:path'
 
-import { migrateDefaultSolHome } from './sol-home-migration.ts'
-
 const SOL_BROWSER_HOME_MODE = 0o700
 const SOL_HOME_ENV = 'SOL_HOME'
 const LEGACY_SOL_BROWSER_HOME_ENV = 'SOL_BROWSER_HOME'
@@ -40,7 +38,7 @@ function configuredSolBrowserHome(): string | null {
 
 export function solBrowserHome(): string {
   const configuredHome = configuredSolBrowserHome()
-  return ensureSolBrowserDir(configuredHome ?? migrateDefaultSolHome())
+  return ensureSolBrowserDir(configuredHome ?? path.join(homedir(), '.sol'))
 }
 
 export function solBrowserStateDir(): string {
