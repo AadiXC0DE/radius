@@ -29,7 +29,6 @@ import {
 } from '@shared/internal-pages/newtab-commands'
 import {
   sendChatSurfaceAttachProject,
-  sendChatSurfaceOpenUrl,
   sendChatSurfaceOpenUrlInSplit,
   sendChatSurfaceRemoveProject,
   sendChatSurfaceSelectRecentProject,
@@ -2019,19 +2018,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             onHeightChange={setTerminalHeightPx}
             onOpenTerminalInSplit={(terminalInstanceId) => {
               sendChatSurfaceOpenUrlInSplit(
-                post,
-                buildSolCoreTerminalPopoutPageUrl({
-                  scopeId: terminalScopeId,
-                  conversationId: terminalConversationId,
-                  terminalInstanceId,
-                  projectPath,
-                  projectLabel,
-                  allowHomeDirectory: true,
-                }),
-              )
-            }}
-            onPopOutTerminal={(terminalInstanceId) => {
-              sendChatSurfaceOpenUrl(
                 post,
                 buildSolCoreTerminalPopoutPageUrl({
                   scopeId: terminalScopeId,

@@ -36,7 +36,6 @@ interface ProjectTerminalDockProps {
   onClose: () => void
   onHeightChange: (height: number) => void
   onOpenTerminalInSplit?: (instanceId: string) => void
-  onPopOutTerminal?: (instanceId: string) => void
   onTerminalFocusChange?: (focused: boolean) => void
   projectLabel?: string | null
   projectPath?: string | null
@@ -52,13 +51,13 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   onClose,
   onHeightChange,
   onOpenTerminalInSplit,
-  onPopOutTerminal,
   onTerminalFocusChange,
   projectLabel,
   projectPath,
   scopeId,
 }, ref) {
   const shortcutScopeId = React.useId()
+  const [isFullscreen, setIsFullscreen] = React.useState(false)
   const [isResizeHandleHovered, setIsResizeHandleHovered] = React.useState(false)
   const onTerminalFocusChangeRef = React.useRef(onTerminalFocusChange)
   const runTerminalShortcutRef = React.useRef<(action: TerminalShortcutAction) => void>(() => {})
@@ -149,6 +148,12 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     })
   }, [activeInstanceId, focusTerminalInstance])
 
+  const handleToggleFullscreen = React.useCallback(() => {
+    setIsResizeHandleHovered(false)
+    setIsFullscreen((current) => !current)
+    handleFocusTerminal()
+  }, [handleFocusTerminal])
+
   React.useEffect(() => {
     if (!isResizingTerminal && !isResizeHandleHovered && !isReorderingTabs) return undefined
     const previous = document.body.style.cursor
@@ -168,7 +173,9 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   const canStartTerminal = Boolean(projectPath?.trim() || allowHomeDirectory)
 
   React.useEffect(() => {
-    if (!isOpen) handleTerminalFocusChange(false)
+    if (isOpen) return
+    setIsFullscreen(false)
+    handleTerminalFocusChange(false)
   }, [handleTerminalFocusChange, isOpen])
 
   React.useEffect(() => {
@@ -183,10 +190,12 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   return (
     <motion.section
       aria-label="Project terminal"
-      className={`absolute inset-x-0 bottom-0 z-30 flex flex-col overflow-hidden border-t border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950 ${
+      className={`absolute inset-x-0 bottom-0 flex flex-col overflow-hidden border-t border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950 ${
+        isFullscreen ? 'top-0 z-[60]' : 'z-30'
+      } ${
         isOpen ? 'pointer-events-auto' : 'pointer-events-none'
       }`}
-      style={{ height }}
+      style={isFullscreen ? { height: 'auto' } : { height }}
       initial={false}
       animate={{
         opacity: isOpen ? 1 : 0,
@@ -197,7 +206,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
       onPointerDownCapture={handleFocusTerminal}
       onFocusCapture={handleFocusTerminal}
     >
-      {isOpen ? (
+      {isOpen && !isFullscreen ? (
         <div
           role="separator"
           aria-label="Resize terminal"
@@ -219,12 +228,13 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
       ) : null}
       <TerminalTabsHeader
         activeInstanceId={activeInstanceId}
+        isFullscreen={isFullscreen}
         layoutGroupId={`${scopeId}-${conversationId}-project-terminal-tabs`}
         onCloseTerminalTab={handleCloseTerminalTab}
+        onFullscreenTerminal={handleToggleFullscreen}
         onMinimizeTerminal={onClose}
         onNewTerminal={handleNewTerminal}
         onOpenTerminalInSplit={onOpenTerminalInSplit ?? (() => {})}
-        onPopOutTerminal={onPopOutTerminal ?? (() => {})}
         onSelectTerminal={setActiveInstanceId}
         onTabPointerCancel={finishTabReorder}
         onTabPointerDown={handleTerminalTabPointerDown}
