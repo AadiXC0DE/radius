@@ -25,8 +25,8 @@
   [overlay addSubview:modal];
   self.profileSelectionModal = modal;
 
-  NSTextField* title = [NSTextField labelWithString:BrowserImportDisplayTitleText(@"Import from browser")];
-  title.font = BrowserImportDisplayTitleFont(23.0, NSFontWeightSemibold);
+  NSTextField* title = [NSTextField labelWithString:@"Import from browser"];
+  title.font = [NSFont systemFontOfSize:23 weight:NSFontWeightSemibold];
   title.textColor = BrowserImportLightPrimaryTextColor();
   title.lineBreakMode = NSLineBreakByTruncatingTail;
   title.frame = NSMakeRect(28, 27, 396, 30);
@@ -90,7 +90,7 @@
   self.profileSelectionBrowserId = browserId;
 
   NSString* browserName = self.browserNames[browserId] ?: @"Browser";
-  self.profileSelectionTitle.stringValue = BrowserImportDisplayTitleText([NSString stringWithFormat:@"Import from %@", browserName]);
+  self.profileSelectionTitle.stringValue = [NSString stringWithFormat:@"Import from %@", browserName];
   self.profileSelectionSubtitle.stringValue = [NSString stringWithFormat:@"Choose which profiles to bring into %@.", self.targetAppName ?: @"Sol"];
 
   for (NSView* subview in [self.profileSelectionList.subviews copy]) {
@@ -258,8 +258,8 @@
   modal.layer.masksToBounds = YES;
   [overlay addSubview:modal];
 
-  NSTextField* title = [NSTextField labelWithString:BrowserImportDisplayTitleText(@"Overwrite existing profile?")];
-  title.font = BrowserImportDisplayTitleFont(23.0, NSFontWeightSemibold);
+  NSTextField* title = [NSTextField labelWithString:@"Overwrite existing profile?"];
+  title.font = [NSFont systemFontOfSize:23 weight:NSFontWeightSemibold];
   title.textColor = BrowserImportLightPrimaryTextColor();
   title.lineBreakMode = NSLineBreakByTruncatingTail;
   title.frame = NSMakeRect(28, 28, modalWidth - 56, 30);
