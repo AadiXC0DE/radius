@@ -19,6 +19,8 @@ import {
   ensurePiModelsConfigFile,
   ensurePiProviderAuthConfig,
   ensurePiProviderModelsConfig,
+  getLegacyPiAgentDir,
+  getPiAgentDir,
   getPiAzureOpenAIDeploymentNameMap,
   getPiAuthPath,
   getPiModelsPath,
@@ -29,6 +31,7 @@ import {
   hasPiProviderAuth,
   loginToPiAnthropicOAuth,
   loginToPiOpenAICodex,
+  migrateLegacyPiAgentConfigIfNeeded,
   parsePiAnthropicAuthorizationInput,
   parsePiOpenAICodexAuthorizationInput,
   PI_ANTHROPIC_PROVIDER_ID,
@@ -72,6 +75,33 @@ function parseModelsJsonForTest<T>(input: string): T {
 async function tempAuthPath(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'sol-pi-auth-'))
   return join(dir, 'nested', 'auth.json')
+}
+
+async function withEnv<T>(
+  updates: Record<string, string | undefined>,
+  run: () => T | Promise<T>,
+): Promise<T> {
+  const previous = new Map<string, string | undefined>()
+  for (const [key, value] of Object.entries(updates)) {
+    previous.set(key, process.env[key])
+    if (value === undefined) {
+      delete process.env[key]
+    } else {
+      process.env[key] = value
+    }
+  }
+
+  try {
+    return await run()
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) {
+        delete process.env[key]
+      } else {
+        process.env[key] = value
+      }
+    }
+  }
 }
 
 function listenOn(host: string, port = 0): Promise<{ server: Server; port: number }> {
@@ -153,6 +183,61 @@ function fakeListeningServer(): Server {
 
 test('Pi auth path resolves inside the Pi agent directory', () => {
   assert.equal(getPiAuthPath('/tmp/sol-pi-agent'), '/tmp/sol-pi-agent/auth.json')
+})
+
+test('Pi agent directory defaults inside Sol Browser home unless explicitly overridden', async () => {
+  const solHome = await mkdtemp(join(tmpdir(), 'sol-browser-home-'))
+  const explicitAgentDir = join(solHome, 'explicit-pi-agent')
+
+  await withEnv({
+    PI_CODING_AGENT_DIR: undefined,
+    SOL_BROWSER_HOME: solHome,
+  }, () => {
+    assert.equal(getPiAgentDir(), join(solHome, 'pi', 'agent'))
+    assert.equal(getPiAuthPath(), join(solHome, 'pi', 'agent', 'auth.json'))
+    assert.equal(getPiModelsPath(), join(solHome, 'pi', 'agent', 'models.json'))
+  })
+
+  await withEnv({
+    PI_CODING_AGENT_DIR: explicitAgentDir,
+    SOL_BROWSER_HOME: solHome,
+  }, () => {
+    assert.equal(getPiAgentDir(), explicitAgentDir)
+    assert.equal(getPiAuthPath(), join(explicitAgentDir, 'auth.json'))
+  })
+})
+
+test('legacy Pi auth and models config migrate into Sol Browser home', async () => {
+  const solHome = await mkdtemp(join(tmpdir(), 'sol-browser-home-'))
+  const legacyAgentDir = await mkdtemp(join(tmpdir(), 'legacy-pi-agent-'))
+  const legacyAuth = `${JSON.stringify({
+    [PI_OPENAI_CODEX_PROVIDER_ID]: {
+      type: 'oauth',
+      ...credentials(),
+    },
+  }, null, 2)}\n`
+  const legacyModels = `${JSON.stringify({
+    providers: {
+      [PI_OPENAI_API_PROVIDER_ID]: {
+        apiKey: 'OPENAI_API_KEY',
+      },
+    },
+  }, null, 2)}\n`
+
+  await writeFile(join(legacyAgentDir, 'auth.json'), legacyAuth)
+  await writeFile(join(legacyAgentDir, 'models.json'), legacyModels)
+
+  await withEnv({
+    PI_CODING_AGENT_DIR: undefined,
+    SOL_BROWSER_HOME: solHome,
+  }, async () => {
+    migrateLegacyPiAgentConfigIfNeeded({ legacyAgentDir })
+
+    const targetAgentDir = join(solHome, 'pi', 'agent')
+    assert.equal(await readFile(join(targetAgentDir, 'auth.json'), 'utf8'), legacyAuth)
+    assert.equal(await readFile(join(targetAgentDir, 'models.json'), 'utf8'), legacyModels)
+    assert.notEqual(getLegacyPiAgentDir(), targetAgentDir)
+  })
 })
 
 test('saving ChatGPT OAuth credentials preserves other Pi providers', async () => {

@@ -5,7 +5,7 @@ import type {
 } from '@earendil-works/pi-ai/oauth'
 import { getOAuthProvider } from '@earendil-works/pi-ai/oauth'
 import { createHash, randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { chmod, mkdir, readFile } from 'node:fs/promises'
 import { createServer, type Server, type ServerResponse } from 'node:http'
 import { homedir } from 'node:os'
@@ -26,6 +26,7 @@ import type {
   PiRuntimeModelOverridesByProvider,
 } from '../../../shared/pi/codex-models.ts'
 import { writeUtf8File } from '../encoding/safe-utf8.ts'
+import { solBrowserHome } from '../persistence/sol-browser-state.ts'
 import {
   renderPiOAuthErrorHtml,
   renderPiOAuthSuccessHtml,
@@ -57,6 +58,8 @@ const PI_ANTHROPIC_AUTHORIZE_URL = 'https://claude.com/cai/oauth/authorize'
 const PI_ANTHROPIC_TOKEN_URL = 'https://platform.claude.com/v1/oauth/token'
 const PI_ANTHROPIC_SCOPE = 'org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload'
 const PI_ANTHROPIC_LOG_PREFIX = '[browser-shell:pi-auth:anthropic]'
+const PI_AGENT_DIR_ENV = 'PI_CODING_AGENT_DIR'
+const PI_AGENT_CONFIG_FILENAMES = ['auth.json', 'models.json'] as const
 
 type PiOpenAICodexLogDetails = Record<string, boolean | number | string | string[] | null | undefined>
 
@@ -218,8 +221,16 @@ function expandTildePath(value: string): string {
 }
 
 export function getPiAgentDir(): string {
-  const envDir = process.env.PI_CODING_AGENT_DIR
-  return envDir ? expandTildePath(envDir) : path.join(homedir(), '.pi', 'agent')
+  const envDir = process.env[PI_AGENT_DIR_ENV]?.trim()
+  return envDir ? expandTildePath(envDir) : getSolPiAgentDir()
+}
+
+export function getSolPiAgentDir(): string {
+  return path.join(solBrowserHome(), 'pi', 'agent')
+}
+
+export function getLegacyPiAgentDir(): string {
+  return path.join(homedir(), '.pi', 'agent')
 }
 
 export function getPiAuthPath(agentDir = getPiAgentDir()): string {
@@ -233,6 +244,51 @@ export function getPiModelsPath(agentDir = getPiAgentDir()): string {
 export async function ensurePiAgentDir(agentDir = getPiAgentDir()): Promise<string> {
   await mkdir(agentDir, { recursive: true, mode: 0o700 })
   return agentDir
+}
+
+function isDefaultSolPiAgentDir(agentDir: string): boolean {
+  return !process.env[PI_AGENT_DIR_ENV]?.trim() && path.resolve(agentDir) === path.resolve(getSolPiAgentDir())
+}
+
+export function migrateLegacyPiAgentConfigIfNeeded({
+  targetAgentDir = getPiAgentDir(),
+  legacyAgentDir = getLegacyPiAgentDir(),
+}: {
+  targetAgentDir?: string
+  legacyAgentDir?: string
+} = {}): void {
+  if (!isDefaultSolPiAgentDir(targetAgentDir)) return
+  if (path.resolve(targetAgentDir) === path.resolve(legacyAgentDir)) return
+
+  const migratedFiles: string[] = []
+  for (const fileName of PI_AGENT_CONFIG_FILENAMES) {
+    const sourcePath = path.join(legacyAgentDir, fileName)
+    const targetPath = path.join(targetAgentDir, fileName)
+    if (existsSync(targetPath) || !existsSync(sourcePath)) continue
+
+    mkdirSync(path.dirname(targetPath), { recursive: true, mode: 0o700 })
+    copyFileSync(sourcePath, targetPath)
+    try {
+      chmodSync(targetPath, 0o600)
+    } catch {
+      // Permissions are best-effort on non-POSIX filesystems.
+    }
+    migratedFiles.push(fileName)
+  }
+
+  if (migratedFiles.length > 0) {
+    console.info('[browser-shell:pi-auth] migrated legacy Pi agent config into Sol Browser home', JSON.stringify({
+      legacyAgentDir,
+      targetAgentDir,
+      files: migratedFiles,
+    }))
+  }
+}
+
+function migrateLegacyPiAgentConfigForPath(filePath: string): void {
+  const agentDir = path.dirname(filePath)
+  if (!isDefaultSolPiAgentDir(agentDir)) return
+  migrateLegacyPiAgentConfigIfNeeded({ targetAgentDir: agentDir })
 }
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
@@ -1113,6 +1169,8 @@ async function refreshPiAnthropicCredentials(refreshToken: string): Promise<OAut
 }
 
 export async function readPiAuthFile(authPath = getPiAuthPath()): Promise<PiAuthData> {
+  migrateLegacyPiAgentConfigForPath(authPath)
+
   let raw: string
   try {
     raw = await readFile(authPath, 'utf8')
@@ -1196,6 +1254,8 @@ export async function savePiProviderApiKey(
 }
 
 export async function ensurePiAuthFile(authPath = getPiAuthPath()): Promise<string> {
+  migrateLegacyPiAgentConfigForPath(authPath)
+
   try {
     await readFile(authPath, 'utf8')
   } catch (error) {
@@ -1330,6 +1390,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 async function readPiModelsConfig(modelsPath = getPiModelsPath()): Promise<PiModelsConfig> {
+  migrateLegacyPiAgentConfigForPath(modelsPath)
+
   let raw: string
   try {
     raw = await readFile(modelsPath, 'utf8')
@@ -1343,6 +1405,8 @@ async function readPiModelsConfig(modelsPath = getPiModelsPath()): Promise<PiMod
 }
 
 function readPiModelsConfigSync(modelsPath = getPiModelsPath()): PiModelsConfig {
+  migrateLegacyPiAgentConfigForPath(modelsPath)
+
   let raw: string
   try {
     raw = readFileSync(modelsPath, 'utf8')
