@@ -3748,7 +3748,7 @@ html, body, #app {
 }
 
 .window-frame[data-private-browsing='true'] .profile-switcher-icon {
-  color: var(--theme-accent);
+  color: var(--browser-chrome-icon);
 }
 
 :root.dark .profile-switcher-icon:focus-visible {
@@ -3848,7 +3848,7 @@ html, body, #app {
 
 .profile-switcher-pill__private-icon {
   flex: none;
-  color: var(--theme-accent);
+  color: var(--theme-fg-muted);
 }
 
 .profile-switcher-pill__button:hover {
