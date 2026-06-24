@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import type { BrowserShellWorkOSAuthSession } from '../../src/shared/workos-auth/contracts.ts'
 import { buildSolSentryUserContext } from '../../src/main/lib/observability/sentry-user-context.ts'
+import { createSentryUserSynchronizer } from '../../src/main/lib/observability/sentry-user-sync.ts'
 
 const MAIN_PROCESS_SOURCE = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
 
@@ -58,6 +59,46 @@ test('Sentry user context keeps an anonymous fallback id for malformed sessions'
       email: 'user@example.com',
       username: 'User@Example.com',
     },
+  )
+})
+
+test('Sentry user sync ignores stale WorkOS session reads', async () => {
+  const sessionReads: Array<(session: BrowserShellWorkOSAuthSession) => void> = []
+  const sentryUsers: unknown[] = []
+  const syncSentryUser = createSentryUserSynchronizer({
+    getInstallId: () => 'install_123',
+    getWorkOSAuthSession: () => new Promise<BrowserShellWorkOSAuthSession>((resolve) => {
+      sessionReads.push(resolve)
+    }),
+    withSentryMain: (fn) => {
+      fn({
+        setTag: () => undefined,
+        setUser: (user) => sentryUsers.push(user),
+      })
+    },
+  })
+
+  const staleSync = syncSentryUser()
+  const latestSync = syncSentryUser()
+
+  assert.equal(sessionReads.length, 2)
+  sessionReads[1]({
+    authenticated: false,
+    user: null,
+    expiresAt: null,
+    sessionId: null,
+    pendingEmailVerification: null,
+  })
+  await latestSync
+  assert.deepEqual(sentryUsers.at(-1), { id: 'install_123' })
+
+  sessionReads[0](workOSSession({ id: 'stale_user', email: 'stale@example.com' }))
+  await staleSync
+
+  assert.deepEqual(sentryUsers.at(-1), { id: 'install_123' })
+  assert.equal(
+    sentryUsers.some((user) => typeof user === 'object' && user !== null && 'id' in user && user.id === 'stale_user'),
+    false,
   )
 })
 

@@ -22,6 +22,19 @@ test('Sentry debug file uploader dry-run discovers packaged app and dSYM compani
   assert.match(result.stdout, /Sol\.app\.dSYM/)
 })
 
+test('Sentry debug file uploader does not collect sibling architecture debug files', () => {
+  const fixture = createFixture()
+  const x64DsymPath = path.join(fixture.root, 'dist', 'mac', 'Sol.app.dSYM', 'Contents', 'Resources', 'DWARF', 'Sol')
+  mkdirSync(path.dirname(x64DsymPath), { recursive: true })
+  writeFileSync(x64DsymPath, 'x64-debug')
+
+  const result = runUploader([fixture.appOutDir, '--arch', 'arm64', '--dry-run'], {})
+
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(result.stdout, /mac-arm64\/Sol\.app\.dSYM/)
+  assert.doesNotMatch(result.stdout, /dist\/mac\/Sol\.app\.dSYM/)
+})
+
 test('Sentry debug file uploader requires a token for production Release Kit builds', () => {
   const fixture = createFixture()
 
@@ -57,12 +70,12 @@ function createFixture() {
   const appOutDir = path.join(root, 'dist', 'mac-arm64')
   const appPath = path.join(appOutDir, 'Sol.app')
   const appExecutable = path.join(appPath, 'Contents', 'MacOS', 'Sol')
-  const dsymPath = path.join(root, 'dist', 'Sol.app.dSYM', 'Contents', 'Resources', 'DWARF', 'Sol')
+  const dsymPath = path.join(appOutDir, 'Sol.app.dSYM', 'Contents', 'Resources', 'DWARF', 'Sol')
   mkdirSync(path.dirname(appExecutable), { recursive: true })
   mkdirSync(path.dirname(dsymPath), { recursive: true })
   writeFileSync(appExecutable, 'mach-o')
   writeFileSync(dsymPath, 'debug')
-  return { appOutDir, appPath }
+  return { appOutDir, appPath, root }
 }
 
 function runUploader(args, env) {
