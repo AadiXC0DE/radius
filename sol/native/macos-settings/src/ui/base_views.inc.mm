@@ -245,6 +245,10 @@ static BOOL ViewOwnsCurrentHitForEvent(NSView* view, NSEvent* event) {
 @property(nonatomic, copy) NSString* browserId;
 @property(nonatomic, assign) BOOL profileHoverEnabled;
 @property(nonatomic, assign) BOOL lastProfileHovering;
+@property(nonatomic, assign) BOOL keyboardFocused;
+@property(nonatomic, assign) BOOL browserImportSelected;
+- (void)setBrowserImportSelected:(BOOL)selected;
+- (void)setKeyboardFocused:(BOOL)keyboardFocused;
 @end
 
 @implementation BrowserImportCardButton
@@ -252,6 +256,68 @@ static BOOL ViewOwnsCurrentHitForEvent(NSView* view, NSEvent* event) {
 - (BOOL)acceptsFirstMouse:(NSEvent*)event {
   (void)event;
   return YES;
+}
+
+- (BOOL)acceptsFirstResponder {
+  return YES;
+}
+
+- (BOOL)canBecomeKeyView {
+  return YES;
+}
+
+- (void)updateKeyboardFocusRing {
+  if (!self.wantsLayer) return;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  self.layer.backgroundColor = (self.browserImportSelected ? HexColor(0xF1F4F8) : HexColor(0xF5F5F6)).CGColor;
+  self.layer.borderColor = (self.keyboardFocused ? HexColor(0xA8ADB5) : (self.browserImportSelected ? HexColor(0xC7D2E2) : [NSColor clearColor])).CGColor;
+  self.layer.borderWidth = self.keyboardFocused ? 1.5 : (self.browserImportSelected ? 1.0 : 0.0);
+  [CATransaction commit];
+}
+
+- (void)setBrowserImportSelected:(BOOL)selected {
+  _browserImportSelected = selected;
+  [self updateKeyboardFocusRing];
+}
+
+- (void)setKeyboardFocused:(BOOL)keyboardFocused {
+  _keyboardFocused = keyboardFocused;
+  [self updateKeyboardFocusRing];
+}
+
+- (BOOL)becomeFirstResponder {
+  return [super becomeFirstResponder];
+}
+
+- (BOOL)resignFirstResponder {
+  BOOL resignedFirstResponder = [super resignFirstResponder];
+  if (resignedFirstResponder) {
+    self.keyboardFocused = NO;
+    [self updateKeyboardFocusRing];
+  }
+  return resignedFirstResponder;
+}
+
+- (void)setFrameSize:(NSSize)newSize {
+  [super setFrameSize:newSize];
+  [self updateKeyboardFocusRing];
+}
+
+- (BOOL)browserImportShouldActivateForKeyEvent:(NSEvent*)event {
+  if (!event || event.type != NSEventTypeKeyDown || event.isARepeat) return NO;
+  NSEventModifierFlags disallowedModifiers = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift;
+  if ((event.modifierFlags & disallowedModifiers) != 0) return NO;
+  NSString* characters = event.charactersIgnoringModifiers ?: event.characters ?: @"";
+  return [characters isEqualToString:@"\r"] || [characters isEqualToString:@"\n"] || [characters isEqualToString:@" "] || event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 49;
+}
+
+- (void)keyDown:(NSEvent*)event {
+  if ([self browserImportShouldActivateForKeyEvent:event] && self.enabled && self.target && self.action) {
+    [NSApp sendAction:self.action to:self.target from:self];
+    return;
+  }
+  [super keyDown:event];
 }
 
 - (void)updateTrackingAreas {

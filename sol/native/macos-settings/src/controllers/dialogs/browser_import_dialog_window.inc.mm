@@ -184,6 +184,7 @@
   browserList.wantsLayer = YES;
   browserList.layer.backgroundColor = NSColor.clearColor.CGColor;
   browserScroll.documentView = browserList;
+  NSMutableArray<NSView*>* sourceKeyViews = [NSMutableArray array];
 
   for (NSUInteger index = 0; index < renderedCards.count; index++) {
     NSDictionary* cardData = renderedCards[index];
@@ -204,6 +205,7 @@
     browserCard.layer.borderColor = [NSColor clearColor].CGColor;
     browserCard.layer.borderWidth = 0.0;
     [browserList addSubview:browserCard];
+    [sourceKeyViews addObject:browserCard];
 
     NSNumber* colorValue = DictionaryValue(cardData, @"colorHex");
     NSColor* accent = [colorValue respondsToSelector:@selector(unsignedIntValue)]
@@ -337,7 +339,7 @@
                          profileCount:cardProfileCount];
   }
 
-  NSButton* manualPasswordCard = [[NSButton alloc] initWithFrame:NSMakeRect(manualPasswordCardX, manualPasswordCardY, browserCardWidth, browserCardHeight)];
+  BrowserImportCardButton* manualPasswordCard = [[BrowserImportCardButton alloc] initWithFrame:NSMakeRect(manualPasswordCardX, manualPasswordCardY, browserCardWidth, browserCardHeight)];
   manualPasswordCard.title = @"";
   manualPasswordCard.bordered = NO;
   manualPasswordCard.focusRingType = NSFocusRingTypeNone;
@@ -350,6 +352,7 @@
   manualPasswordCard.layer.borderColor = [NSColor clearColor].CGColor;
   manualPasswordCard.layer.borderWidth = 0.0;
   [browserList addSubview:manualPasswordCard];
+  [sourceKeyViews addObject:manualPasswordCard];
 
   NSButton* manualSelectorRing = [[NSButton alloc] initWithFrame:NSMakeRect(browserCardWidth - 46, 34, 24, 24)];
   manualSelectorRing.title = @"";
@@ -396,11 +399,22 @@
 
   NSButton* nextButton = [self makePrimaryActionButton:@"Next ↩" action:@selector(next:)];
   nextButton.target = dialogHelper;
+  nextButton.keyEquivalent = @"\r";
   nextButton.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
   nextButton.frame = NSMakeRect(leftWidth - 134, 482, 100, 38);
   nextButton.layer.cornerRadius = 8.0;
   [self adjustTrailingReturnGlyphForButton:nextButton baselineOffset:-1.0];
   [sourceContent addSubview:nextButton];
+  [sourceKeyViews addObject:nextButton];
+  for (NSUInteger index = 0; index < sourceKeyViews.count; index += 1) {
+    NSView* keyView = sourceKeyViews[index];
+    keyView.nextKeyView = sourceKeyViews[(index + 1) % sourceKeyViews.count];
+  }
+  if (sourceKeyViews.count > 0) {
+    panelContent.nextKeyView = sourceKeyViews.firstObject;
+    sourceContent.nextKeyView = sourceKeyViews.firstObject;
+    browserList.nextKeyView = sourceKeyViews.firstObject;
+  }
   dialogHelper.nextButton = nextButton;
   [dialogHelper installProfileSelectionOverlayInView:sourceContent targetAppName:targetAppName];
   [dialogHelper installArcSpacesViewInView:arcSpacesContent targetAppName:targetAppName];
@@ -464,6 +478,7 @@
 
   NSButton* importButton = [self makePrimaryActionButton:@"Import Passwords ↩" action:@selector(confirmPasswordImport:)];
   importButton.target = dialogHelper;
+  importButton.keyEquivalent = @"\r";
   importButton.font = [NSFont systemFontOfSize:15.5 weight:NSFontWeightSemibold];
   importButton.frame = NSMakeRect(353, 473, 176, 38);
   importButton.layer.cornerRadius = 8.0;
@@ -494,6 +509,9 @@
                            direction:-1.0
                             animated:hasActiveImportStep];
     [panel makeKeyAndOrderFront:nil];
+    if (sourceKeyViews.count > 0) {
+      [panel makeFirstResponder:sourceKeyViews.firstObject];
+    }
 
     NSModalResponse sourceResponse = [NSApp runModalForWindow:panel];
     if (sourceResponse != kBrowserImportNextResponse) {
