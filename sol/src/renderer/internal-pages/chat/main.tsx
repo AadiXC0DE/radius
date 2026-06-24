@@ -164,6 +164,10 @@ const INTERNAL_CHAT_VISIBLE_INITIAL_AGENT_TAIL_TURNS = 12
 const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_SIZE = 4
 const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_DELAY_MS = 80
 
+function logTerminalDebug(event: string, details: Record<string, unknown> = {}): void {
+  console.info(`[internal-chat:terminal] ${event}`, JSON.stringify(details))
+}
+
 type DefaultBrowserPromptState = 'visible' | 'pending' | 'dismissed'
 type ChatProjectAttachment = NewtabTabSnapshot['projectAttachment']
 
@@ -450,6 +454,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const skipNextPageStatePersistRef = React.useRef(false)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
+  const terminalDebugStateRef = React.useRef<Record<string, unknown>>({})
+  const [fallbackNewtabTerminalId] = React.useState(() => `newtab-terminal-${createClientMessageId()}`)
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const projectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
@@ -498,6 +504,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     closeMenu()
     setIsTerminalOpen((current) => {
       const next = !current
+      logTerminalDebug('toggle requested', {
+        ...terminalDebugStateRef.current,
+        previousOpen: current,
+        nextOpen: next,
+      })
       if (next) {
         const editor = editorRef.current as BrowserShellRichEditorHandle | null
         editor?.commands?.blur?.()
@@ -509,6 +520,17 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     })
   }, [closeMenu, focusChatInput])
   const toggleTerminalRef = useLatestValue(toggleTerminal)
+
+  React.useEffect(() => {
+    const handleToggleTerminalEvent = () => {
+      logTerminalDebug('received newtab:toggle-terminal DOM event', terminalDebugStateRef.current)
+      toggleTerminalRef.current()
+    }
+    window.addEventListener('newtab:toggle-terminal', handleToggleTerminalEvent)
+    return () => {
+      window.removeEventListener('newtab:toggle-terminal', handleToggleTerminalEvent)
+    }
+  }, [toggleTerminalRef])
 
   const { info, post, bridge } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': ({ theme }) => {
@@ -522,18 +544,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       applyInternalPagePrivateState(offTheRecord === true)
     },
     'chat:toggle-terminal': () => {
+      logTerminalDebug('received chat:toggle-terminal', terminalDebugStateRef.current)
       toggleTerminalRef.current()
     },
     'chat:visibility-state': (payload) => {
       setHostVisibilityState(payload)
     },
     'newtab:toggle-terminal': () => {
+      logTerminalDebug('received newtab:toggle-terminal', terminalDebugStateRef.current)
       toggleTerminalRef.current()
     },
     'terminal:new-tab': () => {
+      logTerminalDebug('received terminal:new-tab', terminalDebugStateRef.current)
       terminalDockRef.current?.newTerminal()
     },
     'terminal:close-tab': () => {
+      logTerminalDebug('received terminal:close-tab', terminalDebugStateRef.current)
       terminalDockRef.current?.closeActiveTerminalTab()
     },
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
@@ -901,7 +927,34 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const projectLabel = composerProjectLabel ?? (projectPath ? undefined : 'Home')
   const conversationId = snapshot?.conversation?.id ?? resolvedChatId
   const scopeId = snapshot?.conversation?.scopeId ?? context?.identity.scopeId ?? conversationId ?? 'new-chat'
-  const browserTabId = snapshot?.conversation?.browserTabId ?? context?.identity.browserTabId
+  const browserTabId = snapshot?.conversation?.browserTabId
+    ?? context?.identity.browserTabId
+    ?? newtabTabSnapshot.browserTabId
+  const newtabTerminalId = typeof browserTabId === 'number'
+    ? `newtab-terminal-tab-${browserTabId}`
+    : fallbackNewtabTerminalId
+  const terminalConversationId = conversationId ?? newtabTerminalId
+  const terminalScopeId = conversationId ? scopeId : newtabTerminalId
+  const canRenderTerminalDock = Boolean(terminalConversationId)
+  const shouldReserveTerminalDockSpace = canRenderTerminalDock && isTerminalOpen && !isStartSurface
+  terminalDebugStateRef.current = {
+    chatId,
+    resolvedChatId,
+    routeExists: state?.exists ?? null,
+    hasSnapshot: Boolean(snapshot),
+    isStartSurface,
+    isTerminalOpen,
+    conversationId,
+    scopeId,
+    browserTabId,
+    newtabTerminalId,
+    terminalConversationId,
+    terminalScopeId,
+    canRenderTerminalDock,
+    shouldReserveTerminalDockSpace,
+    projectPath,
+    projectLabel,
+  }
   const projectTriggerLabel = composerProjectLabel ?? PROJECT_TRIGGER_LABEL_FALLBACK
   const composerBranchName = currentBranch ?? surfaceGit?.currentBranch ?? null
   const branchTriggerLabel = composerBranchName ?? BRANCH_TRIGGER_LABEL_FALLBACK
@@ -1947,7 +2000,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => buildChatSurfaceLayoutStyle(buildChatSurfaceAccentStyle(profileColorHex), { isDockedSideChat: false }),
     [profileColorHex],
   )
-  const canRenderTerminalDock = conversationId !== null && typeof browserTabId === 'number'
 
   if (state?.exists === false && showMissingChat) {
     return (
@@ -1965,14 +2017,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           : 'internal-chat-surface',
         style: chatLayoutStyle,
         presentation: 'fullscreen',
-        bottomDockHeight: canRenderTerminalDock && isTerminalOpen && !isStartSurface ? terminalHeightPx : 0,
-        bottomDockOpen: canRenderTerminalDock && isTerminalOpen,
+        bottomDockHeight: shouldReserveTerminalDockSpace ? terminalHeightPx : 0,
+        bottomDockOpen: shouldReserveTerminalDockSpace,
         bottomDock: canRenderTerminalDock ? (
           <ProjectTerminalDock
             ref={terminalDockRef}
             allowHomeDirectory
-            browserTabId={browserTabId}
-            conversationId={conversationId}
+            browserTabId={typeof browserTabId === 'number' ? browserTabId : undefined}
+            conversationId={terminalConversationId}
             height={terminalHeightPx}
             isOpen={isTerminalOpen}
             onClose={closeTerminalAndFocusChatInput}
@@ -1981,8 +2033,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
               sendChatSurfaceOpenUrlInSplit(
                 post,
                 buildSolCoreTerminalPopoutPageUrl({
-                  scopeId,
-                  conversationId,
+                  scopeId: terminalScopeId,
+                  conversationId: terminalConversationId,
                   terminalInstanceId,
                   projectPath,
                   projectLabel,
@@ -1994,8 +2046,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
               sendChatSurfaceOpenUrl(
                 post,
                 buildSolCoreTerminalPopoutPageUrl({
-                  scopeId,
-                  conversationId,
+                  scopeId: terminalScopeId,
+                  conversationId: terminalConversationId,
                   terminalInstanceId,
                   projectPath,
                   projectLabel,
@@ -2006,7 +2058,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             onTerminalFocusChange={handleTerminalFocusChange}
             projectLabel={projectLabel}
             projectPath={projectPath}
-            scopeId={scopeId}
+            scopeId={terminalScopeId}
           />
         ) : null,
         compactInputGap: Boolean(activePlanReply),

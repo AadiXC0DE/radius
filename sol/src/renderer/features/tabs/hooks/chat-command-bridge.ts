@@ -76,6 +76,10 @@ type InternalPageRawIpcWebContents = WebContentsHandle & {
   removeEventListener?: (type: string, listener: EventListener) => void
 }
 
+function logTerminalDebug(event: string, details: Record<string, unknown>): void {
+  console.info(`[chat-command-bridge:terminal] ${event}`, JSON.stringify(details))
+}
+
 /** WebContents handle augmented with the internal-page bridge surface. */
 export type ChatBridgeWebContents = WebContentsHandle & {
   internalPages?: {
@@ -1503,20 +1507,64 @@ export function installChatCommandBridge(
     )
   }))
   const postTerminalToggleToInternalPage = () => {
+    const activeTab = getActiveTab()
+    if (typeof wc.sendToInternalPage === 'function') {
+      logTerminalDebug('posting toggle via sendToInternalPage', {
+        webContentsId: wc.id,
+        activeTabId: activeTab?.tabId ?? null,
+        activeTabUrl: activeTab?.url ?? null,
+      })
+      wc.sendToInternalPage('newtab:toggle-terminal', {})
+      return
+    }
     if (typeof wc.internalPages?.postMessage === 'function') {
+      logTerminalDebug('posting toggle via internalPages.postMessage', {
+        webContentsId: wc.id,
+        activeTabId: activeTab?.tabId ?? null,
+        activeTabUrl: activeTab?.url ?? null,
+      })
       wc.internalPages.postMessage('newtab:toggle-terminal', {})
       return
     }
-    wc.internalPages?.send?.('newtab:toggle-terminal', {})
+    if (typeof wc.internalPages?.send === 'function') {
+      logTerminalDebug('posting toggle via internalPages.send fallback', {
+        webContentsId: wc.id,
+        activeTabId: activeTab?.tabId ?? null,
+        activeTabUrl: activeTab?.url ?? null,
+      })
+      wc.internalPages.send('newtab:toggle-terminal', {})
+      return
+    }
+    logTerminalDebug('no internal-page toggle transport', {
+      webContentsId: wc.id,
+      activeTabId: activeTab?.tabId ?? null,
+      activeTabUrl: activeTab?.url ?? null,
+    })
   }
   const onNewtabTerminalToggle = (event: Event) => {
     const detail = (event as CustomEvent<{ browserTabId?: number }>).detail
-    if (detail?.browserTabId !== getActiveTab()?.tabId) return
+    const activeTab = getActiveTab()
+    const matchesActiveTab = detail?.browserTabId === activeTab?.tabId
+    logTerminalDebug('received newtab toggle event', {
+      eventBrowserTabId: detail?.browserTabId ?? null,
+      activeTabId: activeTab?.tabId ?? null,
+      activeTabUrl: activeTab?.url ?? null,
+      matchesActiveTab,
+    })
+    if (!matchesActiveTab) return
     postTerminalToggleToInternalPage()
   }
   const onProjectTerminalToggle = (event: Event) => {
     const detail = (event as CustomEvent<{ browserTabId?: number }>).detail
-    if (detail?.browserTabId !== getActiveTab()?.tabId) return
+    const activeTab = getActiveTab()
+    const matchesActiveTab = detail?.browserTabId === activeTab?.tabId
+    logTerminalDebug('received project toggle event', {
+      eventBrowserTabId: detail?.browserTabId ?? null,
+      activeTabId: activeTab?.tabId ?? null,
+      activeTabUrl: activeTab?.url ?? null,
+      matchesActiveTab,
+    })
+    if (!matchesActiveTab) return
     postTerminalToggleToInternalPage()
   }
   window.addEventListener('browser-shell:newtab-terminal-toggle', onNewtabTerminalToggle)

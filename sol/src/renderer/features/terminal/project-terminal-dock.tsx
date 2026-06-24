@@ -21,6 +21,10 @@ import { useTerminalTabReorder } from './use-terminal-tab-reorder'
 import { useTerminalTabs } from './use-terminal-tabs'
 import { useTerminalXtermViews } from './use-terminal-xterm-views'
 
+function logTerminalDebug(event: string, details: Record<string, unknown>): void {
+  console.info(`[project-terminal-dock:terminal] ${event}`, JSON.stringify(details))
+}
+
 export interface ProjectTerminalDockHandle {
   closeActiveTerminalTab: () => void
   newTerminal: () => void
@@ -166,6 +170,36 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
 
   const title = projectLabel?.trim() || (projectPath ? projectPath.split('/').filter(Boolean).at(-1) ?? 'Project' : 'Project')
   const canStartTerminal = Boolean(projectPath?.trim() || allowHomeDirectory)
+
+  React.useEffect(() => {
+    logTerminalDebug('state', {
+      activeInstanceId,
+      allowHomeDirectory,
+      browserTabId: browserTabId ?? null,
+      canStartTerminal,
+      conversationId,
+      height,
+      isOpen,
+      projectLabel: projectLabel ?? null,
+      projectPath: projectPath ?? null,
+      scopeId,
+      tabCount: tabs.length,
+      tabsKey,
+    })
+  }, [
+    activeInstanceId,
+    allowHomeDirectory,
+    browserTabId,
+    canStartTerminal,
+    conversationId,
+    height,
+    isOpen,
+    projectLabel,
+    projectPath,
+    scopeId,
+    tabs.length,
+    tabsKey,
+  ])
 
   React.useEffect(() => {
     if (!isOpen) handleTerminalFocusChange(false)

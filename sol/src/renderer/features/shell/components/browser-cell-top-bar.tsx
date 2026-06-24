@@ -34,11 +34,16 @@ const EMPTY_CHAT_CHROME_STATE: ChatChromeState = {
 }
 
 type InternalPageMessageWebContents = WebContentsHandle & {
+  executeJavaScript?: <T = unknown>(code: string, userGesture?: boolean) => Promise<T>
   internalPages?: {
     postMessage?: (channel: string, payload?: unknown) => void
     send?: (channel: string, payload?: unknown) => void
   }
   sendToInternalPage?: (channel: string, payload?: unknown) => void
+}
+
+function logTerminalDebug(event: string, details: Record<string, unknown>): void {
+  console.info(`[browser-cell-top-bar:terminal] ${event}`, JSON.stringify(details))
 }
 
 function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
@@ -73,18 +78,44 @@ function useStableTopBarTabs(tabs: BrowserTab[]): BrowserTab[] {
 
 function postTerminalToggleToWebContents(webContents: WebContentsHandle | null | undefined): boolean {
   const wc = webContents as InternalPageMessageWebContents | null | undefined
+  const wcInfo = wc as (InternalPageMessageWebContents & { id?: unknown; url?: unknown }) | null | undefined
+  const details = {
+    webContentsId: wcInfo?.id ?? null,
+    url: typeof wcInfo?.url === 'string' ? wcInfo.url : null,
+    hasInternalPagesPostMessage: typeof wc?.internalPages?.postMessage === 'function',
+    hasInternalPagesSend: typeof wc?.internalPages?.send === 'function',
+    hasSendToInternalPage: typeof wc?.sendToInternalPage === 'function',
+    hasExecuteJavaScript: typeof wc?.executeJavaScript === 'function',
+  }
+  if (typeof wc?.sendToInternalPage === 'function') {
+    logTerminalDebug('direct toggle via sendToInternalPage', details)
+    wc.sendToInternalPage('newtab:toggle-terminal', {})
+    return true
+  }
   if (typeof wc?.internalPages?.postMessage === 'function') {
+    logTerminalDebug('direct toggle via internalPages.postMessage', details)
     wc.internalPages.postMessage('newtab:toggle-terminal', {})
     return true
   }
   if (typeof wc?.internalPages?.send === 'function') {
+    logTerminalDebug('direct toggle via internalPages.send', details)
     wc.internalPages.send('newtab:toggle-terminal', {})
     return true
   }
-  if (typeof wc?.sendToInternalPage === 'function') {
-    wc.sendToInternalPage('newtab:toggle-terminal', {})
+  if (typeof wc?.executeJavaScript === 'function') {
+    logTerminalDebug('direct toggle via executeJavaScript fallback', details)
+    void wc.executeJavaScript(`
+      window.dispatchEvent(new CustomEvent('newtab:toggle-terminal', { detail: {} }));
+      true;
+    `).catch((error: unknown) => {
+      logTerminalDebug('executeJavaScript fallback failed', {
+        ...details,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    })
     return true
   }
+  logTerminalDebug('no direct internal-page toggle transport', details)
   return false
 }
 
@@ -213,8 +244,20 @@ function BrowserCellTopBarBody({
   const handleToggleTerminal = React.useCallback(() => {
     if (tab?.tabId === undefined) return
     const targetWebContents = cell.webContents ?? frame.getWebContentsById(tab.tabId)
+    logTerminalDebug('toggle requested', {
+      browserTabId: tab.tabId,
+      cellUrl: cell.cellUrl,
+      newtab,
+      terminalProjectPath,
+      terminalProjectLabel,
+      hasCellWebContents: Boolean(cell.webContents),
+      hasTargetWebContents: Boolean(targetWebContents),
+    })
     if (postTerminalToggleToWebContents(targetWebContents)) return
     if (newtab) {
+      logTerminalDebug('falling back to newtab window event', {
+        browserTabId: tab.tabId,
+      })
       window.dispatchEvent(new CustomEvent('browser-shell:newtab-terminal-toggle', {
         detail: {
           browserTabId: tab.tabId,
@@ -222,6 +265,11 @@ function BrowserCellTopBarBody({
       }))
       return
     }
+    logTerminalDebug('falling back to project window event', {
+      browserTabId: tab.tabId,
+      terminalProjectPath,
+      terminalProjectLabel,
+    })
     window.dispatchEvent(new CustomEvent('browser-shell:project-terminal-toggle', {
       detail: {
         browserTabId: tab.tabId,
@@ -229,7 +277,7 @@ function BrowserCellTopBarBody({
         projectLabel: terminalProjectLabel,
       },
     }))
-  }, [cell.webContents, frame, newtab, tab?.tabId, terminalProjectLabel, terminalProjectPath])
+  }, [cell.cellUrl, cell.webContents, frame, newtab, tab?.tabId, terminalProjectLabel, terminalProjectPath])
   const handleToggleChatPanel = React.useCallback(() => {
     cell.chatButton.onToggle?.()
   }, [cell.chatButton])
