@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -49,6 +50,16 @@ function withSolHomeEnv<T>(action: () => T): T {
   } finally {
     restoreEnv('SOL_HOME', previousSolHome)
     restoreEnv('SOL_BROWSER_HOME', previousLegacyHome)
+  }
+}
+
+function withMutedConsoleWarn<T>(action: () => T): T {
+  const previousWarn = console.warn
+  console.warn = () => {}
+  try {
+    return action()
+  } finally {
+    console.warn = previousWarn
   }
 }
 
@@ -210,6 +221,87 @@ test('default Sol home migrates legacy .sol-browser metadata to .sol', () => {
     assert.equal(recent.recentWorkspaces[0].workspaceId, `worktree:${encodeURIComponent(solWorktreePath)}`)
     assert.equal(recent.recentWorkspaces[0].sourceProjectPath, solWorktreePath)
   } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('default Sol home migrates when an empty .sol directory already exists', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sol-home-empty-target-'))
+  const legacyHome = join(root, '.sol-browser')
+  const solHome = join(root, '.sol')
+  const legacyWorktreePath = join(legacyHome, 'worktrees', 'abc123', 'inspector')
+  const solWorktreePath = join(solHome, 'worktrees', 'abc123', 'inspector')
+
+  try {
+    mkdirSync(solHome, { recursive: true })
+    mkdirSync(join(solHome, 'state'), { recursive: true })
+    writeFileSync(join(solHome, 'state', '.DS_Store'), '', 'utf8')
+    mkdirSync(legacyWorktreePath, { recursive: true })
+    writeJson(join(legacyHome, 'worktrees', 'worktrees.json'), [
+      {
+        id: `worktree:${encodeURIComponent(legacyWorktreePath)}`,
+        kind: 'worktree',
+        rootPath: legacyWorktreePath,
+        label: 'Legacy Worktree',
+        createdAt: 1,
+        lastUsedAt: 1,
+        worktree: {
+          path: legacyWorktreePath,
+          managedBy: 'sol',
+        },
+      },
+    ])
+
+    assert.equal(_migrateDefaultSolHomeForTests(root), solHome)
+    assert.equal(existsSync(legacyHome), false)
+
+    const worktrees = readJson<Array<{
+      id: string
+      rootPath: string
+      worktree: { path: string }
+    }>>(join(solHome, 'worktrees', 'worktrees.json'))
+    assert.equal(worktrees[0].id, `worktree:${encodeURIComponent(solWorktreePath)}`)
+    assert.equal(worktrees[0].rootPath, solWorktreePath)
+    assert.equal(worktrees[0].worktree.path, solWorktreePath)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('default Sol home keeps legacy state when .sol has non-Sol contents', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sol-home-non-sol-target-'))
+  const legacyHome = join(root, '.sol-browser')
+  const solHome = join(root, '.sol')
+
+  try {
+    mkdirSync(legacyHome, { recursive: true })
+    mkdirSync(solHome, { recursive: true })
+    writeFileSync(join(solHome, 'README.txt'), 'not owned by Sol\n', 'utf8')
+
+    assert.equal(withMutedConsoleWarn(() => _migrateDefaultSolHomeForTests(root)), legacyHome)
+    assert.equal(existsSync(legacyHome), true)
+    assert.equal(readFileSync(join(solHome, 'README.txt'), 'utf8'), 'not owned by Sol\n')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('default Sol home returns migrated .sol after post-rename cleanup failures', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sol-home-post-rename-failure-'))
+  const legacyHome = join(root, '.sol-browser')
+  const solHome = join(root, '.sol')
+  const unreadableStateDir = join(legacyHome, 'state')
+
+  try {
+    mkdirSync(unreadableStateDir, { recursive: true })
+    chmodSync(unreadableStateDir, 0o000)
+
+    assert.equal(withMutedConsoleWarn(() => _migrateDefaultSolHomeForTests(root)), solHome)
+    assert.equal(existsSync(legacyHome), false)
+    assert.equal(existsSync(solHome), true)
+  } finally {
+    if (existsSync(join(solHome, 'state'))) chmodSync(join(solHome, 'state'), 0o700)
+    if (existsSync(join(legacyHome, 'state'))) chmodSync(join(legacyHome, 'state'), 0o700)
     rmSync(root, { recursive: true, force: true })
   }
 })

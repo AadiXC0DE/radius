@@ -4,6 +4,7 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  rmSync,
   statSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -13,6 +14,16 @@ import { writeUtf8Atomic } from '../encoding/safe-utf8.ts'
 
 const SOL_HOME_DIR_NAME = '.sol'
 const LEGACY_SOL_BROWSER_HOME_DIR_NAME = '.sol-browser'
+const SOL_HOME_DATA_ENTRIES = new Set([
+  'memories',
+  'memory-rollouts',
+  'pi',
+  'pi-sessions',
+  'pi-sessions-host-validation',
+  'skills',
+  'state',
+  'worktrees',
+])
 
 type JsonObject = { [key: string]: JsonValue }
 type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject
@@ -20,6 +31,31 @@ type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject
 function isDirectory(candidate: string): boolean {
   try {
     return statSync(candidate).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+function solHomeDirectoryHasData(solHome: string): boolean {
+  try {
+    return readdirSync(solHome, { withFileTypes: true })
+      .some((entry) => {
+        if (!SOL_HOME_DATA_ENTRIES.has(entry.name)) return false
+        if (!entry.isDirectory()) return true
+        return !isEffectivelyEmptyDirectory(path.join(solHome, entry.name))
+      })
+  } catch {
+    return false
+  }
+}
+
+function isEffectivelyEmptyDirectory(dir: string): boolean {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).every((entry) => {
+      if (entry.name === '.DS_Store') return true
+      if (entry.isDirectory()) return isEffectivelyEmptyDirectory(path.join(dir, entry.name))
+      return false
+    })
   } catch {
     return false
   }
@@ -183,25 +219,85 @@ function repairMovedSolWorktrees(solHome: string): void {
   }
 }
 
-export function migrateDefaultSolHome(userHome = homedir()): string {
-  const solHome = path.join(userHome, SOL_HOME_DIR_NAME)
-  const legacyHome = path.join(userHome, LEGACY_SOL_BROWSER_HOME_DIR_NAME)
-
-  if (existsSync(solHome) || !isDirectory(legacyHome)) return solHome
+function finishMigratedSolHome(solHome: string, legacyHome: string): string {
+  try {
+    rewriteSolHomeMetadataReferences(solHome, legacyHome)
+  } catch (error) {
+    console.warn('[sol-home-migration] migrated Sol home, but failed to rewrite all path references', {
+      legacyHome,
+      solHome,
+      error,
+    })
+  }
 
   try {
-    renameSync(legacyHome, solHome)
-    rewriteSolHomeMetadataReferences(solHome, legacyHome)
     repairMovedSolWorktrees(solHome)
-    return solHome
   } catch (error) {
-    console.warn('[sol-home-migration] failed to migrate legacy Sol home; continuing with legacy path', {
+    console.warn('[sol-home-migration] migrated Sol home, but failed to repair all worktrees', {
+      legacyHome,
+      solHome,
+      error,
+    })
+  }
+
+  return solHome
+}
+
+function renameLegacyHomeToSolHome(legacyHome: string, solHome: string): string {
+  try {
+    renameSync(legacyHome, solHome)
+  } catch (error) {
+    console.warn('[sol-home-migration] failed to rename legacy Sol home; continuing with legacy path', {
       legacyHome,
       solHome,
       error,
     })
     return legacyHome
   }
+
+  return finishMigratedSolHome(solHome, legacyHome)
+}
+
+export function migrateDefaultSolHome(userHome = homedir()): string {
+  const solHome = path.join(userHome, SOL_HOME_DIR_NAME)
+  const legacyHome = path.join(userHome, LEGACY_SOL_BROWSER_HOME_DIR_NAME)
+
+  if (!isDirectory(legacyHome)) return solHome
+
+  if (isDirectory(solHome)) {
+    if (solHomeDirectoryHasData(solHome)) return solHome
+
+    if (isEffectivelyEmptyDirectory(solHome)) {
+      try {
+        rmSync(solHome, { recursive: true })
+      } catch (error) {
+        console.warn('[sol-home-migration] failed to remove empty Sol home; continuing with legacy path', {
+          legacyHome,
+          solHome,
+          error,
+        })
+        return legacyHome
+      }
+
+      return renameLegacyHomeToSolHome(legacyHome, solHome)
+    }
+
+    console.warn('[sol-home-migration] found non-Sol ~/.sol contents; continuing with legacy path', {
+      legacyHome,
+      solHome,
+    })
+    return legacyHome
+  }
+
+  if (existsSync(solHome)) {
+    console.warn('[sol-home-migration] found non-directory ~/.sol path; continuing with legacy path', {
+      legacyHome,
+      solHome,
+    })
+    return legacyHome
+  }
+
+  return renameLegacyHomeToSolHome(legacyHome, solHome)
 }
 
 export function _migrateDefaultSolHomeForTests(userHome: string): string {
