@@ -40,6 +40,7 @@ import type {
   SolAgentHostImage,
 } from '@shared/agent-runtime/agent-host-contracts'
 import {
+  extractCurrentUserText,
   prepareBrowserShellTurn,
   type PreparedBrowserShellTurn,
 } from '@main/lib/pi/pi-prompt-builder'
@@ -243,9 +244,10 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
 
     await resolveAttachmentContext(request)
     const browserHarness = toBrowserHarnessContext(request, opts.browserHarnessControlLease)
+    const currentUserText = extractCurrentUserText(request)
     const [preparedRequest, browserHarnessHint] = await Promise.all([
       prepareBrowserShellTurn(request, cwd),
-      buildBrowserHarnessPromptHint(browserHarness),
+      buildBrowserHarnessPromptHint(browserHarness, currentUserText),
     ])
     if (!preparedRequest) {
       sink.end({

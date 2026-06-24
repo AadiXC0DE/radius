@@ -63,6 +63,9 @@ const BUNDLED_BROWSER_HARNESS_SITE_SKILL_SHA256: Record<string, ReadonlySet<stri
   github: new Set([
     '018a1638a9250cfe53d5bbff7a6786625ecf6430f79f0ea9d87dda4e61fac547',
   ]),
+  linear: new Set([
+    'a769c075585faea340283233dbcded85f8f69d03777b7791caef0f22ccb2ec60',
+  ]),
   figma: new Set([
     '7f3880181e628adc33680e1a20fe96d95e493dd6ec5590eafbeb3d0b79356cad',
     '54dbd50073d5c8d8ae11c03b8d9eec68541ec44df6cae8906eebf8f5d972157e',
@@ -248,17 +251,31 @@ function isKnownBundledBrowserHarnessSiteSkillContent(read: SkillRead): boolean 
   return hashes.has(createHash('sha256').update(read.content).digest('hex'))
 }
 
-async function isBundledBrowserHarnessSiteSkillRegistryEntry(
+async function isLegacySolBrowserHarnessSiteSkillCopy(
   read: SkillRead,
   source: SkillSource,
 ): Promise<boolean> {
   if (!isBrowserHarnessSiteSkillId(read.skill.id)) return false
-  if (source.kind === 'sol-bundled') return true
   if (source.kind !== 'sol-user') return false
 
   const bundledContent = await readBundledBrowserHarnessSiteSkillContent(read.skill.id)
   return (bundledContent !== null && read.content === bundledContent)
     || isKnownBundledBrowserHarnessSiteSkillContent(read)
+}
+
+function isSolBundledBrowserHarnessSiteSkill(
+  read: SkillRead,
+  source: SkillSource,
+): boolean {
+  return source.kind === 'sol-bundled' && isBrowserHarnessSiteSkillId(read.skill.id)
+}
+
+function isVisibleSkill(skill: BrowserShellSkillConfig): boolean {
+  return !skill.hidden && !skill.system
+}
+
+function shouldAutoLoadSkillPath(skill: BrowserShellSkillConfig): boolean {
+  return !(skill.source === 'sol-bundled' && isBrowserHarnessSiteSkillId(skill.id))
 }
 
 async function loadSkillsRegistryUncached(): Promise<SkillsRegistry> {
@@ -270,6 +287,7 @@ async function loadSkillsRegistryUncached(): Promise<SkillsRegistry> {
   const state = await loadSkillsState()
   const byId = new Map<string, SkillRead>()
   const skills: BrowserShellSkillConfig[] = []
+  const bundledBrowserHarnessSiteSkills: SkillRead[] = []
 
   for (const source of sources) {
     let entries
@@ -282,12 +300,24 @@ async function loadSkillsRegistryUncached(): Promise<SkillsRegistry> {
       if (!entry.isDirectory() || byId.has(entry.name)) continue
       const read = await readSkillFromDir(entry.name, source, state)
       if (read?.skill.enabled) {
-        if (await isBundledBrowserHarnessSiteSkillRegistryEntry(read, source)) continue
+        if (await isLegacySolBrowserHarnessSiteSkillCopy(read, source)) continue
+        if (isSolBundledBrowserHarnessSiteSkill(read, source)) {
+          bundledBrowserHarnessSiteSkills.push(read)
+          continue
+        }
         byId.set(read.skill.id, read)
-        if (!read.skill.hidden && !read.skill.system) {
+        if (isVisibleSkill(read.skill)) {
           skills.push(read.skill)
         }
       }
+    }
+  }
+
+  for (const read of bundledBrowserHarnessSiteSkills) {
+    if (byId.has(read.skill.id)) continue
+    byId.set(read.skill.id, read)
+    if (isVisibleSkill(read.skill)) {
+      skills.push(read.skill)
     }
   }
 
@@ -353,7 +383,9 @@ export async function getSkill(skillId: string): Promise<BrowserShellSkillsGetRe
 
 export async function loadEnabledSkillPaths(): Promise<string[]> {
   const registry = await loadSkillsRegistry()
-  return uniquePaths(registry.skills.map((skill) => join(skill.path, 'SKILL.md')))
+  return uniquePaths(registry.skills
+    .filter(shouldAutoLoadSkillPath)
+    .map((skill) => join(skill.path, 'SKILL.md')))
 }
 
 export async function generateSkillHint(): Promise<string> {

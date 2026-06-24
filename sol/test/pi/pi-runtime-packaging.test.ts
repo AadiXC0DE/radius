@@ -426,7 +426,8 @@ test('Sol feeds enabled skills into Pi built-in skill loading', async () => {
   const runtimeExtension = await readRuntimeExtensionAggregate()
 
   assert.doesNotMatch(runner, /generateSkillHint/)
-  assert.match(runner, /buildBrowserHarnessPromptHint\(browserHarness\)/)
+  assert.match(runner, /extractCurrentUserText\(request\)/)
+  assert.match(runner, /buildBrowserHarnessPromptHint\(browserHarness, currentUserText\)/)
   assert.match(runner, /prompt: buildPiPrompt\(preparedRequest, browserHarnessHint\)/)
   assert.match(skillsService, /export async function loadEnabledSkillPaths/)
   assert.match(skillsService, /join\(skill\.path, 'SKILL\.md'\)/)

@@ -28,7 +28,10 @@ export async function saveSkill(
   }
 }
 
-export async function buildPromptHint(context: SolAgentHostBrowserHarnessContext | undefined): Promise<string> {
+export async function buildPromptHint(
+  context: SolAgentHostBrowserHarnessContext | undefined,
+  userIntentText?: string,
+): Promise<string> {
   const workspaceRoot = getBrowserHarnessWorkspaceRoot(app.getPath('userData'), context)
-  return buildBrowserHarnessSkillHint(workspaceRoot, context)
+  return buildBrowserHarnessSkillHint(workspaceRoot, context, userIntentText)
 }
