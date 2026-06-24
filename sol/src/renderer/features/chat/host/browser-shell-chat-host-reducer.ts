@@ -14,14 +14,16 @@
 
 import type {
   BrowserShellChatHostState,
-  BrowserShellRuntimeSelection,
-  BrowserShellRuntimeProvider,
 } from './browser-shell-chat-host'
+import type {
+  BrowserShellRuntimeProvider,
+  BrowserShellRuntimeSelection,
+} from '@shared/chat/contracts'
 import type {
   PiCodexIntelligenceLevel,
   PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
-import type { BrowserShellChatMode } from '@shared/chat/contracts'
+import { normalizeBrowserShellChatMode } from '../runtime/browser-shell-runtime-selection'
 
 /**
  * Runtime-provider helpers needed by the reducer. Injected so the reducer
@@ -66,13 +68,6 @@ export type ChatHostAction =
       conversationId: string
       patch: Partial<BrowserShellRuntimeSelection>
     }
-
-function normalizeChatMode(
-  mode: BrowserShellChatMode | undefined,
-  provider: BrowserShellRuntimeProvider,
-): BrowserShellChatMode {
-  return mode === 'plan' && provider === 'pi' ? 'plan' : 'agent'
-}
 
 /**
  * Apply a `ChatHostAction` to the current state. Returns the same reference
@@ -158,7 +153,7 @@ export function chatHostReducer(
         modelForNormalization,
       )
       const requestedChatMode = action.patch.chatMode ?? current.chatMode
-      const chatMode = normalizeChatMode(requestedChatMode, provider)
+      const chatMode = normalizeBrowserShellChatMode(requestedChatMode, provider)
       return {
         ...state,
         runtimeByConversationId: {

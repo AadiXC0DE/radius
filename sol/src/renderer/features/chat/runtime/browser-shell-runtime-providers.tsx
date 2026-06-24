@@ -26,6 +26,14 @@ export {
   modelsForRuntimeModel,
   providerForDefaultChatAgent,
 } from './browser-shell-runtime-provider-data'
+export {
+  DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION,
+  normalizeBrowserShellChatMode,
+  normalizeBrowserShellRuntimeProvider,
+  resolveBrowserShellRuntimeSelection,
+  resolveRuntimeModelForDefaultInferenceProvider,
+  type BrowserShellRuntimeSelectionPatch,
+} from './browser-shell-runtime-selection'
 
 export type RuntimeProviderEntry = {
   label: string

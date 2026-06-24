@@ -31,15 +31,10 @@ import type {
   NewtabGlobalSnapshot,
   NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
-import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
-import {
-  parsePiInferenceProviderId,
-  PI_DEFAULT_INFERENCE_PROVIDER_ID,
-} from '@shared/pi/inference-providers'
-import { applyRuntimeProviderModelsFromSettingsPreferences } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import { skillsStore } from '@renderer/features/skills/state/skills-store'
+import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import {
   postGlobalSnapshotToNewtabPage,
   postTabSnapshotToNewtabPage,
@@ -47,14 +42,6 @@ import {
 } from '@renderer/features/tabs/internal-pages/newtab-host-bridge'
 import { subscribeToNewtabReady } from '@renderer/features/tabs/internal-pages/newtab-events'
 import type { WebContentsHandle } from '../runtime/tab-manager'
-
-const DEFAULT_AGENT_FALLBACK: DefaultChatAgent = 'Pi'
-
-type DefaultInferenceProviderState = {
-  provider: DefaultInferenceProvider
-  revision: number
-  piRuntimeModelOverrides: Record<string, unknown>
-}
 
 /**
  * Retry delays used on mount-like events so the freshly-mounted newtab
@@ -88,104 +75,6 @@ function scheduleMountRetries<TPayload>(
   return () => {
     for (const id of timeoutIds) window.clearTimeout(id)
   }
-}
-
-function isDefaultChatAgent(value: unknown): value is DefaultChatAgent {
-  return value === 'Pi'
-}
-
-function parseDefaultAgent(value: unknown): DefaultChatAgent {
-  return isDefaultChatAgent(value) ? value : DEFAULT_AGENT_FALLBACK
-}
-
-/**
- * Reads the `defaultChatAgent` preference and stays subscribed to its
- * updates. Lives here (not in `features/profiles/`) because the only
- * consumer today is the newtab snapshot — colocating keeps the
- * dependency obvious.
- */
-function useDefaultChatAgent(): DefaultChatAgent {
-  const [agent, setAgent] = React.useState<DefaultChatAgent>(DEFAULT_AGENT_FALLBACK)
-
-  React.useEffect(() => {
-    let cancelled = false
-    void window.browserShell
-      .getSettingsPreferences()
-      .then((preferences) => {
-        if (cancelled) return
-        setAgent(parseDefaultAgent(preferences?.defaultChatAgent))
-      })
-      .catch(() => {
-        if (cancelled) return
-        setAgent(DEFAULT_AGENT_FALLBACK)
-      })
-
-    const unsubscribe = window.browserShell.onSettingsPreferencesUpdated((preferences) => {
-      setAgent(parseDefaultAgent(preferences?.defaultChatAgent))
-    })
-
-    return () => {
-      cancelled = true
-      unsubscribe()
-    }
-  }, [])
-
-  return agent
-}
-
-function runtimeModelOverridesFromPreferences(
-  preferences: Record<string, unknown> | null | undefined,
-): Record<string, unknown> {
-  const overrides = preferences?.piRuntimeModelOverrides
-  return overrides && typeof overrides === 'object' && !Array.isArray(overrides)
-    ? overrides as Record<string, unknown>
-    : {}
-}
-
-function useDefaultInferenceProvider(): DefaultInferenceProviderState {
-  const [state, setState] = React.useState<DefaultInferenceProviderState>({
-    provider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
-    revision: 0,
-    piRuntimeModelOverrides: {},
-  })
-
-  React.useEffect(() => {
-    let cancelled = false
-    const applyPreferences = (preferences: Record<string, unknown> | null | undefined): void => {
-      applyRuntimeProviderModelsFromSettingsPreferences(preferences)
-      const provider = parsePiInferenceProviderId(preferences?.defaultInferenceProvider)
-      setState((prev) => ({
-        provider,
-        revision: prev.revision + 1,
-        piRuntimeModelOverrides: runtimeModelOverridesFromPreferences(preferences),
-      }))
-    }
-    void window.browserShell
-      .getSettingsPreferences()
-      .then((preferences) => {
-        if (cancelled) return
-        applyPreferences(preferences)
-      })
-      .catch(() => {
-        if (cancelled) return
-        setState((prev) => ({
-          provider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
-          revision: prev.revision + 1,
-          piRuntimeModelOverrides: {},
-        }))
-      })
-
-    const unsubscribe = window.browserShell.onSettingsPreferencesUpdated((preferences) => {
-      applyPreferences(preferences)
-    })
-
-    return () => {
-      cancelled = true
-      unsubscribe()
-    }
-  }, [])
-
-  return state
 }
 
 type SnapshotPushFn<TPayload> = (wc: NewtabHostWebContents, payload: TPayload) => void
@@ -258,8 +147,7 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
     recentProjectsStore.getSnapshot,
     recentProjectsStore.getSnapshot,
   )
-  const defaultChatAgent = useDefaultChatAgent()
-  const defaultInferenceProviderState = useDefaultInferenceProvider()
+  const settingsPreferences = useSettingsPreferencesSnapshot()
 
   return React.useMemo<NewtabGlobalSnapshot | null>(
     () => active
@@ -273,17 +161,17 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
             ...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
             ...(entry.sourceProjectPath ? { sourceProjectPath: entry.sourceProjectPath } : {}),
           })),
-          defaultChatAgent,
-          defaultInferenceProvider: defaultInferenceProviderState.provider,
-          piRuntimeModelOverrides: defaultInferenceProviderState.piRuntimeModelOverrides,
+          defaultChatAgent: settingsPreferences.defaultChatAgent,
+          defaultInferenceProvider: settingsPreferences.defaultInferenceProvider,
+          piRuntimeModelOverrides: settingsPreferences.piRuntimeModelOverrides,
         }
       : null,
     [
       active,
-      defaultChatAgent,
-      defaultInferenceProviderState.piRuntimeModelOverrides,
-      defaultInferenceProviderState.provider,
       recentProjects,
+      settingsPreferences.defaultChatAgent,
+      settingsPreferences.defaultInferenceProvider,
+      settingsPreferences.piRuntimeModelOverrides,
       skillsState.skills,
     ],
   )
