@@ -44,9 +44,7 @@ import { usePendingOpenUrlQueue } from '@renderer/features/tabs/hooks/use-pendin
 import { useProfileColorBridge } from '@renderer/features/tabs/hooks/use-profile-color-bridge'
 import { useAgentTabsBridge } from '@renderer/features/tabs/agent-tabs/use-agent-tabs-bridge'
 import { useWorktreeDialogs } from '@renderer/features/tabs/hooks/use-worktree-dialogs'
-import { useRenameChatDialog } from '@renderer/features/tabs/hooks/use-rename-chat-dialog'
-import { findChatTabConversationMatch } from '@renderer/features/tabs/lib/chat-tab-conversation-match'
-import { parseChatPageUrl } from '@shared/chat/chat-url'
+import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import type { BrowserShellBrowserViewContext } from '@shared/chat/contracts'
 import { consumePendingImportedTabs } from '@renderer/features/profiles/lib/profile-window-actions'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
@@ -85,9 +83,13 @@ import {
 import { importedTabsSnapshotToTabSessionSnapshot } from '@shared/profiles/imported-tabs-session'
 import { isSolCoreExtensionSurfaceUrl } from '@shared/sol-core-surfaces'
 import { BROWSER_SHORTCUT_TRIGGER_CHANNEL } from '@shared/shortcuts/contracts'
-import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import {
+  DEFAULT_CHAT_CHROME_TITLE,
+  getBrowserTabChromeTitle,
+} from '@renderer/features/tabs/lib/browser-tab-title'
 import { resolvePinnedTabCloseShortcutTarget } from '@renderer/features/tabs/lib/pinned-tab-close-shortcut'
 import type { BrowserTabDisplayMetadata } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
+import { normalizeTabTitleOverride } from '@renderer/features/tabs/lib/tab-title-override-metadata'
 import {
   createProjectRecord,
   projectIdForRootPath,
@@ -555,7 +557,7 @@ interface TabsContextProps {
   detachProjectFromBrowserTabAndGroup: (browserTabId: number) => void
   createWorktreeFromProjectGroup: (group: TabGroup) => void
   deleteWorktreeFromProjectGroup: (group: TabGroup) => void
-  renameChatTab: (tabId: number) => void
+  setTabTitleOverride: (tabId: number, title: string | null | undefined) => boolean
   renameTabGroup: (groupId: string, name: string) => void
   toggleTabGroupCollapsed: (groupId: string) => void
   setTabGroupPinned: (groupId: string, pinned: boolean) => void
@@ -681,7 +683,7 @@ type TabsBarContextProps = Pick<
   | 'duplicateTab'
   | 'createWorktreeFromProjectGroup'
   | 'deleteWorktreeFromProjectGroup'
-  | 'renameChatTab'
+  | 'setTabTitleOverride'
   | 'renameTabGroup'
   | 'reload'
   | 'restoreLastRecentlyClosedEntry'
@@ -857,9 +859,9 @@ export function TabsContextProvider({
     activeConversation,
     attachProjectToBrowserTab,
     conversationFaviconStatusById,
-    conversationsByScopeId,
-    conversationHistoryByScopeId,
     detachProjectFromBrowserTab,
+    findConversationForTab,
+    getSelectedConversationForTab,
     mode: chatPanelMode,
     projectsById,
     removeBrowserTab,
@@ -964,35 +966,41 @@ export function TabsContextProvider({
     })
   }, [openOrFocusChatTab])
   const activeTabExtras = activeTab ? tabExtrasById[activeTab.tabId] : null
-  const { openRenameChatDialog, renameChatDialog } = useRenameChatDialog({ updateConversationLabel })
-
-  // Resolve a chat tab to its backing conversation and open the rename dialog.
-  // The tab's title is derived from `conversation.label`, so we locate the
-  // conversation (open or history) by the id encoded in the tab URL and let the
-  // dialog commit through `updateConversationLabel`. Non-chat tabs and fresh
-  // "New Chat" tabs (no id) are ignored. A missing conversation row means the
-  // menu request and renderer state diverged, so keep that edge observable.
-  const renameChatTab = React.useCallback((tabId: number) => {
-    const tab = runtime.browser.tabs.find((candidate) => candidate.tabId === tabId)
-    const chatId = parseChatPageUrl(tab?.url)
-    if (!chatId) return
-    const match = findChatTabConversationMatch(chatId, {
-      conversationsByScopeId,
-      conversationHistoryByScopeId,
-    })
-    if (!match) {
-      console.warn(
-        '[tabs] cannot rename chat tab; conversation not found in renderer state',
-        { tabId, chatId },
-      )
-      return
+  const resolveChatTabTitleTarget = React.useCallback((tab: BrowserTab) => {
+    if (!isChatPageUrl(tab.url)) return null
+    const request = {
+      browserTabId: tab.tabId,
+      profileId: currentProfile?.id ?? null,
+      label: getBrowserTabChromeTitle(tab, DEFAULT_CHAT_CHROME_TITLE),
     }
-    openRenameChatDialog({
-      scopeId: match.scopeId,
-      conversationId: chatId,
-      currentLabel: match.conversation.label,
-    })
-  }, [conversationHistoryByScopeId, conversationsByScopeId, openRenameChatDialog, runtime.browser.tabs])
+    const conversationId = parseChatPageUrl(tab.url)
+    if (conversationId) {
+      const found = findConversationForTab({
+        ...request,
+        conversationId,
+      })
+      if (found) return found
+    }
+    return getSelectedConversationForTab(request)
+  }, [currentProfile?.id, findConversationForTab, getSelectedConversationForTab])
+  const setTabTitleOverride = React.useCallback((tabId: number, title: string | null | undefined): boolean => {
+    const tab = runtime.browser.tabs.find((candidate) => candidate.tabId === tabId)
+    const normalizedTitle = normalizeTabTitleOverride(title)
+    const chatTarget = tab ? resolveChatTabTitleTarget(tab) : null
+
+    if (chatTarget) {
+      if (normalizedTitle) {
+        updateConversationLabel(chatTarget.scopeId, chatTarget.conversation.id, normalizedTitle)
+      }
+      return runtime.setTabTitleOverride(tabId, null)
+    }
+
+    return runtime.setTabTitleOverride(tabId, normalizedTitle)
+  }, [
+    resolveChatTabTitleTarget,
+    runtime,
+    updateConversationLabel,
+  ])
 
   const organizeTabIntoProjectGroup = React.useCallback((tabId: number, project: ProjectRecord) => {
     const existingGroup = runtime.tabGroups.find((group) =>
@@ -1453,7 +1461,7 @@ export function TabsContextProvider({
     detachProjectFromBrowserTabAndGroup,
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
-    renameChatTab,
+    setTabTitleOverride,
     renameTabGroup: runtime.renameTabGroup,
     toggleTabGroupCollapsed: runtime.toggleTabGroupCollapsed,
     setTabGroupPinned: runtime.setTabGroupPinned,
@@ -1512,7 +1520,7 @@ export function TabsContextProvider({
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
     detachProjectFromBrowserTabAndGroup,
-    renameChatTab,
+    setTabTitleOverride,
     runtime.addTabToGroup,
     runtime.beginTabGroupTearOutPreview,
     runtime.beginTabTearOutLift,
@@ -1706,7 +1714,7 @@ export function TabsContextProvider({
     addTabToGroup: runtime.addTabToGroup,
     createWorktreeFromProjectGroup,
     deleteWorktreeFromProjectGroup,
-    renameChatTab,
+    setTabTitleOverride,
     duplicateTab: runtime.duplicateTab,
     renameTabGroup: runtime.renameTabGroup,
     reload: runtime.reload,
@@ -1762,7 +1770,7 @@ export function TabsContextProvider({
       duplicateTab: (...args) => currentActions().duplicateTab(...args),
       createWorktreeFromProjectGroup: (...args) => currentActions().createWorktreeFromProjectGroup(...args),
       deleteWorktreeFromProjectGroup: (...args) => currentActions().deleteWorktreeFromProjectGroup(...args),
-      renameChatTab: (...args) => currentActions().renameChatTab(...args),
+      setTabTitleOverride: (...args) => currentActions().setTabTitleOverride(...args),
       renameTabGroup: (...args) => currentActions().renameTabGroup(...args),
       reload: (...args) => currentActions().reload(...args),
       restoreLastRecentlyClosedEntry: (...args) => currentActions().restoreLastRecentlyClosedEntry(...args),
@@ -1806,7 +1814,6 @@ export function TabsContextProvider({
           <TabsBarContext.Provider value={tabsBarContextValue}>
             {children}
             {worktreeDialogs}
-            {renameChatDialog}
           </TabsBarContext.Provider>
         </TabsFrameContext.Provider>
       </TabsFrameActionContext.Provider>
