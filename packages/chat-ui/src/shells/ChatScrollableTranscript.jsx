@@ -182,27 +182,22 @@ function useDeferredAgentContentHiddenCount({ enabled, candidateCount, firstUser
         key: '',
         hiddenCount: 0,
     });
-    const hiddenCount = deferredAgentKey
+    const resolvedMountState = deferredAgentKey
         ? mountState.key === deferredAgentKey
-            ? Math.min(candidateCount, mountState.hiddenCount)
-            : candidateCount
-        : 0;
-    React.useEffect(() => {
-        if (!deferredAgentKey)
-            return;
-        setMountState((current) => {
-            const nextHiddenCount = current.key === deferredAgentKey
-                ? Math.min(candidateCount, current.hiddenCount)
-                : candidateCount;
-            if (current.key === deferredAgentKey && current.hiddenCount === nextHiddenCount) {
-                return current;
-            }
-            return {
+            ? {
                 key: deferredAgentKey,
-                hiddenCount: nextHiddenCount,
-            };
-        });
-    }, [candidateCount, deferredAgentKey]);
+                hiddenCount: Math.min(candidateCount, mountState.hiddenCount),
+            }
+            : {
+                key: deferredAgentKey,
+                hiddenCount: candidateCount,
+            }
+        : mountState;
+    const hiddenCount = deferredAgentKey ? resolvedMountState.hiddenCount : 0;
+    if (deferredAgentKey &&
+        (mountState.key !== resolvedMountState.key || mountState.hiddenCount !== resolvedMountState.hiddenCount)) {
+        setMountState(resolvedMountState);
+    }
     React.useEffect(() => {
         if (!deferredAgentKey || hiddenCount <= 0)
             return undefined;
@@ -1469,7 +1464,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         const nextHeight = Math.ceil(height);
         const heightByUserKey = turnGroupMeasuredHeightByUserKeyRef.current;
         const prevHeight = heightByUserKey.get(key);
-        if (prevHeight !== undefined && Math.abs(prevHeight - nextHeight) < 1)
+        if (prevHeight !== undefined && prevHeight === nextHeight)
             return;
         heightByUserKey.set(key, nextHeight);
         bumpTurnGroupMeasuredHeightVersion((version) => version + 1);
