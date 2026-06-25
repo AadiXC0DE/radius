@@ -11,7 +11,7 @@
 import * as React from 'react';
 import clsx from 'clsx';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowUpRight, Box, FileDiff, ChevronRight } from 'lucide-react';
+import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-react';
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
@@ -656,11 +656,15 @@ function collectFileChanges(items) {
 function pluralFiles(count) {
     return `${count} ${count === 1 ? 'file' : 'files'}`;
 }
+const FILE_CHANGE_SUMMARY_VISIBLE_LIMIT = 3;
+const FILE_CHANGE_SUMMARY_EXPAND_TRANSITION = { duration: 0.15, ease: 'easeOut' };
 const FileDeltaText = ({ additions = 0, deletions = 0 }) => (<span className="inline-flex shrink-0 items-center gap-1 font-normal tabular-nums">
     <span className="text-emerald-600 dark:text-emerald-400">+{additions}</span>
     <span className="text-red-500 dark:text-red-400">-{deletions}</span>
   </span>);
 const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabled = false }) => {
+    const [isFileListExpanded, setIsFileListExpanded] = React.useState(false);
+    const overflowListId = React.useId();
     const additions = React.useMemo(() => files.reduce((total, file) => total + file.additions, 0), [files]);
     const deletions = React.useMemo(() => files.reduce((total, file) => total + file.deletions, 0), [files]);
     const reviewDisabled = actionsDisabled || !onReviewFileChanges;
@@ -722,6 +726,20 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
     if (files.length === 0)
         return null;
     const totalLabel = `Edited ${pluralFiles(files.length)}`;
+    const visibleFiles = files.slice(0, FILE_CHANGE_SUMMARY_VISIBLE_LIMIT);
+    const overflowFiles = files.slice(FILE_CHANGE_SUMMARY_VISIBLE_LIMIT);
+    const hiddenFileCount = overflowFiles.length;
+    const hasOverflowFiles = hiddenFileCount > 0;
+    const renderFileRow = (file, showDivider) => (<div key={file.path} className={clsx(showDivider && 'border-b border-neutral-200 dark:border-neutral-800')}>
+      <button type="button" data-streaming-style-part="files-changed-row" className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-default disabled:hover:bg-transparent dark:text-neutral-100 dark:hover:bg-white/5" disabled={reviewDisabled} onClick={() => handleReviewFile(file)} aria-label={`Review changes in ${file.path}`}>
+        <span data-streaming-style-part="files-changed-file" className="min-w-0 truncate">
+          {file.path}
+        </span>
+        <FileDeltaText additions={file.additions} deletions={file.deletions}/>
+      </button>
+    </div>);
+    const moreFilesLabel = `Show ${hiddenFileCount} more ${hiddenFileCount === 1 ? 'file' : 'files'}`;
+    const toggleLabel = isFileListExpanded ? 'Collapse files' : moreFilesLabel;
     return (<div data-streaming-style-part="files-changed-summary" className="overflow-hidden rounded-lg border border-neutral-200 bg-white text-sm leading-5 text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100">
       <div data-streaming-style-part="files-changed-summary-header" className="group/files-changed-header flex min-h-14 cursor-default select-none items-center justify-between gap-3 border-b border-neutral-200 px-3 py-2 transition-colors hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-white/5">
         <button type="button" data-streaming-style-part="files-changed-summary-trigger" className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-none bg-transparent p-0 text-left text-current disabled:cursor-default" disabled={reviewDisabled} onClick={handleReview} aria-label="Review file changes">
@@ -753,14 +771,18 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
       </div>
 
       <div>
-        {files.map((file) => (<div key={file.path} className="border-b border-neutral-200 last:border-b-0 dark:border-neutral-800">
-            <button type="button" data-streaming-style-part="files-changed-row" className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-default disabled:hover:bg-transparent dark:text-neutral-100 dark:hover:bg-white/5" disabled={reviewDisabled} onClick={() => handleReviewFile(file)} aria-label={`Review changes in ${file.path}`}>
-              <span data-streaming-style-part="files-changed-file" className="min-w-0 truncate">
-                {file.path}
+        {visibleFiles.map((file, index) => (renderFileRow(file, hasOverflowFiles || index < visibleFiles.length - 1)))}
+        {isFileListExpanded && hasOverflowFiles ? (<motion.div id={overflowListId} data-streaming-style-part="files-changed-overflow" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} transition={FILE_CHANGE_SUMMARY_EXPAND_TRANSITION} style={{ overflow: 'hidden' }}>
+            {overflowFiles.map((file) => renderFileRow(file, true))}
+          </motion.div>) : null}
+        {hasOverflowFiles ? (<div>
+            <button type="button" data-streaming-style-part="files-changed-more-toggle" aria-expanded={isFileListExpanded} aria-controls={isFileListExpanded ? overflowListId : undefined} className="flex min-h-9 w-full min-w-0 items-center gap-2 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-600 transition-colors hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-300 dark:text-neutral-300 dark:hover:bg-white/5 dark:focus-visible:ring-neutral-700" onClick={() => setIsFileListExpanded((previous) => !previous)}>
+              <span className="min-w-0 truncate">
+                {toggleLabel}
               </span>
-              <FileDeltaText additions={file.additions} deletions={file.deletions}/>
+              <ChevronDown className={clsx('size-4 shrink-0 opacity-70 transition-transform duration-150', isFileListExpanded && 'rotate-180')} strokeWidth={1.8} aria-hidden="true"/>
             </button>
-          </div>))}
+          </div>) : null}
       </div>
     </div>);
 };
