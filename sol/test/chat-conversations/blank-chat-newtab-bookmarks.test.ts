@@ -16,7 +16,7 @@ test('blank chat newtabs stay idle until the user submits', () => {
 
   assert.match(
     bridgeSource,
-    /if \(!effectiveChatId\) \{[\s\S]*sendChatSnapshot\(null, true, DEFAULT_CHAT_CHROME_TITLE\)[\s\S]*return/,
+    /if \(!effectiveChatId\) \{[\s\S]*sendChatSnapshot\(null, true, DEFAULT_CHAT_CHROME_TITLE,[\s\S]*startContext\)[\s\S]*return/,
     'blank chat pages should publish an idle snapshot instead of creating a conversation on ready',
   )
   assert.doesNotMatch(
