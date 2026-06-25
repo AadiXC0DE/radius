@@ -113,6 +113,50 @@ test('Pi write diff tracker records overwrite unified patches', async () => {
   })
 })
 
+test('Pi write diff tracker preserves final-newline-only writes', async () => {
+  await withTempCwd(async (cwd) => {
+    await mkdir(join(cwd, 'src'), { recursive: true })
+
+    await writeFile(join(cwd, 'src/add-newline.txt'), 'a')
+    const addSnapshot = capturePiWriteStart({
+      type: 'tool_execution_start',
+      toolCallId: 'write-add-newline',
+      toolName: 'write',
+      args: { path: 'src/add-newline.txt', content: 'a\n' },
+    }, cwd)
+    assert.ok(addSnapshot)
+    const addDetails = getDetails(enrichPiWriteEndWithPatch({
+      type: 'tool_execution_end',
+      toolCallId: 'write-add-newline',
+      toolName: 'write',
+      result: { success: { content: [{ type: 'text', text: 'Successfully wrote 2 bytes to src/add-newline.txt' }] } },
+    }, addSnapshot))
+
+    assert.equal(addDetails.linesAdded, 1)
+    assert.equal(addDetails.linesRemoved, 1)
+    assert.match(String(addDetails.patch), /-a\n\\ No newline at end of file\n\+a/)
+
+    await writeFile(join(cwd, 'src/remove-newline.txt'), 'a\n')
+    const removeSnapshot = capturePiWriteStart({
+      type: 'tool_execution_start',
+      toolCallId: 'write-remove-newline',
+      toolName: 'write',
+      args: { path: 'src/remove-newline.txt', content: 'a' },
+    }, cwd)
+    assert.ok(removeSnapshot)
+    const removeDetails = getDetails(enrichPiWriteEndWithPatch({
+      type: 'tool_execution_end',
+      toolCallId: 'write-remove-newline',
+      toolName: 'write',
+      result: { success: { content: [{ type: 'text', text: 'Successfully wrote 1 byte to src/remove-newline.txt' }] } },
+    }, removeSnapshot))
+
+    assert.equal(removeDetails.linesAdded, 1)
+    assert.equal(removeDetails.linesRemoved, 1)
+    assert.match(String(removeDetails.patch), /-a\n\+a\n\\ No newline at end of file/)
+  })
+})
+
 test('Pi write diff tracker preserves path when end event omits args', async () => {
   await withTempCwd((cwd) => {
     const snapshot = capturePiWriteStart({

@@ -115,13 +115,60 @@ function patchPathLabel(filePath: string, prefix: 'a' | 'b'): string {
   return `${prefix}/${filePath.replace(/\t/g, ' ')}`
 }
 
+const NO_NEWLINE_AT_EOF_MARKER = '\\ No newline at end of file'
+
+function hasTrailingNewline(content: string): boolean {
+  return content.endsWith('\n')
+}
+
 function splitPatchContentLines(content: string): string[] {
   if (!content) return []
-  return (content.endsWith('\n') ? content.slice(0, -1) : content).split('\n')
+  return (hasTrailingNewline(content) ? content.slice(0, -1) : content).split('\n')
 }
 
 function rangeLabel(start: number, count: number): string {
   return `${Math.max(0, start)},${Math.max(0, count)}`
+}
+
+function appendChangedPatchLines(
+  target: string[],
+  lines: string[],
+  start: number,
+  end: number,
+  content: string,
+  prefix: '+' | '-',
+): void {
+  for (let index = start; index < end; index++) {
+    target.push(`${prefix}${lines[index] ?? ''}`)
+    if (index === lines.length - 1 && !hasTrailingNewline(content)) {
+      target.push(NO_NEWLINE_AT_EOF_MARKER)
+    }
+  }
+}
+
+function createFinalNewlineOnlyHunk(
+  beforeExists: boolean,
+  beforeContent: string,
+  afterContent: string,
+  oldLines: string[],
+  newLines: string[],
+): string[] | null {
+  if (!beforeExists || hasTrailingNewline(beforeContent) === hasTrailingNewline(afterContent)) return null
+  if (oldLines.length === 0 || oldLines.length !== newLines.length) return null
+  if (!oldLines.every((line, index) => line === newLines[index])) return null
+
+  const changedIndex = oldLines.length - 1
+  const contextStart = Math.max(0, changedIndex - 3)
+  const contextBefore = oldLines.slice(contextStart, changedIndex)
+  const hunkStart = contextStart + 1
+  const hunkLineCount = contextBefore.length + 1
+  const hunk = [
+    `@@ -${rangeLabel(hunkStart, hunkLineCount)} +${rangeLabel(hunkStart, hunkLineCount)} @@`,
+    ...contextBefore.map((line) => ` ${line}`),
+  ]
+  appendChangedPatchLines(hunk, oldLines, changedIndex, changedIndex + 1, beforeContent, '-')
+  appendChangedPatchLines(hunk, newLines, changedIndex, changedIndex + 1, afterContent, '+')
+  return hunk
 }
 
 function createUnifiedWritePatch(
@@ -165,7 +212,7 @@ function createUnifiedWritePatch(
     `--- ${beforeExists ? patchPathLabel(filePath, 'a') : '/dev/null'}`,
     `+++ ${patchPathLabel(filePath, 'b')}`,
   ]
-  const hunk = [
+  const hunk = createFinalNewlineOnlyHunk(beforeExists, beforeContent, afterContent, oldLines, newLines) ?? [
     `@@ -${rangeLabel(oldStart, oldCount)} +${rangeLabel(newStart, newCount)} @@`,
     ...oldLines.slice(contextStart, prefix).map((line) => ` ${line}`),
     ...oldLines.slice(prefix, oldSuffixStart).map((line) => `-${line}`),
