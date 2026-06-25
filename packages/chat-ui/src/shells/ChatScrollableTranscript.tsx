@@ -1258,7 +1258,7 @@ const FileChangesSummaryCard: React.FC<{
               type="button"
               data-streaming-style-part="files-changed-more-toggle"
               aria-expanded={isFileListExpanded}
-              aria-controls={overflowListId}
+              aria-controls={isFileListExpanded ? overflowListId : undefined}
               className="flex min-h-9 w-full min-w-0 items-center gap-2 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-600 transition-colors hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-300 dark:text-neutral-300 dark:hover:bg-white/5 dark:focus-visible:ring-neutral-700"
               onClick={() => setIsFileListExpanded((previous) => !previous)}
             >
