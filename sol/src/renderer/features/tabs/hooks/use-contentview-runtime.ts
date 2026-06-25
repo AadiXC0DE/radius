@@ -8,6 +8,7 @@ import {
 import { isValidAddressBarUrl, normalizeAddressBarInput } from '@renderer/features/navigation/lib/url'
 import {
   buildSolCoreTerminalPopoutPageUrl,
+  isNewtabUrl,
   isPrintPreviewUrl,
   metadataWithSolCoreSurfaceInstanceForInternalPageUrl,
   parseTerminalPopoutPageUrl,
@@ -17,6 +18,7 @@ import {
 import {
   parseSolCoreExtensionSurfaceUrl,
 } from '@shared/sol-core-surfaces'
+import { isChatPageUrl } from '@shared/chat/chat-url'
 import {
   captureActiveTabThumbnail,
   pruneTabThumbnails,
@@ -197,6 +199,7 @@ const PRINT_PREVIEW_SURFACE_WAIT_MS = 2500
 const PRINT_PREVIEW_SURFACE_POLL_MS = 50
 const PRINT_PREVIEW_NATIVE_SURFACE_POLL_MS = 250
 const TAB_PREVIEW_WARM_START_DELAY_MS = 600
+const NEWTAB_COMMAND_SUBSCRIBE_RETRY_DELAY_MS = 250
 const TAB_PREVIEW_WARM_BETWEEN_TABS_MS = 80
 const TAB_PREVIEW_WARM_MAX_TABS = 16
 const BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS = 250
@@ -977,6 +980,15 @@ function isSolCoreChatInPlaceRouteTransition(
   const currentSurface = parseSolCoreExtensionSurfaceUrl(currentRawUrl)
   const targetSurface = parseSolCoreExtensionSurfaceUrl(targetRawUrl)
   return currentSurface?.surfaceName === 'chat' && targetSurface?.surfaceName === 'chat'
+}
+
+function isNewtabCommandSubscriptionSurface(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false
+  return isNewtabUrl(rawUrl) || isChatPageUrl(rawUrl) || Boolean(parseSolCoreExtensionSurfaceUrl(rawUrl))
+}
+
+function isNewtabCommandBridgeWaitTimeout(error: unknown): boolean {
+  return error instanceof Error && /internal-page message bridge wait timed out/.test(error.message)
 }
 
 type LoadedPersistedSnapshot = {
@@ -3083,6 +3095,16 @@ export function useContentViewRuntime(options: {
     let disposed = false
     const pending = new Map<WebContentsHandle, AbortController>()
     const unsubscribers = new Map<WebContentsHandle, () => void>()
+    const retryTimers = new Set<ReturnType<typeof setTimeout>>()
+
+    const retrySubscribeWebContents = (webContents: WebContentsHandle) => {
+      if (disposed || !manager.has(webContents)) return
+      const retryTimer = setTimeout(() => {
+        retryTimers.delete(retryTimer)
+        subscribeWebContents(webContents)
+      }, NEWTAB_COMMAND_SUBSCRIBE_RETRY_DELAY_MS)
+      retryTimers.add(retryTimer)
+    }
 
     const subscribeWebContents = (webContents: WebContentsHandle) => {
       if (pending.has(webContents) || unsubscribers.has(webContents)) return
@@ -3099,7 +3121,11 @@ export function useContentViewRuntime(options: {
       }).catch((error: unknown) => {
         pending.delete(webContents)
         if (disposed || controller.signal.aborted) return
-        console.warn('[browser-shell] failed to subscribe newtab command handlers', error)
+        const shouldRetry = isNewtabCommandSubscriptionSurface(webContents.url)
+        if (shouldRetry || !isNewtabCommandBridgeWaitTimeout(error)) {
+          console.warn('[browser-shell] failed to subscribe newtab command handlers', error)
+        }
+        if (shouldRetry) retrySubscribeWebContents(webContents)
       })
     }
 
@@ -3120,6 +3146,8 @@ export function useContentViewRuntime(options: {
       offTabRemoved()
       for (const controller of pending.values()) controller.abort()
       pending.clear()
+      for (const retryTimer of retryTimers) clearTimeout(retryTimer)
+      retryTimers.clear()
       for (const unsubscribe of unsubscribers.values()) unsubscribe()
       unsubscribers.clear()
     }

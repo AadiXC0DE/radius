@@ -75,12 +75,19 @@ type RawIpcWebContents = WebContentsHandle & {
   removeEventListener?: (type: string, listener: EventListener) => void
 }
 
+const NEWTAB_INTERNAL_PAGE_BRIDGE_WAIT_TIMEOUT_MS = 2_000
+
 interface NewtabCommandSubscribeOptions {
   signal?: AbortSignal
+  bridgeWaitTimeoutMs?: number
 }
 
 function newtabSubscriptionAbortError(): Error {
   return new Error('[browser-shell] newtab command subscription aborted')
+}
+
+function newtabSubscriptionTimeoutError(): Error {
+  return new Error('[browser-shell] newtab internal-page message bridge wait timed out')
 }
 
 function throwIfSubscriptionAborted(signal: AbortSignal | undefined): void {
@@ -99,9 +106,12 @@ function shouldNotifyReadyAfterBridgeAttach(wc: NewtabHostWebContents): boolean 
  */
 function waitForNewtabInternalPageMessageBridge(
   wc: NewtabHostWebContents,
-  signal: AbortSignal | undefined,
+  options: NewtabCommandSubscribeOptions,
 ): Promise<void> {
   if (typeof wc.internalPages?.onMessage === 'function') return Promise.resolve()
+
+  const { signal } = options
+  const timeoutMs = options.bridgeWaitTimeoutMs ?? NEWTAB_INTERNAL_PAGE_BRIDGE_WAIT_TIMEOUT_MS
 
   return new Promise((resolve, reject) => {
     let settled = false
@@ -132,9 +142,8 @@ function waitForNewtabInternalPageMessageBridge(
 
     const refreshThenCheck = () => {
       if (resolveIfBridgeReady()) return
-      const refreshInfo = wc.internalPages?.refreshInfo
-      if (typeof refreshInfo !== 'function') return
-      void refreshInfo()
+      if (typeof wc.internalPages?.refreshInfo !== 'function') return
+      void wc.internalPages.refreshInfo()
         .then(() => {
           resolveIfBridgeReady()
         })
@@ -143,16 +152,14 @@ function waitForNewtabInternalPageMessageBridge(
         })
     }
 
-    const whenReady = wc.internalPages?.whenReady
-    if (typeof whenReady === 'function') {
-      void whenReady()
+    if (typeof wc.internalPages?.whenReady === 'function') {
+      void wc.internalPages.whenReady()
         .then(refreshThenCheck)
         .catch(refreshThenCheck)
     }
 
-    const observeState = wc.observeState
-    if (typeof observeState === 'function') {
-      const unsubscribe = observeState((state) => {
+    if (typeof wc.observeState === 'function') {
+      const unsubscribe = wc.observeState((state) => {
         if (state.ready === true) refreshThenCheck()
       })
       if (settled) unsubscribe()
@@ -166,6 +173,14 @@ function waitForNewtabInternalPageMessageBridge(
       signal.addEventListener('abort', onAbort, { once: true })
       if (settled) signal.removeEventListener('abort', onAbort)
       else cleanups.push(() => signal.removeEventListener('abort', onAbort))
+    }
+
+    if (Number.isFinite(timeoutMs) && timeoutMs >= 0) {
+      const timeoutId = setTimeout(() => {
+        settle(() => reject(newtabSubscriptionTimeoutError()))
+      }, timeoutMs)
+      if (settled) clearTimeout(timeoutId)
+      else cleanups.push(() => clearTimeout(timeoutId))
     }
 
     refreshThenCheck()
@@ -519,12 +534,14 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         for (const unsubscribe of unsubscribers) unsubscribe()
       }
 
+      let typedMessageBridgeAttached = false
       const rawWebContents = activeWebContents as RawIpcWebContents
       if (
         typeof rawWebContents.addEventListener === 'function' &&
         typeof rawWebContents.removeEventListener === 'function'
       ) {
         const onRawIpcMessage = ((event: Event) => {
+          if (typedMessageBridgeAttached) return
           const rawEvent = event as Event & { channel?: unknown; args?: unknown }
           if (rawEvent.channel !== CONTENT_VIEW_INTERNAL_PAGE_CHANNEL) return
           handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, rawEvent.args)
@@ -540,19 +557,20 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
           console.warn('[browser-shell] refresh internal page info failed', error)
         }
 
-        await waitForNewtabInternalPageMessageBridge(typed, options.signal)
+        await waitForNewtabInternalPageMessageBridge(typed, options)
         throwIfSubscriptionAborted(options.signal)
 
-        const onMessage = typed.internalPages?.onMessage
-        if (typeof onMessage !== 'function') {
+        const internalPages = typed.internalPages
+        if (typeof internalPages?.onMessage !== 'function') {
           throw new Error('[browser-shell] newtab internal-page message bridge was not available after ready')
         }
 
         for (const channel of PAGE_MESSAGE_CHANNELS) {
           const handler = messageHandlersByChannel[channel]
-          const unsubscribe = onMessage(channel, handler)
+          const unsubscribe = internalPages.onMessage(channel, handler)
           if (typeof unsubscribe === 'function') unsubscribers.push(unsubscribe)
         }
+        typedMessageBridgeAttached = true
         if (shouldNotifyReadyAfterBridgeAttach(typed)) {
           handleReady()
         }

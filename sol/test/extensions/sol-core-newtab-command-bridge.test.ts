@@ -216,9 +216,21 @@ test('terminal command running state accepts Sol Core extension internal-page en
   }])
 })
 
-test('newtab start-chat subscribes to raw Sol Core extension ipc envelopes', async () => {
-  const { handlers, started, dispatchRaw } = createFakeCommandHost()
-  const unsubscribe = await handlers.subscribe()
+test('newtab start-chat uses raw Sol Core extension ipc envelopes while typed bridge is pending', async () => {
+  const controller = new AbortController()
+  const activeWebContents = {
+    id: 42,
+    url: 'sol://chat/',
+    loadURL: () => {},
+    internalPages: {
+      refreshInfo: async () => undefined,
+    },
+  }
+  const { handlers, started, dispatchRaw } = createFakeCommandHost({ activeWebContents })
+  const subscribePromise = handlers.subscribe({
+    signal: controller.signal,
+    bridgeWaitTimeoutMs: 10_000,
+  })
 
   dispatchRaw([{
     kind: 'message',
@@ -227,12 +239,13 @@ test('newtab start-chat subscribes to raw Sol Core extension ipc envelopes', asy
       prompt: 'ship it',
     },
   }])
-  unsubscribe()
+  controller.abort()
+  await assert.rejects(subscribePromise, /aborted/)
   dispatchRaw([{
     kind: 'message',
     channel: 'newtab:start-chat',
     args: {
-      prompt: 'after unsubscribe',
+      prompt: 'after abort cleanup',
     },
   }])
 
@@ -246,6 +259,85 @@ test('newtab start-chat subscribes to raw Sol Core extension ipc envelopes', asy
     htmlContent: undefined,
     imageAttachments: undefined,
   })
+})
+
+test('newtab raw ipc fallback ignores duplicate events after typed bridge attaches', async () => {
+  const typedHandlers = new Map<string, (payload: unknown) => void>()
+  const readyEvents: unknown[] = []
+  const internalPages = {
+    refreshInfo: async function (this: unknown) {
+      assert.equal(this, internalPages)
+    },
+    onMessage: function (this: unknown, channel: string, handler: (payload: unknown) => void) {
+      assert.equal(this, internalPages)
+      typedHandlers.set(channel, handler)
+      return () => typedHandlers.delete(channel)
+    },
+  }
+  const { handlers, dispatchRaw } = createFakeCommandHost({
+    activeWebContents: {
+      id: 43,
+      url: 'https://example.com/',
+      loadURL: () => {},
+      internalPages,
+    },
+    onReady: (request) => readyEvents.push(request),
+  })
+
+  const unsubscribe = await handlers.subscribe()
+  typedHandlers.get('newtab:ready')?.({})
+  dispatchRaw([{
+    kind: 'message',
+    channel: 'newtab:ready',
+    args: {},
+  }])
+
+  assert.deepEqual(readyEvents, [{ browserTabId: 43 }])
+
+  unsubscribe()
+  typedHandlers.get('newtab:ready')?.({})
+  assert.deepEqual(readyEvents, [{ browserTabId: 43 }])
+})
+
+test('newtab subscription wait times out and removes raw fallback when bridge never appears', async () => {
+  const activeWebContents = {
+    id: 85,
+    url: 'sol://chat/',
+    loadURL: () => {},
+    internalPages: {
+      refreshInfo: async () => undefined,
+    },
+  }
+  const { handlers, started, dispatchRaw } = createFakeCommandHost({ activeWebContents })
+
+  const subscribePromise = handlers.subscribe({ bridgeWaitTimeoutMs: 0 })
+  dispatchRaw([{
+    kind: 'message',
+    channel: 'newtab:start-chat',
+    args: {
+      prompt: 'submitted before timeout cleanup',
+    },
+  }])
+
+  await assert.rejects(subscribePromise, /timed out/)
+
+  dispatchRaw([{
+    kind: 'message',
+    channel: 'newtab:start-chat',
+    args: {
+      prompt: 'after timeout cleanup',
+    },
+  }])
+
+  assert.deepEqual(started, [{
+    prompt: 'submitted before timeout cleanup',
+    browserTabId: 85,
+    navigationMode: 'replace',
+    runtime: undefined,
+    mentionContexts: undefined,
+    htmlContent: undefined,
+    imageAttachments: undefined,
+  }])
 })
 
 test('newtab start-chat waits for restored background internalPages.onMessage before subscribing', async () => {
