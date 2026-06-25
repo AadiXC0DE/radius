@@ -664,7 +664,7 @@ test('native chat provider buttons keep provider-scoped config actions', () => {
   )
 })
 
-test('native chat provider primary buttons force readable title color', () => {
+test('native chat provider primary buttons force readable title color only when enabled', () => {
   assert.match(
     NATIVE_SETTINGS_SOURCE,
     /static void SettingsApplyButtonTitleColor\(NSButton\* button, NSColor\* color\)[\s\S]*button\.attributedTitle = attributedTitle[\s\S]*button\.attributedAlternateTitle = attributedTitle/,
@@ -691,7 +691,15 @@ test('native chat provider primary buttons force readable title color', () => {
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /button\.bezelColor = \[NSColor systemBlueColor\];[\s\S]*button\.contentTintColor = \[NSColor whiteColor\];[\s\S]*SettingsApplyButtonTitleColor\(button, \[NSColor whiteColor\]\);/,
+    /else if \(enabled\) \{[\s\S]*button\.bezelColor = \[NSColor systemBlueColor\];[\s\S]*button\.contentTintColor = \[NSColor whiteColor\];[\s\S]*SettingsApplyButtonTitleColor\(button, \[NSColor whiteColor\]\);/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /\} else \{[\s\S]*button\.bezelColor = nil;[\s\S]*button\.contentTintColor = HexColor\(0x7B7474\);[\s\S]*SettingsApplyButtonTitleColor\(button, HexColor\(0x7B7474\)\);/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /else if \(!\[buttonStyle isEqualToString:@"secondary"\] && enabled\)/,
   )
 })
 

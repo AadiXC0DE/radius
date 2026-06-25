@@ -181,12 +181,16 @@ static BOOL ChatProviderButtonDebugLoggingEnabled(void) {
       if (!enabled) {
         SettingsApplyButtonTitleColor(button, HexColor(0x7B7474));
       }
-    } else {
+    } else if (enabled) {
       button.bezelColor = [NSColor systemBlueColor];
       button.contentTintColor = [NSColor whiteColor];
       SettingsApplyButtonTitleColor(button, [NSColor whiteColor]);
+    } else {
+      button.bezelColor = nil;
+      button.contentTintColor = HexColor(0x7B7474);
+      SettingsApplyButtonTitleColor(button, HexColor(0x7B7474));
     }
-  } else if (![buttonStyle isEqualToString:@"secondary"]) {
+  } else if (![buttonStyle isEqualToString:@"secondary"] && enabled) {
     SettingsApplyButtonTitleColor(button, [NSColor whiteColor]);
   }
 
