@@ -732,12 +732,58 @@ test('newtab page messages are consumed from the bound contentview element', asy
 })
 
 test('internal-page commands subscribe per tab and split from the emitting tab', async () => {
+  const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
 
   assert.match(
     runtimeSource,
-    /buildNewtabCommands\(webContents\)[\s\S]*newtabCommands\.subscribe\(\)[\s\S]*for \(const webContents of manager\.list\(\)\) subscribeWebContents\(webContents\)[\s\S]*manager\.onTabAdded\(subscribeWebContents\)/,
+    /buildNewtabCommands\(webContents\)[\s\S]*newtabCommands\.subscribe\(\{ signal: controller\.signal \}\)[\s\S]*for \(const webContents of manager\.list\(\)\) subscribeWebContents\(webContents\)[\s\S]*manager\.onTabAdded\(subscribeWebContents\)/,
     'typed internal-page commands should attach to every tab, including visible inactive split cells',
+  )
+  assert.match(
+    runtimeSource,
+    /const pending = new Map<WebContentsHandle, AbortController>\(\)/,
+    'pending per-tab newtab command subscriptions should be cancellable while they wait for restored bridges',
+  )
+  assert.match(
+    commandHandlerSource,
+    /addEventListener\('ipc-message', onRawIpcMessage\)[\s\S]*waitForNewtabInternalPageMessageBridge\(typed, options\)/,
+    'raw ipc should be attached before waiting so pending restored-tab submits are not dropped',
+  )
+  assert.match(
+    commandHandlerSource,
+    /waitForNewtabInternalPageMessageBridge\(typed, options\)/,
+    'newtab command handlers should wait for the real typed bridge before resolving subscribe()',
+  )
+  assert.match(
+    commandHandlerSource,
+    /NEWTAB_INTERNAL_PAGE_BRIDGE_WAIT_TIMEOUT_MS[\s\S]*newtabSubscriptionTimeoutError/,
+    'newtab command bridge waits should be bounded instead of leaving restored tabs pending forever',
+  )
+  assert.match(
+    commandHandlerSource,
+    /let typedMessageBridgeAttached = false[\s\S]*if \(typedMessageBridgeAttached\) return[\s\S]*typedMessageBridgeAttached = true/,
+    'raw ipc fallback should stop handling duplicate page messages after typed listeners attach',
+  )
+  assert.match(
+    commandHandlerSource,
+    /const internalPages = typed\.internalPages[\s\S]*internalPages\.onMessage\(channel, handler\)/,
+    'internalPages.onMessage should be called with its receiver preserved',
+  )
+  assert.doesNotMatch(
+    commandHandlerSource,
+    /onMessage\?\.\(channel, handler\) \?\? \(\(\) => \{\}\)/,
+    'missing internalPages.onMessage must not install noop listeners and mark a restored background tab subscribed',
+  )
+  assert.match(
+    runtimeSource,
+    /retrySubscribeWebContents\(webContents\)/,
+    'timed-out restored-tab bridge subscriptions should be retried after pending cleanup',
+  )
+  assert.match(
+    runtimeSource,
+    /for \(const retryTimer of retryTimers\) clearTimeout\(retryTimer\)/,
+    'scheduled restored-tab subscription retries should be cancelled when the runtime unmounts',
   )
   assert.match(
     runtimeSource,

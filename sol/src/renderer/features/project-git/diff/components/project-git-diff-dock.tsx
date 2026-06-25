@@ -323,7 +323,6 @@ export function ProjectGitDiffDockLayout({
             projectLabel={dock.projectLabel}
             turnId={dock.turnId}
             turnFiles={dock.turnFiles}
-            onClose={dock.close}
           />
         ) : null}
       </div>

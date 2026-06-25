@@ -62,6 +62,14 @@ NSString* StringFromPayload(NSDictionary* payload,
   return [raw isKindOfClass:[NSString class]] ? (NSString*)raw : fallback;
 }
 
+BOOL BoolFromPayload(NSDictionary* payload,
+  NSString* key,
+  BOOL fallback) {
+  id raw = payload[key];
+  return [raw isKindOfClass:[NSNumber class]] ? [(NSNumber*)raw boolValue]
+                                              : fallback;
+}
+
 NSArray<NSString*>* StringArrayFromPayload(NSDictionary* payload,
   NSString* key) {
   id raw = payload[key];
@@ -97,7 +105,7 @@ NSColor* ColorRGB(int red, int green, int blue, CGFloat alpha = 1.0) {
 const NSUInteger kMaxIconDataBytes = 512 * 1024;
 
 NSColor* CardBackground(BOOL dark) {
-  return dark ? ColorRGB(35, 36, 40, 0.94) : ColorRGB(252, 252, 253, 0.96);
+  return dark ? ColorRGB(35, 36, 40) : ColorRGB(252, 252, 253);
 }
 
 NSColor* TitleColor(BOOL dark) {
@@ -588,6 +596,7 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 @property(nonatomic, assign) BOOL dark;
 @property(nonatomic, assign) BOOL hasCancel;
 @property(nonatomic, assign) BOOL requiresInput;
+@property(nonatomic, assign) BOOL allowsEmptyInput;
 @property(nonatomic, assign) BOOL returnsJson;
 @property(nonatomic, assign) BOOL acceptsReturnKey;
 @property(nonatomic, assign) BOOL dismissesOnOutsideClick;
@@ -769,8 +778,9 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 - (void)primaryClicked:(id)sender {
   if (self.requiresInput) {
-    NSString* value = TrimmedString(self.inputField.stringValue ?: @"");
-    if (value.length == 0) {
+    NSString* rawValue = self.inputField.stringValue ?: @"";
+    NSString* value = self.allowsEmptyInput ? rawValue : TrimmedString(rawValue);
+    if (!self.allowsEmptyInput && value.length == 0) {
       self.validationLabel.stringValue =
         self.validationMessage ?: @"Worktree name is required.";
       self.validationLabel.hidden = NO;
@@ -806,6 +816,11 @@ NSImage* ImageFromDataUrl(NSString* dataUrl) {
 
 - (void)controlTextDidChange:(NSNotification*)notification {
   (void)notification;
+  if (self.allowsEmptyInput) {
+    [self setPrimaryButtonEnabledForInput:YES];
+    self.validationLabel.hidden = YES;
+    return;
+  }
   BOOL hasValue = TrimmedString(self.inputField.stringValue ?: @"").length > 0;
   [self setPrimaryButtonEnabledForInput:hasValue];
   if (hasValue) {
@@ -1158,9 +1173,12 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     StringFromPayload(payload, @"primaryLabel", @"Delete");
   NSString* cancelLabel = StringFromPayload(payload, @"cancelLabel", @"");
   NSString* defaultValue = StringFromPayload(payload, @"defaultValue", @"");
+  NSString* placeholder = StringFromPayload(payload, @"placeholder", @"Worktree name");
   BOOL requiresInput = [dialogKind isEqualToString:@"input"];
   session.hasCancel = cancelLabel.length > 0;
   session.requiresInput = requiresInput;
+  session.allowsEmptyInput =
+    requiresInput && BoolFromPayload(payload, @"allowEmptyValue", NO);
   session.acceptsReturnKey = NO;
   session.dismissesOnOutsideClick = YES;
   session.validationMessage =
@@ -1240,7 +1258,7 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     input.stringValue = defaultValue ?: @"";
     input.font = inputFont;
     input.textColor = TitleColor(dark);
-    input.placeholderString = @"Worktree name";
+    input.placeholderString = placeholder;
     input.enabled = YES;
     input.editable = YES;
     input.selectable = YES;
@@ -1250,8 +1268,7 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
     input.focusRingType = NSFocusRingTypeNone;
     input.wantsLayer = YES;
     input.layer.backgroundColor =
-      (dark ? [NSColor.whiteColor colorWithAlphaComponent:0.04]
-            : ColorRGB(255, 255, 255, 0.88))
+      (dark ? ColorRGB(43, 44, 48) : NSColor.whiteColor)
         .CGColor;
     input.layer.borderColor = BorderColor(dark).CGColor;
     input.layer.borderWidth = 1.0;
@@ -1314,6 +1331,7 @@ NSView* BuildCard(BSWorktreeDeleteDialogSession* session,
   session.primaryButton = primaryButton;
   if (requiresInput) {
     [session setPrimaryButtonEnabledForInput:
+        session.allowsEmptyInput ||
         TrimmedString(defaultValue ?: @"").length > 0];
   }
   [card addSubview:primaryButton];
