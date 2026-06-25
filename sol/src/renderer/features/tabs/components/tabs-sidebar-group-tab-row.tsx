@@ -2,6 +2,7 @@ import {
   SidebarAudioIndicator,
   SidebarCloseIcon,
   SidebarFavicon,
+  SidebarTerminalCommandIndicator,
 } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
 import { TabTitleInlineEditor } from '@renderer/features/tabs/components/tab-title-inline-editor'
@@ -166,6 +167,7 @@ export function TabsSidebarGroupTabRow({
                   muted={groupTab.muted === true}
                   onToggleMuted={() => actions.toggleTabMuted(groupTab.tabId, groupTab.muted === true)}
                 />
+                <SidebarTerminalCommandIndicator tabId={groupTab.tabId} />
               </span>
               <span className="tabs-sidebar__title-cluster">
                 {editingTitleValue !== null ? (

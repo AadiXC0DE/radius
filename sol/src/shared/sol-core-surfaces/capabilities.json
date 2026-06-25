@@ -29,6 +29,7 @@
       "newtab:open-url",
       "newtab:open-url-in-split",
       "terminal:focus-changed",
+      "terminal:command-running-changed",
       "newtab:start-chat",
       "newtab:attach-files",
       "newtab:attach-project",
@@ -60,18 +61,21 @@
       "terminal:focus",
       "terminal:new-tab",
       "terminal:close-tab",
+      "terminal:interrupt-command",
       "newtab:clipboard-read-response"
     ],
     "terminalPage": [
       "newtab:open-url",
       "newtab:open-url-in-split",
       "terminal:focus-changed",
+      "terminal:command-running-changed",
       "terminal:close-browser-tab"
     ],
     "terminalHost": [
       "terminal:focus",
       "terminal:new-tab",
-      "terminal:close-tab"
+      "terminal:close-tab",
+      "terminal:interrupt-command"
     ]
   },
   "apiPathGroups": {
