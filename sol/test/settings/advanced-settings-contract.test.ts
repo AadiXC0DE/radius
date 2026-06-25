@@ -631,12 +631,67 @@ test('native chat provider buttons keep provider-scoped config actions', () => {
     /buttonLabel: auth\.connected \? configLabel : 'Configure'/,
   )
   assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /buttonLabel: 'Connect',\s+buttonStyle: 'primary'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /buttonLabel: auth\.connected \? configLabel : 'Configure',\s+buttonStyle: 'secondary'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /buttonLabel: configLabel,\s+buttonStyle: 'secondary'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /buttonLabel: setupLabel,\s+buttonStyle: 'secondary'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /buttonLabel: 'Open models\.json',\s+buttonStyle: 'secondary'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /SETTINGS_PROVIDER_BUTTON_DEBUG_ENV = 'SOL_DEBUG_SETTINGS_PROVIDER_BUTTONS'[\s\S]*\[settings:provider-buttons\] snapshot[\s\S]*debugLogNativeProviderButtons\(allProviders\)/,
+  )
+  assert.match(
     SETTINGS_ROUTER_SOURCE,
     /action\.agent\s+\?\s+await ensurePiProviderModelsConfig\(action\.agent\)/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
     /action\.agent\s+\?\s+await ensurePiProviderAuthConfig\(action\.agent\)/,
+  )
+})
+
+test('native chat provider primary buttons force readable title color', () => {
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /static void SettingsApplyButtonTitleColor\(NSButton\* button, NSColor\* color\)[\s\S]*button\.attributedTitle = attributedTitle[\s\S]*button\.attributedAlternateTitle = attributedTitle/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /ChatProviderButtonTitlePrefersSecondaryStyle\(NSString\* title\)[\s\S]*isEqualToString:@"Configure"[\s\S]*hasPrefix:@"Configure "[\s\S]*hasPrefix:@"Open "[\s\S]*hasPrefix:@"Setup "/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /NSString\* requestedStyle = style \?: @"";[\s\S]*ChatProviderButtonTitlePrefersSecondaryStyle\(title\)[\s\S]*NSString\* buttonStyle = forcedSecondary \? @"secondary" : requestedStyle;/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /ChatProviderButtonDebugLoggingEnabled\(void\)[\s\S]*SOL_DEBUG_SETTINGS_PROVIDER_BUTTONS/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /\[macos-settings:provider-buttons\] apply title=/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /\[macos-settings:provider-buttons\] detail agent=/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /button\.bezelColor = \[NSColor systemBlueColor\];[\s\S]*button\.contentTintColor = \[NSColor whiteColor\];[\s\S]*SettingsApplyButtonTitleColor\(button, \[NSColor whiteColor\]\);/,
   )
 })
 

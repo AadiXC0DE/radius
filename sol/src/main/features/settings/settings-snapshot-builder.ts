@@ -302,6 +302,35 @@ const DISCONNECTED_PROVIDER_AUTH: ProviderAuthSnapshot = {
   credentialType: 'none',
 }
 
+const SETTINGS_PROVIDER_BUTTON_DEBUG_ENV = 'SOL_DEBUG_SETTINGS_PROVIDER_BUTTONS'
+
+function settingsProviderButtonDebugEnabled(): boolean {
+  const value = process.env[SETTINGS_PROVIDER_BUTTON_DEBUG_ENV]
+  return /^(1|true|yes)$/i.test(value ?? '')
+}
+
+function debugLogNativeProviderButtons(rows: NativeSettingsBuiltinChatAgentSnapshot[]): void {
+  if (!settingsProviderButtonDebugEnabled()) return
+
+  console.info('[settings:provider-buttons] snapshot', rows.map((row) => {
+    const actionPayload = row.actionPayload as Record<string, unknown> | undefined
+    return {
+      id: row.id,
+      label: row.label,
+      status: row.connectionStatus,
+      credentialSource: row.credentialSource,
+      credentialType: row.credentialType,
+      buttonLabel: row.buttonLabel,
+      buttonStyle: row.buttonStyle,
+      buttonEnabled: row.buttonEnabled,
+      menuActionLabel: row.menuActionLabel,
+      actionType: typeof actionPayload?.type === 'string' ? actionPayload.type : undefined,
+      actionTarget: typeof actionPayload?.target === 'string' ? actionPayload.target : undefined,
+      actionAgent: typeof actionPayload?.agent === 'string' ? actionPayload.agent : undefined,
+    }
+  }))
+}
+
 function authForCredentialType(
   auth: ProviderAuthSnapshot,
   credentialType: BrowserShellAgentCredentialType,
@@ -484,7 +513,7 @@ function providerPrimaryButton(
         : 'Configure API key'
       return {
         buttonLabel: configLabel,
-        buttonStyle: auth.connected ? 'secondary' : 'primary',
+        buttonStyle: 'secondary',
         buttonEnabled: true,
         menuActionLabel: configLabel,
       }
@@ -494,7 +523,7 @@ function providerPrimaryButton(
       : 'Open Setup'
     return {
       buttonLabel: setupLabel,
-      buttonStyle: auth.connected ? 'secondary' : 'primary',
+      buttonStyle: 'secondary',
       buttonEnabled: true,
       menuActionLabel: setupLabel,
     }
@@ -505,7 +534,7 @@ function providerPrimaryButton(
     : 'Open Auth File'
   return {
     buttonLabel: auth.connected ? configLabel : 'Configure',
-    buttonStyle: auth.connected ? 'secondary' : 'primary',
+    buttonStyle: 'secondary',
     buttonEnabled: true,
     menuActionLabel: auth.connected ? configLabel : 'Configure',
   }
@@ -615,6 +644,8 @@ function buildNativeChatPane(options: {
   const selectedProvider = PI_INFERENCE_PROVIDERS.find((provider) => provider.id === options.defaultInferenceProvider)
     ?? PI_INFERENCE_PROVIDERS[0]
 
+  debugLogNativeProviderButtons(allProviders)
+
   return {
     defaultHeaderLabel: 'Inference Provider',
     connectHeaderLabel: 'Inference Providers',
@@ -668,7 +699,7 @@ function buildNativeChatPane(options: {
         connectionStatus: 'disconnected',
         menuActionLabel: 'Open models.json',
         buttonLabel: 'Open models.json',
-        buttonStyle: 'primary',
+        buttonStyle: 'secondary',
         buttonEnabled: true,
         actionPayload: {
           type: 'open-provider-config',

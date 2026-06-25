@@ -50,6 +50,22 @@ static BOOL ChatProviderIsDefaultRow(NSDictionary* agent, NSString* defaultId) {
   return [preferenceValue isEqualToString:defaultId ?: @""];
 }
 
+static BOOL ChatProviderButtonTitlePrefersSecondaryStyle(NSString* title) {
+  NSString* normalizedTitle = [title stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+  return [normalizedTitle isEqualToString:@"Configure"] ||
+         [normalizedTitle hasPrefix:@"Configure "] ||
+         [normalizedTitle hasPrefix:@"Open "] ||
+         [normalizedTitle hasPrefix:@"Setup "] ||
+         [normalizedTitle isEqualToString:@"Disconnect"];
+}
+
+static BOOL ChatProviderButtonDebugLoggingEnabled(void) {
+  NSString* value = NSProcessInfo.processInfo.environment[@"SOL_DEBUG_SETTINGS_PROVIDER_BUTTONS"];
+  return [value isEqualToString:@"1"] ||
+         [value caseInsensitiveCompare:@"true"] == NSOrderedSame ||
+         [value caseInsensitiveCompare:@"yes"] == NSOrderedSame;
+}
+
 - (NSArray<NSDictionary*>*)chatAgentRowsForPane:(NSDictionary*)pane {
   NSDictionary* chat = NativeDictionary(DictionaryValue(pane, @"chat")) ?: @{};
   return NativeArray(DictionaryValue(chat, @"agentRows")) ?: @[];
@@ -122,7 +138,11 @@ static BOOL ChatProviderIsDefaultRow(NSDictionary* agent, NSString* defaultId) {
 }
 
 - (void)applyChatButtonStyle:(NSString*)style title:(NSString*)title enabled:(BOOL)enabled toButton:(NSButton*)button {
-  if ([style isEqualToString:@"menu"]) {
+  NSString* requestedStyle = style ?: @"";
+  BOOL forcedSecondary = ChatProviderButtonTitlePrefersSecondaryStyle(title);
+  NSString* buttonStyle = forcedSecondary ? @"secondary" : requestedStyle;
+
+  if ([buttonStyle isEqualToString:@"menu"]) {
     button.title = @"\u22EF";
     button.enabled = YES;
     button.bordered = NO;
@@ -133,6 +153,13 @@ static BOOL ChatProviderIsDefaultRow(NSDictionary* agent, NSString* defaultId) {
       button.bezelColor = nil;
       button.contentTintColor = HexColor(0x7B7575);
     }
+    if (ChatProviderButtonDebugLoggingEnabled()) {
+      NSLog(@"[macos-settings:provider-buttons] apply title=%@ requestedStyle=%@ resolvedStyle=%@ forcedSecondary=%@ enabled=yes menu=yes",
+            title ?: @"",
+            requestedStyle,
+            buttonStyle,
+            forcedSecondary ? @"yes" : @"no");
+    }
     return;
   }
 
@@ -142,19 +169,49 @@ static BOOL ChatProviderIsDefaultRow(NSDictionary* agent, NSString* defaultId) {
   button.bezelStyle = NSBezelStyleRounded;
   button.action = @selector(performNativeRowAction:);
   button.font =
-    [style isEqualToString:@"secondary"]
+    [buttonStyle isEqualToString:@"secondary"]
       ? [NSFont systemFontOfSize:13]
       : [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
   button.controlSize = NSControlSizeRegular;
 
   if (@available(macOS 11.0, *)) {
-    if ([style isEqualToString:@"secondary"]) {
+    if ([buttonStyle isEqualToString:@"secondary"]) {
       button.bezelColor = nil;
       button.contentTintColor = enabled ? nil : HexColor(0x7B7474);
+      if (!enabled) {
+        SettingsApplyButtonTitleColor(button, HexColor(0x7B7474));
+      }
     } else {
       button.bezelColor = [NSColor systemBlueColor];
       button.contentTintColor = [NSColor whiteColor];
+      SettingsApplyButtonTitleColor(button, [NSColor whiteColor]);
     }
+  } else if (![buttonStyle isEqualToString:@"secondary"]) {
+    SettingsApplyButtonTitleColor(button, [NSColor whiteColor]);
+  }
+
+  if (ChatProviderButtonDebugLoggingEnabled()) {
+    id bezelColor = @"unavailable";
+    id contentTintColor = @"unavailable";
+    if (@available(macOS 11.0, *)) {
+      bezelColor = button.bezelColor ?: @"nil";
+      contentTintColor = button.contentTintColor ?: @"nil";
+    }
+    id attributedTitleColor = @"nil";
+    if (button.attributedTitle.length > 0) {
+      attributedTitleColor = [button.attributedTitle attribute:NSForegroundColorAttributeName
+                                                        atIndex:0
+                                                 effectiveRange:nil] ?: @"nil";
+    }
+    NSLog(@"[macos-settings:provider-buttons] apply title=%@ requestedStyle=%@ resolvedStyle=%@ forcedSecondary=%@ enabled=%@ bezelColor=%@ contentTintColor=%@ attributedTitleColor=%@",
+          title ?: @"",
+          requestedStyle,
+          buttonStyle,
+          forcedSecondary ? @"yes" : @"no",
+          enabled ? @"yes" : @"no",
+          bezelColor,
+          contentTintColor,
+          attributedTitleColor);
   }
 }
 
@@ -496,6 +553,7 @@ static BOOL ChatProviderIsDefaultRow(NSDictionary* agent, NSString* defaultId) {
   NSString* buttonLabel = NativeString(DictionaryValue(agent, @"buttonLabel"), ChatProviderIsConnected(agent) ? @"" : @"Connect");
   NSString* buttonAccessoryLabel = NativeString(DictionaryValue(agent, @"buttonAccessoryLabel"), @"");
   NSDictionary* buttonAccessoryPayload = NativeDictionary(DictionaryValue(agent, @"buttonAccessoryActionPayload"));
+  NSDictionary* actionPayload = ActionPayloadForRow(agent);
   if (ChatProviderIsConnecting(agent)) {
     if (buttonAccessoryLabel.length == 0) {
       buttonAccessoryLabel = @"Cancel";
@@ -513,12 +571,26 @@ static BOOL ChatProviderIsDefaultRow(NSDictionary* agent, NSString* defaultId) {
   NSString* buttonStyle = NativeString(DictionaryValue(agent, @"buttonStyle"), ChatProviderIsConnected(agent) ? @"menu" : @"primary");
   id buttonEnabledValue = DictionaryValue(agent, @"buttonEnabled");
   BOOL buttonEnabled = [buttonEnabledValue respondsToSelector:@selector(boolValue)] ? [buttonEnabledValue boolValue] : YES;
+  if (ChatProviderButtonDebugLoggingEnabled()) {
+    NSLog(@"[macos-settings:provider-buttons] detail agent=%@ label=%@ status=%@ credentialSource=%@ credentialType=%@ buttonLabel=%@ snapshotStyle=%@ enabled=%@ actionType=%@ actionTarget=%@ actionAgent=%@",
+          agentId,
+          NativeString(DictionaryValue(agent, @"label"), @""),
+          ChatProviderStatus(agent),
+          NativeString(DictionaryValue(agent, @"credentialSource"), @""),
+          NativeString(DictionaryValue(agent, @"credentialType"), @""),
+          buttonLabel,
+          buttonStyle,
+          buttonEnabled ? @"yes" : @"no",
+          NativeString(DictionaryValue(actionPayload, @"type"), @""),
+          NativeString(DictionaryValue(actionPayload, @"target"), @""),
+          NativeString(DictionaryValue(actionPayload, @"agent"), @""));
+  }
   NSButton* actionButton = [NSButton buttonWithTitle:@"" target:self action:nil];
   CGFloat actionWidth = buttonLabel.length > 12 ? 136.0 : ([buttonLabel isEqualToString:@"Disconnect"] ? 112.0 : 96.0);
   CGFloat actionX = frame.size.width - actionWidth - 8.0;
   actionButton.frame = NSMakeRect(actionX, 8.0, actionWidth, 30);
   [self applyChatButtonStyle:buttonStyle title:buttonLabel enabled:buttonEnabled toButton:actionButton];
-  objc_setAssociatedObject(actionButton, kActionPayloadKey, ActionPayloadForRow(agent), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  objc_setAssociatedObject(actionButton, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   [detailFooter addSubview:actionButton];
 
   if (buttonAccessoryLabel.length > 0 && buttonAccessoryPayload) {
