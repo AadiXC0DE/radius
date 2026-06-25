@@ -5079,6 +5079,32 @@ html, body, #app {
   padding-right: var(--tabs-sidebar-group-tab-right-inset);
 }
 
+.tabs-sidebar__group-row--empty {
+  display: flex;
+  height: var(--sidebar-grouped-row-height);
+  align-items: center;
+  padding-left: 40px;
+  padding-right: var(--tabs-sidebar-group-tab-right-inset);
+  color: color-mix(in srgb, var(--theme-fg-secondary) 72%, transparent);
+  pointer-events: none;
+}
+
+.tabs-sidebar__group-empty-label {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  align-items: center;
+  overflow: hidden;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--window-c-tab-hover-bg) 58%, transparent);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tabs-sidebar__group-spacer {
   flex: 0 0 4px;
   height: 4px;

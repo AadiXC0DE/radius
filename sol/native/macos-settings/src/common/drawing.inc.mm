@@ -30,6 +30,20 @@ static void AdjustTrailingReturnGlyphForButton(NSButton* button, CGFloat baselin
   (void)baselineOffset;
 }
 
+static void SettingsApplyButtonTitleColor(NSButton* button, NSColor* color) {
+  if (!button || !color) return;
+
+  NSString* title = button.title ?: @"";
+  NSFont* font = button.font ?: [NSFont systemFontOfSize:[NSFont systemFontSize]];
+  NSDictionary* attributes = @{
+    NSFontAttributeName : font,
+    NSForegroundColorAttributeName : color,
+  };
+  NSAttributedString* attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:attributes];
+  button.attributedTitle = attributedTitle;
+  button.attributedAlternateTitle = attributedTitle;
+}
+
 static BOOL SettingsAppearanceIsDark(NSAppearance* appearance) {
   NSAppearance* resolvedAppearance = appearance ?: NSApp.effectiveAppearance;
   NSArray<NSAppearanceName>* matches = @[ NSAppearanceNameDarkAqua, NSAppearanceNameAqua ];

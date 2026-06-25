@@ -38,6 +38,10 @@ const workOSAuthSource = readFileSync(
   join(process.cwd(), 'src/main/lib/workos-auth/auth.ts'),
   'utf8',
 )
+const secureJsonStoreSource = readFileSync(
+  join(process.cwd(), 'src/main/lib/storage/secure-json-store.ts'),
+  'utf8',
+)
 const mainProcessSource = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
 const workOSContractsSource = readFileSync(
   join(process.cwd(), 'src/shared/workos-auth/contracts.ts'),
@@ -244,9 +248,13 @@ test('WorkOS auth state remains reported by native settings', () => {
   assert.match(settingsSnapshotSource, /actionPayload: \{ type: 'connect-workos-auth', screenHint: 'sign-in' \}/)
 })
 
-test('WorkOS auth session persists in electron-store without Electron safeStorage', () => {
-  assert.match(workOSAuthSource, /import Store from 'electron-store'/)
-  assert.match(workOSAuthSource, /new Store<WorkOSAuthStoreSchema>\(\{[\s\S]*name: 'workos-auth-session'/)
+test('WorkOS auth session persists in SecureJsonStore without Electron safeStorage', () => {
+  assert.match(workOSAuthSource, /import \{ SecureJsonStore \} from '\.\.\/storage\/secure-json-store'/)
+  assert.match(
+    workOSAuthSource,
+    /new SecureJsonStore<WorkOSAuthStoreSchema>\(\{[\s\S]*fileName: 'workos-auth-session\.json'[\s\S]*validate: isWorkOSAuthStoreSchema/,
+  )
+  assert.doesNotMatch(workOSAuthSource, /import Store from 'electron-store'/)
   assert.doesNotMatch(workOSAuthSource, /safeStorage/)
   assert.doesNotMatch(workOSAuthSource, /encryptionKey/)
   assert.doesNotMatch(workOSAuthSource, /Sol Safe Storage/)
@@ -283,7 +291,7 @@ test('WorkOS sign-out clears local state without opening an external logout erro
   assert.match(workOSMainSource, /async function signOutWorkOSBrowserSession/)
   assert.match(workOSMainSource, /fetch\(url, \{[\s\S]*redirect: 'manual'/)
   assert.match(workOSMainSource, /await signOutWorkOSBrowserSession\(sessionId\)/)
-  assert.match(workOSMainSource, /clearSession\(\)[\s\S]*await emitWorkOSAuthChanged\(\)/)
+  assert.match(workOSMainSource, /await clearSession\(\)[\s\S]*await emitWorkOSAuthChanged\(\)/)
   assert.doesNotMatch(workOSMainSource, /shell\.openExternal\(getLogoutUrl\(sessionId\)\)/)
 })
 
@@ -329,7 +337,17 @@ test('GitHub OAuth opens the system browser by default so saved Google credentia
   assert.match(workOSMainSource, /callback-url:open-url-received/)
   assert.match(mainProcessSource, /app\.on\('open-url'[\s\S]{0,160}isWorkOSAuthCallbackUrl\(url\)/)
   assert.match(mainProcessSource, /extractWorkOSAuthCallbackUrlsFromArgv\(process\.argv\)/)
-  assert.match(workOSAuthSource, /store\.set\('pkce'[\s\S]*provider,[\s\S]*loginHint[\s\S]*providerRetryCount/)
+  assert.match(
+    workOSAuthSource,
+    /await updateWorkOSAuthStore\(\(current\) => \(\{[\s\S]*pkce: \{[\s\S]*provider,[\s\S]*loginHint[\s\S]*providerRetryCount/,
+  )
+  assert.match(workOSAuthSource, /new SecureJsonStore<WorkOSAuthStoreSchema>/)
+  assert.doesNotMatch(workOSAuthSource, /safeStorage/)
+  assert.doesNotMatch(workOSAuthSource, /electron-store/)
+  assert.match(secureJsonStoreSource, /safeStorage\.encryptStringAsync/)
+  assert.match(secureJsonStoreSource, /safeStorage\.decryptStringAsync/)
+  assert.doesNotMatch(secureJsonStoreSource, /safeStorage\.encryptString\(/)
+  assert.doesNotMatch(secureJsonStoreSource, /safeStorage\.decryptString\(/)
   assert.match(workOSAuthSource, /workos\.userManagement\.getAuthorizationUrl\(\{[\s\S]*provider,[\s\S]*state,/)
   assert.doesNotMatch(workOSAuthSource, /prompt/)
   assert.match(workOSAuthSource, /expectedAuthenticationMethod/)

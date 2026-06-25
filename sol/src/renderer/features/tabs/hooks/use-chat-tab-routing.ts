@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { flushSync } from 'react-dom'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import {
   useBrowserShellChatHost,
@@ -217,12 +218,47 @@ export function useChatTabRouting(
         persistenceRootPath: extras?.persistenceRootPath,
         label: DEFAULT_CHAT_CHROME_TITLE,
       }
-      const identity = options.forceNewConversation && !options.chatId
-        ? createConversation(request)
-        : openConversationForSurface({
-            ...request,
-            conversationId: options.chatId,
-          })
+      let identity: ReturnType<typeof createConversation> | null = null
+
+      const commitConversationSelection = () => {
+        identity = options.forceNewConversation && !options.chatId
+          ? createConversation(request)
+          : openConversationForSurface({
+              ...request,
+              conversationId: options.chatId,
+            })
+        selectConversationForTab({
+          ...request,
+          conversationId: identity.conversation.id,
+        })
+        const runtimeSelection = normalizeChatTabRuntime(options.runtime)
+        if (runtimeSelection) {
+          setRuntimeSelection(identity.conversation.id, runtimeSelection)
+        }
+        if (normalizedSeed) {
+          setPendingSeedForBrowserTab(
+            browserTabId,
+            normalizedSeed,
+            options.seedMentionContexts,
+            options.seedHtmlContent,
+            options.seedImageAttachments,
+          )
+        }
+      }
+
+      // Same-document Sol Core chat navigation dispatches
+      // `browser-shell:chat-route-replaced` immediately inside the mounted
+      // page. Flush the host-side conversation + pending seed state first so
+      // the page's follow-up `ready` command can resolve the new conversation
+      // and drain the seed in the same turn, including restored blank tabs that
+      // have no project attachment to cause a later host render.
+      if (options.transitionInPlace) {
+        flushSync(commitConversationSelection)
+      } else {
+        commitConversationSelection()
+      }
+
+      if (!identity) return null
       const chatUrl = buildSolCoreChatPageUrl(identity.conversation.id)
       logChatSendDebug('chat-routing:conversation-selected', {
         browserTabId,
@@ -232,24 +268,6 @@ export function useChatTabRouting(
         url: chatUrl,
         hasSeed: Boolean(normalizedSeed),
       })
-
-      selectConversationForTab({
-        ...request,
-        conversationId: identity.conversation.id,
-      })
-      const runtimeSelection = normalizeChatTabRuntime(options.runtime)
-      if (runtimeSelection) {
-        setRuntimeSelection(identity.conversation.id, runtimeSelection)
-      }
-      if (normalizedSeed) {
-        setPendingSeedForBrowserTab(
-          browserTabId,
-          normalizedSeed,
-          options.seedMentionContexts,
-          options.seedHtmlContent,
-          options.seedImageAttachments,
-        )
-      }
 
       const loadedUrl = options.transitionInPlace
         ? await runtime.replaceAddressInPlace(chatUrl, {

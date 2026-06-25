@@ -16,6 +16,15 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
   const devScript = packageJson.scripts?.dev ?? ''
   const builderConfig = await readFile(join(solRoot, 'electron-builder.yml'), 'utf8')
   const makefile = await readFile(join(solRoot, '..', 'Makefile'), 'utf8')
+  const electronForkRoot = join(solRoot, '..', 'electron-dev', 'src', 'electron')
+  const electronBrowserMainParts = await readFile(
+    join(electronForkRoot, 'shell/browser/electron_browser_main_parts.cc'),
+    'utf8',
+  )
+  const browserProcessImpl = await readFile(
+    join(electronForkRoot, 'shell/browser/browser_process_impl.cc'),
+    'utf8',
+  )
 
   assert.match(
     devScript,
@@ -41,8 +50,8 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
   )
   assert.match(
     makefile,
-    /ELECTRON_OS_CRYPT_APP_NAME="Sol"/,
-    'local Electron.app launches should pin the macOS OSCrypt Keychain identity to Sol before app.setName runs',
+    /ELECTRON_OS_CRYPT_APP_NAME="Sol Dev"/,
+    'local Electron.app launches should use a dev-only macOS OSCrypt Keychain identity',
   )
   assert.match(
     builderConfig,
@@ -53,6 +62,21 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
     builderConfig,
     /ELECTRON_OS_CRYPT_APP_NAME: "Sol"/,
     'packaged launches should pin Chromium OSCrypt to the Sol keychain identity',
+  )
+  assert.match(
+    electronBrowserMainParts,
+    /trimmed_env_app_name == kSolOSCryptAppName[\s\S]*bundle_app_name == kSolOSCryptAppName[\s\S]*return kSolOSCryptAppName[\s\S]*return kSolDevOSCryptAppName/,
+    'the Electron fork should only honor the production Sol OSCrypt identity for a bundled Sol.app',
+  )
+  assert.match(
+    electronBrowserMainParts,
+    /fallback_app_name == kSolOSCryptAppName\)[\s\S]*return kSolDevOSCryptAppName/,
+    'unbranded local Electron.app launches should not fall back to the production Sol Keychain item',
+  )
+  assert.match(
+    browserProcessImpl,
+    /os_crypt_async_->GetInstance\(base::BindOnce\([\s\S]*OSCrypt\.AsyncInitialization\.Time/,
+    'Electron should prewarm OSCrypt providers at startup like Chrome',
   )
 })
 
@@ -112,6 +136,30 @@ test('Sol omnibox search metadata does not access macOS Safe Storage', async () 
     encryptorImpl,
     /if \(!allow_os_crypt_sync_fallback_\) \{\s*return false;\s*\}/,
     'non-secret encryptors should report crypto unavailable without falling through to OSCrypt availability checks',
+  )
+})
+
+test('Sol repairs corrupted built-in native search engine rows before omnibox use', async () => {
+  const electronForkRoot = join(solRoot, '..', 'electron-dev', 'src', 'electron')
+  const searchEngineService = await readFile(
+    join(electronForkRoot, 'shell/browser/search/electron_search_engine_service.cc'),
+    'utf8',
+  )
+
+  assert.match(
+    searchEngineService,
+    /void ElectronSearchEngineService::OnTemplateURLServiceLoaded\(\)[\s\S]*RepairBuiltinSearchEngines\(\);[\s\S]*RepairStarterPackEngines\(\)/,
+    'built-in search engines should be repaired as soon as Chromium TemplateURLService loads',
+  )
+  assert.match(
+    searchEngineService,
+    /TemplateURLMatchesBuiltinRecord[\s\S]*template_url\.url\(\) == SearchUrlToTemplateUrl\(\*url\)[\s\S]*template_url\.suggestions_url\(\)/,
+    'repair should verify canonical URL and suggestion templates, not just keyword labels',
+  )
+  assert.doesNotMatch(
+    searchEngineService,
+    /RepairPrepopulatedGoogleEngine|IsGoogleSearchEngineTemplateCorrupted/,
+    'repair must cover DuckDuckGo and Bing too, not only the Google prepopulate row',
   )
 })
 

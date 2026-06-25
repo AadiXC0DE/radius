@@ -31,7 +31,10 @@ import {
   type TabSlotEntry,
 } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import { filterStandalonePinnedTabSlotEntries } from '@renderer/features/tabs/lib/pinned-tab-slot-entries'
-import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
+import {
+  isProjectFolderTabGroup,
+  type TabGroup,
+} from '@renderer/features/tabs/groups/tab-groups'
 import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
 import type { SidebarHoverInsertionState } from '@renderer/features/tabs/lib/sidebar-hover-insertion'
 
@@ -224,7 +227,7 @@ export function useSidebarLayoutState({
         ...group,
         tabIds: group.tabIds.filter((tabId) => tabId !== pinningPreviewTabId),
       }))
-      .filter((group) => group.tabIds.length > 0)
+      .filter((group) => group.tabIds.length > 0 || isProjectFolderTabGroup(group))
   }, [normalTabGroups, pinningPreviewTabId, pinningPreviewTabIsGrouped, renderPendingGroupDrop])
 
   const projectedTabGroups = useMemo(() => {
@@ -237,7 +240,7 @@ export function useSidebarLayoutState({
         ...group,
         tabIds: group.tabIds.filter((tabId) => tabId !== pinningPreviewTabId),
       }))
-      .filter((group) => group.tabIds.length > 0)
+      .filter((group) => group.tabIds.length > 0 || isProjectFolderTabGroup(group))
   }, [normalTabGroups, pendingGroupDrop, pinningPreviewTabId, pinningPreviewTabIsGrouped])
 
   const sourceGroupBelongsToNormalLayout =

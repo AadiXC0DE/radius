@@ -469,7 +469,7 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
 
 - (void)controlTextDidChange:(NSNotification*)notification {
   if (self.suppressChangeEvent) return;
-  [self updateValue:self.searchField.stringValue matchCount:0 active:0];
+  [self updateValue:self.searchField.stringValue matchCount:-1 active:-1];
   if (self.onEvent) self.onEvent(@"query-changed", self.searchField.stringValue ?: @"");
 }
 
@@ -486,8 +486,8 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
 }
 
 - (void)updateValue:(NSString*)value matchCount:(NSInteger)matchCount active:(NSInteger)active {
-  self.matchCount = MAX(0, matchCount);
-  self.activeMatchOrdinal = MAX(0, active);
+  self.matchCount = matchCount;
+  self.activeMatchOrdinal = active;
   self.suppressChangeEvent = YES;
   if (value && ![self.searchField.stringValue isEqualToString:value]) {
     self.searchField.stringValue = value;
@@ -495,12 +495,13 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
   self.suppressChangeEvent = NO;
 
   BOOL hasValue = self.searchField.stringValue.length > 0;
+  BOOL hasKnownResult = self.matchCount >= 0 && self.activeMatchOrdinal >= 0;
   self.searchField.frame = hasValue ? NSMakeRect(32, 6, 128, 20)
                                     : NSMakeRect(32, 6, 232, 20);
-  self.countLabel.hidden = !hasValue;
+  self.countLabel.hidden = !hasValue || !hasKnownResult;
   self.previousButton.hidden = !hasValue;
   self.nextButton.hidden = !hasValue;
-  if (!hasValue) {
+  if (!hasValue || !hasKnownResult) {
     self.countLabel.stringValue = @"";
   } else if (self.matchCount > 0) {
     self.countLabel.stringValue =
@@ -510,8 +511,10 @@ NSString* SerializeEvent(NSString* sessionId, NSString* action, NSString* value)
   } else {
     self.countLabel.stringValue = @"0/0";
   }
-  self.previousButton.enabled = hasValue && self.matchCount > 0;
-  self.nextButton.enabled = hasValue && self.matchCount > 0;
+  self.previousButton.enabled =
+      hasValue && hasKnownResult && self.matchCount > 0;
+  self.nextButton.enabled =
+      hasValue && hasKnownResult && self.matchCount > 0;
 }
 
 @end
@@ -608,12 +611,18 @@ bool UpdateImpl(NSString* sessionId, NSDictionary* payload) {
   }
 
   NSString* value = StringFromPayload(payload, @"value", nil);
-  NSInteger matchCount = IntegerFromPayload(payload, @"matchCount", -1);
-  NSInteger active = IntegerFromPayload(payload, @"activeMatchOrdinal", -1);
-  if (value || matchCount >= 0 || active >= 0) {
+  BOOL hasMatchCount = [payload[@"matchCount"] respondsToSelector:@selector(integerValue)];
+  BOOL hasActiveMatch = [payload[@"activeMatchOrdinal"] respondsToSelector:@selector(integerValue)];
+  NSInteger matchCount = hasMatchCount
+      ? IntegerFromPayload(payload, @"matchCount", -1)
+      : session.content.matchCount;
+  NSInteger active = hasActiveMatch
+      ? IntegerFromPayload(payload, @"activeMatchOrdinal", -1)
+      : session.content.activeMatchOrdinal;
+  if (value || hasMatchCount || hasActiveMatch) {
     [session.content updateValue:value ?: session.content.searchField.stringValue
-                      matchCount:MAX(0, matchCount)
-                          active:MAX(0, active)];
+                      matchCount:matchCount
+                          active:active];
   }
   return true;
 }

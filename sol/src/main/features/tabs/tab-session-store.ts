@@ -111,6 +111,22 @@ function writeProfileSnapshotFile(filePath: string, snapshot: BrowserShellProfil
   writeJsonAtomic(filePath, snapshot)
 }
 
+type ProfileSnapshotFileRead = {
+  filePath: string
+  index: number
+  snapshot: BrowserShellProfileTabSessionSnapshot
+}
+
+function canWriteProfileSnapshotToNative(
+  snapshot: BrowserShellProfileTabSessionSnapshot,
+): boolean {
+  return snapshot.windows.every((window) => window.tabs.length > 0)
+}
+
+function canWriteWindowSnapshotToNative(snapshot: BrowserShellTabSessionSnapshot): boolean {
+  return snapshot.tabs.length > 0
+}
+
 function readNativeProfileSnapshot(profileId: string | null): BrowserShellProfileTabSessionSnapshot | null {
   const browserSession = profileSessionFor(profileId)
   if (typeof browserSession?.getBrowserTabSession !== 'function') return null
@@ -171,6 +187,22 @@ function readNativeStartupWindows(profileId: string | null): BrowserShellProfile
   }
 }
 
+function readProfileSnapshotFile(profileId: string | null): ProfileSnapshotFileRead | null {
+  const paths = sessionPathsFor(profileId)
+  for (const [index, filePath] of paths.entries()) {
+    if (!existsSync(filePath)) continue
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+      const snapshot = normalizeProfileSnapshot(parsed)
+      return snapshot ? { filePath, index, snapshot } : null
+    } catch (error) {
+      console.warn('[browser-shell] failed to load tab session snapshot', error)
+      return null
+    }
+  }
+  return null
+}
+
 function writeProfileSnapshot(
   profileId: string | null,
   snapshot: BrowserShellProfileTabSessionSnapshot,
@@ -178,12 +210,21 @@ function writeProfileSnapshot(
   const normalized = normalizeProfileSnapshot(snapshot)
   if (!normalized) return false
   const browserSession = profileSessionFor(profileId)
-  if (typeof browserSession?.setBrowserTabSession === 'function') {
+  const canWriteNative = canWriteProfileSnapshotToNative(normalized)
+  if (
+    canWriteNative &&
+    typeof browserSession?.setBrowserTabSession === 'function'
+  ) {
+    let wroteNative = false
     try {
       browserSession.setBrowserTabSession(normalized)
-      return true
+      wroteNative = true
     } catch (error) {
       console.warn('[browser-shell] failed to save native browser tab session snapshot', error)
+    }
+    if (wroteNative) {
+      writeProfileSnapshotFile(sessionPathsFor(profileId)[0], normalized)
+      return true
     }
   }
   writeProfileSnapshotFile(sessionPathsFor(profileId)[0], normalized)
@@ -239,19 +280,8 @@ function writeProfileWindowSnapshot(
     ...(snapshot.window ? { window: snapshot.window } : {}),
   }
   const browserSession = profileSessionFor(profileId)
-  if (typeof browserSession?.setBrowserTabSessionWindow === 'function') {
-    try {
-      browserSession.setBrowserTabSessionWindow(windowSnapshot, {
-        active: options.active,
-        maxWindows: MAX_WINDOWS,
-        updatedAt,
-      })
-      return true
-    } catch (error) {
-      console.warn('[browser-shell] failed to save native browser tab session window', error)
-    }
-  }
-  const profileSnapshot = upsertProfileWindowSession(
+  const canWriteNative = canWriteWindowSnapshotToNative(snapshot)
+  const profileSnapshotForFile = upsertProfileWindowSession(
     readProfileSnapshot(profileId),
     windowSessionId,
     snapshot,
@@ -261,32 +291,45 @@ function writeProfileWindowSnapshot(
       updatedAt,
     },
   )
-  return writeProfileSnapshot(profileId, profileSnapshot)
+  if (
+    canWriteNative &&
+    typeof browserSession?.setBrowserTabSessionWindow === 'function'
+  ) {
+    let wroteNative = false
+    try {
+      browserSession.setBrowserTabSessionWindow(windowSnapshot, {
+        active: options.active,
+        maxWindows: MAX_WINDOWS,
+        updatedAt,
+      })
+      wroteNative = true
+    } catch (error) {
+      console.warn('[browser-shell] failed to save native browser tab session window', error)
+    }
+    if (wroteNative) {
+      writeProfileSnapshotFile(sessionPathsFor(profileId)[0], profileSnapshotForFile)
+      return true
+    }
+  }
+  return writeProfileSnapshot(profileId, profileSnapshotForFile)
 }
 
 function readProfileSnapshot(profileId: string | null): BrowserShellProfileTabSessionSnapshot | null {
   const nativeSnapshot = readNativeProfileSnapshot(profileId)
-  if (nativeSnapshot) return nativeSnapshot
+  const fileRead = readProfileSnapshotFile(profileId)
+  if (nativeSnapshot) {
+    return nativeSnapshot
+  }
 
-  const paths = sessionPathsFor(profileId)
-  for (const [index, filePath] of paths.entries()) {
-    if (!existsSync(filePath)) continue
+  if (fileRead) {
     try {
-      const snapshot = normalizeProfileSnapshot(JSON.parse(readFileSync(filePath, 'utf8')))
-      if (snapshot) {
-        try {
-          if (index > 0 || typeof profileSessionFor(profileId)?.setBrowserTabSession === 'function') {
-            writeProfileSnapshot(profileId, snapshot)
-          }
-        } catch (error) {
-          console.warn('[browser-shell] failed to migrate tab session snapshot', error)
-        }
+      if (fileRead.index > 0 || typeof profileSessionFor(profileId)?.setBrowserTabSession === 'function') {
+        writeProfileSnapshot(profileId, fileRead.snapshot)
       }
-      return snapshot
     } catch (error) {
-      console.warn('[browser-shell] failed to load tab session snapshot', error)
-      return null
+      console.warn('[browser-shell] failed to migrate tab session snapshot', error)
     }
+    return fileRead.snapshot
   }
   return null
 }
@@ -295,9 +338,10 @@ export function readTabSessionSnapshot(
   profileId: string | null,
   windowSessionId?: string | null,
 ): BrowserShellTabSessionSnapshot | null {
+  const profileSnapshot = readProfileSnapshot(profileId)
   const nativeWindowSnapshot = readNativeWindowSnapshot(profileId, windowSessionId)
   if (nativeWindowSnapshot) return nativeWindowSnapshot
-  return tabSessionSnapshotForProfileWindow(readProfileSnapshot(profileId), windowSessionId)
+  return tabSessionSnapshotForProfileWindow(profileSnapshot, windowSessionId)
 }
 
 export function readTabSessionWindowState(
@@ -308,10 +352,10 @@ export function readTabSessionWindowState(
 }
 
 export function readTabSessionWindows(profileId: string | null): BrowserShellProfileWindowSession[] {
+  const profileSnapshot = readProfileSnapshot(profileId)
   const nativeWindows = readNativeStartupWindows(profileId)
   if (nativeWindows) return nativeWindows
 
-  const profileSnapshot = readProfileSnapshot(profileId)
   if (!profileSnapshot) return []
   return orderBrowserShellProfileWindowsForStartup(
     profileSnapshot.windows,

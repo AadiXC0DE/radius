@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto'
 
 import { createWorkOS } from '@workos-inc/node'
-import Store from 'electron-store'
 
 import type {
   BrowserShellWorkOSAuthOAuthProvider,
@@ -17,8 +16,10 @@ import {
   validateWorkOSAuthCallbackState,
 } from './callback-url'
 import { WORKOS_AUTH_REDIRECT_URI } from './protocol'
+import { SecureJsonStore } from '../storage/secure-json-store'
 import type {
   AccessTokenPayload,
+  StoredWorkOSAuthPkce,
   StoredWorkOSAuthSession,
   BrowserShellWorkOSAuthBackendResponse,
   WorkOSAuthCallbackResult,
@@ -59,12 +60,58 @@ const AUTH_LOG_PREFIX = '[browser-shell:workos-auth]'
 const MAX_PROVIDER_MISMATCH_RETRIES = 1
 
 const workos = createWorkOS({ clientId: CLIENT_ID })
-const store = new Store<WorkOSAuthStoreSchema>({
-  name: 'workos-auth-session',
-  defaults: { session: null, pkce: null },
+const workOSAuthStore = new SecureJsonStore<WorkOSAuthStoreSchema>({
+  fileName: 'workos-auth-session.json',
+  validate: isWorkOSAuthStoreSchema,
 })
 
 let inflightRefresh: Promise<BrowserShellWorkOSAuthSession> | null = null
+
+function emptyWorkOSAuthStore(): WorkOSAuthStoreSchema {
+  return { session: null, pkce: null }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isStoredWorkOSAuthSession(value: unknown): value is StoredWorkOSAuthSession {
+  return isRecord(value)
+    && typeof value.accessToken === 'string'
+    && typeof value.refreshToken === 'string'
+    && isRecord(value.user)
+    && typeof value.sessionId === 'string'
+    && typeof value.expiresAt === 'number'
+}
+
+function isStoredWorkOSAuthPkce(value: unknown): value is StoredWorkOSAuthPkce {
+  if (!isRecord(value)) return false
+  if (typeof value.codeVerifier !== 'string') return false
+  if (typeof value.state !== 'string') return false
+  if (typeof value.expiresAt !== 'number') return false
+  if (value.provider !== undefined && typeof value.provider !== 'string') return false
+  if (value.loginHint !== undefined && typeof value.loginHint !== 'string') return false
+  if (value.providerRetryCount !== undefined && typeof value.providerRetryCount !== 'number') return false
+  return true
+}
+
+function isWorkOSAuthStoreSchema(value: unknown): value is WorkOSAuthStoreSchema {
+  if (!isRecord(value)) return false
+  return (value.session === null || isStoredWorkOSAuthSession(value.session))
+    && (value.pkce === null || isStoredWorkOSAuthPkce(value.pkce))
+}
+
+async function loadWorkOSAuthStore(): Promise<WorkOSAuthStoreSchema> {
+  return (await workOSAuthStore.load()) ?? emptyWorkOSAuthStore()
+}
+
+async function updateWorkOSAuthStore(
+  updater: (current: WorkOSAuthStoreSchema) => WorkOSAuthStoreSchema,
+): Promise<WorkOSAuthStoreSchema> {
+  const next = updater(await loadWorkOSAuthStore())
+  await workOSAuthStore.save(next)
+  return next
+}
 
 function authDebug(event: string, detail: Record<string, unknown> = {}): void {
   if (!AUTH_DEBUG_ENABLED) return
@@ -159,8 +206,8 @@ function assertStoredSession(session: StoredWorkOSAuthSession): void {
   }
 }
 
-export function getSessionId(): string | null {
-  const session = store.get('session')
+export async function getSessionId(): Promise<string | null> {
+  const { session } = await loadWorkOSAuthStore()
   if (!session?.accessToken) return null
   assertStoredSession(session)
   return session.sessionId
@@ -199,9 +246,9 @@ function createStoredSession(
   }
 }
 
-function persistTokenResponse(
+async function persistTokenResponse(
   response: BrowserShellWorkOSAuthBackendResponse,
-): BrowserShellWorkOSAuthSession {
+): Promise<BrowserShellWorkOSAuthSession> {
   authDebug('token-response:received', {
     hasAccessToken: 'accessToken' in response && Boolean(response.accessToken),
     hasRefreshToken: 'refreshToken' in response && Boolean(response.refreshToken),
@@ -214,8 +261,11 @@ function persistTokenResponse(
   }
 
   const session = createStoredSession(response)
-  store.delete('pkce')
-  store.set('session', session)
+  await updateWorkOSAuthStore((current) => ({
+    ...current,
+    session,
+    pkce: null,
+  }))
   authDebug('session:persisted', {
     userId: session.user.id,
     sessionId: session.sessionId,
@@ -329,14 +379,17 @@ export async function getSignInUrl(request: WorkOSAuthSignInUrlRequest = {}): Pr
   const loginHint = request.loginHint?.trim()
   const screenHint = provider === 'authkit' ? request.screenHint : undefined
 
-  store.set('pkce', {
-    codeVerifier,
-    state,
-    expiresAt: Date.now() + PKCE_TTL_MS,
-    provider,
-    loginHint: loginHint || undefined,
-    providerRetryCount: request.providerRetryCount ?? 0,
-  })
+  await updateWorkOSAuthStore((current) => ({
+    ...current,
+    pkce: {
+      codeVerifier,
+      state,
+      expiresAt: Date.now() + PKCE_TTL_MS,
+      provider,
+      loginHint: loginHint || undefined,
+      providerRetryCount: request.providerRetryCount ?? 0,
+    },
+  }))
   authDebug('authorization-url:create', {
     provider,
     clientId: CLIENT_ID,
@@ -381,10 +434,10 @@ function shouldRetryProviderAfterAuthenticationMethodMismatch(
 }
 
 export async function handleCallback(code: string, state: string | null): Promise<BrowserShellWorkOSAuthSession> {
-  const pkce = store.get('pkce')
+  const { pkce } = await loadWorkOSAuthStore()
   if (!pkce) throw new Error('No PKCE state found')
   if (pkce.expiresAt < Date.now()) {
-    store.delete('pkce')
+    await updateWorkOSAuthStore((current) => ({ ...current, pkce: null }))
     throw new Error('PKCE expired')
   }
   const stateValidation = validateWorkOSAuthCallbackState(state, pkce.state)
@@ -511,7 +564,7 @@ async function refreshSession(session: StoredWorkOSAuthSession): Promise<Browser
 }
 
 export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
-  const session = store.get('session')
+  const { session } = await loadWorkOSAuthStore()
   if (!session?.accessToken) {
     authDebug('session:get', { authenticated: false })
     return toPublicSession(null)
@@ -539,7 +592,7 @@ export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
     return await inflightRefresh
   } catch (error) {
     authDebug('session:refresh-failed', describeAuthError(error))
-    clearSession()
+    await clearSession()
     return toPublicSession(null)
   }
 }
@@ -602,7 +655,7 @@ async function passwordAuth(
         error: 'Enter the verification code WorkOS sent to your email.',
       }
     }
-    return { success: true, session: persistTokenResponse(response) }
+    return { success: true, session: await persistTokenResponse(response) }
   } catch (error) {
     authDebug('password-auth:failed', {
       endpoint,
@@ -639,17 +692,16 @@ export async function verifyEmail(
       hasCode: Boolean(code),
     })
     const response = await postAuthJson('verify-email', { pendingAuthenticationToken, code })
-    return { success: true, session: persistTokenResponse(response) }
+    return { success: true, session: await persistTokenResponse(response) }
   } catch (error) {
     authDebug('verify-email:failed', describeAuthError(error))
     return classifyPasswordError(error)
   }
 }
 
-export function clearSession(): void {
+export async function clearSession(): Promise<void> {
   authDebug('session:clear')
-  store.delete('session')
-  store.delete('pkce')
+  await workOSAuthStore.clear()
 }
 
 export function getLogoutUrl(sessionId: string, returnTo?: string): string {

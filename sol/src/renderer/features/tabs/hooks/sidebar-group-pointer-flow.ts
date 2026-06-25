@@ -1005,6 +1005,7 @@ export function handleSidebarGroupPointerEnd(
     const releaseStage = groupDrag.dragStage
     const targetIndex = readGroupPlacementProjectionTargetIndex(groupDrag.placementProjection)
     const draggedTabIds = groupDrag.draggedTabIds
+    const draggedGroupAtRelease = context.tabGroups.find((group) => group.id === groupDrag.groupId)
     logSidebarDragDebugAlways('group-drag:release:start', {
       draggedTabIds,
       groupId: groupDrag.groupId,
@@ -1020,7 +1021,6 @@ export function handleSidebarGroupPointerEnd(
       pinnedGroupPreviewActive: groupDrag.pinnedGroupPreviewActive,
     })
     resetCollapsedGroupDragOpenDwell()
-    const draggedGroupAtRelease = context.tabGroups.find((group) => group.id === groupDrag.groupId)
     const shouldDeferPinnedGroupReorderPreviewClear =
       releaseStage === 'reordering' &&
       targetIndex !== null &&

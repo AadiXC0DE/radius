@@ -48,7 +48,10 @@ import {
   type TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
 import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
-import { isSidebarDragDebugEnabled, logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import {
+  isSidebarDragDebugEnabled,
+  logSidebarDragDebug,
+} from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 
 type SidebarDragGeometryCache = {
   groupRects: Map<string, SidebarScreenRect & { tabsY: number }>

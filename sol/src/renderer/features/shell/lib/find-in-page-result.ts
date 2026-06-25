@@ -14,7 +14,9 @@ export type FindCommandEventDetail = {
 export interface FoundInPageResult {
   activeMatchOrdinal?: number
   activeMatch?: number
+  activeOrdinal?: number
   active_match_ordinal?: number
+  final?: boolean
   finalUpdate?: boolean
   matches?: number
   matchCount?: number
@@ -26,6 +28,7 @@ export function getFoundInPageResult(event: Event): FoundInPageResult | null {
   const eventWithResult = event as Event & {
     activeMatch?: number
     activeMatchOrdinal?: number
+    activeOrdinal?: number
     active_match_ordinal?: number
     detail?: FoundInPageResult & { result?: FoundInPageResult }
     finalUpdate?: boolean
@@ -47,6 +50,15 @@ export function firstFiniteNumber(...values: unknown[]): number | null {
     if (typeof value === 'number' && Number.isFinite(value)) return value
   }
   return null
+}
+
+export function firstNonNegativeFiniteNumber(...values: unknown[]): number | null {
+  const value = firstFiniteNumber(...values)
+  return value !== null && value >= 0 ? value : null
+}
+
+export function getFoundInPageFinalUpdate(result: FoundInPageResult): boolean {
+  return result.finalUpdate === true || result.final === true
 }
 
 export function getViewportRect(element: HTMLElement | null) {
