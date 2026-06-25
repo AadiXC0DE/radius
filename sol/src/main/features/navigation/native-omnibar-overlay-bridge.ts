@@ -113,10 +113,12 @@ function parseSelectedSuggestion(value: unknown): OmnibarOverlaySelectedSuggesti
     candidate.actionIndex >= 0
       ? candidate.actionIndex
       : undefined
+  const tabSwitchConfirmed = candidate.tabSwitchConfirmed === true
   return {
     id,
     index: rawIndex,
     ...(actionIndex !== undefined ? { actionIndex } : {}),
+    ...(tabSwitchConfirmed ? { tabSwitchConfirmed } : {}),
     ...(requestId ? { requestId } : {}),
     ...(typeof candidate.url === 'string' ? { url: candidate.url } : {}),
     ...(typeof candidate.fillIntoEdit === 'string' ? { fillIntoEdit: candidate.fillIntoEdit } : {}),

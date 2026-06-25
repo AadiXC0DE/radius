@@ -855,7 +855,11 @@ export function buildSidebarTabGroupSlots<TabEntry>(
         const visibleTabCount =
           slot.kind === 'ungrouped-tab-slot' || slot.kind === 'group-tab-slot'
             ? 1
-            : slot.group.collapsed
+            : placeholderGroup.id !== slot.group.id &&
+              slot.group.tabIds.length === 0 &&
+              isProjectFolderTabGroup(slot.group)
+              ? 1
+              : slot.group.collapsed
               ? slot.tabs.length
               : 0
         if (targetOrderIndex <= orderIndex) {

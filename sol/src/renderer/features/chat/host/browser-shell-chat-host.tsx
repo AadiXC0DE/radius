@@ -14,7 +14,6 @@ import {
 import type { BrowserTabContext, ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type {
   BrowserShellBrowserViewContext,
-  BrowserShellChatMode,
   BrowserShellPermissionMode,
   BrowserShellRuntimeProvider as SharedBrowserShellRuntimeProvider,
   BrowserShellRuntimeSelection as SharedBrowserShellRuntimeSelection,
@@ -31,16 +30,13 @@ import {
   clampPiCodexSpeedForRuntimeModel,
 } from '@shared/pi/codex-models'
 import {
-  applyRuntimeProviderModelsFromSettingsPreferences,
   defaultModelForProvider,
-  isEnabledRuntimeProvider,
   modelForDefaultPiInferenceProvider,
+  normalizeBrowserShellRuntimeProvider,
+  resolveBrowserShellRuntimeSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
-import {
-  parsePiInferenceProviderId,
-  PI_DEFAULT_INFERENCE_PROVIDER_ID,
-  type PiInferenceProviderId,
-} from '@shared/pi/inference-providers'
+import type { PiInferenceProviderId } from '@shared/pi/inference-providers'
+import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTabFaviconStatus } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import type { TabFinderTargetState } from '@renderer/features/tabs/lib/tab-finder-target'
@@ -327,6 +323,7 @@ export type BrowserShellChatHostState = ChatConversationsState & {
  * single context value.
  */
 export type ChatHostStateSnapshot = BrowserShellChatHostState & {
+  defaultInferenceProvider: PiInferenceProviderId
   mode: ChatPanelMode
   pendingSeed: string | null
   pendingSeedMentionContexts: MentionContextDescriptor[]
@@ -485,64 +482,6 @@ declare global {
   }
 }
 
-const DEFAULT_RUNTIME: BrowserShellRuntimeSelection = {
-  provider: 'pi',
-  model: defaultModelForProvider('pi'),
-  intelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
-  speed: PI_CODEX_DEFAULT_SPEED,
-  agentExecutionMode: 'no-project-browsing',
-  permissionMode: 'default',
-  chatMode: 'agent',
-}
-
-function useDefaultInferenceProvider(): PiInferenceProviderId {
-  const [state, setState] = React.useState<{ provider: PiInferenceProviderId; revision: number }>({
-    provider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
-    revision: 0,
-  })
-
-  React.useEffect(() => {
-    let cancelled = false
-    const applyPreferences = (preferences: Record<string, unknown> | null | undefined): void => {
-      applyRuntimeProviderModelsFromSettingsPreferences(preferences)
-      const provider = parsePiInferenceProviderId(preferences?.defaultInferenceProvider)
-      setState((prev) => ({ provider, revision: prev.revision + 1 }))
-    }
-    void window.browserShell
-      .getSettingsPreferences()
-      .then((preferences) => {
-        if (cancelled) return
-        applyPreferences(preferences)
-      })
-      .catch(() => {
-        if (cancelled) return
-        setState((prev) => ({ provider: PI_DEFAULT_INFERENCE_PROVIDER_ID, revision: prev.revision + 1 }))
-      })
-
-    const unsubscribe = window.browserShell.onSettingsPreferencesUpdated((preferences) => {
-      applyPreferences(preferences)
-    })
-
-    return () => {
-      cancelled = true
-      unsubscribe()
-    }
-  }, [])
-
-  return state.provider
-}
-
-function normalizeRuntimeProvider(provider?: BrowserShellRuntimeProvider): BrowserShellRuntimeProvider {
-  return isEnabledRuntimeProvider(provider) ? provider : DEFAULT_RUNTIME.provider
-}
-
-function normalizeChatMode(
-  mode: BrowserShellChatMode | undefined,
-  provider: BrowserShellRuntimeProvider,
-): BrowserShellChatMode {
-  return mode === 'plan' && provider === 'pi' ? 'plan' : 'agent'
-}
-
 const ChatHostContext = React.createContext<BrowserShellChatHostContextValue | null>(null)
 const ChatHostStateContext = React.createContext<ChatHostStateSnapshot | null>(null)
 const ChatHostPanelStateContext = React.createContext<ChatHostPanelStateSnapshot | null>(null)
@@ -631,7 +570,7 @@ function removePendingSeedMaps(prev: PendingSeedMaps, browserTabId: number): Pen
 }
 
 const REDUCER_DEPS: ChatHostReducerDeps = {
-  normalizeRuntimeProvider,
+  normalizeRuntimeProvider: normalizeBrowserShellRuntimeProvider,
   defaultModelForProvider,
   defaultIntelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   defaultSpeed: PI_CODEX_DEFAULT_SPEED,
@@ -647,7 +586,7 @@ const REDUCER_DEPS: ChatHostReducerDeps = {
 
 export function BrowserShellChatHostProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = React.useState<BrowserShellChatHostState>(createInitialHostState)
-  const defaultInferenceProvider = useDefaultInferenceProvider()
+  const defaultInferenceProvider = useSettingsPreferencesSnapshot().defaultInferenceProvider
   // Normalize intelligence/speed against the model the UI actually resolves for the
   // default ('pi') runtime provider — which follows the default inference provider —
   // not the hardcoded pi default model. Done in a ref so dispatch stays stable.
@@ -724,21 +663,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   const getRuntimeSelection = React.useCallback((conversationId?: string | null): BrowserShellRuntimeSelection => {
     const patch = conversationId ? stateRef.current.runtimeByConversationId[conversationId] : undefined
-    const provider = patch?.provider && isEnabledRuntimeProvider(patch.provider)
-      ? patch.provider
-      : DEFAULT_RUNTIME.provider
-    const model = provider === 'pi'
-      ? modelForDefaultPiInferenceProvider(patch?.model, defaultInferenceProvider)
-      : patch?.model ?? defaultModelForProvider(provider)
-    return {
-      provider,
-      model,
-      intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(model, patch?.intelligenceLevel),
-      speed: clampPiCodexSpeedForRuntimeModel(model, patch?.speed),
-      agentExecutionMode: patch?.agentExecutionMode ?? DEFAULT_RUNTIME.agentExecutionMode,
-      permissionMode: patch?.permissionMode ?? DEFAULT_RUNTIME.permissionMode,
-      chatMode: normalizeChatMode(patch?.chatMode ?? DEFAULT_RUNTIME.chatMode, provider),
-    }
+    return resolveBrowserShellRuntimeSelection({ patch, defaultInferenceProvider })
   }, [defaultInferenceProvider])
 
   const dismissCurrentTabAttachment = React.useCallback((conversationId: string, browserTabId?: number | null) => {
@@ -2297,6 +2222,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   // when one of these fields changes.
   const stateSnapshot = React.useMemo<ChatHostStateSnapshot>(
     () => ({
+      defaultInferenceProvider,
       projectsById: state.projectsById,
       conversationsByScopeId: state.conversationsByScopeId,
       conversationHistoryByScopeId: state.conversationHistoryByScopeId,
@@ -2327,6 +2253,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     [
       activeChatContext,
       activeConversation,
+      defaultInferenceProvider,
       mode,
       pendingSeed,
       pendingSeedHtmlContent,

@@ -29,7 +29,6 @@ import {
 } from '@shared/internal-pages/newtab-commands'
 import {
   sendChatSurfaceAttachProject,
-  sendChatSurfaceOpenUrl,
   sendChatSurfaceOpenUrlInSplit,
   sendChatSurfaceRemoveProject,
   sendChatSurfaceSelectRecentProject,
@@ -84,6 +83,7 @@ import {
   buildPendingPermissionSurface,
   buildProviderConnectionStatus,
   buildUserMessageEntryRecords,
+  canSteerActiveAgentRuns,
   type UserMessageEntry,
 } from '@renderer/features/chat/components/chat-surface.helpers'
 import { useConversationSources } from '@renderer/features/chat/components/use-conversation-sources'
@@ -342,11 +342,14 @@ function createClientMessageId(): string {
 }
 
 function buildFallbackAgentRuns(messages: readonly ChatMessage[], isStreaming: boolean): AgentRunEntry[] {
+  let nextTurnIndex = 0
   let currentTurnIndex = -1
   const runs: AgentRunEntry[] = []
   messages.forEach((message, messageIndex) => {
     if (message.role === 'user') {
-      currentTurnIndex += 1
+      if (message.metadata?.delivery === 'steer') return
+      currentTurnIndex = nextTurnIndex
+      nextTurnIndex += 1
       return
     }
     if (message.role !== 'assistant') return
@@ -384,13 +387,18 @@ function pendingMessageToEntry(
   baseMessageIndex: number,
   baseTurnIndex: number,
 ): UserMessageEntry {
+  // An optimistic steer renders inline in the turn it steers (delivery + that
+  // turn's index/id), not as a brand-new top-level turn.
+  const isSteer = message.delivery === 'steer'
   return {
     key: message.clientMessageId,
-    turnIndex: baseTurnIndex + index,
+    turnIndex: isSteer ? message.turnIndex ?? Math.max(0, baseTurnIndex - 1) : baseTurnIndex + index,
+    ...(message.turnId ? { turnId: message.turnId } : {}),
     messageIndex: baseMessageIndex + index,
     text: message.htmlContent ?? message.displayText,
     htmlContent: message.htmlContent,
     contentAsHTML: Boolean(message.htmlContent),
+    ...(isSteer ? { delivery: 'steer' as const } : {}),
     providerId: message.providerId,
     modelId: message.modelId,
     sentAt: message.createdAt,
@@ -423,9 +431,42 @@ function getDocumentVisible(): boolean {
   return typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
 }
 
+function isChatPageForegroundForTranscript(
+  visibilityState: ChatPageVisibilityStatePayload | null,
+  hasHostBridge: boolean,
+): boolean {
+  if (!visibilityState) return !hasHostBridge && getDocumentVisible()
+
+  // `pageVisible` is native/compositor state and can lag a tab activation while
+  // the ContentView rebinds. Treat the active chat tab as foreground for
+  // transcript work so users never see hidden-tab agent placeholders flash in.
+  return visibilityState.pageVisible || visibilityState.active
+}
+
 function clearEditorContent(editor: BrowserShellChatEditorHandle | null): void {
   const richEditor = editor as BrowserShellRichEditorHandle | null
   richEditor?.commands?.setContent?.('', { emitUpdate: false })
+}
+
+function escapeEditorHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+}
+
+function editorHtmlFromText(value: string): string {
+  const blocks = value
+    .trim()
+    .split(/\n{2,}/)
+    .flatMap((block) => {
+      const trimmed = block.trim()
+      return trimmed ? [trimmed] : []
+    })
+  return blocks
+    .map((block) => `<p>${block.split(/\n/).map(escapeEditorHtml).join('<br>')}</p>`)
+    .join('')
 }
 
 function ChatInternalPage({ chatId }: { chatId: string | null }) {
@@ -434,6 +475,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const [showMissingChat, setShowMissingChat] = React.useState(false)
   const [pendingUserMessages, setPendingUserMessages] = React.useState<PendingUserMessage[]>([])
   const [queuedMessages, setQueuedMessages] = React.useState<QueuedComposerMessage[]>([])
+  const queuedMessageIdRef = React.useRef(0)
   const [dismissedErrorMessage, setDismissedErrorMessage] = React.useState<string | null>(null)
   const [profileColorHex, setProfileColorHex] = React.useState(DEFAULT_INTERNAL_CHAT_ACCENT)
   const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
@@ -538,6 +580,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     'terminal:close-tab': () => {
       terminalDockRef.current?.closeActiveTerminalTab()
     },
+    'terminal:interrupt-command': () => {
+      terminalDockRef.current?.interruptActiveTerminalCommand()
+    },
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
       console.info('[internal-chat:default-browser] status', { isDefault, canPrompt })
       setDefaultBrowserPromptState((current) => {
@@ -556,9 +601,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       projectBranchesUpdatedRef.current?.(payload)
     },
   })
-  const isInternalChatPageVisible = hostVisibilityState
-    ? hostVisibilityState.pageVisible
-    : !bridge && getDocumentVisible()
+  const isInternalChatPageVisible = isChatPageForegroundForTranscript(
+    hostVisibilityState,
+    Boolean(bridge),
+  )
 
   const handleTerminalFocusChange = React.useCallback((focused: boolean) => {
     sendChatSurfaceTerminalFocusChanged(post, focused)
@@ -592,6 +638,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const restoreStoredPageState = React.useCallback((nextChatId: string | null) => {
     skipNextPageStatePersistRef.current = true
     drainingQueuedMessageRef.current = null
+    queuedMessageIdRef.current = 0
     if (!nextChatId) {
       attachments.clearAttachments()
       setQueuedMessages([])
@@ -786,36 +833,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     )
   }, [confirmedClientMessageIds])
 
-  const userMessageEntries = React.useMemo(() => {
-    const records = buildUserMessageEntryRecords(confirmedMessages)
-    const entries = records.map((record) => record.entry)
-    const pendingEntries = pendingUserMessages
-      .filter((message) => !isPendingUserMessageConfirmed(message, confirmedClientMessageIds))
-      .map((message, index) => pendingMessageToEntry(
-        message,
-        index,
-        confirmedMessages.length,
-        entries.length,
-      ))
-    return [...entries, ...pendingEntries]
-  }, [confirmedMessages, confirmedClientMessageIds, pendingUserMessages])
-
-  const modelOptions = React.useMemo(() => modelsForRuntimeModel(runtime.model), [runtime.model])
-  const intelligenceOptions = React.useMemo(
-    () => intelligenceOptionsForPiRuntimeModel(runtime.model),
-    [runtime.model],
-  )
-  const speedOptions = React.useMemo(
-    () => speedOptionsForPiRuntimeModel(runtime.model),
-    [runtime.model],
-  )
-  const showIntelligence = shouldShowPiIntelligenceControl(runtime.model)
-  const showSpeed = speedOptions.some((option) => option.id === 'fast')
-  const modelChangeEvents = React.useMemo(
-    () => buildModelChangeEvents(userMessageEntries),
-    [userMessageEntries],
-  )
-
   // The surface owns its own reducer and subscribes directly to the raw turn
   // event stream (relayed by the host, fanned out by main). This decouples live
   // rendering from the host pushing a reduced snapshot — the dependency that
@@ -836,6 +853,40 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     [confirmedMessages, isStreaming],
   )
   const surfaceAgentRuns = liveAgentRuns.length > 0 ? liveAgentRuns : fallbackAgentRuns
+
+  // User-message entries align to the authoritative run turns: each entry's
+  // turnIndex/turnId comes from the runs (which carry the host turnId), not from
+  // a non-steer message counter that desynced under steering.
+  const userMessageEntries = React.useMemo(() => {
+    const records = buildUserMessageEntryRecords(confirmedMessages, [], surfaceAgentRuns)
+    const entries = records.map((record) => record.entry)
+    const pendingEntries = pendingUserMessages
+      .filter((message) => !isPendingUserMessageConfirmed(message, confirmedClientMessageIds))
+      .map((message, index) => pendingMessageToEntry(
+        message,
+        index,
+        confirmedMessages.length,
+        entries.length,
+      ))
+    return [...entries, ...pendingEntries]
+  }, [confirmedMessages, confirmedClientMessageIds, pendingUserMessages, surfaceAgentRuns])
+
+  const modelOptions = React.useMemo(() => modelsForRuntimeModel(runtime.model), [runtime.model])
+  const intelligenceOptions = React.useMemo(
+    () => intelligenceOptionsForPiRuntimeModel(runtime.model),
+    [runtime.model],
+  )
+  const speedOptions = React.useMemo(
+    () => speedOptionsForPiRuntimeModel(runtime.model),
+    [runtime.model],
+  )
+  const showIntelligence = shouldShowPiIntelligenceControl(runtime.model)
+  const showSpeed = speedOptions.some((option) => option.id === 'fast')
+  const modelChangeEvents = React.useMemo(
+    () => buildModelChangeEvents(userMessageEntries),
+    [userMessageEntries],
+  )
+  const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(surfaceAgentRuns)
   const pendingPermissionSurface = React.useMemo(
     () => isInternalChatPageVisible
       ? buildPendingPermissionSurface(surfaceAgentRuns)
@@ -1330,10 +1381,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const imageAttachmentMetadata = stripTransientAttachmentData(imageAttachments)
     const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
     const displayText = inputText || attachmentNote || 'Attachment'
+    const queuedId = `queued-${Date.now()}-${++queuedMessageIdRef.current}`
     setQueuedMessages((current) => [
       ...current,
       {
-        id: `queued-${Date.now()}-${current.length + 1}`,
+        id: queuedId,
         text: displayText,
         inputText,
         html: content.html,
@@ -1344,11 +1396,17 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     updateDraft('')
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
-  }, [attachments, getMentionContexts, updateDraft])
+  }, [attachments, getMentionContexts, isStreaming, queuedMessages.length, resolvedChatId, updateDraft])
 
   const steerContent = React.useCallback(async (content: { text: string; html: string }) => {
     const trimmed = content.text.trim()
     if (!trimmed || !resolvedChatId) return
+
+    if (isStreaming && !canSteerActiveTurn) {
+      // Turn is settling — queue instead of steering so it drains as the next turn.
+      await queueContent(content)
+      return
+    }
 
     let liveAttachments: ChatAttachment[]
     try {
@@ -1366,10 +1424,36 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
     const mentionContexts = getMentionContexts()
     const tabAttachments = buildTabAttachments(mentionContexts)
+    const clientMessageId = createClientMessageId()
+    // Optimistically render the steer bubble inline in the active turn so it
+    // shows the instant you steer — parity with the send path. Without this the
+    // bubble only appears after the host injects it and streams the notice back,
+    // by which time Pi's post-steer "Thinking" shimmer is already on screen
+    // above where the bubble belongs (the reported initial flash). Reconciled
+    // away by clientMessageId once the injected message arrives.
+    const activeRun = surfaceAgentRuns.reduce<AgentRunEntry | undefined>(
+      (latest, run) => (!latest || run.turnIndex > latest.turnIndex ? run : latest),
+      undefined,
+    )
+    setPendingUserMessages((current) => [
+      ...current,
+      {
+        clientMessageId,
+        displayText: trimmed || attachmentNote || 'Attachment',
+        htmlContent: content.html.trim() ? content.html : undefined,
+        createdAt: Date.now(),
+        imageAttachments: imageAttachmentMetadata,
+        providerId: runtime.provider,
+        modelId: runtime.model,
+        delivery: 'steer',
+        ...(activeRun?.turnId ? { turnId: activeRun.turnId } : {}),
+        ...(activeRun ? { turnIndex: activeRun.turnIndex } : {}),
+      },
+    ])
     postChatCommand({
       type: 'steer',
       chatId: resolvedChatId,
-      clientMessageId: createClientMessageId(),
+      clientMessageId,
       text: combinedMessage,
       ...(content.html.trim() ? { htmlContent: content.html } : {}),
       ...(mentionContexts.length ? { mentionContexts } : {}),
@@ -1379,7 +1463,20 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     updateDraft('')
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
-  }, [attachments, getMentionContexts, postChatCommand, resolvedChatId, updateDraft])
+  }, [
+    attachments,
+    canSteerActiveTurn,
+    getMentionContexts,
+    isStreaming,
+    postChatCommand,
+    queueContent,
+    queuedMessages.length,
+    resolvedChatId,
+    runtime.provider,
+    runtime.model,
+    surfaceAgentRuns,
+    updateDraft,
+  ])
 
   React.useEffect(() => {
     const seed = snapshot?.composer?.pendingSeed
@@ -1428,7 +1525,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       .catch(() => {
         restoreQueuedMessageAfterFailedDrain(next)
       })
-  }, [isStreaming, queuedMessages, restoreQueuedMessageAfterFailedDrain, submitContent])
+  }, [isStreaming, queuedMessages, resolvedChatId, restoreQueuedMessageAfterFailedDrain, submitContent])
 
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
     editorRef.current = ref.current as BrowserShellChatEditorHandle | null
@@ -1480,11 +1577,29 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     postChatCommand({ type: 'update-runtime', chatId: resolvedChatId, runtime: { chatMode: nextMode } })
   }, [postChatCommand, resolvedChatId])
 
+  const handleOpenAttachment = React.useCallback(async (id: string) => {
+    const attachmentText = await attachments.readAttachmentText(id)
+    if (!attachmentText) return
+
+    const existingText = draft.trim()
+    const nextDraft = existingText ? `${existingText}\n\n${attachmentText}` : attachmentText
+    updateDraft(nextDraft)
+    attachments.removeAttachment(id)
+
+    const restoredHtml = editorHtmlFromText(nextDraft)
+    window.requestAnimationFrame(() => {
+      const editor = editorRef.current as BrowserShellRichEditorHandle | null
+      editor?.commands?.setContent?.(restoredHtml || nextDraft, { emitUpdate: true })
+      editor?.commands?.focus?.('end')
+    })
+  }, [attachments, draft, updateDraft])
+
   const attachmentFeature = React.useMemo(
     () => buildChatInputAttachmentFeature(attachments, {
       enabled: capabilities.images !== false,
+      onOpen: handleOpenAttachment,
     }),
-    [attachments, capabilities.images],
+    [attachments, capabilities.images, handleOpenAttachment],
   )
   useDocumentPasteWithin(inputShellRef, attachments.handlePaste)
 
@@ -1544,6 +1659,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => ({
       workspacePath: context?.identity.cwdPath,
       extensions: inputExtensions,
+      onLongTextPaste: capabilities.images !== false ? attachments.addPastedText : undefined,
       onEditorReady: handleEditorReady,
       onSendWithContent: (content: { text: string; html: string }) => {
         void submitContent(content)
@@ -1564,6 +1680,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }),
     [
       context?.identity.cwdPath,
+      attachments.addPastedText,
+      capabilities.images,
       handleEditorReady,
       inputExtensions,
       queueContent,
@@ -1595,6 +1713,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       onSteer: (id: string) => {
         const queued = queuedMessages.find((message) => message.id === id)
         if (!queued) return
+        if (isStreaming && !canSteerActiveTurn) {
+          // Turn is settling — leave it queued to drain as the next turn.
+          return
+        }
         setQueuedMessages((current) => current.filter((message) => message.id !== id))
         if (!isStreaming) {
           void submitContent(
@@ -1603,7 +1725,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
               mentionContexts: queued.mentionContexts,
               imageAttachments: queued.imageAttachments,
             },
-          )
+          ).catch(() => {})
           return
         }
         if (!resolvedChatId) return
@@ -1611,10 +1733,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
         const combinedMessage = [queued.inputText, attachmentNote].filter(Boolean).join('\n\n')
         const tabAttachments = buildTabAttachments(queued.mentionContexts)
+        const clientMessageId = createClientMessageId()
         postChatCommand({
           type: 'steer',
           chatId: resolvedChatId,
-          clientMessageId: createClientMessageId(),
+          clientMessageId,
           text: combinedMessage,
           ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
           ...(queued.mentionContexts.length ? { mentionContexts: queued.mentionContexts } : {}),
@@ -1624,7 +1747,17 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       },
       onTurnOffQueueing: () => setQueuedMessages([]),
     }),
-    [attachments, isStreaming, postChatCommand, queuedMessages, resolvedChatId, submitContent, updateDraft],
+    [
+      attachments,
+      canSteerActiveTurn,
+      isStreaming,
+      postChatCommand,
+      queuedMessages,
+      resolvedChatId,
+      submitContent,
+      surfaceAgentRuns.length,
+      updateDraft,
+    ],
   )
 
   const composerController = React.useMemo<ChatComposerController>(() => ({
@@ -1978,7 +2111,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       multiple
       className="hidden"
       onChange={(event) => {
-        attachments.addFiles(event.currentTarget.files ?? [])
+        attachments.addFiles(event.currentTarget.files ?? [], 'file-picker')
         event.currentTarget.value = ''
       }}
     />
@@ -2017,7 +2150,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             isOpen={isTerminalOpen}
             onClose={closeTerminalAndFocusChatInput}
             onHeightChange={setTerminalHeightPx}
-            onOpenTerminalInSplit={(terminalInstanceId) => {
+            onOpenTerminalInSplit={(terminalInstanceId, options) => {
               sendChatSurfaceOpenUrlInSplit(
                 post,
                 buildSolCoreTerminalPopoutPageUrl({
@@ -2027,19 +2160,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
                   projectPath,
                   projectLabel,
                   allowHomeDirectory: true,
-                }),
-              )
-            }}
-            onPopOutTerminal={(terminalInstanceId) => {
-              sendChatSurfaceOpenUrl(
-                post,
-                buildSolCoreTerminalPopoutPageUrl({
-                  scopeId: terminalScopeId,
-                  conversationId: terminalConversationId,
-                  terminalInstanceId,
-                  projectPath,
-                  projectLabel,
-                  allowHomeDirectory: true,
+                  terminalTabs: options?.terminalTabs,
+                  transferTerminalTabs: options?.transferTerminalTabs,
                 }),
               )
             }}

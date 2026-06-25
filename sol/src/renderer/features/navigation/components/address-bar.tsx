@@ -2739,11 +2739,14 @@ function AddressBar({
         const localTabFallback = localSubmissionScope?.kind === 'tabs'
           ? nativeSuggestionsRef.current.find((suggestion) => isOpenTabSuggestion(suggestion))
           : undefined
-        const openTabTarget = findOpenTabSuggestionTarget(
+        const openTabCandidate = findOpenTabSuggestionTarget(
           selectedSuggestion ?? localTabFallback,
           readTabs(),
           activeTabId,
         )
+        const openTabTarget = response.selectedSuggestion?.tabSwitchConfirmed === true
+          ? openTabCandidate
+          : null
         const omnibox = (webContents as OmniboxCapableWebContents | null)?.omnibox
         const disposition = openTabTarget ? 'switch-to-tab' : 'current-tab'
         const nativeLineIndex =

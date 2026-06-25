@@ -24,6 +24,11 @@ export type TabsSidebarGroupSpacerRowItem = Extract<TabsSidebarRenderRow, { kind
 export type TabsSidebarGroupTabRowItem = Extract<TabsSidebarRenderRow, { kind: 'group-tab' }>
 export type TabsSidebarUngroupedTabRowItem = Extract<TabsSidebarRenderRow, { kind: 'ungrouped-tab' }>
 
+export type TabsSidebarEditingTabTitle = {
+  tabId: number
+  value: string
+}
+
 export type TabsSidebarRowState = {
   activeCellId: string | null
   activeTabId: number | null
@@ -32,6 +37,7 @@ export type TabsSidebarRowState = {
   draggingGroupVisual: { groupId: string; offsetY: number } | null
   draggingTabId: number | null
   editingTabGroupId: string | null
+  editingTabTitle: TabsSidebarEditingTabTitle | null
   hoveredGroupId: string | null
   isTabDragInProgress: boolean
   normalGroupDragPreviewGroupId: string | null
@@ -54,13 +60,17 @@ export type TabsSidebarRowRefs = {
 
 export type TabsSidebarRowActions = {
   addTabToGroupRight: (groupId: string) => Promise<number | null>
+  cancelEditingTabTitle: (tabId: number) => void
   cancelGroupEditing: () => void
+  changeEditingTabTitle: (tabId: number, value: string) => void
   closeTab: (tabId: number, event: ReactMouseEvent<HTMLButtonElement>) => void
+  commitEditingTabTitle: (tabId: number, value: string) => void
   deleteGroup: (group: TabGroup) => void
   groupMouseEnter: (groupId: string) => void
   groupMouseLeave: (groupId: string) => void
   groupNameCommit: (group: TabGroup, value: string) => void
   consumeGroupHeaderClickSuppression: (groupId: string) => boolean
+  renameTab: (tabId: number) => void
   selectTab: (tabId: number, options?: BrowserTabSelectionOptions) => void
   showGroupContextMenu: (event: ReactMouseEvent<HTMLElement>, group: TabGroup) => void
   showTabContextMenu: (event: ReactMouseEvent<HTMLElement>, tabId: number, group: TabGroup | null) => void

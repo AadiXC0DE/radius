@@ -3,7 +3,10 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { TerminalCwdOscTracker } from '../../src/main/lib/terminal/terminal-cwd-integration.ts'
+import {
+  TerminalCommandOscTracker,
+  TerminalCwdOscTracker,
+} from '../../src/main/lib/terminal/terminal-cwd-integration.ts'
 
 const servicePath = join(
   import.meta.dirname,
@@ -154,6 +157,11 @@ test('terminal contracts expose raw data and replay state', async () => {
     /terminalInstanceId: string/,
     'snapshots should report the terminal instance id they belong to',
   )
+  assert.match(
+    source,
+    /commandRunning: boolean/,
+    'snapshots should report whether the foreground shell command is active',
+  )
   assert.doesNotMatch(
     source,
     /BrowserShellTerminalOutputEntry|outputTail|echo\?:/,
@@ -174,6 +182,11 @@ test('terminal session tracks shell cwd from OSC 7 state reports', async () => {
     cwdIntegrationSource,
     /CWD_OSC_PATTERN/,
     'terminal session should parse OSC 7 cwd reports from PTY data',
+  )
+  assert.match(
+    cwdIntegrationSource,
+    /sol-command:start[\s\S]*sol-command:end/,
+    'terminal shell integration should emit command start/end markers',
   )
   const cwdReports: string[] = []
   const tracker = new TerminalCwdOscTracker()
@@ -196,9 +209,46 @@ test('terminal session tracks shell cwd from OSC 7 state reports', async () => {
   )
   assert.match(
     source,
-    /removeSetupOutput\(data\)/,
+    /removeSetupOutput\(dataWithoutCommandOsc\)/,
     'startup integration output should be filtered before replay and broadcast',
   )
+})
+
+test('terminal session tracks active foreground commands from shell integration markers', async () => {
+  const source = await readFile(sessionPath, 'utf8')
+  const cwdIntegrationSource = await readFile(cwdIntegrationPath, 'utf8')
+
+  assert.match(
+    cwdIntegrationSource,
+    /TerminalCommandOscTracker/,
+    'terminal shell integration should expose a command marker tracker',
+  )
+  assert.match(
+    source,
+    /commandOscTracker\.consume\(data[\s\S]*setCommandRunning\(running\)/,
+    'terminal session should update commandRunning from shell integration data',
+  )
+  assert.match(
+    source,
+    /private setCommandRunning\(commandRunning: boolean\)[\s\S]*terminalStateChannel\(this\.snapshot\.id\)/,
+    'commandRunning changes should broadcast terminal state snapshots',
+  )
+
+  const commandStates: boolean[] = []
+  const tracker = new TerminalCommandOscTracker()
+  assert.equal(
+    tracker.consume('before \x1b]777;sol-command:start\x07after', (running) => commandStates.push(running)),
+    'before after',
+  )
+  assert.equal(
+    tracker.consume(' split \x1b]777;sol-command:e', (running) => commandStates.push(running)),
+    ' split ',
+  )
+  assert.equal(
+    tracker.consume('nd\x07 done', (running) => commandStates.push(running)),
+    ' done',
+  )
+  assert.deepEqual(commandStates, [true, false])
 })
 
 test('terminal toggle shortcut is registered', async () => {

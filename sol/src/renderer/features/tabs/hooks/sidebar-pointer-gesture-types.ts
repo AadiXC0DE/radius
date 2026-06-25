@@ -18,6 +18,7 @@ import type { SidebarDragProjection } from '@renderer/features/tabs/lib/sidebar-
 import type { PreparedSidebarDragPlacementSlot } from '@renderer/features/tabs/lib/sidebar-drag-placement'
 import type {
   SidebarBlockReorderPreviewState,
+  SidebarOrderItem,
   SidebarSourceGroupPlaceholder,
 } from '@renderer/features/tabs/lib/sidebar-layout-model'
 import type { SidebarPendingGroupDropProjection } from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
@@ -84,7 +85,14 @@ export type UseSidebarPointerGestureControllerOptions = {
     draggedBounds: { bottom: number; top: number },
     draggedItemId: string,
     dragDirection: 'down' | 'up',
-  ) => number
+    draggedItem?: SidebarOrderItem | null,
+  ) => {
+    draggedComparisonClientY: number
+    draggedLeadingEdgeClientY: number
+    draggedOrderMidpointClientY: number
+    draggedUsesOrderMidpoint: boolean
+    targetIndex: number
+  }
   computeSidebarPlacementSlot: (
     pointerClientY: number,
     draggedTabIds: readonly number[],

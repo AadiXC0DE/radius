@@ -3,18 +3,30 @@ import { motion } from 'framer-motion'
 import '@xterm/xterm/css/xterm.css'
 import './project-terminal-dock.css'
 
+import type { BrowserShellTerminalSnapshot } from '@shared/terminal/contracts'
+
 import {
   MAX_TERMINAL_HEIGHT_PX,
   MIN_TERMINAL_HEIGHT_PX,
 } from './terminal-constants'
-import { buildTerminalDockTabsKey } from './terminal-session-keys'
+import {
+  resetTerminalDockTabs,
+} from './terminal-dock-store'
+import {
+  buildTerminalDockTabsKey,
+} from './terminal-session-keys'
 import {
   clearFocusedTerminalShortcutScope,
   setFocusedTerminalShortcutScope,
   type TerminalShortcutAction,
 } from './terminal-shortcut-scope'
+import { createTerminalInstanceId } from './terminal-tabs-state'
 import { TerminalTabsHeader } from './terminal-tabs-header'
 import { TerminalViewport } from './terminal-viewport'
+import {
+  publishTerminalTabCommandRunning,
+  registerTerminalTabCommandInterruptHandler,
+} from './terminal-tab-command-store'
 import type { TerminalTab } from './terminal-types'
 import { useTerminalResizeHeight } from './use-terminal-resize-height'
 import { useTerminalTabReorder } from './use-terminal-tab-reorder'
@@ -23,7 +35,17 @@ import { useTerminalXtermViews } from './use-terminal-xterm-views'
 
 export interface ProjectTerminalDockHandle {
   closeActiveTerminalTab: () => void
+  interruptActiveTerminalCommand: () => void
   newTerminal: () => void
+}
+
+export interface ProjectTerminalSplitOptions {
+  terminalTabs?: {
+    tabs: TerminalTab[]
+    activeInstanceId: string
+    nextOrdinal: number
+  }
+  transferTerminalTabs?: boolean
 }
 
 interface ProjectTerminalDockProps {
@@ -35,8 +57,7 @@ interface ProjectTerminalDockProps {
   isOpen: boolean
   onClose: () => void
   onHeightChange: (height: number) => void
-  onOpenTerminalInSplit?: (instanceId: string) => void
-  onPopOutTerminal?: (instanceId: string) => void
+  onOpenTerminalInSplit?: (instanceId: string, options?: ProjectTerminalSplitOptions) => void
   onTerminalFocusChange?: (focused: boolean) => void
   projectLabel?: string | null
   projectPath?: string | null
@@ -52,14 +73,16 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   onClose,
   onHeightChange,
   onOpenTerminalInSplit,
-  onPopOutTerminal,
   onTerminalFocusChange,
   projectLabel,
   projectPath,
   scopeId,
 }, ref) {
   const shortcutScopeId = React.useId()
+  const [isFullscreen, setIsFullscreen] = React.useState(false)
   const [isResizeHandleHovered, setIsResizeHandleHovered] = React.useState(false)
+  const commandRunningByInstanceIdRef = React.useRef<Record<string, boolean>>({})
+  const terminalInstanceIdsRef = React.useRef<Set<string> | null>(null)
   const onTerminalFocusChangeRef = React.useRef(onTerminalFocusChange)
   const runTerminalShortcutRef = React.useRef<(action: TerminalShortcutAction) => void>(() => {})
   const tabsKey = buildTerminalDockTabsKey({ scopeId, conversationId, projectPath })
@@ -67,13 +90,46 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     activeInstanceId,
     closeTerminalTab,
     handleNewTerminal,
+    nextOrdinal,
     setActiveInstanceId,
     setTabs,
     tabs,
   } = useTerminalTabs({ tabsKey, onClose })
+  const terminalInstanceIds = React.useMemo(
+    () => new Set(tabs.map((tab) => tab.instanceId)),
+    [tabs],
+  )
+  terminalInstanceIdsRef.current = terminalInstanceIds
+  const handleTerminalSnapshotChange = React.useCallback((
+    snapshot: BrowserShellTerminalSnapshot | null,
+    instanceId: string,
+  ) => {
+    if (!terminalInstanceIdsRef.current?.has(instanceId)) {
+      const current = commandRunningByInstanceIdRef.current
+      if (current[instanceId] !== undefined) {
+        const next = { ...current }
+        delete next[instanceId]
+        commandRunningByInstanceIdRef.current = next
+        publishTerminalTabCommandRunning(browserTabId, Object.values(next).some(Boolean))
+      }
+      return
+    }
+
+    const commandRunning = snapshot?.commandRunning === true
+    const current = commandRunningByInstanceIdRef.current
+    if (current[instanceId] === commandRunning) return
+
+    const next = {
+      ...current,
+      [instanceId]: commandRunning,
+    }
+    commandRunningByInstanceIdRef.current = next
+    publishTerminalTabCommandRunning(browserTabId, Object.values(next).some(Boolean))
+  }, [browserTabId])
   const {
     focusTerminalInstance,
     getTerminalContainerRef,
+    interruptTerminalInstance,
     stopTerminalInstance,
   } = useTerminalXtermViews({
     activeInstanceId,
@@ -85,6 +141,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     projectPath,
     retentionScope: 'dock',
     scopeId,
+    onSnapshotChange: handleTerminalSnapshotChange,
   })
   const {
     finishTabReorder,
@@ -114,6 +171,15 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     handleCloseTerminalTab(activeTab)
   }, [activeInstanceId, handleCloseTerminalTab, tabs])
 
+  const interruptActiveTerminalCommand = React.useCallback(() => {
+    const commandRunningByInstanceId = commandRunningByInstanceIdRef.current
+    const targetInstanceId = commandRunningByInstanceId[activeInstanceId] === true
+      ? activeInstanceId
+      : Object.entries(commandRunningByInstanceId).find(([, running]) => running)?.[0]
+    if (!targetInstanceId) return
+    interruptTerminalInstance(targetInstanceId)
+  }, [activeInstanceId, interruptTerminalInstance])
+
   runTerminalShortcutRef.current = (action) => {
     if (action === 'new-tab') {
       handleNewTerminal()
@@ -124,8 +190,27 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
 
   React.useImperativeHandle(ref, () => ({
     closeActiveTerminalTab,
+    interruptActiveTerminalCommand,
     newTerminal: handleNewTerminal,
-  }), [closeActiveTerminalTab, handleNewTerminal])
+  }), [closeActiveTerminalTab, handleNewTerminal, interruptActiveTerminalCommand])
+
+  React.useEffect(() => {
+    publishTerminalTabCommandRunning(
+      browserTabId,
+      Object.values(commandRunningByInstanceIdRef.current).some(Boolean),
+    )
+    return () => {
+      publishTerminalTabCommandRunning(browserTabId, false)
+    }
+  }, [browserTabId])
+
+  React.useEffect(() => {
+    if (typeof window !== 'undefined' && window.contentViewPage) return undefined
+    return registerTerminalTabCommandInterruptHandler(browserTabId, () => {
+      interruptActiveTerminalCommand()
+      return true
+    })
+  }, [browserTabId, interruptActiveTerminalCommand])
 
   React.useEffect(() => {
     onTerminalFocusChangeRef.current = onTerminalFocusChange
@@ -149,6 +234,35 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     })
   }, [activeInstanceId, focusTerminalInstance])
 
+  const handleToggleFullscreen = React.useCallback(() => {
+    setIsResizeHandleHovered(false)
+    setIsFullscreen((current) => !current)
+    handleFocusTerminal()
+  }, [handleFocusTerminal])
+
+  const handleOpenTerminalInSplit = React.useCallback((terminalInstanceId: string) => {
+    if (!onOpenTerminalInSplit) return
+    onOpenTerminalInSplit(terminalInstanceId, {
+      terminalTabs: {
+        tabs: tabs.map((tab) => ({ ...tab })),
+        activeInstanceId: terminalInstanceId,
+        nextOrdinal,
+      },
+      transferTerminalTabs: true,
+    })
+    resetTerminalDockTabs(tabsKey, createTerminalInstanceId())
+    commandRunningByInstanceIdRef.current = {}
+    publishTerminalTabCommandRunning(browserTabId, false)
+    onClose()
+  }, [
+    browserTabId,
+    nextOrdinal,
+    onClose,
+    onOpenTerminalInSplit,
+    tabs,
+    tabsKey,
+  ])
+
   React.useEffect(() => {
     if (!isResizingTerminal && !isResizeHandleHovered && !isReorderingTabs) return undefined
     const previous = document.body.style.cursor
@@ -168,7 +282,9 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   const canStartTerminal = Boolean(projectPath?.trim() || allowHomeDirectory)
 
   React.useEffect(() => {
-    if (!isOpen) handleTerminalFocusChange(false)
+    if (isOpen) return
+    setIsFullscreen(false)
+    handleTerminalFocusChange(false)
   }, [handleTerminalFocusChange, isOpen])
 
   React.useEffect(() => {
@@ -183,10 +299,12 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   return (
     <motion.section
       aria-label="Project terminal"
-      className={`absolute inset-x-0 bottom-0 z-30 flex flex-col overflow-hidden border-t border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950 ${
+      className={`absolute inset-x-0 bottom-0 flex flex-col overflow-hidden border-t border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950 ${
+        isFullscreen ? 'top-0 z-[60]' : 'z-30'
+      } ${
         isOpen ? 'pointer-events-auto' : 'pointer-events-none'
       }`}
-      style={{ height }}
+      style={isFullscreen ? { height: 'auto' } : { height }}
       initial={false}
       animate={{
         opacity: isOpen ? 1 : 0,
@@ -197,7 +315,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
       onPointerDownCapture={handleFocusTerminal}
       onFocusCapture={handleFocusTerminal}
     >
-      {isOpen ? (
+      {isOpen && !isFullscreen ? (
         <div
           role="separator"
           aria-label="Resize terminal"
@@ -219,12 +337,13 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
       ) : null}
       <TerminalTabsHeader
         activeInstanceId={activeInstanceId}
+        isFullscreen={isFullscreen}
         layoutGroupId={`${scopeId}-${conversationId}-project-terminal-tabs`}
         onCloseTerminalTab={handleCloseTerminalTab}
+        onFullscreenTerminal={handleToggleFullscreen}
         onMinimizeTerminal={onClose}
         onNewTerminal={handleNewTerminal}
-        onOpenTerminalInSplit={onOpenTerminalInSplit ?? (() => {})}
-        onPopOutTerminal={onPopOutTerminal ?? (() => {})}
+        onOpenTerminalInSplit={handleOpenTerminalInSplit}
         onSelectTerminal={setActiveInstanceId}
         onTabPointerCancel={finishTabReorder}
         onTabPointerDown={handleTerminalTabPointerDown}

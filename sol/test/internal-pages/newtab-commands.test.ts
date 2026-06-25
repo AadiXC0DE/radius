@@ -746,6 +746,11 @@ test('internal-page commands subscribe per tab and split from the emitting tab',
   )
   assert.match(
     runtimeSource,
+    /openUrlInSplitRef\.current = \(url, options\) => splitTabWithUrl\(url, 'right', options\)/,
+    'split open-url commands should pass the anchor separately from the right-side split direction',
+  )
+  assert.match(
+    runtimeSource,
     /const requestedAnchorTabId[\s\S]*setActiveTabSlot\(initialLayout, anchorTabId\)[\s\S]*splitFocusedCellWithTab\(sourceLayout, tabId, direction\)/,
     'splitTabWithUrl should focus the requested anchor before creating the split layout',
   )

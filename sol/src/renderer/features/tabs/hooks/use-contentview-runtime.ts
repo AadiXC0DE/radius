@@ -27,6 +27,10 @@ import {
   type NewtabCommandHandlerState,
 } from '@renderer/features/tabs/internal-pages/newtab-command-handlers'
 import {
+  setTerminalTabCommandRunning,
+  TERMINAL_INTERRUPT_COMMAND_EVENT,
+} from '@renderer/features/terminal/terminal-tab-command-store'
+import {
   postAuthCompletedToNewtabPage,
 } from '@renderer/features/tabs/internal-pages/newtab-host-bridge'
 import {
@@ -135,6 +139,10 @@ import {
   type BrowserTabFaviconTheme,
 } from '@renderer/features/tabs/lib/chat-page-favicon'
 import {
+  metadataWithTabTitleOverride,
+  tabTitleOverrideFromMetadata,
+} from '@renderer/features/tabs/lib/tab-title-override-metadata'
+import {
   ensureFaviconDataUri,
   ensureSavedPageFaviconDataUri,
   registerFaviconSourceForWebContents,
@@ -213,10 +221,19 @@ function areTabGroupsEqual(left: readonly TabGroup[], right: readonly TabGroup[]
 
 function buildSplitTabUrl(rawValue: string): string {
   const terminalPayload = parseTerminalPopoutPageUrl(rawValue)
-  if (!terminalPayload) return rawValue
+  if (!terminalPayload || terminalPayload.transferTerminalTabs) return rawValue
   return buildSolCoreTerminalPopoutPageUrl({
     ...terminalPayload,
     terminalInstanceId: createTerminalInstanceId(),
+  })
+}
+
+function terminalTransferUrlWithOwner(rawValue: string, ownerBrowserTabId: number): string | null {
+  const terminalPayload = parseTerminalPopoutPageUrl(rawValue)
+  if (!terminalPayload?.transferTerminalTabs) return null
+  return buildSolCoreTerminalPopoutPageUrl({
+    ...terminalPayload,
+    ownerBrowserTabId,
   })
 }
 
@@ -472,6 +489,13 @@ function nativeTabGroupColorFor(group: TabGroup): string | undefined {
   return group.color && group.color !== 'grey' ? group.color : undefined
 }
 
+function nativeTabGroupTitleProperties(group: TabGroup) {
+  return {
+    metadata: nativeMetadataForGroup(group),
+    title: group.name,
+  }
+}
+
 function createNativeTabGroupForExistingGroup(
   group: TabGroup,
   tabIds: readonly number[] = group.tabIds,
@@ -481,7 +505,7 @@ function createNativeTabGroupForExistingGroup(
   try {
     const nativeGroupId = getWebContentsNamespace().groupTabs(tabIds, {
       collapsed: group.collapsed,
-      title: group.name,
+      ...nativeTabGroupTitleProperties(group),
       ...(color ? { color } : {}),
       metadata: nativeMetadataForGroup({ ...group, tabIds: [...tabIds] }),
     })
@@ -506,16 +530,17 @@ function restoreNativeTabGroupModels(restoredGroups: readonly TabGroup[]): TabGr
       )
       if (nativeGroupId <= 0) return group
 
-      getWebContentsNamespace().updateTabGroup(nativeGroupId, {
-        collapsed: group.collapsed,
-        title: group.name,
-        ...(nativeTabGroupColorFor(group) ? { color: nativeTabGroupColorFor(group) } : {}),
-      })
-      return {
+      const restoredGroup = {
         ...group,
         id: tabGroupIdFromNativeId(nativeGroupId),
         nativeGroupId,
       }
+      getWebContentsNamespace().updateTabGroup(nativeGroupId, {
+        collapsed: group.collapsed,
+        ...nativeTabGroupTitleProperties(restoredGroup),
+        ...(nativeTabGroupColorFor(group) ? { color: nativeTabGroupColorFor(group) } : {}),
+      })
+      return restoredGroup
     } catch (error) {
       console.warn('[browser-shell] failed to restore native tab group', error)
       return group
@@ -1365,7 +1390,6 @@ function tabFromWebContents(
   options: { allowNativeFallback?: boolean } = {},
 ): BrowserTab {
   const typed = webContents as BrowserWebContentsHandle
-  const displayTitle = displayMetadata?.displayTitle?.trim() || null
   const active = webContents.id === activeTabId
   const allowNativeRead = active && options.allowNativeFallback !== false
   const browserTabId =
@@ -1426,6 +1450,12 @@ function tabFromWebContents(
       ? observedState.topEdgeColor
       : readNativeString(allowNativeRead, () => typed.topEdgeColor, '') || null
   const metadata = observedState?.metadata ?? readNativeValue(allowNativeRead, () => typed.metadata)
+  const titleOverride = tabTitleOverrideFromMetadata(metadata)
+  const displayMetadataTitle = displayMetadata?.displayTitle?.trim() || null
+  const displayTitle = titleOverride ?? displayMetadataTitle
+  const displayTitleSource: BrowserTabDisplayTitleSource | null = titleOverride
+    ? 'user'
+    : displayMetadata?.displayTitleSource ?? null
   const url = observedState?.url ?? readNativeString(allowNativeRead, () => webContents.url)
   const title = observedState?.title ?? readNativeString(allowNativeRead, () => webContents.title)
   const loading = observedState?.loading ?? readNativeBoolean(allowNativeRead, () => webContents.loading, false)
@@ -1458,7 +1488,7 @@ function tabFromWebContents(
     ...(displayTitle
       ? {
           displayTitle,
-          displayTitleSource: displayMetadata?.displayTitleSource ?? null,
+          displayTitleSource,
         }
       : {}),
     navigationHistory: allowNativeRead ? navigationHistorySnapshotForWebContents(webContents) : undefined,
@@ -1821,6 +1851,24 @@ export function useContentViewRuntime(options: {
     },
     [manager],
   )
+
+  React.useEffect(() => {
+    const handleTerminalInterruptCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ browserTabId?: unknown }>).detail
+      const browserTabId = typeof detail?.browserTabId === 'number' ? detail.browserTabId : null
+      const wc = getWebContentsById(browserTabId) as BrowserWebContentsHandle | null
+      if (!wc) return
+
+      wc.sendToInternalPage?.('terminal:interrupt-command', {})
+      wc.internalPages?.postMessage?.('terminal:interrupt-command', {})
+      wc.internalPages?.send?.('terminal:interrupt-command', {})
+    }
+
+    window.addEventListener(TERMINAL_INTERRUPT_COMMAND_EVENT, handleTerminalInterruptCommand)
+    return () => {
+      window.removeEventListener(TERMINAL_INTERRUPT_COMMAND_EVENT, handleTerminalInterruptCommand)
+    }
+  }, [getWebContentsById])
 
   const getTargetWebContents = React.useCallback(
     (options?: BrowserTabActionOptions) => {
@@ -2236,6 +2284,36 @@ export function useContentViewRuntime(options: {
   React.useEffect(() => {
     syncTabsRef.current()
   }, [tabDisplayMetadataVersion])
+
+  const setTabTitleOverride = React.useCallback((tabId: number, title: string | null | undefined): boolean => {
+    const webContents = getWebContentsById(tabId)
+    if (!webContents || webContents.isDestroyed) return false
+
+    let nativeMetadata: unknown
+    try {
+      nativeMetadata = (webContents as BrowserWebContentsHandle).metadata
+    } catch {
+      nativeMetadata = undefined
+    }
+    const currentMetadata = manager.observedState(webContents)?.metadata ?? nativeMetadata
+    const nextMetadata = metadataWithTabTitleOverride(currentMetadata, title)
+    const setMetadata = (webContents as BrowserWebContentsHandle).setMetadata
+    if (typeof setMetadata !== 'function') {
+      console.warn('[browser-shell] cannot rename tab; native tab metadata API is unavailable', { tabId })
+      return false
+    }
+
+    try {
+      if (setMetadata.call(webContents, nextMetadata) === false) return false
+    } catch (error) {
+      console.warn('[browser-shell] failed to update native tab title metadata', { error, tabId })
+      return false
+    }
+
+    manager.updateObservedState(webContents, { metadata: nextMetadata })
+    syncTabsRef.current({}, undefined, { reason: 'tab-title-override' })
+    return true
+  }, [getWebContentsById, manager])
 
   const reorderManagerToTabIds = React.useCallback(
     (orderedTabIds: readonly number[]) => {
@@ -3257,6 +3335,9 @@ export function useContentViewRuntime(options: {
             return current === browserTabId ? null : current
           })
         },
+        onTerminalCommandRunningChanged: ({ browserTabId, running }) => {
+          setTerminalTabCommandRunning(browserTabId, running)
+        },
         onStartChat: dispatchNewtabStartChat,
         onAttachFiles: dispatchNewtabAttachFiles,
         onAttachProject: dispatchNewtabAttachProject,
@@ -3445,24 +3526,43 @@ export function useContentViewRuntime(options: {
         ? createTabGroupId()
         : pendingGroup.id
       let nativeGroupId = pendingGroup.nativeGroupId
+      const createdAt = Date.now()
       try {
         if (typeof nativeGroupId === 'number' && nativeGroupId > 0) {
           nextGroupId = tabGroupIdFromNativeId(nativeGroupId)
+          const nextGroup: TabGroup = {
+            collapsed: pendingGroup.collapsed,
+            ...(pendingGroup.color ? { color: pendingGroup.color } : {}),
+            createdAt,
+            id: nextGroupId,
+            nativeGroupId,
+            name: pendingGroup.name,
+            tabIds: adoptedTabIds,
+          }
           getWebContentsNamespace().groupTabs(adoptedTabIds, { groupId: nativeGroupId })
           getWebContentsNamespace().updateTabGroup(nativeGroupId, {
             collapsed: pendingGroup.collapsed,
             ...(pendingGroup.color ? { color: pendingGroup.color } : {}),
-            title: pendingGroup.name,
+            ...nativeTabGroupTitleProperties(nextGroup),
           })
         } else if (adoptedTabIds.length > 0) {
           const createdNativeGroupId = getWebContentsNamespace().groupTabs(adoptedTabIds) ?? -1
           if (createdNativeGroupId > 0) {
             nativeGroupId = createdNativeGroupId
             nextGroupId = tabGroupIdFromNativeId(createdNativeGroupId)
+            const nextGroup: TabGroup = {
+              collapsed: pendingGroup.collapsed,
+              ...(pendingGroup.color ? { color: pendingGroup.color } : {}),
+              createdAt,
+              id: nextGroupId,
+              nativeGroupId,
+              name: pendingGroup.name,
+              tabIds: adoptedTabIds,
+            }
             getWebContentsNamespace().updateTabGroup(createdNativeGroupId, {
               collapsed: pendingGroup.collapsed,
               ...(pendingGroup.color ? { color: pendingGroup.color } : {}),
-              title: pendingGroup.name,
+              ...nativeTabGroupTitleProperties(nextGroup),
             })
           }
         }
@@ -3474,7 +3574,7 @@ export function useContentViewRuntime(options: {
           {
             collapsed: pendingGroup.collapsed,
             ...(pendingGroup.color ? { color: pendingGroup.color } : {}),
-            createdAt: Date.now(),
+            createdAt,
             id: nextGroupId,
             ...(nativeGroupId ? { nativeGroupId } : {}),
             name: pendingGroup.name,
@@ -5031,11 +5131,18 @@ export function useContentViewRuntime(options: {
         ? setActiveTabSlot(initialLayout, anchorTabId)
         : initialLayout
       markSplitLayoutMutationQuietWindow()
-      const wc = await createInactiveTabForSplit(buildSplitTabUrl(rawValue))
+      const splitUrl = buildSplitTabUrl(rawValue)
+      const wc = await createInactiveTabForSplit(splitUrl)
       if (wc === null) {
         return null
       }
       const tabId = wc.id
+      const transferUrl = terminalTransferUrlWithOwner(splitUrl, tabId)
+      if (transferUrl) {
+        await Promise.resolve(wc.loadURL(resolveInternalPageAlias(transferUrl))).catch((error) => {
+          console.error('[browser-shell] failed to apply terminal split owner url', error)
+        })
+      }
       if (anchorTabId !== null) {
         const nextLayout = splitFocusedCellWithTab(sourceLayout, tabId, direction)
         commitSplitLayoutBeforeNative(nextLayout, tabId, anchorTabId)
@@ -5050,7 +5157,7 @@ export function useContentViewRuntime(options: {
     },
     [commitSplitLayoutBeforeNative, createInactiveTabForSplit, markSplitLayoutMutationQuietWindow, syncTabs],
   )
-  openUrlInSplitRef.current = splitTabWithUrl
+  openUrlInSplitRef.current = (url, options) => splitTabWithUrl(url, 'right', options)
 
   const focusSplitCell = React.useCallback(
     async (cellId: string) => {
@@ -5197,22 +5304,22 @@ export function useContentViewRuntime(options: {
       if (createdNativeGroupId > 0) {
         nativeGroupId = createdNativeGroupId
         createdGroupId = tabGroupIdFromNativeId(createdNativeGroupId)
+        const createdGroup: TabGroup = {
+          id: createdGroupId,
+          nativeGroupId,
+          name: groupName,
+          tabIds: groupTabIds,
+          collapsed: options?.collapsed ?? false,
+          createdAt,
+          ...(options?.kind ? { kind: options.kind } : {}),
+          ...(options?.managed !== undefined ? { managed: options.managed } : {}),
+          ...(options?.pinned !== undefined ? { pinned: options.pinned } : {}),
+          ...(options?.projectId ? { projectId: options.projectId } : {}),
+          ...(options?.workspaceKind ? { workspaceKind: options.workspaceKind } : {}),
+        }
         getWebContentsNamespace().updateTabGroup(createdNativeGroupId, {
           ...(options?.collapsed !== undefined ? { collapsed: options.collapsed } : {}),
-          metadata: nativeMetadataForGroup({
-            id: createdGroupId,
-            nativeGroupId,
-            name: groupName,
-            tabIds: groupTabIds,
-            collapsed: options?.collapsed ?? false,
-            createdAt,
-            ...(options?.kind ? { kind: options.kind } : {}),
-            ...(options?.managed !== undefined ? { managed: options.managed } : {}),
-            ...(options?.pinned !== undefined ? { pinned: options.pinned } : {}),
-            ...(options?.projectId ? { projectId: options.projectId } : {}),
-            ...(options?.workspaceKind ? { workspaceKind: options.workspaceKind } : {}),
-          }),
-          title: groupName,
+          ...nativeTabGroupTitleProperties(createdGroup),
         })
       }
     } catch (error) {
@@ -5243,10 +5350,18 @@ export function useContentViewRuntime(options: {
 
   const renameTabGroup = React.useCallback((groupId: string, name: string) => {
     const group = tabGroups.find((candidate) => candidate.id === groupId)
+    const renamedGroup = group
+      ? renameTabGroupModel([group], groupId, name)[0] ?? group
+      : null
     const nativeGroupId = resolveNativeTabGroupId(group ?? groupId)
     if (nativeGroupId !== null) {
       try {
-        getWebContentsNamespace().updateTabGroup(nativeGroupId, { title: name })
+        getWebContentsNamespace().updateTabGroup(
+          nativeGroupId,
+          renamedGroup
+            ? nativeTabGroupTitleProperties(renamedGroup)
+            : { title: name.trim() },
+        )
       } catch (error) {
         console.warn('[browser-shell] failed to rename native tab group', error)
       }
@@ -6337,6 +6452,7 @@ export function useContentViewRuntime(options: {
     subscribeContentViewChange,
     updateWebContentsObservedState,
     setTabDisplayMetadata,
+    setTabTitleOverride,
     loadAddress,
     replaceAddressInPlace,
     reload,
@@ -6461,6 +6577,7 @@ export function useContentViewRuntime(options: {
     setAutoPipEnabled,
     setSplitSizes,
     setTabDisplayMetadata,
+    setTabTitleOverride,
     setTabGroupPinned,
     setTabMuted,
     setTabPinned,

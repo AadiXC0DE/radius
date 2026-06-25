@@ -65,11 +65,21 @@ export type PreparedSidebarSlot<TabEntry extends { slotId: string }> =
     tabIds: readonly number[]
   }
 
-export type PreparedSidebarBlockItem = {
+export type SidebarOrderItemKind = 'empty-folder-group' | 'group' | 'tab-slot'
+
+export type SidebarOrderItemReverseReleaseMode = 'adjacent' | 'source'
+
+export type SidebarOrderItem = {
   id: string
-  kind: 'group' | 'tab-slot'
-  rect: PreparedSidebarRect
+  kind: SidebarOrderItemKind
+  orderSize: number
+  reverseReleaseMode: SidebarOrderItemReverseReleaseMode
   tabIds: readonly number[]
+}
+
+export type PreparedSidebarBlockItem = SidebarOrderItem & {
+  orderMidpointY: number
+  rect: PreparedSidebarRect
 }
 
 export type PreparedSidebarGroupRect = PreparedSidebarRect & {
@@ -88,6 +98,7 @@ export type PreparedSidebarDragGeometry<TabEntry extends { slotId: string }> = {
 
 export type SidebarBlockReorderPreviewState = {
   draggedItemId: string
+  draggedItemKind?: SidebarOrderItemKind
   draggedTabIds: readonly number[]
   targetOrderIndex: number
 }
@@ -167,6 +178,26 @@ export function sidebarSlotKey<TabEntry extends { slotId: string }>(slot: Sideba
 
 export function sidebarRenderRowKey<TabEntry extends { slotId: string }>(row: SidebarRenderRow<TabEntry>): string {
   return row.renderKey
+}
+
+export function isSidebarGroupOrderItemKind(
+  kind: SidebarOrderItemKind,
+): kind is 'empty-folder-group' | 'group' {
+  return kind === 'empty-folder-group' || kind === 'group'
+}
+
+export function sidebarOrderItemKindForGroup(
+  group: Pick<TabGroup, 'kind' | 'projectId' | 'tabIds'>,
+): SidebarOrderItemKind {
+  return group.tabIds.length === 0 && isProjectFolderTabGroup(group)
+    ? 'empty-folder-group'
+    : 'group'
+}
+
+export function sidebarOrderItemReverseReleaseMode(
+  kind: SidebarOrderItemKind,
+): SidebarOrderItemReverseReleaseMode {
+  return kind === 'empty-folder-group' ? 'adjacent' : 'source'
 }
 
 export function sidebarSlotTabIds<TabEntry extends { slotId: string }>(
@@ -271,27 +302,84 @@ export function findPreparedCollapsedGroupTitleAtPointer<TabEntry extends { slot
   return null
 }
 
+export type PreparedSidebarBlockDragComparison = {
+  draggedComparisonY: number
+  draggedLeadingEdgeY: number
+  draggedOrderMidpointY: number
+  draggedUsesOrderMidpoint: boolean
+}
+
+export function resolvePreparedSidebarBlockDragComparison(
+  input: {
+    blockItems: readonly PreparedSidebarBlockItem[]
+    direction: 'down' | 'up'
+    draggedBounds: { bottom: number; top: number }
+    draggedItemId: string
+    fallbackDraggedItem?: PreparedSidebarBlockItem | null
+  },
+): PreparedSidebarBlockDragComparison {
+  const draggedItem =
+    input.blockItems.find((item) => item.id === input.draggedItemId) ??
+    input.fallbackDraggedItem ??
+    null
+  const draggedUsesOrderMidpoint = Boolean(
+    draggedItem && isSidebarGroupOrderItemKind(draggedItem.kind),
+  )
+  const draggedOrderMidpointY = draggedItem && draggedUsesOrderMidpoint
+    ? input.draggedBounds.top + (draggedItem.orderMidpointY - draggedItem.rect.top)
+    : input.direction === 'up'
+      ? input.draggedBounds.top
+      : input.draggedBounds.bottom
+  const draggedLeadingEdgeY = input.direction === 'up'
+    ? input.draggedBounds.top
+    : input.draggedBounds.bottom
+  return {
+    draggedComparisonY: draggedUsesOrderMidpoint
+      ? draggedOrderMidpointY
+      : draggedLeadingEdgeY,
+    draggedLeadingEdgeY,
+    draggedOrderMidpointY,
+    draggedUsesOrderMidpoint,
+  }
+}
+
 export function resolvePreparedSidebarBlockTargetIndex(
   input: {
     blockItems: readonly PreparedSidebarBlockItem[]
     direction: 'down' | 'up'
     draggedBounds: { bottom: number; top: number }
     draggedItemId: string
+    fallbackDraggedItem?: PreparedSidebarBlockItem | null
   },
 ): number {
   let targetIndex = 0
   let slotsBeforePointer = 0
+  const draggedItem =
+    input.blockItems.find((item) => item.id === input.draggedItemId) ??
+    input.fallbackDraggedItem ??
+    null
+  const dragComparison = resolvePreparedSidebarBlockDragComparison(input)
 
   for (const item of input.blockItems) {
     if (item.id === input.draggedItemId) continue
-    const midpoint = item.rect.top + item.rect.height / 2
-    if (input.direction === 'up' && input.draggedBounds.top < midpoint) {
+    const itemOrderSize = item.orderSize
+    const compareOrderMidpoints =
+      draggedItem !== null &&
+      isSidebarGroupOrderItemKind(draggedItem.kind) &&
+      dragComparison.draggedUsesOrderMidpoint
+    const draggedComparisonY = compareOrderMidpoints
+      ? dragComparison.draggedComparisonY
+      : dragComparison.draggedLeadingEdgeY
+    const itemMidpointY = compareOrderMidpoints
+      ? item.orderMidpointY
+      : item.rect.top + item.rect.height / 2
+    if (input.direction === 'up' && draggedComparisonY < itemMidpointY) {
       return slotsBeforePointer
     }
-    if (input.direction === 'down' && input.draggedBounds.bottom > midpoint) {
-      targetIndex = slotsBeforePointer + item.tabIds.length
+    if (input.direction === 'down' && draggedComparisonY > itemMidpointY) {
+      targetIndex = slotsBeforePointer + itemOrderSize
     }
-    slotsBeforePointer += item.tabIds.length
+    slotsBeforePointer += itemOrderSize
   }
 
   if (input.direction === 'up') return slotsBeforePointer
@@ -337,7 +425,11 @@ export function findSourceGroupPlaceholderSlotIndex<TabEntry extends { slotId: s
     const slot = slots[index]
     const slotTabIds = sidebarSlotTabIds(slot, getEntryTabIds)
     const containsDraggedTab = slotTabIds.some((tabId) => draggedTabIds.has(tabId))
-    const countableTabCount = slotTabIds.filter((tabId) => !draggedTabIds.has(tabId)).length
+    const countableTabCount =
+      slot.kind === 'group-title-slot' &&
+      sidebarOrderItemKindForGroup(slot.group) === 'empty-folder-group'
+        ? 1
+        : slotTabIds.filter((tabId) => !draggedTabIds.has(tabId)).length
     if (countableTabCount === 0) {
       if (containsDraggedTab && placeholder.tabOrderIndex <= tabsBeforePlaceholder) {
         return side === 'after-dragged-tab' ? index + 1 : index
@@ -501,6 +593,34 @@ export function projectSidebarEntriesForBlockReorderPreview<TabEntry extends { s
   }
 
   return [...remainingEntries, ...draggedEntries]
+}
+
+export function projectSidebarTabGroupsForBlockReorderPreview(
+  groups: readonly TabGroup[],
+  preview: SidebarBlockReorderPreviewState | null,
+): TabGroup[] {
+  if (!preview?.draggedItemId.startsWith('group:')) return [...groups]
+  const groupId = preview.draggedItemId.slice('group:'.length)
+  if (preview.draggedItemKind && preview.draggedItemKind !== 'empty-folder-group') {
+    return [...groups]
+  }
+  let projected = false
+  const targetOrderIndex = Math.max(0, Math.floor(preview.targetOrderIndex))
+  const nextGroups = groups.map((group) => {
+    if (
+      group.id !== groupId ||
+      group.tabIds.length > 0 ||
+      !isProjectFolderTabGroup(group)
+    ) {
+      return group
+    }
+    projected = true
+    return {
+      ...group,
+      emptyGroupOrderIndex: targetOrderIndex,
+    }
+  })
+  return projected ? nextGroups : [...groups]
 }
 
 export function buildSidebarLayoutSnapshot<TabEntry extends { slotId: string }>(

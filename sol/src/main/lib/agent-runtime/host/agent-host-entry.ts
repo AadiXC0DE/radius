@@ -1246,6 +1246,9 @@ function steerPiTurn(
       message: message.message,
       images: message.images,
     })
+    if (run.pendingFinalization) {
+      deferPiRunFinalization(session, run, PI_CONTINUATION_FALLBACK_MS)
+    }
   } catch (error) {
     sendError(error instanceof Error ? error.message : String(error), message.requestId)
   }

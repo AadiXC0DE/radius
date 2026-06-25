@@ -52,6 +52,18 @@ type CleanupResult = {
   keptCount: number
 }
 
+type PreparedWorktreeDeletion =
+  | {
+      success: true
+      record: BrowserShellWorkspaceRecord
+    }
+  | Extract<BrowserShellDeleteWorktreeResponse, { success: false }>
+
+export type StartedWorktreeDeletion = {
+  response: BrowserShellDeleteWorktreeResponse
+  completion?: Promise<BrowserShellDeleteWorktreeResponse>
+}
+
 class WorktreeGitError extends Error {
   readonly stdout: string
   readonly stderr: string
@@ -73,6 +85,21 @@ const newbornWorktreePaths = new Map<string, number>()
 
 export function _clearNewbornWorktreeProtectionsForTests(): void {
   newbornWorktreePaths.clear()
+}
+
+// Worktree status transitions (deleting/removed/failed) change the merged
+// recent-workspaces output, but the recent-workspaces store has no way to know
+// a worktree mutated. A registered listener lets it re-broadcast so renderer
+// subscribers don't keep a stale snapshot. Kept as a one-way hook to avoid a
+// static import cycle between the two services.
+let worktreeMetadataChangeListener: (() => void) | null = null
+
+export function setWorktreeMetadataChangeListener(listener: (() => void) | null): void {
+  worktreeMetadataChangeListener = listener
+}
+
+function notifyWorktreeMetadataChanged(): void {
+  worktreeMetadataChangeListener?.()
 }
 
 function getErrorMessage(error: unknown): string {
@@ -707,9 +734,7 @@ export async function createSolWorktree(
   }
 }
 
-export async function deleteSolWorktree(
-  request: BrowserShellDeleteWorktreeRequest,
-): Promise<BrowserShellDeleteWorktreeResponse> {
+function prepareSolWorktreeDeletion(request: BrowserShellDeleteWorktreeRequest): PreparedWorktreeDeletion {
   const record = findWorktreeRecord(request)
   if (!record) {
     return { success: false, error: 'Worktree was not found.', errorType: 'not-found' }
@@ -722,19 +747,52 @@ export async function deleteSolWorktree(
   }
 
   upsertWorktreeRecord(withWorktreeStatus(record, 'deleting', null))
+  notifyWorktreeMetadataChanged()
+  return { success: true, record }
+}
+
+async function finishSolWorktreeDeletion(
+  record: BrowserShellWorkspaceRecord,
+): Promise<BrowserShellDeleteWorktreeResponse> {
   try {
     await removeWorktreeFromGit(record)
     removeWorktreeRecord(record.id)
-    forgetNewbornWorktree(record.worktree.path)
+    if (record.worktree?.path) {
+      forgetNewbornWorktree(record.worktree.path)
+    }
+    notifyWorktreeMetadataChanged()
     return { success: true, workspaceId: record.id }
   } catch (error) {
     upsertWorktreeRecord(withWorktreeStatus(record, 'failed', getErrorMessage(error)))
+    notifyWorktreeMetadataChanged()
     return {
       success: false,
       error: getErrorMessage(error),
       errorType: 'git-command-failed',
     }
   }
+}
+
+export function startDeletingSolWorktree(
+  request: BrowserShellDeleteWorktreeRequest,
+): StartedWorktreeDeletion {
+  const prepared = prepareSolWorktreeDeletion(request)
+  if (!prepared.success) {
+    return { response: prepared }
+  }
+
+  return {
+    response: { success: true, workspaceId: prepared.record.id },
+    completion: finishSolWorktreeDeletion(prepared.record),
+  }
+}
+
+export async function deleteSolWorktree(
+  request: BrowserShellDeleteWorktreeRequest,
+): Promise<BrowserShellDeleteWorktreeResponse> {
+  const deletion = startDeletingSolWorktree(request)
+  if (!deletion.response.success) return deletion.response
+  return deletion.completion ?? deletion.response
 }
 
 export async function cleanupSolWorktrees(options: CleanupOptions = {}): Promise<CleanupResult> {
@@ -774,9 +832,16 @@ export async function cleanupSolWorktrees(options: CleanupOptions = {}): Promise
   }
 
   if (deleteCandidates.length > 0) {
-    writeWorktreesMetadata(records
+    // Re-read metadata before the final write. Deletion now runs in the
+    // background, so an explicit delete (or another cleanup pass) can mutate the
+    // store while this pass is still awaiting Git removal. Rewriting the stale
+    // pre-await `records` snapshot would resurrect a just-deleted record, so
+    // apply only our own deleted/failed ids to the latest on-disk state.
+    const latest = readWorktreesMetadata()
+    writeWorktreesMetadata(latest
       .filter((record) => !deletedIds.has(record.id))
       .map((record) => failedRecords.get(record.id) ?? record))
+    notifyWorktreeMetadataChanged()
   }
 
   return {

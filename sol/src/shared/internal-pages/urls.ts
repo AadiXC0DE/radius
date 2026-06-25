@@ -34,9 +34,23 @@ export interface TerminalPopoutPageUrlPayload {
   scopeId: string
   conversationId: string
   terminalInstanceId: string
+  terminalTabs?: TerminalPopoutPageTabsState | null
   projectPath?: string | null
   projectLabel?: string | null
   allowHomeDirectory?: boolean
+  transferTerminalTabs?: boolean
+  ownerBrowserTabId?: number | null
+}
+
+export interface TerminalPopoutPageTabState {
+  instanceId: string
+  ordinal: number
+}
+
+export interface TerminalPopoutPageTabsState {
+  tabs: TerminalPopoutPageTabState[]
+  activeInstanceId: string
+  nextOrdinal: number
 }
 
 export interface ProjectGitDiffPageUrlPayload {
@@ -50,6 +64,56 @@ export interface ProjectGitDiffPageUrlPayload {
 }
 
 const PROJECT_GIT_DIFF_TURN_FILES_QUERY_MAX_CHARS = 200_000
+
+function positiveIntegerValue(value: unknown): number | null {
+  const numeric = typeof value === 'number' ? value : Number.NaN
+  if (!Number.isSafeInteger(numeric) || numeric < 1) return null
+  return numeric
+}
+
+function parsePositiveIntegerText(value: string | null): number | null {
+  if (!value) return null
+  const numeric = Number(value)
+  if (!Number.isSafeInteger(numeric) || numeric < 1) return null
+  return numeric
+}
+
+function normalizeTerminalTabsState(value: unknown): TerminalPopoutPageTabsState | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  if (!Array.isArray(record.tabs)) return null
+  const tabs = record.tabs.flatMap((candidate): TerminalPopoutPageTabState[] => {
+    if (!candidate || typeof candidate !== 'object') return []
+    const tab = candidate as Record<string, unknown>
+    const instanceId = typeof tab.instanceId === 'string' ? tab.instanceId.trim() : ''
+    const ordinal = positiveIntegerValue(tab.ordinal)
+    if (!instanceId || ordinal === null) return []
+    return [{ instanceId, ordinal }]
+  })
+  if (tabs.length === 0) return null
+  const requestedActiveInstanceId = typeof record.activeInstanceId === 'string'
+    ? record.activeInstanceId.trim()
+    : ''
+  const activeInstanceId = tabs.some((tab) => tab.instanceId === requestedActiveInstanceId)
+    ? requestedActiveInstanceId
+    : tabs[0].instanceId
+  const requestedNextOrdinal = positiveIntegerValue(record.nextOrdinal)
+  const minimumNextOrdinal = Math.max(...tabs.map((tab) => tab.ordinal)) + 1
+  return {
+    tabs,
+    activeInstanceId,
+    nextOrdinal: Math.max(requestedNextOrdinal ?? minimumNextOrdinal, minimumNextOrdinal),
+  }
+}
+
+function parseTerminalTabsState(rawValue: string | null): TerminalPopoutPageTabsState | null {
+  if (!rawValue) return null
+  try {
+    return normalizeTerminalTabsState(JSON.parse(rawValue))
+  } catch {
+    return null
+  }
+}
 
 function normalizeProjectGitDiffTurnFilesForUrl(
   files: ProjectGitDiffTurnFileMessage[] | null | undefined,
@@ -177,6 +241,10 @@ export function buildTerminalPopoutPageUrl(payload: TerminalPopoutPageUrlPayload
   const projectLabel = payload.projectLabel?.trim()
   if (projectLabel) url.searchParams.set('projectLabel', projectLabel)
   if (payload.allowHomeDirectory) url.searchParams.set('allowHomeDirectory', '1')
+  if (payload.transferTerminalTabs) url.searchParams.set('transferTerminalTabs', '1')
+  if (payload.terminalTabs) url.searchParams.set('terminalTabs', JSON.stringify(payload.terminalTabs))
+  const ownerBrowserTabId = positiveIntegerValue(payload.ownerBrowserTabId)
+  if (ownerBrowserTabId !== null) url.searchParams.set('ownerBrowserTabId', String(ownerBrowserTabId))
   return url.toString()
 }
 
@@ -188,6 +256,9 @@ export function buildSolCoreTerminalPopoutPageUrl(payload: TerminalPopoutPageUrl
     projectPath: payload.projectPath?.trim() || null,
     projectLabel: payload.projectLabel?.trim() || null,
     allowHomeDirectory: payload.allowHomeDirectory ? '1' : null,
+    transferTerminalTabs: payload.transferTerminalTabs ? '1' : null,
+    terminalTabs: payload.terminalTabs ? JSON.stringify(payload.terminalTabs) : null,
+    ownerBrowserTabId: positiveIntegerValue(payload.ownerBrowserTabId)?.toString() ?? null,
   }
   return buildSolCoreExtensionSurfaceUrl('terminal', { query }) ?? buildTerminalPopoutPageUrl(payload)
 }
@@ -253,6 +324,8 @@ export function parseTerminalPopoutPageUrl(
     const conversationId = url.searchParams.get('conversationId')?.trim()
     const terminalInstanceId = url.searchParams.get('terminalInstanceId')?.trim()
     if (!scopeId || !conversationId || !terminalInstanceId) return null
+    const terminalTabs = parseTerminalTabsState(url.searchParams.get('terminalTabs'))
+    const ownerBrowserTabId = parsePositiveIntegerText(url.searchParams.get('ownerBrowserTabId'))
 
     return {
       scopeId,
@@ -261,6 +334,9 @@ export function parseTerminalPopoutPageUrl(
       projectPath: url.searchParams.get('projectPath')?.trim() || null,
       projectLabel: url.searchParams.get('projectLabel')?.trim() || null,
       allowHomeDirectory: url.searchParams.get('allowHomeDirectory') === '1',
+      ...(url.searchParams.get('transferTerminalTabs') === '1' ? { transferTerminalTabs: true } : {}),
+      ...(terminalTabs ? { terminalTabs } : {}),
+      ...(ownerBrowserTabId ? { ownerBrowserTabId } : {}),
     }
   } catch {
     return null

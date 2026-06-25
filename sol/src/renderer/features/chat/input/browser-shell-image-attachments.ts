@@ -1,6 +1,6 @@
 import * as React from 'react'
 
-import type { ChatAttachment, ChatMessage } from '@inspector/contracts'
+import type { ChatAttachment, ChatAttachmentSource, ChatMessage } from '@inspector/contracts'
 import type {
   ChatInputAttachmentItem,
   ChatInputAttachmentsFeature,
@@ -21,6 +21,11 @@ const STORE_NAME = 'attachments'
 
 const IMAGE_MIME_PATTERN = /^image\//i
 const IMAGE_EXTENSION_PATTERN = /\.(apng|avif|bmp|gif|ico|jpe?g|png|svg|webp)$/i
+const PASTED_TEXT_ATTACHMENT_NAME = 'pasted-text.txt'
+const PASTED_TEXT_ATTACHMENT_TITLE_CHARS = 30
+
+export const PASTED_TEXT_ATTACHMENT_MIN_CHARS = 2000
+export const PASTED_TEXT_ATTACHMENT_MIN_LINES = 30
 
 export { ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES }
 export const ACCEPTED_BROWSER_SHELL_IMAGE_TYPES = [
@@ -62,6 +67,7 @@ export type BrowserShellImageAttachment = {
   id: string
   file?: File
   previewUrl?: string
+  displayTitle?: string
   metadata: BrowserShellImageAttachmentMetadata
   status: 'pending' | 'ready' | 'error'
 }
@@ -126,7 +132,32 @@ export function isSupportedAttachmentFile(file: File): boolean {
   })
 }
 
-export function createImageAttachmentMetadata(file: File): BrowserShellImageAttachmentMetadata {
+export function shouldAttachPastedTextAsFile(text: string): boolean {
+  const normalized = text.replace(/\r\n?/g, '\n')
+  const trimmed = normalized.trim()
+  if (!trimmed) return false
+  return trimmed.length >= PASTED_TEXT_ATTACHMENT_MIN_CHARS
+    || normalized.split('\n').length >= PASTED_TEXT_ATTACHMENT_MIN_LINES
+}
+
+export function createPastedTextAttachmentFile(text: string, createdAt = Date.now()): File {
+  return new File([text.replace(/\r\n?/g, '\n')], PASTED_TEXT_ATTACHMENT_NAME, {
+    type: 'text/plain',
+    lastModified: createdAt,
+  })
+}
+
+export function createPastedTextAttachmentTitle(text: string): string {
+  const normalized = text.replace(/\r\n?/g, '\n').replace(/\s+/g, ' ').trim()
+  if (!normalized) return PASTED_TEXT_ATTACHMENT_NAME
+  if (normalized.length <= PASTED_TEXT_ATTACHMENT_TITLE_CHARS) return normalized
+  return `${normalized.slice(0, PASTED_TEXT_ATTACHMENT_TITLE_CHARS).trimEnd()}...`
+}
+
+export function createImageAttachmentMetadata(
+  file: File,
+  source: ChatAttachmentSource = 'drop',
+): BrowserShellImageAttachmentMetadata {
   const attachmentKind = classifyChatAttachmentKind({
     originalName: file.name,
     mimeType: file.type,
@@ -134,7 +165,7 @@ export function createImageAttachmentMetadata(file: File): BrowserShellImageAtta
   return {
     id: createAttachmentId(),
     attachmentKind,
-    source: 'drop',
+    source,
     originalName: file.name || 'image',
     mimeType: file.type || 'application/octet-stream',
     size: file.size,
@@ -392,11 +423,15 @@ async function restoreImageAttachment(
   const previewUrl = file && isImageAttachmentKind(metadata.attachmentKind, metadata.mimeType)
     ? URL.createObjectURL(file)
     : undefined
+  const displayTitle = blob && metadata.source === 'paste' && metadata.attachmentKind === 'text'
+    ? createPastedTextAttachmentTitle(await blob.slice(0, 2048).text())
+    : undefined
 
   return {
     id,
     ...(file ? { file } : {}),
     ...(previewUrl ? { previewUrl } : {}),
+    ...(displayTitle ? { displayTitle } : {}),
     metadata,
     status: 'ready',
   }
@@ -420,7 +455,11 @@ export function useBrowserShellImageAttachments() {
     }
   }, [])
 
-  const addFiles = React.useCallback((files: Iterable<File>) => {
+  const addFiles = React.useCallback((
+    files: Iterable<File>,
+    source: ChatAttachmentSource = 'drop',
+    getDisplayTitle?: (file: File) => string | undefined,
+  ) => {
     const acceptedFiles = Array.from(files).filter(isSupportedAttachmentFile)
     if (acceptedFiles.length === 0) {
       debugImageAttachments('addFiles ignored unsupported files')
@@ -433,14 +472,16 @@ export function useBrowserShellImageAttachments() {
     })
 
     const nextAttachments = acceptedFiles.map((file) => {
-      const metadata = createImageAttachmentMetadata(file)
+      const metadata = createImageAttachmentMetadata(file, source)
       const previewUrl = isImageAttachmentKind(metadata.attachmentKind, metadata.mimeType)
         ? URL.createObjectURL(file)
         : undefined
+      const displayTitle = getDisplayTitle?.(file)
       return {
         id: metadata.id,
         file,
         ...(previewUrl ? { previewUrl } : {}),
+        ...(displayTitle ? { displayTitle } : {}),
         metadata,
         status: 'pending' as const,
       }
@@ -481,6 +522,32 @@ export function useBrowserShellImageAttachments() {
           )
         })
     })
+  }, [])
+
+  const addPastedText = React.useCallback((text: string): boolean => {
+    if (!shouldAttachPastedTextAsFile(text)) return false
+    const file = createPastedTextAttachmentFile(text)
+    debugImageAttachments('long text paste accepted', {
+      name: file.name,
+      size: file.size,
+    })
+    addFiles([file], 'paste', () => createPastedTextAttachmentTitle(text))
+    return true
+  }, [addFiles])
+
+  const readAttachmentText = React.useCallback(async (id: string): Promise<string | null> => {
+    const attachment = latestAttachmentsRef.current.find((item) => item.id === id)
+    if (!attachment) return null
+    const kind = attachment.metadata.attachmentKind
+    const mimeType = attachment.metadata.mimeType
+    if (kind !== 'text' && kind !== 'code' && kind !== 'log' && kind !== 'data' && !mimeType?.startsWith('text/')) {
+      return null
+    }
+    if (attachment.file) {
+      return attachment.file.text()
+    }
+    const record = await getStoredImageAttachment(id).catch(() => null)
+    return record?.blob.text() ?? null
   }, [])
 
   const removeAttachment = React.useCallback((id: string) => {
@@ -618,7 +685,7 @@ export function useBrowserShellImageAttachments() {
       acceptedCount: acceptedFiles.length,
       files: acceptedFiles.map((file) => ({ name: file.name, type: file.type, size: file.size })),
     })
-    addFiles(acceptedFiles)
+    addFiles(acceptedFiles, 'paste')
   }, [addFiles])
 
   const readyAttachments = React.useMemo(
@@ -636,13 +703,16 @@ export function useBrowserShellImageAttachments() {
           attachment.metadata.attachmentKind,
           attachment.metadata.mimeType,
         )
+        const isPastedText = attachment.metadata.source === 'paste'
+          && attachment.metadata.attachmentKind === 'text'
         return {
           id: attachment.id,
           kind: isImage ? 'image' as const : 'file' as const,
           previewUrl: attachment.previewUrl,
           alt: attachment.metadata.originalName,
-          title: attachment.metadata.originalName,
-          subtitle: describeAttachmentKind(attachment.metadata.attachmentKind),
+          title: attachment.displayTitle ?? attachment.metadata.originalName,
+          subtitle: isPastedText ? 'Pasted text' : describeAttachmentKind(attachment.metadata.attachmentKind),
+          actionLabel: isPastedText ? 'Show in text field' : undefined,
           warningText:
             attachment.status === 'error'
               ? 'Attachment could not be stored. Remove it and try again.'
@@ -661,6 +731,8 @@ export function useBrowserShellImageAttachments() {
     hasErroredAttachments: attachments.some((attachment) => attachment.status === 'error'),
     isDragOver,
     addFiles,
+    addPastedText,
+    readAttachmentText,
     clearAttachments,
     restoreAttachments,
     removeAttachment,
@@ -674,6 +746,7 @@ export function useBrowserShellImageAttachments() {
 
 interface BuildChatInputAttachmentFeatureOptions {
   enabled: boolean
+  onOpen?: (id: string) => void
   imagePicker?: {
     icon: React.ReactNode
     onClick: () => void
@@ -701,6 +774,7 @@ export function buildChatInputAttachmentFeature(
     items: attachments.attachmentItems,
     isDragOver: attachments.isDragOver,
     onRemove: attachments.removeAttachment,
+    ...(options.onOpen ? { onOpen: options.onOpen } : {}),
     onDragEnter: attachments.handleDragEnter,
     onDragOver: attachments.handleDragOver,
     onDragLeave: attachments.handleDragLeave,

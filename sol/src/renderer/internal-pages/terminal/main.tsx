@@ -5,13 +5,14 @@ import '@xterm/xterm/css/xterm.css'
 
 import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
 import { parseTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
+import type { BrowserShellTerminalSnapshot } from '@shared/terminal/contracts'
 import {
   applyInternalPagePrivateState,
   applyInternalPageTheme,
   registerInternalPageThemeBootstrap,
 } from '@renderer/lib/internal-pages/theme'
 import { installSolCoreSurfaceBrowserShellShim } from '@renderer/features/sol-core-surfaces/browser-shell-shim'
-import { buildTerminalDockTabsKey } from '@renderer/features/terminal/terminal-session-keys'
+import { buildTerminalPageTabsKey } from '@renderer/features/terminal/terminal-session-keys'
 import { TerminalTabsHeader } from '@renderer/features/terminal/terminal-tabs-header'
 import { TerminalViewport } from '@renderer/features/terminal/terminal-viewport'
 import type { TerminalTab } from '@renderer/features/terminal/terminal-types'
@@ -29,19 +30,18 @@ installSolCoreSurfaceBrowserShellShim()
 function TerminalPage() {
   const payload = React.useMemo(() => parseTerminalPopoutPageUrl(window.location.href), [])
   const closeBrowserTabRef = React.useRef<() => void>(() => {})
+  const commandRunningByInstanceIdRef = React.useRef<Record<string, boolean>>({})
+  const postTerminalCommandRunningRef = React.useRef<(running: boolean) => void>(() => {})
 
   const initialInstanceId = payload?.terminalInstanceId ?? ''
   const tabsKey = React.useMemo(() => {
     if (!payload) return 'terminal-page:unavailable'
-    return [
-      'terminal-page',
-      buildTerminalDockTabsKey({
-        scopeId: payload.scopeId,
-        conversationId: payload.conversationId,
-        projectPath: payload.projectPath,
-      }),
-      payload.terminalInstanceId,
-    ].join(':')
+    return buildTerminalPageTabsKey({
+      scopeId: payload.scopeId,
+      conversationId: payload.conversationId,
+      projectPath: payload.projectPath,
+      terminalInstanceId: payload.terminalInstanceId,
+    })
   }, [payload])
   const {
     activeInstanceId,
@@ -52,22 +52,41 @@ function TerminalPage() {
     tabs,
   } = useTerminalTabs({
     initialInstanceId,
+    initialTabsEntry: payload?.terminalTabs,
     tabsKey,
     onClose: () => closeBrowserTabRef.current(),
   })
+  const handleTerminalSnapshotChange = React.useCallback((
+    snapshot: BrowserShellTerminalSnapshot | null,
+    instanceId: string,
+  ) => {
+    const commandRunning = snapshot?.commandRunning === true
+    const current = commandRunningByInstanceIdRef.current
+    if (current[instanceId] === commandRunning) return
+
+    const next = {
+      ...current,
+      [instanceId]: commandRunning,
+    }
+    commandRunningByInstanceIdRef.current = next
+    postTerminalCommandRunningRef.current(Object.values(next).some(Boolean))
+  }, [])
   const {
     focusTerminalInstance,
     getTerminalContainerRef,
+    interruptTerminalInstance,
     stopTerminalInstance,
   } = useTerminalXtermViews({
     activeInstanceId,
     allowHomeDirectory: payload?.allowHomeDirectory,
+    browserTabId: payload?.ownerBrowserTabId ?? undefined,
     conversationId: payload?.conversationId ?? '',
     isOpen: Boolean(payload),
     projectLabel: payload?.projectLabel,
     projectPath: payload?.projectPath,
     retentionScope: 'sol-core-extension:terminal',
     scopeId: payload?.scopeId ?? '',
+    onSnapshotChange: handleTerminalSnapshotChange,
   })
   const {
     finishTabReorder,
@@ -98,6 +117,14 @@ function TerminalPage() {
     if (!activeTab) return
     handleCloseTerminalTab(activeTab)
   }, [activeInstanceId, handleCloseTerminalTab, tabs])
+  const interruptActiveTerminalCommand = React.useCallback(() => {
+    const commandRunningByInstanceId = commandRunningByInstanceIdRef.current
+    const targetInstanceId = commandRunningByInstanceId[activeInstanceId] === true
+      ? activeInstanceId
+      : Object.entries(commandRunningByInstanceId).find(([, running]) => running)?.[0]
+    if (!targetInstanceId) return
+    interruptTerminalInstance(targetInstanceId)
+  }, [activeInstanceId, interruptTerminalInstance])
 
   const { post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': ({ theme }) => {
@@ -115,10 +142,25 @@ function TerminalPage() {
     'terminal:focus': () => {
       handleFocusTerminal()
     },
+    'terminal:interrupt-command': () => {
+      interruptActiveTerminalCommand()
+    },
   })
   closeBrowserTabRef.current = () => {
     post('terminal:close-browser-tab', {})
   }
+  postTerminalCommandRunningRef.current = (running) => {
+    post('terminal:command-running-changed', { running })
+  }
+
+  React.useEffect(() => {
+    post('terminal:command-running-changed', {
+      running: Object.values(commandRunningByInstanceIdRef.current).some(Boolean),
+    })
+    return () => {
+      post('terminal:command-running-changed', { running: false })
+    }
+  }, [post])
 
   if (!payload) {
     return (
@@ -143,10 +185,10 @@ function TerminalPage() {
         canStartTerminal={canStartTerminal}
         layoutGroupId={`terminal-page-${payload.scopeId}-${payload.conversationId}-terminal-tabs`}
         onCloseTerminalTab={handleCloseTerminalTab}
+        onFullscreenTerminal={() => {}}
         onMinimizeTerminal={() => {}}
         onNewTerminal={handleNewTerminal}
         onOpenTerminalInSplit={() => {}}
-        onPopOutTerminal={() => {}}
         onSelectTerminal={setActiveInstanceId}
         onTabPointerCancel={finishTabReorder}
         onTabPointerDown={handleTerminalTabPointerDown}

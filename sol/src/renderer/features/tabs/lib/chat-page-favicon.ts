@@ -69,21 +69,37 @@ export function getChatPageDoneFaviconDataUri(_color?: string | null, theme?: Br
     : CHAT_PAGE_DONE_FAVICON_DATA_URI
 }
 
-export function isSolInternalPageFavicon(favicon: string | null | undefined): boolean {
-  const normalizedFavicon = favicon?.trim()
-  return normalizedFavicon === SOL_INTERNAL_PAGE_FAVICON_DATA_URI ||
-    normalizedFavicon === CHAT_PAGE_STREAMING_FAVICON_DATA_URI
-}
-
 // Compatibility exports for callers that still think in chat-specific terms.
 // Empty chat pages use the Sol logomark. Once the conversation has message
 // activity it uses Lucide's chat bubble; active agent runs swap in the animated
 // three-ball indicator; completed-but-unviewed chats add a blue unread dot.
 export const CHAT_PAGE_FAVICON_DATA_URI = SOL_INTERNAL_PAGE_FAVICON_DATA_URI
 
-const TERMINAL_PAGE_FAVICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" color="#24292f" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg>`
+const TERMINAL_PAGE_FAVICON_LIGHT_COLOR = '#24292f'
+
+function createTerminalPageFaviconSvg(color: string): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" color="${color}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/></svg>`
+}
+
+const TERMINAL_PAGE_FAVICON_SVG = createTerminalPageFaviconSvg(TERMINAL_PAGE_FAVICON_LIGHT_COLOR)
+const TERMINAL_PAGE_DARK_FAVICON_SVG = createTerminalPageFaviconSvg(SOL_INTERNAL_PAGE_FAVICON_DARK_COLOR)
 
 export const TERMINAL_PAGE_FAVICON_DATA_URI = encodeSvgDataUri(TERMINAL_PAGE_FAVICON_SVG)
+export const TERMINAL_PAGE_DARK_FAVICON_DATA_URI = encodeSvgDataUri(TERMINAL_PAGE_DARK_FAVICON_SVG)
+
+export function getTerminalPageFaviconDataUri(theme?: BrowserTabFaviconTheme | null): string {
+  return normalizeFaviconTheme(theme) === 'dark'
+    ? TERMINAL_PAGE_DARK_FAVICON_DATA_URI
+    : TERMINAL_PAGE_FAVICON_DATA_URI
+}
+
+export function isSolInternalPageFavicon(favicon: string | null | undefined): boolean {
+  const normalizedFavicon = favicon?.trim()
+  return normalizedFavicon === SOL_INTERNAL_PAGE_FAVICON_DATA_URI ||
+    normalizedFavicon === CHAT_PAGE_STREAMING_FAVICON_DATA_URI ||
+    normalizedFavicon === TERMINAL_PAGE_FAVICON_DATA_URI
+}
+
 export const DIFFS_PAGE_FAVICON_DATA_URI = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAAACXBIWXMAAAPoAAAD6AG1e1JrAAABQklEQVR4nO2YsY3CMBiF3wgZIaNkhIzAJrDBlae4oTkluqRIMoFHYARKpBDJHQUURo5+R1bwcTmwERx+0pMby/+XZzcvQNBtigAsAXAA0oM3ABYvCxQD2HoCkRNvad5VaRi1JpSWa6WTOdYZC/K46WNXxKwredZXgvWVdOGs+64/d0VMEBpqZQPakNWGVMFkFhCtu6D2pSCohOapt3oh826RdVVtO8wF0OCu5JTSOPMq0E8Had19dftSTObOA5qjW6ECEPOREPP1qANQ/6CEmEP/CeiBkgHISUKnvJW+HYBOb5HQHL0n0PGrEU91Zc8GFB3zlvuEOeRN8xsQN5pqItZF7Cslda5cD60jNZrshVbksZeJAaqtXUEMzltOMGYvs9bqaLJJreoLXCuiPmbOea1ur6Vi1E3WtTk9Dx//DfC/dQYPvxW8Y+T3cAAAAABJRU5ErkJggg=='
 
 function isDiffsPageProtocol(url: URL): boolean {

@@ -66,6 +66,10 @@ import {
   subscribeProjectGitSurfaceStatus,
 } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
+import {
+  settingsPreferencesRuntimeSignature,
+  settingsPreferencesStore,
+} from '@renderer/features/settings/state/settings-preferences-store'
 import type { BrowserTab } from './use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
@@ -1088,11 +1092,13 @@ export function installChatCommandBridge(
           ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
           // Mark as a steer (matches use-chat-send.ts) so the transcript treats
           // it as an intra-turn user entry: rendered INLINE within the active
-          // turn's agent content at the right position, and — crucially —
-          // buildUserMessageEntryRecords does NOT increment turnIndex for it,
-          // so it doesn't spawn a phantom new turn that desyncs the active
-          // turn's agent runs (the post-steer "taking longer than usual").
+          // turn's agent content at the right position.
           delivery: 'steer',
+          // Stamp the active turn so the transcript can anchor this steer bubble
+          // to its run deterministically (by turnId) instead of re-deriving turn
+          // membership from a fragile non-steer message counter, which desynced
+          // and produced stacked "Steered conversation" / "Worked" blocks.
+          turnId: activeTurnId,
           ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
           ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
         },
@@ -1667,6 +1673,16 @@ export function installChatCommandBridge(
     if (becameReady) handleBecameReady(state.url)
   }) ?? null
   if (cleanupChatStateObserver) commandCleanups.push(cleanupChatStateObserver)
+
+  // Runtime defaults are derived from the settings store, not React state.
+  // Refresh only when the runtime-relevant settings slice changes.
+  let lastRuntimeSettingsSignature = settingsPreferencesRuntimeSignature(settingsPreferencesStore.getSnapshot())
+  commandCleanups.push(settingsPreferencesStore.subscribe(() => {
+    const nextRuntimeSettingsSignature = settingsPreferencesRuntimeSignature(settingsPreferencesStore.getSnapshot())
+    if (nextRuntimeSettingsSignature === lastRuntimeSettingsSignature) return
+    lastRuntimeSettingsSignature = nextRuntimeSettingsSignature
+    runChatReadyForUrl(getActiveTab()?.url)
+  }))
 
   return () => {
     disposed = true

@@ -179,6 +179,16 @@ static NSRect SolNuxWelcomeClosedLetterFrame(NSRect bounds, NSImage* letter) {
   return SolNuxAspectFitRect(SolNuxImagePixelSize(letter), SolNuxWelcomeClosedLetterContainerFrame(bounds));
 }
 
+static NSRect SolNuxOpenCardHintFrameForLetterFrame(NSRect letterFrame) {
+  const CGFloat hintWidth = 360.0;
+  const CGFloat hintHeight = 44.0;
+  const CGFloat hintGap = 16.0;
+  return NSMakeRect(floor(NSMidX(letterFrame) - hintWidth / 2.0),
+    floor(NSMinY(letterFrame) - hintHeight - hintGap),
+    hintWidth,
+    hintHeight);
+}
+
 static NSRect SolNuxCardOpeningVisibleBounds(NSString* framePath, NSImage* image) {
   NSString* name = framePath.lastPathComponent ?: @"";
   NSDictionary<NSString*, NSValue*>* boundsByName = @{
@@ -331,7 +341,6 @@ static NSRect SolNuxAuthEnvelopeFrame(NSRect bounds, NSImage* letter) {
 
 @interface SolNuxOpenCardHintButton : NSButton
 @property(nonatomic, strong) NSTrackingArea* trackingArea;
-@property(nonatomic, strong) NSImage* arrowImage;
 @property(nonatomic, weak) SolNuxWelcomeLetterView* previewView;
 @end
 
@@ -393,34 +402,16 @@ static NSRect SolNuxAuthEnvelopeFrame(NSRect bounds, NSImage* letter) {
 
 - (void)drawRect:(NSRect)dirtyRect {
   (void)dirtyRect;
-  NSColor* ink = [NSColor colorWithCalibratedWhite:0.10 alpha:1.0];
 
-  NSString* text = @"Click to open!";
+  NSString* text = @"CLICK TO OPEN";
   NSMutableParagraphStyle* style = [[NSMutableParagraphStyle alloc] init];
   style.alignment = NSTextAlignmentCenter;
   NSDictionary* attributes = @{
-    NSFontAttributeName : SolNuxHandwritingFont(30.0),
-    NSForegroundColorAttributeName : ink,
+    NSFontAttributeName : SolNuxDisplayFont(28.0, NSFontWeightSemibold),
+    NSForegroundColorAttributeName : NSColor.whiteColor,
     NSParagraphStyleAttributeName : style,
   };
-  [text drawInRect:NSMakeRect(52.0, 0.0, 230.0, 44.0) withAttributes:attributes];
-
-  if (self.arrowImage) {
-    NSRect arrowRect = NSMakeRect(0.0, 34.0, 258.0, 206.0);
-    [NSGraphicsContext saveGraphicsState];
-    CGContextRef context = [NSGraphicsContext currentContext].CGContext;
-    CGContextBeginTransparencyLayer(context, NULL);
-    [self.arrowImage drawInRect:arrowRect
-                       fromRect:NSMakeRect(0.0, 0.0, self.arrowImage.size.width, self.arrowImage.size.height)
-                      operation:NSCompositingOperationSourceOver
-                       fraction:1.0
-                 respectFlipped:YES
-                          hints:nil];
-    [ink setFill];
-    NSRectFillUsingOperation(arrowRect, NSCompositingOperationSourceIn);
-    CGContextEndTransparencyLayer(context);
-    [NSGraphicsContext restoreGraphicsState];
-  }
+  [text drawInRect:NSMakeRect(0.0, 0.0, NSWidth(self.bounds), 40.0) withAttributes:attributes];
 }
 
 @end
@@ -1520,6 +1511,11 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (void)refreshBottomNavigationState;
 - (BOOL)shouldShowBottomNavigation;
 - (NSButton*)activeForwardActionButton;
+- (BOOL)handlePrimaryReturnKeyEquivalent:(NSEvent*)event;
+- (BOOL)handleEmbeddedImportTabKeyEquivalent:(NSEvent*)event;
+- (BOOL)handleBottomNavigationArrowKeyEquivalent:(NSEvent*)event;
+- (void)appendEmbeddedImportKeyboardNavigationViewsFromView:(NSView*)view toArray:(NSMutableArray<NSView*>*)keyViews;
+- (NSArray<NSView*>*)embeddedImportKeyboardNavigationViews;
 - (void)setEmbeddedImportForwardActionButton:(NSButton*)button;
 - (FlippedView*)installImportContentViewWithSize:(NSSize)contentSize delegate:(id<NSWindowDelegate>)delegate;
 - (BOOL)dismissImportContentAnimated:(BOOL)animated closeWindow:(BOOL)closeWindow;
@@ -1575,6 +1571,119 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 
 @end
 
+static BOOL SolNuxKeyEventHasDisallowedNavigationModifiers(NSEvent* event) {
+  NSEventModifierFlags disallowedModifiers = NSEventModifierFlagCommand |
+    NSEventModifierFlagControl |
+    NSEventModifierFlagOption |
+    NSEventModifierFlagShift;
+  return (event.modifierFlags & disallowedModifiers) != 0;
+}
+
+static BOOL SolNuxIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
+  if (!event || event.type != NSEventTypeKeyDown) return NO;
+  if (event.isARepeat) return NO;
+  if (SolNuxKeyEventHasDisallowedNavigationModifiers(event)) return NO;
+
+  NSString* characters = event.charactersIgnoringModifiers ?: event.characters ?: @"";
+  if ([characters isEqualToString:@"\r"] || [characters isEqualToString:@"\n"] || [characters isEqualToString:@"\003"]) {
+    return YES;
+  }
+
+  // Return and keypad Enter, respectively. Some keyboard layouts report an empty
+  // characters string for keypad Enter, so keep key-code fallback handling too.
+  return event.keyCode == 36 || event.keyCode == 76;
+}
+
+static NSInteger SolNuxHorizontalArrowDirectionForKeyEvent(NSEvent* event) {
+  if (!event || event.type != NSEventTypeKeyDown) return 0;
+  if (event.isARepeat) return 0;
+  if (SolNuxKeyEventHasDisallowedNavigationModifiers(event)) return 0;
+
+  // Left and right arrow hardware key codes.
+  if (event.keyCode == 123) return -1;
+  if (event.keyCode == 124) return 1;
+  return 0;
+}
+
+static NSInteger SolNuxTabNavigationDirectionForKeyEvent(NSEvent* event) {
+  if (!event || event.type != NSEventTypeKeyDown) return 0;
+  if (event.isARepeat || event.keyCode != 48) return 0;
+
+  NSEventModifierFlags disallowedModifiers = NSEventModifierFlagCommand |
+    NSEventModifierFlagControl |
+    NSEventModifierFlagOption;
+  if ((event.modifierFlags & disallowedModifiers) != 0) return 0;
+
+  return (event.modifierFlags & NSEventModifierFlagShift) != 0 ? -1 : 1;
+}
+
+static BOOL SolNuxWindowHasTextEntryFocus(NSWindow* window) {
+  id firstResponder = window.firstResponder;
+  return [firstResponder isKindOfClass:NSTextView.class] || [firstResponder isKindOfClass:NSTextField.class];
+}
+
+static BOOL SolNuxViewTreeIsVisibleForPrimaryReturn(NSView* view, NSWindow* window) {
+  if (!view || view.window != window) return NO;
+  for (NSView* current = view; current; current = current.superview) {
+    if (current.hidden || current.alphaValue <= 0.01) return NO;
+    if (current.layer && (current.layer.hidden || current.layer.opacity <= 0.01)) return NO;
+  }
+  return YES;
+}
+
+static BOOL SolNuxButtonIsActionablePrimaryReturnButton(NSButton* button, NSWindow* window) {
+  if (!button || !button.enabled || !button.action) return NO;
+  if (![button.title containsString:@"↩"]) return NO;
+  return SolNuxViewTreeIsVisibleForPrimaryReturn(button, window);
+}
+
+static BOOL SolNuxButtonIsActionableNavigationArrowButton(NSButton* button, NSWindow* window) {
+  if (!button || !button.enabled || !button.action) return NO;
+  return SolNuxViewTreeIsVisibleForPrimaryReturn(button, window);
+}
+
+static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
+  id firstResponder = window.firstResponder;
+  return [firstResponder isKindOfClass:NSButton.class] ? (NSButton*)firstResponder : nil;
+}
+
+@interface SolNuxPanel : NSPanel
+@end
+
+@implementation SolNuxPanel
+
+- (void)sendEvent:(NSEvent*)event {
+  SolNuxWindowController* controller = [SolNuxWindowController sharedController];
+  if ([controller handlePrimaryReturnKeyEquivalent:event] ||
+    [controller handleEmbeddedImportTabKeyEquivalent:event] ||
+    [controller handleBottomNavigationArrowKeyEquivalent:event]) {
+    return;
+  }
+  [super sendEvent:event];
+}
+
+- (BOOL)performKeyEquivalent:(NSEvent*)event {
+  SolNuxWindowController* controller = [SolNuxWindowController sharedController];
+  if ([controller handlePrimaryReturnKeyEquivalent:event] ||
+    [controller handleEmbeddedImportTabKeyEquivalent:event] ||
+    [controller handleBottomNavigationArrowKeyEquivalent:event]) {
+    return YES;
+  }
+  return [super performKeyEquivalent:event];
+}
+
+- (void)keyDown:(NSEvent*)event {
+  SolNuxWindowController* controller = [SolNuxWindowController sharedController];
+  if ([controller handlePrimaryReturnKeyEquivalent:event] ||
+    [controller handleEmbeddedImportTabKeyEquivalent:event] ||
+    [controller handleBottomNavigationArrowKeyEquivalent:event]) {
+    return;
+  }
+  [super keyDown:event];
+}
+
+@end
+
 @implementation SolNuxWindowController
 
 + (instancetype)sharedController {
@@ -1606,10 +1715,10 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
   if (!self.panel) {
     const CGFloat panelWidth = 1180.0;
     const CGFloat panelHeight = 720.0;
-    self.panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, panelWidth, panelHeight)
-                                            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView
-                                              backing:NSBackingStoreBuffered
-                                                defer:NO];
+    self.panel = [[SolNuxPanel alloc] initWithContentRect:NSMakeRect(0, 0, panelWidth, panelHeight)
+                                                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
     self.panel.titleVisibility = NSWindowTitleHidden;
     self.panel.titlebarAppearsTransparent = YES;
     self.panel.movableByWindowBackground = YES;
@@ -2291,6 +2400,96 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
   return nil;
 }
 
+- (BOOL)handlePrimaryReturnKeyEquivalent:(NSEvent*)event {
+  if (!SolNuxIsPlainReturnOrEnterKeyEvent(event)) return NO;
+  if (!self.panel || !self.panel.isVisible || !self.panel.isKeyWindow) return NO;
+
+  NSButton* focusedButton = SolNuxFocusedActionButton(self.panel);
+  if (SolNuxButtonIsActionableNavigationArrowButton(focusedButton, self.panel)) {
+    if (![focusedButton isKindOfClass:BrowserImportCardButton.class] || !((BrowserImportCardButton*)focusedButton).browserImportSelected) {
+      return [NSApp sendAction:focusedButton.action to:focusedButton.target from:focusedButton];
+    }
+  }
+
+  NSButton* actionButton = [self activeForwardActionButton];
+  if (!SolNuxButtonIsActionablePrimaryReturnButton(actionButton, self.panel)) return NO;
+
+  return [NSApp sendAction:actionButton.action to:actionButton.target from:actionButton];
+}
+
+- (void)appendEmbeddedImportKeyboardNavigationViewsFromView:(NSView*)view toArray:(NSMutableArray<NSView*>*)keyViews {
+  if (!SolNuxViewTreeIsVisibleForPrimaryReturn(view, self.panel)) return;
+
+  if ([view isKindOfClass:BrowserImportCardButton.class]) {
+    NSButton* button = (NSButton*)view;
+    if (button.enabled && button.action) {
+      [keyViews addObject:view];
+    }
+    return;
+  }
+
+  if ([view isKindOfClass:NSButton.class]) {
+    NSButton* button = (NSButton*)view;
+    if (button.enabled && button.action && [button.title containsString:@"↩"]) {
+      [keyViews addObject:view];
+    }
+  }
+
+  for (NSView* subview in view.subviews) {
+    [self appendEmbeddedImportKeyboardNavigationViewsFromView:subview toArray:keyViews];
+  }
+}
+
+- (NSArray<NSView*>*)embeddedImportKeyboardNavigationViews {
+  if (!self.embeddedImportContentView || ![self.phase isEqualToString:@"import"]) return @[];
+
+  NSMutableArray<NSView*>* keyViews = [NSMutableArray array];
+  [self appendEmbeddedImportKeyboardNavigationViewsFromView:self.embeddedImportContentView toArray:keyViews];
+  return keyViews;
+}
+
+- (BOOL)handleEmbeddedImportTabKeyEquivalent:(NSEvent*)event {
+  NSInteger direction = SolNuxTabNavigationDirectionForKeyEvent(event);
+  if (direction == 0) return NO;
+  if (!self.panel || !self.panel.isVisible || !self.panel.isKeyWindow) return NO;
+
+  NSArray<NSView*>* keyViews = [self embeddedImportKeyboardNavigationViews];
+  if (keyViews.count == 0) return NO;
+
+  id firstResponder = self.panel.firstResponder;
+  NSUInteger currentIndex = [keyViews indexOfObjectIdenticalTo:firstResponder];
+  NSInteger nextIndex = 0;
+  if (currentIndex == NSNotFound) {
+    nextIndex = direction > 0 ? 0 : (NSInteger)keyViews.count - 1;
+  } else {
+    nextIndex = ((NSInteger)currentIndex + direction + (NSInteger)keyViews.count) % (NSInteger)keyViews.count;
+  }
+
+  if ([firstResponder isKindOfClass:BrowserImportCardButton.class]) {
+    [(BrowserImportCardButton*)firstResponder setKeyboardFocused:NO];
+  }
+
+  NSView* nextKeyView = keyViews[(NSUInteger)nextIndex];
+  [self.panel makeFirstResponder:nextKeyView];
+  if ([nextKeyView isKindOfClass:BrowserImportCardButton.class]) {
+    [(BrowserImportCardButton*)nextKeyView setKeyboardFocused:YES];
+  }
+  [nextKeyView scrollRectToVisible:nextKeyView.bounds];
+  return YES;
+}
+
+- (BOOL)handleBottomNavigationArrowKeyEquivalent:(NSEvent*)event {
+  NSInteger direction = SolNuxHorizontalArrowDirectionForKeyEvent(event);
+  if (direction == 0) return NO;
+  if (!self.panel || !self.panel.isVisible || !self.panel.isKeyWindow) return NO;
+  if (SolNuxWindowHasTextEntryFocus(self.panel)) return NO;
+
+  NSButton* actionButton = direction < 0 ? self.navigationBackButton : self.navigationForwardButton;
+  if (!SolNuxButtonIsActionableNavigationArrowButton(actionButton, self.panel)) return NO;
+
+  return [NSApp sendAction:actionButton.action to:actionButton.target from:actionButton];
+}
+
 - (BOOL)canNavigateBackward {
   NSString* phase = self.phase ?: @"";
   if (![self shouldShowBottomNavigation]) return NO;
@@ -2928,10 +3127,9 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
   self.phase = @"welcome";
   [self refreshBottomNavigationState];
 
-  SolNuxOpenCardHintButton* openHint = [[SolNuxOpenCardHintButton alloc] initWithFrame:NSMakeRect(NSMidX(bounds) + 236.0, 178.0, 322.0, 250.0)
+  SolNuxOpenCardHintButton* openHint = [[SolNuxOpenCardHintButton alloc] initWithFrame:SolNuxOpenCardHintFrameForLetterFrame(movingCardTargetFrame)
                                                                                 target:self
                                                                                 action:@selector(openPostcard:)];
-  openHint.arrowImage = SettingsAssetImage(@"settings/nux/squiggle-arrow.png");
   openHint.previewView = movingCard;
   openHint.toolTip = @"Click to open";
   openHint.accessibilityLabel = @"Click to open";
@@ -3055,10 +3253,10 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
     [scene addSubview:letterView];
   }
 
-  SolNuxOpenCardHintButton* openHint = [[SolNuxOpenCardHintButton alloc] initWithFrame:NSMakeRect(NSMidX(bounds) + 236.0, 178.0, 322.0, 250.0)
+  NSRect openHintFrame = letterView ? SolNuxOpenCardHintFrameForLetterFrame(letterView.frame) : SolNuxOpenCardHintFrameForLetterFrame(SolNuxWelcomeClosedLetterContainerFrame(bounds));
+  SolNuxOpenCardHintButton* openHint = [[SolNuxOpenCardHintButton alloc] initWithFrame:openHintFrame
                                                                                 target:self
                                                                                 action:@selector(openPostcard:)];
-  openHint.arrowImage = SettingsAssetImage(@"settings/nux/squiggle-arrow.png");
   openHint.previewView = letterView;
   openHint.toolTip = @"Click to open";
   openHint.accessibilityLabel = @"Click to open";

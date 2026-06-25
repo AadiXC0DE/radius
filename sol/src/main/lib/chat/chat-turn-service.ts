@@ -575,10 +575,14 @@ export class ChatTurnService {
       })
       return { ok: false, error: 'Cannot steer without text or a supported image attachment.' }
     }
+    // Emit the "Steered conversation" marker at submission. The renderer treats
+    // it as a collapsible work item (it folds into "Worked for Xs"), while the
+    // steer user message renders top-level — the Codex steering model.
     this.appendServiceEvent(active, 'system.notice', {
       level: 'info',
       message: 'Steered conversation',
       display: 'status',
+      presentation: 'steering',
     })
     steerPiRun(active.requestId, steeredMessage, normalizedImages.images)
     logChatSendDebug('chat-turn-service:steer-turn-dispatched', {

@@ -56,6 +56,7 @@
 
   NSButton* doneButton = [NSButton buttonWithTitle:@"Done ↩" target:self action:@selector(hideProfileSelection:)];
   doneButton.bordered = NO;
+  doneButton.keyEquivalent = @"\r";
   doneButton.font = [NSFont systemFontOfSize:14.5 weight:NSFontWeightSemibold];
   doneButton.wantsLayer = YES;
   doneButton.layer.cornerRadius = 8.0;

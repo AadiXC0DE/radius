@@ -22,6 +22,7 @@ import {
   filterSidebarEntriesForPinnedPreview,
   projectSidebarEntriesForBlockReorderPreview,
   projectSidebarEntriesForPendingDrop,
+  resolvePreparedSidebarBlockDragComparison,
   resolvePreparedSidebarBlockTargetIndex,
   resolvePreparedSidebarSlotDropTarget,
   sidebarSlotKey,
@@ -1330,18 +1331,27 @@ test('prepared sidebar block resolver moves group headers by arithmetic only', (
     {
       id: 'slot:e1',
       kind: 'tab-slot',
+      orderMidpointY: 17,
+      orderSize: 1,
+      reverseReleaseMode: 'source',
       rect: { bottom: 34, height: 34, left: 0, right: 280, top: 0, width: 280, x: 0, y: 0 },
       tabIds: [1],
     },
     {
       id: 'group:g',
       kind: 'group',
+      orderMidpointY: 93,
+      orderSize: 2,
+      reverseReleaseMode: 'source',
       rect: groupRect,
       tabIds: [2, 3],
     },
     {
       id: 'slot:e4',
       kind: 'tab-slot',
+      orderMidpointY: 169,
+      orderSize: 1,
+      reverseReleaseMode: 'source',
       rect: { bottom: 186, height: 34, left: 0, right: 280, top: 152, width: 280, x: 0, y: 152 },
       tabIds: [4],
     },
@@ -1354,7 +1364,7 @@ test('prepared sidebar block resolver moves group headers by arithmetic only', (
       draggedBounds: { bottom: 180, top: 70 },
       draggedItemId: 'group:g',
     }),
-    2,
+    1,
   )
   assert.equal(
     resolvePreparedSidebarBlockTargetIndex({
@@ -1363,7 +1373,7 @@ test('prepared sidebar block resolver moves group headers by arithmetic only', (
       draggedBounds: { bottom: 100, top: 10 },
       draggedItemId: 'group:g',
     }),
-    0,
+    1,
   )
 
   assert.equal(
@@ -1375,6 +1385,279 @@ test('prepared sidebar block resolver moves group headers by arithmetic only', (
     }),
     2,
     'upward block drags should stay at the source-side position until crossing a midpoint',
+  )
+})
+
+test('prepared sidebar block resolver uses row midpoint for open one-slot groups', () => {
+  const topBlockItems: PreparedSidebarBlockItem[] = [
+    {
+      id: 'slot:e1',
+      kind: 'tab-slot',
+      orderMidpointY: 66,
+      orderSize: 1,
+      reverseReleaseMode: 'source',
+      rect: { bottom: 83, height: 34, left: 0, right: 280, top: 49, width: 280, x: 0, y: 49 },
+      tabIds: [1],
+    },
+    {
+      id: 'group:chat',
+      kind: 'group',
+      orderMidpointY: 142,
+      orderSize: 1,
+      reverseReleaseMode: 'source',
+      rect: { bottom: 159, height: 72, left: 0, right: 280, top: 87, width: 280, x: 0, y: 87 },
+      tabIds: [2],
+    },
+    {
+      id: 'group:empty',
+      kind: 'empty-folder-group',
+      orderMidpointY: 226,
+      orderSize: 1,
+      reverseReleaseMode: 'adjacent',
+      rect: { bottom: 243, height: 72, left: 0, right: 280, top: 171, width: 280, x: 0, y: 171 },
+      tabIds: [],
+    },
+    {
+      id: 'slot:e3',
+      kind: 'tab-slot',
+      orderMidpointY: 272,
+      orderSize: 1,
+      reverseReleaseMode: 'source',
+      rect: { bottom: 289, height: 34, left: 0, right: 280, top: 255, width: 280, x: 0, y: 255 },
+      tabIds: [3],
+    },
+  ]
+
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems: topBlockItems,
+      direction: 'down',
+      draggedBounds: { bottom: 208, top: 136 },
+      draggedItemId: 'group:chat',
+    }),
+    1,
+    'the group should stay above the empty group until its chat-row midpoint crosses the placeholder row',
+  )
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems: topBlockItems,
+      direction: 'down',
+      draggedBounds: { bottom: 244, top: 172 },
+      draggedItemId: 'group:chat',
+    }),
+    2,
+  )
+
+  const lowerBlockItems: PreparedSidebarBlockItem[] = [
+    topBlockItems[0],
+    topBlockItems[2],
+    {
+      id: 'group:chat',
+      kind: 'group',
+      orderMidpointY: 310,
+      orderSize: 1,
+      reverseReleaseMode: 'source',
+      rect: { bottom: 327, height: 72, left: 0, right: 280, top: 255, width: 280, x: 0, y: 255 },
+      tabIds: [2],
+    },
+    {
+      id: 'slot:e3',
+      kind: 'tab-slot',
+      orderMidpointY: 356,
+      orderSize: 1,
+      reverseReleaseMode: 'source',
+      rect: { bottom: 373, height: 34, left: 0, right: 280, top: 339, width: 280, x: 0, y: 339 },
+      tabIds: [3],
+    },
+  ]
+
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems: lowerBlockItems,
+      direction: 'up',
+      draggedBounds: { bottom: 275, top: 203 },
+      draggedItemId: 'group:chat',
+    }),
+    2,
+    'the group should stay below the empty group until its chat-row midpoint crosses the placeholder row',
+  )
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems: lowerBlockItems,
+      direction: 'up',
+      draggedBounds: { bottom: 242, top: 170 },
+      draggedItemId: 'group:chat',
+    }),
+    1,
+  )
+})
+
+test('prepared sidebar block resolver uses group order midpoint around tabs', () => {
+  const blockItems: PreparedSidebarBlockItem[] = [
+    {
+      id: 'group:chat',
+      kind: 'group',
+      orderMidpointY: 142,
+      orderSize: 1,
+      reverseReleaseMode: 'source',
+      rect: { bottom: 159, height: 72, left: 0, right: 280, top: 87, width: 280, x: 0, y: 87 },
+      tabIds: [1],
+    },
+    {
+      id: 'slot:e2',
+      kind: 'tab-slot',
+      orderMidpointY: 188,
+      orderSize: 1,
+      reverseReleaseMode: 'source',
+      rect: { bottom: 205, height: 34, left: 0, right: 280, top: 171, width: 280, x: 0, y: 171 },
+      tabIds: [2],
+    },
+  ]
+
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems,
+      direction: 'down',
+      draggedBounds: { bottom: 189, top: 117 },
+      draggedItemId: 'group:chat',
+    }),
+    0,
+    'downward group drags should stay above a tab until the group order midpoint crosses the tab midpoint',
+  )
+
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems,
+      direction: 'down',
+      draggedBounds: { bottom: 206, top: 134 },
+      draggedItemId: 'group:chat',
+    }),
+    1,
+  )
+
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems: [blockItems[1], blockItems[0]],
+      direction: 'up',
+      draggedBounds: { bottom: 207, top: 135 },
+      draggedItemId: 'group:chat',
+    }),
+    1,
+    'upward group drags should stay below a tab until the group order midpoint crosses the tab midpoint',
+  )
+  assert.deepEqual(
+    resolvePreparedSidebarBlockDragComparison({
+      blockItems: [blockItems[1], blockItems[0]],
+      direction: 'up',
+      draggedBounds: { bottom: 207, top: 135 },
+      draggedItemId: 'group:chat',
+    }),
+    {
+      draggedComparisonY: 190,
+      draggedLeadingEdgeY: 135,
+      draggedOrderMidpointY: 190,
+      draggedUsesOrderMidpoint: true,
+    },
+    'group hysteresis should use the same order coordinate as target resolution',
+  )
+
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems: [blockItems[1], blockItems[0]],
+      direction: 'up',
+      draggedBounds: { bottom: 204, top: 132 },
+      draggedItemId: 'group:chat',
+    }),
+    0,
+  )
+})
+
+test('prepared sidebar block resolver uses fallback dragged group geometry when source is outside the block list', () => {
+  const normalBlockItems: PreparedSidebarBlockItem[] = [
+    {
+      id: 'slot:top-1',
+      kind: 'tab-slot',
+      orderMidpointY: 66,
+      orderSize: 1,
+      reverseReleaseMode: 'source',
+      rect: { bottom: 83, height: 34, left: 0, right: 280, top: 49, width: 280, x: 0, y: 49 },
+      tabIds: [1],
+    },
+    {
+      id: 'slot:top-2',
+      kind: 'tab-slot',
+      orderMidpointY: 104,
+      orderSize: 1,
+      reverseReleaseMode: 'source',
+      rect: { bottom: 121, height: 34, left: 0, right: 280, top: 87, width: 280, x: 0, y: 87 },
+      tabIds: [2],
+    },
+    {
+      id: 'slot:below',
+      kind: 'tab-slot',
+      orderMidpointY: 226,
+      orderSize: 1,
+      reverseReleaseMode: 'source',
+      rect: { bottom: 243, height: 34, left: 0, right: 280, top: 209, width: 280, x: 0, y: 209 },
+      tabIds: [3],
+    },
+  ]
+  const fallbackDraggedItem: PreparedSidebarBlockItem = {
+    id: 'group:empty',
+    kind: 'empty-folder-group',
+    orderMidpointY: 180,
+    orderSize: 1,
+    reverseReleaseMode: 'adjacent',
+    rect: { bottom: 197, height: 72, left: 0, right: 280, top: 125, width: 280, x: 0, y: 125 },
+    tabIds: [],
+  }
+
+  assert.deepEqual(
+    resolvePreparedSidebarBlockDragComparison({
+      blockItems: normalBlockItems,
+      direction: 'up',
+      draggedBounds: { bottom: 209.26, top: 137.26 },
+      fallbackDraggedItem,
+      draggedItemId: 'group:empty',
+    }),
+    {
+      draggedComparisonY: 192.26,
+      draggedLeadingEdgeY: 137.26,
+      draggedOrderMidpointY: 192.26,
+      draggedUsesOrderMidpoint: true,
+    },
+  )
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems: normalBlockItems,
+      direction: 'down',
+      draggedBounds: { bottom: 209.72, top: 137.72 },
+      fallbackDraggedItem,
+      draggedItemId: 'group:empty',
+    }),
+    2,
+  )
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems: normalBlockItems,
+      direction: 'up',
+      draggedBounds: { bottom: 209.26, top: 137.26 },
+      fallbackDraggedItem,
+      draggedItemId: 'group:empty',
+    }),
+    2,
+    'flipping direction around the two top tabs should not switch to the leading edge and jump to the top',
+  )
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems: normalBlockItems,
+      direction: 'up',
+      draggedBounds: { bottom: 120.58, top: 48.58 },
+      fallbackDraggedItem,
+      draggedItemId: 'group:empty',
+    }),
+    1,
+    'the group should move above the second top tab only after the placeholder midpoint crosses it',
   )
 })
 

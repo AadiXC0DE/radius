@@ -206,8 +206,8 @@ export interface ChatScrollableTranscriptProps<TUser extends ChatTranscriptUserE
 // ----------------------------------------------------------------------------
 
 type TranscriptItem<TUser extends ChatTranscriptUserEntry> =
-  | { kind: 'user'; entry: TUser }
-  | { kind: 'agent'; entry: AgentRunEntry }
+  | { kind: 'user'; entry: TUser; order: number }
+  | { kind: 'agent'; entry: AgentRunEntry; order: number }
 
 interface TurnGroup<TUser extends ChatTranscriptUserEntry> {
   userEntry: TUser
@@ -235,6 +235,7 @@ const STICKY_TRANSCRIPT_MASK_BOTTOM_OVERHANG = 2
 const EMPTY_MODEL_CHANGE_EVENTS: readonly ChatTranscriptModelChangeEvent[] = []
 const MIN_RENDER_WINDOW_TURN_GROUPS = 1
 const OFFSCREEN_TURN_GROUP_INTRINSIC_SIZE = 'auto 28rem'
+const MIN_MEASURED_TURN_GROUP_HEIGHT_PX = 1
 const MIN_DEFERRED_AGENT_TAIL_TURN_GROUPS = 1
 const DEFAULT_DEFERRED_AGENT_BATCH_SIZE = 4
 const DEFAULT_DEFERRED_AGENT_BATCH_DELAY_MS = 80
@@ -352,6 +353,107 @@ function scheduleDeferredAgentContentBatch(callback: () => void, delayMs: number
 
   const timer = window.setTimeout(callback, delayMs)
   return () => window.clearTimeout(timer)
+}
+
+interface DeferredAgentContentMountState {
+  key: string
+  hiddenCount: number
+}
+
+interface DeferredAgentContentWindowOptions {
+  enabled: boolean
+  candidateCount: number
+  firstUserEntryKey: string | undefined
+  tailTurnGroups: number
+  batchSize: number
+  batchDelayMs: number
+}
+
+function buildDeferredAgentContentKey({
+  enabled,
+  candidateCount,
+  firstUserEntryKey,
+  tailTurnGroups,
+  batchSize,
+  batchDelayMs,
+}: DeferredAgentContentWindowOptions): string {
+  if (!enabled || candidateCount <= 0) return ''
+  return [
+    firstUserEntryKey ?? '',
+    tailTurnGroups,
+    batchSize,
+    batchDelayMs,
+  ].join(':')
+}
+
+function useDeferredAgentContentHiddenCount({
+  enabled,
+  candidateCount,
+  firstUserEntryKey,
+  tailTurnGroups,
+  batchSize,
+  batchDelayMs,
+}: DeferredAgentContentWindowOptions): number {
+  const deferredAgentKey = React.useMemo(() => buildDeferredAgentContentKey({
+    enabled,
+    candidateCount,
+    firstUserEntryKey,
+    tailTurnGroups,
+    batchSize,
+    batchDelayMs,
+  }), [
+    batchDelayMs,
+    batchSize,
+    candidateCount,
+    enabled,
+    firstUserEntryKey,
+    tailTurnGroups,
+  ])
+  const [mountState, setMountState] = React.useState<DeferredAgentContentMountState>({
+    key: '',
+    hiddenCount: 0,
+  })
+  const resolvedMountState = deferredAgentKey
+    ? mountState.key === deferredAgentKey
+      ? {
+          key: deferredAgentKey,
+          hiddenCount: Math.min(candidateCount, mountState.hiddenCount),
+        }
+      : {
+          key: deferredAgentKey,
+          hiddenCount: candidateCount,
+        }
+    : mountState
+  const hiddenCount = deferredAgentKey ? resolvedMountState.hiddenCount : 0
+
+  if (
+    deferredAgentKey &&
+    (mountState.key !== resolvedMountState.key || mountState.hiddenCount !== resolvedMountState.hiddenCount)
+  ) {
+    setMountState(resolvedMountState)
+  }
+
+  React.useEffect(() => {
+    if (!deferredAgentKey || hiddenCount <= 0) return undefined
+    return scheduleDeferredAgentContentBatch(() => {
+      setMountState((current) => {
+        if (current.key !== deferredAgentKey) return current
+        const currentHiddenCount = Math.min(candidateCount, current.hiddenCount)
+        const nextHiddenCount = Math.max(0, currentHiddenCount - batchSize)
+        return nextHiddenCount === currentHiddenCount
+          ? current
+          : { key: current.key, hiddenCount: nextHiddenCount }
+      })
+    }, batchDelayMs)
+  }, [
+    batchDelayMs,
+    batchSize,
+    candidateCount,
+    deferredAgentKey,
+    hiddenCount,
+  ])
+
+  return hiddenCount
 }
 
 function resolveRenderWindowTurnCount(renderWindow: ChatScrollableTranscriptProps['renderWindow']): number | null {
@@ -604,6 +706,15 @@ function isTranscriptStatusItem(item: AgentEventItem): boolean {
   return item.kind === 'system' && item.display === 'status'
 }
 
+function isSteeringTranscriptStatusItem(item: AgentEventItem): boolean {
+  return (
+    isTranscriptStatusItem(item) &&
+    item.kind === 'system' &&
+    (item.presentation === 'steering' || item.message.trim() === 'Steered conversation')
+  )
+}
+
+
 /**
  * Plan documents (plan-mode proposals) are turn results, not work activity:
  * they must stay visible after the run completes instead of collapsing into
@@ -615,6 +726,25 @@ function isPlanDocumentItem(item: AgentEventItem): boolean {
 
 function isSteeringTranscriptUserEntry(entry: ChatTranscriptUserEntry): boolean {
   return entry.delivery === 'steer'
+}
+
+function mergeAgentRunIntoTurn(
+  existing: { kind: 'agent'; entry: AgentRunEntry } | undefined,
+  next: { kind: 'agent'; entry: AgentRunEntry },
+): { kind: 'agent'; entry: AgentRunEntry } {
+  if (!existing) return { kind: 'agent', entry: next.entry }
+
+  const turnId = next.entry.turnId ?? existing.entry.turnId
+  return {
+    kind: 'agent',
+    entry: {
+      key: next.entry.key,
+      runId: next.entry.runId,
+      ...(turnId ? { turnId } : {}),
+      turnIndex: next.entry.turnIndex,
+      items: [...existing.entry.items, ...next.entry.items],
+    },
+  }
 }
 
 function getLastRenderableInterleavedIndex(item: InterleavedExploreItem): number {
@@ -720,6 +850,9 @@ function expandInterleavedWorkInArrivalOrder(item: AgentEventItem): AgentEventIt
 }
 
 function hasRenderableWorkSurface(item: AgentEventItem): boolean {
+  // The "Steered conversation" notice is a collapsible work item (Codex steering
+  // model): it folds into "Worked for Xs" alongside tool calls.
+  if (isSteeringTranscriptStatusItem(item)) return true
   return (
     hasRenderableAgentItemSurface(item) &&
     !isTranscriptStatusItem(item) &&
@@ -933,7 +1066,7 @@ function pluralFiles(count: number): string {
 }
 
 const FileDeltaText: React.FC<{ additions?: number; deletions?: number }> = ({ additions = 0, deletions = 0 }) => (
-  <span className="inline-flex shrink-0 items-center gap-1 font-normal">
+  <span className="inline-flex shrink-0 items-center gap-1 font-normal tabular-nums">
     <span className="text-emerald-600 dark:text-emerald-400">+{additions}</span>
     <span className="text-red-500 dark:text-red-400">-{deletions}</span>
   </span>
@@ -1096,6 +1229,10 @@ const FileChangesSummaryCard: React.FC<{
   )
 }
 
+type WorkDisclosureSegment =
+  | { kind: 'work'; key: string; node: React.ReactNode }
+  | { kind: 'pinned'; key: string; node: React.ReactNode }
+
 const WorkedActivityDisclosure: React.FC<{
   workItems: AgentEventItem[]
   isActive: boolean
@@ -1103,8 +1240,8 @@ const WorkedActivityDisclosure: React.FC<{
   hasError: boolean
   hasFollowingContent: boolean
   bodyClassName?: string
-  children: React.ReactNode
-}> = ({ workItems, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, children }) => {
+  segments: WorkDisclosureSegment[]
+}> = ({ workItems, isActive, defaultOpen, hasError, hasFollowingContent, bodyClassName, segments }) => {
   const [open, setOpen] = React.useState(defaultOpen)
   const [activeNowMs, setActiveNowMs] = React.useState<number | undefined>(() => (isActive ? Date.now() : undefined))
 
@@ -1220,30 +1357,36 @@ const WorkedActivityDisclosure: React.FC<{
         />
       )}
 
-      {/* Collapse the work detail as a drawer: when the turn finishes (or the
-          user re-collapses) the body fades + slides its height to 0, and the
-          final answer rendered just below rides up into place. The final answer
-          is the body's last child while streaming, so its Y position is
-          continuous across the hand-off — no jump. */}
-      <AnimatePresence initial={false}>
-        {bodyVisible && (
-          <motion.div
-            key="worked-disclosure-body"
-            data-streaming-style-part="worked-disclosure-body"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.5, ease: [0.19, 1, 0.22, 1] }}
-            style={{ overflow: 'hidden' }}
-          >
-            <div className={clsx('mt-2', bodyClassName)}>
-              <div className="space-y-1">
-                {children}
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* One header, multiple body segments. Work segments collapse as a drawer
+          (shared toggle); pinned segments — the steer user bubbles — stay
+          top-level and visible even when the work collapses, so a steer reads as
+          an inline message within one continuous "Worked for Xs" region (the
+          Codex steering model: an "invisible" continuation tied to one header). */}
+      {segments.map((segment) =>
+        segment.kind === 'pinned' ? (
+          <div key={segment.key} data-streaming-style-part="worked-disclosure-pinned">
+            {segment.node}
+          </div>
+        ) : (
+          <AnimatePresence key={segment.key} initial={false}>
+            {bodyVisible && (
+              <motion.div
+                key="body"
+                data-streaming-style-part="worked-disclosure-body"
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{ duration: 0.5, ease: [0.19, 1, 0.22, 1] }}
+                style={{ overflow: 'hidden' }}
+              >
+                <div className={clsx('mt-2', bodyClassName)}>
+                  <div className="space-y-1">{segment.node}</div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        ),
+      )}
     </div>
   )
 }
@@ -1256,7 +1399,6 @@ interface AgentItemContentShellProps {
   agentItem: AgentEventItem
   isLast: boolean
   visualStyle: 'default' | 'inline-start'
-  isBlockEvent: boolean
   dimmedClasses: string
   dimmedStyle?: React.CSSProperties
   renderAgentItem: (item: AgentEventItem, isLast: boolean) => React.ReactNode
@@ -1268,7 +1410,6 @@ const AgentItemContentShell = React.memo(function AgentItemContentShell({
   agentItem,
   isLast,
   visualStyle,
-  isBlockEvent,
   dimmedClasses,
   dimmedStyle,
   renderAgentItem,
@@ -1442,10 +1583,6 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
         (orderedAgentItem.isFinal || originalIdx === lastAssistantTextIndex) &&
         !hasLaterRenderableWorkItem(item.entry.items, originalIdx, orderedIdx, orderedAgentItems) &&
         !(isStreaming && isLastAgentRun)
-      const isBlockEvent =
-        orderedAgentItem.kind === 'tool' ||
-        orderedAgentItem.kind === 'explore' ||
-        orderedAgentItem.kind === 'interleaved-explore'
       const itemReactKey = (orderedAgentItem as { key?: string }).key ?? `${originalIdx}-${orderedIdx}`
       const content = (
         <AgentItemContentShell
@@ -1453,7 +1590,6 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
           agentItem={orderedAgentItem}
           isLast={isStreaming && isLastAgentRun && isLastOrderedItem}
           visualStyle={visualStyle}
-          isBlockEvent={isBlockEvent}
           dimmedClasses={dimmedClasses}
           dimmedStyle={dimmedStyle}
           renderAgentItem={renderAgentItem}
@@ -1466,8 +1602,11 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
         agentItem: orderedAgentItem,
         isWorkItem:
           !isFinalAssistantText &&
-          !isTranscriptStatusItem(orderedAgentItem) &&
-          !isPlanDocumentItem(orderedAgentItem),
+          !isPlanDocumentItem(orderedAgentItem) &&
+          // The steering notice collapses into "Worked for Xs" like a tool call;
+          // other status notices (stopped, provider-backoff) stay top-level.
+          (!isTranscriptStatusItem(orderedAgentItem) ||
+            isSteeringTranscriptStatusItem(orderedAgentItem)),
       })
     }
   }
@@ -1537,7 +1676,10 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     : null
 
   const renderedItems: React.ReactNode[] = []
-  const pendingWorkEntries: typeof renderedEntries = []
+  type PendingWorkSegment =
+    | { kind: 'work'; entry: (typeof renderedEntries)[number] }
+    | { kind: 'pinned'; key: string; node: React.ReactNode }
+  const pendingSegments: PendingWorkSegment[] = []
   let workBlockIndex = 0
   let nextIntraTurnUserEntryIndex = 0
   let lastRenderedContentKind: 'agent' | 'intra-turn-user' | null = null
@@ -1545,15 +1687,50 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   const lastWorkEntry = workEntries.length > 0 ? workEntries[workEntries.length - 1] : undefined
 
   const flushWorkEntries = (hasFollowingContent: boolean) => {
-    if (pendingWorkEntries.length === 0) return
+    if (pendingSegments.length === 0) return
+    const segs = pendingSegments.splice(0, pendingSegments.length)
+    const workEntriesInBlock = segs.flatMap((seg) => (seg.kind === 'work' ? [seg.entry] : []))
 
-    const entries = pendingWorkEntries.splice(0, pendingWorkEntries.length)
+    if (workEntriesInBlock.length === 0) {
+      // Only pinned steer bubbles accumulated (no work yet) — render top-level.
+      for (const seg of segs) {
+        if (seg.kind === 'pinned') {
+          renderedItems.push(seg.node)
+          lastRenderedContentKind = 'intra-turn-user'
+        }
+      }
+      return
+    }
+
     // The block holding the final work item stays "Working" (expanded) until the
     // turn actually ends — interim assistant text streaming in below it must not
     // flip it to "Worked"/collapsed. Earlier blocks superseded by later work do
     // collapse once their successor block exists.
-    const containsLastWorkEntry = lastWorkEntry !== undefined && entries.includes(lastWorkEntry)
+    const containsLastWorkEntry = lastWorkEntry !== undefined && workEntriesInBlock.includes(lastWorkEntry)
     const isActiveWorkBlock = isStreaming && isLastAgentRun && containsLastWorkEntry
+
+    // Coalesce consecutive work entries into one collapsible body; a pinned steer
+    // bubble breaks the run but keeps the single shared header/toggle.
+    const disclosureSegments: WorkDisclosureSegment[] = []
+    let workRun: typeof workEntriesInBlock = []
+    const flushWorkRun = () => {
+      if (workRun.length === 0) return
+      disclosureSegments.push({
+        kind: 'work',
+        key: `work-${workRun[0].key}`,
+        node: workRun.map((entry) => entry.content),
+      })
+      workRun = []
+    }
+    for (const seg of segs) {
+      if (seg.kind === 'work') {
+        workRun.push(seg.entry)
+      } else {
+        flushWorkRun()
+        disclosureSegments.push({ kind: 'pinned', key: seg.key, node: seg.node })
+      }
+    }
+    flushWorkRun()
 
     renderedItems.push(
       <div
@@ -1562,15 +1739,14 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
         style={dimmedStyle}
       >
         <WorkedActivityDisclosure
-          workItems={entries.map((entry) => entry.agentItem)}
+          workItems={workEntriesInBlock.map((entry) => entry.agentItem)}
           isActive={isActiveWorkBlock}
           defaultOpen={isActiveWorkBlock}
           hasError={hasErrorWorkItem}
           hasFollowingContent={hasFollowingContent}
           bodyClassName={visualStyle === 'inline-start' ? '-ml-3.5 -mr-2' : '-mx-2'}
-        >
-          {entries.map((entry) => entry.content)}
-        </WorkedActivityDisclosure>
+          segments={disclosureSegments}
+        />
       </div>,
     )
     lastRenderedContentKind = 'agent'
@@ -1603,26 +1779,44 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     lastRenderedContentKind = 'intra-turn-user'
   }
 
+  const takeNextIntraTurnUserEntry = (): TUser | null => {
+    const entry = intraTurnUserEntries[nextIntraTurnUserEntryIndex]
+    if (!entry) return null
+    nextIntraTurnUserEntryIndex += 1
+    return entry
+  }
+
+  // Codex steering model: the steer user bubble is pinned inline (always visible)
+  // right before its "Steered conversation" notice, inside one continuous work
+  // region — the notice + surrounding tools collapse into "Worked for Xs" while
+  // the bubble stays top-level.
   for (const entry of renderedEntries) {
     if (entry.isWorkItem) {
-      pendingWorkEntries.push(entry)
+      if (isSteeringTranscriptStatusItem(entry.agentItem)) {
+        const bubble = takeNextIntraTurnUserEntry()
+        if (bubble) {
+          pendingSegments.push({
+            kind: 'pinned',
+            key: `user-${bubble.key}`,
+            node: renderIntraTurnUserEntry(bubble),
+          })
+        }
+      }
+      pendingSegments.push({ kind: 'work', entry })
       continue
     }
 
     flushWorkEntries(true)
-    if (isTranscriptStatusItem(entry.agentItem)) {
-      renderNextIntraTurnUserEntry()
-    }
     renderedItems.push(entry.content)
     lastRenderedContentKind = 'agent'
   }
 
+  flushWorkEntries(Boolean(fileChangeSummary))
+  // Steer bubbles whose "Steered conversation" notice has not arrived yet
+  // (optimistic, pre-round-trip) render top-level at the tail.
   while (nextIntraTurnUserEntryIndex < intraTurnUserEntries.length) {
-    flushWorkEntries(true)
     renderNextIntraTurnUserEntry()
   }
-
-  flushWorkEntries(false)
   if (fileChangeSummary) {
     renderedItems.push(fileChangeSummary)
     lastRenderedContentKind = 'agent'
@@ -1684,6 +1878,7 @@ interface TurnGroupContentProps<TUser extends ChatTranscriptUserEntry> {
   stickyMask: StickyTranscriptMask | null
   isLastGroup: boolean
   stickyUserMessage: boolean
+  measuredIntrinsicHeight?: number
   agentContentPlaceholderKind: AgentContentPlaceholderKind | null
   agentContentPlaceholderMinHeight: string
   animateUserMessageEntrance: boolean
@@ -1691,14 +1886,34 @@ interface TurnGroupContentProps<TUser extends ChatTranscriptUserEntry> {
   onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
   fileChangeSummaryActionsDisabled?: boolean
   suppressAgentRunCopyButton: boolean
+  onTurnGroupMeasuredHeightChange: (key: string, height: number) => void
   onStickyMaskMetricsChange: (metrics: StickyTranscriptMaskMetrics) => void
   renderUserMessage: (entry: TUser, args: ChatScrollableTranscriptUserMessageRenderArgs) => React.ReactNode
   renderAgentItem: (item: AgentEventItem, isLast: boolean) => React.ReactNode
 }
 
+function resolveTurnGroupIntrinsicSize(measuredHeight: number | undefined): string {
+  if (
+    measuredHeight !== undefined &&
+    Number.isFinite(measuredHeight) &&
+    measuredHeight >= MIN_MEASURED_TURN_GROUP_HEIGHT_PX
+  ) {
+    return `auto ${Math.ceil(measuredHeight)}px`
+  }
+  return OFFSCREEN_TURN_GROUP_INTRINSIC_SIZE
+}
+
+function measureTurnGroupElementHeight(element: HTMLElement): number {
+  return Math.max(
+    element.offsetHeight,
+    element.getBoundingClientRect().height,
+  )
+}
+
 function buildTurnGroupStyle(
   minHeight: number | undefined,
   containOffscreen: boolean,
+  measuredIntrinsicHeight: number | undefined,
 ): React.CSSProperties | undefined {
   if (!minHeight && !containOffscreen) return undefined
   return {
@@ -1706,7 +1921,7 @@ function buildTurnGroupStyle(
     ...(containOffscreen
       ? {
           contentVisibility: 'auto',
-          containIntrinsicSize: OFFSCREEN_TURN_GROUP_INTRINSIC_SIZE,
+          containIntrinsicSize: resolveTurnGroupIntrinsicSize(measuredIntrinsicHeight),
         }
       : {}),
   }
@@ -1723,6 +1938,7 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
   stickyMask,
   isLastGroup,
   stickyUserMessage,
+  measuredIntrinsicHeight,
   agentContentPlaceholderKind,
   agentContentPlaceholderMinHeight,
   animateUserMessageEntrance,
@@ -1730,10 +1946,12 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
   onReviewFileChanges,
   fileChangeSummaryActionsDisabled,
   suppressAgentRunCopyButton,
+  onTurnGroupMeasuredHeightChange,
   onStickyMaskMetricsChange,
   renderUserMessage,
   renderAgentItem,
 }: TurnGroupContentProps<TUser>) {
+  const turnGroupRef = React.useRef<HTMLDivElement | null>(null)
   const stickyRef = React.useRef<HTMLDivElement | null>(null)
   const userMessageFrameRef = React.useRef<HTMLDivElement | null>(null)
 
@@ -1781,9 +1999,39 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
   }, [group.agentItem, group.userEntry])
   const containOffscreen = !isLastGroup && !stickyUserMessage
   const turnGroupStyle = React.useMemo(
-    () => buildTurnGroupStyle(minHeight, containOffscreen),
-    [containOffscreen, minHeight],
+    () => buildTurnGroupStyle(minHeight, containOffscreen, measuredIntrinsicHeight),
+    [containOffscreen, measuredIntrinsicHeight, minHeight],
   )
+
+  const reportTurnGroupHeight = React.useCallback((element: HTMLElement) => {
+    const measuredHeight = measureTurnGroupElementHeight(element)
+    if (measuredHeight >= MIN_MEASURED_TURN_GROUP_HEIGHT_PX) {
+      onTurnGroupMeasuredHeightChange(group.userEntry.key, measuredHeight)
+    }
+  }, [group.userEntry.key, onTurnGroupMeasuredHeightChange])
+
+  const setTurnGroupElement = React.useCallback((element: HTMLDivElement | null) => {
+    turnGroupRef.current = element
+    if (element && !containOffscreen) {
+      reportTurnGroupHeight(element)
+    }
+  }, [containOffscreen, reportTurnGroupHeight])
+
+  React.useLayoutEffect(() => {
+    if (containOffscreen) return undefined
+    const element = turnGroupRef.current
+    if (!element) return undefined
+
+    reportTurnGroupHeight(element)
+
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const resizeObserver = new ResizeObserver(() => reportTurnGroupHeight(element))
+    resizeObserver.observe(element)
+    return () => resizeObserver.disconnect()
+  }, [
+    containOffscreen,
+    reportTurnGroupHeight,
+  ])
 
   React.useLayoutEffect(() => {
     if (visualStyle !== 'inline-start' || !isLastGroup || !stickyUserMessage) return
@@ -1830,6 +2078,7 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
 
   return (
     <div
+      ref={setTurnGroupElement}
       data-message-key={itemKey}
       data-chat-turn-group="true"
       data-chat-turn-offscreen-contained={containOffscreen ? 'true' : undefined}
@@ -1915,6 +2164,7 @@ function areTurnGroupContentPropsEqual<TUser extends ChatTranscriptUserEntry>(
     prev.stickyMask === next.stickyMask &&
     prev.isLastGroup === next.isLastGroup &&
     prev.stickyUserMessage === next.stickyUserMessage &&
+    prev.measuredIntrinsicHeight === next.measuredIntrinsicHeight &&
     prev.agentContentPlaceholderKind === next.agentContentPlaceholderKind &&
     prev.agentContentPlaceholderMinHeight === next.agentContentPlaceholderMinHeight &&
     prev.animateUserMessageEntrance === next.animateUserMessageEntrance &&
@@ -1922,6 +2172,7 @@ function areTurnGroupContentPropsEqual<TUser extends ChatTranscriptUserEntry>(
     prev.onReviewFileChanges === next.onReviewFileChanges &&
     prev.fileChangeSummaryActionsDisabled === next.fileChangeSummaryActionsDisabled &&
     prev.suppressAgentRunCopyButton === next.suppressAgentRunCopyButton &&
+    prev.onTurnGroupMeasuredHeightChange === next.onTurnGroupMeasuredHeightChange &&
     prev.onStickyMaskMetricsChange === next.onStickyMaskMetricsChange &&
     prev.renderUserMessage === next.renderUserMessage &&
     prev.renderAgentItem === next.renderAgentItem
@@ -1975,6 +2226,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   const prevUserMessageCountRef = React.useRef<number>(0)
   const firstUserMessageEntranceKeyRef = React.useRef<string | null>(null)
   const prevCountsForUndoBaselineRef = React.useRef<{ user: number; agent: number }>({ user: 0, agent: 0 })
+  const turnGroupMeasuredHeightByUserKeyRef = React.useRef<Map<string, number>>(new Map())
 
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null)
   const shouldAutoScrollRef = React.useRef(true)
@@ -1993,6 +2245,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     left: 0,
     right: 0,
   })
+  const [, bumpTurnGroupMeasuredHeightVersion] = React.useState(0)
 
   const [undoBaseline, setUndoBaseline] = React.useState<UndoBaseline | null>(null)
 
@@ -2094,8 +2347,8 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   const allItems = React.useMemo<TranscriptItem<TUser>[]>(() => {
     const topLevelUserEntries = groupedUserMessageEntries.filter((entry) => !isSteeringTranscriptUserEntry(entry))
     const items: TranscriptItem<TUser>[] = [
-      ...topLevelUserEntries.map((entry) => ({ kind: 'user' as const, entry })),
-      ...groupedAgentRunEntries.map((entry) => ({ kind: 'agent' as const, entry })),
+      ...topLevelUserEntries.map((entry, order) => ({ kind: 'user' as const, entry, order })),
+      ...groupedAgentRunEntries.map((entry, order) => ({ kind: 'agent' as const, entry, order })),
     ]
 
     items.sort((a, b) => {
@@ -2104,6 +2357,9 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       if (turnIndexA === turnIndexB) {
         if (a.kind === 'user' && b.kind === 'user') {
           return a.entry.messageIndex - b.entry.messageIndex
+        }
+        if (a.kind === 'agent' && b.kind === 'agent') {
+          return a.order - b.order
         }
         return a.kind === 'user' ? -1 : 1
       }
@@ -2127,6 +2383,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       if (shouldShowPlaceholder && !hasAgentRunWithContent) {
         items.push({
           kind: 'agent',
+          order: groupedAgentRunEntries.length,
           entry: {
             key: 'pending-agent-run',
             runId: 'pending',
@@ -2178,7 +2435,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
           }
         }
         if (existingGroup) {
-          existingGroup.agentItem = item
+          existingGroup.agentItem = mergeAgentRunIntoTurn(existingGroup.agentItem, item)
         }
       }
     }
@@ -2225,51 +2482,14 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   const deferredAgentCandidateCount = shouldDeferHistoricalAgentContent
     ? Math.max(0, renderedTurnGroups.length - deferredAgentTailTurnGroups)
     : 0
-  const deferredAgentSignature = shouldDeferHistoricalAgentContent && deferredAgentCandidateCount > 0
-    ? [
-        renderedTurnGroups.length,
-        renderedTurnGroups[0]?.userEntry.key ?? '',
-        renderedTurnGroups[renderedTurnGroups.length - 1]?.userEntry.key ?? '',
-        deferredAgentTailTurnGroups,
-        deferredAgentBatchSize,
-        deferredAgentBatchDelayMs,
-      ].join(':')
-    : ''
-  const [deferredAgentMountState, setDeferredAgentMountState] = React.useState({
-    signature: '',
-    mountedCount: 0,
+  const hiddenDeferredAgentCount = useDeferredAgentContentHiddenCount({
+    enabled: shouldDeferHistoricalAgentContent,
+    candidateCount: deferredAgentCandidateCount,
+    firstUserEntryKey: renderedTurnGroups[0]?.userEntry.key,
+    tailTurnGroups: deferredAgentTailTurnGroups,
+    batchSize: deferredAgentBatchSize,
+    batchDelayMs: deferredAgentBatchDelayMs,
   })
-  let mountedDeferredAgentCount =
-    deferredAgentMountState.signature === deferredAgentSignature
-      ? deferredAgentMountState.mountedCount
-      : 0
-
-  if (deferredAgentMountState.signature !== deferredAgentSignature) {
-    mountedDeferredAgentCount = 0
-    setDeferredAgentMountState({ signature: deferredAgentSignature, mountedCount: 0 })
-  }
-
-  React.useEffect(() => {
-    if (!deferredAgentSignature || mountedDeferredAgentCount >= deferredAgentCandidateCount) return undefined
-    return scheduleDeferredAgentContentBatch(() => {
-      setDeferredAgentMountState((current) => {
-        if (current.signature !== deferredAgentSignature) return current
-        const nextMountedCount = Math.min(
-          deferredAgentCandidateCount,
-          current.mountedCount + deferredAgentBatchSize,
-        )
-        return nextMountedCount === current.mountedCount
-          ? current
-          : { signature: current.signature, mountedCount: nextMountedCount }
-      })
-    }, deferredAgentBatchDelayMs)
-  }, [
-    deferredAgentBatchDelayMs,
-    deferredAgentBatchSize,
-    deferredAgentCandidateCount,
-    deferredAgentSignature,
-    mountedDeferredAgentCount,
-  ])
 
   const stickyTranscriptMask = React.useMemo<StickyTranscriptMask | null>(() => {
     if (visualStyle !== 'inline-start' || !stickyUserMessage) return null
@@ -2298,6 +2518,31 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       return heightChanged || leftChanged || rightChanged ? metrics : prev
     })
   }, [])
+
+  const handleTurnGroupMeasuredHeightChange = React.useCallback((key: string, height: number) => {
+    if (!Number.isFinite(height) || height < MIN_MEASURED_TURN_GROUP_HEIGHT_PX) return
+    const nextHeight = Math.ceil(height)
+    const heightByUserKey = turnGroupMeasuredHeightByUserKeyRef.current
+    const prevHeight = heightByUserKey.get(key)
+    if (prevHeight !== undefined && prevHeight === nextHeight) return
+    heightByUserKey.set(key, nextHeight)
+    bumpTurnGroupMeasuredHeightVersion((version) => version + 1)
+  }, [])
+
+  React.useLayoutEffect(() => {
+    const container = scrollContainerRef.current
+    if (!container) return
+
+    container.querySelectorAll<HTMLElement>('[data-chat-turn-group="true"]').forEach((element) => {
+      if (element.dataset.chatTurnOffscreenContained === 'true') return
+      const messageKey = element.dataset.messageKey
+      if (!messageKey?.startsWith('user-')) return
+      handleTurnGroupMeasuredHeightChange(
+        messageKey.slice('user-'.length),
+        measureTurnGroupElementHeight(element),
+      )
+    })
+  }, [handleTurnGroupMeasuredHeightChange, renderedTurnGroups])
 
   // ----- Scroll: handle user scroll events -----
 
@@ -2645,8 +2890,8 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                         const modelChangeEvent = modelChangeEventsByUserKey.get(group.userEntry.key)
                         const deferAgentContent =
                           !stickyUserMessage &&
-                          deferredAgentCandidateCount > 0 &&
-                          renderedIndex < deferredAgentCandidateCount - mountedDeferredAgentCount
+                          hiddenDeferredAgentCount > 0 &&
+                          renderedIndex < hiddenDeferredAgentCount
                         const agentContentPlaceholderKind: AgentContentPlaceholderKind | null = suspendAgentContent
                           ? 'suspended'
                           : deferAgentContent ? 'deferred' : null
@@ -2676,6 +2921,9 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                               stickyMask={stickyTranscriptMask}
                               isLastGroup={renderedIndex === renderedTurnGroups.length - 1}
                               stickyUserMessage={stickyUserMessage}
+                              measuredIntrinsicHeight={turnGroupMeasuredHeightByUserKeyRef.current.get(
+                                group.userEntry.key,
+                              )}
                               agentContentPlaceholderKind={agentContentPlaceholderKind}
                               agentContentPlaceholderMinHeight={agentContentPlaceholderMinHeight}
                               animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey}
@@ -2683,6 +2931,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                               onReviewFileChanges={onReviewFileChanges}
                               fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled}
                               suppressAgentRunCopyButton={suppressAgentRunCopyButton}
+                              onTurnGroupMeasuredHeightChange={handleTurnGroupMeasuredHeightChange}
                               onStickyMaskMetricsChange={handleStickyMaskMetricsChange}
                               renderUserMessage={renderUserMessage}
                               renderAgentItem={renderAgentItem}

@@ -9,6 +9,9 @@ import type {
 import {
   logSidebarDragDebug,
   logSidebarDragDebugAlways,
+  // #region DEBUG
+  logSidebarEmptyGroupReorderDebug,
+  // #endregion DEBUG
 } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import {
   resolveSidebarFrameGlobalInsertionIndex,
@@ -269,6 +272,7 @@ export function useSidebarTabReorderShims({
   const reorderUnpinnedTabGroup = useCallback(
     (groupId: string, tabIds: readonly number[], newIndex: number) => {
       const draggedTabIds = new Set(visualGroupTabIdsByGroupId.get(groupId) ?? tabIds)
+      const draggedGroup = tabGroups.find((group) => group.id === groupId) ?? null
       const liveTabIdsWithoutDragged = tabs
         .map((tab) => tab.tabId)
         .filter((tabId) => !draggedTabIds.has(tabId))
@@ -294,6 +298,46 @@ export function useSidebarTabReorderShims({
           tabId: tab.tabId,
         })),
       })
+      // #region DEBUG
+      if (draggedTabIds.size === 0 || draggedGroup?.tabIds.length === 0) {
+        logSidebarEmptyGroupReorderDebug('H2', 'commit-shim:reorder-unpinned-empty-group', {
+          absoluteIndex,
+          draggedGroup: draggedGroup
+            ? {
+                collapsed: draggedGroup.collapsed,
+                emptyGroupOrderIndex: draggedGroup.emptyGroupOrderIndex ?? null,
+                id: draggedGroup.id,
+                kind: draggedGroup.kind ?? null,
+                managed: draggedGroup.managed ?? false,
+                name: draggedGroup.name,
+                nativeGroupId: draggedGroup.nativeGroupId ?? null,
+                pinned: draggedGroup.pinned ?? false,
+                projectId: draggedGroup.projectId ?? null,
+                tabIds: draggedGroup.tabIds,
+              }
+            : null,
+          draggedTabIds: [...draggedTabIds],
+          frameTabIds,
+          groupId,
+          liveTabIdsWithoutDragged,
+          normalGroupOrderIndex: newIndex,
+          reorderOptions: draggedTabIds.size === 0 ? { normalGroupOrderIndex: newIndex } : null,
+          tabGroups: tabGroups.map((group, index) => ({
+            emptyGroupOrderIndex: group.emptyGroupOrderIndex ?? null,
+            id: group.id,
+            index,
+            kind: group.kind ?? null,
+            pinned: group.pinned ?? false,
+            projectId: group.projectId ?? null,
+            tabIds: group.tabIds,
+          })),
+          tabOrder: tabs.map((tab) => ({
+            pinned: tab.pinned,
+            tabId: tab.tabId,
+          })),
+        })
+      }
+      // #endregion DEBUG
       reorderTabGroup(
         groupId,
         absoluteIndex,
@@ -303,6 +347,7 @@ export function useSidebarTabReorderShims({
     [
       reorderTabGroup,
       sidebarPinnedAreaTabCountExcluding,
+      tabGroups,
       tabs,
       visualGroupTabIdsByGroupId,
       visualUnpinnedTabIds,

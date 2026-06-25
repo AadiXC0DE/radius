@@ -39,6 +39,7 @@ export interface BrowserShellTerminalSnapshot {
   shell: string
   pid?: number
   state: BrowserShellTerminalState
+  commandRunning: boolean
   createdAt: number
   updatedAt: number
   exitedAt?: number

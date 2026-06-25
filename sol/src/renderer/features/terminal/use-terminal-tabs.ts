@@ -1,6 +1,7 @@
 import * as React from 'react'
 
 import {
+  type TerminalDockTabsEntry,
   updateTerminalDockTabs,
   useTerminalDockTabs,
 } from './terminal-dock-store'
@@ -12,6 +13,7 @@ import type { TerminalTab } from './terminal-types'
 
 interface UseTerminalTabsOptions {
   initialInstanceId?: string
+  initialTabsEntry?: TerminalDockTabsEntry | null
   /** scope:conversation:project key — see `buildTerminalDockTabsKey`. */
   tabsKey: string
   onClose: () => void
@@ -26,24 +28,29 @@ interface UseTerminalTabsOptions {
  */
 export function useTerminalTabs({
   initialInstanceId,
+  initialTabsEntry,
   tabsKey,
   onClose,
 }: UseTerminalTabsOptions) {
-  const { tabs, activeInstanceId } = useTerminalDockTabs(tabsKey, initialInstanceId)
+  const { tabs, activeInstanceId, nextOrdinal } = useTerminalDockTabs(
+    tabsKey,
+    initialInstanceId,
+    initialTabsEntry,
+  )
 
   const setActiveInstanceId = React.useCallback((action: React.SetStateAction<string>) => {
     updateTerminalDockTabs(tabsKey, (current) => ({
       ...current,
       activeInstanceId: typeof action === 'function' ? action(current.activeInstanceId) : action,
-    }), initialInstanceId)
-  }, [initialInstanceId, tabsKey])
+    }), initialInstanceId, initialTabsEntry)
+  }, [initialInstanceId, initialTabsEntry, tabsKey])
 
   const setTabs = React.useCallback((action: React.SetStateAction<TerminalTab[]>) => {
     updateTerminalDockTabs(tabsKey, (current) => ({
       ...current,
       tabs: typeof action === 'function' ? action(current.tabs) : action,
-    }), initialInstanceId)
-  }, [initialInstanceId, tabsKey])
+    }), initialInstanceId, initialTabsEntry)
+  }, [initialInstanceId, initialTabsEntry, tabsKey])
 
   const handleNewTerminal = React.useCallback(() => {
     const instanceId = createTerminalInstanceId()
@@ -51,8 +58,8 @@ export function useTerminalTabs({
       tabs: [...current.tabs, { instanceId, ordinal: current.nextOrdinal }],
       activeInstanceId: instanceId,
       nextOrdinal: current.nextOrdinal + 1,
-    }), initialInstanceId)
-  }, [initialInstanceId, tabsKey])
+    }), initialInstanceId, initialTabsEntry)
+  }, [initialInstanceId, initialTabsEntry, tabsKey])
 
   const closeTerminalTab = React.useCallback((
     tab: TerminalTab,
@@ -74,15 +81,16 @@ export function useTerminalTabs({
         tabs: next.tabs,
         activeInstanceId: next.activeInstanceId,
       }
-    }, initialInstanceId)
+    }, initialInstanceId, initialTabsEntry)
     if (terminalToStop) stopTerminalInstance(terminalToStop)
     if (shouldCloseDock) onClose()
-  }, [initialInstanceId, onClose, tabsKey])
+  }, [initialInstanceId, initialTabsEntry, onClose, tabsKey])
 
   return {
     activeInstanceId,
     closeTerminalTab,
     handleNewTerminal,
+    nextOrdinal,
     setActiveInstanceId,
     setTabs,
     tabs,

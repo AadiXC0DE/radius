@@ -92,6 +92,7 @@ export interface OmnibarOverlaySelectedSuggestion {
   id: string
   index: number
   actionIndex?: number
+  tabSwitchConfirmed?: boolean
   requestId?: string
   url?: string
   fillIntoEdit?: string

@@ -169,6 +169,7 @@ describe('canonical Sol agent events', () => {
         level: 'info',
         message: 'Steered conversation',
         display: 'status',
+        presentation: 'steering',
       }),
       event(4, 'message.delta', { itemId: 'assistant-1', text: ' After steer.' }),
       event(5, 'message.completed', { itemId: 'assistant-1', text: 'Before steer. After steer.' }),
@@ -176,7 +177,11 @@ describe('canonical Sol agent events', () => {
 
     expect(state.agentRuns[0]?.items.map((item) => item.kind)).toEqual(['assistant', 'system', 'assistant'])
     expect(state.agentRuns[0]?.items[0]).toMatchObject({ kind: 'assistant', text: 'Before steer.', isFinal: true })
-    expect(state.agentRuns[0]?.items[1]).toMatchObject({ kind: 'system', message: 'Steered conversation' })
+    expect(state.agentRuns[0]?.items[1]).toMatchObject({
+      kind: 'system',
+      message: 'Steered conversation',
+      presentation: 'steering',
+    })
     expect(state.agentRuns[0]?.items[2]).toMatchObject({ kind: 'assistant', text: ' After steer.', isFinal: true })
   })
 
@@ -190,6 +195,7 @@ describe('canonical Sol agent events', () => {
         level: 'info',
         message: 'Steered conversation',
         display: 'status',
+        presentation: 'steering',
       }),
       event(5, 'reasoning.delta', { text: 'After steer.' }),
     ], { isStreaming: true })
@@ -198,7 +204,12 @@ describe('canonical Sol agent events', () => {
 
     expect(visible.map((item) => item.kind)).toEqual(['interleaved-explore', 'system', 'interleaved-explore'])
     expect(visible[0]).toMatchObject({ kind: 'interleaved-explore', isActive: false })
-    expect(visible[1]).toMatchObject({ kind: 'system', message: 'Steered conversation', display: 'status' })
+    expect(visible[1]).toMatchObject({
+      kind: 'system',
+      message: 'Steered conversation',
+      display: 'status',
+      presentation: 'steering',
+    })
     expect((visible[0] as InterleavedExploreItem).items[0]).toMatchObject({ text: 'Before steer.' })
     expect((visible[2] as InterleavedExploreItem).items[0]).toMatchObject({ text: 'After steer.' })
   })
@@ -219,6 +230,7 @@ describe('canonical Sol agent events', () => {
         level: 'info',
         message: 'Steered conversation',
         display: 'status',
+        presentation: 'steering',
       }, steerAt),
       event(5, 'reasoning.delta', { text: 'After steer.' }, postSteerWorkAt),
       event(6, 'turn.completed', { exitCode: 0 }, turnCompletedAt),
