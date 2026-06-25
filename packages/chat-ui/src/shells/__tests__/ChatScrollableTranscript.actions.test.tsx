@@ -290,6 +290,94 @@ function disableIdleSchedulingForTimers(): () => void {
   }
 }
 
+function restorePropertyDescriptor(
+  target: typeof HTMLElement.prototype,
+  property: 'clientHeight' | 'offsetHeight' | 'scrollHeight',
+  descriptor: PropertyDescriptor | undefined,
+): void {
+  if (descriptor) {
+    Object.defineProperty(target, property, descriptor)
+    return
+  }
+
+  Reflect.deleteProperty(target, property)
+}
+
+function testRect(top: number, height: number, width = 100): DOMRect {
+  return {
+    x: 0,
+    y: top,
+    top,
+    left: 0,
+    right: width,
+    bottom: top + height,
+    width,
+    height,
+    toJSON: () => ({}),
+  } as DOMRect
+}
+
+function mockTurnGroupLayout({
+  heightsByMessageKey,
+  offsetsByMessageKey,
+  scrollHeight = 1200,
+  clientHeight = 400,
+}: {
+  heightsByMessageKey: Record<string, number>
+  offsetsByMessageKey?: Record<string, number>
+  scrollHeight?: number
+  clientHeight?: number
+}): () => void {
+  const originalOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+  const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
+  const originalScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
+
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+    configurable: true,
+    get() {
+      const element = this as HTMLElement
+      return heightsByMessageKey[element.dataset.messageKey ?? ''] ?? 0
+    },
+  })
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get() {
+      const element = this as HTMLElement
+      return element.dataset.streamingStylePart === 'chat-scroll-container' ? clientHeight : 0
+    },
+  })
+  Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+    configurable: true,
+    get() {
+      const element = this as HTMLElement
+      return element.dataset.streamingStylePart === 'chat-scroll-container' ? scrollHeight : 0
+    },
+  })
+  const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+    const element = this as HTMLElement
+    if (element.dataset.streamingStylePart === 'chat-scroll-container') {
+      return testRect(0, clientHeight)
+    }
+
+    const messageKey = element.dataset.messageKey
+    const height = heightsByMessageKey[messageKey ?? '']
+    if (messageKey && height !== undefined) {
+      const scrollContainer = document.querySelector<HTMLElement>('[data-streaming-style-part="chat-scroll-container"]')
+      const top = (offsetsByMessageKey?.[messageKey] ?? 0) - (scrollContainer?.scrollTop ?? 0)
+      return testRect(top, height)
+    }
+
+    return testRect(0, 0)
+  })
+
+  return () => {
+    restorePropertyDescriptor(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight)
+    restorePropertyDescriptor(HTMLElement.prototype, 'clientHeight', originalClientHeight)
+    restorePropertyDescriptor(HTMLElement.prototype, 'scrollHeight', originalScrollHeight)
+    rectSpy.mockRestore()
+  }
+}
+
 describe('ChatScrollableTranscript assistant actions', () => {
   let container: HTMLDivElement
   let root: Root
@@ -546,34 +634,47 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(placeholders[0]?.style.minHeight).toBe('9rem')
   })
 
-  it('contains historical non-sticky turn groups for offscreen layout and paint skipping', async () => {
-    await act(async () => {
-      root.render(
-        <ChatScrollableTranscript
-          userMessageEntries={[
-            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
-            userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 21)),
-          ]}
-          agentRunEntries={[
-            assistantRun('run-1', 0),
-            assistantRun('run-2', 1),
-          ]}
-          renderUserMessage={(entry) => <div>{entry.text}</div>}
-          renderAgentItem={renderAgentItem}
-          visualStyle="inline-start"
-          suppressEmptyState
-        />,
-      )
+  it('contains measured historical non-sticky turn groups for offscreen layout and paint skipping', async () => {
+    const restoreLayout = mockTurnGroupLayout({
+      heightsByMessageKey: {
+        'user-user-1': 240,
+        'user-user-2': 120,
+      },
     })
 
-    const firstTurn = container.querySelector<HTMLElement>('[data-message-key="user-user-1"]')
-    const lastTurn = container.querySelector<HTMLElement>('[data-message-key="user-user-2"]')
+    try {
+      await act(async () => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={[
+              userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+              userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 21)),
+            ]}
+            agentRunEntries={[
+              assistantRun('run-1', 0),
+              assistantRun('run-2', 1),
+            ]}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            suppressEmptyState
+          />,
+        )
+      })
+      await act(async () => {})
+      await act(async () => {})
 
-    expect(firstTurn?.dataset.chatTurnOffscreenContained).toBe('true')
-    expect(firstTurn?.style.contentVisibility).toBe('auto')
-    expect(firstTurn?.style.containIntrinsicSize).toContain('28rem')
-    expect(lastTurn?.dataset.chatTurnOffscreenContained).toBeUndefined()
-    expect(lastTurn?.style.contentVisibility).toBe('')
+      const firstTurn = container.querySelector<HTMLElement>('[data-message-key="user-user-1"]')
+      const lastTurn = container.querySelector<HTMLElement>('[data-message-key="user-user-2"]')
+
+      expect(firstTurn?.dataset.chatTurnOffscreenContained).toBe('true')
+      expect(firstTurn?.style.contentVisibility).toBe('auto')
+      expect(firstTurn?.style.containIntrinsicSize).toContain('240px')
+      expect(lastTurn?.dataset.chatTurnOffscreenContained).toBeUndefined()
+      expect(lastTurn?.style.contentVisibility).toBe('')
+    } finally {
+      restoreLayout()
+    }
   })
 
   it('keeps the measured height when the previous last turn becomes historical', async () => {
@@ -640,6 +741,398 @@ describe('ChatScrollableTranscript assistant actions', () => {
       if (originalOffsetHeight) {
         Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight)
       }
+    }
+  })
+
+  it('keeps measured layout height for turns hidden by a render window', async () => {
+    const restoreLayout = mockTurnGroupLayout({
+      heightsByMessageKey: {
+        'user-user-1': 110,
+        'user-user-2': 220,
+        'user-user-3': 330,
+        'user-user-4': 440,
+      },
+    })
+
+    try {
+      const renderTranscript = (windowed: boolean, turnCount = 4) => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={Array.from({ length: turnCount }, (_, index) =>
+              userEntry(`user-${index + 1}`, index, Date.UTC(2026, 5, 11, 18, 20 + index)),
+            )}
+            agentRunEntries={Array.from({ length: turnCount }, (_, index) =>
+              assistantRun(`run-${index + 1}`, index),
+            )}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            suppressEmptyState
+            renderWindow={windowed ? { maxTurnGroups: 2 } : undefined}
+          />,
+        )
+      }
+
+      await act(async () => {
+        renderTranscript(false)
+      })
+      await act(async () => {})
+      await act(async () => {})
+
+      const scrollContainer = container.querySelector<HTMLElement>('[data-streaming-style-part="chat-scroll-container"]')
+      expect(scrollContainer).not.toBeNull()
+      if (!scrollContainer) throw new Error('Expected chat scroll container to render')
+      scrollContainer.scrollTop = 800
+      await act(async () => {
+        scrollContainer.dispatchEvent(new Event('scroll'))
+      })
+
+      await act(async () => {
+        renderTranscript(true)
+      })
+      await act(async () => {})
+
+      const renderWindow = container.querySelector<HTMLElement>('[data-chat-transcript-render-window="true"]')
+      expect(renderWindow?.dataset.chatTranscriptHiddenTurnGroupCount).toBe('2')
+      expect(renderWindow?.style.height).toBe('330px')
+      expect(renderWindow?.dataset.chatTranscriptRenderWindowSpacerHeight).toBe('330')
+    } finally {
+      restoreLayout()
+    }
+  })
+
+  it('keeps the saved anchor turn mounted when a background render window opens', async () => {
+    const restoreLayout = mockTurnGroupLayout({
+      heightsByMessageKey: {
+        'user-user-1': 100,
+        'user-user-2': 100,
+        'user-user-3': 100,
+        'user-user-4': 100,
+        'user-user-5': 100,
+      },
+      offsetsByMessageKey: {
+        'user-user-1': 0,
+        'user-user-2': 100,
+        'user-user-3': 200,
+        'user-user-4': 300,
+        'user-user-5': 400,
+      },
+      scrollHeight: 500,
+      clientHeight: 300,
+    })
+
+    try {
+      const renderTranscript = (windowed: boolean) => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={Array.from({ length: 5 }, (_, index) =>
+              userEntry(`user-${index + 1}`, index, Date.UTC(2026, 5, 11, 18, 20 + index)),
+            )}
+            agentRunEntries={Array.from({ length: 5 }, (_, index) =>
+              assistantRun(`run-${index + 1}`, index),
+            )}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            suppressEmptyState
+            renderWindow={windowed ? { maxTurnGroups: 2 } : undefined}
+          />,
+        )
+      }
+
+      await act(async () => {
+        renderTranscript(false)
+      })
+      await act(async () => {})
+
+      const scrollContainer = container.querySelector<HTMLElement>('[data-streaming-style-part="chat-scroll-container"]')
+      expect(scrollContainer).not.toBeNull()
+      if (!scrollContainer) throw new Error('Expected chat scroll container to render')
+
+      scrollContainer.scrollTop = 120
+      await act(async () => {
+        scrollContainer.dispatchEvent(new Event('scroll'))
+      })
+
+      await act(async () => {
+        renderTranscript(true)
+      })
+
+      const renderWindow = container.querySelector<HTMLElement>('[data-chat-transcript-render-window="true"]')
+      expect(renderWindow?.dataset.chatTranscriptHiddenTurnGroupCount).toBe('1')
+      expect(renderWindow?.style.height).toBe('100px')
+      expect(container.querySelector('[data-message-key="user-user-1"]')).toBeNull()
+      expect(container.querySelector('[data-message-key="user-user-2"]')).not.toBeNull()
+      expect(container.querySelector('[data-message-key="user-user-5"]')).not.toBeNull()
+    } finally {
+      restoreLayout()
+    }
+  })
+
+  it('captures the visible anchor before opening a background render window', async () => {
+    const restoreLayout = mockTurnGroupLayout({
+      heightsByMessageKey: {
+        'user-user-1': 100,
+        'user-user-2': 100,
+        'user-user-3': 100,
+        'user-user-4': 100,
+        'user-user-5': 100,
+      },
+      offsetsByMessageKey: {
+        'user-user-1': 0,
+        'user-user-2': 100,
+        'user-user-3': 200,
+        'user-user-4': 300,
+        'user-user-5': 400,
+      },
+      scrollHeight: 500,
+      clientHeight: 300,
+    })
+
+    try {
+      const renderTranscript = (windowed: boolean) => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={Array.from({ length: 5 }, (_, index) =>
+              userEntry(`user-${index + 1}`, index, Date.UTC(2026, 5, 11, 18, 20 + index)),
+            )}
+            agentRunEntries={Array.from({ length: 5 }, (_, index) =>
+              assistantRun(`run-${index + 1}`, index),
+            )}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            suppressEmptyState
+            renderWindow={windowed ? { maxTurnGroups: 2 } : undefined}
+          />,
+        )
+      }
+
+      await act(async () => {
+        renderTranscript(false)
+      })
+      await act(async () => {})
+
+      const scrollContainer = container.querySelector<HTMLElement>('[data-streaming-style-part="chat-scroll-container"]')
+      expect(scrollContainer).not.toBeNull()
+      if (!scrollContainer) throw new Error('Expected chat scroll container to render')
+
+      scrollContainer.scrollTop = 120
+
+      await act(async () => {
+        renderTranscript(true)
+      })
+
+      const renderWindow = container.querySelector<HTMLElement>('[data-chat-transcript-render-window="true"]')
+      expect(renderWindow?.dataset.chatTranscriptHiddenTurnGroupCount).toBe('1')
+      expect(container.querySelector('[data-message-key="user-user-2"]')).not.toBeNull()
+    } finally {
+      restoreLayout()
+    }
+  })
+
+  it('restores the visible turn anchor after a render window expands', async () => {
+    const restoreLayout = mockTurnGroupLayout({
+      heightsByMessageKey: {
+        'user-user-1': 100,
+        'user-user-2': 100,
+        'user-user-3': 100,
+        'user-user-4': 100,
+        'user-user-5': 100,
+      },
+      offsetsByMessageKey: {
+        'user-user-1': 0,
+        'user-user-2': 100,
+        'user-user-3': 200,
+        'user-user-4': 300,
+        'user-user-5': 400,
+      },
+      scrollHeight: 500,
+      clientHeight: 300,
+    })
+
+    try {
+      const renderTranscript = (windowed: boolean) => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={Array.from({ length: 5 }, (_, index) =>
+              userEntry(`user-${index + 1}`, index, Date.UTC(2026, 5, 11, 18, 20 + index)),
+            )}
+            agentRunEntries={Array.from({ length: 5 }, (_, index) =>
+              assistantRun(`run-${index + 1}`, index),
+            )}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            suppressEmptyState
+            renderWindow={windowed ? { maxTurnGroups: 2 } : undefined}
+          />,
+        )
+      }
+
+      await act(async () => {
+        renderTranscript(false)
+      })
+      await act(async () => {})
+
+      const scrollContainer = container.querySelector<HTMLElement>('[data-streaming-style-part="chat-scroll-container"]')
+      expect(scrollContainer).not.toBeNull()
+      if (!scrollContainer) throw new Error('Expected chat scroll container to render')
+      scrollContainer.scrollTop = 120
+      await act(async () => {
+        scrollContainer.dispatchEvent(new Event('scroll'))
+      })
+
+      await act(async () => {
+        renderTranscript(true)
+      })
+      scrollContainer.scrollTop = 0
+
+      await act(async () => {
+        renderTranscript(false)
+      })
+
+      expect(scrollContainer.scrollTop).toBe(120)
+    } finally {
+      restoreLayout()
+    }
+  })
+
+  it('restores scroll inside a tall anchored turn after a render window expands', async () => {
+    const restoreLayout = mockTurnGroupLayout({
+      heightsByMessageKey: {
+        'user-user-1': 1600,
+        'user-user-2': 160,
+        'user-user-3': 160,
+      },
+      offsetsByMessageKey: {
+        'user-user-1': 0,
+        'user-user-2': 1600,
+        'user-user-3': 1760,
+      },
+      scrollHeight: 1920,
+      clientHeight: 500,
+    })
+
+    try {
+      const renderTranscript = (windowed: boolean) => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={Array.from({ length: 3 }, (_, index) =>
+              userEntry(`user-${index + 1}`, index, Date.UTC(2026, 5, 11, 18, 20 + index)),
+            )}
+            agentRunEntries={Array.from({ length: 3 }, (_, index) =>
+              assistantRun(`run-${index + 1}`, index),
+            )}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            suppressEmptyState
+            renderWindow={windowed ? { maxTurnGroups: 2 } : undefined}
+          />,
+        )
+      }
+
+      await act(async () => {
+        renderTranscript(false)
+      })
+      await act(async () => {})
+
+      const scrollContainer = container.querySelector<HTMLElement>('[data-streaming-style-part="chat-scroll-container"]')
+      expect(scrollContainer).not.toBeNull()
+      if (!scrollContainer) throw new Error('Expected chat scroll container to render')
+
+      scrollContainer.scrollTop = 700
+      await act(async () => {
+        scrollContainer.dispatchEvent(new Event('scroll'))
+      })
+
+      await act(async () => {
+        renderTranscript(true)
+      })
+      scrollContainer.scrollTop = 0
+
+      await act(async () => {
+        renderTranscript(false)
+      })
+
+      expect(scrollContainer.scrollTop).toBe(700)
+    } finally {
+      restoreLayout()
+    }
+  })
+
+  it('reserves measured turn height when background agent bodies suspend so the transcript cannot collapse', async () => {
+    // In the real browser, `suspendAgentContent` replaces each agent body with a
+    // tiny placeholder. For on-screen turns `content-visibility: auto` does NOT
+    // reserve height, so the transcript collapses, `scrollTop` is clamped, and the
+    // saved scroll anchor is corrupted (you teleport to the bottom/top on the next
+    // tab switch). The fix reserves each turn's measured height with a real
+    // `min-height` so suspending is height-stable. This test pins that contract:
+    // suspended turns stay mounted as placeholders yet keep their measured height.
+    const restoreLayout = mockTurnGroupLayout({
+      heightsByMessageKey: {
+        'user-user-1': 100,
+        'user-user-2': 100,
+        'user-user-3': 100,
+        'user-user-4': 100,
+        'user-user-5': 100,
+      },
+      offsetsByMessageKey: {
+        'user-user-1': 0,
+        'user-user-2': 100,
+        'user-user-3': 200,
+        'user-user-4': 300,
+        'user-user-5': 400,
+      },
+      scrollHeight: 500,
+      clientHeight: 300,
+    })
+
+    try {
+      const renderTranscript = (visible: boolean) => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={Array.from({ length: 5 }, (_, index) =>
+              userEntry(`user-${index + 1}`, index, Date.UTC(2026, 5, 11, 18, 20 + index)),
+            )}
+            agentRunEntries={Array.from({ length: 5 }, (_, index) =>
+              assistantRun(`run-${index + 1}`, index),
+            )}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            suppressEmptyState
+            renderWindow={visible ? undefined : { maxTurnGroups: 2 }}
+            suspendAgentContent={visible ? undefined : { placeholderMinHeight: '9rem' }}
+          />,
+        )
+      }
+
+      await act(async () => {
+        renderTranscript(true)
+      })
+      // Flush the layout-effect measurement so each turn's real height is recorded.
+      await act(async () => {})
+      await act(async () => {})
+
+      await act(async () => {
+        renderTranscript(false)
+      })
+
+      // Bodies are genuinely suspended (placeholders, not real agent content)...
+      const placeholders = container.querySelectorAll<HTMLElement>('[data-chat-suspended-agent-content="true"]')
+      expect(placeholders.length).toBeGreaterThan(0)
+
+      // ...but every mounted suspended turn reserves its measured height, so the
+      // turn group cannot collapse beneath the placeholder.
+      for (const key of ['user-user-4', 'user-user-5']) {
+        const turn = container.querySelector<HTMLElement>(`[data-message-key="${key}"]`)
+        expect(turn).not.toBeNull()
+        expect(Number.parseInt(turn?.style.minHeight ?? '', 10)).toBeGreaterThanOrEqual(100)
+      }
+    } finally {
+      restoreLayout()
     }
   })
 
@@ -866,6 +1359,79 @@ describe('ChatScrollableTranscript assistant actions', () => {
       expect(container.textContent).toContain('Reply 1')
       expect(container.textContent).toContain('Reply 2')
     } finally {
+      restoreIdleScheduling()
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves the visible anchor while deferred historical agent content mounts', async () => {
+    vi.useFakeTimers()
+    const restoreIdleScheduling = disableIdleSchedulingForTimers()
+    const offsetsByMessageKey = {
+      'user-user-1': 0,
+      'user-user-2': 100,
+      'user-user-3': 200,
+    }
+    const restoreLayout = mockTurnGroupLayout({
+      heightsByMessageKey: {
+        'user-user-1': 100,
+        'user-user-2': 100,
+        'user-user-3': 100,
+      },
+      offsetsByMessageKey,
+      scrollHeight: 600,
+      clientHeight: 250,
+    })
+
+    try {
+      await act(async () => {
+        root.render(
+          <ChatScrollableTranscript
+            userMessageEntries={[
+              userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+              userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 21)),
+              userEntry('user-3', 2, Date.UTC(2026, 5, 11, 18, 22)),
+            ]}
+            agentRunEntries={[
+              assistantRun('run-1', 0),
+              assistantRun('run-2', 1),
+              assistantRun('run-3', 2),
+            ]}
+            renderUserMessage={(entry) => <div>{entry.text}</div>}
+            renderAgentItem={renderAgentItem}
+            visualStyle="inline-start"
+            suppressEmptyState
+            deferHistoricalAgentContent={{
+              initialTailTurnGroups: 1,
+              batchSize: 1,
+              batchDelayMs: 5,
+              placeholderMinHeight: '10rem',
+            }}
+          />,
+        )
+      })
+      await act(async () => {})
+
+      expect(container.querySelectorAll('[data-chat-deferred-agent-content="true"]')).toHaveLength(2)
+
+      const scrollContainer = container.querySelector<HTMLElement>('[data-streaming-style-part="chat-scroll-container"]')
+      expect(scrollContainer).not.toBeNull()
+      if (!scrollContainer) throw new Error('Expected chat scroll container to render')
+      scrollContainer.scrollTop = 120
+      await act(async () => {
+        scrollContainer.dispatchEvent(new Event('scroll'))
+      })
+
+      offsetsByMessageKey['user-user-2'] = 300
+      offsetsByMessageKey['user-user-3'] = 400
+      await act(async () => {
+        vi.advanceTimersByTime(5)
+      })
+
+      expect(container.querySelectorAll('[data-chat-deferred-agent-content="true"]')).toHaveLength(1)
+      expect(scrollContainer.scrollTop).toBe(320)
+    } finally {
+      restoreLayout()
       restoreIdleScheduling()
       vi.useRealTimers()
     }
