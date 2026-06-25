@@ -5,7 +5,9 @@ import {
   FIND_COMMAND_EVENT,
   type FindCommandEventDetail,
   firstFiniteNumber,
+  firstNonNegativeFiniteNumber,
   getFoundInPageResult,
+  getFoundInPageFinalUpdate,
   getViewportRect,
 } from '@renderer/features/shell/lib/find-in-page-result'
 
@@ -13,13 +15,39 @@ export type FindableWebContentsHandle = WebContentsHandle & {
   find?: {
     start?: (
       text: string,
-      options?: { forward?: boolean; findNext?: boolean },
+      options?: { forward?: boolean; matchCase?: boolean },
+    ) => Promise<number> | number
+    next?: (
+      text: string,
+      options?: { forward?: boolean; matchCase?: boolean },
     ) => Promise<number> | number
     stop?: (action: 'clearSelection' | 'keepSelection' | 'activateSelection') => void
   }
 }
 
 const FIND_SESSION_ID = 'browser-shell-find'
+const UNKNOWN_FIND_RESULT_COUNT = -1
+const PENDING_FIND_SESSION_ID = Number.MAX_SAFE_INTEGER
+
+type FindStopAction = 'clearSelection' | 'keepSelection' | 'activateSelection'
+
+interface FindResultState {
+  requestId: number | null
+  matchCount: number | null
+  activeMatchOrdinal: number | null
+  finalUpdate: boolean
+}
+
+const EMPTY_FIND_RESULT_STATE: FindResultState = {
+  requestId: null,
+  matchCount: null,
+  activeMatchOrdinal: null,
+  finalUpdate: false,
+}
+
+function toNativeFindResultCount(value: number | null): number {
+  return value ?? UNKNOWN_FIND_RESULT_COUNT
+}
 
 export interface UseFindInPageSessionOptions {
   /** Focused cell's bound webContents (target for cv.find). */
@@ -60,61 +88,136 @@ export function useFindInPageSession({
 }: UseFindInPageSessionOptions): void {
   const findableWebContents = webContents as FindableWebContentsHandle | null
   const [findVisible, setFindVisible] = React.useState(false)
-  const [findMatchCount, setFindMatchCount] = React.useState(0)
-  const [findActiveMatch, setFindActiveMatch] = React.useState(0)
+  const findResultRef = React.useRef<FindResultState>(EMPTY_FIND_RESULT_STATE)
   const findSearchTextRef = React.useRef('')
+  const currentFindSessionIdRef = React.useRef<number | null>(null)
+  const latestFindRequestIdRef = React.useRef<number | null>(null)
+  const findRequestGenerationRef = React.useRef(0)
   const previousUrlRef = React.useRef(url)
 
-  const stopFindInPage = React.useCallback(() => {
-    setFindMatchCount(0)
-    setFindActiveMatch(0)
-    try {
-      findableWebContents?.find?.stop?.('clearSelection')
-    } catch {
-      // Best-effort cleanup when the guest has navigated or been destroyed.
-    }
-  }, [findableWebContents])
+  const setFindResultState = React.useCallback((nextState: FindResultState) => {
+    findResultRef.current = nextState
+  }, [])
+
+  const resetFindResultState = React.useCallback(() => {
+    findRequestGenerationRef.current += 1
+    currentFindSessionIdRef.current = null
+    latestFindRequestIdRef.current = null
+    setFindResultState(EMPTY_FIND_RESULT_STATE)
+  }, [setFindResultState])
+
+  const trackFindRequest = React.useCallback(
+    (
+      requestIdOrPromise: Promise<number> | number | undefined,
+      mode: 'new-session' | 'find-next',
+    ) => {
+      const requestGeneration =
+        mode === 'new-session'
+          ? ++findRequestGenerationRef.current
+          : findRequestGenerationRef.current
+      void Promise.resolve(requestIdOrPromise)
+        .then((requestId) => {
+          if (
+            typeof requestId !== 'number' ||
+            !Number.isFinite(requestId) ||
+            requestId <= 0
+          ) {
+            return
+          }
+          latestFindRequestIdRef.current = Math.max(
+            latestFindRequestIdRef.current ?? requestId,
+            requestId,
+          )
+          if (
+            mode === 'new-session' &&
+            requestGeneration === findRequestGenerationRef.current
+          ) {
+            currentFindSessionIdRef.current = requestId
+          }
+        })
+        .catch(() => {
+          // Best-effort request tracking; destroyed or navigating guests can reject.
+        })
+    },
+    [],
+  )
+
+  const stopFindInPage = React.useCallback(
+    (action: FindStopAction = 'clearSelection') => {
+      resetFindResultState()
+      try {
+        findableWebContents?.find?.stop?.(action)
+      } catch {
+        // Best-effort cleanup when the guest has navigated or been destroyed.
+      }
+    },
+    [findableWebContents, resetFindResultState],
+  )
 
   const updateNativeFindPanel = React.useCallback(
     (overrides: {
       value?: string
-      matchCount?: number
-      activeMatchOrdinal?: number
+      matchCount?: number | null
+      activeMatchOrdinal?: number | null
       viewportRect?: ReturnType<typeof getViewportRect>
     } = {}) => {
       if (!findVisible) return
+      const nextMatchCount =
+        overrides.matchCount !== undefined
+          ? overrides.matchCount
+          : findResultRef.current.matchCount
+      const nextActiveMatchOrdinal =
+        overrides.activeMatchOrdinal !== undefined
+          ? overrides.activeMatchOrdinal
+          : findResultRef.current.activeMatchOrdinal
       void window.browserShell.updateFindInPage({
         sessionId: FIND_SESSION_ID,
         viewportRect:
           overrides.viewportRect ?? getViewportRect(getContentContainer()),
         value: overrides.value ?? findSearchTextRef.current,
-        matchCount: overrides.matchCount ?? findMatchCount,
-        activeMatchOrdinal: overrides.activeMatchOrdinal ?? findActiveMatch,
+        matchCount: toNativeFindResultCount(nextMatchCount),
+        activeMatchOrdinal: toNativeFindResultCount(nextActiveMatchOrdinal),
       })
     },
-    [getContentContainer, findActiveMatch, findMatchCount, findVisible],
+    [getContentContainer, findVisible],
   )
 
   const runFindInPage = React.useCallback(
     (text: string, options?: { forward?: boolean; findNext?: boolean }) => {
-      const query = text.trim()
-      if (!query || !findableWebContents?.find?.start) return
+      const query = text.replace(/\r/g, '')
+      if (!query.trim() || !findableWebContents?.find?.start) return
       if (!options?.findNext) {
         findSearchTextRef.current = text
+        resetFindResultState()
+        currentFindSessionIdRef.current = PENDING_FIND_SESSION_ID
+        updateNativeFindPanel({
+          value: text,
+          matchCount: null,
+          activeMatchOrdinal: null,
+        })
       }
       try {
+        const forward = options?.forward !== false
         if (!options?.findNext) {
           findableWebContents.find.stop?.('clearSelection')
         }
-        void findableWebContents.find.start(query, {
-          forward: options?.forward !== false,
-          findNext: options?.findNext === true,
-        })
+        const request = options?.findNext
+          ? findableWebContents.find.next?.(query, { forward })
+          : findableWebContents.find.start(query, { forward })
+        trackFindRequest(
+          request,
+          options?.findNext ? 'find-next' : 'new-session',
+        )
       } catch {
         // Ignore transient failures from destroyed or navigating WebContents.
       }
     },
-    [findableWebContents],
+    [
+      findableWebContents,
+      resetFindResultState,
+      trackFindRequest,
+      updateNativeFindPanel,
+    ],
   )
 
   const showNativeFindPanel = React.useCallback(() => {
@@ -123,10 +226,12 @@ export function useFindInPageSession({
       sessionId: FIND_SESSION_ID,
       viewportRect: getViewportRect(getContentContainer()),
       value: findSearchTextRef.current,
-      matchCount: findMatchCount,
-      activeMatchOrdinal: findActiveMatch,
+      matchCount: toNativeFindResultCount(findResultRef.current.matchCount),
+      activeMatchOrdinal: toNativeFindResultCount(
+        findResultRef.current.activeMatchOrdinal,
+      ),
     })
-  }, [getContentContainer, findActiveMatch, findMatchCount])
+  }, [getContentContainer])
 
   const closeNativeFindPanel = React.useCallback(() => {
     setFindVisible(false)
@@ -139,6 +244,7 @@ export function useFindInPageSession({
     const unsubscribe = window.browserShell.onFindInPageEvent((event) => {
       if (event.sessionId !== FIND_SESSION_ID) return
       if (event.action === 'close') {
+        stopFindInPage('keepSelection')
         closeNativeFindPanel()
         return
       }
@@ -149,6 +255,11 @@ export function useFindInPageSession({
           runFindInPage(nextValue, { forward: true, findNext: false })
         } else {
           stopFindInPage()
+          updateNativeFindPanel({
+            value: '',
+            matchCount: null,
+            activeMatchOrdinal: null,
+          })
         }
         return
       }
@@ -161,7 +272,7 @@ export function useFindInPageSession({
       }
     })
     return unsubscribe
-  }, [closeNativeFindPanel, runFindInPage, stopFindInPage])
+  }, [closeNativeFindPanel, runFindInPage, stopFindInPage, updateNativeFindPanel])
 
   // Window keyboard `browser-shell:find-command` events. Single
   // listener for the whole window since there's only one session.
@@ -202,21 +313,63 @@ export function useFindInPageSession({
     const handleFoundInPage = (event: Event) => {
       const result = getFoundInPageResult(event)
       if (!result) return
-      const nextMatchCount = firstFiniteNumber(
+      const resultRequestId = firstFiniteNumber(result.requestId)
+      const nextResultMatchCount = firstNonNegativeFiniteNumber(
         result.matches,
         result.matchCount,
         result.totalMatches,
       )
-      const nextActiveMatch = firstFiniteNumber(
+      const nextActiveMatch = firstNonNegativeFiniteNumber(
         result.activeMatchOrdinal,
         result.activeMatch,
+        result.activeOrdinal,
         result.active_match_ordinal,
       )
-      if (nextMatchCount === null && result.finalUpdate === false) return
-      const resolvedMatchCount = nextMatchCount ?? 0
-      const resolvedActiveMatch = nextActiveMatch ?? 0
-      setFindMatchCount(resolvedMatchCount)
-      setFindActiveMatch(resolvedActiveMatch)
+      const finalUpdate = getFoundInPageFinalUpdate(result)
+      const currentSessionId = currentFindSessionIdRef.current
+      if (currentSessionId === PENDING_FIND_SESSION_ID) return
+      if (
+        resultRequestId !== null &&
+        currentSessionId !== null &&
+        resultRequestId < currentSessionId
+      ) {
+        return
+      }
+      if (
+        !finalUpdate &&
+        (nextActiveMatch === null || nextResultMatchCount === 1)
+      ) {
+        return
+      }
+      const previousResult = findResultRef.current
+      const resolvedMatchCount =
+        nextResultMatchCount ?? previousResult.matchCount
+      let resolvedActiveMatch =
+        nextActiveMatch ?? previousResult.activeMatchOrdinal
+      if (
+        resolvedActiveMatch === null &&
+        finalUpdate &&
+        resolvedMatchCount !== null
+      ) {
+        resolvedActiveMatch = 0
+      }
+      if (resolvedMatchCount === null || resolvedActiveMatch === null) return
+      if (
+        previousResult.matchCount !== null &&
+        previousResult.matchCount > 0 &&
+        resolvedMatchCount === 1 &&
+        !finalUpdate &&
+        previousResult.activeMatchOrdinal === resolvedActiveMatch
+      ) {
+        return
+      }
+      const nextState = {
+        requestId: resultRequestId,
+        matchCount: resolvedMatchCount,
+        activeMatchOrdinal: resolvedActiveMatch,
+        finalUpdate,
+      }
+      setFindResultState(nextState)
       updateNativeFindPanel({
         matchCount: resolvedMatchCount,
         activeMatchOrdinal: resolvedActiveMatch,
@@ -228,7 +381,12 @@ export function useFindInPageSession({
       findableWebContents?.removeEventListener('found-in-page', handleFoundInPage)
       contentViewElement?.removeEventListener('found-in-page', handleFoundInPage)
     }
-  }, [contentViewElement, findableWebContents, updateNativeFindPanel])
+  }, [
+    contentViewElement,
+    findableWebContents,
+    setFindResultState,
+    updateNativeFindPanel,
+  ])
 
   // Window resize -> push the new viewport rect to the native panel.
   React.useEffect(() => {

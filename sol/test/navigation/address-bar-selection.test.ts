@@ -47,6 +47,13 @@ function readFindInPageHookSource(): string {
   )
 }
 
+function readNativeFindInPageSource(): string {
+  return readFileSync(
+    resolve(repoRoot, 'native/macos-find-in-page/src/find_in_page_bridge.mm'),
+    'utf8',
+  )
+}
+
 test('address bar loading fill advances from the left edge as a masked background layer', () => {
   const source = readAddressBarSource()
 
@@ -390,13 +397,24 @@ test('find-in-page command events can open native page search with an initial qu
     resolve(repoRoot, 'src/renderer/features/shell/lib/find-in-page-result.ts'),
     'utf8',
   )
+  const nativeSource = readNativeFindInPageSource()
 
   assert.match(eventSource, /export type FindCommandEventDetail/)
   assert.match(eventSource, /query\?: string/)
+  assert.match(eventSource, /activeOrdinal\?: number/)
+  assert.match(eventSource, /firstNonNegativeFiniteNumber/)
+  assert.match(eventSource, /getFoundInPageFinalUpdate/)
   assert.match(source, /CustomEvent<FindCommandEventDetail>/)
   assert.match(source, /const requestedQuery = detail\?\.query\?\.trim\(\) \?\? ''/)
   assert.match(source, /findSearchTextRef\.current = requestedQuery/)
   assert.match(source, /runFindInPage\(requestedQuery, \{ forward: true, findNext: false \}\)/)
+  assert.match(source, /PENDING_FIND_SESSION_ID/)
+  assert.match(source, /currentFindSessionIdRef/)
+  assert.match(source, /findableWebContents\.find\.next\?\.\(query, \{ forward \}\)/)
+  assert.match(source, /result\.activeOrdinal/)
+  assert.match(source, /stopFindInPage\('keepSelection'\)/)
+  assert.match(nativeSource, /matchCount:-1 active:-1/)
+  assert.match(nativeSource, /hasKnownResult/)
 })
 
 test('omnibar shared and bridge contracts preserve native selected-suggestion event data', () => {

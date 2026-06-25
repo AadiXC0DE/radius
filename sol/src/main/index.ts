@@ -26,6 +26,13 @@ if (browserShellUserDataDir) {
 const LOCAL_ELECTRON_DISABLED_BLINK_FEATURES = ['ExtendedShapeCache'] as const
 const SOL_ENABLED_CHROMIUM_FEATURES = ['ExperimentalOmniboxLabs'] as const
 
+function configureDevElectronSecurityWarningNoise(): void {
+  if (app.isPackaged) return
+  if (process.env.ELECTRON_ENABLE_SECURITY_WARNINGS?.trim()) return
+
+  process.env.ELECTRON_DISABLE_SECURITY_WARNINGS ||= 'true'
+}
+
 function appendUniqueCommaSeparatedSwitch(name: string, values: readonly string[]): void {
   const current = app.commandLine.getSwitchValue(name)
   const nextValues = new Set(
@@ -51,6 +58,7 @@ function configureLocalElectronBlinkWorkarounds(): void {
   )
 }
 
+configureDevElectronSecurityWarningNoise()
 configureLocalElectronBlinkWorkarounds()
 appendUniqueCommaSeparatedSwitch('enable-features', SOL_ENABLED_CHROMIUM_FEATURES)
 if (process.env.SOL_DEBUG_INPUT_ROUTING === '1') {

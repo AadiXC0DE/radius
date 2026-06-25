@@ -14,32 +14,41 @@ import { getNativeFindInPageBridge } from '@main/features/find-in-page/native-fi
 export function registerFindInPageHandlers(): void {
   const bridge = getNativeFindInPageBridge()
 
-  ipcMain.handle(FIND_IN_PAGE_SHOW_CHANNEL, (event, request: FindInPageShowRequest): boolean => {
-    const sourceWindow = BrowserWindow.fromWebContents(event.sender)
-    if (!sourceWindow || sourceWindow.isDestroyed() || !bridge.isAvailable()) {
-      return false
-    }
+  ipcMain.handle(
+    FIND_IN_PAGE_SHOW_CHANNEL,
+    (event, request: FindInPageShowRequest): boolean => {
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender)
+      if (!sourceWindow || sourceWindow.isDestroyed() || !bridge.isAvailable()) {
+        return false
+      }
 
-    const sender = event.sender
-    return bridge.showFindInPage(
-      sourceWindow.getNativeWindowHandle(),
-      normalizeShowRequest(request),
-      (payload) => {
-        if (sender.isDestroyed()) return
-        sender.send(FIND_IN_PAGE_EVENT_CHANNEL, payload)
-      },
-    )
-  })
+      const sender = event.sender
+      return bridge.showFindInPage(
+        sourceWindow.getNativeWindowHandle(),
+        normalizeShowRequest(request),
+        (payload) => {
+          if (sender.isDestroyed()) return
+          sender.send(FIND_IN_PAGE_EVENT_CHANNEL, payload)
+        },
+      )
+    },
+  )
 
-  ipcMain.handle(FIND_IN_PAGE_UPDATE_CHANNEL, (_event, request: FindInPageUpdateRequest): boolean => {
-    if (!bridge.isAvailable()) return false
-    return bridge.updateFindInPage(normalizeUpdateRequest(request))
-  })
+  ipcMain.handle(
+    FIND_IN_PAGE_UPDATE_CHANNEL,
+    (_event, request: FindInPageUpdateRequest): boolean => {
+      if (!bridge.isAvailable()) return false
+      return bridge.updateFindInPage(normalizeUpdateRequest(request))
+    },
+  )
 
-  ipcMain.handle(FIND_IN_PAGE_HIDE_CHANNEL, (_event, request: FindInPageHideRequest): boolean => {
-    if (!bridge.isAvailable()) return false
-    return bridge.hideFindInPage(String(request?.sessionId ?? ''))
-  })
+  ipcMain.handle(
+    FIND_IN_PAGE_HIDE_CHANNEL,
+    (_event, request: FindInPageHideRequest): boolean => {
+      if (!bridge.isAvailable()) return false
+      return bridge.hideFindInPage(String(request?.sessionId ?? ''))
+    },
+  )
 }
 
 function normalizeShowRequest(request: FindInPageShowRequest): FindInPageShowRequest {
@@ -52,8 +61,8 @@ function normalizeShowRequest(request: FindInPageShowRequest): FindInPageShowReq
       height: Math.max(0, Number(request?.viewportRect?.height) || 0),
     },
     value: String(request?.value ?? ''),
-    matchCount: Math.max(0, Number(request?.matchCount) || 0),
-    activeMatchOrdinal: Math.max(0, Number(request?.activeMatchOrdinal) || 0),
+    matchCount: normalizeFindResultCount(request?.matchCount),
+    activeMatchOrdinal: normalizeFindResultCount(request?.activeMatchOrdinal),
   }
 }
 
@@ -69,10 +78,19 @@ function normalizeUpdateRequest(request: FindInPageUpdateRequest): FindInPageUpd
         }
       : undefined,
     value: typeof request?.value === 'string' ? request.value : undefined,
-    matchCount: request?.matchCount === undefined ? undefined : Math.max(0, Number(request.matchCount) || 0),
+    matchCount:
+      request?.matchCount === undefined
+        ? undefined
+        : normalizeFindResultCount(request.matchCount),
     activeMatchOrdinal:
       request?.activeMatchOrdinal === undefined
         ? undefined
-        : Math.max(0, Number(request.activeMatchOrdinal) || 0),
+        : normalizeFindResultCount(request.activeMatchOrdinal),
   }
+}
+
+function normalizeFindResultCount(value: unknown): number {
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric)) return -1
+  return Math.max(-1, Math.trunc(numeric))
 }

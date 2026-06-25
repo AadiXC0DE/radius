@@ -139,6 +139,30 @@ test('Sol omnibox search metadata does not access macOS Safe Storage', async () 
   )
 })
 
+test('Sol repairs corrupted built-in native search engine rows before omnibox use', async () => {
+  const electronForkRoot = join(solRoot, '..', 'electron-dev', 'src', 'electron')
+  const searchEngineService = await readFile(
+    join(electronForkRoot, 'shell/browser/search/electron_search_engine_service.cc'),
+    'utf8',
+  )
+
+  assert.match(
+    searchEngineService,
+    /void ElectronSearchEngineService::OnTemplateURLServiceLoaded\(\)[\s\S]*RepairBuiltinSearchEngines\(\);[\s\S]*RepairStarterPackEngines\(\)/,
+    'built-in search engines should be repaired as soon as Chromium TemplateURLService loads',
+  )
+  assert.match(
+    searchEngineService,
+    /TemplateURLMatchesBuiltinRecord[\s\S]*template_url\.url\(\) == SearchUrlToTemplateUrl\(\*url\)[\s\S]*template_url\.suggestions_url\(\)/,
+    'repair should verify canonical URL and suggestion templates, not just keyword labels',
+  )
+  assert.doesNotMatch(
+    searchEngineService,
+    /RepairPrepopulatedGoogleEngine|IsGoogleSearchEngineTemplateCorrupted/,
+    'repair must cover DuckDuckGo and Bing too, not only the Google prepopulate row',
+  )
+})
+
 test('Sol dev can opt into a local Electron fork executable', () => {
   const tempDir = mkdtempSync(join(tmpdir(), 'sol-electron-exec-path-'))
   try {
