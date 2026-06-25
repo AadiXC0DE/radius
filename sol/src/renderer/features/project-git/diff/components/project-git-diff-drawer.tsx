@@ -16,7 +16,6 @@ interface ProjectGitDiffDrawerProps {
   projectLabel?: string | null
   turnId?: string | null
   turnFiles?: ProjectGitDiffTurnFile[]
-  onClose: () => void
 }
 
 export function ProjectGitDiffDrawer({
@@ -26,7 +25,6 @@ export function ProjectGitDiffDrawer({
   projectLabel,
   turnId,
   turnFiles,
-  onClose,
 }: ProjectGitDiffDrawerProps) {
   return (
     <AnimatePresence>
@@ -50,7 +48,6 @@ export function ProjectGitDiffDrawer({
             projectLabel={projectLabel}
             turnId={turnId}
             turnFiles={turnFiles}
-            onClose={onClose}
           />
         </motion.aside>
       ) : null}
