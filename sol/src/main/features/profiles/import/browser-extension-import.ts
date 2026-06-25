@@ -24,7 +24,9 @@ import {
 } from '@main/features/browser-extensions/extensions'
 
 type ExtensionSession = Session & {
-  extensions?: Extensions
+  extensions?: Extensions & {
+    setActionPinned?: (extensionId: string, pinned: boolean) => boolean
+  }
 }
 
 export type BrowserExtensionImportResult = {
@@ -66,6 +68,20 @@ function serializeExtensionLabel(installation: ChromiumExtensionInstallation): s
   return installation.name
     ? `${installation.name} (${installation.id})`
     : installation.id
+}
+
+function pinImportedExtensionAction(
+  extensions: NonNullable<ExtensionSession['extensions']>,
+  extension: Extension,
+): void {
+  try {
+    extensions.setActionPinned?.(extension.id, true)
+  } catch (error) {
+    console.warn('[browser-shell:extensions] failed to pin imported extension action', {
+      extensionId: extension.id,
+      error,
+    })
+  }
 }
 
 export async function importBrowserExtensionsToProfile(options: {
@@ -115,6 +131,7 @@ export async function importBrowserExtensionsToProfile(options: {
       if (existing) {
         persistExtensionPathForProfile(options.profile.id, destination)
       }
+      pinImportedExtensionAction(ses.extensions, extension)
       if (extension.id !== installation.id) {
         warnings.push(
           `Imported ${serializeExtensionLabel(installation)} with generated extension id ${extension.id}.`,

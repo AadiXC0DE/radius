@@ -45,6 +45,15 @@ test('Sol main process preserves and writes extension action pinning prefs', () 
   assert.match(actionsSource, /reason: 'preferences-updated'/)
 })
 
+test('browser imports pin imported extension actions by default', () => {
+  const extensionImportSource = solSource('src/main/features/profiles/import/browser-extension-import.ts')
+
+  assert.match(extensionImportSource, /setActionPinned\?: \(extensionId: string, pinned: boolean\) => boolean/)
+  assert.match(extensionImportSource, /function pinImportedExtensionAction/)
+  assert.match(extensionImportSource, /extensions\.setActionPinned\?\.\(extension\.id, true\)/)
+  assert.match(extensionImportSource, /pinImportedExtensionAction\(ses\.extensions, extension\)/)
+})
+
 test('Sol preload and renderer expose pin and unpin controls', () => {
   const preloadSource = solSource('src/preload/lib/browser-shell.ts')
   const globalSource = solSource('src/renderer/global.d.ts')
