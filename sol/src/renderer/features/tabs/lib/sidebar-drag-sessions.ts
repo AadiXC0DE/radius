@@ -30,6 +30,7 @@ export type SidebarTabDragSession = {
   lastPinnedGroupPendingDrop: SidebarPendingGroupDropProjection | null
   latestClientY: number
   latestScreenPoint: ScreenPoint
+  normalDropAcceptedClientY: number | null
   normalDropOrderIndex: number | null
   normalSourceOrderIndex: number | null
   normalSnapshotDataUrl?: string
@@ -71,6 +72,9 @@ export type SidebarGroupDragSession = {
   lastNormalTargetIndex: number | null
   lastPinnedCrossingLogKey: string | null
   lastPinnedGroupTargetIndex: number | null
+  normalBlockMaxTargetOrderIndex: number | null
+  normalSourceBandAcceptedClientY: number | null
+  normalSourceBandOriginTargetIndex: number | null
   normalGroupPreviewActive: boolean
   placementProjection: SidebarGroupPlacementProjection | null
   pinnedGroupPreviewActive: boolean
@@ -96,7 +100,7 @@ export type SidebarTabDragGroupReentryMemory = Pick<
 
 export type SidebarTabDragPinnedPreviewState = Pick<
   SidebarTabDragSession,
-  'normalDropOrderIndex' | 'pinnedDropIndex' | 'sourceOrderRestoredForPinnedPreview'
+  'normalDropAcceptedClientY' | 'normalDropOrderIndex' | 'pinnedDropIndex' | 'sourceOrderRestoredForPinnedPreview'
 >
 
 export function resetSidebarTabDragGroupReentryMemory(
@@ -113,6 +117,7 @@ export function resetSidebarTabDragPinnedPreviewState(
   session: SidebarTabDragPinnedPreviewState,
 ) {
   if (session.sourceOrderRestoredForPinnedPreview) {
+    session.normalDropAcceptedClientY = null
     session.normalDropOrderIndex = null
   }
   session.pinnedDropIndex = null
@@ -158,6 +163,7 @@ export function createPressedSidebarTabDragSession({
     lastPinnedGroupPendingDrop: null,
     latestClientY: startY,
     latestScreenPoint,
+    normalDropAcceptedClientY: null,
     normalDropOrderIndex: null,
     normalSourceOrderIndex: null,
     pinnedDropIndex: null,
@@ -188,6 +194,7 @@ export function createPressedSidebarGroupDragSession({
   groupId,
   groupRect,
   latestScreenPoint,
+  normalBlockMaxTargetOrderIndex = null,
   pointerId,
   startX,
   startY,
@@ -198,6 +205,7 @@ export function createPressedSidebarGroupDragSession({
   groupId: string
   groupRect: DOMRect
   latestScreenPoint: ScreenPoint
+  normalBlockMaxTargetOrderIndex?: number | null
   pointerId: number
   startX: number
   startY: number
@@ -213,6 +221,9 @@ export function createPressedSidebarGroupDragSession({
     lastNormalTargetIndex: null,
     lastPinnedCrossingLogKey: null,
     lastPinnedGroupTargetIndex: null,
+    normalBlockMaxTargetOrderIndex,
+    normalSourceBandAcceptedClientY: null,
+    normalSourceBandOriginTargetIndex: null,
     normalGroupPreviewActive: false,
     placementProjection: null,
     pinnedGroupPreviewActive: false,

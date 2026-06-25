@@ -39,6 +39,14 @@ function findBlockSourceOrderIndex(
   return null
 }
 
+function resolveBlockMaxTargetOrderIndex(
+  items: readonly { tabIds: readonly number[] }[],
+  draggedTabCount: number,
+): number {
+  const totalTabCount = items.reduce((count, item) => count + item.tabIds.length, 0)
+  return Math.max(0, totalTabCount - Math.max(1, draggedTabCount))
+}
+
 export function useSidebarGroupDragController({
   getSidebarDragItems,
   onBeforeDragStart,
@@ -126,6 +134,10 @@ export function useSidebarGroupDragController({
         groupId: group.id,
         groupRect,
         latestScreenPoint: getScreenPointFromPointer(event),
+        normalBlockMaxTargetOrderIndex: resolveBlockMaxTargetOrderIndex(
+          dragItems,
+          draggedTabIds.length,
+        ),
         pointerId: event.pointerId,
         sourceOrderIndex,
         startX: event.clientX,
