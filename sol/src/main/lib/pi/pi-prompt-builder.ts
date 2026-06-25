@@ -29,12 +29,14 @@ import { getSkill } from '../skills/skills-service.ts'
 import { getTokenizerRegistry } from '../content-fetch/tokenizer.ts'
 import { solMemoryRoot } from '../memory/memory-config.ts'
 import { buildMemoryDeveloperInstructions } from '../memory/memory-prompts.ts'
+import { parseProjectGitDiffPageUrl } from '../../../shared/internal-pages/urls.ts'
 
 const MAX_MENTION_LINES = 120
 const MAX_MENTION_CHARS = 8000
 const MAX_TAB_CONTEXT_TOKENS = 4000
 const MAX_TAB_CONTEXT_CHARS_HARD = 64_000
 const MAX_ATTACHED_CHAT_PAGE_CONTEXT_TOKENS = 3000
+const MAX_DIFF_TAB_PROMPT_URL_CHARS = 150
 
 export interface PiPromptTextPart {
   type: 'text'
@@ -212,7 +214,47 @@ function dedupeTabs(tabs: BrowserTabContext[], currentTab?: BrowserTabContext): 
   return result
 }
 
+function truncateDiffTabPromptUrl(url: string): string {
+  if (url.length <= MAX_DIFF_TAB_PROMPT_URL_CHARS) return url
+  return `${url.slice(0, MAX_DIFF_TAB_PROMPT_URL_CHARS)} [truncated]`
+}
+
+function projectDiffWorktreeLabel(projectPath: string, projectLabel?: string | null): string {
+  const label = projectLabel?.trim()
+  if (label) return label
+  return path.basename(projectPath.replace(/[\\/]+$/, '')) || projectPath
+}
+
+function shortTurnId(turnId: string): string {
+  const normalized = turnId.trim()
+  const shortTurnPrefix = /^(turn-[a-f0-9]{8})/i.exec(normalized)?.[1]
+  if (shortTurnPrefix) return shortTurnPrefix
+  return normalized.length > 13 ? `${normalized.slice(0, 13)}…` : normalized
+}
+
+function formatDiffTabMetadata(url: string): string | null {
+  const diffPage = parseProjectGitDiffPageUrl(url)
+  if (!diffPage) return null
+
+  const fields = [
+    `worktree=${projectDiffWorktreeLabel(diffPage.projectPath, diffPage.projectLabel)}`,
+  ]
+  if (diffPage.turnId) {
+    fields.push('mode=last turn')
+    fields.push(`turn=${shortTurnId(diffPage.turnId)}`)
+  } else {
+    const mode = diffPage.mode ?? 'branch'
+    fields.push(`mode=${mode}`)
+    if (mode === 'branch' && diffPage.baseBranch) fields.push(`branch=${diffPage.baseBranch}`)
+  }
+  return fields.join(', ')
+}
+
 function formatTabLine(tab: BrowserTabContext): string {
+  const diffMetadata = formatDiffTabMetadata(tab.url)
+  if (diffMetadata) {
+    return `- Diffs: ${diffMetadata} (${truncateDiffTabPromptUrl(tab.url)}) [tabId: ${tab.tabId}]`
+  }
   return `- ${tab.title} (${tab.url}) [tabId: ${tab.tabId}]`
 }
 
