@@ -7,7 +7,10 @@ const CONTENT_VIEW_INTERNAL_PAGE_CHANNEL = '__electron_contentview_internal_page
 
 type Listener = (event: unknown) => void
 
-function createFakeCommandHost() {
+function createFakeCommandHost(options: {
+  activeWebContents?: Record<string, unknown>
+  onReady?: (request: { browserTabId: number }) => void
+} = {}) {
   const listeners = new Map<string, Set<Listener>>()
   const openedUrls: unknown[] = []
   const started: unknown[] = []
@@ -15,7 +18,7 @@ function createFakeCommandHost() {
   const terminalCommandRunningEvents: unknown[] = []
   const terminalFocusEvents: unknown[] = []
   const defaultBrowserSetRequests: unknown[] = []
-  const activeWebContents = {
+  const activeWebContents = options.activeWebContents ?? {
     id: 42,
     url: 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html',
     loadURL: () => {},
@@ -23,14 +26,14 @@ function createFakeCommandHost() {
       refreshInfo: async () => undefined,
       onMessage: () => () => {},
     },
-    addEventListener(type: string, listener: Listener) {
-      const bucket = listeners.get(type) ?? new Set<Listener>()
-      bucket.add(listener)
-      listeners.set(type, bucket)
-    },
-    removeEventListener(type: string, listener: Listener) {
-      listeners.get(type)?.delete(listener)
-    },
+  }
+  activeWebContents.addEventListener ??= (type: string, listener: Listener) => {
+    const bucket = listeners.get(type) ?? new Set<Listener>()
+    bucket.add(listener)
+    listeners.set(type, bucket)
+  }
+  activeWebContents.removeEventListener ??= (type: string, listener: Listener) => {
+    listeners.get(type)?.delete(listener)
   }
   const handlers = createNewtabCommandHandlers({
     activeWebContents: activeWebContents as never,
@@ -64,10 +67,11 @@ function createFakeCommandHost() {
       defaultBrowserSetRequests.push({})
       return { isDefault: false, canPrompt: true, success: false }
     },
-    onReady: () => {},
+    onReady: options.onReady ?? (() => {}),
   })
 
   return {
+    activeWebContents,
     handlers,
     openedUrls,
     splitUrls,
@@ -242,4 +246,104 @@ test('newtab start-chat subscribes to raw Sol Core extension ipc envelopes', asy
     htmlContent: undefined,
     imageAttachments: undefined,
   })
+})
+
+test('newtab start-chat waits for restored background internalPages.onMessage before subscribing', async () => {
+  const typedHandlers = new Map<string, (payload: unknown) => void>()
+  const stateListeners = new Set<(state: { ready?: boolean }) => void>()
+  const readyEvents: unknown[] = []
+  let resolveReady!: () => void
+  let bridgeReady = false
+  let refreshCalls = 0
+  let subscribeResolved = false
+  const readyPromise = new Promise<void>((resolve) => {
+    resolveReady = resolve
+  })
+  const activeWebContents = {
+    id: 84,
+    url: 'sol://chat/',
+    loadURL: () => {},
+    get internalPages() {
+      return {
+        refreshInfo: async () => {
+          refreshCalls += 1
+        },
+        whenReady: () => readyPromise,
+        onMessage: bridgeReady
+          ? (channel: string, handler: (payload: unknown) => void) => {
+              typedHandlers.set(channel, handler)
+              return () => typedHandlers.delete(channel)
+            }
+          : undefined,
+      }
+    },
+    observeState(listener: (state: { ready?: boolean }) => void) {
+      stateListeners.add(listener)
+      return () => stateListeners.delete(listener)
+    },
+  }
+  const { handlers, started, dispatchRaw } = createFakeCommandHost({
+    activeWebContents,
+    onReady: (request) => readyEvents.push(request),
+  })
+
+  const subscribePromise = handlers.subscribe()
+  void subscribePromise.then(() => {
+    subscribeResolved = true
+  })
+  dispatchRaw([{
+    kind: 'message',
+    channel: 'newtab:start-chat',
+    args: {
+      prompt: 'submitted while typed bridge was pending',
+    },
+  }])
+  await Promise.resolve()
+  assert.equal(subscribeResolved, false)
+  assert.equal(typedHandlers.size, 0)
+  assert.deepEqual(started, [{
+    prompt: 'submitted while typed bridge was pending',
+    browserTabId: 84,
+    navigationMode: 'replace',
+    runtime: undefined,
+    mentionContexts: undefined,
+    htmlContent: undefined,
+    imageAttachments: undefined,
+  }])
+
+  bridgeReady = true
+  resolveReady()
+  for (const listener of stateListeners) listener({ ready: true })
+  const unsubscribe = await subscribePromise
+
+  assert.ok(refreshCalls >= 1)
+  assert.equal(subscribeResolved, true)
+  assert.equal(stateListeners.size, 0)
+  assert.equal(typeof typedHandlers.get('newtab:start-chat'), 'function')
+  assert.deepEqual(readyEvents, [{ browserTabId: 84 }])
+
+  typedHandlers.get('newtab:start-chat')?.({ prompt: 'background restored tab' })
+  unsubscribe()
+  typedHandlers.get('newtab:start-chat')?.({ prompt: 'after unsubscribe' })
+
+  assert.deepEqual(started, [
+    {
+      prompt: 'submitted while typed bridge was pending',
+      browserTabId: 84,
+      navigationMode: 'replace',
+      runtime: undefined,
+      mentionContexts: undefined,
+      htmlContent: undefined,
+      imageAttachments: undefined,
+    },
+    {
+      prompt: 'background restored tab',
+      browserTabId: 84,
+      navigationMode: 'replace',
+      runtime: undefined,
+      mentionContexts: undefined,
+      htmlContent: undefined,
+      imageAttachments: undefined,
+    },
+  ])
 })

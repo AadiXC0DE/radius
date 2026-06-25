@@ -3081,24 +3081,30 @@ export function useContentViewRuntime(options: {
 
   React.useEffect(() => {
     let disposed = false
-    const pending = new Set<WebContentsHandle>()
+    const pending = new Map<WebContentsHandle, AbortController>()
     const unsubscribers = new Map<WebContentsHandle, () => void>()
 
     const subscribeWebContents = (webContents: WebContentsHandle) => {
       if (pending.has(webContents) || unsubscribers.has(webContents)) return
-      pending.add(webContents)
+      const controller = new AbortController()
+      pending.set(webContents, controller)
       const newtabCommands = buildNewtabCommands(webContents)
-      void newtabCommands.subscribe().then((unsubscribe) => {
+      void newtabCommands.subscribe({ signal: controller.signal }).then((unsubscribe) => {
         pending.delete(webContents)
-        if (disposed || !manager.has(webContents)) {
+        if (disposed || controller.signal.aborted || !manager.has(webContents)) {
           unsubscribe()
           return
         }
         unsubscribers.set(webContents, unsubscribe)
+      }).catch((error: unknown) => {
+        pending.delete(webContents)
+        if (disposed || controller.signal.aborted) return
+        console.warn('[browser-shell] failed to subscribe newtab command handlers', error)
       })
     }
 
     const unsubscribeWebContents = (webContents: WebContentsHandle) => {
+      pending.get(webContents)?.abort()
       pending.delete(webContents)
       unsubscribers.get(webContents)?.()
       unsubscribers.delete(webContents)
@@ -3112,6 +3118,8 @@ export function useContentViewRuntime(options: {
       disposed = true
       offTabAdded()
       offTabRemoved()
+      for (const controller of pending.values()) controller.abort()
+      pending.clear()
       for (const unsubscribe of unsubscribers.values()) unsubscribe()
       unsubscribers.clear()
     }

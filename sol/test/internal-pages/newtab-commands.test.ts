@@ -732,12 +732,33 @@ test('newtab page messages are consumed from the bound contentview element', asy
 })
 
 test('internal-page commands subscribe per tab and split from the emitting tab', async () => {
+  const commandHandlerSource = await readFile(commandHandlersPath, 'utf8')
   const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
 
   assert.match(
     runtimeSource,
-    /buildNewtabCommands\(webContents\)[\s\S]*newtabCommands\.subscribe\(\)[\s\S]*for \(const webContents of manager\.list\(\)\) subscribeWebContents\(webContents\)[\s\S]*manager\.onTabAdded\(subscribeWebContents\)/,
+    /buildNewtabCommands\(webContents\)[\s\S]*newtabCommands\.subscribe\(\{ signal: controller\.signal \}\)[\s\S]*for \(const webContents of manager\.list\(\)\) subscribeWebContents\(webContents\)[\s\S]*manager\.onTabAdded\(subscribeWebContents\)/,
     'typed internal-page commands should attach to every tab, including visible inactive split cells',
+  )
+  assert.match(
+    runtimeSource,
+    /const pending = new Map<WebContentsHandle, AbortController>\(\)/,
+    'pending per-tab newtab command subscriptions should be cancellable while they wait for restored bridges',
+  )
+  assert.match(
+    commandHandlerSource,
+    /addEventListener\('ipc-message', onRawIpcMessage\)[\s\S]*waitForNewtabInternalPageMessageBridge\(typed, options\.signal\)/,
+    'raw ipc should be attached before waiting so pending restored-tab submits are not dropped',
+  )
+  assert.match(
+    commandHandlerSource,
+    /waitForNewtabInternalPageMessageBridge\(typed, options\.signal\)/,
+    'newtab command handlers should wait for the real typed bridge before resolving subscribe()',
+  )
+  assert.doesNotMatch(
+    commandHandlerSource,
+    /onMessage\?\.\(channel, handler\) \?\? \(\(\) => \{\}\)/,
+    'missing internalPages.onMessage must not install noop listeners and mark a restored background tab subscribed',
   )
   assert.match(
     runtimeSource,

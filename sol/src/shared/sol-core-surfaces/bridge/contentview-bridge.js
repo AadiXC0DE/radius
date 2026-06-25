@@ -3,6 +3,7 @@
   const META_NAME = 'electron-contentview-page-config';
   const TO_HOST_EVENT = '__electron_contentview_internal_page_to_host__';
   const TO_HOST_ATTRIBUTE = 'data-electron-contentview-page-message';
+  const PAGE_READY_EVENT = 'electron-contentview-page-ready';
   const listeners = new Map();
   const clone = (value) => value;
   const readConfig = () => {
@@ -184,4 +185,7 @@
     }
     return dispatch(channel, payload);
   };
+  try {
+    window.dispatchEvent(new CustomEvent(PAGE_READY_EVENT, { detail: api.info }));
+  } catch (_) {}
 })();

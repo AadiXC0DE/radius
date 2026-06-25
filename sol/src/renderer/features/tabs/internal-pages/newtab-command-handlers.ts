@@ -25,7 +25,8 @@ import {
 } from './internal-page-message-envelope'
 import { debugChatSend as logChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import type { DefaultBrowserStatus, SetDefaultBrowserResponse } from '@shared/default-browser/contracts'
-import { NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
+import { isChatPageUrl } from '@shared/chat/chat-url'
+import { isNewtabUrl, NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import {
   extractHtmlContentFromPayload,
   extractImageAttachmentsFromPayload,
@@ -72,6 +73,103 @@ interface NewtabCommandCallbacks {
 type RawIpcWebContents = WebContentsHandle & {
   addEventListener?: (type: string, listener: EventListener) => void
   removeEventListener?: (type: string, listener: EventListener) => void
+}
+
+interface NewtabCommandSubscribeOptions {
+  signal?: AbortSignal
+}
+
+function newtabSubscriptionAbortError(): Error {
+  return new Error('[browser-shell] newtab command subscription aborted')
+}
+
+function throwIfSubscriptionAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw newtabSubscriptionAbortError()
+}
+
+function shouldNotifyReadyAfterBridgeAttach(wc: NewtabHostWebContents): boolean {
+  return isNewtabUrl(wc.url) || isChatPageUrl(wc.url)
+}
+
+/**
+ * Restored/background Sol Core chat tabs can appear in `manager.list()` before
+ * the native `internalPages.onMessage` bridge has hydrated. Do not resolve the
+ * subscription with noop listeners in that window: wait for the real bridge via
+ * native readiness signals, then the caller can mark this WebContents subscribed.
+ */
+function waitForNewtabInternalPageMessageBridge(
+  wc: NewtabHostWebContents,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (typeof wc.internalPages?.onMessage === 'function') return Promise.resolve()
+
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const cleanups: Array<() => void> = []
+
+    const cleanup = () => {
+      for (const unsubscribe of cleanups.splice(0)) {
+        unsubscribe()
+      }
+    }
+
+    const settle = (callback: () => void) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      callback()
+    }
+
+    const resolveIfBridgeReady = (): boolean => {
+      if (signal?.aborted) {
+        settle(() => reject(newtabSubscriptionAbortError()))
+        return true
+      }
+      if (typeof wc.internalPages?.onMessage !== 'function') return false
+      settle(() => resolve())
+      return true
+    }
+
+    const refreshThenCheck = () => {
+      if (resolveIfBridgeReady()) return
+      const refreshInfo = wc.internalPages?.refreshInfo
+      if (typeof refreshInfo !== 'function') return
+      void refreshInfo()
+        .then(() => {
+          resolveIfBridgeReady()
+        })
+        .catch(() => {
+          resolveIfBridgeReady()
+        })
+    }
+
+    const whenReady = wc.internalPages?.whenReady
+    if (typeof whenReady === 'function') {
+      void whenReady()
+        .then(refreshThenCheck)
+        .catch(refreshThenCheck)
+    }
+
+    const observeState = wc.observeState
+    if (typeof observeState === 'function') {
+      const unsubscribe = observeState((state) => {
+        if (state.ready === true) refreshThenCheck()
+      })
+      if (settled) unsubscribe()
+      else cleanups.push(unsubscribe)
+    }
+
+    if (signal) {
+      const onAbort = () => {
+        settle(() => reject(newtabSubscriptionAbortError()))
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      if (settled) signal.removeEventListener('abort', onAbort)
+      else cleanups.push(() => signal.removeEventListener('abort', onAbort))
+    }
+
+    refreshThenCheck()
+  })
 }
 
 /**
@@ -412,17 +510,15 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
       return handlePageMessage(channel, payload)
     },
 
-    async subscribe(): Promise<() => void> {
-      try {
-        await typed.internalPages?.refreshInfo?.()
-      } catch (error: unknown) {
-        console.warn('[browser-shell] refresh internal page info failed', error)
+    async subscribe(options: NewtabCommandSubscribeOptions = {}): Promise<() => void> {
+      const unsubscribers: Array<() => void> = []
+      let cleanedUp = false
+      const cleanup = () => {
+        if (cleanedUp) return
+        cleanedUp = true
+        for (const unsubscribe of unsubscribers) unsubscribe()
       }
 
-      const unsubscribers = PAGE_MESSAGE_CHANNELS.map((channel) => {
-        const handler = messageHandlersByChannel[channel]
-        return typed.internalPages?.onMessage?.(channel, handler) ?? (() => {})
-      })
       const rawWebContents = activeWebContents as RawIpcWebContents
       if (
         typeof rawWebContents.addEventListener === 'function' &&
@@ -437,8 +533,34 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
         unsubscribers.push(() => rawWebContents.removeEventListener?.('ipc-message', onRawIpcMessage))
       }
 
-      return () => {
-        for (const unsubscribe of unsubscribers) unsubscribe()
+      try {
+        try {
+          await typed.internalPages?.refreshInfo?.()
+        } catch (error: unknown) {
+          console.warn('[browser-shell] refresh internal page info failed', error)
+        }
+
+        await waitForNewtabInternalPageMessageBridge(typed, options.signal)
+        throwIfSubscriptionAborted(options.signal)
+
+        const onMessage = typed.internalPages?.onMessage
+        if (typeof onMessage !== 'function') {
+          throw new Error('[browser-shell] newtab internal-page message bridge was not available after ready')
+        }
+
+        for (const channel of PAGE_MESSAGE_CHANNELS) {
+          const handler = messageHandlersByChannel[channel]
+          const unsubscribe = onMessage(channel, handler)
+          if (typeof unsubscribe === 'function') unsubscribers.push(unsubscribe)
+        }
+        if (shouldNotifyReadyAfterBridgeAttach(typed)) {
+          handleReady()
+        }
+
+        return cleanup
+      } catch (error) {
+        cleanup()
+        throw error
       }
     },
 

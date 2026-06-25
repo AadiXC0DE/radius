@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
 import type {
   HostChannel,
@@ -13,6 +13,22 @@ import type {
   ContentViewInternalPageInfo,
   ContentViewPageBridge,
 } from './types'
+
+export const CONTENT_VIEW_PAGE_READY_EVENT = 'electron-contentview-page-ready'
+
+function readContentViewPageBridge(): ContentViewPageBridge | null {
+  return typeof window !== 'undefined' ? (window.contentViewPage ?? null) : null
+}
+
+function subscribeContentViewPageBridge(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  window.addEventListener(CONTENT_VIEW_PAGE_READY_EVENT, listener)
+  return () => window.removeEventListener(CONTENT_VIEW_PAGE_READY_EVENT, listener)
+}
+
+function readServerContentViewPageBridge(): ContentViewPageBridge | null {
+  return null
+}
 
 interface UseContentViewPageResult<P extends InternalPage> {
   // Bridge metadata for the active internal page. `null` if the bridge has
@@ -49,17 +65,18 @@ export function useContentViewPage<P extends InternalPage>(
   _page: P,
   handlers: PageHandlerMap<P> = {},
 ): UseContentViewPageResult<P> {
-  const bridge =
-    typeof window !== 'undefined' ? (window.contentViewPage ?? null) : null
+  const bridge = useSyncExternalStore(
+    subscribeContentViewPageBridge,
+    readContentViewPageBridge,
+    readServerContentViewPageBridge,
+  )
 
   // Hold the latest handler map in a ref so subscribers always call through
   // to the current implementation without re-subscribing.
   const handlersRef = useRef(handlers)
   handlersRef.current = handlers
 
-  const [info] = useState<ContentViewInternalPageInfo | null>(
-    () => bridge?.info ?? null,
-  )
+  const info: ContentViewInternalPageInfo | null = bridge?.info ?? null
 
   useEffect(() => {
     if (!bridge) return
