@@ -110,6 +110,7 @@ import {
   pruneTabGroups,
   renameTabGroup as renameTabGroupModel,
   reorderPinnedTabGroupOrder,
+  resolveEmptyProjectFolderGroupGlobalInsertionIndex,
   restorePinnedTabIdsFromSnapshot,
   restoreTabGroupsFromSnapshot,
   serializeTabGroupsSnapshot,
@@ -5192,9 +5193,23 @@ export function useContentViewRuntime(options: {
           return previousGroupHandle ? { after: previousGroupHandle } : undefined
         })()
       : undefined
+    const emptyNormalProjectGroupPlacement = !lastGroupHandle && !group.pinned && isProjectFolderTabGroup(group)
+      ? (() => {
+          const insertionIndex = resolveEmptyProjectFolderGroupGlobalInsertionIndex(
+            manager.list().map((handle) => handle.id),
+            [],
+            tabGroups,
+            groupId,
+            Array.from(pinnedTabIdSetRef.current),
+          )
+          return insertionIndex === null ? undefined : { index: insertionIndex }
+        })()
+      : undefined
 
     const tabId = await createTab(undefined, true, {
-      placement: lastGroupHandle ? { after: lastGroupHandle } : emptyPinnedProjectGroupPlacement,
+      placement: lastGroupHandle
+        ? { after: lastGroupHandle }
+        : emptyNormalProjectGroupPlacement ?? emptyPinnedProjectGroupPlacement,
     })
     if (tabId === null) return null
     addTabToGroup(tabId, groupId, group.tabIds.length)
