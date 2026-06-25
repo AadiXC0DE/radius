@@ -1,5 +1,6 @@
 import { memo } from 'react'
 
+import { TabsSidebarGroupEmptyRow } from '@renderer/features/tabs/components/tabs-sidebar-group-empty-row'
 import { TabsSidebarGroupHeaderRow } from '@renderer/features/tabs/components/tabs-sidebar-group-header-row'
 import { TabsSidebarGroupSpacerRow } from '@renderer/features/tabs/components/tabs-sidebar-group-spacer-row'
 import { TabsSidebarGroupTabRow } from '@renderer/features/tabs/components/tabs-sidebar-group-tab-row'
@@ -63,6 +64,9 @@ function TabsSidebarRowsComponent({
               state={state}
             />
           )
+        }
+        if (item.kind === 'group-empty') {
+          return <TabsSidebarGroupEmptyRow key={item.renderKey} item={item} refs={refs} />
         }
         if (item.kind === 'group-tab') {
           return (

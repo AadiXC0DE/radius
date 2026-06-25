@@ -566,7 +566,7 @@ function prepareSidebarRenderRows(rows: SidebarRenderRows): PreparedSidebarRende
 
 function summarizeSidebarDebugRows(rows: SidebarRenderRows) {
   return rows.map((row, index) => ({
-    groupId: row.kind === 'group-header' || row.kind === 'group-tab'
+    groupId: row.kind === 'group-header' || row.kind === 'group-tab' || row.kind === 'group-empty'
       ? row.group.id
       : row.kind === 'group-spacer'
         ? row.groupId
@@ -2237,7 +2237,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       let orderIndex = 0
       for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
         const row = rows[rowIndex]
-        if (row.kind === 'group-spacer') continue
+        if (row.kind === 'group-spacer' || row.kind === 'group-empty') continue
         if (row.kind === 'group-header') {
           if (targetOrderIndex <= orderIndex) return rowIndex
           if (row.group.collapsed) {

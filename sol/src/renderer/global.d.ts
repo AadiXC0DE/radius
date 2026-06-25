@@ -1083,6 +1083,10 @@ declare global {
       shared: boolean
       metadata?: unknown
     }
+    deleteTabGroup(
+      groupId: number,
+      anchor?: BrowserShellElectronWebContentsRef,
+    ): boolean
   }
 
   interface ContentViewElement extends HTMLElement {

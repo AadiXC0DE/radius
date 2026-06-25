@@ -1,5 +1,6 @@
 import {
   buildSidebarTabGroupSlots,
+  isProjectFolderTabGroup,
   resolveSidebarSlotDropTarget,
   type SidebarTabGroupSlot,
   type SidebarTabGroupSlotRect,
@@ -13,6 +14,7 @@ export const SIDEBAR_LAYOUT_METRICS = {
   faviconSize: 16,
   groupBackgroundBottomPadding: 8,
   groupedHeight: 34,
+  groupEmptyHeight: 34,
   groupedLeftInset: 32,
   groupedRightInset: 8,
   groupedRowGap: 4,
@@ -122,6 +124,10 @@ export type SidebarRenderRow<TabEntry extends { slotId: string }> =
       group: TabGroup
       representativeTab: TabEntry | null
       tabs: TabEntry[]
+    })
+  | (SidebarRenderRowBase & {
+      kind: 'group-empty'
+      group: TabGroup
     })
   | (SidebarRenderRowBase & {
       kind: 'group-tab'
@@ -520,6 +526,26 @@ export function buildSidebarLayoutSnapshot<TabEntry extends { slotId: string }>(
         renderKey: `group-header:${slot.group.id}`,
         tabs: [...slot.tabs],
       })
+      if (
+        !slot.group.collapsed &&
+        slot.group.tabIds.length === 0 &&
+        isProjectFolderTabGroup(slot.group)
+      ) {
+        rows.push({
+          key: `group-empty:${slot.group.id}`,
+          kind: 'group-empty',
+          group: slot.group,
+          motionKey: `group-empty:${slot.group.id}`,
+          renderKey: `group-empty:${slot.group.id}`,
+        })
+        rows.push({
+          key: `group-spacer:${slot.group.id}`,
+          kind: 'group-spacer',
+          groupId: slot.group.id,
+          motionKey: `group-spacer:${slot.group.id}`,
+          renderKey: `group-spacer:${slot.group.id}`,
+        })
+      }
       continue
     }
     if (slot.kind === 'group-tab-slot') {
@@ -580,9 +606,11 @@ export function buildSidebarLayoutSnapshot<TabEntry extends { slotId: string }>(
       ? metrics.groupSpacerHeight
       : row.kind === 'phantom'
         ? input.hoverInsertionState?.slotSizePx || metrics.normalHeight
-        : row.kind === 'group-header' || row.kind === 'group-tab'
-          ? metrics.groupedHeight
-          : metrics.normalHeight
+        : row.kind === 'group-empty'
+          ? metrics.groupEmptyHeight
+          : row.kind === 'group-header' || row.kind === 'group-tab'
+            ? metrics.groupedHeight
+            : metrics.normalHeight
     const laidOutRow = {
       ...row,
       layout: { height, top },

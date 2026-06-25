@@ -33,3 +33,23 @@ test('dev shutdown preserves native tab-session restore state', () => {
     'exiting immediately from the child exit handler would trigger SIGKILL before Electron flushes native tab-session state',
   )
 })
+
+test('empty project folder groups use the native tab-session writer', () => {
+  const storeSource = readSolSource('src/main/features/tabs/tab-session-store.ts')
+
+  assert.match(
+    storeSource,
+    /function canWriteWindowSnapshotToNative\(snapshot: BrowserShellTabSessionSnapshot\): boolean \{\s*return snapshot\.tabs\.length > 0\s*\}/,
+    'the local Electron fork can represent empty project folders inside native tab-session groups',
+  )
+  assert.doesNotMatch(
+    storeSource,
+    /windowHasEmptySolProjectFolderGroups|read-profile-using-file-empty-sol-project-groups|startup-windows-using-profile-empty-sol-project-groups/,
+    'Sol should not keep the pre-fork fallback that bypassed native restore for empty project folders',
+  )
+  assert.match(
+    storeSource,
+    /browserSession\.setBrowserTabSessionWindow\(windowSnapshot,[\s\S]*writeProfileSnapshotFile\(sessionPathsFor\(profileId\)\[0\], profileSnapshotForFile\)/,
+    'successful native writes should still refresh the file snapshot for migration and fallback reads',
+  )
+})

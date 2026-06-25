@@ -17,7 +17,10 @@ import {
   resolveSidebarPendingGroupDropVisualGroupId,
   type SidebarPendingGroupDropProjection,
 } from './sidebar-pending-group-drop.ts'
-import type { TabGroup } from '../groups/tab-groups.ts'
+import {
+  isProjectFolderTabGroup,
+  type TabGroup,
+} from '../groups/tab-groups.ts'
 
 export type SidebarDragTransactionProjectionTarget =
   | {
@@ -208,7 +211,7 @@ function resolveGroupBackgroundHeight<TabEntry extends { slotId: string }>(
       headerBottom = row.layout.top + row.layout.height
       continue
     }
-    if (row.kind === 'group-tab' && row.group.id === groupId) {
+    if ((row.kind === 'group-tab' || row.kind === 'group-empty') && row.group.id === groupId) {
       lastTabBottom = row.layout.top + row.layout.height
     }
   }
@@ -334,7 +337,7 @@ function computeSidebarDragTransactionProjectionResult<TabEntry extends { slotId
             ...group,
             tabIds: group.tabIds.filter((tabId) => tabId !== transaction.pinningPreviewTabId),
           }))
-          .filter((group) => group.tabIds.length > 0)
+          .filter((group) => group.tabIds.length > 0 || isProjectFolderTabGroup(group))
   const targetGroupBelongsToNormalLayout =
     !pendingGroupDrop?.targetGroupId ||
     transaction.normalGroups.some((group) => group.id === pendingGroupDrop.targetGroupId)

@@ -5,7 +5,9 @@ import {
   type SidebarGroupDragSession,
 } from '@renderer/features/tabs/lib/sidebar-drag-sessions'
 import { beginSidebarDragPerformanceSession } from '@renderer/features/tabs/lib/sidebar-drag-performance'
-import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import {
+  logSidebarDragDebug,
+} from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import { getScreenPointFromPointer } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 

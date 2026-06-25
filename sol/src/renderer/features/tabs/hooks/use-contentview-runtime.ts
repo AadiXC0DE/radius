@@ -102,12 +102,14 @@ import {
   createTabGroupId,
   defaultTabGroupName,
   deleteTabGroup as deleteTabGroupModel,
+  isProjectFolderTabGroup,
   mergeNativeAndProductTabGroups,
   nativeMetadataForGroup,
   nativeIdFromTabGroupId,
   parseTabGroupsSnapshot,
   pruneTabGroups,
   renameTabGroup as renameTabGroupModel,
+  reorderPinnedTabGroupOrder,
   restorePinnedTabIdsFromSnapshot,
   restoreTabGroupsFromSnapshot,
   serializeTabGroupsSnapshot,
@@ -123,8 +125,10 @@ import {
   toggleTabGroupCollapsed as toggleTabGroupCollapsedModel,
   ungroupTab as ungroupTabModel,
   moveTabGroupMembershipBlock,
+  orderTabIdsForGroupMembershipInsertion,
   orderTabIdsForGroupTabIndex,
   orderTabIdsWithPinnedGroups,
+  type ReorderTabGroupOptions,
   type TabGroupMembershipTarget,
   type TabGroup,
 } from '@renderer/features/tabs/groups/tab-groups'
@@ -245,12 +249,17 @@ function summarizeRuntimeTabIds(ids: readonly number[], limit = 10) {
 
 function summarizeRuntimeTabGroupsDetailed(groups: readonly TabGroup[]) {
   return groups.map((group, index) => ({
+    collapsed: group.collapsed,
     id: group.id,
     index,
     kind: group.kind ?? null,
     managed: group.managed ?? false,
+    name: group.name,
     nativeGroupId: group.nativeGroupId ?? null,
+    emptyGroupOrderIndex: group.emptyGroupOrderIndex ?? null,
     pinned: group.pinned ?? false,
+    projectId: group.projectId ?? null,
+    workspaceKind: group.workspaceKind ?? null,
     tabIds: group.tabIds,
   }))
 }
@@ -263,6 +272,12 @@ function summarizeRuntimeTabGroups(groups: readonly TabGroup[], limit = 8) {
     pinned: Boolean(group.pinned),
     tabIds: summarizeRuntimeTabIds(group.tabIds, 6),
   }))
+}
+
+function hasRestorablePersistedSnapshot(
+  snapshot: PersistedTabGroupsSnapshot | null | undefined,
+): snapshot is PersistedTabGroupsSnapshot {
+  return Boolean(snapshot && (snapshot.tabs.length > 0 || snapshot.groups.length > 0))
 }
 
 function getNativeTabGroups(anchor?: WebContentsHandle | null) {
@@ -411,11 +426,14 @@ function nativeTabGroupTitleProperties(group: TabGroup) {
   }
 }
 
-function createNativeTabGroupForExistingGroup(group: TabGroup): number | null {
-  if (group.tabIds.length === 0) return null
+function createNativeTabGroupForExistingGroup(
+  group: TabGroup,
+  tabIds: readonly number[] = group.tabIds,
+): number | null {
+  if (tabIds.length === 0) return null
   const color = nativeTabGroupColorFor(group)
   try {
-    const nativeGroupId = getWebContentsNamespace().groupTabs(group.tabIds, {
+    const nativeGroupId = getWebContentsNamespace().groupTabs(tabIds, {
       collapsed: group.collapsed,
       ...nativeTabGroupTitleProperties(group),
       ...(color ? { color } : {}),
@@ -424,6 +442,18 @@ function createNativeTabGroupForExistingGroup(group: TabGroup): number | null {
   } catch (error) {
     console.warn('[browser-shell] failed to create native tab group', error)
     return null
+  }
+}
+
+function deleteNativeTabGroupForGroup(group: TabGroup | string | null | undefined): boolean {
+  const nativeGroupId = resolveNativeTabGroupId(group)
+  if (nativeGroupId === null || nativeGroupId <= 0) return false
+  try {
+    getWebContentsNamespace().deleteTabGroup(nativeGroupId)
+    return true
+  } catch (error) {
+    console.warn('[browser-shell] failed to delete native tab group', error)
+    return false
   }
 }
 
@@ -1138,19 +1168,19 @@ async function loadPersistedTabGroupsSnapshot(
   }
 
   const initialSnapshot = consumeInitialTabSessionSnapshot()
-  if (initialSnapshot?.tabs.length) {
+  if (hasRestorablePersistedSnapshot(initialSnapshot)) {
     return { snapshot: initialSnapshot, consumedExplicitRestoreSnapshot: false }
   }
 
   const explicitSnapshot = parsePersistedSnapshotValue(explicitRestoreSnapshot)
-  if (explicitSnapshot?.tabs.length) {
+  if (hasRestorablePersistedSnapshot(explicitSnapshot)) {
     return { snapshot: explicitSnapshot, consumedExplicitRestoreSnapshot: true }
   }
 
   if (typeof window.browserShell?.loadTabSession === 'function') {
     try {
       const snapshot = parsePersistedSnapshotValue(await window.browserShell.loadTabSession())
-      if (snapshot?.tabs.length) {
+      if (hasRestorablePersistedSnapshot(snapshot)) {
         return { snapshot, consumedExplicitRestoreSnapshot: false }
       }
     } catch (error) {
@@ -1165,7 +1195,7 @@ async function loadPersistedTabGroupsSnapshot(
     rawSnapshot = null
   }
   const snapshot = parseTabGroupsSnapshot(rawSnapshot)
-  if (snapshot?.tabs.length && typeof window.browserShell?.saveTabSession === 'function') {
+  if (hasRestorablePersistedSnapshot(snapshot) && typeof window.browserShell?.saveTabSession === 'function') {
     void savePersistedTabGroupsSnapshot(snapshot).catch((error) => {
       console.warn('[browser-shell] failed to migrate tab session snapshot', error)
     })
@@ -1177,7 +1207,8 @@ async function savePersistedTabGroupsSnapshot(snapshot: PersistedTabGroupsSnapsh
   if (typeof window === 'undefined') return false
   if (typeof window.browserShell?.saveTabSession === 'function') {
     try {
-      return await window.browserShell.saveTabSession(snapshot)
+      const ok = await window.browserShell.saveTabSession(snapshot)
+      return ok
     } catch (error) {
       console.warn('[browser-shell] failed to persist tab session snapshot', error)
       writeLocalTabGroupsSnapshot(snapshot)
@@ -2236,12 +2267,107 @@ export function useContentViewRuntime(options: {
   )
 
   const reorderTabGroup = React.useCallback(
-    (groupId: string, newIndex: number) => {
+    (groupId: string, newIndex: number, options: ReorderTabGroupOptions = {}) => {
       const group = tabGroups.find((candidate) => candidate.id === groupId)
-      if (!group) return
+      if (!group) {
+        return
+      }
       const liveTabIds = manager.list().map((handle) => handle.id)
       const groupTabIds = liveTabIds.filter((tabId) => group.tabIds.includes(tabId))
-      if (groupTabIds.length === 0) return
+      if (groupTabIds.length === 0) {
+        const nativeGroupId = resolveNativeTabGroupId(group)
+        if (
+          isProjectFolderTabGroup(group) &&
+          typeof options.normalGroupOrderIndex === 'number'
+        ) {
+          const nextOrderIndex = Math.max(0, Math.floor(options.normalGroupOrderIndex))
+          if (nativeGroupId !== null) {
+            try {
+              getWebContentsNamespace().moveTabGroup(nativeGroupId, newIndex)
+              const nativeGroupModel = {
+                ...group,
+                emptyGroupOrderIndex: nextOrderIndex,
+                nativeGroupId,
+              }
+              delete nativeGroupModel.pinned
+              getWebContentsNamespace().updateTabGroup(nativeGroupId, {
+                ...nativeTabGroupTitleProperties(nativeGroupModel),
+              })
+            } catch (error) {
+              console.warn('[browser-shell] failed to move empty native tab group', error)
+            }
+          }
+          setTabGroups((prev) => {
+            const nextGroups = prev.map((candidate) => {
+              if (candidate.id !== groupId) return candidate
+              const nextGroup = {
+                ...candidate,
+                emptyGroupOrderIndex: nextOrderIndex,
+                ...(nativeGroupId !== null ? { nativeGroupId } : {}),
+              }
+              delete nextGroup.pinned
+              return nextGroup
+            })
+            return nextGroups
+          })
+          syncTabs()
+          return
+        }
+        if (
+          group.pinned &&
+          isProjectFolderTabGroup(group) &&
+          typeof options.pinnedGroupIndex === 'number'
+        ) {
+          if (nativeGroupId !== null) {
+            try {
+              getWebContentsNamespace().moveTabGroup(nativeGroupId, newIndex)
+              getWebContentsNamespace().updateTabGroup(nativeGroupId, {
+                ...nativeTabGroupTitleProperties({ ...group, nativeGroupId }),
+              })
+            } catch (error) {
+              console.warn('[browser-shell] failed to move empty native tab group', error)
+            }
+          }
+          setTabGroups((prev) => {
+            const nextGroups = reorderPinnedTabGroupOrder(prev, groupId, options.pinnedGroupIndex ?? 0)
+            return nextGroups
+          })
+          syncTabs()
+          return
+        }
+        if (!group.pinned && nativeGroupId !== null) {
+          try {
+            const movedGroup = getWebContentsNamespace().moveTabGroup(nativeGroupId, newIndex)
+            const nextOrderIndex = typeof movedGroup.index === 'number'
+              ? movedGroup.index
+              : Math.max(0, Math.floor(options.normalGroupOrderIndex ?? newIndex))
+            const nativeGroupModel = {
+              ...group,
+              emptyGroupOrderIndex: nextOrderIndex,
+              nativeGroupId,
+            }
+            delete nativeGroupModel.pinned
+            getWebContentsNamespace().updateTabGroup(nativeGroupId, {
+              ...nativeTabGroupTitleProperties(nativeGroupModel),
+            })
+            setTabGroups((prev) => prev.map((candidate) => {
+              if (candidate.id !== groupId) return candidate
+              const nextGroup = {
+                ...candidate,
+                emptyGroupOrderIndex: nextOrderIndex,
+                nativeGroupId,
+              }
+              delete nextGroup.pinned
+              return nextGroup
+            }))
+            syncTabs()
+            return
+          } catch (error) {
+            console.warn('[browser-shell] failed to move empty native tab group', error)
+          }
+        }
+        return
+      }
       const nextOrder = moveTabIdBlockInOrder(liveTabIds, groupTabIds, newIndex)
       logSidebarDragDebugAlways('runtime:reorder-tab-group:start', {
         group: {
@@ -2290,7 +2416,17 @@ export function useContentViewRuntime(options: {
         nextOrder,
       })
       setTabSlots((prev) => orderTabSlotsByTabIds(prev, nextOrder))
-      setTabGroups((prev) => pruneTabGroups(prev, nextOrder))
+      setTabGroups((prev) => {
+        const prunedGroups = pruneTabGroups(prev, nextOrder)
+        const shouldReorderPinnedProjectGroupModel =
+          group.pinned &&
+          isProjectFolderTabGroup(group) &&
+          typeof options.pinnedGroupIndex === 'number'
+        const nextGroups = shouldReorderPinnedProjectGroupModel
+          ? reorderPinnedTabGroupOrder(prunedGroups, groupId, options.pinnedGroupIndex ?? 0)
+          : prunedGroups
+        return nextGroups
+      })
       syncTabs()
     },
     [manager, reorderManagerToTabIds, setTabSlots, syncTabs, tabGroups],
@@ -2685,7 +2821,7 @@ export function useContentViewRuntime(options: {
         manager.reorderLocal(nativeWindowHandles)
       })
       const restoredIds = nativeWindowHandles.map((handle) => handle.id)
-      onRestoredTabSnapshotEntries?.(restoredIds.map((tabId, index) => {
+      const restoredChatEntries = restoredIds.map((tabId, index): RestoredTabSnapshotEntry => {
         const handle = nativeWindowHandles[index]
         const observedState = handle ? manager.observedState(handle) : undefined
         const chat = chatRestoreMetadataFromNativeMetadata(
@@ -2694,7 +2830,8 @@ export function useContentViewRuntime(options: {
           (handle as BrowserWebContentsHandle | undefined)?.metadata,
         )
         return chat ? { tabId, chat } : { tabId }
-      }))
+      })
+      onRestoredTabSnapshotEntries?.(restoredChatEntries)
       const nativeHighlightedActiveId =
         nativeWindowHandles.find((handle) => (handle as BrowserWebContentsHandle).highlighted)?.id ??
         nativeWindowHandles[0].id
@@ -2728,7 +2865,8 @@ export function useContentViewRuntime(options: {
       pinnedTabIdSetRef.current = new Set(restoredPinnedTabIds)
       setPinnedTabIds(restoredPinnedTabIds)
       if (explicitSnapshot?.tabs.length && explicitSnapshot.groups.length > 0) {
-        const restoredGroups = restoreNativeTabGroupModels(restoreTabGroupsFromSnapshot(explicitSnapshot, restoredIds))
+        const restoredGroupsFromSnapshot = restoreTabGroupsFromSnapshot(explicitSnapshot, restoredIds)
+        const restoredGroups = restoreNativeTabGroupModels(restoredGroupsFromSnapshot)
         logSidebarDragDebug('restore:adopt-native-handles:explicit-groups', {
           restoredActiveId,
           restoredGroups: summarizeRuntimeTabGroups(restoredGroups),
@@ -2780,6 +2918,15 @@ export function useContentViewRuntime(options: {
         if (manager.size() > 0) return
         const snapshot = result.snapshot
         if (!snapshot?.tabs.length) {
+          const restoredGroups = snapshot
+            ? restoreTabGroupsFromSnapshot(snapshot, [])
+            : []
+          if (restoredGroups.length > 0) {
+            setTabGroups((prev) => {
+              const nextGroups = pruneTabGroups([...prev, ...restoredGroups], [])
+              return areTabGroupsEqual(prev, nextGroups) ? prev : nextGroups
+            })
+          }
           const wc = manager.open(initialUrl)
           setActiveTabId(wc.id)
           syncTabs({}, wc.id)
@@ -2821,10 +2968,11 @@ export function useContentViewRuntime(options: {
           console.warn('[browser-shell] native window session restore completed with warnings', restored.errors)
         }
         const restoredIds = restored.handles.map((handle) => handle.id)
-        onRestoredTabSnapshotEntries?.(restoredIds.map((tabId, index) => {
+        const restoredChatEntries = restoredIds.map((tabId, index): RestoredTabSnapshotEntry => {
           const chat = chatRestoreMetadataFromNativeMetadata(snapshot.tabs[index]?.metadata)
           return chat ? { tabId, chat } : { tabId }
-        }))
+        })
+        onRestoredTabSnapshotEntries?.(restoredChatEntries)
         const restoredActiveId =
           restored.active?.id ??
           restoredIds[restored.activeIndex] ??
@@ -2839,7 +2987,7 @@ export function useContentViewRuntime(options: {
         pinnedTabIdSetRef.current = new Set(restoredPinnedTabIds)
         setPinnedTabIds(restoredPinnedTabIds)
         const restoredGroups = restoreTabGroupsFromSnapshot(snapshot, restoredIds)
-        setTabGroups(restoredGroups.map((group) => {
+        const restoredGroupsWithNativeIds = restoredGroups.map((group) => {
           const nativeGroupId =
             restored.groupIdMap[group.id] ??
             (typeof group.nativeGroupId === 'number'
@@ -2852,7 +3000,8 @@ export function useContentViewRuntime(options: {
                 nativeGroupId,
               }
             : group
-        }))
+        })
+        setTabGroups(restoredGroupsWithNativeIds)
         setTabSlots(cloneTabSlotsState(restored.layout as TabSlotsState))
         if (result.consumedExplicitRestoreSnapshot) {
           onRestoreSnapshotConsumed?.()
@@ -3584,17 +3733,21 @@ export function useContentViewRuntime(options: {
   const saveCurrentTabSessionSnapshot = React.useCallback(async (): Promise<boolean> => {
     if (!browser.ready || offTheRecord || typeof window === 'undefined') return false
     const nativeLayout = getNativeTabLayout(getActiveWebContents())
-    return savePersistedTabGroupsSnapshot(serializeTabGroupsSnapshot(
-      browser.tabs.map((tab) => {
-        const metadata = tabMetadataWithChatRestore(
-          tab.metadata,
-          getTabChatRestoreMetadata?.(tab) ?? undefined,
-        )
-        return {
-          ...tab,
-          metadata: metadataWithSolCoreSurfaceInstanceForInternalPageUrl(metadata, tab.url),
-        }
-      }),
+    const chatRestoreByTabId = new Map<number, PersistedTabChatRestoreMetadata | undefined>()
+    const tabsForSnapshot = browser.tabs.map((tab) => {
+      const chatRestore = getTabChatRestoreMetadata?.(tab) ?? undefined
+      chatRestoreByTabId.set(tab.tabId, chatRestore)
+      const metadata = tabMetadataWithChatRestore(
+        tab.metadata,
+        chatRestore,
+      )
+      return {
+        ...tab,
+        metadata: metadataWithSolCoreSurfaceInstanceForInternalPageUrl(metadata, tab.url),
+      }
+    })
+    const snapshot = serializeTabGroupsSnapshot(
+      tabsForSnapshot,
       tabGroups,
       activeTabId,
       // Agent-owned pages belong to their conversation, not the window:
@@ -3603,7 +3756,8 @@ export function useContentViewRuntime(options: {
         excludeTabIds: agentTabsOwnershipStore.ownedTabIds(),
         layout: nativeLayout,
       },
-    ))
+    )
+    return savePersistedTabGroupsSnapshot(snapshot)
   }, [activeTabId, browser.ready, browser.tabs, getActiveWebContents, getTabChatRestoreMetadata, offTheRecord, tabGroups])
 
   React.useEffect(() => {
@@ -4190,7 +4344,14 @@ export function useContentViewRuntime(options: {
 
   const restoreTabSessionSnapshot = React.useCallback(
     async (snapshot: PersistedTabGroupsSnapshot): Promise<number[]> => {
-      if (snapshot.tabs.length === 0) return []
+      if (snapshot.tabs.length === 0) {
+        const restoredGroups = restoreTabGroupsFromSnapshot(snapshot, [])
+        setTabGroups((prev) => {
+          const nextGroups = pruneTabGroups([...prev, ...restoredGroups], manager.list().map((handle) => handle.id))
+          return areTabGroupsEqual(prev, nextGroups) ? prev : nextGroups
+        })
+        return []
+      }
 
       const restored = getWebContentsNamespace().restoreWindowSession(resolvePersistedSnapshotLoadUrls(snapshot), {
         partition: manager.partition,
@@ -4256,7 +4417,8 @@ export function useContentViewRuntime(options: {
               }
             : group
         })
-        return pruneTabGroups([...prev, ...nextGroups], manager.list().map((handle) => handle.id))
+        const pruned = pruneTabGroups([...prev, ...nextGroups], manager.list().map((handle) => handle.id))
+        return pruned
       })
       setTabSlots(cloneTabSlotsState(restored.layout as TabSlotsState))
       syncTabs({}, restoredActiveId)
@@ -4946,28 +5108,35 @@ export function useContentViewRuntime(options: {
       group.id !== groupId && group.tabIds.some((candidate) => groupTabIds.includes(candidate)))
     const existing = tabGroups.find((candidate) => candidate.id === groupId)
     if (existing) {
-      const nextOrder = orderTabIdsForGroupTabIndex(
+      const nextOrder = orderTabIdsForGroupMembershipInsertion(
         liveTabIds,
         groupTabIds,
-        existing.tabIds,
+        tabGroups,
+        groupId,
+        Array.from(pinnedTabIdSetRef.current),
         tabIndex,
       )
       reorderManagerToTabIds(nextOrder)
       setTabSlots((prev) => orderTabSlotsByTabIds(prev, nextOrder))
     }
     let nativeGroupId = resolveNativeTabGroupId(existing ?? groupId)
+    let groupedMovingTabsWhileCreatingNativeGroup = false
     if ((nativeGroupId === null || nativeGroupId <= 0) && existing) {
-      nativeGroupId = createNativeTabGroupForExistingGroup(existing)
+      const nativeGroupSeedTabIds = existing.tabIds.length > 0 ? existing.tabIds : groupTabIds
+      nativeGroupId = createNativeTabGroupForExistingGroup(existing, nativeGroupSeedTabIds)
+      groupedMovingTabsWhileCreatingNativeGroup = existing.tabIds.length === 0 && nativeGroupId !== null
     }
     if (nativeGroupId === null || nativeGroupId <= 0) {
       console.warn('[browser-shell] cannot add tab to group without a native tab group', { tabId, groupId })
       return false
     }
-    try {
-      getWebContentsNamespace().groupTabs(groupTabIds, { groupId: nativeGroupId, index: tabIndex })
-    } catch (error) {
-      console.warn('[browser-shell] failed to add tab to native group', error)
-      return false
+    if (!groupedMovingTabsWhileCreatingNativeGroup) {
+      try {
+        getWebContentsNamespace().groupTabs(groupTabIds, { groupId: nativeGroupId, index: tabIndex })
+      } catch (error) {
+        console.warn('[browser-shell] failed to add tab to native group', error)
+        return false
+      }
     }
     setTabGroups((prev) => {
       let next = prev
@@ -5003,9 +5172,29 @@ export function useContentViewRuntime(options: {
       .reverse()
       .map((tabId) => groupHandles.get(tabId))
       .find((handle): handle is BrowserWebContentsHandle => Boolean(handle))
+    const emptyPinnedProjectGroupPlacement = !lastGroupHandle && group.pinned && isProjectFolderTabGroup(group)
+      ? (() => {
+          const pinnedGroups = tabGroups.filter((candidate) => candidate.pinned)
+          const groupIndex = pinnedGroups.findIndex((candidate) => candidate.id === groupId)
+          if (groupIndex < 0) return undefined
+          const nextGroupHandle = pinnedGroups
+            .slice(groupIndex + 1)
+            .flatMap((candidate) => candidate.tabIds)
+            .map((tabId) => groupHandles.get(tabId))
+            .find((handle): handle is BrowserWebContentsHandle => Boolean(handle))
+          if (nextGroupHandle) return { before: nextGroupHandle }
+          const previousGroupHandle = pinnedGroups
+            .slice(0, groupIndex)
+            .reverse()
+            .flatMap((candidate) => [...candidate.tabIds].reverse())
+            .map((tabId) => groupHandles.get(tabId))
+            .find((handle): handle is BrowserWebContentsHandle => Boolean(handle))
+          return previousGroupHandle ? { after: previousGroupHandle } : undefined
+        })()
+      : undefined
 
     const tabId = await createTab(undefined, true, {
-      placement: lastGroupHandle ? { after: lastGroupHandle } : undefined,
+      placement: lastGroupHandle ? { after: lastGroupHandle } : emptyPinnedProjectGroupPlacement,
     })
     if (tabId === null) return null
     addTabToGroup(tabId, groupId, group.tabIds.length)
@@ -5192,10 +5381,12 @@ export function useContentViewRuntime(options: {
       return
     }
 
-    try {
-      getWebContentsNamespace().ungroupTabs(group.tabIds)
-    } catch (error) {
-      console.warn('[browser-shell] failed to ungroup native tab group', error)
+    if (!deleteNativeTabGroupForGroup(group)) {
+      try {
+        getWebContentsNamespace().ungroupTabs(group.tabIds)
+      } catch (error) {
+        console.warn('[browser-shell] failed to ungroup native tab group', error)
+      }
     }
     setTabGroups((prev) => deleteTabGroupModel(prev, groupId))
     setEditingTabGroupId((current) => (current === groupId ? null : current))
@@ -5410,6 +5601,7 @@ export function useContentViewRuntime(options: {
     const allHandles = manager.list()
     const handlesToClose = allHandles.filter((handle) => closingTabIds.has(handle.id))
     if (handlesToClose.length === 0) {
+      deleteNativeTabGroupForGroup(group)
       setTabGroups((prev) => deleteTabGroupModel(prev, groupId))
       setEditingTabGroupId((current) => (current === groupId ? null : current))
       return
@@ -5452,6 +5644,7 @@ export function useContentViewRuntime(options: {
         console.warn('[browser-shell] failed to record recently closed tab group', error)
       }
     }
+    deleteNativeTabGroupForGroup(group)
     if (nextActiveTabId === null) {
       syncTabs({}, null)
       window.close()
