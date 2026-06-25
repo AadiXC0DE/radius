@@ -3,13 +3,6 @@ const SIDEBAR_PINNED_GROUP_DEBUG_RUN_ID = 'pinned-group-drag-r1'
 const SIDEBAR_DRAG_DEBUG_STORAGE_KEY = 'browser-shell:sidebar-drag-debug'
 const LEGACY_PINNED_GROUP_DRAG_DEBUG_STORAGE_KEY = 'browser-shell:pinned-group-drag-debug'
 
-// #region DEBUG
-const SIDEBAR_EMPTY_GROUP_REORDER_DEBUG_RUN_ID = 'sidebar-empty-group-reorder-r1'
-type SidebarEmptyGroupReorderHypothesisId = 'H1' | 'H2' | 'H3' | 'H4'
-const TAB_RESTORE_DEBUG_RUN_ID = 'tab-restore-empty-folder-groups-r1'
-type TabRestoreHypothesisId = 'H1' | 'H2' | 'H3' | 'H4'
-// #endregion DEBUG
-
 let sidebarDragDebugSeq = 0
 
 type BrowserShellDebugLogWindow = Window & {
@@ -50,56 +43,6 @@ export function logSidebarDragDebugAlways(event: string, data: Record<string, un
   if (typeof window === 'undefined') return
   writeSidebarDragDebug(event, data)
 }
-
-// #region DEBUG
-export function logSidebarEmptyGroupReorderDebug(
-  hypothesisId: SidebarEmptyGroupReorderHypothesisId,
-  event: string,
-  data: Record<string, unknown> = {},
-): void {
-  if (!import.meta.env?.DEV) return
-  if (typeof window === 'undefined') return
-  const payload = {
-    data,
-    event,
-    href: window.location.href,
-    seq: ++sidebarDragDebugSeq,
-    time: typeof performance === 'undefined' ? Date.now() : performance.now(),
-    wallTime: new Date().toISOString(),
-  }
-  void (window as BrowserShellDebugLogWindow).browserShell?.debugLog?.({
-    runId: SIDEBAR_EMPTY_GROUP_REORDER_DEBUG_RUN_ID,
-    hypothesisId,
-    location: event,
-    message: `[DEBUG ${hypothesisId}] Sidebar empty folder group reorder debug event`,
-    data: payload,
-  }).catch(() => undefined)
-}
-
-export function logTabRestoreDebug(
-  hypothesisId: TabRestoreHypothesisId,
-  event: string,
-  data: Record<string, unknown> = {},
-): void {
-  if (!import.meta.env?.DEV) return
-  if (typeof window === 'undefined') return
-  const payload = {
-    data,
-    event,
-    href: window.location.href,
-    seq: ++sidebarDragDebugSeq,
-    time: typeof performance === 'undefined' ? Date.now() : performance.now(),
-    wallTime: new Date().toISOString(),
-  }
-  void (window as BrowserShellDebugLogWindow).browserShell?.debugLog?.({
-    runId: TAB_RESTORE_DEBUG_RUN_ID,
-    hypothesisId,
-    location: event,
-    message: `[DEBUG ${hypothesisId}] Tab restore empty folder/project debug event`,
-    data: payload,
-  }).catch(() => undefined)
-}
-// #endregion DEBUG
 
 function writeSidebarDragDebug(event: string, data: Record<string, unknown> = {}): void {
   const payload = {

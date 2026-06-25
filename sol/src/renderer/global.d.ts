@@ -749,6 +749,7 @@ declare global {
   interface ElectronWebContentsFaviconImageResult {
     faviconUrl: string | null
     pngData: Uint8Array | null
+    error?: string | null
   }
 
   interface ElectronWebContentsCloseOptions {
@@ -990,6 +991,7 @@ declare global {
         id: number
         groupId: number
         windowId: number
+        index?: number
         collapsed: boolean
         color: string
         title?: string
@@ -1044,6 +1046,7 @@ declare global {
       id: number
       groupId: number
       windowId: number
+      index?: number
       collapsed: boolean
       color: string
       title?: string
@@ -1058,6 +1061,7 @@ declare global {
       id: number
       groupId: number
       windowId: number
+      index?: number
       collapsed: boolean
       color: string
       title?: string
@@ -1072,11 +1076,17 @@ declare global {
       id: number
       groupId: number
       windowId: number
+      index?: number
       collapsed: boolean
       color: string
       title?: string
       shared: boolean
+      metadata?: unknown
     }
+    deleteTabGroup(
+      groupId: number,
+      anchor?: BrowserShellElectronWebContentsRef,
+    ): boolean
   }
 
   interface ContentViewElement extends HTMLElement {

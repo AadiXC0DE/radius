@@ -122,12 +122,10 @@ export function isProjectFolderTabGroup(group: Pick<
 }
 
 function normalizeEmptyProjectFolderTabGroup(group: TabGroup): TabGroup {
-  const next: TabGroup = {
+  return {
     ...group,
     tabIds: [],
   }
-  delete next.nativeGroupId
-  return next
 }
 
 function keepTabGroupAfterFiltering(group: TabGroup): boolean {
@@ -164,6 +162,7 @@ function removeDuplicateEmptyProjectFolderTabGroups(groups: readonly TabGroup[])
 export type NativeTabGroupSnapshot = {
   id?: number
   groupId?: number
+  index?: number
   title?: string
   collapsed?: boolean
   color?: string
@@ -175,7 +174,7 @@ type SolNativeGroupMetadata = {
     group?: Partial<Pick<
       TabGroup,
       'id' | 'name' | 'pinned' | 'kind' | 'managed' | 'projectId' | 'workspaceKind' | 'createdAt' | 'emptyGroupOrderIndex'
-    >>
+    >> & { preserveWhenEmpty?: boolean }
   }
 }
 
@@ -215,6 +214,7 @@ function groupMetadataFromNativeMetadata(metadata: unknown): SolNativeGroupResto
       ? { kind: record.kind }
       : {}),
     ...(record.managed === true ? { managed: true } : {}),
+    ...(record.preserveWhenEmpty === true ? { preserveWhenEmpty: true } : {}),
     ...(typeof record.projectId === 'string' && record.projectId.length > 0 ? { projectId: record.projectId } : {}),
     ...(record.workspaceKind === 'project' || record.workspaceKind === 'worktree'
       ? { workspaceKind: record.workspaceKind }
@@ -258,6 +258,7 @@ export function nativeMetadataForGroup(group: TabGroup): SolNativeGroupMetadata 
     ...(group.pinned ? { pinned: true } : {}),
     ...(group.kind ? { kind: group.kind } : {}),
     ...(group.managed ? { managed: true } : {}),
+    ...(isProjectFolderTabGroup(group) ? { preserveWhenEmpty: true } : {}),
     ...(group.projectId ? { projectId: group.projectId } : {}),
     ...(group.workspaceKind ? { workspaceKind: group.workspaceKind } : {}),
     ...(typeof group.emptyGroupOrderIndex === 'number' && Number.isFinite(group.emptyGroupOrderIndex)
@@ -295,7 +296,11 @@ export function buildTabGroupsFromNativeSnapshots(
       .filter((entry): entry is readonly [number, TabGroup] => typeof entry[0] === 'number'),
   )
 
-  return Array.from(orderedGroupTabIds.entries()).map(([nativeGroupId, tabIds], index) => {
+  const buildGroup = (
+    nativeGroupId: number,
+    tabIds: number[],
+    index: number,
+  ): TabGroup => {
     const nativeGroup = nativeById.get(nativeGroupId)
     const nativeMetadata = groupMetadataFromNativeMetadata(nativeGroup?.metadata)
     const previous = previousByNativeId.get(nativeGroupId)
@@ -303,6 +308,9 @@ export function buildTabGroupsFromNativeSnapshots(
     const collapsed = previous?.pinned
       ? previous.collapsed
       : Boolean(nativeGroup?.collapsed ?? previous?.collapsed)
+    const emptyGroupOrderIndex = tabIds.length === 0
+      ? nativeMetadata?.emptyGroupOrderIndex ?? nativeGroup?.index ?? previous?.emptyGroupOrderIndex ?? index
+      : undefined
     return {
       id,
       nativeGroupId,
@@ -316,8 +324,30 @@ export function buildTabGroupsFromNativeSnapshots(
       ...(nativeMetadata?.managed ? { managed: true } : {}),
       ...(nativeMetadata?.projectId ? { projectId: nativeMetadata.projectId } : {}),
       ...(nativeMetadata?.workspaceKind ? { workspaceKind: nativeMetadata.workspaceKind } : {}),
+      ...(typeof emptyGroupOrderIndex === 'number' ? { emptyGroupOrderIndex } : {}),
     }
-  })
+  }
+
+  const groups = Array.from(orderedGroupTabIds.entries()).map(([nativeGroupId, tabIds], index) =>
+    buildGroup(nativeGroupId, tabIds, index))
+  const emittedNativeGroupIds = new Set(groups.map((group) => group.nativeGroupId))
+  for (const [emptyIndex, nativeGroup] of nativeGroups.entries()) {
+    const nativeGroupId = Number(nativeGroup.groupId ?? nativeGroup.id)
+    if (!Number.isInteger(nativeGroupId) || nativeGroupId <= 0 || emittedNativeGroupIds.has(nativeGroupId)) {
+      continue
+    }
+    const nativeMetadata = groupMetadataFromNativeMetadata(nativeGroup.metadata)
+    const previous = previousByNativeId.get(nativeGroupId)
+    const preservesEmptyGroup =
+      nativeMetadata?.preserveWhenEmpty === true ||
+      nativeMetadata?.kind === 'project-chat' ||
+      (previous ? isProjectFolderTabGroup(previous) : false)
+    if (!preservesEmptyGroup) continue
+    groups.push(buildGroup(nativeGroupId, [], nativeGroup.index ?? emptyIndex))
+    emittedNativeGroupIds.add(nativeGroupId)
+  }
+
+  return groups
 }
 
 export function defaultTabGroupName(groups: readonly TabGroup[]): string {
@@ -1441,6 +1471,10 @@ export function serializeTabGroupsSnapshot(
           collapsed: persistedGroup.collapsed,
           ...(persistedGroup.color ? { color: persistedGroup.color } : {}),
           createdAt: persistedGroup.createdAt,
+          ...(isProjectFolderTabGroup(persistedGroup) ? { preserveWhenEmpty: true } : {}),
+          ...(typeof persistedGroup.emptyGroupOrderIndex === 'number'
+            ? { emptyGroupOrderIndex: persistedGroup.emptyGroupOrderIndex }
+            : {}),
           ...(metadata !== undefined ? { metadata } : {}),
           tabIds: persistedGroup.tabIds
             .filter((tabId) => !pinnedTabIds.has(tabId))
@@ -1500,6 +1534,11 @@ export function parseTabGroupsSnapshot(raw: string | null): PersistedTabGroupsSn
             collapsed: Boolean(group.collapsed),
             ...(typeof group.color === 'string' ? { color: group.color } : {}),
             createdAt: typeof group.createdAt === 'number' ? group.createdAt : Date.now(),
+            ...(group.preserveWhenEmpty === true ? { preserveWhenEmpty: true } : {}),
+            ...(typeof group.orderIndex === 'number' ? { orderIndex: group.orderIndex } : {}),
+            ...(typeof group.emptyGroupOrderIndex === 'number'
+              ? { emptyGroupOrderIndex: group.emptyGroupOrderIndex }
+              : {}),
             ...(metadata !== undefined ? { metadata } : {}),
             tabIds: group.tabIds,
           }
@@ -1535,7 +1574,13 @@ export function restoreTabGroupsFromSnapshot(
         ...(metadata?.managed ? { managed: true } : {}),
         ...(metadata?.projectId ? { projectId: metadata.projectId } : {}),
         ...(metadata?.workspaceKind ? { workspaceKind: metadata.workspaceKind } : {}),
-        ...(typeof metadata?.emptyGroupOrderIndex === 'number' ? { emptyGroupOrderIndex: metadata.emptyGroupOrderIndex } : {}),
+        ...(typeof metadata?.emptyGroupOrderIndex === 'number'
+          ? { emptyGroupOrderIndex: metadata.emptyGroupOrderIndex }
+          : typeof group.emptyGroupOrderIndex === 'number'
+            ? { emptyGroupOrderIndex: group.emptyGroupOrderIndex }
+            : typeof group.orderIndex === 'number'
+              ? { emptyGroupOrderIndex: group.orderIndex }
+              : {}),
         tabIds: group.tabIds
           .map((tabId) => runtimeTabIdByPersistedId.get(tabId))
           .filter((tabId): tabId is number => typeof tabId === 'number'),

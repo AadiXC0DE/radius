@@ -19,6 +19,8 @@ import {
   projectSidebarTabGroupsForPreview,
   resolveSidebarDragIntentDirection,
   resolveSidebarDragLeadingEdgeY,
+  resolveSidebarGroupAcceptedTargetReorder,
+  resolveSidebarGroupBlockTargetResolveDirection,
   resolveSidebarGroupSourceBandCrossing,
   resolveSidebarGroupSourceBandReorder,
   resolveSidebarGroupTargetBandReverseDirection,
@@ -145,6 +147,65 @@ test('slot movement direction follows target position instead of pointer jitter'
       targetOrderIndex: 2,
     }),
     'down',
+  )
+})
+
+test('group block target direction follows accepted side during pointer reversal', () => {
+  assert.equal(
+    resolveSidebarGroupBlockTargetResolveDirection({
+      acceptedTargetIndex: 3,
+      dragDirection: 'down',
+      sourceOrderIndex: 5,
+    }),
+    'up',
+    'a group accepted above source should keep using its top edge during a small downward reversal',
+  )
+  assert.equal(
+    resolveSidebarGroupBlockTargetResolveDirection({
+      acceptedTargetIndex: 7,
+      dragDirection: 'up',
+      sourceOrderIndex: 5,
+    }),
+    'down',
+    'a group accepted below source should keep using its bottom edge during a small upward reversal',
+  )
+  assert.equal(
+    resolveSidebarGroupBlockTargetResolveDirection({
+      acceptedTargetIndex: 5,
+      dragDirection: 'up',
+      sourceOrderIndex: 5,
+    }),
+    'up',
+  )
+})
+
+test('pinned-source group block target direction keeps accepted edge without a normal source slot', () => {
+  assert.equal(
+    resolveSidebarGroupBlockTargetResolveDirection({
+      acceptedTargetIndex: 3,
+      acceptedTargetResolveDirection: 'down',
+      dragDirection: 'up',
+      sourceOrderIndex: null,
+    }),
+    'down',
+  )
+  assert.equal(
+    resolveSidebarGroupBlockTargetResolveDirection({
+      acceptedTargetIndex: 1,
+      acceptedTargetResolveDirection: 'up',
+      dragDirection: 'down',
+      sourceOrderIndex: null,
+    }),
+    'up',
+  )
+  assert.equal(
+    resolveSidebarGroupBlockTargetResolveDirection({
+      acceptedTargetIndex: null,
+      acceptedTargetResolveDirection: 'down',
+      dragDirection: 'up',
+      sourceOrderIndex: null,
+    }),
+    'up',
   )
 })
 
@@ -300,6 +361,133 @@ test('normal pending preview does not hold after meaningful reverse travel', () 
       sourceOrderIndex: 5,
     }),
     false,
+  )
+})
+
+test('group accepted target treats source as a numeric slot before moving away again', () => {
+  assert.deepEqual(
+    resolveSidebarGroupAcceptedTargetReorder({
+      acceptedClientY: 219.37,
+      acceptedTargetIndex: 5,
+      candidateTargetIndex: 6,
+      pointerClientY: 223.34,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    {
+      held: false,
+      previewTargetIndex: 6,
+      reverseDistancePx: null,
+      targetIndex: 6,
+    },
+  )
+})
+
+test('group accepted target holds briefly only when reversing toward source', () => {
+  assert.deepEqual(
+    resolveSidebarGroupAcceptedTargetReorder({
+      acceptedClientY: 210,
+      acceptedTargetIndex: 4,
+      candidateTargetIndex: 5,
+      pointerClientY: 218,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    {
+      held: true,
+      previewTargetIndex: 4,
+      reverseDistancePx: 8,
+      targetIndex: 4,
+    },
+  )
+  assert.deepEqual(
+    resolveSidebarGroupAcceptedTargetReorder({
+      acceptedClientY: 210,
+      acceptedTargetIndex: 4,
+      candidateTargetIndex: 5,
+      pointerClientY: 223,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    {
+      held: false,
+      previewTargetIndex: null,
+      reverseDistancePx: 13,
+      targetIndex: 5,
+    },
+  )
+})
+
+test('group accepted target accepts farther slots without reverse hysteresis', () => {
+  assert.deepEqual(
+    resolveSidebarGroupAcceptedTargetReorder({
+      acceptedClientY: 180,
+      acceptedTargetIndex: 3,
+      candidateTargetIndex: 2,
+      pointerClientY: 179,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    {
+      held: false,
+      previewTargetIndex: 2,
+      reverseDistancePx: null,
+      targetIndex: 2,
+    },
+  )
+})
+
+test('pinned-source accepted target holds briefly when reversing without a normal source slot', () => {
+  assert.deepEqual(
+    resolveSidebarGroupAcceptedTargetReorder({
+      acceptedClientY: 240,
+      acceptedTargetIndex: 3,
+      acceptedTargetResolveDirection: 'down',
+      candidateTargetIndex: 2,
+      pointerClientY: 232,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: null,
+    }),
+    {
+      held: true,
+      previewTargetIndex: 3,
+      reverseDistancePx: 8,
+      targetIndex: 3,
+    },
+  )
+  assert.deepEqual(
+    resolveSidebarGroupAcceptedTargetReorder({
+      acceptedClientY: 240,
+      acceptedTargetIndex: 3,
+      acceptedTargetResolveDirection: 'down',
+      candidateTargetIndex: 2,
+      pointerClientY: 220,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: null,
+    }),
+    {
+      held: false,
+      previewTargetIndex: 2,
+      reverseDistancePx: 20,
+      targetIndex: 2,
+    },
+  )
+  assert.deepEqual(
+    resolveSidebarGroupAcceptedTargetReorder({
+      acceptedClientY: 240,
+      acceptedTargetIndex: 3,
+      acceptedTargetResolveDirection: 'down',
+      candidateTargetIndex: 4,
+      pointerClientY: 248,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: null,
+    }),
+    {
+      held: false,
+      previewTargetIndex: 4,
+      reverseDistancePx: null,
+      targetIndex: 4,
+    },
   )
 })
 

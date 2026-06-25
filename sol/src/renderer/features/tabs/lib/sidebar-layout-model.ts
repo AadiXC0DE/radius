@@ -322,10 +322,8 @@ export function resolvePreparedSidebarBlockDragComparison(
     input.blockItems.find((item) => item.id === input.draggedItemId) ??
     input.fallbackDraggedItem ??
     null
-  const draggedUsesOrderMidpoint = Boolean(
-    draggedItem && isSidebarGroupOrderItemKind(draggedItem.kind),
-  )
-  const draggedOrderMidpointY = draggedItem && draggedUsesOrderMidpoint
+  const draggedUsesOrderMidpoint = false
+  const draggedOrderMidpointY = draggedItem && isSidebarGroupOrderItemKind(draggedItem.kind)
     ? input.draggedBounds.top + (draggedItem.orderMidpointY - draggedItem.rect.top)
     : input.direction === 'up'
       ? input.draggedBounds.top
@@ -354,36 +352,22 @@ export function resolvePreparedSidebarBlockTargetIndex(
 ): number {
   let targetIndex = 0
   let slotsBeforePointer = 0
-  const draggedItem =
-    input.blockItems.find((item) => item.id === input.draggedItemId) ??
-    input.fallbackDraggedItem ??
-    null
   const dragComparison = resolvePreparedSidebarBlockDragComparison(input)
 
   for (const item of input.blockItems) {
     if (item.id === input.draggedItemId) continue
     const itemOrderSize = item.orderSize
-    const compareOrderMidpoints =
-      draggedItem !== null &&
-      isSidebarGroupOrderItemKind(draggedItem.kind) &&
-      dragComparison.draggedUsesOrderMidpoint
-    const draggedComparisonY = compareOrderMidpoints
-      ? dragComparison.draggedComparisonY
-      : dragComparison.draggedLeadingEdgeY
-    const itemMidpointY = compareOrderMidpoints
-      ? item.orderMidpointY
-      : item.rect.top + item.rect.height / 2
-    if (input.direction === 'up' && draggedComparisonY < itemMidpointY) {
+    const itemMidpointY = item.rect.top + item.rect.height / 2
+    if (input.direction === 'up' && dragComparison.draggedLeadingEdgeY < itemMidpointY) {
       return slotsBeforePointer
     }
-    if (input.direction === 'down' && draggedComparisonY > itemMidpointY) {
+    if (input.direction === 'down' && dragComparison.draggedLeadingEdgeY > itemMidpointY) {
       targetIndex = slotsBeforePointer + itemOrderSize
     }
     slotsBeforePointer += itemOrderSize
   }
 
-  if (input.direction === 'up') return slotsBeforePointer
-  return targetIndex
+  return input.direction === 'up' ? slotsBeforePointer : targetIndex
 }
 
 export function readPreparedSidebarGroupTopClientY<TabEntry extends { slotId: string }>(

@@ -56,9 +56,6 @@ import {
 import {
   isSidebarDragDebugEnabled,
   logSidebarDragDebug,
-  // #region DEBUG
-  logSidebarEmptyGroupReorderDebug,
-  // #endregion DEBUG
 } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 
 type SidebarDragGeometryCache = {
@@ -1249,50 +1246,6 @@ export function useSidebarDragGeometry({
         fallbackDraggedItem,
         draggedItemId,
       })
-      // #region DEBUG
-      const draggedBlockItem =
-        blockItems.find((item) => item.id === draggedItemId) ??
-        fallbackDraggedItem ??
-        null
-      if (
-        draggedBlockItem?.kind === 'empty-folder-group' ||
-        blockItems.some((item) => item.kind === 'empty-folder-group')
-      ) {
-        logSidebarEmptyGroupReorderDebug('H1', 'group-drag:block-target-resolve:empty-group', {
-          blockItemCount: blockItems.length,
-          blockItems: summarizePreparedBlockItems(blockItems, draggedItemId),
-          crossedItems: summarizeCrossedBlockItems({
-            blockItems,
-            direction,
-            draggedBounds,
-            fallbackDraggedItem,
-            draggedItemId,
-          }),
-          direction,
-          draggedBlockItem: draggedBlockItem
-            ? {
-                id: draggedBlockItem.id,
-                kind: draggedBlockItem.kind,
-                orderMidpointY: draggedBlockItem.orderMidpointY,
-                orderSize: draggedBlockItem.orderSize,
-                reverseReleaseMode: draggedBlockItem.reverseReleaseMode,
-                rect: summarizePreparedRect(draggedBlockItem.rect),
-                tabIds: draggedBlockItem.tabIds,
-              }
-            : null,
-          draggedBounds,
-          draggedComparisonY: dragComparison.draggedComparisonY,
-          draggedLeadingEdgeY: dragComparison.draggedLeadingEdgeY,
-          draggedOrderMidpointY: dragComparison.draggedOrderMidpointY,
-          draggedUsesOrderMidpoint: dragComparison.draggedUsesOrderMidpoint,
-          draggedItemId,
-          targetIndex,
-          targetGeometrySource: stableSidebarBlockTargetItemsRef.current ? 'stable' : 'live',
-          usedFallbackDraggedItem: Boolean(fallbackDraggedItem),
-          version: preparedSidebarDragGeometryVersionRef.current,
-        })
-      }
-      // #endregion DEBUG
       if (isSidebarDragDebugEnabled()) {
         logSidebarDragDebug('group-drag:block-target-resolve', {
           blockItemCount: blockItems.length,

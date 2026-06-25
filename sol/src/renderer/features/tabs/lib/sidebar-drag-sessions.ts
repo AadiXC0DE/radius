@@ -79,9 +79,10 @@ export type SidebarGroupDragSession = {
   lastNormalTargetIndex: number | null
   lastPinnedCrossingLogKey: string | null
   lastPinnedGroupTargetIndex: number | null
+  normalAcceptedTargetClientY: number | null
+  normalAcceptedTargetIndex: number | null
+  normalAcceptedTargetResolveDirection: 'down' | 'up' | null
   normalBlockMaxTargetOrderIndex: number | null
-  normalSourceBandAcceptedClientY: number | null
-  normalSourceBandOriginTargetIndex: number | null
   normalGroupPreviewActive: boolean
   placementProjection: SidebarGroupPlacementProjection | null
   pinnedGroupPreviewActive: boolean
@@ -237,9 +238,10 @@ export function createPressedSidebarGroupDragSession({
     lastNormalTargetIndex: null,
     lastPinnedCrossingLogKey: null,
     lastPinnedGroupTargetIndex: null,
+    normalAcceptedTargetClientY: null,
+    normalAcceptedTargetIndex: null,
+    normalAcceptedTargetResolveDirection: null,
     normalBlockMaxTargetOrderIndex,
-    normalSourceBandAcceptedClientY: null,
-    normalSourceBandOriginTargetIndex: null,
     normalGroupPreviewActive: false,
     placementProjection: null,
     pinnedGroupPreviewActive: false,

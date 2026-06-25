@@ -1364,7 +1364,7 @@ test('prepared sidebar block resolver moves group headers by arithmetic only', (
       draggedBounds: { bottom: 180, top: 70 },
       draggedItemId: 'group:g',
     }),
-    1,
+    2,
   )
   assert.equal(
     resolvePreparedSidebarBlockTargetIndex({
@@ -1373,7 +1373,7 @@ test('prepared sidebar block resolver moves group headers by arithmetic only', (
       draggedBounds: { bottom: 100, top: 10 },
       draggedItemId: 'group:g',
     }),
-    1,
+    0,
   )
 
   assert.equal(
@@ -1388,7 +1388,7 @@ test('prepared sidebar block resolver moves group headers by arithmetic only', (
   )
 })
 
-test('prepared sidebar block resolver uses row midpoint for open one-slot groups', () => {
+test('prepared sidebar block resolver uses visual edges for open one-slot groups', () => {
   const topBlockItems: PreparedSidebarBlockItem[] = [
     {
       id: 'slot:e1',
@@ -1432,17 +1432,17 @@ test('prepared sidebar block resolver uses row midpoint for open one-slot groups
     resolvePreparedSidebarBlockTargetIndex({
       blockItems: topBlockItems,
       direction: 'down',
-      draggedBounds: { bottom: 208, top: 136 },
+      draggedBounds: { bottom: 206, top: 134 },
       draggedItemId: 'group:chat',
     }),
     1,
-    'the group should stay above the empty group until its chat-row midpoint crosses the placeholder row',
+    'the group should stay above the empty group until its bottom edge crosses the empty group midpoint',
   )
   assert.equal(
     resolvePreparedSidebarBlockTargetIndex({
       blockItems: topBlockItems,
       direction: 'down',
-      draggedBounds: { bottom: 244, top: 172 },
+      draggedBounds: { bottom: 208, top: 136 },
       draggedItemId: 'group:chat',
     }),
     2,
@@ -1475,24 +1475,24 @@ test('prepared sidebar block resolver uses row midpoint for open one-slot groups
     resolvePreparedSidebarBlockTargetIndex({
       blockItems: lowerBlockItems,
       direction: 'up',
-      draggedBounds: { bottom: 275, top: 203 },
+      draggedBounds: { bottom: 281, top: 209 },
       draggedItemId: 'group:chat',
     }),
     2,
-    'the group should stay below the empty group until its chat-row midpoint crosses the placeholder row',
+    'the group should stay below the empty group until its top edge crosses the empty group midpoint',
   )
   assert.equal(
     resolvePreparedSidebarBlockTargetIndex({
       blockItems: lowerBlockItems,
       direction: 'up',
-      draggedBounds: { bottom: 242, top: 170 },
+      draggedBounds: { bottom: 277, top: 205 },
       draggedItemId: 'group:chat',
     }),
     1,
   )
 })
 
-test('prepared sidebar block resolver uses group order midpoint around tabs', () => {
+test('prepared sidebar block resolver uses group visual edges around tabs', () => {
   const blockItems: PreparedSidebarBlockItem[] = [
     {
       id: 'group:chat',
@@ -1518,18 +1518,18 @@ test('prepared sidebar block resolver uses group order midpoint around tabs', ()
     resolvePreparedSidebarBlockTargetIndex({
       blockItems,
       direction: 'down',
-      draggedBounds: { bottom: 189, top: 117 },
+      draggedBounds: { bottom: 187, top: 115 },
       draggedItemId: 'group:chat',
     }),
     0,
-    'downward group drags should stay above a tab until the group order midpoint crosses the tab midpoint',
+    'downward group drags should stay above a tab until the group bottom edge crosses the tab midpoint',
   )
 
   assert.equal(
     resolvePreparedSidebarBlockTargetIndex({
       blockItems,
       direction: 'down',
-      draggedBounds: { bottom: 206, top: 134 },
+      draggedBounds: { bottom: 189, top: 117 },
       draggedItemId: 'group:chat',
     }),
     1,
@@ -1539,33 +1539,33 @@ test('prepared sidebar block resolver uses group order midpoint around tabs', ()
     resolvePreparedSidebarBlockTargetIndex({
       blockItems: [blockItems[1], blockItems[0]],
       direction: 'up',
-      draggedBounds: { bottom: 207, top: 135 },
+      draggedBounds: { bottom: 262, top: 190 },
       draggedItemId: 'group:chat',
     }),
     1,
-    'upward group drags should stay below a tab until the group order midpoint crosses the tab midpoint',
+    'upward group drags should stay below a tab until the group top edge crosses the tab midpoint',
   )
   assert.deepEqual(
     resolvePreparedSidebarBlockDragComparison({
       blockItems: [blockItems[1], blockItems[0]],
       direction: 'up',
-      draggedBounds: { bottom: 207, top: 135 },
+      draggedBounds: { bottom: 262, top: 190 },
       draggedItemId: 'group:chat',
     }),
     {
       draggedComparisonY: 190,
-      draggedLeadingEdgeY: 135,
-      draggedOrderMidpointY: 190,
-      draggedUsesOrderMidpoint: true,
+      draggedLeadingEdgeY: 190,
+      draggedOrderMidpointY: 245,
+      draggedUsesOrderMidpoint: false,
     },
-    'group hysteresis should use the same order coordinate as target resolution',
+    'group hysteresis should use the same edge coordinate as target resolution',
   )
 
   assert.equal(
     resolvePreparedSidebarBlockTargetIndex({
       blockItems: [blockItems[1], blockItems[0]],
       direction: 'up',
-      draggedBounds: { bottom: 204, top: 132 },
+      draggedBounds: { bottom: 259, top: 187 },
       draggedItemId: 'group:chat',
     }),
     0,
@@ -1621,10 +1621,10 @@ test('prepared sidebar block resolver uses fallback dragged group geometry when 
       draggedItemId: 'group:empty',
     }),
     {
-      draggedComparisonY: 192.26,
+      draggedComparisonY: 137.26,
       draggedLeadingEdgeY: 137.26,
       draggedOrderMidpointY: 192.26,
-      draggedUsesOrderMidpoint: true,
+      draggedUsesOrderMidpoint: false,
     },
   )
   assert.equal(
@@ -1652,12 +1652,90 @@ test('prepared sidebar block resolver uses fallback dragged group geometry when 
     resolvePreparedSidebarBlockTargetIndex({
       blockItems: normalBlockItems,
       direction: 'up',
-      draggedBounds: { bottom: 120.58, top: 48.58 },
+      draggedBounds: { bottom: 162, top: 90 },
       fallbackDraggedItem,
       draggedItemId: 'group:empty',
     }),
     1,
-    'the group should move above the second top tab only after the placeholder midpoint crosses it',
+    'the group should move above the second top tab once its top edge crosses that tab midpoint',
+  )
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems: normalBlockItems,
+      direction: 'up',
+      draggedBounds: { bottom: 132, top: 60 },
+      fallbackDraggedItem,
+      draggedItemId: 'group:empty',
+    }),
+    0,
+    'the group should move above the first top tab once its top edge crosses that tab midpoint',
+  )
+})
+
+test('prepared sidebar block resolver uses empty group edge when dragging down first', () => {
+  const blockItems: PreparedSidebarBlockItem[] = [
+    {
+      id: 'slot:top',
+      kind: 'tab-slot',
+      orderMidpointY: 66,
+      orderSize: 1,
+      reverseReleaseMode: 'source',
+      rect: { bottom: 83, height: 34, left: 0, right: 280, top: 49, width: 280, x: 0, y: 49 },
+      tabIds: [1],
+    },
+    {
+      id: 'group:empty',
+      kind: 'empty-folder-group',
+      orderMidpointY: 142,
+      orderSize: 1,
+      reverseReleaseMode: 'adjacent',
+      rect: { bottom: 159, height: 72, left: 0, right: 280, top: 87, width: 280, x: 0, y: 87 },
+      tabIds: [],
+    },
+    {
+      id: 'slot:below',
+      kind: 'tab-slot',
+      orderMidpointY: 188,
+      orderSize: 1,
+      reverseReleaseMode: 'source',
+      rect: { bottom: 205, height: 34, left: 0, right: 280, top: 171, width: 280, x: 0, y: 171 },
+      tabIds: [2],
+    },
+  ]
+
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems,
+      direction: 'down',
+      draggedBounds: { bottom: 187, top: 115 },
+      draggedItemId: 'group:empty',
+    }),
+    1,
+    'the empty group should stay at source until its bottom edge crosses the next tab midpoint',
+  )
+  assert.equal(
+    resolvePreparedSidebarBlockTargetIndex({
+      blockItems,
+      direction: 'down',
+      draggedBounds: { bottom: 189, top: 117 },
+      draggedItemId: 'group:empty',
+    }),
+    2,
+  )
+  assert.deepEqual(
+    resolvePreparedSidebarBlockDragComparison({
+      blockItems,
+      direction: 'down',
+      draggedBounds: { bottom: 189, top: 117 },
+      draggedItemId: 'group:empty',
+    }),
+    {
+      draggedComparisonY: 189,
+      draggedLeadingEdgeY: 189,
+      draggedOrderMidpointY: 172,
+      draggedUsesOrderMidpoint: false,
+    },
+    'empty groups should use the same visual edge coordinate as one-tab groups',
   )
 })
 

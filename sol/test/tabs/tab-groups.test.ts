@@ -288,6 +288,7 @@ test('empty project folder groups can stay collapsed after reconciliation', () =
   const groups: TabGroup[] = [
     {
       id: 'native-12',
+      nativeGroupId: 12,
       name: 'Project',
       tabIds: [],
       collapsed: false,
@@ -560,6 +561,7 @@ test('pruning preserves empty project folder groups without remounting the heade
     groups[0],
     {
       id: 'native-12',
+      nativeGroupId: 12,
       name: 'Project',
       tabIds: [],
       collapsed: true,
@@ -981,9 +983,8 @@ test('sidebar slot projection keeps a project folder visible while its last tab 
   const groupSlot = slots[2]
   assert.equal(groupSlot.kind, 'group-title-slot')
   const expectedGroup = { ...groups[0], tabIds: [] }
-  delete expectedGroup.nativeGroupId
   assert.deepEqual(groupSlot.group.tabIds, [])
-  assert.equal('nativeGroupId' in groupSlot.group, false)
+  assert.equal(groupSlot.group.nativeGroupId, 12)
   assert.deepEqual(groupSlot.group, expectedGroup)
   assert.deepEqual(groupSlot.tabs, [])
   assert.equal(groupSlot.representativeTab, null)
@@ -994,6 +995,7 @@ test('sidebar slot projection keeps empty folders between neighboring groups', (
     { id: 'first', name: 'First', tabIds: [1], collapsed: false, createdAt: 1 },
     {
       id: 'native-12',
+      nativeGroupId: 12,
       name: 'Project',
       tabIds: [],
       collapsed: false,
@@ -1689,6 +1691,7 @@ test('moving the last tab out of a project folder group leaves an empty folder',
   assert.deepEqual(moveTabGroupMembership(groups, 3, null), [
     {
       id: 'native-12',
+      nativeGroupId: 12,
       name: 'Project',
       tabIds: [],
       collapsed: false,
@@ -2270,6 +2273,7 @@ test('snapshot restore preserves managed worktree group metadata', () => {
         kind: 'project-chat',
         managed: true,
         projectId: 'project:%2Ftmp%2Fworktree',
+        preserveWhenEmpty: true,
         workspaceKind: 'worktree',
         createdAt: 1,
       },

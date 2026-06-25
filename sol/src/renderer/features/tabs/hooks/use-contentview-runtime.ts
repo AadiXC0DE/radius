@@ -108,7 +108,6 @@ import {
   nativeIdFromTabGroupId,
   parseTabGroupsSnapshot,
   pruneTabGroups,
-  groupIdForTab,
   renameTabGroup as renameTabGroupModel,
   reorderPinnedTabGroupOrder,
   restorePinnedTabIdsFromSnapshot,
@@ -184,10 +183,6 @@ import type {
 import {
   logSidebarDragDebug,
   logSidebarDragDebugAlways,
-  // #region DEBUG
-  logSidebarEmptyGroupReorderDebug,
-  logTabRestoreDebug,
-  // #endregion DEBUG
 } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import { logTabFlickerDebug } from '@renderer/features/tabs/lib/tab-flicker-debug-log'
 import {
@@ -268,68 +263,6 @@ function summarizeRuntimeTabGroupsDetailed(groups: readonly TabGroup[]) {
     tabIds: group.tabIds,
   }))
 }
-
-// #region DEBUG
-function summarizePersistedSnapshotForRestoreDebug(snapshot: PersistedTabGroupsSnapshot | null | undefined) {
-  if (!snapshot) return null
-  const chatTabs = snapshot.tabs.map((tab, index) => {
-    const chat = chatRestoreMetadataFromNativeMetadata(tab.metadata)
-    return {
-      groupId: tab.groupId ?? null,
-      hasChatMetadata: Boolean(chat),
-      id: tab.id,
-      index,
-      pinned: tab.pinned === true,
-      projectPath: chat?.projectPath ?? null,
-      url: tab.url,
-      workspaceKind: chat?.workspaceKind ?? null,
-    }
-  })
-  return {
-    activeTabId: snapshot.activeTabId,
-    emptyGroupCount: snapshot.groups.filter((group) => group.tabIds.length === 0).length,
-    groups: snapshot.groups.map((group, index) => {
-      const nativeGroupMetadata = (group.metadata && typeof group.metadata === 'object')
-        ? group.metadata as Record<string, unknown>
-        : null
-      const solGroup = nativeGroupMetadata &&
-        typeof nativeGroupMetadata.sol === 'object' &&
-        nativeGroupMetadata.sol !== null &&
-        !Array.isArray(nativeGroupMetadata.sol)
-        ? (nativeGroupMetadata.sol as Record<string, unknown>).group
-        : null
-      const solGroupRecord = solGroup && typeof solGroup === 'object' && !Array.isArray(solGroup)
-        ? solGroup as Record<string, unknown>
-        : null
-      return {
-        createdAt: group.createdAt,
-        hasMetadata: Boolean(group.metadata),
-        id: group.id,
-        index,
-        metadataProjectId: typeof solGroupRecord?.projectId === 'string' ? solGroupRecord.projectId : null,
-        metadataWorkspaceKind: typeof solGroupRecord?.workspaceKind === 'string' ? solGroupRecord.workspaceKind : null,
-        name: group.name,
-        nativeGroupId: group.nativeGroupId ?? null,
-        tabIds: group.tabIds,
-      }
-    }),
-    tabCount: snapshot.tabs.length,
-    tabs: chatTabs,
-  }
-}
-
-function summarizeChatRestoreEntriesForDebug(entries: readonly RestoredTabSnapshotEntry[]) {
-  return entries.map((entry) => ({
-    conversationId: entry.chat?.conversationId ?? null,
-    hasChat: Boolean(entry.chat),
-    profileId: entry.chat?.profileId ?? null,
-    projectLabel: entry.chat?.projectLabel ?? null,
-    projectPath: entry.chat?.projectPath ?? null,
-    tabId: entry.tabId,
-    workspaceKind: entry.chat?.workspaceKind ?? null,
-  }))
-}
-// #endregion DEBUG
 
 function summarizeRuntimeTabGroups(groups: readonly TabGroup[], limit = 8) {
   return groups.slice(0, limit).map((group) => ({
@@ -479,9 +412,6 @@ function resolveNativeTabGroupId(group: TabGroup | string | null | undefined): n
   if (typeof group !== 'string' && typeof group.nativeGroupId === 'number') {
     return group.nativeGroupId
   }
-  if (typeof group !== 'string' && group.tabIds.length === 0 && isProjectFolderTabGroup(group)) {
-    return null
-  }
   return nativeIdFromTabGroupId(typeof group === 'string' ? group : group.id)
 }
 
@@ -507,12 +437,23 @@ function createNativeTabGroupForExistingGroup(
       collapsed: group.collapsed,
       ...nativeTabGroupTitleProperties(group),
       ...(color ? { color } : {}),
-      metadata: nativeMetadataForGroup({ ...group, tabIds: [...tabIds] }),
     })
     return nativeGroupId > 0 ? nativeGroupId : null
   } catch (error) {
     console.warn('[browser-shell] failed to create native tab group', error)
     return null
+  }
+}
+
+function deleteNativeTabGroupForGroup(group: TabGroup | string | null | undefined): boolean {
+  const nativeGroupId = resolveNativeTabGroupId(group)
+  if (nativeGroupId === null || nativeGroupId <= 0) return false
+  try {
+    getWebContentsNamespace().deleteTabGroup(nativeGroupId)
+    return true
+  } catch (error) {
+    console.warn('[browser-shell] failed to delete native tab group', error)
+    return false
   }
 }
 
@@ -1207,11 +1148,6 @@ function resolvePersistedSnapshotLoadUrls(
 function writeLocalTabGroupsSnapshot(snapshot: PersistedTabGroupsSnapshot): void {
   if (typeof window === 'undefined') return
   try {
-    // #region DEBUG
-    logTabRestoreDebug('H1', 'snapshot:write-local', {
-      snapshot: summarizePersistedSnapshotForRestoreDebug(snapshot),
-    })
-    // #endregion DEBUG
     window.localStorage.setItem(TAB_GROUPS_STORAGE_KEY, JSON.stringify(snapshot))
   } catch (error) {
     console.warn('[browser-shell] failed to persist tab groups', error)
@@ -1232,23 +1168,11 @@ async function loadPersistedTabGroupsSnapshot(
   }
 
   const initialSnapshot = consumeInitialTabSessionSnapshot()
-  // #region DEBUG
-  logTabRestoreDebug('H1', 'snapshot:load:candidate-initial', {
-    accepted: hasRestorablePersistedSnapshot(initialSnapshot),
-    snapshot: summarizePersistedSnapshotForRestoreDebug(initialSnapshot),
-  })
-  // #endregion DEBUG
   if (hasRestorablePersistedSnapshot(initialSnapshot)) {
     return { snapshot: initialSnapshot, consumedExplicitRestoreSnapshot: false }
   }
 
   const explicitSnapshot = parsePersistedSnapshotValue(explicitRestoreSnapshot)
-  // #region DEBUG
-  logTabRestoreDebug('H1', 'snapshot:load:candidate-explicit', {
-    accepted: hasRestorablePersistedSnapshot(explicitSnapshot),
-    snapshot: summarizePersistedSnapshotForRestoreDebug(explicitSnapshot),
-  })
-  // #endregion DEBUG
   if (hasRestorablePersistedSnapshot(explicitSnapshot)) {
     return { snapshot: explicitSnapshot, consumedExplicitRestoreSnapshot: true }
   }
@@ -1256,12 +1180,6 @@ async function loadPersistedTabGroupsSnapshot(
   if (typeof window.browserShell?.loadTabSession === 'function') {
     try {
       const snapshot = parsePersistedSnapshotValue(await window.browserShell.loadTabSession())
-      // #region DEBUG
-      logTabRestoreDebug('H1', 'snapshot:load:candidate-browser-shell', {
-        accepted: hasRestorablePersistedSnapshot(snapshot),
-        snapshot: summarizePersistedSnapshotForRestoreDebug(snapshot),
-      })
-      // #endregion DEBUG
       if (hasRestorablePersistedSnapshot(snapshot)) {
         return { snapshot, consumedExplicitRestoreSnapshot: false }
       }
@@ -1277,13 +1195,6 @@ async function loadPersistedTabGroupsSnapshot(
     rawSnapshot = null
   }
   const snapshot = parseTabGroupsSnapshot(rawSnapshot)
-  // #region DEBUG
-  logTabRestoreDebug('H1', 'snapshot:load:candidate-local-storage', {
-    accepted: hasRestorablePersistedSnapshot(snapshot),
-    rawLength: rawSnapshot?.length ?? 0,
-    snapshot: summarizePersistedSnapshotForRestoreDebug(snapshot),
-  })
-  // #endregion DEBUG
   if (hasRestorablePersistedSnapshot(snapshot) && typeof window.browserShell?.saveTabSession === 'function') {
     void savePersistedTabGroupsSnapshot(snapshot).catch((error) => {
       console.warn('[browser-shell] failed to migrate tab session snapshot', error)
@@ -1294,21 +1205,9 @@ async function loadPersistedTabGroupsSnapshot(
 
 async function savePersistedTabGroupsSnapshot(snapshot: PersistedTabGroupsSnapshot): Promise<boolean> {
   if (typeof window === 'undefined') return false
-  // #region DEBUG
-  logTabRestoreDebug('H1', 'snapshot:save:start', {
-    snapshot: summarizePersistedSnapshotForRestoreDebug(snapshot),
-    usesBrowserShellSave: typeof window.browserShell?.saveTabSession === 'function',
-  })
-  // #endregion DEBUG
   if (typeof window.browserShell?.saveTabSession === 'function') {
     try {
       const ok = await window.browserShell.saveTabSession(snapshot)
-      // #region DEBUG
-      logTabRestoreDebug('H1', 'snapshot:save:browser-shell-result', {
-        ok,
-        snapshot: summarizePersistedSnapshotForRestoreDebug(snapshot),
-      })
-      // #endregion DEBUG
       return ok
     } catch (error) {
       console.warn('[browser-shell] failed to persist tab session snapshot', error)
@@ -2371,57 +2270,47 @@ export function useContentViewRuntime(options: {
     (groupId: string, newIndex: number, options: ReorderTabGroupOptions = {}) => {
       const group = tabGroups.find((candidate) => candidate.id === groupId)
       if (!group) {
-        // #region DEBUG
-        logSidebarEmptyGroupReorderDebug('H3', 'runtime:reorder-tab-group:missing-group', {
-          groupId,
-          newIndex,
-          tabGroups: summarizeRuntimeTabGroupsDetailed(tabGroups),
-        })
-        // #endregion DEBUG
         return
       }
       const liveTabIds = manager.list().map((handle) => handle.id)
       const groupTabIds = liveTabIds.filter((tabId) => group.tabIds.includes(tabId))
       if (groupTabIds.length === 0) {
+        const nativeGroupId = resolveNativeTabGroupId(group)
         if (
           isProjectFolderTabGroup(group) &&
           typeof options.normalGroupOrderIndex === 'number'
         ) {
           const nextOrderIndex = Math.max(0, Math.floor(options.normalGroupOrderIndex))
+          if (nativeGroupId !== null) {
+            try {
+              getWebContentsNamespace().moveTabGroup(nativeGroupId, newIndex)
+              const nativeGroupModel = {
+                ...group,
+                emptyGroupOrderIndex: nextOrderIndex,
+                nativeGroupId,
+              }
+              delete nativeGroupModel.pinned
+              getWebContentsNamespace().updateTabGroup(nativeGroupId, {
+                ...nativeTabGroupTitleProperties(nativeGroupModel),
+              })
+            } catch (error) {
+              console.warn('[browser-shell] failed to move empty native tab group', error)
+            }
+          }
           setTabGroups((prev) => {
             const nextGroups = prev.map((candidate) => {
               if (candidate.id !== groupId) return candidate
               const nextGroup = {
                 ...candidate,
                 emptyGroupOrderIndex: nextOrderIndex,
+                ...(nativeGroupId !== null ? { nativeGroupId } : {}),
               }
               delete nextGroup.pinned
               return nextGroup
             })
-            // #region DEBUG
-            logSidebarEmptyGroupReorderDebug('H3', 'runtime:reorder-tab-group:empty-normal-folder-model-reorder', {
-              group: {
-                collapsed: group.collapsed,
-                id: group.id,
-                kind: group.kind ?? null,
-                managed: group.managed ?? false,
-                name: group.name,
-                nativeGroupId: group.nativeGroupId ?? null,
-                pinned: group.pinned ?? false,
-                projectId: group.projectId ?? null,
-                tabIds: group.tabIds,
-              },
-              groupId,
-              liveTabIds,
-              newIndex,
-              nextOrderIndex,
-              nextTabGroups: summarizeRuntimeTabGroupsDetailed(nextGroups),
-              options,
-              previousTabGroups: summarizeRuntimeTabGroupsDetailed(prev),
-            })
-            // #endregion DEBUG
             return nextGroups
           })
+          syncTabs()
           return
         }
         if (
@@ -2429,54 +2318,54 @@ export function useContentViewRuntime(options: {
           isProjectFolderTabGroup(group) &&
           typeof options.pinnedGroupIndex === 'number'
         ) {
+          if (nativeGroupId !== null) {
+            try {
+              getWebContentsNamespace().moveTabGroup(nativeGroupId, newIndex)
+              getWebContentsNamespace().updateTabGroup(nativeGroupId, {
+                ...nativeTabGroupTitleProperties({ ...group, nativeGroupId }),
+              })
+            } catch (error) {
+              console.warn('[browser-shell] failed to move empty native tab group', error)
+            }
+          }
           setTabGroups((prev) => {
             const nextGroups = reorderPinnedTabGroupOrder(prev, groupId, options.pinnedGroupIndex ?? 0)
-            // #region DEBUG
-            logSidebarEmptyGroupReorderDebug('H3', 'runtime:reorder-tab-group:empty-pinned-folder-model-reorder', {
-              group: {
-                collapsed: group.collapsed,
-                id: group.id,
-                kind: group.kind ?? null,
-                managed: group.managed ?? false,
-                name: group.name,
-                nativeGroupId: group.nativeGroupId ?? null,
-                pinned: group.pinned ?? false,
-                projectId: group.projectId ?? null,
-                tabIds: group.tabIds,
-              },
-              groupId,
-              liveTabIds,
-              newIndex,
-              nextTabGroups: summarizeRuntimeTabGroupsDetailed(nextGroups),
-              options,
-              previousTabGroups: summarizeRuntimeTabGroupsDetailed(prev),
-            })
-            // #endregion DEBUG
             return nextGroups
           })
+          syncTabs()
           return
         }
-        // #region DEBUG
-        logSidebarEmptyGroupReorderDebug('H3', 'runtime:reorder-tab-group:empty-group-skip', {
-          group: {
-            collapsed: group.collapsed,
-            id: group.id,
-            kind: group.kind ?? null,
-            managed: group.managed ?? false,
-            name: group.name,
-            nativeGroupId: group.nativeGroupId ?? null,
-            pinned: group.pinned ?? false,
-            projectId: group.projectId ?? null,
-            tabIds: group.tabIds,
-          },
-          groupId,
-          isProjectFolder: isProjectFolderTabGroup(group),
-          liveTabIds,
-          newIndex,
-          options,
-          tabGroups: summarizeRuntimeTabGroupsDetailed(tabGroups),
-        })
-        // #endregion DEBUG
+        if (!group.pinned && nativeGroupId !== null) {
+          try {
+            const movedGroup = getWebContentsNamespace().moveTabGroup(nativeGroupId, newIndex)
+            const nextOrderIndex = typeof movedGroup.index === 'number'
+              ? movedGroup.index
+              : Math.max(0, Math.floor(options.normalGroupOrderIndex ?? newIndex))
+            const nativeGroupModel = {
+              ...group,
+              emptyGroupOrderIndex: nextOrderIndex,
+              nativeGroupId,
+            }
+            delete nativeGroupModel.pinned
+            getWebContentsNamespace().updateTabGroup(nativeGroupId, {
+              ...nativeTabGroupTitleProperties(nativeGroupModel),
+            })
+            setTabGroups((prev) => prev.map((candidate) => {
+              if (candidate.id !== groupId) return candidate
+              const nextGroup = {
+                ...candidate,
+                emptyGroupOrderIndex: nextOrderIndex,
+                nativeGroupId,
+              }
+              delete nextGroup.pinned
+              return nextGroup
+            }))
+            syncTabs()
+            return
+          } catch (error) {
+            console.warn('[browser-shell] failed to move empty native tab group', error)
+          }
+        }
         return
       }
       const nextOrder = moveTabIdBlockInOrder(liveTabIds, groupTabIds, newIndex)
@@ -2536,22 +2425,6 @@ export function useContentViewRuntime(options: {
         const nextGroups = shouldReorderPinnedProjectGroupModel
           ? reorderPinnedTabGroupOrder(prunedGroups, groupId, options.pinnedGroupIndex ?? 0)
           : prunedGroups
-        // #region DEBUG
-        if (isProjectFolderTabGroup(group) || group.tabIds.length === 0) {
-          logSidebarEmptyGroupReorderDebug('H4', 'runtime:reorder-tab-group:state-pruned', {
-            groupId,
-            groupTabIds,
-            liveTabIds,
-            newIndex,
-            nextOrder,
-            options,
-            prunedTabGroups: summarizeRuntimeTabGroupsDetailed(prunedGroups),
-            reorderedPinnedProjectGroupModel: shouldReorderPinnedProjectGroupModel,
-            nextTabGroups: summarizeRuntimeTabGroupsDetailed(nextGroups),
-            previousTabGroups: summarizeRuntimeTabGroupsDetailed(prev),
-          })
-        }
-        // #endregion DEBUG
         return nextGroups
       })
       syncTabs()
@@ -2910,13 +2783,6 @@ export function useContentViewRuntime(options: {
       const explicitSnapshot = rawExplicitSnapshot
         ? resolvePersistedSnapshotLoadUrls(rawExplicitSnapshot)
         : null
-      // #region DEBUG
-      logTabRestoreDebug('H1', 'restore:adopt-native-handles:snapshot-selected', {
-        rawSnapshot: summarizePersistedSnapshotForRestoreDebug(rawExplicitSnapshot),
-        resolvedSnapshot: summarizePersistedSnapshotForRestoreDebug(explicitSnapshot),
-        source: initialSnapshot ? 'initial-native-session' : explicitSnapshot ? 'restore-prop' : 'none',
-      })
-      // #endregion DEBUG
       const explicitActiveIndex = explicitSnapshot?.tabs.findIndex((tab) => tab.id === explicitSnapshot.activeTabId) ?? 0
       const normalizedExplicitActiveIndex = explicitActiveIndex >= 0 ? explicitActiveIndex : 0
       logSidebarDragDebug('restore:adopt-native-handles:start', {
@@ -2965,12 +2831,6 @@ export function useContentViewRuntime(options: {
         )
         return chat ? { tabId, chat } : { tabId }
       })
-      // #region DEBUG
-      logTabRestoreDebug('H3', 'restore:adopt-native-handles:chat-entries', {
-        entries: summarizeChatRestoreEntriesForDebug(restoredChatEntries),
-        restoredIds: summarizeRuntimeTabIds(restoredIds),
-      })
-      // #endregion DEBUG
       onRestoredTabSnapshotEntries?.(restoredChatEntries)
       const nativeHighlightedActiveId =
         nativeWindowHandles.find((handle) => (handle as BrowserWebContentsHandle).highlighted)?.id ??
@@ -3006,19 +2866,7 @@ export function useContentViewRuntime(options: {
       setPinnedTabIds(restoredPinnedTabIds)
       if (explicitSnapshot?.tabs.length && explicitSnapshot.groups.length > 0) {
         const restoredGroupsFromSnapshot = restoreTabGroupsFromSnapshot(explicitSnapshot, restoredIds)
-        // #region DEBUG
-        logTabRestoreDebug('H1', 'restore:adopt-native-handles:groups-from-snapshot', {
-          restoredGroupsFromSnapshot: summarizeRuntimeTabGroupsDetailed(restoredGroupsFromSnapshot),
-          snapshot: summarizePersistedSnapshotForRestoreDebug(explicitSnapshot),
-        })
-        // #endregion DEBUG
         const restoredGroups = restoreNativeTabGroupModels(restoredGroupsFromSnapshot)
-        // #region DEBUG
-        logTabRestoreDebug('H2', 'restore:adopt-native-handles:groups-after-native-model-restore', {
-          restoredGroups: summarizeRuntimeTabGroupsDetailed(restoredGroups),
-          restoredGroupsFromSnapshot: summarizeRuntimeTabGroupsDetailed(restoredGroupsFromSnapshot),
-        })
-        // #endregion DEBUG
         logSidebarDragDebug('restore:adopt-native-handles:explicit-groups', {
           restoredActiveId,
           restoredGroups: summarizeRuntimeTabGroups(restoredGroups),
@@ -3037,15 +2885,6 @@ export function useContentViewRuntime(options: {
           const nativeNext = nativeGroups.length > 0
             ? buildTabGroupsFromNativeSnapshots(nativeSnapshots, nativeGroups, prev)
             : pruneTabGroups(prev, restoredIds)
-          // #region DEBUG
-          logTabRestoreDebug('H2', 'restore:adopt-native-handles:native-group-reconcile', {
-            nativeGroupCount: nativeGroups.length,
-            nativeGroups,
-            nativeNextGroups: summarizeRuntimeTabGroupsDetailed(nativeNext),
-            previousGroups: summarizeRuntimeTabGroupsDetailed(prev),
-            restoredIds: summarizeRuntimeTabIds(restoredIds),
-          })
-          // #endregion DEBUG
           logSidebarDragDebug('restore:adopt-native-handles:native-groups', {
             nativeGroupCount: nativeGroups.length,
             nativeNextGroups: summarizeRuntimeTabGroups(nativeNext),
@@ -3078,33 +2917,13 @@ export function useContentViewRuntime(options: {
         restoreInFlightRef.current = false
         if (manager.size() > 0) return
         const snapshot = result.snapshot
-        // #region DEBUG
-        logTabRestoreDebug('H1', 'restore:load-persisted:result', {
-          consumedExplicitRestoreSnapshot: result.consumedExplicitRestoreSnapshot,
-          snapshot: summarizePersistedSnapshotForRestoreDebug(snapshot),
-        })
-        // #endregion DEBUG
         if (!snapshot?.tabs.length) {
           const restoredGroups = snapshot
             ? restoreTabGroupsFromSnapshot(snapshot, [])
             : []
-          // #region DEBUG
-          logTabRestoreDebug('H1', 'restore:load-persisted:no-tabs-open-initial', {
-            initialUrl,
-            restoredGroups: summarizeRuntimeTabGroupsDetailed(restoredGroups),
-            snapshot: summarizePersistedSnapshotForRestoreDebug(snapshot),
-          })
-          // #endregion DEBUG
           if (restoredGroups.length > 0) {
             setTabGroups((prev) => {
               const nextGroups = pruneTabGroups([...prev, ...restoredGroups], [])
-              // #region DEBUG
-              logTabRestoreDebug('H2', 'restore:load-persisted:set-empty-groups', {
-                nextGroups: summarizeRuntimeTabGroupsDetailed(nextGroups),
-                previous: summarizeRuntimeTabGroupsDetailed(prev),
-                restoredGroups: summarizeRuntimeTabGroupsDetailed(restoredGroups),
-              })
-              // #endregion DEBUG
               return areTabGroupsEqual(prev, nextGroups) ? prev : nextGroups
             })
           }
@@ -3125,14 +2944,6 @@ export function useContentViewRuntime(options: {
           preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
           maxTabs: snapshot.tabs.length,
         })
-        // #region DEBUG
-        logTabRestoreDebug('H1', 'restore:load-persisted:native-restore-result', {
-          errors: restored.errors,
-          groupIdMap: restored.groupIdMap,
-          handleIds: summarizeRuntimeTabIds(restored.handles.map((handle) => handle.id)),
-          snapshot: summarizePersistedSnapshotForRestoreDebug(snapshot),
-        })
-        // #endregion DEBUG
         if (restored.handles.length === 0) {
           throw new Error('[browser-shell] native window session restore returned no handles')
         }
@@ -3161,12 +2972,6 @@ export function useContentViewRuntime(options: {
           const chat = chatRestoreMetadataFromNativeMetadata(snapshot.tabs[index]?.metadata)
           return chat ? { tabId, chat } : { tabId }
         })
-        // #region DEBUG
-        logTabRestoreDebug('H3', 'restore:load-persisted:chat-entries', {
-          entries: summarizeChatRestoreEntriesForDebug(restoredChatEntries),
-          restoredIds: summarizeRuntimeTabIds(restoredIds),
-        })
-        // #endregion DEBUG
         onRestoredTabSnapshotEntries?.(restoredChatEntries)
         const restoredActiveId =
           restored.active?.id ??
@@ -3196,13 +3001,6 @@ export function useContentViewRuntime(options: {
               }
             : group
         })
-        // #region DEBUG
-        logTabRestoreDebug('H2', 'restore:load-persisted:set-groups', {
-          restoredGroups: summarizeRuntimeTabGroupsDetailed(restoredGroups),
-          restoredGroupsWithNativeIds: summarizeRuntimeTabGroupsDetailed(restoredGroupsWithNativeIds),
-          snapshot: summarizePersistedSnapshotForRestoreDebug(snapshot),
-        })
-        // #endregion DEBUG
         setTabGroups(restoredGroupsWithNativeIds)
         setTabSlots(cloneTabSlotsState(restored.layout as TabSlotsState))
         if (result.consumedExplicitRestoreSnapshot) {
@@ -3797,17 +3595,6 @@ export function useContentViewRuntime(options: {
         ? buildTabGroupsFromNativeSnapshots(nativeSnapshots, nativeGroups, prev)
         : pruneTabGroups(prev, reconciledIds)
       const next = mergeNativeAndProductTabGroups(prev, nativeNext, reconciledIds)
-      // #region DEBUG
-      logTabRestoreDebug('H2', 'native-window-reconcile:groups', {
-        changed: !areTabGroupsEqual(prev, next),
-        nativeGroupCount: nativeGroups.length,
-        nativeGroups,
-        nativeNext: summarizeRuntimeTabGroupsDetailed(nativeNext),
-        next: summarizeRuntimeTabGroupsDetailed(next),
-        previous: summarizeRuntimeTabGroupsDetailed(prev),
-        reconciledIds: summarizeRuntimeTabIds(reconciledIds),
-      })
-      // #endregion DEBUG
       return areTabGroupsEqual(prev, next) ? prev : next
     })
     syncTabs({}, nextActiveId)
@@ -3905,17 +3692,6 @@ export function useContentViewRuntime(options: {
         ? buildTabGroupsFromNativeSnapshots(browser.tabs, nativeGroups, prev)
         : pruneTabGroups(prev, orderedTabIds)
       const next = mergeNativeAndProductTabGroups(prev, nativeNext, orderedTabIds)
-      // #region DEBUG
-      logTabRestoreDebug('H2', 'browser-tabs-effect:groups', {
-        changed: !areTabGroupsEqual(prev, next),
-        nativeGroupCount: nativeGroups.length,
-        nativeGroups,
-        nativeNext: summarizeRuntimeTabGroupsDetailed(nativeNext),
-        next: summarizeRuntimeTabGroupsDetailed(next),
-        orderedTabIds,
-        previous: summarizeRuntimeTabGroupsDetailed(prev),
-      })
-      // #endregion DEBUG
       if (!areTabGroupsEqual(prev, next)) {
         logSidebarDragDebugAlways('runtime:tab-groups-reconcile', {
           nativeGroupCount: nativeGroups.length,
@@ -3981,23 +3757,6 @@ export function useContentViewRuntime(options: {
         layout: nativeLayout,
       },
     )
-    // #region DEBUG
-    logTabRestoreDebug('H1', 'snapshot:save-current:prepared', {
-      activeTabId,
-      browserTabs: tabsForSnapshot.map((tab) => ({
-        chatConversationId: chatRestoreByTabId.get(tab.tabId)?.conversationId ?? null,
-        chatProjectPath: chatRestoreByTabId.get(tab.tabId)?.projectPath ?? null,
-        chatWorkspaceKind: chatRestoreByTabId.get(tab.tabId)?.workspaceKind ?? null,
-        groupId: groupIdForTab(tabGroups, tab.tabId),
-        pinned: tab.pinned,
-        tabId: tab.tabId,
-        url: tab.url,
-      })),
-      currentGroups: summarizeRuntimeTabGroupsDetailed(tabGroups),
-      excludedTabIds: Array.from(agentTabsOwnershipStore.ownedTabIds()),
-      snapshot: summarizePersistedSnapshotForRestoreDebug(snapshot),
-    })
-    // #endregion DEBUG
     return savePersistedTabGroupsSnapshot(snapshot)
   }, [activeTabId, browser.ready, browser.tabs, getActiveWebContents, getTabChatRestoreMetadata, offTheRecord, tabGroups])
 
@@ -4585,23 +4344,10 @@ export function useContentViewRuntime(options: {
 
   const restoreTabSessionSnapshot = React.useCallback(
     async (snapshot: PersistedTabGroupsSnapshot): Promise<number[]> => {
-      // #region DEBUG
-      logTabRestoreDebug('H1', 'restore-tab-session-snapshot:start', {
-        snapshot: summarizePersistedSnapshotForRestoreDebug(snapshot),
-      })
-      // #endregion DEBUG
       if (snapshot.tabs.length === 0) {
         const restoredGroups = restoreTabGroupsFromSnapshot(snapshot, [])
         setTabGroups((prev) => {
           const nextGroups = pruneTabGroups([...prev, ...restoredGroups], manager.list().map((handle) => handle.id))
-          // #region DEBUG
-          logTabRestoreDebug('H2', 'restore-tab-session-snapshot:set-empty-groups', {
-            nextGroups: summarizeRuntimeTabGroupsDetailed(nextGroups),
-            previous: summarizeRuntimeTabGroupsDetailed(prev),
-            restoredGroups: summarizeRuntimeTabGroupsDetailed(restoredGroups),
-            snapshot: summarizePersistedSnapshotForRestoreDebug(snapshot),
-          })
-          // #endregion DEBUG
           return areTabGroupsEqual(prev, nextGroups) ? prev : nextGroups
         })
         return []
@@ -4619,14 +4365,6 @@ export function useContentViewRuntime(options: {
         preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
         maxTabs: snapshot.tabs.length,
       })
-      // #region DEBUG
-      logTabRestoreDebug('H1', 'restore-tab-session-snapshot:native-restore-result', {
-        errors: restored.errors,
-        groupIdMap: restored.groupIdMap,
-        handleIds: summarizeRuntimeTabIds(restored.handles.map((handle) => handle.id)),
-        snapshot: summarizePersistedSnapshotForRestoreDebug(snapshot),
-      })
-      // #endregion DEBUG
       if (restored.handles.length === 0) {
         throw new Error('[browser-shell] native tab session restore returned no handles')
       }
@@ -4680,15 +4418,6 @@ export function useContentViewRuntime(options: {
             : group
         })
         const pruned = pruneTabGroups([...prev, ...nextGroups], manager.list().map((handle) => handle.id))
-        // #region DEBUG
-        logTabRestoreDebug('H2', 'restore-tab-session-snapshot:set-groups', {
-          nextGroups: summarizeRuntimeTabGroupsDetailed(nextGroups),
-          previous: summarizeRuntimeTabGroupsDetailed(prev),
-          pruned: summarizeRuntimeTabGroupsDetailed(pruned),
-          restoredGroups: summarizeRuntimeTabGroupsDetailed(restoredGroups),
-          snapshot: summarizePersistedSnapshotForRestoreDebug(snapshot),
-        })
-        // #endregion DEBUG
         return pruned
       })
       setTabSlots(cloneTabSlotsState(restored.layout as TabSlotsState))
@@ -5652,10 +5381,12 @@ export function useContentViewRuntime(options: {
       return
     }
 
-    try {
-      getWebContentsNamespace().ungroupTabs(group.tabIds)
-    } catch (error) {
-      console.warn('[browser-shell] failed to ungroup native tab group', error)
+    if (!deleteNativeTabGroupForGroup(group)) {
+      try {
+        getWebContentsNamespace().ungroupTabs(group.tabIds)
+      } catch (error) {
+        console.warn('[browser-shell] failed to ungroup native tab group', error)
+      }
     }
     setTabGroups((prev) => deleteTabGroupModel(prev, groupId))
     setEditingTabGroupId((current) => (current === groupId ? null : current))
@@ -5870,6 +5601,7 @@ export function useContentViewRuntime(options: {
     const allHandles = manager.list()
     const handlesToClose = allHandles.filter((handle) => closingTabIds.has(handle.id))
     if (handlesToClose.length === 0) {
+      deleteNativeTabGroupForGroup(group)
       setTabGroups((prev) => deleteTabGroupModel(prev, groupId))
       setEditingTabGroupId((current) => (current === groupId ? null : current))
       return
@@ -5912,6 +5644,7 @@ export function useContentViewRuntime(options: {
         console.warn('[browser-shell] failed to record recently closed tab group', error)
       }
     }
+    deleteNativeTabGroupForGroup(group)
     if (nextActiveTabId === null) {
       syncTabs({}, null)
       window.close()

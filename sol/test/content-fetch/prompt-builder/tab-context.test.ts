@@ -89,6 +89,50 @@ test('preparePiPrompt emits an [Other Browser Tabs Available] block when non-vis
   assert.match(text, /Issues \(https:\/\/issues\.example\.com\)/)
 })
 
+test('preparePiPrompt summarizes and truncates internal diff tab URLs in browser context', async () => {
+  const longTurnFiles = encodeURIComponent(JSON.stringify([
+    {
+      path: 'sol/src/renderer/assets/brand/logomark-blue.svg',
+      additions: 0,
+      deletions: 0,
+      displayDiffContent: '+ hidden prompt payload',
+      diffContent: 'diff --git a/secret b/secret',
+    },
+  ]))
+  const turnDiffUrl = `sol://diffs/?projectPath=${encodeURIComponent('/Users/dev/Desktop/inspector-root/inspector')}&projectLabel=inspector&turnId=turn-2f109bbf-5e30-47de-b50d-5ab0201ffd19&turnFiles=${longTurnFiles}`
+  const branchDiffUrl = `sol://diffs/?projectPath=${encodeURIComponent('/tmp/agentPasswordAutofill')}&projectLabel=agentPasswordAutofill&mode=branch&baseBranch=main`
+  const stagedDiffUrl = `sol://diffs/?projectPath=${encodeURIComponent('/tmp/inspector')}&projectLabel=inspector&mode=staged`
+  const unstagedDiffUrl = `sol://diffs/?projectPath=${encodeURIComponent('/tmp/inspector')}&projectLabel=inspector&mode=unstaged`
+  const request: BrowserShellChatStartRequest = {
+    ...BASE_REQUEST,
+    context: {
+      ...BASE_REQUEST.context,
+      openBrowserTabs: [
+        { tabId: '105', title: 'chrome-extension://extension/pages/diffs/index.html', url: turnDiffUrl },
+        { tabId: '106', title: 'Branch Diff', url: branchDiffUrl },
+        { tabId: '107', title: 'Staged Diff', url: stagedDiffUrl },
+        { tabId: '108', title: 'Unstaged Diff', url: unstagedDiffUrl },
+      ],
+    },
+  }
+
+  const prepared = await preparePiPrompt(request, '/tmp/root')
+  assert.ok(prepared)
+  const text = prepared.parts.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
+  assert.match(text, /Diffs: worktree=inspector, mode=last turn, turn=turn-2f109bbf/)
+  assert.match(text, /\[truncated\]/)
+  assert.doesNotMatch(text, /hidden prompt payload/)
+  assert.doesNotMatch(text, /logomark-blue\.svg/)
+  assert.doesNotMatch(text, /chrome-extension:\/\/extension\/pages\/diffs\/index\.html/)
+  assert.match(text, /Diffs: worktree=agentPasswordAutofill, mode=branch, branch=main/)
+  assert.match(text, /Diffs: worktree=inspector, mode=staged/)
+  assert.match(text, /Diffs: worktree=inspector, mode=unstaged/)
+  assert.match(text, /\[tabId: 105\]/)
+  assert.match(text, /\[tabId: 106\]/)
+  assert.match(text, /\[tabId: 107\]/)
+  assert.match(text, /\[tabId: 108\]/)
+})
+
 test('preparePiPrompt prioritizes visible browser-view tabs over global open tabs', async () => {
   const request: BrowserShellChatStartRequest = {
     ...BASE_REQUEST,

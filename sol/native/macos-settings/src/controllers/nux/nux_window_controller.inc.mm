@@ -3100,7 +3100,6 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
                                                                             hoverImage:previewFrame
                                                                                 target:self
                                                                                 action:@selector(openPostcard:)];
-  letterView.toolTip = @"Click to open";
   letterView.accessibilityLabel = @"Click to open";
   return letterView;
 }
@@ -3131,7 +3130,6 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
                                                                                 target:self
                                                                                 action:@selector(openPostcard:)];
   openHint.previewView = movingCard;
-  openHint.toolTip = @"Click to open";
   openHint.accessibilityLabel = @"Click to open";
   openHint.wantsLayer = YES;
   [scene addSubview:openHint positioned:NSWindowBelow relativeTo:formPane];
@@ -3146,7 +3144,6 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
     movingCard.hoverImage = previewFrame;
     movingCard.clickTarget = self;
     movingCard.clickAction = @selector(openPostcard:);
-    movingCard.toolTip = @"Click to open";
     movingCard.accessibilityLabel = @"Click to open";
     [movingCard setPreviewOpen:NO];
     [self installWelcomeLetterWiggleAnimation:movingCard];
@@ -3185,7 +3182,6 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
     movingCard.hoverImage = previewFrame;
     movingCard.clickTarget = self;
     movingCard.clickAction = @selector(openPostcard:);
-    movingCard.toolTip = @"Click to open";
     movingCard.accessibilityLabel = @"Click to open";
     [movingCard setPreviewOpen:NO];
     [self installWelcomeLetterWiggleAnimation:movingCard];
@@ -3258,7 +3254,6 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
                                                                                 target:self
                                                                                 action:@selector(openPostcard:)];
   openHint.previewView = letterView;
-  openHint.toolTip = @"Click to open";
   openHint.accessibilityLabel = @"Click to open";
   [scene addSubview:openHint];
   [self addBottomNavigationToScene:scene];

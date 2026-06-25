@@ -7,9 +7,8 @@ import {
   TAB_TEAR_OUT_DISTANCE_PX,
 } from '@renderer/features/tabs/lib/sidebar-drag-constants'
 import {
-  resolveSidebarGroupSourceBandCrossing,
-  resolveSidebarGroupSourceBandReorder,
-  resolveSidebarGroupTargetBandReverseDirection,
+  resolveSidebarGroupAcceptedTargetReorder,
+  resolveSidebarGroupBlockTargetResolveDirection,
 } from '@renderer/features/tabs/lib/sidebar-drag-model'
 import {
   resolveSidebarPinnedGroupReorderTargetIndex,
@@ -27,9 +26,6 @@ import {
 import {
   logSidebarDragDebug,
   logSidebarDragDebugAlways,
-  // #region DEBUG
-  logSidebarEmptyGroupReorderDebug,
-  // #endregion DEBUG
 } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import { recordSidebarDragPerformanceCounter } from '@renderer/features/tabs/lib/sidebar-drag-performance'
 import type {
@@ -54,16 +50,16 @@ function debugRect(rect: DOMRect | null | undefined) {
     : null
 }
 
-function resolveGroupBlockTargetDirection(input: {
+function resolvePinnedGroupTargetDirection(input: {
   dragDirection: 'down' | 'up'
   lastTargetIndex: number | null
-  sourceOrderIndex: number | null
+  sourcePinnedGroupIndex: number | null
 }): 'down' | 'up' {
-  if (input.lastTargetIndex === null || input.sourceOrderIndex === null) {
+  if (input.lastTargetIndex === null || input.sourcePinnedGroupIndex === null) {
     return input.dragDirection
   }
-  if (input.lastTargetIndex < input.sourceOrderIndex) return 'up'
-  if (input.lastTargetIndex > input.sourceOrderIndex) return 'down'
+  if (input.lastTargetIndex < input.sourcePinnedGroupIndex) return 'up'
+  if (input.lastTargetIndex > input.sourcePinnedGroupIndex) return 'down'
   return input.dragDirection
 }
 
@@ -99,9 +95,10 @@ function readGroupPlacementProjectionTargetIndex(
     : projection.targetGroupIndex
 }
 
-function clearGroupNormalSourceBandHysteresis(session: SidebarGroupDragSession) {
-  session.normalSourceBandAcceptedClientY = null
-  session.normalSourceBandOriginTargetIndex = null
+function clearGroupNormalAcceptedTargetHysteresis(session: SidebarGroupDragSession) {
+  session.normalAcceptedTargetClientY = null
+  session.normalAcceptedTargetIndex = null
+  session.normalAcceptedTargetResolveDirection = null
 }
 
 function updateGroupPlacementProjection(
@@ -111,13 +108,13 @@ function updateGroupPlacementProjection(
   session.placementProjection = projection
   session.lastTargetIndex = readGroupPlacementProjectionTargetIndex(projection)
   if (!projection) {
-    clearGroupNormalSourceBandHysteresis(session)
+    clearGroupNormalAcceptedTargetHysteresis(session)
     return
   }
   if (projection.section === 'normal') {
     session.lastNormalTargetIndex = projection.targetOrderIndex
   } else {
-    clearGroupNormalSourceBandHysteresis(session)
+    clearGroupNormalAcceptedTargetHysteresis(session)
     session.lastPinnedGroupTargetIndex = projection.targetGroupIndex
   }
 }
@@ -370,10 +367,10 @@ export function handleSidebarGroupPointerMove(
       .findIndex((candidate) => candidate.id === groupDrag.groupId)
     const pinnedGroupTargetResolveDirection = group.pinned
       ? dragDirection
-      : resolveGroupBlockTargetDirection({
+      : resolvePinnedGroupTargetDirection({
           dragDirection,
           lastTargetIndex: groupDrag.lastPinnedGroupTargetIndex,
-          sourceOrderIndex: sourcePinnedGroupIndex >= 0 ? sourcePinnedGroupIndex : null,
+          sourcePinnedGroupIndex: sourcePinnedGroupIndex >= 0 ? sourcePinnedGroupIndex : null,
         })
     const pinnedGroupTargetIndex = !group.pinned
       ? resolveSidebarPinnedGroupReorderTargetIndex({
@@ -640,39 +637,17 @@ export function handleSidebarGroupPointerMove(
             top: draggedTop,
       }
       const draggedItemId = `group:${groupDrag.groupId}`
-      const sourceBandMode = groupDrag.lastNormalTargetIndex === null ? 'source' : 'target'
-      const sourceBandCrossing = sourceBandMode === 'source'
-        ? resolveSidebarGroupSourceBandCrossing({
-            originTargetIndex: groupDrag.normalSourceBandOriginTargetIndex,
-            sourceOrderIndex: groupDrag.sourceOrderIndex,
-          })
-        : null
-      if (
-        sourceBandCrossing &&
-        dragDirection !== sourceBandCrossing.crossingPointerDirection
-      ) {
-        clearGroupNormalSourceBandHysteresis(groupDrag)
-      }
-      const activeSourceBandCrossing = sourceBandMode === 'source'
-        ? resolveSidebarGroupSourceBandCrossing({
-            originTargetIndex: groupDrag.normalSourceBandOriginTargetIndex,
-            sourceOrderIndex: groupDrag.sourceOrderIndex,
-          })
-        : null
-      const sourceBandTargetReverseDirection = sourceBandMode === 'target'
-        ? resolveSidebarGroupTargetBandReverseDirection({
-            dragDirection,
-            originTargetIndex: groupDrag.normalSourceBandOriginTargetIndex,
-            sourceOrderIndex: groupDrag.sourceOrderIndex,
-          })
-        : null
-      const targetResolveDirection = activeSourceBandCrossing?.targetResolveDirection
-        ?? sourceBandTargetReverseDirection
-        ?? resolveGroupBlockTargetDirection({
-          dragDirection,
-          lastTargetIndex: groupDrag.lastNormalTargetIndex,
-          sourceOrderIndex: groupDrag.sourceOrderIndex,
-        })
+      const acceptedTargetIndex =
+        groupDrag.normalAcceptedTargetIndex ??
+        groupDrag.lastNormalTargetIndex ??
+        groupDrag.sourceOrderIndex
+      const acceptedTargetResolveDirection = groupDrag.normalAcceptedTargetResolveDirection
+      const targetResolveDirection = resolveSidebarGroupBlockTargetResolveDirection({
+        acceptedTargetIndex,
+        acceptedTargetResolveDirection,
+        dragDirection,
+        sourceOrderIndex: groupDrag.sourceOrderIndex,
+      })
       const blockTargetResolution = computeSidebarBlockTargetIndex(
         draggedBounds,
         draggedItemId,
@@ -687,62 +662,21 @@ export function handleSidebarGroupPointerMove(
       )
       const rawTargetIndex = blockTargetResolution.targetIndex
       const rawPreviewTargetIndex = rawTargetIndex === groupDrag.sourceOrderIndex ? null : rawTargetIndex
-      const sourceBandHysteresis = resolveSidebarGroupSourceBandReorder({
-        acceptedClientY: groupDrag.normalSourceBandAcceptedClientY,
-        draggedTabCount: groupDrag.draggedOrderSize,
-        maxTargetOrderIndex: groupDrag.normalBlockMaxTargetOrderIndex,
-        mode: sourceBandMode,
-        originTargetIndex: groupDrag.normalSourceBandOriginTargetIndex,
-        // Group reverse hysteresis follows the same edge/order coordinate
-        // that resolved the target, independent of where the header was grabbed.
+      const acceptedTargetHysteresis = resolveSidebarGroupAcceptedTargetReorder({
+        acceptedClientY: groupDrag.normalAcceptedTargetClientY,
+        acceptedTargetIndex,
+        acceptedTargetResolveDirection,
+        candidateTargetIndex: rawTargetIndex,
         pointerClientY: blockTargetResolution.draggedComparisonClientY,
-        rawPreviewTargetIndex,
-        reverseReleaseMode: groupDrag.draggedReverseReleaseMode,
         reverseHysteresisPx: TAB_REORDER_REVERSE_HYSTERESIS_PX,
         sourceOrderIndex: groupDrag.sourceOrderIndex,
       })
-      const previewTargetIndex = sourceBandHysteresis.previewTargetIndex
-      const targetIndex = previewTargetIndex ?? groupDrag.sourceOrderIndex ?? rawTargetIndex
-      const targetChanged = groupDrag.lastNormalTargetIndex !== previewTargetIndex
-      // #region DEBUG
-      if (groupDrag.draggedOrderItemKind === 'empty-folder-group') {
-        logSidebarEmptyGroupReorderDebug('H2', 'group-drag:normal-target:empty-group', {
-          dragDirection,
-          draggedBounds,
-          draggedItemId,
-          draggedOrderItemKind: groupDrag.draggedOrderItemKind,
-          draggedOrderSize: groupDrag.draggedOrderSize,
-          draggedReverseReleaseMode: groupDrag.draggedReverseReleaseMode,
-          draggedTabIds: groupDrag.draggedTabIds,
-          eventName,
-          group: {
-            collapsed: group.collapsed,
-            id: group.id,
-            kind: group.kind ?? null,
-            managed: group.managed ?? false,
-            name: group.name,
-            pinned: group.pinned ?? false,
-            projectId: group.projectId ?? null,
-            tabIds: group.tabIds,
-          },
-          lastNormalTargetIndex: groupDrag.lastNormalTargetIndex,
-          lastTargetIndex: groupDrag.lastTargetIndex,
-          normalGroupPreviewActive: groupDrag.normalGroupPreviewActive,
-          options,
-          placementProjection: groupDrag.placementProjection,
-          pointer: { clientX: event.clientX, clientY: event.clientY, pointerId: event.pointerId },
-          previewTargetIndex,
-          sourceOrderIndex: groupDrag.sourceOrderIndex,
-          targetChanged,
-          targetIndex,
-          targetResolveDirection,
-          visualOffsetY: groupDrag.visualOffsetY,
-        })
-      }
-      // #endregion DEBUG
-      if (targetChanged || options.forcePreviewUpdate) {
+      const previewTargetIndex = acceptedTargetHysteresis.previewTargetIndex
+      const targetIndex = acceptedTargetHysteresis.targetIndex
+      const targetChanged = acceptedTargetIndex !== targetIndex
+      const previewTargetChanged = groupDrag.lastNormalTargetIndex !== previewTargetIndex
+      if (targetChanged || previewTargetChanged || options.forcePreviewUpdate) {
         let usedRuntimePreview: boolean | null = null
-        const previousNormalTargetIndex = groupDrag.lastNormalTargetIndex
         const logGroupTargetChange = groupDrag.pinnedGroupPreviewActive || groupDrag.normalGroupPreviewActive
           ? logSidebarDragDebugAlways
           : logSidebarDragDebug
@@ -763,23 +697,21 @@ export function handleSidebarGroupPointerMove(
           rawPreviewTargetIndex,
           rawTargetIndex,
           sourceOrderIndex: groupDrag.sourceOrderIndex,
-          sourceBandHysteresis: {
-            acceptedClientY: groupDrag.normalSourceBandAcceptedClientY,
-            crossingPointerDirection: activeSourceBandCrossing?.crossingPointerDirection ?? null,
+          acceptedTargetHysteresis: {
+            acceptedClientY: groupDrag.normalAcceptedTargetClientY,
+            acceptedTargetIndex,
+            acceptedTargetResolveDirection,
+            candidateTargetIndex: rawTargetIndex,
             currentComparisonClientY: roundSidebarDebugNumber(blockTargetResolution.draggedComparisonClientY),
             currentLeadingEdgeClientY: roundSidebarDebugNumber(blockTargetResolution.draggedLeadingEdgeClientY),
             currentOrderMidpointClientY: roundSidebarDebugNumber(blockTargetResolution.draggedOrderMidpointClientY),
             draggedUsesOrderMidpoint: blockTargetResolution.draggedUsesOrderMidpoint,
             maxTargetOrderIndex: groupDrag.normalBlockMaxTargetOrderIndex,
-            held: sourceBandHysteresis.held,
-            mode: sourceBandMode,
-            originTargetIndex: groupDrag.normalSourceBandOriginTargetIndex,
+            held: acceptedTargetHysteresis.held,
             reverseReleaseMode: groupDrag.draggedReverseReleaseMode,
-            reverseDistancePx: sourceBandHysteresis.reverseDistancePx === null
+            reverseDistancePx: acceptedTargetHysteresis.reverseDistancePx === null
               ? null
-              : roundSidebarDebugNumber(sourceBandHysteresis.reverseDistancePx),
-            targetReverseDirection: sourceBandTargetReverseDirection,
-            targetResolveDirection: activeSourceBandCrossing?.targetResolveDirection ?? null,
+              : roundSidebarDebugNumber(acceptedTargetHysteresis.reverseDistancePx),
             thresholdPx: TAB_REORDER_REVERSE_HYSTERESIS_PX,
           },
           targetResolveDirection,
@@ -787,16 +719,14 @@ export function handleSidebarGroupPointerMove(
           visualOffsetY: groupDrag.visualOffsetY,
         })
         if (
-          targetChanged &&
-          previewTargetIndex === null &&
-          previousNormalTargetIndex !== null &&
-          groupDrag.sourceOrderIndex !== null
+          targetChanged ||
+          groupDrag.normalAcceptedTargetClientY === null ||
+          groupDrag.normalAcceptedTargetIndex === null ||
+          groupDrag.normalAcceptedTargetResolveDirection === null
         ) {
-          groupDrag.normalSourceBandAcceptedClientY = blockTargetResolution.draggedComparisonClientY
-          groupDrag.normalSourceBandOriginTargetIndex = previousNormalTargetIndex
-        } else if (targetChanged && previewTargetIndex !== null) {
-          groupDrag.normalSourceBandAcceptedClientY = blockTargetResolution.draggedComparisonClientY
-          groupDrag.normalSourceBandOriginTargetIndex = previewTargetIndex
+          groupDrag.normalAcceptedTargetClientY = blockTargetResolution.draggedComparisonClientY
+          groupDrag.normalAcceptedTargetIndex = targetIndex
+          groupDrag.normalAcceptedTargetResolveDirection = targetResolveDirection
         }
         updateGroupPlacementProjection(groupDrag, { section: 'normal', targetOrderIndex: previewTargetIndex })
         if (previewTargetIndex === null) {
@@ -843,7 +773,7 @@ export function handleSidebarGroupPointerMove(
       options: { haptic?: boolean } = {},
     ) => {
       if (groupDrag.normalGroupPreviewActive) return false
-      clearGroupNormalSourceBandHysteresis(groupDrag)
+      clearGroupNormalAcceptedTargetHysteresis(groupDrag)
       groupDrag.normalGroupPreviewActive = true
       groupDrag.pinnedGroupPreviewActive = false
       logSidebarDragDebug('group-drag:normal-preview:enter', {
@@ -874,7 +804,7 @@ export function handleSidebarGroupPointerMove(
       options: { clearProjection?: boolean; haptic?: boolean } = {},
     ) => {
       if (!groupDrag.normalGroupPreviewActive) return false
-      clearGroupNormalSourceBandHysteresis(groupDrag)
+      clearGroupNormalAcceptedTargetHysteresis(groupDrag)
       groupDrag.normalGroupPreviewActive = false
       if (options.clearProjection ?? true) {
         updateGroupPlacementProjection(groupDrag, null)
@@ -1063,38 +993,6 @@ export function handleSidebarGroupPointerEnd(
     const targetIndex = readGroupPlacementProjectionTargetIndex(groupDrag.placementProjection)
     const draggedTabIds = groupDrag.draggedTabIds
     const draggedGroupAtRelease = context.tabGroups.find((group) => group.id === groupDrag.groupId)
-    const isEmptyFolderGroupDrag = groupDrag.draggedOrderItemKind === 'empty-folder-group'
-    // #region DEBUG
-    if (isEmptyFolderGroupDrag) {
-      logSidebarEmptyGroupReorderDebug('H2', 'group-drag:release:empty-group-start', {
-        draggedGroupAtRelease: draggedGroupAtRelease
-          ? {
-              collapsed: draggedGroupAtRelease.collapsed,
-              id: draggedGroupAtRelease.id,
-              kind: draggedGroupAtRelease.kind ?? null,
-              managed: draggedGroupAtRelease.managed ?? false,
-              name: draggedGroupAtRelease.name,
-              pinned: draggedGroupAtRelease.pinned ?? false,
-              projectId: draggedGroupAtRelease.projectId ?? null,
-              tabIds: draggedGroupAtRelease.tabIds,
-            }
-          : null,
-        draggedTabIds,
-        draggedOrderItemKind: groupDrag.draggedOrderItemKind,
-        draggedOrderSize: groupDrag.draggedOrderSize,
-        draggedReverseReleaseMode: groupDrag.draggedReverseReleaseMode,
-        groupId: groupDrag.groupId,
-        lastNormalTargetIndex: groupDrag.lastNormalTargetIndex,
-        lastPinnedGroupTargetIndex: groupDrag.lastPinnedGroupTargetIndex,
-        normalGroupPreviewActive: groupDrag.normalGroupPreviewActive,
-        pinnedGroupPreviewActive: groupDrag.pinnedGroupPreviewActive,
-        placementProjection: groupDrag.placementProjection,
-        pointer: { clientX: event.clientX, clientY: event.clientY, pointerId: event.pointerId },
-        releaseStage,
-        targetIndex,
-      })
-    }
-    // #endregion DEBUG
     logSidebarDragDebugAlways('group-drag:release:start', {
       draggedOrderItemKind: groupDrag.draggedOrderItemKind,
       draggedOrderSize: groupDrag.draggedOrderSize,
@@ -1174,30 +1072,6 @@ export function handleSidebarGroupPointerEnd(
         }
       } else if (targetIndex !== null) {
         recordSidebarDragPerformanceCounter('commitWrites')
-        // #region DEBUG
-        if (isEmptyFolderGroupDrag) {
-          logSidebarEmptyGroupReorderDebug('H3', 'group-drag:release:commit-reorder-empty-group', {
-            draggedGroupAtRelease: draggedGroupAtRelease
-              ? {
-                  collapsed: draggedGroupAtRelease.collapsed,
-                  id: draggedGroupAtRelease.id,
-                  kind: draggedGroupAtRelease.kind ?? null,
-                  managed: draggedGroupAtRelease.managed ?? false,
-                  name: draggedGroupAtRelease.name,
-                  pinned: draggedGroupAtRelease.pinned ?? false,
-                  projectId: draggedGroupAtRelease.projectId ?? null,
-                  tabIds: draggedGroupAtRelease.tabIds,
-                }
-              : null,
-            draggedTabIds,
-            draggedOrderItemKind: groupDrag.draggedOrderItemKind,
-            draggedOrderSize: groupDrag.draggedOrderSize,
-            draggedReverseReleaseMode: groupDrag.draggedReverseReleaseMode,
-            groupId: groupDrag.groupId,
-            targetIndex,
-          })
-        }
-        // #endregion DEBUG
         logSidebarDragDebugAlways('group-drag:release:commit-reorder', {
           draggedTabIds,
           groupId: groupDrag.groupId,
@@ -1206,31 +1080,6 @@ export function handleSidebarGroupPointerEnd(
         reorderTabGroup(groupDrag.groupId, draggedTabIds, targetIndex)
         settleSidebarRuntimeReorderPreviewAfterCommit()
       } else {
-        // #region DEBUG
-        if (isEmptyFolderGroupDrag) {
-          logSidebarEmptyGroupReorderDebug('H3', 'group-drag:release:empty-group-no-target', {
-            draggedGroupAtRelease: draggedGroupAtRelease
-              ? {
-                  collapsed: draggedGroupAtRelease.collapsed,
-                  id: draggedGroupAtRelease.id,
-                  kind: draggedGroupAtRelease.kind ?? null,
-                  managed: draggedGroupAtRelease.managed ?? false,
-                  name: draggedGroupAtRelease.name,
-                  pinned: draggedGroupAtRelease.pinned ?? false,
-                  projectId: draggedGroupAtRelease.projectId ?? null,
-                  tabIds: draggedGroupAtRelease.tabIds,
-                }
-              : null,
-            draggedTabIds,
-            draggedOrderItemKind: groupDrag.draggedOrderItemKind,
-            draggedOrderSize: groupDrag.draggedOrderSize,
-            draggedReverseReleaseMode: groupDrag.draggedReverseReleaseMode,
-            groupId: groupDrag.groupId,
-            releaseStage,
-            targetIndex,
-          })
-        }
-        // #endregion DEBUG
         logSidebarDragDebugAlways('group-drag:release:clear-reorder-preview', {
           groupId: groupDrag.groupId,
           releaseStage,
@@ -1250,30 +1099,6 @@ export function handleSidebarGroupPointerEnd(
         clearSidebarRuntimeReorderPreview()
       } else {
         recordSidebarDragPerformanceCounter('commitWrites')
-        // #region DEBUG
-        if (isEmptyFolderGroupDrag) {
-          logSidebarEmptyGroupReorderDebug('H3', 'group-drag:release:commit-reorder-empty-group', {
-            draggedGroupAtRelease: draggedGroupAtRelease
-              ? {
-                  collapsed: draggedGroupAtRelease.collapsed,
-                  id: draggedGroupAtRelease.id,
-                  kind: draggedGroupAtRelease.kind ?? null,
-                  managed: draggedGroupAtRelease.managed ?? false,
-                  name: draggedGroupAtRelease.name,
-                  pinned: draggedGroupAtRelease.pinned ?? false,
-                  projectId: draggedGroupAtRelease.projectId ?? null,
-                  tabIds: draggedGroupAtRelease.tabIds,
-                }
-              : null,
-            draggedTabIds,
-            draggedOrderItemKind: groupDrag.draggedOrderItemKind,
-            draggedOrderSize: groupDrag.draggedOrderSize,
-            draggedReverseReleaseMode: groupDrag.draggedReverseReleaseMode,
-            groupId: groupDrag.groupId,
-            targetIndex,
-          })
-        }
-        // #endregion DEBUG
         logSidebarDragDebugAlways('group-drag:release:commit-reorder', {
           draggedTabIds,
           groupId: groupDrag.groupId,
@@ -1283,35 +1108,6 @@ export function handleSidebarGroupPointerEnd(
         settleSidebarRuntimeReorderPreviewAfterCommit()
       }
     } else {
-      // #region DEBUG
-      if (isEmptyFolderGroupDrag) {
-        logSidebarEmptyGroupReorderDebug('H3', 'group-drag:release:empty-group-no-commit', {
-          draggedGroupAtRelease: draggedGroupAtRelease
-            ? {
-                collapsed: draggedGroupAtRelease.collapsed,
-                emptyGroupOrderIndex: draggedGroupAtRelease.emptyGroupOrderIndex ?? null,
-                id: draggedGroupAtRelease.id,
-                kind: draggedGroupAtRelease.kind ?? null,
-                managed: draggedGroupAtRelease.managed ?? false,
-                name: draggedGroupAtRelease.name,
-                pinned: draggedGroupAtRelease.pinned ?? false,
-                projectId: draggedGroupAtRelease.projectId ?? null,
-                tabIds: draggedGroupAtRelease.tabIds,
-              }
-            : null,
-          draggedTabIds,
-          draggedOrderItemKind: groupDrag.draggedOrderItemKind,
-          draggedOrderSize: groupDrag.draggedOrderSize,
-          draggedReverseReleaseMode: groupDrag.draggedReverseReleaseMode,
-          groupId: groupDrag.groupId,
-          normalGroupPreviewActive: groupDrag.normalGroupPreviewActive,
-          pinnedGroupPreviewActive: groupDrag.pinnedGroupPreviewActive,
-          placementProjection: groupDrag.placementProjection,
-          releaseStage,
-          targetIndex,
-        })
-      }
-      // #endregion DEBUG
       logSidebarDragDebugAlways('group-drag:release:clear-reorder-preview', {
         groupId: groupDrag.groupId,
         releaseStage,

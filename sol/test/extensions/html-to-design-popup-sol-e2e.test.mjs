@@ -212,7 +212,7 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
       '--disable-features=CalculateNativeWinOcclusion',
     ]),
     ELECTRON_EARLY_REGISTER_SCHEMES: '[{"scheme":"sol","privileges":{"standard":true,"secure":true,"supportFetchAPI":true,"corsEnabled":true}}]',
-    ELECTRON_OS_CRYPT_APP_NAME: 'Sol',
+    ELECTRON_OS_CRYPT_APP_NAME: 'Sol Dev',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',

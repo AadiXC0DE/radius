@@ -12,6 +12,11 @@ export type SplitContentViewClickThroughModifier =
 export type SplitContentViewClickThroughRequest = {
   button?: SplitContentViewClickThroughButton
   clickCount?: number
+  dragEndGuestX?: number
+  dragEndGuestY?: number
+  dragEndHostX?: number
+  dragEndHostY?: number
+  dragSteps?: number
   guestX: number
   guestY: number
   hostX: number

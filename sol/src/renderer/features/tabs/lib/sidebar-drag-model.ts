@@ -197,6 +197,112 @@ export function shouldHoldSidebarNormalPendingReorder(input: {
   return false
 }
 
+export function resolveSidebarGroupAcceptedTargetReorder(input: {
+  acceptedClientY: number | null
+  acceptedTargetIndex: number | null
+  acceptedTargetResolveDirection?: SidebarDragDirection | null
+  candidateTargetIndex: number
+  pointerClientY: number
+  reverseHysteresisPx: number
+  sourceOrderIndex: number | null
+}): {
+  held: boolean
+  previewTargetIndex: number | null
+  reverseDistancePx: number | null
+  targetIndex: number
+} {
+  const acceptCandidate = (reverseDistancePx: number | null = null) => ({
+    held: false,
+    previewTargetIndex: input.candidateTargetIndex === input.sourceOrderIndex
+      ? null
+      : input.candidateTargetIndex,
+    reverseDistancePx,
+    targetIndex: input.candidateTargetIndex,
+  })
+
+  if (
+    input.acceptedClientY === null ||
+    input.acceptedTargetIndex === null ||
+    input.reverseHysteresisPx <= 0 ||
+    input.candidateTargetIndex === input.acceptedTargetIndex
+  ) {
+    return acceptCandidate()
+  }
+
+  const acceptedTargetIndex = input.acceptedTargetIndex
+  const candidateTargetIndex = input.candidateTargetIndex
+  if (input.sourceOrderIndex === null) {
+    if (!input.acceptedTargetResolveDirection) {
+      return acceptCandidate()
+    }
+    const movingWithAcceptedEdge = input.acceptedTargetResolveDirection === 'up'
+      ? candidateTargetIndex < acceptedTargetIndex
+      : candidateTargetIndex > acceptedTargetIndex
+    if (movingWithAcceptedEdge) {
+      return acceptCandidate()
+    }
+    const reverseDistancePx = input.acceptedTargetResolveDirection === 'up'
+      ? input.pointerClientY - input.acceptedClientY
+      : input.acceptedClientY - input.pointerClientY
+    const held = reverseDistancePx >= 0 && reverseDistancePx < input.reverseHysteresisPx
+    if (!held) {
+      return acceptCandidate(reverseDistancePx)
+    }
+
+    return {
+      held: true,
+      previewTargetIndex: acceptedTargetIndex,
+      reverseDistancePx,
+      targetIndex: acceptedTargetIndex,
+    }
+  }
+
+  const acceptedDistanceFromSource = Math.abs(acceptedTargetIndex - input.sourceOrderIndex)
+  const candidateDistanceFromSource = Math.abs(candidateTargetIndex - input.sourceOrderIndex)
+  const movingAwayFromSource =
+    acceptedTargetIndex === input.sourceOrderIndex ||
+    candidateDistanceFromSource > acceptedDistanceFromSource
+
+  if (movingAwayFromSource) {
+    return acceptCandidate()
+  }
+
+  const reverseDistancePx = candidateTargetIndex < acceptedTargetIndex
+    ? input.acceptedClientY - input.pointerClientY
+    : input.pointerClientY - input.acceptedClientY
+  const held = reverseDistancePx >= 0 && reverseDistancePx < input.reverseHysteresisPx
+  if (!held) {
+    return acceptCandidate(reverseDistancePx)
+  }
+
+  return {
+    held: true,
+    previewTargetIndex: acceptedTargetIndex === input.sourceOrderIndex
+      ? null
+      : acceptedTargetIndex,
+    reverseDistancePx,
+    targetIndex: acceptedTargetIndex,
+  }
+}
+
+export function resolveSidebarGroupBlockTargetResolveDirection(input: {
+  acceptedTargetIndex: number | null
+  acceptedTargetResolveDirection?: SidebarDragDirection | null
+  dragDirection: SidebarDragDirection
+  sourceOrderIndex: number | null
+}): SidebarDragDirection {
+  if (input.acceptedTargetIndex === null) {
+    return input.dragDirection
+  }
+  if (input.sourceOrderIndex === null && input.acceptedTargetResolveDirection) {
+    return input.acceptedTargetResolveDirection
+  }
+  if (input.sourceOrderIndex === null) return input.dragDirection
+  if (input.acceptedTargetIndex < input.sourceOrderIndex) return 'up'
+  if (input.acceptedTargetIndex > input.sourceOrderIndex) return 'down'
+  return input.dragDirection
+}
+
 export function resolveSidebarGroupSourceBandReorder(input: {
   acceptedClientY: number | null
   draggedTabCount: number

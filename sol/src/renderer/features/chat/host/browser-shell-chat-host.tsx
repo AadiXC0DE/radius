@@ -41,9 +41,6 @@ import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-t
 import type { BrowserTabFaviconStatus } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import type { TabFinderTargetState } from '@renderer/features/tabs/lib/tab-finder-target'
 import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
-// #region DEBUG
-import { logTabRestoreDebug } from '../../tabs/lib/sidebar-drag-debug-log'
-// #endregion DEBUG
 import {
   findConversationById,
   findConversationForTab as findConversationForTabSelector,
@@ -1778,17 +1775,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
           sourceProjectPath: extras.sourceProjectPath,
         })
       : null
-    // #region DEBUG
-    logTabRestoreDebug('H4', 'chat-host:update-browser-tab-extras', {
-      activeConversationId: extras.activeConversationId ?? null,
-      browserTabId,
-      hasProject: Boolean(project),
-      projectId: project?.id ?? null,
-      projectLabel: extras.projectLabel ?? null,
-      projectPath: extras.projectPath ?? null,
-      workspaceKind: extras.workspaceKind ?? null,
-    })
-    // #endregion DEBUG
     browserShellTabExtrasStore.updateExtras(browserTabId, extras)
     setState((prev) => ({
       ...prev,
@@ -1918,14 +1904,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         sourceProjectPath?: string
       } = {},
     ) => {
-      // #region DEBUG
-      logTabRestoreDebug('H4', 'chat-host:migrate-ephemeral-to-project:start', {
-        browserTabId,
-        projectLabel: projectLabel ?? null,
-        projectPath,
-        workspaceKind: options.workspaceKind ?? null,
-      })
-      // #endregion DEBUG
       const project = createProjectRecord(projectPath, projectLabel, Date.now(), undefined, {
         kind: options.workspaceKind,
         workspaceId: options.workspaceId,
@@ -1984,14 +1962,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         sourceProjectPath?: string
       },
     ) => {
-      // #region DEBUG
-      logTabRestoreDebug('H4', 'chat-host:attach-project-to-browser-tab', {
-        browserTabId,
-        projectLabel: projectLabel ?? null,
-        projectPath,
-        workspaceKind: options?.workspaceKind ?? null,
-      })
-      // #endregion DEBUG
       migrateEphemeralConversationToProjectScope(browserTabId, projectPath, projectLabel, options)
     },
     [migrateEphemeralConversationToProjectScope],
@@ -2000,14 +1970,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   const detachProjectFromBrowserTab = React.useCallback(
     (browserTabId: number) => {
       const extras = browserShellTabExtrasStore.getExtras(browserTabId) ?? stateRef.current.tabExtrasById[browserTabId]
-      // #region DEBUG
-      logTabRestoreDebug('H4', 'chat-host:detach-project-from-browser-tab', {
-        browserTabId,
-        previousActiveConversationId: extras?.activeConversationId ?? null,
-        previousProjectPath: extras?.projectPath ?? null,
-        previousWorkspaceKind: extras?.workspaceKind ?? null,
-      })
-      // #endregion DEBUG
       const sourceScopeId = getBrowserShellConversationScopeId({
         browserTabId,
         profileId: extras?.profileId,
