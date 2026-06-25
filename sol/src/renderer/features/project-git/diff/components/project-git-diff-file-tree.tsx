@@ -303,7 +303,6 @@ function DiffFileName({
 
     const resizeObserver = new ResizeObserver(scheduleMeasure)
     resizeObserver.observe(containerElement)
-    resizeObserver.observe(measurementElement)
 
     return () => {
       if (frameId !== null) window.cancelAnimationFrame(frameId)
