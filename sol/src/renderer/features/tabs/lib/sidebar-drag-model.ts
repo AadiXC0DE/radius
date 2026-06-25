@@ -129,8 +129,18 @@ export function resolveSidebarDragIntentDirection(input: {
   sourceInsertIndex: number | null
   targetOrderIndex: number
 }): SidebarDragDirection {
-  if (input.pendingMembership) {
+  if (input.pendingMembership && input.pendingMembership.targetGroupId !== null) {
     return input.pointerDirection
+  }
+  if (input.pendingMembership && input.sourceInsertIndex !== null) {
+    const pendingOrderIndex = input.pendingMembership.targetOrderIndex
+    const sourceOrderIndex = input.sourceInsertIndex
+    if (pendingOrderIndex < sourceOrderIndex && input.targetOrderIndex <= sourceOrderIndex) {
+      return 'up'
+    }
+    if (pendingOrderIndex > sourceOrderIndex && input.targetOrderIndex >= sourceOrderIndex) {
+      return 'down'
+    }
   }
 
   return resolveSidebarSlotMovementDirection({
@@ -138,6 +148,185 @@ export function resolveSidebarDragIntentDirection(input: {
     fallbackDirection: input.pointerDirection,
     targetOrderIndex: input.targetOrderIndex,
   })
+}
+
+export function shouldHoldSidebarNormalPendingReorder(input: {
+  acceptedClientY: number | null
+  candidateOrderIndex: number
+  pendingTargetOrderIndex: number | null
+  pointerClientY: number
+  reverseHysteresisPx: number
+  sourceOrderIndex: number | null
+}): boolean {
+  if (
+    input.acceptedClientY === null ||
+    input.pendingTargetOrderIndex === null ||
+    input.sourceOrderIndex === null ||
+    input.reverseHysteresisPx <= 0
+  ) {
+    return false
+  }
+
+  const pendingOrderIndex = input.pendingTargetOrderIndex
+  const sourceOrderIndex = input.sourceOrderIndex
+  if (pendingOrderIndex < sourceOrderIndex) {
+    if (
+      input.candidateOrderIndex <= pendingOrderIndex ||
+      input.candidateOrderIndex > sourceOrderIndex
+    ) {
+      return false
+    }
+    return input.pointerClientY - input.acceptedClientY < input.reverseHysteresisPx
+  }
+  if (pendingOrderIndex > sourceOrderIndex) {
+    if (
+      input.candidateOrderIndex >= pendingOrderIndex ||
+      input.candidateOrderIndex < sourceOrderIndex
+    ) {
+      return false
+    }
+    return input.acceptedClientY - input.pointerClientY < input.reverseHysteresisPx
+  }
+  return false
+}
+
+export function resolveSidebarGroupSourceBandReorder(input: {
+  acceptedClientY: number | null
+  draggedTabCount: number
+  maxTargetOrderIndex: number | null
+  mode: 'source' | 'target'
+  originTargetIndex: number | null
+  pointerClientY: number
+  rawPreviewTargetIndex: number | null
+  reverseHysteresisPx: number
+  sourceOrderIndex: number | null
+}): {
+  held: boolean
+  previewTargetIndex: number | null
+  reverseDistancePx: number | null
+} {
+  if (
+    input.acceptedClientY === null ||
+    input.originTargetIndex === null ||
+    input.sourceOrderIndex === null ||
+    input.reverseHysteresisPx <= 0
+  ) {
+    return {
+      held: false,
+      previewTargetIndex: input.rawPreviewTargetIndex,
+      reverseDistancePx: null,
+    }
+  }
+
+  const originTargetIndex = input.originTargetIndex
+  const sourceOrderIndex = input.sourceOrderIndex
+  const rawPreviewTargetIndex = input.rawPreviewTargetIndex
+  const draggedTabCount = Math.max(1, Math.floor(input.draggedTabCount))
+  const maxTargetOrderIndex = input.maxTargetOrderIndex
+  if (originTargetIndex < sourceOrderIndex) {
+    const reverseDistancePx = input.pointerClientY - input.acceptedClientY
+    if (input.mode === 'target' && reverseDistancePx >= 0) {
+      const held = reverseDistancePx < input.reverseHysteresisPx
+      return {
+        held,
+        previewTargetIndex: held ? originTargetIndex : null,
+        reverseDistancePx,
+      }
+    }
+    const shouldHoldSource =
+      input.mode === 'source' &&
+      reverseDistancePx >= 0 &&
+      (rawPreviewTargetIndex === null || rawPreviewTargetIndex > sourceOrderIndex)
+    if (shouldHoldSource) {
+      const held = reverseDistancePx < input.reverseHysteresisPx
+      const adjacentTargetIndex = sourceOrderIndex + draggedTabCount
+      const syntheticTargetIndex = maxTargetOrderIndex !== null && adjacentTargetIndex <= maxTargetOrderIndex
+        ? adjacentTargetIndex
+        : null
+      return {
+        held,
+        previewTargetIndex: held
+          ? null
+          : rawPreviewTargetIndex ?? syntheticTargetIndex,
+        reverseDistancePx,
+      }
+    }
+  }
+  if (originTargetIndex > sourceOrderIndex) {
+    const reverseDistancePx = input.acceptedClientY - input.pointerClientY
+    if (input.mode === 'target' && reverseDistancePx >= 0) {
+      const held = reverseDistancePx < input.reverseHysteresisPx
+      return {
+        held,
+        previewTargetIndex: held ? originTargetIndex : null,
+        reverseDistancePx,
+      }
+    }
+    const shouldHoldSource =
+      input.mode === 'source' &&
+      reverseDistancePx >= 0 &&
+      (rawPreviewTargetIndex === null || rawPreviewTargetIndex < sourceOrderIndex)
+    if (shouldHoldSource) {
+      const held = reverseDistancePx < input.reverseHysteresisPx
+      const adjacentTargetIndex = sourceOrderIndex - 1
+      const syntheticTargetIndex = adjacentTargetIndex >= 0 ? adjacentTargetIndex : null
+      return {
+        held,
+        previewTargetIndex: held
+          ? null
+          : rawPreviewTargetIndex ?? syntheticTargetIndex,
+        reverseDistancePx,
+      }
+    }
+  }
+
+  return {
+    held: false,
+    previewTargetIndex: rawPreviewTargetIndex,
+    reverseDistancePx: null,
+  }
+}
+
+export function resolveSidebarGroupTargetBandReverseDirection(input: {
+  dragDirection: SidebarDragDirection
+  originTargetIndex: number | null
+  sourceOrderIndex: number | null
+}): SidebarDragDirection | null {
+  if (input.originTargetIndex === null || input.sourceOrderIndex === null) {
+    return null
+  }
+  if (input.originTargetIndex < input.sourceOrderIndex && input.dragDirection === 'down') {
+    return 'down'
+  }
+  if (input.originTargetIndex > input.sourceOrderIndex && input.dragDirection === 'up') {
+    return 'up'
+  }
+  return null
+}
+
+export function resolveSidebarGroupSourceBandCrossing(input: {
+  originTargetIndex: number | null
+  sourceOrderIndex: number | null
+}): {
+  crossingPointerDirection: SidebarDragDirection
+  targetResolveDirection: SidebarDragDirection
+} | null {
+  if (input.originTargetIndex === null || input.sourceOrderIndex === null) {
+    return null
+  }
+  if (input.originTargetIndex < input.sourceOrderIndex) {
+    return {
+      crossingPointerDirection: 'down',
+      targetResolveDirection: 'up',
+    }
+  }
+  if (input.originTargetIndex > input.sourceOrderIndex) {
+    return {
+      crossingPointerDirection: 'up',
+      targetResolveDirection: 'down',
+    }
+  }
+  return null
 }
 
 export function createSidebarCanonicalDragTarget(input: {

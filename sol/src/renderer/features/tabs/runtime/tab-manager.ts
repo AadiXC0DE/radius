@@ -1250,7 +1250,13 @@ export class TabManager {
     if (state.audible !== undefined) next.audible = state.audible
     if (state.muted !== undefined) next.muted = state.muted
     if (state.mediaCapture !== undefined) next.mediaCapture = state.mediaCapture
-    if (state.metadata !== undefined) next.metadata = state.metadata
+    if (Object.prototype.hasOwnProperty.call(state, 'metadata')) {
+      if (state.metadata !== undefined) {
+        next.metadata = state.metadata
+      } else {
+        delete next.metadata
+      }
+    }
     if (state.topEdgeColor !== undefined) {
       next.topEdgeColor = typeof state.topEdgeColor === 'string' ? state.topEdgeColor : null
     }

@@ -43,7 +43,9 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
   React.useEffect(() => {
     for (const tab of tabs) {
       const metadata =
-        deriveTerminalTabDisplayMetadataForTab(tab) ??
+        deriveTerminalTabDisplayMetadataForTab(tab, {
+          faviconTheme: effectiveTheme,
+        }) ??
         deriveChatTabDisplayMetadata(tab.url, {
           conversationsByScopeId,
           conversationFaviconStatusById,

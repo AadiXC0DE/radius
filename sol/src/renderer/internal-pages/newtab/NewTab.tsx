@@ -40,7 +40,6 @@ import {
   sendNewtabAttachFiles,
   sendNewtabAttachProject,
   sendNewtabDefaultBrowserStatusRequest,
-  sendNewtabOpenUrl,
   sendNewtabOpenUrlInSplit,
   sendNewtabRemoveProject,
   sendNewtabSelectRecentProject,
@@ -52,6 +51,7 @@ import Tooltip from '@renderer/components/native-tooltip'
 import {
   ProjectTerminalDock,
   type ProjectTerminalDockHandle,
+  type ProjectTerminalSplitOptions,
 } from '@renderer/features/terminal/project-terminal-dock'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
@@ -68,7 +68,6 @@ import { SolLogoMark } from './components/SolLogoMark'
 import { logNewtabSplitDebug, summarizeDebugElement } from './debug-log'
 import {
   DEFAULT_INTELLIGENCE_OPTION,
-  DEFAULT_MODEL_OPTION,
   DEFAULT_SPEED_OPTION,
   NEWTAB_RUNTIME_PROVIDER,
   PERMISSION_OPTIONS,
@@ -81,7 +80,8 @@ import {
   intelligenceLabelForId,
   intelligenceOptionsForModelId,
   isPlanModeAvailableForAgent,
-  modelIdForLabel,
+  modelIdForInferenceProvider,
+  modelOptionForRuntimeModelId,
   modelOptionsForInferenceProvider,
   otherModelOptionsForInferenceProvider,
   permissionModeForLabel,
@@ -135,7 +135,7 @@ function readNewtabModelCatalog(
   _overridesIdentity: NewtabGlobalSnapshot['piRuntimeModelOverrides'],
 ) {
   return {
-    defaultModelLabel: defaultModelOptionForInferenceProvider(provider),
+    defaultModelOption: defaultModelOptionForInferenceProvider(provider),
     modelOptions: modelOptionsForInferenceProvider(provider),
     primaryModelOptions: primaryModelOptionsForInferenceProvider(provider),
     otherModelOptions: otherModelOptionsForInferenceProvider(provider),
@@ -297,6 +297,9 @@ export default function NewTab() {
     'terminal:close-tab': () => {
       terminalDockRef.current?.closeActiveTerminalTab()
     },
+    'terminal:interrupt-command': () => {
+      terminalDockRef.current?.interruptActiveTerminalCommand()
+    },
     'file-attachment:updated': ({ fileNames, imageAttachments }) => {
       replaceAttachedFiles(createAttachedFilesFromImageAttachments(imageAttachments ?? [], fileNames))
     },
@@ -340,7 +343,7 @@ export default function NewTab() {
   const [query, setQuery] = React.useState('')
   const [attachedFiles, setAttachedFiles] = React.useState<NewtabAttachedFile[]>([])
   const [permissionLabel, setPermissionLabel] = React.useState<PermissionOption>(PERMISSION_OPTIONS[0])
-  const [modelLabel, setModelLabel] = React.useState<ModelOption>(DEFAULT_MODEL_OPTION)
+  const [selectedRuntimeModelId, setSelectedRuntimeModelId] = React.useState<string | null>(null)
   const [intelligenceLevel, setIntelligenceLevel] =
     React.useState<IntelligenceOption>(DEFAULT_INTELLIGENCE_OPTION)
   const [speed, setSpeed] = React.useState<SpeedOption>(DEFAULT_SPEED_OPTION)
@@ -362,7 +365,7 @@ export default function NewTab() {
   // provider's models; global.piRuntimeModelOverrides changes identity on each
   // host snapshot, which is exactly when that catalog can change.
   const {
-    defaultModelLabel,
+    defaultModelOption,
     modelOptions,
     primaryModelOptions,
     otherModelOptions,
@@ -371,14 +374,20 @@ export default function NewTab() {
     () => readNewtabModelCatalog(defaultInferenceProvider, global.piRuntimeModelOverrides),
     [defaultInferenceProvider, global.piRuntimeModelOverrides],
   )
-  // When the inference provider changes the stored label may no longer be a
-  // valid option; fall back to the provider default. Deriving keeps the user's
-  // choice when it is still valid and avoids the render-then-correct effect.
-  const effectiveModelLabel = modelOptions.includes(modelLabel) ? modelLabel : defaultModelLabel
+  // Store the canonical runtime model id, not the display label. When Settings
+  // changes the default inference provider, a stale id from the previous
+  // provider derives to the new provider's default immediately during render.
   const runtimeModelId = React.useMemo(
-    () => modelIdForLabel(defaultInferenceProvider, effectiveModelLabel),
-    [defaultInferenceProvider, effectiveModelLabel],
+    () => modelIdForInferenceProvider(defaultInferenceProvider, selectedRuntimeModelId),
+    [defaultInferenceProvider, selectedRuntimeModelId],
   )
+  const effectiveModelOption = React.useMemo(
+    () => modelOptionForRuntimeModelId(defaultInferenceProvider, runtimeModelId)
+      ?? defaultModelOption
+      ?? modelOptions[0],
+    [defaultInferenceProvider, defaultModelOption, modelOptions, runtimeModelId],
+  )
+  const effectiveModelLabel = effectiveModelOption.label
   const intelligenceOptions = React.useMemo(
     () => intelligenceOptionsForModelId(runtimeModelId),
     [runtimeModelId],
@@ -389,7 +398,7 @@ export default function NewTab() {
   )
   const showIntelligence = shouldShowIntelligenceForModelId(runtimeModelId)
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
-  const selectedModelSupportsFastMode = fastModelOptions.includes(effectiveModelLabel)
+  const selectedModelSupportsFastMode = effectiveModelOption.supportsPrioritySpeed === true
   // Intelligence/speed are clamped to whatever the active model supports.
   // Derived during render so a model change can't leave an out-of-range value
   // on screen for a frame; the select handlers and submit clamp on write too.
@@ -690,7 +699,10 @@ export default function NewTab() {
     }
   }, [toggleTerminal])
 
-  const buildTerminalPopoutUrl = React.useCallback((terminalInstanceId: string) => (
+  const buildTerminalPopoutUrl = React.useCallback((
+    terminalInstanceId: string,
+    options?: ProjectTerminalSplitOptions,
+  ) => (
     buildSolCoreTerminalPopoutPageUrl({
       scopeId: newtabTerminalId,
       conversationId: newtabTerminalId,
@@ -698,6 +710,8 @@ export default function NewTab() {
       projectPath: terminalProjectPath,
       projectLabel: terminalProjectLabel,
       allowHomeDirectory: true,
+      terminalTabs: options?.terminalTabs,
+      transferTerminalTabs: options?.transferTerminalTabs,
     })
   ), [
     newtabTerminalId,
@@ -705,15 +719,11 @@ export default function NewTab() {
     terminalProjectPath,
   ])
 
-  const handlePopOutTerminal = React.useCallback((terminalInstanceId: string) => {
-    sendNewtabOpenUrl(post, buildTerminalPopoutUrl(terminalInstanceId))
-  }, [
-    buildTerminalPopoutUrl,
-    post,
-  ])
-
-  const handleOpenTerminalInSplit = React.useCallback((terminalInstanceId: string) => {
-    sendNewtabOpenUrlInSplit(post, buildTerminalPopoutUrl(terminalInstanceId))
+  const handleOpenTerminalInSplit = React.useCallback((
+    terminalInstanceId: string,
+    options?: ProjectTerminalSplitOptions,
+  ) => {
+    sendNewtabOpenUrlInSplit(post, buildTerminalPopoutUrl(terminalInstanceId, options))
   }, [
     buildTerminalPopoutUrl,
     post,
@@ -784,12 +794,11 @@ export default function NewTab() {
     withMenuClose(setPermissionLabel, closeMenu)(next)
   }, [closeMenu])
   const selectModel = React.useCallback((next: ModelOption) => {
-    setModelLabel(next)
-    const nextRuntimeModelId = modelIdForLabel(defaultInferenceProvider, next)
-    setIntelligenceLevel((current) => clampIntelligenceForModelId(nextRuntimeModelId, current))
-    setSpeed((current) => clampSpeedForModelId(nextRuntimeModelId, current))
+    setSelectedRuntimeModelId(next.runtimeModelId)
+    setIntelligenceLevel((current) => clampIntelligenceForModelId(next.runtimeModelId, current))
+    setSpeed((current) => clampSpeedForModelId(next.runtimeModelId, current))
     closeMenu()
-  }, [closeMenu, defaultInferenceProvider])
+  }, [closeMenu])
   const selectIntelligence = React.useCallback((next: IntelligenceOption) => {
     withMenuClose(setIntelligenceLevel, closeMenu)(clampIntelligenceForModelId(runtimeModelId, next))
   }, [closeMenu, runtimeModelId])
@@ -942,7 +951,7 @@ export default function NewTab() {
 
                       <NewtabModelMenu
                         isOpen={activeMenu === 'model'}
-                        modelLabel={effectiveModelLabel}
+                        modelOption={effectiveModelOption}
                         primaryModelOptions={primaryModelOptions}
                         otherModelOptions={otherModelOptions}
                         fastModelOptions={fastModelOptions}
@@ -1113,13 +1122,13 @@ export default function NewTab() {
       <ProjectTerminalDock
         ref={terminalDockRef}
         allowHomeDirectory
+        browserTabId={tab.browserTabId ?? undefined}
         conversationId={newtabTerminalId}
         height={terminalHeightPx}
         isOpen={isTerminalOpen}
         onClose={closeTerminalAndFocusInput}
         onHeightChange={setTerminalHeightPx}
         onOpenTerminalInSplit={handleOpenTerminalInSplit}
-        onPopOutTerminal={handlePopOutTerminal}
         onTerminalFocusChange={handleTerminalFocusChange}
         projectLabel={terminalProjectLabel}
         projectPath={terminalProjectPath}

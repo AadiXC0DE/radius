@@ -139,6 +139,17 @@ export function useTerminalXtermViews({
     attachedViewFor(instanceId)?.terminal.focus()
   }, [attachedViewFor])
 
+  const interruptTerminalInstance = React.useCallback((instanceId = activeInstanceIdRef.current) => {
+    const view = attachedViewFor(instanceId)
+    const terminalId = view?.snapshot?.id
+    if (!terminalId) return
+
+    focusTerminalInstance(instanceId)
+    void window.browserShell.terminal.write({ terminalId, data: '\u0003' }).then((response) => {
+      if (!response.success) view.terminal.writeln(`\r\n${response.error}`)
+    })
+  }, [attachedViewFor, focusTerminalInstance])
+
   const resizePtyToFit = React.useCallback((instanceId = activeInstanceIdRef.current): TerminalSize => {
     const view = attachedViewFor(instanceId)
     if (!view || !view.host.isConnected) {
@@ -260,6 +271,7 @@ export function useTerminalXtermViews({
           currentView.terminal.write(payload.data)
         })
         currentView.offState = window.browserShell.terminal.onState(response.snapshot.id, (next) => {
+          onSnapshotChangeRef.current?.(next, instanceId)
           applyRetainedViewSnapshot(currentView, next)
         })
 
@@ -381,6 +393,7 @@ export function useTerminalXtermViews({
   return {
     getTerminalContainerRef,
     focusTerminalInstance,
+    interruptTerminalInstance,
     stopTerminalInstance,
   }
 }

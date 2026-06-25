@@ -642,7 +642,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
               editorRef={editorRef}
               workspacePath={workspacePath}
               onKeyDown={handleEditorKeyDown}
-              extensions={editorExtensions as unknown[] | undefined}
+              extensions={editorExtensions}
               immediatelyRender={isInlineReadOnly}
               readOnlyCollapsedMaxHeight={
                 isInlineReadOnly ? COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX : undefined

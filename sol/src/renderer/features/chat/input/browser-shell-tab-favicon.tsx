@@ -1,5 +1,6 @@
 import { PanelsTopLeft } from 'lucide-react'
 import { useRenderableFavicon } from '@renderer/shared/hooks/use-renderable-favicon'
+import { isSolInternalPageFavicon } from '@renderer/features/tabs/lib/chat-page-favicon'
 
 type BrowserShellTabFaviconProps = {
   favicon?: string
@@ -13,6 +14,7 @@ export function BrowserShellTabFavicon({
   fallbackClassName = 'h-4 w-4 text-blue-500',
 }: BrowserShellTabFaviconProps) {
   const { faviconSrc, handleFaviconError } = useRenderableFavicon(favicon)
+  const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
 
   if (!faviconSrc) {
     return <PanelsTopLeft className={fallbackClassName} />
@@ -23,6 +25,7 @@ export function BrowserShellTabFavicon({
       src={faviconSrc}
       alt=""
       className={imageClassName}
+      data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
       onError={handleFaviconError}
     />
   )

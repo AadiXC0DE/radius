@@ -160,7 +160,7 @@ export function ReviewActionsPanel({
                     <span className="overflow-hidden text-ellipsis whitespace-nowrap text-[12px] font-medium text-(--chat-message-text)">
                       {file.name}
                     </span>
-                    <div className="flex items-center gap-1 text-[11px] font-semibold">
+                    <div className="flex items-center gap-1 text-[11px] font-semibold tabular-nums">
                       {file.additions ? <span className="text-emerald-500">+{file.additions}</span> : null}
                       {file.deletions ? <span className="text-red-500">-{file.deletions}</span> : null}
                     </div>

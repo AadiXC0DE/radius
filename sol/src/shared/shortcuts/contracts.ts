@@ -78,6 +78,8 @@ export type BrowserShortcutId =
   | 'tabs.reopen-closed'
   | 'tabs.reload'
   | 'tabs.reload-bypass-cache'
+  | 'tabs.previous'
+  | 'tabs.next'
   | 'tabs.move-left'
   | 'tabs.move-right'
   | 'tabs.split'
@@ -266,6 +268,22 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     description: 'Reload the active page without using cached resources.',
     category: 'view',
     menu: { menuId: 'view', order: 11 },
+  },
+  {
+    id: 'tabs.previous',
+    accelerator: 'CommandOrControl+Shift+[',
+    label: 'Select Previous Tab',
+    description: 'Switch to the tab to the left of the active tab.',
+    category: 'tabs',
+    menu: { menuId: 'view', order: 31 },
+  },
+  {
+    id: 'tabs.next',
+    accelerator: 'CommandOrControl+Shift+]',
+    label: 'Select Next Tab',
+    description: 'Switch to the tab to the right of the active tab.',
+    category: 'tabs',
+    menu: { menuId: 'view', order: 32 },
   },
   {
     id: 'tabs.move-left',

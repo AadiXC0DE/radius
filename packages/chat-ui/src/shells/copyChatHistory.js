@@ -2,16 +2,33 @@ import { getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, redactBrows
 export function buildChatHistoryString(userMessageEntries, agentRunEntries) {
     if (userMessageEntries.length === 0)
         return null;
-    const turns = userMessageEntries.map((userEntry) => ({
+    const topLevelUserEntries = userMessageEntries.filter((entry) => entry.delivery !== 'steer');
+    if (topLevelUserEntries.length === 0)
+        return null;
+    const turns = topLevelUserEntries.map((userEntry) => ({
         turnIndex: userEntry.turnIndex,
         userText: userEntry.contentAsHTML ? stripHtmlTags(userEntry.text).trim() : userEntry.text.trim(),
         assistantText: '',
     }));
+    for (const userEntry of userMessageEntries) {
+        if (userEntry.delivery !== 'steer')
+            continue;
+        const turn = turns.find((entry) => entry.turnIndex === userEntry.turnIndex);
+        if (!turn)
+            continue;
+        const steeringText = userEntry.contentAsHTML ? stripHtmlTags(userEntry.text).trim() : userEntry.text.trim();
+        if (!steeringText)
+            continue;
+        turn.userText = turn.userText ? `${turn.userText}\n\nUser: ${steeringText}` : steeringText;
+    }
     for (const agentRun of agentRunEntries) {
         const turn = turns.find((entry) => entry.turnIndex === agentRun.turnIndex);
         if (!turn)
             continue;
-        turn.assistantText = extractAssistantText(agentRun.items);
+        const assistantText = extractAssistantText(agentRun.items);
+        if (!assistantText)
+            continue;
+        turn.assistantText = [turn.assistantText, assistantText].filter(Boolean).join('\n\n');
     }
     turns.sort((a, b) => a.turnIndex - b.turnIndex);
     const formatted = turns

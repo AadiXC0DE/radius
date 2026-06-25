@@ -19,8 +19,12 @@ import {
   projectSidebarTabGroupsForPreview,
   resolveSidebarDragIntentDirection,
   resolveSidebarDragLeadingEdgeY,
+  resolveSidebarGroupSourceBandCrossing,
+  resolveSidebarGroupSourceBandReorder,
+  resolveSidebarGroupTargetBandReverseDirection,
   resolveSidebarSlotMovementDirection,
   resolveSidebarSourceGroupPlaceholderSide,
+  shouldHoldSidebarNormalPendingReorder,
   type SidebarDragDirection,
   type SidebarDragMemory,
   type SidebarDragPolicy,
@@ -160,6 +164,522 @@ test('drag intent direction follows pointer after reaching a pending preview slo
       targetOrderIndex: 2,
     }),
     'down',
+  )
+})
+
+test('normal pending preview slot resists tiny pointer reversal', () => {
+  const pendingMembership: SidebarPendingGroupDrop = {
+    sourceGroupId: null,
+    tabId: 6,
+    targetGroupId: null,
+    targetGroupTabIndex: null,
+    targetOrderIndex: 1,
+  }
+
+  assert.equal(
+    resolveSidebarDragIntentDirection({
+      currentInsertIndex: 1,
+      pendingMembership,
+      pointerDirection: 'down',
+      sourceInsertIndex: 2,
+      targetOrderIndex: 1,
+    }),
+    'up',
+  )
+  assert.equal(
+    resolveSidebarDragIntentDirection({
+      currentInsertIndex: 1,
+      pendingMembership,
+      pointerDirection: 'down',
+      sourceInsertIndex: 2,
+      targetOrderIndex: 2,
+    }),
+    'up',
+  )
+  assert.equal(
+    resolveSidebarDragIntentDirection({
+      currentInsertIndex: 1,
+      pendingMembership,
+      pointerDirection: 'down',
+      sourceInsertIndex: 2,
+      targetOrderIndex: 3,
+    }),
+    'down',
+  )
+})
+
+test('normal pending preview slot resists tiny upward reversal after moving down', () => {
+  const pendingMembership: SidebarPendingGroupDrop = {
+    sourceGroupId: null,
+    tabId: 6,
+    targetGroupId: null,
+    targetGroupTabIndex: null,
+    targetOrderIndex: 3,
+  }
+
+  assert.equal(
+    resolveSidebarDragIntentDirection({
+      currentInsertIndex: 3,
+      pendingMembership,
+      pointerDirection: 'up',
+      sourceInsertIndex: 2,
+      targetOrderIndex: 2,
+    }),
+    'down',
+  )
+  assert.equal(
+    resolveSidebarDragIntentDirection({
+      currentInsertIndex: 3,
+      pendingMembership,
+      pointerDirection: 'up',
+      sourceInsertIndex: 2,
+      targetOrderIndex: 1,
+    }),
+    'up',
+  )
+})
+
+test('normal pending preview holds adjacent upward swap during tiny reverse travel', () => {
+  assert.equal(
+    shouldHoldSidebarNormalPendingReorder({
+      acceptedClientY: 247.07,
+      candidateOrderIndex: 5,
+      pendingTargetOrderIndex: 4,
+      pointerClientY: 248.65,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldHoldSidebarNormalPendingReorder({
+      acceptedClientY: 247.07,
+      candidateOrderIndex: 5,
+      pendingTargetOrderIndex: 4,
+      pointerClientY: 260,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    false,
+  )
+})
+
+test('normal pending preview holds adjacent downward swap during tiny reverse travel', () => {
+  assert.equal(
+    shouldHoldSidebarNormalPendingReorder({
+      acceptedClientY: 120,
+      candidateOrderIndex: 2,
+      pendingTargetOrderIndex: 3,
+      pointerClientY: 113,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 2,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldHoldSidebarNormalPendingReorder({
+      acceptedClientY: 120,
+      candidateOrderIndex: 2,
+      pendingTargetOrderIndex: 3,
+      pointerClientY: 104,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 2,
+    }),
+    false,
+  )
+})
+
+test('normal pending preview does not hold after meaningful reverse travel', () => {
+  assert.equal(
+    shouldHoldSidebarNormalPendingReorder({
+      acceptedClientY: 94.96,
+      candidateOrderIndex: 1,
+      pendingTargetOrderIndex: 0,
+      pointerClientY: 122.84,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    false,
+  )
+})
+
+test('group source band holds after reversing up from a downward reorder', () => {
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 213.16,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'source',
+      originTargetIndex: 5,
+      pointerClientY: 211.53,
+      rawPreviewTargetIndex: 3,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 4,
+    }),
+    {
+      held: true,
+      previewTargetIndex: null,
+      reverseDistancePx: 1.6299999999999955,
+    },
+  )
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 213.16,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'source',
+      originTargetIndex: 5,
+      pointerClientY: 200,
+      rawPreviewTargetIndex: 3,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 4,
+    }),
+    {
+      held: false,
+      previewTargetIndex: 3,
+      reverseDistancePx: 13.159999999999997,
+    },
+  )
+})
+
+test('group accepted target holds while reversing down into the source band', () => {
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 280,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'target',
+      originTargetIndex: 4,
+      pointerClientY: 288,
+      rawPreviewTargetIndex: null,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    {
+      held: true,
+      previewTargetIndex: 4,
+      reverseDistancePx: 8,
+    },
+  )
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 280,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'target',
+      originTargetIndex: 4,
+      pointerClientY: 293,
+      rawPreviewTargetIndex: null,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    {
+      held: false,
+      previewTargetIndex: null,
+      reverseDistancePx: 13,
+    },
+  )
+})
+
+test('group accepted target releases to source before overshooting past it', () => {
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 280,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'target',
+      originTargetIndex: 4,
+      pointerClientY: 293,
+      rawPreviewTargetIndex: 6,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    {
+      held: false,
+      previewTargetIndex: null,
+      reverseDistancePx: 13,
+    },
+  )
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 210,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'target',
+      originTargetIndex: 5,
+      pointerClientY: 197,
+      rawPreviewTargetIndex: 3,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 4,
+    }),
+    {
+      held: false,
+      previewTargetIndex: null,
+      reverseDistancePx: 13,
+    },
+  )
+})
+
+test('group accepted target releases to source even while raw geometry still returns the target', () => {
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 254.82,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'target',
+      originTargetIndex: 4,
+      pointerClientY: 266.5,
+      rawPreviewTargetIndex: 4,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    {
+      held: true,
+      previewTargetIndex: 4,
+      reverseDistancePx: 11.680000000000007,
+    },
+  )
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 254.82,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'target',
+      originTargetIndex: 4,
+      pointerClientY: 267,
+      rawPreviewTargetIndex: 4,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    {
+      held: false,
+      previewTargetIndex: null,
+      reverseDistancePx: 12.180000000000007,
+    },
+  )
+})
+
+test('group source band releases to adjacent target even while raw geometry still returns source', () => {
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 291.66,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'source',
+      originTargetIndex: 4,
+      pointerClientY: 303.4,
+      rawPreviewTargetIndex: null,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    {
+      held: true,
+      previewTargetIndex: null,
+      reverseDistancePx: 11.739999999999952,
+    },
+  )
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 291.66,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'source',
+      originTargetIndex: 4,
+      pointerClientY: 304,
+      rawPreviewTargetIndex: null,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    {
+      held: false,
+      previewTargetIndex: 6,
+      reverseDistancePx: 12.339999999999975,
+    },
+  )
+})
+
+test('group source band does not synthesize an out-of-range adjacent target', () => {
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 291.66,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 5,
+      mode: 'source',
+      originTargetIndex: 4,
+      pointerClientY: 304,
+      rawPreviewTargetIndex: null,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 5,
+    }),
+    {
+      held: false,
+      previewTargetIndex: null,
+      reverseDistancePx: 12.339999999999975,
+    },
+  )
+})
+
+test('group accepted target holds while reversing up into the source band', () => {
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 210,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'target',
+      originTargetIndex: 5,
+      pointerClientY: 202,
+      rawPreviewTargetIndex: null,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 4,
+    }),
+    {
+      held: true,
+      previewTargetIndex: 5,
+      reverseDistancePx: 8,
+    },
+  )
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 210,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'target',
+      originTargetIndex: 5,
+      pointerClientY: 197,
+      rawPreviewTargetIndex: null,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 4,
+    }),
+    {
+      held: false,
+      previewTargetIndex: null,
+      reverseDistancePx: 13,
+    },
+  )
+})
+
+test('group accepted target uses pointer direction only when reversing toward source', () => {
+  assert.equal(
+    resolveSidebarGroupTargetBandReverseDirection({
+      dragDirection: 'down',
+      originTargetIndex: 4,
+      sourceOrderIndex: 5,
+    }),
+    'down',
+  )
+  assert.equal(
+    resolveSidebarGroupTargetBandReverseDirection({
+      dragDirection: 'up',
+      originTargetIndex: 4,
+      sourceOrderIndex: 5,
+    }),
+    null,
+  )
+  assert.equal(
+    resolveSidebarGroupTargetBandReverseDirection({
+      dragDirection: 'up',
+      originTargetIndex: 6,
+      sourceOrderIndex: 5,
+    }),
+    'up',
+  )
+  assert.equal(
+    resolveSidebarGroupTargetBandReverseDirection({
+      dragDirection: 'down',
+      originTargetIndex: 6,
+      sourceOrderIndex: 5,
+    }),
+    null,
+  )
+})
+
+test('group source band crossing keeps the origin-side edge while crossing source', () => {
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandCrossing({
+      originTargetIndex: 0,
+      sourceOrderIndex: 1,
+    }),
+    {
+      crossingPointerDirection: 'down',
+      targetResolveDirection: 'up',
+    },
+  )
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandCrossing({
+      originTargetIndex: 5,
+      sourceOrderIndex: 4,
+    }),
+    {
+      crossingPointerDirection: 'up',
+      targetResolveDirection: 'down',
+    },
+  )
+  assert.equal(
+    resolveSidebarGroupSourceBandCrossing({
+      originTargetIndex: 4,
+      sourceOrderIndex: 4,
+    }),
+    null,
+  )
+})
+
+test('group source band holds after reversing down from an upward reorder', () => {
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 210,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'source',
+      originTargetIndex: 3,
+      pointerClientY: 218,
+      rawPreviewTargetIndex: 5,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 4,
+    }),
+    {
+      held: true,
+      previewTargetIndex: null,
+      reverseDistancePx: 8,
+    },
+  )
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 210,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'source',
+      originTargetIndex: 3,
+      pointerClientY: 223,
+      rawPreviewTargetIndex: 5,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 4,
+    }),
+    {
+      held: false,
+      previewTargetIndex: 5,
+      reverseDistancePx: 13,
+    },
+  )
+})
+
+test('group source band does not hold when returning to the original side', () => {
+  assert.deepEqual(
+    resolveSidebarGroupSourceBandReorder({
+      acceptedClientY: 213.16,
+      draggedTabCount: 1,
+      maxTargetOrderIndex: 6,
+      mode: 'source',
+      originTargetIndex: 5,
+      pointerClientY: 225,
+      rawPreviewTargetIndex: 5,
+      reverseHysteresisPx: 12,
+      sourceOrderIndex: 4,
+    }),
+    {
+      held: false,
+      previewTargetIndex: 5,
+      reverseDistancePx: null,
+    },
   )
 })
 

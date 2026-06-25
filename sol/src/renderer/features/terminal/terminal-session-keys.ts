@@ -32,6 +32,19 @@ export function buildTerminalDockTabsKey(input: {
   return `${buildTerminalDockUiKey(input)}:${projectSegment(input.projectPath)}`
 }
 
+export function buildTerminalPageTabsKey(input: {
+  scopeId: string
+  conversationId: string
+  projectPath?: string | null
+  terminalInstanceId: string
+}): string {
+  return [
+    'terminal-page',
+    buildTerminalDockTabsKey(input),
+    input.terminalInstanceId,
+  ].join(':')
+}
+
 export function buildRendererTerminalSessionKey(input: {
   scopeId: string
   conversationId: string

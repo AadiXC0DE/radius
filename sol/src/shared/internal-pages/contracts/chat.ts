@@ -203,6 +203,7 @@ export type ChatPageCommand =
     }
   | { type: 'cancel'; chatId: string }
   | { type: 'continue'; chatId: string }
+  | { type: 'preview-tab'; tabId: number | null }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'generate-title'; chatId: string; userMessage: string }
   | { type: 'set-draft'; chatId: string; value: string }
@@ -241,6 +242,7 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:open-url': channel<{ url: string; fullscreen?: boolean }>(),
     'newtab:open-url-in-split': channel<{ url: string }>(),
     'terminal:focus-changed': channel<{ focused: boolean }>(),
+    'terminal:command-running-changed': channel<{ running: boolean }>(),
     'terminal:close-browser-tab': channel<Record<string, never>>(),
     'newtab:start-chat': channel<{
       prompt: string
@@ -298,6 +300,7 @@ export const CHAT_PAGE = defineInternalPage({
     'terminal:focus': channel<Record<string, never>>(),
     'terminal:new-tab': channel<Record<string, never>>(),
     'terminal:close-tab': channel<Record<string, never>>(),
+    'terminal:interrupt-command': channel<Record<string, never>>(),
     'newtab:clipboard-read-response': channel<{
       requestId: string
       text: string

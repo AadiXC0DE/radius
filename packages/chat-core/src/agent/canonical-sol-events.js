@@ -45,7 +45,9 @@ function recordPayload(value) {
         : undefined;
 }
 function systemPresentationPayload(value) {
-    return value === 'stopped' || value === 'provider-backoff' ? value : undefined;
+    return value === 'stopped' || value === 'provider-backoff' || value === 'steering'
+        ? value
+        : undefined;
 }
 function isMemoryCitationPayload(value) {
     if (!value || typeof value !== 'object')

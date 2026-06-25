@@ -115,7 +115,7 @@ export function registerTabContextMenuHandlers(): void {
           })
           if (request.canRenameTab === true) {
             items.push({
-              label: 'Rename Chat...',
+              label: 'Rename Tab',
               click: () => resolveAction('rename-tab'),
             })
           }

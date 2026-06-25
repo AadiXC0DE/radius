@@ -50,6 +50,7 @@ interface NewtabCommandCallbacks {
   onOpenUrl: (url: string, options?: { fullscreen?: boolean }) => void
   onOpenUrlInSplit: (url: string) => void
   onCloseBrowserTab: (request: { browserTabId: number }) => void
+  onTerminalCommandRunningChanged: (request: { browserTabId: number; running: boolean }) => void
   onTerminalFocusChanged: (request: { browserTabId: number; focused: boolean }) => void
   onStartChat: (request: NewtabStartChatRequest) => void
   onAttachFiles: (request: { browserTabId: number }) => void
@@ -87,6 +88,7 @@ const PAGE_MESSAGE_CHANNELS = [
   'newtab:open-url',
   'newtab:open-url-in-split',
   'terminal:close-browser-tab',
+  'terminal:command-running-changed',
   'terminal:focus-changed',
   'newtab:start-chat',
   'newtab:attach-files',
@@ -112,6 +114,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     onOpenUrl,
     onOpenUrlInSplit,
     onCloseBrowserTab,
+    onTerminalCommandRunningChanged,
     onTerminalFocusChanged,
     onStartChat,
     onAttachFiles,
@@ -158,6 +161,14 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     onTerminalFocusChanged({
       browserTabId: activeWebContents.id,
       focused: payload?.focused === true,
+    })
+  }
+
+  const handleTerminalCommandRunningChanged = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    onTerminalCommandRunningChanged({
+      browserTabId: activeWebContents.id,
+      running: payload?.running === true,
     })
   }
 
@@ -328,6 +339,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'newtab:open-url': handleOpenUrl,
     'newtab:open-url-in-split': handleOpenUrlInSplit,
     'terminal:close-browser-tab': handleCloseBrowserTab,
+    'terminal:command-running-changed': handleTerminalCommandRunningChanged,
     'terminal:focus-changed': handleTerminalFocusChanged,
     'newtab:start-chat': handleStartChat,
     'newtab:attach-files': handleAttachFiles,

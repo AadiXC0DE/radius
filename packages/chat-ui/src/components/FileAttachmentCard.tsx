@@ -1,13 +1,15 @@
 'use client'
 
 import * as React from 'react'
-import { AlertTriangle, FileText, X } from 'lucide-react'
+import { AlertTriangle, ChevronRight, FileText, X } from 'lucide-react'
 
 type FileAttachmentCardProps = {
   title: string
   subtitle?: string
   icon?: React.ReactNode
   onRemove?: () => void
+  onAction?: () => void
+  actionLabel?: string
   warningText?: string
   className?: string
 }
@@ -17,13 +19,16 @@ export function FileAttachmentCard({
   subtitle = 'File attachment',
   icon,
   onRemove,
+  onAction,
+  actionLabel,
   warningText,
   className = '',
 }: FileAttachmentCardProps) {
+  const actionText = onAction ? actionLabel ?? subtitle : null
   return (
     <div
       className={`group/reference relative flex max-w-[240px] shrink-0 items-center gap-3 rounded-2xl bg-neutral-100 px-3 py-2 text-left shadow-[0_1px_2px_rgba(15,23,42,0.06)] dark:bg-neutral-800 dark:shadow-[0_1px_2px_rgba(0,0,0,0.22)] ${className}`}
-      title={warningText ?? title}
+      title={actionText ? undefined : warningText ?? title}
     >
       <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-neutral-500 shadow-sm dark:bg-neutral-900 dark:text-neutral-300">
         {icon ?? <FileText className="h-5 w-5" strokeWidth={1.8} />}
@@ -40,9 +45,32 @@ export function FileAttachmentCard({
         </div>
         <div
           className={`truncate text-sm ${warningText ? 'text-amber-600 dark:text-amber-400' : 'text-neutral-500 dark:text-neutral-400'}`}
-          title={warningText ?? subtitle}
+          title={actionText ? undefined : warningText ?? subtitle}
         >
-          {warningText ?? subtitle}
+          {warningText ?? (
+            actionText ? (
+              <span
+                role="button"
+                tabIndex={0}
+                className="group/action inline-flex max-w-full cursor-pointer items-center bg-transparent p-0 text-left text-inherit focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onAction?.()
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  onAction?.()
+                }}
+              >
+                <span className="truncate underline-offset-2 group-hover/action:underline">
+                  {actionText}
+                </span>
+                <ChevronRight className="ml-0.5 size-3 shrink-0" strokeWidth={2.2} aria-hidden="true" />
+              </span>
+            ) : subtitle
+          )}
         </div>
       </div>
 

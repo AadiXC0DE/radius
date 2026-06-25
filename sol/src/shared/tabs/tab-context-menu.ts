@@ -53,7 +53,7 @@ export type TabContextMenuShowRequest = {
   tabMediaCapture?: boolean
   tabBookmarkable?: boolean
   tabBookmarked?: boolean
-  /** Chat tabs backed by a saved conversation can be renamed in place. */
+  /** Whether a tab can receive a custom chrome title override. */
   canRenameTab?: boolean
   canPinTab?: boolean
   canMoveTabLeft?: boolean

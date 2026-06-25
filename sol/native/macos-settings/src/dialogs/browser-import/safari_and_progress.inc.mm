@@ -28,15 +28,16 @@
                         targetAppName:(NSString*)targetAppName {
   self.targetAppName = targetAppName.length > 0 ? targetAppName : @"Sol";
 
-  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(self.embeddedInNux, @"Import from Safari")];
-  title.font = SolNuxScreenTitleFont(self.embeddedInNux, 25.0, NSFontWeightRegular);
-  title.textColor = [NSColor labelColor];
+  NSTextField* title = [NSTextField labelWithString:BrowserImportDisplayTitleText(@"Import from Safari")];
+  title.font = BrowserImportDisplayTitleFont(25.0, NSFontWeightSemibold);
+  title.textColor = BrowserImportLightPrimaryTextColor();
   title.frame = NSMakeRect(35.0, 56.0, 420.0, 34.0);
   [parentView addSubview:title];
 
-  NSTextField* intro = [NSTextField wrappingLabelWithString:@"Open Safari and follow these steps to import your passwords, history, and bookmarks."];
+  NSString* introText = [NSString stringWithFormat:@"Open Safari, export your browsing data, and bring passwords, history, and bookmarks into %@.", self.targetAppName ?: @"Sol"];
+  NSTextField* intro = [NSTextField wrappingLabelWithString:introText];
   intro.font = [NSFont systemFontOfSize:16.0 weight:NSFontWeightRegular];
-  intro.textColor = [NSColor secondaryLabelColor];
+  intro.textColor = BrowserImportLightSecondaryTextColor();
   intro.preferredMaxLayoutWidth = 438.0;
   intro.frame = NSMakeRect(35.0, 112.0, 438.0, 56.0);
   [parentView addSubview:intro];
@@ -74,7 +75,7 @@
   cancelButton.wantsLayer = YES;
   cancelButton.layer.cornerRadius = 9.0;
   cancelButton.layer.backgroundColor = HexColor(0xE8E8EA).CGColor;
-  cancelButton.contentTintColor = [NSColor secondaryLabelColor];
+  cancelButton.contentTintColor = BrowserImportLightSecondaryTextColor();
   cancelButton.frame = NSMakeRect(35.0, 482.0, 70.0, 38.0);
   [parentView addSubview:cancelButton];
 
@@ -174,7 +175,7 @@
 
   NSTextField* labelField = [NSTextField labelWithString:label];
   labelField.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
-  labelField.textColor = [NSColor labelColor];
+  labelField.textColor = BrowserImportLightPrimaryTextColor();
   labelField.lineBreakMode = NSLineBreakByTruncatingTail;
   labelField.frame = NSMakeRect(20, 56, frame.size.width - 40, 22);
   [card addSubview:labelField];
@@ -246,9 +247,9 @@
   divider.layer.backgroundColor = HexColor(0xE9E9EA).CGColor;
   [self.importContent addSubview:divider];
 
-  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(self.embeddedInNux, [NSString stringWithFormat:@"Importing from %@", browserName])];
-  title.font = SolNuxScreenTitleFont(self.embeddedInNux, 23.0, NSFontWeightRegular);
-  title.textColor = [NSColor labelColor];
+  NSTextField* title = [NSTextField labelWithString:BrowserImportDisplayTitleText([NSString stringWithFormat:@"Importing from %@", browserName])];
+  title.font = BrowserImportDisplayTitleFont(23.0, NSFontWeightSemibold);
+  title.textColor = BrowserImportLightPrimaryTextColor();
   title.frame = NSMakeRect(55, 72, leftWidth - 94, 30);
   [self.importContent addSubview:title];
 
@@ -261,7 +262,7 @@
 
   NSTextField* status = [NSTextField labelWithString:@"Importing..."];
   status.font = [NSFont systemFontOfSize:16 weight:NSFontWeightMedium];
-  status.textColor = [NSColor secondaryLabelColor];
+  status.textColor = BrowserImportLightSecondaryTextColor();
   status.frame = NSMakeRect(78, 130, 180, 22);
   [self.importContent addSubview:status];
 

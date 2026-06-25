@@ -178,7 +178,11 @@ test('Pi steering uses the active Sol turn and emits a visible steering event', 
   assert.match(mainSource, /ipcMain\.handle\(\s*CHAT_TURN_STEER_CHANNEL/)
   assert.match(preloadSource, /chatTurnSteer: \(request/)
   assert.match(turnServiceSource, /steerTurn\(request: BrowserShellChatTurnSteerRequest\)/)
-  assert.match(turnServiceSource, /appendServiceEvent\(active, 'system\.notice', \{\s*level: 'info',\s*message: 'Steered conversation',\s*display: 'status',\s*\}\)/)
+  // Steer emits the "Steered conversation" marker at submission; the renderer
+  // treats it as a collapsible work item (Codex steering model).
+  assert.match(turnServiceSource, /appendServiceEvent\(active, 'system\.notice', \{\s*level: 'info',\s*message: 'Steered conversation',\s*display: 'status',\s*presentation: 'steering',\s*\}\)/)
+  assert.doesNotMatch(turnServiceSource, /pendingSteerPivot/)
+  assert.doesNotMatch(turnServiceSource, /steer-anchor/)
   assert.doesNotMatch(turnServiceSource, /\[info\] Steered/)
   assert.doesNotMatch(turnServiceSource, /Steered the current turn\./)
   assert.match(turnServiceSource, /!message && !request\.images\?\.length/)
@@ -188,6 +192,7 @@ test('Pi steering uses the active Sol turn and emits a visible steering event', 
   assert.match(runnerSource, /export function steerPiRun/)
   assert.match(managerSource, /type: 'steer_pi_turn'/)
   assert.match(hostEntrySource, /type: 'steer'/)
+  assert.match(hostEntrySource, /if \(run\.pendingFinalization\) \{[\s\S]*deferPiRunFinalization\(session, run, PI_CONTINUATION_FALLBACK_MS\)/)
   assert.match(transportSource, /type: 'append-message'/)
   assert.match(transportSource, /window\.browserShell\.chatTurnSteer/)
 })
