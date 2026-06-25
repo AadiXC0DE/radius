@@ -7,6 +7,7 @@ import {
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import type {
+  ReorderTabGroupOptions,
   TabGroup,
   TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
@@ -511,7 +512,7 @@ interface TabsContextProps {
    *  closes still address tabs by `tabId`, which is order-independent. */
   reorderTab: (tabId: number, newIndex: number) => void
   reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void
-  reorderTabGroup: (groupId: string, newIndex: number) => void
+  reorderTabGroup: (groupId: string, newIndex: number, options?: ReorderTabGroupOptions) => void
   moveTabToSidebarSlot: (
     tabIds: readonly number[],
     newIndex: number,

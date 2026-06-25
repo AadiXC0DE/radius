@@ -257,7 +257,7 @@ function normalizeGroup(
     id: emptyProjectFolderId ? `project-chat:${emptyProjectFolderId}` : id,
     ...(tabIds.length > 0 && nativeGroupId && nativeGroupId > 0 ? { nativeGroupId } : {}),
     name,
-    collapsed: emptyProjectFolderId ? false : Boolean(record['collapsed']),
+    collapsed: Boolean(record['collapsed']),
     ...(color ? { color } : {}),
     createdAt: numberValue(record['createdAt']) ?? Date.now(),
     tabIds,
@@ -405,16 +405,18 @@ export function normalizeBrowserShellTabSessionSnapshot(
     .map((tab) => normalizeTab(tab, seenTabIds, maxNavigationEntries))
     .filter((tab): tab is BrowserShellPersistedTabEntry => Boolean(tab))
     .slice(0, maxTabs)
-  if (tabs.length === 0) return null
   const liveTabIds = new Set(tabs.map((tab) => tab.id))
   const groups = (Array.isArray(record['groups']) ? record['groups'] : [])
     .map((group) => normalizeGroup(group, liveTabIds, maxTabs))
     .filter((group): group is BrowserShellPersistedTabGroup => Boolean(group))
     .slice(0, maxGroups)
+  if (tabs.length === 0 && groups.length === 0) return null
   const requestedActiveTabId = stringValue(record['activeTabId'])
-  const activeTabId = requestedActiveTabId && liveTabIds.has(requestedActiveTabId)
-    ? requestedActiveTabId
-    : tabs[0].id
+  const activeTabId = tabs.length === 0
+    ? null
+    : requestedActiveTabId && liveTabIds.has(requestedActiveTabId)
+      ? requestedActiveTabId
+      : tabs[0].id
   const layout = normalizeLayoutState(record['layout'], tabs.map((tab) => tab.id))
   const window = normalizeWindowState(record['window'])
   return {

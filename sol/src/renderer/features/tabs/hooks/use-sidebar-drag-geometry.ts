@@ -48,7 +48,13 @@ import {
   type TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
 import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
-import { isSidebarDragDebugEnabled, logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import {
+  isSidebarDragDebugEnabled,
+  logSidebarDragDebug,
+  // #region DEBUG
+  logSidebarEmptyGroupReorderDebug,
+  // #endregion DEBUG
+} from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 
 type SidebarDragGeometryCache = {
   groupRects: Map<string, SidebarScreenRect & { tabsY: number }>
@@ -1073,6 +1079,37 @@ export function useSidebarDragGeometry({
         draggedBounds,
         draggedItemId,
       })
+      // #region DEBUG
+      const draggedBlockItem = blockItems.find((item) => item.id === draggedItemId) ?? null
+      if (
+        draggedBlockItem?.tabIds.length === 0 ||
+        blockItems.some((item) => item.kind === 'group' && item.tabIds.length === 0)
+      ) {
+        logSidebarEmptyGroupReorderDebug('H1', 'group-drag:block-target-resolve:empty-group', {
+          blockItemCount: blockItems.length,
+          blockItems: summarizePreparedBlockItems(blockItems, draggedItemId),
+          crossedItems: summarizeCrossedBlockItems({
+            blockItems,
+            direction,
+            draggedBounds,
+            draggedItemId,
+          }),
+          direction,
+          draggedBlockItem: draggedBlockItem
+            ? {
+                id: draggedBlockItem.id,
+                kind: draggedBlockItem.kind,
+                rect: summarizePreparedRect(draggedBlockItem.rect),
+                tabIds: draggedBlockItem.tabIds,
+              }
+            : null,
+          draggedBounds,
+          draggedItemId,
+          targetIndex,
+          version: preparedSidebarDragGeometryVersionRef.current,
+        })
+      }
+      // #endregion DEBUG
       if (isSidebarDragDebugEnabled()) {
         logSidebarDragDebug('group-drag:block-target-resolve', {
           blockItemCount: blockItems.length,

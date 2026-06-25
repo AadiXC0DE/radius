@@ -32,6 +32,12 @@ export type TabGroup = {
   managed?: boolean
   projectId?: string
   workspaceKind?: BrowserShellWorkspaceKind
+  emptyGroupOrderIndex?: number
+}
+
+export type ReorderTabGroupOptions = {
+  pinnedGroupIndex?: number
+  normalGroupOrderIndex?: number
 }
 
 export type PersistedTabChatRestoreMetadata = {
@@ -132,6 +138,29 @@ function normalizeTabGroupAfterFiltering(group: TabGroup): TabGroup {
   return group.tabIds.length > 0 ? group : normalizeEmptyProjectFolderTabGroup(group)
 }
 
+function removeDuplicateEmptyProjectFolderTabGroups(groups: readonly TabGroup[]): TabGroup[] {
+  const liveProjectIds = new Set<string>()
+  for (const group of groups) {
+    if (!isProjectFolderTabGroup(group) || group.tabIds.length === 0) continue
+    liveProjectIds.add(group.projectId)
+  }
+
+  const retainedEmptyProjectIds = new Set<string>()
+  return groups.filter((group) => {
+    if (!isProjectFolderTabGroup(group) || group.tabIds.length > 0) {
+      return true
+    }
+    if (liveProjectIds.has(group.projectId)) {
+      return false
+    }
+    if (retainedEmptyProjectIds.has(group.projectId)) {
+      return false
+    }
+    retainedEmptyProjectIds.add(group.projectId)
+    return true
+  })
+}
+
 export type NativeTabGroupSnapshot = {
   id?: number
   groupId?: number
@@ -145,7 +174,7 @@ type SolNativeGroupMetadata = {
   sol?: {
     group?: Partial<Pick<
       TabGroup,
-      'id' | 'name' | 'pinned' | 'kind' | 'managed' | 'projectId' | 'workspaceKind' | 'createdAt'
+      'id' | 'name' | 'pinned' | 'kind' | 'managed' | 'projectId' | 'workspaceKind' | 'createdAt' | 'emptyGroupOrderIndex'
     >>
   }
 }
@@ -193,6 +222,9 @@ function groupMetadataFromNativeMetadata(metadata: unknown): SolNativeGroupResto
     ...(typeof record.createdAt === 'number' && Number.isFinite(record.createdAt)
       ? { createdAt: record.createdAt }
       : {}),
+    ...(typeof record.emptyGroupOrderIndex === 'number' && Number.isFinite(record.emptyGroupOrderIndex)
+      ? { emptyGroupOrderIndex: record.emptyGroupOrderIndex }
+      : {}),
   }
 }
 
@@ -228,6 +260,9 @@ export function nativeMetadataForGroup(group: TabGroup): SolNativeGroupMetadata 
     ...(group.managed ? { managed: true } : {}),
     ...(group.projectId ? { projectId: group.projectId } : {}),
     ...(group.workspaceKind ? { workspaceKind: group.workspaceKind } : {}),
+    ...(typeof group.emptyGroupOrderIndex === 'number' && Number.isFinite(group.emptyGroupOrderIndex)
+      ? { emptyGroupOrderIndex: group.emptyGroupOrderIndex }
+      : {}),
     createdAt: group.createdAt,
   }
   return { sol: { group: metadata } }
@@ -364,10 +399,39 @@ export function setTabGroupPinned(
 ): TabGroup[] {
   return groups.map((group) => {
     if (group.id !== groupId) return group
-    if (pinned) return { ...group, pinned: true }
+    if (pinned) {
+      const pinnedGroup = { ...group, pinned: true }
+      delete pinnedGroup.emptyGroupOrderIndex
+      return pinnedGroup
+    }
     const unpinnedGroup = { ...group }
     delete unpinnedGroup.pinned
     return unpinnedGroup
+  })
+}
+
+export function reorderPinnedTabGroupOrder(
+  groups: readonly TabGroup[],
+  groupId: string,
+  targetPinnedGroupIndex: number,
+): TabGroup[] {
+  const draggedGroup = groups.find((group) => group.id === groupId)
+  if (!draggedGroup?.pinned) return [...groups]
+
+  const pinnedGroupsWithoutDragged = groups.filter((group) =>
+    group.pinned && group.id !== groupId
+  )
+  const clampedIndex = Math.max(
+    0,
+    Math.min(targetPinnedGroupIndex, pinnedGroupsWithoutDragged.length),
+  )
+  const nextPinnedGroups = [...pinnedGroupsWithoutDragged]
+  nextPinnedGroups.splice(clampedIndex, 0, draggedGroup)
+
+  let pinnedIndex = 0
+  return groups.map((group) => {
+    if (!group.pinned) return group
+    return nextPinnedGroups[pinnedIndex++] ?? group
   })
 }
 
@@ -516,7 +580,7 @@ export function pruneTabGroups(
       return leftIndex - rightIndex || left.originalIndex - right.originalIndex
     })
     .map((entry) => entry.group)
-  return nextGroups
+  return removeDuplicateEmptyProjectFolderTabGroups(nextGroups)
 }
 
 function isManagedProjectTabGroup(group: TabGroup): boolean {
@@ -661,6 +725,7 @@ function tabGroupsEqual(left: readonly TabGroup[], right: readonly TabGroup[]): 
       leftGroup.managed === rightGroup.managed &&
       leftGroup.projectId === rightGroup.projectId &&
       leftGroup.workspaceKind === rightGroup.workspaceKind &&
+      leftGroup.emptyGroupOrderIndex === rightGroup.emptyGroupOrderIndex &&
       leftGroup.tabIds.length === rightGroup.tabIds.length &&
       leftGroup.tabIds.every((tabId, tabIndex) => tabId === rightGroup.tabIds[tabIndex])
     )
@@ -724,8 +789,9 @@ export function buildSidebarTabGroupSlots<TabEntry>(
   groups: readonly TabGroup[],
   getTabId: (entry: TabEntry) => number,
 ): SidebarTabGroupSlot<TabEntry>[] {
+  const renderGroups = removeDuplicateEmptyProjectFolderTabGroups(groups)
   const groupByTabId = new Map<number, TabGroup>()
-  for (const group of groups) {
+  for (const group of renderGroups) {
     for (const tabId of group.tabIds) {
       groupByTabId.set(tabId, group)
     }
@@ -777,7 +843,42 @@ export function buildSidebarTabGroupSlots<TabEntry>(
 
   const insertEmptyProjectFolderSlot = (group: TabGroup, groupIndex: number) => {
     const placeholderGroup = normalizeEmptyProjectFolderTabGroup(group)
-    const previousGroupIds = new Set(groups.slice(0, groupIndex).map((candidate) => candidate.id))
+    if (
+      !placeholderGroup.pinned &&
+      typeof placeholderGroup.emptyGroupOrderIndex === 'number' &&
+      Number.isFinite(placeholderGroup.emptyGroupOrderIndex)
+    ) {
+      const targetOrderIndex = Math.max(0, Math.floor(placeholderGroup.emptyGroupOrderIndex))
+      let orderIndex = 0
+      for (let slotIndex = 0; slotIndex < slots.length; slotIndex++) {
+        const slot = slots[slotIndex]
+        const visibleTabCount =
+          slot.kind === 'ungrouped-tab-slot' || slot.kind === 'group-tab-slot'
+            ? 1
+            : slot.group.collapsed
+              ? slot.tabs.length
+              : 0
+        if (targetOrderIndex <= orderIndex) {
+          slots.splice(slotIndex, 0, {
+            kind: 'group-title-slot',
+            group: placeholderGroup,
+            tabs: [],
+            representativeTab: null,
+          })
+          return
+        }
+        orderIndex += visibleTabCount
+      }
+      slots.splice(slots.length, 0, {
+        kind: 'group-title-slot',
+        group: placeholderGroup,
+        tabs: [],
+        representativeTab: null,
+      })
+      return
+    }
+
+    const previousGroupIds = new Set(renderGroups.slice(0, groupIndex).map((candidate) => candidate.id))
     for (let slotIndex = slots.length - 1; slotIndex >= 0; slotIndex--) {
       const slot = slots[slotIndex]
       if (
@@ -794,7 +895,7 @@ export function buildSidebarTabGroupSlots<TabEntry>(
       }
     }
 
-    const nextGroupIds = new Set(groups.slice(groupIndex + 1).map((candidate) => candidate.id))
+    const nextGroupIds = new Set(renderGroups.slice(groupIndex + 1).map((candidate) => candidate.id))
     const nextGroupSlotIndex = slots.findIndex((slot) =>
       (slot.kind === 'group-title-slot' || slot.kind === 'group-tab-slot') &&
       nextGroupIds.has(slot.group.id)
@@ -807,8 +908,8 @@ export function buildSidebarTabGroupSlots<TabEntry>(
     })
   }
 
-  for (let groupIndex = 0; groupIndex < groups.length; groupIndex++) {
-    const group = groups[groupIndex]
+  for (let groupIndex = 0; groupIndex < renderGroups.length; groupIndex++) {
+    const group = renderGroups[groupIndex]
     if (renderedGroups.has(group.id) || !isProjectFolderTabGroup(group)) {
       continue
     }
@@ -1055,6 +1156,41 @@ export function orderTabIdsForGroupTabIndex(
   ]
 }
 
+export function orderTabIdsForGroupMembershipInsertion(
+  orderedTabIds: readonly number[],
+  movingTabIds: readonly number[],
+  groups: readonly TabGroup[],
+  targetGroupId: string,
+  pinnedTabIds: readonly number[],
+  targetGroupTabIndex?: number,
+): number[] {
+  const targetGroup = groups.find((group) => group.id === targetGroupId)
+  if (!targetGroup) return [...orderedTabIds]
+
+  if (
+    targetGroup.pinned &&
+    targetGroup.tabIds.length === 0 &&
+    isProjectFolderTabGroup(targetGroup)
+  ) {
+    const projectedGroups = movingTabIds.reduce((nextGroups, tabId, index) =>
+      addTabToGroup(
+        nextGroups,
+        tabId,
+        targetGroupId,
+        targetGroupTabIndex === undefined ? undefined : targetGroupTabIndex + index,
+      ),
+    groups)
+    return orderTabIdsWithPinnedGroups(orderedTabIds, pinnedTabIds, projectedGroups)
+  }
+
+  return orderTabIdsForGroupTabIndex(
+    orderedTabIds,
+    movingTabIds,
+    targetGroup.tabIds,
+    targetGroupTabIndex,
+  )
+}
+
 function readNonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0 ? value : undefined
 }
@@ -1240,9 +1376,10 @@ export function serializeTabGroupsSnapshot(
   } = {},
 ): PersistedTabGroupsSnapshot {
   const excludeTabIds = options.excludeTabIds ?? new Set<number>()
+  const groupsForSnapshot = removeDuplicateEmptyProjectFolderTabGroups(groups)
   // The managed 'agent' group is conversation-scoped working UI: neither the
   // group nor membership in it survives a restart.
-  const agentGroupIds = new Set(groups.filter((group) => group.kind === 'agent').map((group) => group.id))
+  const agentGroupIds = new Set(groupsForSnapshot.filter((group) => group.kind === 'agent').map((group) => group.id))
   const persistedTabs = tabs.filter((tab) => !excludeTabIds.has(tab.tabId))
   const persistedIdByRuntimeTabId = new Map(persistedTabs.map((tab, index) => [tab.tabId, `tab-${index}`]))
   const pinnedTabIds = new Set(persistedTabs.filter((tab) => tab.pinned).map((tab) => tab.tabId))
@@ -1260,7 +1397,7 @@ export function serializeTabGroupsSnapshot(
   return {
     version: 2,
     tabs: persistedTabs.map((tab, index) => {
-      const rawGroupId = tab.pinned ? null : groupIdForTab(groups, tab.tabId)
+      const rawGroupId = tab.pinned ? null : groupIdForTab(groupsForSnapshot, tab.tabId)
       const groupId = rawGroupId && agentGroupIds.has(rawGroupId) ? null : rawGroupId
       const openerTabId =
         typeof tab.openerTabId === 'number' ? persistedIdByRuntimeTabId.get(tab.openerTabId) : undefined
@@ -1283,7 +1420,7 @@ export function serializeTabGroupsSnapshot(
         ...(metadata !== undefined ? { metadata } : {}),
       }
     }),
-    groups: groups
+    groups: groupsForSnapshot
       .filter((group) =>
         !agentGroupIds.has(group.id) &&
         (group.tabIds.length > 0 || isProjectFolderTabGroup(group))
@@ -1379,7 +1516,7 @@ export function restoreTabGroupsFromSnapshot(
       .map((tab, index) => [tab.id, tabIdsByIndex[index]] as const)
       .filter((entry): entry is readonly [string, number] => typeof entry[1] === 'number'),
   )
-  return snapshot.groups
+  const restoredGroups = snapshot.groups
     .map((group) => {
       const metadata = groupMetadataFromNativeMetadata(group.metadata)
       return {
@@ -1394,6 +1531,7 @@ export function restoreTabGroupsFromSnapshot(
         ...(metadata?.managed ? { managed: true } : {}),
         ...(metadata?.projectId ? { projectId: metadata.projectId } : {}),
         ...(metadata?.workspaceKind ? { workspaceKind: metadata.workspaceKind } : {}),
+        ...(typeof metadata?.emptyGroupOrderIndex === 'number' ? { emptyGroupOrderIndex: metadata.emptyGroupOrderIndex } : {}),
         tabIds: group.tabIds
           .map((tabId) => runtimeTabIdByPersistedId.get(tabId))
           .filter((tabId): tabId is number => typeof tabId === 'number'),
@@ -1401,6 +1539,7 @@ export function restoreTabGroupsFromSnapshot(
     })
     .filter(keepTabGroupAfterFiltering)
     .map(normalizeTabGroupAfterFiltering)
+  return removeDuplicateEmptyProjectFolderTabGroups(restoredGroups)
 }
 
 export function restorePinnedTabIdsFromSnapshot(

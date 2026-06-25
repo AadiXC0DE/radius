@@ -9,7 +9,7 @@ import '@main/lib/observability/fatal-signal-guard-install'
 
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -582,6 +582,9 @@ function hasCompletedNativeNuxStartup(state = readNativeNuxStartupState()): bool
 }
 
 function shouldPlayNativeNuxOnStartup(hasStoredProfilesBeforeBootstrap: boolean): boolean {
+  // #region DEBUG
+  if (!app.isPackaged && process.env.SOL_DEBUG_SKIP_NUX === '1') return false
+  // #endregion DEBUG
   const state = readNativeNuxStartupState()
   if (hasCompletedNativeNuxStartup(state)) return false
   if (hasStartedNativeNuxStartup(state)) return true
@@ -2714,6 +2717,33 @@ const browserShellDebugLogEvents: Array<{
   payload: BrowserShellDebugLogPayload
 }> = []
 
+// #region DEBUG
+const BROWSER_SHELL_EMPTY_GROUP_REORDER_DEBUG_RUN_ID = 'sidebar-empty-group-reorder-r1'
+const BROWSER_SHELL_TAB_RESTORE_DEBUG_RUN_ID = 'tab-restore-empty-folder-groups-r1'
+const BROWSER_SHELL_DEBUG_LOG_DIR = '/Users/dev/.codex/worktrees/21c6/inspector-monorepo/.claude'
+const BROWSER_SHELL_DEBUG_LOG_FILE = '/Users/dev/.codex/worktrees/21c6/inspector-monorepo/.claude/debug.log'
+
+function appendBrowserShellDebugLogFile(entry: {
+  timestamp: string
+  payload: BrowserShellDebugLogPayload
+}): void {
+  if (
+    entry.payload.runId !== BROWSER_SHELL_EMPTY_GROUP_REORDER_DEBUG_RUN_ID &&
+    entry.payload.runId !== BROWSER_SHELL_TAB_RESTORE_DEBUG_RUN_ID
+  ) return
+  try {
+    mkdirSync(BROWSER_SHELL_DEBUG_LOG_DIR, { recursive: true })
+    appendFileSync(
+      BROWSER_SHELL_DEBUG_LOG_FILE,
+      `${entry.timestamp} [DEBUG ${entry.payload.hypothesisId}] ${entry.payload.location} ${entry.payload.message} ${JSON.stringify(entry.payload.data)}\n`,
+      'utf8',
+    )
+  } catch {
+    // Debug logging must never affect the app path being diagnosed.
+  }
+}
+// #endregion DEBUG
+
 function recordBrowserShellDebugLog(payload: BrowserShellDebugLogPayload): void {
   const entry = {
     timestamp: new Date().toISOString(),
@@ -2721,6 +2751,9 @@ function recordBrowserShellDebugLog(payload: BrowserShellDebugLogPayload): void 
   }
   browserShellDebugLogEvents.push(entry)
   if (browserShellDebugLogEvents.length > 1000) browserShellDebugLogEvents.shift()
+  // #region DEBUG
+  appendBrowserShellDebugLogFile(entry)
+  // #endregion DEBUG
   if (payload.runId.startsWith('omnibox-keyword-label')) {
     console.log('[browser-shell:omnibar-keyword-debug]', JSON.stringify(entry))
   }

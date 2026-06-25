@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, session, type Rectangle, type Session } from 'electron'
-import { existsSync, readFileSync, unlinkSync } from 'fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync } from 'fs'
 import {
   TAB_SESSION_LOAD_CHANNEL,
   TAB_SESSION_SAVE_CHANNEL,
@@ -42,6 +42,99 @@ const MAX_TABS = 500
 const MAX_GROUPS = 200
 const MAX_WINDOWS = 50
 const windowSessionIds = new Map<number, string>()
+
+// #region DEBUG
+const TAB_RESTORE_DEBUG_LOG_DIR = '/Users/dev/.codex/worktrees/21c6/inspector-monorepo/.claude'
+const TAB_RESTORE_DEBUG_LOG_FILE = '/Users/dev/.codex/worktrees/21c6/inspector-monorepo/.claude/debug.log'
+
+function summarizeUnknownRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null
+}
+
+function summarizeUnknownGroup(value: unknown): Record<string, unknown> {
+  const record = summarizeUnknownRecord(value)
+  const metadata = summarizeUnknownRecord(record?.metadata)
+  const sol = summarizeUnknownRecord(metadata?.sol)
+  const group = summarizeUnknownRecord(sol?.group)
+  return {
+    id: typeof record?.id === 'string' ? record.id : null,
+    name: typeof record?.name === 'string' ? record.name : null,
+    tabCount: Array.isArray(record?.tabIds) ? record.tabIds.length : null,
+    metadataKind: typeof group?.kind === 'string' ? group.kind : null,
+    metadataProjectId: typeof group?.projectId === 'string' ? group.projectId : null,
+    metadataWorkspaceKind: typeof group?.workspaceKind === 'string' ? group.workspaceKind : null,
+    metadataEmptyGroupOrderIndex: typeof group?.emptyGroupOrderIndex === 'number'
+      ? group.emptyGroupOrderIndex
+      : null,
+  }
+}
+
+function summarizeUnknownWindow(value: unknown): Record<string, unknown> {
+  const record = summarizeUnknownRecord(value)
+  const tabs = Array.isArray(record?.tabs) ? record.tabs : []
+  const groups = Array.isArray(record?.groups) ? record.groups : []
+  return {
+    id: typeof record?.id === 'string' ? record.id : null,
+    tabCount: tabs.length,
+    groupCount: groups.length,
+    activeTabId: typeof record?.activeTabId === 'string' ? record.activeTabId : null,
+    groups: groups.map(summarizeUnknownGroup),
+  }
+}
+
+function summarizeUnknownProfileSnapshot(value: unknown): Record<string, unknown> {
+  const record = summarizeUnknownRecord(value)
+  const windows = Array.isArray(record?.windows) ? record.windows : []
+  return {
+    version: record?.version ?? null,
+    windowCount: windows.length,
+    lastActiveWindowId: typeof record?.lastActiveWindowId === 'string' ? record.lastActiveWindowId : null,
+    windows: windows.map(summarizeUnknownWindow),
+  }
+}
+
+function summarizeTabSessionSnapshot(
+  snapshot: BrowserShellTabSessionSnapshot | null,
+): Record<string, unknown> | null {
+  if (!snapshot) return null
+  return {
+    tabCount: snapshot.tabs.length,
+    groupCount: snapshot.groups.length,
+    activeTabId: snapshot.activeTabId,
+    groups: snapshot.groups.map((group) => summarizeUnknownGroup(group)),
+  }
+}
+
+function summarizeProfileTabSessionSnapshot(
+  snapshot: BrowserShellProfileTabSessionSnapshot | null,
+): Record<string, unknown> | null {
+  if (!snapshot) return null
+  return {
+    windowCount: snapshot.windows.length,
+    lastActiveWindowId: snapshot.lastActiveWindowId,
+    windows: snapshot.windows.map(summarizeUnknownWindow),
+  }
+}
+
+function logTabRestoreMainDebug(
+  hypothesisId: 'H1' | 'H2' | 'H3' | 'H4',
+  location: string,
+  data: Record<string, unknown> = {},
+): void {
+  try {
+    mkdirSync(TAB_RESTORE_DEBUG_LOG_DIR, { recursive: true })
+    appendFileSync(
+      TAB_RESTORE_DEBUG_LOG_FILE,
+      `${new Date().toISOString()} [DEBUG ${hypothesisId}] ${location} [DEBUG ${hypothesisId}] Main tab session restore debug event ${JSON.stringify(data)}\n`,
+      'utf8',
+    )
+  } catch {
+    // Debug logging must never affect session restore.
+  }
+}
+// #endregion DEBUG
 
 function normalizeSnapshot(value: unknown): BrowserShellTabSessionSnapshot | null {
   return normalizeBrowserShellTabSessionSnapshot(value, {
@@ -111,11 +204,78 @@ function writeProfileSnapshotFile(filePath: string, snapshot: BrowserShellProfil
   writeJsonAtomic(filePath, snapshot)
 }
 
+type ProfileSnapshotFileRead = {
+  filePath: string
+  index: number
+  snapshot: BrowserShellProfileTabSessionSnapshot
+}
+
+function recordValue(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null
+}
+
+function emptySolProjectFolderIdFromGroup(
+  group: Pick<BrowserShellProfileWindowSession['groups'][number], 'metadata' | 'tabIds'>,
+): string | null {
+  if (group.tabIds.length > 0) return null
+  const sol = recordValue(recordValue(group.metadata)?.sol)
+  const solGroup = recordValue(sol?.group)
+  const projectId = solGroup?.projectId
+  return solGroup?.kind === 'project-chat' &&
+    typeof projectId === 'string' &&
+    projectId.length > 0
+    ? projectId
+    : null
+}
+
+function windowHasEmptySolProjectFolderGroups(
+  snapshot: Pick<BrowserShellTabSessionSnapshot, 'groups'>,
+): boolean {
+  return snapshot.groups.some((group) => Boolean(emptySolProjectFolderIdFromGroup(group)))
+}
+
+function profileHasEmptySolProjectFolderGroups(
+  snapshot: BrowserShellProfileTabSessionSnapshot | null,
+): snapshot is BrowserShellProfileTabSessionSnapshot {
+  return Boolean(snapshot?.windows.some((window) => windowHasEmptySolProjectFolderGroups(window)))
+}
+
+function canWriteProfileSnapshotToNative(
+  snapshot: BrowserShellProfileTabSessionSnapshot,
+): boolean {
+  return snapshot.windows.every((window) => (
+    window.tabs.length > 0 &&
+    !windowHasEmptySolProjectFolderGroups(window)
+  ))
+}
+
+function canWriteWindowSnapshotToNative(snapshot: BrowserShellTabSessionSnapshot): boolean {
+  return snapshot.tabs.length > 0 && !windowHasEmptySolProjectFolderGroups(snapshot)
+}
+
 function readNativeProfileSnapshot(profileId: string | null): BrowserShellProfileTabSessionSnapshot | null {
   const browserSession = profileSessionFor(profileId)
-  if (typeof browserSession?.getBrowserTabSession !== 'function') return null
+  if (typeof browserSession?.getBrowserTabSession !== 'function') {
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:native-profile-unavailable', {
+      profileId,
+    })
+    // #endregion DEBUG
+    return null
+  }
   try {
-    return normalizeProfileSnapshot(browserSession.getBrowserTabSession())
+    const rawSnapshot = browserSession.getBrowserTabSession()
+    const snapshot = normalizeProfileSnapshot(rawSnapshot)
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:native-profile-read', {
+      profileId,
+      raw: summarizeUnknownProfileSnapshot(rawSnapshot),
+      normalized: summarizeProfileTabSessionSnapshot(snapshot),
+    })
+    // #endregion DEBUG
+    return snapshot
   } catch (error) {
     console.warn('[browser-shell] failed to load native browser tab session snapshot', error)
     return null
@@ -127,15 +287,37 @@ function readNativeWindowSnapshot(
   windowSessionId?: string | null,
 ): BrowserShellTabSessionSnapshot | null {
   const browserSession = profileSessionFor(profileId)
-  if (typeof browserSession?.getBrowserTabSessionWindow !== 'function') return null
+  if (typeof browserSession?.getBrowserTabSessionWindow !== 'function') {
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:native-window-unavailable', {
+      profileId,
+      windowSessionId: windowSessionId ?? null,
+    })
+    // #endregion DEBUG
+    return null
+  }
   try {
     const windowSnapshot = browserSession.getBrowserTabSessionWindow(windowSessionId ?? undefined)
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:native-window-read-raw', {
+      profileId,
+      windowSessionId: windowSessionId ?? null,
+      rawWindow: summarizeUnknownWindow(windowSnapshot),
+    })
+    // #endregion DEBUG
     if (!windowSnapshot || typeof windowSnapshot !== 'object') return null
     const profileSnapshot = normalizeProfileSnapshot({
       version: 2,
       windows: [windowSnapshot],
       lastActiveWindowId: (windowSnapshot as BrowserShellProfileWindowSession).id,
     })
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:native-window-normalized', {
+      profileId,
+      windowSessionId: windowSessionId ?? null,
+      normalized: summarizeProfileTabSessionSnapshot(profileSnapshot),
+    })
+    // #endregion DEBUG
     return tabSessionSnapshotForProfileWindow(profileSnapshot)
   } catch (error) {
     console.warn('[browser-shell] failed to load native browser tab session window', error)
@@ -145,9 +327,32 @@ function readNativeWindowSnapshot(
 
 function readNativeStartupWindows(profileId: string | null): BrowserShellProfileWindowSession[] | null {
   const browserSession = profileSessionFor(profileId)
-  if (typeof browserSession?.getBrowserTabSessionWindows !== 'function') return null
+  if (typeof browserSession?.getBrowserTabSessionWindows !== 'function') {
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:native-startup-windows-unavailable', {
+      profileId,
+    })
+    // #endregion DEBUG
+    return null
+  }
   try {
     const result = browserSession.getBrowserTabSessionWindows({ maxWindows: MAX_WINDOWS })
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:native-startup-windows-raw', {
+      profileId,
+      raw: result && typeof result === 'object'
+        ? {
+          hasSnapshot: (result as { diagnostics?: { hasSnapshot?: unknown } }).diagnostics?.hasSnapshot ?? null,
+          windowCount: Array.isArray((result as { windows?: unknown }).windows)
+            ? ((result as { windows?: unknown[] }).windows ?? []).length
+            : null,
+          windows: Array.isArray((result as { windows?: unknown }).windows)
+            ? ((result as { windows?: unknown[] }).windows ?? []).map(summarizeUnknownWindow)
+            : [],
+        }
+        : null,
+    })
+    // #endregion DEBUG
     if (!result || typeof result !== 'object') return null
     const record = result as {
       windows?: unknown
@@ -163,6 +368,13 @@ function readNativeStartupWindows(profileId: string | null): BrowserShellProfile
       windows: record.windows,
       lastActiveWindowId: record.lastActiveWindowId,
     })
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:native-startup-windows-normalized', {
+      profileId,
+      hasSnapshot,
+      normalized: summarizeProfileTabSessionSnapshot(profileSnapshot),
+    })
+    // #endregion DEBUG
     if (!profileSnapshot) return hasSnapshot ? [] : null
     return profileSnapshot.windows
   } catch (error) {
@@ -171,20 +383,91 @@ function readNativeStartupWindows(profileId: string | null): BrowserShellProfile
   }
 }
 
+function readProfileSnapshotFile(profileId: string | null): ProfileSnapshotFileRead | null {
+  const paths = sessionPathsFor(profileId)
+  // #region DEBUG
+  logTabRestoreMainDebug('H1', 'main-session:read-profile-file-paths', {
+    profileId,
+    paths,
+  })
+  // #endregion DEBUG
+  for (const [index, filePath] of paths.entries()) {
+    if (!existsSync(filePath)) continue
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+      const snapshot = normalizeProfileSnapshot(parsed)
+      // #region DEBUG
+      logTabRestoreMainDebug('H1', 'main-session:read-profile-file', {
+        profileId,
+        filePath,
+        index,
+        hasEmptySolProjectFolderGroups: profileHasEmptySolProjectFolderGroups(snapshot),
+        raw: summarizeUnknownProfileSnapshot(parsed),
+        normalized: summarizeProfileTabSessionSnapshot(snapshot),
+      })
+      // #endregion DEBUG
+      return snapshot ? { filePath, index, snapshot } : null
+    } catch (error) {
+      console.warn('[browser-shell] failed to load tab session snapshot', error)
+      return null
+    }
+  }
+  return null
+}
+
 function writeProfileSnapshot(
   profileId: string | null,
   snapshot: BrowserShellProfileTabSessionSnapshot,
 ): boolean {
   const normalized = normalizeProfileSnapshot(snapshot)
-  if (!normalized) return false
+  if (!normalized) {
+    // #region DEBUG
+    logTabRestoreMainDebug('H2', 'main-session:write-profile-normalize-rejected', {
+      profileId,
+      raw: summarizeUnknownProfileSnapshot(snapshot),
+    })
+    // #endregion DEBUG
+    return false
+  }
+  // #region DEBUG
+  logTabRestoreMainDebug('H2', 'main-session:write-profile-normalized', {
+    profileId,
+    normalized: summarizeProfileTabSessionSnapshot(normalized),
+  })
+  // #endregion DEBUG
   const browserSession = profileSessionFor(profileId)
-  if (typeof browserSession?.setBrowserTabSession === 'function') {
+  const canWriteNative = canWriteProfileSnapshotToNative(normalized)
+  if (
+    canWriteNative &&
+    typeof browserSession?.setBrowserTabSession === 'function'
+  ) {
+    let wroteNative = false
     try {
       browserSession.setBrowserTabSession(normalized)
-      return true
+      wroteNative = true
     } catch (error) {
       console.warn('[browser-shell] failed to save native browser tab session snapshot', error)
     }
+    if (wroteNative) {
+      writeProfileSnapshotFile(sessionPathsFor(profileId)[0], normalized)
+      // #region DEBUG
+      logTabRestoreMainDebug('H2', 'main-session:write-profile-native-and-file', {
+        profileId,
+        normalized: summarizeProfileTabSessionSnapshot(normalized),
+      })
+      // #endregion DEBUG
+      return true
+    }
+  } else {
+    // #region DEBUG
+    logTabRestoreMainDebug('H2', 'main-session:write-profile-skip-native', {
+      profileId,
+      canWriteNative,
+      hasNativeWriter: typeof browserSession?.setBrowserTabSession === 'function',
+      hasEmptySolProjectFolderGroups: profileHasEmptySolProjectFolderGroups(normalized),
+      normalized: summarizeProfileTabSessionSnapshot(normalized),
+    })
+    // #endregion DEBUG
   }
   writeProfileSnapshotFile(sessionPathsFor(profileId)[0], normalized)
   return true
@@ -228,6 +511,14 @@ function writeProfileWindowSnapshot(
   snapshot: BrowserShellTabSessionSnapshot,
   options: { active?: boolean } = {},
 ): boolean {
+  // #region DEBUG
+  logTabRestoreMainDebug('H2', 'main-session:write-window-start', {
+    profileId,
+    windowSessionId,
+    snapshot: summarizeTabSessionSnapshot(snapshot),
+    active: options.active ?? null,
+  })
+  // #endregion DEBUG
   const updatedAt = Date.now()
   const windowSnapshot: BrowserShellProfileWindowSession = {
     id: windowSessionId,
@@ -239,19 +530,8 @@ function writeProfileWindowSnapshot(
     ...(snapshot.window ? { window: snapshot.window } : {}),
   }
   const browserSession = profileSessionFor(profileId)
-  if (typeof browserSession?.setBrowserTabSessionWindow === 'function') {
-    try {
-      browserSession.setBrowserTabSessionWindow(windowSnapshot, {
-        active: options.active,
-        maxWindows: MAX_WINDOWS,
-        updatedAt,
-      })
-      return true
-    } catch (error) {
-      console.warn('[browser-shell] failed to save native browser tab session window', error)
-    }
-  }
-  const profileSnapshot = upsertProfileWindowSession(
+  const canWriteNative = canWriteWindowSnapshotToNative(snapshot)
+  const profileSnapshotForFile = upsertProfileWindowSession(
     readProfileSnapshot(profileId),
     windowSessionId,
     snapshot,
@@ -261,32 +541,99 @@ function writeProfileWindowSnapshot(
       updatedAt,
     },
   )
-  return writeProfileSnapshot(profileId, profileSnapshot)
+  if (
+    canWriteNative &&
+    typeof browserSession?.setBrowserTabSessionWindow === 'function'
+  ) {
+    let wroteNative = false
+    try {
+      browserSession.setBrowserTabSessionWindow(windowSnapshot, {
+        active: options.active,
+        maxWindows: MAX_WINDOWS,
+        updatedAt,
+      })
+      wroteNative = true
+    } catch (error) {
+      console.warn('[browser-shell] failed to save native browser tab session window', error)
+    }
+    if (wroteNative) {
+      writeProfileSnapshotFile(sessionPathsFor(profileId)[0], profileSnapshotForFile)
+      // #region DEBUG
+      logTabRestoreMainDebug('H2', 'main-session:write-window-native-and-file', {
+        profileId,
+        profileSnapshot: summarizeProfileTabSessionSnapshot(profileSnapshotForFile),
+        snapshot: summarizeTabSessionSnapshot(snapshot),
+        windowSessionId,
+      })
+      // #endregion DEBUG
+      return true
+    }
+  } else {
+    // #region DEBUG
+    logTabRestoreMainDebug('H2', 'main-session:write-window-skip-native', {
+      profileId,
+      windowSessionId,
+      canWriteNative,
+      hasEmptySolProjectFolderGroups: windowHasEmptySolProjectFolderGroups(snapshot),
+      hasNativeWriter: typeof browserSession?.setBrowserTabSessionWindow === 'function',
+      snapshot: summarizeTabSessionSnapshot(snapshot),
+    })
+    // #endregion DEBUG
+  }
+  return writeProfileSnapshot(profileId, profileSnapshotForFile)
 }
 
 function readProfileSnapshot(profileId: string | null): BrowserShellProfileTabSessionSnapshot | null {
   const nativeSnapshot = readNativeProfileSnapshot(profileId)
-  if (nativeSnapshot) return nativeSnapshot
-
-  const paths = sessionPathsFor(profileId)
-  for (const [index, filePath] of paths.entries()) {
-    if (!existsSync(filePath)) continue
-    try {
-      const snapshot = normalizeProfileSnapshot(JSON.parse(readFileSync(filePath, 'utf8')))
-      if (snapshot) {
-        try {
-          if (index > 0 || typeof profileSessionFor(profileId)?.setBrowserTabSession === 'function') {
-            writeProfileSnapshot(profileId, snapshot)
-          }
-        } catch (error) {
-          console.warn('[browser-shell] failed to migrate tab session snapshot', error)
-        }
+  const fileRead = readProfileSnapshotFile(profileId)
+  if (fileRead && profileHasEmptySolProjectFolderGroups(fileRead.snapshot)) {
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:read-profile-using-file-empty-sol-project-groups', {
+      filePath: fileRead.filePath,
+      index: fileRead.index,
+      nativeSnapshot: summarizeProfileTabSessionSnapshot(nativeSnapshot),
+      profileId,
+      snapshot: summarizeProfileTabSessionSnapshot(fileRead.snapshot),
+    })
+    // #endregion DEBUG
+    if (fileRead.index > 0) {
+      try {
+        writeProfileSnapshot(profileId, fileRead.snapshot)
+      } catch (error) {
+        console.warn('[browser-shell] failed to migrate tab session snapshot', error)
       }
-      return snapshot
-    } catch (error) {
-      console.warn('[browser-shell] failed to load tab session snapshot', error)
-      return null
     }
+    return fileRead.snapshot
+  }
+
+  if (nativeSnapshot) {
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:read-profile-using-native', {
+      fileSnapshot: summarizeProfileTabSessionSnapshot(fileRead?.snapshot ?? null),
+      profileId,
+      snapshot: summarizeProfileTabSessionSnapshot(nativeSnapshot),
+    })
+    // #endregion DEBUG
+    return nativeSnapshot
+  }
+
+  if (fileRead) {
+    try {
+      if (fileRead.index > 0 || typeof profileSessionFor(profileId)?.setBrowserTabSession === 'function') {
+        writeProfileSnapshot(profileId, fileRead.snapshot)
+      }
+    } catch (error) {
+      console.warn('[browser-shell] failed to migrate tab session snapshot', error)
+    }
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:read-profile-using-file', {
+      filePath: fileRead.filePath,
+      index: fileRead.index,
+      profileId,
+      snapshot: summarizeProfileTabSessionSnapshot(fileRead.snapshot),
+    })
+    // #endregion DEBUG
+    return fileRead.snapshot
   }
   return null
 }
@@ -295,9 +642,39 @@ export function readTabSessionSnapshot(
   profileId: string | null,
   windowSessionId?: string | null,
 ): BrowserShellTabSessionSnapshot | null {
+  const profileSnapshot = readProfileSnapshot(profileId)
+  if (profileHasEmptySolProjectFolderGroups(profileSnapshot)) {
+    const snapshot = tabSessionSnapshotForProfileWindow(profileSnapshot, windowSessionId)
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:read-window-using-profile-empty-sol-project-groups', {
+      profileId,
+      windowSessionId: windowSessionId ?? null,
+      snapshot: summarizeTabSessionSnapshot(snapshot),
+    })
+    // #endregion DEBUG
+    return snapshot
+  }
+
   const nativeWindowSnapshot = readNativeWindowSnapshot(profileId, windowSessionId)
-  if (nativeWindowSnapshot) return nativeWindowSnapshot
-  return tabSessionSnapshotForProfileWindow(readProfileSnapshot(profileId), windowSessionId)
+  if (nativeWindowSnapshot) {
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:read-window-using-native', {
+      profileId,
+      windowSessionId: windowSessionId ?? null,
+      snapshot: summarizeTabSessionSnapshot(nativeWindowSnapshot),
+    })
+    // #endregion DEBUG
+    return nativeWindowSnapshot
+  }
+  const snapshot = tabSessionSnapshotForProfileWindow(profileSnapshot, windowSessionId)
+  // #region DEBUG
+  logTabRestoreMainDebug('H1', 'main-session:read-window-from-profile', {
+    profileId,
+    windowSessionId: windowSessionId ?? null,
+    snapshot: summarizeTabSessionSnapshot(snapshot),
+  })
+  // #endregion DEBUG
+  return snapshot
 }
 
 export function readTabSessionWindowState(
@@ -308,15 +685,54 @@ export function readTabSessionWindowState(
 }
 
 export function readTabSessionWindows(profileId: string | null): BrowserShellProfileWindowSession[] {
-  const nativeWindows = readNativeStartupWindows(profileId)
-  if (nativeWindows) return nativeWindows
-
   const profileSnapshot = readProfileSnapshot(profileId)
-  if (!profileSnapshot) return []
-  return orderBrowserShellProfileWindowsForStartup(
+  if (profileHasEmptySolProjectFolderGroups(profileSnapshot)) {
+    const windows = orderBrowserShellProfileWindowsForStartup(
+      profileSnapshot.windows,
+      profileSnapshot.lastActiveWindowId,
+    )
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:startup-windows-using-profile-empty-sol-project-groups', {
+      profileId,
+      windowCount: windows.length,
+      windows: windows.map(summarizeUnknownWindow),
+    })
+    // #endregion DEBUG
+    return windows
+  }
+
+  const nativeWindows = readNativeStartupWindows(profileId)
+  if (nativeWindows) {
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:startup-windows-using-native', {
+      profileId,
+      windowCount: nativeWindows.length,
+      windows: nativeWindows.map(summarizeUnknownWindow),
+    })
+    // #endregion DEBUG
+    return nativeWindows
+  }
+
+  if (!profileSnapshot) {
+    // #region DEBUG
+    logTabRestoreMainDebug('H1', 'main-session:startup-windows-no-profile-snapshot', {
+      profileId,
+    })
+    // #endregion DEBUG
+    return []
+  }
+  const windows = orderBrowserShellProfileWindowsForStartup(
     profileSnapshot.windows,
     profileSnapshot.lastActiveWindowId,
   )
+  // #region DEBUG
+  logTabRestoreMainDebug('H1', 'main-session:startup-windows-from-profile', {
+    profileId,
+    windowCount: windows.length,
+    windows: windows.map(summarizeUnknownWindow),
+  })
+  // #endregion DEBUG
+  return windows
 }
 
 export function assignTabSessionWindowId(windowId: number, sessionWindowId: string): void {
@@ -394,7 +810,23 @@ function writeSnapshot(
   window?: BrowserWindow | null,
 ): boolean {
   const normalized = normalizeSnapshot(snapshot)
-  if (!normalized) return false
+  if (!normalized) {
+    // #region DEBUG
+    logTabRestoreMainDebug('H2', 'main-session:write-window-normalize-rejected', {
+      profileId,
+      raw: summarizeTabSessionSnapshot(snapshot),
+      windowId: window?.id ?? null,
+    })
+    // #endregion DEBUG
+    return false
+  }
+  // #region DEBUG
+  logTabRestoreMainDebug('H2', 'main-session:write-window-normalized', {
+    profileId,
+    snapshot: summarizeTabSessionSnapshot(normalized),
+    windowId: window?.id ?? null,
+  })
+  // #endregion DEBUG
   const withWindowState =
     window && !window.isDestroyed()
       ? normalizeSnapshot({

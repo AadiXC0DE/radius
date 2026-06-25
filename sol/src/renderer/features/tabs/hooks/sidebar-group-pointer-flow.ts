@@ -21,6 +21,9 @@ import {
 import {
   logSidebarDragDebug,
   logSidebarDragDebugAlways,
+  // #region DEBUG
+  logSidebarEmptyGroupReorderDebug,
+  // #endregion DEBUG
 } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import { recordSidebarDragPerformanceCounter } from '@renderer/features/tabs/lib/sidebar-drag-performance'
 import type {
@@ -634,6 +637,39 @@ export function handleSidebarGroupPointerMove(
       )
       const previewTargetIndex = targetIndex === groupDrag.sourceOrderIndex ? null : targetIndex
       const targetChanged = groupDrag.lastNormalTargetIndex !== previewTargetIndex
+      // #region DEBUG
+      if (group.tabIds.length === 0 || groupDrag.draggedTabIds.length === 0) {
+        logSidebarEmptyGroupReorderDebug('H2', 'group-drag:normal-target:empty-group', {
+          dragDirection,
+          draggedBounds,
+          draggedItemId,
+          draggedTabIds: groupDrag.draggedTabIds,
+          eventName,
+          group: {
+            collapsed: group.collapsed,
+            id: group.id,
+            kind: group.kind ?? null,
+            managed: group.managed ?? false,
+            name: group.name,
+            pinned: group.pinned ?? false,
+            projectId: group.projectId ?? null,
+            tabIds: group.tabIds,
+          },
+          lastNormalTargetIndex: groupDrag.lastNormalTargetIndex,
+          lastTargetIndex: groupDrag.lastTargetIndex,
+          normalGroupPreviewActive: groupDrag.normalGroupPreviewActive,
+          options,
+          placementProjection: groupDrag.placementProjection,
+          pointer: { clientX: event.clientX, clientY: event.clientY, pointerId: event.pointerId },
+          previewTargetIndex,
+          sourceOrderIndex: groupDrag.sourceOrderIndex,
+          targetChanged,
+          targetIndex,
+          targetResolveDirection,
+          visualOffsetY: groupDrag.visualOffsetY,
+        })
+      }
+      // #endregion DEBUG
       if (targetChanged || options.forcePreviewUpdate) {
         let usedRuntimePreview: boolean | null = null
         const logGroupTargetChange = groupDrag.pinnedGroupPreviewActive || groupDrag.normalGroupPreviewActive
@@ -918,6 +954,35 @@ export function handleSidebarGroupPointerEnd(
     const releaseStage = groupDrag.dragStage
     const targetIndex = readGroupPlacementProjectionTargetIndex(groupDrag.placementProjection)
     const draggedTabIds = groupDrag.draggedTabIds
+    const draggedGroupAtRelease = context.tabGroups.find((group) => group.id === groupDrag.groupId)
+    // #region DEBUG
+    if ((draggedGroupAtRelease?.tabIds.length ?? draggedTabIds.length) === 0 || draggedTabIds.length === 0) {
+      logSidebarEmptyGroupReorderDebug('H2', 'group-drag:release:empty-group-start', {
+        draggedGroupAtRelease: draggedGroupAtRelease
+          ? {
+              collapsed: draggedGroupAtRelease.collapsed,
+              id: draggedGroupAtRelease.id,
+              kind: draggedGroupAtRelease.kind ?? null,
+              managed: draggedGroupAtRelease.managed ?? false,
+              name: draggedGroupAtRelease.name,
+              pinned: draggedGroupAtRelease.pinned ?? false,
+              projectId: draggedGroupAtRelease.projectId ?? null,
+              tabIds: draggedGroupAtRelease.tabIds,
+            }
+          : null,
+        draggedTabIds,
+        groupId: groupDrag.groupId,
+        lastNormalTargetIndex: groupDrag.lastNormalTargetIndex,
+        lastPinnedGroupTargetIndex: groupDrag.lastPinnedGroupTargetIndex,
+        normalGroupPreviewActive: groupDrag.normalGroupPreviewActive,
+        pinnedGroupPreviewActive: groupDrag.pinnedGroupPreviewActive,
+        placementProjection: groupDrag.placementProjection,
+        pointer: { clientX: event.clientX, clientY: event.clientY, pointerId: event.pointerId },
+        releaseStage,
+        targetIndex,
+      })
+    }
+    // #endregion DEBUG
     logSidebarDragDebugAlways('group-drag:release:start', {
       draggedTabIds,
       groupId: groupDrag.groupId,
@@ -933,7 +998,6 @@ export function handleSidebarGroupPointerEnd(
       pinnedGroupPreviewActive: groupDrag.pinnedGroupPreviewActive,
     })
     resetCollapsedGroupDragOpenDwell()
-    const draggedGroupAtRelease = context.tabGroups.find((group) => group.id === groupDrag.groupId)
     const shouldDeferPinnedGroupReorderPreviewClear =
       releaseStage === 'reordering' &&
       targetIndex !== null &&
@@ -995,6 +1059,27 @@ export function handleSidebarGroupPointerEnd(
         }
       } else if (targetIndex !== null) {
         recordSidebarDragPerformanceCounter('commitWrites')
+        // #region DEBUG
+        if ((draggedGroupAtRelease?.tabIds.length ?? draggedTabIds.length) === 0 || draggedTabIds.length === 0) {
+          logSidebarEmptyGroupReorderDebug('H3', 'group-drag:release:commit-reorder-empty-group', {
+            draggedGroupAtRelease: draggedGroupAtRelease
+              ? {
+                  collapsed: draggedGroupAtRelease.collapsed,
+                  id: draggedGroupAtRelease.id,
+                  kind: draggedGroupAtRelease.kind ?? null,
+                  managed: draggedGroupAtRelease.managed ?? false,
+                  name: draggedGroupAtRelease.name,
+                  pinned: draggedGroupAtRelease.pinned ?? false,
+                  projectId: draggedGroupAtRelease.projectId ?? null,
+                  tabIds: draggedGroupAtRelease.tabIds,
+                }
+              : null,
+            draggedTabIds,
+            groupId: groupDrag.groupId,
+            targetIndex,
+          })
+        }
+        // #endregion DEBUG
         logSidebarDragDebugAlways('group-drag:release:commit-reorder', {
           draggedTabIds,
           groupId: groupDrag.groupId,
@@ -1003,6 +1088,28 @@ export function handleSidebarGroupPointerEnd(
         reorderTabGroup(groupDrag.groupId, draggedTabIds, targetIndex)
         settleSidebarRuntimeReorderPreviewAfterCommit()
       } else {
+        // #region DEBUG
+        if ((draggedGroupAtRelease?.tabIds.length ?? draggedTabIds.length) === 0 || draggedTabIds.length === 0) {
+          logSidebarEmptyGroupReorderDebug('H3', 'group-drag:release:empty-group-no-target', {
+            draggedGroupAtRelease: draggedGroupAtRelease
+              ? {
+                  collapsed: draggedGroupAtRelease.collapsed,
+                  id: draggedGroupAtRelease.id,
+                  kind: draggedGroupAtRelease.kind ?? null,
+                  managed: draggedGroupAtRelease.managed ?? false,
+                  name: draggedGroupAtRelease.name,
+                  pinned: draggedGroupAtRelease.pinned ?? false,
+                  projectId: draggedGroupAtRelease.projectId ?? null,
+                  tabIds: draggedGroupAtRelease.tabIds,
+                }
+              : null,
+            draggedTabIds,
+            groupId: groupDrag.groupId,
+            releaseStage,
+            targetIndex,
+          })
+        }
+        // #endregion DEBUG
         logSidebarDragDebugAlways('group-drag:release:clear-reorder-preview', {
           groupId: groupDrag.groupId,
           releaseStage,
@@ -1022,6 +1129,27 @@ export function handleSidebarGroupPointerEnd(
         clearSidebarRuntimeReorderPreview()
       } else {
         recordSidebarDragPerformanceCounter('commitWrites')
+        // #region DEBUG
+        if ((draggedGroupAtRelease?.tabIds.length ?? draggedTabIds.length) === 0 || draggedTabIds.length === 0) {
+          logSidebarEmptyGroupReorderDebug('H3', 'group-drag:release:commit-reorder-empty-group', {
+            draggedGroupAtRelease: draggedGroupAtRelease
+              ? {
+                  collapsed: draggedGroupAtRelease.collapsed,
+                  id: draggedGroupAtRelease.id,
+                  kind: draggedGroupAtRelease.kind ?? null,
+                  managed: draggedGroupAtRelease.managed ?? false,
+                  name: draggedGroupAtRelease.name,
+                  pinned: draggedGroupAtRelease.pinned ?? false,
+                  projectId: draggedGroupAtRelease.projectId ?? null,
+                  tabIds: draggedGroupAtRelease.tabIds,
+                }
+              : null,
+            draggedTabIds,
+            groupId: groupDrag.groupId,
+            targetIndex,
+          })
+        }
+        // #endregion DEBUG
         logSidebarDragDebugAlways('group-drag:release:commit-reorder', {
           draggedTabIds,
           groupId: groupDrag.groupId,

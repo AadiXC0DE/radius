@@ -33,3 +33,28 @@ test('dev shutdown preserves native tab-session restore state', () => {
     'exiting immediately from the child exit handler would trigger SIGKILL before Electron flushes native tab-session state',
   )
 })
+
+test('empty project folder groups restore from the Sol session file', () => {
+  const storeSource = readSolSource('src/main/features/tabs/tab-session-store.ts')
+
+  assert.match(
+    storeSource,
+    /function canWriteWindowSnapshotToNative\(snapshot: BrowserShellTabSessionSnapshot\): boolean \{\s*return snapshot\.tabs\.length > 0 && !windowHasEmptySolProjectFolderGroups\(snapshot\)\s*\}/,
+    'empty project folder groups should not be written only through the native session writer',
+  )
+  assert.match(
+    storeSource,
+    /main-session:read-profile-using-file-empty-sol-project-groups/,
+    'the richer Sol file snapshot should win when native restore cannot represent empty project folders',
+  )
+  assert.match(
+    storeSource,
+    /main-session:startup-windows-using-profile-empty-sol-project-groups/,
+    'startup restore should bypass stripped native startup windows when the file has empty project folders',
+  )
+  assert.match(
+    storeSource,
+    /main-session:write-window-native-and-file/,
+    'successful native writes should also refresh the file so stale empty groups cannot be resurrected',
+  )
+})

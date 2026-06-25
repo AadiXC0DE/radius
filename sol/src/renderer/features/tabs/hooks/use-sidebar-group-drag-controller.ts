@@ -5,7 +5,12 @@ import {
   type SidebarGroupDragSession,
 } from '@renderer/features/tabs/lib/sidebar-drag-sessions'
 import { beginSidebarDragPerformanceSession } from '@renderer/features/tabs/lib/sidebar-drag-performance'
-import { logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import {
+  logSidebarDragDebug,
+  // #region DEBUG
+  logSidebarEmptyGroupReorderDebug,
+  // #endregion DEBUG
+} from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import { getScreenPointFromPointer } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 
@@ -100,6 +105,46 @@ export function useSidebarGroupDragController({
         readGroupClientRect(group.id) ??
         event.currentTarget.getBoundingClientRect()
       const sourceOrderIndex = findBlockSourceOrderIndex(dragItems, draggedItemId)
+      // #region DEBUG
+      if (draggedTabIds.length === 0 || group.tabIds.length === 0) {
+        logSidebarEmptyGroupReorderDebug('H1', 'group-drag:pointerdown:empty-group-source', {
+          dragItems: dragItems.map((item, index) => ({
+            id: item.id,
+            index,
+            isDragged: item.id === draggedItemId,
+            kind: item.kind,
+            tabIds: item.tabIds,
+          })),
+          draggedItemFound: Boolean(draggedItem),
+          draggedItemId,
+          draggedTabIds,
+          group: {
+            collapsed: group.collapsed,
+            id: group.id,
+            kind: group.kind ?? null,
+            managed: group.managed ?? false,
+            name: group.name,
+            pinned: group.pinned ?? false,
+            projectId: group.projectId ?? null,
+            tabIds: group.tabIds,
+          },
+          groupRect: {
+            bottom: groupRect.bottom,
+            height: groupRect.height,
+            left: groupRect.left,
+            right: groupRect.right,
+            top: groupRect.top,
+            width: groupRect.width,
+          },
+          pointer: {
+            clientX: event.clientX,
+            clientY: event.clientY,
+            pointerId: event.pointerId,
+          },
+          sourceOrderIndex,
+        })
+      }
+      // #endregion DEBUG
       if (group.pinned && sourceOrderIndex === null) {
         logSidebarDragDebug('group-drag:pointerdown:pinned-source-not-in-normal-block-items', {
           dragItems: dragItems.map((item) => ({ id: item.id, tabIds: item.tabIds })),
