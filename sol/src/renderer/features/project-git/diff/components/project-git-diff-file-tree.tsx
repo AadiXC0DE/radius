@@ -10,6 +10,7 @@ import {
   type ProjectGitDiffFileTreeNode,
   type ProjectGitDiffFileTreeVisibleNode,
 } from '../lib/project-git-diff-file-tree'
+import { splitFileNameForExtensionTruncation } from '../lib/project-git-file-name'
 import { VirtualList, type VirtualListRow } from './project-git-virtual-list'
 
 type ProjectGitDiffFileTreeProps = {
@@ -202,22 +203,142 @@ function ProjectGitDiffFileTreeRow({
       ].join(' ')}
       style={{ paddingLeft: paddingLeft + 18 }}
       aria-current={selected ? 'true' : undefined}
+      aria-label={node.path}
       title={node.path}
       onClick={() => onSelectFile(node.fileKey)}
     >
       <DiffFileGlyph node={node} />
-      <span
-        className={[
-          'min-w-0 flex-1 truncate',
-          selected
-            ? 'text-neutral-950 dark:text-neutral-50'
-            : 'text-neutral-500 dark:text-neutral-500',
-        ].join(' ')}
-      >
-        {node.name}
-      </span>
+      <DiffFileName name={node.name} selected={selected} />
     </button>
   )
+}
+
+function DiffFileName({
+  name,
+  selected,
+}: {
+  name: string
+  selected: boolean
+}) {
+  const parts = React.useMemo(() => splitFileNameForExtensionTruncation(name), [name])
+  const [containerElement, setContainerElement] = React.useState<HTMLSpanElement | null>(null)
+  const [measurementElement, setMeasurementElement] = React.useState<HTMLSpanElement | null>(null)
+  const [displayParts, setDisplayParts] = React.useState<FileNameDisplayParts | null>(null)
+  const toneClassName = selected
+    ? 'text-neutral-950 dark:text-neutral-50'
+    : 'text-neutral-500 dark:text-neutral-500'
+
+  React.useLayoutEffect(() => {
+    if (!parts || !containerElement || !measurementElement || typeof window === 'undefined') {
+      setDisplayParts(null)
+      return
+    }
+
+    let frameId: number | null = null
+
+    const measureText = (value: string) => {
+      measurementElement.textContent = value
+      return measurementElement.getBoundingClientRect().width
+    }
+
+    const measure = () => {
+      const availableWidth = containerElement.clientWidth
+      const fullWidth = measureText(name)
+      let nextDisplayParts: FileNameDisplayParts
+
+      if (fullWidth <= availableWidth + 0.5) {
+        nextDisplayParts = {
+          stem: parts.stem,
+          suffix: parts.normalSuffix,
+        }
+      } else {
+        const stemCharacters = Array.from(parts.stem)
+        let low = 0
+        let high = stemCharacters.length
+        let bestLength = 0
+        const targetWidth = Math.max(0, availableWidth - 0.5)
+
+        while (low <= high) {
+          const middle = Math.floor((low + high) / 2)
+          const candidateStem = stemCharacters.slice(0, middle).join('')
+          const candidateWidth = measureText(`${candidateStem}${parts.truncatedSuffix}`)
+
+          if (candidateWidth <= targetWidth) {
+            bestLength = middle
+            low = middle + 1
+          } else {
+            high = middle - 1
+          }
+        }
+
+        nextDisplayParts = {
+          stem: stemCharacters.slice(0, bestLength).join(''),
+          suffix: parts.truncatedSuffix,
+        }
+      }
+
+      setDisplayParts((current) => (
+        current?.stem === nextDisplayParts.stem && current.suffix === nextDisplayParts.suffix
+          ? current
+          : nextDisplayParts
+      ))
+    }
+    const scheduleMeasure = () => {
+      if (frameId !== null) window.cancelAnimationFrame(frameId)
+      frameId = window.requestAnimationFrame(() => {
+        frameId = null
+        measure()
+      })
+    }
+
+    measure()
+
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', scheduleMeasure)
+      return () => {
+        if (frameId !== null) window.cancelAnimationFrame(frameId)
+        window.removeEventListener('resize', scheduleMeasure)
+      }
+    }
+
+    const resizeObserver = new ResizeObserver(scheduleMeasure)
+    resizeObserver.observe(containerElement)
+
+    return () => {
+      if (frameId !== null) window.cancelAnimationFrame(frameId)
+      resizeObserver.disconnect()
+    }
+  }, [containerElement, measurementElement, name, parts])
+
+  if (!parts) {
+    return (
+      <span className={['min-w-0 flex-1 truncate', toneClassName].join(' ')}>
+        {name}
+      </span>
+    )
+  }
+
+  return (
+    <span
+      ref={setContainerElement}
+      className={['relative flex min-w-0 flex-1 items-baseline overflow-hidden whitespace-nowrap', toneClassName].join(' ')}
+    >
+      <span
+        ref={setMeasurementElement}
+        aria-hidden="true"
+        className="pointer-events-none absolute left-0 top-0 whitespace-nowrap opacity-0"
+      >
+        {name}
+      </span>
+      <span className="shrink-0">{displayParts?.stem ?? parts.stem}</span>
+      <span className="shrink-0">{displayParts?.suffix ?? parts.normalSuffix}</span>
+    </span>
+  )
+}
+
+type FileNameDisplayParts = {
+  stem: string
+  suffix: string
 }
 
 function DiffFileGlyph({
