@@ -3656,6 +3656,15 @@ html, body, #app {
   pointer-events: none;
 }
 
+.tabs-sidebar__header,
+.tabs-sidebar__pinned-section,
+.tabs-sidebar__scroll-area,
+.tabs-sidebar__footer {
+  box-sizing: border-box;
+  width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
+  min-width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
+}
+
 .tabs-sidebar[data-resizing='true'] {
   transition-duration: 0ms;
 }
