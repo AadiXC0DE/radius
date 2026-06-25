@@ -1,7 +1,6 @@
 export type FileNameExtensionParts = {
   stem: string
-  normalSuffix: string
-  truncatedSuffix: string
+  extension: string
 }
 
 export function splitFileNameForExtensionTruncation(name: string): FileNameExtensionParts | null {
@@ -9,8 +8,7 @@ export function splitFileNameForExtensionTruncation(name: string): FileNameExten
   if (dotIndex <= 0 || dotIndex === name.length - 1) return null
 
   return {
-    stem: name.slice(0, dotIndex),
-    normalSuffix: name.slice(dotIndex),
-    truncatedSuffix: `...${name.slice(dotIndex + 1)}`,
+    stem: name.slice(0, dotIndex + 1),
+    extension: name.slice(dotIndex + 1),
   }
 }

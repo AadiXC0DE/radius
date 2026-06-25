@@ -195,6 +195,8 @@ function ProjectGitDiffFileTreeRow({
   return (
     <button
       type="button"
+      data-project-git-diff-file-tree-row=""
+      data-selected={selected ? 'true' : 'false'}
       className={[
         'group flex h-[30px] w-full min-w-0 items-center gap-2 rounded-md pr-2 text-left text-sm leading-5 transition-colors',
         selected
@@ -221,125 +223,94 @@ function DiffFileName({
   selected: boolean
 }) {
   const parts = React.useMemo(() => splitFileNameForExtensionTruncation(name), [name])
-  const [containerElement, setContainerElement] = React.useState<HTMLSpanElement | null>(null)
-  const [measurementElement, setMeasurementElement] = React.useState<HTMLSpanElement | null>(null)
-  const [displayParts, setDisplayParts] = React.useState<FileNameDisplayParts | null>(null)
   const toneClassName = selected
     ? 'text-neutral-950 dark:text-neutral-50'
     : 'text-neutral-500 dark:text-neutral-500'
 
-  React.useLayoutEffect(() => {
-    if (!parts || !containerElement || !measurementElement || typeof window === 'undefined') {
-      setDisplayParts(null)
-      return
-    }
-
-    let frameId: number | null = null
-
-    const measureText = (value: string) => {
-      measurementElement.textContent = value
-      return measurementElement.getBoundingClientRect().width
-    }
-
-    const measure = () => {
-      const availableWidth = containerElement.clientWidth
-      const fullWidth = measureText(name)
-      let nextDisplayParts: FileNameDisplayParts
-
-      if (fullWidth <= availableWidth + 0.5) {
-        nextDisplayParts = {
-          stem: parts.stem,
-          suffix: parts.normalSuffix,
-        }
-      } else {
-        const stemCharacters = Array.from(parts.stem)
-        let low = 0
-        let high = stemCharacters.length
-        let bestLength = 0
-        const targetWidth = Math.max(0, availableWidth - 0.5)
-
-        while (low <= high) {
-          const middle = Math.floor((low + high) / 2)
-          const candidateStem = stemCharacters.slice(0, middle).join('')
-          const candidateWidth = measureText(`${candidateStem}${parts.truncatedSuffix}`)
-
-          if (candidateWidth <= targetWidth) {
-            bestLength = middle
-            low = middle + 1
-          } else {
-            high = middle - 1
-          }
-        }
-
-        nextDisplayParts = {
-          stem: stemCharacters.slice(0, bestLength).join(''),
-          suffix: parts.truncatedSuffix,
-        }
-      }
-
-      setDisplayParts((current) => (
-        current?.stem === nextDisplayParts.stem && current.suffix === nextDisplayParts.suffix
-          ? current
-          : nextDisplayParts
-      ))
-    }
-    const scheduleMeasure = () => {
-      if (frameId !== null) window.cancelAnimationFrame(frameId)
-      frameId = window.requestAnimationFrame(() => {
-        frameId = null
-        measure()
-      })
-    }
-
-    measure()
-
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', scheduleMeasure)
-      return () => {
-        if (frameId !== null) window.cancelAnimationFrame(frameId)
-        window.removeEventListener('resize', scheduleMeasure)
-      }
-    }
-
-    const resizeObserver = new ResizeObserver(scheduleMeasure)
-    resizeObserver.observe(containerElement)
-    resizeObserver.observe(measurementElement)
-
-    return () => {
-      if (frameId !== null) window.cancelAnimationFrame(frameId)
-      resizeObserver.disconnect()
-    }
-  }, [containerElement, measurementElement, name, parts])
-
   if (!parts) {
     return (
-      <span className={['min-w-0 flex-1 truncate', toneClassName].join(' ')}>
-        {name}
+      <span
+        className={['browser-shell-diff-file-name', toneClassName].join(' ')}
+        data-project-git-diff-file-name=""
+      >
+        <DiffFileNameTruncate mode="truncate">{name}</DiffFileNameTruncate>
       </span>
     )
   }
 
   return (
     <span
-      ref={setContainerElement}
-      className={['relative flex min-w-0 flex-1 items-baseline overflow-hidden whitespace-nowrap', toneClassName].join(' ')}
+      className={['browser-shell-diff-file-name browser-shell-diff-file-name--middle', toneClassName].join(' ')}
+      data-project-git-diff-file-name=""
     >
-      <span
-        ref={setMeasurementElement}
-        aria-hidden="true"
-        className="pointer-events-none absolute left-0 top-0 whitespace-nowrap opacity-0"
-      >
-        {name}
+      <span data-project-git-diff-truncate-segment-priority="2">
+        <DiffFileNameTruncate mode="truncate">{parts.stem}</DiffFileNameTruncate>
       </span>
-      <span className="shrink-0">{displayParts?.stem ?? parts.stem}</span>
-      <span className="shrink-0">{displayParts?.suffix ?? parts.normalSuffix}</span>
+      <span data-project-git-diff-truncate-segment-priority="1">
+        <span className="browser-shell-diff-file-name-extension">{parts.extension}</span>
+      </span>
     </span>
   )
 }
 
-type FileNameDisplayParts = {
-  stem: string
-  suffix: string
+function DiffFileNameTruncate({
+  children,
+  mode,
+}: {
+  children: string
+  mode: 'fruncate' | 'truncate'
+}) {
+  const content = <DiffFileNameTruncateContent mode={mode}>{children}</DiffFileNameTruncateContent>
+  const marker = <DiffFileNameTruncateMarker />
+
+  return (
+    <span
+      data-project-git-diff-truncate-container={mode}
+      data-project-git-diff-truncate-variant="default"
+    >
+      <span data-project-git-diff-truncate-grid="">
+        {mode === 'truncate' ? (
+          <>
+            {content}
+            {marker}
+          </>
+        ) : (
+          <>
+            {marker}
+            {content}
+            <span data-project-git-diff-truncate-fill="" aria-hidden="true" />
+          </>
+        )}
+      </span>
+    </span>
+  )
+}
+
+function DiffFileNameTruncateContent({
+  children,
+  mode,
+}: {
+  children: string
+  mode: 'fruncate' | 'truncate'
+}) {
+  const renderContent = () => (mode === 'fruncate' ? <span>{children}</span> : children)
+
+  return (
+    <span data-project-git-diff-truncate-content-wrapper="">
+      <span data-project-git-diff-truncate-content="visible">{renderContent()}</span>
+      <span data-project-git-diff-truncate-content="overflow" aria-hidden="true">
+        {renderContent()}
+      </span>
+    </span>
+  )
+}
+
+function DiffFileNameTruncateMarker() {
+  return (
+    <span data-project-git-diff-truncate-marker-cell="" aria-hidden="true">
+      <span data-project-git-diff-truncate-marker="">...</span>
+    </span>
+  )
 }
 
 function DiffFileGlyph({

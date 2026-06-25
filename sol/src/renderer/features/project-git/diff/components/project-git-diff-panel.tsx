@@ -1,8 +1,11 @@
 import * as React from 'react'
+import { flushSync } from 'react-dom'
 import { WorkerPoolContextProvider } from '@pierre/diffs/react'
 import DiffsWorkerUrl from '../../project-git-diffs-worker.ts?worker&url'
 import { Folders, RefreshCw } from 'lucide-react'
 
+import { useColResizeCursor } from '@renderer/shared/hooks/use-col-resize-cursor'
+import { useDragHandle } from '@renderer/shared/hooks/use-drag-handle'
 import type { ProjectGitDiffMode } from '@shared/project-git/contracts'
 import { DiffFileSection } from './project-git-diff-file-section'
 import { ProjectGitDiffFileTree } from './project-git-diff-file-tree'
@@ -56,6 +59,11 @@ const DIFF_SCROLLER_CLASS_NAME = [
   '[&::-webkit-scrollbar-thumb]:bg-clip-content',
   'dark:[&::-webkit-scrollbar-thumb]:bg-neutral-400/35',
 ].join(' ')
+
+const DEFAULT_PROJECT_GIT_DIFF_FILE_TREE_WIDTH_PX = 300
+const MIN_PROJECT_GIT_DIFF_FILE_TREE_WIDTH_PX = 220
+const MAX_PROJECT_GIT_DIFF_FILE_TREE_WIDTH_PX = 520
+const MIN_PROJECT_GIT_DIFF_LIST_WIDTH_PX = 280
 
 function readDiffThemeType(): DiffThemeType {
   if (typeof document === 'undefined') return 'light'
@@ -126,9 +134,13 @@ export function ProjectGitDiffPanel({
   const preferredEditor = useProjectGitPreferredEditor()
   const isTurnDiff = turnDiffActive
   const listRef = React.useRef<VirtualListHandle | null>(null)
+  const contentGridRef = React.useRef<HTMLDivElement | null>(null)
+  const [contentGridWidthPx, setContentGridWidthPx] = React.useState(0)
   const [collapsedFileKeysByTargetKey, setCollapsedFileKeysByTargetKey] = React.useState<Record<string, ReadonlySet<string>>>({})
   const [selectedFileKeysByTargetKey, setSelectedFileKeysByTargetKey] = React.useState<Record<string, string>>({})
   const [fileTreeOpenByTargetKey, setFileTreeOpenByTargetKey] = React.useState<Record<string, boolean>>({})
+  const [fileTreeWidthByTargetKey, setFileTreeWidthByTargetKey] = React.useState<Record<string, number>>({})
+  const [isFileTreeResizeHandleHovered, setIsFileTreeResizeHandleHovered] = React.useState(false)
   const selectedTargetFiles = React.useMemo(
     () => hasLoadedSelectedTarget ? state.files : [],
     [hasLoadedSelectedTarget, state.files],
@@ -226,6 +238,73 @@ export function ProjectGitDiffPanel({
       [collapseTargetKey]: !(current[collapseTargetKey] ?? false),
     }))
   }, [collapseTargetKey, hasFileTree])
+  const storedFileTreeWidthPx = collapseTargetKey
+    ? fileTreeWidthByTargetKey[collapseTargetKey] ?? DEFAULT_PROJECT_GIT_DIFF_FILE_TREE_WIDTH_PX
+    : DEFAULT_PROJECT_GIT_DIFF_FILE_TREE_WIDTH_PX
+  const activeFileTreeMinWidth = React.useMemo(() => {
+    if (contentGridWidthPx <= 0) return MIN_PROJECT_GIT_DIFF_FILE_TREE_WIDTH_PX
+    const availableWidth = Math.max(0, contentGridWidthPx - MIN_PROJECT_GIT_DIFF_LIST_WIDTH_PX)
+    return Math.min(MIN_PROJECT_GIT_DIFF_FILE_TREE_WIDTH_PX, availableWidth)
+  }, [contentGridWidthPx])
+  const activeFileTreeMaxWidth = React.useMemo(() => {
+    const configuredMaxWidth = Math.max(activeFileTreeMinWidth, MAX_PROJECT_GIT_DIFF_FILE_TREE_WIDTH_PX)
+    if (contentGridWidthPx <= 0) return configuredMaxWidth
+    const availableWidth = Math.max(0, contentGridWidthPx - MIN_PROJECT_GIT_DIFF_LIST_WIDTH_PX)
+    return Math.max(activeFileTreeMinWidth, Math.min(configuredMaxWidth, availableWidth))
+  }, [activeFileTreeMinWidth, contentGridWidthPx])
+  const clampFileTreeWidth = React.useCallback(
+    (width: number) => Math.round(Math.min(Math.max(width, activeFileTreeMinWidth), activeFileTreeMaxWidth)),
+    [activeFileTreeMaxWidth, activeFileTreeMinWidth],
+  )
+  const activeFileTreeWidthPx = fileTreeOpen ? clampFileTreeWidth(storedFileTreeWidthPx) : 0
+
+  React.useEffect(() => {
+    const grid = contentGridRef.current
+    if (!grid || typeof ResizeObserver === 'undefined') return undefined
+    const updateWidth = () => setContentGridWidthPx(grid.clientWidth)
+    updateWidth()
+    const resizeObserver = new ResizeObserver(updateWidth)
+    resizeObserver.observe(grid)
+    return () => resizeObserver.disconnect()
+  }, [])
+
+  const { isDragging: isResizingFileTree, onPointerDown: onFileTreeResizePointerDown } = useDragHandle({
+    axis: 'x',
+    direction: 'inverted',
+    getCurrentValue: () => activeFileTreeWidthPx,
+    onChange: (nextWidth) => {
+      if (!collapseTargetKey) return
+      flushSync(() => {
+        setFileTreeWidthByTargetKey((current) => (
+          current[collapseTargetKey] === nextWidth
+            ? current
+            : { ...current, [collapseTargetKey]: nextWidth }
+        ))
+      })
+    },
+    clamp: clampFileTreeWidth,
+    disabled: !fileTreeOpen || !collapseTargetKey,
+  })
+  const diffContentGridStyle = React.useMemo<React.CSSProperties>(() => ({
+    ['--project-git-diff-file-tree-width' as string]: `${activeFileTreeWidthPx}px`,
+    transition: isResizingFileTree
+      ? 'none'
+      : 'grid-template-columns 160ms cubic-bezier(0.22, 1, 0.36, 1)',
+  }), [activeFileTreeWidthPx, isResizingFileTree])
+
+  useColResizeCursor(isResizingFileTree || (fileTreeOpen && isFileTreeResizeHandleHovered))
+
+  React.useEffect(() => {
+    if (!isResizingFileTree) return undefined
+    const previousUserSelect = document.body.style.userSelect
+    const previousWebkitUserSelect = document.body.style.webkitUserSelect
+    document.body.style.userSelect = 'none'
+    document.body.style.webkitUserSelect = 'none'
+    return () => {
+      document.body.style.userSelect = previousUserSelect
+      document.body.style.webkitUserSelect = previousWebkitUserSelect
+    }
+  }, [isResizingFileTree])
 
   const listRows = React.useMemo<VirtualListRow[]>(
     () => renderedTargetFiles.map((entry) => ({
@@ -415,12 +494,14 @@ export function ProjectGitDiffPanel({
 
       <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-white dark:bg-neutral-950">
         <div
+          ref={contentGridRef}
           className={[
-            'browser-shell-diff-content-grid h-full min-h-0 min-w-0',
+            'browser-shell-diff-content-grid relative h-full min-h-0 min-w-0',
             fileTreeOpen
               ? 'browser-shell-diff-content-grid--with-tree'
               : 'browser-shell-diff-content-grid--single',
           ].join(' ')}
+          style={diffContentGridStyle}
         >
           <div className="relative h-full min-h-0 min-w-0 overflow-hidden bg-white dark:bg-neutral-950">
             {showLoadingState ? (
@@ -453,6 +534,42 @@ export function ProjectGitDiffPanel({
               files={selectedTargetFiles}
               selectedFileKey={selectedFileKey}
               onSelectFile={selectFileFromTree}
+            />
+          ) : null}
+          {fileTreeOpen && collapseTargetKey ? (
+            <div
+              data-project-git-diff-file-tree-resize-handle=""
+              role="separator"
+              aria-label="Resize changed files"
+              aria-orientation="vertical"
+              aria-valuemin={activeFileTreeMinWidth}
+              aria-valuemax={activeFileTreeMaxWidth}
+              aria-valuenow={activeFileTreeWidthPx}
+              className="group absolute top-0 z-30 w-4 cursor-col-resize"
+              data-dragging={isResizingFileTree ? 'true' : 'false'}
+              style={{
+                right: `calc(${activeFileTreeWidthPx}px - 8px)`,
+                bottom: 0,
+              }}
+              onPointerDown={(event) => {
+                event.preventDefault()
+                onFileTreeResizePointerDown(event)
+              }}
+              onPointerEnter={() => setIsFileTreeResizeHandleHovered(true)}
+              onPointerLeave={() => setIsFileTreeResizeHandleHovered(false)}
+            />
+          ) : null}
+          {fileTreeOpen && collapseTargetKey ? (
+            <div
+              data-project-git-diff-file-tree-resize-affordance=""
+              className={`pointer-events-none absolute z-30 w-1 rounded-full bg-neutral-500/40 transition-opacity ${
+                isResizingFileTree || isFileTreeResizeHandleHovered ? 'opacity-100' : 'opacity-0'
+              }`}
+              style={{
+                top: 16,
+                right: `calc(${activeFileTreeWidthPx}px - 2px)`,
+                bottom: 16,
+              }}
             />
           ) : null}
         </div>

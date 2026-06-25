@@ -3,18 +3,18 @@ import assert from 'node:assert/strict'
 
 import { splitFileNameForExtensionTruncation } from '../../src/renderer/features/project-git/diff/lib/project-git-file-name'
 
-test('file tree truncation keeps the trailing file extension separable', () => {
+test('file tree truncation keeps the trailing file extension separable without duplicating the dot', () => {
   assert.deepEqual(
     splitFileNameForExtensionTruncation('ChatScrollableTranscript.tsx'),
-    { stem: 'ChatScrollableTranscript', normalSuffix: '.tsx', truncatedSuffix: '...tsx' },
+    { stem: 'ChatScrollableTranscript.', extension: 'tsx' },
   )
   assert.deepEqual(
     splitFileNameForExtensionTruncation('upload-sentry-debug-files.js'),
-    { stem: 'upload-sentry-debug-files', normalSuffix: '.js', truncatedSuffix: '...js' },
+    { stem: 'upload-sentry-debug-files.', extension: 'js' },
   )
   assert.deepEqual(
     splitFileNameForExtensionTruncation('archive.tar.gz'),
-    { stem: 'archive.tar', normalSuffix: '.gz', truncatedSuffix: '...gz' },
+    { stem: 'archive.tar.', extension: 'gz' },
   )
 })
 
