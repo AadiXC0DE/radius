@@ -179,6 +179,62 @@ function assistantRunWithPiEditDetails(key: string, turnIndex: number): AgentRun
   }
 }
 
+function assistantRunWithPiEditFileList(key: string, turnIndex: number, fileCount: number): AgentRunEntry {
+  return {
+    key,
+    turnIndex,
+    runId: key,
+    items: [
+      {
+        kind: 'interleaved-explore',
+        key: `${key}-work`,
+        runId: key,
+        isActive: false,
+        items: [
+          {
+            kind: 'tool',
+            key: `${key}-edit`,
+            runId: key,
+            callId: `${key}-edit-call`,
+            label: `Edited ${fileCount} files`,
+            status: 'completed',
+            toolName: 'edit',
+            tool: { kind: 'edit', protocol: 'native', isExploreLike: true },
+            payload: {
+              args: {},
+              result: {
+                success: {
+                  files: Array.from({ length: fileCount }, (_, index) => ({
+                    path: `src/file-${index + 1}.ts`,
+                    additions: index + 1,
+                    deletions: index,
+                    diffString: [
+                      `diff --git a/src/file-${index + 1}.ts b/src/file-${index + 1}.ts`,
+                      `--- a/src/file-${index + 1}.ts`,
+                      `+++ b/src/file-${index + 1}.ts`,
+                      '@@ -1,1 +1,1 @@',
+                      '-old',
+                      '+new',
+                    ].join('\n'),
+                  })),
+                },
+              },
+            },
+          },
+        ],
+      },
+      {
+        kind: 'assistant',
+        key: `${key}-assistant`,
+        runId: key,
+        segmentId: `${key}-segment`,
+        text: `Reply ${turnIndex}`,
+        isFinal: true,
+      },
+    ],
+  }
+}
+
 function timedInterleavedWorkRun(
   key: string,
   turnIndex: number,
@@ -952,6 +1008,60 @@ describe('ChatScrollableTranscript assistant actions', () => {
     expect(summary?.textContent).toContain('-3')
     expect(summary?.textContent).not.toContain('+0')
     expect(summary?.textContent).not.toContain('-0')
+  })
+
+  it('limits changed file summary rows to three until expanded', async () => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 25)),
+          ]}
+          agentRunEntries={[
+            assistantRunWithPiEditFileList('run-1', 0, 5),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+
+    const initialRows = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-streaming-style-part="files-changed-row"]'),
+    )
+    expect(initialRows).toHaveLength(3)
+    expect(container.textContent).toContain('src/file-1.ts')
+    expect(container.textContent).toContain('src/file-3.ts')
+    expect(container.textContent).not.toContain('src/file-4.ts')
+
+    const toggle = container.querySelector<HTMLButtonElement>('[data-streaming-style-part="files-changed-more-toggle"]')
+    expect(toggle).not.toBeNull()
+    expect(toggle?.textContent).toContain('Show 2 more files')
+
+    await act(async () => {
+      toggle?.click()
+    })
+
+    const expandedRows = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-streaming-style-part="files-changed-row"]'),
+    )
+    expect(expandedRows).toHaveLength(5)
+    expect(container.textContent).toContain('src/file-5.ts')
+    expect(container.querySelector('[data-streaming-style-part="files-changed-overflow"]')).not.toBeNull()
+    expect(container.querySelector('[data-streaming-style-part="files-changed-more-toggle"]')?.textContent)
+      .toContain('Collapse files')
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-streaming-style-part="files-changed-more-toggle"]')?.click()
+    })
+
+    const collapsedRows = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-streaming-style-part="files-changed-row"]'),
+    )
+    expect(collapsedRows).toHaveLength(3)
+    expect(container.textContent).not.toContain('src/file-5.ts')
   })
 
   it('passes Pi edit summary files to review actions', async () => {
