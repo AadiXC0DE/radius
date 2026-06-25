@@ -297,6 +297,9 @@ export default function NewTab() {
     'terminal:close-tab': () => {
       terminalDockRef.current?.closeActiveTerminalTab()
     },
+    'terminal:interrupt-command': () => {
+      terminalDockRef.current?.interruptActiveTerminalCommand()
+    },
     'file-attachment:updated': ({ fileNames, imageAttachments }) => {
       replaceAttachedFiles(createAttachedFilesFromImageAttachments(imageAttachments ?? [], fileNames))
     },
@@ -1119,6 +1122,7 @@ export default function NewTab() {
       <ProjectTerminalDock
         ref={terminalDockRef}
         allowHomeDirectory
+        browserTabId={tab.browserTabId ?? undefined}
         conversationId={newtabTerminalId}
         height={terminalHeightPx}
         isOpen={isTerminalOpen}

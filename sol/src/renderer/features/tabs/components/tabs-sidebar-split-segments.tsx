@@ -7,6 +7,7 @@ import {
   SidebarAudioIndicator,
   SidebarCloseIcon,
   SidebarFavicon,
+  SidebarTerminalCommandIndicator,
 } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
 import { TabTitleInlineEditor } from '@renderer/features/tabs/components/tab-title-inline-editor'
@@ -39,6 +40,7 @@ type TabsSidebarSplitSegmentsProps = {
     cellId: string,
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => void
+  showTerminalCommandIndicator?: boolean
   tabById: ReadonlyMap<number, BrowserTab>
 }
 
@@ -57,6 +59,7 @@ export function TabsSidebarSplitSegments({
   onSelectSplitTab,
   onToggleSplitTabMuted,
   onSplitTabPointerDown,
+  showTerminalCommandIndicator = true,
   tabById,
 }: TabsSidebarSplitSegmentsProps) {
   return (
@@ -71,6 +74,13 @@ export function TabsSidebarSplitSegments({
             ? editingTabTitle.value
             : null
         const selectLeaf = () => onSelectSplitTab?.(leaf.tabId, leaf.id)
+        const childFaviconNode = <SidebarFavicon src={childFavicon} variant="split" />
+        const terminalCommandIndicator = showTerminalCommandIndicator ? (
+          <SidebarTerminalCommandIndicator
+            tabId={leaf.tabId}
+            className="tabs-sidebar__audio-indicator tab-terminal-command-indicator--after-favicon"
+          />
+        ) : null
         return (
           <div
             key={leaf.id}
@@ -79,13 +89,44 @@ export function TabsSidebarSplitSegments({
           >
             {interactive ? (
               <>
+                <span className="tabs-sidebar__split-favicon-stack">
+                  {editingTitleValue !== null ? (
+                    childFaviconNode
+                  ) : (
+                    <button
+                      type="button"
+                      className="tabs-sidebar__split-favicon-button"
+                      tabIndex={-1}
+                      onPointerDown={(event) => {
+                        if (event.button !== 0) return
+                        event.stopPropagation()
+                        if (onSplitTabPointerDown) {
+                          onSplitTabPointerDown(leaf.tabId, leaf.id, event)
+                          return
+                        }
+                        selectLeaf()
+                      }}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                      }}
+                      onDoubleClick={(event) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        onRenameSplitTab?.(leaf.tabId)
+                      }}
+                      aria-label={`Focus split tab ${childTitle}`}
+                    >
+                      {childFaviconNode}
+                    </button>
+                  )}
+                  {terminalCommandIndicator}
+                </span>
                 {editingTitleValue !== null ? (
                   <div
                     className="tabs-sidebar__split-focus tabs-sidebar__split-focus--editing"
                     onClick={(event) => event.stopPropagation()}
                     onPointerDown={(event) => event.stopPropagation()}
                   >
-                    <SidebarFavicon src={childFavicon} variant="split" />
                     <TabTitleInlineEditor
                       ariaLabel="Tab name"
                       className="tabs-sidebar__split-title tabs-sidebar__title-input"
@@ -124,7 +165,6 @@ export function TabsSidebarSplitSegments({
                     }}
                     aria-label={`Focus split tab ${childTitle}`}
                   >
-                    <SidebarFavicon src={childFavicon} variant="split" />
                     <BrowserChromeTitleText
                       animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
                       animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
@@ -155,8 +195,11 @@ export function TabsSidebarSplitSegments({
               </>
             ) : (
               <>
+                <span className="tabs-sidebar__split-favicon-stack">
+                  {childFaviconNode}
+                  {terminalCommandIndicator}
+                </span>
                 <span className="tabs-sidebar__split-focus">
-                  <SidebarFavicon src={childFavicon} variant="split" />
                   <BrowserChromeTitleText
                     animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
                     animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}

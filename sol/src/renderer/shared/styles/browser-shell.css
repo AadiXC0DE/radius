@@ -3656,6 +3656,15 @@ html, body, #app {
   pointer-events: none;
 }
 
+.tabs-sidebar__header,
+.tabs-sidebar__pinned-section,
+.tabs-sidebar__scroll-area,
+.tabs-sidebar__footer {
+  box-sizing: border-box;
+  width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
+  min-width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
+}
+
 .tabs-sidebar[data-resizing='true'] {
   transition-duration: 0ms;
 }
@@ -4877,6 +4886,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__audio-indicator[data-audible='true'] .tab-audio-indicator__icon--on,
+.tabs-sidebar__audio-indicator[data-audible='true'] .tab-terminal-command-indicator__icon,
 .tabs-sidebar__audio-indicator[data-muted='true'] .tab-audio-indicator__icon--off {
   opacity: 1;
   transition-delay: 0ms, 0ms;
@@ -5494,6 +5504,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__split-segment {
+  position: relative;
   display: flex;
   min-width: 0;
   flex: 1 1 0;
@@ -5516,13 +5527,39 @@ html, body, #app {
   background: transparent;
   color: inherit;
   cursor: default;
-  padding: 0 2px 0 4px;
+  padding: 0 2px 0 0;
   font: inherit;
   -webkit-app-region: no-drag;
 }
 
-.tabs-sidebar__split-segment:first-child .tabs-sidebar__split-focus {
-  padding-left: 0;
+.tabs-sidebar__split-favicon-stack {
+  position: relative;
+  display: flex;
+  width: auto;
+  min-width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  align-items: center;
+  margin-inline: 4px;
+}
+
+.tabs-sidebar__split-segment:first-child .tabs-sidebar__split-favicon-stack {
+  margin-inline-start: 0;
+}
+
+.tabs-sidebar__split-favicon-button {
+  display: flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+  padding: 0;
+  -webkit-app-region: no-drag;
+  appearance: none;
 }
 
 .tabs-sidebar__split-favicon {
@@ -5537,6 +5574,10 @@ html, body, #app {
   pointer-events: none;
   user-select: none;
   -webkit-user-drag: none;
+}
+
+.tabs-sidebar__split-favicon-button .tabs-sidebar__split-favicon {
+  pointer-events: none;
 }
 
 .tabs-sidebar__split-favicon[data-has-image='true'] {
@@ -5561,6 +5602,10 @@ html, body, #app {
   white-space: nowrap;
   font-size: 12px;
   text-align: left;
+}
+
+.tabs-sidebar__split-focus .tabs-sidebar__split-title {
+  flex: 0 1 auto;
 }
 
 .tabs-sidebar__split-close {
@@ -6936,6 +6981,23 @@ html, body, #app {
 }
 
 /* Tab favicon */
+.tab-favicon-stack {
+  position: relative;
+  display: flex;
+  width: auto;
+  min-width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  align-items: center;
+  left: -3px;
+  top: 1px;
+}
+
+.tab-favicon-stack .tab-favicon {
+  left: 0;
+  top: 0;
+}
+
 .tab-favicon {
   width: 22px;
   height: 22px;
@@ -7003,11 +7065,19 @@ html, body, #app {
   display: none;
 }
 
+.tab[data-width-mode='icon-only'] .tab-favicon-stack,
 .tab[data-width-mode='icon-only'] .tab-favicon {
   left: 0;
   top: 0;
-  width: 18px;
   height: 18px;
+}
+
+.tab[data-width-mode='icon-only'] .tab-favicon-stack {
+  min-width: 18px;
+}
+
+.tab[data-width-mode='icon-only'] .tab-favicon {
+  width: 18px;
 }
 
 .tab[data-width-mode='collapsed'] {
@@ -7015,6 +7085,7 @@ html, body, #app {
   justify-content: center;
 }
 
+.tab[data-width-mode='collapsed'] .tab-favicon-stack,
 .tab[data-width-mode='collapsed'] .tab-favicon {
   display: none;
 }
@@ -7025,15 +7096,24 @@ html, body, #app {
     display: none;
   }
 
+  .tab-favicon-stack,
   .tab-favicon {
     left: 0;
     top: 0;
-    width: 18px;
     height: 18px;
+  }
+
+  .tab-favicon-stack {
+    min-width: 18px;
+  }
+
+  .tab-favicon {
+    width: 18px;
   }
 }
 
 @container (max-width: 36px) {
+  .tab-favicon-stack,
   .tab-favicon {
     display: none;
   }
@@ -7139,6 +7219,16 @@ html, body, #app {
   transition: opacity 0.1s ease, background-color 0.1s ease, visibility 0.1s linear;
 }
 
+button.tab-audio-indicator {
+  appearance: none;
+  -webkit-app-region: no-drag;
+  border: 0;
+  background: transparent;
+  cursor: default;
+  font: inherit;
+  padding: 0;
+}
+
 .tab-audio-indicator {
   --tab-audio-fade-delay: 3000ms;
   --tab-audio-fade-duration: 180ms;
@@ -7167,6 +7257,62 @@ html, body, #app {
   margin-inline-start: 0;
   opacity: 1;
   transition-delay: 0ms, 0ms, 0ms;
+}
+
+.tab-audio-indicator[data-interactive='true'][data-audible='true'],
+.tab-audio-indicator[data-interactive='true'][data-muted='true'] {
+  pointer-events: auto;
+}
+
+.tab-audio-indicator[data-interactive='true']:hover {
+  border-radius: 4px;
+  background: var(--window-c-control-hover);
+}
+
+.tab-terminal-command-indicator {
+  --tab-audio-collapse-delay: 320ms;
+  --tab-audio-fade-delay: 140ms;
+  --tab-audio-icon-size: 16px;
+  --tabs-sidebar-audio-size: 18px;
+  color: color-mix(in srgb, var(--window-c-tab-inactive-text) 78%, var(--window-c-tab-active-text));
+}
+
+.tab-terminal-command-indicator.tab-audio-indicator[data-audible='true'] {
+  width: 18px;
+}
+
+.tab-terminal-command-indicator--after-favicon {
+  margin-inline-start: 0;
+  transform: translateY(-0.5px);
+}
+
+.tab-terminal-command-indicator--after-favicon.tab-audio-indicator {
+  height: 22px;
+}
+
+.tab-terminal-command-indicator--after-favicon.tab-audio-indicator[data-audible='true'] {
+  margin-inline-start: 2px;
+}
+
+.tab-terminal-command-indicator__icon {
+  --tab-audio-icon-scale: 1;
+}
+
+.tabs-sidebar__tab[data-in-group='true'] .tab-terminal-command-indicator {
+  --tab-audio-icon-size: 15px;
+  --tabs-sidebar-audio-size: 16px;
+}
+
+.tabs-sidebar__split-focus .tab-terminal-command-indicator,
+.tabs-sidebar__split-favicon-stack .tab-terminal-command-indicator {
+  --tab-audio-icon-size: 14px;
+  --tabs-sidebar-audio-size: 18px;
+}
+
+.tabs-sidebar__split-favicon-stack .tab-terminal-command-indicator--after-favicon.tabs-sidebar__audio-indicator[data-audible='true'] {
+  width: 18px;
+  height: 18px;
+  margin-inline-start: 2px;
 }
 
 .tab[data-width-mode='collapsed'] .tab-close {
@@ -7209,6 +7355,11 @@ html, body, #app {
   color: var(--window-c-tab-active-text);
 }
 
+.tab[data-active='true'] .tab-terminal-command-indicator,
+.tabs-sidebar__tab[data-active='true'] .tab-terminal-command-indicator {
+  color: color-mix(in srgb, var(--window-c-tab-inactive-text) 78%, var(--window-c-tab-active-text));
+}
+
 .tab[data-active='true'] .tab-close:hover {
   background: var(--window-c-tab-active-favicon-bg);
 }
@@ -7223,6 +7374,7 @@ html, body, #app {
 }
 
 .tab-split-segment {
+  position: relative;
   display: flex;
   min-width: 0;
   height: 100%;
@@ -7250,6 +7402,32 @@ html, body, #app {
   font: inherit;
 }
 
+.tab-split-favicon-stack {
+  position: relative;
+  display: flex;
+  width: auto;
+  min-width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  align-items: center;
+  margin-inline-end: 4px;
+}
+
+.tab-split-favicon-button {
+  display: flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  font: inherit;
+  appearance: none;
+}
+
 .tab-split-favicon {
   display: flex;
   width: 22px;
@@ -7259,6 +7437,10 @@ html, body, #app {
   justify-content: center;
   border-radius: 3px;
   background: var(--window-c-tab-favicon-bg);
+}
+
+.tab-split-favicon-button .tab-split-favicon {
+  pointer-events: none;
 }
 
 .tab-split-favicon[data-has-image='true'] {
@@ -7280,6 +7462,10 @@ html, body, #app {
   white-space: nowrap;
   font-size: 12px;
   text-align: left;
+}
+
+.tab-split-focus .tab-split-title {
+  flex: 0 1 auto;
 }
 
 .tab-split-close {

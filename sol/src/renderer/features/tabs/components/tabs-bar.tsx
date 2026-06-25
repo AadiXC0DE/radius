@@ -22,6 +22,7 @@ import { DownloadsTrigger } from '@renderer/features/downloads/components/Downlo
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
 import { TabTitleInlineEditor } from '@renderer/features/tabs/components/tab-title-inline-editor'
 import { TabAudioIndicator } from '@renderer/features/tabs/components/tab-audio-indicator'
+import { TabTerminalCommandIndicator } from '@renderer/features/tabs/components/tab-terminal-command-indicator'
 import TabSearchButton from '@renderer/features/tabs/components/tab-search-button'
 import { SplitTabIcon } from '@renderer/features/tabs/components/tabs-split-icon'
 import { BrowserUpdateButton } from '@renderer/features/updates/components/BrowserUpdateButton'
@@ -932,31 +933,64 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                 tabTitleEditing.editing?.tabId === leaf.tabId
                   ? tabTitleEditing.editing.value
                   : null
+              const childFaviconNode = (
+                <span
+                  className="tab-split-favicon"
+                  data-has-image={childFaviconSrc ? 'true' : 'false'}
+                  data-sol-internal-favicon={childIsSolFavicon ? 'true' : undefined}
+                >
+                  {childFaviconSrc ? (
+                    <img src={childFaviconSrc} alt="" />
+                  ) : (
+                    <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor">
+                      <circle cx="5" cy="5" r="4" opacity="0.3" />
+                    </svg>
+                  )}
+                </span>
+              )
               return (
                 <div
                   key={leaf.id}
                   className="tab-split-segment"
                   data-active={childActive ? 'true' : 'false'}
                 >
+                  <span className="tab-split-favicon-stack">
+                    {childEditingTitleValue !== null ? (
+                      childFaviconNode
+                    ) : (
+                      <button
+                        type="button"
+                        className="tab-split-favicon-button"
+                        tabIndex={-1}
+                        onPointerDown={(event) => {
+                          if (event.button !== 0) return
+                          event.stopPropagation()
+                          handleSelectTab(leaf.tabId, { focusedCellId: leaf.id })
+                        }}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                        }}
+                        onDoubleClick={(event) => {
+                          event.preventDefault()
+                          event.stopPropagation()
+                          handleRenameTab(leaf.tabId)
+                        }}
+                        aria-label={`Focus split tab ${childTitle}`}
+                      >
+                        {childFaviconNode}
+                      </button>
+                    )}
+                    <TabTerminalCommandIndicator
+                      tabId={leaf.tabId}
+                      className="tab-audio-indicator tab-terminal-command-indicator--after-favicon"
+                    />
+                  </span>
                   {childEditingTitleValue !== null ? (
                     <div
                       className="tab-split-focus tab-split-focus--editing"
                       onClick={(event) => event.stopPropagation()}
                       onPointerDown={(event) => event.stopPropagation()}
                     >
-                      <span
-                        className="tab-split-favicon"
-                        data-has-image={childFaviconSrc ? 'true' : 'false'}
-                        data-sol-internal-favicon={childIsSolFavicon ? 'true' : undefined}
-                      >
-                        {childFaviconSrc ? (
-                          <img src={childFaviconSrc} alt="" />
-                        ) : (
-                          <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor">
-                            <circle cx="5" cy="5" r="4" opacity="0.3" />
-                          </svg>
-                        )}
-                      </span>
                       <TabTitleInlineEditor
                         ariaLabel="Tab name"
                         className="tab-split-title tab-title-input"
@@ -996,19 +1030,6 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                       }}
                       aria-label={`Focus split tab ${childTitle}`}
                     >
-                      <span
-                        className="tab-split-favicon"
-                        data-has-image={childFaviconSrc ? 'true' : 'false'}
-                        data-sol-internal-favicon={childIsSolFavicon ? 'true' : undefined}
-                      >
-                        {childFaviconSrc ? (
-                          <img src={childFaviconSrc} alt="" />
-                        ) : (
-                          <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor">
-                            <circle cx="5" cy="5" r="4" opacity="0.3" />
-                          </svg>
-                        )}
-                      </span>
                       <BrowserChromeTitleText
                         animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
                         animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
@@ -1042,23 +1063,29 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
           </div>
         ) : (
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%', minWidth: 0 }}>
-            <div
-              className="tab-favicon"
-              data-has-image={faviconSrc ? 'true' : 'false'}
-              data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
-            >
-              {faviconSrc ? (
-                <img
-                  src={faviconSrc}
-                  alt=""
-                  style={{ width: 16, height: 16, objectFit: 'cover', borderRadius: 3 }}
-                />
-              ) : (
-                <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor">
-                  <circle cx="5" cy="5" r="4" opacity="0.3" />
-                </svg>
-              )}
-            </div>
+            <span className="tab-favicon-stack">
+              <span
+                className="tab-favicon"
+                data-has-image={faviconSrc ? 'true' : 'false'}
+                data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
+              >
+                {faviconSrc ? (
+                  <img
+                    src={faviconSrc}
+                    alt=""
+                    style={{ width: 16, height: 16, objectFit: 'cover', borderRadius: 3 }}
+                  />
+                ) : (
+                  <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor">
+                    <circle cx="5" cy="5" r="4" opacity="0.3" />
+                  </svg>
+                )}
+              </span>
+              <TabTerminalCommandIndicator
+                tabId={tab.tabId}
+                className="tab-audio-indicator tab-terminal-command-indicator--after-favicon"
+              />
+            </span>
             <span className="tab-title-cluster">
               {editingTitleValue !== null ? (
                 <TabTitleInlineEditor

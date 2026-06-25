@@ -82,6 +82,7 @@ export function TabsSidebarDragGhost({
             activeTabId={activeTabId}
             interactive={false}
             leaves={ghostLeaves}
+            showTerminalCommandIndicator={false}
             tabById={tabById}
           />
         ) : (

@@ -1,5 +1,6 @@
 import type { DragEvent as ReactDragEvent } from 'react'
 import { TabAudioIndicator } from '@renderer/features/tabs/components/tab-audio-indicator'
+import { TabTerminalCommandIndicator } from '@renderer/features/tabs/components/tab-terminal-command-indicator'
 import { useRenderableFavicon } from '@renderer/shared/hooks/use-renderable-favicon'
 import { isSolInternalPageFavicon } from '@renderer/features/tabs/lib/chat-page-favicon'
 
@@ -82,11 +83,30 @@ export function SidebarAudioIndicator({
         event.preventDefault()
         event.stopPropagation()
       } : undefined}
+      onKeyDown={onToggleMuted ? (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.stopPropagation()
+      } : undefined}
       onClick={onToggleMuted ? (event) => {
         event.preventDefault()
         event.stopPropagation()
         onToggleMuted()
       } : undefined}
+    />
+  )
+}
+
+export function SidebarTerminalCommandIndicator({
+  className = 'tabs-sidebar__audio-indicator',
+  tabId,
+}: {
+  className?: string
+  tabId: number
+}) {
+  return (
+    <TabTerminalCommandIndicator
+      tabId={tabId}
+      className={className}
     />
   )
 }

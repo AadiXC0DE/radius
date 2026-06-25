@@ -27,6 +27,10 @@ import {
   type NewtabCommandHandlerState,
 } from '@renderer/features/tabs/internal-pages/newtab-command-handlers'
 import {
+  setTerminalTabCommandRunning,
+  TERMINAL_INTERRUPT_COMMAND_EVENT,
+} from '@renderer/features/terminal/terminal-tab-command-store'
+import {
   postAuthCompletedToNewtabPage,
 } from '@renderer/features/tabs/internal-pages/newtab-host-bridge'
 import {
@@ -1716,6 +1720,24 @@ export function useContentViewRuntime(options: {
     [manager],
   )
 
+  React.useEffect(() => {
+    const handleTerminalInterruptCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ browserTabId?: unknown }>).detail
+      const browserTabId = typeof detail?.browserTabId === 'number' ? detail.browserTabId : null
+      const wc = getWebContentsById(browserTabId) as BrowserWebContentsHandle | null
+      if (!wc) return
+
+      wc.sendToInternalPage?.('terminal:interrupt-command', {})
+      wc.internalPages?.postMessage?.('terminal:interrupt-command', {})
+      wc.internalPages?.send?.('terminal:interrupt-command', {})
+    }
+
+    window.addEventListener(TERMINAL_INTERRUPT_COMMAND_EVENT, handleTerminalInterruptCommand)
+    return () => {
+      window.removeEventListener(TERMINAL_INTERRUPT_COMMAND_EVENT, handleTerminalInterruptCommand)
+    }
+  }, [getWebContentsById])
+
   const getTargetWebContents = React.useCallback(
     (options?: BrowserTabActionOptions) => {
       return getWebContentsById(options?.tabId) ?? getActiveWebContents()
@@ -2961,6 +2983,9 @@ export function useContentViewRuntime(options: {
             if (focused) return browserTabId
             return current === browserTabId ? null : current
           })
+        },
+        onTerminalCommandRunningChanged: ({ browserTabId, running }) => {
+          setTerminalTabCommandRunning(browserTabId, running)
         },
         onStartChat: dispatchNewtabStartChat,
         onAttachFiles: dispatchNewtabAttachFiles,

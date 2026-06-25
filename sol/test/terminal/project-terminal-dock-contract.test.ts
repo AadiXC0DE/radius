@@ -71,6 +71,54 @@ const contentViewRuntimePath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
 )
+const newtabCommandHandlersPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/internal-pages/newtab-command-handlers.ts',
+)
+const tabsBarPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/components/tabs-bar.tsx',
+)
+const tabTerminalCommandIndicatorPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/components/tab-terminal-command-indicator.tsx',
+)
+const terminalTabCommandStorePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/terminal-tab-command-store.ts',
+)
+const tabsSidebarPrimitivesPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/components/tabs-sidebar-primitives.tsx',
+)
+const tabsSidebarUngroupedRowPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/components/tabs-sidebar-ungrouped-tab-row.tsx',
+)
+const tabsSidebarGroupRowPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/components/tabs-sidebar-group-tab-row.tsx',
+)
+const tabsSidebarSplitSegmentsPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/components/tabs-sidebar-split-segments.tsx',
+)
+const tabsSidebarDragGhostPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/components/tabs-sidebar-drag-ghost.tsx',
+)
+const newtabPagePath = join(
+  import.meta.dirname,
+  '../../src/renderer/internal-pages/newtab/NewTab.tsx',
+)
+const internalChatPagePath = join(
+  import.meta.dirname,
+  '../../src/renderer/internal-pages/chat/main.tsx',
+)
+const chatContractPath = join(
+  import.meta.dirname,
+  '../../src/shared/internal-pages/contracts/chat.ts',
+)
 const terminalContentViewFocusPath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/lib/terminal-contentview-focus.ts',
@@ -233,14 +281,8 @@ test('fullscreen terminal shortcuts route through the active terminal tab', asyn
   const contentViewportSource = await readFile(contentViewportPath, 'utf8')
   const terminalFocusSource = await readFile(terminalContentViewFocusPath, 'utf8')
   const capabilitiesSource = await readFile(capabilitiesPath, 'utf8')
-  const commandHandlersSource = await readFile(
-    join(import.meta.dirname, '../../src/renderer/features/tabs/internal-pages/newtab-command-handlers.ts'),
-    'utf8',
-  )
-  const contractSource = await readFile(
-    join(import.meta.dirname, '../../src/shared/internal-pages/contracts/chat.ts'),
-    'utf8',
-  )
+  const commandHandlersSource = await readFile(newtabCommandHandlersPath, 'utf8')
+  const contractSource = await readFile(chatContractPath, 'utf8')
 
   assert.match(
     contractSource,
@@ -400,6 +442,16 @@ test('project terminal split transfers the whole dock into the split tab', async
     'after posting the split handoff, the source dock should reset to a fresh terminal identity and close without stopping the moved terminal sessions',
   )
   assert.match(
+    dockSource,
+    /resetTerminalDockTabs\(tabsKey, createTerminalInstanceId\(\)\)[\s\S]*commandRunningByInstanceIdRef\.current = \{\}[\s\S]*publishTerminalTabCommandRunning\(browserTabId, false\)[\s\S]*onClose\(\)/,
+    'after terminal split handoff, the source tab should stop publishing command-running state for transferred sessions',
+  )
+  assert.match(
+    dockSource,
+    /if \(!terminalInstanceIdsRef\.current\?\.has\(instanceId\)\) \{[\s\S]*delete next\[instanceId\][\s\S]*publishTerminalTabCommandRunning\(browserTabId, Object\.values\(next\)\.some\(Boolean\)\)/,
+    'detached retained terminal views should not republish command state for instances no longer owned by the dock',
+  )
+  assert.match(
     dockStoreSource,
     /export function resetTerminalDockTabs[\s\S]*updateTerminalDockTabs\([\s\S]*cloneTabsEntry\(defaultTabsEntry\(replacementInstanceId\)\)/,
     'terminal tab handoff should reset the source dock key without stopping the transferred sessions',
@@ -453,19 +505,195 @@ test('project terminal tabs keep compact chrome and drag behavior', async () => 
   assert.doesNotMatch(headerSource, /transition-opacity|group-hover:opacity-100|group-hover:opacity-0/)
   assert.match(headerSource, /aria-label="New terminal"[\s\S]*onNewTerminal/)
   assert.match(headerSource, /Tooltip title="New terminal"/)
+  assert.doesNotMatch(
+    headerSource,
+    /activeCommandRunning|onInterruptTerminalCommand|Tooltip title="Stop command"|aria-label="Stop running command"|Square className="size-3\.5 fill-current"/,
+    'the command stop control belongs in the browser tab chrome, not the terminal header',
+  )
   assert.match(headerSource, /Maximize2/)
-  assert.match(headerSource, /Tooltip title="Fullscreen"[\s\S]*aria-label="Fullscreen"[\s\S]*onPopOutTerminal\(activeInstanceId\)/)
+  assert.match(headerSource, /Tooltip title=\{isFullscreen \? 'Exit fullscreen' : 'Fullscreen'\}[\s\S]*aria-label=\{isFullscreen \? 'Exit fullscreen' : 'Fullscreen'\}[\s\S]*onFullscreenTerminal\(activeInstanceId\)/)
   assert.match(headerSource, /Tooltip title="Open in split tab"[\s\S]*aria-label="Open in split tab"[\s\S]*SplitTabIcon/)
   assert.match(headerSource, /aria-label="Minimize terminal"[\s\S]*onClick=\{onMinimizeTerminal\}/)
   assert.match(headerSource, /Tooltip title="Minimize terminal"/)
   assert.match(headerSource, /rounded-lg[\s\S]*aria-label="Minimize terminal"/)
-  assert.match(dockSource, /onPopOutTerminal=\{onPopOutTerminal \?\? \(\(\) => \{\}\)\}/)
+  assert.match(dockSource, /onFullscreenTerminal=\{handleToggleFullscreen\}/)
   assert.match(xtermSource, /terminalInstanceId: instanceId/)
   assert.match(reorderSource, /TAB_REORDER_OVERLAP_THRESHOLD/)
   assert.match(reorderSource, /TAB_REORDER_DIRECTION_DEAD_ZONE_PX/)
   assert.match(reorderSource, /setPointerCapture\(event\.pointerId\)/)
   assert.match(reorderSource, /layout=\{isDraggedTab \? false : 'position'\}|tabOrderKey/)
   assert.doesNotMatch(headerSource, /aria-label="Clear terminal"|aria-label="Stop terminal"|Trash2/)
+  assert.match(dockSource, /onSnapshotChange: handleTerminalSnapshotChange/)
+  assert.match(dockSource, /publishTerminalTabCommandRunning\([\s\S]*browserTabId[\s\S]*Object\.values\(commandRunningByInstanceIdRef\.current\)\.some\(Boolean\)/)
+  assert.match(dockSource, /registerTerminalTabCommandInterruptHandler\(browserTabId/)
+  assert.match(dockSource, /interruptActiveTerminalCommand/)
+  assert.match(xtermSource, /interruptTerminalInstance[\s\S]*data: '\\u0003'/)
+})
+
+test('running terminal command controls live in the browser tab chrome', async () => {
+  const dockSource = await readFile(dockPath, 'utf8')
+  const terminalPageSource = await readFile(terminalExtensionPagePath, 'utf8')
+  const newtabPageSource = await readFile(newtabPagePath, 'utf8')
+  const internalChatPageSource = await readFile(internalChatPagePath, 'utf8')
+  const runtimeSource = await readFile(contentViewRuntimePath, 'utf8')
+  const commandHandlersSource = await readFile(newtabCommandHandlersPath, 'utf8')
+  const contractSource = await readFile(chatContractPath, 'utf8')
+  const capabilitiesSource = await readFile(capabilitiesPath, 'utf8')
+  const indicatorSource = await readFile(tabTerminalCommandIndicatorPath, 'utf8')
+  const storeSource = await readFile(terminalTabCommandStorePath, 'utf8')
+  const tabsBarSource = await readFile(tabsBarPath, 'utf8')
+  const sidebarPrimitivesSource = await readFile(tabsSidebarPrimitivesPath, 'utf8')
+  const sidebarUngroupedSource = await readFile(tabsSidebarUngroupedRowPath, 'utf8')
+  const sidebarGroupSource = await readFile(tabsSidebarGroupRowPath, 'utf8')
+  const sidebarSplitSource = await readFile(tabsSidebarSplitSegmentsPath, 'utf8')
+  const sidebarDragGhostSource = await readFile(tabsSidebarDragGhostPath, 'utf8')
+  const browserShellCss = await readFile(browserShellCssPath, 'utf8')
+
+  assert.match(indicatorSource, /Square/)
+  assert.match(indicatorSource, /tab-audio-indicator-root tab-terminal-command-indicator/)
+  assert.match(
+    indicatorSource,
+    /fill="currentColor"/,
+    'terminal command control should render as a filled square, not an outline',
+  )
+  assert.match(
+    indicatorSource,
+    /TERMINAL_COMMAND_INDICATOR_DELAY_MS = 3000[\s\S]*const commandVisible = commandRunning && delayElapsed[\s\S]*window\.setTimeout\(\(\) => \{[\s\S]*setDelayElapsed\(true\)[\s\S]*\}, TERMINAL_COMMAND_INDICATOR_DELAY_MS\)/,
+    'terminal command controls should only become visible after a command has run for three seconds',
+  )
+  assert.match(
+    indicatorSource,
+    /data-audible=\{commandVisible \? 'true' : 'false'\}[\s\S]*disabled=\{!commandVisible\}/,
+    'terminal command controls should keep short-running commands hidden and inactive',
+  )
+  assert.match(
+    indicatorSource,
+    /requestTerminalTabCommandInterrupt\(tabId\)/,
+    'terminal command control should reuse the tab audio indicator styling and stop the terminal from the tab',
+  )
+  assert.match(
+    storeSource,
+    /createExternalStore<ReadonlyMap<number, boolean>>[\s\S]*contentViewPage\.postMessage\('terminal:command-running-changed'[\s\S]*TERMINAL_INTERRUPT_COMMAND_EVENT/,
+    'terminal command tab state should bridge both host-rendered docks and internal pages',
+  )
+  assert.match(
+    tabsBarSource,
+    /const childFaviconNode = \([\s\S]*className="tab-split-favicon"[\s\S]*className="tab-split-favicon-stack"[\s\S]*\{childFaviconNode\}[\s\S]*TabTerminalCommandIndicator[\s\S]*tabId=\{leaf\.tabId\}[\s\S]*className="tab-audio-indicator tab-terminal-command-indicator--after-favicon"[\s\S]*className="tab-split-focus"/,
+    'split horizontal tabs should render the terminal command control inline after the favicon',
+  )
+  assert.match(
+    tabsBarSource,
+    /className="tab-favicon-stack"[\s\S]*className="tab-favicon"[\s\S]*TabTerminalCommandIndicator[\s\S]*tabId=\{tab\.tabId\}[\s\S]*className="tab-audio-indicator tab-terminal-command-indicator--after-favicon"/,
+    'single horizontal tabs should render the terminal command control inline after the favicon',
+  )
+  assert.match(
+    sidebarPrimitivesSource,
+    /export function SidebarTerminalCommandIndicator[\s\S]*className = 'tabs-sidebar__audio-indicator'/,
+    'sidebar rows should share the same animated audio-indicator slot for terminal commands',
+  )
+  assert.match(sidebarUngroupedSource, /SidebarAudioIndicator[\s\S]*SidebarTerminalCommandIndicator tabId=\{tab\.tabId\}/)
+  assert.match(sidebarGroupSource, /SidebarAudioIndicator[\s\S]*SidebarTerminalCommandIndicator tabId=\{groupTab\.tabId\}/)
+  assert.match(
+    sidebarSplitSource,
+    /const childFaviconNode = <SidebarFavicon[\s\S]*const terminalCommandIndicator = showTerminalCommandIndicator \? \([\s\S]*SidebarTerminalCommandIndicator[\s\S]*tabId=\{leaf\.tabId\}[\s\S]*className="tabs-sidebar__audio-indicator tab-terminal-command-indicator--after-favicon"[\s\S]*className="tabs-sidebar__split-favicon-stack"[\s\S]*\{childFaviconNode\}[\s\S]*\{terminalCommandIndicator\}[\s\S]*className="tabs-sidebar__split-focus"/,
+    'sidebar split terminal command controls should render inline after the split favicon',
+  )
+  assert.match(sidebarSplitSource, /showTerminalCommandIndicator = true/)
+  assert.match(
+    sidebarDragGhostSource,
+    /interactive=\{false\}[\s\S]*showTerminalCommandIndicator=\{false\}/,
+    'sidebar split drag previews should not render an unclickable terminal command control',
+  )
+  assert.match(browserShellCss, /button\.tab-audio-indicator[\s\S]*\.tab-terminal-command-indicator__icon/)
+  assert.match(
+    browserShellCss,
+    /\.tab-terminal-command-indicator \{[\s\S]*--tab-audio-fade-delay: 140ms;[\s\S]*--tab-audio-icon-size: 16px;[\s\S]*color: color-mix\(in srgb, var\(--window-c-tab-inactive-text\) 78%, var\(--window-c-tab-active-text\)\);/,
+    'terminal command indicators should disappear faster than audio indicators and render closer to favicon size',
+  )
+  assert.match(
+    browserShellCss,
+    /\.tab-terminal-command-indicator--after-favicon \{[\s\S]*margin-inline-start: 0;[\s\S]*transform: translateY\(-0\.5px\);/,
+    'favicon command indicators should sit inline after the favicon and align to its vertical center',
+  )
+  assert.match(
+    browserShellCss,
+    /\.tab-terminal-command-indicator--after-favicon\.tab-audio-indicator\[data-audible='true'\] \{[\s\S]*margin-inline-start: 2px;/,
+    'favicon command indicators should occupy inline space after the favicon while running',
+  )
+  assert.match(
+    browserShellCss,
+    /\.tab-split-favicon-stack \{[\s\S]*display: flex;[\s\S]*width: auto;[\s\S]*min-width: 22px;[\s\S]*height: 22px;/,
+    'horizontal split tabs should let the favicon stack expand for the terminal command control',
+  )
+  assert.match(
+    browserShellCss,
+    /\.tabs-sidebar__split-favicon-stack \{[\s\S]*display: flex;[\s\S]*width: auto;[\s\S]*min-width: 18px;[\s\S]*height: 18px;/,
+    'sidebar split tabs should let the favicon stack expand for the terminal command control',
+  )
+  assert.match(
+    browserShellCss,
+    /\.tabs-sidebar__split-favicon-stack \.tab-terminal-command-indicator--after-favicon\.tabs-sidebar__audio-indicator\[data-audible='true'\] \{[\s\S]*width: 18px;[\s\S]*height: 18px;[\s\S]*margin-inline-start: 2px;/,
+    'sidebar split command indicators should size to the sidebar favicon stack',
+  )
+  assert.doesNotMatch(
+    browserShellCss,
+    /\.tab-terminal-command-indicator--favicon|\.tab-split-segment > \.tab-terminal-command-indicator|\.tabs-sidebar__split-segment > \.tab-terminal-command-indicator|\.tab-terminal-command-indicator--after-favicon \{[^}]*position: absolute;/,
+    'split command indicators should not overlap the favicon or position from the segment edge',
+  )
+  assert.match(
+    browserShellCss,
+    /\.tab\[data-active='true'\] \.tab-terminal-command-indicator,[\s\S]*\.tabs-sidebar__tab\[data-active='true'\] \.tab-terminal-command-indicator \{[\s\S]*color: color-mix\(in srgb, var\(--window-c-tab-inactive-text\) 78%, var\(--window-c-tab-active-text\)\);/,
+    'active terminal command indicators should stay gray instead of inheriting bright active-tab text',
+  )
+  assert.match(
+    browserShellCss,
+    /\.tab-terminal-command-indicator\.tab-audio-indicator\[data-audible='true'\] \{[\s\S]*width: 18px;/,
+    'horizontal terminal command indicators should be larger than the compact audio glyph',
+  )
+  assert.match(
+    browserShellCss,
+    /\.tab-terminal-command-indicator__icon \{[\s\S]*--tab-audio-icon-scale: 1;/,
+    'terminal command icons should not shrink the filled square below the configured icon size',
+  )
+  assert.match(
+    browserShellCss,
+    /\.tabs-sidebar__audio-indicator\[data-audible='true'\] \.tab-terminal-command-indicator__icon/,
+    'sidebar command icons should fade in through the same rule as audible tabs',
+  )
+  assert.match(
+    dockSource,
+    /commandRunningByInstanceIdRef[\s\S]*publishTerminalTabCommandRunning\([\s\S]*browserTabId[\s\S]*Object\.values\(commandRunningByInstanceIdRef\.current\)\.some\(Boolean\)[\s\S]*registerTerminalTabCommandInterruptHandler\(browserTabId/,
+    'host-rendered terminal docks should publish command state and handle tab chrome stop clicks directly',
+  )
+  assert.match(newtabPageSource, /'terminal:interrupt-command': \(\) => \{[\s\S]*interruptActiveTerminalCommand\(\)/)
+  assert.match(newtabPageSource, /browserTabId=\{tab\.browserTabId \?\? undefined\}/)
+  assert.match(internalChatPageSource, /'terminal:interrupt-command': \(\) => \{[\s\S]*interruptActiveTerminalCommand\(\)/)
+  assert.match(terminalPageSource, /post\('terminal:command-running-changed'/)
+  assert.match(
+    terminalPageSource,
+    /'terminal:interrupt-command': \(\) => \{[\s\S]*interruptActiveTerminalCommand\(\)/,
+    'standalone terminal pages should report command state to, and receive stop commands from, their browser tab',
+  )
+  assert.match(
+    commandHandlersSource,
+    /'terminal:command-running-changed'[\s\S]*onTerminalCommandRunningChanged\(\{[\s\S]*browserTabId: activeWebContents\.id[\s\S]*running: payload\?\.running === true/,
+    'internal page command handlers should bind command state to the owning browser tab id',
+  )
+  assert.match(
+    runtimeSource,
+    /onTerminalCommandRunningChanged: \(\{ browserTabId, running \}\) => \{[\s\S]*setTerminalTabCommandRunning\(browserTabId, running\)/,
+  )
+  assert.match(
+    runtimeSource,
+    /TERMINAL_INTERRUPT_COMMAND_EVENT[\s\S]*sendToInternalPage\?\.\('terminal:interrupt-command'[\s\S]*internalPages\?\.postMessage\?\.\('terminal:interrupt-command'[\s\S]*internalPages\?\.send\?\.\('terminal:interrupt-command'/,
+    'tab chrome stop clicks should be forwarded to internal chat/newtab/terminal pages',
+  )
+  assert.match(contractSource, /'terminal:command-running-changed': channel<\{ running: boolean \}>\(\)/)
+  assert.match(contractSource, /'terminal:interrupt-command': channel<Record<string, never>>\(\)/)
+  assert.match(capabilitiesSource, /"chatPage": \[[\s\S]*"terminal:command-running-changed"/)
+  assert.match(capabilitiesSource, /"chatHost": \[[\s\S]*"terminal:interrupt-command"/)
+  assert.match(capabilitiesSource, /"terminalPage": \[[\s\S]*"terminal:command-running-changed"/)
+  assert.match(capabilitiesSource, /"terminalHost": \[[\s\S]*"terminal:interrupt-command"/)
 })
 
 test('project terminal top edge uses the side-chat resize affordance behavior', async () => {

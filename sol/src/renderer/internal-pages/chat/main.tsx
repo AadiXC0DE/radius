@@ -580,6 +580,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     'terminal:close-tab': () => {
       terminalDockRef.current?.closeActiveTerminalTab()
     },
+    'terminal:interrupt-command': () => {
+      terminalDockRef.current?.interruptActiveTerminalCommand()
+    },
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
       console.info('[internal-chat:default-browser] status', { isDefault, canPrompt })
       setDefaultBrowserPromptState((current) => {

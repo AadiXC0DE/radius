@@ -2799,6 +2799,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       aria-hidden={collapsed}
       onPointerDown={handleSidebarPointerDown}
       style={{
+        '--tabs-sidebar-expanded-width': `${sidebarWidth}px`,
         '--tabs-sidebar-width': collapsed ? '0px' : `${sidebarWidth}px`,
       } as SidebarStyle}
     >
