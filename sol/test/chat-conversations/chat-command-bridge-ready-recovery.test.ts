@@ -45,8 +45,8 @@ test('chat bridge terminal fallback sends one toggle message', () => {
 
   assert.match(
     bridgeSource,
-    /const postTerminalToggleToInternalPage = \(\) => \{[\s\S]*typeof wc\.internalPages\?\.postMessage === 'function'[\s\S]*wc\.internalPages\.postMessage\('newtab:toggle-terminal'[\s\S]*return[\s\S]*wc\.internalPages\?\.send\?\.\('newtab:toggle-terminal'/,
-    'fallback terminal toggle should use one bridge transport with send only as a fallback',
+    /const postTerminalToggleToInternalPage = \(\) => \{[\s\S]*typeof wc\.sendToInternalPage === 'function'[\s\S]*wc\.sendToInternalPage\('newtab:toggle-terminal'[\s\S]*return[\s\S]*typeof wc\.internalPages\?\.postMessage === 'function'[\s\S]*wc\.internalPages\.postMessage\('newtab:toggle-terminal'[\s\S]*return[\s\S]*typeof wc\.internalPages\?\.send === 'function'[\s\S]*wc\.internalPages\.send\('newtab:toggle-terminal'/,
+    'fallback terminal toggle should prefer the host-to-page transport while still sending exactly one toggle message',
   )
   assert.doesNotMatch(
     bridgeSource,
@@ -55,7 +55,12 @@ test('chat bridge terminal fallback sends one toggle message', () => {
   )
   assert.match(
     cellTopBarSource,
-    /typeof wc\?\.internalPages\?\.postMessage === 'function'[\s\S]*wc\.internalPages\.postMessage\('newtab:toggle-terminal'[\s\S]*return true[\s\S]*typeof wc\?\.internalPages\?\.send === 'function'[\s\S]*return true[\s\S]*typeof wc\?\.sendToInternalPage === 'function'[\s\S]*return true/,
+    /typeof wc\?\.sendToInternalPage === 'function'[\s\S]*wc\.sendToInternalPage\('newtab:toggle-terminal'[\s\S]*return true[\s\S]*typeof wc\?\.internalPages\?\.postMessage === 'function'[\s\S]*return true[\s\S]*typeof wc\?\.internalPages\?\.send === 'function'[\s\S]*return true/,
     'chrome terminal button should also use exactly one available bridge transport',
+  )
+  assert.doesNotMatch(
+    cellTopBarSource,
+    /executeJavaScript[\s\S]*newtab:toggle-terminal/,
+    'terminal toggles should stay on the internal-page bridge instead of injecting DOM events',
   )
 })

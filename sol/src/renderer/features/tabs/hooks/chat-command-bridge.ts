@@ -1,4 +1,5 @@
 import type {
+  BrowserTabContext,
   BrowserTabAttachmentDescriptor,
   ChatAttachment,
   ChatMessage,
@@ -22,9 +23,16 @@ import type { CommandOutcome } from '@shared/internal-pages/chat-command-handlin
 import { isChatPageUrl, parseChatPageUrl } from '@shared/chat/chat-url'
 import { buildSolCoreProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
 import type {
+  BrowserShellChatContextPayload,
   BrowserShellPermissionReplyPayload,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
+import { getBrowserShellRuntimeCapabilities } from '@shared/chat/capabilities'
+import {
+  PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
+  PI_CODEX_DEFAULT_SPEED,
+} from '@shared/pi/codex-runtime-settings'
+import { PI_CODEX_DEFAULT_RUNTIME_MODEL_ID } from '@shared/pi/codex-models'
 import type {
   BrowserShellHostBrowserTab,
   useBrowserShellChatHost,
@@ -58,6 +66,10 @@ import {
   subscribeProjectGitSurfaceStatus,
 } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
+import {
+  settingsPreferencesRuntimeSignature,
+  settingsPreferencesStore,
+} from '@renderer/features/settings/state/settings-preferences-store'
 import type { BrowserTab } from './use-contentview-runtime'
 import type { WebContentsHandle } from '../runtime/tab-manager'
 
@@ -235,6 +247,15 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       chatId: message.chatId,
     }
   }
+  if (type === 'preview-tab') {
+    const tabId = typeof message.tabId === 'number' && Number.isFinite(message.tabId)
+      ? message.tabId
+      : null
+    return {
+      type,
+      tabId,
+    }
+  }
   if ((type === 'send' || type === 'steer') && typeof message.chatId === 'string') {
     const text = typeof message.text === 'string' ? message.text : ''
     if (!text.trim()) return null
@@ -369,6 +390,50 @@ function resolveReadyChatIdForActiveTab(
   return restoredChatId || null
 }
 
+function browserTabContextFromHostTab(tab: BrowserShellHostBrowserTab): BrowserTabContext {
+  return {
+    tabId: String(tab.tabId),
+    title: tab.title || 'Untitled',
+    url: tab.url || '',
+    ...(tab.favicon ? { favicon: tab.favicon } : {}),
+  }
+}
+
+function buildStartComposerContext(
+  activeTab: Pick<BrowserTab, 'tabId' | 'url'>,
+  browserTabs: readonly BrowserShellHostBrowserTab[],
+  profileId: string | null,
+): BrowserShellChatContextPayload {
+  const runtime: BrowserShellRuntimeSelection = {
+    provider: 'pi',
+    model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+    intelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
+    speed: PI_CODEX_DEFAULT_SPEED,
+    agentExecutionMode: 'project',
+    permissionMode: 'default',
+    chatMode: 'agent',
+  }
+  const openBrowserTabs = browserTabs.map(browserTabContextFromHostTab)
+  const currentBrowserTab = openBrowserTabs.find((tab) => tab.tabId === String(activeTab.tabId))
+
+  return {
+    identity: {
+      browserTabId: activeTab.tabId,
+      conversationId: '',
+      sessionId: `start:${activeTab.tabId}`,
+      scopeId: `start:${profileId ?? 'default-profile'}:${activeTab.tabId}`,
+      profileId: profileId ?? undefined,
+      persistenceRootPath: `browser-shell:start:${profileId ?? 'default-profile'}:${activeTab.tabId}`,
+    },
+    runtime,
+    currentBrowserTab,
+    visibleBrowserTabs: currentBrowserTab ? [currentBrowserTab] : undefined,
+    openBrowserTabs,
+    browserUrl: currentBrowserTab?.url || activeTab.url || undefined,
+    capabilities: getBrowserShellRuntimeCapabilities(runtime.provider),
+  }
+}
+
 function emptyGitSnapshot(projectPath: string | null): ChatPageGitSnapshot {
   return {
     projectPath,
@@ -452,6 +517,7 @@ export interface ChatCommandBridgeDeps {
   markConversationMessageActivity: ChatHost['markConversationMessageActivity']
   updateConversationLabel: ChatHost['updateConversationLabel']
   updateConversationInputState: ChatHost['updateConversationInputState']
+  setPopoverPreviewTabId: (tabId: number | null) => void
   clearPendingSeedForBrowserTab: ChatHost['clearPendingSeedForBrowserTab']
   pendingSeedByBrowserTabId: ChatHost['pendingSeedByBrowserTabId']
   pendingSeedHtmlContentByBrowserTabId: ChatHost['pendingSeedHtmlContentByBrowserTabId']
@@ -876,7 +942,8 @@ export function installChatCommandBridge(
       profilePayload,
     )
     if (!effectiveChatId) {
-      sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE)
+      const startContext = buildStartComposerContext(activeTab, getDeps().browserTabs, getDeps().currentProfileId)
+      sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE, undefined, startContext)
       return
     }
     const selected = selectConversationForTab({ ...getRequest(activeTab), conversationId: effectiveChatId })
@@ -1025,11 +1092,13 @@ export function installChatCommandBridge(
           ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
           // Mark as a steer (matches use-chat-send.ts) so the transcript treats
           // it as an intra-turn user entry: rendered INLINE within the active
-          // turn's agent content at the right position, and — crucially —
-          // buildUserMessageEntryRecords does NOT increment turnIndex for it,
-          // so it doesn't spawn a phantom new turn that desyncs the active
-          // turn's agent runs (the post-steer "taking longer than usual").
+          // turn's agent content at the right position.
           delivery: 'steer',
+          // Stamp the active turn so the transcript can anchor this steer bubble
+          // to its run deterministically (by turnId) instead of re-deriving turn
+          // membership from a fragile non-steer message counter, which desynced
+          // and produced stacked "Steered conversation" / "Worked" blocks.
+          turnId: activeTurnId,
           ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
           ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
         },
@@ -1374,6 +1443,10 @@ export function installChatCommandBridge(
       void window.browserShell.chatTurnContinue({ turnId: activeTurnId })
       return { handled: true }
     },
+    'preview-tab': (command) => {
+      getDeps().setPopoverPreviewTabId(command.tabId)
+      return { handled: true }
+    },
     'permission-reply': (command) => {
       window.browserShell.chatPermissionReply(command.payload)
       return { handled: true }
@@ -1472,6 +1545,7 @@ export function installChatCommandBridge(
   }
   const commandCleanups: Array<() => void> = [
     () => chatCommandListenerCleanup?.(),
+    () => getDeps().setPopoverPreviewTabId(null),
   ]
   if (!attachChatCommandListener()) {
     void (async () => {
@@ -1503,20 +1577,30 @@ export function installChatCommandBridge(
     )
   }))
   const postTerminalToggleToInternalPage = () => {
+    if (typeof wc.sendToInternalPage === 'function') {
+      wc.sendToInternalPage('newtab:toggle-terminal', {})
+      return
+    }
     if (typeof wc.internalPages?.postMessage === 'function') {
       wc.internalPages.postMessage('newtab:toggle-terminal', {})
       return
     }
-    wc.internalPages?.send?.('newtab:toggle-terminal', {})
+    if (typeof wc.internalPages?.send === 'function') {
+      wc.internalPages.send('newtab:toggle-terminal', {})
+    }
   }
   const onNewtabTerminalToggle = (event: Event) => {
     const detail = (event as CustomEvent<{ browserTabId?: number }>).detail
-    if (detail?.browserTabId !== getActiveTab()?.tabId) return
+    const activeTab = getActiveTab()
+    const matchesActiveTab = detail?.browserTabId === activeTab?.tabId
+    if (!matchesActiveTab) return
     postTerminalToggleToInternalPage()
   }
   const onProjectTerminalToggle = (event: Event) => {
     const detail = (event as CustomEvent<{ browserTabId?: number }>).detail
-    if (detail?.browserTabId !== getActiveTab()?.tabId) return
+    const activeTab = getActiveTab()
+    const matchesActiveTab = detail?.browserTabId === activeTab?.tabId
+    if (!matchesActiveTab) return
     postTerminalToggleToInternalPage()
   }
   window.addEventListener('browser-shell:newtab-terminal-toggle', onNewtabTerminalToggle)
@@ -1589,6 +1673,16 @@ export function installChatCommandBridge(
     if (becameReady) handleBecameReady(state.url)
   }) ?? null
   if (cleanupChatStateObserver) commandCleanups.push(cleanupChatStateObserver)
+
+  // Runtime defaults are derived from the settings store, not React state.
+  // Refresh only when the runtime-relevant settings slice changes.
+  let lastRuntimeSettingsSignature = settingsPreferencesRuntimeSignature(settingsPreferencesStore.getSnapshot())
+  commandCleanups.push(settingsPreferencesStore.subscribe(() => {
+    const nextRuntimeSettingsSignature = settingsPreferencesRuntimeSignature(settingsPreferencesStore.getSnapshot())
+    if (nextRuntimeSettingsSignature === lastRuntimeSettingsSignature) return
+    lastRuntimeSettingsSignature = nextRuntimeSettingsSignature
+    runChatReadyForUrl(getActiveTab()?.url)
+  }))
 
   return () => {
     disposed = true

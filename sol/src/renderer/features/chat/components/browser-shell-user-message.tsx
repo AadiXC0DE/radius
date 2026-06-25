@@ -1,12 +1,12 @@
 import * as React from 'react'
 import {
   UserMessage,
-} from '@inspector/chat-ui/UserMessage'
+} from '@inspector/chat-ui'
 import type {
   AttachedImageLike,
   ExistingAttachmentEntry,
   UserMessageAttachmentsFeature,
-} from '@inspector/chat-ui/UserMessage'
+} from '@inspector/chat-ui'
 import type {
   ChatInputModelOption,
   ChatScrollableTranscriptUserMessageRenderArgs,

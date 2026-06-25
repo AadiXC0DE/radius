@@ -13,7 +13,7 @@ import type {
 
 interface NewtabModelMenuProps {
   isOpen: boolean
-  modelLabel: ModelOption
+  modelOption: ModelOption
   primaryModelOptions: readonly ModelOption[]
   otherModelOptions: readonly ModelOption[]
   fastModelOptions: readonly ModelOption[]
@@ -113,7 +113,7 @@ function focusSiblingMenuItem(event: React.KeyboardEvent<HTMLDivElement>): boole
 
 export function NewtabModelMenu({
   isOpen,
-  modelLabel,
+  modelOption,
   primaryModelOptions,
   otherModelOptions,
   fastModelOptions,
@@ -156,13 +156,16 @@ export function NewtabModelMenu({
     return undefined
   }, [isOpen])
 
-  const displayedPrimaryModelOptions = primaryModelOptions.length > 0 ? primaryModelOptions : [modelLabel]
-  const fastModelSet = React.useMemo(() => new Set(fastModelOptions), [fastModelOptions])
+  const displayedPrimaryModelOptions = primaryModelOptions.length > 0 ? primaryModelOptions : [modelOption]
+  const fastModelSet = React.useMemo(
+    () => new Set(fastModelOptions.map((option) => option.runtimeModelId)),
+    [fastModelOptions],
+  )
   const modelSupportsFastMode = React.useCallback(
-    (option: ModelOption) => fastModelSet.has(option),
+    (option: ModelOption) => fastModelSet.has(option.runtimeModelId),
     [fastModelSet],
   )
-  const selectedModelSupportsFastMode = modelSupportsFastMode(modelLabel)
+  const selectedModelSupportsFastMode = modelSupportsFastMode(modelOption)
   const fastSpeedEnabled = speed === 'fast' && selectedModelSupportsFastMode
   const displayedSubmenu = activeSubmenu === 'speed' && !showSpeed
     ? 'model'
@@ -396,7 +399,7 @@ export function NewtabModelMenu({
                 ) : (
                   <Cpu size={16} strokeWidth={2} />
                 )}
-                <span>{modelLabel}</span>
+                <span>{modelOption.label}</span>
               </span>
               <ChevronRight size={16} strokeWidth={2} />
             </button>
@@ -436,13 +439,13 @@ export function NewtabModelMenu({
             >
               <div className="newtab-tiered-menu-heading">Model</div>
               {displayedPrimaryModelOptions.map((option) => {
-                const isSelected = option === modelLabel
+                const isSelected = option.runtimeModelId === modelOption.runtimeModelId
                 const supportsFastMode = modelSupportsFastMode(option)
                 const showFastIcon = fastSpeedEnabled && supportsFastMode
 
                 return (
                   <button
-                    key={option}
+                    key={option.runtimeModelId}
                     type="button"
                     className="newtab-tiered-menu-item"
                     role="menuitemradio"
@@ -452,10 +455,10 @@ export function NewtabModelMenu({
                     {showFastIcon ? (
                       <span className="newtab-tiered-menu-icon-label">
                         <Zap size={16} strokeWidth={2.1} fill="currentColor" />
-                        <span>{option}</span>
+                        <span>{option.label}</span>
                       </span>
                     ) : (
-                      <span className="newtab-tiered-menu-item-label">{option}</span>
+                      <span className="newtab-tiered-menu-item-label">{option.label}</span>
                     )}
                     {isSelected ? <Check size={16} strokeWidth={2} /> : null}
                   </button>
@@ -486,13 +489,13 @@ export function NewtabModelMenu({
                   style={nestedSubmenuStyle ?? undefined}
                 >
                   {otherModelOptions.map((option) => {
-                    const isSelected = option === modelLabel
+                    const isSelected = option.runtimeModelId === modelOption.runtimeModelId
                     const supportsFastMode = modelSupportsFastMode(option)
                     const showFastIcon = fastSpeedEnabled && supportsFastMode
 
                     return (
                       <button
-                        key={option}
+                        key={option.runtimeModelId}
                         type="button"
                         className="newtab-tiered-menu-item"
                         role="menuitemradio"
@@ -502,10 +505,10 @@ export function NewtabModelMenu({
                         {showFastIcon ? (
                           <span className="newtab-tiered-menu-icon-label">
                             <Zap size={16} strokeWidth={2.1} fill="currentColor" />
-                            <span>{option}</span>
+                            <span>{option.label}</span>
                           </span>
                         ) : (
-                          <span className="newtab-tiered-menu-item-label">{option}</span>
+                          <span className="newtab-tiered-menu-item-label">{option.label}</span>
                         )}
                         {isSelected ? <Check size={16} strokeWidth={2} /> : null}
                       </button>

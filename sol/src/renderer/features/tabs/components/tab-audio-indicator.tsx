@@ -1,4 +1,5 @@
 import type {
+  KeyboardEventHandler,
   MouseEventHandler,
   PointerEventHandler,
 } from 'react'
@@ -8,6 +9,7 @@ type TabAudioIndicatorProps = {
   muted?: boolean
   className: string
   onClick?: MouseEventHandler<HTMLButtonElement>
+  onKeyDown?: KeyboardEventHandler<HTMLButtonElement>
   onPointerDown?: PointerEventHandler<HTMLButtonElement>
 }
 
@@ -70,6 +72,7 @@ export function TabAudioIndicator({
   muted = false,
   className,
   onClick,
+  onKeyDown,
   onPointerDown,
 }: TabAudioIndicatorProps) {
   const hasAudioState = audible || muted
@@ -87,6 +90,7 @@ export function TabAudioIndicator({
         data-interactive="true"
         data-muted={muted ? 'true' : 'false'}
         onClick={hasAudioState ? onClick : undefined}
+        onKeyDown={hasAudioState ? onKeyDown : undefined}
         onPointerDown={hasAudioState ? onPointerDown : undefined}
         aria-label={label ?? 'Tab audio'}
         aria-pressed={hasAudioState ? muted : undefined}

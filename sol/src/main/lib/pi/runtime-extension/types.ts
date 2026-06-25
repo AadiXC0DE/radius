@@ -103,6 +103,7 @@ export interface BlockedToolResult {
 
 export interface PiRuntimeOptions {
   chatMode?: 'agent' | 'plan'
+  addCoAuthorTrailer?: boolean
   speed?: 'fast' | string
   selectedModel?: {
     provider?: string

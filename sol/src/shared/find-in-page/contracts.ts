@@ -9,6 +9,8 @@ export type FindInPageNativeAction =
   | 'previous'
   | 'close'
 
+export type FindInPageAppearance = 'light' | 'dark'
+
 export interface FindInPageRect {
   x: number
   y: number
@@ -22,6 +24,7 @@ export interface FindInPageShowRequest {
   value: string
   matchCount: number
   activeMatchOrdinal: number
+  appearance?: FindInPageAppearance
 }
 
 export interface FindInPageUpdateRequest {

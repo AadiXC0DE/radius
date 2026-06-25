@@ -70,7 +70,7 @@ export function tccEnvironmentFromApiKey(apiKey) {
   const compact = compactTccString(apiKey)
   if (!compact) return undefined
   if (compact.startsWith('dev_')) return 'development'
-  if (compact.startsWith('tcc_prod')) return 'production'
+  if (compact.startsWith('tcc_prod') || compact.startsWith('tcc_key_')) return 'production'
   return undefined
 }
 

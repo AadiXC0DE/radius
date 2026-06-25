@@ -9,6 +9,7 @@ import { deriveChatTabDisplayMetadata } from '@renderer/features/tabs/lib/chat-t
 import { deriveTerminalTabDisplayMetadataForTab } from '@renderer/features/tabs/lib/terminal-tab-display-title'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import { resolveProfileColor } from '@shared/profiles/palette'
+import { useAppearance } from '@renderer/shared/hooks/use-appearance'
 import type { useContentViewRuntime } from './use-contentview-runtime'
 
 type ContentViewRuntime = ReturnType<typeof useContentViewRuntime>
@@ -24,6 +25,10 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
   const { tabs } = runtime.browser
   const { setTabDisplayMetadata } = runtime
   const currentProfile = useCurrentProfile()
+  const privateBrowsing = currentProfile?.offTheRecord === true
+  const { effectiveTheme } = useAppearance({
+    forceTheme: privateBrowsing ? 'dark' : undefined,
+  })
   const faviconBadgeColor = React.useMemo(
     () => resolveProfileColor(currentProfile).hex,
     [currentProfile],
@@ -38,12 +43,15 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
   React.useEffect(() => {
     for (const tab of tabs) {
       const metadata =
-        deriveTerminalTabDisplayMetadataForTab(tab) ??
+        deriveTerminalTabDisplayMetadataForTab(tab, {
+          faviconTheme: effectiveTheme,
+        }) ??
         deriveChatTabDisplayMetadata(tab.url, {
           conversationsByScopeId,
           conversationFaviconStatusById,
           conversationHistoryByScopeId,
           faviconBadgeColor,
+          faviconTheme: effectiveTheme,
           projectsById,
         })
       setTabDisplayMetadata(
@@ -55,6 +63,7 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
     conversationFaviconStatusById,
     conversationHistoryByScopeId,
     conversationsByScopeId,
+    effectiveTheme,
     faviconBadgeColor,
     projectsById,
     setTabDisplayMetadata,

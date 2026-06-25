@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { LayoutGroup, motion } from 'framer-motion'
-import { Maximize2, Plus, SquareTerminal, X } from 'lucide-react'
+import { Maximize2, Minimize2, Plus, SquareTerminal, X } from 'lucide-react'
 
 import Tooltip from '@renderer/components/native-tooltip'
 import { SplitTabIcon } from '@renderer/features/tabs/components/tabs-split-icon'
@@ -14,11 +14,12 @@ interface TerminalTabsHeaderProps {
   activeInstanceId: string
   canStartTerminal: boolean
   layoutGroupId: string
+  isFullscreen?: boolean
   onCloseTerminalTab: (tab: TerminalTab) => void
+  onFullscreenTerminal: (instanceId: string) => void
   onMinimizeTerminal: () => void
   onNewTerminal: () => void
   onOpenTerminalInSplit: (instanceId: string) => void
-  onPopOutTerminal: (instanceId: string) => void
   onSelectTerminal: (instanceId: string) => void
   onTabPointerCancel: () => void
   onTabPointerDown: (tab: TerminalTab, event: React.PointerEvent<HTMLDivElement>) => void
@@ -37,12 +38,13 @@ interface TerminalTabsHeaderProps {
 export function TerminalTabsHeader({
   activeInstanceId,
   canStartTerminal,
+  isFullscreen = false,
   layoutGroupId,
   onCloseTerminalTab,
+  onFullscreenTerminal,
   onMinimizeTerminal,
   onNewTerminal,
   onOpenTerminalInSplit,
-  onPopOutTerminal,
   onSelectTerminal,
   onTabPointerCancel,
   onTabPointerDown,
@@ -127,14 +129,14 @@ export function TerminalTabsHeader({
       {showActions ? (
         <div className="ml-auto flex items-center gap-1">
           {showFullscreenButton ? (
-            <Tooltip title="Fullscreen">
+            <Tooltip title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}>
               <button
                 type="button"
                 className="flex size-7 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
-                aria-label="Fullscreen"
-                onClick={() => onPopOutTerminal(activeInstanceId)}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                onClick={() => onFullscreenTerminal(activeInstanceId)}
               >
-                <Maximize2 className="size-4" />
+                {isFullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
               </button>
             </Tooltip>
           ) : null}

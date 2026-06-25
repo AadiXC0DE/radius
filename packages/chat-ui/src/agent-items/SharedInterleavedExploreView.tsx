@@ -653,10 +653,10 @@ function WorkDetailContent({
         <span className="shrink-0 text-(--browser-chrome-icon)">{prefix}</span>
         <FileNameLink detail={detail as WorkDetail & { fileName: string }} mode={fileNameMode} />
         {typeof detail.plus === 'number' ? (
-          <span className="shrink-0 text-emerald-600 dark:text-emerald-400">+{detail.plus}</span>
+          <span className="shrink-0 text-emerald-600 tabular-nums dark:text-emerald-400">+{detail.plus}</span>
         ) : null}
         {typeof detail.minus === 'number' ? (
-          <span className="shrink-0 text-red-500 dark:text-red-400">-{detail.minus}</span>
+          <span className="shrink-0 text-red-500 tabular-nums dark:text-red-400">-{detail.minus}</span>
         ) : null}
       </>
     )
@@ -1332,10 +1332,10 @@ export function SharedInterleavedExploreView({
       <span className="shrink-0 text-current">{detailPrefix(fileChangeTitleDetail.verb, fileChangeTitleIsRunning)}</span>
       <FileNameLink detail={fileChangeTitleDetail} mode="target" />
       {typeof fileChangeTitleDetail.plus === 'number' ? (
-        <span className="shrink-0 text-emerald-600 dark:text-emerald-400">+{fileChangeTitleDetail.plus}</span>
+        <span className="shrink-0 text-emerald-600 tabular-nums dark:text-emerald-400">+{fileChangeTitleDetail.plus}</span>
       ) : null}
       {typeof fileChangeTitleDetail.minus === 'number' ? (
-        <span className="shrink-0 text-red-500 dark:text-red-400">-{fileChangeTitleDetail.minus}</span>
+        <span className="shrink-0 text-red-500 tabular-nums dark:text-red-400">-{fileChangeTitleDetail.minus}</span>
       ) : null}
     </>
   ) : (

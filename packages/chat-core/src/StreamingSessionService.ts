@@ -141,9 +141,9 @@ export interface SendMessageOptions<TMessage = ChatMessageLike> {
     /** Current browser URL the user is viewing (e.g., localhost:3000/blog) */
     browserUrl?: string
     /** Active/focused browser tab metadata from the Inspector window */
-    currentBrowserTab?: { tabId: string; title: string; url: string }
+    currentBrowserTab?: { tabId: string; title: string; url: string; favicon?: string }
     /** Browser tabs currently visible in the user's active browser view/split */
-    visibleBrowserTabs?: Array<{ tabId: string; title: string; url: string }>
+    visibleBrowserTabs?: Array<{ tabId: string; title: string; url: string; favicon?: string }>
     /** Stable browser-view/TabSlot context for the current sidechat */
     browserViewContext?: {
       id: string
@@ -152,7 +152,7 @@ export interface SendMessageOptions<TMessage = ChatMessageLike> {
       visibleBrowserTabIds?: number[]
     }
     /** Other open browser tabs visible in the same Inspector window */
-    openBrowserTabs?: Array<{ tabId: string; title: string; url: string }>
+    openBrowserTabs?: Array<{ tabId: string; title: string; url: string; favicon?: string }>
     /** Surface that submitted the message: full chat page, sidechat, newtab, etc. */
     surfaceMode?: BrowserShellSurfaceMode
     /** User-visible page cards attached to this turn, including internal pages. */

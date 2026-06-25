@@ -730,6 +730,9 @@ importers:
       '@sandbox-technologies/electron':
         specifier: 42.3.22
         version: 42.3.22
+      '@sentry/cli':
+        specifier: 2.58.5
+        version: 2.58.5(encoding@0.1.13)
       '@sentry/vite-plugin':
         specifier: ^5.1.1
         version: 5.1.1(encoding@0.1.13)(rollup@4.60.2)

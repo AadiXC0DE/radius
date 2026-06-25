@@ -12,6 +12,7 @@ function createFakeCommandHost() {
   const openedUrls: unknown[] = []
   const started: unknown[] = []
   const splitUrls: string[] = []
+  const terminalCommandRunningEvents: unknown[] = []
   const terminalFocusEvents: unknown[] = []
   const defaultBrowserSetRequests: unknown[] = []
   const activeWebContents = {
@@ -44,6 +45,10 @@ function createFakeCommandHost() {
     onOpenUrlInSplit: (url) => {
       splitUrls.push(url)
     },
+    onCloseBrowserTab: () => {},
+    onTerminalCommandRunningChanged: (request) => {
+      terminalCommandRunningEvents.push(request)
+    },
     onTerminalFocusChanged: (request) => {
       terminalFocusEvents.push(request)
     },
@@ -67,6 +72,7 @@ function createFakeCommandHost() {
     openedUrls,
     splitUrls,
     started,
+    terminalCommandRunningEvents,
     terminalFocusEvents,
     defaultBrowserSetRequests,
     dispatchRaw(payload: unknown) {
@@ -187,6 +193,22 @@ test('terminal focus accepts Sol Core extension internal-page envelopes', () => 
   assert.deepEqual(terminalFocusEvents, [{
     browserTabId: 42,
     focused: true,
+  }])
+})
+
+test('terminal command running state accepts Sol Core extension internal-page envelopes', () => {
+  const { handlers, terminalCommandRunningEvents } = createFakeCommandHost()
+
+  const handled = handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
+    kind: 'message',
+    channel: 'terminal:command-running-changed',
+    args: { running: true },
+  }])
+
+  assert.equal(handled, true)
+  assert.deepEqual(terminalCommandRunningEvents, [{
+    browserTabId: 42,
+    running: true,
   }])
 })
 

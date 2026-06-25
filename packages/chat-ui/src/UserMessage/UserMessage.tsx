@@ -50,13 +50,30 @@ const SENT_ATTACHMENT_STACK_LAYOUTS = [
   { right: -14, top: 0, rotate: 8, scale: 0.84, opacity: 1 },
 ]
 
+function renderPageReferenceIcon(reference: { favicon?: string; label: string }): React.ReactNode {
+  if (reference.favicon) {
+    return (
+      <img
+        src={reference.favicon}
+        alt=""
+        className="h-6 w-6 rounded-md"
+        draggable={false}
+      />
+    )
+  }
+  return <Globe2 className="h-5 w-5 text-blue-500" />
+}
+
 function getSentAttachmentTitle(title: string | undefined): string {
   const trimmed = title?.trim()
   return trimmed || 'Attachment'
 }
 
 function isImageAttachmentLike(attachment: { attachmentKind?: string; mimeType?: string }): boolean {
-  return attachment.attachmentKind === 'image' || attachment.mimeType?.startsWith('image/') === true
+  if (attachment.attachmentKind === 'file') return false
+  if (attachment.attachmentKind === 'image') return true
+  if (attachment.mimeType) return attachment.mimeType.startsWith('image/')
+  return !attachment.attachmentKind
 }
 
 function SentAttachmentCard({
@@ -390,6 +407,13 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
   const shouldRenderReadOnlyAttachmentPreview = isInlineReadOnly && (hasAnyAttachments || hasPageReferences)
   const sentAttachmentPreviewItems = React.useMemo<SentAttachmentPreviewItem[]>(
     () => [
+      ...pageReferences.map((reference) => ({
+        id: reference.id,
+        kind: 'page' as const,
+        src: reference.favicon,
+        title: getSentAttachmentTitle(reference.label),
+        subtitle: reference.url ?? reference.path,
+      })),
       ...activeExistingAttachments.map((attachment) => {
         const isImage = isImageAttachmentLike(attachment)
         return {
@@ -410,13 +434,6 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
           subtitle: isImage ? 'Image attachment' : 'File attachment',
         }
       }),
-      ...pageReferences.map((reference) => ({
-        kind: 'page' as const,
-        id: reference.id,
-        src: reference.favicon,
-        title: getSentAttachmentTitle(reference.label),
-        subtitle: reference.url ?? reference.path,
-      })),
     ],
     [activeExistingAttachments, newAttachments, pageReferences, resolveAttachmentUrl],
   )
@@ -560,6 +577,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
                     key={reference.id}
                     title={reference.label}
                     subtitle={reference.url}
+                    icon={renderPageReferenceIcon(reference)}
                   />
                 ))}
               </div>
@@ -624,7 +642,7 @@ export const UserMessage: React.FC<UserMessageProps> = (props) => {
               editorRef={editorRef}
               workspacePath={workspacePath}
               onKeyDown={handleEditorKeyDown}
-              extensions={editorExtensions as unknown[] | undefined}
+              extensions={editorExtensions}
               immediatelyRender={isInlineReadOnly}
               readOnlyCollapsedMaxHeight={
                 isInlineReadOnly ? COLLAPSED_SENT_MESSAGE_MAX_HEIGHT_PX : undefined

@@ -1,5 +1,6 @@
 import type * as React from 'react'
 import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
+import type { UseEditorOptions } from '@tiptap/react'
 
 import type {
   ChatInputModelOption,
@@ -38,6 +39,8 @@ export type ExistingAttachmentEntry = ChatAttachment & {
 export type PageReferenceLike = {
   id: string
   path: string
+  kind?: MentionContextDescriptor['kind']
+  tabId?: string
   workspacePath?: string
   label: string
   favicon?: string
@@ -205,7 +208,7 @@ export interface UserMessageProps {
 
   // TipTap configuration
   workspacePath?: string
-  editorExtensions?: unknown[]
+  editorExtensions?: UseEditorOptions['extensions']
 
   // Slots / overrides
   /**

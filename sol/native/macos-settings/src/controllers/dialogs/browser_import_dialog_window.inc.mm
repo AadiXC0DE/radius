@@ -14,8 +14,10 @@
   }
   NSString* passwordPromptImagePath = NativeString(DictionaryValue(data, @"passwordPromptImagePath"), @"");
   NSString* safariExportImagePath = NativeString(DictionaryValue(data, @"safariExportImagePath"), @"");
+  NSString* targetAppName = NativeString(DictionaryValue(data, @"targetAppName"), @"Sol");
   NSString* presentationMode = NativeString(DictionaryValue(data, @"presentationMode"), @"standalone");
   BOOL isNuxPresentation = [presentationMode isEqualToString:@"nux"];
+  BrowserImportRegisterDisplayFont();
 
   const CGFloat importPanelWidth = 940.0;
   const CGFloat importPanelHeight = 545.0;
@@ -43,8 +45,6 @@
       @"safariArchivePath" : @""
     };
   }
-  BOOL useNuxTitleFont = isEmbeddedNuxPresentation;
-
   if (!panel || !panelContent) {
     panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, panelWidth, panelHeight)
                                        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView
@@ -137,15 +137,16 @@
     [sourceContent addSubview:heroView];
   }
 
-  NSTextField* sourceTitle = [NSTextField labelWithString:SolNuxScreenTitleText(useNuxTitleFont, @"Bring Your Workspace With You")];
-  sourceTitle.font = SolNuxScreenTitleFont(useNuxTitleFont, 26.0, NSFontWeightSemibold);
-  sourceTitle.textColor = [NSColor labelColor];
+  NSTextField* sourceTitle = [NSTextField labelWithString:BrowserImportDisplayTitleText(@"Bring your workspace with you")];
+  sourceTitle.font = BrowserImportDisplayTitleFont(26.0, NSFontWeightSemibold);
+  sourceTitle.textColor = BrowserImportLightPrimaryTextColor();
   sourceTitle.frame = NSMakeRect(34, 40, leftWidth - 68, 34);
   [sourceContent addSubview:sourceTitle];
 
-  NSTextField* sourceBody = [NSTextField wrappingLabelWithString:@"Import your tabs, profiles, bookmarks, passwords, and history from your existing browser so you can pick up where you left off."];
+  NSString* sourceBodyText = [NSString stringWithFormat:@"Import tabs, profiles, bookmarks, passwords, and history from your current browser so %@ feels familiar right away.", targetAppName];
+  NSTextField* sourceBody = [NSTextField wrappingLabelWithString:sourceBodyText];
   sourceBody.font = [NSFont systemFontOfSize:15];
-  sourceBody.textColor = [NSColor secondaryLabelColor];
+  sourceBody.textColor = BrowserImportLightSecondaryTextColor();
   sourceBody.preferredMaxLayoutWidth = leftWidth - 84;
   sourceBody.frame = NSMakeRect(34, 89, leftWidth - 84, 46);
   [sourceContent addSubview:sourceBody];
@@ -183,6 +184,7 @@
   browserList.wantsLayer = YES;
   browserList.layer.backgroundColor = NSColor.clearColor.CGColor;
   browserScroll.documentView = browserList;
+  NSMutableArray<NSView*>* sourceKeyViews = [NSMutableArray array];
 
   for (NSUInteger index = 0; index < renderedCards.count; index++) {
     NSDictionary* cardData = renderedCards[index];
@@ -203,6 +205,7 @@
     browserCard.layer.borderColor = [NSColor clearColor].CGColor;
     browserCard.layer.borderWidth = 0.0;
     [browserList addSubview:browserCard];
+    [sourceKeyViews addObject:browserCard];
 
     NSNumber* colorValue = DictionaryValue(cardData, @"colorHex");
     NSColor* accent = [colorValue respondsToSelector:@selector(unsignedIntValue)]
@@ -253,7 +256,7 @@
     BOOL hideProfileCount = [browserId isEqualToString:@"safari"];
     NSTextField* browserLabel = [NSTextField labelWithString:browserName];
     browserLabel.font = [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];
-    browserLabel.textColor = [NSColor labelColor];
+    browserLabel.textColor = BrowserImportLightPrimaryTextColor();
     browserLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     browserLabel.frame = NSMakeRect(82, hideProfileCount ? 34.0 : 26.0, 112, 22);
     [browserCard addSubview:browserLabel];
@@ -269,7 +272,7 @@
       NSString* pluralUnit = cardProfileCount == 1 ? countUnit : [NSString stringWithFormat:@"%@s", countUnit];
       NSTextField* profileLabel = [NSTextField labelWithString:[NSString stringWithFormat:@"%ld %@", (long)cardProfileCount, pluralUnit]];
       profileLabel.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
-      profileLabel.textColor = [NSColor secondaryLabelColor];
+      profileLabel.textColor = BrowserImportLightSecondaryTextColor();
       profileLabel.lineBreakMode = NSLineBreakByTruncatingTail;
       profileLabel.frame = NSMakeRect(82, 50, 112, 20);
       [browserCard addSubview:profileLabel];
@@ -287,7 +290,7 @@
       profileButton.focusRingType = NSFocusRingTypeNone;
       profileButton.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
       profileButton.alignment = NSTextAlignmentLeft;
-      profileButton.contentTintColor = [NSColor secondaryLabelColor];
+      profileButton.contentTintColor = BrowserImportLightSecondaryTextColor();
       if (@available(macOS 11.0, *)) {
         NSImage* pencilImage = [NSImage imageWithSystemSymbolName:@"pencil" accessibilityDescription:@"Edit profiles"];
         NSImageSymbolConfiguration* pencilConfig = [NSImageSymbolConfiguration configurationWithPointSize:12.5 weight:NSFontWeightSemibold];
@@ -336,7 +339,7 @@
                          profileCount:cardProfileCount];
   }
 
-  NSButton* manualPasswordCard = [[NSButton alloc] initWithFrame:NSMakeRect(manualPasswordCardX, manualPasswordCardY, browserCardWidth, browserCardHeight)];
+  BrowserImportCardButton* manualPasswordCard = [[BrowserImportCardButton alloc] initWithFrame:NSMakeRect(manualPasswordCardX, manualPasswordCardY, browserCardWidth, browserCardHeight)];
   manualPasswordCard.title = @"";
   manualPasswordCard.bordered = NO;
   manualPasswordCard.focusRingType = NSFocusRingTypeNone;
@@ -349,6 +352,7 @@
   manualPasswordCard.layer.borderColor = [NSColor clearColor].CGColor;
   manualPasswordCard.layer.borderWidth = 0.0;
   [browserList addSubview:manualPasswordCard];
+  [sourceKeyViews addObject:manualPasswordCard];
 
   NSButton* manualSelectorRing = [[NSButton alloc] initWithFrame:NSMakeRect(browserCardWidth - 46, 34, 24, 24)];
   manualSelectorRing.title = @"";
@@ -395,31 +399,42 @@
 
   NSButton* nextButton = [self makePrimaryActionButton:@"Next ↩" action:@selector(next:)];
   nextButton.target = dialogHelper;
+  nextButton.keyEquivalent = @"\r";
   nextButton.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
   nextButton.frame = NSMakeRect(leftWidth - 134, 482, 100, 38);
   nextButton.layer.cornerRadius = 8.0;
   [self adjustTrailingReturnGlyphForButton:nextButton baselineOffset:-1.0];
   [sourceContent addSubview:nextButton];
+  [sourceKeyViews addObject:nextButton];
+  for (NSUInteger index = 0; index < sourceKeyViews.count; index += 1) {
+    NSView* keyView = sourceKeyViews[index];
+    keyView.nextKeyView = sourceKeyViews[(index + 1) % sourceKeyViews.count];
+  }
+  if (sourceKeyViews.count > 0) {
+    panelContent.nextKeyView = sourceKeyViews.firstObject;
+    sourceContent.nextKeyView = sourceKeyViews.firstObject;
+    browserList.nextKeyView = sourceKeyViews.firstObject;
+  }
   dialogHelper.nextButton = nextButton;
-  [dialogHelper installProfileSelectionOverlayInView:sourceContent targetAppName:NativeString(DictionaryValue(data, @"targetAppName"), @"Sol")];
-  [dialogHelper installArcSpacesViewInView:arcSpacesContent targetAppName:NativeString(DictionaryValue(data, @"targetAppName"), @"Sol")];
+  [dialogHelper installProfileSelectionOverlayInView:sourceContent targetAppName:targetAppName];
+  [dialogHelper installArcSpacesViewInView:arcSpacesContent targetAppName:targetAppName];
   [dialogHelper installSafariImportViewInView:safariContent
                                     imagePath:safariExportImagePath
-                                targetAppName:NativeString(DictionaryValue(data, @"targetAppName"), @"Sol")];
+                                targetAppName:targetAppName];
 
   NSString* fallbackAppName = [NSRunningApplication currentApplication].localizedName ?: @"Sol";
   if ([fallbackAppName isEqualToString:@"Electron"]) fallbackAppName = @"Sol";
-  NSString* importAppName = NativeString(DictionaryValue(data, @"targetAppName"), fallbackAppName);
-  NSTextField* passwordTitle = [NSTextField labelWithString:SolNuxScreenTitleText(useNuxTitleFont, @"Import your passwords")];
-  passwordTitle.font = SolNuxScreenTitleFont(useNuxTitleFont, 26.0, NSFontWeightRegular);
-  passwordTitle.textColor = [NSColor labelColor];
+  NSString* importAppName = targetAppName.length > 0 ? targetAppName : fallbackAppName;
+  NSTextField* passwordTitle = [NSTextField labelWithString:BrowserImportDisplayTitleText(@"Import your passwords")];
+  passwordTitle.font = BrowserImportDisplayTitleFont(26.0, NSFontWeightRegular);
+  passwordTitle.textColor = BrowserImportLightPrimaryTextColor();
   passwordTitle.lineBreakMode = NSLineBreakByClipping;
   passwordTitle.frame = NSMakeRect(43, 56, 540, 36);
   [passwordContent addSubview:passwordTitle];
 
-  NSTextField* passwordIntro = [NSTextField wrappingLabelWithString:[NSString stringWithFormat:@"Import the passwords you've already saved in your browser. They'll remain secure on your device — %@ won't upload or view them.", importAppName]];
+  NSTextField* passwordIntro = [NSTextField wrappingLabelWithString:[NSString stringWithFormat:@"Bring over the passwords saved in your browser. They stay secure on this device; %@ won't upload or view them.", importAppName]];
   passwordIntro.font = [NSFont systemFontOfSize:15];
-  passwordIntro.textColor = [NSColor secondaryLabelColor];
+  passwordIntro.textColor = BrowserImportLightSecondaryTextColor();
   passwordIntro.preferredMaxLayoutWidth = 420.0;
   passwordIntro.frame = NSMakeRect(43, 111, 430, 76);
   [passwordContent addSubview:passwordIntro];
@@ -427,14 +442,14 @@
   NSString* passwordBodyText = @"To finish the import, macOS will ask for your computer password. Enter your password, then click \"Allow\" to continue.";
   NSTextField* passwordBody = [NSTextField wrappingLabelWithString:passwordBodyText];
   passwordBody.font = [NSFont systemFontOfSize:15];
-  passwordBody.textColor = [NSColor secondaryLabelColor];
+  passwordBody.textColor = BrowserImportLightSecondaryTextColor();
   passwordBody.preferredMaxLayoutWidth = 420.0;
   passwordBody.frame = NSMakeRect(43, 220, 430, 66);
   [passwordContent addSubview:passwordBody];
 
   NSTextField* passwordFootnote = [NSTextField labelWithString:@"You may be asked for your password more than once."];
   passwordFootnote.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
-  passwordFootnote.textColor = [NSColor secondaryLabelColor];
+  passwordFootnote.textColor = BrowserImportLightSecondaryTextColor();
   passwordFootnote.frame = NSMakeRect(43, 303, 430, 22);
   [passwordContent addSubview:passwordFootnote];
 
@@ -457,12 +472,13 @@
   skipButton.wantsLayer = YES;
   skipButton.layer.cornerRadius = 8.0;
   skipButton.layer.backgroundColor = HexColor(0xE8E8ED).CGColor;
-  skipButton.contentTintColor = [NSColor secondaryLabelColor];
+  skipButton.contentTintColor = BrowserImportLightSecondaryTextColor();
   skipButton.frame = NSMakeRect(43, 473, 164, 38);
   [passwordContent addSubview:skipButton];
 
   NSButton* importButton = [self makePrimaryActionButton:@"Import Passwords ↩" action:@selector(confirmPasswordImport:)];
   importButton.target = dialogHelper;
+  importButton.keyEquivalent = @"\r";
   importButton.font = [NSFont systemFontOfSize:15.5 weight:NSFontWeightSemibold];
   importButton.frame = NSMakeRect(353, 473, 176, 38);
   importButton.layer.cornerRadius = 8.0;
@@ -493,6 +509,9 @@
                            direction:-1.0
                             animated:hasActiveImportStep];
     [panel makeKeyAndOrderFront:nil];
+    if (sourceKeyViews.count > 0) {
+      [panel makeFirstResponder:sourceKeyViews.firstObject];
+    }
 
     NSModalResponse sourceResponse = [NSApp runModalForWindow:panel];
     if (sourceResponse != kBrowserImportNextResponse) {

@@ -16,6 +16,7 @@ import {
 } from '@shared/terminal/contracts'
 import {
   createCwdIntegrationCommand,
+  TerminalCommandOscTracker,
   TerminalCwdOscTracker,
   TerminalStartupIntegrationOutputFilter,
 } from './terminal-cwd-integration.ts'
@@ -104,6 +105,7 @@ export class BrowserShellTerminalSession {
   private pty: IPty | null = null
   private dataDisposable: IDisposable | null = null
   private exitDisposable: IDisposable | null = null
+  private readonly commandOscTracker = new TerminalCommandOscTracker()
   private readonly cwdOscTracker = new TerminalCwdOscTracker()
   private readonly startupIntegrationFilter = new TerminalStartupIntegrationOutputFilter()
   private replayData = ''
@@ -121,6 +123,7 @@ export class BrowserShellTerminalSession {
       cwd: projectPath,
       shell: shell.command,
       state: 'starting',
+      commandRunning: false,
       createdAt: now,
       updatedAt: now,
       cols: clampCols(request.cols),
@@ -160,6 +163,7 @@ export class BrowserShellTerminalSession {
       this.snapshot.exitCode = exitCode
       this.snapshot.signal = signal ?? null
       this.snapshot.exitedAt = Date.now()
+      this.snapshot.commandRunning = false
       this.disposePtyListeners()
       this.pty = null
       this.setState(this.snapshot.state === 'failed' ? 'failed' : 'exited')
@@ -194,6 +198,7 @@ export class BrowserShellTerminalSession {
     if (!this.pty || this.snapshot.state === 'exited' || this.snapshot.state === 'failed') {
       return this.getSnapshot()
     }
+    this.snapshot.commandRunning = false
     this.setState('stopping')
     try {
       if (process.platform === 'win32') {
@@ -226,9 +231,20 @@ export class BrowserShellTerminalSession {
     broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
   }
 
+  private setCommandRunning(commandRunning: boolean): void {
+    if (this.snapshot.commandRunning === commandRunning) return
+
+    this.snapshot.commandRunning = commandRunning
+    this.snapshot.updatedAt = Date.now()
+    broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
+  }
+
   private pushData(data: string): void {
-    this.cwdOscTracker.consume(data, (cwd) => this.updateCwd(cwd))
-    const visibleData = this.startupIntegrationFilter.removeSetupOutput(data)
+    const dataWithoutCommandOsc = this.commandOscTracker.consume(data, (running) => {
+      this.setCommandRunning(running)
+    })
+    this.cwdOscTracker.consume(dataWithoutCommandOsc, (cwd) => this.updateCwd(cwd))
+    const visibleData = this.startupIntegrationFilter.removeSetupOutput(dataWithoutCommandOsc)
     if (!visibleData) return
 
     this.appendReplayData(visibleData)

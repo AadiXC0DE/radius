@@ -12,14 +12,22 @@ export interface CodexCredential {
   accountId: string
 }
 
+// Keep this tiny helper isolated: runtime-extension modules are bundled for Pi
+// and should not import main-process persistence helpers.
+function expandHomePath(value: string): string {
+  if (value === '~') return homedir()
+  if (value.startsWith('~/')) return path.join(homedir(), value.slice(2))
+  return value
+}
+
 function agentDirPath(): string {
   const envDir = process.env.PI_CODING_AGENT_DIR
   if (envDir && envDir.trim()) {
-    if (envDir === '~') return homedir()
-    if (envDir.startsWith('~/')) return path.join(homedir(), envDir.slice(2))
-    return envDir
+    return expandHomePath(envDir)
   }
-  return path.join(homedir(), '.pi', 'agent')
+  const solHome = process.env.SOL_BROWSER_HOME?.trim()
+  const solBrowserHome = solHome ? expandHomePath(solHome) : path.join(homedir(), '.sol-browser')
+  return path.join(solBrowserHome, 'pi', 'agent')
 }
 
 function safeJsonRead<T = unknown>(filePath: string): T | null {

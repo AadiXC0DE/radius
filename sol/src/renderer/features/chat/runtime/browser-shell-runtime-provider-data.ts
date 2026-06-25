@@ -11,8 +11,7 @@ import {
   PI_DEFAULT_INFERENCE_PROVIDER_ID,
   type PiInferenceProviderId,
 } from '@shared/pi/inference-providers'
-
-import type { BrowserShellRuntimeProvider } from '../host/browser-shell-chat-host'
+import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
 
 export type RuntimeProviderModel = {
   id: string

@@ -1,6 +1,7 @@
 import type { DragEvent as ReactDragEvent } from 'react'
 import { TabAudioIndicator } from '@renderer/features/tabs/components/tab-audio-indicator'
-import { getRenderableFaviconSrc } from '@renderer/shared/lib/favicon-cache'
+import { TabTerminalCommandIndicator } from '@renderer/features/tabs/components/tab-terminal-command-indicator'
+import { useRenderableFavicon } from '@renderer/shared/hooks/use-renderable-favicon'
 import { isSolInternalPageFavicon } from '@renderer/features/tabs/lib/chat-page-favicon'
 
 type SidebarFaviconVariant = 'group-chip' | 'normal' | 'split'
@@ -23,7 +24,7 @@ function preventSidebarFaviconDrag(event: ReactDragEvent<HTMLImageElement>): voi
 }
 
 export function SidebarFavicon({ src = '', variant = 'normal' }: SidebarFaviconProps) {
-  const faviconSrc = getRenderableFaviconSrc(src)
+  const { faviconSrc, handleFaviconError } = useRenderableFavicon(src)
   const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
   const className = variant === 'split'
     ? 'tabs-sidebar__split-favicon'
@@ -40,7 +41,13 @@ export function SidebarFavicon({ src = '', variant = 'normal' }: SidebarFaviconP
       data-sol-internal-favicon={isSolFavicon ? 'true' : undefined}
     >
       {faviconSrc ? (
-        <img src={faviconSrc} alt="" draggable={false} onDragStart={preventSidebarFaviconDrag} />
+        <img
+          src={faviconSrc}
+          alt=""
+          draggable={false}
+          onError={handleFaviconError}
+          onDragStart={preventSidebarFaviconDrag}
+        />
       ) : (
         <svg width={fallbackSize} height={fallbackSize} viewBox="0 0 10 10" fill="currentColor">
           <circle cx="5" cy="5" r="4" opacity={fallbackOpacity} />
@@ -76,11 +83,30 @@ export function SidebarAudioIndicator({
         event.preventDefault()
         event.stopPropagation()
       } : undefined}
+      onKeyDown={onToggleMuted ? (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.stopPropagation()
+      } : undefined}
       onClick={onToggleMuted ? (event) => {
         event.preventDefault()
         event.stopPropagation()
         onToggleMuted()
       } : undefined}
+    />
+  )
+}
+
+export function SidebarTerminalCommandIndicator({
+  className = 'tabs-sidebar__audio-indicator',
+  tabId,
+}: {
+  className?: string
+  tabId: number
+}) {
+  return (
+    <TabTerminalCommandIndicator
+      tabId={tabId}
+      className={className}
     />
   )
 }

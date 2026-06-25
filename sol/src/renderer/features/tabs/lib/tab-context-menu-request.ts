@@ -1,7 +1,5 @@
 import type { TabContextMenuShowRequest } from '@shared/tabs/tab-context-menu'
-import { parseChatPageUrl } from '@shared/chat/chat-url'
 
-import { findChatTabConversationMatch } from './chat-tab-conversation-match'
 import {
   resolveFinderTargetForGroup,
   resolveFinderTargetForTab,
@@ -44,15 +42,8 @@ function hasMediaCapture(tab: FinderTargetTabLike | null): boolean {
   )
 }
 
-/**
- * Chat tabs are titled from their conversation's label, so renaming only makes
- * sense once the tab points at a concrete conversation row. A fresh "New Chat"
- * tab (no `?id=`), or a restored tab whose conversation state has not hydrated
- * yet, has no label to update, so the item stays hidden.
- */
-function canRenameTab(tab: FinderTargetTabLike | null, state: TabFinderTargetState): boolean {
-  const chatId = parseChatPageUrl(tab?.url)
-  return Boolean(chatId && findChatTabConversationMatch(chatId, state))
+function canRenameTab(tab: FinderTargetTabLike | null, pinned: boolean): boolean {
+  return Boolean(tab && !pinned)
 }
 
 function canCreateWorktreeFromGroup(group: TabGroup | null): boolean {
@@ -90,13 +81,14 @@ export function buildTabContextMenuShowRequest({
   const finderTargetPath = resolveFinderTargetForTab(tab, finderTargetState)
   const groupIsEditable = Boolean(group && !group.managed)
   const tabIsPinnedByGroup = group?.pinned === true
+  const tabPinned = tab?.pinned === true || tabIsPinnedByGroup
   const request: TabContextMenuShowRequest = {
     tabId,
-    tabPinned: tab?.pinned === true || tabIsPinnedByGroup,
+    tabPinned,
     tabMuted: tab?.muted === true,
     tabMediaCapture: hasMediaCapture(tab),
     tabBookmarkable: true,
-    canRenameTab: canRenameTab(tab, finderTargetState),
+    canRenameTab: canRenameTab(tab, tabPinned),
     canPinTab: !tabIsPinnedByGroup || groupIsEditable,
     groupId: group?.id,
     groupCollapsed: group?.collapsed,

@@ -215,6 +215,10 @@ test('Sol core extension manifest declares stable identity and surface metadata'
   assert.match(buildScriptSource, /capabilities\.json/)
   assert.match(buildScriptSource, /resolveCapabilityGroups/)
   assert.match(buildScriptSource, /key: SOL_CORE_EXTENSION_PUBLIC_KEY/)
+  assert.match(buildScriptSource, /incognito: 'split'/)
+  assert.match(buildScriptSource, /web_accessible_resources/)
+  assert.match(buildScriptSource, /'pages\/\*\/assets\/\*'/)
+  assert.match(buildScriptSource, /matches: \['<all_urls>'\]/)
   assert.match(buildScriptSource, /solCoreBridgeSourceDir/)
   assert.match(buildScriptSource, /sol-core-contentview-bridge\.js/)
   assert.match(buildScriptSource, /sol-core-theme-bootstrap\.js/)
@@ -619,6 +623,11 @@ test('Sol Core surface host API bridge waits for extension contentview readiness
   assert.match(solCoreHostApiDispatchSource, /getSolCoreHostApiRequestGroupPaths/)
   assert.match(chatInternalPageBridgeSource, /installChatCommandBridge/)
   assert.match(chatCommandBridgeSource, /setSolCoreSurfaceChatConversationScope\(wc, chatId\)/)
+  assert.match(chatCommandBridgeSource, /settingsPreferencesStore\.subscribe/)
+  assert.match(chatCommandBridgeSource, /settingsPreferencesRuntimeSignature/)
+  assert.match(chatCommandBridgeSource, /runChatReadyForUrl\(getActiveTab\(\)\?\.url\)/)
+  assert.doesNotMatch(chatInternalPageBridgeSource, /chatBridgeRef/)
+  assert.doesNotMatch(chatInternalPageBridgeSource, /host\.defaultInferenceProvider/)
 })
 
 test('Sol Core surface host API bridge refreshes internal-page info for an already-loaded Sol Core URL', () => {

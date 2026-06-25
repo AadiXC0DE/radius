@@ -4,7 +4,7 @@ import {
   useChatSession as useChatSessionBase,
   type UseChatSessionReturn,
 } from '@inspector/chat-ui'
-import type { ResubmitMessageRequest } from '@inspector/chat-ui/UserMessage'
+import type { ResubmitMessageRequest } from '@inspector/chat-ui'
 import type { ChatAttachment, ChatMessage, ChatMessageMetadata } from '@inspector/contracts'
 import type { MessageInput, SendMessageOptions, SendMessageWithPreflightOptions } from '@inspector/chat-core'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
@@ -26,6 +26,7 @@ import {
 } from '../browser-shell-chat-turn-hydration'
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-state'
 import {
+  buildResubmitMessageInput,
   buildResubmitSendOptions,
 } from './use-browser-shell-chat-session.helpers'
 import { useBrowserShellSolTurnSnapshot } from './use-browser-shell-sol-turn-snapshot'
@@ -131,10 +132,7 @@ export function useBrowserShellChatSession(
 ): BrowserShellUseChatSessionReturn {
   const host = useBrowserShellChatHost()
   const { resolveChatContext } = host
-  const chatContext = React.useMemo(
-    () => resolveChatContext(identity),
-    [identity, resolveChatContext],
-  )
+  const chatContext = resolveChatContext(identity)
   const resolveLatestChatContext = React.useCallback(
     () => resolveChatContext(identity),
     [identity, resolveChatContext],
@@ -155,10 +153,10 @@ export function useBrowserShellChatSession(
  */
 export function useActiveBrowserShellChatSession(): BrowserShellUseChatSessionReturn {
   const host = useBrowserShellChatHost()
-  const chatContext = host.activeChatContext
+  const { activeChatContext: chatContext, activeConversation, resolveChatContext } = host
   const resolveLatestChatContext = React.useCallback(
-    () => host.resolveChatContext(host.activeConversation),
-    [host],
+    () => resolveChatContext(activeConversation),
+    [activeConversation, resolveChatContext],
   )
 
   if (!chatContext) {
@@ -248,9 +246,16 @@ function useBoundChatSession(
   const steerMessage = React.useCallback(
     async (input: MessageInput, options?: SendMessageOptions) => {
       const merged = mergeOptionsWithHostBody(options, chatContext)
+      // Stamp the active turn onto the steer message so the transcript can
+      // anchor this bubble to its run by turnId instead of re-deriving turn
+      // membership from a fragile non-steer message counter.
+      const steerSnapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+      const baseMetadata = (input.metadata as ChatMessageMetadata | undefined) ?? undefined
       const userMessage = webMessageBuilder.createUserMessage({
         text: input.text,
-        metadata: input.metadata as ChatMessageMetadata | undefined,
+        metadata: steerSnapshot.activeTurnId
+          ? ({ ...baseMetadata, turnId: steerSnapshot.activeTurnId } as ChatMessageMetadata)
+          : baseMetadata,
       })
       const steered = await steerActiveBrowserShellChatTurn({
         scopeId,
@@ -263,7 +268,9 @@ function useBoundChatSession(
 
       const { activeTurnId, activeRequestId, isStreaming } =
         browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
-      if (!isStreaming || !activeTurnId || !activeRequestId) return false
+      if (!isStreaming || !activeTurnId || !activeRequestId) {
+        return false
+      }
       const images = merged.body.imageAttachments
         ?.map(imageAttachmentToSteerImage)
         .filter((image): image is { type: 'image'; data: string; mimeType: string } => Boolean(image))
@@ -336,25 +343,7 @@ function useBoundChatSession(
 
       // 4. Send.
       await baseSession.sendMessageWithPreflight(
-        {
-          text: combinedMessage,
-          ...(metadata
-            ? {
-                metadata: {
-                  ...(metadata.htmlContent ? { htmlContent: metadata.htmlContent } : {}),
-                  ...(metadata.attachments
-                    ? { attachments: metadata.attachments }
-                    : {}),
-                  ...(metadata.imageAttachments
-                    ? { imageAttachments: metadata.imageAttachments }
-                    : {}),
-                  ...(metadata.pageReferences
-                    ? { pageReferences: metadata.pageReferences }
-                    : {}),
-                },
-              }
-            : {}),
-        },
+        buildResubmitMessageInput({ combinedMessage, metadata }),
         {
           ...mergedForPreflight,
           baseMessages,

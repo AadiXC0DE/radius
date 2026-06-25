@@ -1,7 +1,7 @@
 /**
  * UI cache for the most recently attached agent workspaces, used to populate
  * the newtab project dropdown. Main process owns the durable state in
- * `~/.sol-browser/state/recent-workspaces.json`; localStorage is read only as
+ * `~/.sol/state/recent-workspaces.json`; localStorage is read only as
  * a one-time migration source for older builds.
  */
 

@@ -323,6 +323,7 @@ async function runConsolidationAgent(root: string): Promise<void> {
       intelligenceLevel: 'medium',
       speed: 'standard',
       chatMode: 'agent',
+      addCoAuthorTrailer: false,
       purpose: 'memory-consolidation',
       memoryRoot: root,
     },

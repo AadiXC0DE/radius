@@ -10,6 +10,7 @@ import {
   type FindInPageUpdateRequest,
 } from '@shared/find-in-page/contracts'
 import { getNativeFindInPageBridge } from '@main/features/find-in-page/native-find-in-page-bridge'
+import { getNativeAppearanceForWindow } from '@main/lib/native-appearance'
 
 export function registerFindInPageHandlers(): void {
   const bridge = getNativeFindInPageBridge()
@@ -25,7 +26,7 @@ export function registerFindInPageHandlers(): void {
       const sender = event.sender
       return bridge.showFindInPage(
         sourceWindow.getNativeWindowHandle(),
-        normalizeShowRequest(request),
+        normalizeShowRequest(request, getNativeAppearanceForWindow(sourceWindow)),
         (payload) => {
           if (sender.isDestroyed()) return
           sender.send(FIND_IN_PAGE_EVENT_CHANNEL, payload)
@@ -51,7 +52,10 @@ export function registerFindInPageHandlers(): void {
   )
 }
 
-function normalizeShowRequest(request: FindInPageShowRequest): FindInPageShowRequest {
+function normalizeShowRequest(
+  request: FindInPageShowRequest,
+  appearance: FindInPageShowRequest['appearance'],
+): FindInPageShowRequest {
   return {
     sessionId: String(request?.sessionId ?? ''),
     viewportRect: {
@@ -63,6 +67,7 @@ function normalizeShowRequest(request: FindInPageShowRequest): FindInPageShowReq
     value: String(request?.value ?? ''),
     matchCount: normalizeFindResultCount(request?.matchCount),
     activeMatchOrdinal: normalizeFindResultCount(request?.activeMatchOrdinal),
+    appearance,
   }
 }
 

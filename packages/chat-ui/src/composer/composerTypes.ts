@@ -1,7 +1,7 @@
 'use client'
 
 import type * as React from 'react'
-import type { Editor } from '@tiptap/react'
+import type { Editor, UseEditorOptions } from '@tiptap/react'
 
 export type ChatInputProviderOption = {
   id: string
@@ -66,6 +66,7 @@ export type ChatInputAttachmentItem = {
   warningText?: string
   title?: string
   subtitle?: string
+  actionLabel?: string
   icon?: React.ReactNode
 }
 
@@ -150,6 +151,7 @@ export type ChatInputAttachmentsFeature = {
   isDragOver?: boolean
   imagePicker?: ChatInputToolbarAction
   onRemove?: (id: string) => void
+  onOpen?: (id: string) => void
   onDragEnter?: React.DragEventHandler<HTMLDivElement>
   onDragOver?: React.DragEventHandler<HTMLDivElement>
   onDragLeave?: React.DragEventHandler<HTMLDivElement>
@@ -195,12 +197,14 @@ export type ChatInputQueueFeature = {
 
 export type ChatInputEditorFeature = {
   htmlValue?: string
+  onContentChange?: (content: { text: string; html: string }) => void
+  onLongTextPaste?: (text: string) => boolean | void
   onSendWithContent?: (content: { text: string; html: string }) => void
   onQueueWithContent?: (content: { text: string; html: string }) => void
   onSteerWithContent?: (content: { text: string; html: string }) => void
   onEditorReady?: (editorRef: React.MutableRefObject<Editor | null>) => void
   workspacePath?: string
-  extensions?: any[]
+  extensions?: UseEditorOptions['extensions']
   onFocus?: () => void
   onBlur?: () => void
   readOnlyMaxHeight?: number

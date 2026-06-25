@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import type { ChatMessage } from '@inspector/contracts'
+import type { AgentRunEntry } from '@inspector/chat-core'
 
 import {
   buildAttachmentNote,
@@ -10,6 +11,7 @@ import {
   buildProviderConnectionStatus,
   buildUserMessageEntryRecords,
   buildUserMessageEntries,
+  canSteerActiveAgentRuns,
   getLastUserText,
   shouldOfferCompletedPlanReply,
 } from '../../src/renderer/features/chat/components/chat-surface.helpers.ts'
@@ -73,27 +75,36 @@ test('buildUserMessageEntries surfaces page reference metadata when present', ()
     {
       id: 'u1',
       role: 'user',
-      parts: [{ type: 'text', text: 'what is this' } as never],
+      parts: [{ type: 'text', text: 'look here' } as never],
       metadata: {
-        pageReferences: [{
-          id: 'tab:2',
-          path: 'browser-tab',
-          label: 'Sol Custom Functions',
-          url: 'https://docs.google.com/document/d/abc',
-          favicon: 'data:image/png;base64,page',
-        }],
+        pageReferences: [
+          {
+            id: 'tab:4',
+            path: 'browser-tab',
+            kind: 'browser-tab',
+            tabId: 'tab:4',
+            label: 'X Home',
+            url: 'https://x.com/home',
+            favicon: 'data:image/png;base64,page',
+          },
+          { id: 123, path: 'browser-tab', label: 'bad' },
+        ],
       },
     } as never,
   ])
 
   assert.equal(entries.length, 1)
-  assert.deepEqual(entries[0].pageReferences, [{
-    id: 'tab:2',
-    path: 'browser-tab',
-    label: 'Sol Custom Functions',
-    url: 'https://docs.google.com/document/d/abc',
-    favicon: 'data:image/png;base64,page',
-  }])
+  assert.deepEqual(entries[0].pageReferences, [
+    {
+      id: 'tab:4',
+      path: 'browser-tab',
+      kind: 'browser-tab',
+      tabId: 'tab:4',
+      label: 'X Home',
+      url: 'https://x.com/home',
+      favicon: 'data:image/png;base64,page',
+    },
+  ])
 })
 
 test('buildUserMessageEntryRecords reuses unchanged entries when a follow-up is appended', () => {
@@ -122,6 +133,185 @@ test('buildUserMessageEntryRecords reuses unchanged entries when a follow-up is 
   assert.equal(followUpRecords.length, 2)
   assert.equal(followUpRecords[0].entry, initialRecords[0].entry)
   assert.equal(followUpRecords[1].entry.text, 'follow up')
+})
+
+test('buildUserMessageEntryRecords reconciles server echoes of injected steer messages', () => {
+  const originalUser: ChatMessage = {
+    id: 'u1',
+    role: 'user',
+    parts: [{ type: 'text', text: 'start' }],
+  }
+  const injectedSteer: ChatMessage = {
+    id: 'local-steer',
+    role: 'user',
+    parts: [{ type: 'text', text: 'steer this' }],
+    metadata: { delivery: 'steer', clientMessageId: 'steer-client-1' },
+  }
+  const serverEcho: ChatMessage = {
+    id: 'server-steer',
+    role: 'user',
+    parts: [{ type: 'text', text: 'steer this' }],
+    metadata: { clientMessageId: 'steer-client-1' },
+  }
+  const followUp: ChatMessage = {
+    id: 'u2',
+    role: 'user',
+    parts: [{ type: 'text', text: 'next turn' }],
+  }
+
+  const records = buildUserMessageEntryRecords([
+    originalUser,
+    injectedSteer,
+    serverEcho,
+    followUp,
+  ])
+
+  assert.deepEqual(
+    records.map((record) => ({
+      key: record.entry.key,
+      text: record.entry.text,
+      turnIndex: record.entry.turnIndex,
+      delivery: record.entry.delivery,
+    })),
+    [
+      { key: 'u1', text: 'start', turnIndex: 0, delivery: undefined },
+      { key: 'local-steer', text: 'steer this', turnIndex: 0, delivery: 'steer' },
+      { key: 'u2', text: 'next turn', turnIndex: 1, delivery: undefined },
+    ],
+  )
+})
+
+test('buildUserMessageEntryRecords anchors entries to authoritative run turnIds', () => {
+  const runs: AgentRunEntry[] = [
+    { key: 'r0', runId: 'pi-run-0', turnId: 'turn-0', turnIndex: 0, items: [] },
+    { key: 'r1', runId: 'pi-run-1', turnId: 'turn-1', turnIndex: 1, items: [] },
+  ]
+  const firstUser: ChatMessage = { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'one' }] }
+  const secondUser: ChatMessage = { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'two' }] }
+  // Steer stamped with the SECOND turn's id while it streams.
+  const steer: ChatMessage = {
+    id: 's1',
+    role: 'user',
+    parts: [{ type: 'text', text: 'steer t1' }],
+    metadata: { delivery: 'steer', turnId: 'turn-1' },
+  }
+
+  const records = buildUserMessageEntryRecords([firstUser, secondUser, steer], [], runs)
+
+  assert.deepEqual(
+    records.map((record) => ({
+      key: record.entry.key,
+      turnIndex: record.entry.turnIndex,
+      turnId: record.entry.turnId,
+      delivery: record.entry.delivery,
+    })),
+    [
+      // Non-steer entries inherit their run's turnId from the run-aligned ordinal.
+      { key: 'u1', turnIndex: 0, turnId: 'turn-0', delivery: undefined },
+      { key: 'u2', turnIndex: 1, turnId: 'turn-1', delivery: undefined },
+      // Steer resolves to its stamped turn deterministically — not a counter.
+      { key: 's1', turnIndex: 1, turnId: 'turn-1', delivery: 'steer' },
+    ],
+  )
+})
+
+test('buildUserMessageEntryRecords keeps a steer on its own turn, not the latest', () => {
+  // A steer stamped with an EARLIER turn must stay there even though a newer
+  // non-steer turn exists — the regression that produced stacked steer blocks.
+  const runs: AgentRunEntry[] = [
+    { key: 'r0', runId: 'pi-run-0', turnId: 'turn-0', turnIndex: 0, items: [] },
+    { key: 'r1', runId: 'pi-run-1', turnId: 'turn-1', turnIndex: 1, items: [] },
+  ]
+  const firstUser: ChatMessage = { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'one' }] }
+  const steerOnFirst: ChatMessage = {
+    id: 's0',
+    role: 'user',
+    parts: [{ type: 'text', text: 'steer t0' }],
+    metadata: { delivery: 'steer', turnId: 'turn-0' },
+  }
+  const secondUser: ChatMessage = { id: 'u2', role: 'user', parts: [{ type: 'text', text: 'two' }] }
+
+  const records = buildUserMessageEntryRecords([firstUser, steerOnFirst, secondUser], [], runs)
+
+  assert.deepEqual(
+    records.map((record) => ({ key: record.entry.key, turnIndex: record.entry.turnIndex })),
+    [
+      { key: 'u1', turnIndex: 0 },
+      { key: 's0', turnIndex: 0 },
+      { key: 'u2', turnIndex: 1 },
+    ],
+  )
+})
+
+test('canSteerActiveAgentRuns treats final text without active work as settling', () => {
+  const finalRun: AgentRunEntry = {
+    key: 'run-final',
+    runId: 'run-final',
+    turnIndex: 0,
+    items: [
+      {
+        kind: 'assistant',
+        key: 'assistant-final',
+        runId: 'run-final',
+        segmentId: 'segment-final',
+        text: 'final response',
+        isFinal: true,
+      },
+    ],
+  }
+
+  const nonFinalRun: AgentRunEntry = {
+    ...finalRun,
+    key: 'run-non-final',
+    runId: 'run-non-final',
+    items: [
+      {
+        kind: 'assistant',
+        key: 'assistant-non-final',
+        runId: 'run-non-final',
+        segmentId: 'segment-non-final',
+        text: 'streaming response',
+        isFinal: false,
+      },
+    ],
+  }
+
+  const activeToolRun: AgentRunEntry = {
+    ...finalRun,
+    key: 'run-active-tool',
+    items: [
+      ...finalRun.items,
+      {
+        kind: 'tool',
+        key: 'tool-active',
+        runId: 'run-active-tool',
+        callId: 'tool-active',
+        label: 'Reading',
+        status: 'streaming',
+      },
+    ],
+  }
+
+  const activeLatestTurnRun: AgentRunEntry = {
+    key: 'run-latest-active',
+    runId: 'run-latest-active',
+    turnIndex: 1,
+    items: [
+      {
+        kind: 'thinking',
+        key: 'thinking-active',
+        runId: 'run-latest-active',
+        text: 'still working',
+        isComplete: false,
+      },
+    ],
+  }
+
+  assert.equal(canSteerActiveAgentRuns([]), true)
+  assert.equal(canSteerActiveAgentRuns([nonFinalRun]), true)
+  assert.equal(canSteerActiveAgentRuns([finalRun]), false)
+  assert.equal(canSteerActiveAgentRuns([activeToolRun]), true)
+  assert.equal(canSteerActiveAgentRuns([finalRun, activeLatestTurnRun]), true)
 })
 
 test('buildUserMessageEntryRecords refreshes cached entries when runtime metadata changes', () => {

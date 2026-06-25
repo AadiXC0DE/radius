@@ -8,7 +8,7 @@ import type {
   ChatMessageMetadata,
   MentionContextDescriptor,
 } from '@inspector/contracts'
-import type { PageReferenceLike } from '@inspector/chat-ui/UserMessage'
+import type { PageReferenceLike } from '@inspector/chat-ui'
 import type { SendMessageOptions } from '@inspector/chat-core'
 import type { BrowserShellChatContextPayload } from '@shared/chat/contracts'
 
@@ -52,6 +52,7 @@ interface UseChatSendOptions {
   updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
   markConversationMessageActivity: (scopeId: string, conversationId: string) => void
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
+  clearEditorContent?: () => void
   prepareSend?: (request: PrepareSendRequest) => Promise<BrowserShellPreflightBodyPatch | void>
 }
 
@@ -223,8 +224,8 @@ export function useChatSend(options: UseChatSendOptions): {
       const tabAttachments = tabMentions
         .map((mention) =>
           descriptorToTabAttachment(mention, {
-            // tab-group / all-tabs expansion lands in Phase 7; v1 only
-            // resolves single-tab mentions.
+            // Synthetic tab mentions embed their member ids on the mention
+            // node; this fallback is only for older chips without that data.
             expandGroup: () => [],
           }),
         )
@@ -331,16 +332,17 @@ export function useChatSend(options: UseChatSendOptions): {
 
   const handleSteerPrepared = React.useCallback(
     async (prepared: PreparedChatSend): Promise<boolean> => {
+      const opts = optionsRef.current
       const {
         session: { steerMessage },
-      } = optionsRef.current
+      } = opts
 
-      return steerMessage(
+      const steered = await steerMessage(
         {
           text: prepared.text,
           metadata: {
             ...prepared.metadata,
-            ...preparedRuntimeMetadata(optionsRef.current.chatContext),
+            ...preparedRuntimeMetadata(opts.chatContext),
             delivery: 'steer',
           },
         },
@@ -348,6 +350,7 @@ export function useChatSend(options: UseChatSendOptions): {
           body: prepared.body,
         },
       )
+      return steered
     },
     [optionsRef],
   )
@@ -362,6 +365,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const {
         session: { isStreaming },
         clearAttachments,
+        clearEditorContent,
         clearPageAttachments,
         persistInput,
       } = opts
@@ -371,6 +375,7 @@ export function useChatSend(options: UseChatSendOptions): {
       if (!prepared) return
 
       persistInput('')
+      clearEditorContent?.()
       clearAttachments()
       clearPageAttachments?.()
       await handleSendPrepared(prepared)
@@ -401,6 +406,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const steered = await handleSteerPrepared(prepared)
       if (steered) {
         opts.persistInput('')
+        opts.clearEditorContent?.()
         opts.clearAttachments()
         opts.clearPageAttachments?.()
       }

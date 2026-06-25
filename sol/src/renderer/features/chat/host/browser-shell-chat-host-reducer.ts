@@ -14,14 +14,16 @@
 
 import type {
   BrowserShellChatHostState,
-  BrowserShellRuntimeSelection,
-  BrowserShellRuntimeProvider,
 } from './browser-shell-chat-host'
+import type {
+  BrowserShellRuntimeProvider,
+  BrowserShellRuntimeSelection,
+} from '@shared/chat/contracts'
 import type {
   PiCodexIntelligenceLevel,
   PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
-import type { BrowserShellChatMode } from '@shared/chat/contracts'
+import { normalizeBrowserShellChatMode } from '../runtime/browser-shell-runtime-selection'
 
 /**
  * Runtime-provider helpers needed by the reducer. Injected so the reducer
@@ -59,20 +61,13 @@ export type ChatHostAction =
   | {
       kind: 'setDisplayedCurrentTab'
       conversationId: string
-      snapshot: { url: string; title: string; tabId?: string } | null
+      snapshot: { url: string; title: string; tabId?: string; favicon?: string } | null
     }
   | {
       kind: 'setRuntimeSelection'
       conversationId: string
       patch: Partial<BrowserShellRuntimeSelection>
     }
-
-function normalizeChatMode(
-  mode: BrowserShellChatMode | undefined,
-  provider: BrowserShellRuntimeProvider,
-): BrowserShellChatMode {
-  return mode === 'plan' && provider === 'pi' ? 'plan' : 'agent'
-}
 
 /**
  * Apply a `ChatHostAction` to the current state. Returns the same reference
@@ -129,6 +124,7 @@ export function chatHostReducer(
         && current.url === action.snapshot.url
         && current.title === action.snapshot.title
         && (current.tabId ?? undefined) === (action.snapshot.tabId ?? undefined)
+        && (current.favicon ?? undefined) === (action.snapshot.favicon ?? undefined)
       ) {
         return state
       }
@@ -140,6 +136,7 @@ export function chatHostReducer(
             url: action.snapshot.url,
             title: action.snapshot.title,
             ...(action.snapshot.tabId ? { tabId: action.snapshot.tabId } : {}),
+            ...(action.snapshot.favicon ? { favicon: action.snapshot.favicon } : {}),
           },
         },
       }
@@ -158,7 +155,7 @@ export function chatHostReducer(
         modelForNormalization,
       )
       const requestedChatMode = action.patch.chatMode ?? current.chatMode
-      const chatMode = normalizeChatMode(requestedChatMode, provider)
+      const chatMode = normalizeBrowserShellChatMode(requestedChatMode, provider)
       return {
         ...state,
         runtimeByConversationId: {

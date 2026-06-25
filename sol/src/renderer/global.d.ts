@@ -1219,6 +1219,13 @@ declare global {
       updateTabSwitcher: (request: TabSwitcherUpdateRequest) => Promise<boolean>
       setTabSwitcherIndex: (request: TabSwitcherSetIndexRequest) => Promise<boolean>
       endTabSwitcher: (request: TabSwitcherEndRequest) => Promise<boolean>
+      // #region DEBUG
+      logTabSwitcherDebug?: (entry: {
+        hypothesis: string
+        event: string
+        data?: Record<string, unknown>
+      }) => Promise<void>
+      // #endregion DEBUG
       resolveTabSwitcherFavicon: (url: string) => Promise<string | null>
       onTabSwitcherInput: (callback: (event: TabSwitcherInputEvent) => void) => () => void
 

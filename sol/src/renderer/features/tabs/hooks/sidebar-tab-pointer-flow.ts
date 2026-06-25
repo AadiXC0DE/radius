@@ -4,6 +4,7 @@ import {
   createSidebarCanonicalDragTarget,
   resolveSidebarDragIntentDirection,
   resolveSidebarDragLeadingEdgeY,
+  shouldHoldSidebarNormalPendingReorder,
   type SidebarGroupBoundary,
   type SidebarTabPreviewShape,
 } from '@renderer/features/tabs/lib/sidebar-drag-model'
@@ -18,6 +19,7 @@ import {
   TAB_GROUP_TOP_ENTRY_CENTER_INSET_PX,
   TAB_REORDER_ADVANCE_PX,
   TAB_REORDER_DISTANCE_PX,
+  TAB_REORDER_REVERSE_HYSTERESIS_PX,
   TAB_TEAR_OUT_DISTANCE_PX,
 } from '@renderer/features/tabs/lib/sidebar-drag-constants'
 import { captureTabElementDataUrl } from '@renderer/features/tabs/lib/sidebar-preview-renderer'
@@ -73,6 +75,7 @@ import {
   withSidebarProjectionTargetRect,
   type SidebarTabDragProjectionResolution,
 } from '@renderer/features/tabs/lib/sidebar-drag-projection-resolver'
+import type { PreparedSidebarDragPlacementSlot } from '@renderer/features/tabs/lib/sidebar-drag-placement'
 import {
   resolveSidebarDragReleasePlan,
 } from '@renderer/features/tabs/lib/sidebar-drag-release'
@@ -117,6 +120,44 @@ function summarizeSidebarDropTarget(
     orderIndex: dropTarget.orderIndex,
     targetGroupId: dropTarget.targetGroup?.groupId ?? null,
     targetGroupTabIndex: dropTarget.targetGroup?.tabIndex ?? null,
+  }
+}
+
+function roundDebugPx(value: number) {
+  if (!Number.isFinite(value)) return value
+  return Math.round(value * 100) / 100
+}
+
+function summarizeSidebarPlacementSlot(slot: PreparedSidebarDragPlacementSlot | null) {
+  return slot
+    ? {
+        band: slot.band,
+        dropTarget: summarizeSidebarDropTarget(slot.dropTarget),
+        fromY: roundDebugPx(slot.fromY),
+        key: slot.key,
+        placement: slot.placement,
+        region: slot.region,
+        sampleY: roundDebugPx(slot.sampleY),
+        toY: roundDebugPx(slot.toY),
+      }
+    : null
+}
+
+function createSidebarNormalReorderHysteresisSlot(
+  orderIndex: number,
+): PreparedSidebarDragPlacementSlot {
+  return {
+    band: 'outside',
+    dropTarget: {
+      orderIndex,
+      targetGroup: null,
+    },
+    fromY: Number.NEGATIVE_INFINITY,
+    key: `normal-hysteresis:${orderIndex}`,
+    placement: { kind: 'normal', orderIndex },
+    region: { kind: 'outside' },
+    sampleY: 0,
+    toY: Number.POSITIVE_INFINITY,
   }
 }
 
@@ -685,6 +726,7 @@ export function handleSidebarTabPointerMove(
       resetCollapsedGroupDragOpenDwell()
       clearLocalHoverInsertionState()
       current.visitedPinnedDropSurface = true
+      current.normalDropAcceptedClientY = null
       current.normalDropOrderIndex = null
       current.lastPinnedGroupPendingDrop = null
       updatePendingGroupDrop(null)
@@ -694,6 +736,7 @@ export function handleSidebarTabPointerMove(
         current.sourceTabOrderIndex !== null &&
         !current.sourceOrderRestoredForPinnedPreview
       ) {
+        current.normalDropAcceptedClientY = event.clientY
         current.normalDropOrderIndex = current.sourceTabOrderIndex
         current.sourceOrderRestoredForPinnedPreview = true
       }
@@ -820,6 +863,7 @@ export function handleSidebarTabPointerMove(
       resetSidebarTabDragGroupReentryMemory(current, dragBoundaryLineCacheRef.current)
       resetCollapsedGroupDragOpenDwell()
       clearLocalHoverInsertionState()
+      current.normalDropAcceptedClientY = null
       current.normalDropOrderIndex = null
       current.pinnedDropIndex = null
       setPinnedDropPreviewIndex(null)
@@ -1321,7 +1365,8 @@ export function handleSidebarTabPointerMove(
     if (current.normalSourceOrderIndex === null) {
       current.normalSourceOrderIndex = currentInsertIndex
     }
-    const effectiveCurrentInsertIndex = current.normalDropOrderIndex ?? currentInsertIndex
+    const previousNormalDropOrderIndex = current.normalDropOrderIndex
+    const effectiveCurrentInsertIndex = previousNormalDropOrderIndex ?? currentInsertIndex
     const rawPlacementSlot = computeSidebarPlacementSlot(projectedDraggedTabCenter, draggedTabIds, {
       allowedCollapsedGroupId: allowedCollapsedGroupDropRef.current,
       bottomExitBufferPx: TAB_GROUP_BOTTOM_EXIT_BUFFER_PX,
@@ -1375,6 +1420,36 @@ export function handleSidebarTabPointerMove(
     const currentGroupIndex = currentGroup
       ? currentGroup.tabIds.indexOf(current.tabId)
       : -1
+    const pendingNormalReverseDistancePx =
+      pendingMembership &&
+      pendingMembership.targetGroupId === null &&
+      current.normalDropAcceptedClientY !== null &&
+      current.normalSourceOrderIndex !== null
+        ? pendingMembership.targetOrderIndex < current.normalSourceOrderIndex
+          ? event.clientY - current.normalDropAcceptedClientY
+          : current.normalDropAcceptedClientY - event.clientY
+        : null
+    const shouldHoldNormalPendingReorder =
+      pendingMembership?.targetGroupId === null &&
+      rawDropTarget.targetGroup === null &&
+      leadingEdgeDropTarget.targetGroup === null &&
+      shouldHoldSidebarNormalPendingReorder({
+        acceptedClientY: current.normalDropAcceptedClientY,
+        candidateOrderIndex: leadingEdgeDropTarget.orderIndex,
+        pendingTargetOrderIndex: pendingMembership.targetOrderIndex,
+        pointerClientY: event.clientY,
+        reverseHysteresisPx: TAB_REORDER_REVERSE_HYSTERESIS_PX,
+        sourceOrderIndex: current.normalSourceOrderIndex,
+      })
+    const effectiveLeadingEdgeDropTarget = shouldHoldNormalPendingReorder
+      ? {
+          orderIndex: pendingMembership.targetOrderIndex,
+          targetGroup: null,
+        }
+      : leadingEdgeDropTarget
+    const effectiveLeadingEdgePlacementSlot = shouldHoldNormalPendingReorder
+      ? createSidebarNormalReorderHysteresisSlot(pendingMembership.targetOrderIndex)
+      : leadingEdgePlacementSlot
     let resolution = resolveSidebarTabDragProjection({
       currentGroupId,
       currentGroupIndex,
@@ -1392,8 +1467,8 @@ export function handleSidebarTabPointerMove(
         projectedDraggedTabTop,
       },
       isPinnedGroupId: (groupId) => isPreparedSidebarDragGroupPinned(dragRuntime, groupId),
-      leadingEdgeDropTarget,
-      leadingEdgePlacementSlot,
+      leadingEdgeDropTarget: effectiveLeadingEdgeDropTarget,
+      leadingEdgePlacementSlot: effectiveLeadingEdgePlacementSlot,
       lookup: dragRuntime,
       memory: {
         lastExitedGroupDirection: current.lastExitedGroupDirection,
@@ -1435,8 +1510,8 @@ export function handleSidebarTabPointerMove(
           projectedDraggedTabTop,
         },
         isPinnedGroupId: (groupId) => isPreparedSidebarDragGroupPinned(dragRuntime, groupId),
-        leadingEdgeDropTarget,
-        leadingEdgePlacementSlot,
+        leadingEdgeDropTarget: effectiveLeadingEdgeDropTarget,
+        leadingEdgePlacementSlot: effectiveLeadingEdgePlacementSlot,
         lookup: dragRuntime,
         memory: {
           lastExitedGroupDirection: current.lastExitedGroupDirection,
@@ -1477,6 +1552,64 @@ export function handleSidebarTabPointerMove(
     const groupChanged = resolution.groupChanged
     const sourceGroupPlaceholderSideChanged = resolution.sourceGroupPlaceholderSideChanged
     const orderChanged = resolution.orderChanged
+    if (dragDebugEnabled) {
+      logSidebarDragDebug('move:normal-hysteresis-decision', {
+        decision: {
+          dropTarget: summarizeSidebarDropTarget(resolution.decision.dropTarget),
+          neutralReason: resolution.decision.neutralReason,
+          placement: resolution.decision.placement,
+          placementSlot: summarizeSidebarPlacementSlot(resolution.decision.placementSlot),
+          region: resolution.decision.region,
+        },
+        draggedTabIds,
+        effectiveCurrentGroupId,
+        groupChanged,
+        indices: {
+          currentInsertIndex,
+          effectiveCurrentInsertIndex,
+          normalDropOrderIndex: previousNormalDropOrderIndex,
+          normalSourceOrderIndex: current.normalSourceOrderIndex,
+          pendingTargetOrderIndex: pendingMembership?.targetOrderIndex ?? null,
+          resolvedOrderIndex: dropTarget.orderIndex,
+          sourceTabOrderIndex: current.sourceTabOrderIndex,
+        },
+        leadingEdgeDropTarget: summarizeSidebarDropTarget(leadingEdgeDropTarget),
+        leadingEdgePlacementSlot: summarizeSidebarPlacementSlot(leadingEdgePlacementSlot),
+        orderChanged,
+        pendingMembership: summarizeSidebarPendingDrop(pendingMembership),
+        pointer: {
+          deltaYFromPrevious: roundDebugPx(event.clientY - previousClientY),
+          previousY: roundDebugPx(previousClientY),
+          x: roundDebugPx(event.clientX),
+          y: roundDebugPx(event.clientY),
+        },
+        projected: {
+          bottom: roundDebugPx(projectedDraggedTabBottom),
+          center: roundDebugPx(projectedDraggedTabCenter),
+          leadingEdge: roundDebugPx(projectedLeadingEdgeY),
+          reorderAdvancePx: TAB_REORDER_ADVANCE_PX,
+          top: roundDebugPx(projectedDraggedTabTop),
+        },
+        rawDropTarget: summarizeSidebarDropTarget(rawDropTarget),
+        rawPlacementSlot: summarizeSidebarPlacementSlot(rawPlacementSlot),
+        resultingDropTarget: summarizeSidebarDropTarget(dropTarget),
+        slotMovementDirection,
+        normalReorderHysteresis: {
+          acceptedClientY: roundDebugPx(current.normalDropAcceptedClientY ?? Number.NaN),
+          effectiveLeadingEdgeDropTarget: summarizeSidebarDropTarget(effectiveLeadingEdgeDropTarget),
+          held: shouldHoldNormalPendingReorder,
+          reverseDistancePx: pendingNormalReverseDistancePx === null
+            ? null
+            : roundDebugPx(pendingNormalReverseDistancePx),
+          thresholdPx: TAB_REORDER_REVERSE_HYSTERESIS_PX,
+        },
+        sourceGroupId: current.sourceGroupId,
+        tabId: current.tabId,
+        targetGroupId,
+        targetGroupTabIndex,
+        targetPreviewShape,
+      })
+    }
     const shouldLogGroupDecision = dragDebugEnabled && (
       pendingMembership !== null ||
       rawDropTarget.targetGroup !== null ||
@@ -1539,6 +1672,7 @@ export function handleSidebarTabPointerMove(
       })
     }
     if (orderChanged || groupChanged || sourceGroupPlaceholderSideChanged) {
+      current.normalDropAcceptedClientY = event.clientY
       current.normalDropOrderIndex = dropTarget.orderIndex
       const targetRect =
         readSidebarRuntimePendingDropTargetScreenRect(

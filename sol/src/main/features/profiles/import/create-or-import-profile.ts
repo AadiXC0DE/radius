@@ -14,6 +14,7 @@ import type {
   ImportBrowserProfileInput,
   ImportChromeProfileInput,
 } from '@shared/profiles/contracts'
+import { importedTabsSnapshotToTabSessionSnapshot } from '@shared/profiles/imported-tabs-session'
 import { isProfileColorId, pickDeterministicProfileColorId } from '@shared/profiles/palette'
 import { DEFAULT_SEARCH_PROVIDER, type SearchProvider } from '@shared/navigation/intent'
 
@@ -22,6 +23,7 @@ import { buildProfilePartition } from '@main/features/profiles/registry/partitio
 import { registerDownloadsForSession } from '@main/features/downloads/session'
 import { registerDisplayMediaForSession } from '@main/features/profiles/session/display-media'
 import { loadSolCoreExtensionForProfile } from '@main/features/sol-core-surfaces/loader'
+import { writeTabSessionProfileSnapshot } from '@main/features/tabs/tab-session-store'
 
 type BrowserProfileMetadata = {
   name?: string
@@ -78,6 +80,7 @@ type BrowserProfileSession = Session & {
 }
 
 const pendingStartupTabsImports = new Map<string, Promise<void>>()
+const IMPORTED_STARTUP_WINDOW_ID = 'imported-startup-window'
 
 function normalizeProfileName(name?: string, fallback = 'Profile'): string {
   const trimmed = name?.trim()
@@ -282,6 +285,30 @@ function preloadStartupTabsForProfile(
   pendingStartupTabsImports.set(profileId, importPromise)
 }
 
+function seedImportedTabSessionForProfile(
+  profileId: string,
+  snapshot: BrowserShellImportedTabsSnapshot | undefined,
+): void {
+  const tabSession = importedTabsSnapshotToTabSessionSnapshot(snapshot)
+  if (!tabSession) return
+  try {
+    writeTabSessionProfileSnapshot(profileId, {
+      version: 2,
+      windows: [{
+        id: IMPORTED_STARTUP_WINDOW_ID,
+        updatedAt: Date.now(),
+        tabs: tabSession.tabs,
+        groups: tabSession.groups,
+        activeTabId: tabSession.activeTabId,
+        ...(tabSession.layout ? { layout: tabSession.layout } : {}),
+      }],
+      lastActiveWindowId: IMPORTED_STARTUP_WINDOW_ID,
+    })
+  } catch (error) {
+    console.warn('[browser-shell:profiles] failed to seed imported tab session', error)
+  }
+}
+
 function createOrImportProfileInternal(
   options: CreateOrImportOptions,
   registry: ProfileRegistry = getProfileRegistry(),
@@ -338,7 +365,9 @@ function createOrImportProfileInternal(
   registerDownloadsForSession(browserSession, record)
   void loadSolCoreExtensionForProfile(record)
 
-  return registry.upsertProfile(record)
+  const persistedProfile = registry.upsertProfile(record)
+  seedImportedTabSessionForProfile(persistedProfile.id, options.pendingImportedTabsSnapshot)
+  return persistedProfile
 }
 
 export async function waitForImportedStartupTabs(profileId: string): Promise<void> {

@@ -221,6 +221,11 @@ test('newtab can toggle a home-directory terminal dock', async () => {
   assert.match(newtabSource, /onClose=\{closeTerminalAndFocusInput\}/)
   assert.match(contractSource, /'newtab:toggle-terminal': channel<Record<string, never>>\(\)/)
   assertAnyCssBlockMatches(cssSource, '.newtab-root--terminal-open', /--newtab-terminal-height/)
+  assert.doesNotMatch(
+    cssBlocks(cssSource, '.newtab-root--terminal-open').join('\n'),
+    /padding-top/,
+    'opening the terminal should reserve bottom space without pinning the newtab composer to the top',
+  )
 })
 
 test('newtab command-o opens the project folder picker', async () => {
@@ -240,7 +245,7 @@ test('internal-page cache tracks Sol Core source pages and sibling newtab source
 
   assert.match(buildScriptSource, /STAMP_VERSION = 3/)
   assert.match(buildScriptSource, /sol-core-surfaces/)
-  assert.match(buildScriptSource, /'src\/renderer\/internal-pages'/)
+  assert.match(buildScriptSource, /path\.join\(appRoot, 'src', 'renderer', 'internal-pages'\)/)
 })
 
 test('newtab dropdown popups use one compact typography scale', async () => {

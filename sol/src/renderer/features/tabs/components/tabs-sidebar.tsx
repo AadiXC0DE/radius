@@ -114,6 +114,8 @@ import {
   readSidebarRowLayoutRect,
 } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
 import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
+import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import type { TabsSidebarEditingTabTitle } from '@renderer/features/tabs/components/tabs-sidebar-row-types'
 
 type SidebarStyle = CSSProperties & Record<`--${string}`, string | number | undefined>
 type DraggingGroupVisual = { groupId: string; offsetY: number }
@@ -652,7 +654,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     deleteWorktreeFromProjectGroup,
     duplicateTab,
     moveTabToSidebarSlot,
-    renameChatTab,
+    setTabTitleOverride,
     renameTabGroup,
     reload,
     restoreLastRecentlyClosedEntry,
@@ -707,6 +709,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   const [holdNormalRowsForPinnedTabHandoff, setHoldNormalRowsForPinnedTabHandoff] = useState(false)
   const [normalTabsScrolledUnderPinned, setNormalTabsScrolledUnderPinned] = useState(false)
   const [normalTabsScrolledUnderFooter, setNormalTabsScrolledUnderFooter] = useState(false)
+  const [editingTabTitle, setEditingTabTitle] = useState<TabsSidebarEditingTabTitle | null>(null)
   const draggingGroupVisualRef = useRef<DraggingGroupVisual | null>(null)
   const rendererDragGhostRef = useRef<SidebarRendererDragGhost | null>(null)
   const rendererDragGhostElementRef = useRef<HTMLDivElement | null>(null)
@@ -810,6 +813,33 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     return groupIds
   }, [agentClaimedTabIds, tabGroupIdByTabId])
   const tabById = useMemo(() => new Map(tabs.map((tab) => [tab.tabId, tab])), [tabs])
+  const activeEditingTabTitle =
+    editingTabTitle && tabById.has(editingTabTitle.tabId)
+      ? editingTabTitle
+      : null
+  const beginEditingTabTitle = useCallback((tabId: number) => {
+    const tab = tabById.get(tabId)
+    if (!tab) return
+    tabHoverCard.hide()
+    setEditingTabTitle({
+      tabId,
+      value: getBrowserTabChromeTitle(tab),
+    })
+  }, [tabById, tabHoverCard])
+  const cancelEditingTabTitle = useCallback((tabId: number) => {
+    setEditingTabTitle((current) => current?.tabId === tabId ? null : current)
+  }, [])
+  const changeEditingTabTitle = useCallback((tabId: number, value: string) => {
+    setEditingTabTitle((current) =>
+      current?.tabId === tabId
+        ? { ...current, value }
+        : current,
+    )
+  }, [])
+  const commitEditingTabTitle = useCallback((tabId: number, value: string) => {
+    setTabTitleOverride(tabId, value)
+    setEditingTabTitle((current) => current?.tabId === tabId ? null : current)
+  }, [setTabTitleOverride])
   const unpinnedTabs = useMemo(() => tabs.filter((tab) => !tab.pinned), [tabs])
 
   const tabGroupIdByTabIdRef = useRef(tabGroupIdByTabId)
@@ -2406,10 +2436,13 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     addTab,
     addTabToRight,
     addTabToGroupRight,
+    cancelEditingTabTitle,
+    changeEditingTabTitle,
     closeOtherTabs,
     closeTabsOutsideGroup,
     closeTabsToRight,
     closeTabsToRightOfGroup,
+    commitEditingTabTitle,
     consumeGroupHeaderClickSuppression,
     createGroupWithTab,
     createWorktreeFromProjectGroup,
@@ -2418,7 +2451,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     dragSessionRef,
     duplicateTab,
     removeTab,
-    renameChatTab,
+    renameTab: beginEditingTabTitle,
     renameTabGroup,
     reload,
     restoreLastRecentlyClosedEntry,
@@ -2501,6 +2534,11 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     animateRowsDuringGroupDrag:
       Boolean(pinnedGroupMotionContext.animateRowsDuringGroupDrag) ||
       groupDragPreviewRecentlyActive,
+    suppressMeasuredContainerOffsetY:
+      !groupDragPreviewRecentlyActive &&
+      !pinnedGroupMotionContext.animateRowsDuringGroupDrag &&
+      !pinnedGroupMotionContext.draggingGroupId &&
+      !pinnedGroupMotionContext.isDraggingGroupVisual,
   }), [groupDragPreviewRecentlyActive, pinnedGroupMotionContext])
 
   useLayoutEffect(() => {
@@ -2650,6 +2688,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     draggingGroupVisual,
     draggingTabId,
     editingTabGroupId,
+    editingTabTitle: activeEditingTabTitle,
     groupHeaderPointerDown: handleGroupHeaderPointerDown,
     groupTabPointerDown: handleGroupTabPointerDown,
     hoveredGroupId,
@@ -2760,6 +2799,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       aria-hidden={collapsed}
       onPointerDown={handleSidebarPointerDown}
       style={{
+        '--tabs-sidebar-expanded-width': `${sidebarWidth}px`,
         '--tabs-sidebar-width': collapsed ? '0px' : `${sidebarWidth}px`,
       } as SidebarStyle}
     >

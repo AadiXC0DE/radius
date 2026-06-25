@@ -5,6 +5,14 @@ static NSInteger const kBrowserImportSafariArchiveResponse = 1004;
 static const void* kBrowserImportBrowserIdKey = &kBrowserImportBrowserIdKey;
 static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwords__";
 
+static BOOL BrowserImportIsPlainReturnOrEnterKeyEvent(NSEvent* event) {
+  if (!event || event.type != NSEventTypeKeyDown || event.isARepeat) return NO;
+  NSEventModifierFlags disallowedModifiers = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift;
+  if ((event.modifierFlags & disallowedModifiers) != 0) return NO;
+  NSString* characters = event.charactersIgnoringModifiers ?: event.characters ?: @"";
+  return [characters isEqualToString:@"\r"] || [characters isEqualToString:@"\n"] || event.keyCode == 36 || event.keyCode == 76;
+}
+
 @interface BrowserImportDialogHelper : NSObject <NSWindowDelegate>
 @property(nonatomic, assign) NSModalResponse modalResponse;
 @property(nonatomic, assign) BOOL importPasswords;
@@ -205,7 +213,9 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
   NSButton* card = self.browserCardButtons[browserId];
   NSView* selectorRing = self.browserSelectorRings[browserId];
   NSView* selectorDot = self.browserSelectorDots[browserId];
-  if (card.wantsLayer) {
+  if ([card isKindOfClass:[BrowserImportCardButton class]]) {
+    [(BrowserImportCardButton*)card setBrowserImportSelected:selected];
+  } else if (card.wantsLayer) {
     card.layer.backgroundColor = (selected ? HexColor(0xF1F4F8) : HexColor(0xF5F5F6)).CGColor;
     card.layer.borderColor = (selected ? HexColor(0xC7D2E2) : [NSColor clearColor]).CGColor;
     card.layer.borderWidth = selected ? 1.0 : 0.0;
@@ -260,6 +270,12 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
   if (!button) return;
   button.title = [self profileButtonTitleForBrowserId:browserId];
   NSFont* font = button.font ?: [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+  button.contentTintColor = BrowserImportLightSecondaryTextColor();
+  button.attributedTitle = [[NSAttributedString alloc] initWithString:button.title
+                                                           attributes:@{
+                                                             NSFontAttributeName : font,
+                                                             NSForegroundColorAttributeName : BrowserImportLightSecondaryTextColor(),
+                                                           }];
   NSDictionary* attributes = @{NSFontAttributeName : font};
   CGFloat textWidth = ceil([button.title sizeWithAttributes:attributes].width);
   NSRect frame = button.frame;
@@ -279,7 +295,12 @@ static NSString* const kBrowserImportManualPasswordsChoiceId = @"__manual_passwo
 - (void)toggleBrowserSelection:(id)sender {
   NSString* browserId = objc_getAssociatedObject(sender, kBrowserImportBrowserIdKey);
   if (browserId.length == 0) return;
-  if ([self.selectedBrowserIdSet containsObject:browserId]) return;
+  if ([self.selectedBrowserIdSet containsObject:browserId]) {
+    if (BrowserImportIsPlainReturnOrEnterKeyEvent(NSApp.currentEvent)) {
+      [self next:sender];
+    }
+    return;
+  }
   [self setBrowserId:browserId selected:YES];
 }
 

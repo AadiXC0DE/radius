@@ -7,7 +7,7 @@
 
 import type * as React from 'react'
 
-import type { PageReferenceLike } from '@inspector/chat-ui/UserMessage'
+import type { PageReferenceLike } from '@inspector/chat-ui'
 import type { ChatAttachment, ChatMessage } from '@inspector/contracts'
 import type {
   AgentEventItem,
@@ -29,6 +29,7 @@ export const TRANSPARENT_IMAGE_PLACEHOLDER =
 export interface UserMessageEntry {
   key: string
   turnIndex: number
+  turnId?: string
   messageIndex: number
   text: string
   htmlContent?: string
@@ -155,16 +156,25 @@ function snapshotPageReference(reference: PageReferenceLike): PageReferenceLike 
 function getMessagePageReferences(message: ChatMessage): PageReferenceLike[] {
   const references = message.metadata?.pageReferences
   if (!Array.isArray(references)) return []
-  return references.flatMap((reference, index) => {
+  return references.flatMap((reference): PageReferenceLike[] => {
     if (!reference || typeof reference !== 'object') return []
-    const record = reference as Record<string, unknown>
-    const path = typeof record.path === 'string' ? record.path : ''
-    const label = typeof record.label === 'string' ? record.label : ''
-    if (!path || !label) return []
+    const record = reference as Partial<PageReferenceLike>
+    if (
+      typeof record.id !== 'string' ||
+      typeof record.path !== 'string' ||
+      typeof record.label !== 'string'
+    ) {
+      return []
+    }
+    const kind = record.kind
     return [{
-      id: typeof record.id === 'string' ? record.id : `${path}:${index}`,
-      path,
-      label,
+      id: record.id,
+      path: record.path,
+      label: record.label,
+      ...(kind === 'browser-tab' || kind === 'tab-group' || kind === 'all-tabs' || kind === 'web-url'
+        ? { kind }
+        : {}),
+      ...(typeof record.tabId === 'string' ? { tabId: record.tabId } : {}),
       ...(typeof record.workspacePath === 'string' ? { workspacePath: record.workspacePath } : {}),
       ...(typeof record.favicon === 'string' ? { favicon: record.favicon } : {}),
       ...(typeof record.url === 'string' ? { url: record.url } : {}),
@@ -178,15 +188,17 @@ function arePageReferencesEqual(
 ): boolean {
   if (left === right) return true
   if (left.length !== right.length) return false
-  return left.every((reference, index) => {
-    const other = right[index]
-    return (
-      reference.id === other.id
-      && reference.path === other.path
-      && reference.workspacePath === other.workspacePath
-      && reference.label === other.label
-      && reference.favicon === other.favicon
-      && reference.url === other.url
+	  return left.every((reference, index) => {
+	    const other = right[index]
+	    return (
+	      reference.id === other.id
+	      && reference.path === other.path
+	      && reference.kind === other.kind
+	      && reference.tabId === other.tabId
+	      && reference.workspacePath === other.workspacePath
+	      && reference.label === other.label
+	      && reference.favicon === other.favicon
+	      && reference.url === other.url
     )
   })
 }
@@ -219,6 +231,7 @@ function shouldReuseUserMessageEntry(
   previousEntry: UserMessageEntry,
   messageIndex: number,
   turnIndex: number,
+  turnId: string | undefined,
 ): boolean {
   const htmlContent = getMessageHtmlContent(message)
   const delivery = isSteeringUserMessage(message) ? 'steer' : undefined
@@ -231,6 +244,7 @@ function shouldReuseUserMessageEntry(
   if (
     previousEntry.key !== message.id
     || previousEntry.turnIndex !== turnIndex
+    || previousEntry.turnId !== turnId
     || previousEntry.messageIndex !== messageIndex
     || previousEntry.htmlContent !== htmlContent
     || previousEntry.contentAsHTML !== Boolean(htmlContent)
@@ -251,6 +265,7 @@ function createUserMessageEntry(
   message: ChatMessage,
   messageIndex: number,
   turnIndex: number,
+  turnId: string | undefined,
 ): UserMessageEntry {
   const text = extractTextFromParts(message.parts)
   const htmlContent = getMessageHtmlContent(message)
@@ -259,6 +274,7 @@ function createUserMessageEntry(
   return {
     key: message.id,
     turnIndex,
+    ...(turnId ? { turnId } : {}),
     messageIndex,
     text: htmlContent ?? text,
     htmlContent,
@@ -277,6 +293,45 @@ function isSteeringUserMessage(message: ChatMessage): boolean {
   return message.metadata?.delivery === 'steer'
 }
 
+function getClientMessageId(message: ChatMessage): string | undefined {
+  const clientMessageId = message.metadata?.clientMessageId
+  return typeof clientMessageId === 'string' && clientMessageId.length > 0
+    ? clientMessageId
+    : undefined
+}
+
+function getMessageTurnId(message: ChatMessage): string | undefined {
+  const turnId = (message.metadata as { turnId?: unknown } | undefined)?.turnId
+  return typeof turnId === 'string' && turnId.length > 0 ? turnId : undefined
+}
+
+/**
+ * Authoritative turn lookups derived from the agent runs. Runs carry the host
+ * `turnId` and a reconciled `turnIndex` — and that `turnIndex` IS the non-steer
+ * user ordinal (the turn store stamps it from `getActiveUserTurnIndex`). So a
+ * non-steer user message's ordinal already lands in the runs' index space, and
+ * a steer message resolves to its run via the turnId stamped at injection. This
+ * replaces counting non-steer messages with a `turnIndex - 1` steer hack, which
+ * desynced from the runs whenever steering injected messages mid-turn.
+ */
+interface TurnOrder {
+  /** turnId → turnIndex for runs that carry a turnId. */
+  turnIndexByTurnId: Map<string, number>
+  /** turnIndex → turnId (first run seen for that turnIndex). */
+  turnIdByTurnIndex: Map<number, string>
+}
+
+function buildTurnOrder(agentRuns: readonly AgentRunEntry[]): TurnOrder {
+  const turnIndexByTurnId = new Map<string, number>()
+  const turnIdByTurnIndex = new Map<number, string>()
+  for (const run of agentRuns) {
+    if (!run.turnId) continue
+    if (!turnIndexByTurnId.has(run.turnId)) turnIndexByTurnId.set(run.turnId, run.turnIndex)
+    if (!turnIdByTurnIndex.has(run.turnIndex)) turnIdByTurnIndex.set(run.turnIndex, run.turnId)
+  }
+  return { turnIndexByTurnId, turnIdByTurnIndex }
+}
+
 /**
  * Build the user-message transcript entries from the raw chat messages.
  *
@@ -284,8 +339,11 @@ function isSteeringUserMessage(message: ChatMessage): boolean {
  * independently and so the surface component doesn't carry the inline
  * 45-line `useMemo`.
  */
-export function buildUserMessageEntries(messages: readonly ChatMessage[]): UserMessageEntry[] {
-  return buildUserMessageEntryRecords(messages).map((record) => record.entry)
+export function buildUserMessageEntries(
+  messages: readonly ChatMessage[],
+  agentRuns: readonly AgentRunEntry[] = [],
+): UserMessageEntry[] {
+  return buildUserMessageEntryRecords(messages, [], agentRuns).map((record) => record.entry)
 }
 
 /**
@@ -297,6 +355,7 @@ export function buildUserMessageEntries(messages: readonly ChatMessage[]): UserM
 export function buildUserMessageEntryRecords(
   messages: readonly ChatMessage[],
   previousRecords: readonly UserMessageEntryRecord[] = [],
+  agentRuns: readonly AgentRunEntry[] = [],
 ): UserMessageEntryRecord[] {
   const records: UserMessageEntryRecord[] = []
   const previousByMessage = new Map<ChatMessage, UserMessageEntry>()
@@ -304,22 +363,48 @@ export function buildUserMessageEntryRecords(
     previousByMessage.set(record.message, record.entry)
   }
 
-  let turnIndex = 0
+  const turnOrder = buildTurnOrder(agentRuns)
+  // Ordinal of the next non-steer user message. The turn store stamps each
+  // run's turnIndex from this same ordinal, so it lands in the runs' index
+  // space directly — no positional lookup needed.
+  let nonSteerCount = 0
+  // turnIndex of the most recent non-steer entry — the turn a steer attaches to
+  // when its stamped turnId can't be resolved (legacy/persisted steers).
+  let currentTurnIndex = 0
+  const seenSteeringClientMessageIds = new Set<string>()
   messages.forEach((message, messageIndex) => {
     if (message.role !== 'user') return
-    const entryTurnIndex = isSteeringUserMessage(message)
-      ? Math.max(0, turnIndex - 1)
-      : turnIndex
+    const clientMessageId = getClientMessageId(message)
+    const isSteer = isSteeringUserMessage(message)
+    if (isSteer) {
+      if (clientMessageId && seenSteeringClientMessageIds.has(clientMessageId)) return
+      if (clientMessageId) seenSteeringClientMessageIds.add(clientMessageId)
+    } else if (clientMessageId && seenSteeringClientMessageIds.has(clientMessageId)) {
+      return
+    }
+
+    let entryTurnIndex: number
+    if (isSteer) {
+      // Anchor to the run named by the stamped turnId; fall back to the current
+      // (most recent non-steer) turn for steers sent before turnId stamping.
+      const stampedTurnId = getMessageTurnId(message)
+      const resolved = stampedTurnId ? turnOrder.turnIndexByTurnId.get(stampedTurnId) : undefined
+      entryTurnIndex = resolved ?? currentTurnIndex
+    } else {
+      entryTurnIndex = nonSteerCount
+      currentTurnIndex = entryTurnIndex
+      nonSteerCount++
+    }
+    const entryTurnId =
+      getMessageTurnId(message) ?? turnOrder.turnIdByTurnIndex.get(entryTurnIndex)
+
     const previousEntry = previousByMessage.get(message)
     const entry =
       previousEntry &&
-      shouldReuseUserMessageEntry(message, previousEntry, messageIndex, entryTurnIndex)
+      shouldReuseUserMessageEntry(message, previousEntry, messageIndex, entryTurnIndex, entryTurnId)
         ? previousEntry
-        : createUserMessageEntry(message, messageIndex, entryTurnIndex)
+        : createUserMessageEntry(message, messageIndex, entryTurnIndex, entryTurnId)
     records.push({ message, entry })
-    if (!isSteeringUserMessage(message)) {
-      turnIndex++
-    }
   })
   return records
 }
@@ -468,6 +553,58 @@ export function shouldOfferCompletedPlanReply({
   if (lastTurnEnd && !lastTurnEnd.ok) return false
   if (latestCompletedPlan.turnIndex < latestUserTurnIndex) return false
   return latestCompletedPlan.item.key !== handledPlanKey
+}
+
+const ACTIVE_TOOL_STATUSES = new Set<ToolItem['status']>(['pending', 'started', 'streaming'])
+
+function isActiveToolItem(item: ToolItem): boolean {
+  return ACTIVE_TOOL_STATUSES.has(item.status) || Boolean(item.permissionRequest)
+}
+
+function hasActiveExploreItem(item: ExploreItem): boolean {
+  return item.optimisticActive || item.items.some(isActiveToolItem)
+}
+
+function hasActiveThinkingChild(item: ThinkingChildItem): boolean {
+  return item.kind === 'tool'
+    ? isActiveToolItem(item)
+    : hasActiveExploreItem(item)
+}
+
+function hasActiveInterleavedExploreItem(item: InterleavedExploreItem): boolean {
+  return item.isActive || item.items.some((child) => child.kind === 'tool' && isActiveToolItem(child))
+}
+
+function hasActiveAgentItem(item: AgentEventItem): boolean {
+  switch (item.kind) {
+    case 'tool':
+      return isActiveToolItem(item)
+    case 'explore':
+      return hasActiveExploreItem(item)
+    case 'thinking':
+      return !item.isComplete || item.children?.some(hasActiveThinkingChild) === true
+    case 'interleaved-explore':
+      return hasActiveInterleavedExploreItem(item)
+    default:
+      return false
+  }
+}
+
+function isFinalAssistantItem(item: AgentEventItem): boolean {
+  return item.kind === 'assistant' && item.isFinal && item.text.trim().length > 0
+}
+
+export function canSteerActiveAgentRuns(agentRuns: readonly AgentRunEntry[]): boolean {
+  if (agentRuns.length === 0) return true
+
+  const latestTurnIndex = agentRuns.reduce(
+    (latest, run) => Math.max(latest, run.turnIndex),
+    Number.NEGATIVE_INFINITY,
+  )
+  const latestTurnRuns = agentRuns.filter((run) => run.turnIndex === latestTurnIndex)
+  if (latestTurnRuns.some((run) => run.items.some(hasActiveAgentItem))) return true
+
+  return !latestTurnRuns.some((run) => run.items.some(isFinalAssistantItem))
 }
 
 function findPendingPermissionToolInTool(item: ToolItem): ToolItem | null {

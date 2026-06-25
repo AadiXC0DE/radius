@@ -2,8 +2,10 @@ import {
   SidebarAudioIndicator,
   SidebarCloseIcon,
   SidebarFavicon,
+  SidebarTerminalCommandIndicator,
 } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
+import { TabTitleInlineEditor } from '@renderer/features/tabs/components/tab-title-inline-editor'
 import { TabsSidebarSplitSegments } from '@renderer/features/tabs/components/tabs-sidebar-split-segments'
 import {
   getBrowserTabChromeTitle,
@@ -71,6 +73,10 @@ export function TabsSidebarGroupTabRow({
   const groupIsPendingDrop = item.isPendingDrop
   const groupDragVisualOffsetY = wholeGroupIsDragging && draggingGroupVisual ? draggingGroupVisual.offsetY : 0
   const groupIsLastVisibleRow = item.groupTabIndex >= item.group.tabIds.length - 1
+  const editingTitleValue =
+    state.editingTabTitle?.tabId === groupTab.tabId
+      ? state.editingTabTitle.value
+      : null
 
   return (
     <li
@@ -115,6 +121,12 @@ export function TabsSidebarGroupTabRow({
           }}
           onMouseLeave={() => actions.tabMouseLeave(groupTab.tabId)}
           onClick={() => actions.selectTab(groupTab.tabId)}
+          onDoubleClick={(event) => {
+            if (groupIsSplit) return
+            event.preventDefault()
+            event.stopPropagation()
+            actions.renameTab(groupTab.tabId)
+          }}
           onContextMenu={(event) => actions.showTabContextMenu(event, groupTab.tabId, item.group)}
           onKeyDown={(event) => {
             if (event.key !== 'Enter' && event.key !== ' ') return
@@ -129,6 +141,10 @@ export function TabsSidebarGroupTabRow({
               activeTabId={visibleActiveState.activeTabId}
               leaves={groupSlotLeaves}
               onCloseSplitTab={actions.closeTab}
+              onCancelSplitTabTitleEdit={actions.cancelEditingTabTitle}
+              onChangeSplitTabTitleEdit={actions.changeEditingTabTitle}
+              onCommitSplitTabTitleEdit={actions.commitEditingTabTitle}
+              onRenameSplitTab={actions.renameTab}
               onSelectSplitTab={(tabId, cellId) => actions.selectTab(tabId, { focusedCellId: cellId })}
               onToggleSplitTabMuted={(tabId, muted) => actions.toggleTabMuted(tabId, muted)}
               onSplitTabPointerDown={(tabId, cellId, event) => {
@@ -140,6 +156,7 @@ export function TabsSidebarGroupTabRow({
                 })
               }}
               tabById={state.tabById}
+              editingTabTitle={state.editingTabTitle}
             />
           ) : (
             <>
@@ -150,14 +167,26 @@ export function TabsSidebarGroupTabRow({
                   muted={groupTab.muted === true}
                   onToggleMuted={() => actions.toggleTabMuted(groupTab.tabId, groupTab.muted === true)}
                 />
+                <SidebarTerminalCommandIndicator tabId={groupTab.tabId} />
               </span>
               <span className="tabs-sidebar__title-cluster">
-                <BrowserChromeTitleText
-                  animateFromNewChat={shouldAnimateBrowserTabChromeTitle(groupTab)}
-                  animationIdentity={getBrowserTabChromeTitleAnimationIdentity(groupTab)}
-                  className="tabs-sidebar__title"
-                  title={groupTabTitle}
-                />
+                {editingTitleValue !== null ? (
+                  <TabTitleInlineEditor
+                    ariaLabel="Tab name"
+                    className="tabs-sidebar__title tabs-sidebar__title-input"
+                    value={editingTitleValue}
+                    onCancel={() => actions.cancelEditingTabTitle(groupTab.tabId)}
+                    onChange={(value) => actions.changeEditingTabTitle(groupTab.tabId, value)}
+                    onCommit={(value) => actions.commitEditingTabTitle(groupTab.tabId, value)}
+                  />
+                ) : (
+                  <BrowserChromeTitleText
+                    animateFromNewChat={shouldAnimateBrowserTabChromeTitle(groupTab)}
+                    animationIdentity={getBrowserTabChromeTitleAnimationIdentity(groupTab)}
+                    className="tabs-sidebar__title"
+                    title={groupTabTitle}
+                  />
+                )}
               </span>
             </>
           )}

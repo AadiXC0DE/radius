@@ -370,13 +370,16 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
                     return (<QuoteReferenceCard key={attachmentItem.id} text={attachmentItem.title ?? ''} onRemove={removeHandler}/>);
                 }
                 if (attachmentItem.kind === 'file') {
-                    return (<FileAttachmentCard key={attachmentItem.id} title={attachmentItem.title ?? attachmentItem.alt ?? 'File'} subtitle={attachmentItem.subtitle} icon={attachmentItem.icon} warningText={attachmentItem.warningText} onRemove={removeHandler}/>);
+                    const actionHandler = attachmentItem.actionLabel && attachmentFeature?.onOpen
+                        ? () => { attachmentFeature.onOpen?.(attachmentItem.id); }
+                        : undefined;
+                    return (<FileAttachmentCard key={attachmentItem.id} title={attachmentItem.title ?? attachmentItem.alt ?? 'File'} subtitle={attachmentItem.subtitle} actionLabel={attachmentItem.actionLabel} onAction={actionHandler} icon={attachmentItem.icon} warningText={attachmentItem.warningText} onRemove={removeHandler}/>);
                 }
                 return (<ImagePreviewCard key={attachmentItem.id} src={attachmentItem.previewUrl ?? ''} alt={attachmentItem.alt} warningText={attachmentItem.warningText} onRemove={removeHandler}/>);
             })}
               </div>) : null}
 
-            <TipTapEditor value={value} onChange={onChange} placeholder={placeholder} disabled={disabled} onKeyDown={handleEditorKeyDown} editorRef={editorRef} workspacePath={editor?.workspacePath} onEditorReady={(nextEditor) => {
+            <TipTapEditor value={value} onChange={onChange} onContentChange={editor?.onContentChange} onLongTextPaste={editor?.onLongTextPaste} placeholder={placeholder} disabled={disabled} onKeyDown={handleEditorKeyDown} editorRef={editorRef} workspacePath={editor?.workspacePath} onEditorReady={(nextEditor) => {
             editorRef.current = nextEditor;
             editor?.onEditorReady?.(editorRef);
         }} htmlValue={editor?.htmlValue} onFocus={() => {

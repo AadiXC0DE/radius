@@ -1,16 +1,29 @@
-import { useCallback, useEffect, useState } from 'react'
-import { getRenderableFaviconSrc } from '@renderer/shared/lib/favicon-cache'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import {
+  ensureFaviconDataUri,
+  getFaviconCacheSnapshot,
+  getRenderableFaviconSrc,
+  subscribeFaviconCache,
+} from '@renderer/shared/lib/favicon-cache'
 
 export function useRenderableFavicon(rawFavicon: string | undefined | null): {
   faviconSrc: string | undefined
   handleFaviconError: () => void
 } {
+  useSyncExternalStore(
+    subscribeFaviconCache,
+    getFaviconCacheSnapshot,
+    getFaviconCacheSnapshot,
+  )
+
   const renderableSrc = getRenderableFaviconSrc(rawFavicon)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   const faviconSrc = renderableSrc && failedSrc !== renderableSrc ? renderableSrc : undefined
 
   useEffect(() => {
-    if (!rawFavicon) setFailedSrc(null)
+    setFailedSrc(null)
+    if (!rawFavicon) return
+    void ensureFaviconDataUri(rawFavicon)
   }, [rawFavicon])
 
   const handleFaviconError = useCallback(() => {

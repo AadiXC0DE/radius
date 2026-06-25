@@ -30,8 +30,17 @@ function createDefaultExtensions(placeholder) {
         }),
     ];
 }
-export function TipTapEditor({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, onKeyDown, className = 'app-selection-surface chat-input-scroll w-full bg-transparent px-1 py-2.5 text-[15px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', editorRef, workspacePath, onEditorReady, htmlValue, onFocus, onBlur, readOnlyMaxHeight, readOnlyCollapsedMaxHeight, readOnlyExpanded = false, onReadOnlyOverflowChange, extensions, immediatelyRender = false, }) {
+function getChatInputEditorStorage(editor) {
+    const storage = editor.storage;
+    storage.chatInput ??= {};
+    return storage.chatInput;
+}
+export function TipTapEditor({ value, onChange, onContentChange, onLongTextPaste, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, onKeyDown, className = 'app-selection-surface chat-input-scroll w-full bg-transparent px-1 py-2.5 text-[15px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none overflow-y-auto', editorRef, workspacePath, onEditorReady, htmlValue, onFocus, onBlur, readOnlyMaxHeight, readOnlyCollapsedMaxHeight, readOnlyExpanded = false, onReadOnlyOverflowChange, extensions, immediatelyRender = false, }) {
     const containerRef = React.useRef(null);
+    const onLongTextPasteRef = React.useRef(onLongTextPaste);
+    React.useEffect(() => {
+        onLongTextPasteRef.current = onLongTextPaste;
+    }, [onLongTextPaste]);
     const editor = useEditor({
         immediatelyRender,
         extensions: extensions ?? createDefaultExtensions(placeholder),
@@ -40,7 +49,9 @@ export function TipTapEditor({ value, onChange, placeholder = 'Plan, @ for conte
         onFocus: () => onFocus?.(),
         onBlur: () => onBlur?.(),
         onUpdate: ({ editor: currentEditor }) => {
-            onChange(currentEditor.getText());
+            const text = currentEditor.getText();
+            onChange(text);
+            onContentChange?.({ text, html: currentEditor.getHTML() });
         },
         editorProps: {
             attributes: {
@@ -55,15 +66,17 @@ export function TipTapEditor({ value, onChange, placeholder = 'Plan, @ for conte
                 const text = clipboardData.getData('text/plain');
                 if (!text)
                     return false;
+                if (onLongTextPasteRef.current?.(text)) {
+                    event.preventDefault();
+                    return true;
+                }
                 event.preventDefault();
                 view.dispatch(view.state.tr.insertText(text));
                 return true;
             },
         },
         onCreate: ({ editor: currentEditor }) => {
-            ;
-            currentEditor.storage.chatInput ??= {};
-            currentEditor.storage.chatInput.workspacePath = workspacePath;
+            getChatInputEditorStorage(currentEditor).workspacePath = workspacePath;
         },
     });
     React.useEffect(() => {
@@ -79,10 +92,8 @@ export function TipTapEditor({ value, onChange, placeholder = 'Plan, @ for conte
     React.useEffect(() => {
         if (!editor)
             return;
-        editor.storage.chatInput ??= {};
         if (workspacePath) {
-            ;
-            editor.storage.chatInput.workspacePath = workspacePath;
+            getChatInputEditorStorage(editor).workspacePath = workspacePath;
         }
     }, [editor, workspacePath]);
     React.useEffect(() => {

@@ -86,8 +86,11 @@ class BrowserHarnessService {
     }
   }
 
-  async buildPromptHint(context: SolAgentHostBrowserHarnessContext | undefined): Promise<string> {
-    return this.operations.buildPromptHint(context)
+  async buildPromptHint(
+    context: SolAgentHostBrowserHarnessContext | undefined,
+    userIntentText?: string,
+  ): Promise<string> {
+    return this.operations.buildPromptHint(context, userIntentText)
   }
 }
 
@@ -95,6 +98,7 @@ export const browserHarnessService = new BrowserHarnessService()
 
 export function buildBrowserHarnessPromptHint(
   context: SolAgentHostBrowserHarnessContext | undefined,
+  userIntentText?: string,
 ): Promise<string> {
-  return browserHarnessService.buildPromptHint(context)
+  return browserHarnessService.buildPromptHint(context, userIntentText)
 }

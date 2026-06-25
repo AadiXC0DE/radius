@@ -49,6 +49,7 @@ type WorkOSAuthLaunchStrategy = 'native-auth-session' | 'external-browser'
 
 let runtime: WorkOSAuthRuntime = {}
 const AUTH_DEBUG_ENABLED = process.env.SOL_WORKOS_AUTH_DEBUG === '1'
+const AUTH_BYPASS_ENABLED = process.env.SOL_AUTH_BYPASS === '1' && !app.isPackaged
 const AUTH_LOG_PREFIX = '[browser-shell:workos-auth]'
 const LOGOUT_HTTP_TIMEOUT_MS = 10_000
 const NATIVE_CALLBACK_OWNER_TTL_MS = 60_000
@@ -58,6 +59,22 @@ const nativeOwnedWorkOSAuthCallbackUrls = new Map<string, number>()
 function authDebug(event: string, detail: Record<string, unknown> = {}): void {
   if (!AUTH_DEBUG_ENABLED) return
   console.info(AUTH_LOG_PREFIX, event, detail)
+}
+
+function createAuthBypassSession(): BrowserShellWorkOSAuthSession {
+  return {
+    authenticated: true,
+    expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+    pendingEmailVerification: null,
+    sessionId: 'sol-auth-bypass',
+    user: {
+      email: 'dev@sol.local',
+      emailVerified: true,
+      firstName: 'Sol',
+      id: 'sol-auth-bypass-user',
+      lastName: 'Dev',
+    },
+  }
 }
 
 function pruneNativeOwnedWorkOSAuthCallbackUrls(now = Date.now()): void {
@@ -193,6 +210,7 @@ export function registerWorkOSAuthProtocol(): void {
 }
 
 export async function getWorkOSAuthSession(): Promise<BrowserShellWorkOSAuthSession> {
+  if (AUTH_BYPASS_ENABLED) return createAuthBypassSession()
   return getSession()
 }
 
@@ -342,6 +360,10 @@ async function signOutWorkOSBrowserSession(sessionId: string): Promise<void> {
 
 export async function signOutOfWorkOSAuth(): Promise<BrowserShellWorkOSAuthActionResult> {
   try {
+    if (AUTH_BYPASS_ENABLED) {
+      await emitWorkOSAuthChanged()
+      return { success: true }
+    }
     const sessionId = await getSessionId()
     authDebug('sign-out:start', { hasSessionId: Boolean(sessionId) })
     if (sessionId) {
