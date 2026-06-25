@@ -373,7 +373,15 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     onSelectRecentProject({ browserTabId: activeWebContents.id, ...eventPayload })
   }
 
+  // `newtab:ready` can reach us twice for a single initialization: once via the
+  // raw `ipc-message` listener active during the bridge-wait window, and again
+  // via the synthetic `shouldNotifyReadyAfterBridgeAttach` catch-up call once the
+  // typed bridge attaches. Notify the caller only once so `onReady` consumers
+  // don't double-fire.
+  let readyNotified = false
   const handleReady = () => {
+    if (readyNotified) return
+    readyNotified = true
     onReady({ browserTabId: activeWebContents.id })
   }
 

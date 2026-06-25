@@ -299,6 +299,56 @@ test('newtab raw ipc fallback ignores duplicate events after typed bridge attach
   assert.deepEqual(readyEvents, [{ browserTabId: 43 }])
 })
 
+test('newtab ready fires once when raw ipc ready precedes bridge attach', async () => {
+  const typedHandlers = new Map<string, (payload: unknown) => void>()
+  const stateListeners = new Set<(state: { ready?: boolean }) => void>()
+  const readyEvents: unknown[] = []
+  let bridgeReady = false
+  const activeWebContents = {
+    id: 84,
+    url: 'sol://chat/',
+    loadURL: () => {},
+    get internalPages() {
+      return {
+        refreshInfo: async () => undefined,
+        onMessage: bridgeReady
+          ? (channel: string, handler: (payload: unknown) => void) => {
+              typedHandlers.set(channel, handler)
+              return () => typedHandlers.delete(channel)
+            }
+          : undefined,
+      }
+    },
+    observeState(listener: (state: { ready?: boolean }) => void) {
+      stateListeners.add(listener)
+      return () => stateListeners.delete(listener)
+    },
+  }
+  const { handlers, dispatchRaw } = createFakeCommandHost({
+    activeWebContents,
+    onReady: (request) => readyEvents.push(request),
+  })
+
+  const subscribePromise = handlers.subscribe()
+
+  // Restored page reports ready over the raw bridge while the typed bridge is
+  // still pending: this fires onReady once via the raw fallback.
+  dispatchRaw([{
+    kind: 'message',
+    channel: 'newtab:ready',
+    args: {},
+  }])
+  assert.deepEqual(readyEvents, [{ browserTabId: 84 }])
+
+  // Typed bridge attaches and the synthetic catch-up notify runs. Without
+  // dedup this would emit a second onReady for the same initialization.
+  bridgeReady = true
+  for (const listener of stateListeners) listener({ ready: true })
+  await subscribePromise
+
+  assert.deepEqual(readyEvents, [{ browserTabId: 84 }])
+})
+
 test('newtab subscription wait times out and removes raw fallback when bridge never appears', async () => {
   const activeWebContents = {
     id: 85,
