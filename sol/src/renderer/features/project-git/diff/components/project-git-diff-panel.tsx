@@ -228,16 +228,6 @@ export function ProjectGitDiffPanel({
   const showSelectedTargetContent = hasLoadedSelectedTarget
   const showLoadingState = !showSelectedTargetContent
   const hasFileTree = showSelectedTargetContent && selectedTargetFiles.length > 0 && Boolean(collapseTargetKey)
-  const fileTreeOpen = hasFileTree && collapseTargetKey
-    ? fileTreeOpenByTargetKey[collapseTargetKey] ?? false
-    : false
-  const toggleFileTree = React.useCallback(() => {
-    if (!collapseTargetKey || !hasFileTree) return
-    setFileTreeOpenByTargetKey((current) => ({
-      ...current,
-      [collapseTargetKey]: !(current[collapseTargetKey] ?? false),
-    }))
-  }, [collapseTargetKey, hasFileTree])
   const storedFileTreeWidthPx = collapseTargetKey
     ? fileTreeWidthByTargetKey[collapseTargetKey] ?? DEFAULT_PROJECT_GIT_DIFF_FILE_TREE_WIDTH_PX
     : DEFAULT_PROJECT_GIT_DIFF_FILE_TREE_WIDTH_PX
@@ -252,6 +242,17 @@ export function ProjectGitDiffPanel({
     const availableWidth = Math.max(0, contentGridWidthPx - MIN_PROJECT_GIT_DIFF_LIST_WIDTH_PX)
     return Math.max(activeFileTreeMinWidth, Math.min(configuredMaxWidth, availableWidth))
   }, [activeFileTreeMinWidth, contentGridWidthPx])
+  const canOpenFileTree = hasFileTree && (contentGridWidthPx <= 0 || activeFileTreeMaxWidth > 0)
+  const fileTreeOpen = canOpenFileTree && collapseTargetKey
+    ? fileTreeOpenByTargetKey[collapseTargetKey] ?? false
+    : false
+  const toggleFileTree = React.useCallback(() => {
+    if (!collapseTargetKey || !canOpenFileTree) return
+    setFileTreeOpenByTargetKey((current) => ({
+      ...current,
+      [collapseTargetKey]: !(current[collapseTargetKey] ?? false),
+    }))
+  }, [canOpenFileTree, collapseTargetKey])
   const clampFileTreeWidth = React.useCallback(
     (width: number) => Math.round(Math.min(Math.max(width, activeFileTreeMinWidth), activeFileTreeMaxWidth)),
     [activeFileTreeMaxWidth, activeFileTreeMinWidth],
@@ -449,10 +450,10 @@ export function ProjectGitDiffPanel({
                 fileTreeOpen
                   ? 'bg-neutral-100 text-neutral-950 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-50 dark:hover:bg-neutral-700'
                   : 'text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-50',
-                hasFileTree ? '' : 'cursor-default opacity-40',
+                canOpenFileTree ? '' : 'cursor-default opacity-40',
               ].filter(Boolean).join(' ')}
               onClick={toggleFileTree}
-              disabled={!hasFileTree}
+              disabled={!canOpenFileTree}
               aria-label={fileTreeOpen ? 'Hide changed files' : 'Show changed files'}
               aria-pressed={fileTreeOpen}
               title={fileTreeOpen ? 'Hide changed files' : 'Show changed files'}

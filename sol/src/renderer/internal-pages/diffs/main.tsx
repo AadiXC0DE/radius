@@ -129,7 +129,6 @@ function DiffsPage() {
         initialBaseBranch={payload.baseBranch}
         turnId={payload.turnId}
         turnFiles={turnFiles}
-        onClose={() => {}}
         onSelectionChange={handleSelectionChange}
       />
     </section>
