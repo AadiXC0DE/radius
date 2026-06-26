@@ -10,6 +10,7 @@ import {
   upsertProfileWindowSession,
   type BrowserShellProfileTabSessionSnapshot,
   type BrowserShellProfileWindowSession,
+  type BrowserShellPersistedTabGroup,
   type BrowserShellPersistedWindowBounds,
   type BrowserShellPersistedWindowState,
   type BrowserShellTabSessionSnapshot,
@@ -111,6 +112,125 @@ function writeProfileSnapshotFile(filePath: string, snapshot: BrowserShellProfil
   writeJsonAtomic(filePath, snapshot)
 }
 
+type ProfileSnapshotFileRead = {
+  filePath: string
+  index: number
+  snapshot: BrowserShellProfileTabSessionSnapshot
+}
+
+function canWriteProfileSnapshotToNative(
+  snapshot: BrowserShellProfileTabSessionSnapshot,
+): boolean {
+  return snapshot.windows.every((window) => window.tabs.length > 0 || window.groups.length > 0)
+}
+
+function canWriteWindowSnapshotToNative(snapshot: BrowserShellTabSessionSnapshot): boolean {
+  return snapshot.tabs.length > 0 || snapshot.groups.length > 0
+}
+
+function recordValue(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null
+}
+
+function groupMetadataRecord(group: BrowserShellPersistedTabGroup): Record<string, unknown> | null {
+  return recordValue(recordValue(group.metadata)?.sol)?.group
+}
+
+function preservedEmptyGroupIdentityKeys(group: BrowserShellPersistedTabGroup): string[] {
+  const keys = new Set<string>([`id:${group.id}`])
+  if (typeof group.nativeGroupId === 'number' && group.nativeGroupId > 0) {
+    keys.add(`native:${group.nativeGroupId}`)
+  }
+  const metadata = groupMetadataRecord(group)
+  const metadataId = metadata?.id
+  if (typeof metadataId === 'string' && metadataId.length > 0) {
+    keys.add(`metadata-id:${metadataId}`)
+  }
+  const projectId = metadata?.projectId
+  if (typeof projectId === 'string' && projectId.length > 0) {
+    keys.add(`project:${projectId}`)
+  }
+  return [...keys]
+}
+
+function isPreservedEmptyGroup(group: BrowserShellPersistedTabGroup): boolean {
+  if (group.tabIds.length > 0) return false
+  if (group.preserveWhenEmpty === true) return true
+  const metadata = groupMetadataRecord(group)
+  return metadata?.preserveWhenEmpty === true ||
+    (
+      metadata?.kind === 'project-chat' &&
+      typeof metadata.projectId === 'string' &&
+      metadata.projectId.length > 0
+    )
+}
+
+function mergePreservedEmptyGroups(
+  nativeGroups: readonly BrowserShellPersistedTabGroup[],
+  fallbackGroups: readonly BrowserShellPersistedTabGroup[] | undefined,
+): BrowserShellPersistedTabGroup[] {
+  const preservedFallbackGroups = fallbackGroups?.filter(isPreservedEmptyGroup) ?? []
+  if (preservedFallbackGroups.length === 0) return [...nativeGroups]
+
+  const mergedGroups = [...nativeGroups]
+  const existingKeys = new Set(mergedGroups.flatMap(preservedEmptyGroupIdentityKeys))
+  for (const fallbackGroup of preservedFallbackGroups) {
+    const keys = preservedEmptyGroupIdentityKeys(fallbackGroup)
+    if (keys.some((key) => existingKeys.has(key))) continue
+    const fallbackIndex = fallbackGroups?.indexOf(fallbackGroup) ?? mergedGroups.length
+    const targetIndex = Math.max(0, Math.min(fallbackIndex, mergedGroups.length))
+    mergedGroups.splice(targetIndex, 0, fallbackGroup)
+    keys.forEach((key) => existingKeys.add(key))
+  }
+  return mergedGroups
+}
+
+function mergePreservedEmptyGroupsIntoProfileSnapshot(
+  nativeSnapshot: BrowserShellProfileTabSessionSnapshot,
+  fallbackSnapshot: BrowserShellProfileTabSessionSnapshot | null | undefined,
+): BrowserShellProfileTabSessionSnapshot {
+  if (!fallbackSnapshot?.windows.length) return nativeSnapshot
+  return {
+    ...nativeSnapshot,
+    windows: nativeSnapshot.windows.map((window, index) => {
+      const fallbackWindow =
+        fallbackSnapshot.windows.find((candidate) => candidate.id === window.id) ??
+        fallbackSnapshot.windows[index]
+      const groups = mergePreservedEmptyGroups(window.groups, fallbackWindow?.groups)
+      return groups.length === window.groups.length ? window : { ...window, groups }
+    }),
+  }
+}
+
+function mergePreservedEmptyGroupsIntoTabSession(
+  nativeSnapshot: BrowserShellTabSessionSnapshot,
+  fallbackSnapshot: BrowserShellTabSessionSnapshot | null | undefined,
+): BrowserShellTabSessionSnapshot {
+  const groups = mergePreservedEmptyGroups(nativeSnapshot.groups, fallbackSnapshot?.groups)
+  return groups.length === nativeSnapshot.groups.length ? nativeSnapshot : { ...nativeSnapshot, groups }
+}
+
+function mergePreservedEmptyGroupsIntoStartupWindows(
+  nativeWindows: BrowserShellProfileWindowSession[],
+  fallbackSnapshot: BrowserShellProfileTabSessionSnapshot | null | undefined,
+): BrowserShellProfileWindowSession[] {
+  if (!fallbackSnapshot?.windows.length) return nativeWindows
+  if (nativeWindows.length === 0) {
+    return fallbackSnapshot.windows.some((window) => window.groups.some(isPreservedEmptyGroup))
+      ? fallbackSnapshot.windows
+      : nativeWindows
+  }
+  return nativeWindows.map((window, index) => {
+    const fallbackWindow =
+      fallbackSnapshot.windows.find((candidate) => candidate.id === window.id) ??
+      fallbackSnapshot.windows[index]
+    const groups = mergePreservedEmptyGroups(window.groups, fallbackWindow?.groups)
+    return groups.length === window.groups.length ? window : { ...window, groups }
+  })
+}
+
 function readNativeProfileSnapshot(profileId: string | null): BrowserShellProfileTabSessionSnapshot | null {
   const browserSession = profileSessionFor(profileId)
   if (typeof browserSession?.getBrowserTabSession !== 'function') return null
@@ -171,6 +291,22 @@ function readNativeStartupWindows(profileId: string | null): BrowserShellProfile
   }
 }
 
+function readProfileSnapshotFile(profileId: string | null): ProfileSnapshotFileRead | null {
+  const paths = sessionPathsFor(profileId)
+  for (const [index, filePath] of paths.entries()) {
+    if (!existsSync(filePath)) continue
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+      const snapshot = normalizeProfileSnapshot(parsed)
+      return snapshot ? { filePath, index, snapshot } : null
+    } catch (error) {
+      console.warn('[browser-shell] failed to load tab session snapshot', error)
+      return null
+    }
+  }
+  return null
+}
+
 function writeProfileSnapshot(
   profileId: string | null,
   snapshot: BrowserShellProfileTabSessionSnapshot,
@@ -178,12 +314,21 @@ function writeProfileSnapshot(
   const normalized = normalizeProfileSnapshot(snapshot)
   if (!normalized) return false
   const browserSession = profileSessionFor(profileId)
-  if (typeof browserSession?.setBrowserTabSession === 'function') {
+  const canWriteNative = canWriteProfileSnapshotToNative(normalized)
+  if (
+    canWriteNative &&
+    typeof browserSession?.setBrowserTabSession === 'function'
+  ) {
+    let wroteNative = false
     try {
       browserSession.setBrowserTabSession(normalized)
-      return true
+      wroteNative = true
     } catch (error) {
       console.warn('[browser-shell] failed to save native browser tab session snapshot', error)
+    }
+    if (wroteNative) {
+      writeProfileSnapshotFile(sessionPathsFor(profileId)[0], normalized)
+      return true
     }
   }
   writeProfileSnapshotFile(sessionPathsFor(profileId)[0], normalized)
@@ -239,19 +384,8 @@ function writeProfileWindowSnapshot(
     ...(snapshot.window ? { window: snapshot.window } : {}),
   }
   const browserSession = profileSessionFor(profileId)
-  if (typeof browserSession?.setBrowserTabSessionWindow === 'function') {
-    try {
-      browserSession.setBrowserTabSessionWindow(windowSnapshot, {
-        active: options.active,
-        maxWindows: MAX_WINDOWS,
-        updatedAt,
-      })
-      return true
-    } catch (error) {
-      console.warn('[browser-shell] failed to save native browser tab session window', error)
-    }
-  }
-  const profileSnapshot = upsertProfileWindowSession(
+  const canWriteNative = canWriteWindowSnapshotToNative(snapshot)
+  const profileSnapshotForFile = upsertProfileWindowSession(
     readProfileSnapshot(profileId),
     windowSessionId,
     snapshot,
@@ -261,32 +395,45 @@ function writeProfileWindowSnapshot(
       updatedAt,
     },
   )
-  return writeProfileSnapshot(profileId, profileSnapshot)
+  if (
+    canWriteNative &&
+    typeof browserSession?.setBrowserTabSessionWindow === 'function'
+  ) {
+    let wroteNative = false
+    try {
+      browserSession.setBrowserTabSessionWindow(windowSnapshot, {
+        active: options.active,
+        maxWindows: MAX_WINDOWS,
+        updatedAt,
+      })
+      wroteNative = true
+    } catch (error) {
+      console.warn('[browser-shell] failed to save native browser tab session window', error)
+    }
+    if (wroteNative) {
+      writeProfileSnapshotFile(sessionPathsFor(profileId)[0], profileSnapshotForFile)
+      return true
+    }
+  }
+  return writeProfileSnapshot(profileId, profileSnapshotForFile)
 }
 
 function readProfileSnapshot(profileId: string | null): BrowserShellProfileTabSessionSnapshot | null {
   const nativeSnapshot = readNativeProfileSnapshot(profileId)
-  if (nativeSnapshot) return nativeSnapshot
+  const fileRead = readProfileSnapshotFile(profileId)
+  if (nativeSnapshot) {
+    return mergePreservedEmptyGroupsIntoProfileSnapshot(nativeSnapshot, fileRead?.snapshot)
+  }
 
-  const paths = sessionPathsFor(profileId)
-  for (const [index, filePath] of paths.entries()) {
-    if (!existsSync(filePath)) continue
+  if (fileRead) {
     try {
-      const snapshot = normalizeProfileSnapshot(JSON.parse(readFileSync(filePath, 'utf8')))
-      if (snapshot) {
-        try {
-          if (index > 0 || typeof profileSessionFor(profileId)?.setBrowserTabSession === 'function') {
-            writeProfileSnapshot(profileId, snapshot)
-          }
-        } catch (error) {
-          console.warn('[browser-shell] failed to migrate tab session snapshot', error)
-        }
+      if (fileRead.index > 0 || typeof profileSessionFor(profileId)?.setBrowserTabSession === 'function') {
+        writeProfileSnapshot(profileId, fileRead.snapshot)
       }
-      return snapshot
     } catch (error) {
-      console.warn('[browser-shell] failed to load tab session snapshot', error)
-      return null
+      console.warn('[browser-shell] failed to migrate tab session snapshot', error)
     }
+    return fileRead.snapshot
   }
   return null
 }
@@ -295,9 +442,15 @@ export function readTabSessionSnapshot(
   profileId: string | null,
   windowSessionId?: string | null,
 ): BrowserShellTabSessionSnapshot | null {
+  const profileSnapshot = readProfileSnapshot(profileId)
   const nativeWindowSnapshot = readNativeWindowSnapshot(profileId, windowSessionId)
-  if (nativeWindowSnapshot) return nativeWindowSnapshot
-  return tabSessionSnapshotForProfileWindow(readProfileSnapshot(profileId), windowSessionId)
+  if (nativeWindowSnapshot) {
+    return mergePreservedEmptyGroupsIntoTabSession(
+      nativeWindowSnapshot,
+      tabSessionSnapshotForProfileWindow(profileSnapshot, windowSessionId),
+    )
+  }
+  return tabSessionSnapshotForProfileWindow(profileSnapshot, windowSessionId)
 }
 
 export function readTabSessionWindowState(
@@ -308,10 +461,10 @@ export function readTabSessionWindowState(
 }
 
 export function readTabSessionWindows(profileId: string | null): BrowserShellProfileWindowSession[] {
-  const nativeWindows = readNativeStartupWindows(profileId)
-  if (nativeWindows) return nativeWindows
-
   const profileSnapshot = readProfileSnapshot(profileId)
+  const nativeWindows = readNativeStartupWindows(profileId)
+  if (nativeWindows) return mergePreservedEmptyGroupsIntoStartupWindows(nativeWindows, profileSnapshot)
+
   if (!profileSnapshot) return []
   return orderBrowserShellProfileWindowsForStartup(
     profileSnapshot.windows,

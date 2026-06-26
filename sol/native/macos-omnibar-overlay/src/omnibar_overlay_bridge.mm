@@ -313,6 +313,84 @@ BOOL IsOpenTabSuggestion(NSDictionary* suggestion) {
   return NO;
 }
 
+NSString* NormalizedOmnibarComparisonText(NSString* value) {
+  if (![value isKindOfClass:[NSString class]]) return @"";
+  NSString* trimmed = [value stringByTrimmingCharactersInSet:
+      NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (trimmed.length == 0) return @"";
+  NSArray<NSString*>* parts =
+      [trimmed componentsSeparatedByCharactersInSet:
+          NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  NSMutableArray<NSString*>* words = [NSMutableArray array];
+  for (NSString* part in parts) {
+    if (part.length > 0) [words addObject:part];
+  }
+  return [[words componentsJoinedByString:@" "] lowercaseString];
+}
+
+BOOL IsExtensionOmniboxSuggestion(NSDictionary* suggestion) {
+  if (![suggestion isKindOfClass:[NSDictionary class]]) return NO;
+  NSString* provider = [suggestion[@"provider"] isKindOfClass:[NSString class]]
+      ? suggestion[@"provider"]
+      : @"";
+  NSString* type = [suggestion[@"type"] isKindOfClass:[NSString class]]
+      ? suggestion[@"type"]
+      : @"";
+  return [provider isEqualToString:@"extension-omnibox"] ||
+      [type isEqualToString:@"extension-keyword"] ||
+      [type isEqualToString:@"extension-keyword-suggestion"];
+}
+
+BOOL IsSearchSubmitSuggestion(NSDictionary* suggestion) {
+  if (![suggestion isKindOfClass:[NSDictionary class]]) return NO;
+  NSString* type = [suggestion[@"type"] isKindOfClass:[NSString class]]
+      ? suggestion[@"type"]
+      : @"";
+  if ([type isEqualToString:@"page-search"]) return YES;
+  id keywordMode = suggestion[@"keywordMode"];
+  id keywordHint = suggestion[@"keywordHint"];
+  return [type containsString:@"search"] &&
+      !([keywordMode respondsToSelector:@selector(boolValue)] &&
+        [keywordMode boolValue]) &&
+      !([keywordHint respondsToSelector:@selector(boolValue)] &&
+        [keywordHint boolValue]) &&
+      !IsExtensionOmniboxSuggestion(suggestion);
+}
+
+BOOL IsLikelyStaleOmnibarPrefix(NSString* candidate, NSString* latestInput) {
+  NSString* candidateKey = NormalizedOmnibarComparisonText(candidate);
+  NSString* latestKey = NormalizedOmnibarComparisonText(latestInput);
+  return candidateKey.length > 0 &&
+      latestKey.length > candidateKey.length &&
+      [latestKey hasPrefix:candidateKey];
+}
+
+BOOL ShouldSubmitCurrentValueInsteadOfSearchSuggestion(NSDictionary* suggestion,
+                                                       NSString* currentValue,
+                                                       NSString* target) {
+  if (!IsSearchSubmitSuggestion(suggestion) || currentValue.length == 0) {
+    return NO;
+  }
+  NSArray<NSString*>* candidates = @[
+    target ?: @"",
+    [suggestion[@"fillIntoEdit"] isKindOfClass:[NSString class]]
+        ? suggestion[@"fillIntoEdit"]
+        : @"",
+    [suggestion[@"title"] isKindOfClass:[NSString class]]
+        ? suggestion[@"title"]
+        : @"",
+    [suggestion[@"url"] isKindOfClass:[NSString class]]
+        ? suggestion[@"url"]
+        : @"",
+  ];
+  for (NSString* candidate in candidates) {
+    if (IsLikelyStaleOmnibarPrefix(candidate, currentValue)) {
+      return YES;
+    }
+  }
+  return NO;
+}
+
 BOOL SuggestionActionIndexIsSwitchToTab(NSDictionary* suggestion,
                                         NSInteger actionIndex) {
   if (![suggestion isKindOfClass:[NSDictionary class]] || actionIndex < 0) {
@@ -2777,7 +2855,8 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
     NSString* url = [suggestion[@"url"] isKindOfClass:[NSString class]] ? suggestion[@"url"] : @"";
     NSString* fill = [suggestion[@"fillIntoEdit"] isKindOfClass:[NSString class]] ? suggestion[@"fillIntoEdit"] : @"";
     NSString* target = url.length > 0 ? url : fill;
-    if (target.length > 0) {
+    if (target.length > 0 &&
+        !ShouldSubmitCurrentValueInsteadOfSearchSuggestion(suggestion, value, target)) {
       NSDictionary* submittedSuggestion = suggestion;
       if ([self isSelectedTabSwitchConfirmed]) {
         NSMutableDictionary* confirmedSuggestion = [suggestion mutableCopy];

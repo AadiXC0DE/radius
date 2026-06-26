@@ -14,6 +14,7 @@ import { logSidebarDragDebugAlways } from '../lib/sidebar-drag-debug-log.ts'
 type SidebarMotionElement = Pick<HTMLElement, 'animate' | 'dataset' | 'style'>
 export type SidebarActiveMotion = {
   animation: Animation
+  carryRetarget: boolean
   element: SidebarMotionElement
   renderKey: string
 }
@@ -95,6 +96,16 @@ function cancelMotionAnimation(
   activeAnimations.delete(motionKey)
 }
 
+function cancelStaleRenderKeyAnimations(
+  command: Pick<SidebarMotionCommand, 'motionKey' | 'renderKey'>,
+  activeAnimations: Map<string, SidebarActiveMotion>,
+) {
+  for (const [motionKey, active] of Array.from(activeAnimations)) {
+    if (motionKey === command.motionKey || active.renderKey !== command.renderKey) continue
+    cancelMotionAnimation(motionKey, activeAnimations)
+  }
+}
+
 // Reads the element's current animated translate so a re-target can start
 // from where the row visually is. Returns null when there is nothing to
 // carry (no DOM environment, no transform, or a non-trivial matrix).
@@ -121,6 +132,8 @@ export function applySidebarMotionCommands(
   activeAnimations: Map<string, SidebarActiveMotion>,
 ) {
   for (const command of commands) {
+    cancelStaleRenderKeyAnimations(command, activeAnimations)
+
     if (command.kind === 'hold') {
       if (command.reason === 'stable') {
         continue
@@ -141,10 +154,14 @@ export function applySidebarMotionCommands(
     // while the previous crossing is still animating) must start from the
     // row's current visual offset. The raw model delta assumes the row is at
     // rest, so it would snap the row backwards while the section's CSS height
-    // transition underneath re-targets continuously. Read before cancelling:
-    // the animations use fill 'none'.
+    // transition underneath re-targets continuously. Only carry within the
+    // same rendered row and only from move animations; enters use a temporary
+    // presentation offset that should not be added to later layout deltas.
+    // Read before cancelling: the animations use fill 'none'.
     const existing = activeAnimations.get(command.motionKey)
-    const carry = existing ? readSidebarMotionCurrentTranslate(existing.element) : null
+    const carry = existing?.renderKey === command.renderKey && existing.carryRetarget
+      ? readSidebarMotionCurrentTranslate(existing.element)
+      : null
     cancelMotionAnimation(command.motionKey, activeAnimations)
 
     const from = carry
@@ -183,6 +200,7 @@ export function applySidebarMotionCommands(
     )
     activeAnimations.set(command.motionKey, {
       animation,
+      carryRetarget: command.kind === 'move',
       element,
       renderKey: command.renderKey,
     })
@@ -386,7 +404,9 @@ export function useSidebarMeasuredVerticalMotion(
 
   useLayoutEffect(() => {
     const element = input.elementRef.current
-    if (input.enabled === false) {
+    const measuredMotionSuppressed =
+      element?.dataset.sidebarMeasuredMotionSuppressed === 'true'
+    if (input.enabled === false || measuredMotionSuppressed) {
       activeAnimationRef.current?.cancel()
       activeAnimationRef.current = null
       if (element) {

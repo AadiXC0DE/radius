@@ -5,10 +5,14 @@ import {
   SIDEBAR_LAYOUT_METRICS,
   buildPreparedSidebarDragGeometry,
   findPreparedCollapsedGroupTitleAtPointer,
+  isSidebarGroupOrderItemKind,
   readPreparedSidebarGroupBottomClientY,
   readPreparedSidebarGroupTopClientY,
+  resolvePreparedSidebarBlockDragComparison,
   resolvePreparedSidebarBlockTargetIndex,
   resolvePreparedSidebarSlotDropTarget,
+  sidebarOrderItemKindForGroup,
+  sidebarOrderItemReverseReleaseMode,
   sidebarSlotKey as getSidebarSlotKey,
   sidebarSlotTabIds as getSidebarSlotTabIds,
   type PreparedSidebarBlockItem,
@@ -16,6 +20,7 @@ import {
   type PreparedSidebarGroupRect,
   type PreparedSidebarRect,
   type PreparedSidebarSlot,
+  type SidebarOrderItem,
 } from '@renderer/features/tabs/lib/sidebar-layout-model'
 import type { SidebarPendingGroupDropProjection } from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
 import { recordSidebarDragPerformanceCounter } from '@renderer/features/tabs/lib/sidebar-drag-performance'
@@ -43,12 +48,15 @@ import {
 import { setRefMapValue } from '@renderer/features/tabs/lib/sidebar-ref-map'
 import type { TabSlotEntry } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import {
+  isProjectFolderTabGroup,
   type SidebarTabGroupSlot,
   type TabGroup,
   type TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
-import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
-import { isSidebarDragDebugEnabled, logSidebarDragDebug } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import {
+  isSidebarDragDebugEnabled,
+  logSidebarDragDebug,
+} from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 
 type SidebarDragGeometryCache = {
   groupRects: Map<string, SidebarScreenRect & { tabsY: number }>
@@ -60,11 +68,7 @@ type SidebarDragFrameGeometryCache = {
   tabRects: Map<number, DOMRect | null>
 }
 
-type SidebarDragItem = {
-  id: string
-  kind: 'group' | 'tab-slot'
-  tabIds: number[]
-}
+type SidebarDragItem = SidebarOrderItem
 
 type SidebarPlacementSlotTableScope = 'normal' | 'pinned-group'
 
@@ -148,6 +152,20 @@ function preparedClientRectToScreenRect(rect: PreparedSidebarRect): SidebarScree
   }
 }
 
+function preparedRectFromBounds(bounds: { bottom: number; top: number }): PreparedSidebarRect {
+  const height = bounds.bottom - bounds.top
+  return {
+    bottom: bounds.bottom,
+    height,
+    left: 0,
+    right: 0,
+    top: bounds.top,
+    width: 0,
+    x: 0,
+    y: bounds.top,
+  }
+}
+
 function summarizePreparedRect(rect: PreparedSidebarRect | DOMRect | null | undefined) {
   return rect
     ? {
@@ -170,7 +188,11 @@ function summarizePreparedBlockItems(
     index,
     isDragged: item.id === draggedItemId,
     kind: item.kind,
-    midpoint: Math.round(item.rect.top + item.rect.height / 2),
+    midpoint: Math.round(item.orderMidpointY),
+    orderMidpoint: Math.round(item.orderMidpointY),
+    rectMidpoint: Math.round(item.rect.top + item.rect.height / 2),
+    orderSize: item.orderSize,
+    reverseReleaseMode: item.reverseReleaseMode,
     rect: summarizePreparedRect(item.rect),
     tabIds: item.tabIds,
   }))
@@ -180,21 +202,45 @@ function summarizeCrossedBlockItems(input: {
   blockItems: readonly PreparedSidebarBlockItem[]
   direction: 'down' | 'up'
   draggedBounds: { bottom: number; top: number }
+  fallbackDraggedItem?: PreparedSidebarBlockItem | null
   draggedItemId: string
 }) {
+  const draggedItem =
+    input.blockItems.find((item) => item.id === input.draggedItemId) ??
+    input.fallbackDraggedItem ??
+    null
+  const dragComparison = resolvePreparedSidebarBlockDragComparison(input)
   return input.blockItems
     .filter((item) => item.id !== input.draggedItemId)
     .map((item, index) => {
-      const midpoint = item.rect.top + item.rect.height / 2
+      const compareOrderMidpoints =
+        draggedItem !== null &&
+        isSidebarGroupOrderItemKind(draggedItem.kind) &&
+        dragComparison.draggedUsesOrderMidpoint
+      const draggedComparisonY = compareOrderMidpoints
+        ? dragComparison.draggedComparisonY
+        : dragComparison.draggedLeadingEdgeY
+      const midpoint = compareOrderMidpoints
+        ? item.orderMidpointY
+        : item.rect.top + item.rect.height / 2
       const crossed = input.direction === 'up'
-        ? input.draggedBounds.top < midpoint
-        : input.draggedBounds.bottom > midpoint
+        ? draggedComparisonY < midpoint
+        : draggedComparisonY > midpoint
       return {
+        compareOrderMidpoints,
         crossed,
+        draggedComparisonY: Math.round(draggedComparisonY),
+        draggedLeadingEdge: Math.round(dragComparison.draggedLeadingEdgeY),
+        draggedOrderMidpoint: Math.round(dragComparison.draggedOrderMidpointY),
+        draggedUsesOrderMidpoint: dragComparison.draggedUsesOrderMidpoint,
         id: item.id,
         index,
         kind: item.kind,
         midpoint: Math.round(midpoint),
+        orderMidpoint: Math.round(item.orderMidpointY),
+        rectMidpoint: Math.round(item.rect.top + item.rect.height / 2),
+        orderSize: item.orderSize,
+        reverseReleaseMode: item.reverseReleaseMode,
         tabIds: item.tabIds,
       }
     })
@@ -223,10 +269,13 @@ function summarizeIds(ids: readonly number[], limit = 8) {
 
 function buildPreparedGroupRects(
   slots: readonly PreparedSidebarSlot<TabSlotEntry>[],
+  groupRowElements: ReadonlyMap<string, ReadonlySet<HTMLElement>> = new Map(),
 ): Map<string, PreparedSidebarGroupRect> {
   const groupRects = new Map<string, PreparedSidebarGroupRect>()
+  const groupById = new Map<string, TabGroup>()
   for (const slot of slots) {
     if (slot.kind !== 'group-title-slot') continue
+    groupById.set(slot.group.id, slot.group)
     const groupSlots = slots.filter((candidate) => (
       candidate.kind === 'group-title-slot' || candidate.kind === 'group-tab-slot'
     ) && candidate.group.id === slot.group.id)
@@ -248,7 +297,101 @@ function buildPreparedGroupRects(
       y: top,
     })
   }
+  for (const [groupId, elements] of groupRowElements) {
+    const baseRect = groupRects.get(groupId)
+    if (!baseRect) continue
+    const group = groupById.get(groupId) ?? null
+    if (
+      !group ||
+      group.tabIds.length > 0 ||
+      !isProjectFolderTabGroup(group)
+    ) {
+      continue
+    }
+    let left = baseRect.left
+    let top = baseRect.top
+    let right = baseRect.right
+    let bottom = baseRect.bottom
+    for (const element of elements) {
+      const rowKind = element.dataset.rowKind
+      if (rowKind !== 'group-header' && rowKind !== 'group-tab' && rowKind !== 'group-empty') continue
+      const rect = toPreparedSidebarRect(readStableElementClientRect(element))
+      left = Math.min(left, rect.left)
+      top = Math.min(top, rect.top)
+      right = Math.max(right, rect.right)
+      bottom = Math.max(bottom, rect.bottom)
+    }
+    groupRects.set(groupId, {
+      ...baseRect,
+      bottom,
+      height: bottom - top,
+      left,
+      right,
+      top,
+      width: right - left,
+      x: left,
+      y: top,
+    })
+  }
   return groupRects
+}
+
+function resolvePreparedBlockOrderMidpointY(
+  item: SidebarDragItem,
+  rect: PreparedSidebarRect | PreparedSidebarGroupRect,
+): number {
+  if (
+    isSidebarGroupOrderItemKind(item.kind) &&
+    item.orderSize === 1 &&
+    'tabsY' in rect &&
+    rect.height > SIDEBAR_LAYOUT_METRICS.groupedHeight + SIDEBAR_LAYOUT_METRICS.groupedRowGap
+  ) {
+    const slotHeight = item.tabIds.length === 0
+      ? SIDEBAR_LAYOUT_METRICS.groupEmptyHeight
+      : SIDEBAR_LAYOUT_METRICS.groupedHeight
+    return rect.tabsY + slotHeight / 2
+  }
+  return rect.top + rect.height / 2
+}
+
+function resolveFallbackDraggedBlockOrderMidpointY(
+  item: SidebarDragItem,
+  bounds: { bottom: number; top: number },
+): number {
+  if (isSidebarGroupOrderItemKind(item.kind) && item.orderSize === 1) {
+    const slotHeight = item.tabIds.length === 0
+      ? SIDEBAR_LAYOUT_METRICS.groupEmptyHeight
+      : SIDEBAR_LAYOUT_METRICS.groupedHeight
+    return bounds.top +
+      SIDEBAR_LAYOUT_METRICS.groupedHeight +
+      SIDEBAR_LAYOUT_METRICS.groupedRowGap +
+      slotHeight / 2
+  }
+  return bounds.top + (bounds.bottom - bounds.top) / 2
+}
+
+function createFallbackDraggedBlockItem(input: {
+  draggedBounds: { bottom: number; top: number }
+  draggedItem: SidebarDragItem | null | undefined
+  groupRects: ReadonlyMap<string, PreparedSidebarGroupRect>
+}): PreparedSidebarBlockItem | null {
+  if (!input.draggedItem) return null
+  const groupId = input.draggedItem.id.startsWith('group:')
+    ? input.draggedItem.id.slice('group:'.length)
+    : null
+  const groupRect = groupId ? input.groupRects.get(groupId) ?? null : null
+  const rect = groupRect ?? preparedRectFromBounds(input.draggedBounds)
+  return {
+    id: input.draggedItem.id,
+    kind: input.draggedItem.kind,
+    orderMidpointY: groupRect
+      ? resolvePreparedBlockOrderMidpointY(input.draggedItem, groupRect)
+      : resolveFallbackDraggedBlockOrderMidpointY(input.draggedItem, input.draggedBounds),
+    orderSize: input.draggedItem.orderSize,
+    reverseReleaseMode: input.draggedItem.reverseReleaseMode,
+    rect,
+    tabIds: input.draggedItem.tabIds,
+  }
 }
 
 function readStableElementClientRect(element: HTMLElement): DOMRect {
@@ -282,7 +425,6 @@ type UseSidebarDragGeometryOptions = {
   tabGroups: readonly TabGroup[]
   tabs: readonly BrowserTab[]
   tabSlotEntries: readonly TabSlotEntry[]
-  tabSlots: readonly TabSlotView[]
   tornOutGroupId: string | null
   tornOutTabId: number | null
 }
@@ -299,7 +441,6 @@ export function useSidebarDragGeometry({
   tabGroups,
   tabs,
   tabSlotEntries,
-  tabSlots,
   tornOutGroupId,
   tornOutTabId,
 }: UseSidebarDragGeometryOptions) {
@@ -319,6 +460,7 @@ export function useSidebarDragGeometry({
   const preparedSidebarDragGeometryRef = useRef<PreparedSidebarDragGeometry<TabSlotEntry>>(
     emptyPreparedSidebarDragGeometry(),
   )
+  const stableSidebarBlockTargetItemsRef = useRef<PreparedSidebarBlockItem[] | null>(null)
   const preparedSidebarDragGeometryVersionRef = useRef(0)
   const sidebarPlacementSlotTableCacheRef = useRef<SidebarPlacementSlotTableCacheEntry | null>(null)
   const sidebarDragFrameGeometryRef = useRef<SidebarDragFrameGeometryCache>({
@@ -394,66 +536,71 @@ export function useSidebarDragGeometry({
     return rect
   }, [scheduleSidebarDragFrameGeometryClear])
 
+  const freezeSidebarBlockTargetGeometry = useCallback(() => {
+    stableSidebarBlockTargetItemsRef.current = preparedSidebarDragGeometryRef.current.blockItems.map((item) => ({
+      ...item,
+      orderMidpointY: item.orderMidpointY,
+      rect: { ...item.rect },
+      tabIds: [...item.tabIds],
+    }))
+  }, [])
+
+  const clearSidebarBlockTargetGeometry = useCallback(() => {
+    stableSidebarBlockTargetItemsRef.current = null
+  }, [])
+
   const buildSidebarDragItems = useCallback((): SidebarDragItem[] => {
     const visibleTabIdsForDrag = new Set(tabs.map((tab) => tab.tabId))
-    const groupByTabId = new Map<number, TabGroup>()
-    const pinnedGroupTabIds = new Set<number>()
-    for (const group of tabGroups) {
-      if (group.pinned) {
-        for (const tabId of group.tabIds) pinnedGroupTabIds.add(tabId)
-        continue
-      }
-      for (const tabId of group.tabIds) {
-        groupByTabId.set(tabId, group)
-      }
-    }
-    const visibleSlotLeafIds = (slot: TabSlotView) =>
+    const visibleSlotLeafIds = (slot: Pick<TabSlotEntry, 'leaves'>) =>
       slot.leaves
         .map((leaf) => leaf.tabId)
         .filter((tabId) => visibleTabIdsForDrag.has(tabId))
 
     const visitedGroupIds = new Set<string>()
     const items: SidebarDragItem[] = []
-    for (const slot of tabSlots) {
-      const primaryTabId = slot.leaves[0]?.tabId
-      if (primaryTabId === undefined) continue
-      if (!visibleTabIdsForDrag.has(primaryTabId)) continue
-      if (pinnedGroupTabIds.has(primaryTabId)) continue
-      const group = groupByTabId.get(primaryTabId)
-      if (group) {
-        if (visitedGroupIds.has(group.id)) continue
-        visitedGroupIds.add(group.id)
+    for (const slot of sidebarSlotsRef.current) {
+      if (slot.kind === 'group-title-slot') {
+        if (slot.group.pinned || visitedGroupIds.has(slot.group.id)) continue
+        visitedGroupIds.add(slot.group.id)
+        const fallbackGroupItemKind = sidebarOrderItemKindForGroup(slot.group)
         const liveGroupTabIds: number[] = []
         const seenGroupTabIds = new Set<number>()
-        for (const candidateSlot of tabSlots) {
-          const candidatePrimaryTabId = candidateSlot.leaves[0]?.tabId
-          if (candidatePrimaryTabId === undefined) continue
-          const candidateGroup = groupByTabId.get(candidatePrimaryTabId)
-          if (candidateGroup?.id !== group.id) continue
-          for (const tabId of visibleSlotLeafIds(candidateSlot)) {
+        for (const entry of slot.tabs) {
+          for (const tabId of visibleSlotLeafIds(entry)) {
             if (seenGroupTabIds.has(tabId)) continue
             seenGroupTabIds.add(tabId)
             liveGroupTabIds.push(tabId)
           }
         }
-        if (liveGroupTabIds.length > 0) {
+        if (liveGroupTabIds.length > 0 || fallbackGroupItemKind === 'empty-folder-group') {
+          const kind = liveGroupTabIds.length > 0 ? 'group' : fallbackGroupItemKind
+          const orderSize = liveGroupTabIds.length > 0 ? liveGroupTabIds.length : 1
           items.push({
-            id: `group:${group.id}`,
-            kind: 'group',
+            id: `group:${slot.group.id}`,
+            kind,
+            orderSize,
+            reverseReleaseMode: sidebarOrderItemReverseReleaseMode(kind),
             tabIds: liveGroupTabIds,
           })
         }
         continue
       }
+      if (slot.kind === 'group-tab-slot') continue
 
+      const primaryTabId = slot.entry.leaves[0]?.tabId
+      if (primaryTabId === undefined) continue
+      if (!visibleTabIdsForDrag.has(primaryTabId)) continue
+      const tabIds = visibleSlotLeafIds(slot.entry)
       items.push({
-        id: `slot:${slot.slotId}`,
+        id: `slot:${slot.entry.slotId}`,
         kind: 'tab-slot',
-        tabIds: visibleSlotLeafIds(slot),
+        orderSize: Math.max(1, tabIds.length),
+        reverseReleaseMode: sidebarOrderItemReverseReleaseMode('tab-slot'),
+        tabIds,
       })
     }
     return items
-  }, [tabGroups, tabSlots, tabs])
+  }, [tabs])
 
   const refreshSidebarDragGeometry = useCallback(() => {
     recordSidebarDragPerformanceCounter('domRectReads')
@@ -493,11 +640,14 @@ export function useSidebarDragGeometry({
     const pinnedGroupSlots = pinnedGroupSidebarSlotsRef.current
       .map((slot) => prepareSlot(missingPinnedGroupSlotKeys, slot))
       .filter((slot): slot is PreparedSidebarSlot<TabSlotEntry> => Boolean(slot))
-    const preparedGroupRects = buildPreparedGroupRects([...pinnedGroupSlots, ...normalSlots])
+    const preparedGroupRects = buildPreparedGroupRects(
+      [...pinnedGroupSlots, ...normalSlots],
+      sidebarGroupRowElementRefs.current,
+    )
     const blockItems: PreparedSidebarBlockItem[] = []
     const missingBlockItemIds: string[] = []
     for (const item of buildSidebarDragItems()) {
-      const rect = item.kind === 'group'
+      const rect: PreparedSidebarRect | PreparedSidebarGroupRect | null = isSidebarGroupOrderItemKind(item.kind)
         ? preparedGroupRects.get(item.id.slice('group:'.length)) ?? null
         : (() => {
             const element = sidebarItemElementRefs.current.get(item.id)
@@ -510,6 +660,9 @@ export function useSidebarDragGeometry({
       blockItems.push({
         id: item.id,
         kind: item.kind,
+        orderMidpointY: resolvePreparedBlockOrderMidpointY(item, rect),
+        orderSize: item.orderSize,
+        reverseReleaseMode: item.reverseReleaseMode,
         rect,
         tabIds: item.tabIds,
       })
@@ -696,7 +849,6 @@ export function useSidebarDragGeometry({
     sidebarWidth,
     tabGroups,
     tabSlotEntries,
-    tabSlots,
     tabs,
     tornOutGroupId,
     tornOutTabId,
@@ -1051,9 +1203,11 @@ export function useSidebarDragGeometry({
   const getSidebarDragItems = useCallback((): SidebarDragItem[] => {
     const preparedItems = preparedSidebarDragGeometryRef.current.blockItems
     if (preparedItems.length > 0) {
-      return preparedItems.map((item) => ({
+      return preparedItems.map((item): SidebarDragItem => ({
         id: item.id,
         kind: item.kind,
+        orderSize: item.orderSize,
+        reverseReleaseMode: item.reverseReleaseMode,
         tabIds: [...item.tabIds],
       }))
     }
@@ -1065,12 +1219,31 @@ export function useSidebarDragGeometry({
       draggedBounds: { bottom: number; top: number },
       draggedItemId: string,
       direction: 'down' | 'up',
-    ): number => {
-      const blockItems = preparedSidebarDragGeometryRef.current.blockItems
+      draggedItem?: SidebarDragItem | null,
+    ) => {
+      const preparedGeometry = preparedSidebarDragGeometryRef.current
+      const blockItems =
+        stableSidebarBlockTargetItemsRef.current ??
+        preparedGeometry.blockItems
+      const fallbackDraggedItem = blockItems.some((item) => item.id === draggedItemId)
+        ? null
+        : createFallbackDraggedBlockItem({
+            draggedBounds,
+            draggedItem,
+            groupRects: preparedGeometry.groupRects,
+          })
       const targetIndex = resolvePreparedSidebarBlockTargetIndex({
         blockItems,
         direction,
         draggedBounds,
+        fallbackDraggedItem,
+        draggedItemId,
+      })
+      const dragComparison = resolvePreparedSidebarBlockDragComparison({
+        blockItems,
+        direction,
+        draggedBounds,
+        fallbackDraggedItem,
         draggedItemId,
       })
       if (isSidebarDragDebugEnabled()) {
@@ -1081,27 +1254,42 @@ export function useSidebarDragGeometry({
             blockItems,
             direction,
             draggedBounds,
+            fallbackDraggedItem,
             draggedItemId,
           }),
           direction,
           draggedBounds,
+          draggedComparisonY: dragComparison.draggedComparisonY,
+          draggedLeadingEdgeY: dragComparison.draggedLeadingEdgeY,
+          draggedOrderMidpointY: dragComparison.draggedOrderMidpointY,
+          draggedUsesOrderMidpoint: dragComparison.draggedUsesOrderMidpoint,
           draggedItemId,
           targetIndex,
+          targetGeometrySource: stableSidebarBlockTargetItemsRef.current ? 'stable' : 'live',
+          usedFallbackDraggedItem: Boolean(fallbackDraggedItem),
           version: preparedSidebarDragGeometryVersionRef.current,
         })
       }
-      return targetIndex
+      return {
+        draggedComparisonClientY: dragComparison.draggedComparisonY,
+        draggedLeadingEdgeClientY: dragComparison.draggedLeadingEdgeY,
+        draggedOrderMidpointClientY: dragComparison.draggedOrderMidpointY,
+        draggedUsesOrderMidpoint: dragComparison.draggedUsesOrderMidpoint,
+        targetIndex,
+      }
     },
     [],
   )
 
   return {
+    clearSidebarBlockTargetGeometry,
     computeSidebarBlockTargetIndex,
     computePinnedGroupPlacementSlot,
     computePinnedGroupSlotDropTarget,
     computeSidebarPlacementSlot,
     computeSidebarSlotDropTarget,
     findCollapsedGroupTitleAtPointer,
+    freezeSidebarBlockTargetGeometry,
     getSidebarDragItems,
     readDragPreviewTargetScreenRect,
     readDraggedTabSlotScreenRect,

@@ -12,3 +12,11 @@ test('local Electron dev launches disable the Blink shape cache DCHECK path', ()
   assert.match(MAIN_PROCESS_SOURCE, /ExtendedShapeCache/)
   assert.match(MAIN_PROCESS_SOURCE, /app\.isPackaged/)
 })
+
+test('dev Electron launches suppress Electron security warnings in page consoles', () => {
+  assert.match(MAIN_PROCESS_SOURCE, /configureDevElectronSecurityWarningNoise/)
+  assert.match(MAIN_PROCESS_SOURCE, /ELECTRON_DISABLE_SECURITY_WARNINGS/)
+  assert.match(MAIN_PROCESS_SOURCE, /ELECTRON_ENABLE_SECURITY_WARNINGS/)
+  assert.match(MAIN_PROCESS_SOURCE, /process\.env\.ELECTRON_DISABLE_SECURITY_WARNINGS \|\|= 'true'/)
+  assert.match(MAIN_PROCESS_SOURCE, /app\.isPackaged/)
+})

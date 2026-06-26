@@ -12,6 +12,7 @@ import {
   getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
+import { buildTabHoverCardPreviewItems } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
 import { sidebarRenderRowKey } from '@renderer/features/tabs/lib/sidebar-layout-model'
 import { resolveSidebarCloseTabId } from '@renderer/features/tabs/lib/sidebar-tab-groups'
 import {
@@ -48,13 +49,10 @@ export function TabsSidebarUngroupedTabRow({
   const tabGroup = null
   const favicon = tab.favicons[0] || ''
   const splitPreviewItems = isSplitGroup
-    ? slotLeaves.map((leaf) => {
-        const childTab = state.tabById.get(leaf.tabId)
-        return {
-          title: getBrowserTabChromeTitle(childTab),
-          url: childTab?.url || '',
-        }
-      })
+    ? buildTabHoverCardPreviewItems(
+        slotLeaves.map((leaf) => state.tabById.get(leaf.tabId)),
+        { includeDefaultRows: true },
+      )
     : undefined
   const visibleActiveState = getTabSlotVisibleActiveState(slotLeaves, state)
   const isActive = isTabSlotEntryVisiblyActive(slotLeaves, state)
@@ -84,7 +82,9 @@ export function TabsSidebarUngroupedTabRow({
       data-torn-out={isTornOut ? 'true' : 'false'}
     >
       <div
-        ref={(element) => refs.setTabElementRef(tab.tabId, element)}
+        ref={(element) => {
+          if (!isSplitGroup) refs.setTabElementRef(tab.tabId, element)
+        }}
         role="button"
         tabIndex={0}
         className="tabs-sidebar__tab"
@@ -125,9 +125,12 @@ export function TabsSidebarUngroupedTabRow({
             onCommitSplitTabTitleEdit={actions.commitEditingTabTitle}
             onRenameSplitTab={actions.renameTab}
             onSelectSplitTab={(tabId, cellId) => actions.selectTab(tabId, { focusedCellId: cellId })}
+            onSplitTabElementRef={refs.setTabElementRef}
             onToggleSplitTabMuted={(tabId, muted) => actions.toggleTabMuted(tabId, muted)}
             onSplitTabPointerDown={(tabId, cellId, event) => {
               dragHandlers.ungroupedTabPointerDown(event, item.entry, {
+                draggedTabIds: [tabId],
+                dragTabId: tabId,
                 selectTab: {
                   tabId,
                   options: { focusedCellId: cellId },

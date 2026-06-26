@@ -5,11 +5,15 @@ import {
   useChatHostActions,
   useChatHostState,
 } from '@renderer/features/chat/host/browser-shell-chat-host'
-import { deriveChatTabDisplayMetadata } from '@renderer/features/tabs/lib/chat-tab-display-title'
+import {
+  deriveChatTabDisplayMetadata,
+  deriveProjectGitDiffTabDisplayMetadata,
+} from '@renderer/features/tabs/lib/chat-tab-display-title'
 import { deriveTerminalTabDisplayMetadataForTab } from '@renderer/features/tabs/lib/terminal-tab-display-title'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import { resolveProfileColor } from '@shared/profiles/palette'
 import { useAppearance } from '@renderer/shared/hooks/use-appearance'
+import { useProjectGitDiffTabStatsSnapshot } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import type { useContentViewRuntime } from './use-contentview-runtime'
 
 type ContentViewRuntime = ReturnType<typeof useContentViewRuntime>
@@ -18,10 +22,12 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
   const {
     conversationsByScopeId,
     conversationFaviconStatusById,
+    conversationHoverPreviewTextById,
     conversationHistoryByScopeId,
     projectsById,
   } = useChatHostState()
   const { setConversationFaviconStatus } = useChatHostActions()
+  const diffStatsByTabId = useProjectGitDiffTabStatsSnapshot()
   const { tabs } = runtime.browser
   const { setTabDisplayMetadata } = runtime
   const currentProfile = useCurrentProfile()
@@ -49,10 +55,14 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
         deriveChatTabDisplayMetadata(tab.url, {
           conversationsByScopeId,
           conversationFaviconStatusById,
+          conversationHoverPreviewTextById,
           conversationHistoryByScopeId,
           faviconBadgeColor,
           faviconTheme: effectiveTheme,
           projectsById,
+        }) ??
+        deriveProjectGitDiffTabDisplayMetadata(tab.url, tab.tabId, {
+          diffStatsByTabId,
         })
       setTabDisplayMetadata(
         tab.tabId,
@@ -61,8 +71,10 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
     }
   }, [
     conversationFaviconStatusById,
+    conversationHoverPreviewTextById,
     conversationHistoryByScopeId,
     conversationsByScopeId,
+    diffStatsByTabId,
     effectiveTheme,
     faviconBadgeColor,
     projectsById,

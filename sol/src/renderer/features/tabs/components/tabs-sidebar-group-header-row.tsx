@@ -50,7 +50,15 @@ export function TabsSidebarGroupHeaderRow({
   const groupIsHovered =
     state.hoveredGroupId === item.group.id ||
     item.group.tabIds.some((tabId) => state.popoverPreviewTabId === tabId)
-  const visibleGroupTabRowCount = item.group.collapsed ? 0 : item.tabs.length
+  const hasProjectMetadata = typeof item.group.projectId === 'string' && item.group.projectId.length > 0
+  const isWorktreeProjectGroup = hasProjectMetadata && item.group.workspaceKind === 'worktree'
+  const showsEmptyProjectFolderPlaceholder =
+    hasProjectMetadata && !item.group.collapsed && item.group.tabIds.length === 0
+  const visibleGroupTabRowCount = item.group.collapsed
+    ? 0
+    : showsEmptyProjectFolderPlaceholder
+      ? 1
+      : item.tabs.length
   const groupBackgroundHeight =
     SIDEBAR_LAYOUT_METRICS.groupedHeight +
     visibleGroupTabRowCount *
@@ -60,8 +68,6 @@ export function TabsSidebarGroupHeaderRow({
   const backgroundSuppressedGroupId = resolveSidebarPendingGroupDropSuppressedGroupId(state.pendingGroupDrop)
   const groupHasPendingDrop = pendingDropVisualGroupId === item.group.id
   const groupBackgroundIsSuppressed = backgroundSuppressedGroupId === item.group.id
-  const hasProjectMetadata = typeof item.group.projectId === 'string' && item.group.projectId.length > 0
-  const isWorktreeProjectGroup = hasProjectMetadata && item.group.workspaceKind === 'worktree'
   const isDraggingTabFromGroup =
     state.draggingTabId !== null && item.group.tabIds.includes(state.draggingTabId)
   const headerDataActive =

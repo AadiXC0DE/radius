@@ -298,9 +298,17 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
     ],
   })
 
+  const browserHistoryMenuItems = shortcutMenuItems('history')
+  const chatHistoryMenuItems = buildChatHistoryMenuItems(deps)
   template.push({
     label: 'History',
-    submenu: buildChatHistoryMenuItems(deps),
+    submenu: [
+      ...browserHistoryMenuItems,
+      ...(browserHistoryMenuItems.length > 0 && chatHistoryMenuItems.length > 0
+        ? [{ type: 'separator' as const }]
+        : []),
+      ...chatHistoryMenuItems,
+    ],
   })
 
   if (showDevMenu) {

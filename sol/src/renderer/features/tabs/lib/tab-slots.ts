@@ -276,6 +276,40 @@ export function splitFocusedCellWithTab(
   }
 }
 
+export function splitTabWithAnchorTab(
+  state: TabSlotsState,
+  tabId: number,
+  anchorTabId: number,
+  direction: SplitDirection = 'right',
+): TabSlotsState {
+  if (tabId === anchorTabId) return state
+
+  const anchorSlot = findSlotContainingTab(state, anchorTabId)
+  const anchorLeaf = anchorSlot ? findLeafByTabId(anchorSlot.root, anchorTabId) : null
+  if (!anchorSlot || !anchorLeaf) return state
+
+  const existingSlot = findSlotContainingTab(state, tabId)
+  const existingLeaf = existingSlot ? findLeafByTabId(existingSlot.root, tabId) : null
+  const stateWithoutTab = existingSlot
+    ? removeTabFromSlots(state, tabId, { closeEmptyWindow: false }).state
+    : state
+  const nextAnchorSlot = findSlotById(stateWithoutTab, anchorSlot.id)
+  if (!nextAnchorSlot) return stateWithoutTab
+
+  const newLeaf = existingLeaf ?? createLeaf(tabId)
+  const split = splitLeafInNode(nextAnchorSlot.root, anchorLeaf.id, newLeaf, direction)
+  if (!split.changed) return stateWithoutTab
+
+  return {
+    ...stateWithoutTab,
+    slots: stateWithoutTab.slots.map((slot) =>
+      slot.id === nextAnchorSlot.id ? { ...slot, root: split.node } : slot,
+    ),
+    activeSlotId: nextAnchorSlot.id,
+    focusedCellId: newLeaf.id,
+  }
+}
+
 export function setActiveCell(state: TabSlotsState, cellId: string): TabSlotsState {
   const slot = findSlotContainingCell(state, cellId)
   if (!slot) return state

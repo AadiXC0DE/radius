@@ -11,7 +11,7 @@
 import * as React from 'react';
 import clsx from 'clsx';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowUpRight, Box, FileDiff, ChevronRight } from 'lucide-react';
+import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-react';
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
@@ -64,6 +64,7 @@ const STICKY_TRANSCRIPT_MASK_BOTTOM_OVERHANG = 2;
 const EMPTY_MODEL_CHANGE_EVENTS = [];
 const MIN_RENDER_WINDOW_TURN_GROUPS = 1;
 const OFFSCREEN_TURN_GROUP_INTRINSIC_SIZE = 'auto 28rem';
+const OFFSCREEN_TURN_GROUP_FALLBACK_HEIGHT_PX = 448;
 const MIN_MEASURED_TURN_GROUP_HEIGHT_PX = 1;
 const MIN_DEFERRED_AGENT_TAIL_TURN_GROUPS = 1;
 const DEFAULT_DEFERRED_AGENT_BATCH_SIZE = 4;
@@ -656,11 +657,15 @@ function collectFileChanges(items) {
 function pluralFiles(count) {
     return `${count} ${count === 1 ? 'file' : 'files'}`;
 }
+const FILE_CHANGE_SUMMARY_VISIBLE_LIMIT = 3;
+const FILE_CHANGE_SUMMARY_EXPAND_TRANSITION = { duration: 0.15, ease: 'easeOut' };
 const FileDeltaText = ({ additions = 0, deletions = 0 }) => (<span className="inline-flex shrink-0 items-center gap-1 font-normal tabular-nums">
     <span className="text-emerald-600 dark:text-emerald-400">+{additions}</span>
     <span className="text-red-500 dark:text-red-400">-{deletions}</span>
   </span>);
 const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabled = false }) => {
+    const [isFileListExpanded, setIsFileListExpanded] = React.useState(false);
+    const overflowListId = React.useId();
     const additions = React.useMemo(() => files.reduce((total, file) => total + file.additions, 0), [files]);
     const deletions = React.useMemo(() => files.reduce((total, file) => total + file.deletions, 0), [files]);
     const reviewDisabled = actionsDisabled || !onReviewFileChanges;
@@ -722,6 +727,20 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
     if (files.length === 0)
         return null;
     const totalLabel = `Edited ${pluralFiles(files.length)}`;
+    const visibleFiles = files.slice(0, FILE_CHANGE_SUMMARY_VISIBLE_LIMIT);
+    const overflowFiles = files.slice(FILE_CHANGE_SUMMARY_VISIBLE_LIMIT);
+    const hiddenFileCount = overflowFiles.length;
+    const hasOverflowFiles = hiddenFileCount > 0;
+    const renderFileRow = (file, showDivider) => (<div key={file.path} className={clsx(showDivider && 'border-b border-neutral-200 dark:border-neutral-800')}>
+      <button type="button" data-streaming-style-part="files-changed-row" className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-default disabled:hover:bg-transparent dark:text-neutral-100 dark:hover:bg-white/5" disabled={reviewDisabled} onClick={() => handleReviewFile(file)} aria-label={`Review changes in ${file.path}`}>
+        <span data-streaming-style-part="files-changed-file" className="min-w-0 truncate">
+          {file.path}
+        </span>
+        <FileDeltaText additions={file.additions} deletions={file.deletions}/>
+      </button>
+    </div>);
+    const moreFilesLabel = `Show ${hiddenFileCount} more ${hiddenFileCount === 1 ? 'file' : 'files'}`;
+    const toggleLabel = isFileListExpanded ? 'Collapse files' : moreFilesLabel;
     return (<div data-streaming-style-part="files-changed-summary" className="overflow-hidden rounded-lg border border-neutral-200 bg-white text-sm leading-5 text-neutral-900 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100">
       <div data-streaming-style-part="files-changed-summary-header" className="group/files-changed-header flex min-h-14 cursor-default select-none items-center justify-between gap-3 border-b border-neutral-200 px-3 py-2 transition-colors hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-white/5">
         <button type="button" data-streaming-style-part="files-changed-summary-trigger" className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-none bg-transparent p-0 text-left text-current disabled:cursor-default" disabled={reviewDisabled} onClick={handleReview} aria-label="Review file changes">
@@ -753,14 +772,18 @@ const FileChangesSummaryCard = ({ run, files, onReviewFileChanges, actionsDisabl
       </div>
 
       <div>
-        {files.map((file) => (<div key={file.path} className="border-b border-neutral-200 last:border-b-0 dark:border-neutral-800">
-            <button type="button" data-streaming-style-part="files-changed-row" className="flex min-h-9 w-full min-w-0 items-center justify-between gap-3 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-default disabled:hover:bg-transparent dark:text-neutral-100 dark:hover:bg-white/5" disabled={reviewDisabled} onClick={() => handleReviewFile(file)} aria-label={`Review changes in ${file.path}`}>
-              <span data-streaming-style-part="files-changed-file" className="min-w-0 truncate">
-                {file.path}
+        {visibleFiles.map((file, index) => (renderFileRow(file, hasOverflowFiles || index < visibleFiles.length - 1)))}
+        {isFileListExpanded && hasOverflowFiles ? (<motion.div id={overflowListId} data-streaming-style-part="files-changed-overflow" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} transition={FILE_CHANGE_SUMMARY_EXPAND_TRANSITION} style={{ overflow: 'hidden' }}>
+            {overflowFiles.map((file) => renderFileRow(file, true))}
+          </motion.div>) : null}
+        {hasOverflowFiles ? (<div>
+            <button type="button" data-streaming-style-part="files-changed-more-toggle" aria-expanded={isFileListExpanded} aria-controls={isFileListExpanded ? overflowListId : undefined} className="flex min-h-9 w-full min-w-0 items-center gap-2 border-none bg-transparent px-3 text-left text-sm leading-5 text-neutral-600 transition-colors hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-300 dark:text-neutral-300 dark:hover:bg-white/5 dark:focus-visible:ring-neutral-700" onClick={() => setIsFileListExpanded((previous) => !previous)}>
+              <span className="min-w-0 truncate">
+                {toggleLabel}
               </span>
-              <FileDeltaText additions={file.additions} deletions={file.deletions}/>
+              <ChevronDown className={clsx('size-4 shrink-0 opacity-70 transition-transform duration-150', isFileListExpanded && 'rotate-180')} strokeWidth={1.8} aria-hidden="true"/>
             </button>
-          </div>))}
+          </div>) : null}
       </div>
     </div>);
 };
@@ -1126,8 +1149,31 @@ function resolveTurnGroupIntrinsicSize(measuredHeight) {
     }
     return OFFSCREEN_TURN_GROUP_INTRINSIC_SIZE;
 }
+/**
+ * When a turn body is replaced by a suspended placeholder we must keep the turn
+ * group occupying the same vertical space it had with real content, otherwise
+ * the transcript collapses, the browser clamps `scrollTop`, and the saved scroll
+ * anchor is corrupted on the next visibility flip.
+ *
+ * `containIntrinsicSize` (from `containOffscreen`) only reserves height while the
+ * element is *off-screen*; `content-visibility: auto` lays the element out
+ * normally once it is at/near the viewport — which is precisely where the user's
+ * anchor sits. A real `min-height` reserves the measured height on-screen too, so
+ * suspending is height-stable regardless of scroll position.
+ */
+function resolveSuspendedReservedHeight(measuredHeight) {
+    if (measuredHeight !== undefined &&
+        Number.isFinite(measuredHeight) &&
+        measuredHeight >= MIN_MEASURED_TURN_GROUP_HEIGHT_PX) {
+        return Math.ceil(measuredHeight);
+    }
+    return undefined;
+}
 function measureTurnGroupElementHeight(element) {
     return Math.max(element.offsetHeight, element.getBoundingClientRect().height);
+}
+function shouldContainOffscreenTurnGroup(isLastGroup, stickyUserMessage, measuredIntrinsicHeight) {
+    return !isLastGroup && !stickyUserMessage && measuredIntrinsicHeight !== undefined;
 }
 function buildTurnGroupStyle(minHeight, containOffscreen, measuredIntrinsicHeight) {
     if (!minHeight && !containOffscreen)
@@ -1175,8 +1221,17 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
             return null;
         return formatTranscriptTime(maxTimestampMs(getAgentRunLatestTimestampMs(group.agentItem.entry), getUserEntrySentAtMs(group.userEntry)));
     }, [group.agentItem, group.userEntry]);
-    const containOffscreen = !isLastGroup && !stickyUserMessage;
-    const turnGroupStyle = React.useMemo(() => buildTurnGroupStyle(minHeight, containOffscreen, measuredIntrinsicHeight), [containOffscreen, measuredIntrinsicHeight, minHeight]);
+    const containOffscreen = shouldContainOffscreenTurnGroup(isLastGroup, stickyUserMessage, measuredIntrinsicHeight);
+    // A placeholder body (suspended/deferred) does not reflect the turn's real
+    // height, so it must never overwrite the measured height the layout relies on.
+    const isAgentContentPlaceheld = agentContentPlaceholderKind !== null;
+    const suspendedReservedHeight = agentContentPlaceholderKind === 'suspended'
+        ? resolveSuspendedReservedHeight(measuredIntrinsicHeight)
+        : undefined;
+    const effectiveMinHeight = suspendedReservedHeight !== undefined
+        ? Math.max(minHeight ?? 0, suspendedReservedHeight)
+        : minHeight;
+    const turnGroupStyle = React.useMemo(() => buildTurnGroupStyle(effectiveMinHeight, containOffscreen, measuredIntrinsicHeight), [containOffscreen, effectiveMinHeight, measuredIntrinsicHeight]);
     const reportTurnGroupHeight = React.useCallback((element) => {
         const measuredHeight = measureTurnGroupElementHeight(element);
         if (measuredHeight >= MIN_MEASURED_TURN_GROUP_HEIGHT_PX) {
@@ -1185,12 +1240,12 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
     }, [group.userEntry.key, onTurnGroupMeasuredHeightChange]);
     const setTurnGroupElement = React.useCallback((element) => {
         turnGroupRef.current = element;
-        if (element && !containOffscreen) {
+        if (element && !containOffscreen && !isAgentContentPlaceheld) {
             reportTurnGroupHeight(element);
         }
-    }, [containOffscreen, reportTurnGroupHeight]);
+    }, [containOffscreen, isAgentContentPlaceheld, reportTurnGroupHeight]);
     React.useLayoutEffect(() => {
-        if (containOffscreen)
+        if (containOffscreen || isAgentContentPlaceheld)
             return undefined;
         const element = turnGroupRef.current;
         if (!element)
@@ -1203,6 +1258,7 @@ function TurnGroupContent({ group, index, editingIndex, undoBaseline, minHeight,
         return () => resizeObserver.disconnect();
     }, [
         containOffscreen,
+        isAgentContentPlaceheld,
         reportTurnGroupHeight,
     ]);
     React.useLayoutEffect(() => {
@@ -1294,6 +1350,73 @@ function isAtBottom(container) {
     const threshold = 50;
     return container.scrollHeight - container.scrollTop - container.clientHeight <= threshold;
 }
+function getTurnGroupKeyFromElement(element) {
+    const messageKey = element.dataset.messageKey;
+    return messageKey?.startsWith('user-') ? messageKey.slice('user-'.length) : null;
+}
+function getTurnGroupElementTop(container, element) {
+    const containerRect = container.getBoundingClientRect();
+    const elementRect = element.getBoundingClientRect();
+    return elementRect.top - containerRect.top + container.scrollTop;
+}
+function readTranscriptScrollAnchor(container) {
+    if (isAtBottom(container))
+        return { kind: 'bottom' };
+    const containerRect = container.getBoundingClientRect();
+    let closestBeforeViewport = null;
+    for (const element of container.querySelectorAll('[data-chat-turn-group="true"]')) {
+        const key = getTurnGroupKeyFromElement(element);
+        if (!key)
+            continue;
+        const elementRect = element.getBoundingClientRect();
+        if (elementRect.bottom < containerRect.top) {
+            closestBeforeViewport = {
+                key,
+                top: elementRect.top,
+            };
+            continue;
+        }
+        return {
+            kind: 'turn',
+            key,
+            offsetTop: elementRect.top - containerRect.top,
+        };
+    }
+    return closestBeforeViewport
+        ? {
+            kind: 'turn',
+            key: closestBeforeViewport.key,
+            offsetTop: closestBeforeViewport.top - containerRect.top,
+        }
+        : null;
+}
+function restoreTranscriptScrollAnchor(container, anchor) {
+    if (anchor.kind === 'bottom') {
+        container.scrollTop = container.scrollHeight;
+        return true;
+    }
+    const selectorKey = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(`user-${anchor.key}`)
+        : `user-${anchor.key}`.replace(/"/g, '\\"');
+    const element = container.querySelector(`[data-message-key="${selectorKey}"]`);
+    if (!element) {
+        return false;
+    }
+    container.scrollTop = getTurnGroupElementTop(container, element) - anchor.offsetTop;
+    return true;
+}
+function shouldRestoreTranscriptLayoutContinuity(previous, next) {
+    if (!previous || next.renderWindowTurnCount !== null)
+        return false;
+    return previous.renderWindowTurnCount !== next.renderWindowTurnCount ||
+        previous.hiddenDeferredAgentCount !== next.hiddenDeferredAgentCount ||
+        previous.agentContentSuspended !== next.agentContentSuspended;
+}
+function captureTranscriptScrollAnchor(container, anchorRef, shouldAutoScrollRef) {
+    const anchor = readTranscriptScrollAnchor(container);
+    anchorRef.current = anchor;
+    shouldAutoScrollRef.current = anchor?.kind === 'bottom';
+}
 // ----------------------------------------------------------------------------
 // Main component
 // ----------------------------------------------------------------------------
@@ -1309,6 +1432,9 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const scrollInitializedRef = React.useRef(false);
     const lastRefreshKeyRef = React.useRef(refreshKey);
     const pinnedScrollTopRef = React.useRef(null);
+    const transcriptScrollAnchorRef = React.useRef(null);
+    const renderWindowTurnCountRef = React.useRef(null);
+    const previousLayoutContinuityStateRef = React.useRef(null);
     const [lastGroupState, setLastGroupState] = React.useState({
         minHeight: 0,
         seq: 0,
@@ -1319,7 +1445,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         left: 0,
         right: 0,
     });
-    const [, bumpTurnGroupMeasuredHeightVersion] = React.useState(0);
+    const [turnGroupMeasuredHeightVersion, bumpTurnGroupMeasuredHeightVersion] = React.useState(0);
     const [undoBaseline, setUndoBaseline] = React.useState(null);
     React.useEffect(() => {
         if (visualStyle !== 'inline-start' || !stickyUserMessage)
@@ -1368,13 +1494,34 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             }
         },
     }), []);
-    const renderWindowTurnCount = React.useMemo(() => resolveRenderWindowTurnCount(renderWindow), [renderWindow]);
-    const { groupedUserMessageEntries, groupedAgentRunEntries, hiddenTurnGroupCount, } = React.useMemo(() => {
+    const requestedRenderWindowTurnCount = React.useMemo(() => resolveRenderWindowTurnCount(renderWindow), [renderWindow]);
+    const [renderWindowAnchorCaptured, setRenderWindowAnchorCaptured] = React.useState(() => requestedRenderWindowTurnCount !== null);
+    const renderWindowTurnCount = requestedRenderWindowTurnCount !== null && renderWindowAnchorCaptured
+        ? requestedRenderWindowTurnCount
+        : null;
+    renderWindowTurnCountRef.current = renderWindowTurnCount;
+    React.useLayoutEffect(() => {
+        if (requestedRenderWindowTurnCount === null) {
+            if (renderWindowAnchorCaptured)
+                setRenderWindowAnchorCaptured(false);
+            return;
+        }
+        if (renderWindowAnchorCaptured)
+            return;
+        const container = scrollContainerRef.current;
+        if (container) {
+            captureTranscriptScrollAnchor(container, transcriptScrollAnchorRef, shouldAutoScrollRef);
+            prevScrollTopRef.current = container.scrollTop;
+        }
+        setRenderWindowAnchorCaptured(true);
+    }, [renderWindowAnchorCaptured, requestedRenderWindowTurnCount]);
+    const { groupedUserMessageEntries, groupedAgentRunEntries, hiddenTurnGroupCount, hiddenTurnGroupKeys, } = React.useMemo(() => {
         if (renderWindowTurnCount === null) {
             return {
                 groupedUserMessageEntries: userMessageEntries,
                 groupedAgentRunEntries: agentRunEntries,
                 hiddenTurnGroupCount: 0,
+                hiddenTurnGroupKeys: [],
             };
         }
         const topLevelUserEntries = userMessageEntries.filter((entry) => !isSteeringTranscriptUserEntry(entry));
@@ -1383,16 +1530,36 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                 groupedUserMessageEntries: userMessageEntries,
                 groupedAgentRunEntries: agentRunEntries,
                 hiddenTurnGroupCount: 0,
+                hiddenTurnGroupKeys: [],
             };
         }
-        const renderedTopLevelEntries = topLevelUserEntries.slice(topLevelUserEntries.length - renderWindowTurnCount);
+        const tailStartIndex = Math.max(0, topLevelUserEntries.length - renderWindowTurnCount);
+        const anchor = transcriptScrollAnchorRef.current;
+        const anchorIndex = anchor?.kind === 'turn'
+            ? topLevelUserEntries.findIndex((entry) => entry.key === anchor.key)
+            : -1;
+        const renderStartIndex = anchorIndex >= 0
+            ? Math.min(anchorIndex, tailStartIndex)
+            : tailStartIndex;
+        const hiddenTopLevelEntries = topLevelUserEntries.slice(0, renderStartIndex);
+        const renderedTopLevelEntries = topLevelUserEntries.slice(renderStartIndex);
         const renderedTurnIndexes = new Set(renderedTopLevelEntries.map((entry) => entry.turnIndex));
         return {
             groupedUserMessageEntries: userMessageEntries.filter((entry) => renderedTurnIndexes.has(entry.turnIndex)),
             groupedAgentRunEntries: agentRunEntries.filter((entry) => renderedTurnIndexes.has(entry.turnIndex)),
             hiddenTurnGroupCount: topLevelUserEntries.length - renderedTopLevelEntries.length,
+            hiddenTurnGroupKeys: hiddenTopLevelEntries.map((entry) => entry.key),
         };
     }, [agentRunEntries, renderWindowTurnCount, userMessageEntries]);
+    const renderWindowSpacerHeight = React.useMemo(() => {
+        void turnGroupMeasuredHeightVersion;
+        if (hiddenTurnGroupKeys.length === 0)
+            return 0;
+        const heightByUserKey = turnGroupMeasuredHeightByUserKeyRef.current;
+        return hiddenTurnGroupKeys.reduce((total, key) => {
+            return total + (heightByUserKey.get(key) ?? OFFSCREEN_TURN_GROUP_FALLBACK_HEIGHT_PX);
+        }, 0);
+    }, [hiddenTurnGroupKeys, turnGroupMeasuredHeightVersion]);
     // ----- Build combined sorted items and turn groups -----
     const allItems = React.useMemo(() => {
         const topLevelUserEntries = groupedUserMessageEntries.filter((entry) => !isSteeringTranscriptUserEntry(entry));
@@ -1576,11 +1743,17 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         if (currentScrollTop < prevScrollTop) {
             shouldAutoScrollRef.current = false;
             pinnedScrollTopRef.current = null;
+            if (renderWindowTurnCountRef.current === null) {
+                captureTranscriptScrollAnchor(container, transcriptScrollAnchorRef, shouldAutoScrollRef);
+            }
             return;
         }
         if (isAutoScrollingRef.current)
             return;
         shouldAutoScrollRef.current = isAtBottom(container);
+        if (renderWindowTurnCountRef.current === null) {
+            captureTranscriptScrollAnchor(container, transcriptScrollAnchorRef, shouldAutoScrollRef);
+        }
     }, []);
     const hasScrollContent = allItems.length > 0;
     React.useEffect(() => {
@@ -1609,6 +1782,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         scrollInitializedRef.current = true;
         container.scrollTop = container.scrollHeight;
         shouldAutoScrollRef.current = true;
+        transcriptScrollAnchorRef.current = { kind: 'bottom' };
         const observer = new MutationObserver((mutations) => {
             if (!shouldAutoScrollRef.current)
                 return;
@@ -1621,6 +1795,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                         return;
                     isAutoScrollingRef.current = true;
                     container.scrollTop = container.scrollHeight;
+                    transcriptScrollAnchorRef.current = { kind: 'bottom' };
                     requestAnimationFrame(() => {
                         isAutoScrollingRef.current = false;
                     });
@@ -1630,6 +1805,29 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         observer.observe(container, { childList: true, subtree: true });
         return () => observer.disconnect();
     }, [scrollToBottomOnMount, refreshKey]);
+    React.useLayoutEffect(() => {
+        const container = scrollContainerRef.current;
+        if (!container)
+            return;
+        const nextContinuityState = {
+            renderWindowTurnCount,
+            hiddenDeferredAgentCount,
+            agentContentSuspended: Boolean(suspendAgentContent),
+        };
+        const previousContinuityState = previousLayoutContinuityStateRef.current;
+        previousLayoutContinuityStateRef.current = nextContinuityState;
+        if (shouldRestoreTranscriptLayoutContinuity(previousContinuityState, nextContinuityState)) {
+            const anchor = transcriptScrollAnchorRef.current;
+            if (anchor && restoreTranscriptScrollAnchor(container, anchor)) {
+                prevScrollTopRef.current = container.scrollTop;
+                shouldAutoScrollRef.current = anchor.kind === 'bottom';
+                return;
+            }
+        }
+        if (renderWindowTurnCount === null && transcriptScrollAnchorRef.current === null && container.scrollTop > 0) {
+            transcriptScrollAnchorRef.current = readTranscriptScrollAnchor(container);
+        }
+    }, [hiddenDeferredAgentCount, renderWindowTurnCount, renderedTurnGroups, suspendAgentContent]);
     // ----- Scroll: pin new user message at top, fill below -----
     const pendingScrollToUserMsgRef = React.useRef(null);
     const isPinningRef = React.useRef(false);
@@ -1821,8 +2019,14 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                     <div className={visualStyle === 'inline-start'
                 ? 'mx-auto w-full max-w-3xl'
                 : 'px-1 -mr-2 w-[calc(100%+8px)]'}>
-                      {hiddenTurnGroupCount > 0 ? (<div data-chat-transcript-render-window="true" data-chat-transcript-hidden-turn-group-count={hiddenTurnGroupCount} className={clsx(visualStyle === 'inline-start' ? 'px-2 py-3' : 'px-2 py-2', 'text-xs leading-5 text-neutral-400 dark:text-neutral-500')}>
-                          {renderWindow?.label ?? `${hiddenTurnGroupCount} older turns not mounted while this chat is in the background.`}
+                      {hiddenTurnGroupCount > 0 ? (<div data-chat-transcript-render-window="true" data-chat-transcript-hidden-turn-group-count={hiddenTurnGroupCount} data-chat-transcript-render-window-spacer-height={renderWindowSpacerHeight || undefined} className={clsx(renderWindowSpacerHeight > 0 && 'relative shrink-0 overflow-hidden', renderWindowSpacerHeight <= 0 && (visualStyle === 'inline-start' ? 'px-2 py-3' : 'px-2 py-2'), 'text-xs leading-5 text-neutral-400 dark:text-neutral-500')} style={renderWindowSpacerHeight > 0
+                    ? { height: renderWindowSpacerHeight }
+                    : undefined}>
+                          <div className={clsx(renderWindowSpacerHeight > 0 && 'absolute left-0 right-0 top-0', renderWindowSpacerHeight > 0
+                    ? (visualStyle === 'inline-start' ? 'px-2 py-3' : 'px-2 py-2')
+                    : undefined)}>
+                            {renderWindow?.label ?? `${hiddenTurnGroupCount} older turns not mounted while this chat is in the background.`}
+                          </div>
                         </div>) : null}
                       {renderedTurnGroups.map((group, renderedIndex) => {
                 const index = hiddenTurnGroupCount + renderedIndex;

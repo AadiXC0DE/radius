@@ -69,9 +69,16 @@ NSImage* ImageFromDataUri(NSString* dataUri) {
   if (comma.location == NSNotFound) {
     return nil;
   }
-  NSString* base64 = [dataUri substringFromIndex:NSMaxRange(comma)];
-  NSData* data = [[NSData alloc] initWithBase64EncodedString:base64
-                                                     options:NSDataBase64DecodingIgnoreUnknownCharacters];
+  NSString* metadata = [[dataUri substringToIndex:comma.location] lowercaseString];
+  NSString* payload = [dataUri substringFromIndex:NSMaxRange(comma)];
+  NSData* data = nil;
+  if ([metadata containsString:@";base64"]) {
+    data = [[NSData alloc] initWithBase64EncodedString:payload
+                                               options:NSDataBase64DecodingIgnoreUnknownCharacters];
+  } else {
+    NSString* decoded = [payload stringByRemovingPercentEncoding] ?: payload;
+    data = [decoded dataUsingEncoding:NSUTF8StringEncoding];
+  }
   if (!data) {
     return nil;
   }
@@ -84,6 +91,22 @@ id LayerContentsFromImage(NSImage* image) {
   }
   CGImageRef imageRef = [image CGImageForProposedRect:nullptr context:nil hints:nil];
   return imageRef ? (__bridge id)imageRef : nil;
+}
+
+BOOL AppearanceUsesDarkMode(NSAppearance* appearance) {
+  NSAppearance* effectiveAppearance = appearance ?: NSApp.effectiveAppearance;
+  NSString* bestMatch = [effectiveAppearance bestMatchFromAppearancesWithNames:@[
+    NSAppearanceNameAqua,
+    NSAppearanceNameDarkAqua,
+  ]];
+  return [bestMatch isEqualToString:NSAppearanceNameDarkAqua];
+}
+
+NSColor* LabelTextColor(BOOL usesDarkAppearance, BOOL selected) {
+  if (usesDarkAppearance) {
+    return [NSColor colorWithWhite:1.0 alpha:selected ? 1.0 : 0.92];
+  }
+  return [NSColor colorWithWhite:0.0 alpha:0.92];
 }
 
 CGRect AspectFillRect(NSSize imageSize, CGRect bounds) {
@@ -260,6 +283,8 @@ napi_value CreateBoolean(napi_env env, bool value) {
 @interface BSTabSwitcherCard : NSView
 @property(nonatomic, assign) BOOL selected;
 - (instancetype)initWithTab:(NSDictionary*)tab;
+- (instancetype)initWithTab:(NSDictionary*)tab
+         usesDarkAppearance:(BOOL)usesDarkAppearance;
 - (void)setSelected:(BOOL)selected animated:(BOOL)animated;
 @end
 
@@ -271,11 +296,17 @@ napi_value CreateBoolean(napi_env env, bool value) {
   CALayer* _faviconLayer;
   NSMutableArray<CALayer*>* _labelItemLayers;
   NSMutableArray<CATextLayer*>* _labelTextLayers;
+  BOOL _usesDarkAppearance;
 }
 
 - (BOOL)isFlipped { return YES; }
 
 - (instancetype)initWithTab:(NSDictionary*)tab {
+  return [self initWithTab:tab usesDarkAppearance:YES];
+}
+
+- (instancetype)initWithTab:(NSDictionary*)tab
+         usesDarkAppearance:(BOOL)usesDarkAppearance {
   // The card view extends past the thumbnail in every direction so the
   // selection background can wrap around the entire card (thumbnail + label)
   // with breathing room.
@@ -287,6 +318,8 @@ napi_value CreateBoolean(napi_env env, bool value) {
   if (!self) {
     return nil;
   }
+
+  _usesDarkAppearance = usesDarkAppearance;
 
   self.wantsLayer = YES;
   self.layer = [CALayer layer];
@@ -344,8 +377,7 @@ napi_value CreateBoolean(napi_env env, bool value) {
                                  labelY,
                                  cardWidth - titleX - selectionInset,
                                  kLabelHeight);
-  _titleLayer.foregroundColor =
-      [NSColor colorWithWhite:0.0 alpha:0.92].CGColor;
+  _titleLayer.foregroundColor = LabelTextColor(_usesDarkAppearance, NO).CGColor;
   NSFont* titleFont =
       [NSFont systemFontOfSize:12.5 weight:NSFontWeightSemibold];
   _titleLayer.font = (__bridge CFTypeRef)titleFont;
@@ -371,9 +403,7 @@ napi_value CreateBoolean(napi_env env, bool value) {
 }
 
 - (void)applyLabelTextColor {
-  CGColorRef color = _selected
-      ? [NSColor colorWithWhite:1.0 alpha:1.0].CGColor
-      : [NSColor colorWithWhite:0.0 alpha:0.92].CGColor;
+  CGColorRef color = LabelTextColor(_usesDarkAppearance, _selected).CGColor;
   _titleLayer.foregroundColor = color;
   for (CATextLayer* layer in _labelTextLayers) {
     layer.foregroundColor = color;
@@ -557,9 +587,15 @@ napi_value CreateBoolean(napi_env env, bool value) {
 @interface BSTabSwitcherContentView : NSView
 - (instancetype)initWithPayload:(NSDictionary*)payload
                   containerSize:(NSSize)containerSize;
+- (instancetype)initWithPayload:(NSDictionary*)payload
+                  containerSize:(NSSize)containerSize
+             usesDarkAppearance:(BOOL)usesDarkAppearance;
 - (void)applySelectedIndex:(NSInteger)index animated:(BOOL)animated;
 - (void)applyPayload:(NSDictionary*)payload
        containerSize:(NSSize)containerSize;
+- (void)applyPayload:(NSDictionary*)payload
+       containerSize:(NSSize)containerSize
+  usesDarkAppearance:(BOOL)usesDarkAppearance;
 @end
 
 @implementation BSTabSwitcherContentView {
@@ -568,16 +604,27 @@ napi_value CreateBoolean(napi_env env, bool value) {
   NSVisualEffectView* _cardBlurView;
   NSMutableArray<BSTabSwitcherCard*>* _cards;
   NSInteger _selectedIndex;
+  BOOL _usesDarkAppearance;
 }
 
 - (BOOL)isFlipped { return YES; }
 
 - (instancetype)initWithPayload:(NSDictionary*)payload
                   containerSize:(NSSize)containerSize {
+  return [self initWithPayload:payload
+                 containerSize:containerSize
+            usesDarkAppearance:YES];
+}
+
+- (instancetype)initWithPayload:(NSDictionary*)payload
+                  containerSize:(NSSize)containerSize
+             usesDarkAppearance:(BOOL)usesDarkAppearance {
   self = [super initWithFrame:NSMakeRect(0, 0, containerSize.width, containerSize.height)];
   if (!self) {
     return nil;
   }
+
+  _usesDarkAppearance = usesDarkAppearance;
 
   self.wantsLayer = YES;
   self.layer = [CALayer layer];
@@ -629,7 +676,9 @@ napi_value CreateBoolean(napi_env env, bool value) {
   _cards = [NSMutableArray array];
   _selectedIndex = -1;
 
-  [self applyPayload:payload containerSize:containerSize];
+  [self applyPayload:payload
+       containerSize:containerSize
+  usesDarkAppearance:usesDarkAppearance];
   return self;
 }
 
@@ -650,7 +699,8 @@ napi_value CreateBoolean(napi_env env, bool value) {
 
   // Probe one card to discover its real outer footprint (it includes a small
   // inset around the thumbnail so the selection background can wrap it).
-  BSTabSwitcherCard* probe = [[BSTabSwitcherCard alloc] initWithTab:@{}];
+  BSTabSwitcherCard* probe = [[BSTabSwitcherCard alloc] initWithTab:@{}
+                                                usesDarkAppearance:_usesDarkAppearance];
   const CGFloat cardOuterWidth = NSWidth(probe.frame);
   const CGFloat cardOuterHeight = NSHeight(probe.frame);
 
@@ -726,7 +776,8 @@ napi_value CreateBoolean(napi_env env, bool value) {
     const CGFloat cardY =
         firstRowY + row * (cardOuterHeight + kItemVerticalSpacing);
 
-    BSTabSwitcherCard* card = [[BSTabSwitcherCard alloc] initWithTab:tabs[i]];
+    BSTabSwitcherCard* card = [[BSTabSwitcherCard alloc] initWithTab:tabs[i]
+                                                  usesDarkAppearance:_usesDarkAppearance];
     NSRect cardFrame = card.frame;
     cardFrame.origin.x = cardX;
     cardFrame.origin.y = cardY;
@@ -738,6 +789,15 @@ napi_value CreateBoolean(napi_env env, bool value) {
 
 - (void)applyPayload:(NSDictionary*)payload
        containerSize:(NSSize)containerSize {
+  [self applyPayload:payload
+       containerSize:containerSize
+  usesDarkAppearance:_usesDarkAppearance];
+}
+
+- (void)applyPayload:(NSDictionary*)payload
+       containerSize:(NSSize)containerSize
+  usesDarkAppearance:(BOOL)usesDarkAppearance {
+  _usesDarkAppearance = usesDarkAppearance;
   self.frame = NSMakeRect(0, 0, containerSize.width, containerSize.height);
   _backdropLayer.frame = self.bounds;
 
@@ -837,6 +897,11 @@ bool StartSwitcherSession(NSString* sessionId,
   if (frame.size.width <= 0 || frame.size.height <= 0) {
     return false;
   }
+  NSAppearance* sourceAppearance = sourceWindow.effectiveAppearance;
+  if (!sourceAppearance) {
+    sourceAppearance = NSApp.effectiveAppearance;
+  }
+  const BOOL usesDarkAppearance = AppearanceUsesDarkMode(sourceAppearance);
 
   NSPanel* panel = [[NSPanel alloc]
       initWithContentRect:frame
@@ -855,10 +920,12 @@ bool StartSwitcherSession(NSString* sessionId,
       NSWindowCollectionBehaviorFullScreenAuxiliary |
       NSWindowCollectionBehaviorTransient];
   [panel setLevel:NSStatusWindowLevel];
+  [panel setAppearance:sourceAppearance];
 
   BSTabSwitcherContentView* content = [[BSTabSwitcherContentView alloc]
       initWithPayload:payload
-        containerSize:NSMakeSize(frame.size.width, frame.size.height)];
+        containerSize:NSMakeSize(frame.size.width, frame.size.height)
+   usesDarkAppearance:usesDarkAppearance];
   [panel setContentView:content];
 
   // Intentionally NOT calling [sourceWindow addChildWindow:] — on Electron's
@@ -881,16 +948,27 @@ bool UpdateSwitcherSession(NSString* sessionId, NSDictionary* payload) {
   if (!session) {
     return false;
   }
+  NSWindow* sourceWindow = session.sourceWindow;
+  NSAppearance* sourceAppearance = sourceWindow.effectiveAppearance;
+  if (!sourceAppearance) {
+    sourceAppearance = session.panel.effectiveAppearance ?: NSApp.effectiveAppearance;
+  }
+  const BOOL usesDarkAppearance = AppearanceUsesDarkMode(sourceAppearance);
+  [session.panel setAppearance:sourceAppearance];
+
   NSDictionary* boundsDict = payload[kBoundsKey];
   if ([boundsDict isKindOfClass:[NSDictionary class]]) {
     const NSRect frame = ScreenRectToCocoaRect(boundsDict);
     [session.panel setFrame:frame display:NO];
     [session.contentView applyPayload:payload
                         containerSize:NSMakeSize(frame.size.width,
-                                                  frame.size.height)];
+                                                  frame.size.height)
+                   usesDarkAppearance:usesDarkAppearance];
   } else {
     NSSize size = session.panel.frame.size;
-    [session.contentView applyPayload:payload containerSize:size];
+    [session.contentView applyPayload:payload
+                        containerSize:size
+                   usesDarkAppearance:usesDarkAppearance];
   }
   return true;
 }

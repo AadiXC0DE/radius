@@ -24,7 +24,7 @@ test('chat bridge ready recovery keeps blank chat pages idle', () => {
   )
   assert.match(
     bridgeSource,
-    /if \(!effectiveChatId\) \{[\s\S]*sendChatSnapshot\(null, true, DEFAULT_CHAT_CHROME_TITLE\)[\s\S]*return/,
+    /if \(!effectiveChatId\) \{[\s\S]*sendChatSnapshot\(null, true, DEFAULT_CHAT_CHROME_TITLE,[\s\S]*startContext\)[\s\S]*return/,
     'blank chat pages should publish an idle snapshot instead of creating a conversation on ready',
   )
   assert.doesNotMatch(

@@ -140,7 +140,7 @@ export type SidebarMotionContext = {
 type SidebarRenderRowKind = SidebarRenderRow<{ slotId: string }>['kind']
 
 function rowGroupId<TabEntry extends { slotId: string }>(row: SidebarRenderRow<TabEntry>): string | null {
-  if (row.kind === 'group-header' || row.kind === 'group-tab') return row.group.id
+  if (row.kind === 'group-header' || row.kind === 'group-tab' || row.kind === 'group-empty') return row.group.id
   if (row.kind === 'group-spacer') return row.groupId
   return null
 }
@@ -148,6 +148,34 @@ function rowGroupId<TabEntry extends { slotId: string }>(row: SidebarRenderRow<T
 function rowTabId<TabEntry extends { slotId: string }>(row: SidebarRenderRow<TabEntry>): number | null {
   if (row.kind === 'group-tab' || row.kind === 'ungrouped-tab') return row.tabId
   return null
+}
+
+function shouldEnterGroupedTabFromEmptyPlaceholder<TabEntry extends { slotId: string }>(
+  previous: SidebarLayoutSnapshot<TabEntry> | null,
+  previousRow: SidebarRenderRow<TabEntry> | undefined,
+  row: SidebarRenderRow<TabEntry>,
+): boolean {
+  return (
+    previousRow?.kind === 'ungrouped-tab' &&
+    row.kind === 'group-tab' &&
+    previous?.rows.some((candidate) =>
+      candidate.kind === 'group-empty' && candidate.group.id === row.group.id) === true
+  )
+}
+
+function shouldHoldEmptyPlaceholderReplacingLastGroupTab<TabEntry extends { slotId: string }>(
+  previous: SidebarLayoutSnapshot<TabEntry> | null,
+  previousRow: SidebarRenderRow<TabEntry> | undefined,
+  row: SidebarRenderRow<TabEntry>,
+): boolean {
+  return (
+    !previousRow &&
+    row.kind === 'group-empty' &&
+    previous?.rows.some((candidate) =>
+      candidate.kind === 'group-tab' && candidate.group.id === row.group.id) === true &&
+    previous.rows.some((candidate) =>
+      candidate.kind === 'group-empty' && candidate.group.id === row.group.id) === false
+  )
 }
 
 function shouldHoldRow(
@@ -300,11 +328,18 @@ export function planSidebarMotion<TabEntry extends { slotId: string }>(
     context.containerOffsetSplitGroupId,
   )
   const previousRows = new Map(previous?.rows.map((row) => [row.motionKey, row]) ?? [])
+  const previousRowsByRenderKey = new Map(previous?.rows.map((row) => [row.renderKey, row]) ?? [])
   const nextRows = new Map(next.rows.map((row) => [row.motionKey, row]))
+  const matchedPreviousMotionKeys = new Set<string>()
   const commands: SidebarMotionCommand[] = []
 
   for (const row of next.rows) {
-    const previousRow = previousRows.get(row.motionKey)
+    const previousRow =
+      previousRows.get(row.motionKey) ??
+      previousRowsByRenderKey.get(row.renderKey)
+    if (previousRow) {
+      matchedPreviousMotionKeys.add(previousRow.motionKey)
+    }
     const rowContainerOffsetY = resolveRowContainerOffsetY(
       row,
       previousRow,
@@ -353,6 +388,36 @@ export function planSidebarMotion<TabEntry extends { slotId: string }>(
     }
 
     if (!previousRow) {
+      if (shouldHoldEmptyPlaceholderReplacingLastGroupTab(previous, previousRow, row)) {
+        commands.push({
+          kind: 'hold',
+          motionKey: row.motionKey,
+          renderKey: row.renderKey,
+          reason: 'stable',
+          rowKey: row.renderKey,
+          rowKind: row.kind,
+          toRowKind: row.kind,
+        })
+        continue
+      }
+
+      commands.push({
+        durationMs,
+        easing,
+        from: { x: 0, y: Math.min(row.layout.height, 12) },
+        initialOpacity: 0,
+        kind: 'enter',
+        motionKey: row.motionKey,
+        renderKey: row.renderKey,
+        rowKey: row.renderKey,
+        rowKind: row.kind,
+        to: { x: 0, y: 0 },
+        toRowKind: row.kind,
+      })
+      continue
+    }
+
+    if (shouldEnterGroupedTabFromEmptyPlaceholder(previous, previousRow, row)) {
       commands.push({
         durationMs,
         easing,
@@ -406,6 +471,7 @@ export function planSidebarMotion<TabEntry extends { slotId: string }>(
 
   for (const row of previous?.rows ?? []) {
     if (nextRows.has(row.motionKey)) continue
+    if (matchedPreviousMotionKeys.has(row.motionKey)) continue
     if (rowGroupId(row) === context.holdRemovedGroupId) {
       commands.push({
         fromRowKind: row.kind,

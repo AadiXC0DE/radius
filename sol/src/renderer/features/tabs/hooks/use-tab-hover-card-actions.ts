@@ -10,6 +10,7 @@ import {
   canChatWithTab,
   dispatchTabHoverCardAction,
   isTabBookmarked,
+  shouldDirectSplitOpenNewTab,
   splitTabIdsForSourceTab,
   SPLIT_MENU_HOVER_DELAY_MS,
   type HoverCardBookmarksHost,
@@ -37,12 +38,15 @@ export function useTabHoverCardActions() {
     splitTabWithTab,
     tabs,
     tabSlots,
+    activeTabId,
   } = useTabsBar()
   const { openDocked } = useChatHostActions()
   const tabsRef = React.useRef(tabs)
   tabsRef.current = tabs
   const tabSlotsRef = React.useRef(tabSlots)
   tabSlotsRef.current = tabSlots
+  const activeTabIdRef = React.useRef(activeTabId)
+  activeTabIdRef.current = activeTabId
   const latestActionsRef = React.useRef({
     getWebContentsById,
     openDocked,
@@ -89,9 +93,13 @@ export function useTabHoverCardActions() {
 
   const splitSourceWithActiveTab = React.useCallback(
     async (sourceTabId: number) => {
+      if (shouldDirectSplitOpenNewTab(sourceTabId, tabSlotsRef.current, activeTabIdRef.current)) {
+        await splitSourceWithNewTab(sourceTabId)
+        return
+      }
       await latestActionsRef.current.splitTabWithTab(sourceTabId, 'right')
     },
-    [],
+    [splitSourceWithNewTab],
   )
 
   const splitSourceWithExistingTab = React.useCallback(

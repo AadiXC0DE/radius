@@ -10,6 +10,7 @@ export type BrowserShortcutMenuId =
   | 'file'
   | 'view'
   | 'edit'
+  | 'history'
   | 'window'
   | 'developer'
 
@@ -108,6 +109,8 @@ export type BrowserShortcutId =
   | 'chat.copy-branch'
   // Bookmarks
   | 'bookmark.toggle'
+  // History
+  | 'history.open'
   // DevTools
   | 'dev-tools.toggle'
   // Theme
@@ -438,6 +441,15 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     description: 'Add or edit a bookmark for the active page.',
     category: 'bookmarks',
     menu: { menuId: 'view', order: 51 },
+  },
+  {
+    id: 'history.open',
+    accelerator: 'Command+Y',
+    label: 'Open History',
+    description: 'Open the browser history page.',
+    category: 'history',
+    platforms: ['darwin'],
+    menu: { menuId: 'history', order: 10 },
   },
   {
     id: 'dev-tools.toggle',

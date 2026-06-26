@@ -9,6 +9,7 @@ const DEFAULT_MAX_TABS = 500
 const DEFAULT_MAX_GROUPS = 200
 const DEFAULT_MAX_WINDOWS = 50
 const DEFAULT_MAX_NAVIGATION_ENTRIES = 100
+const DEFAULT_MAX_FAVICONS = 8
 
 type NormalizeLimits = {
   maxTabs?: number
@@ -64,6 +65,9 @@ export type BrowserShellPersistedTabGroup = {
   color?: string
   createdAt: number
   tabIds: string[]
+  preserveWhenEmpty?: boolean
+  orderIndex?: number
+  emptyGroupOrderIndex?: number
   metadata?: unknown
 }
 
@@ -143,6 +147,36 @@ function cloneJsonValue(value: unknown): unknown | undefined {
   }
 }
 
+function recordValue(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null
+}
+
+function groupMetadataFromSessionMetadata(metadata: unknown): Record<string, unknown> | null {
+  const sol = recordValue(recordValue(metadata)?.sol)
+  return recordValue(sol?.group)
+}
+
+function persistedProjectFolderIdFromGroupMetadata(metadata: unknown): string | null {
+  const group = groupMetadataFromSessionMetadata(metadata)
+  const projectId = stringValue(group?.['projectId'])
+  return (
+    group?.['kind'] === 'project-chat' &&
+    projectId
+  )
+    ? projectId
+    : null
+}
+
+function groupPreserveWhenEmpty(record: Record<string, unknown>, metadata: unknown): boolean {
+  if (record['preserveWhenEmpty'] === true) return true
+  if (recordValue(metadata)?.preserveWhenEmpty === true) return true
+  const group = groupMetadataFromSessionMetadata(metadata)
+  return group?.preserveWhenEmpty === true ||
+    Boolean(persistedProjectFolderIdFromGroupMetadata(metadata))
+}
+
 export function normalizeBrowserShellNavigationHistory(
   value: unknown,
   maxEntries = DEFAULT_MAX_NAVIGATION_ENTRIES,
@@ -191,6 +225,7 @@ function normalizeTab(
   const title = stringValue(record['title'])
   const favicons = (Array.isArray(record['favicons']) ? record['favicons'] : [])
     .filter((favicon): favicon is string => typeof favicon === 'string' && favicon.length > 0)
+    .slice(0, DEFAULT_MAX_FAVICONS)
   const navigationHistory = normalizeBrowserShellNavigationHistory(
     record['navigationHistory'],
     maxNavigationEntries,
@@ -225,21 +260,30 @@ function normalizeGroup(
   const id = stringValue(record['id'])
   const name = stringValue(record['name'])
   if (!id || !name) return null
+  const metadata = cloneJsonValue(record['metadata'])
   const tabIds = (Array.isArray(record['tabIds']) ? record['tabIds'] : [])
     .filter((tabId): tabId is string => typeof tabId === 'string' && liveTabIds.has(tabId))
     .slice(0, maxTabs)
-  if (tabIds.length === 0) return null
+  const preserveWhenEmpty = groupPreserveWhenEmpty(record, metadata)
+  if (tabIds.length === 0 && !preserveWhenEmpty) return null
+  const emptyProjectFolderId = tabIds.length === 0
+    ? persistedProjectFolderIdFromGroupMetadata(metadata)
+    : null
   const nativeGroupId = numberValue(record['nativeGroupId'])
   const color = stringValue(record['color'])
-  const metadata = cloneJsonValue(record['metadata'])
+  const orderIndex = nonNegativeIntegerValue(record['orderIndex'])
+  const emptyGroupOrderIndex = nonNegativeIntegerValue(record['emptyGroupOrderIndex'])
   return {
-    id,
+    id: emptyProjectFolderId ? `project-chat:${emptyProjectFolderId}` : id,
     ...(nativeGroupId && nativeGroupId > 0 ? { nativeGroupId } : {}),
     name,
     collapsed: Boolean(record['collapsed']),
     ...(color ? { color } : {}),
     createdAt: numberValue(record['createdAt']) ?? Date.now(),
     tabIds,
+    ...(record['preserveWhenEmpty'] === true ? { preserveWhenEmpty: true } : {}),
+    ...(typeof orderIndex === 'number' ? { orderIndex } : {}),
+    ...(typeof emptyGroupOrderIndex === 'number' ? { emptyGroupOrderIndex } : {}),
     ...(metadata !== undefined ? { metadata } : {}),
   }
 }
@@ -384,16 +428,18 @@ export function normalizeBrowserShellTabSessionSnapshot(
     .map((tab) => normalizeTab(tab, seenTabIds, maxNavigationEntries))
     .filter((tab): tab is BrowserShellPersistedTabEntry => Boolean(tab))
     .slice(0, maxTabs)
-  if (tabs.length === 0) return null
   const liveTabIds = new Set(tabs.map((tab) => tab.id))
   const groups = (Array.isArray(record['groups']) ? record['groups'] : [])
     .map((group) => normalizeGroup(group, liveTabIds, maxTabs))
     .filter((group): group is BrowserShellPersistedTabGroup => Boolean(group))
     .slice(0, maxGroups)
+  if (tabs.length === 0 && groups.length === 0) return null
   const requestedActiveTabId = stringValue(record['activeTabId'])
-  const activeTabId = requestedActiveTabId && liveTabIds.has(requestedActiveTabId)
-    ? requestedActiveTabId
-    : tabs[0].id
+  const activeTabId = tabs.length === 0
+    ? null
+    : requestedActiveTabId && liveTabIds.has(requestedActiveTabId)
+      ? requestedActiveTabId
+      : tabs[0].id
   const layout = normalizeLayoutState(record['layout'], tabs.map((tab) => tab.id))
   const window = normalizeWindowState(record['window'])
   return {

@@ -33,3 +33,43 @@ test('dev shutdown preserves native tab-session restore state', () => {
     'exiting immediately from the child exit handler would trigger SIGKILL before Electron flushes native tab-session state',
   )
 })
+
+test('empty project folder groups use the native tab-session writer', () => {
+  const storeSource = readSolSource('src/main/features/tabs/tab-session-store.ts')
+
+  assert.match(
+    storeSource,
+    /function canWriteProfileSnapshotToNative\(\s*snapshot: BrowserShellProfileTabSessionSnapshot,\s*\): boolean \{\s*return snapshot\.windows\.every\(\(window\) => window\.tabs\.length > 0 \|\| window\.groups\.length > 0\)\s*\}/,
+    'profile snapshots with preserved empty groups should use the native tab-session writer',
+  )
+  assert.match(
+    storeSource,
+    /function canWriteWindowSnapshotToNative\(snapshot: BrowserShellTabSessionSnapshot\): boolean \{\s*return snapshot\.tabs\.length > 0 \|\| snapshot\.groups\.length > 0\s*\}/,
+    'window snapshots with preserved empty groups should use the native tab-session writer',
+  )
+  assert.match(
+    storeSource,
+    /function mergePreservedEmptyGroups\(/,
+    'native snapshots that drop preserved empty groups should be repaired from the file snapshot',
+  )
+  assert.match(
+    storeSource,
+    /return mergePreservedEmptyGroupsIntoProfileSnapshot\(nativeSnapshot, fileRead\?\.snapshot\)/,
+    'profile restore should keep file-backed preserved empty groups when native omits them',
+  )
+  assert.match(
+    storeSource,
+    /return mergePreservedEmptyGroupsIntoStartupWindows\(nativeWindows, profileSnapshot\)/,
+    'startup restore should keep file-backed preserved empty groups when native omits them',
+  )
+  assert.doesNotMatch(
+    storeSource,
+    /windowHasEmptySolProjectFolderGroups|read-profile-using-file-empty-sol-project-groups|startup-windows-using-profile-empty-sol-project-groups/,
+    'Sol should not keep the pre-fork fallback that bypassed native restore for empty project folders',
+  )
+  assert.match(
+    storeSource,
+    /browserSession\.setBrowserTabSessionWindow\(windowSnapshot,[\s\S]*writeProfileSnapshotFile\(sessionPathsFor\(profileId\)\[0\], profileSnapshotForFile\)/,
+    'successful native writes should still refresh the file snapshot for migration and fallback reads',
+  )
+})

@@ -40,6 +40,11 @@ export interface TabHoverCardPreviewItem {
   title: string
   url: string
   host?: string
+  symbolName?: string
+  diffStats?: {
+    additions: number
+    deletions: number
+  }
 }
 
 export interface TabHoverCardShowRequest {

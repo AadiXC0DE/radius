@@ -7,9 +7,8 @@ import {
   TAB_TEAR_OUT_DISTANCE_PX,
 } from '@renderer/features/tabs/lib/sidebar-drag-constants'
 import {
-  resolveSidebarGroupSourceBandCrossing,
-  resolveSidebarGroupSourceBandReorder,
-  resolveSidebarGroupTargetBandReverseDirection,
+  resolveSidebarGroupAcceptedTargetReorder,
+  resolveSidebarGroupBlockTargetResolveDirection,
 } from '@renderer/features/tabs/lib/sidebar-drag-model'
 import {
   resolveSidebarPinnedGroupReorderTargetIndex,
@@ -51,16 +50,16 @@ function debugRect(rect: DOMRect | null | undefined) {
     : null
 }
 
-function resolveGroupBlockTargetDirection(input: {
+function resolvePinnedGroupTargetDirection(input: {
   dragDirection: 'down' | 'up'
   lastTargetIndex: number | null
-  sourceOrderIndex: number | null
+  sourcePinnedGroupIndex: number | null
 }): 'down' | 'up' {
-  if (input.lastTargetIndex === null || input.sourceOrderIndex === null) {
+  if (input.lastTargetIndex === null || input.sourcePinnedGroupIndex === null) {
     return input.dragDirection
   }
-  if (input.lastTargetIndex < input.sourceOrderIndex) return 'up'
-  if (input.lastTargetIndex > input.sourceOrderIndex) return 'down'
+  if (input.lastTargetIndex < input.sourcePinnedGroupIndex) return 'up'
+  if (input.lastTargetIndex > input.sourcePinnedGroupIndex) return 'down'
   return input.dragDirection
 }
 
@@ -96,9 +95,10 @@ function readGroupPlacementProjectionTargetIndex(
     : projection.targetGroupIndex
 }
 
-function clearGroupNormalSourceBandHysteresis(session: SidebarGroupDragSession) {
-  session.normalSourceBandAcceptedClientY = null
-  session.normalSourceBandOriginTargetIndex = null
+function clearGroupNormalAcceptedTargetHysteresis(session: SidebarGroupDragSession) {
+  session.normalAcceptedTargetClientY = null
+  session.normalAcceptedTargetIndex = null
+  session.normalAcceptedTargetResolveDirection = null
 }
 
 function updateGroupPlacementProjection(
@@ -108,13 +108,13 @@ function updateGroupPlacementProjection(
   session.placementProjection = projection
   session.lastTargetIndex = readGroupPlacementProjectionTargetIndex(projection)
   if (!projection) {
-    clearGroupNormalSourceBandHysteresis(session)
+    clearGroupNormalAcceptedTargetHysteresis(session)
     return
   }
   if (projection.section === 'normal') {
     session.lastNormalTargetIndex = projection.targetOrderIndex
   } else {
-    clearGroupNormalSourceBandHysteresis(session)
+    clearGroupNormalAcceptedTargetHysteresis(session)
     session.lastPinnedGroupTargetIndex = projection.targetGroupIndex
   }
 }
@@ -367,10 +367,10 @@ export function handleSidebarGroupPointerMove(
       .findIndex((candidate) => candidate.id === groupDrag.groupId)
     const pinnedGroupTargetResolveDirection = group.pinned
       ? dragDirection
-      : resolveGroupBlockTargetDirection({
+      : resolvePinnedGroupTargetDirection({
           dragDirection,
           lastTargetIndex: groupDrag.lastPinnedGroupTargetIndex,
-          sourceOrderIndex: sourcePinnedGroupIndex >= 0 ? sourcePinnedGroupIndex : null,
+          sourcePinnedGroupIndex: sourcePinnedGroupIndex >= 0 ? sourcePinnedGroupIndex : null,
         })
     const pinnedGroupTargetIndex = !group.pinned
       ? resolveSidebarPinnedGroupReorderTargetIndex({
@@ -637,62 +637,46 @@ export function handleSidebarGroupPointerMove(
             top: draggedTop,
       }
       const draggedItemId = `group:${groupDrag.groupId}`
-      const sourceBandMode = groupDrag.lastNormalTargetIndex === null ? 'source' : 'target'
-      const sourceBandCrossing = sourceBandMode === 'source'
-        ? resolveSidebarGroupSourceBandCrossing({
-            originTargetIndex: groupDrag.normalSourceBandOriginTargetIndex,
-            sourceOrderIndex: groupDrag.sourceOrderIndex,
-          })
-        : null
-      if (
-        sourceBandCrossing &&
-        dragDirection !== sourceBandCrossing.crossingPointerDirection
-      ) {
-        clearGroupNormalSourceBandHysteresis(groupDrag)
-      }
-      const activeSourceBandCrossing = sourceBandMode === 'source'
-        ? resolveSidebarGroupSourceBandCrossing({
-            originTargetIndex: groupDrag.normalSourceBandOriginTargetIndex,
-            sourceOrderIndex: groupDrag.sourceOrderIndex,
-          })
-        : null
-      const sourceBandTargetReverseDirection = sourceBandMode === 'target'
-        ? resolveSidebarGroupTargetBandReverseDirection({
-            dragDirection,
-            originTargetIndex: groupDrag.normalSourceBandOriginTargetIndex,
-            sourceOrderIndex: groupDrag.sourceOrderIndex,
-          })
-        : null
-      const targetResolveDirection = activeSourceBandCrossing?.targetResolveDirection
-        ?? sourceBandTargetReverseDirection
-        ?? resolveGroupBlockTargetDirection({
-          dragDirection,
-          lastTargetIndex: groupDrag.lastNormalTargetIndex,
-          sourceOrderIndex: groupDrag.sourceOrderIndex,
-        })
-      const rawTargetIndex = computeSidebarBlockTargetIndex(
+      const acceptedTargetIndex =
+        groupDrag.normalAcceptedTargetIndex ??
+        groupDrag.lastNormalTargetIndex ??
+        groupDrag.sourceOrderIndex
+      const acceptedTargetResolveDirection = groupDrag.normalAcceptedTargetResolveDirection
+      const targetResolveDirection = resolveSidebarGroupBlockTargetResolveDirection({
+        acceptedTargetIndex,
+        acceptedTargetResolveDirection,
+        dragDirection,
+        sourceOrderIndex: groupDrag.sourceOrderIndex,
+      })
+      const blockTargetResolution = computeSidebarBlockTargetIndex(
         draggedBounds,
         draggedItemId,
         targetResolveDirection,
+        {
+          id: draggedItemId,
+          kind: groupDrag.draggedOrderItemKind,
+          orderSize: groupDrag.draggedOrderSize,
+          reverseReleaseMode: groupDrag.draggedReverseReleaseMode,
+          tabIds: groupDrag.draggedTabIds,
+        },
       )
+      const rawTargetIndex = blockTargetResolution.targetIndex
       const rawPreviewTargetIndex = rawTargetIndex === groupDrag.sourceOrderIndex ? null : rawTargetIndex
-      const sourceBandHysteresis = resolveSidebarGroupSourceBandReorder({
-        acceptedClientY: groupDrag.normalSourceBandAcceptedClientY,
-        draggedTabCount: groupDrag.draggedTabIds.length,
-        maxTargetOrderIndex: groupDrag.normalBlockMaxTargetOrderIndex,
-        mode: sourceBandMode,
-        originTargetIndex: groupDrag.normalSourceBandOriginTargetIndex,
-        pointerClientY: event.clientY,
-        rawPreviewTargetIndex,
+      const acceptedTargetHysteresis = resolveSidebarGroupAcceptedTargetReorder({
+        acceptedClientY: groupDrag.normalAcceptedTargetClientY,
+        acceptedTargetIndex,
+        acceptedTargetResolveDirection,
+        candidateTargetIndex: rawTargetIndex,
+        pointerClientY: blockTargetResolution.draggedComparisonClientY,
         reverseHysteresisPx: TAB_REORDER_REVERSE_HYSTERESIS_PX,
         sourceOrderIndex: groupDrag.sourceOrderIndex,
       })
-      const previewTargetIndex = sourceBandHysteresis.previewTargetIndex
-      const targetIndex = previewTargetIndex ?? groupDrag.sourceOrderIndex ?? rawTargetIndex
-      const targetChanged = groupDrag.lastNormalTargetIndex !== previewTargetIndex
-      if (targetChanged || options.forcePreviewUpdate) {
+      const previewTargetIndex = acceptedTargetHysteresis.previewTargetIndex
+      const targetIndex = acceptedTargetHysteresis.targetIndex
+      const targetChanged = acceptedTargetIndex !== targetIndex
+      const previewTargetChanged = groupDrag.lastNormalTargetIndex !== previewTargetIndex
+      if (targetChanged || previewTargetChanged || options.forcePreviewUpdate) {
         let usedRuntimePreview: boolean | null = null
-        const previousNormalTargetIndex = groupDrag.lastNormalTargetIndex
         const logGroupTargetChange = groupDrag.pinnedGroupPreviewActive || groupDrag.normalGroupPreviewActive
           ? logSidebarDragDebugAlways
           : logSidebarDragDebug
@@ -700,6 +684,7 @@ export function handleSidebarGroupPointerMove(
           dragDirection,
           draggedBounds,
           draggedItemId,
+          draggedOrderSize: groupDrag.draggedOrderSize,
           draggedTabIds: groupDrag.draggedTabIds,
           groupCollapsed: group.collapsed,
           groupId: groupDrag.groupId,
@@ -712,18 +697,21 @@ export function handleSidebarGroupPointerMove(
           rawPreviewTargetIndex,
           rawTargetIndex,
           sourceOrderIndex: groupDrag.sourceOrderIndex,
-          sourceBandHysteresis: {
-            acceptedClientY: groupDrag.normalSourceBandAcceptedClientY,
-            crossingPointerDirection: activeSourceBandCrossing?.crossingPointerDirection ?? null,
+          acceptedTargetHysteresis: {
+            acceptedClientY: groupDrag.normalAcceptedTargetClientY,
+            acceptedTargetIndex,
+            acceptedTargetResolveDirection,
+            candidateTargetIndex: rawTargetIndex,
+            currentComparisonClientY: roundSidebarDebugNumber(blockTargetResolution.draggedComparisonClientY),
+            currentLeadingEdgeClientY: roundSidebarDebugNumber(blockTargetResolution.draggedLeadingEdgeClientY),
+            currentOrderMidpointClientY: roundSidebarDebugNumber(blockTargetResolution.draggedOrderMidpointClientY),
+            draggedUsesOrderMidpoint: blockTargetResolution.draggedUsesOrderMidpoint,
             maxTargetOrderIndex: groupDrag.normalBlockMaxTargetOrderIndex,
-            held: sourceBandHysteresis.held,
-            mode: sourceBandMode,
-            originTargetIndex: groupDrag.normalSourceBandOriginTargetIndex,
-            reverseDistancePx: sourceBandHysteresis.reverseDistancePx === null
+            held: acceptedTargetHysteresis.held,
+            reverseReleaseMode: groupDrag.draggedReverseReleaseMode,
+            reverseDistancePx: acceptedTargetHysteresis.reverseDistancePx === null
               ? null
-              : roundSidebarDebugNumber(sourceBandHysteresis.reverseDistancePx),
-            targetReverseDirection: sourceBandTargetReverseDirection,
-            targetResolveDirection: activeSourceBandCrossing?.targetResolveDirection ?? null,
+              : roundSidebarDebugNumber(acceptedTargetHysteresis.reverseDistancePx),
             thresholdPx: TAB_REORDER_REVERSE_HYSTERESIS_PX,
           },
           targetResolveDirection,
@@ -731,16 +719,14 @@ export function handleSidebarGroupPointerMove(
           visualOffsetY: groupDrag.visualOffsetY,
         })
         if (
-          targetChanged &&
-          previewTargetIndex === null &&
-          previousNormalTargetIndex !== null &&
-          groupDrag.sourceOrderIndex !== null
+          targetChanged ||
+          groupDrag.normalAcceptedTargetClientY === null ||
+          groupDrag.normalAcceptedTargetIndex === null ||
+          groupDrag.normalAcceptedTargetResolveDirection === null
         ) {
-          groupDrag.normalSourceBandAcceptedClientY = event.clientY
-          groupDrag.normalSourceBandOriginTargetIndex = previousNormalTargetIndex
-        } else if (targetChanged && previewTargetIndex !== null) {
-          groupDrag.normalSourceBandAcceptedClientY = event.clientY
-          groupDrag.normalSourceBandOriginTargetIndex = previewTargetIndex
+          groupDrag.normalAcceptedTargetClientY = blockTargetResolution.draggedComparisonClientY
+          groupDrag.normalAcceptedTargetIndex = targetIndex
+          groupDrag.normalAcceptedTargetResolveDirection = targetResolveDirection
         }
         updateGroupPlacementProjection(groupDrag, { section: 'normal', targetOrderIndex: previewTargetIndex })
         if (previewTargetIndex === null) {
@@ -749,6 +735,7 @@ export function handleSidebarGroupPointerMove(
         } else {
           const nextPreview = {
             draggedItemId,
+            draggedItemKind: groupDrag.draggedOrderItemKind,
             draggedTabIds: groupDrag.draggedTabIds,
             targetOrderIndex: previewTargetIndex,
           }
@@ -786,7 +773,7 @@ export function handleSidebarGroupPointerMove(
       options: { haptic?: boolean } = {},
     ) => {
       if (groupDrag.normalGroupPreviewActive) return false
-      clearGroupNormalSourceBandHysteresis(groupDrag)
+      clearGroupNormalAcceptedTargetHysteresis(groupDrag)
       groupDrag.normalGroupPreviewActive = true
       groupDrag.pinnedGroupPreviewActive = false
       logSidebarDragDebug('group-drag:normal-preview:enter', {
@@ -817,7 +804,7 @@ export function handleSidebarGroupPointerMove(
       options: { clearProjection?: boolean; haptic?: boolean } = {},
     ) => {
       if (!groupDrag.normalGroupPreviewActive) return false
-      clearGroupNormalSourceBandHysteresis(groupDrag)
+      clearGroupNormalAcceptedTargetHysteresis(groupDrag)
       groupDrag.normalGroupPreviewActive = false
       if (options.clearProjection ?? true) {
         updateGroupPlacementProjection(groupDrag, null)
@@ -1005,7 +992,11 @@ export function handleSidebarGroupPointerEnd(
     const releaseStage = groupDrag.dragStage
     const targetIndex = readGroupPlacementProjectionTargetIndex(groupDrag.placementProjection)
     const draggedTabIds = groupDrag.draggedTabIds
+    const draggedGroupAtRelease = context.tabGroups.find((group) => group.id === groupDrag.groupId)
     logSidebarDragDebugAlways('group-drag:release:start', {
+      draggedOrderItemKind: groupDrag.draggedOrderItemKind,
+      draggedOrderSize: groupDrag.draggedOrderSize,
+      draggedReverseReleaseMode: groupDrag.draggedReverseReleaseMode,
       draggedTabIds,
       groupId: groupDrag.groupId,
       lastNormalTargetIndex: groupDrag.lastNormalTargetIndex,
@@ -1020,7 +1011,6 @@ export function handleSidebarGroupPointerEnd(
       pinnedGroupPreviewActive: groupDrag.pinnedGroupPreviewActive,
     })
     resetCollapsedGroupDragOpenDwell()
-    const draggedGroupAtRelease = context.tabGroups.find((group) => group.id === groupDrag.groupId)
     const shouldDeferPinnedGroupReorderPreviewClear =
       releaseStage === 'reordering' &&
       targetIndex !== null &&

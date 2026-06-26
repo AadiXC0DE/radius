@@ -1,4 +1,5 @@
 import { isChatPageUrl, parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
+import { parseProjectGitDiffPageUrl } from '../../../../shared/internal-pages/urls.ts'
 import { projectPathFromScopeId } from '../../chat/lib/chat-project-domain.ts'
 
 import {
@@ -17,7 +18,10 @@ import type {
   BrowserTabFaviconStatus,
   BrowserTabFaviconTheme,
 } from './browser-tab-display-metadata'
-import { getChatPageConversationFaviconDataUri } from './chat-page-favicon.ts'
+import {
+  getChatPageConversationFaviconDataUri,
+  getSolInternalPageFaviconDataUri,
+} from './chat-page-favicon.ts'
 
 export type ChatTabDisplayConversation = ChatTabConversation
 
@@ -29,6 +33,8 @@ export type ChatTabDisplayExtras = {
 
 export type ChatTabDisplayState = ChatTabConversationLookupState & {
   conversationFaviconStatusById?: Record<string, BrowserTabFaviconStatus | null | undefined>
+  conversationHoverPreviewTextById?: Record<string, string | null | undefined>
+  diffStatsByTabId?: Record<number, { additions: number; deletions: number } | undefined>
   faviconBadgeColor?: string | null
   faviconTheme?: BrowserTabFaviconTheme | null
   projectsById?: Record<string, { id: string; label: string; rootPath: string }>
@@ -139,28 +145,44 @@ export function deriveChatTabDisplayMetadata(
   if (!isChatPageUrl(rawUrl)) return null
 
   const chatId = parseChatPageUrl(rawUrl)
+  const faviconTheme = state.faviconTheme === 'dark' ? 'dark' : null
   if (!chatId) {
     return {
       displayTitle: DEFAULT_CHAT_CHROME_TITLE,
       displayTitleSource: 'chat',
+      faviconOverride: getSolInternalPageFaviconDataUri(faviconTheme),
     }
   }
 
   const conversation = findChatTabConversation(chatId, state)
   const faviconStatus = conversation ? state.conversationFaviconStatusById?.[chatId] ?? null : null
-  const faviconTheme = state.faviconTheme === 'dark' ? 'dark' : null
+  const hoverPreviewText = conversation ? state.conversationHoverPreviewTextById?.[chatId]?.trim() || null : null
+  const faviconOverride = !faviconStatus
+    ? conversation?.lastMessageAt
+      ? getChatPageConversationFaviconDataUri(faviconTheme)
+      : getSolInternalPageFaviconDataUri(faviconTheme)
+    : null
   return {
     displayTitle: conversation
       ? normalizeChatChromeTitle(conversation.label)
       : CHAT_NOT_FOUND_CHROME_TITLE,
     displayTitleSource: 'chat',
     ...(faviconStatus ? { faviconStatus } : {}),
+    ...(hoverPreviewText ? { hoverPreviewText } : {}),
     ...(faviconStatus && faviconTheme ? { faviconTheme } : {}),
-    ...(!faviconStatus && conversation?.lastMessageAt
-      ? { faviconOverride: getChatPageConversationFaviconDataUri(faviconTheme) }
-      : {}),
+    ...(faviconOverride ? { faviconOverride } : {}),
     ...(faviconStatus === 'done' && state.faviconBadgeColor ? { faviconBadgeColor: state.faviconBadgeColor } : {}),
   }
+}
+
+export function deriveProjectGitDiffTabDisplayMetadata(
+  rawUrl: string | undefined | null,
+  tabId: number,
+  state: Pick<ChatTabDisplayState, 'diffStatsByTabId'>,
+): BrowserTabDisplayMetadata | null {
+  if (!parseProjectGitDiffPageUrl(rawUrl)) return null
+  const diffStats = state.diffStatsByTabId?.[tabId]
+  return diffStats ? { diffStats } : null
 }
 
 export function deriveChatAddressBarDisplayMetadata(

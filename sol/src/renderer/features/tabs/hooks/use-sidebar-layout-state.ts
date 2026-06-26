@@ -9,6 +9,7 @@ import {
   filterSidebarEntriesForPinnedPreview,
   projectSidebarEntriesForBlockReorderPreview,
   projectSidebarEntriesForPendingDrop,
+  projectSidebarTabGroupsForBlockReorderPreview,
   type SidebarBlockReorderPreviewState,
   type SidebarRowTransformProjection,
   type SidebarSourceGroupPlaceholder,
@@ -31,7 +32,10 @@ import {
   type TabSlotEntry,
 } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import { filterStandalonePinnedTabSlotEntries } from '@renderer/features/tabs/lib/pinned-tab-slot-entries'
-import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
+import {
+  isProjectFolderTabGroup,
+  type TabGroup,
+} from '@renderer/features/tabs/groups/tab-groups'
 import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
 import type { SidebarHoverInsertionState } from '@renderer/features/tabs/lib/sidebar-hover-insertion'
 
@@ -214,7 +218,7 @@ export function useSidebarLayoutState({
     )
   }, [blockReorderPreviewState, projectedUnpinnedTabSlotEntries])
 
-  const visualTabGroups = useMemo(() => {
+  const visualPendingTabGroups = useMemo(() => {
     const projectedGroups = projectSidebarTabGroupsForPreview(normalTabGroups, renderPendingGroupDrop)
     if (!pinningPreviewTabIsGrouped || pinningPreviewTabId === null) {
       return projectedGroups
@@ -224,10 +228,15 @@ export function useSidebarLayoutState({
         ...group,
         tabIds: group.tabIds.filter((tabId) => tabId !== pinningPreviewTabId),
       }))
-      .filter((group) => group.tabIds.length > 0)
+      .filter((group) => group.tabIds.length > 0 || isProjectFolderTabGroup(group))
   }, [normalTabGroups, pinningPreviewTabId, pinningPreviewTabIsGrouped, renderPendingGroupDrop])
 
-  const projectedTabGroups = useMemo(() => {
+  const visualTabGroups = useMemo(
+    () => projectSidebarTabGroupsForBlockReorderPreview(visualPendingTabGroups, blockReorderPreviewState),
+    [blockReorderPreviewState, visualPendingTabGroups],
+  )
+
+  const projectedPendingTabGroups = useMemo(() => {
     const projectedGroups = projectSidebarTabGroupsForPreview(normalTabGroups, pendingGroupDrop)
     if (!pinningPreviewTabIsGrouped || pinningPreviewTabId === null) {
       return projectedGroups
@@ -237,8 +246,13 @@ export function useSidebarLayoutState({
         ...group,
         tabIds: group.tabIds.filter((tabId) => tabId !== pinningPreviewTabId),
       }))
-      .filter((group) => group.tabIds.length > 0)
+      .filter((group) => group.tabIds.length > 0 || isProjectFolderTabGroup(group))
   }, [normalTabGroups, pendingGroupDrop, pinningPreviewTabId, pinningPreviewTabIsGrouped])
+
+  const projectedTabGroups = useMemo(
+    () => projectSidebarTabGroupsForBlockReorderPreview(projectedPendingTabGroups, blockReorderPreviewState),
+    [blockReorderPreviewState, projectedPendingTabGroups],
+  )
 
   const sourceGroupBelongsToNormalLayout =
     dragSourceGroupPlaceholder
@@ -352,6 +366,7 @@ export function useSidebarLayoutState({
       if (blockReorderPreviewState.draggedItemId.startsWith('group:')) {
         const groupId = blockReorderPreviewState.draggedItemId.slice('group:'.length)
         skippedMotionKeys.add(`group-header:${groupId}`)
+        skippedMotionKeys.add(`group-empty:${groupId}`)
         skippedMotionKeys.add(`group-spacer:${groupId}`)
       }
     }

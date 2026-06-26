@@ -20,6 +20,7 @@ test('newtab start-chat forces a fresh conversation in the current tab', () => {
   assert.match(subscriptionSource, /transitionInPlace:\s*true/)
   assert.match(routingSource, /forceNewConversation\?:\s*boolean/)
   assert.match(routingSource, /transitionInPlace\?:\s*boolean/)
+  assert.match(routingSource, /import \{ flushSync \} from 'react-dom'/)
   assert.match(routingSource, /runtime\.replaceAddressInPlace\(chatUrl/)
   assert.match(runtimeSource, /function isSolCoreChatInPlaceRouteTransition/)
   assert.match(runtimeSource, /function canReplaceHistoryInPlace/)
@@ -39,7 +40,12 @@ test('newtab start-chat forces a fresh conversation in the current tab', () => {
   )
   assert.match(
     routingSource,
-    /options\.forceNewConversation && !options\.chatId[\s\S]*\? createConversation\(request\)[\s\S]*: openConversationForSurface/,
+    /const commitConversationSelection = \(\) => \{[\s\S]*options\.forceNewConversation && !options\.chatId[\s\S]*\? createConversation\(request\)[\s\S]*: openConversationForSurface/,
+  )
+  assert.match(
+    routingSource,
+    /if \(options\.transitionInPlace\) \{[\s\S]*flushSync\(commitConversationSelection\)[\s\S]*\} else \{[\s\S]*commitConversationSelection\(\)[\s\S]*\}/,
+    'same-document start-chat must commit the conversation and pending seed before firing the page route-replaced event',
   )
 })
 
@@ -143,7 +149,7 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(chatCommandBridgeSource, /getBrowserTabExtras: ChatHost\['getBrowserTabExtras'\]/)
   assert.match(
     chatCommandBridgeSource,
-    /if \(!effectiveChatId\) \{[\s\S]*sendChatSnapshot\(null, true, DEFAULT_CHAT_CHROME_TITLE\)[\s\S]*return[\s\S]*\}/,
+    /if \(!effectiveChatId\) \{[\s\S]*sendChatSnapshot\(null, true, DEFAULT_CHAT_CHROME_TITLE,[\s\S]*startContext\)[\s\S]*return[\s\S]*\}/,
     'a restored bare sol://chat/ page should re-run ready after tab metadata hydrates so Send is enabled',
   )
   assert.match(chatCommandBridgeSource, /function buildGitSnapshot/)

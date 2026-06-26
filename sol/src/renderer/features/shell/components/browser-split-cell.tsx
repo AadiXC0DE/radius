@@ -6,10 +6,7 @@ import { usePermissionPrompts } from '@renderer/features/permissions/use-permiss
 import { type TabSlotLeaf } from '@renderer/features/tabs/lib/tab-slots'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import { isNewtabUrl, NEWTAB_URL } from '@shared/internal-pages/urls'
-import type {
-  SplitContentViewClickThroughButton,
-  SplitContentViewClickThroughModifier,
-} from '@shared/tabs/split-contentview-input'
+import type { SplitContentViewClickThroughRequest } from '@shared/tabs/split-contentview-input'
 
 import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-shell-frame-context'
 import {
@@ -28,6 +25,11 @@ import {
   ProjectGitDiffDockLayout,
   ProjectGitDiffDockProvider,
 } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
+import {
+  guestPointForClient,
+  type PendingSplitContentViewPointerReplay,
+  resolveSplitContentViewPointerReplay,
+} from '@renderer/features/shell/lib/split-contentview-pointer-replay'
 
 interface BrowserSplitCellProps {
   leaf: TabSlotLeaf
@@ -35,18 +37,7 @@ interface BrowserSplitCellProps {
 
 type BrowserSplitCellRenderCauseInputs = Record<string, unknown>
 
-type PendingContentViewClickReplay = {
-  button: number
-  cellId: string
-  clientX: number
-  clientY: number
-  contentViewLeft: number
-  contentViewTop: number
-  ctrlKey: boolean
-  metaKey: boolean
-  shiftKey: boolean
-  altKey: boolean
-  pointerId: number
+type PendingContentViewClickReplay = PendingSplitContentViewPointerReplay & {
   webContents: ElectronWebContents | null
 }
 
@@ -101,32 +92,12 @@ function focusContentViewEventTarget(target: Element | null): boolean {
   return contentView.focusGuest()
 }
 
-function splitClickThroughButton(button: number): SplitContentViewClickThroughButton {
-  if (button === 1) return 'middle'
-  if (button === 2) return 'right'
-  return 'left'
-}
-
-function splitClickThroughModifiers(
-  request: PendingContentViewClickReplay,
-): SplitContentViewClickThroughModifier[] {
-  const modifiers: SplitContentViewClickThroughModifier[] = []
-  if (request.shiftKey) modifiers.push('shift')
-  if (request.ctrlKey) modifiers.push('control')
-  if (request.altKey) modifiers.push('alt')
-  if (request.metaKey) modifiers.push('meta')
-  return modifiers
-}
-
 function splitDebugRunId(): string | undefined {
   return (window as SplitDebugWindow).__browserShellSplitDebugLogRunId
 }
 
 function guestClickPoint(request: PendingContentViewClickReplay): { x: number; y: number } {
-  return {
-    x: Math.round(request.clientX - request.contentViewLeft),
-    y: Math.round(request.clientY - request.contentViewTop),
-  }
+  return guestPointForClient(request, request.clientX, request.clientY)
 }
 
 function buildGuestClickReplayScript(request: PendingContentViewClickReplay): string {
@@ -236,21 +207,16 @@ function replayGuestClick(request: PendingContentViewClickReplay): void {
     })
 }
 
-async function dispatchNativeGuestClick(
+async function dispatchNativeGuestPointerReplay(
   request: PendingContentViewClickReplay,
+  replayRequest: SplitContentViewClickThroughRequest,
 ): Promise<boolean> {
   const dispatchClickThrough = window.browserShell?.dispatchSplitContentViewClickThrough
   const targetWebContentsId = request.webContents?.id
-  const { x: guestX, y: guestY } = guestClickPoint(request)
-  logSplitInputDebug('nativeReplay.prepare', 'Preparing native split contentview click-through', {
-    button: splitClickThroughButton(request.button),
+  logSplitInputDebug('nativeReplay.prepare', 'Preparing native split contentview pointer replay', {
     cellId: request.cellId,
-    guestX,
-    guestY,
     hasApi: typeof dispatchClickThrough === 'function',
-    hostX: Math.round(request.clientX),
-    hostY: Math.round(request.clientY),
-    modifiers: splitClickThroughModifiers(request),
+    replayRequest,
     targetWebContentsId: targetWebContentsId ?? null,
   })
   if (typeof dispatchClickThrough !== 'function' || typeof targetWebContentsId !== 'number') {
@@ -269,32 +235,23 @@ async function dispatchNativeGuestClick(
     return false
   }
 
-  const clickThroughRequest = {
-    button: splitClickThroughButton(request.button),
-    clickCount: 1,
-    guestX,
-    guestY,
-    hostX: Math.round(request.clientX),
-    hostY: Math.round(request.clientY),
-    modifiers: splitClickThroughModifiers(request),
-    runId: splitDebugRunId(),
-    targetWebContentsId,
-  }
-  logSplitInputDebug('nativeReplay.invoke', 'Invoking preload/native split click-through bridge', {
+  logSplitInputDebug('nativeReplay.invoke', 'Invoking preload/native split pointer replay bridge', {
     cellId: request.cellId,
-    request: clickThroughRequest,
+    request: replayRequest,
   })
-  const response = await dispatchClickThrough(clickThroughRequest)
+  const response = await dispatchClickThrough(replayRequest)
   recordBenchmarkEvent('[CV][H13] browserSplitCell.nativeClickReplay.result', {
     cellId: request.cellId,
-    guestX,
-    guestY,
-    hostX: Math.round(request.clientX),
-    hostY: Math.round(request.clientY),
+    dragEndHostX: replayRequest.dragEndHostX ?? null,
+    dragEndHostY: replayRequest.dragEndHostY ?? null,
+    guestX: replayRequest.guestX,
+    guestY: replayRequest.guestY,
+    hostX: replayRequest.hostX,
+    hostY: replayRequest.hostY,
     response,
     targetWebContentsId,
   })
-  logSplitInputDebug('nativeReplay.result', 'Native split click-through bridge returned', {
+  logSplitInputDebug('nativeReplay.result', 'Native split pointer replay bridge returned', {
     cellId: request.cellId,
     response,
     targetWebContentsId,
@@ -302,28 +259,36 @@ async function dispatchNativeGuestClick(
   return response.ok
 }
 
-function replayGuestClickThrough(request: PendingContentViewClickReplay): void {
-  void dispatchNativeGuestClick(request)
+function replayGuestPointerThrough(
+  request: PendingContentViewClickReplay,
+  replayRequest: SplitContentViewClickThroughRequest,
+  kind: 'click' | 'drag',
+): void {
+  void dispatchNativeGuestPointerReplay(request, replayRequest)
     .then((dispatched) => {
       if (dispatched) return
       recordBenchmarkEvent('[CV][H13] browserSplitCell.nativeClickReplay.fallback', {
         cellId: request.cellId,
+        kind,
       })
-      logSplitInputDebug('nativeReplay.fallback', 'Native replay did not dispatch, falling back to DOM replay', {
+      logSplitInputDebug('nativeReplay.fallback', 'Native replay did not dispatch', {
         cellId: request.cellId,
+        kind,
       })
-      replayGuestClick(request)
+      if (kind === 'click') replayGuestClick(request)
     })
     .catch((error: unknown) => {
       recordBenchmarkEvent('[CV][H13] browserSplitCell.nativeClickReplay.error', {
         cellId: request.cellId,
         error: error instanceof Error ? error.message : String(error),
+        kind,
       })
-      logSplitInputDebug('nativeReplay.error', 'Native replay threw, falling back to DOM replay', {
+      logSplitInputDebug('nativeReplay.error', 'Native replay threw', {
         cellId: request.cellId,
         error: error instanceof Error ? error.message : String(error),
+        kind,
       })
-      replayGuestClick(request)
+      if (kind === 'click') replayGuestClick(request)
     })
 }
 
@@ -484,7 +449,14 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
           shiftKey: event.shiftKey,
           webContents: latestWebContentsRef.current,
         }
-        logSplitInputDebug('pendingReplay.set', 'Stored inactive split click-through request', {
+        if ('setPointerCapture' in contentViewTarget) {
+          try {
+            contentViewTarget.setPointerCapture(event.pointerId)
+          } catch {
+            // Pointer capture is best-effort; native replay still works without it.
+          }
+        }
+        logSplitInputDebug('pendingReplay.set', 'Stored inactive split pointer replay request', {
           cellId: latestLeafIdRef.current,
           clientX: event.clientX,
           clientY: event.clientY,
@@ -542,6 +514,13 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
     pendingContentViewClickReplayRef.current = null
     const target = getSplitCellEventTarget(event.target)
     const contentViewTarget = getContentViewEventTarget(event.target)
+    if (contentViewTarget && 'releasePointerCapture' in contentViewTarget) {
+      try {
+        contentViewTarget.releasePointerCapture(event.pointerId)
+      } catch {
+        // The browser may already have released capture for this pointer.
+      }
+    }
     logSplitInputDebug('pointerUpCapture.entry', 'Host renderer captured pointerup in split cell', {
       button: event.button,
       cellId: latestLeafIdRef.current,
@@ -552,32 +531,38 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
       pointerId: event.pointerId,
       targetSummary: summarizeSplitCellEventTarget(target),
     })
-    if (!pending || !contentViewTarget) return
-    const movementX = Math.abs(event.clientX - pending.clientX)
-    const movementY = Math.abs(event.clientY - pending.clientY)
-    const shouldReplay =
-      event.button === pending.button &&
-      event.pointerId === pending.pointerId &&
-      latestLeafIdRef.current === pending.cellId &&
-      movementX <= 4 &&
-      movementY <= 4
+    if (!pending) return
+    const replay = resolveSplitContentViewPointerReplay(
+      pending,
+      {
+        button: event.button,
+        cellId: latestLeafIdRef.current,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        pointerId: event.pointerId,
+      },
+      pending.webContents?.id,
+      splitDebugRunId(),
+    )
     recordBenchmarkEvent('[CV][H8][H9] browserSplitCell.clickReplay.pointerUp', {
       activeCellId: latestActiveCellIdRef.current,
       activeTabId: latestActiveTabIdRef.current,
       button: event.button,
       cellId: latestLeafIdRef.current,
-      movementX,
-      movementY,
-      shouldReplay,
+      kind: replay.kind,
+      movementX: replay.movementX,
+      movementY: replay.movementY,
+      shouldReplay: replay.shouldReplay,
       ...summarizeSplitCellEventTarget(target),
     })
-    logSplitInputDebug('pointerUpCapture.decision', 'Evaluated inactive split click-through replay on pointerup', {
+    logSplitInputDebug('pointerUpCapture.decision', 'Evaluated inactive split pointer replay on pointerup', {
       activeCellId: latestActiveCellIdRef.current,
       activeTabId: latestActiveTabIdRef.current,
       button: event.button,
       cellId: latestLeafIdRef.current,
-      movementX,
-      movementY,
+      kind: replay.kind,
+      movementX: replay.movementX,
+      movementY: replay.movementY,
       pending: {
         button: pending.button,
         cellId: pending.cellId,
@@ -586,10 +571,13 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
         pointerId: pending.pointerId,
         targetWebContentsId: pending.webContents?.id ?? null,
       },
-      shouldReplay,
+      replayRequest: replay.request,
+      shouldReplay: replay.shouldReplay,
     })
-    if (shouldReplay) {
-      window.setTimeout(() => replayGuestClickThrough(pending), 0)
+    if (replay.shouldReplay && replay.request && replay.kind) {
+      const replayRequest = replay.request
+      const replayKind = replay.kind
+      window.setTimeout(() => replayGuestPointerThrough(pending, replayRequest, replayKind), 0)
     }
   }, [])
 

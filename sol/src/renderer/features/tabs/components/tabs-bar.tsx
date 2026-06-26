@@ -69,6 +69,7 @@ import {
   getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
+import { buildTabHoverCardPreviewItems } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
 import {
   findActiveTabSlotLeaf,
   isTabSlotEntryActive,
@@ -739,15 +740,10 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
   const favicon = tab.favicons[0] || ''
   const faviconSrc = getRenderableFaviconSrc(favicon)
   const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
-  const splitPreviewItems = isSplitGroup
-    ? slotLeaves.map((leaf) => {
-        const childTab = tabById.get(leaf.tabId)
-        return {
-          title: getBrowserTabChromeTitle(childTab),
-          url: childTab?.url || '',
-        }
-      })
-    : undefined
+  const hoverPreviewItems = buildTabHoverCardPreviewItems(
+    isSplitGroup ? slotLeaves.map((leaf) => tabById.get(leaf.tabId)) : [tab],
+    { includeDefaultRows: isSplitGroup },
+  )
   const isActiveSlot = isTabSlotEntryActive(slotLeaves, activeSlotState)
   recordBenchmarkEvent('tabsBar.horizontalTabItem.render', {
     active: isActiveSlot,
@@ -809,7 +805,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
           title: tabTitle,
           url: tab.url || '',
           favicon: tab.favicons[0],
-          items: splitPreviewItems,
+          items: hoverPreviewItems,
           ...hoverCardActionPayload,
           showBookmarkAction: isSplitGroup
             ? false
@@ -3722,11 +3718,16 @@ export const TabsBar = memo(function TabsBar() {
         clearHorizontalDragGhost()
         clearHorizontalPinnedDragGhost()
         if (splitDropDirection) {
+          const targetClientPoint = { x: event.clientX, y: event.clientY }
           void (async () => {
             try {
               await cancelTabTearOutPreview(previewSessionId, { mode: 'discard' })
               await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
-              await splitTabWithTab(current.tabId, splitDropDirection)
+              await splitTabWithTab(current.tabId, splitDropDirection, {
+                createNewTabForSameSplitDrop: true,
+                createNewTabOnSelfDrop: true,
+                targetClientPoint,
+              })
             } finally {
               setTornOutTabId(null)
             }
@@ -3980,15 +3981,10 @@ export const TabsBar = memo(function TabsBar() {
     const favicon = isSplitGroup ? '' : tab.favicons[0] || ''
     const faviconSrc = getRenderableFaviconSrc(favicon)
     const isSolFavicon = isSolInternalPageFavicon(faviconSrc)
-    const splitPreviewItems = isSplitGroup
-      ? entry.leaves.map((leaf) => {
-          const childTab = tabById.get(leaf.tabId)
-          return {
-            title: getBrowserTabChromeTitle(childTab),
-            url: childTab?.url || '',
-          }
-        })
-      : undefined
+    const hoverPreviewItems = buildTabHoverCardPreviewItems(
+      isSplitGroup ? entry.leaves.map((leaf) => tabById.get(leaf.tabId)) : [tab],
+      { includeDefaultRows: isSplitGroup },
+    )
     const isActiveSlot = isTabSlotEntryActive(entry.leaves, activeSlotState)
     const isAgentClaimed = entry.leaves.some((leaf) => agentClaimedTabIds.has(leaf.tabId))
     const isReordering = reorderingTabId === tab.tabId
@@ -4032,7 +4028,7 @@ export const TabsBar = memo(function TabsBar() {
             title: tabTitle,
             url: tab.url || '',
             favicon: tab.favicons[0],
-            items: splitPreviewItems,
+            items: hoverPreviewItems,
             ...hoverCardActionPayload,
             showBookmarkAction: isSplitGroup
               ? false

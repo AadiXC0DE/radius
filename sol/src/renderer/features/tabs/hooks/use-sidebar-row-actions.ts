@@ -13,6 +13,7 @@ import { useTabFinderTargetState } from '@renderer/features/tabs/hooks/use-tab-f
 import { useTabHoverCardActions } from '@renderer/features/tabs/hooks/use-tab-hover-card-actions'
 import type { TabHoverCardPayload } from '@renderer/features/tabs/hooks/use-tab-hover-card'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { buildTabHoverCardPreviewItems } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
 import { getScreenPointFromMouse } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
 import {
   buildGroupContextMenuShowRequest,
@@ -362,6 +363,7 @@ export function useSidebarRowActions({
       if (dragSessionRef.current) return
       const actionPayload = tabHoverCardActions.getActionPayload(tab)
       const isStackedPreview = (options.items?.length ?? 0) > 1
+      const items = options.items ?? buildTabHoverCardPreviewItems([tab])
       tabHoverCard.requestShow(element, {
         anchorOffsetX: options.anchorOffsetX,
         anchorOffsetY: options.anchorOffsetY,
@@ -370,7 +372,7 @@ export function useSidebarRowActions({
         title: getBrowserTabChromeTitle(tab),
         url: tab.url || '',
         favicon: tab.favicons[0],
-        items: options.items,
+        items,
         ...actionPayload,
         showBookmarkAction: isStackedPreview
           ? false

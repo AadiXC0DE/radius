@@ -9,6 +9,9 @@ import '@main/lib/observability/fatal-signal-guard-install'
 
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
+// #region DEBUG
+import { appendFileSync } from 'node:fs'
+// #endregion DEBUG
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,6 +28,13 @@ if (browserShellUserDataDir) {
 
 const LOCAL_ELECTRON_DISABLED_BLINK_FEATURES = ['ExtendedShapeCache'] as const
 const SOL_ENABLED_CHROMIUM_FEATURES = ['ExperimentalOmniboxLabs'] as const
+
+function configureDevElectronSecurityWarningNoise(): void {
+  if (app.isPackaged) return
+  if (process.env.ELECTRON_ENABLE_SECURITY_WARNINGS?.trim()) return
+
+  process.env.ELECTRON_DISABLE_SECURITY_WARNINGS ||= 'true'
+}
 
 function appendUniqueCommaSeparatedSwitch(name: string, values: readonly string[]): void {
   const current = app.commandLine.getSwitchValue(name)
@@ -51,6 +61,7 @@ function configureLocalElectronBlinkWorkarounds(): void {
   )
 }
 
+configureDevElectronSecurityWarningNoise()
 configureLocalElectronBlinkWorkarounds()
 appendUniqueCommaSeparatedSwitch('enable-features', SOL_ENABLED_CHROMIUM_FEATURES)
 if (process.env.SOL_DEBUG_INPUT_ROUTING === '1') {
@@ -2716,6 +2727,31 @@ const browserShellDebugLogEvents: Array<{
   payload: BrowserShellDebugLogPayload
 }> = []
 
+// #region DEBUG
+const BROWSER_SHELL_DEBUG_LOG_DIR = '/Users/dev/inspector-monorepo/.claude'
+const BROWSER_SHELL_DEBUG_LOG_PATH = '/Users/dev/inspector-monorepo/.claude/debug.log'
+
+function appendBrowserShellDebugLogToFile(
+  timestamp: string,
+  payload: BrowserShellDebugLogPayload,
+): void {
+  try {
+    mkdirSync(BROWSER_SHELL_DEBUG_LOG_DIR, { recursive: true })
+    appendFileSync(
+      BROWSER_SHELL_DEBUG_LOG_PATH,
+      `${timestamp} [DEBUG ${payload.hypothesisId}] ${payload.location} ${JSON.stringify({
+        data: payload.data,
+        message: payload.message,
+        runId: payload.runId,
+      })}\n`,
+      'utf8',
+    )
+  } catch {
+    // Debug logging must never affect browser behavior.
+  }
+}
+// #endregion DEBUG
+
 function recordBrowserShellDebugLog(payload: BrowserShellDebugLogPayload): void {
   const entry = {
     timestamp: new Date().toISOString(),
@@ -2723,6 +2759,9 @@ function recordBrowserShellDebugLog(payload: BrowserShellDebugLogPayload): void 
   }
   browserShellDebugLogEvents.push(entry)
   if (browserShellDebugLogEvents.length > 1000) browserShellDebugLogEvents.shift()
+  // #region DEBUG
+  appendBrowserShellDebugLogToFile(entry.timestamp, payload)
+  // #endregion DEBUG
   if (payload.runId.startsWith('omnibox-keyword-label')) {
     console.log('[browser-shell:omnibar-keyword-debug]', JSON.stringify(entry))
   }
@@ -2875,14 +2914,31 @@ function registerSplitContentViewInputHandlers(): void {
       const hostY = normalizeSplitClickThroughCoordinate(request?.hostY)
       const guestX = normalizeSplitClickThroughCoordinate(request?.guestX)
       const guestY = normalizeSplitClickThroughCoordinate(request?.guestY)
+      const dragEndHostX = normalizeSplitClickThroughCoordinate(request?.dragEndHostX)
+      const dragEndHostY = normalizeSplitClickThroughCoordinate(request?.dragEndHostY)
+      const dragEndGuestX = normalizeSplitClickThroughCoordinate(request?.dragEndGuestX)
+      const dragEndGuestY = normalizeSplitClickThroughCoordinate(request?.dragEndGuestY)
       const button = normalizeSplitClickThroughButton(request?.button)
       const clickCount = Math.max(1, Math.min(2, Math.round(Number(request?.clickCount) || 1)))
+      const dragSteps = Math.max(1, Math.min(24, Math.round(Number(request?.dragSteps) || 8)))
       const modifiers = normalizeSplitClickThroughModifiers(request?.modifiers)
+      const requestedDragEnd =
+        request?.dragEndHostX !== undefined ||
+        request?.dragEndHostY !== undefined ||
+        request?.dragEndGuestX !== undefined ||
+        request?.dragEndGuestY !== undefined
+      const hasDragEnd = dragEndHostX !== null && dragEndHostY !== null
       const responseData = {
         button,
         clickCount,
+        dragEndGuestX,
+        dragEndGuestY,
+        dragEndHostX,
+        dragEndHostY,
+        dragSteps,
         guestX,
         guestY,
+        hasDragEnd,
         hostX,
         hostY,
         modifiers,
@@ -2896,7 +2952,8 @@ function registerSplitContentViewInputHandlers(): void {
         hostX === null ||
         hostY === null ||
         guestX === null ||
-        guestY === null
+        guestY === null ||
+        (requestedDragEnd && !hasDragEnd)
       ) {
         const error = 'invalid split contentview click-through request'
         recordBrowserShellDebugLog({
@@ -2924,13 +2981,28 @@ function registerSplitContentViewInputHandlers(): void {
 
       const sourceWindow = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow()
       const sourceBounds = sourceWindow?.getBounds()
-      const globalX = sourceBounds ? sourceBounds.x + hostX : hostX
-      const globalY = sourceBounds ? sourceBounds.y + hostY : hostY
-      const baseMouseEvent = {
-        x: hostX,
-        y: hostY,
-        globalX,
-        globalY,
+      const mouseEventAt = (x: number, y: number) => ({
+        x,
+        y,
+        globalX: sourceBounds ? sourceBounds.x + x : x,
+        globalY: sourceBounds ? sourceBounds.y + y : y,
+      })
+      const baseMouseEvent = mouseEventAt(hostX, hostY)
+      const resolvedDragEndHostX = dragEndHostX ?? hostX
+      const resolvedDragEndHostY = dragEndHostY ?? hostY
+      const buttonDownModifiers = [
+        ...(modifiers ?? []),
+        splitClickThroughButtonDownModifier(button),
+      ] satisfies NonNullable<MouseInputEvent['modifiers']>
+      const mouseUpEvent = hasDragEnd
+        ? mouseEventAt(resolvedDragEndHostX, resolvedDragEndHostY)
+        : baseMouseEvent
+      const interpolateDragEvent = (step: number) => {
+        if (!hasDragEnd) return baseMouseEvent
+        const ratio = step / dragSteps
+        const x = Math.round(hostX + (resolvedDragEndHostX - hostX) * ratio)
+        const y = Math.round(hostY + (resolvedDragEndHostY - hostY) * ratio)
+        return mouseEventAt(x, y)
       }
 
       try {
@@ -2967,7 +3039,7 @@ function registerSplitContentViewInputHandlers(): void {
               ...baseMouseEvent,
               button,
               clickCount,
-              modifiers: [...(modifiers ?? []), splitClickThroughButtonDownModifier(button)],
+              modifiers: buttonDownModifiers,
               type: 'mouseDown',
             },
             hostUrl: target.getURL(),
@@ -2979,8 +3051,37 @@ function registerSplitContentViewInputHandlers(): void {
           type: 'mouseDown',
           button,
           clickCount,
-          modifiers: [...(modifiers ?? []), splitClickThroughButtonDownModifier(button)],
+          modifiers: buttonDownModifiers,
         })
+        if (hasDragEnd) {
+          for (let step = 1; step <= dragSteps; step += 1) {
+            const dragMouseEvent = interpolateDragEvent(step)
+            recordBrowserShellDebugLog({
+              runId,
+              hypothesisId: 'H17',
+              location: 'main.splitContentViewClickThrough.beforeMouseDragMove',
+              message: 'Dispatching host mouseMove drag step for contentview routing',
+              data: {
+                ...responseData,
+                event: {
+                  ...dragMouseEvent,
+                  button,
+                  modifiers: buttonDownModifiers,
+                  step,
+                  type: 'mouseMove',
+                },
+                hostUrl: target.getURL(),
+                windowId: sourceWindow?.id ?? null,
+              },
+            })
+            target.sendInputEvent({
+              ...dragMouseEvent,
+              type: 'mouseMove',
+              button,
+              modifiers: buttonDownModifiers,
+            })
+          }
+        }
         recordBrowserShellDebugLog({
           runId,
           hypothesisId: 'H17',
@@ -2989,7 +3090,7 @@ function registerSplitContentViewInputHandlers(): void {
           data: {
             ...responseData,
             event: {
-              ...baseMouseEvent,
+              ...mouseUpEvent,
               button,
               clickCount,
               modifiers,
@@ -3000,7 +3101,7 @@ function registerSplitContentViewInputHandlers(): void {
           },
         })
         target.sendInputEvent({
-          ...baseMouseEvent,
+          ...mouseUpEvent,
           type: 'mouseUp',
           button,
           clickCount,
@@ -3013,8 +3114,8 @@ function registerSplitContentViewInputHandlers(): void {
           message: 'Dispatched native Electron mouse sequence to split guest webContents',
           data: {
             ...responseData,
-            globalX,
-            globalY,
+            globalX: baseMouseEvent.globalX,
+            globalY: baseMouseEvent.globalY,
             hostUrl: target.getURL(),
             windowId: sourceWindow?.id ?? null,
           },

@@ -6,10 +6,12 @@ import {
   filterSidebarEntriesForPinnedPreview,
   projectSidebarEntriesForBlockReorderPreview,
   projectSidebarEntriesForPendingDrop,
+  projectSidebarTabGroupsForBlockReorderPreview,
   SIDEBAR_LAYOUT_METRICS,
   type SidebarBlockReorderPreviewState,
   type SidebarHoverInsertion,
   type SidebarLayoutSnapshot,
+  type SidebarOrderItemKind,
   type SidebarRowTransformProjection,
   type SidebarSourceGroupPlaceholder,
 } from './sidebar-layout-model.ts'
@@ -17,7 +19,10 @@ import {
   resolveSidebarPendingGroupDropVisualGroupId,
   type SidebarPendingGroupDropProjection,
 } from './sidebar-pending-group-drop.ts'
-import type { TabGroup } from '../groups/tab-groups.ts'
+import {
+  isProjectFolderTabGroup,
+  type TabGroup,
+} from '../groups/tab-groups.ts'
 
 export type SidebarDragTransactionProjectionTarget =
   | {
@@ -55,6 +60,7 @@ export type PreparedSidebarDragTargetTable = {
 
 export type SidebarDragTransactionActiveDrag = {
   blockDraggedItemId?: string | null
+  blockDraggedItemKind?: SidebarOrderItemKind | null
   draggedTabIds?: readonly number[]
   sourceGroupId?: string | null
 }
@@ -208,7 +214,7 @@ function resolveGroupBackgroundHeight<TabEntry extends { slotId: string }>(
       headerBottom = row.layout.top + row.layout.height
       continue
     }
-    if (row.kind === 'group-tab' && row.group.id === groupId) {
+    if ((row.kind === 'group-tab' || row.kind === 'group-empty') && row.group.id === groupId) {
       lastTabBottom = row.layout.top + row.layout.height
     }
   }
@@ -258,6 +264,7 @@ function buildSkippedMotionKeys(input: {
     if (input.blockReorderPreviewState.draggedItemId.startsWith('group:')) {
       const groupId = input.blockReorderPreviewState.draggedItemId.slice('group:'.length)
       skippedMotionKeys.add(`group-header:${groupId}`)
+      skippedMotionKeys.add(`group-empty:${groupId}`)
       skippedMotionKeys.add(`group-spacer:${groupId}`)
     }
   }
@@ -326,7 +333,7 @@ function computeSidebarDragTransactionProjectionResult<TabEntry extends { slotId
     transaction.normalGroups,
     pendingGroupDrop,
   )
-  const projectedGroups =
+  const projectedPendingGroups =
     !transaction.pinningPreviewTabIsGrouped || transaction.pinningPreviewTabId === null
       ? projectedGroupsBase
       : projectedGroupsBase
@@ -334,7 +341,11 @@ function computeSidebarDragTransactionProjectionResult<TabEntry extends { slotId
             ...group,
             tabIds: group.tabIds.filter((tabId) => tabId !== transaction.pinningPreviewTabId),
           }))
-          .filter((group) => group.tabIds.length > 0)
+          .filter((group) => group.tabIds.length > 0 || isProjectFolderTabGroup(group))
+  const projectedGroups = projectSidebarTabGroupsForBlockReorderPreview(
+    projectedPendingGroups,
+    blockReorderPreviewState,
+  )
   const targetGroupBelongsToNormalLayout =
     !pendingGroupDrop?.targetGroupId ||
     transaction.normalGroups.some((group) => group.id === pendingGroupDrop.targetGroupId)
@@ -412,6 +423,15 @@ function getNormalTabOrder<TabEntry extends { slotId: string }>(
   transaction: PreparedSidebarDragTransaction<TabEntry>,
 ): number[] {
   return transaction.entries.flatMap((entry) => transaction.getEntryTabIds(entry))
+}
+
+function getNormalBlockOrderLength<TabEntry extends { slotId: string }>(
+  transaction: PreparedSidebarDragTransaction<TabEntry>,
+): number {
+  const emptyProjectGroupCount = transaction.normalGroups.filter((group) =>
+    group.tabIds.length === 0 && isProjectFolderTabGroup(group)
+  ).length
+  return getNormalTabOrder(transaction).length + emptyProjectGroupCount
 }
 
 function getTargetGroupOrderIndex(input: {
@@ -609,7 +629,6 @@ function prepareBlockReorderTargets<TabEntry extends { slotId: string }>(
   transaction: PreparedSidebarDragTransaction<TabEntry>,
 ) {
   const draggedTabIds = getTransactionDraggedTabIds(transaction)
-  if (draggedTabIds.length === 0) return
   const draggedItemId = transaction.activeDrag.blockDraggedItemId ??
     (
       transaction.activeDrag.sourceGroupId
@@ -617,13 +636,30 @@ function prepareBlockReorderTargets<TabEntry extends { slotId: string }>(
         : null
     )
   if (!draggedItemId) return
-  const normalTabOrder = getNormalTabOrder(transaction)
-  const maxOrderIndex = normalTabOrder.length
+  const draggedGroupId = draggedItemId.startsWith('group:')
+    ? draggedItemId.slice('group:'.length)
+    : null
+  const draggedEmptyProjectGroup =
+    draggedGroupId !== null
+      ? transaction.normalGroups.find((group) =>
+          group.id === draggedGroupId &&
+          group.tabIds.length === 0 &&
+          isProjectFolderTabGroup(group)
+        ) ?? null
+      : null
+  const draggedItemKind: SidebarOrderItemKind =
+    transaction.activeDrag.blockDraggedItemKind ??
+    (draggedEmptyProjectGroup ? 'empty-folder-group' : draggedGroupId ? 'group' : 'tab-slot')
+  const draggedIsEmptyProjectGroup = draggedItemKind === 'empty-folder-group' || Boolean(draggedEmptyProjectGroup)
+  if (draggedTabIds.length === 0 && !draggedIsEmptyProjectGroup) return
+  const draggedOrderSize = draggedIsEmptyProjectGroup ? 1 : Math.max(1, draggedTabIds.length)
+  const maxOrderIndex = Math.max(0, getNormalBlockOrderLength(transaction) - draggedOrderSize)
   for (let targetOrderIndex = 0; targetOrderIndex <= maxOrderIndex; targetOrderIndex += 1) {
     addPreparedTargetCommand(commands, transaction, {
       kind: 'block-reorder',
       previewState: {
         draggedItemId,
+        draggedItemKind,
         draggedTabIds,
         targetOrderIndex,
       },

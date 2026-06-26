@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react'
 
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type {
+  ReorderTabGroupOptions,
   TabGroup,
   TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
@@ -27,7 +28,7 @@ interface UseSidebarTabReorderShimsArgs {
     targetGroup: TabGroupMembershipTarget,
   ) => void
   reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void
-  reorderTabGroup: (groupId: string, newIndex: number) => void
+  reorderTabGroup: (groupId: string, newIndex: number, options?: ReorderTabGroupOptions) => void
 }
 
 export interface SidebarTabReorderShims {
@@ -293,7 +294,11 @@ export function useSidebarTabReorderShims({
           tabId: tab.tabId,
         })),
       })
-      reorderTabGroup(groupId, absoluteIndex)
+      reorderTabGroup(
+        groupId,
+        absoluteIndex,
+        draggedTabIds.size === 0 ? { pinned: false, normalGroupOrderIndex: newIndex } : undefined,
+      )
     },
     [
       reorderTabGroup,
@@ -391,7 +396,10 @@ export function useSidebarTabReorderShims({
           tabId: tab.tabId,
         })),
       })
-      reorderTabGroup(groupId, absoluteIndex)
+      reorderTabGroup(groupId, absoluteIndex, {
+        pinned: true,
+        pinnedGroupIndex: clampedGroupIndex,
+      })
     },
     [
       reorderTabGroup,

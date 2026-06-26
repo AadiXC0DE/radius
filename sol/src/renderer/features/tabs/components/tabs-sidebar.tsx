@@ -104,6 +104,7 @@ import {
 } from '@renderer/features/tabs/lib/sidebar-drag-scene'
 import type { TabSlotEntry } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import {
+  isProjectFolderTabGroup,
   type TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
 import {
@@ -566,7 +567,7 @@ function prepareSidebarRenderRows(rows: SidebarRenderRows): PreparedSidebarRende
 
 function summarizeSidebarDebugRows(rows: SidebarRenderRows) {
   return rows.map((row, index) => ({
-    groupId: row.kind === 'group-header' || row.kind === 'group-tab'
+    groupId: row.kind === 'group-header' || row.kind === 'group-tab' || row.kind === 'group-empty'
       ? row.group.id
       : row.kind === 'group-spacer'
         ? row.groupId
@@ -677,6 +678,65 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   // Managed group affordances are still gated on `group.managed` at action
   // sites (see `useSidebarRowActions`, `pinnedGroupRowDragHandlers`).
   const sidebarTabGroups = tabGroups
+  const footerRef = useRef<HTMLDivElement | null>(null)
+  const footerMeasuredMotionSuppressedRef = useRef(false)
+  const footerMeasuredMotionResumeFramesRef = useRef<number[]>([])
+  const clearFooterMeasuredMotionResume = useCallback(() => {
+    for (const frameId of footerMeasuredMotionResumeFramesRef.current) {
+      window.cancelAnimationFrame(frameId)
+    }
+    footerMeasuredMotionResumeFramesRef.current = []
+  }, [])
+  const setFooterMeasuredMotionSuppressed = useCallback((suppressed: boolean) => {
+    footerMeasuredMotionSuppressedRef.current = suppressed
+    const footer = footerRef.current
+    if (!footer) return
+    if (suppressed) {
+      footer.dataset.sidebarMeasuredMotionSuppressed = 'true'
+    } else {
+      delete footer.dataset.sidebarMeasuredMotionSuppressed
+    }
+  }, [])
+  const scheduleFooterMeasuredMotionResume = useCallback(() => {
+    clearFooterMeasuredMotionResume()
+    const firstFrame = window.requestAnimationFrame(() => {
+      const secondFrame = window.requestAnimationFrame(() => {
+        footerMeasuredMotionResumeFramesRef.current = []
+        setFooterMeasuredMotionSuppressed(false)
+      })
+      footerMeasuredMotionResumeFramesRef.current = [secondFrame]
+    })
+    footerMeasuredMotionResumeFramesRef.current = [firstFrame]
+  }, [clearFooterMeasuredMotionResume, setFooterMeasuredMotionSuppressed])
+  const addTabToGroupRightForSidebar = useCallback(async (groupId: string) => {
+    const group = sidebarTabGroups.find((candidate) => candidate.id === groupId)
+    const shouldSuppressFooterMotion =
+      group?.tabIds.length === 0 &&
+      isProjectFolderTabGroup(group)
+    if (shouldSuppressFooterMotion) {
+      clearFooterMeasuredMotionResume()
+      setFooterMeasuredMotionSuppressed(true)
+    }
+    try {
+      return await addTabToGroupRight(groupId)
+    } finally {
+      if (shouldSuppressFooterMotion) {
+        scheduleFooterMeasuredMotionResume()
+      }
+    }
+  }, [
+    addTabToGroupRight,
+    clearFooterMeasuredMotionResume,
+    scheduleFooterMeasuredMotionResume,
+    setFooterMeasuredMotionSuppressed,
+    sidebarTabGroups,
+  ])
+  useEffect(() => {
+    return () => {
+      clearFooterMeasuredMotionResume()
+      setFooterMeasuredMotionSuppressed(false)
+    }
+  }, [clearFooterMeasuredMotionResume, setFooterMeasuredMotionSuppressed])
 
   // ---------- Resizable sidebar width ----------
   const {
@@ -1069,12 +1129,14 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   ])
 
   const {
+    clearSidebarBlockTargetGeometry,
     computeSidebarBlockTargetIndex,
     computePinnedGroupPlacementSlot,
     computePinnedGroupSlotDropTarget,
     computeSidebarPlacementSlot,
     computeSidebarSlotDropTarget,
     findCollapsedGroupTitleAtPointer,
+    freezeSidebarBlockTargetGeometry,
     getSidebarDragItems,
     readDragPreviewTargetScreenRect,
     readDraggedTabSlotScreenRect,
@@ -1107,7 +1169,6 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     tabGroups: sidebarTabGroups,
     tabs: unpinnedTabs,
     tabSlotEntries,
-    tabSlots,
     tornOutGroupId,
     tornOutTabId,
   })
@@ -1253,7 +1314,8 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   }, [cancelSidebarRuntimeReorderPreviewSettle, prepareSidebarRuntimeDragTransaction])
   const clearSidebarDragScene = useCallback(() => {
     sidebarDragSceneRef.current = null
-  }, [])
+    clearSidebarBlockTargetGeometry()
+  }, [clearSidebarBlockTargetGeometry])
   const suppressNextGroupHeaderClick = useCallback((groupId: string) => {
     suppressedGroupHeaderClickRef.current.add(groupId)
   }, [])
@@ -1647,10 +1709,14 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     sidebarItemElementRefs,
   ])
   const pinnedGroupsSectionRef = useRef<HTMLUListElement | null>(null)
-  const footerRef = useRef<HTMLDivElement | null>(null)
   const setFooterElement = useCallback((element: HTMLDivElement | null) => {
     footerRef.current = element
     if (element) {
+      if (footerMeasuredMotionSuppressedRef.current) {
+        element.dataset.sidebarMeasuredMotionSuppressed = 'true'
+      } else {
+        delete element.dataset.sidebarMeasuredMotionSuppressed
+      }
       sidebarRowElementRefs.current.set(SIDEBAR_FOOTER_RUNTIME_ROW_KEY, element)
     } else {
       sidebarRowElementRefs.current.delete(SIDEBAR_FOOTER_RUNTIME_ROW_KEY)
@@ -2184,6 +2250,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       dragBoundaryLineCacheRef.current.clear()
       setSidebarBlockReorderPreviewState(null)
       refreshSidebarDragGeometry()
+      freezeSidebarBlockTargetGeometry()
       prepareSidebarDragTransactionForGesture(options)
     },
     readGroupClientRect,
@@ -2202,6 +2269,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       dragBoundaryLineCacheRef.current.clear()
       setSidebarBlockReorderPreviewState(null)
       refreshSidebarDragGeometry()
+      freezeSidebarBlockTargetGeometry()
       prepareSidebarDragTransactionForGesture(options)
     },
     readNormalSidebarSlotScreenRect,
@@ -2237,7 +2305,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       let orderIndex = 0
       for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
         const row = rows[rowIndex]
-        if (row.kind === 'group-spacer') continue
+        if (row.kind === 'group-spacer' || row.kind === 'group-empty') continue
         if (row.kind === 'group-header') {
           if (targetOrderIndex <= orderIndex) return rowIndex
           if (row.group.collapsed) {
@@ -2435,7 +2503,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   } = useSidebarRowActions({
     addTab,
     addTabToRight,
-    addTabToGroupRight,
+    addTabToGroupRight: addTabToGroupRightForSidebar,
     cancelEditingTabTitle,
     changeEditingTabTitle,
     closeOtherTabs,

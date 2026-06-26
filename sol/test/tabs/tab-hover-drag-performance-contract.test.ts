@@ -267,7 +267,7 @@ test('drag geometry and sidebar rows avoid per-pointer full-list work', async ()
   )
   assert.match(
     sidebarDragGeometry,
-    /const blockItems = preparedSidebarDragGeometryRef\.current\.blockItems[\s\S]*?resolvePreparedSidebarBlockTargetIndex\(\{[\s\S]*?blockItems/,
+    /const blockItems =\s*\n\s*stableSidebarBlockTargetItemsRef\.current \?\?[\s\S]*?preparedGeometry\.blockItems[\s\S]*?resolvePreparedSidebarBlockTargetIndex\(\{[\s\S]*?blockItems/,
     'sidebar block reordering should resolve targets from prepared geometry',
   )
 })
@@ -673,13 +673,23 @@ test('sidebar pinned group preview keeps section layout neutral while the divide
   )
   assert.match(
     dragSessions,
-    /lastNormalTargetIndex: number \| null[\s\S]*lastPinnedGroupTargetIndex: number \| null/,
-    'normal-list and pinned-group targets should keep separate crossing memory',
+    /lastNormalTargetIndex: number \| null[\s\S]*lastPinnedGroupTargetIndex: number \| null[\s\S]*normalAcceptedTargetClientY: number \| null[\s\S]*normalAcceptedTargetIndex: number \| null[\s\S]*normalAcceptedTargetResolveDirection: 'down' \| 'up' \| null/,
+    'normal-list preview, pinned-group preview, and normal accepted-target hysteresis should keep separate memory',
   )
   assert.match(
     sidebarGroupPointerFlow,
-    /lastTargetIndex:\s*groupDrag\.lastNormalTargetIndex/,
-    'normal group reorder direction should use normal target memory only',
+    /const acceptedTargetIndex =\s*\n\s*groupDrag\.normalAcceptedTargetIndex \?\?[\s\S]*?candidateTargetIndex: rawTargetIndex,/,
+    'normal group reorder hysteresis should compare the raw candidate against numeric accepted-target memory',
+  )
+  assert.match(
+    sidebarGroupPointerFlow,
+    /const targetResolveDirection = resolveSidebarGroupBlockTargetResolveDirection\(\{[\s\S]*?acceptedTargetIndex,[\s\S]*?dragDirection,[\s\S]*?sourceOrderIndex: groupDrag\.sourceOrderIndex,/,
+    'normal group raw geometry should keep the accepted-side edge during tiny pointer reversals',
+  )
+  assert.doesNotMatch(
+    sidebarGroupPointerFlow,
+    /resolveGroupBlockTargetDirection/,
+    'normal group reorder should not derive raw geometry from stale target/source direction',
   )
   assert.match(
     sidebarGroupPointerFlow,

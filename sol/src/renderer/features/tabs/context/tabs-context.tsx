@@ -7,6 +7,7 @@ import {
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import type {
+  ReorderTabGroupOptions,
   TabGroup,
   TabGroupMembershipTarget,
 } from '@renderer/features/tabs/groups/tab-groups'
@@ -75,6 +76,7 @@ import type {
 } from '@shared/tabs/tab-tearout'
 import type { BrowserShellRecentlyClosedEntryType } from '@shared/tabs/recently-closed'
 import {
+  CHROME_HISTORY_URL,
   isNewtabUrl,
   LEGACY_BROWSER_SHELL_URL_PREFIX,
   NEWTAB_URL,
@@ -513,14 +515,22 @@ interface TabsContextProps {
    *  closes still address tabs by `tabId`, which is order-independent. */
   reorderTab: (tabId: number, newIndex: number) => void
   reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void
-  reorderTabGroup: (groupId: string, newIndex: number) => void
+  reorderTabGroup: (groupId: string, newIndex: number, options?: ReorderTabGroupOptions) => void
   moveTabToSidebarSlot: (
     tabIds: readonly number[],
     newIndex: number,
     targetGroup: TabGroupMembershipTarget,
   ) => void
   setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => Promise<void>
-  splitTabWithTab: (tabId: number, direction?: SplitDirection) => Promise<void>
+  splitTabWithTab: (
+    tabId: number,
+    direction?: SplitDirection,
+    options?: {
+      createNewTabForSameSplitDrop?: boolean
+      createNewTabOnSelfDrop?: boolean
+      targetClientPoint?: { x: number; y: number } | null
+    },
+  ) => Promise<void>
   splitTabWithNewTab: (direction?: SplitDirection) => Promise<number | null>
   splitTabWithUrl: (url: string, direction?: SplitDirection) => Promise<number | null>
   openChatSplit: (options?: OpenChatSplitOptions) => Promise<number | null>
@@ -1406,6 +1416,9 @@ export function TabsContextProvider({
   })
   useBrowserShortcut('nav.forward', () => {
     runtime.goForward()
+  })
+  useBrowserShortcut('history.open', () => {
+    void addTab(CHROME_HISTORY_URL)
   })
 
   const tabsContextValue = useMemo<TabsContextProps>(() => ({

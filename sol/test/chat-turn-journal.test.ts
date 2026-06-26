@@ -280,6 +280,75 @@ test('chat turn journal indexes turn file changes from canonical patch events', 
   })
 })
 
+test('chat turn journal indexes completed write tool patches for Last-turn diffs', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    const patch = [
+      'diff --git a/src/write.ts b/src/write.ts',
+      '--- a/src/write.ts',
+      '+++ b/src/write.ts',
+      '@@ -1,1 +1,1 @@',
+      '-old',
+      '+new',
+    ].join('\n')
+
+    journal.appendEvents([
+      event(1, 'tool.completed', {
+        projectPath: '/tmp/work',
+        toolId: 'write-1',
+        toolName: 'write',
+        label: 'write',
+        args: { path: 'src/write.ts' },
+        result: {
+          success: {
+            path: 'src/write.ts',
+            content: [{ type: 'text', text: 'Successfully wrote 4 bytes to src/write.ts' }],
+            details: {
+              path: 'src/write.ts',
+              kind: 'modify',
+              patch,
+              diff: patch,
+              linesAdded: 1,
+              linesRemoved: 1,
+              firstChangedLine: 1,
+            },
+          },
+        },
+        tool: { kind: 'write', protocol: 'native', isExploreLike: false },
+      }),
+    ])
+
+    assert.deepEqual(journal.getFileChangesForTurn('turn-1', '/tmp/work'), [
+      {
+        turnId: 'turn-1',
+        seq: 1,
+        eventId: 'turn-1:1',
+        runId: 'run-1',
+        projectPath: '/tmp/work',
+        toolId: 'write-1',
+        path: 'src/write.ts',
+        status: 'modified',
+        additions: 1,
+        deletions: 1,
+        patch,
+        displayDiff: null,
+        firstChangedLine: 1,
+        isBinary: false,
+        createdAt: 1,
+      },
+    ])
+  })
+})
+
 test('chat turn journal backfills turn file changes from persisted completed edit tools', async () => {
   await withJournal((journal) => {
     journal.createTurn({

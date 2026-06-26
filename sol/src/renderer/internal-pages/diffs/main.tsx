@@ -3,7 +3,9 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { buildSolCoreProjectGitDiffPageUrl, parseProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
-import { PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL } from '@shared/internal-pages/contracts/diffs'
+import {
+  PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL,
+} from '@shared/internal-pages/contracts/diffs'
 import {
   applyInternalPagePrivateState,
   applyInternalPageTheme,
@@ -129,7 +131,6 @@ function DiffsPage() {
         initialBaseBranch={payload.baseBranch}
         turnId={payload.turnId}
         turnFiles={turnFiles}
-        onClose={() => {}}
         onSelectionChange={handleSelectionChange}
       />
     </section>

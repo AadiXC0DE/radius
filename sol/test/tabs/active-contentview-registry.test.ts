@@ -3,6 +3,19 @@ import test from 'node:test'
 
 import { createActiveContentViewRegistry } from '../../src/renderer/features/tabs/state/active-contentview-registry.ts'
 
+function contentViewWithRect(rect: {
+  bottom: number
+  height: number
+  left: number
+  right: number
+  top: number
+  width: number
+}): ContentViewElement {
+  return {
+    getBoundingClientRect: () => rect as DOMRect,
+  } as unknown as ContentViewElement
+}
+
 test('active contentview registry can resolve a cell without activating it', () => {
   const registry = createActiveContentViewRegistry()
   const left = { id: 'left-view' } as unknown as ContentViewElement
@@ -31,4 +44,28 @@ test('active contentview registry can resolve a cell without activating it', () 
   assert.deepEqual(emitted, [])
 
   unsubscribe()
+})
+
+test('active contentview registry resolves a bound cell from a client point', () => {
+  const registry = createActiveContentViewRegistry()
+  const left = contentViewWithRect({ left: 0, top: 0, right: 200, bottom: 300, width: 200, height: 300 })
+  const right = contentViewWithRect({ left: 200, top: 0, right: 500, bottom: 300, width: 300, height: 300 })
+
+  registry.bind('left-cell', left)
+  registry.bind('right-cell', right)
+
+  assert.equal(registry.getCellIdAtClientPoint({ x: 50, y: 100 }), 'left-cell')
+  assert.equal(registry.getCellIdAtClientPoint({ x: 300, y: 100 }), 'right-cell')
+  assert.equal(registry.getCellIdAtClientPoint({ x: 700, y: 100 }), null)
+})
+
+test('active contentview registry prefers the smallest matching client rect', () => {
+  const registry = createActiveContentViewRegistry()
+  const outer = contentViewWithRect({ left: 0, top: 0, right: 500, bottom: 500, width: 500, height: 500 })
+  const inner = contentViewWithRect({ left: 100, top: 100, right: 200, bottom: 200, width: 100, height: 100 })
+
+  registry.bind('outer-cell', outer)
+  registry.bind('inner-cell', inner)
+
+  assert.equal(registry.getCellIdAtClientPoint({ x: 150, y: 150 }), 'inner-cell')
 })

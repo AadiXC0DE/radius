@@ -45,7 +45,9 @@ export function useChatTabRestore({
   const getTabChatRestoreMetadata = React.useCallback((tab: BrowserTab): PersistedTabChatRestoreMetadata | null => {
     const extras = chatHost.getBrowserTabExtras(tab.tabId)
     const conversationId = resolveTabChatRestoreConversationId(tab, extras)
-    if (!conversationId) return null
+    if (!conversationId) {
+      return null
+    }
 
     const identity = chatHost.findConversationForTab({
       browserTabId: tab.tabId,
@@ -72,7 +74,7 @@ export function useChatTabRestore({
         : undefined) ??
       extras?.persistenceRootPath
 
-    return {
+    const metadata = {
       conversationId,
       ...(identity?.scopeId ? { scopeId: identity.scopeId } : {}),
       ...(profileId ? { profileId } : {}),
@@ -84,6 +86,7 @@ export function useChatTabRestore({
       ...(browsingSessionId ? { browsingSessionId } : {}),
       ...(persistenceRootPath ? { persistenceRootPath } : {}),
     }
+    return metadata
   }, [chatHost, currentProfileId])
 
   const handleRestoredTabSnapshotEntries = React.useCallback((entries: RestoredTabSnapshotEntry[]) => {

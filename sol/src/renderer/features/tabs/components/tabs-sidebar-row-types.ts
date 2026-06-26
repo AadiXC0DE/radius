@@ -18,6 +18,7 @@ import type { TabHoverCardPreviewItem } from '@shared/tab-hover-card/contracts'
 export type SidebarStyle = CSSProperties & Record<`--${string}`, string | number | undefined>
 
 export type TabsSidebarRenderRow = SidebarLayoutSnapshot<TabSlotEntry>['rows'][number]
+export type TabsSidebarGroupEmptyRowItem = Extract<TabsSidebarRenderRow, { kind: 'group-empty' }>
 export type TabsSidebarGroupHeaderRowItem = Extract<TabsSidebarRenderRow, { kind: 'group-header' }>
 export type TabsSidebarGroupSpacerRowItem = Extract<TabsSidebarRenderRow, { kind: 'group-spacer' }>
 export type TabsSidebarGroupTabRowItem = Extract<TabsSidebarRenderRow, { kind: 'group-tab' }>
@@ -94,11 +95,19 @@ export type TabsSidebarRowDragHandlers = {
     event: ReactPointerEvent<HTMLElement>,
     group: TabGroup,
     entry: TabSlotEntry,
-    options?: { selectTab?: { tabId: number; options?: BrowserTabSelectionOptions } },
+    options?: {
+      draggedTabIds?: readonly number[]
+      dragTabId?: number
+      selectTab?: { tabId: number; options?: BrowserTabSelectionOptions }
+    },
   ) => void
   ungroupedTabPointerDown: (
     event: ReactPointerEvent<HTMLElement>,
     entry: TabSlotEntry,
-    options?: { selectTab?: { tabId: number; options?: BrowserTabSelectionOptions } },
+    options?: {
+      draggedTabIds?: readonly number[]
+      dragTabId?: number
+      selectTab?: { tabId: number; options?: BrowserTabSelectionOptions }
+    },
   ) => void
 }

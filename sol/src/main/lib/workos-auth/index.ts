@@ -364,12 +364,12 @@ export async function signOutOfWorkOSAuth(): Promise<BrowserShellWorkOSAuthActio
       await emitWorkOSAuthChanged()
       return { success: true }
     }
-    const sessionId = getSessionId()
+    const sessionId = await getSessionId()
     authDebug('sign-out:start', { hasSessionId: Boolean(sessionId) })
     if (sessionId) {
       await signOutWorkOSBrowserSession(sessionId)
     }
-    clearSession()
+    await clearSession()
     await emitWorkOSAuthChanged()
     return { success: true }
   } catch (error) {

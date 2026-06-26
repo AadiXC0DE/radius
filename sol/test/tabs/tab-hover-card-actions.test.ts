@@ -12,6 +12,7 @@ import {
   isSplitHoverCardButtonId,
   LEGACY_HOVER_CARD_SPLIT_BUTTON_ID,
   ROOT_BOOKMARKS_BAR_ID,
+  shouldDirectSplitOpenNewTab,
   splitTabIdsForSourceTab,
   toggleBookmarkForTab,
   type HoverCardActionDispatcher,
@@ -169,6 +170,44 @@ test('split click routes canonical and legacy ids to the active-tab split action
       ['splitSourceWithActiveTab', 1],
     ])
   }
+})
+
+test('direct split click opens a new tab when the source is already in the active slot', () => {
+  assert.equal(
+    shouldDirectSplitOpenNewTab(
+      1,
+      [
+        {
+          active: true,
+          slotId: 'active-split',
+          leaves: [{ tabId: 1 }, { tabId: 2 }],
+        },
+      ],
+      2,
+    ),
+    true,
+  )
+  assert.equal(
+    shouldDirectSplitOpenNewTab(
+      1,
+      [
+        {
+          active: false,
+          slotId: 'background-split',
+          leaves: [{ tabId: 1 }, { tabId: 2 }],
+        },
+        {
+          active: true,
+          slotId: 'active-single',
+          leaves: [{ tabId: 3 }],
+        },
+      ],
+      3,
+    ),
+    false,
+  )
+  assert.equal(shouldDirectSplitOpenNewTab(1, [], 1), true)
+  assert.equal(shouldDirectSplitOpenNewTab(1, [], 2), false)
 })
 
 test('split hover schedules and clears the split-with-tab menu', async () => {

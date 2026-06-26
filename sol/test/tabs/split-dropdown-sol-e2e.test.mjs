@@ -16,6 +16,8 @@ const repoRoot = resolve(__dirname, '../../..')
 const solRoot = join(repoRoot, 'sol')
 const DEFAULT_APP_READY_TIMEOUT_MS = 120_000
 const DEFAULT_COMMAND_TIMEOUT_MS = 20_000
+const LIVE_GOOGLE_SEARCH_TEXT = 'alpha drag selection text'
+const LIVE_GOOGLE_SEARCH_URL = 'https://www.google.com/webhp?igu=1&hl=en'
 const CHROMIUM_UNSAFE_PORTS = new Set([
   6000,
   6566,
@@ -28,6 +30,7 @@ const CHROMIUM_UNSAFE_PORTS = new Set([
   10080,
 ])
 let nativeMouseHelperPromise = null
+let nativeDragHelperPromise = null
 let nativeTextHelperPromise = null
 
 function sleep(ms) {
@@ -48,10 +51,10 @@ async function nativeMouseHelperPath() {
 #import <stdlib.h>
 #import <unistd.h>
 
-static void PostMouse(CGEventSourceRef source, CGEventType type, CGPoint point) {
+static void PostMouse(CGEventSourceRef source, CGEventType type, CGPoint point, int clickState) {
   CGEventRef event = CGEventCreateMouseEvent(source, type, point, kCGMouseButtonLeft);
   if (!event) exit(3);
-  CGEventSetIntegerValueField(event, kCGMouseEventClickState, 1);
+  CGEventSetIntegerValueField(event, kCGMouseEventClickState, clickState);
   CGEventPost(kCGHIDEventTap, event);
   CFRelease(event);
 }
@@ -61,11 +64,11 @@ int main(int argc, char** argv) {
   CGPoint point = CGPointMake(strtod(argv[1], NULL), strtod(argv[2], NULL));
   CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
   if (!source) return 4;
-  PostMouse(source, kCGEventMouseMoved, point);
+  PostMouse(source, kCGEventMouseMoved, point, 0);
   usleep(80000);
-  PostMouse(source, kCGEventLeftMouseDown, point);
+  PostMouse(source, kCGEventLeftMouseDown, point, 1);
   usleep(50000);
-  PostMouse(source, kCGEventLeftMouseUp, point);
+  PostMouse(source, kCGEventLeftMouseUp, point, 1);
   CFRelease(source);
   return 0;
 }
@@ -86,6 +89,72 @@ int main(int argc, char** argv) {
     })()
   }
   return await nativeMouseHelperPromise
+}
+
+async function nativeDragHelperPath() {
+  if (process.platform !== 'darwin') {
+    throw new Error('Native split-drag e2e requires macOS')
+  }
+  if (!nativeDragHelperPromise) {
+    nativeDragHelperPromise = (async () => {
+      const dir = await mkdtemp(join(tmpdir(), 'sol-native-drag-helper-'))
+      const sourcePath = join(dir, 'native-drag.m')
+      const binaryPath = join(dir, 'native-drag')
+      await writeFile(sourcePath, `
+#import <ApplicationServices/ApplicationServices.h>
+#import <stdlib.h>
+#import <unistd.h>
+
+static void PostMouse(CGEventSourceRef source, CGEventType type, CGPoint point, int clickState) {
+  CGEventRef event = CGEventCreateMouseEvent(source, type, point, kCGMouseButtonLeft);
+  if (!event) exit(3);
+  CGEventSetIntegerValueField(event, kCGMouseEventClickState, clickState);
+  CGEventPost(kCGHIDEventTap, event);
+  CFRelease(event);
+}
+
+int main(int argc, char** argv) {
+  if (argc < 5) return 2;
+  CGPoint start = CGPointMake(strtod(argv[1], NULL), strtod(argv[2], NULL));
+  CGPoint end = CGPointMake(strtod(argv[3], NULL), strtod(argv[4], NULL));
+  int steps = argc >= 6 ? atoi(argv[5]) : 18;
+  if (steps < 1) steps = 1;
+  CGEventSourceRef source = CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+  if (!source) return 4;
+  PostMouse(source, kCGEventMouseMoved, start, 0);
+  usleep(80000);
+  PostMouse(source, kCGEventLeftMouseDown, start, 1);
+  usleep(50000);
+  for (int step = 1; step <= steps; ++step) {
+    double ratio = (double)step / (double)steps;
+    CGPoint point = CGPointMake(
+      start.x + (end.x - start.x) * ratio,
+      start.y + (end.y - start.y) * ratio);
+    PostMouse(source, kCGEventLeftMouseDragged, point, 0);
+    usleep(16000);
+  }
+  usleep(50000);
+  PostMouse(source, kCGEventLeftMouseUp, end, 0);
+  CFRelease(source);
+  return 0;
+}
+`, 'utf8')
+      const compile = spawnSync('/usr/bin/clang', [
+        '-framework',
+        'ApplicationServices',
+        sourcePath,
+        '-o',
+        binaryPath,
+      ], {
+        encoding: 'utf8',
+      })
+      if (compile.status !== 0) {
+        throw new Error(`Failed to compile native drag helper:\n${compile.stdout}\n${compile.stderr}`)
+      }
+      return binaryPath
+    })()
+  }
+  return await nativeDragHelperPromise
 }
 
 async function nativeTextHelperPath() {
@@ -185,6 +254,54 @@ function uniquePort(base) {
     if (!CHROMIUM_UNSAFE_PORTS.has(port)) return port
   }
   throw new Error(`Unable to choose a Chromium-safe port from base ${base}`)
+}
+
+function base64UrlJson(value) {
+  return Buffer.from(JSON.stringify(value)).toString('base64url')
+}
+
+function fakeWorkOSAccessToken(sessionId) {
+  return [
+    base64UrlJson({ alg: 'none', typ: 'JWT' }),
+    base64UrlJson({
+      exp: Math.floor(Date.now() / 1000) + 60 * 60,
+      sid: sessionId,
+    }),
+    'signature',
+  ].join('.')
+}
+
+async function seedAuthenticatedSolProfile(userDataDir, label) {
+  const now = Date.now()
+  const sessionId = `sess_${label}`
+  await writeFile(
+    join(userDataDir, 'native-nux-startup-state.json'),
+    JSON.stringify({
+      version: 1,
+      startedAtMs: now - 10_000,
+      completedAtMs: now - 9_000,
+    }),
+    'utf8',
+  )
+  await writeFile(
+    join(userDataDir, 'workos-auth-session.json'),
+    JSON.stringify({
+      session: {
+        accessToken: fakeWorkOSAccessToken(sessionId),
+        refreshToken: `refresh_${label}`,
+        user: {
+          id: `user_${label}`,
+          email: `${label}@example.test`,
+          firstName: 'Sol',
+          lastName: 'E2E',
+        },
+        sessionId,
+        expiresAt: now + 60 * 60 * 1000,
+      },
+      pkce: null,
+    }),
+    'utf8',
+  )
 }
 
 function parseMakeEnvOutput(output) {
@@ -346,7 +463,7 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
       '--disable-features=CalculateNativeWinOcclusion',
     ]),
     ELECTRON_EARLY_REGISTER_SCHEMES: '[{"scheme":"sol","privileges":{"standard":true,"secure":true,"supportFetchAPI":true,"corsEnabled":true}}]',
-    ELECTRON_OS_CRYPT_APP_NAME: 'Sol',
+    ELECTRON_OS_CRYPT_APP_NAME: 'Sol Dev',
     VITE_DEV_PORT: String(vitePort),
     VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
     VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
@@ -545,6 +662,320 @@ async function guestPoint(hostClient, tabId, selector) {
   }
 }
 
+function readSelectionInputState(hostClient, tabId) {
+  return collectGuestDiagnostics(
+    hostClient,
+    tabId,
+    `(() => {
+      const input = document.querySelector('#selection-input');
+      return {
+        activeElementId: document.activeElement?.id || '',
+        events: window.__selectionInputEvents || [],
+        selectionEnd: input?.selectionEnd ?? -1,
+        selectionStart: input?.selectionStart ?? -1,
+        selectedLength: input ? Math.abs(input.selectionEnd - input.selectionStart) : -1,
+        value: input?.value || '',
+      };
+    })()`,
+  )
+}
+
+function readGoogleSearchboxState(hostClient, tabId) {
+  return collectGuestDiagnostics(
+    hostClient,
+    tabId,
+    `(() => {
+      const input = document.querySelector('#google-searchbox');
+      return {
+        activeElementId: document.activeElement?.id || '',
+        events: window.__googleSearchboxEvents || [],
+        selectionEnd: input?.selectionEnd ?? -1,
+        selectionStart: input?.selectionStart ?? -1,
+        selectedLength: input ? Math.abs(input.selectionEnd - input.selectionStart) : -1,
+        value: input?.value || '',
+      };
+    })()`,
+  )
+}
+
+function liveGoogleSearchboxScript(body) {
+  return `(() => {
+    const candidates = Array.from(document.querySelectorAll('textarea[name="q"], input[name="q"]'));
+    const input = candidates.find((candidate) => {
+      const rect = candidate.getBoundingClientRect();
+      const style = getComputedStyle(candidate);
+      return !candidate.disabled
+        && rect.width > 80
+        && rect.height > 12
+        && style.display !== 'none'
+        && style.visibility !== 'hidden'
+        && style.opacity !== '0';
+    });
+    ${body}
+  })()`
+}
+
+async function waitForLiveGoogleSearchbox(hostClient, tabId, timeoutMs) {
+  const startedAt = Date.now()
+  let lastState = null
+  while (Date.now() - startedAt < timeoutMs) {
+    lastState = await collectGuestDiagnostics(
+      hostClient,
+      tabId,
+      liveGoogleSearchboxScript(`
+        const rect = input?.getBoundingClientRect();
+        return {
+          bodyText: (document.body?.textContent || '').trim().slice(0, 240),
+          candidateCount: candidates.length,
+          found: Boolean(input),
+          href: location.href,
+          pathname: location.pathname,
+          readyState: document.readyState,
+          rect: input && rect ? {
+            left: Math.round(rect.left),
+            top: Math.round(rect.top),
+            width: Math.round(rect.width),
+            height: Math.round(rect.height),
+          } : null,
+          title: document.title,
+        };
+      `),
+      10_000,
+    )
+    if (lastState?.pathname?.startsWith('/sorry')) {
+      throw new Error(`Google redirected the live drag test to /sorry: ${JSON.stringify(lastState)}`)
+    }
+    if (lastState?.found) return lastState
+    await sleep(250)
+  }
+  throw new Error(`Timed out waiting for live Google search box in tab ${tabId}: ${JSON.stringify(lastState)}`)
+}
+
+function prepareLiveGoogleSearchbox(hostClient, tabId, value) {
+  return collectGuestDiagnostics(
+    hostClient,
+    tabId,
+    liveGoogleSearchboxScript(`
+      if (!input) return { found: false, href: location.href, candidateCount: candidates.length };
+      window.__liveGoogleSearchboxEvents = [];
+      const record = (type, event) => {
+        window.__liveGoogleSearchboxEvents.push({
+          activeTag: document.activeElement?.tagName || '',
+          button: event && typeof event.button === 'number' ? event.button : null,
+          buttons: event && typeof event.buttons === 'number' ? event.buttons : null,
+          clientX: event && typeof event.clientX === 'number' ? event.clientX : null,
+          clientY: event && typeof event.clientY === 'number' ? event.clientY : null,
+          selectionEnd: input.selectionEnd,
+          selectionStart: input.selectionStart,
+          time: Math.round(performance.now()),
+          type,
+          value: input.value,
+        });
+      };
+      for (const type of ['focus', 'mousedown', 'mousemove', 'mouseup', 'click', 'select']) {
+        input.addEventListener(type, (event) => record(type, event), true);
+      }
+      document.addEventListener('selectionchange', (event) => record('selectionchange', event), true);
+      const value = ${JSON.stringify(value)};
+      const valueDescriptor = Object.getOwnPropertyDescriptor(
+        input instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype,
+        'value',
+      );
+      if (valueDescriptor?.set) {
+        valueDescriptor.set.call(input, value);
+      } else {
+        input.value = value;
+      }
+      input.dispatchEvent(new InputEvent('input', {
+        bubbles: true,
+        data: value,
+        inputType: 'insertText',
+      }));
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      const rect = input.getBoundingClientRect();
+      return {
+        activeTag: document.activeElement?.tagName || '',
+        found: true,
+        href: location.href,
+        rect: {
+          left: Math.round(rect.left),
+          top: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        },
+        selectionEnd: input.selectionEnd,
+        selectionStart: input.selectionStart,
+        value: input.value,
+      };
+    `),
+  )
+}
+
+function readLiveGoogleSearchboxState(hostClient, tabId) {
+  return collectGuestDiagnostics(
+    hostClient,
+    tabId,
+    liveGoogleSearchboxScript(`
+      return {
+        activeName: document.activeElement?.getAttribute?.('name') || '',
+        activeRole: document.activeElement?.getAttribute?.('role') || '',
+        activeTag: document.activeElement?.tagName || '',
+        candidateCount: candidates.length,
+        events: window.__liveGoogleSearchboxEvents || [],
+        found: Boolean(input),
+        href: location.href,
+        selectionEnd: input?.selectionEnd ?? -1,
+        selectionStart: input?.selectionStart ?? -1,
+        selectedLength: input ? Math.abs(input.selectionEnd - input.selectionStart) : -1,
+        value: input?.value || '',
+      };
+    `),
+  )
+}
+
+async function selectionInputDragPoints(hostClient, tabId) {
+  const [hostRect, guestRect] = await Promise.all([
+    hostClient.evaluate(hostContentViewRectScript(tabId)),
+    collectGuestDiagnostics(
+      hostClient,
+      tabId,
+      `(() => {
+        const input = document.querySelector('#selection-input');
+        if (!input) return null;
+        const rect = input.getBoundingClientRect();
+        return {
+          left: Math.round(rect.left),
+          top: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        };
+      })()`,
+    ),
+  ])
+  assert.ok(guestRect, 'selection input should expose a guest rect')
+  const y = Math.round(hostRect.top + guestRect.top + guestRect.height / 2)
+  return {
+    end: {
+      x: Math.round(hostRect.left + guestRect.left + 18),
+      y,
+    },
+    guestRect,
+    hostRect,
+    start: {
+      x: Math.round(hostRect.left + Math.min(
+        guestRect.left + guestRect.width - 18,
+        hostRect.width - 18,
+      )),
+      y,
+    },
+  }
+}
+
+async function googleSearchboxDragPoints(hostClient, tabId) {
+  const [hostRect, guestRect] = await Promise.all([
+    hostClient.evaluate(hostContentViewRectScript(tabId)),
+    collectGuestDiagnostics(
+      hostClient,
+      tabId,
+      `(() => {
+        const input = document.querySelector('#google-searchbox');
+        if (!input) return null;
+        const rect = input.getBoundingClientRect();
+        return {
+          left: Math.round(rect.left),
+          top: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        };
+      })()`,
+    ),
+  ])
+  assert.ok(guestRect, 'Google-like search box should expose a guest rect')
+  const y = Math.round(hostRect.top + guestRect.top + guestRect.height / 2)
+  return {
+    end: {
+      x: Math.round(hostRect.left + guestRect.left + 22),
+      y,
+    },
+    guestRect,
+    hostRect,
+    start: {
+      x: Math.round(hostRect.left + Math.min(
+        guestRect.left + guestRect.width - 24,
+        hostRect.width - 24,
+      )),
+      y,
+    },
+  }
+}
+
+async function liveGoogleSearchboxDragPoints(hostClient, tabId) {
+  const [hostRect, guestRect] = await Promise.all([
+    hostClient.evaluate(hostContentViewRectScript(tabId)),
+    collectGuestDiagnostics(
+      hostClient,
+      tabId,
+      liveGoogleSearchboxScript(`
+        if (!input) return null;
+        const rect = input.getBoundingClientRect();
+        return {
+          left: Math.round(rect.left),
+          top: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        };
+      `),
+    ),
+  ])
+  assert.ok(guestRect, 'live Google search box should expose a guest rect')
+  const y = Math.round(hostRect.top + guestRect.top + guestRect.height / 2)
+  return {
+    end: {
+      x: Math.round(hostRect.left + guestRect.left + 22),
+      y,
+    },
+    guestRect,
+    hostRect,
+    start: {
+      x: Math.round(hostRect.left + Math.min(
+        guestRect.left + guestRect.width - 24,
+        hostRect.width - 24,
+      )),
+      y,
+    },
+  }
+}
+
+async function liveGoogleSearchboxClickPoint(hostClient, tabId) {
+  const [hostRect, guestRect] = await Promise.all([
+    hostClient.evaluate(hostContentViewRectScript(tabId)),
+    collectGuestDiagnostics(
+      hostClient,
+      tabId,
+      liveGoogleSearchboxScript(`
+        if (!input) return null;
+        const rect = input.getBoundingClientRect();
+        return {
+          left: Math.round(rect.left),
+          top: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        };
+      `),
+    ),
+  ])
+  assert.ok(guestRect, 'live Google search box should expose a guest rect')
+  return {
+    guestRect,
+    hostRect,
+    x: Math.round(hostRect.left + guestRect.left + guestRect.width / 2),
+    y: Math.round(hostRect.top + guestRect.top + guestRect.height / 2),
+  }
+}
+
 async function hostPointToScreenPoint(hostClient, point) {
   const metrics = await hostClient.evaluate(`(() => ({
     screenX: window.screenX,
@@ -574,6 +1005,26 @@ async function clickNativeHostPoint(hostClient, point) {
   }
   await sleep(120)
   return screenPoint
+}
+
+async function dragNativeHostPoints(hostClient, startPoint, endPoint, options = {}) {
+  const helperPath = await nativeDragHelperPath()
+  const start = await hostPointToScreenPoint(hostClient, startPoint)
+  const end = await hostPointToScreenPoint(hostClient, endPoint)
+  const drag = spawnSync(helperPath, [
+    String(start.x),
+    String(start.y),
+    String(end.x),
+    String(end.y),
+    String(options.steps || 18),
+  ], {
+    encoding: 'utf8',
+  })
+  if (drag.status !== 0) {
+    throw new Error(`Native drag failed from ${JSON.stringify(start)} to ${JSON.stringify(end)}:\n${drag.stdout}\n${drag.stderr}`)
+  }
+  await sleep(options.settleMs || 250)
+  return { end, start }
 }
 
 async function typeNativeText(text) {
@@ -656,6 +1107,53 @@ function trustedDropdownPage(label) {
     padding: 10px 12px;
     width: 240px;
   }
+  textarea {
+    border: 1px solid #94a3b8;
+    border-radius: 999px;
+    box-sizing: border-box;
+    color: #0f172a;
+    display: block;
+    font: 18px Arial, sans-serif;
+    height: 52px;
+    margin-top: 16px;
+    overflow: hidden;
+    padding: 12px 16px;
+    resize: none;
+    width: min(360px, calc(100vw - 96px));
+  }
+  .google-results-shell {
+    margin-top: 18px;
+    padding-top: 14px;
+    width: min(460px, calc(100vw - 96px));
+  }
+  .google-searchbar {
+    align-items: center;
+    border: 1px solid #dfe1e5;
+    border-radius: 24px;
+    box-shadow: 0 1px 6px rgba(32, 33, 36, 0.18);
+    box-sizing: border-box;
+    display: flex;
+    height: 46px;
+    padding: 0 14px;
+    width: 100%;
+  }
+  #google-searchbox {
+    border: 0;
+    border-radius: 0;
+    box-sizing: border-box;
+    color: #202124;
+    display: block;
+    flex: 1;
+    font: 16px Arial, sans-serif;
+    height: 42px;
+    margin: 0;
+    outline: none;
+    overflow: hidden;
+    padding: 11px 4px 8px;
+    resize: none;
+    white-space: pre;
+    width: 100%;
+  }
   button:hover,
   button[data-open="true"] {
     background: #dcfce7;
@@ -663,6 +1161,8 @@ function trustedDropdownPage(label) {
   }
   input:hover,
   input:focus,
+  textarea:hover,
+  textarea:focus,
   #action-button:hover {
     border-color: #22c55e;
     outline: none;
@@ -686,14 +1186,24 @@ function trustedDropdownPage(label) {
   <div id="dropdown-menu" role="menu" hidden>${label} opened by trusted click</div>
   <button id="action-button" type="button">${label} action 0</button>
   <input id="text-input" value="" placeholder="${label} input">
+  <textarea id="selection-input" rows="1">alpha inactive split selection text</textarea>
+  <form class="google-results-shell" action="/search" role="search">
+    <div class="google-searchbar">
+      <textarea id="google-searchbox" name="q" role="combobox" aria-autocomplete="both" aria-expanded="false" autocomplete="off" rows="1" spellcheck="false">google results drag selection text</textarea>
+    </div>
+  </form>
 </main>
 <script>
   window.__trustedDropdownEvents = [];
+  window.__selectionInputEvents = [];
+  window.__googleSearchboxEvents = [];
   window.__trustedActionCount = 0;
   const trigger = document.getElementById('dropdown-trigger');
   const menu = document.getElementById('dropdown-menu');
   const action = document.getElementById('action-button');
   const input = document.getElementById('text-input');
+  const selectionInput = document.getElementById('selection-input');
+  const googleSearchbox = document.getElementById('google-searchbox');
   function record(event) {
     window.__trustedDropdownEvents.push({
       type: event.type,
@@ -702,11 +1212,45 @@ function trustedDropdownPage(label) {
       target: event.target && event.target.id || event.target && event.target.tagName || '',
     });
   }
+  function recordSelectionInput(type, event) {
+    window.__selectionInputEvents.push({
+      type,
+      button: event && typeof event.button === 'number' ? event.button : null,
+      buttons: event && typeof event.buttons === 'number' ? event.buttons : null,
+      clientX: event && typeof event.clientX === 'number' ? event.clientX : null,
+      clientY: event && typeof event.clientY === 'number' ? event.clientY : null,
+      selectionEnd: selectionInput.selectionEnd,
+      selectionStart: selectionInput.selectionStart,
+      time: Math.round(performance.now()),
+      value: selectionInput.value,
+    });
+  }
+  function recordGoogleSearchbox(type, event) {
+    window.__googleSearchboxEvents.push({
+      type,
+      button: event && typeof event.button === 'number' ? event.button : null,
+      buttons: event && typeof event.buttons === 'number' ? event.buttons : null,
+      clientX: event && typeof event.clientX === 'number' ? event.clientX : null,
+      clientY: event && typeof event.clientY === 'number' ? event.clientY : null,
+      selectionEnd: googleSearchbox.selectionEnd,
+      selectionStart: googleSearchbox.selectionStart,
+      time: Math.round(performance.now()),
+      value: googleSearchbox.value,
+    });
+  }
   for (const node of [trigger, action, input]) {
     for (const type of ['pointerover', 'mouseover', 'pointermove', 'mousemove', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'focus']) {
       node.addEventListener(type, record);
     }
   }
+  for (const type of ['focus', 'mousedown', 'mousemove', 'mouseup', 'click', 'select']) {
+    selectionInput.addEventListener(type, (event) => recordSelectionInput(type, event), true);
+    googleSearchbox.addEventListener(type, (event) => recordGoogleSearchbox(type, event), true);
+  }
+  document.addEventListener('selectionchange', (event) => {
+    recordSelectionInput('selectionchange', event);
+    recordGoogleSearchbox('selectionchange', event);
+  }, true);
   trigger.addEventListener('click', (event) => {
     if (!event.isTrusted) {
       document.body.dataset.rejectedUntrustedClick = String(Number(document.body.dataset.rejectedUntrustedClick || '0') + 1);
@@ -759,6 +1303,7 @@ test('Sol split tab first click opens an inactive pane internal project dropdown
   const userDataDir = await mkdtemp(join(tmpdir(), 'sol-split-dropdown-'))
   const cdpPort = uniquePort(47200)
   const vitePort = uniquePort(5280)
+  await seedAuthenticatedSolProfile(userDataDir, 'split_dropdown_internal')
   const app = launchSol({ electronPath, userDataDir, cdpPort, vitePort })
   let hostClient = null
 
@@ -894,6 +1439,7 @@ test('Sol split tab first click dispatches trusted page dropdown clicks across p
   const userDataDir = await mkdtemp(join(tmpdir(), 'sol-split-trusted-dropdown-'))
   const cdpPort = uniquePort(48200)
   const vitePort = uniquePort(6280)
+  await seedAuthenticatedSolProfile(userDataDir, 'split_trusted_dropdown')
   const app = launchSol({ electronPath, userDataDir, cdpPort, vitePort })
   let hostClient = null
 
@@ -971,7 +1517,6 @@ test('Sol split tab first click dispatches trusted page dropdown clicks across p
         };
       })()`,
     )
-
     await hostClient.evaluate('window.__browserShellBenchmark.clearDiagnostics?.()')
     const leftProjectPoint = await guestPoint(hostClient, leftLeaf.tabId, '#dropdown-trigger')
     await clickHostPoint(hostClient, leftProjectPoint)
@@ -1044,6 +1589,322 @@ test('Sol split tab first click dispatches trusted page dropdown clicks across p
   }
 })
 
+test('Sol active tab native drag selects Google-like search box text', { timeout: 180_000 }, async (t) => {
+  if (process.platform !== 'darwin') {
+    t.skip('native active-tab drag coverage requires macOS CGEvent input')
+    return
+  }
+
+  const server = await startTrustedDropdownServer()
+  const electronPath = discoverElectronPath()
+  const userDataDir = await mkdtemp(join(tmpdir(), 'sol-active-google-like-drag-'))
+  const cdpPort = uniquePort(49200)
+  const vitePort = uniquePort(6380)
+  await seedAuthenticatedSolProfile(userDataDir, 'active_google_like_drag')
+  const app = launchSol({ electronPath, userDataDir, cdpPort, vitePort })
+  let hostClient = null
+
+  try {
+    await waitForJson(`http://127.0.0.1:${cdpPort}/json/version`, DEFAULT_APP_READY_TIMEOUT_MS)
+    const hostTarget = await waitForTarget(
+      cdpPort,
+      (target) => target.type === 'page' && target.url.includes(`localhost:${vitePort}`),
+      DEFAULT_APP_READY_TIMEOUT_MS,
+    )
+    hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
+    await hostClient.send('Runtime.enable')
+    await waitForBridge(hostClient)
+    await hostClient.evaluate(`(() => {
+      window.__browserShellBenchmark.clearDiagnostics?.();
+      return true;
+    })()`)
+
+    const openResult = await hostClient.evaluate(
+      `window.__browserShellBenchmark.openTabSet(${JSON.stringify({
+        activeUrl: `${server.origin}/active-google-like`,
+        backgroundUrls: [],
+        timeoutMs: 60_000,
+      })})`,
+      { awaitPromise: true },
+    )
+    assert.equal(typeof openResult.activeTabId, 'number', 'Sol should expose an active tab id')
+    await waitForContentViewBindings(hostClient, [openResult.activeTabId], 15_000)
+    await waitForGuestSelector(hostClient, openResult.activeTabId, '#google-searchbox', 30_000)
+
+    activateElectronForNativeClicks()
+    await sleep(300)
+    const googleSearchboxPoints = await googleSearchboxDragPoints(hostClient, openResult.activeTabId)
+    const nativeGoogleSearchboxDrag = await dragNativeHostPoints(
+      hostClient,
+      googleSearchboxPoints.start,
+      googleSearchboxPoints.end,
+      { settleMs: 900, steps: 24 },
+    )
+    const googleSearchboxResult = await readGoogleSearchboxState(hostClient, openResult.activeTabId)
+    assert.equal(
+      googleSearchboxResult.value,
+      'google results drag selection text',
+      'active tab Google-like search box fixture should keep its text value',
+    )
+    assert.ok(
+      googleSearchboxResult.selectedLength > 0,
+      `native active-tab drag should select Google-like search box text; evidence=${JSON.stringify({
+        googleSearchboxPoints,
+        googleSearchboxResult,
+        nativeGoogleSearchboxDrag,
+      })}`,
+    )
+  } finally {
+    hostClient?.close()
+    await stopSol(app)
+    await rm(userDataDir, { recursive: true, force: true })
+    await server.close()
+  }
+})
+
+test('Sol live Google native drag selects search box text', { timeout: 240_000 }, async (t) => {
+  if (process.platform !== 'darwin') {
+    t.skip('live Google native drag coverage requires macOS CGEvent input')
+    return
+  }
+  if (process.env.SOL_LIVE_GOOGLE_DRAG_E2E !== '1') {
+    t.skip('set SOL_LIVE_GOOGLE_DRAG_E2E=1 to run the live Google search box drag regression')
+    return
+  }
+
+  const electronPath = discoverElectronPath()
+  const userDataDir = await mkdtemp(join(tmpdir(), 'sol-live-google-drag-'))
+  const cdpPort = uniquePort(49200)
+  const vitePort = uniquePort(6380)
+  await seedAuthenticatedSolProfile(userDataDir, 'live_google_drag')
+  const app = launchSol({ electronPath, userDataDir, cdpPort, vitePort })
+  let hostClient = null
+
+  try {
+    await waitForJson(`http://127.0.0.1:${cdpPort}/json/version`, DEFAULT_APP_READY_TIMEOUT_MS)
+    const hostTarget = await waitForTarget(
+      cdpPort,
+      (target) => target.type === 'page' && target.url.includes(`localhost:${vitePort}`),
+      DEFAULT_APP_READY_TIMEOUT_MS,
+    )
+    hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
+    await hostClient.send('Runtime.enable')
+    await waitForBridge(hostClient)
+    await hostClient.evaluate(`(() => {
+      window.__browserShellBenchmark.clearDiagnostics?.();
+      return true;
+    })()`)
+
+    const openResult = await hostClient.evaluate(
+      `window.__browserShellBenchmark.openTabSet(${JSON.stringify({
+        activeUrl: LIVE_GOOGLE_SEARCH_URL,
+        backgroundUrls: [],
+        timeoutMs: 90_000,
+      })})`,
+      { awaitPromise: true },
+    )
+    assert.equal(typeof openResult.activeTabId, 'number', 'Sol should expose an active tab id')
+    await waitForContentViewBindings(hostClient, [openResult.activeTabId], 15_000)
+    const liveBox = await waitForLiveGoogleSearchbox(hostClient, openResult.activeTabId, 45_000)
+    const prepared = await prepareLiveGoogleSearchbox(hostClient, openResult.activeTabId, LIVE_GOOGLE_SEARCH_TEXT)
+    assert.equal(
+      prepared.value,
+      LIVE_GOOGLE_SEARCH_TEXT,
+      `live Google search box should accept the test value; evidence=${JSON.stringify({ liveBox, prepared })}`,
+    )
+
+    activateElectronForNativeClicks()
+    await sleep(300)
+    const liveGooglePoints = await liveGoogleSearchboxDragPoints(hostClient, openResult.activeTabId)
+    const nativeGoogleDrag = await dragNativeHostPoints(
+      hostClient,
+      liveGooglePoints.start,
+      liveGooglePoints.end,
+      { settleMs: 900, steps: 26 },
+    )
+    const liveGoogleResult = await readLiveGoogleSearchboxState(hostClient, openResult.activeTabId)
+    const sawTrustedDragMove = liveGoogleResult.events.some((event) => event.type === 'mousemove' && event.buttons === 1)
+    assert.equal(
+      liveGoogleResult.value,
+      LIVE_GOOGLE_SEARCH_TEXT,
+      'live Google search box should keep its test value after native drag',
+    )
+    assert.ok(
+      sawTrustedDragMove,
+      `native drag should deliver left-button mousemove events to live Google; evidence=${JSON.stringify({
+        liveGooglePoints,
+        liveGoogleResult,
+        nativeGoogleDrag,
+      })}`,
+    )
+    assert.ok(
+      liveGoogleResult.selectedLength > 0,
+      `native drag should select live Google search box text; evidence=${JSON.stringify({
+        liveGooglePoints,
+        liveGoogleResult,
+        nativeGoogleDrag,
+      })}`,
+    )
+  } finally {
+    hostClient?.close()
+    await stopSol(app)
+    await rm(userDataDir, { recursive: true, force: true })
+  }
+})
+
+test('Sol live Google native click type and drag selects search box text', { timeout: 240_000 }, async (t) => {
+  if (process.platform !== 'darwin') {
+    t.skip('live Google native click/type/drag coverage requires macOS CGEvent input')
+    return
+  }
+  if (process.env.SOL_LIVE_GOOGLE_DRAG_E2E !== '1') {
+    t.skip('set SOL_LIVE_GOOGLE_DRAG_E2E=1 to run the live Google search box click/type/drag regression')
+    return
+  }
+
+  const electronPath = discoverElectronPath()
+  const userDataDir = await mkdtemp(join(tmpdir(), 'sol-live-google-native-type-drag-'))
+  const cdpPort = uniquePort(49200)
+  const vitePort = uniquePort(6380)
+  await seedAuthenticatedSolProfile(userDataDir, 'live_google_native_type_drag')
+  const app = launchSol({ electronPath, userDataDir, cdpPort, vitePort })
+  let hostClient = null
+
+  try {
+    await waitForJson(`http://127.0.0.1:${cdpPort}/json/version`, DEFAULT_APP_READY_TIMEOUT_MS)
+    const hostTarget = await waitForTarget(
+      cdpPort,
+      (target) => target.type === 'page' && target.url.includes(`localhost:${vitePort}`),
+      DEFAULT_APP_READY_TIMEOUT_MS,
+    )
+    hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
+    await hostClient.send('Runtime.enable')
+    await waitForBridge(hostClient)
+    await hostClient.evaluate(`(() => {
+      window.__browserShellBenchmark.clearDiagnostics?.();
+      return true;
+    })()`)
+
+    const openResult = await hostClient.evaluate(
+      `window.__browserShellBenchmark.openTabSet(${JSON.stringify({
+        activeUrl: LIVE_GOOGLE_SEARCH_URL,
+        backgroundUrls: [],
+        timeoutMs: 90_000,
+      })})`,
+      { awaitPromise: true },
+    )
+    assert.equal(typeof openResult.activeTabId, 'number', 'Sol should expose an active tab id')
+    await waitForContentViewBindings(hostClient, [openResult.activeTabId], 15_000)
+    const liveBox = await waitForLiveGoogleSearchbox(hostClient, openResult.activeTabId, 45_000)
+    const prepared = await collectGuestDiagnostics(
+      hostClient,
+      openResult.activeTabId,
+      liveGoogleSearchboxScript(`
+        if (!input) return { found: false, href: location.href, candidateCount: candidates.length };
+        window.__liveGoogleSearchboxEvents = [];
+        const record = (type, event) => {
+          window.__liveGoogleSearchboxEvents.push({
+            activeTag: document.activeElement?.tagName || '',
+            button: event && typeof event.button === 'number' ? event.button : null,
+            buttons: event && typeof event.buttons === 'number' ? event.buttons : null,
+            clientX: event && typeof event.clientX === 'number' ? event.clientX : null,
+            clientY: event && typeof event.clientY === 'number' ? event.clientY : null,
+            key: event && typeof event.key === 'string' ? event.key : '',
+            selectionEnd: input.selectionEnd,
+            selectionStart: input.selectionStart,
+            time: Math.round(performance.now()),
+            type,
+            value: input.value,
+          });
+        };
+        for (const type of ['focus', 'keydown', 'beforeinput', 'input', 'keyup', 'mousedown', 'mousemove', 'mouseup', 'click', 'select']) {
+          input.addEventListener(type, (event) => record(type, event), true);
+        }
+        document.addEventListener('selectionchange', (event) => record('selectionchange', event), true);
+        input.value = '';
+        input.blur();
+        return {
+          activeTag: document.activeElement?.tagName || '',
+          found: true,
+          href: location.href,
+          value: input.value,
+        };
+      `),
+    )
+    assert.equal(
+      prepared.value,
+      '',
+      `live Google search box should start empty before native typing; evidence=${JSON.stringify({ liveBox, prepared })}`,
+    )
+
+    activateElectronForNativeClicks()
+    await sleep(300)
+    const clickPoint = await liveGoogleSearchboxClickPoint(hostClient, openResult.activeTabId)
+    const nativeClick = await clickNativeHostPoint(hostClient, clickPoint)
+    await typeNativeText(LIVE_GOOGLE_SEARCH_TEXT)
+    await sleep(700)
+    const typedResult = await readLiveGoogleSearchboxState(hostClient, openResult.activeTabId)
+    const sawNativeTextInput = typedResult.events.some((event) => event.type === 'input')
+    assert.equal(
+      typedResult.value,
+      LIVE_GOOGLE_SEARCH_TEXT,
+      `native click/type should put text into live Google search box; evidence=${JSON.stringify({
+        clickPoint,
+        liveBox,
+        nativeClick,
+        prepared,
+        typedResult,
+      })}`,
+    )
+    assert.ok(
+      sawNativeTextInput,
+      `live Google should receive input events from native typing; evidence=${JSON.stringify({
+        clickPoint,
+        nativeClick,
+        typedResult,
+      })}`,
+    )
+
+    const liveGooglePoints = await liveGoogleSearchboxDragPoints(hostClient, openResult.activeTabId)
+    const nativeGoogleDrag = await dragNativeHostPoints(
+      hostClient,
+      liveGooglePoints.start,
+      liveGooglePoints.end,
+      { settleMs: 900, steps: 26 },
+    )
+    const liveGoogleResult = await readLiveGoogleSearchboxState(hostClient, openResult.activeTabId)
+    const sawTrustedDragMove = liveGoogleResult.events.some((event) => event.type === 'mousemove' && event.buttons === 1)
+    assert.equal(
+      liveGoogleResult.value,
+      LIVE_GOOGLE_SEARCH_TEXT,
+      'live Google search box should keep its natively typed value after native drag',
+    )
+    assert.ok(
+      sawTrustedDragMove,
+      `native drag should deliver left-button mousemove events after native click/type; evidence=${JSON.stringify({
+        liveGooglePoints,
+        liveGoogleResult,
+        nativeGoogleDrag,
+      })}`,
+    )
+    assert.ok(
+      liveGoogleResult.selectedLength > 0,
+      `native click/type/drag should select live Google search box text; evidence=${JSON.stringify({
+        clickPoint,
+        liveGooglePoints,
+        liveGoogleResult,
+        nativeClick,
+        nativeGoogleDrag,
+        typedResult,
+      })}`,
+    )
+  } finally {
+    hostClient?.close()
+    await stopSol(app)
+    await rm(userDataDir, { recursive: true, force: true })
+  }
+})
+
 test('Sol split tab native clicks dispatch trusted controls across panes repeatedly', { timeout: 180_000 }, async (t) => {
   if (process.platform !== 'darwin') {
     t.skip('native split-click coverage requires macOS CGEvent input')
@@ -1055,6 +1916,7 @@ test('Sol split tab native clicks dispatch trusted controls across panes repeate
   const userDataDir = await mkdtemp(join(tmpdir(), 'sol-split-native-trusted-dropdown-'))
   const cdpPort = uniquePort(49200)
   const vitePort = uniquePort(6380)
+  await seedAuthenticatedSolProfile(userDataDir, 'split_native_trusted_dropdown')
   const app = launchSol({ electronPath, userDataDir, cdpPort, vitePort })
   let hostClient = null
 
@@ -1202,6 +2064,57 @@ test('Sol split tab native clicks dispatch trusted controls across panes repeate
     assert.match(rightInputAgainResult.inputValue, /right/, 'subsequent native typing should preserve previous right trusted input text')
     assert.match(rightInputAgainResult.inputValue, /again/, 'subsequent native typing should land in the right trusted input')
 
+    await hostClient.evaluate('window.__browserShellBenchmark.clearDiagnostics?.()')
+    const leftSelectionPoints = await selectionInputDragPoints(hostClient, leftLeaf.tabId)
+    const nativeSelectionDrag = await dragNativeHostPoints(
+      hostClient,
+      leftSelectionPoints.start,
+      leftSelectionPoints.end,
+      { settleMs: 900, steps: 22 },
+    )
+    const leftSelectionResult = await readSelectionInputState(hostClient, leftLeaf.tabId)
+    assert.equal(
+      leftSelectionResult.value,
+      'alpha inactive split selection text',
+      'inactive split selection fixture should keep its text value',
+    )
+    assert.ok(
+      leftSelectionResult.selectedLength > 0,
+      `native cross-pane drag should select inactive split text input text; evidence=${JSON.stringify({
+        leftSelectionPoints,
+        leftSelectionResult,
+        nativeSelectionDrag,
+      })}`,
+    )
+
+    await hostClient.evaluate(
+      `window.__browserShellBenchmark.focusSplitCell(${JSON.stringify(rightLeaf.cellId)})`,
+      { awaitPromise: true },
+    )
+    await sleep(300)
+    await hostClient.evaluate('window.__browserShellBenchmark.clearDiagnostics?.()')
+    const leftGoogleSearchboxPoints = await googleSearchboxDragPoints(hostClient, leftLeaf.tabId)
+    const nativeGoogleSearchboxDrag = await dragNativeHostPoints(
+      hostClient,
+      leftGoogleSearchboxPoints.start,
+      leftGoogleSearchboxPoints.end,
+      { settleMs: 900, steps: 24 },
+    )
+    const leftGoogleSearchboxResult = await readGoogleSearchboxState(hostClient, leftLeaf.tabId)
+    assert.equal(
+      leftGoogleSearchboxResult.value,
+      'google results drag selection text',
+      'Google-like inactive split search box fixture should keep its text value',
+    )
+    assert.ok(
+      leftGoogleSearchboxResult.selectedLength > 0,
+      `native cross-pane drag should select inactive Google-like search box text; evidence=${JSON.stringify({
+        leftGoogleSearchboxPoints,
+        leftGoogleSearchboxResult,
+        nativeGoogleSearchboxDrag,
+      })}`,
+    )
+
   } finally {
     hostClient?.close()
     await stopSol(app)
@@ -1220,6 +2133,7 @@ test('Sol split tab native clicks keep internal editors focused across panes', {
   const userDataDir = await mkdtemp(join(tmpdir(), 'sol-split-native-internal-editor-'))
   const cdpPort = uniquePort(50200)
   const vitePort = uniquePort(6480)
+  await seedAuthenticatedSolProfile(userDataDir, 'split_native_internal_editor')
   const app = launchSol({ electronPath, userDataDir, cdpPort, vitePort })
   let hostClient = null
 
@@ -1323,6 +2237,7 @@ test('Sol split tab native clicks keep internal project search inputs focused ac
   const userDataDir = await mkdtemp(join(tmpdir(), 'sol-split-native-project-search-'))
   const cdpPort = uniquePort(51200)
   const vitePort = uniquePort(6580)
+  await seedAuthenticatedSolProfile(userDataDir, 'split_native_project_search')
   const app = launchSol({ electronPath, userDataDir, cdpPort, vitePort })
   let hostClient = null
 

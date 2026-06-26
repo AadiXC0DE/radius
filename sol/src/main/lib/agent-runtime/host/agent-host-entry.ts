@@ -41,6 +41,10 @@ import {
 } from '@main/lib/pi/pi-provider-errors'
 import { writeJsonLineToWritable, writeUtf8File } from '@main/lib/encoding/safe-utf8'
 import {
+  trackPiWriteDiffForEvent,
+  type PiWriteStartSnapshot,
+} from './pi-write-diff-tracker'
+import {
   formatProviderRetryNotice,
   PiProviderRetryCoordinator,
   providerRetryKey,
@@ -128,6 +132,7 @@ type PiRun = {
   providerRetryNoticeCount: number
   providerRetry?: PiProviderRateLimitError
   providerRetryState: PiProviderRetryState
+  fileWriteStartsByCallId: Map<string, PiWriteStartSnapshot>
   completionReason?: BrowserShellChatEndPayload['reason']
   completionMessage?: string
   pendingFinalization?: PiRunPendingFinalization
@@ -612,7 +617,13 @@ function handlePiLine(session: PiSession, line: string): void {
     }
   }
 
-  const normalizedEvents = normalizePiEvent(event as PiRawEvent, run)
+  const piEvent = trackPiWriteDiffForEvent(
+    event as PiRawEvent,
+    session.cwd,
+    run.fileWriteStartsByCallId,
+  )
+
+  const normalizedEvents = normalizePiEvent(piEvent, run)
 
   if (event.type === 'agent_end') {
     const terminalEvents: AgentEvent[] = normalizedEvents.filter(
@@ -957,6 +968,7 @@ async function startPiTurn(
         attempts: 0,
         pausedMs: 0,
       },
+      fileWriteStartsByCallId: new Map(),
       resolve: () => undefined,
       reject: () => undefined,
     }
