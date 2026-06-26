@@ -397,6 +397,7 @@ export function useSidebarTabReorderShims({
         })),
       })
       reorderTabGroup(groupId, absoluteIndex, {
+        pinned: true,
         pinnedGroupIndex: clampedGroupIndex,
       })
     },

@@ -39,6 +39,7 @@ export type TabGroup = {
 }
 
 export type ReorderTabGroupOptions = {
+  pinned?: boolean
   pinnedGroupIndex?: number
   normalGroupOrderIndex?: number
 }
