@@ -9,13 +9,14 @@ import {
   CHAT_PAGE_STREAMING_DARK_FAVICON_DATA_URI,
   CHAT_PAGE_STREAMING_FAVICON_DATA_URI,
   DIFFS_PAGE_FAVICON_DATA_URI,
+  SOL_INTERNAL_PAGE_DARK_FAVICON_DATA_URI,
   SOL_INTERNAL_PAGE_FAVICON_DATA_URI,
   TERMINAL_PAGE_FAVICON_DATA_URI,
   getBrowserTabFaviconsForUrl,
   isSolInternalPageFavicon,
 } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
 
-test('sol internal page URLs use the Sol logomark favicon', () => {
+test('sol internal page URLs use the full Sol logomark favicon', () => {
   for (const url of [
     'sol://newtab/',
     'sol://chat/?id=chat-1',
@@ -31,11 +32,24 @@ test('sol internal page URLs use the Sol logomark favicon', () => {
     )
   }
 
-  assert.match(SOL_INTERNAL_PAGE_FAVICON_DATA_URI, /^data:image\/svg\+xml/)
-  assert.match(
-    decodeURIComponent(SOL_INTERNAL_PAGE_FAVICON_DATA_URI.split(',')[1] ?? ''),
-    /viewBox="0 0 313 292"/,
+  assert.match(SOL_INTERNAL_PAGE_FAVICON_DATA_URI, /^data:image\/png;base64,/)
+})
+
+test('sol internal page favicon can be emitted as theme-specific artwork', () => {
+  assert.deepEqual(
+    getBrowserTabFaviconsForUrl(
+      'sol://chat/',
+      ['data:image/png;base64,generic'],
+      null,
+      null,
+      null,
+      null,
+      'dark',
+    ),
+    [SOL_INTERNAL_PAGE_DARK_FAVICON_DATA_URI],
   )
+  assert.match(SOL_INTERNAL_PAGE_DARK_FAVICON_DATA_URI, /^data:image\/png;base64,/)
+  assert.notEqual(SOL_INTERNAL_PAGE_DARK_FAVICON_DATA_URI, SOL_INTERNAL_PAGE_FAVICON_DATA_URI)
 })
 
 test('chrome webui URLs use the Sol logomark favicon when Chromium emits no favicon', () => {
@@ -154,6 +168,7 @@ test('chat dark theme favicons use white artwork while preserving the blue done 
 test('sol internal page favicon can be identified for chrome theming', () => {
   assert.equal(isSolInternalPageFavicon(SOL_INTERNAL_PAGE_FAVICON_DATA_URI), true)
   assert.equal(isSolInternalPageFavicon(` ${SOL_INTERNAL_PAGE_FAVICON_DATA_URI} `), true)
+  assert.equal(isSolInternalPageFavicon(SOL_INTERNAL_PAGE_DARK_FAVICON_DATA_URI), false)
   assert.equal(isSolInternalPageFavicon(CHAT_PAGE_STREAMING_FAVICON_DATA_URI), true)
   assert.equal(isSolInternalPageFavicon(CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI), false)
   assert.equal(isSolInternalPageFavicon(CHAT_PAGE_DONE_FAVICON_DATA_URI), false)

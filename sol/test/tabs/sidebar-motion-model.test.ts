@@ -384,6 +384,80 @@ test('collapsed-group dwell-open preview declares member row enters', () => {
   })
 })
 
+test('first tab added to an empty group enters from the placeholder instead of moving from its temporary row', () => {
+  const emptyProjectGroup: TabGroup = {
+    collapsed: false,
+    createdAt: 1,
+    emptyGroupOrderIndex: 3,
+    id: 'g',
+    kind: 'project-chat',
+    name: 'Project',
+    projectId: 'project:g',
+    tabIds: [],
+  }
+  const filledProjectGroup: TabGroup = {
+    ...emptyProjectGroup,
+    tabIds: [12],
+  }
+  const previous = layout(
+    [entry(1), entry(2), entry(3), entry(5), entry(6), entry(7), entry(12)],
+    [emptyProjectGroup],
+  )
+  const next = layout(
+    [entry(1), entry(2), entry(3), entry(12), entry(5), entry(6), entry(7)],
+    [filledProjectGroup],
+  )
+
+  assert.deepEqual(commandByMotionKey(planSidebarMotion(previous, next).commands, 'tab:12'), {
+    durationMs: 200,
+    easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+    from: { x: 0, y: 12 },
+    initialOpacity: 0,
+    kind: 'enter',
+    motionKey: 'tab:12',
+    renderKey: 'group-tab:g:e12',
+    rowKey: 'group-tab:g:e12',
+    rowKind: 'group-tab',
+    to: { x: 0, y: 0 },
+    toRowKind: 'group-tab',
+  })
+})
+
+test('empty group placeholder does not enter-animate when replacing the last closed group tab', () => {
+  const filledProjectGroup: TabGroup = {
+    collapsed: false,
+    createdAt: 1,
+    id: 'g',
+    kind: 'project-chat',
+    name: 'Project',
+    projectId: 'project:g',
+    tabIds: [12],
+  }
+  const emptyProjectGroup: TabGroup = {
+    ...filledProjectGroup,
+    emptyGroupOrderIndex: 1,
+    tabIds: [],
+  }
+  const previous = layout(
+    [entry(1), entry(12), entry(2)],
+    [filledProjectGroup],
+  )
+  const next = layout(
+    [entry(1), entry(2)],
+    [emptyProjectGroup],
+  )
+
+  assert.deepEqual(command(planSidebarMotion(previous, next).commands, 'group-empty:g'), {
+    kind: 'hold',
+    motionKey: 'group-empty:g',
+    renderKey: 'group-empty:g',
+    reason: 'stable',
+    rowKey: 'group-empty:g',
+    rowKind: 'group-empty',
+    toRowKind: 'group-empty',
+  })
+})
+
 test('exiting a group preserves tab motion identity across grouped and ungrouped rows', () => {
   const previous = layout([entry(1), entry(2)], [group('g', [1, 2])])
   const next = layout([entry(1), entry(2)], [])
@@ -1069,6 +1143,7 @@ test('motion adapter applies generated keyframes and tracks cancellation', () =>
   assert.equal(calls.length, 1)
   assert.equal(style.values.get('will-change'), 'transform, opacity')
   assert.equal(activeAnimations.get('tab:1')?.animation, animation)
+  assert.equal(activeAnimations.get('tab:1')?.carryRetarget, true)
   assert.deepEqual(calls[0], {
     keyframes: [
       { opacity: 1, transform: 'translate3d(0px, 38px, 0)' },
@@ -1099,6 +1174,7 @@ test('motion adapter preserves drag overlay source opacity during dragging holds
   const activeAnimations = new Map<string, SidebarActiveMotion>([
     ['group-header:g', {
       animation: animation as Animation,
+      carryRetarget: true,
       element: element as never,
       renderKey: 'group-header:g',
     }],
@@ -1174,6 +1250,32 @@ test('motion adapter hands animation ownership across render row changes by moti
   assert.equal(activeAnimations.get('tab:1')?.animation, secondAnimation)
   assert.equal(activeAnimations.get('tab:1')?.renderKey, 'group-tab:g2:e1')
   assert.equal(second.calls.length, 1)
+})
+
+test('motion adapter does not use enter animations as retarget carry sources', () => {
+  const animation = fakeAnimation()
+  const { calls, element } = fakeMotionElement(() => animation as Animation)
+  const activeAnimations = new Map<string, SidebarActiveMotion>()
+
+  applySidebarMotionCommands([
+    {
+      durationMs: 200,
+      easing: 'ease',
+      from: { x: 0, y: 12 },
+      initialOpacity: 0,
+      kind: 'enter',
+      motionKey: 'tab:1',
+      renderKey: 'group-tab:g:e1',
+      rowKey: 'group-tab:g:e1',
+      rowKind: 'group-tab',
+      to: { x: 0, y: 0 },
+      toRowKind: 'group-tab',
+    },
+  ], new Map([['group-tab:g:e1', element as never]]), activeAnimations)
+
+  assert.equal(calls.length, 1)
+  assert.equal(activeAnimations.get('tab:1')?.animation, animation)
+  assert.equal(activeAnimations.get('tab:1')?.carryRetarget, false)
 })
 
 test('motion adapter ignores stale finished callbacks after a logical handoff', async () => {

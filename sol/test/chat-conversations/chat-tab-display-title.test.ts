@@ -16,6 +16,8 @@ import {
 import {
   CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI,
   CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI,
+  SOL_INTERNAL_PAGE_DARK_FAVICON_DATA_URI,
+  SOL_INTERNAL_PAGE_FAVICON_DATA_URI,
 } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
 
 const EMPTY_STATE = {
@@ -36,6 +38,21 @@ test('chat URL without an id displays New Chat while routing canonicalizes it', 
     {
       displayTitle: DEFAULT_CHAT_CHROME_TITLE,
       displayTitleSource: 'chat',
+      faviconOverride: SOL_INTERNAL_PAGE_FAVICON_DATA_URI,
+    },
+  )
+})
+
+test('new chat tab metadata uses the white Sol favicon in dark theme', () => {
+  assert.deepEqual(
+    deriveChatTabDisplayMetadata('sol://chat/', {
+      ...EMPTY_STATE,
+      faviconTheme: 'dark',
+    }),
+    {
+      displayTitle: DEFAULT_CHAT_CHROME_TITLE,
+      displayTitleSource: 'chat',
+      faviconOverride: SOL_INTERNAL_PAGE_DARK_FAVICON_DATA_URI,
     },
   )
 })
@@ -77,6 +94,7 @@ test('chat tab title comes from open conversations first', () => {
     {
       displayTitle: 'Refactor PR Review',
       displayTitleSource: 'chat',
+      faviconOverride: SOL_INTERNAL_PAGE_FAVICON_DATA_URI,
     },
   )
 })
@@ -92,6 +110,7 @@ test('chat tab title can come from history', () => {
     {
       displayTitle: 'Login Flow Cleanup',
       displayTitleSource: 'chat',
+      faviconOverride: SOL_INTERNAL_PAGE_FAVICON_DATA_URI,
     },
   )
 })
@@ -179,6 +198,7 @@ test('missing chat ids render a not-found title', () => {
     {
       displayTitle: CHAT_NOT_FOUND_CHROME_TITLE,
       displayTitleSource: 'chat',
+      faviconOverride: SOL_INTERNAL_PAGE_FAVICON_DATA_URI,
     },
   )
 })

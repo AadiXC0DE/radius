@@ -19,6 +19,11 @@ test('empty folder group pin commits carry target pinned state into native reord
     'pinning a dragged group into the pinned area should not rely on a prior async state update',
   )
   assert.match(
+    reorderShimSource,
+    /draggedTabIds\.size === 0 \? \{\s*pinned: false,\s*normalGroupOrderIndex: newIndex\s*\} : undefined/,
+    'unpinning an empty dragged group should carry the target pinned state into the reorder commit',
+  )
+  assert.match(
     runtimeSource,
     /const targetPinned = options\.pinned \?\? group\.pinned === true/,
     'group reorder commits should derive the intended pinned state from reorder options',

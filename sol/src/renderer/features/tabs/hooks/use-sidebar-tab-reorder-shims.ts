@@ -297,7 +297,7 @@ export function useSidebarTabReorderShims({
       reorderTabGroup(
         groupId,
         absoluteIndex,
-        draggedTabIds.size === 0 ? { normalGroupOrderIndex: newIndex } : undefined,
+        draggedTabIds.size === 0 ? { pinned: false, normalGroupOrderIndex: newIndex } : undefined,
       )
     },
     [

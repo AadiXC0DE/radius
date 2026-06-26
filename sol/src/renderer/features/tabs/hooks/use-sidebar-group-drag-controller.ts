@@ -85,7 +85,9 @@ export function useSidebarGroupDragController({
         return
       }
       const target = event.target as HTMLElement
-      const ignoredControl = target.closest('input, .tabs-sidebar__group-toggle, .tabs-sidebar__group-menu')
+      const ignoredControl = target.closest(
+        'button, input, [data-sidebar-drag-ignore="true"], .tabs-sidebar__group-toggle, .tabs-sidebar__group-disclosure, .tabs-sidebar__group-menu',
+      )
       if (ignoredControl) {
         logSidebarDragDebug('group-drag:pointerdown:ignored-control', {
           className: ignoredControl.className,

@@ -31,6 +31,7 @@ export type TabGroup = {
   color?: string
   createdAt: number
   pinned?: boolean
+  nativeOrderIndex?: number
   kind?: 'user' | 'project-chat' | 'agent'
   managed?: boolean
   projectId?: string
@@ -259,13 +260,15 @@ export function nativeMetadataForGroup(group: TabGroup): SolNativeGroupMetadata 
   const metadata = {
     id: group.id,
     name: group.name,
-    ...(group.pinned ? { pinned: true } : {}),
+    pinned: group.pinned === true,
     ...(group.kind ? { kind: group.kind } : {}),
     ...(group.managed ? { managed: true } : {}),
     ...(isProjectFolderTabGroup(group) ? { preserveWhenEmpty: true } : {}),
     ...(group.projectId ? { projectId: group.projectId } : {}),
     ...(group.workspaceKind ? { workspaceKind: group.workspaceKind } : {}),
-    ...(typeof group.emptyGroupOrderIndex === 'number' && Number.isFinite(group.emptyGroupOrderIndex)
+    ...(group.tabIds.length === 0 &&
+      typeof group.emptyGroupOrderIndex === 'number' &&
+      Number.isFinite(group.emptyGroupOrderIndex)
       ? { emptyGroupOrderIndex: group.emptyGroupOrderIndex }
       : {}),
     createdAt: group.createdAt,
@@ -294,6 +297,17 @@ export function buildTabGroupsFromNativeSnapshots(
       nativeById.set(nativeGroupId, group)
     }
   }
+  const nativeOrderIndexById = new Map<number, number>()
+  for (const [fallbackIndex, group] of nativeGroups.entries()) {
+    const nativeGroupId = Number(group.groupId ?? group.id)
+    if (!Number.isInteger(nativeGroupId) || nativeGroupId <= 0) continue
+    nativeOrderIndexById.set(
+      nativeGroupId,
+      typeof group.index === 'number' && Number.isFinite(group.index)
+        ? group.index
+        : fallbackIndex,
+    )
+  }
   const previousByNativeId = new Map(
     previousGroups
       .map((group) => [group.nativeGroupId ?? nativeIdFromTabGroupId(group.id), group] as const)
@@ -313,8 +327,12 @@ export function buildTabGroupsFromNativeSnapshots(
       ? previous.collapsed
       : Boolean(nativeGroup?.collapsed ?? previous?.collapsed)
     const emptyGroupOrderIndex = tabIds.length === 0
-      ? nativeMetadata?.emptyGroupOrderIndex ?? nativeGroup?.index ?? previous?.emptyGroupOrderIndex ?? index
+      ? previous?.emptyGroupOrderIndex ?? nativeMetadata?.emptyGroupOrderIndex ?? nativeGroup?.index ?? index
       : undefined
+    const nativeOrderIndex = nativeOrderIndexById.get(nativeGroupId)
+    const pinned = previous
+      ? previous.pinned === true
+      : nativeMetadata?.pinned === true
     return {
       id,
       nativeGroupId,
@@ -323,7 +341,8 @@ export function buildTabGroupsFromNativeSnapshots(
       collapsed,
       color: nativeGroup?.color || previous?.color,
       createdAt: nativeMetadata?.createdAt ?? previous?.createdAt ?? Date.now(),
-      ...(nativeMetadata?.pinned ? { pinned: true } : {}),
+      ...(typeof nativeOrderIndex === 'number' ? { nativeOrderIndex } : {}),
+      ...(pinned ? { pinned: true } : {}),
       ...(nativeMetadata?.kind ? { kind: nativeMetadata.kind } : {}),
       ...(nativeMetadata?.managed ? { managed: true } : {}),
       ...(nativeMetadata?.projectId ? { projectId: nativeMetadata.projectId } : {}),
@@ -352,6 +371,24 @@ export function buildTabGroupsFromNativeSnapshots(
   }
 
   return groups
+    .map((group, originalIndex) => ({
+      group,
+      originalIndex,
+      nativeOrderIndex: typeof group.nativeGroupId === 'number'
+        ? nativeOrderIndexById.get(group.nativeGroupId)
+        : undefined,
+    }))
+    .sort((left, right) => {
+      const leftNativeIndex = left.nativeOrderIndex
+      const rightNativeIndex = right.nativeOrderIndex
+      if (typeof leftNativeIndex === 'number' && typeof rightNativeIndex === 'number') {
+        return leftNativeIndex - rightNativeIndex || left.originalIndex - right.originalIndex
+      }
+      if (typeof leftNativeIndex === 'number') return -1
+      if (typeof rightNativeIndex === 'number') return 1
+      return left.originalIndex - right.originalIndex
+    })
+    .map((entry) => entry.group)
 }
 
 export function defaultTabGroupName(groups: readonly TabGroup[]): string {
@@ -609,12 +646,69 @@ export function pruneTabGroups(
 
   const nextGroups = retainedGroups
     .sort((left, right) => {
+      if (
+        typeof left.group.nativeOrderIndex === 'number' &&
+        typeof right.group.nativeOrderIndex === 'number'
+      ) {
+        return left.group.nativeOrderIndex - right.group.nativeOrderIndex ||
+          left.originalIndex - right.originalIndex
+      }
       const leftIndex = sortIndexFor(left)
       const rightIndex = sortIndexFor(right)
       return leftIndex - rightIndex || left.originalIndex - right.originalIndex
     })
     .map((entry) => entry.group)
   return removeDuplicateEmptyProjectFolderTabGroups(nextGroups)
+}
+
+export function preserveEmptyProjectFolderOrderAfterRemovingTabs(
+  previousGroups: readonly TabGroup[],
+  nextGroups: readonly TabGroup[],
+  orderedTabIdsBeforeRemoval: readonly number[],
+  removedTabIds: readonly number[],
+): TabGroup[] {
+  const removed = new Set(removedTabIds)
+  const orderIndexByTabId = new Map(orderedTabIdsBeforeRemoval.map((tabId, index) => [tabId, index]))
+  const previousById = new Map(previousGroups.map((group) => [group.id, group]))
+
+  return nextGroups.map((group) => {
+    if (
+      group.pinned ||
+      group.tabIds.length > 0 ||
+      !isProjectFolderTabGroup(group)
+    ) {
+      return group
+    }
+    const previous = previousById.get(group.id)
+    if (!previous || previous.tabIds.length === 0) return group
+    if (!previous.tabIds.every((tabId) => removed.has(tabId))) return group
+
+    const removedOrderIndices = previous.tabIds
+      .map((tabId) => orderIndexByTabId.get(tabId))
+      .filter((index): index is number => typeof index === 'number')
+    if (removedOrderIndices.length === 0) return group
+
+    return {
+      ...group,
+      emptyGroupOrderIndex: Math.min(...removedOrderIndices),
+    }
+  })
+}
+
+export function pruneTabGroupsAfterRemovingTabs(
+  groups: readonly TabGroup[],
+  orderedTabIdsBeforeRemoval: readonly number[],
+  removedTabIds: readonly number[],
+): TabGroup[] {
+  const removed = new Set(removedTabIds)
+  const orderedTabIdsAfterRemoval = orderedTabIdsBeforeRemoval.filter((tabId) => !removed.has(tabId))
+  const pruned = pruneTabGroups(groups, orderedTabIdsAfterRemoval)
+  return preserveEmptyProjectFolderOrderAfterRemovingTabs(
+    groups,
+    pruned,
+    orderedTabIdsBeforeRemoval,
+    removedTabIds,
+  )
 }
 
 function isManagedProjectTabGroup(group: TabGroup): boolean {
@@ -652,7 +746,8 @@ export function mergeNativeAndProductTabGroups(
       tabIds: group.tabIds.filter((tabId) =>
         liveTabIds.has(tabId) && !productTabIds.has(tabId)),
     }))
-    .filter((group) => group.tabIds.length > 0)
+    .filter(keepTabGroupAfterFiltering)
+    .map(normalizeTabGroupAfterFiltering)
 
   const nativeGroupedTabIds = new Set(
     nativeWithoutProductTabs.flatMap((group) => group.tabIds),
@@ -755,6 +850,7 @@ function tabGroupsEqual(left: readonly TabGroup[], right: readonly TabGroup[]): 
       leftGroup.color === rightGroup.color &&
       leftGroup.createdAt === rightGroup.createdAt &&
       leftGroup.pinned === rightGroup.pinned &&
+      leftGroup.nativeOrderIndex === rightGroup.nativeOrderIndex &&
       leftGroup.kind === rightGroup.kind &&
       leftGroup.managed === rightGroup.managed &&
       leftGroup.projectId === rightGroup.projectId &&
@@ -1117,7 +1213,7 @@ export function moveTabGroupMembership(
         0,
         Math.min(tabIds.length, Math.floor(target.tabIndex ?? tabIds.length)),
       )
-      return {
+      const nextGroup = {
         ...group,
         collapsed: false,
         tabIds: [
@@ -1126,6 +1222,8 @@ export function moveTabGroupMembership(
           ...tabIds.slice(targetIndex),
         ],
       }
+      delete nextGroup.emptyGroupOrderIndex
+      return nextGroup
     })
     .filter(keepTabGroupAfterFiltering)
     .map(normalizeTabGroupAfterFiltering)

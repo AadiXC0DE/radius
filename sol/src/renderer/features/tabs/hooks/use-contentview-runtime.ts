@@ -109,7 +109,9 @@ import {
   nativeMetadataForGroup,
   nativeIdFromTabGroupId,
   parseTabGroupsSnapshot,
+  preserveEmptyProjectFolderOrderAfterRemovingTabs,
   pruneTabGroups,
+  pruneTabGroupsAfterRemovingTabs,
   renameTabGroup as renameTabGroupModel,
   reorderPinnedTabGroupOrder,
   resolveEmptyProjectFolderGroupGlobalInsertionIndex,
@@ -261,6 +263,7 @@ function summarizeRuntimeTabGroupsDetailed(groups: readonly TabGroup[]) {
     managed: group.managed ?? false,
     name: group.name,
     nativeGroupId: group.nativeGroupId ?? null,
+    nativeOrderIndex: group.nativeOrderIndex ?? null,
     emptyGroupOrderIndex: group.emptyGroupOrderIndex ?? null,
     pinned: group.pinned ?? false,
     projectId: group.projectId ?? null,
@@ -295,6 +298,42 @@ function getNativeTabGroups(anchor?: WebContentsHandle | null) {
     console.warn('[browser-shell] failed to read native tab groups', error)
     return []
   }
+}
+
+function summarizeNativeTabGroupsForDebug(anchor?: WebContentsHandle | null) {
+  return getNativeTabGroups(anchor).map((group, index) => ({
+    color: group.color ?? null,
+    collapsed: group.collapsed ?? false,
+    groupId: Number(group.groupId ?? group.id),
+    index: group.index ?? index,
+    title: group.title ?? null,
+  }))
+}
+
+function summarizeTabHandlesForGroupDebug(manager: TabManager, focusTabIds: readonly number[] = []) {
+  const focusTabIdSet = new Set(focusTabIds)
+  return manager.list().map((handle, index) => {
+    const observed = manager.observedState(handle)
+    return {
+      groupId: observed?.groupId ?? null,
+      highlighted: observed?.highlighted ?? false,
+      id: handle.id,
+      index,
+      inFocusSet: focusTabIdSet.has(handle.id),
+      pinned: observed?.pinned ?? false,
+      url: observed?.url ?? '',
+    }
+  })
+}
+
+function summarizeTabPlacementForGroupDebug(
+  placement: BrowserShellElectronWebContentsPlacement | undefined,
+): Record<string, unknown> | null {
+  if (!placement) return null
+  if ('after' in placement) return { afterId: placement.after?.id ?? null }
+  if ('before' in placement) return { beforeId: placement.before?.id ?? null }
+  if ('index' in placement) return { index: placement.index ?? null }
+  return { kind: 'unknown' }
 }
 
 function getCurrentWindowWebContentsHandles(
@@ -457,6 +496,15 @@ function nativeTabGroupTitleProperties(group: TabGroup) {
   }
 }
 
+function nativeTabGroupModelWithoutEmptyOrder(group: TabGroup, tabIds: readonly number[]): TabGroup {
+  const nextGroup = {
+    ...group,
+    tabIds: [...tabIds],
+  }
+  if (nextGroup.tabIds.length > 0) delete nextGroup.emptyGroupOrderIndex
+  return nextGroup
+}
+
 function createNativeTabGroupForExistingGroup(
   group: TabGroup,
   tabIds: readonly number[] = group.tabIds,
@@ -466,7 +514,7 @@ function createNativeTabGroupForExistingGroup(
   try {
     const nativeGroupId = getWebContentsNamespace().groupTabs(tabIds, {
       collapsed: group.collapsed,
-      ...nativeTabGroupTitleProperties(group),
+      ...nativeTabGroupTitleProperties(nativeTabGroupModelWithoutEmptyOrder(group, tabIds)),
       ...(color ? { color } : {}),
     })
     return nativeGroupId > 0 ? nativeGroupId : null
@@ -2434,9 +2482,13 @@ export function useContentViewRuntime(options: {
       })
       const nativeGroupId = resolveNativeTabGroupId(group)
       let movedNativeGroup = false
+      let nextNativeOrderIndex: number | undefined
       if (nativeGroupId !== null) {
         try {
-          getWebContentsNamespace().moveTabGroup(nativeGroupId, newIndex)
+          const movedGroup = getWebContentsNamespace().moveTabGroup(nativeGroupId, newIndex)
+          nextNativeOrderIndex = typeof movedGroup?.index === 'number'
+            ? movedGroup.index
+            : newIndex
           movedNativeGroup = true
         } catch (error) {
           console.warn('[browser-shell] failed to move native tab group', error)
@@ -2462,7 +2514,25 @@ export function useContentViewRuntime(options: {
         newIndex,
         nextOrder,
       })
-      setTabSlots((prev) => orderTabSlotsByTabIds(prev, nextOrder))
+      if (nativeGroupId !== null) {
+        try {
+          getWebContentsNamespace().updateTabGroup(nativeGroupId, {
+            ...nativeTabGroupTitleProperties(nativeTabGroupModelWithoutEmptyOrder(
+              {
+                ...targetGroupModel,
+                nativeGroupId,
+                ...(typeof nextNativeOrderIndex === 'number' ? { nativeOrderIndex: nextNativeOrderIndex } : {}),
+              },
+              groupTabIds,
+            )),
+          })
+        } catch (error) {
+          console.warn('[browser-shell] failed to clear filled native tab group metadata', error)
+        }
+      }
+      const nextSlotsState = orderTabSlotsByTabIds(tabSlotsRef.current, nextOrder)
+      tabSlotsRef.current = nextSlotsState
+      setTabSlots(nextSlotsState)
       setTabGroups((prev) => {
         const prunedGroups = pruneTabGroups(prev, nextOrder)
         const shouldReorderPinnedProjectGroupModel =
@@ -2475,7 +2545,16 @@ export function useContentViewRuntime(options: {
         const nextGroups = shouldReorderPinnedProjectGroupModel
           ? reorderPinnedTabGroupOrder(targetPinnedGroups, groupId, options.pinnedGroupIndex ?? 0)
           : targetPinnedGroups
-        return nextGroups
+        return nextGroups.map((candidate) => {
+          if (candidate.id !== groupId) return candidate
+          const nextGroup = {
+            ...candidate,
+            ...(nativeGroupId !== null ? { nativeGroupId } : {}),
+            ...(typeof nextNativeOrderIndex === 'number' ? { nativeOrderIndex: nextNativeOrderIndex } : {}),
+          }
+          if (nextGroup.tabIds.length > 0) delete nextGroup.emptyGroupOrderIndex
+          return nextGroup
+        })
       })
       syncTabs()
     },
@@ -2543,11 +2622,13 @@ export function useContentViewRuntime(options: {
 
       setTabSlots((prev) => orderTabSlotsByTabIds(prev, nextOrder))
       setTabGroups((prev) => {
-        const next = pruneTabGroups(
-          moveTabGroupMembershipBlock(prev, uniqueTabIds, targetGroup),
-          nextOrder,
+        const next = pruneTabGroups(moveTabGroupMembershipBlock(prev, uniqueTabIds, targetGroup), nextOrder)
+        return preserveEmptyProjectFolderOrderAfterRemovingTabs(
+          prev,
+          next,
+          liveTabIds,
+          uniqueTabIds,
         )
-        return next
       })
       syncTabs()
     },
@@ -4680,14 +4761,31 @@ export function useContentViewRuntime(options: {
   const closeTab = React.useCallback(
     async (tabId: number): Promise<boolean> => {
       if (closingTabIdsRef.current.has(tabId)) {
+        logSidebarDragDebug('runtime:close-tab:dedupe', { tabId })
         return false
       }
       closingTabIdsRef.current.add(tabId)
       const requestNativeClose = async (wc: WebContentsHandle): Promise<boolean> => {
+        logSidebarDragDebug('runtime:close-tab:native-request', {
+          handleId: wc.id,
+          managerOrderBefore: manager.list().map((handle) => handle.id),
+          tabId,
+        })
         try {
           const closed = await manager.requestClose(wc)
+          logSidebarDragDebug('runtime:close-tab:native-result', {
+            closed,
+            handleId: wc.id,
+            managerOrderAfter: manager.list().map((handle) => handle.id),
+            tabId,
+          })
           return closed
         } catch (error) {
+          logSidebarDragDebug('runtime:close-tab:native-error', {
+            error: error instanceof Error ? error.message : String(error),
+            handleId: wc.id,
+            tabId,
+          })
           console.warn('[browser-shell] failed to close tab', error)
           return false
         }
@@ -4791,6 +4889,45 @@ export function useContentViewRuntime(options: {
           ? setActiveTabSlot(slotsResult.state, nextActiveTabId)
           : slotsResult.state
         const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
+        const orderedTabIdsBeforeClose = allTabs.map((tab) => tab.id)
+        const preseedEmptyGroupOrderIndex =
+          sourceGroup &&
+          !sourceGroup.pinned &&
+          sourceGroup.tabIds.length === 1 &&
+          isProjectFolderTabGroup(sourceGroup)
+            ? orderedTabIdsBeforeClose.indexOf(tabId)
+            : -1
+        const clearPreseededEmptyGroupOrder = () => {
+          if (!sourceGroup || preseedEmptyGroupOrderIndex < 0) return
+          setTabGroups((prev) => prev.map((group) => {
+            if (group.id !== sourceGroup.id || !group.tabIds.includes(tabId)) return group
+            const nextGroup = { ...group }
+            delete nextGroup.emptyGroupOrderIndex
+            return nextGroup
+          }))
+        }
+        if (sourceGroup && preseedEmptyGroupOrderIndex >= 0) {
+          flushSync(() => {
+            setTabGroups((prev) => prev.map((group) =>
+              group.id === sourceGroup.id
+                ? { ...group, emptyGroupOrderIndex: preseedEmptyGroupOrderIndex }
+                : group,
+            ))
+          })
+          logSidebarDragDebug('runtime:close-tab:preseed-empty-group-order', {
+            emptyGroupOrderIndex: preseedEmptyGroupOrderIndex,
+            sourceGroup: summarizeRuntimeTabGroupsDetailed([sourceGroup])[0] ?? null,
+            tabId,
+          })
+        }
+        logSidebarDragDebug('runtime:close-tab:start', {
+          activeTabId,
+          allTabIds: orderedTabIdsBeforeClose,
+          closingActiveTab,
+          nextActiveTabId,
+          sourceGroup: sourceGroup ? summarizeRuntimeTabGroupsDetailed([sourceGroup])[0] : null,
+          tabId,
+        })
         const recentlyClosedRequest = isPrintPreviewUrl(wc.url)
           ? null
           : recentlyClosedTabRequestForHandle(wc, index)
@@ -4799,6 +4936,7 @@ export function useContentViewRuntime(options: {
         }
         const closed = await requestNativeClose(wc)
         if (!closed) {
+          clearPreseededEmptyGroupOrder()
           if (closingActiveTab && nextActiveTabId !== null) {
             clearPendingActiveTabIntent(nextActiveTabId)
           }
@@ -4814,6 +4952,14 @@ export function useContentViewRuntime(options: {
         }
         tabSlotsRef.current = nextSlotsState
         setTabSlots(nextSlotsState)
+        logSidebarDragDebug('runtime:close-tab:state-commit', {
+          managerOrderAfterNativeClose: manager.list().map((handle) => handle.id),
+          nextActiveTabId,
+          sourceGroup: sourceGroup ? summarizeRuntimeTabGroupsDetailed([sourceGroup])[0] : null,
+          tabId,
+        })
+        setTabGroups((prev) =>
+          pruneTabGroupsAfterRemovingTabs(prev, orderedTabIdsBeforeClose, [tabId]))
         syncTabs({}, nextActiveTabId)
         return true
       } finally {
@@ -5262,6 +5408,17 @@ export function useContentViewRuntime(options: {
     const sourceGroups = tabGroups.filter((group) =>
       group.id !== groupId && group.tabIds.some((candidate) => groupTabIds.includes(candidate)))
     const existing = tabGroups.find((candidate) => candidate.id === groupId)
+    logSidebarDragDebug('runtime:add-tab-to-group:start', {
+      existingGroup: existing ? summarizeRuntimeTabGroupsDetailed([existing])[0] : null,
+      groupId,
+      groupTabIds,
+      handlesBefore: summarizeTabHandlesForGroupDebug(manager, groupTabIds),
+      modelGroupsBefore: summarizeRuntimeTabGroupsDetailed(tabGroups),
+      nativeGroupsBefore: summarizeNativeTabGroupsForDebug(),
+      sourceGroups: summarizeRuntimeTabGroupsDetailed(sourceGroups),
+      tabId,
+      tabIndex: tabIndex ?? null,
+    })
     if (existing) {
       const nextOrder = orderTabIdsForGroupMembershipInsertion(
         liveTabIds,
@@ -5272,7 +5429,9 @@ export function useContentViewRuntime(options: {
         tabIndex,
       )
       reorderManagerToTabIds(nextOrder)
-      setTabSlots((prev) => orderTabSlotsByTabIds(prev, nextOrder))
+      const nextSlotsState = orderTabSlotsByTabIds(tabSlotsRef.current, nextOrder)
+      tabSlotsRef.current = nextSlotsState
+      setTabSlots(nextSlotsState)
     }
     let nativeGroupId = resolveNativeTabGroupId(existing ?? groupId)
     let groupedMovingTabsWhileCreatingNativeGroup = false
@@ -5281,14 +5440,61 @@ export function useContentViewRuntime(options: {
       nativeGroupId = createNativeTabGroupForExistingGroup(existing, nativeGroupSeedTabIds)
       groupedMovingTabsWhileCreatingNativeGroup = existing.tabIds.length === 0 && nativeGroupId !== null
     }
+    logSidebarDragDebug('runtime:add-tab-to-group:native-target', {
+      groupedMovingTabsWhileCreatingNativeGroup,
+      groupId,
+      groupTabIds,
+      nativeGroupId: nativeGroupId ?? null,
+      tabId,
+      tabIndex: tabIndex ?? null,
+    })
     if (nativeGroupId === null || nativeGroupId <= 0) {
+      logSidebarDragDebug('runtime:add-tab-to-group:native-target-missing', {
+        groupId,
+        groupTabIds,
+        tabId,
+        tabIndex: tabIndex ?? null,
+      })
       console.warn('[browser-shell] cannot add tab to group without a native tab group', { tabId, groupId })
       return false
     }
     if (!groupedMovingTabsWhileCreatingNativeGroup) {
       try {
-        getWebContentsNamespace().groupTabs(groupTabIds, { groupId: nativeGroupId, index: tabIndex })
+        const result = getWebContentsNamespace().groupTabs(groupTabIds, { groupId: nativeGroupId, index: tabIndex })
+        logSidebarDragDebug('runtime:add-tab-to-group:native-complete', {
+          groupId,
+          groupTabIds,
+          handlesAfterNativeGroup: summarizeTabHandlesForGroupDebug(manager, groupTabIds),
+          nativeGroupId,
+          nativeGroupsAfterNativeGroup: summarizeNativeTabGroupsForDebug(),
+          result: result ?? null,
+          tabId,
+          tabIndex: tabIndex ?? null,
+        })
+        if (existing) {
+          try {
+            const nativeGroupTabIds = manager.list()
+              .filter((handle) => manager.observedState(handle)?.groupId === nativeGroupId)
+              .map((handle) => handle.id)
+            getWebContentsNamespace().updateTabGroup(nativeGroupId, {
+              ...nativeTabGroupTitleProperties(nativeTabGroupModelWithoutEmptyOrder(
+                { ...existing, nativeGroupId },
+                nativeGroupTabIds.length > 0 ? nativeGroupTabIds : [...existing.tabIds, ...groupTabIds],
+              )),
+            })
+          } catch (metadataError) {
+            console.warn('[browser-shell] failed to clear filled native tab group metadata', metadataError)
+          }
+        }
       } catch (error) {
+        logSidebarDragDebug('runtime:add-tab-to-group:native-error', {
+          error: error instanceof Error ? error.message : String(error),
+          groupId,
+          groupTabIds,
+          nativeGroupId,
+          tabId,
+          tabIndex: tabIndex ?? null,
+        })
         console.warn('[browser-shell] failed to add tab to native group', error)
         return false
       }
@@ -5303,11 +5509,21 @@ export function useContentViewRuntime(options: {
           tabIndex === undefined ? undefined : tabIndex + memberIndex,
         )
       })
-      return next.map((group) =>
+      const updated = next.map((group) =>
         group.id === groupId
           ? { ...group, nativeGroupId }
           : group
       )
+      logSidebarDragDebug('runtime:add-tab-to-group:model-next', {
+        groupId,
+        groupTabIds,
+        nativeGroupId,
+        nextGroups: summarizeRuntimeTabGroupsDetailed(updated),
+        previousGroups: summarizeRuntimeTabGroupsDetailed(prev),
+        tabId,
+        tabIndex: tabIndex ?? null,
+      })
+      return updated
     })
     const emptiedSourceGroup = sourceGroups.find((group) =>
       group.tabIds.every((candidate) => groupTabIds.includes(candidate)))
@@ -5315,6 +5531,15 @@ export function useContentViewRuntime(options: {
       setEditingTabGroupId((current) => (current === emptiedSourceGroup.id ? null : current))
     }
     syncTabs()
+    logSidebarDragDebug('runtime:add-tab-to-group:sync-requested', {
+      groupId,
+      groupTabIds,
+      handlesBeforeSyncRead: summarizeTabHandlesForGroupDebug(manager, groupTabIds),
+      nativeGroupId,
+      nativeGroupsBeforeSyncRead: summarizeNativeTabGroupsForDebug(),
+      tabId,
+      tabIndex: tabIndex ?? null,
+    })
     return true
   }, [manager, reorderManagerToTabIds, setTabSlots, syncTabs, tabGroups, tabSlots])
 
@@ -5360,13 +5585,42 @@ export function useContentViewRuntime(options: {
         })()
       : undefined
 
-    const tabId = await createTab(undefined, true, {
-      placement: lastGroupHandle
-        ? { after: lastGroupHandle }
-        : emptyNormalProjectGroupPlacement ?? emptyPinnedProjectGroupPlacement,
+    const placement = lastGroupHandle
+      ? { after: lastGroupHandle }
+      : emptyNormalProjectGroupPlacement ?? emptyPinnedProjectGroupPlacement
+    logSidebarDragDebug('runtime:add-tab-to-group-right:start', {
+      group: summarizeRuntimeTabGroupsDetailed([group])[0],
+      groupId,
+      handlesBeforeCreate: summarizeTabHandlesForGroupDebug(manager, group.tabIds),
+      lastGroupHandleId: lastGroupHandle?.id ?? null,
+      modelGroupsBeforeCreate: summarizeRuntimeTabGroupsDetailed(tabGroups),
+      nativeGroupsBeforeCreate: summarizeNativeTabGroupsForDebug(),
+      placement: summarizeTabPlacementForGroupDebug(placement),
     })
-    if (tabId === null) return null
-    addTabToGroup(tabId, groupId, group.tabIds.length)
+
+    const tabId = await createTab(undefined, true, { placement })
+    if (tabId === null) {
+      logSidebarDragDebug('runtime:add-tab-to-group-right:create-null', {
+        groupId,
+        placement: summarizeTabPlacementForGroupDebug(placement),
+      })
+      return null
+    }
+    logSidebarDragDebug('runtime:add-tab-to-group-right:created', {
+      groupId,
+      handlesAfterCreate: summarizeTabHandlesForGroupDebug(manager, [...group.tabIds, tabId]),
+      nativeGroupsAfterCreate: summarizeNativeTabGroupsForDebug(),
+      placement: summarizeTabPlacementForGroupDebug(placement),
+      tabId,
+    })
+    const addedToGroup = addTabToGroup(tabId, groupId, group.tabIds.length)
+    logSidebarDragDebug('runtime:add-tab-to-group-right:group-requested', {
+      addedToGroup,
+      groupId,
+      handlesAfterGroupRequest: summarizeTabHandlesForGroupDebug(manager, [...group.tabIds, tabId]),
+      nativeGroupsAfterGroupRequest: summarizeNativeTabGroupsForDebug(),
+      tabId,
+    })
     markPendingActiveTabIntent(tabId)
     activeTabIdRef.current = tabId
     setActiveTabId(tabId)
@@ -5524,6 +5778,7 @@ export function useContentViewRuntime(options: {
 
   const ungroupTab = React.useCallback((tabId: number) => {
     const sourceGroup = tabGroups.find((group) => group.tabIds.includes(tabId))
+    const orderedTabIdsBeforeRemoval = manager.list().map((handle) => handle.id)
     logSidebarDragDebug('runtime:ungroup-tab', {
       sourceGroupId: sourceGroup?.id ?? null,
       sourceGroupManaged: sourceGroup?.managed ?? false,
@@ -5536,11 +5791,19 @@ export function useContentViewRuntime(options: {
     } catch (error) {
       console.warn('[browser-shell] failed to ungroup native tab', error)
     }
-    setTabGroups((prev) => ungroupTabModel(prev, tabId))
+    setTabGroups((prev) => {
+      const next = ungroupTabModel(prev, tabId)
+      return preserveEmptyProjectFolderOrderAfterRemovingTabs(
+        prev,
+        next,
+        orderedTabIdsBeforeRemoval,
+        [tabId],
+      )
+    })
     if (sourceGroup?.tabIds.length === 1) {
       setEditingTabGroupId((current) => (current === sourceGroup.id ? null : current))
     }
-  }, [tabGroups])
+  }, [manager, tabGroups])
 
   const ungroupTabGroup = React.useCallback((groupId: string) => {
     const group = tabGroups.find((candidate) => candidate.id === groupId)

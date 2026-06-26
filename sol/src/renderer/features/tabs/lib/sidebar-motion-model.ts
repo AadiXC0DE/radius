@@ -150,6 +150,34 @@ function rowTabId<TabEntry extends { slotId: string }>(row: SidebarRenderRow<Tab
   return null
 }
 
+function shouldEnterGroupedTabFromEmptyPlaceholder<TabEntry extends { slotId: string }>(
+  previous: SidebarLayoutSnapshot<TabEntry> | null,
+  previousRow: SidebarRenderRow<TabEntry> | undefined,
+  row: SidebarRenderRow<TabEntry>,
+): boolean {
+  return (
+    previousRow?.kind === 'ungrouped-tab' &&
+    row.kind === 'group-tab' &&
+    previous?.rows.some((candidate) =>
+      candidate.kind === 'group-empty' && candidate.group.id === row.group.id) === true
+  )
+}
+
+function shouldHoldEmptyPlaceholderReplacingLastGroupTab<TabEntry extends { slotId: string }>(
+  previous: SidebarLayoutSnapshot<TabEntry> | null,
+  previousRow: SidebarRenderRow<TabEntry> | undefined,
+  row: SidebarRenderRow<TabEntry>,
+): boolean {
+  return (
+    !previousRow &&
+    row.kind === 'group-empty' &&
+    previous?.rows.some((candidate) =>
+      candidate.kind === 'group-tab' && candidate.group.id === row.group.id) === true &&
+    previous.rows.some((candidate) =>
+      candidate.kind === 'group-empty' && candidate.group.id === row.group.id) === false
+  )
+}
+
 function shouldHoldRow(
   row: SidebarRenderRow<{ slotId: string }>,
   context: Required<Pick<SidebarMotionContext, 'isDraggingGroupVisual'>> &
@@ -353,6 +381,36 @@ export function planSidebarMotion<TabEntry extends { slotId: string }>(
     }
 
     if (!previousRow) {
+      if (shouldHoldEmptyPlaceholderReplacingLastGroupTab(previous, previousRow, row)) {
+        commands.push({
+          kind: 'hold',
+          motionKey: row.motionKey,
+          renderKey: row.renderKey,
+          reason: 'stable',
+          rowKey: row.renderKey,
+          rowKind: row.kind,
+          toRowKind: row.kind,
+        })
+        continue
+      }
+
+      commands.push({
+        durationMs,
+        easing,
+        from: { x: 0, y: Math.min(row.layout.height, 12) },
+        initialOpacity: 0,
+        kind: 'enter',
+        motionKey: row.motionKey,
+        renderKey: row.renderKey,
+        rowKey: row.renderKey,
+        rowKind: row.kind,
+        to: { x: 0, y: 0 },
+        toRowKind: row.kind,
+      })
+      continue
+    }
+
+    if (shouldEnterGroupedTabFromEmptyPlaceholder(previous, previousRow, row)) {
       commands.push({
         durationMs,
         easing,

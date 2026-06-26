@@ -17,7 +17,10 @@ import type {
   BrowserTabFaviconStatus,
   BrowserTabFaviconTheme,
 } from './browser-tab-display-metadata'
-import { getChatPageConversationFaviconDataUri } from './chat-page-favicon.ts'
+import {
+  getChatPageConversationFaviconDataUri,
+  getSolInternalPageFaviconDataUri,
+} from './chat-page-favicon.ts'
 
 export type ChatTabDisplayConversation = ChatTabConversation
 
@@ -139,16 +142,22 @@ export function deriveChatTabDisplayMetadata(
   if (!isChatPageUrl(rawUrl)) return null
 
   const chatId = parseChatPageUrl(rawUrl)
+  const faviconTheme = state.faviconTheme === 'dark' ? 'dark' : null
   if (!chatId) {
     return {
       displayTitle: DEFAULT_CHAT_CHROME_TITLE,
       displayTitleSource: 'chat',
+      faviconOverride: getSolInternalPageFaviconDataUri(faviconTheme),
     }
   }
 
   const conversation = findChatTabConversation(chatId, state)
   const faviconStatus = conversation ? state.conversationFaviconStatusById?.[chatId] ?? null : null
-  const faviconTheme = state.faviconTheme === 'dark' ? 'dark' : null
+  const faviconOverride = !faviconStatus
+    ? conversation?.lastMessageAt
+      ? getChatPageConversationFaviconDataUri(faviconTheme)
+      : getSolInternalPageFaviconDataUri(faviconTheme)
+    : null
   return {
     displayTitle: conversation
       ? normalizeChatChromeTitle(conversation.label)
@@ -156,9 +165,7 @@ export function deriveChatTabDisplayMetadata(
     displayTitleSource: 'chat',
     ...(faviconStatus ? { faviconStatus } : {}),
     ...(faviconStatus && faviconTheme ? { faviconTheme } : {}),
-    ...(!faviconStatus && conversation?.lastMessageAt
-      ? { faviconOverride: getChatPageConversationFaviconDataUri(faviconTheme) }
-      : {}),
+    ...(faviconOverride ? { faviconOverride } : {}),
     ...(faviconStatus === 'done' && state.faviconBadgeColor ? { faviconBadgeColor: state.faviconBadgeColor } : {}),
   }
 }

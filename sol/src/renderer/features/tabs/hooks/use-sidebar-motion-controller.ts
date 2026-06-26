@@ -14,6 +14,7 @@ import { logSidebarDragDebugAlways } from '../lib/sidebar-drag-debug-log.ts'
 type SidebarMotionElement = Pick<HTMLElement, 'animate' | 'dataset' | 'style'>
 export type SidebarActiveMotion = {
   animation: Animation
+  carryRetarget: boolean
   element: SidebarMotionElement
   renderKey: string
 }
@@ -141,10 +142,14 @@ export function applySidebarMotionCommands(
     // while the previous crossing is still animating) must start from the
     // row's current visual offset. The raw model delta assumes the row is at
     // rest, so it would snap the row backwards while the section's CSS height
-    // transition underneath re-targets continuously. Read before cancelling:
-    // the animations use fill 'none'.
+    // transition underneath re-targets continuously. Only carry within the
+    // same rendered row and only from move animations; enters use a temporary
+    // presentation offset that should not be added to later layout deltas.
+    // Read before cancelling: the animations use fill 'none'.
     const existing = activeAnimations.get(command.motionKey)
-    const carry = existing ? readSidebarMotionCurrentTranslate(existing.element) : null
+    const carry = existing?.renderKey === command.renderKey && existing.carryRetarget
+      ? readSidebarMotionCurrentTranslate(existing.element)
+      : null
     cancelMotionAnimation(command.motionKey, activeAnimations)
 
     const from = carry
@@ -183,6 +188,7 @@ export function applySidebarMotionCommands(
     )
     activeAnimations.set(command.motionKey, {
       animation,
+      carryRetarget: command.kind === 'move',
       element,
       renderKey: command.renderKey,
     })
