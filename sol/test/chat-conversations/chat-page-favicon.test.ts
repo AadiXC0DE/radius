@@ -18,9 +18,14 @@ import {
 
 test('sol internal page URLs use the full Sol logomark favicon', () => {
   for (const url of [
-    'sol://newtab/',
+    'sol://chat/',
     'sol://chat/?id=chat-1',
+    'sol://newtab/',
+    'browser-shell://chat/',
     'browser-shell://chat/?id=legacy-chat-1',
+    'browser-shell://newtab/',
+    'chrome://newtab',
+    'chrome://new-tab-page/',
   ]) {
     assert.deepEqual(
       getBrowserTabFaviconsForUrl(
