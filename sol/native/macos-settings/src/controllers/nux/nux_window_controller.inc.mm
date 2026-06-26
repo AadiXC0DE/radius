@@ -2501,7 +2501,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   NSString* phase = self.phase ?: @"";
   if (![self shouldShowBottomNavigation]) return NO;
   if ([phase isEqualToString:@"postcard"]) return [self postcardForwardReady];
-  if ([phase isEqualToString:@"stamp"]) return self.stampScratchUnlocked;
+  if ([phase isEqualToString:@"stamp"]) return YES;
   if ([phase isEqualToString:@"import"]) {
     NSButton* importForwardButton = [self activeForwardActionButton];
     if (importForwardButton) return importForwardButton.enabled;
@@ -3903,8 +3903,8 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   finishButton.layer.cornerRadius = 8.0;
   finishButton.layer.backgroundColor = [NSColor blackColor].CGColor;
   finishButton.contentTintColor = NSColor.whiteColor;
-  finishButton.enabled = self.stampScratchUnlocked;
-  finishButton.alphaValue = self.stampScratchUnlocked ? 1.0 : 0.42;
+  finishButton.enabled = YES;
+  finishButton.alphaValue = 1.0;
   AdjustTrailingReturnGlyphForButton(finishButton, -1.0);
   [card addSubview:finishButton];
   self.stampFinishButton = finishButton;
@@ -4550,7 +4550,6 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
 
 - (void)finishNux:(id)sender {
   (void)sender;
-  if (!self.stampScratchUnlocked) return;
   EmitNuxActionPayload(@{@"type" : @"close"});
 }
 
