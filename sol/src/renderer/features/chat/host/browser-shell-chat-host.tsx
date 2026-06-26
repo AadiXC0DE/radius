@@ -311,6 +311,7 @@ export type BrowserShellChatHostState = ChatConversationsState & {
    */
   displayedCurrentTabByConversationId: Record<string, { url: string; title: string; tabId?: string; favicon?: string }>
   conversationFaviconStatusById: Record<string, BrowserTabFaviconStatus | null | undefined>
+  conversationHoverPreviewTextById: Record<string, string | null | undefined>
 }
 
 /**
@@ -434,6 +435,10 @@ export interface ChatHostActions {
     conversationId: string,
     status: BrowserTabFaviconStatus | null | undefined,
   ) => void
+  setConversationHoverPreviewText: (
+    conversationId: string,
+    previewText: string | null | undefined,
+  ) => void
   resolveChatContext: (
     identity?: ActiveConversationIdentity | null,
     options?: { browserTabs?: readonly BrowserShellHostBrowserTab[] },
@@ -502,6 +507,7 @@ function createInitialHostState(): BrowserShellChatHostState {
     dismissedCurrentTabByConversationId: persisted.dismissedCurrentTabByConversationId ?? {},
     displayedCurrentTabByConversationId: persisted.displayedCurrentTabByConversationId ?? {},
     conversationFaviconStatusById: {},
+    conversationHoverPreviewTextById: {},
   }
 }
 
@@ -707,6 +713,33 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         conversationFaviconStatusById: {
           ...prev.conversationFaviconStatusById,
           [conversationId]: nextStatus,
+        },
+      }
+    })
+  }, [])
+
+  const setConversationHoverPreviewText = React.useCallback((
+    conversationId: string,
+    previewText: string | null | undefined,
+  ) => {
+    setState((prev) => {
+      const currentPreviewText = prev.conversationHoverPreviewTextById[conversationId]?.trim() || null
+      const nextPreviewText = previewText?.trim() || null
+      if (currentPreviewText === nextPreviewText) return prev
+
+      if (!nextPreviewText) {
+        const { [conversationId]: _removed, ...rest } = prev.conversationHoverPreviewTextById
+        return {
+          ...prev,
+          conversationHoverPreviewTextById: rest,
+        }
+      }
+
+      return {
+        ...prev,
+        conversationHoverPreviewTextById: {
+          ...prev.conversationHoverPreviewTextById,
+          [conversationId]: nextPreviewText,
         },
       }
     })
@@ -1640,6 +1673,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   const removeConversationFromHistory = React.useCallback((scopeId: string, conversationId: string) => {
     setState((prev) => {
       const { [conversationId]: _removedStatus, ...restStatuses } = prev.conversationFaviconStatusById
+      const { [conversationId]: _removedPreview, ...restPreviewTexts } = prev.conversationHoverPreviewTextById
       return {
         ...prev,
         conversationHistoryByScopeId: {
@@ -1649,6 +1683,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
           ),
         },
         conversationFaviconStatusById: restStatuses,
+        conversationHoverPreviewTextById: restPreviewTexts,
       }
     })
     window.browserShell?.agentHarness?.notifyConversationDisposed?.({
@@ -1763,6 +1798,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       dismissedCurrentTabByConversationId: {},
       displayedCurrentTabByConversationId: {},
       conversationFaviconStatusById: {},
+      conversationHoverPreviewTextById: {},
     }))
     browserShellTabExtrasStore.clear()
   }, [])
@@ -2204,6 +2240,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       dismissedCurrentTabByConversationId: state.dismissedCurrentTabByConversationId,
       displayedCurrentTabByConversationId: state.displayedCurrentTabByConversationId,
       conversationFaviconStatusById: state.conversationFaviconStatusById,
+      conversationHoverPreviewTextById: state.conversationHoverPreviewTextById,
       mode,
       pendingSeed,
       pendingSeedMentionContexts,
@@ -2227,6 +2264,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       state.activeConversationIdByBrowserViewId,
       state.browserTabs,
       state.conversationFaviconStatusById,
+      state.conversationHoverPreviewTextById,
       state.conversationHistoryByScopeId,
       state.conversationsByScopeId,
       state.dismissedCurrentTabByConversationId,
@@ -2316,6 +2354,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       getRuntimeSelection,
       setRuntimeSelection,
       setConversationFaviconStatus,
+      setConversationHoverPreviewText,
       resolveChatContext,
       dismissCurrentTabAttachment,
       restoreCurrentTabAttachment,
@@ -2357,6 +2396,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       setActiveBrowserTabContext,
       setActiveConversation,
       setConversationFaviconStatus,
+      setConversationHoverPreviewText,
       setModeForActive,
       selectConversationForTab,
       setRuntimeSelection,

@@ -16,7 +16,9 @@ import type {
   ChatPageSnapshot,
 } from '@shared/internal-pages/contracts/chat'
 import {
+  PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL,
   PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL,
+  type ProjectGitDiffStatsChangedMessage,
   type ProjectGitDiffSetTurnFilesMessage,
 } from '@shared/internal-pages/contracts/diffs'
 import type { CommandOutcome } from '@shared/internal-pages/chat-command-handling'
@@ -50,6 +52,7 @@ import { maybeGenerateConversationTitle } from '@renderer/features/chat/services
 import { debugChatSend as logChatSendDebug, warnChatSend as warnChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
 import { DEFAULT_CHAT_CHROME_TITLE, getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { buildChatHoverPreviewText } from '@renderer/features/tabs/lib/chat-hover-preview-text'
 import {
   postProfileStateToInternalPage,
   type InternalPageProfileStatePayload,
@@ -65,6 +68,7 @@ import {
   getCachedProjectGitSurfaceStatus,
   subscribeProjectGitSurfaceStatus,
 } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
+import { setProjectGitDiffTabStats } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 import {
   settingsPreferencesRuntimeSignature,
@@ -209,6 +213,24 @@ function toReviewDiffFiles(value: unknown): ChatPageReviewDiffFile[] {
       ...(Number.isFinite(firstChangedLine) ? { firstChangedLine } : {}),
     }]
   })
+}
+
+function toProjectGitDiffStatsChangedMessage(value: unknown): ProjectGitDiffStatsChangedMessage | null {
+  const record = toMessagePayload(value)
+  const projectPath = typeof record.projectPath === 'string' ? record.projectPath.trim() : ''
+  if (!projectPath) return null
+  const mode = record.mode === 'staged' || record.mode === 'unstaged' ? record.mode : 'branch'
+  const additions = Number(record.additions)
+  const deletions = Number(record.deletions)
+  return {
+    projectPath,
+    mode,
+    baseBranch: typeof record.baseBranch === 'string' ? record.baseBranch.trim() || null : null,
+    turnId: typeof record.turnId === 'string' ? record.turnId.trim() || null : null,
+    additions: Number.isFinite(additions) ? additions : 0,
+    deletions: Number.isFinite(deletions) ? deletions : 0,
+    ...(record.partialTotals === true ? { partialTotals: true } : {}),
+  }
 }
 
 function toTabAttachments(value: unknown): BrowserTabAttachmentDescriptor[] | undefined {
@@ -514,6 +536,7 @@ export interface ChatCommandBridgeDeps {
   getBrowserTabExtras: ChatHost['getBrowserTabExtras']
   setRuntimeSelection: ChatHost['setRuntimeSelection']
   setConversationFaviconStatus: ChatHost['setConversationFaviconStatus']
+  setConversationHoverPreviewText: ChatHost['setConversationHoverPreviewText']
   markConversationMessageActivity: ChatHost['markConversationMessageActivity']
   updateConversationLabel: ChatHost['updateConversationLabel']
   updateConversationInputState: ChatHost['updateConversationInputState']
@@ -590,7 +613,7 @@ export function installChatCommandBridge(
     seed?: ChatPageSeedSnapshot,
     sessionState?: Pick<StreamingSessionState<ChatMessage>, 'messages' | 'isStreaming' | 'error'>,
   ) => {
-    const { conversationFaviconStatusById, getBrowserTabExtras } = getDeps()
+    const { conversationFaviconStatusById, getBrowserTabExtras, setConversationHoverPreviewText } = getDeps()
     const activeTab = getActiveTab()
     const storedFaviconStatus = chatId ? conversationFaviconStatusById[chatId] ?? null : null
     const messages = sessionState?.messages ?? (context
@@ -601,6 +624,14 @@ export function installChatCommandBridge(
       : null
     const isStreaming = sessionState?.isStreaming ?? solTurnSnapshot?.isStreaming ?? storedFaviconStatus === 'streaming'
     const faviconStatus = syncConversationFaviconStatus(chatId, isStreaming, storedFaviconStatus)
+    const hoverPreviewText = buildChatHoverPreviewText({
+      messages,
+      agentRuns: solTurnSnapshot?.agentRuns ?? [],
+      isStreaming,
+    })
+    if (chatId) {
+      setConversationHoverPreviewText(chatId, hoverPreviewText)
+    }
     const endMessage =
       solTurnSnapshot?.end && !solTurnSnapshot.end.ok
         ? solTurnSnapshot.end.message ?? null
@@ -1523,6 +1554,11 @@ export function installChatCommandBridge(
       warnChatSendDebug('chat-bridge:command-unhandled', { type: command.type, reason: outcome.reason })
     }
   }
+  const handleProjectGitDiffStatsPayload = (rawPayload: unknown) => {
+    const message = toProjectGitDiffStatsChangedMessage(rawPayload)
+    if (!message) return
+    setProjectGitDiffTabStats(wc.id, message)
+  }
 
   // Attach the surface→host chat:command listener robustly. `internalPages` is
   // a native-provided bridge whose `onMessage` is frequently NOT ready at
@@ -1532,19 +1568,29 @@ export function installChatCommandBridge(
   // render data), the retry loop now runs to completion instead of being
   // cancelled mid-flight by churn — the fix for "can't submit on stale tabs".
   let chatCommandListenerCleanup: (() => void) | null = null
+  let projectGitDiffStatsListenerCleanup: (() => void) | null = null
   const attachChatCommandListener = (): boolean => {
-    if (chatCommandListenerCleanup) return true
+    if (chatCommandListenerCleanup && projectGitDiffStatsListenerCleanup) return true
     const onMessage = wc.internalPages?.onMessage
     if (typeof onMessage !== 'function') return false
-    chatCommandListenerCleanup = onMessage('chat:command', handleCommandPayload)
-    logChatSendDebug('chat-bridge:command-listener-attached', {
-      browserTabId: getActiveTab()?.tabId ?? -1,
-      webContentsId: wc.id,
-    })
+    if (!chatCommandListenerCleanup) {
+      chatCommandListenerCleanup = onMessage('chat:command', handleCommandPayload)
+      logChatSendDebug('chat-bridge:command-listener-attached', {
+        browserTabId: getActiveTab()?.tabId ?? -1,
+        webContentsId: wc.id,
+      })
+    }
+    if (!projectGitDiffStatsListenerCleanup) {
+      projectGitDiffStatsListenerCleanup = onMessage(
+        PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL,
+        handleProjectGitDiffStatsPayload,
+      )
+    }
     return true
   }
   const commandCleanups: Array<() => void> = [
     () => chatCommandListenerCleanup?.(),
+    () => projectGitDiffStatsListenerCleanup?.(),
     () => getDeps().setPopoverPreviewTabId(null),
   ]
   if (!attachChatCommandListener()) {
@@ -1616,6 +1662,11 @@ export function installChatCommandBridge(
         const rawEvent = event as Event & { channel?: unknown; args?: unknown }
         if (rawEvent.channel !== CONTENT_VIEW_INTERNAL_PAGE_CHANNEL) return
         const envelope = toInternalPageMessageEnvelope(rawEvent.args)
+        if (envelope?.channel === PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL) {
+          if (projectGitDiffStatsListenerCleanup) return
+          handleProjectGitDiffStatsPayload(envelope.args)
+          return
+        }
         if (envelope?.channel !== 'chat:command') return
         // Electron relays each contentViewPage.postMessage to BOTH the
         // internalPages.onMessage bridge and this raw ipc-message event. The

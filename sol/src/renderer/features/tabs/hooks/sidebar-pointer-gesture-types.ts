@@ -239,7 +239,15 @@ export type UseSidebarPointerGestureControllerOptions = {
   setTornOutGroupId: Dispatch<SetStateAction<string | null>>
   setTornOutTabId: Dispatch<SetStateAction<number | null>>
   suppressNextGroupHeaderClick: (groupId: string) => void
-  splitTabWithTab: (tabId: number, direction?: 'left' | 'right') => Promise<void>
+  splitTabWithTab: (
+    tabId: number,
+    direction?: 'left' | 'right',
+    options?: {
+      createNewTabForSameSplitDrop?: boolean
+      createNewTabOnSelfDrop?: boolean
+      targetClientPoint?: { x: number; y: number } | null
+    },
+  ) => Promise<void>
   stripRef: RefObject<HTMLElement | null>
   tabElementRefs: MutableRef<Map<number, HTMLElement>>
   tabGroupIdByTabIdRef: MutableRef<Map<number, string | null>>

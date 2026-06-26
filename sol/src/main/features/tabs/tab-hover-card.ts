@@ -23,17 +23,37 @@ import {
 } from '@shared/tab-hover-card/contracts'
 import { getNativeTabHoverCardBridge } from '@main/features/tabs/native-tab-hover-card-bridge'
 
+function normalizeDiffStats(item: NonNullable<TabHoverCardShowRequest['items']>[number]) {
+  const diffStats = item?.diffStats
+  if (!diffStats) return undefined
+  return {
+    additions: Math.max(0, Number(diffStats.additions) || 0),
+    deletions: Math.max(0, Number(diffStats.deletions) || 0),
+  }
+}
+
 function normalizePreviewItems(
   items: TabHoverCardShowRequest['items'] | TabHoverCardUpdateRequest['items'] | undefined,
 ) {
   if (!Array.isArray(items)) return undefined
   return items
-    .map((item) => ({
-      title: String(item?.title ?? ''),
-      url: String(item?.url ?? ''),
-      host: typeof item?.host === 'string' ? item.host : '',
-    }))
-    .filter((item) => item.title.length > 0 || item.url.length > 0 || item.host.length > 0)
+    .map((item) => {
+      const diffStats = normalizeDiffStats(item)
+      return {
+        title: String(item?.title ?? ''),
+        url: String(item?.url ?? ''),
+        host: typeof item?.host === 'string' ? item.host : '',
+        symbolName: typeof item?.symbolName === 'string' ? item.symbolName : '',
+        ...(diffStats ? { diffStats } : {}),
+      }
+    })
+    .filter((item) => (
+      item.title.length > 0 ||
+      item.url.length > 0 ||
+      item.host.length > 0 ||
+      item.symbolName.length > 0 ||
+      Boolean(item.diffStats)
+    ))
 }
 
 export function registerTabHoverCardHandlers(): void {

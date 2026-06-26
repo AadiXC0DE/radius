@@ -328,11 +328,18 @@ export function planSidebarMotion<TabEntry extends { slotId: string }>(
     context.containerOffsetSplitGroupId,
   )
   const previousRows = new Map(previous?.rows.map((row) => [row.motionKey, row]) ?? [])
+  const previousRowsByRenderKey = new Map(previous?.rows.map((row) => [row.renderKey, row]) ?? [])
   const nextRows = new Map(next.rows.map((row) => [row.motionKey, row]))
+  const matchedPreviousMotionKeys = new Set<string>()
   const commands: SidebarMotionCommand[] = []
 
   for (const row of next.rows) {
-    const previousRow = previousRows.get(row.motionKey)
+    const previousRow =
+      previousRows.get(row.motionKey) ??
+      previousRowsByRenderKey.get(row.renderKey)
+    if (previousRow) {
+      matchedPreviousMotionKeys.add(previousRow.motionKey)
+    }
     const rowContainerOffsetY = resolveRowContainerOffsetY(
       row,
       previousRow,
@@ -464,6 +471,7 @@ export function planSidebarMotion<TabEntry extends { slotId: string }>(
 
   for (const row of previous?.rows ?? []) {
     if (nextRows.has(row.motionKey)) continue
+    if (matchedPreviousMotionKeys.has(row.motionKey)) continue
     if (rowGroupId(row) === context.holdRemovedGroupId) {
       commands.push({
         fromRowKind: row.kind,

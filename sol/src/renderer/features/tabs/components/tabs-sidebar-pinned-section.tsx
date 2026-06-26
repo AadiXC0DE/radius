@@ -14,6 +14,7 @@ import { SplitTabIcon } from '@renderer/features/tabs/components/tabs-split-icon
 import type { TabsSidebarRowActions } from '@renderer/features/tabs/components/tabs-sidebar-row-types'
 import { ensureFaviconDataUri } from '@renderer/shared/lib/favicon-cache'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import { buildTabHoverCardPreviewItems } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { TabSlotEntry } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import { isTabSlotEntryVisiblyActive } from '@renderer/features/tabs/lib/tab-slot-active-state'
@@ -505,13 +506,10 @@ function TabsSidebarPinnedSectionComponent({
             const tabTitle = getBrowserTabChromeTitle(tab)
             const isSplitGroup = entry.kind === 'split'
             const splitPreviewItems = isSplitGroup
-              ? entry.leaves.map((leaf) => {
-                  const childTab = tabById.get(leaf.tabId)
-                  return {
-                    title: getBrowserTabChromeTitle(childTab),
-                    url: childTab?.url || '',
-                  }
-                })
+              ? buildTabHoverCardPreviewItems(
+                  entry.leaves.map((leaf) => tabById.get(leaf.tabId)),
+                  { includeDefaultRows: true },
+                )
               : undefined
             const favicon = isSplitGroup ? '' : tab.favicons[0] || ''
             const isActive = isPinnedEntryActive(
@@ -544,7 +542,9 @@ function TabsSidebarPinnedSectionComponent({
                 key={entry.slotId}
                 ref={(element) => {
                   setPinnedMotionElementRef(entry.slotId, element)
-                  refs.setTabElementRef(tab.tabId, element)
+                  for (const leaf of entry.leaves) {
+                    refs.setTabElementRef(leaf.tabId, element)
+                  }
                   refs.setSidebarItemElementRef(`pinned:${entry.slotId}`, element)
                   refs.setSidebarSlotElementRef(`pinned-tab:${entry.slotId}`, element)
                 }}

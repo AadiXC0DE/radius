@@ -2385,6 +2385,7 @@ export async function handleSidebarTabPointerEnd(
         getTabTearOutSplitIntent: (request: { previewSessionId: string }) => Promise<'left' | 'right' | null>
       }).getTabTearOutSplitIntent({ previewSessionId })
       if (splitDropDirection) {
+        const targetClientPoint = { x: event.clientX, y: event.clientY }
         dragSessionRef.current = null
         sourceHoverActiveRef.current = false
         updatePendingGroupDrop(null)
@@ -2401,7 +2402,11 @@ export async function handleSidebarTabPointerEnd(
           try {
             await cancelTabTearOutPreview(previewSessionId, { mode: 'discard' })
             await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
-            await splitTabWithTab(current.tabId, splitDropDirection)
+            await splitTabWithTab(current.tabId, splitDropDirection, {
+              createNewTabForSameSplitDrop: true,
+              createNewTabOnSelfDrop: true,
+              targetClientPoint,
+            })
           } finally {
             setTornOutTabId(null)
           }
@@ -2525,11 +2530,16 @@ export async function handleSidebarTabPointerEnd(
     setReorderingTabId(null)
     setRendererDragGhost(null)
     if (splitDropDirection) {
+      const targetClientPoint = { x: event.clientX, y: event.clientY }
       void (async () => {
         try {
           await cancelTabTearOutPreview(previewSessionId, { mode: 'discard' })
           await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
-          await splitTabWithTab(current.tabId, splitDropDirection)
+          await splitTabWithTab(current.tabId, splitDropDirection, {
+            createNewTabForSameSplitDrop: true,
+            createNewTabOnSelfDrop: true,
+            targetClientPoint,
+          })
         } finally {
           setTornOutTabId(null)
         }

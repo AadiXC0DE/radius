@@ -299,6 +299,57 @@ function dedupeSearchSuggestions(
   })
 }
 
+function isSearchSubmitSuggestion(
+  suggestion: Pick<OmnibarOverlaySuggestion, 'type' | 'provider' | 'keywordMode' | 'keywordHint'> | undefined,
+): boolean {
+  if (!suggestion) return false
+  if (suggestion.type === 'page-search') return true
+  return Boolean(
+    suggestion.type?.includes('search') &&
+    !suggestion.keywordMode &&
+    !suggestion.keywordHint &&
+    !isExtensionOmniboxSuggestion(suggestion),
+  )
+}
+
+function isLikelyStalePrefix(candidate: string | null | undefined, latestInput: string): boolean {
+  const candidateKey = normalizeSearchSuggestionKey(candidate)
+  const latestKey = normalizeSearchSuggestionKey(latestInput)
+  return candidateKey.length > 0 &&
+    latestKey.length > candidateKey.length &&
+    latestKey.startsWith(candidateKey)
+}
+
+function shouldPreferLatestOmnibarInputForSearchSubmission(params: {
+  submittedValue: string
+  latestInput: string
+  selectedSuggestion?: OmnibarOverlaySuggestion
+}): boolean {
+  const latestInput = params.latestInput.trim()
+  if (!latestInput) return false
+  if (params.selectedSuggestion && !isSearchSubmitSuggestion(params.selectedSuggestion)) {
+    return false
+  }
+
+  const suggestion = params.selectedSuggestion
+  const candidates = [
+    params.submittedValue,
+    extractSearchTermsFromUrl(params.submittedValue),
+    suggestion?.fillIntoEdit,
+    suggestion?.title,
+    suggestion?.url,
+    extractSearchTermsFromUrl(suggestion?.url),
+  ]
+
+  return candidates.some((candidate) => isLikelyStalePrefix(candidate, latestInput))
+}
+
+function waitForQueuedOmnibarInputEvents(): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 0)
+  })
+}
+
 type OmniboxKeywordModeEntryMethod =
   | 'tab'
   | 'space-at-end'
@@ -2709,15 +2760,26 @@ function AddressBar({
         return true
       }
       if (responseAction === 'submit') {
-        const trimmed = (response.value ?? '').trim()
+        await waitForQueuedOmnibarInputEvents()
+        const latestSubmittedInput = latestOmnibarInputRef.current.trim()
+        let trimmed = (response.value ?? '').trim() || latestSubmittedInput
         if (!trimmed) return true
-        const selectedNativeSuggestion = findSubmittedNativeSuggestion(
+        let selectedNativeSuggestion = findSubmittedNativeSuggestion(
           response,
           trimmed,
           nativeSuggestionsRef.current,
           nativeSuggestionByUrlRef.current,
         )
-        const selectedSuggestion = selectedNativeSuggestion.suggestion
+        let selectedSuggestion = selectedNativeSuggestion.suggestion
+        if (shouldPreferLatestOmnibarInputForSearchSubmission({
+          submittedValue: trimmed,
+          latestInput: latestSubmittedInput,
+          selectedSuggestion,
+        })) {
+          trimmed = latestSubmittedInput
+          selectedNativeSuggestion = { suggestion: undefined, index: -1 }
+          selectedSuggestion = undefined
+        }
         const selectedActionIndex = response.selectedSuggestion?.actionIndex
         const activeKeywordPrefix =
           (nativeKeywordModeRef.current as NativeKeywordModeState | null)?.prefix

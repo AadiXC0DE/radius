@@ -1,4 +1,5 @@
 import { isChatPageUrl, parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
+import { parseProjectGitDiffPageUrl } from '../../../../shared/internal-pages/urls.ts'
 import { projectPathFromScopeId } from '../../chat/lib/chat-project-domain.ts'
 
 import {
@@ -32,6 +33,8 @@ export type ChatTabDisplayExtras = {
 
 export type ChatTabDisplayState = ChatTabConversationLookupState & {
   conversationFaviconStatusById?: Record<string, BrowserTabFaviconStatus | null | undefined>
+  conversationHoverPreviewTextById?: Record<string, string | null | undefined>
+  diffStatsByTabId?: Record<number, { additions: number; deletions: number } | undefined>
   faviconBadgeColor?: string | null
   faviconTheme?: BrowserTabFaviconTheme | null
   projectsById?: Record<string, { id: string; label: string; rootPath: string }>
@@ -153,6 +156,7 @@ export function deriveChatTabDisplayMetadata(
 
   const conversation = findChatTabConversation(chatId, state)
   const faviconStatus = conversation ? state.conversationFaviconStatusById?.[chatId] ?? null : null
+  const hoverPreviewText = conversation ? state.conversationHoverPreviewTextById?.[chatId]?.trim() || null : null
   const faviconOverride = !faviconStatus
     ? conversation?.lastMessageAt
       ? getChatPageConversationFaviconDataUri(faviconTheme)
@@ -164,10 +168,21 @@ export function deriveChatTabDisplayMetadata(
       : CHAT_NOT_FOUND_CHROME_TITLE,
     displayTitleSource: 'chat',
     ...(faviconStatus ? { faviconStatus } : {}),
+    ...(hoverPreviewText ? { hoverPreviewText } : {}),
     ...(faviconStatus && faviconTheme ? { faviconTheme } : {}),
     ...(faviconOverride ? { faviconOverride } : {}),
     ...(faviconStatus === 'done' && state.faviconBadgeColor ? { faviconBadgeColor: state.faviconBadgeColor } : {}),
   }
+}
+
+export function deriveProjectGitDiffTabDisplayMetadata(
+  rawUrl: string | undefined | null,
+  tabId: number,
+  state: Pick<ChatTabDisplayState, 'diffStatsByTabId'>,
+): BrowserTabDisplayMetadata | null {
+  if (!parseProjectGitDiffPageUrl(rawUrl)) return null
+  const diffStats = state.diffStatsByTabId?.[tabId]
+  return diffStats ? { diffStats } : null
 }
 
 export function deriveChatAddressBarDisplayMetadata(

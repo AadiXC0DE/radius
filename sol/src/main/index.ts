@@ -9,6 +9,9 @@ import '@main/lib/observability/fatal-signal-guard-install'
 
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
+// #region DEBUG
+import { appendFileSync } from 'node:fs'
+// #endregion DEBUG
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -2724,6 +2727,31 @@ const browserShellDebugLogEvents: Array<{
   payload: BrowserShellDebugLogPayload
 }> = []
 
+// #region DEBUG
+const BROWSER_SHELL_DEBUG_LOG_DIR = '/Users/dev/inspector-monorepo/.claude'
+const BROWSER_SHELL_DEBUG_LOG_PATH = '/Users/dev/inspector-monorepo/.claude/debug.log'
+
+function appendBrowserShellDebugLogToFile(
+  timestamp: string,
+  payload: BrowserShellDebugLogPayload,
+): void {
+  try {
+    mkdirSync(BROWSER_SHELL_DEBUG_LOG_DIR, { recursive: true })
+    appendFileSync(
+      BROWSER_SHELL_DEBUG_LOG_PATH,
+      `${timestamp} [DEBUG ${payload.hypothesisId}] ${payload.location} ${JSON.stringify({
+        data: payload.data,
+        message: payload.message,
+        runId: payload.runId,
+      })}\n`,
+      'utf8',
+    )
+  } catch {
+    // Debug logging must never affect browser behavior.
+  }
+}
+// #endregion DEBUG
+
 function recordBrowserShellDebugLog(payload: BrowserShellDebugLogPayload): void {
   const entry = {
     timestamp: new Date().toISOString(),
@@ -2731,6 +2759,9 @@ function recordBrowserShellDebugLog(payload: BrowserShellDebugLogPayload): void 
   }
   browserShellDebugLogEvents.push(entry)
   if (browserShellDebugLogEvents.length > 1000) browserShellDebugLogEvents.shift()
+  // #region DEBUG
+  appendBrowserShellDebugLogToFile(entry.timestamp, payload)
+  // #endregion DEBUG
   if (payload.runId.startsWith('omnibox-keyword-label')) {
     console.log('[browser-shell:omnibar-keyword-debug]', JSON.stringify(entry))
   }

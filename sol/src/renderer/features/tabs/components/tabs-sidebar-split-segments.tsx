@@ -34,6 +34,7 @@ type TabsSidebarSplitSegmentsProps = {
   onCommitSplitTabTitleEdit?: (tabId: number, value: string) => void
   onRenameSplitTab?: (tabId: number) => void
   onSelectSplitTab?: (tabId: number, cellId: string) => void
+  onSplitTabElementRef?: (tabId: number, element: HTMLElement | null) => void
   onToggleSplitTabMuted?: (tabId: number, muted: boolean) => void
   onSplitTabPointerDown?: (
     tabId: number,
@@ -57,6 +58,7 @@ export function TabsSidebarSplitSegments({
   onCommitSplitTabTitleEdit,
   onRenameSplitTab,
   onSelectSplitTab,
+  onSplitTabElementRef,
   onToggleSplitTabMuted,
   onSplitTabPointerDown,
   showTerminalCommandIndicator = true,
@@ -84,6 +86,7 @@ export function TabsSidebarSplitSegments({
         return (
           <div
             key={leaf.id}
+            ref={(element) => onSplitTabElementRef?.(leaf.tabId, element)}
             className="tabs-sidebar__split-segment"
             data-active={childActive ? 'true' : 'false'}
           >

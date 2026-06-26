@@ -185,6 +185,22 @@ test('address bar keeps a typed search fallback while native suggestions load', 
   assert.doesNotMatch(source, /shouldReplaceWithTypedPrimer/)
 })
 
+test('address bar drains queued native input before executing search submit', () => {
+  const source = readAddressBarSource()
+  const nativeOverlay = readNativeOverlaySource()
+
+  assert.match(source, /function waitForQueuedOmnibarInputEvents/)
+  assert.match(source, /await waitForQueuedOmnibarInputEvents\(\)/)
+  assert.match(source, /latestSubmittedInput = latestOmnibarInputRef\.current\.trim\(\)/)
+  assert.match(source, /shouldPreferLatestOmnibarInputForSearchSubmission/)
+  assert.match(source, /selectedNativeSuggestion = \{ suggestion: undefined, index: -1 \}/)
+  assert.match(source, /extractSearchTermsFromUrl\(params\.submittedValue\)/)
+  assert.match(source, /isLikelyStalePrefix\(candidate, latestInput\)/)
+  assert.match(nativeOverlay, /ShouldSubmitCurrentValueInsteadOfSearchSuggestion/)
+  assert.match(nativeOverlay, /IsLikelyStaleOmnibarPrefix\(candidate, currentValue\)/)
+  assert.match(nativeOverlay, /!ShouldSubmitCurrentValueInsteadOfSearchSuggestion\(suggestion, value, target\)/)
+})
+
 test('address bar can consume streaming native omnibox session batches', () => {
   const source = readAddressBarSource()
 

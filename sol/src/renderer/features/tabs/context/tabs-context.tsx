@@ -521,7 +521,15 @@ interface TabsContextProps {
     targetGroup: TabGroupMembershipTarget,
   ) => void
   setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => Promise<void>
-  splitTabWithTab: (tabId: number, direction?: SplitDirection) => Promise<void>
+  splitTabWithTab: (
+    tabId: number,
+    direction?: SplitDirection,
+    options?: {
+      createNewTabForSameSplitDrop?: boolean
+      createNewTabOnSelfDrop?: boolean
+      targetClientPoint?: { x: number; y: number } | null
+    },
+  ) => Promise<void>
   splitTabWithNewTab: (direction?: SplitDirection) => Promise<number | null>
   splitTabWithUrl: (url: string, direction?: SplitDirection) => Promise<number | null>
   openChatSplit: (options?: OpenChatSplitOptions) => Promise<number | null>

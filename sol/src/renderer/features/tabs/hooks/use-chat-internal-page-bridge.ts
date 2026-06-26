@@ -100,6 +100,7 @@ export function useChatInternalPageBridge({
     getBrowserTabExtras: host.getBrowserTabExtras,
     setRuntimeSelection: host.setRuntimeSelection,
     setConversationFaviconStatus: host.setConversationFaviconStatus,
+    setConversationHoverPreviewText: host.setConversationHoverPreviewText,
     markConversationMessageActivity: host.markConversationMessageActivity,
     updateConversationLabel: host.updateConversationLabel,
     updateConversationInputState: host.updateConversationInputState,

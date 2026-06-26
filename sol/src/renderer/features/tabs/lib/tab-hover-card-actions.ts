@@ -49,6 +49,7 @@ export type HoverCardActionEvent = {
 
 export type HoverCardActionSlot = {
   slotId: string
+  active?: boolean
   leaves: readonly { tabId: number }[]
 }
 
@@ -112,6 +113,20 @@ export function splitTabIdsForSourceTab(
   )
   if (!sourceSlot || sourceSlot.leaves.length <= 1) return new Set([sourceTabId])
   return new Set(sourceSlot.leaves.map((leaf) => leaf.tabId))
+}
+
+export function shouldDirectSplitOpenNewTab(
+  sourceTabId: number,
+  tabSlots: readonly HoverCardActionSlot[],
+  activeTabId: number | null,
+): boolean {
+  const sourceSlot = tabSlots.find((slot) =>
+    slot.leaves.some((leaf) => leaf.tabId === sourceTabId)
+  )
+  if (!sourceSlot) {
+    return activeTabId === sourceTabId
+  }
+  return sourceSlot.active === true
 }
 
 export function isSplitHoverCardButtonId(buttonId: string): boolean {

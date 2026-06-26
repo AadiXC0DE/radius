@@ -95,11 +95,19 @@ export type TabsSidebarRowDragHandlers = {
     event: ReactPointerEvent<HTMLElement>,
     group: TabGroup,
     entry: TabSlotEntry,
-    options?: { selectTab?: { tabId: number; options?: BrowserTabSelectionOptions } },
+    options?: {
+      draggedTabIds?: readonly number[]
+      dragTabId?: number
+      selectTab?: { tabId: number; options?: BrowserTabSelectionOptions }
+    },
   ) => void
   ungroupedTabPointerDown: (
     event: ReactPointerEvent<HTMLElement>,
     entry: TabSlotEntry,
-    options?: { selectTab?: { tabId: number; options?: BrowserTabSelectionOptions } },
+    options?: {
+      draggedTabIds?: readonly number[]
+      dragTabId?: number
+      selectTab?: { tabId: number; options?: BrowserTabSelectionOptions }
+    },
   ) => void
 }

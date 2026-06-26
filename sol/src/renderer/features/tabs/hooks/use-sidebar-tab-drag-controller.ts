@@ -78,6 +78,8 @@ type UseSidebarTabDragControllerOptions = {
 }
 
 type SidebarTabPointerDownOptions = {
+  draggedTabIds?: readonly number[]
+  dragTabId?: number
   selectTab?: {
     options?: BrowserTabSelectionOptions
     tabId: number
@@ -114,19 +116,24 @@ export function useSidebarTabDragController({
       if (event.button !== 0) return
       tabHoverCard.hide()
       const tab = entry.tab
-      const selection = options.selectTab ?? { tabId: tab.tabId }
-      const tabElement = tabElementRefs.current.get(tab.tabId) ?? null
+      const dragTabId = options.dragTabId ?? options.selectTab?.tabId ?? tab.tabId
+      const dragTab = tabs.find((candidate) => candidate.tabId === dragTabId) ?? tab
+      const draggedTabIds = options.draggedTabIds ?? entry.leaves.map((leaf) => leaf.tabId)
+      const draggedTabIdSet = new Set(draggedTabIds)
+      const draggedLeaves = entry.leaves.filter((leaf) => draggedTabIdSet.has(leaf.tabId))
+      const selection = options.selectTab ?? { tabId: dragTab.tabId }
+      const tabElement = tabElementRefs.current.get(dragTab.tabId) ?? tabElementRefs.current.get(tab.tabId) ?? null
       const tabRect = readPointerDownTabRect(event, tabElement)
       selectTabSynchronously(selection.tabId, selection.options)
       const sourceGroupPlaceholder = buildSidebarDragSourceGroupPlaceholder({
         group,
-        leaves: entry.leaves,
-        tab,
+        leaves: draggedLeaves.length > 0 ? draggedLeaves : entry.leaves,
+        tab: dragTab,
         tabs,
       })
       onBeforeDragStart({
         activeDrag: {
-          draggedTabIds: entry.leaves.map((leaf) => leaf.tabId),
+          draggedTabIds,
           sourceGroupId: group.id,
         },
         dragSourceGroupPlaceholder: sourceGroupPlaceholder,
@@ -141,13 +148,14 @@ export function useSidebarTabDragController({
           draggedTabIds: sourceGroupPlaceholder.draggedTabIds,
         },
         tabElementFound: Boolean(tabElement),
-        tabId: tab.tabId,
+        tabId: dragTab.tabId,
         selectedTabId: selection.tabId,
-        tabIndexInTabs: tabs.findIndex((candidate) => candidate.tabId === tab.tabId),
+        tabIndexInTabs: tabs.findIndex((candidate) => candidate.tabId === dragTab.tabId),
         tabRect: summarizeDomRect(tabRect),
         totalTabs: tabs.length,
       })
       dragSessionRef.current = createPressedSidebarTabDragSession({
+        draggedTabIds,
         latestScreenPoint: getScreenPointFromPointer(event),
         pointerId: event.pointerId,
         sourceGroupId: group.id,
@@ -156,13 +164,13 @@ export function useSidebarTabDragController({
         sourceTabOrderIndex: sourceGroupPlaceholder.tabOrderIndex,
         startX: event.clientX,
         startY: event.clientY,
-        tabId: tab.tabId,
+        tabId: dragTab.tabId,
         tabRect,
       })
       beginSidebarDragPerformanceSession('tab')
       const normalPreviewRect = readNormalSidebarSlotScreenRect(getScreenRect(tabRect).y)
       void createSidebarDragPreviewSnapshot(
-        tab.tabId,
+        dragTab.tabId,
         'normal',
         normalPreviewRect ?? {
           height: normalTabHeight,
@@ -171,7 +179,7 @@ export function useSidebarTabDragController({
       )
         .then((tabSnapshotDataUrl) => {
           const currentDrag = dragSessionRef.current
-          if (!currentDrag || currentDrag.pointerId !== event.pointerId || currentDrag.tabId !== tab.tabId) {
+          if (!currentDrag || currentDrag.pointerId !== event.pointerId || currentDrag.tabId !== dragTab.tabId) {
             return
           }
           currentDrag.normalSnapshotDataUrl = tabSnapshotDataUrl
@@ -199,13 +207,16 @@ export function useSidebarTabDragController({
       if (event.button !== 0) return
       tabHoverCard.hide()
       const tab = entry.tab
-      const selection = options.selectTab ?? { tabId: tab.tabId }
-      const tabElement = tabElementRefs.current.get(tab.tabId) ?? null
+      const dragTabId = options.dragTabId ?? options.selectTab?.tabId ?? tab.tabId
+      const dragTab = tabs.find((candidate) => candidate.tabId === dragTabId) ?? tab
+      const draggedTabIds = options.draggedTabIds ?? entry.leaves.map((leaf) => leaf.tabId)
+      const selection = options.selectTab ?? { tabId: dragTab.tabId }
+      const tabElement = tabElementRefs.current.get(dragTab.tabId) ?? tabElementRefs.current.get(tab.tabId) ?? null
       const tabRect = readPointerDownTabRect(event, tabElement)
       selectTabSynchronously(selection.tabId, selection.options)
       onBeforeDragStart({
         activeDrag: {
-          draggedTabIds: entry.leaves.map((leaf) => leaf.tabId),
+          draggedTabIds,
           sourceGroupId: null,
         },
       })
@@ -214,28 +225,29 @@ export function useSidebarTabDragController({
         pointer: { x: event.clientX, y: event.clientY },
         sourceOrderIndex: Math.max(
           0,
-          tabs.findIndex((candidate) => candidate.tabId === tab.tabId),
+          tabs.findIndex((candidate) => candidate.tabId === dragTab.tabId),
         ),
         tabElementFound: Boolean(tabElement),
-        tabId: tab.tabId,
+        tabId: dragTab.tabId,
         selectedTabId: selection.tabId,
-        tabIndexInTabs: tabs.findIndex((candidate) => candidate.tabId === tab.tabId),
+        tabIndexInTabs: tabs.findIndex((candidate) => candidate.tabId === dragTab.tabId),
         tabRect: summarizeDomRect(tabRect),
         totalTabs: tabs.length,
       })
       dragSessionRef.current = createPressedSidebarTabDragSession({
+        draggedTabIds,
         latestScreenPoint: getScreenPointFromPointer(event),
         pointerId: event.pointerId,
         sourceGroupId: null,
         sourceSlotEntry: entry,
         sourceTabOrderIndex: Math.max(
           0,
-          tabs.findIndex((candidate) => candidate.tabId === tab.tabId),
+          tabs.findIndex((candidate) => candidate.tabId === dragTab.tabId),
         ),
         startX: event.clientX,
         startY: event.clientY,
         sourcePinned: false,
-        tabId: tab.tabId,
+        tabId: dragTab.tabId,
         tabRect,
       })
       beginSidebarDragPerformanceSession('tab')

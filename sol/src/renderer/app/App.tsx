@@ -418,7 +418,10 @@ function SidebarOverlayHotZoneInner() {
         if (splitDropDirection) {
           await cancelTabTearOutPreview(previewSessionId, { mode: 'discard' })
           await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
-          await splitTabWithTab(options.tabId, splitDropDirection)
+          await splitTabWithTab(options.tabId, splitDropDirection, {
+            createNewTabForSameSplitDrop: true,
+            createNewTabOnSelfDrop: true,
+          })
           return
         }
         await commitTabTearOut(previewSessionId, options.tabId)

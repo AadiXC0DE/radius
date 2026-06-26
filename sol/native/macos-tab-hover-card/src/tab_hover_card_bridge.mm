@@ -38,7 +38,9 @@
 //                                   url: string,
 //                                   host: string,
 //                                   faviconDataUri?: string,
-//                                   items?: Array<{ title: string, host?: string }>,
+//                                   items?: Array<{ title: string,
+//                                                   host?: string,
+//                                                   symbolName?: string }>,
 //                                   showChatAction?: bool,
 //                                   showBookmarkAction?: bool,
 //                                   pinned?: bool,
@@ -186,11 +188,39 @@ NSArray<NSDictionary*>* PreviewItemsFromPayload(NSDictionary* payload,
           [item[@"title"] isKindOfClass:[NSString class]] ? item[@"title"] : @"";
       NSString* host =
           [item[@"host"] isKindOfClass:[NSString class]] ? item[@"host"] : @"";
-      if (title.length == 0 && host.length == 0) continue;
-      [items addObject:@{
-        @"title" : title.length > 0 ? title : @"New Tab",
+      NSString* symbolName =
+          [item[@"symbolName"] isKindOfClass:[NSString class]] ? item[@"symbolName"] : @"";
+      NSDictionary* diffStats =
+          [item[@"diffStats"] isKindOfClass:[NSDictionary class]]
+              ? item[@"diffStats"]
+              : nil;
+      NSNumber* additionsNumber =
+          [diffStats[@"additions"] isKindOfClass:[NSNumber class]]
+              ? diffStats[@"additions"]
+              : nil;
+      NSNumber* deletionsNumber =
+          [diffStats[@"deletions"] isKindOfClass:[NSNumber class]]
+              ? diffStats[@"deletions"]
+              : nil;
+      NSInteger additions = MAX(0, additionsNumber ? [additionsNumber integerValue] : 0);
+      NSInteger deletions = MAX(0, deletionsNumber ? [deletionsNumber integerValue] : 0);
+      BOOL hasDiffStats = additions > 0 || deletions > 0;
+      if (title.length == 0 && host.length == 0 && symbolName.length == 0 &&
+          !hasDiffStats) continue;
+      NSMutableDictionary* normalizedItem = [@{
+        @"title" : hasDiffStats ? title : (title.length > 0 ? title : @"New Tab"),
         @"host" : host ?: @"",
-      }];
+      } mutableCopy];
+      if (symbolName.length > 0) {
+        normalizedItem[@"symbolName"] = symbolName;
+      }
+      if (hasDiffStats) {
+        normalizedItem[@"diffStats"] = @{
+          @"additions" : @(additions),
+          @"deletions" : @(deletions),
+        };
+      }
+      [items addObject:normalizedItem];
     }
   }
   if (items.count == 0) {
@@ -268,6 +298,18 @@ static NSColor* kHostTextColor(NSView* view) {
   return AppearanceIsDark(view.effectiveAppearance)
       ? NSColor.labelColor
       : [NSColor.labelColor colorWithAlphaComponent:0.55];
+}
+
+static NSColor* kDiffAdditionsTextColor(NSView* view) {
+  return AppearanceIsDark(view.effectiveAppearance)
+      ? NSColor.systemGreenColor
+      : [NSColor.systemGreenColor colorWithAlphaComponent:0.95];
+}
+
+static NSColor* kDiffDeletionsTextColor(NSView* view) {
+  return AppearanceIsDark(view.effectiveAppearance)
+      ? NSColor.systemRedColor
+      : [NSColor.systemRedColor colorWithAlphaComponent:0.95];
 }
 
 static NSColor* kButtonHoverFill(NSView* view) {
@@ -819,6 +861,7 @@ static NSImage* RoundedRectMaskImage(CGFloat radius) {
   const CGFloat kTitleMaxHeight = kTitleLineHeight * 2;
   const CGFloat kTitleHostGap = 1.0;
   const CGFloat kHostHeight = 14.0;
+  const CGFloat kDiffStatsHeight = 16.0;
   const CGFloat kItemToSeparatorGap = 7.0;
   const CGFloat kSeparatorToNextItemGap = 6.0;
   const CGFloat kRowToButtonsGap = 12.0;
@@ -849,9 +892,116 @@ static NSImage* RoundedRectMaskImage(CGFloat radius) {
     NSString* itemHost =
         [item[@"host"] isKindOfClass:[NSString class]] ? item[@"host"] : @"";
 
+    NSString* itemSymbolName =
+        [item[@"symbolName"] isKindOfClass:[NSString class]] ? item[@"symbolName"] : @"";
+    NSDictionary* itemDiffStats =
+        [item[@"diffStats"] isKindOfClass:[NSDictionary class]]
+            ? item[@"diffStats"]
+            : nil;
+    NSNumber* additionsNumber =
+        [itemDiffStats[@"additions"] isKindOfClass:[NSNumber class]]
+            ? itemDiffStats[@"additions"]
+            : nil;
+    NSNumber* deletionsNumber =
+        [itemDiffStats[@"deletions"] isKindOfClass:[NSNumber class]]
+            ? itemDiffStats[@"deletions"]
+            : nil;
+    NSInteger additions = MAX(0, additionsNumber ? [additionsNumber integerValue] : 0);
+    NSInteger deletions = MAX(0, deletionsNumber ? [deletionsNumber integerValue] : 0);
+    BOOL hasDiffStats = additions > 0 || deletions > 0;
+    CGFloat rowTextX = kSidePadding;
+    CGFloat rowTextWidth = titleWidth;
+
+    if (hasDiffStats) {
+      const CGFloat kDiffStatsGap = 7.0;
+      CGFloat nextStatX = rowTextX;
+      if (additions > 0) {
+        NSTextField* additionsLabel = [[NSTextField alloc]
+            initWithFrame:NSMakeRect(nextStatX, cursorY, rowTextWidth, kDiffStatsHeight)];
+        additionsLabel.editable = NO;
+        additionsLabel.bezeled = NO;
+        additionsLabel.drawsBackground = NO;
+        additionsLabel.selectable = NO;
+        additionsLabel.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+        additionsLabel.textColor = kDiffAdditionsTextColor(self);
+        additionsLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        additionsLabel.cell.usesSingleLineMode = YES;
+        additionsLabel.stringValue = [NSString stringWithFormat:@"+%ld", (long)additions];
+        CGFloat additionsWidth = ceil(additionsLabel.intrinsicContentSize.width);
+        additionsLabel.frame = NSMakeRect(nextStatX, cursorY,
+                                          MIN(rowTextWidth, additionsWidth),
+                                          kDiffStatsHeight);
+        [self addSubview:additionsLabel];
+        nextStatX += additionsLabel.frame.size.width + kDiffStatsGap;
+      }
+      CGFloat deletionsX = nextStatX;
+      CGFloat deletionsWidth = MAX(0.0, rowTextX + rowTextWidth - deletionsX);
+      if (deletions > 0) {
+        NSTextField* deletionsLabel = [[NSTextField alloc]
+            initWithFrame:NSMakeRect(deletionsX, cursorY,
+                                      deletionsWidth, kDiffStatsHeight)];
+        deletionsLabel.editable = NO;
+        deletionsLabel.bezeled = NO;
+        deletionsLabel.drawsBackground = NO;
+        deletionsLabel.selectable = NO;
+        deletionsLabel.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+        deletionsLabel.textColor = kDiffDeletionsTextColor(self);
+        deletionsLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        deletionsLabel.cell.usesSingleLineMode = YES;
+        deletionsLabel.stringValue = [NSString stringWithFormat:@"-%ld", (long)deletions];
+        CGFloat naturalDeletionsWidth = ceil(deletionsLabel.intrinsicContentSize.width);
+        deletionsLabel.frame = NSMakeRect(deletionsX, cursorY,
+                                          MIN(deletionsWidth, naturalDeletionsWidth),
+                                          kDiffStatsHeight);
+        [self addSubview:deletionsLabel];
+      }
+
+      cursorY += kDiffStatsHeight;
+      if (itemIndex + 1 < previewItems.count) {
+        cursorY += kItemToSeparatorGap;
+        NSView* separator = [[NSView alloc]
+            initWithFrame:NSMakeRect(kSidePadding, cursorY,
+                                      kCardWidth - kSidePadding * 2,
+                                      1.0)];
+        separator.wantsLayer = YES;
+        separator.layer.backgroundColor =
+            [NSColor.separatorColor colorWithAlphaComponent:0.08].CGColor;
+        [self addSubview:separator];
+        cursorY += 1.0 + kSeparatorToNextItemGap;
+      } else {
+        cursorY += kRowToButtonsGap;
+      }
+      continue;
+    }
+
+    if (itemSymbolName.length > 0) {
+      if (@available(macOS 11.0, *)) {
+        NSImage* symbol = [NSImage imageWithSystemSymbolName:itemSymbolName
+                                    accessibilityDescription:nil];
+        NSImageSymbolConfiguration* config = [NSImageSymbolConfiguration
+            configurationWithPointSize:12
+                                weight:NSFontWeightMedium];
+        symbol = [symbol imageWithSymbolConfiguration:config];
+        if (symbol) {
+          const CGFloat kItemIconSize = 14.0;
+          const CGFloat kItemIconGap = 6.0;
+          NSImageView* icon = [[NSImageView alloc]
+              initWithFrame:NSMakeRect(kSidePadding, cursorY + 1.0,
+                                        kItemIconSize, kItemIconSize)];
+          icon.imageScaling = NSImageScaleNone;
+          icon.imageAlignment = NSImageAlignCenter;
+          icon.image = symbol;
+          icon.contentTintColor = kButtonIconColor(self, NO);
+          [self addSubview:icon];
+          rowTextX += kItemIconSize + kItemIconGap;
+          rowTextWidth = MAX(0.0, titleWidth - kItemIconSize - kItemIconGap);
+        }
+      }
+    }
+
     NSTextField* title = [[NSTextField alloc]
-        initWithFrame:NSMakeRect(kSidePadding, cursorY,
-                                  titleWidth, kTitleMaxHeight)];
+        initWithFrame:NSMakeRect(rowTextX, cursorY,
+                                  rowTextWidth, kTitleMaxHeight)];
     title.editable = NO;
     title.bezeled = NO;
     title.drawsBackground = NO;
@@ -864,12 +1014,12 @@ static NSImage* RoundedRectMaskImage(CGFloat radius) {
     if (@available(macOS 10.11, *)) {
       title.maximumNumberOfLines = 2;
     }
-    title.preferredMaxLayoutWidth = titleWidth;
+    title.preferredMaxLayoutWidth = rowTextWidth;
     title.stringValue = itemTitle.length > 0 ? itemTitle : @"New Tab";
     CGFloat naturalTitleHeight =
         MIN(kTitleMaxHeight, ceil(title.intrinsicContentSize.height));
     if (naturalTitleHeight <= 0) naturalTitleHeight = kTitleLineHeight;
-    title.frame = NSMakeRect(kSidePadding, cursorY, titleWidth,
+    title.frame = NSMakeRect(rowTextX, cursorY, rowTextWidth,
                              naturalTitleHeight);
     [self addSubview:title];
     [self.titleLabels addObject:title];
@@ -878,8 +1028,8 @@ static NSImage* RoundedRectMaskImage(CGFloat radius) {
     cursorY += naturalTitleHeight + kTitleHostGap;
 
     NSTextField* host = [[NSTextField alloc]
-        initWithFrame:NSMakeRect(kSidePadding, cursorY,
-                                  kCardWidth - kSidePadding * 2,
+        initWithFrame:NSMakeRect(rowTextX, cursorY,
+                                  rowTextWidth,
                                   kHostHeight)];
     host.editable = NO;
     host.bezeled = NO;

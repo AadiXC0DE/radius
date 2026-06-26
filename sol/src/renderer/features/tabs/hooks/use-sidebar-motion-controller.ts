@@ -96,6 +96,16 @@ function cancelMotionAnimation(
   activeAnimations.delete(motionKey)
 }
 
+function cancelStaleRenderKeyAnimations(
+  command: Pick<SidebarMotionCommand, 'motionKey' | 'renderKey'>,
+  activeAnimations: Map<string, SidebarActiveMotion>,
+) {
+  for (const [motionKey, active] of Array.from(activeAnimations)) {
+    if (motionKey === command.motionKey || active.renderKey !== command.renderKey) continue
+    cancelMotionAnimation(motionKey, activeAnimations)
+  }
+}
+
 // Reads the element's current animated translate so a re-target can start
 // from where the row visually is. Returns null when there is nothing to
 // carry (no DOM environment, no transform, or a non-trivial matrix).
@@ -122,6 +132,8 @@ export function applySidebarMotionCommands(
   activeAnimations: Map<string, SidebarActiveMotion>,
 ) {
   for (const command of commands) {
+    cancelStaleRenderKeyAnimations(command, activeAnimations)
+
     if (command.kind === 'hold') {
       if (command.reason === 'stable') {
         continue

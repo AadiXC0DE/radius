@@ -45,7 +45,15 @@ interface UseSidebarOverlayDragBridgeOptions {
   addTab: () => Promise<unknown> | void
   removeTab: (tabId: number) => Promise<unknown> | void
   reorderTab: (tabId: number, targetIndex: number) => void
-  splitTabWithTab: (tabId: number, direction: 'left' | 'right' | 'up' | 'down') => Promise<void> | void
+  splitTabWithTab: (
+    tabId: number,
+    direction: 'left' | 'right' | 'up' | 'down',
+    options?: {
+      createNewTabForSameSplitDrop?: boolean
+      createNewTabOnSelfDrop?: boolean
+      targetClientPoint?: { x: number; y: number } | null
+    },
+  ) => Promise<void> | void
 
   // Tear-out lifecycle callbacks
   primeTabTearOutPreview: (options?: { debugRunId?: string }) => Promise<void>
@@ -132,7 +140,10 @@ export function useSidebarOverlayDragBridge(
         if (splitDropDirection) {
           await opts.cancelTabTearOutPreview(previewSessionId, { mode: 'discard' })
           await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
-          await opts.splitTabWithTab(finishOptions.tabId, splitDropDirection)
+          await opts.splitTabWithTab(finishOptions.tabId, splitDropDirection, {
+            createNewTabForSameSplitDrop: true,
+            createNewTabOnSelfDrop: true,
+          })
           return
         }
         await opts.commitTabTearOut(previewSessionId, finishOptions.tabId)

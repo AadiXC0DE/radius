@@ -12,6 +12,7 @@ import {
   getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
+import { buildTabHoverCardPreviewItems } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
 import { sidebarRenderRowKey } from '@renderer/features/tabs/lib/sidebar-layout-model'
 import { resolveSidebarCloseTabId } from '@renderer/features/tabs/lib/sidebar-tab-groups'
 import {
@@ -49,13 +50,10 @@ export function TabsSidebarGroupTabRow({
   const groupIsSplit = groupEntry.kind === 'split'
   const groupFavicon = groupTab.favicons[0] || ''
   const splitPreviewItems = groupIsSplit
-    ? groupSlotLeaves.map((leaf) => {
-        const childTab = state.tabById.get(leaf.tabId)
-        return {
-          title: getBrowserTabChromeTitle(childTab),
-          url: childTab?.url || '',
-        }
-      })
+    ? buildTabHoverCardPreviewItems(
+        groupSlotLeaves.map((leaf) => state.tabById.get(leaf.tabId)),
+        { includeDefaultRows: true },
+      )
     : undefined
   const visibleActiveState = getTabSlotVisibleActiveState(groupSlotLeaves, state)
   const groupIsActive = isTabSlotEntryVisiblyActive(groupSlotLeaves, state)
@@ -105,7 +103,9 @@ export function TabsSidebarGroupTabRow({
     >
       {groupIsPendingDrop ? null : (
         <div
-          ref={(element) => refs.setTabElementRef(groupTab.tabId, element)}
+          ref={(element) => {
+            if (!groupIsSplit) refs.setTabElementRef(groupTab.tabId, element)
+          }}
           role="button"
           tabIndex={0}
           className="tabs-sidebar__tab"
@@ -146,9 +146,12 @@ export function TabsSidebarGroupTabRow({
               onCommitSplitTabTitleEdit={actions.commitEditingTabTitle}
               onRenameSplitTab={actions.renameTab}
               onSelectSplitTab={(tabId, cellId) => actions.selectTab(tabId, { focusedCellId: cellId })}
+              onSplitTabElementRef={refs.setTabElementRef}
               onToggleSplitTabMuted={(tabId, muted) => actions.toggleTabMuted(tabId, muted)}
               onSplitTabPointerDown={(tabId, cellId, event) => {
                 dragHandlers.groupTabPointerDown(event, item.group, groupEntry, {
+                  draggedTabIds: [tabId],
+                  dragTabId: tabId,
                   selectTab: {
                     tabId,
                     options: { focusedCellId: cellId },

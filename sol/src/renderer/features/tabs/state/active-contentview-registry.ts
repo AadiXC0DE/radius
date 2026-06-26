@@ -29,6 +29,8 @@ export interface ActiveContentViewRegistry {
   setActiveCellId: (cellId: string | null) => void
   /** Resolve the element bound to a specific cell without making it active. */
   getCell: (cellId: string | null | undefined) => ContentViewElement | null
+  /** Resolve the bound cell whose contentview contains a client-space point. */
+  getCellIdAtClientPoint: (point: { x: number; y: number } | null | undefined) => string | null
   /** Resolve the currently active cell's element (may be null). */
   getActive: () => ContentViewElement | null
   /** Resolve the currently active cell id. */
@@ -76,6 +78,27 @@ export function createActiveContentViewRegistry(): ActiveContentViewRegistry {
       emitIfChanged()
     },
     getCell: (cellId) => (cellId ? elements.get(cellId) ?? null : null),
+    getCellIdAtClientPoint(point) {
+      if (!point) return null
+      let match: { cellId: string; area: number } | null = null
+      for (const [cellId, element] of elements) {
+        const rect = element.getBoundingClientRect()
+        const area = rect.width * rect.height
+        if (rect.width <= 0 || rect.height <= 0) continue
+        if (
+          point.x < rect.left ||
+          point.x > rect.right ||
+          point.y < rect.top ||
+          point.y > rect.bottom
+        ) {
+          continue
+        }
+        if (!match || area <= match.area) {
+          match = { cellId, area }
+        }
+      }
+      return match?.cellId ?? null
+    },
     getActive: resolveActive,
     getActiveCellId: () => activeCellId,
     subscribeActiveChange(listener) {

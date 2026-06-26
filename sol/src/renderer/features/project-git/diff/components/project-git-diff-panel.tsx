@@ -7,6 +7,10 @@ import { Folders, RefreshCw } from 'lucide-react'
 import { useColResizeCursor } from '@renderer/shared/hooks/use-col-resize-cursor'
 import { useDragHandle } from '@renderer/shared/hooks/use-drag-handle'
 import type { ProjectGitDiffMode } from '@shared/project-git/contracts'
+import {
+  PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL,
+  type ProjectGitDiffStatsChangedMessage,
+} from '@shared/internal-pages/contracts/diffs'
 import { DiffFileSection } from './project-git-diff-file-section'
 import { ProjectGitDiffFileTree } from './project-git-diff-file-tree'
 import { BranchCompareSelector, DiffScopeSelector } from './project-git-diff-panel-controls'
@@ -93,6 +97,10 @@ function useDiffThemeType(): DiffThemeType {
 }
 
 const EMPTY_COLLAPSED_FILE_KEYS = new Set<string>()
+
+function publishDiffStatsToInternalPage(message: ProjectGitDiffStatsChangedMessage): void {
+  window.contentViewPage?.postMessage(PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL, message)
+}
 
 export function ProjectGitDiffPanel({
   initialFilePath,
@@ -414,6 +422,26 @@ export function ProjectGitDiffPanel({
       baseBranch: selectedDiffMode === 'branch' ? displayedBaseBranch ?? null : null,
     })
   }, [displayedBaseBranch, isTurnDiff, onSelectionChange, selectedDiffMode])
+  React.useEffect(() => {
+    publishDiffStatsToInternalPage({
+      projectPath,
+      additions: totals.additions,
+      deletions: totals.deletions,
+      partialTotals,
+      mode: selectedDiffMode,
+      baseBranch: isTurnDiff ? null : selectedDiffMode === 'branch' ? displayedBaseBranch ?? null : null,
+      turnId: isTurnDiff ? turnId?.trim() || null : null,
+    })
+  }, [
+    displayedBaseBranch,
+    isTurnDiff,
+    partialTotals,
+    projectPath,
+    selectedDiffMode,
+    totals.additions,
+    totals.deletions,
+    turnId,
+  ])
 
   return (
     <section className="browser-shell-diff-panel relative flex h-full w-full min-w-0 flex-col overflow-hidden" aria-label="Diff viewer">

@@ -133,6 +133,7 @@ export function resetSidebarTabDragPinnedPreviewState(
 }
 
 export function createPressedSidebarTabDragSession({
+  draggedTabIds,
   latestScreenPoint,
   pointerId,
   sourceGroupId,
@@ -145,6 +146,7 @@ export function createPressedSidebarTabDragSession({
   tabId,
   tabRect,
 }: {
+  draggedTabIds?: readonly number[]
   latestScreenPoint: ScreenPoint
   pointerId: number
   sourceGroupId: string | null
@@ -157,10 +159,12 @@ export function createPressedSidebarTabDragSession({
   tabId: number
   tabRect: DOMRect
 }): SidebarTabDragSession {
-  return {
-    draggedTabIds: sourcePinned
+  const sourceDraggedTabIds = draggedTabIds ??
+    (sourcePinned
       ? [tabId]
-      : sourceSlotEntry?.leaves.map((leaf) => leaf.tabId) ?? [tabId],
+      : sourceSlotEntry?.leaves.map((leaf) => leaf.tabId) ?? [tabId])
+  return {
+    draggedTabIds: sourceDraggedTabIds,
     dragStage: 'pressed',
     dragProjection: null,
     handoffPending: false,

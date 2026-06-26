@@ -89,6 +89,31 @@ function getHostFromUrl(url: string): string {
   }
 }
 
+function normalizeDiffStats(diffStats: TabHoverCardPreviewItem['diffStats']): TabHoverCardPreviewItem['diffStats'] {
+  if (!diffStats) return undefined
+  return {
+    additions: Math.max(0, Number(diffStats.additions) || 0),
+    deletions: Math.max(0, Number(diffStats.deletions) || 0),
+  }
+}
+
+export function normalizeTabHoverCardPreviewItemsForNative(
+  items: readonly TabHoverCardPreviewItem[] | null | undefined,
+  fallback: Pick<TabHoverCardPreviewItem, 'title' | 'url' | 'host'>,
+): TabHoverCardPreviewItem[] {
+  const sourceItems = items?.length ? items : [fallback]
+  return sourceItems.map((item) => {
+    const diffStats = normalizeDiffStats(item.diffStats)
+    return {
+      title: diffStats ? item.title || '' : item.title || 'New Tab',
+      url: item.url || '',
+      host: item.host ?? getHostFromUrl(item.url || ''),
+      ...(item.symbolName ? { symbolName: item.symbolName } : {}),
+      ...(diffStats ? { diffStats } : {}),
+    }
+  })
+}
+
 async function resolveBookmarkFilled(payload: TabHoverCardPayload): Promise<boolean> {
   if (payload.showBookmarkAction === false) return false
   if (typeof payload.bookmarkFilled === 'boolean') {
@@ -299,15 +324,11 @@ export function useTabHoverCard(): TabHoverCardController {
         if (pendingTabIdRef.current !== tabIdAtSchedule) return
 
         const host = getHostFromUrl(payload.url || '')
-        const items = (payload.items?.length ? payload.items : [{
+        const items = normalizeTabHoverCardPreviewItemsForNative(payload.items, {
           title: payload.title || 'New Tab',
           url: payload.url || '',
           host,
-        }]).map((item) => ({
-          title: item.title || 'New Tab',
-          url: item.url || '',
-          host: item.host ?? getHostFromUrl(item.url || ''),
-        }))
+        })
 
         const promptId = ensurePromptId()
         visibleRef.current = true

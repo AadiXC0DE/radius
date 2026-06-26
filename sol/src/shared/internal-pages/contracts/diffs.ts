@@ -1,4 +1,5 @@
 export const PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL = 'project-git-diff:set-turn-files'
+export const PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL = 'project-git-diff:stats-changed'
 
 export interface ProjectGitDiffTurnFileMessage {
   path: string
@@ -13,4 +14,14 @@ export interface ProjectGitDiffSetTurnFilesMessage {
   projectPath: string
   turnId?: string | null
   files: ProjectGitDiffTurnFileMessage[]
+}
+
+export interface ProjectGitDiffStatsChangedMessage {
+  projectPath: string
+  mode: 'branch' | 'staged' | 'unstaged'
+  baseBranch?: string | null
+  turnId?: string | null
+  additions: number
+  deletions: number
+  partialTotals?: boolean
 }

@@ -33,6 +33,14 @@ function entry(tabId: number): Entry {
   }
 }
 
+function splitEntry(slotId: string, tabIds: number[], representativeTabId = tabIds[0] ?? 0): Entry {
+  return {
+    leaves: tabIds.map((tabId) => ({ tabId })),
+    slotId,
+    tabId: representativeTabId,
+  }
+}
+
 function group(id: string, tabIds: number[], collapsed = false): TabGroup {
   return {
     collapsed,
@@ -1104,6 +1112,35 @@ test('delete/cancel states are explicit', () => {
   assert.ok(cancelPlan.commands.every((candidate) => candidate.kind !== 'hold' || candidate.reason === 'stable' || candidate.reason === 'layout-only'))
 })
 
+test('closing the first leaf of a grouped split slot does not animate the survivor as a new row', () => {
+  const previous = layout([splitEntry('split-a', [1, 2])], [group('g', [1, 2])])
+  const next = layout([splitEntry('split-a', [2], 2)], [group('g', [2])])
+  const plan = planSidebarMotion(previous, next)
+
+  assert.equal(
+    previous.rows.find((row) => row.renderKey === 'group-tab:g:split-a')?.motionKey,
+    'tab:1',
+  )
+  assert.equal(
+    next.rows.find((row) => row.renderKey === 'group-tab:g:split-a')?.motionKey,
+    'tab:2',
+  )
+  assert.deepEqual(command(plan.commands, 'group-tab:g:split-a'), {
+    fromRowKind: 'group-tab',
+    kind: 'hold',
+    motionKey: 'tab:2',
+    renderKey: 'group-tab:g:split-a',
+    reason: 'stable',
+    rowKey: 'group-tab:g:split-a',
+    rowKind: 'group-tab',
+    toRowKind: 'group-tab',
+  })
+  assert.equal(
+    plan.commands.some((candidate) => candidate.kind === 'enter' || candidate.kind === 'exit'),
+    false,
+  )
+})
+
 test('ghost motion records path and shape changes', () => {
   assert.deepEqual(planSidebarGhostMotion({
     current: { height: 34, left: 40, shape: 'grouped', top: 20, width: 180 },
@@ -1200,6 +1237,41 @@ test('motion adapter preserves drag overlay source opacity during dragging holds
   assert.equal(animation.cancelCalled, true)
   assert.equal(activeAnimations.has('group-header:g'), false)
   assert.equal(style.values.get('opacity'), '0')
+  assert.equal(style.values.has('transform'), false)
+  assert.equal(style.values.has('will-change'), false)
+})
+
+test('motion adapter cancels stale ownership when a stable row changes motion key', () => {
+  const animation = fakeAnimation()
+  const { element, style } = fakeMotionElement(() => animation as Animation)
+  const activeAnimations = new Map<string, SidebarActiveMotion>([
+    ['tab:1', {
+      animation: animation as Animation,
+      carryRetarget: false,
+      element: element as never,
+      renderKey: 'group-tab:g:split-a',
+    }],
+  ])
+
+  style.values.set('transform', 'translate3d(0, 12px, 0)')
+  style.values.set('will-change', 'transform, opacity')
+
+  applySidebarMotionCommands([
+    {
+      fromRowKind: 'group-tab',
+      kind: 'hold',
+      motionKey: 'tab:2',
+      renderKey: 'group-tab:g:split-a',
+      reason: 'stable',
+      rowKey: 'group-tab:g:split-a',
+      rowKind: 'group-tab',
+      toRowKind: 'group-tab',
+    },
+  ], new Map([['group-tab:g:split-a', element as never]]), activeAnimations)
+
+  assert.equal(animation.cancelCalled, true)
+  assert.equal(activeAnimations.has('tab:1'), false)
+  assert.equal(activeAnimations.has('tab:2'), false)
   assert.equal(style.values.has('transform'), false)
   assert.equal(style.values.has('will-change'), false)
 })

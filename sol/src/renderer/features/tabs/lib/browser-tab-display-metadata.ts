@@ -11,4 +11,9 @@ export type BrowserTabDisplayMetadata = {
   faviconStatus?: BrowserTabFaviconStatus | null
   faviconBadgeColor?: string | null
   faviconTheme?: BrowserTabFaviconTheme | null
+  hoverPreviewText?: string | null
+  diffStats?: {
+    additions: number
+    deletions: number
+  } | null
 }
