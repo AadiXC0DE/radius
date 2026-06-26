@@ -76,6 +76,7 @@ import type {
 } from '@shared/tabs/tab-tearout'
 import type { BrowserShellRecentlyClosedEntryType } from '@shared/tabs/recently-closed'
 import {
+  CHROME_HISTORY_URL,
   isNewtabUrl,
   LEGACY_BROWSER_SHELL_URL_PREFIX,
   NEWTAB_URL,
@@ -1415,6 +1416,9 @@ export function TabsContextProvider({
   })
   useBrowserShortcut('nav.forward', () => {
     runtime.goForward()
+  })
+  useBrowserShortcut('history.open', () => {
+    void addTab(CHROME_HISTORY_URL)
   })
 
   const tabsContextValue = useMemo<TabsContextProps>(() => ({
