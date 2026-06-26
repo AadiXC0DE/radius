@@ -106,6 +106,7 @@ import {
   createTabGroupId,
   defaultTabGroupName,
   deleteTabGroup as deleteTabGroupModel,
+  emptyProjectFolderOrderIndexForClosingLastTab,
   isProjectFolderTabGroup,
   mergeNativeAndProductTabGroups,
   nativeMetadataForGroup,
@@ -5079,7 +5080,12 @@ export function useContentViewRuntime(options: {
           !sourceGroup.pinned &&
           sourceGroup.tabIds.length === 1 &&
           isProjectFolderTabGroup(sourceGroup)
-            ? orderedTabIdsBeforeClose.indexOf(tabId)
+            ? emptyProjectFolderOrderIndexForClosingLastTab(
+                orderedTabIdsBeforeClose,
+                tabId,
+                tabGroups,
+                Array.from(pinnedTabIdSetRef.current),
+              )
             : -1
         const clearPreseededEmptyGroupOrder = () => {
           if (!sourceGroup || preseedEmptyGroupOrderIndex < 0) return

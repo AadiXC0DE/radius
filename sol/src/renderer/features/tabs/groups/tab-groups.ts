@@ -682,6 +682,15 @@ export function preserveEmptyProjectFolderOrderAfterRemovingTabs(
     const previous = previousById.get(group.id)
     if (!previous || previous.tabIds.length === 0) return group
     if (!previous.tabIds.every((tabId) => removed.has(tabId))) return group
+    if (
+      typeof previous.emptyGroupOrderIndex === 'number' &&
+      Number.isFinite(previous.emptyGroupOrderIndex)
+    ) {
+      return {
+        ...group,
+        emptyGroupOrderIndex: previous.emptyGroupOrderIndex,
+      }
+    }
 
     const removedOrderIndices = previous.tabIds
       .map((tabId) => orderIndexByTabId.get(tabId))
@@ -719,6 +728,12 @@ function isNativeBackedTabGroup(group: TabGroup): boolean {
   return typeof group.nativeGroupId === 'number' || nativeIdFromTabGroupId(group.id) !== null
 }
 
+function nativeBackedTabGroupIdentity(group: TabGroup): string | null {
+  const nativeGroupId = group.nativeGroupId ?? nativeIdFromTabGroupId(group.id)
+  if (typeof nativeGroupId === 'number') return `native:${nativeGroupId}`
+  return null
+}
+
 function shouldPreserveProductTabGroupForNativeMerge(group: TabGroup): boolean {
   return (
     group.managed === true ||
@@ -752,6 +767,12 @@ export function mergeNativeAndProductTabGroups(
   const nativeGroupedTabIds = new Set(
     nativeWithoutProductTabs.flatMap((group) => group.tabIds),
   )
+  const nativeByIdentity = new Map<string, TabGroup>()
+  for (const group of nativeWithoutProductTabs) {
+    const identity = nativeBackedTabGroupIdentity(group)
+    if (identity) nativeByIdentity.set(identity, group)
+  }
+
   const productGroups = previousGroups
     .filter(shouldPreserveProductTabGroupForNativeMerge)
     .map((group) => ({
@@ -761,9 +782,41 @@ export function mergeNativeAndProductTabGroups(
     }))
     .filter(keepTabGroupAfterFiltering)
     .map(normalizeTabGroupAfterFiltering)
+    .map((group) => {
+      const identity = nativeBackedTabGroupIdentity(group)
+      const nativeGroup = identity ? nativeByIdentity.get(identity) : undefined
+      if (!nativeGroup) return group
+
+      const tabIds = orderedTabIds.filter((tabId) =>
+        group.tabIds.includes(tabId) || nativeGroup.tabIds.includes(tabId))
+      const nextGroup = {
+        ...nativeGroup,
+        ...group,
+        tabIds,
+        nativeGroupId: group.nativeGroupId ?? nativeGroup.nativeGroupId,
+        nativeOrderIndex: group.nativeOrderIndex ?? nativeGroup.nativeOrderIndex,
+      }
+      if (tabIds.length > 0) {
+        delete nextGroup.emptyGroupOrderIndex
+      } else if (
+        typeof group.emptyGroupOrderIndex !== 'number' &&
+        typeof nativeGroup.emptyGroupOrderIndex === 'number'
+      ) {
+        nextGroup.emptyGroupOrderIndex = nativeGroup.emptyGroupOrderIndex
+      }
+      return nextGroup
+    })
+  const productGroupIdentities = new Set(
+    productGroups
+      .map(nativeBackedTabGroupIdentity)
+      .filter((identity): identity is string => identity !== null),
+  )
 
   return pruneTabGroups([
-    ...nativeWithoutProductTabs.filter((group) => !isManagedProjectTabGroup(group)),
+    ...nativeWithoutProductTabs.filter((group) => (
+      !isManagedProjectTabGroup(group) &&
+      !productGroupIdentities.has(nativeBackedTabGroupIdentity(group) ?? '')
+    )),
     ...productGroups,
   ], orderedTabIds)
 }
@@ -1375,6 +1428,47 @@ function normalFrameStartIndex(
     }
   }
   return insertionIndex
+}
+
+export function emptyProjectFolderOrderIndexForClosingLastTab(
+  orderedTabIds: readonly number[],
+  tabId: number,
+  groups: readonly TabGroup[],
+  pinnedTabIds: readonly number[],
+): number {
+  const sourceGroup = groups.find((group) => group.tabIds.includes(tabId))
+  const normalFrameTabIds = normalTabFrameIds(orderedTabIds, pinnedTabIds, groups)
+  const normalGroups = groups.filter((group) => !group.pinned)
+  if (sourceGroup) {
+    const slots = buildSidebarTabGroupSlots(normalFrameTabIds, normalGroups, (candidateTabId) => candidateTabId)
+    let orderIndex = 0
+
+    for (const slot of slots) {
+      if (slot.kind === 'group-title-slot' && slot.group.id === sourceGroup.id) {
+        return orderIndex
+      }
+
+      if (slot.kind === 'ungrouped-tab-slot' || slot.kind === 'group-tab-slot') {
+        orderIndex += 1
+        continue
+      }
+
+      if (slot.group.collapsed && slot.group.tabIds.length > 0) {
+        orderIndex += slot.tabs.length
+        continue
+      }
+
+      if (slot.group.tabIds.length === 0 && isProjectFolderTabGroup(slot.group)) {
+        orderIndex += 1
+      }
+    }
+  }
+
+  const normalFrameIndex = normalFrameTabIds.indexOf(tabId)
+  if (normalFrameIndex >= 0) return normalFrameIndex
+
+  const fallbackIndex = orderedTabIds.indexOf(tabId)
+  return fallbackIndex >= 0 ? fallbackIndex : 0
 }
 
 export function resolveEmptyProjectFolderGroupGlobalInsertionIndex(

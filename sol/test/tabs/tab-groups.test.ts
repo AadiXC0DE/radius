@@ -7,6 +7,7 @@ import {
   buildSidebarTabGroupSlots,
   buildTabGroupsFromNativeSnapshots,
   createGroupWithTab,
+  emptyProjectFolderOrderIndexForClosingLastTab,
   mergeNativeAndProductTabGroups,
   moveTabGroupMembership,
   moveTabGroupMembershipBlock,
@@ -173,6 +174,60 @@ test('adding the first tab to an empty project group accounts for earlier empty 
   assert.deepEqual(
     orderTabIdsForGroupMembershipInsertion([1, 2, 3], [3], groups, 'empty-target', [], 0),
     [3, 1, 2],
+  )
+})
+
+test('closing last tab in an unpinned project group stores its normal sidebar frame order', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'native-2',
+      nativeGroupId: 2,
+      nativeOrderIndex: 0,
+      name: 'Pinned Project',
+      tabIds: [12],
+      collapsed: false,
+      createdAt: 1,
+      pinned: true,
+      kind: 'project-chat',
+      projectId: 'project:pinned',
+    },
+    {
+      id: 'native-1',
+      nativeGroupId: 1,
+      nativeOrderIndex: 5,
+      name: 'Unpinned Project',
+      tabIds: [13],
+      collapsed: false,
+      createdAt: 2,
+      kind: 'project-chat',
+      projectId: 'project:normal',
+    },
+  ]
+
+  const emptyGroupOrderIndex = emptyProjectFolderOrderIndexForClosingLastTab(
+    [12, 1, 2, 3, 4, 13, 5],
+    13,
+    groups,
+    [],
+  )
+
+  assert.equal(emptyGroupOrderIndex, 4)
+
+  const slotsAfterClose = buildSidebarTabGroupSlots(
+    [1, 2, 3, 4, 5],
+    [{
+        ...groups[1],
+        tabIds: [],
+        emptyGroupOrderIndex,
+    }],
+    (tabId) => tabId,
+  )
+
+  assert.deepEqual(
+    slotsAfterClose.map((slot) =>
+      slot.kind === 'group-title-slot' ? `group:${slot.group.id}` : `tab:${slot.tabId}`,
+    ),
+    ['tab:1', 'tab:2', 'tab:3', 'tab:4', 'group:native-1', 'tab:5'],
   )
 })
 
@@ -887,6 +942,42 @@ test('pruning after closing the last unpinned project tab preserves the folder s
   ])
 })
 
+test('pruning after closing a preseeded project tab keeps the sidebar frame slot', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'native-1',
+      nativeGroupId: 1,
+      nativeOrderIndex: 5,
+      emptyGroupOrderIndex: 4,
+      name: 'Project',
+      tabIds: [16],
+      collapsed: false,
+      createdAt: 1,
+      kind: 'project-chat',
+      projectId: 'project:%2Ftmp%2Fproject',
+    },
+  ]
+
+  const pruned = pruneTabGroupsAfterRemovingTabs(groups, [12, 1, 2, 3, 4, 16, 5], [16])
+  assert.equal(pruned[0]?.emptyGroupOrderIndex, 4)
+
+  const slots = buildSidebarTabGroupSlots(
+    [{ tabId: 1 }, { tabId: 2 }, { tabId: 3 }, { tabId: 4 }, { tabId: 5 }],
+    pruned,
+    (entry) => entry.tabId,
+  )
+  assert.deepEqual(slots.map((slot) =>
+    slot.kind === 'group-title-slot' ? `group:${slot.group.id}` : `tab:${slot.tabId}`,
+  ), [
+    'tab:1',
+    'tab:2',
+    'tab:3',
+    'tab:4',
+    'group:native-1',
+    'tab:5',
+  ])
+})
+
 test('removing the last tab from an unpinned project group preserves the source slot', () => {
   const groups: TabGroup[] = [
     {
@@ -1159,6 +1250,87 @@ test('native tab group merge does not duplicate native-backed pinned groups', ()
     mergeNativeAndProductTabGroups([pinnedGroup], [pinnedGroup], [1, 2, 3]),
     [pinnedGroup],
   )
+})
+
+test('native tab group merge preserves pinned project order when a sibling is empty', () => {
+  const liveProjectGroup: TabGroup = {
+    id: 'native-1',
+    nativeGroupId: 1,
+    name: 'Live Project',
+    tabIds: [8],
+    collapsed: false,
+    createdAt: 1,
+    pinned: true,
+    kind: 'project-chat',
+    projectId: 'project:live',
+    workspaceKind: 'worktree',
+  }
+  const emptyProjectGroup: TabGroup = {
+    id: 'native-2',
+    nativeGroupId: 2,
+    nativeOrderIndex: 0,
+    name: 'Empty Project',
+    tabIds: [],
+    collapsed: false,
+    createdAt: 2,
+    pinned: true,
+    kind: 'project-chat',
+    projectId: 'project:empty',
+    workspaceKind: 'worktree',
+    emptyGroupOrderIndex: 0,
+  }
+
+  const merged = mergeNativeAndProductTabGroups(
+    [liveProjectGroup, emptyProjectGroup],
+    [
+      { ...liveProjectGroup, nativeOrderIndex: 0 },
+      emptyProjectGroup,
+    ],
+    [8, 1, 2, 3],
+  )
+
+  assert.deepEqual(merged.map((group) => group.id), ['native-1', 'native-2'])
+  assert.deepEqual(merged[0].tabIds, [8])
+  assert.deepEqual(merged[1].tabIds, [])
+})
+
+test('native tab group merge keeps previous empty pinned project order for tied native indexes', () => {
+  const emptyFirst: TabGroup = {
+    id: 'native-2',
+    nativeGroupId: 2,
+    nativeOrderIndex: 0,
+    name: 'Empty First',
+    tabIds: [],
+    collapsed: false,
+    createdAt: 1,
+    pinned: true,
+    kind: 'project-chat',
+    projectId: 'project:first',
+    workspaceKind: 'worktree',
+    emptyGroupOrderIndex: 0,
+  }
+  const emptySecond: TabGroup = {
+    id: 'native-1',
+    nativeGroupId: 1,
+    nativeOrderIndex: 0,
+    name: 'Empty Second',
+    tabIds: [],
+    collapsed: false,
+    createdAt: 2,
+    pinned: true,
+    kind: 'project-chat',
+    projectId: 'project:second',
+    workspaceKind: 'worktree',
+    emptyGroupOrderIndex: 0,
+  }
+
+  const merged = mergeNativeAndProductTabGroups(
+    [emptyFirst, emptySecond],
+    [emptySecond, emptyFirst],
+    [1, 2, 3],
+  )
+
+  assert.deepEqual(merged.map((group) => group.id), ['native-2', 'native-1'])
 })
 
 test('native tab group merge drops stale empty project folder duplicates', () => {
