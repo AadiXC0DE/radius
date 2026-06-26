@@ -3,7 +3,10 @@ import {
   type TabGroup,
   type TabGroupMembershipTarget,
 } from '../groups/tab-groups.ts'
-import type { SidebarSourceGroupPlaceholderSide } from './sidebar-layout-model.ts'
+import type {
+  SidebarOrderItemReverseReleaseMode,
+  SidebarSourceGroupPlaceholderSide,
+} from './sidebar-layout-model.ts'
 
 export type SidebarDragDirection = 'down' | 'up'
 export type SidebarTabPreviewShape = 'grouped' | 'normal' | 'pinned'
@@ -194,6 +197,112 @@ export function shouldHoldSidebarNormalPendingReorder(input: {
   return false
 }
 
+export function resolveSidebarGroupAcceptedTargetReorder(input: {
+  acceptedClientY: number | null
+  acceptedTargetIndex: number | null
+  acceptedTargetResolveDirection?: SidebarDragDirection | null
+  candidateTargetIndex: number
+  pointerClientY: number
+  reverseHysteresisPx: number
+  sourceOrderIndex: number | null
+}): {
+  held: boolean
+  previewTargetIndex: number | null
+  reverseDistancePx: number | null
+  targetIndex: number
+} {
+  const acceptCandidate = (reverseDistancePx: number | null = null) => ({
+    held: false,
+    previewTargetIndex: input.candidateTargetIndex === input.sourceOrderIndex
+      ? null
+      : input.candidateTargetIndex,
+    reverseDistancePx,
+    targetIndex: input.candidateTargetIndex,
+  })
+
+  if (
+    input.acceptedClientY === null ||
+    input.acceptedTargetIndex === null ||
+    input.reverseHysteresisPx <= 0 ||
+    input.candidateTargetIndex === input.acceptedTargetIndex
+  ) {
+    return acceptCandidate()
+  }
+
+  const acceptedTargetIndex = input.acceptedTargetIndex
+  const candidateTargetIndex = input.candidateTargetIndex
+  if (input.sourceOrderIndex === null) {
+    if (!input.acceptedTargetResolveDirection) {
+      return acceptCandidate()
+    }
+    const movingWithAcceptedEdge = input.acceptedTargetResolveDirection === 'up'
+      ? candidateTargetIndex < acceptedTargetIndex
+      : candidateTargetIndex > acceptedTargetIndex
+    if (movingWithAcceptedEdge) {
+      return acceptCandidate()
+    }
+    const reverseDistancePx = input.acceptedTargetResolveDirection === 'up'
+      ? input.pointerClientY - input.acceptedClientY
+      : input.acceptedClientY - input.pointerClientY
+    const held = reverseDistancePx >= 0 && reverseDistancePx < input.reverseHysteresisPx
+    if (!held) {
+      return acceptCandidate(reverseDistancePx)
+    }
+
+    return {
+      held: true,
+      previewTargetIndex: acceptedTargetIndex,
+      reverseDistancePx,
+      targetIndex: acceptedTargetIndex,
+    }
+  }
+
+  const acceptedDistanceFromSource = Math.abs(acceptedTargetIndex - input.sourceOrderIndex)
+  const candidateDistanceFromSource = Math.abs(candidateTargetIndex - input.sourceOrderIndex)
+  const movingAwayFromSource =
+    acceptedTargetIndex === input.sourceOrderIndex ||
+    candidateDistanceFromSource > acceptedDistanceFromSource
+
+  if (movingAwayFromSource) {
+    return acceptCandidate()
+  }
+
+  const reverseDistancePx = candidateTargetIndex < acceptedTargetIndex
+    ? input.acceptedClientY - input.pointerClientY
+    : input.pointerClientY - input.acceptedClientY
+  const held = reverseDistancePx >= 0 && reverseDistancePx < input.reverseHysteresisPx
+  if (!held) {
+    return acceptCandidate(reverseDistancePx)
+  }
+
+  return {
+    held: true,
+    previewTargetIndex: acceptedTargetIndex === input.sourceOrderIndex
+      ? null
+      : acceptedTargetIndex,
+    reverseDistancePx,
+    targetIndex: acceptedTargetIndex,
+  }
+}
+
+export function resolveSidebarGroupBlockTargetResolveDirection(input: {
+  acceptedTargetIndex: number | null
+  acceptedTargetResolveDirection?: SidebarDragDirection | null
+  dragDirection: SidebarDragDirection
+  sourceOrderIndex: number | null
+}): SidebarDragDirection {
+  if (input.acceptedTargetIndex === null) {
+    return input.dragDirection
+  }
+  if (input.sourceOrderIndex === null && input.acceptedTargetResolveDirection) {
+    return input.acceptedTargetResolveDirection
+  }
+  if (input.sourceOrderIndex === null) return input.dragDirection
+  if (input.acceptedTargetIndex < input.sourceOrderIndex) return 'up'
+  if (input.acceptedTargetIndex > input.sourceOrderIndex) return 'down'
+  return input.dragDirection
+}
+
 export function resolveSidebarGroupSourceBandReorder(input: {
   acceptedClientY: number | null
   draggedTabCount: number
@@ -202,6 +311,7 @@ export function resolveSidebarGroupSourceBandReorder(input: {
   originTargetIndex: number | null
   pointerClientY: number
   rawPreviewTargetIndex: number | null
+  reverseReleaseMode?: SidebarOrderItemReverseReleaseMode
   reverseHysteresisPx: number
   sourceOrderIndex: number | null
 }): {
@@ -227,31 +337,78 @@ export function resolveSidebarGroupSourceBandReorder(input: {
   const rawPreviewTargetIndex = input.rawPreviewTargetIndex
   const draggedTabCount = Math.max(1, Math.floor(input.draggedTabCount))
   const maxTargetOrderIndex = input.maxTargetOrderIndex
+  const reverseReleaseMode = input.reverseReleaseMode ?? 'source'
+  const resolveAdjacentReleaseTargetIndex = () => {
+    if (originTargetIndex < sourceOrderIndex) {
+      const adjacentTargetIndex = originTargetIndex + draggedTabCount
+      if (maxTargetOrderIndex !== null && adjacentTargetIndex > maxTargetOrderIndex) return null
+      if (adjacentTargetIndex === sourceOrderIndex) return null
+      return adjacentTargetIndex
+    }
+    if (originTargetIndex > sourceOrderIndex) {
+      const adjacentTargetIndex = originTargetIndex - 1
+      if (adjacentTargetIndex === sourceOrderIndex) return null
+      return adjacentTargetIndex >= 0 ? adjacentTargetIndex : null
+    }
+    return null
+  }
+  const rawTargetReachedSource = rawPreviewTargetIndex === null
+  const hasRawReachedAdjacentReleaseTarget = (
+    adjacentTargetIndex: number | null,
+  ) => {
+    if (reverseReleaseMode !== 'adjacent') return true
+    if (adjacentTargetIndex === null) return rawTargetReachedSource
+    if (rawPreviewTargetIndex === null) return false
+    return originTargetIndex < sourceOrderIndex
+      ? rawPreviewTargetIndex >= adjacentTargetIndex
+      : rawPreviewTargetIndex <= adjacentTargetIndex
+  }
+  const resolveSourceReleaseTargetIndex = () => {
+    if (rawTargetReachedSource) return null
+    if (originTargetIndex < sourceOrderIndex) {
+      return rawPreviewTargetIndex > originTargetIndex
+        ? rawPreviewTargetIndex
+        : originTargetIndex
+    }
+    if (originTargetIndex > sourceOrderIndex) {
+      return rawPreviewTargetIndex < originTargetIndex
+        ? rawPreviewTargetIndex
+        : originTargetIndex
+    }
+    return rawPreviewTargetIndex
+  }
   if (originTargetIndex < sourceOrderIndex) {
     const reverseDistancePx = input.pointerClientY - input.acceptedClientY
     if (input.mode === 'target' && reverseDistancePx >= 0) {
-      const held = reverseDistancePx < input.reverseHysteresisPx
+      const releasedTargetIndex = reverseReleaseMode === 'adjacent'
+        ? resolveAdjacentReleaseTargetIndex()
+        : resolveSourceReleaseTargetIndex()
+      const held =
+        reverseDistancePx < input.reverseHysteresisPx ||
+        releasedTargetIndex === originTargetIndex ||
+        !hasRawReachedAdjacentReleaseTarget(releasedTargetIndex)
       return {
         held,
-        previewTargetIndex: held ? originTargetIndex : null,
+        previewTargetIndex: held ? originTargetIndex : releasedTargetIndex,
         reverseDistancePx,
       }
     }
     const shouldHoldSource =
       input.mode === 'source' &&
-      reverseDistancePx >= 0 &&
-      (rawPreviewTargetIndex === null || rawPreviewTargetIndex > sourceOrderIndex)
+      reverseDistancePx >= 0
     if (shouldHoldSource) {
-      const held = reverseDistancePx < input.reverseHysteresisPx
-      const adjacentTargetIndex = sourceOrderIndex + draggedTabCount
-      const syntheticTargetIndex = maxTargetOrderIndex !== null && adjacentTargetIndex <= maxTargetOrderIndex
-        ? adjacentTargetIndex
-        : null
+      const releasedTargetIndex =
+        rawPreviewTargetIndex !== null && rawPreviewTargetIndex > sourceOrderIndex
+          ? rawPreviewTargetIndex
+          : null
+      const held =
+        reverseDistancePx < input.reverseHysteresisPx ||
+        releasedTargetIndex === null
       return {
         held,
         previewTargetIndex: held
           ? null
-          : rawPreviewTargetIndex ?? syntheticTargetIndex,
+          : releasedTargetIndex,
         reverseDistancePx,
       }
     }
@@ -259,26 +416,35 @@ export function resolveSidebarGroupSourceBandReorder(input: {
   if (originTargetIndex > sourceOrderIndex) {
     const reverseDistancePx = input.acceptedClientY - input.pointerClientY
     if (input.mode === 'target' && reverseDistancePx >= 0) {
-      const held = reverseDistancePx < input.reverseHysteresisPx
+      const releasedTargetIndex = reverseReleaseMode === 'adjacent'
+        ? resolveAdjacentReleaseTargetIndex()
+        : resolveSourceReleaseTargetIndex()
+      const held =
+        reverseDistancePx < input.reverseHysteresisPx ||
+        releasedTargetIndex === originTargetIndex ||
+        !hasRawReachedAdjacentReleaseTarget(releasedTargetIndex)
       return {
         held,
-        previewTargetIndex: held ? originTargetIndex : null,
+        previewTargetIndex: held ? originTargetIndex : releasedTargetIndex,
         reverseDistancePx,
       }
     }
     const shouldHoldSource =
       input.mode === 'source' &&
-      reverseDistancePx >= 0 &&
-      (rawPreviewTargetIndex === null || rawPreviewTargetIndex < sourceOrderIndex)
+      reverseDistancePx >= 0
     if (shouldHoldSource) {
-      const held = reverseDistancePx < input.reverseHysteresisPx
-      const adjacentTargetIndex = sourceOrderIndex - 1
-      const syntheticTargetIndex = adjacentTargetIndex >= 0 ? adjacentTargetIndex : null
+      const releasedTargetIndex =
+        rawPreviewTargetIndex !== null && rawPreviewTargetIndex < sourceOrderIndex
+          ? rawPreviewTargetIndex
+          : null
+      const held =
+        reverseDistancePx < input.reverseHysteresisPx ||
+        releasedTargetIndex === null
       return {
         held,
         previewTargetIndex: held
           ? null
-          : rawPreviewTargetIndex ?? syntheticTargetIndex,
+          : releasedTargetIndex,
         reverseDistancePx,
       }
     }

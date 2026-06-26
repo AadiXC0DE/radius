@@ -3,7 +3,11 @@ import type { ScreenPoint } from '@shared/tabs/tab-tearout'
 import type { SidebarTabPreviewShape } from '@renderer/features/tabs/lib/sidebar-drag-model'
 import type { SidebarDragProjection } from '@renderer/features/tabs/lib/sidebar-drag-projection'
 import type { PreparedSidebarDragRuntime } from '@renderer/features/tabs/lib/sidebar-drag-runtime'
-import type { SidebarSourceGroupPlaceholder } from '@renderer/features/tabs/lib/sidebar-layout-model'
+import type {
+  SidebarOrderItemKind,
+  SidebarOrderItemReverseReleaseMode,
+  SidebarSourceGroupPlaceholder,
+} from '@renderer/features/tabs/lib/sidebar-layout-model'
 import type { SidebarPendingGroupDropProjection } from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
 import type { TabSlotEntry } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 
@@ -64,6 +68,9 @@ export type SidebarTabDragSession = {
 
 export type SidebarGroupDragSession = {
   dragStage: SidebarDragStage
+  draggedOrderItemKind: SidebarOrderItemKind
+  draggedOrderSize: number
+  draggedReverseReleaseMode: SidebarOrderItemReverseReleaseMode
   draggedTabIds: readonly number[]
   grabOffsetY: number
   groupId: string
@@ -72,9 +79,10 @@ export type SidebarGroupDragSession = {
   lastNormalTargetIndex: number | null
   lastPinnedCrossingLogKey: string | null
   lastPinnedGroupTargetIndex: number | null
+  normalAcceptedTargetClientY: number | null
+  normalAcceptedTargetIndex: number | null
+  normalAcceptedTargetResolveDirection: 'down' | 'up' | null
   normalBlockMaxTargetOrderIndex: number | null
-  normalSourceBandAcceptedClientY: number | null
-  normalSourceBandOriginTargetIndex: number | null
   normalGroupPreviewActive: boolean
   placementProjection: SidebarGroupPlacementProjection | null
   pinnedGroupPreviewActive: boolean
@@ -189,6 +197,9 @@ export function createPressedSidebarTabDragSession({
 }
 
 export function createPressedSidebarGroupDragSession({
+  draggedOrderItemKind,
+  draggedOrderSize,
+  draggedReverseReleaseMode,
   draggedTabIds,
   grabOffsetY,
   groupId,
@@ -200,6 +211,9 @@ export function createPressedSidebarGroupDragSession({
   startY,
   sourceOrderIndex = null,
 }: {
+  draggedOrderItemKind: SidebarOrderItemKind
+  draggedOrderSize: number
+  draggedReverseReleaseMode: SidebarOrderItemReverseReleaseMode
   draggedTabIds: readonly number[]
   grabOffsetY: number
   groupId: string
@@ -213,6 +227,9 @@ export function createPressedSidebarGroupDragSession({
 }): SidebarGroupDragSession {
   return {
     dragStage: 'pressed',
+    draggedOrderItemKind,
+    draggedOrderSize,
+    draggedReverseReleaseMode,
     draggedTabIds,
     grabOffsetY,
     groupId,
@@ -221,9 +238,10 @@ export function createPressedSidebarGroupDragSession({
     lastNormalTargetIndex: null,
     lastPinnedCrossingLogKey: null,
     lastPinnedGroupTargetIndex: null,
+    normalAcceptedTargetClientY: null,
+    normalAcceptedTargetIndex: null,
+    normalAcceptedTargetResolveDirection: null,
     normalBlockMaxTargetOrderIndex,
-    normalSourceBandAcceptedClientY: null,
-    normalSourceBandOriginTargetIndex: null,
     normalGroupPreviewActive: false,
     placementProjection: null,
     pinnedGroupPreviewActive: false,

@@ -39,8 +39,28 @@ test('empty project folder groups use the native tab-session writer', () => {
 
   assert.match(
     storeSource,
-    /function canWriteWindowSnapshotToNative\(snapshot: BrowserShellTabSessionSnapshot\): boolean \{\s*return snapshot\.tabs\.length > 0\s*\}/,
-    'the local Electron fork can represent empty project folders inside native tab-session groups',
+    /function canWriteProfileSnapshotToNative\(\s*snapshot: BrowserShellProfileTabSessionSnapshot,\s*\): boolean \{\s*return snapshot\.windows\.every\(\(window\) => window\.tabs\.length > 0 \|\| window\.groups\.length > 0\)\s*\}/,
+    'profile snapshots with preserved empty groups should use the native tab-session writer',
+  )
+  assert.match(
+    storeSource,
+    /function canWriteWindowSnapshotToNative\(snapshot: BrowserShellTabSessionSnapshot\): boolean \{\s*return snapshot\.tabs\.length > 0 \|\| snapshot\.groups\.length > 0\s*\}/,
+    'window snapshots with preserved empty groups should use the native tab-session writer',
+  )
+  assert.match(
+    storeSource,
+    /function mergePreservedEmptyGroups\(/,
+    'native snapshots that drop preserved empty groups should be repaired from the file snapshot',
+  )
+  assert.match(
+    storeSource,
+    /return mergePreservedEmptyGroupsIntoProfileSnapshot\(nativeSnapshot, fileRead\?\.snapshot\)/,
+    'profile restore should keep file-backed preserved empty groups when native omits them',
+  )
+  assert.match(
+    storeSource,
+    /return mergePreservedEmptyGroupsIntoStartupWindows\(nativeWindows, profileSnapshot\)/,
+    'startup restore should keep file-backed preserved empty groups when native omits them',
   )
   assert.doesNotMatch(
     storeSource,

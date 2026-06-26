@@ -386,7 +386,9 @@ export function useSidebarMeasuredVerticalMotion(
 
   useLayoutEffect(() => {
     const element = input.elementRef.current
-    if (input.enabled === false) {
+    const measuredMotionSuppressed =
+      element?.dataset.sidebarMeasuredMotionSuppressed === 'true'
+    if (input.enabled === false || measuredMotionSuppressed) {
       activeAnimationRef.current?.cancel()
       activeAnimationRef.current = null
       if (element) {

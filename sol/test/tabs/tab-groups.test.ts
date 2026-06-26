@@ -103,6 +103,77 @@ test('adding the first tab to an empty pinned project group honors the group ord
   )
 })
 
+test('adding the first tab to an empty unpinned project group honors its placeholder order', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'empty',
+      name: 'Empty Project',
+      tabIds: [],
+      collapsed: false,
+      createdAt: 1,
+      kind: 'project-chat',
+      projectId: 'project:empty',
+      emptyGroupOrderIndex: 1,
+    },
+    { id: 'live', name: 'Live', tabIds: [2], collapsed: false, createdAt: 2 },
+  ]
+
+  assert.deepEqual(
+    orderTabIdsForGroupMembershipInsertion([1, 2, 3], [3], groups, 'empty', [], 0),
+    [1, 3, 2],
+  )
+})
+
+test('adding the first tab to an empty unpinned project group resolves after pinned tabs', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'empty',
+      name: 'Empty Project',
+      tabIds: [],
+      collapsed: false,
+      createdAt: 1,
+      kind: 'project-chat',
+      projectId: 'project:empty',
+      emptyGroupOrderIndex: 1,
+    },
+  ]
+
+  assert.deepEqual(
+    orderTabIdsForGroupMembershipInsertion([9, 1, 2, 3], [3], groups, 'empty', [9], 0),
+    [9, 1, 3, 2],
+  )
+})
+
+test('adding the first tab to an empty project group accounts for earlier empty placeholders', () => {
+  const groups: TabGroup[] = [
+    {
+      id: 'empty-before',
+      name: 'Empty Before',
+      tabIds: [],
+      collapsed: false,
+      createdAt: 1,
+      kind: 'project-chat',
+      projectId: 'project:before',
+      emptyGroupOrderIndex: 0,
+    },
+    {
+      id: 'empty-target',
+      name: 'Empty Target',
+      tabIds: [],
+      collapsed: false,
+      createdAt: 2,
+      kind: 'project-chat',
+      projectId: 'project:target',
+      emptyGroupOrderIndex: 1,
+    },
+  ]
+
+  assert.deepEqual(
+    orderTabIdsForGroupMembershipInsertion([1, 2, 3], [3], groups, 'empty-target', [], 0),
+    [3, 1, 2],
+  )
+})
+
 test('agent tab groups preserve managed pinned agent metadata', () => {
   const next = createGroupWithTab([], 7, 'Agent Tabs', 'agent-tabs', {
     kind: 'agent',

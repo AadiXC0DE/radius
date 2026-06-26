@@ -16,6 +16,9 @@ import {
   type TabSlotNode,
   type TabSlotsState,
 } from '@renderer/features/tabs/lib/tab-slots'
+import {
+  resolveSidebarFrameGlobalInsertionIndex,
+} from '../lib/sidebar-frame-index'
 
 export const TAB_GROUPS_STORAGE_KEY = 'browser-shell:tab-groups:v2'
 
@@ -36,6 +39,7 @@ export type TabGroup = {
 }
 
 export type ReorderTabGroupOptions = {
+  pinned?: boolean
   pinnedGroupIndex?: number
   normalGroupOrderIndex?: number
 }
@@ -885,7 +889,11 @@ export function buildSidebarTabGroupSlots<TabEntry>(
         const visibleTabCount =
           slot.kind === 'ungrouped-tab-slot' || slot.kind === 'group-tab-slot'
             ? 1
-            : slot.group.collapsed
+            : placeholderGroup.id !== slot.group.id &&
+              slot.group.tabIds.length === 0 &&
+              isProjectFolderTabGroup(slot.group)
+              ? 1
+              : slot.group.collapsed
               ? slot.tabs.length
               : 0
         if (targetOrderIndex <= orderIndex) {
@@ -1186,6 +1194,120 @@ export function orderTabIdsForGroupTabIndex(
   ]
 }
 
+function resolveEmptyProjectFolderGroupInsertionIndex(
+  orderedTabIds: readonly number[],
+  movingTabIds: readonly number[],
+  groups: readonly TabGroup[],
+  targetGroupId: string,
+): number | null {
+  const targetGroup = groups.find((group) => group.id === targetGroupId)
+  if (
+    !targetGroup ||
+    targetGroup.tabIds.length > 0 ||
+    !isProjectFolderTabGroup(targetGroup)
+  ) {
+    return null
+  }
+
+  const movingSet = new Set(movingTabIds)
+  const remainingTabIds = orderedTabIds.filter((tabId) => !movingSet.has(tabId))
+  const slots = buildSidebarTabGroupSlots(remainingTabIds, groups, (tabId) => tabId)
+  let insertionIndex = 0
+
+  for (const slot of slots) {
+    if (slot.kind === 'group-title-slot' && slot.group.id === targetGroupId) {
+      return insertionIndex
+    }
+
+    if (slot.kind === 'ungrouped-tab-slot' || slot.kind === 'group-tab-slot') {
+      insertionIndex += 1
+      continue
+    }
+
+    if (slot.group.collapsed && slot.group.tabIds.length > 0) {
+      insertionIndex += slot.tabs.length
+    }
+  }
+
+  if (
+    typeof targetGroup.emptyGroupOrderIndex === 'number' &&
+    Number.isFinite(targetGroup.emptyGroupOrderIndex)
+  ) {
+    return Math.max(
+      0,
+      Math.min(remainingTabIds.length, Math.floor(targetGroup.emptyGroupOrderIndex)),
+    )
+  }
+
+  return null
+}
+
+function pinnedGroupTabIdsFor(groups: readonly TabGroup[]): Set<number> {
+  const pinnedGroupTabIds = new Set<number>()
+  for (const group of groups) {
+    if (!group.pinned) continue
+    for (const tabId of group.tabIds) pinnedGroupTabIds.add(tabId)
+  }
+  return pinnedGroupTabIds
+}
+
+function normalTabFrameIds(
+  orderedTabIds: readonly number[],
+  pinnedTabIds: readonly number[],
+  groups: readonly TabGroup[],
+): number[] {
+  const pinnedTabIdSet = new Set(pinnedTabIds)
+  const pinnedGroupTabIds = pinnedGroupTabIdsFor(groups)
+  return orderedTabIds.filter((tabId) =>
+    !pinnedTabIdSet.has(tabId) && !pinnedGroupTabIds.has(tabId)
+  )
+}
+
+function normalFrameStartIndex(
+  orderedTabIds: readonly number[],
+  pinnedTabIds: readonly number[],
+  groups: readonly TabGroup[],
+): number {
+  const pinnedTabIdSet = new Set(pinnedTabIds)
+  const pinnedGroupTabIds = pinnedGroupTabIdsFor(groups)
+  let insertionIndex = 0
+  for (const [index, tabId] of orderedTabIds.entries()) {
+    if (pinnedTabIdSet.has(tabId) || pinnedGroupTabIds.has(tabId)) {
+      insertionIndex = index + 1
+    }
+  }
+  return insertionIndex
+}
+
+export function resolveEmptyProjectFolderGroupGlobalInsertionIndex(
+  orderedTabIds: readonly number[],
+  movingTabIds: readonly number[],
+  groups: readonly TabGroup[],
+  targetGroupId: string,
+  pinnedTabIds: readonly number[],
+): number | null {
+  const movingSet = new Set(movingTabIds)
+  const remainingTabIds = orderedTabIds.filter((tabId) => !movingSet.has(tabId))
+  const normalFrameTabIds = normalTabFrameIds(remainingTabIds, pinnedTabIds, groups)
+  const normalInsertionIndex = resolveEmptyProjectFolderGroupInsertionIndex(
+    normalFrameTabIds,
+    [],
+    groups,
+    targetGroupId,
+  )
+  if (normalInsertionIndex === null) return null
+
+  if (normalFrameTabIds.length === 0) {
+    return normalFrameStartIndex(remainingTabIds, pinnedTabIds, groups)
+  }
+
+  return resolveSidebarFrameGlobalInsertionIndex({
+    frameTabIds: normalFrameTabIds,
+    liveTabIds: remainingTabIds,
+    newIndex: normalInsertionIndex,
+  })
+}
+
 export function orderTabIdsForGroupMembershipInsertion(
   orderedTabIds: readonly number[],
   movingTabIds: readonly number[],
@@ -1211,6 +1333,34 @@ export function orderTabIdsForGroupMembershipInsertion(
       ),
     groups)
     return orderTabIdsWithPinnedGroups(orderedTabIds, pinnedTabIds, projectedGroups)
+  }
+
+  if (
+    targetGroup.tabIds.length === 0 &&
+    isProjectFolderTabGroup(targetGroup)
+  ) {
+    const insertionIndex = resolveEmptyProjectFolderGroupGlobalInsertionIndex(
+      orderedTabIds,
+      movingTabIds,
+      groups,
+      targetGroupId,
+      pinnedTabIds,
+    )
+    if (insertionIndex !== null) {
+      const movingSet = new Set(movingTabIds)
+      const liveMovingTabIds = orderedTabIds.filter((tabId) => movingSet.has(tabId))
+      if (liveMovingTabIds.length === 0) return [...orderedTabIds]
+      const remainingTabIds = orderedTabIds.filter((tabId) => !movingSet.has(tabId))
+      const targetIndex = Math.max(
+        0,
+        Math.min(remainingTabIds.length, Math.floor(insertionIndex)),
+      )
+      return [
+        ...remainingTabIds.slice(0, targetIndex),
+        ...liveMovingTabIds,
+        ...remainingTabIds.slice(targetIndex),
+      ]
+    }
   }
 
   return orderTabIdsForGroupTabIndex(

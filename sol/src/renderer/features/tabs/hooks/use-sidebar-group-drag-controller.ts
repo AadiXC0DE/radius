@@ -10,12 +10,19 @@ import {
 } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 import { getScreenPointFromPointer } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
+import {
+  sidebarOrderItemKindForGroup,
+  sidebarOrderItemReverseReleaseMode,
+  type SidebarOrderItem,
+  type SidebarOrderItemKind,
+} from '@renderer/features/tabs/lib/sidebar-layout-model'
 
 type UseSidebarGroupDragControllerOptions = {
-  getSidebarDragItems: () => readonly { id: string; tabIds: readonly number[] }[]
+  getSidebarDragItems: () => readonly SidebarOrderItem[]
   onBeforeDragStart: (options: {
     activeDrag: {
       blockDraggedItemId: string
+      blockDraggedItemKind: SidebarOrderItemKind
       draggedTabIds: readonly number[]
       sourceGroupId: string
     }
@@ -30,23 +37,23 @@ export function shouldBlockSidebarGroupDragForManagedGroup(
 }
 
 function findBlockSourceOrderIndex(
-  items: readonly { id: string; tabIds: readonly number[] }[],
+  items: readonly { id: string; orderSize: number }[],
   itemId: string,
 ): number | null {
   let orderIndex = 0
   for (const item of items) {
     if (item.id === itemId) return orderIndex
-    orderIndex += item.tabIds.length
+    orderIndex += item.orderSize
   }
   return null
 }
 
 function resolveBlockMaxTargetOrderIndex(
-  items: readonly { tabIds: readonly number[] }[],
-  draggedTabCount: number,
+  items: readonly { orderSize: number }[],
+  draggedOrderSize: number,
 ): number {
-  const totalTabCount = items.reduce((count, item) => count + item.tabIds.length, 0)
-  return Math.max(0, totalTabCount - Math.max(1, draggedTabCount))
+  const totalOrderSize = items.reduce((count, item) => count + item.orderSize, 0)
+  return Math.max(0, totalOrderSize - Math.max(1, draggedOrderSize))
 }
 
 export function useSidebarGroupDragController({
@@ -99,9 +106,14 @@ export function useSidebarGroupDragController({
       const dragItems = getSidebarDragItems()
       const draggedItem = dragItems.find((item) => item.id === draggedItemId)
       const draggedTabIds = draggedItem?.tabIds ?? group.tabIds
+      const draggedOrderItemKind = draggedItem?.kind ?? sidebarOrderItemKindForGroup(group)
+      const draggedOrderSize = draggedItem?.orderSize ?? Math.max(1, group.tabIds.length)
+      const draggedReverseReleaseMode =
+        draggedItem?.reverseReleaseMode ?? sidebarOrderItemReverseReleaseMode(draggedOrderItemKind)
       onBeforeDragStart({
         activeDrag: {
           blockDraggedItemId: draggedItemId,
+          blockDraggedItemKind: draggedOrderItemKind,
           draggedTabIds,
           sourceGroupId: group.id,
         },
@@ -112,7 +124,7 @@ export function useSidebarGroupDragController({
       const sourceOrderIndex = findBlockSourceOrderIndex(dragItems, draggedItemId)
       if (group.pinned && sourceOrderIndex === null) {
         logSidebarDragDebug('group-drag:pointerdown:pinned-source-not-in-normal-block-items', {
-          dragItems: dragItems.map((item) => ({ id: item.id, tabIds: item.tabIds })),
+          dragItems: dragItems.map((item) => ({ id: item.id, orderSize: item.orderSize, tabIds: item.tabIds })),
           draggedItemId,
           groupId: group.id,
           groupRect: {
@@ -131,6 +143,9 @@ export function useSidebarGroupDragController({
         })
       }
       groupDragSessionRef.current = createPressedSidebarGroupDragSession({
+        draggedOrderItemKind,
+        draggedOrderSize,
+        draggedReverseReleaseMode,
         draggedTabIds,
         grabOffsetY: event.clientY - groupRect.top,
         groupId: group.id,
@@ -138,7 +153,7 @@ export function useSidebarGroupDragController({
         latestScreenPoint: getScreenPointFromPointer(event),
         normalBlockMaxTargetOrderIndex: resolveBlockMaxTargetOrderIndex(
           dragItems,
-          draggedTabIds.length,
+          draggedOrderSize,
         ),
         pointerId: event.pointerId,
         sourceOrderIndex,
@@ -146,8 +161,11 @@ export function useSidebarGroupDragController({
         startY: event.clientY,
       })
       logSidebarDragDebug('group-drag:pointerdown:start', {
-        dragItems: dragItems.map((item) => ({ id: item.id, tabIds: item.tabIds })),
+        dragItems: dragItems.map((item) => ({ id: item.id, orderSize: item.orderSize, tabIds: item.tabIds })),
         draggedItemId,
+        draggedOrderItemKind,
+        draggedOrderSize,
+        draggedReverseReleaseMode,
         draggedTabIds,
         groupCollapsed: group.collapsed,
         groupId: group.id,
