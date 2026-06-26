@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
+import { recordMemoryTccRun } from '../observability/tcc/memory-runs.ts'
 import {
   getPiAuthPath,
   migrateLegacyPiAgentConfigIfNeeded,
@@ -50,6 +51,11 @@ interface StageOneStats {
   succeededNoOutput: number
   failed: number
   skippedRateLimit: boolean
+}
+
+interface StageOneTraceContext {
+  thread: MemoryThreadRecord
+  rolloutPath: string
 }
 
 interface RateLimitWindowSnapshot {
@@ -442,29 +448,143 @@ async function solCodexRateLimitsAllowMemoryStartup(): Promise<boolean> {
   }
 }
 
-async function callStageOneModel(input: string): Promise<StageOneOutput> {
+function bytesLength(value: string): number {
+  return Buffer.byteLength(value, 'utf8')
+}
+
+function stageOneTraceSessionId(thread: MemoryThreadRecord): string {
+  return `memory-stage-one:${thread.threadId}`
+}
+
+function stageOneRuntimeModelId(): string {
+  return `${PI_OPENAI_CODEX_PROVIDER_ID}/${SOL_MEMORY_STAGE_ONE_MODEL}`
+}
+
+async function callStageOneModel(
+  input: string,
+  traceContext?: StageOneTraceContext,
+): Promise<StageOneOutput> {
   const credential = readSolOpenAICodexCredential()
   if (!credential) {
     throw new Error('No OpenAI Codex OAuth credential is available for Sol memories.')
   }
 
-  let response = await sendStageOneRequest(input, credential)
-  if (response.status === 401 || response.status === 403) {
-    const refreshed = await refreshPiOAuthProviderAuth(PI_OPENAI_CODEX_PROVIDER_ID).catch(() => false)
-    const refreshedCredential = refreshed ? readSolOpenAICodexCredential() : null
-    if (refreshedCredential) {
-      response = await sendStageOneRequest(input, refreshedCredential)
+  const startTime = new Date()
+  const requestBodyJson = JSON.stringify(stageOneRequestBody(input))
+  let response: Response | null = null
+  let responseBody = ''
+  let contentType = ''
+  let refreshedAuth = false
+  let traceSent = false
+
+  const sendTrace = async (options: {
+    statusCode: number
+    responseText: string
+    statusMessage?: string
+    metadata?: Record<string, unknown>
+  }): Promise<void> => {
+    if (!traceContext) return
+    traceSent = true
+    await recordMemoryTccRun({
+      phase: 'stage_one',
+      sessionId: stageOneTraceSessionId(traceContext.thread),
+      systemPrompt: buildStageOneSystemPrompt(),
+      userPrompt: input,
+      response: options.responseText,
+      stepPrompt: requestBodyJson,
+      stepResponse: options.responseText,
+      startTime,
+      endTime: new Date(),
+      statusCode: options.statusCode,
+      ...(options.statusMessage ? { statusMessage: options.statusMessage } : {}),
+      selectedModel: {
+        provider: PI_OPENAI_CODEX_PROVIDER_ID,
+        modelId: SOL_MEMORY_STAGE_ONE_MODEL,
+        runtimeModelId: stageOneRuntimeModelId(),
+      },
+      runtimeSettings: {
+        purpose: 'memory-stage-one',
+        intelligenceLevel: 'low',
+        speed: 'background',
+        chatMode: 'agent',
+      },
+      metadata: {
+        threadId: traceContext.thread.threadId,
+        chatSessionId: traceContext.thread.sessionId,
+        scopeId: traceContext.thread.scopeId,
+        persistenceRootPath: traceContext.thread.persistenceRootPath,
+        rolloutPath: traceContext.rolloutPath,
+        httpStatus: response?.status,
+        contentType,
+        requestBytes: bytesLength(requestBodyJson),
+        responseBytes: bytesLength(responseBody),
+        authRefreshed: refreshedAuth,
+        ...options.metadata,
+      },
+    })
+  }
+
+  try {
+    response = await sendStageOneRequest(input, credential)
+    if (response.status === 401 || response.status === 403) {
+      const refreshed = await refreshPiOAuthProviderAuth(PI_OPENAI_CODEX_PROVIDER_ID).catch(() => false)
+      const refreshedCredential = refreshed ? readSolOpenAICodexCredential() : null
+      if (refreshedCredential) {
+        refreshedAuth = true
+        response = await sendStageOneRequest(input, refreshedCredential)
+      }
     }
+    responseBody = await response.text()
+    contentType = response.headers.get('content-type') ?? ''
+    if (!response.ok) {
+      const statusMessage = `Stage 1 Responses request failed (${response.status})`
+      await sendTrace({
+        statusCode: 2,
+        statusMessage,
+        responseText: responseBody,
+        metadata: { outputKind: 'http_error' },
+      })
+      throw new Error(`${statusMessage}: ${responseBody.slice(0, 1000)}`)
+    }
+    const outputText = parseResponsesOutput(responseBody, contentType)
+    if (!outputText.trim()) {
+      await sendTrace({
+        statusCode: 0,
+        responseText: '',
+        metadata: { outputKind: 'no_output' },
+      })
+      return { raw_memory: '', rollout_summary: '', rollout_slug: '' }
+    }
+    try {
+      const output = parseStageOneOutput(outputText)
+      await sendTrace({
+        statusCode: 0,
+        responseText: outputText,
+        metadata: { outputKind: 'memory_output' },
+      })
+      return output
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      await sendTrace({
+        statusCode: 2,
+        statusMessage: message,
+        responseText: outputText,
+        metadata: { outputKind: 'invalid_schema' },
+      })
+      throw error
+    }
+  } catch (error) {
+    if (!traceSent) {
+      const message = error instanceof Error ? error.message : String(error)
+      await sendTrace({
+        statusCode: 2,
+        statusMessage: message,
+        responseText: responseBody || message,
+        metadata: { outputKind: 'request_error' },
+      })
+    }
+    throw error
   }
-  const body = await response.text()
-  if (!response.ok) {
-    throw new Error(`Stage 1 Responses request failed (${response.status}): ${body.slice(0, 1000)}`)
-  }
-  const outputText = parseResponsesOutput(body, response.headers.get('content-type') ?? '')
-  if (!outputText.trim()) {
-    return { raw_memory: '', rollout_summary: '', rollout_slug: '' }
-  }
-  return parseStageOneOutput(outputText)
 }
 
 async function runPool<T>(
@@ -492,7 +612,10 @@ async function runClaim(store: SolMemoryStore, claim: Stage1JobClaim): Promise<'
       rolloutCwd: claim.thread.persistenceRootPath || homedir(),
       rolloutContents: serialized,
     })
-    const output = await callStageOneModel(input)
+    const output = await callStageOneModel(input, {
+      thread: claim.thread,
+      rolloutPath,
+    })
     if (!output.raw_memory || !output.rollout_summary) {
       store.markStage1JobSucceededNoOutput(claim.thread.threadId, claim.ownershipToken)
       return 'no_output'
