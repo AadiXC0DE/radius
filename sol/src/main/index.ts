@@ -830,7 +830,7 @@ function nativeNuxAssets(): NonNullable<NativeNuxWindowData['assets']> {
     vintageLetterPath: resolveNativeNuxOrnamentPath('vintage-letter.png'),
     postcardBackPath: resolveNativeNuxOrnamentPath('sol-postcard-back.png'),
     subscriptionHeroImagePath: resolveBrowserShellAssetPath('settings/nux/connect-agents-hero.png'),
-    defaultBrowserHeroImagePath: resolveBrowserShellAssetPath('settings/nux/default-browser-hero.png'),
+    defaultBrowserHeroImagePath: resolveBrowserShellAssetPath('settings/nux/sol-product-window-hero.svg'),
     stampPageBackgroundImagePath: resolveBrowserShellAssetPath('settings/nux/stamp_page_background.png'),
   }
 }
