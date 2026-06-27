@@ -17,7 +17,7 @@ type PiTelemetryEvent = {
 
 type PiTelemetryListener = (event: PiTelemetryEvent) => void
 type InstrumentPiSession = typeof instrumentPiSession
-type PiTccTelemetryEnv = Record<string, string | undefined>
+export type PiTccTelemetryEnv = Record<string, string | undefined>
 type PiTccTelemetrySettings = {
   apiKey: string
   endpoint?: string
@@ -89,6 +89,9 @@ function readPiTccTelemetryEnv(env: PiTccTelemetryEnv = process.env): PiTccTelem
     TCC_API_KEY: compactEnv(env.TCC_API_KEY) ?? readMainBuildEnv('MAIN_VITE_TCC_API_KEY'),
     TCC_BASE_URL: compactEnv(env.TCC_BASE_URL) ?? readMainBuildEnv('MAIN_VITE_TCC_BASE_URL'),
     TCC_PI_ENDPOINT: compactEnv(env.TCC_PI_ENDPOINT) ?? readMainBuildEnv('MAIN_VITE_TCC_PI_ENDPOINT'),
+    TCC_CUSTOM_ENDPOINT: compactEnv(env.TCC_CUSTOM_ENDPOINT)
+      ?? readMainBuildEnv('MAIN_VITE_TCC_CUSTOM_ENDPOINT'),
+    TCC_URL: compactEnv(env.TCC_URL) ?? readMainBuildEnv('MAIN_VITE_TCC_URL'),
     TCC_DEBUG: compactEnv(env.TCC_DEBUG) ?? readMainBuildEnv('MAIN_VITE_TCC_DEBUG'),
   }
 }
@@ -110,18 +113,41 @@ function readPiTccEndpoint(env: PiTccTelemetryEnv): string | undefined {
   return undefined
 }
 
+export function readPiTccCustomEndpoint(env: PiTccTelemetryEnv = process.env): string | undefined {
+  const resolvedEnv = readPiTccTelemetryEnv(env)
+  const explicitEndpoint = compactEnv(resolvedEnv.TCC_CUSTOM_ENDPOINT)
+  if (explicitEndpoint) return explicitEndpoint
+
+  const baseUrl = compactEnv(resolvedEnv.TCC_BASE_URL)
+  if (baseUrl) return appendPath(baseUrl, '/v1/custom')
+
+  const legacyUrl = compactEnv(resolvedEnv.TCC_URL)
+  if (legacyUrl?.endsWith('/v1/custom')) return legacyUrl
+
+  return undefined
+}
+
 function isTruthyEnv(value: string | undefined): boolean {
   return value === '1' || value?.toLowerCase() === 'true'
 }
 
+export function readPiTccTelemetryApiKey(env: PiTccTelemetryEnv = process.env): string {
+  return compactEnv(readPiTccTelemetryEnv(env).TCC_API_KEY) ?? ''
+}
+
+export function readPiTccDebugEnabled(env: PiTccTelemetryEnv = process.env): boolean {
+  const resolvedEnv = readPiTccTelemetryEnv(env)
+  return isTruthyEnv(resolvedEnv.TCC_PI_DEBUG) || isTruthyEnv(resolvedEnv.TCC_DEBUG)
+}
+
 function readPiTccTelemetrySettings(env: PiTccTelemetryEnv = process.env): PiTccTelemetrySettings {
   const resolvedEnv = readPiTccTelemetryEnv(env)
-  const apiKey = compactEnv(resolvedEnv.TCC_API_KEY) ?? ''
+  const apiKey = readPiTccTelemetryApiKey(resolvedEnv)
   const worker = compactEnv(resolvedEnv.INSPECTOR_AGENT_HARNESS_WORKER)
   return {
     apiKey,
     endpoint: readPiTccEndpoint(resolvedEnv),
-    debug: isTruthyEnv(resolvedEnv.TCC_PI_DEBUG) || isTruthyEnv(resolvedEnv.TCC_DEBUG),
+    debug: readPiTccDebugEnabled(resolvedEnv),
     agentHarness: resolvedEnv.INSPECTOR_AGENT_HARNESS === '1',
     worker: worker || undefined,
     environment: tccEnvironmentFromApiKey(apiKey),

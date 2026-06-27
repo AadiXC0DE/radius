@@ -16,6 +16,9 @@ import git from 'isomorphic-git'
 import { parsePiRuntimeModel } from '@shared/pi/codex-models'
 
 import { solAgentHostManager } from '../agent-runtime/host/agent-host-manager.ts'
+import { getNativeSettingsPreferences } from '../../features/settings/settings-preferences-store.ts'
+import { resolvePiTccTelemetryUser } from '../observability/tcc/identity.ts'
+import { shouldCreatePiTccTelemetrySession } from '../observability/tcc/pi-session.ts'
 import {
   SOL_MEMORY_EXTENSION_RESOURCE_RETENTION_DAYS,
   SOL_MEMORY_EXTENSIONS_DIR,
@@ -311,6 +314,9 @@ async function resetMemoryBaseline(root: string): Promise<void> {
 async function runConsolidationAgent(root: string): Promise<void> {
   const requestId = `memory-phase2-${randomUUID()}`
   const selectedModel = parsePiRuntimeModel(`openai-codex/${SOL_MEMORY_STAGE_TWO_MODEL}`)
+  const preferences = getNativeSettingsPreferences()
+  const telemetryEnabled = shouldCreatePiTccTelemetrySession(preferences.shareChatTelemetry)
+  const telemetryUser = telemetryEnabled ? await resolvePiTccTelemetryUser() : undefined
   const end = await solAgentHostManager.startPiTurn({
     requestId,
     chatId: 'sol-memory-consolidation',
@@ -338,7 +344,8 @@ async function runConsolidationAgent(root: string): Promise<void> {
       },
       openBrowserTabs: [],
     },
-    telemetryEnabled: false,
+    telemetryEnabled,
+    telemetryUser,
     prompt: buildConsolidationPrompt(root),
     images: [],
   }, {
