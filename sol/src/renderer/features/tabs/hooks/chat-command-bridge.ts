@@ -27,14 +27,9 @@ import { buildSolCoreProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
 import type {
   BrowserShellChatContextPayload,
   BrowserShellPermissionReplyPayload,
-  BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 import { getBrowserShellRuntimeCapabilities } from '@shared/chat/capabilities'
-import {
-  PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
-  PI_CODEX_DEFAULT_SPEED,
-} from '@shared/pi/codex-runtime-settings'
-import { PI_CODEX_DEFAULT_RUNTIME_MODEL_ID } from '@shared/pi/codex-models'
+import { resolveDefaultProjectBrowserShellRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import type {
   BrowserShellHostBrowserTab,
   useBrowserShellChatHost,
@@ -421,20 +416,18 @@ function browserTabContextFromHostTab(tab: BrowserShellHostBrowserTab): BrowserT
   }
 }
 
+function buildStartRuntimeSelection() {
+  return resolveDefaultProjectBrowserShellRuntimeSelection(
+    settingsPreferencesStore.getSnapshot().defaultInferenceProvider,
+  )
+}
+
 function buildStartComposerContext(
   activeTab: Pick<BrowserTab, 'tabId' | 'url'>,
   browserTabs: readonly BrowserShellHostBrowserTab[],
   profileId: string | null,
 ): BrowserShellChatContextPayload {
-  const runtime: BrowserShellRuntimeSelection = {
-    provider: 'pi',
-    model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
-    intelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
-    speed: PI_CODEX_DEFAULT_SPEED,
-    agentExecutionMode: 'project',
-    permissionMode: 'default',
-    chatMode: 'agent',
-  }
+  const runtime = buildStartRuntimeSelection()
   const openBrowserTabs = browserTabs.map(browserTabContextFromHostTab)
   const currentBrowserTab = openBrowserTabs.find((tab) => tab.tabId === String(activeTab.tabId))
 
@@ -747,6 +740,24 @@ export function installChatCommandBridge(
     }, 250)
   }
 
+  const sessionKeyForContext = (context: ResolvedChatContext): string =>
+    `${context.identity.scopeId}|${context.identity.sessionId}`
+
+  const latestSessionForSnapshot = (
+    selected: ActiveConversationIdentity,
+    context: ResolvedChatContext,
+  ) => {
+    const currentSession = selectedSession
+    if (
+      currentSession &&
+      currentSession.identity.conversation.id === selected.conversation.id &&
+      sessionKeyForContext(currentSession.context) === sessionKeyForContext(context)
+    ) {
+      return currentSession
+    }
+    return { identity: selected, context }
+  }
+
   const bindHydratedActiveTurn = (context: ResolvedChatContext) => {
     unsubscribeHydratedActiveTurn?.()
     unsubscribeHydratedActiveTurn = subscribeHydratedBrowserShellActiveTurn({
@@ -777,12 +788,13 @@ export function installChatCommandBridge(
       })
       if (!hydrated) return
       bindHydratedActiveTurn(context)
+      const latestSession = latestSessionForSnapshot(selected, context)
       sendChatSnapshot(
-        selected.conversation.id,
+        latestSession.identity.conversation.id,
         true,
-        selected.conversation.label,
-        selected,
-        context,
+        latestSession.identity.conversation.label,
+        latestSession.identity,
+        latestSession.context,
         seed,
       )
     } catch (error) {
@@ -798,7 +810,7 @@ export function installChatCommandBridge(
     context: ResolvedChatContext,
     seed?: ChatPageSeedSnapshot,
   ) => {
-    const sessionKey = `${context.identity.scopeId}|${context.identity.sessionId}`
+    const sessionKey = sessionKeyForContext(context)
     const sameSessionLive = boundSessionKey === sessionKey && unsubscribeSession !== null
     logChatSendDebug('chat-bridge:bind-live-session', {
       browserTabId: getActiveTab()?.tabId ?? -1,
@@ -833,27 +845,30 @@ export function installChatCommandBridge(
       context.identity.scopeId,
       context.identity.sessionId,
       (state) => {
+        const latestSession = latestSessionForSnapshot(selected, context)
         logChatSendDebug('chat-bridge:session-state', {
           browserTabId: getActiveTab()?.tabId ?? -1,
-          chatId: selected.conversation.id,
-          scopeId: context.identity.scopeId,
-          sessionId: context.identity.sessionId,
+          chatId: latestSession.identity.conversation.id,
+          scopeId: latestSession.context.identity.scopeId,
+          sessionId: latestSession.context.identity.sessionId,
           isStreaming: state.isStreaming,
           messageCount: state.messages.length,
           hasError: Boolean(state.error),
           errorMessage: state.error?.message ?? null,
+          provider: latestSession.context.runtime.provider,
+          model: latestSession.context.runtime.model,
         })
         sendChatSnapshot(
-          selected.conversation.id,
+          latestSession.identity.conversation.id,
           true,
-          selected.conversation.label,
-          selected,
-          context,
+          latestSession.identity.conversation.label,
+          latestSession.identity,
+          latestSession.context,
           seed,
           state,
         )
         if (!state.isStreaming) {
-          persistSessionSoon(context, state.messages)
+          persistSessionSoon(latestSession.context, state.messages)
         }
       },
       context.identity.cwdPath,
@@ -876,12 +891,13 @@ export function installChatCommandBridge(
         const lifecycleKey = `${turnSnapshot.activeTurnId ?? ''}|${turnSnapshot.activeTurnIndex ?? ''}|${turnSnapshot.isStreaming}|${turnSnapshot.end ? 'ended' : 'live'}`
         if (lifecycleKey === lastTurnLifecycleKey) return
         lastTurnLifecycleKey = lifecycleKey
+        const latestSession = latestSessionForSnapshot(selected, context)
         sendChatSnapshot(
-          selected.conversation.id,
+          latestSession.identity.conversation.id,
           true,
-          selected.conversation.label,
-          selected,
-          context,
+          latestSession.identity.conversation.label,
+          latestSession.identity,
+          latestSession.context,
           seed,
         )
       },
@@ -1695,6 +1711,15 @@ export function installChatCommandBridge(
     handleReady(urlChatId)
   }
 
+  let runtimeSettingsRefreshTimer: ReturnType<typeof setTimeout> | null = null
+  const scheduleRuntimeSettingsRefresh = () => {
+    if (runtimeSettingsRefreshTimer) clearTimeout(runtimeSettingsRefreshTimer)
+    runtimeSettingsRefreshTimer = setTimeout(() => {
+      runtimeSettingsRefreshTimer = null
+      runChatReadyForUrl(getActiveTab()?.url)
+    }, 0)
+  }
+
   // whenReady() and observeState() both report the *same* initial ready event
   // when the bridge installs before the contentview is ready (a fresh load),
   // which would run handleReady — and thus bindLiveSession/hydrateTurnJournal —
@@ -1725,14 +1750,17 @@ export function installChatCommandBridge(
   }) ?? null
   if (cleanupChatStateObserver) commandCleanups.push(cleanupChatStateObserver)
 
-  // Runtime defaults are derived from the settings store, not React state.
-  // Refresh only when the runtime-relevant settings slice changes.
+  // Runtime defaults are derived from the settings store and then exposed
+  // through React host callbacks. The external-store subscriber fires before
+  // React commits the host re-render, so defer the snapshot refresh one tick;
+  // otherwise existing chat pages can receive the old runtime and stay stale
+  // until a later command (for example submit) re-reads fresh host deps.
   let lastRuntimeSettingsSignature = settingsPreferencesRuntimeSignature(settingsPreferencesStore.getSnapshot())
   commandCleanups.push(settingsPreferencesStore.subscribe(() => {
     const nextRuntimeSettingsSignature = settingsPreferencesRuntimeSignature(settingsPreferencesStore.getSnapshot())
     if (nextRuntimeSettingsSignature === lastRuntimeSettingsSignature) return
     lastRuntimeSettingsSignature = nextRuntimeSettingsSignature
-    runChatReadyForUrl(getActiveTab()?.url)
+    scheduleRuntimeSettingsRefresh()
   }))
 
   return () => {
@@ -1741,6 +1769,7 @@ export function installChatCommandBridge(
     unsubscribeSolTurn?.()
     unsubscribeHydratedActiveTurn?.()
     if (saveTimer) clearTimeout(saveTimer)
+    if (runtimeSettingsRefreshTimer) clearTimeout(runtimeSettingsRefreshTimer)
     for (const cleanup of commandCleanups) cleanup()
   }
 }

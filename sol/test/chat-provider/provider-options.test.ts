@@ -6,10 +6,12 @@ import { join } from 'node:path'
 import {
   PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
   PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+  defaultRuntimeModelForPiInferenceProvider,
 } from '../../src/shared/pi/codex-models.ts'
 import type { PiInferenceProviderId } from '../../src/shared/pi/inference-providers.ts'
 import {
   resolveBrowserShellRuntimeSelection,
+  resolveDefaultProjectBrowserShellRuntimeSelection,
   resolveRuntimeModelForDefaultInferenceProvider,
 } from '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
 import {
@@ -51,6 +53,45 @@ test('browser-shell runtime selection follows the current settings inference pro
   )
 })
 
+test('browser-shell runtime selection follows DeepSeek as the settings inference provider', () => {
+  const defaultInferenceProvider = 'deepseek' as PiInferenceProviderId
+  const deepseekDefaultModel = defaultRuntimeModelForPiInferenceProvider(defaultInferenceProvider)
+
+  assert.match(deepseekDefaultModel, /^deepseek\//)
+  assert.equal(
+    resolveRuntimeModelForDefaultInferenceProvider(PI_CODEX_DEFAULT_RUNTIME_MODEL_ID, defaultInferenceProvider),
+    deepseekDefaultModel,
+  )
+  assert.equal(
+    resolveBrowserShellRuntimeSelection({ defaultInferenceProvider }).model,
+    deepseekDefaultModel,
+  )
+  assert.equal(
+    resolveDefaultProjectBrowserShellRuntimeSelection(defaultInferenceProvider).model,
+    deepseekDefaultModel,
+  )
+  assert.equal(
+    resolveDefaultProjectBrowserShellRuntimeSelection(defaultInferenceProvider).agentExecutionMode,
+    'project',
+  )
+})
+
+test('existing chat runtime patches remap when the default provider changes to DeepSeek', () => {
+  const defaultInferenceProvider = 'deepseek' as PiInferenceProviderId
+  const deepseekDefaultModel = defaultRuntimeModelForPiInferenceProvider(defaultInferenceProvider)
+
+  assert.equal(
+    resolveBrowserShellRuntimeSelection({
+      patch: {
+        provider: 'pi',
+        model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+      },
+      defaultInferenceProvider,
+    }).model,
+    deepseekDefaultModel,
+  )
+})
+
 test('newtab model selection uses runtime model ids instead of display labels', () => {
   const defaultInferenceProvider = 'anthropic' as PiInferenceProviderId
 
@@ -65,6 +106,25 @@ test('newtab model selection uses runtime model ids instead of display labels', 
   assert.ok(
     modelOptionsForInferenceProvider(defaultInferenceProvider)
       .some((model) => model.runtimeModelId === PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID),
+  )
+})
+
+test('newtab model selection supports DeepSeek defaults', () => {
+  const defaultInferenceProvider = 'deepseek' as PiInferenceProviderId
+  const deepseekDefaultModel = defaultRuntimeModelForPiInferenceProvider(defaultInferenceProvider)
+
+  assert.match(deepseekDefaultModel, /^deepseek\//)
+  assert.equal(
+    modelIdForInferenceProvider(defaultInferenceProvider, PI_CODEX_DEFAULT_RUNTIME_MODEL_ID),
+    deepseekDefaultModel,
+  )
+  assert.equal(
+    defaultModelOptionForInferenceProvider(defaultInferenceProvider).runtimeModelId,
+    deepseekDefaultModel,
+  )
+  assert.ok(
+    modelOptionsForInferenceProvider(defaultInferenceProvider)
+      .some((model) => model.runtimeModelId === deepseekDefaultModel),
   )
 })
 
@@ -384,6 +444,72 @@ test('browser-shell chat derives its default Pi model from the settings inferenc
   assert.match(settingsStoreSource, /onSettingsPreferencesUpdated/)
   assert.match(settingsStoreSource, /parsePiInferenceProviderId\(normalized\.defaultInferenceProvider\)/)
   assert.match(settingsStoreSource, /applyPiRuntimeModelOverridesFromSettingsPreferences\(preferences\)/)
+})
+
+test('fresh chat start composer derives its Pi model from the settings inference provider', async () => {
+  const [bridgeSource, internalChatSource] = await Promise.all([
+    readFile(
+      join(
+        import.meta.dirname,
+        '../../src/renderer/features/tabs/hooks/chat-command-bridge.ts',
+      ),
+      'utf8',
+    ),
+    readFile(
+      join(
+        import.meta.dirname,
+        '../../src/renderer/internal-pages/chat/main.tsx',
+      ),
+      'utf8',
+    ),
+  ])
+
+  assert.match(bridgeSource, /function buildStartRuntimeSelection\(\)/)
+  assert.match(bridgeSource, /settingsPreferencesStore\.getSnapshot\(\)\.defaultInferenceProvider/)
+  assert.match(bridgeSource, /resolveDefaultProjectBrowserShellRuntimeSelection\(/)
+  assert.doesNotMatch(bridgeSource, /model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID/)
+  assert.match(internalChatSource, /resolveDefaultProjectBrowserShellRuntimeSelection\(newtabGlobalSnapshot\.defaultInferenceProvider\)/)
+  assert.doesNotMatch(internalChatSource, /function defaultRuntimeForInferenceProvider/)
+  assert.doesNotMatch(internalChatSource, /model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID/)
+})
+
+test('existing chat pages defer settings-triggered snapshot refresh until host runtime updates', async () => {
+  const bridgeSource = await readFile(
+    join(
+      import.meta.dirname,
+      '../../src/renderer/features/tabs/hooks/chat-command-bridge.ts',
+    ),
+    'utf8',
+  )
+
+  assert.match(bridgeSource, /const scheduleRuntimeSettingsRefresh = \(\) => \{[\s\S]*?setTimeout/)
+  assert.match(bridgeSource, /scheduleRuntimeSettingsRefresh\(\)/)
+  assert.match(bridgeSource, /runChatReadyForUrl\(getActiveTab\(\)\?\.url\)/)
+  assert.match(bridgeSource, /if \(runtimeSettingsRefreshTimer\) clearTimeout\(runtimeSettingsRefreshTimer\)/)
+})
+
+test('existing chat streaming snapshots use the latest runtime context after settings changes', async () => {
+  const bridgeSource = await readFile(
+    join(
+      import.meta.dirname,
+      '../../src/renderer/features/tabs/hooks/chat-command-bridge.ts',
+    ),
+    'utf8',
+  )
+
+  assert.match(bridgeSource, /const latestSessionForSnapshot = \(/)
+  assert.match(
+    bridgeSource,
+    /BrowserShellStreamingSessionService\.subscribe\([\s\S]*?const latestSession = latestSessionForSnapshot\(selected, context\)[\s\S]*?latestSession\.context[\s\S]*?state/,
+  )
+  assert.match(
+    bridgeSource,
+    /browserShellSolTurnStore\.subscribe\([\s\S]*?const latestSession = latestSessionForSnapshot\(selected, context\)[\s\S]*?latestSession\.context/,
+  )
+  assert.doesNotMatch(
+    bridgeSource,
+    /sendChatSnapshot\(\s*selected\.conversation\.id,\s*true,\s*selected\.conversation\.label,\s*selected,\s*context,\s*seed,\s*state,?\s*\)/,
+  )
 })
 
 test('extension newtab derives its Pi model menu from the settings inference provider', async () => {
