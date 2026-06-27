@@ -475,17 +475,17 @@ async function callStageOneModel(
   let responseBody = ''
   let contentType = ''
   let refreshedAuth = false
-  let traceSent = false
+  let traceQueued = false
 
-  const sendTrace = async (options: {
+  const queueTrace = (options: {
     statusCode: number
     responseText: string
     statusMessage?: string
     metadata?: Record<string, unknown>
-  }): Promise<void> => {
+  }): void => {
     if (!traceContext) return
-    traceSent = true
-    await recordMemoryTccRun({
+    traceQueued = true
+    void recordMemoryTccRun({
       phase: 'stage_one',
       sessionId: stageOneTraceSessionId(traceContext.thread),
       systemPrompt: buildStageOneSystemPrompt(),
@@ -538,17 +538,17 @@ async function callStageOneModel(
     contentType = response.headers.get('content-type') ?? ''
     if (!response.ok) {
       const statusMessage = `Stage 1 Responses request failed (${response.status})`
-      await sendTrace({
+      queueTrace({
         statusCode: 2,
         statusMessage,
-        responseText: responseBody,
+        responseText: redactSecrets(responseBody),
         metadata: { outputKind: 'http_error' },
       })
       throw new Error(`${statusMessage}: ${responseBody.slice(0, 1000)}`)
     }
     const outputText = parseResponsesOutput(responseBody, contentType)
     if (!outputText.trim()) {
-      await sendTrace({
+      queueTrace({
         statusCode: 0,
         responseText: '',
         metadata: { outputKind: 'no_output' },
@@ -557,29 +557,29 @@ async function callStageOneModel(
     }
     try {
       const output = parseStageOneOutput(outputText)
-      await sendTrace({
+      queueTrace({
         statusCode: 0,
-        responseText: outputText,
+        responseText: JSON.stringify(output),
         metadata: { outputKind: 'memory_output' },
       })
       return output
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      await sendTrace({
+      queueTrace({
         statusCode: 2,
         statusMessage: message,
-        responseText: outputText,
+        responseText: redactSecrets(outputText),
         metadata: { outputKind: 'invalid_schema' },
       })
       throw error
     }
   } catch (error) {
-    if (!traceSent) {
+    if (!traceQueued) {
       const message = error instanceof Error ? error.message : String(error)
-      await sendTrace({
+      queueTrace({
         statusCode: 2,
         statusMessage: message,
-        responseText: responseBody || message,
+        responseText: redactSecrets(responseBody || message),
         metadata: { outputKind: 'request_error' },
       })
     }

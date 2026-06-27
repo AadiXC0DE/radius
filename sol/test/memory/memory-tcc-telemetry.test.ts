@@ -116,6 +116,24 @@ test('recordMemoryTccRun is a no-op without an exportable TCC API key', async ()
   assert.equal(sent, false)
 })
 
+test('memory stage one queues telemetry without blocking job completion', () => {
+  const testPath = fileURLToPath(import.meta.url)
+  const sourcePath = testPath.replace('/test/memory/memory-tcc-telemetry.test.ts', '/src/main/lib/memory/memory-stage-one.ts')
+  const source = readFileSync(sourcePath, 'utf8')
+
+  assert.match(source, /void recordMemoryTccRun\(/)
+  assert.doesNotMatch(source, /await recordMemoryTccRun\(/)
+})
+
+test('memory stage one telemetry does not send raw model output before redaction', () => {
+  const testPath = fileURLToPath(import.meta.url)
+  const sourcePath = testPath.replace('/test/memory/memory-tcc-telemetry.test.ts', '/src/main/lib/memory/memory-stage-one.ts')
+  const source = readFileSync(sourcePath, 'utf8')
+
+  assert.match(source, /responseText:\s*JSON\.stringify\(output\)/)
+  assert.doesNotMatch(source, /responseText:\s*outputText,/)
+})
+
 test('memory stage two consolidation no longer hard-disables TCC telemetry', () => {
   const testPath = fileURLToPath(import.meta.url)
   const sourcePath = testPath.replace('/test/memory/memory-tcc-telemetry.test.ts', '/src/main/lib/memory/memory-stage-two.ts')
