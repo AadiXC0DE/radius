@@ -24,10 +24,11 @@ import {
 } from '@shared/internal-pages/contracts/chat'
 import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import { BrowserShellMentionNode } from '@renderer/features/chat/input/browser-shell-mention-node'
+import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import { extractMentionContextsFromJSON } from '@renderer/features/chat/input/browser-shell-mention-context'
 import {
-  browserShellSkillSuggestionPluginKey,
   createSkillSlashCommandSuggestion,
+  isBrowserShellSkillSuggestionSendBlocked,
 } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
 import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/components/project-git-blocked-checkout-modal'
 import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
@@ -548,6 +549,7 @@ export default function NewTab() {
     (event?: React.FormEvent) => {
       event?.preventDefault()
       const editor = inputRef.current
+      exitBrowserShellComposerSuggestions(editor)
       const prompt = (editor?.getText() ?? query).trim()
       const mentionContexts = editor ? extractMentionContextsFromJSON(editor.getJSON()) : []
       const htmlContent = editor?.getHTML()
@@ -592,6 +594,10 @@ export default function NewTab() {
     ],
   )
 
+  const handleEditorBlur = React.useCallback(() => {
+    exitBrowserShellComposerSuggestions(inputRef.current)
+  }, [])
+
   const handleEditorKeyDown = React.useCallback((event: KeyboardEvent) => {
     if (event.key === 'Tab' && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
       if (!togglePlanMode()) return false
@@ -605,13 +611,7 @@ export default function NewTab() {
     // plugin handle Enter (insert the highlighted skill). Otherwise
     // we'd intercept Enter via editorProps.handleKeyDown before the
     // plugin sees it and submit a stray `/` as the prompt.
-    const editorState = inputRef.current?.state as
-      | Parameters<typeof browserShellSkillSuggestionPluginKey.getState>[0]
-      | undefined
-    const skillSuggestionState = editorState
-      ? browserShellSkillSuggestionPluginKey.getState(editorState)
-      : null
-    if (skillSuggestionState?.active === true) return false
+    if (isBrowserShellSkillSuggestionSendBlocked(inputRef.current)) return false
     event.preventDefault()
     handleSubmit()
     return true
@@ -894,6 +894,7 @@ export default function NewTab() {
                         value={query}
                         onChange={setQuery}
                         onKeyDown={handleEditorKeyDown}
+                        onBlur={handleEditorBlur}
                         onEditorReady={(editor) => {
                           inputRef.current = editor as NewtabEditorHandle
                           window.requestAnimationFrame(() => {
