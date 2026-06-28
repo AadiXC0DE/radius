@@ -313,6 +313,7 @@ test('Sol exposes multi-browser import IPC while keeping Chrome compatibility', 
   assert.match(dialog, /arc-logo\.png/)
   assert.match(dialog, /dia-logo\.png/)
   assert.match(dialog, /brave-logo\.png/)
+  assert.match(dialog, /firefox-logo\.png/)
   assert.match(dialog, /iconSize/)
   assert.match(dialog, /targetAppName: 'Sol'/)
   assert.match(dialog, /importItems:/)

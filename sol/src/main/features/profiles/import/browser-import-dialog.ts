@@ -52,6 +52,7 @@ const BROWSER_LOGO_ASSETS: Partial<
   dia: { path: 'settings/browser-import/dia-logo.png', iconSize: 44 },
   chrome: { path: 'settings/browser-import/chrome-logo.png', iconSize: 44 },
   brave: { path: 'settings/browser-import/brave-logo.png', iconSize: 44 },
+  firefox: { path: 'settings/browser-import/firefox-logo.png', iconSize: 44 },
 }
 
 const IMPORT_PROGRESS_PAINT_DELAY_MS = 50
