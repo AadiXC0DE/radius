@@ -76,6 +76,11 @@ function booleanFromPayload(payload: PromptPayload, key: string): boolean {
   return payload[key] === true
 }
 
+function optionalBooleanFromPayload(payload: PromptPayload, key: string): boolean | undefined {
+  const value = payload[key]
+  return typeof value === 'boolean' ? value : undefined
+}
+
 function browserSurfaceFromPayload(
   payload: PromptPayload,
 ): BrowserShellBrowserSurface | undefined {
@@ -252,6 +257,16 @@ function handleSecurityPrompt(
   const kind = securityKind(String(prompt.kind || ''))
   if (!kind) return false
 
+  const isMainFrameRequest = optionalBooleanFromPayload(payload, 'isMainFrameRequest')
+  if (kind === 'ssl-error' && isMainFrameRequest === false) {
+    tracePrompt('background SSL prompt denied without dialog', prompt, payload, {
+      surfaceKind: kind,
+      responsePolicy: 'silent-deny-background-ssl-error',
+    })
+    void respond(prompt, { proceed: false })
+    return true
+  }
+
   const showSecurityInterstitial = window.browserShell?.showSecurityInterstitial
   if (typeof showSecurityInterstitial !== 'function') {
     void respond(prompt, kind === 'captive-portal' ? { acknowledged: true } : { proceed: false })
@@ -265,7 +280,7 @@ function handleSecurityPrompt(
     url: stringFromPayload(payload, 'url'),
     certError: stringFromPayload(payload, 'certError'),
     certInfo: certInfoFromPayload(payload),
-    isMainFrameRequest: booleanFromPayload(payload, 'isMainFrameRequest'),
+    isMainFrameRequest,
     strictEnforcement: booleanFromPayload(payload, 'strictEnforcement'),
     loginUrl: stringFromPayload(payload, 'loginUrl'),
     fallbackUrl: stringFromPayload(payload, 'fallbackUrl'),
