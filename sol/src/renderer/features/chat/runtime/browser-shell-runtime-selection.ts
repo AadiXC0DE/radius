@@ -57,6 +57,21 @@ export function resolveRuntimeModelForDefaultInferenceProvider(
   return modelForDefaultPiInferenceProvider(model, defaultInferenceProvider)
 }
 
+export function resolveDefaultProjectBrowserShellRuntimeSelection(
+  defaultInferenceProvider: PiInferenceProviderId = PI_DEFAULT_INFERENCE_PROVIDER_ID,
+): BrowserShellRuntimeSelection {
+  const model = resolveRuntimeModelForDefaultInferenceProvider(undefined, defaultInferenceProvider)
+  return {
+    provider: 'pi',
+    model,
+    intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(model, PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL),
+    speed: clampPiCodexSpeedForRuntimeModel(model, PI_CODEX_DEFAULT_SPEED),
+    agentExecutionMode: 'project',
+    permissionMode: DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
+    chatMode: DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.chatMode,
+  }
+}
+
 export function resolveBrowserShellRuntimeSelection({
   patch,
   defaultInferenceProvider = PI_DEFAULT_INFERENCE_PROVIDER_ID,
