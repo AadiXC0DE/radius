@@ -19,6 +19,10 @@ const tabsHeaderPath = join(
   import.meta.dirname,
   '../../src/renderer/features/terminal/terminal-tabs-header.tsx',
 )
+const tabItemPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/terminal-tab-item.tsx',
+)
 const viewportPath = join(
   import.meta.dirname,
   '../../src/renderer/features/terminal/terminal-viewport.tsx',
@@ -211,6 +215,7 @@ test('project terminal renders xterm and pipes raw PTY data through it', async (
 test('project terminal follows the resolved dark appearance', async () => {
   const dockSource = await readFile(dockPath, 'utf8')
   const headerSource = await readFile(tabsHeaderPath, 'utf8')
+  const tabItemSource = await readFile(tabItemPath, 'utf8')
   const extensionPageSource = await readFile(terminalExtensionPagePath, 'utf8')
   const viewportSource = await readFile(viewportPath, 'utf8')
   const xtermSource = await readFile(xtermViewsPath, 'utf8')
@@ -243,7 +248,7 @@ test('project terminal follows the resolved dark appearance', async () => {
   )
   assert.match(dockSource, /dark:border-neutral-800 dark:bg-neutral-950/)
   assert.match(headerSource, /dark:bg-neutral-950/)
-  assert.match(headerSource, /dark:bg-neutral-800 dark:text-neutral-100/)
+  assert.match(tabItemSource, /dark:bg-neutral-800 dark:text-neutral-100/)
   assert.match(extensionPageSource, /dark:bg-neutral-950/)
   assert.match(
     extensionPageSource,
@@ -481,52 +486,59 @@ test('project terminal split transfers the whole dock into the split tab', async
 test('project terminal tabs keep compact chrome and drag behavior', async () => {
   const dockSource = await readFile(dockPath, 'utf8')
   const headerSource = await readFile(tabsHeaderPath, 'utf8')
+  const tabItemSource = await readFile(tabItemPath, 'utf8')
+  const tabMarkupSource = `${headerSource}\n${tabItemSource}`
   const terminalCss = await readFile(terminalCssPath, 'utf8')
   const reorderSource = await readFile(reorderHookPath, 'utf8')
   const xtermSource = await readFile(xtermViewsPath, 'utf8')
 
-  assert.match(headerSource, /role="tab"/)
-  assert.match(headerSource, /role="tablist"/)
-  assert.match(headerSource, /rounded-lg[\s\S]*bg-neutral-100/)
-  assert.doesNotMatch(
+  assert.match(
     headerSource,
+    /<TerminalTabItem[\s\S]*isActive=\{tab\.instanceId === activeInstanceId\}[\s\S]*onCloseTerminalTab=\{onCloseTerminalTab\}/,
+    'the header should delegate each terminal tab to the extracted TerminalTabItem component',
+  )
+  assert.match(tabItemSource, /role="tab"/)
+  assert.match(headerSource, /role="tablist"/)
+  assert.match(tabItemSource, /rounded-lg[\s\S]*bg-neutral-100/)
+  assert.doesNotMatch(
+    tabItemSource,
     /className=\{`group flex h-7[^`]*rounded-full/,
     'terminal tab surfaces should be rounded rectangles, not pills',
   )
-  assert.match(headerSource, /cursor-default select-none/)
+  assert.match(tabItemSource, /cursor-default select-none/)
   assert.match(
-    headerSource,
+    tabItemSource,
     /project-terminal-tab group relative flex h-7 w-fit max-w-\[280px\][^`]*overflow-hidden[^`]*pl-2 pr-2\.5/,
     'terminal tabs should keep their original compact right padding',
   )
   assert.doesNotMatch(
-    headerSource,
+    tabItemSource,
     /project-terminal-tab group relative flex h-7[^`]*pr-7/,
     'terminal tabs should not permanently reserve close-button width because that stretches the tab bar',
   )
-  assert.match(headerSource, /SquareTerminal className="size-3\.5 shrink-0 text-current" \/>[\s\S]*project-terminal-tab__title[\s\S]*text-\[12px\][^"]*text-current/)
-  assert.doesNotMatch(headerSource, /rounded-full border border-neutral-200/)
+  assert.match(tabItemSource, /SquareTerminal className="size-3\.5 shrink-0 text-current" \/>[\s\S]*project-terminal-tab__title[\s\S]*text-\[12px\][^"]*text-current/)
+  assert.doesNotMatch(tabMarkupSource, /rounded-full border border-neutral-200/)
   assert.match(headerSource, /<header className="[^"]*bg-white/)
   assert.doesNotMatch(headerSource, /<header className="[^"]*border-b/)
-  assert.doesNotMatch(headerSource, /border-r border-neutral-200/)
-  assert.doesNotMatch(headerSource, /snapshot\?\.state|Starting|Idle|text-\[10px\]/)
-  assert.match(headerSource, /aria-label="Close terminal tab"/)
+  assert.doesNotMatch(tabMarkupSource, /border-r border-neutral-200/)
+  assert.doesNotMatch(tabMarkupSource, /snapshot\?\.state|Starting|Idle|text-\[10px\]/)
+  assert.match(tabItemSource, /aria-label="Close terminal tab"/)
   assert.match(
-    headerSource,
+    tabItemSource,
     /project-terminal-tab__title[\s\S]*<div className="project-terminal-tab__close-anchor">\s*<button[\s\S]*className="project-terminal-tab__close/,
     'terminal tab close buttons should render in an absolute trailing anchor instead of replacing the leading terminal icon',
   )
   assert.doesNotMatch(
-    headerSource,
+    tabMarkupSource,
     /Tooltip title=\{tabs\.length <= 1 \? 'Close' : 'Close terminal'\}/,
     'terminal tab close buttons should not show a hover tooltip',
   )
   assert.doesNotMatch(
-    headerSource,
+    tabMarkupSource,
     /project-terminal-tab__close[^\n]*hover:bg/,
     'terminal tab close hover should only darken the X, not draw a square button background',
   )
-  assert.doesNotMatch(headerSource, /group-hover:flex|group-hover:hidden/)
+  assert.doesNotMatch(tabMarkupSource, /group-hover:flex|group-hover:hidden/)
   assert.match(
     terminalCss,
     /\.project-terminal-tab::after \{[\s\S]*top: 0;[\s\S]*right: 0;[\s\S]*bottom: 0;[\s\S]*width: 2\.75rem;[\s\S]*linear-gradient\([\s\S]*var\(--project-terminal-tab-close-surface\) 1rem,[\s\S]*var\(--project-terminal-tab-close-surface\) 100%[\s\S]*transition: opacity 120ms ease;/,
@@ -585,8 +597,8 @@ test('project terminal tabs keep compact chrome and drag behavior', async () => 
   assert.match(reorderSource, /TAB_REORDER_OVERLAP_THRESHOLD/)
   assert.match(reorderSource, /TAB_REORDER_DIRECTION_DEAD_ZONE_PX/)
   assert.match(reorderSource, /setPointerCapture\(event\.pointerId\)/)
-  assert.match(reorderSource, /layout=\{isDraggedTab \? false : 'position'\}|tabOrderKey/)
-  assert.doesNotMatch(headerSource, /aria-label="Clear terminal"|aria-label="Stop terminal"|Trash2/)
+  assert.match(`${reorderSource}\n${tabItemSource}`, /layout=\{isDragged \? false : 'position'\}|tabOrderKey/)
+  assert.doesNotMatch(tabMarkupSource, /aria-label="Clear terminal"|aria-label="Stop terminal"|Trash2/)
   assert.match(dockSource, /onSnapshotChange: handleTerminalSnapshotChange/)
   assert.match(dockSource, /publishTerminalTabCommandRunning\([\s\S]*browserTabId[\s\S]*Object\.values\(commandRunningByInstanceIdRef\.current\)\.some\(Boolean\)/)
   assert.match(dockSource, /registerTerminalTabCommandInterruptHandler\(browserTabId/)
