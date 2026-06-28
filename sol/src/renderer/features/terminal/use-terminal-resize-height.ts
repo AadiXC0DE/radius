@@ -11,11 +11,15 @@ import {
 interface UseTerminalResizeHeightOptions {
   height: number
   onHeightChange: (height: number) => void
+  onResizeEnd?: () => void
+  onResizeStart?: () => void
 }
 
 export function useTerminalResizeHeight({
   height,
   onHeightChange,
+  onResizeEnd,
+  onResizeStart,
 }: UseTerminalResizeHeightOptions) {
   const clampTerminalHeight = React.useCallback((nextHeight: number) => (
     Math.min(Math.max(nextHeight, MIN_TERMINAL_HEIGHT_PX), MAX_TERMINAL_HEIGHT_PX)
@@ -31,6 +35,8 @@ export function useTerminalResizeHeight({
     direction: 'inverted',
     getCurrentValue: () => height,
     onChange: handleTerminalHeightChange,
+    onDragEnd: onResizeEnd,
+    onDragStart: onResizeStart,
     clamp: clampTerminalHeight,
   })
 }

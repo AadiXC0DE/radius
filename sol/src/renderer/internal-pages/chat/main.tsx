@@ -479,6 +479,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const [dismissedErrorMessage, setDismissedErrorMessage] = React.useState<string | null>(null)
   const [profileColorHex, setProfileColorHex] = React.useState(DEFAULT_INTERNAL_CHAT_ACCENT)
   const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
+  const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const [terminalHeightPx, setTerminalHeightPx] = React.useState(INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
   const [defaultBrowserPromptState, setDefaultBrowserPromptState] =
     React.useState<DefaultBrowserPromptState>('visible')
@@ -535,6 +536,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const closeTerminalAndFocusChatInput = React.useCallback(() => {
     setIsTerminalOpen(false)
+    setIsTerminalResizing(false)
     focusChatInput()
   }, [focusChatInput])
 
@@ -547,6 +549,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         editor?.commands?.blur?.()
         window.getSelection()?.removeAllRanges()
       } else {
+        setIsTerminalResizing(false)
         focusChatInput()
       }
       return next
@@ -644,6 +647,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       setQueuedMessages([])
       setDraft('')
       setIsTerminalOpen(false)
+      setIsTerminalResizing(false)
       setTerminalHeightPx(INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
       setDismissedErrorMessage(null)
       draftHydratedRef.current = false
@@ -655,6 +659,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     setQueuedMessages(queuedMessagesFromPersisted(stored?.composer.queuedMessages ?? []))
     setDraft(storedDraft)
     setIsTerminalOpen(stored?.ui.terminalOpen ?? false)
+    setIsTerminalResizing(false)
     setTerminalHeightPx(stored?.ui.terminalHeightPx ?? INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
     setDismissedErrorMessage(stored?.ui.dismissedErrorMessage ?? null)
     draftHydratedRef.current = Boolean(storedDraft)
@@ -1396,7 +1401,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     updateDraft('')
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
-  }, [attachments, getMentionContexts, isStreaming, queuedMessages.length, resolvedChatId, updateDraft])
+  }, [attachments, getMentionContexts, updateDraft])
 
   const steerContent = React.useCallback(async (content: { text: string; html: string }) => {
     const trimmed = content.text.trim()
@@ -1470,7 +1475,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     isStreaming,
     postChatCommand,
     queueContent,
-    queuedMessages.length,
     resolvedChatId,
     runtime.provider,
     runtime.model,
@@ -1755,7 +1759,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       queuedMessages,
       resolvedChatId,
       submitContent,
-      surfaceAgentRuns.length,
       updateDraft,
     ],
   )
@@ -2140,6 +2143,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         presentation: 'fullscreen',
         bottomDockHeight: shouldReserveTerminalDockSpace ? terminalHeightPx : 0,
         bottomDockOpen: shouldReserveTerminalDockSpace,
+        bottomDockResizing: shouldReserveTerminalDockSpace && isTerminalResizing,
         bottomDock: canRenderTerminalDock ? (
           <ProjectTerminalDock
             ref={terminalDockRef}
@@ -2150,6 +2154,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             isOpen={isTerminalOpen}
             onClose={closeTerminalAndFocusChatInput}
             onHeightChange={setTerminalHeightPx}
+            onResizeStateChange={setIsTerminalResizing}
             onOpenTerminalInSplit={(terminalInstanceId, options) => {
               sendChatSurfaceOpenUrlInSplit(
                 post,

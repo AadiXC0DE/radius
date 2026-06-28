@@ -474,6 +474,7 @@ export function ChatSurfaceCore({
         presentation={controller.presentation}
         bottomDockHeight={controller.bottomDockHeight}
         bottomDockOpen={controller.bottomDockOpen}
+        bottomDockResizing={controller.bottomDockResizing}
         bottomDock={controller.bottomDock}
         compactInputGap={controller.compactInputGap}
         messagesContent={controller.messagesContent}
@@ -504,6 +505,7 @@ export interface ChatSurfaceController {
   presentation: 'default' | 'fullscreen'
   bottomDockHeight: number
   bottomDockOpen: boolean
+  bottomDockResizing: boolean
   bottomDock: React.ReactNode
   compactInputGap: boolean
   messagesContent: React.ReactNode
@@ -585,6 +587,7 @@ function ShellChatSurfaceControllerHost({
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
+  const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
   const focusChatInput = React.useCallback(() => {
     const focusInput = () => {
@@ -757,6 +760,10 @@ function ShellChatSurfaceControllerHost({
     () => buildChatSurfaceLayoutStyle(chatSurfaceStyle, { isDockedSideChat }),
     [chatSurfaceStyle, isDockedSideChat],
   )
+  const handleTerminalClosed = React.useCallback(() => {
+    setIsTerminalResizing(false)
+    focusChatInput()
+  }, [focusChatInput])
   const {
     closeTerminal,
     isTerminalOpen,
@@ -766,10 +773,14 @@ function ShellChatSurfaceControllerHost({
     activeBrowserTabId: activeConversation.browserTabId,
     conversationId: activeConversation.conversation.id,
     isFullscreen,
-    onTerminalClosed: focusChatInput,
+    onTerminalClosed: handleTerminalClosed,
     projectPath: chatContext.identity.projectPath,
     scopeId: activeConversation.scopeId,
   })
+  const handleCloseTerminal = React.useCallback(() => {
+    setIsTerminalResizing(false)
+    closeTerminal()
+  }, [closeTerminal])
   const { splitTabWithUrl } = useTabs()
   const reviewDiffTarget = React.useMemo(() => resolveChatReviewDiffTarget({
     identity: {
@@ -1039,6 +1050,7 @@ function ShellChatSurfaceControllerHost({
         presentation: layoutPresentation,
         bottomDockHeight: isTerminalOpen ? terminalHeightPx : 0,
         bottomDockOpen: isTerminalOpen,
+        bottomDockResizing: isTerminalOpen && isTerminalResizing,
         bottomDock: (
           <ProjectTerminalDock
             allowHomeDirectory
@@ -1046,9 +1058,10 @@ function ShellChatSurfaceControllerHost({
             conversationId={activeConversation.conversation.id}
             height={terminalHeightPx}
             isOpen={isTerminalOpen}
-            onClose={closeTerminal}
+            onClose={handleCloseTerminal}
             onHeightChange={setTerminalHeightPx}
             onOpenTerminalInSplit={handleOpenTerminalInSplit}
+            onResizeStateChange={setIsTerminalResizing}
             projectLabel={chatContext.identity.projectLabel ?? (chatContext.identity.projectPath ? undefined : 'Home')}
             projectPath={chatContext.identity.projectPath}
             scopeId={activeConversation.scopeId}
@@ -1519,15 +1532,11 @@ function ShellChatComposerControllerHost({
       clearCurrentTabPageAttachments()
     },
     [
-      activeConversation.conversation.id,
       clearAttachments,
       clearCurrentTabPageAttachments,
       commitInput,
       editorRef,
-      isStreaming,
       prepareSendWithContent,
-      queuedMessages.length,
-      surfaceId,
     ],
   )
 
@@ -1542,14 +1551,10 @@ function ShellChatComposerControllerHost({
       return handleSteerWithContent(content)
     },
     [
-      activeConversation.conversation.id,
       canSteerActiveTurn,
       handleQueueWithContent,
       handleSteerWithContent,
       isStreaming,
-      queuedMessages.length,
-      session.agentRuns.length,
-      surfaceId,
     ],
   )
 
@@ -1675,14 +1680,11 @@ function ShellChatComposerControllerHost({
         })
     },
     [
-      activeConversation.conversation.id,
       canSteerActiveTurn,
       handleSendPrepared,
       handleSteerPrepared,
       isStreaming,
       queuedMessages,
-      session.agentRuns.length,
-      surfaceId,
     ],
   )
 
