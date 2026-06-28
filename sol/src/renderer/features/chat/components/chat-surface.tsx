@@ -298,6 +298,13 @@ export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermi
 
 const BACKGROUND_CHAT_RENDER_WINDOW_TURNS = 8
 const BACKGROUND_CHAT_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem'
+// Foreground (visible) chats also cap how many turn groups are mounted at once.
+// A long transcript otherwise mounts every turn's DOM/markdown/tool payloads,
+// which drives the renderer's V8 pointer-compression cage to exhaustion and
+// crashes the window. Older turns stay reachable via a "show earlier" control
+// (lazy-load) and remain on disk in the session JSONL.
+const FOREGROUND_CHAT_RENDER_WINDOW_TURNS = 30
+const FOREGROUND_CHAT_SHOW_EARLIER_BATCH_TURNS = 20
 const VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS = 12
 const VISIBLE_CHAT_DEFERRED_AGENT_BATCH_SIZE = 4
 const VISIBLE_CHAT_DEFERRED_AGENT_BATCH_DELAY_MS = 80
@@ -591,6 +598,12 @@ function ShellChatSurfaceControllerHost({
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
+  // How many extra earlier turns the user has chosen to reveal beyond the
+  // foreground render window. Reset whenever the active conversation changes.
+  const [revealedEarlierTurns, setRevealedEarlierTurns] = React.useState(0)
+  React.useEffect(() => {
+    setRevealedEarlierTurns(0)
+  }, [activeConversation.conversation.id])
   const focusChatInput = React.useCallback(() => {
     const focusInput = () => {
       ;(editorRef.current as BrowserShellRichEditorHandle | null)?.commands?.focus?.('end')
@@ -980,12 +993,28 @@ function ShellChatSurfaceControllerHost({
     previousReviewSurfaceDebugKeyRef.current = key
     debugChatReviewDiff('surface:review-state', state)
   })
-  const transcriptRenderWindow = !isDocumentVisible && displayedUserMessageEntries.length > BACKGROUND_CHAT_RENDER_WINDOW_TURNS
-    ? {
-        maxTurnGroups: BACKGROUND_CHAT_RENDER_WINDOW_TURNS,
-        label: `${displayedUserMessageEntries.length - BACKGROUND_CHAT_RENDER_WINDOW_TURNS} older turns not mounted while this chat is in the background.`,
-      }
-    : undefined
+  const transcriptRenderWindow = ((): { maxTurnGroups: number; label?: string; onShowEarlier?: () => void } | undefined => {
+    const total = displayedUserMessageEntries.length
+    if (!isDocumentVisible) {
+      // Background chats keep their tight window (cheap + already proven).
+      return total > BACKGROUND_CHAT_RENDER_WINDOW_TURNS
+        ? {
+            maxTurnGroups: BACKGROUND_CHAT_RENDER_WINDOW_TURNS,
+            label: `${total - BACKGROUND_CHAT_RENDER_WINDOW_TURNS} older turns not mounted while this chat is in the background.`,
+          }
+        : undefined
+    }
+    // Foreground chats cap mounted turns to bound DOM/V8 memory; older turns are
+    // revealed on demand (lazy-load) and never lost (full history stays on disk).
+    const foregroundWindow = FOREGROUND_CHAT_RENDER_WINDOW_TURNS + revealedEarlierTurns
+    if (total <= foregroundWindow) return undefined
+    const hidden = total - foregroundWindow
+    return {
+      maxTurnGroups: foregroundWindow,
+      label: `Show ${hidden} earlier ${hidden === 1 ? 'turn' : 'turns'}`,
+      onShowEarlier: () => setRevealedEarlierTurns((value) => value + FOREGROUND_CHAT_SHOW_EARLIER_BATCH_TURNS),
+    }
+  })()
   const deferHistoricalAgentContent = isDocumentVisible && displayedUserMessageEntries.length > VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS
     ? {
         initialTailTurnGroups: VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS,

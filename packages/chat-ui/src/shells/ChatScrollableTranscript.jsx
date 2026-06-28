@@ -877,19 +877,96 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
           </AnimatePresence>))}
     </div>);
 };
+// Distance (px) outside the viewport within which an agent item stays mounted.
+// Generous so normal scrolling never reveals a culled placeholder, while a
+// single very long turn (hundreds of assistant/tool items — the byte-heavy,
+// turn-light crash profile) still unmounts the items the user has scrolled far
+// past, freeing their DOM/V8 footprint.
+const AGENT_ITEM_CULL_ROOT_MARGIN_PX = 1200;
+// Below this measured height culling is not worth the remount churn.
+const AGENT_ITEM_CULL_MIN_HEIGHT_PX = 24;
+/**
+ * Item-level off-screen culling.
+ *
+ * `content-visibility` (turn-group level) skips layout/paint for off-screen
+ * turns but keeps their DOM and retained JS allocations resident. A single turn
+ * with hundreds of items is one on-screen turn group, so that mechanism never
+ * helps it. This hook unmounts an individual item once it scrolls far past the
+ * viewport, replacing it with a fixed-height spacer, and remounts it when the
+ * user scrolls back — true item-level virtualization.
+ *
+ * It only culls an item *after* it has been measured while on-screen, so the
+ * reserved height is always exact and remounting never shifts the scroll
+ * position. Items that have never been on-screen (and the live last item) are
+ * left mounted.
+ */
+function useAgentItemOffscreenCulling(isLast) {
+    const ref = React.useRef(null);
+    const measuredHeightRef = React.useRef(0);
+    const [isMounted, setIsMounted] = React.useState(true);
+    const [culledHeight, setCulledHeight] = React.useState(null);
+    // Measure the rendered height while mounted so we can reserve it on cull.
+    React.useLayoutEffect(() => {
+        if (!isMounted)
+            return undefined;
+        const element = ref.current;
+        if (!element)
+            return undefined;
+        const measure = () => {
+            const height = element.offsetHeight;
+            if (height > 0)
+                measuredHeightRef.current = height;
+        };
+        measure();
+        if (typeof ResizeObserver === 'undefined')
+            return undefined;
+        const resizeObserver = new ResizeObserver(measure);
+        resizeObserver.observe(element);
+        return () => resizeObserver.disconnect();
+    }, [isMounted]);
+    // The live last item is always changing and on-screen; never cull it.
+    React.useEffect(() => {
+        if (isLast) {
+            setIsMounted(true);
+            return undefined;
+        }
+        const element = ref.current;
+        if (!element || typeof IntersectionObserver === 'undefined')
+            return undefined;
+        const observer = new IntersectionObserver((entries) => {
+            for (const entry of entries) {
+                if (entry.isIntersecting) {
+                    setIsMounted(true);
+                }
+                else if (measuredHeightRef.current >= AGENT_ITEM_CULL_MIN_HEIGHT_PX) {
+                    setCulledHeight(measuredHeightRef.current);
+                    setIsMounted(false);
+                }
+            }
+        }, {
+            rootMargin: `${AGENT_ITEM_CULL_ROOT_MARGIN_PX}px 0px ${AGENT_ITEM_CULL_ROOT_MARGIN_PX}px 0px`,
+        });
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, [isLast]);
+    return { ref, isMounted, culledHeight };
+}
 const AgentItemContentShell = React.memo(function AgentItemContentShell({ agentItem, isLast, visualStyle, dimmedClasses, dimmedStyle, renderAgentItem, }) {
-    const rendered = renderAgentItem(agentItem, isLast);
-    if (!rendered)
+    const { ref, isMounted, culledHeight } = useAgentItemOffscreenCulling(isLast);
+    const rendered = isMounted ? renderAgentItem(agentItem, isLast) : null;
+    // Only bail out (render nothing) when mounted and there is genuinely nothing
+    // to show. While culled we always render the height-reserving spacer.
+    if (isMounted && !rendered)
         return null;
-    return (<div className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 
+    return (<div ref={ref} data-chat-agent-item-culled={isMounted ? undefined : 'true'} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 
         // Uniform vertical rhythm for every work item: bottom-only padding so
         // the gap between any two items (paired with the container's space-y-1)
         // is consistent. Block events previously used symmetric py-1.5, which
         // left a visibly larger gap after a collapsed tool row than after text.
-        'pb-1', dimmedClasses)} style={dimmedStyle}>
-      <AgentEventPayloadWrapper item={agentItem}>
-        {rendered}
-      </AgentEventPayloadWrapper>
+        'pb-1', dimmedClasses)} style={isMounted ? dimmedStyle : { ...dimmedStyle, height: culledHeight ?? undefined }}>
+      {isMounted ? (<AgentEventPayloadWrapper item={agentItem}>
+          {rendered}
+        </AgentEventPayloadWrapper>) : null}
     </div>);
 });
 function AgentContentPlaceholder({ kind, visualStyle, minHeight, }) {
@@ -2049,7 +2126,9 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                           <div className={clsx(renderWindowSpacerHeight > 0 && 'absolute left-0 right-0 top-0', renderWindowSpacerHeight > 0
                     ? (visualStyle === 'inline-start' ? 'px-2 py-3' : 'px-2 py-2')
                     : undefined)}>
-                            {renderWindow?.label ?? `${hiddenTurnGroupCount} older turns not mounted while this chat is in the background.`}
+                            {renderWindow?.onShowEarlier ? (<button type="button" onClick={renderWindow.onShowEarlier} className="cursor-pointer text-(--browser-chrome-icon) underline-offset-2 hover:text-(--chat-message-text) hover:underline">
+                                {renderWindow.label ?? `Show ${hiddenTurnGroupCount} earlier turns`}
+                              </button>) : (renderWindow?.label ?? `${hiddenTurnGroupCount} older turns not mounted while this chat is in the background.`)}
                           </div>
                         </div>) : null}
                       {renderedTurnGroups.map((group, renderedIndex) => {
