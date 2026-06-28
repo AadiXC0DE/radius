@@ -44,8 +44,9 @@ import { useFaviconStreamingTransition } from '@renderer/features/chat/host/hook
 import { usePendingSeedDispatch } from '@renderer/features/chat/host/hooks/use-pending-seed-dispatch'
 import { useUserMessageAdapters } from '@renderer/features/chat/host/hooks/use-user-message-adapters'
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
+import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import { type BrowserShellMentionTab } from '@renderer/features/chat/input/browser-shell-mention-tabs'
-import { browserShellSkillSuggestionPluginKey } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
+import { isBrowserShellSkillSuggestionSendBlocked } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
 import { browserTabMentionPluginKey } from '@renderer/features/chat/input/browser-shell-tab-mention-suggestion'
 import {
   chatModeOptionsForProvider,
@@ -141,6 +142,7 @@ function clearSubmittedComposerEditorContent(
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>,
 ): void {
   const editor = editorRef.current as BrowserShellRichEditorHandle | null
+  exitBrowserShellComposerSuggestions(editor)
   editor?.commands?.setContent?.('', { emitUpdate: false })
 }
 
@@ -1868,6 +1870,10 @@ function ShellChatComposerControllerHost({
     },
     [editorRef],
   )
+  const handleComposerBlur = React.useCallback(() => {
+    exitBrowserShellComposerSuggestions(editorRef.current)
+    flushInput()
+  }, [editorRef, flushInput])
   const editorFeature = React.useMemo(
     () => ({
       htmlValue: inputHtmlValue,
@@ -1884,14 +1890,13 @@ function ShellChatComposerControllerHost({
         if (!editor?.state) return false
         const mentionState = browserTabMentionPluginKey.getState(editor.state)
         if (mentionState?.active === true) return true
-        const skillSuggestionState = browserShellSkillSuggestionPluginKey.getState(editor.state)
-        return skillSuggestionState?.active === true
+        return isBrowserShellSkillSuggestionSendBlocked(editor)
       },
-      onBlur: flushInput,
+      onBlur: handleComposerBlur,
     }),
     [
       chatContext.identity.cwdPath,
-      flushInput,
+      handleComposerBlur,
       handleEditorReady,
       handleQueueWithContent,
       handleSendWithContent,

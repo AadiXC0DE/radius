@@ -13,7 +13,11 @@ import {
   type BrowserShellMentionTab,
   type BrowserShellVisibleSyntheticMention,
 } from './browser-shell-mention-tabs'
-import type { SuggestionProps } from './browser-shell-suggestion-utils'
+import {
+  getSuggestionPluginState,
+  isCurrentSuggestionState,
+  type SuggestionProps,
+} from './browser-shell-suggestion-utils'
 import {
   BrowserShellSuggestionMenu,
   type BrowserShellSuggestionMenuRef,
@@ -160,6 +164,12 @@ export function createBrowserTabMentionSuggestion(
       }
 
       const showMenu = (props: SuggestionProps<BrowserTabMentionItem>) => {
+        const suggestionState = getSuggestionPluginState(props, browserTabMentionPluginKey)
+        if (!isCurrentSuggestionState(props, suggestionState)) {
+          if (suggestionState?.active !== true) destroyComponent()
+          return
+        }
+
         onMentionTabPreviewChange(previewTabIdForMentionItem(props.items[0]))
         if (!component) {
           component = new ReactRenderer(BrowserTabMentionList, {

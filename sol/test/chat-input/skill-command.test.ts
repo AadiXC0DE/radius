@@ -130,7 +130,9 @@ test('browser-shell skill menu preserves the last hovered selection after mouse 
     'src/renderer/features/chat/input/browser-shell-suggestion-menu.tsx',
   )
 
-  assert.match(suggestionMenuSource, /onMouseEnter=\{\(\) => setSelectedIndex\(index\)\}/)
+  assert.match(suggestionMenuSource, /onMouseEnter=\{\(\) => \{/)
+  assert.match(suggestionMenuSource, /setSelectedIndex\(index\)/)
+  assert.match(suggestionMenuSource, /emitSelectedItemChange\(index\)/)
   assert.doesNotMatch(suggestionMenuSource, /onMouseLeave=\{\(\) => setSelectedIndex\(0\)\}/)
 })
 
@@ -144,4 +146,75 @@ test('browser-shell suggestion menu routes Tab through the TipTap suggestion lif
   assert.doesNotMatch(suggestionMenuSource, /document\.addEventListener\('keydown'/)
   assert.doesNotMatch(suggestionMenuSource, /document\.removeEventListener\('keydown'/)
   assert.match(suggestionMenuSource, /onKeyDown: \(\{ event \}: \{ event: KeyboardEvent \}\) => handleMenuKeyDown\(event\)/)
+})
+
+test('browser-shell suggestion portals ignore stale TipTap render callbacks', () => {
+  const suggestionUtilsSource = readSolSource(
+    'src/renderer/features/chat/input/browser-shell-suggestion-utils.ts',
+  )
+  const skillSuggestionSource = readSolSource(
+    'src/renderer/features/chat/input/browser-shell-skill-suggestion.tsx',
+  )
+  const tabMentionSource = readSolSource(
+    'src/renderer/features/chat/input/browser-shell-tab-mention-suggestion.tsx',
+  )
+
+  assert.match(suggestionUtilsSource, /export function getSuggestionPluginState/)
+  assert.match(suggestionUtilsSource, /export function isCurrentSuggestionState/)
+  assert.match(skillSuggestionSource, /getSuggestionPluginState\(props, browserShellSkillSuggestionPluginKey\)/)
+  assert.match(tabMentionSource, /getSuggestionPluginState\(props, browserTabMentionPluginKey\)/)
+
+  const skillGuardIndex = skillSuggestionSource.indexOf('if (!isCurrentSuggestionState(props, suggestionState))')
+  const skillAppendIndex = skillSuggestionSource.indexOf('document.body.appendChild(component.element)')
+  const tabGuardIndex = tabMentionSource.indexOf('if (!isCurrentSuggestionState(props, suggestionState))')
+  const tabAppendIndex = tabMentionSource.indexOf('document.body.appendChild(component.element)')
+
+  assert.ok(skillGuardIndex >= 0 && skillAppendIndex > skillGuardIndex)
+  assert.ok(tabGuardIndex >= 0 && tabAppendIndex > tabGuardIndex)
+})
+
+test('browser-shell empty skill suggestions can submit as literal text', () => {
+  const skillSuggestionSource = readSolSource(
+    'src/renderer/features/chat/input/browser-shell-skill-suggestion.tsx',
+  )
+  const chatSurfaceSource = readSolSource(
+    'src/renderer/features/chat/components/chat-surface.tsx',
+  )
+  const internalChatSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+  const newtabSource = readSolSource('src/renderer/internal-pages/newtab/NewTab.tsx')
+
+  assert.match(skillSuggestionSource, /export function isBrowserShellSkillSuggestionSendBlocked/)
+  assert.match(skillSuggestionSource, /return itemsSnapshot\.itemCount > 0/)
+  assert.match(skillSuggestionSource, /recordSkillSuggestionItems\(editor, query, items\.length\)/)
+  assert.match(skillSuggestionSource, /recordSkillSuggestionItems\(props\.editor, props\.query, props\.items\.length\)/)
+  assert.match(chatSurfaceSource, /return isBrowserShellSkillSuggestionSendBlocked\(editor\)/)
+  assert.match(internalChatSource, /return isBrowserShellSkillSuggestionSendBlocked\(editor\)/)
+  assert.match(newtabSource, /isBrowserShellSkillSuggestionSendBlocked\(inputRef\.current\)/)
+})
+
+test('browser-shell composer lifecycle explicitly exits body-level suggestions', () => {
+  const exitHelperSource = readSolSource(
+    'src/renderer/features/chat/input/browser-shell-editor-suggestions.ts',
+  )
+  const chatSurfaceSource = readSolSource(
+    'src/renderer/features/chat/components/chat-surface.tsx',
+  )
+  const internalChatSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
+  const newtabSource = readSolSource('src/renderer/internal-pages/newtab/NewTab.tsx')
+
+  assert.match(exitHelperSource, /exitSuggestion\(view, browserShellSkillSuggestionPluginKey\)/)
+  assert.match(exitHelperSource, /exitSuggestion\(view, browserTabMentionPluginKey\)/)
+
+  const chatSurfaceClearIndex = chatSurfaceSource.indexOf('exitBrowserShellComposerSuggestions(editor)')
+  const chatSurfaceSetContentIndex = chatSurfaceSource.indexOf("setContent?.('', { emitUpdate: false })")
+  const internalChatClearIndex = internalChatSource.indexOf('exitBrowserShellComposerSuggestions(richEditor)')
+  const internalChatSetContentIndex = internalChatSource.indexOf("setContent?.('', { emitUpdate: false })")
+
+  assert.ok(chatSurfaceClearIndex >= 0 && chatSurfaceSetContentIndex > chatSurfaceClearIndex)
+  assert.ok(internalChatClearIndex >= 0 && internalChatSetContentIndex > internalChatClearIndex)
+  assert.match(chatSurfaceSource, /onBlur: handleComposerBlur/)
+  assert.match(internalChatSource, /onBlur: handleComposerBlur/)
+  assert.match(newtabSource, /exitBrowserShellComposerSuggestions\(editor\)/)
+  assert.match(newtabSource, /onBlur=\{handleEditorBlur\}/)
+  assert.doesNotMatch(newtabSource, /document\.addEventListener\('visibilitychange', exitSuggestionsIfHidden\)/)
 })

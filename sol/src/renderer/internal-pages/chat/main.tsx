@@ -104,8 +104,9 @@ import {
   partitionMentionContexts,
 } from '@renderer/features/chat/input/browser-shell-mention-context'
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
+import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import type { BrowserShellMentionTab } from '@renderer/features/chat/input/browser-shell-mention-tabs'
-import { browserShellSkillSuggestionPluginKey } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
+import { isBrowserShellSkillSuggestionSendBlocked } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
 import { browserTabMentionPluginKey } from '@renderer/features/chat/input/browser-shell-tab-mention-suggestion'
 import {
   chatModeOptionsForProvider,
@@ -435,6 +436,7 @@ function isChatPageForegroundForTranscript(
 
 function clearEditorContent(editor: BrowserShellChatEditorHandle | null): void {
   const richEditor = editor as BrowserShellRichEditorHandle | null
+  exitBrowserShellComposerSuggestions(richEditor)
   richEditor?.commands?.setContent?.('', { emitUpdate: false })
 }
 
@@ -1585,6 +1587,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     focusChatInput()
   }, [focusChatInput, isTerminalOpen])
 
+  const handleComposerBlur = React.useCallback(() => {
+    exitBrowserShellComposerSuggestions(editorRef.current)
+  }, [])
+
   const handleModelChange = React.useCallback((nextModel: string) => {
     if (!resolvedChatId) return
     postChatCommand({
@@ -1725,14 +1731,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         if (!editor?.state) return false
         const mentionState = browserTabMentionPluginKey.getState(editor.state)
         if (mentionState?.active === true) return true
-        const skillSuggestionState = browserShellSkillSuggestionPluginKey.getState(editor.state)
-        return skillSuggestionState?.active === true
+        return isBrowserShellSkillSuggestionSendBlocked(editor)
       },
+      onBlur: handleComposerBlur,
     }),
     [
       context?.identity.cwdPath,
       attachments.addPastedText,
       capabilities.images,
+      handleComposerBlur,
       handleEditorReady,
       inputExtensions,
       queueContent,

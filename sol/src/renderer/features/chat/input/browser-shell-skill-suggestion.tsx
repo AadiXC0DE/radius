@@ -8,7 +8,11 @@ import type { CommandSuggestionItem } from '@inspector/chat-ui/composer'
 import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
 
 import { buildSkillMentionContent } from './browser-shell-skill-command'
-import type { SuggestionProps } from './browser-shell-suggestion-utils'
+import {
+  getSuggestionPluginState,
+  isCurrentSuggestionState,
+  type SuggestionProps,
+} from './browser-shell-suggestion-utils'
 import {
   BrowserShellSuggestionMenu,
   type BrowserShellSuggestionMenuRef,
@@ -25,6 +29,52 @@ import {
  * runs, submitting just `/` instead of inserting the highlighted skill.
  */
 export const browserShellSkillSuggestionPluginKey = new PluginKey('browserShellSkillSuggestion')
+
+type BrowserShellSkillSuggestionEditor = {
+  state?: Parameters<typeof browserShellSkillSuggestionPluginKey.getState>[0]
+}
+
+type BrowserShellSkillSuggestionItemsSnapshot = {
+  query: string
+  itemCount: number
+}
+
+const skillSuggestionItemsByEditor = new WeakMap<object, BrowserShellSkillSuggestionItemsSnapshot>()
+
+function normalizeSkillSuggestionQuery(query: string | null | undefined): string {
+  return query ?? ''
+}
+
+function recordSkillSuggestionItems(
+  editor: object | null | undefined,
+  query: string | null | undefined,
+  itemCount: number,
+): void {
+  if (!editor) return
+  skillSuggestionItemsByEditor.set(editor, {
+    query: normalizeSkillSuggestionQuery(query),
+    itemCount,
+  })
+}
+
+export function isBrowserShellSkillSuggestionSendBlocked(editor: unknown): boolean {
+  if (!editor || typeof editor !== 'object') return false
+  const editorHandle = editor as BrowserShellSkillSuggestionEditor
+  if (!editorHandle.state) return false
+
+  const state = browserShellSkillSuggestionPluginKey.getState(editorHandle.state)
+  if (state?.active !== true) return false
+
+  const itemsSnapshot = skillSuggestionItemsByEditor.get(editor)
+  if (itemsSnapshot?.query === normalizeSkillSuggestionQuery(state.query)) {
+    return itemsSnapshot.itemCount > 0
+  }
+
+  // While the async item load is still in flight, preserve the existing
+  // behavior: Enter should wait for the suggestion plugin rather than submit
+  // a stray `/` before the user has seen whether selectable skills exist.
+  return true
+}
 
 function skillSuggestionMenuRow(item: CommandSuggestionItem): BrowserShellSuggestionMenuRow {
   const Icon = item.icon ?? Cuboid
@@ -121,8 +171,10 @@ export function createSkillSlashCommandSuggestion(loadItems: LoadSkillSuggestion
         ])
         .run()
     },
-    items: async ({ query }: { query?: string }): Promise<CommandSuggestionItem[]> => {
-      return loadItems(query ?? '')
+    items: async ({ editor, query }: { editor?: Editor; query?: string }): Promise<CommandSuggestionItem[]> => {
+      const items = await loadItems(query ?? '')
+      recordSkillSuggestionItems(editor, query, items.length)
+      return items
     },
     render: () => {
       let component: ReactRenderer | null = null
@@ -139,6 +191,13 @@ export function createSkillSlashCommandSuggestion(loadItems: LoadSkillSuggestion
       }
 
       const showMenu = (props: SuggestionProps<CommandSuggestionItem>) => {
+        const suggestionState = getSuggestionPluginState(props, browserShellSkillSuggestionPluginKey)
+        if (!isCurrentSuggestionState(props, suggestionState)) {
+          if (suggestionState?.active !== true) destroyComponent()
+          return
+        }
+        recordSkillSuggestionItems(props.editor, props.query, props.items.length)
+
         if (!component) {
           component = new ReactRenderer(SkillCommandList, {
             props: { ...props, ref: setListRef },
