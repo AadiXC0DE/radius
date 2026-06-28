@@ -74,6 +74,13 @@ test('browser harness cursor coordinator scopes moves by explicit target id and 
   assert.match(coordinator, /pending\.rendererWebContentsId !== event\.sender\.id/)
   assert.match(coordinator, /makeInvisibleAck\(move, 'ack-timeout'\)/)
   assert.match(coordinator, /bridge\.moveCursor\(promptId, sourceWindow\.getNativeWindowHandle\(\)/)
+  // cleanupWindow must skip turns whose webContents was already destroyed (e.g. on app
+  // quit) before calling BrowserWindow.fromWebContents, which otherwise throws
+  // "Object has been destroyed" as an uncaught exception on shutdown.
+  assert.match(
+    coordinator,
+    /const cleanupWindow = [\s\S]*?if \(turn\.webContents\.isDestroyed\(\)\) continue[\s\S]*?BrowserWindow\.fromWebContents\(turn\.webContents\)/,
+  )
 
   assert.match(chatTurnService, /registerBrowserHarnessCursorTurn\(controlLease, webContents\)/)
   assert.match(chatTurnService, /hideBrowserHarnessCursorForLease\(active\.controlLease\)/)

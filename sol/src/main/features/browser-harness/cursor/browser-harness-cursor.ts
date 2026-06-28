@@ -285,6 +285,11 @@ export function registerBrowserHarnessCursorHandlers(): void {
 
   const cleanupWindow = (window: BrowserWindow): void => {
     for (const turn of turnsByTurnId.values()) {
+      // The window 'closed' event can fire during app quit after the turn's
+      // webContents has already been destroyed. Calling BrowserWindow.fromWebContents
+      // on a destroyed webContents throws "Object has been destroyed", which surfaces
+      // as an uncaught exception dialog on shutdown. Guard like every other access here.
+      if (turn.webContents.isDestroyed()) continue
       if (BrowserWindow.fromWebContents(turn.webContents)?.id !== window.id) continue
       rejectPendingForTurn(turn, 'window-closed')
     }
