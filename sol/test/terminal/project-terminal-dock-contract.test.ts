@@ -481,6 +481,7 @@ test('project terminal split transfers the whole dock into the split tab', async
 test('project terminal tabs keep compact chrome and drag behavior', async () => {
   const dockSource = await readFile(dockPath, 'utf8')
   const headerSource = await readFile(tabsHeaderPath, 'utf8')
+  const terminalCss = await readFile(terminalCssPath, 'utf8')
   const reorderSource = await readFile(reorderHookPath, 'utf8')
   const xtermSource = await readFile(xtermViewsPath, 'utf8')
 
@@ -493,16 +494,79 @@ test('project terminal tabs keep compact chrome and drag behavior', async () => 
     'terminal tab surfaces should be rounded rectangles, not pills',
   )
   assert.match(headerSource, /cursor-default select-none/)
-  assert.match(headerSource, /SquareTerminal className="[^"]*text-current[\s\S]*text-\[12px\][^"]*text-current/)
+  assert.match(
+    headerSource,
+    /project-terminal-tab group relative flex h-7 w-fit max-w-\[280px\][^`]*overflow-hidden[^`]*pl-2 pr-2\.5/,
+    'terminal tabs should keep their original compact right padding',
+  )
+  assert.doesNotMatch(
+    headerSource,
+    /project-terminal-tab group relative flex h-7[^`]*pr-7/,
+    'terminal tabs should not permanently reserve close-button width because that stretches the tab bar',
+  )
+  assert.match(headerSource, /SquareTerminal className="size-3\.5 shrink-0 text-current" \/>[\s\S]*project-terminal-tab__title[\s\S]*text-\[12px\][^"]*text-current/)
   assert.doesNotMatch(headerSource, /rounded-full border border-neutral-200/)
   assert.match(headerSource, /<header className="[^"]*bg-white/)
   assert.doesNotMatch(headerSource, /<header className="[^"]*border-b/)
   assert.doesNotMatch(headerSource, /border-r border-neutral-200/)
   assert.doesNotMatch(headerSource, /snapshot\?\.state|Starting|Idle|text-\[10px\]/)
   assert.match(headerSource, /aria-label="Close terminal tab"/)
-  assert.match(headerSource, /group-hover:flex/)
-  assert.match(headerSource, /group-hover:hidden/)
-  assert.doesNotMatch(headerSource, /transition-opacity|group-hover:opacity-100|group-hover:opacity-0/)
+  assert.match(
+    headerSource,
+    /project-terminal-tab__title[\s\S]*<div className="project-terminal-tab__close-anchor">\s*<button[\s\S]*className="project-terminal-tab__close/,
+    'terminal tab close buttons should render in an absolute trailing anchor instead of replacing the leading terminal icon',
+  )
+  assert.doesNotMatch(
+    headerSource,
+    /Tooltip title=\{tabs\.length <= 1 \? 'Close' : 'Close terminal'\}/,
+    'terminal tab close buttons should not show a hover tooltip',
+  )
+  assert.doesNotMatch(
+    headerSource,
+    /project-terminal-tab__close[^\n]*hover:bg/,
+    'terminal tab close hover should only darken the X, not draw a square button background',
+  )
+  assert.doesNotMatch(headerSource, /group-hover:flex|group-hover:hidden/)
+  assert.match(
+    terminalCss,
+    /\.project-terminal-tab::after \{[\s\S]*top: 0;[\s\S]*right: 0;[\s\S]*bottom: 0;[\s\S]*width: 2\.75rem;[\s\S]*linear-gradient\([\s\S]*var\(--project-terminal-tab-close-surface\) 1rem,[\s\S]*var\(--project-terminal-tab-close-surface\) 100%[\s\S]*transition: opacity 120ms ease;/,
+    'terminal tab text should fade into an opaque trailing area matching the tab surface under the close button',
+  )
+  assert.match(
+    terminalCss,
+    /\.project-terminal-tab__close-anchor \{[\s\S]*position: absolute;[\s\S]*top: 0;[\s\S]*right: 0\.25rem;[\s\S]*bottom: 0;[\s\S]*display: flex;[\s\S]*align-items: center;[\s\S]*opacity: 0;[\s\S]*visibility: hidden;[\s\S]*pointer-events: none;/,
+    'terminal tab close wrapper should be vertically centered and removed from flex layout so it does not add width while hidden',
+  )
+  assert.match(
+    terminalCss,
+    /\.project-terminal-tab:hover \.project-terminal-tab__close-anchor,[\s\S]*\.project-terminal-tab:focus-within \.project-terminal-tab__close-anchor \{[\s\S]*opacity: 1;[\s\S]*visibility: visible;[\s\S]*pointer-events: auto;/,
+    'terminal tab close buttons should be revealed on the right by CSS hover/focus selectors',
+  )
+  assert.match(
+    terminalCss,
+    /\.project-terminal-tab:hover::after,[\s\S]*\.project-terminal-tab:focus-within::after \{[\s\S]*opacity: 1;/,
+    'terminal tab fade should appear with the right-side close button',
+  )
+  assert.match(
+    terminalCss,
+    /\.project-terminal-tab__close \{[\s\S]*background-color: transparent;[\s\S]*line-height: 0;[\s\S]*transition: color 120ms ease;/,
+    'terminal tab close button should be transparent so the opaque tab-surface overlay shows behind it',
+  )
+  assert.doesNotMatch(
+    terminalCss,
+    /project-terminal-tab-close-bg|project-terminal-tab-close-hover-bg|\.project-terminal-tab__close:hover \{[\s\S]*background-color/,
+    'terminal tab close hover should not draw a button square; it should only darken the X color',
+  )
+  assert.match(
+    terminalCss,
+    /\.project-terminal-tab\[data-active='true'\],[\s\S]*\.project-terminal-tab:hover,[\s\S]*\.project-terminal-tab:focus-within \{[\s\S]*--project-terminal-tab-close-surface: rgb\(245 245 245\);/,
+    'light terminal tab fade should match the active and hovered tab surface',
+  )
+  assert.match(
+    terminalCss,
+    /\.dark \.project-terminal-tab\[data-active='true'\],[\s\S]*\.dark \.project-terminal-tab:hover,[\s\S]*\.dark \.project-terminal-tab:focus-within \{[\s\S]*--project-terminal-tab-close-surface: rgb\(38 38 38\);/,
+    'dark terminal tab fade should match the active and hovered tab surface',
+  )
   assert.match(headerSource, /aria-label="New terminal"[\s\S]*onNewTerminal/)
   assert.match(headerSource, /Tooltip title="New terminal"/)
   assert.doesNotMatch(
