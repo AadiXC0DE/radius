@@ -40,7 +40,6 @@ import type {
 import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
 import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import {
-  PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
   clampPiCodexIntelligenceLevelForRuntimeModel,
   clampPiCodexSpeedForRuntimeModel,
   intelligenceOptionsForPiRuntimeModel,
@@ -48,11 +47,10 @@ import {
   speedOptionsForPiRuntimeModel,
 } from '@shared/pi/codex-models'
 import {
-  PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
-  PI_CODEX_DEFAULT_SPEED,
   isPiCodexIntelligenceLevel,
   isPiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
+import { resolveDefaultProjectBrowserShellRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { useSurfaceChatTurns } from './use-surface-chat-turns'
 import {
@@ -170,16 +168,6 @@ type ChatProjectAttachment = NewtabTabSnapshot['projectAttachment']
 type ChatPageNewtabSnapshotHandlers = {
   applyGlobalSnapshot: ReturnType<typeof useNewtabSnapshot>['applyGlobalSnapshot']
   applyTabSnapshot: ReturnType<typeof useNewtabSnapshot>['applyTabSnapshot']
-}
-
-const DEFAULT_RUNTIME: BrowserShellRuntimeSelection = {
-  provider: 'pi',
-  model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
-  intelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
-  speed: PI_CODEX_DEFAULT_SPEED,
-  agentExecutionMode: 'project',
-  chatMode: 'agent',
-  permissionMode: 'default',
 }
 
 function startComposerDropdownController(controller: ChatComposerController): ChatComposerController {
@@ -786,7 +774,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     return () => window.clearTimeout(id)
   }, [state?.exists])
 
-  const runtime = snapshot?.runtime ?? DEFAULT_RUNTIME
+  const defaultRuntime = React.useMemo(
+    () => resolveDefaultProjectBrowserShellRuntimeSelection(newtabGlobalSnapshot.defaultInferenceProvider),
+    [newtabGlobalSnapshot.defaultInferenceProvider],
+  )
+  const runtime = snapshot?.runtime ?? defaultRuntime
   const capabilities = context?.capabilities ?? {}
   const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES
   const persistedComposerImageAttachments = React.useMemo(
@@ -1396,7 +1388,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     updateDraft('')
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
-  }, [attachments, getMentionContexts, isStreaming, queuedMessages.length, resolvedChatId, updateDraft])
+  }, [attachments, getMentionContexts, updateDraft])
 
   const steerContent = React.useCallback(async (content: { text: string; html: string }) => {
     const trimmed = content.text.trim()
@@ -1470,7 +1462,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     isStreaming,
     postChatCommand,
     queueContent,
-    queuedMessages.length,
     resolvedChatId,
     runtime.provider,
     runtime.model,
@@ -1755,7 +1746,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       queuedMessages,
       resolvedChatId,
       submitContent,
-      surfaceAgentRuns.length,
       updateDraft,
     ],
   )
