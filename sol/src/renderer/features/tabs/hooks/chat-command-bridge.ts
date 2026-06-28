@@ -604,7 +604,7 @@ export function installChatCommandBridge(
     selected?: SelectedConversation,
     context?: MaybeChatContext,
     seed?: ChatPageSeedSnapshot,
-    sessionState?: Pick<StreamingSessionState<ChatMessage>, 'messages' | 'isStreaming' | 'error'>,
+    sessionState?: Pick<StreamingSessionState<ChatMessage>, 'messages' | 'isStreaming' | 'error' | 'lifecycle'>,
   ) => {
     const { conversationFaviconStatusById, getBrowserTabExtras, setConversationHoverPreviewText } = getDeps()
     const activeTab = getActiveTab()
@@ -632,6 +632,17 @@ export function installChatCommandBridge(
     const extras = getBrowserTabExtras(selected?.browserTabId ?? activeTab?.tabId ?? -1)
     const project = buildProjectSnapshot(context, extras)
     const git = buildGitSnapshot(project.projectPath)
+    // Expose the pending replacement turn index only while a send/resubmit is
+    // actively streaming (preflighting/submitted/streaming). On failure the
+    // lifecycle keeps its `activeTurnIndex` with phase 'error'; surfacing it then
+    // would make the surface prune the resting failed run (the "Failed" card).
+    const lifecyclePhase = sessionState?.lifecycle?.phase
+    const pendingActiveTurnIndex =
+      lifecyclePhase === 'preflighting' ||
+      lifecyclePhase === 'submitted' ||
+      lifecyclePhase === 'streaming'
+        ? sessionState?.lifecycle.activeTurnIndex ?? null
+        : null
     const payload: ChatPageSnapshot = {
       route: {
         chatId,
@@ -653,7 +664,7 @@ export function installChatCommandBridge(
         // fallback for older surface bundles — the surface reduces live runs
         // itself now.
         activeTurnId: solTurnSnapshot?.activeTurnId ?? null,
-        activeTurnIndex: solTurnSnapshot?.activeTurnIndex ?? null,
+        activeTurnIndex: solTurnSnapshot?.activeTurnIndex ?? pendingActiveTurnIndex,
         agentRuns: solTurnSnapshot?.agentRuns ?? [],
       },
       ...(selected || seed?.prompt

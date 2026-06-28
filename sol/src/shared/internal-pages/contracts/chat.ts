@@ -96,9 +96,10 @@ export interface ChatPageSessionSnapshot {
    */
   activeTurnId?: string | null
   /**
-   * Transcript turn index for `activeTurnId`. The internal chat surface reduces
-   * raw events locally, so it needs the same replacement boundary the host uses
-   * when a resubmit restarts from an earlier user message.
+   * Transcript turn index for `activeTurnId`, or the pending submitted turn
+   * before main has allocated a concrete turn id. The internal chat surface
+   * reduces raw events locally, so it needs this replacement boundary
+   * immediately when a resubmit restarts from an earlier user message.
    */
   activeTurnIndex?: number | null
   /**

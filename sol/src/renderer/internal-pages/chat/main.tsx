@@ -82,6 +82,8 @@ import {
   buildProviderConnectionStatus,
   buildUserMessageEntryRecords,
   canSteerActiveAgentRuns,
+  filterReplacedAgentRuns,
+  findErrorRetryUserMessageEntry,
   type UserMessageEntry,
 } from '@renderer/features/chat/components/chat-surface.helpers'
 import { useConversationSources } from '@renderer/features/chat/components/use-conversation-sources'
@@ -849,7 +851,17 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => buildFallbackAgentRuns(confirmedMessages, isStreaming),
     [confirmedMessages, isStreaming],
   )
-  const surfaceAgentRuns = liveAgentRuns.length > 0 ? liveAgentRuns : fallbackAgentRuns
+  // Drop runs a streaming resubmit has already superseded before the surface
+  // reducer prunes them, so the failed run never flashes as "Working for 1s"
+  // for the one frame between isStreaming flipping true and the prune effect.
+  const surfaceAgentRuns = filterReplacedAgentRuns(
+    liveAgentRuns.length > 0 ? liveAgentRuns : fallbackAgentRuns,
+    {
+      isStreaming,
+      activeTurnIndex: snapshot?.session?.activeTurnIndex,
+      activeTurnId: snapshot?.session?.activeTurnId,
+    },
+  )
 
   // User-message entries align to the authoritative run turns: each entry's
   // turnIndex/turnId comes from the runs (which carry the host turnId), not from
@@ -1144,6 +1156,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       resubmit?: {
         messageIndex: number
       }
+      includeComposerAttachments?: boolean
+      clearComposerOnSend?: boolean
     } = {},
   ): Promise<boolean> => {
     debugChatSend('internal-page:submit-content', {
@@ -1167,7 +1181,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const trimmed = content.text.trim()
     let liveAttachments: ChatAttachment[]
     try {
-      liveAttachments = await materializeImageAttachmentsForSend(attachments.attachments)
+      liveAttachments = options.includeComposerAttachments === false
+        ? []
+        : await materializeImageAttachmentsForSend(attachments.attachments)
     } catch (error) {
       warnChatSend('internal-page:materialize-attachments-failed', {
         message: error instanceof Error ? error.message : String(error),
@@ -1196,9 +1212,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       if (isStartSurface) {
         beginStartTransition()
       }
-      updateDraft('')
-      clearEditorContent(editorRef.current)
-      attachments.clearAttachments()
+      if (options.clearComposerOnSend !== false) {
+        updateDraft('')
+        clearEditorContent(editorRef.current)
+        attachments.clearAttachments()
+      }
       post('newtab:start-chat', {
         prompt: combinedMessage,
         runtime: {
@@ -1258,9 +1276,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         },
       ])
     }
-    updateDraft('')
-    clearEditorContent(editorRef.current)
-    attachments.clearAttachments()
+    if (options.clearComposerOnSend !== false) {
+      updateDraft('')
+      clearEditorContent(editorRef.current)
+      attachments.clearAttachments()
+    }
     requestChatTitle(combinedMessage)
     postChatCommand({
       type: 'send',
@@ -1303,6 +1323,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       resubmit?: {
         messageIndex: number
       }
+      includeComposerAttachments?: boolean
+      clearComposerOnSend?: boolean
     },
   ) => {
     void submitContent(
@@ -1310,6 +1332,39 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       options,
     )
   }, [submitContent])
+
+  const handleErrorRetry = React.useCallback(() => {
+    const retryEntry = findErrorRetryUserMessageEntry(userMessageEntries, confirmedMessages.length)
+    if (!retryEntry) {
+      setDismissedErrorMessage(null)
+      return
+    }
+
+    const message = confirmedMessages[retryEntry.messageIndex]
+    if (!message || message.role !== 'user') {
+      setDismissedErrorMessage(null)
+      return
+    }
+
+    const text = getChatMessageText(message).trim()
+    const htmlContent = typeof message.metadata?.htmlContent === 'string'
+      ? message.metadata.htmlContent
+      : undefined
+    if (!text) {
+      setDismissedErrorMessage(null)
+      return
+    }
+
+    submitText(text, {
+      ...(htmlContent ? { htmlContent } : {}),
+      mentionContexts: [],
+      includeComposerAttachments: false,
+      clearComposerOnSend: false,
+      resubmit: {
+        messageIndex: retryEntry.messageIndex,
+      },
+    })
+  }, [confirmedMessages, submitText, userMessageEntries])
 
   const planReplyActiveConversation = React.useMemo(() => ({
     browserTabId: typeof browserTabId === 'number' ? browserTabId : -1,
@@ -2182,11 +2237,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         errorBanner: (
           <BrowserShellChatErrorBanner
             error={visibleError}
-            onRetry={() => {
-              const lastUserMessage = [...confirmedMessages].reverse().find((message) => message.role === 'user')
-              const text = lastUserMessage ? getChatMessageText(lastUserMessage).trim() : ''
-              if (text) submitText(text)
-            }}
+            onRetry={handleErrorRetry}
             onDismiss={() => setDismissedErrorMessage(visibleError?.message ?? null)}
           />
         ),

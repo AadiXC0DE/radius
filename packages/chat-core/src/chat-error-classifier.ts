@@ -6,6 +6,13 @@ const CREDITS_EXHAUSTED_KEYWORDS = [
   'credits exhausted',
   'no credits remaining',
   'upgrade your plan',
+  'insufficient balance',
+  'insufficient_balance',
+  'insufficient quota',
+  'insufficient_quota',
+  'quota exceeded',
+  'payment required',
+  'billing hard limit',
 ] as const
 
 function isCreditsExhaustedError(message: string): boolean {
@@ -40,7 +47,18 @@ const NETWORK_ERROR_PATTERNS = [
   /fetch\s*failed/i,
 ]
 
+const PROVIDER_EVENT_PATTERNS = [
+  /^Provider request failed:/i,
+  /^Provider stream disconnected\b/i,
+  /^Inference provider\b/i,
+  /^The inference provider\b/i,
+  /^No API key for provider:/i,
+] as const
+
 const PROVIDER_OUTAGE_PATTERNS = [
+  /^Provider stream disconnected\b/i,
+  /^Inference provider\b/i,
+  /^The inference provider\b/i,
   /overloaded/i,
   /\b529\b/,
   /\b503\b.*(?:anthropic|claude|openai|cerebras)/i,
@@ -64,6 +82,7 @@ const PROVIDER_OUTAGE_PATTERNS = [
 ]
 
 const HTTP_STATUS_PATTERN = /HTTP (\d{3}):/
+const PROVIDER_REQUEST_STATUS_PATTERN = /^Provider request failed:\s*(\d{3})\b/i
 const SESSION_STATUS_PATTERN = /\[status:(\d{3})\]/
 
 function isOffline(): boolean {
@@ -71,7 +90,10 @@ function isOffline(): boolean {
 }
 
 function extractHttpStatus(message: string): number | null {
-  const match = message.match(HTTP_STATUS_PATTERN) || message.match(SESSION_STATUS_PATTERN)
+  const match =
+    message.match(HTTP_STATUS_PATTERN) ||
+    message.match(PROVIDER_REQUEST_STATUS_PATTERN) ||
+    message.match(SESSION_STATUS_PATTERN)
   return match ? parseInt(match[1], 10) : null
 }
 
@@ -109,7 +131,7 @@ function extractProvider(message: string): string | undefined {
 }
 
 function hasProviderPrefix(message: string): boolean {
-  return /\[provider:/.test(message)
+  return /\[provider:/.test(message) || PROVIDER_EVENT_PATTERNS.some((pattern) => pattern.test(message.trim()))
 }
 
 export function classifyChatError(error: Error): ClassifiedChatError {

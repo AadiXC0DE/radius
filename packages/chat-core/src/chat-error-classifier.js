@@ -6,6 +6,13 @@ const CREDITS_EXHAUSTED_KEYWORDS = [
     'credits exhausted',
     'no credits remaining',
     'upgrade your plan',
+    'insufficient balance',
+    'insufficient_balance',
+    'insufficient quota',
+    'insufficient_quota',
+    'quota exceeded',
+    'payment required',
+    'billing hard limit',
 ];
 function isCreditsExhaustedError(message) {
     const lower = message.toLowerCase();
@@ -24,7 +31,17 @@ const NETWORK_ERROR_PATTERNS = [
     /network\s*request\s*failed/i,
     /fetch\s*failed/i,
 ];
+const PROVIDER_EVENT_PATTERNS = [
+    /^Provider request failed:/i,
+    /^Provider stream disconnected\b/i,
+    /^Inference provider\b/i,
+    /^The inference provider\b/i,
+    /^No API key for provider:/i,
+];
 const PROVIDER_OUTAGE_PATTERNS = [
+    /^Provider stream disconnected\b/i,
+    /^Inference provider\b/i,
+    /^The inference provider\b/i,
     /overloaded/i,
     /\b529\b/,
     /\b503\b.*(?:anthropic|claude|openai|cerebras)/i,
@@ -47,12 +64,15 @@ const PROVIDER_OUTAGE_PATTERNS = [
     /server error.*please try again/i,
 ];
 const HTTP_STATUS_PATTERN = /HTTP (\d{3}):/;
+const PROVIDER_REQUEST_STATUS_PATTERN = /^Provider request failed:\s*(\d{3})\b/i;
 const SESSION_STATUS_PATTERN = /\[status:(\d{3})\]/;
 function isOffline() {
     return typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean' && !navigator.onLine;
 }
 function extractHttpStatus(message) {
-    const match = message.match(HTTP_STATUS_PATTERN) || message.match(SESSION_STATUS_PATTERN);
+    const match = message.match(HTTP_STATUS_PATTERN) ||
+        message.match(PROVIDER_REQUEST_STATUS_PATTERN) ||
+        message.match(SESSION_STATUS_PATTERN);
     return match ? parseInt(match[1], 10) : null;
 }
 function isNonRetryable(message) {
@@ -84,7 +104,7 @@ function extractProvider(message) {
     return match?.[1] || undefined;
 }
 function hasProviderPrefix(message) {
-    return /\[provider:/.test(message);
+    return /\[provider:/.test(message) || PROVIDER_EVENT_PATTERNS.some((pattern) => pattern.test(message.trim()));
 }
 export function classifyChatError(error) {
     const message = error.message || '';
