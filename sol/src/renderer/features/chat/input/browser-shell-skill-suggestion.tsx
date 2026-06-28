@@ -57,12 +57,33 @@ function recordSkillSuggestionItems(
   })
 }
 
+type SkillSuggestionPluginState = {
+  active?: boolean
+  query?: string | null
+}
+
+/**
+ * Read the `/` suggestion plugin state without throwing. ProseMirror
+ * `getState` can fail if the editor's plugin state is in a transitional or
+ * partially torn-down shape (e.g. during unmount). Mirrors the guard in
+ * `getSuggestionPluginState` so callers like `isSendBlocked` never surface an
+ * exception that would silently block sending.
+ */
+function readSkillSuggestionPluginState(
+  editor: BrowserShellSkillSuggestionEditor | null | undefined,
+): SkillSuggestionPluginState | null {
+  const state = editor?.state
+  if (!state) return null
+  try {
+    return (browserShellSkillSuggestionPluginKey.getState(state) as SkillSuggestionPluginState | null) ?? null
+  } catch {
+    return null
+  }
+}
+
 export function isBrowserShellSkillSuggestionSendBlocked(editor: unknown): boolean {
   if (!editor || typeof editor !== 'object') return false
-  const editorHandle = editor as BrowserShellSkillSuggestionEditor
-  if (!editorHandle.state) return false
-
-  const state = browserShellSkillSuggestionPluginKey.getState(editorHandle.state)
+  const state = readSkillSuggestionPluginState(editor as BrowserShellSkillSuggestionEditor)
   if (state?.active !== true) return false
 
   const itemsSnapshot = skillSuggestionItemsByEditor.get(editor)
@@ -173,7 +194,21 @@ export function createSkillSlashCommandSuggestion(loadItems: LoadSkillSuggestion
     },
     items: async ({ editor, query }: { editor?: Editor; query?: string }): Promise<CommandSuggestionItem[]> => {
       const items = await loadItems(query ?? '')
-      recordSkillSuggestionItems(editor, query, items.length)
+      // Guard against out-of-order async resolution: only record this load's
+      // result if the editor's current suggestion query still matches the
+      // query we loaded for. A stale `/ab` load that resolves after the user
+      // backspaced to `/a` would otherwise overwrite `/a`'s snapshot and
+      // briefly block Enter. The current query is also recorded via `showMenu`
+      // (onUpdate), so the snapshot self-heals on the next render either way.
+      const currentState = readSkillSuggestionPluginState(
+        editor as BrowserShellSkillSuggestionEditor | null | undefined,
+      )
+      if (
+        currentState?.active === true &&
+        normalizeSkillSuggestionQuery(currentState.query) === normalizeSkillSuggestionQuery(query)
+      ) {
+        recordSkillSuggestionItems(editor, query, items.length)
+      }
       return items
     },
     render: () => {
