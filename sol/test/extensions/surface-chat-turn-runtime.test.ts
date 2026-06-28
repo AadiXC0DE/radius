@@ -411,6 +411,59 @@ test('honors a replacement boundary recorded before hydrate resolves', async () 
   runtime.endConversation()
 })
 
+test('honors an index-only replacement boundary recorded before hydrate resolves', async () => {
+  // Resubmit snapshots can expose the replacement turn index before main has
+  // allocated or published a concrete replacement turn id. Hydrate must still
+  // honor that pending boundary; otherwise a stale journaled failed run can
+  // reappear after the empty-reducer prune has already run.
+  const api = new FakeChatTurnApi()
+  api.hydrateResponse = {
+    ok: true,
+    turns: [
+      {
+        turnId: 'turn-1',
+        requestId: 'req-1',
+        status: 'completed',
+        model: 'pi',
+        activeTurnIndex: 0,
+        createdAt: 1,
+        events: [
+          event('turn-1', 1, 'turn.started'),
+          event('turn-1', 2, 'message.completed', { itemId: 'assistant-1', text: 'kept answer' }),
+          event('turn-1', 3, 'turn.completed', { exitCode: 0 }),
+        ],
+      },
+      {
+        turnId: 'turn-stale',
+        requestId: 'req-stale',
+        status: 'completed',
+        model: 'pi',
+        activeTurnIndex: 1,
+        createdAt: 2,
+        events: [
+          event('turn-stale', 1, 'turn.started'),
+          event('turn-stale', 2, 'message.completed', { itemId: 'assistant-stale', text: 'stale answer' }),
+          event('turn-stale', 3, 'turn.completed', { exitCode: 0 }),
+        ],
+      },
+    ],
+  }
+  api.activeResponse = { ok: true, turnId: null }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  // Pending index arrives before hydrate resolves, but activeTurnId is still null.
+  runtime.setVolatileInputs(null, 'session-1', 1)
+  await flush()
+
+  const serializedRuns = JSON.stringify(runtime.getSnapshot().agentRuns)
+  assert.equal(serializedRuns.includes('kept answer'), true)
+  assert.equal(serializedRuns.includes('stale answer'), false)
+  assert.equal(api.isSubscribed('pending-replacement:1'), false)
+
+  runtime.endConversation()
+})
+
 test('reset on conversation change disposes the old reduction', async () => {
   const api = new FakeChatTurnApi()
   api.activeResponse = { ok: true, turnId: 'turn-1' }
