@@ -2434,6 +2434,11 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   const pinnedScrollTopRef = React.useRef<number | null>(null)
   const transcriptScrollAnchorRef = React.useRef<TranscriptScrollAnchor | null>(null)
   const renderWindowTurnCountRef = React.useRef<number | null>(null)
+  // Tracks whether the initial deferred-agent mount phase is still in progress.
+  // The per-scroll anchor scan is only consumed while a layout-continuity restore
+  // can fire, so this ref lets handleScroll skip the heavy scan during steady
+  // state. Updated every render once hiddenDeferredAgentCount is known.
+  const hiddenDeferredAgentCountRef = React.useRef(0)
   const previousLayoutContinuityStateRef = React.useRef<TranscriptLayoutContinuityState | null>(null)
   const [lastGroupState, setLastGroupState] = React.useState<{ minHeight: number; seq: number }>({
     minHeight: 0,
@@ -2737,6 +2742,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     batchSize: deferredAgentBatchSize,
     batchDelayMs: deferredAgentBatchDelayMs,
   })
+  hiddenDeferredAgentCountRef.current = hiddenDeferredAgentCount
 
   const stickyTranscriptMask = React.useMemo<StickyTranscriptMask | null>(() => {
     if (visualStyle !== 'inline-start' || !stickyUserMessage) return null
@@ -2801,20 +2807,26 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     const prevScrollTop = prevScrollTopRef.current
     prevScrollTopRef.current = currentScrollTop
 
+    // Cheap per-event bookkeeping stays inline. (shouldAutoScroll mirrors what
+    // captureTranscriptScrollAnchor set before: anchor.kind === 'bottom' === isAtBottom.)
     if (currentScrollTop < prevScrollTop) {
-      shouldAutoScrollRef.current = false
       pinnedScrollTopRef.current = null
-      if (renderWindowTurnCountRef.current === null) {
-        captureTranscriptScrollAnchor(container, transcriptScrollAnchorRef, shouldAutoScrollRef)
-      }
-      return
+      shouldAutoScrollRef.current =
+        renderWindowTurnCountRef.current === null ? isAtBottom(container) : false
+    } else {
+      if (isAutoScrollingRef.current) return
+      shouldAutoScrollRef.current = isAtBottom(container)
     }
 
-    if (isAutoScrollingRef.current) return
-
-    shouldAutoScrollRef.current = isAtBottom(container)
-    if (renderWindowTurnCountRef.current === null) {
-      captureTranscriptScrollAnchor(container, transcriptScrollAnchorRef, shouldAutoScrollRef)
+    // The O(turns) getBoundingClientRect anchor scan is only consumed while a
+    // layout-continuity restore can fire: a background render window (handled by
+    // the activation effect, never on scroll) or the initial deferred-agent mount
+    // phase. During steady-state foreground scrolling of a long chat the anchor is
+    // never read, so skipping the scan keeps the main thread free to repaint the
+    // scrollbar instead of stuttering. Entering background suspend re-captures the
+    // settled position in the layout-continuity effect below.
+    if (renderWindowTurnCountRef.current === null && hiddenDeferredAgentCountRef.current > 0) {
+      transcriptScrollAnchorRef.current = readTranscriptScrollAnchor(container)
     }
   }, [])
 
@@ -2889,6 +2901,18 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     previousLayoutContinuityStateRef.current = nextContinuityState
 
     if (shouldRestoreTranscriptLayoutContinuity(previousContinuityState, nextContinuityState)) {
+      // Entering background suspend (no render window): the per-scroll anchor scan
+      // is skipped during steady-state foreground scrolling, so capture the user's
+      // settled position now before restoring. A background tab is not being
+      // scrolled, so reading current scroll here is correct. Render-window and
+      // deferred-mount transitions keep their already-fresh anchor untouched.
+      if (
+        nextContinuityState.agentContentSuspended &&
+        !previousContinuityState?.agentContentSuspended &&
+        nextContinuityState.renderWindowTurnCount === null
+      ) {
+        transcriptScrollAnchorRef.current = readTranscriptScrollAnchor(container)
+      }
       const anchor = transcriptScrollAnchorRef.current
       if (anchor && restoreTranscriptScrollAnchor(container, anchor)) {
         prevScrollTopRef.current = container.scrollTop
