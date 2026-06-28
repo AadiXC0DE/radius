@@ -55,6 +55,7 @@ interface ChatSurfaceLayoutProps {
   bottomDock?: React.ReactNode
   bottomDockHeight?: number
   bottomDockOpen?: boolean
+  bottomDockResizing?: boolean
   rightDock?: React.ReactNode
   rightDockOpen?: boolean
   rightDockWidth?: number
@@ -144,6 +145,7 @@ export function ChatSurfaceLayout({
   bottomDock,
   bottomDockHeight = 0,
   bottomDockOpen = false,
+  bottomDockResizing = false,
   rightDock,
   rightDockOpen = false,
   rightDockWidth = 0,
@@ -253,6 +255,12 @@ export function ChatSurfaceLayout({
   const inputFrameClassName = isFullscreen
     ? `pointer-events-none absolute inset-x-0 bottom-0 z-20 px-4 pb-1 ${compactInputGap ? 'pt-1' : 'pt-4'}`
     : 'relative w-full shrink-0'
+  const inputFrameStyle: React.CSSProperties | undefined = isFullscreen
+    ? {
+        bottom: activeBottomDockHeight,
+        transition: bottomDockResizing ? 'none' : undefined,
+      }
+    : undefined
   const surface = (
     <div
       ref={surfaceRef}
@@ -269,7 +277,7 @@ export function ChatSurfaceLayout({
           ref={inputFrameRef}
           data-chat-input-frame=""
           className={inputFrameClassName}
-          style={isFullscreen ? { bottom: activeBottomDockHeight } : undefined}
+          style={inputFrameStyle}
         >
           {isFullscreen ? (
             <div

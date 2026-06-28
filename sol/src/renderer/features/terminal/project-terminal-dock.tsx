@@ -58,6 +58,7 @@ interface ProjectTerminalDockProps {
   onClose: () => void
   onHeightChange: (height: number) => void
   onOpenTerminalInSplit?: (instanceId: string, options?: ProjectTerminalSplitOptions) => void
+  onResizeStateChange?: (isResizing: boolean) => void
   onTerminalFocusChange?: (focused: boolean) => void
   projectLabel?: string | null
   projectPath?: string | null
@@ -73,6 +74,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   onClose,
   onHeightChange,
   onOpenTerminalInSplit,
+  onResizeStateChange,
   onTerminalFocusChange,
   projectLabel,
   projectPath,
@@ -156,9 +158,17 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     setTabs,
     tabs,
   })
+  const handleResizeStart = React.useCallback(() => {
+    onResizeStateChange?.(true)
+  }, [onResizeStateChange])
+  const handleResizeEnd = React.useCallback(() => {
+    onResizeStateChange?.(false)
+  }, [onResizeStateChange])
   const { isDragging: isResizingTerminal, onPointerDown: onResizePointerDown } = useTerminalResizeHeight({
     height,
     onHeightChange,
+    onResizeEnd: handleResizeEnd,
+    onResizeStart: handleResizeStart,
   })
 
   const handleCloseTerminalTab = React.useCallback((tab: TerminalTab) => {
