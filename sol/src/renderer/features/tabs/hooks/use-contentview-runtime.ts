@@ -78,6 +78,7 @@ import {
   removeTabFromSlots,
   setActiveCell,
   setActiveTab as setActiveTabSlot,
+  splitFocusedCellPlacingFocusedTab,
   splitFocusedCellWithTab,
   splitTabWithAnchorTab,
   tabSlotViews,
@@ -5424,7 +5425,9 @@ export function useContentViewRuntime(options: {
           ),
           splitDropAnchorTabId,
         )
-        const nextLayout = splitFocusedCellWithTab(sourceLayout, splitTabId, direction)
+        // The native split-drop intent names the side the dragged/source tab should
+        // occupy; it stays anchored here, so the blank partner takes the opposite half.
+        const nextLayout = splitFocusedCellPlacingFocusedTab(sourceLayout, splitTabId, direction)
         commitSplitLayoutBeforeNative(nextLayout, splitTabId, splitDropAnchorTabId)
         addSplitPairToExistingGroup(splitDropAnchorTabId, splitTabId)
         syncTabs({}, splitTabId)
