@@ -83,9 +83,14 @@ static CGFloat SolNuxAuthCellLeftInsetForValue(NSString* value) {
 }
 
 static CGFloat SolNuxAuthFieldEditorLeftInset(NSString* value, BOOL bulkInserted) {
+  (void)value;
   (void)bulkInserted;
-  if ((value ?: @"").length == 0) return SolNuxAuthCursorNudgeX;
-  return 0.0;
+  // Keep the live field editor on the same x as the resting/blurred text. The
+  // statically drawn text rests at +SolNuxAuthCursorNudgeX (the cell's intrinsic
+  // left margin), which is why the empty caret was already nudged by the same
+  // amount. Applying it for every value keeps filled text from snapping ~2px
+  // left when the field gains focus.
+  return SolNuxAuthCursorNudgeX;
 }
 
 static void SolNuxConfigureSingleLineFieldEditor(NSText* editor, CGFloat leftInset) {
@@ -189,6 +194,10 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   [NSApp activateIgnoringOtherApps:YES];
   [self.window makeKeyAndOrderFront:nil];
   [self.window makeFirstResponder:self];
+  if (event.clickCount >= 2) {
+    [self selectText:self];
+    return;
+  }
   [super mouseDown:event];
   if (!self.currentEditor) {
     [self selectText:self];
@@ -223,6 +232,10 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   [NSApp activateIgnoringOtherApps:YES];
   [self.window makeKeyAndOrderFront:nil];
   [self.window makeFirstResponder:self];
+  if (event.clickCount >= 2) {
+    [self selectText:self];
+    return;
+  }
   [super mouseDown:event];
   if (!self.currentEditor) {
     [self selectText:self];
@@ -370,8 +383,8 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 }
 
 - (void)focusInputWithEvent:(NSEvent*)event {
-  (void)event;
   if (!self.enabledState || !self.inputField.enabled) return;
+  BOOL selectAllText = event.clickCount >= 2;
 
   self.editing = YES;
   [self updateLabelAnimated:YES];
@@ -388,7 +401,8 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   NSText* editor = self.inputField.currentEditor;
   if ([editor isKindOfClass:NSText.class]) {
     [self configureCurrentFieldEditor];
-    [editor setSelectedRange:NSMakeRange(self.inputField.stringValue.length, 0)];
+    NSUInteger inputLength = self.inputField.stringValue.length;
+    [editor setSelectedRange:selectAllText ? NSMakeRange(0, inputLength) : NSMakeRange(inputLength, 0)];
   }
 }
 

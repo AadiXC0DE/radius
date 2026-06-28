@@ -39,6 +39,7 @@ static const CGFloat SolNuxAuthFormWidth = 344.0;
 
 typedef struct {
   NSRect titleFrame;
+  NSRect hintFrame;
   NSRect emailFrame;
   NSRect passwordFrame;
   NSRect confirmFrame;
@@ -62,12 +63,24 @@ static NSString* SolNuxAuthSubmitText(BOOL signupMode, BOOL busy) {
   return signupMode ? @"Create an account" : @"Sign in";
 }
 
+static NSString* SolNuxAuthVerificationSubmitText(BOOL busy) {
+  return busy ? @"Verifying..." : @"Verify email";
+}
+
 static NSString* SolNuxAuthSwitchPromptText(BOOL signupMode) {
   return signupMode ? @"Already have an account?" : @"Don't have an account?";
 }
 
 static NSString* SolNuxAuthSwitchActionText(BOOL signupMode) {
   return signupMode ? @"Sign in" : @"Create an account";
+}
+
+static NSString* SolNuxAuthVerificationBackText(BOOL signupMode) {
+  return signupMode ? @"Back to create account" : @"Back to sign in";
+}
+
+static BOOL SolNuxAuthIsVerificationStep(NSString* authStep) {
+  return [authStep isEqualToString:@"verify-email"];
 }
 
 static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL signupMode) {
@@ -114,6 +127,31 @@ static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL s
   metrics.switchPromptFrame = NSMakeRect(switchX, y, promptWidth, 20.0);
   metrics.switchButtonFrame = NSMakeRect(switchX + promptWidth + 4.0, y - 1.0, actionWidth + 2.0, 22.0);
   y += 34.0;
+
+  metrics.errorFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 58.0);
+  return metrics;
+}
+
+static SolNuxAuthLayoutMetrics SolNuxAuthVerificationLayoutForPane(NSRect paneBounds) {
+  SolNuxAuthLayoutMetrics metrics = {};
+
+  CGFloat formX = floor((NSWidth(paneBounds) - SolNuxAuthFormWidth) / 2.0);
+  CGFloat y = floor((NSHeight(paneBounds) - 256.0) / 2.0);
+
+  metrics.titleFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 34.0);
+  y += 48.0;
+
+  metrics.hintFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 48.0);
+  y += 64.0;
+
+  metrics.emailFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 56.0);
+  y += 72.0;
+
+  metrics.submitFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 40.0);
+  y += 54.0;
+
+  metrics.switchButtonFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 24.0);
+  y += 36.0;
 
   metrics.errorFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 58.0);
   return metrics;
@@ -1443,6 +1481,8 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 @property(nonatomic, assign) BOOL subscriptionSceneReached;
 @property(nonatomic, assign) BOOL authSignupMode;
 @property(nonatomic, assign) BOOL authBusy;
+@property(nonatomic, copy) NSString* authStep;
+@property(nonatomic, copy) NSString* authVerificationEmail;
 @property(nonatomic, assign) NSUInteger sceneTransitionGeneration;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, NSImage*>* assetImageCache;
 @property(nonatomic, strong) NSImage* navigationArrowImage;
@@ -1477,6 +1517,10 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 @property(nonatomic, strong) NSTextField* authEmailField;
 @property(nonatomic, strong) NSSecureTextField* authPasswordField;
 @property(nonatomic, strong) NSSecureTextField* authConfirmField;
+@property(nonatomic, strong) NSView* authVerificationCodeHost;
+@property(nonatomic, strong) NSTextField* authVerificationCodeField;
+@property(nonatomic, strong) NSTextField* authVerificationHintLabel;
+@property(nonatomic, strong) NSButton* authVerificationBackButton;
 @property(nonatomic, strong) NSTextField* authErrorLabel;
 @property(nonatomic, strong) NSButton* authSubmitButton;
 @property(nonatomic, strong) NSView* authDividerLeftLine;
@@ -1512,6 +1556,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (BOOL)shouldShowBottomNavigation;
 - (NSButton*)activeForwardActionButton;
 - (BOOL)handlePrimaryReturnKeyEquivalent:(NSEvent*)event;
+- (BOOL)handleAuthTabKeyEquivalent:(NSEvent*)event;
 - (BOOL)handleEmbeddedImportTabKeyEquivalent:(NSEvent*)event;
 - (BOOL)handleBottomNavigationArrowKeyEquivalent:(NSEvent*)event;
 - (void)appendEmbeddedImportKeyboardNavigationViewsFromView:(NSView*)view toArray:(NSMutableArray<NSView*>*)keyViews;
@@ -1655,6 +1700,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
 - (void)sendEvent:(NSEvent*)event {
   SolNuxWindowController* controller = [SolNuxWindowController sharedController];
   if ([controller handlePrimaryReturnKeyEquivalent:event] ||
+    [controller handleAuthTabKeyEquivalent:event] ||
     [controller handleEmbeddedImportTabKeyEquivalent:event] ||
     [controller handleBottomNavigationArrowKeyEquivalent:event]) {
     return;
@@ -1665,6 +1711,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
   SolNuxWindowController* controller = [SolNuxWindowController sharedController];
   if ([controller handlePrimaryReturnKeyEquivalent:event] ||
+    [controller handleAuthTabKeyEquivalent:event] ||
     [controller handleEmbeddedImportTabKeyEquivalent:event] ||
     [controller handleBottomNavigationArrowKeyEquivalent:event]) {
     return YES;
@@ -1675,6 +1722,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
 - (void)keyDown:(NSEvent*)event {
   SolNuxWindowController* controller = [SolNuxWindowController sharedController];
   if ([controller handlePrimaryReturnKeyEquivalent:event] ||
+    [controller handleAuthTabKeyEquivalent:event] ||
     [controller handleEmbeddedImportTabKeyEquivalent:event] ||
     [controller handleBottomNavigationArrowKeyEquivalent:event]) {
     return;
@@ -1801,16 +1849,20 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
 
   if ([phase isEqualToString:@"auth"]) {
     NSString* authMode = NativeString(DictionaryValue(data, @"authMode"), self.authSignupMode ? @"signup" : @"signin");
-    NSString* email = NativeString(DictionaryValue(data, @"email"), self.authEmailField.stringValue ?: @"");
+    NSString* currentEmail = SolNuxAuthIsVerificationStep(self.authStep) ? (self.authVerificationEmail ?: @"") : (self.authEmailField.stringValue ?: @"");
+    NSString* email = NativeString(DictionaryValue(data, @"email"), currentEmail);
+    NSString* authStep = NativeString(DictionaryValue(data, @"authStep"), @"credentials");
     NSString* error = NativeString(DictionaryValue(data, @"error"), @"");
     id busyValue = DictionaryValue(data, @"busy");
     BOOL busy = [busyValue respondsToSelector:@selector(boolValue)] ? [busyValue boolValue] : NO;
     BOOL nextSignupMode = ![authMode isEqualToString:@"signin"];
-    if ([self.phase isEqualToString:@"auth"] && self.authEmailField && self.authSignupMode == nextSignupMode) {
+    BOOL nextVerificationStep = SolNuxAuthIsVerificationStep(authStep);
+    BOOL currentVerificationStep = SolNuxAuthIsVerificationStep(self.authStep);
+    if ([self.phase isEqualToString:@"auth"] && self.authFormPane && self.authSignupMode == nextSignupMode && currentVerificationStep == nextVerificationStep) {
       [self updateAuthFormWithEmail:email error:error busy:busy];
       return YES;
     }
-    [self renderAuthFormSceneWithMode:authMode email:email error:error busy:busy];
+    [self renderAuthFormSceneWithMode:authMode email:email error:error busy:busy authStep:authStep];
     return YES;
   }
   if ([phase isEqualToString:@"welcome"]) {
@@ -2417,6 +2469,59 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   return [NSApp sendAction:actionButton.action to:actionButton.target from:actionButton];
 }
 
+- (void)appendAuthKeyboardNavigationField:(NSTextField*)field toArray:(NSMutableArray<NSTextField*>*)fields {
+  if (!field || !field.enabled || !field.editable) return;
+  if (!SolNuxViewTreeIsVisibleForPrimaryReturn(field, self.panel)) return;
+  [fields addObject:field];
+}
+
+- (NSArray<NSTextField*>*)authKeyboardNavigationFields {
+  if (![self.phase isEqualToString:@"auth"]) return @[];
+
+  NSMutableArray<NSTextField*>* fields = [NSMutableArray array];
+  [self appendAuthKeyboardNavigationField:self.authEmailField toArray:fields];
+  [self appendAuthKeyboardNavigationField:self.authPasswordField toArray:fields];
+  [self appendAuthKeyboardNavigationField:self.authConfirmField toArray:fields];
+  [self appendAuthKeyboardNavigationField:self.authVerificationCodeField toArray:fields];
+  return fields;
+}
+
+- (BOOL)authField:(NSTextField*)field matchesFirstResponder:(id)firstResponder {
+  if (!field) return NO;
+  return firstResponder == field || firstResponder == field.currentEditor;
+}
+
+- (BOOL)handleAuthTabKeyEquivalent:(NSEvent*)event {
+  NSInteger direction = SolNuxTabNavigationDirectionForKeyEvent(event);
+  if (direction == 0) return NO;
+  if (!self.panel || !self.panel.isVisible || !self.panel.isKeyWindow) return NO;
+
+  NSArray<NSTextField*>* fields = [self authKeyboardNavigationFields];
+  if (fields.count < 2) return NO;
+
+  id firstResponder = self.panel.firstResponder;
+  NSUInteger currentIndex = NSNotFound;
+  for (NSUInteger index = 0; index < fields.count; index += 1) {
+    if ([self authField:fields[index] matchesFirstResponder:firstResponder]) {
+      currentIndex = index;
+      break;
+    }
+  }
+
+  NSInteger nextIndex = 0;
+  if (currentIndex == NSNotFound) {
+    nextIndex = direction > 0 ? 0 : (NSInteger)fields.count - 1;
+  } else {
+    nextIndex = ((NSInteger)currentIndex + direction + (NSInteger)fields.count) % (NSInteger)fields.count;
+  }
+
+  NSTextField* nextField = fields[(NSUInteger)nextIndex];
+  [self.panel makeFirstResponder:nextField];
+  [nextField selectText:self];
+  [nextField scrollRectToVisible:nextField.bounds];
+  return YES;
+}
+
 - (void)appendEmbeddedImportKeyboardNavigationViewsFromView:(NSView*)view toArray:(NSMutableArray<NSView*>*)keyViews {
   if (!SolNuxViewTreeIsVisibleForPrimaryReturn(view, self.panel)) return;
 
@@ -2780,6 +2885,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   if (tryFocusHost(self.authEmailHost, @"email")) return YES;
   if (tryFocusHost(self.authPasswordHost, @"password")) return YES;
   if (tryFocusHost(self.authConfirmHost, @"confirm")) return YES;
+  if (tryFocusHost(self.authVerificationCodeHost, @"verification-code")) return YES;
   return NO;
 }
 
@@ -2787,6 +2893,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   self.authEmailField.enabled = enabled;
   self.authPasswordField.enabled = enabled;
   self.authConfirmField.enabled = enabled && self.authSignupMode;
+  self.authVerificationCodeField.enabled = enabled;
   if ([self.authEmailField.superview isKindOfClass:SolNuxAuthFieldHost.class]) {
     [(SolNuxAuthFieldHost*)self.authEmailField.superview setEnabled:enabled];
   }
@@ -2796,8 +2903,12 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   if ([self.authConfirmField.superview isKindOfClass:SolNuxAuthFieldHost.class]) {
     [(SolNuxAuthFieldHost*)self.authConfirmField.superview setEnabled:enabled && self.authSignupMode];
   }
+  if ([self.authVerificationCodeField.superview isKindOfClass:SolNuxAuthFieldHost.class]) {
+    [(SolNuxAuthFieldHost*)self.authVerificationCodeField.superview setEnabled:enabled];
+  }
   self.authSubmitButton.enabled = enabled;
   self.authModeButton.enabled = enabled;
+  self.authVerificationBackButton.enabled = enabled;
   self.authGoogleButton.enabled = enabled;
   self.authGithubButton.enabled = enabled;
 }
@@ -2805,7 +2916,9 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
 - (void)setAuthBusy:(BOOL)busy {
   _authBusy = busy;
   [self setAuthControlsEnabled:!busy];
-  self.authSubmitButton.title = SolNuxAuthSubmitText(self.authSignupMode, busy);
+  self.authSubmitButton.title = SolNuxAuthIsVerificationStep(self.authStep)
+    ? SolNuxAuthVerificationSubmitText(busy)
+    : SolNuxAuthSubmitText(self.authSignupMode, busy);
   if (!busy) {
     self.authGoogleButton.title = @"Google";
     self.authGithubButton.title = @"GitHub";
@@ -2898,6 +3011,18 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
 }
 
 - (void)updateAuthFormWithEmail:(NSString*)email error:(NSString*)error busy:(BOOL)busy {
+  if (SolNuxAuthIsVerificationStep(self.authStep)) {
+    if (email.length > 0) {
+      self.authVerificationEmail = email;
+    } else if (!self.authVerificationEmail) {
+      self.authVerificationEmail = @"";
+    }
+    self.authVerificationHintLabel.stringValue = [NSString stringWithFormat:@"A verification code has been sent to\n%@", self.authVerificationEmail ?: @""];
+    [self showAuthError:error ?: @""];
+    [self setAuthBusy:busy];
+    return;
+  }
+
   NSString* existingEmail = self.authEmailField.stringValue ?: @"";
   if (email.length > 0 && ![existingEmail isEqualToString:email] && self.panel.firstResponder != self.authEmailField.currentEditor) {
     self.authEmailField.stringValue = email;
@@ -2933,8 +3058,13 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
 }
 
 - (void)renderAuthFormSceneWithMode:(NSString*)mode email:(NSString*)email error:(NSString*)error busy:(BOOL)busy {
+  [self renderAuthFormSceneWithMode:mode email:email error:error busy:busy authStep:@"credentials"];
+}
+
+- (void)renderAuthFormSceneWithMode:(NSString*)mode email:(NSString*)email error:(NSString*)error busy:(BOOL)busy authStep:(NSString*)authStep {
   BOOL nextSignupMode = ![mode isEqualToString:@"signin"];
-  BOOL modeWillChange = [self.phase isEqualToString:@"auth"] && self.authEmailField && self.authSignupMode != nextSignupMode;
+  BOOL nextVerificationStep = SolNuxAuthIsVerificationStep(authStep);
+  BOOL modeWillChange = !nextVerificationStep && !SolNuxAuthIsVerificationStep(self.authStep) && [self.phase isEqualToString:@"auth"] && self.authEmailField && self.authSignupMode != nextSignupMode;
   if (modeWillChange) {
     [self transitionAuthFormToSignupMode:nextSignupMode email:email error:error busy:busy];
     return;
@@ -2947,6 +3077,8 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
                                           direction:1.0
                                         resetTimers:YES];
   self.authSignupMode = nextSignupMode;
+  self.authStep = nextVerificationStep ? @"verify-email" : @"credentials";
+  self.authVerificationEmail = nextVerificationStep ? (email ?: @"") : @"";
   _authBusy = busy;
 
   NSRect bounds = scene.bounds;
@@ -2986,68 +3118,122 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   }
 
   self.authFormPane = formPane;
-  SolNuxAuthLayoutMetrics layout = SolNuxAuthLayoutForPane(formPane.bounds, self.authSignupMode);
+  self.authEmailHost = nil;
+  self.authPasswordHost = nil;
+  self.authConfirmHost = nil;
+  self.authEmailField = nil;
+  self.authPasswordField = nil;
+  self.authConfirmField = nil;
+  self.authVerificationCodeHost = nil;
+  self.authVerificationCodeField = nil;
+  self.authVerificationHintLabel = nil;
+  self.authVerificationBackButton = nil;
+  self.authDividerLeftLine = nil;
+  self.authDividerLabel = nil;
+  self.authDividerRightLine = nil;
+  self.authModeButton = nil;
+  self.authSwitchPromptLabel = nil;
+  self.authGoogleButton = nil;
+  self.authGithubButton = nil;
 
-  self.authTitleLabel = SolNuxLabel(SolNuxDisplayText(SolNuxAuthTitleText(self.authSignupMode)), layout.titleFrame, SolNuxDisplayFont(26.0, NSFontWeightRegular), HexColor(0x232323), NSTextAlignmentCenter);
-  self.authTitleLabel.maximumNumberOfLines = 1;
-  [formPane addSubview:self.authTitleLabel];
+  if (nextVerificationStep) {
+    SolNuxAuthLayoutMetrics layout = SolNuxAuthVerificationLayoutForPane(formPane.bounds);
+    self.authTitleLabel = SolNuxLabel(SolNuxDisplayText(@"VERIFY EMAIL"), layout.titleFrame, SolNuxDisplayFont(26.0, NSFontWeightRegular), HexColor(0x232323), NSTextAlignmentCenter);
+    self.authTitleLabel.maximumNumberOfLines = 1;
+    [formPane addSubview:self.authTitleLabel];
 
-  self.authEmailField = [self authTextFieldWithFrame:layout.emailFrame placeholder:@"Email" secure:NO parent:formPane];
-  self.authEmailHost = self.authEmailField.superview;
-  self.authEmailField.stringValue = email ?: @"";
-  if ([self.authEmailField.superview isKindOfClass:SolNuxAuthFieldHost.class]) {
-    [(SolNuxAuthFieldHost*)self.authEmailField.superview updateLabelAnimated:NO];
+    self.authVerificationHintLabel = SolNuxLabel([NSString stringWithFormat:@"A verification code has been sent to\n%@", self.authVerificationEmail ?: @""], layout.hintFrame, [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular], [[NSColor blackColor] colorWithAlphaComponent:0.62], NSTextAlignmentCenter);
+    self.authVerificationHintLabel.maximumNumberOfLines = 2;
+    self.authVerificationHintLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [formPane addSubview:self.authVerificationHintLabel];
+
+    self.authVerificationCodeField = [self authTextFieldWithFrame:layout.emailFrame placeholder:@"Verification code" secure:NO parent:formPane];
+    self.authVerificationCodeHost = self.authVerificationCodeField.superview;
+
+    self.authSubmitButton = [self authButtonWithTitle:SolNuxAuthVerificationSubmitText(busy)
+                                                frame:layout.submitFrame
+                                              primary:YES
+                                         providerIcon:SolNuxAuthProviderIconNone
+                                               action:@selector(submitAuthVerificationCode:)];
+    [formPane addSubview:self.authSubmitButton];
+
+    self.authVerificationBackButton = [[SolNuxAuthLinkButton alloc] initWithFrame:layout.switchButtonFrame
+                                                                            title:SolNuxAuthVerificationBackText(self.authSignupMode)
+                                                                           target:self
+                                                                           action:@selector(goBackFromAuthVerification:)];
+    [formPane addSubview:self.authVerificationBackButton];
+
+    self.authErrorLabel = [NSTextField wrappingLabelWithString:error ?: @""];
+    self.authErrorLabel.frame = layout.errorFrame;
+    self.authErrorLabel.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular];
+    self.authErrorLabel.textColor = HexColor(0x7F1D1D);
+    self.authErrorLabel.alignment = NSTextAlignmentCenter;
+    self.authErrorLabel.hidden = error.length == 0;
+    [formPane addSubview:self.authErrorLabel];
+  } else {
+    SolNuxAuthLayoutMetrics layout = SolNuxAuthLayoutForPane(formPane.bounds, self.authSignupMode);
+
+    self.authTitleLabel = SolNuxLabel(SolNuxDisplayText(SolNuxAuthTitleText(self.authSignupMode)), layout.titleFrame, SolNuxDisplayFont(26.0, NSFontWeightRegular), HexColor(0x232323), NSTextAlignmentCenter);
+    self.authTitleLabel.maximumNumberOfLines = 1;
+    [formPane addSubview:self.authTitleLabel];
+
+    self.authEmailField = [self authTextFieldWithFrame:layout.emailFrame placeholder:@"Email" secure:NO parent:formPane];
+    self.authEmailHost = self.authEmailField.superview;
+    self.authEmailField.stringValue = email ?: @"";
+    if ([self.authEmailField.superview isKindOfClass:SolNuxAuthFieldHost.class]) {
+      [(SolNuxAuthFieldHost*)self.authEmailField.superview updateLabelAnimated:NO];
+    }
+
+    self.authPasswordField = (NSSecureTextField*)[self authTextFieldWithFrame:layout.passwordFrame placeholder:@"Password" secure:YES parent:formPane];
+    self.authPasswordHost = self.authPasswordField.superview;
+
+    self.authConfirmField = (NSSecureTextField*)[self authTextFieldWithFrame:layout.confirmFrame placeholder:@"Confirm Password" secure:YES parent:formPane];
+    self.authConfirmHost = self.authConfirmField.superview;
+    self.authConfirmHost.hidden = !self.authSignupMode;
+    self.authConfirmHost.alphaValue = self.authSignupMode ? 1.0 : 0.0;
+    self.authConfirmHost.wantsLayer = YES;
+    self.authConfirmHost.layer.masksToBounds = YES;
+
+    self.authSubmitButton = [self authButtonWithTitle:SolNuxAuthSubmitText(self.authSignupMode, busy)
+                                                frame:layout.submitFrame
+                                              primary:YES
+                                         providerIcon:SolNuxAuthProviderIconNone
+                                               action:@selector(submitAuthForm:)];
+    [formPane addSubview:self.authSubmitButton];
+
+    self.authDividerLeftLine = [self authDividerLineWithFrame:layout.dividerLeftFrame];
+    [formPane addSubview:self.authDividerLeftLine];
+    self.authDividerLabel = SolNuxLabel(@"OR", layout.dividerLabelFrame, [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium], [[NSColor blackColor] colorWithAlphaComponent:0.56], NSTextAlignmentCenter);
+    self.authDividerLabel.maximumNumberOfLines = 1;
+    self.authDividerLabel.lineBreakMode = NSLineBreakByClipping;
+    [formPane addSubview:self.authDividerLabel];
+    self.authDividerRightLine = [self authDividerLineWithFrame:layout.dividerRightFrame];
+    [formPane addSubview:self.authDividerRightLine];
+
+    self.authGoogleButton = [self authButtonWithTitle:@"Google" frame:layout.googleFrame primary:NO providerIcon:SolNuxAuthProviderIconGoogle action:@selector(startGoogleAuth:)];
+    [formPane addSubview:self.authGoogleButton];
+    self.authGithubButton = [self authButtonWithTitle:@"GitHub" frame:layout.githubFrame primary:NO providerIcon:SolNuxAuthProviderIconGitHub action:@selector(startGitHubAuth:)];
+    [formPane addSubview:self.authGithubButton];
+
+    NSFont* switchFont = [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular];
+    self.authSwitchPromptLabel = SolNuxLabel(SolNuxAuthSwitchPromptText(self.authSignupMode), layout.switchPromptFrame, switchFont, [[NSColor blackColor] colorWithAlphaComponent:0.62], NSTextAlignmentLeft);
+    self.authSwitchPromptLabel.maximumNumberOfLines = 1;
+    self.authSwitchPromptLabel.lineBreakMode = NSLineBreakByClipping;
+    [formPane addSubview:self.authSwitchPromptLabel];
+    self.authModeButton = [[SolNuxAuthLinkButton alloc] initWithFrame:layout.switchButtonFrame
+                                                                title:SolNuxAuthSwitchActionText(self.authSignupMode)
+                                                               target:self
+                                                               action:@selector(toggleAuthMode:)];
+    [formPane addSubview:self.authModeButton];
+
+    self.authErrorLabel = [NSTextField wrappingLabelWithString:error ?: @""];
+    self.authErrorLabel.frame = layout.errorFrame;
+    self.authErrorLabel.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular];
+    self.authErrorLabel.textColor = HexColor(0x7F1D1D);
+    self.authErrorLabel.alignment = NSTextAlignmentCenter;
+    self.authErrorLabel.hidden = error.length == 0;
+    [formPane addSubview:self.authErrorLabel];
   }
-
-  self.authPasswordField = (NSSecureTextField*)[self authTextFieldWithFrame:layout.passwordFrame placeholder:@"Password" secure:YES parent:formPane];
-  self.authPasswordHost = self.authPasswordField.superview;
-
-  self.authConfirmField = (NSSecureTextField*)[self authTextFieldWithFrame:layout.confirmFrame placeholder:@"Confirm Password" secure:YES parent:formPane];
-  self.authConfirmHost = self.authConfirmField.superview;
-  self.authConfirmHost.hidden = !self.authSignupMode;
-  self.authConfirmHost.alphaValue = self.authSignupMode ? 1.0 : 0.0;
-  self.authConfirmHost.wantsLayer = YES;
-  self.authConfirmHost.layer.masksToBounds = YES;
-
-  self.authSubmitButton = [self authButtonWithTitle:SolNuxAuthSubmitText(self.authSignupMode, busy)
-                                              frame:layout.submitFrame
-                                            primary:YES
-                                       providerIcon:SolNuxAuthProviderIconNone
-                                             action:@selector(submitAuthForm:)];
-  [formPane addSubview:self.authSubmitButton];
-
-  self.authDividerLeftLine = [self authDividerLineWithFrame:layout.dividerLeftFrame];
-  [formPane addSubview:self.authDividerLeftLine];
-  self.authDividerLabel = SolNuxLabel(@"OR", layout.dividerLabelFrame, [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium], [[NSColor blackColor] colorWithAlphaComponent:0.56], NSTextAlignmentCenter);
-  self.authDividerLabel.maximumNumberOfLines = 1;
-  self.authDividerLabel.lineBreakMode = NSLineBreakByClipping;
-  [formPane addSubview:self.authDividerLabel];
-  self.authDividerRightLine = [self authDividerLineWithFrame:layout.dividerRightFrame];
-  [formPane addSubview:self.authDividerRightLine];
-
-  self.authGoogleButton = [self authButtonWithTitle:@"Google" frame:layout.googleFrame primary:NO providerIcon:SolNuxAuthProviderIconGoogle action:@selector(startGoogleAuth:)];
-  [formPane addSubview:self.authGoogleButton];
-  self.authGithubButton = [self authButtonWithTitle:@"GitHub" frame:layout.githubFrame primary:NO providerIcon:SolNuxAuthProviderIconGitHub action:@selector(startGitHubAuth:)];
-  [formPane addSubview:self.authGithubButton];
-
-  NSFont* switchFont = [NSFont systemFontOfSize:14.0 weight:NSFontWeightRegular];
-  self.authSwitchPromptLabel = SolNuxLabel(SolNuxAuthSwitchPromptText(self.authSignupMode), layout.switchPromptFrame, switchFont, [[NSColor blackColor] colorWithAlphaComponent:0.62], NSTextAlignmentLeft);
-  self.authSwitchPromptLabel.maximumNumberOfLines = 1;
-  self.authSwitchPromptLabel.lineBreakMode = NSLineBreakByClipping;
-  [formPane addSubview:self.authSwitchPromptLabel];
-  self.authModeButton = [[SolNuxAuthLinkButton alloc] initWithFrame:layout.switchButtonFrame
-                                                              title:SolNuxAuthSwitchActionText(self.authSignupMode)
-                                                             target:self
-                                                             action:@selector(toggleAuthMode:)];
-  [formPane addSubview:self.authModeButton];
-
-  self.authErrorLabel = [NSTextField wrappingLabelWithString:error ?: @""];
-  self.authErrorLabel.frame = layout.errorFrame;
-  self.authErrorLabel.font = [NSFont systemFontOfSize:13.0 weight:NSFontWeightRegular];
-  self.authErrorLabel.textColor = HexColor(0x7F1D1D);
-  self.authErrorLabel.alignment = NSTextAlignmentCenter;
-  self.authErrorLabel.hidden = error.length == 0;
-  [formPane addSubview:self.authErrorLabel];
 
   [self addBottomNavigationToScene:scene];
   [self setAuthBusy:busy];
@@ -4213,6 +4399,10 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
     return;
   }
   if ([phase isEqualToString:@"auth"]) {
+    if (SolNuxAuthIsVerificationStep(self.authStep)) {
+      [self goBackFromAuthVerification:sender];
+      return;
+    }
     [self renderIntroScene];
     return;
   }
@@ -4331,6 +4521,31 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
     @"email" : email,
     @"password" : password,
   });
+}
+
+- (void)submitAuthVerificationCode:(id)sender {
+  (void)sender;
+  if (self.authBusy) return;
+
+  NSString* code = [self.authVerificationCodeField.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+  if (code.length == 0) {
+    [self showAuthError:@"Enter the verification code from your email."];
+    return;
+  }
+
+  [self showAuthError:@""];
+  [self setAuthBusy:YES];
+  EmitNuxActionPayload(@{
+    @"type" : @"auth-verify-email",
+    @"code" : code,
+  });
+}
+
+- (void)goBackFromAuthVerification:(id)sender {
+  (void)sender;
+  if (self.authBusy) return;
+  [self showAuthError:@""];
+  EmitNuxActionPayload(@{ @"type" : @"auth-verification-back" });
 }
 
 - (void)startGoogleAuth:(id)sender {
