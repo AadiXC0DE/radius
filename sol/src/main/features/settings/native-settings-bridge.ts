@@ -106,6 +106,8 @@ export type NativeNuxApiKeyProvider =
 export type NativeNuxAction =
   | { type: 'start-auth' }
   | { type: 'auth-password'; mode: 'signup' | 'signin'; email: string; password: string }
+  | { type: 'auth-verify-email'; code: string }
+  | { type: 'auth-verification-back' }
   | { type: 'auth-oauth'; mode: 'signup' | 'signin'; provider: 'GoogleOAuth' | 'GitHubOAuth'; email?: string }
   | { type: 'start-import' }
   | { type: 'connect-subscription'; provider: NativeNuxSubscriptionProvider }
@@ -116,6 +118,7 @@ export type NativeNuxAction =
   | { type: 'close' }
 
 export type NativeNuxAuthMode = 'signup' | 'signin'
+export type NativeNuxAuthStep = 'credentials' | 'verify-email'
 
 export type NativeNuxWindowData = {
   phase?: NativeNuxPhase
@@ -144,6 +147,7 @@ export type NativeNuxWindowUpdate = {
   firstName?: string
   message?: string
   authMode?: NativeNuxAuthMode
+  authStep?: NativeNuxAuthStep
   email?: string
   busy?: boolean
   error?: string
@@ -313,6 +317,7 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
     const parsed = JSON.parse(actionJson) as Partial<NativeNuxAction>
     if (
       parsed.type === 'start-auth'
+      || parsed.type === 'auth-verification-back'
       || parsed.type === 'start-import'
       || parsed.type === 'set-default-browser'
       || parsed.type === 'close'
@@ -336,6 +341,15 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
         mode: nativeNuxAuthMode(parsed.mode),
         email,
         password,
+      }
+    }
+
+    if (parsed.type === 'auth-verify-email') {
+      const code = requiredString(parsed.code)
+      if (!code) return { type: 'close' }
+      return {
+        type: 'auth-verify-email',
+        code,
       }
     }
 

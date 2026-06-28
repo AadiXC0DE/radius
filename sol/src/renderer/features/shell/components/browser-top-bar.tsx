@@ -441,7 +441,7 @@ export default function BrowserTopBar({
               <Tooltip title="Open chat">
                 <button
                   type="button"
-                  className="flex h-7 items-center gap-1.5 rounded-md bg-(--theme-surface-input) px-2 text-[13px] font-medium text-(--theme-fg-primary) transition-colors hover:bg-(--theme-surface-input-hover)"
+                  className="browser-top-bar__chat-button"
                   onClick={onToggleChatPanel}
                   aria-label="Open chat"
                 >

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import clsx from 'clsx';
 import { BookOpenText, Check, ChevronRight, Copy, Globe, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react';
+import { CappedPre } from '../tools/CappedPre';
 import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
 import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
 import { getSearchDetailLabel } from './exploreEventModel';
@@ -675,7 +676,7 @@ function BrowserHarnessDisclosure({ detail, active }) {
             </div>) : null}
 
           <div className="mb-1 text-xs uppercase text-neutral-500 dark:text-neutral-400">Payload</div>
-          <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-white/70 p-2 font-mono text-[13px] leading-5 text-neutral-900 dark:bg-black/20 dark:text-neutral-100">{payload.visibleJson}</pre>
+          <CappedPre text={payload.visibleJson} className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-white/70 p-2 font-mono text-[13px] leading-5 text-neutral-900 dark:bg-black/20 dark:text-neutral-100"/>
           <div data-streaming-style-part="interleaved-browser-harness-status" className="absolute bottom-2 right-3 text-sm leading-5 text-neutral-500 dark:text-neutral-400">
             {statusText}
           </div>

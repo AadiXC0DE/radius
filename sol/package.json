@@ -1,7 +1,7 @@
 {
   "name": "solbrowser",
   "productName": "Sol",
-  "version": "0.1.56",
+  "version": "0.1.32-nightly.22",
   "private": true,
   "packageManager": "pnpm@10.24.0",
   "type": "module",
@@ -57,6 +57,7 @@
   },
   "dependencies": {
     "@contextcompany/api": "^1.0.2",
+    "@contextcompany/custom": "^1.0.1",
     "@contextcompany/pi": "^1.1.1",
     "@devicon/react": "^0.0.3",
     "@earendil-works/pi-ai": "0.79.1",

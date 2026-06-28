@@ -508,13 +508,18 @@ test('sidebar drag animation ownership stays in the runtime projection layer', a
   )
   assert.match(
     tabsSidebar,
-    /const pinnedGroupSidebarMotionEnabled =\s*!sidebarMotionSuppressed[\s\S]*?pinnedGroupReorderPreview !== null/,
-    'pinned-group row WAAPI motion should be suspended while drag projection owns row movement',
+    /const pinnedGroupPendingDropActive =[\s\S]*?pinnedGroupMotionContext\.activePreviewGroupId[\s\S]*?pinnedGroupMotionContext\.pendingPreviewTabId/,
+    'pinned-group tab reorder previews should keep a narrow motion-controller enable signal',
+  )
+  assert.match(
+    tabsSidebar,
+    /const pinnedGroupSidebarMotionEnabled =\s*!sidebarMotionSuppressed[\s\S]*?pinnedGroupReorderPreview !== null[\s\S]*?pinnedGroupPendingDropActive/,
+    'pinned-group row WAAPI motion should stay enabled for structurally projected pinned-group tab reorders',
   )
   assert.match(
     tabsSidebar,
     /enabled: pinnedGroupSidebarMotionEnabled,[\s\S]*?layout: pinnedGroupLayout/,
-    'pinned-group row WAAPI motion should be disabled while drag projection owns row movement',
+    'pinned-group row WAAPI motion should be wired to the pinned group layout gate',
   )
   assert.match(
     tabsSidebar,

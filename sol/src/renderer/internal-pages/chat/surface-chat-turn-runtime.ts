@@ -280,8 +280,9 @@ export class SurfaceChatTurnRuntime {
     }
     this.activeTurnIdHint = activeTurnIdHint
     this.activeTurnIndexHint = normalizedTurnIndex
-    if (activeTurnIdHint && normalizedTurnIndex !== null) {
-      const pruned = this.recordTurnIndex(activeTurnIdHint, normalizedTurnIndex, { prune: true })
+    if (normalizedTurnIndex !== null) {
+      const replacementTurnId = activeTurnIdHint ?? `pending-replacement:${normalizedTurnIndex}`
+      const pruned = this.recordTurnIndex(replacementTurnId, normalizedTurnIndex, { prune: true })
       if (pruned) this.commit()
     }
     this.reconcileSubscription()
@@ -316,14 +317,15 @@ export class SurfaceChatTurnRuntime {
         // an empty reducer, so honor the replacement boundary here too: skip
         // any journaled turn at/after it except the replacement turn itself,
         // otherwise a superseded turn whose row main hasn't dropped yet would
-        // resurface. Without a pending hint this is a no-op.
-        if (
-          this.activeTurnIdHint &&
-          this.activeTurnIndexHint !== null &&
-          turn.turnId !== this.activeTurnIdHint &&
+        // resurface. If only the pending index is known, skip the whole
+        // boundary until the concrete replacement turn id arrives via the live
+        // subscription path. Without a pending hint this is a no-op.
+        const isAtOrAfterReplacementBoundary = this.activeTurnIndexHint !== null &&
           activeTurnIndex !== null &&
           activeTurnIndex >= this.activeTurnIndexHint
-        ) {
+        const isKnownReplacementTurn = this.activeTurnIdHint !== null &&
+          turn.turnId === this.activeTurnIdHint
+        if (isAtOrAfterReplacementBoundary && !isKnownReplacementTurn) {
           continue
         }
         if (turn.events.length > 0) this.reducer.apply(turn.events, { isStreaming: false })

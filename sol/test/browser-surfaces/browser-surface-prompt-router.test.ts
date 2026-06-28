@@ -131,3 +131,77 @@ test('external protocol prompt resolves from the dialog bridge decision', async 
   }])
   assert.deepEqual(responses, [{ accept: true, rememberChoice: false }])
 })
+
+test('background SSL certificate prompts are denied without opening a dialog', async () => {
+  let securityDialogShown = false
+  installBrowserShell({
+    async showSecurityInterstitial() {
+      securityDialogShown = true
+      return { action: 'proceed' }
+    },
+    async debugLog() {
+      return true
+    },
+  })
+  const { prompt, responses } = createPrompt('interstitial-ssl-error', {
+    origin: 'https://x.com',
+    payload: {
+      url: 'https://sync.programmatic.ai/pixel',
+      certError: 'net::ERR_CERT_COMMON_NAME_INVALID',
+      isMainFrameRequest: false,
+    },
+  })
+
+  assert.equal(respondToBrowserSurfacePrompt(prompt), true)
+  await waitForAsyncPromptResponse()
+
+  assert.equal(securityDialogShown, false)
+  assert.deepEqual(responses, [{ proceed: false }])
+})
+
+test('main-frame SSL certificate prompts still use the security dialog bridge', async () => {
+  const dialogRequests: unknown[] = []
+  installBrowserShell({
+    async showSecurityInterstitial(request: unknown) {
+      dialogRequests.push(request)
+      return { action: 'proceed' }
+    },
+    async debugLog() {
+      return true
+    },
+  })
+  const { prompt, responses } = createPrompt('interstitial-ssl-error', {
+    origin: 'https://self-signed.test',
+    payload: {
+      url: 'https://self-signed.test',
+      certError: 'net::ERR_CERT_AUTHORITY_INVALID',
+      isMainFrameRequest: true,
+      strictEnforcement: false,
+    },
+  })
+
+  assert.equal(respondToBrowserSurfacePrompt(prompt), true)
+  await waitForAsyncPromptResponse()
+
+  assert.deepEqual(dialogRequests, [{
+    kind: 'ssl-error',
+    origin: 'https://self-signed.test',
+    browserSurface: undefined,
+    url: 'https://self-signed.test',
+    certError: 'net::ERR_CERT_AUTHORITY_INVALID',
+    certInfo: undefined,
+    isMainFrameRequest: true,
+    strictEnforcement: false,
+    loginUrl: '',
+    fallbackUrl: '',
+    upgradedUrl: '',
+    mode: '',
+    netErrorCode: 0,
+    formAction: '',
+    sourceOrigin: '',
+    threat: '',
+    suggestedUrl: '',
+    lookalikeTarget: '',
+  }])
+  assert.deepEqual(responses, [{ proceed: true }])
+})

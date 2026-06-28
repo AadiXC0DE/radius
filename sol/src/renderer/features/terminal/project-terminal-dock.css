@@ -2,6 +2,73 @@
   -webkit-app-region: no-drag;
 }
 
+.project-terminal-tab {
+  --project-terminal-tab-close-surface: transparent;
+}
+
+.project-terminal-tab[data-active='true'],
+.project-terminal-tab:hover,
+.project-terminal-tab:focus-within {
+  --project-terminal-tab-close-surface: rgb(245 245 245);
+}
+
+.dark .project-terminal-tab[data-active='true'],
+.dark .project-terminal-tab:hover,
+.dark .project-terminal-tab:focus-within {
+  --project-terminal-tab-close-surface: rgb(38 38 38);
+}
+
+.project-terminal-tab::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 2.75rem;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--project-terminal-tab-close-surface) 0%, transparent) 0,
+    var(--project-terminal-tab-close-surface) 1rem,
+    var(--project-terminal-tab-close-surface) 100%
+  );
+  transition: opacity 120ms ease;
+}
+
+.project-terminal-tab:hover::after,
+.project-terminal-tab:focus-within::after {
+  opacity: 1;
+}
+
+.project-terminal-tab__close-anchor {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: 0.25rem;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.project-terminal-tab:hover .project-terminal-tab__close-anchor,
+.project-terminal-tab:focus-within .project-terminal-tab__close-anchor {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.project-terminal-tab__close {
+  background-color: transparent;
+  line-height: 0;
+  transition: color 120ms ease;
+}
+
 .project-terminal-resize-affordance {
   left: 50%;
   top: 50%;

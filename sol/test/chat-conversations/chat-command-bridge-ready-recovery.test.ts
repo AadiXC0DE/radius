@@ -39,6 +39,30 @@ test('chat bridge ready recovery keeps blank chat pages idle', () => {
   )
 })
 
+test('chat bridge resends the surface snapshot when the active tab switches worktrees', () => {
+  const bridgeSource = readSolSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
+
+  // Selecting/attaching/clearing a project (worktree) updates the tab-extras
+  // store but issues no chat:command, so the bridge must observe that store and
+  // resend the snapshot — otherwise the chat surface keeps rendering the stale
+  // `surface.project`, leaving the worktree dropdown pinned to the old workspace.
+  assert.match(
+    bridgeSource,
+    /browserShellTabExtrasStore\.subscribe\(\(\) => \{[\s\S]*activeTabProjectAttachmentSignature\(\)[\s\S]*scheduleActiveTabSnapshotRefresh\(\)/,
+    'the bridge should resend the snapshot when the active tab project attachment changes',
+  )
+  assert.match(
+    bridgeSource,
+    /const activeTabProjectAttachmentSignature = \(\): string => \{[\s\S]*browserShellTabExtrasStore\.getExtras\(activeTab\.tabId\)[\s\S]*extras\?\.projectPath[\s\S]*extras\?\.workspaceId/,
+    'the project-attachment signature should key off the active tab worktree fields',
+  )
+  assert.match(
+    bridgeSource,
+    /const scheduleActiveTabSnapshotRefresh = \(\) => \{[\s\S]*runChatReadyForUrl\(getActiveTab\(\)\?\.url\)/,
+    'the deferred refresh should re-run ready handling for the active chat tab',
+  )
+})
+
 test('chat bridge terminal fallback sends one toggle message', () => {
   const bridgeSource = readSolSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
   const cellTopBarSource = readSolSource('src/renderer/features/shell/components/browser-cell-top-bar.tsx')

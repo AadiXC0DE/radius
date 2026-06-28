@@ -2,6 +2,7 @@ import * as React from 'react'
 import { ChevronDown, ChevronRight, CircleX, SquareTerminal } from 'lucide-react'
 import { BoundedStreamView } from '../../components/BoundedStreamView'
 import { GradientSpinner } from '../../components/GradientSpinner'
+import { capOutputForDisplay } from '../output-cap'
 
 export interface TerminalToolPresentationProps {
   active: boolean
@@ -70,7 +71,22 @@ export function TerminalToolPresentation({
   const [outputExpanded, setOutputExpanded] = React.useState(false)
 
   const headerTitle = active ? 'Running' : 'Ran'
-  const outputLines = React.useMemo(() => (output ? output.split('\n') : []), [output])
+  // Safety cap: bound pathologically large stdout so even the fully-expanded
+  // view (and the retained lines array) cannot mount millions of lines, which
+  // is a primary driver of the renderer's V8 memory-cage exhaustion crash.
+  // Normal-sized command output (below the threshold) is left untouched.
+  const cappedOutput = React.useMemo(
+    () =>
+      capOutputForDisplay(output ?? '', {
+        thresholdChars: 200_000,
+        headChars: 160_000,
+        tailChars: 40_000,
+        headLines: 4_000,
+        tailLines: 1_000,
+      }).text,
+    [output]
+  )
+  const outputLines = React.useMemo(() => (cappedOutput ? cappedOutput.split('\n') : []), [cappedOutput])
   const { visibleLines, omittedCount, showEllipsis } = React.useMemo(
     () => truncateOutputLines(outputLines, HEAD_LINES, TAIL_LINES, outputExpanded),
     [outputLines, outputExpanded]

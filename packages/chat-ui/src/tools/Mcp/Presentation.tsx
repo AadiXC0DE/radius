@@ -2,6 +2,7 @@ import * as React from 'react'
 import { ChevronDown, CornerDownLeft, Layers, LoaderCircle, SkipForward, X } from 'lucide-react'
 
 import { getMcpDisplayName } from '../../helpers/mcpDisplay'
+import { LazyChatImage } from '../../components/LazyChatImage'
 
 export type McpApprovalMode = 'run_everything' | 'ask_first'
 export type McpToolStatus = 'pending' | 'running' | 'completed' | 'skipped' | 'cancelled'
@@ -64,7 +65,7 @@ function McpResultDetails({
   const imageGrid = hasImages ? (
     <div className="flex flex-wrap gap-2">
       {images.map((img, i) => (
-        <img
+        <LazyChatImage
           key={i}
           src={`data:${img.mimeType};base64,${img.data}`}
           alt="Tool result"

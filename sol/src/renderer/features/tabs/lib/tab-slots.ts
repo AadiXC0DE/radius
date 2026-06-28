@@ -100,6 +100,19 @@ function insertAfterFocused(direction: SplitDirection): boolean {
   return direction === 'right' || direction === 'down'
 }
 
+function oppositeSplitDirection(direction: SplitDirection): SplitDirection {
+  switch (direction) {
+    case 'left':
+      return 'right'
+    case 'right':
+      return 'left'
+    case 'up':
+      return 'down'
+    case 'down':
+      return 'up'
+  }
+}
+
 function createLeaf(tabId: number): TabSlotLeaf {
   return { kind: 'leaf', id: makeCellId(), tabId }
 }
@@ -274,6 +287,24 @@ export function splitFocusedCellWithTab(
     activeSlotId: nextSourceSlot.id,
     focusedCellId: newLeaf.id,
   }
+}
+
+/**
+ * Split the focused cell so the existing focused tab keeps the `focusedSide`
+ * half and `newTabId` takes the opposite half.
+ *
+ * Drag-out drops where the dragged tab stays anchored (self-drop / same-split)
+ * create a fresh blank partner tab. The native drop intent names the side the
+ * dragged (focused) tab should occupy, so the partner must land opposite it.
+ * Encapsulating that inversion here keeps callers stating intent instead of
+ * flipping a raw direction.
+ */
+export function splitFocusedCellPlacingFocusedTab(
+  state: TabSlotsState,
+  newTabId: number,
+  focusedSide: SplitDirection,
+): TabSlotsState {
+  return splitFocusedCellWithTab(state, newTabId, oppositeSplitDirection(focusedSide))
 }
 
 export function splitTabWithAnchorTab(

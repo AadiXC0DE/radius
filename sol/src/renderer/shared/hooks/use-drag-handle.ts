@@ -14,6 +14,8 @@ interface UseDragHandleOptions {
    * can read auxiliary fields like `clientX`/`clientY`.
    */
   onChange: (next: number, event: PointerEvent) => void
+  onDragStart?: () => void
+  onDragEnd?: () => void
   /** Optional clamp applied before `onChange` fires. */
   clamp?: (value: number) => number
   /** Direction of accumulation. `'inverted'` = positive delta moves left/up. */
@@ -36,6 +38,8 @@ export function useDragHandle({
   axis,
   getCurrentValue,
   onChange,
+  onDragStart,
+  onDragEnd,
   clamp,
   direction = 'natural',
   sensitivity = 1,
@@ -48,6 +52,8 @@ export function useDragHandle({
   const startCursorRef = React.useRef(0)
   const startValueRef = React.useRef(0)
   const onChangeRef = useLatestRef(onChange)
+  const onDragStartRef = useLatestRef(onDragStart)
+  const onDragEndRef = useLatestRef(onDragEnd)
   const clampRef = useLatestRef(clamp)
   const directionRef = useLatestRef(direction)
   const sensitivityRef = useLatestRef(sensitivity)
@@ -64,15 +70,25 @@ export function useDragHandle({
       onChangeRef.current(next, event)
     }
 
-    const onUp = () => setIsDragging(false)
+    let didEnd = false
+    const endDrag = () => {
+      if (didEnd) return
+      didEnd = true
+      onDragEndRef.current?.()
+    }
+    const onUp = () => {
+      endDrag()
+      setIsDragging(false)
+    }
 
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     return () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      endDrag()
     }
-  }, [axis, clampRef, directionRef, isDragging, onChangeRef, sensitivityRef])
+  }, [axis, clampRef, directionRef, isDragging, onChangeRef, onDragEndRef, sensitivityRef])
 
   const onPointerDown = React.useCallback(
     (event: React.PointerEvent<HTMLElement>) => {
@@ -81,8 +97,9 @@ export function useDragHandle({
       startValueRef.current = getCurrentValue()
       event.currentTarget.setPointerCapture(event.pointerId)
       setIsDragging(true)
+      onDragStartRef.current?.()
     },
-    [axis, disabled, getCurrentValue],
+    [axis, disabled, getCurrentValue, onDragStartRef],
   )
 
   return { isDragging, onPointerDown }

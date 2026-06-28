@@ -40,7 +40,6 @@ import type {
 import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
 import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import {
-  PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
   clampPiCodexIntelligenceLevelForRuntimeModel,
   clampPiCodexSpeedForRuntimeModel,
   intelligenceOptionsForPiRuntimeModel,
@@ -48,11 +47,10 @@ import {
   speedOptionsForPiRuntimeModel,
 } from '@shared/pi/codex-models'
 import {
-  PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
-  PI_CODEX_DEFAULT_SPEED,
   isPiCodexIntelligenceLevel,
   isPiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
+import { resolveDefaultProjectBrowserShellRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { useSurfaceChatTurns } from './use-surface-chat-turns'
 import {
@@ -84,6 +82,8 @@ import {
   buildProviderConnectionStatus,
   buildUserMessageEntryRecords,
   canSteerActiveAgentRuns,
+  filterReplacedAgentRuns,
+  findErrorRetryUserMessageEntry,
   type UserMessageEntry,
 } from '@renderer/features/chat/components/chat-surface.helpers'
 import { useConversationSources } from '@renderer/features/chat/components/use-conversation-sources'
@@ -104,8 +104,9 @@ import {
   partitionMentionContexts,
 } from '@renderer/features/chat/input/browser-shell-mention-context'
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
+import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import type { BrowserShellMentionTab } from '@renderer/features/chat/input/browser-shell-mention-tabs'
-import { browserShellSkillSuggestionPluginKey } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
+import { isBrowserShellSkillSuggestionSendBlocked } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
 import { browserTabMentionPluginKey } from '@renderer/features/chat/input/browser-shell-tab-mention-suggestion'
 import {
   chatModeOptionsForProvider,
@@ -170,16 +171,6 @@ type ChatProjectAttachment = NewtabTabSnapshot['projectAttachment']
 type ChatPageNewtabSnapshotHandlers = {
   applyGlobalSnapshot: ReturnType<typeof useNewtabSnapshot>['applyGlobalSnapshot']
   applyTabSnapshot: ReturnType<typeof useNewtabSnapshot>['applyTabSnapshot']
-}
-
-const DEFAULT_RUNTIME: BrowserShellRuntimeSelection = {
-  provider: 'pi',
-  model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
-  intelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
-  speed: PI_CODEX_DEFAULT_SPEED,
-  agentExecutionMode: 'project',
-  chatMode: 'agent',
-  permissionMode: 'default',
 }
 
 function startComposerDropdownController(controller: ChatComposerController): ChatComposerController {
@@ -445,6 +436,7 @@ function isChatPageForegroundForTranscript(
 
 function clearEditorContent(editor: BrowserShellChatEditorHandle | null): void {
   const richEditor = editor as BrowserShellRichEditorHandle | null
+  exitBrowserShellComposerSuggestions(richEditor)
   richEditor?.commands?.setContent?.('', { emitUpdate: false })
 }
 
@@ -479,6 +471,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const [dismissedErrorMessage, setDismissedErrorMessage] = React.useState<string | null>(null)
   const [profileColorHex, setProfileColorHex] = React.useState(DEFAULT_INTERNAL_CHAT_ACCENT)
   const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
+  const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const [terminalHeightPx, setTerminalHeightPx] = React.useState(INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
   const [defaultBrowserPromptState, setDefaultBrowserPromptState] =
     React.useState<DefaultBrowserPromptState>('visible')
@@ -535,6 +528,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
   const closeTerminalAndFocusChatInput = React.useCallback(() => {
     setIsTerminalOpen(false)
+    setIsTerminalResizing(false)
     focusChatInput()
   }, [focusChatInput])
 
@@ -547,6 +541,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         editor?.commands?.blur?.()
         window.getSelection()?.removeAllRanges()
       } else {
+        setIsTerminalResizing(false)
         focusChatInput()
       }
       return next
@@ -644,6 +639,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       setQueuedMessages([])
       setDraft('')
       setIsTerminalOpen(false)
+      setIsTerminalResizing(false)
       setTerminalHeightPx(INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
       setDismissedErrorMessage(null)
       draftHydratedRef.current = false
@@ -655,6 +651,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     setQueuedMessages(queuedMessagesFromPersisted(stored?.composer.queuedMessages ?? []))
     setDraft(storedDraft)
     setIsTerminalOpen(stored?.ui.terminalOpen ?? false)
+    setIsTerminalResizing(false)
     setTerminalHeightPx(stored?.ui.terminalHeightPx ?? INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
     setDismissedErrorMessage(stored?.ui.dismissedErrorMessage ?? null)
     draftHydratedRef.current = Boolean(storedDraft)
@@ -786,7 +783,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     return () => window.clearTimeout(id)
   }, [state?.exists])
 
-  const runtime = snapshot?.runtime ?? DEFAULT_RUNTIME
+  const defaultRuntime = React.useMemo(
+    () => resolveDefaultProjectBrowserShellRuntimeSelection(newtabGlobalSnapshot.defaultInferenceProvider),
+    [newtabGlobalSnapshot.defaultInferenceProvider],
+  )
+  const runtime = snapshot?.runtime ?? defaultRuntime
   const capabilities = context?.capabilities ?? {}
   const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES
   const persistedComposerImageAttachments = React.useMemo(
@@ -852,7 +853,17 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => buildFallbackAgentRuns(confirmedMessages, isStreaming),
     [confirmedMessages, isStreaming],
   )
-  const surfaceAgentRuns = liveAgentRuns.length > 0 ? liveAgentRuns : fallbackAgentRuns
+  // Drop runs a streaming resubmit has already superseded before the surface
+  // reducer prunes them, so the failed run never flashes as "Working for 1s"
+  // for the one frame between isStreaming flipping true and the prune effect.
+  const surfaceAgentRuns = filterReplacedAgentRuns(
+    liveAgentRuns.length > 0 ? liveAgentRuns : fallbackAgentRuns,
+    {
+      isStreaming,
+      activeTurnIndex: snapshot?.session?.activeTurnIndex,
+      activeTurnId: snapshot?.session?.activeTurnId,
+    },
+  )
 
   // User-message entries align to the authoritative run turns: each entry's
   // turnIndex/turnId comes from the runs (which carry the host turnId), not from
@@ -1147,6 +1158,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       resubmit?: {
         messageIndex: number
       }
+      includeComposerAttachments?: boolean
+      clearComposerOnSend?: boolean
     } = {},
   ): Promise<boolean> => {
     debugChatSend('internal-page:submit-content', {
@@ -1170,7 +1183,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const trimmed = content.text.trim()
     let liveAttachments: ChatAttachment[]
     try {
-      liveAttachments = await materializeImageAttachmentsForSend(attachments.attachments)
+      liveAttachments = options.includeComposerAttachments === false
+        ? []
+        : await materializeImageAttachmentsForSend(attachments.attachments)
     } catch (error) {
       warnChatSend('internal-page:materialize-attachments-failed', {
         message: error instanceof Error ? error.message : String(error),
@@ -1199,9 +1214,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       if (isStartSurface) {
         beginStartTransition()
       }
-      updateDraft('')
-      clearEditorContent(editorRef.current)
-      attachments.clearAttachments()
+      if (options.clearComposerOnSend !== false) {
+        updateDraft('')
+        clearEditorContent(editorRef.current)
+        attachments.clearAttachments()
+      }
       post('newtab:start-chat', {
         prompt: combinedMessage,
         runtime: {
@@ -1261,9 +1278,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         },
       ])
     }
-    updateDraft('')
-    clearEditorContent(editorRef.current)
-    attachments.clearAttachments()
+    if (options.clearComposerOnSend !== false) {
+      updateDraft('')
+      clearEditorContent(editorRef.current)
+      attachments.clearAttachments()
+    }
     requestChatTitle(combinedMessage)
     postChatCommand({
       type: 'send',
@@ -1306,6 +1325,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       resubmit?: {
         messageIndex: number
       }
+      includeComposerAttachments?: boolean
+      clearComposerOnSend?: boolean
     },
   ) => {
     void submitContent(
@@ -1313,6 +1334,39 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       options,
     )
   }, [submitContent])
+
+  const handleErrorRetry = React.useCallback(() => {
+    const retryEntry = findErrorRetryUserMessageEntry(userMessageEntries, confirmedMessages.length)
+    if (!retryEntry) {
+      setDismissedErrorMessage(null)
+      return
+    }
+
+    const message = confirmedMessages[retryEntry.messageIndex]
+    if (!message || message.role !== 'user') {
+      setDismissedErrorMessage(null)
+      return
+    }
+
+    const text = getChatMessageText(message).trim()
+    const htmlContent = typeof message.metadata?.htmlContent === 'string'
+      ? message.metadata.htmlContent
+      : undefined
+    if (!text) {
+      setDismissedErrorMessage(null)
+      return
+    }
+
+    submitText(text, {
+      ...(htmlContent ? { htmlContent } : {}),
+      mentionContexts: [],
+      includeComposerAttachments: false,
+      clearComposerOnSend: false,
+      resubmit: {
+        messageIndex: retryEntry.messageIndex,
+      },
+    })
+  }, [confirmedMessages, submitText, userMessageEntries])
 
   const planReplyActiveConversation = React.useMemo(() => ({
     browserTabId: typeof browserTabId === 'number' ? browserTabId : -1,
@@ -1396,7 +1450,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     updateDraft('')
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
-  }, [attachments, getMentionContexts, isStreaming, queuedMessages.length, resolvedChatId, updateDraft])
+  }, [attachments, getMentionContexts, updateDraft])
 
   const steerContent = React.useCallback(async (content: { text: string; html: string }) => {
     const trimmed = content.text.trim()
@@ -1470,7 +1524,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     isStreaming,
     postChatCommand,
     queueContent,
-    queuedMessages.length,
     resolvedChatId,
     runtime.provider,
     runtime.model,
@@ -1533,6 +1586,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     didAutoFocusComposerRef.current = true
     focusChatInput()
   }, [focusChatInput, isTerminalOpen])
+
+  const handleComposerBlur = React.useCallback(() => {
+    exitBrowserShellComposerSuggestions(editorRef.current)
+  }, [])
 
   const handleModelChange = React.useCallback((nextModel: string) => {
     if (!resolvedChatId) return
@@ -1674,14 +1731,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         if (!editor?.state) return false
         const mentionState = browserTabMentionPluginKey.getState(editor.state)
         if (mentionState?.active === true) return true
-        const skillSuggestionState = browserShellSkillSuggestionPluginKey.getState(editor.state)
-        return skillSuggestionState?.active === true
+        return isBrowserShellSkillSuggestionSendBlocked(editor)
       },
+      onBlur: handleComposerBlur,
     }),
     [
       context?.identity.cwdPath,
       attachments.addPastedText,
       capabilities.images,
+      handleComposerBlur,
       handleEditorReady,
       inputExtensions,
       queueContent,
@@ -1755,7 +1813,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       queuedMessages,
       resolvedChatId,
       submitContent,
-      surfaceAgentRuns.length,
       updateDraft,
     ],
   )
@@ -2140,6 +2197,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         presentation: 'fullscreen',
         bottomDockHeight: shouldReserveTerminalDockSpace ? terminalHeightPx : 0,
         bottomDockOpen: shouldReserveTerminalDockSpace,
+        bottomDockResizing: shouldReserveTerminalDockSpace && isTerminalResizing,
         bottomDock: canRenderTerminalDock ? (
           <ProjectTerminalDock
             ref={terminalDockRef}
@@ -2150,6 +2208,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             isOpen={isTerminalOpen}
             onClose={closeTerminalAndFocusChatInput}
             onHeightChange={setTerminalHeightPx}
+            onResizeStateChange={setIsTerminalResizing}
             onOpenTerminalInSplit={(terminalInstanceId, options) => {
               sendChatSurfaceOpenUrlInSplit(
                 post,
@@ -2185,11 +2244,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         errorBanner: (
           <BrowserShellChatErrorBanner
             error={visibleError}
-            onRetry={() => {
-              const lastUserMessage = [...confirmedMessages].reverse().find((message) => message.role === 'user')
-              const text = lastUserMessage ? getChatMessageText(lastUserMessage).trim() : ''
-              if (text) submitText(text)
-            }}
+            onRetry={handleErrorRetry}
             onDismiss={() => setDismissedErrorMessage(visibleError?.message ?? null)}
           />
         ),

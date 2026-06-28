@@ -27,14 +27,9 @@ import { buildSolCoreProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
 import type {
   BrowserShellChatContextPayload,
   BrowserShellPermissionReplyPayload,
-  BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 import { getBrowserShellRuntimeCapabilities } from '@shared/chat/capabilities'
-import {
-  PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
-  PI_CODEX_DEFAULT_SPEED,
-} from '@shared/pi/codex-runtime-settings'
-import { PI_CODEX_DEFAULT_RUNTIME_MODEL_ID } from '@shared/pi/codex-models'
+import { resolveDefaultProjectBrowserShellRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import type {
   BrowserShellHostBrowserTab,
   useBrowserShellChatHost,
@@ -69,6 +64,7 @@ import {
   subscribeProjectGitSurfaceStatus,
 } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
 import { setProjectGitDiffTabStats } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
+import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 import {
   settingsPreferencesRuntimeSignature,
@@ -421,20 +417,18 @@ function browserTabContextFromHostTab(tab: BrowserShellHostBrowserTab): BrowserT
   }
 }
 
+function buildStartRuntimeSelection() {
+  return resolveDefaultProjectBrowserShellRuntimeSelection(
+    settingsPreferencesStore.getSnapshot().defaultInferenceProvider,
+  )
+}
+
 function buildStartComposerContext(
   activeTab: Pick<BrowserTab, 'tabId' | 'url'>,
   browserTabs: readonly BrowserShellHostBrowserTab[],
   profileId: string | null,
 ): BrowserShellChatContextPayload {
-  const runtime: BrowserShellRuntimeSelection = {
-    provider: 'pi',
-    model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
-    intelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
-    speed: PI_CODEX_DEFAULT_SPEED,
-    agentExecutionMode: 'project',
-    permissionMode: 'default',
-    chatMode: 'agent',
-  }
+  const runtime = buildStartRuntimeSelection()
   const openBrowserTabs = browserTabs.map(browserTabContextFromHostTab)
   const currentBrowserTab = openBrowserTabs.find((tab) => tab.tabId === String(activeTab.tabId))
 
@@ -611,7 +605,7 @@ export function installChatCommandBridge(
     selected?: SelectedConversation,
     context?: MaybeChatContext,
     seed?: ChatPageSeedSnapshot,
-    sessionState?: Pick<StreamingSessionState<ChatMessage>, 'messages' | 'isStreaming' | 'error'>,
+    sessionState?: Pick<StreamingSessionState<ChatMessage>, 'messages' | 'isStreaming' | 'error' | 'lifecycle'>,
   ) => {
     const { conversationFaviconStatusById, getBrowserTabExtras, setConversationHoverPreviewText } = getDeps()
     const activeTab = getActiveTab()
@@ -639,6 +633,17 @@ export function installChatCommandBridge(
     const extras = getBrowserTabExtras(selected?.browserTabId ?? activeTab?.tabId ?? -1)
     const project = buildProjectSnapshot(context, extras)
     const git = buildGitSnapshot(project.projectPath)
+    // Expose the pending replacement turn index only while a send/resubmit is
+    // actively streaming (preflighting/submitted/streaming). On failure the
+    // lifecycle keeps its `activeTurnIndex` with phase 'error'; surfacing it then
+    // would make the surface prune the resting failed run (the "Failed" card).
+    const lifecyclePhase = sessionState?.lifecycle?.phase
+    const pendingActiveTurnIndex =
+      lifecyclePhase === 'preflighting' ||
+      lifecyclePhase === 'submitted' ||
+      lifecyclePhase === 'streaming'
+        ? sessionState?.lifecycle.activeTurnIndex ?? null
+        : null
     const payload: ChatPageSnapshot = {
       route: {
         chatId,
@@ -660,7 +665,7 @@ export function installChatCommandBridge(
         // fallback for older surface bundles — the surface reduces live runs
         // itself now.
         activeTurnId: solTurnSnapshot?.activeTurnId ?? null,
-        activeTurnIndex: solTurnSnapshot?.activeTurnIndex ?? null,
+        activeTurnIndex: solTurnSnapshot?.activeTurnIndex ?? pendingActiveTurnIndex,
         agentRuns: solTurnSnapshot?.agentRuns ?? [],
       },
       ...(selected || seed?.prompt
@@ -747,6 +752,24 @@ export function installChatCommandBridge(
     }, 250)
   }
 
+  const sessionKeyForContext = (context: ResolvedChatContext): string =>
+    `${context.identity.scopeId}|${context.identity.sessionId}`
+
+  const latestSessionForSnapshot = (
+    selected: ActiveConversationIdentity,
+    context: ResolvedChatContext,
+  ) => {
+    const currentSession = selectedSession
+    if (
+      currentSession &&
+      currentSession.identity.conversation.id === selected.conversation.id &&
+      sessionKeyForContext(currentSession.context) === sessionKeyForContext(context)
+    ) {
+      return currentSession
+    }
+    return { identity: selected, context }
+  }
+
   const bindHydratedActiveTurn = (context: ResolvedChatContext) => {
     unsubscribeHydratedActiveTurn?.()
     unsubscribeHydratedActiveTurn = subscribeHydratedBrowserShellActiveTurn({
@@ -777,12 +800,13 @@ export function installChatCommandBridge(
       })
       if (!hydrated) return
       bindHydratedActiveTurn(context)
+      const latestSession = latestSessionForSnapshot(selected, context)
       sendChatSnapshot(
-        selected.conversation.id,
+        latestSession.identity.conversation.id,
         true,
-        selected.conversation.label,
-        selected,
-        context,
+        latestSession.identity.conversation.label,
+        latestSession.identity,
+        latestSession.context,
         seed,
       )
     } catch (error) {
@@ -798,7 +822,7 @@ export function installChatCommandBridge(
     context: ResolvedChatContext,
     seed?: ChatPageSeedSnapshot,
   ) => {
-    const sessionKey = `${context.identity.scopeId}|${context.identity.sessionId}`
+    const sessionKey = sessionKeyForContext(context)
     const sameSessionLive = boundSessionKey === sessionKey && unsubscribeSession !== null
     logChatSendDebug('chat-bridge:bind-live-session', {
       browserTabId: getActiveTab()?.tabId ?? -1,
@@ -833,27 +857,30 @@ export function installChatCommandBridge(
       context.identity.scopeId,
       context.identity.sessionId,
       (state) => {
+        const latestSession = latestSessionForSnapshot(selected, context)
         logChatSendDebug('chat-bridge:session-state', {
           browserTabId: getActiveTab()?.tabId ?? -1,
-          chatId: selected.conversation.id,
-          scopeId: context.identity.scopeId,
-          sessionId: context.identity.sessionId,
+          chatId: latestSession.identity.conversation.id,
+          scopeId: latestSession.context.identity.scopeId,
+          sessionId: latestSession.context.identity.sessionId,
           isStreaming: state.isStreaming,
           messageCount: state.messages.length,
           hasError: Boolean(state.error),
           errorMessage: state.error?.message ?? null,
+          provider: latestSession.context.runtime.provider,
+          model: latestSession.context.runtime.model,
         })
         sendChatSnapshot(
-          selected.conversation.id,
+          latestSession.identity.conversation.id,
           true,
-          selected.conversation.label,
-          selected,
-          context,
+          latestSession.identity.conversation.label,
+          latestSession.identity,
+          latestSession.context,
           seed,
           state,
         )
         if (!state.isStreaming) {
-          persistSessionSoon(context, state.messages)
+          persistSessionSoon(latestSession.context, state.messages)
         }
       },
       context.identity.cwdPath,
@@ -876,12 +903,13 @@ export function installChatCommandBridge(
         const lifecycleKey = `${turnSnapshot.activeTurnId ?? ''}|${turnSnapshot.activeTurnIndex ?? ''}|${turnSnapshot.isStreaming}|${turnSnapshot.end ? 'ended' : 'live'}`
         if (lifecycleKey === lastTurnLifecycleKey) return
         lastTurnLifecycleKey = lifecycleKey
+        const latestSession = latestSessionForSnapshot(selected, context)
         sendChatSnapshot(
-          selected.conversation.id,
+          latestSession.identity.conversation.id,
           true,
-          selected.conversation.label,
-          selected,
-          context,
+          latestSession.identity.conversation.label,
+          latestSession.identity,
+          latestSession.context,
           seed,
         )
       },
@@ -1695,6 +1723,21 @@ export function installChatCommandBridge(
     handleReady(urlChatId)
   }
 
+  // A deferred resend of the active tab's chat snapshot. Both the runtime
+  // settings store and the tab-extras store can change a chat surface's
+  // authoritative state (runtime selection, attached project/worktree) without
+  // any page command, so they nudge this to re-run handleReady on the next
+  // tick. Deferring one tick lets the host's React commit land first so the
+  // resent snapshot reflects the freshly migrated conversation context.
+  let activeTabSnapshotRefreshTimer: ReturnType<typeof setTimeout> | null = null
+  const scheduleActiveTabSnapshotRefresh = () => {
+    if (activeTabSnapshotRefreshTimer) clearTimeout(activeTabSnapshotRefreshTimer)
+    activeTabSnapshotRefreshTimer = setTimeout(() => {
+      activeTabSnapshotRefreshTimer = null
+      runChatReadyForUrl(getActiveTab()?.url)
+    }, 0)
+  }
+
   // whenReady() and observeState() both report the *same* initial ready event
   // when the bridge installs before the contentview is ready (a fresh load),
   // which would run handleReady — and thus bindLiveSession/hydrateTurnJournal —
@@ -1725,14 +1768,44 @@ export function installChatCommandBridge(
   }) ?? null
   if (cleanupChatStateObserver) commandCleanups.push(cleanupChatStateObserver)
 
-  // Runtime defaults are derived from the settings store, not React state.
-  // Refresh only when the runtime-relevant settings slice changes.
+  // Runtime defaults are derived from the settings store and then exposed
+  // through React host callbacks. The external-store subscriber fires before
+  // React commits the host re-render, so defer the snapshot refresh one tick;
+  // otherwise existing chat pages can receive the old runtime and stay stale
+  // until a later command (for example submit) re-reads fresh host deps.
   let lastRuntimeSettingsSignature = settingsPreferencesRuntimeSignature(settingsPreferencesStore.getSnapshot())
   commandCleanups.push(settingsPreferencesStore.subscribe(() => {
     const nextRuntimeSettingsSignature = settingsPreferencesRuntimeSignature(settingsPreferencesStore.getSnapshot())
     if (nextRuntimeSettingsSignature === lastRuntimeSettingsSignature) return
     lastRuntimeSettingsSignature = nextRuntimeSettingsSignature
-    runChatReadyForUrl(getActiveTab()?.url)
+    scheduleActiveTabSnapshotRefresh()
+  }))
+
+  // Attaching, clearing, or switching the active tab's project/worktree updates
+  // the tab-extras store but issues no chat:command, so without this the chat
+  // surface keeps rendering the previous `surface.project` — its dropdown label
+  // and checked row never move even though the tab is re-grouped onto the new
+  // worktree. Resend the snapshot whenever the active tab's project-attachment
+  // fields change so the surface picks up the new worktree. Changes to other
+  // tabs' extras leave the active-tab signature untouched and are ignored.
+  const activeTabProjectAttachmentSignature = (): string => {
+    const activeTab = getActiveTab()
+    if (!activeTab) return ''
+    const extras = browserShellTabExtrasStore.getExtras(activeTab.tabId)
+    return [
+      extras?.projectPath ?? '',
+      extras?.projectLabel ?? '',
+      extras?.workspaceKind ?? '',
+      extras?.workspaceId ?? '',
+      extras?.sourceProjectPath ?? '',
+    ].join('\u0000')
+  }
+  let lastActiveTabProjectAttachmentSignature = activeTabProjectAttachmentSignature()
+  commandCleanups.push(browserShellTabExtrasStore.subscribe(() => {
+    const nextSignature = activeTabProjectAttachmentSignature()
+    if (nextSignature === lastActiveTabProjectAttachmentSignature) return
+    lastActiveTabProjectAttachmentSignature = nextSignature
+    scheduleActiveTabSnapshotRefresh()
   }))
 
   return () => {
@@ -1741,6 +1814,7 @@ export function installChatCommandBridge(
     unsubscribeSolTurn?.()
     unsubscribeHydratedActiveTurn?.()
     if (saveTimer) clearTimeout(saveTimer)
+    if (activeTabSnapshotRefreshTimer) clearTimeout(activeTabSnapshotRefreshTimer)
     for (const cleanup of commandCleanups) cleanup()
   }
 }

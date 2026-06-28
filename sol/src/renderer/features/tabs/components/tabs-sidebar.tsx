@@ -2590,13 +2590,21 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   const normalSidebarMotionEnabled =
     !sidebarMotionSuppressed ||
     groupDragPreviewRecentlyActive
+  const pinnedGroupPendingDropActive =
+    pinnedGroupMotionContext.activePreviewGroupId !== null &&
+    pinnedGroupMotionContext.activePreviewGroupId !== undefined &&
+    pinnedGroupMotionContext.pendingPreviewTabId !== null &&
+    pinnedGroupMotionContext.pendingPreviewTabId !== undefined
   // The pinned controller needs the same latch: during pin/unpin previews it
   // owns the rows inside the section, and a disabled controller both skips the
   // return-move plans at exit and cancels in-flight animations mid-frame.
+  // Pinned-group tab reorders are also structurally projected in this section,
+  // so the controller must stay live while the dragged tab is previewed.
   const pinnedGroupSidebarMotionEnabled =
     !sidebarMotionSuppressed ||
     pinnedGroupReorderPreview !== null ||
-    groupDragPreviewRecentlyActive
+    groupDragPreviewRecentlyActive ||
+    pinnedGroupPendingDropActive
   const effectivePinnedGroupMotionContext = useMemo(() => ({
     ...pinnedGroupMotionContext,
     animateRowsDuringGroupDrag:
@@ -2645,6 +2653,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       normalGroupDragPreviewGroupId,
       pinnedGroupDragPreviewGroupId,
       pinnedGroupReorderPreview,
+      pinnedGroupPendingDropActive,
       pinnedRuntimeTransformKeys,
       renderPendingGroupDrop,
       reorderingTabId,
@@ -2671,6 +2680,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       normalSidebarMotionEnabled,
       pinnedGroupSidebarMotionEnabled,
       pinnedGroupDragPreviewGroupId,
+      pinnedGroupPendingDropActive,
       pinnedGroupReorderPreview,
       pinnedGroups: summarizeSidebarDebugGroups(visualPinnedTabGroups),
       pinnedRows: summarizeSidebarDebugRows(pinnedGroupRows),
@@ -2701,6 +2711,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     normalSidebarMotionEnabled,
     pinnedGroupDragPreviewGroupId,
     pinnedGroupReorderPreview,
+    pinnedGroupPendingDropActive,
     pinnedGroupRows,
     pinnedGroupSidebarMotionEnabled,
     renderPendingGroupDrop,
