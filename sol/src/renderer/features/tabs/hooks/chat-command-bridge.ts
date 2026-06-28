@@ -64,6 +64,7 @@ import {
   subscribeProjectGitSurfaceStatus,
 } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
 import { setProjectGitDiffTabStats } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
+import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 import {
   settingsPreferencesRuntimeSignature,
@@ -1722,11 +1723,17 @@ export function installChatCommandBridge(
     handleReady(urlChatId)
   }
 
-  let runtimeSettingsRefreshTimer: ReturnType<typeof setTimeout> | null = null
-  const scheduleRuntimeSettingsRefresh = () => {
-    if (runtimeSettingsRefreshTimer) clearTimeout(runtimeSettingsRefreshTimer)
-    runtimeSettingsRefreshTimer = setTimeout(() => {
-      runtimeSettingsRefreshTimer = null
+  // A deferred resend of the active tab's chat snapshot. Both the runtime
+  // settings store and the tab-extras store can change a chat surface's
+  // authoritative state (runtime selection, attached project/worktree) without
+  // any page command, so they nudge this to re-run handleReady on the next
+  // tick. Deferring one tick lets the host's React commit land first so the
+  // resent snapshot reflects the freshly migrated conversation context.
+  let activeTabSnapshotRefreshTimer: ReturnType<typeof setTimeout> | null = null
+  const scheduleActiveTabSnapshotRefresh = () => {
+    if (activeTabSnapshotRefreshTimer) clearTimeout(activeTabSnapshotRefreshTimer)
+    activeTabSnapshotRefreshTimer = setTimeout(() => {
+      activeTabSnapshotRefreshTimer = null
       runChatReadyForUrl(getActiveTab()?.url)
     }, 0)
   }
@@ -1771,7 +1778,34 @@ export function installChatCommandBridge(
     const nextRuntimeSettingsSignature = settingsPreferencesRuntimeSignature(settingsPreferencesStore.getSnapshot())
     if (nextRuntimeSettingsSignature === lastRuntimeSettingsSignature) return
     lastRuntimeSettingsSignature = nextRuntimeSettingsSignature
-    scheduleRuntimeSettingsRefresh()
+    scheduleActiveTabSnapshotRefresh()
+  }))
+
+  // Attaching, clearing, or switching the active tab's project/worktree updates
+  // the tab-extras store but issues no chat:command, so without this the chat
+  // surface keeps rendering the previous `surface.project` — its dropdown label
+  // and checked row never move even though the tab is re-grouped onto the new
+  // worktree. Resend the snapshot whenever the active tab's project-attachment
+  // fields change so the surface picks up the new worktree. Changes to other
+  // tabs' extras leave the active-tab signature untouched and are ignored.
+  const activeTabProjectAttachmentSignature = (): string => {
+    const activeTab = getActiveTab()
+    if (!activeTab) return ''
+    const extras = browserShellTabExtrasStore.getExtras(activeTab.tabId)
+    return [
+      extras?.projectPath ?? '',
+      extras?.projectLabel ?? '',
+      extras?.workspaceKind ?? '',
+      extras?.workspaceId ?? '',
+      extras?.sourceProjectPath ?? '',
+    ].join('\u0000')
+  }
+  let lastActiveTabProjectAttachmentSignature = activeTabProjectAttachmentSignature()
+  commandCleanups.push(browserShellTabExtrasStore.subscribe(() => {
+    const nextSignature = activeTabProjectAttachmentSignature()
+    if (nextSignature === lastActiveTabProjectAttachmentSignature) return
+    lastActiveTabProjectAttachmentSignature = nextSignature
+    scheduleActiveTabSnapshotRefresh()
   }))
 
   return () => {
@@ -1780,7 +1814,7 @@ export function installChatCommandBridge(
     unsubscribeSolTurn?.()
     unsubscribeHydratedActiveTurn?.()
     if (saveTimer) clearTimeout(saveTimer)
-    if (runtimeSettingsRefreshTimer) clearTimeout(runtimeSettingsRefreshTimer)
+    if (activeTabSnapshotRefreshTimer) clearTimeout(activeTabSnapshotRefreshTimer)
     for (const cleanup of commandCleanups) cleanup()
   }
 }
