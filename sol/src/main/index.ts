@@ -281,6 +281,7 @@ import {
   registerWorkOSAuthProtocol,
   shouldHandleWorkOSAuthOpenUrlCallback,
   signInToWorkOSAuth,
+  verifyWorkOSAuthEmail,
 } from '@main/lib/workos-auth'
 import type {
   BrowserShellWorkOSAuthPasswordResult,
@@ -1088,6 +1089,11 @@ async function showNativeNuxProviderConnectionError(
 let nativeNuxImportInFlight = false
 let nativeNuxAuthInFlight = false
 let nativeNuxPendingSubscriptionProvider: PiInferenceProviderId | null = null
+let nativeNuxPendingEmailVerification: {
+  pendingAuthenticationToken: string
+  email: string
+  mode: 'signup' | 'signin'
+} | null = null
 
 async function finishNativeNuxPendingSubscriptionProviderFromAuthChange(): Promise<void> {
   const providerId = nativeNuxPendingSubscriptionProvider
@@ -1104,10 +1110,12 @@ async function finishNativeNuxPendingSubscriptionProviderFromAuthChange(): Promi
 async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { type: 'auth-password' }>): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
   if (nativeNuxAuthInFlight) return
+  nativeNuxPendingEmailVerification = null
   nativeNuxAuthInFlight = true
   bridge.updateNuxWindow({
     phase: 'auth',
     authMode: action.mode,
+    authStep: 'credentials',
     email: action.email,
     busy: true,
     error: '',
@@ -1123,21 +1131,44 @@ async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { ty
       : await passwordSignInToWorkOSAuth(request)
 
     if (result.success) {
+      nativeNuxPendingEmailVerification = null
       showNativeNuxWelcomeAfterAuth(bridge, result.session)
       return
     }
 
+    if (result.reason === 'email-verification-required') {
+      const verificationEmail = result.email || action.email
+      nativeNuxPendingEmailVerification = {
+        pendingAuthenticationToken: result.pendingAuthenticationToken,
+        email: verificationEmail,
+        mode: action.mode,
+      }
+      bridge.updateNuxWindow({
+        phase: 'auth',
+        authMode: action.mode,
+        authStep: 'verify-email',
+        email: verificationEmail,
+        busy: false,
+        error: '',
+      })
+      return
+    }
+
+    nativeNuxPendingEmailVerification = null
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: action.mode,
+      authStep: 'credentials',
       email: action.email,
       busy: false,
       error: getNativeNuxPasswordAuthErrorMessage(result, action.mode, action.email),
     })
   } catch (error) {
+    nativeNuxPendingEmailVerification = null
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: action.mode,
+      authStep: 'credentials',
       email: action.email,
       busy: false,
       error: error instanceof Error ? error.message : 'Sol could not finish that sign in.',
@@ -1147,13 +1178,90 @@ async function handleNativeNuxPasswordAuth(action: Extract<NativeNuxAction, { ty
   }
 }
 
+async function handleNativeNuxVerifyEmail(action: Extract<NativeNuxAction, { type: 'auth-verify-email' }>): Promise<void> {
+  const bridge = createMacNativeSettingsBridge()
+  if (nativeNuxAuthInFlight) return
+
+  const pendingVerification = nativeNuxPendingEmailVerification
+  if (!pendingVerification) {
+    bridge.updateNuxWindow({
+      phase: 'auth',
+      authMode: 'signup',
+      authStep: 'credentials',
+      busy: false,
+      error: 'Start sign in again to request a new verification code.',
+    })
+    return
+  }
+
+  nativeNuxAuthInFlight = true
+  bridge.updateNuxWindow({
+    phase: 'auth',
+    authMode: pendingVerification.mode,
+    authStep: 'verify-email',
+    email: pendingVerification.email,
+    busy: true,
+    error: '',
+  })
+
+  try {
+    const result = await verifyWorkOSAuthEmail({
+      pendingAuthenticationToken: pendingVerification.pendingAuthenticationToken,
+      code: action.code,
+    })
+
+    if (result.success) {
+      nativeNuxPendingEmailVerification = null
+      showNativeNuxWelcomeAfterAuth(bridge, result.session)
+      return
+    }
+
+    bridge.updateNuxWindow({
+      phase: 'auth',
+      authMode: pendingVerification.mode,
+      authStep: 'verify-email',
+      email: pendingVerification.email,
+      busy: false,
+      error: result.error || 'Sol could not verify that code. Check the email and try again.',
+    })
+  } catch (error) {
+    bridge.updateNuxWindow({
+      phase: 'auth',
+      authMode: pendingVerification.mode,
+      authStep: 'verify-email',
+      email: pendingVerification.email,
+      busy: false,
+      error: error instanceof Error ? error.message : 'Sol could not verify that code.',
+    })
+  } finally {
+    nativeNuxAuthInFlight = false
+  }
+}
+
+function handleNativeNuxEmailVerificationBack(): void {
+  const bridge = createMacNativeSettingsBridge()
+  const mode = nativeNuxPendingEmailVerification?.mode ?? 'signup'
+  const email = nativeNuxPendingEmailVerification?.email ?? ''
+  nativeNuxPendingEmailVerification = null
+  bridge.updateNuxWindow({
+    phase: 'auth',
+    authMode: mode,
+    authStep: 'credentials',
+    email,
+    busy: false,
+    error: '',
+  })
+}
+
 async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type: 'auth-oauth' }>): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
   if (nativeNuxAuthInFlight) return
   nativeNuxAuthInFlight = true
+  nativeNuxPendingEmailVerification = null
   bridge.updateNuxWindow({
     phase: 'auth',
     authMode: action.mode,
+    authStep: 'credentials',
     email: action.email ?? '',
     busy: true,
     error: '',
@@ -1178,6 +1286,7 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: action.mode,
+      authStep: 'credentials',
       email: action.email ?? '',
       busy: false,
       error: result.success
@@ -1188,6 +1297,7 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: action.mode,
+      authStep: 'credentials',
       email: action.email ?? '',
       busy: false,
       error: error instanceof Error ? error.message : 'Sol could not open that sign in.',
@@ -1258,10 +1368,12 @@ function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { t
 async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
   const bridge = createMacNativeSettingsBridge()
   if (action.type === 'start-auth') {
+    nativeNuxPendingEmailVerification = null
     scheduleNativeNuxBrowserImportDiscoveryPrewarm()
     bridge.updateNuxWindow({
       phase: 'auth',
       authMode: 'signup',
+      authStep: 'credentials',
       busy: false,
       error: '',
     })
@@ -1270,6 +1382,16 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
 
   if (action.type === 'auth-password') {
     await handleNativeNuxPasswordAuth(action)
+    return
+  }
+
+  if (action.type === 'auth-verify-email') {
+    await handleNativeNuxVerifyEmail(action)
+    return
+  }
+
+  if (action.type === 'auth-verification-back') {
+    handleNativeNuxEmailVerificationBack()
     return
   }
 
