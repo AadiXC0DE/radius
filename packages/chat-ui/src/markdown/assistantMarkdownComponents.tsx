@@ -5,6 +5,27 @@ import { Check, Copy } from 'lucide-react'
 import { CodeBlock } from './CodeBlock'
 import { FileTreeView, isFileTreeContent } from '../agent-items/FileTreeView'
 import { parseCodeReferenceLanguage } from '../helpers/markdownHelpers'
+import { capOutputForDisplay } from '../tools/output-cap'
+
+// Large fenced code blocks in assistant messages (whole-file dumps, generated
+// configs) mount their full text into the transcript DOM and are a primary
+// driver of the renderer's V8 memory-cage exhaustion crash. Cap what is mounted
+// to a head + tail window by default; "Show full code" re-reveals the rest, and
+// Copy always copies the complete code regardless of what is displayed.
+const ASSISTANT_CODE_BLOCK_DISPLAY_CAP = {
+  thresholdChars: 12_000,
+  headChars: 8_000,
+  tailChars: 2_000,
+  headLines: 300,
+  tailLines: 60,
+  marker: '\n\n/* … code truncated for display — “Show full code” to see everything … */\n\n',
+} as const
+
+function formatCodeBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
 
 const SHELL_CODE_LANGUAGES = new Set(['bash', 'sh', 'shell', 'zsh', 'terminal', 'console'])
 const BLOCK_COPY_BUTTON_CLASS =
@@ -95,6 +116,14 @@ function SharedCodeBlock({
   badge?: string
 }) {
   const codeCopy = useBlockCopy(code)
+  const [expanded, setExpanded] = React.useState(false)
+
+  // Cap the mounted text for large code blocks; Copy still copies full `code`.
+  const capped = React.useMemo(
+    () => capOutputForDisplay(code, ASSISTANT_CODE_BLOCK_DISPLAY_CAP),
+    [code],
+  )
+  const displayCode = expanded ? code : capped.text
 
   return (
     <div className="group/code relative my-2 overflow-hidden rounded-[14px] bg-neutral-100 px-3 pb-4 pt-2 text-neutral-600 dark:bg-neutral-800/80 dark:text-neutral-300">
@@ -107,18 +136,32 @@ function SharedCodeBlock({
             </span>
           ) : null}
         </div>
-        <button
-          type="button"
-          aria-label="Copy code"
-          className={`${BLOCK_COPY_BUTTON_CLASS} group-hover/code:opacity-100`}
-          onClick={codeCopy.copy}
-        >
-          {codeCopy.copied ? <Check className="size-3.5" strokeWidth={1.8} /> : <Copy className="size-3.5" strokeWidth={1.8} />}
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          {capped.truncated ? (
+            <button
+              type="button"
+              className="shrink-0 cursor-pointer rounded px-1 text-[11px] leading-4 text-neutral-500 transition-colors hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-100"
+              onClick={(event) => {
+                event.stopPropagation()
+                setExpanded((value) => !value)
+              }}
+            >
+              {expanded ? 'Show less' : `Show full code (${formatCodeBytes(capped.originalLength)})`}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            aria-label="Copy code"
+            className={`${BLOCK_COPY_BUTTON_CLASS} group-hover/code:opacity-100`}
+            onClick={codeCopy.copy}
+          >
+            {codeCopy.copied ? <Check className="size-3.5" strokeWidth={1.8} /> : <Copy className="size-3.5" strokeWidth={1.8} />}
+          </button>
+        </div>
       </div>
       <div className="overflow-x-auto">
         <CodeBlock
-          code={code}
+          code={displayCode}
           language={language}
           className="min-w-max"
           containerClassName="m-0"
@@ -256,7 +299,18 @@ export function createAssistantMarkdownComponents(options?: {
     },
     img(props: any) {
       const { src, alt, ...rest } = props
-      return <img src={src} alt={alt} className="my-2 h-auto max-w-full rounded" {...rest} />
+      // Defer decoding off-screen images so large data-URI images in assistant
+      // markdown don't all decode into resident bitmaps at once.
+      return (
+        <img
+          src={src}
+          alt={alt}
+          className="my-2 h-auto max-w-full rounded"
+          loading="lazy"
+          decoding="async"
+          {...rest}
+        />
+      )
     },
     table(props: any) {
       return (

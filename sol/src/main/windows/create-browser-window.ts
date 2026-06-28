@@ -24,6 +24,10 @@ import {
   captureHostWindowRenderProcessGone,
 } from '@main/lib/observability/sentry-platform'
 import {
+  planRenderProcessRecovery,
+  pruneRecoveryAttempts,
+} from '@main/windows/render-process-recovery'
+import {
   TAB_SESSION_INITIAL_ARGUMENT,
   TAB_SESSION_INITIAL_ARGUMENT_MAX_BYTES,
   type BrowserShellTabSessionSnapshot,
@@ -69,6 +73,9 @@ type RendererLoadTarget =
 
 const RENDERER_LOAD_RETRY_DELAYS_MS = [250, 1000] as const
 const STARTUP_TRACE_ARGUMENT_PREFIX = '--browser-shell-startup-trace-id='
+// Small delay before reloading after a render-process death so the crashed
+// renderer is fully torn down before the new load starts.
+const RENDER_PROCESS_RECOVERY_DELAY_MS = 250
 let startupTraceSequence = 0
 
 function createStartupTraceId(): string {
@@ -396,6 +403,9 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
   const windowId = window.id
   const { webContents } = window
   let shownAfterReady = false
+  // Timestamps of recent auto-reloads after a render-process death, used to
+  // stop a crash -> reload -> crash storm (see render-process-recovery).
+  let renderProcessRecoveryAttempts: number[] = []
   const showWindowAfterReady = (reason: string) => {
     if (!requestedShow) return
     if (window.isDestroyed()) return
@@ -590,6 +600,42 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
       isCrashed: readWebContentsDiagnostic(() => webContents.isCrashed()),
     }))
     captureHostWindowRenderProcessGone(webContents, details, { profileId, windowId })
+
+    // Recover the host window instead of leaving it blank. A routine renderer
+    // death (e.g. V8 cage exhaustion: reason 'crashed'/'oom') otherwise looks
+    // like a total app failure because nothing reloads the host page.
+    const recoveryNow = Date.now()
+    renderProcessRecoveryAttempts = pruneRecoveryAttempts(renderProcessRecoveryAttempts, recoveryNow)
+    const recovery = planRenderProcessRecovery({
+      reason: details.reason,
+      recentAttempts: renderProcessRecoveryAttempts,
+      now: recoveryNow,
+    })
+    startupDebug('webcontents:render-process-gone-recovery', {
+      traceId,
+      windowId,
+      profileId,
+      reason: details.reason,
+      recover: recovery.recover,
+      outcome: recovery.outcome,
+      attemptsInWindow: recovery.attemptsInWindow,
+    })
+    if (recovery.recover && !window.isDestroyed()) {
+      renderProcessRecoveryAttempts.push(recoveryNow)
+      setTimeout(() => {
+        if (window.isDestroyed()) return
+        try {
+          webContents.reload()
+        } catch (error) {
+          startupDebug('webcontents:render-process-gone-recovery-error', {
+            traceId,
+            windowId,
+            profileId,
+            error: describeStartupError(error),
+          })
+        }
+      }, RENDER_PROCESS_RECOVERY_DELAY_MS)
+    }
   })
   webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
     showWindowAfterReady('did-fail-load')

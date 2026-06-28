@@ -7,6 +7,7 @@ import type {
   InterleavedItem,
   ToolItem,
 } from '@inspector/chat-core'
+import { CappedPre } from '../tools/CappedPre'
 import {
   fileFromShellReadCommand,
   isShellSedCommand,
@@ -973,7 +974,10 @@ function BrowserHarnessDisclosure({ detail, active }: { detail: WorkDetail; acti
           ) : null}
 
           <div className="mb-1 text-xs uppercase text-neutral-500 dark:text-neutral-400">Payload</div>
-          <pre className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-white/70 p-2 font-mono text-[13px] leading-5 text-neutral-900 dark:bg-black/20 dark:text-neutral-100">{payload.visibleJson}</pre>
+          <CappedPre
+            text={payload.visibleJson}
+            className="m-0 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-white/70 p-2 font-mono text-[13px] leading-5 text-neutral-900 dark:bg-black/20 dark:text-neutral-100"
+          />
           <div
             data-streaming-style-part="interleaved-browser-harness-status"
             className="absolute bottom-2 right-3 text-sm leading-5 text-neutral-500 dark:text-neutral-400"
