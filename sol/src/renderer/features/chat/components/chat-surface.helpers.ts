@@ -466,6 +466,29 @@ export function buildProviderConnectionStatus(
   }
 }
 
+const PROVIDER_ERROR_MESSAGE_PATTERNS = [
+  /^Provider request failed:/i,
+  /^Provider stream disconnected\b/i,
+  /^Inference provider\b/i,
+  /^The inference provider\b/i,
+  /^No API key for provider:/i,
+] as const
+
+const MAX_PROPAGATED_PROVIDER_ERROR_MESSAGE_LENGTH = 600
+
+/**
+ * Pi/provider failures already arrive with user-actionable `message` text.
+ * Keep unknown app/runtime errors generic, but preserve these known provider
+ * prefixes so the popup above the chat input explains the actual failure.
+ */
+export function getPropagatedProviderErrorMessage(message: string | null | undefined): string | null {
+  const normalized = message?.replace(/\s+/g, ' ').trim()
+  if (!normalized) return null
+  if (!PROVIDER_ERROR_MESSAGE_PATTERNS.some((pattern) => pattern.test(normalized))) return null
+  if (normalized.length <= MAX_PROPAGATED_PROVIDER_ERROR_MESSAGE_LENGTH) return normalized
+  return `${normalized.slice(0, MAX_PROPAGATED_PROVIDER_ERROR_MESSAGE_LENGTH).trimEnd()}…`
+}
+
 function findCompletedPlanInTool(item: ToolItem, turnIndex: number): CompletedPlanSurface | null {
   if (item.status !== 'completed') return null
   if (item.toolName?.toLowerCase() !== 'codexplan') return null
@@ -792,6 +815,82 @@ export function getLastUserText(messages: readonly ChatMessage[]): { index: numb
     if (candidate.role !== 'user') continue
     return { index: i, text: extractTextFromParts(candidate.parts).trim() }
   }
+  return null
+}
+
+export function getLastRetryableUserMessageText(messages: readonly ChatMessage[]): { index: number; text: string } | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const candidate = messages[i]
+    if (candidate.role !== 'user') continue
+    if (isSteeringUserMessage(candidate)) continue
+    return { index: i, text: extractTextFromParts(candidate.parts).trim() }
+  }
+  return null
+}
+
+/**
+ * Hide runs that a streaming send/resubmit has already superseded, for the brief
+ * window before the surface reducer prunes them itself.
+ *
+ * When a retry/resubmit starts, the host snapshot flips `isStreaming` true and
+ * publishes the replacement `activeTurnIndex` synchronously, but the surface
+ * reducer only prunes the stale failed run in a follow-up effect. For that one
+ * render the failed run is still the last run AND `isStreaming` is true, so the
+ * transcript paints it as an active "Working for 1s" block before flipping to
+ * "Thinking". Dropping runs at/after the replacement boundary during render —
+ * keeping only the genuinely-active turn — removes that flash deterministically.
+ */
+export function filterReplacedAgentRuns(
+  runs: readonly AgentRunEntry[],
+  options: {
+    isStreaming: boolean
+    activeTurnIndex: number | null | undefined
+    activeTurnId: string | null | undefined
+  },
+): AgentRunEntry[] {
+  if (!options.isStreaming) return runs as AgentRunEntry[]
+  const boundary = options.activeTurnIndex
+  if (boundary == null || !Number.isFinite(boundary)) return runs as AgentRunEntry[]
+  const activeTurnId = options.activeTurnId ?? null
+  let changed = false
+  const filtered: AgentRunEntry[] = []
+  for (const run of runs) {
+    // Keep earlier turns and the genuinely-active replacement turn; drop runs at
+    // or after the boundary that belong to the superseded (failed) turn.
+    if (run.turnIndex >= boundary && run.turnId !== activeTurnId) {
+      changed = true
+      continue
+    }
+    filtered.push(run)
+  }
+  return changed ? filtered : (runs as AgentRunEntry[])
+}
+
+/**
+ * Error-banner retry replaces the failed root turn instead of appending a new
+ * follow-up. If a failure happened after one or more mid-turn steers, anchor the
+ * retry at the original non-steer user message for that turn; replaying only the
+ * steer text as a brand-new turn would lose the turn context that failed.
+ */
+export function findErrorRetryUserMessageEntry(
+  entries: readonly UserMessageEntry[],
+  confirmedMessageCount = Number.POSITIVE_INFINITY,
+): UserMessageEntry | null {
+  const eligible = entries.filter((entry) =>
+    entry.messageIndex >= 0 && entry.messageIndex < confirmedMessageCount,
+  )
+
+  for (let i = eligible.length - 1; i >= 0; i--) {
+    const candidate = eligible[i]
+    if (candidate.delivery !== 'steer') return candidate
+
+    for (let j = i - 1; j >= 0; j--) {
+      const sameTurn = eligible[j]
+      if (sameTurn.turnIndex !== candidate.turnIndex) break
+      if (sameTurn.delivery !== 'steer') return sameTurn
+    }
+  }
+
   return null
 }
 

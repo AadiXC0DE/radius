@@ -280,8 +280,9 @@ export class SurfaceChatTurnRuntime {
     }
     this.activeTurnIdHint = activeTurnIdHint
     this.activeTurnIndexHint = normalizedTurnIndex
-    if (activeTurnIdHint && normalizedTurnIndex !== null) {
-      const pruned = this.recordTurnIndex(activeTurnIdHint, normalizedTurnIndex, { prune: true })
+    if (normalizedTurnIndex !== null) {
+      const replacementTurnId = activeTurnIdHint ?? `pending-replacement:${normalizedTurnIndex}`
+      const pruned = this.recordTurnIndex(replacementTurnId, normalizedTurnIndex, { prune: true })
       if (pruned) this.commit()
     }
     this.reconcileSubscription()

@@ -291,6 +291,74 @@ test('prunes stale reduced runs when a resubmit replacement starts at an earlier
   runtime.endConversation()
 })
 
+test('prunes stale reduced runs from an index-only pending resubmit boundary', async () => {
+  const api = new FakeChatTurnApi()
+  api.hydrateResponse = {
+    ok: true,
+    turns: [
+      {
+        turnId: 'turn-1',
+        requestId: 'req-1',
+        status: 'completed',
+        model: 'pi',
+        activeTurnIndex: 0,
+        createdAt: 1,
+        events: [
+          event('turn-1', 1, 'turn.started'),
+          event('turn-1', 2, 'message.completed', { itemId: 'assistant-1', text: 'kept answer' }),
+          event('turn-1', 3, 'turn.completed', { exitCode: 0 }),
+        ],
+      },
+      {
+        turnId: 'turn-stale',
+        requestId: 'req-stale',
+        status: 'completed',
+        model: 'pi',
+        activeTurnIndex: 1,
+        createdAt: 2,
+        events: [
+          event('turn-stale', 1, 'turn.started'),
+          event('turn-stale', 2, 'message.completed', { itemId: 'assistant-stale', text: 'stale answer' }),
+          event('turn-stale', 3, 'turn.completed', { exitCode: 0 }),
+        ],
+      },
+    ],
+  }
+  api.activeResponse = { ok: true, turnId: null }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  assert.equal(JSON.stringify(runtime.getSnapshot().agentRuns).includes('stale answer'), true)
+
+  // On retry/resubmit, the session snapshot becomes streaming before main has
+  // allocated the replacement turn id. The pending activeTurnIndex alone must
+  // be enough to hide the superseded failed run, otherwise the UI flashes the
+  // stale run as an active "Working" block before switching to "Thinking".
+  runtime.setVolatileInputs(null, 'session-1', 1)
+  assert.equal(JSON.stringify(runtime.getSnapshot().agentRuns).includes('stale answer'), false)
+  assert.equal(runtime.getSnapshot().isStreaming, false)
+  assert.equal(api.isSubscribed('pending-replacement:1'), false)
+
+  runtime.setVolatileInputs('turn-replacement', 'session-1', 1)
+  assert.ok(api.isSubscribed('turn-replacement'))
+
+  api.emitEvents('turn-replacement', [
+    event('turn-replacement', 1, 'turn.started'),
+    event('turn-replacement', 2, 'message.completed', { itemId: 'assistant-replacement', text: 'replacement answer' }),
+  ])
+  await flushCoalescedCommit()
+
+  const serializedRuns = JSON.stringify(runtime.getSnapshot().agentRuns)
+  assert.equal(serializedRuns.includes('kept answer'), true)
+  assert.equal(serializedRuns.includes('replacement answer'), true)
+  assert.equal(serializedRuns.includes('stale answer'), false)
+
+  runtime.endConversation()
+})
+
 test('honors a replacement boundary recorded before hydrate resolves', async () => {
   // Production effect order: the hook forwards setVolatileInputs synchronously
   // right after beginConversation, BEFORE the async hydrate resolves. Here the

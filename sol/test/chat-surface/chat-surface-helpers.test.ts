@@ -12,7 +12,11 @@ import {
   buildUserMessageEntryRecords,
   buildUserMessageEntries,
   canSteerActiveAgentRuns,
+  filterReplacedAgentRuns,
+  findErrorRetryUserMessageEntry,
+  getLastRetryableUserMessageText,
   getLastUserText,
+  getPropagatedProviderErrorMessage,
   shouldOfferCompletedPlanReply,
 } from '../../src/renderer/features/chat/components/chat-surface.helpers.ts'
 
@@ -467,6 +471,34 @@ test('buildProviderConnectionStatus reports nulls for missing statuses and bool 
   )
 })
 
+test('getPropagatedProviderErrorMessage preserves known Pi provider failures', () => {
+  assert.equal(
+    getPropagatedProviderErrorMessage('Provider request failed: 402 Insufficient Balance'),
+    'Provider request failed: 402 Insufficient Balance',
+  )
+  assert.equal(
+    getPropagatedProviderErrorMessage('Inference provider exited with code 1'),
+    'Inference provider exited with code 1',
+  )
+  assert.equal(
+    getPropagatedProviderErrorMessage('Provider request failed:\ninvalid image_url'),
+    'Provider request failed: invalid image_url',
+  )
+})
+
+test('getPropagatedProviderErrorMessage keeps unknown internal errors generic', () => {
+  assert.equal(getPropagatedProviderErrorMessage('Something completely unexpected'), null)
+  assert.equal(getPropagatedProviderErrorMessage(''), null)
+})
+
+test('getPropagatedProviderErrorMessage truncates long provider messages', () => {
+  const message = `Provider request failed: ${'x'.repeat(700)}`
+  const propagated = getPropagatedProviderErrorMessage(message)
+
+  assert.equal(propagated?.endsWith('…'), true)
+  assert.equal(propagated?.length, 601)
+})
+
 test('buildPendingPermissionSurface hoists the latest permission tool out of transcript runs', () => {
   const firstPermissionTool = {
     kind: 'tool',
@@ -695,4 +727,68 @@ test('getLastUserText returns empty text when the last user message has no text 
     { id: 'u', role: 'user', parts: [{ type: 'tool', name: 'Read' } as never] } as never,
   ])
   assert.deepEqual(last, { index: 0, text: '' })
+})
+
+test('getLastRetryableUserMessageText skips mid-turn steer messages', () => {
+  const last = getLastRetryableUserMessageText([
+    { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'start turn' } as never] } as never,
+    {
+      id: 's1',
+      role: 'user',
+      parts: [{ type: 'text', text: 'steer only' } as never],
+      metadata: { delivery: 'steer' },
+    } as never,
+  ])
+
+  assert.deepEqual(last, { index: 0, text: 'start turn' })
+})
+
+test('filterReplacedAgentRuns drops the superseded failed run during a streaming resubmit', () => {
+  const runs = [
+    { key: 'r0', runId: 'run-0', turnIndex: 0, turnId: 'turn-0', items: [] },
+    { key: 'r1', runId: 'run-1', turnIndex: 1, turnId: 'turn-failed', items: [] },
+  ] as never[]
+
+  // Streaming resubmit: replacement turn id not allocated yet (pending).
+  const pending = filterReplacedAgentRuns(runs, {
+    isStreaming: true,
+    activeTurnIndex: 1,
+    activeTurnId: null,
+  })
+  assert.deepEqual(pending.map((run) => run.turnId), ['turn-0'])
+
+  // Once the replacement turn streams, its run is kept and the failed one stays gone.
+  const withReplacement = filterReplacedAgentRuns(
+    [...runs, { key: 'r1b', runId: 'run-1b', turnIndex: 1, turnId: 'turn-replacement', items: [] } as never],
+    { isStreaming: true, activeTurnIndex: 1, activeTurnId: 'turn-replacement' },
+  )
+  assert.deepEqual(withReplacement.map((run) => run.turnId), ['turn-0', 'turn-replacement'])
+})
+
+test('filterReplacedAgentRuns keeps the resting failed run when not streaming', () => {
+  const runs = [
+    { key: 'r1', runId: 'run-1', turnIndex: 1, turnId: 'turn-failed', items: [] },
+  ] as never[]
+
+  // Not streaming: the failed card must remain even if a stale boundary leaks in.
+  assert.equal(
+    filterReplacedAgentRuns(runs, { isStreaming: false, activeTurnIndex: 1, activeTurnId: null }),
+    runs,
+  )
+  // No boundary: identity passthrough.
+  assert.equal(
+    filterReplacedAgentRuns(runs, { isStreaming: true, activeTurnIndex: null, activeTurnId: null }),
+    runs,
+  )
+})
+
+test('findErrorRetryUserMessageEntry retries the root message for a steered failed turn', () => {
+  const entries = [
+    { key: 'u1', messageIndex: 0, turnIndex: 0, text: 'first', contentAsHTML: false, imageAttachments: [] },
+    { key: 'u2', messageIndex: 1, turnIndex: 1, text: 'start failed turn', contentAsHTML: false, imageAttachments: [] },
+    { key: 's1', messageIndex: 2, turnIndex: 1, text: 'mid-turn steer', contentAsHTML: false, delivery: 'steer', imageAttachments: [] },
+    { key: 'p1', messageIndex: 3, turnIndex: 2, text: 'pending optimistic', contentAsHTML: false, imageAttachments: [] },
+  ]
+
+  assert.equal(findErrorRetryUserMessageEntry(entries, 3)?.messageIndex, 1)
 })

@@ -30,7 +30,10 @@ import {
   type ClassifiedChatError,
 } from '@inspector/chat-core'
 
-import { getProviderLabel } from './chat-surface.helpers'
+import {
+  getPropagatedProviderErrorMessage,
+  getProviderLabel,
+} from './chat-surface.helpers'
 import { ChatStatusBanner, ChatStatusBannerAction } from './chat-status-banner'
 
 interface BrowserShellChatErrorBannerProps {
@@ -39,25 +42,43 @@ interface BrowserShellChatErrorBannerProps {
   onDismiss: () => void
 }
 
-function getCopy(classified: ClassifiedChatError): { title: string; description: string } {
+function getProviderErrorTitle(providerLabel: string | null): string {
+  return providerLabel ? `${providerLabel} Error` : 'AI Provider Error'
+}
+
+function getCopy(
+  classified: ClassifiedChatError,
+  propagatedProviderMessage: string | null,
+): { title: string; description: string } {
   const providerLabel = getProviderLabel(classified.provider)
   switch (classified.category) {
     case 'credits_exhausted':
-      return { title: '', description: '' }
+      return propagatedProviderMessage
+        ? {
+            title: getProviderErrorTitle(providerLabel),
+            description: propagatedProviderMessage,
+          }
+        : { title: '', description: '' }
     case 'provider_outage':
       return {
-        title: providerLabel ? `${providerLabel} Error` : 'AI Provider Error',
-        description: providerLabel
+        title: getProviderErrorTitle(providerLabel),
+        description: propagatedProviderMessage ?? (providerLabel
           ? `The request to ${providerLabel} failed. Retrying automatically…`
-          : 'The request to the AI provider failed. Retrying automatically…',
+          : 'The request to the AI provider failed. Retrying automatically…'),
       }
     case 'network_error':
       return {
         title: 'Connection Lost',
-        description: 'Check your internet connection. Will retry when reconnected.',
+        description: propagatedProviderMessage ?? 'Check your internet connection. Will retry when reconnected.',
       }
     case 'inspector_outage':
     default:
+      if (propagatedProviderMessage) {
+        return {
+          title: getProviderErrorTitle(providerLabel),
+          description: propagatedProviderMessage,
+        }
+      }
       return {
         title: 'Internal Error',
         description: 'Inspector encountered an internal error. Please try again, or contact support if the issue persists.',
@@ -127,13 +148,17 @@ export function BrowserShellChatErrorBanner({
     return () => window.removeEventListener('keydown', handler)
   }, [error])
 
+  const propagatedProviderMessage = getPropagatedProviderErrorMessage(error?.message)
+
   // Credits exhausted falls through to a future credits banner; suppress
-  // here so we don't show two stacked surfaces for the same condition.
-  if (classified?.category === 'credits_exhausted') {
+  // here so we don't show two stacked surfaces for the same condition. Pi
+  // provider failures with explicit message text still use this popup so the
+  // user sees the actionable provider response.
+  if (classified?.category === 'credits_exhausted' && !propagatedProviderMessage) {
     return null
   }
 
-  const copy = classified ? getCopy(classified) : null
+  const copy = classified ? getCopy(classified, propagatedProviderMessage) : null
 
   const handleRetry = () => {
     cleanupRef.current?.()

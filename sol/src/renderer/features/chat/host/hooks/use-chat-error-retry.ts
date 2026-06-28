@@ -2,7 +2,7 @@ import * as React from 'react'
 
 import type { ChatMessage } from '@inspector/contracts'
 
-import { getLastUserText } from '../../components/chat-surface.helpers'
+import { getLastRetryableUserMessageText } from '../../components/chat-surface.helpers'
 import type { useBrowserShellChatSession } from './use-browser-shell-chat-session'
 
 type Session = ReturnType<typeof useBrowserShellChatSession>
@@ -10,19 +10,17 @@ type Session = ReturnType<typeof useBrowserShellChatSession>
 /**
  * Build the chat surface's "Retry" button handler.
  *
- * Mirrors the desktop's `handleErrorRetry` (ChatWindow.tsx:1883-1913):
- * find the last user turn, slice it (and any in-flight assistant
- * reply) off the transcript, clear the error, and re-send the same
- * text with the current runtime selection. The attachments / mention
- * contexts attached to the original turn are not replayed because the
- * surface no longer holds them at this point.
+ * Find the last retryable user turn, clear the error, and re-submit it as a
+ * replacement run instead of appending a follow-up message. The retry keeps the
+ * same text but intentionally does not reconstruct historical tab mentions or
+ * attachments from the original composer context.
  */
 export function useChatErrorRetry(
-  session: Pick<Session, 'clearError' | 'setMessages' | 'sendMessage'>,
+  session: Pick<Session, 'clearError' | 'resubmitMessage'>,
   messages: readonly ChatMessage[],
 ): () => void {
   return React.useCallback(() => {
-    const last = getLastUserText(messages)
+    const last = getLastRetryableUserMessageText(messages)
     if (!last) {
       session.clearError()
       return
@@ -32,8 +30,23 @@ export function useChatErrorRetry(
       return
     }
 
-    session.setMessages(messages.slice(0, last.index))
+    const message = messages[last.index]
+    const metadata = message?.metadata
+    const model = typeof metadata?.model === 'string' ? metadata.model : ''
+    const provider = typeof metadata?.provider === 'string' ? metadata.provider : undefined
+
     session.clearError()
-    void session.sendMessage({ text: last.text })
+    void session.resubmitMessage({
+      messageIndex: last.index,
+      combinedMessage: last.text,
+      metadata: typeof metadata?.htmlContent === 'string'
+        ? { htmlContent: metadata.htmlContent }
+        : undefined,
+      body: {
+        model,
+        ...(provider ? { provider } : {}),
+      },
+      action: 'continueAndRevert',
+    })
   }, [messages, session])
 }

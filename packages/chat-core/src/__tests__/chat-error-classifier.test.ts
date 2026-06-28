@@ -126,6 +126,18 @@ describe('classifyChatError', () => {
       expect(result.category).toBe('provider_outage')
       expect(result.autoRetry).toBe(true)
     })
+
+    it('classifies Pi provider stream errors as provider_outage', () => {
+      const result = classifyChatError(makeError('Provider stream disconnected before completion'))
+      expect(result.category).toBe('provider_outage')
+      expect(result.autoRetry).toBe(true)
+    })
+
+    it('classifies Pi provider 5xx request failures as provider_outage', () => {
+      const result = classifyChatError(makeError('Provider request failed: 503 Service Unavailable'))
+      expect(result.category).toBe('provider_outage')
+      expect(result.autoRetry).toBe(true)
+    })
   })
 
   // -------------------------------------------------------------------------
@@ -139,6 +151,9 @@ describe('classifyChatError', () => {
       'Your credits exhausted',
       'No credits remaining',
       'out of credits — upgrade your plan',
+      'Provider request failed: 402 Insufficient Balance',
+      'Provider request failed: insufficient_quota',
+      'Provider request failed: payment required',
     ]
 
     for (const msg of creditsMessages) {
