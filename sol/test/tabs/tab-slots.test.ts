@@ -9,6 +9,7 @@ import {
   moveTabIdBlock,
   removeTabFromSlots,
   setActiveCell,
+  splitFocusedCellPlacingFocusedTab,
   splitFocusedCellWithTab,
   splitTabWithAnchorTab,
   tabSlotsFromTabIds,
@@ -30,6 +31,21 @@ test('splitting a normal tab creates a horizontal two-leaf slot', () => {
   assert.equal(next.slots[0].root.kind === 'split' ? next.slots[0].root.axis : null, 'horizontal')
   assert.deepEqual(visibleTabIds(next.slots[0].root), [1, 2])
   assert.notEqual(next.focusedCellId, focused)
+})
+
+test('splitFocusedCellPlacingFocusedTab keeps the focused tab on the requested drop side', () => {
+  _resetSlotIdCounterForTests()
+
+  // Dropping the dragged tab on the left keeps it (tab 1) on the left and puts
+  // the new blank partner (tab 2) on the right.
+  const leftDrop = tabSlotsFromTabIds([1], 1)
+  const afterLeftDrop = splitFocusedCellPlacingFocusedTab(leftDrop, 2, 'left')
+  assert.deepEqual(visibleTabIds(afterLeftDrop.slots[0].root), [1, 2])
+
+  // Dropping on the right keeps the dragged tab on the right; partner goes left.
+  const rightDrop = tabSlotsFromTabIds([1], 1)
+  const afterRightDrop = splitFocusedCellPlacingFocusedTab(rightDrop, 2, 'right')
+  assert.deepEqual(visibleTabIds(afterRightDrop.slots[0].root), [2, 1])
 })
 
 test('repeated splits preserve nested vertical layouts for future up/down support', () => {
