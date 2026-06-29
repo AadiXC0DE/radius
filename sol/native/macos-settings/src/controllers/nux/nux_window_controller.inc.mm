@@ -184,6 +184,17 @@ static NSRect SolNuxAspectFitRect(NSSize imageSize, NSRect containerRect) {
   return NSMakeRect(NSMidX(containerRect) - width / 2.0, NSMidY(containerRect) - height / 2.0, width, height);
 }
 
+static NSRect SolNuxIntegralRect(NSRect rect) {
+  return NSMakeRect(floor(NSMinX(rect)), floor(NSMinY(rect)), ceil(NSWidth(rect)), ceil(NSHeight(rect)));
+}
+
+static NSRect SolNuxCenteredIntegralRect(NSRect bounds, CGFloat width, CGFloat height) {
+  return SolNuxIntegralRect(NSMakeRect(NSMidX(bounds) - width / 2.0,
+    NSMidY(bounds) - height / 2.0,
+    width,
+    height));
+}
+
 static NSRect SolNuxVisibleRectForImageFrame(NSRect imageFrame, NSSize imageSize, NSRect visibleBounds) {
   if (imageSize.width <= 0.0 || imageSize.height <= 0.0) return imageFrame;
   CGFloat scaleX = NSWidth(imageFrame) / imageSize.width;
@@ -3702,7 +3713,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   const CGFloat cardWidth = 940.0;
   const CGFloat cardHeight = 545.0;
   const CGFloat leftWidth = 560.0;
-  NSRect cardFrame = NSMakeRect(NSMidX(bounds) - cardWidth / 2.0, NSMidY(bounds) - cardHeight / 2.0, cardWidth, cardHeight);
+  NSRect cardFrame = SolNuxCenteredIntegralRect(bounds, cardWidth, cardHeight);
 
   FlippedView* shadowHost = [[FlippedView alloc] initWithFrame:cardFrame];
   shadowHost.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
@@ -3881,7 +3892,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   const CGFloat cardWidth = 940.0;
   const CGFloat cardHeight = 545.0;
   const CGFloat leftWidth = 560.0;
-  NSRect cardFrame = NSMakeRect(NSMidX(bounds) - cardWidth / 2.0, NSMidY(bounds) - cardHeight / 2.0, cardWidth, cardHeight);
+  NSRect cardFrame = SolNuxCenteredIntegralRect(bounds, cardWidth, cardHeight);
 
   FlippedView* shadowHost = [[FlippedView alloc] initWithFrame:cardFrame];
   shadowHost.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
@@ -3986,7 +3997,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   const CGFloat cardWidth = 940.0;
   const CGFloat cardHeight = 545.0;
   const CGFloat leftWidth = 560.0;
-  NSRect cardFrame = NSMakeRect(NSMidX(bounds) - cardWidth / 2.0, NSMidY(bounds) - cardHeight / 2.0, cardWidth, cardHeight);
+  NSRect cardFrame = SolNuxCenteredIntegralRect(bounds, cardWidth, cardHeight);
 
   FlippedView* shadowHost = [[FlippedView alloc] initWithFrame:cardFrame];
   shadowHost.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
@@ -4091,7 +4102,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   const CGFloat cardWidth = 940.0;
   const CGFloat cardHeight = 545.0;
   const CGFloat leftWidth = 500.0;
-  NSRect cardFrame = NSMakeRect(NSMidX(bounds) - cardWidth / 2.0, NSMidY(bounds) - cardHeight / 2.0, cardWidth, cardHeight);
+  NSRect cardFrame = SolNuxCenteredIntegralRect(bounds, cardWidth, cardHeight);
 
   FlippedView* shadowHost = [[FlippedView alloc] initWithFrame:cardFrame];
   shadowHost.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
@@ -4468,14 +4479,13 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   }
   NSRect bounds = scene.bounds;
   const CGFloat cardWidth = [self postcardWidthForReadingStep:step];
-  const CGFloat cardHeight = cardWidth * (2661.0 / 3834.0);
-  FlippedView* cardContainer = [[FlippedView alloc] initWithFrame:NSMakeRect(NSMidX(bounds) - cardWidth / 2.0, floor((NSHeight(bounds) - cardHeight) / 2.0), cardWidth, cardHeight)];
+  const CGFloat cardHeight = round(cardWidth * (2661.0 / 3834.0));
+  FlippedView* cardContainer = [[FlippedView alloc] initWithFrame:SolNuxCenteredIntegralRect(bounds, cardWidth, cardHeight)];
   cardContainer.wantsLayer = YES;
   cardContainer.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.18].CGColor;
   cardContainer.layer.shadowOpacity = 1.0;
   cardContainer.layer.shadowRadius = 18.0;
   cardContainer.layer.shadowOffset = NSMakeSize(0.0, -8.0);
-  cardContainer.layer.transform = CATransform3DMakeRotation(SolNuxDegreesToRadians(0.85), 0.0, 0.0, 1.0);
   [scene addSubview:cardContainer];
   self.hasRenderedPostcardCard = YES;
   self.lastPostcardCardWidth = cardWidth;
@@ -4494,7 +4504,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   NSString* name = self.firstName.length > 0 ? self.firstName : @"there";
   NSString* message = [NSString stringWithFormat:@"Dear %@,\n\nYour browser is the place where you spend much of your workday. We're grateful that you are trusting us with it.\n\nWe're building Sol because we believe the tools we use everyday should help us stay focused, creative, and in flow. Your feedback plays a huge role in shaping what we build next.\n\nWe're excited to have you with us.\n\nBest,\nQuentin & Michael", name];
   NSTextField* messageLabel = [NSTextField wrappingLabelWithString:message];
-  messageLabel.frame = NSMakeRect(cardWidth * 0.525, cardHeight * 0.235, cardWidth * 0.43, cardHeight * 0.69);
+  messageLabel.frame = SolNuxIntegralRect(NSMakeRect(cardWidth * 0.525, cardHeight * 0.235, cardWidth * 0.43, cardHeight * 0.69));
   messageLabel.font = SolNuxHandwritingFont(step >= 3 ? 18.0 : 16.5);
   messageLabel.textColor = HexColor(0x171717);
   messageLabel.lineBreakMode = NSLineBreakByWordWrapping;

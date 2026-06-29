@@ -182,6 +182,38 @@ test('native NUX pins its window to light appearance', () => {
   ], 'NUX applies light appearance before rendering scenes')
 })
 
+test('native NUX keeps text-bearing cards on integral geometry', () => {
+  const nativeBridge = readNativeSettingsSource()
+  const nuxSource = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
+
+  function methodSource(methodName: string, nextMethodName: string): string {
+    const start = nuxSource.indexOf(methodName)
+    const end = nuxSource.indexOf(nextMethodName, start + methodName.length)
+    assert.ok(start >= 0 && end > start, `${methodName} should be present`)
+    return nuxSource.slice(start, end)
+  }
+
+  assert.match(nativeBridge, /static NSRect SolNuxIntegralRect\(NSRect rect\)/)
+  assert.match(nativeBridge, /static NSRect SolNuxCenteredIntegralRect\(NSRect bounds, CGFloat width, CGFloat height\)/)
+
+  for (const source of [
+    methodSource('- (void)renderSubscriptionScene {', '- (void)renderPrivacyScene {'),
+    methodSource('- (void)renderPrivacyScene {', '- (void)renderDefaultBrowserScene {'),
+    methodSource('- (void)renderDefaultBrowserScene {', '- (void)renderStampRevealScene {'),
+    methodSource('- (void)renderStampRevealScene {', '- (NSArray<NSString*>*)cardOpeningFramePaths {'),
+  ]) {
+    assert.match(source, /const CGFloat cardHeight = 545\.0/)
+    assert.match(source, /NSRect cardFrame = SolNuxCenteredIntegralRect\(bounds, cardWidth, cardHeight\);/)
+    assert.doesNotMatch(source, /NSMidY\(bounds\) - cardHeight \/ 2\.0/)
+  }
+
+  const postcardSource = methodSource('- (void)renderPostcardScene {', '- (void)renderCompletedPostcardSceneForNavigation {')
+  assert.match(postcardSource, /const CGFloat cardHeight = round\(cardWidth \* \(2661\.0 \/ 3834\.0\)\);/)
+  assert.match(postcardSource, /initWithFrame:SolNuxCenteredIntegralRect\(bounds, cardWidth, cardHeight\)/)
+  assert.match(postcardSource, /messageLabel\.frame = SolNuxIntegralRect/)
+  assert.doesNotMatch(postcardSource, /cardContainer\.layer\.transform = CATransform3DMakeRotation/)
+})
+
 test('NUX import handoff keeps the existing panel in place', () => {
   const main = readBrowserShellSource('src/main/index.ts')
   const nativeBridge = readNativeSettingsSource()
