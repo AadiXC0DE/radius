@@ -1250,6 +1250,7 @@ declare global {
       onKeybindingsUpdated: (callback: (snapshot: BrowserKeybindingsSnapshot) => void) => () => void
       getContentViewKeybindingsPreloadPath: () => string
       setChatPanelEscapeShortcutActive: (active: boolean) => void
+      focusBrowserShellHost: () => Promise<boolean>
       showFindInPage: (request: FindInPageShowRequest) => Promise<boolean>
       updateFindInPage: (request: FindInPageUpdateRequest) => Promise<boolean>
       hideFindInPage: (request: FindInPageHideRequest) => Promise<boolean>

@@ -139,6 +139,8 @@ type BrowserShellRichEditorHandle = BrowserShellChatEditorHandle & {
   }
 }
 
+const DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS = [50, 180, 240] as const
+
 function clearSubmittedComposerEditorContent(
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>,
 ): void {
@@ -599,20 +601,44 @@ function ShellChatSurfaceControllerHost({
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
+  const activeConversationId = activeConversation.conversation.id
   // How many extra earlier turns the user has chosen to reveal beyond the
   // foreground render window. Reset whenever the active conversation changes.
-  const [revealedEarlierTurns, setRevealedEarlierTurns] = React.useState(0)
-  React.useEffect(() => {
-    setRevealedEarlierTurns(0)
-  }, [activeConversation.conversation.id])
+  const [revealedEarlierTurnsState, setRevealedEarlierTurnsState] = React.useState(() => ({
+    conversationId: activeConversationId,
+    value: 0,
+  }))
+  let revealedEarlierTurns = revealedEarlierTurnsState.value
+  if (revealedEarlierTurnsState.conversationId !== activeConversationId) {
+    setRevealedEarlierTurnsState({ conversationId: activeConversationId, value: 0 })
+    revealedEarlierTurns = 0
+  }
+  const showEarlierTurns = React.useCallback(() => {
+    setRevealedEarlierTurnsState((state) => ({
+      conversationId: activeConversationId,
+      value: (state.conversationId === activeConversationId ? state.value : 0) +
+        FOREGROUND_CHAT_SHOW_EARLIER_BATCH_TURNS,
+    }))
+  }, [activeConversationId])
   const focusChatInput = React.useCallback(() => {
     const focusInput = () => {
-      ;(editorRef.current as BrowserShellRichEditorHandle | null)?.commands?.focus?.('end')
+      const editor = editorRef.current as BrowserShellRichEditorHandle | null
+      if (!editor?.commands?.focus?.('end')) {
+        const proseMirror = inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror') ?? null
+        proseMirror?.focus()
+      }
     }
-    window.requestAnimationFrame(() => {
-      focusInput()
-      window.setTimeout(focusInput, 0)
-    })
+    const scheduleFocusAttempts = () => {
+      window.requestAnimationFrame(() => {
+        focusInput()
+        window.setTimeout(focusInput, 0)
+        for (const delayMs of DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS) {
+          window.setTimeout(focusInput, delayMs)
+        }
+      })
+    }
+    const hostFocusPromise = window.browserShell.focusBrowserShellHost()
+    void hostFocusPromise.then(scheduleFocusAttempts, scheduleFocusAttempts)
   }, [])
 
   // Ensure unknown persisted providers normalize to the bundled runtime before any
@@ -701,16 +727,23 @@ function ShellChatSurfaceControllerHost({
     lastTurnEnd: session.lastTurnEnd,
     hostActions,
   })
+  const isDockedSideChatComposerVisible = mode === 'docked' &&
+    resolvedSurfaceId.startsWith('sidechat:') &&
+    !activePlanReply
+  const handleComposerEditorReady = React.useCallback(() => {
+    if (!isDockedSideChatComposerVisible) return
+    focusChatInput()
+  }, [focusChatInput, isDockedSideChatComposerVisible])
 
   React.useEffect(() => {
-    if (mode !== 'docked' || activePlanReply) return
+    if (!isDockedSideChatComposerVisible) return
     focusChatInput()
   }, [
     activeConversation.browserTabId,
     activeConversation.conversation.id,
-    activePlanReply,
     focusChatInput,
-    mode,
+    isDockedSideChatComposerVisible,
+    resolvedSurfaceId,
   ])
 
   useDocumentPasteWithin(inputShellRef, handlePaste)
@@ -1019,7 +1052,7 @@ function ShellChatSurfaceControllerHost({
     return {
       maxTurnGroups: foregroundWindow,
       label: `Show ${hidden} earlier ${hidden === 1 ? 'turn' : 'turns'}`,
-      onShowEarlier: () => setRevealedEarlierTurns((value) => value + FOREGROUND_CHAT_SHOW_EARLIER_BATCH_TURNS),
+      onShowEarlier: showEarlierTurns,
     }
   })()
   const deferHistoricalAgentContent = isDocumentVisible && displayedUserMessageEntries.length > VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS
@@ -1169,6 +1202,7 @@ function ShellChatSurfaceControllerHost({
                 fileInputRef={fileInputRef}
                 intelligenceOptions={intelligenceOptions}
                 modelOptions={modelOptions}
+                onEditorReady={handleComposerEditorReady}
                 pendingSeed={pendingSeed}
                 pendingSeedMentionContexts={pendingSeedMentionContexts}
                 pendingSeedHtmlContent={pendingSeedHtmlContent}
@@ -1205,6 +1239,7 @@ interface ShellChatComposerControllerHostProps {
   fileInputRef: React.RefObject<HTMLInputElement | null>
   intelligenceOptions: ReturnType<typeof intelligenceOptionsForPiRuntimeModel>
   modelOptions: ReturnType<typeof modelsForRuntimeModel>
+  onEditorReady?: () => void
   pendingSeed: string | null
   pendingSeedMentionContexts: MentionContextDescriptor[]
   pendingSeedHtmlContent?: string
@@ -1257,6 +1292,7 @@ function ShellChatComposerControllerHost({
   fileInputRef,
   intelligenceOptions,
   modelOptions,
+  onEditorReady,
   pendingSeed,
   pendingSeedMentionContexts,
   pendingSeedHtmlContent,
@@ -1905,8 +1941,9 @@ function ShellChatComposerControllerHost({
   const handleEditorReady = React.useCallback(
     (ref: React.MutableRefObject<unknown>) => {
       editorRef.current = ref.current as BrowserShellChatEditorHandle | null
+      onEditorReady?.()
     },
-    [editorRef],
+    [editorRef, onEditorReady],
   )
   const handleComposerBlur = React.useCallback(() => {
     exitBrowserShellComposerSuggestions(editorRef.current)

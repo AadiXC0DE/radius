@@ -190,6 +190,7 @@ export const BROWSER_KEYBINDINGS_RESET_ALL_CHANNEL = 'browser-shell:keybindings:
 export const BROWSER_KEYBINDINGS_SET_CONFLICT_POLICY_CHANNEL = 'browser-shell:keybindings:set-conflict-policy'
 export const BROWSER_KEYBINDINGS_GET_CONTENTVIEW_PRELOAD_PATH_CHANNEL = 'browser-shell:keybindings:get-contentview-preload-path'
 export const BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL = 'browser-shell:chat-escape-shortcut:set'
+export const BROWSER_SHELL_FOCUS_HOST_CHANNEL = 'browser-shell:focus-host'
 
 const profileSwitchEntries: BrowserShortcutDefinition[] = Array.from(
   { length: 9 },

@@ -449,6 +449,7 @@ import {
   BROWSER_KEYBINDINGS_SET_CONFLICT_POLICY_CHANNEL,
   BROWSER_KEYBINDINGS_SET_SHORTCUT_CHANNEL,
   BROWSER_KEYBINDINGS_UPDATED_CHANNEL,
+  BROWSER_SHELL_FOCUS_HOST_CHANNEL,
 } from '@shared/shortcuts/contracts'
 import {
   getBrowserKeybindingsSnapshot,
@@ -2897,6 +2898,14 @@ function registerSettingsHandlers(): void {
 
   ipcMain.on(BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL, (_event, active) => {
     setChatPanelEscapeShortcutActive(active === true)
+  })
+
+  ipcMain.handle(BROWSER_SHELL_FOCUS_HOST_CHANNEL, (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (!window || window.isDestroyed()) return false
+    if (!window.isFocused()) window.focus()
+    event.sender.focus()
+    return true
   })
 
   onKeybindingsChanged(() => {

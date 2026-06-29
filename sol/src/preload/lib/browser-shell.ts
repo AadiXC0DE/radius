@@ -78,6 +78,7 @@ import {
   BROWSER_KEYBINDINGS_SET_CONFLICT_POLICY_CHANNEL,
   BROWSER_KEYBINDINGS_SET_SHORTCUT_CHANNEL,
   BROWSER_KEYBINDINGS_UPDATED_CHANNEL,
+  BROWSER_SHELL_FOCUS_HOST_CHANNEL,
   BROWSER_SHORTCUT_TRIGGER_CHANNEL,
   type BrowserKeybindingsSnapshot,
   type BrowserShortcutConflictPolicy,
@@ -1131,6 +1132,9 @@ export const browserShell = {
   },
   setChatPanelEscapeShortcutActive: (active: boolean) => {
     ipcRenderer.send(BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL, active)
+  },
+  focusBrowserShellHost: () => {
+    return ipcRenderer.invoke(BROWSER_SHELL_FOCUS_HOST_CHANNEL) as Promise<boolean>
   },
 
   showFindInPage: (request: FindInPageShowRequest) => {
