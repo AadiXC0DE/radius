@@ -2,10 +2,11 @@
 //
 // The renderer fires this when the user clicks the down-arrow chevron
 // pinned to the right of the tabs bar. The main process pops a real
-// macOS NSPopover anchored to the chevron's rect; the popover shows
-// open tabs, recently closed entries, and browser footer actions.
-// Selection flows back as a single response payload which the renderer
-// translates into the matching tab action.
+// macOS NSPopover anchored to the chevron's rect; the normal tab
+// search popover shows a search field, open tabs, recently closed
+// entries, and browser footer actions. Selection flows back as a
+// single response payload which the renderer translates into the
+// matching tab action.
 
 export const TAB_SEARCH_SHOW_POPOVER_CHANNEL = 'browser-shell:tab-search:show-popover'
 export const TAB_SEARCH_HIDE_POPOVER_CHANNEL = 'browser-shell:tab-search:hide-popover'

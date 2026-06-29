@@ -2,9 +2,9 @@
 //
 // The renderer asks the main process to surface a real NSPopover when
 // the user clicks the chevron pinned to the right of the tabs bar.
-// The popover hosts a search field plus a list of the host window's
-// open tabs; the resolved intent (selected tabId, or cancel/dismiss)
-// flows back to the renderer, which calls `setActiveTab`.
+// The normal popover hosts a search field, open tabs, recently closed
+// entries, and browser footer actions; the resolved intent flows back
+// to the renderer, which dispatches the matching tab action.
 //
 // JavaScript surface (mirrors macos-bookmark-popover):
 //
