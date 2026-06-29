@@ -133,7 +133,17 @@ export async function expandBrowserShellChatTurnHydration({
   // sent a message while "show earlier" was in flight). Re-check before applying
   // the on-disk snapshot so we don't clobber live in-flight events — mirrors the
   // post-await `shouldHydrate` guard in `hydrateBrowserShellChatTurnJournal`.
-  if (browserShellSolTurnStore.getSnapshot(scopeId, sessionId).isStreaming) return false
+  const postAwaitSnapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+  if (postAwaitSnapshot.isStreaming) return false
+
+  // If every on-disk turn is already loaded there's nothing earlier to reveal, so
+  // skip the reset+replay: re-applying the same snapshot would momentarily blank
+  // and rebuild the whole transcript (and discard any active-turn resume state)
+  // for no gain. Only the genuine "more on disk than in memory" case does work.
+  const loadedTurnCount = new Set(
+    postAwaitSnapshot.state.events.map((event) => event.turnId),
+  ).size
+  if (response.turns.length <= loadedTurnCount) return false
 
   browserShellSolTurnStore.hydrateSession({
     scopeId,

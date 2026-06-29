@@ -8,11 +8,15 @@
  * memory optimization).
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 import type { ChatImageBlobInput } from './chat-event-blobs.ts'
 
+// Kept in lockstep with the renderer's MIME_TO_EXTENSION (shared/chat/image-helpers.ts)
+// so a filed-back blob always reads back as the exact mime the model emitted and the
+// `<img>` accept list renders. Any mime not here is a format we can't round-trip, so
+// `store` keeps it inline rather than mislabel it (correctness over the memory win).
 const MIME_TO_EXT: Record<string, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
@@ -21,6 +25,10 @@ const MIME_TO_EXT: Record<string, string> = {
   'image/gif': 'gif',
   'image/bmp': 'bmp',
   'image/svg+xml': 'svg',
+  'image/avif': 'avif',
+  'image/apng': 'apng',
+  'image/x-icon': 'ico',
+  'image/vnd.microsoft.icon': 'ico',
 }
 const EXT_TO_MIME: Record<string, string> = {
   png: 'image/png',
@@ -30,14 +38,18 @@ const EXT_TO_MIME: Record<string, string> = {
   gif: 'image/gif',
   bmp: 'image/bmp',
   svg: 'image/svg+xml',
+  avif: 'image/avif',
+  apng: 'image/apng',
+  ico: 'image/x-icon',
 }
 
 const SAFE_SEGMENT = /^[A-Za-z0-9_-]+$/
 // `<turnId>/<seq>-<index>.<ext>`
 const SAFE_REF_ID = /^[A-Za-z0-9_-]+\/\d+-\d+\.[a-z0-9]+$/
 
-function extForMime(mimeType: string): string {
-  return MIME_TO_EXT[mimeType.toLowerCase()] ?? 'bin'
+/** Extension for a mime we can faithfully round-trip, or null to keep it inline. */
+function extForMime(mimeType: string): string | null {
+  return MIME_TO_EXT[mimeType.toLowerCase()] ?? null
 }
 
 function mimeForExt(ext: string): string {
@@ -57,8 +69,10 @@ export class ChatBlobStore {
     const turnSegment = SAFE_SEGMENT.test(input.turnId) ? input.turnId : null
     if (!turnSegment) return null
     if (!Number.isFinite(input.seq) || !Number.isFinite(input.index)) return null
+    const ext = extForMime(input.mimeType)
+    // Unknown/unrenderable format: keep it inline so the bytes and mime survive intact.
+    if (ext === null) return null
     try {
-      const ext = extForMime(input.mimeType)
       const refId = `${turnSegment}/${Math.floor(input.seq)}-${Math.floor(input.index)}.${ext}`
       const filePath = path.join(this.rootDir, refId)
       mkdirSync(path.dirname(filePath), { recursive: true })
@@ -66,6 +80,19 @@ export class ChatBlobStore {
       return refId
     } catch {
       return null
+    }
+  }
+
+  /**
+   * Remove every blob filed under a turn. Best-effort: called when a turn is
+   * pruned from the journal so its on-disk images don't outlive the conversation.
+   */
+  deleteTurn(turnId: string): void {
+    if (!SAFE_SEGMENT.test(turnId)) return
+    try {
+      rmSync(path.join(this.rootDir, turnId), { recursive: true, force: true })
+    } catch {
+      // A leftover directory next to a deleted turn is harmless; never block prune.
     }
   }
 

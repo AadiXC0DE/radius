@@ -839,6 +839,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
         this.deleteEventsForTurn.run(row.id)
         this.deleteFileChangesForTurn.run(row.id)
         this.deleteTurn.run(row.id)
+        this.blobStore.deleteTurn(row.id)
         continue
       }
       const turnIndex = row.active_turn_index
@@ -846,6 +847,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
       this.deleteEventsForTurn.run(row.id)
       this.deleteFileChangesForTurn.run(row.id)
       this.deleteTurn.run(row.id)
+      this.blobStore.deleteTurn(row.id)
     }
   }
 }
