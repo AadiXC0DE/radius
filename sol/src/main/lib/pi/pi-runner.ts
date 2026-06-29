@@ -290,6 +290,7 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       runtimeSettings,
       browserHarness,
       prompt: buildPiPrompt(preparedRequest, browserHarnessHint),
+      memoryContext: preparedRequest.memoryContext,
       images: toPiImages(preparedRequest),
       telemetryEnabled,
       telemetryUser,
