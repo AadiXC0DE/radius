@@ -42,6 +42,7 @@ export type StartHostedPiTurnOptions = {
   runtimeSettings: SolAgentHostRuntimeSettings
   browserHarness: SolAgentHostBrowserHarnessContext
   prompt: string
+  memoryContext?: string
   images: SolAgentHostImage[]
   telemetryEnabled: boolean
   telemetryUser?: SolAgentHostTelemetryUser

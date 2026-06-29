@@ -80,6 +80,12 @@ export type SolAgentHostClientMessage =
       runtimeSettings: SolAgentHostRuntimeSettings
       browserHarness: SolAgentHostBrowserHarnessContext
       prompt: string
+      /**
+       * Memory-summary developer instructions, injected by the host once per
+       * conversation (and again after a compaction) rather than baked into
+       * every turn's `prompt`. Omitted when no memory summary is available.
+       */
+      memoryContext?: string
       images: SolAgentHostImage[]
       telemetryEnabled: boolean
       telemetryUser?: SolAgentHostTelemetryUser

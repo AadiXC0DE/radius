@@ -50,7 +50,7 @@
     "test:updates": "node --test test/updates/*.test.mjs",
     "test:project-git": "tsx --test test/project-git/branch-diff.test.ts test/project-git/project-git-change-service.test.ts test/project-git/diff-data-state.test.ts test/project-git/virtual-list.test.ts test/project-git/diff-panel-mode-contract.test.ts test/project-git/diff-prewarm.test.ts test/project-git/project-git-diff-dock.test.ts test/project-git/file-name-truncation.test.ts",
     "test:worktrees": "tsx --tsconfig tsconfig.test.json --test test/worktrees/*.test.ts",
-    "test:memory": "tsx --test test/memory/*.test.ts",
+    "test:memory": "tsx --tsconfig tsconfig.test.json --test test/memory/*.test.ts",
     "test:release-packaging": "node --test test/packaging/*.test.mjs",
     "start": "sh -c 'unset USE_LOCAL_LINK_ELECTRON ELECTRON_EXEC_PATH ELECTRON_OVERRIDE_DIST_PATH; exec electron .'",
     "start:fresh": "pnpm build && pnpm start",

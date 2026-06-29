@@ -41,6 +41,10 @@ import {
 } from '@main/lib/pi/pi-provider-errors'
 import { writeJsonLineToWritable, writeUtf8File } from '@main/lib/encoding/safe-utf8'
 import {
+  loadMemorySummaryInjected,
+  persistMemorySummaryInjected,
+} from './pi-memory-injection'
+import {
   trackPiWriteDiffForEvent,
   type PiWriteStartSnapshot,
 } from './pi-write-diff-tracker'
@@ -144,8 +148,18 @@ type PiSession = {
   key: string
   cwd: string
   child: ChildProcessWithoutNullStreams
+  sessionDir: string
   runtimeOptionsPath: string
   skillPathsKey: string
+  // Whether the memory summary already lives in this conversation's history.
+  // Gates once-per-conversation injection: false on a fresh conversation and
+  // after a compaction, true once the summary has been (re)injected. Backed by
+  // a durable marker so respawns that resume the conversation don't repeat it.
+  memorySummaryInjected: boolean
+  // Set when the summary was injected into the current turn but the durable
+  // marker is still waiting on Pi to confirm the turn started (agent_start).
+  // Until then a crash/reset re-arms injection rather than suppressing it.
+  memoryMarkerPersistPending?: boolean
   stdoutBuffer: string
   stderrBuffer: string
   // Rolling tail of recent stderr output, kept for the abnormal-exit
@@ -576,6 +590,14 @@ function handlePiLine(session: PiSession, line: string): void {
   const run = session.currentRun
   if (!run) return
 
+  if (event.type === 'agent_start' && session.memoryMarkerPersistPending) {
+    // The injected memory summary is now committed to the conversation, so it
+    // is safe to record durably. A crash/reset before this point leaves the
+    // marker unset, so a respawn re-injects rather than silently dropping it.
+    session.memoryMarkerPersistPending = false
+    void persistMemorySummaryInjected(session.sessionDir, true)
+  }
+
   const rateLimit = rateLimitFromPiEvent(event as PiRawEvent)
   if (rateLimit && !run.aborted) {
     if (event.type === 'agent_end') {
@@ -648,6 +670,14 @@ function handlePiLine(session: PiSession, line: string): void {
 
   for (const normalized of normalizedEvents) {
     emitEvent(run, normalized)
+  }
+
+  if (event.type === 'compaction_end') {
+    // Compaction rewrites history, folding the one-time memory summary into the
+    // compacted digest (or dropping it). Re-materialize it on the next turn,
+    // mirroring how Codex re-injects initial context on compaction.
+    session.memorySummaryInjected = false
+    void persistMemorySummaryInjected(session.sessionDir, false)
   }
 
   if (event.type === 'compaction_end' && run.pendingFinalization) {
@@ -783,6 +813,13 @@ async function createPiSession(
   const sessionDir = sessionDirFor(pi.sessionsRoot, key)
   await mkdir(sessionDir, { recursive: true })
   const runtimeOptionsPath = path.join(sessionDir, 'inspector-runtime-options.json')
+  // Persistent chats resume their on-disk conversation via `--continue`, so the
+  // memory summary may already be in history; the durable marker tells us. An
+  // ephemeral session (`--no-session`, e.g. title generation) never carries the
+  // summary, so treat it as already-injected to suppress injection entirely.
+  const memorySummaryInjected = sessionMode === 'persistent'
+    ? await loadMemorySummaryInjected(sessionDir)
+    : true
   const guardPath = await ensurePiFatalSignalGuard(pi.sessionsRoot)
   const child = spawn(pi.nodeRuntimeCommand, getPiCliArgs(pi, sessionDir, sessionMode, guardPath), {
     cwd,
@@ -798,8 +835,10 @@ async function createPiSession(
     key,
     cwd,
     child,
+    sessionDir,
     runtimeOptionsPath,
     skillPathsKey,
+    memorySummaryInjected,
     stdoutBuffer: '',
     stderrBuffer: '',
     recentStderr: '',
@@ -984,7 +1023,25 @@ async function startPiTurn(
     }
 
     const retryKey = providerRetryKey(message.selectedModel.provider, message.selectedModel.modelId)
+    // Inject the memory summary only when the conversation does not already
+    // carry it — i.e. the first turn of a fresh conversation, or the first turn
+    // after a compaction rewrote the history. Every later turn reuses the copy
+    // already in history instead of repeating ~2.5k tokens. Provider-retry
+    // continuations below intentionally fall back to `message.prompt`, so a
+    // retry never re-injects.
     let promptText = message.prompt
+    if (message.memoryContext && !activeSession.memorySummaryInjected) {
+      promptText = `${message.memoryContext}\n\n${message.prompt}`
+      // Mark in-memory immediately so later turns on this live session don't
+      // repeat the summary, but DEFER the durable marker until Pi confirms the
+      // turn started (agent_start) — only then has the memory-bearing message
+      // entered the conversation. Persisting here, before the prompt is even
+      // sent, would on a crash/reset-before-commit leave a marker claiming the
+      // summary is in history when it never landed, suppressing it for the rest
+      // of the conversation.
+      activeSession.memorySummaryInjected = true
+      activeSession.memoryMarkerPersistPending = true
+    }
     const activeRun = run
     activeSession.tccTelemetry?.setRunId(message.runId)
     while (true) {
