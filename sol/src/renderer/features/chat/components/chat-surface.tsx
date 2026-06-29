@@ -99,6 +99,7 @@ import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
 import {
   ProjectTerminalDock,
+  type ProjectTerminalDockHandle,
   type ProjectTerminalSplitOptions,
 } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
@@ -760,12 +761,17 @@ function ShellChatSurfaceControllerHost({
     () => buildChatSurfaceLayoutStyle(chatSurfaceStyle, { isDockedSideChat }),
     [chatSurfaceStyle, isDockedSideChat],
   )
+  const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
+  const requestTerminalFocus = React.useCallback(() => {
+    terminalDockRef.current?.focusTerminal()
+  }, [])
   const handleTerminalClosed = React.useCallback(() => {
     setIsTerminalResizing(false)
     focusChatInput()
   }, [focusChatInput])
   const {
     closeTerminal,
+    handleTerminalFocusChange,
     isTerminalOpen,
     setTerminalHeightPx,
     terminalHeightPx,
@@ -773,6 +779,7 @@ function ShellChatSurfaceControllerHost({
     activeBrowserTabId: activeConversation.browserTabId,
     conversationId: activeConversation.conversation.id,
     isFullscreen,
+    onRequestTerminalFocus: requestTerminalFocus,
     onTerminalClosed: handleTerminalClosed,
     projectPath: chatContext.identity.projectPath,
     scopeId: activeConversation.scopeId,
@@ -1053,6 +1060,7 @@ function ShellChatSurfaceControllerHost({
         bottomDockResizing: isTerminalOpen && isTerminalResizing,
         bottomDock: (
           <ProjectTerminalDock
+            ref={terminalDockRef}
             allowHomeDirectory
             browserTabId={activeConversation.browserTabId}
             conversationId={activeConversation.conversation.id}
@@ -1062,6 +1070,7 @@ function ShellChatSurfaceControllerHost({
             onHeightChange={setTerminalHeightPx}
             onOpenTerminalInSplit={handleOpenTerminalInSplit}
             onResizeStateChange={setIsTerminalResizing}
+            onTerminalFocusChange={handleTerminalFocusChange}
             projectLabel={chatContext.identity.projectLabel ?? (chatContext.identity.projectPath ? undefined : 'Home')}
             projectPath={chatContext.identity.projectPath}
             scopeId={activeConversation.scopeId}

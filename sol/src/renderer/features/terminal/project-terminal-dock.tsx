@@ -35,6 +35,7 @@ import { useTerminalXtermViews } from './use-terminal-xterm-views'
 
 export interface ProjectTerminalDockHandle {
   closeActiveTerminalTab: () => void
+  focusTerminal: () => void
   interruptActiveTerminalCommand: () => void
   newTerminal: () => void
 }
@@ -198,11 +199,18 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     closeActiveTerminalTab()
   }
 
+  const handleFocusTerminal = React.useCallback(() => {
+    window.requestAnimationFrame(() => {
+      focusTerminalInstance(activeInstanceId)
+    })
+  }, [activeInstanceId, focusTerminalInstance])
+
   React.useImperativeHandle(ref, () => ({
     closeActiveTerminalTab,
+    focusTerminal: handleFocusTerminal,
     interruptActiveTerminalCommand,
     newTerminal: handleNewTerminal,
-  }), [closeActiveTerminalTab, handleNewTerminal, interruptActiveTerminalCommand])
+  }), [closeActiveTerminalTab, handleFocusTerminal, handleNewTerminal, interruptActiveTerminalCommand])
 
   React.useEffect(() => {
     publishTerminalTabCommandRunning(
@@ -237,12 +245,6 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     }
     onTerminalFocusChangeRef.current?.(focused)
   }, [shortcutScopeId])
-
-  const handleFocusTerminal = React.useCallback(() => {
-    window.requestAnimationFrame(() => {
-      focusTerminalInstance(activeInstanceId)
-    })
-  }, [activeInstanceId, focusTerminalInstance])
 
   const handleToggleFullscreen = React.useCallback(() => {
     setIsResizeHandleHovered(false)

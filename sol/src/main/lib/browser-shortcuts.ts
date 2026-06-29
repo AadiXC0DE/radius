@@ -1,5 +1,4 @@
 import { app, BrowserWindow, globalShortcut } from 'electron'
-
 import {
   BROWSER_SHORTCUT_TRIGGER_CHANNEL,
   getShortcut,
@@ -11,6 +10,13 @@ import {
   findHostBrowserShellWindow,
   getFocusedBrowserShellWindow,
 } from '@main/lib/browser-shell-windows'
+import {
+  getActiveNativeBrowserSurfaceForWindow,
+  getActiveNativeBrowserSurfaceOwnerWindow,
+  isNativeBrowserSurfaceKeyboardScopeActive,
+  type ActiveNativeBrowserSurface,
+} from '@main/features/browser-surfaces/native-surface-coordinator'
+import { applyNativeSurfaceShortcutPolicy } from '@main/features/browser-surfaces/native-surface-shortcut-policy'
 import { logShortcutDebug, shouldLogShortcutDebug } from '@main/lib/shortcut-debug'
 import {
   clearShortcutRegistrationStatuses,
@@ -44,6 +50,12 @@ export type BrowserShortcutMainHandlers = Partial<
   Record<BrowserShortcutId, () => void>
 >
 
+interface BrowserShortcutDispatchOptions {
+  allowVisibleFallback?: boolean
+  source?: 'keyboard' | 'menu'
+  targetWindow?: BrowserWindow
+}
+
 export interface ExtensionCommandShortcut {
   accelerator: string
   extensionId: string
@@ -57,7 +69,6 @@ export interface ExtensionCommandShortcutProvider {
   list: () => ExtensionCommandShortcut[]
   execute: (shortcut: ExtensionCommandShortcut) => void
 }
-
 let installed = false
 let mainHandlersRef: BrowserShortcutMainHandlers = {}
 let extensionCommandShortcutProvider: ExtensionCommandShortcutProvider | null = null
@@ -69,8 +80,22 @@ const TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR = 'Command+J'
 let chatPanelEscapeShortcutActive = false
 let chatPanelEscapeShortcutRegistered = false
 let terminalToggleMacAliasRegistered = false
+function getBrowserShortcutKeyboardScopeWindow(): BrowserWindow | null {
+  return getFocusedBrowserShellWindow() ??
+    (isNativeBrowserSurfaceKeyboardScopeActive()
+      ? getActiveNativeBrowserSurfaceOwnerWindow()
+      : null)
+}
 
-function dispatchShortcut(id: BrowserShortcutId): void {
+function getActiveShortcutSurface(): ActiveNativeBrowserSurface | null {
+  const owner = getBrowserShortcutKeyboardScopeWindow()
+  return owner ? getActiveNativeBrowserSurfaceForWindow(owner.id) : null
+}
+
+function dispatchShortcut(
+  id: BrowserShortcutId,
+  options: BrowserShortcutDispatchOptions = {},
+): void {
   const shortcut = getShortcut(id)
   const platformEnabled = shortcut ? isShortcutEnabledOnPlatform(shortcut) : false
   if (shouldLogShortcutDebug(id)) {
@@ -83,6 +108,10 @@ function dispatchShortcut(id: BrowserShortcutId): void {
   }
   if (!shortcut || !platformEnabled) return
   if (shortcut.target === 'main') {
+    const activeSurface = getActiveShortcutSurface()
+    if (!applyNativeSurfaceShortcutPolicy(id, activeSurface, options)) {
+      return
+    }
     const handler = mainHandlersRef[id]
     if (shouldLogShortcutDebug(id)) {
       logShortcutDebug('dispatchShortcut.main', { id, hasHandler: Boolean(handler) })
@@ -100,11 +129,24 @@ function dispatchShortcut(id: BrowserShortcutId): void {
     return
   }
   // Default: route to the renderer.
-  dispatchBrowserShortcut(shortcut.id)
+  dispatchBrowserShortcut(shortcut.id, options)
 }
 
-export function dispatchBrowserShortcut(id: BrowserShortcutId): void {
-  const target = findHostBrowserShellWindow()
+export function dispatchBrowserShortcut(
+  id: BrowserShortcutId,
+  options: BrowserShortcutDispatchOptions = {},
+): void {
+  const target = options.allowVisibleFallback
+    ? findHostBrowserShellWindow()
+    : options.targetWindow && !options.targetWindow.isDestroyed()
+      ? options.targetWindow
+      : getBrowserShortcutKeyboardScopeWindow()
+  const activeSurface = target
+    ? getActiveNativeBrowserSurfaceForWindow(target.id)
+    : null
+  if (!applyNativeSurfaceShortcutPolicy(id, activeSurface, options)) {
+    return
+  }
   if (shouldLogShortcutDebug(id)) {
     logShortcutDebug('dispatchBrowserShortcut.target', {
       id,
@@ -124,7 +166,7 @@ export function dispatchBrowserShortcut(id: BrowserShortcutId): void {
  * exactly the same code path as the keyboard accelerator.
  */
 export function runBrowserShortcut(id: BrowserShortcutId): void {
-  dispatchShortcut(id)
+  dispatchShortcut(id, { allowVisibleFallback: true, source: 'menu' })
 }
 
 function unregisterAll(): void {
@@ -143,7 +185,7 @@ function unregisterAll(): void {
 }
 
 function isFocusedBrowserShellWindow(): boolean {
-  return Boolean(getFocusedBrowserShellWindow())
+  return Boolean(getBrowserShortcutKeyboardScopeWindow())
 }
 
 function unregisterChatPanelEscapeShortcut(): void {
@@ -155,13 +197,12 @@ function unregisterChatPanelEscapeShortcut(): void {
 }
 
 function updateChatPanelEscapeShortcutRegistration(): void {
-  if (!chatPanelEscapeShortcutActive || !isFocusedBrowserShellWindow()) {
+  if (!chatPanelEscapeShortcutActive || !getFocusedBrowserShellWindow()) {
     unregisterChatPanelEscapeShortcut()
     return
   }
   if (chatPanelEscapeShortcutRegistered) return
   if (globalShortcut.isRegistered(CHAT_PANEL_ESCAPE_ACCELERATOR)) return
-
   const registered = globalShortcut.register(CHAT_PANEL_ESCAPE_ACCELERATOR, () => {
     dispatchBrowserShortcut('chat.close-side-panel')
   })
@@ -190,8 +231,10 @@ function updateRegistration(): void {
   // (e.g.) Cmd+T inside another app's window when ours is in the
   // background.
   const focusedIsBrowserShell = isFocusedBrowserShellWindow()
+  const actualFocusedBrowserShellWindow = getFocusedBrowserShellWindow()
+  const nativeSurfaceOwner = getActiveNativeBrowserSurfaceOwnerWindow()
+  const nativeSurfaceScopeActive = isNativeBrowserSurfaceKeyboardScopeActive()
   const focusedWindow = BrowserWindow.getFocusedWindow()
-
   const effectiveEntries = getEffectiveShortcutEntries()
   const desired = new Map<string, BrowserShortcutId>()
   for (const entry of effectiveEntries) {
@@ -212,6 +255,8 @@ function updateRegistration(): void {
   logShortcutDebug('registration.snapshot', {
     focusedIsBrowserShell,
     focusedWindowId: focusedWindow?.id ?? null,
+    nativeSurfaceOwnerWindowId: nativeSurfaceOwner?.id ?? null,
+    nativeSurfaceScopeActive,
     zoomEntries: effectiveEntries
       .filter((entry) => shouldLogShortcutDebug(entry.id))
       .map((entry) => ({
@@ -225,7 +270,6 @@ function updateRegistration(): void {
       .filter(([, id]) => shouldLogShortcutDebug(id))
       .map(([accelerator, id]) => ({ accelerator, id })),
   })
-
   for (const [accelerator, id] of [...registeredAccelerators.entries()]) {
     if (!focusedIsBrowserShell || desired.get(accelerator) !== id) {
       if (globalShortcut.isRegistered(accelerator)) {
@@ -235,16 +279,13 @@ function updateRegistration(): void {
       setShortcutRegistrationStatus(id, { registered: false })
     }
   }
-
   if (!focusedIsBrowserShell || !shouldRegisterTerminalToggleMacAlias) {
     unregisterTerminalToggleMacAliasShortcut()
   }
 
   unregisterExtensionCommandShortcuts()
   updateChatPanelEscapeShortcutRegistration()
-
   if (!focusedIsBrowserShell) return
-
   for (const [accelerator, id] of desired.entries()) {
     if (registeredAccelerators.get(accelerator) === id) {
       setShortcutRegistrationStatus(id, { registered: true })
@@ -296,16 +337,13 @@ function updateRegistration(): void {
       )
     }
   }
-
   if (shouldRegisterTerminalToggleMacAlias && !terminalToggleMacAliasRegistered) {
     const registered = globalShortcut.register(TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR, () => {
       dispatchShortcut('terminal.toggle')
     })
     terminalToggleMacAliasRegistered = registered
   }
-
-  if (!extensionCommandShortcutProvider) return
-
+  if (!extensionCommandShortcutProvider || !actualFocusedBrowserShellWindow) return
   for (const shortcut of extensionCommandShortcutProvider.list()) {
     if (!shortcut.accelerator || globalShortcut.isRegistered(shortcut.accelerator)) {
       continue

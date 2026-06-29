@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <QuartzCore/QuartzCore.h>
 
 #include <node_api.h>
@@ -789,6 +790,9 @@ napi_value CreateBoolean(napi_env env, bool value) {
 // =============================================================================
 
 @interface BSTabSwitcherSession : NSObject
+@property(nonatomic, assign) BOOL controlReleased;
+@property(nonatomic, strong) id globalModifierMonitor;
+@property(nonatomic, strong) id localModifierMonitor;
 @property(nonatomic, weak) NSWindow* sourceWindow;
 @property(nonatomic, strong) NSPanel* panel;
 @property(nonatomic, strong) BSTabSwitcherContentView* contentView;
@@ -808,11 +812,61 @@ NSMutableDictionary<NSString*, BSTabSwitcherSession*>* SwitcherSessions() {
   return sessions;
 }
 
+void MarkControlReleaseForSession(NSString* sessionId, NSEvent* event) {
+  if (!sessionId || event.type != NSEventTypeFlagsChanged) {
+    return;
+  }
+  BSTabSwitcherSession* session = SwitcherSessions()[sessionId];
+  if (!session) {
+    return;
+  }
+  const NSEventModifierFlags flags =
+      event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+  if ((flags & NSEventModifierFlagControl) == 0) {
+    session.controlReleased = YES;
+  }
+}
+
+void RemoveControlReleaseMonitors(BSTabSwitcherSession* session) {
+  if (!session) {
+    return;
+  }
+  if (session.localModifierMonitor) {
+    [NSEvent removeMonitor:session.localModifierMonitor];
+    session.localModifierMonitor = nil;
+  }
+  if (session.globalModifierMonitor) {
+    [NSEvent removeMonitor:session.globalModifierMonitor];
+    session.globalModifierMonitor = nil;
+  }
+}
+
+void InstallControlReleaseMonitors(NSString* sessionId,
+                                   BSTabSwitcherSession* session) {
+  if (!sessionId || !session) {
+    return;
+  }
+  RemoveControlReleaseMonitors(session);
+  session.controlReleased = NO;
+  session.localModifierMonitor =
+      [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged
+                                            handler:^NSEvent* (NSEvent* event) {
+    MarkControlReleaseForSession(sessionId, event);
+    return event;
+  }];
+  session.globalModifierMonitor =
+      [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged
+                                             handler:^(NSEvent* event) {
+    MarkControlReleaseForSession(sessionId, event);
+  }];
+}
+
 bool EndSwitcherSession(NSString* sessionId) {
   BSTabSwitcherSession* session = SwitcherSessions()[sessionId];
   if (!session) {
     return false;
   }
+  RemoveControlReleaseMonitors(session);
   [session.panel orderOut:nil];
   [SwitcherSessions() removeObjectForKey:sessionId];
   return true;
@@ -873,6 +927,7 @@ bool StartSwitcherSession(NSString* sessionId,
   session.panel = panel;
   session.contentView = content;
   SwitcherSessions()[sessionId] = session;
+  InstallControlReleaseMonitors(sessionId, session);
   return true;
 }
 
@@ -901,6 +956,21 @@ bool SetSwitcherSelectedIndex(NSString* sessionId, NSInteger index) {
     return false;
   }
   [session.contentView applySelectedIndex:index animated:YES];
+  return true;
+}
+
+bool IsControlModifierPressedNow() {
+  const CGEventFlags flags =
+      CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
+  return (flags & kCGEventFlagMaskControl) != 0;
+}
+
+bool ConsumeControlModifierRelease(NSString* sessionId) {
+  BSTabSwitcherSession* session = SwitcherSessions()[sessionId];
+  if (!session || !session.controlReleased) {
+    return false;
+  }
+  session.controlReleased = NO;
   return true;
 }
 
@@ -983,9 +1053,38 @@ napi_value EndSwitcher(napi_env env, napi_callback_info info) {
   return CreateBoolean(env, result);
 }
 
+napi_value ConsumeControlModifierReleaseEvent(napi_env env,
+                                              napi_callback_info info) {
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+  if (argc < 1) {
+    return CreateBoolean(env, false);
+  }
+  NSString* sessionId = GetStringArgument(env, args[0]);
+
+  const bool result = RunBoolOnMainThread(^bool {
+    @autoreleasepool {
+      return ConsumeControlModifierRelease(sessionId);
+    }
+  });
+  return CreateBoolean(env, result);
+}
+
+napi_value IsControlModifierPressed(napi_env env, napi_callback_info info) {
+  const bool result = RunBoolOnMainThread(^bool {
+    @autoreleasepool {
+      return IsControlModifierPressedNow();
+    }
+  });
+  return CreateBoolean(env, result);
+}
+
 napi_value Init(napi_env env, napi_value exports) {
   napi_property_descriptor properties[] = {
+      {"consumeControlModifierRelease", nullptr, ConsumeControlModifierReleaseEvent, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"endSession", nullptr, EndSwitcher, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"isControlModifierPressed", nullptr, IsControlModifierPressed, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"setSelectedIndex", nullptr, SetSelectedIndex, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"startSession", nullptr, StartSwitcher, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"updateSession", nullptr, UpdateSwitcher, nullptr, nullptr, nullptr, napi_default, nullptr},

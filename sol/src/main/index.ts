@@ -410,6 +410,7 @@ import { registerTooltipHandlers } from '@main/features/tooltip/tooltip'
 import { registerTranslationHandlers } from '@main/features/translation/translation-offers'
 import { registerBrowserHarnessFeature } from '@main/features/browser-harness/register-browser-harness-feature'
 import { browserSessions } from '@main/features/browser-harness/session/index'
+import { closeNativeBrowserSurfaceForWindow } from '@main/features/browser-surfaces/native-surface-coordinator'
 import { cleanupTabSwitcherSessionsForWindow, registerTabSwitcherHandlers } from '@main/features/tabs/tab-switcher'
 import { cleanupTabTearOutState, queuePendingTabAdoption, registerTabTearOutHandlers } from '@main/features/tabs/tab-tearout'
 import { registerWindowDragHandlers } from '@main/features/window/window-drag'
@@ -1526,6 +1527,7 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
       }
       cleanupTabTearOutState(windowId)
       cleanupTabSwitcherSessionsForWindow(windowId)
+      closeNativeBrowserSurfaceForWindow(windowId, 'window-cleanup')
       profileWindowManager.unregisterWindow(windowId)
       refreshApplicationMenu()
     },
@@ -2119,6 +2121,7 @@ async function openPrivateBrowsingWindow(
         unregisterPrivateBrowsingWindow(windowId)
         cleanupTabTearOutState(windowId)
         cleanupTabSwitcherSessionsForWindow(windowId)
+        closeNativeBrowserSurfaceForWindow(windowId, 'window-cleanup')
         profileWindowManager.unregisterWindow(windowId)
         refreshApplicationMenu()
       },

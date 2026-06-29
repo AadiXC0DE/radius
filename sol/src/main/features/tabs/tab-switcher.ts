@@ -1,8 +1,14 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, nativeImage, net, webContents as webContentsModule } from 'electron'
-// #region DEBUG
-import { appendFileSync, mkdirSync } from 'fs'
-// #endregion DEBUG
-
+import {
+  app,
+  BrowserWindow,
+  globalShortcut,
+  ipcMain,
+  nativeImage,
+  net,
+  webContents as webContentsModule,
+  type Rectangle,
+  type WebContents,
+} from 'electron'
 import {
   TAB_SWITCHER_END_CHANNEL,
   TAB_SWITCHER_INPUT_EVENT,
@@ -21,82 +27,28 @@ import {
   findHostBrowserShellWindow,
   isBrowserShellWindow,
 } from '@main/lib/browser-shell-windows'
+import {
+  enterNativeBrowserSurface,
+  getActiveNativeBrowserSurfaceOwnerWindow,
+  isNativeBrowserSurfaceKeyboardScopeActive,
+  leaveNativeBrowserSurface,
+} from '@main/features/browser-surfaces/native-surface-coordinator'
 
 interface SessionState {
   windowId: number
 }
-
 const switcherBridge = createNativeTabSwitcherBridge()
 const activeSessions = new Map<string, SessionState>()
-const wiredWebContents = new WeakSet<Electron.WebContents>()
+const wiredWebContents = new WeakSet<WebContents>()
 let isCtrlSwitcherSessionActive = false
 let ctrlSwitcherOwnerWindowId: number | null = null
-let ctrlSwitcherOwnerWebContentsId: number | null = null
+let ctrlSwitcherNativeReleasePoll: ReturnType<typeof setInterval> | null = null
+let ctrlSwitcherNativeSessionId: string | null = null
+let ctrlSwitcherSurfaceToken: string | null = null
+let ctrlSwitcherSurfaceSequence = 0
+const CTRL_SWITCHER_NATIVE_RELEASE_POLL_MS = 40
 
-// #region DEBUG
-const TAB_SWITCHER_DEBUG_LOG_CHANNEL = 'browser-shell:tab-switcher:debug-log'
-const TAB_SWITCHER_DEBUG_LOG_DIR = '/Users/dev/inspector-monorepo/.claude'
-const TAB_SWITCHER_DEBUG_LOG_PATH = '/Users/dev/inspector-monorepo/.claude/debug.log'
-let debugCtrlSwitcherSequence = 0
-
-function debugNow(): string {
-  return new Date().toISOString()
-}
-
-function debugError(error: unknown): string {
-  return error instanceof Error ? `${error.name}: ${error.message}` : String(error)
-}
-
-function debugBrowserWindowSummary(window: BrowserWindow | null | undefined) {
-  return window && !window.isDestroyed()
-    ? {
-        destroyed: false,
-        focused: window.isFocused(),
-        id: window.id,
-        visible: window.isVisible(),
-        webContentsId: window.webContents.id,
-      }
-    : {
-        destroyed: window?.isDestroyed() ?? null,
-        focused: null,
-        id: window?.id ?? null,
-        visible: null,
-        webContentsId: null,
-      }
-}
-
-function debugActiveSessionsSummary() {
-  return Array.from(activeSessions.entries()).map(([sessionId, state]) => ({
-    sessionId,
-    windowId: state.windowId,
-  }))
-}
-
-function appendTabSwitcherDebugLog(
-  hypothesis: string,
-  event: string,
-  data: Record<string, unknown> = {},
-): void {
-  try {
-    mkdirSync(TAB_SWITCHER_DEBUG_LOG_DIR, { recursive: true })
-    appendFileSync(
-      TAB_SWITCHER_DEBUG_LOG_PATH,
-      `${debugNow()} [DEBUG ${hypothesis}] main.${event} ${JSON.stringify({
-        ctrlActive: isCtrlSwitcherSessionActive,
-        ownerWebContentsId: ctrlSwitcherOwnerWebContentsId,
-        ownerWindowId: ctrlSwitcherOwnerWindowId,
-        sequence: debugCtrlSwitcherSequence,
-        ...data,
-      })}\n`,
-      'utf8',
-    )
-  } catch {
-    // Debug logging must never affect the tab switcher.
-  }
-}
-// #endregion DEBUG
-
-function getWindowContentBounds(window: BrowserWindow): Electron.Rectangle {
+function getWindowContentBounds(window: BrowserWindow): Rectangle {
   return window.getContentBounds()
 }
 
@@ -109,78 +61,96 @@ function getCtrlSwitcherOwnerWindow(): BrowserWindow | null {
 
 function clearCtrlSwitcherOwner(): void {
   ctrlSwitcherOwnerWindowId = null
-  ctrlSwitcherOwnerWebContentsId = null
+  ctrlSwitcherNativeSessionId = null
+  ctrlSwitcherSurfaceToken = null
+}
+
+function unregisterCtrlTabShortcuts(): void {
+  globalShortcut.unregister('Control+Tab')
+  globalShortcut.unregister('Control+Shift+Tab')
+}
+
+function clearCtrlSwitcherNativeReleasePoll(): void {
+  if (!ctrlSwitcherNativeReleasePoll) return
+  clearInterval(ctrlSwitcherNativeReleasePoll)
+  ctrlSwitcherNativeReleasePoll = null
+}
+
+function finishCtrlSwitcherSessionFromMain(
+  input: TabSwitcherInputEvent,
+  owner: BrowserWindow | null,
+): boolean {
+  clearCtrlSwitcherNativeReleasePoll()
+  const surfaceWindowId = ctrlSwitcherOwnerWindowId
+  const surfaceToken = ctrlSwitcherSurfaceToken
+  isCtrlSwitcherSessionActive = false
+  if (surfaceWindowId !== null && surfaceToken) {
+    leaveNativeBrowserSurface(
+      surfaceWindowId,
+      'tab-switcher',
+      surfaceToken,
+      input.kind === 'cancel' ? 'explicit-hide' : 'completed',
+    )
+  }
+  const sent = dispatchTabSwitcherInput(input, owner)
+  clearCtrlSwitcherOwner()
+  const focused = BrowserWindow.getFocusedWindow()
+  if (!focused || !isBrowserShellWindow(focused.id)) {
+    unregisterCtrlTabShortcuts()
+  }
+  return sent
+}
+
+function ensureCtrlSwitcherNativeReleasePoll(): void {
+  if (ctrlSwitcherNativeReleasePoll) return
+  const ownerWindowId = ctrlSwitcherOwnerWindowId
+  ctrlSwitcherNativeReleasePoll = setInterval(() => {
+    if (!isCtrlSwitcherSessionActive || ctrlSwitcherOwnerWindowId !== ownerWindowId) {
+      clearCtrlSwitcherNativeReleasePoll()
+      return
+    }
+    const nativeSessionId = ctrlSwitcherNativeSessionId
+    if (!nativeSessionId) return
+    const released = switcherBridge.consumeControlModifierRelease(nativeSessionId)
+    if (!released) return
+    finishCtrlSwitcherSessionFromMain(
+      { kind: 'commit' },
+      getCtrlSwitcherOwnerWindow(),
+    )
+  }, CTRL_SWITCHER_NATIVE_RELEASE_POLL_MS)
 }
 
 export function cleanupTabSwitcherSessionsForWindow(windowId: number): void {
-  // #region DEBUG
-  appendTabSwitcherDebugLog('H4', 'cleanupSessionsForWindow.enter', {
-    activeSessions: debugActiveSessionsSummary(),
-    windowId,
-  })
-  // #endregion DEBUG
+  if (ctrlSwitcherOwnerWindowId === windowId) {
+    clearCtrlSwitcherNativeReleasePoll()
+    if (ctrlSwitcherSurfaceToken) {
+      leaveNativeBrowserSurface(
+        windowId,
+        'tab-switcher',
+        ctrlSwitcherSurfaceToken,
+        'window-cleanup',
+      )
+    }
+    isCtrlSwitcherSessionActive = false
+    clearCtrlSwitcherOwner()
+  }
   for (const [sessionId, state] of activeSessions) {
     if (state.windowId === windowId) {
-      const ok = switcherBridge.endSession(sessionId)
-      // #region DEBUG
-      appendTabSwitcherDebugLog('H4', 'cleanupSessionsForWindow.endSession', {
-        ok,
-        sessionId,
-        windowId,
-      })
-      // #endregion DEBUG
+      switcherBridge.endSession(sessionId)
       activeSessions.delete(sessionId)
     }
   }
 }
 
 export function registerTabSwitcherHandlers(): void {
-  // #region DEBUG
-  ipcMain.handle(
-    TAB_SWITCHER_DEBUG_LOG_CHANNEL,
-    (event, entry: {
-      hypothesis?: string
-      event?: string
-      data?: Record<string, unknown>
-    } | undefined): void => {
-      const senderWindow = BrowserWindow.fromWebContents(event.sender)
-      appendTabSwitcherDebugLog(entry?.hypothesis ?? 'H?', `renderer.${entry?.event ?? 'unknown'}`, {
-        ...(entry?.data ?? {}),
-        senderWebContentsId: event.sender.id,
-        senderWindow: debugBrowserWindowSummary(senderWindow),
-      })
-    },
-  )
-  // #endregion DEBUG
-
   ipcMain.handle(
     TAB_SWITCHER_START_CHANNEL,
     (event, request: TabSwitcherStartRequest): boolean => {
-      // #region DEBUG
-      appendTabSwitcherDebugLog('H4', 'ipc.start.enter', {
-        activeSessions: debugActiveSessionsSummary(),
-        requestSessionId: request.sessionId,
-        selectedIndex: request.selectedIndex,
-        senderWebContentsId: event.sender.id,
-        tabCount: request.tabs.length,
-      })
-      // #endregion DEBUG
       if (!switcherBridge.isAvailable()) {
-        // #region DEBUG
-        appendTabSwitcherDebugLog('H4', 'ipc.start.unavailable', {
-          requestSessionId: request.sessionId,
-        })
-        // #endregion DEBUG
         return false
       }
       const window = BrowserWindow.fromWebContents(event.sender)
       if (!window) {
-        // #region DEBUG
-        appendTabSwitcherDebugLog('H3', 'ipc.start.noWindow', {
-          requestSessionId: request.sessionId,
-          senderWebContentsId: event.sender.id,
-        })
-        // #endregion DEBUG
         return false
       }
       const handle = window.getNativeWindowHandle()
@@ -192,17 +162,14 @@ export function registerTabSwitcherHandlers(): void {
       })
       if (ok) {
         activeSessions.set(request.sessionId, { windowId: window.id })
+        if (
+          isCtrlSwitcherSessionActive &&
+          ctrlSwitcherOwnerWindowId === window.id
+        ) {
+          ctrlSwitcherNativeSessionId = request.sessionId
+          ensureCtrlSwitcherNativeReleasePoll()
+        }
       }
-      // #region DEBUG
-      appendTabSwitcherDebugLog('H4', 'ipc.start.result', {
-        activeSessions: debugActiveSessionsSummary(),
-        bounds,
-        ok,
-        requestSessionId: request.sessionId,
-        senderWebContentsId: event.sender.id,
-        window: debugBrowserWindowSummary(window),
-      })
-      // #endregion DEBUG
       return ok
     },
   )
@@ -210,22 +177,8 @@ export function registerTabSwitcherHandlers(): void {
   ipcMain.handle(
     TAB_SWITCHER_UPDATE_CHANNEL,
     (event, request: TabSwitcherUpdateRequest): boolean => {
-      // #region DEBUG
-      appendTabSwitcherDebugLog('H4', 'ipc.update.enter', {
-        requestSessionId: request.sessionId,
-        selectedIndex: request.selectedIndex,
-        senderWebContentsId: event.sender.id,
-        tabCount: request.tabs.length,
-      })
-      // #endregion DEBUG
       const window = BrowserWindow.fromWebContents(event.sender)
       if (!window) {
-        // #region DEBUG
-        appendTabSwitcherDebugLog('H3', 'ipc.update.noWindow', {
-          requestSessionId: request.sessionId,
-          senderWebContentsId: event.sender.id,
-        })
-        // #endregion DEBUG
         return false
       }
       const bounds = getWindowContentBounds(window)
@@ -234,14 +187,6 @@ export function registerTabSwitcherHandlers(): void {
         tabs: request.tabs,
         selectedIndex: request.selectedIndex,
       })
-      // #region DEBUG
-      appendTabSwitcherDebugLog('H4', 'ipc.update.result', {
-        bounds,
-        ok,
-        requestSessionId: request.sessionId,
-        window: debugBrowserWindowSummary(window),
-      })
-      // #endregion DEBUG
       return ok
     },
   )
@@ -249,20 +194,7 @@ export function registerTabSwitcherHandlers(): void {
   ipcMain.handle(
     TAB_SWITCHER_SET_INDEX_CHANNEL,
     (_event, request: TabSwitcherSetIndexRequest): boolean => {
-      // #region DEBUG
-      appendTabSwitcherDebugLog('H2', 'ipc.setIndex.enter', {
-        requestSessionId: request.sessionId,
-        selectedIndex: request.selectedIndex,
-      })
-      // #endregion DEBUG
       const ok = switcherBridge.setSelectedIndex(request.sessionId, request.selectedIndex)
-      // #region DEBUG
-      appendTabSwitcherDebugLog('H2', 'ipc.setIndex.result', {
-        ok,
-        requestSessionId: request.sessionId,
-        selectedIndex: request.selectedIndex,
-      })
-      // #endregion DEBUG
       return ok
     },
   )
@@ -270,21 +202,28 @@ export function registerTabSwitcherHandlers(): void {
   ipcMain.handle(
     TAB_SWITCHER_END_CHANNEL,
     (_event, request: TabSwitcherEndRequest): boolean => {
-      // #region DEBUG
-      appendTabSwitcherDebugLog('H4', 'ipc.end.enter', {
-        activeSessions: debugActiveSessionsSummary(),
-        requestSessionId: request.sessionId,
-      })
-      // #endregion DEBUG
+      const endedSession = activeSessions.get(request.sessionId)
       const ok = switcherBridge.endSession(request.sessionId)
       activeSessions.delete(request.sessionId)
-      // #region DEBUG
-      appendTabSwitcherDebugLog('H4', 'ipc.end.result', {
-        activeSessions: debugActiveSessionsSummary(),
-        ok,
-        requestSessionId: request.sessionId,
-      })
-      // #endregion DEBUG
+      if (
+        isCtrlSwitcherSessionActive &&
+        endedSession &&
+        endedSession.windowId === ctrlSwitcherOwnerWindowId
+      ) {
+        // Renderer-driven teardown can happen before the Control key-up reaches
+        // main. Keep the main chord state aligned with the native session.
+        clearCtrlSwitcherNativeReleasePoll()
+        if (ctrlSwitcherSurfaceToken) {
+          leaveNativeBrowserSurface(
+            endedSession.windowId,
+            'tab-switcher',
+            ctrlSwitcherSurfaceToken,
+            'completed',
+          )
+        }
+        isCtrlSwitcherSessionActive = false
+        clearCtrlSwitcherOwner()
+      }
       return ok
     },
   )
@@ -299,7 +238,6 @@ export function registerTabSwitcherHandlers(): void {
   registerKeyForwarding()
   registerGlobalCtrlTabShortcut()
 }
-
 const faviconCache = new Map<string, string | null>()
 
 function isExtensionResourceUrl(url: string): boolean {
@@ -348,74 +286,49 @@ async function resolveFaviconToDataUri(url: string): Promise<string | null> {
 
 function registerGlobalCtrlTabShortcut(): void {
   const handle = (shiftKey: boolean) => {
-    const target = findHostBrowserShellWindow()
-    // #region DEBUG
-    appendTabSwitcherDebugLog('H1', 'shortcut.handle.enter', {
-      focusedWindow: debugBrowserWindowSummary(BrowserWindow.getFocusedWindow()),
-      shiftKey,
-      target: debugBrowserWindowSummary(target),
-    })
-    // #endregion DEBUG
+    const target = getActiveNativeBrowserSurfaceOwnerWindow() ?? findHostBrowserShellWindow()
     if (!target) {
-      // #region DEBUG
-      appendTabSwitcherDebugLog('H3', 'shortcut.handle.noTarget', { shiftKey })
-      // #endregion DEBUG
       return
     }
 
-    // Bring the host BrowserWindow's webContents into focus so the eventual
-    // Ctrl release (keyUp) is delivered via before-input-event on the host
-    // webContents. Embedded <contentview> tabs are compositor-native and
-    // don't surface as real WebContents, so their keystrokes never reach
-    // before-input-event.
+    // Main owns the Ctrl+Tab chord. The renderer still supplies tab snapshots
+    // and commits/cancels the selected tab, but native/main owns surface
+    // transition and modifier release.
     if (!isCtrlSwitcherSessionActive) {
-      // #region DEBUG
-      debugCtrlSwitcherSequence += 1
-      appendTabSwitcherDebugLog('H1', 'shortcut.handle.activateChord', {
-        shiftKey,
-        target: debugBrowserWindowSummary(target),
-      })
-      // #endregion DEBUG
       ctrlSwitcherOwnerWindowId = target.id
-      ctrlSwitcherOwnerWebContentsId = target.webContents.id
-      try {
-        target.focus()
-        target.webContents.focus()
-        // #region DEBUG
-        appendTabSwitcherDebugLog('H1', 'shortcut.handle.focusedHost', {
-          target: debugBrowserWindowSummary(target),
-        })
-        // #endregion DEBUG
-      } catch (error) {
-        // #region DEBUG
-        appendTabSwitcherDebugLog('H1', 'shortcut.handle.focusHostFailed', {
-          error: debugError(error),
-          target: debugBrowserWindowSummary(target),
-        })
-        // #endregion DEBUG
-        // Best effort.
-      }
+      ctrlSwitcherNativeSessionId = null
+      ctrlSwitcherSurfaceSequence += 1
+      ctrlSwitcherSurfaceToken = `tab-switcher:${target.id}:${ctrlSwitcherSurfaceSequence}`
+      enterNativeBrowserSurface(target.id, {
+        kind: 'tab-switcher',
+        token: ctrlSwitcherSurfaceToken,
+        close: () => {
+          if (
+            isCtrlSwitcherSessionActive &&
+            ctrlSwitcherOwnerWindowId === target.id &&
+            ctrlSwitcherSurfaceToken
+          ) {
+            finishCtrlSwitcherSessionFromMain(
+              { kind: 'cancel' },
+              target,
+            )
+          }
+        },
+      })
       isCtrlSwitcherSessionActive = true
+      ensureCtrlSwitcherNativeReleasePoll()
     }
 
     target.webContents.send(TAB_SWITCHER_INPUT_EVENT, { kind: 'advance', shiftKey })
-    // #region DEBUG
-    appendTabSwitcherDebugLog('H2', 'shortcut.handle.sentAdvance', {
-      shiftKey,
-      target: debugBrowserWindowSummary(target),
-    })
-    // #endregion DEBUG
   }
-
   const updateRegistration = () => {
     const focused = BrowserWindow.getFocusedWindow()
-    const shouldRegister = !!(focused && isBrowserShellWindow(focused.id))
-    // #region DEBUG
-    appendTabSwitcherDebugLog('H1', 'shortcut.registration.update', {
-      focusedWindow: debugBrowserWindowSummary(focused),
-      shouldRegister,
-    })
-    // #endregion DEBUG
+    const focusedIsBrowserShell = !!(focused && isBrowserShellWindow(focused.id))
+    const nativeSurfaceScopeActive = isNativeBrowserSurfaceKeyboardScopeActive()
+    const shouldRegister =
+      focusedIsBrowserShell ||
+      nativeSurfaceScopeActive ||
+      (isCtrlSwitcherSessionActive && app.isActive())
     if (shouldRegister) {
       if (!globalShortcut.isRegistered('Control+Tab')) {
         globalShortcut.register('Control+Tab', () => handle(false))
@@ -424,31 +337,14 @@ function registerGlobalCtrlTabShortcut(): void {
         globalShortcut.register('Control+Shift+Tab', () => handle(true))
       }
     } else {
-      if (isCtrlSwitcherSessionActive) {
-        const owner = getCtrlSwitcherOwnerWindow()
-        isCtrlSwitcherSessionActive = false
-        // #region DEBUG
-        appendTabSwitcherDebugLog('H1', 'shortcut.registration.commitOnFocusLoss', {
-          focusedWindow: debugBrowserWindowSummary(focused),
-          owner: debugBrowserWindowSummary(owner),
-        })
-        // #endregion DEBUG
-        const sent = dispatchTabSwitcherInput({ kind: 'commit' }, owner)
-        // #region DEBUG
-        appendTabSwitcherDebugLog('H1', 'shortcut.registration.commitOnFocusLossResult', {
-          sent,
-        })
-        // #endregion DEBUG
-        clearCtrlSwitcherOwner()
-      }
-      globalShortcut.unregister('Control+Tab')
-      globalShortcut.unregister('Control+Shift+Tab')
+      unregisterCtrlTabShortcuts()
     }
   }
 
   app.on('browser-window-focus', updateRegistration)
   app.on('browser-window-blur', updateRegistration)
   app.on('will-quit', () => {
+    clearCtrlSwitcherNativeReleasePoll()
     globalShortcut.unregister('Control+Tab')
     globalShortcut.unregister('Control+Shift+Tab')
   })
@@ -464,31 +360,14 @@ function dispatchTabSwitcherInput(
     preferredTarget && !preferredTarget.isDestroyed()
       ? preferredTarget
       : findHostBrowserShellWindow()
-  // #region DEBUG
-  appendTabSwitcherDebugLog(event.kind === 'commit' ? 'H3' : 'H2', 'dispatchInput.enter', {
-    event,
-    focusedWindow: debugBrowserWindowSummary(BrowserWindow.getFocusedWindow()),
-    preferredTarget: debugBrowserWindowSummary(preferredTarget),
-    target: debugBrowserWindowSummary(target),
-  })
-  // #endregion DEBUG
   if (!target) {
-    // #region DEBUG
-    appendTabSwitcherDebugLog('H3', 'dispatchInput.noTarget', { event })
-    // #endregion DEBUG
     return false
   }
   target.webContents.send(TAB_SWITCHER_INPUT_EVENT, event)
-  // #region DEBUG
-  appendTabSwitcherDebugLog(event.kind === 'commit' ? 'H3' : 'H2', 'dispatchInput.sent', {
-    event,
-    target: debugBrowserWindowSummary(target),
-  })
-  // #endregion DEBUG
   return true
 }
 
-function attachInputListener(webContents: Electron.WebContents): void {
+function attachInputListener(webContents: WebContents): void {
   if (wiredWebContents.has(webContents)) {
     return
   }
@@ -497,61 +376,20 @@ function attachInputListener(webContents: Electron.WebContents): void {
   webContents.on('before-input-event', (inputEvent, input) => {
     const isControlKey = input.key === 'Control'
     const eventType = input.type
-    // #region DEBUG
-    if (
-      (isControlKey && eventType === 'keyUp') ||
-      (input.key === 'Escape' && eventType === 'keyDown') ||
-      (input.key === 'Tab' && eventType === 'keyDown' && input.control)
-    ) {
-      appendTabSwitcherDebugLog('H1', 'beforeInput.relevant', {
-        alt: input.alt,
-        code: input.code,
-        control: input.control,
-        eventType,
-        isAutoRepeat: input.isAutoRepeat,
-        key: input.key,
-        meta: input.meta,
-        shift: input.shift,
-        webContentsId: webContents.id,
-        window: debugBrowserWindowSummary(BrowserWindow.fromWebContents(webContents)),
-      })
-    }
-    // #endregion DEBUG
-
-    // The Tab keydown is handled exclusively by the globalShortcut
-    // registration in registerGlobalCtrlTabShortcut() — embedded contentview
-    // tabs don't surface as real WebContents so before-input-event can't see
-    // their keystrokes. before-input-event is still used for the Control
-    // keyUp because the global shortcut handler refocuses the host
-    // BrowserWindow's webContents on first advance.
+    // The Tab keydown is handled by globalShortcut because embedded
+    // contentview tabs don't surface as real WebContents. Control release is
+    // owned by the native switcher session monitor; renderer-visible keyup is
+    // only logged as a diagnostic signal.
     if (isControlKey && eventType === 'keyUp' && isCtrlSwitcherSessionActive) {
-      const owner = getCtrlSwitcherOwnerWindow()
-      isCtrlSwitcherSessionActive = false
-      // #region DEBUG
-      appendTabSwitcherDebugLog('H1', 'beforeInput.controlKeyUpCommit', {
-        owner: debugBrowserWindowSummary(owner),
-        webContentsId: webContents.id,
-        window: debugBrowserWindowSummary(BrowserWindow.fromWebContents(webContents)),
-      })
-      // #endregion DEBUG
-      dispatchTabSwitcherInput({ kind: 'commit' }, owner)
-      clearCtrlSwitcherOwner()
       return
     }
-
     if (input.key === 'Escape' && eventType === 'keyDown' && isCtrlSwitcherSessionActive) {
       const owner = getCtrlSwitcherOwnerWindow()
       inputEvent.preventDefault()
-      isCtrlSwitcherSessionActive = false
-      // #region DEBUG
-      appendTabSwitcherDebugLog('H1', 'beforeInput.escapeCancel', {
-        owner: debugBrowserWindowSummary(owner),
-        webContentsId: webContents.id,
-        window: debugBrowserWindowSummary(BrowserWindow.fromWebContents(webContents)),
-      })
-      // #endregion DEBUG
-      dispatchTabSwitcherInput({ kind: 'cancel' }, owner)
-      clearCtrlSwitcherOwner()
+      finishCtrlSwitcherSessionFromMain(
+        { kind: 'cancel' },
+        owner,
+      )
     }
   })
 }
