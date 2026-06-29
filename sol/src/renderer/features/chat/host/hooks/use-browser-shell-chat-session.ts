@@ -25,18 +25,18 @@ import {
   expandBrowserShellChatTurnHydration,
   subscribeHydratedBrowserShellActiveTurn,
 } from '../browser-shell-chat-turn-hydration'
-
-// Hydrate only the most-recent N turns up front, comfortably above the
-// foreground render window (30) so the initial view is full and a couple
-// "show earlier" reveals work before a full re-hydrate is needed. Long
-// conversations no longer load every historical turn's events into memory.
-const INITIAL_HYDRATE_RECENT_TURNS = 60
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-state'
 import {
   buildResubmitMessageInput,
   buildResubmitSendOptions,
 } from './use-browser-shell-chat-session.helpers'
 import { useBrowserShellSolTurnSnapshot } from './use-browser-shell-sol-turn-snapshot'
+
+// Hydrate only the most-recent N turns up front, comfortably above the
+// foreground render window (30) so the initial view is full and a couple
+// "show earlier" reveals work before a full re-hydrate is needed. Long
+// conversations no longer load every historical turn's events into memory.
+const INITIAL_HYDRATE_RECENT_TURNS = 60
 
 export type BrowserShellUseChatSessionReturn =
   Omit<UseChatSessionReturn<ChatMessage>, 'sendMessageWithPreflight'> & {

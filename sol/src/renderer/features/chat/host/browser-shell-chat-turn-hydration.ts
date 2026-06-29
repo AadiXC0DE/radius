@@ -129,6 +129,12 @@ export async function expandBrowserShellChatTurnHydration({
   const response = await window.browserShell.chatTurnHydrate({ conversationId })
   if (!response.ok || response.turns.length === 0) return false
 
+  // A turn may have begun streaming during the hydrate round-trip (e.g. the user
+  // sent a message while "show earlier" was in flight). Re-check before applying
+  // the on-disk snapshot so we don't clobber live in-flight events — mirrors the
+  // post-await `shouldHydrate` guard in `hydrateBrowserShellChatTurnJournal`.
+  if (browserShellSolTurnStore.getSnapshot(scopeId, sessionId).isStreaming) return false
+
   browserShellSolTurnStore.hydrateSession({
     scopeId,
     sessionId,
