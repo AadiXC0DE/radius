@@ -123,6 +123,8 @@ import type {
   TranslationShowOfferResponse,
 } from '@shared/translation/contracts'
 import type {
+  BookmarkBarContextMenuShowRequest,
+  BookmarkBarContextMenuShowResponse,
   BookmarkContextMenuShowRequest,
   BookmarkContextMenuShowResponse,
   BookmarkOverflowMenuShowRequest,
@@ -1432,6 +1434,9 @@ declare global {
       showBookmarkContextMenu: (
         request: BookmarkContextMenuShowRequest,
       ) => Promise<BookmarkContextMenuShowResponse>
+      showBookmarkBarContextMenu: (
+        request: BookmarkBarContextMenuShowRequest,
+      ) => Promise<BookmarkBarContextMenuShowResponse>
       showBookmarkOverflowMenu: (
         request: BookmarkOverflowMenuShowRequest,
       ) => Promise<BookmarkOverflowMenuShowResponse>

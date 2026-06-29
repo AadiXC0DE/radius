@@ -30,6 +30,7 @@ export type {
   SettingsWindowShowOptions,
   ThemePreference,
   PreferredEditor,
+  BookmarkBarVisibilityPreference,
 } from './types'
 
 export {

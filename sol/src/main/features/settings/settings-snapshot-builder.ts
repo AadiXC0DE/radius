@@ -13,6 +13,7 @@ import {
   type NativeSettingsPaneSnapshot,
   type NativeSettingsSnapshot,
   type NativeSettingsToolbarItemSnapshot,
+  type BookmarkBarVisibilityPreference,
   type SettingsIconId,
   type SettingsSectionId,
   type SettingsWindowShowOptions,
@@ -277,6 +278,37 @@ function buildThemePreferenceMenuOptions(selectedPreference: ThemePreference) {
     actionPayload: {
       type: 'update-preference' as const,
       key: 'themePreference' as const,
+      value: option.id,
+    },
+  }))
+}
+
+function getBookmarkBarVisibilityLabel(preference: BookmarkBarVisibilityPreference): string {
+  switch (preference) {
+    case 'always':
+      return 'Always'
+    case 'never':
+      return 'Never'
+    case 'newtab':
+    default:
+      return 'On New Tab Only'
+  }
+}
+
+function buildBookmarkBarVisibilityMenuOptions(selectedPreference: BookmarkBarVisibilityPreference) {
+  const options: Array<{ id: BookmarkBarVisibilityPreference; label: string; systemSymbol: string }> = [
+    { id: 'always', label: 'Always', systemSymbol: 'bookmark' },
+    { id: 'newtab', label: 'On New Tab Only', systemSymbol: 'plus.square' },
+    { id: 'never', label: 'Never', systemSymbol: 'bookmark.slash' },
+  ]
+  return options.map((option) => ({
+    id: option.id,
+    label: option.label,
+    systemSymbol: option.systemSymbol,
+    selected: option.id === selectedPreference,
+    actionPayload: {
+      type: 'update-preference' as const,
+      key: 'bookmarkBarVisibility' as const,
       value: option.id,
     },
   }))
@@ -916,6 +948,12 @@ export async function buildNativeSettingsSnapshot(
               },
             ],
           },
+          rows: [
+            infoRow('bookmark-bar-visibility', 'Show Bookmarks Bar', {
+              value: getBookmarkBarVisibilityLabel(preferences.bookmarkBarVisibility),
+              menuOptions: buildBookmarkBarVisibilityMenuOptions(preferences.bookmarkBarVisibility),
+            }),
+          ],
         }
         break
 

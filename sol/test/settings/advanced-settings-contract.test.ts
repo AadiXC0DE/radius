@@ -164,6 +164,10 @@ test('advanced settings omit removed rows', () => {
   )
   assert.doesNotMatch(
     SETTINGS_SNAPSHOT_SOURCE,
+    /case 'advanced':[\s\S]{0,1200}bookmark-bar-visibility/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
     /infoRow\('clone-directory', 'Default Clone Directory'/,
   )
   assert.doesNotMatch(
@@ -190,6 +194,18 @@ test('advanced settings omit removed rows', () => {
 
 test('tabs settings disable top-of-window layout as coming soon', () => {
   assert.match(
+    SETTINGS_PREFERENCES_SOURCE,
+    /bookmarkBarVisibility: 'newtab'/,
+  )
+  assert.match(
+    SETTINGS_PREFERENCES_SOURCE,
+    /function parseBookmarkBarVisibilityPreference\(value: unknown\)/,
+  )
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /export type BookmarkBarVisibilityPreference = 'always' \| 'newtab' \| 'never'/,
+  )
+  assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /id: 'top-of-window',\s+label: 'Top of Window',\s+imagePath: resolveBrowserShellAssetPath\('settings\/tabs\/top_window_tabs\.png'\),\s+disabled: true,\s+badgeLabel: 'Coming soon',/,
   )
@@ -202,6 +218,14 @@ test('tabs settings disable top-of-window layout as coming soon', () => {
     /id: 'sidebar',\s+label: 'Sidebar'[\s\S]*?actionPayload: \{\s+type: 'update-preference',\s+key: 'tabLayout',\s+value: 'sidebar'/,
   )
   assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /case 'tabs':[\s\S]*rows: \[[\s\S]*infoRow\('bookmark-bar-visibility', 'Show Bookmarks Bar'[\s\S]*menuOptions: buildBookmarkBarVisibilityMenuOptions\(preferences\.bookmarkBarVisibility\)/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /case 'tabs':[\s\S]{0,1400}sectionHeader\('tabs-bookmarks-header', 'Bookmarks'\)/,
+  )
+  assert.match(
     SETTINGS_TYPES_SOURCE,
     /disabled\?: boolean[\s\S]*badgeLabel\?: string/,
   )
@@ -212,6 +236,98 @@ test('tabs settings disable top-of-window layout as coming soon', () => {
   assert.match(
     NATIVE_SETTINGS_SOURCE,
     /badgeLabel\.length > 0[\s\S]*labelWithString:badgeLabel/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /NSArray\* rows = NativeArray\(DictionaryValue\(pane, @"rows"\)\) \?: @\[\];/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /CGFloat rowsY = y \+ maxOptionHeight \+ 8\.0;/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /CGFloat cardWidth = MIN\(totalWidth, MAX\(280\.0, paneWidth - 40\.0\)\);/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /CGFloat rowHeight = 34\.0;/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /BOOL hasSectionTitle = title\.length > 0;/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /CGFloat rowPaddingH = hasSectionTitle \? cardPaddingH : 0\.0;/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /currentRowHeight = MAX\(rowHeight, 2\.0 \+ \(22\.0 \* menuOptions\.count\)\);/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /CGFloat previewColumnX = previewStartX - cardX;/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /CGFloat firstPreviewRight = previewColumnX \+ previewWidth;/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /CGFloat secondPreviewX = firstPreviewRight \+ previewGap;/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /CGFloat topRadioY = rowY \+ \(\(menuOptions\.count - 1\) \* radioLineHeight\);/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /NSString\* labelWithColon = \[label hasSuffix:@":"\] \? label : \[label stringByAppendingString:@":"\];/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /labelField\.font = \[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold\];/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /labelField\.textColor = \[NSColor secondaryLabelColor\];/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /labelField\.alignment = NSTextAlignmentLeft;/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /NSMakeRect\(rowPaddingH, topRadioY \+ 2\.0, firstPreviewRight - rowPaddingH, 18\.0\);/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /NSButton\* radio = \[NSButton radioButtonWithTitle:optionLabel[\s\S]*action:@selector\(performNativeRowAction:\)\]/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /CGFloat radioX = secondPreviewX;/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /CGFloat radioY = rowY \+ \(\(menuOptions\.count - 1 - optionIndex\) \* radioLineHeight\);/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /radio\.state =[\s\S]*NSControlStateValueOn[\s\S]*NSControlStateValueOff;/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /objc_setAssociatedObject\(\s+radio,\s+kActionPayloadKey,\s+optionActionPayload,\s+OBJC_ASSOCIATION_RETAIN_NONATOMIC\);/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /if \(hasSectionTitle\) \{\s+card\.wantsLayer = YES;[\s\S]*card\.layer\.borderWidth = 1\.0;/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /settingsPopupSelectionChanged:/,
   )
 })
 

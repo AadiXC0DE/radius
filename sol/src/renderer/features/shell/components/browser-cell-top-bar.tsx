@@ -10,6 +10,7 @@ import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import { derivePageAddressBarDisplayMetadata } from '@renderer/features/tabs/lib/page-address-bar-display-title'
 import { useBookmarksBarItems } from '@renderer/features/bookmarks/hooks/use-bookmarks-bar-items'
+import { useBookmarkBarVisibilityPreference } from '@renderer/features/bookmarks/hooks/use-bookmark-bar-visibility-preference'
 import { buildSolCoreProjectGitDiffPageUrl, isNewtabUrl } from '@shared/internal-pages/urls'
 import { isChatPageUrl } from '@shared/chat/chat-url'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
@@ -165,10 +166,14 @@ function BrowserCellTopBarBody({
   const topBarTabsRef = React.useRef<readonly BrowserTab[]>(topBarTabs)
   topBarTabsRef.current = topBarTabs
   const getTopBarTabs = React.useCallback(() => topBarTabsRef.current, [])
+  const bookmarkBarVisibility = useBookmarkBarVisibilityPreference()
   const newtab = isNewtabUrl(cell.cellUrl)
   const showNewtabBookmarks = newtab && !chatChromeState.hasMessageActivity
-  const newtabBookmarks = useBookmarksBarItems(showNewtabBookmarks ? cell.webContents : null)
-  const newtabBookmarkItems = showNewtabBookmarks ? newtabBookmarks.items : undefined
+  const shouldShowBookmarkBar =
+    bookmarkBarVisibility === 'always' ||
+    (bookmarkBarVisibility === 'newtab' && showNewtabBookmarks)
+  const bookmarksBar = useBookmarksBarItems(shouldShowBookmarkBar ? cell.webContents : null)
+  const bookmarkBarItems = shouldShowBookmarkBar ? bookmarksBar.items : undefined
   const webContentsTopEdgeColor =
     typeof cell.webContents?.topEdgeColor === 'string'
       ? cell.webContents.topEdgeColor
@@ -274,7 +279,8 @@ function BrowserCellTopBarBody({
     topBarTabs,
     chatAddressBarDisplay,
     chatHasMessageActivity: chatChromeState.hasMessageActivity,
-    newtabBookmarkItems,
+    bookmarkBarVisibility,
+    bookmarkBarItems,
     pageThemeColor,
     pageZoomTargetId,
     pageZoomIndicator,
@@ -338,7 +344,8 @@ function BrowserCellTopBarBody({
         showSplitClose={frame.isSplit}
         onCloseSplit={cell.closeSplit}
         shortcutsEnabled={cell.isFocused}
-        newtabBookmarkItems={newtabBookmarkItems}
+        bookmarkBarItems={bookmarkBarItems}
+        bookmarkBarVisibility={bookmarkBarVisibility}
       />
       {cell.isFocused && canToggleTerminal ? (
         <FocusedTerminalShortcut onToggleTerminal={handleToggleTerminal} />

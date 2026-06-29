@@ -151,11 +151,14 @@ import {
   type TranslationShowOfferResponse,
 } from '@shared/translation/contracts'
 import {
+  BOOKMARKS_BAR_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_HIDE_POPOVER_CHANNEL,
   BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL,
   BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL,
   BOOKMARKS_SHOW_POPOVER_CHANNEL,
+  type BookmarkBarContextMenuShowRequest,
+  type BookmarkBarContextMenuShowResponse,
   type BookmarkContextMenuShowRequest,
   type BookmarkContextMenuShowResponse,
   type BookmarkOverflowMenuShowRequest,
@@ -1644,6 +1647,12 @@ export const browserShell = {
       BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
       request,
     ) as Promise<BookmarkContextMenuShowResponse>
+  },
+  showBookmarkBarContextMenu: (request: BookmarkBarContextMenuShowRequest) => {
+    return ipcRenderer.invoke(
+      BOOKMARKS_BAR_CONTEXT_MENU_SHOW_CHANNEL,
+      request,
+    ) as Promise<BookmarkBarContextMenuShowResponse>
   },
   showBookmarkOverflowMenu: (request: BookmarkOverflowMenuShowRequest) => {
     return ipcRenderer.invoke(

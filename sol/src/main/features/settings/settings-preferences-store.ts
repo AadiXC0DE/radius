@@ -10,6 +10,7 @@ import {
   type ProjectGitOpenFileExternalApp,
 } from '@shared/project-git/contracts'
 import type {
+  BookmarkBarVisibilityPreference,
   DefaultChatAgent,
   DefaultInferenceProvider,
   PreferredEditor,
@@ -37,6 +38,7 @@ export type NativeSettingsPreferences = {
   agentCompletionSound: boolean
   shareChatTelemetry: boolean
   disableExtensionNewtabOverrides: boolean
+  bookmarkBarVisibility: BookmarkBarVisibilityPreference
   arrowKeysMoveElement: boolean
   updateChannel: DesktopUpdateChannel
   shareContentData: boolean
@@ -58,6 +60,11 @@ function parseThemePreference(value: string | null | undefined): ThemePreference
 
 function parseTabLayoutPreference(_value: unknown): TabLayoutPreference {
   return 'sidebar'
+}
+
+function parseBookmarkBarVisibilityPreference(value: unknown): BookmarkBarVisibilityPreference {
+  if (value === 'always' || value === 'newtab' || value === 'never') return value
+  return 'newtab'
 }
 
 function isDefaultChatAgent(value: unknown): value is DefaultChatAgent {
@@ -93,6 +100,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   agentCompletionSound: false,
   shareChatTelemetry: true,
   disableExtensionNewtabOverrides: true,
+  bookmarkBarVisibility: 'newtab',
   arrowKeysMoveElement: true,
   updateChannel: 'stable',
   shareContentData: true,
@@ -128,6 +136,7 @@ function sanitizePreferences(input: Partial<NativeSettingsPreferences> | null | 
     disableExtensionNewtabOverrides: typeof next.disableExtensionNewtabOverrides === 'boolean'
       ? next.disableExtensionNewtabOverrides
       : true,
+    bookmarkBarVisibility: parseBookmarkBarVisibilityPreference(next.bookmarkBarVisibility),
     arrowKeysMoveElement: Boolean(next.arrowKeysMoveElement),
     updateChannel: parseUpdateChannel(next.updateChannel),
     shareContentData: Boolean(next.shareContentData),
