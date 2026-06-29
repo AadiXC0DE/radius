@@ -109,6 +109,65 @@ test('side chat seeds the hosting tab as a borrowed active page', async () => {
   assert.equal(harness.createdPages.length, 0)
 })
 
+test('side chat seeds the visible attached page when the current tab is stale', async () => {
+  const harness = makeHarness()
+  // The visible page the user is actually looking at; resolvable by tab id.
+  const attached = new FakeWebContents(9, 'https://sentry.io/issues/1/')
+  harness.addTracked(attached)
+
+  // currentBrowserTab names a tab that is no longer tracked (stale) and is not
+  // in the visible set — the regression that made the harness fall through to
+  // a stray owned tab instead of borrowing the visible attached page.
+  const context = makeHarnessContext({
+    currentBrowserTab: { tabId: '38', title: 'Stale', url: 'https://fortiguard.com/' },
+    visibleBrowserTabs: [{ tabId: '9', title: 'Sentry', url: 'https://sentry.io/issues/1/' }],
+  })
+  const { page, created } = await harness.session.ensureActivePageWithInfo(context)
+
+  assert.equal(created, false)
+  assert.equal(page.kind, 'borrowed')
+  assert.equal(page.wc.id, 9)
+  assert.equal(harness.createdPages.length, 0)
+})
+
+test('a non-visible current tab does not outrank the visible attached page', async () => {
+  const harness = makeHarness()
+  const stale = new FakeWebContents(7, 'https://fortiguard.com/')
+  const attached = new FakeWebContents(9, 'https://sentry.io/issues/1/')
+  harness.addTracked(stale)
+  harness.addTracked(attached)
+
+  // Both resolve, but the current tab is not in the visible set, so the page
+  // the user can actually see wins.
+  const context = makeHarnessContext({
+    currentBrowserTab: { tabId: '7', title: 'FortiGuard', url: 'https://fortiguard.com/' },
+    visibleBrowserTabs: [{ tabId: '9', title: 'Sentry', url: 'https://sentry.io/issues/1/' }],
+  })
+  const { page } = await harness.session.ensureActivePageWithInfo(context)
+
+  assert.equal(page.wc.id, 9)
+  assert.equal(harness.createdPages.length, 0)
+})
+
+test('a visible current tab still wins over other visible tabs', async () => {
+  const harness = makeHarness()
+  const current = new FakeWebContents(7, 'https://example.com/')
+  const other = new FakeWebContents(9, 'https://sentry.io/issues/1/')
+  harness.addTracked(current)
+  harness.addTracked(other)
+
+  const context = makeHarnessContext({
+    currentBrowserTab: { tabId: '7', title: 'Example', url: 'https://example.com/' },
+    visibleBrowserTabs: [
+      { tabId: '7', title: 'Example', url: 'https://example.com/' },
+      { tabId: '9', title: 'Sentry', url: 'https://sentry.io/issues/1/' },
+    ],
+  })
+  const { page } = await harness.session.ensureActivePageWithInfo(context)
+
+  assert.equal(page.wc.id, 7)
+})
+
 test('group titles do not move existing context tabs into agent groups', async () => {
   const harness = makeHarness()
   const host = new FakeWebContents(7, 'https://example.com/')
