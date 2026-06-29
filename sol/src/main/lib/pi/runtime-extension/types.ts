@@ -88,7 +88,26 @@ export interface PiMessage {
   content?: unknown
 }
 
-export type PiHandler<T = unknown> = (event: T) => Promise<unknown> | unknown
+// A single persisted session entry as exposed to extensions. We only read
+// `customType` (present on custom-message entries), so the rest stays opaque.
+export interface PiSessionEntry {
+  type?: string
+  customType?: string
+}
+
+// The subset of the Pi extension context the runtime extension reads. Pi passes
+// this as the second handler argument; `sessionManager` is read-only.
+export interface PiExtensionContext {
+  sessionManager?: {
+    getBranch?: (fromId?: string) => PiSessionEntry[]
+    getEntries?: () => PiSessionEntry[]
+  }
+}
+
+export type PiHandler<T = unknown> = (
+  event: T,
+  ctx?: PiExtensionContext,
+) => Promise<unknown> | unknown
 
 export interface PiHost {
   registerTool(definition: ToolDefinition): void
@@ -113,5 +132,9 @@ export interface PiRuntimeOptions {
   }
   purpose?: 'chat' | 'memory-consolidation' | 'title-generation'
   memoryRoot?: string
+  // Rendered memory-summary developer instructions. The extension injects these
+  // once into the conversation as a persistent custom message (see
+  // injectMemorySummaryIfAbsent) instead of repeating them on every turn.
+  memoryInstructions?: string
   browserHarness?: Record<string, unknown> | null
 }
