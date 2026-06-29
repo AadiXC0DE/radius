@@ -7,18 +7,19 @@
 // embedder's native menus 1:1 by construction, since it IS one.
 //
 // Surface:
-//   - top item: an NSSearchField hosted inside an NSMenuItem.view
-//   - section header item ("OPEN TABS"), disabled, attributed
-//   - one NSMenuItem per tab (favicon as `image`, title as `title`)
+//   - normal tab-search menu: Open Tabs, Recently Closed, History,
+//     and Bookmarks sections/actions
+//   - split-with-tab menu: compact list of split targets
+//   - one NSMenuItem per tab/recent entry (favicon as `image`, title
+//     as `title`)
 //
-// Selection (Enter or click on a tab item) closes the menu and
-// resolves the promise with the chosen tabId. Esc / outside-click
+// Selection (Enter or click on an actionable item) closes the menu and
+// resolves the promise with the chosen intent. Esc / outside-click
 // dismisses with no selection.
 //
-// Live filtering: while the menu is up, character keystrokes flow
-// into the search field via a local NSEvent monitor; on each text
-// change we hide non-matching tab items via NSMenuItem.hidden so the
-// visible surface tracks the query without rebuilding the menu.
+// The search-field plumbing remains available for future menu kinds,
+// but the normal Cmd+Shift+A menu intentionally uses a sectioned,
+// Chrome-style layout without a search row.
 //
 // JavaScript surface (consumed by
 // browser-shell/src/main/lib/native-tab-search-popover-bridge.ts):
@@ -28,10 +29,12 @@
 //     sourceWindowHandle  Buffer  raw NSView* from BrowserWindow.getNativeWindowHandle()
 //     payloadJson         string  { anchorRect: { x, y, width, height },
 //                                   tabs: [{ tabId, title, url,
-//                                            faviconDataUri?, active? }] }
+//                                            faviconDataUri?, active? }],
+//                                   recentlyClosedEntries?: [...] }
 //     onResolve           fn      (resultJson: string) => void
-//                                 resultJson = { action: 'select' | 'cancel' | 'dismiss',
-//                                                tabId: number | null }
+//                                 resultJson = { action, tabId?,
+//                                                recentlyClosedEntryId?,
+//                                                recentlyClosedEntryType? }
 //   hideTabSearchPopover(promptId) -> bool
 
 #import <AppKit/AppKit.h>
@@ -146,7 +149,7 @@ NSString* SectionTitleFromPayload(NSDictionary* payload) {
   if ([raw isKindOfClass:[NSString class]] && [(NSString*)raw length] > 0) {
     return (NSString*)raw;
   }
-  return IsSplitWithTabMenu(payload) ? @"SPLIT WITH TAB" : @"OPEN TABS";
+  return IsSplitWithTabMenu(payload) ? @"SPLIT WITH TAB" : @"Open Tabs";
 }
 
 BOOL IncludeNewTabItemFromPayload(NSDictionary* payload) {
@@ -154,10 +157,14 @@ BOOL IncludeNewTabItemFromPayload(NSDictionary* payload) {
   return [raw respondsToSelector:@selector(boolValue)] && [raw boolValue];
 }
 
-NSString* SerializeIntent(NSString* action, NSNumber* tabId) {
+NSString* SerializeIntent(NSString* action, NSNumber* tabId,
+                          NSString* recentlyClosedEntryId,
+                          NSString* recentlyClosedEntryType) {
   NSMutableDictionary* dict = [NSMutableDictionary dictionary];
   dict[@"action"] = action ?: @"dismiss";
   dict[@"tabId"] = tabId ?: [NSNull null];
+  dict[@"recentlyClosedEntryId"] = recentlyClosedEntryId ?: [NSNull null];
+  dict[@"recentlyClosedEntryType"] = recentlyClosedEntryType ?: [NSNull null];
   NSData* data = [NSJSONSerialization dataWithJSONObject:dict
                                                  options:0
                                                    error:nil];
@@ -187,6 +194,19 @@ NSImage* FallbackFaviconImage() {
                               accessibilityDescription:nil];
     if (image) {
       image.size = NSMakeSize(16, 16);
+      return image;
+    }
+  }
+  return nil;
+}
+
+NSImage* SystemSymbolImage(NSString* name) {
+  if (@available(macOS 11.0, *)) {
+    NSImage* image = [NSImage imageWithSystemSymbolName:name
+                               accessibilityDescription:nil];
+    if (image) {
+      image.size = NSMakeSize(16, 16);
+      [image setTemplate:YES];
       return image;
     }
   }
@@ -245,6 +265,19 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @implementation BSTabSearchEntry
 @end
 
+@interface BSTabSearchRecentlyClosedEntry : NSObject
+@property(nonatomic, copy) NSString* entryId;
+@property(nonatomic, copy) NSString* type;
+@property(nonatomic, copy) NSString* title;
+@property(nonatomic, copy) NSString* url;
+@property(nonatomic, copy) NSString* host;
+@property(nonatomic, strong, nullable) NSImage* favicon;
+@property(nonatomic, assign) NSInteger tabCount;
+@end
+
+@implementation BSTabSearchRecentlyClosedEntry
+@end
+
 @class BSTabSearchHeaderView;
 @class BSTabSearchMenuHelper;
 @class BSTabSearchTabItemView;
@@ -275,6 +308,8 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @interface BSTabSearchMenuHelper : NSObject <NSSearchFieldDelegate, NSMenuDelegate>
 @property(nonatomic, strong, nullable) NSNumber* selectedTabId;
 @property(nonatomic, copy, nullable) NSString* selectedAction;
+@property(nonatomic, copy, nullable) NSString* selectedRecentlyClosedEntryId;
+@property(nonatomic, copy, nullable) NSString* selectedRecentlyClosedEntryType;
 @property(nonatomic, strong) NSMutableArray<NSMenuItem*>* tabItems;
 @property(nonatomic, strong) NSMutableArray<BSTabSearchEntry*>* tabEntries;
 @property(nonatomic, strong, nullable) NSMenuItem* sectionHeaderItem;
@@ -293,6 +328,9 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @property(nonatomic, copy, nullable) void (^previewHandler)(NSNumber* _Nullable tabId);
 - (void)didSelectTab:(NSMenuItem*)sender;
 - (void)didSelectNewTab:(NSMenuItem*)sender;
+- (void)didSelectRecentlyClosedEntry:(NSMenuItem*)sender;
+- (void)didSelectHistory:(NSMenuItem*)sender;
+- (void)didSelectBookmarks:(NSMenuItem*)sender;
 - (void)focusSearchField;
 @end
 
@@ -517,6 +555,33 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   self.selectedAction = @"new-tab";
 }
 
+- (void)didSelectRecentlyClosedEntry:(NSMenuItem*)sender {
+  id payload = objc_getAssociatedObject(sender, kTabSearchMenuPayloadKey);
+  if (![payload isKindOfClass:[NSDictionary class]]) return;
+  NSDictionary* dict = (NSDictionary*)payload;
+  NSString* entryId = [dict[@"id"] isKindOfClass:[NSString class]]
+                          ? (NSString*)dict[@"id"]
+                          : nil;
+  NSString* entryType = [dict[@"type"] isKindOfClass:[NSString class]]
+                            ? (NSString*)dict[@"type"]
+                            : nil;
+  if (entryId.length == 0 || entryType.length == 0) return;
+  self.selectedTabId = nil;
+  self.selectedRecentlyClosedEntryId = entryId;
+  self.selectedRecentlyClosedEntryType = entryType;
+  self.selectedAction = @"restore-recently-closed";
+}
+
+- (void)didSelectHistory:(NSMenuItem*)sender {
+  self.selectedTabId = nil;
+  self.selectedAction = @"open-history";
+}
+
+- (void)didSelectBookmarks:(NSMenuItem*)sender {
+  self.selectedTabId = nil;
+  self.selectedAction = @"open-bookmarks";
+}
+
 // MARK: NSMenuDelegate
 
 - (void)menuWillOpen:(NSMenu*)menu {
@@ -728,6 +793,57 @@ NSArray<BSTabSearchEntry*>* BuildEntriesFromPayload(NSDictionary* payload) {
   return entries;
 }
 
+NSArray<BSTabSearchRecentlyClosedEntry*>* BuildRecentlyClosedEntriesFromPayload(
+    NSDictionary* payload) {
+  NSArray* raw = payload[@"recentlyClosedEntries"];
+  if (![raw isKindOfClass:[NSArray class]]) return @[];
+  NSMutableArray<BSTabSearchRecentlyClosedEntry*>* entries =
+      [NSMutableArray arrayWithCapacity:raw.count];
+  for (id rawEntry in raw) {
+    if (![rawEntry isKindOfClass:[NSDictionary class]]) continue;
+    NSDictionary* dict = (NSDictionary*)rawEntry;
+    NSString* entryId = [dict[@"id"] isKindOfClass:[NSString class]]
+                            ? (NSString*)dict[@"id"]
+                            : @"";
+    if (entryId.length == 0) continue;
+    NSString* type = [dict[@"type"] isKindOfClass:[NSString class]]
+                         ? (NSString*)dict[@"type"]
+                         : @"tab";
+    if (![type isEqualToString:@"tab"] &&
+        ![type isEqualToString:@"tabGroup"] &&
+        ![type isEqualToString:@"window"]) {
+      type = @"tab";
+    }
+
+    BSTabSearchRecentlyClosedEntry* entry =
+        [[BSTabSearchRecentlyClosedEntry alloc] init];
+    entry.entryId = entryId;
+    entry.type = type;
+    entry.title = [dict[@"title"] isKindOfClass:[NSString class]]
+                      ? (NSString*)dict[@"title"]
+                      : @"";
+    entry.url = [dict[@"url"] isKindOfClass:[NSString class]]
+                    ? (NSString*)dict[@"url"]
+                    : @"";
+    NSString* host = @"";
+    if (entry.url.length > 0) {
+      NSURL* parsed = [NSURL URLWithString:entry.url];
+      if (parsed.host.length > 0) host = parsed.host;
+    }
+    entry.host = host;
+    id rawTabCount = dict[@"tabCount"];
+    entry.tabCount = [rawTabCount respondsToSelector:@selector(integerValue)]
+                         ? [rawTabCount integerValue]
+                         : 0;
+    NSString* favicon = [dict[@"faviconDataUri"] isKindOfClass:[NSString class]]
+                            ? (NSString*)dict[@"faviconDataUri"]
+                            : nil;
+    entry.favicon = DecodeFaviconDataUri(favicon);
+    [entries addObject:entry];
+  }
+  return entries;
+}
+
 NSMenuItem* BuildSectionHeaderItem(NSString* title, CGFloat width) {
   // Use a custom view rather than `attributedTitle` so we control the
   // leading indent and font size ourselves. Stock NSMenu items
@@ -796,6 +912,29 @@ NSMenuItem* BuildNewTabItem(BSTabSearchMenuHelper* helper) {
   return item;
 }
 
+NSImage* RecentlyClosedFallbackImage(BSTabSearchRecentlyClosedEntry* entry) {
+  if ([entry.type isEqualToString:@"window"]) {
+    return SystemSymbolImage(@"macwindow");
+  }
+  if ([entry.type isEqualToString:@"tabGroup"]) {
+    return SystemSymbolImage(@"rectangle.stack");
+  }
+  return entry.favicon ?: FallbackFaviconImage();
+}
+
+NSString* RecentlyClosedDisplayTitle(BSTabSearchRecentlyClosedEntry* entry) {
+  NSString* title = entry.title.length > 0
+                        ? entry.title
+                        : (entry.host.length > 0 ? entry.host : entry.url);
+  if (title.length == 0) {
+    title = [entry.type isEqualToString:@"window"] ? @"Window" : @"Untitled";
+  }
+  if (![entry.type isEqualToString:@"tab"] && entry.tabCount > 0) {
+    return [NSString stringWithFormat:@"%@ (%ld)", title, (long)entry.tabCount];
+  }
+  return title;
+}
+
 NSMenuItem* BuildTabRowItem(BSTabSearchEntry* entry,
                             BSTabSearchMenuHelper* helper,
                             CGFloat width) {
@@ -824,6 +963,79 @@ NSMenuItem* BuildTabRowItem(BSTabSearchEntry* entry,
   // the active tab — design decision to avoid a checkmark glyph in
   // the tab list. Active state is conveyed elsewhere (the live tab
   // strip already highlights the active tab).
+  return item;
+}
+
+NSMenuItem* BuildRecentlyClosedRowItem(
+    BSTabSearchRecentlyClosedEntry* entry,
+    BSTabSearchMenuHelper* helper,
+    CGFloat width) {
+  NSString* title = RecentlyClosedDisplayTitle(entry);
+  const CGFloat kMenuChromeReserve = 50.0;
+  CGFloat maxTitleWidth = MAX(80.0, width - kMenuChromeReserve);
+  title = TruncateTitleToWidth(title, maxTitleWidth);
+  NSMenuItem* item = [[NSMenuItem alloc]
+      initWithTitle:title
+             action:@selector(didSelectRecentlyClosedEntry:)
+      keyEquivalent:@""];
+  item.target = helper;
+  item.image = RecentlyClosedFallbackImage(entry);
+  objc_setAssociatedObject(
+      item, kTabSearchMenuPayloadKey,
+      @{
+        @"id" : entry.entryId ?: @"",
+        @"type" : entry.type ?: @"tab",
+      },
+      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  return item;
+}
+
+NSMenuItem* BuildFooterActionItem(NSString* title,
+                                  NSString* symbolName,
+                                  SEL action,
+                                  BSTabSearchMenuHelper* helper) {
+  NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
+                                               action:action
+                                        keyEquivalent:@""];
+  item.target = helper;
+  item.image = SystemSymbolImage(symbolName);
+  return item;
+}
+
+NSMenuItem* BuildTabSubmenuItem(NSString* title,
+                                NSString* symbolName,
+                                NSArray<BSTabSearchEntry*>* entries,
+                                BSTabSearchMenuHelper* helper,
+                                CGFloat width) {
+  NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
+                                               action:nil
+                                        keyEquivalent:@""];
+  item.image = SystemSymbolImage(symbolName);
+  NSMenu* submenu = [[NSMenu alloc] initWithTitle:title];
+  submenu.autoenablesItems = NO;
+  for (BSTabSearchEntry* entry in entries) {
+    [submenu addItem:BuildTabRowItem(entry, helper, width)];
+  }
+  item.submenu = submenu;
+  return item;
+}
+
+NSMenuItem* BuildRecentlyClosedSubmenuItem(
+    NSString* title,
+    NSString* symbolName,
+    NSArray<BSTabSearchRecentlyClosedEntry*>* entries,
+    BSTabSearchMenuHelper* helper,
+    CGFloat width) {
+  NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:title
+                                               action:nil
+                                        keyEquivalent:@""];
+  item.image = SystemSymbolImage(symbolName);
+  NSMenu* submenu = [[NSMenu alloc] initWithTitle:title];
+  submenu.autoenablesItems = NO;
+  for (BSTabSearchRecentlyClosedEntry* entry in entries) {
+    [submenu addItem:BuildRecentlyClosedRowItem(entry, helper, width)];
+  }
+  item.submenu = submenu;
   return item;
 }
 
@@ -876,8 +1088,11 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
                   NSDictionary* payload,
                   void (^previewBlock)(NSNumber* _Nullable),
                   NSString* __strong* outAction,
-                  NSNumber* __strong* outTabId) {
-  if (!promptId || !sourceView || !payload || !outAction || !outTabId) {
+                  NSNumber* __strong* outTabId,
+                  NSString* __strong* outRecentlyClosedEntryId,
+                  NSString* __strong* outRecentlyClosedEntryType) {
+  if (!promptId || !sourceView || !payload || !outAction || !outTabId ||
+      !outRecentlyClosedEntryId || !outRecentlyClosedEntryType) {
     return false;
   }
   NSWindow* parentWindow = sourceView.window;
@@ -890,6 +1105,8 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   }
 
   NSArray<BSTabSearchEntry*>* entries = BuildEntriesFromPayload(payload);
+  NSArray<BSTabSearchRecentlyClosedEntry*>* recentlyClosedEntries =
+      BuildRecentlyClosedEntriesFromPayload(payload);
   NSRect anchorRect = AnchorRectFromPayload(payload);
   if (NSIsEmptyRect(anchorRect)) {
     NSRect bounds = sourceView.bounds;
@@ -902,12 +1119,14 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   // Width tuned so a typical tab title fits without truncation; menu
   // will auto-grow horizontally if a title is wider.
   const CGFloat kMenuMinWidth = splitMenu ? 254.0 : 320.0;
+  const NSUInteger kVisibleOpenTabs = 5;
+  const NSUInteger kVisibleRecentlyClosed = 6;
 
   BSTabSearchMenuHelper* helper = [[BSTabSearchMenuHelper alloc] init];
   helper.tabItems = [NSMutableArray arrayWithCapacity:entries.count];
   helper.tabEntries = [NSMutableArray arrayWithArray:entries];
   helper.previewHandler = previewBlock;
-  helper.searchEnabled = !splitMenu;
+  helper.searchEnabled = NO;
 
   NSMenu* menu = [[NSMenu alloc] init];
   menu.autoenablesItems = NO;
@@ -921,9 +1140,10 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     menu.presentationStyle = NSMenuPresentationStyleRegular;
   }
 
-  // Search field header. The split-with-tab menu intentionally omits
-  // search so the first visible row is the section title, matching the
-  // native menu treatment in the address bar.
+  // Search field header. The normal Cmd+Shift+A menu now follows the
+  // sectioned Chrome-style treatment (Open Tabs / Recently Closed /
+  // History / Bookmarks), so search is only present if explicitly
+  // re-enabled for a future menu kind.
   BSTabSearchHeaderView* header = nil;
   if (helper.searchEnabled) {
     header = [BSTabSearchHeaderView headerWithWidth:kMenuMinWidth
@@ -941,15 +1161,57 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   helper.sectionHeaderItem = sectionHeaderItem;
 
   // Tab rows.
-  for (BSTabSearchEntry* entry in entries) {
+  NSUInteger visibleOpenTabCount = splitMenu
+                                       ? entries.count
+                                       : MIN(entries.count, kVisibleOpenTabs);
+  for (NSUInteger index = 0; index < visibleOpenTabCount; index++) {
+    BSTabSearchEntry* entry = entries[index];
     NSMenuItem* item = BuildTabRowItem(entry, helper, kMenuMinWidth);
     [menu addItem:item];
     [helper.tabItems addObject:item];
   }
 
+  if (!splitMenu && entries.count > visibleOpenTabCount) {
+    NSArray<BSTabSearchEntry*>* hiddenOpenTabs =
+        [entries subarrayWithRange:NSMakeRange(
+            visibleOpenTabCount, entries.count - visibleOpenTabCount)];
+    [menu addItem:BuildTabSubmenuItem(@"Show All", @"ellipsis",
+                                      hiddenOpenTabs, helper, kMenuMinWidth)];
+  }
+
   if (includeNewTabItem) {
     [menu addItem:[NSMenuItem separatorItem]];
     [menu addItem:BuildNewTabItem(helper)];
+  }
+
+  if (!splitMenu) {
+    if (recentlyClosedEntries.count > 0) {
+      [menu addItem:BuildSectionHeaderItem(@"Recently Closed",
+                                           kMenuMinWidth)];
+      NSUInteger visibleRecentlyClosedCount =
+          MIN(recentlyClosedEntries.count, kVisibleRecentlyClosed);
+      for (NSUInteger index = 0; index < visibleRecentlyClosedCount; index++) {
+        [menu addItem:BuildRecentlyClosedRowItem(
+                          recentlyClosedEntries[index], helper,
+                          kMenuMinWidth)];
+      }
+      if (recentlyClosedEntries.count > visibleRecentlyClosedCount) {
+        NSArray<BSTabSearchRecentlyClosedEntry*>* hiddenRecentEntries =
+            [recentlyClosedEntries subarrayWithRange:NSMakeRange(
+                visibleRecentlyClosedCount,
+                recentlyClosedEntries.count - visibleRecentlyClosedCount)];
+        [menu addItem:BuildRecentlyClosedSubmenuItem(
+                          @"Show More", @"ellipsis", hiddenRecentEntries,
+                          helper, kMenuMinWidth)];
+      }
+    }
+
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItem:BuildFooterActionItem(@"History", @"clock.arrow.circlepath",
+                                        @selector(didSelectHistory:), helper)];
+    [menu addItem:BuildFooterActionItem(@"Bookmarks", @"bookmark",
+                                        @selector(didSelectBookmarks:),
+                                        helper)];
   }
 
   // Empty-state row (shown when filter zeroes out the list).
@@ -1029,6 +1291,8 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
 
   *outAction = helper.selectedAction;
   *outTabId = helper.selectedTabId;
+  *outRecentlyClosedEntryId = helper.selectedRecentlyClosedEntryId;
+  *outRecentlyClosedEntryType = helper.selectedRecentlyClosedEntryType;
   return true;
 }
 
@@ -1065,9 +1329,12 @@ void TsfnInvokeJsCallback(napi_env env, napi_value js_callback, void* /*ctx*/,
 }
 
 void DispatchResolve(napi_threadsafe_function tsfn, NSString* action,
-                     NSNumber* tabId) {
+                     NSNumber* tabId,
+                     NSString* recentlyClosedEntryId = nil,
+                     NSString* recentlyClosedEntryType = nil) {
   auto* payloadOut = new ResolvePayload{};
-  NSString* json = SerializeIntent(action, tabId);
+  NSString* json = SerializeIntent(action, tabId, recentlyClosedEntryId,
+                                   recentlyClosedEntryType);
   payloadOut->json = std::string([json UTF8String]);
   napi_acquire_threadsafe_function(tsfn);
   napi_call_threadsafe_function(tsfn, payloadOut, napi_tsfn_blocking);
@@ -1150,8 +1417,12 @@ napi_value ShowTabSearchPopover(napi_env env, napi_callback_info info) {
       }
       NSString* selectedAction = nil;
       NSNumber* selectedTabId = nil;
+      NSString* selectedRecentlyClosedEntryId = nil;
+      NSString* selectedRecentlyClosedEntryType = nil;
       bool ok = ShowMenuImpl(promptId, sourceView, payload, previewBlock,
-                             &selectedAction, &selectedTabId);
+                             &selectedAction, &selectedTabId,
+                             &selectedRecentlyClosedEntryId,
+                             &selectedRecentlyClosedEntryType);
       if (hasPreview) {
         // Final cleanup release — counter the create-time owning
         // reference so the tsfn fully releases.
@@ -1163,7 +1434,9 @@ napi_value ShowTabSearchPopover(napi_env env, napi_callback_info info) {
         return;
       }
       if (selectedAction.length > 0) {
-        DispatchResolve(tsfn, selectedAction, selectedTabId);
+        DispatchResolve(tsfn, selectedAction, selectedTabId,
+                        selectedRecentlyClosedEntryId,
+                        selectedRecentlyClosedEntryType);
       } else {
         DispatchResolve(tsfn, @"dismiss", nil);
       }
