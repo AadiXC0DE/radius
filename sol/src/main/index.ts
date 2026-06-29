@@ -831,9 +831,51 @@ function nativeNuxAssets(): NonNullable<NativeNuxWindowData['assets']> {
     vintageLetterPath: resolveNativeNuxOrnamentPath('vintage-letter.png'),
     postcardBackPath: resolveNativeNuxOrnamentPath('sol-postcard-back.png'),
     subscriptionHeroImagePath: resolveBrowserShellAssetPath('settings/nux/connect-agents-hero.png'),
-    defaultBrowserHeroImagePath: resolveBrowserShellAssetPath('settings/nux/sol-product-window-hero.svg'),
+    privacyHeroImagePath: resolveBrowserShellAssetPath('settings/nux/privacy-hero.png'),
+    defaultBrowserHeroImagePath: resolveBrowserShellAssetPath('settings/nux/default-browser-hero.png'),
     stampPageBackgroundImagePath: resolveBrowserShellAssetPath('settings/nux/stamp_page_background.png'),
   }
+}
+
+type NativeNuxContentBlockingPrefsPatch = {
+  enabled?: boolean
+  blockAds?: boolean
+  blockTrackers?: boolean
+}
+
+type NativeNuxContentBlockingSession = ReturnType<typeof session.fromPartition> & {
+  setContentBlockingPrefs?: (prefs: NativeNuxContentBlockingPrefsPatch) => boolean
+}
+
+type NativeNuxContentBlockingReloadWindow = BrowserWindow & {
+  getBrowserTabs?: () => Array<{ id?: number; active?: boolean }>
+  reloadBrowserTab?: (tabId: number, options?: Record<string, unknown>) => unknown
+}
+
+function reloadActiveTabsForNativeNuxContentBlockingChoice(): void {
+  for (const window of BrowserWindow.getAllWindows() as NativeNuxContentBlockingReloadWindow[]) {
+    if (window.isDestroyed()) continue
+    for (const tab of window.getBrowserTabs?.() ?? []) {
+      if (!tab.active || !Number.isFinite(tab.id)) continue
+      window.reloadBrowserTab?.(Number(tab.id), { ignoreCache: true })
+    }
+  }
+}
+
+function applyNativeNuxContentBlockingChoice(enabled: boolean): void {
+  const prefs: NativeNuxContentBlockingPrefsPatch = enabled
+    ? { enabled: true, blockAds: true, blockTrackers: true }
+    : { enabled: false }
+  const browserSessions = new Map<string, NativeNuxContentBlockingSession>()
+  browserSessions.set('default', session.defaultSession as NativeNuxContentBlockingSession)
+  for (const profile of profileRegistry.listProfiles()) {
+    if (!profile.partition) continue
+    browserSessions.set(profile.partition, session.fromPartition(profile.partition) as NativeNuxContentBlockingSession)
+  }
+  for (const browserSession of browserSessions.values()) {
+    browserSession.setContentBlockingPrefs?.(prefs)
+  }
+  reloadActiveTabsForNativeNuxContentBlockingChoice()
 }
 
 type NativeNuxStampImagePaths = Pick<
@@ -1061,7 +1103,7 @@ function finishNativeNuxProviderConnection(providerId: PiInferenceProviderId): v
 
   const bridge = createMacNativeSettingsBridge()
   const updated = bridge.updateNuxWindow({
-    phase: 'default-browser',
+    phase: 'privacy',
     assets: nativeNuxAssets(),
   })
   if (updated) {
@@ -1454,6 +1496,16 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
 
   if (action.type === 'reroll-stamp') {
     await rerollNativeNuxStamp(bridge, action.stampId)
+    return
+  }
+
+  if (action.type === 'set-content-blocking') {
+    applyNativeNuxContentBlockingChoice(action.enabled)
+    const updated = bridge.updateNuxWindow({
+      phase: 'default-browser',
+      assets: nativeNuxAssets(),
+    })
+    if (updated) bridge.focusNuxWindow()
     return
   }
 
