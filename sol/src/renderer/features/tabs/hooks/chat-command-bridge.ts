@@ -97,6 +97,7 @@ export type ChatBridgeWebContents = WebContentsHandle & {
     refreshInfo?: () => Promise<unknown>
     whenReady?: () => Promise<unknown>
   }
+  sendToInternalPage?: (channel: string, payload?: unknown) => void
 }
 
 function summarizeChatPageCommand(command: ChatPageCommand | null): Record<string, unknown> {
@@ -1650,32 +1651,33 @@ export function installChatCommandBridge(
       context,
     )
   }))
-  const postTerminalToggleToInternalPage = () => {
+  const postTerminalToggleToInternalPage = (options: { focusIfOpen?: boolean } = {}) => {
+    const payload = options.focusIfOpen === true ? { focusIfOpen: true } : {}
     if (typeof wc.sendToInternalPage === 'function') {
-      wc.sendToInternalPage('newtab:toggle-terminal', {})
+      wc.sendToInternalPage('newtab:toggle-terminal', payload)
       return
     }
     if (typeof wc.internalPages?.postMessage === 'function') {
-      wc.internalPages.postMessage('newtab:toggle-terminal', {})
+      wc.internalPages.postMessage('newtab:toggle-terminal', payload)
       return
     }
     if (typeof wc.internalPages?.send === 'function') {
-      wc.internalPages.send('newtab:toggle-terminal', {})
+      wc.internalPages.send('newtab:toggle-terminal', payload)
     }
   }
   const onNewtabTerminalToggle = (event: Event) => {
-    const detail = (event as CustomEvent<{ browserTabId?: number }>).detail
+    const detail = (event as CustomEvent<{ browserTabId?: number; focusIfOpen?: boolean }>).detail
     const activeTab = getActiveTab()
     const matchesActiveTab = detail?.browserTabId === activeTab?.tabId
     if (!matchesActiveTab) return
-    postTerminalToggleToInternalPage()
+    postTerminalToggleToInternalPage({ focusIfOpen: detail?.focusIfOpen === true })
   }
   const onProjectTerminalToggle = (event: Event) => {
-    const detail = (event as CustomEvent<{ browserTabId?: number }>).detail
+    const detail = (event as CustomEvent<{ browserTabId?: number; focusIfOpen?: boolean }>).detail
     const activeTab = getActiveTab()
     const matchesActiveTab = detail?.browserTabId === activeTab?.tabId
     if (!matchesActiveTab) return
-    postTerminalToggleToInternalPage()
+    postTerminalToggleToInternalPage({ focusIfOpen: detail?.focusIfOpen === true })
   }
   window.addEventListener('browser-shell:newtab-terminal-toggle', onNewtabTerminalToggle)
   window.addEventListener('browser-shell:project-terminal-toggle', onProjectTerminalToggle)

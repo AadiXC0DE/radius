@@ -69,7 +69,7 @@ test('chat bridge terminal fallback sends one toggle message', () => {
 
   assert.match(
     bridgeSource,
-    /const postTerminalToggleToInternalPage = \(\) => \{[\s\S]*typeof wc\.sendToInternalPage === 'function'[\s\S]*wc\.sendToInternalPage\('newtab:toggle-terminal'[\s\S]*return[\s\S]*typeof wc\.internalPages\?\.postMessage === 'function'[\s\S]*wc\.internalPages\.postMessage\('newtab:toggle-terminal'[\s\S]*return[\s\S]*typeof wc\.internalPages\?\.send === 'function'[\s\S]*wc\.internalPages\.send\('newtab:toggle-terminal'/,
+    /const postTerminalToggleToInternalPage = \(options: \{ focusIfOpen\?: boolean \} = \{\}\) => \{[\s\S]*const payload = options\.focusIfOpen === true \? \{ focusIfOpen: true \} : \{\}[\s\S]*typeof wc\.sendToInternalPage === 'function'[\s\S]*wc\.sendToInternalPage\('newtab:toggle-terminal', payload\)[\s\S]*return[\s\S]*typeof wc\.internalPages\?\.postMessage === 'function'[\s\S]*wc\.internalPages\.postMessage\('newtab:toggle-terminal', payload\)[\s\S]*return[\s\S]*typeof wc\.internalPages\?\.send === 'function'[\s\S]*wc\.internalPages\.send\('newtab:toggle-terminal', payload\)/,
     'fallback terminal toggle should prefer the host-to-page transport while still sending exactly one toggle message',
   )
   assert.doesNotMatch(

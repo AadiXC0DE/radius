@@ -220,6 +220,10 @@ export type ChatPageCommand =
   | { type: 'permission-reply'; payload: BrowserShellPermissionReplyPayload }
   | { type: 'open-settings'; section?: 'chat' | string }
 
+export interface TerminalTogglePayload {
+  focusIfOpen?: boolean
+}
+
 export const CHAT_PAGE = defineInternalPage({
   scheme: 'sol',
   pattern: '/chat',
@@ -295,9 +299,9 @@ export const CHAT_PAGE = defineInternalPage({
       isDefault: boolean
       canPrompt: boolean
     }>(),
-    'chat:toggle-terminal': channel<Record<string, never>>(),
+    'chat:toggle-terminal': channel<TerminalTogglePayload>(),
     'newtab:focus-input': channel<Record<string, never>>(),
-    'newtab:toggle-terminal': channel<Record<string, never>>(),
+    'newtab:toggle-terminal': channel<TerminalTogglePayload>(),
     'terminal:focus': channel<Record<string, never>>(),
     'terminal:new-tab': channel<Record<string, never>>(),
     'terminal:close-tab': channel<Record<string, never>>(),

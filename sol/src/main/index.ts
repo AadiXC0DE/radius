@@ -206,6 +206,7 @@ import {
 } from '@main/features/default-browser/default-browser'
 import { findHostBrowserShellWindow, setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import {
+  dispatchBrowserShortcut,
   registerBrowserShortcuts,
   setChatPanelEscapeShortcutActive,
 } from '@main/lib/browser-shortcuts'
@@ -417,6 +418,7 @@ import { registerTooltipHandlers } from '@main/features/tooltip/tooltip'
 import { registerTranslationHandlers } from '@main/features/translation/translation-offers'
 import { registerBrowserHarnessFeature } from '@main/features/browser-harness/register-browser-harness-feature'
 import { browserSessions } from '@main/features/browser-harness/session/index'
+import { closeNativeBrowserSurfaceForWindow } from '@main/features/browser-surfaces/native-surface-coordinator'
 import { cleanupTabSwitcherSessionsForWindow, registerTabSwitcherHandlers } from '@main/features/tabs/tab-switcher'
 import { cleanupTabTearOutState, queuePendingTabAdoption, registerTabTearOutHandlers } from '@main/features/tabs/tab-tearout'
 import { registerWindowDragHandlers } from '@main/features/window/window-drag'
@@ -450,6 +452,7 @@ import {
   BROWSER_KEYBINDINGS_SET_CONFLICT_POLICY_CHANNEL,
   BROWSER_KEYBINDINGS_SET_SHORTCUT_CHANNEL,
   BROWSER_KEYBINDINGS_UPDATED_CHANNEL,
+  BROWSER_SHELL_FOCUS_HOST_CHANNEL,
 } from '@shared/shortcuts/contracts'
 import {
   getBrowserKeybindingsSnapshot,
@@ -834,9 +837,67 @@ function nativeNuxAssets(): NonNullable<NativeNuxWindowData['assets']> {
     vintageLetterPath: resolveNativeNuxOrnamentPath('vintage-letter.png'),
     postcardBackPath: resolveNativeNuxOrnamentPath('sol-postcard-back.png'),
     subscriptionHeroImagePath: resolveBrowserShellAssetPath('settings/nux/connect-agents-hero.png'),
-    defaultBrowserHeroImagePath: resolveBrowserShellAssetPath('settings/nux/sol-product-window-hero.svg'),
+    privacyHeroImagePath: resolveBrowserShellAssetPath('settings/nux/privacy-hero.png'),
+    defaultBrowserHeroImagePath: resolveBrowserShellAssetPath('settings/nux/default-browser-hero.png'),
     stampPageBackgroundImagePath: resolveBrowserShellAssetPath('settings/nux/stamp_page_background.png'),
   }
+}
+
+type NativeNuxContentBlockingPrefsPatch = {
+  enabled?: boolean
+  blockAds?: boolean
+  blockTrackers?: boolean
+}
+
+type NativeNuxContentBlockingSession = ReturnType<typeof session.fromPartition> & {
+  setContentBlockingPrefs?: (prefs: NativeNuxContentBlockingPrefsPatch) => boolean
+}
+
+type NativeNuxContentBlockingReloadWindow = BrowserWindow & {
+  getBrowserTabs?: () => Array<{ id?: number; active?: boolean }>
+  reloadBrowserTab?: (tabId: number, options?: Record<string, unknown>) => unknown
+}
+
+type NativeBrowserTabShortcutWindow = BrowserWindow & {
+  getBrowserTabs?: () => Array<{ active?: boolean; groupId?: number | null }>
+}
+
+function activeNativeBrowserTabIsGrouped(window: BrowserWindow | null): boolean {
+  if (!window || window.isDestroyed()) return false
+  try {
+    const tabs = (window as NativeBrowserTabShortcutWindow).getBrowserTabs?.() ?? []
+    const activeTab = tabs.find((tab) => tab.active)
+    const groupId = Number(activeTab?.groupId ?? -1)
+    return Number.isFinite(groupId) && groupId > 0
+  } catch {
+    return false
+  }
+}
+
+function reloadActiveTabsForNativeNuxContentBlockingChoice(): void {
+  for (const window of BrowserWindow.getAllWindows() as NativeNuxContentBlockingReloadWindow[]) {
+    if (window.isDestroyed()) continue
+    for (const tab of window.getBrowserTabs?.() ?? []) {
+      if (!tab.active || !Number.isFinite(tab.id)) continue
+      window.reloadBrowserTab?.(Number(tab.id), { ignoreCache: true })
+    }
+  }
+}
+
+function applyNativeNuxContentBlockingChoice(enabled: boolean): void {
+  const prefs: NativeNuxContentBlockingPrefsPatch = enabled
+    ? { enabled: true, blockAds: true, blockTrackers: true }
+    : { enabled: false }
+  const browserSessions = new Map<string, NativeNuxContentBlockingSession>()
+  browserSessions.set('default', session.defaultSession as NativeNuxContentBlockingSession)
+  for (const profile of profileRegistry.listProfiles()) {
+    if (!profile.partition) continue
+    browserSessions.set(profile.partition, session.fromPartition(profile.partition) as NativeNuxContentBlockingSession)
+  }
+  for (const browserSession of browserSessions.values()) {
+    browserSession.setContentBlockingPrefs?.(prefs)
+  }
+  reloadActiveTabsForNativeNuxContentBlockingChoice()
 }
 
 type NativeNuxStampImagePaths = Pick<
@@ -1064,7 +1125,7 @@ function finishNativeNuxProviderConnection(providerId: PiInferenceProviderId): v
 
   const bridge = createMacNativeSettingsBridge()
   const updated = bridge.updateNuxWindow({
-    phase: 'default-browser',
+    phase: 'privacy',
     assets: nativeNuxAssets(),
   })
   if (updated) {
@@ -1460,6 +1521,16 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
     return
   }
 
+  if (action.type === 'set-content-blocking') {
+    applyNativeNuxContentBlockingChoice(action.enabled)
+    const updated = bridge.updateNuxWindow({
+      phase: 'default-browser',
+      assets: nativeNuxAssets(),
+    })
+    if (updated) bridge.focusNuxWindow()
+    return
+  }
+
   if (action.type === 'set-default-browser') {
     setDefaultBrowser()
     refreshApplicationMenu()
@@ -1654,6 +1725,7 @@ function createManagedWindow(options: CreateManagedWindowOptions = {}): BrowserW
       }
       cleanupTabTearOutState(windowId)
       cleanupTabSwitcherSessionsForWindow(windowId)
+      closeNativeBrowserSurfaceForWindow(windowId, 'window-cleanup')
       profileWindowManager.unregisterWindow(windowId)
       refreshApplicationMenu()
     },
@@ -2247,6 +2319,7 @@ async function openPrivateBrowsingWindow(
         unregisterPrivateBrowsingWindow(windowId)
         cleanupTabTearOutState(windowId)
         cleanupTabSwitcherSessionsForWindow(windowId)
+        closeNativeBrowserSurfaceForWindow(windowId, 'window-cleanup')
         profileWindowManager.unregisterWindow(windowId)
         refreshApplicationMenu()
       },
@@ -2828,6 +2901,14 @@ function registerSettingsHandlers(): void {
 
   ipcMain.on(BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL, (_event, active) => {
     setChatPanelEscapeShortcutActive(active === true)
+  })
+
+  ipcMain.handle(BROWSER_SHELL_FOCUS_HOST_CHANNEL, (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (!window || window.isDestroyed()) return false
+    if (!window.isFocused()) window.focus()
+    event.sender.focus()
+    return true
   })
 
   onKeybindingsChanged(() => {
@@ -3885,6 +3966,11 @@ app.whenReady().then(async () => {
         openSettingsWindow({ profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined })
       },
       'app.new-window': () => {
+        const focusedWindow = BrowserWindow.getFocusedWindow()
+        if (activeNativeBrowserTabIsGrouped(focusedWindow)) {
+          dispatchBrowserShortcut('tabs.new', { targetWindow: focusedWindow })
+          return
+        }
         createAndRegisterManagedWindow({
           profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
         })

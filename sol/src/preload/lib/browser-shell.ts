@@ -78,6 +78,7 @@ import {
   BROWSER_KEYBINDINGS_SET_CONFLICT_POLICY_CHANNEL,
   BROWSER_KEYBINDINGS_SET_SHORTCUT_CHANNEL,
   BROWSER_KEYBINDINGS_UPDATED_CHANNEL,
+  BROWSER_SHELL_FOCUS_HOST_CHANNEL,
   BROWSER_SHORTCUT_TRIGGER_CHANNEL,
   type BrowserKeybindingsSnapshot,
   type BrowserShortcutConflictPolicy,
@@ -151,11 +152,14 @@ import {
   type TranslationShowOfferResponse,
 } from '@shared/translation/contracts'
 import {
+  BOOKMARKS_BAR_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_HIDE_POPOVER_CHANNEL,
   BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL,
   BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL,
   BOOKMARKS_SHOW_POPOVER_CHANNEL,
+  type BookmarkBarContextMenuShowRequest,
+  type BookmarkBarContextMenuShowResponse,
   type BookmarkContextMenuShowRequest,
   type BookmarkContextMenuShowResponse,
   type BookmarkOverflowMenuShowRequest,
@@ -1132,6 +1136,9 @@ export const browserShell = {
   setChatPanelEscapeShortcutActive: (active: boolean) => {
     ipcRenderer.send(BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL, active)
   },
+  focusBrowserShellHost: () => {
+    return ipcRenderer.invoke(BROWSER_SHELL_FOCUS_HOST_CHANNEL) as Promise<boolean>
+  },
 
   showFindInPage: (request: FindInPageShowRequest) => {
     return ipcRenderer.invoke(FIND_IN_PAGE_SHOW_CHANNEL, request) as Promise<boolean>
@@ -1647,6 +1654,12 @@ export const browserShell = {
       BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
       request,
     ) as Promise<BookmarkContextMenuShowResponse>
+  },
+  showBookmarkBarContextMenu: (request: BookmarkBarContextMenuShowRequest) => {
+    return ipcRenderer.invoke(
+      BOOKMARKS_BAR_CONTEXT_MENU_SHOW_CHANNEL,
+      request,
+    ) as Promise<BookmarkBarContextMenuShowResponse>
   },
   showBookmarkOverflowMenu: (request: BookmarkOverflowMenuShowRequest) => {
     return ipcRenderer.invoke(

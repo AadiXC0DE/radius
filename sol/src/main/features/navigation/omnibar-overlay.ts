@@ -1,6 +1,9 @@
 import { BrowserWindow, ipcMain } from 'electron'
-
 import { getNativeOmnibarOverlayBridge } from '@main/features/navigation/native-omnibar-overlay-bridge'
+import {
+  enterNativeBrowserSurface,
+  leaveNativeBrowserSurface,
+} from '@main/features/browser-surfaces/native-surface-coordinator'
 import {
   getNativeAppearance,
   getNativeAppearanceForWindow,
@@ -148,7 +151,6 @@ function sanitizeRequest(
 
 export function registerOmnibarOverlayHandlers(): void {
   const bridge = getNativeOmnibarOverlayBridge()
-
   ipcMain.handle(
     OMNIBAR_OVERLAY_SHOW_CHANNEL,
     async (event, rawRequest: OmnibarOverlayShowRequest): Promise<OmnibarOverlayShowResponse> => {
@@ -159,39 +161,53 @@ export function registerOmnibarOverlayHandlers(): void {
       if (!bridge.isAvailable()) {
         return { action: 'fallback', value: null }
       }
-
       const request = sanitizeRequest(
         rawRequest,
         sourceWindow.getContentBounds().width,
         getNativeAppearanceForWindow(sourceWindow),
       )
+      const suggestions = request.suggestions ?? []
       console.log('[browser-shell:omnibar] show', JSON.stringify({
         promptId: request.promptId,
         initialValue: request.initialValue,
         scope: request.scope?.keyword ?? null,
         scopeLabel: request.scope?.label ?? null,
-        suggestions: request.suggestions?.length ?? 0,
-        rows: request.suggestions.map((suggestion, index) =>
+        suggestions: suggestions.length,
+        rows: suggestions.map((suggestion, index) =>
           summarizeSuggestionForDebug(suggestion, index)),
       }))
-      return bridge.showOmnibarOverlay(
-        request.promptId,
-        sourceWindow.getNativeWindowHandle(),
-        request,
-        (input) => {
-          console.log('[browser-shell:omnibar] input', JSON.stringify({
-            promptId: request.promptId,
-            type: input.type ?? 'input',
-            value: input.value,
-            keywordHintActivated: input.keywordHintActivated === true,
-            preventInlineAutocomplete: input.preventInlineAutocomplete === true,
-            selectedSuggestion: input.selectedSuggestion ?? null,
-          }))
-          if (!sourceWindow.isDestroyed()) {
-            sourceWindow.webContents.send(OMNIBAR_OVERLAY_INPUT_EVENT, input)
-          }
+      const sourceWindowId = sourceWindow.id
+      const surfaceToken = `omnibar:${request.promptId}`
+      enterNativeBrowserSurface(sourceWindowId, {
+        kind: 'omnibar',
+        token: surfaceToken,
+        close: () => {
+          bridge.hideOmnibarOverlay(request.promptId)
         },
-      )
+      })
+      try {
+        const response = await bridge.showOmnibarOverlay(
+          request.promptId,
+          sourceWindow.getNativeWindowHandle(),
+          request,
+          (input) => {
+            console.log('[browser-shell:omnibar] input', JSON.stringify({
+              promptId: request.promptId,
+              type: input.type ?? 'input',
+              value: input.value,
+              keywordHintActivated: input.keywordHintActivated === true,
+              preventInlineAutocomplete: input.preventInlineAutocomplete === true,
+              selectedSuggestion: input.selectedSuggestion ?? null,
+            }))
+            if (!sourceWindow.isDestroyed()) {
+              sourceWindow.webContents.send(OMNIBAR_OVERLAY_INPUT_EVENT, input)
+            }
+          },
+        )
+        return response
+      } finally {
+        leaveNativeBrowserSurface(sourceWindowId, 'omnibar', surfaceToken, 'completed')
+      }
     },
   )
 
@@ -225,8 +241,16 @@ export function registerOmnibarOverlayHandlers(): void {
     })
   })
 
-  ipcMain.handle(OMNIBAR_OVERLAY_HIDE_CHANNEL, (_event, request: OmnibarOverlayHideRequest): boolean => {
-    if (!bridge.isAvailable()) return false
-    return bridge.hideOmnibarOverlay(String(request?.promptId ?? ''))
+  ipcMain.handle(OMNIBAR_OVERLAY_HIDE_CHANNEL, (event, request: OmnibarOverlayHideRequest): boolean => {
+    if (!bridge.isAvailable()) {
+      return false
+    }
+    const promptId = String(request?.promptId ?? '')
+    const sourceWindow = BrowserWindow.fromWebContents(event.sender)
+    const hidden = bridge.hideOmnibarOverlay(promptId)
+    if (sourceWindow) {
+      leaveNativeBrowserSurface(sourceWindow.id, 'omnibar', `omnibar:${promptId}`, 'explicit-hide')
+    }
+    return hidden
   })
 }

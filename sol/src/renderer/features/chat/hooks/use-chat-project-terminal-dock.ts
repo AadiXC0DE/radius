@@ -8,12 +8,12 @@ import {
 } from '@renderer/features/terminal/terminal-dock-store'
 import { buildTerminalDockUiKey } from '@renderer/features/terminal/terminal-session-keys'
 import { registerTabDestroyedCleanup } from '@renderer/features/tabs/state/tab-destroyed-cleanup'
-import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 
 const DEFAULT_PROJECT_TERMINAL_HEIGHT_PX = 240
 
 interface ProjectTerminalToggleDetail {
   browserTabId?: number
+  focusIfOpen?: boolean
   projectPath?: string | null
   projectLabel?: string | null
 }
@@ -23,6 +23,7 @@ interface UseChatProjectTerminalDockArgs {
   conversationId: string
   isFullscreen: boolean
   onTerminalClosed?: () => void
+  onRequestTerminalFocus?: () => void
   projectPath?: string | null
   scopeId: string
 }
@@ -39,6 +40,7 @@ export function useChatProjectTerminalDock({
   conversationId,
   isFullscreen,
   onTerminalClosed,
+  onRequestTerminalFocus,
   projectPath,
   scopeId,
 }: UseChatProjectTerminalDockArgs) {
@@ -49,10 +51,16 @@ export function useChatProjectTerminalDock({
     DEFAULT_PROJECT_TERMINAL_HEIGHT_PX,
   )
   const onTerminalClosedRef = React.useRef(onTerminalClosed)
+  const onRequestTerminalFocusRef = React.useRef(onRequestTerminalFocus)
+  const terminalFocusedRef = React.useRef(false)
 
   React.useEffect(() => {
     onTerminalClosedRef.current = onTerminalClosed
   }, [onTerminalClosed])
+
+  React.useEffect(() => {
+    onRequestTerminalFocusRef.current = onRequestTerminalFocus
+  }, [onRequestTerminalFocus])
 
   React.useEffect(() => {
     registerTabDestroyedCleanup(
@@ -65,6 +73,7 @@ export function useChatProjectTerminalDock({
   const setTerminalOpen = React.useCallback((next: boolean) => {
     const wasOpen = getTerminalDockUi(dockUiKey, DEFAULT_PROJECT_TERMINAL_HEIGHT_PX).isOpen
     if (wasOpen === next) return
+    if (!next) terminalFocusedRef.current = false
     updateTerminalDockUi(
       dockUiKey,
       (current) => ({ ...current, isOpen: next }),
@@ -82,11 +91,28 @@ export function useChatProjectTerminalDock({
   }, [dockUiKey])
 
   const isTerminalAvailable = isFullscreen
-  const toggleTerminal = React.useCallback(() => {
+  const requestTerminalFocus = React.useCallback(() => {
+    const focus = () => onRequestTerminalFocusRef.current?.()
+    window.requestAnimationFrame(() => {
+      focus()
+      window.setTimeout(focus, 0)
+      window.setTimeout(focus, 80)
+    })
+  }, [])
+  const toggleTerminal = React.useCallback((options: { focusIfOpen?: boolean } = {}) => {
     if (!isTerminalAvailable) return
-    setTerminalOpen(!getTerminalDockUi(dockUiKey, DEFAULT_PROJECT_TERMINAL_HEIGHT_PX).isOpen)
-  }, [dockUiKey, isTerminalAvailable, setTerminalOpen])
-  useBrowserShortcut('terminal.toggle', toggleTerminal)
+    const isOpen = getTerminalDockUi(dockUiKey, DEFAULT_PROJECT_TERMINAL_HEIGHT_PX).isOpen
+    if (isOpen) {
+      if (options.focusIfOpen === true && !terminalFocusedRef.current) {
+        requestTerminalFocus()
+        return
+      }
+      setTerminalOpen(false)
+      return
+    }
+    setTerminalOpen(true)
+    requestTerminalFocus()
+  }, [dockUiKey, isTerminalAvailable, requestTerminalFocus, setTerminalOpen])
 
   React.useEffect(() => {
     const handleToggleTerminal = (event: Event) => {
@@ -103,7 +129,7 @@ export function useChatProjectTerminalDock({
         return
       }
 
-      setTerminalOpen(!getTerminalDockUi(dockUiKey, DEFAULT_PROJECT_TERMINAL_HEIGHT_PX).isOpen)
+      toggleTerminal({ focusIfOpen: detail?.focusIfOpen === true })
     }
 
     window.addEventListener('browser-shell:project-terminal-toggle', handleToggleTerminal)
@@ -113,17 +139,21 @@ export function useChatProjectTerminalDock({
   }, [
     activeBrowserTabId,
     conversationProjectPath,
-    dockUiKey,
     isFullscreen,
-    setTerminalOpen,
+    toggleTerminal,
   ])
 
   const closeTerminal = React.useCallback(() => {
     setTerminalOpen(false)
   }, [setTerminalOpen])
 
+  const handleTerminalFocusChange = React.useCallback((focused: boolean) => {
+    terminalFocusedRef.current = focused
+  }, [])
+
   return {
     closeTerminal,
+    handleTerminalFocusChange,
     // The dock is a fullscreen-only affordance; the stored open state
     // sticks around so returning to fullscreen restores it.
     isTerminalOpen: isTerminalOpen && isFullscreen,

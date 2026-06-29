@@ -57,7 +57,9 @@ export interface NativeTabSwitcherUpdatePayload {
 }
 
 interface NativeTabSwitcherModule {
+  consumeControlModifierRelease?: (sessionId: string) => boolean
   endSession: (sessionId: string) => boolean
+  isControlModifierPressed?: () => boolean
   setSelectedIndex: (sessionId: string, index: number) => boolean
   startSession: (
     sessionId: string,
@@ -68,8 +70,10 @@ interface NativeTabSwitcherModule {
 }
 
 export interface NativeTabSwitcherBridge {
+  consumeControlModifierRelease: (sessionId: string) => boolean
   endSession: (sessionId: string) => boolean
   isAvailable: () => boolean
+  isControlModifierPressed: () => boolean
   setSelectedIndex: (sessionId: string, index: number) => boolean
   startSession: (
     sessionId: string,
@@ -88,11 +92,17 @@ function load(): NativeTabSwitcherModule | null {
 
 export function createNativeTabSwitcherBridge(): NativeTabSwitcherBridge {
   return {
+    consumeControlModifierRelease(sessionId) {
+      return load()?.consumeControlModifierRelease?.(sessionId) ?? false
+    },
     endSession(sessionId) {
       return load()?.endSession(sessionId) ?? false
     },
     isAvailable() {
       return load() !== null
+    },
+    isControlModifierPressed() {
+      return load()?.isControlModifierPressed?.() ?? false
     },
     setSelectedIndex(sessionId, index) {
       return load()?.setSelectedIndex(sessionId, index) ?? false

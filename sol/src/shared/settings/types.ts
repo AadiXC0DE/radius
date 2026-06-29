@@ -263,6 +263,7 @@ export type NativeSettingsAction =
         | 'agentCompletionSound'
         | 'shareChatTelemetry'
         | 'disableExtensionNewtabOverrides'
+        | 'bookmarkBarVisibility'
         | 'arrowKeysMoveElement'
         | 'tabLayout'
         | 'shareContentData'
@@ -391,6 +392,8 @@ export type SettingsSectionDefinition = {
 export type ThemePreference = 'light' | 'dark' | 'system'
 
 export type TabLayoutPreference = 'top-of-window' | 'sidebar'
+
+export type BookmarkBarVisibilityPreference = 'always' | 'newtab' | 'never'
 
 export type DefaultChatAgent = 'Pi'
 export type DefaultInferenceProvider = PiInferenceProviderId

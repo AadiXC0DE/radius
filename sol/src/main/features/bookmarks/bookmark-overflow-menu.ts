@@ -6,12 +6,14 @@ import {
 } from 'electron'
 
 import {
+  type BookmarkBarContextMenuShowResponse,
   type BookmarkContextMenuAction,
   type BookmarkContextMenuShowResponse,
   type BookmarkOverflowMenuItem,
   type BookmarkOverflowMenuShowRequest,
   type BookmarkOverflowMenuShowResponse,
 } from '@shared/bookmarks/contracts'
+import type { BookmarkBarVisibilityPreference } from '@shared/settings/contracts'
 import {
   BrowserSurfacePopupHost,
   type BrowserSurfacePopupCloseReasons,
@@ -149,6 +151,45 @@ export function showBookmarkContextMenuAt(
       x,
       y,
       callback: () => resolve({ action: null }),
+    })
+  })
+}
+
+function normalizeBookmarkBarVisibility(value: unknown): BookmarkBarVisibilityPreference {
+  if (value === 'always' || value === 'newtab' || value === 'never') return value
+  return 'newtab'
+}
+
+export function showBookmarkBarContextMenuAt(
+  sourceWindow: BrowserWindow,
+  x: number,
+  y: number,
+  visibility: unknown,
+): Promise<BookmarkBarContextMenuShowResponse> {
+  return new Promise<BookmarkBarContextMenuShowResponse>((resolve) => {
+    const currentVisibility = normalizeBookmarkBarVisibility(visibility)
+    const options: Array<{ label: string; visibility: BookmarkBarVisibilityPreference }> = [
+      { label: 'Always', visibility: 'always' },
+      { label: 'On New Tab Only', visibility: 'newtab' },
+      { label: 'Never', visibility: 'never' },
+    ]
+    const menu = Menu.buildFromTemplate([
+      {
+        label: 'Show Bookmarks Bar',
+        submenu: options.map((option) => ({
+          label: option.label,
+          type: 'radio',
+          checked: option.visibility === currentVisibility,
+          click: () => resolve({ visibility: option.visibility }),
+        })),
+      },
+    ])
+
+    menu.popup({
+      window: sourceWindow,
+      x,
+      y,
+      callback: () => resolve({ visibility: null }),
     })
   })
 }

@@ -162,6 +162,10 @@ export function registerSecurityInterstitialHandlers(): void {
         return result.response === 1 ? { action: 'proceed' } : { action: 'deny' }
       }
 
+      if (request.kind === 'ssl-error' && request.isMainFrameRequest === false) {
+        return { action: 'deny' }
+      }
+
       const buttons = request.strictEnforcement
         ? ['Back']
         : ['Back', 'Continue']

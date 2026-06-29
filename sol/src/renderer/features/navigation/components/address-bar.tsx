@@ -73,6 +73,7 @@ const LOADING_BAR_MAX_LOADING_PROGRESS = 0.94
 const LOADING_BAR_COMPLETE_HIDE_DELAY_MS = 180
 const PAGE_ZOOM_INDICATOR_VISIBLE_MS = 650
 const ADDRESS_BAR_ROLL_OFFSET_Y_PX = 24
+const NATIVE_OMNIBAR_TOP_OVERLAP_PX = 14
 
 function clampLoadingBarProgress(progress: number): number {
   if (!Number.isFinite(progress)) return LOADING_BAR_START_PROGRESS
@@ -2720,7 +2721,7 @@ function AddressBar({
         promptId,
         anchorRect: {
           x: rect.left - 32,
-          y: rect.top - 14,
+          y: Math.max(0, rect.top - NATIVE_OMNIBAR_TOP_OVERLAP_PX),
           width: rect.width + 32,
           height: 456,
         },

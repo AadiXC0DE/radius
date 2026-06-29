@@ -74,7 +74,15 @@ export function registerSplitWithTabHandlers(): void {
           },
           onPreview,
         )
-        return intent
+        if (
+          intent.action === 'select' ||
+          intent.action === 'new-tab' ||
+          intent.action === 'cancel' ||
+          intent.action === 'dismiss'
+        ) {
+          return intent
+        }
+        return DISMISSED_RESPONSE
       } catch (error) {
         console.error('[browser-shell] split-with-tab menu bridge error', error)
         return DISMISSED_RESPONSE

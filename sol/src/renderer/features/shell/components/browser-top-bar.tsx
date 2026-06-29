@@ -13,6 +13,7 @@ import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-r
 import type { WebContentsHandle } from '@renderer/features/tabs/lib/tab-manager'
 import type { PageZoomIndicatorState } from '@shared/page-zoom'
 import type { BrowserShellExtensionActionMetadata } from '@shared/browser-extensions/action-contracts'
+import type { BookmarkBarVisibilityPreference } from '@shared/settings/contracts'
 import {
   buildNavigationHistoryMenuEntries,
   goToNavigationHistoryIndex,
@@ -108,7 +109,8 @@ interface BrowserTopBarProps {
   showSplitClose?: boolean
   onCloseSplit?: () => void
   shortcutsEnabled?: boolean
-  newtabBookmarkItems?: readonly BookmarkBarItem[]
+  bookmarkBarItems?: readonly BookmarkBarItem[]
+  bookmarkBarVisibility: BookmarkBarVisibilityPreference
 }
 
 function SidebarToggleIcon({ className }: { className?: string }) {
@@ -178,11 +180,12 @@ export default function BrowserTopBar({
   showSplitClose = false,
   onCloseSplit,
   shortcutsEnabled = true,
-  newtabBookmarkItems,
+  bookmarkBarItems,
+  bookmarkBarVisibility,
 }: BrowserTopBarProps) {
   const isPagePopupChrome = variant === 'page-popup'
-  const newtabBookmarks = newtabBookmarkItems ?? []
-  const showNewtabBookmarksBar = !isPagePopupChrome && newtabBookmarks.length > 0
+  const bookmarksBarItems = bookmarkBarItems ?? []
+  const showBookmarksBar = !isPagePopupChrome && bookmarksBarItems.length > 0
   const reloadAddressBar = React.useCallback(() => {
     onReload()
   }, [onReload])
@@ -295,7 +298,7 @@ export default function BrowserTopBar({
         className={`browser-top-bar ${
           isPagePopupChrome ? 'browser-top-bar--page-popup' : ''
         } relative z-10 w-full overflow-visible rounded-t-md py-[3px] transition-all duration-200 ease-in-out ${
-          showNewtabBookmarksBar ? '' : 'border-b'
+          showBookmarksBar ? '' : 'border-b'
         }`}
         style={{
           borderColor: 'var(--theme-border-subtle)',
@@ -479,13 +482,14 @@ export default function BrowserTopBar({
         ) : null}
         </div>
       </div>
-      {showNewtabBookmarksBar ? (
+      {showBookmarksBar ? (
         <BrowserFrameBenchmarkProfiler id="BookmarksBar">
           <BookmarksBar
-            items={newtabBookmarks}
+            items={bookmarksBarItems}
             onOpenUrl={onSubmit}
             host={webContents}
             faviconSource={webContents}
+            visibility={bookmarkBarVisibility}
           />
         </BrowserFrameBenchmarkProfiler>
       ) : null}

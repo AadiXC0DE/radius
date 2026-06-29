@@ -6,9 +6,12 @@
 // which the renderer translates into `cv.bookmarks.{update,move,create,
 // remove}` calls.
 
+import type { BookmarkBarVisibilityPreference } from '@shared/settings/contracts'
+
 export const BOOKMARKS_SHOW_POPOVER_CHANNEL = 'browser-shell:bookmarks:show-popover'
 export const BOOKMARKS_HIDE_POPOVER_CHANNEL = 'browser-shell:bookmarks:hide-popover'
 export const BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL = 'browser-shell:bookmarks:context-menu:show'
+export const BOOKMARKS_BAR_CONTEXT_MENU_SHOW_CHANNEL = 'browser-shell:bookmarks:bar-context-menu:show'
 export const BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL = 'browser-shell:bookmarks:overflow-menu:show'
 export const BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL = 'browser-shell:bookmarks:overflow-menu:hide'
 
@@ -81,6 +84,16 @@ export interface BookmarkContextMenuShowRequest {
 
 export interface BookmarkContextMenuShowResponse {
   action: BookmarkContextMenuAction | null
+}
+
+export interface BookmarkBarContextMenuShowRequest {
+  screenX: number
+  screenY: number
+  visibility: BookmarkBarVisibilityPreference
+}
+
+export interface BookmarkBarContextMenuShowResponse {
+  visibility: BookmarkBarVisibilityPreference | null
 }
 
 export interface BookmarkOverflowMenuItem {
