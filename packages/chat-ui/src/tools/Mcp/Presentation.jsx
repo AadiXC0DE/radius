@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ChevronDown, CornerDownLeft, Layers, LoaderCircle, SkipForward, X } from 'lucide-react';
 import { getMcpDisplayName } from '../../helpers/mcpDisplay';
+import { LazyChatImage } from '../../components/LazyChatImage';
 const COLLAPSED_LINES = 3;
 function CompactStatusIcon({ isRunning, isSkipped, isCancelled, hasError, }) {
     if (isRunning)
@@ -18,7 +19,7 @@ function McpResultDetails({ variant, resultText, images, onImageClick, }) {
     const needsExpand = resultLines.length > COLLAPSED_LINES;
     const visibleLines = expanded ? resultLines : resultLines.slice(0, COLLAPSED_LINES);
     const imageGrid = hasImages ? (<div className="flex flex-wrap gap-2">
-      {images.map((img, i) => (<img key={i} src={`data:${img.mimeType};base64,${img.data}`} alt="Tool result" className="max-h-64 max-w-full cursor-pointer rounded border border-neutral-200 dark:border-neutral-700" onClick={() => onImageClick?.(img)}/>))}
+      {images.map((img, i) => (<LazyChatImage key={i} src={`data:${img.mimeType};base64,${img.data}`} alt="Tool result" className="max-h-64 max-w-full cursor-pointer rounded border border-neutral-200 dark:border-neutral-700" onClick={() => onImageClick?.(img)}/>))}
     </div>) : null;
     const detailsToggle = hasImages && resultText ? (<button onClick={(event) => {
             event.stopPropagation();
