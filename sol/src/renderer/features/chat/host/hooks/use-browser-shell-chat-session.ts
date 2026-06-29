@@ -22,6 +22,7 @@ import { browserShellSolTurnStore } from '../browser-shell-sol-turn-store'
 import { useBrowserShellChatHost } from '../browser-shell-chat-host'
 import {
   hydrateBrowserShellChatTurnJournal,
+  expandBrowserShellChatTurnHydration,
   subscribeHydratedBrowserShellActiveTurn,
 } from '../browser-shell-chat-turn-hydration'
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-state'
@@ -30,6 +31,12 @@ import {
   buildResubmitSendOptions,
 } from './use-browser-shell-chat-session.helpers'
 import { useBrowserShellSolTurnSnapshot } from './use-browser-shell-sol-turn-snapshot'
+
+// Hydrate only the most-recent N turns up front, comfortably above the
+// foreground render window (30) so the initial view is full and a couple
+// "show earlier" reveals work before a full re-hydrate is needed. Long
+// conversations no longer load every historical turn's events into memory.
+const INITIAL_HYDRATE_RECENT_TURNS = 60
 
 export type BrowserShellUseChatSessionReturn =
   Omit<UseChatSessionReturn<ChatMessage>, 'sendMessageWithPreflight'> & {
@@ -204,6 +211,7 @@ function useBoundChatSession(
       shouldHydrate: () => !cancelled,
       scopeId,
       sessionId,
+      recentTurnLimit: INITIAL_HYDRATE_RECENT_TURNS,
     }).catch(() => {
       // Hydration is an optimization path; persisted chat messages still render.
     })
@@ -217,6 +225,16 @@ function useBoundChatSession(
     solTurnSnapshot.isStreaming,
     solTurnSnapshot.state.events.length,
   ])
+
+  const expandHydration = React.useCallback(() => {
+    void expandBrowserShellChatTurnHydration({
+      conversationId: chatContext.identity.conversationId,
+      scopeId,
+      sessionId,
+    }).catch(() => {
+      // Best-effort: the bounded recent-turns view still renders on failure.
+    })
+  }, [chatContext.identity.conversationId, scopeId, sessionId])
 
   React.useEffect(() => {
     return subscribeHydratedBrowserShellActiveTurn({ scopeId, sessionId }) ?? undefined
@@ -390,5 +408,6 @@ function useBoundChatSession(
     chatContext,
     steerMessage,
     resubmitMessage,
+    expandHydration,
   }
 }

@@ -302,6 +302,7 @@ import {
   CHAT_PICK_FILES_CHANNEL,
   CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
   CHAT_PREWARM_CHANNEL,
+  CHAT_BLOB_GET_CHANNEL,
   CHAT_TURN_CANCEL_CHANNEL,
   CHAT_TURN_CONTINUE_CHANNEL,
   CHAT_TURN_HYDRATE_CHANNEL,
@@ -325,6 +326,8 @@ import {
   type BrowserShellChatTurnContinueResponse,
   type BrowserShellChatTurnHydrateRequest,
   type BrowserShellChatTurnHydrateResponse,
+  type BrowserShellChatBlobGetRequest,
+  type BrowserShellChatBlobGetResponse,
   type BrowserShellChatTurnResumeRequest,
   type BrowserShellChatTurnResumeResponse,
   type BrowserShellChatTurnStartRequest,
@@ -3875,6 +3878,18 @@ app.whenReady().then(async () => {
           turns: [],
           error: err instanceof Error ? err.message : String(err),
         }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_BLOB_GET_CHANNEL,
+    (_event, request: BrowserShellChatBlobGetRequest): BrowserShellChatBlobGetResponse => {
+      try {
+        const blob = chatTurnService.readChatBlob(request?.refId ?? '')
+        if (!blob) return { ok: false, error: 'Blob not found.' }
+        return { ok: true, mimeType: blob.mimeType, base64: blob.base64 }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
     },
   )

@@ -68,6 +68,16 @@ export interface SolChatSessionSnapshot {
 export type BrowserShellSolTurnMetrics = SolChatLatencyMetrics
 export type BrowserShellSolTurnSnapshot = SolChatSessionSnapshot
 
+// Free an idle conversation's retained reducer state (events[], agentItems[],
+// agentRuns[] — base64 + large text) shortly after its surface unmounts, so a
+// long browsing session of many conversations does not ratchet renderer memory
+// (the V8 cage-exhaustion driver). Re-opening a conversation re-hydrates from
+// disk. A short grace delay survives quick conversation flips / re-renders.
+const SESSION_EVICT_DELAY_MS = 30_000
+// Hard backstop: never retain more than this many conversation reducers at once
+// (evicting only idle, non-streaming ones — subscribed/streaming are kept).
+const MAX_RETAINED_SESSIONS = 8
+
 interface SessionStore {
   scopeId: string
   sessionId: string
@@ -75,6 +85,7 @@ interface SessionStore {
   listeners: Set<Listener>
   publishTimer: CoalescedSchedule | null
   publishPending: boolean
+  evictTimer: ReturnType<typeof setTimeout> | null
   turnIndexByTurnId: Map<string, number>
   version: number
   activeTurnId: string | null
@@ -217,9 +228,16 @@ class BrowserShellSolTurnStore {
 
   subscribe(scopeId: string, sessionId: string, listener: Listener): () => void {
     const session = this.getOrCreateSession(scopeId, sessionId)
+    // A live subscriber means the surface is mounted again — cancel any pending
+    // eviction so we keep its hydrated state.
+    if (session.evictTimer) {
+      clearTimeout(session.evictTimer)
+      session.evictTimer = null
+    }
     session.listeners.add(listener)
     return () => {
       session.listeners.delete(listener)
+      if (session.listeners.size === 0) this.scheduleEviction(session)
     }
   }
 
@@ -398,6 +416,7 @@ class BrowserShellSolTurnStore {
       listeners: new Set(),
       publishTimer: null,
       publishPending: false,
+      evictTimer: null,
       turnIndexByTurnId: new Map(),
       version: 0,
       activeTurnId: null,
@@ -410,7 +429,43 @@ class BrowserShellSolTurnStore {
     }
     this.sessions.set(key, session)
     this.emptySnapshots.delete(key)
+    this.enforceSessionCap(session)
     return session
+  }
+
+  private scheduleEviction(session: SessionStore): void {
+    if (session.evictTimer) clearTimeout(session.evictTimer)
+    session.evictTimer = setTimeout(() => {
+      session.evictTimer = null
+      // Only evict if still nobody is watching and no turn is streaming.
+      if (session.listeners.size === 0 && !session.isStreaming) {
+        this.disposeSession(session)
+      }
+    }, SESSION_EVICT_DELAY_MS)
+  }
+
+  private disposeSession(session: SessionStore): void {
+    this.cancelScheduledPublish(session)
+    if (session.evictTimer) {
+      clearTimeout(session.evictTimer)
+      session.evictTimer = null
+    }
+    session.reducer.reset()
+    session.turnIndexByTurnId.clear()
+    session.listeners.clear()
+    this.sessions.delete(this.getKey(session.scopeId, session.sessionId))
+  }
+
+  private enforceSessionCap(protectedSession: SessionStore): void {
+    if (this.sessions.size <= MAX_RETAINED_SESSIONS) return
+    // Map iterates in insertion order — evict the oldest idle sessions first.
+    for (const session of this.sessions.values()) {
+      if (this.sessions.size <= MAX_RETAINED_SESSIONS) break
+      if (session === protectedSession) continue
+      if (session.listeners.size === 0 && !session.isStreaming) {
+        this.disposeSession(session)
+      }
+    }
   }
 
   private pruneFromTurnIndex(session: SessionStore, activeTurnIndex: number): void {
