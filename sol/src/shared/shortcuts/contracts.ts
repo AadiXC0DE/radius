@@ -216,7 +216,7 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
   },
   {
     id: 'app.new-window',
-    accelerator: 'CommandOrControl+N',
+    accelerator: 'Control+N',
     label: 'New Window',
     description: 'Open a new browser window.',
     category: 'file',
