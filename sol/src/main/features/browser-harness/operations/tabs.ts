@@ -3,6 +3,7 @@ import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/ag
 import { agentTabsController } from '../agent-tabs/agent-tabs-controller.ts'
 import { browserSessions } from '../session/index.ts'
 
+import { pickCurrentBrowserTab } from './current-browser-tab.ts'
 import { annotateTabRowsWithSession } from './session-tabs.ts'
 import { agentTabsUnavailable, normalizeAgentTabSnapshot } from './shared.ts'
 
@@ -26,7 +27,7 @@ export async function tabs(
   if (live.ok && Array.isArray(live.tabs)) {
     const session = browserSessions.peek(context)
     const tabsList = annotateTabRowsWithSession(session, live.tabs.map(normalizeAgentTabSnapshot)).map(withVisibleFlag)
-    const current = tabsList.find((tab) => tab.current === true) ?? null
+    const current = pickCurrentBrowserTab(tabsList, context?.browserViewContext?.focusedBrowserTabId)
     return {
       ok: true,
       currentBrowserTab: current,
