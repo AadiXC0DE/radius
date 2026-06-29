@@ -35,6 +35,7 @@ export type NativeOmnibarOverlayBridge = {
   updateOmnibarOverlay: (
     promptId: string,
     payload: {
+      appearance?: 'light' | 'dark'
       suggestions: unknown[]
       scope?: OmnibarOverlayScope | null
       selection?: OmnibarOverlaySelection | null
@@ -63,8 +64,9 @@ function getCandidatePaths(): string[] {
     'Release',
     'omnibar_overlay_bridge.node',
   )
-  const packagedCandidate = app?.isPackaged
-    ? join(process.resourcesPath, moduleRelativePath)
+  const resourcesPath = (process as typeof process & { resourcesPath?: string }).resourcesPath
+  const packagedCandidate = app?.isPackaged && resourcesPath
+    ? join(resourcesPath, moduleRelativePath)
     : null
   const appPath =
     typeof app?.getAppPath === 'function' ? app.getAppPath() : process.cwd()
