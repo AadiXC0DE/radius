@@ -469,9 +469,14 @@ export class ChatTurnService {
   hydrateConversation(request: BrowserShellChatTurnHydrateRequest): BrowserShellChatTurnHydrateResponse {
     const conversationId = request.conversationId.trim()
     if (!conversationId) return { ok: false, turns: [], error: 'Missing conversation id.' }
+    const recentTurnLimit =
+      typeof request.recentTurnLimit === 'number' && request.recentTurnLimit > 0
+        ? Math.floor(request.recentTurnLimit)
+        : undefined
     return {
       ok: true,
-      turns: this.journal.getConversationTurns(conversationId).flatMap((turn) => {
+      totalTurns: this.journal.countConversationTurns(conversationId),
+      turns: this.journal.getConversationTurns(conversationId, { recentTurnLimit }).flatMap((turn) => {
         if (typeof turn.activeTurnIndex !== 'number') return []
         const isLiveRunningTurn = turn.status === 'running' && this.activeByTurnId.has(turn.id)
         const status = turn.status === 'running' && !isLiveRunningTurn ? 'failed' : turn.status
@@ -499,6 +504,12 @@ export class ChatTurnService {
 
   getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[] {
     return this.journal.getFileChangesForTurn(turnId, projectPath)
+  }
+
+  /** Resolve a stored image blob reference back to displayable bytes. */
+  readChatBlob(refId: string): { mimeType: string; base64: string } | null {
+    if (typeof refId !== 'string' || refId.length === 0) return null
+    return this.journal.readBlob(refId)
   }
 
   cancelTurn(request: BrowserShellChatTurnCancelRequest): void {

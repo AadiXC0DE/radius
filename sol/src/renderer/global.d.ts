@@ -224,6 +224,8 @@ import type {
   BrowserShellChatTurnEventsPayload,
   BrowserShellChatTurnHydrateRequest,
   BrowserShellChatTurnHydrateResponse,
+  BrowserShellChatBlobGetRequest,
+  BrowserShellChatBlobGetResponse,
   BrowserShellChatTurnResumeRequest,
   BrowserShellChatTurnResumeResponse,
   BrowserShellChatTurnSubscribeRequest,
@@ -1626,6 +1628,7 @@ declare global {
       chatTurnUnsubscribe: (request: BrowserShellChatTurnSubscribeRequest) => void
       chatTurnActiveForConversation: (request: BrowserShellChatTurnActiveForConversationRequest) => Promise<BrowserShellChatTurnActiveForConversationResponse>
       chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => Promise<BrowserShellChatTurnHydrateResponse>
+      getChatBlob: (request: BrowserShellChatBlobGetRequest) => Promise<BrowserShellChatBlobGetResponse>
       chatTurnCancel: (request: BrowserShellChatTurnCancelRequest) => void
       chatTurnSteer: (request: BrowserShellChatTurnSteerRequest) => Promise<BrowserShellChatTurnSteerResponse>
       chatPrewarm: (request: BrowserShellChatPrewarmRequest) => Promise<BrowserShellChatPrewarmResponse>

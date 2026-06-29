@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import type { CanonicalSolAgentEvent } from '@inspector/chat-core'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 import {
@@ -6,6 +8,9 @@ import {
   type AgentChatDatabase,
   type StatementLike,
 } from './chat-sqlite.ts'
+import { ChatBlobStore, type ChatBlobReadResult } from './chat-blob-store.ts'
+import { extractEventImageBlobs } from './chat-event-blobs.ts'
+import { solBrowserStatePath } from '../persistence/sol-browser-state.ts'
 
 export type ChatTurnStatus = 'running' | 'completed' | 'failed' | 'cancelled'
 
@@ -52,10 +57,22 @@ export interface ChatTurnJournal {
   flushTurn(turnId: string): void
   flushAll(): void
   getEventsAfter(turnId: string, afterSeq: number): CanonicalSolAgentEvent[]
-  getConversationTurns(conversationId: string): ChatTurnHydrationRecord[]
+  /**
+   * Hydrate a conversation's turns. With `recentTurnLimit` only the most-recent
+   * N turns' events are loaded (bounding renderer memory for long conversations);
+   * earlier turns are fetched on demand when the user reveals them.
+   */
+  getConversationTurns(
+    conversationId: string,
+    options?: { recentTurnLimit?: number },
+  ): ChatTurnHydrationRecord[]
+  /** Total turn count for a conversation (for "N earlier turns" affordances). */
+  countConversationTurns(conversationId: string): number
   getTurnConversationId(turnId: string): string | null
   getEndPayload(turnId: string): BrowserShellChatEndPayload | undefined
   getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[]
+  /** Resolve an image blob reference (extracted at storage time) to bytes. */
+  readBlob(refId: string): ChatBlobReadResult | null
 }
 
 const JOURNAL_FLUSH_DELAY_MS = 8
@@ -427,9 +444,11 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   private readonly appendTransaction: (events: CanonicalSolAgentEvent[]) => void
   private readonly pendingEvents: CanonicalSolAgentEvent[] = []
   private flushTimer: NodeJS.Timeout | null = null
+  private readonly blobStore: ChatBlobStore
 
-  constructor(db: AgentChatDatabase) {
+  constructor(db: AgentChatDatabase, blobDir: string = solBrowserStatePath('chat-blobs')) {
     this.db = db
+    this.blobStore = new ChatBlobStore(blobDir)
     ensureAgentChatSchema(this.db)
 
     this.insertTurn = this.db.prepare(`
@@ -579,10 +598,27 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     return [...merged.values()]
   }
 
-  getConversationTurns(conversationId: string): ChatTurnHydrationRecord[] {
+  countConversationTurns(conversationId: string): number {
     this.flushAll()
-    return this.selectTurnsByConversation
-      .all(conversationId)
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS count FROM turns WHERE conversation_id = ?')
+      .get(conversationId) as { count?: number } | undefined
+    return typeof row?.count === 'number' ? row.count : 0
+  }
+
+  getConversationTurns(
+    conversationId: string,
+    options: { recentTurnLimit?: number } = {},
+  ): ChatTurnHydrationRecord[] {
+    this.flushAll()
+    let rows = this.selectTurnsByConversation.all(conversationId)
+    const recentTurnLimit = options.recentTurnLimit
+    // Rows are ordered oldest-first; keep only the most-recent N so we don't
+    // load (and the renderer doesn't retain) every historical turn's events.
+    if (typeof recentTurnLimit === 'number' && recentTurnLimit > 0 && rows.length > recentTurnLimit) {
+      rows = rows.slice(rows.length - recentTurnLimit)
+    }
+    return rows
       .map((row) => {
         const record = row as {
           id: string
@@ -696,10 +732,24 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     })
   }
 
+  readBlob(refId: string): ChatBlobReadResult | null {
+    return this.blobStore.read(refId)
+  }
+
   private insertOneEvent(event: CanonicalSolAgentEvent): void {
+    // File-back large image bytes to the blob store BEFORE journal sanitization,
+    // so screenshots (a) stop bloating the sqlite payload, (b) survive reload
+    // instead of being corrupted by the 200KB string truncation, and (c) come
+    // back as small refs on hydrate so they never sit resident in the renderer.
+    let storedEvent = event
+    try {
+      storedEvent = extractEventImageBlobs(event, (input) => this.blobStore.store(input)).event
+    } catch {
+      storedEvent = event
+    }
     let journalEvent: CanonicalSolAgentEvent
     try {
-      journalEvent = eventForJournal(event)
+      journalEvent = eventForJournal(storedEvent)
     } catch (error) {
       journalEvent = minimalJournalEvent(event, error instanceof Error ? error.message : String(error))
     }
@@ -800,6 +850,12 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
   }
 }
 
-export function openChatTurnJournal(options: { dbPath?: string; db?: AgentChatDatabase } = {}): ChatTurnJournal {
-  return new SqliteChatTurnJournal(openAgentChatDatabase(options))
+export function openChatTurnJournal(
+  options: { dbPath?: string; db?: AgentChatDatabase; blobDir?: string } = {},
+): ChatTurnJournal {
+  // Keep image blobs beside the database so a custom (e.g. test) db path gets an
+  // isolated blob dir instead of writing into the shared Sol state directory.
+  const blobDir = options.blobDir
+    ?? (options.dbPath ? path.join(path.dirname(options.dbPath), 'chat-blobs') : solBrowserStatePath('chat-blobs'))
+  return new SqliteChatTurnJournal(openAgentChatDatabase(options), blobDir)
 }

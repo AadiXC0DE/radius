@@ -1012,7 +1012,12 @@ function ShellChatSurfaceControllerHost({
     return {
       maxTurnGroups: foregroundWindow,
       label: `Show ${hidden} earlier ${hidden === 1 ? 'turn' : 'turns'}`,
-      onShowEarlier: () => setRevealedEarlierTurns((value) => value + FOREGROUND_CHAT_SHOW_EARLIER_BATCH_TURNS),
+      onShowEarlier: () => {
+        // Reveal more mounted turns, and pull in any earlier turns that the
+        // bounded initial hydration left on disk (no-op once fully hydrated).
+        session.expandHydration?.()
+        setRevealedEarlierTurns((value) => value + FOREGROUND_CHAT_SHOW_EARLIER_BATCH_TURNS)
+      },
     }
   })()
   const deferHistoricalAgentContent = isDocumentVisible && displayedUserMessageEntries.length > VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS

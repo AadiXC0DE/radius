@@ -8,6 +8,8 @@ export interface BrowserShellChatTurnSessionRef {
 export interface BrowserShellChatTurnHydrationRef extends BrowserShellChatTurnSessionRef {
   conversationId: string
   shouldHydrate?: () => boolean
+  /** Hydrate only the most-recent N turns; earlier turns load on demand. */
+  recentTurnLimit?: number
 }
 
 export function subscribeHydratedBrowserShellActiveTurn({
@@ -85,15 +87,47 @@ export async function hydrateBrowserShellChatTurnJournal({
   shouldHydrate,
   scopeId,
   sessionId,
+  recentTurnLimit,
 }: BrowserShellChatTurnHydrationRef): Promise<boolean> {
   const existingTurnSnapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
   if (existingTurnSnapshot.isStreaming || existingTurnSnapshot.state.events.length > 0) {
     return false
   }
 
-  const response = await window.browserShell.chatTurnHydrate({ conversationId })
+  const response = await window.browserShell.chatTurnHydrate({ conversationId, recentTurnLimit })
   if (!response.ok || response.turns.length === 0) return false
   if (shouldHydrate && !shouldHydrate()) return false
+
+  browserShellSolTurnStore.hydrateSession({
+    scopeId,
+    sessionId,
+    turns: response.turns.map((turn) => ({
+      turnId: turn.turnId,
+      requestId: turn.requestId,
+      status: turn.status,
+      activeTurnIndex: turn.activeTurnIndex,
+      events: turn.events,
+      end: turn.end,
+    })),
+  })
+  return true
+}
+
+/**
+ * Re-hydrate a conversation with ALL turns (used when the user reveals earlier
+ * turns that the bounded initial hydration left on disk). Safe to call
+ * repeatedly; it no-ops while a turn is streaming.
+ */
+export async function expandBrowserShellChatTurnHydration({
+  conversationId,
+  scopeId,
+  sessionId,
+}: BrowserShellChatTurnSessionRef & { conversationId: string }): Promise<boolean> {
+  const snapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+  if (snapshot.isStreaming) return false
+
+  const response = await window.browserShell.chatTurnHydrate({ conversationId })
+  if (!response.ok || response.turns.length === 0) return false
 
   browserShellSolTurnStore.hydrateSession({
     scopeId,
