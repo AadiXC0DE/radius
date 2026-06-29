@@ -22,6 +22,7 @@ import {
   runtimeChatMode,
   runtimeSurfaceMode,
 } from './runtime-options.ts'
+import { buildMemorySummaryInjection } from './memory-context.ts'
 import { isSafePlanCommand } from './policies/destructive-bash.ts'
 import {
   AGENT_BEHAVIOR_INSTRUCTIONS,
@@ -319,6 +320,15 @@ function inspectorRuntimeSettings(pi: PiHost): void {
         display: false,
       },
     }
+  })
+
+  // Inject the memory summary once per conversation, as its own persistent
+  // custom message. Pi restores it on resume and the runner aggregates this
+  // handler's message alongside the browser-harness one above, so this stays
+  // decoupled from per-turn context. Title/consolidation runs never carry it.
+  pi.on('before_agent_start', async (_rawEvent, ctx) => {
+    if (runtimePurpose() !== 'chat') return undefined
+    return buildMemorySummaryInjection(ctx)
   })
 
   pi.on('tool_call', async (rawEvent) => {

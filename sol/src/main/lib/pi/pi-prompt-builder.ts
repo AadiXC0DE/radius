@@ -65,10 +65,10 @@ export interface PreparedPiPrompt {
   images: PreparedImageAttachment[]
   system: string
   /**
-   * Memory-summary developer instructions, kept separate from `system` so the
-   * agent host can inject it once per conversation (and again after a
-   * compaction) instead of repeating it on every turn. Undefined when no
-   * memory summary is available.
+   * Memory-summary developer instructions, kept separate from `system` so they
+   * travel to the Pi runtime extension (via runtime options) and get injected
+   * once per conversation instead of being repeated in every turn's prompt.
+   * Undefined when no memory summary is available.
    */
   memoryContext?: string
   ignoredImageAttachmentCount: number
