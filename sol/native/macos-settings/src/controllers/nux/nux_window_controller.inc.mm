@@ -905,7 +905,7 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
     [background stroke];
   }
 
-  NSRect selectorRect = NSMakeRect(20.0, 34.0, 24.0, 24.0);
+  NSRect selectorRect = NSMakeRect(20.0, floor((NSHeight(bounds) - 24.0) / 2.0), 24.0, 24.0);
   NSBezierPath* selectorRing = [NSBezierPath bezierPathWithOvalInRect:selectorRect];
   [NSColor.whiteColor setFill];
   [selectorRing fill];
@@ -919,8 +919,15 @@ static NSString* SolNuxProviderLogoForId(NSString* providerId) {
     [selectorDot fill];
   }
 
-  [[self attributedOptionTitle] drawWithRect:NSMakeRect(56.0, 24.0, NSWidth(bounds) - 72.0, 44.0)
-                                     options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading];
+  NSAttributedString* attributedTitle = [self attributedOptionTitle];
+  NSStringDrawingOptions textOptions = NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
+  CGFloat textWidth = NSWidth(bounds) - 72.0;
+  NSRect measuredTextRect = [attributedTitle boundingRectWithSize:NSMakeSize(textWidth, CGFLOAT_MAX)
+                                                          options:textOptions];
+  CGFloat textHeight = MIN(ceil(NSHeight(measuredTextRect)), NSHeight(bounds) - 28.0);
+  CGFloat textY = floor((NSHeight(bounds) - textHeight) / 2.0);
+  [attributedTitle drawWithRect:NSMakeRect(56.0, textY, textWidth, textHeight)
+                        options:textOptions];
 }
 
 - (void)updateTrackingAreas {
@@ -1498,6 +1505,9 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 @property(nonatomic, strong) NSButton* subscriptionNextButton;
 @property(nonatomic, strong) ModalScrimView* subscriptionDeviceCodeOverlay;
 @property(nonatomic, strong) FlippedView* subscriptionDeviceCodeModal;
+@property(nonatomic, strong) NSMutableDictionary<NSString*, SolNuxDefaultBrowserOptionButton*>* privacyOptionButtons;
+@property(nonatomic, copy) NSString* selectedPrivacyChoice;
+@property(nonatomic, strong) NSButton* privacyNextButton;
 @property(nonatomic, strong) NSMutableDictionary<NSString*, SolNuxDefaultBrowserOptionButton*>* defaultBrowserOptionButtons;
 @property(nonatomic, copy) NSString* selectedDefaultBrowserChoice;
 @property(nonatomic, strong) NSButton* defaultBrowserNextButton;
@@ -1566,6 +1576,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (BOOL)dismissImportContentAnimated:(BOOL)animated closeWindow:(BOOL)closeWindow;
 - (BOOL)forgetPanelIfPanel:(NSPanel*)panel notifyClose:(BOOL)notifyClose;
 - (void)renderSubscriptionScene;
+- (void)renderPrivacyScene;
 - (void)renderDefaultBrowserScene;
 - (void)renderStampRevealScene;
 - (NSButton*)stampActionButtonWithSymbol:(NSString*)symbol fallbackTitle:(NSString*)fallbackTitle toolTip:(NSString*)toolTip action:(SEL)action;
@@ -1591,6 +1602,10 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (void)hideApiKeyModalAnimated:(BOOL)animated;
 - (void)clearSubscriptionOptionHoverStates;
 - (BOOL)focusAuthFieldForEvent:(NSEvent*)event;
+- (void)choosePrivacyOption:(id)sender;
+- (void)selectPrivacyChoice:(NSString*)choice;
+- (void)updatePrivacyNextButtonState;
+- (void)confirmPrivacyChoice:(id)sender;
 - (void)chooseDefaultBrowserOption:(id)sender;
 - (void)selectDefaultBrowserChoice:(NSString*)choice;
 - (void)updateDefaultBrowserNextButtonState;
@@ -1749,8 +1764,10 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   self.firstName = NativeString(DictionaryValue(data, @"firstName"), @"there");
   NSString* requestedPhase = NativeString(DictionaryValue(data, @"phase"), @"splash");
   requestedPhase = requestedPhase.length > 0 ? requestedPhase : @"splash";
-  self.subscriptionSceneReached = [requestedPhase isEqualToString:@"subscription"] || [requestedPhase isEqualToString:@"default-browser"] || [requestedPhase isEqualToString:@"stamp"];
+  self.subscriptionSceneReached = [requestedPhase isEqualToString:@"subscription"] || [requestedPhase isEqualToString:@"privacy"] || [requestedPhase isEqualToString:@"default-browser"] || [requestedPhase isEqualToString:@"stamp"];
+  self.selectedPrivacyChoice = @"";
   self.selectedDefaultBrowserChoice = @"";
+  self.privacyNextButton = nil;
   self.defaultBrowserNextButton = nil;
   self.stampFinishButton = nil;
   self.stampScratchHintLabel = nil;
@@ -1798,6 +1815,8 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
     [self renderImportLoadingScene];
   } else if ([requestedPhase isEqualToString:@"subscription"]) {
     [self renderSubscriptionScene];
+  } else if ([requestedPhase isEqualToString:@"privacy"]) {
+    [self renderPrivacyScene];
   } else if ([requestedPhase isEqualToString:@"default-browser"]) {
     [self renderDefaultBrowserScene];
   } else if ([requestedPhase isEqualToString:@"stamp"]) {
@@ -1882,6 +1901,10 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
     NSString* deviceCodeProvider = NativeString(DictionaryValue(data, @"subscriptionDeviceCodeProvider"), @"");
     [self updateSubscriptionDeviceCode:deviceCode url:deviceCodeUrl provider:deviceCodeProvider];
     [self renderSubscriptionScene];
+    return YES;
+  }
+  if ([phase isEqualToString:@"privacy"]) {
+    [self renderPrivacyScene];
     return YES;
   }
   if ([phase isEqualToString:@"default-browser"]) {
@@ -2222,6 +2245,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
     @"stampGrayImagePath",
     @"stampColorImagePath",
     @"subscriptionHeroImagePath",
+    @"privacyHeroImagePath",
     @"defaultBrowserHeroImagePath",
     @"stampPageBackgroundImagePath",
   ];
@@ -2416,7 +2440,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
 
 - (BOOL)shouldShowBottomNavigation {
   NSString* phase = self.phase ?: @"";
-  return [phase isEqualToString:@"postcard"] || [phase isEqualToString:@"import"] || [phase isEqualToString:@"subscription"] || [phase isEqualToString:@"default-browser"] || [phase isEqualToString:@"stamp"];
+  return [phase isEqualToString:@"postcard"] || [phase isEqualToString:@"import"] || [phase isEqualToString:@"subscription"] || [phase isEqualToString:@"privacy"] || [phase isEqualToString:@"default-browser"] || [phase isEqualToString:@"stamp"];
 }
 
 - (NSButton*)visiblePrimaryReturnButtonInView:(NSView*)view {
@@ -2442,6 +2466,9 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   if ([phase isEqualToString:@"subscription"]) {
     NSButton* modalButton = [self visiblePrimaryReturnButtonInView:self.apiKeyOverlay];
     return modalButton ?: self.subscriptionNextButton;
+  }
+  if ([phase isEqualToString:@"privacy"]) {
+    return self.privacyNextButton;
   }
   if ([phase isEqualToString:@"default-browser"]) {
     return self.defaultBrowserNextButton;
@@ -2599,7 +2626,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   NSString* phase = self.phase ?: @"";
   if (![self shouldShowBottomNavigation]) return NO;
   if ([phase isEqualToString:@"postcard"] || [phase isEqualToString:@"import"]) return NO;
-  return [phase isEqualToString:@"subscription"] || [phase isEqualToString:@"default-browser"] || [phase isEqualToString:@"stamp"];
+  return [phase isEqualToString:@"subscription"] || [phase isEqualToString:@"privacy"] || [phase isEqualToString:@"default-browser"] || [phase isEqualToString:@"stamp"];
 }
 
 - (BOOL)canNavigateForward {
@@ -3838,6 +3865,111 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   }
 }
 
+- (void)renderPrivacyScene {
+  [self.apiKeyOverlay removeFromSuperview];
+  self.apiKeyOverlay = nil;
+  self.apiKeyModal = nil;
+  self.apiKeyField = nil;
+  self.apiKeyErrorLabel = nil;
+  [self hideSubscriptionDeviceCodeModalAnimated:NO];
+
+  FlippedView* scene = [self sceneContainerForPhase:@"privacy"
+                                           animated:[self shouldAnimateToPhase:@"privacy"]
+                                          direction:1.0
+                                        resetTimers:YES];
+  NSRect bounds = scene.bounds;
+  const CGFloat cardWidth = 940.0;
+  const CGFloat cardHeight = 545.0;
+  const CGFloat leftWidth = 560.0;
+  NSRect cardFrame = NSMakeRect(NSMidX(bounds) - cardWidth / 2.0, NSMidY(bounds) - cardHeight / 2.0, cardWidth, cardHeight);
+
+  FlippedView* shadowHost = [[FlippedView alloc] initWithFrame:cardFrame];
+  shadowHost.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+  shadowHost.wantsLayer = YES;
+  shadowHost.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.16].CGColor;
+  shadowHost.layer.shadowOpacity = 1.0;
+  shadowHost.layer.shadowRadius = 24.0;
+  shadowHost.layer.shadowOffset = NSMakeSize(0.0, -10.0);
+  [scene addSubview:shadowHost];
+
+  FlippedView* card = [[FlippedView alloc] initWithFrame:shadowHost.bounds];
+  card.wantsLayer = YES;
+  card.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  card.layer.cornerRadius = SolNuxLargeCardCornerRadius;
+  card.layer.masksToBounds = YES;
+  [shadowHost addSubview:card];
+
+  CGFloat heroX = leftWidth;
+  CGFloat heroWidth = cardWidth - heroX;
+  NSImage* heroImage = [self imageForAssetKey:@"privacyHeroImagePath" fallbackAccountAsset:@""];
+  if (!heroImage) {
+    heroImage = SettingsAssetImage(@"settings/nux/privacy-hero.png");
+  }
+  if (heroImage) {
+    BrandImportHeroView* heroView = [[BrandImportHeroView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)
+                                                                         image:heroImage];
+    [card addSubview:heroView];
+  } else {
+    FlippedView* heroFallback = [[FlippedView alloc] initWithFrame:NSMakeRect(heroX, 0.0, heroWidth, cardHeight)];
+    heroFallback.wantsLayer = YES;
+    heroFallback.layer.backgroundColor = HexColor(0xEDE7DA).CGColor;
+    [card addSubview:heroFallback];
+  }
+
+  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(YES, @"Skip the ads and trackers.")];
+  title.font = SolNuxScreenTitleFont(YES, 26.0, NSFontWeightSemibold);
+  title.textColor = [NSColor labelColor];
+  title.frame = NSMakeRect(34.0, 40.0, leftWidth - 68.0, 34.0);
+  [card addSubview:title];
+
+  NSTextField* body = [NSTextField wrappingLabelWithString:@"Browse with fewer distractions thanks to a built-in ad blocker. You can always use your own Chrome extensions too."];
+  body.font = [NSFont systemFontOfSize:15.0];
+  body.textColor = [NSColor secondaryLabelColor];
+  body.preferredMaxLayoutWidth = leftWidth - 84.0;
+  body.frame = NSMakeRect(34.0, 89.0, leftWidth - 84.0, 58.0);
+  [card addSubview:body];
+
+  self.privacyOptionButtons = [NSMutableDictionary dictionaryWithCapacity:2];
+  const CGFloat optionWidth = 240.0;
+  const CGFloat optionHeight = 92.0;
+  const CGFloat optionGap = 12.0;
+  CGFloat optionX = 34.0;
+  CGFloat optionY = 166.0;
+
+  SolNuxDefaultBrowserOptionButton* yesOption = [[SolNuxDefaultBrowserOptionButton alloc] initWithFrame:NSMakeRect(optionX, optionY, optionWidth, optionHeight)
+                                                                                                  title:@"Yes, use our built in Sol Adblock"
+                                                                                                 target:self
+                                                                                                 action:@selector(choosePrivacyOption:)];
+  yesOption.identifier = @"yes";
+  self.privacyOptionButtons[yesOption.identifier] = yesOption;
+  [card addSubview:yesOption];
+
+  SolNuxDefaultBrowserOptionButton* noOption = [[SolNuxDefaultBrowserOptionButton alloc] initWithFrame:NSMakeRect(optionX + optionWidth + optionGap, optionY, optionWidth, optionHeight)
+                                                                                                 title:@"No, I want to wait 30 seconds to watch a YouTube video."
+                                                                                                target:self
+                                                                                                action:@selector(choosePrivacyOption:)];
+  noOption.identifier = @"no";
+  self.privacyOptionButtons[noOption.identifier] = noOption;
+  [card addSubview:noOption];
+
+  CGFloat nextButtonWidth = 100.0;
+  NSButton* nextButton = [NSButton buttonWithTitle:@"Next ↩" target:self action:@selector(confirmPrivacyChoice:)];
+  nextButton.frame = NSMakeRect(leftWidth - 34.0 - nextButtonWidth, 482.0, nextButtonWidth, 38.0);
+  nextButton.bordered = NO;
+  nextButton.focusRingType = NSFocusRingTypeNone;
+  nextButton.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
+  nextButton.wantsLayer = YES;
+  nextButton.layer.cornerRadius = 8.0;
+  nextButton.layer.backgroundColor = [NSColor blackColor].CGColor;
+  nextButton.contentTintColor = NSColor.whiteColor;
+  AdjustTrailingReturnGlyphForButton(nextButton, -1.0);
+  [card addSubview:nextButton];
+  self.privacyNextButton = nextButton;
+  [self selectPrivacyChoice:(self.selectedPrivacyChoice.length > 0 ? self.selectedPrivacyChoice : @"yes")];
+
+  [self addBottomNavigationToScene:scene];
+}
+
 - (void)renderDefaultBrowserScene {
   [self.apiKeyOverlay removeFromSuperview];
   self.apiKeyOverlay = nil;
@@ -3875,9 +4007,6 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   CGFloat heroX = leftWidth;
   CGFloat heroWidth = cardWidth - heroX;
   NSImage* heroImage = [self imageForAssetKey:@"defaultBrowserHeroImagePath" fallbackAccountAsset:@""];
-  if (!heroImage) {
-    heroImage = SettingsAssetImage(@"settings/nux/sol-product-window-hero.svg");
-  }
   if (!heroImage) {
     heroImage = SettingsAssetImage(@"settings/nux/default-browser-hero.png");
   }
@@ -4428,8 +4557,12 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
     [self renderImportLoadingScene];
     return;
   }
-  if ([phase isEqualToString:@"default-browser"]) {
+  if ([phase isEqualToString:@"privacy"]) {
     [self renderSubscriptionScene];
+    return;
+  }
+  if ([phase isEqualToString:@"default-browser"]) {
+    [self renderPrivacyScene];
     return;
   }
   if ([phase isEqualToString:@"stamp"]) {
@@ -4474,6 +4607,10 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
       return;
     }
     [self connectSelectedSubscriptionProvider:sender];
+    return;
+  }
+  if ([phase isEqualToString:@"privacy"]) {
+    [self confirmPrivacyChoice:sender];
     return;
   }
   if ([phase isEqualToString:@"default-browser"]) {
@@ -4832,7 +4969,51 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
 - (void)skipSubscription:(id)sender {
   (void)sender;
   [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
-  [self renderDefaultBrowserScene];
+  [self renderPrivacyScene];
+}
+
+- (void)choosePrivacyOption:(id)sender {
+  NSString* choice = @"";
+  if ([sender respondsToSelector:@selector(identifier)]) {
+    choice = [(NSButton*)sender identifier] ?: @"";
+  }
+  if (choice.length == 0 && [sender isKindOfClass:SolNuxDefaultBrowserOptionButton.class]) {
+    choice = ((SolNuxDefaultBrowserOptionButton*)sender).identifier ?: @"";
+  }
+
+  [self selectPrivacyChoice:choice];
+}
+
+- (void)selectPrivacyChoice:(NSString*)choice {
+  NSString* normalizedChoice = choice ?: @"";
+  if (normalizedChoice.length > 0 && !self.privacyOptionButtons[normalizedChoice]) {
+    normalizedChoice = @"";
+  }
+
+  self.selectedPrivacyChoice = normalizedChoice;
+  for (NSString* optionId in self.privacyOptionButtons) {
+    SolNuxDefaultBrowserOptionButton* option = self.privacyOptionButtons[optionId];
+    option.choiceSelected = [optionId isEqualToString:normalizedChoice];
+  }
+  [self updatePrivacyNextButtonState];
+  [self refreshBottomNavigationState];
+}
+
+- (void)updatePrivacyNextButtonState {
+  if (!self.privacyNextButton) return;
+  BOOL hasSelection = (self.selectedPrivacyChoice ?: @"").length > 0;
+  self.privacyNextButton.enabled = hasSelection;
+  self.privacyNextButton.alphaValue = hasSelection ? 1.0 : 0.42;
+}
+
+- (void)confirmPrivacyChoice:(id)sender {
+  (void)sender;
+  NSString* choice = self.selectedPrivacyChoice ?: @"";
+  if (choice.length == 0) return;
+  EmitNuxActionPayload(@{
+    @"type" : @"set-content-blocking",
+    @"enabled" : @([choice isEqualToString:@"yes"]),
+  });
 }
 
 - (void)chooseDefaultBrowserOption:(id)sender {

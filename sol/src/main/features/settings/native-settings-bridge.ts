@@ -85,6 +85,7 @@ export type NativeNuxPhase =
   | 'postcard'
   | 'import'
   | 'subscription'
+  | 'privacy'
   | 'default-browser'
   | 'stamp'
 
@@ -113,6 +114,7 @@ export type NativeNuxAction =
   | { type: 'connect-subscription'; provider: NativeNuxSubscriptionProvider }
   | { type: 'connect-api-key'; provider: NativeNuxApiKeyProvider; apiKey: string }
   | { type: 'open-device-code-url'; url: string }
+  | { type: 'set-content-blocking'; enabled: boolean }
   | { type: 'set-default-browser' }
   | { type: 'reroll-stamp'; stampId?: string }
   | { type: 'close' }
@@ -132,6 +134,7 @@ export type NativeNuxWindowData = {
     vintageLetterPath?: string
     postcardBackPath?: string
     subscriptionHeroImagePath?: string
+    privacyHeroImagePath?: string
     defaultBrowserHeroImagePath?: string
     stampPageBackgroundImagePath?: string
     stampId?: string
@@ -323,6 +326,13 @@ function parseNativeNuxAction(actionJson: string): NativeNuxAction {
       || parsed.type === 'close'
     ) {
       return { type: parsed.type }
+    }
+
+    if (parsed.type === 'set-content-blocking') {
+      return {
+        type: 'set-content-blocking',
+        enabled: parsed.enabled === true,
+      }
     }
 
     if (parsed.type === 'reroll-stamp') {
