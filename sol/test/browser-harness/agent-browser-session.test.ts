@@ -168,6 +168,25 @@ test('a visible current tab still wins over other visible tabs', async () => {
   assert.equal(page.wc.id, 7)
 })
 
+test('seeding refuses the id-less Sol Core extension chat surface', async () => {
+  const harness = makeHarness()
+  // The prod chat host renders at pages/chat/index.html with no ?id=; it must
+  // never be bound as a browser target, even via the identity fallback.
+  const chatHost = new FakeWebContents(
+    5,
+    'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html',
+  )
+  harness.addTracked(chatHost)
+  harness.mapBrowserTab(5, chatHost)
+
+  const context = makeHarnessContext({ browserTabId: 5 })
+  const { page, created } = await harness.session.ensureActivePageWithInfo(context)
+
+  assert.equal(created, true)
+  assert.equal(page.kind, 'owned')
+  assert.notEqual(page.wc.id, 5)
+})
+
 test('group titles do not move existing context tabs into agent groups', async () => {
   const harness = makeHarness()
   const host = new FakeWebContents(7, 'https://example.com/')
