@@ -156,6 +156,10 @@ type PiSession = {
   // after a compaction, true once the summary has been (re)injected. Backed by
   // a durable marker so respawns that resume the conversation don't repeat it.
   memorySummaryInjected: boolean
+  // Set when the summary was injected into the current turn but the durable
+  // marker is still waiting on Pi to confirm the turn started (agent_start).
+  // Until then a crash/reset re-arms injection rather than suppressing it.
+  memoryMarkerPersistPending?: boolean
   stdoutBuffer: string
   stderrBuffer: string
   // Rolling tail of recent stderr output, kept for the abnormal-exit
@@ -585,6 +589,14 @@ function handlePiLine(session: PiSession, line: string): void {
 
   const run = session.currentRun
   if (!run) return
+
+  if (event.type === 'agent_start' && session.memoryMarkerPersistPending) {
+    // The injected memory summary is now committed to the conversation, so it
+    // is safe to record durably. A crash/reset before this point leaves the
+    // marker unset, so a respawn re-injects rather than silently dropping it.
+    session.memoryMarkerPersistPending = false
+    void persistMemorySummaryInjected(session.sessionDir, true)
+  }
 
   const rateLimit = rateLimitFromPiEvent(event as PiRawEvent)
   if (rateLimit && !run.aborted) {
@@ -1020,8 +1032,15 @@ async function startPiTurn(
     let promptText = message.prompt
     if (message.memoryContext && !activeSession.memorySummaryInjected) {
       promptText = `${message.memoryContext}\n\n${message.prompt}`
+      // Mark in-memory immediately so later turns on this live session don't
+      // repeat the summary, but DEFER the durable marker until Pi confirms the
+      // turn started (agent_start) — only then has the memory-bearing message
+      // entered the conversation. Persisting here, before the prompt is even
+      // sent, would on a crash/reset-before-commit leave a marker claiming the
+      // summary is in history when it never landed, suppressing it for the rest
+      // of the conversation.
       activeSession.memorySummaryInjected = true
-      void persistMemorySummaryInjected(activeSession.sessionDir, true)
+      activeSession.memoryMarkerPersistPending = true
     }
     const activeRun = run
     activeSession.tccTelemetry?.setRunId(message.runId)
