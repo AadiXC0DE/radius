@@ -16,6 +16,14 @@ import { ExternalLink } from 'lucide-react'
 // chat-ui root barrel is reserved for cross-cutting starter symbols.
 import { ToolHostProvider, type OpenInEditor, type RenderOpenInEditor, type ToolHostContextValue } from '@inspector/chat-ui/tools'
 import { shimmerTextStyles } from '@inspector/chat-ui/styles'
+import { useInspectorScreenshotData } from '../host/use-inspector-screenshot-data'
+
+// Resolve screenshots filed to disk at ingestion back to bytes on demand. Stable
+// module-level object so the context value (and the hook reference Container
+// calls) keep a constant identity across renders.
+const BROWSER_SHELL_INSPECTOR_TOOL_RENDERERS: ToolHostContextValue['inspector'] = {
+  useInspectorScreenshotData,
+}
 
 interface BrowserShellToolHostProviderProps {
   isStreaming: boolean
@@ -98,6 +106,7 @@ export function BrowserShellToolHostProvider({
       onPermissionReply,
       onPlanReply,
       onPlanDismiss,
+      inspector: BROWSER_SHELL_INSPECTOR_TOOL_RENDERERS,
     }),
     [
       isStreaming,

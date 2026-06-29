@@ -616,7 +616,10 @@ test('figma_copy_svg is announced only when the active tab is figma.com', async 
     const require = createRequire(extensionPath)
     const factory = require(extensionPath) as (pi: any) => void
     const registeredTools = new Map<string, any>()
-    let beforeAgentStart: ((event: unknown) => unknown) | null = null
+    // Pi invokes every registered before_agent_start handler and aggregates
+    // their results, so capture all of them (the extension registers one for
+    // tool activation and one for memory-summary injection).
+    const beforeAgentStartHandlers: Array<(event: unknown) => unknown> = []
     let activeTools: string[] = []
     factory({
       registerTool(tool: any) {
@@ -626,19 +629,21 @@ test('figma_copy_svg is announced only when the active tab is figma.com', async 
         activeTools = tools
       },
       on(eventName: string, handler: (event: unknown) => unknown) {
-        if (eventName === 'before_agent_start') beforeAgentStart = handler
+        if (eventName === 'before_agent_start') beforeAgentStartHandlers.push(handler)
       },
     })
 
     // figma_copy_svg is always registered (so it can be activated), and its
     // execute is wired through the RPC bridge.
     assert.equal(typeof registeredTools.get('figma_copy_svg')?.execute, 'function')
-    assert.ok(beforeAgentStart, 'expected a before_agent_start handler to be registered')
+    assert.ok(beforeAgentStartHandlers.length > 0, 'expected a before_agent_start handler to be registered')
 
     const runWith = async (browserHarness: unknown): Promise<string[]> => {
       await writeFile(optionsPath, JSON.stringify({ chatMode: 'agent', browserHarness }), 'utf8')
       activeTools = []
-      await beforeAgentStart!({ systemPrompt: 'system' })
+      for (const handler of beforeAgentStartHandlers) {
+        await handler({ systemPrompt: 'system' })
+      }
       return activeTools
     }
 

@@ -388,6 +388,35 @@ describe('ChatScrollableTranscript assistant actions', () => {
       return 0
     }) as typeof window.requestAnimationFrame
     window.cancelAnimationFrame = (() => {}) as typeof window.cancelAnimationFrame
+    // jsdom has no IntersectionObserver. The transcript measures each turn's real
+    // height as it intersects the viewport (where `content-visibility: auto` lays
+    // it out); model that by firing `isIntersecting` for every observed element so
+    // measurement runs as it would in a browser.
+    class TestIntersectionObserver {
+      private disconnected = false
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(element: Element) {
+        // Real IntersectionObserver delivers asynchronously; firing in a microtask
+        // (vs. synchronously mid-effect) keeps measurement from cascading setState
+        // into an in-flight render.
+        queueMicrotask(() => {
+          if (this.disconnected) return
+          this.callback(
+            [{ target: element, isIntersecting: true } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          )
+        })
+      }
+      unobserve() {}
+      disconnect() {
+        this.disconnected = true
+      }
+      takeRecords(): IntersectionObserverEntry[] {
+        return []
+      }
+    }
+    ;(globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver =
+      TestIntersectionObserver
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: vi.fn().mockResolvedValue(undefined) },
@@ -402,6 +431,7 @@ describe('ChatScrollableTranscript assistant actions', () => {
       root.unmount()
     })
     container.remove()
+    delete (globalThis as unknown as { IntersectionObserver?: unknown }).IntersectionObserver
     vi.useRealTimers()
     vi.restoreAllMocks()
   })
@@ -799,6 +829,48 @@ describe('ChatScrollableTranscript assistant actions', () => {
     } finally {
       restoreLayout()
     }
+  })
+
+  it('virtualizes off-screen turns on the first render before they are measured', async () => {
+    // Off-screen turns must get `content-visibility: auto` from the first render,
+    // not only once a measured height exists. Gating containment on measurement
+    // made a long chat lay out and paint every turn on first render (a large
+    // scroll/first-paint cost), and — because contained turns are no longer
+    // measured by the bootstrap pass — left `renderWindow`/suspend reserving the
+    // fallback height and mis-placing the scroll anchor by thousands of px on
+    // tab-switch restore. Real heights are recorded separately as turns pass the
+    // viewport (the measurement IntersectionObserver), so immediate containment is
+    // safe. No mocked layout here: offsetHeight is 0, so nothing is measured, and a
+    // non-last turn must still be virtualized.
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 5, 11, 18, 20)),
+            userEntry('user-2', 1, Date.UTC(2026, 5, 11, 18, 21)),
+            userEntry('user-3', 2, Date.UTC(2026, 5, 11, 18, 22)),
+          ]}
+          agentRunEntries={[
+            assistantRun('run-1', 0),
+            assistantRun('run-2', 1),
+            assistantRun('run-3', 2),
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={renderAgentItem}
+          visualStyle="inline-start"
+          suppressEmptyState
+        />,
+      )
+    })
+    await act(async () => {})
+
+    const firstTurn = container.querySelector<HTMLElement>('[data-message-key="user-user-1"]')
+    const lastTurn = container.querySelector<HTMLElement>('[data-message-key="user-user-3"]')
+    expect(firstTurn?.dataset.chatTurnOffscreenContained).toBe('true')
+    expect(firstTurn?.style.contentVisibility).toBe('auto')
+    // The live last turn is never contained.
+    expect(lastTurn?.dataset.chatTurnOffscreenContained).toBeUndefined()
+    expect(lastTurn?.style.contentVisibility).toBe('')
   })
 
   it('keeps the saved anchor turn mounted when a background render window opens', async () => {

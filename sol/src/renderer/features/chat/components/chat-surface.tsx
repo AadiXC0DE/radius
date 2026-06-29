@@ -614,12 +614,15 @@ function ShellChatSurfaceControllerHost({
     revealedEarlierTurns = 0
   }
   const showEarlierTurns = React.useCallback(() => {
+    // Pull in any earlier turns the bounded initial hydration left on disk
+    // (no-op once fully hydrated), then reveal more of the mounted window.
+    session.expandHydration?.()
     setRevealedEarlierTurnsState((state) => ({
       conversationId: activeConversationId,
       value: (state.conversationId === activeConversationId ? state.value : 0) +
         FOREGROUND_CHAT_SHOW_EARLIER_BATCH_TURNS,
     }))
-  }, [activeConversationId])
+  }, [activeConversationId, session.expandHydration])
   const focusChatInput = React.useCallback(() => {
     const focusInput = () => {
       const editor = editorRef.current as BrowserShellRichEditorHandle | null
