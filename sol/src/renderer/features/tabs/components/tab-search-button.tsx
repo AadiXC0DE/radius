@@ -2,21 +2,24 @@ import * as React from 'react'
 import { ChevronDown } from 'lucide-react'
 
 import Tooltip from '@renderer/components/native-tooltip'
-import {
-  ensureFaviconDataUri,
-  getCachedFaviconDataUri,
-} from '@renderer/shared/lib/favicon-cache'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
-import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
-import type {
-  TabSearchPopoverEntry,
-  TabSearchPopoverPlacement,
-} from '@shared/tab-search/contracts'
+import type { BrowserShellRecentlyClosedEntryType } from '@shared/tabs/recently-closed'
+import type { TabSearchPopoverPlacement } from '@shared/tab-search/contracts'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
+import {
+  applyTabSearchPopoverResponse,
+  buildTabSearchPopoverEntries,
+  loadTabSearchRecentlyClosedEntries,
+  prefetchTabSearchFavicons,
+} from '@renderer/features/tabs/lib/tab-search-menu'
 
 interface TabSearchButtonProps {
   tabs: BrowserTab[]
   activeTabId: number | null
+  onAddTab: (url?: string) => void | Promise<unknown>
+  onRestoreRecentlyClosedEntry?: (
+    target: { id: string; type?: BrowserShellRecentlyClosedEntryType },
+  ) => void | Promise<unknown>
   onSelectTab: (tabId: number) => void | Promise<void>
   /**
    * Where the native popover should appear relative to the chevron.
@@ -48,24 +51,11 @@ function generatePromptId(): string {
   return `tab-search:${Math.random().toString(36).slice(2)}-${Date.now()}`
 }
 
-function buildEntries(
-  tabs: BrowserTab[],
-  activeTabId: number | null,
-): TabSearchPopoverEntry[] {
-  return tabs.map((tab) => ({
-    tabId: tab.tabId,
-    title: getBrowserTabChromeTitle(tab),
-    url: tab.url || '',
-    faviconDataUri: getCachedFaviconDataUri(tab.favicons[0]) ?? null,
-    active: tab.tabId === activeTabId,
-  }))
-}
-
 // Pinned to the right edge of the tabs bar. Click → opens a real
 // macOS NSPopover hosted by the main process (see
-// browser-shell/native/macos-tab-search-popover) showing a search
-// field plus the window's open tabs. Selection routes back through
-// the `onSelectTab` callback.
+// browser-shell/native/macos-tab-search-popover) showing open tabs,
+// recently closed entries, and browser footer actions. Selection
+// routes back through the supplied tab action callbacks.
 //
 // We resolve all favicons to data: URIs before passing to the native
 // side so the NSImageView can decode them locally — http(s) URLs would
@@ -73,6 +63,8 @@ function buildEntries(
 export default function TabSearchButton({
   tabs,
   activeTabId,
+  onAddTab,
+  onRestoreRecentlyClosedEntry,
   onSelectTab,
   onPopoverPreviewTab,
   placement = 'below',
@@ -86,6 +78,10 @@ export default function TabSearchButton({
   tabsRef.current = tabs
   const activeIdRef = React.useRef(activeTabId)
   activeIdRef.current = activeTabId
+  const addTabRef = React.useRef(onAddTab)
+  addTabRef.current = onAddTab
+  const restoreRecentlyClosedEntryRef = React.useRef(onRestoreRecentlyClosedEntry)
+  restoreRecentlyClosedEntryRef.current = onRestoreRecentlyClosedEntry
   const previewRef = React.useRef(onPopoverPreviewTab)
   previewRef.current = onPopoverPreviewTab
 
@@ -111,9 +107,8 @@ export default function TabSearchButton({
     // Pre-resolve favicons to data: URIs so the native popover can render
     // without doing its own network I/O. Best-effort — entries without a
     // resolved icon fall back to the SF Symbol "globe" glyph in the .mm.
-    await Promise.all(
-      tabsRef.current.map((tab) => ensureFaviconDataUri(tab.favicons[0])),
-    )
+    await prefetchTabSearchFavicons(tabsRef.current)
+    const recentlyClosedEntries = await loadTabSearchRecentlyClosedEntries()
 
     const rect = node.getBoundingClientRect()
     const promptId = generatePromptId()
@@ -128,12 +123,15 @@ export default function TabSearchButton({
           width: rect.width,
           height: rect.height,
         },
-        tabs: buildEntries(tabsRef.current, activeIdRef.current),
+        tabs: buildTabSearchPopoverEntries(tabsRef.current, activeIdRef.current),
+        recentlyClosedEntries,
         placement,
       })
-      if (result.action === 'select' && typeof result.tabId === 'number') {
-        await onSelectTab(result.tabId)
-      }
+      await applyTabSearchPopoverResponse(result, {
+        addTab: addTabRef.current,
+        restoreRecentlyClosedEntry: restoreRecentlyClosedEntryRef.current,
+        selectTab: onSelectTab,
+      })
     } catch (error) {
       console.error('[browser-shell] tab-search popover failed', error)
     } finally {

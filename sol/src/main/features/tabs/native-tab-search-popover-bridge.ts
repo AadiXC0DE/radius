@@ -28,6 +28,17 @@ export type TabSearchPopoverEntry = {
   active?: boolean
 }
 
+export type TabSearchRecentlyClosedEntryType = 'tab' | 'tabGroup' | 'window'
+
+export type TabSearchRecentlyClosedEntry = {
+  id: string
+  type: TabSearchRecentlyClosedEntryType
+  title: string
+  url?: string
+  faviconDataUri?: string | null
+  tabCount?: number
+}
+
 /**
  * `below` (default) → popover hangs down from the anchor, right edge
  * aligned. `left` → popover sits to the left of the anchor, vertically
@@ -50,6 +61,7 @@ export type TabSearchPopoverPayload = {
   anchorRect: { x: number; y: number; width: number; height: number }
   coordinateSpace?: 'view' | 'screen'
   tabs: TabSearchPopoverEntry[]
+  recentlyClosedEntries?: TabSearchRecentlyClosedEntry[]
   placement?: TabSearchPopoverPlacement
   menuKind?: 'tab-search' | 'split-with-tab'
   sectionTitle?: string
@@ -63,9 +75,20 @@ export type TabSearchPopoverIntent = {
    * - 'cancel'   user pressed Esc: tabId is null.
    * - 'dismiss'  popover closed by outside click / focus loss.
    * - 'new-tab'  user picked the split menu's New Tab row.
+   * - 'restore-recently-closed' user picked a recently closed row.
+   * - 'open-history' / 'open-bookmarks' user picked a footer row.
    */
-  action: 'select' | 'cancel' | 'dismiss' | 'new-tab'
+  action:
+    | 'select'
+    | 'cancel'
+    | 'dismiss'
+    | 'new-tab'
+    | 'restore-recently-closed'
+    | 'open-history'
+    | 'open-bookmarks'
   tabId: number | null
+  recentlyClosedEntryId?: string | null
+  recentlyClosedEntryType?: TabSearchRecentlyClosedEntryType | null
 }
 
 type NativeTabSearchPopoverModule = {
@@ -153,7 +176,10 @@ function parseIntent(json: string): TabSearchPopoverIntent {
       parsed?.action === 'select' ||
       parsed?.action === 'cancel' ||
       parsed?.action === 'dismiss' ||
-      parsed?.action === 'new-tab'
+      parsed?.action === 'new-tab' ||
+      parsed?.action === 'restore-recently-closed' ||
+      parsed?.action === 'open-history' ||
+      parsed?.action === 'open-bookmarks'
         ? parsed.action
         : 'dismiss'
     const rawTabId = parsed?.tabId
@@ -161,7 +187,23 @@ function parseIntent(json: string): TabSearchPopoverIntent {
       typeof rawTabId === 'number' && Number.isFinite(rawTabId)
         ? rawTabId
         : null
-    return { action, tabId }
+    const recentlyClosedEntryType =
+      parsed?.recentlyClosedEntryType === 'tab' ||
+      parsed?.recentlyClosedEntryType === 'tabGroup' ||
+      parsed?.recentlyClosedEntryType === 'window'
+        ? parsed.recentlyClosedEntryType
+        : null
+    const recentlyClosedEntryId =
+      typeof parsed?.recentlyClosedEntryId === 'string' &&
+      parsed.recentlyClosedEntryId.length > 0
+        ? parsed.recentlyClosedEntryId
+        : null
+    return {
+      action,
+      tabId,
+      ...(recentlyClosedEntryId ? { recentlyClosedEntryId } : {}),
+      ...(recentlyClosedEntryType ? { recentlyClosedEntryType } : {}),
+    }
   } catch (error) {
     console.error(
       '[browser-shell] tab-search popover intent parse failed',

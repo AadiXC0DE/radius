@@ -1203,6 +1203,7 @@ export const TabsBar = memo(function TabsBar() {
     setTabTitleOverride,
     renameTabGroup,
     reload,
+    restoreRecentlyClosedEntry,
     restoreLastRecentlyClosedEntry,
     toggleTabGroupCollapsed,
     setTabGroupPinned,
@@ -5171,6 +5172,8 @@ export const TabsBar = memo(function TabsBar() {
           <TabSearchButton
             tabs={tabs}
             activeTabId={activeTabId}
+            onAddTab={addTab}
+            onRestoreRecentlyClosedEntry={restoreRecentlyClosedEntry}
             onSelectTab={setActiveTab}
             onPopoverPreviewTab={setPopoverPreviewTabId}
           />

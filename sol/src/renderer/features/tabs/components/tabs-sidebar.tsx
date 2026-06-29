@@ -658,6 +658,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     setTabTitleOverride,
     renameTabGroup,
     reload,
+    restoreRecentlyClosedEntry,
     restoreLastRecentlyClosedEntry,
     toggleTabGroupCollapsed,
     setTabGroupPinned,
@@ -2885,7 +2886,9 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       <TabsSidebarHeader
         activeTabId={activeTabId}
         collapsed={collapsed}
+        onAddTab={addTab}
         onPopoverPreviewTab={setPopoverPreviewTabId}
+        onRestoreRecentlyClosedEntry={restoreRecentlyClosedEntry}
         onSelectTab={setActiveTab}
         sidebarWidth={sidebarWidth}
         tabs={tabs}
