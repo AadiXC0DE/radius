@@ -132,10 +132,10 @@ test('fullscreen chat does not inherit the newtab bookmarks bar', () => {
   assert.match(cellTopBarSource, /const chatAddressBarDisplay = chatChromeState\.addressBarDisplay/)
   assert.match(cellTopBarSource, /const newtab = isNewtabUrl\(cell\.cellUrl\)/)
   assert.match(cellTopBarSource, /const showNewtabBookmarks = newtab && !chatChromeState\.hasMessageActivity/)
-  assert.match(cellTopBarSource, /useBookmarksBarItems\(showNewtabBookmarks \? cell\.webContents : null\)/)
+  assert.match(cellTopBarSource, /useBookmarksBarItems\(shouldShowBookmarkBar \? cell\.webContents : null\)/)
   assert.match(
     cellTopBarSource,
-    /const newtabBookmarkItems = showNewtabBookmarks \? newtabBookmarks\.items : undefined/,
+    /const bookmarkBarItems = shouldShowBookmarkBar \? bookmarksBar\.items : undefined/,
   )
   assert.doesNotMatch(cellTopBarSource, /parseChatPageUrl/)
   assert.doesNotMatch(cellTopBarSource, /conversationHasMessageActivity/)

@@ -3,6 +3,7 @@
 - (void)renderTabsPane:(NSDictionary*)pane {
   NSDictionary* tabs = NativeDictionary(pane[@"tabs"]) ?: @{};
   NSArray<NSDictionary*>* layoutOptions = NativeArray(tabs[@"layoutOptions"]) ?: @[];
+  NSArray* rows = NativeArray(DictionaryValue(pane, @"rows")) ?: @[];
   CGFloat paneWidth = self.paneContainer.bounds.size.width;
   CGFloat sectionLabelWidth = 84.0;
   CGFloat labelGap = 12.0;
@@ -107,5 +108,254 @@
     previewHeight = floor(previewWidth * fallbackAspectRatio);
   }
 
-  [self.paneContainer setFrameSize:NSMakeSize(paneWidth, y + maxOptionHeight + 28.0)];
+  CGFloat contentHeight = y + maxOptionHeight + 28.0;
+
+  if (rows.count > 0) {
+    NSMutableArray<NSDictionary*>* sections = [NSMutableArray array];
+    NSMutableDictionary* currentSection = nil;
+    for (NSDictionary* row in rows) {
+      NSString* kind = NativeString(row[@"kind"], @"info");
+      if ([kind isEqualToString:@"section-header"]) {
+        currentSection = [@{
+          @"title" : NativeString(row[@"label"], @""),
+          @"rows" : [NSMutableArray array],
+        } mutableCopy];
+        [sections addObject:currentSection];
+      } else if (currentSection) {
+        [currentSection[@"rows"] addObject:row];
+      } else {
+        currentSection = [@{
+          @"title" : @"",
+          @"rows" : [NSMutableArray arrayWithObject:row],
+        } mutableCopy];
+        [sections addObject:currentSection];
+      }
+    }
+
+    CGFloat rowsY = y + maxOptionHeight + 8.0;
+    CGFloat cardWidth = MIN(totalWidth, MAX(280.0, paneWidth - 40.0));
+    CGFloat cardX = floor((paneWidth - cardWidth) / 2.0);
+    CGFloat rowHeight = 34.0;
+    CGFloat cardPaddingH = 14.0;
+    CGFloat innerWidth = cardWidth - (cardPaddingH * 2.0);
+
+    for (NSDictionary* section in sections) {
+      NSString* title = NativeString(section[@"title"], @"");
+      NSArray* sectionRows = section[@"rows"];
+      if (sectionRows.count == 0) continue;
+      BOOL hasSectionTitle = title.length > 0;
+      CGFloat rowPaddingH = hasSectionTitle ? cardPaddingH : 0.0;
+      CGFloat rowInnerWidth = cardWidth - (rowPaddingH * 2.0);
+
+      if (hasSectionTitle) {
+        NSTextField* header = [NSTextField labelWithString:title];
+        header.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+        header.textColor = [NSColor secondaryLabelColor];
+        header.frame = NSMakeRect(cardX, rowsY, cardWidth, 16.0);
+        [self.paneContainer addSubview:header];
+        rowsY += 20.0;
+      }
+
+      NSMutableArray<NSNumber*>* rowHeights = [NSMutableArray arrayWithCapacity:sectionRows.count];
+      CGFloat cardHeight = 0.0;
+      for (NSUInteger rowIndex = 0; rowIndex < sectionRows.count; rowIndex++) {
+        NSDictionary* row = sectionRows[rowIndex];
+        NSArray<NSDictionary*>* menuOptions = MenuOptionsForRow(row);
+        CGFloat currentRowHeight = rowHeight;
+        if (!hasSectionTitle && menuOptions.count > 0) {
+          currentRowHeight = MAX(rowHeight, 2.0 + (22.0 * menuOptions.count));
+        }
+        [rowHeights addObject:@(currentRowHeight)];
+        cardHeight += currentRowHeight;
+      }
+
+      NSView* card = [[NSView alloc] initWithFrame:NSMakeRect(cardX, rowsY, cardWidth, cardHeight)];
+      if (hasSectionTitle) {
+        card.wantsLayer = YES;
+        card.layer.backgroundColor = SettingsCardBackgroundColorForView(self.paneContainer).CGColor;
+        card.layer.cornerRadius = 10.0;
+        card.layer.borderColor = SettingsCardBorderColorForView(self.paneContainer).CGColor;
+        card.layer.borderWidth = 1.0;
+      }
+      [self.paneContainer addSubview:card];
+
+      CGFloat rowY = 0.0;
+      for (NSUInteger rowIndex = 0; rowIndex < sectionRows.count; rowIndex++) {
+        NSDictionary* row = sectionRows[rowIndex];
+        CGFloat currentRowHeight = [rowHeights[rowIndex] doubleValue];
+        NSString* kind = NativeString(row[@"kind"], @"info");
+        NSString* label = NativeString(row[@"label"], @"");
+        NSString* value = NativeString(row[@"value"], @"");
+        NSString* buttonLabel = NativeString(row[@"buttonLabel"], @"");
+        id checkboxValue = row[@"checkboxValue"];
+        id toggleValue = row[@"toggleValue"];
+        NSDictionary* actionPayload = ActionPayloadForRow(row);
+        NSArray<NSDictionary*>* menuOptions = MenuOptionsForRow(row);
+
+        if (hasSectionTitle && rowIndex > 0) {
+          NSView* separator = [[NSView alloc] initWithFrame:NSMakeRect(cardPaddingH, rowY, innerWidth, 1.0)];
+          separator.wantsLayer = YES;
+          separator.layer.backgroundColor = SettingsSeparatorColorForView(self.paneContainer, 0.15).CGColor;
+          [card addSubview:separator];
+        }
+
+        CGFloat centerY = rowY + floor((currentRowHeight - 18.0) / 2.0);
+
+        if (!hasSectionTitle && menuOptions.count > 0) {
+          CGFloat previewColumnX = previewStartX - cardX;
+          CGFloat firstPreviewRight = previewColumnX + previewWidth;
+          CGFloat secondPreviewX = firstPreviewRight + previewGap;
+          CGFloat radioLineHeight = 22.0;
+          CGFloat topRadioY = rowY + ((menuOptions.count - 1) * radioLineHeight);
+
+          NSString* labelWithColon = [label hasSuffix:@":"] ? label : [label stringByAppendingString:@":"];
+          NSTextField* labelField = [NSTextField labelWithString:labelWithColon];
+          labelField.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+          labelField.textColor = [NSColor secondaryLabelColor];
+          labelField.alignment = NSTextAlignmentLeft;
+          labelField.lineBreakMode = NSLineBreakByTruncatingTail;
+          labelField.frame =
+            NSMakeRect(rowPaddingH, topRadioY + 2.0, firstPreviewRight - rowPaddingH, 18.0);
+          [card addSubview:labelField];
+
+          CGFloat radioX = secondPreviewX;
+          CGFloat radioWidth = cardWidth - radioX;
+          for (NSUInteger optionIndex = 0; optionIndex < menuOptions.count; optionIndex++) {
+            NSDictionary* option = menuOptions[optionIndex];
+            NSString* optionLabel = NativeString(DictionaryValue(option, @"label"), @"");
+            if (optionLabel.length == 0) continue;
+            NSButton* radio = [NSButton radioButtonWithTitle:optionLabel
+                                                      target:self
+                                                      action:@selector(performNativeRowAction:)];
+            radio.controlSize = NSControlSizeRegular;
+            radio.font = [NSFont systemFontOfSize:13];
+            CGFloat radioY = rowY + ((menuOptions.count - 1 - optionIndex) * radioLineHeight);
+            radio.frame =
+              NSMakeRect(radioX, radioY, radioWidth, radioLineHeight);
+            id selectedValue = DictionaryValue(option, @"selected");
+            radio.state =
+              [selectedValue respondsToSelector:@selector(boolValue)] && [selectedValue boolValue]
+                ? NSControlStateValueOn
+                : NSControlStateValueOff;
+            NSDictionary* optionActionPayload = ActionPayloadForRow(option);
+            radio.enabled = optionActionPayload != nil;
+            if (optionActionPayload) {
+              objc_setAssociatedObject(
+                radio,
+                kActionPayloadKey,
+                optionActionPayload,
+                OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            [card addSubview:radio];
+          }
+        } else if (([kind isEqualToString:@"checkbox"] &&
+                    [checkboxValue isKindOfClass:[NSNumber class]]) ||
+                   [toggleValue isKindOfClass:[NSNumber class]]) {
+          BOOL isChecked = [checkboxValue isKindOfClass:[NSNumber class]]
+                             ? [checkboxValue boolValue]
+                             : [toggleValue boolValue];
+          NSTextField* labelField = [self makePrimaryLabel:label];
+          labelField.frame = NSMakeRect(rowPaddingH, centerY, rowInnerWidth - 30.0, 18.0);
+          [card addSubview:labelField];
+
+          NSButton* checkbox = [NSButton checkboxWithTitle:@""
+                                                    target:self
+                                                    action:@selector(performNativeCheckboxAction:)];
+          checkbox.state = isChecked ? NSControlStateValueOn : NSControlStateValueOff;
+          objc_setAssociatedObject(checkbox, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+          checkbox.frame = NSMakeRect(cardWidth - rowPaddingH - 20.0, centerY, 20.0, 18.0);
+          [card addSubview:checkbox];
+        } else {
+          NSTextField* labelField = [self makePrimaryLabel:label];
+          labelField.frame = NSMakeRect(rowPaddingH, centerY, rowInnerWidth * 0.5, 18.0);
+          [card addSubview:labelField];
+
+          CGFloat rightEdge = cardWidth - rowPaddingH;
+
+          if (menuOptions.count > 0) {
+            CGFloat popupWidth = MIN(210.0, MAX(132.0, rowInnerWidth * 0.48));
+            NSPopUpButton* popup =
+              [[NSPopUpButton alloc] initWithFrame:NSMakeRect(rightEdge - popupWidth, centerY - 4.0, popupWidth, 24.0)
+                                         pullsDown:NO];
+            popup.target = self;
+            popup.action = @selector(settingsPopupSelectionChanged:);
+            popup.controlSize = NSControlSizeRegular;
+            popup.font = [NSFont systemFontOfSize:13];
+            popup.imagePosition = NSImageLeft;
+            popup.imageScaling = NSImageScaleProportionallyDown;
+            [popup removeAllItems];
+            popup.menu.autoenablesItems = NO;
+            if ([popup.menu respondsToSelector:@selector(setShowsStateColumn:)]) {
+              [popup.menu setShowsStateColumn:NO];
+            }
+
+            NSInteger selectedIndex = -1;
+            for (NSUInteger optionIndex = 0; optionIndex < menuOptions.count; optionIndex++) {
+              NSDictionary* option = menuOptions[optionIndex];
+              NSString* optionLabel = NativeString(DictionaryValue(option, @"label"), @"");
+              if (optionLabel.length == 0) continue;
+              [popup addItemWithTitle:optionLabel];
+              NSMenuItem* item = popup.lastItem;
+              NSImage* itemImage = [self settingsMenuIconImageForOption:option label:optionLabel];
+              if (itemImage) {
+                item.image = itemImage;
+              }
+              NSDictionary* optionActionPayload = ActionPayloadForRow(option);
+              if (optionActionPayload) {
+                objc_setAssociatedObject(
+                  item,
+                  kActionPayloadKey,
+                  optionActionPayload,
+                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+              }
+              id selectedValue = DictionaryValue(option, @"selected");
+              if (selectedIndex < 0 &&
+                  [selectedValue respondsToSelector:@selector(boolValue)] &&
+                  [selectedValue boolValue]) {
+                selectedIndex = popup.numberOfItems - 1;
+              }
+            }
+
+            if (selectedIndex >= 0) {
+              [popup selectItemAtIndex:selectedIndex];
+            } else if (value.length > 0) {
+              [popup selectItemWithTitle:value];
+            }
+            for (NSMenuItem* item in popup.itemArray) {
+              item.state = NSControlStateValueOff;
+            }
+
+            [card addSubview:popup];
+            rightEdge = rightEdge - popupWidth - 8.0;
+          }
+
+          if (buttonLabel.length > 0) {
+            NSButton* btn = [self makeButton:buttonLabel action:@selector(performNativeRowAction:)];
+            objc_setAssociatedObject(btn, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            CGFloat btnWidth = MAX(80.0, btn.frame.size.width + 12.0);
+            btn.frame = NSMakeRect(rightEdge - btnWidth, centerY - 3.0, btnWidth, 24.0);
+            [card addSubview:btn];
+            rightEdge = rightEdge - btnWidth - 8.0;
+          }
+
+          if (value.length > 0 && menuOptions.count == 0) {
+            NSTextField* valueField = [self makeSecondaryLabel:value];
+            valueField.alignment = NSTextAlignmentRight;
+            valueField.lineBreakMode = NSLineBreakByTruncatingTail;
+            CGFloat valueX = rowPaddingH + rowInnerWidth * 0.5 + 8.0;
+            valueField.frame = NSMakeRect(valueX, centerY, rightEdge - valueX, 18.0);
+            [card addSubview:valueField];
+          }
+        }
+
+        rowY += currentRowHeight;
+      }
+
+      rowsY += cardHeight + 12.0;
+    }
+
+    contentHeight = MAX(contentHeight, rowsY + 16.0);
+  }
+
+  [self.paneContainer setFrameSize:NSMakeSize(paneWidth, contentHeight)];
 }

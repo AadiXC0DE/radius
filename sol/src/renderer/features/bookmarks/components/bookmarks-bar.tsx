@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { ChevronsRight, Globe2 } from 'lucide-react'
 import type { BookmarkContextMenuAction, BookmarkOverflowMenuItem } from '@shared/bookmarks/contracts'
+import type { BookmarkBarVisibilityPreference } from '@shared/settings/contracts'
 import {
   ensureFaviconDataUri,
   ensureSavedPageFaviconDataUri,
@@ -21,6 +22,7 @@ interface BookmarksBarProps {
   onOpenUrl: (url: string) => void
   host?: unknown
   faviconSource?: FaviconWebContentsSource | null
+  visibility: BookmarkBarVisibilityPreference
 }
 
 const BOOKMARK_OVERFLOW_BUTTON_WIDTH = 34
@@ -385,6 +387,7 @@ export default function BookmarksBar({
   onOpenUrl,
   host = null,
   faviconSource = null,
+  visibility,
 }: BookmarksBarProps) {
   const { containerRef, measureRefs, visibleCount } = useVisibleBookmarkCount(items)
   const overflowButtonRef = React.useRef<HTMLButtonElement | null>(null)
@@ -515,6 +518,24 @@ export default function BookmarksBar({
     }
   }, [applyContextMenuAction, bookmarksNamespace])
 
+  const handleShowBarContextMenu = React.useCallback(async (event: React.MouseEvent<HTMLElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    try {
+      const result = await window.browserShell.showBookmarkBarContextMenu({
+        screenX: event.screenX,
+        screenY: event.screenY,
+        visibility,
+      })
+      if (!result.visibility || result.visibility === visibility) return
+      await window.browserShell.updateSettingsPreferences({
+        bookmarkBarVisibility: result.visibility,
+      })
+    } catch (error) {
+      console.error('[browser-shell] bookmark bar context menu failed', error)
+    }
+  }, [visibility])
+
   const handleToggleOverflowMenu = React.useCallback(() => {
     if (overflowItems.length === 0) return
     if (!nativeOverflowMenu) {
@@ -581,6 +602,7 @@ export default function BookmarksBar({
     <div
       className="browser-bookmarks-bar"
       aria-label="Bookmarks"
+      onContextMenu={handleShowBarContextMenu}
     >
       <div
         className="browser-bookmarks-bar__track"
