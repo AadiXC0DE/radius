@@ -20,7 +20,7 @@ function base(): ChatPageSnapshot {
       ],
       activeTurnId: null,
       activeTurnIndex: null,
-      agentRuns: [{ id: 'r0', items: [{ text: 'thinking...' }] }],
+      agentRuns: [{ runId: 'r0', key: 'k0', turnIndex: 0, items: [{ text: 'thinking...' }] }],
     },
     surface: {
       project: { projectPath: '/x' },
@@ -88,6 +88,15 @@ test('agent run item growth changes the signature', () => {
   assert.notEqual(sig(base()), sig(b))
 })
 
+test('a same-shape run swap (only runId differs) changes the signature', () => {
+  // AgentRunEntry has no `id` field — only runId/key. The fold must use those
+  // for last-row identity, else a same-shape run swap (identical run count, item
+  // count, and text) would leave lastId empty and dedup-skip the update.
+  const b = base()
+  ;(b.session as any).agentRuns[0].runId = 'r9'
+  assert.notEqual(sig(base()), sig(b))
+})
+
 test('git status / branch changes change the signature', () => {
   const dirty = base()
   ;(dirty.surface as any).git.status = 'dirty'
@@ -148,6 +157,38 @@ test('open browser tab list / current tab / tab navigation change the signature'
   const navigated = base()
   ;(navigated.context as any).openBrowserTabs[0].url = 'https://a/changed'
   assert.notEqual(sig(base()), sig(navigated))
+})
+
+test('tab title change and same-LENGTH navigation change the signature', () => {
+  // Regression guard for the length-only tab fold: the @-mention list renders
+  // tab.title || tab.url, so a title change (length unchanged) or a navigation
+  // to a different url of identical length must NOT dedup-skip.
+  const titled = base()
+  ;(titled.context as any).openBrowserTabs[0].title = 'XX' // was 'T' -> 'XX' (also test plain title change)
+  assert.notEqual(sig(base()), sig(titled), 'tab title change must change the signature')
+
+  const sameLenTitle = base()
+  ;(sameLenTitle.context as any).openBrowserTabs[0].title = 'X' // 'T' -> 'X', same length
+  assert.notEqual(sig(base()), sig(sameLenTitle), 'same-length tab title change must change the signature')
+
+  const sameLenUrl = base()
+  ;(sameLenUrl.context as any).openBrowserTabs[0].url = 'https://b' // 'https://a' -> 'https://b', same length
+  assert.notEqual(sig(base()), sig(sameLenUrl), 'same-length tab navigation must change the signature')
+})
+
+test('two tabs cannot alias by shifting title/url across the join (length-prefixed)', () => {
+  // ['ab'+''] vs ['a'+'b'] across two tabs must not collide.
+  const a = base()
+  ;(a.context as any).openBrowserTabs = [
+    { tabId: 't1', title: 'ab', url: '' },
+    { tabId: 't2', title: '', url: '' },
+  ]
+  const c = base()
+  ;(c.context as any).openBrowserTabs = [
+    { tabId: 't1', title: 'a', url: '' },
+    { tabId: 't2', title: 'b', url: '' },
+  ]
+  assert.notEqual(sig(a), sig(c))
 })
 
 test('conversation label / lastUsedAt change the signature', () => {

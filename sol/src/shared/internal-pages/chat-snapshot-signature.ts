@@ -12,7 +12,13 @@ const SIGNATURE_FIELD_SEPARATOR = '\u0001'
  * ever serializing the payload.
  */
 function foldTextLen(
-  rows: ReadonlyArray<{ id?: unknown; parts?: ReadonlyArray<unknown>; items?: ReadonlyArray<unknown> }>,
+  rows: ReadonlyArray<{
+    id?: unknown
+    runId?: unknown
+    key?: unknown
+    parts?: ReadonlyArray<unknown>
+    items?: ReadonlyArray<unknown>
+  }>,
   childKey: 'parts' | 'items',
 ): string {
   let children = 0
@@ -28,7 +34,11 @@ function foldTextLen(
     }
   }
   const last = rows.length > 0 ? rows[rows.length - 1] : undefined
-  const lastId = typeof last?.id === 'string' ? last.id : ''
+  // ChatMessage rows carry `id`; AgentRunEntry has no `id` (only `runId`/`key`),
+  // so fall back across both — otherwise the last-row identity guard is dead for
+  // agent runs and a same-shape run swap could dedup-skip.
+  const lastIdValue = last?.id ?? last?.runId ?? last?.key
+  const lastId = typeof lastIdValue === 'string' ? lastIdValue : ''
   return `${rows.length}:${lastId}:${children}:${textLen}`
 }
 
@@ -65,7 +75,10 @@ export function computeChatSnapshotSignature(payload: ChatPageSnapshot): string 
     s?.activeTurnIndex ?? '',
     s?.lastTurnEnd ? `${s.lastTurnEnd.ok ? 1 : 0}|${s.lastTurnEnd.message ?? ''}` : '',
     foldTextLen((s?.messages ?? []) as ReadonlyArray<{ id?: unknown; parts?: ReadonlyArray<unknown> }>, 'parts'),
-    foldTextLen((s?.agentRuns ?? []) as ReadonlyArray<{ id?: unknown; items?: ReadonlyArray<unknown> }>, 'items'),
+    foldTextLen(
+      (s?.agentRuns ?? []) as ReadonlyArray<{ runId?: unknown; key?: unknown; items?: ReadonlyArray<unknown> }>,
+      'items',
+    ),
     payload.composer?.draft?.length ?? 0,
     payload.composer?.pendingSeed ? 1 : 0,
     payload.surface?.project?.projectPath ?? '',
@@ -73,11 +86,22 @@ export function computeChatSnapshotSignature(payload: ChatPageSnapshot): string 
     g?.status ?? '',
     Array.isArray(g?.branches) ? g.branches.length : 0,
     payload.context?.identity?.sessionId ?? '',
-    // @-mention tab list: open/close/switch and per-tab navigation all change
-    // what the composer renders, and these vary independently of the transcript.
+    // @-mention tab list (main.tsx renders `tab.title || tab.url`): open/close/
+    // switch and per-tab navigation all change what the composer renders, and
+    // these vary independently of the transcript. Unlike the multi-MB transcript
+    // text, tab titles/urls are SHORT, so fold them in FULL — a title change or a
+    // same-length navigation must still invalidate the signature, and length-only
+    // would dedup-skip those and leave a stale @-mention list. The `len:value`
+    // prefix pins field boundaries so crafted titles/urls cannot alias.
+    // currentBrowserTab is always a member of openBrowserTabs, so its tabId (the
+    // active-selection signal) is all that's needed here; its title/url ride the
+    // list fold below.
     payload.context?.currentBrowserTab?.tabId ?? '',
     (payload.context?.openBrowserTabs ?? [])
-      .map((tab) => `${tab.tabId}~${(tab.url ?? '').length}`)
+      .map(
+        (tab) =>
+          `${tab.tabId}~${(tab.title ?? '').length}:${tab.title ?? ''}~${(tab.url ?? '').length}:${tab.url ?? ''}`,
+      )
       .join(','),
     // Runtime drives the plan/agent, intelligence, speed, execution-mode and
     // permission-mode selectors — each handler patches ONLY its sub-field, so
