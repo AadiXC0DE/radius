@@ -2906,7 +2906,12 @@ function registerSettingsHandlers(): void {
   ipcMain.handle(BROWSER_SHELL_FOCUS_HOST_CHANNEL, (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window || window.isDestroyed()) return false
-    if (!window.isFocused()) window.focus()
+    // Only move focus WITHIN an already-focused window. Never raise Sol over
+    // another app the user is working in: the docked side chat re-requests host
+    // focus whenever its conversation/tab/surface changes, which fires while the
+    // agent drives the page in the background, and `window.focus()` here would
+    // yank OS focus away from whatever the user is typing in.
+    if (!window.isFocused()) return false
     event.sender.focus()
     return true
   })
