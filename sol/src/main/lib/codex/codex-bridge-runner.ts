@@ -466,7 +466,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   const runId = opts.runId ?? `codex-run-${randomUUID()}`
   let authLane: CodexBridgeResolvedAuthLane
   try {
-    authLane = await resolveCodexBridgeAuthLaneForRequest(request)
+    authLane = await resolveCodexBridgeAuthLaneForRequest(request, { cwd })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     sink.authFallback(message)

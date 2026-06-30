@@ -40,7 +40,6 @@
 @property(nonatomic, strong) NSArray<NSDictionary*>* chatProviderTableAgents;
 @property(nonatomic, weak) FlippedView* chatProviderBottomBar;
 @property(nonatomic, weak) FlippedView* chatDetailContainer;
-@property(nonatomic, strong) NSMutableSet<NSString*>* expandedChatProviderModelAgentIds;
 @property(nonatomic, assign) BOOL updatingChatProviderTableSelection;
 @property(nonatomic, copy) NSString* selectedShortcutCommandId;
 @property(nonatomic, copy) NSString* selectedShortcutCategory;
@@ -74,7 +73,8 @@
                                      agentRows:(NSArray<NSDictionary*>*)agentRows;
 - (NSButton*)makePrimaryActionButton:(NSString*)title action:(SEL)action;
 - (void)defaultChatAgentSelectionChanged:(NSPopUpButton*)sender;
-- (void)expandChatProviderModels:(id)sender;
+- (void)saveChatApiKeyFromButton:(NSButton*)sender;
+- (void)saveChatApiKeyFromTextField:(NSTextField*)sender;
 - (void)selectShortcutCommandFromButton:(id)sender;
 - (NSArray<NSDictionary*>*)visibleShortcutCommandsForPane:(NSDictionary*)pane;
 - (void)focusShortcutListAfterRebuild;
@@ -130,9 +130,8 @@
   }
 
   self.toolbarItemIdentifiers = [NSMutableArray array];
-  self.chatAgentOrder = @[ @"openai-codex", @"anthropic", @"github-copilot" ];
+  self.chatAgentOrder = @[ @"codex" ];
   self.chatAgentRowViews = [NSMutableDictionary dictionary];
-  self.expandedChatProviderModelAgentIds = [NSMutableSet set];
   self.selectedShortcutCategory = @"all";
   self.shortcutSearchQuery = @"";
 

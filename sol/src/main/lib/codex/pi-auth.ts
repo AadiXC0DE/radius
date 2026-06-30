@@ -111,7 +111,7 @@ export function registerCodexBridgePiAuthHandlers(
       forceRefresh: true,
     })
     if (!tokens) {
-      throw new Error('Sol could not refresh the connected Codex account. Reconnect Codex in Settings > Providers.')
+      throw new Error('Sol could not refresh the connected Codex account. Reconnect Codex in Settings > Agents.')
     }
     return tokens
   })
@@ -139,7 +139,7 @@ export async function loginCodexAppServerWithPiAuth(
   if (!tokens) {
     return {
       ok: false,
-      message: 'Connect a Codex account in Settings > Providers before starting Codex Bridge.',
+      message: 'Connect a Codex account in Settings > Agents before starting Codex Bridge.',
     }
   }
 

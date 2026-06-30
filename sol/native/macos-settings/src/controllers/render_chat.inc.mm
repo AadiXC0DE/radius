@@ -7,10 +7,9 @@ static const void* kChatDisconnectPayloadKey = &kChatDisconnectPayloadKey;
 static const void* kChatMenuActionLabelKey = &kChatMenuActionLabelKey;
 static const void* kChatSecondaryPayloadKey = &kChatSecondaryPayloadKey;
 static const void* kChatSecondaryActionLabelKey = &kChatSecondaryActionLabelKey;
-static const void* kChatExpandedModelsAgentIdKey = &kChatExpandedModelsAgentIdKey;
+static const void* kChatApiKeyFieldKey = &kChatApiKeyFieldKey;
 static NSString* const kChatProviderTableColumnIdentifier = @"provider";
 static NSString* const kChatProviderCellIdentifier = @"ChatProviderCell";
-static const NSUInteger kChatProviderVisibleModelLimit = 3;
 
 static NSString* ChatProviderStatus(NSDictionary* agent) {
   return NativeString(DictionaryValue(agent, @"connectionStatus"), @"disconnected");
@@ -124,17 +123,6 @@ static BOOL ChatProviderButtonDebugLoggingEnabled(void) {
 - (NSDictionary*)disconnectPayloadForAgent:(NSDictionary*)agent {
   id payload = DictionaryValue(agent, @"disconnectActionPayload");
   return [payload isKindOfClass:[NSDictionary class]] ? (NSDictionary*)payload : nil;
-}
-
-- (void)expandChatProviderModels:(id)sender {
-  id associated = objc_getAssociatedObject(sender, kChatExpandedModelsAgentIdKey);
-  NSString* agentId = [associated isKindOfClass:[NSString class]] ? (NSString*)associated : @"";
-  if (agentId.length > 0) {
-    [self.expandedChatProviderModelAgentIds addObject:agentId];
-  }
-
-  NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"chat");
-  [self refreshChatDetailForAgent:[self selectedChatAgentForPane:pane]];
 }
 
 - (void)applyChatButtonStyle:(NSString*)style title:(NSString*)title enabled:(BOOL)enabled toButton:(NSButton*)button {
@@ -519,21 +507,167 @@ static BOOL ChatProviderButtonDebugLoggingEnabled(void) {
   [self refreshChatProviderBottomBarForPane:pane selectedAgent:selectedAgent];
 }
 
+- (CGFloat)addChatAuthLanesSection:(NSArray*)authLanes
+                            startY:(CGFloat)y
+                             width:(CGFloat)width
+                          document:(NSView*)document {
+  if (authLanes.count == 0) return y;
+
+  CGFloat rowWidth = width - 16.0;
+  for (NSUInteger index = 0; index < authLanes.count; index++) {
+    NSDictionary* lane = NativeDictionary(authLanes[index]);
+    if (!lane) continue;
+
+    if (index > 0) {
+      NSView* separator = [[NSView alloc] initWithFrame:NSMakeRect(8, y, rowWidth, 1.0)];
+      separator.wantsLayer = YES;
+      separator.layer.backgroundColor = SettingsSeparatorColorForView(document, 0.18).CGColor;
+      [document addSubview:separator];
+    }
+
+    NSString* label = NativeString(DictionaryValue(lane, @"label"), @"");
+    NSString* description = NativeString(DictionaryValue(lane, @"description"), ChatProviderStatusLabel(lane));
+    NSString* status = ChatProviderStatusLabel(lane);
+    NSString* detailText = description.length > 0 && ![description isEqualToString:status]
+      ? [NSString stringWithFormat:@"%@ · %@", description, status]
+      : status;
+    NSString* buttonLabel = NativeString(DictionaryValue(lane, @"buttonLabel"), @"");
+    NSString* buttonAccessoryLabel = NativeString(DictionaryValue(lane, @"buttonAccessoryLabel"), @"");
+    NSString* apiKeyPlaceholder = NativeString(DictionaryValue(lane, @"apiKeyPlaceholder"), @"API key");
+    NSString* apiKeySaveButtonLabel = NativeString(DictionaryValue(lane, @"apiKeySaveButtonLabel"), @"Save");
+    NSDictionary* actionPayload = ActionPayloadForRow(lane);
+    NSDictionary* buttonAccessoryPayload = NativeDictionary(DictionaryValue(lane, @"buttonAccessoryActionPayload"));
+    NSDictionary* apiKeySavePayload = NativeDictionary(DictionaryValue(lane, @"apiKeySaveActionPayload"));
+    id apiKeyEditableValue = DictionaryValue(lane, @"apiKeyEditable");
+    BOOL apiKeyEditable = [apiKeyEditableValue respondsToSelector:@selector(boolValue)] && [apiKeyEditableValue boolValue] && apiKeySavePayload != nil;
+    id buttonEnabledValue = DictionaryValue(lane, @"buttonEnabled");
+    BOOL buttonEnabled = [buttonEnabledValue respondsToSelector:@selector(boolValue)] ? [buttonEnabledValue boolValue] : YES;
+    NSString* buttonStyle = NativeString(DictionaryValue(lane, @"buttonStyle"), @"secondary");
+    CGFloat buttonWidth = buttonLabel.length > 12 ? 132.0 : 96.0;
+    BOOL hasAccessoryButton = buttonAccessoryLabel.length > 0 && buttonAccessoryPayload;
+    CGFloat accessoryWidth = buttonAccessoryLabel.length > 10 ? 112.0 : 82.0;
+    CGFloat totalButtonWidth = !apiKeyEditable && buttonLabel.length > 0
+      ? buttonWidth + (hasAccessoryButton ? accessoryWidth + 8.0 : 0.0)
+      : 0.0;
+    CGFloat labelWidth = rowWidth - (totalButtonWidth > 0.0 ? totalButtonWidth + 14.0 : 0.0);
+    CGFloat rowHeight = apiKeyEditable ? 126.0 : 56.0;
+
+    NSTextField* labelField = [self makeChatLabel:label
+                                             font:[NSFont systemFontOfSize:12 weight:NSFontWeightSemibold]
+                                            color:[NSColor labelColor]
+                                            frame:NSMakeRect(8, y + 5.0, labelWidth, 16.0)];
+    [document addSubview:labelField];
+
+    NSTextField* detailField = [self makeChatLabel:detailText
+                                              font:[NSFont systemFontOfSize:11]
+                                             color:[NSColor secondaryLabelColor]
+                                             frame:NSMakeRect(8, y + 23.0, labelWidth, apiKeyEditable ? 15.0 : 28.0)];
+    detailField.lineBreakMode = NSLineBreakByWordWrapping;
+    detailField.maximumNumberOfLines = apiKeyEditable ? 1 : 2;
+    detailField.usesSingleLineMode = apiKeyEditable;
+    detailField.cell.wraps = !apiKeyEditable;
+    [document addSubview:detailField];
+
+    if (apiKeyEditable) {
+      CGFloat saveButtonWidth = apiKeySaveButtonLabel.length > 8 ? 88.0 : 70.0;
+      CGFloat nativeButtonVisualRightInset = 5.0;
+      CGFloat textFieldFocusOutset = 4.0;
+      CGFloat fieldX = 8.0 + textFieldFocusOutset;
+      CGFloat fieldWidth = MAX(80.0, rowWidth - nativeButtonVisualRightInset - (textFieldFocusOutset * 2.0));
+      NSSecureTextField* apiKeyField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(fieldX, y + 52.0, fieldWidth, 28.0)];
+      apiKeyField.placeholderString = apiKeyPlaceholder;
+      apiKeyField.font = [NSFont systemFontOfSize:13];
+      apiKeyField.controlSize = NSControlSizeRegular;
+      apiKeyField.bezelStyle = NSTextFieldRoundedBezel;
+      apiKeyField.drawsBackground = YES;
+      apiKeyField.target = self;
+      apiKeyField.action = @selector(saveChatApiKeyFromTextField:);
+      objc_setAssociatedObject(apiKeyField, kActionPayloadKey, apiKeySavePayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [document addSubview:apiKeyField];
+
+      NSButton* saveButton = [NSButton buttonWithTitle:@"" target:self action:nil];
+      saveButton.frame = NSMakeRect(width - saveButtonWidth - 8.0, y + 88.0, saveButtonWidth, 30.0);
+      [self applyChatButtonStyle:@"secondary" title:apiKeySaveButtonLabel enabled:YES toButton:saveButton];
+      saveButton.action = @selector(saveChatApiKeyFromButton:);
+      objc_setAssociatedObject(saveButton, kActionPayloadKey, apiKeySavePayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      objc_setAssociatedObject(saveButton, kChatApiKeyFieldKey, apiKeyField, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [document addSubview:saveButton];
+    } else if (buttonLabel.length > 0 && actionPayload) {
+      NSButton* button = [NSButton buttonWithTitle:@"" target:self action:nil];
+      CGFloat buttonX = width - buttonWidth - 8.0;
+      button.frame = NSMakeRect(buttonX, y + 14.0, buttonWidth, 28.0);
+      [self applyChatButtonStyle:buttonStyle title:buttonLabel enabled:buttonEnabled toButton:button];
+      objc_setAssociatedObject(button, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+      [document addSubview:button];
+
+      if (hasAccessoryButton) {
+        NSButton* accessoryButton = [NSButton buttonWithTitle:@"" target:self action:nil];
+        accessoryButton.frame = NSMakeRect(buttonX - accessoryWidth - 8.0, y + 14.0, accessoryWidth, 28.0);
+        [self applyChatButtonStyle:@"secondary" title:buttonAccessoryLabel enabled:YES toButton:accessoryButton];
+        objc_setAssociatedObject(accessoryButton, kActionPayloadKey, buttonAccessoryPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [document addSubview:accessoryButton];
+      }
+    }
+
+    y += rowHeight;
+  }
+
+  return y + 8.0;
+}
+
+- (BOOL)chatAdvancedSetupHasAction:(NSDictionary*)advancedSetup {
+  if (!advancedSetup) return NO;
+  NSString* buttonLabel = NativeString(DictionaryValue(advancedSetup, @"buttonLabel"), @"");
+  NSDictionary* actionPayload = ActionPayloadForRow(advancedSetup);
+  return buttonLabel.length > 0 && actionPayload != nil;
+}
+
+- (void)addChatAdvancedSetupFooter:(NSDictionary*)advancedSetup
+                              frame:(NSRect)frame
+                          container:(NSView*)container {
+  if (![self chatAdvancedSetupHasAction:advancedSetup]) return;
+
+  NSString* label = NativeString(DictionaryValue(advancedSetup, @"label"), @"Advanced setup");
+  NSString* buttonLabel = NativeString(DictionaryValue(advancedSetup, @"buttonLabel"), @"");
+  NSDictionary* actionPayload = ActionPayloadForRow(advancedSetup);
+  CGFloat buttonWidth = buttonLabel.length > 12 ? 132.0 : 104.0;
+  CGFloat nativeButtonVisualRightInset = 5.0;
+  CGFloat controlVisualRightX = frame.size.width - 8.0 - nativeButtonVisualRightInset;
+  CGFloat labelWidth = MIN(MAX(buttonWidth, 140.0), MAX(0.0, frame.size.width - 16.0));
+  CGFloat buttonX = frame.size.width - buttonWidth - 8.0;
+  CGFloat buttonY = MAX(8.0, frame.size.height - 38.0);
+  CGFloat labelX = controlVisualRightX - labelWidth;
+  CGFloat labelY = MAX(8.0, buttonY - 30.0);
+
+  NSTextField* labelField = [self makeChatLabel:label
+                                           font:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold]
+                                          color:[NSColor labelColor]
+                                          frame:NSMakeRect(labelX, labelY, labelWidth, 18.0)];
+  labelField.alignment = NSTextAlignmentRight;
+  [container addSubview:labelField];
+
+  NSButton* button = [NSButton buttonWithTitle:@"" target:self action:nil];
+  button.frame = NSMakeRect(buttonX, buttonY, buttonWidth, 28.0);
+  [self applyChatButtonStyle:@"secondary" title:buttonLabel enabled:YES toButton:button];
+  objc_setAssociatedObject(button, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  [container addSubview:button];
+}
+
 - (void)addChatDetailForAgent:(NSDictionary*)agent
                       atFrame:(NSRect)frame
                     container:(NSView*)container {
   if (!agent) return;
 
-  NSString* agentId = NativeString(DictionaryValue(agent, @"id"), @"");
-  NSString* overview = NativeString(DictionaryValue(agent, @"overview"), @"Connect this provider to use it for chat inference.");
-  NSArray* models = NativeArray(DictionaryValue(agent, @"models")) ?: @[];
+  NSArray* authLanes = NativeArray(DictionaryValue(agent, @"authLanes")) ?: @[];
+  NSDictionary* advancedSetup = NativeDictionary(DictionaryValue(agent, @"advancedSetup"));
 
   FlippedView* detail = [[FlippedView alloc] initWithFrame:frame];
   detail.wantsLayer = YES;
   detail.layer.backgroundColor = NSColor.clearColor.CGColor;
   [container addSubview:detail];
 
-  CGFloat detailFooterHeight = 46.0;
+  BOOL hasAdvancedSetupFooter = [self chatAdvancedSetupHasAction:advancedSetup];
+  CGFloat detailFooterHeight = hasAdvancedSetupFooter ? 84.0 : 0.0;
   CGFloat detailScrollHeight = MAX(0.0, frame.size.height - detailFooterHeight);
   NSScrollView* detailScrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, detailScrollHeight)];
   detailScrollView.borderType = NSNoBorder;
@@ -549,147 +683,15 @@ static BOOL ChatProviderButtonDebugLoggingEnabled(void) {
   detailScrollView.documentView = detailDocument;
   [detail addSubview:detailScrollView];
 
-  FlippedView* detailFooter = [[FlippedView alloc] initWithFrame:NSMakeRect(0, detailScrollHeight, frame.size.width, detailFooterHeight)];
-  detailFooter.wantsLayer = YES;
-  detailFooter.layer.backgroundColor = NSColor.clearColor.CGColor;
-  [detail addSubview:detailFooter];
-
-  NSString* buttonLabel = NativeString(DictionaryValue(agent, @"buttonLabel"), ChatProviderIsConnected(agent) ? @"" : @"Connect");
-  NSString* buttonAccessoryLabel = NativeString(DictionaryValue(agent, @"buttonAccessoryLabel"), @"");
-  NSDictionary* buttonAccessoryPayload = NativeDictionary(DictionaryValue(agent, @"buttonAccessoryActionPayload"));
-  NSDictionary* actionPayload = ActionPayloadForRow(agent);
-  if (ChatProviderIsConnecting(agent)) {
-    if (buttonAccessoryLabel.length == 0) {
-      buttonAccessoryLabel = @"Cancel";
-    }
-    if (!buttonAccessoryPayload) {
-      NSString* cancelAgentId = ChatProviderPreferenceValue(agent);
-      if (cancelAgentId.length > 0) {
-        buttonAccessoryPayload = @{
-          @"type" : @"cancel-agent",
-          @"agent" : cancelAgentId,
-        };
-      }
-    }
-  }
-  NSString* buttonStyle = NativeString(DictionaryValue(agent, @"buttonStyle"), ChatProviderIsConnected(agent) ? @"menu" : @"primary");
-  id buttonEnabledValue = DictionaryValue(agent, @"buttonEnabled");
-  BOOL buttonEnabled = [buttonEnabledValue respondsToSelector:@selector(boolValue)] ? [buttonEnabledValue boolValue] : YES;
-  if (ChatProviderButtonDebugLoggingEnabled()) {
-    NSLog(@"[macos-settings:provider-buttons] detail agent=%@ label=%@ status=%@ credentialSource=%@ credentialType=%@ buttonLabel=%@ snapshotStyle=%@ enabled=%@ actionType=%@ actionTarget=%@ actionAgent=%@",
-          agentId,
-          NativeString(DictionaryValue(agent, @"label"), @""),
-          ChatProviderStatus(agent),
-          NativeString(DictionaryValue(agent, @"credentialSource"), @""),
-          NativeString(DictionaryValue(agent, @"credentialType"), @""),
-          buttonLabel,
-          buttonStyle,
-          buttonEnabled ? @"yes" : @"no",
-          NativeString(DictionaryValue(actionPayload, @"type"), @""),
-          NativeString(DictionaryValue(actionPayload, @"target"), @""),
-          NativeString(DictionaryValue(actionPayload, @"agent"), @""));
-  }
-  NSButton* actionButton = [NSButton buttonWithTitle:@"" target:self action:nil];
-  CGFloat actionWidth = buttonLabel.length > 12 ? 136.0 : ([buttonLabel isEqualToString:@"Disconnect"] ? 112.0 : 96.0);
-  CGFloat actionX = frame.size.width - actionWidth - 8.0;
-  actionButton.frame = NSMakeRect(actionX, 8.0, actionWidth, 30);
-  [self applyChatButtonStyle:buttonStyle title:buttonLabel enabled:buttonEnabled toButton:actionButton];
-  objc_setAssociatedObject(actionButton, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  [detailFooter addSubview:actionButton];
-
-  if (buttonAccessoryLabel.length > 0 && buttonAccessoryPayload) {
-    CGFloat accessoryWidth = buttonAccessoryLabel.length > 10 ? 112.0 : 82.0;
-    CGFloat accessoryX = actionX - accessoryWidth - 8.0;
-    if (accessoryX >= 8.0) {
-      NSButton* accessoryButton = [NSButton buttonWithTitle:@"" target:self action:nil];
-      accessoryButton.frame = NSMakeRect(accessoryX, 8.0, accessoryWidth, 30.0);
-      [self applyChatButtonStyle:@"secondary" title:buttonAccessoryLabel enabled:YES toButton:accessoryButton];
-      objc_setAssociatedObject(accessoryButton, kActionPayloadKey, buttonAccessoryPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-      [detailFooter addSubview:accessoryButton];
-    }
-  }
-
   CGFloat y = 8.0;
-  [detailDocument addSubview:[self makeChatLabel:@"Overview"
-                                           font:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold]
-                                          color:[NSColor labelColor]
-                                          frame:NSMakeRect(8, y, frame.size.width - 16, 18)]];
-  y += 26.0;
-  NSFont* overviewFont = [NSFont systemFontOfSize:12];
-  CGFloat overviewWidth = frame.size.width - 16;
-  NSRect overviewBounds = [overview boundingRectWithSize:NSMakeSize(overviewWidth, CGFLOAT_MAX)
-                                                 options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
-                                              attributes:@{ NSFontAttributeName : overviewFont }];
-  CGFloat overviewHeight = MAX(36.0, ceil(overviewBounds.size.height));
-  NSTextField* overviewLabel = [self makeChatLabel:overview
-                                             font:overviewFont
-                                            color:[NSColor secondaryLabelColor]
-                                            frame:NSMakeRect(8, y, overviewWidth, overviewHeight)];
-  overviewLabel.lineBreakMode = NSLineBreakByWordWrapping;
-  overviewLabel.maximumNumberOfLines = 0;
-  overviewLabel.usesSingleLineMode = NO;
-  overviewLabel.cell.wraps = YES;
-  [detailDocument addSubview:overviewLabel];
-  y += overviewHeight + 18.0;
+  y = [self addChatAuthLanesSection:authLanes
+                             startY:y
+                              width:frame.size.width
+                           document:detailDocument];
 
-  [detailDocument addSubview:[self makeChatLabel:@"Models available"
-                                           font:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold]
-                                          color:[NSColor labelColor]
-                                          frame:NSMakeRect(8, y, frame.size.width - 16, 18)]];
-  y += 28.0;
-
-  CGFloat modelRowHeight = 24.0;
-  CGFloat modelRowWidth = frame.size.width - 16.0;
-
-  NSMutableArray<NSString*>* modelLabels = [NSMutableArray array];
-  for (id modelValue in models) {
-    NSString* model = NativeString(modelValue, @"");
-    if (model.length == 0) continue;
-    [modelLabels addObject:model];
-  }
-
-  BOOL expandedModelList = agentId.length > 0 && [self.expandedChatProviderModelAgentIds containsObject:agentId];
-  NSUInteger visibleModelCount = expandedModelList ? modelLabels.count : MIN(modelLabels.count, kChatProviderVisibleModelLimit);
-  CGFloat modelY = y;
-
-  for (NSUInteger visibleModelIndex = 0; visibleModelIndex < visibleModelCount; visibleModelIndex++) {
-    NSString* model = modelLabels[visibleModelIndex];
-
-    if (visibleModelIndex > 0) {
-      NSView* separator = [[NSView alloc] initWithFrame:NSMakeRect(8, modelY, modelRowWidth, 1.0)];
-      separator.wantsLayer = YES;
-      separator.layer.backgroundColor = SettingsSeparatorColorForView(detailDocument, 0.18).CGColor;
-      [detailDocument addSubview:separator];
-    }
-
-    NSTextField* modelLabel = [self makeChatLabel:model
-                                             font:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium]
-                                            color:[NSColor secondaryLabelColor]
-                                            frame:NSMakeRect(8, modelY + 5.0, modelRowWidth, 16.0)];
-    [detailDocument addSubview:modelLabel];
-
-    modelY += modelRowHeight;
-  }
-
-  y = modelY;
-
-  if (!expandedModelList && modelLabels.count > kChatProviderVisibleModelLimit) {
-    NSView* separator = [[NSView alloc] initWithFrame:NSMakeRect(8, y, modelRowWidth, 1.0)];
-    separator.wantsLayer = YES;
-    separator.layer.backgroundColor = SettingsSeparatorColorForView(detailDocument, 0.18).CGColor;
-    [detailDocument addSubview:separator];
-
-    UnderlinedHoverButton* seeMoreButton = [[UnderlinedHoverButton alloc] initWithFrame:NSMakeRect(10.0, y + 2.0, modelRowWidth - 2.0, 20.0)];
-    seeMoreButton.displayTitle = @"See more";
-    seeMoreButton.displayColor = [NSColor secondaryLabelColor];
-    seeMoreButton.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
-    seeMoreButton.target = self;
-    seeMoreButton.action = @selector(expandChatProviderModels:);
-    objc_setAssociatedObject(seeMoreButton, kChatExpandedModelsAgentIdKey, agentId, OBJC_ASSOCIATION_COPY_NONATOMIC);
-    [detailDocument addSubview:seeMoreButton];
-
-    y += modelRowHeight;
-  }
+  [self addChatAdvancedSetupFooter:advancedSetup
+                              frame:frame
+                          container:detail];
 
   [detailDocument setFrameSize:NSMakeSize(frame.size.width, MAX(detailScrollHeight, y + 8.0))];
 }

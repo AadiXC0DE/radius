@@ -48,16 +48,11 @@ import {
 } from '../../src/main/lib/codex/pi-auth.ts'
 import { runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import {
-  CODEX_BRIDGE_PRIORITY_SERVICE_TIER,
+  CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
-  codexBridgeRuntimeModelId,
-  codexCredentialSourceFromRuntimeModel,
   codexModelFromRuntimeModel,
   parseCodexBridgeRuntimeModel,
 } from '../../src/shared/codex/codex-bridge-runtime.ts'
-import {
-  PI_OPENAI_API_PROVIDER_ID,
-} from '../../src/shared/pi/inference-providers.ts'
 import type { ToolDefinition } from '../../src/main/lib/pi/runtime-extension/types.ts'
 
 const OPENAI_CODEX_AUTH_CLAIM = 'https://api.openai.com/auth'
@@ -761,24 +756,17 @@ test('codex bridge thread store persists conversation to Codex thread mapping', 
   }
 })
 
-test('codex bridge runtime model keeps Codex default canonical', () => {
+test('codex bridge runtime model keeps Codex config canonical', () => {
   assert.equal(codexModelFromRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID), undefined)
-  assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.1-codex'), 'gpt-5.1-codex')
-  assert.equal(codexModelFromRuntimeModel('gpt-5.1-codex'), 'gpt-5.1-codex')
-  assert.equal(
-    codexBridgeRuntimeModelId(PI_OPENAI_API_PROVIDER_ID, 'gpt-5.5'),
-    'codex-bridge/openai/gpt-5.5',
-  )
-  assert.equal(codexModelFromRuntimeModel('codex-bridge/openai/gpt-5.5'), 'gpt-5.5')
-  assert.equal(codexCredentialSourceFromRuntimeModel('codex-bridge/openai/gpt-5.5'), PI_OPENAI_API_PROVIDER_ID)
+  assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.1-codex'), undefined)
+  assert.equal(codexModelFromRuntimeModel('gpt-5.1-codex'), undefined)
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/openai/gpt-5.5'), {
-    credentialSource: PI_OPENAI_API_PROVIDER_ID,
-    modelId: 'gpt-5.5',
-    runtimeModelId: 'codex-bridge/openai/gpt-5.5',
+    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+    runtimeModelId: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
   })
 })
 
-test('codex runtime extension owns app-server configuration', () => {
+test('codex runtime extension leaves model and provider config to Codex config', () => {
   const config = createCodexRuntimeConfiguration({
     cwd: '/tmp/project',
     request: {
@@ -812,31 +800,30 @@ test('codex runtime extension owns app-server configuration', () => {
     },
   })
 
-  assert.equal(config.thread.model, 'gpt-5.1-codex')
+  assert.equal('model' in config.thread, false)
+  assert.equal('modelProvider' in config.thread, false)
+  assert.equal('config' in config.thread, false)
   assert.equal(config.thread.cwd, '/tmp/project')
   assert.equal(config.thread.approvalPolicy, 'on-request')
   assert.equal(config.thread.approvalsReviewer, 'user')
   assert.equal(config.thread.serviceName, 'Sol Browser')
-  assert.equal(config.turn.effort, 'medium')
+  assert.equal('effort' in config.turn, false)
   assert.match(String(config.thread.developerInstructions), /Sol Browser hosts this Codex app-server session/)
   assert.equal('baseInstructions' in config.thread, false)
   assert.deepEqual(config.thread.runtimeWorkspaceRoots, ['/tmp/project'])
   assert.deepEqual(config.turn.collaborationMode, {
     mode: 'plan',
     settings: {
-      model: 'gpt-5.1-codex',
-      reasoning_effort: 'medium',
       developer_instructions: config.thread.developerInstructions,
     },
   })
 })
 
-test('codex runtime extension maps harness controls to app-server-native settings', () => {
+test('codex runtime extension still maps Sol approval controls', () => {
   const config = createCodexRuntimeConfiguration({
     cwd: '/tmp/project',
     authLane: {
-      credentialSource: PI_OPENAI_API_PROVIDER_ID,
-      modelProvider: 'openai',
+      credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
     },
     request: {
       requestId: 'request-1',
@@ -854,7 +841,7 @@ test('codex runtime extension maps harness controls to app-server-native setting
         runtime: {
           provider: 'codex-bridge',
           model: 'codex-bridge/openai/gpt-5.5',
-          credentialSource: PI_OPENAI_API_PROVIDER_ID,
+          credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
           intelligenceLevel: 'xhigh',
           speed: 'fast',
           agentExecutionMode: 'project',
@@ -870,13 +857,13 @@ test('codex runtime extension maps harness controls to app-server-native setting
     },
   })
 
-  assert.equal(config.thread.model, 'gpt-5.5')
-  assert.equal(config.thread.modelProvider, 'openai')
-  assert.equal(config.thread.serviceTier, CODEX_BRIDGE_PRIORITY_SERVICE_TIER)
+  assert.equal('model' in config.thread, false)
+  assert.equal('modelProvider' in config.thread, false)
+  assert.equal('serviceTier' in config.thread, false)
   assert.equal(config.thread.approvalPolicy, 'never')
-  assert.equal(config.turn.modelProvider, 'openai')
-  assert.equal(config.turn.serviceTier, CODEX_BRIDGE_PRIORITY_SERVICE_TIER)
-  assert.equal(config.turn.effort, 'xhigh')
+  assert.equal('modelProvider' in config.turn, false)
+  assert.equal('serviceTier' in config.turn, false)
+  assert.equal('effort' in config.turn, false)
   assert.equal('collaborationMode' in config.turn, false)
 })
 
@@ -884,19 +871,10 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
   const dir = await mkdtemp(join(tmpdir(), 'sol-codex-turn-config-'))
   const serverPath = join(dir, 'fake-codex-turn-config-server.mjs')
   const capturePath = join(dir, 'requests.jsonl')
-  const piAgentDir = join(dir, 'pi-agent')
+  const codexHome = join(dir, 'codex-home')
   const fileAttachmentPath = join(dir, 'notes.txt')
-  await mkdir(piAgentDir, { recursive: true })
+  await mkdir(codexHome, { recursive: true })
   await writeFile(fileAttachmentPath, 'attachment notes')
-  await writeFile(join(piAgentDir, 'auth.json'), JSON.stringify({
-    'openai-codex': {
-      type: 'oauth',
-      access: fakeCodexJwt('turn-config-account'),
-      refresh: 'refresh-token',
-      expires: Date.now() + 60 * 60 * 1000,
-      accountId: 'turn-config-account',
-    },
-  }))
   await writeFile(serverPath, `
     import { appendFileSync } from 'node:fs'
     import readline from 'node:readline'
@@ -905,6 +883,12 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     const capture = (method, params) => {
       appendFileSync(capturePath, JSON.stringify({ method, params }) + '\\n')
     }
+    capture('env', {
+      CODEX_HOME: process.env.CODEX_HOME ?? null,
+      CODEX_WORKING_DIR: process.env.CODEX_WORKING_DIR ?? null,
+      CODEX_ACCESS_TOKEN: process.env.CODEX_ACCESS_TOKEN ?? null,
+      OPENAI_BASE_URL: process.env.OPENAI_BASE_URL ?? null
+    })
     const rl = readline.createInterface({ input: process.stdin })
     rl.on('line', (line) => {
       const message = JSON.parse(line)
@@ -913,6 +897,7 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
         return
       }
       if (message.method === 'account/login/start') {
+        capture('account/login/start', message.params)
         process.stdout.write(JSON.stringify({ id: message.id, result: { type: 'chatgptAuthTokens' } }) + '\\n')
         return
       }
@@ -935,11 +920,15 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     import ${JSON.stringify(serverPath)}
   `)
   const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
-  const previousAgentDir = process.env.PI_CODING_AGENT_DIR
+  const previousCodexHome = process.env.CODEX_HOME
+  const previousCodexAccessToken = process.env.CODEX_ACCESS_TOKEN
+  const previousOpenAIBaseUrl = process.env.OPENAI_BASE_URL
   const previousCapturePath = process.env.SOL_CODEX_TEST_CAPTURE_PATH
 
   try {
-    process.env.PI_CODING_AGENT_DIR = piAgentDir
+    process.env.CODEX_HOME = codexHome
+    process.env.CODEX_ACCESS_TOKEN = 'ambient-access-token'
+    process.env.OPENAI_BASE_URL = 'https://ambient.example.test/v1'
     process.env.SOL_CODEX_TEST_CAPTURE_PATH = capturePath
     const endPayloads: unknown[] = []
     await runCodexBridgeChat({
@@ -999,11 +988,20 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
       .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> })
     const threadStart = captured.find((entry) => entry.method === 'thread/start')?.params
     const turnStart = captured.find((entry) => entry.method === 'turn/start')?.params
+    const envCapture = captured.find((entry) => entry.method === 'env')?.params
     assert.ok(threadStart)
     assert.ok(turnStart)
+    assert.deepEqual(captured.filter((entry) => entry.method === 'account/login/start'), [])
+    assert.deepEqual(envCapture, {
+      CODEX_HOME: codexHome,
+      CODEX_WORKING_DIR: dir,
+      CODEX_ACCESS_TOKEN: null,
+      OPENAI_BASE_URL: null,
+    })
     assert.match(String(threadStart.developerInstructions), /Sol Browser hosts this Codex app-server session/)
     assert.equal('baseInstructions' in threadStart, false)
-    assert.equal(threadStart.model, 'gpt-5.1-codex')
+    assert.equal('model' in threadStart, false)
+    assert.equal('modelProvider' in threadStart, false)
     assert.equal(threadStart.approvalPolicy, 'on-request')
 
     assert.deepEqual(turnStart.input, [
@@ -1015,8 +1013,12 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     assert.equal(JSON.stringify(turnStart.input).includes('[User Request]'), false)
   } finally {
     restoreResourcesPath()
-    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR
-    else process.env.PI_CODING_AGENT_DIR = previousAgentDir
+    if (previousCodexHome === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = previousCodexHome
+    if (previousCodexAccessToken === undefined) delete process.env.CODEX_ACCESS_TOKEN
+    else process.env.CODEX_ACCESS_TOKEN = previousCodexAccessToken
+    if (previousOpenAIBaseUrl === undefined) delete process.env.OPENAI_BASE_URL
+    else process.env.OPENAI_BASE_URL = previousOpenAIBaseUrl
     if (previousCapturePath === undefined) delete process.env.SOL_CODEX_TEST_CAPTURE_PATH
     else process.env.SOL_CODEX_TEST_CAPTURE_PATH = previousCapturePath
     await rm(dir, { recursive: true, force: true })

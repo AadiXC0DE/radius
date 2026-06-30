@@ -69,8 +69,37 @@ export type NativeSettingsFieldSnapshot = {
   actionPayload?: NativeSettingsAction
 }
 
-export type NativeSettingsChatAgentId = PiInferenceProviderId | PiCustomProviderRowId | 'anthropic-api-key'
+export type NativeSettingsChatAgentId = PiInferenceProviderId | PiCustomProviderRowId | 'anthropic-api-key' | (string & {})
 export type NativeSettingsChatAgentLogo = PiInferenceProviderLogo
+
+export type NativeSettingsChatAuthLaneSnapshot = {
+  id: string
+  label: string
+  logo?: NativeSettingsChatAgentLogo
+  description?: string
+  apiKeyEditable?: boolean
+  apiKeyPlaceholder?: string
+  apiKeySaveButtonLabel?: string
+  apiKeySaveActionPayload?: { type: 'save-agent-api-key'; agent: PiInferenceProviderId }
+  credentialSource?: BrowserShellAgentCredentialSource
+  credentialType?: BrowserShellAgentCredentialType
+  connectionStatus?: 'connected' | 'connecting' | 'disconnected'
+  menuActionLabel?: string
+  buttonLabel?: string
+  buttonAccessoryLabel?: string
+  buttonStyle?: 'primary' | 'secondary' | 'menu'
+  buttonEnabled?: boolean
+  actionPayload?: NativeSettingsAction
+  buttonAccessoryActionPayload?: NativeSettingsAction
+  disconnectActionPayload?: NativeSettingsAction
+}
+
+export type NativeSettingsChatAdvancedSetupSnapshot = {
+  label: string
+  description?: string
+  buttonLabel: string
+  actionPayload: NativeSettingsAction
+}
 
 export type NativeSettingsChatAgentSnapshot = {
   id: NativeSettingsChatAgentId
@@ -78,13 +107,18 @@ export type NativeSettingsChatAgentSnapshot = {
   logo: NativeSettingsChatAgentLogo
   description?: string
   overview?: string
+  runtimeLabel?: string
   models?: string[]
+  settingsItems?: string[]
+  capabilities?: string[]
+  authLanes?: NativeSettingsChatAuthLaneSnapshot[]
+  advancedSetup?: NativeSettingsChatAdvancedSetupSnapshot
   setupItems?: string[]
   authKind?: PiInferenceProviderAuthKind
   credentialSource?: BrowserShellAgentCredentialSource
   credentialType?: BrowserShellAgentCredentialType
   connectionStatus?: 'connected' | 'connecting' | 'disconnected'
-  preferenceValue?: PiInferenceProviderId
+  preferenceValue?: NativeSettingsChatAgentId
   defaultProvider?: boolean
   menuActionLabel?: string
   secondaryActionLabel?: string
@@ -99,7 +133,7 @@ export type NativeSettingsChatAgentSnapshot = {
 }
 
 export type NativeSettingsChatPopupOptionSnapshot = {
-  id: PiInferenceProviderId
+  id: NativeSettingsChatAgentId
   label: string
   logo: NativeSettingsChatAgentLogo
   selected?: boolean
@@ -287,9 +321,18 @@ export type NativeSettingsAction =
       agent: PiInferenceProviderId
     }
   | {
+      type: 'save-agent-api-key'
+      agent: PiInferenceProviderId
+      apiKey: string
+    }
+  | {
       type: 'open-provider-config'
       target: 'auth-file' | 'models-file' | 'agent-directory'
       agent?: PiInferenceProviderId
+    }
+  | {
+      type: 'open-codex-config'
+      target: 'config-file' | 'auth-file' | 'home'
     }
   | {
       type: 'open-provider-setup'

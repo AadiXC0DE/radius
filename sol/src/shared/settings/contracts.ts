@@ -5,6 +5,8 @@ export type {
   NativeSettingsActionResult,
   NativeSettingsChatAgentSnapshot,
   NativeSettingsChatAgentId,
+  NativeSettingsChatAdvancedSetupSnapshot,
+  NativeSettingsChatAuthLaneSnapshot,
   NativeSettingsChatAgentLogo,
   NativeSettingsChatPaneSnapshot,
   NativeSettingsError,

@@ -1,0 +1,25 @@
+schemaVersion = 1
+id = "codex"
+label = "Codex"
+shortLabel = "Codex"
+logo = "codex"
+description = "Bundled Codex app-server harness"
+runtimeProvider = "codex-bridge"
+runtimeLabel = "Bundled Codex app-server"
+overview = "Sol launches the bundled Codex app-server with your Codex CLI config and auth."
+defaultAuthLane = "codex-config"
+advancedSetupLabel = "Codex home"
+advancedSetupFile = "~/.codex"
+advancedSetupTarget = "codex-home"
+models = ["Configured in ~/.codex/config.toml"]
+settings = ["Codex config.toml", "Codex auth.json", "Plan / Agent mode"]
+capabilities = ["Browser tools", "File edits with Sol approvals", "Shell commands with Sol approvals", "Runtime workspace roots", "Native Codex input items"]
+
+[[authLanes]]
+id = "codex-config"
+label = "Use Codex config"
+logo = "codex"
+description = "Uses CODEX_HOME or ~/.codex for config and auth"
+credentialType = "ambient"
+configTarget = "codex-config-file"
+default = true

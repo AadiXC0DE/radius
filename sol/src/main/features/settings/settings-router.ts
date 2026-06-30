@@ -30,6 +30,7 @@ import {
   ensurePiProviderModelsConfig,
   getPiAuthPath,
   getPiModelsPath,
+  savePiProviderApiKey,
 } from '@main/lib/pi/pi-auth'
 import {
   getPiInferenceProviderDefinition,
@@ -45,6 +46,13 @@ import {
   setKeybindingConflictPolicy,
   setKeybindingOverride,
 } from '@main/lib/keybindings/keybindings-store'
+import {
+  ensureUserCodexAuthFile,
+  ensureUserCodexConfigFile,
+  ensureUserCodexHome,
+  getUserCodexAuthPath,
+  getUserCodexConfigPath,
+} from '@main/lib/codex/user-config'
 import { setNativeSettingsUpdatePhase } from './settings-ui-state'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
@@ -251,7 +259,7 @@ function getMacPresenter(): SettingsWindowPresenter {
 
 function isPiConfigFile(filePath: string): boolean {
   const fileName = basename(filePath)
-  return fileName === 'auth.json' || fileName === 'models.json'
+  return fileName === 'auth.json' || fileName === 'models.json' || fileName === 'config.toml'
 }
 
 function schedulePiConfigRefresh(): void {
@@ -271,7 +279,12 @@ function startPiConfigRefreshWatcher(): void {
     return
   }
 
-  piConfigWatcher = chokidar.watch([getPiAuthPath(), getPiModelsPath()], {
+  piConfigWatcher = chokidar.watch([
+    getPiAuthPath(),
+    getPiModelsPath(),
+    getUserCodexAuthPath(),
+    getUserCodexConfigPath(),
+  ], {
     awaitWriteFinish: {
       pollInterval: 50,
       stabilityThreshold: PI_CONFIG_REFRESH_DEBOUNCE_MS,
@@ -358,6 +371,7 @@ function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): b
     case 'disconnect-workos-auth':
     case 'connect-agent':
     case 'open-provider-config':
+    case 'open-codex-config':
     case 'open-profile-window':
     case 'open-profile-url':
     case 'import-chrome-profile':
@@ -365,6 +379,11 @@ function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): b
     default:
       return true
   }
+}
+
+function redactNativeSettingsActionForLog(action: NativeSettingsAction): NativeSettingsAction {
+  if (action.type !== 'save-agent-api-key') return action
+  return { ...action, apiKey: '[redacted]' }
 }
 
 async function runQuietSettingsUpdate(action: () => Promise<unknown>): Promise<void> {
@@ -396,7 +415,10 @@ async function runQuietSettingsUpdate(action: () => Promise<unknown>): Promise<v
 }
 
 async function handleMacNativeActionFailure(action: NativeSettingsAction, error: unknown): Promise<void> {
-  console.error('[settings-router] Native settings action failed', { action, error })
+  console.error('[settings-router] Native settings action failed', {
+    action: redactNativeSettingsActionForLog(action),
+    error,
+  })
 
   const focusedWindow = BrowserWindow.getFocusedWindow()
   await dialog.showMessageBox(focusedWindow ?? undefined, {
@@ -534,6 +556,18 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       }
       return
     }
+    case 'open-codex-config': {
+      const targetPath = action.target === 'config-file'
+        ? await ensureUserCodexConfigFile()
+        : action.target === 'auth-file'
+          ? await ensureUserCodexAuthFile()
+          : await ensureUserCodexHome()
+      const openError = await shell.openPath(targetPath)
+      if (openError) {
+        throw new Error(openError)
+      }
+      return
+    }
     case 'update-content-blocking-preference':
       setContentBlockingPreference(action.key, action.value)
       reloadActiveTabsForContentBlockingProfile()
@@ -580,6 +614,11 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
         .finally(() => {
           scheduleMacPresenterRefresh()
         })
+      return
+    }
+    case 'save-agent-api-key': {
+      await savePiProviderApiKey(parsePiInferenceProviderId(action.agent), action.apiKey)
+      scheduleMacPresenterRefresh()
       return
     }
     case 'connect-github': {

@@ -114,7 +114,7 @@ test('existing Pi runtime patches remap to the Codex harness', () => {
   )
 })
 
-test('browser-shell runtime selection preserves Codex auth lanes and harness controls', () => {
+test('browser-shell runtime selection normalizes legacy Codex auth lanes to config', () => {
   const selection = resolveBrowserShellRuntimeSelection({
     patch: {
       provider: 'codex-bridge',
@@ -128,10 +128,10 @@ test('browser-shell runtime selection preserves Codex auth lanes and harness con
   })
 
   assert.equal(selection.provider, 'codex-bridge')
-  assert.equal(selection.model, 'codex-bridge/openai/gpt-5.5')
-  assert.equal(selection.credentialSource, 'openai')
+  assert.equal(selection.model, CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID)
+  assert.equal(selection.credentialSource, CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE)
   assert.equal(selection.intelligenceLevel, 'xhigh')
-  assert.equal(selection.speed, 'fast')
+  assert.equal(selection.speed, 'standard')
   assert.equal(selection.chatMode, 'plan')
 })
 
@@ -219,7 +219,7 @@ test('browser-shell enabled provider options do not expose Pi as a visible provi
   assert.doesNotMatch(source, /createElement\(Inspector/)
 })
 
-test('browser-shell Codex harness auth lanes reuse Pi provider model catalogs', async () => {
+test('browser-shell Codex harness model catalog delegates provider choice to Codex config', async () => {
   const [runtimeSource, catalogSource] = await Promise.all([
     readFile(runtimeProviderDataPath, 'utf8'),
     readFile(codexModelCatalogPath, 'utf8'),
@@ -228,11 +228,13 @@ test('browser-shell Codex harness auth lanes reuse Pi provider model catalogs', 
   assert.match(runtimeSource, /agentHarnessModelCatalogsFromSettingsPreferences/)
   assert.match(runtimeSource, /modelsFromCatalog\(provider\)/)
   assert.match(runtimeSource, /createCodexBridgeModelCatalog\(\)/)
-  assert.match(catalogSource, /getPiRuntimeModelsForProvider\(credentialSource, runtimeModelOverrides\)/)
   assert.match(catalogSource, /createCodexBridgeModelCatalog/)
-  assert.match(catalogSource, /PI_OPENAI_CODEX_PROVIDER_ID/)
-  assert.match(catalogSource, /PI_OPENAI_API_PROVIDER_ID/)
-  assert.match(catalogSource, /PI_AZURE_OPENAI_PROVIDER_ID/)
+  assert.match(catalogSource, /label: 'Codex config'/)
+  assert.match(catalogSource, /CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE/)
+  assert.doesNotMatch(catalogSource, /getPiRuntimeModelsForProvider/)
+  assert.doesNotMatch(catalogSource, /PI_OPENAI_CODEX_PROVIDER_ID/)
+  assert.doesNotMatch(catalogSource, /PI_OPENAI_API_PROVIDER_ID/)
+  assert.doesNotMatch(catalogSource, /PI_AZURE_OPENAI_PROVIDER_ID/)
   assert.doesNotMatch(runtimeSource, /getPiRuntimeModelsForProvider\(credentialSource\)/)
   assert.doesNotMatch(runtimeSource, /pi-selected-model/)
 })

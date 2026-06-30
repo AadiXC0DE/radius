@@ -13,7 +13,6 @@ capabilities:
   - chat.turn.start
   - chat.turn.steer
   - chat.turn.abort
-  - auth.pi-managed-chatgpt
   - browser.dynamic-tools
   - permissions.sol-ui
 binaries:
