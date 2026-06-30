@@ -19,6 +19,7 @@ type Harness = {
   createdPageOptions: CreateOwnedPageOptions[]
   releases: Array<{ wcId: number; closeOwned: boolean }>
   noteShellContexts: Array<unknown>
+  seededBorrowed: AgentPage[]
   addTracked: (wc: FakeWebContents) => void
   mapBrowserTab: (browserTabId: number, wc: FakeWebContents) => void
   setBeforeCreateReturns: (fn: () => Promise<void>) => void
@@ -31,12 +32,16 @@ function makeHarness(): Harness {
   const createdPageOptions: CreateOwnedPageOptions[] = []
   const releases: Array<{ wcId: number; closeOwned: boolean }> = []
   const noteShellContexts: Array<unknown> = []
+  const seededBorrowed: AgentPage[] = []
   let beforeCreateReturns: (() => Promise<void>) | null = null
   let nextOwnedId = 100
 
   const deps: AgentBrowserSessionDeps = {
     noteShell: (context) => {
       noteShellContexts.push(context)
+    },
+    markSeededBorrowed: async (page) => {
+      seededBorrowed.push(page)
     },
     createOwnedPage: async (options) => {
       createdPageOptions.push(options)
@@ -84,6 +89,7 @@ function makeHarness(): Harness {
     createdPageOptions,
     releases,
     noteShellContexts,
+    seededBorrowed,
     addTracked: (wc) => tracked.set(wc.id, wc),
     mapBrowserTab: (browserTabId, wc) => browserTabs.set(browserTabId, wc),
     setBeforeCreateReturns: (fn) => {
@@ -107,6 +113,17 @@ test('side chat seeds the hosting tab as a borrowed active page', async () => {
   assert.equal(page.wc.id, 7)
   assert.equal(harness.session.activePage, page)
   assert.equal(harness.createdPages.length, 0)
+  // The auto-seeded attached page is marked agent-controlled for claimed-tab chrome.
+  assert.deepEqual(harness.seededBorrowed, [page])
+})
+
+test('creating an owned page does not mark a seeded borrowed tab', async () => {
+  const harness = makeHarness()
+  // No usable context tab → falls through to an owned page (no seed).
+  const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({}))
+  assert.equal(created, true)
+  assert.equal(page.kind, 'owned')
+  assert.deepEqual(harness.seededBorrowed, [])
 })
 
 test('side chat seeds the visible attached page when the current tab is stale', async () => {

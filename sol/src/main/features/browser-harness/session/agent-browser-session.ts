@@ -51,6 +51,17 @@ export type AgentBrowserSessionDeps = {
    */
   noteShell(context: SolAgentHostBrowserHarnessContext | undefined): void
   /**
+   * Best-effort: mark an auto-seeded borrowed page as agent-controlled in the
+   * renderer so it shows the same claimed-tab chrome an explicit
+   * `browser_claim_tab` would, and is released at turn end. Sets the page's
+   * rendererTab/rendererManaged on success. Optional so tests and headless
+   * contexts can omit it.
+   */
+  markSeededBorrowed?(
+    page: AgentPage,
+    context: SolAgentHostBrowserHarnessContext | undefined,
+  ): Promise<void>
+  /**
    * Release a renderer-managed page: clear borrowed claimed-tab chrome, or
    * close/hand-over an owned tab. Must tolerate already-destroyed pages and a
    * missing context (session disposal runs after the turn's lease is gone).
@@ -136,6 +147,10 @@ export class AgentBrowserSession {
 
     const seeded = this.seedFromContext(context)
     if (seeded) {
+      // An auto-seeded attached page is agent-controlled for this turn — give
+      // it the same claimed-tab chrome an explicit claim would. Best-effort:
+      // failures leave the page bound and drivable, just without the indicator.
+      await this.deps.markSeededBorrowed?.(seeded, context)
       return { page: seeded, created: false }
     }
 
