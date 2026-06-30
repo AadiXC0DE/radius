@@ -334,7 +334,7 @@ async function postAuthJson(
     // actionable message instead of the raw "fetch failed".
     captureMainException(error, { scope: 'workos-auth:transport', path, ...describeAuthError(error) })
     throw new Error(
-      "Sol couldn't reach the sign-in server. If you're on a VPN, proxy, or restricted network, try switching it off or changing networks, then sign in again.",
+      "Sol couldn't reach the sign-in server. Check your connection — if you're on a VPN or restricted network, try switching it off or changing networks, then sign in again.",
       { cause: error },
     )
   }
