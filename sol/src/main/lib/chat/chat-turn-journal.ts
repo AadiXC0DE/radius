@@ -73,6 +73,12 @@ export interface ChatTurnJournal {
   getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[]
   /** Resolve an image blob reference (extracted at storage time) to bytes. */
   readBlob(refId: string): ChatBlobReadResult | null
+  /**
+   * File-back large inline image bytes to the blob store, returning a ref'd copy
+   * of the event (idempotent — no-op if the images are already refs). Called at
+   * the live fan-out so the renderer stream and journal share one extraction.
+   */
+  fileBackEventImages(event: CanonicalSolAgentEvent): CanonicalSolAgentEvent
 }
 
 const JOURNAL_FLUSH_DELAY_MS = 8
@@ -736,17 +742,32 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
     return this.blobStore.read(refId)
   }
 
+  /**
+   * File-back large inline image bytes to the blob store, returning a copy of
+   * the event with each image swapped for a small ref. Idempotent: an event
+   * whose images are already refs (no inline base64 left) is returned
+   * unchanged and nothing is re-stored. Exposed so the live fan-out
+   * (chat-turn-service.persistAndBroadcast) can file-back ONCE before the event
+   * reaches both the journal AND the renderer stream — previously this ran only
+   * here, so the renderer received full base64 and the active conversation's
+   * reducer held screenshots resident (a primary driver of the host-renderer
+   * 4GB V8 heap OOM). Safe to call again at journal insert (no-op on refs).
+   */
+  fileBackEventImages(event: CanonicalSolAgentEvent): CanonicalSolAgentEvent {
+    try {
+      return extractEventImageBlobs(event, (input) => this.blobStore.store(input)).event
+    } catch {
+      return event
+    }
+  }
+
   private insertOneEvent(event: CanonicalSolAgentEvent): void {
     // File-back large image bytes to the blob store BEFORE journal sanitization,
     // so screenshots (a) stop bloating the sqlite payload, (b) survive reload
     // instead of being corrupted by the 200KB string truncation, and (c) come
     // back as small refs on hydrate so they never sit resident in the renderer.
-    let storedEvent = event
-    try {
-      storedEvent = extractEventImageBlobs(event, (input) => this.blobStore.store(input)).event
-    } catch {
-      storedEvent = event
-    }
+    // Idempotent — at the live path this already ran in persistAndBroadcast.
+    const storedEvent = this.fileBackEventImages(event)
     let journalEvent: CanonicalSolAgentEvent
     try {
       journalEvent = eventForJournal(storedEvent)

@@ -15,6 +15,8 @@ import type {
   ChatPageSeedSnapshot,
   ChatPageSnapshot,
 } from '@shared/internal-pages/contracts/chat'
+import { computeChatSnapshotSignature } from '@shared/internal-pages/chat-snapshot-signature'
+import { capAgentRunsForSnapshot } from '@shared/internal-pages/chat-snapshot-agentruns-cap'
 import {
   PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL,
   PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL,
@@ -573,6 +575,14 @@ export function installChatCommandBridge(
   let boundSessionKey: string | null = null
   const handledClientMessageIds = new Set<string>()
   const lastFaviconStatusByConversationId = new Map<string, 'streaming' | 'done' | null>()
+  // Last chat:snapshot content signature delivered per conversation. The host
+  // re-runs sendChatSnapshot many times for one page load (the ready/hydrate
+  // cascade) and on every streaming session tick; shipping the snapshot serializes
+  // the WHOLE transcript into a JS source string in the host renderer (the burst
+  // that exhausted the renderer's V8 heap and crash-looped the window). We skip a
+  // send whose rendered content is byte-identical to the last one delivered.
+  // handleReady clears the entry so a (re)mounted page is always re-delivered.
+  const lastSnapshotSignatureByConversationId = new Map<string, string>()
 
   const syncConversationFaviconStatus = (
     chatId: string | null,
@@ -667,7 +677,11 @@ export function installChatCommandBridge(
         // itself now.
         activeTurnId: solTurnSnapshot?.activeTurnId ?? null,
         activeTurnIndex: solTurnSnapshot?.activeTurnIndex ?? pendingActiveTurnIndex,
-        agentRuns: solTurnSnapshot?.agentRuns ?? [],
+        // Cap heavy tool/terminal payloads in this back-compat fallback so a
+        // single serialized snapshot cannot grow unbounded and OOM the host V8
+        // cage. The live surface uses its own hydrated journal; top-level
+        // assistant/thinking prose is never truncated. See chat-snapshot-agentruns-cap.
+        agentRuns: capAgentRunsForSnapshot(solTurnSnapshot?.agentRuns ?? []),
       },
       ...(selected || seed?.prompt
         ? {
@@ -682,6 +696,23 @@ export function installChatCommandBridge(
         git,
       },
     }
+    // Drop a send whose rendered content is identical to the last one already
+    // delivered for this conversation. Posting serializes the whole transcript
+    // into a JS source string in the host renderer; the page-load ready/hydrate
+    // cascade fires sendChatSnapshot ~8x with byte-identical payloads, and that
+    // burst is what exhausted the renderer V8 heap and crash-looped the window.
+    // handleReady clears the entry first so a (re)mounted page is never starved.
+    const snapshotSignature = computeChatSnapshotSignature(payload)
+    if (chatId && lastSnapshotSignatureByConversationId.get(chatId) === snapshotSignature) {
+      logChatSendDebug('chat-bridge:snapshot-skip-unchanged', {
+        browserTabId: activeTab?.tabId ?? -1,
+        webContentsId: wc.id,
+        chatId,
+        messageCount: messages.length,
+      })
+      return
+    }
+    if (chatId) lastSnapshotSignatureByConversationId.set(chatId, snapshotSignature)
     logChatSendDebug('chat-bridge:send-snapshot', {
       browserTabId: activeTab?.tabId ?? -1,
       webContentsId: wc.id,
@@ -989,6 +1020,11 @@ export function installChatCommandBridge(
     if (!activeTab) return
     const { getBrowserTabExtras, effectiveTheme, profilePayload, selectConversationForTab } = getDeps()
     const effectiveChatId = chatId ?? resolveReadyChatIdForActiveTab(activeTab, getBrowserTabExtras)
+    // A page (re)ready means a possibly-fresh chat surface is asking for current
+    // state — always deliver it, even if the content matches a snapshot sent to a
+    // prior page instance. Clear the dedup entry so the snapshot below is not
+    // suppressed as "unchanged" (otherwise a reloaded page would render empty).
+    if (effectiveChatId) lastSnapshotSignatureByConversationId.delete(effectiveChatId)
     logChatSendDebug('chat-bridge:ready', {
       browserTabId: activeTab.tabId,
       webContentsId: wc.id,
