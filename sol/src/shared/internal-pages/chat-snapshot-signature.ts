@@ -80,7 +80,14 @@ export function computeChatSnapshotSignature(payload: ChatPageSnapshot): string 
       'items',
     ),
     payload.composer?.draft?.length ?? 0,
-    payload.composer?.pendingSeed ? 1 : 0,
+    // pendingSeed drives a one-shot auto-submit on the page (main.tsx reads
+    // prompt/htmlContent/mentionContexts/imageAttachments). A bare presence bit
+    // would dedup-skip a second, different seed sent for the same conversation,
+    // so its prompt would never be delivered. Fold the seed's submit identity —
+    // the prompt is short, so include it in full; htmlContent by length.
+    payload.composer?.pendingSeed
+      ? `${payload.composer.pendingSeed.prompt}~${(payload.composer.pendingSeed.htmlContent ?? '').length}~${payload.composer.pendingSeed.mentionContexts?.length ?? 0}~${payload.composer.pendingSeed.imageAttachments?.length ?? 0}`
+      : '',
     payload.surface?.project?.projectPath ?? '',
     g?.currentBranch ?? '',
     g?.status ?? '',

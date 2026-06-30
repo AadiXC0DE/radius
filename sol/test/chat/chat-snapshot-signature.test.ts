@@ -107,6 +107,28 @@ test('git status / branch changes change the signature', () => {
   assert.notEqual(sig(base()), sig(branch))
 })
 
+test('pendingSeed content (not just presence) changes the signature', () => {
+  // Regression guard: a presence bit would dedup-skip a second, different seed
+  // for the same conversation, so its auto-submit (main.tsx) would never fire.
+  const seedA = base()
+  ;(seedA.composer as any).pendingSeed = { prompt: 'do A' }
+  assert.notEqual(sig(base()), sig(seedA), 'a new seed must flip the signature')
+
+  const seedB = base()
+  ;(seedB.composer as any).pendingSeed = { prompt: 'do B' }
+  assert.notEqual(sig(seedA), sig(seedB), 'a different seed prompt must change the signature')
+
+  for (const patch of [
+    { prompt: 'do A', htmlContent: '<b>x</b>' },
+    { prompt: 'do A', mentionContexts: [{}] },
+    { prompt: 'do A', imageAttachments: [{}] },
+  ]) {
+    const b = base()
+    ;(b.composer as any).pendingSeed = patch
+    assert.notEqual(sig(seedA), sig(b), `seed field change must change the signature: ${Object.keys(patch).join(',')}`)
+  }
+})
+
 test('composer draft and error changes change the signature', () => {
   const draft = base()
   ;(draft.composer as any).draft = 'typing...'
