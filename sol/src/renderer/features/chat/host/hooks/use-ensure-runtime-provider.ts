@@ -2,8 +2,10 @@ import * as React from 'react'
 
 import {
   defaultModelForProvider,
+  isEnabledRuntimeProvider,
   isModelForProvider,
   isRuntimeProvider,
+  normalizeBrowserShellRuntimeProvider,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-context'
@@ -13,11 +15,11 @@ type Host = ReturnType<typeof useBrowserShellChatHost>
 
 /**
  * Normalize an unknown runtime provider for the active conversation
- * back to `'pi'` (the browser-shell default).
+ * back to the visible default agent runtime.
  *
  * Older persisted state can carry provider ids that the current build
  * no longer ships (e.g. removed providers); without this guard the
- * provider dropdown would render with a missing selection and the
+ * model picker would render with a missing selection and the
  * model dropdown would be empty.
  */
 export function useEnsureRuntimeProvider(
@@ -31,10 +33,11 @@ export function useEnsureRuntimeProvider(
 
   React.useEffect(() => {
     if (!provider) return
-    if (!isRuntimeProvider(provider)) {
+    if (!isRuntimeProvider(provider) || !isEnabledRuntimeProvider(provider)) {
+      const nextProvider = normalizeBrowserShellRuntimeProvider(provider)
       host.setRuntimeSelection(conversationId, {
-        provider: 'pi',
-        model: defaultModelForProvider('pi'),
+        provider: nextProvider,
+        model: defaultModelForProvider(nextProvider),
       })
       return
     }

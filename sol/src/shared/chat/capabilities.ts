@@ -1,4 +1,5 @@
 import type { BrowserShellRuntimeProvider } from './contracts'
+import { CODEX_BRIDGE_PROVIDER_ID } from '../codex/codex-bridge-runtime'
 
 export interface BrowserShellChatCapabilities {
   images: boolean
@@ -28,6 +29,16 @@ export function getBrowserShellRuntimeCapabilities(
 ): BrowserShellChatCapabilities {
   if (provider === 'pi') {
     return { ...UNSUPPORTED_CAPABILITIES, images: true, attachments: true, pdfs: true, skills: true }
+  }
+  if (provider === CODEX_BRIDGE_PROVIDER_ID) {
+    return {
+      ...UNSUPPORTED_CAPABILITIES,
+      images: true,
+      attachments: true,
+      pdfs: true,
+      mcp: options.mcpAvailable === true,
+      skills: true,
+    }
   }
   void options
   return { ...UNSUPPORTED_CAPABILITIES }

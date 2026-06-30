@@ -4,10 +4,6 @@ import type {
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 import {
-  clampPiCodexIntelligenceLevelForRuntimeModel,
-  clampPiCodexSpeedForRuntimeModel,
-} from '@shared/pi/codex-models'
-import {
   PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   PI_CODEX_DEFAULT_SPEED,
 } from '@shared/pi/codex-runtime-settings'
@@ -17,10 +13,16 @@ import {
 } from '@shared/pi/inference-providers'
 import {
   CODEX_BRIDGE_PROVIDER_ID,
+  CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE,
+  codexCredentialSourceFromRuntimeModel,
+  parseCodexBridgeRuntimeModel,
   isCodexBridgeRuntimeModel,
 } from '@shared/codex/codex-bridge-runtime'
 
 import {
+  DEFAULT_AGENT_RUNTIME_PROVIDER,
+  clampRuntimeIntelligenceLevelForRuntimeModel,
+  clampRuntimeSpeedForRuntimeModel,
   defaultModelForProvider,
   isEnabledRuntimeProvider,
   modelForDefaultPiInferenceProvider,
@@ -29,8 +31,9 @@ import {
 export type BrowserShellRuntimeSelectionPatch = Partial<BrowserShellRuntimeSelection> | null | undefined
 
 export const DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION: BrowserShellRuntimeSelection = {
-  provider: 'pi',
-  model: defaultModelForProvider('pi'),
+  provider: DEFAULT_AGENT_RUNTIME_PROVIDER,
+  model: defaultModelForProvider(DEFAULT_AGENT_RUNTIME_PROVIDER),
+  credentialSource: CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE,
   intelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   speed: PI_CODEX_DEFAULT_SPEED,
   agentExecutionMode: 'no-project-browsing',
@@ -64,12 +67,15 @@ export function resolveRuntimeModelForDefaultInferenceProvider(
 export function resolveDefaultProjectBrowserShellRuntimeSelection(
   defaultInferenceProvider: PiInferenceProviderId = PI_DEFAULT_INFERENCE_PROVIDER_ID,
 ): BrowserShellRuntimeSelection {
-  const model = resolveRuntimeModelForDefaultInferenceProvider(undefined, defaultInferenceProvider)
+  void defaultInferenceProvider
+  const model = defaultModelForProvider(DEFAULT_AGENT_RUNTIME_PROVIDER)
+  const credentialSource = codexCredentialSourceFromRuntimeModel(model)
   return {
-    provider: 'pi',
+    provider: DEFAULT_AGENT_RUNTIME_PROVIDER,
     model,
-    intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(model, PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL),
-    speed: clampPiCodexSpeedForRuntimeModel(model, PI_CODEX_DEFAULT_SPEED),
+    credentialSource,
+    intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(model, PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL),
+    speed: clampRuntimeSpeedForRuntimeModel(model, PI_CODEX_DEFAULT_SPEED),
     agentExecutionMode: 'project',
     permissionMode: DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
     chatMode: DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.chatMode,
@@ -88,15 +94,22 @@ export function resolveBrowserShellRuntimeSelection({
   const patchedModel = runtimePatch.model
   const model = provider === 'pi'
     ? resolveRuntimeModelForDefaultInferenceProvider(patchedModel, defaultInferenceProvider)
-    : typeof patchedModel === 'string' && isCodexBridgeRuntimeModel(patchedModel)
-      ? patchedModel
-      : defaultModelForProvider(provider)
+    : (() => {
+      const candidate = typeof patchedModel === 'string' && isCodexBridgeRuntimeModel(patchedModel)
+        ? patchedModel
+        : defaultModelForProvider(provider)
+      return parseCodexBridgeRuntimeModel(candidate, runtimePatch.credentialSource).runtimeModelId
+    })()
+  const credentialSource = provider === CODEX_BRIDGE_PROVIDER_ID
+    ? codexCredentialSourceFromRuntimeModel(model, runtimePatch.credentialSource)
+    : undefined
 
   return {
     provider,
     model,
-    intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(model, runtimePatch.intelligenceLevel),
-    speed: clampPiCodexSpeedForRuntimeModel(model, runtimePatch.speed),
+    ...(credentialSource ? { credentialSource } : {}),
+    intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(model, runtimePatch.intelligenceLevel),
+    speed: clampRuntimeSpeedForRuntimeModel(model, runtimePatch.speed),
     agentExecutionMode: runtimePatch.agentExecutionMode
       ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.agentExecutionMode,
     permissionMode: runtimePatch.permissionMode

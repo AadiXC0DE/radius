@@ -8,6 +8,10 @@ import type {
   SolAgentHostBrowserHarnessControlLease,
   SolAgentHostImage,
 } from '@shared/agent-runtime/agent-host-contracts'
+import type {
+  AgentHarnessModelCatalogListInput,
+  AgentHarnessRuntimeProviderModelCatalog,
+} from '@shared/agent-runtime/harness-model-catalog'
 
 export type RuntimeManagedAgentExtensionId = 'pi' | 'codex' | 'claude-code' | (string & {})
 export type RuntimeManagedAgentRawAdapter = 'pi' | 'codex' | 'claude-code' | (string & {})
@@ -45,6 +49,9 @@ export interface RuntimeManagedAgentExtension {
   metadata?: {
     label?: string
     harness?: string
+  }
+  models?: {
+    list(input?: AgentHarnessModelCatalogListInput): AgentHarnessRuntimeProviderModelCatalog
   }
   turn: {
     start(input: RuntimeAgentTurnStartInput): Promise<void>

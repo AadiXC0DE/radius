@@ -50,9 +50,14 @@ import { isBrowserShellSkillSuggestionSendBlocked } from '@renderer/features/cha
 import { browserTabMentionPluginKey } from '@renderer/features/chat/input/browser-shell-tab-mention-suggestion'
 import {
   chatModeOptionsForProvider,
+  clampRuntimeIntelligenceLevelForRuntimeModel,
+  clampRuntimeSpeedForRuntimeModel,
+  intelligenceOptionsForRuntimeModel,
   isRuntimeProvider,
   modelGroupsForRuntimeModel,
   modelsForRuntimeModel,
+  shouldShowIntelligenceControlForRuntimeModel,
+  speedOptionsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import {
   ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES,
@@ -91,12 +96,7 @@ import {
   isPiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import {
-  clampPiCodexIntelligenceLevelForRuntimeModel,
-  clampPiCodexSpeedForRuntimeModel,
   getPiRuntimeModelOption,
-  intelligenceOptionsForPiRuntimeModel,
-  shouldShowPiIntelligenceControl,
-  speedOptionsForPiRuntimeModel,
 } from '@shared/pi/codex-models'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
@@ -566,12 +566,12 @@ function ShellChatSurfaceControllerHost({
     [runtime.model],
   )
   const intelligenceOptions = React.useMemo(
-    () => intelligenceOptionsForPiRuntimeModel(runtime.model),
+    () => intelligenceOptionsForRuntimeModel(runtime.model),
     [runtime.model],
   )
-  const showIntelligence = shouldShowPiIntelligenceControl(runtime.model)
+  const showIntelligence = shouldShowIntelligenceControlForRuntimeModel(runtime.model)
   const speedOptions = React.useMemo(
-    () => speedOptionsForPiRuntimeModel(runtime.model),
+    () => speedOptionsForRuntimeModel(runtime.model),
     [runtime.model],
   )
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
@@ -1172,7 +1172,7 @@ interface ShellChatComposerControllerHostProps {
   chatContext: BrowserShellChatSession['chatContext']
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
   fileInputRef: React.RefObject<HTMLInputElement | null>
-  intelligenceOptions: ReturnType<typeof intelligenceOptionsForPiRuntimeModel>
+  intelligenceOptions: ReturnType<typeof intelligenceOptionsForRuntimeModel>
   modelGroups: ReturnType<typeof modelGroupsForRuntimeModel>
   modelOptions: ReturnType<typeof modelsForRuntimeModel>
   pendingSeed: string | null
@@ -1184,7 +1184,7 @@ interface ShellChatComposerControllerHostProps {
   showBranchDropdown: boolean
   showIntelligence: boolean
   showSpeed: boolean
-  speedOptions: ReturnType<typeof speedOptionsForPiRuntimeModel>
+  speedOptions: ReturnType<typeof speedOptionsForRuntimeModel>
   surfaceId: string
 }
 
@@ -1290,8 +1290,9 @@ function ShellChatComposerControllerHost({
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
         provider: nextProvider,
         model: nextModel,
-        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
-        speed: clampPiCodexSpeedForRuntimeModel(nextModel, runtime.speed),
+        credentialSource: selection?.credentialSource,
+        intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
+        speed: clampRuntimeSpeedForRuntimeModel(nextModel, runtime.speed),
       })
     },
     [activeConversation.conversation.id, hostActions, runtime.intelligenceLevel, runtime.provider, runtime.speed],
@@ -1301,7 +1302,7 @@ function ShellChatComposerControllerHost({
     (nextLevel: string) => {
       if (!isPiCodexIntelligenceLevel(nextLevel)) return
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
-        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
+        intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
       })
     },
     [activeConversation.conversation.id, hostActions, runtime.model],
@@ -1319,7 +1320,7 @@ function ShellChatComposerControllerHost({
     (nextSpeed: string) => {
       if (!isPiCodexSpeed(nextSpeed)) return
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
-        speed: clampPiCodexSpeedForRuntimeModel(runtime.model, nextSpeed),
+        speed: clampRuntimeSpeedForRuntimeModel(runtime.model, nextSpeed),
       })
     },
     [activeConversation.conversation.id, hostActions, runtime.model],

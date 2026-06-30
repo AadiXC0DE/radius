@@ -27,13 +27,19 @@ export {
   defaultModelForPiInferenceProvider,
   defaultModelForProvider,
   ENABLED_RUNTIME_PROVIDERS,
+  clampRuntimeIntelligenceLevelForRuntimeModel,
+  clampRuntimeSpeedForRuntimeModel,
+  intelligenceOptionsForRuntimeModel,
   isEnabledRuntimeProvider,
   isRuntimeProvider,
   modelForDefaultPiInferenceProvider,
+  modelsForCodexBridgeCredentialSource,
   modelsForPiInferenceProvider,
   modelsForProvider,
   modelsForRuntimeModel,
   runtimeModelGroupsForModel,
+  shouldShowIntelligenceControlForRuntimeModel,
+  speedOptionsForRuntimeModel,
   providerForDefaultChatAgent,
 } from './browser-shell-runtime-provider-data'
 export {
@@ -93,15 +99,16 @@ export const PROVIDER_OPTIONS: ChatInputProviderOption[] = ENABLED_RUNTIME_PROVI
 
 export function modelGroupsForRuntimeModel(model: string): ChatInputModelGroup[] {
   return runtimeModelGroupsForModel(model).map((group) => {
-    const icon = group.id === 'pi'
+    const icon = group.provider === 'pi'
       ? piInferenceProviderIcon(getPiInferenceProviderDefinition(parsePiRuntimeModel(model).provider).logo)
-      : providerIcon(group.id)
+      : providerIcon(group.provider)
     return {
       ...group,
       icon,
       options: group.options.map((option) => ({
         ...option,
-        provider: option.provider ?? group.id,
+        provider: option.provider ?? group.provider,
+        credentialSource: option.credentialSource ?? group.credentialSource,
         icon,
       })),
     }
@@ -109,7 +116,7 @@ export function modelGroupsForRuntimeModel(model: string): ChatInputModelGroup[]
 }
 
 export function isPlanModeProvider(provider: BrowserShellRuntimeProvider): boolean {
-  return provider === 'pi' || provider === CODEX_BRIDGE_PROVIDER_ID
+  return provider === CODEX_BRIDGE_PROVIDER_ID
 }
 
 export function chatModeOptionsForProvider(provider: BrowserShellRuntimeProvider): ChatInputProviderOption[] {

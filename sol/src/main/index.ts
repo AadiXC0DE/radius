@@ -2912,6 +2912,7 @@ function summarizeChatTurnStartRequest(request: BrowserShellChatTurnStartRequest
     projectPath: request.context.identity.projectPath ?? null,
     provider: request.context.runtime.provider,
     model: request.context.runtime.model,
+    credentialSource: request.context.runtime.credentialSource ?? null,
     intelligenceLevel: request.context.runtime.intelligenceLevel,
     speed: request.context.runtime.speed,
     agentExecutionMode: request.context.runtime.agentExecutionMode,

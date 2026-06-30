@@ -250,8 +250,11 @@ function shouldExposePiRuntimeModel(providerId: PiInferenceProviderId, model: Pi
 
 export function getPiRuntimeModelsForProvider(
   providerId: PiInferenceProviderId,
+  runtimeModelOverrides?: PiRuntimeModelOverridesByProvider | null,
 ): readonly PiCodexModelOption[] {
-  const overrideModels = runtimeModelOverridesForProvider(providerId)
+  const overrideModels = runtimeModelOverrides
+    ? normalizeRuntimeModelOverrides(runtimeModelOverrides)[providerId]
+    : runtimeModelOverridesForProvider(providerId)
   if (overrideModels) return overrideModels
 
   if (providerId === PI_AZURE_OPENAI_PROVIDER_ID) {

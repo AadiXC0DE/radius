@@ -134,6 +134,7 @@ type NewtabSnapshotHandlers = {
 function readNewtabModelCatalog(
   provider: NewtabGlobalSnapshot['defaultInferenceProvider'],
   _overridesIdentity: NewtabGlobalSnapshot['piRuntimeModelOverrides'],
+  _agentHarnessCatalogIdentity: NewtabGlobalSnapshot['agentHarnessModelCatalogs'],
 ) {
   return {
     defaultModelOption: defaultModelOptionForInferenceProvider(provider),
@@ -372,8 +373,12 @@ export default function NewTab() {
     otherModelOptions,
     fastModelOptions,
   } = React.useMemo(
-    () => readNewtabModelCatalog(defaultInferenceProvider, global.piRuntimeModelOverrides),
-    [defaultInferenceProvider, global.piRuntimeModelOverrides],
+    () => readNewtabModelCatalog(
+      defaultInferenceProvider,
+      global.piRuntimeModelOverrides,
+      global.agentHarnessModelCatalogs,
+    ),
+    [defaultInferenceProvider, global.agentHarnessModelCatalogs, global.piRuntimeModelOverrides],
   )
   // Store the canonical runtime model id, not the display label. When Settings
   // changes the default inference provider, a stale id from the previous

@@ -31,6 +31,7 @@ export type ChatInputModelOption = {
   supportsPrioritySpeed?: boolean
   rank?: string
   provider?: string
+  credentialSource?: string
   icon?: React.ReactNode
   disabled?: boolean
 }
@@ -48,6 +49,7 @@ export type ChatInputModelGroup = {
 export type ChatInputModelSelection = {
   model: string
   provider?: string
+  credentialSource?: string
   groupId?: string
 }
 

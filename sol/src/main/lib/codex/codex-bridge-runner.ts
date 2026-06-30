@@ -40,9 +40,11 @@ import {
   type CodexDynamicToolCallParams,
 } from './dynamic-tools.ts'
 import {
-  loginCodexAppServerWithPiAuth,
-  registerCodexBridgePiAuthHandlers,
-} from './pi-auth.ts'
+  loginCodexAppServerWithAuthLane,
+  registerCodexBridgeAuthLaneHandlers,
+  resolveCodexBridgeAuthLaneForRequest,
+  type CodexBridgeResolvedAuthLane,
+} from './auth-lanes.ts'
 
 export interface CodexBridgeChatSink {
   emitEvent(event: AgentEvent, modelId: string): void
@@ -412,9 +414,14 @@ async function ensureCodexThread(args: {
   request: BrowserShellChatStartRequest
   cwd: string
   dynamicTools: unknown[]
+  authLane?: CodexBridgeResolvedAuthLane
 }): Promise<{ threadId: string; modelId: string }> {
   const store = getCodexBridgeThreadStore()
-  const settings = createCodexRuntimeConfiguration({ request: args.request, cwd: args.cwd }).thread
+  const settings = createCodexRuntimeConfiguration({
+    request: args.request,
+    cwd: args.cwd,
+    authLane: args.authLane,
+  }).thread
   const existingThreadId = store.getCodexThreadId(args.request.conversationId)
   if (existingThreadId) {
     try {
@@ -424,7 +431,12 @@ async function ensureCodexThread(args: {
       })
       return {
         threadId: threadIdFromResponse(response) ?? existingThreadId,
-        modelId: response.model ?? codexModelFromRuntimeModel(args.request.context.runtime.model) ?? 'codex',
+        modelId: response.model
+          ?? codexModelFromRuntimeModel(
+            args.request.context.runtime.model,
+            args.request.context.runtime.credentialSource ?? args.authLane?.credentialSource,
+          )
+          ?? 'codex',
       }
     } catch (error) {
       console.warn('[codex-bridge] failed to resume Codex thread; starting a new one:', error instanceof Error ? error.message : String(error))
@@ -440,14 +452,28 @@ async function ensureCodexThread(args: {
   store.setCodexThreadId(args.request.conversationId, threadId)
   return {
     threadId,
-    modelId: response.model ?? codexModelFromRuntimeModel(args.request.context.runtime.model) ?? 'codex',
+    modelId: response.model
+      ?? codexModelFromRuntimeModel(
+        args.request.context.runtime.model,
+        args.request.context.runtime.credentialSource ?? args.authLane?.credentialSource,
+      )
+      ?? 'codex',
   }
 }
 
 export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   const { requestId, cwd, request, sink } = opts
   const runId = opts.runId ?? `codex-run-${randomUUID()}`
-  const client = new CodexAppServerClient({ cwd })
+  let authLane: CodexBridgeResolvedAuthLane
+  try {
+    authLane = await resolveCodexBridgeAuthLaneForRequest(request)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    sink.authFallback(message)
+    sink.end({ ok: false, reason: 'error', message })
+    return
+  }
+  const client = new CodexAppServerClient({ cwd, env: authLane.env })
   const active: ActiveCodexRun = {
     requestId,
     client,
@@ -460,7 +486,10 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   const toolDefinitions = createCodexBrowserToolDefinitions(browserHarness)
   const dynamicTools = codexDynamicToolsFromDefinitions(toolDefinitions)
   const planMode = request.context.runtime.chatMode === 'plan'
-  let modelId = codexModelFromRuntimeModel(request.context.runtime.model) ?? 'codex'
+  let modelId = codexModelFromRuntimeModel(
+    request.context.runtime.model,
+    request.context.runtime.credentialSource ?? authLane.credentialSource,
+  ) ?? 'codex'
   let turnFinished = false
 
   const finish = (payload: BrowserShellChatEndPayload): void => {
@@ -559,10 +588,10 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       }, modelId)
       return { answers: {} }
     })
-    registerCodexBridgePiAuthHandlers(client)
+    registerCodexBridgeAuthLaneHandlers(client, authLane)
 
     await client.initialize()
-    const auth = await loginCodexAppServerWithPiAuth(client)
+    const auth = await loginCodexAppServerWithAuthLane(client, authLane)
     if (!auth.ok) {
       sink.authFallback(auth.message)
       finish({
@@ -578,6 +607,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       request,
       cwd,
       dynamicTools,
+      authLane,
     })
     active.threadId = thread.threadId
     modelId = thread.modelId
@@ -592,7 +622,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       return
     }
 
-    const codexConfiguration = createCodexRuntimeConfiguration({ request, cwd })
+    const codexConfiguration = createCodexRuntimeConfiguration({ request, cwd, authLane })
     const response = await client.request<CodexTurnResponse>('turn/start', {
       threadId: active.threadId,
       clientUserMessageId: `sol-${requestId}`,

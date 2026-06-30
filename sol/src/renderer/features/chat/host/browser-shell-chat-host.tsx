@@ -26,10 +26,8 @@ import {
   parsePiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import {
-  clampPiCodexIntelligenceLevelForRuntimeModel,
-  clampPiCodexSpeedForRuntimeModel,
-} from '@shared/pi/codex-models'
-import {
+  clampRuntimeIntelligenceLevelForRuntimeModel,
+  clampRuntimeSpeedForRuntimeModel,
   defaultModelForProvider,
   modelForDefaultPiInferenceProvider,
   normalizeBrowserShellRuntimeProvider,
@@ -579,11 +577,11 @@ const REDUCER_DEPS: ChatHostReducerDeps = {
   defaultSpeed: PI_CODEX_DEFAULT_SPEED,
   normalizeIntelligenceLevel: (level, model) => (
     model
-      ? clampPiCodexIntelligenceLevelForRuntimeModel(model, level)
+      ? clampRuntimeIntelligenceLevelForRuntimeModel(model, level)
       : parsePiCodexIntelligenceLevel(level)
   ),
   normalizeSpeed: (speed, model) => (
-    model ? clampPiCodexSpeedForRuntimeModel(model, speed) : parsePiCodexSpeed(speed)
+    model ? clampRuntimeSpeedForRuntimeModel(model, speed) : parsePiCodexSpeed(speed)
   ),
 }
 

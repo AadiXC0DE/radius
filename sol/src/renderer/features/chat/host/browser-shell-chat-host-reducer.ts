@@ -23,6 +23,7 @@ import type {
   PiCodexIntelligenceLevel,
   PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
+import { CODEX_BRIDGE_PROVIDER_ID } from '@shared/codex/codex-bridge-runtime'
 import { normalizeBrowserShellChatMode } from '../runtime/browser-shell-runtime-selection'
 
 /**
@@ -156,6 +157,9 @@ export function chatHostReducer(
       )
       const requestedChatMode = action.patch.chatMode ?? current.chatMode
       const chatMode = normalizeBrowserShellChatMode(requestedChatMode, provider)
+      const credentialSource = provider === CODEX_BRIDGE_PROVIDER_ID
+        ? action.patch.credentialSource ?? current.credentialSource
+        : undefined
       return {
         ...state,
         runtimeByConversationId: {
@@ -165,6 +169,7 @@ export function chatHostReducer(
             ...action.patch,
             provider,
             ...(model ? { model } : {}),
+            ...(credentialSource ? { credentialSource } : { credentialSource: undefined }),
             intelligenceLevel,
             speed,
             chatMode,

@@ -164,6 +164,7 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
           defaultChatAgent: settingsPreferences.defaultChatAgent,
           defaultInferenceProvider: settingsPreferences.defaultInferenceProvider,
           piRuntimeModelOverrides: settingsPreferences.piRuntimeModelOverrides,
+          agentHarnessModelCatalogs: settingsPreferences.agentHarnessModelCatalogs,
         }
       : null,
     [
@@ -171,6 +172,7 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
       recentProjects,
       settingsPreferences.defaultChatAgent,
       settingsPreferences.defaultInferenceProvider,
+      settingsPreferences.agentHarnessModelCatalogs,
       settingsPreferences.piRuntimeModelOverrides,
       skillsState.skills,
     ],

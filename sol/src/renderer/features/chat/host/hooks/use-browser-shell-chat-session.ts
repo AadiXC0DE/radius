@@ -80,6 +80,7 @@ function mergeOptionsWithHostBody<T extends OptionsWithBody>(
       ...options?.body,
       model: host.runtime.model,
       provider: host.runtime.provider,
+      credentialSource: host.runtime.credentialSource,
       intelligenceLevel: host.runtime.intelligenceLevel,
       speed: host.runtime.speed,
       browserUrl: host.browserUrl ?? options?.body?.browserUrl,

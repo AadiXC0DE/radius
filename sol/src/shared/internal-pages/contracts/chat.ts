@@ -18,6 +18,7 @@ import type {
 } from '@shared/project-git/contracts'
 import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
 import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
+import type { AgentHarnessModelCatalogsByProvider } from '@shared/agent-runtime/harness-model-catalog'
 import {
   NEWTAB_AUTH_COMPLETED_CHANNEL,
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
@@ -46,6 +47,7 @@ export interface NewtabGlobalSnapshot {
   defaultChatAgent: DefaultChatAgent
   defaultInferenceProvider: DefaultInferenceProvider
   piRuntimeModelOverrides?: Record<string, unknown>
+  agentHarnessModelCatalogs?: AgentHarnessModelCatalogsByProvider
 }
 
 export interface NewtabTabSnapshot {

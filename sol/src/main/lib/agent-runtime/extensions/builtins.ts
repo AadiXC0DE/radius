@@ -1,4 +1,5 @@
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
+import type { AgentHarnessModelCatalogListInput } from '@shared/agent-runtime/harness-model-catalog'
 
 import { BUNDLED_AGENT_HARNESS_EXTENSIONS } from '@main/extensions/agent-harnesses/bundled.ts'
 import { loadBundledAgentHarnessExtensions } from './loader.ts'
@@ -13,4 +14,10 @@ export function getBuiltinRuntimeManagedAgentExtensionForProvider(
   provider: BrowserShellRuntimeProvider,
 ) {
   return builtinRuntimeManagedAgentExtensionRegistry.getByProvider(provider)
+}
+
+export function listBuiltinRuntimeManagedAgentModelCatalogs(
+  input: AgentHarnessModelCatalogListInput = {},
+) {
+  return builtinRuntimeManagedAgentExtensionRegistry.listModelCatalogs(input)
 }

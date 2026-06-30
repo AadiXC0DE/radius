@@ -23,6 +23,7 @@ import {
 import {
   isRuntimeProvider,
   modelsForProvider,
+  normalizeBrowserShellRuntimeProvider,
   PROVIDER_OPTIONS,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 
@@ -123,9 +124,12 @@ function BrowserShellUserMessageImpl({
   workspacePath,
   adapters,
 }: BrowserShellUserMessageProps) {
+  const runtimeProvider = isRuntimeProvider(runtime.provider)
+    ? normalizeBrowserShellRuntimeProvider(runtime.provider)
+    : null
   const provider = entry.providerId && isRuntimeProvider(entry.providerId)
-    ? entry.providerId
-    : runtime.provider
+    ? normalizeBrowserShellRuntimeProvider(entry.providerId)
+    : runtimeProvider ?? PROVIDER_OPTIONS[0]?.id ?? runtime.provider
   const initialModelOptions = isRuntimeProvider(provider)
     ? modelsForProvider(provider)
     : modelOptions

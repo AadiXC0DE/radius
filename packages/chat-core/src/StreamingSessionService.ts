@@ -132,6 +132,7 @@ export interface SendMessageOptions<TMessage = ChatMessageLike> {
   body?: {
     model?: string
     provider?: string
+    credentialSource?: string
     intelligenceLevel?: string
     speed?: string
     mentionContexts?: Array<{ path: string; label?: string; startLine?: number; endLine?: number }>

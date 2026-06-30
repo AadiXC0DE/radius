@@ -2,7 +2,13 @@ import type {
   BrowserShellChatStartRequest,
   BrowserShellPermissionMode,
 } from '@shared/chat/contracts'
-import { codexModelFromRuntimeModel } from '@shared/codex/codex-bridge-runtime'
+import {
+  codexModelFromRuntimeModel,
+  codexModelProviderFromCredentialSource,
+  codexReasoningEffortFromIntelligenceLevel,
+  codexServiceTierFromSpeed,
+} from '@shared/codex/codex-bridge-runtime'
+import { createCodexBridgeModelCatalog } from '@shared/codex/codex-bridge-model-catalog'
 import type {
   AgentHarnessExtensionModule,
   AgentHarnessHostApi,
@@ -13,6 +19,7 @@ import type {
   RuntimeAgentTurnSteerInput,
   RuntimeManagedAgentExtension,
 } from '@main/lib/agent-runtime/extensions/types.ts'
+import type { CodexBridgeResolvedAuthLane } from '../../../lib/codex/auth-lanes.ts'
 
 export interface CodexRuntimeExtensionDependencies {
   startTurn(input: RuntimeAgentTurnStartInput): Promise<void>
@@ -54,13 +61,14 @@ function runtimeWorkspaceRoots(request: BrowserShellChatStartRequest, cwd: strin
 function collaborationModeForRequest(
   request: BrowserShellChatStartRequest,
   model: string | undefined,
+  reasoningEffort: string | null,
 ): Record<string, unknown> | undefined {
   if (request.context.runtime.chatMode !== 'plan') return undefined
   return {
     mode: 'plan',
     settings: {
       model: model ?? 'default',
-      reasoning_effort: 'medium',
+      reasoning_effort: reasoningEffort,
       developer_instructions: SOL_CODEX_DEVELOPER_INSTRUCTIONS,
     },
   }
@@ -69,20 +77,30 @@ function collaborationModeForRequest(
 export function createCodexRuntimeConfiguration(args: {
   request: BrowserShellChatStartRequest
   cwd: string
+  authLane?: Pick<CodexBridgeResolvedAuthLane, 'credentialSource' | 'modelProvider' | 'config'>
 }): CodexRuntimeConfiguration {
-  const { request, cwd } = args
+  const { request, cwd, authLane } = args
   const model = codexModelFromRuntimeModel(
     request.context.runtime.model?.trim() || request.request.model?.trim(),
+    request.context.runtime.credentialSource ?? authLane?.credentialSource,
   )
   const approvalPolicy = permissionModeToApprovalPolicy(request.context.runtime.permissionMode)
   const workspaceRoots = runtimeWorkspaceRoots(request, cwd)
-  const collaborationMode = collaborationModeForRequest(request, model)
+  const reasoningEffort = codexReasoningEffortFromIntelligenceLevel(request.context.runtime.intelligenceLevel)
+  const serviceTier = codexServiceTierFromSpeed(request.context.runtime.speed)
+  const modelProvider = authLane?.modelProvider
+    ?? codexModelProviderFromCredentialSource(request.context.runtime.credentialSource)
+  const config = authLane?.config
+  const collaborationMode = collaborationModeForRequest(request, model, reasoningEffort)
   const shared = {
     cwd,
     runtimeWorkspaceRoots: workspaceRoots,
     approvalsReviewer: 'user',
     ...(approvalPolicy ? { approvalPolicy } : {}),
     ...(model ? { model } : {}),
+    ...(modelProvider ? { modelProvider } : {}),
+    ...(serviceTier ? { serviceTier } : {}),
+    ...(config ? { config } : {}),
   }
 
   return {
@@ -93,6 +111,7 @@ export function createCodexRuntimeConfiguration(args: {
     },
     turn: {
       ...shared,
+      effort: reasoningEffort,
       ...(collaborationMode ? { collaborationMode } : {}),
     },
   }
@@ -141,6 +160,9 @@ export function createCodexRuntimeExtension(
     metadata: {
       label: manifest.runtime.label,
       harness: manifest.runtime.harness,
+    },
+    models: {
+      list: (input = {}) => createCodexBridgeModelCatalog(input.preferences),
     },
     turn: {
       start: (input) => {

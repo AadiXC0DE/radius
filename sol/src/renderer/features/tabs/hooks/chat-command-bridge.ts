@@ -149,6 +149,7 @@ function runtimeSelectionsEqual(
   return (
     left.provider === right.provider &&
     left.model === right.model &&
+    left.credentialSource === right.credentialSource &&
     left.intelligenceLevel === right.intelligenceLevel &&
     left.speed === right.speed &&
     left.agentExecutionMode === right.agentExecutionMode &&
@@ -833,6 +834,7 @@ export function installChatCommandBridge(
       cwdPath: context.identity.cwdPath ?? null,
       provider: context.runtime.provider,
       model: context.runtime.model,
+      credentialSource: context.runtime.credentialSource ?? null,
       chatMode: context.runtime.chatMode ?? 'agent',
       sameSessionLive,
     })
@@ -869,6 +871,7 @@ export function installChatCommandBridge(
           errorMessage: state.error?.message ?? null,
           provider: latestSession.context.runtime.provider,
           model: latestSession.context.runtime.model,
+          credentialSource: latestSession.context.runtime.credentialSource ?? null,
         })
         sendChatSnapshot(
           latestSession.identity.conversation.id,
@@ -1221,6 +1224,7 @@ export function installChatCommandBridge(
       resubmitMessageIndex: command.resubmit?.messageIndex ?? null,
       provider: session.context.runtime.provider,
       model: session.context.runtime.model,
+      credentialSource: session.context.runtime.credentialSource ?? null,
       intelligenceLevel: session.context.runtime.intelligenceLevel,
       speed: session.context.runtime.speed,
       agentExecutionMode: session.context.runtime.agentExecutionMode,
@@ -1246,6 +1250,7 @@ export function installChatCommandBridge(
       body: {
         model: session.context.runtime.model,
         provider: session.context.runtime.provider,
+        credentialSource: session.context.runtime.credentialSource,
         intelligenceLevel: session.context.runtime.intelligenceLevel,
         speed: session.context.runtime.speed,
         browserUrl: session.context.browserUrl,

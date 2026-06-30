@@ -5,16 +5,6 @@ import type {
 } from '@shared/chat/contracts'
 import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
 import {
-  clampPiCodexIntelligenceLevelForRuntimeModel,
-  clampPiCodexSpeedForRuntimeModel,
-  defaultRuntimeModelForPiInferenceProvider,
-  getPiRuntimeModelsForProvider,
-  intelligenceOptionsForPiRuntimeModel,
-  shouldShowPiIntelligenceControl,
-  speedOptionsForPiRuntimeModel,
-  type PiCodexModelOption,
-} from '@shared/pi/codex-models'
-import {
   PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   PI_CODEX_DEFAULT_SPEED,
   PI_CODEX_INTELLIGENCE_OPTIONS,
@@ -22,7 +12,16 @@ import {
   type PiCodexIntelligenceLevel,
   type PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
-import { resolveRuntimeModelForDefaultInferenceProvider } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
+import { CODEX_BRIDGE_PROVIDER_ID } from '@shared/codex/codex-bridge-runtime'
+import {
+  clampRuntimeIntelligenceLevelForRuntimeModel,
+  clampRuntimeSpeedForRuntimeModel,
+  defaultModelForProvider,
+  intelligenceOptionsForRuntimeModel,
+  modelsForProvider,
+  shouldShowIntelligenceControlForRuntimeModel,
+  speedOptionsForRuntimeModel,
+} from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
 
 export type NewtabMenu = 'permissions' | 'model' | 'branch' | 'project' | null
 
@@ -50,7 +49,7 @@ export function chatModeForLabel(label: ModeOption): BrowserShellChatMode {
   return MODE_OPTION_TO_CHAT_MODE[label]
 }
 
-export const NEWTAB_RUNTIME_PROVIDER = 'pi' as const
+export const NEWTAB_RUNTIME_PROVIDER = CODEX_BRIDGE_PROVIDER_ID
 export type NewtabRuntimeProvider = typeof NEWTAB_RUNTIME_PROVIDER
 
 export function providerForAgent(_agent: DefaultChatAgent): BrowserShellRuntimeProvider {
@@ -59,10 +58,20 @@ export function providerForAgent(_agent: DefaultChatAgent): BrowserShellRuntimeP
 
 export function isPlanModeAvailableForAgent(agent: DefaultChatAgent): boolean {
   const provider = providerForAgent(agent)
-  return provider === 'pi'
+  return provider === CODEX_BRIDGE_PROVIDER_ID
 }
 
-export type ModelOption = PiCodexModelOption
+export type ModelOption = {
+  modelId: string
+  runtimeModelId: string
+  label: string
+  description?: string
+  thinking?: boolean
+  supportsImages?: boolean
+  supportsPrioritySpeed?: boolean
+  rank?: string
+  disabled?: boolean
+}
 export type IntelligenceOption = PiCodexIntelligenceLevel
 export type SpeedOption = PiCodexSpeed
 
@@ -71,21 +80,41 @@ export const SPEED_OPTIONS = PI_CODEX_SPEED_OPTIONS
 export const DEFAULT_INTELLIGENCE_OPTION = PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL
 export const DEFAULT_SPEED_OPTION = PI_CODEX_DEFAULT_SPEED
 
+function modelIdFromRuntimeModelId(runtimeModelId: string): string {
+  return runtimeModelId.split('/').pop() ?? runtimeModelId
+}
+
+function runtimeModelOptionsForNewtab(): ModelOption[] {
+  return modelsForProvider(NEWTAB_RUNTIME_PROVIDER).map((model) => ({
+    modelId: modelIdFromRuntimeModelId(model.id),
+    runtimeModelId: model.id,
+    label: model.label,
+    description: model.description ?? '',
+    thinking: model.thinking,
+    supportsImages: true,
+    supportsPrioritySpeed: model.supportsPrioritySpeed,
+    rank: model.rank,
+    disabled: model.disabled,
+  }))
+}
+
 export function modelOptionsForInferenceProvider(
   provider: DefaultInferenceProvider,
 ): readonly ModelOption[] {
-  return getPiRuntimeModelsForProvider(provider)
+  void provider
+  return runtimeModelOptionsForNewtab()
 }
 
 function fallbackModelOptionForProvider(provider: DefaultInferenceProvider): ModelOption {
-  const runtimeModelId = defaultRuntimeModelForPiInferenceProvider(provider)
+  void provider
+  const runtimeModelId = defaultModelForProvider(NEWTAB_RUNTIME_PROVIDER)
   return {
-    modelId: runtimeModelId.split('/').pop() ?? runtimeModelId,
+    modelId: modelIdFromRuntimeModelId(runtimeModelId),
     runtimeModelId,
     label: runtimeModelId,
     description: '',
     thinking: true,
-    supportsImages: false,
+    supportsImages: true,
   }
 }
 
@@ -93,15 +122,15 @@ export function modelOptionForRuntimeModelId(
   provider: DefaultInferenceProvider,
   runtimeModelId: string,
 ): ModelOption | undefined {
-  return getPiRuntimeModelsForProvider(provider)
+  return modelOptionsForInferenceProvider(provider)
     .find((model) => model.runtimeModelId === runtimeModelId)
 }
 
 export function defaultModelOptionForInferenceProvider(
   provider: DefaultInferenceProvider,
 ): ModelOption {
-  const runtimeModelId = defaultRuntimeModelForPiInferenceProvider(provider)
-  const models = getPiRuntimeModelsForProvider(provider)
+  const runtimeModelId = defaultModelForProvider(NEWTAB_RUNTIME_PROVIDER)
+  const models = modelOptionsForInferenceProvider(provider)
   return models.find((model) => model.runtimeModelId === runtimeModelId)
     ?? models[0]
     ?? fallbackModelOptionForProvider(provider)
@@ -111,14 +140,17 @@ export function modelIdForInferenceProvider(
   provider: DefaultInferenceProvider,
   selectedRuntimeModelId?: string | null,
 ): string {
-  return resolveRuntimeModelForDefaultInferenceProvider(selectedRuntimeModelId, provider)
+  const models = modelOptionsForInferenceProvider(provider)
+  return models.some((model) => model.runtimeModelId === selectedRuntimeModelId)
+    ? selectedRuntimeModelId as string
+    : defaultModelForProvider(NEWTAB_RUNTIME_PROVIDER)
 }
 
 export function primaryModelOptionsForInferenceProvider(
   provider: DefaultInferenceProvider,
 ): readonly ModelOption[] {
-  const models = getPiRuntimeModelsForProvider(provider)
-  const defaultRuntimeModelId = defaultRuntimeModelForPiInferenceProvider(provider)
+  const models = modelOptionsForInferenceProvider(provider)
+  const defaultRuntimeModelId = defaultModelForProvider(NEWTAB_RUNTIME_PROVIDER)
   const defaultModel = models.find((model) => model.runtimeModelId === defaultRuntimeModelId)
   const featured = models
     .filter((model) => model.rank === 'Default' || model.rank === 'Featured')
@@ -134,14 +166,14 @@ export function otherModelOptionsForInferenceProvider(
   const primaryModels = new Set(
     primaryModelOptionsForInferenceProvider(provider).map((model) => model.runtimeModelId),
   )
-  return getPiRuntimeModelsForProvider(provider)
+  return modelOptionsForInferenceProvider(provider)
     .filter((model) => !primaryModels.has(model.runtimeModelId))
 }
 
 export function fastModelOptionsForInferenceProvider(
   provider: DefaultInferenceProvider,
 ): readonly ModelOption[] {
-  return getPiRuntimeModelsForProvider(provider)
+  return modelOptionsForInferenceProvider(provider)
     .filter((model) => model.supportsPrioritySpeed === true)
 }
 
@@ -154,27 +186,27 @@ export function intelligenceLabelForId(id: IntelligenceOption): string {
 }
 
 export function intelligenceOptionsForModelId(runtimeModelId: string) {
-  return intelligenceOptionsForPiRuntimeModel(runtimeModelId)
+  return intelligenceOptionsForRuntimeModel(runtimeModelId)
 }
 
 export function speedOptionsForModelId(runtimeModelId: string) {
-  return speedOptionsForPiRuntimeModel(runtimeModelId)
+  return speedOptionsForRuntimeModel(runtimeModelId)
 }
 
 export function shouldShowIntelligenceForModelId(runtimeModelId: string): boolean {
-  return shouldShowPiIntelligenceControl(runtimeModelId)
+  return shouldShowIntelligenceControlForRuntimeModel(runtimeModelId)
 }
 
 export function clampIntelligenceForModelId(
   runtimeModelId: string,
   level?: string | null,
 ): IntelligenceOption {
-  return clampPiCodexIntelligenceLevelForRuntimeModel(runtimeModelId, level)
+  return clampRuntimeIntelligenceLevelForRuntimeModel(runtimeModelId, level)
 }
 
 export function clampSpeedForModelId(
   runtimeModelId: string,
   speed?: string | null,
 ): SpeedOption {
-  return clampPiCodexSpeedForRuntimeModel(runtimeModelId, speed)
+  return clampRuntimeSpeedForRuntimeModel(runtimeModelId, speed)
 }

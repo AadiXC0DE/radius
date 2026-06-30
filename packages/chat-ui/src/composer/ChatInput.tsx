@@ -571,6 +571,10 @@ export function ChatInput({
   const projectContextFeature = projectContext || undefined
   const reviewFeature = review || undefined
   const queueFeature = queue || undefined
+  const hasModelFeature = Boolean(modelFeature)
+  const modelFeatureValue = modelFeature
+    ? modelFeature.value ?? modelFeature.defaultValue ?? modelFeature.options[0]?.id ?? ''
+    : ''
 
   const providerOptions = React.useMemo(() => {
     if (!providerFeature) return []
@@ -590,9 +594,7 @@ export function ChatInput({
       ? permissionFeature.value ?? permissionFeature.defaultValue ?? permissionFeature.options[0]?.id ?? ''
       : '',
   )
-  const [modelValue, setModelValue] = React.useState(
-    modelFeature ? modelFeature.value ?? modelFeature.defaultValue ?? modelFeature.options[0]?.id ?? '' : '',
-  )
+  const [modelValue, setModelValue] = React.useState(modelFeatureValue)
   const [intelligenceValue, setIntelligenceValue] = React.useState(
     intelligenceFeature
       ? intelligenceFeature.value ?? intelligenceFeature.defaultValue ?? intelligenceFeature.options[0]?.id ?? ''
@@ -625,10 +627,9 @@ export function ChatInput({
   }, [permissionFeature])
 
   React.useEffect(() => {
-    if (!modelFeature) return
-    const nextModelValue = modelFeature.value ?? modelFeature.defaultValue ?? modelFeature.options[0]?.id ?? ''
-    setModelValue(nextModelValue)
-  }, [modelFeature])
+    if (!hasModelFeature) return
+    setModelValue(modelFeatureValue)
+  }, [hasModelFeature, modelFeatureValue])
 
   React.useEffect(() => {
     if (!intelligenceFeature) return

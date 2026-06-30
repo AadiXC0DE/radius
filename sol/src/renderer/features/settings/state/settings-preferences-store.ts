@@ -1,12 +1,16 @@
 import * as React from 'react'
 
-import { applyPiRuntimeModelOverridesFromSettingsPreferences } from '@shared/pi/codex-models'
 import {
   PI_DEFAULT_INFERENCE_PROVIDER_ID,
   parsePiInferenceProviderId,
   type PiInferenceProviderId,
 } from '@shared/pi/inference-providers'
 import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
+import { applyRuntimeProviderModelsFromSettingsPreferences } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
+import {
+  normalizeAgentHarnessModelCatalogs,
+  type AgentHarnessModelCatalogsByProvider,
+} from '@shared/agent-runtime/harness-model-catalog'
 import { createExternalStore } from '@renderer/shared/state/create-external-store'
 
 const DEFAULT_CHAT_AGENT: DefaultChatAgent = 'Pi'
@@ -18,6 +22,7 @@ export type SettingsPreferencesSnapshot = {
   defaultChatAgent: DefaultChatAgent
   defaultInferenceProvider: DefaultInferenceProvider
   piRuntimeModelOverrides: Record<string, unknown>
+  agentHarnessModelCatalogs: AgentHarnessModelCatalogsByProvider
   revision: number
   hydrated: boolean
 }
@@ -41,6 +46,12 @@ function runtimeModelOverridesFromPreferences(
   return isRecord(overrides) ? overrides : EMPTY_RUNTIME_MODEL_OVERRIDES
 }
 
+function agentHarnessModelCatalogsFromPreferences(
+  preferences: Record<string, unknown>,
+): AgentHarnessModelCatalogsByProvider {
+  return normalizeAgentHarnessModelCatalogs(preferences.agentHarnessModelCatalogs)
+}
+
 function normalizePreferences(
   preferences: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> {
@@ -57,17 +68,22 @@ export function settingsPreferencesSnapshotFromPreferences(
     defaultChatAgent: parseDefaultChatAgent(normalized.defaultChatAgent),
     defaultInferenceProvider: parsePiInferenceProviderId(normalized.defaultInferenceProvider),
     piRuntimeModelOverrides: runtimeModelOverridesFromPreferences(normalized),
+    agentHarnessModelCatalogs: agentHarnessModelCatalogsFromPreferences(normalized),
     revision: (previous?.revision ?? 0) + 1,
     hydrated: true,
   }
 }
 
 export function settingsPreferencesRuntimeSignature(
-  snapshot: Pick<SettingsPreferencesSnapshot, 'defaultInferenceProvider' | 'piRuntimeModelOverrides'>,
+  snapshot: Pick<
+    SettingsPreferencesSnapshot,
+    'defaultInferenceProvider' | 'piRuntimeModelOverrides' | 'agentHarnessModelCatalogs'
+  >,
 ): string {
   return JSON.stringify([
     snapshot.defaultInferenceProvider,
     snapshot.piRuntimeModelOverrides,
+    snapshot.agentHarnessModelCatalogs,
   ])
 }
 
@@ -76,6 +92,7 @@ const INITIAL_SETTINGS_PREFERENCES_SNAPSHOT: SettingsPreferencesSnapshot = {
   defaultChatAgent: DEFAULT_CHAT_AGENT,
   defaultInferenceProvider: PI_DEFAULT_INFERENCE_PROVIDER_ID as PiInferenceProviderId,
   piRuntimeModelOverrides: EMPTY_RUNTIME_MODEL_OVERRIDES,
+  agentHarnessModelCatalogs: {},
   revision: 0,
   hydrated: false,
 }
@@ -104,7 +121,7 @@ function getBrowserShellSettingsApi(): BrowserShellSettingsApi | null {
 function publishSettingsPreferences(
   preferences: Record<string, unknown> | null | undefined,
 ): void {
-  applyPiRuntimeModelOverridesFromSettingsPreferences(preferences)
+  applyRuntimeProviderModelsFromSettingsPreferences(preferences)
   settingsPreferencesExternalStore.setState((previous) =>
     settingsPreferencesSnapshotFromPreferences(preferences, previous),
   )

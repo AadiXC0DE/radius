@@ -20,6 +20,7 @@ import type {
 } from '@inspector/chat-core'
 import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
+import { CODEX_BRIDGE_PROVIDER_ID } from '@shared/codex/codex-bridge-runtime'
 
 // 1x1 transparent gif used as a fallback when an attachment preview URL
 // can't be resolved (rather than rendering a broken-image icon).
@@ -449,9 +450,7 @@ export function buildModelChangeEvents(
   return events
 }
 
-export type ProviderConnectionStatus = {
-  pi: boolean
-}
+export type ProviderConnectionStatus = Record<string, boolean>
 
 /**
  * Map the agent auth statuses payload to the connection-status shape that
@@ -461,8 +460,10 @@ export type ProviderConnectionStatus = {
 export function buildProviderConnectionStatus(
   statuses: BrowserShellAgentAuthStatuses | null,
 ): ProviderConnectionStatus {
+  const piManagedAuthConnected = statuses?.pi.connected ?? true
   return {
-    pi: statuses?.pi.connected ?? true,
+    pi: piManagedAuthConnected,
+    [CODEX_BRIDGE_PROVIDER_ID]: piManagedAuthConnected,
   }
 }
 

@@ -44,13 +44,6 @@ import type {
 import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
 import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import {
-  clampPiCodexIntelligenceLevelForRuntimeModel,
-  clampPiCodexSpeedForRuntimeModel,
-  intelligenceOptionsForPiRuntimeModel,
-  shouldShowPiIntelligenceControl,
-  speedOptionsForPiRuntimeModel,
-} from '@shared/pi/codex-models'
-import {
   isPiCodexIntelligenceLevel,
   isPiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
@@ -114,10 +107,15 @@ import { isBrowserShellSkillSuggestionSendBlocked } from '@renderer/features/cha
 import { browserTabMentionPluginKey } from '@renderer/features/chat/input/browser-shell-tab-mention-suggestion'
 import {
   chatModeOptionsForProvider,
+  clampRuntimeIntelligenceLevelForRuntimeModel,
+  clampRuntimeSpeedForRuntimeModel,
+  intelligenceOptionsForRuntimeModel,
   isRuntimeProvider,
   modelGroupsForRuntimeModel,
   modelsForProvider,
   modelsForRuntimeModel,
+  shouldShowIntelligenceControlForRuntimeModel,
+  speedOptionsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { debugChatSend, warnChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/components/project-git-blocked-checkout-modal'
@@ -891,14 +889,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const modelOptions = React.useMemo(() => modelsForRuntimeModel(runtime.model), [runtime.model])
   const modelGroups = React.useMemo(() => modelGroupsForRuntimeModel(runtime.model), [runtime.model])
   const intelligenceOptions = React.useMemo(
-    () => intelligenceOptionsForPiRuntimeModel(runtime.model),
+    () => intelligenceOptionsForRuntimeModel(runtime.model),
     [runtime.model],
   )
   const speedOptions = React.useMemo(
-    () => speedOptionsForPiRuntimeModel(runtime.model),
+    () => speedOptionsForRuntimeModel(runtime.model),
     [runtime.model],
   )
-  const showIntelligence = shouldShowPiIntelligenceControl(runtime.model)
+  const showIntelligence = shouldShowIntelligenceControlForRuntimeModel(runtime.model)
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
   const modelChangeEvents = React.useMemo(
     () => buildModelChangeEvents(userMessageEntries),
@@ -1231,6 +1229,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         runtime: {
           provider: runtime.provider,
           model: runtime.model,
+          credentialSource: runtime.credentialSource,
           intelligenceLevel: runtime.intelligenceLevel,
           speed: runtime.speed,
           permissionMode: runtime.permissionMode,
@@ -1255,6 +1254,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       tabAttachmentCount: tabAttachments.length,
       provider: runtime.provider,
       model: runtime.model,
+      credentialSource: runtime.credentialSource ?? null,
       isResubmit: Boolean(options.resubmit),
       resubmitMessageIndex: options.resubmit?.messageIndex ?? null,
     })
@@ -1609,8 +1609,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       runtime: {
         provider: nextProvider,
         model: nextModel,
-        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
-        speed: clampPiCodexSpeedForRuntimeModel(nextModel, runtime.speed),
+        credentialSource: selection?.credentialSource,
+        intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
+        speed: clampRuntimeSpeedForRuntimeModel(nextModel, runtime.speed),
       },
     })
   }, [postChatCommand, resolvedChatId, runtime.intelligenceLevel, runtime.provider, runtime.speed])
@@ -1622,7 +1623,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       type: 'update-runtime',
       chatId: resolvedChatId,
       runtime: {
-        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
+        intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
       },
     })
   }, [postChatCommand, resolvedChatId, runtime.model])
@@ -1634,7 +1635,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       type: 'update-runtime',
       chatId: resolvedChatId,
       runtime: {
-        speed: clampPiCodexSpeedForRuntimeModel(runtime.model, nextSpeed),
+        speed: clampRuntimeSpeedForRuntimeModel(runtime.model, nextSpeed),
       },
     })
   }, [postChatCommand, resolvedChatId, runtime.model])

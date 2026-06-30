@@ -333,6 +333,7 @@ export interface ChatRequest<TMessage = ChatMessage, TMetadata = ChatMessageMeta
   historyMessages?: TMessage[]
   model?: string
   provider?: string
+  credentialSource?: string
   /**
    * Local transcript turn index for the user message that started this request.
    *

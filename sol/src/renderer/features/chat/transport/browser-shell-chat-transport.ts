@@ -212,6 +212,7 @@ function withRuntimeRequestFields(
     cwdPath: context.identity.cwdPath ?? request.cwdPath,
     model: context.runtime.model,
     provider: context.runtime.provider,
+    credentialSource: context.runtime.credentialSource,
     intelligenceLevel: context.runtime.intelligenceLevel,
     speed: context.runtime.speed,
     browserUrl: request.browserUrl ?? context.browserUrl,
@@ -292,6 +293,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       projectPath: context.identity.projectPath ?? null,
       provider: context.runtime.provider,
       model: context.runtime.model,
+      credentialSource: context.runtime.credentialSource ?? null,
       intelligenceLevel: context.runtime.intelligenceLevel,
       speed: context.runtime.speed,
       agentExecutionMode: context.runtime.agentExecutionMode,
@@ -584,6 +586,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       scopeId: context.identity.scopeId,
       provider: context.runtime.provider,
       model: context.runtime.model,
+      credentialSource: context.runtime.credentialSource ?? null,
       restartPolicy: request.restartPolicy ?? null,
       chatTitleLength: extractChatTitle(request)?.length ?? 0,
     })

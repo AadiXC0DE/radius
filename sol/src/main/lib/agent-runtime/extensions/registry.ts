@@ -1,4 +1,8 @@
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
+import type {
+  AgentHarnessModelCatalogListInput,
+  AgentHarnessModelCatalogsByProvider,
+} from '@shared/agent-runtime/harness-model-catalog'
 
 import type { RuntimeManagedAgentExtension } from './types.ts'
 
@@ -53,6 +57,16 @@ export class RuntimeManagedAgentExtensionRegistry {
 
   list(): RuntimeManagedAgentExtension[] {
     return [...this.byProvider.values()]
+  }
+
+  listModelCatalogs(input: AgentHarnessModelCatalogListInput = {}): AgentHarnessModelCatalogsByProvider {
+    const catalogs: AgentHarnessModelCatalogsByProvider = {}
+    for (const extension of this.byProvider.values()) {
+      const catalog = extension.models?.list(input)
+      if (!catalog) continue
+      catalogs[catalog.provider] = catalog
+    }
+    return catalogs
   }
 }
 

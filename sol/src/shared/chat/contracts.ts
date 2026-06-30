@@ -82,6 +82,13 @@ export type BrowserShellSaveTextFileResponse =
 export interface BrowserShellRuntimeSelection {
   provider: BrowserShellRuntimeProvider
   model: string
+  /**
+   * Optional auth lane used by full harnesses. For Codex this reuses Pi
+   * provider ids such as `openai-codex`, `openai`, or
+   * `azure-openai-responses` while the runtime provider remains
+   * `codex-bridge`.
+   */
+  credentialSource?: string
   intelligenceLevel: PiCodexIntelligenceLevel
   speed: PiCodexSpeed
   agentExecutionMode: 'project' | 'no-project-browsing'

@@ -48,9 +48,16 @@ import {
 } from '../../src/main/lib/codex/pi-auth.ts'
 import { runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import {
+  CODEX_BRIDGE_PRIORITY_SERVICE_TIER,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+  codexBridgeRuntimeModelId,
+  codexCredentialSourceFromRuntimeModel,
   codexModelFromRuntimeModel,
+  parseCodexBridgeRuntimeModel,
 } from '../../src/shared/codex/codex-bridge-runtime.ts'
+import {
+  PI_OPENAI_API_PROVIDER_ID,
+} from '../../src/shared/pi/inference-providers.ts'
 import type { ToolDefinition } from '../../src/main/lib/pi/runtime-extension/types.ts'
 
 const OPENAI_CODEX_AUTH_CLAIM = 'https://api.openai.com/auth'
@@ -758,6 +765,17 @@ test('codex bridge runtime model keeps Codex default canonical', () => {
   assert.equal(codexModelFromRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID), undefined)
   assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.1-codex'), 'gpt-5.1-codex')
   assert.equal(codexModelFromRuntimeModel('gpt-5.1-codex'), 'gpt-5.1-codex')
+  assert.equal(
+    codexBridgeRuntimeModelId(PI_OPENAI_API_PROVIDER_ID, 'gpt-5.5'),
+    'codex-bridge/openai/gpt-5.5',
+  )
+  assert.equal(codexModelFromRuntimeModel('codex-bridge/openai/gpt-5.5'), 'gpt-5.5')
+  assert.equal(codexCredentialSourceFromRuntimeModel('codex-bridge/openai/gpt-5.5'), PI_OPENAI_API_PROVIDER_ID)
+  assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/openai/gpt-5.5'), {
+    credentialSource: PI_OPENAI_API_PROVIDER_ID,
+    modelId: 'gpt-5.5',
+    runtimeModelId: 'codex-bridge/openai/gpt-5.5',
+  })
 })
 
 test('codex runtime extension owns app-server configuration', () => {
@@ -799,6 +817,7 @@ test('codex runtime extension owns app-server configuration', () => {
   assert.equal(config.thread.approvalPolicy, 'on-request')
   assert.equal(config.thread.approvalsReviewer, 'user')
   assert.equal(config.thread.serviceName, 'Sol Browser')
+  assert.equal(config.turn.effort, 'medium')
   assert.match(String(config.thread.developerInstructions), /Sol Browser hosts this Codex app-server session/)
   assert.equal('baseInstructions' in config.thread, false)
   assert.deepEqual(config.thread.runtimeWorkspaceRoots, ['/tmp/project'])
@@ -810,6 +829,55 @@ test('codex runtime extension owns app-server configuration', () => {
       developer_instructions: config.thread.developerInstructions,
     },
   })
+})
+
+test('codex runtime extension maps harness controls to app-server-native settings', () => {
+  const config = createCodexRuntimeConfiguration({
+    cwd: '/tmp/project',
+    authLane: {
+      credentialSource: PI_OPENAI_API_PROVIDER_ID,
+      modelProvider: 'openai',
+    },
+    request: {
+      requestId: 'request-1',
+      conversationId: 'conversation-config-openai',
+      sessionId: 'chat-config-openai',
+      context: {
+        identity: {
+          browserTabId: 1,
+          conversationId: 'conversation-config-openai',
+          sessionId: 'chat-config-openai',
+          scopeId: 'scope-config-openai',
+          projectPath: '/tmp/project',
+          persistenceRootPath: '/tmp/persist',
+        },
+        runtime: {
+          provider: 'codex-bridge',
+          model: 'codex-bridge/openai/gpt-5.5',
+          credentialSource: PI_OPENAI_API_PROVIDER_ID,
+          intelligenceLevel: 'xhigh',
+          speed: 'fast',
+          agentExecutionMode: 'project',
+          chatMode: 'agent',
+          permissionMode: 'auto-approve',
+        },
+        openBrowserTabs: [],
+      },
+      request: {
+        scopeId: 'scope-config-openai',
+        messages: [],
+      },
+    },
+  })
+
+  assert.equal(config.thread.model, 'gpt-5.5')
+  assert.equal(config.thread.modelProvider, 'openai')
+  assert.equal(config.thread.serviceTier, CODEX_BRIDGE_PRIORITY_SERVICE_TIER)
+  assert.equal(config.thread.approvalPolicy, 'never')
+  assert.equal(config.turn.modelProvider, 'openai')
+  assert.equal(config.turn.serviceTier, CODEX_BRIDGE_PRIORITY_SERVICE_TIER)
+  assert.equal(config.turn.effort, 'xhigh')
+  assert.equal('collaborationMode' in config.turn, false)
 })
 
 test('codex bridge sends native app-server config and unwrapped user input', async () => {
