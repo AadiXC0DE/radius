@@ -16,6 +16,7 @@ import type {
   ChatPageSnapshot,
 } from '@shared/internal-pages/contracts/chat'
 import { computeChatSnapshotSignature } from '@shared/internal-pages/chat-snapshot-signature'
+import { capAgentRunsForSnapshot } from '@shared/internal-pages/chat-snapshot-agentruns-cap'
 import {
   PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL,
   PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL,
@@ -676,7 +677,11 @@ export function installChatCommandBridge(
         // itself now.
         activeTurnId: solTurnSnapshot?.activeTurnId ?? null,
         activeTurnIndex: solTurnSnapshot?.activeTurnIndex ?? pendingActiveTurnIndex,
-        agentRuns: solTurnSnapshot?.agentRuns ?? [],
+        // Cap heavy tool/terminal payloads in this back-compat fallback so a
+        // single serialized snapshot cannot grow unbounded and OOM the host V8
+        // cage. The live surface uses its own hydrated journal; top-level
+        // assistant/thinking prose is never truncated. See chat-snapshot-agentruns-cap.
+        agentRuns: capAgentRunsForSnapshot(solTurnSnapshot?.agentRuns ?? []),
       },
       ...(selected || seed?.prompt
         ? {
