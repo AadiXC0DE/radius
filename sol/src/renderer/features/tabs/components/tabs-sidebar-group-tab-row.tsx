@@ -146,6 +146,7 @@ export function TabsSidebarGroupTabRow({
               onCommitSplitTabTitleEdit={actions.commitEditingTabTitle}
               onRenameSplitTab={actions.renameTab}
               onSelectSplitTab={(tabId, cellId) => actions.selectTab(tabId, { focusedCellId: cellId })}
+              onShowSplitTabContextMenu={(tabId, event) => actions.showTabContextMenu(event, tabId, item.group)}
               onSplitTabElementRef={refs.setTabElementRef}
               onToggleSplitTabMuted={(tabId, muted) => actions.toggleTabMuted(tabId, muted)}
               onSplitTabPointerDown={(tabId, cellId, event) => {

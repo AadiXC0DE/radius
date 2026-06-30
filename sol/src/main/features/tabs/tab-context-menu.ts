@@ -101,9 +101,40 @@ export function registerTabContextMenuHandlers(): void {
 
         if (request.tabId !== undefined) {
           items.push({
+            label: 'New Tab',
+            click: () => resolveAction('new-tab'),
+          })
+          items.push({
             label: 'New Tab to the Right',
             click: () => resolveAction('new-tab-to-right'),
           })
+          pushSeparatorIfNeeded(items)
+          items.push({
+            label: 'Move Left',
+            enabled: request.canMoveTabLeft === true,
+            click: () => resolveAction('move-tab-left'),
+          })
+          items.push({
+            label: 'Move Right',
+            enabled: request.canMoveTabRight === true,
+            click: () => resolveAction('move-tab-right'),
+          })
+          pushSeparatorIfNeeded(items)
+          items.push({
+            label: 'Add Right Split',
+            click: () => resolveAction('add-right-split'),
+          })
+          items.push({
+            label: 'Add Left Split',
+            click: () => resolveAction('add-left-split'),
+          })
+          if (request.canSeparateTabFromSplit === true) {
+            pushSeparatorIfNeeded(items)
+            items.push({
+              label: 'Separate Tab from Split',
+              click: () => resolveAction('separate-tab-from-split'),
+            })
+          }
           pushSeparatorIfNeeded(items)
           items.push({
             label: 'Reload Tab',
@@ -142,17 +173,6 @@ export function registerTabContextMenuHandlers(): void {
             label: request.tabPinned ? 'Unpin Tab' : 'Pin Tab',
             enabled: request.canPinTab !== false,
             click: () => resolveAction(request.tabPinned ? 'unpin-tab' : 'pin-tab'),
-          })
-          pushSeparatorIfNeeded(items)
-          items.push({
-            label: 'Move Tab Left',
-            enabled: request.canMoveTabLeft === true,
-            click: () => resolveAction('move-tab-left'),
-          })
-          items.push({
-            label: 'Move Tab Right',
-            enabled: request.canMoveTabRight === true,
-            click: () => resolveAction('move-tab-right'),
           })
           pushSeparatorIfNeeded(items)
           items.push({

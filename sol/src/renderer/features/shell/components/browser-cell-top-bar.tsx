@@ -347,6 +347,11 @@ function BrowserCellTopBarBody({
         onSwitchToTab={frame.switchToTab}
         onSplitWithTab={frame.splitWithTab}
         onSplitWithNewTab={frame.splitWithNewTab}
+        onMoveSplitLeft={frame.moveSplitLeft}
+        onMoveSplitRight={frame.moveSplitRight}
+        onAddLeftSplit={frame.addLeftSplit}
+        onAddRightSplit={frame.addRightSplit}
+        onSeparateSplitTab={frame.separateSplitTab}
         onToggleChatPanel={cell.chatButton.onToggle ? handleToggleChatPanel : undefined}
         onToggleDiffPanel={diffDock?.canOpen && tab ? handleToggleDiffPanel : undefined}
         onToggleTerminal={canToggleTerminal ? handleToggleTerminal : undefined}

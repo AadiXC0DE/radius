@@ -12,9 +12,29 @@ export interface SplitWithTabMenuShowRequest {
   coordinateSpace?: 'view' | 'screen'
   tabs: TabSearchPopoverEntry[]
   placement?: TabSearchPopoverPlacement
+  commands?: SplitWithTabMenuCommand[]
 }
 
-export type SplitWithTabMenuAction = 'select' | 'new-tab' | 'cancel' | 'dismiss'
+export type SplitWithTabMenuCommandAction =
+  | 'new-tab'
+  | 'move-tab-left'
+  | 'move-tab-right'
+  | 'add-left-split'
+  | 'add-right-split'
+  | 'separate-tab-from-split'
+
+export interface SplitWithTabMenuCommand {
+  action: SplitWithTabMenuCommandAction
+  label: string
+  enabled?: boolean
+  separatorBefore?: boolean
+}
+
+export type SplitWithTabMenuAction =
+  | 'select'
+  | SplitWithTabMenuCommandAction
+  | 'cancel'
+  | 'dismiss'
 
 export interface SplitWithTabMenuShowResponse {
   action: SplitWithTabMenuAction

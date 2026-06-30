@@ -278,6 +278,16 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @implementation BSTabSearchRecentlyClosedEntry
 @end
 
+@interface BSTabSearchCommandEntry : NSObject
+@property(nonatomic, copy) NSString* action;
+@property(nonatomic, copy) NSString* label;
+@property(nonatomic, assign) BOOL enabled;
+@property(nonatomic, assign) BOOL separatorBefore;
+@end
+
+@implementation BSTabSearchCommandEntry
+@end
+
 @class BSTabSearchHeaderView;
 @class BSTabSearchMenuHelper;
 @class BSTabSearchTabItemView;
@@ -328,6 +338,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @property(nonatomic, copy, nullable) void (^previewHandler)(NSNumber* _Nullable tabId);
 - (void)didSelectTab:(NSMenuItem*)sender;
 - (void)didSelectNewTab:(NSMenuItem*)sender;
+- (void)didSelectCommand:(NSMenuItem*)sender;
 - (void)didSelectRecentlyClosedEntry:(NSMenuItem*)sender;
 - (void)didSelectHistory:(NSMenuItem*)sender;
 - (void)didSelectBookmarks:(NSMenuItem*)sender;
@@ -553,6 +564,13 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 - (void)didSelectNewTab:(NSMenuItem*)sender {
   self.selectedTabId = nil;
   self.selectedAction = @"new-tab";
+}
+
+- (void)didSelectCommand:(NSMenuItem*)sender {
+  id payload = objc_getAssociatedObject(sender, kTabSearchMenuPayloadKey);
+  if (![payload isKindOfClass:[NSString class]]) return;
+  self.selectedTabId = nil;
+  self.selectedAction = (NSString*)payload;
 }
 
 - (void)didSelectRecentlyClosedEntry:(NSMenuItem*)sender {
@@ -844,6 +862,39 @@ NSArray<BSTabSearchRecentlyClosedEntry*>* BuildRecentlyClosedEntriesFromPayload(
   return entries;
 }
 
+NSArray<BSTabSearchCommandEntry*>* BuildCommandEntriesFromPayload(
+    NSDictionary* payload) {
+  NSArray* raw = payload[@"commands"];
+  if (![raw isKindOfClass:[NSArray class]]) return @[];
+  NSMutableArray<BSTabSearchCommandEntry*>* entries =
+      [NSMutableArray arrayWithCapacity:raw.count];
+  for (id rawEntry in raw) {
+    if (![rawEntry isKindOfClass:[NSDictionary class]]) continue;
+    NSDictionary* dict = (NSDictionary*)rawEntry;
+    NSString* action = [dict[@"action"] isKindOfClass:[NSString class]]
+                           ? (NSString*)dict[@"action"]
+                           : @"";
+    NSString* label = [dict[@"label"] isKindOfClass:[NSString class]]
+                          ? (NSString*)dict[@"label"]
+                          : @"";
+    if (action.length == 0 || label.length == 0) continue;
+
+    BSTabSearchCommandEntry* entry = [[BSTabSearchCommandEntry alloc] init];
+    entry.action = action;
+    entry.label = label;
+    id rawEnabled = dict[@"enabled"];
+    entry.enabled = [rawEnabled respondsToSelector:@selector(boolValue)]
+                        ? [rawEnabled boolValue]
+                        : YES;
+    id rawSeparatorBefore = dict[@"separatorBefore"];
+    entry.separatorBefore =
+        [rawSeparatorBefore respondsToSelector:@selector(boolValue)] &&
+        [rawSeparatorBefore boolValue];
+    [entries addObject:entry];
+  }
+  return entries;
+}
+
 NSMenuItem* BuildSectionHeaderItem(NSString* title, CGFloat width) {
   // Use a custom view rather than `attributedTitle` so we control the
   // leading indent and font size ourselves. Stock NSMenu items
@@ -909,6 +960,19 @@ NSMenuItem* BuildNewTabItem(BSTabSearchMenuHelper* helper) {
                                                action:@selector(didSelectNewTab:)
                                         keyEquivalent:@""];
   item.target = helper;
+  return item;
+}
+
+NSMenuItem* BuildCommandItem(BSTabSearchCommandEntry* entry,
+                             BSTabSearchMenuHelper* helper) {
+  NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:entry.label
+                                               action:@selector(didSelectCommand:)
+                                        keyEquivalent:@""];
+  item.target = helper;
+  item.enabled = entry.enabled;
+  objc_setAssociatedObject(item, kTabSearchMenuPayloadKey,
+                           entry.action ?: @"",
+                           OBJC_ASSOCIATION_COPY_NONATOMIC);
   return item;
 }
 
@@ -1107,6 +1171,8 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   NSArray<BSTabSearchEntry*>* entries = BuildEntriesFromPayload(payload);
   NSArray<BSTabSearchRecentlyClosedEntry*>* recentlyClosedEntries =
       BuildRecentlyClosedEntriesFromPayload(payload);
+  NSArray<BSTabSearchCommandEntry*>* commandEntries =
+      BuildCommandEntriesFromPayload(payload);
   NSRect anchorRect = AnchorRectFromPayload(payload);
   if (NSIsEmptyRect(anchorRect)) {
     NSRect bounds = sourceView.bounds;
@@ -1159,6 +1225,17 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
       BuildSectionHeaderItem(SectionTitleFromPayload(payload), kMenuMinWidth);
   [menu addItem:sectionHeaderItem];
   helper.sectionHeaderItem = sectionHeaderItem;
+
+  for (BSTabSearchCommandEntry* entry in commandEntries) {
+    if (entry.separatorBefore) {
+      [menu addItem:[NSMenuItem separatorItem]];
+    }
+    [menu addItem:BuildCommandItem(entry, helper)];
+  }
+
+  if (commandEntries.count > 0 && entries.count > 0) {
+    [menu addItem:[NSMenuItem separatorItem]];
+  }
 
   // Tab rows.
   NSUInteger visibleOpenTabCount = splitMenu

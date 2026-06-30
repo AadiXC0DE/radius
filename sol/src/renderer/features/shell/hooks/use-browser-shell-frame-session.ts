@@ -117,6 +117,7 @@ export function useBrowserShellFrameSession({
     splitTabWithTab,
     splitTabWithNewTab,
     splitTabWithUrl,
+    separateTabFromSplit,
     setSplitSizes,
     bindContentView,
     openChatPanelForActiveTab,
@@ -256,6 +257,48 @@ export function useBrowserShellFrameSession({
   const splitWithNewTab = React.useCallback(async () => {
     await splitTabWithNewTab('right')
   }, [splitTabWithNewTab])
+  const resolveSplitCommandTabId = React.useCallback(
+    (tabId?: number | null) => (typeof tabId === 'number' ? tabId : activeTabId),
+    [activeTabId],
+  )
+  const focusSplitCommandTab = React.useCallback(
+    async (tabId: number) => {
+      const leaf = visibleLeaves.find((candidate) => candidate.tabId === tabId) ?? null
+      await Promise.resolve(setActiveTab(tabId, leaf ? { focusedCellId: leaf.id } : undefined))
+    },
+    [setActiveTab, visibleLeaves],
+  )
+  const moveSplitLeft = React.useCallback(async (tabId?: number | null) => {
+    const targetTabId = resolveSplitCommandTabId(tabId)
+    if (targetTabId === null || !isSplit) return
+    await focusSplitCommandTab(targetTabId)
+    await splitTabWithTab(targetTabId, 'left')
+  }, [focusSplitCommandTab, isSplit, resolveSplitCommandTabId, splitTabWithTab])
+  const moveSplitRight = React.useCallback(async (tabId?: number | null) => {
+    const targetTabId = resolveSplitCommandTabId(tabId)
+    if (targetTabId === null || !isSplit) return
+    await focusSplitCommandTab(targetTabId)
+    await splitTabWithTab(targetTabId, 'right')
+  }, [focusSplitCommandTab, isSplit, resolveSplitCommandTabId, splitTabWithTab])
+  const addLeftSplit = React.useCallback(async (tabId?: number | null) => {
+    const targetTabId = resolveSplitCommandTabId(tabId)
+    if (targetTabId !== null) {
+      await focusSplitCommandTab(targetTabId)
+    }
+    await splitTabWithNewTab('left')
+  }, [focusSplitCommandTab, resolveSplitCommandTabId, splitTabWithNewTab])
+  const addRightSplit = React.useCallback(async (tabId?: number | null) => {
+    const targetTabId = resolveSplitCommandTabId(tabId)
+    if (targetTabId !== null) {
+      await focusSplitCommandTab(targetTabId)
+    }
+    await splitTabWithNewTab('right')
+  }, [focusSplitCommandTab, resolveSplitCommandTabId, splitTabWithNewTab])
+  const separateSplitTab = React.useCallback(async (tabId?: number | null) => {
+    const targetTabId = resolveSplitCommandTabId(tabId)
+    if (targetTabId === null || !isSplit) return
+    await separateTabFromSplit(targetTabId)
+  }, [isSplit, resolveSplitCommandTabId, separateTabFromSplit])
   const openUrlInSplit = React.useCallback(
     (url: string) => splitTabWithUrl(url, 'right'),
     [splitTabWithUrl],
@@ -360,6 +403,11 @@ export function useBrowserShellFrameSession({
     setActiveTab,
     splitWithTab,
     splitWithNewTab,
+    moveSplitLeft,
+    moveSplitRight,
+    addLeftSplit,
+    addRightSplit,
+    separateSplitTab,
     openUrlInSplit,
     setSplitSizes,
     sidebar,
@@ -391,6 +439,11 @@ export function useBrowserShellFrameSession({
       switchToTab: setActiveTab,
       splitWithTab,
       splitWithNewTab,
+      moveSplitLeft,
+      moveSplitRight,
+      addLeftSplit,
+      addRightSplit,
+      separateSplitTab,
       openUrlInSplit,
       setSplitSizes,
       sidebar,
@@ -421,7 +474,12 @@ export function useBrowserShellFrameSession({
       setActiveTab,
       setPopoverPreviewTabId,
       setSplitSizes,
+      addLeftSplit,
+      addRightSplit,
+      moveSplitLeft,
+      moveSplitRight,
       openUrlInSplit,
+      separateSplitTab,
       sidebar,
       splitWithNewTab,
       splitWithTab,

@@ -533,6 +533,7 @@ interface TabsContextProps {
   ) => Promise<void>
   splitTabWithNewTab: (direction?: SplitDirection) => Promise<number | null>
   splitTabWithUrl: (url: string, direction?: SplitDirection) => Promise<number | null>
+  separateTabFromSplit: (tabId: number) => Promise<void>
   openChatSplit: (options?: OpenChatSplitOptions) => Promise<number | null>
   openChatInCurrentTab: (options?: OpenChatInCurrentTabOptions) => Promise<number | null>
   openChatInNewTab: (options?: OpenChatInNewTabOptions) => Promise<number | null>
@@ -681,6 +682,7 @@ type TabsBarContextProps = Pick<
   | 'setTabPinned'
   | 'splitTabWithTab'
   | 'splitTabWithNewTab'
+  | 'separateTabFromSplit'
   | 'focusSplitCell'
   | 'removeTab'
   | 'commitTabGroupTearOut'
@@ -734,6 +736,7 @@ type TabsFrameActionContextProps = Pick<
   | 'splitTabWithTab'
   | 'splitTabWithNewTab'
   | 'splitTabWithUrl'
+  | 'separateTabFromSplit'
   | 'setSplitSizes'
   | 'openChatPanelForActiveTab'
   | 'loadAddress'
@@ -769,6 +772,7 @@ type TabsFrameContextProps = Pick<
   | 'splitTabWithTab'
   | 'splitTabWithNewTab'
   | 'splitTabWithUrl'
+  | 'separateTabFromSplit'
   | 'setSplitSizes'
   | 'openChatPanelForActiveTab'
 >
@@ -1473,6 +1477,7 @@ export function TabsContextProvider({
     splitTabWithTab: runtime.splitTabWithTab,
     splitTabWithNewTab: runtime.splitTabWithNewTab,
     splitTabWithUrl: runtime.splitTabWithUrl,
+    separateTabFromSplit: runtime.separateTabFromSplit,
     openChatSplit,
     openChatInCurrentTab,
     openChatInNewTab,
@@ -1603,6 +1608,7 @@ export function TabsContextProvider({
     runtime.setTabMuted,
     runtime.setTabPinned,
     runtime.splitLayout,
+    runtime.separateTabFromSplit,
     runtime.splitTabWithNewTab,
     runtime.splitTabWithTab,
     runtime.splitTabWithUrl,
@@ -1630,6 +1636,7 @@ export function TabsContextProvider({
     splitTabWithTab: runtime.splitTabWithTab,
     splitTabWithNewTab: runtime.splitTabWithNewTab,
     splitTabWithUrl: runtime.splitTabWithUrl,
+    separateTabFromSplit: runtime.separateTabFromSplit,
     setSplitSizes: runtime.setSplitSizes,
     openChatPanelForActiveTab,
     loadAddress: runtime.loadAddress,
@@ -1665,6 +1672,7 @@ export function TabsContextProvider({
       splitTabWithTab: (...args) => currentActions().splitTabWithTab(...args),
       splitTabWithNewTab: (...args) => currentActions().splitTabWithNewTab(...args),
       splitTabWithUrl: (...args) => currentActions().splitTabWithUrl(...args),
+      separateTabFromSplit: (...args) => currentActions().separateTabFromSplit(...args),
       setSplitSizes: (...args) => currentActions().setSplitSizes(...args),
       openChatPanelForActiveTab: (...args) => currentActions().openChatPanelForActiveTab(...args),
       loadAddress: (...args) => currentActions().loadAddress(...args),
@@ -1698,6 +1706,7 @@ export function TabsContextProvider({
     splitTabWithTab: tabsFrameActions.splitTabWithTab,
     splitTabWithNewTab: tabsFrameActions.splitTabWithNewTab,
     splitTabWithUrl: tabsFrameActions.splitTabWithUrl,
+    separateTabFromSplit: tabsFrameActions.separateTabFromSplit,
     setSplitSizes: tabsFrameActions.setSplitSizes,
     openChatPanelForActiveTab: tabsFrameActions.openChatPanelForActiveTab,
   }), [
@@ -1730,6 +1739,7 @@ export function TabsContextProvider({
     splitTabWithTab: runtime.splitTabWithTab,
     splitTabWithNewTab: runtime.splitTabWithNewTab,
     splitTabWithUrl: runtime.splitTabWithUrl,
+    separateTabFromSplit: runtime.separateTabFromSplit,
     focusSplitCell: runtime.focusSplitCell,
     removeTab: runtime.closeTab,
     commitTabGroupTearOut: runtime.commitTabGroupTearOut,
@@ -1785,6 +1795,7 @@ export function TabsContextProvider({
       setTabPinned: (...args) => currentActions().setTabPinned(...args),
       splitTabWithTab: (...args) => currentActions().splitTabWithTab(...args),
       splitTabWithNewTab: (...args) => currentActions().splitTabWithNewTab(...args),
+      separateTabFromSplit: (...args) => currentActions().separateTabFromSplit(...args),
       focusSplitCell: (...args) => currentActions().focusSplitCell(...args),
       removeTab: (...args) => currentActions().removeTab(...args),
       commitTabGroupTearOut: (...args) => currentActions().commitTabGroupTearOut(...args),

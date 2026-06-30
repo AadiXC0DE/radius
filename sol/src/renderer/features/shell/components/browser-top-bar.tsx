@@ -97,6 +97,11 @@ interface BrowserTopBarProps {
   onSwitchToTab?: (tabId: number) => Promise<void> | void
   onSplitWithTab?: (tabId: number) => Promise<void> | void
   onSplitWithNewTab?: () => Promise<void> | void
+  onMoveSplitLeft?: (tabId?: number | null) => Promise<void> | void
+  onMoveSplitRight?: (tabId?: number | null) => Promise<void> | void
+  onAddLeftSplit?: (tabId?: number | null) => Promise<void> | void
+  onAddRightSplit?: (tabId?: number | null) => Promise<void> | void
+  onSeparateSplitTab?: (tabId?: number | null) => Promise<void> | void
   onToggleChatPanel?: () => void
   onToggleDiffPanel?: () => void
   onToggleTerminal?: () => void
@@ -168,6 +173,11 @@ export default function BrowserTopBar({
   onSwitchToTab,
   onSplitWithTab,
   onSplitWithNewTab,
+  onMoveSplitLeft,
+  onMoveSplitRight,
+  onAddLeftSplit,
+  onAddRightSplit,
+  onSeparateSplitTab,
   onToggleChatPanel,
   onToggleDiffPanel,
   onToggleTerminal,
@@ -395,6 +405,11 @@ export default function BrowserTopBar({
               onSwitchToTab={onSwitchToTab}
               onSplitWithTab={onSplitWithTab}
               onSplitWithNewTab={onSplitWithNewTab}
+              onMoveSplitLeft={onMoveSplitLeft}
+              onMoveSplitRight={onMoveSplitRight}
+              onAddLeftSplit={onAddLeftSplit}
+              onAddRightSplit={onAddRightSplit}
+              onSeparateSplitTab={onSeparateSplitTab}
               chromeVariant={isPagePopupChrome ? 'page-popup' : 'browser'}
               alwaysShowSiteInfo={isPagePopupChrome}
               showInstallAction={!isPagePopupChrome}
