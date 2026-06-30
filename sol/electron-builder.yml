@@ -65,6 +65,10 @@ extraResources:
     filter:
       - 'read/templates/**'
       - 'write/templates/**'
+  - from: resources/codex
+    to: codex
+    filter:
+      - '**/*'
 asarUnpack:
   - 'node_modules/@earendil-works/pi-coding-agent/**'
   - 'node_modules/@earendil-works/pi-agent-core/**'

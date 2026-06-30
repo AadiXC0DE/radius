@@ -1,0 +1,20 @@
+schemaVersion: 1
+id: codex
+kind: agent-harness
+version: 0.1.0
+entry: ./index.ts
+runtime:
+  provider: codex-bridge
+  rawAdapter: codex
+  label: Codex Harness
+  harness: codex app-server
+capabilities:
+  - chat.turn.start
+  - chat.turn.steer
+  - chat.turn.abort
+  - auth.pi-managed-chatgpt
+  - browser.dynamic-tools
+  - permissions.sol-ui
+binaries:
+  - agent: codex
+    versionSource: resources/agent-binaries.yaml#agents.codex.version

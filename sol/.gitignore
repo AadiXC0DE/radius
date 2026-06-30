@@ -11,6 +11,12 @@ build/
 # mac.extraResources). ~120MB per arch — never commit. ===
 resources/bin/agents/
 
+# Staged from the pinned @openai/codex package by
+# ./scripts/stage-codex-runtime.mjs before release packaging.
+resources/codex/*/codex
+resources/codex/*/codex.exe
+resources/codex/*/vendor/
+
 # === Local npm auth ===
 .npmrc
 

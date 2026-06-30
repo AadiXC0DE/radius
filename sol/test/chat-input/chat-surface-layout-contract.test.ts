@@ -584,13 +584,13 @@ test('internal start-chat permissions menu stacks above project controls without
   )
 })
 
-test('internal start-chat composer opens runtime and permissions menus downward', async () => {
+test('internal start-chat composer opens provider menu downward and model menu upward', async () => {
   const chatPageSource = await readFile(chatInternalPagePath, 'utf8')
 
   assert.match(
     chatPageSource,
-    /function startComposerDropdownController\(controller: ChatComposerController\): ChatComposerController \{[\s\S]*permissions: controller\.permissions[\s\S]*openDirection: 'down' as const[\s\S]*models: controller\.models[\s\S]*openDirection: 'down' as const/s,
-    'the pre-message start composer should override permission and model menu direction downward',
+    /function startComposerDropdownController\(controller: ChatComposerController\): ChatComposerController \{[\s\S]*providers: controller\.providers[\s\S]*openDirection: 'down' as const[\s\S]*models: controller\.models[\s\S]*openDirection: 'up' as const/s,
+    'the pre-message start composer should keep provider menus downward while opening the model menu upward',
   )
   assert.match(
     chatPageSource,

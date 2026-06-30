@@ -208,8 +208,8 @@ function descriptionForPiModel(model: PiAgentModel): string {
   const maxTokens = formatCompactCount(model.maxTokens)
   if (maxTokens) capabilities.push(`${maxTokens} max output`)
 
-  if (capabilities.length === 0) return 'Pi-managed runtime model.'
-  return `Pi-managed model with ${capabilities.join(', ')}.`
+  if (capabilities.length === 0) return 'Model available in this harness.'
+  return `Supports ${capabilities.join(', ')}.`
 }
 
 function piModelOptionForProvider(

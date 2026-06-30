@@ -10,7 +10,7 @@ const testDir = path.dirname(fileURLToPath(import.meta.url))
 const solRoot = path.resolve(testDir, '../..')
 const scriptPath = path.join(solRoot, 'scripts', 'verify-packaged-runtime.mjs')
 
-test('packaged runtime verifier accepts an app with unpacked sharp native runtime and Sol Core extension', () => {
+test('packaged runtime verifier accepts an app with unpacked sharp native runtime, Sol Core extension, and bundled Codex', () => {
   const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'sol-packaged-runtime-'))
   const appPath = createFixture(fixtureRoot, 'arm64')
 
@@ -85,6 +85,33 @@ test('packaged runtime verifier rejects an app missing the Sol Core extension', 
 
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /Sol Core extension.*missing/)
+})
+
+test('packaged runtime verifier rejects an app missing bundled Codex', () => {
+  const fixtureRoot = mkdtempSync(path.join(tmpdir(), 'sol-packaged-runtime-'))
+  const appPath = createFixture(fixtureRoot, 'arm64')
+  rmSync(
+    path.join(
+      appPath,
+      'Contents',
+      'Resources',
+      'codex',
+    ),
+    { recursive: true, force: true },
+  )
+
+  const result = spawnSync(process.execPath, [
+    scriptPath,
+    appPath,
+    '--arch',
+    'arm64',
+    '--skip-execute',
+  ], {
+    encoding: 'utf8',
+  })
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /bundled Codex app-server binary.*missing/)
 })
 
 test('packaged runtime verifier rejects an app without baked TCC telemetry env', () => {

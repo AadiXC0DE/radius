@@ -1,0 +1,956 @@
+import assert from 'node:assert/strict'
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
+import { BUNDLED_AGENT_HARNESS_EXTENSIONS } from '../../src/main/extensions/agent-harnesses/bundled.ts'
+import {
+  codexAgentHarnessExtensionModule,
+} from '../../src/main/extensions/agent-harnesses/codex/index.ts'
+import {
+  agentHarnessManifestSourceLabel as codexAgentHarnessManifestSourceLabel,
+  agentHarnessManifestYaml as codexAgentHarnessManifestYaml,
+} from '../../src/main/extensions/agent-harnesses/codex/manifest.generated.ts'
+import {
+  AGENT_HARNESS_DEV_MODE_ENV,
+  AGENT_HARNESS_EXTENSION_DIRS_ENV,
+  createExternalAgentHarnessExtensionDescriptor,
+  discoverExternalAgentHarnessExtensionDescriptors,
+  loadBundledAgentHarnessExtensions,
+  parseAgentHarnessManifest,
+  readAgentHarnessManifestFile,
+} from '../../src/main/lib/agent-runtime/extensions/loader.ts'
+import { createRuntimeManagedAgentExtensionRegistry } from '../../src/main/lib/agent-runtime/extensions/registry.ts'
+import {
+  codexVendorTriple,
+  CodexAppServerClient,
+  requireCodexAppServerCommand,
+  resolveBundledCodexPath,
+  resolveCodexAppServerCommand,
+} from '../../src/main/lib/codex/app-server-client.ts'
+import {
+  codexDynamicToolsFromDefinitions,
+  handleCodexDynamicToolCall,
+} from '../../src/main/lib/codex/dynamic-tools.ts'
+import { CodexBridgeThreadStore } from '../../src/main/lib/codex/thread-map.ts'
+import {
+  createCodexRuntimeConfiguration,
+  createCodexRuntimeExtension,
+} from '../../src/main/lib/codex/codex-runtime-extension.ts'
+import { getBuiltinRuntimeManagedAgentExtensionForProvider } from '../../src/main/lib/agent-runtime/extensions/builtins.ts'
+import {
+  loginCodexAppServerWithPiAuth,
+  readPiCodexBridgeAuthTokens,
+  registerCodexBridgePiAuthHandlers,
+} from '../../src/main/lib/codex/pi-auth.ts'
+import { runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
+import {
+  CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+  codexModelFromRuntimeModel,
+} from '../../src/shared/codex/codex-bridge-runtime.ts'
+import type { ToolDefinition } from '../../src/main/lib/pi/runtime-extension/types.ts'
+
+const OPENAI_CODEX_AUTH_CLAIM = 'https://api.openai.com/auth'
+const CODEX_AGENT_HARNESS_MANIFEST_PATH = fileURLToPath(
+  new URL('../../src/main/extensions/agent-harnesses/codex/manifest.yaml', import.meta.url),
+)
+
+function testCodexExecutableName(): string {
+  return process.platform === 'win32' ? 'codex.exe' : 'codex'
+}
+
+async function writeFakeBundledCodex(
+  root: string,
+  source: string,
+): Promise<{ resourcesPath: string; platform: NodeJS.Platform; arch: string }> {
+  const resourcesPath = join(root, 'resources')
+  const vendorTriple = codexVendorTriple(process.platform, process.arch)
+  assert.ok(vendorTriple)
+  const binaryPath = join(
+    resourcesPath,
+    'codex',
+    `${process.platform}-${process.arch}`,
+    'vendor',
+    vendorTriple,
+    'bin',
+    testCodexExecutableName(),
+  )
+  await mkdir(dirname(binaryPath), { recursive: true })
+  await writeFile(binaryPath, `#!/usr/bin/env node\n${source}`, { mode: 0o755 })
+  await chmod(binaryPath, 0o755)
+  return {
+    resourcesPath,
+    platform: process.platform,
+    arch: process.arch,
+  }
+}
+
+function useProcessResourcesPath(resourcesPath: string): () => void {
+  const electronProcess = process as NodeJS.Process & { resourcesPath?: string }
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
+  Object.defineProperty(process, 'resourcesPath', {
+    configurable: true,
+    value: resourcesPath,
+  })
+  return () => {
+    if (descriptor) {
+      Object.defineProperty(process, 'resourcesPath', descriptor)
+    } else {
+      delete electronProcess.resourcesPath
+    }
+  }
+}
+
+function fakeCodexJwt(accountId: string): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url')
+  const payload = Buffer.from(JSON.stringify({
+    exp: Math.floor((Date.now() + 60 * 60 * 1000) / 1000),
+    [OPENAI_CODEX_AUTH_CLAIM]: {
+      chatgpt_account_id: accountId,
+    },
+  })).toString('base64url')
+  return `${header}.${payload}.signature`
+}
+
+test('codex app-server command resolves staged package and dev resources, never ambient user Codex', () => {
+  const resourcesPath = '/Applications/Sol.app/Contents/Resources'
+  const bundledPath = join(
+    resourcesPath,
+    'codex',
+    'darwin-arm64',
+    'vendor',
+    'aarch64-apple-darwin',
+    'bin',
+    'codex',
+  )
+  const devSolRoot = '/Users/example/inspector-monorepo/sol'
+  const devPath = join(
+    devSolRoot,
+    'resources',
+    'codex',
+    'darwin-arm64',
+    'vendor',
+    'aarch64-apple-darwin',
+    'bin',
+    'codex',
+  )
+  const repoRootDevPath = join(
+    '/Users/example/inspector-monorepo',
+    'sol',
+    'resources',
+    'codex',
+    'darwin-arm64',
+    'vendor',
+    'aarch64-apple-darwin',
+    'bin',
+    'codex',
+  )
+  const binaryRuntime = {
+    resourcesPath,
+    platform: 'darwin' as const,
+    arch: 'arm64',
+    existsSync: (candidate: string) => candidate === bundledPath,
+  }
+  const originalSolCodexPath = process.env.SOL_CODEX_PATH
+  const originalCodexPath = process.env.CODEX_PATH
+  try {
+    process.env.SOL_CODEX_PATH = '/tmp/sol-codex-override'
+    process.env.CODEX_PATH = '/tmp/user-codex'
+    assert.equal(resolveBundledCodexPath(binaryRuntime), bundledPath)
+    assert.equal(resolveCodexAppServerCommand(binaryRuntime), bundledPath)
+    assert.equal(resolveCodexAppServerCommand({
+      resourcesPath: '/Applications/Electron.app/Contents/Resources',
+      cwd: devSolRoot,
+      platform: 'darwin' as const,
+      arch: 'arm64',
+      existsSync: (candidate: string) => candidate === devPath,
+    }), devPath)
+    assert.equal(resolveCodexAppServerCommand({
+      resourcesPath: '/Applications/Electron.app/Contents/Resources',
+      cwd: '/Users/example/inspector-monorepo',
+      platform: 'darwin' as const,
+      arch: 'arm64',
+      existsSync: (candidate: string) => candidate === repoRootDevPath,
+    }), repoRootDevPath)
+    assert.equal(resolveCodexAppServerCommand({ existsSync: () => false }), null)
+    assert.throws(
+      () => requireCodexAppServerCommand({ existsSync: () => false }),
+      /Bundled Codex app-server binary was not found/,
+    )
+  } finally {
+    if (originalSolCodexPath === undefined) delete process.env.SOL_CODEX_PATH
+    else process.env.SOL_CODEX_PATH = originalSolCodexPath
+    if (originalCodexPath === undefined) delete process.env.CODEX_PATH
+    else process.env.CODEX_PATH = originalCodexPath
+  }
+})
+
+test('codex agent harness manifest parses from source yaml and packaged copy', async () => {
+  const sourceYaml = await readFile(CODEX_AGENT_HARNESS_MANIFEST_PATH, 'utf8')
+  const sourceManifest = parseAgentHarnessManifest(sourceYaml, CODEX_AGENT_HARNESS_MANIFEST_PATH)
+  const packagedManifest = parseAgentHarnessManifest(codexAgentHarnessManifestYaml, 'packaged-codex-manifest')
+  assert.deepEqual(sourceManifest, packagedManifest)
+  assert.deepEqual(readAgentHarnessManifestFile(CODEX_AGENT_HARNESS_MANIFEST_PATH), sourceManifest)
+  assert.equal(sourceManifest.id, 'codex')
+  assert.equal(sourceManifest.runtime.provider, 'codex-bridge')
+  assert.equal(sourceManifest.runtime.rawAdapter, 'codex')
+  assert.equal(sourceManifest.binaries?.[0]?.versionSource, 'resources/agent-binaries.yaml#agents.codex.version')
+  assert.equal(codexAgentHarnessManifestSourceLabel, 'src/main/extensions/agent-harnesses/codex/manifest.yaml')
+  assert.equal(BUNDLED_AGENT_HARNESS_EXTENSIONS[0]?.manifestYaml, codexAgentHarnessManifestYaml)
+  assert.equal(BUNDLED_AGENT_HARNESS_EXTENSIONS[0]?.sourceLabel, codexAgentHarnessManifestSourceLabel)
+})
+
+test('bundled agent harness loader activates manifest-backed extensions', () => {
+  const hostLogs: string[] = []
+  const extensions = loadBundledAgentHarnessExtensions([
+    {
+      manifestYaml: codexAgentHarnessManifestYaml,
+      module: codexAgentHarnessExtensionModule,
+      sourceLabel: 'codex-test-manifest',
+    },
+  ], {
+    hostOptions: {
+      log: (level, message) => hostLogs.push(`${level}:${message}`),
+    },
+  })
+
+  assert.equal(extensions.length, 1)
+  assert.equal(extensions[0]?.id, 'codex')
+  assert.equal(extensions[0]?.provider, 'codex-bridge')
+  assert.equal(extensions[0]?.rawAdapter, 'codex')
+  assert.equal(extensions[0]?.metadata?.label, 'Codex Harness')
+  assert.ok(hostLogs.some((line) => line.includes('Activating Codex agent harness extension.')))
+})
+
+test('bundled agent harness loader rejects extensions that do not match their manifest', () => {
+  assert.throws(
+    () => loadBundledAgentHarnessExtensions([
+      {
+        manifestYaml: codexAgentHarnessManifestYaml,
+        sourceLabel: 'bad-codex-test-manifest',
+        module: {
+          activate: () => ({
+            id: 'wrong-codex',
+            provider: 'codex-bridge',
+            rawAdapter: 'codex',
+            turn: {
+              start: async () => {},
+              abort: () => {},
+            },
+          }),
+        },
+      },
+    ]),
+    /mismatched id wrong-codex/,
+  )
+})
+
+test('codex agent harness activation enforces declared capabilities', () => {
+  const manifestWithoutBrowserTools = codexAgentHarnessManifestYaml.replace(
+    '  - browser.dynamic-tools\n',
+    '',
+  )
+  assert.throws(
+    () => loadBundledAgentHarnessExtensions([
+      {
+        manifestYaml: manifestWithoutBrowserTools,
+        module: codexAgentHarnessExtensionModule,
+        sourceLabel: 'codex-missing-capability-test-manifest',
+      },
+    ]),
+    /requires undeclared capability browser\.dynamic-tools/,
+  )
+})
+
+test('external agent harness descriptors are discoverable only in dev mode and require a process host', () => {
+  assert.throws(
+    () => discoverExternalAgentHarnessExtensionDescriptors({
+      env: {
+        [AGENT_HARNESS_EXTENSION_DIRS_ENV]: '/tmp/sol-dev-codex-extension',
+      },
+      readFile: () => codexAgentHarnessManifestYaml,
+    }),
+    /require signed loading or SOL_AGENT_HARNESS_DEV_MODE=1/,
+  )
+
+  const descriptors = discoverExternalAgentHarnessExtensionDescriptors({
+    env: {
+      [AGENT_HARNESS_DEV_MODE_ENV]: '1',
+      [AGENT_HARNESS_EXTENSION_DIRS_ENV]: '/tmp/sol-dev-codex-extension',
+    },
+    readFile: (path) => {
+      assert.equal(path, '/tmp/sol-dev-codex-extension/manifest.yaml')
+      return codexAgentHarnessManifestYaml
+    },
+  })
+
+  assert.equal(descriptors.length, 1)
+  assert.equal(descriptors[0]?.manifest.id, 'codex')
+  assert.equal(descriptors[0]?.trustLevel, 'dev')
+  assert.equal(descriptors[0]?.activationMode, 'external-process-required')
+})
+
+test('external agent harness descriptor parses signed manifests without main-process activation', () => {
+  const descriptor = createExternalAgentHarnessExtensionDescriptor({
+    manifestYaml: codexAgentHarnessManifestYaml,
+    manifestPath: '/tmp/codex/manifest.yaml',
+    sourceLabel: '/tmp/codex/manifest.yaml',
+    trustLevel: 'signed',
+  })
+  assert.equal(descriptor.manifest.id, 'codex')
+  assert.equal(descriptor.trustLevel, 'signed')
+  assert.equal(descriptor.activationMode, 'external-process-required')
+})
+
+test('runtime managed extension registry supports unload and reload semantics', () => {
+  const extension = createCodexRuntimeExtension()
+  const registry = createRuntimeManagedAgentExtensionRegistry([extension])
+  assert.equal(registry.getByProvider('codex-bridge')?.id, 'codex')
+  assert.equal(registry.unregisterExtension('codex')?.provider, 'codex-bridge')
+  assert.equal(registry.getByProvider('codex-bridge'), null)
+
+  registry.replaceAll([extension])
+  assert.equal(registry.getByProvider('codex-bridge')?.id, 'codex')
+  assert.equal(registry.unregisterProvider('codex-bridge')?.id, 'codex')
+  assert.equal(registry.list().length, 0)
+})
+
+test('codex bridge is exposed through the runtime managed extension envelope', async () => {
+  const builtin = getBuiltinRuntimeManagedAgentExtensionForProvider('codex-bridge')
+  assert.equal(builtin?.id, 'codex')
+  assert.equal(builtin?.provider, 'codex-bridge')
+  assert.equal(builtin?.rawAdapter, 'codex')
+
+  const calls: string[] = []
+  const extension = createCodexRuntimeExtension({
+    startTurn: async (input) => {
+      calls.push(`start:${input.requestId}:${input.chatId}`)
+      input.sink.end({ ok: true })
+    },
+    abortTurn: (requestId) => {
+      calls.push(`abort:${requestId}`)
+    },
+    steerTurn: (input) => {
+      calls.push(`steer:${input.requestId}:${input.message}`)
+    },
+  })
+
+  await extension.turn.start({
+    requestId: 'request-1',
+    chatId: 'chat-1',
+    cwd: '/tmp/project',
+    request: {
+      requestId: 'request-1',
+      conversationId: 'conversation-1',
+      sessionId: 'chat-1',
+      context: {
+        identity: {
+          browserTabId: 1,
+          conversationId: 'conversation-1',
+          sessionId: 'chat-1',
+          scopeId: 'scope-1',
+          persistenceRootPath: '/tmp/persist',
+        },
+        runtime: {
+          provider: 'codex-bridge',
+          model: 'codex-bridge/default',
+          intelligenceLevel: 'medium',
+          speed: 'standard',
+          agentExecutionMode: 'project',
+        },
+        openBrowserTabs: [],
+      },
+      request: {
+        scopeId: 'scope-1',
+        messages: [],
+      },
+    },
+    sink: {
+      emitEvent: () => {},
+      authFallback: () => {},
+      end: (payload) => calls.push(`end:${payload.ok}`),
+    },
+  })
+  await extension.turn.steer?.({ requestId: 'request-1', message: 'keep going' })
+  await extension.turn.abort({ requestId: 'request-1' })
+
+  assert.deepEqual(calls, [
+    'start:request-1:chat-1',
+    'end:true',
+    'steer:request-1:keep going',
+    'abort:request-1',
+  ])
+})
+
+test('codex app-server client handles initialize, notifications, and server requests', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-client-'))
+  const serverPath = join(dir, 'fake-codex-app-server.mjs')
+  await writeFile(serverPath, `
+    import readline from 'node:readline'
+    const rl = readline.createInterface({ input: process.stdin })
+    let pendingClientRequestId = null
+    rl.on('line', (line) => {
+      const message = JSON.parse(line)
+      if (message.method === 'initialize') {
+        process.stdout.write(JSON.stringify({ id: message.id, result: { codexHome: '/tmp/codex-home' } }) + '\\n')
+        process.stdout.write(JSON.stringify({ method: 'thread/status/changed', params: { threadId: 'thread-1', status: 'ready' } }) + '\\n')
+        return
+      }
+      if (message.method === 'test/serverRequest') {
+        pendingClientRequestId = message.id
+        process.stdout.write(JSON.stringify({
+          id: 'server-request-1',
+          method: 'item/tool/call',
+          params: { tool: 'browser_tabs', arguments: {} }
+        }) + '\\n')
+        return
+      }
+      if (message.id === 'server-request-1') {
+        process.stdout.write(JSON.stringify({ id: pendingClientRequestId, result: message.result }) + '\\n')
+      }
+    })
+  `)
+  const binaryRuntime = await writeFakeBundledCodex(dir, `
+    import ${JSON.stringify(serverPath)}
+  `)
+  const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
+
+  try {
+    const client = new CodexAppServerClient({
+      env: process.env,
+    })
+    const notifications: string[] = []
+    const sawStatusNotification = new Promise<void>((resolve) => {
+      client.on('notification', (message) => {
+        if (message.method === 'thread/status/changed') resolve()
+      })
+    })
+    client.on('notification', (message) => {
+      if (message.method) notifications.push(message.method)
+    })
+    client.onServerRequest('item/tool/call', () => ({
+      contentItems: [{ type: 'inputText', text: 'ok' }],
+      success: true,
+    }))
+    await client.initialize('test')
+    await sawStatusNotification
+    assert.deepEqual(notifications, ['thread/status/changed'])
+    assert.deepEqual(await client.request('test/serverRequest', {}), {
+      contentItems: [{ type: 'inputText', text: 'ok' }],
+      success: true,
+    })
+    client.close()
+  } finally {
+    restoreResourcesPath()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('codex app-server client rejects JSON-RPC errors and pending requests on exit', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-client-errors-'))
+  const serverPath = join(dir, 'fake-codex-error-server.mjs')
+  await writeFile(serverPath, `
+    import readline from 'node:readline'
+    const rl = readline.createInterface({ input: process.stdin })
+    rl.on('line', (line) => {
+      const message = JSON.parse(line)
+      if (message.method === 'initialize') {
+        process.stdout.write(JSON.stringify({ id: message.id, result: {} }) + '\\n')
+        return
+      }
+      if (message.method === 'test/error') {
+        process.stdout.write(JSON.stringify({ id: message.id, error: { code: -32000, message: 'boom' } }) + '\\n')
+        return
+      }
+      if (message.method === 'test/exit') {
+        setTimeout(() => process.exit(7), 0)
+      }
+    })
+  `)
+  const binaryRuntime = await writeFakeBundledCodex(dir, `
+    import ${JSON.stringify(serverPath)}
+  `)
+  const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
+
+  try {
+    const client = new CodexAppServerClient({
+      env: process.env,
+    })
+    await client.initialize('test')
+    await assert.rejects(
+      () => client.request('test/error', {}),
+      /Codex request test\/error failed: boom/,
+    )
+    await assert.rejects(
+      () => client.request('test/exit', {}),
+      /Codex app-server exited with code 7/,
+    )
+    client.close()
+  } finally {
+    restoreResourcesPath()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('codex bridge auth reads Pi-managed Codex OAuth tokens', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-auth-'))
+  const authPath = join(dir, 'auth.json')
+  try {
+    await writeFile(authPath, JSON.stringify({
+      'openai-codex': {
+        type: 'oauth',
+        access: 'access-token',
+        refresh: 'refresh-token',
+        expires: Date.now() + 60 * 60 * 1000,
+        accountId: 'stored-account',
+        planType: 'plus',
+      },
+    }))
+
+    assert.deepEqual(await readPiCodexBridgeAuthTokens({ authPath }), {
+      accessToken: 'access-token',
+      chatgptAccountId: 'stored-account',
+      chatgptPlanType: 'plus',
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('codex bridge auth derives ChatGPT account id from Pi Codex access token', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-auth-jwt-'))
+  const authPath = join(dir, 'auth.json')
+  try {
+    const access = fakeCodexJwt('jwt-account')
+    await writeFile(authPath, JSON.stringify({
+      'openai-codex': {
+        type: 'oauth',
+        access,
+        refresh: 'refresh-token',
+        expires: Date.now() + 60 * 60 * 1000,
+      },
+    }))
+
+    assert.deepEqual(await readPiCodexBridgeAuthTokens({ authPath }), {
+      accessToken: access,
+      chatgptAccountId: 'jwt-account',
+      chatgptPlanType: null,
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('codex bridge auth returns null when Pi Codex account is not connected', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-auth-missing-'))
+  const authPath = join(dir, 'auth.json')
+  try {
+    await writeFile(authPath, JSON.stringify({}))
+    assert.equal(await readPiCodexBridgeAuthTokens({ authPath }), null)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('codex bridge logs app-server in with Pi-managed ChatGPT auth tokens', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-login-'))
+  const serverPath = join(dir, 'fake-codex-login-server.mjs')
+  await writeFile(serverPath, `
+    import readline from 'node:readline'
+    const rl = readline.createInterface({ input: process.stdin })
+    let lastLogin = null
+    rl.on('line', (line) => {
+      const message = JSON.parse(line)
+      if (message.method === 'initialize') {
+        process.stdout.write(JSON.stringify({ id: message.id, result: {} }) + '\\n')
+        return
+      }
+      if (message.method === 'account/login/start') {
+        lastLogin = message.params
+        process.stdout.write(JSON.stringify({ id: message.id, result: { type: 'chatgptAuthTokens' } }) + '\\n')
+        return
+      }
+      if (message.method === 'test/lastLogin') {
+        process.stdout.write(JSON.stringify({ id: message.id, result: lastLogin }) + '\\n')
+      }
+    })
+  `)
+  const binaryRuntime = await writeFakeBundledCodex(dir, `
+    import ${JSON.stringify(serverPath)}
+  `)
+  const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
+
+  try {
+    const client = new CodexAppServerClient({
+      env: process.env,
+    })
+    await client.initialize('test')
+    assert.deepEqual(await loginCodexAppServerWithPiAuth(client, {
+      tokenReader: async () => ({
+        accessToken: 'pi-access-token',
+        chatgptAccountId: 'pi-account-id',
+        chatgptPlanType: null,
+      }),
+    }), { ok: true })
+    assert.deepEqual(await client.request('test/lastLogin', {}), {
+      type: 'chatgptAuthTokens',
+      accessToken: 'pi-access-token',
+      chatgptAccountId: 'pi-account-id',
+      chatgptPlanType: null,
+    })
+    client.close()
+  } finally {
+    restoreResourcesPath()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('codex bridge serves app-server token refresh requests from Pi auth', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-refresh-'))
+  const serverPath = join(dir, 'fake-codex-refresh-server.mjs')
+  await writeFile(serverPath, `
+    import readline from 'node:readline'
+    const rl = readline.createInterface({ input: process.stdin })
+    let pendingClientRequestId = null
+    rl.on('line', (line) => {
+      const message = JSON.parse(line)
+      if (message.method === 'initialize') {
+        process.stdout.write(JSON.stringify({ id: message.id, result: {} }) + '\\n')
+        return
+      }
+      if (message.method === 'test/refresh') {
+        pendingClientRequestId = message.id
+        process.stdout.write(JSON.stringify({
+          id: 'refresh-request-1',
+          method: 'account/chatgptAuthTokens/refresh',
+          params: { reason: 'test' }
+        }) + '\\n')
+        return
+      }
+      if (message.id === 'refresh-request-1') {
+        process.stdout.write(JSON.stringify({ id: pendingClientRequestId, result: message.result }) + '\\n')
+      }
+    })
+  `)
+  const binaryRuntime = await writeFakeBundledCodex(dir, `
+    import ${JSON.stringify(serverPath)}
+  `)
+  const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
+
+  try {
+    const client = new CodexAppServerClient({
+      env: process.env,
+    })
+    let forceRefresh = false
+    registerCodexBridgePiAuthHandlers(client, {
+      tokenReader: async (options) => {
+        forceRefresh = options?.forceRefresh === true
+        return {
+          accessToken: 'fresh-access-token',
+          chatgptAccountId: 'fresh-account-id',
+          chatgptPlanType: 'pro',
+        }
+      },
+    })
+    await client.initialize('test')
+    assert.deepEqual(await client.request('test/refresh', {}), {
+      accessToken: 'fresh-access-token',
+      chatgptAccountId: 'fresh-account-id',
+      chatgptPlanType: 'pro',
+    })
+    assert.equal(forceRefresh, true)
+    client.close()
+  } finally {
+    restoreResourcesPath()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('codex dynamic tools convert definitions and tool results to app-server content items', async () => {
+  const definition: ToolDefinition = {
+    name: 'browser_tabs',
+    label: 'Browser tabs',
+    description: 'List tabs',
+    parameters: { type: 'object', properties: {} },
+    prepareArguments: () => ({}),
+    execute: async () => ({
+      content: [
+        { type: 'text', text: 'tabs listed' },
+        { type: 'image', mimeType: 'image/png', data: 'abc123' },
+      ],
+      details: { ok: true },
+    }),
+  }
+
+  assert.deepEqual(codexDynamicToolsFromDefinitions([definition]), [{
+    type: 'function',
+    name: 'browser_tabs',
+    description: 'List tabs',
+    inputSchema: { type: 'object', properties: {} },
+  }])
+
+  assert.deepEqual(await handleCodexDynamicToolCall({
+    params: { tool: 'browser_tabs', callId: 'call-1', arguments: {} },
+    definitions: [definition],
+    planMode: false,
+  }), {
+    success: true,
+    contentItems: [
+      { type: 'inputText', text: 'tabs listed' },
+      { type: 'inputImage', imageUrl: 'data:image/png;base64,abc123' },
+    ],
+  })
+})
+
+test('codex dynamic tools report unsupported and plan-mode calls as failed tool output', async () => {
+  const definition: ToolDefinition = {
+    name: 'browser_tabs',
+    label: 'Browser tabs',
+    description: 'List tabs',
+    parameters: { type: 'object', properties: {} },
+    prepareArguments: () => ({}),
+    execute: async () => ({
+      content: [{ type: 'text', text: 'should not run' }],
+    }),
+  }
+
+  assert.deepEqual(await handleCodexDynamicToolCall({
+    params: { tool: 'missing_tool', callId: 'call-1', arguments: {} },
+    definitions: [definition],
+    planMode: false,
+  }), {
+    success: false,
+    contentItems: [{ type: 'inputText', text: 'Unsupported Sol browser tool: missing_tool' }],
+  })
+
+  assert.deepEqual(await handleCodexDynamicToolCall({
+    params: { tool: 'browser_tabs', callId: 'call-1', arguments: {} },
+    definitions: [definition],
+    planMode: true,
+  }), {
+    success: false,
+    contentItems: [{
+      type: 'inputText',
+      text: 'Plan mode: Sol browser harness tools are disabled. Switch to agent mode to operate the browser.',
+    }],
+  })
+})
+
+test('codex bridge thread store persists conversation to Codex thread mapping', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-thread-map-'))
+  try {
+    const db = openAgentChatDatabase({ dbPath: join(dir, 'agent-chat.sqlite') })
+    const store = new CodexBridgeThreadStore(db)
+    assert.equal(store.getCodexThreadId('conversation-1'), null)
+    store.setCodexThreadId('conversation-1', 'codex-thread-1', 10)
+    assert.equal(store.getCodexThreadId('conversation-1'), 'codex-thread-1')
+    store.setCodexThreadId('conversation-1', 'codex-thread-2', 20)
+    assert.equal(store.getCodexThreadId('conversation-1'), 'codex-thread-2')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('codex bridge runtime model keeps Codex default canonical', () => {
+  assert.equal(codexModelFromRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID), undefined)
+  assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.1-codex'), 'gpt-5.1-codex')
+  assert.equal(codexModelFromRuntimeModel('gpt-5.1-codex'), 'gpt-5.1-codex')
+})
+
+test('codex runtime extension owns app-server configuration', () => {
+  const config = createCodexRuntimeConfiguration({
+    cwd: '/tmp/project',
+    request: {
+      requestId: 'request-1',
+      conversationId: 'conversation-config',
+      sessionId: 'chat-config',
+      context: {
+        identity: {
+          browserTabId: 1,
+          conversationId: 'conversation-config',
+          sessionId: 'chat-config',
+          scopeId: 'scope-config',
+          projectPath: '/tmp/project',
+          persistenceRootPath: '/tmp/persist',
+        },
+        runtime: {
+          provider: 'codex-bridge',
+          model: 'codex-bridge/gpt-5.1-codex',
+          intelligenceLevel: 'medium',
+          speed: 'standard',
+          agentExecutionMode: 'project',
+          chatMode: 'plan',
+          permissionMode: 'ask',
+        },
+        openBrowserTabs: [],
+      },
+      request: {
+        scopeId: 'scope-config',
+        messages: [],
+      },
+    },
+  })
+
+  assert.equal(config.thread.model, 'gpt-5.1-codex')
+  assert.equal(config.thread.cwd, '/tmp/project')
+  assert.equal(config.thread.approvalPolicy, 'on-request')
+  assert.equal(config.thread.approvalsReviewer, 'user')
+  assert.equal(config.thread.serviceName, 'Sol Browser')
+  assert.match(String(config.thread.developerInstructions), /Sol Browser hosts this Codex app-server session/)
+  assert.equal('baseInstructions' in config.thread, false)
+  assert.deepEqual(config.thread.runtimeWorkspaceRoots, ['/tmp/project'])
+  assert.deepEqual(config.turn.collaborationMode, {
+    mode: 'plan',
+    settings: {
+      model: 'gpt-5.1-codex',
+      reasoning_effort: 'medium',
+      developer_instructions: config.thread.developerInstructions,
+    },
+  })
+})
+
+test('codex bridge sends native app-server config and unwrapped user input', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-turn-config-'))
+  const serverPath = join(dir, 'fake-codex-turn-config-server.mjs')
+  const capturePath = join(dir, 'requests.jsonl')
+  const piAgentDir = join(dir, 'pi-agent')
+  const fileAttachmentPath = join(dir, 'notes.txt')
+  await mkdir(piAgentDir, { recursive: true })
+  await writeFile(fileAttachmentPath, 'attachment notes')
+  await writeFile(join(piAgentDir, 'auth.json'), JSON.stringify({
+    'openai-codex': {
+      type: 'oauth',
+      access: fakeCodexJwt('turn-config-account'),
+      refresh: 'refresh-token',
+      expires: Date.now() + 60 * 60 * 1000,
+      accountId: 'turn-config-account',
+    },
+  }))
+  await writeFile(serverPath, `
+    import { appendFileSync } from 'node:fs'
+    import readline from 'node:readline'
+
+    const capturePath = process.env.SOL_CODEX_TEST_CAPTURE_PATH
+    const capture = (method, params) => {
+      appendFileSync(capturePath, JSON.stringify({ method, params }) + '\\n')
+    }
+    const rl = readline.createInterface({ input: process.stdin })
+    rl.on('line', (line) => {
+      const message = JSON.parse(line)
+      if (message.method === 'initialize') {
+        process.stdout.write(JSON.stringify({ id: message.id, result: {} }) + '\\n')
+        return
+      }
+      if (message.method === 'account/login/start') {
+        process.stdout.write(JSON.stringify({ id: message.id, result: { type: 'chatgptAuthTokens' } }) + '\\n')
+        return
+      }
+      if (message.method === 'thread/start') {
+        capture('thread/start', message.params)
+        process.stdout.write(JSON.stringify({ id: message.id, result: { thread: { id: 'thread-turn-config' }, model: message.params.model } }) + '\\n')
+        return
+      }
+      if (message.method === 'turn/start') {
+        capture('turn/start', message.params)
+        process.stdout.write(JSON.stringify({ id: message.id, result: { turn: { id: 'turn-config', status: 'running' } } }) + '\\n')
+        setTimeout(() => {
+          process.stdout.write(JSON.stringify({ method: 'turn/started', params: { threadId: 'thread-turn-config', turnId: 'turn-config' } }) + '\\n')
+          process.stdout.write(JSON.stringify({ method: 'turn/completed', params: { threadId: 'thread-turn-config', turnId: 'turn-config' } }) + '\\n')
+        }, 0)
+      }
+    })
+  `)
+  const binaryRuntime = await writeFakeBundledCodex(dir, `
+    import ${JSON.stringify(serverPath)}
+  `)
+  const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR
+  const previousCapturePath = process.env.SOL_CODEX_TEST_CAPTURE_PATH
+
+  try {
+    process.env.PI_CODING_AGENT_DIR = piAgentDir
+    process.env.SOL_CODEX_TEST_CAPTURE_PATH = capturePath
+    const endPayloads: unknown[] = []
+    await runCodexBridgeChat({
+      requestId: 'request-turn-config',
+      chatId: 'chat-turn-config',
+      cwd: dir,
+      request: {
+        requestId: 'request-turn-config',
+        conversationId: `conversation-turn-config-${Date.now()}`,
+        sessionId: 'chat-turn-config',
+        context: {
+          identity: {
+            browserTabId: 1,
+            conversationId: 'conversation-turn-config',
+            sessionId: 'chat-turn-config',
+            scopeId: 'scope-turn-config',
+            projectPath: dir,
+            persistenceRootPath: join(dir, 'persist'),
+          },
+          runtime: {
+            provider: 'codex-bridge',
+            model: 'codex-bridge/gpt-5.1-codex',
+            intelligenceLevel: 'medium',
+            speed: 'standard',
+            agentExecutionMode: 'project',
+            permissionMode: 'ask',
+          },
+          openBrowserTabs: [],
+        },
+        request: {
+          scopeId: 'scope-turn-config',
+          messages: [
+            { id: 'system-1', role: 'system', parts: [{ type: 'text', text: 'PI SYSTEM SHOULD NOT BE SENT' }] },
+            { id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'Fix the send button' }] },
+          ],
+          attachments: [
+            { originalName: 'notes.txt', materializedPath: fileAttachmentPath },
+            {
+              originalName: 'screenshot.png',
+              mimeType: 'image/png',
+              dataUrl: 'data:image/png;base64,QUJD',
+            },
+          ],
+        },
+      },
+      sink: {
+        emitEvent: () => {},
+        authFallback: (message) => endPayloads.push({ authFallback: message }),
+        end: (payload) => endPayloads.push(payload),
+      },
+    })
+
+    assert.deepEqual(endPayloads, [{ ok: true }])
+    const captured = (await readFile(capturePath, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> })
+    const threadStart = captured.find((entry) => entry.method === 'thread/start')?.params
+    const turnStart = captured.find((entry) => entry.method === 'turn/start')?.params
+    assert.ok(threadStart)
+    assert.ok(turnStart)
+    assert.match(String(threadStart.developerInstructions), /Sol Browser hosts this Codex app-server session/)
+    assert.equal('baseInstructions' in threadStart, false)
+    assert.equal(threadStart.model, 'gpt-5.1-codex')
+    assert.equal(threadStart.approvalPolicy, 'on-request')
+
+    assert.deepEqual(turnStart.input, [
+      { type: 'text', text: 'Fix the send button', text_elements: [] },
+      { type: 'mention', name: 'notes.txt', path: fileAttachmentPath },
+      { type: 'image', url: 'data:image/png;base64,QUJD' },
+    ])
+    assert.equal(JSON.stringify(turnStart.input).includes('PI SYSTEM SHOULD NOT BE SENT'), false)
+    assert.equal(JSON.stringify(turnStart.input).includes('[User Request]'), false)
+  } finally {
+    restoreResourcesPath()
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir
+    if (previousCapturePath === undefined) delete process.env.SOL_CODEX_TEST_CAPTURE_PATH
+    else process.env.SOL_CODEX_TEST_CAPTURE_PATH = previousCapturePath
+    await rm(dir, { recursive: true, force: true })
+  }
+})

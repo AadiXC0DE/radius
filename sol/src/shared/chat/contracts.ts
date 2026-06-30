@@ -36,7 +36,7 @@ export const chatTurnEventsChannel = (turnId: string): string =>
 export const chatTurnEndChannel = (turnId: string): string =>
   `browser-shell:chat.turn.end:${turnId}`
 
-export type BrowserShellRuntimeProvider = 'pi'
+export type BrowserShellRuntimeProvider = 'pi' | 'codex-bridge'
 export type BrowserShellChatMode = 'agent' | 'plan'
 export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
 

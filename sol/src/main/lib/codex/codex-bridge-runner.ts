@@ -1,0 +1,671 @@
+import { randomUUID } from 'node:crypto'
+import { basename } from 'node:path'
+
+import { CodexAgentAdapter } from '@inspector/chat-agents'
+import type {
+  AgentEvent,
+  AgentPermissionDecisionOption,
+  AgentToolCallEvent,
+} from '@inspector/chat-core'
+import type {
+  ChatAttachment,
+  ChatMessagePart,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
+import type {
+  BrowserShellChatEndPayload,
+  BrowserShellChatStartRequest,
+} from '@shared/chat/contracts'
+import type {
+  SolAgentHostBrowserHarnessContext,
+  SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostImage,
+} from '@shared/agent-runtime/agent-host-contracts'
+import { codexModelFromRuntimeModel } from '@shared/codex/codex-bridge-runtime'
+import { normalizeChatAttachmentForProvider } from '@main/lib/chat/image-normalization.ts'
+import {
+  awaitPermissionDecision,
+  type PermissionDecisionId,
+} from '@main/lib/agent-runtime/permission-router'
+import { createCodexRuntimeConfiguration } from './codex-runtime-extension.ts'
+import { getCodexBridgeThreadStore } from './thread-map.ts'
+import {
+  CodexAppServerClient,
+  type CodexJsonRpcMessage,
+} from './app-server-client.ts'
+import {
+  codexDynamicToolsFromDefinitions,
+  createCodexBrowserToolDefinitions,
+  handleCodexDynamicToolCall,
+  type CodexDynamicToolCallParams,
+} from './dynamic-tools.ts'
+import {
+  loginCodexAppServerWithPiAuth,
+  registerCodexBridgePiAuthHandlers,
+} from './pi-auth.ts'
+
+export interface CodexBridgeChatSink {
+  emitEvent(event: AgentEvent, modelId: string): void
+  end(payload: BrowserShellChatEndPayload): void
+  authFallback(message: string): void
+}
+
+interface RunOptions {
+  requestId: string
+  chatId: string
+  cwd: string
+  request: BrowserShellChatStartRequest
+  runId?: string
+  sink: CodexBridgeChatSink
+  browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+}
+
+interface ActiveCodexRun {
+  requestId: string
+  client: CodexAppServerClient
+  threadId?: string
+  turnId?: string
+  aborted: boolean
+}
+
+interface CodexThreadResponse {
+  thread?: { id?: string }
+  model?: string
+}
+
+interface CodexTurnResponse {
+  turn?: { id?: string; status?: string }
+}
+
+const CODEX_PERMISSION_DECISIONS: AgentPermissionDecisionOption[] = [
+  { id: 'allow_once', label: 'Allow once' },
+  { id: 'allow_always', label: 'Always allow' },
+  { id: 'deny', label: 'Deny' },
+]
+
+const activeRuns = new Map<string, ActiveCodexRun>()
+
+type BrowserHarnessViewContext = NonNullable<SolAgentHostBrowserHarnessContext['browserViewContext']>
+
+function normalizeBrowserViewContext(
+  value: unknown,
+): BrowserHarnessViewContext | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as Partial<BrowserHarnessViewContext>
+  if (typeof record.id !== 'string' || typeof record.slotId !== 'string') return undefined
+  return {
+    id: record.id,
+    slotId: record.slotId,
+    ...(typeof record.focusedBrowserTabId === 'number' || record.focusedBrowserTabId === null
+      ? { focusedBrowserTabId: record.focusedBrowserTabId }
+      : {}),
+    ...(Array.isArray(record.visibleBrowserTabIds)
+      ? { visibleBrowserTabIds: record.visibleBrowserTabIds.filter((id): id is number => typeof id === 'number') }
+      : { visibleBrowserTabIds: [] }),
+  }
+}
+
+function toBrowserHarnessContext(
+  request: BrowserShellChatStartRequest,
+  controlLease?: SolAgentHostBrowserHarnessControlLease,
+): SolAgentHostBrowserHarnessContext {
+  const chatRequest = request.request
+  return {
+    identity: request.context.identity,
+    surfaceMode: chatRequest.surfaceMode ?? request.context.surfaceMode,
+    currentBrowserTab: chatRequest.currentBrowserTab ?? request.context.currentBrowserTab,
+    visibleBrowserTabs: chatRequest.visibleBrowserTabs?.length
+      ? chatRequest.visibleBrowserTabs
+      : request.context.visibleBrowserTabs,
+    browserViewContext: normalizeBrowserViewContext(
+      chatRequest.browserViewContext ?? request.context.browserViewContext,
+    ),
+    openBrowserTabs: chatRequest.openBrowserTabs?.length
+      ? chatRequest.openBrowserTabs
+      : request.context.openBrowserTabs,
+    attachedPages: chatRequest.attachedPages?.length
+      ? chatRequest.attachedPages
+      : request.context.attachedPages,
+    browserUrl: chatRequest.browserUrl ?? request.context.browserUrl,
+    ...(controlLease ? { controlLease } : {}),
+  }
+}
+
+function userInputFromTextAndImages(
+  text: string,
+  images: readonly SolAgentHostImage[] = [],
+): Array<Record<string, unknown>> {
+  const input: Array<Record<string, unknown>> = []
+  if (text.trim()) input.push({ type: 'text', text, text_elements: [] })
+  for (const image of images) {
+    if (!image.data || !image.mimeType) continue
+    input.push({
+      type: 'image',
+      url: `data:${image.mimeType};base64,${image.data}`,
+    })
+  }
+  return input
+}
+
+function textFromParts(parts: unknown): string {
+  if (!Array.isArray(parts)) return ''
+  return parts
+    .filter(
+      (part): part is Extract<ChatMessagePart, { type: 'text'; text: string }> =>
+        Boolean(part) &&
+        typeof part === 'object' &&
+        (part as { type?: unknown }).type === 'text' &&
+        typeof (part as { text?: unknown }).text === 'string',
+    )
+    .map((part) => part.text)
+    .join('\n')
+}
+
+function extractCurrentUserText(request: BrowserShellChatStartRequest): string {
+  const messages = request.request.messages ?? []
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]
+    if (message.role !== 'user') continue
+    const text = textFromParts(message.parts).trim()
+    if (text) return text
+  }
+  return ''
+}
+
+function collectCurrentTurnAttachments(request: BrowserShellChatStartRequest): ChatAttachment[] {
+  const requestWithAttachments = request.request as {
+    attachments?: unknown
+    imageAttachments?: unknown
+  }
+  const attachments = Array.isArray(requestWithAttachments.attachments)
+    ? requestWithAttachments.attachments.filter((attachment): attachment is ChatAttachment =>
+      Boolean(attachment) &&
+      typeof attachment === 'object' &&
+      typeof (attachment as ChatAttachment).originalName === 'string',
+    )
+    : []
+  const imageAttachments = Array.isArray(requestWithAttachments.imageAttachments)
+    ? requestWithAttachments.imageAttachments.filter((attachment): attachment is ChatAttachment =>
+      Boolean(attachment) &&
+      typeof attachment === 'object' &&
+      typeof (attachment as ChatAttachment).originalName === 'string',
+    )
+    : []
+
+  const seen = new Set<string>()
+  const result: ChatAttachment[] = []
+  for (const attachment of [...attachments, ...imageAttachments]) {
+    const key = attachment.id
+      ?? attachment.materializedPath
+      ?? attachment.absolutePath
+      ?? `${attachment.originalName}:${attachment.size ?? ''}:${attachment.createdAt ?? ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(attachment)
+  }
+  return result
+}
+
+function attachmentPath(attachment: ChatAttachment): string | null {
+  const candidate = attachment.materializedPath ?? attachment.absolutePath
+  return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : null
+}
+
+function mentionName(label: string | undefined, path: string): string {
+  return label?.trim() || basename(path) || path
+}
+
+function addMentionInput(
+  input: Array<Record<string, unknown>>,
+  seen: Set<string>,
+  type: 'mention' | 'skill',
+  name: string,
+  path: string | null,
+): void {
+  if (!path) return
+  const key = `${type}\0${path}`
+  if (seen.has(key)) return
+  seen.add(key)
+  input.push({ type, name, path })
+}
+
+function appendMentionContextInputs(
+  input: Array<Record<string, unknown>>,
+  seen: Set<string>,
+  mentionContexts: readonly MentionContextDescriptor[] | undefined,
+): void {
+  for (const mention of mentionContexts ?? []) {
+    const path = typeof mention.path === 'string' && mention.path.trim() ? mention.path.trim() : null
+    const kind = mention.kind ?? 'file'
+    if (kind === 'skill') {
+      addMentionInput(input, seen, 'skill', mentionName(mention.label, path ?? mention.label ?? 'skill'), path)
+      continue
+    }
+    if (kind === 'file') {
+      addMentionInput(input, seen, 'mention', mentionName(mention.label, path ?? mention.label ?? 'file'), path)
+    }
+  }
+}
+
+async function appendAttachmentInputs(
+  input: Array<Record<string, unknown>>,
+  seen: Set<string>,
+  request: BrowserShellChatStartRequest,
+): Promise<void> {
+  const attachments = collectCurrentTurnAttachments(request)
+  for (const attachment of attachments) {
+    const normalized = await normalizeChatAttachmentForProvider(attachment)
+    if (normalized?.image) {
+      input.push({ type: 'image', url: normalized.image.dataUrl })
+      continue
+    }
+    const path = attachmentPath(attachment)
+    addMentionInput(input, seen, 'mention', mentionName(attachment.originalName, path ?? attachment.originalName), path)
+  }
+}
+
+async function buildCodexTurnInput(args: {
+  request: BrowserShellChatStartRequest
+}): Promise<Array<Record<string, unknown>>> {
+  const input = userInputFromTextAndImages(extractCurrentUserText(args.request))
+  const seenMentions = new Set<string>()
+  appendMentionContextInputs(input, seenMentions, args.request.request.mentionContexts)
+  await appendAttachmentInputs(input, seenMentions, args.request)
+  return input
+}
+
+function threadIdFromResponse(response: CodexThreadResponse): string | null {
+  return typeof response.thread?.id === 'string' && response.thread.id.trim()
+    ? response.thread.id
+    : null
+}
+
+function turnIdFromResponse(response: CodexTurnResponse): string | null {
+  return typeof response.turn?.id === 'string' && response.turn.id.trim()
+    ? response.turn.id
+    : null
+}
+
+function notificationThreadId(message: CodexJsonRpcMessage): string | undefined {
+  const params = message.params as Record<string, unknown> | undefined
+  return typeof params?.threadId === 'string'
+    ? params.threadId
+    : typeof params?.thread_id === 'string'
+      ? params.thread_id
+      : undefined
+}
+
+function notificationTurnId(message: CodexJsonRpcMessage): string | undefined {
+  const params = message.params as Record<string, unknown> | undefined
+  return typeof params?.turnId === 'string'
+    ? params.turnId
+    : typeof params?.turn_id === 'string'
+      ? params.turn_id
+      : typeof (params?.turn as { id?: unknown } | undefined)?.id === 'string'
+        ? (params?.turn as { id: string }).id
+        : undefined
+}
+
+function permissionIdForCodexRequest(method: string, params: Record<string, unknown>): string {
+  const approvalId = typeof params.approvalId === 'string' ? params.approvalId : ''
+  const itemId = typeof params.itemId === 'string' ? params.itemId : ''
+  return approvalId || itemId || `${method}:${randomUUID()}`
+}
+
+function commandDecision(
+  decision: PermissionDecisionId,
+  params: Record<string, unknown>,
+): string {
+  if (decision === 'deny') return 'decline'
+  if (decision === 'allow_always') {
+    const available = Array.isArray(params.availableDecisions) ? params.availableDecisions : []
+    if (available.includes('acceptForSession')) return 'acceptForSession'
+  }
+  return 'accept'
+}
+
+function fileDecision(decision: PermissionDecisionId): string {
+  if (decision === 'deny') return 'decline'
+  return decision === 'allow_always' ? 'acceptForSession' : 'accept'
+}
+
+function permissionSummary(method: string, params: Record<string, unknown>): string {
+  if (method === 'item/commandExecution/requestApproval') {
+    const command = typeof params.command === 'string' && params.command.trim()
+      ? params.command.trim()
+      : 'command'
+    return `Run ${command}`
+  }
+  if (method === 'item/fileChange/requestApproval') {
+    const grantRoot = typeof params.grantRoot === 'string' ? params.grantRoot : undefined
+    return grantRoot ? `Allow file changes under ${grantRoot}` : 'Allow file changes'
+  }
+  return 'Allow additional permissions'
+}
+
+async function handleApprovalRequest(args: {
+  method: string
+  params: Record<string, unknown>
+  requestId: string
+  runId: string
+  modelId: string
+  sink: CodexBridgeChatSink
+}): Promise<unknown> {
+  const permissionId = permissionIdForCodexRequest(args.method, args.params)
+  const itemId = typeof args.params.itemId === 'string' && args.params.itemId.trim()
+    ? args.params.itemId
+    : permissionId
+  const request = {
+    permissionId,
+    requestId: args.requestId,
+    provider: 'codex' as const,
+    summary: permissionSummary(args.method, args.params),
+    details: {
+      command: typeof args.params.command === 'string' ? args.params.command : undefined,
+      cwd: typeof args.params.cwd === 'string' ? args.params.cwd : undefined,
+      reason: typeof args.params.reason === 'string' ? args.params.reason : undefined,
+      files: typeof args.params.grantRoot === 'string' ? [args.params.grantRoot] : undefined,
+    },
+    decisions: CODEX_PERMISSION_DECISIONS,
+  }
+  const pending: AgentToolCallEvent = {
+    type: 'tool_call',
+    subtype: 'pending',
+    runId: args.runId,
+    timestampMs: Date.now(),
+    callId: itemId,
+    toolName: args.method.includes('commandExecution') ? 'CodexCommandExec' : 'CodexApproval',
+    toolLabel: request.summary,
+    args: args.params,
+    requiresApproval: true,
+    permissionRequest: request,
+    raw: { __adapter: 'codex', method: args.method, params: args.params },
+    __adapter: 'codex',
+  }
+  args.sink.emitEvent(pending, args.modelId)
+
+  const result = await awaitPermissionDecision({
+    requestId: args.requestId,
+    permissionId,
+    decisions: CODEX_PERMISSION_DECISIONS,
+  })
+
+  if (args.method === 'item/commandExecution/requestApproval') {
+    return { decision: commandDecision(result.decision, args.params) }
+  }
+  if (args.method === 'item/fileChange/requestApproval') {
+    return { decision: fileDecision(result.decision) }
+  }
+  if (result.decision === 'deny') {
+    return { permissions: {}, scope: 'turn' }
+  }
+  return {
+    permissions: args.params.permissions && typeof args.params.permissions === 'object'
+      ? args.params.permissions
+      : {},
+    scope: result.decision === 'allow_always' ? 'session' : 'turn',
+  }
+}
+
+async function ensureCodexThread(args: {
+  client: CodexAppServerClient
+  request: BrowserShellChatStartRequest
+  cwd: string
+  dynamicTools: unknown[]
+}): Promise<{ threadId: string; modelId: string }> {
+  const store = getCodexBridgeThreadStore()
+  const settings = createCodexRuntimeConfiguration({ request: args.request, cwd: args.cwd }).thread
+  const existingThreadId = store.getCodexThreadId(args.request.conversationId)
+  if (existingThreadId) {
+    try {
+      const response = await args.client.request<CodexThreadResponse>('thread/resume', {
+        threadId: existingThreadId,
+        ...settings,
+      })
+      return {
+        threadId: threadIdFromResponse(response) ?? existingThreadId,
+        modelId: response.model ?? codexModelFromRuntimeModel(args.request.context.runtime.model) ?? 'codex',
+      }
+    } catch (error) {
+      console.warn('[codex-bridge] failed to resume Codex thread; starting a new one:', error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const response = await args.client.request<CodexThreadResponse>('thread/start', {
+    ...settings,
+    dynamicTools: args.dynamicTools,
+  })
+  const threadId = threadIdFromResponse(response)
+  if (!threadId) throw new Error('Codex app-server did not return a thread id.')
+  store.setCodexThreadId(args.request.conversationId, threadId)
+  return {
+    threadId,
+    modelId: response.model ?? codexModelFromRuntimeModel(args.request.context.runtime.model) ?? 'codex',
+  }
+}
+
+export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
+  const { requestId, cwd, request, sink } = opts
+  const runId = opts.runId ?? `codex-run-${randomUUID()}`
+  const client = new CodexAppServerClient({ cwd })
+  const active: ActiveCodexRun = {
+    requestId,
+    client,
+    aborted: false,
+  }
+  activeRuns.set(requestId, active)
+
+  const adapter = new CodexAgentAdapter()
+  const browserHarness = toBrowserHarnessContext(request, opts.browserHarnessControlLease)
+  const toolDefinitions = createCodexBrowserToolDefinitions(browserHarness)
+  const dynamicTools = codexDynamicToolsFromDefinitions(toolDefinitions)
+  const planMode = request.context.runtime.chatMode === 'plan'
+  let modelId = codexModelFromRuntimeModel(request.context.runtime.model) ?? 'codex'
+  let turnFinished = false
+
+  const finish = (payload: BrowserShellChatEndPayload): void => {
+    if (turnFinished) return
+    turnFinished = true
+    sink.end(payload)
+  }
+
+  const done = new Promise<void>((resolve) => {
+    client.on('notification', (message) => {
+      const method = message.method ?? ''
+      const threadId = notificationThreadId(message)
+      const turnId = notificationTurnId(message)
+      if (threadId && active.threadId && threadId !== active.threadId) return
+      if (turnId && active.turnId && turnId !== active.turnId) return
+
+      const raw = {
+        ...message,
+        __adapter: 'codex',
+        inspector_run_id: runId,
+      }
+      const event = adapter.normalizeEvent(raw)
+      if (event) sink.emitEvent(event, modelId)
+
+      if (method === 'turn/started' && turnId) {
+        active.turnId = turnId
+      }
+      if (method === 'turn/completed') {
+        finish({ ok: true })
+        resolve()
+      }
+      if (method === 'turn/failed') {
+        const params = message.params as { message?: string; error?: { message?: string } } | undefined
+        finish({
+          ok: false,
+          reason: active.aborted ? 'aborted' : 'error',
+          message: params?.error?.message ?? params?.message,
+        })
+        resolve()
+      }
+    })
+    client.on('exit', () => {
+      if (!turnFinished) {
+        finish({
+          ok: false,
+          reason: active.aborted ? 'aborted' : 'error',
+          message: active.aborted ? undefined : 'Codex app-server exited before the turn completed.',
+        })
+      }
+      resolve()
+    })
+    client.on('error', (error) => {
+      if (!turnFinished) {
+        if (/ENOENT|not found/i.test(error.message)) {
+          sink.authFallback('Bundled Codex app-server binary was not found. Reinstall or repair Sol.')
+        }
+        finish({
+          ok: false,
+          reason: active.aborted ? 'aborted' : 'error',
+          message: active.aborted ? undefined : error.message,
+        })
+      }
+      resolve()
+    })
+  })
+
+  try {
+    client.onServerRequest('item/tool/call', (params) => handleCodexDynamicToolCall({
+      params: (params ?? {}) as CodexDynamicToolCallParams,
+      definitions: toolDefinitions,
+      planMode,
+    }))
+    for (const method of [
+      'item/commandExecution/requestApproval',
+      'item/fileChange/requestApproval',
+      'item/permissions/requestApproval',
+    ]) {
+      client.onServerRequest(method, (params) => handleApprovalRequest({
+        method,
+        params: (params ?? {}) as Record<string, unknown>,
+        requestId,
+        runId,
+        modelId,
+        sink,
+      }))
+    }
+    client.onServerRequest('item/tool/requestUserInput', (params) => {
+      sink.emitEvent({
+        type: 'system',
+        level: 'warning',
+        runId,
+        timestampMs: Date.now(),
+        message: 'Codex requested structured user input, but Sol Codex Bridge does not support that prompt yet.',
+        raw: { __adapter: 'codex', method: 'item/tool/requestUserInput', params },
+        __adapter: 'codex',
+      }, modelId)
+      return { answers: {} }
+    })
+    registerCodexBridgePiAuthHandlers(client)
+
+    await client.initialize()
+    const auth = await loginCodexAppServerWithPiAuth(client)
+    if (!auth.ok) {
+      sink.authFallback(auth.message)
+      finish({
+        ok: false,
+        reason: 'error',
+        message: auth.message,
+      })
+      return
+    }
+
+    const thread = await ensureCodexThread({
+      client,
+      request,
+      cwd,
+      dynamicTools,
+    })
+    active.threadId = thread.threadId
+    modelId = thread.modelId
+
+    const input = await buildCodexTurnInput({ request })
+    if (input.length === 0) {
+      finish({
+        ok: false,
+        reason: 'error',
+        message: 'Cannot start an empty Codex Bridge turn.',
+      })
+      return
+    }
+
+    const codexConfiguration = createCodexRuntimeConfiguration({ request, cwd })
+    const response = await client.request<CodexTurnResponse>('turn/start', {
+      threadId: active.threadId,
+      clientUserMessageId: `sol-${requestId}`,
+      input,
+      ...codexConfiguration.turn,
+    })
+    active.turnId = turnIdFromResponse(response) ?? active.turnId
+    await done
+  } catch (error) {
+    if (!active.aborted) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (/ENOENT|not found/i.test(message)) {
+        sink.authFallback('Bundled Codex app-server binary was not found. Reinstall or repair Sol.')
+      }
+      sink.emitEvent({
+        type: 'error',
+        runId,
+        timestampMs: Date.now(),
+        message,
+        raw: { __adapter: 'codex', error: message },
+        __adapter: 'codex',
+      }, modelId)
+      sink.emitEvent({
+        type: 'result',
+        runId,
+        timestampMs: Date.now(),
+        exitCode: 1,
+        raw: { __adapter: 'codex', error: message },
+        __adapter: 'codex',
+      }, modelId)
+    }
+    finish({
+      ok: false,
+      reason: active.aborted ? 'aborted' : 'error',
+      message: active.aborted ? undefined : error instanceof Error ? error.message : String(error),
+    })
+  } finally {
+    activeRuns.delete(requestId)
+    client.close()
+  }
+}
+
+export function abortCodexBridgeRun(requestId: string): void {
+  const active = activeRuns.get(requestId)
+  if (!active) return
+  active.aborted = true
+  if (active.threadId && active.turnId) {
+    void active.client.request('turn/interrupt', {
+      threadId: active.threadId,
+      turnId: active.turnId,
+    }).catch(() => {
+      active.client.close()
+    })
+    return
+  }
+  active.client.close()
+}
+
+export function steerCodexBridgeRun(
+  requestId: string,
+  message: string,
+  images?: SolAgentHostImage[],
+): void {
+  const active = activeRuns.get(requestId)
+  if (!active?.threadId || !active.turnId) return
+  const input = userInputFromTextAndImages(message, images ?? [])
+  if (input.length === 0) return
+  void active.client.request('turn/steer', {
+    threadId: active.threadId,
+    expectedTurnId: active.turnId,
+    clientUserMessageId: `sol-steer-${randomUUID()}`,
+    input,
+  }).catch((error) => {
+    console.warn('[codex-bridge] failed to steer Codex turn:', error instanceof Error ? error.message : String(error))
+  })
+}

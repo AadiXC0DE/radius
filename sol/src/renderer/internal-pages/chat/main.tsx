@@ -6,7 +6,11 @@ import type {
   MentionContextDescriptor,
 } from '@inspector/contracts'
 import type { AgentEventItem, AgentRunEntry } from '@inspector/chat-core'
-import { ChatScrollableTranscript, type ChatFileChangeSummaryActionContext } from '@inspector/chat-ui'
+import {
+  ChatScrollableTranscript,
+  type ChatFileChangeSummaryActionContext,
+  type ChatInputModelSelection,
+} from '@inspector/chat-ui'
 import { PermissionApprovalCard, PlanReplyCard } from '@inspector/chat-ui/tools'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
@@ -110,6 +114,8 @@ import { isBrowserShellSkillSuggestionSendBlocked } from '@renderer/features/cha
 import { browserTabMentionPluginKey } from '@renderer/features/chat/input/browser-shell-tab-mention-suggestion'
 import {
   chatModeOptionsForProvider,
+  isRuntimeProvider,
+  modelGroupsForRuntimeModel,
   modelsForProvider,
   modelsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
@@ -181,7 +187,7 @@ function startComposerDropdownController(controller: ChatComposerController): Ch
       ? { ...controller.providers, openDirection: 'down' as const }
       : controller.providers,
     models: controller.models
-      ? { ...controller.models, openDirection: 'down' as const }
+      ? { ...controller.models, openDirection: 'up' as const }
       : controller.models,
   }
 }
@@ -883,6 +889,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [confirmedMessages, confirmedClientMessageIds, pendingUserMessages, surfaceAgentRuns])
 
   const modelOptions = React.useMemo(() => modelsForRuntimeModel(runtime.model), [runtime.model])
+  const modelGroups = React.useMemo(() => modelGroupsForRuntimeModel(runtime.model), [runtime.model])
   const intelligenceOptions = React.useMemo(
     () => intelligenceOptionsForPiRuntimeModel(runtime.model),
     [runtime.model],
@@ -1591,18 +1598,22 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     exitBrowserShellComposerSuggestions(editorRef.current)
   }, [])
 
-  const handleModelChange = React.useCallback((nextModel: string) => {
+  const handleModelChange = React.useCallback((nextModel: string, selection?: ChatInputModelSelection) => {
     if (!resolvedChatId) return
+    const nextProvider = selection?.provider && isRuntimeProvider(selection.provider)
+      ? selection.provider
+      : runtime.provider
     postChatCommand({
       type: 'update-runtime',
       chatId: resolvedChatId,
       runtime: {
+        provider: nextProvider,
         model: nextModel,
         intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
         speed: clampPiCodexSpeedForRuntimeModel(nextModel, runtime.speed),
       },
     })
-  }, [postChatCommand, resolvedChatId, runtime.intelligenceLevel, runtime.speed])
+  }, [postChatCommand, resolvedChatId, runtime.intelligenceLevel, runtime.provider, runtime.speed])
 
   const handleIntelligenceChange = React.useCallback((nextLevel: string) => {
     if (!isPiCodexIntelligenceLevel(nextLevel)) return
@@ -1679,10 +1690,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => ({
       value: runtime.model,
       options: modelOptions,
+      groups: modelGroups,
       onChange: handleModelChange,
+      onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
+      settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
     }),
-    [handleModelChange, modelOptions, runtime.model],
+    [handleModelChange, modelGroups, modelOptions, runtime.model],
   )
   const intelligenceFeature = React.useMemo(
     () => showIntelligence ? ({

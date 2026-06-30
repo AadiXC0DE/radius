@@ -15,6 +15,10 @@ import {
   PI_DEFAULT_INFERENCE_PROVIDER_ID,
   type PiInferenceProviderId,
 } from '@shared/pi/inference-providers'
+import {
+  CODEX_BRIDGE_PROVIDER_ID,
+  isCodexBridgeRuntimeModel,
+} from '@shared/codex/codex-bridge-runtime'
 
 import {
   defaultModelForProvider,
@@ -47,7 +51,7 @@ export function normalizeBrowserShellChatMode(
   mode: BrowserShellChatMode | undefined,
   provider: BrowserShellRuntimeProvider,
 ): BrowserShellChatMode {
-  return mode === 'plan' && provider === 'pi' ? 'plan' : 'agent'
+  return mode === 'plan' && (provider === 'pi' || provider === CODEX_BRIDGE_PROVIDER_ID) ? 'plan' : 'agent'
 }
 
 export function resolveRuntimeModelForDefaultInferenceProvider(
@@ -79,22 +83,26 @@ export function resolveBrowserShellRuntimeSelection({
   patch?: BrowserShellRuntimeSelectionPatch
   defaultInferenceProvider?: PiInferenceProviderId
 } = {}): BrowserShellRuntimeSelection {
-  const provider = normalizeBrowserShellRuntimeProvider(patch?.provider)
+  const runtimePatch = patch ?? {}
+  const provider = normalizeBrowserShellRuntimeProvider(runtimePatch.provider)
+  const patchedModel = runtimePatch.model
   const model = provider === 'pi'
-    ? resolveRuntimeModelForDefaultInferenceProvider(patch?.model, defaultInferenceProvider)
-    : patch?.model ?? defaultModelForProvider(provider)
+    ? resolveRuntimeModelForDefaultInferenceProvider(patchedModel, defaultInferenceProvider)
+    : typeof patchedModel === 'string' && isCodexBridgeRuntimeModel(patchedModel)
+      ? patchedModel
+      : defaultModelForProvider(provider)
 
   return {
     provider,
     model,
-    intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(model, patch?.intelligenceLevel),
-    speed: clampPiCodexSpeedForRuntimeModel(model, patch?.speed),
-    agentExecutionMode: patch?.agentExecutionMode
+    intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(model, runtimePatch.intelligenceLevel),
+    speed: clampPiCodexSpeedForRuntimeModel(model, runtimePatch.speed),
+    agentExecutionMode: runtimePatch.agentExecutionMode
       ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.agentExecutionMode,
-    permissionMode: patch?.permissionMode
+    permissionMode: runtimePatch.permissionMode
       ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
     chatMode: normalizeBrowserShellChatMode(
-      patch?.chatMode ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.chatMode,
+      runtimePatch.chatMode ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.chatMode,
       provider,
     ),
   }

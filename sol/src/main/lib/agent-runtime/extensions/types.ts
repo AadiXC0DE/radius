@@ -1,0 +1,54 @@
+import type { AgentEvent } from '@inspector/chat-core'
+import type {
+  BrowserShellChatEndPayload,
+  BrowserShellChatStartRequest,
+  BrowserShellRuntimeProvider,
+} from '@shared/chat/contracts'
+import type {
+  SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostImage,
+} from '@shared/agent-runtime/agent-host-contracts'
+
+export type RuntimeManagedAgentExtensionId = 'pi' | 'codex' | 'claude-code' | (string & {})
+export type RuntimeManagedAgentRawAdapter = 'pi' | 'codex' | 'claude-code' | (string & {})
+
+export interface RuntimeAgentTurnSink {
+  emitEvent(event: AgentEvent, modelId: string): void
+  end(payload: BrowserShellChatEndPayload): void
+  authFallback(message: string): void
+}
+
+export interface RuntimeAgentTurnStartInput {
+  requestId: string
+  chatId: string
+  cwd: string
+  request: BrowserShellChatStartRequest
+  runId?: string
+  sink: RuntimeAgentTurnSink
+  browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+}
+
+export interface RuntimeAgentTurnSteerInput {
+  requestId: string
+  message: string
+  images?: SolAgentHostImage[]
+}
+
+export interface RuntimeAgentTurnAbortInput {
+  requestId: string
+}
+
+export interface RuntimeManagedAgentExtension {
+  id: RuntimeManagedAgentExtensionId
+  provider: BrowserShellRuntimeProvider
+  rawAdapter: RuntimeManagedAgentRawAdapter
+  metadata?: {
+    label?: string
+    harness?: string
+  }
+  turn: {
+    start(input: RuntimeAgentTurnStartInput): Promise<void>
+    steer?(input: RuntimeAgentTurnSteerInput): Promise<void> | void
+    abort(input: RuntimeAgentTurnAbortInput): Promise<void> | void
+  }
+}

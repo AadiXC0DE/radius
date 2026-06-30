@@ -31,6 +31,7 @@ import {
   type BrowserShellChatTurnSteerRequest,
   type BrowserShellChatTurnSteerResponse,
   type BrowserShellPermissionReplyPayload,
+  type BrowserShellRuntimeProvider,
 } from '@shared/chat/contracts'
 import {
   buildStoppedChatStatusNoticePayload,
@@ -53,6 +54,8 @@ import {
 } from '@main/features/browser-harness/cursor/browser-harness-cursor'
 import { browserSessions } from '@main/features/browser-harness/session'
 import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
+import { getBuiltinRuntimeManagedAgentExtensionForProvider } from '@main/lib/agent-runtime/extensions/builtins.ts'
+import type { RuntimeManagedAgentExtension } from '@main/lib/agent-runtime/extensions/types.ts'
 import { normalizeProviderImagesForPi } from './image-normalization'
 import { startSolMemoryStartupTask } from '@main/lib/memory/memory-pipeline'
 import { memoryThreadIdForChatIdentity } from '@main/lib/memory/memory-sqlite'
@@ -214,6 +217,7 @@ interface ActiveTurn {
   turnId: string
   runId: string
   modelId: string
+  source: BrowserShellRuntimeProvider
   startedAt: number
   /** The webContents that originated the turn (drives the browser-harness cursor lease). */
   webContents: WebContents
@@ -266,6 +270,34 @@ function isTerminalTurnEventKind(kind: SolAgentEventKind): kind is ActiveTurnTer
   return kind === 'turn.completed' || kind === 'turn.error'
 }
 
+function activeTurnSourceForRequest(request: BrowserShellChatTurnStartRequest): BrowserShellRuntimeProvider {
+  return request.context.runtime.provider === 'codex-bridge' ? 'codex-bridge' : 'pi'
+}
+
+function runIdPrefixForSource(source: BrowserShellRuntimeProvider): string {
+  return source === 'codex-bridge' ? 'codex-run' : 'pi-run'
+}
+
+function modelIdForRequest(request: BrowserShellChatTurnStartRequest, source: BrowserShellRuntimeProvider): string {
+  if (source === 'codex-bridge') {
+    return request.context.runtime.model?.trim() || request.request.model?.trim() || 'codex-bridge/default'
+  }
+  const selectedModel = parsePiRuntimeModelForDefaultProvider(
+    request.context.runtime.model?.trim() || request.request.model?.trim(),
+    getNativeSettingsPreferences().defaultInferenceProvider,
+  )
+  return selectedModel.runtimeModelId
+}
+
+function abortActiveRuntimeRun(active: ActiveTurn): void {
+  const extension = getBuiltinRuntimeManagedAgentExtensionForProvider(active.source)
+  if (extension) {
+    void extension.turn.abort({ requestId: active.requestId })
+    return
+  }
+  abortPiRun(active.requestId)
+}
+
 export class ChatTurnService {
   private readonly activeByRequestId = new Map<string, ActiveTurn>()
   private readonly activeByTurnId = new Map<string, ActiveTurn>()
@@ -297,13 +329,10 @@ export class ChatTurnService {
       }
     }
 
-    const selectedModel = parsePiRuntimeModelForDefaultProvider(
-      request.context.runtime.model?.trim() || request.request.model?.trim(),
-      getNativeSettingsPreferences().defaultInferenceProvider,
-    )
-    const modelId = selectedModel.runtimeModelId
+    const source = activeTurnSourceForRequest(request)
+    const modelId = modelIdForRequest(request, source)
     const turnId = `turn-${randomUUID()}`
-    const runId = `pi-run-${randomUUID()}`
+    const runId = `${runIdPrefixForSource(source)}-${randomUUID()}`
     const now = Date.now()
     const controlLease = createBrowserHarnessControlLease({
       requestId: request.requestId,
@@ -316,6 +345,7 @@ export class ChatTurnService {
       turnId,
       runId,
       modelId,
+      source,
       startedAt: now,
       webContents,
       subscribers: new Map([[webContents, 1]]),
@@ -367,7 +397,7 @@ export class ChatTurnService {
     const initial = this.appendServiceEvent(active, 'turn.started', {
       requestId: request.requestId,
       model: modelId,
-      provider: 'pi',
+      provider: source,
     })
 
     return {
@@ -422,11 +452,12 @@ export class ChatTurnService {
       }
       if (active.phase === 'ended') return
       active.phase = 'running'
-      void this.runPiTurn(active, active.request, active.cwd).catch((error) => {
-        warnChatSendDebug('chat-turn-service:run-pi-turn-rejected', {
+      void this.runAgentTurn(active, active.request, active.cwd).catch((error) => {
+        warnChatSendDebug('chat-turn-service:run-agent-turn-rejected', {
           requestId: active.requestId,
           turnId: active.turnId,
           runId: active.runId,
+          source: active.source,
           message: error instanceof Error ? error.message : String(error),
         })
         this.endTurn(active, {
@@ -509,22 +540,22 @@ export class ChatTurnService {
     const active = request.turnId
       ? this.activeByTurnId.get(request.turnId)
       : request.requestId
-	        ? this.activeByRequestId.get(request.requestId)
-	        : undefined
-	    if (!active) {
-	      warnChatSendDebug('chat-turn-service:cancel-turn-missing-active', {
-	        turnId: request.turnId ?? null,
-	        requestId: request.requestId ?? null,
-	      })
-	      return
-	    }
-	    if (active.phase === 'canceling' || active.phase === 'ended') return
-	    const shouldEndWithoutRuntime = active.phase === 'starting' || active.phase === 'launching'
-	    active.phase = 'canceling'
-	    this.cancelPendingPermissions(active)
+        ? this.activeByRequestId.get(request.requestId)
+        : undefined
+    if (!active) {
+      warnChatSendDebug('chat-turn-service:cancel-turn-missing-active', {
+        turnId: request.turnId ?? null,
+        requestId: request.requestId ?? null,
+      })
+      return
+    }
+    if (active.phase === 'canceling' || active.phase === 'ended') return
+    const shouldEndWithoutRuntime = active.phase === 'starting' || active.phase === 'launching'
+    active.phase = 'canceling'
+    this.cancelPendingPermissions(active)
     hideBrowserHarnessCursorForLease(active.controlLease)
     cancelPermissionsForRequest(active.requestId)
-    abortPiRun(active.requestId)
+    abortActiveRuntimeRun(active)
     if (shouldEndWithoutRuntime) {
       this.endTurn(active, { ok: false, reason: 'aborted' })
     }
@@ -584,7 +615,16 @@ export class ChatTurnService {
       display: 'status',
       presentation: 'steering',
     })
-    steerPiRun(active.requestId, steeredMessage, normalizedImages.images)
+    const extension = getBuiltinRuntimeManagedAgentExtensionForProvider(active.source)
+    if (extension?.turn.steer) {
+      await extension.turn.steer({
+        requestId: active.requestId,
+        message: steeredMessage,
+        images: normalizedImages.images,
+      })
+    } else {
+      steerPiRun(active.requestId, steeredMessage, normalizedImages.images)
+    }
     logChatSendDebug('chat-turn-service:steer-turn-dispatched', {
       turnId: request.turnId,
       requestId: request.requestId,
@@ -620,6 +660,15 @@ export class ChatTurnService {
       toolId: pending?.toolId,
       request: pending?.request,
     }, 'completed')
+  }
+
+  private async runAgentTurn(active: ActiveTurn, request: BrowserShellChatTurnStartRequest, cwd: string): Promise<void> {
+    const extension = getBuiltinRuntimeManagedAgentExtensionForProvider(active.source)
+    if (extension) {
+      await this.runRuntimeExtensionTurn(active, request, cwd, extension)
+      return
+    }
+    await this.runPiTurn(active, request, cwd)
   }
 
   private async runPiTurn(active: ActiveTurn, request: BrowserShellChatTurnStartRequest, cwd: string): Promise<void> {
@@ -677,6 +726,76 @@ export class ChatTurnService {
       requestId: active.requestId,
       turnId: active.turnId,
       runId: active.runId,
+      stillActive: this.activeByTurnId.has(active.turnId),
+    })
+  }
+
+  private async runRuntimeExtensionTurn(
+    active: ActiveTurn,
+    request: BrowserShellChatTurnStartRequest,
+    cwd: string,
+    extension: RuntimeManagedAgentExtension,
+  ): Promise<void> {
+    logChatSendDebug('chat-turn-service:run-runtime-extension-turn-start', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      extensionId: extension.id,
+      provider: extension.provider,
+      cwd,
+      modelId: active.modelId,
+      latestUserTextLength: latestUserTextFromRequest(request).length,
+    })
+    await extension.turn.start({
+      requestId: request.requestId,
+      chatId: request.sessionId,
+      cwd,
+      request,
+      runId: active.runId,
+      sink: {
+        emitEvent: (event, eventModelId) => {
+          logChatSendDebug('chat-turn-service:run-runtime-extension-event', {
+            requestId: active.requestId,
+            turnId: active.turnId,
+            runId: active.runId,
+            extensionId: extension.id,
+            eventType: event.type,
+            modelId: eventModelId,
+          })
+          active.modelId = eventModelId
+          this.appendAgentEvent(active, event)
+        },
+        authFallback: (message) => {
+          warnChatSendDebug('chat-turn-service:run-runtime-extension-auth-fallback', {
+            requestId: active.requestId,
+            turnId: active.turnId,
+            runId: active.runId,
+            extensionId: extension.id,
+            message,
+          })
+          this.sendAuthFallback(active, message)
+        },
+        end: (payload) => {
+          logChatSendDebug('chat-turn-service:run-runtime-extension-end', {
+            requestId: active.requestId,
+            turnId: active.turnId,
+            runId: active.runId,
+            extensionId: extension.id,
+            ok: payload.ok,
+            reason: payload.reason ?? null,
+            message: payload.message ?? null,
+            durationMs: payload.durationMs ?? null,
+          })
+          this.endTurn(active, payload)
+        },
+      },
+      browserHarnessControlLease: active.controlLease,
+    })
+    logChatSendDebug('chat-turn-service:run-runtime-extension-turn-returned', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      extensionId: extension.id,
       stillActive: this.activeByTurnId.has(active.turnId),
     })
   }
@@ -744,11 +863,11 @@ export class ChatTurnService {
     this.cancelPendingPermissions(active)
     hideBrowserHarnessCursorForLease(active.controlLease)
     cancelPermissionsForRequest(active.requestId)
-    abortPiRun(active.requestId)
+    abortActiveRuntimeRun(active)
     this.appendServiceEvent(
       active,
       'system.notice',
-      buildStoppedChatStatusNoticePayload(durationMs),
+      { ...buildStoppedChatStatusNoticePayload(durationMs) },
       'cancelled',
       getStoppedChatStatusEventId(active.turnId),
     )
@@ -775,7 +894,7 @@ export class ChatTurnService {
       conversationId: active.conversationId,
       turnId: active.turnId,
       runId: active.runId,
-      source: 'pi',
+      source: active.source,
       nextSeq: () => active.nextSeq++,
     }).map((solEvent) => solEvent.kind === 'file.patch.updated'
       ? {
@@ -830,7 +949,7 @@ export class ChatTurnService {
       eventId,
       kind,
       status,
-      source: 'pi',
+      source: active.source,
       runId: active.runId,
       payload,
     })
@@ -884,7 +1003,7 @@ export class ChatTurnService {
       this.appendServiceEvent(
         active,
         'system.notice',
-        buildStoppedChatStatusNoticePayload(endPayload.durationMs),
+        { ...buildStoppedChatStatusNoticePayload(endPayload.durationMs) },
         'cancelled',
         getStoppedChatStatusEventId(active.turnId),
       )

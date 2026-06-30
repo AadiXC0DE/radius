@@ -3,9 +3,12 @@
 import * as React from 'react'
 import {
   ArrowUp,
+  Check,
+  ChevronDown,
   Folder,
   Lightbulb,
   X,
+  Zap,
 } from 'lucide-react'
 
 import {
@@ -113,6 +116,414 @@ function renderToolbarAction(action?: ChatInputToolbarAction) {
     >
       {action.icon}
     </Button>
+  )
+}
+
+const THINKING_LEVEL_BAR_COUNTS: Record<string, number> = {
+  off: 0,
+  minimal: 1,
+  low: 1,
+  medium: 2,
+  high: 3,
+  xhigh: 4,
+}
+const THINKING_LEVEL_TOTAL_BARS = 4
+
+function isThinkingLevelShortcut(event: KeyboardEvent) {
+  return (
+    !event.defaultPrevented
+    && !event.isComposing
+    && event.altKey
+    && !event.metaKey
+    && !event.ctrlKey
+    && (event.code === 'KeyT' || event.key.toLowerCase() === 't')
+  )
+}
+
+function isSpeedShortcut(event: KeyboardEvent) {
+  return (
+    !event.defaultPrevented
+    && !event.isComposing
+    && event.altKey
+    && !event.metaKey
+    && !event.ctrlKey
+    && !event.shiftKey
+    && (event.code === 'KeyF' || event.key.toLowerCase() === 'f')
+  )
+}
+
+function thinkingLevelBarCount(
+  value: string,
+  options: ReadonlyArray<{ id: string; disabled?: boolean }>,
+) {
+  const normalizedValue = value.trim().toLowerCase()
+  const explicitCount = THINKING_LEVEL_BAR_COUNTS[normalizedValue]
+  if (explicitCount !== undefined) return explicitCount
+
+  const enabledOptions = options.filter((option) => !option.disabled)
+  const optionIndex = enabledOptions.findIndex((option) => option.id === value)
+  return Math.max(1, optionIndex + 1)
+}
+
+function ThinkingLevelIndicatorIcon({
+  bars,
+  className,
+}: {
+  bars: number
+  className?: string
+}) {
+  const filledBars = Math.max(0, Math.min(THINKING_LEVEL_TOTAL_BARS, bars))
+  return (
+    <span
+      aria-hidden="true"
+      className={cn('inline-flex h-4 w-[22px] items-end justify-center gap-[2px]', className)}
+    >
+      {Array.from({ length: THINKING_LEVEL_TOTAL_BARS }).map((_, index) => (
+        <span
+          key={index}
+          className={cn(
+            'w-[3px] rounded-full transition-[background-color,opacity] duration-150 ease-out',
+            index < filledBars
+              ? 'bg-[var(--chat-input-send-bg)] opacity-100'
+              : 'bg-[var(--chat-toolbar-icon)] opacity-25',
+          )}
+          style={{ height: `${5 + index * 3}px` }}
+        />
+      ))}
+    </span>
+  )
+}
+
+function nextSpeedToggleValue(
+  value: string,
+  options: ReadonlyArray<{ id: string; disabled?: boolean }>,
+) {
+  const enabledOptions = options.filter((option) => !option.disabled)
+  const fastOption = enabledOptions.find((option) => option.id === 'fast')
+  const standardOption = enabledOptions.find((option) => option.id !== fastOption?.id)
+  if (!fastOption || !standardOption) return null
+
+  return value === fastOption.id ? standardOption.id : fastOption.id
+}
+
+function RuntimeCycleLabel({
+  value,
+  label,
+}: {
+  value: string
+  label: string
+}) {
+  const [exitingLabel, setExitingLabel] = React.useState<string | null>(null)
+  const previousLabelRef = React.useRef({ value, label })
+
+  React.useEffect(() => {
+    const previous = previousLabelRef.current
+    previousLabelRef.current = { value, label }
+
+    if (previous.value === value) return undefined
+
+    setExitingLabel(previous.label)
+    const timeoutId = window.setTimeout(() => setExitingLabel(null), 190)
+    return () => window.clearTimeout(timeoutId)
+  }, [label, value])
+
+  return (
+    <span className="chat-input-thinking-level-label-slot">
+      <span className="chat-input-thinking-level-label-sizer" aria-hidden="true">
+        {label}
+      </span>
+      {exitingLabel ? (
+        <span
+          key={`exit-${exitingLabel}`}
+          aria-hidden="true"
+          className="chat-input-thinking-level-label-exit"
+        >
+          {exitingLabel}
+        </span>
+      ) : null}
+      <span
+        key={`enter-${value}`}
+        className="chat-input-thinking-level-label-enter"
+      >
+        {label}
+      </span>
+    </span>
+  )
+}
+
+function RuntimeControlTooltip({
+  id,
+  title,
+  shortcut,
+  className,
+  shortcutClassName,
+}: {
+  id: string
+  title: string
+  shortcut?: string
+  className?: string
+  shortcutClassName?: string
+}) {
+  return (
+    <div
+      id={id}
+      role="tooltip"
+      className={cn(
+        'chat-input-runtime-tooltip pointer-events-none absolute bottom-full left-1/2 z-[1000] mb-1.5 inline-flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-md border border-white/10 bg-black/90 px-2 py-1 text-[11px] font-medium leading-[14px] text-white opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.22)] backdrop-blur-sm group-focus-within:opacity-100 group-hover:opacity-100',
+        className,
+      )}
+    >
+      <span>{title}</span>
+      {shortcut ? (
+        <span className={cn('chat-input-runtime-tooltip-shortcut text-white/60', shortcutClassName)}>
+          {shortcut}
+        </span>
+      ) : null}
+    </div>
+  )
+}
+
+function RuntimeOptionSelector({
+  value,
+  options,
+  icon,
+  title,
+  disabled,
+  compact,
+  presentation = 'default',
+  interaction = 'menu',
+  shortcut,
+  onChange,
+}: {
+  value: string
+  options: ReadonlyArray<{ id: string; label: string; description?: string; disabled?: boolean }>
+  icon: React.ReactNode
+  title: string
+  disabled?: boolean
+  compact?: boolean
+  presentation?: 'default' | 'indicator'
+  interaction?: 'menu' | 'cycle'
+  shortcut?: string
+  onChange?: (value: string) => void
+}) {
+  const [open, setOpen] = React.useState(false)
+  const ref = React.useRef<HTMLDivElement | null>(null)
+  const enabledOptions = options.filter((option) => !option.disabled)
+  const selected = options.find((option) => option.id === value) ?? options[0]
+  const hasChoices = enabledOptions.length > 1
+  const indicatorPresentation = presentation === 'indicator'
+  const cycleInteraction = interaction === 'cycle'
+  const tooltipId = React.useId()
+
+  React.useEffect(() => {
+    if (!open || cycleInteraction) return undefined
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!ref.current?.contains(event.target as Node)) {
+        setOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [open, cycleInteraction])
+
+  if (!selected || !hasChoices) return null
+
+  const handleButtonClick = () => {
+    if (cycleInteraction) {
+      const currentIndex = enabledOptions.findIndex((option) => option.id === selected.id)
+      const nextOption = enabledOptions[(currentIndex + 1) % enabledOptions.length] ?? enabledOptions[0]
+      if (nextOption && nextOption.id !== selected.id) {
+        onChange?.(nextOption.id)
+      }
+      return
+    }
+
+    setOpen((current) => !current)
+  }
+
+  const button = (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={handleButtonClick}
+      style={cycleInteraction ? { backgroundColor: 'transparent' } : undefined}
+      className={cn(
+        'inline-flex max-w-full min-w-0 items-center font-normal transition-colors focus-visible:outline-none',
+        cycleInteraction
+          ? 'h-8 gap-2 rounded-none bg-transparent px-1 text-[13px] leading-[18px] text-[var(--chat-toolbar-icon)] hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent dark:hover:bg-transparent dark:active:bg-transparent'
+          : 'h-8 gap-1.5 rounded-full px-2 text-[13px] leading-[18px] text-neutral-700 hover:bg-[var(--chat-surface-muted)] active:bg-[var(--chat-surface-muted)] dark:text-neutral-200 dark:hover:bg-neutral-800 dark:active:bg-neutral-800',
+        open && !cycleInteraction && 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800',
+        disabled && 'cursor-not-allowed opacity-50',
+      )}
+      aria-haspopup={cycleInteraction ? undefined : 'menu'}
+      aria-expanded={cycleInteraction ? undefined : open}
+      aria-label={cycleInteraction ? `${title}: ${selected.label}` : title}
+      aria-describedby={cycleInteraction ? tooltipId : undefined}
+      title={cycleInteraction ? undefined : title}
+    >
+      <span
+        className={cn(
+          'inline-flex min-w-0 items-center',
+          cycleInteraction ? 'gap-2' : 'gap-1.5',
+        )}
+      >
+        <span
+          className={cn(
+            'flex shrink-0 items-center justify-center',
+            indicatorPresentation
+              ? 'h-4 w-[22px] text-current opacity-75'
+              : 'size-3.5 text-neutral-400 dark:text-neutral-500',
+          )}
+        >
+          {icon}
+        </span>
+        {!compact && cycleInteraction ? (
+          <RuntimeCycleLabel
+            value={selected.id}
+            label={selected.label}
+          />
+        ) : !compact ? (
+          <span className="truncate">{selected.label}</span>
+        ) : null}
+      </span>
+      {!indicatorPresentation ? (
+        <ChevronDown className="size-3 shrink-0 text-neutral-400 dark:text-neutral-500" />
+      ) : null}
+    </button>
+  )
+
+  return (
+    <div ref={ref} className="group relative shrink-0">
+      {cycleInteraction ? (
+        <>
+          {button}
+          <RuntimeControlTooltip
+            id={tooltipId}
+            title={title}
+            shortcut={shortcut}
+            className="chat-input-thinking-level-tooltip"
+            shortcutClassName="chat-input-thinking-level-tooltip-shortcut"
+          />
+        </>
+      ) : (
+        button
+      )}
+
+      {open ? (
+        <div
+          role="menu"
+          tabIndex={-1}
+          className="absolute bottom-full right-0 z-50 mb-1 w-48 rounded-xl border border-neutral-200/80 bg-white p-1.5 shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900"
+        >
+          {options.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              role="menuitem"
+              disabled={option.disabled}
+              onClick={() => {
+                if (option.disabled) return
+                onChange?.(option.id)
+                setOpen(false)
+              }}
+              className={cn(
+                'flex w-full items-start justify-between gap-3 rounded-lg px-2.5 py-[5px] text-left text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800',
+                option.disabled && 'cursor-not-allowed text-neutral-400 dark:text-neutral-500',
+              )}
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] leading-[18px]">{option.label}</span>
+                {option.description ? (
+                  <span className="mt-0.5 block text-[12px] leading-snug text-neutral-400 dark:text-neutral-500">
+                    {option.description}
+                  </span>
+                ) : null}
+              </span>
+              {option.id === value ? (
+                <Check className="mt-1 size-3.5 shrink-0 text-neutral-500 dark:text-neutral-400" />
+              ) : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function RuntimeSpeedToggle({
+  value,
+  options,
+  disabled,
+  onToggle,
+}: {
+  value: string
+  options: ReadonlyArray<{ id: string; label: string; description?: string; disabled?: boolean }>
+  disabled?: boolean
+  onToggle?: () => void
+}) {
+  const tooltipId = React.useId()
+  const enabledOptions = options.filter((option) => !option.disabled)
+  const fastOption = enabledOptions.find((option) => option.id === 'fast')
+  const standardOption = enabledOptions.find((option) => option.id !== fastOption?.id)
+  if (!fastOption || !standardOption) return null
+
+  const fastEnabled = value === fastOption.id
+
+  return (
+    <div className="group relative shrink-0">
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => {
+          if (disabled) return
+          onToggle?.()
+        }}
+        style={{ backgroundColor: 'transparent' }}
+        className={cn(
+          'relative inline-flex h-8 min-w-8 items-center justify-start overflow-hidden rounded-none bg-transparent p-0 text-[var(--chat-toolbar-icon)] transition-colors duration-150 ease-out hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent focus-visible:outline-none dark:hover:bg-transparent dark:active:bg-transparent',
+          disabled && 'cursor-not-allowed opacity-50',
+        )}
+        aria-label="Fast"
+        aria-pressed={fastEnabled}
+        aria-describedby={tooltipId}
+        title={undefined}
+      >
+        <span
+          key={fastEnabled ? 'fast-on' : 'fast-off'}
+          className="chat-input-speed-toggle-icon inline-flex h-8 w-5 shrink-0 items-center justify-center"
+        >
+          <Zap
+            className={cn(
+              'size-3.5 transition-[color,fill,stroke] duration-150 ease-out',
+              fastEnabled
+                ? 'fill-[var(--chat-input-send-bg)] text-[var(--chat-input-send-bg)]'
+                : 'fill-transparent text-[var(--chat-toolbar-icon)] group-hover:text-[var(--chat-toolbar-icon-hover)]',
+            )}
+            strokeWidth={2}
+          />
+        </span>
+        <span
+          aria-hidden="true"
+          data-visible={fastEnabled ? 'true' : 'false'}
+          className="chat-input-speed-toggle-label whitespace-nowrap text-[13px] font-normal leading-[18px] text-[var(--chat-toolbar-icon-hover)]"
+        >
+          Fast
+        </span>
+      </button>
+      <RuntimeControlTooltip
+        id={tooltipId}
+        title="Adjust speed (fast costs 2x)"
+        shortcut="⌥F"
+        className="chat-input-speed-toggle-tooltip"
+      />
+    </div>
   )
 }
 
@@ -278,6 +689,7 @@ export function ChatInput({
     && canTogglePlanMode
     && PLAN_PROMPT_TRIGGER_PATTERN.test(trimmedValue)
     && dismissedPlanPromptValue !== trimmedValue
+  const groupedModelPicker = Boolean(modelFeature?.groups?.length)
 
   React.useEffect(() => {
     if (!dismissedPlanPromptValue || PLAN_PROMPT_TRIGGER_PATTERN.test(trimmedValue)) return
@@ -338,9 +750,9 @@ export function ChatInput({
   )
 
   const handleModelChange = React.useCallback(
-    (nextModel: string) => {
+    (nextModel: string, selection?: Parameters<NonNullable<ChatInputModelsFeature['onChange']>>[1]) => {
       setModelValue(nextModel)
-      modelFeature?.onChange?.(nextModel)
+      modelFeature?.onChange?.(nextModel, selection)
       editorRef.current?.commands.focus()
     },
     [modelFeature],
@@ -355,6 +767,25 @@ export function ChatInput({
     [intelligenceFeature],
   )
 
+  const cycleIntelligenceLevel = React.useCallback((direction: 1 | -1 = 1) => {
+    if (disabled || !groupedModelPicker || !intelligenceFeature) return false
+    const enabledOptions = intelligenceFeature.options.filter((option) => !option.disabled)
+    if (enabledOptions.length <= 1) return false
+
+    const currentIndex = enabledOptions.findIndex((option) => option.id === intelligenceValue)
+    const fallbackIndex = direction === 1 ? -1 : enabledOptions.length
+    const normalizedIndex = currentIndex >= 0 ? currentIndex : fallbackIndex
+    const nextOption = enabledOptions[(normalizedIndex + direction + enabledOptions.length) % enabledOptions.length]
+    if (!nextOption || nextOption.id === intelligenceValue) return false
+
+    handleIntelligenceChange(nextOption.id)
+    return true
+  }, [disabled, groupedModelPicker, handleIntelligenceChange, intelligenceFeature, intelligenceValue])
+  const cycleIntelligenceLevelRef = React.useRef(cycleIntelligenceLevel)
+  cycleIntelligenceLevelRef.current = cycleIntelligenceLevel
+
+  const enableRuntimeShortcuts = modelFeature?.enableShortcut ?? isEditorFocused
+
   const handleSpeedChange = React.useCallback(
     (nextSpeed: string) => {
       setSpeedValue(nextSpeed)
@@ -363,6 +794,41 @@ export function ChatInput({
     },
     [speedFeature],
   )
+
+  const toggleSpeed = React.useCallback(() => {
+    if (disabled || !groupedModelPicker || !speedFeature) return false
+    const nextSpeed = nextSpeedToggleValue(speedValue, speedFeature.options)
+    if (!nextSpeed || nextSpeed === speedValue) return false
+
+    setSpeedValue(nextSpeed)
+    speedFeature.onChange?.(nextSpeed)
+    editorRef.current?.commands.focus()
+    return true
+  }, [disabled, groupedModelPicker, speedFeature, speedValue])
+  const toggleSpeedRef = React.useRef(toggleSpeed)
+  toggleSpeedRef.current = toggleSpeed
+
+  React.useEffect(() => {
+    if (!enableRuntimeShortcuts) return undefined
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isThinkingLevelShortcut(event)) {
+        if (!cycleIntelligenceLevelRef.current(event.shiftKey ? -1 : 1)) return
+        event.preventDefault()
+        return
+      }
+
+      if (isSpeedShortcut(event)) {
+        if (!toggleSpeedRef.current()) return
+        event.preventDefault()
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [enableRuntimeShortcuts])
 
   const handleActionClick = () => {
     if (actionIsStop) {
@@ -394,6 +860,20 @@ export function ChatInput({
     if (event.key === 'c' && event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && isStreaming && onStop) {
       event.preventDefault()
       onStop()
+      return true
+    }
+
+    if (isThinkingLevelShortcut(event)) {
+      if (!cycleIntelligenceLevel(event.shiftKey ? -1 : 1)) return false
+      event.preventDefault()
+      event.stopPropagation()
+      return true
+    }
+
+    if (isSpeedShortcut(event)) {
+      if (!toggleSpeed()) return false
+      event.preventDefault()
+      event.stopPropagation()
       return true
     }
 
@@ -497,6 +977,79 @@ export function ChatInput({
   const containerClasses = minimal
     ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
     : 'rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 pt-1 pb-2 shadow-[var(--chat-input-shadow)] transition-all duration-150'
+
+  const runtimeControls = (
+    <>
+      {modelFeature && modelFeature.options.length >= 1 ? (
+        <div className="min-w-0 shrink-0">
+          <ModelSelector
+            value={modelValue}
+            options={modelFeature.options}
+            groups={modelFeature.groups}
+            intelligence={
+              intelligenceFeature && !groupedModelPicker
+                ? {
+                    value: intelligenceValue,
+                    options: intelligenceFeature.options,
+                    onChange: handleIntelligenceChange,
+                  }
+                : undefined
+            }
+            speed={
+              speedFeature && !groupedModelPicker
+                ? {
+                    value: speedValue,
+                    options: speedFeature.options,
+                    onChange: handleSpeedChange,
+                  }
+                : undefined
+            }
+            disabled={disabled}
+            onOpenSettings={modelFeature.onOpenSettings}
+            settingsLabel={modelFeature.settingsLabel}
+            openDirection={modelFeature.openDirection}
+            onActivate={modelFeature.onActivate}
+            enableShortcut={modelFeature.enableShortcut ?? isEditorFocused}
+            compact={compactRuntimeControls}
+            onChange={handleModelChange}
+            onModelSelected={() => editorRef.current?.commands.focus()}
+          />
+        </div>
+      ) : null}
+      {groupedModelPicker && speedFeature ? (
+        <RuntimeSpeedToggle
+          value={speedValue}
+          options={speedFeature.options}
+          disabled={disabled}
+          onToggle={toggleSpeed}
+        />
+      ) : null}
+      {groupedModelPicker && intelligenceFeature ? (
+        <RuntimeOptionSelector
+          value={intelligenceValue}
+          options={intelligenceFeature.options}
+          icon={(
+            <ThinkingLevelIndicatorIcon
+              bars={thinkingLevelBarCount(intelligenceValue, intelligenceFeature.options)}
+            />
+          )}
+          title="Adjust thinking level"
+          shortcut="⌥T / ⇧⌥T"
+          disabled={disabled}
+          compact={compactRuntimeControls}
+          presentation="indicator"
+          interaction="cycle"
+          onChange={handleIntelligenceChange}
+        />
+      ) : null}
+      {contextUsageFeature ? (
+        <ContextUsageIndicatorMini
+          contextState={contextUsageFeature.contextState}
+          className="shrink-0"
+        />
+      ) : null}
+    </>
+  )
 
   return (
     <div
@@ -688,6 +1241,8 @@ export function ChatInput({
                   </div>
                 ) : null}
 
+                {runtimeControls}
+
                 {permissionFeature ? (
                   <div className="-ml-1 min-w-0 shrink-0">
                     <PermissionSelector
@@ -739,47 +1294,6 @@ export function ChatInput({
               </div>
 
               <div className="flex shrink-0 items-center justify-end gap-1">
-                {contextUsageFeature ? (
-                  <ContextUsageIndicatorMini
-                    contextState={contextUsageFeature.contextState}
-                    className="shrink-0"
-                  />
-                ) : null}
-                {modelFeature && modelFeature.options.length >= 1 ? (
-                  <div className="min-w-0 shrink-0">
-                    <ModelSelector
-                      value={modelValue}
-                      options={modelFeature.options}
-                      intelligence={
-                        intelligenceFeature
-                          ? {
-                              value: intelligenceValue,
-                              options: intelligenceFeature.options,
-                              onChange: handleIntelligenceChange,
-                            }
-                          : undefined
-                      }
-                      speed={
-                        speedFeature
-                          ? {
-                              value: speedValue,
-                              options: speedFeature.options,
-                              onChange: handleSpeedChange,
-                            }
-                          : undefined
-                      }
-                      disabled={disabled}
-                      onOpenSettings={modelFeature.onOpenSettings}
-                      settingsLabel={modelFeature.settingsLabel}
-                      openDirection={modelFeature.openDirection}
-                      onActivate={modelFeature.onActivate}
-                      enableShortcut={modelFeature.enableShortcut ?? isEditorFocused}
-                      compact={compactRuntimeControls}
-                      onChange={handleModelChange}
-                      onModelSelected={() => editorRef.current?.commands.focus()}
-                    />
-                  </div>
-                ) : null}
                 {renderToolbarAction(
                   actions?.elementPicker
                     ? { ...actions.elementPicker, hidden: actions.elementPicker.hidden ?? hideElementPicker }

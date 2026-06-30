@@ -7,7 +7,7 @@ import type {
   ChatMessage,
   MentionContextDescriptor,
 } from '@inspector/contracts'
-import type { PageReferenceLike } from '@inspector/chat-ui'
+import type { ChatInputModelSelection, PageReferenceLike } from '@inspector/chat-ui'
 import type { BrowserShellChatEditorHandle } from '@renderer/features/chat/host/types'
 
 // Tree-shaking via the chat-ui public surface (root barrel + per-area
@@ -50,6 +50,8 @@ import { isBrowserShellSkillSuggestionSendBlocked } from '@renderer/features/cha
 import { browserTabMentionPluginKey } from '@renderer/features/chat/input/browser-shell-tab-mention-suggestion'
 import {
   chatModeOptionsForProvider,
+  isRuntimeProvider,
+  modelGroupsForRuntimeModel,
   modelsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import {
@@ -559,6 +561,10 @@ function ShellChatSurfaceControllerHost({
   const runtime = chatContext.runtime
   const capabilities = chatContext.capabilities
   const modelOptions = modelsForRuntimeModel(runtime.model)
+  const modelGroups = React.useMemo(
+    () => modelGroupsForRuntimeModel(runtime.model),
+    [runtime.model],
+  )
   const intelligenceOptions = React.useMemo(
     () => intelligenceOptionsForPiRuntimeModel(runtime.model),
     [runtime.model],
@@ -1130,6 +1136,7 @@ function ShellChatSurfaceControllerHost({
                 editorRef={editorRef}
                 fileInputRef={fileInputRef}
                 intelligenceOptions={intelligenceOptions}
+                modelGroups={modelGroups}
                 modelOptions={modelOptions}
                 pendingSeed={pendingSeed}
                 pendingSeedMentionContexts={pendingSeedMentionContexts}
@@ -1166,6 +1173,7 @@ interface ShellChatComposerControllerHostProps {
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
   fileInputRef: React.RefObject<HTMLInputElement | null>
   intelligenceOptions: ReturnType<typeof intelligenceOptionsForPiRuntimeModel>
+  modelGroups: ReturnType<typeof modelGroupsForRuntimeModel>
   modelOptions: ReturnType<typeof modelsForRuntimeModel>
   pendingSeed: string | null
   pendingSeedMentionContexts: MentionContextDescriptor[]
@@ -1218,6 +1226,7 @@ function ShellChatComposerControllerHost({
   editorRef,
   fileInputRef,
   intelligenceOptions,
+  modelGroups,
   modelOptions,
   pendingSeed,
   pendingSeedMentionContexts,
@@ -1274,14 +1283,18 @@ function ShellChatComposerControllerHost({
   }, [activeConversation.conversation.id])
 
   const handleModelChange = React.useCallback(
-    (nextModel: string) => {
+    (nextModel: string, selection?: ChatInputModelSelection) => {
+      const nextProvider = selection?.provider && isRuntimeProvider(selection.provider)
+        ? selection.provider
+        : runtime.provider
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
+        provider: nextProvider,
         model: nextModel,
         intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
         speed: clampPiCodexSpeedForRuntimeModel(nextModel, runtime.speed),
       })
     },
-    [activeConversation.conversation.id, hostActions, runtime.intelligenceLevel, runtime.speed],
+    [activeConversation.conversation.id, hostActions, runtime.intelligenceLevel, runtime.provider, runtime.speed],
   )
 
   const handleIntelligenceChange = React.useCallback(
@@ -1843,10 +1856,13 @@ function ShellChatComposerControllerHost({
     () => ({
       value: runtime.model,
       options: modelOptions,
+      groups: modelGroups,
       onChange: handleModelChange,
+      onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
+      settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
     }),
-    [handleModelChange, modelOptions, runtime.model],
+    [handleModelChange, modelGroups, modelOptions, runtime.model],
   )
   const intelligenceFeature = React.useMemo(
     () => showIntelligence ? ({

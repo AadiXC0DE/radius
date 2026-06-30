@@ -31,7 +31,24 @@ export type ChatInputModelOption = {
   supportsPrioritySpeed?: boolean
   rank?: string
   provider?: string
+  icon?: React.ReactNode
   disabled?: boolean
+}
+
+export type ChatInputModelGroup = {
+  id: string
+  label: string
+  shortLabel?: string
+  icon?: React.ReactNode
+  description?: string
+  options: ReadonlyArray<ChatInputModelOption>
+  disabled?: boolean
+}
+
+export type ChatInputModelSelection = {
+  model: string
+  provider?: string
+  groupId?: string
 }
 
 export type ChatInputIntelligenceOption = {
@@ -124,7 +141,8 @@ export type ChatInputModelsFeature = {
   value?: string
   defaultValue?: string
   options: ReadonlyArray<ChatInputModelOption>
-  onChange?: (model: string) => void
+  groups?: ReadonlyArray<ChatInputModelGroup>
+  onChange?: (model: string, selection?: ChatInputModelSelection) => void
   onOpenSettings?: () => void
   settingsLabel?: string
   openDirection?: 'up' | 'down'

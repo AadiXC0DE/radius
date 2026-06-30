@@ -26,7 +26,7 @@ import {
 
 const runtimeProvidersPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/chat/runtime/browser-shell-runtime-providers.tsx',
+  '../../src/renderer/features/chat/runtime/browser-shell-runtime-providers.ts',
 )
 const runtimeProviderDataPath = join(
   import.meta.dirname,
@@ -152,22 +152,24 @@ test('settings preferences snapshot derives chat defaults at the renderer bounda
   )
 })
 
-test('browser-shell chat exposes Pi as the only implemented runtime provider', async () => {
+test('browser-shell chat exposes bundled Codex as a default harness', async () => {
   const source = await readFile(runtimeProviderDataPath, 'utf8')
   const enabledProvidersBlock = source.match(/export const ENABLED_RUNTIME_PROVIDERS:[\s\S]*?\n\]/)?.[0] ?? ''
 
   assert.match(enabledProvidersBlock, /'pi'/)
-  assert.deepEqual([...enabledProvidersBlock.matchAll(/'([^']+)'/g)].map((match) => match[1]), ['pi'])
+  assert.match(enabledProvidersBlock, /CODEX_BRIDGE_PROVIDER_ID/)
+  assert.doesNotMatch(source, /VITE_SOL_CODEX_BRIDGE/)
+  assert.doesNotMatch(source, /CODEX_BRIDGE_RUNTIME_ENABLED/)
 })
 
-test('browser-shell enabled provider options carry the Pi glyph icon', async () => {
+test('browser-shell enabled provider options do not expose Pi as a visible provider', async () => {
   const source = await readFile(runtimeProvidersPath, 'utf8')
   const providerOptionsBlock = source.match(/export const PROVIDER_OPTIONS:[\s\S]*?\n}\)/)?.[0] ?? ''
 
-  // Pi still ships a real glyph so the dropdown trigger and items do not
-  // fall back to a generic provider icon.
   assert.match(providerOptionsBlock, /RUNTIME_PROVIDER_CATALOG\[id\]/)
-  assert.match(source, /pi: \{[\s\S]*?icon: <Inspector\b[^>]*\/>/)
+  assert.match(source, /icon: undefined/)
+  assert.doesNotMatch(source, /providerIcon\('pi'\)/)
+  assert.doesNotMatch(source, /createElement\(Inspector/)
 })
 
 test('browser-shell Pi provider exposes real ChatGPT Codex models', async () => {
@@ -247,53 +249,190 @@ test('chat composer toolbar controls share the same hover surface', async () => 
   assert.doesNotMatch(providerSource, /text-sm/)
 })
 
-test('composer runtime settings popup follows the Codex menu organization', async () => {
-  const source = await readFile(
-    join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ModelSelector.tsx'),
-    'utf8',
-  )
-  const triggerBlock = source.match(/<button[\s\S]*?aria-haspopup="menu"[\s\S]*?>/)?.[0] ?? ''
+test('composer runtime picker groups models by harness and keeps runtime chips adjacent', async () => {
+  const [
+    modelSource,
+    inputSource,
+    composerTypesSource,
+    chatSurfaceSource,
+    runtimeSource,
+    runtimeDataSource,
+    piModelsSource,
+    streamingTokensCss,
+  ] = await Promise.all([
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ModelSelector.tsx'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ChatInput.tsx'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/composerTypes.ts'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../src/renderer/features/chat/components/chat-surface.tsx'),
+      'utf8',
+    ),
+    readFile(runtimeProvidersPath, 'utf8'),
+    readFile(runtimeProviderDataPath, 'utf8'),
+    readFile(
+      join(import.meta.dirname, '../../src/shared/pi/codex-models.ts'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/styles/streaming-tokens.css'),
+      'utf8',
+    ),
+  ])
+  const triggerBlock = modelSource.match(/<button[\s\S]*?aria-haspopup="menu"[\s\S]*?>/)?.[0] ?? ''
 
-  assert.match(source, /RUNTIME_MENU_WIDTH = 220/)
-  assert.match(source, /RUNTIME_SPEED_SUBMENU_WIDTH = 248/)
-  assert.match(source, /const modelMenuItemRef = React\.useRef/)
-  assert.match(source, /const speedMenuItemRef = React\.useRef/)
-  assert.match(source, /getRuntimeSubmenuStyle\('model'/)
-  assert.match(source, /getRuntimeSubmenuStyle\('speed'/)
-  assert.match(source, /estimateRuntimeModelSubmenuHeight/)
-  assert.match(source, /runtimeModelListMaxHeight/)
-  assert.match(source, /maxHeight: runtimeModelSubmenuEstimatedHeight/)
-  assert.match(source, /RUNTIME_MODEL_OTHER_ROW_GAP = 4/)
-  assert.match(source, /rowHeight \+ otherModelsRowGap/)
-  assert.match(source, /style=\{\{ maxHeight: runtimeModelListMaxHeight \}\}/)
-  assert.doesNotMatch(source, /showOtherModels \? 320 : 132/)
-  assert.doesNotMatch(source, /max-h-\[240px\]/)
-  assert.match(source, /visibleRuntimeModelOptions\.map\(\(option, index\)/)
-  assert.match(source, /itemRefs\.current\[index\] = element/)
-  assert.match(source, /onMouseEnter=\{\(\) => setHighlightedIndex\(index\)\}/)
-  assert.match(source, /id="model-selector-tooltip"[\s\S]*highlightedOption\.label/)
-  assert.match(source, /<Tooltip\s+title="Select model"\s+shortcut="⌃⇧M"/)
-  assert.match(source, /Intelligence/)
-  assert.match(source, /Other models/)
-  assert.match(source, /Speed/)
+  assert.match(composerTypesSource, /export type ChatInputModelGroup/)
+  assert.match(composerTypesSource, /export type ChatInputModelSelection/)
+  assert.match(modelSource, /function flattenModelGroups/)
+  assert.match(modelSource, /const useGroupedHarnessMenu = groupedModelEntries\.length > 0/)
+  assert.match(modelSource, /modelGroups\.map\(\(group, groupIndex\)/)
+  assert.match(modelSource, /group\.label/)
+  assert.match(modelSource, /showGroupedHarnessesRow/)
+  assert.match(modelSource, /settingsLabel/)
+  assert.match(modelSource, /groupedModelEntries\[highlightedIndex\]/)
+  assert.match(modelSource, /onChange\?\.\(option\.id, \{/)
+  assert.match(modelSource, /provider: option\.provider \?\? selection\?\.provider/)
+  assert.match(modelSource, /id="model-selector-tooltip"[\s\S]*highlightedOption\.label/)
+  assert.match(modelSource, /<Tooltip\s+title="Select model"\s+shortcut="⌃⇧M"/)
   assert.match(triggerBlock, /rounded-full/)
   assert.match(triggerBlock, /h-8/)
   assert.match(triggerBlock, /leading-\[18px\]/)
   assert.doesNotMatch(triggerBlock, /leading-none/)
   assert.match(triggerBlock, /hover:bg-\[var\(--chat-surface-muted\)\]/)
   assert.match(triggerBlock, /aria-label="Select model"/)
-  assert.match(source, /text-\[13px\] leading-\[18px\]/)
-  assert.doesNotMatch(source, /text-\[15px\] leading-5/)
-  assert.match(source, /selected-model-label/)
-  assert.match(source, /fastSpeedEnabled && !compact/)
-  assert.match(source, /option\.supportsPrioritySpeed === true/)
-  assert.match(source, /text-neutral-800/)
-  assert.match(source, /selected-intelligence-label/)
-  assert.match(source, /text-neutral-500/)
-  assert.match(source, /text-neutral-400/)
+  assert.match(modelSource, /text-\[13px\] leading-\[18px\]/)
+  assert.doesNotMatch(modelSource, /text-\[15px\] leading-5/)
+  assert.match(modelSource, /selected-model-label/)
+  assert.match(modelSource, /text-neutral-800/)
+  assert.match(modelSource, /text-neutral-500/)
+  assert.match(modelSource, /text-neutral-400/)
+
+  assert.match(inputSource, /function RuntimeOptionSelector/)
+  assert.match(inputSource, /const groupedModelPicker = Boolean\(modelFeature\?\.groups\?\.length\)/)
+  assert.match(inputSource, /groups=\{modelFeature\.groups\}/)
+  assert.match(inputSource, /intelligenceFeature && !groupedModelPicker/)
+  assert.match(inputSource, /speedFeature && !groupedModelPicker/)
+  assert.match(inputSource, /function RuntimeSpeedToggle/)
+  assert.match(inputSource, /function isSpeedShortcut\(event: KeyboardEvent\)/)
+  assert.match(inputSource, /event\.code === 'KeyF'/)
+  assert.match(inputSource, /function nextSpeedToggleValue/)
+  assert.match(inputSource, /fastOption = enabledOptions\.find\(\(option\) => option\.id === 'fast'\)/)
+  assert.match(inputSource, /standardOption = enabledOptions\.find\(\(option\) => option\.id !== fastOption\?\.id\)/)
+  assert.match(inputSource, /aria-label="Fast"/)
+  assert.match(inputSource, /aria-pressed=\{fastEnabled\}/)
+  assert.match(inputSource, /title=\{undefined\}/)
+  assert.match(inputSource, /h-8 min-w-8/)
+  assert.match(inputSource, /justify-start/)
+  assert.match(inputSource, /p-0/)
+  assert.doesNotMatch(inputSource, /fastEnabled && 'px-1\.5'/)
+  assert.match(inputSource, /data-visible=\{fastEnabled \? 'true' : 'false'\}/)
+  assert.match(inputSource, /chat-input-speed-toggle-label/)
+  assert.match(inputSource, /Fast/)
+  assert.match(inputSource, /className="chat-input-speed-toggle-icon inline-flex h-8 w-5 shrink-0 items-center justify-center"/)
+  assert.match(inputSource, /fill-\[var\(--chat-input-send-bg\)\] text-\[var\(--chat-input-send-bg\)\]/)
+  assert.match(inputSource, /fill-transparent text-\[var\(--chat-toolbar-icon\)\] group-hover:text-\[var\(--chat-toolbar-icon-hover\)\]/)
+  assert.match(inputSource, /title="Adjust speed \(fast costs 2x\)"/)
+  assert.match(inputSource, /shortcut="⌥F"/)
+  assert.match(inputSource, /chat-input-speed-toggle-tooltip/)
+  assert.match(inputSource, /const toggleSpeed = React\.useCallback/)
+  assert.match(inputSource, /nextSpeedToggleValue\(speedValue, speedFeature\.options\)/)
+  assert.doesNotMatch(inputSource, /setSpeedFeedbackToken/)
+  assert.doesNotMatch(inputSource, /speedFeedbackToken/)
+  assert.match(inputSource, /isSpeedShortcut\(event\)[\s\S]*toggleSpeedRef\.current\(\)/)
+  assert.match(inputSource, /isSpeedShortcut\(event\)[\s\S]*toggleSpeed\(\)/)
+  assert.match(inputSource, /<RuntimeSpeedToggle[\s\S]*value=\{speedValue\}[\s\S]*options=\{speedFeature\.options\}[\s\S]*onToggle=\{toggleSpeed\}/)
+  assert.doesNotMatch(inputSource, /title="Select speed"/)
+  assert.match(inputSource, /const THINKING_LEVEL_BAR_COUNTS/)
+  assert.match(inputSource, /low: 1/)
+  assert.match(inputSource, /medium: 2/)
+  assert.match(inputSource, /high: 3/)
+  assert.match(inputSource, /xhigh: 4/)
+  assert.match(inputSource, /const THINKING_LEVEL_TOTAL_BARS = 4/)
+  assert.match(inputSource, /function ThinkingLevelIndicatorIcon/)
+  assert.match(inputSource, /filledBars/)
+  assert.match(inputSource, /h-4 w-\[22px\]/)
+  assert.match(inputSource, /w-\[3px\]/)
+  assert.match(inputSource, /5 \+ index \* 3/)
+  assert.match(inputSource, /Array\.from\(\{ length: THINKING_LEVEL_TOTAL_BARS \}\)/)
+  assert.match(inputSource, /index < filledBars[\s\S]*\? 'bg-\[var\(--chat-input-send-bg\)\] opacity-100'[\s\S]*: 'bg-\[var\(--chat-toolbar-icon\)\] opacity-25'/)
+  assert.match(inputSource, /bars=\{thinkingLevelBarCount\(intelligenceValue, intelligenceFeature\.options\)\}/)
+  assert.match(inputSource, /title="Adjust thinking level"/)
+  assert.match(inputSource, /shortcut="⌥T \/ ⇧⌥T"/)
+  assert.match(inputSource, /role="tooltip"/)
+  assert.match(inputSource, /chat-input-thinking-level-tooltip/)
+  assert.match(inputSource, /absolute bottom-full left-1\/2/)
+  assert.match(inputSource, /group-focus-within:opacity-100 group-hover:opacity-100/)
+  assert.match(inputSource, /chat-input-thinking-level-tooltip-shortcut/)
+  assert.match(inputSource, /aria-describedby=\{cycleInteraction \? tooltipId : undefined\}/)
+  assert.doesNotMatch(inputSource, /<Tooltip[\s\S]*title=\{title\}[\s\S]*shortcut=\{shortcut\}/)
+  assert.match(inputSource, /function isThinkingLevelShortcut\(event: KeyboardEvent\)/)
+  assert.match(inputSource, /event\.code === 'KeyT'/)
+  assert.doesNotMatch(inputSource, /isThinkingLevelShortcut[\s\S]*&& !event\.shiftKey[\s\S]*&& \(event\.code === 'KeyT'/)
+  assert.match(inputSource, /document\.addEventListener\('keydown', handleKeyDown\)/)
+  assert.match(inputSource, /const cycleIntelligenceLevel = React\.useCallback\(\(direction: 1 \| -1 = 1\)/)
+  assert.match(inputSource, /fallbackIndex = direction === 1 \? -1 : enabledOptions\.length/)
+  assert.match(inputSource, /normalizedIndex \+ direction \+ enabledOptions\.length/)
+  assert.match(inputSource, /cycleIntelligenceLevelRef\.current\(event\.shiftKey \? -1 : 1\)/)
+  assert.match(inputSource, /cycleIntelligenceLevel\(event\.shiftKey \? -1 : 1\)/)
+  assert.match(inputSource, /style=\{cycleInteraction \? \{ backgroundColor: 'transparent' \} : undefined\}/)
+  assert.match(inputSource, /cycleInteraction\s*\?\s*'h-8 gap-2 rounded-none bg-transparent px-1 text-\[13px\] leading-\[18px\] text-\[var\(--chat-toolbar-icon\)\] hover:bg-transparent hover:text-\[var\(--chat-toolbar-icon-hover\)\] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent dark:hover:bg-transparent dark:active:bg-transparent'/)
+  assert.doesNotMatch(inputSource, /cycleInteraction\s*\?\s*'[^']*text-sm/)
+  assert.match(inputSource, /function RuntimeCycleLabel/)
+  assert.match(inputSource, /chat-input-thinking-level-label-slot/)
+  assert.match(inputSource, /chat-input-thinking-level-label-exit/)
+  assert.match(inputSource, /chat-input-thinking-level-label-enter/)
+  assert.match(inputSource, /<RuntimeCycleLabel[\s\S]*value=\{selected\.id\}[\s\S]*label=\{selected\.label\}/)
+  assert.doesNotMatch(inputSource, /const cycleLabelWidth/)
+  assert.doesNotMatch(inputSource, /width: `\$\{cycleLabelWidth\}ch`/)
+  assert.match(inputSource, /presentation="indicator"/)
+  assert.match(inputSource, /interaction="cycle"/)
+  assert.match(inputSource, /text-\[var\(--chat-toolbar-icon\)\]/)
+  assert.doesNotMatch(inputSource, /text-\[#/)
+  assert.match(streamingTokensCss, /@keyframes chat-input-thinking-level-label-enter/)
+  assert.match(streamingTokensCss, /@keyframes chat-input-thinking-level-label-exit/)
+  assert.match(streamingTokensCss, /@keyframes chat-input-speed-toggle-icon/)
+  assert.match(streamingTokensCss, /\.chat-input-speed-toggle-icon/)
+  assert.match(streamingTokensCss, /\.chat-input-speed-toggle-label/)
+  assert.match(streamingTokensCss, /\.chat-input-speed-toggle-label\[data-visible="true"\]/)
+  assert.match(streamingTokensCss, /animation: chat-input-speed-toggle-icon 160ms cubic-bezier\(0\.2, 0\.8, 0\.2, 1\) both/)
+  assert.match(streamingTokensCss, /max-width 180ms cubic-bezier\(0\.2, 0\.8, 0\.2, 1\)/)
+  assert.match(streamingTokensCss, /margin-left: 2px/)
+  assert.match(streamingTokensCss, /max-width: 32px/)
+  assert.match(streamingTokensCss, /opacity: 1/)
+  assert.match(streamingTokensCss, /rotateX\(34deg\) translateY\(-85%\)/)
+  assert.match(streamingTokensCss, /rotateX\(-34deg\) translateY\(85%\)/)
+  assert.match(streamingTokensCss, /animation: chat-input-thinking-level-label-enter 185ms cubic-bezier\(0\.2, 0\.8, 0\.2, 1\) both/)
+  assert.match(streamingTokensCss, /animation: chat-input-thinking-level-label-exit 185ms cubic-bezier\(0\.4, 0, 0\.2, 1\) both/)
+  assert.match(streamingTokensCss, /prefers-reduced-motion: reduce[\s\S]*chat-input-speed-toggle-icon,[\s\S]*chat-input-thinking-level-label-enter,[\s\S]*chat-input-thinking-level-label-exit[\s\S]*animation: none/)
+  assert.match(streamingTokensCss, /prefers-reduced-motion: reduce[\s\S]*chat-input-speed-toggle-label[\s\S]*transition: none/)
+
+  assert.match(chatSurfaceSource, /modelGroupsForRuntimeModel\(runtime\.model\)/)
+  assert.match(chatSurfaceSource, /groups: modelGroups/)
+  assert.match(chatSurfaceSource, /settingsLabel: 'Harnesses'/)
+  assert.match(chatSurfaceSource, /provider: nextProvider/)
+  assert.match(runtimeSource, /export function modelGroupsForRuntimeModel\(model: string\)/)
+  assert.match(runtimeSource, /runtimeModelGroupsForModel\(model\)/)
+  assert.match(runtimeDataSource, /getPiInferenceProviderDefinition\(piProvider\)/)
+  assert.match(runtimeDataSource, /label: provider === 'pi' \? piProviderDefinition\.label : providerData\.label/)
+  assert.match(runtimeDataSource, /shortLabel: provider === 'pi' \? piProviderDefinition\.shortLabel : providerData\.shortLabel/)
+  assert.match(runtimeDataSource, /label: 'Default provider'/)
+  assert.match(runtimeDataSource, /shortLabel: 'Default'/)
+  assert.match(runtimeDataSource, /label: 'Codex'/)
+  assert.doesNotMatch(runtimeDataSource, /label: 'Inference Provider'/)
+  assert.doesNotMatch(runtimeDataSource, /label: 'Pi'/)
+  assert.match(piModelsSource, /return `Supports \$\{capabilities\.join\(', '\)\}\.`/)
+  assert.doesNotMatch(piModelsSource, /Pi-managed/)
 })
 
-test('composer places context usage and model controls on the right side', async () => {
+test('composer places add-context before runtime controls on the left', async () => {
   const [inputSource, indicatorSource] = await Promise.all([
     readFile(
       join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ChatInput.tsx'),
@@ -305,11 +444,26 @@ test('composer places context usage and model controls on the right side', async
     ),
   ])
 
+  const runtimeControlsDefinitionIndex = inputSource.indexOf('const runtimeControls = (')
+  const modelSelectorIndex = inputSource.indexOf('<ModelSelector', runtimeControlsDefinitionIndex)
+  const contextUsageIndex = inputSource.indexOf('<ContextUsageIndicatorMini', runtimeControlsDefinitionIndex)
+  const leftControlsIndex = inputSource.indexOf('<div className="flex min-w-0 items-center gap-2">')
+  const addContextPickerIndex = inputSource.indexOf('projectContextFeature?.picker', leftControlsIndex)
+  const runtimeControlsUseIndex = inputSource.indexOf('{runtimeControls}', leftControlsIndex)
+  const rightControlsIndex = inputSource.indexOf('<div className="flex shrink-0 items-center justify-end gap-1">')
   const rightControlsBlock = inputSource.match(
     /<div className="flex shrink-0 items-center justify-end gap-1">[\s\S]*?<\/div>\n\s*<\/div>/,
   )?.[0] ?? ''
 
-  assert.match(rightControlsBlock, /ContextUsageIndicatorMini[\s\S]*ModelSelector/)
+  assert.ok(runtimeControlsDefinitionIndex >= 0)
+  assert.ok(modelSelectorIndex > runtimeControlsDefinitionIndex)
+  assert.ok(contextUsageIndex > modelSelectorIndex)
+  assert.ok(addContextPickerIndex > leftControlsIndex)
+  assert.ok(runtimeControlsUseIndex > addContextPickerIndex)
+  assert.ok(rightControlsIndex > addContextPickerIndex)
+  assert.doesNotMatch(rightControlsBlock, /ModelSelector/)
+  assert.doesNotMatch(rightControlsBlock, /RuntimeOptionSelector/)
+  assert.doesNotMatch(rightControlsBlock, /ContextUsageIndicatorMini/)
   assert.doesNotMatch(rightControlsBlock, /ProviderSelector/)
   assert.match(indicatorSource, /<circle/)
   assert.match(indicatorSource, /Context window:/)
@@ -344,12 +498,12 @@ test('browser-shell chat composer exposes modes instead of runtime providers', a
   assert.match(runtimeSource, /export function chatModeOptionsForProvider\(provider: BrowserShellRuntimeProvider\)/)
   assert.match(runtimeSource, /id: 'agent' satisfies BrowserShellChatMode/)
   assert.match(runtimeSource, /label: 'Agent'/)
-  assert.match(runtimeSource, /icon: <InfinityIcon\b[^>]*\/>/)
+  assert.match(runtimeSource, /icon: createElement\(InfinityIcon, \{ className: 'size-3\.5' \}\)/)
   assert.match(runtimeSource, /id: 'plan' satisfies BrowserShellChatMode/)
   assert.match(runtimeSource, /label: 'Plan'/)
-  assert.match(runtimeSource, /icon: <ListTodo\b[^>]*\/>/)
+  assert.match(runtimeSource, /icon: createElement\(ListTodo, \{ className: 'size-3\.5' \}\)/)
   assert.match(runtimeSource, /export function isPlanModeProvider\(provider: BrowserShellRuntimeProvider\)/)
-  assert.match(runtimeSource, /provider === 'pi'/)
+  assert.match(runtimeSource, /provider === 'pi' \|\| provider === CODEX_BRIDGE_PROVIDER_ID/)
   assert.doesNotMatch(runtimeSource, /provider === 'codex' \|\| provider === 'pi'/)
   assert.match(runtimeSource, /disabled: !isPlanModeProvider\(provider\)/)
   assert.match(chatSurfaceSource, /chatModeOptionsForProvider\(runtime\.provider\)/)
@@ -482,10 +636,10 @@ test('existing chat pages defer settings-triggered snapshot refresh until host r
     'utf8',
   )
 
-  assert.match(bridgeSource, /const scheduleRuntimeSettingsRefresh = \(\) => \{[\s\S]*?setTimeout/)
-  assert.match(bridgeSource, /scheduleRuntimeSettingsRefresh\(\)/)
+  assert.match(bridgeSource, /const scheduleActiveTabSnapshotRefresh = \(\) => \{[\s\S]*?setTimeout/)
+  assert.match(bridgeSource, /scheduleActiveTabSnapshotRefresh\(\)/)
   assert.match(bridgeSource, /runChatReadyForUrl\(getActiveTab\(\)\?\.url\)/)
-  assert.match(bridgeSource, /if \(runtimeSettingsRefreshTimer\) clearTimeout\(runtimeSettingsRefreshTimer\)/)
+  assert.match(bridgeSource, /if \(activeTabSnapshotRefreshTimer\) clearTimeout\(activeTabSnapshotRefreshTimer\)/)
 })
 
 test('existing chat streaming snapshots use the latest runtime context after settings changes', async () => {

@@ -555,12 +555,18 @@ importers:
       '@inspector/brand':
         specifier: workspace:*
         version: link:../packages/brand
+      '@inspector/chat-agents':
+        specifier: workspace:*
+        version: link:../packages/chat-agents
       '@inspector/chat-core':
         specifier: workspace:*
         version: link:../packages/chat-core
       '@inspector/contracts':
         specifier: workspace:*
         version: link:../packages/contracts
+      '@inspector/logger':
+        specifier: workspace:*
+        version: link:../packages/logger
       '@inspector/profile-extractor':
         specifier: workspace:*
         version: link:../packages/profile-extractor
@@ -730,6 +736,9 @@ importers:
       '@eslint/js':
         specifier: ^9.39.4
         version: 9.39.4
+      '@openai/codex':
+        specifier: 0.142.0
+        version: 0.142.0
       '@sandbox-technologies/electron':
         specifier: 42.3.23
         version: 42.3.23
@@ -799,6 +808,9 @@ importers:
       vite:
         specifier: 7.3.2
         version: 7.3.2(@types/node@25.6.0)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.0)
+      yaml:
+        specifier: 2.9.0
+        version: 2.9.0
     optionalDependencies:
       '@img/sharp-darwin-arm64':
         specifier: 0.34.5
@@ -1014,6 +1026,47 @@ importers:
         version: 4.0.18(@opentelemetry/api@1.9.0)(@types/node@20.19.33)(jiti@1.21.7)(jsdom@29.1.1)(lightningcss@1.32.0)(terser@5.46.0)(tsx@4.21.0)(yaml@2.9.0)
 
 packages:
+
+  '@openai/codex@0.142.0':
+    resolution: {integrity: sha512-c7WftbRyE4zOLJV5p73mcGn4jVK3FmK84Q65hrZrXboZzLPDWRfbFedCbsIjU4PJS/kvgyMPhv7dH4/nhXzUyg==}
+    engines: {node: '>=16'}
+    hasBin: true
+
+  '@openai/codex@0.142.0-darwin-arm64':
+    resolution: {integrity: sha512-jwbriCRTSNfqoGov5bNnnYAKarnNv4QfGkut8psKAajebL6VPI2ZjCxCJ1OFA5HhUQsN8GQgEjKlj6WhYcMmUA==}
+    engines: {node: '>=16'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@openai/codex@0.142.0-darwin-x64':
+    resolution: {integrity: sha512-qwdPfW8sOBEfWw1Rt7baveUsOjrudrM7qfKNnJvHPRrwtt4jemTd22VtZ6r02kUQdLwt6Ddvs0Pwzk6QJW6PqA==}
+    engines: {node: '>=16'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@openai/codex@0.142.0-linux-arm64':
+    resolution: {integrity: sha512-gX9hCK59bE0Itnous1MCrKiXTYuoGVE6oJUE0kyRSzaBD267sh9TNR3DXKbY7TsP7iAs19n8YXDJNdHZJtakSQ==}
+    engines: {node: '>=16'}
+    cpu: [arm64]
+    os: [linux]
+
+  '@openai/codex@0.142.0-linux-x64':
+    resolution: {integrity: sha512-nywS+ogFPRhZnQnKL+jzWKzFhmjTQbYPh6n8dtQ/E+sJ3FoZVcb9a6kvHL5yjgtlCiDkP0jPDYY5AK3tDShYyw==}
+    engines: {node: '>=16'}
+    cpu: [x64]
+    os: [linux]
+
+  '@openai/codex@0.142.0-win32-arm64':
+    resolution: {integrity: sha512-Lz8xEn7uNn0XTi8k0jApKM5P9BD7QvAH3ZbtlGi1zfSOgh1kmgpfXxaTlJF503mozdHaA2r6UA7hfTi+bI0CvQ==}
+    engines: {node: '>=16'}
+    cpu: [arm64]
+    os: [win32]
+
+  '@openai/codex@0.142.0-win32-x64':
+    resolution: {integrity: sha512-LkARkXh3NM0XA8R8hFAgjx017fadfb9RgmqLzdhO1Qt/bDVSJnmDf4cwJ2h+FWZcm9/rRk3JC/IuqBvwg/TN+Q==}
+    engines: {node: '>=16'}
+    cpu: [x64]
+    os: [win32]
 
   7zip-bin@5.2.0:
     resolution: {integrity: sha512-ukTPVhqG4jNzMro2qA9HSCSSVJN3aN7tlb+hfqYCt3ER0yWroeA2VR38MNrOHLQ/cVj+DaIMad0kFCtWWowh/A==}
@@ -11023,6 +11076,33 @@ packages:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
 snapshots:
+
+  '@openai/codex@0.142.0':
+    optionalDependencies:
+      '@openai/codex-darwin-arm64': '@openai/codex@0.142.0-darwin-arm64'
+      '@openai/codex-darwin-x64': '@openai/codex@0.142.0-darwin-x64'
+      '@openai/codex-linux-arm64': '@openai/codex@0.142.0-linux-arm64'
+      '@openai/codex-linux-x64': '@openai/codex@0.142.0-linux-x64'
+      '@openai/codex-win32-arm64': '@openai/codex@0.142.0-win32-arm64'
+      '@openai/codex-win32-x64': '@openai/codex@0.142.0-win32-x64'
+
+  '@openai/codex@0.142.0-darwin-arm64':
+    optional: true
+
+  '@openai/codex@0.142.0-darwin-x64':
+    optional: true
+
+  '@openai/codex@0.142.0-linux-arm64':
+    optional: true
+
+  '@openai/codex@0.142.0-linux-x64':
+    optional: true
+
+  '@openai/codex@0.142.0-win32-arm64':
+    optional: true
+
+  '@openai/codex@0.142.0-win32-x64':
+    optional: true
 
   7zip-bin@5.2.0: {}
 

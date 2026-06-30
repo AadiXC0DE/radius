@@ -8,15 +8,18 @@ import { Tooltip } from '@inspector/ui'
 
 import type {
   ChatInputIntelligenceOption,
+  ChatInputModelGroup,
   ChatInputModelOption,
+  ChatInputModelSelection,
   ChatInputSpeedOption,
 } from './composerTypes'
 
 type ModelSelectorProps = {
   value: string
   options: ReadonlyArray<ChatInputModelOption>
+  groups?: ReadonlyArray<ChatInputModelGroup>
   disabled?: boolean
-  onChange?: (model: string) => void
+  onChange?: (model: string, selection?: ChatInputModelSelection) => void
   onModelSelected?: () => void
   openDirection?: 'up' | 'down'
   onActivate?: () => void
@@ -37,10 +40,20 @@ type ModelSelectorProps = {
 }
 
 type RuntimeSettingsSubmenu = 'model' | 'speed' | null
+type GroupedModelEntry = {
+  group: ChatInputModelGroup
+  option: ChatInputModelOption
+  index: number
+}
 
 const MODEL_SELECTOR_DROPDOWN_Z_INDEX = 50
 const MODEL_SELECTOR_SUBMENU_Z_INDEX = 51
 const MODEL_SELECTOR_TOOLTIP_Z_INDEX = 52
+const MODEL_SELECTOR_TOOLTIP_WIDTH = 180
+const MODEL_SELECTOR_TOOLTIP_GAP = 8
+const MODEL_SELECTOR_VIEWPORT_PADDING = 12
+const MODEL_SELECTOR_STANDARD_DROPDOWN_WIDTH = 200
+const MODEL_SELECTOR_GROUPED_DROPDOWN_WIDTH = 288
 const RUNTIME_MENU_WIDTH = 220
 const RUNTIME_SPEED_SUBMENU_WIDTH = 248
 const RUNTIME_SUBMENU_GAP = 4
@@ -78,6 +91,28 @@ function getPrimaryModelOptions(
   return options.slice(0, 2)
 }
 
+function flattenModelGroups(groups: ReadonlyArray<ChatInputModelGroup>): GroupedModelEntry[] {
+  const entries: GroupedModelEntry[] = []
+  for (const group of groups) {
+    for (const option of group.options) {
+      entries.push({
+        group,
+        option: {
+          ...option,
+          provider: option.provider ?? group.id,
+          icon: option.icon ?? group.icon,
+        },
+        index: entries.length,
+      })
+    }
+  }
+  return entries
+}
+
+function clampToRange(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), Math.max(min, max))
+}
+
 function estimateRuntimeModelSubmenuHeight({
   hasOtherModelsRow,
   isOtherModelsView,
@@ -100,6 +135,7 @@ function estimateRuntimeModelSubmenuHeight({
 export function ModelSelector({
   value,
   options,
+  groups,
   disabled,
   onChange,
   onModelSelected,
@@ -124,17 +160,31 @@ export function ModelSelector({
   const itemRefs = React.useRef<(HTMLButtonElement | null)[]>([])
   const modelMenuItemRef = React.useRef<HTMLButtonElement | null>(null)
   const speedMenuItemRef = React.useRef<HTMLButtonElement | null>(null)
+  const modelGroups = React.useMemo(
+    () => (groups ?? []).filter((group) => group.options.length > 0 && !group.disabled),
+    [groups],
+  )
+  const groupedModelEntries = React.useMemo(
+    () => flattenModelGroups(modelGroups),
+    [modelGroups],
+  )
+  const groupedModelOptions = React.useMemo(
+    () => groupedModelEntries.map((entry) => entry.option),
+    [groupedModelEntries],
+  )
+  const useGroupedHarnessMenu = groupedModelEntries.length > 0
+  const selectableOptions = useGroupedHarnessMenu ? groupedModelOptions : options
 
   const selected = React.useMemo(() => {
-    return options.find((option) => option.id === value)
-  }, [options, value])
+    return selectableOptions.find((option) => option.id === value)
+  }, [selectableOptions, value])
 
   const selectedIntelligence = React.useMemo(
     () => intelligence?.options.find((option) => option.id === intelligence.value) ?? intelligence?.options[0],
     [intelligence],
   )
   const selectedModelLabel = compactModelLabel(selected?.label ?? value)
-  const combinedSettingsMenu = Boolean(intelligence || speed)
+  const combinedSettingsMenu = Boolean(intelligence || speed) && !useGroupedHarnessMenu
   const selectedModelSupportsFastMode = selected?.supportsPrioritySpeed === true
   const fastSpeedEnabled = speed?.value === 'fast' && selectedModelSupportsFastMode
   const primaryModelOptions = React.useMemo(() => getPrimaryModelOptions(options), [options])
@@ -148,16 +198,16 @@ export function ModelSelector({
   )
 
   const filteredOptions = React.useMemo(() => {
-    if (!searchQuery.trim()) return options
+    if (!searchQuery.trim()) return selectableOptions
 
     const query = searchQuery.toLowerCase()
-    return options.filter((option) => {
+    return selectableOptions.filter((option) => {
       return (
         option.label.toLowerCase().includes(query) ||
         option.description?.toLowerCase().includes(query)
       )
     })
-  }, [options, searchQuery])
+  }, [searchQuery, selectableOptions])
 
   const filteredOtherModelOptions = React.useMemo(() => {
     if (!searchQuery.trim()) return otherModelOptions
@@ -193,13 +243,25 @@ export function ModelSelector({
       runtimeModelSubmenuEstimatedHeight - chromeHeight,
     )
   }, [runtimeModelSubmenuEstimatedHeight, showOtherModels])
+  const hasModelDetails = React.useMemo(
+    () => selectableOptions.some((option) => option.description || option.thinking || option.rank),
+    [selectableOptions],
+  )
 
   const highlightedOption = React.useMemo(() => {
     if (highlightedIndex < 0) return null
+    if (useGroupedHarnessMenu) return groupedModelEntries[highlightedIndex]?.option ?? null
     return combinedSettingsMenu
       ? visibleRuntimeModelOptions[highlightedIndex] ?? null
       : searchResultOptions[highlightedIndex] ?? null
-  }, [combinedSettingsMenu, highlightedIndex, searchResultOptions, visibleRuntimeModelOptions])
+  }, [
+    combinedSettingsMenu,
+    groupedModelEntries,
+    highlightedIndex,
+    searchResultOptions,
+    useGroupedHarnessMenu,
+    visibleRuntimeModelOptions,
+  ])
 
   const tooltipPos = React.useMemo(() => {
     if (highlightedIndex < 0 || !dropdownPos || !itemRefs.current[highlightedIndex]) return null
@@ -207,14 +269,27 @@ export function ModelSelector({
     if (!rect) return null
 
     const estimatedTooltipHeight = 140
-    const viewportPadding = 12
     let top = rect.top
 
-    const maxTop = window.innerHeight - estimatedTooltipHeight - viewportPadding
+    const maxTop = window.innerHeight - estimatedTooltipHeight - MODEL_SELECTOR_VIEWPORT_PADDING
     if (top > maxTop) top = maxTop
-    if (top < viewportPadding) top = viewportPadding
+    if (top < MODEL_SELECTOR_VIEWPORT_PADDING) top = MODEL_SELECTOR_VIEWPORT_PADDING
 
-    return { top, left: dropdownPos.left - 1 }
+    const preferredLeft = rect.right + MODEL_SELECTOR_TOOLTIP_GAP
+    const fallbackLeft = rect.left - MODEL_SELECTOR_TOOLTIP_WIDTH - MODEL_SELECTOR_TOOLTIP_GAP
+    const viewportMaxLeft = window.innerWidth - MODEL_SELECTOR_TOOLTIP_WIDTH - MODEL_SELECTOR_VIEWPORT_PADDING
+    const rightFits = preferredLeft <= viewportMaxLeft
+    const leftFits = fallbackLeft >= MODEL_SELECTOR_VIEWPORT_PADDING
+    const left = rightFits || !leftFits ? preferredLeft : fallbackLeft
+
+    return {
+      top,
+      left: clampToRange(
+        left,
+        MODEL_SELECTOR_VIEWPORT_PADDING,
+        viewportMaxLeft,
+      ),
+    }
   }, [dropdownPos, highlightedIndex])
 
   const updateDropdownPosition = React.useCallback(() => {
@@ -222,6 +297,20 @@ export function ModelSelector({
     const rect = buttonRef.current.getBoundingClientRect()
     const spaceBelow = window.innerHeight - rect.bottom
     const dropdownHeight = 360
+    const dropdownWidth = useGroupedHarnessMenu
+      ? MODEL_SELECTOR_GROUPED_DROPDOWN_WIDTH
+      : combinedSettingsMenu
+        ? RUNTIME_MENU_WIDTH
+        : MODEL_SELECTOR_STANDARD_DROPDOWN_WIDTH
+    const detailFlyoutReserve = hasModelDetails
+      ? (combinedSettingsMenu
+        ? RUNTIME_MENU_WIDTH + RUNTIME_SUBMENU_GAP + MODEL_SELECTOR_TOOLTIP_GAP + MODEL_SELECTOR_TOOLTIP_WIDTH
+        : MODEL_SELECTOR_TOOLTIP_GAP + MODEL_SELECTOR_TOOLTIP_WIDTH)
+      : 0
+    const maxLeft = window.innerWidth
+      - dropdownWidth
+      - detailFlyoutReserve
+      - MODEL_SELECTOR_VIEWPORT_PADDING
 
     const openUp =
       openDirection === 'up' ||
@@ -229,10 +318,10 @@ export function ModelSelector({
 
     setDropdownPos({
       top: openUp ? rect.top : rect.bottom + 4,
-      left: rect.left,
+      left: clampToRange(rect.left, MODEL_SELECTOR_VIEWPORT_PADDING, maxLeft),
       openUp,
     })
-  }, [openDirection])
+  }, [combinedSettingsMenu, hasModelDetails, openDirection, useGroupedHarnessMenu])
 
   const getRuntimeSubmenuStyle = (
     submenu: Exclude<RuntimeSettingsSubmenu, null>,
@@ -320,20 +409,27 @@ export function ModelSelector({
     return () => window.clearTimeout(focusTimer)
   }, [open, showOtherModels])
 
-  const showAddModels = !showOtherModels && Boolean(onOpenSettings) && !searchQuery.trim()
-  const totalItems = searchResultOptions.length + (showAddModels ? 1 : 0)
-  const addModelsIndex = searchResultOptions.length
+  const showGroupedHarnessesRow = useGroupedHarnessMenu && Boolean(onOpenSettings)
+  const showAddModels = !useGroupedHarnessMenu && !showOtherModels && Boolean(onOpenSettings) && !searchQuery.trim()
+  const totalItems = useGroupedHarnessMenu
+    ? groupedModelEntries.length + (showGroupedHarnessesRow ? 1 : 0)
+    : searchResultOptions.length + (showAddModels ? 1 : 0)
+  const addModelsIndex = useGroupedHarnessMenu ? groupedModelEntries.length : searchResultOptions.length
 
   React.useEffect(() => {
     setHighlightedIndex(-1)
     itemRefs.current = []
-  }, [activeSubmenu, combinedSettingsMenu, showOtherModels])
+  }, [activeSubmenu, combinedSettingsMenu, showOtherModels, useGroupedHarnessMenu])
 
   const selectModelOption = React.useCallback(
-    (option: ChatInputModelOption) => {
+    (option: ChatInputModelOption, selection?: Omit<ChatInputModelSelection, 'model'>) => {
       if (option.disabled) return
       onActivate?.()
-      onChange?.(option.id)
+      onChange?.(option.id, {
+        model: option.id,
+        provider: option.provider ?? selection?.provider,
+        groupId: selection?.groupId,
+      })
       setOpen(false)
       setSearchQuery('')
       setTimeout(() => {
@@ -365,15 +461,19 @@ export function ModelSelector({
       event.stopPropagation()
 
       if (highlightedIndex < 0) return
-      if (showAddModels && highlightedIndex === addModelsIndex) {
+      if ((showAddModels || showGroupedHarnessesRow) && highlightedIndex === addModelsIndex) {
         onOpenSettings?.()
         return
       }
 
-      const selectedOption = searchResultOptions[highlightedIndex]
+      const groupedEntry = useGroupedHarnessMenu ? groupedModelEntries[highlightedIndex] : null
+      const selectedOption = groupedEntry?.option ?? searchResultOptions[highlightedIndex]
       if (!selectedOption || selectedOption.disabled) return
 
-      selectModelOption(selectedOption)
+      selectModelOption(selectedOption, groupedEntry ? {
+        provider: groupedEntry.option.provider ?? groupedEntry.group.id,
+        groupId: groupedEntry.group.id,
+      } : undefined)
     }
   }
 
@@ -488,6 +588,7 @@ export function ModelSelector({
                   <div
                     id="model-selector-dropdown"
                     role="menu"
+                    tabIndex={-1}
                     className="fixed rounded-[18px] border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900"
                     style={{
                       top: dropdownPos.openUp ? 'auto' : dropdownPos.top,
@@ -591,6 +692,7 @@ export function ModelSelector({
                     <div
                       id="model-settings-submenu"
                       role="menu"
+                      tabIndex={-1}
                       className="fixed rounded-[18px] border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900"
                       style={{
                         ...getRuntimeSubmenuStyle('model', RUNTIME_MENU_WIDTH, runtimeModelSubmenuEstimatedHeight),
@@ -676,6 +778,7 @@ export function ModelSelector({
                     <div
                       id="model-settings-submenu"
                       role="menu"
+                      tabIndex={-1}
                       className="fixed rounded-[18px] border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900"
                       style={getRuntimeSubmenuStyle('speed', RUNTIME_SPEED_SUBMENU_WIDTH, 132)}
                     >
@@ -723,10 +826,159 @@ export function ModelSelector({
                   {highlightedOption && tooltipPos && (highlightedOption.description || highlightedOption.thinking || highlightedOption.rank) ? (
                     <div
                       id="model-selector-tooltip"
-                      className="fixed w-[180px] rounded-lg border border-neutral-200/50 bg-white p-2 shadow-lg dark:border-neutral-700/50 dark:bg-neutral-900"
+                      className="fixed rounded-lg border border-neutral-200/50 bg-white p-2 shadow-lg dark:border-neutral-700/50 dark:bg-neutral-900"
                       style={{
                         top: tooltipPos.top,
-                        right: window.innerWidth - tooltipPos.left,
+                        left: tooltipPos.left,
+                        width: MODEL_SELECTOR_TOOLTIP_WIDTH,
+                        zIndex: MODEL_SELECTOR_TOOLTIP_Z_INDEX,
+                      }}
+                    >
+                      <div className="text-[13px] font-medium text-neutral-800 dark:text-neutral-100">
+                        {highlightedOption.label}
+                      </div>
+                      {highlightedOption.rank ? (
+                        <div className="text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                          {highlightedOption.rank}
+                        </div>
+                      ) : null}
+                      {highlightedOption.description ? (
+                        <div className="mt-0.5 text-[12px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+                          {highlightedOption.description}
+                        </div>
+                      ) : null}
+                      {highlightedOption.thinking && !highlightedOption.description ? (
+                        <div className="mt-0.5 text-[12px] text-neutral-500 dark:text-neutral-400">
+                          Extended thinking model
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </>
+              ) : useGroupedHarnessMenu ? (
+                <>
+                  <div
+                    id="model-selector-dropdown"
+                    role="menu"
+                    tabIndex={-1}
+                    className="fixed w-[288px] overflow-hidden rounded-xl border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900"
+                    style={{
+                      top: dropdownPos.openUp ? 'auto' : dropdownPos.top,
+                      bottom: dropdownPos.openUp ? window.innerHeight - dropdownPos.top + 4 : 'auto',
+                      left: dropdownPos.left,
+                      zIndex: MODEL_SELECTOR_DROPDOWN_Z_INDEX,
+                    }}
+                    onMouseLeave={() => setHighlightedIndex(-1)}
+                  >
+                    <div className="scrollbar-transparent max-h-[344px] overflow-y-auto px-1.5 py-1.5">
+                      {modelGroups.map((group, groupIndex) => {
+                        const groupEntries = groupedModelEntries.filter((entry) => entry.group.id === group.id)
+                        if (groupEntries.length === 0) return null
+
+                        return (
+                          <div key={group.id}>
+                            {groupIndex > 0 ? (
+                              <div className="mx-2 my-1 h-px bg-neutral-200/70 dark:bg-white/10" />
+                            ) : null}
+                            <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-1.5 text-[12px] leading-4 text-neutral-400 dark:text-neutral-500">
+                              {group.icon ? (
+                                <span className="flex size-3.5 items-center justify-center text-neutral-400 dark:text-neutral-500">
+                                  {group.icon}
+                                </span>
+                              ) : null}
+                              <span className="truncate">{group.label}</span>
+                            </div>
+                            <div className="space-y-0.5">
+                              {groupEntries.map((entry) => {
+                                const selectedModel = entry.option.id === value
+                                const shortcutIndex = entry.index + 1
+
+                                return (
+                                  <button
+                                    key={entry.option.id}
+                                    ref={(element) => {
+                                      itemRefs.current[entry.index] = element
+                                    }}
+                                    type="button"
+                                    disabled={entry.option.disabled}
+                                    onClick={() => selectModelOption(entry.option, {
+                                      provider: entry.option.provider ?? group.id,
+                                      groupId: group.id,
+                                    })}
+                                    onMouseEnter={() => setHighlightedIndex(entry.index)}
+                                    className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-[13px] leading-[18px] ${
+                                      entry.option.disabled
+                                        ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
+                                        : `text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800 ${
+                                            highlightedIndex === entry.index || selectedModel
+                                              ? 'bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:bg-neutral-800'
+                                              : ''
+                                          }`
+                                    }`}
+                                  >
+                                    <span className="flex min-w-0 flex-1 items-center gap-2">
+                                      {entry.option.icon ? (
+                                        <span className="flex size-3.5 shrink-0 items-center justify-center text-neutral-500 dark:text-neutral-400">
+                                          {entry.option.icon}
+                                        </span>
+                                      ) : null}
+                                      <span className="truncate text-left">{entry.option.label}</span>
+                                    </span>
+                                    <span className="flex shrink-0 items-center gap-3">
+                                      {selectedModel ? (
+                                        <Check className="size-3.5 text-neutral-600 dark:text-neutral-300" />
+                                      ) : null}
+                                      {shortcutIndex <= 9 ? (
+                                        <span className="w-3 text-right text-[12px] leading-4 text-neutral-400 dark:text-neutral-500">
+                                          {shortcutIndex}
+                                        </span>
+                                      ) : null}
+                                    </span>
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+
+                    {showGroupedHarnessesRow ? (
+                      <>
+                        <div className="mx-3 h-px bg-neutral-200/70 dark:bg-white/10" />
+                        <div className="px-1.5 pb-1.5 pt-1">
+                          <button
+                            ref={(element) => {
+                              itemRefs.current[addModelsIndex] = element
+                            }}
+                            type="button"
+                            onClick={() => {
+                              onOpenSettings?.()
+                              setOpen(false)
+                            }}
+                            onMouseEnter={() => setHighlightedIndex(addModelsIndex)}
+                            className={`flex h-8 w-full items-center justify-between rounded-lg px-2.5 text-[13px] leading-[18px] text-neutral-500 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] hover:text-neutral-700 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-200 ${
+                              highlightedIndex === addModelsIndex
+                                ? 'bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200'
+                                : ''
+                            }`}
+                          >
+                            <span>{settingsLabel}</span>
+                            <ChevronRight className="size-3.5 shrink-0" />
+                          </button>
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+
+                  {highlightedOption && tooltipPos && (highlightedOption.description || highlightedOption.thinking || highlightedOption.rank) ? (
+                    <div
+                      id="model-selector-tooltip"
+                      className="fixed rounded-lg border border-neutral-200/50 bg-white p-2 shadow-lg dark:border-neutral-700/50 dark:bg-neutral-900"
+                      style={{
+                        top: tooltipPos.top,
+                        left: tooltipPos.left,
+                        width: MODEL_SELECTOR_TOOLTIP_WIDTH,
                         zIndex: MODEL_SELECTOR_TOOLTIP_Z_INDEX,
                       }}
                     >
@@ -756,6 +1008,7 @@ export function ModelSelector({
                   <div
                     id="model-selector-dropdown"
                     role="menu"
+                    tabIndex={-1}
                     className="fixed w-[200px] rounded-lg border border-neutral-200/80 bg-white shadow-lg dark:border-neutral-700/80 dark:bg-neutral-900"
                     style={{
                       top: dropdownPos.openUp ? 'auto' : dropdownPos.top,
@@ -837,10 +1090,11 @@ export function ModelSelector({
                   {highlightedOption && tooltipPos && (highlightedOption.description || highlightedOption.thinking || highlightedOption.rank) ? (
                     <div
                       id="model-selector-tooltip"
-                      className="fixed w-[180px] rounded-lg border border-neutral-200/50 bg-white p-2 shadow-lg dark:border-neutral-700/50 dark:bg-neutral-900"
+                      className="fixed rounded-lg border border-neutral-200/50 bg-white p-2 shadow-lg dark:border-neutral-700/50 dark:bg-neutral-900"
                       style={{
                         top: tooltipPos.top,
-                        right: window.innerWidth - tooltipPos.left,
+                        left: tooltipPos.left,
+                        width: MODEL_SELECTOR_TOOLTIP_WIDTH,
                         zIndex: MODEL_SELECTOR_TOOLTIP_Z_INDEX,
                       }}
                     >
