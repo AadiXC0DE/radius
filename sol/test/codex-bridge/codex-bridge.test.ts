@@ -694,6 +694,7 @@ test('codex runtime extension sends model overrides without provider config', ()
   })
 
   assert.equal(config.thread.model, 'gpt-5.1-codex')
+  assert.equal(config.turn.model, 'gpt-5.1-codex')
   assert.equal('modelProvider' in config.thread, false)
   assert.equal('config' in config.thread, false)
   assert.equal(config.thread.cwd, '/tmp/project')
@@ -747,9 +748,48 @@ test('codex runtime extension sends the default harness model without provider c
   })
 
   assert.equal(config.thread.model, 'gpt-5.5')
+  assert.equal(config.turn.model, 'gpt-5.5')
   assert.equal('modelProvider' in config.thread, false)
   assert.equal('config' in config.thread, false)
   assert.equal(config.turn.effort, 'medium')
+})
+
+test('codex runtime extension falls back to the default app-server model for turn starts', () => {
+  const config = createCodexRuntimeConfiguration({
+    cwd: '/tmp/project',
+    request: {
+      requestId: 'request-1',
+      conversationId: 'conversation-config-default-fallback',
+      sessionId: 'chat-config-default-fallback',
+      context: {
+        identity: {
+          browserTabId: 1,
+          conversationId: 'conversation-config-default-fallback',
+          sessionId: 'chat-config-default-fallback',
+          scopeId: 'scope-config-default-fallback',
+          projectPath: '/tmp/project',
+          persistenceRootPath: '/tmp/persist',
+        },
+        runtime: {
+          provider: 'codex-bridge',
+          model: '',
+          intelligenceLevel: 'medium',
+          speed: 'standard',
+          agentExecutionMode: 'project',
+          chatMode: 'agent',
+          permissionMode: 'ask',
+        },
+        openBrowserTabs: [],
+      },
+      request: {
+        scopeId: 'scope-config-default-fallback',
+        messages: [],
+      },
+    },
+  })
+
+  assert.equal(config.thread.model, 'gpt-5.5')
+  assert.equal(config.turn.model, 'gpt-5.5')
 })
 
 test('codex runtime extension still maps Sol approval controls', () => {
@@ -791,6 +831,7 @@ test('codex runtime extension still maps Sol approval controls', () => {
   })
 
   assert.equal(config.thread.model, 'gpt-5.5')
+  assert.equal(config.turn.model, 'gpt-5.5')
   assert.equal('modelProvider' in config.thread, false)
   assert.equal(config.thread.serviceTier, CODEX_BRIDGE_PRIORITY_SERVICE_TIER)
   assert.equal(config.thread.approvalPolicy, 'never')
@@ -941,6 +982,7 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     assert.equal(threadStart.model, 'gpt-5.1-codex')
     assert.equal('modelProvider' in threadStart, false)
     assert.equal(threadStart.approvalPolicy, 'on-request')
+    assert.equal(turnStart.model, 'gpt-5.1-codex')
     assert.equal(turnStart.effort, 'medium')
 
     assert.deepEqual(turnStart.input, [

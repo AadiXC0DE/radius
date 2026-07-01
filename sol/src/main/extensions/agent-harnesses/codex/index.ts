@@ -3,6 +3,7 @@ import type {
   BrowserShellPermissionMode,
 } from '@shared/chat/contracts'
 import {
+  CODEX_BRIDGE_DEFAULT_MODEL_ID,
   codexModelFromRuntimeModel,
   codexReasoningEffortFromIntelligenceLevel,
   codexServiceTierFromSpeed,
@@ -81,7 +82,7 @@ export function createCodexRuntimeConfiguration(args: {
   const model = codexModelFromRuntimeModel(
     request.context.runtime.model,
     request.context.runtime.credentialSource ?? args.nativeConfig?.credentialSource,
-  )
+  ) ?? CODEX_BRIDGE_DEFAULT_MODEL_ID
   const effort = codexReasoningEffortFromIntelligenceLevel(request.context.runtime.intelligenceLevel)
   const serviceTier = codexServiceTierFromSpeed(request.context.runtime.speed)
   const shared = {
@@ -101,6 +102,7 @@ export function createCodexRuntimeConfiguration(args: {
     },
     turn: {
       ...shared,
+      model,
       ...(collaborationMode ? { collaborationMode } : {}),
       ...(effort ? { effort } : {}),
     },

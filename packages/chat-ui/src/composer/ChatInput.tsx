@@ -497,7 +497,8 @@ function RuntimeSpeedToggle({
         }}
         style={{ backgroundColor: 'transparent' }}
         className={cn(
-          'relative inline-flex h-8 min-w-8 items-center justify-start overflow-hidden rounded-none bg-transparent p-0 text-[var(--chat-toolbar-icon)] transition-colors duration-150 ease-out hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent focus-visible:outline-none dark:hover:bg-transparent dark:active:bg-transparent',
+          'relative inline-flex h-8 items-center justify-start overflow-hidden rounded-none bg-transparent p-0 text-[var(--chat-toolbar-icon)] transition-[color,width,min-width] duration-150 ease-out hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent focus-visible:outline-none dark:hover:bg-transparent dark:active:bg-transparent',
+          fastEnabled ? 'min-w-8' : 'min-w-5 w-5',
           disabled && 'cursor-not-allowed opacity-50',
         )}
         aria-label="Fast"
