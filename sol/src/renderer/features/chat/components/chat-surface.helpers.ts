@@ -454,16 +454,18 @@ export type ProviderConnectionStatus = Record<string, boolean>
 
 /**
  * Map the agent auth statuses payload to the connection-status shape that
- * the shared `ChatInput` provider dropdown expects. The bundled runtime
- * routes through the inference provider credentials connected in Settings.
+ * the shared `ChatInput` provider dropdown expects. Pi and full harnesses
+ * report independently: Pi reflects Sol-owned inference provider credentials,
+ * while Codex bridge reflects Codex-owned config/auth readiness.
  */
 export function buildProviderConnectionStatus(
   statuses: BrowserShellAgentAuthStatuses | null,
 ): ProviderConnectionStatus {
-  const piManagedAuthConnected = statuses?.pi.connected ?? true
+  const piProviderAuthConnected = statuses?.pi.connected ?? true
+  const codexHarnessConfigured = statuses?.[CODEX_BRIDGE_PROVIDER_ID]?.connected ?? true
   return {
-    pi: piManagedAuthConnected,
-    [CODEX_BRIDGE_PROVIDER_ID]: piManagedAuthConnected,
+    pi: piProviderAuthConnected,
+    [CODEX_BRIDGE_PROVIDER_ID]: codexHarnessConfigured,
   }
 }
 

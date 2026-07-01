@@ -287,7 +287,7 @@ static void ClearCustomHoverStateInView(NSView* view) {
   self.subtitleLabel.bordered = NO;
   self.subtitleLabel.bezeled = NO;
   self.subtitleLabel.drawsBackground = NO;
-  self.subtitleLabel.stringValue = @"Default Provider";
+  self.subtitleLabel.stringValue = @"Default harness";
   self.subtitleLabel.font = [NSFont systemFontOfSize:11];
   self.subtitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
   [self addSubview:self.subtitleLabel];

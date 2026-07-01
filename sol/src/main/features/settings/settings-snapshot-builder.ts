@@ -8,9 +8,10 @@ import {
   normalizeSettingsSection,
   type NativeSettingsAction,
   type NativeSettingsChatAdvancedSetupSnapshot,
-  type NativeSettingsChatAuthLaneSnapshot,
   type NativeSettingsChatAgentSnapshot,
   type NativeSettingsChatPaneSnapshot,
+  type NativeSettingsChatSetupLaneSnapshot,
+  type NativeSettingsChatSetupStatus,
   type NativeSettingsInfoRowSnapshot,
   type NativeSettingsPaneSnapshot,
   type NativeSettingsSnapshot,
@@ -60,7 +61,7 @@ import type {
 import {
   parseAgentHarnessSettingsConfigSources,
   type AgentHarnessSettingsAdvancedSetup,
-  type AgentHarnessSettingsAuthLane,
+  type AgentHarnessSettingsSetupLane,
   type AgentHarnessSettingsConfig,
 } from '@shared/agent-runtime/harness-settings-catalog.ts'
 import { BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS } from '@main/extensions/agent-harnesses/bundled.ts'
@@ -327,11 +328,16 @@ type ProviderAuthSnapshot = {
   credentialSource: BrowserShellAgentCredentialSource
   credentialType: BrowserShellAgentCredentialType
   description?: string
+  providerLabel?: string
+  authLabel?: string
 }
+type ProviderConfigTarget = Exclude<
+  NonNullable<AgentHarnessSettingsSetupLane['configTarget']>,
+  'codex-config-file' | 'codex-auth-file' | 'codex-home'
+>
 
 type NativeSettingsBuiltinChatAgentSnapshot = NativeSettingsChatAgentSnapshot & {
   id: NativeSettingsChatAgentSnapshot['id']
-  connected: boolean
   preferenceValue: NativeSettingsChatAgentSnapshot['id']
 }
 
@@ -359,7 +365,7 @@ function debugLogNativeProviderButtons(rows: NativeSettingsBuiltinChatAgentSnaps
     return {
       id: row.id,
       label: row.label,
-      status: row.connectionStatus,
+      status: row.setupStatus ?? row.connectionStatus,
       credentialSource: row.credentialSource,
       credentialType: row.credentialType,
       buttonLabel: row.buttonLabel,
@@ -405,10 +411,10 @@ async function getProviderCredentialAuthSnapshot(
   }
 }
 
-type HarnessLaneCredentialAuthSnapshots = Record<string, ProviderAuthSnapshot>
+type HarnessLaneCredentialSetupSnapshots = Record<string, ProviderAuthSnapshot>
 
-function credentialTypeForAuthLane(
-  lane: AgentHarnessSettingsAuthLane,
+function credentialTypeForSetupLane(
+  lane: AgentHarnessSettingsSetupLane,
   provider?: PiInferenceProviderDefinition,
 ): BrowserShellAgentCredentialType {
   if (lane.credentialType) return lane.credentialType
@@ -425,18 +431,18 @@ function credentialAuthKey(
   return `${providerId}:${credentialType}`
 }
 
-async function getHarnessLaneCredentialAuthSnapshots(
+async function getHarnessSetupLaneCredentialSnapshots(
   configs: readonly AgentHarnessSettingsConfig[],
-): Promise<HarnessLaneCredentialAuthSnapshots> {
+): Promise<HarnessLaneCredentialSetupSnapshots> {
   const entries = new Map<string, {
     providerId: PiInferenceProviderId
     credentialType: Extract<BrowserShellAgentCredentialType, 'api-key' | 'oauth'>
   }>()
   for (const config of configs) {
-    for (const lane of config.authLanes) {
+    for (const lane of config.setupLanes) {
       if (!lane.piProvider) continue
       const provider = getPiInferenceProviderDefinition(lane.piProvider)
-      const credentialType = credentialTypeForAuthLane(lane, provider)
+      const credentialType = credentialTypeForSetupLane(lane, provider)
       if (credentialType !== 'api-key' && credentialType !== 'oauth') continue
       entries.set(credentialAuthKey(lane.piProvider, credentialType), {
         providerId: lane.piProvider,
@@ -445,23 +451,34 @@ async function getHarnessLaneCredentialAuthSnapshots(
     }
   }
 
-  const snapshots: HarnessLaneCredentialAuthSnapshots = {}
+  const snapshots: HarnessLaneCredentialSetupSnapshots = {}
   await Promise.all([...entries.entries()].map(async ([key, entry]) => {
     snapshots[key] = await getProviderCredentialAuthSnapshot(entry.providerId, entry.credentialType)
   }))
   return snapshots
 }
 
-function authForHarnessLane(
-  lane: AgentHarnessSettingsAuthLane,
+function authForHarnessSetupLane(
+  lane: AgentHarnessSettingsSetupLane,
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>,
-  credentialAuth: HarnessLaneCredentialAuthSnapshots,
+  credentialAuth: HarnessLaneCredentialSetupSnapshots,
   codexConfigAuth: ProviderAuthSnapshot,
 ): ProviderAuthSnapshot {
-  if (isCodexConfigTarget(lane.configTarget)) return codexConfigAuth
+  if (isCodexConfigTarget(lane.configTarget)) {
+    if (lane.credentialType === 'api-key' && codexConfigAuth.credentialType !== 'api-key') {
+      return {
+        ...DISCONNECTED_PROVIDER_AUTH,
+        credentialType: 'api-key',
+        description: lane.description ?? codexConfigAuth.description,
+        providerLabel: codexConfigAuth.providerLabel,
+        authLabel: codexConfigAuth.authLabel,
+      }
+    }
+    return codexConfigAuth
+  }
   if (!lane.piProvider) return DISCONNECTED_PROVIDER_AUTH
   const provider = getPiInferenceProviderDefinition(lane.piProvider)
-  const credentialType = credentialTypeForAuthLane(lane, provider)
+  const credentialType = credentialTypeForSetupLane(lane, provider)
   if (credentialType === 'api-key' || credentialType === 'oauth') {
     return credentialAuth[credentialAuthKey(lane.piProvider, credentialType)]
       ?? authForCredentialType(providerAuth[lane.piProvider] ?? DISCONNECTED_PROVIDER_AUTH, credentialType)
@@ -469,7 +486,7 @@ function authForHarnessLane(
   return providerAuth[lane.piProvider] ?? DISCONNECTED_PROVIDER_AUTH
 }
 
-function configLabelForTarget(target: AgentHarnessSettingsAuthLane['configTarget']): string {
+function configLabelForTarget(target: AgentHarnessSettingsSetupLane['configTarget']): string {
   if (target === 'codex-config-file') return 'Open config.toml'
   if (target === 'codex-auth-file') return 'Open auth.json'
   if (target === 'codex-home') return 'Open ~/.codex'
@@ -479,7 +496,7 @@ function configLabelForTarget(target: AgentHarnessSettingsAuthLane['configTarget
 }
 
 function isCodexConfigTarget(
-  target: AgentHarnessSettingsAuthLane['configTarget'] | undefined,
+  target: AgentHarnessSettingsSetupLane['configTarget'] | undefined,
 ): target is 'codex-config-file' | 'codex-auth-file' | 'codex-home' {
   return target === 'codex-config-file' || target === 'codex-auth-file' || target === 'codex-home'
 }
@@ -493,7 +510,7 @@ function codexConfigActionForTarget(
 }
 
 function configActionForTarget(
-  target: NonNullable<AgentHarnessSettingsAuthLane['configTarget']>,
+  target: NonNullable<AgentHarnessSettingsSetupLane['configTarget']>,
   agent?: PiInferenceProviderId,
 ): NativeSettingsAction {
   if (isCodexConfigTarget(target)) return codexConfigActionForTarget(target)
@@ -504,20 +521,23 @@ function configActionForTarget(
   }
 }
 
-function configTargetForAuthLane(
-  lane: AgentHarnessSettingsAuthLane,
+function configTargetForSetupLane(
+  lane: AgentHarnessSettingsSetupLane,
   provider: PiInferenceProviderDefinition & { id: PiInferenceProviderId },
   auth: ProviderAuthSnapshot,
-): NonNullable<AgentHarnessSettingsAuthLane['configTarget']> {
-  if (lane.configTarget) return lane.configTarget
+): ProviderConfigTarget {
+  if (lane.configTarget && !isCodexConfigTarget(lane.configTarget)) return lane.configTarget
   if (auth.credentialSource === 'models-json') return 'models-file'
   return provider.id === PI_AZURE_OPENAI_PROVIDER_ID ? 'models-file' : 'auth-file'
 }
 
-function authLanePrimaryAction(
-  lane: AgentHarnessSettingsAuthLane,
+function setupLanePrimaryAction(
+  lane: AgentHarnessSettingsSetupLane,
   auth: ProviderAuthSnapshot,
 ): NativeSettingsAction {
+  if (lane.configTarget === 'codex-config-file') {
+    return { type: 'run-codex-login' }
+  }
   if (isCodexConfigTarget(lane.configTarget)) {
     return codexConfigActionForTarget(lane.configTarget)
   }
@@ -527,7 +547,7 @@ function authLanePrimaryAction(
   const provider = getPiInferenceProviderDefinition(lane.piProvider) as PiInferenceProviderDefinition & {
     id: PiInferenceProviderId
   }
-  const credentialType = credentialTypeForAuthLane(lane, provider)
+  const credentialType = credentialTypeForSetupLane(lane, provider)
 
   if (credentialType === 'oauth') {
     if (!auth.connected) return { type: 'connect-agent', agent: provider.id }
@@ -543,35 +563,41 @@ function authLanePrimaryAction(
 
   return {
     type: 'open-provider-config',
-    target: configTargetForAuthLane(lane, provider, auth),
+    target: configTargetForSetupLane(lane, provider, auth),
     agent: provider.id,
   }
 }
 
-function authLanePrimaryButton(
-  lane: AgentHarnessSettingsAuthLane,
+function setupLanePrimaryButton(
+  lane: AgentHarnessSettingsSetupLane,
   auth: ProviderAuthSnapshot,
   connectState: ReturnType<typeof getNativeChatAgentConnectState>,
 ): Pick<
-  NativeSettingsChatAuthLaneSnapshot,
+  NativeSettingsChatSetupLaneSnapshot,
   'buttonLabel' | 'buttonAccessoryLabel' | 'buttonStyle' | 'buttonEnabled' | 'menuActionLabel' | 'buttonAccessoryActionPayload'
 > {
   if (isCodexConfigTarget(lane.configTarget)) {
+    if (lane.configTarget === 'codex-config-file') {
+      return {
+        buttonLabel: 'Run codex login',
+        buttonStyle: 'secondary',
+        buttonEnabled: true,
+        menuActionLabel: 'Run codex login',
+      }
+    }
     const configLabel = configLabelForTarget(lane.configTarget)
     return {
       buttonLabel: configLabel,
-      buttonAccessoryLabel: 'Open auth.json',
       buttonStyle: 'secondary',
       buttonEnabled: true,
       menuActionLabel: configLabel,
-      buttonAccessoryActionPayload: { type: 'open-codex-config', target: 'auth-file' },
     }
   }
 
   const provider = lane.piProvider
     ? getPiInferenceProviderDefinition(lane.piProvider) as PiInferenceProviderDefinition & { id: PiInferenceProviderId }
     : null
-  const credentialType = credentialTypeForAuthLane(lane, provider ?? undefined)
+  const credentialType = credentialTypeForSetupLane(lane, provider ?? undefined)
 
   if (provider && credentialType === 'oauth' && connectState === 'running') {
     return {
@@ -595,7 +621,7 @@ function authLanePrimaryButton(
   if (provider && credentialType === 'oauth') {
     if (auth.connected || connectState === 'success') {
       if (auth.credentialSource !== 'auth-file') {
-        const configLabel = configLabelForTarget(configTargetForAuthLane(lane, provider, auth))
+        const configLabel = configLabelForTarget(configTargetForSetupLane(lane, provider, auth))
         return {
           buttonLabel: configLabel,
           buttonStyle: 'secondary',
@@ -642,7 +668,7 @@ function authLanePrimaryButton(
   }
 
   const configTarget = provider
-    ? configTargetForAuthLane(lane, provider, auth)
+    ? configTargetForSetupLane(lane, provider, auth)
     : 'agent-directory'
   const configLabel = configLabelForTarget(configTarget)
   return {
@@ -653,17 +679,25 @@ function authLanePrimaryButton(
   }
 }
 
-function authLaneApiKeyEditor(
-  lane: AgentHarnessSettingsAuthLane,
+function setupLaneApiKeyEditor(
+  lane: AgentHarnessSettingsSetupLane,
   provider: (PiInferenceProviderDefinition & { id: PiInferenceProviderId }) | null,
   credentialType: BrowserShellAgentCredentialType,
   auth: ProviderAuthSnapshot,
 ): Pick<
-  NativeSettingsChatAuthLaneSnapshot,
+  NativeSettingsChatSetupLaneSnapshot,
   'apiKeyEditable' | 'apiKeyPlaceholder' | 'apiKeySaveButtonLabel' | 'apiKeySaveActionPayload'
 > {
+  if (lane.configTarget === 'codex-auth-file' && credentialType === 'api-key') {
+    return {
+      apiKeyEditable: true,
+      apiKeyPlaceholder: 'OpenAI API key',
+      apiKeySaveButtonLabel: 'Save',
+      apiKeySaveActionPayload: { type: 'save-codex-api-key' },
+    }
+  }
   if (!provider || credentialType !== 'api-key') return {}
-  if (configTargetForAuthLane(lane, provider, auth) !== 'auth-file') return {}
+  if (configTargetForSetupLane(lane, provider, auth) !== 'auth-file') return {}
   return {
     apiKeyEditable: true,
     apiKeyPlaceholder: provider.label,
@@ -672,52 +706,85 @@ function authLaneApiKeyEditor(
   }
 }
 
-function authLaneDisconnectAction(
-  lane: AgentHarnessSettingsAuthLane,
+function authLabelForSetupLane(auth: ProviderAuthSnapshot): string {
+  if (auth.authLabel) return auth.authLabel
+  if (auth.credentialType === 'api-key') return 'API key'
+  if (auth.credentialType === 'oauth') return 'ChatGPT'
+  if (auth.credentialType === 'ambient') return 'Needs login'
+  return 'Not configured'
+}
+
+function setupLaneDetailRows(
+  lane: AgentHarnessSettingsSetupLane,
+  auth: ProviderAuthSnapshot,
+): NativeSettingsChatSetupLaneSnapshot['detailRows'] {
+  if (!isCodexConfigTarget(lane.configTarget)) return undefined
+  return [
+    { label: 'Provider', value: auth.providerLabel ?? 'Not configured' },
+    { label: 'Auth', value: authLabelForSetupLane(auth) },
+  ]
+}
+
+function setupLaneDisconnectAction(
+  lane: AgentHarnessSettingsSetupLane,
   auth: ProviderAuthSnapshot,
 ): NativeSettingsAction | undefined {
   if (!lane.piProvider) return undefined
   const provider = getPiInferenceProviderDefinition(lane.piProvider)
-  const credentialType = credentialTypeForAuthLane(lane, provider)
+  const credentialType = credentialTypeForSetupLane(lane, provider)
   if (credentialType !== 'oauth' || !auth.connected || auth.credentialSource !== 'auth-file') return undefined
   return { type: 'disconnect-agent', agent: lane.piProvider }
 }
 
-function authLaneConnectionStatus(
+function setupLaneStatus(
   auth: ProviderAuthSnapshot,
   connectState: ReturnType<typeof getNativeChatAgentConnectState>,
-): NonNullable<NativeSettingsChatAuthLaneSnapshot['connectionStatus']> {
-  if (auth.connected || connectState === 'success') return 'connected'
-  if (connectState === 'running') return 'connecting'
+): NativeSettingsChatSetupStatus {
+  if (auth.connected || connectState === 'success') return 'configured'
+  if (connectState === 'running') return 'configuring'
+  return 'missing'
+}
+
+function setupConnectionStatus(
+  setupStatus: NativeSettingsChatSetupStatus,
+): NonNullable<NativeSettingsChatSetupLaneSnapshot['connectionStatus']> {
+  if (setupStatus === 'configured') return 'connected'
+  if (setupStatus === 'configuring') return 'connecting'
   return 'disconnected'
 }
 
-function buildNativeAuthLaneSnapshot(
-  lane: AgentHarnessSettingsAuthLane,
+function buildNativeSetupLaneSnapshot(
+  lane: AgentHarnessSettingsSetupLane,
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>,
-  credentialAuth: HarnessLaneCredentialAuthSnapshots,
+  credentialAuth: HarnessLaneCredentialSetupSnapshots,
   codexConfigAuth: ProviderAuthSnapshot,
-): NativeSettingsChatAuthLaneSnapshot {
-  const provider = lane.piProvider ? getPiInferenceProviderDefinition(lane.piProvider) : null
-  const auth = authForHarnessLane(lane, providerAuth, credentialAuth, codexConfigAuth)
+): NativeSettingsChatSetupLaneSnapshot {
+  const provider = lane.piProvider
+    ? getPiInferenceProviderDefinition(lane.piProvider) as PiInferenceProviderDefinition & { id: PiInferenceProviderId }
+    : null
+  const auth = authForHarnessSetupLane(lane, providerAuth, credentialAuth, codexConfigAuth)
   const connectState = lane.piProvider
     ? getNativeChatAgentConnectState(lane.piProvider)
     : 'idle'
   const credentialType = isCodexConfigTarget(lane.configTarget)
-    ? auth.credentialType
-    : credentialTypeForAuthLane(lane, provider ?? undefined)
-  const apiKeyEditor = authLaneApiKeyEditor(lane, provider, credentialType, auth)
-  const primaryButton = authLanePrimaryButton(lane, auth, connectState)
+    ? lane.credentialType ?? auth.credentialType
+    : credentialTypeForSetupLane(lane, provider ?? undefined)
+  const apiKeyEditor = setupLaneApiKeyEditor(lane, provider, credentialType, auth)
+  const primaryButton = setupLanePrimaryButton(lane, auth, connectState)
+  const detailRows = setupLaneDetailRows(lane, auth)
+  const status = setupLaneStatus(auth, connectState)
   return {
     id: lane.id,
     label: lane.label,
     logo: lane.logo ?? provider?.logo,
     description: auth.description ?? lane.description ?? provider?.description,
+    ...(detailRows ? { detailRows } : {}),
     credentialSource: auth.credentialSource,
     credentialType,
-    connectionStatus: authLaneConnectionStatus(auth, connectState),
-    actionPayload: authLanePrimaryAction(lane, auth),
-    disconnectActionPayload: authLaneDisconnectAction(lane, auth),
+    setupStatus: status,
+    connectionStatus: setupConnectionStatus(status),
+    actionPayload: setupLanePrimaryAction(lane, auth),
+    disconnectActionPayload: setupLaneDisconnectAction(lane, auth),
     ...apiKeyEditor,
     ...(apiKeyEditor.apiKeyEditable ? {} : primaryButton),
   }
@@ -735,35 +802,35 @@ function buildNativeAdvancedSetupSnapshot(
   }
 }
 
-function defaultAuthLaneForHarness(
+function defaultSetupLaneForHarness(
   config: AgentHarnessSettingsConfig,
-  laneSnapshots: readonly NativeSettingsChatAuthLaneSnapshot[],
-): NativeSettingsChatAuthLaneSnapshot | undefined {
-  return laneSnapshots.find((lane) => lane.id === config.defaultAuthLane)
-    ?? laneSnapshots.find((lane) => config.authLanes.find((authLane) => authLane.id === lane.id)?.default)
+  laneSnapshots: readonly NativeSettingsChatSetupLaneSnapshot[],
+): NativeSettingsChatSetupLaneSnapshot | undefined {
+  return laneSnapshots.find((lane) => lane.id === config.defaultSetupLane)
+    ?? laneSnapshots.find((lane) => config.setupLanes.find((setupLane) => setupLane.id === lane.id)?.default)
     ?? laneSnapshots[0]
 }
 
-function harnessConnectionStatus(
-  laneSnapshots: readonly NativeSettingsChatAuthLaneSnapshot[],
-): NonNullable<NativeSettingsChatAgentSnapshot['connectionStatus']> {
-  if (laneSnapshots.some((lane) => lane.connectionStatus === 'connected')) return 'connected'
-  if (laneSnapshots.some((lane) => lane.connectionStatus === 'connecting')) return 'connecting'
-  return 'disconnected'
+function harnessSetupStatus(
+  laneSnapshots: readonly NativeSettingsChatSetupLaneSnapshot[],
+): NativeSettingsChatSetupStatus {
+  if (laneSnapshots.some((lane) => lane.setupStatus === 'configured')) return 'configured'
+  if (laneSnapshots.some((lane) => lane.setupStatus === 'configuring')) return 'configuring'
+  return 'missing'
 }
 
 function buildNativeChatPane(options: {
   harnessSettingsConfigs: readonly AgentHarnessSettingsConfig[]
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>
-  credentialAuth: HarnessLaneCredentialAuthSnapshots
+  credentialAuth: HarnessLaneCredentialSetupSnapshots
   codexConfigAuth: ProviderAuthSnapshot
 }): NativeSettingsChatPaneSnapshot {
   const harnessRows = options.harnessSettingsConfigs.map((config, index): NativeSettingsBuiltinChatAgentSnapshot => {
-    const authLanes = config.authLanes.map((lane) => (
-      buildNativeAuthLaneSnapshot(lane, options.providerAuth, options.credentialAuth, options.codexConfigAuth)
+    const setupLanes = config.setupLanes.map((lane) => (
+      buildNativeSetupLaneSnapshot(lane, options.providerAuth, options.credentialAuth, options.codexConfigAuth)
     ))
-    const defaultLane = defaultAuthLaneForHarness(config, authLanes)
-    const status = harnessConnectionStatus(authLanes)
+    const defaultLane = defaultSetupLaneForHarness(config, setupLanes)
+    const status = harnessSetupStatus(setupLanes)
     const advancedSetup = buildNativeAdvancedSetupSnapshot(config.advancedSetup)
     return {
       id: config.id,
@@ -775,12 +842,12 @@ function buildNativeChatPane(options: {
       models: [...config.models],
       settingsItems: [...config.settings],
       capabilities: [...config.capabilities],
-      authLanes,
+      setupLanes,
       ...(advancedSetup ? { advancedSetup } : {}),
       credentialSource: defaultLane?.credentialSource ?? 'none',
       credentialType: defaultLane?.credentialType ?? 'none',
-      connectionStatus: status,
-      connected: status === 'connected',
+      setupStatus: status,
+      connectionStatus: setupConnectionStatus(status),
       preferenceValue: config.id,
       defaultProvider: index === 0,
       menuActionLabel: defaultLane?.menuActionLabel,
@@ -788,7 +855,7 @@ function buildNativeChatPane(options: {
       buttonAccessoryLabel: defaultLane?.buttonAccessoryLabel,
       buttonStyle: defaultLane?.buttonStyle,
       buttonEnabled: defaultLane?.buttonEnabled,
-      actionPayload: defaultLane?.actionPayload ?? { type: 'noop', reason: `No auth lane for ${config.id}` },
+      actionPayload: defaultLane?.actionPayload ?? { type: 'noop', reason: `No setup lane for ${config.id}` },
       buttonAccessoryActionPayload: defaultLane?.buttonAccessoryActionPayload,
       disconnectActionPayload: defaultLane?.disconnectActionPayload,
     }
@@ -894,13 +961,15 @@ export async function buildNativeSettingsSnapshot(
       credentialType: agentAuthStatuses[provider.id]?.credentialType ?? 'none',
     }]),
   ) as Record<PiInferenceProviderId, ProviderAuthSnapshot>
-  const harnessCredentialAuth = await getHarnessLaneCredentialAuthSnapshots(AGENT_HARNESS_SETTINGS_CONFIGS)
+  const harnessCredentialAuth = await getHarnessSetupLaneCredentialSnapshots(AGENT_HARNESS_SETTINGS_CONFIGS)
   const codexConfigStatus = await getUserCodexConfigStatus()
   const codexConfigAuth: ProviderAuthSnapshot = {
     connected: codexConfigStatus.connected,
     credentialSource: codexConfigStatus.credentialSource,
     credentialType: codexConfigStatus.credentialType,
     description: codexConfigStatus.description,
+    providerLabel: codexConfigStatus.providerLabel,
+    authLabel: codexConfigStatus.authLabel,
   }
 
   const nativePanesBySection = new Map(
@@ -1227,6 +1296,15 @@ export async function buildNativeSettingsSnapshot(
               },
             }),
             sectionHeader('advanced-chat-header', 'Chat'),
+            infoRow('hide-reasoning-events', 'Hide reasoning events', {
+              description: 'Hide intermediate reasoning events from agent chats.',
+              checkboxValue: preferences.hideReasoningEvents,
+              actionPayload: {
+                type: 'update-preference',
+                key: 'hideReasoningEvents',
+                value: !preferences.hideReasoningEvents,
+              },
+            }),
             infoRow('add-co-author-trailer', 'Sol Browser commit attribution', {
               description: 'Add Sol Browser as a co-author when the agent creates Git commits.',
               checkboxValue: preferences.addCoAuthorTrailer,

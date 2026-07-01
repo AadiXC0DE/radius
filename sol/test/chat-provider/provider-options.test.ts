@@ -114,11 +114,11 @@ test('existing Pi runtime patches remap to the Codex harness', () => {
   )
 })
 
-test('browser-shell runtime selection normalizes legacy Codex auth lanes to config', () => {
+test('browser-shell runtime selection preserves Codex harness model overrides', () => {
   const selection = resolveBrowserShellRuntimeSelection({
     patch: {
       provider: 'codex-bridge',
-      model: 'codex-bridge/openai/gpt-5.5',
+      model: 'codex-bridge/gpt-5.5',
       credentialSource: 'openai',
       intelligenceLevel: 'xhigh',
       speed: 'fast',
@@ -128,10 +128,10 @@ test('browser-shell runtime selection normalizes legacy Codex auth lanes to conf
   })
 
   assert.equal(selection.provider, 'codex-bridge')
-  assert.equal(selection.model, CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID)
+  assert.equal(selection.model, 'codex-bridge/gpt-5.5')
   assert.equal(selection.credentialSource, CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE)
   assert.equal(selection.intelligenceLevel, 'xhigh')
-  assert.equal(selection.speed, 'standard')
+  assert.equal(selection.speed, 'fast')
   assert.equal(selection.chatMode, 'plan')
 })
 
@@ -149,6 +149,10 @@ test('newtab model selection uses Codex runtime model ids instead of display lab
   assert.ok(
     modelOptionsForInferenceProvider(defaultInferenceProvider)
       .some((model) => model.runtimeModelId === CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID),
+  )
+  assert.ok(
+    modelOptionsForInferenceProvider(defaultInferenceProvider)
+      .some((model) => model.runtimeModelId === 'codex-bridge/gpt-5.5'),
   )
 })
 
@@ -168,6 +172,10 @@ test('newtab model selection ignores Pi inference-provider defaults', () => {
   assert.ok(
     modelOptionsForInferenceProvider(defaultInferenceProvider)
       .some((model) => model.runtimeModelId === CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID),
+  )
+  assert.ok(
+    modelOptionsForInferenceProvider(defaultInferenceProvider)
+      .some((model) => model.runtimeModelId === 'codex-bridge/gpt-5.4'),
   )
 })
 
@@ -219,7 +227,7 @@ test('browser-shell enabled provider options do not expose Pi as a visible provi
   assert.doesNotMatch(source, /createElement\(Inspector/)
 })
 
-test('browser-shell Codex harness model catalog delegates provider choice to Codex config', async () => {
+test('browser-shell Codex harness exposes models through its extension catalog', async () => {
   const [runtimeSource, catalogSource] = await Promise.all([
     readFile(runtimeProviderDataPath, 'utf8'),
     readFile(codexModelCatalogPath, 'utf8'),
@@ -229,13 +237,18 @@ test('browser-shell Codex harness model catalog delegates provider choice to Cod
   assert.match(runtimeSource, /modelsFromCatalog\(provider\)/)
   assert.match(runtimeSource, /createCodexBridgeModelCatalog\(\)/)
   assert.match(catalogSource, /createCodexBridgeModelCatalog/)
-  assert.match(catalogSource, /label: 'Codex config'/)
+  assert.doesNotMatch(catalogSource, /label: 'Codex config'/)
+  assert.match(catalogSource, /CODEX_BRIDGE_HARNESS_MODELS/)
+  assert.match(catalogSource, /codexBridgeRuntimeModelId\('gpt-5\.5'\)/)
+  assert.match(catalogSource, /rank: 'Default'/)
+  assert.match(catalogSource, /rank: 'Featured'/)
   assert.match(catalogSource, /CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE/)
   assert.doesNotMatch(catalogSource, /getPiRuntimeModelsForProvider/)
   assert.doesNotMatch(catalogSource, /PI_OPENAI_CODEX_PROVIDER_ID/)
   assert.doesNotMatch(catalogSource, /PI_OPENAI_API_PROVIDER_ID/)
   assert.doesNotMatch(catalogSource, /PI_AZURE_OPENAI_PROVIDER_ID/)
   assert.doesNotMatch(runtimeSource, /getPiRuntimeModelsForProvider\(credentialSource\)/)
+  assert.doesNotMatch(runtimeSource, /modelsForCodexBridgeCredentialSource/)
   assert.doesNotMatch(runtimeSource, /pi-selected-model/)
 })
 
@@ -353,8 +366,11 @@ test('composer runtime picker groups models by harness and keeps runtime chips a
   assert.match(modelSource, /function flattenModelGroups/)
   assert.match(modelSource, /function buildGroupedModelMenuRows/)
   assert.match(modelSource, /option\.rank === 'Default'/)
-  assert.match(modelSource, /GROUPED_MODEL_MENU_PROMOTED_MODEL_IDS = \['gpt-5\.4'\]/)
-  assert.match(modelSource, /modelIdFromOptionId/)
+  assert.match(modelSource, /option\.rank === 'Featured'/)
+  assert.doesNotMatch(modelSource, /GROUPED_MODEL_MENU_PROMOTED_MODEL_IDS/)
+  assert.doesNotMatch(modelSource, /modelIdFromOptionId/)
+  assert.doesNotMatch(modelSource, /preferredIds/)
+  assert.match(modelSource, /return options\.slice\(0, 2\)/)
   assert.match(modelSource, /const useGroupedHarnessMenu = groupedModelMenuRows\.length > 0/)
   assert.match(modelSource, /modelGroups\.map\(\(group, groupIndex\)/)
   assert.match(modelSource, /group\.label/)
@@ -454,13 +470,17 @@ test('composer runtime picker groups models by harness and keeps runtime chips a
   assert.match(inputSource, /<RuntimeSpeedToggle[\s\S]*value=\{speedValue\}[\s\S]*options=\{speedFeature\.options\}[\s\S]*onToggle=\{toggleSpeed\}/)
   assert.doesNotMatch(inputSource, /title="Select speed"/)
   assert.match(inputSource, /const THINKING_LEVEL_BAR_COUNTS/)
+  assert.match(inputSource, /off: 0/)
+  assert.match(inputSource, /minimal: 0/)
   assert.match(inputSource, /low: 1/)
   assert.match(inputSource, /medium: 2/)
   assert.match(inputSource, /high: 3/)
   assert.match(inputSource, /xhigh: 4/)
   assert.match(inputSource, /const THINKING_LEVEL_TOTAL_BARS = 4/)
+  assert.match(inputSource, /function isThinkingOffValue/)
   assert.match(inputSource, /function ThinkingLevelIndicatorIcon/)
   assert.match(inputSource, /filledBars/)
+  assert.doesNotMatch(inputSource, /if \(filledBars === 0\) return null/)
   assert.match(inputSource, /h-4 w-\[22px\]/)
   assert.match(inputSource, /w-\[3px\]/)
   assert.match(inputSource, /5 \+ index \* 3/)
@@ -486,6 +506,9 @@ test('composer runtime picker groups models by harness and keeps runtime chips a
   assert.match(inputSource, /cycleIntelligenceLevelRef\.current\(event\.shiftKey \? -1 : 1\)/)
   assert.match(inputSource, /cycleIntelligenceLevel\(event\.shiftKey \? -1 : 1\)/)
   assert.match(inputSource, /style=\{cycleInteraction \? \{ backgroundColor: 'transparent' \} : undefined\}/)
+  assert.match(inputSource, /hideSelectedLabel = cycleInteraction && indicatorPresentation && isThinkingOffValue/)
+  assert.match(inputSource, /showIcon = Boolean\(icon\)/)
+  assert.match(inputSource, /showSelectedLabel = !compact && !hideSelectedLabel/)
   assert.match(inputSource, /cycleInteraction\s*\?\s*'h-8 gap-2 rounded-none bg-transparent px-1 text-\[13px\] leading-\[18px\] text-\[var\(--chat-toolbar-icon\)\] hover:bg-transparent hover:text-\[var\(--chat-toolbar-icon-hover\)\] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent dark:hover:bg-transparent dark:active:bg-transparent'/)
   assert.doesNotMatch(inputSource, /cycleInteraction\s*\?\s*'[^']*text-sm/)
   assert.match(inputSource, /function RuntimeCycleLabel/)

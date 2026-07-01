@@ -83,9 +83,8 @@ export interface BrowserShellRuntimeSelection {
   provider: BrowserShellRuntimeProvider
   model: string
   /**
-   * Optional auth lane used by full harnesses. For Codex this reuses Pi
-   * provider ids such as `openai-codex`, `openai`, or
-   * `azure-openai-responses` while the runtime provider remains
+   * Optional auth/config lane used by full harnesses. Codex currently uses its
+   * native config lane (`codex-config`) while the runtime provider remains
    * `codex-bridge`.
    */
   credentialSource?: string

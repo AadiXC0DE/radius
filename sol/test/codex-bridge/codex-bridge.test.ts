@@ -41,21 +41,16 @@ import {
   createCodexRuntimeExtension,
 } from '../../src/main/lib/codex/codex-runtime-extension.ts'
 import { getBuiltinRuntimeManagedAgentExtensionForProvider } from '../../src/main/lib/agent-runtime/extensions/builtins.ts'
-import {
-  loginCodexAppServerWithPiAuth,
-  readPiCodexBridgeAuthTokens,
-  registerCodexBridgePiAuthHandlers,
-} from '../../src/main/lib/codex/pi-auth.ts'
 import { runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import {
   CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+  CODEX_BRIDGE_PRIORITY_SERVICE_TIER,
   codexModelFromRuntimeModel,
   parseCodexBridgeRuntimeModel,
 } from '../../src/shared/codex/codex-bridge-runtime.ts'
 import type { ToolDefinition } from '../../src/main/lib/pi/runtime-extension/types.ts'
 
-const OPENAI_CODEX_AUTH_CLAIM = 'https://api.openai.com/auth'
 const CODEX_AGENT_HARNESS_MANIFEST_PATH = fileURLToPath(
   new URL('../../src/main/extensions/agent-harnesses/codex/manifest.yaml', import.meta.url),
 )
@@ -104,17 +99,6 @@ function useProcessResourcesPath(resourcesPath: string): () => void {
       delete electronProcess.resourcesPath
     }
   }
-}
-
-function fakeCodexJwt(accountId: string): string {
-  const header = Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url')
-  const payload = Buffer.from(JSON.stringify({
-    exp: Math.floor((Date.now() + 60 * 60 * 1000) / 1000),
-    [OPENAI_CODEX_AUTH_CLAIM]: {
-      chatgpt_account_id: accountId,
-    },
-  })).toString('base64url')
-  return `${header}.${payload}.signature`
 }
 
 test('codex app-server command resolves staged package and dev resources, never ambient user Codex', () => {
@@ -497,180 +481,6 @@ test('codex app-server client rejects JSON-RPC errors and pending requests on ex
   }
 })
 
-test('codex bridge auth reads Pi-managed Codex OAuth tokens', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-auth-'))
-  const authPath = join(dir, 'auth.json')
-  try {
-    await writeFile(authPath, JSON.stringify({
-      'openai-codex': {
-        type: 'oauth',
-        access: 'access-token',
-        refresh: 'refresh-token',
-        expires: Date.now() + 60 * 60 * 1000,
-        accountId: 'stored-account',
-        planType: 'plus',
-      },
-    }))
-
-    assert.deepEqual(await readPiCodexBridgeAuthTokens({ authPath }), {
-      accessToken: 'access-token',
-      chatgptAccountId: 'stored-account',
-      chatgptPlanType: 'plus',
-    })
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-})
-
-test('codex bridge auth derives ChatGPT account id from Pi Codex access token', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-auth-jwt-'))
-  const authPath = join(dir, 'auth.json')
-  try {
-    const access = fakeCodexJwt('jwt-account')
-    await writeFile(authPath, JSON.stringify({
-      'openai-codex': {
-        type: 'oauth',
-        access,
-        refresh: 'refresh-token',
-        expires: Date.now() + 60 * 60 * 1000,
-      },
-    }))
-
-    assert.deepEqual(await readPiCodexBridgeAuthTokens({ authPath }), {
-      accessToken: access,
-      chatgptAccountId: 'jwt-account',
-      chatgptPlanType: null,
-    })
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-})
-
-test('codex bridge auth returns null when Pi Codex account is not connected', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-auth-missing-'))
-  const authPath = join(dir, 'auth.json')
-  try {
-    await writeFile(authPath, JSON.stringify({}))
-    assert.equal(await readPiCodexBridgeAuthTokens({ authPath }), null)
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-})
-
-test('codex bridge logs app-server in with Pi-managed ChatGPT auth tokens', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-login-'))
-  const serverPath = join(dir, 'fake-codex-login-server.mjs')
-  await writeFile(serverPath, `
-    import readline from 'node:readline'
-    const rl = readline.createInterface({ input: process.stdin })
-    let lastLogin = null
-    rl.on('line', (line) => {
-      const message = JSON.parse(line)
-      if (message.method === 'initialize') {
-        process.stdout.write(JSON.stringify({ id: message.id, result: {} }) + '\\n')
-        return
-      }
-      if (message.method === 'account/login/start') {
-        lastLogin = message.params
-        process.stdout.write(JSON.stringify({ id: message.id, result: { type: 'chatgptAuthTokens' } }) + '\\n')
-        return
-      }
-      if (message.method === 'test/lastLogin') {
-        process.stdout.write(JSON.stringify({ id: message.id, result: lastLogin }) + '\\n')
-      }
-    })
-  `)
-  const binaryRuntime = await writeFakeBundledCodex(dir, `
-    import ${JSON.stringify(serverPath)}
-  `)
-  const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
-
-  try {
-    const client = new CodexAppServerClient({
-      env: process.env,
-    })
-    await client.initialize('test')
-    assert.deepEqual(await loginCodexAppServerWithPiAuth(client, {
-      tokenReader: async () => ({
-        accessToken: 'pi-access-token',
-        chatgptAccountId: 'pi-account-id',
-        chatgptPlanType: null,
-      }),
-    }), { ok: true })
-    assert.deepEqual(await client.request('test/lastLogin', {}), {
-      type: 'chatgptAuthTokens',
-      accessToken: 'pi-access-token',
-      chatgptAccountId: 'pi-account-id',
-      chatgptPlanType: null,
-    })
-    client.close()
-  } finally {
-    restoreResourcesPath()
-    await rm(dir, { recursive: true, force: true })
-  }
-})
-
-test('codex bridge serves app-server token refresh requests from Pi auth', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-refresh-'))
-  const serverPath = join(dir, 'fake-codex-refresh-server.mjs')
-  await writeFile(serverPath, `
-    import readline from 'node:readline'
-    const rl = readline.createInterface({ input: process.stdin })
-    let pendingClientRequestId = null
-    rl.on('line', (line) => {
-      const message = JSON.parse(line)
-      if (message.method === 'initialize') {
-        process.stdout.write(JSON.stringify({ id: message.id, result: {} }) + '\\n')
-        return
-      }
-      if (message.method === 'test/refresh') {
-        pendingClientRequestId = message.id
-        process.stdout.write(JSON.stringify({
-          id: 'refresh-request-1',
-          method: 'account/chatgptAuthTokens/refresh',
-          params: { reason: 'test' }
-        }) + '\\n')
-        return
-      }
-      if (message.id === 'refresh-request-1') {
-        process.stdout.write(JSON.stringify({ id: pendingClientRequestId, result: message.result }) + '\\n')
-      }
-    })
-  `)
-  const binaryRuntime = await writeFakeBundledCodex(dir, `
-    import ${JSON.stringify(serverPath)}
-  `)
-  const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
-
-  try {
-    const client = new CodexAppServerClient({
-      env: process.env,
-    })
-    let forceRefresh = false
-    registerCodexBridgePiAuthHandlers(client, {
-      tokenReader: async (options) => {
-        forceRefresh = options?.forceRefresh === true
-        return {
-          accessToken: 'fresh-access-token',
-          chatgptAccountId: 'fresh-account-id',
-          chatgptPlanType: 'pro',
-        }
-      },
-    })
-    await client.initialize('test')
-    assert.deepEqual(await client.request('test/refresh', {}), {
-      accessToken: 'fresh-access-token',
-      chatgptAccountId: 'fresh-account-id',
-      chatgptPlanType: 'pro',
-    })
-    assert.equal(forceRefresh, true)
-    client.close()
-  } finally {
-    restoreResourcesPath()
-    await rm(dir, { recursive: true, force: true })
-  }
-})
-
 test('codex dynamic tools convert definitions and tool results to app-server content items', async () => {
   const definition: ToolDefinition = {
     name: 'browser_tabs',
@@ -756,17 +566,24 @@ test('codex bridge thread store persists conversation to Codex thread mapping', 
   }
 })
 
-test('codex bridge runtime model keeps Codex config canonical', () => {
-  assert.equal(codexModelFromRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID), undefined)
-  assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.1-codex'), undefined)
-  assert.equal(codexModelFromRuntimeModel('gpt-5.1-codex'), undefined)
+test('codex bridge runtime model defaults to a visible harness model and preserves overrides', () => {
+  assert.equal(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, 'codex-bridge/gpt-5.5')
+  assert.equal(codexModelFromRuntimeModel(CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID), 'gpt-5.5')
+  assert.equal(codexModelFromRuntimeModel('codex-bridge/gpt-5.1-codex'), 'gpt-5.1-codex')
+  assert.equal(codexModelFromRuntimeModel('gpt-5.1-codex'), 'gpt-5.1-codex')
+  assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/default'), {
+    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+    modelId: 'gpt-5.5',
+    runtimeModelId: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+  })
   assert.deepEqual(parseCodexBridgeRuntimeModel('codex-bridge/openai/gpt-5.5'), {
     credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
-    runtimeModelId: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+    modelId: 'gpt-5.5',
+    runtimeModelId: 'codex-bridge/gpt-5.5',
   })
 })
 
-test('codex runtime extension leaves model and provider config to Codex config', () => {
+test('codex runtime extension sends model overrides without provider config', () => {
   const config = createCodexRuntimeConfiguration({
     cwd: '/tmp/project',
     request: {
@@ -800,14 +617,14 @@ test('codex runtime extension leaves model and provider config to Codex config',
     },
   })
 
-  assert.equal('model' in config.thread, false)
+  assert.equal(config.thread.model, 'gpt-5.1-codex')
   assert.equal('modelProvider' in config.thread, false)
   assert.equal('config' in config.thread, false)
   assert.equal(config.thread.cwd, '/tmp/project')
   assert.equal(config.thread.approvalPolicy, 'on-request')
   assert.equal(config.thread.approvalsReviewer, 'user')
   assert.equal(config.thread.serviceName, 'Sol Browser')
-  assert.equal('effort' in config.turn, false)
+  assert.equal(config.turn.effort, 'medium')
   assert.match(String(config.thread.developerInstructions), /Sol Browser hosts this Codex app-server session/)
   assert.equal('baseInstructions' in config.thread, false)
   assert.deepEqual(config.thread.runtimeWorkspaceRoots, ['/tmp/project'])
@@ -819,10 +636,50 @@ test('codex runtime extension leaves model and provider config to Codex config',
   })
 })
 
+test('codex runtime extension sends the default harness model without provider config', () => {
+  const config = createCodexRuntimeConfiguration({
+    cwd: '/tmp/project',
+    request: {
+      requestId: 'request-1',
+      conversationId: 'conversation-config-default',
+      sessionId: 'chat-config-default',
+      context: {
+        identity: {
+          browserTabId: 1,
+          conversationId: 'conversation-config-default',
+          sessionId: 'chat-config-default',
+          scopeId: 'scope-config-default',
+          projectPath: '/tmp/project',
+          persistenceRootPath: '/tmp/persist',
+        },
+        runtime: {
+          provider: 'codex-bridge',
+          model: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+          intelligenceLevel: 'medium',
+          speed: 'standard',
+          agentExecutionMode: 'project',
+          chatMode: 'agent',
+          permissionMode: 'ask',
+        },
+        openBrowserTabs: [],
+      },
+      request: {
+        scopeId: 'scope-config-default',
+        messages: [],
+      },
+    },
+  })
+
+  assert.equal(config.thread.model, 'gpt-5.5')
+  assert.equal('modelProvider' in config.thread, false)
+  assert.equal('config' in config.thread, false)
+  assert.equal(config.turn.effort, 'medium')
+})
+
 test('codex runtime extension still maps Sol approval controls', () => {
   const config = createCodexRuntimeConfiguration({
     cwd: '/tmp/project',
-    authLane: {
+    nativeConfig: {
       credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
     },
     request: {
@@ -840,7 +697,7 @@ test('codex runtime extension still maps Sol approval controls', () => {
         },
         runtime: {
           provider: 'codex-bridge',
-          model: 'codex-bridge/openai/gpt-5.5',
+          model: 'codex-bridge/gpt-5.5',
           credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
           intelligenceLevel: 'xhigh',
           speed: 'fast',
@@ -857,13 +714,13 @@ test('codex runtime extension still maps Sol approval controls', () => {
     },
   })
 
-  assert.equal('model' in config.thread, false)
+  assert.equal(config.thread.model, 'gpt-5.5')
   assert.equal('modelProvider' in config.thread, false)
-  assert.equal('serviceTier' in config.thread, false)
+  assert.equal(config.thread.serviceTier, CODEX_BRIDGE_PRIORITY_SERVICE_TIER)
   assert.equal(config.thread.approvalPolicy, 'never')
   assert.equal('modelProvider' in config.turn, false)
   assert.equal('serviceTier' in config.turn, false)
-  assert.equal('effort' in config.turn, false)
+  assert.equal(config.turn.effort, 'xhigh')
   assert.equal('collaborationMode' in config.turn, false)
 })
 
@@ -898,7 +755,7 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
       }
       if (message.method === 'account/login/start') {
         capture('account/login/start', message.params)
-        process.stdout.write(JSON.stringify({ id: message.id, result: { type: 'chatgptAuthTokens' } }) + '\\n')
+        process.stdout.write(JSON.stringify({ id: message.id, error: { code: -32000, message: 'Sol must not log Codex in' } }) + '\\n')
         return
       }
       if (message.method === 'thread/start') {
@@ -1000,9 +857,10 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     })
     assert.match(String(threadStart.developerInstructions), /Sol Browser hosts this Codex app-server session/)
     assert.equal('baseInstructions' in threadStart, false)
-    assert.equal('model' in threadStart, false)
+    assert.equal(threadStart.model, 'gpt-5.1-codex')
     assert.equal('modelProvider' in threadStart, false)
     assert.equal(threadStart.approvalPolicy, 'on-request')
+    assert.equal(turnStart.effort, 'medium')
 
     assert.deepEqual(turnStart.input, [
       { type: 'text', text: 'Fix the send button', text_elements: [] },

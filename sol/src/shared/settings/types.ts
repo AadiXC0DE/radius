@@ -71,18 +71,29 @@ export type NativeSettingsFieldSnapshot = {
 
 export type NativeSettingsChatAgentId = PiInferenceProviderId | PiCustomProviderRowId | 'anthropic-api-key' | (string & {})
 export type NativeSettingsChatAgentLogo = PiInferenceProviderLogo
+export type NativeSettingsChatSetupStatus = 'configured' | 'configuring' | 'missing'
 
-export type NativeSettingsChatAuthLaneSnapshot = {
+export type NativeSettingsChatDetailRowSnapshot = {
+  label: string
+  value: string
+}
+
+export type NativeSettingsChatSetupLaneSnapshot = {
   id: string
   label: string
   logo?: NativeSettingsChatAgentLogo
   description?: string
+  detailRows?: NativeSettingsChatDetailRowSnapshot[]
   apiKeyEditable?: boolean
   apiKeyPlaceholder?: string
   apiKeySaveButtonLabel?: string
-  apiKeySaveActionPayload?: { type: 'save-agent-api-key'; agent: PiInferenceProviderId }
+  apiKeySaveActionPayload?:
+    | { type: 'save-agent-api-key'; agent: PiInferenceProviderId }
+    | { type: 'save-codex-api-key' }
   credentialSource?: BrowserShellAgentCredentialSource
   credentialType?: BrowserShellAgentCredentialType
+  setupStatus?: NativeSettingsChatSetupStatus
+  /** @deprecated Use setupStatus. */
   connectionStatus?: 'connected' | 'connecting' | 'disconnected'
   menuActionLabel?: string
   buttonLabel?: string
@@ -111,13 +122,17 @@ export type NativeSettingsChatAgentSnapshot = {
   models?: string[]
   settingsItems?: string[]
   capabilities?: string[]
-  authLanes?: NativeSettingsChatAuthLaneSnapshot[]
+  setupLanes?: NativeSettingsChatSetupLaneSnapshot[]
   advancedSetup?: NativeSettingsChatAdvancedSetupSnapshot
   setupItems?: string[]
   authKind?: PiInferenceProviderAuthKind
   credentialSource?: BrowserShellAgentCredentialSource
   credentialType?: BrowserShellAgentCredentialType
+  setupStatus?: NativeSettingsChatSetupStatus
+  /** @deprecated Use setupStatus. */
   connectionStatus?: 'connected' | 'connecting' | 'disconnected'
+  /** @deprecated Use setupStatus. */
+  connected?: boolean
   preferenceValue?: NativeSettingsChatAgentId
   defaultProvider?: boolean
   menuActionLabel?: string
@@ -296,6 +311,7 @@ export type NativeSettingsAction =
         | 'devServerPort'
         | 'agentCompletionSound'
         | 'shareChatTelemetry'
+        | 'hideReasoningEvents'
         | 'disableExtensionNewtabOverrides'
         | 'bookmarkBarVisibility'
         | 'arrowKeysMoveElement'
@@ -324,6 +340,13 @@ export type NativeSettingsAction =
       type: 'save-agent-api-key'
       agent: PiInferenceProviderId
       apiKey: string
+    }
+  | {
+      type: 'save-codex-api-key'
+      apiKey: string
+    }
+  | {
+      type: 'run-codex-login'
     }
   | {
       type: 'open-provider-config'

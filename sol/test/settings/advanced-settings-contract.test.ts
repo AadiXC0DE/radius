@@ -559,29 +559,73 @@ test('native chat harness detail shows connection choices and advanced setup onl
     NATIVE_CHAT_RENDER_SOURCE,
     /@"Connection"/,
   )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /@"Configured"/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /@"Needs setup"/,
+  )
+  assert.doesNotMatch(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /@"Not Connected"/,
+  )
   assert.doesNotMatch(
     NATIVE_CHAT_RENDER_SOURCE,
     /@"Models available"/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /addChatAuthLanesSection:authLanes/,
+    /addChatSetupLanesSection:setupLanes/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /addChatAdvancedSetupFooter:advancedSetup[\s\S]*container:detail/,
+    /addChatAdvancedSetupFooterButton:advancedSetup/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /detailFooterHeight = hasAdvancedSetupFooter \? 84\.0 : 0\.0/,
+    /addChatSetupLaneSelectorForAgentId:[\s\S]*addChatAdvancedSetupFooterButton:advancedSetup/,
+  )
+  assert.doesNotMatch(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /addChatSectionHeader:@"Configuration"/,
+  )
+  assert.doesNotMatch(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /addChatSectionHeader:@"Authentication"/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /buttonY = MAX\(8\.0, frame\.size\.height - 38\.0\)[\s\S]*labelY = MAX\(8\.0, buttonY - 30\.0\)/,
+    /addChatDetailCardAtY:[\s\S]*SettingsCardBackgroundColorForView\(document\)[\s\S]*SettingsCardBorderColorForView\(document\)/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /selectedChatSetupLaneIds[\s\S]*selectChatSetupLaneFromSegment:/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /labelField\.alignment = NSTextAlignmentRight/,
+    /NSSegmentedControl\* selector[\s\S]*segmentedControlWithLabels:labels[\s\S]*NSSegmentSwitchTrackingSelectOne/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /selectedSetupLaneIdForAgentId:agentId setupLanes:setupLanes[\s\S]*visibleSetupLanes = selectedLane \? @\[ selectedLane \] : @\[\]/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /ChatProviderMeasuredTextWidth[\s\S]*ChatProviderActionButtonWidth[\s\S]*ChatProviderStatusBadgeWidth/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /listWidth = MIN\(240\.0, MAX\(216\.0, floor\(paneWidth \* 0\.38\)\)\)[\s\S]*detailGap = 24\.0/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /CGFloat cardX = 0\.0;[\s\S]*CGFloat cardWidth = MAX\(0\.0, width - \(cardX \* 2\.0\)\)/,
+  )
+  assert.doesNotMatch(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /detailFooterHeight = hasAdvancedSetupFooter/,
   )
   assert.doesNotMatch(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -605,7 +649,15 @@ test('native chat harness detail shows connection choices and advanced setup onl
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /maximumNumberOfLines = apiKeyEditable \? 1 : 2/,
+    /detailField\.maximumNumberOfLines = 2/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /NSArray\* detailRows = NativeArray\(DictionaryValue\(lane, @"detailRows"\)\) \?: @\[\]/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /BOOL showsDetailRows = detailRows\.count > 0[\s\S]*CGFloat rowTop = 8\.0[\s\S]*CGFloat rowTextOffsetY = 6\.0[\s\S]*NSUInteger rowCount = MIN\(\(NSUInteger\)2, detailRows\.count\)[\s\S]*rowY = rowTop \+ \(\(CGFloat\)rowIndex \* rowHeight\)[\s\S]*rowLabel[\s\S]*rowValue[\s\S]*rowValueField\.alignment = NSTextAlignmentRight/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -613,15 +665,15 @@ test('native chat harness detail shows connection choices and advanced setup onl
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /advancedSetupFile = "~\/\.codex"/,
+    /advancedSetupFile = "config\.toml"/,
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /advancedSetupTarget = "codex-home"/,
+    /advancedSetupTarget = "codex-config-file"/,
   )
 })
 
-test('native ambient auth lanes can still route setup and config paths', () => {
+test('native ambient setup lanes can still route setup and config paths', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /provider\.id === 'google-vertex'[\s\S]*type: 'open-provider-config', target: 'auth-file', agent: provider\.id/,
@@ -718,7 +770,7 @@ test('native chat provider list scrolls without a visible scrollbar', () => {
   )
 })
 
-test('native chat settings are harness rows with config-driven auth lanes', () => {
+test('native chat settings are harness rows with config-driven setup lanes', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /parseAgentHarnessSettingsConfigSources/,
@@ -729,7 +781,7 @@ test('native chat settings are harness rows with config-driven auth lanes', () =
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const authLanes = config\.authLanes\.map/,
+    /const setupLanes = config\.setupLanes\.map/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -753,7 +805,7 @@ test('native chat settings are harness rows with config-driven auth lanes', () =
   )
   assert.match(
     HARNESS_SETTINGS_CATALOG_SOURCE,
-    /export type AgentHarnessSettingsAuthLane/,
+    /export type AgentHarnessSettingsSetupLane/,
   )
   assert.match(
     HARNESS_SETTINGS_CATALOG_SOURCE,
@@ -765,11 +817,15 @@ test('native chat settings are harness rows with config-driven auth lanes', () =
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /\[\[authLanes\]\][\s\S]*id = "codex-config"[\s\S]*configTarget = "codex-config-file"/,
+    /\[\[setupLanes\]\][\s\S]*id = "codex-cli"[\s\S]*configTarget = "codex-config-file"/,
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /\[\[authLanes\]\][\s\S]*id = "codex-config"[\s\S]*label = "Use Codex config"[\s\S]*description = "Uses CODEX_HOME or ~\/\.codex for config and auth"/,
+    /\[\[setupLanes\]\][\s\S]*id = "codex-cli"[\s\S]*label = "CLI"[\s\S]*description = "Use Codex CLI login and config\.toml"/,
+  )
+  assert.match(
+    CODEX_HARNESS_CONFIG_SOURCE,
+    /\[\[setupLanes\]\][\s\S]*id = "codex-api-key"[\s\S]*label = "API key"[\s\S]*credentialType = "api-key"[\s\S]*configTarget = "codex-auth-file"/,
   )
   assert.doesNotMatch(
     CODEX_HARNESS_CONFIG_SOURCE,
@@ -798,11 +854,7 @@ test('native chat settings are harness rows with config-driven auth lanes', () =
   )
   assert.match(
     CODEX_HARNESS_CONFIG_GENERATED_SOURCE,
-    /label = "Use Codex config"/,
-  )
-  assert.doesNotMatch(
-    CODEX_HARNESS_CONFIG_GENERATED_SOURCE,
-    /Use OpenAI API key|Configure a direct OpenAI API key/,
+    /id = "codex-cli"[\s\S]*label = "CLI"[\s\S]*id = "codex-api-key"[\s\S]*label = "API key"/,
   )
   assert.match(
     BUNDLED_AGENT_HARNESSES_SOURCE,
@@ -828,9 +880,17 @@ test('native chat settings are harness rows with config-driven auth lanes', () =
     NATIVE_CHAT_RENDER_SOURCE,
     /ChatProviderIsDefaultRow\(agent, defaultId\)/,
   )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /subtitleLabel\.stringValue = @"Default harness"/,
+  )
+  assert.doesNotMatch(
+    NATIVE_SETTINGS_SOURCE,
+    /subtitleLabel\.stringValue = @"Default Provider"/,
+  )
 })
 
-test('native chat harness auth lanes keep provider and Codex config actions scoped', () => {
+test('native chat harness setup lanes keep provider and Codex config actions scoped', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /if \(!auth\.connected\) return \{ type: 'connect-agent', agent: provider\.id \}/,
@@ -849,15 +909,31 @@ test('native chat harness auth lanes keep provider and Codex config actions scop
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /if \(isCodexConfigTarget\(lane\.configTarget\)\) return codexConfigAuth/,
+    /lane\.configTarget === 'codex-config-file'[\s\S]*type: 'run-codex-login'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /if \(isCodexConfigTarget\(lane\.configTarget\)\) \{[\s\S]*lane\.credentialType === 'api-key'[\s\S]*return codexConfigAuth[\s\S]*\}/,
   )
   assert.match(
     SETTINGS_TYPES_SOURCE,
     /type: 'open-codex-config'[\s\S]*target: 'config-file' \| 'auth-file' \| 'home'/,
   )
   assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /NativeSettingsChatDetailRowSnapshot[\s\S]*detailRows\?: NativeSettingsChatDetailRowSnapshot\[\]/,
+  )
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /type: 'run-codex-login'/,
+  )
+  assert.match(
     SETTINGS_ROUTER_SOURCE,
     /case 'open-codex-config':[\s\S]*ensureUserCodexConfigFile/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'run-codex-login':[\s\S]*runCodexLoginInTerminal\(\)/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -885,23 +961,27 @@ test('native chat harness auth lanes keep provider and Codex config actions scop
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
+    /buttonLabel: 'Run codex login',\s+buttonStyle: 'secondary'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
     /buttonLabel: setupLabel,\s+buttonStyle: 'secondary'/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /function authLaneApiKeyEditor[\s\S]*apiKeyEditable: true[\s\S]*apiKeyPlaceholder: provider\.label[\s\S]*apiKeySaveActionPayload: \{ type: 'save-agent-api-key', agent: provider\.id \}/,
+    /function setupLaneApiKeyEditor[\s\S]*lane\.configTarget === 'codex-auth-file'[\s\S]*apiKeySaveActionPayload: \{ type: 'save-codex-api-key' \}[\s\S]*apiKeyPlaceholder: provider\.label[\s\S]*apiKeySaveActionPayload: \{ type: 'save-agent-api-key', agent: provider\.id \}/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const apiKeyEditor = authLaneApiKeyEditor\(lane, provider, credentialType, auth\)[\s\S]*\.\.\.\(apiKeyEditor\.apiKeyEditable \? \{\} : primaryButton\)/,
+    /const apiKeyEditor = setupLaneApiKeyEditor\(lane, provider, credentialType, auth\)[\s\S]*\.\.\.\(apiKeyEditor\.apiKeyEditable \? \{\} : primaryButton\)/,
   )
   assert.match(
     SETTINGS_TYPES_SOURCE,
-    /apiKeyEditable\?: boolean[\s\S]*apiKeySaveActionPayload\?: \{ type: 'save-agent-api-key'; agent: PiInferenceProviderId \}/,
+    /apiKeyEditable\?: boolean[\s\S]*apiKeySaveActionPayload\?:[\s\S]*type: 'save-agent-api-key'; agent: PiInferenceProviderId[\s\S]*type: 'save-codex-api-key'/,
   )
   assert.match(
     SETTINGS_TYPES_SOURCE,
-    /type: 'save-agent-api-key'[\s\S]*apiKey: string/,
+    /type: 'save-agent-api-key'[\s\S]*apiKey: string[\s\S]*type: 'save-codex-api-key'[\s\S]*apiKey: string/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
@@ -909,27 +989,47 @@ test('native chat harness auth lanes keep provider and Codex config actions scop
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
-    /function redactNativeSettingsActionForLog[\s\S]*apiKey: '\[redacted\]'[\s\S]*redactNativeSettingsActionForLog\(action\)/,
+    /case 'save-codex-api-key':[\s\S]*saveUserCodexApiKey\(action\.apiKey\)/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /function redactNativeSettingsActionForLog[\s\S]*save-agent-api-key[\s\S]*save-codex-api-key[\s\S]*apiKey: '\[redacted\]'[\s\S]*redactNativeSettingsActionForLog\(action\)/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /apiKeyEditable = [^\n]*apiKeySavePayload != nil[\s\S]*rowHeight = apiKeyEditable \? 126\.0 : 56\.0/,
+    /apiKeyEditable = [^\n]*apiKeySavePayload != nil[\s\S]*showsApiKeyEditorBelowCard = showsDetailRows && apiKeyEditable[\s\S]*showsPrimaryButtonBelowCard = showsDetailRows && !apiKeyEditable && hasPrimaryButton[\s\S]*cardHeight = showsDetailRows[\s\S]*\? 80\.0[\s\S]*apiKeyEditable \? 146\.0 : stacksButtons \? 156\.0 : hasPrimaryButton \? 118\.0 : 96\.0/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /nativeButtonVisualRightInset = 5\.0[\s\S]*textFieldFocusOutset = 4\.0[\s\S]*fieldX = 8\.0 \+ textFieldFocusOutset[\s\S]*fieldWidth = MAX\(80\.0, rowWidth - nativeButtonVisualRightInset - \(textFieldFocusOutset \* 2\.0\)\)/,
+    /CGFloat fieldWidth = MAX\(80\.0, innerWidth - saveButtonWidth - 10\.0\)/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /apiKeyField = \[\[NSSecureTextField alloc\] initWithFrame:NSMakeRect\(fieldX, y \+ 52\.0, fieldWidth, 28\.0\)\]/,
+    /if \(apiKeyEditable && !showsApiKeyEditorBelowCard\) \{[\s\S]*apiKeyField = \[\[NSSecureTextField alloc\] initWithFrame:NSMakeRect\(innerX, 98\.0, fieldWidth, 28\.0\)\]/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /saveButton\.frame = NSMakeRect\(width - saveButtonWidth - 8\.0, y \+ 88\.0, saveButtonWidth, 30\.0\)/,
+    /saveButton\.frame = NSMakeRect\(innerX \+ fieldWidth \+ 10\.0, 97\.0, saveButtonWidth, 30\.0\)/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /controlVisualRightX = frame\.size\.width - 8\.0 - nativeButtonVisualRightInset[\s\S]*labelX = controlVisualRightX - labelWidth/,
+    /if \(showsApiKeyEditorBelowCard\) \{[\s\S]*CGFloat fieldY = y \+ 8\.0[\s\S]*apiKeyField = \[\[NSSecureTextField alloc\] initWithFrame:NSMakeRect\(0\.0, fieldY, width, 28\.0\)\][\s\S]*\[document addSubview:apiKeyField\][\s\S]*CGFloat saveButtonY = fieldY \+ 36\.0[\s\S]*saveButton\.frame = NSMakeRect\(MAX\(0\.0, width - saveButtonWidth\), saveButtonY, saveButtonWidth, 30\.0\)[\s\S]*\[document addSubview:saveButton\]/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /stacksButtons = hasAccessoryButton && horizontalActionWidth > projectedInnerWidth[\s\S]*primaryWidth = innerWidth[\s\S]*NSMakeRect\(innerX, actionY \+ 36\.0, innerWidth, 28\.0\)/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /if \(showsPrimaryButtonBelowCard\) \{[\s\S]*CGFloat buttonY = y \+ 8\.0[\s\S]*button\.frame = NSMakeRect\(MAX\(0\.0, width - buttonWidth\), buttonY, buttonWidth, 28\.0\)[\s\S]*\[document addSubview:button\]/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /addChatAdvancedSetupFooterButton:[\s\S]*button\.frame = NSMakeRect\(MAX\(0\.0, width - buttonWidth\), y, buttonWidth, 28\.0\)/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /CGFloat advancedSetupY = MAX\(y \+ 6\.0, detailScrollHeight - 42\.0\)/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -949,7 +1049,7 @@ test('native chat harness auth lanes keep provider and Codex config actions scop
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /advancedSetupTarget = "codex-home"/,
+    /advancedSetupTarget = "codex-config-file"/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,

@@ -67,8 +67,8 @@
   NSDictionary* defaultPayload = [defaultAssociated isKindOfClass:[NSDictionary class]] ? (NSDictionary*)defaultAssociated : nil;
   id defaultValue = objc_getAssociatedObject(sender, kChatIsDefaultProviderKey);
   BOOL isDefaultProvider = [defaultValue respondsToSelector:@selector(boolValue)] && [defaultValue boolValue];
-  id connectedValue = objc_getAssociatedObject(sender, kChatIsConnectedProviderKey);
-  BOOL isConnectedProvider = [connectedValue respondsToSelector:@selector(boolValue)] && [connectedValue boolValue];
+  id configuredValue = objc_getAssociatedObject(sender, kChatIsConfiguredHarnessKey);
+  BOOL isConfiguredHarness = [configuredValue respondsToSelector:@selector(boolValue)] && [configuredValue boolValue];
   id disconnectAssociated = objc_getAssociatedObject(sender, kChatDisconnectPayloadKey);
   NSDictionary* disconnectPayload = [disconnectAssociated isKindOfClass:[NSDictionary class]] ? (NSDictionary*)disconnectAssociated : nil;
   id menuLabelAssociated = objc_getAssociatedObject(sender, kChatMenuActionLabelKey);
@@ -97,7 +97,7 @@
     [agentMenu addItem:[NSMenuItem separatorItem]];
     hasActionSection = YES;
 
-    NSString* actionTitle = menuActionLabel.length > 0 ? menuActionLabel : (isConnectedProvider ? @"Disconnect" : @"Connect");
+    NSString* actionTitle = menuActionLabel.length > 0 ? menuActionLabel : (isConfiguredHarness ? @"Open Setup" : @"Configure");
     NSMenuItem* connectionItem = [[NSMenuItem alloc] initWithTitle:actionTitle action:@selector(performNativeRowAction:) keyEquivalent:@""];
     connectionItem.target = self;
     objc_setAssociatedObject(connectionItem, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

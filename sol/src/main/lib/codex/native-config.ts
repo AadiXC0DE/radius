@@ -7,39 +7,39 @@ import type { BrowserShellChatStartRequest } from '@shared/chat/contracts'
 import type { CodexAppServerClient } from './app-server-client.ts'
 import { buildCodexAppServerEnv } from './user-config.ts'
 
-export type CodexBridgeAuthLaneLoginMode = 'codex-config'
+export type CodexBridgeNativeConfigMode = 'codex-config'
 
-export interface CodexBridgeResolvedAuthLane {
+export interface CodexBridgeResolvedNativeConfig {
   credentialSource: CodexBridgeCredentialSource
-  loginMode: CodexBridgeAuthLaneLoginMode
+  configMode: CodexBridgeNativeConfigMode
   env: NodeJS.ProcessEnv
 }
 
-export async function resolveCodexBridgeAuthLaneForRequest(
+export async function resolveCodexBridgeNativeConfigForRequest(
   request: BrowserShellChatStartRequest,
   options: { cwd?: string } = {},
-): Promise<CodexBridgeResolvedAuthLane> {
+): Promise<CodexBridgeResolvedNativeConfig> {
   void request
   return {
     credentialSource: CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE,
-    loginMode: 'codex-config',
+    configMode: 'codex-config',
     env: buildCodexAppServerEnv({ cwd: options.cwd }),
   }
 }
 
-export function registerCodexBridgeAuthLaneHandlers(
+export function registerCodexBridgeNativeConfigHandlers(
   client: CodexAppServerClient,
-  authLane: CodexBridgeResolvedAuthLane,
+  nativeConfig: CodexBridgeResolvedNativeConfig,
 ): void {
   void client
-  void authLane
+  void nativeConfig
 }
 
-export async function loginCodexAppServerWithAuthLane(
+export async function prepareCodexAppServerNativeConfig(
   client: CodexAppServerClient,
-  authLane: CodexBridgeResolvedAuthLane,
+  nativeConfig: CodexBridgeResolvedNativeConfig,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   void client
-  void authLane
+  void nativeConfig
   return { ok: true }
 }

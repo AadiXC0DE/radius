@@ -21,7 +21,6 @@ const RUNTIME_MODEL_ROW_HEIGHT = 28;
 const RUNTIME_MODEL_MENU_CHROME_HEIGHT = 32;
 const RUNTIME_MODEL_SEARCH_HEIGHT = 28;
 const RUNTIME_MODEL_OTHER_ROW_GAP = 4;
-const GROUPED_MODEL_MENU_PROMOTED_MODEL_IDS = ['gpt-5.4'];
 const MODEL_SELECTOR_SHORTCUT = '⌘P';
 const MODEL_SELECTOR_SHORTCUT_ARIA = 'Meta+P';
 function compactModelLabel(label) {
@@ -39,24 +38,10 @@ function isModelSelectorShortcut(event) {
 function focusWithoutScrolling(element) {
     element?.focus({ preventScroll: true });
 }
-function modelIdFromOptionId(id) {
-    const separatorIndex = id.lastIndexOf('/');
-    return separatorIndex >= 0 ? id.slice(separatorIndex + 1) : id;
-}
 function getPrimaryModelOptions(options) {
     const ranked = options.filter((option) => option.rank === 'Default' || option.rank === 'Featured');
     if (ranked.length > 0)
         return ranked.slice(0, 2);
-    const preferredIds = ['gpt-5.5', 'gpt-5.4'];
-    const optionsByModelId = new Map(options.map((option) => [modelIdFromOptionId(option.id), option]));
-    const preferred = [];
-    for (const id of preferredIds) {
-        const option = optionsByModelId.get(id);
-        if (option)
-            preferred.push(option);
-    }
-    if (preferred.length > 0)
-        return preferred;
     return options.slice(0, 2);
 }
 function flattenModelGroups(groups) {
@@ -85,14 +70,10 @@ function buildGroupedModelMenuRows(groups, entries) {
         let defaultEnabledEntry;
         let defaultEntry;
         let firstEnabledEntry;
-        const entriesByModelId = new Map();
         for (const entry of groupEntries) {
             const { option } = entry;
             if (!option.disabled && !firstEnabledEntry)
                 firstEnabledEntry = entry;
-            const modelId = modelIdFromOptionId(option.id);
-            if (!entriesByModelId.has(modelId))
-                entriesByModelId.set(modelId, entry);
             if (option.rank === 'Default') {
                 if (!defaultEntry)
                     defaultEntry = entry;
@@ -103,13 +84,14 @@ function buildGroupedModelMenuRows(groups, entries) {
         const primaryEntry = defaultEnabledEntry ?? defaultEntry ?? firstEnabledEntry ?? groupEntries[0];
         if (!primaryEntry)
             continue;
-        const primaryEntries = [primaryEntry];
-        for (const modelId of GROUPED_MODEL_MENU_PROMOTED_MODEL_IDS) {
-            const promotedEntry = entriesByModelId.get(modelId);
-            if (promotedEntry && promotedEntry.option.id !== primaryEntry.option.id) {
-                primaryEntries.push(promotedEntry);
-            }
-        }
+        const primaryEntryId = primaryEntry.option.id;
+        const primaryEntries = [
+            primaryEntry,
+            ...groupEntries.filter((entry) => {
+                const { id, rank } = entry.option;
+                return id !== primaryEntryId && rank === 'Featured';
+            }),
+        ];
         for (const entry of primaryEntries) {
             rows.push({
                 kind: 'model',

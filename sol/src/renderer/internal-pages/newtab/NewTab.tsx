@@ -837,6 +837,7 @@ export default function NewTab() {
 
   const modelTriggerLabel = compactModelLabel(effectiveModelLabel)
   const intelligenceTriggerLabel = intelligenceLabelForId(effectiveIntelligenceLevel)
+  const showIntelligenceTriggerLabel = showIntelligence && effectiveIntelligenceLevel !== 'off'
   const newtabCardClassName = [
     'newtab-card',
     hasAttachedFiles ? 'newtab-card--has-attachments' : null,
@@ -991,7 +992,7 @@ export default function NewTab() {
                               <Cpu size={15} strokeWidth={2} />
                             )}
                             <span>{modelTriggerLabel}</span>
-                            {showIntelligence ? (
+                            {showIntelligenceTriggerLabel ? (
                               <span className="newtab-model-intelligence-label">{intelligenceTriggerLabel}</span>
                             ) : null}
                             <ChevronDown size={14} strokeWidth={1.8} />

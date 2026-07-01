@@ -121,7 +121,7 @@ function renderToolbarAction(action?: ChatInputToolbarAction) {
 
 const THINKING_LEVEL_BAR_COUNTS: Record<string, number> = {
   off: 0,
-  minimal: 1,
+  minimal: 0,
   low: 1,
   medium: 2,
   high: 3,
@@ -163,6 +163,11 @@ function thinkingLevelBarCount(
   const enabledOptions = options.filter((option) => !option.disabled)
   const optionIndex = enabledOptions.findIndex((option) => option.id === value)
   return Math.max(1, optionIndex + 1)
+}
+
+function isThinkingOffValue(value: string): boolean {
+  const normalizedValue = value.trim().toLowerCase()
+  return normalizedValue === 'off' || normalizedValue === 'minimal'
 }
 
 function ThinkingLevelIndicatorIcon({
@@ -314,6 +319,9 @@ function RuntimeOptionSelector({
   const indicatorPresentation = presentation === 'indicator'
   const cycleInteraction = interaction === 'cycle'
   const tooltipId = React.useId()
+  const hideSelectedLabel = cycleInteraction && indicatorPresentation && isThinkingOffValue(selected?.id ?? value)
+  const showIcon = Boolean(icon)
+  const showSelectedLabel = !compact && !hideSelectedLabel
 
   React.useEffect(() => {
     if (!open || cycleInteraction) return undefined
@@ -371,25 +379,27 @@ function RuntimeOptionSelector({
       <span
         className={cn(
           'inline-flex min-w-0 items-center',
-          cycleInteraction ? 'gap-2' : 'gap-1.5',
+          showIcon && showSelectedLabel && (cycleInteraction ? 'gap-2' : 'gap-1.5'),
         )}
       >
-        <span
-          className={cn(
-            'flex shrink-0 items-center justify-center',
-            indicatorPresentation
-              ? 'h-4 w-[22px] text-current opacity-75'
-              : 'size-3.5 text-neutral-400 dark:text-neutral-500',
-          )}
-        >
-          {icon}
-        </span>
-        {!compact && cycleInteraction ? (
+        {showIcon ? (
+          <span
+            className={cn(
+              'flex shrink-0 items-center justify-center',
+              indicatorPresentation
+                ? 'h-4 w-[22px] text-current opacity-75'
+                : 'size-3.5 text-neutral-400 dark:text-neutral-500',
+            )}
+          >
+            {icon}
+          </span>
+        ) : null}
+        {showSelectedLabel && cycleInteraction ? (
           <RuntimeCycleLabel
             value={selected.id}
             label={selected.label}
           />
-        ) : !compact ? (
+        ) : showSelectedLabel ? (
           <span className="truncate">{selected.label}</span>
         ) : null}
       </span>

@@ -2,6 +2,11 @@ import type {
   BrowserShellChatStartRequest,
   BrowserShellPermissionMode,
 } from '@shared/chat/contracts'
+import {
+  codexModelFromRuntimeModel,
+  codexReasoningEffortFromIntelligenceLevel,
+  codexServiceTierFromSpeed,
+} from '@shared/codex/codex-bridge-runtime'
 import { createCodexBridgeModelCatalog } from '@shared/codex/codex-bridge-model-catalog'
 import type {
   AgentHarnessExtensionModule,
@@ -13,7 +18,7 @@ import type {
   RuntimeAgentTurnSteerInput,
   RuntimeManagedAgentExtension,
 } from '@main/lib/agent-runtime/extensions/types.ts'
-import type { CodexBridgeResolvedAuthLane } from '../../../lib/codex/auth-lanes.ts'
+import type { CodexBridgeResolvedNativeConfig } from '../../../lib/codex/native-config.ts'
 
 export interface CodexRuntimeExtensionDependencies {
   startTurn(input: RuntimeAgentTurnStartInput): Promise<void>
@@ -67,12 +72,18 @@ function collaborationModeForRequest(
 export function createCodexRuntimeConfiguration(args: {
   request: BrowserShellChatStartRequest
   cwd: string
-  authLane?: Pick<CodexBridgeResolvedAuthLane, 'credentialSource'>
+  nativeConfig?: Pick<CodexBridgeResolvedNativeConfig, 'credentialSource'>
 }): CodexRuntimeConfiguration {
   const { request, cwd } = args
   const approvalPolicy = permissionModeToApprovalPolicy(request.context.runtime.permissionMode)
   const workspaceRoots = runtimeWorkspaceRoots(request, cwd)
   const collaborationMode = collaborationModeForRequest(request)
+  const model = codexModelFromRuntimeModel(
+    request.context.runtime.model,
+    request.context.runtime.credentialSource ?? args.nativeConfig?.credentialSource,
+  )
+  const effort = codexReasoningEffortFromIntelligenceLevel(request.context.runtime.intelligenceLevel)
+  const serviceTier = codexServiceTierFromSpeed(request.context.runtime.speed)
   const shared = {
     cwd,
     runtimeWorkspaceRoots: workspaceRoots,
@@ -85,10 +96,13 @@ export function createCodexRuntimeConfiguration(args: {
       ...shared,
       serviceName: 'Sol Browser',
       developerInstructions: SOL_CODEX_DEVELOPER_INSTRUCTIONS,
+      ...(model ? { model } : {}),
+      ...(serviceTier ? { serviceTier } : {}),
     },
     turn: {
       ...shared,
       ...(collaborationMode ? { collaborationMode } : {}),
+      ...(effort ? { effort } : {}),
     },
   }
 }

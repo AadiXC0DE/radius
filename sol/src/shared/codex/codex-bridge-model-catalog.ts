@@ -6,25 +6,49 @@ import {
   CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
   CODEX_BRIDGE_PROVIDER_ID,
-  type CodexBridgeCredentialSource,
+  codexBridgeRuntimeModelId,
 } from './codex-bridge-runtime.ts'
 
-const CODEX_CONFIG_MODEL: AgentHarnessRuntimeModelOption = {
-  id: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
-  label: 'Codex config',
-  description: 'Use the model, provider, profile, and auth configured by the Codex CLI.',
-  thinking: false,
-  supportsPrioritySpeed: false,
-  rank: 'Default',
-  credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
-}
-
-export function modelsForCodexBridgeCredentialSource(
-  credentialSource: CodexBridgeCredentialSource,
-): AgentHarnessRuntimeModelOption[] {
-  void credentialSource
-  return [CODEX_CONFIG_MODEL]
-}
+export const CODEX_BRIDGE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOption[] = [
+  {
+    id: codexBridgeRuntimeModelId('gpt-5.5'),
+    label: 'GPT-5.5',
+    description: 'Use GPT-5.5 through the Codex app-server with Codex-native auth and config.',
+    thinking: true,
+    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh'],
+    supportsPrioritySpeed: true,
+    rank: 'Default',
+    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+  },
+  {
+    id: codexBridgeRuntimeModelId('gpt-5.4'),
+    label: 'GPT-5.4',
+    description: 'Use GPT-5.4 through the Codex app-server with Codex-native auth and config.',
+    thinking: true,
+    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh'],
+    supportsPrioritySpeed: true,
+    rank: 'Featured',
+    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+  },
+  {
+    id: codexBridgeRuntimeModelId('gpt-5.4-mini'),
+    label: 'GPT-5.4 mini',
+    description: 'Use the smaller GPT-5.4 Codex model for this chat.',
+    thinking: true,
+    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh'],
+    supportsPrioritySpeed: false,
+    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+  },
+  {
+    id: codexBridgeRuntimeModelId('gpt-5.3-codex-spark'),
+    label: 'GPT-5.3 Codex Spark',
+    description: 'Use the Codex Spark preview model for this chat.',
+    thinking: true,
+    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh'],
+    supportsPrioritySpeed: false,
+    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+  },
+]
 
 export function createCodexBridgeModelCatalog(
   preferences?: Record<string, unknown> | null,
@@ -33,6 +57,6 @@ export function createCodexBridgeModelCatalog(
   return {
     provider: CODEX_BRIDGE_PROVIDER_ID,
     defaultModel: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
-    models: [CODEX_CONFIG_MODEL],
+    models: CODEX_BRIDGE_HARNESS_MODELS,
   }
 }

@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -14,6 +14,8 @@ export interface CodexUserConfigStatus {
   credentialSource: BrowserShellAgentCredentialSource
   credentialType: BrowserShellAgentCredentialType
   description: string
+  providerLabel: string
+  authLabel: string
   homePath: string
   configPath: string
   authPath: string
@@ -89,6 +91,75 @@ async function readCodexAuthClassification(authPath: string): Promise<CodexAuthC
   }
 }
 
+function stripTomlComment(line: string): string {
+  let quoted = false
+  let escaped = false
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (char === '\\') {
+      escaped = true
+      continue
+    }
+    if (char === '"') {
+      quoted = !quoted
+      continue
+    }
+    if (char === '#' && !quoted) {
+      return line.slice(0, index).trim()
+    }
+  }
+  return line.trim()
+}
+
+function parseTomlScalar(value: string): string | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      return JSON.parse(trimmed) as string
+    } catch {
+      return null
+    }
+  }
+  const unquoted = trimmed.match(/^[A-Za-z0-9_.-]+$/)?.[0]
+  return unquoted ?? null
+}
+
+async function readCodexConfigProviderLabel(configPath: string): Promise<string | null> {
+  try {
+    const text = await readFile(configPath, 'utf8')
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = stripTomlComment(rawLine)
+      const match = line.match(/^model_provider\s*=\s*(.+)$/)
+      if (!match) continue
+      const provider = parseTomlScalar(match[1] ?? '')
+      if (provider) return provider
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+function configuredProviderLabel(providerLabel: string | null, connected: boolean): string {
+  return providerLabel ?? (connected ? 'openai' : 'Not configured')
+}
+
+function authLabelForCredentialType(
+  credentialType: BrowserShellAgentCredentialType,
+  credentialSource: BrowserShellAgentCredentialSource,
+): string {
+  if (credentialType === 'api-key') return 'API key'
+  if (credentialType === 'oauth') return 'ChatGPT'
+  if (credentialSource === 'environment') return 'Environment'
+  if (credentialType === 'ambient') return 'Needs login'
+  return 'Not configured'
+}
+
 export function getUserCodexHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.BROWSER_SHELL_USER_CODEX_HOME?.trim()
     || env.CODEX_HOME?.trim()
@@ -127,19 +198,56 @@ export async function ensureUserCodexAuthFile(env: NodeJS.ProcessEnv = process.e
   return authPath
 }
 
+async function readCodexAuthRecord(authPath: string): Promise<Record<string, unknown>> {
+  try {
+    const parsed = JSON.parse(await readFile(authPath, 'utf8')) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return parsed as Record<string, unknown>
+  } catch {
+    return {}
+  }
+}
+
+export async function saveUserCodexApiKey(
+  apiKey: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  const trimmedApiKey = apiKey.trim()
+  if (!trimmedApiKey) {
+    throw new Error('Paste an API key to continue.')
+  }
+
+  const authPath = await ensureUserCodexAuthFile(env)
+  const auth = await readCodexAuthRecord(authPath)
+  await writeFile(authPath, `${JSON.stringify({ ...auth, OPENAI_API_KEY: trimmedApiKey }, null, 2)}\n`, {
+    mode: 0o600,
+  })
+  try {
+    await chmod(authPath, 0o600)
+  } catch {
+    // Permissions are best-effort on non-POSIX filesystems.
+  }
+  return authPath
+}
+
 export async function getUserCodexConfigStatus(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<CodexUserConfigStatus> {
   const homePath = getUserCodexHome(env)
   const configPath = getUserCodexConfigPath(env)
   const authPath = getUserCodexAuthPath(env)
+  const providerFromConfig = await readCodexConfigProviderLabel(configPath)
 
   if (nonEmptyEnv('CODEX_API_KEY', env) || nonEmptyEnv('OPENAI_API_KEY', env)) {
+    const credentialSource: BrowserShellAgentCredentialSource = 'environment'
+    const credentialType: BrowserShellAgentCredentialType = 'api-key'
     return {
       connected: true,
-      credentialSource: 'environment',
-      credentialType: 'api-key',
+      credentialSource,
+      credentialType,
       description: 'Codex will read credentials from the environment and settings from config.toml.',
+      providerLabel: configuredProviderLabel(providerFromConfig, true),
+      authLabel: authLabelForCredentialType(credentialType, credentialSource),
       homePath,
       configPath,
       authPath,
@@ -148,11 +256,15 @@ export async function getUserCodexConfigStatus(
 
   const auth = await readCodexAuthClassification(authPath)
   if (auth.credentialType) {
+    const credentialSource: BrowserShellAgentCredentialSource = 'auth-file'
+    const credentialType = auth.credentialType
     return {
       connected: true,
-      credentialSource: 'auth-file',
-      credentialType: auth.credentialType,
+      credentialSource,
+      credentialType,
       description: 'Codex will read auth.json and config.toml from your Codex home.',
+      providerLabel: configuredProviderLabel(providerFromConfig, true),
+      authLabel: authLabelForCredentialType(credentialType, credentialSource),
       homePath,
       configPath,
       authPath,
@@ -160,22 +272,30 @@ export async function getUserCodexConfigStatus(
   }
 
   if (await pathExists(configPath)) {
+    const credentialSource: BrowserShellAgentCredentialSource = 'none'
+    const credentialType: BrowserShellAgentCredentialType = 'none'
     return {
-      connected: true,
-      credentialSource: 'ambient',
-      credentialType: 'ambient',
+      connected: false,
+      credentialSource,
+      credentialType,
       description: 'Codex config exists. Run codex login if this config still needs auth.',
+      providerLabel: configuredProviderLabel(providerFromConfig, false),
+      authLabel: 'Needs login',
       homePath,
       configPath,
       authPath,
     }
   }
 
+  const credentialSource: BrowserShellAgentCredentialSource = 'none'
+  const credentialType: BrowserShellAgentCredentialType = 'none'
   return {
     connected: false,
-    credentialSource: 'none',
-    credentialType: 'none',
+    credentialSource,
+    credentialType,
     description: 'Create config.toml or run codex login to set up your Codex harness.',
+    providerLabel: configuredProviderLabel(providerFromConfig, false),
+    authLabel: authLabelForCredentialType(credentialType, credentialSource),
     homePath,
     configPath,
     authPath,

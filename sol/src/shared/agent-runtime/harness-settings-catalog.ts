@@ -5,7 +5,7 @@ import type {
   PiInferenceProviderLogo,
 } from '../pi/inference-providers.ts'
 
-export type AgentHarnessSettingsAuthLane = {
+export type AgentHarnessSettingsSetupLane = {
   id: string
   label: string
   description?: string
@@ -20,7 +20,7 @@ export type AgentHarnessSettingsAdvancedSetup = {
   label: string
   description?: string
   file: string
-  configTarget: NonNullable<AgentHarnessSettingsAuthLane['configTarget']>
+  configTarget: NonNullable<AgentHarnessSettingsSetupLane['configTarget']>
   piProvider?: PiInferenceProviderId
 }
 
@@ -34,12 +34,12 @@ export type AgentHarnessSettingsConfig = {
   overview?: string
   runtimeProvider?: BrowserShellRuntimeProvider
   runtimeLabel?: string
-  defaultAuthLane?: string
+  defaultSetupLane?: string
+  setupLanes: readonly AgentHarnessSettingsSetupLane[]
   advancedSetup?: AgentHarnessSettingsAdvancedSetup
   models: readonly string[]
   settings: readonly string[]
   capabilities: readonly string[]
-  authLanes: readonly AgentHarnessSettingsAuthLane[]
 }
 
 export type AgentHarnessSettingsConfigSource = {
@@ -107,18 +107,19 @@ function parseTomlValue(value: string, sourceLabel: string): TomlPrimitive {
 
 function parseHarnessSettingsToml(toml: string, sourceLabel: string): {
   root: TomlRecord
-  authLanes: TomlRecord[]
+  setupLanes: TomlRecord[]
 } {
   const root: TomlRecord = {}
-  const authLanes: TomlRecord[] = []
+  const setupLanes: TomlRecord[] = []
   let current: TomlRecord = root
 
   for (const rawLine of toml.split(/\r?\n/)) {
     const line = stripComment(rawLine)
     if (!line) continue
-    if (line === '[[authLanes]]') {
+    // Accept legacy [[authLanes]] configs, but expose the normalized setupLanes model.
+    if (line === '[[setupLanes]]' || line === '[[authLanes]]') {
       current = {}
-      authLanes.push(current)
+      setupLanes.push(current)
       continue
     }
     if (line.startsWith('[')) {
@@ -136,7 +137,7 @@ function parseHarnessSettingsToml(toml: string, sourceLabel: string): {
     current[key] = parseTomlValue(value, sourceLabel)
   }
 
-  return { root, authLanes }
+  return { root, setupLanes }
 }
 
 function optionalString(value: unknown): string | undefined {
@@ -166,7 +167,7 @@ function optionalConfigTarget(
   value: unknown,
   sourceLabel: string,
   key: string,
-): AgentHarnessSettingsAuthLane['configTarget'] | undefined {
+): AgentHarnessSettingsSetupLane['configTarget'] | undefined {
   const target = optionalString(value)
   if (!target) return undefined
   if (![
@@ -179,13 +180,13 @@ function optionalConfigTarget(
   ].includes(target)) {
     throw new Error(`Invalid agent harness settings ${sourceLabel}: unsupported ${key} ${target}.`)
   }
-  return target as AgentHarnessSettingsAuthLane['configTarget']
+  return target as AgentHarnessSettingsSetupLane['configTarget']
 }
 
-function normalizeAuthLane(
+function normalizeSetupLane(
   value: TomlRecord,
   sourceLabel: string,
-): AgentHarnessSettingsAuthLane {
+): AgentHarnessSettingsSetupLane {
   const credentialType = optionalString(value.credentialType)
   if (credentialType && !['oauth', 'api-key', 'ambient', 'none'].includes(credentialType)) {
     throw new Error(`Invalid agent harness settings ${sourceLabel}: unsupported credentialType ${credentialType}.`)
@@ -193,8 +194,8 @@ function normalizeAuthLane(
   const configTarget = optionalConfigTarget(value.configTarget, sourceLabel, 'configTarget')
 
   return {
-    id: requiredString(value.id, 'authLanes.id', sourceLabel),
-    label: requiredString(value.label, 'authLanes.label', sourceLabel),
+    id: requiredString(value.id, 'setupLanes.id', sourceLabel),
+    label: requiredString(value.label, 'setupLanes.label', sourceLabel),
     ...(optionalString(value.description) ? { description: optionalString(value.description) } : {}),
     ...(optionalString(value.logo) ? { logo: optionalString(value.logo) as PiInferenceProviderLogo } : {}),
     ...(optionalString(value.piProvider) ? { piProvider: optionalString(value.piProvider) as PiInferenceProviderId } : {}),
@@ -234,15 +235,17 @@ export function parseAgentHarnessSettingsConfig(
   toml: string,
   sourceLabel = 'inline',
 ): AgentHarnessSettingsConfig {
-  const { root, authLanes } = parseHarnessSettingsToml(toml, sourceLabel)
+  const { root, setupLanes } = parseHarnessSettingsToml(toml, sourceLabel)
   if (root.schemaVersion !== 1) {
     throw new Error(`Invalid agent harness settings ${sourceLabel}: schemaVersion must be 1.`)
   }
-  const lanes = authLanes.map((lane) => normalizeAuthLane(lane, sourceLabel))
+  const lanes = setupLanes.map((lane) => normalizeSetupLane(lane, sourceLabel))
   if (lanes.length === 0) {
-    throw new Error(`Invalid agent harness settings ${sourceLabel}: at least one auth lane is required.`)
+    throw new Error(`Invalid agent harness settings ${sourceLabel}: at least one setup lane is required.`)
   }
   const advancedSetup = normalizeAdvancedSetup(root, sourceLabel)
+  const defaultSetupLane = optionalString(root.defaultSetupLane)
+    ?? optionalString(root.defaultAuthLane)
 
   return {
     schemaVersion: 1,
@@ -256,12 +259,12 @@ export function parseAgentHarnessSettingsConfig(
       ? { runtimeProvider: optionalString(root.runtimeProvider) as BrowserShellRuntimeProvider }
       : {}),
     ...(optionalString(root.runtimeLabel) ? { runtimeLabel: optionalString(root.runtimeLabel) } : {}),
-    ...(optionalString(root.defaultAuthLane) ? { defaultAuthLane: optionalString(root.defaultAuthLane) } : {}),
+    ...(defaultSetupLane ? { defaultSetupLane } : {}),
     ...(advancedSetup ? { advancedSetup } : {}),
     models: optionalStringArray(root.models),
     settings: optionalStringArray(root.settings),
     capabilities: optionalStringArray(root.capabilities),
-    authLanes: lanes,
+    setupLanes: lanes,
   }
 }
 

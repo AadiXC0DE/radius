@@ -33,7 +33,6 @@ export {
   isEnabledRuntimeProvider,
   isRuntimeProvider,
   modelForDefaultPiInferenceProvider,
-  modelsForCodexBridgeCredentialSource,
   modelsForPiInferenceProvider,
   modelsForProvider,
   modelsForRuntimeModel,

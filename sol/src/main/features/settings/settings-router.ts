@@ -1,4 +1,6 @@
 import { existsSync } from 'node:fs'
+import { chmod, mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { app, BrowserWindow, dialog, nativeImage, nativeTheme, session, shell, type NativeImage, type Session } from 'electron'
@@ -50,9 +52,12 @@ import {
   ensureUserCodexAuthFile,
   ensureUserCodexConfigFile,
   ensureUserCodexHome,
+  getUserCodexHome,
   getUserCodexAuthPath,
   getUserCodexConfigPath,
+  saveUserCodexApiKey,
 } from '@main/lib/codex/user-config'
+import { resolveBundledCodexPath } from '@main/lib/codex/binary'
 import { setNativeSettingsUpdatePhase } from './settings-ui-state'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
@@ -182,6 +187,36 @@ function getProviderSetupDialog(providerId: string): { detail: string; message: 
   return {
     message: `Set up ${provider.label}`,
     detail: provider.overview,
+  }
+}
+
+function shellSingleQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`
+}
+
+async function runCodexLoginInTerminal(): Promise<void> {
+  const codexPath = resolveBundledCodexPath()
+  if (!codexPath) {
+    throw new Error('Bundled Codex was not found. In dev, run `pnpm stage:codex-runtime` from sol/.')
+  }
+
+  const scriptDir = await mkdtemp(join(tmpdir(), 'sol-codex-login-'))
+  const scriptPath = join(scriptDir, 'Run Codex Login.command')
+  const script = [
+    '#!/bin/zsh',
+    'set -e',
+    `export CODEX_HOME=${shellSingleQuote(getUserCodexHome())}`,
+    `${shellSingleQuote(codexPath)} login`,
+    'echo',
+    'echo "Codex login finished. You can close this window."',
+    'read -k 1 "?Press any key to close..." || true',
+    '',
+  ].join('\n')
+  await writeFile(scriptPath, script, { mode: 0o700 })
+  await chmod(scriptPath, 0o700)
+  const openError = await shell.openPath(scriptPath)
+  if (openError) {
+    throw new Error(openError)
   }
 }
 
@@ -372,6 +407,7 @@ function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): b
     case 'connect-agent':
     case 'open-provider-config':
     case 'open-codex-config':
+    case 'run-codex-login':
     case 'open-profile-window':
     case 'open-profile-url':
     case 'import-chrome-profile':
@@ -382,7 +418,7 @@ function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): b
 }
 
 function redactNativeSettingsActionForLog(action: NativeSettingsAction): NativeSettingsAction {
-  if (action.type !== 'save-agent-api-key') return action
+  if (action.type !== 'save-agent-api-key' && action.type !== 'save-codex-api-key') return action
   return { ...action, apiKey: '[redacted]' }
 }
 
@@ -618,6 +654,16 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     }
     case 'save-agent-api-key': {
       await savePiProviderApiKey(parsePiInferenceProviderId(action.agent), action.apiKey)
+      scheduleMacPresenterRefresh()
+      return
+    }
+    case 'save-codex-api-key': {
+      await saveUserCodexApiKey(action.apiKey)
+      scheduleMacPresenterRefresh()
+      return
+    }
+    case 'run-codex-login': {
+      await runCodexLoginInTerminal()
       scheduleMacPresenterRefresh()
       return
     }

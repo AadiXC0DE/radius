@@ -37,11 +37,16 @@ export type NativeSettingsPreferences = {
   devServerPort: number | null
   agentCompletionSound: boolean
   shareChatTelemetry: boolean
+  hideReasoningEvents: boolean
   disableExtensionNewtabOverrides: boolean
   bookmarkBarVisibility: BookmarkBarVisibilityPreference
   arrowKeysMoveElement: boolean
   updateChannel: DesktopUpdateChannel
   shareContentData: boolean
+}
+
+type NativeSettingsPreferencesInput = Partial<NativeSettingsPreferences> & {
+  hideOpenAIReasoningEvents?: unknown
 }
 
 const SETTINGS_PREFERENCES_FILE = 'settings-preferences.json'
@@ -99,6 +104,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   devServerPort: null,
   agentCompletionSound: false,
   shareChatTelemetry: true,
+  hideReasoningEvents: true,
   disableExtensionNewtabOverrides: true,
   bookmarkBarVisibility: 'newtab',
   arrowKeysMoveElement: true,
@@ -110,11 +116,14 @@ function getPreferencesPath(): string {
   return join(app.getPath('userData'), SETTINGS_PREFERENCES_FILE)
 }
 
-function sanitizePreferences(input: Partial<NativeSettingsPreferences> | null | undefined): NativeSettingsPreferences {
+function sanitizePreferences(input: NativeSettingsPreferencesInput | null | undefined): NativeSettingsPreferences {
   const next = {
     ...DEFAULT_SETTINGS_PREFERENCES,
     ...(input ?? {}),
   }
+  const legacyHideReasoningEvents = typeof input?.hideOpenAIReasoningEvents === 'boolean'
+    ? input.hideOpenAIReasoningEvents
+    : undefined
 
   return {
     themePreference: parseThemePreference(input?.themePreference ?? next.themePreference ?? 'system'),
@@ -133,6 +142,9 @@ function sanitizePreferences(input: Partial<NativeSettingsPreferences> | null | 
       typeof next.devServerPort === 'number' && Number.isFinite(next.devServerPort) ? next.devServerPort : null,
     agentCompletionSound: Boolean(next.agentCompletionSound),
     shareChatTelemetry: Boolean(next.shareChatTelemetry),
+    hideReasoningEvents: typeof input?.hideReasoningEvents === 'boolean'
+      ? input.hideReasoningEvents
+      : legacyHideReasoningEvents ?? Boolean(next.hideReasoningEvents),
     disableExtensionNewtabOverrides: typeof next.disableExtensionNewtabOverrides === 'boolean'
       ? next.disableExtensionNewtabOverrides
       : true,

@@ -22,6 +22,8 @@ import {
   loginToPiOAuthProvider,
 } from '@main/lib/pi/pi-auth'
 import { resetIdlePiSessions } from '@main/lib/pi/pi-runner'
+import { CODEX_BRIDGE_PROVIDER_ID } from '@shared/codex/codex-bridge-runtime'
+import { getUserCodexConfigStatus } from '@main/lib/codex/user-config'
 
 type AgentAuthResult = {
   ok: boolean
@@ -145,6 +147,24 @@ export async function getAgentAuthStatuses(): Promise<BrowserShellAgentAuthStatu
       ? statuses[firstConnectedProvider]?.credentialType
       : 'none',
     error: firstConnectedProvider ? undefined : firstError,
+  }
+
+  try {
+    const codexConfigStatus = await getUserCodexConfigStatus()
+    statuses[CODEX_BRIDGE_PROVIDER_ID] = {
+      connected: codexConfigStatus.connected,
+      source: codexConfigStatus.connected ? CODEX_BRIDGE_PROVIDER_ID : 'none',
+      credentialSource: codexConfigStatus.credentialSource,
+      credentialType: codexConfigStatus.credentialType,
+    }
+  } catch (error) {
+    statuses[CODEX_BRIDGE_PROVIDER_ID] = {
+      connected: false,
+      source: 'none',
+      credentialSource: 'none',
+      credentialType: 'none',
+      error: error instanceof Error ? error.message : String(error),
+    }
   }
 
   return statuses

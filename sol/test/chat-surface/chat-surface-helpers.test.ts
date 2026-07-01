@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import type { ChatMessage } from '@inspector/contracts'
 import type { AgentRunEntry } from '@inspector/chat-core'
+import { CODEX_BRIDGE_PROVIDER_ID } from '../../src/shared/codex/codex-bridge-runtime.ts'
 
 import {
   buildAttachmentNote,
@@ -456,17 +457,31 @@ test('buildModelChangeEvents marks top-level user messages that switch models', 
   ])
 })
 
-test('buildProviderConnectionStatus reports nulls for missing statuses and bool for known ones', () => {
+test('buildProviderConnectionStatus keeps Pi provider auth and Codex harness setup independent', () => {
   assert.deepEqual(buildProviderConnectionStatus(null), {
     pi: true,
+    [CODEX_BRIDGE_PROVIDER_ID]: true,
   })
 
   assert.deepEqual(
     buildProviderConnectionStatus({
       pi: { connected: false },
+      [CODEX_BRIDGE_PROVIDER_ID]: { connected: true },
     } as never),
     {
       pi: false,
+      [CODEX_BRIDGE_PROVIDER_ID]: true,
+    },
+  )
+
+  assert.deepEqual(
+    buildProviderConnectionStatus({
+      pi: { connected: true },
+      [CODEX_BRIDGE_PROVIDER_ID]: { connected: false },
+    } as never),
+    {
+      pi: true,
+      [CODEX_BRIDGE_PROVIDER_ID]: false,
     },
   )
 })

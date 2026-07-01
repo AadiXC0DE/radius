@@ -38,6 +38,7 @@ import {
   getStoppedChatStatusEventId,
 } from '@shared/chat/stopped-turn'
 import { parsePiRuntimeModelForDefaultProvider } from '@shared/pi/codex-models'
+import { CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID } from '@shared/codex/codex-bridge-runtime'
 
 import { resolveCwdForChat } from '@main/lib/chat/chat-cwd'
 import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
@@ -281,7 +282,7 @@ function runIdPrefixForSource(source: BrowserShellRuntimeProvider): string {
 
 function modelIdForRequest(request: BrowserShellChatTurnStartRequest, source: BrowserShellRuntimeProvider): string {
   if (source === 'codex-bridge') {
-    return request.context.runtime.model?.trim() || request.request.model?.trim() || 'codex-bridge/default'
+    return request.context.runtime.model?.trim() || request.request.model?.trim() || CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID
   }
   const selectedModel = parsePiRuntimeModelForDefaultProvider(
     request.context.runtime.model?.trim() || request.request.model?.trim(),

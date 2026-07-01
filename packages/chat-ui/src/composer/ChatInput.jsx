@@ -41,7 +41,7 @@ function renderToolbarAction(action) {
 }
 const THINKING_LEVEL_BAR_COUNTS = {
     off: 0,
-    minimal: 1,
+    minimal: 0,
     low: 1,
     medium: 2,
     high: 3,
@@ -73,6 +73,10 @@ function thinkingLevelBarCount(value, options) {
     const enabledOptions = options.filter((option) => !option.disabled);
     const optionIndex = enabledOptions.findIndex((option) => option.id === value);
     return Math.max(1, optionIndex + 1);
+}
+function isThinkingOffValue(value) {
+    const normalizedValue = value.trim().toLowerCase();
+    return normalizedValue === 'off' || normalizedValue === 'minimal';
 }
 function ThinkingLevelIndicatorIcon({ bars, className, }) {
     const filledBars = Math.max(0, Math.min(THINKING_LEVEL_TOTAL_BARS, bars));
@@ -131,6 +135,9 @@ function RuntimeOptionSelector({ value, options, icon, title, disabled, compact,
     const indicatorPresentation = presentation === 'indicator';
     const cycleInteraction = interaction === 'cycle';
     const tooltipId = React.useId();
+    const hideSelectedLabel = cycleInteraction && indicatorPresentation && isThinkingOffValue(selected?.id ?? value);
+    const showIcon = Boolean(icon);
+    const showSelectedLabel = !compact && !hideSelectedLabel;
     React.useEffect(() => {
         if (!open || cycleInteraction)
             return undefined;
@@ -166,13 +173,13 @@ function RuntimeOptionSelector({ value, options, icon, title, disabled, compact,
     const button = (<button type="button" disabled={disabled} onClick={handleButtonClick} style={cycleInteraction ? { backgroundColor: 'transparent' } : undefined} className={cn('inline-flex max-w-full min-w-0 items-center font-normal transition-colors focus-visible:outline-none', cycleInteraction
             ? 'h-8 gap-2 rounded-none bg-transparent px-1 text-[13px] leading-[18px] text-[var(--chat-toolbar-icon)] hover:bg-transparent hover:text-[var(--chat-toolbar-icon-hover)] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent dark:hover:bg-transparent dark:active:bg-transparent'
             : 'h-8 gap-1.5 rounded-full px-2 text-[13px] leading-[18px] text-neutral-700 hover:bg-[var(--chat-surface-muted)] active:bg-[var(--chat-surface-muted)] dark:text-neutral-200 dark:hover:bg-neutral-800 dark:active:bg-neutral-800', open && !cycleInteraction && 'bg-[var(--chat-surface-muted)] dark:bg-neutral-800', disabled && 'cursor-not-allowed opacity-50')} aria-haspopup={cycleInteraction ? undefined : 'menu'} aria-expanded={cycleInteraction ? undefined : open} aria-label={cycleInteraction ? `${title}: ${selected.label}` : title} aria-describedby={cycleInteraction ? tooltipId : undefined} title={cycleInteraction ? undefined : title}>
-      <span className={cn('inline-flex min-w-0 items-center', cycleInteraction ? 'gap-2' : 'gap-1.5')}>
-        <span className={cn('flex shrink-0 items-center justify-center', indicatorPresentation
-            ? 'h-4 w-[22px] text-current opacity-75'
-            : 'size-3.5 text-neutral-400 dark:text-neutral-500')}>
-          {icon}
-        </span>
-        {!compact && cycleInteraction ? (<RuntimeCycleLabel value={selected.id} label={selected.label}/>) : !compact ? (<span className="truncate">{selected.label}</span>) : null}
+      <span className={cn('inline-flex min-w-0 items-center', showIcon && showSelectedLabel && (cycleInteraction ? 'gap-2' : 'gap-1.5'))}>
+        {showIcon ? (<span className={cn('flex shrink-0 items-center justify-center', indicatorPresentation
+                ? 'h-4 w-[22px] text-current opacity-75'
+                : 'size-3.5 text-neutral-400 dark:text-neutral-500')}>
+            {icon}
+          </span>) : null}
+        {showSelectedLabel && cycleInteraction ? (<RuntimeCycleLabel value={selected.id} label={selected.label}/>) : showSelectedLabel ? (<span className="truncate">{selected.label}</span>) : null}
       </span>
       {!indicatorPresentation ? (<ChevronDown className="size-3 shrink-0 text-neutral-400 dark:text-neutral-500"/>) : null}
     </button>);

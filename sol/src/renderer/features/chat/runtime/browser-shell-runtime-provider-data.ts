@@ -24,14 +24,9 @@ import {
   CODEX_BRIDGE_PROVIDER_ID,
   intelligenceOptionsForCodexBridgeRuntimeModel,
   isCodexBridgeRuntimeModel,
-  shouldShowCodexBridgeIntelligenceControl,
   speedOptionsForCodexBridgeRuntimeModel,
-  type CodexBridgeCredentialSource,
 } from '@shared/codex/codex-bridge-runtime'
-import {
-  createCodexBridgeModelCatalog,
-  modelsForCodexBridgeCredentialSource as catalogModelsForCodexBridgeCredentialSource,
-} from '@shared/codex/codex-bridge-model-catalog'
+import { createCodexBridgeModelCatalog } from '@shared/codex/codex-bridge-model-catalog'
 import {
   agentHarnessModelCatalogsFromSettingsPreferences,
   type AgentHarnessModelCatalogsByProvider,
@@ -165,15 +160,6 @@ export function modelsForPiInferenceProvider(provider: PiInferenceProviderId): R
   }))
 }
 
-export function modelsForCodexBridgeCredentialSource(
-  credentialSource: CodexBridgeCredentialSource,
-): RuntimeProviderModel[] {
-  return catalogModelsForCodexBridgeCredentialSource(credentialSource).map((model) => ({
-    ...model,
-    provider: CODEX_BRIDGE_PROVIDER_ID,
-  }))
-}
-
 export function modelsForRuntimeModel(model: string): RuntimeProviderModel[] {
   if (isCodexBridgeRuntimeModel(model)) {
     return modelsForProvider(CODEX_BRIDGE_PROVIDER_ID)
@@ -218,9 +204,7 @@ export function intelligenceOptionsForRuntimeModel(model: string) {
 }
 
 export function shouldShowIntelligenceControlForRuntimeModel(model: string): boolean {
-  return isCodexBridgeRuntimeModel(model)
-    ? shouldShowCodexBridgeIntelligenceControl(model)
-    : shouldShowPiIntelligenceControl(model)
+  return isCodexBridgeRuntimeModel(model) || shouldShowPiIntelligenceControl(model)
 }
 
 export function speedOptionsForRuntimeModel(model: string) {
