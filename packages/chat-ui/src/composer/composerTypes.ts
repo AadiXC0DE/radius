@@ -53,6 +53,12 @@ export type ChatInputModelSelection = {
   groupId?: string
 }
 
+export type ChatInputEditorContent = {
+  text: string
+  html: string
+  modelSelection?: ChatInputModelSelection
+}
+
 export type ChatInputIntelligenceOption = {
   id: string
   label: string
@@ -219,9 +225,9 @@ export type ChatInputEditorFeature = {
   htmlValue?: string
   onContentChange?: (content: { text: string; html: string }) => void
   onLongTextPaste?: (text: string) => boolean | void
-  onSendWithContent?: (content: { text: string; html: string }) => void
-  onQueueWithContent?: (content: { text: string; html: string }) => void
-  onSteerWithContent?: (content: { text: string; html: string }) => void
+  onSendWithContent?: (content: ChatInputEditorContent) => void
+  onQueueWithContent?: (content: ChatInputEditorContent) => void
+  onSteerWithContent?: (content: ChatInputEditorContent) => void
   onEditorReady?: (editorRef: React.MutableRefObject<Editor | null>) => void
   workspacePath?: string
   extensions?: UseEditorOptions['extensions']

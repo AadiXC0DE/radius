@@ -8,9 +8,16 @@ import type {
   ChatMessageMetadata,
   MentionContextDescriptor,
 } from '@inspector/contracts'
-import type { PageReferenceLike } from '@inspector/chat-ui'
+import type {
+  ChatInputEditorContent,
+  ChatInputModelSelection,
+  PageReferenceLike,
+} from '@inspector/chat-ui'
 import type { SendMessageOptions } from '@inspector/chat-core'
-import type { BrowserShellChatContextPayload } from '@shared/chat/contracts'
+import type {
+  BrowserShellChatContextPayload,
+  BrowserShellRuntimeSelection,
+} from '@shared/chat/contracts'
 
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import {
@@ -25,6 +32,10 @@ import {
   partitionMentionContexts,
 } from '@renderer/features/chat/input/browser-shell-mention-context'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
+import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
+import {
+  resolveBrowserShellRuntimeSelectionForModelSelection,
+} from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-context'
 import { buildAttachmentNote } from '../../components/chat-surface.helpers'
@@ -63,7 +74,6 @@ interface UseChatSendOptions {
  *   - `handleSendText(text, mentionContexts?)` — the lowest-level send,
  *     materializes attachments, generates a title on the first send,
  *     clears the composer.
- *   - `handleSend()` — submit the composer's current value.
  *   - `handleSendWithContent({ text, html })` — pulls mention contexts
  *     out of the TipTap editor's current JSON before delegating.
  *   - `handleSendSeed(seed)` — fire-and-forget for the pending-seed
@@ -88,12 +98,14 @@ interface SendTextOptions {
   /** @deprecated Prefer `attachments`; retained for seeded image sends. */
   imageAttachments?: ChatAttachment[]
   pageReferences?: PageReferenceLike[]
+  modelSelection?: ChatInputModelSelection
 }
 
 export interface PreparedChatSend {
   text: string
   displayText: string
   metadata?: ChatMessageMetadata
+  runtime?: BrowserShellRuntimeSelection
   body: NonNullable<SendMessageOptions['body']>
 }
 
@@ -103,10 +115,11 @@ interface PrepareSendRequest {
 
 function preparedRuntimeMetadata(
   chatContext: BrowserShellChatContextPayload,
+  runtime: BrowserShellRuntimeSelection = chatContext.runtime,
 ): Pick<ChatMessageMetadata, 'provider' | 'model'> {
   return {
-    provider: chatContext.runtime.provider,
-    model: chatContext.runtime.model,
+    provider: runtime.provider,
+    model: runtime.model,
   }
 }
 
@@ -162,7 +175,7 @@ export function useChatSend(options: UseChatSendOptions): {
     mentionContexts?: MentionContextDescriptor[],
     sendOptions?: SendTextOptions,
   ) => Promise<PreparedChatSend | null>
-  prepareSendWithContent: (content: { text: string; html: string }) => Promise<PreparedChatSend | null>
+  prepareSendWithContent: (content: ChatInputEditorContent) => Promise<PreparedChatSend | null>
   handleSendPrepared: (prepared: PreparedChatSend) => Promise<boolean>
   handleSteerPrepared: (prepared: PreparedChatSend) => Promise<boolean>
   handleSendText: (
@@ -170,9 +183,8 @@ export function useChatSend(options: UseChatSendOptions): {
     mentionContexts?: MentionContextDescriptor[],
     sendOptions?: SendTextOptions,
   ) => Promise<void>
-  handleSend: (input: string) => Promise<void>
-  handleSendWithContent: (content: { text: string; html: string }) => Promise<void>
-  handleSteerWithContent: (content: { text: string; html: string }) => Promise<boolean>
+  handleSendWithContent: (content: ChatInputEditorContent) => Promise<void>
+  handleSteerWithContent: (content: ChatInputEditorContent) => Promise<boolean>
   handleSendSeed: (
     seed: string,
     mentionContexts?: MentionContextDescriptor[],
@@ -190,9 +202,14 @@ export function useChatSend(options: UseChatSendOptions): {
     ): Promise<PreparedChatSend | null> => {
       const opts = optionsRef.current
       const {
+        chatContext,
         imageAttachments,
         pageReferences: currentPageReferences = [],
       } = opts
+      const runtime = resolveBrowserShellRuntimeSelectionForModelSelection({
+        runtime: chatContext.runtime,
+        selection: sendOptions.modelSelection,
+      })
 
       const trimmed = text.trim()
       const seededAttachmentsWithData = await persistImageAttachmentDataUrls(
@@ -252,7 +269,14 @@ export function useChatSend(options: UseChatSendOptions): {
         text: combinedMessage,
         displayText: trimmed || attachmentNote || 'Attachment',
         metadata: messageMetadata,
+        runtime,
         body: {
+          model: runtime.model,
+          provider: runtime.provider,
+          credentialSource: runtime.credentialSource,
+          intelligenceLevel: runtime.intelligenceLevel,
+          speed: runtime.speed,
+          agentExecutionMode: runtime.agentExecutionMode,
           ...(mentionContexts.length > 0 ? { mentionContexts } : {}),
           ...(attachedPages.length > 0 ? { attachedPages } : {}),
           ...(attachedChatPages.length > 0 ? { attachedChatPages } : {}),
@@ -274,8 +298,11 @@ export function useChatSend(options: UseChatSendOptions): {
   }, [optionsRef])
 
   const prepareSendWithContent = React.useCallback(
-    async (content: { text: string; html: string }) => {
-      return prepareSendText(content.text, getMentionContexts(), { htmlContent: content.html })
+    async (content: ChatInputEditorContent) => {
+      return prepareSendText(content.text, getMentionContexts(), {
+        htmlContent: content.html,
+        modelSelection: content.modelSelection,
+      })
     },
     [getMentionContexts, prepareSendText],
   )
@@ -288,6 +315,8 @@ export function useChatSend(options: UseChatSendOptions): {
         activeConversation,
         chatContext,
         pendingSeed,
+        imageAttachments,
+        pageReferences,
         prepareSend,
         updateConversationLabel,
         markConversationMessageActivity,
@@ -309,13 +338,28 @@ export function useChatSend(options: UseChatSendOptions): {
         },
       })
 
+      const stampedRuntime = prepared.runtime ?? chatContext.runtime
       const input = {
         text: prepared.text,
         metadata: {
           ...prepared.metadata,
-          ...preparedRuntimeMetadata(chatContext),
+          ...preparedRuntimeMetadata(chatContext, stampedRuntime),
         },
       }
+      debugHarnessSelection('chat-send:runtime-stamped', {
+        conversationId: activeConversation.conversation.id,
+        sessionId: chatContext.identity.sessionId,
+        scopeId: chatContext.identity.scopeId,
+        provider: stampedRuntime.provider,
+        model: stampedRuntime.model,
+        credentialSource: stampedRuntime.credentialSource ?? null,
+        chatMode: stampedRuntime.chatMode ?? 'agent',
+        revision: stampedRuntime.revision ?? null,
+        textLength: prepared.text.length,
+        imageAttachmentCount: imageAttachments.length,
+        pageReferenceCount: pageReferences?.length ?? 0,
+        hasPrepareSend: Boolean(prepareSend),
+      })
       markConversationMessageActivity(activeConversation.scopeId, activeConversation.conversation.id)
       if (prepareSend) {
         await sendMessageWithPreflight(input, {
@@ -342,7 +386,7 @@ export function useChatSend(options: UseChatSendOptions): {
           text: prepared.text,
           metadata: {
             ...prepared.metadata,
-            ...preparedRuntimeMetadata(opts.chatContext),
+            ...preparedRuntimeMetadata(opts.chatContext, prepared.runtime ?? opts.chatContext.runtime),
             delivery: 'steer',
           },
         },
@@ -383,22 +427,18 @@ export function useChatSend(options: UseChatSendOptions): {
     [handleSendPrepared, optionsRef, prepareSendText],
   )
 
-  const handleSend = React.useCallback(
-    async (input: string) => {
-      await handleSendText(input)
-    },
-    [handleSendText],
-  )
-
   const handleSendWithContent = React.useCallback(
-    async (content: { text: string; html: string }) => {
-      await handleSendText(content.text, getMentionContexts(), { htmlContent: content.html })
+    async (content: ChatInputEditorContent) => {
+      await handleSendText(content.text, getMentionContexts(), {
+        htmlContent: content.html,
+        modelSelection: content.modelSelection,
+      })
     },
     [getMentionContexts, handleSendText],
   )
 
   const handleSteerWithContent = React.useCallback(
-    async (content: { text: string; html: string }) => {
+    async (content: ChatInputEditorContent) => {
       const opts = optionsRef.current
       const prepared = await prepareSendWithContent(content)
       if (!prepared) return false
@@ -433,7 +473,6 @@ export function useChatSend(options: UseChatSendOptions): {
     handleSendPrepared,
     handleSteerPrepared,
     handleSendText,
-    handleSend,
     handleSendWithContent,
     handleSteerWithContent,
     handleSendSeed,

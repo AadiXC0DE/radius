@@ -1,4 +1,5 @@
 import type {
+  AgentHarnessRuntimeComposerControls,
   AgentHarnessRuntimeModelOption,
   AgentHarnessRuntimeProviderModelCatalog,
 } from '../agent-runtime/harness-model-catalog.ts'
@@ -8,6 +9,11 @@ import {
   CLAUDE_CODE_MODELS,
   CLAUDE_CODE_PROVIDER_ID,
 } from './claude-code-runtime.ts'
+
+export const CLAUDE_CODE_COMPOSER_CONTROLS: AgentHarnessRuntimeComposerControls = {
+  intelligence: true,
+  speed: true,
+}
 
 export const CLAUDE_CODE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOption[] =
   CLAUDE_CODE_MODELS.map((model) => ({
@@ -27,7 +33,19 @@ export function createClaudeCodeModelCatalog(
   void preferences
   return {
     provider: CLAUDE_CODE_PROVIDER_ID,
+    harnessId: 'claude-code',
+    label: 'Claude Code',
+    shortLabel: 'Claude',
     defaultModel: CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+    chatModes: ['agent', 'plan'],
+    composerControls: CLAUDE_CODE_COMPOSER_CONTROLS,
+    capabilities: {
+      images: true,
+      attachments: true,
+      pdfs: true,
+      mcp: true,
+      skills: true,
+    },
     models: CLAUDE_CODE_HARNESS_MODELS,
   }
 }

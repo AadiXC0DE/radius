@@ -12,7 +12,7 @@ export type AgentHarnessSettingsSetupLane = {
   logo?: PiInferenceProviderLogo
   piProvider?: PiInferenceProviderId
   credentialType?: BrowserShellAgentCredentialType
-  configTarget?: 'auth-file' | 'models-file' | 'agent-directory' | 'codex-config-file' | 'codex-auth-file' | 'codex-home' | 'claude-code-settings-file' | 'claude-code-auth-file' | 'claude-code-home'
+  configTarget?: 'auth-file' | 'models-file' | 'agent-directory' | 'codex-config-file' | 'codex-auth-file' | 'codex-home' | 'claude-code-settings-file' | 'claude-code-auth-file' | 'claude-code-home' | 'cursor-api-key'
   default?: boolean
 }
 
@@ -180,6 +180,7 @@ function optionalConfigTarget(
     'claude-code-settings-file',
     'claude-code-auth-file',
     'claude-code-home',
+    'cursor-api-key',
   ].includes(target)) {
     throw new Error(`Invalid agent harness settings ${sourceLabel}: unsupported ${key} ${target}.`)
   }

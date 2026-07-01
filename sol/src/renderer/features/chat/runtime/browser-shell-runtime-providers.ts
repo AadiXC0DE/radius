@@ -1,47 +1,52 @@
 import { createElement, type ReactNode } from 'react'
 import type { ChatInputModelGroup, ChatInputModelOption, ChatInputProviderOption } from '@inspector/chat-ui'
 import { Infinity as InfinityIcon, ListTodo } from 'lucide-react'
-import { Claude, OpenAI, ZLM } from '@renderer/shared/inspector-stubs/ui'
+import { Claude, Cursor, OpenAI, ZLM } from '@renderer/shared/inspector-stubs/ui'
 import type {
   BrowserShellChatMode,
   BrowserShellRuntimeProvider,
 } from '@shared/chat/contracts'
-import { isPiCodexRuntimeModel, parsePiRuntimeModel } from '@shared/pi/codex-models'
+import { PI_RUNTIME_PROVIDER_ID } from '@shared/chat/contracts'
+import { parsePiRuntimeModel } from '@shared/pi/codex-models'
 import {
   getPiInferenceProviderDefinition,
   type PiInferenceProviderLogo,
 } from '@shared/pi/inference-providers'
 import {
   CODEX_BRIDGE_PROVIDER_ID,
-  isCodexBridgeRuntimeModel,
 } from '@shared/codex/codex-bridge-runtime'
 import {
   CLAUDE_CODE_PROVIDER_ID,
-  isClaudeCodeRuntimeModel,
 } from '@shared/claude-code/claude-code-runtime'
+import {
+  CURSOR_AGENT_PROVIDER_ID,
+} from '@shared/cursor/cursor-agent-runtime'
 
 import {
-  ENABLED_RUNTIME_PROVIDERS,
-  RUNTIME_PROVIDER_DATA,
+  isRuntimeModelForProvider,
+  runtimeCatalogForProvider,
   runtimeModelGroupsForModel,
 } from './browser-shell-runtime-provider-data'
 
 export {
   applyRuntimeProviderModelsFromSettingsPreferences,
+  capabilitiesForRuntimeProvider,
   defaultModelForPiInferenceProvider,
   defaultModelForProvider,
-  ENABLED_RUNTIME_PROVIDERS,
   clampRuntimeIntelligenceLevelForRuntimeModel,
   clampRuntimeSpeedForRuntimeModel,
+  credentialSourceForRuntimeModel,
   intelligenceOptionsForRuntimeModel,
   isEnabledRuntimeProvider,
   isRuntimeProvider,
+  isRuntimeModelForProvider,
   modelForDefaultPiInferenceProvider,
   modelsForPiInferenceProvider,
   modelsForProvider,
   modelsForRuntimeModel,
   providerForRuntimeModel,
   runtimeModelGroupsForModel,
+  runtimeModelForProvider,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
   providerForDefaultChatAgent,
@@ -51,6 +56,7 @@ export {
   normalizeBrowserShellChatMode,
   normalizeBrowserShellRuntimeProvider,
   resolveBrowserShellRuntimeSelection,
+  resolveBrowserShellRuntimeSelectionForModelSelection,
   resolveRuntimeModelForDefaultInferenceProvider,
   type BrowserShellRuntimeSelectionPatch,
 } from './browser-shell-runtime-selection'
@@ -66,6 +72,7 @@ export type RuntimeProviderEntry = {
 const providerIcon = (provider: BrowserShellRuntimeProvider): ReactNode => {
   if (provider === CODEX_BRIDGE_PROVIDER_ID) return createElement(OpenAI, { className: 'size-3.5' })
   if (provider === CLAUDE_CODE_PROVIDER_ID) return createElement(Claude, { className: 'size-3.5' })
+  if (provider === CURSOR_AGENT_PROVIDER_ID) return createElement(Cursor, { className: 'size-3.5' })
   return undefined
 }
 
@@ -76,40 +83,42 @@ const piInferenceProviderIcon = (logo: PiInferenceProviderLogo): ReactNode => {
   return undefined
 }
 
-export const RUNTIME_PROVIDER_CATALOG: Record<BrowserShellRuntimeProvider, RuntimeProviderEntry> = {
-  pi: {
-    ...RUNTIME_PROVIDER_DATA.pi,
-    icon: undefined,
-  },
-  [CODEX_BRIDGE_PROVIDER_ID]: {
-    ...RUNTIME_PROVIDER_DATA[CODEX_BRIDGE_PROVIDER_ID],
-    icon: providerIcon(CODEX_BRIDGE_PROVIDER_ID),
-  },
-  [CLAUDE_CODE_PROVIDER_ID]: {
-    ...RUNTIME_PROVIDER_DATA[CLAUDE_CODE_PROVIDER_ID],
-    icon: providerIcon(CLAUDE_CODE_PROVIDER_ID),
-  },
+export function runtimeProviderEntry(provider: BrowserShellRuntimeProvider): RuntimeProviderEntry | undefined {
+  const catalog = runtimeCatalogForProvider(provider)
+  if (!catalog) return undefined
+  const icon = providerIcon(provider)
+  return {
+    label: catalog.label,
+    shortLabel: catalog.shortLabel,
+    defaultModel: catalog.defaultModel,
+    models: catalog.models.map((model) => ({
+      ...model,
+      provider,
+      icon,
+    })),
+    icon,
+  }
 }
 
 export function isModelForProvider(provider: BrowserShellRuntimeProvider, model?: string | null): boolean {
-  if (provider === CODEX_BRIDGE_PROVIDER_ID) return isCodexBridgeRuntimeModel(model)
-  if (provider === CLAUDE_CODE_PROVIDER_ID) return isClaudeCodeRuntimeModel(model)
-  return isPiCodexRuntimeModel(model)
+  return isRuntimeModelForProvider(provider, model)
 }
 
-export const PROVIDER_OPTIONS: ChatInputProviderOption[] = ENABLED_RUNTIME_PROVIDERS.map((id) => {
-  const entry = RUNTIME_PROVIDER_CATALOG[id]
-  return {
-    id,
-    label: entry.label,
-    shortLabel: entry.shortLabel,
-    icon: entry.icon,
-  }
-})
+export function providerOptionsForRuntimeCatalog(): ChatInputProviderOption[] {
+  return runtimeModelGroupsForModel('').map((group) => ({
+    id: group.provider,
+    label: group.label,
+    shortLabel: group.shortLabel,
+    icon: providerIcon(group.provider),
+  }))
+}
 
-export function modelGroupsForRuntimeModel(model: string): ChatInputModelGroup[] {
-  return runtimeModelGroupsForModel(model).map((group) => {
-    const icon = group.provider === 'pi'
+export function modelGroupsForRuntimeModel(
+  model: string,
+  provider?: BrowserShellRuntimeProvider | null,
+): ChatInputModelGroup[] {
+  return runtimeModelGroupsForModel(model, provider).map((group) => {
+    const icon = group.provider === PI_RUNTIME_PROVIDER_ID
       ? piInferenceProviderIcon(getPiInferenceProviderDefinition(parsePiRuntimeModel(model).provider).logo)
       : providerIcon(group.provider)
     return {
@@ -126,7 +135,7 @@ export function modelGroupsForRuntimeModel(model: string): ChatInputModelGroup[]
 }
 
 export function isPlanModeProvider(provider: BrowserShellRuntimeProvider): boolean {
-  return provider === CODEX_BRIDGE_PROVIDER_ID || provider === CLAUDE_CODE_PROVIDER_ID
+  return runtimeCatalogForProvider(provider)?.chatModes?.includes('plan') === true
 }
 
 export function chatModeOptionsForProvider(provider: BrowserShellRuntimeProvider): ChatInputProviderOption[] {

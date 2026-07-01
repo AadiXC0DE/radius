@@ -71,6 +71,7 @@ export type {
   ChatInputAttachmentsFeature,
   ChatInputContextUsageFeature,
   ChatInputContextWindowState,
+  ChatInputEditorContent,
   ChatInputEditorFeature,
   ChatInputIntelligenceFeature,
   ChatInputIntelligenceOption,

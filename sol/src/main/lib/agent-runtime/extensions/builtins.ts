@@ -21,3 +21,9 @@ export function listBuiltinRuntimeManagedAgentModelCatalogs(
 ) {
   return builtinRuntimeManagedAgentExtensionRegistry.listModelCatalogs(input)
 }
+
+export function listBuiltinRuntimeManagedAgentRuntimeCatalogs(
+  input: AgentHarnessModelCatalogListInput = {},
+) {
+  return builtinRuntimeManagedAgentExtensionRegistry.listRuntimeCatalogs(input)
+}

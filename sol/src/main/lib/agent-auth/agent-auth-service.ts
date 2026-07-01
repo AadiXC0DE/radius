@@ -24,6 +24,8 @@ import {
 import { resetIdlePiSessions } from '@main/lib/pi/pi-runner'
 import { CODEX_BRIDGE_PROVIDER_ID } from '@shared/codex/codex-bridge-runtime'
 import { getUserCodexConfigStatus } from '@main/lib/codex/user-config'
+import { CURSOR_AGENT_PROVIDER_ID } from '@shared/cursor/cursor-agent-runtime'
+import { getUserCursorConfigStatus } from '@main/lib/cursor/user-config.ts'
 
 type AgentAuthResult = {
   ok: boolean
@@ -159,6 +161,24 @@ export async function getAgentAuthStatuses(): Promise<BrowserShellAgentAuthStatu
     }
   } catch (error) {
     statuses[CODEX_BRIDGE_PROVIDER_ID] = {
+      connected: false,
+      source: 'none',
+      credentialSource: 'none',
+      credentialType: 'none',
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
+
+  try {
+    const cursorConfigStatus = await getUserCursorConfigStatus()
+    statuses[CURSOR_AGENT_PROVIDER_ID] = {
+      connected: cursorConfigStatus.connected,
+      source: cursorConfigStatus.connected ? CURSOR_AGENT_PROVIDER_ID : 'none',
+      credentialSource: cursorConfigStatus.credentialSource,
+      credentialType: cursorConfigStatus.credentialType,
+    }
+  } catch (error) {
+    statuses[CURSOR_AGENT_PROVIDER_ID] = {
       connected: false,
       source: 'none',
       credentialSource: 'none',

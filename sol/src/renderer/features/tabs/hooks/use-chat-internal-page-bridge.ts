@@ -12,9 +12,11 @@ import {
 import { useAppearance } from '@renderer/shared/hooks/use-appearance'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { subscribeToNewtabReady } from '@renderer/features/tabs/internal-pages/newtab-events'
+import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
 import {
   installChatCommandBridge,
   postAppearanceStateToInternalPage,
+  refreshInstalledChatBridgeSnapshot,
   type ChatBridgeWebContents,
   type ChatCommandBridgeDeps,
   type InternalPageThemeWebContents,
@@ -119,6 +121,14 @@ export function useChatInternalPageBridge({
   const depsRef = useLatestRef(deps)
 
   const webContentsId = activeWebContents?.id ?? null
+  React.useEffect(() => {
+    debugHarnessSelection('chat-bridge:runtime-revision-refresh', {
+      webContentsId,
+      runtimeSelectionRevision: host.runtimeSelectionRevision,
+    })
+    refreshInstalledChatBridgeSnapshot(webContentsId)
+  }, [webContentsId, host.runtimeSelectionRevision])
+
   React.useEffect(() => {
     const wc = activeWebContents as ChatBridgeWebContents | null
     if (!wc) return

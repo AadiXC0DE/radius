@@ -1013,6 +1013,8 @@ export function getProviderLabel(provider: string | undefined): string | null {
       return 'Inference provider'
     case 'cerebras':
       return 'Cerebras'
+    case 'cursor':
+      return 'Cursor'
     default:
       return provider
   }

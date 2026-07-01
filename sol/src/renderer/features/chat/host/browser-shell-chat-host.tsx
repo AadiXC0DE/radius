@@ -8,7 +8,6 @@ import {
   type BrowserShellConversationScopeKind,
 } from '@shared/chat/conversation-scope'
 import {
-  getBrowserShellRuntimeCapabilities,
   type BrowserShellChatCapabilities,
 } from '@shared/chat/capabilities'
 import type { BrowserTabContext, ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
@@ -28,11 +27,14 @@ import {
 import {
   clampRuntimeIntelligenceLevelForRuntimeModel,
   clampRuntimeSpeedForRuntimeModel,
+  capabilitiesForRuntimeProvider,
+  credentialSourceForRuntimeModel,
   defaultModelForProvider,
   modelForDefaultPiInferenceProvider,
   normalizeBrowserShellRuntimeProvider,
   resolveBrowserShellRuntimeSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
+import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
 import type { PiInferenceProviderId } from '@shared/pi/inference-providers'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
@@ -291,6 +293,7 @@ export type BrowserShellChatHostState = ChatConversationsState & {
   pendingSeedImageAttachmentsByBrowserTabId: Record<number, ChatAttachment[]>
   browserTabs: BrowserShellHostBrowserTab[]
   runtimeByConversationId: RuntimeSelectionByConversationId
+  runtimeSelectionRevision: number
   /**
    * Current-tab attachment dismissals. A bare conversation id is the legacy
    * whole-group dismissal; `${conversationId}:tab:${tabId}` hides only one
@@ -502,6 +505,7 @@ function createInitialHostState(): BrowserShellChatHostState {
     pendingSeedImageAttachmentsByBrowserTabId: {},
     browserTabs: [],
     runtimeByConversationId: persisted.runtimeByConversationId ?? {},
+    runtimeSelectionRevision: 0,
     dismissedCurrentTabByConversationId: persisted.dismissedCurrentTabByConversationId ?? {},
     displayedCurrentTabByConversationId: persisted.displayedCurrentTabByConversationId ?? {},
     conversationFaviconStatusById: {},
@@ -573,6 +577,7 @@ function removePendingSeedMaps(prev: PendingSeedMaps, browserTabId: number): Pen
 const REDUCER_DEPS: ChatHostReducerDeps = {
   normalizeRuntimeProvider: normalizeBrowserShellRuntimeProvider,
   defaultModelForProvider,
+  credentialSourceForRuntimeModel,
   defaultIntelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   defaultSpeed: PI_CODEX_DEFAULT_SPEED,
   normalizeIntelligenceLevel: (level, model) => (
@@ -684,6 +689,14 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   const setRuntimeSelection = React.useCallback(
     (conversationId: string, patch: Partial<BrowserShellRuntimeSelection>) => {
+      const current = stateRef.current.runtimeByConversationId[conversationId] ?? null
+      debugHarnessSelection('chat-host:set-runtime-selection', {
+        conversationId,
+        previousProvider: current?.provider ?? null,
+        previousModel: current?.model ?? null,
+        previousRevision: current?.revision ?? null,
+        patch,
+      })
       dispatch({ kind: 'setRuntimeSelection', conversationId, patch })
     },
     [dispatch],
@@ -2180,7 +2193,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         browserViewContext,
         openBrowserTabs,
         browserUrl: currentBrowserTab?.url,
-        capabilities: getBrowserShellRuntimeCapabilities(runtime.provider),
+        capabilities: capabilitiesForRuntimeProvider(runtime.provider),
       }
     },
     [getRuntimeSelection],
@@ -2235,6 +2248,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       pendingSeedImageAttachmentsByBrowserTabId: state.pendingSeedImageAttachmentsByBrowserTabId,
       browserTabs: state.browserTabs,
       runtimeByConversationId: state.runtimeByConversationId,
+      runtimeSelectionRevision: state.runtimeSelectionRevision,
       dismissedCurrentTabByConversationId: state.dismissedCurrentTabByConversationId,
       displayedCurrentTabByConversationId: state.displayedCurrentTabByConversationId,
       conversationFaviconStatusById: state.conversationFaviconStatusById,
@@ -2275,6 +2289,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       state.pendingSeedMentionContextsByBrowserTabId,
       state.projectsById,
       state.runtimeByConversationId,
+      state.runtimeSelectionRevision,
       tabExtrasSnapshot,
     ],
   )
@@ -2417,7 +2432,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   React.useEffect(() => {
     if (
       !(window.browserShell.isAgentHarnessEnabled || (
-        import.meta.env.DEV &&
+        (import.meta.env as { DEV?: boolean }).DEV === true &&
         window.localStorage.getItem('browser-shell:chat-debug') === '1'
       ))
     ) {

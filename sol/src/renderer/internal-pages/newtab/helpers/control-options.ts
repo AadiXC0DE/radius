@@ -64,7 +64,7 @@ export function providerForAgent(_agent: DefaultChatAgent): BrowserShellRuntimeP
  * model routes to the Claude Code harness even from the newtab surface.
  */
 export function providerForRuntimeModelId(runtimeModelId?: string | null): BrowserShellRuntimeProvider {
-  return providerForRuntimeModel(runtimeModelId)
+  return providerForRuntimeModel(runtimeModelId) ?? NEWTAB_RUNTIME_PROVIDER
 }
 
 export function isPlanModeAvailableForAgent(agent: DefaultChatAgent): boolean {

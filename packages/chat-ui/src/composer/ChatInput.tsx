@@ -39,8 +39,10 @@ import type {
   ChatInputAttachmentsFeature,
   ChatInputAttachmentItem,
   ChatInputContextUsageFeature,
+  ChatInputEditorContent,
   ChatInputEditorFeature,
   ChatInputIntelligenceFeature,
+  ChatInputModelSelection,
   ChatInputModelsFeature,
   ChatInputPermissionsFeature,
   ChatInputProjectContextFeature,
@@ -58,7 +60,6 @@ type ChatInputProps = {
   placeholder?: string
   disabled?: boolean
   sendDisabled?: boolean
-  onSend?: () => void
   isStreaming?: boolean
   onStop?: () => void
   minimal?: boolean
@@ -550,7 +551,6 @@ export function ChatInput({
   placeholder = 'Plan, @ for context, / for skills, ...',
   disabled = false,
   sendDisabled = false,
-  onSend,
   isStreaming = false,
   onStop,
   minimal = false,
@@ -606,6 +606,7 @@ export function ChatInput({
       : '',
   )
   const [modelValue, setModelValue] = React.useState(modelFeatureValue)
+  const modelSelectionRef = React.useRef<ChatInputModelSelection | null>(null)
   const [intelligenceValue, setIntelligenceValue] = React.useState(
     intelligenceFeature
       ? intelligenceFeature.value ?? intelligenceFeature.defaultValue ?? intelligenceFeature.options[0]?.id ?? ''
@@ -639,6 +640,9 @@ export function ChatInput({
 
   React.useEffect(() => {
     if (!hasModelFeature) return
+    if (modelSelectionRef.current && modelSelectionRef.current.model !== modelFeatureValue) {
+      modelSelectionRef.current = null
+    }
     setModelValue(modelFeatureValue)
   }, [hasModelFeature, modelFeatureValue])
 
@@ -763,8 +767,15 @@ export function ChatInput({
 
   const handleModelChange = React.useCallback(
     (nextModel: string, selection?: Parameters<NonNullable<ChatInputModelsFeature['onChange']>>[1]) => {
+      const nextSelection: ChatInputModelSelection = {
+        model: nextModel,
+        ...(selection?.provider ? { provider: selection.provider } : {}),
+        ...(selection?.credentialSource ? { credentialSource: selection.credentialSource } : {}),
+        ...(selection?.groupId ? { groupId: selection.groupId } : {}),
+      }
+      modelSelectionRef.current = nextSelection
       setModelValue(nextModel)
-      modelFeature?.onChange?.(nextModel, selection)
+      modelFeature?.onChange?.(nextModel, nextSelection)
       editorRef.current?.commands.focus()
     },
     [modelFeature],
@@ -856,17 +867,22 @@ export function ChatInput({
       return
     }
 
-    if (editor?.onSendWithContent && editorRef.current) {
-      editor.onSendWithContent(getCurrentEditorContent())
-    } else {
-      onSend?.()
-    }
+    editor?.onSendWithContent?.(getCurrentEditorContent())
   }
 
-  const getCurrentEditorContent = () => ({
-    text: value,
-    html: editorRef.current?.getHTML() ?? '',
-  })
+  const getCurrentEditorContent = (): ChatInputEditorContent => {
+    const explicitSelection = modelSelectionRef.current
+    const visibleSelection = hasModelFeature && modelValue && modelValue !== modelFeatureValue
+      ? { model: modelValue }
+      : undefined
+    const modelSelection = explicitSelection ?? visibleSelection
+
+    return {
+      text: value,
+      html: editorRef.current?.getHTML() ?? '',
+      ...(modelSelection ? { modelSelection } : {}),
+    }
+  }
 
   const handleEditorKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'c' && event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && isStreaming && onStop) {
@@ -968,14 +984,7 @@ export function ChatInput({
       }
 
       event.preventDefault()
-      if (editor?.onSendWithContent && editorRef.current) {
-        editor.onSendWithContent({
-          text: value,
-          html: editorRef.current.getHTML(),
-        })
-      } else {
-        onSend?.()
-      }
+      editor?.onSendWithContent?.(getCurrentEditorContent())
       return true
     }
 

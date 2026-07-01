@@ -32,6 +32,7 @@ import {
   type BrowserShellChatTurnSteerResponse,
   type BrowserShellPermissionReplyPayload,
   type BrowserShellRuntimeProvider,
+  PI_RUNTIME_PROVIDER_ID,
 } from '@shared/chat/contracts'
 import {
   buildStoppedChatStatusNoticePayload,
@@ -40,6 +41,7 @@ import {
 import { parsePiRuntimeModelForDefaultProvider } from '@shared/pi/codex-models'
 import { CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, isCodexBridgeRuntimeModel } from '@shared/codex/codex-bridge-runtime'
 import { CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID, isClaudeCodeRuntimeModel } from '@shared/claude-code/claude-code-runtime'
+import { CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID } from '@shared/cursor/cursor-agent-runtime'
 
 import { resolveCwdForChat } from '@main/lib/chat/chat-cwd'
 import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
@@ -57,6 +59,7 @@ import {
 import { browserSessions } from '@main/features/browser-harness/session'
 import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
 import { getBuiltinRuntimeManagedAgentExtensionForProvider } from '@main/lib/agent-runtime/extensions/builtins.ts'
+import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
 import type {
   RuntimeAgentCanonicalEventInput,
   RuntimeManagedAgentExtension,
@@ -289,26 +292,45 @@ function harnessProviderForModel(model?: string | null): BrowserShellRuntimeProv
   return undefined
 }
 
-function activeTurnSourceForRequest(request: BrowserShellChatTurnStartRequest): BrowserShellRuntimeProvider {
-  const provider = request.context.runtime.provider
+function activeTurnSourceForRequest(request: BrowserShellChatTurnStartRequest): BrowserShellRuntimeProvider | null {
+  const declaredProvider = request.context.runtime.provider
   const model = request.context.runtime.model?.trim() || request.request.model?.trim()
-
   // Backstop: reconcile the declared provider against the selected model so a
   // stale/mismatched provider can never route a turn to the wrong harness.
   const modelProvider = harnessProviderForModel(model)
-  if (modelProvider && modelProvider !== provider) {
-    return modelProvider
+  const provider = modelProvider && modelProvider !== declaredProvider ? modelProvider : declaredProvider
+  if (provider === PI_RUNTIME_PROVIDER_ID) {
+    debugHarnessRuntime('chat-turn-service:resolve-source', {
+      requestId: request.requestId,
+      conversationId: request.conversationId,
+      provider,
+      declaredProvider,
+      model: request.context.runtime.model,
+      source: provider,
+      extensionFound: false,
+    })
+    return provider
   }
-
-  // Any provider backed by a runtime-managed harness extension (codex-bridge,
-  // claude-code, ...) runs through that extension; everything else is Pi.
-  return provider && getBuiltinRuntimeManagedAgentExtensionForProvider(provider) ? provider : 'pi'
+  const extension = getBuiltinRuntimeManagedAgentExtensionForProvider(provider)
+  debugHarnessRuntime('chat-turn-service:resolve-source', {
+    requestId: request.requestId,
+    conversationId: request.conversationId,
+    provider,
+    declaredProvider,
+    model: request.context.runtime.model,
+    source: extension ? provider : null,
+    extensionFound: Boolean(extension),
+    extensionId: extension?.id ?? null,
+  })
+  return extension ? provider : null
 }
 
 function runIdPrefixForSource(source: BrowserShellRuntimeProvider): string {
   if (source === 'codex-bridge') return 'codex-run'
   if (source === 'claude-code') return 'claude-run'
-  return 'pi-run'
+  if (source === 'cursor') return 'cursor-run'
+  if (source === PI_RUNTIME_PROVIDER_ID) return 'pi-run'
+  return `${source.replace(/[^a-z0-9-]+/gi, '-').replace(/^-+|-+$/g, '') || 'runtime'}-run`
 }
 
 function modelIdForRequest(request: BrowserShellChatTurnStartRequest, source: BrowserShellRuntimeProvider): string {
@@ -317,6 +339,12 @@ function modelIdForRequest(request: BrowserShellChatTurnStartRequest, source: Br
   }
   if (source === 'claude-code') {
     return request.context.runtime.model?.trim() || request.request.model?.trim() || CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID
+  }
+  if (source === 'cursor') {
+    return request.context.runtime.model?.trim() || request.request.model?.trim() || CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID
+  }
+  if (source !== PI_RUNTIME_PROVIDER_ID) {
+    return request.context.runtime.model?.trim() || request.request.model?.trim() || source
   }
   const selectedModel = parsePiRuntimeModelForDefaultProvider(
     request.context.runtime.model?.trim() || request.request.model?.trim(),
@@ -331,6 +359,7 @@ function abortActiveRuntimeRun(active: ActiveTurn): void {
     void extension.turn.abort({ requestId: active.requestId })
     return
   }
+  if (active.source !== PI_RUNTIME_PROVIDER_ID) return
   abortPiRun(active.requestId)
 }
 
@@ -349,24 +378,50 @@ export class ChatTurnService {
   ): Promise<BrowserShellChatTurnStartResponse> {
     logChatSendDebug('chat-turn-service:start-turn-received', summarizeStartRequest(request))
     const cwd = resolveRuntimeCwd(request)
-    const existingActive = this.findActiveTurnForRequest(request, cwd)
+    const source = activeTurnSourceForRequest(request)
+    if (!source) {
+      const provider = request.context.runtime.provider
+      warnChatSendDebug('chat-turn-service:start-turn-unsupported-runtime', {
+        requestId: request.requestId,
+        conversationId: request.conversationId,
+        provider,
+        model: request.context.runtime.model,
+      })
+      warnHarnessRuntime('chat-turn-service:start-turn-unsupported-runtime', {
+        requestId: request.requestId,
+        conversationId: request.conversationId,
+        provider,
+        model: request.context.runtime.model,
+      })
+      return {
+        ok: false,
+        requestId: request.requestId,
+        error: `unsupported-runtime: Harness unavailable for provider "${provider}".`,
+      }
+    }
+    const modelId = modelIdForRequest(request, source)
+    const existingActive = this.findActiveTurnForRequest(request, cwd, source, modelId)
     if (existingActive) {
       if (request.request.restartPolicy === 'replace-active') {
         this.cancelActiveTurnForReplacement(existingActive, request.requestId)
       } else {
-	        logChatSendDebug('chat-turn-service:start-turn-existing-active', {
-	          requestId: request.requestId,
-	          existingRequestId: existingActive.requestId,
-	          turnId: existingActive.turnId,
-	          phase: existingActive.phase,
-	          cwd,
-	        })
+        logChatSendDebug('chat-turn-service:start-turn-existing-active', {
+          requestId: request.requestId,
+          existingRequestId: existingActive.requestId,
+          turnId: existingActive.turnId,
+          phase: existingActive.phase,
+          cwd,
+          existingSource: existingActive.source,
+          existingModelId: existingActive.modelId,
+          requestedSource: source,
+          requestedModelId: modelId,
+          requestedProvider: request.context.runtime.provider,
+          requestedModel: request.context.runtime.model,
+        })
         return await this.steerActiveTurnFromStartRequest(existingActive, request)
       }
     }
 
-    const source = activeTurnSourceForRequest(request)
-    const modelId = modelIdForRequest(request, source)
     const turnId = `turn-${randomUUID()}`
     const runId = `${runIdPrefixForSource(source)}-${randomUUID()}`
     const now = Date.now()
@@ -423,6 +478,9 @@ export class ChatTurnService {
       conversationId: request.conversationId,
       cwd,
       modelId,
+      source,
+      requestedProvider: request.context.runtime.provider,
+      requestedModel: request.context.runtime.model,
       webContentsId: webContents.id,
     })
     registerBrowserHarnessCursorTurn(controlLease, webContents)
@@ -658,6 +716,8 @@ export class ChatTurnService {
         message: steeredMessage,
         images: normalizedImages.images,
       })
+    } else if (active.source !== PI_RUNTIME_PROVIDER_ID) {
+      return { ok: false, error: `unsupported-runtime: Harness unavailable for provider "${active.source}".` }
     } else {
       steerPiRun(active.requestId, steeredMessage, normalizedImages.images)
     }
@@ -702,6 +762,14 @@ export class ChatTurnService {
     const extension = getBuiltinRuntimeManagedAgentExtensionForProvider(active.source)
     if (extension) {
       await this.runRuntimeExtensionTurn(active, request, cwd, extension)
+      return
+    }
+    if (active.source !== PI_RUNTIME_PROVIDER_ID) {
+      this.endTurn(active, {
+        ok: false,
+        reason: 'unsupported-runtime',
+        message: `Harness unavailable for provider "${active.source}".`,
+      })
       return
     }
     await this.runPiTurn(active, request, cwd)
@@ -849,12 +917,32 @@ export class ChatTurnService {
     })
   }
 
-  private findActiveTurnForRequest(request: BrowserShellChatTurnStartRequest, cwd: string): ActiveTurn | null {
+  private findActiveTurnForRequest(
+    request: BrowserShellChatTurnStartRequest,
+    cwd: string,
+    requestedSource: BrowserShellRuntimeProvider,
+    requestedModelId: string,
+  ): ActiveTurn | null {
     for (const active of this.activeByTurnId.values()) {
       if (!isTurnSteerable(active)) continue
       if (active.conversationId !== request.conversationId) continue
       if (active.cwd !== cwd) continue
       if (active.request.context.identity.sessionId !== request.context.identity.sessionId) continue
+      if (active.source !== requestedSource || active.modelId !== requestedModelId) {
+        logChatSendDebug('chat-turn-service:skip-active-runtime-mismatch', {
+          requestId: request.requestId,
+          existingRequestId: active.requestId,
+          turnId: active.turnId,
+          cwd,
+          existingSource: active.source,
+          existingModelId: active.modelId,
+          requestedSource,
+          requestedModelId,
+          requestedProvider: request.context.runtime.provider,
+          requestedModel: request.context.runtime.model,
+        })
+        continue
+      }
       return active
     }
     return null

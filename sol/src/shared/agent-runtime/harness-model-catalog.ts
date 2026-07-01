@@ -1,4 +1,8 @@
-import type { BrowserShellRuntimeProvider } from '../chat/contracts.ts'
+import type {
+  BrowserShellChatMode,
+  BrowserShellRuntimeProvider,
+} from '../chat/contracts.ts'
+import type { BrowserShellChatCapabilities } from '../chat/capabilities.ts'
 
 export type AgentHarnessRuntimeModelOption = {
   id: string
@@ -12,11 +16,30 @@ export type AgentHarnessRuntimeModelOption = {
   disabled?: boolean
 }
 
-export type AgentHarnessRuntimeProviderModelCatalog = {
+export type AgentHarnessRuntimeComposerControls = {
+  intelligence?: boolean
+  speed?: boolean
+}
+
+export type AgentHarnessRuntimeChatCapabilities = Partial<BrowserShellChatCapabilities>
+
+export type AgentHarnessRuntimeProviderRuntimeCatalog = {
   provider: BrowserShellRuntimeProvider
+  harnessId?: string
+  label: string
+  shortLabel: string
   defaultModel: string
+  chatModes?: readonly BrowserShellChatMode[]
+  composerControls?: AgentHarnessRuntimeComposerControls
+  capabilities?: AgentHarnessRuntimeChatCapabilities
   models: readonly AgentHarnessRuntimeModelOption[]
 }
+
+export type AgentHarnessRuntimeProviderModelCatalog = AgentHarnessRuntimeProviderRuntimeCatalog
+
+export type AgentHarnessRuntimeCatalogsByProvider = Partial<
+  Record<BrowserShellRuntimeProvider, AgentHarnessRuntimeProviderRuntimeCatalog>
+>
 
 export type AgentHarnessModelCatalogsByProvider = Partial<
   Record<BrowserShellRuntimeProvider, AgentHarnessRuntimeProviderModelCatalog>
@@ -44,6 +67,35 @@ function optionalStringArray(value: unknown): readonly string[] | undefined {
     .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
     .map((entry) => entry.trim())
   return entries.length > 0 ? entries : undefined
+}
+
+function normalizeChatModes(value: unknown): readonly BrowserShellChatMode[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const entries = value.filter((entry): entry is BrowserShellChatMode =>
+    entry === 'agent' || entry === 'plan',
+  )
+  return entries.length > 0 ? [...new Set(entries)] : undefined
+}
+
+function normalizeComposerControls(value: unknown): AgentHarnessRuntimeComposerControls | undefined {
+  if (!isRecord(value)) return undefined
+  const intelligence = optionalBoolean(value.intelligence)
+  const speed = optionalBoolean(value.speed)
+  if (intelligence === undefined && speed === undefined) return undefined
+  return {
+    ...(intelligence !== undefined ? { intelligence } : {}),
+    ...(speed !== undefined ? { speed } : {}),
+  }
+}
+
+function normalizeCapabilities(value: unknown): AgentHarnessRuntimeChatCapabilities | undefined {
+  if (!isRecord(value)) return undefined
+  const capabilities: AgentHarnessRuntimeChatCapabilities = {}
+  for (const key of ['images', 'attachments', 'pdfs', 'mcp', 'skills', 'checkpoints'] as const) {
+    const normalized = optionalBoolean(value[key])
+    if (normalized !== undefined) capabilities[key] = normalized
+  }
+  return Object.keys(capabilities).length > 0 ? capabilities : undefined
 }
 
 function normalizeModelOption(value: unknown): AgentHarnessRuntimeModelOption | null {
@@ -75,12 +127,18 @@ function normalizeModelOption(value: unknown): AgentHarnessRuntimeModelOption | 
 function normalizeCatalog(
   key: string,
   value: unknown,
-): AgentHarnessRuntimeProviderModelCatalog | null {
+): AgentHarnessRuntimeProviderRuntimeCatalog | null {
   if (!isRecord(value)) return null
   const provider = optionalString(value.provider) ?? key
+  const harnessId = optionalString(value.harnessId)
+  const label = optionalString(value.label) ?? provider
+  const shortLabel = optionalString(value.shortLabel) ?? label
   const defaultModel = optionalString(value.defaultModel)
   const rawModels = value.models
   if (!defaultModel || !Array.isArray(rawModels)) return null
+  const composerControls = normalizeComposerControls(value.composerControls)
+  const chatModes = normalizeChatModes(value.chatModes)
+  const capabilities = normalizeCapabilities(value.capabilities)
   const models = rawModels
     .map(normalizeModelOption)
     .filter((model): model is AgentHarnessRuntimeModelOption => Boolean(model))
@@ -88,16 +146,22 @@ function normalizeCatalog(
 
   return {
     provider: provider as BrowserShellRuntimeProvider,
+    ...(harnessId ? { harnessId } : {}),
+    label,
+    shortLabel,
     defaultModel,
+    ...(chatModes ? { chatModes } : {}),
+    ...(composerControls ? { composerControls } : {}),
+    ...(capabilities ? { capabilities } : {}),
     models,
   }
 }
 
-export function normalizeAgentHarnessModelCatalogs(
+export function normalizeAgentHarnessRuntimeCatalogs(
   value: unknown,
-): AgentHarnessModelCatalogsByProvider {
+): AgentHarnessRuntimeCatalogsByProvider {
   if (!isRecord(value)) return {}
-  const catalogs: AgentHarnessModelCatalogsByProvider = {}
+  const catalogs: AgentHarnessRuntimeCatalogsByProvider = {}
   for (const [key, rawCatalog] of Object.entries(value)) {
     const catalog = normalizeCatalog(key, rawCatalog)
     if (catalog) catalogs[catalog.provider] = catalog
@@ -105,8 +169,32 @@ export function normalizeAgentHarnessModelCatalogs(
   return catalogs
 }
 
+export function agentHarnessModelCatalogsFromRuntimeCatalogs(
+  catalogs: AgentHarnessRuntimeCatalogsByProvider,
+): AgentHarnessModelCatalogsByProvider {
+  return { ...catalogs }
+}
+
+export function normalizeAgentHarnessModelCatalogs(
+  value: unknown,
+): AgentHarnessModelCatalogsByProvider {
+  return agentHarnessModelCatalogsFromRuntimeCatalogs(
+    normalizeAgentHarnessRuntimeCatalogs(value),
+  )
+}
+
+export function agentHarnessRuntimeCatalogsFromSettingsPreferences(
+  preferences: Record<string, unknown> | null | undefined,
+): AgentHarnessRuntimeCatalogsByProvider {
+  const runtimeCatalogs = normalizeAgentHarnessRuntimeCatalogs(preferences?.agentHarnessRuntimeCatalogs)
+  if (Object.keys(runtimeCatalogs).length > 0) return runtimeCatalogs
+  return normalizeAgentHarnessRuntimeCatalogs(preferences?.agentHarnessModelCatalogs)
+}
+
 export function agentHarnessModelCatalogsFromSettingsPreferences(
   preferences: Record<string, unknown> | null | undefined,
 ): AgentHarnessModelCatalogsByProvider {
-  return normalizeAgentHarnessModelCatalogs(preferences?.agentHarnessModelCatalogs)
+  return agentHarnessModelCatalogsFromRuntimeCatalogs(
+    agentHarnessRuntimeCatalogsFromSettingsPreferences(preferences),
+  )
 }

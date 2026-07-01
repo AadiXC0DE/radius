@@ -55,6 +55,7 @@ import {
 } from '@main/lib/pi/pi-auth'
 import { getUserCodexConfigStatus } from '@main/lib/codex/user-config'
 import { getUserClaudeCodeConfigStatus } from '@main/lib/claude-code/user-config'
+import { getUserCursorConfigStatus } from '@main/lib/cursor/user-config.ts'
 import type {
   BrowserShellAgentCredentialSource,
   BrowserShellAgentCredentialType,
@@ -336,11 +337,13 @@ type ProviderConfigTarget = Exclude<
   NonNullable<AgentHarnessSettingsSetupLane['configTarget']>,
   'codex-config-file' | 'codex-auth-file' | 'codex-home'
   | 'claude-code-settings-file' | 'claude-code-auth-file' | 'claude-code-home'
+  | 'cursor-api-key'
 >
 
 interface NativeHarnessConfigAuth {
   codex: ProviderAuthSnapshot
   claudeCode: ProviderAuthSnapshot
+  cursor: ProviderAuthSnapshot
 }
 
 type NativeSettingsBuiltinChatAgentSnapshot = NativeSettingsChatAgentSnapshot & {
@@ -486,6 +489,9 @@ function authForHarnessSetupLane(
     }
     return nativeAuth
   }
+  if (isCursorConfigTarget(lane.configTarget)) {
+    return nativeConfigAuth.cursor
+  }
   if (!lane.piProvider) return DISCONNECTED_PROVIDER_AUTH
   const provider = getPiInferenceProviderDefinition(lane.piProvider)
   const credentialType = credentialTypeForSetupLane(lane, provider)
@@ -503,6 +509,7 @@ function configLabelForTarget(target: AgentHarnessSettingsSetupLane['configTarge
   if (target === 'claude-code-settings-file') return 'Open settings.json'
   if (target === 'claude-code-auth-file') return 'Open credentials'
   if (target === 'claude-code-home') return 'Open ~/.claude'
+  if (target === 'cursor-api-key') return 'Cursor API key'
   if (target === 'models-file') return 'Open models.json'
   if (target === 'agent-directory') return 'Open Harnesses'
   return 'Open Auth File'
@@ -522,10 +529,16 @@ function isClaudeCodeConfigTarget(
     || target === 'claude-code-home'
 }
 
+function isCursorConfigTarget(
+  target: AgentHarnessSettingsSetupLane['configTarget'] | undefined,
+): target is 'cursor-api-key' {
+  return target === 'cursor-api-key'
+}
+
 function isNativeHarnessConfigTarget(
   target: AgentHarnessSettingsSetupLane['configTarget'] | undefined,
 ): boolean {
-  return isCodexConfigTarget(target) || isClaudeCodeConfigTarget(target)
+  return isCodexConfigTarget(target) || isClaudeCodeConfigTarget(target) || isCursorConfigTarget(target)
 }
 
 function codexConfigActionForTarget(
@@ -550,6 +563,7 @@ function configActionForTarget(
 ): NativeSettingsAction {
   if (isCodexConfigTarget(target)) return codexConfigActionForTarget(target)
   if (isClaudeCodeConfigTarget(target)) return claudeCodeConfigActionForTarget(target)
+  if (isCursorConfigTarget(target)) return { type: 'noop', reason: 'Cursor API key is edited inline.' }
   return {
     type: 'open-provider-config',
     target,
@@ -573,6 +587,9 @@ function setupLanePrimaryAction(
   lane: AgentHarnessSettingsSetupLane,
   auth: ProviderAuthSnapshot,
 ): NativeSettingsAction {
+  if (isCursorConfigTarget(lane.configTarget)) {
+    return { type: 'noop', reason: 'Cursor API key is edited inline.' }
+  }
   if (lane.configTarget === 'codex-config-file') {
     return { type: 'run-codex-login' }
   }
@@ -620,6 +637,14 @@ function setupLanePrimaryButton(
   NativeSettingsChatSetupLaneSnapshot,
   'buttonLabel' | 'buttonAccessoryLabel' | 'buttonStyle' | 'buttonEnabled' | 'menuActionLabel' | 'buttonAccessoryActionPayload'
 > {
+  if (isCursorConfigTarget(lane.configTarget)) {
+    return {
+      buttonLabel: auth.connected ? 'Configured' : 'Configure',
+      buttonStyle: 'secondary',
+      buttonEnabled: false,
+      menuActionLabel: auth.connected ? 'Configured' : 'Configure',
+    }
+  }
   if (isCodexConfigTarget(lane.configTarget)) {
     if (lane.configTarget === 'codex-config-file') {
       return {
@@ -766,6 +791,14 @@ function setupLaneApiKeyEditor(
       apiKeySaveActionPayload: { type: 'save-claude-code-api-key' },
     }
   }
+  if (lane.configTarget === 'cursor-api-key' && credentialType === 'api-key') {
+    return {
+      apiKeyEditable: true,
+      apiKeyPlaceholder: 'Cursor API key',
+      apiKeySaveButtonLabel: 'Save',
+      apiKeySaveActionPayload: { type: 'save-cursor-api-key' },
+    }
+  }
   if (!provider || credentialType !== 'api-key') return {}
   if (configTargetForSetupLane(lane, provider, auth) !== 'auth-file') return {}
   return {
@@ -788,7 +821,7 @@ function setupLaneDetailRows(
   lane: AgentHarnessSettingsSetupLane,
   auth: ProviderAuthSnapshot,
 ): NativeSettingsChatSetupLaneSnapshot['detailRows'] {
-  if (!isCodexConfigTarget(lane.configTarget) && !isClaudeCodeConfigTarget(lane.configTarget)) return undefined
+  if (!isNativeHarnessConfigTarget(lane.configTarget)) return undefined
   return [
     { label: 'Provider', value: auth.providerLabel ?? 'Not configured' },
     { label: 'Auth', value: authLabelForSetupLane(auth) },
@@ -799,6 +832,9 @@ function setupLaneDisconnectAction(
   lane: AgentHarnessSettingsSetupLane,
   auth: ProviderAuthSnapshot,
 ): NativeSettingsAction | undefined {
+  if (lane.configTarget === 'cursor-api-key' && auth.connected && auth.credentialSource === 'secure-store') {
+    return { type: 'clear-cursor-api-key' }
+  }
   if (!lane.piProvider) return undefined
   const provider = getPiInferenceProviderDefinition(lane.piProvider)
   const credentialType = credentialTypeForSetupLane(lane, provider)
@@ -1050,9 +1086,19 @@ export async function buildNativeSettingsSnapshot(
     providerLabel: claudeCodeConfigStatus.providerLabel,
     authLabel: claudeCodeConfigStatus.authLabel,
   }
+  const cursorConfigStatus = await getUserCursorConfigStatus()
+  const cursorConfigAuth: ProviderAuthSnapshot = {
+    connected: cursorConfigStatus.connected,
+    credentialSource: cursorConfigStatus.credentialSource,
+    credentialType: cursorConfigStatus.credentialType,
+    description: cursorConfigStatus.description,
+    providerLabel: cursorConfigStatus.providerLabel,
+    authLabel: cursorConfigStatus.authLabel,
+  }
   const nativeConfigAuth: NativeHarnessConfigAuth = {
     codex: codexConfigAuth,
     claudeCode: claudeCodeConfigAuth,
+    cursor: cursorConfigAuth,
   }
 
   const nativePanesBySection = new Map(

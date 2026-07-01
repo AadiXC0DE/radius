@@ -4,9 +4,8 @@ import {
   defaultModelForProvider,
   isEnabledRuntimeProvider,
   isModelForProvider,
-  isRuntimeProvider,
-  normalizeBrowserShellRuntimeProvider,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
+import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
 
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-context'
 import type { useBrowserShellChatHost } from '../browser-shell-chat-host'
@@ -14,37 +13,44 @@ import type { useBrowserShellChatHost } from '../browser-shell-chat-host'
 type Host = ReturnType<typeof useBrowserShellChatHost>
 
 /**
- * Normalize an unknown runtime provider for the active conversation
- * back to the visible default agent runtime.
+ * Keep the active conversation's runtime/model coherent for the selected
+ * provider without overwriting unavailable third-party providers.
  *
- * Older persisted state can carry provider ids that the current build
- * no longer ships (e.g. removed providers); without this guard the
- * model picker would render with a missing selection and the
- * model dropdown would be empty.
+ * Older persisted state can carry model ids that are not present in the
+ * selected provider catalog anymore. Those get repaired to the provider's
+ * catalog default; missing providers stay visible as unavailable so users
+ * can recover by explicitly selecting an installed harness.
  */
 export function useEnsureRuntimeProvider(
   activeConversation: ActiveConversationIdentity,
   host: Host,
 ): void {
   const conversationId = activeConversation.conversation.id
-  const runtime = host.activeChatContext?.runtime ?? null
+  const runtime = host.getRuntimeSelection(conversationId)
   const provider = runtime?.provider ?? null
   const model = runtime?.model ?? null
 
   React.useEffect(() => {
     if (!provider) return
-    if (!isRuntimeProvider(provider) || !isEnabledRuntimeProvider(provider)) {
-      const nextProvider = normalizeBrowserShellRuntimeProvider(provider)
-      host.setRuntimeSelection(conversationId, {
-        provider: nextProvider,
-        model: defaultModelForProvider(nextProvider),
+    if (!isEnabledRuntimeProvider(provider)) {
+      debugHarnessSelection('ensure-runtime-provider:preserve-unavailable', {
+        conversationId,
+        provider,
+        model,
       })
       return
     }
     if (isModelForProvider(provider, model)) return
+    const nextModel = defaultModelForProvider(provider)
+    debugHarnessSelection('ensure-runtime-provider:repair-model', {
+      conversationId,
+      provider,
+      previousModel: model,
+      nextModel,
+    })
     host.setRuntimeSelection(conversationId, {
       provider,
-      model: defaultModelForProvider(provider),
+      model: nextModel,
     })
   }, [conversationId, host, model, provider])
 }

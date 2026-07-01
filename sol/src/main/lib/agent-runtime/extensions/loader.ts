@@ -18,11 +18,6 @@ import type {
   RuntimeManagedAgentRawAdapter,
 } from './types.ts'
 
-const KNOWN_RUNTIME_PROVIDERS = new Set<BrowserShellRuntimeProvider>([
-  'pi',
-  'codex-bridge',
-  'claude-code',
-])
 export const AGENT_HARNESS_DEV_MODE_ENV = 'SOL_AGENT_HARNESS_DEV_MODE'
 export const AGENT_HARNESS_EXTENSION_DIRS_ENV = 'SOL_AGENT_HARNESS_EXTENSION_DIRS'
 
@@ -90,10 +85,11 @@ function readOptionalBinaries(
 }
 
 function readRuntimeProvider(value: string, sourceLabel: string): BrowserShellRuntimeProvider {
-  if (!KNOWN_RUNTIME_PROVIDERS.has(value as BrowserShellRuntimeProvider)) {
-    throw new Error(`Invalid agent harness manifest ${sourceLabel}: unknown runtime provider ${value}.`)
+  const trimmed = value.trim()
+  if (!trimmed) {
+    throw new Error(`Invalid agent harness manifest ${sourceLabel}: runtime provider must be non-empty.`)
   }
-  return value as BrowserShellRuntimeProvider
+  return trimmed as BrowserShellRuntimeProvider
 }
 
 export function parseAgentHarnessManifest(yamlText: string, sourceLabel = 'inline'): AgentHarnessManifest {

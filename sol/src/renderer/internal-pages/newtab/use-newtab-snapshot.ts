@@ -44,6 +44,7 @@ const EMPTY_GLOBAL: NewtabGlobalSnapshot = {
   defaultChatAgent: 'Pi',
   defaultInferenceProvider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
   piRuntimeModelOverrides: {},
+  agentHarnessRuntimeCatalogs: {},
   agentHarnessModelCatalogs: {},
 }
 
@@ -80,6 +81,7 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
     if (!detail) return
     applyRuntimeProviderModelsFromSettingsPreferences({
       piRuntimeModelOverrides: detail.piRuntimeModelOverrides,
+      agentHarnessRuntimeCatalogs: detail.agentHarnessRuntimeCatalogs,
       agentHarnessModelCatalogs: detail.agentHarnessModelCatalogs,
     })
     setGlobalState({ ...EMPTY_GLOBAL, ...detail })

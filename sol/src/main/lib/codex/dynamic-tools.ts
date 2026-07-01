@@ -1,10 +1,9 @@
-import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
-import { browserHarnessToolResult, toolText } from '@main/lib/pi/runtime-extension/browser-harness/redaction.ts'
 import {
-  createBrowserHarnessToolDefinitions,
-  createFigmaBrowserToolDefinitions,
-} from '@main/lib/pi/runtime-extension/tools/browser-tool-factory.ts'
-import type { ToolDefinition, ToolResult, ToolResultContent } from '@main/lib/pi/runtime-extension/types.ts'
+  createSolBrowserToolDefinitions,
+  imageUrlFromToolContent,
+  textFromToolResult,
+} from '@main/lib/agent-runtime/browser-dynamic-tools.ts'
+import type { ToolDefinition, ToolResult } from '@main/lib/pi/runtime-extension/types.ts'
 
 export interface CodexDynamicToolSpec {
   type: 'function'
@@ -30,30 +29,7 @@ export interface CodexDynamicToolCallResponse {
   success: boolean
 }
 
-function executeBrowserHarnessToolWithContext(
-  context: SolAgentHostBrowserHarnessContext,
-): (method: string, params: Record<string, unknown> | undefined) => Promise<ToolResult> {
-  return async (method, params) => {
-    const { browserHarnessService } = await import('@main/features/browser-harness/rpc/browser-harness-service.ts')
-    return browserHarnessToolResult(await browserHarnessService.handleRpc({
-      method,
-      params: {
-        input: params || {},
-        context,
-      },
-    }))
-  }
-}
-
-export function createCodexBrowserToolDefinitions(
-  context: SolAgentHostBrowserHarnessContext,
-): ToolDefinition[] {
-  const executor = executeBrowserHarnessToolWithContext(context)
-  return [
-    ...createBrowserHarnessToolDefinitions(executor),
-    ...createFigmaBrowserToolDefinitions(executor),
-  ]
-}
+export const createCodexBrowserToolDefinitions = createSolBrowserToolDefinitions
 
 export function codexDynamicToolsFromDefinitions(
   definitions: readonly ToolDefinition[],
@@ -69,20 +45,6 @@ export function codexDynamicToolsFromDefinitions(
   }))
 }
 
-function imageUrlFromToolContent(content: ToolResultContent): string | null {
-  if (
-    content.type !== 'image' ||
-    typeof content.mimeType !== 'string' ||
-    typeof content.data !== 'string' ||
-    !content.mimeType.startsWith('image/') ||
-    !content.data.trim()
-  ) {
-    return null
-  }
-  if (/^data:/i.test(content.data)) return content.data
-  return `data:${content.mimeType};base64,${content.data}`
-}
-
 function codexContentItemsFromToolResult(result: ToolResult): CodexDynamicToolCallResponse['contentItems'] {
   const items: CodexDynamicToolCallResponse['contentItems'] = []
   for (const content of result.content ?? []) {
@@ -94,7 +56,7 @@ function codexContentItemsFromToolResult(result: ToolResult): CodexDynamicToolCa
     if (imageUrl) items.push({ type: 'inputImage', imageUrl })
   }
   if (items.length === 0) {
-    items.push({ type: 'inputText', text: toolText(result.details ?? result) })
+    items.push({ type: 'inputText', text: textFromToolResult(result) })
   }
   return items
 }

@@ -829,7 +829,8 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
     if (showsApiKeyEditorBelowCard) {
       CGFloat fieldY = y + 8.0;
       CGFloat saveButtonWidth = apiKeySaveButtonLabel.length > 8 ? 88.0 : 70.0;
-      NSSecureTextField* apiKeyField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(0.0, fieldY, width, 28.0)];
+      NSRect apiKeyFieldFrame = NSInsetRect(NSMakeRect(0.0, fieldY, width, 28.0), 3.0, 0.0);
+      NSSecureTextField* apiKeyField = [[NSSecureTextField alloc] initWithFrame:apiKeyFieldFrame];
       apiKeyField.placeholderString = apiKeyPlaceholder;
       apiKeyField.font = [NSFont systemFontOfSize:13];
       apiKeyField.controlSize = NSControlSizeRegular;

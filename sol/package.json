@@ -64,6 +64,7 @@
     "@contextcompany/api": "^1.0.2",
     "@contextcompany/custom": "^1.0.1",
     "@contextcompany/pi": "^1.1.1",
+    "@cursor/sdk": "1.0.22",
     "@devicon/react": "^0.0.3",
     "@earendil-works/pi-ai": "0.79.1",
     "@earendil-works/pi-coding-agent": "0.79.1",

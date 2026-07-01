@@ -18,6 +18,7 @@ import {
   cancelAgentAuth,
   connectAgentAuth,
   disconnectAgentAuth,
+  emitAgentAuthChanged,
   type AgentAuthConnectOptions,
 } from '@main/lib/agent-auth/agent-auth-service'
 import {
@@ -57,6 +58,12 @@ import {
   getUserCodexConfigPath,
   saveUserCodexApiKey,
 } from '@main/lib/codex/user-config'
+import {
+  clearUserCursorApiKey,
+  fetchCursorAgentModelCatalog,
+  saveUserCursorApiKey,
+} from '@main/lib/cursor/user-config.ts'
+import { CURSOR_AGENT_PROVIDER_ID } from '@shared/cursor/cursor-agent-runtime'
 import { resolveBundledCodexPath } from '@main/lib/codex/binary'
 import {
   ensureUserClaudeCodeHome,
@@ -453,8 +460,36 @@ function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): b
 }
 
 function redactNativeSettingsActionForLog(action: NativeSettingsAction): NativeSettingsAction {
-  if (action.type !== 'save-agent-api-key' && action.type !== 'save-codex-api-key') return action
+  if (
+    action.type !== 'save-agent-api-key' &&
+    action.type !== 'save-codex-api-key' &&
+    action.type !== 'save-cursor-api-key'
+  ) {
+    return action
+  }
   return { ...action, apiKey: '[redacted]' }
+}
+
+async function refreshCursorAgentModelCatalog(apiKey: string): Promise<void> {
+  try {
+    const catalog = await fetchCursorAgentModelCatalog(apiKey)
+    updateNativeSettingsPreferences({
+      agentHarnessModelCatalogs: {
+        ...getNativeSettingsPreferences().agentHarnessModelCatalogs,
+        [CURSOR_AGENT_PROVIDER_ID]: catalog,
+      },
+    })
+    broadcastSettingsPreferences()
+  } catch (error) {
+    console.warn('[settings-router] failed to refresh Cursor model catalog:', error instanceof Error ? error.message : String(error))
+  }
+}
+
+function clearCachedCursorAgentModelCatalog(): void {
+  const catalogs = { ...getNativeSettingsPreferences().agentHarnessModelCatalogs }
+  delete catalogs[CURSOR_AGENT_PROVIDER_ID]
+  updateNativeSettingsPreferences({ agentHarnessModelCatalogs: catalogs })
+  broadcastSettingsPreferences()
 }
 
 async function runQuietSettingsUpdate(action: () => Promise<unknown>): Promise<void> {
@@ -694,6 +729,20 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     }
     case 'save-codex-api-key': {
       await saveUserCodexApiKey(action.apiKey)
+      scheduleMacPresenterRefresh()
+      return
+    }
+    case 'save-cursor-api-key': {
+      await saveUserCursorApiKey(action.apiKey)
+      await refreshCursorAgentModelCatalog(action.apiKey.trim())
+      emitAgentAuthChanged()
+      scheduleMacPresenterRefresh()
+      return
+    }
+    case 'clear-cursor-api-key': {
+      await clearUserCursorApiKey()
+      clearCachedCursorAgentModelCatalog()
+      emitAgentAuthChanged()
       scheduleMacPresenterRefresh()
       return
     }

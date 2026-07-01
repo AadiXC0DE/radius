@@ -133,6 +133,7 @@ type NewtabSnapshotHandlers = {
 function readNewtabModelCatalog(
   provider: NewtabGlobalSnapshot['defaultInferenceProvider'],
   _overridesIdentity: NewtabGlobalSnapshot['piRuntimeModelOverrides'],
+  _agentHarnessRuntimeCatalogIdentity: NewtabGlobalSnapshot['agentHarnessRuntimeCatalogs'],
   _agentHarnessCatalogIdentity: NewtabGlobalSnapshot['agentHarnessModelCatalogs'],
 ) {
   return {
@@ -375,9 +376,15 @@ export default function NewTab() {
     () => readNewtabModelCatalog(
       defaultInferenceProvider,
       global.piRuntimeModelOverrides,
+      global.agentHarnessRuntimeCatalogs,
       global.agentHarnessModelCatalogs,
     ),
-    [defaultInferenceProvider, global.agentHarnessModelCatalogs, global.piRuntimeModelOverrides],
+    [
+      defaultInferenceProvider,
+      global.agentHarnessRuntimeCatalogs,
+      global.agentHarnessModelCatalogs,
+      global.piRuntimeModelOverrides,
+    ],
   )
   // Store the canonical runtime model id, not the display label. When Settings
   // changes the default inference provider, a stale id from the previous
@@ -805,7 +812,7 @@ export default function NewTab() {
     setSpeed((current) => clampSpeedForModelId(next.runtimeModelId, current))
     closeMenu()
   }, [closeMenu])
-  const selectIntelligence = React.useCallback((next: IntelligenceOption) => {
+  const selectIntelligence = React.useCallback((next: string) => {
     withMenuClose(setIntelligenceLevel, closeMenu)(clampIntelligenceForModelId(runtimeModelId, next))
   }, [closeMenu, runtimeModelId])
   const selectSpeed = React.useCallback((next: SpeedOption) => {
