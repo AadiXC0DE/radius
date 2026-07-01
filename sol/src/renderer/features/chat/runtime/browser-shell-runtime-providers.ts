@@ -15,6 +15,10 @@ import {
   CODEX_BRIDGE_PROVIDER_ID,
   isCodexBridgeRuntimeModel,
 } from '@shared/codex/codex-bridge-runtime'
+import {
+  CLAUDE_CODE_PROVIDER_ID,
+  isClaudeCodeRuntimeModel,
+} from '@shared/claude-code/claude-code-runtime'
 
 import {
   ENABLED_RUNTIME_PROVIDERS,
@@ -36,6 +40,7 @@ export {
   modelsForPiInferenceProvider,
   modelsForProvider,
   modelsForRuntimeModel,
+  providerForRuntimeModel,
   runtimeModelGroupsForModel,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
@@ -60,6 +65,7 @@ export type RuntimeProviderEntry = {
 
 const providerIcon = (provider: BrowserShellRuntimeProvider): ReactNode => {
   if (provider === CODEX_BRIDGE_PROVIDER_ID) return createElement(OpenAI, { className: 'size-3.5' })
+  if (provider === CLAUDE_CODE_PROVIDER_ID) return createElement(Claude, { className: 'size-3.5' })
   return undefined
 }
 
@@ -79,10 +85,15 @@ export const RUNTIME_PROVIDER_CATALOG: Record<BrowserShellRuntimeProvider, Runti
     ...RUNTIME_PROVIDER_DATA[CODEX_BRIDGE_PROVIDER_ID],
     icon: providerIcon(CODEX_BRIDGE_PROVIDER_ID),
   },
+  [CLAUDE_CODE_PROVIDER_ID]: {
+    ...RUNTIME_PROVIDER_DATA[CLAUDE_CODE_PROVIDER_ID],
+    icon: providerIcon(CLAUDE_CODE_PROVIDER_ID),
+  },
 }
 
 export function isModelForProvider(provider: BrowserShellRuntimeProvider, model?: string | null): boolean {
   if (provider === CODEX_BRIDGE_PROVIDER_ID) return isCodexBridgeRuntimeModel(model)
+  if (provider === CLAUDE_CODE_PROVIDER_ID) return isClaudeCodeRuntimeModel(model)
   return isPiCodexRuntimeModel(model)
 }
 
@@ -115,7 +126,7 @@ export function modelGroupsForRuntimeModel(model: string): ChatInputModelGroup[]
 }
 
 export function isPlanModeProvider(provider: BrowserShellRuntimeProvider): boolean {
-  return provider === CODEX_BRIDGE_PROVIDER_ID
+  return provider === CODEX_BRIDGE_PROVIDER_ID || provider === CLAUDE_CODE_PROVIDER_ID
 }
 
 export function chatModeOptionsForProvider(provider: BrowserShellRuntimeProvider): ChatInputProviderOption[] {

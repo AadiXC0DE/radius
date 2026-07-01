@@ -13,12 +13,14 @@ import {
   type PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import { CODEX_BRIDGE_PROVIDER_ID } from '@shared/codex/codex-bridge-runtime'
+import { CLAUDE_CODE_PROVIDER_ID } from '@shared/claude-code/claude-code-runtime'
 import {
   clampRuntimeIntelligenceLevelForRuntimeModel,
   clampRuntimeSpeedForRuntimeModel,
   defaultModelForProvider,
   intelligenceOptionsForRuntimeModel,
   modelsForProvider,
+  providerForRuntimeModel,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
@@ -49,16 +51,25 @@ export function chatModeForLabel(label: ModeOption): BrowserShellChatMode {
   return MODE_OPTION_TO_CHAT_MODE[label]
 }
 
-export const NEWTAB_RUNTIME_PROVIDER = CODEX_BRIDGE_PROVIDER_ID
+export const NEWTAB_RUNTIME_PROVIDER = CLAUDE_CODE_PROVIDER_ID
 export type NewtabRuntimeProvider = typeof NEWTAB_RUNTIME_PROVIDER
 
 export function providerForAgent(_agent: DefaultChatAgent): BrowserShellRuntimeProvider {
   return NEWTAB_RUNTIME_PROVIDER
 }
 
+/**
+ * Resolve the runtime provider for a send from the *selected model*, not a
+ * hardcoded default. The model id is the single source of truth, so a Claude
+ * model routes to the Claude Code harness even from the newtab surface.
+ */
+export function providerForRuntimeModelId(runtimeModelId?: string | null): BrowserShellRuntimeProvider {
+  return providerForRuntimeModel(runtimeModelId)
+}
+
 export function isPlanModeAvailableForAgent(agent: DefaultChatAgent): boolean {
   const provider = providerForAgent(agent)
-  return provider === CODEX_BRIDGE_PROVIDER_ID
+  return provider === CODEX_BRIDGE_PROVIDER_ID || provider === CLAUDE_CODE_PROVIDER_ID
 }
 
 export type ModelOption = {

@@ -56,6 +56,7 @@ import {
   isRuntimeProvider,
   modelGroupsForRuntimeModel,
   modelsForRuntimeModel,
+  providerForRuntimeModel,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
@@ -1284,9 +1285,15 @@ function ShellChatComposerControllerHost({
 
   const handleModelChange = React.useCallback(
     (nextModel: string, selection?: ChatInputModelSelection) => {
-      const nextProvider = selection?.provider && isRuntimeProvider(selection.provider)
+      // The model id is the single source of truth for the harness: a Claude
+      // model must route to claude-code and a Codex model to codex-bridge, even
+      // if the menu selection omitted a provider (which would otherwise leave a
+      // stale runtime.provider and send the turn to the wrong harness). For
+      // non-harness (pi) models we still honor an explicit selection provider.
+      const derivedProvider = providerForRuntimeModel(nextModel)
+      const nextProvider = derivedProvider === 'pi' && selection?.provider && isRuntimeProvider(selection.provider)
         ? selection.provider
-        : runtime.provider
+        : derivedProvider
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
         provider: nextProvider,
         model: nextModel,

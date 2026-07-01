@@ -54,6 +54,7 @@ import {
   type PiProviderAuthStatus,
 } from '@main/lib/pi/pi-auth'
 import { getUserCodexConfigStatus } from '@main/lib/codex/user-config'
+import { getUserClaudeCodeConfigStatus } from '@main/lib/claude-code/user-config'
 import type {
   BrowserShellAgentCredentialSource,
   BrowserShellAgentCredentialType,
@@ -334,7 +335,13 @@ type ProviderAuthSnapshot = {
 type ProviderConfigTarget = Exclude<
   NonNullable<AgentHarnessSettingsSetupLane['configTarget']>,
   'codex-config-file' | 'codex-auth-file' | 'codex-home'
+  | 'claude-code-settings-file' | 'claude-code-auth-file' | 'claude-code-home'
 >
+
+interface NativeHarnessConfigAuth {
+  codex: ProviderAuthSnapshot
+  claudeCode: ProviderAuthSnapshot
+}
 
 type NativeSettingsBuiltinChatAgentSnapshot = NativeSettingsChatAgentSnapshot & {
   id: NativeSettingsChatAgentSnapshot['id']
@@ -462,19 +469,22 @@ function authForHarnessSetupLane(
   lane: AgentHarnessSettingsSetupLane,
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>,
   credentialAuth: HarnessLaneCredentialSetupSnapshots,
-  codexConfigAuth: ProviderAuthSnapshot,
+  nativeConfigAuth: NativeHarnessConfigAuth,
 ): ProviderAuthSnapshot {
-  if (isCodexConfigTarget(lane.configTarget)) {
-    if (lane.credentialType === 'api-key' && codexConfigAuth.credentialType !== 'api-key') {
+  if (isCodexConfigTarget(lane.configTarget) || isClaudeCodeConfigTarget(lane.configTarget)) {
+    const nativeAuth = isClaudeCodeConfigTarget(lane.configTarget)
+      ? nativeConfigAuth.claudeCode
+      : nativeConfigAuth.codex
+    if (lane.credentialType === 'api-key' && nativeAuth.credentialType !== 'api-key') {
       return {
         ...DISCONNECTED_PROVIDER_AUTH,
         credentialType: 'api-key',
-        description: lane.description ?? codexConfigAuth.description,
-        providerLabel: codexConfigAuth.providerLabel,
-        authLabel: codexConfigAuth.authLabel,
+        description: lane.description ?? nativeAuth.description,
+        providerLabel: nativeAuth.providerLabel,
+        authLabel: nativeAuth.authLabel,
       }
     }
-    return codexConfigAuth
+    return nativeAuth
   }
   if (!lane.piProvider) return DISCONNECTED_PROVIDER_AUTH
   const provider = getPiInferenceProviderDefinition(lane.piProvider)
@@ -490,6 +500,9 @@ function configLabelForTarget(target: AgentHarnessSettingsSetupLane['configTarge
   if (target === 'codex-config-file') return 'Open config.toml'
   if (target === 'codex-auth-file') return 'Open auth.json'
   if (target === 'codex-home') return 'Open ~/.codex'
+  if (target === 'claude-code-settings-file') return 'Open settings.json'
+  if (target === 'claude-code-auth-file') return 'Open credentials'
+  if (target === 'claude-code-home') return 'Open ~/.claude'
   if (target === 'models-file') return 'Open models.json'
   if (target === 'agent-directory') return 'Open Harnesses'
   return 'Open Auth File'
@@ -501,6 +514,20 @@ function isCodexConfigTarget(
   return target === 'codex-config-file' || target === 'codex-auth-file' || target === 'codex-home'
 }
 
+function isClaudeCodeConfigTarget(
+  target: AgentHarnessSettingsSetupLane['configTarget'] | undefined,
+): target is 'claude-code-settings-file' | 'claude-code-auth-file' | 'claude-code-home' {
+  return target === 'claude-code-settings-file'
+    || target === 'claude-code-auth-file'
+    || target === 'claude-code-home'
+}
+
+function isNativeHarnessConfigTarget(
+  target: AgentHarnessSettingsSetupLane['configTarget'] | undefined,
+): boolean {
+  return isCodexConfigTarget(target) || isClaudeCodeConfigTarget(target)
+}
+
 function codexConfigActionForTarget(
   target: 'codex-config-file' | 'codex-auth-file' | 'codex-home',
 ): NativeSettingsAction {
@@ -509,11 +536,20 @@ function codexConfigActionForTarget(
   return { type: 'open-codex-config', target: 'config-file' }
 }
 
+function claudeCodeConfigActionForTarget(
+  target: 'claude-code-settings-file' | 'claude-code-auth-file' | 'claude-code-home',
+): NativeSettingsAction {
+  if (target === 'claude-code-auth-file') return { type: 'open-claude-code-config', target: 'auth-file' }
+  if (target === 'claude-code-home') return { type: 'open-claude-code-config', target: 'home' }
+  return { type: 'open-claude-code-config', target: 'settings-file' }
+}
+
 function configActionForTarget(
   target: NonNullable<AgentHarnessSettingsSetupLane['configTarget']>,
   agent?: PiInferenceProviderId,
 ): NativeSettingsAction {
   if (isCodexConfigTarget(target)) return codexConfigActionForTarget(target)
+  if (isClaudeCodeConfigTarget(target)) return claudeCodeConfigActionForTarget(target)
   return {
     type: 'open-provider-config',
     target,
@@ -526,7 +562,9 @@ function configTargetForSetupLane(
   provider: PiInferenceProviderDefinition & { id: PiInferenceProviderId },
   auth: ProviderAuthSnapshot,
 ): ProviderConfigTarget {
-  if (lane.configTarget && !isCodexConfigTarget(lane.configTarget)) return lane.configTarget
+  if (lane.configTarget && !isNativeHarnessConfigTarget(lane.configTarget)) {
+    return lane.configTarget as ProviderConfigTarget
+  }
   if (auth.credentialSource === 'models-json') return 'models-file'
   return provider.id === PI_AZURE_OPENAI_PROVIDER_ID ? 'models-file' : 'auth-file'
 }
@@ -540,6 +578,12 @@ function setupLanePrimaryAction(
   }
   if (isCodexConfigTarget(lane.configTarget)) {
     return codexConfigActionForTarget(lane.configTarget)
+  }
+  if (lane.configTarget === 'claude-code-home') {
+    return { type: 'run-claude-code-login' }
+  }
+  if (isClaudeCodeConfigTarget(lane.configTarget)) {
+    return claudeCodeConfigActionForTarget(lane.configTarget)
   }
   if (!lane.piProvider) {
     return { type: 'open-provider-config', target: 'agent-directory' }
@@ -583,6 +627,24 @@ function setupLanePrimaryButton(
         buttonStyle: 'secondary',
         buttonEnabled: true,
         menuActionLabel: 'Run codex login',
+      }
+    }
+    const configLabel = configLabelForTarget(lane.configTarget)
+    return {
+      buttonLabel: configLabel,
+      buttonStyle: 'secondary',
+      buttonEnabled: true,
+      menuActionLabel: configLabel,
+    }
+  }
+
+  if (isClaudeCodeConfigTarget(lane.configTarget)) {
+    if (lane.configTarget === 'claude-code-home') {
+      return {
+        buttonLabel: 'Run claude login',
+        buttonStyle: 'secondary',
+        buttonEnabled: true,
+        menuActionLabel: 'Run claude login',
       }
     }
     const configLabel = configLabelForTarget(lane.configTarget)
@@ -696,6 +758,14 @@ function setupLaneApiKeyEditor(
       apiKeySaveActionPayload: { type: 'save-codex-api-key' },
     }
   }
+  if (lane.configTarget === 'claude-code-auth-file' && credentialType === 'api-key') {
+    return {
+      apiKeyEditable: true,
+      apiKeyPlaceholder: 'Anthropic API key',
+      apiKeySaveButtonLabel: 'Save',
+      apiKeySaveActionPayload: { type: 'save-claude-code-api-key' },
+    }
+  }
   if (!provider || credentialType !== 'api-key') return {}
   if (configTargetForSetupLane(lane, provider, auth) !== 'auth-file') return {}
   return {
@@ -718,7 +788,7 @@ function setupLaneDetailRows(
   lane: AgentHarnessSettingsSetupLane,
   auth: ProviderAuthSnapshot,
 ): NativeSettingsChatSetupLaneSnapshot['detailRows'] {
-  if (!isCodexConfigTarget(lane.configTarget)) return undefined
+  if (!isCodexConfigTarget(lane.configTarget) && !isClaudeCodeConfigTarget(lane.configTarget)) return undefined
   return [
     { label: 'Provider', value: auth.providerLabel ?? 'Not configured' },
     { label: 'Auth', value: authLabelForSetupLane(auth) },
@@ -757,16 +827,16 @@ function buildNativeSetupLaneSnapshot(
   lane: AgentHarnessSettingsSetupLane,
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>,
   credentialAuth: HarnessLaneCredentialSetupSnapshots,
-  codexConfigAuth: ProviderAuthSnapshot,
+  nativeConfigAuth: NativeHarnessConfigAuth,
 ): NativeSettingsChatSetupLaneSnapshot {
   const provider = lane.piProvider
     ? getPiInferenceProviderDefinition(lane.piProvider) as PiInferenceProviderDefinition & { id: PiInferenceProviderId }
     : null
-  const auth = authForHarnessSetupLane(lane, providerAuth, credentialAuth, codexConfigAuth)
+  const auth = authForHarnessSetupLane(lane, providerAuth, credentialAuth, nativeConfigAuth)
   const connectState = lane.piProvider
     ? getNativeChatAgentConnectState(lane.piProvider)
     : 'idle'
-  const credentialType = isCodexConfigTarget(lane.configTarget)
+  const credentialType = isNativeHarnessConfigTarget(lane.configTarget)
     ? lane.credentialType ?? auth.credentialType
     : credentialTypeForSetupLane(lane, provider ?? undefined)
   const apiKeyEditor = setupLaneApiKeyEditor(lane, provider, credentialType, auth)
@@ -823,11 +893,11 @@ function buildNativeChatPane(options: {
   harnessSettingsConfigs: readonly AgentHarnessSettingsConfig[]
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>
   credentialAuth: HarnessLaneCredentialSetupSnapshots
-  codexConfigAuth: ProviderAuthSnapshot
+  nativeConfigAuth: NativeHarnessConfigAuth
 }): NativeSettingsChatPaneSnapshot {
   const harnessRows = options.harnessSettingsConfigs.map((config, index): NativeSettingsBuiltinChatAgentSnapshot => {
     const setupLanes = config.setupLanes.map((lane) => (
-      buildNativeSetupLaneSnapshot(lane, options.providerAuth, options.credentialAuth, options.codexConfigAuth)
+      buildNativeSetupLaneSnapshot(lane, options.providerAuth, options.credentialAuth, options.nativeConfigAuth)
     ))
     const defaultLane = defaultSetupLaneForHarness(config, setupLanes)
     const status = harnessSetupStatus(setupLanes)
@@ -971,6 +1041,19 @@ export async function buildNativeSettingsSnapshot(
     providerLabel: codexConfigStatus.providerLabel,
     authLabel: codexConfigStatus.authLabel,
   }
+  const claudeCodeConfigStatus = await getUserClaudeCodeConfigStatus()
+  const claudeCodeConfigAuth: ProviderAuthSnapshot = {
+    connected: claudeCodeConfigStatus.connected,
+    credentialSource: claudeCodeConfigStatus.credentialSource,
+    credentialType: claudeCodeConfigStatus.credentialType,
+    description: claudeCodeConfigStatus.description,
+    providerLabel: claudeCodeConfigStatus.providerLabel,
+    authLabel: claudeCodeConfigStatus.authLabel,
+  }
+  const nativeConfigAuth: NativeHarnessConfigAuth = {
+    codex: codexConfigAuth,
+    claudeCode: claudeCodeConfigAuth,
+  }
 
   const nativePanesBySection = new Map(
     NATIVE_PANE_DEFINITIONS.map((pane) => [pane.sectionId, pane])
@@ -1058,7 +1141,7 @@ export async function buildNativeSettingsSnapshot(
             harnessSettingsConfigs: AGENT_HARNESS_SETTINGS_CONFIGS,
             providerAuth,
             credentialAuth: harnessCredentialAuth,
-            codexConfigAuth,
+            nativeConfigAuth,
           }),
           rows: [],
         }

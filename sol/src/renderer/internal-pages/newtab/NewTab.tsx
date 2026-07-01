@@ -70,7 +70,6 @@ import { logNewtabSplitDebug, summarizeDebugElement } from './debug-log'
 import {
   DEFAULT_INTELLIGENCE_OPTION,
   DEFAULT_SPEED_OPTION,
-  NEWTAB_RUNTIME_PROVIDER,
   PERMISSION_OPTIONS,
   chatModeForLabel,
   clampIntelligenceForModelId,
@@ -87,7 +86,7 @@ import {
   otherModelOptionsForInferenceProvider,
   permissionModeForLabel,
   primaryModelOptionsForInferenceProvider,
-  providerForAgent,
+  providerForRuntimeModelId,
   shouldShowIntelligenceForModelId,
   speedOptionsForModelId,
   type IntelligenceOption,
@@ -575,7 +574,9 @@ export default function NewTab() {
       }
       const startLogoExitAnimation = prepareLogoExitAnimation()
       sendNewtabStartChat(post, prompt, {
-        provider: providerForAgent(agent) ?? NEWTAB_RUNTIME_PROVIDER,
+        // Derive the provider from the selected model so a Claude model routes to
+        // the Claude Code harness instead of the hardcoded newtab default.
+        provider: providerForRuntimeModelId(runtimeModelId),
         model: runtimeModelId,
         intelligenceLevel: effectiveIntelligenceLevel,
         speed: effectiveSpeed,

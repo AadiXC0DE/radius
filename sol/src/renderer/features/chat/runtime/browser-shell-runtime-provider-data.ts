@@ -28,6 +28,16 @@ import {
 } from '@shared/codex/codex-bridge-runtime'
 import { createCodexBridgeModelCatalog } from '@shared/codex/codex-bridge-model-catalog'
 import {
+  clampClaudeCodeIntelligenceLevelForRuntimeModel,
+  clampClaudeCodeSpeedForRuntimeModel,
+  CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+  CLAUDE_CODE_PROVIDER_ID,
+  intelligenceOptionsForClaudeCodeRuntimeModel,
+  isClaudeCodeRuntimeModel,
+  speedOptionsForClaudeCodeRuntimeModel,
+} from '@shared/claude-code/claude-code-runtime'
+import { createClaudeCodeModelCatalog } from '@shared/claude-code/claude-code-model-catalog'
+import {
   agentHarnessModelCatalogsFromSettingsPreferences,
   type AgentHarnessModelCatalogsByProvider,
   type AgentHarnessRuntimeProviderModelCatalog,
@@ -62,7 +72,7 @@ export type RuntimeProviderDataEntry = {
   models: RuntimeProviderModel[]
 }
 
-export const DEFAULT_AGENT_RUNTIME_PROVIDER: BrowserShellRuntimeProvider = CODEX_BRIDGE_PROVIDER_ID
+export const DEFAULT_AGENT_RUNTIME_PROVIDER: BrowserShellRuntimeProvider = CLAUDE_CODE_PROVIDER_ID
 
 export const RUNTIME_PROVIDER_DATA: Record<BrowserShellRuntimeProvider, RuntimeProviderDataEntry> = {
   pi: {
@@ -87,14 +97,24 @@ export const RUNTIME_PROVIDER_DATA: Record<BrowserShellRuntimeProvider, RuntimeP
     defaultModel: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
     models: [],
   },
+  [CLAUDE_CODE_PROVIDER_ID]: {
+    label: 'Claude Code',
+    shortLabel: 'Claude',
+    defaultModel: CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+    models: [],
+  },
 }
 
+// Codex is intentionally omitted so the model selector only offers Claude Code.
+// Any persisted `codex-bridge` selection normalizes to the default provider
+// (Claude Code) via normalizeBrowserShellRuntimeProvider.
 export const ENABLED_RUNTIME_PROVIDERS: readonly BrowserShellRuntimeProvider[] = [
-  CODEX_BRIDGE_PROVIDER_ID,
+  CLAUDE_CODE_PROVIDER_ID,
 ]
 
 const DEFAULT_AGENT_HARNESS_MODEL_CATALOGS: AgentHarnessModelCatalogsByProvider = {
   [CODEX_BRIDGE_PROVIDER_ID]: createCodexBridgeModelCatalog(),
+  [CLAUDE_CODE_PROVIDER_ID]: createClaudeCodeModelCatalog(),
 }
 let agentHarnessModelCatalogs: AgentHarnessModelCatalogsByProvider = DEFAULT_AGENT_HARNESS_MODEL_CATALOGS
 
@@ -164,9 +184,23 @@ export function modelsForRuntimeModel(model: string): RuntimeProviderModel[] {
   if (isCodexBridgeRuntimeModel(model)) {
     return modelsForProvider(CODEX_BRIDGE_PROVIDER_ID)
   }
+  if (isClaudeCodeRuntimeModel(model)) {
+    return modelsForProvider(CLAUDE_CODE_PROVIDER_ID)
+  }
   const parsed = parsePiRuntimeModel(model)
   const providerModels = modelsForPiInferenceProvider(parsed.provider)
   return providerModels.length > 0 ? providerModels : modelsForProvider('pi')
+}
+
+/**
+ * The runtime provider a given runtime model id belongs to. This is the single
+ * source of truth for routing a turn: the selected model determines the harness,
+ * so surfaces must never pair a model with a hardcoded provider.
+ */
+export function providerForRuntimeModel(model?: string | null): BrowserShellRuntimeProvider {
+  if (isClaudeCodeRuntimeModel(model)) return CLAUDE_CODE_PROVIDER_ID
+  if (isCodexBridgeRuntimeModel(model)) return CODEX_BRIDGE_PROVIDER_ID
+  return 'pi'
 }
 
 export function runtimeModelGroupsForModel(model: string): RuntimeProviderModelGroup[] {
@@ -198,35 +232,37 @@ export function providerForDefaultChatAgent(agent: DefaultChatAgent): BrowserShe
 }
 
 export function intelligenceOptionsForRuntimeModel(model: string) {
-  return isCodexBridgeRuntimeModel(model)
-    ? intelligenceOptionsForCodexBridgeRuntimeModel(model)
-    : intelligenceOptionsForPiRuntimeModel(model)
+  if (isCodexBridgeRuntimeModel(model)) return intelligenceOptionsForCodexBridgeRuntimeModel(model)
+  if (isClaudeCodeRuntimeModel(model)) return intelligenceOptionsForClaudeCodeRuntimeModel(model)
+  return intelligenceOptionsForPiRuntimeModel(model)
 }
 
 export function shouldShowIntelligenceControlForRuntimeModel(model: string): boolean {
-  return isCodexBridgeRuntimeModel(model) || shouldShowPiIntelligenceControl(model)
+  return isCodexBridgeRuntimeModel(model)
+    || isClaudeCodeRuntimeModel(model)
+    || shouldShowPiIntelligenceControl(model)
 }
 
 export function speedOptionsForRuntimeModel(model: string) {
-  return isCodexBridgeRuntimeModel(model)
-    ? speedOptionsForCodexBridgeRuntimeModel(model)
-    : speedOptionsForPiRuntimeModel(model)
+  if (isCodexBridgeRuntimeModel(model)) return speedOptionsForCodexBridgeRuntimeModel(model)
+  if (isClaudeCodeRuntimeModel(model)) return speedOptionsForClaudeCodeRuntimeModel(model)
+  return speedOptionsForPiRuntimeModel(model)
 }
 
 export function clampRuntimeIntelligenceLevelForRuntimeModel(
   model: string | null | undefined,
   level?: string | null,
 ) {
-  return isCodexBridgeRuntimeModel(model)
-    ? clampCodexBridgeIntelligenceLevelForRuntimeModel(model, level)
-    : clampPiCodexIntelligenceLevelForRuntimeModel(model, level)
+  if (isCodexBridgeRuntimeModel(model)) return clampCodexBridgeIntelligenceLevelForRuntimeModel(model, level)
+  if (isClaudeCodeRuntimeModel(model)) return clampClaudeCodeIntelligenceLevelForRuntimeModel(model, level)
+  return clampPiCodexIntelligenceLevelForRuntimeModel(model, level)
 }
 
 export function clampRuntimeSpeedForRuntimeModel(
   model: string | null | undefined,
   speed?: string | null,
 ) {
-  return isCodexBridgeRuntimeModel(model)
-    ? clampCodexBridgeSpeedForRuntimeModel(model, speed)
-    : clampPiCodexSpeedForRuntimeModel(model, speed)
+  if (isCodexBridgeRuntimeModel(model)) return clampCodexBridgeSpeedForRuntimeModel(model, speed)
+  if (isClaudeCodeRuntimeModel(model)) return clampClaudeCodeSpeedForRuntimeModel(model, speed)
+  return clampPiCodexSpeedForRuntimeModel(model, speed)
 }

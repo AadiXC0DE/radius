@@ -21,6 +21,7 @@ import type {
 const KNOWN_RUNTIME_PROVIDERS = new Set<BrowserShellRuntimeProvider>([
   'pi',
   'codex-bridge',
+  'claude-code',
 ])
 export const AGENT_HARNESS_DEV_MODE_ENV = 'SOL_AGENT_HARNESS_DEV_MODE'
 export const AGENT_HARNESS_EXTENSION_DIRS_ENV = 'SOL_AGENT_HARNESS_EXTENSION_DIRS'

@@ -13,11 +13,16 @@ import {
 } from '@shared/pi/inference-providers'
 import {
   CODEX_BRIDGE_PROVIDER_ID,
-  CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE,
   codexCredentialSourceFromRuntimeModel,
   parseCodexBridgeRuntimeModel,
   isCodexBridgeRuntimeModel,
 } from '@shared/codex/codex-bridge-runtime'
+import {
+  CLAUDE_CODE_PROVIDER_ID,
+  CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE,
+  claudeCodeRuntimeModelId,
+  isClaudeCodeRuntimeModel,
+} from '@shared/claude-code/claude-code-runtime'
 
 import {
   DEFAULT_AGENT_RUNTIME_PROVIDER,
@@ -33,7 +38,7 @@ export type BrowserShellRuntimeSelectionPatch = Partial<BrowserShellRuntimeSelec
 export const DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION: BrowserShellRuntimeSelection = {
   provider: DEFAULT_AGENT_RUNTIME_PROVIDER,
   model: defaultModelForProvider(DEFAULT_AGENT_RUNTIME_PROVIDER),
-  credentialSource: CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE,
+  credentialSource: CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE,
   intelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   speed: PI_CODEX_DEFAULT_SPEED,
   agentExecutionMode: 'no-project-browsing',
@@ -54,7 +59,7 @@ export function normalizeBrowserShellChatMode(
   mode: BrowserShellChatMode | undefined,
   provider: BrowserShellRuntimeProvider,
 ): BrowserShellChatMode {
-  return mode === 'plan' && (provider === 'pi' || provider === CODEX_BRIDGE_PROVIDER_ID) ? 'plan' : 'agent'
+  return mode === 'plan' && (provider === 'pi' || provider === CODEX_BRIDGE_PROVIDER_ID || provider === CLAUDE_CODE_PROVIDER_ID) ? 'plan' : 'agent'
 }
 
 export function resolveRuntimeModelForDefaultInferenceProvider(
@@ -69,7 +74,9 @@ export function resolveDefaultProjectBrowserShellRuntimeSelection(
 ): BrowserShellRuntimeSelection {
   void defaultInferenceProvider
   const model = defaultModelForProvider(DEFAULT_AGENT_RUNTIME_PROVIDER)
-  const credentialSource = codexCredentialSourceFromRuntimeModel(model)
+  const credentialSource = DEFAULT_AGENT_RUNTIME_PROVIDER === CODEX_BRIDGE_PROVIDER_ID
+    ? codexCredentialSourceFromRuntimeModel(model)
+    : CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE
   return {
     provider: DEFAULT_AGENT_RUNTIME_PROVIDER,
     model,
@@ -94,15 +101,23 @@ export function resolveBrowserShellRuntimeSelection({
   const patchedModel = runtimePatch.model
   const model = provider === 'pi'
     ? resolveRuntimeModelForDefaultInferenceProvider(patchedModel, defaultInferenceProvider)
-    : (() => {
-      const candidate = typeof patchedModel === 'string' && isCodexBridgeRuntimeModel(patchedModel)
-        ? patchedModel
-        : defaultModelForProvider(provider)
-      return parseCodexBridgeRuntimeModel(candidate, runtimePatch.credentialSource).runtimeModelId
-    })()
+    : provider === CLAUDE_CODE_PROVIDER_ID
+      ? claudeCodeRuntimeModelId(
+        typeof patchedModel === 'string' && isClaudeCodeRuntimeModel(patchedModel)
+          ? patchedModel
+          : defaultModelForProvider(provider),
+      )
+      : (() => {
+        const candidate = typeof patchedModel === 'string' && isCodexBridgeRuntimeModel(patchedModel)
+          ? patchedModel
+          : defaultModelForProvider(provider)
+        return parseCodexBridgeRuntimeModel(candidate, runtimePatch.credentialSource).runtimeModelId
+      })()
   const credentialSource = provider === CODEX_BRIDGE_PROVIDER_ID
     ? codexCredentialSourceFromRuntimeModel(model, runtimePatch.credentialSource)
-    : undefined
+    : provider === CLAUDE_CODE_PROVIDER_ID
+      ? CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE
+      : undefined
 
   return {
     provider,

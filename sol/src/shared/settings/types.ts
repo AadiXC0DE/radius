@@ -90,6 +90,7 @@ export type NativeSettingsChatSetupLaneSnapshot = {
   apiKeySaveActionPayload?:
     | { type: 'save-agent-api-key'; agent: PiInferenceProviderId }
     | { type: 'save-codex-api-key' }
+    | { type: 'save-claude-code-api-key' }
   credentialSource?: BrowserShellAgentCredentialSource
   credentialType?: BrowserShellAgentCredentialType
   setupStatus?: NativeSettingsChatSetupStatus
@@ -356,6 +357,17 @@ export type NativeSettingsAction =
   | {
       type: 'open-codex-config'
       target: 'config-file' | 'auth-file' | 'home'
+    }
+  | {
+      type: 'save-claude-code-api-key'
+      apiKey: string
+    }
+  | {
+      type: 'run-claude-code-login'
+    }
+  | {
+      type: 'open-claude-code-config'
+      target: 'settings-file' | 'auth-file' | 'home'
     }
   | {
       type: 'open-provider-setup'

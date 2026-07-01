@@ -38,7 +38,8 @@ import {
   getStoppedChatStatusEventId,
 } from '@shared/chat/stopped-turn'
 import { parsePiRuntimeModelForDefaultProvider } from '@shared/pi/codex-models'
-import { CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID } from '@shared/codex/codex-bridge-runtime'
+import { CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, isCodexBridgeRuntimeModel } from '@shared/codex/codex-bridge-runtime'
+import { CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID, isClaudeCodeRuntimeModel } from '@shared/claude-code/claude-code-runtime'
 
 import { resolveCwdForChat } from '@main/lib/chat/chat-cwd'
 import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
@@ -275,17 +276,47 @@ function isTerminalTurnEventKind(kind: SolAgentEventKind): kind is ActiveTurnTer
   return kind === 'turn.completed' || kind === 'turn.error'
 }
 
+/**
+ * The harness provider that owns a runtime model id, or undefined for a plain Pi
+ * model. The model id is authoritative: it is minted by the model catalog and
+ * cannot disagree with itself, whereas `runtime.provider` is a separate piece of
+ * state that a renderer surface can leave stale (see the newtab/chat "two sources
+ * of truth" bug). When the two disagree we trust the model.
+ */
+function harnessProviderForModel(model?: string | null): BrowserShellRuntimeProvider | undefined {
+  if (isClaudeCodeRuntimeModel(model)) return 'claude-code'
+  if (isCodexBridgeRuntimeModel(model)) return 'codex-bridge'
+  return undefined
+}
+
 function activeTurnSourceForRequest(request: BrowserShellChatTurnStartRequest): BrowserShellRuntimeProvider {
-  return request.context.runtime.provider === 'codex-bridge' ? 'codex-bridge' : 'pi'
+  const provider = request.context.runtime.provider
+  const model = request.context.runtime.model?.trim() || request.request.model?.trim()
+
+  // Backstop: reconcile the declared provider against the selected model so a
+  // stale/mismatched provider can never route a turn to the wrong harness.
+  const modelProvider = harnessProviderForModel(model)
+  if (modelProvider && modelProvider !== provider) {
+    return modelProvider
+  }
+
+  // Any provider backed by a runtime-managed harness extension (codex-bridge,
+  // claude-code, ...) runs through that extension; everything else is Pi.
+  return provider && getBuiltinRuntimeManagedAgentExtensionForProvider(provider) ? provider : 'pi'
 }
 
 function runIdPrefixForSource(source: BrowserShellRuntimeProvider): string {
-  return source === 'codex-bridge' ? 'codex-run' : 'pi-run'
+  if (source === 'codex-bridge') return 'codex-run'
+  if (source === 'claude-code') return 'claude-run'
+  return 'pi-run'
 }
 
 function modelIdForRequest(request: BrowserShellChatTurnStartRequest, source: BrowserShellRuntimeProvider): string {
   if (source === 'codex-bridge') {
     return request.context.runtime.model?.trim() || request.request.model?.trim() || CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID
+  }
+  if (source === 'claude-code') {
+    return request.context.runtime.model?.trim() || request.request.model?.trim() || CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID
   }
   const selectedModel = parsePiRuntimeModelForDefaultProvider(
     request.context.runtime.model?.trim() || request.request.model?.trim(),

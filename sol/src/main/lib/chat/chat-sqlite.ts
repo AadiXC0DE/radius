@@ -139,6 +139,15 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
     );
     CREATE INDEX IF NOT EXISTS idx_agent_chat_codex_bridge_threads_updated_at
       ON codex_bridge_threads(updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS claude_code_sessions (
+      conversation_id TEXT PRIMARY KEY,
+      claude_session_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_claude_code_sessions_updated_at
+      ON claude_code_sessions(updated_at DESC);
   `)
   if (!hasColumn(db, 'turn_file_changes', 'display_diff')) {
     db.exec('ALTER TABLE turn_file_changes ADD COLUMN display_diff TEXT')

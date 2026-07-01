@@ -1,0 +1,205 @@
+import {
+  PI_CODEX_DEFAULT_SPEED,
+  PI_CODEX_SPEED_OPTIONS,
+  parsePiCodexIntelligenceLevel,
+  type PiCodexIntelligenceLevel,
+  type PiCodexSpeed,
+  type PiCodexSpeedOption,
+} from '../pi/codex-runtime-settings.ts'
+
+export const CLAUDE_CODE_PROVIDER_ID = 'claude-code' as const
+export const CLAUDE_CODE_DEFAULT_MODEL_ID = 'opus-4-8' as const
+export const CLAUDE_CODE_RUNTIME_MODEL_PREFIX = `${CLAUDE_CODE_PROVIDER_ID}/`
+export const CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID =
+  `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}${CLAUDE_CODE_DEFAULT_MODEL_ID}` as const
+export const CLAUDE_CODE_CONFIG_CREDENTIAL_SOURCE = 'claude-config' as const
+export const CLAUDE_CODE_DEFAULT_INTELLIGENCE_LEVEL: PiCodexIntelligenceLevel = 'high'
+
+export type ClaudeCodeCredentialSource = typeof CLAUDE_CODE_CONFIG_CREDENTIAL_SOURCE
+export const CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE = CLAUDE_CODE_CONFIG_CREDENTIAL_SOURCE
+
+export type ClaudeCodeEffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+/**
+ * Sol runtime model id (`claude-code/<modelId>`) mapped to the native Claude
+ * Agent SDK model id passed to `query({ options: { model } })`.
+ */
+export interface ClaudeCodeModelDefinition {
+  modelId: string
+  runtimeModelId: string
+  sdkModel: string
+  label: string
+  description: string
+  rank?: string
+}
+
+export const CLAUDE_CODE_MODELS: readonly ClaudeCodeModelDefinition[] = [
+  {
+    modelId: 'opus-4-8',
+    runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}opus-4-8`,
+    sdkModel: 'claude-opus-4-8',
+    label: 'Opus 4.8',
+    description: 'Use Claude Opus 4.8 through the Claude Code harness with your native Claude auth and config.',
+    rank: 'Default',
+  },
+  {
+    modelId: 'sonnet-5',
+    runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}sonnet-5`,
+    sdkModel: 'claude-sonnet-5',
+    label: 'Sonnet 5',
+    description: 'Use Claude Sonnet 5 through the Claude Code harness with your native Claude auth and config.',
+    rank: 'Featured',
+  },
+  {
+    modelId: 'haiku-4-5',
+    runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}haiku-4-5`,
+    sdkModel: 'claude-haiku-4-5',
+    label: 'Haiku 4.5',
+    description: 'Use the faster, lighter Claude Haiku 4.5 model for this chat.',
+  },
+]
+
+const CLAUDE_CODE_REASONING_LEVELS: readonly PiCodexIntelligenceLevel[] = [
+  'off',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+]
+
+const CLAUDE_CODE_MODEL_BY_ID = new Map<string, ClaudeCodeModelDefinition>(
+  CLAUDE_CODE_MODELS.map((model) => [model.modelId, model]),
+)
+
+export interface ParsedClaudeCodeRuntimeModel {
+  credentialSource: ClaudeCodeCredentialSource
+  modelId?: string
+  runtimeModelId: string
+}
+
+function normalizeClaudeCodeModelId(value?: string | null): string | undefined {
+  const trimmed = value?.trim()
+  if (!trimmed) return undefined
+  const rawModelId = trimmed.startsWith(CLAUDE_CODE_RUNTIME_MODEL_PREFIX)
+    ? trimmed.slice(CLAUDE_CODE_RUNTIME_MODEL_PREFIX.length).trim()
+    : trimmed
+  if (!rawModelId) return undefined
+  return rawModelId
+}
+
+export function claudeCodeRuntimeModelId(modelId?: string | null): string {
+  const normalized = normalizeClaudeCodeModelId(modelId)
+  return normalized
+    ? `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}${normalized}`
+    : CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID
+}
+
+export function isClaudeCodeRuntimeModel(model?: string | null): boolean {
+  const value = model?.trim()
+  return Boolean(value && (
+    value === CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID ||
+    value.startsWith(CLAUDE_CODE_RUNTIME_MODEL_PREFIX)
+  ))
+}
+
+export function parseClaudeCodeRuntimeModel(
+  model?: string | null,
+  credentialSource?: string | null,
+): ParsedClaudeCodeRuntimeModel {
+  void credentialSource
+  const modelId = normalizeClaudeCodeModelId(model)
+  return {
+    credentialSource: CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE,
+    ...(modelId ? { modelId } : {}),
+    runtimeModelId: claudeCodeRuntimeModelId(modelId),
+  }
+}
+
+export function claudeCodeCredentialSourceFromRuntimeModel(
+  model?: string | null,
+  credentialSource?: string | null,
+): ClaudeCodeCredentialSource {
+  return parseClaudeCodeRuntimeModel(model, credentialSource).credentialSource
+}
+
+/**
+ * The short model id (`opus-4-8`) for the given runtime model, or undefined for
+ * the default. Kept for parity with the codex helper naming.
+ */
+export function claudeCodeModelFromRuntimeModel(
+  model?: string | null,
+  credentialSource?: string | null,
+): string | undefined {
+  return parseClaudeCodeRuntimeModel(model, credentialSource).modelId
+}
+
+/** The native Claude Agent SDK model id for `Options.model`. */
+export function claudeCodeSdkModelFromRuntimeModel(
+  model?: string | null,
+): string | undefined {
+  const modelId = normalizeClaudeCodeModelId(model)
+  if (!modelId) return CLAUDE_CODE_MODEL_BY_ID.get(CLAUDE_CODE_DEFAULT_MODEL_ID)?.sdkModel
+  return CLAUDE_CODE_MODEL_BY_ID.get(modelId)?.sdkModel
+}
+
+function claudeCodeIntelligenceLevelFromInput(
+  level?: string | null,
+): PiCodexIntelligenceLevel {
+  const parsed = parsePiCodexIntelligenceLevel(level ?? CLAUDE_CODE_DEFAULT_INTELLIGENCE_LEVEL)
+  return parsed === 'minimal' ? 'low' : parsed
+}
+
+/** Maps the Sol intelligence level to the SDK `effort`, or null to disable thinking. */
+export function claudeCodeEffortFromIntelligenceLevel(
+  level?: string | null,
+): ClaudeCodeEffortLevel | null {
+  const parsed = claudeCodeIntelligenceLevelFromInput(level)
+  if (parsed === 'off') return null
+  if (parsed === 'minimal') return 'low'
+  return parsed
+}
+
+export function supportedIntelligenceLevelsForClaudeCodeRuntimeModel(
+  runtimeModelId?: string | null,
+): readonly PiCodexIntelligenceLevel[] {
+  return isClaudeCodeRuntimeModel(runtimeModelId)
+    ? CLAUDE_CODE_REASONING_LEVELS
+    : [CLAUDE_CODE_DEFAULT_INTELLIGENCE_LEVEL]
+}
+
+export function intelligenceOptionsForClaudeCodeRuntimeModel(runtimeModelId?: string | null) {
+  return supportedIntelligenceLevelsForClaudeCodeRuntimeModel(runtimeModelId)
+    .map((level) => ({
+      id: level,
+      label: level === 'xhigh'
+        ? 'Extra High'
+        : level.slice(0, 1).toUpperCase() + level.slice(1),
+    }))
+}
+
+export function clampClaudeCodeIntelligenceLevelForRuntimeModel(
+  runtimeModelId: string | null | undefined,
+  level?: string | null,
+): PiCodexIntelligenceLevel {
+  if (!isClaudeCodeRuntimeModel(runtimeModelId)) return parsePiCodexIntelligenceLevel(level)
+  const requested = claudeCodeIntelligenceLevelFromInput(level)
+  const supported = supportedIntelligenceLevelsForClaudeCodeRuntimeModel(runtimeModelId)
+  return supported.includes(requested) ? requested : CLAUDE_CODE_DEFAULT_INTELLIGENCE_LEVEL
+}
+
+/** Claude Code has no priority service tier, so only the standard speed is offered. */
+export function speedOptionsForClaudeCodeRuntimeModel(
+  runtimeModelId?: string | null,
+): readonly PiCodexSpeedOption[] {
+  void runtimeModelId
+  return PI_CODEX_SPEED_OPTIONS.filter((option) => option.id === PI_CODEX_DEFAULT_SPEED)
+}
+
+export function clampClaudeCodeSpeedForRuntimeModel(
+  runtimeModelId: string | null | undefined,
+  speed?: string | null,
+): PiCodexSpeed {
+  void runtimeModelId
+  void speed
+  return PI_CODEX_DEFAULT_SPEED
+}

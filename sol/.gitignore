@@ -17,6 +17,11 @@ resources/codex/*/codex
 resources/codex/*/codex.exe
 resources/codex/*/vendor/
 
+# Staged from the pinned @anthropic-ai/claude-agent-sdk platform packages by
+# ./scripts/stage-claude-code-runtime.mjs before release packaging.
+resources/claude-code/*/claude
+resources/claude-code/*/claude.exe
+
 # === Local npm auth ===
 .npmrc
 

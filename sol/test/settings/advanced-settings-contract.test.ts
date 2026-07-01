@@ -913,7 +913,23 @@ test('native chat harness setup lanes keep provider and Codex config actions sco
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /if \(isCodexConfigTarget\(lane\.configTarget\)\) \{[\s\S]*lane\.credentialType === 'api-key'[\s\S]*return codexConfigAuth[\s\S]*\}/,
+    /if \(isCodexConfigTarget\(lane\.configTarget\) \|\| isClaudeCodeConfigTarget\(lane\.configTarget\)\) \{[\s\S]*lane\.credentialType === 'api-key'[\s\S]*return nativeAuth[\s\S]*\}/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /function claudeCodeConfigActionForTarget[\s\S]*type: 'open-claude-code-config'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /lane\.configTarget === 'claude-code-home'[\s\S]*type: 'run-claude-code-login'/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'open-claude-code-config':[\s\S]*ensureUserClaudeCodeSettingsFile/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'run-claude-code-login':[\s\S]*runClaudeCodeLoginInTerminal\(\)/,
   )
   assert.match(
     SETTINGS_TYPES_SOURCE,

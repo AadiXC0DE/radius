@@ -733,12 +733,13 @@ export class IncrementalAgentProcessor {
           (
             this.adapterId === 'codex' ||
             this.adapterId === 'codex-bridge' ||
+            this.adapterId === 'claude-code' ||
             this.adapterId === 'opencode' ||
             this.adapterId === 'pi' ||
             isExploreLike ||
             isEditTool
           )
-        
+
         if (shouldAddToInterleaved) {
           const batch = this.getCurrentInterleavedBatch(runId, evt.timestampMs)
           this.markInterleavedBatchActivity(batch, evt.timestampMs)
