@@ -43,6 +43,7 @@ import { useEnsureRuntimeProvider } from '@renderer/features/chat/host/hooks/use
 import { useFaviconStreamingTransition } from '@renderer/features/chat/host/hooks/use-favicon-streaming-transition'
 import { usePendingSeedDispatch } from '@renderer/features/chat/host/hooks/use-pending-seed-dispatch'
 import { useUserMessageAdapters } from '@renderer/features/chat/host/hooks/use-user-message-adapters'
+import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
 import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import { type BrowserShellMentionTab } from '@renderer/features/chat/input/browser-shell-mention-tabs'
@@ -56,6 +57,7 @@ import {
   isRuntimeProvider,
   modelGroupsForRuntimeModel,
   modelsForRuntimeModel,
+  providerForRuntimeModel,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
@@ -562,8 +564,8 @@ function ShellChatSurfaceControllerHost({
   const capabilities = chatContext.capabilities
   const modelOptions = modelsForRuntimeModel(runtime.model)
   const modelGroups = React.useMemo(
-    () => modelGroupsForRuntimeModel(runtime.model),
-    [runtime.model],
+    () => modelGroupsForRuntimeModel(runtime.model, runtime.provider),
+    [runtime.model, runtime.provider],
   )
   const intelligenceOptions = React.useMemo(
     () => intelligenceOptionsForRuntimeModel(runtime.model),
@@ -1191,7 +1193,6 @@ interface ShellChatComposerControllerHostProps {
 export interface ChatComposerController {
   input: string
   setInput: ChatInputProps['onChange']
-  onSend: ChatInputProps['onSend']
   placeholder?: string
   isStreaming: boolean
   onStop: NonNullable<ChatInputProps['onStop']>
@@ -1284,9 +1285,23 @@ function ShellChatComposerControllerHost({
 
   const handleModelChange = React.useCallback(
     (nextModel: string, selection?: ChatInputModelSelection) => {
+      const inferredProvider = providerForRuntimeModel(nextModel)
       const nextProvider = selection?.provider && isRuntimeProvider(selection.provider)
         ? selection.provider
+        : inferredProvider && isRuntimeProvider(inferredProvider)
+          ? inferredProvider
         : runtime.provider
+      debugHarnessSelection('chat-surface:model-selected', {
+        surfaceId,
+        conversationId: activeConversation.conversation.id,
+        previousProvider: runtime.provider,
+        previousModel: runtime.model,
+        nextProvider,
+        nextModel,
+        selectionProvider: selection?.provider ?? null,
+        inferredProvider: inferredProvider ?? null,
+        credentialSource: selection?.credentialSource ?? null,
+      })
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
         provider: nextProvider,
         model: nextModel,
@@ -1295,7 +1310,15 @@ function ShellChatComposerControllerHost({
         speed: clampRuntimeSpeedForRuntimeModel(nextModel, runtime.speed),
       })
     },
-    [activeConversation.conversation.id, hostActions, runtime.intelligenceLevel, runtime.provider, runtime.speed],
+    [
+      activeConversation.conversation.id,
+      hostActions,
+      surfaceId,
+      runtime.intelligenceLevel,
+      runtime.model,
+      runtime.provider,
+      runtime.speed,
+    ],
   )
 
   const handleIntelligenceChange = React.useCallback(
@@ -1311,9 +1334,24 @@ function ShellChatComposerControllerHost({
   const handleChatModeChange = React.useCallback(
     (nextMode: string) => {
       if (nextMode !== 'agent' && nextMode !== 'plan') return
+      debugHarnessSelection('chat-surface:chat-mode-selected', {
+        surfaceId,
+        conversationId: activeConversation.conversation.id,
+        provider: runtime.provider,
+        model: runtime.model,
+        previousChatMode: runtime.chatMode ?? 'agent',
+        nextChatMode: nextMode,
+      })
       hostActions.setRuntimeSelection(activeConversation.conversation.id, { chatMode: nextMode })
     },
-    [activeConversation.conversation.id, hostActions],
+    [
+      activeConversation.conversation.id,
+      hostActions,
+      surfaceId,
+      runtime.chatMode,
+      runtime.model,
+      runtime.provider,
+    ],
   )
 
   const handleSpeedChange = React.useCallback(
@@ -1502,7 +1540,6 @@ function ShellChatComposerControllerHost({
 
   const {
     prepareSendWithContent,
-    handleSend,
     handleSendWithContent,
     handleSendPrepared,
     handleSteerPrepared,
@@ -1947,15 +1984,10 @@ function ShellChatComposerControllerHost({
       removeConversation,
     ],
   )
-  const handleSendCurrentInput = React.useCallback(() => {
-    void handleSend(input)
-  }, [handleSend, input])
-
   const composerController = React.useMemo<ChatComposerController>(
     () => ({
       input,
       setInput,
-      onSend: handleSendCurrentInput,
       isStreaming,
       onStop: session.stop,
       sendDisabled: false,
@@ -1979,7 +2011,6 @@ function ShellChatComposerControllerHost({
       attachmentFeature,
       chatContext.identity.projectPath,
       editorFeature,
-      handleSendCurrentInput,
       input,
       intelligenceFeature,
       isStreaming,
@@ -2015,7 +2046,6 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         value={controller.input}
         onChange={controller.setInput}
         placeholder={controller.placeholder}
-        onSend={controller.onSend}
         isStreaming={controller.isStreaming}
         onStop={controller.onStop}
         sendDisabled={controller.sendDisabled}

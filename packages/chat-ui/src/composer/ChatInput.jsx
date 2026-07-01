@@ -237,7 +237,7 @@ const PLAN_PROMPT_TRIGGER_PATTERN = /\bplan\b/i;
 function attachmentCountsForSubmit(item) {
     return item.countsForSubmit !== false;
 }
-export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, onSend, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, actions, shellClassName, editor, shortcuts, }) {
+export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, actions, shellClassName, editor, shortcuts, }) {
     const containerRef = React.useRef(null);
     const editorRef = React.useRef(null);
     const providerFeature = providers || undefined;
@@ -270,6 +270,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
         ? permissionFeature.value ?? permissionFeature.defaultValue ?? permissionFeature.options[0]?.id ?? ''
         : '');
     const [modelValue, setModelValue] = React.useState(modelFeatureValue);
+    const modelSelectionRef = React.useRef(null);
     const [intelligenceValue, setIntelligenceValue] = React.useState(intelligenceFeature
         ? intelligenceFeature.value ?? intelligenceFeature.defaultValue ?? intelligenceFeature.options[0]?.id ?? ''
         : '');
@@ -297,6 +298,9 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     React.useEffect(() => {
         if (!hasModelFeature)
             return;
+        if (modelSelectionRef.current && modelSelectionRef.current.model !== modelFeatureValue) {
+            modelSelectionRef.current = null;
+        }
         setModelValue(modelFeatureValue);
     }, [hasModelFeature, modelFeatureValue]);
     React.useEffect(() => {
@@ -398,8 +402,15 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
         permissionFeature?.onChange?.(nextPermissionMode);
     }, [permissionFeature]);
     const handleModelChange = React.useCallback((nextModel, selection) => {
+        const nextSelection = {
+            model: nextModel,
+            ...(selection?.provider ? { provider: selection.provider } : {}),
+            ...(selection?.credentialSource ? { credentialSource: selection.credentialSource } : {}),
+            ...(selection?.groupId ? { groupId: selection.groupId } : {}),
+        };
+        modelSelectionRef.current = nextSelection;
         setModelValue(nextModel);
-        modelFeature?.onChange?.(nextModel, selection);
+        modelFeature?.onChange?.(nextModel, nextSelection);
         editorRef.current?.commands.focus();
     }, [modelFeature]);
     const handleIntelligenceChange = React.useCallback((nextLevel) => {
@@ -477,17 +488,20 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
             editor?.onQueueWithContent?.(getCurrentEditorContent());
             return;
         }
-        if (editor?.onSendWithContent && editorRef.current) {
-            editor.onSendWithContent(getCurrentEditorContent());
-        }
-        else {
-            onSend?.();
-        }
+        editor?.onSendWithContent?.(getCurrentEditorContent());
     };
-    const getCurrentEditorContent = () => ({
-        text: value,
-        html: editorRef.current?.getHTML() ?? '',
-    });
+    const getCurrentEditorContent = () => {
+        const explicitSelection = modelSelectionRef.current;
+        const visibleSelection = hasModelFeature && modelValue && modelValue !== modelFeatureValue
+            ? { model: modelValue }
+            : undefined;
+        const modelSelection = explicitSelection ?? visibleSelection;
+        return {
+            text: value,
+            html: editorRef.current?.getHTML() ?? '',
+            ...(modelSelection ? { modelSelection } : {}),
+        };
+    };
     const handleEditorKeyDown = (event) => {
         if (event.key === 'c' && event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && isStreaming && onStop) {
             event.preventDefault();
@@ -575,15 +589,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
                 return false;
             }
             event.preventDefault();
-            if (editor?.onSendWithContent && editorRef.current) {
-                editor.onSendWithContent({
-                    text: value,
-                    html: editorRef.current.getHTML(),
-                });
-            }
-            else {
-                onSend?.();
-            }
+            editor?.onSendWithContent?.(getCurrentEditorContent());
             return true;
         }
         return false;

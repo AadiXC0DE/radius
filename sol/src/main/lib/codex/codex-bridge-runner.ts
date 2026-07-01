@@ -15,12 +15,12 @@ import type {
 } from '@shared/chat/contracts'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import type {
-  SolAgentHostBrowserHarnessContext,
   SolAgentHostBrowserHarnessControlLease,
   SolAgentHostImage,
 } from '@shared/agent-runtime/agent-host-contracts'
 import { codexModelFromRuntimeModel } from '@shared/codex/codex-bridge-runtime'
 import { normalizeChatAttachmentForProvider } from '@main/lib/chat/image-normalization.ts'
+import { toSolBrowserHarnessContext } from '@main/lib/agent-runtime/browser-harness-context.ts'
 import {
   awaitPermissionDecision,
   type PermissionDecisionId,
@@ -86,8 +86,6 @@ const CODEX_PERMISSION_DECISIONS: AgentPermissionDecisionOption[] = [
 
 const activeRuns = new Map<string, ActiveCodexRun>()
 
-type BrowserHarnessViewContext = NonNullable<SolAgentHostBrowserHarnessContext['browserViewContext']>
-
 function emitCanonicalEvents(
   sink: CodexBridgeChatSink,
   events: RuntimeAgentCanonicalEventInput[],
@@ -95,50 +93,6 @@ function emitCanonicalEvents(
 ): void {
   if (events.length === 0) return
   sink.emitCanonicalEvents?.(events, modelId)
-}
-
-function normalizeBrowserViewContext(
-  value: unknown,
-): BrowserHarnessViewContext | undefined {
-  if (!value || typeof value !== 'object') return undefined
-  const record = value as Partial<BrowserHarnessViewContext>
-  if (typeof record.id !== 'string' || typeof record.slotId !== 'string') return undefined
-  return {
-    id: record.id,
-    slotId: record.slotId,
-    ...(typeof record.focusedBrowserTabId === 'number' || record.focusedBrowserTabId === null
-      ? { focusedBrowserTabId: record.focusedBrowserTabId }
-      : {}),
-    ...(Array.isArray(record.visibleBrowserTabIds)
-      ? { visibleBrowserTabIds: record.visibleBrowserTabIds.filter((id): id is number => typeof id === 'number') }
-      : { visibleBrowserTabIds: [] }),
-  }
-}
-
-function toBrowserHarnessContext(
-  request: BrowserShellChatStartRequest,
-  controlLease?: SolAgentHostBrowserHarnessControlLease,
-): SolAgentHostBrowserHarnessContext {
-  const chatRequest = request.request
-  return {
-    identity: request.context.identity,
-    surfaceMode: chatRequest.surfaceMode ?? request.context.surfaceMode,
-    currentBrowserTab: chatRequest.currentBrowserTab ?? request.context.currentBrowserTab,
-    visibleBrowserTabs: chatRequest.visibleBrowserTabs?.length
-      ? chatRequest.visibleBrowserTabs
-      : request.context.visibleBrowserTabs,
-    browserViewContext: normalizeBrowserViewContext(
-      chatRequest.browserViewContext ?? request.context.browserViewContext,
-    ),
-    openBrowserTabs: chatRequest.openBrowserTabs?.length
-      ? chatRequest.openBrowserTabs
-      : request.context.openBrowserTabs,
-    attachedPages: chatRequest.attachedPages?.length
-      ? chatRequest.attachedPages
-      : request.context.attachedPages,
-    browserUrl: chatRequest.browserUrl ?? request.context.browserUrl,
-    ...(controlLease ? { controlLease } : {}),
-  }
 }
 
 function userInputFromTextAndImages(
@@ -481,7 +435,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   activeRuns.set(requestId, active)
 
   const normalizer = new CodexCanonicalEventNormalizer(runId)
-  const browserHarness = toBrowserHarnessContext(request, opts.browserHarnessControlLease)
+  const browserHarness = toSolBrowserHarnessContext(request, opts.browserHarnessControlLease)
   const toolDefinitions = createCodexBrowserToolDefinitions(browserHarness)
   const dynamicTools = codexDynamicToolsFromDefinitions(toolDefinitions)
   const planMode = request.context.runtime.chatMode === 'plan'

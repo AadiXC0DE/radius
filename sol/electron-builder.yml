@@ -70,6 +70,8 @@ extraResources:
     filter:
       - '**/*'
 asarUnpack:
+  - 'node_modules/@cursor/sdk/**'
+  - 'node_modules/@cursor/sdk-*/**'
   - 'node_modules/@earendil-works/pi-coding-agent/**'
   - 'node_modules/@earendil-works/pi-agent-core/**'
   - 'node_modules/@earendil-works/pi-ai/**'

@@ -90,6 +90,7 @@ export type NativeSettingsChatSetupLaneSnapshot = {
   apiKeySaveActionPayload?:
     | { type: 'save-agent-api-key'; agent: PiInferenceProviderId }
     | { type: 'save-codex-api-key' }
+    | { type: 'save-cursor-api-key' }
   credentialSource?: BrowserShellAgentCredentialSource
   credentialType?: BrowserShellAgentCredentialType
   setupStatus?: NativeSettingsChatSetupStatus
@@ -344,6 +345,13 @@ export type NativeSettingsAction =
   | {
       type: 'save-codex-api-key'
       apiKey: string
+    }
+  | {
+      type: 'save-cursor-api-key'
+      apiKey: string
+    }
+  | {
+      type: 'clear-cursor-api-key'
     }
   | {
       type: 'run-codex-login'

@@ -1,4 +1,5 @@
 import type {
+  AgentHarnessRuntimeComposerControls,
   AgentHarnessRuntimeModelOption,
   AgentHarnessRuntimeProviderModelCatalog,
 } from '../agent-runtime/harness-model-catalog.ts'
@@ -8,6 +9,11 @@ import {
   CODEX_BRIDGE_PROVIDER_ID,
   codexBridgeRuntimeModelId,
 } from './codex-bridge-runtime.ts'
+
+export const CODEX_BRIDGE_COMPOSER_CONTROLS: AgentHarnessRuntimeComposerControls = {
+  intelligence: true,
+  speed: true,
+}
 
 export const CODEX_BRIDGE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOption[] = [
   {
@@ -56,7 +62,19 @@ export function createCodexBridgeModelCatalog(
   void preferences
   return {
     provider: CODEX_BRIDGE_PROVIDER_ID,
+    harnessId: 'codex',
+    label: 'Codex',
+    shortLabel: 'Codex',
     defaultModel: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+    chatModes: ['agent', 'plan'],
+    composerControls: CODEX_BRIDGE_COMPOSER_CONTROLS,
+    capabilities: {
+      images: true,
+      attachments: true,
+      pdfs: true,
+      mcp: true,
+      skills: true,
+    },
     models: CODEX_BRIDGE_HARNESS_MODELS,
   }
 }

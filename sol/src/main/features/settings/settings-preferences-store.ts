@@ -18,6 +18,10 @@ import type {
   ThemePreference,
 } from '@shared/settings/contracts'
 import {
+  normalizeAgentHarnessModelCatalogs,
+  type AgentHarnessModelCatalogsByProvider,
+} from '@shared/agent-runtime/harness-model-catalog'
+import {
   parsePiInferenceProviderId,
   PI_DEFAULT_INFERENCE_PROVIDER_ID,
 } from '@shared/pi/inference-providers'
@@ -37,6 +41,7 @@ export type NativeSettingsPreferences = {
   devServerPort: number | null
   agentCompletionSound: boolean
   shareChatTelemetry: boolean
+  agentHarnessModelCatalogs: AgentHarnessModelCatalogsByProvider
   hideReasoningEvents: boolean
   disableExtensionNewtabOverrides: boolean
   bookmarkBarVisibility: BookmarkBarVisibilityPreference
@@ -104,6 +109,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   devServerPort: null,
   agentCompletionSound: false,
   shareChatTelemetry: true,
+  agentHarnessModelCatalogs: {},
   hideReasoningEvents: true,
   disableExtensionNewtabOverrides: true,
   bookmarkBarVisibility: 'newtab',
@@ -142,6 +148,7 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
       typeof next.devServerPort === 'number' && Number.isFinite(next.devServerPort) ? next.devServerPort : null,
     agentCompletionSound: Boolean(next.agentCompletionSound),
     shareChatTelemetry: Boolean(next.shareChatTelemetry),
+    agentHarnessModelCatalogs: normalizeAgentHarnessModelCatalogs(next.agentHarnessModelCatalogs),
     hideReasoningEvents: typeof input?.hideReasoningEvents === 'boolean'
       ? input.hideReasoningEvents
       : legacyHideReasoningEvents ?? Boolean(next.hideReasoningEvents),

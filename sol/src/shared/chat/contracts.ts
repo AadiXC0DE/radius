@@ -36,7 +36,15 @@ export const chatTurnEventsChannel = (turnId: string): string =>
 export const chatTurnEndChannel = (turnId: string): string =>
   `browser-shell:chat.turn.end:${turnId}`
 
-export type BrowserShellRuntimeProvider = 'pi' | 'codex-bridge'
+export const PI_RUNTIME_PROVIDER_ID = 'pi' as const
+export const CODEX_BRIDGE_RUNTIME_PROVIDER_ID = 'codex-bridge' as const
+export const CURSOR_RUNTIME_PROVIDER_ID = 'cursor' as const
+
+export type BrowserShellRuntimeProvider =
+  | typeof PI_RUNTIME_PROVIDER_ID
+  | typeof CODEX_BRIDGE_RUNTIME_PROVIDER_ID
+  | typeof CURSOR_RUNTIME_PROVIDER_ID
+  | (string & {})
 export type BrowserShellChatMode = 'agent' | 'plan'
 export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
 
@@ -101,6 +109,12 @@ export interface BrowserShellRuntimeSelection {
    * with conversations created before the dropdown shipped.
    */
   permissionMode?: BrowserShellPermissionMode
+  /**
+   * Monotonic conversation-local version for runtime selection changes.
+   * Host surfaces use this to distinguish a real selection refresh from
+   * unrelated context snapshots.
+   */
+  revision?: number
 }
 
 export interface BrowserShellChatIdentity {

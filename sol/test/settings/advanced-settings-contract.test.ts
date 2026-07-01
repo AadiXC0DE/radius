@@ -1013,7 +1013,7 @@ test('native chat harness setup lanes keep provider and Codex config actions sco
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /if \(showsApiKeyEditorBelowCard\) \{[\s\S]*CGFloat fieldY = y \+ 8\.0[\s\S]*apiKeyField = \[\[NSSecureTextField alloc\] initWithFrame:NSMakeRect\(0\.0, fieldY, width, 28\.0\)\][\s\S]*\[document addSubview:apiKeyField\][\s\S]*CGFloat saveButtonY = fieldY \+ 36\.0[\s\S]*saveButton\.frame = NSMakeRect\(MAX\(0\.0, width - saveButtonWidth\), saveButtonY, saveButtonWidth, 30\.0\)[\s\S]*\[document addSubview:saveButton\]/,
+    /if \(showsApiKeyEditorBelowCard\) \{[\s\S]*CGFloat fieldY = y \+ 8\.0[\s\S]*apiKeyFieldFrame = NSInsetRect\(NSMakeRect\(0\.0, fieldY, width, 28\.0\), 3\.0, 0\.0\)[\s\S]*apiKeyField = \[\[NSSecureTextField alloc\] initWithFrame:apiKeyFieldFrame\][\s\S]*\[document addSubview:apiKeyField\][\s\S]*CGFloat saveButtonY = fieldY \+ 36\.0[\s\S]*saveButton\.frame = NSMakeRect\(MAX\(0\.0, width - saveButtonWidth\), saveButtonY, saveButtonWidth, 30\.0\)[\s\S]*\[document addSubview:saveButton\]/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,

@@ -74,7 +74,7 @@ const SNAPSHOT_INPUT_SUBSCRIBED: Record<string, boolean> = {
   solTurnStore: true, // browserShellSolTurnStore.subscribe (lifecycle-gated)
   projectGitSurface: true, // subscribeProjectGitSurfaceStatus
   favicon: true, // conversationFaviconStatusById (pushed with session/turn)
-  runtimeSelection: false, // KNOWN GAP: update-runtime mutates host state but no subscription re-pushes
+  runtimeSelection: true, // runtimeSelectionRevision schedules an active chat snapshot refresh
 }
 
 test('chat:snapshot — snapshot-input subscription status is documented', () => {
@@ -82,8 +82,5 @@ test('chat:snapshot — snapshot-input subscription status is documented', () =>
     .filter(([, subscribed]) => !subscribed)
     .map(([store]) => store)
   console.log('[bridge-coverage] snapshot inputs without a push subscription:\n  ' + (unsubscribed.join('\n  ') || '(none)'))
-  // Locked: the runtime-selection store is the one known un-pushed input
-  // (model/intelligence/speed/chatMode/permissionMode don't reflect until a turn
-  // lifecycle event fires). Subscribing it should flip this to true.
-  assert.deepEqual(unsubscribed, ['runtimeSelection'])
+  assert.deepEqual(unsubscribed, [])
 })

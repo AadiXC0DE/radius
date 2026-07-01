@@ -1,0 +1,438 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import type {
+  InteractionUpdate,
+  SDKMessage,
+} from '@cursor/sdk'
+
+import {
+  BUNDLED_AGENT_HARNESS_EXTENSIONS,
+  BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS,
+} from '../../src/main/extensions/agent-harnesses/bundled.ts'
+import { cursorAgentHarnessExtensionModule } from '../../src/main/extensions/agent-harnesses/cursor/index.ts'
+import {
+  agentHarnessSettingsConfigSourceLabel as cursorAgentHarnessSettingsConfigSourceLabel,
+  agentHarnessSettingsConfigToml as cursorAgentHarnessSettingsConfigToml,
+} from '../../src/main/extensions/agent-harnesses/cursor/config.generated.ts'
+import {
+  agentHarnessManifestSourceLabel as cursorAgentHarnessManifestSourceLabel,
+  agentHarnessManifestYaml as cursorAgentHarnessManifestYaml,
+} from '../../src/main/extensions/agent-harnesses/cursor/manifest.generated.ts'
+import { loadBundledAgentHarnessExtensions, parseAgentHarnessManifest } from '../../src/main/lib/agent-runtime/extensions/loader.ts'
+import { createRuntimeManagedAgentExtensionRegistry } from '../../src/main/lib/agent-runtime/extensions/registry.ts'
+import { CursorCanonicalEventNormalizer } from '../../src/main/lib/cursor/cursor-canonical-events.ts'
+import { cursorCustomToolsFromDefinitions } from '../../src/main/lib/cursor/dynamic-tools.ts'
+import { CursorAgentThreadStore } from '../../src/main/lib/cursor/thread-map.ts'
+import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
+import { parseAgentHarnessSettingsConfig } from '../../src/shared/agent-runtime/harness-settings-catalog.ts'
+import {
+  CURSOR_AGENT_API_KEY_CREDENTIAL_SOURCE,
+  CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID,
+  CURSOR_AGENT_PROVIDER_ID,
+  cursorAgentRuntimeModelId,
+} from '../../src/shared/cursor/cursor-agent-runtime.ts'
+import { createCursorAgentModelCatalog } from '../../src/shared/cursor/cursor-agent-model-catalog.ts'
+import {
+  applyRuntimeProviderModelsFromSettingsPreferences,
+  credentialSourceForRuntimeModel,
+  shouldShowIntelligenceControlForRuntimeModel,
+  speedOptionsForRuntimeModel,
+} from '../../src/renderer/features/chat/runtime/browser-shell-runtime-provider-data.ts'
+import type { ToolDefinition } from '../../src/main/lib/pi/runtime-extension/types.ts'
+
+const CURSOR_AGENT_HARNESS_MANIFEST_PATH = fileURLToPath(
+  new URL('../../src/main/extensions/agent-harnesses/cursor/manifest.yaml', import.meta.url),
+)
+const CHAT_SURFACE_PATH = fileURLToPath(
+  new URL('../../src/renderer/features/chat/components/chat-surface.tsx', import.meta.url),
+)
+const INTERNAL_CHAT_PAGE_PATH = fileURLToPath(
+  new URL('../../src/renderer/internal-pages/chat/main.tsx', import.meta.url),
+)
+
+type CursorToolResultObject = {
+  content: Array<{ type: string; text?: string }>
+  isError?: boolean
+  structuredContent?: Record<string, unknown>
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  assert.ok(value && typeof value === 'object' && !Array.isArray(value))
+  return value as Record<string, unknown>
+}
+
+function asCursorToolResultObject(value: unknown): CursorToolResultObject {
+  const record = asRecord(value)
+  assert.ok(Array.isArray(record.content))
+  return record as CursorToolResultObject
+}
+
+function eventPayload(
+  events: ReturnType<CursorCanonicalEventNormalizer['normalizeInteractionUpdate']>,
+  index = 0,
+): Record<string, unknown> {
+  const event = events[index]
+  assert.ok(event)
+  return asRecord(event.payload)
+}
+
+function asInteractionUpdate(value: unknown): InteractionUpdate {
+  return value as InteractionUpdate
+}
+
+test('cursor agent harness manifest and settings parse from source and generated copies', async () => {
+  const sourceYaml = await readFile(CURSOR_AGENT_HARNESS_MANIFEST_PATH, 'utf8')
+  const sourceManifest = parseAgentHarnessManifest(sourceYaml, CURSOR_AGENT_HARNESS_MANIFEST_PATH)
+  const packagedManifest = parseAgentHarnessManifest(cursorAgentHarnessManifestYaml, 'packaged-cursor-manifest')
+  assert.deepEqual(sourceManifest, packagedManifest)
+  assert.equal(sourceManifest.id, 'cursor')
+  assert.equal(sourceManifest.runtime.provider, CURSOR_AGENT_PROVIDER_ID)
+  assert.equal(sourceManifest.runtime.rawAdapter, 'cursor')
+  assert.deepEqual(sourceManifest.binaries, undefined)
+  assert.ok(sourceManifest.capabilities?.includes('chat.turn.start'))
+  assert.ok(sourceManifest.capabilities?.includes('chat.turn.abort'))
+  assert.ok(sourceManifest.capabilities?.includes('browser.dynamic-tools'))
+
+  const settingsConfig = parseAgentHarnessSettingsConfig(
+    cursorAgentHarnessSettingsConfigToml,
+    cursorAgentHarnessSettingsConfigSourceLabel,
+  )
+  assert.equal(settingsConfig.id, 'cursor')
+  assert.equal(settingsConfig.runtimeProvider, CURSOR_AGENT_PROVIDER_ID)
+  assert.equal(settingsConfig.setupLanes.length, 1)
+  assert.deepEqual(settingsConfig.setupLanes[0], {
+    id: 'cursor-api-key',
+    label: 'API key',
+    logo: 'cursor',
+    description: 'Save a Cursor API key for Cursor Agent',
+    credentialType: 'api-key',
+    configTarget: 'cursor-api-key',
+    default: true,
+  })
+})
+
+test('cursor agent harness is bundled beside codex and exposes runtime-managed registration', () => {
+  assert.ok(
+    BUNDLED_AGENT_HARNESS_EXTENSIONS.some((definition) =>
+      definition.manifestYaml === cursorAgentHarnessManifestYaml &&
+      definition.sourceLabel === cursorAgentHarnessManifestSourceLabel
+    ),
+  )
+  assert.ok(
+    BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS.some((definition) =>
+      definition.toml === cursorAgentHarnessSettingsConfigToml &&
+      definition.sourceLabel === cursorAgentHarnessSettingsConfigSourceLabel
+    ),
+  )
+
+  const logs: string[] = []
+  const extensions = loadBundledAgentHarnessExtensions([
+    {
+      manifestYaml: cursorAgentHarnessManifestYaml,
+      module: cursorAgentHarnessExtensionModule,
+      sourceLabel: 'cursor-test-manifest',
+    },
+  ], {
+    hostOptions: {
+      log: (level, message) => logs.push(`${level}:${message}`),
+    },
+  })
+  assert.equal(extensions.length, 1)
+  assert.equal(extensions[0]?.id, 'cursor')
+  assert.equal(extensions[0]?.provider, CURSOR_AGENT_PROVIDER_ID)
+  assert.equal(extensions[0]?.rawAdapter, 'cursor')
+  assert.ok(logs.some((line) => line.includes('Activating Cursor agent harness extension.')))
+
+  const registry = createRuntimeManagedAgentExtensionRegistry(extensions)
+  assert.equal(registry.getByProvider(CURSOR_AGENT_PROVIDER_ID)?.id, 'cursor')
+})
+
+test('cursor model catalog uses fallback models and accepts cached settings catalog', async () => {
+  const fallback = createCursorAgentModelCatalog()
+  assert.equal(fallback.provider, CURSOR_AGENT_PROVIDER_ID)
+  assert.equal(fallback.defaultModel, CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID)
+  assert.deepEqual(fallback.composerControls, { intelligence: false, speed: false })
+  assert.deepEqual(fallback.models.map((model) => model.id), [
+    cursorAgentRuntimeModelId('composer-2.5'),
+    cursorAgentRuntimeModelId('auto'),
+  ])
+  assert.ok(fallback.models.every((model) => model.credentialSource === CURSOR_AGENT_API_KEY_CREDENTIAL_SOURCE))
+  assert.ok(fallback.models.every((model) => model.thinking !== true))
+  assert.ok(fallback.models.every((model) => model.supportedThinkingLevels === undefined))
+  assert.ok(fallback.models.every((model) => model.supportsPrioritySpeed === false))
+
+  const cached = {
+    provider: CURSOR_AGENT_PROVIDER_ID,
+    defaultModel: cursorAgentRuntimeModelId('fast'),
+    models: [{
+      id: cursorAgentRuntimeModelId('fast'),
+      label: 'Fast',
+      thinking: true,
+      supportedThinkingLevels: ['medium'],
+      supportsPrioritySpeed: true,
+      credentialSource: CURSOR_AGENT_API_KEY_CREDENTIAL_SOURCE,
+    }],
+  }
+  const expectedCached = {
+    provider: CURSOR_AGENT_PROVIDER_ID,
+    harnessId: 'cursor',
+    label: 'Cursor',
+    shortLabel: 'Cursor',
+    defaultModel: cursorAgentRuntimeModelId('fast'),
+    chatModes: ['agent', 'plan'],
+    composerControls: {
+      intelligence: false,
+      speed: false,
+    },
+    capabilities: {
+      images: true,
+      attachments: true,
+      pdfs: true,
+    },
+    models: [{
+      id: cursorAgentRuntimeModelId('fast'),
+      label: 'Fast',
+      supportsPrioritySpeed: false,
+      credentialSource: CURSOR_AGENT_API_KEY_CREDENTIAL_SOURCE,
+    }],
+  }
+  assert.deepEqual(createCursorAgentModelCatalog({
+    agentHarnessModelCatalogs: {
+      cursor: cached,
+    },
+  }), expectedCached)
+
+  const activated = cursorAgentHarnessExtensionModule.activate({
+    apiVersion: 1,
+    environment: 'main',
+    extensionId: 'cursor',
+    hasCapability: () => true,
+    requireCapability: () => {},
+    log: () => {},
+  }, parseAgentHarnessManifest(cursorAgentHarnessManifestYaml, 'cursor-test-manifest'))
+  assert.deepEqual(await activated.models?.list({ preferences: { agentHarnessModelCatalogs: { cursor: cached } } }), expectedCached)
+})
+
+test('cursor extension catalog owns composer control visibility and credentials', () => {
+  const catalog = createCursorAgentModelCatalog({
+    agentHarnessModelCatalogs: {
+      cursor: {
+        provider: CURSOR_AGENT_PROVIDER_ID,
+        defaultModel: cursorAgentRuntimeModelId('fast'),
+        models: [{
+          id: cursorAgentRuntimeModelId('fast'),
+          label: 'Fast',
+          thinking: true,
+          supportedThinkingLevels: ['medium'],
+          supportsPrioritySpeed: true,
+          credentialSource: CURSOR_AGENT_API_KEY_CREDENTIAL_SOURCE,
+        }],
+      },
+    },
+  })
+  applyRuntimeProviderModelsFromSettingsPreferences({ agentHarnessModelCatalogs: { cursor: catalog } })
+  try {
+    assert.equal(shouldShowIntelligenceControlForRuntimeModel(cursorAgentRuntimeModelId('fast')), false)
+    assert.deepEqual(
+      speedOptionsForRuntimeModel(cursorAgentRuntimeModelId('fast')).map((option) => option.id),
+      ['standard'],
+    )
+    assert.equal(
+      credentialSourceForRuntimeModel(CURSOR_AGENT_PROVIDER_ID, cursorAgentRuntimeModelId('fast')),
+      CURSOR_AGENT_API_KEY_CREDENTIAL_SOURCE,
+    )
+  } finally {
+    applyRuntimeProviderModelsFromSettingsPreferences(null)
+  }
+})
+
+test('cursor dynamic tools map Sol browser tool results and disable execution in plan mode', async () => {
+  const calls: Array<{ id: string; params: Record<string, unknown> }> = []
+  const definition: ToolDefinition = {
+    name: 'browser_click',
+    label: 'Click',
+    description: 'Click on the page',
+    promptGuidelines: ['Use only when a page is visible.'],
+    parameters: {
+      type: 'object',
+      properties: {
+        selector: { type: 'string' },
+      },
+    },
+    prepareArguments(input) {
+      return input && typeof input === 'object' ? input as Record<string, unknown> : {}
+    },
+    async execute(toolCallId, params) {
+      calls.push({ id: toolCallId, params })
+      return {
+        content: [
+          { type: 'text', text: 'clicked' },
+          { type: 'image', mimeType: 'image/png', data: 'aGVsbG8=' },
+        ],
+        details: {
+          ok: true,
+        },
+      }
+    },
+  }
+  const tools = cursorCustomToolsFromDefinitions([definition])
+  const result = await tools.browser_click?.execute({ selector: '#submit' }, { toolCallId: 'tool-1' })
+  assert.equal(calls[0]?.id, 'tool-1')
+  assert.deepEqual(calls[0]?.params, { selector: '#submit' })
+  assert.deepEqual(result, {
+    content: [
+      { type: 'text', text: 'clicked' },
+      { type: 'image', mimeType: 'image/png', data: 'aGVsbG8=' },
+    ],
+    structuredContent: {
+      ok: true,
+    },
+  })
+
+  const planTools = cursorCustomToolsFromDefinitions([definition], { planMode: true })
+  const blocked = await planTools.browser_click?.execute({ selector: '#submit' }, { toolCallId: 'tool-2' })
+  const blockedResult = asCursorToolResultObject(blocked)
+  assert.equal(blockedResult.isError, true)
+  assert.match(blockedResult.content[0]?.type === 'text' ? blockedResult.content[0].text ?? '' : '', /Plan mode/)
+})
+
+test('cursor thread store persists conversation to Cursor agent id mapping', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sol-cursor-thread-map-'))
+  try {
+    const db = openAgentChatDatabase({ dbPath: join(dir, 'agent-chat.sqlite') })
+    const store = new CursorAgentThreadStore(db)
+    assert.equal(store.getCursorAgentId('conversation-1'), null)
+    store.setCursorAgentId('conversation-1', 'cursor-agent-1', 10)
+    assert.equal(store.getCursorAgentId('conversation-1'), 'cursor-agent-1')
+    store.setCursorAgentId('conversation-1', 'cursor-agent-2', 20)
+    assert.equal(store.getCursorAgentId('conversation-1'), 'cursor-agent-2')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('cursor canonical normalizer maps assistant, thinking, shell, edit, request, and usage events', () => {
+  const normalizer = new CursorCanonicalEventNormalizer('cursor-run-test')
+  const textEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'text-delta',
+    text: 'Hello',
+  }))
+  assert.equal(textEvents[0]?.kind, 'message.delta')
+  assert.equal(textEvents[0]?.source, CURSOR_AGENT_PROVIDER_ID)
+  assert.equal(eventPayload(textEvents).text, 'Hello')
+
+  const thinkingEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'thinking-delta',
+    text: 'Considering',
+  }))
+  assert.deepEqual(thinkingEvents.map((event) => event.kind), ['reasoning.started', 'reasoning.delta'])
+
+  const shellEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-started',
+    callId: 'call-shell',
+    toolCall: {
+      type: 'shell',
+      args: {
+        command: 'pnpm test',
+      },
+    },
+  }))
+  assert.equal(shellEvents[0]?.kind, 'tool.started')
+  const shellPayload = eventPayload(shellEvents)
+  assert.equal(shellPayload.toolName, 'shell')
+  assert.equal(asRecord(shellPayload.tool).protocol, 'bash')
+
+  const outputEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'shell-output-delta',
+    event: {
+      callId: 'call-shell',
+      stdout: 'ok',
+    },
+  }))
+  assert.equal(outputEvents[0]?.kind, 'tool.output.delta')
+  assert.equal(eventPayload(outputEvents).text, 'ok')
+
+  const editEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-completed',
+    callId: 'call-edit',
+    toolCall: {
+      type: 'edit',
+      args: {
+        path: '/tmp/app.ts',
+      },
+      result: {
+        status: 'success',
+        value: {
+          path: '/tmp/app.ts',
+          diffString: '@@ -1 +1 @@',
+          linesAdded: 1,
+          linesRemoved: 1,
+        },
+      },
+    },
+  }))
+  assert.deepEqual(editEvents.map((event) => event.kind), ['tool.completed', 'file.patch.updated'])
+  const editFile = asRecord(eventPayload(editEvents, 1).file)
+  assert.equal(editFile.path, '/tmp/app.ts')
+  assert.equal(editFile.patch, '@@ -1 +1 @@')
+
+  const requestEvents = normalizer.normalizeStreamMessage({
+    type: 'request',
+    request_id: 'approval-1',
+  } as SDKMessage)
+  assert.equal(requestEvents[0]?.kind, 'system.notice')
+  assert.equal(requestEvents[0]?.status, 'blocked')
+
+  const usageEvents = normalizer.normalizeStreamMessage({
+    type: 'usage',
+    usage: {
+      inputTokens: 10,
+      outputTokens: 5,
+      totalTokens: 15,
+      cacheReadTokens: 2,
+      cacheWriteTokens: 3,
+      reasoningTokens: 4,
+    },
+  } as SDKMessage)
+  assert.equal(usageEvents[0]?.kind, 'context.updated')
+  assert.equal(eventPayload(usageEvents).usedTokens, 15)
+
+  const endedEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'turn-ended',
+    usage: {
+      inputTokens: 1,
+      outputTokens: 2,
+      cacheReadTokens: 3,
+      cacheWriteTokens: 4,
+    },
+  }))
+  assert.deepEqual(endedEvents.map((event) => event.kind), [
+    'message.completed',
+    'reasoning.completed',
+    'context.updated',
+  ])
+  assert.equal(eventPayload(endedEvents).text, 'Hello')
+})
+
+test('cursor chat surfaces consume catalog-owned composer controls', async () => {
+  const [surfaceSource, internalPageSource] = await Promise.all([
+    readFile(CHAT_SURFACE_PATH, 'utf8'),
+    readFile(INTERNAL_CHAT_PAGE_PATH, 'utf8'),
+  ])
+  for (const source of [surfaceSource, internalPageSource]) {
+    assert.match(
+      source,
+      /const showIntelligence = shouldShowIntelligenceControlForRuntimeModel\(runtime\.model\)/,
+    )
+    assert.match(
+      source,
+      /const showSpeed = speedOptions\.some\(\(option\) => option\.id === 'fast'\)/,
+    )
+    assert.doesNotMatch(source, /CURSOR_AGENT_PROVIDER_ID/)
+  }
+})

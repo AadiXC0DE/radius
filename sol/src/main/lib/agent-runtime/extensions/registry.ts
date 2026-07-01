@@ -2,6 +2,11 @@ import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
 import type {
   AgentHarnessModelCatalogListInput,
   AgentHarnessModelCatalogsByProvider,
+  AgentHarnessRuntimeCatalogsByProvider,
+  AgentHarnessRuntimeProviderRuntimeCatalog,
+} from '@shared/agent-runtime/harness-model-catalog'
+import {
+  agentHarnessModelCatalogsFromRuntimeCatalogs as deriveModelCatalogsFromRuntimeCatalogs,
 } from '@shared/agent-runtime/harness-model-catalog'
 
 import type { RuntimeManagedAgentExtension } from './types.ts'
@@ -59,14 +64,23 @@ export class RuntimeManagedAgentExtensionRegistry {
     return [...this.byProvider.values()]
   }
 
-  listModelCatalogs(input: AgentHarnessModelCatalogListInput = {}): AgentHarnessModelCatalogsByProvider {
-    const catalogs: AgentHarnessModelCatalogsByProvider = {}
+  listRuntimeCatalogs(input: AgentHarnessModelCatalogListInput = {}): AgentHarnessRuntimeCatalogsByProvider {
+    const catalogs: AgentHarnessRuntimeCatalogsByProvider = {}
     for (const extension of this.byProvider.values()) {
       const catalog = extension.models?.list(input)
       if (!catalog) continue
-      catalogs[catalog.provider] = catalog
+      catalogs[catalog.provider] = {
+        ...catalog,
+        harnessId: catalog.harnessId ?? extension.id,
+        label: catalog.label ?? extension.metadata?.label ?? extension.provider,
+        shortLabel: catalog.shortLabel ?? catalog.label ?? extension.metadata?.label ?? extension.provider,
+      } satisfies AgentHarnessRuntimeProviderRuntimeCatalog
     }
     return catalogs
+  }
+
+  listModelCatalogs(input: AgentHarnessModelCatalogListInput = {}): AgentHarnessModelCatalogsByProvider {
+    return deriveModelCatalogsFromRuntimeCatalogs(this.listRuntimeCatalogs(input))
   }
 }
 

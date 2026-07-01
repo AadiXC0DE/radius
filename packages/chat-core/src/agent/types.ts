@@ -113,7 +113,7 @@ export interface AgentPermissionRequest {
    */
   requestId: string
   /** Adapter id of the agent that emitted the prompt. */
-  provider: 'opencode' | 'claude-code' | 'codex' | 'pi'
+  provider: 'opencode' | 'claude-code' | 'codex' | 'cursor' | 'pi'
   /** One-line summary, e.g. "Run `npm install`" or "Edit `src/app.ts`". */
   summary: string
   /** Free-form details the renderer can show inline (cwd, command, etc.). */

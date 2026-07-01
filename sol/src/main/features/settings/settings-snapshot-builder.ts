@@ -54,6 +54,7 @@ import {
   type PiProviderAuthStatus,
 } from '@main/lib/pi/pi-auth'
 import { getUserCodexConfigStatus } from '@main/lib/codex/user-config'
+import { getUserCursorConfigStatus } from '@main/lib/cursor/user-config.ts'
 import type {
   BrowserShellAgentCredentialSource,
   BrowserShellAgentCredentialType,
@@ -333,7 +334,7 @@ type ProviderAuthSnapshot = {
 }
 type ProviderConfigTarget = Exclude<
   NonNullable<AgentHarnessSettingsSetupLane['configTarget']>,
-  'codex-config-file' | 'codex-auth-file' | 'codex-home'
+  'codex-config-file' | 'codex-auth-file' | 'codex-home' | 'cursor-api-key'
 >
 
 type NativeSettingsBuiltinChatAgentSnapshot = NativeSettingsChatAgentSnapshot & {
@@ -463,6 +464,7 @@ function authForHarnessSetupLane(
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>,
   credentialAuth: HarnessLaneCredentialSetupSnapshots,
   codexConfigAuth: ProviderAuthSnapshot,
+  cursorConfigAuth: ProviderAuthSnapshot,
 ): ProviderAuthSnapshot {
   if (isCodexConfigTarget(lane.configTarget)) {
     if (lane.credentialType === 'api-key' && codexConfigAuth.credentialType !== 'api-key') {
@@ -475,6 +477,9 @@ function authForHarnessSetupLane(
       }
     }
     return codexConfigAuth
+  }
+  if (isCursorConfigTarget(lane.configTarget)) {
+    return cursorConfigAuth
   }
   if (!lane.piProvider) return DISCONNECTED_PROVIDER_AUTH
   const provider = getPiInferenceProviderDefinition(lane.piProvider)
@@ -490,6 +495,7 @@ function configLabelForTarget(target: AgentHarnessSettingsSetupLane['configTarge
   if (target === 'codex-config-file') return 'Open config.toml'
   if (target === 'codex-auth-file') return 'Open auth.json'
   if (target === 'codex-home') return 'Open ~/.codex'
+  if (target === 'cursor-api-key') return 'Cursor API key'
   if (target === 'models-file') return 'Open models.json'
   if (target === 'agent-directory') return 'Open Harnesses'
   return 'Open Auth File'
@@ -499,6 +505,12 @@ function isCodexConfigTarget(
   target: AgentHarnessSettingsSetupLane['configTarget'] | undefined,
 ): target is 'codex-config-file' | 'codex-auth-file' | 'codex-home' {
   return target === 'codex-config-file' || target === 'codex-auth-file' || target === 'codex-home'
+}
+
+function isCursorConfigTarget(
+  target: AgentHarnessSettingsSetupLane['configTarget'] | undefined,
+): target is 'cursor-api-key' {
+  return target === 'cursor-api-key'
 }
 
 function codexConfigActionForTarget(
@@ -514,6 +526,7 @@ function configActionForTarget(
   agent?: PiInferenceProviderId,
 ): NativeSettingsAction {
   if (isCodexConfigTarget(target)) return codexConfigActionForTarget(target)
+  if (isCursorConfigTarget(target)) return { type: 'noop', reason: 'Cursor API key is edited inline.' }
   return {
     type: 'open-provider-config',
     target,
@@ -526,7 +539,9 @@ function configTargetForSetupLane(
   provider: PiInferenceProviderDefinition & { id: PiInferenceProviderId },
   auth: ProviderAuthSnapshot,
 ): ProviderConfigTarget {
-  if (lane.configTarget && !isCodexConfigTarget(lane.configTarget)) return lane.configTarget
+  if (lane.configTarget && !isCodexConfigTarget(lane.configTarget) && !isCursorConfigTarget(lane.configTarget)) {
+    return lane.configTarget
+  }
   if (auth.credentialSource === 'models-json') return 'models-file'
   return provider.id === PI_AZURE_OPENAI_PROVIDER_ID ? 'models-file' : 'auth-file'
 }
@@ -535,6 +550,9 @@ function setupLanePrimaryAction(
   lane: AgentHarnessSettingsSetupLane,
   auth: ProviderAuthSnapshot,
 ): NativeSettingsAction {
+  if (isCursorConfigTarget(lane.configTarget)) {
+    return { type: 'noop', reason: 'Cursor API key is edited inline.' }
+  }
   if (lane.configTarget === 'codex-config-file') {
     return { type: 'run-codex-login' }
   }
@@ -576,6 +594,14 @@ function setupLanePrimaryButton(
   NativeSettingsChatSetupLaneSnapshot,
   'buttonLabel' | 'buttonAccessoryLabel' | 'buttonStyle' | 'buttonEnabled' | 'menuActionLabel' | 'buttonAccessoryActionPayload'
 > {
+  if (isCursorConfigTarget(lane.configTarget)) {
+    return {
+      buttonLabel: auth.connected ? 'Configured' : 'Configure',
+      buttonStyle: 'secondary',
+      buttonEnabled: false,
+      menuActionLabel: auth.connected ? 'Configured' : 'Configure',
+    }
+  }
   if (isCodexConfigTarget(lane.configTarget)) {
     if (lane.configTarget === 'codex-config-file') {
       return {
@@ -696,6 +722,14 @@ function setupLaneApiKeyEditor(
       apiKeySaveActionPayload: { type: 'save-codex-api-key' },
     }
   }
+  if (lane.configTarget === 'cursor-api-key' && credentialType === 'api-key') {
+    return {
+      apiKeyEditable: true,
+      apiKeyPlaceholder: 'Cursor API key',
+      apiKeySaveButtonLabel: 'Save',
+      apiKeySaveActionPayload: { type: 'save-cursor-api-key' },
+    }
+  }
   if (!provider || credentialType !== 'api-key') return {}
   if (configTargetForSetupLane(lane, provider, auth) !== 'auth-file') return {}
   return {
@@ -718,7 +752,7 @@ function setupLaneDetailRows(
   lane: AgentHarnessSettingsSetupLane,
   auth: ProviderAuthSnapshot,
 ): NativeSettingsChatSetupLaneSnapshot['detailRows'] {
-  if (!isCodexConfigTarget(lane.configTarget)) return undefined
+  if (!isCodexConfigTarget(lane.configTarget) && !isCursorConfigTarget(lane.configTarget)) return undefined
   return [
     { label: 'Provider', value: auth.providerLabel ?? 'Not configured' },
     { label: 'Auth', value: authLabelForSetupLane(auth) },
@@ -729,6 +763,9 @@ function setupLaneDisconnectAction(
   lane: AgentHarnessSettingsSetupLane,
   auth: ProviderAuthSnapshot,
 ): NativeSettingsAction | undefined {
+  if (lane.configTarget === 'cursor-api-key' && auth.connected && auth.credentialSource === 'secure-store') {
+    return { type: 'clear-cursor-api-key' }
+  }
   if (!lane.piProvider) return undefined
   const provider = getPiInferenceProviderDefinition(lane.piProvider)
   const credentialType = credentialTypeForSetupLane(lane, provider)
@@ -758,15 +795,16 @@ function buildNativeSetupLaneSnapshot(
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>,
   credentialAuth: HarnessLaneCredentialSetupSnapshots,
   codexConfigAuth: ProviderAuthSnapshot,
+  cursorConfigAuth: ProviderAuthSnapshot,
 ): NativeSettingsChatSetupLaneSnapshot {
   const provider = lane.piProvider
     ? getPiInferenceProviderDefinition(lane.piProvider) as PiInferenceProviderDefinition & { id: PiInferenceProviderId }
     : null
-  const auth = authForHarnessSetupLane(lane, providerAuth, credentialAuth, codexConfigAuth)
+  const auth = authForHarnessSetupLane(lane, providerAuth, credentialAuth, codexConfigAuth, cursorConfigAuth)
   const connectState = lane.piProvider
     ? getNativeChatAgentConnectState(lane.piProvider)
     : 'idle'
-  const credentialType = isCodexConfigTarget(lane.configTarget)
+  const credentialType = isCodexConfigTarget(lane.configTarget) || isCursorConfigTarget(lane.configTarget)
     ? lane.credentialType ?? auth.credentialType
     : credentialTypeForSetupLane(lane, provider ?? undefined)
   const apiKeyEditor = setupLaneApiKeyEditor(lane, provider, credentialType, auth)
@@ -824,10 +862,11 @@ function buildNativeChatPane(options: {
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>
   credentialAuth: HarnessLaneCredentialSetupSnapshots
   codexConfigAuth: ProviderAuthSnapshot
+  cursorConfigAuth: ProviderAuthSnapshot
 }): NativeSettingsChatPaneSnapshot {
   const harnessRows = options.harnessSettingsConfigs.map((config, index): NativeSettingsBuiltinChatAgentSnapshot => {
     const setupLanes = config.setupLanes.map((lane) => (
-      buildNativeSetupLaneSnapshot(lane, options.providerAuth, options.credentialAuth, options.codexConfigAuth)
+      buildNativeSetupLaneSnapshot(lane, options.providerAuth, options.credentialAuth, options.codexConfigAuth, options.cursorConfigAuth)
     ))
     const defaultLane = defaultSetupLaneForHarness(config, setupLanes)
     const status = harnessSetupStatus(setupLanes)
@@ -971,6 +1010,15 @@ export async function buildNativeSettingsSnapshot(
     providerLabel: codexConfigStatus.providerLabel,
     authLabel: codexConfigStatus.authLabel,
   }
+  const cursorConfigStatus = await getUserCursorConfigStatus()
+  const cursorConfigAuth: ProviderAuthSnapshot = {
+    connected: cursorConfigStatus.connected,
+    credentialSource: cursorConfigStatus.credentialSource,
+    credentialType: cursorConfigStatus.credentialType,
+    description: cursorConfigStatus.description,
+    providerLabel: cursorConfigStatus.providerLabel,
+    authLabel: cursorConfigStatus.authLabel,
+  }
 
   const nativePanesBySection = new Map(
     NATIVE_PANE_DEFINITIONS.map((pane) => [pane.sectionId, pane])
@@ -1059,6 +1107,7 @@ export async function buildNativeSettingsSnapshot(
             providerAuth,
             credentialAuth: harnessCredentialAuth,
             codexConfigAuth,
+            cursorConfigAuth,
           }),
           rows: [],
         }

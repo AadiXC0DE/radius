@@ -9,6 +9,7 @@ export type PiInferenceProviderCategory =
 
 export type PiInferenceProviderLogo =
   | 'pi'
+  | 'cursor'
   | 'codex'
   | 'claude'
   | 'anthropic'

@@ -23,8 +23,7 @@ import {
 import {
   isRuntimeProvider,
   modelsForProvider,
-  normalizeBrowserShellRuntimeProvider,
-  PROVIDER_OPTIONS,
+  providerOptionsForRuntimeCatalog,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 
 import type { UserMessageAdapters } from '../host/hooks/use-user-message-adapters'
@@ -125,14 +124,15 @@ function BrowserShellUserMessageImpl({
   adapters,
 }: BrowserShellUserMessageProps) {
   const runtimeProvider = isRuntimeProvider(runtime.provider)
-    ? normalizeBrowserShellRuntimeProvider(runtime.provider)
+    ? runtime.provider
     : null
   const provider = entry.providerId && isRuntimeProvider(entry.providerId)
-    ? normalizeBrowserShellRuntimeProvider(entry.providerId)
-    : runtimeProvider ?? PROVIDER_OPTIONS[0]?.id ?? runtime.provider
+    ? entry.providerId
+    : runtimeProvider ?? runtime.provider
   const initialModelOptions = isRuntimeProvider(provider)
     ? modelsForProvider(provider)
     : modelOptions
+  const providerOptions = providerOptionsForRuntimeCatalog()
   const imageAttachments = useBrowserShellImageAttachments()
   const attachmentsFeature = React.useMemo<UserMessageAttachmentsFeature>(() => ({
     attachments: imageAttachments.attachments.map(toAttachedImageLike),
@@ -163,7 +163,7 @@ function BrowserShellUserMessageImpl({
       sentAt={entry.sentAt}
       copyText={args.copyText}
       getCopyText={args.getCopyText}
-      providerOptions={PROVIDER_OPTIONS}
+      providerOptions={providerOptions}
       modelOptions={initialModelOptions}
       defaultProvider={provider}
       defaultModel={entry.modelId ?? runtime.model}

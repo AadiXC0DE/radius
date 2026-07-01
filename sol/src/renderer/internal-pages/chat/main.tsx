@@ -9,6 +9,7 @@ import type { AgentEventItem, AgentRunEntry } from '@inspector/chat-core'
 import {
   ChatScrollableTranscript,
   type ChatFileChangeSummaryActionContext,
+  type ChatInputEditorContent,
   type ChatInputModelSelection,
 } from '@inspector/chat-ui'
 import { PermissionApprovalCard, PlanReplyCard } from '@inspector/chat-ui/tools'
@@ -47,7 +48,11 @@ import {
   isPiCodexIntelligenceLevel,
   isPiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
-import { resolveDefaultProjectBrowserShellRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
+import {
+  resolveBrowserShellRuntimeSelection,
+  resolveBrowserShellRuntimeSelectionForModelSelection,
+  resolveDefaultProjectBrowserShellRuntimeSelection,
+} from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { useSurfaceChatTurns } from './use-surface-chat-turns'
 import {
@@ -109,15 +114,18 @@ import {
   chatModeOptionsForProvider,
   clampRuntimeIntelligenceLevelForRuntimeModel,
   clampRuntimeSpeedForRuntimeModel,
+  capabilitiesForRuntimeProvider,
   intelligenceOptionsForRuntimeModel,
   isRuntimeProvider,
   modelGroupsForRuntimeModel,
   modelsForProvider,
   modelsForRuntimeModel,
+  providerForRuntimeModel,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { debugChatSend, warnChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
+import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
 import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/components/project-git-blocked-checkout-modal'
 import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
 import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/components/project-git-create-branch-modal'
@@ -168,6 +176,36 @@ const INTERNAL_CHAT_BACKGROUND_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem'
 const INTERNAL_CHAT_VISIBLE_INITIAL_AGENT_TAIL_TURNS = 12
 const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_SIZE = 4
 const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_DELAY_MS = 80
+
+function runtimeCommandSnapshot(runtime: BrowserShellRuntimeSelection): BrowserShellRuntimeSelection {
+  return {
+    provider: runtime.provider,
+    model: runtime.model,
+    ...(runtime.credentialSource ? { credentialSource: runtime.credentialSource } : {}),
+    intelligenceLevel: runtime.intelligenceLevel,
+    speed: runtime.speed,
+    agentExecutionMode: runtime.agentExecutionMode,
+    ...(runtime.chatMode ? { chatMode: runtime.chatMode } : {}),
+    ...(runtime.permissionMode ? { permissionMode: runtime.permissionMode } : {}),
+    ...(typeof runtime.revision === 'number' ? { revision: runtime.revision } : {}),
+  }
+}
+
+function runtimeSelectionValuesEqual(
+  left: BrowserShellRuntimeSelection,
+  right: BrowserShellRuntimeSelection,
+): boolean {
+  return (
+    left.provider === right.provider
+    && left.model === right.model
+    && left.credentialSource === right.credentialSource
+    && left.intelligenceLevel === right.intelligenceLevel
+    && left.speed === right.speed
+    && left.agentExecutionMode === right.agentExecutionMode
+    && left.permissionMode === right.permissionMode
+    && left.chatMode === right.chatMode
+  )
+}
 
 type DefaultBrowserPromptState = 'visible' | 'pending' | 'dismissed'
 type ChatProjectAttachment = NewtabTabSnapshot['projectAttachment']
@@ -273,6 +311,7 @@ type QueuedComposerMessage = {
   text: string
   inputText: string
   html: string
+  modelSelection?: ChatInputModelSelection
   mentionContexts: MentionContextDescriptor[]
   imageAttachments: ChatAttachment[]
 }
@@ -285,6 +324,7 @@ function queuedMessagesFromPersisted(
     text: message.text,
     inputText: message.inputText,
     html: message.html,
+    ...(message.modelSelection ? { modelSelection: message.modelSelection } : {}),
     mentionContexts: message.mentionContexts,
     imageAttachments: message.imageAttachments,
   }))
@@ -791,8 +831,48 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => resolveDefaultProjectBrowserShellRuntimeSelection(newtabGlobalSnapshot.defaultInferenceProvider),
     [newtabGlobalSnapshot.defaultInferenceProvider],
   )
-  const runtime = snapshot?.runtime ?? defaultRuntime
-  const capabilities = context?.capabilities ?? {}
+  const [startRuntimeOverride, setStartRuntimeOverride] =
+    React.useState<BrowserShellRuntimeSelection | null>(null)
+  const [conversationRuntimeOverride, setConversationRuntimeOverride] =
+    React.useState<{ chatId: string; runtime: BrowserShellRuntimeSelection } | null>(null)
+  React.useEffect(() => {
+    setConversationRuntimeOverride((current) => {
+      if (!current || current.chatId === resolvedChatId) return current
+      return null
+    })
+  }, [resolvedChatId])
+  const localRuntimeOverride = conversationRuntimeOverride?.chatId === resolvedChatId
+    ? conversationRuntimeOverride.runtime
+    : (!resolvedChatId || !snapshot?.runtime ? startRuntimeOverride : null)
+  const runtime = React.useMemo(() => {
+    const snapshotRuntime = snapshot?.runtime
+    if (!snapshotRuntime) return localRuntimeOverride ?? defaultRuntime
+    if (!localRuntimeOverride) return snapshotRuntime
+    const snapshotRevision = snapshotRuntime.revision ?? -1
+    const overrideRevision = localRuntimeOverride.revision ?? -1
+    return overrideRevision > snapshotRevision ? localRuntimeOverride : snapshotRuntime
+  }, [defaultRuntime, localRuntimeOverride, snapshot?.runtime])
+  React.useEffect(() => {
+    const snapshotRuntime = snapshot?.runtime
+    if (!snapshotRuntime) return
+    setStartRuntimeOverride((current) => {
+      if (!current) return current
+      const currentRevision = current.revision ?? -1
+      const snapshotRevision = snapshotRuntime.revision ?? -1
+      if (snapshotRevision < currentRevision) return current
+      if (!runtimeSelectionValuesEqual(snapshotRuntime, current)) return current
+      return null
+    })
+    setConversationRuntimeOverride((current) => {
+      if (!current || current.chatId !== resolvedChatId) return current
+      const currentRevision = current.runtime.revision ?? -1
+      const snapshotRevision = snapshotRuntime.revision ?? -1
+      if (snapshotRevision < currentRevision) return current
+      if (!runtimeSelectionValuesEqual(snapshotRuntime, current.runtime)) return current
+      return null
+    })
+  }, [resolvedChatId, snapshot?.runtime])
+  const capabilities = context?.capabilities ?? capabilitiesForRuntimeProvider(runtime.provider)
   const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES
   const persistedComposerImageAttachments = React.useMemo(
     () => stripTransientAttachmentData(attachments.attachments.map((attachment) => attachment.metadata)),
@@ -887,7 +967,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [confirmedMessages, confirmedClientMessageIds, pendingUserMessages, surfaceAgentRuns])
 
   const modelOptions = React.useMemo(() => modelsForRuntimeModel(runtime.model), [runtime.model])
-  const modelGroups = React.useMemo(() => modelGroupsForRuntimeModel(runtime.model), [runtime.model])
+  const modelGroups = React.useMemo(
+    () => modelGroupsForRuntimeModel(runtime.model, runtime.provider),
+    [runtime.model, runtime.provider],
+  )
   const intelligenceOptions = React.useMemo(
     () => intelligenceOptionsForRuntimeModel(runtime.model),
     [runtime.model],
@@ -1154,8 +1237,37 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }, 700)
   }, [])
 
+  const runtimeForModelSelection = React.useCallback((
+    selection?: ChatInputModelSelection,
+  ): BrowserShellRuntimeSelection => {
+    const nextRuntime = resolveBrowserShellRuntimeSelectionForModelSelection({
+      runtime,
+      selection,
+      defaultInferenceProvider: newtabGlobalSnapshot.defaultInferenceProvider,
+    })
+
+    if (
+      nextRuntime.provider !== runtime.provider
+      || nextRuntime.model !== runtime.model
+      || nextRuntime.credentialSource !== runtime.credentialSource
+    ) {
+      debugHarnessSelection('internal-chat:content-runtime-override', {
+        chatId: resolvedChatId,
+        previousProvider: runtime.provider,
+        previousModel: runtime.model,
+        previousCredentialSource: runtime.credentialSource ?? null,
+        nextProvider: nextRuntime.provider,
+        nextModel: nextRuntime.model,
+        nextCredentialSource: nextRuntime.credentialSource ?? null,
+        selection,
+      })
+    }
+
+    return nextRuntime
+  }, [newtabGlobalSnapshot.defaultInferenceProvider, resolvedChatId, runtime])
+
   const submitContent = React.useCallback(async (
-    content: { text: string; html: string },
+    content: ChatInputEditorContent,
     options: {
       mentionContexts?: MentionContextDescriptor[]
       imageAttachments?: ChatAttachment[]
@@ -1215,6 +1327,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const tabAttachments = buildTabAttachments(mentionContexts)
     const htmlContent = (options.htmlContent ?? content.html).trim() || undefined
     const displayText = trimmed || attachmentNote || 'Attachment'
+    const sendRuntime = runtimeForModelSelection(content.modelSelection)
     if (!resolvedChatId) {
       if (isStartSurface) {
         beginStartTransition()
@@ -1224,16 +1337,26 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         clearEditorContent(editorRef.current)
         attachments.clearAttachments()
       }
+      debugHarnessSelection('internal-chat:start-chat-runtime-sent', {
+        provider: sendRuntime.provider,
+        model: sendRuntime.model,
+        credentialSource: sendRuntime.credentialSource ?? null,
+        intelligenceLevel: sendRuntime.intelligenceLevel,
+        speed: sendRuntime.speed,
+        permissionMode: sendRuntime.permissionMode ?? null,
+        chatMode: sendRuntime.chatMode ?? 'agent',
+        textLength: combinedMessage.length,
+      })
       post('newtab:start-chat', {
         prompt: combinedMessage,
         runtime: {
-          provider: runtime.provider,
-          model: runtime.model,
-          credentialSource: runtime.credentialSource,
-          intelligenceLevel: runtime.intelligenceLevel,
-          speed: runtime.speed,
-          permissionMode: runtime.permissionMode,
-          chatMode: runtime.chatMode,
+          provider: sendRuntime.provider,
+          model: sendRuntime.model,
+          credentialSource: sendRuntime.credentialSource,
+          intelligenceLevel: sendRuntime.intelligenceLevel,
+          speed: sendRuntime.speed,
+          permissionMode: sendRuntime.permissionMode,
+          chatMode: sendRuntime.chatMode,
         },
         ...(mentionContexts.length ? { mentionContexts } : {}),
         ...(htmlContent ? { htmlContent } : {}),
@@ -1252,9 +1375,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       mentionContextCount: mentionContexts.length,
       imageAttachmentCount: imageAttachments.length,
       tabAttachmentCount: tabAttachments.length,
-      provider: runtime.provider,
-      model: runtime.model,
-      credentialSource: runtime.credentialSource ?? null,
+      provider: sendRuntime.provider,
+      model: sendRuntime.model,
+      credentialSource: sendRuntime.credentialSource ?? null,
       isResubmit: Boolean(options.resubmit),
       resubmitMessageIndex: options.resubmit?.messageIndex ?? null,
     })
@@ -1280,8 +1403,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           htmlContent,
           createdAt: Date.now(),
           imageAttachments: imageAttachmentMetadata,
-          providerId: runtime.provider,
-          modelId: runtime.model,
+          providerId: sendRuntime.provider,
+          modelId: sendRuntime.model,
         },
       ])
     }
@@ -1295,6 +1418,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       type: 'send',
       chatId: resolvedChatId,
       clientMessageId,
+      runtime: runtimeCommandSnapshot(sendRuntime),
       text: combinedMessage,
       ...(htmlContent ? { htmlContent } : {}),
       ...(mentionContexts.length ? { mentionContexts } : {}),
@@ -1314,12 +1438,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     post,
     requestChatTitle,
     resolvedChatId,
-    runtime.chatMode,
-    runtime.intelligenceLevel,
-    runtime.model,
-    runtime.permissionMode,
-    runtime.provider,
-    runtime.speed,
+    runtimeForModelSelection,
     updateDraft,
   ])
 
@@ -1404,7 +1523,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     ) => {
       if (!chatIdForRuntime) return
       postChatCommand({
-        type: 'update-runtime',
+        type: 'select-runtime',
         chatId: chatIdForRuntime,
         runtime: runtimePatch,
       })
@@ -1424,7 +1543,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     hostActions: planReplyHostActions,
   })
 
-  const queueContent = React.useCallback(async (content: { text: string; html: string }) => {
+  const queueContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const inputText = content.text.trim()
     if (!inputText) return
 
@@ -1450,6 +1569,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         text: displayText,
         inputText,
         html: content.html,
+        ...(content.modelSelection ? { modelSelection: content.modelSelection } : {}),
         mentionContexts,
         imageAttachments,
       },
@@ -1459,7 +1579,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     attachments.clearAttachments()
   }, [attachments, getMentionContexts, updateDraft])
 
-  const steerContent = React.useCallback(async (content: { text: string; html: string }) => {
+  const steerContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const trimmed = content.text.trim()
     if (!trimmed || !resolvedChatId) return
 
@@ -1486,6 +1606,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const mentionContexts = getMentionContexts()
     const tabAttachments = buildTabAttachments(mentionContexts)
     const clientMessageId = createClientMessageId()
+    const sendRuntime = runtimeForModelSelection(content.modelSelection)
     // Optimistically render the steer bubble inline in the active turn so it
     // shows the instant you steer — parity with the send path. Without this the
     // bubble only appears after the host injects it and streams the notice back,
@@ -1504,8 +1625,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         htmlContent: content.html.trim() ? content.html : undefined,
         createdAt: Date.now(),
         imageAttachments: imageAttachmentMetadata,
-        providerId: runtime.provider,
-        modelId: runtime.model,
+        providerId: sendRuntime.provider,
+        modelId: sendRuntime.model,
         delivery: 'steer',
         ...(activeRun?.turnId ? { turnId: activeRun.turnId } : {}),
         ...(activeRun ? { turnIndex: activeRun.turnIndex } : {}),
@@ -1515,6 +1636,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       type: 'steer',
       chatId: resolvedChatId,
       clientMessageId,
+      runtime: runtimeCommandSnapshot(sendRuntime),
       text: combinedMessage,
       ...(content.html.trim() ? { htmlContent: content.html } : {}),
       ...(mentionContexts.length ? { mentionContexts } : {}),
@@ -1532,8 +1654,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     postChatCommand,
     queueContent,
     resolvedChatId,
-    runtime.provider,
-    runtime.model,
+    runtimeForModelSelection,
     surfaceAgentRuns,
     updateDraft,
   ])
@@ -1572,7 +1693,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     drainingQueuedMessageRef.current = next.id
     setQueuedMessages((current) => current[0]?.id === next.id ? current.slice(1) : current)
     void submitContent(
-      { text: next.inputText, html: next.html },
+      {
+        text: next.inputText,
+        html: next.html,
+        ...(next.modelSelection ? { modelSelection: next.modelSelection } : {}),
+      },
       {
         mentionContexts: next.mentionContexts,
         imageAttachments: next.imageAttachments,
@@ -1598,53 +1723,123 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     exitBrowserShellComposerSuggestions(editorRef.current)
   }, [])
 
+  const applyOptimisticRuntimePatch = React.useCallback((
+    patch: Partial<BrowserShellRuntimeSelection>,
+    source: string,
+  ) => {
+    const base = runtime
+    const revision = (base.revision ?? 0) + 1
+    const nextRuntime = resolveBrowserShellRuntimeSelection({
+      patch: {
+        ...base,
+        ...patch,
+        revision,
+      },
+      defaultInferenceProvider: newtabGlobalSnapshot.defaultInferenceProvider,
+    })
+    debugHarnessSelection('internal-chat:optimistic-runtime-selected', {
+      source,
+      chatId: resolvedChatId,
+      previousProvider: base.provider,
+      previousModel: base.model,
+      previousRevision: base.revision ?? null,
+      nextProvider: nextRuntime.provider,
+      nextModel: nextRuntime.model,
+      nextRevision: nextRuntime.revision ?? null,
+      credentialSource: nextRuntime.credentialSource ?? null,
+      chatMode: nextRuntime.chatMode ?? 'agent',
+    })
+    if (resolvedChatId) {
+      setConversationRuntimeOverride({ chatId: resolvedChatId, runtime: nextRuntime })
+      return
+    }
+    setStartRuntimeOverride(nextRuntime)
+  }, [newtabGlobalSnapshot.defaultInferenceProvider, resolvedChatId, runtime])
+
   const handleModelChange = React.useCallback((nextModel: string, selection?: ChatInputModelSelection) => {
-    if (!resolvedChatId) return
+    const inferredProvider = providerForRuntimeModel(nextModel)
     const nextProvider = selection?.provider && isRuntimeProvider(selection.provider)
       ? selection.provider
-      : runtime.provider
-    postChatCommand({
-      type: 'update-runtime',
+      : inferredProvider && isRuntimeProvider(inferredProvider)
+        ? inferredProvider
+        : runtime.provider
+    const runtimePatch = {
+      provider: nextProvider,
+      model: nextModel,
+      credentialSource: selection?.credentialSource,
+      intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
+      speed: clampRuntimeSpeedForRuntimeModel(nextModel, runtime.speed),
+    }
+    debugHarnessSelection('internal-chat:model-selected', {
       chatId: resolvedChatId,
-      runtime: {
-        provider: nextProvider,
-        model: nextModel,
-        credentialSource: selection?.credentialSource,
-        intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
-        speed: clampRuntimeSpeedForRuntimeModel(nextModel, runtime.speed),
-      },
+      previousProvider: runtime.provider,
+      previousModel: runtime.model,
+      nextProvider,
+      nextModel,
+      selectionProvider: selection?.provider ?? null,
+      inferredProvider: inferredProvider ?? null,
+      credentialSource: selection?.credentialSource ?? null,
     })
-  }, [postChatCommand, resolvedChatId, runtime.intelligenceLevel, runtime.provider, runtime.speed])
+    applyOptimisticRuntimePatch(runtimePatch, 'model')
+    if (!resolvedChatId) return
+    postChatCommand({
+      type: 'select-runtime',
+      chatId: resolvedChatId,
+      runtime: runtimePatch,
+    })
+  }, [
+    applyOptimisticRuntimePatch,
+    postChatCommand,
+    resolvedChatId,
+    runtime.intelligenceLevel,
+    runtime.model,
+    runtime.provider,
+    runtime.speed,
+  ])
 
   const handleIntelligenceChange = React.useCallback((nextLevel: string) => {
     if (!isPiCodexIntelligenceLevel(nextLevel)) return
+    const runtimePatch = {
+      intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
+    }
+    applyOptimisticRuntimePatch(runtimePatch, 'intelligence')
     if (!resolvedChatId) return
     postChatCommand({
-      type: 'update-runtime',
+      type: 'select-runtime',
       chatId: resolvedChatId,
-      runtime: {
-        intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
-      },
+      runtime: runtimePatch,
     })
-  }, [postChatCommand, resolvedChatId, runtime.model])
+  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.model])
 
   const handleSpeedChange = React.useCallback((nextSpeed: string) => {
     if (!isPiCodexSpeed(nextSpeed)) return
+    const runtimePatch = {
+      speed: clampRuntimeSpeedForRuntimeModel(runtime.model, nextSpeed),
+    }
+    applyOptimisticRuntimePatch(runtimePatch, 'speed')
     if (!resolvedChatId) return
     postChatCommand({
-      type: 'update-runtime',
+      type: 'select-runtime',
       chatId: resolvedChatId,
-      runtime: {
-        speed: clampRuntimeSpeedForRuntimeModel(runtime.model, nextSpeed),
-      },
+      runtime: runtimePatch,
     })
-  }, [postChatCommand, resolvedChatId, runtime.model])
+  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.model])
 
   const handleChatModeChange = React.useCallback((nextMode: string) => {
     if (nextMode !== 'agent' && nextMode !== 'plan') return
-    if (!resolvedChatId) return
-    postChatCommand({ type: 'update-runtime', chatId: resolvedChatId, runtime: { chatMode: nextMode } })
-  }, [postChatCommand, resolvedChatId])
+    debugHarnessSelection('internal-chat:chat-mode-selected', {
+      chatId: resolvedChatId,
+      provider: runtime.provider,
+      model: runtime.model,
+      previousChatMode: runtime.chatMode ?? 'agent',
+      nextChatMode: nextMode,
+    })
+    if (!resolvedChatId) {
+      applyOptimisticRuntimePatch({ chatMode: nextMode }, 'chat-mode')
+      return
+    }
+    postChatCommand({ type: 'select-runtime', chatId: resolvedChatId, runtime: { chatMode: nextMode } })
+  }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.chatMode, runtime.model, runtime.provider])
 
   const handleOpenAttachment = React.useCallback(async (id: string) => {
     const attachmentText = await attachments.readAttachmentText(id)
@@ -1733,13 +1928,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       extensions: inputExtensions,
       onLongTextPaste: capabilities.images !== false ? attachments.addPastedText : undefined,
       onEditorReady: handleEditorReady,
-      onSendWithContent: (content: { text: string; html: string }) => {
+      onSendWithContent: (content: ChatInputEditorContent) => {
         void submitContent(content)
       },
-      onQueueWithContent: (content: { text: string; html: string }) => {
+      onQueueWithContent: (content: ChatInputEditorContent) => {
         void queueContent(content)
       },
-      onSteerWithContent: (content: { text: string; html: string }) => {
+      onSteerWithContent: (content: ChatInputEditorContent) => {
         void steerContent(content)
       },
       isSendBlocked: (editor: BrowserShellTabMentionEditorHandle | null) => {
@@ -1777,6 +1972,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         if (queued.imageAttachments.length > 0) {
           void attachments.restoreAttachments(queued.imageAttachments)
         }
+        if (queued.modelSelection) {
+          handleModelChange(queued.modelSelection.model, queued.modelSelection)
+        }
         window.requestAnimationFrame(() => {
           const editor = editorRef.current as BrowserShellRichEditorHandle | null
           editor?.commands?.setContent?.(queued.html || queued.inputText, { emitUpdate: true })
@@ -1793,7 +1991,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         setQueuedMessages((current) => current.filter((message) => message.id !== id))
         if (!isStreaming) {
           void submitContent(
-            { text: queued.inputText, html: queued.html },
+            {
+              text: queued.inputText,
+              html: queued.html,
+              ...(queued.modelSelection ? { modelSelection: queued.modelSelection } : {}),
+            },
             {
               mentionContexts: queued.mentionContexts,
               imageAttachments: queued.imageAttachments,
@@ -1807,10 +2009,12 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         const combinedMessage = [queued.inputText, attachmentNote].filter(Boolean).join('\n\n')
         const tabAttachments = buildTabAttachments(queued.mentionContexts)
         const clientMessageId = createClientMessageId()
+        const sendRuntime = runtimeForModelSelection(queued.modelSelection)
         postChatCommand({
           type: 'steer',
           chatId: resolvedChatId,
           clientMessageId,
+          runtime: runtimeCommandSnapshot(sendRuntime),
           text: combinedMessage,
           ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
           ...(queued.mentionContexts.length ? { mentionContexts: queued.mentionContexts } : {}),
@@ -1823,10 +2027,12 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     [
       attachments,
       canSteerActiveTurn,
+      handleModelChange,
       isStreaming,
       postChatCommand,
       queuedMessages,
       resolvedChatId,
+      runtimeForModelSelection,
       submitContent,
       updateDraft,
     ],
@@ -1835,7 +2041,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const composerController = React.useMemo<ChatComposerController>(() => ({
     input: draft,
     setInput: updateDraft,
-    onSend: () => submitText(draft),
     isStreaming,
     onStop: () => {
       if (!resolvedChatId) return
@@ -1874,7 +2079,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     resolvedChatId,
     snapshot?.conversation?.browserTabId,
     speedFeature,
-    submitText,
     updateDraft,
   ])
   const visibleComposerController = React.useMemo<ChatComposerController>(
