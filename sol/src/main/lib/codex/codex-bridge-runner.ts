@@ -1,11 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 
-import { CodexAgentAdapter } from '@inspector/chat-agents'
 import type {
-  AgentEvent,
   AgentPermissionDecisionOption,
-  AgentToolCallEvent,
 } from '@inspector/chat-core'
 import type {
   ChatAttachment,
@@ -16,6 +13,7 @@ import type {
   BrowserShellChatEndPayload,
   BrowserShellChatStartRequest,
 } from '@shared/chat/contracts'
+import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import type {
   SolAgentHostBrowserHarnessContext,
   SolAgentHostBrowserHarnessControlLease,
@@ -45,9 +43,10 @@ import {
   resolveCodexBridgeNativeConfigForRequest,
   type CodexBridgeResolvedNativeConfig,
 } from './native-config.ts'
+import { CodexCanonicalEventNormalizer } from './codex-canonical-events.ts'
 
 export interface CodexBridgeChatSink {
-  emitEvent(event: AgentEvent, modelId: string): void
+  emitCanonicalEvents?(events: RuntimeAgentCanonicalEventInput[], modelId: string): void
   end(payload: BrowserShellChatEndPayload): void
   authFallback(message: string): void
 }
@@ -88,6 +87,15 @@ const CODEX_PERMISSION_DECISIONS: AgentPermissionDecisionOption[] = [
 const activeRuns = new Map<string, ActiveCodexRun>()
 
 type BrowserHarnessViewContext = NonNullable<SolAgentHostBrowserHarnessContext['browserViewContext']>
+
+function emitCanonicalEvents(
+  sink: CodexBridgeChatSink,
+  events: RuntimeAgentCanonicalEventInput[],
+  modelId: string,
+): void {
+  if (events.length === 0) return
+  sink.emitCanonicalEvents?.(events, modelId)
+}
 
 function normalizeBrowserViewContext(
   value: unknown,
@@ -349,9 +357,9 @@ async function handleApprovalRequest(args: {
   method: string
   params: Record<string, unknown>
   requestId: string
-  runId: string
   modelId: string
   sink: CodexBridgeChatSink
+  normalizer: CodexCanonicalEventNormalizer
 }): Promise<unknown> {
   const permissionId = permissionIdForCodexRequest(args.method, args.params)
   const itemId = typeof args.params.itemId === 'string' && args.params.itemId.trim()
@@ -370,21 +378,12 @@ async function handleApprovalRequest(args: {
     },
     decisions: CODEX_PERMISSION_DECISIONS,
   }
-  const pending: AgentToolCallEvent = {
-    type: 'tool_call',
-    subtype: 'pending',
-    runId: args.runId,
-    timestampMs: Date.now(),
-    callId: itemId,
-    toolName: args.method.includes('commandExecution') ? 'CodexCommandExec' : 'CodexApproval',
-    toolLabel: request.summary,
-    args: args.params,
-    requiresApproval: true,
-    permissionRequest: request,
-    raw: { __adapter: 'codex', method: args.method, params: args.params },
-    __adapter: 'codex',
-  }
-  args.sink.emitEvent(pending, args.modelId)
+  emitCanonicalEvents(args.sink, [args.normalizer.permissionRequested({
+    method: args.method,
+    params: args.params,
+    request,
+    toolId: itemId,
+  })], args.modelId)
 
   const result = await awaitPermissionDecision({
     requestId: args.requestId,
@@ -481,7 +480,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
   }
   activeRuns.set(requestId, active)
 
-  const adapter = new CodexAgentAdapter()
+  const normalizer = new CodexCanonicalEventNormalizer(runId)
   const browserHarness = toBrowserHarnessContext(request, opts.browserHarnessControlLease)
   const toolDefinitions = createCodexBrowserToolDefinitions(browserHarness)
   const dynamicTools = codexDynamicToolsFromDefinitions(toolDefinitions)
@@ -506,13 +505,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       if (threadId && active.threadId && threadId !== active.threadId) return
       if (turnId && active.turnId && turnId !== active.turnId) return
 
-      const raw = {
-        ...message,
-        __adapter: 'codex',
-        inspector_run_id: runId,
-      }
-      const event = adapter.normalizeEvent(raw)
-      if (event) sink.emitEvent(event, modelId)
+      emitCanonicalEvents(sink, normalizer.normalize(message), modelId)
 
       if (method === 'turn/started' && turnId) {
         active.turnId = turnId
@@ -571,21 +564,16 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
         method,
         params: (params ?? {}) as Record<string, unknown>,
         requestId,
-        runId,
         modelId,
         sink,
+        normalizer,
       }))
     }
     client.onServerRequest('item/tool/requestUserInput', (params) => {
-      sink.emitEvent({
-        type: 'system',
-        level: 'warning',
-        runId,
-        timestampMs: Date.now(),
-        message: 'Codex requested structured user input, but Sol Codex Bridge does not support that prompt yet.',
-        raw: { __adapter: 'codex', method: 'item/tool/requestUserInput', params },
-        __adapter: 'codex',
-      }, modelId)
+      emitCanonicalEvents(sink, [normalizer.systemNotice(
+        'Codex requested structured user input, but Sol Codex Bridge does not support that prompt yet.',
+        { __adapter: 'codex-bridge', method: 'item/tool/requestUserInput', params },
+      )], modelId)
       return { answers: {} }
     })
     registerCodexBridgeNativeConfigHandlers(client, nativeConfig)
@@ -637,22 +625,6 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       if (/ENOENT|not found/i.test(message)) {
         sink.authFallback('Bundled Codex app-server binary was not found. Reinstall or repair Sol.')
       }
-      sink.emitEvent({
-        type: 'error',
-        runId,
-        timestampMs: Date.now(),
-        message,
-        raw: { __adapter: 'codex', error: message },
-        __adapter: 'codex',
-      }, modelId)
-      sink.emitEvent({
-        type: 'result',
-        runId,
-        timestampMs: Date.now(),
-        exitCode: 1,
-        raw: { __adapter: 'codex', error: message },
-        __adapter: 'codex',
-      }, modelId)
     }
     finish({
       ok: false,

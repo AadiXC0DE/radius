@@ -730,7 +730,14 @@ export class IncrementalAgentProcessor {
           Boolean(evt.permissionRequest) || isSyntheticPermissionCallId(evt.callId)
         const shouldAddToInterleaved =
           !isPermissionLifecycleTool &&
-          (this.adapterId === 'codex' || this.adapterId === 'opencode' || this.adapterId === 'pi' || isExploreLike || isEditTool)
+          (
+            this.adapterId === 'codex' ||
+            this.adapterId === 'codex-bridge' ||
+            this.adapterId === 'opencode' ||
+            this.adapterId === 'pi' ||
+            isExploreLike ||
+            isEditTool
+          )
         
         if (shouldAddToInterleaved) {
           const batch = this.getCurrentInterleavedBatch(runId, evt.timestampMs)

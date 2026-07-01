@@ -52,7 +52,7 @@ export const BASH_EXPLORE_PATTERNS = [
 /**
  * Adapter IDs that use interleaved batch handling for explore tools
  */
-export const INTERLEAVED_ADAPTER_IDS = ['codex', 'claude-code', 'cursor', 'opencode', 'pi'] as const
+export const INTERLEAVED_ADAPTER_IDS = ['codex', 'codex-bridge', 'claude-code', 'cursor', 'opencode', 'pi'] as const
 export type InterleavedAdapterId = typeof INTERLEAVED_ADAPTER_IDS[number]
 
 export function isInterleavedAdapter(adapterId?: string): adapterId is InterleavedAdapterId {

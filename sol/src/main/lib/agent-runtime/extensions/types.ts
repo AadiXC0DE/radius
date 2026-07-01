@@ -1,4 +1,4 @@
-import type { AgentEvent } from '@inspector/chat-core'
+import type { AgentEvent, CanonicalSolEventInput } from '@inspector/chat-core'
 import type {
   BrowserShellChatEndPayload,
   BrowserShellChatStartRequest,
@@ -15,9 +15,17 @@ import type {
 
 export type RuntimeManagedAgentExtensionId = 'pi' | 'codex' | 'claude-code' | (string & {})
 export type RuntimeManagedAgentRawAdapter = 'pi' | 'codex' | 'claude-code' | (string & {})
+export type RuntimeAgentCanonicalEventInput = Omit<
+  CanonicalSolEventInput,
+  'conversationId' | 'turnId' | 'seq' | 'source' | 'runId'
+> & {
+  runId?: string
+  source?: CanonicalSolEventInput['source']
+}
 
 export interface RuntimeAgentTurnSink {
   emitEvent(event: AgentEvent, modelId: string): void
+  emitCanonicalEvents?(events: RuntimeAgentCanonicalEventInput[], modelId: string): void
   end(payload: BrowserShellChatEndPayload): void
   authFallback(message: string): void
 }

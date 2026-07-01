@@ -56,7 +56,10 @@ import {
 import { browserSessions } from '@main/features/browser-harness/session'
 import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
 import { getBuiltinRuntimeManagedAgentExtensionForProvider } from '@main/lib/agent-runtime/extensions/builtins.ts'
-import type { RuntimeManagedAgentExtension } from '@main/lib/agent-runtime/extensions/types.ts'
+import type {
+  RuntimeAgentCanonicalEventInput,
+  RuntimeManagedAgentExtension,
+} from '@main/lib/agent-runtime/extensions/types.ts'
 import { normalizeProviderImagesForPi } from './image-normalization'
 import { startSolMemoryStartupTask } from '@main/lib/memory/memory-pipeline'
 import { memoryThreadIdForChatIdentity } from '@main/lib/memory/memory-sqlite'
@@ -767,6 +770,19 @@ export class ChatTurnService {
           active.modelId = eventModelId
           this.appendAgentEvent(active, event)
         },
+        emitCanonicalEvents: (events, eventModelId) => {
+          logChatSendDebug('chat-turn-service:run-runtime-extension-canonical-events', {
+            requestId: active.requestId,
+            turnId: active.turnId,
+            runId: active.runId,
+            extensionId: extension.id,
+            eventCount: events.length,
+            modelId: eventModelId,
+            kinds: [...new Set(events.map((event) => event.kind))].slice(0, 8),
+          })
+          active.modelId = eventModelId
+          this.appendCanonicalEventInputs(active, events)
+        },
         authFallback: (message) => {
           warnChatSendDebug('chat-turn-service:run-runtime-extension-auth-fallback', {
             requestId: active.requestId,
@@ -880,6 +896,69 @@ export class ChatTurnService {
     this.journal.completeTurn(active.turnId, 'cancelled', undefined, completedAt)
     this.sendEnd(active, endPayload)
     this.disposeActiveTurn(active)
+  }
+
+  private appendCanonicalEventInputs(
+    active: ActiveTurn,
+    inputs: RuntimeAgentCanonicalEventInput[],
+  ): CanonicalSolAgentEvent[] {
+    if (!this.activeByTurnId.has(active.turnId)) {
+      warnChatSendDebug('chat-turn-service:append-canonical-event-disposed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        inputCount: inputs.length,
+      })
+      return []
+    }
+    const projectPath = active.request.context.identity.projectPath ?? active.cwd
+    const events = inputs.map((input) => createCanonicalSolAgentEvent({
+      conversationId: active.conversationId,
+      turnId: active.turnId,
+      seq: active.nextSeq++,
+      createdAt: input.createdAt,
+      kind: input.kind,
+      status: input.status,
+      source: input.source ?? active.source,
+      runId: input.runId ?? active.runId,
+      payload: input.payload,
+      parentId: input.parentId,
+      eventId: input.eventId,
+      raw: input.raw,
+    })).map((solEvent) => solEvent.kind === 'file.patch.updated'
+      ? {
+          ...solEvent,
+          payload: {
+            ...solEvent.payload,
+            projectPath,
+          },
+        }
+      : solEvent)
+    for (const solEvent of events) {
+      if (solEvent.kind === 'permission.requested') {
+        const permissionId = typeof solEvent.payload.permissionId === 'string'
+          ? solEvent.payload.permissionId
+          : solEvent.eventId
+        active.pendingPermissions.set(permissionId, {
+          toolId: typeof solEvent.payload.toolId === 'string' ? solEvent.payload.toolId : undefined,
+          request: solEvent.payload.request,
+        })
+      }
+      if (isTerminalTurnEventKind(solEvent.kind)) {
+        active.emittedTerminalEventKinds.add(solEvent.kind)
+      }
+    }
+    recordMemoryUsageFromCanonicalEvents(events)
+    logChatSendDebug('chat-turn-service:append-canonical-events', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      canonicalEventCount: events.length,
+      firstSeq: events[0]?.seq ?? null,
+      lastSeq: events[events.length - 1]?.seq ?? null,
+      kinds: [...new Set(events.map((solEvent) => solEvent.kind))].slice(0, 8),
+    })
+    this.persistAndBroadcast(active, events)
+    return events
   }
 
   private appendAgentEvent(active: ActiveTurn, event: AgentEvent): CanonicalSolAgentEvent[] {

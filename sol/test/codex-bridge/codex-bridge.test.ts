@@ -40,6 +40,7 @@ import {
   createCodexRuntimeConfiguration,
   createCodexRuntimeExtension,
 } from '../../src/main/lib/codex/codex-runtime-extension.ts'
+import { CodexCanonicalEventNormalizer } from '../../src/main/lib/codex/codex-canonical-events.ts'
 import { getBuiltinRuntimeManagedAgentExtensionForProvider } from '../../src/main/lib/agent-runtime/extensions/builtins.ts'
 import { runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import {
@@ -53,6 +54,9 @@ import type { ToolDefinition } from '../../src/main/lib/pi/runtime-extension/typ
 
 const CODEX_AGENT_HARNESS_MANIFEST_PATH = fileURLToPath(
   new URL('../../src/main/extensions/agent-harnesses/codex/manifest.yaml', import.meta.url),
+)
+const CODEX_BRIDGE_RUNNER_PATH = fileURLToPath(
+  new URL('../../src/main/lib/codex/codex-bridge-runner.ts', import.meta.url),
 )
 
 function testCodexExecutableName(): string {
@@ -551,6 +555,78 @@ test('codex dynamic tools report unsupported and plan-mode calls as failed tool 
   })
 })
 
+test('codex app-server notifications normalize directly to canonical Sol events', () => {
+  const normalizer = new CodexCanonicalEventNormalizer('codex-run-test')
+
+  assert.deepEqual(normalizer.normalize({
+    method: 'remoteControl/status/changed',
+    params: { status: 'ready' },
+  }), [])
+
+  const assistantEvents = normalizer.normalize({
+    method: 'item/agentMessage/delta',
+    params: { itemId: 'message-1', delta: 'Done' },
+  })
+  assert.equal(assistantEvents[0]?.kind, 'message.delta')
+  assert.equal(assistantEvents[0]?.source, 'codex-bridge')
+  assert.equal(assistantEvents[0]?.payload.text, 'Done')
+
+  const commandEvents = normalizer.normalize({
+    method: 'item/completed',
+    params: {
+      item: {
+        id: 'cmd-1',
+        type: 'command_execution',
+        status: 'completed',
+        command: 'rg "stream-event-gap" sol/src',
+        result: { stdout: 'match', stderr: '', exitCode: 0 },
+      },
+    },
+  })
+  assert.equal(commandEvents[0]?.kind, 'tool.completed')
+  assert.equal(commandEvents[0]?.source, 'codex-bridge')
+  assert.equal(commandEvents[0]?.payload.toolId, 'cmd-1')
+  assert.equal((commandEvents[0]?.payload.tool as { kind?: string } | undefined)?.kind, 'grep')
+  assert.equal((commandEvents[0]?.payload.tool as { protocol?: string } | undefined)?.protocol, 'bash')
+
+  const fileEvents = normalizer.normalize({
+    method: 'item/completed',
+    params: {
+      item: {
+        id: 'file-1',
+        type: 'file_change',
+        status: 'completed',
+        changes: [{ path: 'src/app.ts', kind: 'modify', diff: 'diff --git a/src/app.ts b/src/app.ts\n@@ -1 +1 @@\n-old\n+new\n' }],
+      },
+    },
+  })
+  assert.deepEqual(fileEvents.map((event) => event.kind), ['tool.completed', 'file.patch.updated'])
+  assert.equal(fileEvents[1]?.payload.toolId, 'file-1')
+  assert.equal((fileEvents[1]?.payload.file as { path?: string } | undefined)?.path, 'src/app.ts')
+
+  const webEvents = normalizer.normalize({
+    method: 'item/completed',
+    params: {
+      item: {
+        id: 'search-1',
+        type: 'web_search',
+        status: 'completed',
+        query: 'Codex app server events',
+      },
+    },
+  })
+  assert.equal(webEvents[0]?.kind, 'tool.completed')
+  assert.equal((webEvents[0]?.payload.tool as { protocol?: string } | undefined)?.protocol, 'web')
+})
+
+test('codex bridge runner emits canonical Sol events without the legacy Codex adapter', async () => {
+  const runnerSource = await readFile(CODEX_BRIDGE_RUNNER_PATH, 'utf8')
+  assert.doesNotMatch(runnerSource, /CodexAgentAdapter/)
+  assert.doesNotMatch(runnerSource, /sink\.emitEvent/)
+  assert.match(runnerSource, /CodexCanonicalEventNormalizer/)
+  assert.match(runnerSource, /emitCanonicalEvents\(sink, normalizer\.normalize\(message\), modelId\)/)
+})
+
 test('codex bridge thread store persists conversation to Codex thread mapping', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'sol-codex-thread-map-'))
   try {
@@ -768,6 +844,7 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
         process.stdout.write(JSON.stringify({ id: message.id, result: { turn: { id: 'turn-config', status: 'running' } } }) + '\\n')
         setTimeout(() => {
           process.stdout.write(JSON.stringify({ method: 'turn/started', params: { threadId: 'thread-turn-config', turnId: 'turn-config' } }) + '\\n')
+          process.stdout.write(JSON.stringify({ method: 'item/agentMessage/delta', params: { threadId: 'thread-turn-config', turnId: 'turn-config', itemId: 'message-1', delta: 'Canonical hello' } }) + '\\n')
           process.stdout.write(JSON.stringify({ method: 'turn/completed', params: { threadId: 'thread-turn-config', turnId: 'turn-config' } }) + '\\n')
         }, 0)
       }
@@ -788,6 +865,7 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     process.env.OPENAI_BASE_URL = 'https://ambient.example.test/v1'
     process.env.SOL_CODEX_TEST_CAPTURE_PATH = capturePath
     const endPayloads: unknown[] = []
+    const canonicalEvents: Array<{ kind?: string; source?: string; payload?: Record<string, unknown> }> = []
     await runCodexBridgeChat({
       requestId: 'request-turn-config',
       chatId: 'chat-turn-config',
@@ -832,13 +910,16 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
         },
       },
       sink: {
-        emitEvent: () => {},
+        emitCanonicalEvents: (events) => canonicalEvents.push(...events),
         authFallback: (message) => endPayloads.push({ authFallback: message }),
         end: (payload) => endPayloads.push(payload),
       },
     })
 
     assert.deepEqual(endPayloads, [{ ok: true }])
+    assert.deepEqual(canonicalEvents.map((event) => [event.kind, event.source, event.payload?.text]), [
+      ['message.delta', 'codex-bridge', 'Canonical hello'],
+    ])
     const captured = (await readFile(capturePath, 'utf8'))
       .trim()
       .split('\n')
