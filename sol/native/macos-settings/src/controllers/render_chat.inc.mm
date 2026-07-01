@@ -920,7 +920,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   detailScrollView.documentView = detailDocument;
   [detail addSubview:detailScrollView];
 
-  CGFloat y = 8.0;
+  CGFloat y = 0.0;
   y = [self addChatSetupLanesSection:setupLanes
                                agent:agent
                              startY:y
