@@ -3,6 +3,8 @@ import { AlertCircle, Check, CheckCircle2, ChevronDown, CircleX, Copy, LoaderCir
 
 import { Button } from '@inspector/ui'
 
+import { CappedPre } from '../CappedPre'
+
 export interface GenericToolSummary {
   label: string
   detail?: string
@@ -160,9 +162,10 @@ export function GenericToolPresentation({
 
       {expanded ? (
         <div className="border-t border-(--chat-surface-border)">
-          <pre className="max-h-64 overflow-auto break-words whitespace-pre-wrap bg-(--chat-canvas) p-3 font-mono text-[0.7rem] text-(--chat-message-text)">
-            {jsonString}
-          </pre>
+          <CappedPre
+            text={jsonString}
+            className="max-h-64 overflow-auto break-words whitespace-pre-wrap bg-(--chat-canvas) p-3 font-mono text-[0.7rem] text-(--chat-message-text)"
+          />
         </div>
       ) : null}
     </div>

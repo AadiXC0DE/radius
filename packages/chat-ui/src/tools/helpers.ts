@@ -439,6 +439,14 @@ export function extractMcpResultContent(result: unknown): {
         }
         if (item.type === 'resource') return `[Resource: ${item.resource?.uri ?? item.uri ?? 'unknown'}]`
         if (item.type === 'image' && item.data) {
+          // Image bytes may have been filed to disk at ingestion and replaced
+          // with a ref; collect the ref so the host can resolve it on demand
+          // instead of rendering the (non-base64) ref string as a broken image.
+          if (typeof item.data === 'string' && item.data.startsWith(SCREENSHOT_REF_PREFIX)) {
+            const { refId } = parseScreenshotRef(item.data)
+            if (refId) refs.push(refId)
+            return null
+          }
           images.push({ data: item.data, mimeType: item.mimeType ?? 'image/png' })
           return null
         }

@@ -82,6 +82,23 @@ export function registerTabSearchHandlers(): void {
                   active: Boolean(tab?.active),
                 }))
               : [],
+            recentlyClosedEntries: Array.isArray(request?.recentlyClosedEntries)
+              ? request.recentlyClosedEntries.map((entry) => ({
+                  id: String(entry?.id ?? ''),
+                  type:
+                    entry?.type === 'tabGroup' ||
+                    entry?.type === 'window'
+                      ? entry.type
+                      : 'tab',
+                  title: String(entry?.title ?? ''),
+                  url: String(entry?.url ?? ''),
+                  faviconDataUri:
+                    typeof entry?.faviconDataUri === 'string'
+                      ? entry.faviconDataUri
+                      : null,
+                  tabCount: Math.max(0, Number(entry?.tabCount) || 0),
+                }))
+              : [],
             // Forward the renderer's placement hint to the native
             // bridge. The handler reconstructs the payload from
             // sanitised primitives instead of spreading `request`

@@ -278,6 +278,7 @@ function renderPermissionOptionIcon(option: PermissionOption): React.ReactNode {
 export default function NewTab() {
   const snapshotHandlersRef = React.useRef<NewtabSnapshotHandlers | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
+  const terminalFocusedRef = React.useRef(false)
   const { info, post } = useContentViewPage(CHAT_PAGE, {
     'theme:changed': ({ theme }) => {
       applyInternalPageTheme(theme)
@@ -290,8 +291,8 @@ export default function NewTab() {
         inputRef.current?.commands.focus()
       })
     },
-    'newtab:toggle-terminal': () => {
-      toggleTerminal()
+    'newtab:toggle-terminal': (payload) => {
+      toggleTerminal({ focusIfOpen: payload.focusIfOpen === true })
     },
     'terminal:new-tab': () => {
       terminalDockRef.current?.newTerminal()
@@ -717,19 +718,37 @@ export default function NewTab() {
     })
   }, [])
 
+  const requestTerminalFocus = React.useCallback(() => {
+    const focus = () => terminalDockRef.current?.focusTerminal()
+    window.requestAnimationFrame(() => {
+      focus()
+      window.setTimeout(focus, 0)
+      window.setTimeout(focus, 80)
+    })
+  }, [])
+
   const closeTerminalAndFocusInput = React.useCallback(() => {
+    terminalFocusedRef.current = false
     setIsTerminalOpen(false)
     focusInput()
   }, [focusInput])
 
-  const toggleTerminal = React.useCallback(() => {
+  const toggleTerminal = React.useCallback((options: { focusIfOpen?: boolean } = {}) => {
     closeMenu()
     setIsTerminalOpen((current) => {
-      const next = !current
-      if (!next) focusInput()
-      return next
+      if (current) {
+        if (options.focusIfOpen === true && !terminalFocusedRef.current) {
+          requestTerminalFocus()
+          return current
+        }
+        terminalFocusedRef.current = false
+        focusInput()
+        return false
+      }
+      requestTerminalFocus()
+      return true
     })
-  }, [closeMenu, focusInput])
+  }, [closeMenu, focusInput, requestTerminalFocus])
 
   React.useEffect(() => {
     const handleToggleTerminalEvent = () => {
@@ -772,6 +791,7 @@ export default function NewTab() {
   ])
 
   const handleTerminalFocusChange = React.useCallback((focused: boolean) => {
+    terminalFocusedRef.current = focused
     post('terminal:focus-changed', { focused })
   }, [post])
 

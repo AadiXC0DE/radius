@@ -594,9 +594,14 @@ export class ChatTurnService {
   hydrateConversation(request: BrowserShellChatTurnHydrateRequest): BrowserShellChatTurnHydrateResponse {
     const conversationId = request.conversationId.trim()
     if (!conversationId) return { ok: false, turns: [], error: 'Missing conversation id.' }
+    const recentTurnLimit =
+      typeof request.recentTurnLimit === 'number' && request.recentTurnLimit > 0
+        ? Math.floor(request.recentTurnLimit)
+        : undefined
     return {
       ok: true,
-      turns: this.journal.getConversationTurns(conversationId).flatMap((turn) => {
+      totalTurns: this.journal.countConversationTurns(conversationId),
+      turns: this.journal.getConversationTurns(conversationId, { recentTurnLimit }).flatMap((turn) => {
         if (typeof turn.activeTurnIndex !== 'number') return []
         const isLiveRunningTurn = turn.status === 'running' && this.activeByTurnId.has(turn.id)
         const status = turn.status === 'running' && !isLiveRunningTurn ? 'failed' : turn.status
@@ -624,6 +629,12 @@ export class ChatTurnService {
 
   getFileChangesForTurn(turnId: string, projectPath?: string | null): ChatTurnFileChangeRecord[] {
     return this.journal.getFileChangesForTurn(turnId, projectPath)
+  }
+
+  /** Resolve a stored image blob reference back to displayable bytes. */
+  readChatBlob(refId: string): { mimeType: string; base64: string } | null {
+    if (typeof refId !== 'string' || refId.length === 0) return null
+    return this.journal.readBlob(refId)
   }
 
   cancelTurn(request: BrowserShellChatTurnCancelRequest): void {
@@ -1352,19 +1363,27 @@ export class ChatTurnService {
 
   private persistAndBroadcast(active: ActiveTurn, events: CanonicalSolAgentEvent[]): void {
     if (events.length === 0) return
-    this.journal.appendEvents(events)
+    // File-back large inline image bytes ONCE here, at the single fan-out point,
+    // so BOTH the journal and the live renderer stream carry small refs instead
+    // of inline base64. Previously extraction ran only inside the journal insert
+    // and the ref'd copy was discarded for the broadcast, so the renderer
+    // received full base64 and the active conversation's reducer held
+    // screenshots resident — a primary driver of the host-renderer 4GB V8 heap
+    // OOM. Idempotent: the journal insert re-running this is a no-op on refs.
+    const refEvents = events.map((event) => this.journal.fileBackEventImages(event))
+    this.journal.appendEvents(refEvents)
     const payload: BrowserShellChatTurnEventsPayload = {
       turnId: active.turnId,
-      events,
+      events: refEvents,
     }
     const delivered = this.broadcastToSubscribers(active, chatTurnEventsChannel(active.turnId), payload)
     logChatSendDebug('chat-turn-service:broadcast-events', {
       requestId: active.requestId,
       turnId: active.turnId,
       runId: active.runId,
-      eventCount: events.length,
-      firstSeq: events[0]?.seq ?? null,
-      lastSeq: events[events.length - 1]?.seq ?? null,
+      eventCount: refEvents.length,
+      firstSeq: refEvents[0]?.seq ?? null,
+      lastSeq: refEvents[refEvents.length - 1]?.seq ?? null,
       subscriberCount: active.subscribers.size,
       delivered,
     })

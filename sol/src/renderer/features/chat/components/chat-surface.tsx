@@ -104,6 +104,7 @@ import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
 import {
   ProjectTerminalDock,
+  type ProjectTerminalDockHandle,
   type ProjectTerminalSplitOptions,
 } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
@@ -141,6 +142,8 @@ type BrowserShellRichEditorHandle = BrowserShellChatEditorHandle & {
     focus?: (position?: 'start' | 'end' | number) => boolean
   }
 }
+
+const DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS = [50, 180, 240] as const
 
 function clearSubmittedComposerEditorContent(
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>,
@@ -302,6 +305,13 @@ export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermi
 
 const BACKGROUND_CHAT_RENDER_WINDOW_TURNS = 8
 const BACKGROUND_CHAT_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem'
+// Foreground (visible) chats also cap how many turn groups are mounted at once.
+// A long transcript otherwise mounts every turn's DOM/markdown/tool payloads,
+// which drives the renderer's V8 pointer-compression cage to exhaustion and
+// crashes the window. Older turns stay reachable via a "show earlier" control
+// (lazy-load) and remain on disk in the session JSONL.
+const FOREGROUND_CHAT_RENDER_WINDOW_TURNS = 30
+const FOREGROUND_CHAT_SHOW_EARLIER_BATCH_TURNS = 20
 const VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS = 12
 const VISIBLE_CHAT_DEFERRED_AGENT_BATCH_SIZE = 4
 const VISIBLE_CHAT_DEFERRED_AGENT_BATCH_DELAY_MS = 80
@@ -599,14 +609,47 @@ function ShellChatSurfaceControllerHost({
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
+  const activeConversationId = activeConversation.conversation.id
+  // How many extra earlier turns the user has chosen to reveal beyond the
+  // foreground render window. Reset whenever the active conversation changes.
+  const [revealedEarlierTurnsState, setRevealedEarlierTurnsState] = React.useState(() => ({
+    conversationId: activeConversationId,
+    value: 0,
+  }))
+  let revealedEarlierTurns = revealedEarlierTurnsState.value
+  if (revealedEarlierTurnsState.conversationId !== activeConversationId) {
+    setRevealedEarlierTurnsState({ conversationId: activeConversationId, value: 0 })
+    revealedEarlierTurns = 0
+  }
+  const showEarlierTurns = React.useCallback(() => {
+    // Pull in any earlier turns the bounded initial hydration left on disk
+    // (no-op once fully hydrated), then reveal more of the mounted window.
+    session.expandHydration?.()
+    setRevealedEarlierTurnsState((state) => ({
+      conversationId: activeConversationId,
+      value: (state.conversationId === activeConversationId ? state.value : 0) +
+        FOREGROUND_CHAT_SHOW_EARLIER_BATCH_TURNS,
+    }))
+  }, [activeConversationId, session.expandHydration])
   const focusChatInput = React.useCallback(() => {
     const focusInput = () => {
-      ;(editorRef.current as BrowserShellRichEditorHandle | null)?.commands?.focus?.('end')
+      const editor = editorRef.current as BrowserShellRichEditorHandle | null
+      if (!editor?.commands?.focus?.('end')) {
+        const proseMirror = inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror') ?? null
+        proseMirror?.focus()
+      }
     }
-    window.requestAnimationFrame(() => {
-      focusInput()
-      window.setTimeout(focusInput, 0)
-    })
+    const scheduleFocusAttempts = () => {
+      window.requestAnimationFrame(() => {
+        focusInput()
+        window.setTimeout(focusInput, 0)
+        for (const delayMs of DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS) {
+          window.setTimeout(focusInput, delayMs)
+        }
+      })
+    }
+    const hostFocusPromise = window.browserShell.focusBrowserShellHost()
+    void hostFocusPromise.then(scheduleFocusAttempts, scheduleFocusAttempts)
   }, [])
 
   // Ensure unknown persisted providers normalize to the bundled runtime before any
@@ -695,16 +738,23 @@ function ShellChatSurfaceControllerHost({
     lastTurnEnd: session.lastTurnEnd,
     hostActions,
   })
+  const isDockedSideChatComposerVisible = mode === 'docked' &&
+    resolvedSurfaceId.startsWith('sidechat:') &&
+    !activePlanReply
+  const handleComposerEditorReady = React.useCallback(() => {
+    if (!isDockedSideChatComposerVisible) return
+    focusChatInput()
+  }, [focusChatInput, isDockedSideChatComposerVisible])
 
   React.useEffect(() => {
-    if (mode !== 'docked' || activePlanReply) return
+    if (!isDockedSideChatComposerVisible) return
     focusChatInput()
   }, [
     activeConversation.browserTabId,
     activeConversation.conversation.id,
-    activePlanReply,
     focusChatInput,
-    mode,
+    isDockedSideChatComposerVisible,
+    resolvedSurfaceId,
   ])
 
   useDocumentPasteWithin(inputShellRef, handlePaste)
@@ -770,12 +820,17 @@ function ShellChatSurfaceControllerHost({
     () => buildChatSurfaceLayoutStyle(chatSurfaceStyle, { isDockedSideChat }),
     [chatSurfaceStyle, isDockedSideChat],
   )
+  const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
+  const requestTerminalFocus = React.useCallback(() => {
+    terminalDockRef.current?.focusTerminal()
+  }, [])
   const handleTerminalClosed = React.useCallback(() => {
     setIsTerminalResizing(false)
     focusChatInput()
   }, [focusChatInput])
   const {
     closeTerminal,
+    handleTerminalFocusChange,
     isTerminalOpen,
     setTerminalHeightPx,
     terminalHeightPx,
@@ -783,6 +838,7 @@ function ShellChatSurfaceControllerHost({
     activeBrowserTabId: activeConversation.browserTabId,
     conversationId: activeConversation.conversation.id,
     isFullscreen,
+    onRequestTerminalFocus: requestTerminalFocus,
     onTerminalClosed: handleTerminalClosed,
     projectPath: chatContext.identity.projectPath,
     scopeId: activeConversation.scopeId,
@@ -988,12 +1044,28 @@ function ShellChatSurfaceControllerHost({
     previousReviewSurfaceDebugKeyRef.current = key
     debugChatReviewDiff('surface:review-state', state)
   })
-  const transcriptRenderWindow = !isDocumentVisible && displayedUserMessageEntries.length > BACKGROUND_CHAT_RENDER_WINDOW_TURNS
-    ? {
-        maxTurnGroups: BACKGROUND_CHAT_RENDER_WINDOW_TURNS,
-        label: `${displayedUserMessageEntries.length - BACKGROUND_CHAT_RENDER_WINDOW_TURNS} older turns not mounted while this chat is in the background.`,
-      }
-    : undefined
+  const transcriptRenderWindow = ((): { maxTurnGroups: number; label?: string; onShowEarlier?: () => void } | undefined => {
+    const total = displayedUserMessageEntries.length
+    if (!isDocumentVisible) {
+      // Background chats keep their tight window (cheap + already proven).
+      return total > BACKGROUND_CHAT_RENDER_WINDOW_TURNS
+        ? {
+            maxTurnGroups: BACKGROUND_CHAT_RENDER_WINDOW_TURNS,
+            label: `${total - BACKGROUND_CHAT_RENDER_WINDOW_TURNS} older turns not mounted while this chat is in the background.`,
+          }
+        : undefined
+    }
+    // Foreground chats cap mounted turns to bound DOM/V8 memory; older turns are
+    // revealed on demand (lazy-load) and never lost (full history stays on disk).
+    const foregroundWindow = FOREGROUND_CHAT_RENDER_WINDOW_TURNS + revealedEarlierTurns
+    if (total <= foregroundWindow) return undefined
+    const hidden = total - foregroundWindow
+    return {
+      maxTurnGroups: foregroundWindow,
+      label: `Show ${hidden} earlier ${hidden === 1 ? 'turn' : 'turns'}`,
+      onShowEarlier: showEarlierTurns,
+    }
+  })()
   const deferHistoricalAgentContent = isDocumentVisible && displayedUserMessageEntries.length > VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS
     ? {
         initialTailTurnGroups: VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS,
@@ -1063,6 +1135,7 @@ function ShellChatSurfaceControllerHost({
         bottomDockResizing: isTerminalOpen && isTerminalResizing,
         bottomDock: (
           <ProjectTerminalDock
+            ref={terminalDockRef}
             allowHomeDirectory
             browserTabId={activeConversation.browserTabId}
             conversationId={activeConversation.conversation.id}
@@ -1072,6 +1145,7 @@ function ShellChatSurfaceControllerHost({
             onHeightChange={setTerminalHeightPx}
             onOpenTerminalInSplit={handleOpenTerminalInSplit}
             onResizeStateChange={setIsTerminalResizing}
+            onTerminalFocusChange={handleTerminalFocusChange}
             projectLabel={chatContext.identity.projectLabel ?? (chatContext.identity.projectPath ? undefined : 'Home')}
             projectPath={chatContext.identity.projectPath}
             scopeId={activeConversation.scopeId}
@@ -1140,6 +1214,7 @@ function ShellChatSurfaceControllerHost({
                 intelligenceOptions={intelligenceOptions}
                 modelGroups={modelGroups}
                 modelOptions={modelOptions}
+                onEditorReady={handleComposerEditorReady}
                 pendingSeed={pendingSeed}
                 pendingSeedMentionContexts={pendingSeedMentionContexts}
                 pendingSeedHtmlContent={pendingSeedHtmlContent}
@@ -1177,6 +1252,7 @@ interface ShellChatComposerControllerHostProps {
   intelligenceOptions: ReturnType<typeof intelligenceOptionsForRuntimeModel>
   modelGroups: ReturnType<typeof modelGroupsForRuntimeModel>
   modelOptions: ReturnType<typeof modelsForRuntimeModel>
+  onEditorReady?: () => void
   pendingSeed: string | null
   pendingSeedMentionContexts: MentionContextDescriptor[]
   pendingSeedHtmlContent?: string
@@ -1229,6 +1305,7 @@ function ShellChatComposerControllerHost({
   intelligenceOptions,
   modelGroups,
   modelOptions,
+  onEditorReady,
   pendingSeed,
   pendingSeedMentionContexts,
   pendingSeedHtmlContent,
@@ -1921,8 +1998,9 @@ function ShellChatComposerControllerHost({
   const handleEditorReady = React.useCallback(
     (ref: React.MutableRefObject<unknown>) => {
       editorRef.current = ref.current as BrowserShellChatEditorHandle | null
+      onEditorReady?.()
     },
-    [editorRef],
+    [editorRef, onEditorReady],
   )
   const handleComposerBlur = React.useCallback(() => {
     exitBrowserShellComposerSuggestions(editorRef.current)

@@ -30,6 +30,27 @@ type UseSidebarGroupDragControllerOptions = {
   readGroupClientRect: (groupId: string) => DOMRect | null
 }
 
+const SIDEBAR_GROUP_HEADER_DRAG_IGNORED_TARGET_SELECTOR = [
+  'button:not(.tabs-sidebar__group-name)',
+  'input',
+  'textarea',
+  'select',
+  'a',
+  '[data-sidebar-drag-ignore="true"]',
+  '.tabs-sidebar__group-toggle',
+  '.tabs-sidebar__group-disclosure',
+  '.tabs-sidebar__group-menu',
+].join(', ')
+
+function hasClosestElement(target: EventTarget | null): target is Element {
+  return typeof (target as Element | null)?.closest === 'function'
+}
+
+export function findSidebarGroupHeaderDragIgnoredElement(target: EventTarget | null): Element | null {
+  if (!hasClosestElement(target)) return null
+  return target.closest(SIDEBAR_GROUP_HEADER_DRAG_IGNORED_TARGET_SELECTOR)
+}
+
 export function shouldBlockSidebarGroupDragForManagedGroup(
   group: Pick<TabGroup, 'kind' | 'managed' | 'pinned'>,
 ): boolean {
@@ -85,9 +106,7 @@ export function useSidebarGroupDragController({
         return
       }
       const target = event.target as HTMLElement
-      const ignoredControl = target.closest(
-        'button, input, [data-sidebar-drag-ignore="true"], .tabs-sidebar__group-toggle, .tabs-sidebar__group-disclosure, .tabs-sidebar__group-menu',
-      )
+      const ignoredControl = findSidebarGroupHeaderDragIgnoredElement(target)
       if (ignoredControl) {
         logSidebarDragDebug('group-drag:pointerdown:ignored-control', {
           className: ignoredControl.className,

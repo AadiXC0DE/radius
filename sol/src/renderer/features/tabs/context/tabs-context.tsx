@@ -938,6 +938,13 @@ export function TabsContextProvider({
     [activeTabId, runtime.splitLayout.focusedCellId, runtime.tabSlots],
   )
   const activeTabUrl = activeTab?.url ?? null
+  const activeTabGroup = useMemo(
+    () =>
+      activeTabId === null
+        ? null
+        : runtime.tabGroups.find((group) => group.tabIds.includes(activeTabId)) ?? null,
+    [activeTabId, runtime.tabGroups],
+  )
   const activeWebContentsRef = React.useRef<WebContentsHandle | null>(runtime.activeWebContents)
   activeWebContentsRef.current = runtime.activeWebContents
   React.useEffect(() => {
@@ -1172,6 +1179,13 @@ export function TabsContextProvider({
     return tabId
   }, [openWorkspaceTab, projectsById, removeBrowserTab, runtime])
 
+  const addTabForShortcut = React.useCallback(async () => {
+    if (activeTabGroup) {
+      return addTabToGroupRight(activeTabGroup.id)
+    }
+    return addTab()
+  }, [activeTabGroup, addTab, addTabToGroupRight])
+
   const hostBrowserTabs = useMemo(
     () => runtime.browser.tabs.map(browserHostTabFromBrowserTab),
     [runtime.browser.tabs],
@@ -1274,7 +1288,7 @@ export function TabsContextProvider({
   useBrowserShortcut('tabs.new', () => {
     if (runFocusedLocalTerminalShortcut('new-tab')) return
     if (runtime.runFocusedTerminalShortcut('new-tab')) return
-    void addTab()
+    void addTabForShortcut()
   })
   useBrowserShortcut('tabs.close', () => {
     if (runFocusedLocalTerminalShortcut('close-tab')) return

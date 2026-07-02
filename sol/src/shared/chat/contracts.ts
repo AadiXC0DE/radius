@@ -25,6 +25,7 @@ export const CHAT_TURN_START_CHANNEL = 'browser-shell:chat.turn.start'
 export const CHAT_TURN_CONTINUE_CHANNEL = 'browser-shell:chat.turn.continue'
 export const CHAT_TURN_RESUME_CHANNEL = 'browser-shell:chat.turn.resume'
 export const CHAT_TURN_HYDRATE_CHANNEL = 'browser-shell:chat.turn.hydrate'
+export const CHAT_BLOB_GET_CHANNEL = 'browser-shell:chat.blob.get'
 export const CHAT_TURN_CANCEL_CHANNEL = 'browser-shell:chat.turn.cancel'
 export const CHAT_TURN_STEER_CHANNEL = 'browser-shell:chat.turn.steer'
 export const CHAT_TURN_SUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.subscribe'
@@ -243,6 +244,11 @@ export interface BrowserShellChatTurnActiveForConversationResponse {
 
 export interface BrowserShellChatTurnHydrateRequest {
   conversationId: string
+  /**
+   * When set, only the most-recent N turns are hydrated; earlier turns are
+   * fetched on demand. Omit to hydrate the whole conversation.
+   */
+  recentTurnLimit?: number
 }
 
 export interface BrowserShellChatTurnHydratedTurn {
@@ -261,6 +267,20 @@ export interface BrowserShellChatTurnHydratedTurn {
 export interface BrowserShellChatTurnHydrateResponse {
   ok: boolean
   turns: BrowserShellChatTurnHydratedTurn[]
+  /** Total turns that exist on disk (>= turns.length when hydration was capped). */
+  totalTurns?: number
+  error?: string
+}
+
+export interface BrowserShellChatBlobGetRequest {
+  refId: string
+}
+
+export interface BrowserShellChatBlobGetResponse {
+  ok: boolean
+  mimeType?: string
+  /** Base64-encoded image bytes when `ok`. */
+  base64?: string
   error?: string
 }
 

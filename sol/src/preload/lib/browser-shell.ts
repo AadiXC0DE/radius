@@ -78,6 +78,7 @@ import {
   BROWSER_KEYBINDINGS_SET_CONFLICT_POLICY_CHANNEL,
   BROWSER_KEYBINDINGS_SET_SHORTCUT_CHANNEL,
   BROWSER_KEYBINDINGS_UPDATED_CHANNEL,
+  BROWSER_SHELL_FOCUS_HOST_CHANNEL,
   BROWSER_SHORTCUT_TRIGGER_CHANNEL,
   type BrowserKeybindingsSnapshot,
   type BrowserShortcutConflictPolicy,
@@ -296,6 +297,7 @@ import {
   CHAT_PICK_FILES_CHANNEL,
   CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,
   CHAT_PREWARM_CHANNEL,
+  CHAT_BLOB_GET_CHANNEL,
   CHAT_TURN_CANCEL_CHANNEL,
   CHAT_TURN_CONTINUE_CHANNEL,
   CHAT_TURN_HYDRATE_CHANNEL,
@@ -322,6 +324,8 @@ import {
   type BrowserShellChatTurnEventsPayload,
   type BrowserShellChatTurnHydrateRequest,
   type BrowserShellChatTurnHydrateResponse,
+  type BrowserShellChatBlobGetRequest,
+  type BrowserShellChatBlobGetResponse,
   type BrowserShellChatTurnResumeRequest,
   type BrowserShellChatTurnResumeResponse,
   type BrowserShellChatTurnSubscribeRequest,
@@ -1131,6 +1135,9 @@ export const browserShell = {
   },
   setChatPanelEscapeShortcutActive: (active: boolean) => {
     ipcRenderer.send(BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL, active)
+  },
+  focusBrowserShellHost: () => {
+    return ipcRenderer.invoke(BROWSER_SHELL_FOCUS_HOST_CHANNEL) as Promise<boolean>
   },
 
   showFindInPage: (request: FindInPageShowRequest) => {
@@ -2124,6 +2131,9 @@ export const browserShell = {
   },
   chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_HYDRATE_CHANNEL, request) as Promise<BrowserShellChatTurnHydrateResponse>
+  },
+  getChatBlob: (request: BrowserShellChatBlobGetRequest) => {
+    return ipcRenderer.invoke(CHAT_BLOB_GET_CHANNEL, request) as Promise<BrowserShellChatBlobGetResponse>
   },
   chatTurnCancel: (request: BrowserShellChatTurnCancelRequest) => {
     ipcRenderer.send(CHAT_TURN_CANCEL_CHANNEL, request)

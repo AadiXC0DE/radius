@@ -498,6 +498,7 @@ async function writePiRuntimeOptions(
   settings: SolAgentHostRuntimeSettings,
   selectedModel: ParsedPiRuntimeModel,
   browserHarness?: SolAgentHostBrowserHarnessContext,
+  memoryInstructions?: string,
 ): Promise<void> {
   const runtimeOptions = {
     ...settings,
@@ -506,6 +507,7 @@ async function writePiRuntimeOptions(
       supportsPrioritySpeed: supportsPiPrioritySpeedForRuntimeModel(selectedModel.runtimeModelId),
     },
     ...(browserHarness ? { browserHarness } : {}),
+    ...(memoryInstructions ? { memoryInstructions } : {}),
   }
   await writeUtf8File(
     session.runtimeOptionsPath,
@@ -949,7 +951,7 @@ async function startPiTurn(
     }
 
     const runtimeSettings = clampRuntimeSettingsForSelectedModel(message.runtimeSettings, message.selectedModel)
-    await writePiRuntimeOptions(activeSession, runtimeSettings, message.selectedModel, message.browserHarness)
+    await writePiRuntimeOptions(activeSession, runtimeSettings, message.selectedModel, message.browserHarness, message.memoryContext)
     await ensurePiSelectedModel(activeSession, message.selectedModel)
     await ensurePiThinkingLevel(activeSession, runtimeSettings.intelligenceLevel)
 

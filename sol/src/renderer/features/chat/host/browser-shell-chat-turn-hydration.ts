@@ -8,6 +8,8 @@ export interface BrowserShellChatTurnSessionRef {
 export interface BrowserShellChatTurnHydrationRef extends BrowserShellChatTurnSessionRef {
   conversationId: string
   shouldHydrate?: () => boolean
+  /** Hydrate only the most-recent N turns; earlier turns load on demand. */
+  recentTurnLimit?: number
 }
 
 export function subscribeHydratedBrowserShellActiveTurn({
@@ -85,15 +87,63 @@ export async function hydrateBrowserShellChatTurnJournal({
   shouldHydrate,
   scopeId,
   sessionId,
+  recentTurnLimit,
 }: BrowserShellChatTurnHydrationRef): Promise<boolean> {
   const existingTurnSnapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
   if (existingTurnSnapshot.isStreaming || existingTurnSnapshot.state.events.length > 0) {
     return false
   }
 
-  const response = await window.browserShell.chatTurnHydrate({ conversationId })
+  const response = await window.browserShell.chatTurnHydrate({ conversationId, recentTurnLimit })
   if (!response.ok || response.turns.length === 0) return false
   if (shouldHydrate && !shouldHydrate()) return false
+
+  browserShellSolTurnStore.hydrateSession({
+    scopeId,
+    sessionId,
+    turns: response.turns.map((turn) => ({
+      turnId: turn.turnId,
+      requestId: turn.requestId,
+      status: turn.status,
+      activeTurnIndex: turn.activeTurnIndex,
+      events: turn.events,
+      end: turn.end,
+    })),
+  })
+  return true
+}
+
+/**
+ * Re-hydrate a conversation with ALL turns (used when the user reveals earlier
+ * turns that the bounded initial hydration left on disk). Safe to call
+ * repeatedly; it no-ops while a turn is streaming.
+ */
+export async function expandBrowserShellChatTurnHydration({
+  conversationId,
+  scopeId,
+  sessionId,
+}: BrowserShellChatTurnSessionRef & { conversationId: string }): Promise<boolean> {
+  const snapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+  if (snapshot.isStreaming) return false
+
+  const response = await window.browserShell.chatTurnHydrate({ conversationId })
+  if (!response.ok || response.turns.length === 0) return false
+
+  // A turn may have begun streaming during the hydrate round-trip (e.g. the user
+  // sent a message while "show earlier" was in flight). Re-check before applying
+  // the on-disk snapshot so we don't clobber live in-flight events — mirrors the
+  // post-await `shouldHydrate` guard in `hydrateBrowserShellChatTurnJournal`.
+  const postAwaitSnapshot = browserShellSolTurnStore.getSnapshot(scopeId, sessionId)
+  if (postAwaitSnapshot.isStreaming) return false
+
+  // If every on-disk turn is already loaded there's nothing earlier to reveal, so
+  // skip the reset+replay: re-applying the same snapshot would momentarily blank
+  // and rebuild the whole transcript (and discard any active-turn resume state)
+  // for no gain. Only the genuine "more on disk than in memory" case does work.
+  const loadedTurnCount = new Set(
+    postAwaitSnapshot.state.events.map((event) => event.turnId),
+  ).size
+  if (response.turns.length <= loadedTurnCount) return false
 
   browserShellSolTurnStore.hydrateSession({
     scopeId,

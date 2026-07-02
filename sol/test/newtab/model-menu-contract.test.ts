@@ -227,7 +227,7 @@ test('newtab can toggle a home-directory terminal dock', async () => {
 
   assert.doesNotMatch(newtabSource, /SquareTerminal/)
   assert.doesNotMatch(newtabSource, /aria-label="Toggle terminal"/)
-  assert.match(newtabSource, /'newtab:toggle-terminal': \(\) => \{[\s\S]*toggleTerminal\(\)/)
+  assert.match(newtabSource, /'newtab:toggle-terminal': \(payload\) => \{[\s\S]*toggleTerminal\(\{ focusIfOpen: payload\.focusIfOpen === true \}\)/)
   assert.match(newtabSource, /<ProjectTerminalDock[\s\S]*allowHomeDirectory/)
   assert.match(newtabSource, /const terminalProjectPath = projectAttachment\.projectPath \?\? null/)
   assert.match(newtabSource, /projectLabel=\{terminalProjectLabel\}/)
@@ -235,7 +235,7 @@ test('newtab can toggle a home-directory terminal dock', async () => {
   assert.match(newtabSource, /conversationId=\{newtabTerminalId\}/)
   assert.match(newtabSource, /const closeTerminalAndFocusInput = React\.useCallback/)
   assert.match(newtabSource, /onClose=\{closeTerminalAndFocusInput\}/)
-  assert.match(contractSource, /'newtab:toggle-terminal': channel<Record<string, never>>\(\)/)
+  assert.match(contractSource, /'newtab:toggle-terminal': channel<TerminalTogglePayload>\(\)/)
   assertAnyCssBlockMatches(cssSource, '.newtab-root--terminal-open', /--newtab-terminal-height/)
   assert.doesNotMatch(
     cssBlocks(cssSource, '.newtab-root--terminal-open').join('\n'),

@@ -1,14 +1,17 @@
 import * as React from 'react'
 
-import {
-  ensureFaviconDataUri,
-  getCachedFaviconDataUri,
-} from '@renderer/shared/lib/favicon-cache'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTabDisplayTitleSource } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
+import {
+  applyTabSearchPopoverResponse,
+  buildTabSearchPopoverEntries,
+  loadTabSearchRecentlyClosedEntries,
+  prefetchTabSearchFavicons,
+} from '@renderer/features/tabs/lib/tab-search-menu'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { randomId } from '@renderer/shared/lib/random-id'
 import type { SidebarOverlayIntentEvent } from '@shared/sidebar-overlay/contracts'
+import type { BrowserShellRecentlyClosedEntryType } from '@shared/tabs/recently-closed'
 
 import {
   buildSidebarOverlayTabSnapshotDataUrl,
@@ -42,7 +45,10 @@ interface UseSidebarOverlayDragBridgeOptions {
 
   // Tab manager callbacks
   setActiveTab: (tabId: number) => Promise<void> | void
-  addTab: () => Promise<unknown> | void
+  addTab: (url?: string) => Promise<unknown> | void
+  restoreRecentlyClosedEntry: (
+    target: { id: string; type?: BrowserShellRecentlyClosedEntryType },
+  ) => Promise<unknown> | void
   removeTab: (tabId: number) => Promise<unknown> | void
   reorderTab: (tabId: number, targetIndex: number) => void
   splitTabWithTab: (
@@ -352,7 +358,8 @@ export function useSidebarOverlayDragBridge(
         const width = event.width
         const height = event.height
         void (async () => {
-          await Promise.all(opts.tabs.map((tab) => ensureFaviconDataUri(tab.favicons[0])))
+          await prefetchTabSearchFavicons(opts.tabs)
+          const recentlyClosedEntries = await loadTabSearchRecentlyClosedEntries()
           const result = await window.browserShell.showTabSearchPopover({
             promptId: randomId('sidebar-overlay:tab-search'),
             anchorRect: {
@@ -361,18 +368,15 @@ export function useSidebarOverlayDragBridge(
               width,
               height,
             },
-            tabs: opts.tabs.map((tab) => ({
-              tabId: tab.tabId,
-              title: getBrowserTabChromeTitle(tab),
-              url: tab.url || '',
-              faviconDataUri: getCachedFaviconDataUri(tab.favicons[0]) ?? null,
-              active: tab.tabId === opts.activeTabId,
-            })),
+            tabs: buildTabSearchPopoverEntries(opts.tabs, opts.activeTabId),
+            recentlyClosedEntries,
             placement: 'left',
           })
-          if (result.action === 'select' && typeof result.tabId === 'number') {
-            await opts.setActiveTab(result.tabId)
-          }
+          await applyTabSearchPopoverResponse(result, {
+            addTab: opts.addTab,
+            restoreRecentlyClosedEntry: opts.restoreRecentlyClosedEntry,
+            selectTab: opts.setActiveTab,
+          })
         })().catch((error) => {
           console.error('[browser-shell] sidebar overlay tab search failed', error)
         })

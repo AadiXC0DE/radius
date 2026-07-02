@@ -877,19 +877,96 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
           </AnimatePresence>))}
     </div>);
 };
+// Distance (px) outside the viewport within which an agent item stays mounted.
+// Generous so normal scrolling never reveals a culled placeholder, while a
+// single very long turn (hundreds of assistant/tool items — the byte-heavy,
+// turn-light crash profile) still unmounts the items the user has scrolled far
+// past, freeing their DOM/V8 footprint.
+const AGENT_ITEM_CULL_ROOT_MARGIN_PX = 1200;
+// Below this measured height culling is not worth the remount churn.
+const AGENT_ITEM_CULL_MIN_HEIGHT_PX = 24;
+/**
+ * Item-level off-screen culling.
+ *
+ * `content-visibility` (turn-group level) skips layout/paint for off-screen
+ * turns but keeps their DOM and retained JS allocations resident. A single turn
+ * with hundreds of items is one on-screen turn group, so that mechanism never
+ * helps it. This hook unmounts an individual item once it scrolls far past the
+ * viewport, replacing it with a fixed-height spacer, and remounts it when the
+ * user scrolls back — true item-level virtualization.
+ *
+ * It only culls an item *after* it has been measured while on-screen, so the
+ * reserved height is always exact and remounting never shifts the scroll
+ * position. Items that have never been on-screen (and the live last item) are
+ * left mounted.
+ */
+function useAgentItemOffscreenCulling(isLast) {
+    const ref = React.useRef(null);
+    const measuredHeightRef = React.useRef(0);
+    const [isMounted, setIsMounted] = React.useState(true);
+    const [culledHeight, setCulledHeight] = React.useState(null);
+    // Measure the rendered height while mounted so we can reserve it on cull.
+    React.useLayoutEffect(() => {
+        if (!isMounted)
+            return undefined;
+        const element = ref.current;
+        if (!element)
+            return undefined;
+        const measure = () => {
+            const height = element.offsetHeight;
+            if (height > 0)
+                measuredHeightRef.current = height;
+        };
+        measure();
+        if (typeof ResizeObserver === 'undefined')
+            return undefined;
+        const resizeObserver = new ResizeObserver(measure);
+        resizeObserver.observe(element);
+        return () => resizeObserver.disconnect();
+    }, [isMounted]);
+    // The live last item is always changing and on-screen; never cull it.
+    React.useEffect(() => {
+        if (isLast) {
+            setIsMounted(true);
+            return undefined;
+        }
+        const element = ref.current;
+        if (!element || typeof IntersectionObserver === 'undefined')
+            return undefined;
+        const observer = new IntersectionObserver((entries) => {
+            for (const entry of entries) {
+                if (entry.isIntersecting) {
+                    setIsMounted(true);
+                }
+                else if (measuredHeightRef.current >= AGENT_ITEM_CULL_MIN_HEIGHT_PX) {
+                    setCulledHeight(measuredHeightRef.current);
+                    setIsMounted(false);
+                }
+            }
+        }, {
+            rootMargin: `${AGENT_ITEM_CULL_ROOT_MARGIN_PX}px 0px ${AGENT_ITEM_CULL_ROOT_MARGIN_PX}px 0px`,
+        });
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, [isLast]);
+    return { ref, isMounted, culledHeight };
+}
 const AgentItemContentShell = React.memo(function AgentItemContentShell({ agentItem, isLast, visualStyle, dimmedClasses, dimmedStyle, renderAgentItem, }) {
-    const rendered = renderAgentItem(agentItem, isLast);
-    if (!rendered)
+    const { ref, isMounted, culledHeight } = useAgentItemOffscreenCulling(isLast);
+    const rendered = isMounted ? renderAgentItem(agentItem, isLast) : null;
+    // Only bail out (render nothing) when mounted and there is genuinely nothing
+    // to show. While culled we always render the height-reserving spacer.
+    if (isMounted && !rendered)
         return null;
-    return (<div className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 
+    return (<div ref={ref} data-chat-agent-item-culled={isMounted ? undefined : 'true'} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 
         // Uniform vertical rhythm for every work item: bottom-only padding so
         // the gap between any two items (paired with the container's space-y-1)
         // is consistent. Block events previously used symmetric py-1.5, which
         // left a visibly larger gap after a collapsed tool row than after text.
-        'pb-1', dimmedClasses)} style={dimmedStyle}>
-      <AgentEventPayloadWrapper item={agentItem}>
-        {rendered}
-      </AgentEventPayloadWrapper>
+        'pb-1', dimmedClasses)} style={isMounted ? dimmedStyle : { ...dimmedStyle, height: culledHeight ?? undefined }}>
+      {isMounted ? (<AgentEventPayloadWrapper item={agentItem}>
+          {rendered}
+        </AgentEventPayloadWrapper>) : null}
     </div>);
 });
 function AgentContentPlaceholder({ kind, visualStyle, minHeight, }) {
@@ -1173,7 +1250,15 @@ function measureTurnGroupElementHeight(element) {
     return Math.max(element.offsetHeight, element.getBoundingClientRect().height);
 }
 function shouldContainOffscreenTurnGroup(isLastGroup, stickyUserMessage, measuredIntrinsicHeight) {
-    return !isLastGroup && !stickyUserMessage && measuredIntrinsicHeight !== undefined;
+    // Contain every off-screen turn from the first render. Gating this on
+    // `measuredIntrinsicHeight !== undefined` delayed `content-visibility: auto`
+    // until a turn had been measured once, so a long chat laid out and painted
+    // *every* turn before virtualizing — a large first-render/scroll cost. Real
+    // heights are recorded independently as turns pass through the viewport (see the
+    // measurement IntersectionObserver), and `resolveTurnGroupIntrinsicSize` falls
+    // back to a default until then, so immediate containment is safe.
+    void measuredIntrinsicHeight;
+    return !isLastGroup && !stickyUserMessage;
 }
 function buildTurnGroupStyle(minHeight, containOffscreen, measuredIntrinsicHeight) {
     if (!minHeight && !containOffscreen)
@@ -1432,6 +1517,13 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const scrollInitializedRef = React.useRef(false);
     const lastRefreshKeyRef = React.useRef(refreshKey);
     const pinnedScrollTopRef = React.useRef(null);
+    // While a continuity restore is settling we re-assert the saved anchor across a
+    // few frames: off-screen turns lay out from their intrinsic-size estimate to
+    // their real height just after we set `scrollTop`, which would otherwise leave
+    // the anchor a few hundred px off. `isRestoringRef` makes the scroll handler
+    // ignore these programmatic scrolls so they don't capture a half-settled anchor.
+    const isRestoringRef = React.useRef(false);
+    const restoreSettleRafRef = React.useRef(null);
     const transcriptScrollAnchorRef = React.useRef(null);
     const renderWindowTurnCountRef = React.useRef(null);
     // Tracks whether the initial deferred-agent mount phase is still in progress.
@@ -1738,11 +1830,50 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             handleTurnGroupMeasuredHeightChange(messageKey.slice('user-'.length), measureTurnGroupElementHeight(element));
         });
     }, [handleTurnGroupMeasuredHeightChange, renderedTurnGroups]);
+    // Record each turn's real height as it passes through the viewport. With
+    // `content-visibility: auto`, off-screen turns are never laid out, so the
+    // measurement above (gated on `!containOffscreen`) only ever captures the last
+    // turn — leaving `renderWindow`/suspend to reserve the fallback height per hidden
+    // turn and mis-place the scroll anchor on tab-switch restore by thousands of px.
+    // An IntersectionObserver fires exactly when `content-visibility` has laid a turn
+    // out (free — it is on/near screen), so we capture its true height with no extra
+    // layout and no extra mounted DOM. Suspended/deferred placeholders are skipped so
+    // we never record a collapsed height.
+    React.useEffect(() => {
+        const container = scrollContainerRef.current;
+        if (!container || typeof IntersectionObserver === 'undefined')
+            return undefined;
+        const observer = new IntersectionObserver((entries) => {
+            for (const entry of entries) {
+                if (!entry.isIntersecting)
+                    continue;
+                const element = entry.target;
+                if (element.querySelector('[data-chat-suspended-agent-content="true"],[data-chat-deferred-agent-content="true"]')) {
+                    continue;
+                }
+                const messageKey = element.dataset.messageKey;
+                if (!messageKey?.startsWith('user-'))
+                    continue;
+                handleTurnGroupMeasuredHeightChange(messageKey.slice('user-'.length), measureTurnGroupElementHeight(element));
+            }
+        }, { root: container, rootMargin: '400px 0px' });
+        container
+            .querySelectorAll('[data-chat-turn-group="true"]')
+            .forEach((element) => observer.observe(element));
+        return () => observer.disconnect();
+    }, [handleTurnGroupMeasuredHeightChange, renderedTurnGroups]);
     // ----- Scroll: handle user scroll events -----
     const handleScroll = React.useCallback(() => {
         const container = scrollContainerRef.current;
         if (!container)
             return;
+        // Ignore the programmatic scrolls emitted while a continuity restore settles —
+        // re-asserting the anchor must not be mistaken for a user scroll (which would
+        // capture a new, half-settled anchor and defeat the restore).
+        if (isRestoringRef.current) {
+            prevScrollTopRef.current = container.scrollTop;
+            return;
+        }
         const currentScrollTop = container.scrollTop;
         const prevScrollTop = prevScrollTopRef.current;
         prevScrollTopRef.current = currentScrollTop;
@@ -1845,6 +1976,37 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             if (anchor && restoreTranscriptScrollAnchor(container, anchor)) {
                 prevScrollTopRef.current = container.scrollTop;
                 shouldAutoScrollRef.current = anchor.kind === 'bottom';
+                // Re-assert across the settle window: off-screen turns finish laying out
+                // (intrinsic-size estimate -> real height) over the next few frames and
+                // would otherwise drift the anchor. Re-apply until the position holds for
+                // two consecutive frames or the window elapses.
+                if (restoreSettleRafRef.current !== null) {
+                    cancelAnimationFrame(restoreSettleRafRef.current);
+                }
+                isRestoringRef.current = true;
+                let frames = 0;
+                let stableFrames = 0;
+                let lastTop = container.scrollTop;
+                const MAX_SETTLE_FRAMES = 20;
+                const step = () => {
+                    restoreSettleRafRef.current = null;
+                    const live = scrollContainerRef.current;
+                    if (!live || !restoreTranscriptScrollAnchor(live, anchor)) {
+                        isRestoringRef.current = false;
+                        return;
+                    }
+                    const top = live.scrollTop;
+                    frames += 1;
+                    stableFrames = Math.abs(top - lastTop) <= 1 ? stableFrames + 1 : 0;
+                    lastTop = top;
+                    prevScrollTopRef.current = top;
+                    if (stableFrames >= 2 || frames >= MAX_SETTLE_FRAMES) {
+                        isRestoringRef.current = false;
+                        return;
+                    }
+                    restoreSettleRafRef.current = requestAnimationFrame(step);
+                };
+                restoreSettleRafRef.current = requestAnimationFrame(step);
                 return;
             }
         }
@@ -1852,6 +2014,12 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
             transcriptScrollAnchorRef.current = readTranscriptScrollAnchor(container);
         }
     }, [hiddenDeferredAgentCount, renderWindowTurnCount, renderedTurnGroups, suspendAgentContent]);
+    React.useEffect(() => () => {
+        if (restoreSettleRafRef.current !== null) {
+            cancelAnimationFrame(restoreSettleRafRef.current);
+            restoreSettleRafRef.current = null;
+        }
+    }, []);
     // ----- Scroll: pin new user message at top, fill below -----
     const pendingScrollToUserMsgRef = React.useRef(null);
     const isPinningRef = React.useRef(false);
@@ -2049,7 +2217,9 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
                           <div className={clsx(renderWindowSpacerHeight > 0 && 'absolute left-0 right-0 top-0', renderWindowSpacerHeight > 0
                     ? (visualStyle === 'inline-start' ? 'px-2 py-3' : 'px-2 py-2')
                     : undefined)}>
-                            {renderWindow?.label ?? `${hiddenTurnGroupCount} older turns not mounted while this chat is in the background.`}
+                            {renderWindow?.onShowEarlier ? (<button type="button" onClick={renderWindow.onShowEarlier} className="cursor-pointer text-(--browser-chrome-icon) underline-offset-2 hover:text-(--chat-message-text) hover:underline">
+                                {renderWindow.label ?? `Show ${hiddenTurnGroupCount} earlier turns`}
+                              </button>) : (renderWindow?.label ?? `${hiddenTurnGroupCount} older turns not mounted while this chat is in the background.`)}
                           </div>
                         </div>) : null}
                       {renderedTurnGroups.map((group, renderedIndex) => {

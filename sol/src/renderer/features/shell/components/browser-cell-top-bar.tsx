@@ -72,18 +72,30 @@ function useStableTopBarTabs(tabs: BrowserTab[]): BrowserTab[] {
   return stableRef.current.tabs
 }
 
-function postTerminalToggleToWebContents(webContents: WebContentsHandle | null | undefined): boolean {
+interface TerminalToggleOptions {
+  focusIfOpen?: boolean
+}
+
+function buildTerminalTogglePayload(options: TerminalToggleOptions = {}): Record<string, never> | TerminalToggleOptions {
+  return options.focusIfOpen === true ? { focusIfOpen: true } : {}
+}
+
+function postTerminalToggleToWebContents(
+  webContents: WebContentsHandle | null | undefined,
+  options: TerminalToggleOptions = {},
+): boolean {
   const wc = webContents as InternalPageMessageWebContents | null | undefined
+  const payload = buildTerminalTogglePayload(options)
   if (typeof wc?.sendToInternalPage === 'function') {
-    wc.sendToInternalPage('newtab:toggle-terminal', {})
+    wc.sendToInternalPage('newtab:toggle-terminal', payload)
     return true
   }
   if (typeof wc?.internalPages?.postMessage === 'function') {
-    wc.internalPages.postMessage('newtab:toggle-terminal', {})
+    wc.internalPages.postMessage('newtab:toggle-terminal', payload)
     return true
   }
   if (typeof wc?.internalPages?.send === 'function') {
-    wc.internalPages.send('newtab:toggle-terminal', {})
+    wc.internalPages.send('newtab:toggle-terminal', payload)
     return true
   }
   return false
@@ -92,10 +104,10 @@ function postTerminalToggleToWebContents(webContents: WebContentsHandle | null |
 function FocusedTerminalShortcut({
   onToggleTerminal,
 }: {
-  onToggleTerminal: () => void
+  onToggleTerminal: (options?: TerminalToggleOptions) => void
 }) {
   useBrowserShortcut('terminal.toggle', () => {
-    onToggleTerminal()
+    onToggleTerminal({ focusIfOpen: true })
   })
   return null
 }
@@ -215,14 +227,16 @@ function BrowserCellTopBarBody({
       projectLabel: diffProjectLabel,
     }))
   }, [cell.cellUrl, diffDock?.canOpen, diffProjectLabel, diffProjectPath, frame, tab?.tabId])
-  const handleToggleTerminal = React.useCallback(() => {
+  const handleToggleTerminal = React.useCallback((options: TerminalToggleOptions = {}) => {
     if (tab?.tabId === undefined) return
     const targetWebContents = cell.webContents ?? frame.getWebContentsById(tab.tabId)
-    if (postTerminalToggleToWebContents(targetWebContents)) return
+    if (postTerminalToggleToWebContents(targetWebContents, options)) return
+    const focusIfOpen = options.focusIfOpen === true
     if (newtab) {
       window.dispatchEvent(new CustomEvent('browser-shell:newtab-terminal-toggle', {
         detail: {
           browserTabId: tab.tabId,
+          focusIfOpen,
         },
       }))
       return
@@ -230,6 +244,7 @@ function BrowserCellTopBarBody({
     window.dispatchEvent(new CustomEvent('browser-shell:project-terminal-toggle', {
       detail: {
         browserTabId: tab.tabId,
+        focusIfOpen,
         projectPath: terminalProjectPath,
         projectLabel: terminalProjectLabel,
       },

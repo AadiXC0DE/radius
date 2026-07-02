@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto'
 
+import { net } from 'electron'
+
 import { createWorkOS } from '@workos-inc/node'
 
 import type {
@@ -16,6 +18,7 @@ import {
   validateWorkOSAuthCallbackState,
 } from './callback-url'
 import { WORKOS_AUTH_REDIRECT_URI } from './protocol'
+import { captureMainException } from '../observability/sentry-platform'
 import { SecureJsonStore } from '../storage/secure-json-store'
 import type {
   AccessTokenPayload,
@@ -303,7 +306,13 @@ async function postAuthJson(
   })
   let response: Response
   try {
-    response = await fetch(url, {
+    // Use Electron's net.fetch (Chromium network stack) rather than Node's
+    // global fetch (undici). undici ignores the OS/system proxy, PAC files, and
+    // OS-trusted CAs, so users behind a corporate proxy, VPN, or TLS-intercepting
+    // network complete the OAuth browser login (proxy-aware) but then fail this
+    // code exchange ("fetch failed" → no session.created). net.fetch shares the
+    // same proxy/DNS/CA config the browser already used.
+    response = await net.fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -316,10 +325,18 @@ async function postAuthJson(
       elapsedMs: Date.now() - startedAt,
       ...describeAuthError(error),
     })
-    if ((error as { name?: string })?.name === 'TimeoutError') {
+    const errorName = (error as { name?: string })?.name
+    if (errorName === 'TimeoutError' || errorName === 'AbortError') {
       throw new Error(`Sol auth timed out after ${AUTH_HTTP_TIMEOUT_MS / 1000}s. Check your connection and try again.`)
     }
-    throw error
+    // Transport failure — no HTTP response was received (proxy/VPN/DNS/TLS/
+    // offline). Record the underlying cause for telemetry and surface an
+    // actionable message instead of the raw "fetch failed".
+    captureMainException(error, { scope: 'workos-auth:transport', path, ...describeAuthError(error) })
+    throw new Error(
+      "Sol couldn't reach the sign-in server. Check your connection — if you're on a VPN or restricted network, try switching it off or changing networks, then sign in again.",
+      { cause: error },
+    )
   }
 
   let text = ''

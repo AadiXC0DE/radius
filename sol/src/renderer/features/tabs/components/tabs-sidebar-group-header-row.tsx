@@ -181,12 +181,11 @@ export function TabsSidebarGroupHeaderRow({
             }}
           />
         ) : (
-          <button
-            type="button"
+          <span
             className="tabs-sidebar__group-name"
           >
             {item.group.name}
-          </button>
+          </span>
         )}
         {isWorktreeProjectGroup ? (
           <span
