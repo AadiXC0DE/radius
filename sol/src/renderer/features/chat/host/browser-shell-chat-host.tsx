@@ -19,6 +19,7 @@ import type {
   BrowserShellRuntimeSelection as SharedBrowserShellRuntimeSelection,
   BrowserShellSurfaceMode,
 } from '@shared/chat/contracts'
+import { resolveSideChatOwnerTabId } from './side-chat-owner-tab.ts'
 import {
   PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   PI_CODEX_DEFAULT_SPEED,
@@ -224,13 +225,18 @@ function preferredSideChatOwnerTabId(
   state: BrowserShellChatHostState,
   requestedTabId: number,
   browserViewContext: BrowserShellBrowserViewContext,
+  conversationId?: string,
 ): number {
-  const requestedUrl = browserTabUrlFromState(state, requestedTabId)
-  if (!isChatPageContextUrl(requestedUrl)) return requestedTabId
-  return browserViewContext.visibleBrowserTabIds.find((tabId) => {
-    const tabUrl = browserTabUrlFromState(state, tabId)
-    return tabId !== requestedTabId && !isChatPageContextUrl(tabUrl) && isImplicitBrowserContextEligibleUrl(tabUrl)
-  }) ?? requestedTabId
+  const durable = conversationId
+    ? state.displayedCurrentTabByConversationId[conversationId]
+    : undefined
+  const durableTabId = durable?.tabId !== undefined ? Number(durable.tabId) : NaN
+  return resolveSideChatOwnerTabId({
+    requestedTabId,
+    visibleBrowserTabIds: browserViewContext.visibleBrowserTabIds,
+    urlForTabId: (tabId) => browserTabUrlFromState(state, tabId),
+    durableAttachedTabId: Number.isFinite(durableTabId) ? durableTabId : null,
+  })
 }
 
 export type ChatSurfaceKind = 'chat-page' | 'sidechat'
@@ -2052,7 +2058,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       state.activeBrowserTabId
     if (rawBrowserTabId === null || rawBrowserTabId === undefined) return null
     const browserTabId = viewConversationId && browserViewContext
-      ? preferredSideChatOwnerTabId(state, rawBrowserTabId, browserViewContext)
+      ? preferredSideChatOwnerTabId(state, rawBrowserTabId, browserViewContext, viewConversationId)
       : rawBrowserTabId
     const conversationId = viewConversationId ?? state.activeConversationIdByBrowserTabId[browserTabId]
     if (!conversationId) return null

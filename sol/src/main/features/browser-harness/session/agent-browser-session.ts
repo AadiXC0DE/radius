@@ -51,6 +51,17 @@ export type AgentBrowserSessionDeps = {
    */
   noteShell(context: SolAgentHostBrowserHarnessContext | undefined): void
   /**
+   * Best-effort: mark an auto-seeded borrowed page as agent-controlled in the
+   * renderer so it shows the same claimed-tab chrome an explicit
+   * `browser_claim_tab` would, and is released at turn end. Sets the page's
+   * rendererTab/rendererManaged on success. Optional so tests and headless
+   * contexts can omit it.
+   */
+  markSeededBorrowed?(
+    page: AgentPage,
+    context: SolAgentHostBrowserHarnessContext | undefined,
+  ): Promise<void>
+  /**
    * Release a renderer-managed page: clear borrowed claimed-tab chrome, or
    * close/hand-over an owned tab. Must tolerate already-destroyed pages and a
    * missing context (session disposal runs after the turn's lease is gone).
@@ -136,6 +147,10 @@ export class AgentBrowserSession {
 
     const seeded = this.seedFromContext(context)
     if (seeded) {
+      // An auto-seeded attached page is agent-controlled for this turn — give
+      // it the same claimed-tab chrome an explicit claim would. Best-effort:
+      // failures leave the page bound and drivable, just without the indicator.
+      await this.deps.markSeededBorrowed?.(seeded, context)
       return { page: seeded, created: false }
     }
 
@@ -294,12 +309,8 @@ export class AgentBrowserSession {
   }
 
   private seedFromContext(context: SolAgentHostBrowserHarnessContext | undefined): AgentPage | null {
-    const expectedUrl = context?.currentBrowserTab?.url?.trim() ?? ''
-    const candidates = [
-      parseWebContentsId(context?.currentBrowserTab?.tabId),
-      parseWebContentsId(context?.identity?.browserTabId),
-    ]
-    for (const id of candidates) {
+    for (const candidate of seedCandidates(context)) {
+      const id = parseWebContentsId(candidate.rawTabId)
       if (id === null) continue
       // Context tab ids are fork-native browser tab ids, so that lookup is
       // authoritative; the WebContents-id lookup stays as a fallback for
@@ -313,17 +324,59 @@ export class AgentBrowserSession {
         const liveUrl = safeUrl(wc)
         if (isChatSurfaceUrl(liveUrl)) continue
         // Either lookup can go stale and point at a different page than the
-        // context describes. Seeding is the one place identity is inferred
+        // candidate describes. Seeding is the one place identity is inferred
         // from the context rather than bound by an explicit claim, so when
-        // the context names a URL the live page must corroborate it; on
-        // mismatch, fall through to an owned page instead of durably binding
-        // the wrong tab.
-        if (expectedUrl && !urlsMatch(liveUrl, expectedUrl)) continue
+        // the candidate names a URL the live page must corroborate it; on
+        // mismatch, fall through to the next candidate (and ultimately an
+        // owned page) instead of durably binding the wrong tab.
+        if (candidate.expectedUrl && !urlsMatch(liveUrl, candidate.expectedUrl)) continue
         return this.bindWebContents(wc, { context })
       }
     }
     return null
   }
+}
+
+type SeedCandidate = { rawTabId: unknown; expectedUrl: string }
+
+/**
+ * Ordered seed candidates for a browser turn. The chat-attached current tab
+ * leads when it is actually one of the visible tabs; when it is stale (named
+ * as current but no longer in the visible set) the eligible visible tabs lead
+ * instead, so a side chat seeds the page the user is looking at rather than a
+ * previously-current background tab. `identity.browserTabId` stays LAST and
+ * uncorroborated because, for a side chat, it can resolve to the chat host's
+ * own surface — seeding it ahead of the visible attached page made the first
+ * browser action target the chat page and open a stray owned tab instead of
+ * borrowing the attached page.
+ */
+function seedCandidates(
+  context: SolAgentHostBrowserHarnessContext | undefined,
+): SeedCandidate[] {
+  const current = context?.currentBrowserTab
+  const visible = context?.visibleBrowserTabs ?? []
+  const currentTabId = current?.tabId !== undefined && current.tabId !== null
+    ? String(current.tabId)
+    : null
+  const visibleTabIds = new Set(visible.map((tab) => String(tab.tabId)))
+  const currentIsVisible = currentTabId !== null && visibleTabIds.has(currentTabId)
+
+  const currentCandidate: SeedCandidate[] = current
+    ? [{ rawTabId: current.tabId, expectedUrl: current.url?.trim() ?? '' }]
+    : []
+  // Chat surfaces never enter the renderer's visible set, but guard anyway so
+  // a stale snapshot can't seed the agent's own UI.
+  const visibleCandidates: SeedCandidate[] = visible
+    .filter((tab) => currentTabId === null || String(tab.tabId) !== currentTabId)
+    .filter((tab) => !isChatSurfaceUrl(tab.url))
+    .map((tab) => ({ rawTabId: tab.tabId, expectedUrl: tab.url?.trim() ?? '' }))
+  const identityCandidate: SeedCandidate[] = [
+    { rawTabId: context?.identity?.browserTabId, expectedUrl: '' },
+  ]
+
+  return currentIsVisible
+    ? [...currentCandidate, ...visibleCandidates, ...identityCandidate]
+    : [...visibleCandidates, ...currentCandidate, ...identityCandidate]
 }
 
 function safeUrl(wc: WebContents): string {

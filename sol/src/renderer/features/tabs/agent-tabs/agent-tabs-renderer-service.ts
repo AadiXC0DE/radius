@@ -129,7 +129,16 @@ export class AgentTabsRendererService {
       return state.tabs.find((tab) => tab.webContentsId === tabId) ?? null
     }
     if (browserTabId !== null) {
-      return state.tabs.find((tab) => tab.browserTabId === browserTabId) ?? null
+      const exact = state.tabs.find((tab) => tab.browserTabId === browserTabId)
+      if (exact) return exact
+      // tabId and browserTabId are both numeric ids in the agent's tab
+      // snapshot and are easily swapped; a browserTabId that matches no tab may
+      // actually be a tabId / WebContents id. Fall back to those — symmetric to
+      // the tabId branch — so a field mix-up does not fail an otherwise valid
+      // claim.
+      return state.tabs.find((tab) => (
+        tab.tabId === browserTabId || tab.webContentsId === browserTabId
+      )) ?? null
     }
     if (targetId !== null) {
       return state.tabs.find((tab) => (

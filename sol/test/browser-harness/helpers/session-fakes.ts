@@ -92,8 +92,10 @@ export function makeHarnessContext(overrides: {
   profileId?: string | null
   browserTabId?: number
   currentBrowserTab?: { tabId: string; title: string; url: string }
+  visibleBrowserTabs?: Array<{ tabId: string; title: string; url: string }>
   turnId?: string
 } = {}): SolAgentHostBrowserHarnessContext {
+  const visibleBrowserTabs = overrides.visibleBrowserTabs ?? []
   return {
     identity: {
       browserTabId: overrides.browserTabId ?? 1,
@@ -104,7 +106,11 @@ export function makeHarnessContext(overrides: {
       persistenceRootPath: '/tmp/profile',
     },
     currentBrowserTab: overrides.currentBrowserTab,
-    openBrowserTabs: overrides.currentBrowserTab ? [overrides.currentBrowserTab] : [],
+    visibleBrowserTabs,
+    openBrowserTabs: [
+      ...(overrides.currentBrowserTab ? [overrides.currentBrowserTab] : []),
+      ...visibleBrowserTabs,
+    ],
     controlLease: {
       requestId: 'req-1',
       turnId: overrides.turnId ?? 'turn-1',

@@ -98,6 +98,24 @@ function createSessionDeps(): AgentBrowserSessionDeps {
   return {
     noteShell,
 
+    async markSeededBorrowed(page, context): Promise<void> {
+      noteShell(context)
+      // Only inside a live turn (the renderer commit needs the lease), and only
+      // for pages not already tied to a renderer tab (explicit claims set this).
+      if (page.rendererTab) return
+      const turn = getBrowserHarnessTurn(context?.controlLease)
+      if (!turn) return
+      const response = await agentTabsController
+        .claim(context, { tabId: String(page.wc.id) })
+        .catch(() => null)
+      if (response?.ok && response.tab) {
+        page.rendererTab = rendererTabIdentity(response.tab)
+        // Renderer-managed so turn-end release clears the borrowed chrome (a
+        // borrowed tab is released, never closed — the user keeps their tab).
+        page.rendererManaged = true
+      }
+    },
+
     async createOwnedPage(
       options: CreateOwnedPageOptions,
       context: SolAgentHostBrowserHarnessContext | undefined,
