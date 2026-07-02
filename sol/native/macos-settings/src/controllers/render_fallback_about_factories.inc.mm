@@ -317,7 +317,10 @@
   if (placeholder.length > 0) {
     input.placeholderAttributedString = [[NSAttributedString alloc]
       initWithString:placeholder
-          attributes:@{ NSForegroundColorAttributeName : [self profileSheetPlaceholderColor] }];
+          attributes:@{
+            NSFontAttributeName : input.font,
+            NSForegroundColorAttributeName : [self profileSheetPlaceholderColor],
+          }];
   }
 }
 
