@@ -91,6 +91,8 @@ export function createClaudeCodeRuntimeConfiguration(args: {
       append: SOL_CLAUDE_CODE_DEVELOPER_INSTRUCTIONS,
     },
     ...(effort ? { effort } : { thinking: { type: 'disabled' } }),
+    // ~30s AI one-liners on task_progress feed the live subagent/background labels.
+    agentProgressSummaries: true,
     // Flag-settings layer: Sol's speed toggle is authoritative over user settings files.
     settings: { fastMode: claudeCodeFastModeFromSpeed(speed) },
     ...(fallbackModel ? { fallbackModel } : {}),

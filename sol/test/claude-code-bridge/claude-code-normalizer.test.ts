@@ -1,0 +1,244 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import { ClaudeCodeCanonicalEventNormalizer } from '../../src/main/lib/claude-code/claude-code-canonical-events.ts'
+
+function assistantToolUse(args: {
+  toolId: string
+  toolName: string
+  input?: Record<string, unknown>
+  parentToolUseId?: string | null
+}): SDKMessage {
+  return {
+    type: 'assistant',
+    parent_tool_use_id: args.parentToolUseId ?? null,
+    message: {
+      id: `msg-${args.toolId}`,
+      content: [{ type: 'tool_use', id: args.toolId, name: args.toolName, input: args.input ?? {} }],
+    },
+  } as unknown as SDKMessage
+}
+
+function systemMessage(fields: Record<string, unknown>): SDKMessage {
+  return { type: 'system', ...fields } as unknown as SDKMessage
+}
+
+test('normalizer maps refreshed tool names to non-generic labels', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const cases: Array<[string, string]> = [
+    ['Agent', 'Running subagent'],
+    ['Monitor', 'Monitoring'],
+    ['Workflow', 'Running workflow'],
+    ['TaskStop', 'Stopping task'],
+    ['TaskCreate', 'Updating tasks'],
+    ['AskUserQuestion', 'Asking a question'],
+    ['ExitPlanMode', 'Presenting plan'],
+    ['EnterWorktree', 'Creating worktree'],
+  ]
+  for (const [toolName, label] of cases) {
+    const events = normalizer.normalize(assistantToolUse({ toolId: `tool-${toolName}`, toolName, input: { x: 1 } }))
+    assert.equal(events.length, 1, toolName)
+    assert.equal(events[0].kind, 'tool.started')
+    assert.equal(events[0].payload.label, label)
+  }
+})
+
+test('task_started flips the spawning tool row to a background label', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({ toolId: 'bash-1', toolName: 'Bash', input: { command: 'sleep 90', run_in_background: true } }))
+  const events = normalizer.normalize(systemMessage({
+    subtype: 'task_started',
+    task_id: 'task-1',
+    tool_use_id: 'bash-1',
+    description: 'sleep then report',
+    task_type: 'local_bash',
+  }))
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, 'tool.started')
+  assert.equal(events[0].payload.toolId, 'bash-1')
+  assert.equal(events[0].payload.label, 'Running in background: sleep then report')
+})
+
+test('task_started without tool_use_id synthesizes a task row; skip_transcript stays silent', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const events = normalizer.normalize(systemMessage({
+    subtype: 'task_started',
+    task_id: 'task-2',
+    description: 'ambient watcher',
+    task_type: 'local_bash',
+  }))
+  assert.equal(events.length, 1)
+  assert.equal(events[0].payload.toolId, 'claude-task-task-2')
+
+  const silent = normalizer.normalize(systemMessage({
+    subtype: 'task_started',
+    task_id: 'task-3',
+    description: 'housekeeping',
+    skip_transcript: true,
+  }))
+  assert.deepEqual(silent, [])
+  // Later lifecycle messages for the skipped task stay silent too.
+  const silentDone = normalizer.normalize(systemMessage({
+    subtype: 'task_notification',
+    task_id: 'task-3',
+    status: 'completed',
+    summary: 'done',
+  }))
+  assert.deepEqual(silentDone, [])
+})
+
+test('task_progress composes the one-line activity label', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(systemMessage({
+    subtype: 'task_started',
+    task_id: 'task-4',
+    tool_use_id: 'agent-1',
+    description: 'explore auth module',
+    task_type: 'local_agent',
+    subagent_type: 'Explore',
+  }))
+  const events = normalizer.normalize(systemMessage({
+    subtype: 'task_progress',
+    task_id: 'task-4',
+    tool_use_id: 'agent-1',
+    description: 'explore auth module',
+    summary: 'Reading token refresh code',
+    last_tool_name: 'Grep',
+    usage: { total_tokens: 1200, tool_uses: 7, duration_ms: 41_000 },
+  }))
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, 'tool.started')
+  assert.equal(events[0].payload.label, 'Reading token refresh code · Grep · 7 tools · 41s')
+})
+
+test('task_notification completes the row with status and summary payload', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(systemMessage({
+    subtype: 'task_started',
+    task_id: 'task-5',
+    tool_use_id: 'bash-2',
+    description: 'build the app',
+  }))
+  const completed = normalizer.normalize(systemMessage({
+    subtype: 'task_notification',
+    task_id: 'task-5',
+    tool_use_id: 'bash-2',
+    status: 'completed',
+    summary: 'Build succeeded',
+    output_file: '/tmp/task-5.log',
+    usage: { total_tokens: 10, tool_uses: 1, duration_ms: 90_000 },
+  }))
+  assert.equal(completed.length, 1)
+  assert.equal(completed[0].kind, 'tool.completed')
+  assert.equal(completed[0].status, 'completed')
+  const result = completed[0].payload.result as { success?: { text?: string; output_file?: string } }
+  assert.equal(result.success?.text, 'Build succeeded')
+  assert.equal(result.success?.output_file, '/tmp/task-5.log')
+
+  const normalizer2 = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer2.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-6', description: 'flaky job' }))
+  const failed = normalizer2.normalize(systemMessage({
+    subtype: 'task_notification', task_id: 'task-6', status: 'failed', summary: 'exit 1',
+  }))
+  assert.equal(failed[0].kind, 'tool.completed')
+  assert.equal(failed[0].status, 'failed')
+
+  const normalizer3 = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer3.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-7', description: 'watcher' }))
+  const stopped = normalizer3.normalize(systemMessage({
+    subtype: 'task_notification', task_id: 'task-7', status: 'stopped', summary: 'killed',
+  }))
+  assert.equal(stopped[0].status, 'cancelled')
+})
+
+test('task_updated repaints only on is_backgrounded', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-8', description: 'long build' }))
+  const noop = normalizer.normalize(systemMessage({
+    subtype: 'task_updated', task_id: 'task-8', patch: { status: 'running' },
+  }))
+  assert.deepEqual(noop, [])
+  const backgrounded = normalizer.normalize(systemMessage({
+    subtype: 'task_updated', task_id: 'task-8', patch: { is_backgrounded: true },
+  }))
+  assert.equal(backgrounded.length, 1)
+  assert.equal(backgrounded[0].payload.label, 'Running in background: long build')
+})
+
+test('subagent messages collapse into a live label on the parent Agent row', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'agent-9',
+    toolName: 'Agent',
+    input: { description: 'map the reducer', prompt: '...' },
+  }))
+
+  // Subagent text/thinking/results are suppressed entirely.
+  const text = normalizer.normalize({
+    type: 'assistant',
+    parent_tool_use_id: 'agent-9',
+    message: { id: 'sub-msg-1', content: [{ type: 'text', text: 'working on it' }] },
+  } as unknown as SDKMessage)
+  assert.deepEqual(text, [])
+  const toolResult = normalizer.normalize({
+    type: 'user',
+    parent_tool_use_id: 'agent-9',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'sub-tool-1', content: 'ok' }] },
+  } as unknown as SDKMessage)
+  assert.deepEqual(toolResult, [])
+
+  // Subagent tool_use bumps counters and repaints the parent row only.
+  const first = normalizer.normalize(assistantToolUse({
+    toolId: 'sub-tool-1', toolName: 'Grep', input: { pattern: 'x' }, parentToolUseId: 'agent-9',
+  }))
+  assert.equal(first.length, 1)
+  assert.equal(first[0].payload.toolId, 'agent-9')
+  assert.match(String(first[0].payload.label), /^map the reducer · Grep · 1 tool · \d+s$/)
+
+  const second = normalizer.normalize(assistantToolUse({
+    toolId: 'sub-tool-2', toolName: 'Read', input: { file_path: '/x' }, parentToolUseId: 'agent-9',
+  }))
+  assert.match(String(second[0].payload.label), /^map the reducer · Read · 2 tools · \d+s$/)
+})
+
+test('subagent activity stops repainting after the parent row completed', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({ toolId: 'agent-10', toolName: 'Agent', input: { description: 'quick job' } }))
+  normalizer.normalize({
+    type: 'user',
+    parent_tool_use_id: null,
+    message: { content: [{ type: 'tool_result', tool_use_id: 'agent-10', content: 'done' }] },
+  } as unknown as SDKMessage)
+  const stray = normalizer.normalize(assistantToolUse({
+    toolId: 'sub-tool-3', toolName: 'Bash', parentToolUseId: 'agent-10',
+  }))
+  assert.deepEqual(stray, [])
+})
+
+test('tool_progress heartbeats repaint long-running top-level tools only', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({ toolId: 'bash-3', toolName: 'Bash', input: { command: 'make build' } }))
+  const early = normalizer.normalize({
+    type: 'tool_progress', tool_use_id: 'bash-3', tool_name: 'Bash', parent_tool_use_id: null, elapsed_time_seconds: 3,
+  } as unknown as SDKMessage)
+  assert.deepEqual(early, [])
+  const later = normalizer.normalize({
+    type: 'tool_progress', tool_use_id: 'bash-3', tool_name: 'Bash', parent_tool_use_id: null, elapsed_time_seconds: 42,
+  } as unknown as SDKMessage)
+  assert.equal(later.length, 1)
+  assert.equal(later[0].payload.label, 'Running command (42s)')
+  const subagent = normalizer.normalize({
+    type: 'tool_progress', tool_use_id: 'sub-tool-9', tool_name: 'Bash', parent_tool_use_id: 'agent-1', elapsed_time_seconds: 42,
+  } as unknown as SDKMessage)
+  assert.deepEqual(subagent, [])
+})
+
+test('setRunId restamps raw provenance for later turns', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const first = normalizer.normalize(assistantToolUse({ toolId: 'tool-a', toolName: 'Read', input: { file_path: '/a' } }))
+  assert.equal((first[0].raw as { inspector_run_id?: string }).inspector_run_id, 'run-1')
+  normalizer.setRunId('run-2')
+  const second = normalizer.normalize(assistantToolUse({ toolId: 'tool-b', toolName: 'Read', input: { file_path: '/b' } }))
+  assert.equal((second[0].raw as { inspector_run_id?: string }).inspector_run_id, 'run-2')
+})
