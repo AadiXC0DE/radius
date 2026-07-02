@@ -28,6 +28,12 @@ import {
 import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortcuts-provider'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkSample } from '@renderer/features/tabs/lib/benchmark-diagnostics'
+import {
+  applyTabSearchPopoverResponse,
+  buildTabSearchPopoverEntries,
+  loadTabSearchRecentlyClosedEntries,
+  prefetchTabSearchFavicons,
+} from '@renderer/features/tabs/lib/tab-search-menu'
 import { resolveProfileColor } from '@shared/profiles/palette'
 import { usesExpandedMacOSTitlebarSpacing } from '@shared/platform/macos-version'
 import { buildProfileFrameStyle } from '@renderer/features/profiles/lib/profile-frame-style'
@@ -365,6 +371,7 @@ function SidebarOverlayHotZoneInner() {
     activeCellId,
     setActiveTab,
     addTab,
+    restoreRecentlyClosedEntry,
     removeTab,
     reorderTab,
     splitTabWithTab,
@@ -744,7 +751,8 @@ function SidebarOverlayHotZoneInner() {
         const width = event.width
         const height = event.height
         void (async () => {
-          await Promise.all(tabs.map((tab) => ensureFaviconDataUri(tab.favicons[0])))
+          await prefetchTabSearchFavicons(tabs)
+          const recentlyClosedEntries = await loadTabSearchRecentlyClosedEntries()
           const result = await window.browserShell.showTabSearchPopover({
             promptId: generateSidebarOverlayTabSearchPromptId(),
             anchorRect: {
@@ -753,18 +761,15 @@ function SidebarOverlayHotZoneInner() {
               width,
               height,
             },
-            tabs: tabs.map((tab) => ({
-              tabId: tab.tabId,
-              title: getBrowserTabChromeTitle(tab),
-              url: tab.url || '',
-              faviconDataUri: getCachedFaviconDataUri(tab.favicons[0]) ?? null,
-              active: tab.tabId === activeTabId,
-            })),
+            tabs: buildTabSearchPopoverEntries(tabs, activeTabId),
+            recentlyClosedEntries,
             placement: 'left',
           })
-          if (result.action === 'select' && typeof result.tabId === 'number') {
-            await setActiveTab(result.tabId)
-          }
+          await applyTabSearchPopoverResponse(result, {
+            addTab,
+            restoreRecentlyClosedEntry,
+            selectTab: setActiveTab,
+          })
         })().catch((error) => {
           console.error('[browser-shell] sidebar overlay tab search failed', error)
         })
@@ -786,6 +791,7 @@ function SidebarOverlayHotZoneInner() {
     removeTab,
     reorderTab,
     returnTabTearOutToDockedReplica,
+    restoreRecentlyClosedEntry,
     setActiveTab,
     splitTabWithTab,
     tabSlots,

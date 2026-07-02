@@ -71,7 +71,7 @@ test('fullscreen chat terminal button lives in chrome beside the address bar', (
   const cellTopBarSource = readBrowserShellSource('src/renderer/features/shell/components/browser-cell-top-bar.tsx')
   const chatSurfaceSource = readBrowserShellSource('src/renderer/features/chat/components/chat-surface.tsx')
   const chatProjectTerminalDockSource = readBrowserShellSource('src/renderer/features/chat/hooks/use-chat-project-terminal-dock.ts')
-  const chatInternalPageBridgeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+  const chatCommandBridgeSource = readBrowserShellSource('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
   const shortcutProviderSource = readBrowserShellSource('src/renderer/lib/shortcuts/browser-shortcuts-provider.tsx')
   const newtabSource = readBrowserShellSource('src/renderer/internal-pages/newtab/NewTab.tsx')
 
@@ -84,13 +84,14 @@ test('fullscreen chat terminal button lives in chrome beside the address bar', (
   assert.match(cellTopBarSource, /const canToggleTerminal = Boolean\(tab && chatAddressBarDisplay\)/)
   assert.match(cellTopBarSource, /function postTerminalToggleToWebContents/)
   assert.match(cellTopBarSource, /cell\.webContents \?\? frame\.getWebContentsById\(tab\.tabId\)/)
-  assert.match(cellTopBarSource, /postTerminalToggleToWebContents\(targetWebContents\)/)
+  assert.match(cellTopBarSource, /postTerminalToggleToWebContents\(targetWebContents, options\)/)
   assert.match(cellTopBarSource, /browser-shell:newtab-terminal-toggle/)
-  assert.match(cellTopBarSource, /useBrowserShortcut\('terminal\.toggle', \(\) => \{[\s\S]*onToggleTerminal\(\)/)
+  assert.match(cellTopBarSource, /useBrowserShortcut\('terminal\.toggle', \(\) => \{[\s\S]*onToggleTerminal\(\{ focusIfOpen: true \}\)/)
   assert.match(cellTopBarSource, /browser-shell:project-terminal-toggle/)
   assert.match(cellTopBarSource, /browserTabId: tab\.tabId/)
+  assert.match(cellTopBarSource, /focusIfOpen/)
   assert.match(topBarSource, /<ExtensionActionToolbar/)
-  assert.match(topBarSource, /\{!isPagePopupChrome && showTerminalToggleButton \? \(/)
+  assert.match(topBarSource, /\{showTerminalToggleButton \? \(/)
   assert.match(topBarSource, /onClick=\{onToggleTerminal\}/)
   assert.match(topBarSource, /disabled=\{terminalToggleDisabled\}/)
   assert.match(topBarSource, /aria-label="Toggle terminal"/)
@@ -101,9 +102,9 @@ test('fullscreen chat terminal button lives in chrome beside the address bar', (
   assert.match(chatSurfaceSource, /projectLabel=\{chatContext\.identity\.projectLabel \?\? \(chatContext\.identity\.projectPath \? undefined : 'Home'\)\}/)
   assert.match(chatProjectTerminalDockSource, /browser-shell:project-terminal-toggle/)
   assert.match(chatProjectTerminalDockSource, /detail\?\.browserTabId !== activeBrowserTabId/)
-  assert.match(chatInternalPageBridgeSource, /browser-shell:newtab-terminal-toggle/)
-  assert.match(chatInternalPageBridgeSource, /postMessage\?\.\('chat:toggle-terminal'/)
-  assert.match(chatInternalPageBridgeSource, /postMessage\?\.\('newtab:toggle-terminal'/)
+  assert.doesNotMatch(chatProjectTerminalDockSource, /useBrowserShortcut\('terminal\.toggle'/)
+  assert.match(chatCommandBridgeSource, /browser-shell:newtab-terminal-toggle/)
+  assert.match(chatCommandBridgeSource, /newtab:toggle-terminal', payload/)
   assert.match(newtabSource, /newtab:toggle-terminal/)
   assert.match(newtabSource, /<ProjectTerminalDock[\s\S]*allowHomeDirectory/)
   assert.match(newtabSource, /const terminalProjectPath = projectAttachment\.projectPath \?\? null/)
@@ -132,10 +133,10 @@ test('fullscreen chat does not inherit the newtab bookmarks bar', () => {
   assert.match(cellTopBarSource, /const chatAddressBarDisplay = chatChromeState\.addressBarDisplay/)
   assert.match(cellTopBarSource, /const newtab = isNewtabUrl\(cell\.cellUrl\)/)
   assert.match(cellTopBarSource, /const showNewtabBookmarks = newtab && !chatChromeState\.hasMessageActivity/)
-  assert.match(cellTopBarSource, /useBookmarksBarItems\(showNewtabBookmarks \? cell\.webContents : null\)/)
+  assert.match(cellTopBarSource, /useBookmarksBarItems\(shouldShowBookmarkBar \? cell\.webContents : null\)/)
   assert.match(
     cellTopBarSource,
-    /const newtabBookmarkItems = showNewtabBookmarks \? newtabBookmarks\.items : undefined/,
+    /const bookmarkBarItems = shouldShowBookmarkBar \? bookmarksBar\.items : undefined/,
   )
   assert.doesNotMatch(cellTopBarSource, /parseChatPageUrl/)
   assert.doesNotMatch(cellTopBarSource, /conversationHasMessageActivity/)
@@ -510,7 +511,7 @@ test('browser-shell empty chat uses the shared desktop empty state', () => {
 
   assert.doesNotMatch(
     chatSurfaceSource,
-    /Ask the Inspector agent a question\. Conversations are saved locally to\s+this profile\./,
+    /Ask the Sol agent a question\. Conversations are saved locally to\s+this profile\./,
   )
   assert.doesNotMatch(chatSurfaceSource, /renderEmptyState=\{/)
   assert.doesNotMatch(chatSurfaceSource, /CapabilityPillsEmptyState/)

@@ -1,10 +1,11 @@
 export type {
-  DefaultChatAgent,
-  DefaultInferenceProvider,
   NativeSettingsAction,
   NativeSettingsActionResult,
   NativeSettingsChatAgentSnapshot,
   NativeSettingsChatAgentId,
+  NativeSettingsChatAdvancedSetupSnapshot,
+  NativeSettingsChatSetupLaneSnapshot,
+  NativeSettingsChatSetupStatus,
   NativeSettingsChatAgentLogo,
   NativeSettingsChatPaneSnapshot,
   NativeSettingsError,
@@ -30,6 +31,7 @@ export type {
   SettingsWindowShowOptions,
   ThemePreference,
   PreferredEditor,
+  BookmarkBarVisibilityPreference,
 } from './types'
 
 export {

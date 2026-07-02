@@ -22,6 +22,7 @@ import { browserShellSolTurnStore } from '../browser-shell-sol-turn-store'
 import { useBrowserShellChatHost } from '../browser-shell-chat-host'
 import {
   hydrateBrowserShellChatTurnJournal,
+  expandBrowserShellChatTurnHydration,
   subscribeHydratedBrowserShellActiveTurn,
 } from '../browser-shell-chat-turn-hydration'
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-state'
@@ -30,6 +31,12 @@ import {
   buildResubmitSendOptions,
 } from './use-browser-shell-chat-session.helpers'
 import { useBrowserShellSolTurnSnapshot } from './use-browser-shell-sol-turn-snapshot'
+
+// Hydrate only the most-recent N turns up front, comfortably above the
+// foreground render window (30) so the initial view is full and a couple
+// "show earlier" reveals work before a full re-hydrate is needed. Long
+// conversations no longer load every historical turn's events into memory.
+const INITIAL_HYDRATE_RECENT_TURNS = 60
 
 export type BrowserShellUseChatSessionReturn =
   Omit<UseChatSessionReturn<ChatMessage>, 'sendMessageWithPreflight'> & {
@@ -78,17 +85,18 @@ function mergeOptionsWithHostBody<T extends OptionsWithBody>(
     ...(options as T),
     body: {
       ...options?.body,
-      model: host.runtime.model,
-      provider: host.runtime.provider,
-      intelligenceLevel: host.runtime.intelligenceLevel,
-      speed: host.runtime.speed,
+      model: options?.body?.model ?? host.runtime.model,
+      provider: options?.body?.provider ?? host.runtime.provider,
+      credentialSource: options?.body?.credentialSource ?? host.runtime.credentialSource,
+      intelligenceLevel: options?.body?.intelligenceLevel ?? host.runtime.intelligenceLevel,
+      speed: options?.body?.speed ?? host.runtime.speed,
       browserUrl: host.browserUrl ?? options?.body?.browserUrl,
       currentBrowserTab: host.currentBrowserTab ?? options?.body?.currentBrowserTab,
       visibleBrowserTabs: host.visibleBrowserTabs?.length ? host.visibleBrowserTabs : options?.body?.visibleBrowserTabs,
       browserViewContext: host.browserViewContext ?? options?.body?.browserViewContext,
       openBrowserTabs: host.openBrowserTabs.length > 0 ? host.openBrowserTabs : options?.body?.openBrowserTabs,
       surfaceMode: host.surfaceMode ?? options?.body?.surfaceMode,
-      agentExecutionMode: host.runtime.agentExecutionMode,
+      agentExecutionMode: options?.body?.agentExecutionMode ?? host.runtime.agentExecutionMode,
     },
   } as T & { body: NonNullable<SendMessageOptions['body']> }
 }
@@ -204,6 +212,7 @@ function useBoundChatSession(
       shouldHydrate: () => !cancelled,
       scopeId,
       sessionId,
+      recentTurnLimit: INITIAL_HYDRATE_RECENT_TURNS,
     }).catch(() => {
       // Hydration is an optimization path; persisted chat messages still render.
     })
@@ -217,6 +226,16 @@ function useBoundChatSession(
     solTurnSnapshot.isStreaming,
     solTurnSnapshot.state.events.length,
   ])
+
+  const expandHydration = React.useCallback(() => {
+    void expandBrowserShellChatTurnHydration({
+      conversationId: chatContext.identity.conversationId,
+      scopeId,
+      sessionId,
+    }).catch(() => {
+      // Best-effort: the bounded recent-turns view still renders on failure.
+    })
+  }, [chatContext.identity.conversationId, scopeId, sessionId])
 
   React.useEffect(() => {
     return subscribeHydratedBrowserShellActiveTurn({ scopeId, sessionId }) ?? undefined
@@ -390,5 +409,6 @@ function useBoundChatSession(
     chatContext,
     steerMessage,
     resubmitMessage,
+    expandHydration,
   }
 }

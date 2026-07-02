@@ -25,6 +25,7 @@ export const CHAT_TURN_START_CHANNEL = 'browser-shell:chat.turn.start'
 export const CHAT_TURN_CONTINUE_CHANNEL = 'browser-shell:chat.turn.continue'
 export const CHAT_TURN_RESUME_CHANNEL = 'browser-shell:chat.turn.resume'
 export const CHAT_TURN_HYDRATE_CHANNEL = 'browser-shell:chat.turn.hydrate'
+export const CHAT_BLOB_GET_CHANNEL = 'browser-shell:chat.blob.get'
 export const CHAT_TURN_CANCEL_CHANNEL = 'browser-shell:chat.turn.cancel'
 export const CHAT_TURN_STEER_CHANNEL = 'browser-shell:chat.turn.steer'
 export const CHAT_TURN_SUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.subscribe'
@@ -36,7 +37,17 @@ export const chatTurnEventsChannel = (turnId: string): string =>
 export const chatTurnEndChannel = (turnId: string): string =>
   `browser-shell:chat.turn.end:${turnId}`
 
-export type BrowserShellRuntimeProvider = 'pi'
+export const PI_RUNTIME_PROVIDER_ID = 'pi' as const
+export const CODEX_BRIDGE_RUNTIME_PROVIDER_ID = 'codex-bridge' as const
+export const CLAUDE_CODE_RUNTIME_PROVIDER_ID = 'claude-code' as const
+export const CURSOR_RUNTIME_PROVIDER_ID = 'cursor' as const
+
+export type BrowserShellRuntimeProvider =
+  | typeof PI_RUNTIME_PROVIDER_ID
+  | typeof CODEX_BRIDGE_RUNTIME_PROVIDER_ID
+  | typeof CLAUDE_CODE_RUNTIME_PROVIDER_ID
+  | typeof CURSOR_RUNTIME_PROVIDER_ID
+  | (string & {})
 export type BrowserShellChatMode = 'agent' | 'plan'
 export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
 
@@ -82,6 +93,12 @@ export type BrowserShellSaveTextFileResponse =
 export interface BrowserShellRuntimeSelection {
   provider: BrowserShellRuntimeProvider
   model: string
+  /**
+   * Optional auth/config lane used by full harnesses. Codex currently uses its
+   * native config lane (`codex-config`) while the runtime provider remains
+   * `codex-bridge`.
+   */
+  credentialSource?: string
   intelligenceLevel: PiCodexIntelligenceLevel
   speed: PiCodexSpeed
   agentExecutionMode: 'project' | 'no-project-browsing'
@@ -95,6 +112,12 @@ export interface BrowserShellRuntimeSelection {
    * with conversations created before the dropdown shipped.
    */
   permissionMode?: BrowserShellPermissionMode
+  /**
+   * Monotonic conversation-local version for runtime selection changes.
+   * Host surfaces use this to distinguish a real selection refresh from
+   * unrelated context snapshots.
+   */
+  revision?: number
 }
 
 export interface BrowserShellChatIdentity {
@@ -221,6 +244,11 @@ export interface BrowserShellChatTurnActiveForConversationResponse {
 
 export interface BrowserShellChatTurnHydrateRequest {
   conversationId: string
+  /**
+   * When set, only the most-recent N turns are hydrated; earlier turns are
+   * fetched on demand. Omit to hydrate the whole conversation.
+   */
+  recentTurnLimit?: number
 }
 
 export interface BrowserShellChatTurnHydratedTurn {
@@ -239,6 +267,20 @@ export interface BrowserShellChatTurnHydratedTurn {
 export interface BrowserShellChatTurnHydrateResponse {
   ok: boolean
   turns: BrowserShellChatTurnHydratedTurn[]
+  /** Total turns that exist on disk (>= turns.length when hydration was capped). */
+  totalTurns?: number
+  error?: string
+}
+
+export interface BrowserShellChatBlobGetRequest {
+  refId: string
+}
+
+export interface BrowserShellChatBlobGetResponse {
+  ok: boolean
+  mimeType?: string
+  /** Base64-encoded image bytes when `ok`. */
+  base64?: string
   error?: string
 }
 

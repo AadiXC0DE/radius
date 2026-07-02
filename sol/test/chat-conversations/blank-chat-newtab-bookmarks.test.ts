@@ -38,7 +38,7 @@ test('blank chat newtabs stay idle until the user submits', () => {
   assert.match(chatPageSource, /sendDisabled: attachments\.hasPendingAttachments,/)
   assert.doesNotMatch(chatPageSource, /sendDisabled: attachments\.hasPendingAttachments \|\| !resolvedChatId/)
 
-  assert.match(topBarSource, /const newtabBookmarks = newtabBookmarkItems \?\? \[\]/)
-  assert.match(topBarSource, /const showNewtabBookmarksBar = !isPagePopupChrome && newtabBookmarks\.length > 0/)
-  assert.doesNotMatch(topBarSource, /typeof newtabBookmarkItems !== 'undefined'/)
+  assert.match(topBarSource, /const bookmarksBarItems = bookmarkBarItems \?\? \[\]/)
+  assert.match(topBarSource, /const showBookmarksBar = !isPagePopupChrome && bookmarksBarItems\.length > 0/)
+  assert.doesNotMatch(topBarSource, /typeof bookmarkBarItems !== 'undefined'/)
 })

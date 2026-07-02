@@ -15,6 +15,7 @@ import type {
   BrowserShellAgentCredentialSource,
   BrowserShellAgentCredentialType,
 } from '@shared/agent-auth/contracts'
+import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
 import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
 
 export type SettingsSectionId =
@@ -69,8 +70,70 @@ export type NativeSettingsFieldSnapshot = {
   actionPayload?: NativeSettingsAction
 }
 
-export type NativeSettingsChatAgentId = PiInferenceProviderId | PiCustomProviderRowId | 'anthropic-api-key'
+export type NativeSettingsChatAgentId = PiInferenceProviderId | PiCustomProviderRowId | 'anthropic-api-key' | (string & {})
 export type NativeSettingsChatAgentLogo = PiInferenceProviderLogo
+export type NativeSettingsChatSetupStatus = 'configured' | 'configuring' | 'missing'
+
+export type NativeSettingsChatDetailRowSnapshot = {
+  label: string
+  value: string
+}
+
+export type NativeSettingsChatSetupFieldSnapshot = {
+  id: string
+  type: 'secret' | 'text'
+  label?: string
+  placeholder?: string
+  saveButtonLabel?: string
+}
+
+export type NativeSettingsChatSetupLaneSnapshot = {
+  id: string
+  label: string
+  logo?: NativeSettingsChatAgentLogo
+  description?: string
+  detailRows?: NativeSettingsChatDetailRowSnapshot[]
+  formFields?: NativeSettingsChatSetupFieldSnapshot[]
+  formSubmitActionPayload?: {
+    type: 'submit-harness-settings'
+    provider: BrowserShellRuntimeProvider
+    harnessId: string
+    setupLaneId: string
+    values?: Record<string, string>
+  }
+  apiKeyEditable?: boolean
+  apiKeyPlaceholder?: string
+  apiKeySaveButtonLabel?: string
+  apiKeySaveActionPayload?:
+    | { type: 'save-agent-api-key'; agent: PiInferenceProviderId }
+    | {
+        type: 'submit-harness-settings'
+        provider: BrowserShellRuntimeProvider
+        harnessId: string
+        setupLaneId: string
+        values?: Record<string, string>
+      }
+  credentialSource?: BrowserShellAgentCredentialSource
+  credentialType?: BrowserShellAgentCredentialType
+  setupStatus?: NativeSettingsChatSetupStatus
+  /** @deprecated Use setupStatus. */
+  connectionStatus?: 'connected' | 'connecting' | 'disconnected'
+  menuActionLabel?: string
+  buttonLabel?: string
+  buttonAccessoryLabel?: string
+  buttonStyle?: 'primary' | 'secondary' | 'menu'
+  buttonEnabled?: boolean
+  actionPayload?: NativeSettingsAction
+  buttonAccessoryActionPayload?: NativeSettingsAction
+  disconnectActionPayload?: NativeSettingsAction
+}
+
+export type NativeSettingsChatAdvancedSetupSnapshot = {
+  label: string
+  description?: string
+  buttonLabel: string
+  actionPayload: NativeSettingsAction
+}
 
 export type NativeSettingsChatAgentSnapshot = {
   id: NativeSettingsChatAgentId
@@ -78,14 +141,22 @@ export type NativeSettingsChatAgentSnapshot = {
   logo: NativeSettingsChatAgentLogo
   description?: string
   overview?: string
+  runtimeLabel?: string
   models?: string[]
+  settingsItems?: string[]
+  capabilities?: string[]
+  setupLanes?: NativeSettingsChatSetupLaneSnapshot[]
+  advancedSetup?: NativeSettingsChatAdvancedSetupSnapshot
   setupItems?: string[]
   authKind?: PiInferenceProviderAuthKind
   credentialSource?: BrowserShellAgentCredentialSource
   credentialType?: BrowserShellAgentCredentialType
+  setupStatus?: NativeSettingsChatSetupStatus
+  /** @deprecated Use setupStatus. */
   connectionStatus?: 'connected' | 'connecting' | 'disconnected'
-  preferenceValue?: PiInferenceProviderId
-  defaultProvider?: boolean
+  /** @deprecated Use setupStatus. */
+  connected?: boolean
+  preferenceValue?: NativeSettingsChatAgentId
   menuActionLabel?: string
   secondaryActionLabel?: string
   buttonLabel?: string
@@ -99,7 +170,7 @@ export type NativeSettingsChatAgentSnapshot = {
 }
 
 export type NativeSettingsChatPopupOptionSnapshot = {
-  id: PiInferenceProviderId
+  id: NativeSettingsChatAgentId
   label: string
   logo: NativeSettingsChatAgentLogo
   selected?: boolean
@@ -254,15 +325,15 @@ export type NativeSettingsAction =
         | 'devToolsMode'
         | 'suppressNextjsOverlay'
         | 'enabledCursorModels'
-        | 'defaultChatAgent'
-        | 'defaultInferenceProvider'
         | 'preferredEditor'
         | 'addCoAuthorTrailer'
         | 'defaultCloneDirectory'
         | 'devServerPort'
         | 'agentCompletionSound'
         | 'shareChatTelemetry'
+        | 'hideReasoningEvents'
         | 'disableExtensionNewtabOverrides'
+        | 'bookmarkBarVisibility'
         | 'arrowKeysMoveElement'
         | 'tabLayout'
         | 'shareContentData'
@@ -272,6 +343,13 @@ export type NativeSettingsAction =
       type: 'update-content-blocking-preference'
       key: 'enabled' | 'blockAds' | 'blockTrackers' | 'blockCookieBanners'
       value: boolean
+    }
+  | {
+      // Hand-declared new-chat default model; persisted to ~/.sol/settings.toml
+      // (not the JSON preferences store) so the TOML stays the single source of
+      // truth for new-chat identity.
+      type: 'set-default-chat-model'
+      model: string
     }
   | {
       type: 'connect-agent'
@@ -284,6 +362,32 @@ export type NativeSettingsAction =
   | {
       type: 'disconnect-agent'
       agent: PiInferenceProviderId
+    }
+  | {
+      type: 'save-agent-api-key'
+      agent: PiInferenceProviderId
+      apiKey: string
+    }
+  | {
+      type: 'submit-harness-settings'
+      provider: BrowserShellRuntimeProvider
+      harnessId: string
+      setupLaneId: string
+      values?: Record<string, string>
+      apiKey?: string
+    }
+  | {
+      type: 'clear-harness-settings'
+      provider: BrowserShellRuntimeProvider
+      harnessId: string
+      setupLaneId: string
+    }
+  | {
+      type: 'execute-harness-settings-action'
+      provider: BrowserShellRuntimeProvider
+      harnessId: string
+      setupLaneId?: string
+      actionId: string
     }
   | {
       type: 'open-provider-config'
@@ -392,7 +496,6 @@ export type ThemePreference = 'light' | 'dark' | 'system'
 
 export type TabLayoutPreference = 'top-of-window' | 'sidebar'
 
-export type DefaultChatAgent = 'Pi'
-export type DefaultInferenceProvider = PiInferenceProviderId
+export type BookmarkBarVisibilityPreference = 'always' | 'newtab' | 'never'
 
 export type PreferredEditor = ProjectGitOpenFileExternalApp

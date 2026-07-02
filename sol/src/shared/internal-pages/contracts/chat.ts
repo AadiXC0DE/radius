@@ -17,7 +17,10 @@ import type {
   ProjectGitStatusResponse,
 } from '@shared/project-git/contracts'
 import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
-import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
+import type {
+  AgentHarnessModelCatalogsByProvider,
+  AgentHarnessRuntimeCatalogsByProvider,
+} from '@shared/agent-runtime/harness-model-catalog'
 import {
   NEWTAB_AUTH_COMPLETED_CHANNEL,
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
@@ -43,9 +46,14 @@ export interface NewtabGlobalSnapshot {
     workspaceId?: string
     sourceProjectPath?: string
   }>
-  defaultChatAgent: DefaultChatAgent
-  defaultInferenceProvider: DefaultInferenceProvider
+  /**
+   * Host-resolved seed for new-chat runtime selections: the user's last-used
+   * provider/model when still valid, otherwise the enabled catalog default.
+   */
+  defaultRuntimeSelection: BrowserShellRuntimeSelection
   piRuntimeModelOverrides?: Record<string, unknown>
+  agentHarnessRuntimeCatalogs?: AgentHarnessRuntimeCatalogsByProvider
+  agentHarnessModelCatalogs?: AgentHarnessModelCatalogsByProvider
 }
 
 export interface NewtabTabSnapshot {
@@ -183,6 +191,7 @@ export type ChatPageCommand =
       type: 'send'
       chatId: string
       clientMessageId?: string
+      runtime?: Partial<BrowserShellRuntimeSelection>
       text: string
       htmlContent?: string
       mentionContexts?: MentionContextDescriptor[]
@@ -196,6 +205,7 @@ export type ChatPageCommand =
       type: 'steer'
       chatId: string
       clientMessageId?: string
+      runtime?: Partial<BrowserShellRuntimeSelection>
       text: string
       htmlContent?: string
       mentionContexts?: MentionContextDescriptor[]
@@ -205,6 +215,7 @@ export type ChatPageCommand =
   | { type: 'cancel'; chatId: string }
   | { type: 'continue'; chatId: string }
   | { type: 'preview-tab'; tabId: number | null }
+  | { type: 'select-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'generate-title'; chatId: string; userMessage: string }
   | { type: 'set-draft'; chatId: string; value: string }
@@ -219,6 +230,10 @@ export type ChatPageCommand =
     }
   | { type: 'permission-reply'; payload: BrowserShellPermissionReplyPayload }
   | { type: 'open-settings'; section?: 'chat' | string }
+
+export interface TerminalTogglePayload {
+  focusIfOpen?: boolean
+}
 
 export const CHAT_PAGE = defineInternalPage({
   scheme: 'sol',
@@ -295,9 +310,9 @@ export const CHAT_PAGE = defineInternalPage({
       isDefault: boolean
       canPrompt: boolean
     }>(),
-    'chat:toggle-terminal': channel<Record<string, never>>(),
+    'chat:toggle-terminal': channel<TerminalTogglePayload>(),
     'newtab:focus-input': channel<Record<string, never>>(),
-    'newtab:toggle-terminal': channel<Record<string, never>>(),
+    'newtab:toggle-terminal': channel<TerminalTogglePayload>(),
     'terminal:focus': channel<Record<string, never>>(),
     'terminal:new-tab': channel<Record<string, never>>(),
     'terminal:close-tab': channel<Record<string, never>>(),

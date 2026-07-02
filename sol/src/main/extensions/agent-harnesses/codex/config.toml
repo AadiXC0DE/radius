@@ -1,0 +1,38 @@
+schemaVersion = 1
+id = "codex"
+label = "Codex"
+shortLabel = "Codex"
+logo = "codex"
+description = "Bundled Codex app-server harness"
+runtimeProvider = "codex-bridge"
+runtimeLabel = "Bundled Codex app-server"
+overview = "Sol launches the bundled Codex app-server with your Codex config and auth."
+defaultSetupLane = "codex-cli"
+advancedSetupLabel = "Codex config"
+advancedSetupFile = "config.toml"
+advancedSetupActionId = "codex.openConfig"
+advancedSetupActionLabel = "Open config.toml"
+models = ["GPT-5.5", "GPT-5.4", "GPT-5.4 mini"]
+settings = ["Codex config.toml", "Codex auth.json", "Plan / Agent mode"]
+capabilities = ["Browser tools", "File edits with Sol approvals", "Shell commands with Sol approvals", "Runtime workspace roots", "Native Codex input items"]
+
+[[setupLanes]]
+id = "codex-cli"
+label = "CLI"
+logo = "codex"
+description = "Use Codex CLI login and config.toml"
+credentialType = "ambient"
+primaryActionId = "codex.login"
+primaryActionLabel = "Run codex login"
+default = true
+
+[[setupLanes]]
+id = "codex-api-key"
+label = "API key"
+logo = "codex"
+description = "Save an OpenAI API key for Codex"
+credentialType = "api-key"
+fields = ["apiKey"]
+fieldApiKeyType = "secret"
+fieldApiKeyPlaceholder = "OpenAI API key"
+fieldApiKeySaveButtonLabel = "Save"

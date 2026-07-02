@@ -13,6 +13,7 @@ import ProfileSwitcherButton from '@renderer/features/profiles/components/profil
 import TabSearchButton from '@renderer/features/tabs/components/tab-search-button'
 import { BrowserUpdateButton } from '@renderer/features/updates/components/BrowserUpdateButton'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
+import type { BrowserShellRecentlyClosedEntryType } from '@shared/tabs/recently-closed'
 import {
   DEFAULT_SIDEBAR_WIDTH_PX,
   MAX_SIDEBAR_WIDTH_PX,
@@ -27,7 +28,11 @@ import {
 type TabsSidebarHeaderProps = {
   activeTabId: number | null
   collapsed: boolean
+  onAddTab: (url?: string) => void | Promise<unknown>
   onPopoverPreviewTab: (tabId: number | null) => void
+  onRestoreRecentlyClosedEntry: (
+    target: { id: string; type?: BrowserShellRecentlyClosedEntryType },
+  ) => void | Promise<unknown>
   onSelectTab: (tabId: number) => void | Promise<void>
   sidebarWidth: number
   tabs: BrowserTab[]
@@ -49,7 +54,9 @@ type TabsSidebarResizeHandleProps = {
 export function TabsSidebarHeader({
   activeTabId,
   collapsed,
+  onAddTab,
   onPopoverPreviewTab,
+  onRestoreRecentlyClosedEntry,
   onSelectTab,
   sidebarWidth,
   tabs,
@@ -100,6 +107,8 @@ export function TabsSidebarHeader({
           <TabSearchButton
             tabs={tabs}
             activeTabId={activeTabId}
+            onAddTab={onAddTab}
+            onRestoreRecentlyClosedEntry={onRestoreRecentlyClosedEntry}
             onSelectTab={onSelectTab}
             onPopoverPreviewTab={onPopoverPreviewTab}
             placement="left"

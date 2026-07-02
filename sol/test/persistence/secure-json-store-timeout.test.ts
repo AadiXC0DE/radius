@@ -204,3 +204,37 @@ test('secure JSON store save falls back to plaintext in dev when keychain encryp
     }
   })
 })
+
+test('secure JSON store uses SOL_USER_DATA_PATH when Electron runtime is unavailable', async () => {
+  const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-worker-'))
+  const previousUserDataPath = process.env.SOL_USER_DATA_PATH
+  process.env.SOL_USER_DATA_PATH = userDataPath
+
+  try {
+    const store = new SecureJsonStore<TestAuthStoreSchema>(
+      {
+        fileName: 'worker-auth.json',
+        validate: isTestAuthStoreSchema,
+      },
+      {
+        app: undefined,
+        safeStorage: undefined,
+      } as unknown as SecureJsonStoreRuntime,
+    )
+    const value: TestAuthStoreSchema = { pkce: null, session: null }
+    await store.save(value)
+
+    assert.equal(
+      await fs.readFile(join(userDataPath, 'worker-auth.json'), 'utf8'),
+      JSON.stringify(value),
+    )
+    assert.deepEqual(await store.load(), value)
+  } finally {
+    if (previousUserDataPath === undefined) {
+      delete process.env.SOL_USER_DATA_PATH
+    } else {
+      process.env.SOL_USER_DATA_PATH = previousUserDataPath
+    }
+    await fs.rm(userDataPath, { recursive: true, force: true })
+  }
+})

@@ -7,7 +7,6 @@ import {
   type SpeedOption,
 } from '../helpers/control-options'
 import type {
-  PiCodexIntelligenceOption,
   PiCodexSpeedOption,
 } from '@shared/pi/codex-runtime-settings'
 
@@ -18,13 +17,15 @@ interface NewtabModelMenuProps {
   otherModelOptions: readonly ModelOption[]
   fastModelOptions: readonly ModelOption[]
   intelligenceLevel: IntelligenceOption
-  intelligenceOptions: readonly PiCodexIntelligenceOption[]
+  // The runtime catalog levels are plain strings; select handlers clamp them
+  // back to the model's supported levels.
+  intelligenceOptions: readonly { id: string; label: string }[]
   showIntelligence: boolean
   speed: SpeedOption
   speedOptions: readonly PiCodexSpeedOption[]
   showSpeed: boolean
   onSelectModel: (value: ModelOption) => void
-  onSelectIntelligence: (value: IntelligenceOption) => void
+  onSelectIntelligence: (value: string) => void
   onSelectSpeed: (value: SpeedOption) => void
   focusRequest?: number
   children: React.ReactNode

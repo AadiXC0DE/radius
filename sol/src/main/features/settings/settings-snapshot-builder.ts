@@ -7,12 +7,16 @@ import {
   SETTINGS_SECTION_LABELS,
   normalizeSettingsSection,
   type NativeSettingsAction,
+  type NativeSettingsChatAdvancedSetupSnapshot,
   type NativeSettingsChatAgentSnapshot,
   type NativeSettingsChatPaneSnapshot,
+  type NativeSettingsChatSetupLaneSnapshot,
+  type NativeSettingsChatSetupStatus,
   type NativeSettingsInfoRowSnapshot,
   type NativeSettingsPaneSnapshot,
   type NativeSettingsSnapshot,
   type NativeSettingsToolbarItemSnapshot,
+  type BookmarkBarVisibilityPreference,
   type SettingsIconId,
   type SettingsSectionId,
   type SettingsWindowShowOptions,
@@ -25,7 +29,14 @@ import {
 
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { PROFILE_COLOR_PALETTE, resolveProfileColor } from '@shared/profiles/palette'
+import { getPiRuntimeModelOverrides } from '@main/lib/pi/pi-auth'
+import { PI_RUNTIME_PROVIDER_ID } from '@shared/chat/contracts'
+import { CLAUDE_CODE_PROVIDER_ID } from '@shared/claude-code/claude-code-runtime'
+import type {
+  AgentHarnessRuntimeCatalogsByProvider,
+} from '@shared/agent-runtime/harness-model-catalog'
 import { getNativeSettingsPreferences } from './settings-preferences-store'
+import { readSolDeclaredChatDefaults } from './sol-settings-toml'
 import { getNativeSettingsUpdatePhase } from './settings-ui-state'
 import { getNativeChatAgentConnectState } from './native-chat-agent-ui-state'
 import { getAgentAuthStatuses } from '@main/lib/agent-auth/agent-auth-service'
@@ -39,22 +50,32 @@ import {
   getBrowserShellUpdateState,
 } from '@main/lib/updates/update-controller'
 import {
-  PI_CUSTOM_PROVIDER_ROW,
+  getPiInferenceProviderDefinition,
   PI_AZURE_OPENAI_PROVIDER_ID,
   PI_INFERENCE_PROVIDERS,
   type PiInferenceProviderDefinition,
   type PiInferenceProviderId,
 } from '@shared/pi/inference-providers'
-import { getPiRuntimeModelsForProvider } from '@shared/pi/codex-models'
 import {
   getPiProviderCredentialAuthStatus,
-  getPiRuntimeModelOverrides,
   type PiProviderAuthStatus,
 } from '@main/lib/pi/pi-auth'
 import type {
   BrowserShellAgentCredentialSource,
   BrowserShellAgentCredentialType,
 } from '@shared/agent-auth/contracts'
+import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
+import {
+  parseAgentHarnessSettingsConfigSources,
+  type AgentHarnessSettingsAdvancedSetup,
+  type AgentHarnessSettingsSetupLane,
+  type AgentHarnessSettingsConfig,
+} from '@shared/agent-runtime/harness-settings-catalog.ts'
+import {
+  getRuntimeManagedAgentSettingsStatus,
+  listAgentHarnessSettingsConfigSources,
+  listRuntimeManagedAgentRuntimeCatalogs,
+} from '@main/lib/agent-runtime/extensions/service.ts'
 
 type ElectronContentBlockingPrefs = {
   enabled: boolean
@@ -282,26 +303,111 @@ function buildThemePreferenceMenuOptions(selectedPreference: ThemePreference) {
   }))
 }
 
+function getBookmarkBarVisibilityLabel(preference: BookmarkBarVisibilityPreference): string {
+  switch (preference) {
+    case 'always':
+      return 'Always'
+    case 'never':
+      return 'Never'
+    case 'newtab':
+    default:
+      return 'On New Tab Only'
+  }
+}
+
+function buildBookmarkBarVisibilityMenuOptions(selectedPreference: BookmarkBarVisibilityPreference) {
+  const options: Array<{ id: BookmarkBarVisibilityPreference; label: string; systemSymbol: string }> = [
+    { id: 'always', label: 'Always', systemSymbol: 'bookmark' },
+    { id: 'newtab', label: 'On New Tab Only', systemSymbol: 'plus.square' },
+    { id: 'never', label: 'Never', systemSymbol: 'bookmark.slash' },
+  ]
+  return options.map((option) => ({
+    id: option.id,
+    label: option.label,
+    systemSymbol: option.systemSymbol,
+    selected: option.id === selectedPreference,
+    actionPayload: {
+      type: 'update-preference' as const,
+      key: 'bookmarkBarVisibility' as const,
+      value: option.id,
+    },
+  }))
+}
+
+type DefaultChatModelMenu = {
+  value: string
+  menuOptions: NonNullable<NativeSettingsInfoRowSnapshot['menuOptions']>
+}
+
+/**
+ * Build the Advanced → Chat "Default model" dropdown from the same runtime
+ * catalogs the new-chat resolver validates against. Pi internal-runtime models
+ * and disabled entries are omitted (they aren't user-pickable for a new chat).
+ * Selecting an option writes `[chat] default_model` to ~/.sol/settings.toml via
+ * the `set-default-chat-model` action.
+ *
+ * The row reflects the *effective* new-chat model: the hand-declared default
+ * when it still exists in a catalog, otherwise the bundled default provider's
+ * catalog default — matching `resolveInitialRuntimeSelection` on the renderer.
+ */
+function buildDefaultChatModelMenu(
+  runtimeCatalogs: AgentHarnessRuntimeCatalogsByProvider,
+  declaredModelId: string | undefined,
+): DefaultChatModelMenu {
+  const catalogs = Object.values(runtimeCatalogs).filter(
+    (catalog): catalog is NonNullable<typeof catalog> =>
+      catalog != null && catalog.provider !== PI_RUNTIME_PROVIDER_ID && catalog.models.length > 0,
+  )
+
+  const declaredIsValid = Boolean(
+    declaredModelId
+    && catalogs.some((catalog) => catalog.models.some((model) => model.id === declaredModelId && !model.disabled)),
+  )
+  const effectiveModelId = declaredIsValid
+    ? declaredModelId
+    : runtimeCatalogs[CLAUDE_CODE_PROVIDER_ID]?.defaultModel
+
+  let value = 'System default'
+  const menuOptions = catalogs.flatMap((catalog) =>
+    catalog.models
+      .filter((model) => !model.disabled)
+      .map((model) => {
+        const selected = model.id === effectiveModelId
+        const label = `${catalog.shortLabel} · ${model.label}`
+        if (selected) value = label
+        return {
+          id: model.id,
+          label,
+          selected,
+          actionPayload: { type: 'set-default-chat-model' as const, model: model.id },
+        }
+      }),
+  )
+
+  return { value, menuOptions }
+}
+
 type ProviderAuthSnapshot = {
   connected: boolean
   credentialSource: BrowserShellAgentCredentialSource
   credentialType: BrowserShellAgentCredentialType
+  description?: string
+  providerLabel?: string
+  authLabel?: string
+  canClear?: boolean
 }
+type ProviderConfigTarget = NonNullable<AgentHarnessSettingsSetupLane['configTarget']>
 
 type NativeSettingsBuiltinChatAgentSnapshot = NativeSettingsChatAgentSnapshot & {
   id: NativeSettingsChatAgentSnapshot['id']
-  connected: boolean
-  preferenceValue: PiInferenceProviderId
+  preferenceValue: NativeSettingsChatAgentSnapshot['id']
 }
 
-const ANTHROPIC_PROVIDER_ID = 'anthropic' as PiInferenceProviderId
-const ANTHROPIC_API_KEY_ROW_ID = 'anthropic-api-key' as const
 const DISCONNECTED_PROVIDER_AUTH: ProviderAuthSnapshot = {
   connected: false,
   credentialSource: 'none',
   credentialType: 'none',
 }
-
 const SETTINGS_PROVIDER_BUTTON_DEBUG_ENV = 'SOL_DEBUG_SETTINGS_PROVIDER_BUTTONS'
 
 function settingsProviderButtonDebugEnabled(): boolean {
@@ -317,7 +423,7 @@ function debugLogNativeProviderButtons(rows: NativeSettingsBuiltinChatAgentSnaps
     return {
       id: row.id,
       label: row.label,
-      status: row.connectionStatus,
+      status: row.setupStatus ?? row.connectionStatus,
       credentialSource: row.credentialSource,
       credentialType: row.credentialType,
       buttonLabel: row.buttonLabel,
@@ -363,72 +469,215 @@ async function getProviderCredentialAuthSnapshot(
   }
 }
 
-function providerModelLabels(providerId: PiInferenceProviderId, fallback: readonly string[] = []): string[] {
-  try {
-    const configuredModels = getPiRuntimeModelOverrides()[providerId]
-    if (configuredModels && configuredModels.length > 0) {
-      return [...new Set(configuredModels.map((model) => model.label))]
-    }
+type HarnessLaneCredentialSetupSnapshots = Record<string, ProviderAuthSnapshot>
+type HarnessExtensionAuthSnapshots = Record<string, ProviderAuthSnapshot>
 
-    const models = [...getPiRuntimeModelsForProvider(providerId)]
-    if (providerId === 'anthropic') {
-      const anthropicPreviewRank = new Map([
-        ['claude-opus-4-8', 0],
-        ['claude-opus-4-7', 1],
-        ['claude-opus-4-6', 2],
-        ['claude-opus-4-5', 3],
-        ['claude-sonnet-4-6', 4],
-        ['claude-sonnet-4-5', 5],
-        ['claude-haiku-4-5', 6],
-      ])
-      models.sort((a, b) => (
-        (anthropicPreviewRank.get(a.modelId) ?? Number.MAX_SAFE_INTEGER) -
-        (anthropicPreviewRank.get(b.modelId) ?? Number.MAX_SAFE_INTEGER)
-      ))
-    }
-    const labels = [...new Set(models.map((model) => model.label))]
-    if (labels.length > 0) {
-      return labels
-    }
-  } catch {
-    // Keep settings resilient when a dev checkout has not installed Pi yet.
-  }
-
-  return [...fallback]
+function credentialTypeForSetupLane(
+  lane: AgentHarnessSettingsSetupLane,
+  provider?: PiInferenceProviderDefinition,
+): BrowserShellAgentCredentialType {
+  if (lane.credentialType) return lane.credentialType
+  if (provider?.authKind === 'oauth') return 'oauth'
+  if (provider?.authKind === 'api-key') return 'api-key'
+  if (provider?.authKind === 'ambient') return 'ambient'
+  return 'none'
 }
 
-function providerSetupItems(provider: PiInferenceProviderDefinition): string[] {
-  const items: string[] = []
-  if (provider.envVars?.length) {
-    items.push(`Environment: ${provider.envVars.join(' or ')}`)
-  }
-  if (provider.requiredEnvVars?.length) {
-    items.push(`Also requires: ${provider.requiredEnvVars.join(', ')}`)
-  }
-  if (provider.requiredAnyEnvVars?.length) {
-    items.push(`Requires one of: ${provider.requiredAnyEnvVars.join(', ')}`)
-  }
-  if (provider.authJsonKey) {
-    items.push(`auth.json key: ${provider.authJsonKey}`)
-  }
-  return items
+function credentialAuthKey(
+  providerId: PiInferenceProviderId,
+  credentialType: BrowserShellAgentCredentialType,
+): string {
+  return `${providerId}:${credentialType}`
 }
 
-function providerPrimaryAction(
+async function getHarnessSetupLaneCredentialSnapshots(
+  configs: readonly AgentHarnessSettingsConfig[],
+): Promise<HarnessLaneCredentialSetupSnapshots> {
+  const entries = new Map<string, {
+    providerId: PiInferenceProviderId
+    credentialType: Extract<BrowserShellAgentCredentialType, 'api-key' | 'oauth'>
+  }>()
+  for (const config of configs) {
+    for (const lane of config.setupLanes) {
+      if (!lane.piProvider) continue
+      const provider = getPiInferenceProviderDefinition(lane.piProvider)
+      const credentialType = credentialTypeForSetupLane(lane, provider)
+      if (credentialType !== 'api-key' && credentialType !== 'oauth') continue
+      entries.set(credentialAuthKey(lane.piProvider, credentialType), {
+        providerId: lane.piProvider,
+        credentialType,
+      })
+    }
+  }
+
+  const snapshots: HarnessLaneCredentialSetupSnapshots = {}
+  await Promise.all([...entries.entries()].map(async ([key, entry]) => {
+    snapshots[key] = await getProviderCredentialAuthSnapshot(entry.providerId, entry.credentialType)
+  }))
+  return snapshots
+}
+
+function harnessExtensionAuthKey(
+  provider: BrowserShellRuntimeProvider,
+  laneId: string,
+): string {
+  return `${provider}:${laneId}`
+}
+
+function isHarnessSettingsFormLane(
+  config: AgentHarnessSettingsConfig,
+  lane: AgentHarnessSettingsSetupLane,
+): config is AgentHarnessSettingsConfig & { runtimeProvider: BrowserShellRuntimeProvider } {
+  return Boolean(config.runtimeProvider && lane.fields?.length && !lane.piProvider)
+}
+
+function isHarnessExtensionSettingsLane(
+  config: AgentHarnessSettingsConfig,
+  lane: AgentHarnessSettingsSetupLane,
+): config is AgentHarnessSettingsConfig & { runtimeProvider: BrowserShellRuntimeProvider } {
+  return Boolean(
+    config.runtimeProvider &&
+    !lane.piProvider &&
+    (
+      lane.fields?.length ||
+      lane.primaryActionId ||
+      lane.secondaryActionId ||
+      lane.clearActionId ||
+      (lane.credentialType && lane.credentialType !== 'none')
+    ),
+  )
+}
+
+async function getHarnessExtensionAuthSnapshots(
+  configs: readonly AgentHarnessSettingsConfig[],
+): Promise<HarnessExtensionAuthSnapshots> {
+  const entries = configs.flatMap((config) =>
+    config.setupLanes.flatMap((lane) =>
+      isHarnessExtensionSettingsLane(config, lane)
+        ? [{ provider: config.runtimeProvider, lane }]
+        : []
+    )
+  )
+
+  const snapshots: HarnessExtensionAuthSnapshots = {}
+  await Promise.all(entries.map(async ({ provider, lane }) => {
+    const key = harnessExtensionAuthKey(provider, lane.id)
+    try {
+      const status = await getRuntimeManagedAgentSettingsStatus(provider, { setupLaneId: lane.id })
+      snapshots[key] = status
+        ? {
+          connected: status.connected,
+          credentialSource: status.credentialSource,
+          credentialType: status.credentialType,
+          ...(status.description ? { description: status.description } : {}),
+          ...(status.providerLabel ? { providerLabel: status.providerLabel } : {}),
+          ...(status.authLabel ? { authLabel: status.authLabel } : {}),
+          ...(status.canClear !== undefined ? { canClear: status.canClear } : {}),
+        }
+        : {
+          ...DISCONNECTED_PROVIDER_AUTH,
+          credentialType: lane.credentialType ?? 'none',
+          ...(lane.description ? { description: lane.description } : {}),
+        }
+    } catch (error) {
+      snapshots[key] = {
+        ...DISCONNECTED_PROVIDER_AUTH,
+        credentialType: lane.credentialType ?? 'none',
+        description: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }))
+  return snapshots
+}
+
+function authForHarnessSetupLane(
+  config: AgentHarnessSettingsConfig,
+  lane: AgentHarnessSettingsSetupLane,
+  providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>,
+  credentialAuth: HarnessLaneCredentialSetupSnapshots,
+  harnessAuth: HarnessExtensionAuthSnapshots,
+): ProviderAuthSnapshot {
+  if (isHarnessExtensionSettingsLane(config, lane)) {
+    return harnessAuth[harnessExtensionAuthKey(config.runtimeProvider, lane.id)]
+      ?? {
+        ...DISCONNECTED_PROVIDER_AUTH,
+        credentialType: lane.credentialType ?? 'none',
+        ...(lane.description ? { description: lane.description } : {}),
+      }
+  }
+  if (!lane.piProvider) return DISCONNECTED_PROVIDER_AUTH
+  const provider = getPiInferenceProviderDefinition(lane.piProvider)
+  const credentialType = credentialTypeForSetupLane(lane, provider)
+  if (credentialType === 'api-key' || credentialType === 'oauth') {
+    return credentialAuth[credentialAuthKey(lane.piProvider, credentialType)]
+      ?? authForCredentialType(providerAuth[lane.piProvider] ?? DISCONNECTED_PROVIDER_AUTH, credentialType)
+  }
+  return providerAuth[lane.piProvider] ?? DISCONNECTED_PROVIDER_AUTH
+}
+
+function configLabelForTarget(target: AgentHarnessSettingsSetupLane['configTarget']): string {
+  if (target === 'models-file') return 'Open models.json'
+  if (target === 'agent-directory') return 'Open Harnesses'
+  return 'Open Auth File'
+}
+
+function configActionForTarget(
+  target: NonNullable<AgentHarnessSettingsSetupLane['configTarget']>,
+  agent?: PiInferenceProviderId,
+): NativeSettingsAction {
+  return {
+    type: 'open-provider-config',
+    target,
+    ...(agent ? { agent } : {}),
+  }
+}
+
+function configTargetForSetupLane(
+  lane: AgentHarnessSettingsSetupLane,
   provider: PiInferenceProviderDefinition & { id: PiInferenceProviderId },
   auth: ProviderAuthSnapshot,
+): ProviderConfigTarget {
+  if (lane.configTarget) {
+    return lane.configTarget
+  }
+  if (auth.credentialSource === 'models-json') return 'models-file'
+  return provider.id === PI_AZURE_OPENAI_PROVIDER_ID ? 'models-file' : 'auth-file'
+}
+
+function setupLanePrimaryAction(
+  config: AgentHarnessSettingsConfig,
+  lane: AgentHarnessSettingsSetupLane,
+  auth: ProviderAuthSnapshot,
 ): NativeSettingsAction {
-  if (provider.authKind === 'oauth') {
-    if (!auth.connected) return { type: 'connect-agent', agent: provider.id }
-    if (auth.credentialSource === 'auth-file') return { type: 'disconnect-agent', agent: provider.id }
+  if (isHarnessSettingsFormLane(config, lane)) {
+    return { type: 'noop', reason: `${config.label} auth is edited inline.` }
+  }
+  if (!lane.piProvider) {
+    if (config.runtimeProvider && lane.primaryActionId) {
+      return {
+        type: 'execute-harness-settings-action',
+        provider: config.runtimeProvider,
+        harnessId: config.id,
+        setupLaneId: lane.id,
+        actionId: lane.primaryActionId,
+      }
+    }
     return {
       type: 'open-provider-config',
-      target: auth.credentialSource === 'models-json' ? 'models-file' : 'auth-file',
-      agent: provider.id,
+      target: lane.configTarget ?? 'agent-directory',
     }
   }
+  const provider = getPiInferenceProviderDefinition(lane.piProvider) as PiInferenceProviderDefinition & {
+    id: PiInferenceProviderId
+  }
+  const credentialType = credentialTypeForSetupLane(lane, provider)
 
-  if (provider.authKind === 'ambient') {
+  if (credentialType === 'oauth') {
+    if (!auth.connected) return { type: 'connect-agent', agent: provider.id }
+    if (auth.credentialSource === 'auth-file') return { type: 'disconnect-agent', agent: provider.id }
+  }
+
+  if (provider.authKind === 'ambient' && !lane.configTarget) {
     if (provider.id === 'google-vertex') {
       return { type: 'open-provider-config', target: 'auth-file', agent: provider.id }
     }
@@ -437,32 +686,46 @@ function providerPrimaryAction(
 
   return {
     type: 'open-provider-config',
-    target: provider.id === PI_AZURE_OPENAI_PROVIDER_ID ? 'models-file' : 'auth-file',
+    target: configTargetForSetupLane(lane, provider, auth),
     agent: provider.id,
   }
 }
 
-function providerSecondaryAction(
-  provider: PiInferenceProviderDefinition & { id: PiInferenceProviderId },
-): Pick<NativeSettingsChatAgentSnapshot, 'secondaryActionLabel' | 'secondaryActionPayload'> {
-  if (provider.id === 'google-vertex') {
-    return {
-      secondaryActionLabel: 'Use Google ADC',
-      secondaryActionPayload: { type: 'open-provider-setup', agent: provider.id },
-    }
-  }
-  return {}
-}
-
-function providerPrimaryButton(
-  provider: PiInferenceProviderDefinition & { id: PiInferenceProviderId },
+function setupLanePrimaryButton(
+  config: AgentHarnessSettingsConfig,
+  lane: AgentHarnessSettingsSetupLane,
   auth: ProviderAuthSnapshot,
   connectState: ReturnType<typeof getNativeChatAgentConnectState>,
 ): Pick<
-  NativeSettingsChatAgentSnapshot,
+  NativeSettingsChatSetupLaneSnapshot,
   'buttonLabel' | 'buttonAccessoryLabel' | 'buttonStyle' | 'buttonEnabled' | 'menuActionLabel' | 'buttonAccessoryActionPayload'
 > {
-  if (connectState === 'running') {
+  if (isHarnessSettingsFormLane(config, lane)) {
+    return {
+      buttonLabel: auth.connected ? 'Configured' : 'Configure',
+      buttonStyle: 'secondary',
+      buttonEnabled: false,
+      menuActionLabel: auth.connected ? 'Configured' : 'Configure',
+    }
+  }
+  if (!lane.piProvider && config.runtimeProvider) {
+    const actionLabel = lane.primaryActionId
+      ? lane.primaryActionLabel ?? 'Configure'
+      : configLabelForTarget(lane.configTarget ?? 'agent-directory')
+    return {
+      buttonLabel: actionLabel,
+      buttonStyle: 'secondary',
+      buttonEnabled: true,
+      menuActionLabel: actionLabel,
+    }
+  }
+
+  const provider = lane.piProvider
+    ? getPiInferenceProviderDefinition(lane.piProvider) as PiInferenceProviderDefinition & { id: PiInferenceProviderId }
+    : null
+  const credentialType = credentialTypeForSetupLane(lane, provider ?? undefined)
+
+  if (provider && credentialType === 'oauth' && connectState === 'running') {
     return {
       buttonLabel: 'Opening...',
       buttonAccessoryLabel: 'Cancel',
@@ -472,7 +735,7 @@ function providerPrimaryButton(
       buttonAccessoryActionPayload: { type: 'cancel-agent', agent: provider.id },
     }
   }
-  if (connectState === 'success' && !auth.connected) {
+  if (provider && credentialType === 'oauth' && connectState === 'success' && !auth.connected) {
     return {
       buttonLabel: 'Connected',
       buttonStyle: 'secondary',
@@ -481,14 +744,15 @@ function providerPrimaryButton(
     }
   }
 
-  if (provider.authKind === 'oauth') {
+  if (provider && credentialType === 'oauth') {
     if (auth.connected || connectState === 'success') {
       if (auth.credentialSource !== 'auth-file') {
+        const configLabel = configLabelForTarget(configTargetForSetupLane(lane, provider, auth))
         return {
-          buttonLabel: auth.credentialSource === 'models-json' ? 'Open models.json' : 'Open Auth File',
+          buttonLabel: configLabel,
           buttonStyle: 'secondary',
           buttonEnabled: true,
-          menuActionLabel: auth.credentialSource === 'models-json' ? 'Open models.json' : 'Open Auth File',
+          menuActionLabel: configLabel,
         }
       }
       return {
@@ -506,7 +770,7 @@ function providerPrimaryButton(
     }
   }
 
-  if (provider.authKind === 'ambient') {
+  if (provider?.authKind === 'ambient' && !lane.configTarget) {
     if (provider.id === 'google-vertex') {
       const configLabel = auth.connected && auth.credentialSource === 'auth-file'
         ? 'Open Auth File'
@@ -529,9 +793,10 @@ function providerPrimaryButton(
     }
   }
 
-  const configLabel = provider.id === PI_AZURE_OPENAI_PROVIDER_ID
-    ? 'Open models.json'
-    : 'Open Auth File'
+  const configTarget = provider
+    ? configTargetForSetupLane(lane, provider, auth)
+    : 'agent-directory'
+  const configLabel = configLabelForTarget(configTarget)
   return {
     buttonLabel: auth.connected ? configLabel : 'Configure',
     buttonStyle: 'secondary',
@@ -540,173 +805,246 @@ function providerPrimaryButton(
   }
 }
 
-function buildNativeChatPane(options: {
-  defaultInferenceProvider: PiInferenceProviderId
-  providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>
-  anthropicCredentialAuth?: {
-    oauth: ProviderAuthSnapshot
-    apiKey: ProviderAuthSnapshot
-  }
-}): NativeSettingsChatPaneSnapshot {
-  function buildProviderAgent(
-    provider: PiInferenceProviderDefinition & { id: PiInferenceProviderId },
-    auth: ProviderAuthSnapshot,
-    connectState: ReturnType<typeof getNativeChatAgentConnectState>,
-    overrides: Partial<NativeSettingsBuiltinChatAgentSnapshot> = {},
-  ): NativeSettingsBuiltinChatAgentSnapshot {
-    const connected = auth.connected || connectState === 'success'
-    const primaryButton = providerPrimaryButton(provider, auth, connectState)
-    const disconnectAction: NativeSettingsAction | undefined =
-      connected && auth.credentialSource === 'auth-file'
-        ? { type: 'disconnect-agent', agent: provider.id }
-        : undefined
-
+function setupLaneApiKeyEditor(
+  config: AgentHarnessSettingsConfig,
+  lane: AgentHarnessSettingsSetupLane,
+  provider: (PiInferenceProviderDefinition & { id: PiInferenceProviderId }) | null,
+  credentialType: BrowserShellAgentCredentialType,
+  auth: ProviderAuthSnapshot,
+): Pick<
+  NativeSettingsChatSetupLaneSnapshot,
+  'formFields' | 'formSubmitActionPayload' | 'apiKeyEditable' | 'apiKeyPlaceholder' | 'apiKeySaveButtonLabel' | 'apiKeySaveActionPayload'
+> {
+  if (isHarnessSettingsFormLane(config, lane) && credentialType === 'api-key') {
+    const apiKeyField = lane.fields?.find((field) => field.id === 'apiKey')
+      ?? lane.fields?.find((field) => field.type === 'secret')
     return {
-      id: provider.id,
-      label: provider.label,
-      logo: provider.logo,
-      description: provider.description,
-      overview: provider.overview,
-      models: providerModelLabels(provider.id, provider.modelHighlights),
-      setupItems: providerSetupItems(provider),
-      authKind: provider.authKind,
-      credentialSource: auth.credentialSource,
-      credentialType: auth.credentialType,
-      connectionStatus:
-        connected
-          ? 'connected'
-          : connectState === 'running'
-            ? 'connecting'
-            : 'disconnected',
-      connected,
-      preferenceValue: provider.id,
-      defaultProvider: provider.id === options.defaultInferenceProvider,
-      actionPayload: providerPrimaryAction(provider, auth),
-      disconnectActionPayload: disconnectAction,
-      ...providerSecondaryAction(provider),
-      ...primaryButton,
-      ...overrides,
+      formFields: lane.fields?.map((field) => ({
+        id: field.id,
+        type: field.type,
+        ...(field.label ? { label: field.label } : {}),
+        ...(field.placeholder ? { placeholder: field.placeholder } : {}),
+        ...(field.saveButtonLabel ? { saveButtonLabel: field.saveButtonLabel } : {}),
+      })),
+      formSubmitActionPayload: {
+        type: 'submit-harness-settings',
+        provider: config.runtimeProvider,
+        harnessId: config.id,
+        setupLaneId: lane.id,
+      },
+      apiKeyEditable: true,
+      apiKeyPlaceholder: apiKeyField?.placeholder ?? `${config.label} API key`,
+      apiKeySaveButtonLabel: apiKeyField?.saveButtonLabel ?? 'Save',
+      apiKeySaveActionPayload: {
+        type: 'submit-harness-settings',
+        provider: config.runtimeProvider,
+        harnessId: config.id,
+        setupLaneId: lane.id,
+      },
     }
   }
+  if (!provider || credentialType !== 'api-key') return {}
+  if (configTargetForSetupLane(lane, provider, auth) !== 'auth-file') return {}
+  return {
+    apiKeyEditable: true,
+    apiKeyPlaceholder: provider.label,
+    apiKeySaveButtonLabel: 'Save',
+    apiKeySaveActionPayload: { type: 'save-agent-api-key', agent: provider.id },
+  }
+}
 
-  const allProviders: NativeSettingsBuiltinChatAgentSnapshot[] = PI_INFERENCE_PROVIDERS.flatMap((provider) => {
-    const auth = options.providerAuth[provider.id] ?? DISCONNECTED_PROVIDER_AUTH
-    const connectState = getNativeChatAgentConnectState(provider.id)
+function authLabelForSetupLane(auth: ProviderAuthSnapshot): string {
+  if (auth.authLabel) return auth.authLabel
+  if (auth.credentialType === 'api-key') return 'API key'
+  if (auth.credentialType === 'oauth') return 'ChatGPT'
+  if (auth.credentialType === 'ambient') return 'Needs login'
+  return 'Not configured'
+}
 
-    if (provider.id !== ANTHROPIC_PROVIDER_ID) {
-      return [buildProviderAgent(provider, auth, connectState)]
+function setupLaneDetailRows(
+  config: AgentHarnessSettingsConfig,
+  lane: AgentHarnessSettingsSetupLane,
+  auth: ProviderAuthSnapshot,
+): NativeSettingsChatSetupLaneSnapshot['detailRows'] {
+  if (!isHarnessExtensionSettingsLane(config, lane)) return undefined
+  return [
+    { label: 'Provider', value: auth.providerLabel ?? 'Not configured' },
+    { label: 'Auth', value: authLabelForSetupLane(auth) },
+  ]
+}
+
+function setupLaneDisconnectAction(
+  config: AgentHarnessSettingsConfig,
+  lane: AgentHarnessSettingsSetupLane,
+  auth: ProviderAuthSnapshot,
+): NativeSettingsAction | undefined {
+  if (isHarnessExtensionSettingsLane(config, lane) && auth.connected && auth.canClear) {
+    return {
+      type: 'clear-harness-settings',
+      provider: config.runtimeProvider,
+      harnessId: config.id,
+      setupLaneId: lane.id,
     }
+  }
+  if (!lane.piProvider) return undefined
+  const provider = getPiInferenceProviderDefinition(lane.piProvider)
+  const credentialType = credentialTypeForSetupLane(lane, provider)
+  if (credentialType !== 'oauth' || !auth.connected || auth.credentialSource !== 'auth-file') return undefined
+  return { type: 'disconnect-agent', agent: lane.piProvider }
+}
 
-    const subscriptionAuth = options.anthropicCredentialAuth?.oauth ?? authForCredentialType(auth, 'oauth')
-    const apiKeyAuth = options.anthropicCredentialAuth?.apiKey ?? authForCredentialType(auth, 'api-key')
-    const apiKeyProvider = {
-      ...provider,
-      label: 'Anthropic API key',
-      shortLabel: 'Anthropic',
-      logo: 'anthropic' as const,
-      category: 'api-key' as const,
-      authKind: 'api-key' as const,
-      description: 'Anthropic API key',
-      overview: 'Bring your own Anthropic API key for direct access to Claude models.',
-      connectedMessage: 'Anthropic API key configured.',
-      authJsonKey: undefined,
-      envVars: ['ANTHROPIC_API_KEY'],
+function setupLaneStatus(
+  auth: ProviderAuthSnapshot,
+  connectState: ReturnType<typeof getNativeChatAgentConnectState>,
+): NativeSettingsChatSetupStatus {
+  if (auth.connected || connectState === 'success') return 'configured'
+  if (connectState === 'running') return 'configuring'
+  return 'missing'
+}
+
+function setupConnectionStatus(
+  setupStatus: NativeSettingsChatSetupStatus,
+): NonNullable<NativeSettingsChatSetupLaneSnapshot['connectionStatus']> {
+  if (setupStatus === 'configured') return 'connected'
+  if (setupStatus === 'configuring') return 'connecting'
+  return 'disconnected'
+}
+
+function buildNativeSetupLaneSnapshot(
+  config: AgentHarnessSettingsConfig,
+  lane: AgentHarnessSettingsSetupLane,
+  providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>,
+  credentialAuth: HarnessLaneCredentialSetupSnapshots,
+  harnessAuth: HarnessExtensionAuthSnapshots,
+): NativeSettingsChatSetupLaneSnapshot {
+  const provider = lane.piProvider
+    ? getPiInferenceProviderDefinition(lane.piProvider) as PiInferenceProviderDefinition & { id: PiInferenceProviderId }
+    : null
+  const auth = authForHarnessSetupLane(config, lane, providerAuth, credentialAuth, harnessAuth)
+  const connectState = lane.piProvider
+    ? getNativeChatAgentConnectState(lane.piProvider)
+    : 'idle'
+  const credentialType = isHarnessExtensionSettingsLane(config, lane)
+    ? lane.credentialType ?? auth.credentialType
+    : credentialTypeForSetupLane(lane, provider ?? undefined)
+  const apiKeyEditor = setupLaneApiKeyEditor(config, lane, provider, credentialType, auth)
+  const primaryButton = setupLanePrimaryButton(config, lane, auth, connectState)
+  const detailRows = setupLaneDetailRows(config, lane, auth)
+  const status = setupLaneStatus(auth, connectState)
+  return {
+    id: lane.id,
+    label: lane.label,
+    logo: lane.logo ?? provider?.logo,
+    description: auth.description ?? lane.description ?? provider?.description,
+    ...(detailRows ? { detailRows } : {}),
+    credentialSource: auth.credentialSource,
+    credentialType,
+    setupStatus: status,
+    connectionStatus: setupConnectionStatus(status),
+    actionPayload: setupLanePrimaryAction(config, lane, auth),
+    disconnectActionPayload: setupLaneDisconnectAction(config, lane, auth),
+    ...apiKeyEditor,
+    ...(apiKeyEditor.apiKeyEditable ? {} : primaryButton),
+  }
+}
+
+function buildNativeAdvancedSetupSnapshot(
+  config: AgentHarnessSettingsConfig,
+  setup: AgentHarnessSettingsAdvancedSetup | undefined,
+): NativeSettingsChatAdvancedSetupSnapshot | undefined {
+  if (!setup) return undefined
+  const actionPayload: NativeSettingsAction = setup.actionId && config.runtimeProvider
+    ? {
+      type: 'execute-harness-settings-action',
+      provider: config.runtimeProvider,
+      harnessId: config.id,
+      actionId: setup.actionId,
     }
-    const anthropicIsDefault = options.defaultInferenceProvider === ANTHROPIC_PROVIDER_ID
-    const anthropicDefaultUsesApiKey = anthropicIsDefault && auth.credentialType === 'api-key'
-    const apiKeyConfigLabel = apiKeyAuth.connected && apiKeyAuth.credentialSource === 'models-json'
-      ? 'Open models.json'
-      : 'Configure'
+    : configActionForTarget(setup.configTarget ?? 'agent-directory', setup.piProvider)
+  return {
+    label: setup.label,
+    ...(setup.description ? { description: setup.description } : {}),
+    buttonLabel: setup.actionLabel ?? `Open ${setup.file}`,
+    actionPayload,
+  }
+}
 
-    return [
-      buildProviderAgent(provider, subscriptionAuth, connectState, {
-        label: 'Claude subscription',
-        logo: 'claude',
-        description: 'Claude subscription',
-        defaultProvider: anthropicIsDefault && !anthropicDefaultUsesApiKey,
-      }),
-      buildProviderAgent(apiKeyProvider, apiKeyAuth, 'idle', {
-        id: ANTHROPIC_API_KEY_ROW_ID,
-        preferenceValue: ANTHROPIC_PROVIDER_ID,
-        defaultProvider: anthropicDefaultUsesApiKey,
-        setupItems: ['models.json provider: anthropic', 'Environment: ANTHROPIC_API_KEY'],
-        buttonLabel: apiKeyConfigLabel,
-        menuActionLabel: apiKeyConfigLabel,
-        actionPayload: {
-          type: 'open-provider-config',
-          target: 'models-file',
-          agent: ANTHROPIC_PROVIDER_ID,
-        },
-      }),
-    ]
+function defaultSetupLaneForHarness(
+  config: AgentHarnessSettingsConfig,
+  laneSnapshots: readonly NativeSettingsChatSetupLaneSnapshot[],
+): NativeSettingsChatSetupLaneSnapshot | undefined {
+  return laneSnapshots.find((lane) => lane.id === config.defaultSetupLane)
+    ?? laneSnapshots.find((lane) => config.setupLanes.find((setupLane) => setupLane.id === lane.id)?.default)
+    ?? laneSnapshots[0]
+}
+
+function harnessSetupStatus(
+  laneSnapshots: readonly NativeSettingsChatSetupLaneSnapshot[],
+): NativeSettingsChatSetupStatus {
+  if (laneSnapshots.some((lane) => lane.setupStatus === 'configured')) return 'configured'
+  if (laneSnapshots.some((lane) => lane.setupStatus === 'configuring')) return 'configuring'
+  return 'missing'
+}
+
+function buildNativeChatPane(options: {
+  harnessSettingsConfigs: readonly AgentHarnessSettingsConfig[]
+  providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>
+  credentialAuth: HarnessLaneCredentialSetupSnapshots
+  harnessAuth: HarnessExtensionAuthSnapshots
+}): NativeSettingsChatPaneSnapshot {
+  const harnessRows = options.harnessSettingsConfigs.map((config): NativeSettingsBuiltinChatAgentSnapshot => {
+    const setupLanes = config.setupLanes.map((lane) => (
+      buildNativeSetupLaneSnapshot(config, lane, options.providerAuth, options.credentialAuth, options.harnessAuth)
+    ))
+    const defaultLane = defaultSetupLaneForHarness(config, setupLanes)
+    const status = harnessSetupStatus(setupLanes)
+    const advancedSetup = buildNativeAdvancedSetupSnapshot(config, config.advancedSetup)
+    return {
+      id: config.id,
+      label: config.label,
+      logo: config.logo,
+      description: config.description ?? config.runtimeLabel,
+      ...(config.overview ? { overview: config.overview } : {}),
+      runtimeLabel: config.runtimeLabel,
+      models: [...config.models],
+      settingsItems: [...config.settings],
+      capabilities: [...config.capabilities],
+      setupLanes,
+      ...(advancedSetup ? { advancedSetup } : {}),
+      credentialSource: defaultLane?.credentialSource ?? 'none',
+      credentialType: defaultLane?.credentialType ?? 'none',
+      setupStatus: status,
+      connectionStatus: setupConnectionStatus(status),
+      preferenceValue: config.id,
+      menuActionLabel: defaultLane?.menuActionLabel,
+      buttonLabel: defaultLane?.buttonLabel,
+      buttonAccessoryLabel: defaultLane?.buttonAccessoryLabel,
+      buttonStyle: defaultLane?.buttonStyle,
+      buttonEnabled: defaultLane?.buttonEnabled,
+      actionPayload: defaultLane?.actionPayload ?? { type: 'noop', reason: `No setup lane for ${config.id}` },
+      buttonAccessoryActionPayload: defaultLane?.buttonAccessoryActionPayload,
+      disconnectActionPayload: defaultLane?.disconnectActionPayload,
+    }
   })
 
-  const selectedProvider = PI_INFERENCE_PROVIDERS.find((provider) => provider.id === options.defaultInferenceProvider)
-    ?? PI_INFERENCE_PROVIDERS[0]
+  const selectedHarness = harnessRows[0]
 
-  debugLogNativeProviderButtons(allProviders)
+  debugLogNativeProviderButtons(harnessRows)
 
   return {
-    defaultHeaderLabel: 'Inference Provider',
-    connectHeaderLabel: 'Inference Providers',
-    placeholder: selectedProvider?.label ?? 'Select provider',
-    popupEnabled: allProviders.length > 0,
-    defaultAgentOptions: PI_INFERENCE_PROVIDERS.map((agent) => ({
+    defaultHeaderLabel: 'Agent Harness',
+    connectHeaderLabel: 'Agent Harnesses',
+    placeholder: selectedHarness?.label ?? 'Select harness',
+    popupEnabled: harnessRows.length > 1,
+    defaultAgentOptions: harnessRows.map((agent, index) => ({
       id: agent.id,
       label: agent.label,
       logo: agent.logo,
-      selected: selectedProvider?.id === agent.id,
-      actionPayload: {
-        type: 'update-preference',
-        key: 'defaultInferenceProvider',
-        value: agent.id,
-      },
+      // Presentational only — harness selection is per-chat, not a preference.
+      selected: index === 0,
+      actionPayload: { type: 'noop', reason: 'Harness selection is controlled by the chat runtime.' },
     })),
-    agentRows: [
-      ...allProviders.map((agent) => ({
-        id: agent.id,
-        label: agent.label,
-        logo: agent.logo,
-        description: agent.description,
-        overview: agent.overview,
-        models: agent.models,
-        setupItems: agent.setupItems,
-        authKind: agent.authKind,
-        credentialSource: agent.credentialSource,
-        credentialType: agent.credentialType,
-        connectionStatus: agent.connectionStatus,
-        preferenceValue: agent.preferenceValue,
-        defaultProvider: agent.defaultProvider,
-        menuActionLabel: agent.menuActionLabel,
-        secondaryActionLabel: agent.secondaryActionLabel,
-        buttonLabel: agent.buttonLabel,
-        buttonStyle: agent.buttonStyle,
-        buttonEnabled: agent.buttonEnabled,
-        actionPayload: agent.actionPayload,
-        secondaryActionPayload: agent.secondaryActionPayload,
-        disconnectActionPayload: agent.disconnectActionPayload,
-      })),
-      {
-        id: PI_CUSTOM_PROVIDER_ROW.id,
-        label: PI_CUSTOM_PROVIDER_ROW.label,
-        logo: PI_CUSTOM_PROVIDER_ROW.logo,
-        description: PI_CUSTOM_PROVIDER_ROW.description,
-        overview: PI_CUSTOM_PROVIDER_ROW.overview,
-        models: [...PI_CUSTOM_PROVIDER_ROW.modelHighlights],
-        setupItems: ['models.json providers', 'Pi extensions with registerProvider()', 'Local servers and private gateways'],
-        authKind: PI_CUSTOM_PROVIDER_ROW.authKind,
-        credentialSource: 'models-json',
-        connectionStatus: 'disconnected',
-        menuActionLabel: 'Open models.json',
-        buttonLabel: 'Open models.json',
-        buttonStyle: 'secondary',
-        buttonEnabled: true,
-        actionPayload: {
-          type: 'open-provider-config',
-          target: 'models-file',
-        },
-      },
-    ],
+    agentRows: harnessRows,
   }
 }
 
@@ -772,6 +1110,12 @@ export async function buildNativeSettingsSnapshot(
   const selectedPaneId = normalizeSettingsSection(options?.section)
   const appVersion = typeof app?.getVersion === 'function' ? app.getVersion() : '0.0.0'
   const preferences = getNativeSettingsPreferences()
+  const defaultChatModelMenu = buildDefaultChatModelMenu(
+    listRuntimeManagedAgentRuntimeCatalogs({
+      preferences: { ...preferences, piRuntimeModelOverrides: getPiRuntimeModelOverrides() },
+    }),
+    readSolDeclaredChatDefaults()?.model,
+  )
   const effectiveUpdateChannel = getBrowserShellUpdateState().requestedChannel
   const contentBlockingPrefs = getContentBlockingPrefsForSettings(options)
   const updatePhase = getNativeSettingsUpdatePhase()
@@ -790,10 +1134,11 @@ export async function buildNativeSettingsSnapshot(
       credentialType: agentAuthStatuses[provider.id]?.credentialType ?? 'none',
     }]),
   ) as Record<PiInferenceProviderId, ProviderAuthSnapshot>
-  const anthropicCredentialAuth = {
-    oauth: await getProviderCredentialAuthSnapshot(ANTHROPIC_PROVIDER_ID, 'oauth'),
-    apiKey: await getProviderCredentialAuthSnapshot(ANTHROPIC_PROVIDER_ID, 'api-key'),
-  }
+  const agentHarnessSettingsConfigs = parseAgentHarnessSettingsConfigSources(
+    listAgentHarnessSettingsConfigSources(),
+  )
+  const harnessCredentialAuth = await getHarnessSetupLaneCredentialSnapshots(agentHarnessSettingsConfigs)
+  const harnessExtensionAuth = await getHarnessExtensionAuthSnapshots(agentHarnessSettingsConfigs)
 
   const nativePanesBySection = new Map(
     NATIVE_PANE_DEFINITIONS.map((pane) => [pane.sectionId, pane])
@@ -878,9 +1223,10 @@ export async function buildNativeSettingsSnapshot(
           toolbarLabel: pane.toolbarLabel,
           toolbarIcon: pane.toolbarIcon,
           chat: buildNativeChatPane({
-            defaultInferenceProvider: preferences.defaultInferenceProvider,
+            harnessSettingsConfigs: agentHarnessSettingsConfigs,
             providerAuth,
-            anthropicCredentialAuth,
+            credentialAuth: harnessCredentialAuth,
+            harnessAuth: harnessExtensionAuth,
           }),
           rows: [],
         }
@@ -916,6 +1262,12 @@ export async function buildNativeSettingsSnapshot(
               },
             ],
           },
+          rows: [
+            infoRow('bookmark-bar-visibility', 'Show Bookmarks Bar', {
+              value: getBookmarkBarVisibilityLabel(preferences.bookmarkBarVisibility),
+              menuOptions: buildBookmarkBarVisibilityMenuOptions(preferences.bookmarkBarVisibility),
+            }),
+          ],
         }
         break
 
@@ -1112,6 +1464,20 @@ export async function buildNativeSettingsSnapshot(
               },
             }),
             sectionHeader('advanced-chat-header', 'Chat'),
+            infoRow('default-chat-model', 'Default model', {
+              description: 'Model new agent chats start with. Saved to ~/.sol/settings.toml.',
+              value: defaultChatModelMenu.value,
+              menuOptions: defaultChatModelMenu.menuOptions,
+            }),
+            infoRow('hide-reasoning-events', 'Hide reasoning events', {
+              description: 'Hide intermediate reasoning events from agent chats.',
+              checkboxValue: preferences.hideReasoningEvents,
+              actionPayload: {
+                type: 'update-preference',
+                key: 'hideReasoningEvents',
+                value: !preferences.hideReasoningEvents,
+              },
+            }),
             infoRow('add-co-author-trailer', 'Sol Browser commit attribution', {
               description: 'Add Sol Browser as a co-author when the agent creates Git commits.',
               checkboxValue: preferences.addCoAuthorTrailer,

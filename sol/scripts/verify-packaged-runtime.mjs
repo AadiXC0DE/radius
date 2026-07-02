@@ -245,6 +245,20 @@ function assertPackagedSolCoreExtension(resourcesPath) {
   }
 }
 
+function assertPackagedCodexBridgeRuntime(resourcesPath, arch) {
+  const codexTriple = arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin'
+  const codexPath = path.join(resourcesPath, 'codex', `darwin-${arch}`, 'vendor', codexTriple, 'bin', 'codex')
+  const stat = assertFile(codexPath, 'bundled Codex app-server binary', 1024)
+  if ((stat.mode & 0o111) === 0) {
+    fail(`bundled Codex app-server binary is not executable at ${codexPath}`)
+  }
+  assertFile(
+    path.join(resourcesPath, 'codex', `darwin-${arch}`, 'vendor', codexTriple, 'codex-path', 'rg'),
+    'bundled Codex ripgrep helper',
+    1024,
+  )
+}
+
 function alignAsarPickleInt(value) {
   return value + ((4 - (value % 4)) % 4)
 }
@@ -401,6 +415,7 @@ function verifyPackagedRuntime({ appPathOrDirectory, arch: requestedArch, skipEx
 
   assertPackagedSharpRuntime(resourcesPath, arch)
   assertPackagedSolCoreExtension(resourcesPath)
+  assertPackagedCodexBridgeRuntime(resourcesPath, arch)
   assertPackagedTccBuildEnv(resourcesPath)
   runSharpRequireSmoke({ appPath, executablePath, arch, skipExecute })
   console.log(`Verified packaged Sol native runtime: ${path.relative(projectRoot, appPath)} (${arch})`)
@@ -488,6 +503,14 @@ function makeFixture(root, arch) {
     mkdirSync(path.dirname(filePath), { recursive: true })
     writeFileSync(filePath, 'fake Sol Core extension file')
   }
+
+  const codexTriple = arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin'
+  const codexPath = path.join(resourcesPath, 'codex', `darwin-${arch}`, 'vendor', codexTriple, 'bin', 'codex')
+  mkdirSync(path.dirname(codexPath), { recursive: true })
+  writeFileSync(codexPath, '#!/bin/sh\n'.repeat(200), { mode: 0o755 })
+  const codexRipgrepPath = path.join(resourcesPath, 'codex', `darwin-${arch}`, 'vendor', codexTriple, 'codex-path', 'rg')
+  mkdirSync(path.dirname(codexRipgrepPath), { recursive: true })
+  writeFileSync(codexRipgrepPath, '#!/bin/sh\n'.repeat(200), { mode: 0o755 })
 
   console.log(appPath)
 }

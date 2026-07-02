@@ -11,11 +11,13 @@ import { createMacNativeSettingsBridge } from './native-settings-bridge'
 import { MacNativeSettingsPresenter } from './settings-presenter'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
+import { writeSolDeclaredChatDefaults } from './sol-settings-toml'
 import { setNativeChatAgentConnectState } from './native-chat-agent-ui-state'
 import {
   cancelAgentAuth,
   connectAgentAuth,
   disconnectAgentAuth,
+  emitAgentAuthChanged,
   type AgentAuthConnectOptions,
 } from '@main/lib/agent-auth/agent-auth-service'
 import {
@@ -24,12 +26,12 @@ import {
 } from '@main/lib/workos-auth'
 import {
   ensurePiAuthFile,
-  ensurePiAgentDir,
   ensurePiModelsConfigFile,
   ensurePiProviderAuthConfig,
   ensurePiProviderModelsConfig,
   getPiAuthPath,
   getPiModelsPath,
+  savePiProviderApiKey,
 } from '@main/lib/pi/pi-auth'
 import {
   getPiInferenceProviderDefinition,
@@ -39,12 +41,19 @@ import {
   checkForBrowserShellUpdatesManually,
   setBrowserShellUpdateChannel,
 } from '@main/lib/updates/update-controller'
+import type { AgentHarnessRuntimeProviderModelCatalog } from '@shared/agent-runtime/harness-model-catalog'
 import {
   resetAllKeybindings,
   resetKeybinding,
   setKeybindingConflictPolicy,
   setKeybindingOverride,
 } from '@main/lib/keybindings/keybindings-store'
+import {
+  clearRuntimeManagedAgentSettings,
+  ensureAgentHarnessUserExtensionRoot,
+  executeRuntimeManagedAgentSettingsAction,
+  submitRuntimeManagedAgentSettings,
+} from '@main/lib/agent-runtime/extensions/service.ts'
 import { setNativeSettingsUpdatePhase } from './settings-ui-state'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
@@ -251,7 +260,7 @@ function getMacPresenter(): SettingsWindowPresenter {
 
 function isPiConfigFile(filePath: string): boolean {
   const fileName = basename(filePath)
-  return fileName === 'auth.json' || fileName === 'models.json'
+  return fileName === 'auth.json' || fileName === 'models.json' || fileName === 'config.toml'
 }
 
 function schedulePiConfigRefresh(): void {
@@ -271,7 +280,10 @@ function startPiConfigRefreshWatcher(): void {
     return
   }
 
-  piConfigWatcher = chokidar.watch([getPiAuthPath(), getPiModelsPath()], {
+  piConfigWatcher = chokidar.watch([
+    getPiAuthPath(),
+    getPiModelsPath(),
+  ], {
     awaitWriteFinish: {
       pollInterval: 50,
       stabilityThreshold: PI_CONFIG_REFRESH_DEBOUNCE_MS,
@@ -358,6 +370,7 @@ function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): b
     case 'disconnect-workos-auth':
     case 'connect-agent':
     case 'open-provider-config':
+    case 'execute-harness-settings-action':
     case 'open-profile-window':
     case 'open-profile-url':
     case 'import-chrome-profile':
@@ -365,6 +378,40 @@ function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): b
     default:
       return true
   }
+}
+
+function redactNativeSettingsActionForLog(action: NativeSettingsAction): NativeSettingsAction {
+  if (
+    action.type !== 'save-agent-api-key' &&
+    action.type !== 'submit-harness-settings'
+  ) {
+    return action
+  }
+  return {
+    ...action,
+    ...(action.apiKey ? { apiKey: '[redacted]' } : {}),
+    ...(action.values ? { values: Object.fromEntries(Object.keys(action.values).map((key) => [key, '[redacted]'])) } : {}),
+  }
+}
+
+function cacheHarnessModelCatalog(
+  catalog: AgentHarnessRuntimeProviderModelCatalog | undefined,
+): void {
+  if (!catalog) return
+  updateNativeSettingsPreferences({
+    agentHarnessModelCatalogs: {
+      ...getNativeSettingsPreferences().agentHarnessModelCatalogs,
+      [catalog.provider]: catalog,
+    },
+  })
+  broadcastSettingsPreferences()
+}
+
+function clearCachedHarnessModelCatalog(provider: string): void {
+  const catalogs = { ...getNativeSettingsPreferences().agentHarnessModelCatalogs }
+  delete catalogs[provider]
+  updateNativeSettingsPreferences({ agentHarnessModelCatalogs: catalogs })
+  broadcastSettingsPreferences()
 }
 
 async function runQuietSettingsUpdate(action: () => Promise<unknown>): Promise<void> {
@@ -396,7 +443,10 @@ async function runQuietSettingsUpdate(action: () => Promise<unknown>): Promise<v
 }
 
 async function handleMacNativeActionFailure(action: NativeSettingsAction, error: unknown): Promise<void> {
-  console.error('[settings-router] Native settings action failed', { action, error })
+  console.error('[settings-router] Native settings action failed', {
+    action: redactNativeSettingsActionForLog(action),
+    error,
+  })
 
   const focusedWindow = BrowserWindow.getFocusedWindow()
   await dialog.showMessageBox(focusedWindow ?? undefined, {
@@ -527,7 +577,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
           ? action.agent
             ? await ensurePiProviderAuthConfig(action.agent)
             : await ensurePiAuthFile()
-          : await ensurePiAgentDir()
+          : ensureAgentHarnessUserExtensionRoot()
       const openError = await shell.openPath(targetPath)
       if (openError) {
         throw new Error(openError)
@@ -537,6 +587,15 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     case 'update-content-blocking-preference':
       setContentBlockingPreference(action.key, action.value)
       reloadActiveTabsForContentBlockingProfile()
+      scheduleMacPresenterRefresh()
+      return
+    case 'set-default-chat-model':
+      // Writes ~/.sol/settings.toml [chat] default_model. The file watcher
+      // fans the change back through the settings payload; broadcast now so
+      // open surfaces and this native pane update without waiting on the
+      // watcher's debounce.
+      writeSolDeclaredChatDefaults({ model: action.model })
+      broadcastSettingsPreferences()
       scheduleMacPresenterRefresh()
       return
     case 'update-preference':
@@ -580,6 +639,40 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
         .finally(() => {
           scheduleMacPresenterRefresh()
         })
+      return
+    }
+    case 'save-agent-api-key': {
+      await savePiProviderApiKey(parsePiInferenceProviderId(action.agent), action.apiKey)
+      scheduleMacPresenterRefresh()
+      return
+    }
+    case 'submit-harness-settings': {
+      const result = await submitRuntimeManagedAgentSettings(action.provider, {
+        setupLaneId: action.setupLaneId,
+        values: action.values ?? (action.apiKey ? { apiKey: action.apiKey } : {}),
+      })
+      if (result) cacheHarnessModelCatalog(result.modelCatalog)
+      emitAgentAuthChanged()
+      scheduleMacPresenterRefresh()
+      return
+    }
+    case 'clear-harness-settings': {
+      await clearRuntimeManagedAgentSettings(action.provider, {
+        setupLaneId: action.setupLaneId,
+      })
+      clearCachedHarnessModelCatalog(action.provider)
+      emitAgentAuthChanged()
+      scheduleMacPresenterRefresh()
+      return
+    }
+    case 'execute-harness-settings-action': {
+      const result = await executeRuntimeManagedAgentSettingsAction(action.provider, {
+        setupLaneId: action.setupLaneId,
+        actionId: action.actionId,
+      })
+      if (result) cacheHarnessModelCatalog(result.modelCatalog)
+      emitAgentAuthChanged()
+      scheduleMacPresenterRefresh()
       return
     }
     case 'connect-github': {

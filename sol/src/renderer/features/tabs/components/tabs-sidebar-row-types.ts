@@ -18,6 +18,7 @@ import type { TabHoverCardPreviewItem } from '@shared/tab-hover-card/contracts'
 export type SidebarStyle = CSSProperties & Record<`--${string}`, string | number | undefined>
 
 export type TabsSidebarRenderRow = SidebarLayoutSnapshot<TabSlotEntry>['rows'][number]
+export type TabsSidebarSectionHeaderRowItem = Extract<TabsSidebarRenderRow, { kind: 'section-header' }>
 export type TabsSidebarGroupEmptyRowItem = Extract<TabsSidebarRenderRow, { kind: 'group-empty' }>
 export type TabsSidebarGroupHeaderRowItem = Extract<TabsSidebarRenderRow, { kind: 'group-header' }>
 export type TabsSidebarGroupSpacerRowItem = Extract<TabsSidebarRenderRow, { kind: 'group-spacer' }>

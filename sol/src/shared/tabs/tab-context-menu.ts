@@ -3,6 +3,7 @@ import type { BrowserShellRecentlyClosedEntryType } from './recently-closed'
 export const TAB_CONTEXT_MENU_SHOW_CHANNEL = 'browser-shell:tab-context-menu:show'
 
 export type TabContextMenuAction =
+  | 'new-tab'
   | 'new-tab-to-right'
   | 'reload-tab'
   | 'duplicate-tab'
@@ -13,6 +14,9 @@ export type TabContextMenuAction =
   | 'stop-media-capture'
   | 'move-tab-left'
   | 'move-tab-right'
+  | 'add-left-split'
+  | 'add-right-split'
+  | 'separate-tab-from-split'
   | 'pin-tab'
   | 'unpin-tab'
   | 'close-tab'
@@ -40,6 +44,8 @@ export type TabContextMenuAction =
   | 'delete-group'
   | 'create-worktree'
   | 'delete-worktree'
+  | 'toggle-section-collapsed'
+  | 'close-project-section'
 
 export type TabContextMenuGroupOption = {
   id: string
@@ -58,6 +64,7 @@ export type TabContextMenuShowRequest = {
   canPinTab?: boolean
   canMoveTabLeft?: boolean
   canMoveTabRight?: boolean
+  canSeparateTabFromSplit?: boolean
   canReopenClosedEntry?: boolean
   recentlyClosedEntryType?: BrowserShellRecentlyClosedEntryType
   canCloseTabsOutsideGroup?: boolean
@@ -80,6 +87,10 @@ export type TabContextMenuShowRequest = {
   canCreateWorktree?: boolean
   canDeleteWorktree?: boolean
   canUngroupTab?: boolean
+  sectionId?: string
+  sectionCollapsed?: boolean
+  sectionTitle?: string | null
+  canCloseProjectSection?: boolean
   finderTargetPath?: string | null
   screenX: number
   screenY: number

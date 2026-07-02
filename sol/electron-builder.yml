@@ -65,7 +65,17 @@ extraResources:
     filter:
       - 'read/templates/**'
       - 'write/templates/**'
+  - from: resources/codex
+    to: codex
+    filter:
+      - '**/*'
+  - from: resources/claude-code
+    to: claude-code
+    filter:
+      - '**/*'
 asarUnpack:
+  - 'node_modules/@cursor/sdk/**'
+  - 'node_modules/@cursor/sdk-*/**'
   - 'node_modules/@earendil-works/pi-coding-agent/**'
   - 'node_modules/@earendil-works/pi-agent-core/**'
   - 'node_modules/@earendil-works/pi-ai/**'

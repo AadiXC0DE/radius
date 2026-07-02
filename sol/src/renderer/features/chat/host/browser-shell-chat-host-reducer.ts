@@ -19,6 +19,7 @@ import type {
   BrowserShellRuntimeProvider,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
+import { PI_RUNTIME_PROVIDER_ID } from '@shared/chat/contracts'
 import type {
   PiCodexIntelligenceLevel,
   PiCodexSpeed,
@@ -37,6 +38,10 @@ export interface ChatHostReducerDeps {
   defaultModelForProvider: (provider: BrowserShellRuntimeProvider) => string
   defaultIntelligenceLevel: PiCodexIntelligenceLevel
   defaultSpeed: PiCodexSpeed
+  credentialSourceForRuntimeModel: (
+    provider: BrowserShellRuntimeProvider,
+    model?: string | null,
+  ) => string | undefined
   normalizeIntelligenceLevel: (level?: string | null, model?: string | null) => PiCodexIntelligenceLevel
   normalizeSpeed: (speed?: string | null, model?: string | null) => PiCodexSpeed
 }
@@ -144,7 +149,8 @@ export function chatHostReducer(
     case 'setRuntimeSelection': {
       const current = state.runtimeByConversationId[action.conversationId] ?? {}
       const provider = deps.normalizeRuntimeProvider(action.patch.provider ?? current.provider)
-      const model = action.patch.model ?? current.model
+      const providerChanged = Boolean(current.provider) && provider !== current.provider
+      const model = action.patch.model ?? (providerChanged ? deps.defaultModelForProvider(provider) : current.model)
       const modelForNormalization = model ?? deps.defaultModelForProvider(provider)
       const intelligenceLevel = deps.normalizeIntelligenceLevel(
         action.patch.intelligenceLevel ?? current.intelligenceLevel ?? deps.defaultIntelligenceLevel,
@@ -156,19 +162,30 @@ export function chatHostReducer(
       )
       const requestedChatMode = action.patch.chatMode ?? current.chatMode
       const chatMode = normalizeBrowserShellChatMode(requestedChatMode, provider)
+      const catalogCredentialSource = deps.credentialSourceForRuntimeModel(provider, modelForNormalization)
+      const credentialSource = provider === PI_RUNTIME_PROVIDER_ID
+        ? undefined
+        : catalogCredentialSource
+          ?? action.patch.credentialSource
+          ?? (providerChanged ? undefined : current.credentialSource)
+      const revision = (typeof current.revision === 'number' ? current.revision : 0) + 1
+      const merged: Partial<BrowserShellRuntimeSelection> = {
+        ...current,
+        ...action.patch,
+        provider,
+        ...(model ? { model } : {}),
+        ...(credentialSource ? { credentialSource } : { credentialSource: undefined }),
+        intelligenceLevel,
+        speed,
+        chatMode,
+        revision,
+      }
       return {
         ...state,
+        runtimeSelectionRevision: (state.runtimeSelectionRevision ?? 0) + 1,
         runtimeByConversationId: {
           ...state.runtimeByConversationId,
-          [action.conversationId]: {
-            ...current,
-            ...action.patch,
-            provider,
-            ...(model ? { model } : {}),
-            intelligenceLevel,
-            speed,
-            chatMode,
-          },
+          [action.conversationId]: merged,
         },
       }
     }

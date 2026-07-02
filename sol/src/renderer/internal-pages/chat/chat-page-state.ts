@@ -1,4 +1,5 @@
 import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
+import type { ChatInputModelSelection } from '@inspector/chat-ui'
 import { createInternalPageStateStore } from '../shared/page-state-store'
 
 export interface PersistedQueuedComposerMessage {
@@ -6,6 +7,7 @@ export interface PersistedQueuedComposerMessage {
   text: string
   inputText: string
   html: string
+  modelSelection?: ChatInputModelSelection
   mentionContexts: MentionContextDescriptor[]
   imageAttachments: ChatAttachment[]
 }
@@ -71,6 +73,22 @@ function readQueuedMessages(value: unknown): PersistedQueuedComposerMessage[] {
         text: readString(item.text) || inputText,
         inputText,
         html: readString(item.html),
+        ...(isRecord(item.modelSelection)
+          ? {
+              modelSelection: {
+                model: readString(item.modelSelection.model),
+                ...(readString(item.modelSelection.provider)
+                  ? { provider: readString(item.modelSelection.provider) }
+                  : {}),
+                ...(readString(item.modelSelection.credentialSource)
+                  ? { credentialSource: readString(item.modelSelection.credentialSource) }
+                  : {}),
+                ...(readString(item.modelSelection.groupId)
+                  ? { groupId: readString(item.modelSelection.groupId) }
+                  : {}),
+              },
+            }
+          : {}),
         mentionContexts: readMentionContexts(item.mentionContexts),
         imageAttachments: readAttachments(item.imageAttachments),
       }

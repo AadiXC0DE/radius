@@ -60,11 +60,13 @@ export function extractRuntimeFromPayload(
   if (!candidate || typeof candidate !== 'object') return undefined
   const provider = (candidate as { provider?: unknown }).provider
   const model = (candidate as { model?: unknown }).model
+  const credentialSource = (candidate as { credentialSource?: unknown }).credentialSource
   const intelligenceLevel = (candidate as { intelligenceLevel?: unknown }).intelligenceLevel
   const speed = (candidate as { speed?: unknown }).speed
   const permissionMode = (candidate as { permissionMode?: unknown }).permissionMode
   const chatMode = (candidate as { chatMode?: unknown }).chatMode
   if (typeof provider !== 'string' || typeof model !== 'string') return undefined
+  if (credentialSource !== undefined && typeof credentialSource !== 'string') return undefined
   if (intelligenceLevel !== undefined && typeof intelligenceLevel !== 'string') return undefined
   if (speed !== undefined && typeof speed !== 'string') return undefined
   if (permissionMode !== undefined && typeof permissionMode !== 'string') return undefined
@@ -73,6 +75,7 @@ export function extractRuntimeFromPayload(
     parseNewtabStartChatRuntime({
       provider,
       model,
+      credentialSource,
       intelligenceLevel,
       speed,
       permissionMode,

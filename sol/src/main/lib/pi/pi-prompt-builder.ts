@@ -64,6 +64,13 @@ export interface PreparedPiPrompt {
    */
   images: PreparedImageAttachment[]
   system: string
+  /**
+   * Memory-summary developer instructions, kept separate from `system` so they
+   * travel to the Pi runtime extension (via runtime options) and get injected
+   * once per conversation instead of being repeated in every turn's prompt.
+   * Undefined when no memory summary is available.
+   */
+  memoryContext?: string
   ignoredImageAttachmentCount: number
   ignoredFileAttachmentCount: number
 }
@@ -463,7 +470,7 @@ function buildDevServerContext(request: BrowserShellChatStartRequest): string | 
   const statusText = devServerRunning ? 'is running' : 'may be running'
   return [
     '[Dev Server Status]',
-    `A development server ${statusText}${urlText} and is managed by Inspector.`,
+    `A development server ${statusText}${urlText} and is managed by Sol.`,
     'Do not start, restart, or build the app unless the user explicitly asks.',
   ].join('\n')
 }
@@ -876,7 +883,7 @@ export async function preparePiPrompt(
     attachedFilesContext,
     ...contexts,
   ].filter((part): part is string => Boolean(part?.trim())).join('\n\n')
-  const system = [extractSystemText(request), memoryContext, selectedSkillContext]
+  const system = [extractSystemText(request), selectedSkillContext]
     .filter((part): part is string => Boolean(part?.trim()))
     .join('\n\n')
 
@@ -888,6 +895,7 @@ export async function preparePiPrompt(
     ],
     images: imageResult.images,
     system,
+    memoryContext: memoryContext?.trim() ? memoryContext : undefined,
     ignoredImageAttachmentCount: imageResult.ignoredCount,
     ignoredFileAttachmentCount: fileAttachmentResult.ignoredCount,
   }

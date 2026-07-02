@@ -26,6 +26,7 @@ import {
 import {
   planRenderProcessRecovery,
   pruneRecoveryAttempts,
+  RENDER_PROCESS_RECOVERY_CIRCUIT_WINDOW_MS,
 } from '@main/windows/render-process-recovery'
 import {
   TAB_SESSION_INITIAL_ARGUMENT,
@@ -605,7 +606,13 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     // death (e.g. V8 cage exhaustion: reason 'crashed'/'oom') otherwise looks
     // like a total app failure because nothing reloads the host page.
     const recoveryNow = Date.now()
-    renderProcessRecoveryAttempts = pruneRecoveryAttempts(renderProcessRecoveryAttempts, recoveryNow)
+    // Retain attempts over the circuit window so the slow-loop breaker can count
+    // them; planRenderProcessRecovery derives the short-window count internally.
+    renderProcessRecoveryAttempts = pruneRecoveryAttempts(
+      renderProcessRecoveryAttempts,
+      recoveryNow,
+      RENDER_PROCESS_RECOVERY_CIRCUIT_WINDOW_MS,
+    )
     const recovery = planRenderProcessRecovery({
       reason: details.reason,
       recentAttempts: renderProcessRecoveryAttempts,
@@ -619,7 +626,20 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
       recover: recovery.recover,
       outcome: recovery.outcome,
       attemptsInWindow: recovery.attemptsInWindow,
+      attemptsInCircuitWindow: recovery.attemptsInCircuitWindow,
     })
+    if (recovery.outcome === 'circuit-open') {
+      // The renderer has died repeatedly over a long window (a slow OOM loop);
+      // stop auto-reloading so we don't thrash the machine forever. The window
+      // is left as-is rather than re-detonating; a manual reload still works.
+      console.error('[browser-shell] render-process recovery circuit open — auto-reload stopped', JSON.stringify({
+        profileId,
+        windowId,
+        webContentsId: webContents.id,
+        reason: details.reason,
+        attemptsInCircuitWindow: recovery.attemptsInCircuitWindow,
+      }))
+    }
     if (recovery.recover && !window.isDestroyed()) {
       renderProcessRecoveryAttempts.push(recoveryNow)
       setTimeout(() => {

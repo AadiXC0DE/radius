@@ -1,6 +1,11 @@
 import React from 'react'
 
 import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
+import {
+  normalizeProjectRootPath,
+  projectIdForRootPath,
+  projectLabelForRootPath,
+} from '@renderer/features/chat/lib/chat-project-domain'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import type { BrowserShellWorkspaceRecord } from '@shared/worktrees/contracts'
@@ -20,8 +25,34 @@ function defaultWorktreeName(projectLabel: string, takenLabels: ReadonlySet<stri
   }
 }
 
+export type OpenedWorktreeWorkspaceTab = {
+  groupId: string | null
+  tabId: number
+}
+
+export type WorktreeCreationSource = {
+  label?: string | null
+  rootPath: string
+}
+
+export type WorktreeWorkspaceOpenOptions = {
+  projectGroupPlacement?: {
+    groupIds: readonly string[]
+  }
+}
+
+type CreateWorktreeOptions = {
+  onWorkspaceOpened?: (
+    result: OpenedWorktreeWorkspaceTab,
+    workspace: BrowserShellWorkspaceRecord,
+  ) => void
+} & WorktreeWorkspaceOpenOptions
+
 type UseWorktreeDialogsOptions = {
-  openWorkspaceTab: (workspace: BrowserShellWorkspaceRecord) => Promise<number | null>
+  openWorkspaceTab: (
+    workspace: BrowserShellWorkspaceRecord,
+    options?: WorktreeWorkspaceOpenOptions,
+  ) => Promise<OpenedWorktreeWorkspaceTab | null>
   onWorktreeDeleted: (groupId: string, rootPath: string) => void
   projectsById: Record<string, ProjectRecord>
   tabExtrasById: Record<number, BrowserShellTabExtras | undefined>
@@ -29,6 +60,10 @@ type UseWorktreeDialogsOptions = {
 
 type UseWorktreeDialogsResult = {
   createWorktreeFromProjectGroup: (group: TabGroup) => void
+  createWorktreeFromProjectSource: (
+    source: WorktreeCreationSource,
+    options?: CreateWorktreeOptions,
+  ) => void
   deleteWorktreeFromProjectGroup: (group: TabGroup) => void
   /** Reserved for renderer-owned dialogs that still need provider-root placement. */
   worktreeDialogs: React.ReactNode
@@ -49,14 +84,16 @@ export function useWorktreeDialogs({
 }: UseWorktreeDialogsOptions): UseWorktreeDialogsResult {
   const worktreeDialogPendingRef = React.useRef(false)
 
-  const createWorktreeFromProjectGroup = React.useCallback((group: TabGroup) => {
-    const project = group.projectId ? projectsById[group.projectId] : null
-    if (!project?.rootPath) return
+  const createWorktreeFromProjectSource = React.useCallback((
+    source: WorktreeCreationSource,
+    options?: CreateWorktreeOptions,
+  ) => {
+    const sourceProjectPath = normalizeProjectRootPath(source.rootPath)
+    if (!sourceProjectPath) return
     if (worktreeDialogPendingRef.current) return
     worktreeDialogPendingRef.current = true
 
-    const sourceProjectPath = project.rootPath
-    const baseLabel = project.label || group.name
+    const baseLabel = source.label?.trim() || projectLabelForRootPath(sourceProjectPath)
     void (async () => {
       try {
         let takenLabels = new Set<string>()
@@ -90,17 +127,35 @@ export function useWorktreeDialogs({
           return
         }
 
-        const tabId = await openWorkspaceTab(response.workspace)
-        if (tabId === null) {
+        const result = await openWorkspaceTab(response.workspace, {
+          projectGroupPlacement: options?.projectGroupPlacement,
+        })
+        if (result === null) {
           console.warn('[worktrees] worktree was created, but Sol could not open a tab for it.')
+          return
         }
+        options?.onWorkspaceOpened?.(result, response.workspace)
       } catch (error: unknown) {
         console.warn('[worktrees] failed to create worktree:', error)
       } finally {
         worktreeDialogPendingRef.current = false
       }
     })()
-  }, [openWorkspaceTab, projectsById, tabExtrasById])
+  }, [openWorkspaceTab, tabExtrasById])
+
+  const createWorktreeFromProjectGroup = React.useCallback((group: TabGroup) => {
+    const project = group.projectId ? projectsById[group.projectId] : null
+    if (!project?.rootPath) return
+
+    const sourceProjectPath = project.kind === 'worktree' && project.sourceProjectPath
+      ? project.sourceProjectPath
+      : project.rootPath
+    const sourceProject = projectsById[projectIdForRootPath(sourceProjectPath)]
+    createWorktreeFromProjectSource({
+      rootPath: sourceProjectPath,
+      label: sourceProject?.label ?? project.label ?? group.name,
+    })
+  }, [createWorktreeFromProjectSource, projectsById])
 
   const deleteWorktreeFromProjectGroup = React.useCallback((group: TabGroup) => {
     const project = group.projectId ? projectsById[group.projectId] : null
@@ -134,5 +189,10 @@ export function useWorktreeDialogs({
 
   const worktreeDialogs = null
 
-  return { createWorktreeFromProjectGroup, deleteWorktreeFromProjectGroup, worktreeDialogs }
+  return {
+    createWorktreeFromProjectGroup,
+    createWorktreeFromProjectSource,
+    deleteWorktreeFromProjectGroup,
+    worktreeDialogs,
+  }
 }

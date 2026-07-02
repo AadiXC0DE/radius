@@ -357,8 +357,8 @@ test('docked chat panel focuses the composer after opening', async () => {
 
   assert.match(
     source,
-    /if \(mode !== 'docked' \|\| activePlanReply\) return/,
-    'focus should only be requested when the docked composer is visible',
+    /const isDockedSideChatComposerVisible = mode === 'docked' &&[\s\S]*resolvedSurfaceId\.startsWith\('sidechat:'\) &&[\s\S]*!activePlanReply/,
+    'focus should only be requested when the docked sidechat composer is visible',
   )
   assert.match(
     source,
@@ -367,12 +367,27 @@ test('docked chat panel focuses the composer after opening', async () => {
   )
   assert.match(
     source,
-    /window\.requestAnimationFrame\(\(\) => \{[\s\S]*window\.setTimeout\(focusInput, 0\)/,
-    'docked focus should wait for the panel paint and retry after editor creation',
+    /const proseMirror = inputShellRef\.current\?\.querySelector<HTMLElement>\('\.ProseMirror'\) \?\? null[\s\S]*proseMirror\?\.focus\(\)/,
+    'docked focus should fall back to the ProseMirror node when the editor handle is not ready',
   )
   assert.match(
     source,
-    /activeConversation\.browserTabId,[\s\S]*activeConversation\.conversation\.id,[\s\S]*activePlanReply,[\s\S]*mode,/,
+    /window\.browserShell\.focusBrowserShellHost\(\)[\s\S]*hostFocusPromise\.then\(scheduleFocusAttempts, scheduleFocusAttempts\)/,
+    'docked focus should first return keyboard routing to the browser shell host',
+  )
+  assert.match(
+    source,
+    /window\.requestAnimationFrame\(\(\) => \{[\s\S]*window\.setTimeout\(focusInput, 0\)[\s\S]*for \(const delayMs of DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS\)/,
+    'docked focus should wait for the panel paint and retry through the sidechat open transition',
+  )
+  assert.match(
+    source,
+    /onEditorReady=\{handleComposerEditorReady\}[\s\S]*onEditorReady\?\.\(\)/,
+    'docked focus should run again when the TipTap editor becomes ready',
+  )
+  assert.match(
+    source,
+    /activeConversation\.browserTabId,[\s\S]*activeConversation\.conversation\.id,[\s\S]*focusChatInput,[\s\S]*isDockedSideChatComposerVisible,[\s\S]*resolvedSurfaceId,/,
     'focus should rerun for docked panel opens and conversation switches without tracking typing state',
   )
 })
@@ -584,13 +599,13 @@ test('internal start-chat permissions menu stacks above project controls without
   )
 })
 
-test('internal start-chat composer opens runtime and permissions menus downward', async () => {
+test('internal start-chat composer opens provider menu downward and model menu upward', async () => {
   const chatPageSource = await readFile(chatInternalPagePath, 'utf8')
 
   assert.match(
     chatPageSource,
-    /function startComposerDropdownController\(controller: ChatComposerController\): ChatComposerController \{[\s\S]*permissions: controller\.permissions[\s\S]*openDirection: 'down' as const[\s\S]*models: controller\.models[\s\S]*openDirection: 'down' as const/s,
-    'the pre-message start composer should override permission and model menu direction downward',
+    /function startComposerDropdownController\(controller: ChatComposerController\): ChatComposerController \{[\s\S]*providers: controller\.providers[\s\S]*openDirection: 'down' as const[\s\S]*models: controller\.models[\s\S]*openDirection: 'up' as const/s,
+    'the pre-message start composer should keep provider menus downward while opening the model menu upward',
   )
   assert.match(
     chatPageSource,

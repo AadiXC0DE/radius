@@ -182,6 +182,38 @@ test('native NUX pins its window to light appearance', () => {
   ], 'NUX applies light appearance before rendering scenes')
 })
 
+test('native NUX keeps text-bearing cards on integral geometry', () => {
+  const nativeBridge = readNativeSettingsSource()
+  const nuxSource = readBrowserShellSource('native/macos-settings/src/controllers/nux/nux_window_controller.inc.mm')
+
+  function methodSource(methodName: string, nextMethodName: string): string {
+    const start = nuxSource.indexOf(methodName)
+    const end = nuxSource.indexOf(nextMethodName, start + methodName.length)
+    assert.ok(start >= 0 && end > start, `${methodName} should be present`)
+    return nuxSource.slice(start, end)
+  }
+
+  assert.match(nativeBridge, /static NSRect SolNuxIntegralRect\(NSRect rect\)/)
+  assert.match(nativeBridge, /static NSRect SolNuxCenteredIntegralRect\(NSRect bounds, CGFloat width, CGFloat height\)/)
+
+  for (const source of [
+    methodSource('- (void)renderSubscriptionScene {', '- (void)renderPrivacyScene {'),
+    methodSource('- (void)renderPrivacyScene {', '- (void)renderDefaultBrowserScene {'),
+    methodSource('- (void)renderDefaultBrowserScene {', '- (void)renderStampRevealScene {'),
+    methodSource('- (void)renderStampRevealScene {', '- (NSArray<NSString*>*)cardOpeningFramePaths {'),
+  ]) {
+    assert.match(source, /const CGFloat cardHeight = 545\.0/)
+    assert.match(source, /NSRect cardFrame = SolNuxCenteredIntegralRect\(bounds, cardWidth, cardHeight\);/)
+    assert.doesNotMatch(source, /NSMidY\(bounds\) - cardHeight \/ 2\.0/)
+  }
+
+  const postcardSource = methodSource('- (void)renderPostcardScene {', '- (void)renderCompletedPostcardSceneForNavigation {')
+  assert.match(postcardSource, /const CGFloat cardHeight = round\(cardWidth \* \(2661\.0 \/ 3834\.0\)\);/)
+  assert.match(postcardSource, /initWithFrame:SolNuxCenteredIntegralRect\(bounds, cardWidth, cardHeight\)/)
+  assert.match(postcardSource, /messageLabel\.frame = SolNuxIntegralRect/)
+  assert.doesNotMatch(postcardSource, /cardContainer\.layer\.transform = CATransform3DMakeRotation/)
+})
+
 test('NUX import handoff keeps the existing panel in place', () => {
   const main = readBrowserShellSource('src/main/index.ts')
   const nativeBridge = readNativeSettingsSource()
@@ -208,15 +240,17 @@ test('NUX finishes with default-browser choice and stamp scratch screens', () =>
   const agentAuth = readBrowserShellSource('src/main/lib/agent-auth/agent-auth-service.ts')
   const builderConfig = readBrowserShellSource('electron-builder.yml')
   const nuxFonts = readBrowserShellSource('native/macos-settings/src/ui/nux_fonts.inc.mm')
-  const productWindowHero = readBrowserShellSource('assets/settings/nux/sol-product-window-hero.svg')
   const nativeBridge = readNativeSettingsSource()
   const finishNuxStart = nativeBridge.indexOf('- (void)finishNux:')
   const finishNuxEnd = nativeBridge.indexOf('- (void)selectSubscriptionProviderId:', finishNuxStart)
   const finishNuxSource = nativeBridge.slice(finishNuxStart, finishNuxEnd)
 
+  assert.match(nativeSettingsBridge, /\| 'privacy'/)
   assert.match(nativeSettingsBridge, /\| 'default-browser'/)
   assert.match(nativeSettingsBridge, /\| 'stamp'/)
+  assert.match(nativeSettingsBridge, /\| \{ type: 'set-content-blocking'; enabled: boolean \}/)
   assert.match(nativeSettingsBridge, /\| \{ type: 'set-default-browser' \}/)
+  assert.match(nativeSettingsBridge, /privacyHeroImagePath\?: string/)
   assert.match(nativeSettingsBridge, /defaultBrowserHeroImagePath\?: string/)
   assert.match(nativeSettingsBridge, /stampPageBackgroundImagePath\?: string/)
   assert.match(nativeSettingsBridge, /displayFontPath\?: string/)
@@ -225,11 +259,9 @@ test('NUX finishes with default-browser choice and stamp scratch screens', () =>
   assert.match(nativeSettingsBridge, /stampGrayImagePath\?: string/)
   assert.match(nativeSettingsBridge, /stampColorImagePath\?: string/)
   assert.match(nativeSettingsBridge, /\| \{ type: 'reroll-stamp'; stampId\?: string \}/)
-  assert.match(main, /defaultBrowserHeroImagePath: resolveBrowserShellAssetPath\('settings\/nux\/sol-product-window-hero\.svg'\)/)
+  assert.match(main, /privacyHeroImagePath: resolveBrowserShellAssetPath\('settings\/nux\/privacy-hero\.png'\)/)
+  assert.match(main, /defaultBrowserHeroImagePath: resolveBrowserShellAssetPath\('settings\/nux\/default-browser-hero\.png'\)/)
   assert.match(main, /stampPageBackgroundImagePath: resolveBrowserShellAssetPath\('settings\/nux\/stamp_page_background\.png'\)/)
-  assert.match(productWindowHero, /viewBox="0 0 380 544"/)
-  assert.match(productWindowHero, /data-sol-product-spec="sidebar-window"/)
-  assert.match(productWindowHero, /browser-window-options\.ts; sol\/src\/renderer\/shared\/styles\/browser-shell\.css/)
   assert.match(main, /displayFontPath: resolveNativeNuxDisplayFontPath\(\)/)
   assert.match(main, /resolveBrowserShellAssetPath\('brand\/fonts\/atelia\/atelia-regular\.woff2'\)/)
   assert.match(main, /\.\.\/packages\/brand\/src\/fonts\/atelia\/atelia-regular\.woff2/)
@@ -244,10 +276,12 @@ test('NUX finishes with default-browser choice and stamp scratch screens', () =>
   assert.match(builderConfig, /card-opening\/\*\.png/)
   assert.match(builderConfig, /sol-postcard-back\.png/)
   assert.match(main, /await rerollNativeNuxStamp\(bridge, action\.stampId\)/)
+  assert.match(main, /if \(action\.type === 'set-content-blocking'\) \{[\s\S]*?applyNativeNuxContentBlockingChoice\(action\.enabled\)[\s\S]*?phase: 'default-browser'/)
   assert.match(main, /if \(action\.type === 'set-default-browser'\) \{[\s\S]*?setDefaultBrowser\(\)[\s\S]*?refreshApplicationMenu\(\)[\s\S]*?phase: 'stamp'/)
   assert.match(main, /if \(action\.type === 'close'\) \{[\s\S]*?bridge\.closeNuxWindow\(\)/)
-  assert.match(applicationMenu, /NUX 8: Default Browser/)
-  assert.match(applicationMenu, /NUX 9: Stamp/)
+  assert.match(applicationMenu, /NUX 8: Privacy/)
+  assert.match(applicationMenu, /NUX 9: Default Browser/)
+  assert.match(applicationMenu, /NUX 10: Stamp/)
   assert.ok(finishNuxStart >= 0 && finishNuxEnd > finishNuxStart)
 
   assert.match(nativeBridge, /#import <CoreText\/CoreText\.h>/)
@@ -260,9 +294,17 @@ test('NUX finishes with default-browser choice and stamp scratch screens', () =>
   ], 'display font registration leaves missing assets retryable')
   assert.match(nativeBridge, /DictionaryValue\(\[self assetDictionary\], @"displayFontPath"\)/)
   assert.match(nativeBridge, /\[self registerDisplayFontFromAssets\]/)
+  assert.match(nativeBridge, /- \(void\)renderPrivacyScene/)
+  assert.match(nativeBridge, /SolNuxScreenTitleText\(YES, @"Skip the ads and trackers\."\)/)
+  assert.match(nativeBridge, /Browse with fewer distractions thanks to a built-in ad blocker\. You can always use your own Chrome extensions too\./)
+  assert.match(nativeBridge, /settings\/nux\/privacy-hero\.png/)
+  assert.match(nativeBridge, /Yes, use our built in Sol Adblock/)
+  assert.match(nativeBridge, /No, I want to wait 30 seconds to watch a YouTube video\./)
+  assert.match(nativeBridge, /buttonWithTitle:@"Next ↩" target:self action:@selector\(confirmPrivacyChoice:\)/)
+  assert.match(nativeBridge, /privacyNextButton\.enabled = hasSelection/)
+  assert.match(nativeBridge, /- \(void\)confirmPrivacyChoice:\(id\)sender \{[\s\S]*?@"type" : @"set-content-blocking"[\s\S]*?@"enabled" : @\(\[choice isEqualToString:@"yes"\]\)/)
   assert.match(nativeBridge, /- \(void\)renderDefaultBrowserScene/)
   assert.match(nativeBridge, /SolNuxScreenTitleText\(YES, @"Settle down with Sol"\)/)
-  assert.match(nativeBridge, /settings\/nux\/sol-product-window-hero\.svg/)
   assert.match(nativeBridge, /settings\/nux\/default-browser-hero\.png/)
   assert.match(nativeBridge, /Yes, make Sol my default browser/)
   assert.match(nativeBridge, /No, still exploring my options/)
@@ -270,7 +312,7 @@ test('NUX finishes with default-browser choice and stamp scratch screens', () =>
   assert.match(nativeBridge, /defaultBrowserNextButton\.enabled = hasSelection/)
   assert.match(nativeBridge, /settings\/provider-icons\/codex-logo\.png/)
   assert.match(nativeBridge, /buttonWithTitle:@"Skip" target:self action:@selector\(skipSubscription:\)/)
-  assert.match(nativeBridge, /- \(void\)skipSubscription:\(id\)sender \{[\s\S]*?\[self renderDefaultBrowserScene\]/)
+  assert.match(nativeBridge, /- \(void\)skipSubscription:\(id\)sender \{[\s\S]*?\[self renderPrivacyScene\]/)
   assert.match(nativeBridge, /subscriptionDeviceCode/)
   assert.match(nativeBridge, /showSubscriptionDeviceCodeModalAnimated/)
   assert.match(nativeBridge, /\[self addBottomNavigationToScene:scene\];[\s\S]*?\[self showSubscriptionDeviceCodeModalAnimated:NO\]/)
@@ -296,6 +338,8 @@ test('NUX finishes with default-browser choice and stamp scratch screens', () =>
   assert.doesNotMatch(nativeBridge, /GitHub opened in your browser\. Click the code to copy it/)
   assert.match(nativeBridge, /\[\[NSPasteboard generalPasteboard\] setString:code forType:NSPasteboardTypeString\]/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"default-browser"\]\) \{\s*return self\.defaultBrowserNextButton;\s*\}/)
+  assert.match(nativeBridge, /if \(\[phase isEqualToString:@"privacy"\]\) \{\s*return self\.privacyNextButton;\s*\}/)
+  assert.match(nativeBridge, /if \(\[phase isEqualToString:@"privacy"\]\) \{[\s\S]*?\[self confirmPrivacyChoice:sender\]/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"default-browser"\]\) \{[\s\S]*?\[self confirmDefaultBrowserChoice:sender\]/)
   assert.match(nativeBridge, /- \(void\)chooseDefaultBrowserOption:\(id\)sender \{[\s\S]*?\[self selectDefaultBrowserChoice:choice\];[\s\S]*?\}/)
   assert.match(nativeBridge, /- \(void\)confirmDefaultBrowserChoice:\(id\)sender \{[\s\S]*?EmitNuxActionPayload\(@\{@"type" : @"set-default-browser"\}\)[\s\S]*?\[self renderStampRevealScene\]/)
@@ -345,7 +389,8 @@ test('NUX finishes with default-browser choice and stamp scratch screens', () =>
   assert.match(nativeBridge, /- \(void\)stampScratchUnlocked:\(id\)sender \{[\s\S]*?self\.stampScratchUnlocked = YES/)
   assert.doesNotMatch(finishNuxSource, /stampScratchUnlocked/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"subscription"\]\) \{[\s\S]*?\[self connectSelectedSubscriptionProvider:sender\]/)
-  assert.match(nativeBridge, /if \(\[phase isEqualToString:@"default-browser"\]\) \{[\s\S]*?\[self renderSubscriptionScene\]/)
+  assert.match(nativeBridge, /if \(\[phase isEqualToString:@"privacy"\]\) \{[\s\S]*?\[self renderSubscriptionScene\]/)
+  assert.match(nativeBridge, /if \(\[phase isEqualToString:@"default-browser"\]\) \{[\s\S]*?\[self renderPrivacyScene\]/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"stamp"\]\) \{[\s\S]*?self\.stampConfettiShown = NO;[\s\S]*?\[self renderDefaultBrowserScene\]/)
 })
 
@@ -377,7 +422,14 @@ test('NUX provider connection advances and sets the connected default provider',
     /logoRect = SolNuxAspectFitRect\(imageSize, logoRect\)/,
   ], 'NUX provider cards keep real provider logo images')
   assert.doesNotMatch(nativeBridge, /SolNux(?:ShouldDrawNativeProviderBadge|DrawNativeProviderBadge)/)
-  assert.match(main, /function finishNativeNuxProviderConnection\(providerId: PiInferenceProviderId\): void \{[\s\S]*?updateNativeSettingsPreferences\(\{ defaultInferenceProvider: providerId \}\)[\s\S]*?bridge\.updateNuxWindow\(\{\s*phase: 'default-browser'/)
+  // The legacy defaultInferenceProvider preference was torn out — the NUX
+  // connect flow must advance without writing any settings preference.
+  const finishConnectionSource = main.match(
+    /function finishNativeNuxProviderConnection\(providerId: PiInferenceProviderId\): void \{[\s\S]*?\n\}/,
+  )?.[0] ?? ''
+  assert.match(finishConnectionSource, /bridge\.updateNuxWindow\(\{\s*phase: 'privacy'/)
+  assert.doesNotMatch(finishConnectionSource, /updateNativeSettingsPreferences/)
+  assert.doesNotMatch(finishConnectionSource, /defaultInferenceProvider/)
   assert.match(main, /function focusNativeNuxWindowAfterProviderConnection\(bridge: MacNativeSettingsBridge\): void \{[\s\S]*?bridge\.focusNuxWindow\(\)[\s\S]*?setTimeout\(\(\) => \{[\s\S]*?bridge\.focusNuxWindow\(\)[\s\S]*?\}, 250\)/)
   assert.match(main, /let nativeNuxPendingSubscriptionProvider: PiInferenceProviderId \| null = null/)
   assert.match(main, /async function finishNativeNuxPendingSubscriptionProviderFromAuthChange\(\): Promise<void> \{[\s\S]*?const statuses = await getAgentAuthStatuses\(\)[\s\S]*?statuses\[providerId\]\?\.connected !== true[\s\S]*?nativeNuxPendingSubscriptionProvider = null[\s\S]*?finishNativeNuxProviderConnection\(providerId\)/)
@@ -419,18 +471,19 @@ test('NUX provider connection advances and sets the connected default provider',
 test('NUX navigation arrows are hidden early and mirror the active primary action later', () => {
   const nativeBridge = readNativeSettingsSource()
 
-  assert.match(nativeBridge, /- \(BOOL\)shouldShowBottomNavigation \{[\s\S]*?\[phase isEqualToString:@"postcard"\][\s\S]*?\[phase isEqualToString:@"import"\][\s\S]*?\[phase isEqualToString:@"subscription"\][\s\S]*?\[phase isEqualToString:@"default-browser"\][\s\S]*?\[phase isEqualToString:@"stamp"\]/)
+  assert.match(nativeBridge, /- \(BOOL\)shouldShowBottomNavigation \{[\s\S]*?\[phase isEqualToString:@"postcard"\][\s\S]*?\[phase isEqualToString:@"import"\][\s\S]*?\[phase isEqualToString:@"subscription"\][\s\S]*?\[phase isEqualToString:@"privacy"\][\s\S]*?\[phase isEqualToString:@"default-browser"\][\s\S]*?\[phase isEqualToString:@"stamp"\]/)
   assert.match(nativeBridge, /if \(!\[self shouldShowBottomNavigation\]\) \{[\s\S]*?self\.navigationBackButton = nil;[\s\S]*?self\.navigationForwardButton = nil;[\s\S]*?return;[\s\S]*?\}/)
   assert.match(nativeBridge, /self\.introTimer = \[NSTimer scheduledTimerWithTimeInterval:1\.65[\s\S]*?selector:@selector\(advanceIntroToAuth:\)/)
   assert.match(nativeBridge, /- \(void\)advanceIntroToAuth:\(NSTimer\*\)timer \{[\s\S]*?\[self renderAuthFormSceneWithMode:@"signup" email:@"" error:@"" busy:NO\]/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"postcard"\] \|\| \[phase isEqualToString:@"import"\]\) return NO/)
-  assert.match(nativeBridge, /return \[phase isEqualToString:@"subscription"\] \|\| \[phase isEqualToString:@"default-browser"\] \|\| \[phase isEqualToString:@"stamp"\]/)
+  assert.match(nativeBridge, /return \[phase isEqualToString:@"subscription"\] \|\| \[phase isEqualToString:@"privacy"\] \|\| \[phase isEqualToString:@"default-browser"\] \|\| \[phase isEqualToString:@"stamp"\]/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"stamp"\]\) return YES/)
   assert.match(nativeBridge, /return \[button\.title containsString:@"↩"\] \? button : nil/)
   assert.match(nativeBridge, /@property\(nonatomic, weak\) NSButton\* embeddedImportForwardActionButton/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"import"\] && self\.embeddedImportContentView\) \{[\s\S]*?return self\.embeddedImportForwardActionButton \?: \[self visiblePrimaryReturnButtonInView:self\.embeddedImportContentView\];[\s\S]*?\}/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"import"\]\) \{[\s\S]*?NSButton\* importForwardButton = \[self activeForwardActionButton\];[\s\S]*?\[importForwardButton performClick:sender\]/)
   assert.match(nativeBridge, /if \(\[phase isEqualToString:@"subscription"\]\) \{[\s\S]*?NSButton\* modalButton = \[self visiblePrimaryReturnButtonInView:self\.apiKeyOverlay\];[\s\S]*?\[self connectSelectedSubscriptionProvider:sender\]/)
+  assert.match(nativeBridge, /if \(\[phase isEqualToString:@"privacy"\]\) \{[\s\S]*?\[self confirmPrivacyChoice:sender\]/)
   assert.match(nativeBridge, /- \(void\)refreshEmbeddedNuxNavigation \{[\s\S]*?\[nuxController setEmbeddedImportForwardActionButton:\[self currentEmbeddedNuxForwardButton\]\];[\s\S]*?\}/)
   assert.match(nativeBridge, /- \(NSButton\*\)currentEmbeddedNuxForwardButton \{[\s\S]*?if \(self\.importContent && self\.currentImportStepContent == self\.importContent\) return nil;[\s\S]*?return self\.nextButton;[\s\S]*?\}/)
 })

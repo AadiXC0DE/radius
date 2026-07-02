@@ -123,6 +123,8 @@ import type {
   TranslationShowOfferResponse,
 } from '@shared/translation/contracts'
 import type {
+  BookmarkBarContextMenuShowRequest,
+  BookmarkBarContextMenuShowResponse,
   BookmarkContextMenuShowRequest,
   BookmarkContextMenuShowResponse,
   BookmarkOverflowMenuShowRequest,
@@ -224,6 +226,8 @@ import type {
   BrowserShellChatTurnEventsPayload,
   BrowserShellChatTurnHydrateRequest,
   BrowserShellChatTurnHydrateResponse,
+  BrowserShellChatBlobGetRequest,
+  BrowserShellChatBlobGetResponse,
   BrowserShellChatTurnResumeRequest,
   BrowserShellChatTurnResumeResponse,
   BrowserShellChatTurnSubscribeRequest,
@@ -1248,6 +1252,7 @@ declare global {
       onKeybindingsUpdated: (callback: (snapshot: BrowserKeybindingsSnapshot) => void) => () => void
       getContentViewKeybindingsPreloadPath: () => string
       setChatPanelEscapeShortcutActive: (active: boolean) => void
+      focusBrowserShellHost: () => Promise<boolean>
       showFindInPage: (request: FindInPageShowRequest) => Promise<boolean>
       updateFindInPage: (request: FindInPageUpdateRequest) => Promise<boolean>
       hideFindInPage: (request: FindInPageHideRequest) => Promise<boolean>
@@ -1432,6 +1437,9 @@ declare global {
       showBookmarkContextMenu: (
         request: BookmarkContextMenuShowRequest,
       ) => Promise<BookmarkContextMenuShowResponse>
+      showBookmarkBarContextMenu: (
+        request: BookmarkBarContextMenuShowRequest,
+      ) => Promise<BookmarkBarContextMenuShowResponse>
       showBookmarkOverflowMenu: (
         request: BookmarkOverflowMenuShowRequest,
       ) => Promise<BookmarkOverflowMenuShowResponse>
@@ -1626,6 +1634,7 @@ declare global {
       chatTurnUnsubscribe: (request: BrowserShellChatTurnSubscribeRequest) => void
       chatTurnActiveForConversation: (request: BrowserShellChatTurnActiveForConversationRequest) => Promise<BrowserShellChatTurnActiveForConversationResponse>
       chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => Promise<BrowserShellChatTurnHydrateResponse>
+      getChatBlob: (request: BrowserShellChatBlobGetRequest) => Promise<BrowserShellChatBlobGetResponse>
       chatTurnCancel: (request: BrowserShellChatTurnCancelRequest) => void
       chatTurnSteer: (request: BrowserShellChatTurnSteerRequest) => Promise<BrowserShellChatTurnSteerResponse>
       chatPrewarm: (request: BrowserShellChatPrewarmRequest) => Promise<BrowserShellChatPrewarmResponse>

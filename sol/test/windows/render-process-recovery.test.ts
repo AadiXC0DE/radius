@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   planRenderProcessRecovery,
   pruneRecoveryAttempts,
+  RENDER_PROCESS_RECOVERY_CIRCUIT_MAX_ATTEMPTS,
   RENDER_PROCESS_RECOVERY_MAX_ATTEMPTS,
   RENDER_PROCESS_RECOVERY_WINDOW_MS,
 } from '../../src/main/windows/render-process-recovery'
@@ -58,4 +59,30 @@ test('pruneRecoveryAttempts keeps in-window timestamps and drops stale ones', ()
   const kept = now - 1_000
   const dropped = now - RENDER_PROCESS_RECOVERY_WINDOW_MS - 1
   assert.deepEqual(pruneRecoveryAttempts([kept, dropped], now), [kept])
+})
+
+test('circuit breaker stops a SLOW loop that never fills the short window', () => {
+  // Attempts spaced 4 min apart: none within the 60s short window, but enough
+  // within the 30min circuit window to trip the cumulative breaker. This is the
+  // a user case — a renderer that lives minutes, OOMs, reloads, re-detonates.
+  const now = 10_000_000
+  const spacingMs = 4 * 60_000
+  const recent = Array.from(
+    { length: RENDER_PROCESS_RECOVERY_CIRCUIT_MAX_ATTEMPTS },
+    (_unused, index) => now - (index + 1) * spacingMs,
+  )
+  const decision = planRenderProcessRecovery({ reason: 'crashed', recentAttempts: recent, now })
+  assert.equal(decision.recover, false)
+  assert.equal(decision.outcome, 'circuit-open')
+  assert.equal(decision.attemptsInWindow, 0, 'none within the short 60s window')
+  assert.equal(decision.attemptsInCircuitWindow, RENDER_PROCESS_RECOVERY_CIRCUIT_MAX_ATTEMPTS)
+})
+
+test('isolated crashes far apart age out of the circuit window and still recover', () => {
+  const now = 100_000_000
+  const recent = [now - 40 * 60_000, now - 90 * 60_000] // both older than the 30min circuit window
+  const decision = planRenderProcessRecovery({ reason: 'crashed', recentAttempts: recent, now })
+  assert.equal(decision.recover, true)
+  assert.equal(decision.outcome, 'recoverable')
+  assert.equal(decision.attemptsInCircuitWindow, 0)
 })

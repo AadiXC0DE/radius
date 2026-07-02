@@ -323,7 +323,7 @@ test('chat address bar project path stays null for scratch workspaces', () => {
             workspace: {
               kind: 'scratch',
               scratchId: 'scratch-1',
-              cwdPath: '/Users/dev/Documents/Inspector/scratch-1',
+              cwdPath: '/Users/dev/Documents/Sol/scratch-1',
             },
           },
         ],

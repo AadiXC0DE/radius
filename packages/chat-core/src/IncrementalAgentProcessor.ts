@@ -715,7 +715,7 @@ export class IncrementalAgentProcessor {
         // Standalone tools close the current batch so their dedicated UI stays visible.
         this.closeCurrentInterleavedBatch(runId, evt.timestampMs)
       } else if (isInspectorNativeTool(item.toolName)) {
-        // Inspector native tools (screenshot, navigate, scroll) close the batch
+        // Sol native tools (screenshot, navigate, scroll) close the batch
         // and render standalone so the screenshot image / navigation is visible
         // inline in the chat instead of being collapsed into "Explored …".
         this.closeCurrentInterleavedBatch(runId, evt.timestampMs)
@@ -730,8 +730,16 @@ export class IncrementalAgentProcessor {
           Boolean(evt.permissionRequest) || isSyntheticPermissionCallId(evt.callId)
         const shouldAddToInterleaved =
           !isPermissionLifecycleTool &&
-          (this.adapterId === 'codex' || this.adapterId === 'opencode' || this.adapterId === 'pi' || isExploreLike || isEditTool)
-        
+          (
+            this.adapterId === 'codex' ||
+            this.adapterId === 'codex-bridge' ||
+            this.adapterId === 'claude-code' ||
+            this.adapterId === 'opencode' ||
+            this.adapterId === 'pi' ||
+            isExploreLike ||
+            isEditTool
+          )
+
         if (shouldAddToInterleaved) {
           const batch = this.getCurrentInterleavedBatch(runId, evt.timestampMs)
           this.markInterleavedBatchActivity(batch, evt.timestampMs)

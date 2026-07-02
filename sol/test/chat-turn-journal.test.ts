@@ -475,3 +475,64 @@ test('chat turn journal coerces malformed event metadata before sqlite binding',
     assert.deepEqual(persisted.payload, { text: 'hi' })
   })
 })
+
+test('chat turn journal files large images to blobs and hydrates refs', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    const bigBase64 = 'A'.repeat(20_000)
+    journal.appendEvents([
+      event(1, 'tool.completed', {
+        result: { success: { content: [{ type: 'image', data: bigBase64, mimeType: 'image/png' }] } },
+      }),
+    ])
+    journal.completeTurn('turn-1', 'completed')
+
+    const turns = journal.getConversationTurns('conversation-1')
+    const payload = turns[0].events[0].payload as any
+    const stored = payload.result.success.content[0].data
+    // The base64 must NOT be stored inline anymore.
+    assert.ok(typeof stored === 'string' && stored.startsWith('__INSPECTOR_IMG_REF__:'), `expected ref, got ${String(stored).slice(0, 30)}`)
+    assert.ok(!stored.includes(bigBase64))
+
+    // The ref resolves back to the original bytes via the blob store.
+    const refId = stored.slice('__INSPECTOR_IMG_REF__:'.length)
+    const blob = journal.readBlob(refId)
+    assert.ok(blob)
+    assert.equal(blob!.mimeType, 'image/png')
+    assert.equal(blob!.base64, bigBase64)
+  })
+})
+
+test('chat turn journal bounds hydration to the most-recent turns', async () => {
+  await withJournal((journal) => {
+    for (let index = 0; index < 5; index += 1) {
+      journal.createTurn({
+        id: `turn-${index}`,
+        conversationId: 'conversation-1',
+        requestId: `request-${index}`,
+        status: 'completed',
+        model: 'openai-codex/gpt-5.5',
+        activeTurnIndex: index,
+        createdAt: index + 1,
+      })
+      journal.appendEvents([
+        { ...event(1, 'turn.started'), eventId: `turn-${index}:1`, turnId: `turn-${index}`, runId: `run-${index}`, createdAt: index + 1 },
+      ])
+    }
+
+    assert.equal(journal.countConversationTurns('conversation-1'), 5)
+    const recent = journal.getConversationTurns('conversation-1', { recentTurnLimit: 2 })
+    assert.deepEqual(recent.map((turn) => turn.id), ['turn-3', 'turn-4'])
+    const all = journal.getConversationTurns('conversation-1')
+    assert.equal(all.length, 5)
+  })
+})

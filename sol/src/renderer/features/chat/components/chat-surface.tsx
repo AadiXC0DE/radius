@@ -7,7 +7,7 @@ import type {
   ChatMessage,
   MentionContextDescriptor,
 } from '@inspector/contracts'
-import type { PageReferenceLike } from '@inspector/chat-ui'
+import type { ChatInputModelSelection, PageReferenceLike } from '@inspector/chat-ui'
 import type { BrowserShellChatEditorHandle } from '@renderer/features/chat/host/types'
 
 // Tree-shaking via the chat-ui public surface (root barrel + per-area
@@ -43,6 +43,7 @@ import { useEnsureRuntimeProvider } from '@renderer/features/chat/host/hooks/use
 import { useFaviconStreamingTransition } from '@renderer/features/chat/host/hooks/use-favicon-streaming-transition'
 import { usePendingSeedDispatch } from '@renderer/features/chat/host/hooks/use-pending-seed-dispatch'
 import { useUserMessageAdapters } from '@renderer/features/chat/host/hooks/use-user-message-adapters'
+import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
 import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import { type BrowserShellMentionTab } from '@renderer/features/chat/input/browser-shell-mention-tabs'
@@ -50,7 +51,15 @@ import { isBrowserShellSkillSuggestionSendBlocked } from '@renderer/features/cha
 import { browserTabMentionPluginKey } from '@renderer/features/chat/input/browser-shell-tab-mention-suggestion'
 import {
   chatModeOptionsForProvider,
+  clampRuntimeIntelligenceLevelForRuntimeModel,
+  clampRuntimeSpeedForRuntimeModel,
+  intelligenceOptionsForRuntimeModel,
+  isRuntimeProvider,
+  modelGroupsForRuntimeModel,
   modelsForRuntimeModel,
+  providerForRuntimeModel,
+  shouldShowIntelligenceControlForRuntimeModel,
+  speedOptionsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import {
   ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES,
@@ -89,17 +98,13 @@ import {
   isPiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import {
-  clampPiCodexIntelligenceLevelForRuntimeModel,
-  clampPiCodexSpeedForRuntimeModel,
   getPiRuntimeModelOption,
-  intelligenceOptionsForPiRuntimeModel,
-  shouldShowPiIntelligenceControl,
-  speedOptionsForPiRuntimeModel,
 } from '@shared/pi/codex-models'
 import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
 import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
 import {
   ProjectTerminalDock,
+  type ProjectTerminalDockHandle,
   type ProjectTerminalSplitOptions,
 } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
@@ -137,6 +142,8 @@ type BrowserShellRichEditorHandle = BrowserShellChatEditorHandle & {
     focus?: (position?: 'start' | 'end' | number) => boolean
   }
 }
+
+const DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS = [50, 180, 240] as const
 
 function clearSubmittedComposerEditorContent(
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>,
@@ -566,13 +573,17 @@ function ShellChatSurfaceControllerHost({
   const runtime = chatContext.runtime
   const capabilities = chatContext.capabilities
   const modelOptions = modelsForRuntimeModel(runtime.model)
+  const modelGroups = React.useMemo(
+    () => modelGroupsForRuntimeModel(runtime.model, runtime.provider),
+    [runtime.model, runtime.provider],
+  )
   const intelligenceOptions = React.useMemo(
-    () => intelligenceOptionsForPiRuntimeModel(runtime.model),
+    () => intelligenceOptionsForRuntimeModel(runtime.model),
     [runtime.model],
   )
-  const showIntelligence = shouldShowPiIntelligenceControl(runtime.model)
+  const showIntelligence = shouldShowIntelligenceControlForRuntimeModel(runtime.model)
   const speedOptions = React.useMemo(
-    () => speedOptionsForPiRuntimeModel(runtime.model),
+    () => speedOptionsForRuntimeModel(runtime.model),
     [runtime.model],
   )
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
@@ -598,20 +609,47 @@ function ShellChatSurfaceControllerHost({
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
+  const activeConversationId = activeConversation.conversation.id
   // How many extra earlier turns the user has chosen to reveal beyond the
   // foreground render window. Reset whenever the active conversation changes.
-  const [revealedEarlierTurns, setRevealedEarlierTurns] = React.useState(0)
-  React.useEffect(() => {
-    setRevealedEarlierTurns(0)
-  }, [activeConversation.conversation.id])
+  const [revealedEarlierTurnsState, setRevealedEarlierTurnsState] = React.useState(() => ({
+    conversationId: activeConversationId,
+    value: 0,
+  }))
+  let revealedEarlierTurns = revealedEarlierTurnsState.value
+  if (revealedEarlierTurnsState.conversationId !== activeConversationId) {
+    setRevealedEarlierTurnsState({ conversationId: activeConversationId, value: 0 })
+    revealedEarlierTurns = 0
+  }
+  const showEarlierTurns = React.useCallback(() => {
+    // Pull in any earlier turns the bounded initial hydration left on disk
+    // (no-op once fully hydrated), then reveal more of the mounted window.
+    session.expandHydration?.()
+    setRevealedEarlierTurnsState((state) => ({
+      conversationId: activeConversationId,
+      value: (state.conversationId === activeConversationId ? state.value : 0) +
+        FOREGROUND_CHAT_SHOW_EARLIER_BATCH_TURNS,
+    }))
+  }, [activeConversationId, session.expandHydration])
   const focusChatInput = React.useCallback(() => {
     const focusInput = () => {
-      ;(editorRef.current as BrowserShellRichEditorHandle | null)?.commands?.focus?.('end')
+      const editor = editorRef.current as BrowserShellRichEditorHandle | null
+      if (!editor?.commands?.focus?.('end')) {
+        const proseMirror = inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror') ?? null
+        proseMirror?.focus()
+      }
     }
-    window.requestAnimationFrame(() => {
-      focusInput()
-      window.setTimeout(focusInput, 0)
-    })
+    const scheduleFocusAttempts = () => {
+      window.requestAnimationFrame(() => {
+        focusInput()
+        window.setTimeout(focusInput, 0)
+        for (const delayMs of DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS) {
+          window.setTimeout(focusInput, delayMs)
+        }
+      })
+    }
+    const hostFocusPromise = window.browserShell.focusBrowserShellHost()
+    void hostFocusPromise.then(scheduleFocusAttempts, scheduleFocusAttempts)
   }, [])
 
   // Ensure unknown persisted providers normalize to the bundled runtime before any
@@ -631,7 +669,7 @@ function ShellChatSurfaceControllerHost({
   const citationSources = useConversationSources(activeConversation.conversation.id)
 
   // Auth-fallback banner state. The agent-auth subscription clears the
-  // fallback once Inspector reconnects (see onChange below).
+  // fallback once Sol reconnects (see onChange below).
   const [authFallback, dismissAuthFallback] = useChatAuthFallback(
     activeConversation.conversation.id,
     runtime.provider,
@@ -639,10 +677,10 @@ function ShellChatSurfaceControllerHost({
   const clearErrorRef = useLatestRef(session.clearError)
   const { statuses: agentAuthStatuses, refresh: refreshAgentAuthStatuses } = useAgentAuthStatuses({
     onChange: React.useCallback((next) => {
-      if (!next.pi.connected) return
+      if (!next[runtime.provider]?.connected) return
       dismissAuthFallback()
       clearErrorRef.current()
-    }, [clearErrorRef, dismissAuthFallback]),
+    }, [clearErrorRef, dismissAuthFallback, runtime.provider]),
   })
   const handleAuthFallbackDismiss = React.useCallback(() => {
     dismissAuthFallback()
@@ -700,16 +738,23 @@ function ShellChatSurfaceControllerHost({
     lastTurnEnd: session.lastTurnEnd,
     hostActions,
   })
+  const isDockedSideChatComposerVisible = mode === 'docked' &&
+    resolvedSurfaceId.startsWith('sidechat:') &&
+    !activePlanReply
+  const handleComposerEditorReady = React.useCallback(() => {
+    if (!isDockedSideChatComposerVisible) return
+    focusChatInput()
+  }, [focusChatInput, isDockedSideChatComposerVisible])
 
   React.useEffect(() => {
-    if (mode !== 'docked' || activePlanReply) return
+    if (!isDockedSideChatComposerVisible) return
     focusChatInput()
   }, [
     activeConversation.browserTabId,
     activeConversation.conversation.id,
-    activePlanReply,
     focusChatInput,
-    mode,
+    isDockedSideChatComposerVisible,
+    resolvedSurfaceId,
   ])
 
   useDocumentPasteWithin(inputShellRef, handlePaste)
@@ -775,12 +820,17 @@ function ShellChatSurfaceControllerHost({
     () => buildChatSurfaceLayoutStyle(chatSurfaceStyle, { isDockedSideChat }),
     [chatSurfaceStyle, isDockedSideChat],
   )
+  const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
+  const requestTerminalFocus = React.useCallback(() => {
+    terminalDockRef.current?.focusTerminal()
+  }, [])
   const handleTerminalClosed = React.useCallback(() => {
     setIsTerminalResizing(false)
     focusChatInput()
   }, [focusChatInput])
   const {
     closeTerminal,
+    handleTerminalFocusChange,
     isTerminalOpen,
     setTerminalHeightPx,
     terminalHeightPx,
@@ -788,6 +838,7 @@ function ShellChatSurfaceControllerHost({
     activeBrowserTabId: activeConversation.browserTabId,
     conversationId: activeConversation.conversation.id,
     isFullscreen,
+    onRequestTerminalFocus: requestTerminalFocus,
     onTerminalClosed: handleTerminalClosed,
     projectPath: chatContext.identity.projectPath,
     scopeId: activeConversation.scopeId,
@@ -1012,7 +1063,7 @@ function ShellChatSurfaceControllerHost({
     return {
       maxTurnGroups: foregroundWindow,
       label: `Show ${hidden} earlier ${hidden === 1 ? 'turn' : 'turns'}`,
-      onShowEarlier: () => setRevealedEarlierTurns((value) => value + FOREGROUND_CHAT_SHOW_EARLIER_BATCH_TURNS),
+      onShowEarlier: showEarlierTurns,
     }
   })()
   const deferHistoricalAgentContent = isDocumentVisible && displayedUserMessageEntries.length > VISIBLE_CHAT_INITIAL_AGENT_TAIL_TURNS
@@ -1084,6 +1135,7 @@ function ShellChatSurfaceControllerHost({
         bottomDockResizing: isTerminalOpen && isTerminalResizing,
         bottomDock: (
           <ProjectTerminalDock
+            ref={terminalDockRef}
             allowHomeDirectory
             browserTabId={activeConversation.browserTabId}
             conversationId={activeConversation.conversation.id}
@@ -1093,6 +1145,7 @@ function ShellChatSurfaceControllerHost({
             onHeightChange={setTerminalHeightPx}
             onOpenTerminalInSplit={handleOpenTerminalInSplit}
             onResizeStateChange={setIsTerminalResizing}
+            onTerminalFocusChange={handleTerminalFocusChange}
             projectLabel={chatContext.identity.projectLabel ?? (chatContext.identity.projectPath ? undefined : 'Home')}
             projectPath={chatContext.identity.projectPath}
             scopeId={activeConversation.scopeId}
@@ -1159,7 +1212,9 @@ function ShellChatSurfaceControllerHost({
                 editorRef={editorRef}
                 fileInputRef={fileInputRef}
                 intelligenceOptions={intelligenceOptions}
+                modelGroups={modelGroups}
                 modelOptions={modelOptions}
+                onEditorReady={handleComposerEditorReady}
                 pendingSeed={pendingSeed}
                 pendingSeedMentionContexts={pendingSeedMentionContexts}
                 pendingSeedHtmlContent={pendingSeedHtmlContent}
@@ -1194,8 +1249,10 @@ interface ShellChatComposerControllerHostProps {
   chatContext: BrowserShellChatSession['chatContext']
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
   fileInputRef: React.RefObject<HTMLInputElement | null>
-  intelligenceOptions: ReturnType<typeof intelligenceOptionsForPiRuntimeModel>
+  intelligenceOptions: ReturnType<typeof intelligenceOptionsForRuntimeModel>
+  modelGroups: ReturnType<typeof modelGroupsForRuntimeModel>
   modelOptions: ReturnType<typeof modelsForRuntimeModel>
+  onEditorReady?: () => void
   pendingSeed: string | null
   pendingSeedMentionContexts: MentionContextDescriptor[]
   pendingSeedHtmlContent?: string
@@ -1205,14 +1262,13 @@ interface ShellChatComposerControllerHostProps {
   showBranchDropdown: boolean
   showIntelligence: boolean
   showSpeed: boolean
-  speedOptions: ReturnType<typeof speedOptionsForPiRuntimeModel>
+  speedOptions: ReturnType<typeof speedOptionsForRuntimeModel>
   surfaceId: string
 }
 
 export interface ChatComposerController {
   input: string
   setInput: ChatInputProps['onChange']
-  onSend: ChatInputProps['onSend']
   placeholder?: string
   isStreaming: boolean
   onStop: NonNullable<ChatInputProps['onStop']>
@@ -1247,7 +1303,9 @@ function ShellChatComposerControllerHost({
   editorRef,
   fileInputRef,
   intelligenceOptions,
+  modelGroups,
   modelOptions,
+  onEditorReady,
   pendingSeed,
   pendingSeedMentionContexts,
   pendingSeedHtmlContent,
@@ -1303,21 +1361,48 @@ function ShellChatComposerControllerHost({
   }, [activeConversation.conversation.id])
 
   const handleModelChange = React.useCallback(
-    (nextModel: string) => {
+    (nextModel: string, selection?: ChatInputModelSelection) => {
+      const inferredProvider = providerForRuntimeModel(nextModel)
+      const nextProvider = selection?.provider && isRuntimeProvider(selection.provider)
+        ? selection.provider
+        : inferredProvider && isRuntimeProvider(inferredProvider)
+          ? inferredProvider
+        : runtime.provider
+      debugHarnessSelection('chat-surface:model-selected', {
+        surfaceId,
+        conversationId: activeConversation.conversation.id,
+        previousProvider: runtime.provider,
+        previousModel: runtime.model,
+        nextProvider,
+        nextModel,
+        selectionProvider: selection?.provider ?? null,
+        inferredProvider: inferredProvider ?? null,
+        credentialSource: selection?.credentialSource ?? null,
+      })
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
+        provider: nextProvider,
         model: nextModel,
-        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
-        speed: clampPiCodexSpeedForRuntimeModel(nextModel, runtime.speed),
+        credentialSource: selection?.credentialSource,
+        intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
+        speed: clampRuntimeSpeedForRuntimeModel(nextModel, runtime.speed),
       })
     },
-    [activeConversation.conversation.id, hostActions, runtime.intelligenceLevel, runtime.speed],
+    [
+      activeConversation.conversation.id,
+      hostActions,
+      surfaceId,
+      runtime.intelligenceLevel,
+      runtime.model,
+      runtime.provider,
+      runtime.speed,
+    ],
   )
 
   const handleIntelligenceChange = React.useCallback(
     (nextLevel: string) => {
       if (!isPiCodexIntelligenceLevel(nextLevel)) return
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
-        intelligenceLevel: clampPiCodexIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
+        intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(runtime.model, nextLevel),
       })
     },
     [activeConversation.conversation.id, hostActions, runtime.model],
@@ -1326,16 +1411,31 @@ function ShellChatComposerControllerHost({
   const handleChatModeChange = React.useCallback(
     (nextMode: string) => {
       if (nextMode !== 'agent' && nextMode !== 'plan') return
+      debugHarnessSelection('chat-surface:chat-mode-selected', {
+        surfaceId,
+        conversationId: activeConversation.conversation.id,
+        provider: runtime.provider,
+        model: runtime.model,
+        previousChatMode: runtime.chatMode ?? 'agent',
+        nextChatMode: nextMode,
+      })
       hostActions.setRuntimeSelection(activeConversation.conversation.id, { chatMode: nextMode })
     },
-    [activeConversation.conversation.id, hostActions],
+    [
+      activeConversation.conversation.id,
+      hostActions,
+      surfaceId,
+      runtime.chatMode,
+      runtime.model,
+      runtime.provider,
+    ],
   )
 
   const handleSpeedChange = React.useCallback(
     (nextSpeed: string) => {
       if (!isPiCodexSpeed(nextSpeed)) return
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
-        speed: clampPiCodexSpeedForRuntimeModel(runtime.model, nextSpeed),
+        speed: clampRuntimeSpeedForRuntimeModel(runtime.model, nextSpeed),
       })
     },
     [activeConversation.conversation.id, hostActions, runtime.model],
@@ -1517,7 +1617,6 @@ function ShellChatComposerControllerHost({
 
   const {
     prepareSendWithContent,
-    handleSend,
     handleSendWithContent,
     handleSendPrepared,
     handleSteerPrepared,
@@ -1872,10 +1971,13 @@ function ShellChatComposerControllerHost({
     () => ({
       value: runtime.model,
       options: modelOptions,
+      groups: modelGroups,
       onChange: handleModelChange,
+      onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
+      settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
     }),
-    [handleModelChange, modelOptions, runtime.model],
+    [handleModelChange, modelGroups, modelOptions, runtime.model],
   )
   const intelligenceFeature = React.useMemo(
     () => showIntelligence ? ({
@@ -1896,8 +1998,9 @@ function ShellChatComposerControllerHost({
   const handleEditorReady = React.useCallback(
     (ref: React.MutableRefObject<unknown>) => {
       editorRef.current = ref.current as BrowserShellChatEditorHandle | null
+      onEditorReady?.()
     },
-    [editorRef],
+    [editorRef, onEditorReady],
   )
   const handleComposerBlur = React.useCallback(() => {
     exitBrowserShellComposerSuggestions(editorRef.current)
@@ -1959,15 +2062,10 @@ function ShellChatComposerControllerHost({
       removeConversation,
     ],
   )
-  const handleSendCurrentInput = React.useCallback(() => {
-    void handleSend(input)
-  }, [handleSend, input])
-
   const composerController = React.useMemo<ChatComposerController>(
     () => ({
       input,
       setInput,
-      onSend: handleSendCurrentInput,
       isStreaming,
       onStop: session.stop,
       sendDisabled: false,
@@ -1991,7 +2089,6 @@ function ShellChatComposerControllerHost({
       attachmentFeature,
       chatContext.identity.projectPath,
       editorFeature,
-      handleSendCurrentInput,
       input,
       intelligenceFeature,
       isStreaming,
@@ -2027,7 +2124,6 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         value={controller.input}
         onChange={controller.setInput}
         placeholder={controller.placeholder}
-        onSend={controller.onSend}
         isStreaming={controller.isStreaming}
         onStop={controller.onStop}
         sendDisabled={controller.sendDisabled}

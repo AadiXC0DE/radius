@@ -5,12 +5,16 @@ import {
 } from '@inspector/chat-core'
 import type {
   BrowserShellChatEndPayload,
+  BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 
 import { getBrowserShellChatContext } from '../host/browser-shell-chat-context-registry'
 import { browserShellSolTurnStore } from '../host/browser-shell-sol-turn-store'
 import { scheduleCoalesced } from '../lib/coalesced-schedule'
 import { debugChatSend, warnChatSend } from '../debug/chat-send-debug-log'
+import { debugHarnessSelection, warnHarnessSelection } from '../debug/harness-selection-debug-log'
+import { capabilitiesForRuntimeProvider } from '../runtime/browser-shell-runtime-providers'
+import { resolveBrowserShellRuntimeSelection } from '../runtime/browser-shell-runtime-selection'
 import { resolveChatRequestActiveTurnIndex } from './chat-turn-index'
 
 interface AsyncChunkQueue<T> {
@@ -202,16 +206,80 @@ function createAbortError(): Error {
 }
 
 const TURN_RESUME_POLL_INTERVAL_MS = 2_000
+type BrowserShellTransportContext = NonNullable<ReturnType<typeof getBrowserShellChatContext>>
+
+function effectiveRuntimeForRequest(
+  request: ChatRequest<ChatMessage>,
+  context: BrowserShellTransportContext,
+): BrowserShellRuntimeSelection {
+  if (
+    !request.provider
+    && !request.model
+    && !request.credentialSource
+    && !request.intelligenceLevel
+    && !request.speed
+    && !request.agentExecutionMode
+  ) {
+    return context.runtime
+  }
+
+  const runtime = resolveBrowserShellRuntimeSelection({
+    patch: {
+      ...context.runtime,
+      ...(request.provider ? { provider: request.provider } : {}),
+      ...(request.model ? { model: request.model } : {}),
+      ...(request.credentialSource ? { credentialSource: request.credentialSource } : {}),
+      ...(request.intelligenceLevel ? { intelligenceLevel: request.intelligenceLevel } : {}),
+      ...(request.speed ? { speed: request.speed } : {}),
+      ...(request.agentExecutionMode ? { agentExecutionMode: request.agentExecutionMode } : {}),
+    },
+  })
+
+  if (
+    runtime.provider !== context.runtime.provider
+    || runtime.model !== context.runtime.model
+    || runtime.credentialSource !== context.runtime.credentialSource
+  ) {
+    debugHarnessSelection('chat-transport:runtime-from-request', {
+      conversationId: context.identity.conversationId,
+      sessionId: context.identity.sessionId,
+      scopeId: context.identity.scopeId,
+      contextProvider: context.runtime.provider,
+      contextModel: context.runtime.model,
+      requestProvider: request.provider ?? null,
+      requestModel: request.model ?? null,
+      effectiveProvider: runtime.provider,
+      effectiveModel: runtime.model,
+      effectiveCredentialSource: runtime.credentialSource ?? null,
+    })
+  }
+
+  return runtime
+}
+
+function contextWithRequestRuntime(
+  request: ChatRequest<ChatMessage>,
+  context: BrowserShellTransportContext,
+): BrowserShellTransportContext {
+  const runtime = effectiveRuntimeForRequest(request, context)
+  if (runtime === context.runtime) return context
+  return {
+    ...context,
+    runtime,
+    capabilities: capabilitiesForRuntimeProvider(runtime.provider),
+  }
+}
 
 function withRuntimeRequestFields(
   request: ChatRequest<ChatMessage>,
-  context: NonNullable<ReturnType<typeof getBrowserShellChatContext>>,
+  context: BrowserShellTransportContext,
 ): ChatRequest<ChatMessage> {
   return {
     ...request,
     cwdPath: context.identity.cwdPath ?? request.cwdPath,
     model: context.runtime.model,
     provider: context.runtime.provider,
+    credentialSource: context.runtime.credentialSource,
     intelligenceLevel: context.runtime.intelligenceLevel,
     speed: context.runtime.speed,
     browserUrl: request.browserUrl ?? context.browserUrl,
@@ -252,14 +320,15 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       throw new Error('Missing chat session id')
     }
 
-    const context = getBrowserShellChatContext(request.scopeId, sessionId)
-    if (!context) {
+    const baseContext = getBrowserShellChatContext(request.scopeId, sessionId)
+    if (!baseContext) {
       warnChatSend('chat-transport:missing-host-context', {
         scopeId: request.scopeId,
         sessionId,
       })
       throw new Error('Missing browser-shell chat host context')
     }
+    const context = contextWithRequestRuntime(request, baseContext)
 
     const requestId = `chat-${Date.now()}-${Math.random().toString(36).slice(2)}`
     const sendStartedAt = nowMs()
@@ -292,6 +361,7 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       projectPath: context.identity.projectPath ?? null,
       provider: context.runtime.provider,
       model: context.runtime.model,
+      credentialSource: context.runtime.credentialSource ?? null,
       intelligenceLevel: context.runtime.intelligenceLevel,
       speed: context.runtime.speed,
       agentExecutionMode: context.runtime.agentExecutionMode,
@@ -584,8 +654,22 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       scopeId: context.identity.scopeId,
       provider: context.runtime.provider,
       model: context.runtime.model,
+      credentialSource: context.runtime.credentialSource ?? null,
       restartPolicy: request.restartPolicy ?? null,
       chatTitleLength: extractChatTitle(request)?.length ?? 0,
+    })
+    debugHarnessSelection('chat-transport:turn-start-request', {
+      requestId,
+      conversationId: context.identity.conversationId,
+      sessionId,
+      scopeId: context.identity.scopeId,
+      provider: context.runtime.provider,
+      model: context.runtime.model,
+      credentialSource: context.runtime.credentialSource ?? null,
+      chatMode: context.runtime.chatMode ?? 'agent',
+      revision: context.runtime.revision ?? null,
+      requestModel: request.model ?? null,
+      restartPolicy: request.restartPolicy ?? null,
     })
     const turnStartStartedAt = nowMs()
     const startResult = await window.browserShell.chatTurnStart({
@@ -605,6 +689,22 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
       error: startResult.error ?? null,
       elapsedMs: elapsedSince(turnStartStartedAt),
     })
+    if (startResult.ok) {
+      debugHarnessSelection('chat-transport:turn-start-response', {
+        requestId,
+        ok: true,
+        turnId: startResult.turnId ?? null,
+        eventCount: startResult.events?.length ?? 0,
+        elapsedMs: elapsedSince(turnStartStartedAt),
+      })
+    } else {
+      warnHarnessSelection('chat-transport:turn-start-response', {
+        requestId,
+        ok: false,
+        error: startResult.error ?? null,
+        elapsedMs: elapsedSince(turnStartStartedAt),
+      })
+    }
 
     if (!startResult.ok) {
       detachTurnListeners()

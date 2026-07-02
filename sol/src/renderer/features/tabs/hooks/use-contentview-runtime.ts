@@ -5532,6 +5532,45 @@ export function useContentViewRuntime(options: {
   )
   openUrlInSplitRef.current = (url, options) => splitTabWithUrl(url, 'right', options)
 
+  const separateTabFromSplit = React.useCallback(
+    async (tabId: number) => {
+      const targetHandle = manager.list().find((handle) => handle.id === tabId) ?? null
+      if (!targetHandle) return
+
+      const sourceSlot = findSlotContainingTab(tabSlotsRef.current, tabId)
+      if (!sourceSlot || visibleTabIds(sourceSlot.root).length <= 1) return
+
+      markSplitLayoutMutationQuietWindow()
+      const nativeLayout = cloneTabSlotsState(
+        getWebContentsNamespace().unsplitTab(tabId, { closeEmptyWindow: false }) as TabSlotsState,
+      )
+      let nextLayout = setActiveTabSlot(nativeLayout, tabId)
+      activeTabIdRef.current = tabId
+      tabSlotsRef.current = nextLayout
+      flushSync(() => {
+        setTabSlots(nextLayout)
+        setActiveTabId(tabId)
+      })
+
+      const nativeSnapshot = setNativeTabLayoutSnapshot(nextLayout, tabId)
+      acceptedNativeLayoutRevisionRef.current = Math.max(
+        acceptedNativeLayoutRevisionRef.current,
+        nativeSnapshot.revision,
+      )
+      if (!tabSlotsStateEqual(nextLayout, nativeSnapshot.layout)) {
+        nextLayout = setActiveTabSlot(nativeSnapshot.layout, tabId)
+        activeTabIdRef.current = tabId
+        tabSlotsRef.current = nextLayout
+        flushSync(() => {
+          setTabSlots(nextLayout)
+          setActiveTabId(tabId)
+        })
+      }
+      syncTabs({}, tabId)
+    },
+    [manager, markSplitLayoutMutationQuietWindow, setTabSlots, syncTabs],
+  )
+
   const focusSplitCell = React.useCallback(
     async (cellId: string) => {
       const focusStartedAtMs = window.performance.now()
@@ -5657,6 +5696,7 @@ export function useContentViewRuntime(options: {
     managed?: boolean
     collapsed?: boolean
     pinned?: boolean
+    pinnedGroupIndex?: number
     projectId?: string
     workspaceKind?: TabGroup['workspaceKind']
   }) => {
@@ -5711,11 +5751,15 @@ export function useContentViewRuntime(options: {
       for (const memberTabId of groupTabIds.slice(1)) {
         next = addTabToGroupModel(next, memberTabId, createdGroupId)
       }
+      const orderedNext =
+        options?.pinned === true && typeof options.pinnedGroupIndex === 'number'
+          ? reorderPinnedTabGroupOrder(next, createdGroupId, options.pinnedGroupIndex)
+          : next
       return nativeGroupId
-        ? next.map((group) => group.id === createdGroupId
+        ? orderedNext.map((group) => group.id === createdGroupId
           ? { ...group, nativeGroupId }
           : group)
-        : next
+        : orderedNext
     })
     syncTabs()
     return createdGroupId
@@ -6983,6 +7027,7 @@ export function useContentViewRuntime(options: {
     splitTabWithTab,
     splitTabWithNewTab,
     splitTabWithUrl,
+    separateTabFromSplit,
     focusSplitCell,
     closeSplitCell,
     setSplitSizes,
@@ -7089,6 +7134,7 @@ export function useContentViewRuntime(options: {
     setTabGroupPinned,
     setTabMuted,
     setTabPinned,
+    separateTabFromSplit,
     splitTabWithNewTab,
     splitTabWithUrl,
     splitTabWithTab,

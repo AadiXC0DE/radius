@@ -10,11 +10,14 @@
 import { BrowserWindow, ipcMain } from 'electron'
 
 import {
+  BOOKMARKS_BAR_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_CONTEXT_MENU_SHOW_CHANNEL,
   BOOKMARKS_HIDE_POPOVER_CHANNEL,
   BOOKMARKS_OVERFLOW_MENU_HIDE_CHANNEL,
   BOOKMARKS_OVERFLOW_MENU_SHOW_CHANNEL,
   BOOKMARKS_SHOW_POPOVER_CHANNEL,
+  type BookmarkBarContextMenuShowRequest,
+  type BookmarkBarContextMenuShowResponse,
   type BookmarkContextMenuShowRequest,
   type BookmarkContextMenuShowResponse,
   type BookmarkOverflowMenuShowRequest,
@@ -26,6 +29,7 @@ import {
 import {
   popupMenuPositionFromScreen,
   hideBookmarkOverflowMenu,
+  showBookmarkBarContextMenuAt,
   showBookmarkContextMenuAt,
   showBookmarkOverflowMenu,
 } from '@main/features/bookmarks/bookmark-overflow-menu'
@@ -54,6 +58,22 @@ export function registerBookmarkHandlers(): void {
 
       const position = popupMenuPositionFromScreen(sourceWindow, request?.screenX, request?.screenY)
       return showBookmarkContextMenuAt(sourceWindow, position.x, position.y)
+    },
+  )
+
+  ipcMain.handle(
+    BOOKMARKS_BAR_CONTEXT_MENU_SHOW_CHANNEL,
+    async (
+      event,
+      request: BookmarkBarContextMenuShowRequest,
+    ): Promise<BookmarkBarContextMenuShowResponse> => {
+      const sourceWindow = BrowserWindow.fromWebContents(event.sender)
+      if (!sourceWindow || sourceWindow.isDestroyed()) {
+        return { visibility: null }
+      }
+
+      const position = popupMenuPositionFromScreen(sourceWindow, request?.screenX, request?.screenY)
+      return showBookmarkBarContextMenuAt(sourceWindow, position.x, position.y, request?.visibility)
     },
   )
 

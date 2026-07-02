@@ -10,6 +10,7 @@ import { useBrowserShellFrame } from '@renderer/features/shell/contexts/browser-
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import { derivePageAddressBarDisplayMetadata } from '@renderer/features/tabs/lib/page-address-bar-display-title'
 import { useBookmarksBarItems } from '@renderer/features/bookmarks/hooks/use-bookmarks-bar-items'
+import { useBookmarkBarVisibilityPreference } from '@renderer/features/bookmarks/hooks/use-bookmark-bar-visibility-preference'
 import { buildSolCoreProjectGitDiffPageUrl, isNewtabUrl } from '@shared/internal-pages/urls'
 import { isChatPageUrl } from '@shared/chat/chat-url'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
@@ -71,18 +72,30 @@ function useStableTopBarTabs(tabs: BrowserTab[]): BrowserTab[] {
   return stableRef.current.tabs
 }
 
-function postTerminalToggleToWebContents(webContents: WebContentsHandle | null | undefined): boolean {
+interface TerminalToggleOptions {
+  focusIfOpen?: boolean
+}
+
+function buildTerminalTogglePayload(options: TerminalToggleOptions = {}): Record<string, never> | TerminalToggleOptions {
+  return options.focusIfOpen === true ? { focusIfOpen: true } : {}
+}
+
+function postTerminalToggleToWebContents(
+  webContents: WebContentsHandle | null | undefined,
+  options: TerminalToggleOptions = {},
+): boolean {
   const wc = webContents as InternalPageMessageWebContents | null | undefined
+  const payload = buildTerminalTogglePayload(options)
   if (typeof wc?.sendToInternalPage === 'function') {
-    wc.sendToInternalPage('newtab:toggle-terminal', {})
+    wc.sendToInternalPage('newtab:toggle-terminal', payload)
     return true
   }
   if (typeof wc?.internalPages?.postMessage === 'function') {
-    wc.internalPages.postMessage('newtab:toggle-terminal', {})
+    wc.internalPages.postMessage('newtab:toggle-terminal', payload)
     return true
   }
   if (typeof wc?.internalPages?.send === 'function') {
-    wc.internalPages.send('newtab:toggle-terminal', {})
+    wc.internalPages.send('newtab:toggle-terminal', payload)
     return true
   }
   return false
@@ -91,10 +104,10 @@ function postTerminalToggleToWebContents(webContents: WebContentsHandle | null |
 function FocusedTerminalShortcut({
   onToggleTerminal,
 }: {
-  onToggleTerminal: () => void
+  onToggleTerminal: (options?: TerminalToggleOptions) => void
 }) {
   useBrowserShortcut('terminal.toggle', () => {
-    onToggleTerminal()
+    onToggleTerminal({ focusIfOpen: true })
   })
   return null
 }
@@ -165,10 +178,14 @@ function BrowserCellTopBarBody({
   const topBarTabsRef = React.useRef<readonly BrowserTab[]>(topBarTabs)
   topBarTabsRef.current = topBarTabs
   const getTopBarTabs = React.useCallback(() => topBarTabsRef.current, [])
+  const bookmarkBarVisibility = useBookmarkBarVisibilityPreference()
   const newtab = isNewtabUrl(cell.cellUrl)
   const showNewtabBookmarks = newtab && !chatChromeState.hasMessageActivity
-  const newtabBookmarks = useBookmarksBarItems(showNewtabBookmarks ? cell.webContents : null)
-  const newtabBookmarkItems = showNewtabBookmarks ? newtabBookmarks.items : undefined
+  const shouldShowBookmarkBar =
+    bookmarkBarVisibility === 'always' ||
+    (bookmarkBarVisibility === 'newtab' && showNewtabBookmarks)
+  const bookmarksBar = useBookmarksBarItems(shouldShowBookmarkBar ? cell.webContents : null)
+  const bookmarkBarItems = shouldShowBookmarkBar ? bookmarksBar.items : undefined
   const webContentsTopEdgeColor =
     typeof cell.webContents?.topEdgeColor === 'string'
       ? cell.webContents.topEdgeColor
@@ -210,14 +227,16 @@ function BrowserCellTopBarBody({
       projectLabel: diffProjectLabel,
     }))
   }, [cell.cellUrl, diffDock?.canOpen, diffProjectLabel, diffProjectPath, frame, tab?.tabId])
-  const handleToggleTerminal = React.useCallback(() => {
+  const handleToggleTerminal = React.useCallback((options: TerminalToggleOptions = {}) => {
     if (tab?.tabId === undefined) return
     const targetWebContents = cell.webContents ?? frame.getWebContentsById(tab.tabId)
-    if (postTerminalToggleToWebContents(targetWebContents)) return
+    if (postTerminalToggleToWebContents(targetWebContents, options)) return
+    const focusIfOpen = options.focusIfOpen === true
     if (newtab) {
       window.dispatchEvent(new CustomEvent('browser-shell:newtab-terminal-toggle', {
         detail: {
           browserTabId: tab.tabId,
+          focusIfOpen,
         },
       }))
       return
@@ -225,6 +244,7 @@ function BrowserCellTopBarBody({
     window.dispatchEvent(new CustomEvent('browser-shell:project-terminal-toggle', {
       detail: {
         browserTabId: tab.tabId,
+        focusIfOpen,
         projectPath: terminalProjectPath,
         projectLabel: terminalProjectLabel,
       },
@@ -274,7 +294,8 @@ function BrowserCellTopBarBody({
     topBarTabs,
     chatAddressBarDisplay,
     chatHasMessageActivity: chatChromeState.hasMessageActivity,
-    newtabBookmarkItems,
+    bookmarkBarVisibility,
+    bookmarkBarItems,
     pageThemeColor,
     pageZoomTargetId,
     pageZoomIndicator,
@@ -326,6 +347,11 @@ function BrowserCellTopBarBody({
         onSwitchToTab={frame.switchToTab}
         onSplitWithTab={frame.splitWithTab}
         onSplitWithNewTab={frame.splitWithNewTab}
+        onMoveSplitLeft={frame.moveSplitLeft}
+        onMoveSplitRight={frame.moveSplitRight}
+        onAddLeftSplit={frame.addLeftSplit}
+        onAddRightSplit={frame.addRightSplit}
+        onSeparateSplitTab={frame.separateSplitTab}
         onToggleChatPanel={cell.chatButton.onToggle ? handleToggleChatPanel : undefined}
         onToggleDiffPanel={diffDock?.canOpen && tab ? handleToggleDiffPanel : undefined}
         onToggleTerminal={canToggleTerminal ? handleToggleTerminal : undefined}
@@ -338,7 +364,8 @@ function BrowserCellTopBarBody({
         showSplitClose={frame.isSplit}
         onCloseSplit={cell.closeSplit}
         shortcutsEnabled={cell.isFocused}
-        newtabBookmarkItems={newtabBookmarkItems}
+        bookmarkBarItems={bookmarkBarItems}
+        bookmarkBarVisibility={bookmarkBarVisibility}
       />
       {cell.isFocused && canToggleTerminal ? (
         <FocusedTerminalShortcut onToggleTerminal={handleToggleTerminal} />
