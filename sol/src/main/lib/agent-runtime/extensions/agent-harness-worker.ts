@@ -24,6 +24,7 @@ import { writeJsonLineToWritable } from '@main/lib/encoding/safe-utf8'
 import type { RuntimeManagedAgentExtension } from './types.ts'
 import { createCodexRuntimeExtension } from '@main/extensions/agent-harnesses/codex/index.ts'
 import { createCursorRuntimeExtension } from '@main/extensions/agent-harnesses/cursor/index.ts'
+import { createClaudeCodeRuntimeExtension } from '@main/extensions/agent-harnesses/claude-code/index.ts'
 
 type WorkerArgs = {
   provider: string
@@ -56,6 +57,9 @@ function createWorkerExtension(args: WorkerArgs): RuntimeManagedAgentExtension {
   }
   if (args.provider === 'cursor' || args.extensionId === 'cursor') {
     return createCursorRuntimeExtension()
+  }
+  if (args.provider === 'claude-code' || args.extensionId === 'claude-code') {
+    return createClaudeCodeRuntimeExtension()
   }
   throw new Error(`Unsupported bundled agent harness worker provider: ${args.provider || args.extensionId}`)
 }

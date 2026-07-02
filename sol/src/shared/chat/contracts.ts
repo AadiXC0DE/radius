@@ -38,11 +38,13 @@ export const chatTurnEndChannel = (turnId: string): string =>
 
 export const PI_RUNTIME_PROVIDER_ID = 'pi' as const
 export const CODEX_BRIDGE_RUNTIME_PROVIDER_ID = 'codex-bridge' as const
+export const CLAUDE_CODE_RUNTIME_PROVIDER_ID = 'claude-code' as const
 export const CURSOR_RUNTIME_PROVIDER_ID = 'cursor' as const
 
 export type BrowserShellRuntimeProvider =
   | typeof PI_RUNTIME_PROVIDER_ID
   | typeof CODEX_BRIDGE_RUNTIME_PROVIDER_ID
+  | typeof CLAUDE_CODE_RUNTIME_PROVIDER_ID
   | typeof CURSOR_RUNTIME_PROVIDER_ID
   | (string & {})
 export type BrowserShellChatMode = 'agent' | 'plan'

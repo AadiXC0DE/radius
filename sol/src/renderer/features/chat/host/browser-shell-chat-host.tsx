@@ -30,13 +30,10 @@ import {
   capabilitiesForRuntimeProvider,
   credentialSourceForRuntimeModel,
   defaultModelForProvider,
-  modelForDefaultPiInferenceProvider,
   normalizeBrowserShellRuntimeProvider,
   resolveBrowserShellRuntimeSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
-import type { PiInferenceProviderId } from '@shared/pi/inference-providers'
-import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTabFaviconStatus } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import type { TabFinderTargetState } from '@renderer/features/tabs/lib/tab-finder-target'
@@ -322,7 +319,6 @@ export type BrowserShellChatHostState = ChatConversationsState & {
  * single context value.
  */
 export type ChatHostStateSnapshot = BrowserShellChatHostState & {
-  defaultInferenceProvider: PiInferenceProviderId
   mode: ChatPanelMode
   pendingSeed: string | null
   pendingSeedMentionContexts: MentionContextDescriptor[]
@@ -592,19 +588,8 @@ const REDUCER_DEPS: ChatHostReducerDeps = {
 
 export function BrowserShellChatHostProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = React.useState<BrowserShellChatHostState>(createInitialHostState)
-  const defaultInferenceProvider = useSettingsPreferencesSnapshot().defaultInferenceProvider
-  // Normalize intelligence/speed against the model the UI actually resolves for the
-  // default ('pi') runtime provider — which follows the default inference provider —
-  // not the hardcoded pi default model. Done in a ref so dispatch stays stable.
-  const reducerDeps = React.useMemo<ChatHostReducerDeps>(() => ({
-    ...REDUCER_DEPS,
-    defaultModelForProvider: (provider) =>
-      provider === 'pi'
-        ? modelForDefaultPiInferenceProvider(undefined, defaultInferenceProvider)
-        : defaultModelForProvider(provider),
-  }), [defaultInferenceProvider])
-  const reducerDepsRef = React.useRef(reducerDeps)
-  reducerDepsRef.current = reducerDeps
+  const reducerDepsRef = React.useRef(REDUCER_DEPS)
+  reducerDepsRef.current = REDUCER_DEPS
   const dispatch = React.useCallback((action: ChatHostAction) => {
     setState((prev) => chatHostReducer(prev, action, reducerDepsRef.current))
   }, [])
@@ -669,8 +654,8 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   const getRuntimeSelection = React.useCallback((conversationId?: string | null): BrowserShellRuntimeSelection => {
     const patch = conversationId ? stateRef.current.runtimeByConversationId[conversationId] : undefined
-    return resolveBrowserShellRuntimeSelection({ patch, defaultInferenceProvider })
-  }, [defaultInferenceProvider])
+    return resolveBrowserShellRuntimeSelection({ patch })
+  }, [])
 
   const dismissCurrentTabAttachment = React.useCallback((conversationId: string, browserTabId?: number | null) => {
     dispatch({ kind: 'dismissCurrentTab', conversationId, browserTabId })
@@ -2231,7 +2216,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   // when one of these fields changes.
   const stateSnapshot = React.useMemo<ChatHostStateSnapshot>(
     () => ({
-      defaultInferenceProvider,
       projectsById: state.projectsById,
       conversationsByScopeId: state.conversationsByScopeId,
       conversationHistoryByScopeId: state.conversationHistoryByScopeId,
@@ -2264,7 +2248,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     [
       activeChatContext,
       activeConversation,
-      defaultInferenceProvider,
       mode,
       pendingSeed,
       pendingSeedHtmlContent,

@@ -157,7 +157,6 @@ export type NativeSettingsChatAgentSnapshot = {
   /** @deprecated Use setupStatus. */
   connected?: boolean
   preferenceValue?: NativeSettingsChatAgentId
-  defaultProvider?: boolean
   menuActionLabel?: string
   secondaryActionLabel?: string
   buttonLabel?: string
@@ -326,8 +325,6 @@ export type NativeSettingsAction =
         | 'devToolsMode'
         | 'suppressNextjsOverlay'
         | 'enabledCursorModels'
-        | 'defaultChatAgent'
-        | 'defaultInferenceProvider'
         | 'preferredEditor'
         | 'addCoAuthorTrailer'
         | 'defaultCloneDirectory'
@@ -346,6 +343,13 @@ export type NativeSettingsAction =
       type: 'update-content-blocking-preference'
       key: 'enabled' | 'blockAds' | 'blockTrackers' | 'blockCookieBanners'
       value: boolean
+    }
+  | {
+      // Hand-declared new-chat default model; persisted to ~/.sol/settings.toml
+      // (not the JSON preferences store) so the TOML stays the single source of
+      // truth for new-chat identity.
+      type: 'set-default-chat-model'
+      model: string
     }
   | {
       type: 'connect-agent'
@@ -493,8 +497,5 @@ export type ThemePreference = 'light' | 'dark' | 'system'
 export type TabLayoutPreference = 'top-of-window' | 'sidebar'
 
 export type BookmarkBarVisibilityPreference = 'always' | 'newtab' | 'never'
-
-export type DefaultChatAgent = 'Pi'
-export type DefaultInferenceProvider = PiInferenceProviderId
 
 export type PreferredEditor = ProjectGitOpenFileExternalApp

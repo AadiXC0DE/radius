@@ -4,6 +4,7 @@ import { debugHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log'
 import { agentHarnessModelCatalogsFromRuntimeCatalogs } from '@shared/agent-runtime/harness-model-catalog'
 
 import { getNativeSettingsPreferences } from './settings-preferences-store'
+import { readSolDeclaredChatDefaults } from './sol-settings-toml'
 
 export function getSettingsPreferencesPayload(): Record<string, unknown> {
   const preferences = getNativeSettingsPreferences()
@@ -29,5 +30,8 @@ export function getSettingsPreferencesPayload(): Record<string, unknown> {
     ...preferencesWithRuntimeModels,
     agentHarnessRuntimeCatalogs,
     agentHarnessModelCatalogs: agentHarnessModelCatalogsFromRuntimeCatalogs(agentHarnessRuntimeCatalogs),
+    // Hand-declared new-chat identity from ~/.sol/settings.toml; validated
+    // against the catalogs renderer-side by the runtime-selection resolver.
+    solChatDefaults: readSolDeclaredChatDefaults(),
   }
 }

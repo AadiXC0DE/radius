@@ -795,9 +795,15 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
     SETTINGS_SNAPSHOT_SOURCE,
     /label: config\.label/,
   )
+  // The legacy defaultProvider flag was removed with the default-provider
+  // concept; the harness picker's checkmark is purely presentational.
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /defaultProvider/,
+  )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /defaultProvider: index === 0/,
+    /selected: index === 0/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -920,7 +926,10 @@ test('native chat harness setup lanes keep provider and harness settings actions
     /return provider\.id === PI_AZURE_OPENAI_PROVIDER_ID \? 'models-file' : 'auth-file'/,
   )
   assert.doesNotMatch(SETTINGS_SNAPSHOT_SOURCE, /codexConfigActionForTarget/)
-  assert.doesNotMatch(SETTINGS_SNAPSHOT_SOURCE, /run-codex-login|open-codex-config|codex-config-file/)
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /run-codex-login|open-codex-config|codex-config-file|run-claude-code-login|open-claude-code-config|claude-code-home|claude-code-auth-file/,
+  )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /if \(isHarnessExtensionSettingsLane\(config, lane\)\) \{[\s\S]*harnessExtensionAuthKey\(config\.runtimeProvider, lane\.id\)/,
@@ -929,8 +938,14 @@ test('native chat harness setup lanes keep provider and harness settings actions
     SETTINGS_TYPES_SOURCE,
     /NativeSettingsChatDetailRowSnapshot[\s\S]*detailRows\?: NativeSettingsChatDetailRowSnapshot\[\]/,
   )
-  assert.doesNotMatch(SETTINGS_TYPES_SOURCE, /type: 'open-codex-config'|type: 'run-codex-login'/)
-  assert.doesNotMatch(SETTINGS_ROUTER_SOURCE, /case 'open-codex-config'|case 'run-codex-login'|ensureUserCodexConfigFile/)
+  assert.doesNotMatch(
+    SETTINGS_TYPES_SOURCE,
+    /type: 'open-codex-config'|type: 'run-codex-login'|type: 'open-claude-code-config'|type: 'run-claude-code-login'|type: 'save-claude-code-api-key'/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'open-codex-config'|case 'run-codex-login'|ensureUserCodexConfigFile|case 'open-claude-code-config'|case 'run-claude-code-login'|ensureUserClaudeCodeSettingsFile/,
+  )
   assert.match(
     SETTINGS_TYPES_SOURCE,
     /type: 'execute-harness-settings-action'[\s\S]*actionId: string/,

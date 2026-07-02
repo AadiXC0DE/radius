@@ -48,9 +48,6 @@ export function useEnsureRuntimeProvider(
       previousModel: model,
       nextModel,
     })
-    host.setRuntimeSelection(conversationId, {
-      provider,
-      model: nextModel,
-    })
+    host.setRuntimeSelection(conversationId, { provider, model: nextModel })
   }, [conversationId, host, model, provider])
 }

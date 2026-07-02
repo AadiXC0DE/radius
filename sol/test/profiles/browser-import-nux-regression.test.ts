@@ -377,7 +377,14 @@ test('NUX provider connection advances and sets the connected default provider',
     /logoRect = SolNuxAspectFitRect\(imageSize, logoRect\)/,
   ], 'NUX provider cards keep real provider logo images')
   assert.doesNotMatch(nativeBridge, /SolNux(?:ShouldDrawNativeProviderBadge|DrawNativeProviderBadge)/)
-  assert.match(main, /function finishNativeNuxProviderConnection\(providerId: PiInferenceProviderId\): void \{[\s\S]*?updateNativeSettingsPreferences\(\{ defaultInferenceProvider: providerId \}\)[\s\S]*?bridge\.updateNuxWindow\(\{\s*phase: 'default-browser'/)
+  // The legacy defaultInferenceProvider preference was torn out — the NUX
+  // connect flow must advance without writing any settings preference.
+  const finishConnectionSource = main.match(
+    /function finishNativeNuxProviderConnection\(providerId: PiInferenceProviderId\): void \{[\s\S]*?\n\}/,
+  )?.[0] ?? ''
+  assert.match(finishConnectionSource, /bridge\.updateNuxWindow\(\{\s*phase: 'default-browser'/)
+  assert.doesNotMatch(finishConnectionSource, /updateNativeSettingsPreferences/)
+  assert.doesNotMatch(finishConnectionSource, /defaultInferenceProvider/)
   assert.match(main, /function focusNativeNuxWindowAfterProviderConnection\(bridge: MacNativeSettingsBridge\): void \{[\s\S]*?bridge\.focusNuxWindow\(\)[\s\S]*?setTimeout\(\(\) => \{[\s\S]*?bridge\.focusNuxWindow\(\)[\s\S]*?\}, 250\)/)
   assert.match(main, /let nativeNuxPendingSubscriptionProvider: PiInferenceProviderId \| null = null/)
   assert.match(main, /async function finishNativeNuxPendingSubscriptionProviderFromAuthChange\(\): Promise<void> \{[\s\S]*?const statuses = await getAgentAuthStatuses\(\)[\s\S]*?statuses\[providerId\]\?\.connected !== true[\s\S]*?nativeNuxPendingSubscriptionProvider = null[\s\S]*?finishNativeNuxProviderConnection\(providerId\)/)

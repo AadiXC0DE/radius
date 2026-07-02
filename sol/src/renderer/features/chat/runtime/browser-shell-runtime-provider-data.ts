@@ -1,4 +1,3 @@
-import type { DefaultChatAgent } from '@shared/settings/contracts'
 import {
   applyPiRuntimeModelOverridesFromSettingsPreferences,
   clampPiCodexIntelligenceLevelForRuntimeModel,
@@ -36,6 +35,10 @@ import {
   CODEX_BRIDGE_PROVIDER_ID,
 } from '@shared/codex/codex-bridge-runtime'
 import { createCodexBridgeModelCatalog } from '@shared/codex/codex-bridge-model-catalog'
+import {
+  CLAUDE_CODE_PROVIDER_ID,
+} from '@shared/claude-code/claude-code-runtime'
+import { createClaudeCodeModelCatalog } from '@shared/claude-code/claude-code-model-catalog'
 import {
   CURSOR_AGENT_PROVIDER_ID,
 } from '@shared/cursor/cursor-agent-runtime'
@@ -102,9 +105,10 @@ const PI_RUNTIME_PROVIDER_DATA: RuntimeProviderDataEntry = {
   })),
 }
 
-export const DEFAULT_AGENT_RUNTIME_PROVIDER: BrowserShellRuntimeProvider = CODEX_BRIDGE_PROVIDER_ID
+export const DEFAULT_AGENT_RUNTIME_PROVIDER: BrowserShellRuntimeProvider = CLAUDE_CODE_PROVIDER_ID
 
 const DEFAULT_AGENT_HARNESS_RUNTIME_CATALOGS: AgentHarnessRuntimeCatalogsByProvider = {
+  [CLAUDE_CODE_PROVIDER_ID]: createClaudeCodeModelCatalog(),
   [CODEX_BRIDGE_PROVIDER_ID]: createCodexBridgeModelCatalog(),
   [CURSOR_AGENT_PROVIDER_ID]: createCursorAgentModelCatalog(),
 }
@@ -124,10 +128,6 @@ const DEFAULT_HIDDEN_INTELLIGENCE_OPTIONS = [{
   label: 'Default',
 }]
 const DEFAULT_SPEED_OPTIONS = PI_CODEX_SPEED_OPTIONS.filter((option) => option.id === PI_CODEX_DEFAULT_SPEED)
-
-const DEFAULT_CHAT_AGENT_PROVIDER: Record<DefaultChatAgent, BrowserShellRuntimeProvider> = {
-  Pi: DEFAULT_AGENT_RUNTIME_PROVIDER,
-}
 
 function isNonEmptyRuntimeProvider(value: unknown): value is BrowserShellRuntimeProvider {
   return typeof value === 'string' && value.trim().length > 0
@@ -280,6 +280,18 @@ export function modelsForProvider(provider: BrowserShellRuntimeProvider): Runtim
   return modelsFromCatalog(provider) ?? []
 }
 
+/**
+ * The registered runtime provider whose current catalog contains the given
+ * model, or null. Catalog membership (not id-prefix) so selections pointing at
+ * models removed from the catalog fall back instead of being trusted.
+ */
+export function enabledProviderForModel(model?: string | null): BrowserShellRuntimeProvider | null {
+  if (!model) return null
+  const catalog = runtimeCatalogEntries()
+    .find((entry) => entry.models.some((option) => option.id === model && !option.disabled))
+  return catalog?.provider ?? null
+}
+
 export function modelsForPiInferenceProvider(provider: PiInferenceProviderId): RuntimeProviderModel[] {
   return getPiRuntimeModelsForProvider(provider).map((model) => ({
     id: model.runtimeModelId,
@@ -367,10 +379,6 @@ export function applyRuntimeProviderModelsFromSettingsPreferences(
       chatModes: catalog.chatModes,
     })),
   })
-}
-
-export function providerForDefaultChatAgent(agent: DefaultChatAgent): BrowserShellRuntimeProvider {
-  return DEFAULT_CHAT_AGENT_PROVIDER[agent]
 }
 
 export function intelligenceOptionsForRuntimeModel(model: string) {

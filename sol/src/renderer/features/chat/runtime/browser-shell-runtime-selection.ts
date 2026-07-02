@@ -9,18 +9,15 @@ import {
   PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   PI_CODEX_DEFAULT_SPEED,
 } from '@shared/pi/codex-runtime-settings'
-import {
-  PI_DEFAULT_INFERENCE_PROVIDER_ID,
-  type PiInferenceProviderId,
-} from '@shared/pi/inference-providers'
+import { PI_DEFAULT_INFERENCE_PROVIDER_ID } from '@shared/pi/inference-providers'
 import {
   DEFAULT_AGENT_RUNTIME_PROVIDER,
   clampRuntimeIntelligenceLevelForRuntimeModel,
   clampRuntimeSpeedForRuntimeModel,
   credentialSourceForRuntimeModel,
   defaultModelForProvider,
+  enabledProviderForModel,
   isRuntimeProvider,
-  modelForDefaultPiInferenceProvider,
   providerForRuntimeModel,
   runtimeCatalogForProvider,
   runtimeModelForProvider,
@@ -60,26 +57,37 @@ export function normalizeBrowserShellChatMode(
   return runtimeCatalogForProvider(provider)?.chatModes?.includes('plan') === true ? 'plan' : 'agent'
 }
 
-export function resolveRuntimeModelForDefaultInferenceProvider(
-  model: string | null | undefined,
-  defaultInferenceProvider: PiInferenceProviderId = PI_DEFAULT_INFERENCE_PROVIDER_ID,
-): string {
-  return modelForDefaultPiInferenceProvider(model, defaultInferenceProvider)
+/** Hand-declared new-chat defaults (from ~/.sol/settings.toml), pre-validation. */
+export type DeclaredRuntimeDefaults = {
+  model?: string
+  credentialSource?: string
+  intelligenceLevel?: string
+  speed?: string
 }
 
-export function resolveDefaultProjectBrowserShellRuntimeSelection(
-  defaultInferenceProvider: PiInferenceProviderId = PI_DEFAULT_INFERENCE_PROVIDER_ID,
+/**
+ * Seed a runtime selection for a new chat from the user's hand-declared
+ * defaults, when the declared model still exists in a registered provider's
+ * current catalog; otherwise the default provider's catalog default.
+ */
+export function resolveInitialRuntimeSelection(
+  declared?: DeclaredRuntimeDefaults | null,
+  options?: { agentExecutionMode?: BrowserShellRuntimeSelection['agentExecutionMode'] },
 ): BrowserShellRuntimeSelection {
-  void defaultInferenceProvider
-  const model = defaultModelForProvider(DEFAULT_AGENT_RUNTIME_PROVIDER)
-  const credentialSource = credentialSourceForRuntimeModel(DEFAULT_AGENT_RUNTIME_PROVIDER, model)
+  const declaredProvider = enabledProviderForModel(declared?.model)
+  const provider = declaredProvider ?? DEFAULT_AGENT_RUNTIME_PROVIDER
+  const model = declaredProvider && declared?.model ? declared.model : defaultModelForProvider(provider)
+  const credentialSource = provider === PI_RUNTIME_PROVIDER_ID
+    ? undefined
+    : credentialSourceForRuntimeModel(provider, model) ?? declared?.credentialSource
   return {
-    provider: DEFAULT_AGENT_RUNTIME_PROVIDER,
+    provider,
     model,
-    credentialSource,
-    intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(model, PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL),
-    speed: clampRuntimeSpeedForRuntimeModel(model, PI_CODEX_DEFAULT_SPEED),
-    agentExecutionMode: 'project',
+    ...(credentialSource ? { credentialSource } : {}),
+    intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(model, declared?.intelligenceLevel),
+    speed: clampRuntimeSpeedForRuntimeModel(model, declared?.speed),
+    agentExecutionMode: options?.agentExecutionMode
+      ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.agentExecutionMode,
     permissionMode: DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
     chatMode: DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.chatMode,
   }
@@ -87,14 +95,12 @@ export function resolveDefaultProjectBrowserShellRuntimeSelection(
 
 export function resolveBrowserShellRuntimeSelection({
   patch,
-  defaultInferenceProvider = PI_DEFAULT_INFERENCE_PROVIDER_ID,
 }: {
   patch?: BrowserShellRuntimeSelectionPatch
-  defaultInferenceProvider?: PiInferenceProviderId
 } = {}): BrowserShellRuntimeSelection {
   const runtimePatch = patch ?? {}
   const provider = normalizeBrowserShellRuntimeProvider(runtimePatch.provider)
-  const model = runtimeModelForProvider(provider, runtimePatch.model, defaultInferenceProvider)
+  const model = runtimeModelForProvider(provider, runtimePatch.model, PI_DEFAULT_INFERENCE_PROVIDER_ID)
   const credentialSource = provider === PI_RUNTIME_PROVIDER_ID
     ? undefined
     : credentialSourceForRuntimeModel(provider, model) ?? runtimePatch.credentialSource
@@ -120,11 +126,9 @@ export function resolveBrowserShellRuntimeSelection({
 export function resolveBrowserShellRuntimeSelectionForModelSelection({
   runtime,
   selection,
-  defaultInferenceProvider = PI_DEFAULT_INFERENCE_PROVIDER_ID,
 }: {
   runtime: BrowserShellRuntimeSelection
   selection?: ChatInputModelSelection | null
-  defaultInferenceProvider?: PiInferenceProviderId
 }): BrowserShellRuntimeSelection {
   if (!selection?.model) return runtime
 
@@ -147,6 +151,5 @@ export function resolveBrowserShellRuntimeSelectionForModelSelection({
       ),
       speed: clampRuntimeSpeedForRuntimeModel(selection.model, runtime.speed),
     },
-    defaultInferenceProvider,
   })
 }
