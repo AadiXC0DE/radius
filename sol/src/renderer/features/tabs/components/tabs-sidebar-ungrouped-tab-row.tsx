@@ -60,6 +60,9 @@ export function TabsSidebarUngroupedTabRow({
   const isTornOut = state.tornOutTabId === tab.tabId
   const isReordering = state.reorderingTabId === tab.tabId
   const isVisuallyHovered = state.popoverPreviewTabId === tab.tabId
+  const isSwitcherHighlighted = slotLeaves.some(
+    (leaf) => state.tabSwitcherHighlightedTabId === leaf.tabId,
+  )
   const editingTitleValue =
     state.editingTabTitle?.tabId === tab.tabId
       ? state.editingTabTitle.value
@@ -93,6 +96,7 @@ export function TabsSidebarUngroupedTabRow({
         data-dragging={state.draggingTabId === tab.tabId ? 'true' : 'false'}
         data-hovered={!state.isTabDragInProgress && isVisuallyHovered ? 'true' : 'false'}
         data-in-group={tabGroup ? 'true' : 'false'}
+        data-switcher-highlighted={isSwitcherHighlighted ? 'true' : undefined}
         onMouseEnter={(event) => {
           actions.tabMouseEnter(event.currentTarget, tab, {
             items: splitPreviewItems,

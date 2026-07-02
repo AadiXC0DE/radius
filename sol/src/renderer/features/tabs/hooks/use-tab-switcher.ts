@@ -24,12 +24,15 @@ import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-r
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import type { TabSlotNode, TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
+import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 
 interface UseTabSwitcherOptions {
   tabs: BrowserTab[]
+  tabGroups: readonly TabGroup[]
   tabSlots: TabSlotView[]
   activeTabId: number | null
   setActiveTab: (tabId: number) => void | Promise<void>
+  setHighlightedTabId: (tabId: number | null) => void
   getContentViewElement: () => Element | null
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
 }
@@ -99,7 +102,32 @@ function buildPreviewLayout(
   }
 }
 
-function buildSwitcherTabs(entries: SwitcherEntry[]): TabSwitcherTab[] {
+function buildTabGroupByTabId(tabGroups: readonly TabGroup[]): Map<number, TabGroup> {
+  const tabGroupByTabId = new Map<number, TabGroup>()
+  for (const group of tabGroups) {
+    for (const tabId of group.tabIds) {
+      tabGroupByTabId.set(tabId, group)
+    }
+  }
+  return tabGroupByTabId
+}
+
+function getSwitcherEntryGroupName(
+  tabs: readonly BrowserTab[],
+  tabGroupByTabId: ReadonlyMap<number, TabGroup>,
+): string | undefined {
+  for (const tab of tabs) {
+    const name = tabGroupByTabId.get(tab.tabId)?.name.trim()
+    if (name) return name
+  }
+  return undefined
+}
+
+function buildSwitcherTabs(
+  entries: SwitcherEntry[],
+  tabGroups: readonly TabGroup[],
+): TabSwitcherTab[] {
+  const tabGroupByTabId = buildTabGroupByTabId(tabGroups)
   return entries.map(({ slot, tabs, leadTab }) => {
     const tab = leadTab
     const rawFavicon = tab.favicons[0]
@@ -112,6 +140,7 @@ function buildSwitcherTabs(entries: SwitcherEntry[]): TabSwitcherTab[] {
       slotId: slot.slotId,
       tabIds: tabs.map((entry) => entry.tabId),
       title: slot.split ? buildSlotTitle(slot.root, tabsById) : getTabTitle(tab),
+      groupName: getSwitcherEntryGroupName(tabs, tabGroupByTabId),
       url: tab.url || '',
       favicon: getCachedFaviconDataUri(rawFavicon),
       thumbnail: nativePreview?.thumbnailDataUri ?? getCachedFaviconDataUri(rawFavicon),
@@ -154,6 +183,11 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
   const sessionRef = React.useRef<SessionState | null>(null)
   const tabActivityRef = React.useRef<Map<number, number>>(new Map())
 
+  const updateHighlightedTab = React.useCallback((state: SessionState | null) => {
+    const tabId = state ? state.orderedTabIds[state.selectedIndex] ?? null : null
+    optionsRef.current.setHighlightedTabId(tabId)
+  }, [])
+
   // Track when each tab was last active so the switcher can show the
   // most-recently-used tabs first.
   React.useEffect(() => {
@@ -183,7 +217,7 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
       const sessionEntries = selectMostRecentEntries(opts.tabSlots, opts.tabs, tabActivityRef.current)
         .filter((entry) => orderedSet.has(entry.leadTab.tabId))
         .sort((a, b) => state.orderedTabIds.indexOf(a.leadTab.tabId) - state.orderedTabIds.indexOf(b.leadTab.tabId))
-      const tabs = buildSwitcherTabs(sessionEntries)
+      const tabs = buildSwitcherTabs(sessionEntries, opts.tabGroups)
       try {
         await window.browserShell.updateTabSwitcher({
           sessionId: state.sessionId,
@@ -210,6 +244,7 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
         return
       }
       sessionRef.current = null
+      updateHighlightedTab(null)
       try {
         await window.browserShell.endTabSwitcher({ sessionId: state.sessionId })
       } catch {
@@ -236,6 +271,7 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
           return
         }
         state.selectedIndex = (state.selectedIndex + direction + count) % count
+        updateHighlightedTab(state)
         void sendIndex(state)
         return
       }
@@ -263,7 +299,7 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
         orderedTabIds,
       }
       sessionRef.current = state
-      const switcherTabs = buildSwitcherTabs(visibleEntries)
+      const switcherTabs = buildSwitcherTabs(visibleEntries, opts.tabGroups)
       let opened = false
       try {
         opened = await window.browserShell.startTabSwitcher({
@@ -283,6 +319,7 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
       if (sessionRef.current?.sessionId !== sessionId) {
         // Session was already cancelled while start was in flight. Close the
         // native overlay so it doesn't linger.
+        updateHighlightedTab(null)
         try {
           await window.browserShell.endTabSwitcher({ sessionId })
         } catch {
@@ -290,6 +327,7 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
         }
         return
       }
+      updateHighlightedTab(state)
 
       // Preview capture can be slow for inactive/unbound WebContents. Do not
       // block the shortcut opening on it; update the native overlay when the
@@ -361,5 +399,5 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
         void closeSession(false)
       }
     }
-  }, [])
+  }, [updateHighlightedTab])
 }

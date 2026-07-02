@@ -23,3 +23,51 @@ export function getBrowserShellGitEnv(): NodeJS.ProcessEnv {
   }
   return env
 }
+
+function parseNullSeparatedEnv(output: string): NodeJS.ProcessEnv {
+  const parsed: NodeJS.ProcessEnv = {}
+  for (const entry of output.split('\0')) {
+    if (!entry) continue
+    const separatorIndex = entry.indexOf('=')
+    if (separatorIndex <= 0) continue
+    parsed[entry.slice(0, separatorIndex)] = entry.slice(separatorIndex + 1)
+  }
+  return parsed
+}
+
+let loginShellEnvPromise: Promise<NodeJS.ProcessEnv | null> | null = null
+
+async function loadLoginShellEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv | null> {
+  if (process.platform === 'win32') return null
+  const { homedir } = await import('node:os')
+  const { execFile } = await import('node:child_process')
+  const shell = env.SHELL?.trim() || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/sh')
+  return await new Promise((resolve) => {
+    execFile(
+      shell,
+      ['-l', '-c', '/usr/bin/env -0'],
+      {
+        cwd: homedir(),
+        encoding: 'utf8',
+        env,
+        maxBuffer: 1024 * 1024,
+        timeout: 3000,
+      },
+      (_error, stdout) => {
+        resolve(stdout ? parseNullSeparatedEnv(stdout) : null)
+      },
+    )
+  })
+}
+
+export async function getShellEnhancedProcessEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<NodeJS.ProcessEnv> {
+  if (env !== process.env) return { ...env }
+  loginShellEnvPromise ??= loadLoginShellEnv(env).catch(() => null)
+  const shellEnv = await loginShellEnvPromise
+  return {
+    ...(shellEnv ?? {}),
+    ...env,
+  }
+}

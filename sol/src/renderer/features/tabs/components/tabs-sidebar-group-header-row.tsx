@@ -50,6 +50,9 @@ export function TabsSidebarGroupHeaderRow({
   const groupIsHovered =
     state.hoveredGroupId === item.group.id ||
     item.group.tabIds.some((tabId) => state.popoverPreviewTabId === tabId)
+  const groupHasSwitcherHighlight =
+    state.tabSwitcherHighlightedTabId !== null &&
+    item.group.tabIds.includes(state.tabSwitcherHighlightedTabId)
   const hasProjectMetadata = typeof item.group.projectId === 'string' && item.group.projectId.length > 0
   const isWorktreeProjectGroup = hasProjectMetadata && item.group.workspaceKind === 'worktree'
   const showsEmptyProjectFolderPlaceholder =
@@ -102,6 +105,7 @@ export function TabsSidebarGroupHeaderRow({
       data-normal-group-preview={isNormalGroupDragPreview ? 'true' : undefined}
       data-pending-drop={groupHasPendingDrop ? 'true' : 'false'}
       data-row-kind="group-header"
+      data-switcher-highlighted={groupHasSwitcherHighlight ? 'true' : undefined}
       data-torn-out={isTornOutGroup ? 'true' : 'false'}
       onMouseEnter={() => actions.groupMouseEnter(item.group.id)}
       onMouseLeave={() => actions.groupMouseLeave(item.group.id)}

@@ -4148,14 +4148,16 @@ html, body, #app {
 }
 
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__pinned-tab:not([data-active='true']):hover,
-.tabs-sidebar__pinned-tab:not([data-active='true'])[data-hovered='true'] {
+.tabs-sidebar__pinned-tab:not([data-active='true'])[data-hovered='true'],
+.tabs-sidebar__pinned-tab:not([data-active='true'])[data-switcher-highlighted='true'] {
   background:
     color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 6%, rgba(255, 255, 255, 0.88));
   border-color: color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 24%, rgba(15, 23, 42, 0.16));
 }
 
 :root.dark .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__pinned-tab:not([data-active='true']):hover,
-:root.dark .tabs-sidebar__pinned-tab:not([data-active='true'])[data-hovered='true'] {
+:root.dark .tabs-sidebar__pinned-tab:not([data-active='true'])[data-hovered='true'],
+:root.dark .tabs-sidebar__pinned-tab:not([data-active='true'])[data-switcher-highlighted='true'] {
   background:
     color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 10%, rgba(255, 255, 255, 0.18));
   border-color: color-mix(in srgb, var(--profile-color, var(--theme-fg-primary)) 20%, rgba(255, 255, 255, 0.16));
@@ -4698,7 +4700,8 @@ html, body, #app {
 }
 
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:not([data-active='true']):hover,
-.tabs-sidebar__tab:not([data-active='true'])[data-hovered='true'] {
+.tabs-sidebar__tab:not([data-active='true'])[data-hovered='true'],
+.tabs-sidebar__tab:not([data-active='true'])[data-switcher-highlighted='true'] {
   --tabs-sidebar-close-surface: color-mix(
     in srgb,
     rgba(255, 255, 255, 0.78) 88%,
@@ -4708,7 +4711,8 @@ html, body, #app {
 }
 
 :root.dark .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:not([data-active='true']):hover,
-:root.dark .tabs-sidebar__tab:not([data-active='true'])[data-hovered='true'] {
+:root.dark .tabs-sidebar__tab:not([data-active='true'])[data-hovered='true'],
+:root.dark .tabs-sidebar__tab:not([data-active='true'])[data-switcher-highlighted='true'] {
   --tabs-sidebar-close-surface: color-mix(
     in srgb,
     rgba(255, 255, 255, 0.1) 88%,
@@ -5367,6 +5371,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__group-row[data-active='true'] > .tabs-sidebar__group-background-span,
+.tabs-sidebar__group-row--header[data-collapsed='true'][data-switcher-highlighted='true'] > .tabs-sidebar__group-background-span,
 .tabs-sidebar__group-row--header[data-pending-drop='true'] > .tabs-sidebar__group-background-span,
 .tabs-sidebar__group-row--header[data-runtime-pending-drop='true'] > .tabs-sidebar__group-background-span {
   opacity: 1;

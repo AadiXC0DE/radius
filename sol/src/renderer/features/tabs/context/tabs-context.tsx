@@ -678,6 +678,7 @@ interface TabsContextProps {
   bookmark: UseBookmarkStateResult
   popoverPreviewTabId: number | null
   setPopoverPreviewTabId: (tabId: number | null) => void
+  tabSwitcherHighlightedTabId: number | null
 }
 
 const TabsContext = createContext<TabsContextProps | undefined>(undefined)
@@ -949,6 +950,7 @@ export function TabsContextProvider({
     })
   }, [runtimeTabs, switchRuntimeTab])
   const [popoverPreviewTabId, setPopoverPreviewTabId] = useState<number | null>(null)
+  const [tabSwitcherHighlightedTabId, setTabSwitcherHighlightedTabId] = useState<number | null>(null)
 
 
   const activeTab = useMemo(
@@ -1370,9 +1372,11 @@ export function TabsContextProvider({
 
   useTabSwitcher({
     tabs: runtime.browser.tabs,
+    tabGroups: runtime.tabGroups,
     tabSlots: runtime.tabSlots,
     activeTabId,
     setActiveTab: runtime.switchTab,
+    setHighlightedTabId: setTabSwitcherHighlightedTabId,
     getContentViewElement: runtime.getContentViewElement,
     getWebContentsById: runtimeGetWebContentsById,
   })
@@ -1677,6 +1681,7 @@ export function TabsContextProvider({
     bookmark,
     popoverPreviewTabId,
     setPopoverPreviewTabId,
+    tabSwitcherHighlightedTabId,
   }), [
     activeBrowserViewContext,
     activeTab,
@@ -1691,6 +1696,7 @@ export function TabsContextProvider({
     openOrFocusChatTab,
     popoverPreviewTabId,
     projectsById,
+    tabSwitcherHighlightedTabId,
     runtime.activeCellId,
     runtime.activeWebContents,
     addTabToGroupRight,

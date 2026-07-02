@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
-  getUserCodexConfigStatus,
+  buildCodexAppServerEnv,
   saveUserCodexApiKey,
 } from '../../src/main/lib/codex/user-config.ts'
 
@@ -17,27 +17,30 @@ test('Codex API key setup writes Codex-owned auth.json', async () => {
 
   const savedPath = await saveUserCodexApiKey('  sk-test-codex-key  ', env)
   const auth = JSON.parse(await readFile(authPath, 'utf8')) as Record<string, unknown>
-  const status = await getUserCodexConfigStatus(env)
 
   assert.equal(savedPath, authPath)
   assert.equal(auth.existing, true)
   assert.equal(auth.OPENAI_API_KEY, 'sk-test-codex-key')
-  assert.equal(status.connected, true)
-  assert.equal(status.credentialSource, 'auth-file')
-  assert.equal(status.credentialType, 'api-key')
-  assert.equal(status.providerLabel, 'openai')
-  assert.equal(status.authLabel, 'API key')
 })
 
-test('Codex config status reports configured provider from config.toml', async () => {
-  const codexHome = await mkdtemp(join(tmpdir(), 'sol-codex-user-config-provider-'))
-  await writeFile(join(codexHome, 'config.toml'), 'model_provider = "sandbox"\n')
+test('Codex app-server env preserves provider env and base URL while stripping ambient access token', async () => {
+  const codexHome = await mkdtemp(join(tmpdir(), 'sol-codex-user-config-env-'))
 
-  const status = await getUserCodexConfigStatus({ BROWSER_SHELL_USER_CODEX_HOME: codexHome })
+  const env = buildCodexAppServerEnv({
+    cwd: '/tmp/project',
+    env: {
+      BROWSER_SHELL_USER_CODEX_HOME: codexHome,
+      AZURE_OPENAI_API_KEY: 'azure-test-key',
+      OPENAI_BASE_URL: 'https://proxy.example.test/v1',
+      CODEX_ACCESS_TOKEN: 'ambient-access-token',
+    },
+  })
 
-  assert.equal(status.connected, false)
-  assert.equal(status.providerLabel, 'sandbox')
-  assert.equal(status.authLabel, 'Needs login')
+  assert.equal(env.CODEX_HOME, codexHome)
+  assert.equal(env.CODEX_WORKING_DIR, '/tmp/project')
+  assert.equal(env.AZURE_OPENAI_API_KEY, 'azure-test-key')
+  assert.equal(env.OPENAI_BASE_URL, 'https://proxy.example.test/v1')
+  assert.equal(env.CODEX_ACCESS_TOKEN, undefined)
 })
 
 test('Codex API key setup rejects empty keys', async () => {

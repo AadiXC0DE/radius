@@ -68,6 +68,9 @@ export function TabsSidebarGroupTabRow({
   const groupIsTornOut = state.tornOutTabId === groupTab.tabId
   const wholeGroupIsTornOut = state.tornOutGroupId === item.group.id
   const groupIsReordering = state.reorderingTabId === groupTab.tabId
+  const groupIsSwitcherHighlighted = groupSlotLeaves.some(
+    (leaf) => state.tabSwitcherHighlightedTabId === leaf.tabId,
+  )
   const groupIsPendingDrop = item.isPendingDrop
   const groupDragVisualOffsetY = wholeGroupIsDragging && draggingGroupVisual ? draggingGroupVisual.offsetY : 0
   const groupIsLastVisibleRow = item.groupTabIndex >= item.group.tabIds.length - 1
@@ -114,6 +117,7 @@ export function TabsSidebarGroupTabRow({
           data-dragging={state.draggingTabId === groupTab.tabId ? 'true' : 'false'}
           data-hovered={!state.isTabDragInProgress && groupIsVisuallyHovered ? 'true' : 'false'}
           data-in-group="true"
+          data-switcher-highlighted={groupIsSwitcherHighlighted ? 'true' : undefined}
           onMouseEnter={(event) => {
             actions.tabMouseEnter(event.currentTarget, groupTab, {
               items: splitPreviewItems,

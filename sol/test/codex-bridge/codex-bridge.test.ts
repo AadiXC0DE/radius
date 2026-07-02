@@ -333,9 +333,6 @@ test('codex bridge is exposed through the runtime managed extension envelope', a
       description: 'Codex will read auth.json and config.toml from your Codex home.',
       providerLabel: 'openai',
       authLabel: 'ChatGPT',
-      homePath: '/tmp/.codex',
-      configPath: '/tmp/.codex/config.toml',
-      authPath: '/tmp/.codex/auth.json',
     }),
     saveApiKey: async () => {},
   })
@@ -401,9 +398,6 @@ test('codex runtime extension owns settings status, actions, and API key submit 
       description: 'Create config.toml or run codex login to set up your Codex harness.',
       providerLabel: 'openai',
       authLabel: 'Needs login',
-      homePath: '/tmp/.codex',
-      configPath: '/tmp/.codex/config.toml',
-      authPath: '/tmp/.codex/auth.json',
     }),
     saveApiKey: async (apiKey) => {
       savedApiKeys.push(apiKey)
@@ -1070,7 +1064,7 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
       CODEX_HOME: codexHome,
       CODEX_WORKING_DIR: dir,
       CODEX_ACCESS_TOKEN: null,
-      OPENAI_BASE_URL: null,
+      OPENAI_BASE_URL: 'https://ambient.example.test/v1',
     })
     assert.match(String(threadStart.developerInstructions), /Sol Browser hosts this Codex app-server session/)
     assert.equal('baseInstructions' in threadStart, false)

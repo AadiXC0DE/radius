@@ -45,6 +45,7 @@ export type TabsSidebarRowState = {
   pendingGroupDrop: SidebarPendingGroupDropProjection | null
   popoverPreviewTabId: number | null
   reorderingTabId: number | null
+  tabSwitcherHighlightedTabId: number | null
   tabById: ReadonlyMap<number, BrowserTab>
   tornOutGroupId: string | null
   tornOutTabId: number | null

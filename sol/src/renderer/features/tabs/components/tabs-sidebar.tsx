@@ -716,6 +716,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     updateTabTearOutPreview,
     popoverPreviewTabId,
     setPopoverPreviewTabId,
+    tabSwitcherHighlightedTabId,
   } = useTabs()
   const tabHoverCard = useTabHoverCard()
   // Project groups can be created pinned by explicit project attach actions
@@ -2938,6 +2939,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     popoverPreviewTabId,
     reorderingTabId,
     rowActions,
+    tabSwitcherHighlightedTabId,
     setSidebarItemElementRef,
     setSidebarRowElementRef,
     setSidebarSlotElementRef,
@@ -3070,6 +3072,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         refs={pinnedSectionRefs}
         reorderingTabId={reorderingTabId}
         sectionRef={setPinnedSectionElementWithRuntime}
+        tabSwitcherHighlightedTabId={tabSwitcherHighlightedTabId}
         tabById={tabById}
         tornOutTabId={tornOutTabId}
       />

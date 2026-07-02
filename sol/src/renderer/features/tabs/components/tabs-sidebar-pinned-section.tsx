@@ -45,6 +45,7 @@ type TabsSidebarPinnedSectionProps = {
   >
   popoverPreviewTabId: number | null
   reorderingTabId: number | null
+  tabSwitcherHighlightedTabId: number | null
   tornOutTabId: number | null
 }
 
@@ -299,6 +300,7 @@ function TabsSidebarPinnedSectionComponent({
   actions,
   popoverPreviewTabId,
   reorderingTabId,
+  tabSwitcherHighlightedTabId,
   tornOutTabId,
 }: TabsSidebarPinnedSectionProps) {
   const pinnedMotionElementsRef = useRef(new Map<string, HTMLElement>())
@@ -524,6 +526,9 @@ function TabsSidebarPinnedSectionComponent({
             const isTornOut = tornOutTabId === tab.tabId
             const isVisuallyHovered =
               popoverPreviewTabId === tab.tabId || draggingTabId === tab.tabId
+            const isSwitcherHighlighted = entry.leaves.some(
+              (leaf) => tabSwitcherHighlightedTabId === leaf.tabId,
+            )
             const faviconBorderColors = favicon
               ? pinnedFaviconBorderColorsByFavicon.get(favicon)
               : undefined
@@ -555,6 +560,7 @@ function TabsSidebarPinnedSectionComponent({
                 data-favicon-border={isActive && faviconBorderColors ? 'true' : 'false'}
                 data-hovered={!isTabDragInProgress && isVisuallyHovered ? 'true' : 'false'}
                 data-reordering={isReordering ? 'true' : 'false'}
+                data-switcher-highlighted={isSwitcherHighlighted ? 'true' : undefined}
                 data-torn-out={isTornOut ? 'true' : 'false'}
                 aria-label={tabTitle}
                 title={tabTitle}

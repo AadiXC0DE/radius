@@ -24,6 +24,7 @@ import type {
   RuntimeAgentTurnSteerInput,
   RuntimeManagedAgentExtension,
 } from '@main/lib/agent-runtime/extensions/types.ts'
+import { openPathInDefaultApp } from '@main/lib/agent-runtime/open-path.ts'
 import type { ClaudeCodeUserConfigStatus } from '../../../lib/claude-code/user-config.ts'
 
 export interface ClaudeCodeRuntimeExtensionDependencies {
@@ -122,7 +123,6 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
   runLogin: async () => {
     const { resolveBundledClaudeCodePath } = await import('../../../lib/claude-code/binary.ts')
     const { getUserClaudeCodeHome } = await import('../../../lib/claude-code/user-config.ts')
-    const { shell } = await import('electron')
     const claudePath = resolveBundledClaudeCodePath()
     if (!claudePath) {
       throw new Error('Bundled Claude Code was not found. In dev, run `pnpm stage:claude-code-runtime` from sol/.')
@@ -142,24 +142,17 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
     ].join('\n')
     await writeFile(scriptPath, script, { mode: 0o700 })
     await chmod(scriptPath, 0o700)
-    const openError = await shell.openPath(scriptPath)
-    if (openError) {
-      throw new Error(openError)
-    }
+    await openPathInDefaultApp(scriptPath)
   },
   openConfig: async (target) => {
     const {
       ensureUserClaudeCodeHome,
       ensureUserClaudeCodeSettingsFile,
     } = await import('../../../lib/claude-code/user-config.ts')
-    const { shell } = await import('electron')
     const targetPath = target === 'settings-file'
       ? await ensureUserClaudeCodeSettingsFile()
       : await ensureUserClaudeCodeHome()
-    const openError = await shell.openPath(targetPath)
-    if (openError) {
-      throw new Error(openError)
-    }
+    await openPathInDefaultApp(targetPath)
   },
 }
 

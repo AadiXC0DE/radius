@@ -5,7 +5,7 @@ import {
 import type { BrowserShellChatStartRequest } from '@shared/chat/contracts'
 
 import type { CodexAppServerClient } from './app-server-client.ts'
-import { buildCodexAppServerEnv } from './user-config.ts'
+import { resolveCodexAppServerEnv } from './user-config.ts'
 
 export type CodexBridgeNativeConfigMode = 'codex-config'
 
@@ -23,7 +23,7 @@ export async function resolveCodexBridgeNativeConfigForRequest(
   return {
     credentialSource: CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE,
     configMode: 'codex-config',
-    env: buildCodexAppServerEnv({ cwd: options.cwd }),
+    env: await resolveCodexAppServerEnv({ cwd: options.cwd }),
   }
 }
 
