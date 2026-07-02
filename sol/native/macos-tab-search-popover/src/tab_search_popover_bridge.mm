@@ -355,6 +355,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @interface BSTabSearchHeaderView : NSView
 @property(nonatomic, strong) NSSearchField* searchField;
 @property(nonatomic, weak) BSTabSearchMenuHelper* helper;
+- (void)resizeSearchFieldToMenuWindow;
 @end
 
 @implementation BSTabSearchHeaderView
@@ -398,6 +399,27 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   [header addSubview:field];
   header.searchField = field;
   return header;
+}
+
+- (void)resizeSearchFieldToMenuWindow {
+  NSWindow* window = self.window;
+  NSView* contentView = window.contentView;
+  if (!window || !contentView || !self.searchField) return;
+
+  const CGFloat kHorizontalInset = 4.0;
+  NSRect frameInContent = [self convertRect:self.bounds toView:contentView];
+  CGFloat availableWidth =
+      NSWidth(contentView.bounds) - NSMinX(frameInContent);
+  if (availableWidth <= 0) return;
+
+  NSRect headerFrame = self.frame;
+  headerFrame.size.width = availableWidth;
+  self.frame = headerFrame;
+
+  NSRect fieldFrame = self.searchField.frame;
+  fieldFrame.origin.x = kHorizontalInset;
+  fieldFrame.size.width = MAX(0, availableWidth - kHorizontalInset * 2);
+  self.searchField.frame = fieldFrame;
 }
 
 @end
@@ -643,6 +665,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   // makeKeyWindow flips an internal flag that disables hover-driven
   // item highlighting). The caret-blink keep-alive timer below is
   // sufficient to keep the field editor's insertion point visible.
+  [self.headerView resizeSearchFieldToMenuWindow];
   [menuWindow makeFirstResponder:field];
   // Force the field editor into the cell. selectText: ensures the
   // current editor exists and the caret is visible immediately even
