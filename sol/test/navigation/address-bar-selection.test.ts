@@ -161,13 +161,24 @@ test('address bar sends up to six WebContents omnibox suggestions to native over
 test('address bar keeps the empty native omnibar state suggestion-free', () => {
   const source = readAddressBarSource()
 
-  assert.match(source, /const opensAsEmptyInput = isBlankUrl\(url\) \|\| isNewtabUrl\(url\)/)
+  assert.match(source, /const opensAsEmptyInput = isBlankUrl\(url\) \|\| isNewtabUrl\(url\) \|\| opensAsEmptyChatInput/)
   assert.match(source, /if \(!trimmed\) \{\s*storeNativeSuggestions\(\[\]\)\s*return \[\]\s*\}/)
   assert.match(
     source,
     /if \(!trimmedNextValue\) \{\s*storeNativeSuggestions\(\[\]\)\s*void updateNativeOmnibarOverlay\(promptId, \[\], \{\s*selection: null,\s*defaultIndex: null,\s*\}\)\s*return\s*\}/,
   )
   assert.match(source, /placeholder: opensAsEmptyInput \? '' : 'Search or enter URL'/)
+})
+
+test('chat pages open the native omnibar with empty input instead of the chat title', () => {
+  const source = readAddressBarSource()
+
+  assert.match(source, /import \{ isChatPageUrl \} from '@shared\/chat\/chat-url'/)
+  assert.match(source, /const opensAsEmptyChatInput = isChatPageUrl\(url\)/)
+  assert.match(source, /const rawInitialValue = opensAsEmptyInput \? '' : url/)
+  assert.match(source, /const friendlyInitialValue = opensAsEmptyChatInput \? '' : addressBarDisplayValue/)
+  assert.match(source, /const initialValue = friendlyInitialValue \|\| rawInitialValue/)
+  assert.match(source, /const isShowingFriendlyUrlValue = Boolean\(friendlyInitialValue && friendlyInitialValue !== rawInitialValue\)/)
 })
 
 test('address bar keeps a typed search fallback while native suggestions load', () => {
