@@ -38,7 +38,7 @@ const codexModelCatalogPath = join(
   '../../src/shared/codex/codex-bridge-model-catalog.ts',
 )
 
-test('initial runtime selection seeds from the enabled catalog default when nothing was used', () => {
+test('initial runtime selection seeds from the enabled catalog default when nothing is declared', () => {
   const selection = resolveInitialRuntimeSelection(null, { agentExecutionMode: 'project' })
 
   assert.equal(selection.provider, CLAUDE_CODE_PROVIDER_ID)
@@ -47,9 +47,8 @@ test('initial runtime selection seeds from the enabled catalog default when noth
   assert.equal(selection.agentExecutionMode, 'project')
 })
 
-test('initial runtime selection honors a valid last-used model and clamps its settings', () => {
+test('initial runtime selection honors a valid declared model and clamps its settings', () => {
   const selection = resolveInitialRuntimeSelection({
-    provider: CLAUDE_CODE_PROVIDER_ID,
     model: 'claude-code/fable-5',
     intelligenceLevel: 'xhigh',
     speed: 'fast',
@@ -62,11 +61,11 @@ test('initial runtime selection honors a valid last-used model and clamps its se
   assert.equal(selection.speed, 'standard')
 })
 
-test('initial runtime selection falls back when the last-used model left the catalog', () => {
+test('initial runtime selection falls back when the declared model is not in a catalog', () => {
   const staleModel = resolveInitialRuntimeSelection({ model: 'claude-code/removed-model' })
   assert.equal(staleModel.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
 
-  // Codex is a registered runtime catalog, so a codex last-used model is honored.
+  // Codex is a registered runtime catalog, so a declared codex model is honored.
   const codexModel = resolveInitialRuntimeSelection({ model: 'codex-bridge/gpt-5.5' })
   assert.equal(codexModel.provider, 'codex-bridge')
   assert.equal(codexModel.model, 'codex-bridge/gpt-5.5')
@@ -169,7 +168,11 @@ test('settings preferences snapshot derives catalogs at the renderer boundary', 
   assert.deepEqual(snapshot.agentHarnessModelCatalogs, {})
   assert.equal(
     settingsPreferencesRuntimeSignature(snapshot),
-    JSON.stringify([snapshot.piRuntimeModelOverrides, snapshot.agentHarnessRuntimeCatalogs]),
+    JSON.stringify([
+      snapshot.piRuntimeModelOverrides,
+      snapshot.agentHarnessRuntimeCatalogs,
+      snapshot.declaredChatDefaults,
+    ]),
   )
 })
 
@@ -703,7 +706,8 @@ test('browser-shell chat host no longer reads a default inference provider prefe
 
   assert.doesNotMatch(hostSource, /defaultInferenceProvider/)
   assert.match(hostSource, /resolveBrowserShellRuntimeSelection\(\{ patch \}\)/)
-  assert.match(hostSource, /lastUsedRuntimeSelection: state\.lastUsedRuntimeSelection/)
+  // New-chat identity comes from ~/.sol/settings.toml, not host-remembered state.
+  assert.doesNotMatch(hostSource, /lastUsedRuntimeSelection/)
   assert.doesNotMatch(hostSource, /getSettingsPreferences\(\)/)
   assert.doesNotMatch(hostSource, /onSettingsPreferencesUpdated/)
   assert.match(settingsStoreSource, /React\.useSyncExternalStore/)
@@ -716,7 +720,7 @@ test('browser-shell chat host no longer reads a default inference provider prefe
   assert.match(settingsStoreSource, /agentHarnessModelCatalogs/)
 })
 
-test('fresh chat start composer seeds from the last-used runtime selection', async () => {
+test('fresh chat start composer seeds from the declared toml defaults', async () => {
   const [bridgeSource, internalChatSource] = await Promise.all([
     readFile(
       join(
@@ -735,8 +739,8 @@ test('fresh chat start composer seeds from the last-used runtime selection', asy
   ])
 
   assert.match(bridgeSource, /function buildStartRuntimeSelection\(/)
-  assert.match(bridgeSource, /resolveInitialRuntimeSelection\(lastUsedRuntimeSelection/)
-  assert.match(bridgeSource, /getDeps\(\)\.lastUsedRuntimeSelection/)
+  assert.match(bridgeSource, /settingsPreferencesStore\.getSnapshot\(\)\.declaredChatDefaults/)
+  assert.doesNotMatch(bridgeSource, /lastUsedRuntimeSelection/)
   assert.doesNotMatch(bridgeSource, /defaultInferenceProvider/)
   assert.match(internalChatSource, /newtabGlobalSnapshot\.defaultRuntimeSelection/)
   // The start composer must hold picks made before a chat id exists —
@@ -797,7 +801,7 @@ test('extension newtab derives its model menu from the runtime catalog and last-
   ])
 
   assert.match(snapshotBridgeSource, /useSettingsPreferencesSnapshot/)
-  assert.match(snapshotBridgeSource, /resolveInitialRuntimeSelection\(lastUsedRuntimeSelection/)
+  assert.match(snapshotBridgeSource, /resolveInitialRuntimeSelection\(settingsPreferences\.declaredChatDefaults/)
   assert.match(snapshotBridgeSource, /agentHarnessRuntimeCatalogs: settingsPreferences\.agentHarnessRuntimeCatalogs/)
   assert.doesNotMatch(snapshotBridgeSource, /defaultInferenceProvider/)
   assert.doesNotMatch(snapshotBridgeSource, /defaultChatAgent/)

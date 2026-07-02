@@ -438,6 +438,7 @@ import {
   updateNativeSettingsPreferences,
 } from '@main/features/settings/settings-preferences-store'
 import { getSettingsPreferencesPayload } from '@main/features/settings/settings-preferences-payload'
+import { watchSolSettingsToml } from '@main/features/settings/sol-settings-toml'
 import {
   BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL,
   BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL,
@@ -3371,6 +3372,9 @@ app.whenReady().then(async () => {
   startupDebug('main:when-ready:start', {
     windowCount: BrowserWindow.getAllWindows().length,
   })
+  // Hand edits to ~/.sol/settings.toml (declared chat defaults) propagate to
+  // open surfaces through the same settings-preferences broadcast.
+  watchSolSettingsToml(broadcastSettingsPreferencesUpdated)
   nativeTheme.themeSource = getNativeSettingsPreferences().themePreference
   startupDebug('main:theme-configured', {
     themeSource: nativeTheme.themeSource,

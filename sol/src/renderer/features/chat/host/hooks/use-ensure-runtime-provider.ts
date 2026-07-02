@@ -19,9 +19,7 @@ type Host = ReturnType<typeof useBrowserShellChatHost>
  * Older persisted state can carry model ids that are not present in the
  * selected provider catalog anymore. Those get repaired to the provider's
  * catalog default; missing providers stay visible as unavailable so users
- * can recover by explicitly selecting an installed harness. Repairs are not
- * user intent, so they never overwrite the remembered last-used selection
- * (`recordLastUsed: false`).
+ * can recover by explicitly selecting an installed harness.
  */
 export function useEnsureRuntimeProvider(
   activeConversation: ActiveConversationIdentity,
@@ -50,10 +48,6 @@ export function useEnsureRuntimeProvider(
       previousModel: model,
       nextModel,
     })
-    host.setRuntimeSelection(
-      conversationId,
-      { provider, model: nextModel },
-      { recordLastUsed: false },
-    )
+    host.setRuntimeSelection(conversationId, { provider, model: nextModel })
   }, [conversationId, host, model, provider])
 }

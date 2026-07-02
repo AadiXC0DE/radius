@@ -113,7 +113,6 @@ export function useChatInternalPageBridge({
     pendingSeedImageAttachmentsByBrowserTabId: host.pendingSeedImageAttachmentsByBrowserTabId,
     pendingSeedMentionContextsByBrowserTabId: host.pendingSeedMentionContextsByBrowserTabId,
     conversationFaviconStatusById: host.conversationFaviconStatusById,
-    lastUsedRuntimeSelection: host.lastUsedRuntimeSelection,
     effectiveTheme,
     profilePayload,
     currentProfileId: currentProfile?.id ?? null,

@@ -57,27 +57,35 @@ export function normalizeBrowserShellChatMode(
   return runtimeCatalogForProvider(provider)?.chatModes?.includes('plan') === true ? 'plan' : 'agent'
 }
 
+/** Hand-declared new-chat defaults (from ~/.sol/settings.toml), pre-validation. */
+export type DeclaredRuntimeDefaults = {
+  model?: string
+  credentialSource?: string
+  intelligenceLevel?: string
+  speed?: string
+}
+
 /**
- * Seed a runtime selection for a new chat: the last selection the user
- * committed anywhere, when its model still exists in a registered provider's
+ * Seed a runtime selection for a new chat from the user's hand-declared
+ * defaults, when the declared model still exists in a registered provider's
  * current catalog; otherwise the default provider's catalog default.
  */
 export function resolveInitialRuntimeSelection(
-  lastUsed?: Partial<BrowserShellRuntimeSelection> | null,
+  declared?: DeclaredRuntimeDefaults | null,
   options?: { agentExecutionMode?: BrowserShellRuntimeSelection['agentExecutionMode'] },
 ): BrowserShellRuntimeSelection {
-  const lastUsedProvider = enabledProviderForModel(lastUsed?.model)
-  const provider = lastUsedProvider ?? DEFAULT_AGENT_RUNTIME_PROVIDER
-  const model = lastUsedProvider && lastUsed?.model ? lastUsed.model : defaultModelForProvider(provider)
+  const declaredProvider = enabledProviderForModel(declared?.model)
+  const provider = declaredProvider ?? DEFAULT_AGENT_RUNTIME_PROVIDER
+  const model = declaredProvider && declared?.model ? declared.model : defaultModelForProvider(provider)
   const credentialSource = provider === PI_RUNTIME_PROVIDER_ID
     ? undefined
-    : credentialSourceForRuntimeModel(provider, model) ?? lastUsed?.credentialSource
+    : credentialSourceForRuntimeModel(provider, model) ?? declared?.credentialSource
   return {
     provider,
     model,
     ...(credentialSource ? { credentialSource } : {}),
-    intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(model, lastUsed?.intelligenceLevel),
-    speed: clampRuntimeSpeedForRuntimeModel(model, lastUsed?.speed),
+    intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(model, declared?.intelligenceLevel),
+    speed: clampRuntimeSpeedForRuntimeModel(model, declared?.speed),
     agentExecutionMode: options?.agentExecutionMode
       ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.agentExecutionMode,
     permissionMode: DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,

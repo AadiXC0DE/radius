@@ -474,19 +474,19 @@ function browserTabContextFromHostTab(tab: BrowserShellHostBrowserTab): BrowserT
   }
 }
 
-function buildStartRuntimeSelection(
-  lastUsedRuntimeSelection: Partial<BrowserShellRuntimeSelection> | null,
-) {
-  return resolveInitialRuntimeSelection(lastUsedRuntimeSelection, { agentExecutionMode: 'project' })
+function buildStartRuntimeSelection() {
+  return resolveInitialRuntimeSelection(
+    settingsPreferencesStore.getSnapshot().declaredChatDefaults,
+    { agentExecutionMode: 'project' },
+  )
 }
 
 function buildStartComposerContext(
   activeTab: Pick<BrowserTab, 'tabId' | 'url'>,
   browserTabs: readonly BrowserShellHostBrowserTab[],
   profileId: string | null,
-  lastUsedRuntimeSelection: Partial<BrowserShellRuntimeSelection> | null,
 ): BrowserShellChatContextPayload {
-  const runtime = buildStartRuntimeSelection(lastUsedRuntimeSelection)
+  const runtime = buildStartRuntimeSelection()
   const openBrowserTabs = browserTabs.map(browserTabContextFromHostTab)
   const currentBrowserTab = openBrowserTabs.find((tab) => tab.tabId === String(activeTab.tabId))
 
@@ -599,7 +599,6 @@ export interface ChatCommandBridgeDeps {
   pendingSeedImageAttachmentsByBrowserTabId: ChatHost['pendingSeedImageAttachmentsByBrowserTabId']
   pendingSeedMentionContextsByBrowserTabId: ChatHost['pendingSeedMentionContextsByBrowserTabId']
   conversationFaviconStatusById: ChatHost['conversationFaviconStatusById']
-  lastUsedRuntimeSelection: ChatHost['lastUsedRuntimeSelection']
   effectiveTheme: 'light' | 'dark'
   profilePayload: InternalPageProfileStatePayload
   currentProfileId: string | null
@@ -1174,7 +1173,6 @@ export function installChatCommandBridge(
         activeTab,
         getDeps().browserTabs,
         getDeps().currentProfileId,
-        getDeps().lastUsedRuntimeSelection,
       )
       sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE, undefined, startContext)
       return

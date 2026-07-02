@@ -63,8 +63,6 @@ export type ChatConversationsState = {
   activeConversationIdByBrowserTabId: Record<number, string>
   tabExtrasById: Record<number, BrowserShellChatTabExtras>
   runtimeByConversationId: Record<string, Partial<BrowserShellRuntimeSelection>>
-  /** The last user-committed provider/model selection; seeds new chats on every surface. */
-  lastUsedRuntimeSelection: Partial<BrowserShellRuntimeSelection> | null
   dismissedCurrentTabByConversationId: Record<string, true>
   displayedCurrentTabByConversationId: Record<string, { url: string; title: string; tabId?: string }>
 }
@@ -81,29 +79,9 @@ export function createEmptyChatConversationsState(): ChatConversationsState {
     activeConversationIdByBrowserTabId: {},
     tabExtrasById: {},
     runtimeByConversationId: {},
-    lastUsedRuntimeSelection: null,
     dismissedCurrentTabByConversationId: {},
     displayedCurrentTabByConversationId: {},
   }
-}
-
-export const LAST_USED_RUNTIME_SELECTION_FIELDS = [
-  'provider',
-  'model',
-  'credentialSource',
-  'intelligenceLevel',
-  'speed',
-] as const satisfies readonly (keyof BrowserShellRuntimeSelection)[]
-
-export function readLastUsedRuntimeSelection(value: unknown): Partial<BrowserShellRuntimeSelection> | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const record = value as Record<string, unknown>
-  const picked: Record<string, string> = {}
-  for (const field of LAST_USED_RUNTIME_SELECTION_FIELDS) {
-    const fieldValue = record[field]
-    if (typeof fieldValue === 'string' && fieldValue) picked[field] = fieldValue
-  }
-  return Object.keys(picked).length > 0 ? picked as Partial<BrowserShellRuntimeSelection> : null
 }
 
 function readObjectRecord<T>(value: unknown): Record<string, T> {
@@ -189,7 +167,6 @@ export function loadInitialChatConversationsState(): ChatConversationsState {
             )
           : {},
       runtimeByConversationId: readRuntimeSelections(parsed.runtimeByConversationId),
-      lastUsedRuntimeSelection: readLastUsedRuntimeSelection(parsed.lastUsedRuntimeSelection),
       dismissedCurrentTabByConversationId: readDismissedCurrentTabState(parsed.dismissedCurrentTabByConversationId),
       displayedCurrentTabByConversationId: readDisplayedCurrentTabState(parsed.displayedCurrentTabByConversationId),
     })

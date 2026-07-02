@@ -31,7 +31,6 @@ import type {
   NewtabGlobalSnapshot,
   NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
-import type { BrowserShellRuntimeSelection } from '@shared/chat/contracts'
 import { resolveInitialRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
@@ -138,10 +137,7 @@ function usePushSnapshotOnChange<TPayload>(
  * object-build work when no newtab is bound so the bridge is inert
  * outside its actual context.
  */
-function useGlobalSnapshot(
-  active: boolean,
-  lastUsedRuntimeSelection: Partial<BrowserShellRuntimeSelection> | null,
-): NewtabGlobalSnapshot | null {
+function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
   const skillsState = React.useSyncExternalStore(
     skillsStore.subscribe,
     skillsStore.getSnapshot,
@@ -167,9 +163,9 @@ function useGlobalSnapshot(
             ...(entry.sourceProjectPath ? { sourceProjectPath: entry.sourceProjectPath } : {}),
           })),
           // Resolved here (not on the page) so every internal page seeds from
-          // the same host state; the catalog deps below re-resolve when a
-          // settings-driven catalog update lands.
-          defaultRuntimeSelection: resolveInitialRuntimeSelection(lastUsedRuntimeSelection, {
+          // the same declared defaults (~/.sol/settings.toml via the settings
+          // payload); the deps below re-resolve on catalog or toml updates.
+          defaultRuntimeSelection: resolveInitialRuntimeSelection(settingsPreferences.declaredChatDefaults, {
             agentExecutionMode: 'project',
           }),
           piRuntimeModelOverrides: settingsPreferences.piRuntimeModelOverrides,
@@ -179,10 +175,10 @@ function useGlobalSnapshot(
       : null,
     [
       active,
-      lastUsedRuntimeSelection,
       recentProjects,
       settingsPreferences.agentHarnessRuntimeCatalogs,
       settingsPreferences.agentHarnessModelCatalogs,
+      settingsPreferences.declaredChatDefaults,
       settingsPreferences.piRuntimeModelOverrides,
       skillsState.skills,
     ],
@@ -221,10 +217,9 @@ function useTabSnapshot(
 export function useNewtabSnapshotBridge(
   activeWebContents: WebContentsHandle | null,
   activeTabExtras: BrowserShellTabExtras | null,
-  lastUsedRuntimeSelection: Partial<BrowserShellRuntimeSelection> | null,
 ): void {
   const active = activeWebContents !== null
-  const globalSnapshot = useGlobalSnapshot(active, lastUsedRuntimeSelection)
+  const globalSnapshot = useGlobalSnapshot(active)
   const tabSnapshot = useTabSnapshot(active, activeWebContents, activeTabExtras)
 
   usePushSnapshotOnChange(activeWebContents, globalSnapshot, postGlobalSnapshotToNewtabPage)

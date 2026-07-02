@@ -427,11 +427,7 @@ export interface ChatHostActions {
   getScopeIdForTab: (request: EnsureConversationRequest) => string
   getScopeKindForTab: (request: EnsureConversationRequest) => BrowserShellConversationScopeKind
   getRuntimeSelection: (conversationId?: string | null) => BrowserShellRuntimeSelection
-  setRuntimeSelection: (
-    conversationId: string,
-    patch: Partial<BrowserShellRuntimeSelection>,
-    options?: { recordLastUsed?: boolean },
-  ) => void
+  setRuntimeSelection: (conversationId: string, patch: Partial<BrowserShellRuntimeSelection>) => void
   setConversationFaviconStatus: (
     conversationId: string,
     status: BrowserTabFaviconStatus | null | undefined,
@@ -506,7 +502,6 @@ function createInitialHostState(): BrowserShellChatHostState {
     browserTabs: [],
     runtimeByConversationId: persisted.runtimeByConversationId ?? {},
     runtimeSelectionRevision: 0,
-    lastUsedRuntimeSelection: persisted.lastUsedRuntimeSelection ?? null,
     dismissedCurrentTabByConversationId: persisted.dismissedCurrentTabByConversationId ?? {},
     displayedCurrentTabByConversationId: persisted.displayedCurrentTabByConversationId ?? {},
     conversationFaviconStatusById: {},
@@ -614,7 +609,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       activeConversationIdByBrowserTabId: state.activeConversationIdByBrowserTabId,
       tabExtrasById: tabExtrasSnapshot,
       runtimeByConversationId: state.runtimeByConversationId,
-      lastUsedRuntimeSelection: state.lastUsedRuntimeSelection,
       dismissedCurrentTabByConversationId: state.dismissedCurrentTabByConversationId,
       displayedCurrentTabByConversationId: state.displayedCurrentTabByConversationId,
     })
@@ -624,7 +618,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     state.conversationsByScopeId,
     state.dismissedCurrentTabByConversationId,
     state.displayedCurrentTabByConversationId,
-    state.lastUsedRuntimeSelection,
     state.projectsById,
     state.runtimeByConversationId,
     tabExtrasSnapshot,
@@ -680,11 +673,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   )
 
   const setRuntimeSelection = React.useCallback(
-    (
-      conversationId: string,
-      patch: Partial<BrowserShellRuntimeSelection>,
-      options?: { recordLastUsed?: boolean },
-    ) => {
+    (conversationId: string, patch: Partial<BrowserShellRuntimeSelection>) => {
       const current = stateRef.current.runtimeByConversationId[conversationId] ?? null
       debugHarnessSelection('chat-host:set-runtime-selection', {
         conversationId,
@@ -692,9 +681,8 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         previousModel: current?.model ?? null,
         previousRevision: current?.revision ?? null,
         patch,
-        recordLastUsed: options?.recordLastUsed ?? true,
       })
-      dispatch({ kind: 'setRuntimeSelection', conversationId, patch, recordLastUsed: options?.recordLastUsed })
+      dispatch({ kind: 'setRuntimeSelection', conversationId, patch })
     },
     [dispatch],
   )
@@ -2245,7 +2233,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       browserTabs: state.browserTabs,
       runtimeByConversationId: state.runtimeByConversationId,
       runtimeSelectionRevision: state.runtimeSelectionRevision,
-      lastUsedRuntimeSelection: state.lastUsedRuntimeSelection,
       dismissedCurrentTabByConversationId: state.dismissedCurrentTabByConversationId,
       displayedCurrentTabByConversationId: state.displayedCurrentTabByConversationId,
       conversationFaviconStatusById: state.conversationFaviconStatusById,
@@ -2277,7 +2264,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       state.conversationsByScopeId,
       state.dismissedCurrentTabByConversationId,
       state.displayedCurrentTabByConversationId,
-      state.lastUsedRuntimeSelection,
       state.modeByBrowserTabId,
       state.modeByBrowserViewId,
       state.pendingSeedByBrowserTabId,
