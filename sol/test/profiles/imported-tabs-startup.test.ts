@@ -73,12 +73,22 @@ test('imported tabs startup plan caps live restore tabs and groups non-pinned ta
   assert.deepEqual(startup.groups, [{
     id: IMPORTED_STARTUP_GROUP_ID,
     name: 'Imported from Dia',
-    collapsed: false,
+    collapsed: true,
     createdAt: 456,
     tabIndexes: [9, 10, 11, 12],
   }])
 
   for (const [index, tab] of startup.tabs.entries()) {
+    if (index === startup.activeTabIndex) {
+      assert.equal(tab.frozen, undefined, 'active imported startup tab should stay warm')
+      assert.equal(tab.discarded, undefined, 'active imported startup tab should stay loaded')
+      assert.equal(tab.autoDiscardable, undefined, 'active imported startup tab should not carry cold defaults')
+    } else {
+      assert.equal(tab.frozen, true, `background imported startup tab ${index} should be frozen`)
+      assert.equal(tab.discarded, true, `background imported startup tab ${index} should be discarded`)
+      assert.equal(tab.autoDiscardable, true, `background imported startup tab ${index} should be auto-discardable`)
+    }
+
     if (tab.pinned === true) {
       assert.equal(tab.groupId, undefined, `pinned tab ${index} should not be grouped`)
     } else {

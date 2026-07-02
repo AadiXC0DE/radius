@@ -168,6 +168,8 @@ test('browser import preloads imported startup tabs before the wizard closes', (
   assert.match(createOrImportProfile, /browserSession\s*\.\s*importStartupTabs\(snapshot\)/)
   assert.match(createOrImportProfile, /planImportedTabsForStartup/)
   assert.match(createOrImportProfile, /const startupImportedTabsSnapshot = importedTabsPlan\.startupSnapshot/)
+  assert.match(createOrImportProfile, /tab\.discarded === true \? \{ discarded: true \}/)
+  assert.match(createOrImportProfile, /tab\.frozen === true \? \{ frozen: true \}/)
   assert.match(createOrImportProfile, /pendingImportedTabsSnapshot: metadata\.pendingImportedTabsSnapshot \?\? fallback\.pendingImportedTabsSnapshot/)
   assert.match(createOrImportProfile, /pendingImportedTabsSnapshot: startupImportedTabsSnapshot/)
   assert.match(createOrImportProfile, /writeImportedTabsArchive\(persistedProfile\.id, importedTabsPlan\.archiveSnapshot\)/)

@@ -49,6 +49,9 @@ export type BrowserShellImportedTabEntry = {
   sourceId?: string
   groupId?: string
   pinned?: boolean
+  frozen?: boolean
+  discarded?: boolean
+  autoDiscardable?: boolean
   favicons?: string[]
 }
 

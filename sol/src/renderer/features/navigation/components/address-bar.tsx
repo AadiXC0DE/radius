@@ -91,12 +91,13 @@ function buildSplitMenuCommands(
 
   return [
     { action: 'new-tab', label: 'New Tab' },
-    { action: 'move-tab-left', label: 'Move Left', enabled: sourceIsSplit && sourceIndex > 0 },
-    {
-      action: 'move-tab-right',
-      label: 'Move Right',
-      enabled: sourceIsSplit && sourceIndex < splitTabIds.length - 1,
-    },
+    // Split tab moving is not user-facing yet.
+    // { action: 'move-tab-left', label: 'Move Left', enabled: sourceIsSplit && sourceIndex > 0 },
+    // {
+    //   action: 'move-tab-right',
+    //   label: 'Move Right',
+    //   enabled: sourceIsSplit && sourceIndex < splitTabIds.length - 1,
+    // },
     { action: 'add-right-split', label: 'Add Right Split', separatorBefore: true },
     { action: 'add-left-split', label: 'Add Left Split' },
     ...(sourceIsSplit
@@ -3091,6 +3092,19 @@ function AddressBar({
     () => ADDRESS_BAR_INACTIVE_HOVER_STYLE,
     [],
   )
+  const showActionIcons =
+    !isPagePopupChrome
+    && (alwaysShowSiteInfo ||
+      isHovered ||
+      siteMenuOpen ||
+      splitMenuOpen ||
+      Boolean(pendingPermission) ||
+      pwaInstallAvailable)
+  const showAddressBarFocusHint =
+    !showActionIcons &&
+    !isPagePopupChrome &&
+    shortcutsEnabled &&
+    !visibleZoomIndicator
 
   useAddressBarRenderCauseDiagnostics({
     url,
@@ -3260,45 +3274,44 @@ function AddressBar({
           autoCapitalize="none"
         />
 
-        {(() => {
-          const showActionIcons =
-            !isPagePopupChrome
-            && (alwaysShowSiteInfo ||
-              isHovered ||
-              siteMenuOpen ||
-              splitMenuOpen ||
-              Boolean(pendingPermission) ||
-              pwaInstallAvailable)
-          return (
-          <div
-            className={`absolute right-1.5 top-1/2 z-20 flex -translate-y-1/2 items-center gap-0.5 transition-opacity duration-100 ease-out ${
-              showActionIcons ? 'opacity-100' : 'pointer-events-none opacity-0'
-            }`}
-            aria-hidden={!showActionIcons}
-          >
-            {pwaInstallAvailable && (
-              <Tooltip title={`Install ${pwaInstall?.appName || 'app'}`}>
-                <button
-                  type="button"
-                  aria-label={`Install ${pwaInstall?.appName || 'app'}`}
-                  className="flex h-6 w-6 items-center justify-center rounded-md border border-transparent bg-transparent text-(--theme-fg-muted) transition-colors hover:bg-(--browser-chrome-hover-bg) hover:text-(--theme-fg-primary) disabled:cursor-default disabled:opacity-60"
-                  disabled={pwaInstall?.installing}
-                  onMouseDown={(event) => {
-                    event.preventDefault()
-                    event.stopPropagation()
-                  }}
-                  onClick={(event) => {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    void pwaInstall?.install()
-                  }}
-                >
-                  <Download className="size-[16px]" />
-                </button>
-              </Tooltip>
-            )}
-            {showBookmarkAction && bookmark ? <BookmarkButton {...bookmark} /> : null}
-            {showSplitAction ? (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute right-3 top-1/2 z-20 -translate-y-1/2 select-none whitespace-nowrap text-[11px] leading-4 text-(--theme-fg-disabled) transition-opacity duration-100 ease-out ${
+            showAddressBarFocusHint ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
+          ⌘L to focus
+        </div>
+
+        <div
+          className={`absolute right-1.5 top-1/2 z-20 flex -translate-y-1/2 items-center gap-0.5 transition-opacity duration-100 ease-out ${
+            showActionIcons ? 'opacity-100' : 'pointer-events-none opacity-0'
+          }`}
+          aria-hidden={!showActionIcons}
+        >
+          {pwaInstallAvailable && (
+            <Tooltip title={`Install ${pwaInstall?.appName || 'app'}`}>
+              <button
+                type="button"
+                aria-label={`Install ${pwaInstall?.appName || 'app'}`}
+                className="flex h-6 w-6 items-center justify-center rounded-md border border-transparent bg-transparent text-(--theme-fg-muted) transition-colors hover:bg-(--browser-chrome-hover-bg) hover:text-(--theme-fg-primary) disabled:cursor-default disabled:opacity-60"
+                disabled={pwaInstall?.installing}
+                onMouseDown={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                }}
+                onClick={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  void pwaInstall?.install()
+                }}
+              >
+                <Download className="size-[16px]" />
+              </button>
+            </Tooltip>
+          )}
+          {showBookmarkAction && bookmark ? <BookmarkButton {...bookmark} /> : null}
+          {showSplitAction ? (
             <Tooltip title="Split with tab" shortcutId="tabs.split">
               <button
                 ref={splitMenuButtonRef}
@@ -3322,23 +3335,21 @@ function AddressBar({
                 <Columns2 className="h-[16px] w-[20px]" strokeWidth={1} />
               </button>
             </Tooltip>
-            ) : null}
-            {!isPagePopupChrome && siteMenuAvailable && (
-              <SiteMenuTriggerButton
-                ref={siteMenuButtonRef}
-                variant={chromeVariant}
-                pendingPermission={pendingPermission}
-                privateBrowsing={privateBrowsing}
-                registerPermissionAnchor={registerPermissionAnchor}
-                siteMenuOpen={siteMenuOpen}
-                onClick={() => {
-                  void handleOpenSiteMenu()
-                }}
-              />
-            )}
-          </div>
-          )
-        })()}
+          ) : null}
+          {!isPagePopupChrome && siteMenuAvailable && (
+            <SiteMenuTriggerButton
+              ref={siteMenuButtonRef}
+              variant={chromeVariant}
+              pendingPermission={pendingPermission}
+              privateBrowsing={privateBrowsing}
+              registerPermissionAnchor={registerPermissionAnchor}
+              siteMenuOpen={siteMenuOpen}
+              onClick={() => {
+                void handleOpenSiteMenu()
+              }}
+            />
+          )}
+        </div>
 
       </div>
 

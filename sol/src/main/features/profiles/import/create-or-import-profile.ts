@@ -279,6 +279,9 @@ function toStartupTabsSnapshot(
       pinned: tab.pinned,
       title: tab.title,
       url: tab.url,
+      ...(tab.discarded === true ? { discarded: true } : {}),
+      ...(tab.frozen === true ? { frozen: true } : {}),
+      ...(typeof tab.autoDiscardable === 'boolean' ? { autoDiscardable: tab.autoDiscardable } : {}),
     })),
     groups: snapshot.groups.map((group) => ({
       collapsed: group.collapsed,

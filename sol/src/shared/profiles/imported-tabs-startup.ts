@@ -40,6 +40,9 @@ function cloneImportedTab(tab: BrowserShellImportedTabEntry): BrowserShellImport
     ...(tab.sourceId ? { sourceId: tab.sourceId } : {}),
     ...(tab.groupId ? { groupId: tab.groupId } : {}),
     ...(tab.pinned === true ? { pinned: true } : {}),
+    ...(tab.frozen === true ? { frozen: true } : {}),
+    ...(tab.discarded === true ? { discarded: true } : {}),
+    ...(typeof tab.autoDiscardable === 'boolean' ? { autoDiscardable: tab.autoDiscardable } : {}),
     ...(tab.favicons?.length ? { favicons: [...tab.favicons] } : {}),
   }
 }
@@ -193,8 +196,20 @@ function startupSnapshotFromIndexes(
   if (selectedTabs.length === 0) return undefined
 
   const indexBySourceIndex = new Map(selectedTabs.map(({ sourceIndex }, index) => [sourceIndex, index]))
-  const tabs = selectedTabs.map(({ tab: sourceTab }) => {
+  const activeTabIndex = typeof snapshot.activeTabIndex === 'number'
+    ? indexBySourceIndex.get(snapshot.activeTabIndex) ?? 0
+    : 0
+  const tabs = selectedTabs.map(({ tab: sourceTab }, index) => {
     const tab = cloneImportedTab(sourceTab)
+    if (index === activeTabIndex) {
+      delete tab.frozen
+      delete tab.discarded
+      delete tab.autoDiscardable
+    } else {
+      tab.frozen = true
+      tab.discarded = true
+      tab.autoDiscardable = true
+    }
     if (tab.pinned === true) {
       delete tab.groupId
       return tab
@@ -210,14 +225,10 @@ function startupSnapshotFromIndexes(
     : [{
         id: IMPORTED_STARTUP_GROUP_ID,
         name: importedGroupName(options.sourceLabel),
-        collapsed: false,
+        collapsed: true,
         createdAt: options.createdAtMs ?? Date.now(),
         tabIndexes: unpinnedTabIndexes,
       }]
-
-  const activeTabIndex = typeof snapshot.activeTabIndex === 'number'
-    ? indexBySourceIndex.get(snapshot.activeTabIndex) ?? 0
-    : 0
 
   return {
     version: 1,

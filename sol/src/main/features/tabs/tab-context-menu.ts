@@ -125,16 +125,17 @@ export function registerTabContextMenuHandlers(): void {
             click: () => resolveAction('new-tab-to-right'),
           })
           pushSeparatorIfNeeded(items)
-          items.push({
-            label: 'Move Left',
-            enabled: request.canMoveTabLeft === true,
-            click: () => resolveAction('move-tab-left'),
-          })
-          items.push({
-            label: 'Move Right',
-            enabled: request.canMoveTabRight === true,
-            click: () => resolveAction('move-tab-right'),
-          })
+          // Split tab moving is not user-facing yet.
+          // items.push({
+          //   label: 'Move Left',
+          //   enabled: request.canMoveTabLeft === true,
+          //   click: () => resolveAction('move-tab-left'),
+          // })
+          // items.push({
+          //   label: 'Move Right',
+          //   enabled: request.canMoveTabRight === true,
+          //   click: () => resolveAction('move-tab-right'),
+          // })
           pushSeparatorIfNeeded(items)
           items.push({
             label: 'Add Right Split',

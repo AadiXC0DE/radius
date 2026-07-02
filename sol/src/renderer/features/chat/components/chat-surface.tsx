@@ -1286,6 +1286,7 @@ export interface ChatComposerController {
   shellClassName?: ChatInputProps['shellClassName']
   editor: ChatInputProps['editor']
   shortcuts: ChatInputProps['shortcuts']
+  focusHint?: ChatInputProps['focusHint']
   showBranchDropdown: boolean
   branchCopyToastContextKey?: string | number | null
   branchFallbackName?: string | null
@@ -2140,6 +2141,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         shellClassName={controller.shellClassName}
         editor={controller.editor}
         shortcuts={controller.shortcuts}
+        focusHint={controller.focusHint}
       />
       {controller.showBranchDropdown ? (
         <ChatBranchDropdown

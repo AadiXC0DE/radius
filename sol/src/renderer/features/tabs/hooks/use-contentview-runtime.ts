@@ -218,6 +218,8 @@ const NEWTAB_COMMAND_SUBSCRIBE_RETRY_DELAY_MS = 250
 const TAB_PREVIEW_WARM_BETWEEN_TABS_MS = 80
 const TAB_PREVIEW_WARM_MAX_TABS = 16
 const BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS = 250
+const IMPORTED_TABS_RESTORE_PROBE_MS = 10000
+const IMPORTED_TABS_RESTORE_LOG_PREFIX = '[browser-shell:imported-tabs]'
 const ACTIVE_SWITCH_SYNC_QUIET_MS = 500
 const ACTIVE_SWITCH_NATIVE_HIGHLIGHT_QUIET_MS = 1500
 const PENDING_ACTIVE_TAB_INTENT_MS =
@@ -1092,6 +1094,167 @@ function warmRestoredTabFavicons(
       void ensureFaviconDataUri(favicon)
     }
     void ensureSavedPageFaviconDataUri(tab.url, handle, undefined, favicons)
+  }
+}
+
+function isImportedRestoreSnapshot(snapshot: PersistedTabGroupsSnapshot | null | undefined): boolean {
+  return Boolean(snapshot?.tabs.some((tab) => tab.id.startsWith('imported-tab-')))
+}
+
+function importedRestoreTabDebugState(
+  tab: PersistedTabEntry,
+  handle: WebContentsHandle,
+  options: {
+    active: boolean
+    index: number
+    observedState?: WebContentsObservedState
+    source: string
+    state?: WebContentsObservedState
+  },
+): Record<string, unknown> {
+  const typed = handle as BrowserWebContentsHandle
+  const loading = options.state?.loading ??
+    options.observedState?.loading ??
+    typed.loading ??
+    false
+  const frozen = options.state?.frozen ??
+    options.observedState?.frozen ??
+    typed.frozen ??
+    false
+  const discarded = options.state?.discarded ??
+    options.observedState?.discarded ??
+    typed.discarded ??
+    false
+  const autoDiscardable = options.state?.autoDiscardable ??
+    options.observedState?.autoDiscardable ??
+    typed.autoDiscardable ??
+    true
+  const loadProgress = options.state?.loadProgress ??
+    options.observedState?.loadProgress ??
+    typed.loadProgress ??
+    null
+  const url = options.state?.url ??
+    options.observedState?.url ??
+    typed.url ??
+    tab.url
+  return {
+    source: options.source,
+    index: options.index,
+    persistedTabId: tab.id,
+    webContentsId: handle.id,
+    active: options.active,
+    expectedCold: !options.active,
+    pinned: tab.pinned === true,
+    title: options.state?.title ?? options.observedState?.title ?? typed.title ?? tab.title ?? '',
+    url,
+    nativeUrl: typed.url ?? '',
+    loading: Boolean(loading),
+    loadProgress,
+    frozen: Boolean(frozen),
+    discarded: Boolean(discarded),
+    autoDiscardable: Boolean(autoDiscardable),
+    backgroundStartedLoading: !options.active && Boolean(loading),
+    backgroundBecameWarm: !options.active && (frozen === false || discarded === false),
+  }
+}
+
+function importedRestoreTabDebugSignature(detail: Record<string, unknown>): string {
+  return [
+    detail.url,
+    detail.nativeUrl,
+    detail.loading,
+    detail.loadProgress,
+    detail.frozen,
+    detail.discarded,
+    detail.autoDiscardable,
+  ].join('|')
+}
+
+function logImportedTabsRestoreProbe(event: string, detail: Record<string, unknown>): void {
+  try {
+    console.info(`${IMPORTED_TABS_RESTORE_LOG_PREFIX} ${event} ${JSON.stringify(detail)}`)
+  } catch (error) {
+    console.info(`${IMPORTED_TABS_RESTORE_LOG_PREFIX} ${event}`, {
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+}
+
+function startImportedTabsRestoreProbe(
+  snapshot: PersistedTabGroupsSnapshot | null | undefined,
+  handles: readonly WebContentsHandle[],
+  activeTabId: number | null,
+  source: string,
+  observedStateForHandle: (handle: WebContentsHandle) => WebContentsObservedState | undefined,
+): void {
+  if (!import.meta.env.DEV || !isImportedRestoreSnapshot(snapshot)) return
+  const entries = snapshot.tabs
+    .map((tab, index) => ({ tab, index, handle: handles[index] }))
+    .filter((entry): entry is { tab: PersistedTabEntry; index: number; handle: WebContentsHandle } =>
+      entry.tab.id.startsWith('imported-tab-') && Boolean(entry.handle))
+  if (entries.length === 0) return
+
+  logImportedTabsRestoreProbe('restore-start', {
+    source,
+    activeTabId,
+    activePersistedTabId: snapshot.activeTabId,
+    observedMs: IMPORTED_TABS_RESTORE_PROBE_MS,
+    tabCount: entries.length,
+    tabs: entries.map(({ tab, index, handle }) =>
+      importedRestoreTabDebugState(tab, handle, {
+        active: handle.id === activeTabId,
+        index,
+        observedState: observedStateForHandle(handle),
+        source,
+      })),
+  })
+
+  const cleanups: Array<() => void> = []
+  let completed = false
+  const complete = (): void => {
+    if (completed) return
+    completed = true
+    for (const cleanup of cleanups.splice(0)) {
+      try {
+        cleanup()
+      } catch {
+        // Best-effort debug cleanup only.
+      }
+    }
+    logImportedTabsRestoreProbe('probe-complete', {
+      source,
+      observedMs: IMPORTED_TABS_RESTORE_PROBE_MS,
+    })
+  }
+  window.setTimeout(complete, IMPORTED_TABS_RESTORE_PROBE_MS)
+
+  for (const { tab, index, handle } of entries) {
+    let lastSignature = ''
+    const emit = (event: string, state?: WebContentsObservedState): void => {
+      if (handle.isDestroyed) return
+      const detail = importedRestoreTabDebugState(tab, handle, {
+        active: handle.id === activeTabId,
+        index,
+        observedState: observedStateForHandle(handle),
+        source,
+        state,
+      })
+      const signature = importedRestoreTabDebugSignature(detail)
+      if (event === 'tab-state' && signature === lastSignature) return
+      lastSignature = signature
+      logImportedTabsRestoreProbe(event, detail)
+    }
+
+    emit('tab-initial')
+    cleanups.push(handle.observeState((state) => emit('tab-state', state)))
+
+    const handleLoadingStateChanged = (): void => emit('loading-state-changed')
+    handle.addEventListener('loading-state-changed', handleLoadingStateChanged)
+    cleanups.push(() => handle.removeEventListener('loading-state-changed', handleLoadingStateChanged))
+
+    const handleWillNavigate = (): void => emit('will-navigate')
+    handle.addEventListener('will-navigate', handleWillNavigate)
+    cleanups.push(() => handle.removeEventListener('will-navigate', handleWillNavigate))
   }
 }
 
@@ -3079,6 +3242,13 @@ export function useContentViewRuntime(options: {
       const restoredActiveId = explicitSnapshot?.tabs.length
         ? runtimeTabIdForPersistedActiveTab(explicitSnapshot, restoredIds) ?? restoredIds[0]
         : nativeHighlightedActiveId
+      startImportedTabsRestoreProbe(
+        explicitSnapshot,
+        nativeWindowHandles,
+        restoredActiveId,
+        'adopt-native-handles',
+        (handle) => manager.observedState(handle),
+      )
       setActiveTabId(restoredActiveId)
       const restoredLayout = explicitSnapshot
         ? tabSlotsFromPersistedLayout(explicitSnapshot, restoredIds, restoredActiveId)
@@ -3259,6 +3429,13 @@ export function useContentViewRuntime(options: {
           runtimeTabIdForPersistedActiveTab(snapshot, restoredIds) ??
           restoredIds[0] ??
           null
+        startImportedTabsRestoreProbe(
+          snapshot,
+          restored.handles,
+          restoredActiveId,
+          result.consumedExplicitRestoreSnapshot ? 'explicit-restore-window-session' : 'persisted-restore-window-session',
+          (handle) => manager.observedState(handle),
+        )
         if (restoredActiveId !== null) {
           setActiveTabId(restoredActiveId)
         }

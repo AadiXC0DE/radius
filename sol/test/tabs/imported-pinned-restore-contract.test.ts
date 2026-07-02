@@ -25,6 +25,8 @@ test('imported browser tab snapshots are converted to persisted restore snapshot
       {
         url: 'https://example.com/a',
         title: 'A',
+        frozen: true,
+        discarded: true,
       },
       {
         url: 'https://example.com/b',
@@ -58,6 +60,8 @@ test('imported browser tab snapshots are converted to persisted restore snapshot
         url: 'https://example.com/a',
         title: 'A',
         groupId: 'group-work',
+        frozen: true,
+        discarded: true,
       },
       {
         id: 'imported-tab-2',
