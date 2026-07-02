@@ -90,6 +90,7 @@ export type NativeSettingsChatSetupLaneSnapshot = {
   apiKeySaveActionPayload?:
     | { type: 'save-agent-api-key'; agent: PiInferenceProviderId }
     | { type: 'save-codex-api-key' }
+    | { type: 'save-claude-code-api-key' }
     | { type: 'save-cursor-api-key' }
   credentialSource?: BrowserShellAgentCredentialSource
   credentialType?: BrowserShellAgentCredentialType
@@ -135,7 +136,6 @@ export type NativeSettingsChatAgentSnapshot = {
   /** @deprecated Use setupStatus. */
   connected?: boolean
   preferenceValue?: NativeSettingsChatAgentId
-  defaultProvider?: boolean
   menuActionLabel?: string
   secondaryActionLabel?: string
   buttonLabel?: string
@@ -304,8 +304,6 @@ export type NativeSettingsAction =
         | 'devToolsMode'
         | 'suppressNextjsOverlay'
         | 'enabledCursorModels'
-        | 'defaultChatAgent'
-        | 'defaultInferenceProvider'
         | 'preferredEditor'
         | 'addCoAuthorTrailer'
         | 'defaultCloneDirectory'
@@ -324,6 +322,13 @@ export type NativeSettingsAction =
       type: 'update-content-blocking-preference'
       key: 'enabled' | 'blockAds' | 'blockTrackers' | 'blockCookieBanners'
       value: boolean
+    }
+  | {
+      // Hand-declared new-chat default model; persisted to ~/.sol/settings.toml
+      // (not the JSON preferences store) so the TOML stays the single source of
+      // truth for new-chat identity.
+      type: 'set-default-chat-model'
+      model: string
     }
   | {
       type: 'connect-agent'
@@ -364,6 +369,17 @@ export type NativeSettingsAction =
   | {
       type: 'open-codex-config'
       target: 'config-file' | 'auth-file' | 'home'
+    }
+  | {
+      type: 'save-claude-code-api-key'
+      apiKey: string
+    }
+  | {
+      type: 'run-claude-code-login'
+    }
+  | {
+      type: 'open-claude-code-config'
+      target: 'settings-file' | 'auth-file' | 'home'
     }
   | {
       type: 'open-provider-setup'
@@ -468,8 +484,5 @@ export type ThemePreference = 'light' | 'dark' | 'system'
 export type TabLayoutPreference = 'top-of-window' | 'sidebar'
 
 export type BookmarkBarVisibilityPreference = 'always' | 'newtab' | 'never'
-
-export type DefaultChatAgent = 'Pi'
-export type DefaultInferenceProvider = PiInferenceProviderId
 
 export type PreferredEditor = ProjectGitOpenFileExternalApp

@@ -1,11 +1,5 @@
 import * as React from 'react'
 
-import {
-  PI_DEFAULT_INFERENCE_PROVIDER_ID,
-  parsePiInferenceProviderId,
-  type PiInferenceProviderId,
-} from '@shared/pi/inference-providers'
-import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
 import { applyRuntimeProviderModelsFromSettingsPreferences } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
 import {
   agentHarnessModelCatalogsFromRuntimeCatalogs,
@@ -15,17 +9,22 @@ import {
 } from '@shared/agent-runtime/harness-model-catalog'
 import { createExternalStore } from '@renderer/shared/state/create-external-store'
 
-const DEFAULT_CHAT_AGENT: DefaultChatAgent = 'Pi'
 const EMPTY_PREFERENCES: Record<string, unknown> = Object.freeze({})
 const EMPTY_RUNTIME_MODEL_OVERRIDES: Record<string, unknown> = Object.freeze({})
 
+/** Hand-declared new-chat identity from ~/.sol/settings.toml (see main's sol-settings-toml). */
+export type DeclaredChatDefaults = {
+  model?: string
+  intelligenceLevel?: string
+  speed?: string
+}
+
 export type SettingsPreferencesSnapshot = {
   preferences: Record<string, unknown>
-  defaultChatAgent: DefaultChatAgent
-  defaultInferenceProvider: DefaultInferenceProvider
   piRuntimeModelOverrides: Record<string, unknown>
   agentHarnessRuntimeCatalogs: AgentHarnessRuntimeCatalogsByProvider
   agentHarnessModelCatalogs: AgentHarnessModelCatalogsByProvider
+  declaredChatDefaults: DeclaredChatDefaults | null
   revision: number
   hydrated: boolean
 }
@@ -34,12 +33,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
 }
 
-function isDefaultChatAgent(value: unknown): value is DefaultChatAgent {
-  return value === 'Pi'
-}
-
-function parseDefaultChatAgent(value: unknown): DefaultChatAgent {
-  return isDefaultChatAgent(value) ? value : DEFAULT_CHAT_AGENT
+function declaredChatDefaultsFromPreferences(
+  preferences: Record<string, unknown>,
+): DeclaredChatDefaults | null {
+  const raw = preferences.solChatDefaults
+  if (!isRecord(raw)) return null
+  const defaults: DeclaredChatDefaults = {}
+  if (typeof raw.model === 'string' && raw.model) defaults.model = raw.model
+  if (typeof raw.intelligenceLevel === 'string' && raw.intelligenceLevel) {
+    defaults.intelligenceLevel = raw.intelligenceLevel
+  }
+  if (typeof raw.speed === 'string' && raw.speed) defaults.speed = raw.speed
+  return Object.keys(defaults).length > 0 ? defaults : null
 }
 
 function runtimeModelOverridesFromPreferences(
@@ -69,11 +74,10 @@ export function settingsPreferencesSnapshotFromPreferences(
   const agentHarnessRuntimeCatalogs = agentHarnessRuntimeCatalogsFromPreferences(normalized)
   return {
     preferences: normalized,
-    defaultChatAgent: parseDefaultChatAgent(normalized.defaultChatAgent),
-    defaultInferenceProvider: parsePiInferenceProviderId(normalized.defaultInferenceProvider),
     piRuntimeModelOverrides: runtimeModelOverridesFromPreferences(normalized),
     agentHarnessRuntimeCatalogs,
     agentHarnessModelCatalogs: agentHarnessModelCatalogsFromRuntimeCatalogs(agentHarnessRuntimeCatalogs),
+    declaredChatDefaults: declaredChatDefaultsFromPreferences(normalized),
     revision: (previous?.revision ?? 0) + 1,
     hydrated: true,
   }
@@ -82,23 +86,22 @@ export function settingsPreferencesSnapshotFromPreferences(
 export function settingsPreferencesRuntimeSignature(
   snapshot: Pick<
     SettingsPreferencesSnapshot,
-    'defaultInferenceProvider' | 'piRuntimeModelOverrides' | 'agentHarnessRuntimeCatalogs'
+    'piRuntimeModelOverrides' | 'agentHarnessRuntimeCatalogs' | 'declaredChatDefaults'
   >,
 ): string {
   return JSON.stringify([
-    snapshot.defaultInferenceProvider,
     snapshot.piRuntimeModelOverrides,
     snapshot.agentHarnessRuntimeCatalogs,
+    snapshot.declaredChatDefaults,
   ])
 }
 
 const INITIAL_SETTINGS_PREFERENCES_SNAPSHOT: SettingsPreferencesSnapshot = {
   preferences: EMPTY_PREFERENCES,
-  defaultChatAgent: DEFAULT_CHAT_AGENT,
-  defaultInferenceProvider: PI_DEFAULT_INFERENCE_PROVIDER_ID as PiInferenceProviderId,
   piRuntimeModelOverrides: EMPTY_RUNTIME_MODEL_OVERRIDES,
   agentHarnessRuntimeCatalogs: {},
   agentHarnessModelCatalogs: {},
+  declaredChatDefaults: null,
   revision: 0,
   hydrated: false,
 }

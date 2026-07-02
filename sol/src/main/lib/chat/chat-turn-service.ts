@@ -39,11 +39,12 @@ import {
   getStoppedChatStatusEventId,
 } from '@shared/chat/stopped-turn'
 import { parsePiRuntimeModelForDefaultProvider } from '@shared/pi/codex-models'
-import { CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID } from '@shared/codex/codex-bridge-runtime'
+import { PI_DEFAULT_INFERENCE_PROVIDER_ID } from '@shared/pi/inference-providers'
+import { CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, isCodexBridgeRuntimeModel } from '@shared/codex/codex-bridge-runtime'
+import { CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID, isClaudeCodeRuntimeModel } from '@shared/claude-code/claude-code-runtime'
 import { CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID } from '@shared/cursor/cursor-agent-runtime'
 
 import { resolveCwdForChat } from '@main/lib/chat/chat-cwd'
-import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
 import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
 import {
   createBrowserHarnessControlLease,
@@ -278,13 +279,32 @@ function isTerminalTurnEventKind(kind: SolAgentEventKind): kind is ActiveTurnTer
   return kind === 'turn.completed' || kind === 'turn.error'
 }
 
+/**
+ * The harness provider that owns a runtime model id, or undefined for a plain Pi
+ * model. The model id is authoritative: it is minted by the model catalog and
+ * cannot disagree with itself, whereas `runtime.provider` is a separate piece of
+ * state that a renderer surface can leave stale (see the newtab/chat "two sources
+ * of truth" bug). When the two disagree we trust the model.
+ */
+function harnessProviderForModel(model?: string | null): BrowserShellRuntimeProvider | undefined {
+  if (isClaudeCodeRuntimeModel(model)) return 'claude-code'
+  if (isCodexBridgeRuntimeModel(model)) return 'codex-bridge'
+  return undefined
+}
+
 function activeTurnSourceForRequest(request: BrowserShellChatTurnStartRequest): BrowserShellRuntimeProvider | null {
-  const provider = request.context.runtime.provider
+  const declaredProvider = request.context.runtime.provider
+  const model = request.context.runtime.model?.trim() || request.request.model?.trim()
+  // Backstop: reconcile the declared provider against the selected model so a
+  // stale/mismatched provider can never route a turn to the wrong harness.
+  const modelProvider = harnessProviderForModel(model)
+  const provider = modelProvider && modelProvider !== declaredProvider ? modelProvider : declaredProvider
   if (provider === PI_RUNTIME_PROVIDER_ID) {
     debugHarnessRuntime('chat-turn-service:resolve-source', {
       requestId: request.requestId,
       conversationId: request.conversationId,
       provider,
+      declaredProvider,
       model: request.context.runtime.model,
       source: provider,
       extensionFound: false,
@@ -296,6 +316,7 @@ function activeTurnSourceForRequest(request: BrowserShellChatTurnStartRequest): 
     requestId: request.requestId,
     conversationId: request.conversationId,
     provider,
+    declaredProvider,
     model: request.context.runtime.model,
     source: extension ? provider : null,
     extensionFound: Boolean(extension),
@@ -306,6 +327,7 @@ function activeTurnSourceForRequest(request: BrowserShellChatTurnStartRequest): 
 
 function runIdPrefixForSource(source: BrowserShellRuntimeProvider): string {
   if (source === 'codex-bridge') return 'codex-run'
+  if (source === 'claude-code') return 'claude-run'
   if (source === 'cursor') return 'cursor-run'
   if (source === PI_RUNTIME_PROVIDER_ID) return 'pi-run'
   return `${source.replace(/[^a-z0-9-]+/gi, '-').replace(/^-+|-+$/g, '') || 'runtime'}-run`
@@ -315,6 +337,9 @@ function modelIdForRequest(request: BrowserShellChatTurnStartRequest, source: Br
   if (source === 'codex-bridge') {
     return request.context.runtime.model?.trim() || request.request.model?.trim() || CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID
   }
+  if (source === 'claude-code') {
+    return request.context.runtime.model?.trim() || request.request.model?.trim() || CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID
+  }
   if (source === 'cursor') {
     return request.context.runtime.model?.trim() || request.request.model?.trim() || CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID
   }
@@ -323,7 +348,7 @@ function modelIdForRequest(request: BrowserShellChatTurnStartRequest, source: Br
   }
   const selectedModel = parsePiRuntimeModelForDefaultProvider(
     request.context.runtime.model?.trim() || request.request.model?.trim(),
-    getNativeSettingsPreferences().defaultInferenceProvider,
+    PI_DEFAULT_INFERENCE_PROVIDER_ID,
   )
   return selectedModel.runtimeModelId
 }

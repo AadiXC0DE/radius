@@ -69,6 +69,10 @@ extraResources:
     to: codex
     filter:
       - '**/*'
+  - from: resources/claude-code
+    to: claude-code
+    filter:
+      - '**/*'
 asarUnpack:
   - 'node_modules/@cursor/sdk/**'
   - 'node_modules/@cursor/sdk-*/**'

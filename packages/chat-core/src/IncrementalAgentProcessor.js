@@ -634,6 +634,7 @@ export class IncrementalAgentProcessor {
                 const shouldAddToInterleaved = !isPermissionLifecycleTool &&
                     (this.adapterId === 'codex' ||
                         this.adapterId === 'codex-bridge' ||
+                        this.adapterId === 'claude-code' ||
                         this.adapterId === 'opencode' ||
                         this.adapterId === 'pi' ||
                         isExploreLike ||

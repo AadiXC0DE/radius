@@ -11,8 +11,6 @@ import {
 } from '@shared/project-git/contracts'
 import type {
   BookmarkBarVisibilityPreference,
-  DefaultChatAgent,
-  DefaultInferenceProvider,
   PreferredEditor,
   TabLayoutPreference,
   ThemePreference,
@@ -21,10 +19,6 @@ import {
   normalizeAgentHarnessModelCatalogs,
   type AgentHarnessModelCatalogsByProvider,
 } from '@shared/agent-runtime/harness-model-catalog'
-import {
-  parsePiInferenceProviderId,
-  PI_DEFAULT_INFERENCE_PROVIDER_ID,
-} from '@shared/pi/inference-providers'
 import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 
 export type NativeSettingsPreferences = {
@@ -33,8 +27,6 @@ export type NativeSettingsPreferences = {
   devToolsMode: 'inline' | 'popout'
   suppressNextjsOverlay: boolean
   enabledCursorModels: string[]
-  defaultChatAgent: DefaultChatAgent
-  defaultInferenceProvider: DefaultInferenceProvider
   preferredEditor: PreferredEditor
   addCoAuthorTrailer: boolean
   defaultCloneDirectory: string
@@ -56,8 +48,6 @@ type NativeSettingsPreferencesInput = Partial<NativeSettingsPreferences> & {
 
 const SETTINGS_PREFERENCES_FILE = 'settings-preferences.json'
 
-const DEFAULT_CHAT_AGENT: DefaultChatAgent = 'Pi'
-const DEFAULT_INFERENCE_PROVIDER: DefaultInferenceProvider = PI_DEFAULT_INFERENCE_PROVIDER_ID
 const DEFAULT_PREFERRED_EDITOR: ProjectGitOpenFileExternalApp = 'cursor'
 const VALID_PREFERRED_EDITORS = new Set<ProjectGitOpenFileExternalApp>(
   PROJECT_GIT_OPEN_FILE_APP_OPTIONS.map((option) => option.id),
@@ -77,14 +67,6 @@ function parseBookmarkBarVisibilityPreference(value: unknown): BookmarkBarVisibi
   return 'newtab'
 }
 
-function isDefaultChatAgent(value: unknown): value is DefaultChatAgent {
-  return value === 'Pi'
-}
-
-function parseDefaultChatAgent(value: unknown): DefaultChatAgent {
-  return isDefaultChatAgent(value) ? value : DEFAULT_CHAT_AGENT
-}
-
 function parsePreferredEditor(value: unknown): PreferredEditor {
   return typeof value === 'string' && VALID_PREFERRED_EDITORS.has(value as ProjectGitOpenFileExternalApp)
     ? value as ProjectGitOpenFileExternalApp
@@ -101,8 +83,6 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   devToolsMode: 'inline',
   suppressNextjsOverlay: false,
   enabledCursorModels: [],
-  defaultChatAgent: DEFAULT_CHAT_AGENT,
-  defaultInferenceProvider: DEFAULT_INFERENCE_PROVIDER,
   preferredEditor: DEFAULT_PREFERRED_EDITOR,
   addCoAuthorTrailer: true,
   defaultCloneDirectory: '',
@@ -139,8 +119,6 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     enabledCursorModels: Array.isArray(next.enabledCursorModels)
       ? next.enabledCursorModels.filter((value): value is string => typeof value === 'string')
       : [],
-    defaultChatAgent: parseDefaultChatAgent(next.defaultChatAgent),
-    defaultInferenceProvider: parsePiInferenceProviderId(next.defaultInferenceProvider),
     preferredEditor: parsePreferredEditor(next.preferredEditor),
     addCoAuthorTrailer: Boolean(next.addCoAuthorTrailer),
     defaultCloneDirectory: typeof next.defaultCloneDirectory === 'string' ? next.defaultCloneDirectory : '',

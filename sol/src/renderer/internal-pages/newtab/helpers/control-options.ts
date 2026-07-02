@@ -3,7 +3,6 @@ import type {
   BrowserShellPermissionMode,
   BrowserShellRuntimeProvider,
 } from '@shared/chat/contracts'
-import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
 import {
   PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   PI_CODEX_DEFAULT_SPEED,
@@ -12,13 +11,16 @@ import {
   type PiCodexIntelligenceLevel,
   type PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
-import { CODEX_BRIDGE_PROVIDER_ID } from '@shared/codex/codex-bridge-runtime'
 import {
+  DEFAULT_AGENT_RUNTIME_PROVIDER,
   clampRuntimeIntelligenceLevelForRuntimeModel,
   clampRuntimeSpeedForRuntimeModel,
   defaultModelForProvider,
+  enabledProviderForModel,
   intelligenceOptionsForRuntimeModel,
   modelsForProvider,
+  providerForRuntimeModel,
+  runtimeCatalogForProvider,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
@@ -49,16 +51,34 @@ export function chatModeForLabel(label: ModeOption): BrowserShellChatMode {
   return MODE_OPTION_TO_CHAT_MODE[label]
 }
 
-export const NEWTAB_RUNTIME_PROVIDER = CODEX_BRIDGE_PROVIDER_ID
-export type NewtabRuntimeProvider = typeof NEWTAB_RUNTIME_PROVIDER
-
-export function providerForAgent(_agent: DefaultChatAgent): BrowserShellRuntimeProvider {
-  return NEWTAB_RUNTIME_PROVIDER
+/**
+ * Resolve the runtime provider for a send from the *selected model*, not a
+ * hardcoded default. The model id is the single source of truth, so a Claude
+ * model routes to the Claude Code harness even from the newtab surface.
+ */
+export function providerForRuntimeModelId(runtimeModelId?: string | null): BrowserShellRuntimeProvider {
+  return providerForRuntimeModel(runtimeModelId) ?? DEFAULT_AGENT_RUNTIME_PROVIDER
 }
 
-export function isPlanModeAvailableForAgent(agent: DefaultChatAgent): boolean {
-  const provider = providerForAgent(agent)
-  return provider === CODEX_BRIDGE_PROVIDER_ID
+/**
+ * The provider whose catalog the newtab model menu lists: the user's pick when
+ * it belongs to a registered catalog, else the host-declared seed's provider
+ * (~/.sol/settings.toml), else the bundled default. This is what lets a
+ * declared non-Claude default (e.g. a codex-bridge model) drive the newtab
+ * surface instead of being silently rejected against a hardcoded catalog.
+ */
+export function newtabProviderForSelection(
+  selectedRuntimeModelId?: string | null,
+  seedRuntimeModelId?: string | null,
+): BrowserShellRuntimeProvider {
+  return enabledProviderForModel(selectedRuntimeModelId)
+    ?? enabledProviderForModel(seedRuntimeModelId)
+    ?? DEFAULT_AGENT_RUNTIME_PROVIDER
+}
+
+export function isPlanModeAvailableForRuntimeModel(runtimeModelId?: string | null): boolean {
+  const provider = providerForRuntimeModelId(runtimeModelId)
+  return runtimeCatalogForProvider(provider)?.chatModes?.includes('plan') === true
 }
 
 export type ModelOption = {
@@ -84,8 +104,8 @@ function modelIdFromRuntimeModelId(runtimeModelId: string): string {
   return runtimeModelId.split('/').pop() ?? runtimeModelId
 }
 
-function runtimeModelOptionsForNewtab(): ModelOption[] {
-  return modelsForProvider(NEWTAB_RUNTIME_PROVIDER).map((model) => ({
+export function newtabModelOptions(provider: BrowserShellRuntimeProvider): readonly ModelOption[] {
+  return modelsForProvider(provider).map((model) => ({
     modelId: modelIdFromRuntimeModelId(model.id),
     runtimeModelId: model.id,
     label: model.label,
@@ -98,16 +118,8 @@ function runtimeModelOptionsForNewtab(): ModelOption[] {
   }))
 }
 
-export function modelOptionsForInferenceProvider(
-  provider: DefaultInferenceProvider,
-): readonly ModelOption[] {
-  void provider
-  return runtimeModelOptionsForNewtab()
-}
-
-function fallbackModelOptionForProvider(provider: DefaultInferenceProvider): ModelOption {
-  void provider
-  const runtimeModelId = defaultModelForProvider(NEWTAB_RUNTIME_PROVIDER)
+function fallbackNewtabModelOption(provider: BrowserShellRuntimeProvider): ModelOption {
+  const runtimeModelId = defaultModelForProvider(provider)
   return {
     modelId: modelIdFromRuntimeModelId(runtimeModelId),
     runtimeModelId,
@@ -118,39 +130,45 @@ function fallbackModelOptionForProvider(provider: DefaultInferenceProvider): Mod
   }
 }
 
-export function modelOptionForRuntimeModelId(
-  provider: DefaultInferenceProvider,
+export function newtabModelOptionForRuntimeModelId(
+  provider: BrowserShellRuntimeProvider,
   runtimeModelId: string,
 ): ModelOption | undefined {
-  return modelOptionsForInferenceProvider(provider)
+  return newtabModelOptions(provider)
     .find((model) => model.runtimeModelId === runtimeModelId)
 }
 
-export function defaultModelOptionForInferenceProvider(
-  provider: DefaultInferenceProvider,
-): ModelOption {
-  const runtimeModelId = defaultModelForProvider(NEWTAB_RUNTIME_PROVIDER)
-  const models = modelOptionsForInferenceProvider(provider)
+export function defaultNewtabModelOption(provider: BrowserShellRuntimeProvider): ModelOption {
+  const runtimeModelId = defaultModelForProvider(provider)
+  const models = newtabModelOptions(provider)
   return models.find((model) => model.runtimeModelId === runtimeModelId)
     ?? models[0]
-    ?? fallbackModelOptionForProvider(provider)
+    ?? fallbackNewtabModelOption(provider)
 }
 
-export function modelIdForInferenceProvider(
-  provider: DefaultInferenceProvider,
+/**
+ * The runtime model id a newtab send should use: the picked model when it is
+ * still offered by the provider's current catalog, else the seed, else the
+ * catalog default. Membership is re-checked against the live catalog so a
+ * stale pick (e.g. a model removed by a settings-driven catalog update)
+ * falls back.
+ */
+export function newtabRuntimeModelId(
+  provider: BrowserShellRuntimeProvider,
   selectedRuntimeModelId?: string | null,
+  seedRuntimeModelId?: string | null,
 ): string {
-  const models = modelOptionsForInferenceProvider(provider)
-  return models.some((model) => model.runtimeModelId === selectedRuntimeModelId)
-    ? selectedRuntimeModelId as string
-    : defaultModelForProvider(NEWTAB_RUNTIME_PROVIDER)
+  const models = newtabModelOptions(provider)
+  const isOffered = (candidate?: string | null): candidate is string =>
+    Boolean(candidate && models.some((model) => model.runtimeModelId === candidate))
+  if (isOffered(selectedRuntimeModelId)) return selectedRuntimeModelId
+  if (isOffered(seedRuntimeModelId)) return seedRuntimeModelId
+  return defaultModelForProvider(provider)
 }
 
-export function primaryModelOptionsForInferenceProvider(
-  provider: DefaultInferenceProvider,
-): readonly ModelOption[] {
-  const models = modelOptionsForInferenceProvider(provider)
-  const defaultRuntimeModelId = defaultModelForProvider(NEWTAB_RUNTIME_PROVIDER)
+export function primaryNewtabModelOptions(provider: BrowserShellRuntimeProvider): readonly ModelOption[] {
+  const models = newtabModelOptions(provider)
+  const defaultRuntimeModelId = defaultModelForProvider(provider)
   const defaultModel = models.find((model) => model.runtimeModelId === defaultRuntimeModelId)
   const featured = models
     .filter((model) => model.rank === 'Default' || model.rank === 'Featured')
@@ -160,20 +178,16 @@ export function primaryModelOptionsForInferenceProvider(
     : primary
 }
 
-export function otherModelOptionsForInferenceProvider(
-  provider: DefaultInferenceProvider,
-): readonly ModelOption[] {
+export function otherNewtabModelOptions(provider: BrowserShellRuntimeProvider): readonly ModelOption[] {
   const primaryModels = new Set(
-    primaryModelOptionsForInferenceProvider(provider).map((model) => model.runtimeModelId),
+    primaryNewtabModelOptions(provider).map((model) => model.runtimeModelId),
   )
-  return modelOptionsForInferenceProvider(provider)
+  return newtabModelOptions(provider)
     .filter((model) => !primaryModels.has(model.runtimeModelId))
 }
 
-export function fastModelOptionsForInferenceProvider(
-  provider: DefaultInferenceProvider,
-): readonly ModelOption[] {
-  return modelOptionsForInferenceProvider(provider)
+export function fastNewtabModelOptions(provider: BrowserShellRuntimeProvider): readonly ModelOption[] {
+  return newtabModelOptions(provider)
     .filter((model) => model.supportsPrioritySpeed === true)
 }
 

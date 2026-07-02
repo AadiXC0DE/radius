@@ -13,6 +13,7 @@ import { createMacNativeSettingsBridge } from './native-settings-bridge'
 import { MacNativeSettingsPresenter } from './settings-presenter'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
+import { writeSolDeclaredChatDefaults } from './sol-settings-toml'
 import { setNativeChatAgentConnectState } from './native-chat-agent-ui-state'
 import {
   cancelAgentAuth,
@@ -65,6 +66,13 @@ import {
 } from '@main/lib/cursor/user-config.ts'
 import { CURSOR_AGENT_PROVIDER_ID } from '@shared/cursor/cursor-agent-runtime'
 import { resolveBundledCodexPath } from '@main/lib/codex/binary'
+import {
+  ensureUserClaudeCodeHome,
+  ensureUserClaudeCodeSettingsFile,
+  getUserClaudeCodeHome,
+  saveUserClaudeCodeApiKey,
+} from '@main/lib/claude-code/user-config'
+import { resolveBundledClaudeCodePath } from '@main/lib/claude-code/binary'
 import { setNativeSettingsUpdatePhase } from './settings-ui-state'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
@@ -216,6 +224,32 @@ async function runCodexLoginInTerminal(): Promise<void> {
     `${shellSingleQuote(codexPath)} login`,
     'echo',
     'echo "Codex login finished. You can close this window."',
+    'read -k 1 "?Press any key to close..." || true',
+    '',
+  ].join('\n')
+  await writeFile(scriptPath, script, { mode: 0o700 })
+  await chmod(scriptPath, 0o700)
+  const openError = await shell.openPath(scriptPath)
+  if (openError) {
+    throw new Error(openError)
+  }
+}
+
+async function runClaudeCodeLoginInTerminal(): Promise<void> {
+  const claudePath = resolveBundledClaudeCodePath()
+  if (!claudePath) {
+    throw new Error('Bundled Claude Code was not found. In dev, run `pnpm stage:claude-code-runtime` from sol/.')
+  }
+
+  const scriptDir = await mkdtemp(join(tmpdir(), 'sol-claude-login-'))
+  const scriptPath = join(scriptDir, 'Run Claude Login.command')
+  const script = [
+    '#!/bin/zsh',
+    'set -e',
+    `export CLAUDE_CONFIG_DIR=${shellSingleQuote(getUserClaudeCodeHome())}`,
+    `${shellSingleQuote(claudePath)} auth login`,
+    'echo',
+    'echo "Claude login finished. You can close this window."',
     'read -k 1 "?Press any key to close..." || true',
     '',
   ].join('\n')
@@ -415,6 +449,8 @@ function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): b
     case 'open-provider-config':
     case 'open-codex-config':
     case 'run-codex-login':
+    case 'open-claude-code-config':
+    case 'run-claude-code-login':
     case 'open-profile-window':
     case 'open-profile-url':
     case 'import-chrome-profile':
@@ -644,6 +680,15 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       reloadActiveTabsForContentBlockingProfile()
       scheduleMacPresenterRefresh()
       return
+    case 'set-default-chat-model':
+      // Writes ~/.sol/settings.toml [chat] default_model. The file watcher
+      // fans the change back through the settings payload; broadcast now so
+      // open surfaces and this native pane update without waiting on the
+      // watcher's debounce.
+      writeSolDeclaredChatDefaults({ model: action.model })
+      broadcastSettingsPreferences()
+      scheduleMacPresenterRefresh()
+      return
     case 'update-preference':
       updateNativeSettingsPreferences({ [action.key]: action.value })
       if (action.key === 'themePreference' && typeof action.value === 'string') {
@@ -713,6 +758,26 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     }
     case 'run-codex-login': {
       await runCodexLoginInTerminal()
+      scheduleMacPresenterRefresh()
+      return
+    }
+    case 'open-claude-code-config': {
+      const targetPath = action.target === 'settings-file'
+        ? await ensureUserClaudeCodeSettingsFile()
+        : await ensureUserClaudeCodeHome()
+      const openError = await shell.openPath(targetPath)
+      if (openError) {
+        throw new Error(openError)
+      }
+      return
+    }
+    case 'save-claude-code-api-key': {
+      await saveUserClaudeCodeApiKey(action.apiKey)
+      scheduleMacPresenterRefresh()
+      return
+    }
+    case 'run-claude-code-login': {
+      await runClaudeCodeLoginInTerminal()
       scheduleMacPresenterRefresh()
       return
     }

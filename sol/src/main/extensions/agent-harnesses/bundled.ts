@@ -12,6 +12,15 @@ import {
   agentHarnessSettingsConfigSourceLabel as codexAgentHarnessSettingsConfigSourceLabel,
   agentHarnessSettingsConfigToml as codexAgentHarnessSettingsConfigToml,
 } from './codex/config.generated.ts'
+import { claudeCodeAgentHarnessExtensionModule } from './claude-code/index.ts'
+import {
+  agentHarnessManifestSourceLabel as claudeCodeAgentHarnessManifestSourceLabel,
+  agentHarnessManifestYaml as claudeCodeAgentHarnessManifestYaml,
+} from './claude-code/manifest.generated.ts'
+import {
+  agentHarnessSettingsConfigSourceLabel as claudeCodeAgentHarnessSettingsConfigSourceLabel,
+  agentHarnessSettingsConfigToml as claudeCodeAgentHarnessSettingsConfigToml,
+} from './claude-code/config.generated.ts'
 import {
   agentHarnessSettingsConfigSourceLabel as cursorAgentHarnessSettingsConfigSourceLabel,
   agentHarnessSettingsConfigToml as cursorAgentHarnessSettingsConfigToml,
@@ -27,6 +36,11 @@ export const BUNDLED_AGENT_HARNESS_EXTENSIONS: readonly BundledAgentHarnessExten
     sourceLabel: codexAgentHarnessManifestSourceLabel,
   },
   {
+    manifestYaml: claudeCodeAgentHarnessManifestYaml,
+    module: claudeCodeAgentHarnessExtensionModule,
+    sourceLabel: claudeCodeAgentHarnessManifestSourceLabel,
+  },
+  {
     manifestYaml: cursorAgentHarnessManifestYaml,
     module: cursorAgentHarnessExtensionModule,
     sourceLabel: cursorAgentHarnessManifestSourceLabel,
@@ -37,6 +51,10 @@ export const BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS: readonly AgentHarnessSettin
   {
     toml: codexAgentHarnessSettingsConfigToml,
     sourceLabel: codexAgentHarnessSettingsConfigSourceLabel,
+  },
+  {
+    toml: claudeCodeAgentHarnessSettingsConfigToml,
+    sourceLabel: claudeCodeAgentHarnessSettingsConfigSourceLabel,
   },
   {
     toml: cursorAgentHarnessSettingsConfigToml,

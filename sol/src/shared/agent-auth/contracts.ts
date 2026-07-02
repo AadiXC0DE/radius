@@ -1,6 +1,6 @@
 import type { PiInferenceProviderId } from '@shared/pi/inference-providers'
 
-export type BrowserShellAgentAuthId = 'pi' | 'codex-bridge' | 'cursor' | PiInferenceProviderId
+export type BrowserShellAgentAuthId = 'pi' | 'codex-bridge' | 'claude-code' | 'cursor' | PiInferenceProviderId
 export type BrowserShellAgentCredentialSource =
   | 'auth-file'
   | 'environment'

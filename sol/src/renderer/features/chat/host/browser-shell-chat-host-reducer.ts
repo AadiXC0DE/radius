@@ -169,22 +169,23 @@ export function chatHostReducer(
           ?? action.patch.credentialSource
           ?? (providerChanged ? undefined : current.credentialSource)
       const revision = (typeof current.revision === 'number' ? current.revision : 0) + 1
+      const merged: Partial<BrowserShellRuntimeSelection> = {
+        ...current,
+        ...action.patch,
+        provider,
+        ...(model ? { model } : {}),
+        ...(credentialSource ? { credentialSource } : { credentialSource: undefined }),
+        intelligenceLevel,
+        speed,
+        chatMode,
+        revision,
+      }
       return {
         ...state,
         runtimeSelectionRevision: (state.runtimeSelectionRevision ?? 0) + 1,
         runtimeByConversationId: {
           ...state.runtimeByConversationId,
-          [action.conversationId]: {
-            ...current,
-            ...action.patch,
-            provider,
-            ...(model ? { model } : {}),
-            ...(credentialSource ? { credentialSource } : { credentialSource: undefined }),
-            intelligenceLevel,
-            speed,
-            chatMode,
-            revision,
-          },
+          [action.conversationId]: merged,
         },
       }
     }

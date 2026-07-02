@@ -32,7 +32,7 @@ import type {
 import {
   normalizeBrowserShellRuntimeProvider,
   resolveBrowserShellRuntimeSelection,
-  resolveDefaultProjectBrowserShellRuntimeSelection,
+  resolveInitialRuntimeSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import {
   capabilitiesForRuntimeProvider,
@@ -475,8 +475,9 @@ function browserTabContextFromHostTab(tab: BrowserShellHostBrowserTab): BrowserT
 }
 
 function buildStartRuntimeSelection() {
-  return resolveDefaultProjectBrowserShellRuntimeSelection(
-    settingsPreferencesStore.getSnapshot().defaultInferenceProvider,
+  return resolveInitialRuntimeSelection(
+    settingsPreferencesStore.getSnapshot().declaredChatDefaults,
+    { agentExecutionMode: 'project' },
   )
 }
 
@@ -885,7 +886,6 @@ export function installChatCommandBridge(
         provider,
         model: runtimePatch.model ?? (providerChanged ? defaultModelForProvider(provider) : context.runtime.model),
       },
-      defaultInferenceProvider: settingsPreferencesStore.getSnapshot().defaultInferenceProvider,
     })
     if (!runtimeSelectionsEqual(context.runtime, runtime)) {
       debugHarnessSelection('chat-bridge:command-runtime-applied', {
@@ -1169,7 +1169,11 @@ export function installChatCommandBridge(
       profilePayload,
     )
     if (!effectiveChatId) {
-      const startContext = buildStartComposerContext(activeTab, getDeps().browserTabs, getDeps().currentProfileId)
+      const startContext = buildStartComposerContext(
+        activeTab,
+        getDeps().browserTabs,
+        getDeps().currentProfileId,
+      )
       sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE, undefined, startContext)
       return
     }
@@ -1630,7 +1634,6 @@ export function installChatCommandBridge(
           model: command.runtime.model
             ?? (providerChanged ? defaultModelForProvider(provider) : session.context.runtime.model),
         },
-        defaultInferenceProvider: settingsPreferencesStore.getSnapshot().defaultInferenceProvider,
       }),
       revision,
     }

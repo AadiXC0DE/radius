@@ -1,0 +1,138 @@
+import {
+  query,
+  type Options,
+  type Query,
+  type SDKMessage,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk'
+
+import { resolveBundledClaudeCodePath } from './binary.ts'
+
+export interface ClaudeCodeUserInputImage {
+  mimeType: string
+  data: string
+}
+
+/**
+ * An unbounded async iterable of user messages that stays open until `end()` so
+ * the Claude Agent SDK stays in streaming-input mode (required for steering and
+ * `interrupt()`).
+ */
+class ClaudeCodeInputStream implements AsyncIterable<SDKUserMessage> {
+  private readonly queue: SDKUserMessage[] = []
+  private pendingResolve: ((result: IteratorResult<SDKUserMessage>) => void) | null = null
+  private ended = false
+
+  push(message: SDKUserMessage): void {
+    if (this.ended) return
+    if (this.pendingResolve) {
+      const resolve = this.pendingResolve
+      this.pendingResolve = null
+      resolve({ value: message, done: false })
+      return
+    }
+    this.queue.push(message)
+  }
+
+  end(): void {
+    this.ended = true
+    if (this.pendingResolve) {
+      const resolve = this.pendingResolve
+      this.pendingResolve = null
+      resolve({ value: undefined, done: true })
+    }
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
+    return {
+      next: (): Promise<IteratorResult<SDKUserMessage>> => {
+        if (this.queue.length > 0) {
+          return Promise.resolve({ value: this.queue.shift() as SDKUserMessage, done: false })
+        }
+        if (this.ended) {
+          return Promise.resolve({ value: undefined, done: true })
+        }
+        return new Promise((resolve) => {
+          this.pendingResolve = resolve
+        })
+      },
+    }
+  }
+}
+
+export function claudeCodeUserMessage(
+  text: string,
+  images: readonly ClaudeCodeUserInputImage[] = [],
+): SDKUserMessage {
+  const content: Array<Record<string, unknown>> = []
+  if (text.trim()) content.push({ type: 'text', text })
+  for (const image of images) {
+    if (!image.data || !image.mimeType) continue
+    content.push({
+      type: 'image',
+      source: { type: 'base64', media_type: image.mimeType, data: image.data },
+    })
+  }
+  return {
+    type: 'user',
+    message: {
+      role: 'user',
+      content: content.length > 0 ? (content as never) : (text as never),
+    },
+    parent_tool_use_id: null,
+  }
+}
+
+export interface ClaudeCodeSdkClientOptions {
+  cwd?: string
+  env?: NodeJS.ProcessEnv
+  /** Options mapped from Sol runtime state (model, permissionMode, mcpServers, canUseTool, ...). */
+  sdkOptions: Options
+}
+
+/**
+ * Thin wrapper over the Claude Agent SDK `query()` that mirrors the codex
+ * app-server client: a persistent streaming session with steering and interrupt.
+ */
+export class ClaudeCodeSdkClient {
+  private readonly input = new ClaudeCodeInputStream()
+  private query: Query | null = null
+  private closed = false
+
+  constructor(private readonly options: ClaudeCodeSdkClientOptions) {}
+
+  /** Start the query and return the async iterator of SDK messages. */
+  start(): AsyncGenerator<SDKMessage, void> {
+    if (this.query) return this.query
+    const executablePath = resolveBundledClaudeCodePath()
+    const sdkOptions: Options = {
+      ...this.options.sdkOptions,
+      ...(this.options.cwd ? { cwd: this.options.cwd } : {}),
+      ...(this.options.env ? { env: this.options.env } : {}),
+      ...(executablePath ? { pathToClaudeCodeExecutable: executablePath } : {}),
+    }
+    this.query = query({ prompt: this.input, options: sdkOptions })
+    return this.query
+  }
+
+  /** Push a user message (initial turn input or mid-turn steering). */
+  sendUserMessage(text: string, images: readonly ClaudeCodeUserInputImage[] = []): void {
+    if (this.closed) return
+    if (!text.trim() && images.length === 0) return
+    this.input.push(claudeCodeUserMessage(text, images))
+  }
+
+  async interrupt(): Promise<void> {
+    try {
+      await this.query?.interrupt()
+    } catch {
+      // Interrupt is best-effort; close() still tears the session down.
+    }
+  }
+
+  close(): void {
+    if (this.closed) return
+    this.closed = true
+    this.input.end()
+  }
+}

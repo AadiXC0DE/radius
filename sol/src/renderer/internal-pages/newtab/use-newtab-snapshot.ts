@@ -31,8 +31,8 @@ import {
   skillToCommandSuggestion,
   type LoadSkillSuggestionItems,
 } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
-import { PI_DEFAULT_INFERENCE_PROVIDER_ID } from '@shared/pi/inference-providers'
 import { applyRuntimeProviderModelsFromSettingsPreferences } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
+import { resolveInitialRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 
 export type ProjectAttachmentSource = {
   query?: { projectAttached?: string; projectLabel?: string } | null
@@ -41,8 +41,7 @@ export type ProjectAttachmentSource = {
 const EMPTY_GLOBAL: NewtabGlobalSnapshot = {
   skills: [],
   recentProjects: [],
-  defaultChatAgent: 'Pi',
-  defaultInferenceProvider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
+  defaultRuntimeSelection: resolveInitialRuntimeSelection(null, { agentExecutionMode: 'project' }),
   piRuntimeModelOverrides: {},
   agentHarnessRuntimeCatalogs: {},
   agentHarnessModelCatalogs: {},

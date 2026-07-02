@@ -29,7 +29,15 @@ import {
 
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { PROFILE_COLOR_PALETTE, resolveProfileColor } from '@shared/profiles/palette'
+import { listBuiltinRuntimeManagedAgentRuntimeCatalogs } from '@main/lib/agent-runtime/extensions/builtins'
+import { getPiRuntimeModelOverrides } from '@main/lib/pi/pi-auth'
+import { PI_RUNTIME_PROVIDER_ID } from '@shared/chat/contracts'
+import { CLAUDE_CODE_PROVIDER_ID } from '@shared/claude-code/claude-code-runtime'
+import type {
+  AgentHarnessRuntimeCatalogsByProvider,
+} from '@shared/agent-runtime/harness-model-catalog'
 import { getNativeSettingsPreferences } from './settings-preferences-store'
+import { readSolDeclaredChatDefaults } from './sol-settings-toml'
 import { getNativeSettingsUpdatePhase } from './settings-ui-state'
 import { getNativeChatAgentConnectState } from './native-chat-agent-ui-state'
 import { getAgentAuthStatuses } from '@main/lib/agent-auth/agent-auth-service'
@@ -54,6 +62,7 @@ import {
   type PiProviderAuthStatus,
 } from '@main/lib/pi/pi-auth'
 import { getUserCodexConfigStatus } from '@main/lib/codex/user-config'
+import { getUserClaudeCodeConfigStatus } from '@main/lib/claude-code/user-config'
 import { getUserCursorConfigStatus } from '@main/lib/cursor/user-config.ts'
 import type {
   BrowserShellAgentCredentialSource,
@@ -324,6 +333,59 @@ function buildBookmarkBarVisibilityMenuOptions(selectedPreference: BookmarkBarVi
   }))
 }
 
+type DefaultChatModelMenu = {
+  value: string
+  menuOptions: NonNullable<NativeSettingsInfoRowSnapshot['menuOptions']>
+}
+
+/**
+ * Build the Advanced → Chat "Default model" dropdown from the same runtime
+ * catalogs the new-chat resolver validates against. Pi internal-runtime models
+ * and disabled entries are omitted (they aren't user-pickable for a new chat).
+ * Selecting an option writes `[chat] default_model` to ~/.sol/settings.toml via
+ * the `set-default-chat-model` action.
+ *
+ * The row reflects the *effective* new-chat model: the hand-declared default
+ * when it still exists in a catalog, otherwise the bundled default provider's
+ * catalog default — matching `resolveInitialRuntimeSelection` on the renderer.
+ */
+function buildDefaultChatModelMenu(
+  runtimeCatalogs: AgentHarnessRuntimeCatalogsByProvider,
+  declaredModelId: string | undefined,
+): DefaultChatModelMenu {
+  const catalogs = Object.values(runtimeCatalogs).filter(
+    (catalog): catalog is NonNullable<typeof catalog> =>
+      catalog != null && catalog.provider !== PI_RUNTIME_PROVIDER_ID && catalog.models.length > 0,
+  )
+
+  const declaredIsValid = Boolean(
+    declaredModelId
+    && catalogs.some((catalog) => catalog.models.some((model) => model.id === declaredModelId && !model.disabled)),
+  )
+  const effectiveModelId = declaredIsValid
+    ? declaredModelId
+    : runtimeCatalogs[CLAUDE_CODE_PROVIDER_ID]?.defaultModel
+
+  let value = 'System default'
+  const menuOptions = catalogs.flatMap((catalog) =>
+    catalog.models
+      .filter((model) => !model.disabled)
+      .map((model) => {
+        const selected = model.id === effectiveModelId
+        const label = `${catalog.shortLabel} · ${model.label}`
+        if (selected) value = label
+        return {
+          id: model.id,
+          label,
+          selected,
+          actionPayload: { type: 'set-default-chat-model' as const, model: model.id },
+        }
+      }),
+  )
+
+  return { value, menuOptions }
+}
+
 type ProviderAuthSnapshot = {
   connected: boolean
   credentialSource: BrowserShellAgentCredentialSource
@@ -334,8 +396,16 @@ type ProviderAuthSnapshot = {
 }
 type ProviderConfigTarget = Exclude<
   NonNullable<AgentHarnessSettingsSetupLane['configTarget']>,
-  'codex-config-file' | 'codex-auth-file' | 'codex-home' | 'cursor-api-key'
+  'codex-config-file' | 'codex-auth-file' | 'codex-home'
+  | 'claude-code-settings-file' | 'claude-code-auth-file' | 'claude-code-home'
+  | 'cursor-api-key'
 >
+
+interface NativeHarnessConfigAuth {
+  codex: ProviderAuthSnapshot
+  claudeCode: ProviderAuthSnapshot
+  cursor: ProviderAuthSnapshot
+}
 
 type NativeSettingsBuiltinChatAgentSnapshot = NativeSettingsChatAgentSnapshot & {
   id: NativeSettingsChatAgentSnapshot['id']
@@ -463,23 +533,25 @@ function authForHarnessSetupLane(
   lane: AgentHarnessSettingsSetupLane,
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>,
   credentialAuth: HarnessLaneCredentialSetupSnapshots,
-  codexConfigAuth: ProviderAuthSnapshot,
-  cursorConfigAuth: ProviderAuthSnapshot,
+  nativeConfigAuth: NativeHarnessConfigAuth,
 ): ProviderAuthSnapshot {
-  if (isCodexConfigTarget(lane.configTarget)) {
-    if (lane.credentialType === 'api-key' && codexConfigAuth.credentialType !== 'api-key') {
+  if (isCodexConfigTarget(lane.configTarget) || isClaudeCodeConfigTarget(lane.configTarget)) {
+    const nativeAuth = isClaudeCodeConfigTarget(lane.configTarget)
+      ? nativeConfigAuth.claudeCode
+      : nativeConfigAuth.codex
+    if (lane.credentialType === 'api-key' && nativeAuth.credentialType !== 'api-key') {
       return {
         ...DISCONNECTED_PROVIDER_AUTH,
         credentialType: 'api-key',
-        description: lane.description ?? codexConfigAuth.description,
-        providerLabel: codexConfigAuth.providerLabel,
-        authLabel: codexConfigAuth.authLabel,
+        description: lane.description ?? nativeAuth.description,
+        providerLabel: nativeAuth.providerLabel,
+        authLabel: nativeAuth.authLabel,
       }
     }
-    return codexConfigAuth
+    return nativeAuth
   }
   if (isCursorConfigTarget(lane.configTarget)) {
-    return cursorConfigAuth
+    return nativeConfigAuth.cursor
   }
   if (!lane.piProvider) return DISCONNECTED_PROVIDER_AUTH
   const provider = getPiInferenceProviderDefinition(lane.piProvider)
@@ -495,6 +567,9 @@ function configLabelForTarget(target: AgentHarnessSettingsSetupLane['configTarge
   if (target === 'codex-config-file') return 'Open config.toml'
   if (target === 'codex-auth-file') return 'Open auth.json'
   if (target === 'codex-home') return 'Open ~/.codex'
+  if (target === 'claude-code-settings-file') return 'Open settings.json'
+  if (target === 'claude-code-auth-file') return 'Open credentials'
+  if (target === 'claude-code-home') return 'Open ~/.claude'
   if (target === 'cursor-api-key') return 'Cursor API key'
   if (target === 'models-file') return 'Open models.json'
   if (target === 'agent-directory') return 'Open Harnesses'
@@ -507,10 +582,24 @@ function isCodexConfigTarget(
   return target === 'codex-config-file' || target === 'codex-auth-file' || target === 'codex-home'
 }
 
+function isClaudeCodeConfigTarget(
+  target: AgentHarnessSettingsSetupLane['configTarget'] | undefined,
+): target is 'claude-code-settings-file' | 'claude-code-auth-file' | 'claude-code-home' {
+  return target === 'claude-code-settings-file'
+    || target === 'claude-code-auth-file'
+    || target === 'claude-code-home'
+}
+
 function isCursorConfigTarget(
   target: AgentHarnessSettingsSetupLane['configTarget'] | undefined,
 ): target is 'cursor-api-key' {
   return target === 'cursor-api-key'
+}
+
+function isNativeHarnessConfigTarget(
+  target: AgentHarnessSettingsSetupLane['configTarget'] | undefined,
+): boolean {
+  return isCodexConfigTarget(target) || isClaudeCodeConfigTarget(target) || isCursorConfigTarget(target)
 }
 
 function codexConfigActionForTarget(
@@ -521,11 +610,20 @@ function codexConfigActionForTarget(
   return { type: 'open-codex-config', target: 'config-file' }
 }
 
+function claudeCodeConfigActionForTarget(
+  target: 'claude-code-settings-file' | 'claude-code-auth-file' | 'claude-code-home',
+): NativeSettingsAction {
+  if (target === 'claude-code-auth-file') return { type: 'open-claude-code-config', target: 'auth-file' }
+  if (target === 'claude-code-home') return { type: 'open-claude-code-config', target: 'home' }
+  return { type: 'open-claude-code-config', target: 'settings-file' }
+}
+
 function configActionForTarget(
   target: NonNullable<AgentHarnessSettingsSetupLane['configTarget']>,
   agent?: PiInferenceProviderId,
 ): NativeSettingsAction {
   if (isCodexConfigTarget(target)) return codexConfigActionForTarget(target)
+  if (isClaudeCodeConfigTarget(target)) return claudeCodeConfigActionForTarget(target)
   if (isCursorConfigTarget(target)) return { type: 'noop', reason: 'Cursor API key is edited inline.' }
   return {
     type: 'open-provider-config',
@@ -539,8 +637,8 @@ function configTargetForSetupLane(
   provider: PiInferenceProviderDefinition & { id: PiInferenceProviderId },
   auth: ProviderAuthSnapshot,
 ): ProviderConfigTarget {
-  if (lane.configTarget && !isCodexConfigTarget(lane.configTarget) && !isCursorConfigTarget(lane.configTarget)) {
-    return lane.configTarget
+  if (lane.configTarget && !isNativeHarnessConfigTarget(lane.configTarget)) {
+    return lane.configTarget as ProviderConfigTarget
   }
   if (auth.credentialSource === 'models-json') return 'models-file'
   return provider.id === PI_AZURE_OPENAI_PROVIDER_ID ? 'models-file' : 'auth-file'
@@ -558,6 +656,12 @@ function setupLanePrimaryAction(
   }
   if (isCodexConfigTarget(lane.configTarget)) {
     return codexConfigActionForTarget(lane.configTarget)
+  }
+  if (lane.configTarget === 'claude-code-home') {
+    return { type: 'run-claude-code-login' }
+  }
+  if (isClaudeCodeConfigTarget(lane.configTarget)) {
+    return claudeCodeConfigActionForTarget(lane.configTarget)
   }
   if (!lane.piProvider) {
     return { type: 'open-provider-config', target: 'agent-directory' }
@@ -609,6 +713,24 @@ function setupLanePrimaryButton(
         buttonStyle: 'secondary',
         buttonEnabled: true,
         menuActionLabel: 'Run codex login',
+      }
+    }
+    const configLabel = configLabelForTarget(lane.configTarget)
+    return {
+      buttonLabel: configLabel,
+      buttonStyle: 'secondary',
+      buttonEnabled: true,
+      menuActionLabel: configLabel,
+    }
+  }
+
+  if (isClaudeCodeConfigTarget(lane.configTarget)) {
+    if (lane.configTarget === 'claude-code-home') {
+      return {
+        buttonLabel: 'Run claude login',
+        buttonStyle: 'secondary',
+        buttonEnabled: true,
+        menuActionLabel: 'Run claude login',
       }
     }
     const configLabel = configLabelForTarget(lane.configTarget)
@@ -722,6 +844,14 @@ function setupLaneApiKeyEditor(
       apiKeySaveActionPayload: { type: 'save-codex-api-key' },
     }
   }
+  if (lane.configTarget === 'claude-code-auth-file' && credentialType === 'api-key') {
+    return {
+      apiKeyEditable: true,
+      apiKeyPlaceholder: 'Anthropic API key',
+      apiKeySaveButtonLabel: 'Save',
+      apiKeySaveActionPayload: { type: 'save-claude-code-api-key' },
+    }
+  }
   if (lane.configTarget === 'cursor-api-key' && credentialType === 'api-key') {
     return {
       apiKeyEditable: true,
@@ -752,7 +882,7 @@ function setupLaneDetailRows(
   lane: AgentHarnessSettingsSetupLane,
   auth: ProviderAuthSnapshot,
 ): NativeSettingsChatSetupLaneSnapshot['detailRows'] {
-  if (!isCodexConfigTarget(lane.configTarget) && !isCursorConfigTarget(lane.configTarget)) return undefined
+  if (!isNativeHarnessConfigTarget(lane.configTarget)) return undefined
   return [
     { label: 'Provider', value: auth.providerLabel ?? 'Not configured' },
     { label: 'Auth', value: authLabelForSetupLane(auth) },
@@ -794,17 +924,16 @@ function buildNativeSetupLaneSnapshot(
   lane: AgentHarnessSettingsSetupLane,
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>,
   credentialAuth: HarnessLaneCredentialSetupSnapshots,
-  codexConfigAuth: ProviderAuthSnapshot,
-  cursorConfigAuth: ProviderAuthSnapshot,
+  nativeConfigAuth: NativeHarnessConfigAuth,
 ): NativeSettingsChatSetupLaneSnapshot {
   const provider = lane.piProvider
     ? getPiInferenceProviderDefinition(lane.piProvider) as PiInferenceProviderDefinition & { id: PiInferenceProviderId }
     : null
-  const auth = authForHarnessSetupLane(lane, providerAuth, credentialAuth, codexConfigAuth, cursorConfigAuth)
+  const auth = authForHarnessSetupLane(lane, providerAuth, credentialAuth, nativeConfigAuth)
   const connectState = lane.piProvider
     ? getNativeChatAgentConnectState(lane.piProvider)
     : 'idle'
-  const credentialType = isCodexConfigTarget(lane.configTarget) || isCursorConfigTarget(lane.configTarget)
+  const credentialType = isNativeHarnessConfigTarget(lane.configTarget)
     ? lane.credentialType ?? auth.credentialType
     : credentialTypeForSetupLane(lane, provider ?? undefined)
   const apiKeyEditor = setupLaneApiKeyEditor(lane, provider, credentialType, auth)
@@ -861,12 +990,11 @@ function buildNativeChatPane(options: {
   harnessSettingsConfigs: readonly AgentHarnessSettingsConfig[]
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>
   credentialAuth: HarnessLaneCredentialSetupSnapshots
-  codexConfigAuth: ProviderAuthSnapshot
-  cursorConfigAuth: ProviderAuthSnapshot
+  nativeConfigAuth: NativeHarnessConfigAuth
 }): NativeSettingsChatPaneSnapshot {
-  const harnessRows = options.harnessSettingsConfigs.map((config, index): NativeSettingsBuiltinChatAgentSnapshot => {
+  const harnessRows = options.harnessSettingsConfigs.map((config): NativeSettingsBuiltinChatAgentSnapshot => {
     const setupLanes = config.setupLanes.map((lane) => (
-      buildNativeSetupLaneSnapshot(lane, options.providerAuth, options.credentialAuth, options.codexConfigAuth, options.cursorConfigAuth)
+      buildNativeSetupLaneSnapshot(lane, options.providerAuth, options.credentialAuth, options.nativeConfigAuth)
     ))
     const defaultLane = defaultSetupLaneForHarness(config, setupLanes)
     const status = harnessSetupStatus(setupLanes)
@@ -888,7 +1016,6 @@ function buildNativeChatPane(options: {
       setupStatus: status,
       connectionStatus: setupConnectionStatus(status),
       preferenceValue: config.id,
-      defaultProvider: index === 0,
       menuActionLabel: defaultLane?.menuActionLabel,
       buttonLabel: defaultLane?.buttonLabel,
       buttonAccessoryLabel: defaultLane?.buttonAccessoryLabel,
@@ -900,7 +1027,7 @@ function buildNativeChatPane(options: {
     }
   })
 
-  const selectedHarness = harnessRows.find((row) => row.defaultProvider) ?? harnessRows[0]
+  const selectedHarness = harnessRows[0]
 
   debugLogNativeProviderButtons(harnessRows)
 
@@ -909,11 +1036,12 @@ function buildNativeChatPane(options: {
     connectHeaderLabel: 'Agent Harnesses',
     placeholder: selectedHarness?.label ?? 'Select harness',
     popupEnabled: harnessRows.length > 1,
-    defaultAgentOptions: harnessRows.map((agent) => ({
+    defaultAgentOptions: harnessRows.map((agent, index) => ({
       id: agent.id,
       label: agent.label,
       logo: agent.logo,
-      selected: agent.defaultProvider,
+      // Presentational only — harness selection is per-chat, not a preference.
+      selected: index === 0,
       actionPayload: { type: 'noop', reason: 'Harness selection is controlled by the chat runtime.' },
     })),
     agentRows: harnessRows,
@@ -982,6 +1110,12 @@ export async function buildNativeSettingsSnapshot(
   const selectedPaneId = normalizeSettingsSection(options?.section)
   const appVersion = typeof app?.getVersion === 'function' ? app.getVersion() : '0.0.0'
   const preferences = getNativeSettingsPreferences()
+  const defaultChatModelMenu = buildDefaultChatModelMenu(
+    listBuiltinRuntimeManagedAgentRuntimeCatalogs({
+      preferences: { ...preferences, piRuntimeModelOverrides: getPiRuntimeModelOverrides() },
+    }),
+    readSolDeclaredChatDefaults()?.model,
+  )
   const effectiveUpdateChannel = getBrowserShellUpdateState().requestedChannel
   const contentBlockingPrefs = getContentBlockingPrefsForSettings(options)
   const updatePhase = getNativeSettingsUpdatePhase()
@@ -1010,6 +1144,15 @@ export async function buildNativeSettingsSnapshot(
     providerLabel: codexConfigStatus.providerLabel,
     authLabel: codexConfigStatus.authLabel,
   }
+  const claudeCodeConfigStatus = await getUserClaudeCodeConfigStatus()
+  const claudeCodeConfigAuth: ProviderAuthSnapshot = {
+    connected: claudeCodeConfigStatus.connected,
+    credentialSource: claudeCodeConfigStatus.credentialSource,
+    credentialType: claudeCodeConfigStatus.credentialType,
+    description: claudeCodeConfigStatus.description,
+    providerLabel: claudeCodeConfigStatus.providerLabel,
+    authLabel: claudeCodeConfigStatus.authLabel,
+  }
   const cursorConfigStatus = await getUserCursorConfigStatus()
   const cursorConfigAuth: ProviderAuthSnapshot = {
     connected: cursorConfigStatus.connected,
@@ -1018,6 +1161,11 @@ export async function buildNativeSettingsSnapshot(
     description: cursorConfigStatus.description,
     providerLabel: cursorConfigStatus.providerLabel,
     authLabel: cursorConfigStatus.authLabel,
+  }
+  const nativeConfigAuth: NativeHarnessConfigAuth = {
+    codex: codexConfigAuth,
+    claudeCode: claudeCodeConfigAuth,
+    cursor: cursorConfigAuth,
   }
 
   const nativePanesBySection = new Map(
@@ -1106,8 +1254,7 @@ export async function buildNativeSettingsSnapshot(
             harnessSettingsConfigs: AGENT_HARNESS_SETTINGS_CONFIGS,
             providerAuth,
             credentialAuth: harnessCredentialAuth,
-            codexConfigAuth,
-            cursorConfigAuth,
+            nativeConfigAuth,
           }),
           rows: [],
         }
@@ -1345,6 +1492,11 @@ export async function buildNativeSettingsSnapshot(
               },
             }),
             sectionHeader('advanced-chat-header', 'Chat'),
+            infoRow('default-chat-model', 'Default model', {
+              description: 'Model new agent chats start with. Saved to ~/.sol/settings.toml.',
+              value: defaultChatModelMenu.value,
+              menuOptions: defaultChatModelMenu.menuOptions,
+            }),
             infoRow('hide-reasoning-events', 'Hide reasoning events', {
               description: 'Hide intermediate reasoning events from agent chats.',
               checkboxValue: preferences.hideReasoningEvents,

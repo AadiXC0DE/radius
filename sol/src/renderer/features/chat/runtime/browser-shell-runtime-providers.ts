@@ -16,6 +16,9 @@ import {
   CODEX_BRIDGE_PROVIDER_ID,
 } from '@shared/codex/codex-bridge-runtime'
 import {
+  CLAUDE_CODE_PROVIDER_ID,
+} from '@shared/claude-code/claude-code-runtime'
+import {
   CURSOR_AGENT_PROVIDER_ID,
 } from '@shared/cursor/cursor-agent-runtime'
 
@@ -46,7 +49,6 @@ export {
   runtimeModelForProvider,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
-  providerForDefaultChatAgent,
 } from './browser-shell-runtime-provider-data'
 export {
   DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION,
@@ -54,7 +56,7 @@ export {
   normalizeBrowserShellRuntimeProvider,
   resolveBrowserShellRuntimeSelection,
   resolveBrowserShellRuntimeSelectionForModelSelection,
-  resolveRuntimeModelForDefaultInferenceProvider,
+  resolveInitialRuntimeSelection,
   type BrowserShellRuntimeSelectionPatch,
 } from './browser-shell-runtime-selection'
 
@@ -68,6 +70,7 @@ export type RuntimeProviderEntry = {
 
 const providerIcon = (provider: BrowserShellRuntimeProvider): ReactNode => {
   if (provider === CODEX_BRIDGE_PROVIDER_ID) return createElement(OpenAI, { className: 'size-3.5' })
+  if (provider === CLAUDE_CODE_PROVIDER_ID) return createElement(Claude, { className: 'size-3.5' })
   if (provider === CURSOR_AGENT_PROVIDER_ID) return createElement(Cursor, { className: 'size-3.5' })
   return undefined
 }

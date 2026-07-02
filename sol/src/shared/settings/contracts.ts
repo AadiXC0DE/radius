@@ -1,6 +1,4 @@
 export type {
-  DefaultChatAgent,
-  DefaultInferenceProvider,
   NativeSettingsAction,
   NativeSettingsActionResult,
   NativeSettingsChatAgentSnapshot,
