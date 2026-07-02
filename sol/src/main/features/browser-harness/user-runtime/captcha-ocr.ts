@@ -96,7 +96,7 @@ export async function runVisualOcr(input: VisualOcrInput): Promise<string | null
 
   const credential = readOpenAICodexCredential()
   if (!credential) {
-    console.warn('[captcha.readText] No Codex credential available; OCR skipped. Connect Codex in Settings > Providers.')
+    console.warn('[captcha.readText] No Codex credential available; OCR skipped. Connect Codex in Settings > Agents.')
     return null
   }
 

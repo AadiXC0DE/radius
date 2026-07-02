@@ -4,20 +4,21 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
-  PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
   PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
-  defaultRuntimeModelForPiInferenceProvider,
 } from '../../src/shared/pi/codex-models.ts'
-import type { PiInferenceProviderId } from '../../src/shared/pi/inference-providers.ts'
 import {
   resolveBrowserShellRuntimeSelection,
-  resolveDefaultProjectBrowserShellRuntimeSelection,
-  resolveRuntimeModelForDefaultInferenceProvider,
+  resolveInitialRuntimeSelection,
 } from '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
 import {
-  defaultModelOptionForInferenceProvider,
-  modelIdForInferenceProvider,
-  modelOptionsForInferenceProvider,
+  CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE,
+  CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+  CLAUDE_CODE_PROVIDER_ID,
+} from '../../src/shared/claude-code/claude-code-runtime.ts'
+import {
+  defaultNewtabModelOption,
+  newtabModelOptions,
+  newtabRuntimeModelId,
 } from '../../src/renderer/internal-pages/newtab/helpers/control-options.ts'
 import {
   settingsPreferencesRuntimeSignature,
@@ -26,112 +27,131 @@ import {
 
 const runtimeProvidersPath = join(
   import.meta.dirname,
-  '../../src/renderer/features/chat/runtime/browser-shell-runtime-providers.tsx',
+  '../../src/renderer/features/chat/runtime/browser-shell-runtime-providers.ts',
 )
 const runtimeProviderDataPath = join(
   import.meta.dirname,
   '../../src/renderer/features/chat/runtime/browser-shell-runtime-provider-data.ts',
 )
+const codexModelCatalogPath = join(
+  import.meta.dirname,
+  '../../src/shared/codex/codex-bridge-model-catalog.ts',
+)
 
-test('browser-shell runtime selection follows the current settings inference provider', () => {
-  const defaultInferenceProvider = 'anthropic' as PiInferenceProviderId
+test('initial runtime selection seeds from the enabled catalog default when nothing is declared', () => {
+  const selection = resolveInitialRuntimeSelection(null, { agentExecutionMode: 'project' })
 
+  assert.equal(selection.provider, CLAUDE_CODE_PROVIDER_ID)
+  assert.equal(selection.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
+  assert.equal(selection.credentialSource, CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE)
+  assert.equal(selection.agentExecutionMode, 'project')
+})
+
+test('initial runtime selection honors a valid declared model and clamps its settings', () => {
+  const selection = resolveInitialRuntimeSelection({
+    model: 'claude-code/fable-5',
+    intelligenceLevel: 'xhigh',
+    speed: 'fast',
+  })
+
+  assert.equal(selection.provider, CLAUDE_CODE_PROVIDER_ID)
+  assert.equal(selection.model, 'claude-code/fable-5')
+  assert.equal(selection.intelligenceLevel, 'xhigh')
+  // Fable 5 has no fast mode; the last-used speed clamps to standard.
+  assert.equal(selection.speed, 'standard')
+})
+
+test('initial runtime selection falls back when the declared model is not in a catalog', () => {
+  const staleModel = resolveInitialRuntimeSelection({ model: 'claude-code/removed-model' })
+  assert.equal(staleModel.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
+
+  // Codex is a registered runtime catalog, so a declared codex model is honored.
+  const codexModel = resolveInitialRuntimeSelection({ model: 'codex-bridge/gpt-5.5' })
+  assert.equal(codexModel.provider, 'codex-bridge')
+  assert.equal(codexModel.model, 'codex-bridge/gpt-5.5')
+
+  // Pi models have no runtime catalog and fall back to the default harness.
+  const piModel = resolveInitialRuntimeSelection({ model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID })
+  assert.equal(piModel.provider, CLAUDE_CODE_PROVIDER_ID)
+  assert.equal(piModel.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
+})
+
+test('browser-shell runtime selection defaults to the enabled Claude Code harness', () => {
   assert.equal(
-    resolveRuntimeModelForDefaultInferenceProvider(PI_CODEX_DEFAULT_RUNTIME_MODEL_ID, defaultInferenceProvider),
-    PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
+    resolveBrowserShellRuntimeSelection().provider,
+    CLAUDE_CODE_PROVIDER_ID,
   )
   assert.equal(
-    resolveBrowserShellRuntimeSelection({
-      patch: { model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID },
-      defaultInferenceProvider,
-    }).model,
-    PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
+    resolveBrowserShellRuntimeSelection().model,
+    CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
   )
   assert.equal(
-    resolveBrowserShellRuntimeSelection({ defaultInferenceProvider }).model,
-    PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
+    resolveBrowserShellRuntimeSelection().credentialSource,
+    CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE,
   )
 })
 
-test('browser-shell runtime selection follows DeepSeek as the settings inference provider', () => {
-  const defaultInferenceProvider = 'deepseek' as PiInferenceProviderId
-  const deepseekDefaultModel = defaultRuntimeModelForPiInferenceProvider(defaultInferenceProvider)
+test('existing Pi runtime patches remain on the internal runtime', () => {
+  const selection = resolveBrowserShellRuntimeSelection({
+    patch: {
+      provider: 'pi',
+      model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+    },
+  })
 
-  assert.match(deepseekDefaultModel, /^deepseek\//)
-  assert.equal(
-    resolveRuntimeModelForDefaultInferenceProvider(PI_CODEX_DEFAULT_RUNTIME_MODEL_ID, defaultInferenceProvider),
-    deepseekDefaultModel,
-  )
-  assert.equal(
-    resolveBrowserShellRuntimeSelection({ defaultInferenceProvider }).model,
-    deepseekDefaultModel,
-  )
-  assert.equal(
-    resolveDefaultProjectBrowserShellRuntimeSelection(defaultInferenceProvider).model,
-    deepseekDefaultModel,
-  )
-  assert.equal(
-    resolveDefaultProjectBrowserShellRuntimeSelection(defaultInferenceProvider).agentExecutionMode,
-    'project',
-  )
+  assert.equal(selection.provider, 'pi')
+  assert.equal(selection.model, PI_CODEX_DEFAULT_RUNTIME_MODEL_ID)
 })
 
-test('existing chat runtime patches remap when the default provider changes to DeepSeek', () => {
-  const defaultInferenceProvider = 'deepseek' as PiInferenceProviderId
-  const deepseekDefaultModel = defaultRuntimeModelForPiInferenceProvider(defaultInferenceProvider)
+test('browser-shell runtime selection preserves Claude Code model overrides', () => {
+  const selection = resolveBrowserShellRuntimeSelection({
+    patch: {
+      provider: CLAUDE_CODE_PROVIDER_ID,
+      model: 'claude-code/sonnet-5',
+      intelligenceLevel: 'xhigh',
+      agentExecutionMode: 'project',
+      chatMode: 'plan',
+    },
+  })
 
-  assert.equal(
-    resolveBrowserShellRuntimeSelection({
-      patch: {
-        provider: 'pi',
-        model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
-      },
-      defaultInferenceProvider,
-    }).model,
-    deepseekDefaultModel,
-  )
+  assert.equal(selection.provider, CLAUDE_CODE_PROVIDER_ID)
+  assert.equal(selection.model, 'claude-code/sonnet-5')
+  assert.equal(selection.credentialSource, CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE)
+  assert.equal(selection.intelligenceLevel, 'xhigh')
+  assert.equal(selection.chatMode, 'plan')
 })
 
-test('newtab model selection uses runtime model ids instead of display labels', () => {
-  const defaultInferenceProvider = 'anthropic' as PiInferenceProviderId
-
+test('newtab model selection uses Claude runtime model ids instead of display labels', () => {
+  // A stale pick from a disabled provider falls back to the catalog default.
   assert.equal(
-    modelIdForInferenceProvider(defaultInferenceProvider, PI_CODEX_DEFAULT_RUNTIME_MODEL_ID),
-    PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
+    newtabRuntimeModelId(PI_CODEX_DEFAULT_RUNTIME_MODEL_ID),
+    CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+  )
+  // A valid pick wins; a valid seed is used when nothing is picked.
+  assert.equal(
+    newtabRuntimeModelId('claude-code/fable-5', 'claude-code/sonnet-5'),
+    'claude-code/fable-5',
   )
   assert.equal(
-    defaultModelOptionForInferenceProvider(defaultInferenceProvider).runtimeModelId,
-    PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
+    newtabRuntimeModelId(null, 'claude-code/sonnet-5'),
+    'claude-code/sonnet-5',
+  )
+  assert.equal(
+    defaultNewtabModelOption().runtimeModelId,
+    CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
   )
   assert.ok(
-    modelOptionsForInferenceProvider(defaultInferenceProvider)
-      .some((model) => model.runtimeModelId === PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID),
-  )
-})
-
-test('newtab model selection supports DeepSeek defaults', () => {
-  const defaultInferenceProvider = 'deepseek' as PiInferenceProviderId
-  const deepseekDefaultModel = defaultRuntimeModelForPiInferenceProvider(defaultInferenceProvider)
-
-  assert.match(deepseekDefaultModel, /^deepseek\//)
-  assert.equal(
-    modelIdForInferenceProvider(defaultInferenceProvider, PI_CODEX_DEFAULT_RUNTIME_MODEL_ID),
-    deepseekDefaultModel,
-  )
-  assert.equal(
-    defaultModelOptionForInferenceProvider(defaultInferenceProvider).runtimeModelId,
-    deepseekDefaultModel,
+    newtabModelOptions()
+      .some((model) => model.runtimeModelId === CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID),
   )
   assert.ok(
-    modelOptionsForInferenceProvider(defaultInferenceProvider)
-      .some((model) => model.runtimeModelId === deepseekDefaultModel),
+    newtabModelOptions()
+      .some((model) => model.runtimeModelId === 'claude-code/fable-5'),
   )
 })
 
-test('settings preferences snapshot derives chat defaults at the renderer boundary', () => {
+test('settings preferences snapshot derives catalogs at the renderer boundary', () => {
   const snapshot = settingsPreferencesSnapshotFromPreferences({
-    defaultChatAgent: 'Pi',
-    defaultInferenceProvider: 'anthropic',
     piRuntimeModelOverrides: {
       anthropic: [
         {
@@ -143,40 +163,68 @@ test('settings preferences snapshot derives chat defaults at the renderer bounda
     },
   })
 
-  assert.equal(snapshot.defaultChatAgent, 'Pi')
-  assert.equal(snapshot.defaultInferenceProvider, 'anthropic')
   assert.deepEqual(Object.keys(snapshot.piRuntimeModelOverrides), ['anthropic'])
+  assert.deepEqual(snapshot.agentHarnessRuntimeCatalogs, {})
+  assert.deepEqual(snapshot.agentHarnessModelCatalogs, {})
   assert.equal(
     settingsPreferencesRuntimeSignature(snapshot),
-    JSON.stringify(['anthropic', snapshot.piRuntimeModelOverrides]),
+    JSON.stringify([
+      snapshot.piRuntimeModelOverrides,
+      snapshot.agentHarnessRuntimeCatalogs,
+      snapshot.declaredChatDefaults,
+    ]),
   )
 })
 
-test('browser-shell chat exposes Pi as the only implemented runtime provider', async () => {
+test('browser-shell chat exposes bundled Claude Code as the enabled harness', async () => {
   const source = await readFile(runtimeProviderDataPath, 'utf8')
-  const enabledProvidersBlock = source.match(/export const ENABLED_RUNTIME_PROVIDERS:[\s\S]*?\n\]/)?.[0] ?? ''
 
-  assert.match(enabledProvidersBlock, /'pi'/)
-  assert.deepEqual([...enabledProvidersBlock.matchAll(/'([^']+)'/g)].map((match) => match[1]), ['pi'])
+  assert.match(source, /DEFAULT_AGENT_HARNESS_RUNTIME_CATALOGS/)
+  assert.match(source, /\[CLAUDE_CODE_PROVIDER_ID\]: createClaudeCodeModelCatalog\(\)/)
+  assert.match(source, /\[CODEX_BRIDGE_PROVIDER_ID\]: createCodexBridgeModelCatalog\(\)/)
+  assert.match(source, /DEFAULT_AGENT_RUNTIME_PROVIDER: BrowserShellRuntimeProvider = CLAUDE_CODE_PROVIDER_ID/)
+  assert.match(source, /export function enabledProviderForModel/)
+  assert.doesNotMatch(source, /ENABLED_RUNTIME_PROVIDERS/)
+  // The old defaultChatAgent-to-provider mapping is gone with the preference.
+  assert.doesNotMatch(source, /DefaultChatAgent/)
+  assert.doesNotMatch(source, /VITE_SOL_CODEX_BRIDGE/)
+  assert.doesNotMatch(source, /CODEX_BRIDGE_RUNTIME_ENABLED/)
 })
 
-test('browser-shell enabled provider options carry the Pi glyph icon', async () => {
+test('browser-shell provider options are rendered from the runtime catalog', async () => {
   const source = await readFile(runtimeProvidersPath, 'utf8')
-  const providerOptionsBlock = source.match(/export const PROVIDER_OPTIONS:[\s\S]*?\n}\)/)?.[0] ?? ''
 
-  // Pi still ships a real glyph so the dropdown trigger and items do not
-  // fall back to a generic provider icon.
-  assert.match(providerOptionsBlock, /RUNTIME_PROVIDER_CATALOG\[id\]/)
-  assert.match(source, /pi: \{[\s\S]*?icon: <Inspector\b[^>]*\/>/)
+  assert.match(source, /providerOptionsForRuntimeCatalog/)
+  assert.match(source, /runtimeModelGroupsForModel\(''\)/)
+  assert.doesNotMatch(source, /ENABLED_RUNTIME_PROVIDERS/)
+  assert.doesNotMatch(source, /RUNTIME_PROVIDER_CATALOG/)
+  assert.doesNotMatch(source, /providerIcon\('pi'\)/)
+  assert.doesNotMatch(source, /createElement\(Sol/)
 })
 
-test('browser-shell Pi provider exposes real ChatGPT Codex models', async () => {
-  const source = await readFile(runtimeProviderDataPath, 'utf8')
+test('browser-shell Codex harness exposes models through its extension catalog', async () => {
+  const [runtimeSource, catalogSource] = await Promise.all([
+    readFile(runtimeProviderDataPath, 'utf8'),
+    readFile(codexModelCatalogPath, 'utf8'),
+  ])
 
-  assert.match(source, /getPiRuntimeModelsForProvider/)
-  assert.match(source, /PI_DEFAULT_INFERENCE_PROVIDER_ID/)
-  assert.match(source, /PI_CODEX_DEFAULT_RUNTIME_MODEL_ID/)
-  assert.doesNotMatch(source, /pi-selected-model/)
+  assert.match(runtimeSource, /agentHarnessRuntimeCatalogsFromSettingsPreferences/)
+  assert.match(runtimeSource, /modelsFromCatalog\(provider\)/)
+  assert.match(runtimeSource, /createCodexBridgeModelCatalog\(\)/)
+  assert.match(catalogSource, /createCodexBridgeModelCatalog/)
+  assert.doesNotMatch(catalogSource, /label: 'Codex config'/)
+  assert.match(catalogSource, /CODEX_BRIDGE_HARNESS_MODELS/)
+  assert.match(catalogSource, /codexBridgeRuntimeModelId\('gpt-5\.5'\)/)
+  assert.match(catalogSource, /rank: 'Default'/)
+  assert.match(catalogSource, /rank: 'Featured'/)
+  assert.match(catalogSource, /CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE/)
+  assert.doesNotMatch(catalogSource, /getPiRuntimeModelsForProvider/)
+  assert.doesNotMatch(catalogSource, /PI_OPENAI_CODEX_PROVIDER_ID/)
+  assert.doesNotMatch(catalogSource, /PI_OPENAI_API_PROVIDER_ID/)
+  assert.doesNotMatch(catalogSource, /PI_AZURE_OPENAI_PROVIDER_ID/)
+  assert.doesNotMatch(runtimeSource, /getPiRuntimeModelsForProvider\(credentialSource\)/)
+  assert.doesNotMatch(runtimeSource, /modelsForCodexBridgeCredentialSource/)
+  assert.doesNotMatch(runtimeSource, /pi-selected-model/)
 })
 
 test('browser-shell chat wires Codex intelligence and speed settings into the composer', async () => {
@@ -185,10 +233,11 @@ test('browser-shell chat wires Codex intelligence and speed settings into the co
     'utf8',
   )
 
-  assert.match(source, /intelligenceOptionsForPiRuntimeModel/)
-  assert.match(source, /speedOptionsForPiRuntimeModel/)
-  assert.match(source, /clampPiCodexIntelligenceLevelForRuntimeModel/)
-  assert.match(source, /clampPiCodexSpeedForRuntimeModel/)
+  assert.match(source, /intelligenceOptionsForRuntimeModel/)
+  assert.match(source, /speedOptionsForRuntimeModel/)
+  assert.match(source, /clampRuntimeIntelligenceLevelForRuntimeModel/)
+  assert.match(source, /clampRuntimeSpeedForRuntimeModel/)
+  assert.match(source, /credentialSource: selection\?\.credentialSource/)
   assert.match(source, /intelligence: intelligenceFeature/)
   assert.match(source, /speed: speedFeature/)
   assert.match(source, /contextUsage: false/)
@@ -247,53 +296,256 @@ test('chat composer toolbar controls share the same hover surface', async () => 
   assert.doesNotMatch(providerSource, /text-sm/)
 })
 
-test('composer runtime settings popup follows the Codex menu organization', async () => {
-  const source = await readFile(
-    join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ModelSelector.tsx'),
-    'utf8',
-  )
-  const triggerBlock = source.match(/<button[\s\S]*?aria-haspopup="menu"[\s\S]*?>/)?.[0] ?? ''
+test('composer runtime picker groups models by harness and keeps runtime chips adjacent', async () => {
+  const [
+    modelSource,
+    inputSource,
+    composerTypesSource,
+    chatSurfaceSource,
+    runtimeSource,
+    runtimeDataSource,
+    piModelsSource,
+    streamingTokensCss,
+  ] = await Promise.all([
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ModelSelector.tsx'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ChatInput.tsx'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/composerTypes.ts'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../src/renderer/features/chat/components/chat-surface.tsx'),
+      'utf8',
+    ),
+    readFile(runtimeProvidersPath, 'utf8'),
+    readFile(runtimeProviderDataPath, 'utf8'),
+    readFile(
+      join(import.meta.dirname, '../../src/shared/pi/codex-models.ts'),
+      'utf8',
+    ),
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/styles/streaming-tokens.css'),
+      'utf8',
+    ),
+  ])
+  const triggerBlock = modelSource.match(/<button[\s\S]*?aria-haspopup="menu"[\s\S]*?>/)?.[0] ?? ''
 
-  assert.match(source, /RUNTIME_MENU_WIDTH = 220/)
-  assert.match(source, /RUNTIME_SPEED_SUBMENU_WIDTH = 248/)
-  assert.match(source, /const modelMenuItemRef = React\.useRef/)
-  assert.match(source, /const speedMenuItemRef = React\.useRef/)
-  assert.match(source, /getRuntimeSubmenuStyle\('model'/)
-  assert.match(source, /getRuntimeSubmenuStyle\('speed'/)
-  assert.match(source, /estimateRuntimeModelSubmenuHeight/)
-  assert.match(source, /runtimeModelListMaxHeight/)
-  assert.match(source, /maxHeight: runtimeModelSubmenuEstimatedHeight/)
-  assert.match(source, /RUNTIME_MODEL_OTHER_ROW_GAP = 4/)
-  assert.match(source, /rowHeight \+ otherModelsRowGap/)
-  assert.match(source, /style=\{\{ maxHeight: runtimeModelListMaxHeight \}\}/)
-  assert.doesNotMatch(source, /showOtherModels \? 320 : 132/)
-  assert.doesNotMatch(source, /max-h-\[240px\]/)
-  assert.match(source, /visibleRuntimeModelOptions\.map\(\(option, index\)/)
-  assert.match(source, /itemRefs\.current\[index\] = element/)
-  assert.match(source, /onMouseEnter=\{\(\) => setHighlightedIndex\(index\)\}/)
-  assert.match(source, /id="model-selector-tooltip"[\s\S]*highlightedOption\.label/)
-  assert.match(source, /<Tooltip\s+title="Select model"\s+shortcut="⌃⇧M"/)
-  assert.match(source, /Intelligence/)
-  assert.match(source, /Other models/)
-  assert.match(source, /Speed/)
+  assert.match(composerTypesSource, /export type ChatInputModelGroup/)
+  assert.match(composerTypesSource, /export type ChatInputModelSelection/)
+  assert.match(composerTypesSource, /export type ChatInputEditorContent/)
+  assert.match(modelSource, /function flattenModelGroups/)
+  assert.match(modelSource, /function buildGroupedModelMenuRows/)
+  assert.match(modelSource, /option\.rank === 'Default'/)
+  assert.match(modelSource, /option\.rank === 'Featured'/)
+  assert.doesNotMatch(modelSource, /GROUPED_MODEL_MENU_PROMOTED_MODEL_IDS/)
+  assert.doesNotMatch(modelSource, /modelIdFromOptionId/)
+  assert.doesNotMatch(modelSource, /preferredIds/)
+  assert.match(modelSource, /return options\.slice\(0, 2\)/)
+  assert.match(modelSource, /const useGroupedHarnessMenu = groupedModelMenuRows\.length > 0/)
+  assert.match(modelSource, /modelGroups\.map\(\(group, groupIndex\)/)
+  assert.match(modelSource, /group\.label/)
+  assert.equal(modelSource.match(/More Models/g)?.length, 1)
+  assert.match(modelSource, /row\.kind === 'more'/)
+  assert.match(modelSource, /activeGroupedMoreRow/)
+  assert.match(modelSource, /getGroupedMoreSubmenuStyle/)
+  assert.doesNotMatch(modelSource, /activeGroupedMoreRow\.group\.label/)
+  assert.match(modelSource, /showGroupedHarnessesRow/)
+  assert.match(modelSource, /settingsLabel/)
+  assert.match(modelSource, /groupedModelMenuRows\[highlightedIndex\]/)
+  assert.doesNotMatch(modelSource, /const groupEntries = groupedModelEntries\.filter/)
+  assert.match(modelSource, /onChange\?\.\(option\.id, \{/)
+  assert.match(modelSource, /provider: option\.provider \?\? selection\?\.provider/)
+  assert.match(modelSource, /id="model-selector-tooltip"[\s\S]*highlightedOption\.label/)
+  assert.match(modelSource, /function isModelSelectorShortcut\(event: KeyboardEvent\)/)
+  assert.match(modelSource, /event\.metaKey/)
+  assert.match(modelSource, /!event\.altKey/)
+  assert.match(modelSource, /event\.code === 'KeyP'/)
+  assert.match(modelSource, /setOpen\(true\)/)
+  assert.match(modelSource, /const handleMenuNavigationKeyDown = React\.useCallback/)
+  assert.match(modelSource, /event\.key === 'ArrowDown'/)
+  assert.match(modelSource, /event\.key === 'ArrowUp'/)
+  assert.match(modelSource, /event\.key === 'ArrowRight'/)
+  assert.match(modelSource, /event\.key === 'ArrowLeft'/)
+  assert.match(modelSource, /event\.key === 'Enter'/)
+  assert.match(modelSource, /type ActiveGroupedMoreMenu/)
+  assert.match(modelSource, /activeGroupedMoreMenu/)
+  assert.match(modelSource, /activeGroupedMoreEntryIndex/)
+  assert.match(modelSource, /setActiveGroupedMoreMenu/)
+  assert.match(modelSource, /openGroupedMoreRow\(groupedRow\)/)
+  assert.match(modelSource, /closeGroupedMoreRow\(\)/)
+  assert.match(modelSource, /React\.useEffectEvent/)
+  assert.match(modelSource, /function focusWithoutScrolling\(element: HTMLElement \| null\)/)
+  assert.match(modelSource, /focusWithoutScrolling\(searchInputRef\.current \?\? buttonRef\.current\)/)
+  assert.match(modelSource, /focusWithoutScrolling\(buttonRef\.current\)/)
+  assert.match(modelSource, /document\.addEventListener\('keydown', handleKeyDown, true\)/)
+  assert.match(modelSource, /document\.addEventListener\('keydown', onMenuKeyDown, true\)/)
+  assert.match(modelSource, /const MODEL_SELECTOR_SHORTCUT = '⌘P'/)
+  assert.match(modelSource, /function ModelSelectorButtonTooltip/)
+  assert.match(modelSource, /<ModelSelectorButtonTooltip id=\{tooltipId\}/)
+  assert.match(modelSource, /chat-input-runtime-tooltip/)
+  assert.doesNotMatch(modelSource, /<Tooltip\s+title="Change agent"\s+shortcut="⌥P"/)
   assert.match(triggerBlock, /rounded-full/)
   assert.match(triggerBlock, /h-8/)
   assert.match(triggerBlock, /leading-\[18px\]/)
   assert.doesNotMatch(triggerBlock, /leading-none/)
   assert.match(triggerBlock, /hover:bg-\[var\(--chat-surface-muted\)\]/)
   assert.match(triggerBlock, /aria-label="Select model"/)
-  assert.match(source, /text-\[13px\] leading-\[18px\]/)
-  assert.doesNotMatch(source, /text-\[15px\] leading-5/)
-  assert.match(source, /selected-model-label/)
-  assert.match(source, /fastSpeedEnabled && !compact/)
-  assert.match(source, /option\.supportsPrioritySpeed === true/)
-  assert.match(source, /text-neutral-800/)
-  assert.match(source, /selected-intelligence-label/)
-  assert.match(source, /text-neutral-500/)
-  assert.match(source, /text-neutral-400/)
+  assert.match(triggerBlock, /aria-keyshortcuts=\{MODEL_SELECTOR_SHORTCUT_ARIA\}/)
+  assert.doesNotMatch(modelSource, /selectedMoreModel/)
+  assert.doesNotMatch(modelSource, /highlightedIndex === row\.index \|\| selectedModel/)
+  assert.doesNotMatch(modelSource, /selectedModel \|\| activeMoreModel/)
+  assert.match(modelSource, /text-\[13px\] leading-\[18px\]/)
+  assert.doesNotMatch(modelSource, /text-\[15px\] leading-5/)
+  assert.match(modelSource, /selected-model-label/)
+  assert.match(modelSource, /text-neutral-800/)
+  assert.match(modelSource, /text-neutral-500/)
+  assert.match(modelSource, /text-neutral-400/)
+
+  assert.match(inputSource, /function RuntimeOptionSelector/)
+  assert.match(inputSource, /const groupedModelPicker = Boolean\(modelFeature\?\.groups\?\.length\)/)
+  assert.match(inputSource, /const modelFeatureValue = modelFeature/)
+  assert.match(inputSource, /setModelValue\(modelFeatureValue\)/)
+  assert.match(inputSource, /\[hasModelFeature, modelFeatureValue\]/)
+  assert.match(inputSource, /const modelSelectionRef = React\.useRef<ChatInputModelSelection \| null>\(null\)/)
+  assert.match(inputSource, /modelSelectionRef\.current = nextSelection/)
+  assert.match(inputSource, /const modelSelection = explicitSelection \?\? visibleSelection/)
+  assert.match(inputSource, /editor\?\.onSendWithContent\?\.\(getCurrentEditorContent\(\)\)/)
+  assert.doesNotMatch(inputSource, /onSendWithContent && editorRef\.current/)
+  assert.doesNotMatch(inputSource, /onSend\?: \(\) => void/)
+  assert.doesNotMatch(inputSource, /onSend\?\.\(/)
+  assert.match(inputSource, /groups=\{modelFeature\.groups\}/)
+  assert.match(inputSource, /intelligenceFeature && !groupedModelPicker/)
+  assert.match(inputSource, /speedFeature && !groupedModelPicker/)
+  assert.match(inputSource, /function RuntimeSpeedToggle/)
+  assert.match(inputSource, /function isSpeedShortcut\(event: KeyboardEvent\)/)
+  assert.match(inputSource, /event\.code === 'KeyF'/)
+  assert.match(inputSource, /function nextSpeedToggleValue/)
+  assert.match(inputSource, /fastOption = enabledOptions\.find\(\(option\) => option\.id === 'fast'\)/)
+  assert.match(inputSource, /standardOption = enabledOptions\.find\(\(option\) => option\.id !== fastOption\?\.id\)/)
+  assert.match(inputSource, /aria-label="Fast"/)
+  assert.match(inputSource, /aria-pressed=\{fastEnabled\}/)
+  assert.match(inputSource, /title=\{undefined\}/)
+  assert.match(inputSource, /relative inline-flex h-8/)
+  assert.match(inputSource, /fastEnabled \? 'min-w-8' : 'min-w-5 w-5'/)
+  assert.match(inputSource, /justify-start/)
+  assert.match(inputSource, /p-0/)
+  assert.doesNotMatch(inputSource, /fastEnabled && 'px-1\.5'/)
+  assert.match(inputSource, /data-visible=\{fastEnabled \? 'true' : 'false'\}/)
+  assert.match(inputSource, /chat-input-speed-toggle-label/)
+  assert.match(inputSource, /Fast/)
+  assert.match(inputSource, /className="chat-input-speed-toggle-icon inline-flex h-8 w-5 shrink-0 items-center justify-center"/)
+  assert.match(inputSource, /fill-\[var\(--chat-input-send-bg\)\] text-\[var\(--chat-input-send-bg\)\]/)
+  assert.match(inputSource, /fill-transparent text-\[var\(--chat-toolbar-icon\)\] group-hover:text-\[var\(--chat-toolbar-icon-hover\)\]/)
+  assert.match(inputSource, /title="Adjust speed \(fast costs 2x\)"/)
+  assert.match(inputSource, /shortcut="⌥F"/)
+  assert.match(inputSource, /chat-input-speed-toggle-tooltip/)
+  assert.match(inputSource, /const toggleSpeed = React\.useCallback/)
+  assert.match(inputSource, /nextSpeedToggleValue\(speedValue, speedFeature\.options\)/)
+  assert.doesNotMatch(inputSource, /setSpeedFeedbackToken/)
+  assert.doesNotMatch(inputSource, /speedFeedbackToken/)
+  assert.match(inputSource, /isSpeedShortcut\(event\)[\s\S]*toggleSpeedRef\.current\(\)/)
+  assert.match(inputSource, /isSpeedShortcut\(event\)[\s\S]*toggleSpeed\(\)/)
+  assert.match(inputSource, /<RuntimeSpeedToggle[\s\S]*value=\{speedValue\}[\s\S]*options=\{speedFeature\.options\}[\s\S]*onToggle=\{toggleSpeed\}/)
+  assert.doesNotMatch(inputSource, /title="Select speed"/)
+  assert.match(inputSource, /const THINKING_LEVEL_BAR_COUNTS/)
+  assert.match(inputSource, /off: 0/)
+  assert.match(inputSource, /minimal: 0/)
+  assert.match(inputSource, /low: 1/)
+  assert.match(inputSource, /medium: 2/)
+  assert.match(inputSource, /high: 3/)
+  assert.match(inputSource, /xhigh: 4/)
+  assert.match(inputSource, /const THINKING_LEVEL_TOTAL_BARS = 4/)
+  assert.match(inputSource, /function isThinkingOffValue/)
+  assert.match(inputSource, /function ThinkingLevelIndicatorIcon/)
+  assert.match(inputSource, /filledBars/)
+  assert.doesNotMatch(inputSource, /if \(filledBars === 0\) return null/)
+  assert.match(inputSource, /h-4 w-\[22px\]/)
+  assert.match(inputSource, /w-\[3px\]/)
+  assert.match(inputSource, /5 \+ index \* 3/)
+  assert.match(inputSource, /Array\.from\(\{ length: THINKING_LEVEL_TOTAL_BARS \}\)/)
+  assert.match(inputSource, /index < filledBars[\s\S]*\? 'bg-\[var\(--chat-input-send-bg\)\] opacity-100'[\s\S]*: 'bg-\[var\(--chat-toolbar-icon\)\] opacity-25'/)
+  assert.match(inputSource, /bars=\{thinkingLevelBarCount\(intelligenceValue, intelligenceFeature\.options\)\}/)
+  assert.match(inputSource, /title="Adjust thinking level"/)
+  assert.match(inputSource, /shortcut="⌥T \/ ⇧⌥T"/)
+  assert.match(inputSource, /role="tooltip"/)
+  assert.match(inputSource, /chat-input-thinking-level-tooltip/)
+  assert.match(inputSource, /absolute bottom-full left-1\/2/)
+  assert.match(inputSource, /group-focus-within:opacity-100 group-hover:opacity-100/)
+  assert.match(inputSource, /chat-input-thinking-level-tooltip-shortcut/)
+  assert.match(inputSource, /aria-describedby=\{cycleInteraction \? tooltipId : undefined\}/)
+  assert.doesNotMatch(inputSource, /<Tooltip[\s\S]*title=\{title\}[\s\S]*shortcut=\{shortcut\}/)
+  assert.match(inputSource, /function isThinkingLevelShortcut\(event: KeyboardEvent\)/)
+  assert.match(inputSource, /event\.code === 'KeyT'/)
+  assert.doesNotMatch(inputSource, /isThinkingLevelShortcut[\s\S]*&& !event\.shiftKey[\s\S]*&& \(event\.code === 'KeyT'/)
+  assert.match(inputSource, /document\.addEventListener\('keydown', handleKeyDown\)/)
+  assert.match(inputSource, /const cycleIntelligenceLevel = React\.useCallback\(\(direction: 1 \| -1 = 1\)/)
+  assert.match(inputSource, /fallbackIndex = direction === 1 \? -1 : enabledOptions\.length/)
+  assert.match(inputSource, /normalizedIndex \+ direction \+ enabledOptions\.length/)
+  assert.match(inputSource, /cycleIntelligenceLevelRef\.current\(event\.shiftKey \? -1 : 1\)/)
+  assert.match(inputSource, /cycleIntelligenceLevel\(event\.shiftKey \? -1 : 1\)/)
+  assert.match(inputSource, /style=\{cycleInteraction \? \{ backgroundColor: 'transparent' \} : undefined\}/)
+  assert.match(inputSource, /hideSelectedLabel = cycleInteraction && indicatorPresentation && isThinkingOffValue/)
+  assert.match(inputSource, /showIcon = Boolean\(icon\)/)
+  assert.match(inputSource, /showSelectedLabel = !compact && !hideSelectedLabel/)
+  assert.match(inputSource, /cycleInteraction\s*\?\s*'h-8 gap-2 rounded-none bg-transparent px-1 text-\[13px\] leading-\[18px\] text-\[var\(--chat-toolbar-icon\)\] hover:bg-transparent hover:text-\[var\(--chat-toolbar-icon-hover\)\] active:bg-transparent focus:bg-transparent focus-visible:bg-transparent dark:hover:bg-transparent dark:active:bg-transparent'/)
+  assert.doesNotMatch(inputSource, /cycleInteraction\s*\?\s*'[^']*text-sm/)
+  assert.match(inputSource, /function RuntimeCycleLabel/)
+  assert.match(inputSource, /chat-input-thinking-level-label-slot/)
+  assert.match(inputSource, /chat-input-thinking-level-label-exit/)
+  assert.match(inputSource, /chat-input-thinking-level-label-enter/)
+  assert.match(inputSource, /<RuntimeCycleLabel[\s\S]*value=\{selected\.id\}[\s\S]*label=\{selected\.label\}/)
+  assert.doesNotMatch(inputSource, /const cycleLabelWidth/)
+  assert.doesNotMatch(inputSource, /width: `\$\{cycleLabelWidth\}ch`/)
+  assert.match(inputSource, /presentation="indicator"/)
+  assert.match(inputSource, /interaction="cycle"/)
+  assert.match(inputSource, /text-\[var\(--chat-toolbar-icon\)\]/)
+  assert.doesNotMatch(inputSource, /text-\[#/)
+  assert.match(streamingTokensCss, /@keyframes chat-input-thinking-level-label-enter/)
+  assert.match(streamingTokensCss, /@keyframes chat-input-thinking-level-label-exit/)
+  assert.match(streamingTokensCss, /@keyframes chat-input-speed-toggle-icon/)
+  assert.match(streamingTokensCss, /\.chat-input-speed-toggle-icon/)
+  assert.match(streamingTokensCss, /\.chat-input-speed-toggle-label/)
+  assert.match(streamingTokensCss, /\.chat-input-speed-toggle-label\[data-visible="true"\]/)
+  assert.match(streamingTokensCss, /animation: chat-input-speed-toggle-icon 160ms cubic-bezier\(0\.2, 0\.8, 0\.2, 1\) both/)
+  assert.match(streamingTokensCss, /max-width 180ms cubic-bezier\(0\.2, 0\.8, 0\.2, 1\)/)
+  assert.match(streamingTokensCss, /margin-left: 2px/)
+  assert.match(streamingTokensCss, /max-width: 32px/)
+  assert.match(streamingTokensCss, /opacity: 1/)
+  assert.match(streamingTokensCss, /rotateX\(34deg\) translateY\(-85%\)/)
+  assert.match(streamingTokensCss, /rotateX\(-34deg\) translateY\(85%\)/)
+  assert.match(streamingTokensCss, /animation: chat-input-thinking-level-label-enter 185ms cubic-bezier\(0\.2, 0\.8, 0\.2, 1\) both/)
+  assert.match(streamingTokensCss, /animation: chat-input-thinking-level-label-exit 185ms cubic-bezier\(0\.4, 0, 0\.2, 1\) both/)
+  assert.match(streamingTokensCss, /prefers-reduced-motion: reduce[\s\S]*chat-input-speed-toggle-icon,[\s\S]*chat-input-thinking-level-label-enter,[\s\S]*chat-input-thinking-level-label-exit[\s\S]*animation: none/)
+  assert.match(streamingTokensCss, /prefers-reduced-motion: reduce[\s\S]*chat-input-speed-toggle-label[\s\S]*transition: none/)
+
+  assert.match(chatSurfaceSource, /modelGroupsForRuntimeModel\(runtime\.model, runtime\.provider\)/)
+  assert.match(chatSurfaceSource, /groups: modelGroups/)
+  assert.match(chatSurfaceSource, /settingsLabel: 'Harnesses'/)
+  assert.match(chatSurfaceSource, /provider: nextProvider/)
+  assert.match(runtimeSource, /export function modelGroupsForRuntimeModel\([\s\S]*provider\?: BrowserShellRuntimeProvider/)
+  assert.match(runtimeSource, /runtimeModelGroupsForModel\(model, provider\)/)
+  assert.match(runtimeDataSource, /visibleRuntimeCatalogEntries\(\)/)
+  assert.match(runtimeDataSource, /options: modelsForProvider\(catalog\.provider\)/)
+  assert.match(runtimeDataSource, /label: catalog\.label/)
+  assert.doesNotMatch(runtimeDataSource, /CODEX_BRIDGE_CREDENTIAL_SOURCES\.map/)
+  assert.doesNotMatch(runtimeDataSource, /getPiInferenceProviderDefinition\(credentialSource\)/)
+  assert.match(runtimeDataSource, /label: 'Internal runtime'/)
+  assert.match(runtimeDataSource, /shortLabel: 'Runtime'/)
+  assert.match(runtimeDataSource, /createCodexBridgeModelCatalog\(\)/)
+  assert.doesNotMatch(runtimeDataSource, /label: provider === 'pi'/)
+  assert.doesNotMatch(runtimeDataSource, /label: 'Inference Provider'/)
+  assert.doesNotMatch(runtimeDataSource, /label: 'Pi'/)
+  assert.match(piModelsSource, /return `Supports \$\{capabilities\.join\(', '\)\}\.`/)
+  assert.doesNotMatch(piModelsSource, /Pi-managed/)
 })
 
-test('composer places context usage and model controls on the right side', async () => {
+test('composer places add-context before runtime controls on the left', async () => {
   const [inputSource, indicatorSource] = await Promise.all([
     readFile(
       join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ChatInput.tsx'),
@@ -305,11 +557,26 @@ test('composer places context usage and model controls on the right side', async
     ),
   ])
 
+  const runtimeControlsDefinitionIndex = inputSource.indexOf('const runtimeControls = (')
+  const modelSelectorIndex = inputSource.indexOf('<ModelSelector', runtimeControlsDefinitionIndex)
+  const contextUsageIndex = inputSource.indexOf('<ContextUsageIndicatorMini', runtimeControlsDefinitionIndex)
+  const leftControlsIndex = inputSource.indexOf('<div className="flex min-w-0 items-center gap-2">')
+  const addContextPickerIndex = inputSource.indexOf('projectContextFeature?.picker', leftControlsIndex)
+  const runtimeControlsUseIndex = inputSource.indexOf('{runtimeControls}', leftControlsIndex)
+  const rightControlsIndex = inputSource.indexOf('<div className="flex shrink-0 items-center justify-end gap-1">')
   const rightControlsBlock = inputSource.match(
     /<div className="flex shrink-0 items-center justify-end gap-1">[\s\S]*?<\/div>\n\s*<\/div>/,
   )?.[0] ?? ''
 
-  assert.match(rightControlsBlock, /ContextUsageIndicatorMini[\s\S]*ModelSelector/)
+  assert.ok(runtimeControlsDefinitionIndex >= 0)
+  assert.ok(modelSelectorIndex > runtimeControlsDefinitionIndex)
+  assert.ok(contextUsageIndex > modelSelectorIndex)
+  assert.ok(addContextPickerIndex > leftControlsIndex)
+  assert.ok(runtimeControlsUseIndex > addContextPickerIndex)
+  assert.ok(rightControlsIndex > addContextPickerIndex)
+  assert.doesNotMatch(rightControlsBlock, /ModelSelector/)
+  assert.doesNotMatch(rightControlsBlock, /RuntimeOptionSelector/)
+  assert.doesNotMatch(rightControlsBlock, /ContextUsageIndicatorMini/)
   assert.doesNotMatch(rightControlsBlock, /ProviderSelector/)
   assert.match(indicatorSource, /<circle/)
   assert.match(indicatorSource, /Context window:/)
@@ -344,12 +611,13 @@ test('browser-shell chat composer exposes modes instead of runtime providers', a
   assert.match(runtimeSource, /export function chatModeOptionsForProvider\(provider: BrowserShellRuntimeProvider\)/)
   assert.match(runtimeSource, /id: 'agent' satisfies BrowserShellChatMode/)
   assert.match(runtimeSource, /label: 'Agent'/)
-  assert.match(runtimeSource, /icon: <InfinityIcon\b[^>]*\/>/)
+  assert.match(runtimeSource, /icon: createElement\(InfinityIcon, \{ className: 'size-3\.5' \}\)/)
   assert.match(runtimeSource, /id: 'plan' satisfies BrowserShellChatMode/)
   assert.match(runtimeSource, /label: 'Plan'/)
-  assert.match(runtimeSource, /icon: <ListTodo\b[^>]*\/>/)
+  assert.match(runtimeSource, /icon: createElement\(ListTodo, \{ className: 'size-3\.5' \}\)/)
   assert.match(runtimeSource, /export function isPlanModeProvider\(provider: BrowserShellRuntimeProvider\)/)
-  assert.match(runtimeSource, /provider === 'pi'/)
+  assert.match(runtimeSource, /runtimeCatalogForProvider\(provider\)\?\.chatModes\?\.includes\('plan'\) === true/)
+  assert.doesNotMatch(runtimeSource, /provider === 'pi' \|\| provider === CODEX_BRIDGE_PROVIDER_ID/)
   assert.doesNotMatch(runtimeSource, /provider === 'codex' \|\| provider === 'pi'/)
   assert.match(runtimeSource, /disabled: !isPlanModeProvider\(provider\)/)
   assert.match(chatSurfaceSource, /chatModeOptionsForProvider\(runtime\.provider\)/)
@@ -393,8 +661,8 @@ test('newtab composer exposes chat modes and forwards mode on start-chat', async
   assert.doesNotMatch(controlSource, /MODE_OPTIONS/)
   assert.match(controlSource, /export type ModeOption = 'Agent' \| 'Plan'/)
   assert.match(controlSource, /export function chatModeForLabel\(label: ModeOption\): BrowserShellChatMode/)
-  assert.match(controlSource, /export function isPlanModeAvailableForAgent\(agent: DefaultChatAgent\): boolean/)
-  assert.match(controlSource, /provider === 'pi'/)
+  assert.match(controlSource, /export function isPlanModeAvailableForRuntimeModel\(runtimeModelId\?: string \| null\): boolean/)
+  assert.match(controlSource, /provider === CODEX_BRIDGE_PROVIDER_ID/)
   assert.doesNotMatch(controlSource, /provider === 'codex' \|\| provider === 'pi'/)
   assert.match(newtabSource, /togglePlanMode/)
   assert.match(newtabSource, /event\.key === 'Tab' && event\.shiftKey/)
@@ -406,16 +674,19 @@ test('newtab composer exposes chat modes and forwards mode on start-chat', async
 })
 
 
-test('browser-shell Pi catalog uses the current ChatGPT Codex model family', async () => {
+test('browser-shell keeps Pi catalog internal while Claude Code remains visible', async () => {
   const source = await readFile(runtimeProviderDataPath, 'utf8')
 
   assert.match(source, /defaultModel: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID/)
   assert.match(source, /models: getPiRuntimeModelsForProvider\(PI_DEFAULT_INFERENCE_PROVIDER_ID\)\.map/)
+  assert.match(source, /catalog\.provider !== PI_RUNTIME_PROVIDER_ID/)
+  assert.match(source, /\[CLAUDE_CODE_PROVIDER_ID\]: createClaudeCodeModelCatalog\(\)/)
+  assert.match(source, /\[CODEX_BRIDGE_PROVIDER_ID\]: createCodexBridgeModelCatalog\(\)/)
   assert.match(source, /modelsForPiInferenceProvider/)
   assert.match(source, /modelsForRuntimeModel/)
 })
 
-test('browser-shell chat derives its default Pi model from the settings inference provider', async () => {
+test('browser-shell chat host no longer reads a default inference provider preference', async () => {
   const [hostSource, settingsStoreSource] = await Promise.all([
     readFile(
       join(
@@ -433,20 +704,23 @@ test('browser-shell chat derives its default Pi model from the settings inferenc
     ),
   ])
 
-  assert.match(hostSource, /useSettingsPreferencesSnapshot\(\)\.defaultInferenceProvider/)
-  assert.match(hostSource, /resolveBrowserShellRuntimeSelection\(\{ patch, defaultInferenceProvider \}\)/)
-  assert.match(hostSource, /defaultInferenceProvider: PiInferenceProviderId/)
-  assert.doesNotMatch(hostSource, /function useDefaultInferenceProvider/)
+  assert.doesNotMatch(hostSource, /defaultInferenceProvider/)
+  assert.match(hostSource, /resolveBrowserShellRuntimeSelection\(\{ patch \}\)/)
+  // New-chat identity comes from ~/.sol/settings.toml, not host-remembered state.
+  assert.doesNotMatch(hostSource, /lastUsedRuntimeSelection/)
   assert.doesNotMatch(hostSource, /getSettingsPreferences\(\)/)
   assert.doesNotMatch(hostSource, /onSettingsPreferencesUpdated/)
   assert.match(settingsStoreSource, /React\.useSyncExternalStore/)
   assert.match(settingsStoreSource, /getSettingsPreferences\(\)/)
   assert.match(settingsStoreSource, /onSettingsPreferencesUpdated/)
-  assert.match(settingsStoreSource, /parsePiInferenceProviderId\(normalized\.defaultInferenceProvider\)/)
-  assert.match(settingsStoreSource, /applyPiRuntimeModelOverridesFromSettingsPreferences\(preferences\)/)
+  assert.doesNotMatch(settingsStoreSource, /defaultInferenceProvider/)
+  assert.doesNotMatch(settingsStoreSource, /defaultChatAgent/)
+  assert.match(settingsStoreSource, /applyRuntimeProviderModelsFromSettingsPreferences\(preferences\)/)
+  assert.match(settingsStoreSource, /agentHarnessRuntimeCatalogs/)
+  assert.match(settingsStoreSource, /agentHarnessModelCatalogs/)
 })
 
-test('fresh chat start composer derives its Pi model from the settings inference provider', async () => {
+test('fresh chat start composer seeds from the declared toml defaults', async () => {
   const [bridgeSource, internalChatSource] = await Promise.all([
     readFile(
       join(
@@ -464,55 +738,51 @@ test('fresh chat start composer derives its Pi model from the settings inference
     ),
   ])
 
-  assert.match(bridgeSource, /function buildStartRuntimeSelection\(\)/)
-  assert.match(bridgeSource, /settingsPreferencesStore\.getSnapshot\(\)\.defaultInferenceProvider/)
-  assert.match(bridgeSource, /resolveDefaultProjectBrowserShellRuntimeSelection\(/)
-  assert.doesNotMatch(bridgeSource, /model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID/)
-  assert.match(internalChatSource, /resolveDefaultProjectBrowserShellRuntimeSelection\(newtabGlobalSnapshot\.defaultInferenceProvider\)/)
-  assert.doesNotMatch(internalChatSource, /function defaultRuntimeForInferenceProvider/)
-  assert.doesNotMatch(internalChatSource, /model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID/)
+  assert.match(bridgeSource, /function buildStartRuntimeSelection\(/)
+  assert.match(bridgeSource, /settingsPreferencesStore\.getSnapshot\(\)\.declaredChatDefaults/)
+  assert.doesNotMatch(bridgeSource, /lastUsedRuntimeSelection/)
+  assert.doesNotMatch(bridgeSource, /defaultInferenceProvider/)
+  assert.match(internalChatSource, /newtabGlobalSnapshot\.defaultRuntimeSelection/)
+  // The start composer must hold picks made before a chat id exists —
+  // otherwise a model pick is dropped and the send ships the default.
+  assert.match(internalChatSource, /startRuntimeOverride/)
+  assert.match(internalChatSource, /applyOptimisticRuntimePatch/)
+  assert.doesNotMatch(internalChatSource, /defaultInferenceProvider/)
 })
 
-test('existing chat pages defer settings-triggered snapshot refresh until host runtime updates', async () => {
-  const bridgeSource = await readFile(
-    join(
-      import.meta.dirname,
-      '../../src/renderer/features/tabs/hooks/chat-command-bridge.ts',
+test('composer content carries visible model selection through generated siblings', async () => {
+  const [inputSource, generatedInputSource, composerTypesSource] = await Promise.all([
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ChatInput.tsx'),
+      'utf8',
     ),
-    'utf8',
-  )
-
-  assert.match(bridgeSource, /const scheduleRuntimeSettingsRefresh = \(\) => \{[\s\S]*?setTimeout/)
-  assert.match(bridgeSource, /scheduleRuntimeSettingsRefresh\(\)/)
-  assert.match(bridgeSource, /runChatReadyForUrl\(getActiveTab\(\)\?\.url\)/)
-  assert.match(bridgeSource, /if \(runtimeSettingsRefreshTimer\) clearTimeout\(runtimeSettingsRefreshTimer\)/)
-})
-
-test('existing chat streaming snapshots use the latest runtime context after settings changes', async () => {
-  const bridgeSource = await readFile(
-    join(
-      import.meta.dirname,
-      '../../src/renderer/features/tabs/hooks/chat-command-bridge.ts',
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/ChatInput.jsx'),
+      'utf8',
     ),
-    'utf8',
-  )
+    readFile(
+      join(import.meta.dirname, '../../../packages/chat-ui/src/composer/composerTypes.ts'),
+      'utf8',
+    ),
+  ])
 
-  assert.match(bridgeSource, /const latestSessionForSnapshot = \(/)
-  assert.match(
-    bridgeSource,
-    /BrowserShellStreamingSessionService\.subscribe\([\s\S]*?const latestSession = latestSessionForSnapshot\(selected, context\)[\s\S]*?latestSession\.context[\s\S]*?state/,
-  )
-  assert.match(
-    bridgeSource,
-    /browserShellSolTurnStore\.subscribe\([\s\S]*?const latestSession = latestSessionForSnapshot\(selected, context\)[\s\S]*?latestSession\.context/,
-  )
-  assert.doesNotMatch(
-    bridgeSource,
-    /sendChatSnapshot\(\s*selected\.conversation\.id,\s*true,\s*selected\.conversation\.label,\s*selected,\s*context,\s*seed,\s*state,?\s*\)/,
-  )
+  assert.match(composerTypesSource, /export type ChatInputEditorContent = \{[\s\S]*modelSelection\?: ChatInputModelSelection/)
+  assert.match(composerTypesSource, /onSendWithContent\?: \(content: ChatInputEditorContent\) => void/)
+  assert.match(inputSource, /const modelSelectionRef = React\.useRef<ChatInputModelSelection \| null>\(null\)/)
+  assert.match(inputSource, /modelSelectionRef\.current = nextSelection/)
+  assert.match(inputSource, /\.\.\.\(modelSelection \? \{ modelSelection \} : \{\}\)/)
+  assert.match(inputSource, /editor\?\.onSendWithContent\?\.\(getCurrentEditorContent\(\)\)/)
+  assert.doesNotMatch(inputSource, /onSendWithContent && editorRef\.current/)
+  assert.doesNotMatch(inputSource, /onSend\?: \(\) => void/)
+  assert.doesNotMatch(inputSource, /onSend\?\.\(/)
+  assert.match(generatedInputSource, /const modelSelectionRef = React\.useRef\(null\)/)
+  assert.match(generatedInputSource, /modelSelectionRef\.current = nextSelection/)
+  assert.match(generatedInputSource, /\.\.\.\(modelSelection \? \{ modelSelection \} : \{\}\)/)
+  assert.doesNotMatch(generatedInputSource, /onSendWithContent && editorRef\.current/)
+  assert.doesNotMatch(generatedInputSource, /onSend\?\.\(/)
 })
 
-test('extension newtab derives its Pi model menu from the settings inference provider', async () => {
+test('extension newtab derives its model menu from the runtime catalog and last-used seed', async () => {
   const [source, snapshotBridgeSource] = await Promise.all([
     readFile(
       join(
@@ -531,33 +801,38 @@ test('extension newtab derives its Pi model menu from the settings inference pro
   ])
 
   assert.match(snapshotBridgeSource, /useSettingsPreferencesSnapshot/)
-  assert.doesNotMatch(snapshotBridgeSource, /function useDefaultInferenceProvider/)
-  assert.doesNotMatch(snapshotBridgeSource, /function useDefaultChatAgent/)
-  assert.match(source, /const defaultInferenceProvider = global\.defaultInferenceProvider/)
-  assert.match(source, /readNewtabModelCatalog\(defaultInferenceProvider, global\.piRuntimeModelOverrides\)/)
-  assert.match(source, /defaultModelOptionForInferenceProvider\(provider/)
-  assert.match(source, /modelOptionsForInferenceProvider\(provider/)
-  assert.match(source, /primaryModelOptionsForInferenceProvider\(provider\)/)
-  assert.match(source, /otherModelOptionsForInferenceProvider\(provider\)/)
-  assert.match(source, /fastModelOptionsForInferenceProvider\(provider\)/)
+  assert.match(snapshotBridgeSource, /resolveInitialRuntimeSelection\(settingsPreferences\.declaredChatDefaults/)
+  assert.match(snapshotBridgeSource, /agentHarnessRuntimeCatalogs: settingsPreferences\.agentHarnessRuntimeCatalogs/)
+  assert.doesNotMatch(snapshotBridgeSource, /defaultInferenceProvider/)
+  assert.doesNotMatch(snapshotBridgeSource, /defaultChatAgent/)
+  assert.match(source, /const defaultRuntimeSelection = global\.defaultRuntimeSelection/)
+  assert.match(source, /readNewtabModelCatalog\([\s\S]*global\.piRuntimeModelOverrides,[\s\S]*global\.agentHarnessRuntimeCatalogs,[\s\S]*global\.agentHarnessModelCatalogs/)
+  assert.match(source, /defaultNewtabModelOption\(\)/)
+  assert.match(source, /newtabModelOptions\(\)/)
+  assert.match(source, /primaryNewtabModelOptions\(\)/)
+  assert.match(source, /otherNewtabModelOptions\(\)/)
+  assert.match(source, /fastNewtabModelOptions\(\)/)
   assert.match(source, /selectedRuntimeModelId/)
-  assert.match(source, /modelIdForInferenceProvider\(defaultInferenceProvider, selectedRuntimeModelId\)/)
-  assert.match(source, /modelOptionForRuntimeModelId\(defaultInferenceProvider, runtimeModelId\)/)
+  assert.match(source, /newtabRuntimeModelId\(selectedRuntimeModelId, defaultRuntimeSelection\.model\)/)
+  assert.match(source, /newtabModelOptionForRuntimeModelId\(runtimeModelId\)/)
+  // Hazard guard: the model-id memo must re-run when the catalog identities
+  // change, or a settings-driven catalog update reads stale membership.
+  assert.match(
+    source,
+    /newtabRuntimeModelId\(selectedRuntimeModelId, defaultRuntimeSelection\.model\)[\s\S]{0,400}global\.agentHarnessModelCatalogs,[\s\S]{0,80}global\.piRuntimeModelOverrides,/,
+  )
   assert.match(source, /primaryModelOptions=\{primaryModelOptions\}/)
+  assert.match(
+    await readFile(
+      join(
+        import.meta.dirname,
+        '../../src/renderer/internal-pages/newtab/helpers/control-options.ts',
+      ),
+      'utf8',
+    ),
+    /modelsForProvider\(NEWTAB_RUNTIME_PROVIDER\)/,
+  )
   assert.doesNotMatch(source, /modelOptions\.includes\(modelLabel\)/)
   assert.doesNotMatch(source, /modelIdForLabel/)
   assert.doesNotMatch(source, /modelsForProvider\('pi'\)/)
-})
-
-test('browser-shell bound chat sessions refresh when runtime selection changes', async () => {
-  const source = await readFile(
-    join(
-      import.meta.dirname,
-      '../../src/renderer/features/chat/host/hooks/use-browser-shell-chat-session.ts',
-    ),
-    'utf8',
-  )
-  assert.match(source, /const chatContext = resolveChatContext\(identity\)/)
-  assert.doesNotMatch(source, /React\.useMemo\(\s*\(\) => resolveChatContext\(identity\)/)
-  assert.match(source, /BrowserShellStreamingSessionService\.setModel\(scopeId, sessionId, chatContext\.runtime\.model\)/)
 })

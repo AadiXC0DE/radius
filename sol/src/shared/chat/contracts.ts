@@ -37,7 +37,17 @@ export const chatTurnEventsChannel = (turnId: string): string =>
 export const chatTurnEndChannel = (turnId: string): string =>
   `browser-shell:chat.turn.end:${turnId}`
 
-export type BrowserShellRuntimeProvider = 'pi'
+export const PI_RUNTIME_PROVIDER_ID = 'pi' as const
+export const CODEX_BRIDGE_RUNTIME_PROVIDER_ID = 'codex-bridge' as const
+export const CLAUDE_CODE_RUNTIME_PROVIDER_ID = 'claude-code' as const
+export const CURSOR_RUNTIME_PROVIDER_ID = 'cursor' as const
+
+export type BrowserShellRuntimeProvider =
+  | typeof PI_RUNTIME_PROVIDER_ID
+  | typeof CODEX_BRIDGE_RUNTIME_PROVIDER_ID
+  | typeof CLAUDE_CODE_RUNTIME_PROVIDER_ID
+  | typeof CURSOR_RUNTIME_PROVIDER_ID
+  | (string & {})
 export type BrowserShellChatMode = 'agent' | 'plan'
 export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
 
@@ -83,6 +93,12 @@ export type BrowserShellSaveTextFileResponse =
 export interface BrowserShellRuntimeSelection {
   provider: BrowserShellRuntimeProvider
   model: string
+  /**
+   * Optional auth/config lane used by full harnesses. Codex currently uses its
+   * native config lane (`codex-config`) while the runtime provider remains
+   * `codex-bridge`.
+   */
+  credentialSource?: string
   intelligenceLevel: PiCodexIntelligenceLevel
   speed: PiCodexSpeed
   agentExecutionMode: 'project' | 'no-project-browsing'
@@ -96,6 +112,12 @@ export interface BrowserShellRuntimeSelection {
    * with conversations created before the dropdown shipped.
    */
   permissionMode?: BrowserShellPermissionMode
+  /**
+   * Monotonic conversation-local version for runtime selection changes.
+   * Host surfaces use this to distinguish a real selection refresh from
+   * unrelated context snapshots.
+   */
+  revision?: number
 }
 
 export interface BrowserShellChatIdentity {

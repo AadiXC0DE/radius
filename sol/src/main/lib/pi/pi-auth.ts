@@ -137,6 +137,12 @@ export type PiProviderAuthStatus = {
   credentialType: PiProviderCredentialType
 }
 
+export type PiProviderApiKeyResolution = {
+  apiKey: string
+  source: Extract<PiProviderAuthSource, 'auth-file' | 'environment' | 'models-json'>
+  envName?: string
+}
+
 type PiOpenAICodexCallbackResult =
   | { type: 'code'; code: string }
   | { type: 'id_token'; idToken: string }
@@ -2101,6 +2107,62 @@ export async function getPiProviderAuthStatus(
   }
 
   return { connected: false, source: 'none', credentialType: 'none' }
+}
+
+function isLikelyEnvVarReference(value: string): boolean {
+  return /^[A-Z_][A-Z0-9_]*$/.test(value)
+}
+
+async function runtimeEnvValue(name: string): Promise<string | null> {
+  const processValue = process.env[name]?.trim()
+  if (processValue) return processValue
+  const launchctlValue = (await launchctlGetenv(name)).trim()
+  return launchctlValue || null
+}
+
+function providerApiKeyEnvVars(providerId: PiInferenceProviderId): readonly string[] {
+  return getPiInferenceProviderDefinition(providerId).envVars ?? []
+}
+
+export async function readPiProviderModelsConfig(
+  providerId: PiInferenceProviderId,
+  modelsPath = getPiModelsPath(),
+): Promise<PiModelsProviderConfig | null> {
+  const config = await readPiModelsConfig(modelsPath)
+  const providerConfig = config.providers?.[providerId]
+  return providerConfig && typeof providerConfig === 'object' ? providerConfig : null
+}
+
+export async function readPiProviderApiKey(
+  providerId: PiInferenceProviderId,
+  authPath = getPiAuthPath(),
+): Promise<PiProviderApiKeyResolution | null> {
+  const auth = await readPiAuthFile(authPath)
+  const credential = auth[providerId]
+  if (credential?.type === 'api_key' && typeof credential.key === 'string') {
+    const apiKey = credential.key.trim()
+    if (apiKey) return { apiKey, source: 'auth-file' }
+  }
+
+  const modelsPath = getPiModelsPath(path.dirname(authPath))
+  try {
+    const providerConfig = await readPiProviderModelsConfig(providerId, modelsPath)
+    const rawApiKey = typeof providerConfig?.apiKey === 'string' ? providerConfig.apiKey.trim() : ''
+    if (rawApiKey) {
+      const envValue = isLikelyEnvVarReference(rawApiKey) ? await runtimeEnvValue(rawApiKey) : null
+      if (envValue) return { apiKey: envValue, source: 'models-json', envName: rawApiKey }
+      if (!isLikelyEnvVarReference(rawApiKey)) return { apiKey: rawApiKey, source: 'models-json' }
+    }
+  } catch {
+    // Fall through to environment-based credentials.
+  }
+
+  for (const envName of providerApiKeyEnvVars(providerId)) {
+    const apiKey = await runtimeEnvValue(envName)
+    if (apiKey) return { apiKey, source: 'environment', envName }
+  }
+
+  return null
 }
 
 export async function getPiProviderCredentialAuthStatus(

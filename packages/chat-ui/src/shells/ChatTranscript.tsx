@@ -8,7 +8,7 @@
  * minimal hosts (e.g. browser-shell) can render something without wiring
  * their own item views.
  *
- * Inspector continues to use the richer `ChatMessageList` shell that
+ * Sol continues to use the richer `ChatMessageList` shell that
  * decorates with its workspace-specific UI (resubmit, edit, attachments).
  */
 import * as React from 'react'

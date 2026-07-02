@@ -29,7 +29,7 @@
 }
 
 /* ====================================================================   Browser Shell Design System - Liquid Glass Edition
-   Extracted from Inspector's window.css for standalone use
+   Extracted from Sol's window.css for standalone use
    =========================================================================== */
 
 /* Light mode (default) */
@@ -1172,7 +1172,7 @@ html, body, #app {
      browser card) reads as a continuation of the tab strip rather than a
      stripe of bare vibrancy. */
   background: var(--window-c-titlebar-background);
-  /* Inset the browser frame from the window edges (matches Inspector workspace). */
+  /* Inset the browser frame from the window edges (matches Sol workspace). */
   padding: 0 6px 6px 6px;
 }
 
@@ -1786,7 +1786,7 @@ html, body, #app {
 
 /* =========================================================================== */
 /* Two pane inset layout                                                        */
-/* Mirrors Inspector's chat-open shell: the contentview stays mounted while     */
+/* Mirrors Sol's chat-open shell: the contentview stays mounted while          */
 /* the browser pane becomes an inset card beside the sliding right pane.         */
 /* =========================================================================== */
 
@@ -7822,7 +7822,7 @@ button.tab-audio-indicator {
 }
 
 /* =========================================================================== */
-/* New tab page — mirrors the Inspector app's StartPage so opening a new tab in
+/* New tab page — mirrors the Sol app's StartPage so opening a new tab in
    the browser shell looks identical to the product's start page (cream bg with
    profile halo, centered logo, rounded card with prompt input + suggestion list +
    attach/Google buttons). Class names are scoped under .newtab-* so they don't
@@ -7927,7 +7927,7 @@ button.tab-audio-indicator {
 }
 
 /* Two soft pink/rose washes that bleed through the card — same recipe as the
-   Inspector app StartPage so the halo reads identically. */
+   Sol app StartPage so the halo reads identically. */
 .newtab-root::before,
 .newtab-root::after {
   content: '';
@@ -8954,7 +8954,7 @@ button.tab-audio-indicator {
   browser-shell bundle it can inherit the browser default inline layout for
   unknown/custom elements, which makes the rendered diff body collapse or
   appear empty even though EditToolView has valid old/new file contents.
-  Inspector's main app styles happen to give this element a usable layout
+  Sol's main app styles happen to give this element a usable layout
   via its broader CSS environment; browser-shell needs the explicit host rule.
 */
 diffs-container {

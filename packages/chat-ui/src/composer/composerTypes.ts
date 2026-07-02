@@ -31,7 +31,32 @@ export type ChatInputModelOption = {
   supportsPrioritySpeed?: boolean
   rank?: string
   provider?: string
+  credentialSource?: string
+  icon?: React.ReactNode
   disabled?: boolean
+}
+
+export type ChatInputModelGroup = {
+  id: string
+  label: string
+  shortLabel?: string
+  icon?: React.ReactNode
+  description?: string
+  options: ReadonlyArray<ChatInputModelOption>
+  disabled?: boolean
+}
+
+export type ChatInputModelSelection = {
+  model: string
+  provider?: string
+  credentialSource?: string
+  groupId?: string
+}
+
+export type ChatInputEditorContent = {
+  text: string
+  html: string
+  modelSelection?: ChatInputModelSelection
 }
 
 export type ChatInputIntelligenceOption = {
@@ -124,7 +149,8 @@ export type ChatInputModelsFeature = {
   value?: string
   defaultValue?: string
   options: ReadonlyArray<ChatInputModelOption>
-  onChange?: (model: string) => void
+  groups?: ReadonlyArray<ChatInputModelGroup>
+  onChange?: (model: string, selection?: ChatInputModelSelection) => void
   onOpenSettings?: () => void
   settingsLabel?: string
   openDirection?: 'up' | 'down'
@@ -199,9 +225,9 @@ export type ChatInputEditorFeature = {
   htmlValue?: string
   onContentChange?: (content: { text: string; html: string }) => void
   onLongTextPaste?: (text: string) => boolean | void
-  onSendWithContent?: (content: { text: string; html: string }) => void
-  onQueueWithContent?: (content: { text: string; html: string }) => void
-  onSteerWithContent?: (content: { text: string; html: string }) => void
+  onSendWithContent?: (content: ChatInputEditorContent) => void
+  onQueueWithContent?: (content: ChatInputEditorContent) => void
+  onSteerWithContent?: (content: ChatInputEditorContent) => void
   onEditorReady?: (editorRef: React.MutableRefObject<Editor | null>) => void
   workspacePath?: string
   extensions?: UseEditorOptions['extensions']

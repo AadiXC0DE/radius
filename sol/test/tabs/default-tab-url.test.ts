@@ -17,7 +17,7 @@ import {
   readSolCoreSurfaceInstanceFromMetadata,
 } from '../../src/shared/sol-core-surfaces'
 
-test('default browser tab URL opens the Inspector newtab page', () => {
+test('default browser tab URL opens the Sol newtab page', () => {
   assert.equal(NEWTAB_URL, 'sol://chat/')
 })
 

@@ -45,7 +45,7 @@ export const BASH_EXPLORE_PATTERNS = [
 /**
  * Adapter IDs that use interleaved batch handling for explore tools
  */
-export const INTERLEAVED_ADAPTER_IDS = ['codex', 'claude-code', 'cursor', 'opencode', 'pi'];
+export const INTERLEAVED_ADAPTER_IDS = ['codex', 'codex-bridge', 'claude-code', 'cursor', 'opencode', 'pi'];
 export function isInterleavedAdapter(adapterId) {
     return INTERLEAVED_ADAPTER_IDS.includes(adapterId);
 }
@@ -153,7 +153,7 @@ export function isImageProcessingEdit(toolName, label, payload) {
     return !path && !Array.isArray(success?.files);
 }
 /**
- * Check if this is an Inspector native MCP tool (visual debug, browser control).
+ * Check if this is a Sol native MCP tool (visual debug, browser control).
  * These should render as top-level chat items instead of being folded into
  * interleaved explore/thinking traces.
  */
@@ -200,7 +200,7 @@ export function isExploreLikeTool(toolName, label, payload) {
     const lowerLabel = label?.toLowerCase() ?? '';
     const lowerToolName = toolName?.toLowerCase() ?? '';
     // Check for MCP tools - they're exploratory (fetching external data)
-    // Exception: Inspector navigate tool renders inline, not as an explore event
+    // Exception: Sol navigate tool renders inline, not as an explore event
     if (isMcpTool(toolName) && !/(?:^|__)inspector__navigate_browser$/.test(toolName ?? ''))
         return true;
     // Check for explore task (Claude Code's subagent exploration)

@@ -15,8 +15,8 @@
  * into one of two consolidated payloads:
  *
  *   - {@link NewtabGlobalSnapshot} — app-wide state (skills,
- *     recentProjects, defaultChatAgent, defaultInferenceProvider). Identical for every mounted
- *     newtab webContents.
+ *     recentProjects, defaultRuntimeSelection, model catalogs). Identical
+ *     for every mounted newtab webContents.
  *   - {@link NewtabTabSnapshot} — bound-tab state (projectAttachment).
  *     Fires only when the active newtab's `tabExtras` slice changes.
  *
@@ -31,6 +31,7 @@ import type {
   NewtabGlobalSnapshot,
   NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
+import { resolveInitialRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import { skillsStore } from '@renderer/features/skills/state/skills-store'
@@ -161,16 +162,23 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
             ...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
             ...(entry.sourceProjectPath ? { sourceProjectPath: entry.sourceProjectPath } : {}),
           })),
-          defaultChatAgent: settingsPreferences.defaultChatAgent,
-          defaultInferenceProvider: settingsPreferences.defaultInferenceProvider,
+          // Resolved here (not on the page) so every internal page seeds from
+          // the same declared defaults (~/.sol/settings.toml via the settings
+          // payload); the deps below re-resolve on catalog or toml updates.
+          defaultRuntimeSelection: resolveInitialRuntimeSelection(settingsPreferences.declaredChatDefaults, {
+            agentExecutionMode: 'project',
+          }),
           piRuntimeModelOverrides: settingsPreferences.piRuntimeModelOverrides,
+          agentHarnessRuntimeCatalogs: settingsPreferences.agentHarnessRuntimeCatalogs,
+          agentHarnessModelCatalogs: settingsPreferences.agentHarnessModelCatalogs,
         }
       : null,
     [
       active,
       recentProjects,
-      settingsPreferences.defaultChatAgent,
-      settingsPreferences.defaultInferenceProvider,
+      settingsPreferences.agentHarnessRuntimeCatalogs,
+      settingsPreferences.agentHarnessModelCatalogs,
+      settingsPreferences.declaredChatDefaults,
       settingsPreferences.piRuntimeModelOverrides,
       skillsState.skills,
     ],

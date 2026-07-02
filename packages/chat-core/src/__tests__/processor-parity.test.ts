@@ -798,17 +798,17 @@ describe('processor parity (buildAgentItemsOnce vs IncrementalAgentProcessor)', 
       expect(assistantItems[2].text).toBe('Done.')
     })
 
-    // Inspector native tools (screenshot, navigate, scroll) must render as
+    // Sol native tools (screenshot, navigate, scroll) must render as
     // standalone chat items, not get sucked into an interleaved-explore batch
     // alongside MCP tool calls. For codex/opencode adapters every non-edit
     // non-task non-plan tool is normally added to the current batch, so this
     // exception has to fire explicitly.
-    it('Inspector native tools render standalone, not bundled into explore (opencode)', () => {
+    it('Sol native tools render standalone, not bundled into explore (opencode)', () => {
       const events: AgentEvent[] = [
         // A normal MCP tool to open an explore batch.
         { type: 'tool_call', subtype: 'started', runId: 'run-1', callId: 'mcp-1', toolName: 'CallMcpTool', toolLabel: 'Calling MCP', args: { server: 's', toolName: 't' } } as AgentToolCallEvent,
         { type: 'tool_call', subtype: 'completed', runId: 'run-1', callId: 'mcp-1', toolName: 'CallMcpTool', toolLabel: 'Calling MCP', result: { success: 'ok' } } as AgentToolCallEvent,
-        // Now an Inspector native tool — should close the batch and render standalone.
+        // Now a Sol native tool — should close the batch and render standalone.
         { type: 'tool_call', subtype: 'started', runId: 'run-1', callId: 'shot-1', toolName: 'mcp__inspector__screenshot', toolLabel: 'Taking screenshot', args: {} } as AgentToolCallEvent,
         { type: 'tool_call', subtype: 'completed', runId: 'run-1', callId: 'shot-1', toolName: 'mcp__inspector__screenshot', toolLabel: 'Taking screenshot', result: { success: { image: 'b64' } } } as AgentToolCallEvent,
       ]
@@ -829,7 +829,7 @@ describe('processor parity (buildAgentItemsOnce vs IncrementalAgentProcessor)', 
       expect(standaloneScreenshot).toBe(true)
     })
 
-    it('Inspector navigate tool renders standalone (codex)', () => {
+    it('Sol navigate tool renders standalone (codex)', () => {
       const events: AgentEvent[] = [
         { type: 'tool_call', subtype: 'started', runId: 'run-1', callId: 'nav-1', toolName: 'mcp__inspector__navigate', toolLabel: 'Navigating', args: { url: 'https://example.com' } } as AgentToolCallEvent,
         { type: 'tool_call', subtype: 'completed', runId: 'run-1', callId: 'nav-1', toolName: 'mcp__inspector__navigate', toolLabel: 'Navigating', result: { success: { url: 'https://example.com' } } } as AgentToolCallEvent,

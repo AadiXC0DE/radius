@@ -273,6 +273,7 @@ import {
   onAgentAuthChanged,
   registerAgentAuthIpcHandlers,
 } from '@main/lib/agent-auth/agent-auth-service'
+import { onAgentHarnessRegistryChanged } from '@main/lib/agent-runtime/extensions/service'
 import {
   handleWorkOSAuthCallbackUrl,
   isWorkOSAuthCallbackUrl,
@@ -443,6 +444,7 @@ import {
   updateNativeSettingsPreferences,
 } from '@main/features/settings/settings-preferences-store'
 import { getSettingsPreferencesPayload } from '@main/features/settings/settings-preferences-payload'
+import { watchSolSettingsToml } from '@main/features/settings/sol-settings-toml'
 import {
   BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL,
   BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL,
@@ -1118,7 +1120,7 @@ function focusNativeNuxWindowAfterProviderConnection(bridge: MacNativeSettingsBr
 }
 
 function finishNativeNuxProviderConnection(providerId: PiInferenceProviderId): void {
-  updateNativeSettingsPreferences({ defaultInferenceProvider: providerId })
+  void providerId
   broadcastSettingsPreferencesUpdated()
   resetIdlePiSessions()
   emitAgentAuthChanged()
@@ -3001,6 +3003,7 @@ function summarizeChatTurnStartRequest(request: BrowserShellChatTurnStartRequest
     projectPath: request.context.identity.projectPath ?? null,
     provider: request.context.runtime.provider,
     model: request.context.runtime.model,
+    credentialSource: request.context.runtime.credentialSource ?? null,
     intelligenceLevel: request.context.runtime.intelligenceLevel,
     speed: request.context.runtime.speed,
     agentExecutionMode: request.context.runtime.agentExecutionMode,
@@ -3459,6 +3462,9 @@ app.whenReady().then(async () => {
   startupDebug('main:when-ready:start', {
     windowCount: BrowserWindow.getAllWindows().length,
   })
+  // Hand edits to ~/.sol/settings.toml (declared chat defaults) propagate to
+  // open surfaces through the same settings-preferences broadcast.
+  watchSolSettingsToml(broadcastSettingsPreferencesUpdated)
   nativeTheme.themeSource = getNativeSettingsPreferences().themePreference
   startupDebug('main:theme-configured', {
     themeSource: nativeTheme.themeSource,
@@ -3510,6 +3516,12 @@ app.whenReady().then(async () => {
     })
     void finishNativeNuxPendingSubscriptionProviderFromAuthChange().catch((error) => {
       console.warn('[browser-shell:nux] failed to finish pending provider connection:', error)
+    })
+  })
+  onAgentHarnessRegistryChanged(() => {
+    broadcastSettingsPreferencesUpdated()
+    refreshSettingsWindow({
+      profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
     })
   })
   configureProfileSettingsActions({

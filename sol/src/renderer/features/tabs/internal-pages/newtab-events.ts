@@ -19,6 +19,7 @@ export type NewtabNavigationMode = 'push' | 'replace'
 export interface NewtabRuntimeSelectionRequest {
   provider: string
   model: string
+  credentialSource?: string
   intelligenceLevel?: string
   speed?: string
   permissionMode?: BrowserShellPermissionMode

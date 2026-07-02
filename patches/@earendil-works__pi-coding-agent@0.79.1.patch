@@ -6,7 +6,7 @@ index afe1a4f..8effaf3 100644
          // (session persistence, extensions, auto-compaction, retry logic)
          this._unsubscribeAgent = this.agent.subscribe(this._handleAgentEvent);
          this._installAgentToolHooks();
-+        // Inspector patch: threshold-compact between agent-loop requests so long
++        // Sol patch: threshold-compact between agent-loop requests so long
 +        // turns compact mid-turn and keep working instead of only at turn end.
 +        // Compose with the SDK transform (extension `context` handlers) so the
 +        // extensions see the already-compacted context.
@@ -24,7 +24,7 @@ index afe1a4f..8effaf3 100644
       * @param assistantMessage The assistant message to check
       * @param skipAbortedCheck If false, include aborted messages (for pre-prompt check). Default: true
       */
-+    // Inspector patch: mirrors the threshold branch of _checkCompaction /
++    // Sol patch: mirrors the threshold branch of _checkCompaction /
 +    // _runAutoCompaction, but runs inside the agent loop (via
 +    // Agent.transformContext) before each LLM request. Agent listeners are
 +    // awaited in order, so the session branch already holds every completed

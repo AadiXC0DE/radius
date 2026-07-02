@@ -9,19 +9,14 @@ import {
 import type { BrowserShellChatHostState } from '../../src/renderer/features/chat/host/browser-shell-chat-host'
 
 const deps: ChatHostReducerDeps = {
-  normalizeRuntimeProvider: (provider) => {
-    if (provider === 'pi') {
-      return provider
-    }
-    return 'pi'
-  },
+  normalizeRuntimeProvider: (provider) => provider ?? 'pi',
   defaultModelForProvider: (provider) => {
-    void provider
     if (provider === 'pi') return 'pi-default'
-    return 'pi-default'
+    return `${provider}/default`
   },
   defaultIntelligenceLevel: 'xhigh',
   defaultSpeed: 'standard',
+  credentialSourceForRuntimeModel: () => undefined,
   normalizeIntelligenceLevel: (level) => (
     level === 'low' || level === 'medium' || level === 'high' || level === 'xhigh' ? level : 'xhigh'
   ),
@@ -178,7 +173,7 @@ test('setDisplayedCurrentTab deletes when snapshot is null', () => {
   assert.equal(stillCleared, cleared, 'clearing absent conversation returns same reference')
 })
 
-test('setRuntimeSelection normalizes an unknown provider to the default', () => {
+test('setRuntimeSelection preserves an unavailable provider for recovery', () => {
   const next = chatHostReducer(
     makeBaseState(),
     {
@@ -188,12 +183,14 @@ test('setRuntimeSelection normalizes an unknown provider to the default', () => 
     },
     deps,
   )
-  assert.equal(next.runtimeByConversationId.c1.provider, 'pi')
+  assert.equal(next.runtimeByConversationId.c1.provider, 'no-such-provider')
   assert.equal(
     next.runtimeByConversationId.c1.model,
     'whatever',
     'caller-provided model wins over the default',
   )
+  assert.equal(next.runtimeByConversationId.c1.revision, 1)
+  assert.equal(next.runtimeSelectionRevision, 1)
 })
 
 test('setRuntimeSelection leaves model unset when no model is supplied', () => {
@@ -211,6 +208,7 @@ test('setRuntimeSelection leaves model unset when no model is supplied', () => {
   assert.equal(next.runtimeByConversationId.c1.intelligenceLevel, 'xhigh')
   assert.equal(next.runtimeByConversationId.c1.speed, 'standard')
   assert.equal(next.runtimeByConversationId.c1.chatMode, 'agent')
+  assert.equal(next.runtimeByConversationId.c1.revision, 1)
 })
 
 test('setRuntimeSelection preserves existing model when patch has no model', () => {
@@ -236,6 +234,66 @@ test('setRuntimeSelection preserves existing model when patch has no model', () 
   assert.equal(updated.runtimeByConversationId.c1.provider, 'pi')
   assert.equal(updated.runtimeByConversationId.c1.intelligenceLevel, 'xhigh')
   assert.equal(updated.runtimeByConversationId.c1.speed, 'standard')
+})
+
+test('setRuntimeSelection defaults the model and credential source when switching to Cursor', () => {
+  const cursorDeps: ChatHostReducerDeps = {
+    ...deps,
+    normalizeRuntimeProvider: (provider) => (
+      provider === 'cursor' || provider === 'codex-bridge' || provider === 'pi'
+        ? provider
+        : 'codex-bridge'
+    ),
+    defaultModelForProvider: (provider) => (
+      provider === 'cursor' ? 'cursor/composer-2.5' : 'codex-bridge/gpt-5.5'
+    ),
+    credentialSourceForRuntimeModel: (provider, model) => (
+      provider === 'cursor' && model === 'cursor/composer-2.5'
+        ? 'cursor-api-key'
+        : provider === 'codex-bridge'
+          ? 'codex-config'
+          : undefined
+    ),
+  }
+  const seeded = chatHostReducer(
+    makeBaseState(),
+    {
+      kind: 'setRuntimeSelection',
+      conversationId: 'c1',
+      patch: { provider: 'codex-bridge', model: 'codex-bridge/gpt-5.5' },
+    },
+    cursorDeps,
+  )
+  const updated = chatHostReducer(
+    seeded,
+    {
+      kind: 'setRuntimeSelection',
+      conversationId: 'c1',
+      patch: { provider: 'cursor' },
+    },
+    cursorDeps,
+  )
+  assert.equal(updated.runtimeByConversationId.c1.provider, 'cursor')
+  assert.equal(updated.runtimeByConversationId.c1.model, 'cursor/composer-2.5')
+  assert.equal(updated.runtimeByConversationId.c1.credentialSource, 'cursor-api-key')
+})
+
+test('setRuntimeSelection clears stale credential source for Pi runtime state', () => {
+  const next = chatHostReducer(
+    makeBaseState(),
+    {
+      kind: 'setRuntimeSelection',
+      conversationId: 'c1',
+      patch: {
+        provider: 'pi',
+        model: 'openai-codex/gpt-5.5',
+        credentialSource: 'codex-config',
+      },
+    },
+    deps,
+  )
+  assert.equal(next.runtimeByConversationId.c1.provider, 'pi')
+  assert.equal(next.runtimeByConversationId.c1.credentialSource, undefined)
 })
 
 test('setRuntimeSelection persists intelligence and speed settings', () => {

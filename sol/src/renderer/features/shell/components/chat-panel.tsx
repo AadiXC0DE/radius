@@ -26,7 +26,7 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
         <p className="browser-shell-chat-panel__eyebrow">Browser shell</p>
         <h2>Inset layout preview</h2>
         <p>
-          This panel uses the same inset browser layout as Inspector when chat is open.
+          This panel uses the same inset browser layout as Sol when chat is open.
           The browser pane keeps its live contentview mounted while the right pane slides in.
         </p>
       </div>

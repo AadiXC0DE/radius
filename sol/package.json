@@ -7,11 +7,11 @@
   "type": "module",
   "main": "./out/main/main.js",
   "scripts": {
-    "predev": "pnpm build:release-kit-sdk && pnpm build:native:addons && pnpm build:internal-pages && pnpm build:sol-core-extension && pnpm build:pi-runtime-extension",
+    "predev": "pnpm generate:agent-harness-manifests && pnpm build:release-kit-sdk && pnpm build:native:addons && pnpm build:internal-pages && pnpm build:sol-core-extension && pnpm build:pi-runtime-extension && pnpm stage:codex-runtime && pnpm stage:claude-code-runtime",
     "dev": "sh -c 'unset USE_LOCAL_LINK_ELECTRON ELECTRON_OVERRIDE_DIST_PATH; export NODE_PATH=\"$PWD/node_modules${NODE_PATH:+:$NODE_PATH}\"; export ELECTRON_EXEC_PATH=\"$(node ./scripts/resolve-electron-exec-path.cjs)\"; exec electron-vite dev'",
     "dev:pi-oauth-page": "tsx scripts/preview-pi-oauth-page.ts",
     "dev:internal-pages": "INTERNAL_PAGE=${INTERNAL_PAGE:-chat} vite build --watch --config internal-pages.vite.config.ts",
-    "build": "pnpm build:release-kit-sdk && pnpm build:native:addons && electron-vite build && pnpm build:internal-pages && pnpm build:sol-core-extension && pnpm build:pi-runtime-extension && pnpm lint:release-packaging",
+    "build": "pnpm generate:agent-harness-manifests && pnpm build:release-kit-sdk && pnpm build:native:addons && electron-vite build && pnpm build:internal-pages && pnpm build:sol-core-extension && pnpm build:pi-runtime-extension && pnpm stage:codex-runtime && pnpm stage:claude-code-runtime && pnpm lint:release-packaging",
     "build:mac": "./scripts/build-mac.sh",
     "build:mac:no-notarize": "./scripts/build-mac.sh --no-notarize",
     "build:mac:unsigned": "./scripts/build-mac.sh --no-sign",
@@ -20,6 +20,10 @@
     "build:internal-pages": "node ./scripts/build-internal-pages.cjs",
     "build:sol-core-extension": "node ./scripts/build-sol-core-extension.cjs",
     "build:pi-runtime-extension": "node ./scripts/build-pi-runtime-extension.cjs",
+    "generate:agent-harness-manifests": "node ./scripts/generate-agent-harness-manifests.mjs",
+    "stage:codex-runtime": "node ./scripts/stage-codex-runtime.mjs",
+    "stage:claude-code-runtime": "node ./scripts/stage-claude-code-runtime.mjs",
+    "test:claude-code-bridge": "tsx --tsconfig tsconfig.test.json --test test/claude-code-bridge/*.test.ts",
     "sync:lobehub-icons": "node ./scripts/sync-lobehub-icons.mjs",
     "lint": "pnpm lint:eslint && pnpm lint:native && pnpm lint:release-packaging",
     "lint:eslint": "eslint \"src/**/*.{ts,tsx}\" \"scripts/**/*.{js,mjs,cjs}\" \"test/packaging/*.mjs\" --max-warnings=0",
@@ -58,15 +62,19 @@
     "release:dry-run": "pnpm build:mac:unsigned"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.197",
     "@contextcompany/api": "^1.0.2",
     "@contextcompany/custom": "^1.0.1",
     "@contextcompany/pi": "^1.1.1",
+    "@cursor/sdk": "1.0.22",
     "@devicon/react": "^0.0.3",
     "@earendil-works/pi-ai": "0.79.1",
     "@earendil-works/pi-coding-agent": "0.79.1",
     "@inspector/brand": "workspace:*",
+    "@inspector/chat-agents": "workspace:*",
     "@inspector/chat-core": "workspace:*",
     "@inspector/contracts": "workspace:*",
+    "@inspector/logger": "workspace:*",
     "@inspector/profile-extractor": "workspace:*",
     "@pierre/diffs": "^1.1.16",
     "@sandbox-technologies/release-kit": "workspace:*",
@@ -131,6 +139,7 @@
     "@electron-toolkit/tsconfig": "^2.0.0",
     "@electron-toolkit/utils": "^4.0.0",
     "@eslint/js": "^9.39.4",
+    "@openai/codex": "0.142.0",
     "@sandbox-technologies/electron": "43.0.0-beta.8",
     "@sentry/cli": "2.58.5",
     "@sentry/vite-plugin": "^5.1.1",
@@ -153,6 +162,7 @@
     "tsx": "^4.21.0",
     "typescript": "^6.0.2",
     "typescript-eslint": "^8.56.1",
-    "vite": "^7.3.1"
+    "vite": "^7.3.1",
+    "yaml": "2.9.0"
   }
 }

@@ -31,15 +31,20 @@ import {
   type BrowserShellChatTurnSteerRequest,
   type BrowserShellChatTurnSteerResponse,
   type BrowserShellPermissionReplyPayload,
+  type BrowserShellRuntimeProvider,
+  PI_RUNTIME_PROVIDER_ID,
 } from '@shared/chat/contracts'
 import {
   buildStoppedChatStatusNoticePayload,
   getStoppedChatStatusEventId,
 } from '@shared/chat/stopped-turn'
 import { parsePiRuntimeModelForDefaultProvider } from '@shared/pi/codex-models'
+import { PI_DEFAULT_INFERENCE_PROVIDER_ID } from '@shared/pi/inference-providers'
+import { CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, isCodexBridgeRuntimeModel } from '@shared/codex/codex-bridge-runtime'
+import { CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID, isClaudeCodeRuntimeModel } from '@shared/claude-code/claude-code-runtime'
+import { CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID } from '@shared/cursor/cursor-agent-runtime'
 
 import { resolveCwdForChat } from '@main/lib/chat/chat-cwd'
-import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
 import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
 import {
   createBrowserHarnessControlLease,
@@ -53,6 +58,12 @@ import {
 } from '@main/features/browser-harness/cursor/browser-harness-cursor'
 import { browserSessions } from '@main/features/browser-harness/session'
 import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
+import { getRuntimeManagedAgentExtensionForProvider } from '@main/lib/agent-runtime/extensions/service.ts'
+import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
+import type {
+  RuntimeAgentCanonicalEventInput,
+  RuntimeManagedAgentExtension,
+} from '@main/lib/agent-runtime/extensions/types.ts'
 import { normalizeProviderImagesForPi } from './image-normalization'
 import { startSolMemoryStartupTask } from '@main/lib/memory/memory-pipeline'
 import { memoryThreadIdForChatIdentity } from '@main/lib/memory/memory-sqlite'
@@ -175,6 +186,7 @@ function summarizeStartRequest(request: BrowserShellChatTurnStartRequest): Recor
     projectPath: request.context.identity.projectPath ?? null,
     provider: request.context.runtime.provider,
     model: request.context.runtime.model,
+    credentialSource: request.context.runtime.credentialSource ?? null,
     intelligenceLevel: request.context.runtime.intelligenceLevel,
     speed: request.context.runtime.speed,
     agentExecutionMode: request.context.runtime.agentExecutionMode,
@@ -214,6 +226,7 @@ interface ActiveTurn {
   turnId: string
   runId: string
   modelId: string
+  source: BrowserShellRuntimeProvider
   startedAt: number
   /** The webContents that originated the turn (drives the browser-harness cursor lease). */
   webContents: WebContents
@@ -266,6 +279,90 @@ function isTerminalTurnEventKind(kind: SolAgentEventKind): kind is ActiveTurnTer
   return kind === 'turn.completed' || kind === 'turn.error'
 }
 
+/**
+ * The harness provider that owns a runtime model id, or undefined for a plain Pi
+ * model. The model id is authoritative: it is minted by the model catalog and
+ * cannot disagree with itself, whereas `runtime.provider` is a separate piece of
+ * state that a renderer surface can leave stale (see the newtab/chat "two sources
+ * of truth" bug). When the two disagree we trust the model.
+ */
+function harnessProviderForModel(model?: string | null): BrowserShellRuntimeProvider | undefined {
+  if (isClaudeCodeRuntimeModel(model)) return 'claude-code'
+  if (isCodexBridgeRuntimeModel(model)) return 'codex-bridge'
+  return undefined
+}
+
+function activeTurnSourceForRequest(request: BrowserShellChatTurnStartRequest): BrowserShellRuntimeProvider | null {
+  const declaredProvider = request.context.runtime.provider
+  const model = request.context.runtime.model?.trim() || request.request.model?.trim()
+  // Backstop: reconcile the declared provider against the selected model so a
+  // stale/mismatched provider can never route a turn to the wrong harness.
+  const modelProvider = harnessProviderForModel(model)
+  const provider = modelProvider && modelProvider !== declaredProvider ? modelProvider : declaredProvider
+  if (provider === PI_RUNTIME_PROVIDER_ID) {
+    debugHarnessRuntime('chat-turn-service:resolve-source', {
+      requestId: request.requestId,
+      conversationId: request.conversationId,
+      provider,
+      declaredProvider,
+      model: request.context.runtime.model,
+      source: provider,
+      extensionFound: false,
+    })
+    return provider
+  }
+  const extension = getRuntimeManagedAgentExtensionForProvider(provider)
+  debugHarnessRuntime('chat-turn-service:resolve-source', {
+    requestId: request.requestId,
+    conversationId: request.conversationId,
+    provider,
+    declaredProvider,
+    model: request.context.runtime.model,
+    source: extension ? provider : null,
+    extensionFound: Boolean(extension),
+    extensionId: extension?.id ?? null,
+  })
+  return extension ? provider : null
+}
+
+function runIdPrefixForSource(source: BrowserShellRuntimeProvider): string {
+  if (source === 'codex-bridge') return 'codex-run'
+  if (source === 'claude-code') return 'claude-run'
+  if (source === 'cursor') return 'cursor-run'
+  if (source === PI_RUNTIME_PROVIDER_ID) return 'pi-run'
+  return `${source.replace(/[^a-z0-9-]+/gi, '-').replace(/^-+|-+$/g, '') || 'runtime'}-run`
+}
+
+function modelIdForRequest(request: BrowserShellChatTurnStartRequest, source: BrowserShellRuntimeProvider): string {
+  if (source === 'codex-bridge') {
+    return request.context.runtime.model?.trim() || request.request.model?.trim() || CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID
+  }
+  if (source === 'claude-code') {
+    return request.context.runtime.model?.trim() || request.request.model?.trim() || CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID
+  }
+  if (source === 'cursor') {
+    return request.context.runtime.model?.trim() || request.request.model?.trim() || CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID
+  }
+  if (source !== PI_RUNTIME_PROVIDER_ID) {
+    return request.context.runtime.model?.trim() || request.request.model?.trim() || source
+  }
+  const selectedModel = parsePiRuntimeModelForDefaultProvider(
+    request.context.runtime.model?.trim() || request.request.model?.trim(),
+    PI_DEFAULT_INFERENCE_PROVIDER_ID,
+  )
+  return selectedModel.runtimeModelId
+}
+
+function abortActiveRuntimeRun(active: ActiveTurn): void {
+  const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
+  if (extension) {
+    void extension.turn.abort({ requestId: active.requestId })
+    return
+  }
+  if (active.source !== PI_RUNTIME_PROVIDER_ID) return
+  abortPiRun(active.requestId)
+}
+
 export class ChatTurnService {
   private readonly activeByRequestId = new Map<string, ActiveTurn>()
   private readonly activeByTurnId = new Map<string, ActiveTurn>()
@@ -281,29 +378,52 @@ export class ChatTurnService {
   ): Promise<BrowserShellChatTurnStartResponse> {
     logChatSendDebug('chat-turn-service:start-turn-received', summarizeStartRequest(request))
     const cwd = resolveRuntimeCwd(request)
-    const existingActive = this.findActiveTurnForRequest(request, cwd)
+    const source = activeTurnSourceForRequest(request)
+    if (!source) {
+      const provider = request.context.runtime.provider
+      warnChatSendDebug('chat-turn-service:start-turn-unsupported-runtime', {
+        requestId: request.requestId,
+        conversationId: request.conversationId,
+        provider,
+        model: request.context.runtime.model,
+      })
+      warnHarnessRuntime('chat-turn-service:start-turn-unsupported-runtime', {
+        requestId: request.requestId,
+        conversationId: request.conversationId,
+        provider,
+        model: request.context.runtime.model,
+      })
+      return {
+        ok: false,
+        requestId: request.requestId,
+        error: `unsupported-runtime: Harness unavailable for provider "${provider}".`,
+      }
+    }
+    const modelId = modelIdForRequest(request, source)
+    const existingActive = this.findActiveTurnForRequest(request, cwd, source, modelId)
     if (existingActive) {
       if (request.request.restartPolicy === 'replace-active') {
         this.cancelActiveTurnForReplacement(existingActive, request.requestId)
       } else {
-	        logChatSendDebug('chat-turn-service:start-turn-existing-active', {
-	          requestId: request.requestId,
-	          existingRequestId: existingActive.requestId,
-	          turnId: existingActive.turnId,
-	          phase: existingActive.phase,
-	          cwd,
-	        })
+        logChatSendDebug('chat-turn-service:start-turn-existing-active', {
+          requestId: request.requestId,
+          existingRequestId: existingActive.requestId,
+          turnId: existingActive.turnId,
+          phase: existingActive.phase,
+          cwd,
+          existingSource: existingActive.source,
+          existingModelId: existingActive.modelId,
+          requestedSource: source,
+          requestedModelId: modelId,
+          requestedProvider: request.context.runtime.provider,
+          requestedModel: request.context.runtime.model,
+        })
         return await this.steerActiveTurnFromStartRequest(existingActive, request)
       }
     }
 
-    const selectedModel = parsePiRuntimeModelForDefaultProvider(
-      request.context.runtime.model?.trim() || request.request.model?.trim(),
-      getNativeSettingsPreferences().defaultInferenceProvider,
-    )
-    const modelId = selectedModel.runtimeModelId
     const turnId = `turn-${randomUUID()}`
-    const runId = `pi-run-${randomUUID()}`
+    const runId = `${runIdPrefixForSource(source)}-${randomUUID()}`
     const now = Date.now()
     const controlLease = createBrowserHarnessControlLease({
       requestId: request.requestId,
@@ -316,6 +436,7 @@ export class ChatTurnService {
       turnId,
       runId,
       modelId,
+      source,
       startedAt: now,
       webContents,
       subscribers: new Map([[webContents, 1]]),
@@ -357,6 +478,9 @@ export class ChatTurnService {
       conversationId: request.conversationId,
       cwd,
       modelId,
+      source,
+      requestedProvider: request.context.runtime.provider,
+      requestedModel: request.context.runtime.model,
       webContentsId: webContents.id,
     })
     registerBrowserHarnessCursorTurn(controlLease, webContents)
@@ -367,7 +491,7 @@ export class ChatTurnService {
     const initial = this.appendServiceEvent(active, 'turn.started', {
       requestId: request.requestId,
       model: modelId,
-      provider: 'pi',
+      provider: source,
     })
 
     return {
@@ -422,11 +546,12 @@ export class ChatTurnService {
       }
       if (active.phase === 'ended') return
       active.phase = 'running'
-      void this.runPiTurn(active, active.request, active.cwd).catch((error) => {
-        warnChatSendDebug('chat-turn-service:run-pi-turn-rejected', {
+      void this.runAgentTurn(active, active.request, active.cwd).catch((error) => {
+        warnChatSendDebug('chat-turn-service:run-agent-turn-rejected', {
           requestId: active.requestId,
           turnId: active.turnId,
           runId: active.runId,
+          source: active.source,
           message: error instanceof Error ? error.message : String(error),
         })
         this.endTurn(active, {
@@ -520,22 +645,22 @@ export class ChatTurnService {
     const active = request.turnId
       ? this.activeByTurnId.get(request.turnId)
       : request.requestId
-	        ? this.activeByRequestId.get(request.requestId)
-	        : undefined
-	    if (!active) {
-	      warnChatSendDebug('chat-turn-service:cancel-turn-missing-active', {
-	        turnId: request.turnId ?? null,
-	        requestId: request.requestId ?? null,
-	      })
-	      return
-	    }
-	    if (active.phase === 'canceling' || active.phase === 'ended') return
-	    const shouldEndWithoutRuntime = active.phase === 'starting' || active.phase === 'launching'
-	    active.phase = 'canceling'
-	    this.cancelPendingPermissions(active)
+        ? this.activeByRequestId.get(request.requestId)
+        : undefined
+    if (!active) {
+      warnChatSendDebug('chat-turn-service:cancel-turn-missing-active', {
+        turnId: request.turnId ?? null,
+        requestId: request.requestId ?? null,
+      })
+      return
+    }
+    if (active.phase === 'canceling' || active.phase === 'ended') return
+    const shouldEndWithoutRuntime = active.phase === 'starting' || active.phase === 'launching'
+    active.phase = 'canceling'
+    this.cancelPendingPermissions(active)
     hideBrowserHarnessCursorForLease(active.controlLease)
     cancelPermissionsForRequest(active.requestId)
-    abortPiRun(active.requestId)
+    abortActiveRuntimeRun(active)
     if (shouldEndWithoutRuntime) {
       this.endTurn(active, { ok: false, reason: 'aborted' })
     }
@@ -595,7 +720,18 @@ export class ChatTurnService {
       display: 'status',
       presentation: 'steering',
     })
-    steerPiRun(active.requestId, steeredMessage, normalizedImages.images)
+    const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
+    if (extension?.turn.steer) {
+      await extension.turn.steer({
+        requestId: active.requestId,
+        message: steeredMessage,
+        images: normalizedImages.images,
+      })
+    } else if (active.source !== PI_RUNTIME_PROVIDER_ID) {
+      return { ok: false, error: `unsupported-runtime: Harness unavailable for provider "${active.source}".` }
+    } else {
+      steerPiRun(active.requestId, steeredMessage, normalizedImages.images)
+    }
     logChatSendDebug('chat-turn-service:steer-turn-dispatched', {
       turnId: request.turnId,
       requestId: request.requestId,
@@ -631,6 +767,23 @@ export class ChatTurnService {
       toolId: pending?.toolId,
       request: pending?.request,
     }, 'completed')
+  }
+
+  private async runAgentTurn(active: ActiveTurn, request: BrowserShellChatTurnStartRequest, cwd: string): Promise<void> {
+    const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
+    if (extension) {
+      await this.runRuntimeExtensionTurn(active, request, cwd, extension)
+      return
+    }
+    if (active.source !== PI_RUNTIME_PROVIDER_ID) {
+      this.endTurn(active, {
+        ok: false,
+        reason: 'unsupported-runtime',
+        message: `Harness unavailable for provider "${active.source}".`,
+      })
+      return
+    }
+    await this.runPiTurn(active, request, cwd)
   }
 
   private async runPiTurn(active: ActiveTurn, request: BrowserShellChatTurnStartRequest, cwd: string): Promise<void> {
@@ -692,12 +845,115 @@ export class ChatTurnService {
     })
   }
 
-  private findActiveTurnForRequest(request: BrowserShellChatTurnStartRequest, cwd: string): ActiveTurn | null {
+  private async runRuntimeExtensionTurn(
+    active: ActiveTurn,
+    request: BrowserShellChatTurnStartRequest,
+    cwd: string,
+    extension: RuntimeManagedAgentExtension,
+  ): Promise<void> {
+    logChatSendDebug('chat-turn-service:run-runtime-extension-turn-start', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      extensionId: extension.id,
+      provider: extension.provider,
+      cwd,
+      modelId: active.modelId,
+      latestUserTextLength: latestUserTextFromRequest(request).length,
+    })
+    await extension.turn.start({
+      requestId: request.requestId,
+      chatId: request.sessionId,
+      cwd,
+      request,
+      runId: active.runId,
+      sink: {
+        emitEvent: (event, eventModelId) => {
+          logChatSendDebug('chat-turn-service:run-runtime-extension-event', {
+            requestId: active.requestId,
+            turnId: active.turnId,
+            runId: active.runId,
+            extensionId: extension.id,
+            eventType: event.type,
+            modelId: eventModelId,
+          })
+          active.modelId = eventModelId
+          this.appendAgentEvent(active, event)
+        },
+        emitCanonicalEvents: (events, eventModelId) => {
+          logChatSendDebug('chat-turn-service:run-runtime-extension-canonical-events', {
+            requestId: active.requestId,
+            turnId: active.turnId,
+            runId: active.runId,
+            extensionId: extension.id,
+            eventCount: events.length,
+            modelId: eventModelId,
+            kinds: [...new Set(events.map((event) => event.kind))].slice(0, 8),
+          })
+          active.modelId = eventModelId
+          this.appendCanonicalEventInputs(active, events)
+        },
+        authFallback: (message) => {
+          warnChatSendDebug('chat-turn-service:run-runtime-extension-auth-fallback', {
+            requestId: active.requestId,
+            turnId: active.turnId,
+            runId: active.runId,
+            extensionId: extension.id,
+            message,
+          })
+          this.sendAuthFallback(active, message)
+        },
+        end: (payload) => {
+          logChatSendDebug('chat-turn-service:run-runtime-extension-end', {
+            requestId: active.requestId,
+            turnId: active.turnId,
+            runId: active.runId,
+            extensionId: extension.id,
+            ok: payload.ok,
+            reason: payload.reason ?? null,
+            message: payload.message ?? null,
+            durationMs: payload.durationMs ?? null,
+          })
+          this.endTurn(active, payload)
+        },
+      },
+      browserHarnessControlLease: active.controlLease,
+    })
+    logChatSendDebug('chat-turn-service:run-runtime-extension-turn-returned', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      extensionId: extension.id,
+      stillActive: this.activeByTurnId.has(active.turnId),
+    })
+  }
+
+  private findActiveTurnForRequest(
+    request: BrowserShellChatTurnStartRequest,
+    cwd: string,
+    requestedSource: BrowserShellRuntimeProvider,
+    requestedModelId: string,
+  ): ActiveTurn | null {
     for (const active of this.activeByTurnId.values()) {
       if (!isTurnSteerable(active)) continue
       if (active.conversationId !== request.conversationId) continue
       if (active.cwd !== cwd) continue
       if (active.request.context.identity.sessionId !== request.context.identity.sessionId) continue
+      if (active.source !== requestedSource || active.modelId !== requestedModelId) {
+        logChatSendDebug('chat-turn-service:skip-active-runtime-mismatch', {
+          requestId: request.requestId,
+          existingRequestId: active.requestId,
+          turnId: active.turnId,
+          cwd,
+          existingSource: active.source,
+          existingModelId: active.modelId,
+          requestedSource,
+          requestedModelId,
+          requestedProvider: request.context.runtime.provider,
+          requestedModel: request.context.runtime.model,
+        })
+        continue
+      }
       return active
     }
     return null
@@ -755,11 +1011,11 @@ export class ChatTurnService {
     this.cancelPendingPermissions(active)
     hideBrowserHarnessCursorForLease(active.controlLease)
     cancelPermissionsForRequest(active.requestId)
-    abortPiRun(active.requestId)
+    abortActiveRuntimeRun(active)
     this.appendServiceEvent(
       active,
       'system.notice',
-      buildStoppedChatStatusNoticePayload(durationMs),
+      { ...buildStoppedChatStatusNoticePayload(durationMs) },
       'cancelled',
       getStoppedChatStatusEventId(active.turnId),
     )
@@ -770,6 +1026,69 @@ export class ChatTurnService {
     this.journal.completeTurn(active.turnId, 'cancelled', undefined, completedAt)
     this.sendEnd(active, endPayload)
     this.disposeActiveTurn(active)
+  }
+
+  private appendCanonicalEventInputs(
+    active: ActiveTurn,
+    inputs: RuntimeAgentCanonicalEventInput[],
+  ): CanonicalSolAgentEvent[] {
+    if (!this.activeByTurnId.has(active.turnId)) {
+      warnChatSendDebug('chat-turn-service:append-canonical-event-disposed', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        inputCount: inputs.length,
+      })
+      return []
+    }
+    const projectPath = active.request.context.identity.projectPath ?? active.cwd
+    const events = inputs.map((input) => createCanonicalSolAgentEvent({
+      conversationId: active.conversationId,
+      turnId: active.turnId,
+      seq: active.nextSeq++,
+      createdAt: input.createdAt,
+      kind: input.kind,
+      status: input.status,
+      source: input.source ?? active.source,
+      runId: input.runId ?? active.runId,
+      payload: input.payload,
+      parentId: input.parentId,
+      eventId: input.eventId,
+      raw: input.raw,
+    })).map((solEvent) => solEvent.kind === 'file.patch.updated'
+      ? {
+          ...solEvent,
+          payload: {
+            ...solEvent.payload,
+            projectPath,
+          },
+        }
+      : solEvent)
+    for (const solEvent of events) {
+      if (solEvent.kind === 'permission.requested') {
+        const permissionId = typeof solEvent.payload.permissionId === 'string'
+          ? solEvent.payload.permissionId
+          : solEvent.eventId
+        active.pendingPermissions.set(permissionId, {
+          toolId: typeof solEvent.payload.toolId === 'string' ? solEvent.payload.toolId : undefined,
+          request: solEvent.payload.request,
+        })
+      }
+      if (isTerminalTurnEventKind(solEvent.kind)) {
+        active.emittedTerminalEventKinds.add(solEvent.kind)
+      }
+    }
+    recordMemoryUsageFromCanonicalEvents(events)
+    logChatSendDebug('chat-turn-service:append-canonical-events', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      canonicalEventCount: events.length,
+      firstSeq: events[0]?.seq ?? null,
+      lastSeq: events[events.length - 1]?.seq ?? null,
+      kinds: [...new Set(events.map((solEvent) => solEvent.kind))].slice(0, 8),
+    })
+    this.persistAndBroadcast(active, events)
+    return events
   }
 
   private appendAgentEvent(active: ActiveTurn, event: AgentEvent): CanonicalSolAgentEvent[] {
@@ -786,7 +1105,7 @@ export class ChatTurnService {
       conversationId: active.conversationId,
       turnId: active.turnId,
       runId: active.runId,
-      source: 'pi',
+      source: active.source,
       nextSeq: () => active.nextSeq++,
     }).map((solEvent) => solEvent.kind === 'file.patch.updated'
       ? {
@@ -841,7 +1160,7 @@ export class ChatTurnService {
       eventId,
       kind,
       status,
-      source: 'pi',
+      source: active.source,
       runId: active.runId,
       payload,
     })
@@ -895,7 +1214,7 @@ export class ChatTurnService {
       this.appendServiceEvent(
         active,
         'system.notice',
-        buildStoppedChatStatusNoticePayload(endPayload.durationMs),
+        { ...buildStoppedChatStatusNoticePayload(endPayload.durationMs) },
         'cancelled',
         getStoppedChatStatusEventId(active.turnId),
       )

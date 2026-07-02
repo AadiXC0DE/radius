@@ -41,7 +41,7 @@ export async function createAgentHarnessSession(
   if (!isAgentHarnessIpcEnabled()) {
     return {
       ok: false,
-      error: 'Inspector agent harness IPC is disabled. Set INSPECTOR_AGENT_HARNESS=1 for test runs.',
+      error: 'Sol agent harness IPC is disabled. Set INSPECTOR_AGENT_HARNESS=1 for test runs.',
     }
   }
 

@@ -1,0 +1,202 @@
+import type { AgentEvent, CanonicalSolEventInput } from '@inspector/chat-core'
+import type { BrowserShellChatEndPayload, BrowserShellChatStartRequest } from '../chat/contracts.ts'
+import type {
+  AgentHarnessModelCatalogListInput,
+  AgentHarnessRuntimeProviderModelCatalog,
+  AgentHarnessRuntimeProviderRuntimeCatalog,
+} from './harness-model-catalog.ts'
+import type {
+  BrowserShellAgentCredentialSource,
+  BrowserShellAgentCredentialType,
+} from '../agent-auth/contracts.ts'
+import type {
+  SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostImage,
+} from './agent-host-contracts.ts'
+
+export type AgentHarnessProcessCanonicalEventInput = Omit<
+  CanonicalSolEventInput,
+  'conversationId' | 'turnId' | 'seq' | 'source' | 'runId'
+> & {
+  runId?: string
+  source?: CanonicalSolEventInput['source']
+}
+
+export type AgentHarnessProcessJsonRpcId = string | number
+
+export type AgentHarnessProcessInitializeParams = {
+  extensionId: string
+  provider: string
+  clientInfo: {
+    name: string
+    version: string
+  }
+}
+
+export type AgentHarnessProcessTurnStartParams = {
+  requestId: string
+  chatId: string
+  cwd: string
+  request: BrowserShellChatStartRequest
+  runId?: string
+  browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+  secrets?: {
+    env?: Record<string, string | undefined>
+  }
+}
+
+export type AgentHarnessProcessTurnSteerParams = {
+  requestId: string
+  message: string
+  images?: SolAgentHostImage[]
+}
+
+export type AgentHarnessProcessTurnAbortParams = {
+  requestId: string
+}
+
+export type AgentHarnessProcessSettingsStatusParams = {
+  setupLaneId?: string
+}
+
+export type AgentHarnessProcessSettingsSubmitParams = {
+  setupLaneId: string
+  values: Record<string, string | number | boolean | null>
+}
+
+export type AgentHarnessProcessSettingsClearParams = {
+  setupLaneId: string
+}
+
+export type AgentHarnessProcessSettingsExecuteParams = {
+  actionId: string
+  setupLaneId?: string
+}
+
+export type AgentHarnessProcessRequestMethod =
+  | 'initialize'
+  | 'models/list'
+  | 'settings/status'
+  | 'settings/submit'
+  | 'settings/clear'
+  | 'settings/execute'
+  | 'turn/start'
+  | 'turn/steer'
+  | 'turn/abort'
+  | 'shutdown'
+
+export type AgentHarnessProcessRequestParamsByMethod = {
+  initialize: AgentHarnessProcessInitializeParams
+  'models/list': AgentHarnessModelCatalogListInput | undefined
+  'settings/status': AgentHarnessProcessSettingsStatusParams | undefined
+  'settings/submit': AgentHarnessProcessSettingsSubmitParams
+  'settings/clear': AgentHarnessProcessSettingsClearParams
+  'settings/execute': AgentHarnessProcessSettingsExecuteParams
+  'turn/start': AgentHarnessProcessTurnStartParams
+  'turn/steer': AgentHarnessProcessTurnSteerParams
+  'turn/abort': AgentHarnessProcessTurnAbortParams
+  shutdown: undefined
+}
+
+export type AgentHarnessProcessRequest<
+  Method extends AgentHarnessProcessRequestMethod = AgentHarnessProcessRequestMethod,
+> = {
+  jsonrpc: '2.0'
+  id: AgentHarnessProcessJsonRpcId
+  method: Method
+  params?: AgentHarnessProcessRequestParamsByMethod[Method]
+}
+
+export type AgentHarnessProcessResponse = {
+  jsonrpc: '2.0'
+  id: AgentHarnessProcessJsonRpcId
+  result?: unknown
+  error?: {
+    code: number
+    message: string
+    data?: unknown
+  }
+}
+
+export type AgentHarnessProcessNotification =
+  | {
+      jsonrpc: '2.0'
+      method: 'events/legacy'
+      params: {
+        requestId: string
+        modelId: string
+        event: AgentEvent
+      }
+    }
+  | {
+      jsonrpc: '2.0'
+      method: 'events/canonical'
+      params: {
+        requestId: string
+        modelId: string
+        events: AgentHarnessProcessCanonicalEventInput[]
+      }
+    }
+  | {
+      jsonrpc: '2.0'
+      method: 'auth/fallback'
+      params: {
+        requestId: string
+        message: string
+      }
+    }
+  | {
+      jsonrpc: '2.0'
+      method: 'turn/end'
+      params: {
+        requestId: string
+        payload: BrowserShellChatEndPayload
+      }
+    }
+  | {
+      jsonrpc: '2.0'
+      method: 'log'
+      params: {
+        level: 'debug' | 'info' | 'warn' | 'error'
+        message: string
+        details?: Record<string, unknown>
+      }
+    }
+  | {
+      jsonrpc: '2.0'
+      method: 'health'
+      params: {
+        state: 'ready' | 'busy' | 'draining'
+        details?: Record<string, unknown>
+      }
+    }
+
+export type AgentHarnessProcessMessage =
+  | AgentHarnessProcessRequest
+  | AgentHarnessProcessResponse
+  | AgentHarnessProcessNotification
+
+export type AgentHarnessProcessInitializeResult = {
+  ok: true
+  extensionId: string
+  provider: string
+  protocolVersion: 1
+}
+
+export type AgentHarnessProcessModelsListResult = AgentHarnessRuntimeProviderRuntimeCatalog | null
+
+export type AgentHarnessProcessSettingsStatusResult = {
+  connected: boolean
+  credentialSource: BrowserShellAgentCredentialSource
+  credentialType: BrowserShellAgentCredentialType
+  description?: string
+  providerLabel?: string
+  authLabel?: string
+  canClear?: boolean
+} | null
+
+export type AgentHarnessProcessSettingsSubmitResult = {
+  modelCatalog?: AgentHarnessRuntimeProviderModelCatalog
+} | void
+
+export type AgentHarnessProcessSettingsExecuteResult = AgentHarnessProcessSettingsSubmitResult

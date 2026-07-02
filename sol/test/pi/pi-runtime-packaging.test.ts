@@ -550,6 +550,10 @@ test('Sol connects inference providers through Pi OAuth instead of asking users 
     join(repoRoot, 'sol/src/main/features/settings/settings-snapshot-builder.ts'),
     'utf8',
   )
+  const settingsRouter = await readFile(
+    join(repoRoot, 'sol/src/main/features/settings/settings-router.ts'),
+    'utf8',
+  )
   const providers = await readFile(
     join(repoRoot, 'sol/src/shared/pi/inference-providers.ts'),
     'utf8',
@@ -571,22 +575,29 @@ test('Sol connects inference providers through Pi OAuth instead of asking users 
   assert.match(host, /resetPiSession\(session\)/)
   assert.match(host, /startPiTurn\(message, \{ refreshedAuth: true \}\)/)
   assert.match(runner, /hasPiProviderAuth\(selectedModel\.provider\)/)
-  assert.match(runner, /Connect \$\{provider\.label\} in Settings > Providers/)
+  assert.match(runner, /Connect \$\{provider\.label\} in Settings > Agents/)
   assert.doesNotMatch(authService, /Run \/login inside Pi/)
-  assert.match(settings, /Inference Provider/)
+  assert.match(settings, /Agent Harness/)
   assert.match(settings, /type: 'disconnect-agent'/)
   assert.match(settings, /type: 'open-provider-config'/)
   assert.match(settings, /type: 'open-provider-setup'/)
+  assert.match(settings, /type: 'save-agent-api-key'/)
   assert.match(settings, /disconnectActionPayload/)
+  assert.match(settings, /apiKeySaveActionPayload/)
+  assert.match(settingsRouter, /savePiProviderApiKey\(parsePiInferenceProviderId\(action\.agent\), action\.apiKey\)/)
+  assert.match(settingsRouter, /redactNativeSettingsActionForLog/)
   assert.match(providers, /Codex account/)
   assert.match(providers, /GitHub Copilot/)
   assert.match(providers, /azure-openai-responses/)
   assert.match(providers, /Amazon Bedrock/)
   assert.match(providers, /Custom Providers/)
   assert.match(piAuth, /ensurePiProviderAuthConfig/)
+  assert.match(piAuth, /export async function savePiProviderApiKey/)
   assert.match(piAuth, /ensurePiModelsConfigFile/)
   assert.match(piAuth, /ensurePiProviderModelsConfig/)
-  assert.match(nativeSettings, /Models available/)
+  assert.match(nativeSettings, /addChatAdvancedSetupFooterButton/)
+  assert.match(nativeSettings, /NSSecureTextField\* apiKeyField/)
+  assert.match(nativeSettings, /saveChatApiKeyFromField/)
   assert.doesNotMatch(nativeSettings, /@"Configuration"/)
   assert.doesNotMatch(nativeSettings, /Default Agent/)
   assert.doesNotMatch(nativeSettings, /Connect Agents/)

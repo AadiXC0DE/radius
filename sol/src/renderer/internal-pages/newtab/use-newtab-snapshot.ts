@@ -31,8 +31,8 @@ import {
   skillToCommandSuggestion,
   type LoadSkillSuggestionItems,
 } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
-import { PI_DEFAULT_INFERENCE_PROVIDER_ID } from '@shared/pi/inference-providers'
-import { applyPiRuntimeModelOverridesFromSettingsPreferences } from '@shared/pi/codex-models'
+import { applyRuntimeProviderModelsFromSettingsPreferences } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
+import { resolveInitialRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 
 export type ProjectAttachmentSource = {
   query?: { projectAttached?: string; projectLabel?: string } | null
@@ -41,9 +41,10 @@ export type ProjectAttachmentSource = {
 const EMPTY_GLOBAL: NewtabGlobalSnapshot = {
   skills: [],
   recentProjects: [],
-  defaultChatAgent: 'Pi',
-  defaultInferenceProvider: PI_DEFAULT_INFERENCE_PROVIDER_ID,
+  defaultRuntimeSelection: resolveInitialRuntimeSelection(null, { agentExecutionMode: 'project' }),
   piRuntimeModelOverrides: {},
+  agentHarnessRuntimeCatalogs: {},
+  agentHarnessModelCatalogs: {},
 }
 
 const NO_PROJECT_ATTACHMENT: NewtabTabSnapshot['projectAttachment'] = {
@@ -77,8 +78,10 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
   const hasHostSnapshotRef = React.useRef(false)
   const applyGlobalSnapshot = React.useCallback((detail: NewtabGlobalSnapshot | null | undefined) => {
     if (!detail) return
-    applyPiRuntimeModelOverridesFromSettingsPreferences({
+    applyRuntimeProviderModelsFromSettingsPreferences({
       piRuntimeModelOverrides: detail.piRuntimeModelOverrides,
+      agentHarnessRuntimeCatalogs: detail.agentHarnessRuntimeCatalogs,
+      agentHarnessModelCatalogs: detail.agentHarnessModelCatalogs,
     })
     setGlobalState({ ...EMPTY_GLOBAL, ...detail })
   }, [])

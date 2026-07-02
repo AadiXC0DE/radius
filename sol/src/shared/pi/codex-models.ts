@@ -208,8 +208,8 @@ function descriptionForPiModel(model: PiAgentModel): string {
   const maxTokens = formatCompactCount(model.maxTokens)
   if (maxTokens) capabilities.push(`${maxTokens} max output`)
 
-  if (capabilities.length === 0) return 'Pi-managed runtime model.'
-  return `Pi-managed model with ${capabilities.join(', ')}.`
+  if (capabilities.length === 0) return 'Model available in this harness.'
+  return `Supports ${capabilities.join(', ')}.`
 }
 
 function piModelOptionForProvider(
@@ -250,8 +250,11 @@ function shouldExposePiRuntimeModel(providerId: PiInferenceProviderId, model: Pi
 
 export function getPiRuntimeModelsForProvider(
   providerId: PiInferenceProviderId,
+  runtimeModelOverrides?: PiRuntimeModelOverridesByProvider | null,
 ): readonly PiCodexModelOption[] {
-  const overrideModels = runtimeModelOverridesForProvider(providerId)
+  const overrideModels = runtimeModelOverrides
+    ? normalizeRuntimeModelOverrides(runtimeModelOverrides)[providerId]
+    : runtimeModelOverridesForProvider(providerId)
   if (overrideModels) return overrideModels
 
   if (providerId === PI_AZURE_OPENAI_PROVIDER_ID) {

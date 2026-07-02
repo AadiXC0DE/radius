@@ -1,10 +1,37 @@
 import { getPiRuntimeModelOverrides } from '@main/lib/pi/pi-auth'
+import { listRuntimeManagedAgentRuntimeCatalogs } from '@main/lib/agent-runtime/extensions/service'
+import { debugHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log'
+import { agentHarnessModelCatalogsFromRuntimeCatalogs } from '@shared/agent-runtime/harness-model-catalog'
 
 import { getNativeSettingsPreferences } from './settings-preferences-store'
+import { readSolDeclaredChatDefaults } from './sol-settings-toml'
 
 export function getSettingsPreferencesPayload(): Record<string, unknown> {
+  const preferences = getNativeSettingsPreferences()
+  const piRuntimeModelOverrides = getPiRuntimeModelOverrides()
+  const preferencesWithRuntimeModels = {
+    ...preferences,
+    piRuntimeModelOverrides,
+  }
+  const agentHarnessRuntimeCatalogs = listRuntimeManagedAgentRuntimeCatalogs({
+    preferences: preferencesWithRuntimeModels,
+  })
+  debugHarnessRuntime('settings:runtime-catalog-built', {
+    providerCount: Object.keys(agentHarnessRuntimeCatalogs).length,
+    providers: Object.values(agentHarnessRuntimeCatalogs).map((catalog) => ({
+      provider: catalog.provider,
+      harnessId: catalog.harnessId,
+      defaultModel: catalog.defaultModel,
+      modelCount: catalog.models.length,
+      chatModes: catalog.chatModes,
+    })),
+  })
   return {
-    ...getNativeSettingsPreferences(),
-    piRuntimeModelOverrides: getPiRuntimeModelOverrides(),
+    ...preferencesWithRuntimeModels,
+    agentHarnessRuntimeCatalogs,
+    agentHarnessModelCatalogs: agentHarnessModelCatalogsFromRuntimeCatalogs(agentHarnessRuntimeCatalogs),
+    // Hand-declared new-chat identity from ~/.sol/settings.toml; validated
+    // against the catalogs renderer-side by the runtime-selection resolver.
+    solChatDefaults: readSolDeclaredChatDefaults(),
   }
 }

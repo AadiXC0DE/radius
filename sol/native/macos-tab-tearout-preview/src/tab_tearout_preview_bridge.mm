@@ -39,7 +39,7 @@ NSString* const kOrientationVerticalValue = @"vertical";
  */
 NSString* const kAlphaOverrideKey = @"alphaOverride";
 
-/** Tuned to roughly match the Inspector mount-intro / snapback timings. */
+/** Tuned to roughly match the Sol mount-intro / snapback timings. */
 static const NSTimeInterval kTearOutDockedReplicaHoldDuration = 0.05;
 static const NSTimeInterval kTearOutLiftDuration = 0.42;
 static const NSTimeInterval kTearOutSnapbackDuration = 0.42;
@@ -515,7 +515,7 @@ static void AddStagedFloatAnimation(
 
   // Bottom layer: the captured browser-shell window snapshot. `kCAGravityResize`
   // (= CSS `object-fit: fill`) is what makes the snapshot visibly stretch as
-  // the panel grows from tab-rect to preview-rect, mirroring Inspector's
+  // the panel grows from tab-rect to preview-rect, mirroring Sol's
   // mount-intro morph rather than a center-crop. Hidden during the docked
   // replica phase so the in-strip reorder shows ONLY the tab + its flare and
   // does not leak squashed surrounding-chrome pixels through. Faded back in

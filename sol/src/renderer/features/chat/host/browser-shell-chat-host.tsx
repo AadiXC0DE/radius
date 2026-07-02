@@ -8,7 +8,6 @@ import {
   type BrowserShellConversationScopeKind,
 } from '@shared/chat/conversation-scope'
 import {
-  getBrowserShellRuntimeCapabilities,
   type BrowserShellChatCapabilities,
 } from '@shared/chat/capabilities'
 import type { BrowserTabContext, ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
@@ -26,17 +25,15 @@ import {
   parsePiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import {
-  clampPiCodexIntelligenceLevelForRuntimeModel,
-  clampPiCodexSpeedForRuntimeModel,
-} from '@shared/pi/codex-models'
-import {
+  clampRuntimeIntelligenceLevelForRuntimeModel,
+  clampRuntimeSpeedForRuntimeModel,
+  capabilitiesForRuntimeProvider,
+  credentialSourceForRuntimeModel,
   defaultModelForProvider,
-  modelForDefaultPiInferenceProvider,
   normalizeBrowserShellRuntimeProvider,
   resolveBrowserShellRuntimeSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
-import type { PiInferenceProviderId } from '@shared/pi/inference-providers'
-import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
+import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTabFaviconStatus } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
 import type { TabFinderTargetState } from '@renderer/features/tabs/lib/tab-finder-target'
@@ -293,6 +290,7 @@ export type BrowserShellChatHostState = ChatConversationsState & {
   pendingSeedImageAttachmentsByBrowserTabId: Record<number, ChatAttachment[]>
   browserTabs: BrowserShellHostBrowserTab[]
   runtimeByConversationId: RuntimeSelectionByConversationId
+  runtimeSelectionRevision: number
   /**
    * Current-tab attachment dismissals. A bare conversation id is the legacy
    * whole-group dismissal; `${conversationId}:tab:${tabId}` hides only one
@@ -321,7 +319,6 @@ export type BrowserShellChatHostState = ChatConversationsState & {
  * single context value.
  */
 export type ChatHostStateSnapshot = BrowserShellChatHostState & {
-  defaultInferenceProvider: PiInferenceProviderId
   mode: ChatPanelMode
   pendingSeed: string | null
   pendingSeedMentionContexts: MentionContextDescriptor[]
@@ -504,6 +501,7 @@ function createInitialHostState(): BrowserShellChatHostState {
     pendingSeedImageAttachmentsByBrowserTabId: {},
     browserTabs: [],
     runtimeByConversationId: persisted.runtimeByConversationId ?? {},
+    runtimeSelectionRevision: 0,
     dismissedCurrentTabByConversationId: persisted.dismissedCurrentTabByConversationId ?? {},
     displayedCurrentTabByConversationId: persisted.displayedCurrentTabByConversationId ?? {},
     conversationFaviconStatusById: {},
@@ -575,33 +573,23 @@ function removePendingSeedMaps(prev: PendingSeedMaps, browserTabId: number): Pen
 const REDUCER_DEPS: ChatHostReducerDeps = {
   normalizeRuntimeProvider: normalizeBrowserShellRuntimeProvider,
   defaultModelForProvider,
+  credentialSourceForRuntimeModel,
   defaultIntelligenceLevel: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   defaultSpeed: PI_CODEX_DEFAULT_SPEED,
   normalizeIntelligenceLevel: (level, model) => (
     model
-      ? clampPiCodexIntelligenceLevelForRuntimeModel(model, level)
+      ? clampRuntimeIntelligenceLevelForRuntimeModel(model, level)
       : parsePiCodexIntelligenceLevel(level)
   ),
   normalizeSpeed: (speed, model) => (
-    model ? clampPiCodexSpeedForRuntimeModel(model, speed) : parsePiCodexSpeed(speed)
+    model ? clampRuntimeSpeedForRuntimeModel(model, speed) : parsePiCodexSpeed(speed)
   ),
 }
 
 export function BrowserShellChatHostProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = React.useState<BrowserShellChatHostState>(createInitialHostState)
-  const defaultInferenceProvider = useSettingsPreferencesSnapshot().defaultInferenceProvider
-  // Normalize intelligence/speed against the model the UI actually resolves for the
-  // default ('pi') runtime provider — which follows the default inference provider —
-  // not the hardcoded pi default model. Done in a ref so dispatch stays stable.
-  const reducerDeps = React.useMemo<ChatHostReducerDeps>(() => ({
-    ...REDUCER_DEPS,
-    defaultModelForProvider: (provider) =>
-      provider === 'pi'
-        ? modelForDefaultPiInferenceProvider(undefined, defaultInferenceProvider)
-        : defaultModelForProvider(provider),
-  }), [defaultInferenceProvider])
-  const reducerDepsRef = React.useRef(reducerDeps)
-  reducerDepsRef.current = reducerDeps
+  const reducerDepsRef = React.useRef(REDUCER_DEPS)
+  reducerDepsRef.current = REDUCER_DEPS
   const dispatch = React.useCallback((action: ChatHostAction) => {
     setState((prev) => chatHostReducer(prev, action, reducerDepsRef.current))
   }, [])
@@ -666,8 +654,8 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   const getRuntimeSelection = React.useCallback((conversationId?: string | null): BrowserShellRuntimeSelection => {
     const patch = conversationId ? stateRef.current.runtimeByConversationId[conversationId] : undefined
-    return resolveBrowserShellRuntimeSelection({ patch, defaultInferenceProvider })
-  }, [defaultInferenceProvider])
+    return resolveBrowserShellRuntimeSelection({ patch })
+  }, [])
 
   const dismissCurrentTabAttachment = React.useCallback((conversationId: string, browserTabId?: number | null) => {
     dispatch({ kind: 'dismissCurrentTab', conversationId, browserTabId })
@@ -686,6 +674,14 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
 
   const setRuntimeSelection = React.useCallback(
     (conversationId: string, patch: Partial<BrowserShellRuntimeSelection>) => {
+      const current = stateRef.current.runtimeByConversationId[conversationId] ?? null
+      debugHarnessSelection('chat-host:set-runtime-selection', {
+        conversationId,
+        previousProvider: current?.provider ?? null,
+        previousModel: current?.model ?? null,
+        previousRevision: current?.revision ?? null,
+        patch,
+      })
       dispatch({ kind: 'setRuntimeSelection', conversationId, patch })
     },
     [dispatch],
@@ -2182,7 +2178,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
         browserViewContext,
         openBrowserTabs,
         browserUrl: currentBrowserTab?.url,
-        capabilities: getBrowserShellRuntimeCapabilities(runtime.provider),
+        capabilities: capabilitiesForRuntimeProvider(runtime.provider),
       }
     },
     [getRuntimeSelection],
@@ -2220,7 +2216,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   // when one of these fields changes.
   const stateSnapshot = React.useMemo<ChatHostStateSnapshot>(
     () => ({
-      defaultInferenceProvider,
       projectsById: state.projectsById,
       conversationsByScopeId: state.conversationsByScopeId,
       conversationHistoryByScopeId: state.conversationHistoryByScopeId,
@@ -2237,6 +2232,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       pendingSeedImageAttachmentsByBrowserTabId: state.pendingSeedImageAttachmentsByBrowserTabId,
       browserTabs: state.browserTabs,
       runtimeByConversationId: state.runtimeByConversationId,
+      runtimeSelectionRevision: state.runtimeSelectionRevision,
       dismissedCurrentTabByConversationId: state.dismissedCurrentTabByConversationId,
       displayedCurrentTabByConversationId: state.displayedCurrentTabByConversationId,
       conversationFaviconStatusById: state.conversationFaviconStatusById,
@@ -2252,7 +2248,6 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     [
       activeChatContext,
       activeConversation,
-      defaultInferenceProvider,
       mode,
       pendingSeed,
       pendingSeedHtmlContent,
@@ -2277,6 +2272,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
       state.pendingSeedMentionContextsByBrowserTabId,
       state.projectsById,
       state.runtimeByConversationId,
+      state.runtimeSelectionRevision,
       tabExtrasSnapshot,
     ],
   )
@@ -2419,7 +2415,7 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
   React.useEffect(() => {
     if (
       !(window.browserShell.isAgentHarnessEnabled || (
-        import.meta.env.DEV &&
+        (import.meta.env as { DEV?: boolean }).DEV === true &&
         window.localStorage.getItem('browser-shell:chat-debug') === '1'
       ))
     ) {

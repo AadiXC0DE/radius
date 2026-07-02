@@ -23,7 +23,7 @@ import {
 // directly from source via Vite aliases rather than `pnpm` workspace
 // resolution. `@inspector/ui` and `@inspector/logger` are stubbed in
 // `src/renderer/shared/inspector-stubs/` to avoid pulling the full
-// Inspector design system / consola into the bundle.
+// Sol design system / consola into the bundle.
 //
 // Sol lives at the monorepo root. Override with INSPECTOR_REPO to point at a
 // different checkout.
@@ -42,9 +42,11 @@ const rendererSentryDefines = buildRendererSentryDefines(packageMetadata)
 const bundledMainDeps = [
   '@sandbox-technologies/release-kit/desktop',
   '@sandbox-technologies/release-kit/electron',
+  '@inspector/chat-agents',
   '@inspector/chat-core',
   '@inspector/contracts',
   '@inspector/profile-extractor',
+  'yaml',
 ]
 const bundledPreloadDeps = [
   '@sandbox-technologies/release-kit/desktop',
@@ -115,7 +117,7 @@ function assertRequiredMainBuildEnv(mode: string): void {
     mainWorkOSClientId !== solWorkOSClientId
   ) {
     throw new Error(
-      'MAIN_VITE_WORKOS_CLIENT_ID points at the Inspector WorkOS application. ' +
+      'MAIN_VITE_WORKOS_CLIENT_ID points at the legacy WorkOS application. ' +
         'Set MAIN_VITE_WORKOS_CLIENT_ID to SOL_WORKOS_CLIENT_ID for Sol release builds.',
     )
   }
@@ -123,7 +125,7 @@ function assertRequiredMainBuildEnv(mode: string): void {
 
 const config: UserConfig = {
   main: {
-    // These Inspector workspace packages are shipped only as raw TypeScript.
+    // These Sol workspace packages are shipped only as raw TypeScript.
     // Letting `externalizeDepsPlugin` mark them external makes the production
     // main.js do a runtime package import, which Node then resolves to source
     // files in node_modules and cannot load reliably in Electron.
@@ -141,7 +143,8 @@ const config: UserConfig = {
       rollupOptions: {
         input: {
           main: resolve(__dirname, 'src/main/index.ts'),
-          'agent-host': resolve(__dirname, 'src/main/lib/agent-runtime/host/agent-host-entry.ts')
+          'agent-host': resolve(__dirname, 'src/main/lib/agent-runtime/host/agent-host-entry.ts'),
+          'agent-harness-worker': resolve(__dirname, 'src/main/lib/agent-runtime/extensions/agent-harness-worker.ts')
         }
       }
     }

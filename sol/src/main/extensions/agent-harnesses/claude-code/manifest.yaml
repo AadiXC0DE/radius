@@ -1,0 +1,19 @@
+schemaVersion: 1
+id: claude-code
+kind: agent-harness
+version: 0.1.0
+entry: ./index.ts
+runtime:
+  provider: claude-code
+  rawAdapter: claude-code
+  label: Claude Code Harness
+  harness: claude agent sdk
+capabilities:
+  - chat.turn.start
+  - chat.turn.steer
+  - chat.turn.abort
+  - browser.dynamic-tools
+  - permissions.sol-ui
+binaries:
+  - agent: claude-code
+    versionSource: resources/agent-binaries.yaml#agents.claude-code.version

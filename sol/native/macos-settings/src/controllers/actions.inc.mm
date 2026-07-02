@@ -67,8 +67,8 @@
   NSDictionary* defaultPayload = [defaultAssociated isKindOfClass:[NSDictionary class]] ? (NSDictionary*)defaultAssociated : nil;
   id defaultValue = objc_getAssociatedObject(sender, kChatIsDefaultProviderKey);
   BOOL isDefaultProvider = [defaultValue respondsToSelector:@selector(boolValue)] && [defaultValue boolValue];
-  id connectedValue = objc_getAssociatedObject(sender, kChatIsConnectedProviderKey);
-  BOOL isConnectedProvider = [connectedValue respondsToSelector:@selector(boolValue)] && [connectedValue boolValue];
+  id configuredValue = objc_getAssociatedObject(sender, kChatIsConfiguredHarnessKey);
+  BOOL isConfiguredHarness = [configuredValue respondsToSelector:@selector(boolValue)] && [configuredValue boolValue];
   id disconnectAssociated = objc_getAssociatedObject(sender, kChatDisconnectPayloadKey);
   NSDictionary* disconnectPayload = [disconnectAssociated isKindOfClass:[NSDictionary class]] ? (NSDictionary*)disconnectAssociated : nil;
   id menuLabelAssociated = objc_getAssociatedObject(sender, kChatMenuActionLabelKey);
@@ -84,7 +84,7 @@
     agentMenu.presentationStyle = NSMenuPresentationStyleRegular;
   }
 
-  NSMenuItem* defaultItem = [[NSMenuItem alloc] initWithTitle:@"Make Default Provider" action:@selector(performNativeRowAction:) keyEquivalent:@""];
+  NSMenuItem* defaultItem = [[NSMenuItem alloc] initWithTitle:@"Make Default Harness" action:@selector(performNativeRowAction:) keyEquivalent:@""];
   defaultItem.target = self;
   defaultItem.enabled = defaultPayload != nil && !isDefaultProvider;
   if (defaultPayload) {
@@ -97,7 +97,7 @@
     [agentMenu addItem:[NSMenuItem separatorItem]];
     hasActionSection = YES;
 
-    NSString* actionTitle = menuActionLabel.length > 0 ? menuActionLabel : (isConnectedProvider ? @"Disconnect" : @"Connect");
+    NSString* actionTitle = menuActionLabel.length > 0 ? menuActionLabel : (isConfiguredHarness ? @"Open Setup" : @"Configure");
     NSMenuItem* connectionItem = [[NSMenuItem alloc] initWithTitle:actionTitle action:@selector(performNativeRowAction:) keyEquivalent:@""];
     connectionItem.target = self;
     objc_setAssociatedObject(connectionItem, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -134,6 +134,41 @@
   }
   NSString* ident = [sender respondsToSelector:@selector(identifier)] ? [sender identifier] : nil;
   EmitActionPayload(@{@"type" : NativeString(ident, @"noop")});
+}
+
+- (void)saveChatApiKeyFromField:(NSTextField*)field payload:(NSDictionary*)payload {
+  if (!field || !payload) return;
+  NSMutableDictionary* nextPayload = [payload mutableCopy];
+  NSString* actionType = NativeString(DictionaryValue(nextPayload, @"type"), @"");
+  if ([actionType isEqualToString:@"submit-harness-settings"]) {
+    NSDictionary* existingValues = NativeDictionary(DictionaryValue(nextPayload, @"values"));
+    NSMutableDictionary* values = existingValues ? [existingValues mutableCopy] : [NSMutableDictionary dictionary];
+    values[@"apiKey"] = field.stringValue ?: @"";
+    nextPayload[@"values"] = values;
+    [nextPayload removeObjectForKey:@"apiKey"];
+  } else {
+    nextPayload[@"apiKey"] = field.stringValue ?: @"";
+  }
+  EmitActionPayload(nextPayload);
+}
+
+- (void)saveChatApiKeyFromButton:(NSButton*)sender {
+  id payload = objc_getAssociatedObject(sender, kActionPayloadKey);
+  id field = objc_getAssociatedObject(sender, kChatApiKeyFieldKey);
+  if (![payload isKindOfClass:[NSDictionary class]] || ![field isKindOfClass:[NSTextField class]]) {
+    EmitActionPayload(@{@"type" : @"noop", @"reason" : @"missing-api-key-field"});
+    return;
+  }
+  [self saveChatApiKeyFromField:(NSTextField*)field payload:(NSDictionary*)payload];
+}
+
+- (void)saveChatApiKeyFromTextField:(NSTextField*)sender {
+  id payload = objc_getAssociatedObject(sender, kActionPayloadKey);
+  if (![payload isKindOfClass:[NSDictionary class]]) {
+    EmitActionPayload(@{@"type" : @"noop", @"reason" : @"missing-api-key-payload"});
+    return;
+  }
+  [self saveChatApiKeyFromField:sender payload:(NSDictionary*)payload];
 }
 
 - (void)defaultChatAgentSelectionChanged:(NSPopUpButton*)sender {

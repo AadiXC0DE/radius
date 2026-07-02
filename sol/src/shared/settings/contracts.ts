@@ -1,10 +1,11 @@
 export type {
-  DefaultChatAgent,
-  DefaultInferenceProvider,
   NativeSettingsAction,
   NativeSettingsActionResult,
   NativeSettingsChatAgentSnapshot,
   NativeSettingsChatAgentId,
+  NativeSettingsChatAdvancedSetupSnapshot,
+  NativeSettingsChatSetupLaneSnapshot,
+  NativeSettingsChatSetupStatus,
   NativeSettingsChatAgentLogo,
   NativeSettingsChatPaneSnapshot,
   NativeSettingsError,

@@ -85,17 +85,18 @@ function mergeOptionsWithHostBody<T extends OptionsWithBody>(
     ...(options as T),
     body: {
       ...options?.body,
-      model: host.runtime.model,
-      provider: host.runtime.provider,
-      intelligenceLevel: host.runtime.intelligenceLevel,
-      speed: host.runtime.speed,
+      model: options?.body?.model ?? host.runtime.model,
+      provider: options?.body?.provider ?? host.runtime.provider,
+      credentialSource: options?.body?.credentialSource ?? host.runtime.credentialSource,
+      intelligenceLevel: options?.body?.intelligenceLevel ?? host.runtime.intelligenceLevel,
+      speed: options?.body?.speed ?? host.runtime.speed,
       browserUrl: host.browserUrl ?? options?.body?.browserUrl,
       currentBrowserTab: host.currentBrowserTab ?? options?.body?.currentBrowserTab,
       visibleBrowserTabs: host.visibleBrowserTabs?.length ? host.visibleBrowserTabs : options?.body?.visibleBrowserTabs,
       browserViewContext: host.browserViewContext ?? options?.body?.browserViewContext,
       openBrowserTabs: host.openBrowserTabs.length > 0 ? host.openBrowserTabs : options?.body?.openBrowserTabs,
       surfaceMode: host.surfaceMode ?? options?.body?.surfaceMode,
-      agentExecutionMode: host.runtime.agentExecutionMode,
+      agentExecutionMode: options?.body?.agentExecutionMode ?? host.runtime.agentExecutionMode,
     },
   } as T & { body: NonNullable<SendMessageOptions['body']> }
 }

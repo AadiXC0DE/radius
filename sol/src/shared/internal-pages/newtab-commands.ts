@@ -50,6 +50,7 @@ export type NewtabRecentProject = {
 export interface NewtabStartChatRuntime {
   provider: string
   model: string
+  credentialSource?: string
   intelligenceLevel?: string
   speed?: string
   /**
@@ -177,6 +178,7 @@ function withNewtabHashUrl<T>(
 export function parseNewtabStartChatRuntime(input: {
   provider?: string | null
   model?: string | null
+  credentialSource?: string | null
   intelligenceLevel?: string | null
   speed?: string | null
   permissionMode?: string | null
@@ -185,6 +187,7 @@ export function parseNewtabStartChatRuntime(input: {
   const provider = input.provider?.trim()
   const model = input.model?.trim()
   if (!provider || !model) return null
+  const credentialSource = input.credentialSource?.trim()
   const intelligenceLevel = input.intelligenceLevel?.trim()
   const speed = input.speed?.trim()
   const permissionMode = input.permissionMode?.trim()
@@ -192,6 +195,7 @@ export function parseNewtabStartChatRuntime(input: {
   return {
     provider,
     model,
+    ...(credentialSource ? { credentialSource } : {}),
     ...(intelligenceLevel ? { intelligenceLevel } : {}),
     ...(speed ? { speed } : {}),
     ...(permissionMode === 'auto-approve' || permissionMode === 'ask' || permissionMode === 'default'
@@ -235,6 +239,7 @@ function parseStartChatHashParams(
     const runtime = parseNewtabStartChatRuntime({
       provider: params.get('provider'),
       model: params.get('model'),
+      credentialSource: params.get('credentialSource'),
       intelligenceLevel: params.get('intelligenceLevel'),
       speed: params.get('speed'),
       permissionMode: params.get('permissionMode'),
@@ -372,6 +377,7 @@ export function sendNewtabStartChat(
   if (runtime) {
     hashParams.set('provider', runtime.provider)
     hashParams.set('model', runtime.model)
+    if (runtime.credentialSource) hashParams.set('credentialSource', runtime.credentialSource)
     if (runtime.intelligenceLevel) hashParams.set('intelligenceLevel', runtime.intelligenceLevel)
     if (runtime.speed) hashParams.set('speed', runtime.speed)
     if (runtime.permissionMode) {
