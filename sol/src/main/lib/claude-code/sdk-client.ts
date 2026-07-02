@@ -1,6 +1,7 @@
 import {
   query,
   type Options,
+  type PermissionMode,
   type Query,
   type SDKMessage,
   type SDKUserMessage,
@@ -128,6 +129,29 @@ export class ClaudeCodeSdkClient {
     } catch {
       // Interrupt is best-effort; close() still tears the session down.
     }
+  }
+
+  /** Switch the model on the live session; applies from the next turn. */
+  async setModel(model: string): Promise<void> {
+    if (this.closed) return
+    await this.query?.setModel(model)
+  }
+
+  /** Toggle plan/default permission handling on the live session. */
+  async setPermissionMode(mode: PermissionMode): Promise<void> {
+    if (this.closed) return
+    await this.query?.setPermissionMode(mode)
+  }
+
+  /** Merge flag-layer settings (fastMode, effortLevel, ...) on the live session. */
+  async applyFlagSettings(settings: Record<string, unknown>): Promise<void> {
+    if (this.closed) return
+    await this.query?.applyFlagSettings(settings as never)
+  }
+
+  /** True once close() ended the input stream (the pump is draining or done). */
+  isClosed(): boolean {
+    return this.closed
   }
 
   close(): void {

@@ -4060,6 +4060,9 @@ async function runAppQuitCleanup(): Promise<void> {
     closeAllProjectGitChangeWatches(),
     // Detach the browser harness's CDP sessions; Electron tears down the pages.
     browserSessions.disposeAll('quit'),
+    // Persistent Claude Code SDK sessions (and their background tasks) die with the app.
+    import('@main/lib/claude-code/session-manager.ts')
+      .then(({ closeAllClaudeCodeSessions }) => closeAllClaudeCodeSessions()),
   ]).then((results) => {
     for (const result of results) {
       if (result.status === 'rejected') {

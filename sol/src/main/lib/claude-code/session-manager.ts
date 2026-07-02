@@ -1,0 +1,1031 @@
+import { randomUUID } from 'node:crypto'
+import { basename } from 'node:path'
+
+import type {
+  AgentPermissionDecisionOption,
+  AgentPermissionRequest,
+} from '@inspector/chat-core'
+import type {
+  ChatAttachment,
+  ChatMessagePart,
+  MentionContextDescriptor,
+} from '@inspector/contracts'
+import type {
+  BrowserShellChatEndPayload,
+  BrowserShellChatStartRequest,
+} from '@shared/chat/contracts'
+import type {
+  SolAgentHostBrowserHarnessContext,
+  SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostImage,
+} from '@shared/agent-runtime/agent-host-contracts'
+import type { PermissionMode, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import { claudeCodeSdkModelFromRuntimeModel } from '@shared/claude-code/claude-code-runtime'
+import { normalizeChatAttachmentForProvider } from '@main/lib/chat/image-normalization.ts'
+import {
+  awaitPermissionDecision,
+  cancelPermissionsForRequest,
+  type PermissionDecisionId,
+} from '@main/lib/agent-runtime/permission-router'
+import type {
+  RuntimeAgentCanonicalEventInput,
+  RuntimeAgentTurnSink,
+} from '@main/lib/agent-runtime/extensions/types.ts'
+import { ClaudeCodeCanonicalEventNormalizer } from './claude-code-canonical-events.ts'
+import { createClaudeCodeRuntimeConfiguration } from './runtime-extension.ts'
+import { getClaudeCodeSessionStore } from './session-map.ts'
+import {
+  ClaudeCodeSdkClient,
+  type ClaudeCodeSdkClientOptions,
+  type ClaudeCodeUserInputImage,
+} from './sdk-client.ts'
+import {
+  CLAUDE_CODE_BROWSER_MCP_SERVER,
+  createClaudeCodeBrowserMcpServer,
+  createClaudeCodeBrowserToolDefinitions,
+} from './dynamic-tools.ts'
+import { resolveClaudeCodeNativeConfigForRequest } from './native-config.ts'
+
+interface StartTurnOptions {
+  requestId: string
+  chatId: string
+  cwd: string
+  request: BrowserShellChatStartRequest
+  runId?: string
+  sink: RuntimeAgentTurnSink
+  browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+}
+
+/** One Sol chat turn attached to (or queued on) a persistent SDK session. */
+interface AttachedTurn {
+  requestId: string
+  runId: string
+  /** SDK model id stamped on sink emissions for this turn. */
+  modelId: string
+  sink: RuntimeAgentTurnSink
+  autoApprove: boolean
+  origin: 'human' | 'agent'
+  aborted: boolean
+  finished: boolean
+  /** Turn input held until attach for turns queued behind a running one. */
+  pendingInput?: ClaudeCodeTurnInput
+  resolve: () => void
+}
+
+interface TaskRegistryEntry {
+  taskId: string
+  status: 'running' | 'completed' | 'failed' | 'stopped'
+  description: string
+}
+
+interface ClaudeCodeSession {
+  conversationId: string
+  /** Options that cannot change on a live SDK process; mismatch ⇒ restart. */
+  fingerprint: string
+  client: ClaudeCodeSdkClientLike
+  normalizer: ClaudeCodeCanonicalEventNormalizer
+  pump: Promise<void>
+  currentTurn: AttachedTurn | null
+  pendingTurns: AttachedTurn[]
+  /** Last-applied runtime knobs, diffed before live setModel/applyFlagSettings. */
+  applied: { sdkModel: string; planMode: boolean; fastMode: boolean; effort: string | undefined }
+  /** Mutable per-turn browser context read by MCP tool executors at call time. */
+  harnessContext: { current: SolAgentHostBrowserHarnessContext; planMode: boolean }
+  /** Template request for agent-initiated turns (background-task follow-ups). */
+  lastStartRequest: BrowserShellChatStartRequest
+  backgroundTasks: Map<string, TaskRegistryEntry>
+  idleTimer: NodeJS.Timeout | null
+  abortWatchdog: NodeJS.Timeout | null
+  closed: boolean
+}
+
+/**
+ * The visible home a background-task follow-up streams into when it arrives
+ * with no attached turn (minted by ChatTurnService.startAgentInitiatedTurn).
+ */
+export interface ClaudeCodeAgentTurnHandle {
+  requestId: string
+  runId: string
+  sink: RuntimeAgentTurnSink
+}
+
+/** The slice of the SDK client the manager drives (fakeable in tests). */
+export interface ClaudeCodeSdkClientLike {
+  start(): AsyncIterable<SDKMessage>
+  sendUserMessage(text: string, images?: readonly ClaudeCodeUserInputImage[]): void
+  interrupt(): Promise<void>
+  setModel(model: string): Promise<void>
+  setPermissionMode(mode: PermissionMode): Promise<void>
+  applyFlagSettings(settings: Record<string, unknown>): Promise<void>
+  close(): void
+}
+
+/** Test seams; production uses the defaults. */
+export interface ClaudeCodeSessionManagerHooks {
+  createClient?: (options: ClaudeCodeSdkClientOptions) => ClaudeCodeSdkClientLike
+  resolveNativeConfig?: typeof resolveClaudeCodeNativeConfigForRequest
+  sessionStore?: () => Pick<
+    ReturnType<typeof getClaudeCodeSessionStore>,
+    'getClaudeSessionId' | 'setClaudeSessionId'
+  >
+  startAgentTurn?: (args: {
+    conversationId: string
+    modelId: string
+    baseRequest: BrowserShellChatStartRequest
+    reason: 'task-notification' | 'auto-continuation'
+  }) => Promise<ClaudeCodeAgentTurnHandle | null> | ClaudeCodeAgentTurnHandle | null
+  idleReapMs?: number
+  abortWatchdogMs?: number
+}
+
+const IDLE_SESSION_REAP_MS = 10 * 60 * 1000
+const ABORT_WATCHDOG_MS = 10 * 1000
+
+const CLAUDE_CODE_PERMISSION_DECISIONS: AgentPermissionDecisionOption[] = [
+  { id: 'allow_once', label: 'Allow once' },
+  { id: 'allow_always', label: 'Always allow' },
+  { id: 'deny', label: 'Deny' },
+]
+
+function emitCanonicalEvents(
+  sink: RuntimeAgentTurnSink,
+  events: RuntimeAgentCanonicalEventInput[],
+  modelId: string,
+): void {
+  if (events.length === 0) return
+  sink.emitCanonicalEvents?.(events, modelId)
+}
+
+type BrowserHarnessViewContext = NonNullable<SolAgentHostBrowserHarnessContext['browserViewContext']>
+
+function normalizeBrowserViewContext(value: unknown): BrowserHarnessViewContext | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as Partial<BrowserHarnessViewContext>
+  if (typeof record.id !== 'string' || typeof record.slotId !== 'string') return undefined
+  return {
+    id: record.id,
+    slotId: record.slotId,
+    ...(typeof record.focusedBrowserTabId === 'number' || record.focusedBrowserTabId === null
+      ? { focusedBrowserTabId: record.focusedBrowserTabId }
+      : {}),
+    ...(Array.isArray(record.visibleBrowserTabIds)
+      ? { visibleBrowserTabIds: record.visibleBrowserTabIds.filter((id): id is number => typeof id === 'number') }
+      : { visibleBrowserTabIds: [] }),
+  }
+}
+
+function toBrowserHarnessContext(
+  request: BrowserShellChatStartRequest,
+  controlLease?: SolAgentHostBrowserHarnessControlLease,
+): SolAgentHostBrowserHarnessContext {
+  const chatRequest = request.request
+  return {
+    identity: request.context.identity,
+    surfaceMode: chatRequest.surfaceMode ?? request.context.surfaceMode,
+    currentBrowserTab: chatRequest.currentBrowserTab ?? request.context.currentBrowserTab,
+    visibleBrowserTabs: chatRequest.visibleBrowserTabs?.length
+      ? chatRequest.visibleBrowserTabs
+      : request.context.visibleBrowserTabs,
+    browserViewContext: normalizeBrowserViewContext(
+      chatRequest.browserViewContext ?? request.context.browserViewContext,
+    ),
+    openBrowserTabs: chatRequest.openBrowserTabs?.length
+      ? chatRequest.openBrowserTabs
+      : request.context.openBrowserTabs,
+    attachedPages: chatRequest.attachedPages?.length
+      ? chatRequest.attachedPages
+      : request.context.attachedPages,
+    browserUrl: chatRequest.browserUrl ?? request.context.browserUrl,
+    ...(controlLease ? { controlLease } : {}),
+  }
+}
+
+function textFromParts(parts: unknown): string {
+  if (!Array.isArray(parts)) return ''
+  return parts
+    .filter(
+      (part): part is Extract<ChatMessagePart, { type: 'text'; text: string }> =>
+        Boolean(part) &&
+        typeof part === 'object' &&
+        (part as { type?: unknown }).type === 'text' &&
+        typeof (part as { text?: unknown }).text === 'string',
+    )
+    .map((part) => part.text)
+    .join('\n')
+}
+
+function extractCurrentUserText(request: BrowserShellChatStartRequest): string {
+  const messages = request.request.messages ?? []
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]
+    if (message.role !== 'user') continue
+    const text = textFromParts(message.parts).trim()
+    if (text) return text
+  }
+  return ''
+}
+
+function collectCurrentTurnAttachments(request: BrowserShellChatStartRequest): ChatAttachment[] {
+  const requestWithAttachments = request.request as {
+    attachments?: unknown
+    imageAttachments?: unknown
+  }
+  const attachments = Array.isArray(requestWithAttachments.attachments)
+    ? requestWithAttachments.attachments.filter((attachment): attachment is ChatAttachment =>
+      Boolean(attachment) &&
+      typeof attachment === 'object' &&
+      typeof (attachment as ChatAttachment).originalName === 'string',
+    )
+    : []
+  const imageAttachments = Array.isArray(requestWithAttachments.imageAttachments)
+    ? requestWithAttachments.imageAttachments.filter((attachment): attachment is ChatAttachment =>
+      Boolean(attachment) &&
+      typeof attachment === 'object' &&
+      typeof (attachment as ChatAttachment).originalName === 'string',
+    )
+    : []
+
+  const seen = new Set<string>()
+  const result: ChatAttachment[] = []
+  for (const attachment of [...attachments, ...imageAttachments]) {
+    const key = attachment.id
+      ?? attachment.materializedPath
+      ?? attachment.absolutePath
+      ?? `${attachment.originalName}:${attachment.size ?? ''}:${attachment.createdAt ?? ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(attachment)
+  }
+  return result
+}
+
+function attachmentPath(attachment: ChatAttachment): string | null {
+  const candidate = attachment.materializedPath ?? attachment.absolutePath
+  return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : null
+}
+
+function mentionPathsFromContexts(
+  mentionContexts: readonly MentionContextDescriptor[] | undefined,
+): string[] {
+  const paths: string[] = []
+  for (const mention of mentionContexts ?? []) {
+    const path = typeof mention.path === 'string' && mention.path.trim() ? mention.path.trim() : null
+    if (path) paths.push(path)
+  }
+  return paths
+}
+
+function imageFromDataUrl(dataUrl: string): ClaudeCodeUserInputImage | null {
+  const match = /^data:([^;]+);base64,(.*)$/i.exec(dataUrl)
+  if (!match) return null
+  return { mimeType: match[1] ?? 'image/png', data: match[2] ?? '' }
+}
+
+interface ClaudeCodeTurnInput {
+  text: string
+  images: ClaudeCodeUserInputImage[]
+}
+
+/**
+ * Build the initial Claude Code turn: current user text plus image blocks, with
+ * file mentions and non-image attachments appended as reference paths the model
+ * can open with its Read tool.
+ */
+async function buildClaudeCodeTurnInput(
+  request: BrowserShellChatStartRequest,
+): Promise<ClaudeCodeTurnInput> {
+  const images: ClaudeCodeUserInputImage[] = []
+  const referencePaths = new Set<string>(mentionPathsFromContexts(request.request.mentionContexts))
+
+  for (const attachment of collectCurrentTurnAttachments(request)) {
+    const normalized = await normalizeChatAttachmentForProvider(attachment)
+    if (normalized?.image) {
+      const image = imageFromDataUrl(normalized.image.dataUrl)
+      if (image) images.push(image)
+      continue
+    }
+    const path = attachmentPath(attachment)
+    if (path) referencePaths.add(path)
+  }
+
+  const parts = [extractCurrentUserText(request)]
+  if (referencePaths.size > 0) {
+    parts.push('', 'Referenced files:')
+    for (const path of referencePaths) parts.push(`- ${path} (${basename(path)})`)
+  }
+
+  return { text: parts.join('\n').trim(), images }
+}
+
+function permissionSummary(toolName: string, input: Record<string, unknown>, title?: string): string {
+  if (title?.trim()) return title.trim()
+  if (toolName === 'Bash') {
+    const command = typeof input.command === 'string' && input.command.trim() ? input.command.trim() : 'command'
+    return `Run ${command}`
+  }
+  if (toolName === 'Edit' || toolName === 'Write' || toolName === 'NotebookEdit') {
+    const path = typeof input.file_path === 'string' ? input.file_path : undefined
+    return path ? `Edit ${path}` : 'Edit files'
+  }
+  return `Allow ${toolName}`
+}
+
+async function requestSolPermission(args: {
+  toolName: string
+  input: Record<string, unknown>
+  title?: string
+  requestId: string
+  runId: string
+  modelId: string
+  sink: RuntimeAgentTurnSink
+  normalizer: ClaudeCodeCanonicalEventNormalizer
+  /** The SDK's real `tool_use.id` for this call, so the permission prompt, the
+   * approval resolution, and the tool lifecycle all key off one item. */
+  toolUseId: string
+}): Promise<PermissionDecisionId> {
+  // The permissionId only correlates the user's reply via awaitPermissionDecision;
+  // the item key (toolId) must be the real tool_use.id so the prompt resolves in
+  // place instead of spawning a separate "Running" row.
+  const permissionId = `claude-${randomUUID()}`
+  const summary = permissionSummary(args.toolName, args.input, args.title)
+  const request: AgentPermissionRequest = {
+    permissionId,
+    requestId: args.requestId,
+    provider: 'claude-code',
+    summary,
+    details: {
+      command: typeof args.input.command === 'string' ? args.input.command : undefined,
+      files: typeof args.input.file_path === 'string' ? [args.input.file_path] : undefined,
+    },
+    decisions: CLAUDE_CODE_PERMISSION_DECISIONS,
+  }
+  emitCanonicalEvents(args.sink, [args.normalizer.permissionRequested({
+    toolName: args.toolName,
+    input: args.input,
+    request,
+    toolId: args.toolUseId,
+  })], args.modelId)
+
+  const result = await awaitPermissionDecision({
+    requestId: args.requestId,
+    permissionId,
+    decisions: CLAUDE_CODE_PERMISSION_DECISIONS,
+  })
+  return result.decision
+}
+
+function claudeSessionIdFromMessage(message: SDKMessage): string | undefined {
+  const sessionId = (message as { session_id?: unknown }).session_id
+  return typeof sessionId === 'string' && sessionId.trim() ? sessionId : undefined
+}
+
+function taskFieldsFromMessage(message: SDKMessage): {
+  subtype?: string
+  taskId?: string
+  status?: string
+  description?: string
+  skipTranscript?: boolean
+} | null {
+  const evt = message as {
+    type?: string
+    subtype?: string
+    task_id?: unknown
+    status?: unknown
+    description?: unknown
+    skip_transcript?: unknown
+    patch?: { status?: unknown }
+  }
+  if (evt.type !== 'system' || typeof evt.subtype !== 'string' || !evt.subtype.startsWith('task_')) return null
+  return {
+    subtype: evt.subtype,
+    taskId: typeof evt.task_id === 'string' ? evt.task_id : undefined,
+    status: typeof evt.status === 'string'
+      ? evt.status
+      : typeof evt.patch?.status === 'string' ? evt.patch.status : undefined,
+    description: typeof evt.description === 'string' ? evt.description : undefined,
+    skipTranscript: evt.skip_transcript === true,
+  }
+}
+
+/**
+ * True when a message arriving with no attached Sol turn should open an
+ * agent-initiated turn: the SDK's synthetic follow-up after a background task
+ * finishes (assistant/stream/user traffic and the task_notification itself).
+ * Task progress/bookkeeping without a turn only updates the registry.
+ */
+function messageStartsAgentTurn(message: SDKMessage): boolean {
+  const type = (message as { type?: string }).type
+  if (type === 'assistant' || type === 'stream_event' || type === 'user') return true
+  const task = taskFieldsFromMessage(message)
+  return task?.subtype === 'task_notification' && !task.skipTranscript
+}
+
+/**
+ * Owns one persistent Claude Agent SDK session per conversation. Sol turns
+ * attach a sink to the session; the pump routes normalized events to the
+ * attached turn and detaches it on each SDK `result`. Background tasks
+ * (run_in_background Bash, background subagents, Monitor watches) keep the
+ * session alive past turn end; their follow-up turns re-enter the conversation
+ * via the agent-initiated turn hook. Mirrors the ownership model of Pi's
+ * persistent agent host.
+ */
+export class ClaudeCodeSessionManager {
+  private readonly sessions = new Map<string, ClaudeCodeSession>()
+
+  constructor(private readonly hooks: ClaudeCodeSessionManagerHooks = {}) {}
+
+  private store(): Pick<ReturnType<typeof getClaudeCodeSessionStore>, 'getClaudeSessionId' | 'setClaudeSessionId'> {
+    return this.hooks.sessionStore ? this.hooks.sessionStore() : getClaudeCodeSessionStore()
+  }
+
+  async startTurn(opts: StartTurnOptions): Promise<void> {
+    const { requestId, cwd, request, sink } = opts
+    const runId = opts.runId ?? `claude-run-${randomUUID()}`
+
+    const resolveNativeConfig = this.hooks.resolveNativeConfig ?? resolveClaudeCodeNativeConfigForRequest
+    const nativeConfig = await resolveNativeConfig(request, { cwd })
+    if (!nativeConfig.connected) {
+      const message = 'Claude Code is not connected. Run claude login or add an Anthropic API key in Settings > Agents.'
+      sink.authFallback(message)
+      sink.end({ ok: false, reason: 'error', message })
+      return
+    }
+
+    const modelId = claudeCodeSdkModelFromRuntimeModel(request.context.runtime.model) ?? 'claude-opus-4-8'
+    const planMode = request.context.runtime.chatMode === 'plan'
+    const autoApprove = request.context.runtime.permissionMode === 'auto-approve'
+    const configuration = createClaudeCodeRuntimeConfiguration({ request, cwd })
+
+    const input = await buildClaudeCodeTurnInput(request)
+    if (!input.text && input.images.length === 0) {
+      sink.end({ ok: false, reason: 'error', message: 'Cannot start an empty Claude Code turn.' })
+      return
+    }
+
+    let session: ClaudeCodeSession
+    let restarted = false
+    try {
+      const ensured = await this.ensureSession({
+        conversationId: request.conversationId,
+        cwd,
+        env: nativeConfig.env,
+        options: configuration.options,
+        modelId,
+        planMode,
+        request,
+      })
+      session = ensured.session
+      restarted = ensured.restarted
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (/ENOENT|not found/i.test(message)) {
+        sink.authFallback('Bundled Claude Code CLI binary was not found. Reinstall or repair Sol.')
+      }
+      sink.end({ ok: false, reason: 'error', message })
+      return
+    }
+
+    // Refresh the per-turn mutable context the session's tool closures read.
+    session.harnessContext.current = toBrowserHarnessContext(request, opts.browserHarnessControlLease)
+    session.harnessContext.planMode = planMode
+    session.lastStartRequest = request
+    this.clearIdleTimer(session)
+
+    const done = new Promise<void>((resolve) => {
+      const turn: AttachedTurn = {
+        requestId,
+        runId,
+        modelId,
+        sink,
+        autoApprove,
+        origin: 'human',
+        aborted: false,
+        finished: false,
+        pendingInput: input,
+        resolve,
+      }
+      const current = session.currentTurn
+      if (current && current.origin === 'agent') {
+        // A background follow-up is streaming; the user's message wins the slot.
+        // Its SDK turn keeps running and the fresh user message steers it.
+        this.finishTurn(session, current, { ok: true })
+      }
+      if (session.currentTurn) {
+        session.pendingTurns.push(turn)
+        return
+      }
+      this.attachTurn(session, turn)
+      if (restarted) {
+        emitCanonicalEvents(sink, [session.normalizer.systemNotice(
+          'Restarted the Claude Code session for a new working directory.',
+          { __adapter: 'claude-code', reason: 'session-restart' },
+        )], modelId)
+      }
+    })
+    await done
+  }
+
+  interruptTurn(requestId: string): void {
+    const session = this.findSessionByRequestId(requestId)
+    if (!session) return
+    cancelPermissionsForRequest(requestId)
+
+    const pendingIndex = session.pendingTurns.findIndex((turn) => turn.requestId === requestId)
+    if (pendingIndex >= 0) {
+      const [pending] = session.pendingTurns.splice(pendingIndex, 1)
+      pending.aborted = true
+      this.finishTurn(session, pending, { ok: false, reason: 'aborted' })
+      return
+    }
+
+    const turn = session.currentTurn
+    if (!turn || turn.requestId !== requestId) return
+    turn.aborted = true
+    // Interrupt only: the session and its background tasks survive a Stop.
+    void session.client.interrupt()
+    this.armAbortWatchdog(session, turn)
+  }
+
+  steerTurn(requestId: string, message: string, images?: SolAgentHostImage[]): void {
+    const session = this.findSessionByRequestId(requestId)
+    if (!session) return
+    const inputImages: ClaudeCodeUserInputImage[] = (images ?? [])
+      .filter((image): image is SolAgentHostImage => Boolean(image?.data && image.mimeType))
+      .map((image) => ({ mimeType: image.mimeType, data: image.data }))
+    session.client.sendUserMessage(message, inputImages)
+  }
+
+  /** Hard-stop one conversation's session (deletion, watchdog, restart). */
+  async stopSession(conversationId: string, reason: string): Promise<void> {
+    const session = this.sessions.get(conversationId)
+    if (!session) return
+    this.sessions.delete(conversationId)
+    session.closed = true
+    this.clearIdleTimer(session)
+    this.clearAbortWatchdog(session)
+    const running = this.runningTaskCount(session)
+    if (running > 0) {
+      console.warn(`[claude-code] stopping session for ${conversationId} (${reason}) with ${running} background task(s) still running`)
+    }
+    const turn = session.currentTurn
+    if (turn) this.finishTurn(session, turn, { ok: false, reason: 'aborted' })
+    for (const pending of session.pendingTurns.splice(0)) {
+      this.finishTurn(session, pending, { ok: false, reason: 'aborted' })
+    }
+    session.client.close()
+    await session.pump.catch(() => {})
+  }
+
+  async closeAll(): Promise<void> {
+    await Promise.allSettled(
+      [...this.sessions.keys()].map((conversationId) => this.stopSession(conversationId, 'app-quit')),
+    )
+  }
+
+  private findSessionByRequestId(requestId: string): ClaudeCodeSession | undefined {
+    for (const session of this.sessions.values()) {
+      if (session.currentTurn?.requestId === requestId) return session
+      if (session.pendingTurns.some((turn) => turn.requestId === requestId)) return session
+    }
+    return undefined
+  }
+
+  private sessionFingerprint(cwd: string, options: { additionalDirectories?: string[] }, env: NodeJS.ProcessEnv | undefined): string {
+    const roots = [...(options.additionalDirectories ?? [])].sort().join('|')
+    return `${cwd} ${roots} ${JSON.stringify(env ?? {})}`
+  }
+
+  private async ensureSession(args: {
+    conversationId: string
+    cwd: string
+    env: NodeJS.ProcessEnv | undefined
+    options: import('@anthropic-ai/claude-agent-sdk').Options
+    modelId: string
+    planMode: boolean
+    request: BrowserShellChatStartRequest
+  }): Promise<{ session: ClaudeCodeSession; restarted: boolean }> {
+    const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env)
+    const existing = this.sessions.get(args.conversationId)
+    if (existing && !existing.closed) {
+      if (existing.fingerprint === fingerprint) {
+        await this.applyRuntimeKnobs(existing, args)
+        return { session: existing, restarted: false }
+      }
+      await this.stopSession(args.conversationId, 'fingerprint-changed')
+      const session = await this.createSession(args, fingerprint)
+      return { session, restarted: true }
+    }
+    const session = await this.createSession(args, fingerprint)
+    return { session, restarted: false }
+  }
+
+  /**
+   * Diff live-tunable knobs against the last-applied set. All of these take
+   * effect on the next SDK turn, which is exactly the turn being attached.
+   * A failed apply (dead subprocess) restarts the session with fresh options.
+   */
+  private async applyRuntimeKnobs(session: ClaudeCodeSession, args: {
+    conversationId: string
+    cwd: string
+    env: NodeJS.ProcessEnv | undefined
+    options: import('@anthropic-ai/claude-agent-sdk').Options
+    modelId: string
+    planMode: boolean
+    request: BrowserShellChatStartRequest
+  }): Promise<void> {
+    const fastMode = (args.options.settings as { fastMode?: boolean } | undefined)?.fastMode === true
+    const effort = typeof args.options.effort === 'string' ? args.options.effort : undefined
+    try {
+      if (session.applied.sdkModel !== args.modelId) {
+        await session.client.setModel(args.modelId)
+        session.applied.sdkModel = args.modelId
+      }
+      if (session.applied.planMode !== args.planMode) {
+        const mode: PermissionMode = args.planMode ? 'plan' : 'default'
+        await session.client.setPermissionMode(mode)
+        session.applied.planMode = args.planMode
+      }
+      if (session.applied.fastMode !== fastMode || session.applied.effort !== effort) {
+        await session.client.applyFlagSettings({
+          fastMode,
+          ...(session.applied.effort !== effort ? { effortLevel: effort ?? null } : {}),
+        })
+        session.applied.fastMode = fastMode
+        session.applied.effort = effort
+      }
+    } catch (error) {
+      console.warn('[claude-code] live knob update failed; restarting session', error)
+      await this.stopSession(args.conversationId, 'knob-update-failed')
+      const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env)
+      await this.createSession(args, fingerprint)
+    }
+  }
+
+  private async createSession(args: {
+    conversationId: string
+    cwd: string
+    env: NodeJS.ProcessEnv | undefined
+    options: import('@anthropic-ai/claude-agent-sdk').Options
+    modelId: string
+    planMode: boolean
+    request: BrowserShellChatStartRequest
+  }, fingerprint: string): Promise<ClaudeCodeSession> {
+    const existingSessionId = this.store().getClaudeSessionId(args.conversationId)
+
+    const harnessContext = {
+      current: toBrowserHarnessContext(args.request),
+      planMode: args.planMode,
+    }
+    const toolDefinitions = createClaudeCodeBrowserToolDefinitions(() => harnessContext.current)
+    const browserMcpServer = await createClaudeCodeBrowserMcpServer({
+      definitions: toolDefinitions,
+      getPlanMode: () => harnessContext.planMode,
+    })
+    const browserToolNames = new Set(
+      toolDefinitions.map((definition) => `mcp__${CLAUDE_CODE_BROWSER_MCP_SERVER}__${definition.name}`),
+    )
+
+    // `session` is assigned below; the closures read it at call time so
+    // permissions and tool context always track the currently attached turn.
+    let session: ClaudeCodeSession | undefined
+
+    const canUseTool = async (
+      toolName: string,
+      input: Record<string, unknown>,
+      options: { title?: string; toolUseID: string },
+    ): Promise<{ behavior: 'allow'; updatedInput: Record<string, unknown> } | { behavior: 'deny'; message: string }> => {
+      const turn = session?.currentTurn ?? null
+      if (browserToolNames.has(toolName) || turn?.autoApprove) {
+        return { behavior: 'allow', updatedInput: input }
+      }
+      if (!turn || !session) {
+        // A background task asked for permission after its turn ended; there is
+        // no live prompt surface, so deny rather than hang the task.
+        return { behavior: 'deny', message: 'The user is not available to approve this background action.' }
+      }
+      const decision = await requestSolPermission({
+        toolName,
+        input,
+        title: options.title,
+        requestId: turn.requestId,
+        runId: turn.runId,
+        modelId: turn.modelId,
+        sink: turn.sink,
+        normalizer: session.normalizer,
+        toolUseId: options.toolUseID,
+      })
+      if (decision === 'deny') {
+        return { behavior: 'deny', message: 'The user denied this action.' }
+      }
+      return { behavior: 'allow', updatedInput: input }
+    }
+
+    const permissionMode: PermissionMode = args.planMode ? 'plan' : 'default'
+    const createClient = this.hooks.createClient
+      ?? ((options: ClaudeCodeSdkClientOptions) => new ClaudeCodeSdkClient(options))
+    const client = createClient({
+      cwd: args.cwd,
+      env: args.env,
+      sdkOptions: {
+        ...args.options,
+        model: args.modelId,
+        permissionMode,
+        // Emit fine-grained stream_event messages so assistant text and reasoning
+        // render token-by-token instead of one completed block at a time.
+        includePartialMessages: true,
+        mcpServers: { [CLAUDE_CODE_BROWSER_MCP_SERVER]: browserMcpServer },
+        canUseTool: canUseTool as never,
+        ...(existingSessionId ? { resume: existingSessionId } : {}),
+      },
+    })
+
+    const fastMode = (args.options.settings as { fastMode?: boolean } | undefined)?.fastMode === true
+    const created: ClaudeCodeSession = {
+      conversationId: args.conversationId,
+      fingerprint,
+      client,
+      normalizer: new ClaudeCodeCanonicalEventNormalizer(`claude-run-${randomUUID()}`, true),
+      pump: Promise.resolve(),
+      currentTurn: null,
+      pendingTurns: [],
+      applied: {
+        sdkModel: args.modelId,
+        planMode: args.planMode,
+        fastMode,
+        effort: typeof args.options.effort === 'string' ? args.options.effort : undefined,
+      },
+      harnessContext,
+      lastStartRequest: args.request,
+      backgroundTasks: new Map(),
+      idleTimer: null,
+      abortWatchdog: null,
+      closed: false,
+    }
+    session = created
+    this.sessions.set(args.conversationId, created)
+    created.pump = this.runPump(created)
+    return created
+  }
+
+  private attachTurn(session: ClaudeCodeSession, turn: AttachedTurn): void {
+    session.currentTurn = turn
+    session.normalizer.setRunId(turn.runId)
+    const input = turn.pendingInput
+    turn.pendingInput = undefined
+    if (input) session.client.sendUserMessage(input.text, input.images)
+  }
+
+  private finishTurn(session: ClaudeCodeSession, turn: AttachedTurn, payload: BrowserShellChatEndPayload): void {
+    if (turn.finished) return
+    turn.finished = true
+    if (session.currentTurn === turn) session.currentTurn = null
+    try {
+      turn.sink.end(payload)
+    } finally {
+      turn.resolve()
+    }
+  }
+
+  private async runPump(session: ClaudeCodeSession): Promise<void> {
+    try {
+      for await (const message of session.client.start()) {
+        await this.handleMessage(session, message)
+      }
+    } catch (error) {
+      if (!session.closed) {
+        const messageText = error instanceof Error ? error.message : String(error)
+        const turn = session.currentTurn
+        if (turn) {
+          if (/ENOENT|not found/i.test(messageText)) {
+            turn.sink.authFallback('Bundled Claude Code CLI binary was not found. Reinstall or repair Sol.')
+          }
+          if (!turn.aborted) {
+            emitCanonicalEvents(turn.sink, [session.normalizer.turnErrorFromMessage(messageText)], turn.modelId)
+          }
+          this.finishTurn(session, turn, {
+            ok: false,
+            reason: turn.aborted ? 'aborted' : 'error',
+            message: turn.aborted ? undefined : messageText,
+          })
+        }
+        for (const pending of session.pendingTurns.splice(0)) {
+          this.finishTurn(session, pending, { ok: false, reason: 'error', message: messageText })
+        }
+        const running = this.runningTaskCount(session)
+        if (running > 0) {
+          console.warn(`[claude-code] session for ${session.conversationId} died with ${running} background task(s) running:`, messageText)
+        }
+      }
+    } finally {
+      this.disposeSession(session)
+    }
+  }
+
+  private async handleMessage(session: ClaudeCodeSession, message: SDKMessage): Promise<void> {
+    const claudeSessionId = claudeSessionIdFromMessage(message)
+    if (claudeSessionId) {
+      this.store().setClaudeSessionId(session.conversationId, claudeSessionId)
+    }
+
+    this.updateTaskRegistry(session, message)
+
+    if (!session.currentTurn && !session.closed && messageStartsAgentTurn(message)) {
+      await this.beginAgentInitiatedTurn(session)
+    }
+
+    // Normalize exactly once per message (the normalizer carries cross-turn tool
+    // state); emit only when a turn is attached to receive the events.
+    const events = session.normalizer.normalize(message)
+    const turn = session.currentTurn
+    if (turn && events.length > 0) {
+      emitCanonicalEvents(turn.sink, events, turn.modelId)
+    }
+
+    if ((message as { type?: string }).type === 'result') {
+      this.handleResult(session, message)
+    }
+  }
+
+  private handleResult(session: ClaudeCodeSession, message: SDKMessage): void {
+    this.clearAbortWatchdog(session)
+    const turn = session.currentTurn
+    if (turn) {
+      const isError = (message as { is_error?: boolean }).is_error === true
+      this.finishTurn(session, turn, {
+        ok: !isError,
+        ...(isError ? { reason: turn.aborted ? 'aborted' : 'error' } : {}),
+      })
+    }
+    const next = session.pendingTurns.shift()
+    if (next) {
+      this.attachTurn(session, next)
+      return
+    }
+    this.armIdleReaper(session)
+  }
+
+  /**
+   * A background-task follow-up arrived with no attached turn: ask the chat
+   * turn service for an agent-initiated turn and attach its sink. Failure to
+   * mint one (service unavailable) drops the follow-up from the live UI; the
+   * SDK transcript still holds it for the next resume.
+   */
+  private async beginAgentInitiatedTurn(session: ClaudeCodeSession): Promise<void> {
+    let handle: ClaudeCodeAgentTurnHandle | null = null
+    try {
+      if (this.hooks.startAgentTurn) {
+        handle = await this.hooks.startAgentTurn({
+          conversationId: session.conversationId,
+          modelId: session.applied.sdkModel,
+          baseRequest: session.lastStartRequest,
+          reason: 'task-notification',
+        })
+      } else {
+        // Dynamic import: chat-turn-service statically loads the extension layer,
+        // which dynamically loads this module — a static import would cycle.
+        const { chatTurnService } = await import('@main/lib/chat/chat-turn-service.ts')
+        handle = chatTurnService.startAgentInitiatedTurn({
+          conversationId: session.conversationId,
+          source: 'claude-code',
+          modelId: session.applied.sdkModel,
+          baseRequest: session.lastStartRequest,
+          reason: 'task-notification',
+        })
+      }
+    } catch (error) {
+      console.warn('[claude-code] failed to start agent-initiated turn:', error)
+    }
+    if (!handle) {
+      console.warn(`[claude-code] dropping background follow-up for ${session.conversationId}: no agent-initiated turn available`)
+      return
+    }
+    const turn: AttachedTurn = {
+      requestId: handle.requestId,
+      runId: handle.runId,
+      modelId: session.applied.sdkModel,
+      sink: handle.sink,
+      autoApprove: false,
+      origin: 'agent',
+      aborted: false,
+      finished: false,
+      resolve: () => {},
+    }
+    this.attachTurn(session, turn)
+  }
+
+  private updateTaskRegistry(session: ClaudeCodeSession, message: SDKMessage): void {
+    const task = taskFieldsFromMessage(message)
+    if (!task?.taskId) return
+    if (task.subtype === 'task_started') {
+      session.backgroundTasks.set(task.taskId, {
+        taskId: task.taskId,
+        status: 'running',
+        description: task.description ?? 'background task',
+      })
+      return
+    }
+    const entry = session.backgroundTasks.get(task.taskId)
+    if (!entry) return
+    if (task.subtype === 'task_notification') {
+      entry.status = task.status === 'failed' ? 'failed' : task.status === 'stopped' ? 'stopped' : 'completed'
+      return
+    }
+    if (task.subtype === 'task_updated') {
+      if (task.status === 'completed' || task.status === 'failed') entry.status = task.status
+      if (task.status === 'killed') entry.status = 'stopped'
+      if (task.description) entry.description = task.description
+    }
+  }
+
+  private runningTaskCount(session: ClaudeCodeSession): number {
+    let count = 0
+    for (const entry of session.backgroundTasks.values()) {
+      if (entry.status === 'running') count += 1
+    }
+    return count
+  }
+
+  private armIdleReaper(session: ClaudeCodeSession): void {
+    this.clearIdleTimer(session)
+    if (session.closed) return
+    // Sessions with live background tasks are never idle-reaped; the reaper
+    // re-arms after the follow-up turn for the last task completes.
+    if (this.runningTaskCount(session) > 0) return
+    session.idleTimer = setTimeout(() => {
+      session.idleTimer = null
+      if (session.currentTurn || session.pendingTurns.length > 0) return
+      if (this.runningTaskCount(session) > 0) return
+      void this.stopSession(session.conversationId, 'idle')
+    }, this.hooks.idleReapMs ?? IDLE_SESSION_REAP_MS)
+    session.idleTimer.unref?.()
+  }
+
+  private clearIdleTimer(session: ClaudeCodeSession): void {
+    if (session.idleTimer) {
+      clearTimeout(session.idleTimer)
+      session.idleTimer = null
+    }
+  }
+
+  private armAbortWatchdog(session: ClaudeCodeSession, turn: AttachedTurn): void {
+    this.clearAbortWatchdog(session)
+    session.abortWatchdog = setTimeout(() => {
+      session.abortWatchdog = null
+      if (session.currentTurn !== turn || turn.finished) return
+      // interrupt() never produced a result; the subprocess is wedged. End the
+      // turn for the UI and hard-restart the session (resume id survives).
+      this.finishTurn(session, turn, { ok: false, reason: 'aborted' })
+      void this.stopSession(session.conversationId, 'abort-watchdog')
+    }, this.hooks.abortWatchdogMs ?? ABORT_WATCHDOG_MS)
+    session.abortWatchdog.unref?.()
+  }
+
+  private clearAbortWatchdog(session: ClaudeCodeSession): void {
+    if (session.abortWatchdog) {
+      clearTimeout(session.abortWatchdog)
+      session.abortWatchdog = null
+    }
+  }
+
+  private disposeSession(session: ClaudeCodeSession): void {
+    session.closed = true
+    this.clearIdleTimer(session)
+    this.clearAbortWatchdog(session)
+    const turn = session.currentTurn
+    if (turn) this.finishTurn(session, turn, { ok: false, reason: 'aborted' })
+    for (const pending of session.pendingTurns.splice(0)) {
+      this.finishTurn(session, pending, { ok: false, reason: 'aborted' })
+    }
+    if (this.sessions.get(session.conversationId) === session) {
+      this.sessions.delete(session.conversationId)
+    }
+  }
+}
+
+export const claudeCodeSessionManager = new ClaudeCodeSessionManager()
+
+export async function runClaudeCodeChat(opts: StartTurnOptions): Promise<void> {
+  await claudeCodeSessionManager.startTurn(opts)
+}
+
+export function abortClaudeCodeRun(requestId: string): void {
+  claudeCodeSessionManager.interruptTurn(requestId)
+}
+
+export function steerClaudeCodeRun(
+  requestId: string,
+  message: string,
+  images?: SolAgentHostImage[],
+): void {
+  claudeCodeSessionManager.steerTurn(requestId, message, images)
+}
+
+/** Kill the session (and its background tasks) for a deleted conversation. */
+export async function stopClaudeCodeSessionForConversation(conversationId: string, reason: string): Promise<void> {
+  await claudeCodeSessionManager.stopSession(conversationId, reason)
+}
+
+/** App-quit cleanup: close every live SDK session. */
+export async function closeAllClaudeCodeSessions(): Promise<void> {
+  await claudeCodeSessionManager.closeAll()
+}

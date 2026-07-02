@@ -36,6 +36,25 @@ export const chatTurnEventsChannel = (turnId: string): string =>
   `browser-shell:chat.turn.events:${turnId}`
 export const chatTurnEndChannel = (turnId: string): string =>
   `browser-shell:chat.turn.end:${turnId}`
+/**
+ * Push channel for turns the renderer did not start — today only agent-initiated
+ * turns (a Claude Code background task finished and its follow-up is streaming).
+ * Broadcast to every window; surfaces filter by conversation id and attach via
+ * the normal subscribe path.
+ */
+export const chatConversationTurnStartedChannel = (conversationId: string): string =>
+  `browser-shell:chat.conversation.turn-started:${conversationId}`
+
+export interface BrowserShellChatTurnStartedPayload {
+  conversationId: string
+  sessionId: string
+  turnId: string
+  requestId: string
+  activeTurnIndex: number
+  source: string
+  /** Why the turn exists without a user message. */
+  reason: 'task-notification' | 'auto-continuation'
+}
 
 export const PI_RUNTIME_PROVIDER_ID = 'pi' as const
 export const CODEX_BRIDGE_RUNTIME_PROVIDER_ID = 'codex-bridge' as const

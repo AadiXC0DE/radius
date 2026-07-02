@@ -40,7 +40,7 @@ type ClaudeRaw = Record<string, unknown> & {
  * `task_started` / `task_progress` / `task_notification` / `task_updated`).
  */
 interface ClaudeTaskMessage {
-  type: 'system'
+  type?: 'system'
   subtype?: string
   task_id?: string
   tool_use_id?: string
@@ -52,6 +52,7 @@ interface ClaudeTaskMessage {
   summary?: string
   skip_transcript?: boolean
   usage?: { total_tokens?: number; tool_uses?: number; duration_ms?: number }
+  last_tool_name?: string
   patch?: {
     status?: string
     description?: string
@@ -62,7 +63,7 @@ interface ClaudeTaskMessage {
 
 /** Per-elapsed-time heartbeat for a running tool (`type: 'tool_progress'`). */
 interface ClaudeToolProgressMessage {
-  type: 'tool_progress'
+  type?: 'tool_progress'
   tool_use_id?: string
   tool_name?: string
   parent_tool_use_id?: string | null
@@ -86,7 +87,7 @@ interface ClaudeSubagentActivity {
 
 /** A Claude Agent SDK `stream_event` wrapping a raw Anthropic streaming event. */
 interface ClaudeStreamEventMessage {
-  type: 'stream_event'
+  type?: 'stream_event'
   event?: {
     type: string
     index?: number
@@ -452,22 +453,25 @@ export class ClaudeCodeCanonicalEventNormalizer {
   }
 
   private routeMessage(message: SDKMessage): RuntimeAgentCanonicalEventInput[] {
+    // Boundary adapter: the SDK message union is viewed through the structural
+    // interfaces above; a single widening cast keeps every narrowing single-step.
+    const record = message as Record<string, unknown>
     const evt = message as ClaudeAssistantLikeMessage
     const raw: ClaudeRaw = {
-      ...(message as Record<string, unknown>),
+      ...record,
       __adapter: CLAUDE_CODE_EVENT_SOURCE,
       inspector_run_id: this.runId,
     }
     // Subagent traffic (assistant/user/stream_event with parent_tool_use_id set)
     // never renders as top-level transcript items: it collapses into a live
     // one-line label update on the owning Agent tool row.
-    const parentToolUseId = (message as { parent_tool_use_id?: unknown }).parent_tool_use_id
+    const parentToolUseId = record.parent_tool_use_id
     if (typeof parentToolUseId === 'string' && parentToolUseId.trim()) {
       return this.normalizeSubagentMessage(parentToolUseId, evt, raw)
     }
     switch (evt.type) {
       case 'stream_event':
-        return this.normalizeStreamEvent(message as unknown as ClaudeStreamEventMessage, raw)
+        return this.normalizeStreamEvent(record as ClaudeStreamEventMessage, raw)
       case 'assistant':
         return this.normalizeAssistant(evt, raw)
       case 'user':
@@ -475,9 +479,9 @@ export class ClaudeCodeCanonicalEventNormalizer {
       case 'result':
         return this.normalizeResult(evt, raw)
       case 'tool_progress':
-        return this.normalizeToolProgress(message as unknown as ClaudeToolProgressMessage, raw)
+        return this.normalizeToolProgress(record as ClaudeToolProgressMessage, raw)
       case 'system':
-        return this.normalizeSystem(message as unknown as ClaudeTaskMessage, raw)
+        return this.normalizeSystem(record as ClaudeTaskMessage, raw)
       default:
         return []
     }

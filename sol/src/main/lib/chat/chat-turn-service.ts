@@ -1,4 +1,4 @@
-import type { WebContents } from 'electron'
+import { BrowserWindow, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 
 import {
@@ -10,9 +10,11 @@ import {
 } from '@inspector/chat-core'
 import {
   CHAT_AUTH_FALLBACK_EVENT,
+  chatConversationTurnStartedChannel,
   chatTurnEndChannel,
   chatTurnEventsChannel,
   type BrowserShellChatAuthFallbackPayload,
+  type BrowserShellChatTurnStartedPayload,
   type BrowserShellChatEndPayload,
   type BrowserShellChatTurnContinueRequest,
   type BrowserShellChatTurnContinueResponse,
@@ -62,6 +64,7 @@ import { getRuntimeManagedAgentExtensionForProvider } from '@main/lib/agent-runt
 import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
 import type {
   RuntimeAgentCanonicalEventInput,
+  RuntimeAgentTurnSink,
   RuntimeManagedAgentExtension,
 } from '@main/lib/agent-runtime/extensions/types.ts'
 import { normalizeProviderImagesForPi } from './image-normalization'
@@ -228,8 +231,11 @@ interface ActiveTurn {
   modelId: string
   source: BrowserShellRuntimeProvider
   startedAt: number
-  /** The webContents that originated the turn (drives the browser-harness cursor lease). */
-  webContents: WebContents
+  /**
+   * The webContents that originated the turn (drives the browser-harness cursor
+   * lease). Absent for agent-initiated turns, which have no renderer originator.
+   */
+  webContents?: WebContents
   /**
    * Every webContents currently observing this turn's event stream — the
    * originator plus any host that later subscribes on behalf of a surface
@@ -366,6 +372,8 @@ function abortActiveRuntimeRun(active: ActiveTurn): void {
 export class ChatTurnService {
   private readonly activeByRequestId = new Map<string, ActiveTurn>()
   private readonly activeByTurnId = new Map<string, ActiveTurn>()
+  /** Highest activeTurnIndex minted for agent-initiated turns per conversation. */
+  private readonly agentTurnIndexByConversation = new Map<string, number>()
   private readonly journal: ChatTurnJournal
 
   constructor(journal: ChatTurnJournal = openChatTurnJournal()) {
@@ -499,6 +507,127 @@ export class ChatTurnService {
       requestId: request.requestId,
       turnId,
       events: initial,
+    }
+  }
+
+  /**
+   * Mint a turn with no renderer originator — used when a harness's background
+   * task (backgrounded command, subagent, monitor) finishes after its spawning
+   * turn ended and the follow-up needs a visible home in the conversation. The
+   * caller drives the returned sink (events + end); the turn persists,
+   * broadcasts, steers, and cancels like any runtime-extension turn. Returns
+   * null when the base request is unusable.
+   */
+  startAgentInitiatedTurn(args: {
+    conversationId: string
+    source: BrowserShellRuntimeProvider
+    modelId: string
+    /** The conversation's last renderer start request, cloned minus user input. */
+    baseRequest: BrowserShellChatTurnStartRequest
+    reason: 'task-notification' | 'auto-continuation'
+  }): { requestId: string; turnId: string; runId: string; sink: RuntimeAgentTurnSink } | null {
+    const base = args.baseRequest
+    if (!base || base.conversationId !== args.conversationId) return null
+
+    const requestId = `agent-init-${randomUUID()}`
+    const turnId = `turn-${randomUUID()}`
+    const runId = `${runIdPrefixForSource(args.source)}-${randomUUID()}`
+    const now = Date.now()
+    const cwd = resolveRuntimeCwd(base)
+    // Slot the turn after the base turn, and after any agent turn already
+    // minted from the same base, so replace-boundary pruning stays correct.
+    const baseIndex = activeTurnIndexForRequest(base) ?? 0
+    const lastIssued = this.agentTurnIndexByConversation.get(args.conversationId) ?? 0
+    const activeTurnIndex = Math.max(baseIndex, lastIssued) + 1
+    this.agentTurnIndexByConversation.set(args.conversationId, activeTurnIndex)
+    // Empty messages: started-history sync no-ops and no memory task spins up.
+    const request: BrowserShellChatTurnStartRequest = {
+      ...base,
+      requestId,
+      request: { ...base.request, messages: [], activeTurnIndex },
+    }
+    const controlLease = createBrowserHarnessControlLease({ requestId, turnId, now })
+    const active: ActiveTurn = {
+      requestId,
+      conversationId: args.conversationId,
+      turnId,
+      runId,
+      modelId: args.modelId,
+      source: args.source,
+      startedAt: now,
+      subscribers: new Map(),
+      nextSeq: 1,
+      emittedTerminalEventKinds: new Set(),
+      cwd,
+      request,
+      phase: 'running',
+      controlLease,
+      pendingPermissions: new Map(),
+      heartbeat: setInterval(() => {
+        this.appendServiceEvent(active, 'turn.heartbeat', { message: 'The inference provider is still working.' })
+      }, HEARTBEAT_INTERVAL_MS),
+    }
+    active.heartbeat.unref()
+
+    this.journal.createTurn({
+      id: turnId,
+      conversationId: args.conversationId,
+      requestId,
+      status: 'running',
+      model: args.modelId,
+      activeTurnIndex,
+      createdAt: now,
+    })
+    this.activeByRequestId.set(requestId, active)
+    this.activeByTurnId.set(turnId, active)
+    logChatSendDebug('chat-turn-service:agent-initiated-turn-created', {
+      requestId,
+      turnId,
+      runId,
+      conversationId: args.conversationId,
+      source: args.source,
+      modelId: args.modelId,
+      reason: args.reason,
+      activeTurnIndex,
+    })
+
+    this.appendServiceEvent(active, 'turn.started', {
+      requestId,
+      model: args.modelId,
+      provider: args.source,
+      origin: 'agent',
+      reason: args.reason,
+    })
+    this.appendServiceEvent(active, 'system.notice', {
+      level: 'info',
+      message: 'A background task finished — following up.',
+      display: 'notice',
+    })
+    this.broadcastConversationTurnStarted(active, args.reason, activeTurnIndex)
+
+    return { requestId, turnId, runId, sink: this.buildRuntimeExtensionSink(active, args.source) }
+  }
+
+  /** Tell every window a turn it didn't start now exists in this conversation. */
+  private broadcastConversationTurnStarted(
+    active: ActiveTurn,
+    reason: 'task-notification' | 'auto-continuation',
+    activeTurnIndex: number,
+  ): void {
+    const payload: BrowserShellChatTurnStartedPayload = {
+      conversationId: active.conversationId,
+      sessionId: active.request.sessionId,
+      turnId: active.turnId,
+      requestId: active.requestId,
+      activeTurnIndex,
+      source: active.source,
+      reason,
+    }
+    const channel = chatConversationTurnStartedChannel(active.conversationId)
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.webContents.isDestroyed()) {
+        window.webContents.send(channel, payload)
+      }
     }
   }
 
@@ -867,56 +996,7 @@ export class ChatTurnService {
       cwd,
       request,
       runId: active.runId,
-      sink: {
-        emitEvent: (event, eventModelId) => {
-          logChatSendDebug('chat-turn-service:run-runtime-extension-event', {
-            requestId: active.requestId,
-            turnId: active.turnId,
-            runId: active.runId,
-            extensionId: extension.id,
-            eventType: event.type,
-            modelId: eventModelId,
-          })
-          active.modelId = eventModelId
-          this.appendAgentEvent(active, event)
-        },
-        emitCanonicalEvents: (events, eventModelId) => {
-          logChatSendDebug('chat-turn-service:run-runtime-extension-canonical-events', {
-            requestId: active.requestId,
-            turnId: active.turnId,
-            runId: active.runId,
-            extensionId: extension.id,
-            eventCount: events.length,
-            modelId: eventModelId,
-            kinds: [...new Set(events.map((event) => event.kind))].slice(0, 8),
-          })
-          active.modelId = eventModelId
-          this.appendCanonicalEventInputs(active, events)
-        },
-        authFallback: (message) => {
-          warnChatSendDebug('chat-turn-service:run-runtime-extension-auth-fallback', {
-            requestId: active.requestId,
-            turnId: active.turnId,
-            runId: active.runId,
-            extensionId: extension.id,
-            message,
-          })
-          this.sendAuthFallback(active, message)
-        },
-        end: (payload) => {
-          logChatSendDebug('chat-turn-service:run-runtime-extension-end', {
-            requestId: active.requestId,
-            turnId: active.turnId,
-            runId: active.runId,
-            extensionId: extension.id,
-            ok: payload.ok,
-            reason: payload.reason ?? null,
-            message: payload.message ?? null,
-            durationMs: payload.durationMs ?? null,
-          })
-          this.endTurn(active, payload)
-        },
-      },
+      sink: this.buildRuntimeExtensionSink(active, extension.id),
       browserHarnessControlLease: active.controlLease,
     })
     logChatSendDebug('chat-turn-service:run-runtime-extension-turn-returned', {
@@ -1143,6 +1223,60 @@ export class ChatTurnService {
     })
     this.persistAndBroadcast(active, events)
     return events
+  }
+
+  /** The sink a runtime-extension harness drives for one turn's lifetime. */
+  private buildRuntimeExtensionSink(active: ActiveTurn, extensionId: string): RuntimeAgentTurnSink {
+    return {
+      emitEvent: (event, eventModelId) => {
+        logChatSendDebug('chat-turn-service:run-runtime-extension-event', {
+          requestId: active.requestId,
+          turnId: active.turnId,
+          runId: active.runId,
+          extensionId,
+          eventType: event.type,
+          modelId: eventModelId,
+        })
+        active.modelId = eventModelId
+        this.appendAgentEvent(active, event)
+      },
+      emitCanonicalEvents: (events, eventModelId) => {
+        logChatSendDebug('chat-turn-service:run-runtime-extension-canonical-events', {
+          requestId: active.requestId,
+          turnId: active.turnId,
+          runId: active.runId,
+          extensionId,
+          eventCount: events.length,
+          modelId: eventModelId,
+          kinds: [...new Set(events.map((event) => event.kind))].slice(0, 8),
+        })
+        active.modelId = eventModelId
+        this.appendCanonicalEventInputs(active, events)
+      },
+      authFallback: (message) => {
+        warnChatSendDebug('chat-turn-service:run-runtime-extension-auth-fallback', {
+          requestId: active.requestId,
+          turnId: active.turnId,
+          runId: active.runId,
+          extensionId,
+          message,
+        })
+        this.sendAuthFallback(active, message)
+      },
+      end: (payload) => {
+        logChatSendDebug('chat-turn-service:run-runtime-extension-end', {
+          requestId: active.requestId,
+          turnId: active.turnId,
+          runId: active.runId,
+          extensionId,
+          ok: payload.ok,
+          reason: payload.reason ?? null,
+          message: payload.message ?? null,
+          durationMs: payload.durationMs ?? null,
+        })
+        this.endTurn(active, payload)
+      },
+    }
   }
 
   private appendServiceEvent(
