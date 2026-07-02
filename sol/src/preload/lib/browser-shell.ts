@@ -307,10 +307,12 @@ import {
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
+  chatConversationTurnStartedChannel,
   chatTurnEndChannel,
   chatTurnEventsChannel,
   type BrowserShellChatAuthFallbackPayload,
   type BrowserShellChatEndPayload,
+  type BrowserShellChatTurnStartedPayload,
   type BrowserShellPermissionReplyPayload,
   type BrowserShellSaveTextFileRequest,
   type BrowserShellSaveTextFileResponse,
@@ -2383,6 +2385,19 @@ export const browserShell = {
   onChatTurnEnd: (turnId: string, callback: (payload: BrowserShellChatEndPayload) => void) => {
     const channel = chatTurnEndChannel(turnId)
     const handler = (_event: IpcRendererEvent, payload: BrowserShellChatEndPayload) => {
+      callback(payload)
+    }
+    ipcRenderer.on(channel, handler)
+    return () => {
+      ipcRenderer.removeListener(channel, handler)
+    }
+  },
+  onChatConversationTurnStarted: (
+    conversationId: string,
+    callback: (payload: BrowserShellChatTurnStartedPayload) => void,
+  ) => {
+    const channel = chatConversationTurnStartedChannel(conversationId)
+    const handler = (_event: IpcRendererEvent, payload: BrowserShellChatTurnStartedPayload) => {
       callback(payload)
     }
     ipcRenderer.on(channel, handler)

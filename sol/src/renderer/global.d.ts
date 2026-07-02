@@ -1706,6 +1706,10 @@ declare global {
         turnId: string,
         callback: (payload: BrowserShellChatEndPayload) => void,
       ) => () => void
+      onChatConversationTurnStarted: (
+        conversationId: string,
+        callback: (payload: import('@shared/chat/contracts').BrowserShellChatTurnStartedPayload) => void,
+      ) => () => void
 
       contentFetch: {
         onExtractRequest: (

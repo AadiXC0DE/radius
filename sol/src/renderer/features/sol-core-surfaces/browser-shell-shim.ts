@@ -701,6 +701,8 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
       client.subscribe('agent.turnEvents', [turnId], callback),
     onTurnEnd: (turnId: string, callback: (payload: unknown) => void) =>
       client.subscribe('agent.turnEnd', [turnId], callback),
+    onConversationTurnStarted: (callback: (payload: unknown) => void) =>
+      client.subscribe('agent.turnStarted', [], callback),
   }
 
   const projectGitState = createSnapshotState(
