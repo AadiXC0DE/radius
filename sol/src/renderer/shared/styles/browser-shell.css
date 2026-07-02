@@ -4295,6 +4295,7 @@ html, body, #app {
   min-width: 0;
   margin: 0;
   list-style: none;
+  position: relative;
 }
 
 .tabs-sidebar__section-header-row[data-collapsed='true'] {
@@ -4311,7 +4312,6 @@ html, body, #app {
   gap: 0;
   min-width: 0;
   overflow: hidden;
-  padding: 0 58px 0 8px;
   border: 0;
   border-radius: var(--sidebar-group-radius);
   background: transparent;
@@ -4329,13 +4329,34 @@ html, body, #app {
     color var(--sidebar-motion-fast-duration) ease;
 }
 
+.tabs-sidebar__section-header-toggle {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 58px 0 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+  font: inherit;
+  letter-spacing: 0;
+  text-align: left;
+  -webkit-app-region: no-drag;
+}
+
 .tabs-sidebar__section-header:hover,
-.tabs-sidebar__section-header:focus-visible {
+.tabs-sidebar__section-header:focus-within {
   background: color-mix(in srgb, var(--window-c-tab-hover-bg) 58%, transparent);
   color: var(--theme-fg-secondary);
 }
 
-.tabs-sidebar__section-header:focus {
+.tabs-sidebar__section-header-toggle:focus,
+.tabs-sidebar__section-header-menu:focus,
+.tabs-sidebar__section-header-add:focus {
   outline: none;
 }
 
@@ -4348,7 +4369,12 @@ html, body, #app {
   height: 16px;
   align-items: center;
   justify-content: center;
+  padding: 0;
+  border: 0;
+  font: inherit;
   color: color-mix(in srgb, currentColor 78%, transparent);
+  cursor: default;
+  background: transparent;
   opacity: 0;
   pointer-events: none;
   position: absolute;
@@ -4382,7 +4408,6 @@ html, body, #app {
   height: 20px;
   right: 8px;
   border-radius: 5px;
-  background: transparent;
   opacity: 1;
   pointer-events: auto;
   transform: translate3d(0, -50%, 0);
@@ -4390,6 +4415,10 @@ html, body, #app {
 
 .tabs-sidebar__section-header-add:hover {
   background: color-mix(in srgb, var(--window-c-tab-hover-bg) 92%, transparent);
+  color: var(--theme-fg-secondary);
+}
+
+.tabs-sidebar__section-header-menu:hover {
   color: var(--theme-fg-secondary);
 }
 
@@ -4405,19 +4434,20 @@ html, body, #app {
 }
 
 .tabs-sidebar__section-header:hover .tabs-sidebar__section-header-chevron,
-.tabs-sidebar__section-header:focus-visible .tabs-sidebar__section-header-chevron {
+.tabs-sidebar__section-header:focus-within .tabs-sidebar__section-header-chevron {
   opacity: 1;
   transform: translate3d(0, -50%, 0);
 }
 
 .tabs-sidebar__section-header:hover .tabs-sidebar__section-header-menu,
-.tabs-sidebar__section-header:focus-visible .tabs-sidebar__section-header-menu {
+.tabs-sidebar__section-header:focus-within .tabs-sidebar__section-header-menu {
   opacity: 1;
+  pointer-events: auto;
   transform: translate3d(0, -50%, 0);
 }
 
 .tabs-sidebar__section-header:hover .tabs-sidebar__section-header-title,
-.tabs-sidebar__section-header:focus-visible .tabs-sidebar__section-header-title {
+.tabs-sidebar__section-header:focus-within .tabs-sidebar__section-header-title {
   transform: translate3d(20px, 0, 0);
 }
 
@@ -4426,7 +4456,7 @@ html, body, #app {
 }
 
 :root.dark .tabs-sidebar__section-header:hover,
-:root.dark .tabs-sidebar__section-header:focus-visible {
+:root.dark .tabs-sidebar__section-header:focus-within {
   background: color-mix(in srgb, var(--window-c-tab-hover-bg) 72%, transparent);
   color: var(--theme-fg-secondary);
 }

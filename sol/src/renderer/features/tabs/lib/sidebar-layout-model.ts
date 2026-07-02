@@ -166,6 +166,11 @@ type SidebarRenderRowWithoutLayout<TabEntry extends { slotId: string }> =
       : never
     : never
 
+type MutableSidebarGroupSectionModel = Omit<SidebarGroupSectionModel, 'groupIds' | 'tabIds'> & {
+  groupIds: string[]
+  tabIds: number[]
+}
+
 export type SidebarLayoutSnapshot<TabEntry extends { slotId: string }> = {
   rows: SidebarRenderRow<TabEntry>[]
   totalHeight: number
@@ -624,21 +629,43 @@ export function buildSidebarLayoutSnapshot<TabEntry extends { slotId: string }>(
   const metrics = input.metrics ?? SIDEBAR_LAYOUT_METRICS
   const rows: SidebarRenderRowWithoutLayout<TabEntry>[] = []
   let currentSectionId: string | null = null
+  let currentSectionSegment: MutableSidebarGroupSectionModel | null = null
+  const sectionHeaderOccurrenceById = new Map<string, number>()
 
   for (let slotIndex = 0; slotIndex < input.slots.length; slotIndex++) {
     const slot = input.slots[slotIndex]
     if (slot.kind === 'group-title-slot') {
       const section = input.sectionByGroupId?.get(slot.group.id) ?? null
       if (section && currentSectionId !== section.id) {
+        const occurrence = sectionHeaderOccurrenceById.get(section.id) ?? 0
+        sectionHeaderOccurrenceById.set(section.id, occurrence + 1)
+        const sectionHeaderKey = occurrence === 0
+          ? `section-header:${section.id}`
+          : `section-header:${section.id}:${occurrence}`
+        currentSectionSegment = {
+          ...section,
+          empty: true,
+          groupIds: [],
+          rowCount: 0,
+          tabIds: [],
+        }
         rows.push({
-          key: `section-header:${section.id}`,
+          key: sectionHeaderKey,
           kind: 'section-header',
-          motionKey: `section-header:${section.id}`,
-          renderKey: `section-header:${section.id}`,
-          section,
+          motionKey: sectionHeaderKey,
+          renderKey: sectionHeaderKey,
+          section: currentSectionSegment,
         })
       }
       currentSectionId = section?.id ?? null
+      if (!section) {
+        currentSectionSegment = null
+      } else if (currentSectionSegment) {
+        currentSectionSegment.empty = false
+        currentSectionSegment.groupIds.push(slot.group.id)
+        currentSectionSegment.rowCount = currentSectionSegment.groupIds.length
+        currentSectionSegment.tabIds.push(...slot.group.tabIds)
+      }
       if (section?.collapsed) {
         continue
       }

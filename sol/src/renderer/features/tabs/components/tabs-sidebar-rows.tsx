@@ -1,4 +1,7 @@
-import { memo } from 'react'
+import {
+  memo,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 
 import { TabsSidebarGroupEmptyRow } from '@renderer/features/tabs/components/tabs-sidebar-group-empty-row'
 import { TabsSidebarGroupHeaderRow } from '@renderer/features/tabs/components/tabs-sidebar-group-header-row'
@@ -9,7 +12,10 @@ import { TabsSidebarSectionHeaderRow } from '@renderer/features/tabs/components/
 import { TabsSidebarUngroupedTabRow } from '@renderer/features/tabs/components/tabs-sidebar-ungrouped-tab-row'
 import type { SidebarHoverInsertionState } from '@renderer/features/tabs/lib/sidebar-hover-insertion'
 import type { SidebarLayoutSnapshot } from '@renderer/features/tabs/lib/sidebar-layout-model'
-import type { SidebarSectionId } from '@renderer/features/tabs/lib/sidebar-sections'
+import type {
+  SidebarGroupSectionModel,
+  SidebarSectionId,
+} from '@renderer/features/tabs/lib/sidebar-sections'
 import type { TabSlotEntry } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import type {
   TabsSidebarRowActions,
@@ -25,6 +31,8 @@ type TabsSidebarRowsProps = {
   hoverPhantomSlotHeight: number
   refs: TabsSidebarRowRefs
   renderRows: SidebarLayoutSnapshot<TabSlotEntry>['rows']
+  onCreateWorktreeInSection?: (section: SidebarGroupSectionModel) => void
+  onShowSectionMenu?: (event: ReactMouseEvent<HTMLElement>, section: SidebarGroupSectionModel) => void
   onToggleSectionCollapsed?: (sectionId: SidebarSectionId) => void
   state: TabsSidebarRowState
 }
@@ -36,6 +44,8 @@ function TabsSidebarRowsComponent({
   hoverPhantomSlotHeight,
   refs,
   renderRows,
+  onCreateWorktreeInSection,
+  onShowSectionMenu,
   onToggleSectionCollapsed,
   state,
 }: TabsSidebarRowsProps) {
@@ -69,6 +79,8 @@ function TabsSidebarRowsComponent({
                 refs.setSidebarRowElementRef(item.renderKey, element)
               }}
               section={item.section}
+              onCreateWorktree={onCreateWorktreeInSection ?? (() => {})}
+              onShowMenu={onShowSectionMenu ?? (() => {})}
               onToggleCollapsed={onToggleSectionCollapsed ?? (() => {})}
             />
           )

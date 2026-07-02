@@ -44,6 +44,8 @@ export type TabContextMenuAction =
   | 'delete-group'
   | 'create-worktree'
   | 'delete-worktree'
+  | 'toggle-section-collapsed'
+  | 'close-project-section'
 
 export type TabContextMenuGroupOption = {
   id: string
@@ -85,6 +87,10 @@ export type TabContextMenuShowRequest = {
   canCreateWorktree?: boolean
   canDeleteWorktree?: boolean
   canUngroupTab?: boolean
+  sectionId?: string
+  sectionCollapsed?: boolean
+  sectionTitle?: string | null
+  canCloseProjectSection?: boolean
   finderTargetPath?: string | null
   screenX: number
   screenY: number

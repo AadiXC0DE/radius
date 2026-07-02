@@ -1,5 +1,6 @@
 import {
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent,
   type SetStateAction,
   type UIEvent,
@@ -80,6 +81,7 @@ import {
   SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX,
   buildSidebarSectionsModel,
   resolveSidebarPinnedGroupBoundaryTop,
+  type SidebarGroupSectionModel,
   type SidebarSectionId,
 } from '@renderer/features/tabs/lib/sidebar-sections'
 import {
@@ -113,6 +115,7 @@ import {
   SIDEBAR_TAB_GEOMETRY,
 } from '@renderer/features/tabs/lib/sidebar-drag-constants'
 import {
+  getScreenPointFromMouse,
   getScreenRect,
   readSidebarRowLayoutRect,
 } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
@@ -692,6 +695,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     closeTabsToRightOfGroup,
     createGroupWithTab,
     createWorktreeFromProjectGroup,
+    createWorktreeFromProjectSection,
     deleteWorktreeFromProjectGroup,
     duplicateTab,
     moveTabToSidebarSlot,
@@ -848,6 +852,43 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       return next
     })
   }, [])
+  const closeProjectSection = useCallback((section: SidebarGroupSectionModel) => {
+    void (async () => {
+      if (section.groupIds.length > 0) {
+        await Promise.all(section.groupIds.map((groupId) => Promise.resolve(deleteTabGroup(groupId))))
+        return
+      }
+      await Promise.all(section.tabIds.map((tabId) => Promise.resolve(removeTab(tabId))))
+    })()
+  }, [deleteTabGroup, removeTab])
+  const showProjectSectionMenu = useCallback(async (
+    event: ReactMouseEvent<HTMLElement>,
+    section: SidebarGroupSectionModel,
+  ) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const point = getScreenPointFromMouse(event)
+    const result = await window.browserShell.showTabContextMenu({
+      sectionId: section.id,
+      sectionTitle: section.title,
+      sectionCollapsed: section.collapsed,
+      canCreateWorktree: true,
+      canCloseProjectSection: section.groupIds.length > 0 || section.tabIds.length > 0,
+      screenX: point.x,
+      screenY: point.y,
+    })
+    if (result.action === 'create-worktree') {
+      createWorktreeFromProjectSection(section)
+    } else if (result.action === 'toggle-section-collapsed') {
+      toggleSidebarSectionCollapsed(section.id)
+    } else if (result.action === 'close-project-section') {
+      closeProjectSection(section)
+    }
+  }, [
+    closeProjectSection,
+    createWorktreeFromProjectSection,
+    toggleSidebarSectionCollapsed,
+  ])
   const normalSidebarTabGroupsForSections = useMemo(
     () => {
       const groups: typeof sidebarTabGroups[number][] = []
@@ -3055,6 +3096,8 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
               dragHandlers={pinnedGroupRowDragHandlers}
               hoverInsertionState={null}
               hoverPhantomSlotHeight={hoverPhantomSlotHeight}
+              onCreateWorktreeInSection={createWorktreeFromProjectSection}
+              onShowSectionMenu={showProjectSectionMenu}
               onToggleSectionCollapsed={toggleSidebarSectionCollapsed}
               refs={sidebarRowRefs}
               renderRows={renderedPinnedGroupRows}
@@ -3074,6 +3117,8 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
             dragHandlers={sidebarRowDragHandlers}
             hoverInsertionState={hoverInsertionState}
             hoverPhantomSlotHeight={hoverPhantomSlotHeight}
+            onCreateWorktreeInSection={createWorktreeFromProjectSection}
+            onShowSectionMenu={showProjectSectionMenu}
             onToggleSectionCollapsed={toggleSidebarSectionCollapsed}
             refs={sidebarRowRefs}
             renderRows={renderRows}

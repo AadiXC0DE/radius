@@ -5696,6 +5696,7 @@ export function useContentViewRuntime(options: {
     managed?: boolean
     collapsed?: boolean
     pinned?: boolean
+    pinnedGroupIndex?: number
     projectId?: string
     workspaceKind?: TabGroup['workspaceKind']
   }) => {
@@ -5750,11 +5751,15 @@ export function useContentViewRuntime(options: {
       for (const memberTabId of groupTabIds.slice(1)) {
         next = addTabToGroupModel(next, memberTabId, createdGroupId)
       }
+      const orderedNext =
+        options?.pinned === true && typeof options.pinnedGroupIndex === 'number'
+          ? reorderPinnedTabGroupOrder(next, createdGroupId, options.pinnedGroupIndex)
+          : next
       return nativeGroupId
-        ? next.map((group) => group.id === createdGroupId
+        ? orderedNext.map((group) => group.id === createdGroupId
           ? { ...group, nativeGroupId }
           : group)
-        : next
+        : orderedNext
     })
     syncTabs()
     return createdGroupId

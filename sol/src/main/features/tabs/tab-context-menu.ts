@@ -99,7 +99,23 @@ export function registerTabContextMenuHandlers(): void {
           resolveAction(action)
         }
 
-        if (request.tabId !== undefined) {
+        if (request.sectionId) {
+          items.push({
+            label: 'New Worktree',
+            enabled: request.canCreateWorktree !== false,
+            click: () => resolveAction('create-worktree'),
+          })
+          items.push({
+            label: request.sectionCollapsed ? 'Expand Section' : 'Collapse Section',
+            click: () => resolveAction('toggle-section-collapsed'),
+          })
+          pushSeparatorIfNeeded(items)
+          items.push({
+            label: 'Close Project',
+            enabled: request.canCloseProjectSection !== false,
+            click: () => resolveAction('close-project-section'),
+          })
+        } else if (request.tabId !== undefined) {
           items.push({
             label: 'New Tab',
             click: () => resolveAction('new-tab'),

@@ -313,6 +313,87 @@ test('project section headers are layout rows and collapsed sections hide group 
   assert.equal(collapsed.totalHeight, 42)
 })
 
+test('interleaved project section headers keep unique keys and segment group targets', () => {
+  const rootProjectId = 'project:%2Ftmp%2Finspector'
+  const nestedProjectId = 'project:%2Ftmp%2Finspector_3'
+  const rootWorktreeProjectId = 'project:%2Ftmp%2Finspector_5'
+  const rootGroup: TabGroup = {
+    ...group('root-group', [1]),
+    kind: 'project-chat',
+    projectId: rootProjectId,
+    workspaceKind: 'project',
+  }
+  const nestedGroup: TabGroup = {
+    ...group('nested-group', [2]),
+    kind: 'project-chat',
+    projectId: nestedProjectId,
+    workspaceKind: 'project',
+  }
+  const rootWorktreeGroup: TabGroup = {
+    ...group('root-worktree-group', [3]),
+    kind: 'project-chat',
+    projectId: rootWorktreeProjectId,
+    workspaceKind: 'worktree',
+  }
+  const sectionByGroupId = buildSidebarGroupSectionMap({
+    groups: [rootGroup, nestedGroup, rootWorktreeGroup],
+    projectsById: {
+      [rootProjectId]: {
+        id: rootProjectId,
+        label: 'Inspector',
+        rootPath: '/tmp/inspector',
+      },
+      [nestedProjectId]: {
+        id: nestedProjectId,
+        label: 'Inspector 3',
+        rootPath: '/tmp/inspector_3',
+      },
+      [rootWorktreeProjectId]: {
+        id: rootWorktreeProjectId,
+        kind: 'worktree',
+        label: 'Inspector 5',
+        rootPath: '/tmp/inspector_5',
+        sourceProjectPath: '/tmp/inspector',
+      },
+    },
+  })
+  const result = layout(
+    [entry(1), entry(2), entry(3)],
+    [rootGroup, nestedGroup, rootWorktreeGroup],
+    { sectionByGroupId },
+  )
+  const sectionRows = result.rows.filter((row): row is Extract<typeof row, { kind: 'section-header' }> =>
+    row.kind === 'section-header'
+  )
+
+  assert.deepEqual(sectionRows.map((row) => ({
+    groupIds: row.section.groupIds,
+    key: row.key,
+    sectionId: row.section.id,
+    tabIds: row.section.tabIds,
+  })), [
+    {
+      groupIds: ['root-group'],
+      key: 'section-header:project:%2Ftmp%2Finspector',
+      sectionId: 'project:%2Ftmp%2Finspector',
+      tabIds: [1],
+    },
+    {
+      groupIds: ['nested-group'],
+      key: 'section-header:project:%2Ftmp%2Finspector_3',
+      sectionId: 'project:%2Ftmp%2Finspector_3',
+      tabIds: [2],
+    },
+    {
+      groupIds: ['root-worktree-group'],
+      key: 'section-header:project:%2Ftmp%2Finspector:1',
+      sectionId: 'project:%2Ftmp%2Finspector',
+      tabIds: [3],
+    },
+  ])
+  assert.equal(new Set(sectionRows.map((row) => row.key)).size, sectionRows.length)
+})
+
 test('empty project folder groups render a placeholder row', () => {
   const result = layout(
     [entry(1), entry(2)],
