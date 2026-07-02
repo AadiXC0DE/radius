@@ -58,6 +58,7 @@ import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
 import { HatGlasses } from '@renderer/shared/icons/hat-glasses'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import { FIND_COMMAND_EVENT } from '@renderer/features/shell/lib/find-in-page-result'
+import { isChatPageUrl } from '@shared/chat/chat-url'
 
 const OPEN_ACTIVE_SPLIT_MENU_EVENT = 'browser-shell:open-active-split-menu'
 const FOCUS_ACTIVE_ADDRESS_BAR_EVENT = 'browser-shell:focus-active-address-bar'
@@ -2494,11 +2495,13 @@ function AddressBar({
     const node = addressBarRootRef.current
     if (!node || !window.browserShell?.showOmnibarOverlay) return false
 
-    const opensAsEmptyInput = isBlankUrl(url) || isNewtabUrl(url)
+    const opensAsEmptyChatInput = isChatPageUrl(url)
+    const opensAsEmptyInput = isBlankUrl(url) || isNewtabUrl(url) || opensAsEmptyChatInput
     const rawInitialValue = opensAsEmptyInput ? '' : url
-    const initialValue = addressBarDisplayValue || rawInitialValue
+    const friendlyInitialValue = opensAsEmptyChatInput ? '' : addressBarDisplayValue
+    const initialValue = friendlyInitialValue || rawInitialValue
     const selectInitialText = options.selectInitialText !== false
-    const isShowingFriendlyUrlValue = Boolean(addressBarDisplayValue && addressBarDisplayValue !== rawInitialValue)
+    const isShowingFriendlyUrlValue = Boolean(friendlyInitialValue && friendlyInitialValue !== rawInitialValue)
     const rect = node.getBoundingClientRect()
     const rootStyles = getComputedStyle(document.documentElement)
     const frameStyles = addressBarRootRef.current
