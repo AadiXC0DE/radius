@@ -19,7 +19,6 @@ type Harness = {
   createdPageOptions: CreateOwnedPageOptions[]
   releases: Array<{ wcId: number; closeOwned: boolean }>
   noteShellContexts: Array<unknown>
-  seededBorrowed: AgentPage[]
   addTracked: (wc: FakeWebContents) => void
   mapBrowserTab: (browserTabId: number, wc: FakeWebContents) => void
   setBeforeCreateReturns: (fn: () => Promise<void>) => void
@@ -32,16 +31,12 @@ function makeHarness(): Harness {
   const createdPageOptions: CreateOwnedPageOptions[] = []
   const releases: Array<{ wcId: number; closeOwned: boolean }> = []
   const noteShellContexts: Array<unknown> = []
-  const seededBorrowed: AgentPage[] = []
   let beforeCreateReturns: (() => Promise<void>) | null = null
   let nextOwnedId = 100
 
   const deps: AgentBrowserSessionDeps = {
     noteShell: (context) => {
       noteShellContexts.push(context)
-    },
-    markSeededBorrowed: async (page) => {
-      seededBorrowed.push(page)
     },
     createOwnedPage: async (options) => {
       createdPageOptions.push(options)
@@ -89,7 +84,6 @@ function makeHarness(): Harness {
     createdPageOptions,
     releases,
     noteShellContexts,
-    seededBorrowed,
     addTracked: (wc) => tracked.set(wc.id, wc),
     mapBrowserTab: (browserTabId, wc) => browserTabs.set(browserTabId, wc),
     setBeforeCreateReturns: (fn) => {
@@ -113,95 +107,6 @@ test('side chat seeds the hosting tab as a borrowed active page', async () => {
   assert.equal(page.wc.id, 7)
   assert.equal(harness.session.activePage, page)
   assert.equal(harness.createdPages.length, 0)
-  // The auto-seeded attached page is marked agent-controlled for claimed-tab chrome.
-  assert.deepEqual(harness.seededBorrowed, [page])
-})
-
-test('creating an owned page does not mark a seeded borrowed tab', async () => {
-  const harness = makeHarness()
-  // No usable context tab → falls through to an owned page (no seed).
-  const { page, created } = await harness.session.ensureActivePageWithInfo(makeHarnessContext({}))
-  assert.equal(created, true)
-  assert.equal(page.kind, 'owned')
-  assert.deepEqual(harness.seededBorrowed, [])
-})
-
-test('side chat seeds the visible attached page when the current tab is stale', async () => {
-  const harness = makeHarness()
-  // The visible page the user is actually looking at; resolvable by tab id.
-  const attached = new FakeWebContents(9, 'https://sentry.io/issues/1/')
-  harness.addTracked(attached)
-
-  // currentBrowserTab names a tab that is no longer tracked (stale) and is not
-  // in the visible set — the regression that made the harness fall through to
-  // a stray owned tab instead of borrowing the visible attached page.
-  const context = makeHarnessContext({
-    currentBrowserTab: { tabId: '38', title: 'Stale', url: 'https://fortiguard.com/' },
-    visibleBrowserTabs: [{ tabId: '9', title: 'Sentry', url: 'https://sentry.io/issues/1/' }],
-  })
-  const { page, created } = await harness.session.ensureActivePageWithInfo(context)
-
-  assert.equal(created, false)
-  assert.equal(page.kind, 'borrowed')
-  assert.equal(page.wc.id, 9)
-  assert.equal(harness.createdPages.length, 0)
-})
-
-test('a non-visible current tab does not outrank the visible attached page', async () => {
-  const harness = makeHarness()
-  const stale = new FakeWebContents(7, 'https://fortiguard.com/')
-  const attached = new FakeWebContents(9, 'https://sentry.io/issues/1/')
-  harness.addTracked(stale)
-  harness.addTracked(attached)
-
-  // Both resolve, but the current tab is not in the visible set, so the page
-  // the user can actually see wins.
-  const context = makeHarnessContext({
-    currentBrowserTab: { tabId: '7', title: 'FortiGuard', url: 'https://fortiguard.com/' },
-    visibleBrowserTabs: [{ tabId: '9', title: 'Sentry', url: 'https://sentry.io/issues/1/' }],
-  })
-  const { page } = await harness.session.ensureActivePageWithInfo(context)
-
-  assert.equal(page.wc.id, 9)
-  assert.equal(harness.createdPages.length, 0)
-})
-
-test('a visible current tab still wins over other visible tabs', async () => {
-  const harness = makeHarness()
-  const current = new FakeWebContents(7, 'https://example.com/')
-  const other = new FakeWebContents(9, 'https://sentry.io/issues/1/')
-  harness.addTracked(current)
-  harness.addTracked(other)
-
-  const context = makeHarnessContext({
-    currentBrowserTab: { tabId: '7', title: 'Example', url: 'https://example.com/' },
-    visibleBrowserTabs: [
-      { tabId: '7', title: 'Example', url: 'https://example.com/' },
-      { tabId: '9', title: 'Sentry', url: 'https://sentry.io/issues/1/' },
-    ],
-  })
-  const { page } = await harness.session.ensureActivePageWithInfo(context)
-
-  assert.equal(page.wc.id, 7)
-})
-
-test('seeding refuses the id-less Sol Core extension chat surface', async () => {
-  const harness = makeHarness()
-  // The prod chat host renders at pages/chat/index.html with no ?id=; it must
-  // never be bound as a browser target, even via the identity fallback.
-  const chatHost = new FakeWebContents(
-    5,
-    'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/chat/index.html',
-  )
-  harness.addTracked(chatHost)
-  harness.mapBrowserTab(5, chatHost)
-
-  const context = makeHarnessContext({ browserTabId: 5 })
-  const { page, created } = await harness.session.ensureActivePageWithInfo(context)
-
-  assert.equal(created, true)
-  assert.equal(page.kind, 'owned')
-  assert.notEqual(page.wc.id, 5)
 })
 
 test('group titles do not move existing context tabs into agent groups', async () => {

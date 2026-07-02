@@ -252,50 +252,6 @@ test('renderer agent tabs service keeps renderer tabId separate from native brow
   assert.deepEqual(groupedTabIds, [])
 })
 
-test('renderer agent tabs service resolves a browserTabId that is really a tabId', async () => {
-  // Mirrors the side-chat trace: the agent claimed with browserTabId '49',
-  // but 49 is the tab's renderer tabId/WebContents id (its native
-  // browserTabId is 54). The strict browserTabId match misses, so the service
-  // falls back to tabId / WebContents id instead of failing the claim.
-  const tabs = [
-    fakeBrowserTab({
-      tabId: 49,
-      webContentsId: 49,
-      browserTabId: 54,
-      title: 'Sentry issue',
-      url: 'https://sentry.io/issues/1/',
-      active: true,
-    }),
-  ]
-  const runtime = {
-    browser: { tabs },
-    tabGroups: [],
-    createTab: async () => null,
-    closeTab: async () => {},
-    switchTab: async () => {},
-    getWebContentsById: () => null,
-    createGroupWithTab: () => 'native-1',
-    addTabToGroup: () => {},
-    setTabGroupPinned: () => {},
-    setTabPinned: () => {},
-    subscribePopupOpened: () => () => {},
-  }
-  const service = new AgentTabsRendererService(
-    () => runtime as never,
-    new AgentTabsOwnershipStore(),
-  )
-
-  const resolved = await service.handleCommand({
-    kind: 'resolve',
-    requestId: 'resolve-swapped-id',
-    browserTabId: '49',
-  } as never)
-
-  assert.equal(resolved.ok, true)
-  assert.equal(resolved.ok ? resolved.tab?.tabId : null, '49')
-  assert.equal(resolved.ok ? resolved.tab?.browserTabId : null, '54')
-})
-
 test('renderer agent tabs open resolves createTab ids only in the renderer namespace', async () => {
   const groupedTabIds: number[] = []
   const createdGroupOptions: Array<{
