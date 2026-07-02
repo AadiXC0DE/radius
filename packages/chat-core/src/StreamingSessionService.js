@@ -361,7 +361,7 @@ class StreamingSessionServiceImpl {
      */
     updateContextState(session, messages, options) {
         try {
-            // Internal Inspector helpers (contextManager, ImageStripper, etc.) are
+            // Internal Sol helpers (contextManager, ImageStripper, etc.) are
             // typed against ChatMessageLike. They'll be parameterized in a future
             // chunk; for now we cast at the boundary.
             const inspectorMessages = messages;
@@ -426,7 +426,7 @@ class StreamingSessionServiceImpl {
         }
         session.isCompacting = true;
         try {
-            // Internal Inspector helpers expect ChatMessageLike; cast at boundary.
+            // Internal Sol helpers expect ChatMessageLike; cast at boundary.
             const inspectorMessages = messages;
             const messagesToSummarize = session.contextManager.getMessagesToSummarize(inspectorMessages);
             if (messagesToSummarize.length === 0) {

@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { createCodexRuntimeExtension } from '../../src/main/extensions/agent-harnesses/codex/index.ts'
+import {
+  createCodexRuntimeExtension,
+  type CodexRuntimeExtensionDependencies,
+} from '../../src/main/extensions/agent-harnesses/codex/index.ts'
 import { BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS } from '../../src/main/extensions/agent-harnesses/bundled.ts'
 import { createRuntimeManagedAgentExtensionRegistry } from '../../src/main/lib/agent-runtime/extensions/registry.ts'
 import type { RuntimeManagedAgentExtension } from '../../src/main/lib/agent-runtime/extensions/types.ts'
-import { parseAgentHarnessSettingsConfigSources } from '../../src/shared/agent-runtime/harness-settings-catalog.ts'
+import {
+  parseAgentHarnessSettingsConfig,
+  parseAgentHarnessSettingsConfigSources,
+} from '../../src/shared/agent-runtime/harness-settings-catalog.ts'
 import {
   normalizeAgentHarnessRuntimeCatalogs,
 } from '../../src/shared/agent-runtime/harness-model-catalog.ts'
@@ -18,10 +24,24 @@ import {
   intelligenceOptionsForCodexBridgeRuntimeModel,
 } from '../../src/shared/codex/codex-bridge-runtime.ts'
 
-const noopDependencies = {
+const noopDependencies: CodexRuntimeExtensionDependencies = {
   startTurn: async () => {},
   abortTurn: () => {},
   steerTurn: () => {},
+  getAuthStatus: async () => ({
+    connected: false,
+    credentialSource: 'none' as const,
+    credentialType: 'none' as const,
+    description: 'Create config.toml or run codex login to set up your Codex harness.',
+    providerLabel: 'Not configured',
+    authLabel: 'Not configured',
+    homePath: '/tmp/.codex',
+    configPath: '/tmp/.codex/config.toml',
+    authPath: '/tmp/.codex/auth.json',
+  }),
+  saveApiKey: async () => {},
+  runLogin: async () => {},
+  openConfig: async () => {},
 }
 
 test('Codex harness extension owns the model catalog consumed by runtime UI', () => {
@@ -147,13 +167,85 @@ test('Codex harness settings config exposes native setup lanes', () => {
   assert.equal(codex?.setupLanes[0]?.piProvider, undefined)
   assert.equal(codex?.setupLanes[0]?.label, 'CLI')
   assert.equal(codex?.setupLanes[0]?.description, 'Use Codex CLI login and config.toml')
-  assert.equal(codex?.setupLanes[0]?.configTarget, 'codex-config-file')
+  assert.equal(codex?.setupLanes[0]?.primaryActionId, 'codex.login')
+  assert.equal(codex?.setupLanes[0]?.primaryActionLabel, 'Run codex login')
   assert.equal(codex?.setupLanes[1]?.label, 'API key')
   assert.equal(codex?.setupLanes[1]?.credentialType, 'api-key')
-  assert.equal(codex?.setupLanes[1]?.configTarget, 'codex-auth-file')
+  assert.equal(codex?.setupLanes[1]?.configTarget, undefined)
+  assert.deepEqual(codex?.setupLanes[1]?.fields, [{
+    id: 'apiKey',
+    type: 'secret',
+    placeholder: 'OpenAI API key',
+    saveButtonLabel: 'Save',
+  }])
   assert.equal(codex?.advancedSetup?.file, 'config.toml')
-  assert.equal(codex?.advancedSetup?.configTarget, 'codex-config-file')
+  assert.equal(codex?.advancedSetup?.actionId, 'codex.openConfig')
+  assert.equal(codex?.advancedSetup?.actionLabel, 'Open config.toml')
   assert.equal(codex?.advancedSetup?.label, 'Codex config')
   assert.ok(codex?.settings.includes('Codex config.toml'))
   assert.ok(codex?.capabilities.includes('Browser tools'))
+})
+
+test('harness settings config normalizes fields, action ids, and legacy inputs', () => {
+  const config = parseAgentHarnessSettingsConfig(`
+schemaVersion = 1
+id = "acme"
+label = "Acme"
+logo = "sparkles"
+runtimeProvider = "acme-runtime"
+advancedSetupLabel = "Acme config"
+advancedSetupFile = "config.json"
+advancedSetupActionId = "acme.openConfig"
+advancedSetupActionLabel = "Open config"
+models = []
+settings = []
+capabilities = []
+
+[[setupLanes]]
+id = "acme-api"
+label = "API"
+credentialType = "api-key"
+fields = ["apiKey", "endpoint"]
+fieldApiKeyType = "secret"
+fieldApiKeyPlaceholder = "Acme API key"
+fieldEndpointType = "text"
+fieldEndpointLabel = "Endpoint"
+fieldEndpointPlaceholder = "https://api.acme.test"
+primaryActionId = "acme.refreshModels"
+primaryActionLabel = "Refresh models"
+clearActionId = "acme.clear"
+
+[[setupLanes]]
+id = "legacy-api"
+label = "Legacy API"
+credentialType = "api-key"
+inputType = "api-key"
+inputPlaceholder = "Legacy API key"
+inputSaveButtonLabel = "Save legacy"
+`, 'acme-settings')
+
+  assert.equal(config.advancedSetup?.actionId, 'acme.openConfig')
+  assert.equal(config.advancedSetup?.actionLabel, 'Open config')
+  assert.deepEqual(config.setupLanes[0]?.fields, [
+    {
+      id: 'apiKey',
+      type: 'secret',
+      placeholder: 'Acme API key',
+    },
+    {
+      id: 'endpoint',
+      type: 'text',
+      label: 'Endpoint',
+      placeholder: 'https://api.acme.test',
+    },
+  ])
+  assert.equal(config.setupLanes[0]?.primaryActionId, 'acme.refreshModels')
+  assert.equal(config.setupLanes[0]?.primaryActionLabel, 'Refresh models')
+  assert.equal(config.setupLanes[0]?.clearActionId, 'acme.clear')
+  assert.deepEqual(config.setupLanes[1]?.fields, [{
+    id: 'apiKey',
+    type: 'secret',
+    placeholder: 'Legacy API key',
+    saveButtonLabel: 'Save legacy',
+  }])
 })

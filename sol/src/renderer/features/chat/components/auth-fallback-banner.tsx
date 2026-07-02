@@ -26,11 +26,10 @@ export function AuthFallbackBanner({
   onOpenSettings,
 }: AuthFallbackBannerProps) {
   const title = payload?.reason === 'anonymous-limit-exhausted'
-    ? 'Codex auth needed to continue'
-    : 'Codex auth needed'
-  const message = payload?.reason === 'anonymous-limit-exhausted'
-    ? 'Open Settings and check your Codex config or run codex login.'
-    : 'Set up your Codex config or run codex login before starting this chat.'
+    ? 'Auth needed to continue'
+    : 'Auth needed'
+  const message = payload?.message?.trim()
+    || 'Open Settings and configure the selected agent harness before starting this chat.'
 
   return (
     <ChatStatusBanner

@@ -304,6 +304,8 @@ function shellOutputText(event: Record<string, unknown>): string {
 
 export class CursorCanonicalEventNormalizer {
   private assistantDeltaText = ''
+  private assistantTextDeltaSeen = false
+  private assistantSegmentIndex = 1
   private reasoningStarted = false
   private reasoningText = ''
   private lastRunningToolId: string | null = null
@@ -321,11 +323,13 @@ export class CursorCanonicalEventNormalizer {
     switch (update.type) {
       case 'text-delta':
         if (!update.text) return []
+        this.assistantTextDeltaSeen = true
         this.assistantDeltaText += update.text
         return [{
           kind: 'message.delta',
           source: CURSOR_EVENT_SOURCE,
           payload: {
+            itemId: this.assistantItemId(),
             text: update.text,
             role: 'assistant',
           },
@@ -392,12 +396,13 @@ export class CursorCanonicalEventNormalizer {
     }
     switch (message.type) {
       case 'assistant': {
-        if (this.assistantDeltaText) return []
+        if (this.assistantTextDeltaSeen) return []
         const text = textFromAssistantMessage(message)
         return text ? [{
           kind: 'message.completed',
           source: CURSOR_EVENT_SOURCE,
           payload: {
+            itemId: this.assistantItemId(),
             text,
             role: 'assistant',
           },
@@ -501,16 +506,19 @@ export class CursorCanonicalEventNormalizer {
     this.startedToolIds.add(toolId)
     this.lastRunningToolId = toolId
     const type = toolType(toolCall)
-    return [toolEvent({
-      kind: 'tool.started',
-      status: 'running',
-      toolId,
-      toolName: type,
-      label: toolLabel(toolCall, false, type),
-      args: asArgsRecord(toolCall.args),
-      tool: toolMetadata(toolCall, type),
-      raw,
-    })]
+    return [
+      ...this.completeAssistantBeforeTool(raw),
+      toolEvent({
+        kind: 'tool.started',
+        status: 'running',
+        toolId,
+        toolName: type,
+        label: toolLabel(toolCall, false, type),
+        args: asArgsRecord(toolCall.args),
+        tool: toolMetadata(toolCall, type),
+        raw,
+      }),
+    ]
   }
 
   private toolCompletedFromUpdate(
@@ -536,7 +544,11 @@ export class CursorCanonicalEventNormalizer {
       tool: toolMetadata(toolCall, type),
       raw,
     })
-    return [event, ...filePatchEventsForTool({ toolId, toolName: type, toolCall, raw })]
+    return [
+      ...(this.startedToolIds.has(toolId) ? [] : this.completeAssistantBeforeTool(raw)),
+      event,
+      ...filePatchEventsForTool({ toolId, toolName: type, toolCall, raw }),
+    ]
   }
 
   private toolFromStreamMessage(
@@ -627,11 +639,24 @@ export class CursorCanonicalEventNormalizer {
       status: 'completed',
       source: CURSOR_EVENT_SOURCE,
       payload: {
+        itemId: this.assistantItemId(),
         text,
         role: 'assistant',
       },
       raw,
     }]
+  }
+
+  private completeAssistantBeforeTool(raw: unknown): RuntimeAgentCanonicalEventInput[] {
+    const events = this.completeOpenAssistantMessage(raw)
+    if (events.length > 0) {
+      this.assistantSegmentIndex += 1
+    }
+    return events
+  }
+
+  private assistantItemId(): string {
+    return `${this.runId}:assistant-message-${this.assistantSegmentIndex}`
   }
 
   private turnError(message: string, raw: unknown): RuntimeAgentCanonicalEventInput {

@@ -71,6 +71,9 @@ export async function resolveCursorApiKey(
       credentialSource: 'environment',
     }
   }
+  if (env.SOL_CURSOR_AGENT_REQUIRE_SCOPED_API_KEY === '1') {
+    return null
+  }
   const stored = await cursorAuthStore.load()
   const apiKey = stored?.apiKey.trim()
   return apiKey

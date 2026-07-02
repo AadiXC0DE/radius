@@ -715,7 +715,7 @@ export class IncrementalAgentProcessor {
         // Standalone tools close the current batch so their dedicated UI stays visible.
         this.closeCurrentInterleavedBatch(runId, evt.timestampMs)
       } else if (isInspectorNativeTool(item.toolName)) {
-        // Inspector native tools (screenshot, navigate, scroll) close the batch
+        // Sol native tools (screenshot, navigate, scroll) close the batch
         // and render standalone so the screenshot image / navigation is visible
         // inline in the chat instead of being collapsed into "Explored …".
         this.closeCurrentInterleavedBatch(runId, evt.timestampMs)

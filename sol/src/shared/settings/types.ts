@@ -15,6 +15,7 @@ import type {
   BrowserShellAgentCredentialSource,
   BrowserShellAgentCredentialType,
 } from '@shared/agent-auth/contracts'
+import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
 import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
 
 export type SettingsSectionId =
@@ -78,19 +79,40 @@ export type NativeSettingsChatDetailRowSnapshot = {
   value: string
 }
 
+export type NativeSettingsChatSetupFieldSnapshot = {
+  id: string
+  type: 'secret' | 'text'
+  label?: string
+  placeholder?: string
+  saveButtonLabel?: string
+}
+
 export type NativeSettingsChatSetupLaneSnapshot = {
   id: string
   label: string
   logo?: NativeSettingsChatAgentLogo
   description?: string
   detailRows?: NativeSettingsChatDetailRowSnapshot[]
+  formFields?: NativeSettingsChatSetupFieldSnapshot[]
+  formSubmitActionPayload?: {
+    type: 'submit-harness-settings'
+    provider: BrowserShellRuntimeProvider
+    harnessId: string
+    setupLaneId: string
+    values?: Record<string, string>
+  }
   apiKeyEditable?: boolean
   apiKeyPlaceholder?: string
   apiKeySaveButtonLabel?: string
   apiKeySaveActionPayload?:
     | { type: 'save-agent-api-key'; agent: PiInferenceProviderId }
-    | { type: 'save-codex-api-key' }
-    | { type: 'save-cursor-api-key' }
+    | {
+        type: 'submit-harness-settings'
+        provider: BrowserShellRuntimeProvider
+        harnessId: string
+        setupLaneId: string
+        values?: Record<string, string>
+      }
   credentialSource?: BrowserShellAgentCredentialSource
   credentialType?: BrowserShellAgentCredentialType
   setupStatus?: NativeSettingsChatSetupStatus
@@ -343,27 +365,30 @@ export type NativeSettingsAction =
       apiKey: string
     }
   | {
-      type: 'save-codex-api-key'
-      apiKey: string
+      type: 'submit-harness-settings'
+      provider: BrowserShellRuntimeProvider
+      harnessId: string
+      setupLaneId: string
+      values?: Record<string, string>
+      apiKey?: string
     }
   | {
-      type: 'save-cursor-api-key'
-      apiKey: string
+      type: 'clear-harness-settings'
+      provider: BrowserShellRuntimeProvider
+      harnessId: string
+      setupLaneId: string
     }
   | {
-      type: 'clear-cursor-api-key'
-    }
-  | {
-      type: 'run-codex-login'
+      type: 'execute-harness-settings-action'
+      provider: BrowserShellRuntimeProvider
+      harnessId: string
+      setupLaneId?: string
+      actionId: string
     }
   | {
       type: 'open-provider-config'
       target: 'auth-file' | 'models-file' | 'agent-directory'
       agent?: PiInferenceProviderId
-    }
-  | {
-      type: 'open-codex-config'
-      target: 'config-file' | 'auth-file' | 'home'
     }
   | {
       type: 'open-provider-setup'

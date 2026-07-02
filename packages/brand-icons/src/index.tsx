@@ -58,7 +58,7 @@ export const OpenAI = memo<IconProps>(({ size = '1em', className, style, ...rest
 ))
 OpenAI.displayName = 'OpenAI'
 
-export const Inspector = memo<IconProps>(({ size = '1em', className, style, ...rest }) => (
+export const Sol = memo<IconProps>(({ size = '1em', className, style, ...rest }) => (
   <>
     <svg
       height={size}
@@ -70,7 +70,7 @@ export const Inspector = memo<IconProps>(({ size = '1em', className, style, ...r
       style={{ flex: 'none', lineHeight: 1, ...style }}
       {...rest}
     >
-      <title>Inspector</title>
+      <title>Sol</title>
       <circle cx="9.76" cy="11.26" r="9.4" fill="black" />
       <path
         d="M9.56836 13.5935C8.93629 12.0392 10.4882 10.4910 12.041 11.1267L20.5361 14.6062C22.0298 15.218 22.1231 17.2977 20.6904 18.0408L18.2998 19.2801C18.0127 19.4289 17.7795 19.6641 17.6318 19.9519L16.4609 22.2332C15.7214 23.6746 13.6308 23.5825 13.0205 22.0818L9.56836 13.5935Z"
@@ -89,7 +89,7 @@ export const Inspector = memo<IconProps>(({ size = '1em', className, style, ...r
       style={{ flex: 'none', lineHeight: 1, ...style }}
       {...rest}
     >
-      <title>Inspector</title>
+      <title>Sol</title>
       <circle cx="9.76" cy="11.26" r="9.4" fill="white" />
       <path
         d="M9.56836 13.5935C8.93629 12.0392 10.4882 10.4910 12.041 11.1267L20.5361 14.6062C22.0298 15.218 22.1231 17.2977 20.6904 18.0408L18.2998 19.2801C18.0127 19.4289 17.7795 19.6641 17.6318 19.9519L16.4609 22.2332C15.7214 23.6746 13.6308 23.5825 13.0205 22.0818L9.56836 13.5935Z"
@@ -100,7 +100,7 @@ export const Inspector = memo<IconProps>(({ size = '1em', className, style, ...r
     </svg>
   </>
 ))
-Inspector.displayName = 'Inspector'
+Sol.displayName = 'Sol'
 
 export const ZLM = memo<IconProps>(({ size = '1em', className, style, ...rest }) => (
   <svg

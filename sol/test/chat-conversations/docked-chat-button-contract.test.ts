@@ -510,7 +510,7 @@ test('browser-shell empty chat uses the shared desktop empty state', () => {
 
   assert.doesNotMatch(
     chatSurfaceSource,
-    /Ask the Inspector agent a question\. Conversations are saved locally to\s+this profile\./,
+    /Ask the Sol agent a question\. Conversations are saved locally to\s+this profile\./,
   )
   assert.doesNotMatch(chatSurfaceSource, /renderEmptyState=\{/)
   assert.doesNotMatch(chatSurfaceSource, /CapabilityPillsEmptyState/)

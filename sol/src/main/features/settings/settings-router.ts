@@ -1,6 +1,4 @@
 import { existsSync } from 'node:fs'
-import { chmod, mkdtemp, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { app, BrowserWindow, dialog, nativeImage, nativeTheme, session, shell, type NativeImage, type Session } from 'electron'
@@ -27,7 +25,6 @@ import {
 } from '@main/lib/workos-auth'
 import {
   ensurePiAuthFile,
-  ensurePiAgentDir,
   ensurePiModelsConfigFile,
   ensurePiProviderAuthConfig,
   ensurePiProviderModelsConfig,
@@ -43,6 +40,7 @@ import {
   checkForBrowserShellUpdatesManually,
   setBrowserShellUpdateChannel,
 } from '@main/lib/updates/update-controller'
+import type { AgentHarnessRuntimeProviderModelCatalog } from '@shared/agent-runtime/harness-model-catalog'
 import {
   resetAllKeybindings,
   resetKeybinding,
@@ -50,21 +48,11 @@ import {
   setKeybindingOverride,
 } from '@main/lib/keybindings/keybindings-store'
 import {
-  ensureUserCodexAuthFile,
-  ensureUserCodexConfigFile,
-  ensureUserCodexHome,
-  getUserCodexHome,
-  getUserCodexAuthPath,
-  getUserCodexConfigPath,
-  saveUserCodexApiKey,
-} from '@main/lib/codex/user-config'
-import {
-  clearUserCursorApiKey,
-  fetchCursorAgentModelCatalog,
-  saveUserCursorApiKey,
-} from '@main/lib/cursor/user-config.ts'
-import { CURSOR_AGENT_PROVIDER_ID } from '@shared/cursor/cursor-agent-runtime'
-import { resolveBundledCodexPath } from '@main/lib/codex/binary'
+  clearRuntimeManagedAgentSettings,
+  ensureAgentHarnessUserExtensionRoot,
+  executeRuntimeManagedAgentSettingsAction,
+  submitRuntimeManagedAgentSettings,
+} from '@main/lib/agent-runtime/extensions/service.ts'
 import { setNativeSettingsUpdatePhase } from './settings-ui-state'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
@@ -197,36 +185,6 @@ function getProviderSetupDialog(providerId: string): { detail: string; message: 
   }
 }
 
-function shellSingleQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`
-}
-
-async function runCodexLoginInTerminal(): Promise<void> {
-  const codexPath = resolveBundledCodexPath()
-  if (!codexPath) {
-    throw new Error('Bundled Codex was not found. In dev, run `pnpm stage:codex-runtime` from sol/.')
-  }
-
-  const scriptDir = await mkdtemp(join(tmpdir(), 'sol-codex-login-'))
-  const scriptPath = join(scriptDir, 'Run Codex Login.command')
-  const script = [
-    '#!/bin/zsh',
-    'set -e',
-    `export CODEX_HOME=${shellSingleQuote(getUserCodexHome())}`,
-    `${shellSingleQuote(codexPath)} login`,
-    'echo',
-    'echo "Codex login finished. You can close this window."',
-    'read -k 1 "?Press any key to close..." || true',
-    '',
-  ].join('\n')
-  await writeFile(scriptPath, script, { mode: 0o700 })
-  await chmod(scriptPath, 0o700)
-  const openError = await shell.openPath(scriptPath)
-  if (openError) {
-    throw new Error(openError)
-  }
-}
-
 function getSettingsProfileSession(): ElectronContentBlockingSession {
   const profileId = latestMacOptions?.profileId ?? profileSettingsHandlers?.getFocusedProfileId()
   const profile = profileId ? getProfileRegistry().getProfile(profileId) : null
@@ -324,8 +282,6 @@ function startPiConfigRefreshWatcher(): void {
   piConfigWatcher = chokidar.watch([
     getPiAuthPath(),
     getPiModelsPath(),
-    getUserCodexAuthPath(),
-    getUserCodexConfigPath(),
   ], {
     awaitWriteFinish: {
       pollInterval: 50,
@@ -413,8 +369,7 @@ function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): b
     case 'disconnect-workos-auth':
     case 'connect-agent':
     case 'open-provider-config':
-    case 'open-codex-config':
-    case 'run-codex-login':
+    case 'execute-harness-settings-action':
     case 'open-profile-window':
     case 'open-profile-url':
     case 'import-chrome-profile':
@@ -427,32 +382,33 @@ function shouldPreserveSettingsFocusAfterAction(action: NativeSettingsAction): b
 function redactNativeSettingsActionForLog(action: NativeSettingsAction): NativeSettingsAction {
   if (
     action.type !== 'save-agent-api-key' &&
-    action.type !== 'save-codex-api-key' &&
-    action.type !== 'save-cursor-api-key'
+    action.type !== 'submit-harness-settings'
   ) {
     return action
   }
-  return { ...action, apiKey: '[redacted]' }
-}
-
-async function refreshCursorAgentModelCatalog(apiKey: string): Promise<void> {
-  try {
-    const catalog = await fetchCursorAgentModelCatalog(apiKey)
-    updateNativeSettingsPreferences({
-      agentHarnessModelCatalogs: {
-        ...getNativeSettingsPreferences().agentHarnessModelCatalogs,
-        [CURSOR_AGENT_PROVIDER_ID]: catalog,
-      },
-    })
-    broadcastSettingsPreferences()
-  } catch (error) {
-    console.warn('[settings-router] failed to refresh Cursor model catalog:', error instanceof Error ? error.message : String(error))
+  return {
+    ...action,
+    ...(action.apiKey ? { apiKey: '[redacted]' } : {}),
+    ...(action.values ? { values: Object.fromEntries(Object.keys(action.values).map((key) => [key, '[redacted]'])) } : {}),
   }
 }
 
-function clearCachedCursorAgentModelCatalog(): void {
+function cacheHarnessModelCatalog(
+  catalog: AgentHarnessRuntimeProviderModelCatalog | undefined,
+): void {
+  if (!catalog) return
+  updateNativeSettingsPreferences({
+    agentHarnessModelCatalogs: {
+      ...getNativeSettingsPreferences().agentHarnessModelCatalogs,
+      [catalog.provider]: catalog,
+    },
+  })
+  broadcastSettingsPreferences()
+}
+
+function clearCachedHarnessModelCatalog(provider: string): void {
   const catalogs = { ...getNativeSettingsPreferences().agentHarnessModelCatalogs }
-  delete catalogs[CURSOR_AGENT_PROVIDER_ID]
+  delete catalogs[provider]
   updateNativeSettingsPreferences({ agentHarnessModelCatalogs: catalogs })
   broadcastSettingsPreferences()
 }
@@ -620,19 +576,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
           ? action.agent
             ? await ensurePiProviderAuthConfig(action.agent)
             : await ensurePiAuthFile()
-          : await ensurePiAgentDir()
-      const openError = await shell.openPath(targetPath)
-      if (openError) {
-        throw new Error(openError)
-      }
-      return
-    }
-    case 'open-codex-config': {
-      const targetPath = action.target === 'config-file'
-        ? await ensureUserCodexConfigFile()
-        : action.target === 'auth-file'
-          ? await ensureUserCodexAuthFile()
-          : await ensureUserCodexHome()
+          : ensureAgentHarnessUserExtensionRoot()
       const openError = await shell.openPath(targetPath)
       if (openError) {
         throw new Error(openError)
@@ -692,27 +636,32 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       scheduleMacPresenterRefresh()
       return
     }
-    case 'save-codex-api-key': {
-      await saveUserCodexApiKey(action.apiKey)
-      scheduleMacPresenterRefresh()
-      return
-    }
-    case 'save-cursor-api-key': {
-      await saveUserCursorApiKey(action.apiKey)
-      await refreshCursorAgentModelCatalog(action.apiKey.trim())
+    case 'submit-harness-settings': {
+      const result = await submitRuntimeManagedAgentSettings(action.provider, {
+        setupLaneId: action.setupLaneId,
+        values: action.values ?? (action.apiKey ? { apiKey: action.apiKey } : {}),
+      })
+      if (result) cacheHarnessModelCatalog(result.modelCatalog)
       emitAgentAuthChanged()
       scheduleMacPresenterRefresh()
       return
     }
-    case 'clear-cursor-api-key': {
-      await clearUserCursorApiKey()
-      clearCachedCursorAgentModelCatalog()
+    case 'clear-harness-settings': {
+      await clearRuntimeManagedAgentSettings(action.provider, {
+        setupLaneId: action.setupLaneId,
+      })
+      clearCachedHarnessModelCatalog(action.provider)
       emitAgentAuthChanged()
       scheduleMacPresenterRefresh()
       return
     }
-    case 'run-codex-login': {
-      await runCodexLoginInTerminal()
+    case 'execute-harness-settings-action': {
+      const result = await executeRuntimeManagedAgentSettingsAction(action.provider, {
+        setupLaneId: action.setupLaneId,
+        actionId: action.actionId,
+      })
+      if (result) cacheHarnessModelCatalog(result.modelCatalog)
+      emitAgentAuthChanged()
       scheduleMacPresenterRefresh()
       return
     }

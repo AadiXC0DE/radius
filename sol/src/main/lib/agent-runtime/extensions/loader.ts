@@ -1,17 +1,27 @@
-import { readFileSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import { parse as parseYaml } from 'yaml'
 
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
+import {
+  normalizeAgentHarnessRuntimeCatalogs,
+  type AgentHarnessRuntimeProviderRuntimeCatalog,
+} from '@shared/agent-runtime/harness-model-catalog'
 
 import type {
+  AgentHarnessActivation,
   AgentHarnessBinaryReference,
   AgentHarnessCapability,
   AgentHarnessExtensionDescriptor,
   AgentHarnessHostApi,
   AgentHarnessManifest,
+  AgentHarnessPackageVerification,
+  AgentHarnessPlatformSupport,
   BundledAgentHarnessExtensionDefinition,
+  InstalledAgentHarnessStatus,
 } from './plugin-types.ts'
 import type {
   RuntimeManagedAgentExtension,
@@ -20,6 +30,8 @@ import type {
 
 export const AGENT_HARNESS_DEV_MODE_ENV = 'SOL_AGENT_HARNESS_DEV_MODE'
 export const AGENT_HARNESS_EXTENSION_DIRS_ENV = 'SOL_AGENT_HARNESS_EXTENSION_DIRS'
+export const AGENT_HARNESS_USER_EXTENSION_ROOT_ENV = 'SOL_AGENT_HARNESS_USER_EXTENSION_ROOT'
+export const AGENT_HARNESS_DISABLED_MARKER = '.disabled'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -55,13 +67,13 @@ function readOptionalStringArray(
   object: Record<string, unknown>,
   key: string,
   sourceLabel: string,
-): readonly AgentHarnessCapability[] | undefined {
+): readonly string[] | undefined {
   const value = object[key]
   if (value === undefined || value === null) return undefined
   if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string' || entry.trim().length === 0)) {
     throw new Error(`Invalid agent harness manifest ${sourceLabel}: ${key} must be a string array.`)
   }
-  return value.map((entry) => entry.trim() as AgentHarnessCapability)
+  return value.map((entry) => entry.trim())
 }
 
 function readOptionalBinaries(
@@ -92,6 +104,101 @@ function readRuntimeProvider(value: string, sourceLabel: string): BrowserShellRu
   return trimmed as BrowserShellRuntimeProvider
 }
 
+function readOptionalActivation(
+  object: Record<string, unknown>,
+  sourceLabel: string,
+): AgentHarnessActivation | undefined {
+  const value = object.activation
+  if (value === undefined || value === null) return undefined
+  if (!isRecord(value)) {
+    throw new Error(`Invalid agent harness manifest ${sourceLabel}: activation must be an object.`)
+  }
+  const type = readNonEmptyString(value, 'type', sourceLabel)
+  if (type === 'main-process') return { type: 'main-process' }
+  if (type !== 'external-process') {
+    throw new Error(`Invalid agent harness manifest ${sourceLabel}: unsupported activation.type ${type}.`)
+  }
+  const catalogSource = readOptionalString(value, 'catalogSource', sourceLabel)
+  if (catalogSource && catalogSource !== 'manifest' && catalogSource !== 'rpc') {
+    throw new Error(`Invalid agent harness manifest ${sourceLabel}: unsupported activation.catalogSource ${catalogSource}.`)
+  }
+  const args = readOptionalStringArray(value, 'args', sourceLabel)
+  const cwd = readOptionalString(value, 'cwd', sourceLabel)
+  const envAllowlist = readOptionalStringArray(value, 'envAllowlist', sourceLabel)
+  return {
+    type: 'external-process',
+    command: readNonEmptyString(value, 'command', sourceLabel),
+    ...(args ? { args } : {}),
+    ...(cwd ? { cwd } : {}),
+    ...(envAllowlist ? { envAllowlist } : {}),
+    ...(catalogSource ? { catalogSource: catalogSource as 'manifest' | 'rpc' } : {}),
+  }
+}
+
+function readOptionalPlatforms(
+  object: Record<string, unknown>,
+  sourceLabel: string,
+): readonly AgentHarnessPlatformSupport[] | undefined {
+  const value = object.platforms
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value)) {
+    throw new Error(`Invalid agent harness manifest ${sourceLabel}: platforms must be an array.`)
+  }
+  return value.map((entry, index) => {
+    if (!isRecord(entry)) {
+      throw new Error(`Invalid agent harness manifest ${sourceLabel}: platforms[${index}] must be an object.`)
+    }
+    const command = readOptionalString(entry, 'command', sourceLabel)
+    const args = readOptionalStringArray(entry, 'args', sourceLabel)
+    const sha256 = readOptionalString(entry, 'sha256', sourceLabel)
+    return {
+      platform: readNonEmptyString(entry, 'platform', sourceLabel),
+      arch: readNonEmptyString(entry, 'arch', sourceLabel),
+      ...(command ? { command } : {}),
+      ...(args ? { args } : {}),
+      ...(sha256 ? { sha256 } : {}),
+    }
+  })
+}
+
+function readOptionalVerification(
+  object: Record<string, unknown>,
+  sourceLabel: string,
+): AgentHarnessPackageVerification | undefined {
+  const value = object.verification
+  if (value === undefined || value === null) return undefined
+  if (!isRecord(value)) {
+    throw new Error(`Invalid agent harness manifest ${sourceLabel}: verification must be an object.`)
+  }
+  const sha256 = value.sha256
+  if (sha256 === undefined || sha256 === null) return {}
+  if (!isRecord(sha256)) {
+    throw new Error(`Invalid agent harness manifest ${sourceLabel}: verification.sha256 must be an object.`)
+  }
+  const hashes: Record<string, string> = {}
+  for (const [path, hash] of Object.entries(sha256)) {
+    if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/i.test(hash.trim())) {
+      throw new Error(`Invalid agent harness manifest ${sourceLabel}: verification.sha256.${path} must be a sha256 hex string.`)
+    }
+    hashes[path] = hash.trim().toLowerCase()
+  }
+  return { sha256: hashes }
+}
+
+function readOptionalRuntimeCatalog(
+  object: Record<string, unknown>,
+  provider: BrowserShellRuntimeProvider,
+): AgentHarnessRuntimeProviderRuntimeCatalog | undefined {
+  if (!isRecord(object.runtimeCatalog)) return undefined
+  const catalogs = normalizeAgentHarnessRuntimeCatalogs({
+    [provider]: {
+      provider,
+      ...object.runtimeCatalog,
+    },
+  })
+  return catalogs[provider]
+}
+
 export function parseAgentHarnessManifest(yamlText: string, sourceLabel = 'inline'): AgentHarnessManifest {
   const parsed = parseYaml(yamlText)
   if (!isRecord(parsed)) {
@@ -108,20 +215,25 @@ export function parseAgentHarnessManifest(yamlText: string, sourceLabel = 'inlin
     throw new Error(`Invalid agent harness manifest ${sourceLabel}: runtime must be an object.`)
   }
   const provider = readRuntimeProvider(readNonEmptyString(runtime, 'provider', sourceLabel), sourceLabel)
+  const activation = readOptionalActivation(parsed, sourceLabel)
   return {
     schemaVersion: 1,
     id: readNonEmptyString(parsed, 'id', sourceLabel),
     kind: 'agent-harness',
     version: readNonEmptyString(parsed, 'version', sourceLabel),
     entry: readNonEmptyString(parsed, 'entry', sourceLabel),
+    ...(activation ? { activation } : {}),
     runtime: {
       provider,
       rawAdapter: readNonEmptyString(runtime, 'rawAdapter', sourceLabel) as RuntimeManagedAgentRawAdapter,
       label: readOptionalString(runtime, 'label', sourceLabel),
       harness: readOptionalString(runtime, 'harness', sourceLabel),
     },
-    capabilities: readOptionalStringArray(parsed, 'capabilities', sourceLabel),
+    capabilities: readOptionalStringArray(parsed, 'capabilities', sourceLabel) as readonly AgentHarnessCapability[] | undefined,
     binaries: readOptionalBinaries(parsed, sourceLabel),
+    platforms: readOptionalPlatforms(parsed, sourceLabel),
+    verification: readOptionalVerification(parsed, sourceLabel),
+    runtimeCatalog: readOptionalRuntimeCatalog(parsed, provider),
   }
 }
 
@@ -132,15 +244,20 @@ export function readAgentHarnessManifestFile(path: string): AgentHarnessManifest
 export function createExternalAgentHarnessExtensionDescriptor(input: {
   manifestYaml: string
   manifestPath?: string
+  extensionRoot?: string
   sourceLabel: string
   trustLevel: 'dev' | 'signed'
+  disabled?: boolean
 }): AgentHarnessExtensionDescriptor {
   return {
     manifest: parseAgentHarnessManifest(input.manifestYaml, input.sourceLabel),
     manifestPath: input.manifestPath,
+    extensionRoot: input.extensionRoot ?? (input.manifestPath ? dirname(input.manifestPath) : undefined),
     sourceLabel: input.sourceLabel,
     trustLevel: input.trustLevel,
     activationMode: 'external-process-required',
+    packageSource: input.trustLevel === 'dev' ? 'dev' : 'installed',
+    disabled: input.disabled,
   }
 }
 
@@ -177,10 +294,188 @@ export function discoverExternalAgentHarnessExtensionDescriptors(
       return createExternalAgentHarnessExtensionDescriptor({
         manifestYaml: read(manifestPath),
         manifestPath,
+        extensionRoot: manifestPath.endsWith('.yaml') || manifestPath.endsWith('.yml') ? dirname(manifestPath) : entry,
         sourceLabel: manifestPath,
         trustLevel: 'dev',
       })
     })
+}
+
+export interface DiscoverInstalledAgentHarnessExtensionOptions {
+  env?: NodeJS.ProcessEnv
+  extensionRoot?: string
+  readFile?: (path: string) => string
+  exists?: (path: string) => boolean
+  readdir?: (path: string) => string[]
+  stat?: (path: string) => { isDirectory(): boolean }
+}
+
+export interface DiscoverInstalledAgentHarnessExtensionResult {
+  descriptors: AgentHarnessExtensionDescriptor[]
+  statuses: InstalledAgentHarnessStatus[]
+}
+
+export function defaultAgentHarnessUserExtensionRoot(env: NodeJS.ProcessEnv = process.env): string {
+  return env[AGENT_HARNESS_USER_EXTENSION_ROOT_ENV]?.trim() || join(homedir(), '.sol', 'extensions')
+}
+
+export function discoverInstalledAgentHarnessExtensionDescriptors(
+  options: DiscoverInstalledAgentHarnessExtensionOptions = {},
+): DiscoverInstalledAgentHarnessExtensionResult {
+  const env = options.env ?? process.env
+  const root = options.extensionRoot ?? defaultAgentHarnessUserExtensionRoot(env)
+  const exists = options.exists ?? existsSync
+  const read = options.readFile ?? ((path: string) => readFileSync(path, 'utf8'))
+  const list = options.readdir ?? ((path: string) => readdirSync(path))
+  const stat = options.stat ?? ((path: string) => statSync(path))
+  if (!exists(root)) return { descriptors: [], statuses: [] }
+
+  const descriptors: AgentHarnessExtensionDescriptor[] = []
+  const statuses: InstalledAgentHarnessStatus[] = []
+  for (const entry of list(root).sort()) {
+    const extensionRoot = join(root, entry)
+    try {
+      if (!stat(extensionRoot).isDirectory()) continue
+      const manifestPath = join(extensionRoot, 'manifest.yaml')
+      if (!exists(manifestPath)) {
+        statuses.push({
+          id: entry,
+          source: 'installed',
+          state: 'invalid',
+          extensionRoot,
+          manifestPath,
+          message: 'Missing manifest.yaml.',
+        })
+        continue
+      }
+      const descriptor = createExternalAgentHarnessExtensionDescriptor({
+        manifestYaml: read(manifestPath),
+        manifestPath,
+        extensionRoot,
+        sourceLabel: manifestPath,
+        trustLevel: 'signed',
+        disabled: exists(join(extensionRoot, AGENT_HARNESS_DISABLED_MARKER)),
+      })
+      descriptors.push(descriptor)
+    } catch (error) {
+      statuses.push({
+        id: entry,
+        source: 'installed',
+        state: 'invalid',
+        extensionRoot,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+  return { descriptors, statuses }
+}
+
+function sha256File(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+function resolvePackagePath(extensionRoot: string, packagePath: string): string {
+  const resolved = isAbsolute(packagePath)
+    ? packagePath
+    : resolve(extensionRoot, packagePath)
+  const relativePath = relative(extensionRoot, resolved)
+  if (relativePath.startsWith('..') || isAbsolute(relativePath)) {
+    throw new Error(`Package path escapes extension root: ${packagePath}`)
+  }
+  return resolved
+}
+
+export function verifyInstalledAgentHarnessDescriptor(
+  descriptor: AgentHarnessExtensionDescriptor,
+  options: { platform?: NodeJS.Platform; arch?: NodeJS.Architecture } = {},
+): InstalledAgentHarnessStatus {
+  const { manifest } = descriptor
+  const provider = manifest.runtime.provider
+  const baseStatus = {
+    id: manifest.id,
+    provider,
+    source: descriptor.packageSource ?? 'installed',
+    extensionRoot: descriptor.extensionRoot,
+    manifestPath: descriptor.manifestPath,
+    trustLevel: descriptor.trustLevel,
+    label: manifest.runtime.label,
+  } satisfies Omit<InstalledAgentHarnessStatus, 'state' | 'message'>
+
+  if (descriptor.disabled) {
+    return { ...baseStatus, state: 'disabled', message: 'Harness is disabled.' }
+  }
+  if (descriptor.trustLevel === 'dev') {
+    return { ...baseStatus, state: 'ready' }
+  }
+
+  const platform = options.platform ?? process.platform
+  const arch = options.arch ?? process.arch
+  const platformEntry = manifest.platforms?.find((entry) => entry.platform === platform && entry.arch === arch)
+  if (manifest.platforms?.length && !platformEntry) {
+    return {
+      ...baseStatus,
+      state: 'unsupported-platform',
+      message: `Harness does not support ${platform}-${arch}.`,
+    }
+  }
+
+  const hashes: Record<string, string> = {
+    ...(manifest.verification?.sha256 ?? {}),
+  }
+  if (platformEntry?.command && platformEntry.sha256) {
+    hashes[platformEntry.command] = platformEntry.sha256.toLowerCase()
+  }
+  if (manifest.activation?.type === 'external-process') {
+    const command = platformEntry?.command ?? manifest.activation.command
+    if (command !== 'sol-agent-harness-worker' && !isAbsolute(command)) {
+      hashes[command] ??= ''
+    }
+  }
+  const entries = Object.entries(hashes)
+  if (entries.length === 0) {
+    return {
+      ...baseStatus,
+      state: 'invalid',
+      message: 'Installed harness is missing verification.sha256 metadata.',
+    }
+  }
+
+  try {
+    const extensionRoot = descriptor.extensionRoot
+    if (!extensionRoot) throw new Error('Installed harness has no extension root.')
+    for (const [packagePath, expectedHash] of entries) {
+      if (!expectedHash) {
+        return {
+          ...baseStatus,
+          state: 'invalid',
+          message: `Installed harness is missing a sha256 hash for ${packagePath}.`,
+        }
+      }
+      const absolutePath = resolvePackagePath(extensionRoot, packagePath)
+      if (!existsSync(absolutePath)) {
+        return {
+          ...baseStatus,
+          state: 'invalid',
+          message: `Verified package file is missing: ${packagePath}.`,
+        }
+      }
+      const actualHash = sha256File(absolutePath)
+      if (actualHash !== expectedHash.toLowerCase()) {
+        return {
+          ...baseStatus,
+          state: 'invalid',
+          message: `Hash mismatch for ${packagePath}.`,
+        }
+      }
+    }
+  } catch (error) {
+    return {
+      ...baseStatus,
+      state: 'invalid',
+      message: error instanceof Error ? error.message : String(error),
+    }
+  }
+  return { ...baseStatus, state: 'ready' }
 }
 
 export interface AgentHarnessHostApiOptions {
@@ -254,5 +549,23 @@ export function loadBundledAgentHarnessExtensions(
     const extension = definition.module.activate(host, manifest)
     assertExtensionMatchesManifest(extension, manifest)
     return extension
+  })
+}
+
+export function loadBundledAgentHarnessExtensionDescriptors(
+  definitions: readonly BundledAgentHarnessExtensionDefinition[],
+): AgentHarnessExtensionDescriptor[] {
+  return definitions.map((definition) => {
+    const manifest = parseAgentHarnessManifest(definition.manifestYaml, definition.sourceLabel)
+    return {
+      manifest,
+      sourceLabel: definition.sourceLabel,
+      trustLevel: 'bundled',
+      activationMode: manifest.activation?.type === 'external-process'
+        ? 'external-process-required'
+        : 'main-process-bundled',
+      packageSource: 'bundled',
+      modelCatalog: definition.modelCatalog,
+    }
   })
 }

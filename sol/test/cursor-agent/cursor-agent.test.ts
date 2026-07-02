@@ -14,7 +14,10 @@ import {
   BUNDLED_AGENT_HARNESS_EXTENSIONS,
   BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS,
 } from '../../src/main/extensions/agent-harnesses/bundled.ts'
-import { cursorAgentHarnessExtensionModule } from '../../src/main/extensions/agent-harnesses/cursor/index.ts'
+import {
+  createCursorRuntimeExtension,
+  cursorAgentHarnessExtensionModule,
+} from '../../src/main/extensions/agent-harnesses/cursor/index.ts'
 import {
   agentHarnessSettingsConfigSourceLabel as cursorAgentHarnessSettingsConfigSourceLabel,
   agentHarnessSettingsConfigToml as cursorAgentHarnessSettingsConfigToml,
@@ -53,6 +56,9 @@ const CHAT_SURFACE_PATH = fileURLToPath(
 )
 const INTERNAL_CHAT_PAGE_PATH = fileURLToPath(
   new URL('../../src/renderer/internal-pages/chat/main.tsx', import.meta.url),
+)
+const CURSOR_AGENT_RUNNER_PATH = fileURLToPath(
+  new URL('../../src/main/lib/cursor/cursor-agent-runner.ts', import.meta.url),
 )
 
 type CursorToolResultObject = {
@@ -111,7 +117,12 @@ test('cursor agent harness manifest and settings parse from source and generated
     logo: 'cursor',
     description: 'Save a Cursor API key for Cursor Agent',
     credentialType: 'api-key',
-    configTarget: 'cursor-api-key',
+    fields: [{
+      id: 'apiKey',
+      type: 'secret',
+      placeholder: 'Cursor API key',
+      saveButtonLabel: 'Save',
+    }],
     default: true,
   })
 })
@@ -150,6 +161,71 @@ test('cursor agent harness is bundled beside codex and exposes runtime-managed r
 
   const registry = createRuntimeManagedAgentExtensionRegistry(extensions)
   assert.equal(registry.getByProvider(CURSOR_AGENT_PROVIDER_ID)?.id, 'cursor')
+})
+
+test('cursor extension owns settings status, API key submit, and clear semantics', async () => {
+  const savedApiKeys: string[] = []
+  const clearedSetupLanes: string[] = []
+  const extension = createCursorRuntimeExtension({
+    startTurn: async () => {},
+    abortTurn: () => {},
+    steerTurn: () => {},
+    getAuthStatus: async () => ({
+      connected: true,
+      credentialSource: 'secure-store',
+      credentialType: 'api-key',
+      description: 'Cursor Agent will use the API key saved in Sol settings.',
+      providerLabel: 'Cursor',
+      authLabel: 'API key',
+    }),
+    saveApiKey: async (apiKey) => {
+      savedApiKeys.push(apiKey)
+    },
+    clearApiKey: async () => {
+      clearedSetupLanes.push('cursor-api-key')
+    },
+    fetchModelCatalog: async () => ({
+      provider: CURSOR_AGENT_PROVIDER_ID,
+      harnessId: 'cursor',
+      label: 'Cursor',
+      shortLabel: 'Cursor',
+      defaultModel: cursorAgentRuntimeModelId('fast'),
+      models: [{ id: cursorAgentRuntimeModelId('fast'), label: 'Fast' }],
+    }),
+  })
+  const settings = extension.settings
+  assert.ok(settings)
+  assert.ok(settings.submit)
+  assert.ok(settings.clear)
+  const auth = extension.auth
+  assert.ok(auth)
+  assert.ok(auth.saveApiKey)
+  assert.ok(auth.clear)
+
+  assert.deepEqual(await settings.status?.({ setupLaneId: 'cursor-api-key' }), {
+    connected: true,
+    credentialSource: 'secure-store',
+    credentialType: 'api-key',
+    description: 'Cursor Agent will use the API key saved in Sol settings.',
+    providerLabel: 'Cursor',
+    authLabel: 'API key',
+    canClear: true,
+  })
+  const result = await settings.submit!({
+    setupLaneId: 'cursor-api-key',
+    values: { apiKey: '  cursor-key  ' },
+  })
+  assert.deepEqual(savedApiKeys, ['cursor-key'])
+  assert.equal(result?.modelCatalog?.defaultModel, cursorAgentRuntimeModelId('fast'))
+
+  await settings.clear!({ setupLaneId: 'cursor-api-key' })
+  assert.deepEqual(clearedSetupLanes, ['cursor-api-key'])
+
+  await auth.saveApiKey({
+    setupLaneId: 'cursor-api-key',
+    apiKey: 'wrapper-key',
+  })
+  assert.deepEqual(savedApiKeys, ['cursor-key', 'wrapper-key'])
 })
 
 test('cursor model catalog uses fallback models and accepts cached settings catalog', async () => {
@@ -318,6 +394,7 @@ test('cursor thread store persists conversation to Cursor agent id mapping', asy
 
 test('cursor canonical normalizer maps assistant, thinking, shell, edit, request, and usage events', () => {
   const normalizer = new CursorCanonicalEventNormalizer('cursor-run-test')
+  const assistantItemId = 'cursor-run-test:assistant-message-1'
   const textEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
     type: 'text-delta',
     text: 'Hello',
@@ -325,6 +402,7 @@ test('cursor canonical normalizer maps assistant, thinking, shell, edit, request
   assert.equal(textEvents[0]?.kind, 'message.delta')
   assert.equal(textEvents[0]?.source, CURSOR_AGENT_PROVIDER_ID)
   assert.equal(eventPayload(textEvents).text, 'Hello')
+  assert.equal(eventPayload(textEvents).itemId, assistantItemId)
 
   const thinkingEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
     type: 'thinking-delta',
@@ -342,8 +420,10 @@ test('cursor canonical normalizer maps assistant, thinking, shell, edit, request
       },
     },
   }))
-  assert.equal(shellEvents[0]?.kind, 'tool.started')
-  const shellPayload = eventPayload(shellEvents)
+  assert.deepEqual(shellEvents.map((event) => event.kind), ['message.completed', 'tool.started'])
+  assert.equal(eventPayload(shellEvents).text, 'Hello')
+  assert.equal(eventPayload(shellEvents).itemId, assistantItemId)
+  const shellPayload = eventPayload(shellEvents, 1)
   assert.equal(shellPayload.toolName, 'shell')
   assert.equal(asRecord(shellPayload.tool).protocol, 'bash')
 
@@ -402,6 +482,13 @@ test('cursor canonical normalizer maps assistant, thinking, shell, edit, request
   assert.equal(usageEvents[0]?.kind, 'context.updated')
   assert.equal(eventPayload(usageEvents).usedTokens, 15)
 
+  const finalTextEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'text-delta',
+    text: 'Done',
+  }))
+  assert.equal(finalTextEvents[0]?.kind, 'message.delta')
+  assert.equal(eventPayload(finalTextEvents).itemId, 'cursor-run-test:assistant-message-2')
+
   const endedEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
     type: 'turn-ended',
     usage: {
@@ -416,7 +503,96 @@ test('cursor canonical normalizer maps assistant, thinking, shell, edit, request
     'reasoning.completed',
     'context.updated',
   ])
-  assert.equal(eventPayload(endedEvents).text, 'Hello')
+  assert.equal(eventPayload(endedEvents).text, 'Done')
+  assert.equal(eventPayload(endedEvents).itemId, 'cursor-run-test:assistant-message-2')
+
+  const lateAssistantEvents = normalizer.normalizeStreamMessage({
+    type: 'assistant',
+    agent_id: 'cursor-agent-test',
+    run_id: 'cursor-run-test',
+    message: {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Hello' }],
+    },
+  } as SDKMessage)
+  assert.deepEqual(lateAssistantEvents, [])
+})
+
+test('cursor stream assistant fallback uses a stable assistant item id', () => {
+  const normalizer = new CursorCanonicalEventNormalizer('cursor-run-stream-only')
+  const streamAssistantEvents = normalizer.normalizeStreamMessage({
+    type: 'assistant',
+    agent_id: 'cursor-agent-test',
+    run_id: 'cursor-run-stream-only',
+    message: {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Streamed text' }],
+    },
+  } as SDKMessage)
+
+  assert.equal(streamAssistantEvents[0]?.kind, 'message.completed')
+  assert.equal(eventPayload(streamAssistantEvents).text, 'Streamed text')
+  assert.equal(eventPayload(streamAssistantEvents).itemId, 'cursor-run-stream-only:assistant-message-1')
+})
+
+test('cursor canonical normalizer splits assistant segments around tool calls', () => {
+  const normalizer = new CursorCanonicalEventNormalizer('cursor-run-split')
+
+  const preToolText = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'text-delta',
+    text: 'Before editing.',
+  }))
+  assert.equal(preToolText[0]?.kind, 'message.delta')
+  assert.equal(eventPayload(preToolText).itemId, 'cursor-run-split:assistant-message-1')
+
+  const startedEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-started',
+    callId: 'call-edit',
+    toolCall: {
+      type: 'edit',
+      args: {
+        path: '/tmp/app.ts',
+      },
+    },
+  }))
+  assert.deepEqual(startedEvents.map((event) => event.kind), ['message.completed', 'tool.started'])
+  assert.equal(eventPayload(startedEvents).text, 'Before editing.')
+  assert.equal(eventPayload(startedEvents).itemId, 'cursor-run-split:assistant-message-1')
+
+  const completedEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-completed',
+    callId: 'call-edit',
+    toolCall: {
+      type: 'edit',
+      args: {
+        path: '/tmp/app.ts',
+      },
+      result: {
+        status: 'success',
+        value: {
+          path: '/tmp/app.ts',
+          diffString: '@@ -1 +1 @@',
+          linesAdded: 1,
+          linesRemoved: 1,
+        },
+      },
+    },
+  }))
+  assert.deepEqual(completedEvents.map((event) => event.kind), ['tool.completed', 'file.patch.updated'])
+
+  const postToolText = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'text-delta',
+    text: 'After editing.',
+  }))
+  assert.equal(postToolText[0]?.kind, 'message.delta')
+  assert.equal(eventPayload(postToolText).itemId, 'cursor-run-split:assistant-message-2')
+
+  const endedEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'turn-ended',
+  }))
+  assert.deepEqual(endedEvents.map((event) => event.kind), ['message.completed'])
+  assert.equal(eventPayload(endedEvents).text, 'After editing.')
+  assert.equal(eventPayload(endedEvents).itemId, 'cursor-run-split:assistant-message-2')
 })
 
 test('cursor chat surfaces consume catalog-owned composer controls', async () => {
@@ -435,4 +611,10 @@ test('cursor chat surfaces consume catalog-owned composer controls', async () =>
     )
     assert.doesNotMatch(source, /CURSOR_AGENT_PROVIDER_ID/)
   }
+})
+
+test('cursor harness runner is safe to import in the external worker process', async () => {
+  const source = await readFile(CURSOR_AGENT_RUNNER_PATH, 'utf8')
+  assert.doesNotMatch(source, /from ['"]electron['"]/)
+  assert.match(source, /SOL_USER_DATA_PATH/)
 })

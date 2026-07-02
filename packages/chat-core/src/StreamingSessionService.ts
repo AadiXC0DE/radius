@@ -141,7 +141,7 @@ export interface SendMessageOptions<TMessage = ChatMessageLike> {
     imageAttachments?: ChatAttachment[]
     /** Current browser URL the user is viewing (e.g., localhost:3000/blog) */
     browserUrl?: string
-    /** Active/focused browser tab metadata from the Inspector window */
+    /** Active/focused browser tab metadata from the Sol window */
     currentBrowserTab?: { tabId: string; title: string; url: string; favicon?: string }
     /** Browser tabs currently visible in the user's active browser view/split */
     visibleBrowserTabs?: Array<{ tabId: string; title: string; url: string; favicon?: string }>
@@ -152,7 +152,7 @@ export interface SendMessageOptions<TMessage = ChatMessageLike> {
       focusedBrowserTabId?: number | null
       visibleBrowserTabIds?: number[]
     }
-    /** Other open browser tabs visible in the same Inspector window */
+    /** Other open browser tabs visible in the same Sol window */
     openBrowserTabs?: Array<{ tabId: string; title: string; url: string; favicon?: string }>
     /** Surface that submitted the message: full chat page, sidechat, newtab, etc. */
     surfaceMode?: BrowserShellSurfaceMode
@@ -622,7 +622,7 @@ class StreamingSessionServiceImpl<
     options?: { skipCompaction?: boolean }
   ): void {
     try {
-      // Internal Inspector helpers (contextManager, ImageStripper, etc.) are
+      // Internal Sol helpers (contextManager, ImageStripper, etc.) are
       // typed against ChatMessageLike. They'll be parameterized in a future
       // chunk; for now we cast at the boundary.
       const inspectorMessages = messages as unknown as ChatMessageLike[]
@@ -699,7 +699,7 @@ class StreamingSessionServiceImpl<
     session.isCompacting = true
     
     try {
-      // Internal Inspector helpers expect ChatMessageLike; cast at boundary.
+      // Internal Sol helpers expect ChatMessageLike; cast at boundary.
       const inspectorMessages = messages as unknown as ChatMessageLike[]
       const messagesToSummarize = session.contextManager.getMessagesToSummarize(inspectorMessages)
 

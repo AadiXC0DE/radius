@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
-
-import { app } from 'electron'
 
 import type {
   LocalAgentStore,
   ModelSelection,
   Run,
+  SDKMessage,
   SDKAgent,
   SDKCustomTool,
   SDKImage,
@@ -80,6 +80,18 @@ function emitCanonicalEvents(
     kinds: [...new Set(events.map((event) => event.kind))].slice(0, 8),
   })
   sink.emitCanonicalEvents?.(events, modelId)
+}
+
+function shouldNormalizeCursorStreamMessage(message: SDKMessage): boolean {
+  switch (message.type) {
+    case 'assistant':
+    case 'thinking':
+    case 'tool_call':
+    case 'usage':
+      return false
+    default:
+      return true
+  }
 }
 
 function textFromParts(parts: unknown): string {
@@ -231,11 +243,15 @@ function cursorMode(chatMode: BrowserShellChatMode | undefined): 'agent' | 'plan
   return chatMode === 'plan' ? 'plan' : 'agent'
 }
 
+function cursorAgentStorePath(): string {
+  const userDataPath = process.env.SOL_USER_DATA_PATH?.trim()
+  return join(userDataPath || join(homedir(), '.sol'), 'cursor-agent-store')
+}
+
 async function getCursorLocalStore(): Promise<LocalAgentStore> {
   localStorePromise ??= (async () => {
-    if (!app.isReady()) await app.whenReady()
     const { Cursor, JsonlLocalAgentStore } = await import('@cursor/sdk')
-    const storePath = join(app.getPath('userData'), 'cursor-agent-store')
+    const storePath = cursorAgentStorePath()
     debugHarnessRuntime('cursor-agent:configure-local-store', {
       storePath,
     })
@@ -468,6 +484,14 @@ export async function runCursorAgentChat(opts: RunOptions): Promise<void> {
     const streamPromise = (async () => {
       if (!run.supports('stream')) return
       for await (const message of run.stream()) {
+        if (!shouldNormalizeCursorStreamMessage(message)) {
+          debugHarnessRuntime('cursor-agent:stream-message-skipped', {
+            requestId,
+            conversationId: request.conversationId,
+            type: message.type,
+          })
+          continue
+        }
         const events = normalizer.normalizeStreamMessage(message)
         debugHarnessRuntime('cursor-agent:stream-message', {
           requestId,

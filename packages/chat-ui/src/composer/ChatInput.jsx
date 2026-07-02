@@ -1,7 +1,7 @@
 'use client';
 import * as React from 'react';
 import { ArrowUp, Check, ChevronDown, Folder, Lightbulb, X, Zap, } from 'lucide-react';
-import { Button, Claude, Cursor, Inspector, OpenAI, ZLM, cn, } from '@inspector/ui';
+import { Button, Claude, Cursor, OpenAI, Sol, ZLM, cn, } from '@inspector/ui';
 import { ImagePreviewCard } from '../components/ImagePreviewCard';
 import { FileAttachmentCard } from '../components/FileAttachmentCard';
 import { PageReferenceCard } from '../components/PageReferenceCard';
@@ -23,13 +23,13 @@ function getProviderIcon(provider) {
             return <Claude className="size-3.5"/>;
         case 'Codex':
             return <OpenAI className="size-3.5"/>;
-        case 'Inspector Agent':
-        case 'Inspector':
-            return <Inspector className="size-4"/>;
+        case 'Sol Agent':
+        case 'Sol':
+            return <Sol className="size-4"/>;
         case 'Z.AI':
             return <ZLM className="size-3.5"/>;
         default:
-            return <Inspector className="size-4"/>;
+            return <Sol className="size-4"/>;
     }
 }
 function renderToolbarAction(action) {

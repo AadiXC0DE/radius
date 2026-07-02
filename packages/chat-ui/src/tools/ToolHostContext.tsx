@@ -59,7 +59,7 @@ export type RenderOpenInEditor = (filePath: string, options?: {
   children?: React.ReactNode
 }) => React.ReactNode
 
-/** Inspector-specific (desktop only) view renderers. */
+/** Sol-specific (desktop only) view renderers. */
 export interface InspectorToolRenderers {
   isNavigateTool?(toolName?: string): boolean
   isVisualTool?(toolName?: string): boolean
@@ -114,7 +114,7 @@ export interface ToolHostContextValue {
   openInEditor?: OpenInEditor
   /** Open an image in the host's image preview modal. */
   onPreviewImage?: (image: ToolHostImage) => void
-  /** Inspector-specific view overrides (desktop only). */
+  /** Sol-specific view overrides (desktop only). */
   inspector?: InspectorToolRenderers
   /** Markdown renderers for compact tool surfaces (TaskView). */
   compactMarkdownComponents?: Partial<Components>

@@ -348,11 +348,11 @@ test('chat turn routing fails unsupported harnesses instead of falling back to P
     'utf8',
   )
 
-  assert.match(source, /const extension = getBuiltinRuntimeManagedAgentExtensionForProvider\(provider\)/)
+  assert.match(source, /const extension = getRuntimeManagedAgentExtensionForProvider\(provider\)/)
   assert.match(source, /return extension \? provider : null/)
   assert.match(source, /unsupported-runtime: Harness unavailable/)
   assert.match(source, /active\.source !== PI_RUNTIME_PROVIDER_ID/)
-  assert.doesNotMatch(source, /getBuiltinRuntimeManagedAgentExtensionForProvider\(provider\) \? provider : 'pi'/)
+  assert.doesNotMatch(source, /getRuntimeManagedAgentExtensionForProvider\(provider\) \? provider : 'pi'/)
 })
 
 test('active turn steering is scoped to the selected harness runtime', async () => {

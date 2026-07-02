@@ -37,6 +37,10 @@ static NSString* ChatProviderStatusLabel(NSDictionary* agent) {
   return @"Needs setup";
 }
 
+static NSString* ChatProviderConnectionLabel(NSDictionary* agent) {
+  return ChatProviderIsConfigured(agent) ? @"Connected" : @"Not connected";
+}
+
 static NSColor* ChatProviderStatusColor(NSDictionary* agent) {
   if (ChatProviderIsConfigured(agent)) return [NSColor systemGreenColor];
   if (ChatProviderIsConfiguring(agent)) return [NSColor systemYellowColor];
@@ -477,7 +481,8 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
                  isDefault:isDefault
             drawsSeparator:drawsSeparator
                statusColor:ChatProviderStatusColor(agent)
-               statusLabel:ChatProviderStatusLabel(agent)];
+               statusLabel:ChatProviderStatusLabel(agent)
+           connectionLabel:ChatProviderConnectionLabel(agent)];
   return cell;
 }
 

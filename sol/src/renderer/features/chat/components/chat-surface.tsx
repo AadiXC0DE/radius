@@ -626,7 +626,7 @@ function ShellChatSurfaceControllerHost({
   const citationSources = useConversationSources(activeConversation.conversation.id)
 
   // Auth-fallback banner state. The agent-auth subscription clears the
-  // fallback once Inspector reconnects (see onChange below).
+  // fallback once Sol reconnects (see onChange below).
   const [authFallback, dismissAuthFallback] = useChatAuthFallback(
     activeConversation.conversation.id,
     runtime.provider,
@@ -634,10 +634,10 @@ function ShellChatSurfaceControllerHost({
   const clearErrorRef = useLatestRef(session.clearError)
   const { statuses: agentAuthStatuses, refresh: refreshAgentAuthStatuses } = useAgentAuthStatuses({
     onChange: React.useCallback((next) => {
-      if (!next.pi.connected) return
+      if (!next[runtime.provider]?.connected) return
       dismissAuthFallback()
       clearErrorRef.current()
-    }, [clearErrorRef, dismissAuthFallback]),
+    }, [clearErrorRef, dismissAuthFallback, runtime.provider]),
   })
   const handleAuthFallbackDismiss = React.useCallback(() => {
     dismissAuthFallback()

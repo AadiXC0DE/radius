@@ -57,7 +57,7 @@ import {
 } from '@main/features/browser-harness/cursor/browser-harness-cursor'
 import { browserSessions } from '@main/features/browser-harness/session'
 import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
-import { getBuiltinRuntimeManagedAgentExtensionForProvider } from '@main/lib/agent-runtime/extensions/builtins.ts'
+import { getRuntimeManagedAgentExtensionForProvider } from '@main/lib/agent-runtime/extensions/service.ts'
 import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
 import type {
   RuntimeAgentCanonicalEventInput,
@@ -291,7 +291,7 @@ function activeTurnSourceForRequest(request: BrowserShellChatTurnStartRequest): 
     })
     return provider
   }
-  const extension = getBuiltinRuntimeManagedAgentExtensionForProvider(provider)
+  const extension = getRuntimeManagedAgentExtensionForProvider(provider)
   debugHarnessRuntime('chat-turn-service:resolve-source', {
     requestId: request.requestId,
     conversationId: request.conversationId,
@@ -329,7 +329,7 @@ function modelIdForRequest(request: BrowserShellChatTurnStartRequest, source: Br
 }
 
 function abortActiveRuntimeRun(active: ActiveTurn): void {
-  const extension = getBuiltinRuntimeManagedAgentExtensionForProvider(active.source)
+  const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
   if (extension) {
     void extension.turn.abort({ requestId: active.requestId })
     return
@@ -684,7 +684,7 @@ export class ChatTurnService {
       display: 'status',
       presentation: 'steering',
     })
-    const extension = getBuiltinRuntimeManagedAgentExtensionForProvider(active.source)
+    const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
     if (extension?.turn.steer) {
       await extension.turn.steer({
         requestId: active.requestId,
@@ -734,7 +734,7 @@ export class ChatTurnService {
   }
 
   private async runAgentTurn(active: ActiveTurn, request: BrowserShellChatTurnStartRequest, cwd: string): Promise<void> {
-    const extension = getBuiltinRuntimeManagedAgentExtensionForProvider(active.source)
+    const extension = getRuntimeManagedAgentExtensionForProvider(active.source)
     if (extension) {
       await this.runRuntimeExtensionTurn(active, request, cwd, extension)
       return

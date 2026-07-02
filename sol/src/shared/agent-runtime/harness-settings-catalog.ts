@@ -5,6 +5,16 @@ import type {
   PiInferenceProviderLogo,
 } from '../pi/inference-providers.ts'
 
+export type AgentHarnessSettingsConfigTarget = 'auth-file' | 'models-file' | 'agent-directory'
+
+export type AgentHarnessSettingsField = {
+  id: string
+  type: 'secret' | 'text'
+  label?: string
+  placeholder?: string
+  saveButtonLabel?: string
+}
+
 export type AgentHarnessSettingsSetupLane = {
   id: string
   label: string
@@ -12,7 +22,14 @@ export type AgentHarnessSettingsSetupLane = {
   logo?: PiInferenceProviderLogo
   piProvider?: PiInferenceProviderId
   credentialType?: BrowserShellAgentCredentialType
-  configTarget?: 'auth-file' | 'models-file' | 'agent-directory' | 'codex-config-file' | 'codex-auth-file' | 'codex-home' | 'cursor-api-key'
+  configTarget?: AgentHarnessSettingsConfigTarget
+  fields?: readonly AgentHarnessSettingsField[]
+  primaryActionId?: string
+  primaryActionLabel?: string
+  secondaryActionId?: string
+  secondaryActionLabel?: string
+  clearActionId?: string
+  clearActionLabel?: string
   default?: boolean
 }
 
@@ -20,7 +37,9 @@ export type AgentHarnessSettingsAdvancedSetup = {
   label: string
   description?: string
   file: string
-  configTarget: NonNullable<AgentHarnessSettingsSetupLane['configTarget']>
+  configTarget?: AgentHarnessSettingsConfigTarget
+  actionId?: string
+  actionLabel?: string
   piProvider?: PiInferenceProviderId
 }
 
@@ -174,14 +193,64 @@ function optionalConfigTarget(
     'auth-file',
     'models-file',
     'agent-directory',
-    'codex-config-file',
-    'codex-auth-file',
-    'codex-home',
-    'cursor-api-key',
   ].includes(target)) {
     throw new Error(`Invalid agent harness settings ${sourceLabel}: unsupported ${key} ${target}.`)
   }
   return target as AgentHarnessSettingsSetupLane['configTarget']
+}
+
+function fieldKeySuffix(fieldId: string): string {
+  return fieldId
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join('')
+}
+
+function optionalFieldType(value: unknown, sourceLabel: string, key: string): AgentHarnessSettingsField['type'] | undefined {
+  const fieldType = optionalString(value)
+  if (!fieldType) return undefined
+  if (fieldType !== 'secret' && fieldType !== 'text') {
+    throw new Error(`Invalid agent harness settings ${sourceLabel}: unsupported ${key} ${fieldType}.`)
+  }
+  return fieldType
+}
+
+function normalizeSetupLaneFields(
+  value: TomlRecord,
+  sourceLabel: string,
+  credentialType: string | undefined,
+): readonly AgentHarnessSettingsField[] | undefined {
+  const fields = optionalStringArray(value.fields)
+  const inputType = optionalString(value.inputType)
+  if (inputType && inputType !== 'api-key') {
+    throw new Error(`Invalid agent harness settings ${sourceLabel}: unsupported inputType ${inputType}.`)
+  }
+  const inputPlaceholder = optionalString(value.inputPlaceholder)
+  const inputSaveButtonLabel = optionalString(value.inputSaveButtonLabel)
+  const hasLegacyAuthInput = Boolean(inputType || inputPlaceholder || inputSaveButtonLabel)
+  if (hasLegacyAuthInput && credentialType !== 'api-key') {
+    throw new Error(`Invalid agent harness settings ${sourceLabel}: auth inputs require credentialType = "api-key".`)
+  }
+  if (fields.length === 0 && !hasLegacyAuthInput) return undefined
+
+  const ids = fields.length > 0 ? fields : ['apiKey']
+  return ids.map((id) => {
+    const suffix = fieldKeySuffix(id)
+    const explicitType = optionalFieldType(value[`field${suffix}Type`], sourceLabel, `field${suffix}Type`)
+    const label = optionalString(value[`field${suffix}Label`])
+    const placeholder = optionalString(value[`field${suffix}Placeholder`])
+      ?? (id === 'apiKey' ? inputPlaceholder : undefined)
+    const saveButtonLabel = optionalString(value[`field${suffix}SaveButtonLabel`])
+      ?? (id === 'apiKey' ? inputSaveButtonLabel : undefined)
+    return {
+      id,
+      type: explicitType ?? (id === 'apiKey' || credentialType === 'api-key' ? 'secret' : 'text'),
+      ...(label ? { label } : {}),
+      ...(placeholder ? { placeholder } : {}),
+      ...(saveButtonLabel ? { saveButtonLabel } : {}),
+    }
+  })
 }
 
 function normalizeSetupLane(
@@ -193,6 +262,7 @@ function normalizeSetupLane(
     throw new Error(`Invalid agent harness settings ${sourceLabel}: unsupported credentialType ${credentialType}.`)
   }
   const configTarget = optionalConfigTarget(value.configTarget, sourceLabel, 'configTarget')
+  const fields = normalizeSetupLaneFields(value, sourceLabel, credentialType)
 
   return {
     id: requiredString(value.id, 'setupLanes.id', sourceLabel),
@@ -202,6 +272,13 @@ function normalizeSetupLane(
     ...(optionalString(value.piProvider) ? { piProvider: optionalString(value.piProvider) as PiInferenceProviderId } : {}),
     ...(credentialType ? { credentialType: credentialType as BrowserShellAgentCredentialType } : {}),
     ...(configTarget ? { configTarget } : {}),
+    ...(fields ? { fields } : {}),
+    ...(optionalString(value.primaryActionId) ? { primaryActionId: optionalString(value.primaryActionId) } : {}),
+    ...(optionalString(value.primaryActionLabel) ? { primaryActionLabel: optionalString(value.primaryActionLabel) } : {}),
+    ...(optionalString(value.secondaryActionId) ? { secondaryActionId: optionalString(value.secondaryActionId) } : {}),
+    ...(optionalString(value.secondaryActionLabel) ? { secondaryActionLabel: optionalString(value.secondaryActionLabel) } : {}),
+    ...(optionalString(value.clearActionId) ? { clearActionId: optionalString(value.clearActionId) } : {}),
+    ...(optionalString(value.clearActionLabel) ? { clearActionLabel: optionalString(value.clearActionLabel) } : {}),
     ...(optionalBoolean(value.default) !== undefined ? { default: optionalBoolean(value.default) } : {}),
   }
 }
@@ -214,20 +291,27 @@ function normalizeAdvancedSetup(
   const label = optionalString(root.advancedSetupLabel)
   const description = optionalString(root.advancedSetupDescription)
   const configTarget = optionalConfigTarget(root.advancedSetupTarget, sourceLabel, 'advancedSetupTarget')
+  const actionId = optionalString(root.advancedSetupActionId)
+  const actionLabel = optionalString(root.advancedSetupActionLabel)
   const piProvider = optionalString(root.advancedSetupProvider)
 
-  if (!file && !label && !description && !configTarget && !piProvider) {
+  if (!file && !label && !description && !configTarget && !actionId && !actionLabel && !piProvider) {
     return undefined
   }
   if (!file) {
     throw new Error(`Invalid agent harness settings ${sourceLabel}: missing advancedSetupFile.`)
+  }
+  if (actionLabel && !actionId) {
+    throw new Error(`Invalid agent harness settings ${sourceLabel}: advancedSetupActionLabel requires advancedSetupActionId.`)
   }
 
   return {
     label: label ?? 'Advanced setup',
     ...(description ? { description } : {}),
     file,
-    configTarget: configTarget ?? 'agent-directory',
+    ...(configTarget ? { configTarget } : {}),
+    ...(actionId ? { actionId } : {}),
+    ...(actionLabel ? { actionLabel } : {}),
     ...(piProvider ? { piProvider: piProvider as PiInferenceProviderId } : {}),
   }
 }

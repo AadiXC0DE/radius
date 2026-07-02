@@ -29,15 +29,53 @@ const defaultRuntime: SecureJsonStoreRuntime = {
   safeStorage,
 }
 
+function fallbackUserDataPath(): string {
+  const explicit = process.env.SOL_USER_DATA_PATH?.trim()
+  return explicit || process.cwd()
+}
+
+function fallbackAppRuntime(): SecureJsonStoreRuntime['app'] {
+  return {
+    getPath: (name) => name === 'userData' ? fallbackUserDataPath() : process.cwd(),
+    isPackaged: false,
+    isReady: () => true,
+    whenReady: async () => undefined,
+  }
+}
+
+function fallbackSafeStorageRuntime(): SecureJsonStoreRuntime['safeStorage'] {
+  return {
+    decryptStringAsync: async () => ({ result: '' }),
+    encryptStringAsync: async (plaintext) => Buffer.from(plaintext),
+    isAsyncEncryptionAvailable: () => false,
+  }
+}
+
+function normalizeRuntime(runtime: SecureJsonStoreRuntime): SecureJsonStoreRuntime {
+  return {
+    app: runtime.app?.isReady && runtime.app?.whenReady && runtime.app?.getPath
+      ? runtime.app
+      : fallbackAppRuntime(),
+    safeStorage: runtime.safeStorage?.isAsyncEncryptionAvailable
+      && runtime.safeStorage?.encryptStringAsync
+      && runtime.safeStorage?.decryptStringAsync
+      ? runtime.safeStorage
+      : fallbackSafeStorageRuntime(),
+  }
+}
+
 export class SecureJsonStore<T> {
   private cached: T | null = null
   private cacheLoaded = false
   private loadPromise: Promise<T | null> | null = null
+  private readonly runtime: SecureJsonStoreRuntime
 
   constructor(
     private readonly options: StoreOptions<T>,
-    private readonly runtime: SecureJsonStoreRuntime = defaultRuntime,
-  ) {}
+    runtime: SecureJsonStoreRuntime = defaultRuntime,
+  ) {
+    this.runtime = normalizeRuntime(runtime)
+  }
 
   private async waitForAppReady(): Promise<void> {
     if (!this.runtime.app.isReady()) {

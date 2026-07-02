@@ -108,7 +108,7 @@ function providerTransportFailureMessage(message: PiMessage | undefined): string
   const diagnostic = message.diagnostics?.find((item) => item?.type === 'provider_transport_failure')
   if (!diagnostic) return null
   const transportMessage = diagnostic.error?.message || message.errorMessage || 'provider stream disconnected'
-  return `Provider stream disconnected (${transportMessage}). Inspector is keeping the Pi run alive and replaying durable session events.`
+  return `Provider stream disconnected (${transportMessage}). Sol is keeping the Pi run alive and replaying durable session events.`
 }
 
 function providerErrorMessage(message: PiMessage | undefined): string | null {

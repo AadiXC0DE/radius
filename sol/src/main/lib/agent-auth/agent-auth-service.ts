@@ -22,10 +22,7 @@ import {
   loginToPiOAuthProvider,
 } from '@main/lib/pi/pi-auth'
 import { resetIdlePiSessions } from '@main/lib/pi/pi-runner'
-import { CODEX_BRIDGE_PROVIDER_ID } from '@shared/codex/codex-bridge-runtime'
-import { getUserCodexConfigStatus } from '@main/lib/codex/user-config'
-import { CURSOR_AGENT_PROVIDER_ID } from '@shared/cursor/cursor-agent-runtime'
-import { getUserCursorConfigStatus } from '@main/lib/cursor/user-config.ts'
+import { listRuntimeManagedAgentExtensions } from '@main/lib/agent-runtime/extensions/service.ts'
 
 type AgentAuthResult = {
   ok: boolean
@@ -151,39 +148,25 @@ export async function getAgentAuthStatuses(): Promise<BrowserShellAgentAuthStatu
     error: firstConnectedProvider ? undefined : firstError,
   }
 
-  try {
-    const codexConfigStatus = await getUserCodexConfigStatus()
-    statuses[CODEX_BRIDGE_PROVIDER_ID] = {
-      connected: codexConfigStatus.connected,
-      source: codexConfigStatus.connected ? CODEX_BRIDGE_PROVIDER_ID : 'none',
-      credentialSource: codexConfigStatus.credentialSource,
-      credentialType: codexConfigStatus.credentialType,
-    }
-  } catch (error) {
-    statuses[CODEX_BRIDGE_PROVIDER_ID] = {
-      connected: false,
-      source: 'none',
-      credentialSource: 'none',
-      credentialType: 'none',
-      error: error instanceof Error ? error.message : String(error),
-    }
-  }
-
-  try {
-    const cursorConfigStatus = await getUserCursorConfigStatus()
-    statuses[CURSOR_AGENT_PROVIDER_ID] = {
-      connected: cursorConfigStatus.connected,
-      source: cursorConfigStatus.connected ? CURSOR_AGENT_PROVIDER_ID : 'none',
-      credentialSource: cursorConfigStatus.credentialSource,
-      credentialType: cursorConfigStatus.credentialType,
-    }
-  } catch (error) {
-    statuses[CURSOR_AGENT_PROVIDER_ID] = {
-      connected: false,
-      source: 'none',
-      credentialSource: 'none',
-      credentialType: 'none',
-      error: error instanceof Error ? error.message : String(error),
+  for (const extension of listRuntimeManagedAgentExtensions()) {
+    const statusController = extension.settings?.status ?? extension.auth?.status
+    if (!statusController) continue
+    try {
+      const authStatus = await statusController()
+      statuses[extension.provider] = {
+        connected: authStatus.connected,
+        source: authStatus.connected ? extension.provider : 'none',
+        credentialSource: authStatus.credentialSource,
+        credentialType: authStatus.credentialType,
+      }
+    } catch (error) {
+      statuses[extension.provider] = {
+        connected: false,
+        source: 'none',
+        credentialSource: 'none',
+        credentialType: 'none',
+        error: error instanceof Error ? error.message : String(error),
+      }
     }
   }
 

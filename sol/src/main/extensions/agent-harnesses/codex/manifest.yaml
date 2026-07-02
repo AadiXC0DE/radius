@@ -3,6 +3,15 @@ id: codex
 kind: agent-harness
 version: 0.1.0
 entry: ./index.ts
+activation:
+  type: external-process
+  command: sol-agent-harness-worker
+  args:
+    - --provider
+    - codex-bridge
+    - --extension-id
+    - codex
+  catalogSource: manifest
 runtime:
   provider: codex-bridge
   rawAdapter: codex

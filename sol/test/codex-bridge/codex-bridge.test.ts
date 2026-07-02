@@ -41,7 +41,7 @@ import {
   createCodexRuntimeExtension,
 } from '../../src/main/lib/codex/codex-runtime-extension.ts'
 import { CodexCanonicalEventNormalizer } from '../../src/main/lib/codex/codex-canonical-events.ts'
-import { getBuiltinRuntimeManagedAgentExtensionForProvider } from '../../src/main/lib/agent-runtime/extensions/builtins.ts'
+import { getRuntimeManagedAgentExtensionForProvider } from '../../src/main/lib/agent-runtime/extensions/service.ts'
 import { runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import {
   CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
@@ -309,10 +309,10 @@ test('runtime managed extension registry supports unload and reload semantics', 
 })
 
 test('codex bridge is exposed through the runtime managed extension envelope', async () => {
-  const builtin = getBuiltinRuntimeManagedAgentExtensionForProvider('codex-bridge')
-  assert.equal(builtin?.id, 'codex')
-  assert.equal(builtin?.provider, 'codex-bridge')
-  assert.equal(builtin?.rawAdapter, 'codex')
+  const registryExtension = getRuntimeManagedAgentExtensionForProvider('codex-bridge')
+  assert.equal(registryExtension?.id, 'codex')
+  assert.equal(registryExtension?.provider, 'codex-bridge')
+  assert.equal(registryExtension?.rawAdapter, 'codex')
 
   const calls: string[] = []
   const extension = createCodexRuntimeExtension({
@@ -326,6 +326,18 @@ test('codex bridge is exposed through the runtime managed extension envelope', a
     steerTurn: (input) => {
       calls.push(`steer:${input.requestId}:${input.message}`)
     },
+    getAuthStatus: async () => ({
+      connected: true,
+      credentialSource: 'auth-file',
+      credentialType: 'oauth',
+      description: 'Codex will read auth.json and config.toml from your Codex home.',
+      providerLabel: 'openai',
+      authLabel: 'ChatGPT',
+      homePath: '/tmp/.codex',
+      configPath: '/tmp/.codex/config.toml',
+      authPath: '/tmp/.codex/auth.json',
+    }),
+    saveApiKey: async () => {},
   })
 
   await extension.turn.start({
@@ -373,6 +385,89 @@ test('codex bridge is exposed through the runtime managed extension envelope', a
     'steer:request-1:keep going',
     'abort:request-1',
   ])
+})
+
+test('codex runtime extension owns settings status, actions, and API key submit semantics', async () => {
+  const savedApiKeys: string[] = []
+  const executedActions: string[] = []
+  const extension = createCodexRuntimeExtension({
+    startTurn: async () => {},
+    abortTurn: () => {},
+    steerTurn: () => {},
+    getAuthStatus: async () => ({
+      connected: false,
+      credentialSource: 'none',
+      credentialType: 'none',
+      description: 'Create config.toml or run codex login to set up your Codex harness.',
+      providerLabel: 'openai',
+      authLabel: 'Needs login',
+      homePath: '/tmp/.codex',
+      configPath: '/tmp/.codex/config.toml',
+      authPath: '/tmp/.codex/auth.json',
+    }),
+    saveApiKey: async (apiKey) => {
+      savedApiKeys.push(apiKey)
+    },
+    runLogin: async () => {
+      executedActions.push('codex.login')
+    },
+    openConfig: async (target) => {
+      executedActions.push(`open:${target}`)
+    },
+  })
+  const settings = extension.settings
+  assert.ok(settings)
+  assert.ok(settings.submit)
+  assert.ok(settings.execute)
+  const auth = extension.auth
+  assert.ok(auth)
+  assert.ok(auth.saveApiKey)
+
+  assert.deepEqual(await settings.status?.({ setupLaneId: 'codex-cli' }), {
+    connected: false,
+    credentialSource: 'none',
+    credentialType: 'none',
+    description: 'Create config.toml or run codex login to set up your Codex harness.',
+    providerLabel: 'openai',
+    authLabel: 'Needs login',
+  })
+  assert.deepEqual(await settings.status?.({ setupLaneId: 'codex-api-key' }), {
+    connected: false,
+    credentialSource: 'none',
+    credentialType: 'api-key',
+    description: 'Save an OpenAI API key for Codex',
+    providerLabel: 'openai',
+    authLabel: 'Needs login',
+  })
+
+  await settings.submit!({
+    setupLaneId: 'codex-api-key',
+    values: { apiKey: '  sk-test-codex-key  ' },
+  })
+  assert.deepEqual(savedApiKeys, ['sk-test-codex-key'])
+  await assert.rejects(
+    () => settings.submit!({
+      setupLaneId: 'codex-cli',
+      values: { apiKey: 'sk-test-codex-key' },
+    }),
+    /Codex only supports API key submission from the API key setup lane\./,
+  )
+  await settings.execute!({ actionId: 'codex.login', setupLaneId: 'codex-cli' })
+  await settings.execute!({ actionId: 'codex.openConfig' })
+  await settings.execute!({ actionId: 'codex.openAuth' })
+  await settings.execute!({ actionId: 'codex.openHome' })
+  assert.deepEqual(executedActions, [
+    'codex.login',
+    'open:config-file',
+    'open:auth-file',
+    'open:home',
+  ])
+
+  await auth.saveApiKey({
+    setupLaneId: 'codex-api-key',
+    apiKey: 'sk-wrapper-key',
+  })
+  assert.deepEqual(savedApiKeys, ['sk-test-codex-key', 'sk-wrapper-key'])
 })
 
 test('codex app-server client handles initialize, notifications, and server requests', async () => {

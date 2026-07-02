@@ -68,7 +68,7 @@ test('release env script rejects invalid backend base URLs', () => {
   assert.match(result.stderr, /must start with http:\/\/ or https:\/\//)
 })
 
-test('release env script rejects the Inspector WorkOS client for Sol builds', () => {
+test('release env script rejects the legacy WorkOS client for Sol builds', () => {
   const result = runShell(`. "${scriptPath}"`, {
     MAIN_VITE_WORKOS_CLIENT_ID: 'client_inspector',
     SOL_WORKOS_CLIENT_ID: 'client_sol',
@@ -78,7 +78,7 @@ test('release env script rejects the Inspector WorkOS client for Sol builds', ()
   })
 
   assert.notEqual(result.status, 0)
-  assert.match(result.stderr, /Inspector WorkOS application/)
+  assert.match(result.stderr, /legacy WorkOS application/)
   assert.match(result.stderr, /Set MAIN_VITE_WORKOS_CLIENT_ID to SOL_WORKOS_CLIENT_ID/)
 })
 

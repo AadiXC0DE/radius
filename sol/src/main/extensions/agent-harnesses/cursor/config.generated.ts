@@ -19,7 +19,10 @@ label = "API key"
 logo = "cursor"
 description = "Save a Cursor API key for Cursor Agent"
 credentialType = "api-key"
-configTarget = "cursor-api-key"
+fields = ["apiKey"]
+fieldApiKeyType = "secret"
+fieldApiKeyPlaceholder = "Cursor API key"
+fieldApiKeySaveButtonLabel = "Save"
 default = true
 `
 export const agentHarnessSettingsConfigSourceLabel = "src/main/extensions/agent-harnesses/cursor/config.toml"

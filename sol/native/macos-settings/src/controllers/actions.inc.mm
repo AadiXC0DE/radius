@@ -139,7 +139,16 @@
 - (void)saveChatApiKeyFromField:(NSTextField*)field payload:(NSDictionary*)payload {
   if (!field || !payload) return;
   NSMutableDictionary* nextPayload = [payload mutableCopy];
-  nextPayload[@"apiKey"] = field.stringValue ?: @"";
+  NSString* actionType = NativeString(DictionaryValue(nextPayload, @"type"), @"");
+  if ([actionType isEqualToString:@"submit-harness-settings"]) {
+    NSDictionary* existingValues = NativeDictionary(DictionaryValue(nextPayload, @"values"));
+    NSMutableDictionary* values = existingValues ? [existingValues mutableCopy] : [NSMutableDictionary dictionary];
+    values[@"apiKey"] = field.stringValue ?: @"";
+    nextPayload[@"values"] = values;
+    [nextPayload removeObjectForKey:@"apiKey"];
+  } else {
+    nextPayload[@"apiKey"] = field.stringValue ?: @"";
+  }
   EmitActionPayload(nextPayload);
 }
 

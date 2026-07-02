@@ -529,7 +529,7 @@ test('native chat harness detail shows connection choices and advanced setup onl
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const advancedSetup = buildNativeAdvancedSetupSnapshot\(config\.advancedSetup\)/,
+    /const advancedSetup = buildNativeAdvancedSetupSnapshot\(config, config\.advancedSetup\)/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -669,7 +669,7 @@ test('native chat harness detail shows connection choices and advanced setup onl
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /advancedSetupTarget = "codex-config-file"/,
+    /advancedSetupActionId = "codex\.openConfig"/,
   )
 })
 
@@ -777,7 +777,7 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /BUNDLED_AGENT_HARNESS_SETTINGS_CONFIGS/,
+    /listAgentHarnessSettingsConfigSources/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -812,12 +812,20 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
     /parseAgentHarnessSettingsConfig/,
   )
   assert.match(
+    HARNESS_SETTINGS_CATALOG_SOURCE,
+    /fields\?: readonly AgentHarnessSettingsField\[\]/,
+  )
+  assert.match(
+    HARNESS_SETTINGS_CATALOG_SOURCE,
+    /primaryActionId\?: string/,
+  )
+  assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
     /id = "codex"/,
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /\[\[setupLanes\]\][\s\S]*id = "codex-cli"[\s\S]*configTarget = "codex-config-file"/,
+    /\[\[setupLanes\]\][\s\S]*id = "codex-cli"[\s\S]*primaryActionId = "codex\.login"[\s\S]*primaryActionLabel = "Run codex login"/,
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
@@ -825,7 +833,7 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /\[\[setupLanes\]\][\s\S]*id = "codex-api-key"[\s\S]*label = "API key"[\s\S]*credentialType = "api-key"[\s\S]*configTarget = "codex-auth-file"/,
+    /\[\[setupLanes\]\][\s\S]*id = "codex-api-key"[\s\S]*label = "API key"[\s\S]*credentialType = "api-key"[\s\S]*fields = \["apiKey"\][\s\S]*fieldApiKeyPlaceholder = "OpenAI API key"/,
   )
   assert.doesNotMatch(
     CODEX_HARNESS_CONFIG_SOURCE,
@@ -881,16 +889,24 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
     /ChatProviderIsDefaultRow\(agent, defaultId\)/,
   )
   assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /ChatProviderConnectionLabel[\s\S]*@"Connected"[\s\S]*@"Not connected"/,
+  )
+  assert.match(
     NATIVE_SETTINGS_SOURCE,
-    /subtitleLabel\.stringValue = @"Default harness"/,
+    /self\.subtitleLabel\.hidden = NO/,
+  )
+  assert.match(
+    NATIVE_SETTINGS_SOURCE,
+    /secondaryText = \[\[NSColor whiteColor\] colorWithAlphaComponent:\(selected \? 0\.72 : 0\.62\)\]/,
   )
   assert.doesNotMatch(
     NATIVE_SETTINGS_SOURCE,
-    /subtitleLabel\.stringValue = @"Default Provider"/,
+    /subtitleLabel\.stringValue = @"Default harness"|subtitleLabel\.stringValue = @"Default Provider"/,
   )
 })
 
-test('native chat harness setup lanes keep provider and Codex config actions scoped', () => {
+test('native chat harness setup lanes keep provider and harness settings actions scoped', () => {
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /if \(!auth\.connected\) return \{ type: 'connect-agent', agent: provider\.id \}/,
@@ -903,37 +919,25 @@ test('native chat harness setup lanes keep provider and Codex config actions sco
     SETTINGS_SNAPSHOT_SOURCE,
     /return provider\.id === PI_AZURE_OPENAI_PROVIDER_ID \? 'models-file' : 'auth-file'/,
   )
+  assert.doesNotMatch(SETTINGS_SNAPSHOT_SOURCE, /codexConfigActionForTarget/)
+  assert.doesNotMatch(SETTINGS_SNAPSHOT_SOURCE, /run-codex-login|open-codex-config|codex-config-file/)
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /function codexConfigActionForTarget[\s\S]*type: 'open-codex-config'/,
-  )
-  assert.match(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /lane\.configTarget === 'codex-config-file'[\s\S]*type: 'run-codex-login'/,
-  )
-  assert.match(
-    SETTINGS_SNAPSHOT_SOURCE,
-    /if \(isCodexConfigTarget\(lane\.configTarget\)\) \{[\s\S]*lane\.credentialType === 'api-key'[\s\S]*return codexConfigAuth[\s\S]*\}/,
-  )
-  assert.match(
-    SETTINGS_TYPES_SOURCE,
-    /type: 'open-codex-config'[\s\S]*target: 'config-file' \| 'auth-file' \| 'home'/,
+    /if \(isHarnessExtensionSettingsLane\(config, lane\)\) \{[\s\S]*harnessExtensionAuthKey\(config\.runtimeProvider, lane\.id\)/,
   )
   assert.match(
     SETTINGS_TYPES_SOURCE,
     /NativeSettingsChatDetailRowSnapshot[\s\S]*detailRows\?: NativeSettingsChatDetailRowSnapshot\[\]/,
   )
+  assert.doesNotMatch(SETTINGS_TYPES_SOURCE, /type: 'open-codex-config'|type: 'run-codex-login'/)
+  assert.doesNotMatch(SETTINGS_ROUTER_SOURCE, /case 'open-codex-config'|case 'run-codex-login'|ensureUserCodexConfigFile/)
   assert.match(
     SETTINGS_TYPES_SOURCE,
-    /type: 'run-codex-login'/,
+    /type: 'execute-harness-settings-action'[\s\S]*actionId: string/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
-    /case 'open-codex-config':[\s\S]*ensureUserCodexConfigFile/,
-  )
-  assert.match(
-    SETTINGS_ROUTER_SOURCE,
-    /case 'run-codex-login':[\s\S]*runCodexLoginInTerminal\(\)/,
+    /case 'execute-harness-settings-action':[\s\S]*executeRuntimeManagedAgentSettingsAction/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -961,7 +965,7 @@ test('native chat harness setup lanes keep provider and Codex config actions sco
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /buttonLabel: 'Run codex login',\s+buttonStyle: 'secondary'/,
+    /lane\.primaryActionId[\s\S]*type: 'execute-harness-settings-action'/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -969,19 +973,19 @@ test('native chat harness setup lanes keep provider and Codex config actions sco
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /function setupLaneApiKeyEditor[\s\S]*lane\.configTarget === 'codex-auth-file'[\s\S]*apiKeySaveActionPayload: \{ type: 'save-codex-api-key' \}[\s\S]*apiKeyPlaceholder: provider\.label[\s\S]*apiKeySaveActionPayload: \{ type: 'save-agent-api-key', agent: provider\.id \}/,
+    /function setupLaneApiKeyEditor[\s\S]*isHarnessSettingsFormLane\(config, lane\)[\s\S]*type: 'submit-harness-settings'[\s\S]*apiKeyPlaceholder: provider\.label[\s\S]*apiKeySaveActionPayload: \{ type: 'save-agent-api-key', agent: provider\.id \}/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const apiKeyEditor = setupLaneApiKeyEditor\(lane, provider, credentialType, auth\)[\s\S]*\.\.\.\(apiKeyEditor\.apiKeyEditable \? \{\} : primaryButton\)/,
+    /const apiKeyEditor = setupLaneApiKeyEditor\(config, lane, provider, credentialType, auth\)[\s\S]*\.\.\.\(apiKeyEditor\.apiKeyEditable \? \{\} : primaryButton\)/,
   )
   assert.match(
     SETTINGS_TYPES_SOURCE,
-    /apiKeyEditable\?: boolean[\s\S]*apiKeySaveActionPayload\?:[\s\S]*type: 'save-agent-api-key'; agent: PiInferenceProviderId[\s\S]*type: 'save-codex-api-key'/,
+    /formFields\?: NativeSettingsChatSetupFieldSnapshot\[\][\s\S]*apiKeyEditable\?: boolean[\s\S]*apiKeySaveActionPayload\?:[\s\S]*type: 'save-agent-api-key'; agent: PiInferenceProviderId[\s\S]*type: 'submit-harness-settings'/,
   )
   assert.match(
     SETTINGS_TYPES_SOURCE,
-    /type: 'save-agent-api-key'[\s\S]*apiKey: string[\s\S]*type: 'save-codex-api-key'[\s\S]*apiKey: string/,
+    /type: 'save-agent-api-key'[\s\S]*apiKey: string[\s\S]*type: 'submit-harness-settings'[\s\S]*values\?: Record<string, string>/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
@@ -989,11 +993,7 @@ test('native chat harness setup lanes keep provider and Codex config actions sco
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
-    /case 'save-codex-api-key':[\s\S]*saveUserCodexApiKey\(action\.apiKey\)/,
-  )
-  assert.match(
-    SETTINGS_ROUTER_SOURCE,
-    /function redactNativeSettingsActionForLog[\s\S]*save-agent-api-key[\s\S]*save-codex-api-key[\s\S]*apiKey: '\[redacted\]'[\s\S]*redactNativeSettingsActionForLog\(action\)/,
+    /function redactNativeSettingsActionForLog[\s\S]*save-agent-api-key[\s\S]*submit-harness-settings[\s\S]*values:[\s\S]*'\[redacted\]'[\s\S]*redactNativeSettingsActionForLog\(action\)/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -1041,15 +1041,15 @@ test('native chat harness setup lanes keep provider and Codex config actions sco
   )
   assert.match(
     NATIVE_SETTINGS_SOURCE,
-    /saveChatApiKeyFromField:[\s\S]*nextPayload\[@"apiKey"\] = field\.stringValue/,
+    /saveChatApiKeyFromField:[\s\S]*submit-harness-settings[\s\S]*values\[@"apiKey"\] = field\.stringValue/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /buttonLabel: `Open \$\{setup\.file\}`/,
+    /buttonLabel: setup\.actionLabel \?\? `Open \$\{setup\.file\}`/,
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /advancedSetupTarget = "codex-config-file"/,
+    /advancedSetupActionId = "codex\.openConfig"/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -1170,10 +1170,14 @@ test('native chat provider auth can be cancelled while opening', () => {
   )
 })
 
-test('native settings refreshes provider state after Pi and Codex config file edits', () => {
+test('native settings refreshes provider state after Pi config file edits', () => {
   assert.match(
     SETTINGS_ROUTER_SOURCE,
-    /chokidar\.watch\(\[[\s\S]*getPiAuthPath\(\),[\s\S]*getPiModelsPath\(\),[\s\S]*getUserCodexAuthPath\(\),[\s\S]*getUserCodexConfigPath\(\),[\s\S]*\]/,
+    /chokidar\.watch\(\[[\s\S]*getPiAuthPath\(\),[\s\S]*getPiModelsPath\(\),[\s\S]*\]/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_ROUTER_SOURCE,
+    /getUserCodexAuthPath|getUserCodexConfigPath/,
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,

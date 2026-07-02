@@ -4,7 +4,7 @@
  * Enables real-time sync of chat state across multiple hook instances
  * that share the same chatId (e.g., comment popup + chat tab).
  *
- * Generic over the message type so non-Inspector hosts can use it with
+ * Generic over the message type so non-Sol hosts can use it with
  * their own message shape.
  */
 

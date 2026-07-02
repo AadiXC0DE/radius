@@ -21,6 +21,7 @@ import type {
 import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
 import type { BrowserShellChatEndPayload } from '@shared/chat/contracts'
 import { CODEX_BRIDGE_PROVIDER_ID } from '@shared/codex/codex-bridge-runtime'
+import { CURSOR_AGENT_PROVIDER_ID } from '@shared/cursor/cursor-agent-runtime'
 
 // 1x1 transparent gif used as a fallback when an attachment preview URL
 // can't be resolved (rather than rendering a broken-image icon).
@@ -454,18 +455,26 @@ export type ProviderConnectionStatus = Record<string, boolean>
 
 /**
  * Map the agent auth statuses payload to the connection-status shape that
- * the shared `ChatInput` provider dropdown expects. Pi and full harnesses
- * report independently: Pi reflects Sol-owned inference provider credentials,
- * while Codex bridge reflects Codex-owned config/auth readiness.
+ * the shared `ChatInput` provider dropdown expects. Pi reflects Sol-owned
+ * inference provider credentials; runtime harnesses report their own config
+ * and auth readiness under their provider ids.
  */
 export function buildProviderConnectionStatus(
   statuses: BrowserShellAgentAuthStatuses | null,
 ): ProviderConnectionStatus {
-  const piProviderAuthConnected = statuses?.pi.connected ?? true
-  const codexHarnessConfigured = statuses?.[CODEX_BRIDGE_PROVIDER_ID]?.connected ?? true
+  if (!statuses) {
+    return {
+      pi: true,
+      [CODEX_BRIDGE_PROVIDER_ID]: true,
+      [CURSOR_AGENT_PROVIDER_ID]: true,
+    }
+  }
   return {
-    pi: piProviderAuthConnected,
-    [CODEX_BRIDGE_PROVIDER_ID]: codexHarnessConfigured,
+    [CODEX_BRIDGE_PROVIDER_ID]: true,
+    [CURSOR_AGENT_PROVIDER_ID]: true,
+    ...Object.fromEntries(
+      Object.entries(statuses).map(([provider, status]) => [provider, status.connected]),
+    ),
   }
 }
 

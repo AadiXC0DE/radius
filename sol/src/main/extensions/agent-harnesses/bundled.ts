@@ -17,6 +17,8 @@ import {
   agentHarnessSettingsConfigToml as cursorAgentHarnessSettingsConfigToml,
 } from './cursor/config.generated.ts'
 
+import { createCodexBridgeModelCatalog } from '@shared/codex/codex-bridge-model-catalog'
+import { createCursorAgentModelCatalog } from '@shared/cursor/cursor-agent-model-catalog'
 import type { BundledAgentHarnessExtensionDefinition } from '@main/lib/agent-runtime/extensions/plugin-types.ts'
 import type { AgentHarnessSettingsConfigSource } from '@shared/agent-runtime/harness-settings-catalog.ts'
 
@@ -25,11 +27,13 @@ export const BUNDLED_AGENT_HARNESS_EXTENSIONS: readonly BundledAgentHarnessExten
     manifestYaml: codexAgentHarnessManifestYaml,
     module: codexAgentHarnessExtensionModule,
     sourceLabel: codexAgentHarnessManifestSourceLabel,
+    modelCatalog: (input = {}) => createCodexBridgeModelCatalog(input.preferences),
   },
   {
     manifestYaml: cursorAgentHarnessManifestYaml,
     module: cursorAgentHarnessExtensionModule,
     sourceLabel: cursorAgentHarnessManifestSourceLabel,
+    modelCatalog: (input = {}) => createCursorAgentModelCatalog(input.preferences),
   },
 ]
 

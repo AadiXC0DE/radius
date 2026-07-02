@@ -272,6 +272,7 @@ import {
   onAgentAuthChanged,
   registerAgentAuthIpcHandlers,
 } from '@main/lib/agent-auth/agent-auth-service'
+import { onAgentHarnessRegistryChanged } from '@main/lib/agent-runtime/extensions/service'
 import {
   handleWorkOSAuthCallbackUrl,
   isWorkOSAuthCallbackUrl,
@@ -3422,6 +3423,12 @@ app.whenReady().then(async () => {
     })
     void finishNativeNuxPendingSubscriptionProviderFromAuthChange().catch((error) => {
       console.warn('[browser-shell:nux] failed to finish pending provider connection:', error)
+    })
+  })
+  onAgentHarnessRegistryChanged(() => {
+    broadcastSettingsPreferencesUpdated()
+    refreshSettingsWindow({
+      profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
     })
   })
   configureProfileSettingsActions({

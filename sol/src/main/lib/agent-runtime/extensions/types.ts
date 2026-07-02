@@ -12,6 +12,10 @@ import type {
   AgentHarnessModelCatalogListInput,
   AgentHarnessRuntimeProviderModelCatalog,
 } from '@shared/agent-runtime/harness-model-catalog'
+import type {
+  BrowserShellAgentCredentialSource,
+  BrowserShellAgentCredentialType,
+} from '@shared/agent-auth/contracts'
 
 export type RuntimeManagedAgentExtensionId = 'pi' | 'codex' | 'claude-code' | (string & {})
 export type RuntimeManagedAgentRawAdapter = 'pi' | 'codex' | 'claude-code' | (string & {})
@@ -50,6 +54,69 @@ export interface RuntimeAgentTurnAbortInput {
   requestId: string
 }
 
+export interface RuntimeAgentAuthStatusInput {
+  setupLaneId?: string
+}
+
+export interface RuntimeAgentAuthApiKeyInput {
+  setupLaneId: string
+  apiKey: string
+}
+
+export interface RuntimeAgentAuthClearInput {
+  setupLaneId: string
+}
+
+export interface RuntimeAgentAuthStatus {
+  connected: boolean
+  credentialSource: BrowserShellAgentCredentialSource
+  credentialType: BrowserShellAgentCredentialType
+  description?: string
+  providerLabel?: string
+  authLabel?: string
+  canClear?: boolean
+}
+
+export interface RuntimeAgentAuthSaveResult {
+  modelCatalog?: AgentHarnessRuntimeProviderModelCatalog
+}
+
+export interface RuntimeAgentAuthController {
+  status(input?: RuntimeAgentAuthStatusInput): Promise<RuntimeAgentAuthStatus> | RuntimeAgentAuthStatus
+  saveApiKey?(input: RuntimeAgentAuthApiKeyInput): Promise<RuntimeAgentAuthSaveResult | void> | RuntimeAgentAuthSaveResult | void
+  clear?(input: RuntimeAgentAuthClearInput): Promise<void> | void
+}
+
+export type RuntimeAgentSettingsFieldValue = string | number | boolean | null
+
+export interface RuntimeAgentSettingsStatusInput {
+  setupLaneId?: string
+}
+
+export interface RuntimeAgentSettingsSubmitInput {
+  setupLaneId: string
+  values: Record<string, RuntimeAgentSettingsFieldValue>
+}
+
+export interface RuntimeAgentSettingsClearInput {
+  setupLaneId: string
+}
+
+export interface RuntimeAgentSettingsExecuteInput {
+  actionId: string
+  setupLaneId?: string
+}
+
+export type RuntimeAgentSettingsStatus = RuntimeAgentAuthStatus
+export type RuntimeAgentSettingsSubmitResult = RuntimeAgentAuthSaveResult
+
+export interface RuntimeAgentSettingsController {
+  status?(input?: RuntimeAgentSettingsStatusInput): Promise<RuntimeAgentSettingsStatus> | RuntimeAgentSettingsStatus
+  submit?(input: RuntimeAgentSettingsSubmitInput): Promise<RuntimeAgentSettingsSubmitResult | void> | RuntimeAgentSettingsSubmitResult | void
+  clear?(input: RuntimeAgentSettingsClearInput): Promise<void> | void
+  execute?(input: RuntimeAgentSettingsExecuteInput): Promise<RuntimeAgentSettingsSubmitResult | void> | RuntimeAgentSettingsSubmitResult | void
+}
+
 export interface RuntimeManagedAgentExtension {
   id: RuntimeManagedAgentExtensionId
   provider: BrowserShellRuntimeProvider
@@ -61,6 +128,8 @@ export interface RuntimeManagedAgentExtension {
   models?: {
     list(input?: AgentHarnessModelCatalogListInput): AgentHarnessRuntimeProviderModelCatalog
   }
+  settings?: RuntimeAgentSettingsController
+  auth?: RuntimeAgentAuthController
   turn: {
     start(input: RuntimeAgentTurnStartInput): Promise<void>
     steer?(input: RuntimeAgentTurnSteerInput): Promise<void> | void

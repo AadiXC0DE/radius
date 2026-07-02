@@ -226,7 +226,7 @@ test('browser-shell provider options are rendered from the runtime catalog', asy
   assert.doesNotMatch(source, /ENABLED_RUNTIME_PROVIDERS/)
   assert.doesNotMatch(source, /RUNTIME_PROVIDER_CATALOG/)
   assert.doesNotMatch(source, /providerIcon\('pi'\)/)
-  assert.doesNotMatch(source, /createElement\(Inspector/)
+  assert.doesNotMatch(source, /createElement\(Sol/)
 })
 
 test('browser-shell Codex harness exposes models through its extension catalog', async () => {

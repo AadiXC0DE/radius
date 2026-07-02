@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import type { ChatMessage } from '@inspector/contracts'
 import type { AgentRunEntry } from '@inspector/chat-core'
 import { CODEX_BRIDGE_PROVIDER_ID } from '../../src/shared/codex/codex-bridge-runtime.ts'
+import { CURSOR_AGENT_PROVIDER_ID } from '../../src/shared/cursor/cursor-agent-runtime.ts'
 
 import {
   buildAttachmentNote,
@@ -461,6 +462,7 @@ test('buildProviderConnectionStatus keeps Pi provider auth and Codex harness set
   assert.deepEqual(buildProviderConnectionStatus(null), {
     pi: true,
     [CODEX_BRIDGE_PROVIDER_ID]: true,
+    [CURSOR_AGENT_PROVIDER_ID]: true,
   })
 
   assert.deepEqual(
@@ -469,6 +471,7 @@ test('buildProviderConnectionStatus keeps Pi provider auth and Codex harness set
       [CODEX_BRIDGE_PROVIDER_ID]: { connected: true },
     } as never),
     {
+      [CURSOR_AGENT_PROVIDER_ID]: true,
       pi: false,
       [CODEX_BRIDGE_PROVIDER_ID]: true,
     },
@@ -480,6 +483,7 @@ test('buildProviderConnectionStatus keeps Pi provider auth and Codex harness set
       [CODEX_BRIDGE_PROVIDER_ID]: { connected: false },
     } as never),
     {
+      [CURSOR_AGENT_PROVIDER_ID]: true,
       pi: true,
       [CODEX_BRIDGE_PROVIDER_ID]: false,
     },

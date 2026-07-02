@@ -1,5 +1,5 @@
 import { getPiRuntimeModelOverrides } from '@main/lib/pi/pi-auth'
-import { listBuiltinRuntimeManagedAgentRuntimeCatalogs } from '@main/lib/agent-runtime/extensions/builtins'
+import { listRuntimeManagedAgentRuntimeCatalogs } from '@main/lib/agent-runtime/extensions/service'
 import { debugHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log'
 import { agentHarnessModelCatalogsFromRuntimeCatalogs } from '@shared/agent-runtime/harness-model-catalog'
 
@@ -12,7 +12,7 @@ export function getSettingsPreferencesPayload(): Record<string, unknown> {
     ...preferences,
     piRuntimeModelOverrides,
   }
-  const agentHarnessRuntimeCatalogs = listBuiltinRuntimeManagedAgentRuntimeCatalogs({
+  const agentHarnessRuntimeCatalogs = listRuntimeManagedAgentRuntimeCatalogs({
     preferences: preferencesWithRuntimeModels,
   })
   debugHarnessRuntime('settings:runtime-catalog-built', {

@@ -3,6 +3,15 @@ id: cursor
 kind: agent-harness
 version: 0.1.0
 entry: ./index.ts
+activation:
+  type: external-process
+  command: sol-agent-harness-worker
+  args:
+    - --provider
+    - cursor
+    - --extension-id
+    - cursor
+  catalogSource: manifest
 runtime:
   provider: cursor
   rawAdapter: cursor
