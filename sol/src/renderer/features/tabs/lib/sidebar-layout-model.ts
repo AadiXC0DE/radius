@@ -7,6 +7,7 @@ import {
   type TabGroup,
   type TabGroupMembershipTarget,
 } from '../groups/tab-groups.ts'
+import type { SidebarGroupSectionModel } from './sidebar-sections.ts'
 
 export const SIDEBAR_LAYOUT_METRICS = {
   closeSize: 22,
@@ -129,6 +130,10 @@ type SidebarRenderRowBase = {
 
 export type SidebarRenderRow<TabEntry extends { slotId: string }> =
   | (SidebarRenderRowBase & { kind: 'phantom' })
+  | (SidebarRenderRowBase & {
+      kind: 'section-header'
+      section: SidebarGroupSectionModel
+    })
   | (SidebarRenderRowBase & { groupId: string; kind: 'group-spacer' })
   | (SidebarRenderRowBase & {
       kind: 'group-header'
@@ -612,15 +617,31 @@ export function buildSidebarLayoutSnapshot<TabEntry extends { slotId: string }>(
     hoverInsertionState?: SidebarHoverInsertion | null
     metrics?: SidebarLayoutMetrics
     pendingGroupDrop?: SidebarPendingDropLike | null
+    sectionByGroupId?: ReadonlyMap<string, SidebarGroupSectionModel>
     slots: readonly SidebarTabGroupSlot<TabEntry>[]
   },
 ): SidebarLayoutSnapshot<TabEntry> {
   const metrics = input.metrics ?? SIDEBAR_LAYOUT_METRICS
   const rows: SidebarRenderRowWithoutLayout<TabEntry>[] = []
+  let currentSectionId: string | null = null
 
   for (let slotIndex = 0; slotIndex < input.slots.length; slotIndex++) {
     const slot = input.slots[slotIndex]
     if (slot.kind === 'group-title-slot') {
+      const section = input.sectionByGroupId?.get(slot.group.id) ?? null
+      if (section && currentSectionId !== section.id) {
+        rows.push({
+          key: `section-header:${section.id}`,
+          kind: 'section-header',
+          motionKey: `section-header:${section.id}`,
+          renderKey: `section-header:${section.id}`,
+          section,
+        })
+      }
+      currentSectionId = section?.id ?? null
+      if (section?.collapsed) {
+        continue
+      }
       rows.push({
         key: `group-header:${slot.group.id}`,
         kind: 'group-header',
@@ -653,6 +674,10 @@ export function buildSidebarLayoutSnapshot<TabEntry extends { slotId: string }>(
       continue
     }
     if (slot.kind === 'group-tab-slot') {
+      const section = input.sectionByGroupId?.get(slot.group.id) ?? null
+      if (section?.collapsed) {
+        continue
+      }
       rows.push({
         key: `group-tab:${slot.group.id}:${slot.entry.slotId}`,
         kind: 'group-tab',
@@ -682,6 +707,7 @@ export function buildSidebarLayoutSnapshot<TabEntry extends { slotId: string }>(
       }
       continue
     }
+    currentSectionId = null
     rows.push({
       key: `ungrouped-tab:${slot.entry.slotId}`,
       kind: 'ungrouped-tab',

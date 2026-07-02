@@ -38,6 +38,9 @@ import {
   type SidebarHoverInsertionState,
 } from '../../src/renderer/features/tabs/lib/sidebar-hover-insertion.ts'
 import {
+  buildSidebarGroupSectionMap,
+} from '../../src/renderer/features/tabs/lib/sidebar-sections.ts'
+import {
   resolveSidebarSlotDropTarget,
   type TabGroup,
 } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
@@ -68,20 +71,25 @@ function group(id: string, tabIds: number[], collapsed = false): TabGroup {
 }
 
 function snapshotRows(rows: readonly SidebarRenderRow<Entry>[]) {
-  return rows.map((row) => ({
-    groupId:
+  return rows.map((row) => {
+    const snapshot = {
+      groupId:
       row.kind === 'group-header' || row.kind === 'group-tab' || row.kind === 'group-empty'
         ? row.group.id
         : row.kind === 'group-spacer'
           ? row.groupId
           : null,
-    height: row.layout.height,
-    key: row.key,
-    kind: row.kind,
-    pending: row.kind === 'group-tab' ? row.isPendingDrop : false,
-    tabId: row.kind === 'group-tab' || row.kind === 'ungrouped-tab' ? row.tabId : null,
-    top: row.layout.top,
-  }))
+      height: row.layout.height,
+      key: row.key,
+      kind: row.kind,
+      pending: row.kind === 'group-tab' ? row.isPendingDrop : false,
+      tabId: row.kind === 'group-tab' || row.kind === 'ungrouped-tab' ? row.tabId : null,
+      top: row.layout.top,
+    }
+    return row.kind === 'section-header'
+      ? { ...snapshot, sectionId: row.section.id }
+      : snapshot
+  })
 }
 
 function layout(
@@ -92,6 +100,7 @@ function layout(
     pendingGroupDrop?: { tabId: number; targetGroupId: string | null } | null
     placeholder?: SidebarSourceGroupPlaceholder | null
     placeholderSide?: 'after-dragged-tab' | 'before-dragged-tab'
+    sectionByGroupId?: ReturnType<typeof buildSidebarGroupSectionMap>
   } = {},
 ) {
   const slots = buildSidebarSlotsWithPlaceholder(
@@ -105,6 +114,7 @@ function layout(
   return buildSidebarLayoutSnapshot({
     hoverInsertionState: options.hoverInsertionState ?? null,
     pendingGroupDrop: options.pendingGroupDrop ?? null,
+    sectionByGroupId: options.sectionByGroupId,
     slots,
   })
 }
@@ -247,6 +257,60 @@ test('collapsed groups hide member rows behind a single title row', () => {
     { groupId: 'g', height: 34, key: 'group-header:g', kind: 'group-header', pending: false, tabId: null, top: 46 },
     { groupId: null, height: 34, key: 'ungrouped-tab:e4', kind: 'ungrouped-tab', pending: false, tabId: 4, top: 84 },
   ])
+})
+
+test('project section headers are layout rows and collapsed sections hide group rows', () => {
+  const projectGroup: TabGroup = {
+    collapsed: false,
+    createdAt: 1,
+    id: 'project-group',
+    kind: 'project-chat',
+    name: 'Inspector',
+    projectId: 'project:%2Ftmp%2Finspector',
+    tabIds: [1, 2],
+    workspaceKind: 'project',
+  }
+  const expandedSectionByGroupId = buildSidebarGroupSectionMap({
+    groups: [projectGroup],
+    projectsById: {
+      'project:%2Ftmp%2Finspector': {
+        id: 'project:%2Ftmp%2Finspector',
+        label: 'Inspector',
+        rootPath: '/tmp/inspector',
+      },
+    },
+  })
+  const expanded = layout([entry(1), entry(2)], [projectGroup], {
+    sectionByGroupId: expandedSectionByGroupId,
+  })
+
+  assert.deepEqual(snapshotRows(expanded.rows), [
+    { groupId: null, height: 34, key: 'section-header:project:%2Ftmp%2Finspector', kind: 'section-header', pending: false, sectionId: 'project:%2Ftmp%2Finspector', tabId: null, top: 8 },
+    { groupId: 'project-group', height: 34, key: 'group-header:project-group', kind: 'group-header', pending: false, tabId: null, top: 46 },
+    { groupId: 'project-group', height: 34, key: 'group-tab:project-group:e1', kind: 'group-tab', pending: false, tabId: 1, top: 84 },
+    { groupId: 'project-group', height: 34, key: 'group-tab:project-group:e2', kind: 'group-tab', pending: false, tabId: 2, top: 122 },
+    { groupId: 'project-group', height: 4, key: 'group-spacer:project-group', kind: 'group-spacer', pending: false, tabId: null, top: 160 },
+  ])
+  assert.equal(expanded.totalHeight, 164)
+
+  const collapsed = layout([entry(1), entry(2)], [projectGroup], {
+    sectionByGroupId: buildSidebarGroupSectionMap({
+      collapsedSectionIds: new Set(['project:%2Ftmp%2Finspector']),
+      groups: [projectGroup],
+      projectsById: {
+        'project:%2Ftmp%2Finspector': {
+          id: 'project:%2Ftmp%2Finspector',
+          label: 'Inspector',
+          rootPath: '/tmp/inspector',
+        },
+      },
+    }),
+  })
+
+  assert.deepEqual(snapshotRows(collapsed.rows), [
+    { groupId: null, height: 34, key: 'section-header:project:%2Ftmp%2Finspector', kind: 'section-header', pending: false, sectionId: 'project:%2Ftmp%2Finspector', tabId: null, top: 8 },
+  ])
+  assert.equal(collapsed.totalHeight, 42)
 })
 
 test('empty project folder groups render a placeholder row', () => {

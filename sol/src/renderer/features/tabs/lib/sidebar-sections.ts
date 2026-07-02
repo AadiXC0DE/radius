@@ -2,6 +2,7 @@ export type SidebarSectionId =
   | 'pinned-tabs'
   | 'pinned-tab-groups'
   | 'normal-tabs'
+  | `project:${string}`
 
 export type SidebarSectionBoundaryId = 'pinned-tab-groups:normal-tabs'
 
@@ -12,11 +13,30 @@ export type SidebarSectionBoundaryState =
   | 'preview'
 
 export type SidebarSectionModel = {
+  collapsed: boolean
+  chromeHeight: number
+  contentVisible: boolean
   empty: boolean
   height: number
   id: SidebarSectionId
   mounted: boolean
   rowCount: number
+  title: string | null
+  titleVisible: boolean
+}
+
+export type SidebarProjectRecordLike = {
+  id: string
+  kind?: 'project' | 'worktree'
+  label?: string
+  rootPath: string
+  sourceProjectPath?: string
+}
+
+export type SidebarGroupSectionModel = SidebarSectionModel & {
+  groupIds: readonly string[]
+  rootPath: string
+  tabIds: readonly number[]
 }
 
 export type SidebarSectionBoundaryModel = {
@@ -49,6 +69,135 @@ function resolvePinnedGroupBoundaryState(input: {
 }
 
 export const SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX = 8
+export const SIDEBAR_SECTION_HEADER_HEIGHT_PX = 34
+export const SIDEBAR_SECTION_HEADER_CONTENT_GAP_PX = 4
+export const SIDEBAR_SECTION_HEADER_COLLAPSED_PADDING_BOTTOM_PX = 8
+
+function cleanOptionalString(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed ? trimmed : undefined
+}
+
+function normalizeProjectRootPath(projectPath: string): string {
+  const raw = projectPath.trim().replace(/\\/g, '/')
+  const withoutTrailingSlash = raw.replace(/\/+$/, '')
+  return withoutTrailingSlash || raw
+}
+
+function projectIdForRootPath(projectPath: string): string {
+  return `project:${encodeURIComponent(normalizeProjectRootPath(projectPath))}`
+}
+
+function projectRootPathFromProjectId(projectId: string | null | undefined): string | null {
+  if (!projectId?.startsWith('project:')) return null
+  try {
+    return normalizeProjectRootPath(decodeURIComponent(projectId.slice('project:'.length)))
+  } catch {
+    return null
+  }
+}
+
+function projectLabelForRootPath(projectPath: string, label?: string | null): string {
+  const explicitLabel = label?.trim()
+  if (explicitLabel) return explicitLabel
+  const normalized = normalizeProjectRootPath(projectPath)
+  return normalized.split('/').filter(Boolean).pop() || normalized
+}
+
+export function sidebarProjectSectionIdForRootPath(rootPath: string): SidebarSectionId {
+  return `project:${encodeURIComponent(normalizeProjectRootPath(rootPath))}`
+}
+
+export function buildSidebarGroupSectionMap(input: {
+  collapsedSectionIds?: ReadonlySet<SidebarSectionId>
+  groups: readonly {
+    id: string
+    kind?: string
+    name: string
+    projectId?: string
+    tabIds: readonly number[]
+  }[]
+  projectsById: Readonly<Record<string, SidebarProjectRecordLike | undefined>>
+}): ReadonlyMap<string, SidebarGroupSectionModel> {
+  const sectionById = new Map<SidebarSectionId, {
+    collapsed: boolean
+    groupIds: string[]
+    id: SidebarSectionId
+    rootPath: string
+    tabIds: number[]
+    title: string
+  }>()
+  const sectionIdByGroupId = new Map<string, SidebarSectionId>()
+
+  for (const group of input.groups) {
+    if (group.kind !== 'project-chat' || !group.projectId) continue
+    const project = input.projectsById[group.projectId]
+    const sourceRootPath = cleanOptionalString(project?.sourceProjectPath)
+    const projectRootPath = cleanOptionalString(project?.rootPath)
+    const decodedProjectRootPath = projectRootPathFromProjectId(group.projectId)
+    const rootPath = normalizeProjectRootPath(
+      project?.kind === 'worktree' && sourceRootPath
+        ? sourceRootPath
+        : projectRootPath ?? decodedProjectRootPath ?? group.name,
+    )
+    const sectionId = sidebarProjectSectionIdForRootPath(rootPath)
+    const rootProject = input.projectsById[projectIdForRootPath(rootPath)]
+    const title = projectLabelForRootPath(
+      rootPath,
+      rootProject?.label ?? (projectRootPath === rootPath ? project?.label : undefined),
+    )
+    const section = sectionById.get(sectionId) ?? {
+      collapsed: input.collapsedSectionIds?.has(sectionId) ?? false,
+      groupIds: [],
+      id: sectionId,
+      rootPath,
+      tabIds: [],
+      title,
+    }
+    if (rootProject?.label) {
+      section.title = rootProject.label
+    }
+    section.groupIds.push(group.id)
+    section.tabIds.push(...group.tabIds)
+    sectionById.set(sectionId, section)
+    sectionIdByGroupId.set(group.id, sectionId)
+  }
+
+  const sectionMap = new Map<string, SidebarGroupSectionModel>()
+  for (const [groupId, sectionId] of sectionIdByGroupId) {
+    const section = sectionById.get(sectionId)
+    if (!section) continue
+    sectionMap.set(groupId, {
+      collapsed: section.collapsed,
+      chromeHeight: SIDEBAR_SECTION_HEADER_HEIGHT_PX,
+      contentVisible: !section.collapsed,
+      empty: section.groupIds.length === 0,
+      groupIds: [...section.groupIds],
+      height: SIDEBAR_SECTION_HEADER_HEIGHT_PX,
+      id: section.id,
+      mounted: true,
+      rootPath: section.rootPath,
+      rowCount: section.groupIds.length,
+      tabIds: [...section.tabIds],
+      title: section.title,
+      titleVisible: true,
+    })
+  }
+
+  return sectionMap
+}
+
+export function resolveSidebarSectionHeaderChromeHeight(input: {
+  contentVisible: boolean
+  headerVisible: boolean
+}): number {
+  return input.headerVisible
+    ? SIDEBAR_SECTION_HEADER_HEIGHT_PX +
+      (input.contentVisible
+        ? SIDEBAR_SECTION_HEADER_CONTENT_GAP_PX
+        : SIDEBAR_SECTION_HEADER_COLLAPSED_PADDING_BOTTOM_PX)
+    : 0
+}
 
 export function resolveSidebarPinnedGroupBoundaryTop(input: {
   pinnedGroupHeight: number
@@ -102,22 +251,41 @@ export function buildSidebarSectionsModel(input: {
   normalRowsLength: number
   pendingDropTargetsPinnedGroup: boolean
   pinnedGroupHeight: number
+  pinnedGroupCollapsed?: boolean
   pinnedGroupRowsLength: number
   pinnedGroupSectionMounted: boolean
+  pinnedGroupTitle?: string | null
 }): SidebarSectionsModel {
   const boundaryState = resolvePinnedGroupBoundaryState({
     groupDragPreviewActive: input.groupDragPreviewActive,
     pendingDropActive: input.pendingDropTargetsPinnedGroup,
     pinnedGroupRowsLength: input.pinnedGroupRowsLength,
   })
+  const pinnedGroupTitle = input.pinnedGroupTitle?.trim() || null
+  const pinnedGroupCollapsed = false
+  const pinnedGroupHasRows = input.pinnedGroupRowsLength > 0
+  const pinnedGroupTitleVisible = false
+  const pinnedGroupContentVisible =
+    pinnedGroupHasRows
+  const pinnedGroupChromeHeight = resolveSidebarSectionHeaderChromeHeight({
+    contentVisible: pinnedGroupContentVisible,
+    headerVisible: pinnedGroupTitleVisible,
+  })
+  const pinnedGroupContentHeight = pinnedGroupContentVisible ? input.pinnedGroupHeight : 0
+  const pinnedGroupSectionHeight = pinnedGroupContentHeight + pinnedGroupChromeHeight
 
   return {
     normalTabs: {
+      collapsed: false,
+      chromeHeight: 0,
+      contentVisible: true,
       empty: input.normalRowsLength === 0,
       height: 0,
       id: 'normal-tabs',
       mounted: true,
       rowCount: input.normalRowsLength,
+      title: null,
+      titleVisible: false,
     },
     pinnedGroupBoundary: {
       from: 'pinned-tab-groups',
@@ -127,18 +295,23 @@ export function buildSidebarSectionsModel(input: {
       previewActive: boundaryState === 'preview',
       state: boundaryState,
       top: resolveSidebarPinnedGroupBoundaryTop({
-        pinnedGroupHeight: input.pinnedGroupHeight,
+        pinnedGroupHeight: pinnedGroupSectionHeight,
         pinnedGroupRowsLength: input.pinnedGroupRowsLength,
       }),
       to: 'normal-tabs',
       visible: boundaryState !== 'hidden',
     },
     pinnedTabGroups: {
+      collapsed: pinnedGroupCollapsed,
+      chromeHeight: pinnedGroupChromeHeight,
+      contentVisible: pinnedGroupContentVisible,
       empty: input.pinnedGroupRowsLength === 0,
-      height: input.pinnedGroupHeight,
+      height: pinnedGroupSectionHeight,
       id: 'pinned-tab-groups',
       mounted: input.pinnedGroupSectionMounted,
       rowCount: input.pinnedGroupRowsLength,
+      title: pinnedGroupTitle,
+      titleVisible: pinnedGroupTitleVisible,
     },
   }
 }

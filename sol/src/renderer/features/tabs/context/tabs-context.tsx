@@ -474,6 +474,7 @@ interface TabsContextProps {
   browser: BrowserState
   tabs: BrowserTab[]
   tabGroups: TabGroup[]
+  projectsById: Record<string, ProjectRecord>
   editingTabGroupId: string | null
   tabSlots: TabSlotView[]
   splitLayout: TabSlotsState
@@ -1443,6 +1444,7 @@ export function TabsContextProvider({
     browser: runtime.browser,
     tabs: runtime.browser.tabs,
     tabGroups: runtime.tabGroups,
+    projectsById,
     editingTabGroupId: runtime.editingTabGroupId,
     tabSlots: runtime.tabSlots,
     splitLayout: runtime.splitLayout,
@@ -1545,6 +1547,7 @@ export function TabsContextProvider({
     openChatSplit,
     openOrFocusChatTab,
     popoverPreviewTabId,
+    projectsById,
     runtime.activeCellId,
     runtime.activeWebContents,
     addTabToGroupRight,

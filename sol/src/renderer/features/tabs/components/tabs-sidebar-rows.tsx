@@ -5,9 +5,11 @@ import { TabsSidebarGroupHeaderRow } from '@renderer/features/tabs/components/ta
 import { TabsSidebarGroupSpacerRow } from '@renderer/features/tabs/components/tabs-sidebar-group-spacer-row'
 import { TabsSidebarGroupTabRow } from '@renderer/features/tabs/components/tabs-sidebar-group-tab-row'
 import { TabsSidebarPhantomSlot } from '@renderer/features/tabs/components/tabs-sidebar-phantom-slot'
+import { TabsSidebarSectionHeaderRow } from '@renderer/features/tabs/components/tabs-sidebar-section-header-row'
 import { TabsSidebarUngroupedTabRow } from '@renderer/features/tabs/components/tabs-sidebar-ungrouped-tab-row'
 import type { SidebarHoverInsertionState } from '@renderer/features/tabs/lib/sidebar-hover-insertion'
 import type { SidebarLayoutSnapshot } from '@renderer/features/tabs/lib/sidebar-layout-model'
+import type { SidebarSectionId } from '@renderer/features/tabs/lib/sidebar-sections'
 import type { TabSlotEntry } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import type {
   TabsSidebarRowActions,
@@ -23,6 +25,7 @@ type TabsSidebarRowsProps = {
   hoverPhantomSlotHeight: number
   refs: TabsSidebarRowRefs
   renderRows: SidebarLayoutSnapshot<TabSlotEntry>['rows']
+  onToggleSectionCollapsed?: (sectionId: SidebarSectionId) => void
   state: TabsSidebarRowState
 }
 
@@ -33,6 +36,7 @@ function TabsSidebarRowsComponent({
   hoverPhantomSlotHeight,
   refs,
   renderRows,
+  onToggleSectionCollapsed,
   state,
 }: TabsSidebarRowsProps) {
   return (
@@ -52,6 +56,22 @@ function TabsSidebarRowsComponent({
         }
         if (item.kind === 'group-spacer') {
           return <TabsSidebarGroupSpacerRow key={item.renderKey} item={item} refs={refs} />
+        }
+        if (item.kind === 'section-header') {
+          return (
+            <TabsSidebarSectionHeaderRow
+              key={item.renderKey}
+              active={
+                state.activeTabId !== null &&
+                item.section.tabIds.includes(state.activeTabId)
+              }
+              rowRef={(element) => {
+                refs.setSidebarRowElementRef(item.renderKey, element)
+              }}
+              section={item.section}
+              onToggleCollapsed={onToggleSectionCollapsed ?? (() => {})}
+            />
+          )
         }
         if (item.kind === 'group-header') {
           return (

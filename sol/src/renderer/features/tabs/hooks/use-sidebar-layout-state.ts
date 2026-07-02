@@ -27,6 +27,7 @@ import {
   shouldUseTransformOnlySidebarPendingDrop,
   type SidebarPendingGroupDropProjection,
 } from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
+import type { SidebarGroupSectionModel } from '@renderer/features/tabs/lib/sidebar-sections'
 import {
   buildSidebarTabSlotEntries,
   type TabSlotEntry,
@@ -59,6 +60,7 @@ type UseSidebarLayoutStateOptions = {
   pinnedGroupDragPreviewGroupId: string | null
   pinningPreviewTabId: number | null
   reorderingTabId: number | null
+  sectionByGroupId?: ReadonlyMap<string, SidebarGroupSectionModel>
   tabById: ReadonlyMap<number, BrowserTab>
   tabGroups: readonly TabGroup[]
   tabs: readonly BrowserTab[]
@@ -75,6 +77,7 @@ export function useSidebarLayoutState({
   pinnedGroupDragPreviewGroupId,
   pinningPreviewTabId,
   reorderingTabId,
+  sectionByGroupId,
   tabById,
   tabGroups,
   tabs,
@@ -335,8 +338,9 @@ export function useSidebarLayoutState({
         }
       : null,
     pendingGroupDrop: renderPendingGroupDrop,
+    sectionByGroupId,
     slots: sidebarSlots,
-  }), [hoverInsertionState, hoverPhantomSlotHeight, renderPendingGroupDrop, sidebarSlots])
+  }), [hoverInsertionState, hoverPhantomSlotHeight, renderPendingGroupDrop, sectionByGroupId, sidebarSlots])
 
   const projectedSidebarLayout = useMemo(() => buildSidebarLayoutSnapshot({
     hoverInsertionState: hoverInsertionState
@@ -346,8 +350,9 @@ export function useSidebarLayoutState({
         }
       : null,
     pendingGroupDrop,
+    sectionByGroupId,
     slots: projectedSidebarSlots,
-  }), [hoverInsertionState, hoverPhantomSlotHeight, pendingGroupDrop, projectedSidebarSlots])
+  }), [hoverInsertionState, hoverPhantomSlotHeight, pendingGroupDrop, projectedSidebarSlots, sectionByGroupId])
 
   const sidebarRowTransformProjection = useMemo(() => {
     if (!useTransformOnlyPendingDrop && !useTransformOnlyBlockReorder) {
@@ -419,6 +424,7 @@ export function useSidebarLayoutState({
         normalGroups: normalTabGroups,
         pinningPreviewTabId,
         pinningPreviewTabIsGrouped,
+        sectionByGroupId: sectionByGroupId ?? new Map(),
         shouldUsePinnedPreviewPlaceholder,
         sourceGroupBelongsToNormalLayout: transactionSourceGroupBelongsToNormalLayout,
         tabGroups,
@@ -431,6 +437,7 @@ export function useSidebarLayoutState({
       normalTabGroups,
       pinningPreviewTabId,
       pinningPreviewTabIsGrouped,
+      sectionByGroupId,
       shouldUsePinnedPreviewPlaceholder,
       sidebarLayout,
       tabGroups,
