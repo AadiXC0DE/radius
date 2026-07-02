@@ -15,7 +15,7 @@ import type {
   ImportChromeProfileInput,
 } from '@shared/profiles/contracts'
 import { importedTabsSnapshotToTabSessionSnapshot } from '@shared/profiles/imported-tabs-session'
-import { isProfileColorId, pickDeterministicProfileColorId } from '@shared/profiles/palette'
+import { DEFAULT_PROFILE_COLOR_ID, isProfileColorId } from '@shared/profiles/palette'
 import { DEFAULT_SEARCH_PROVIDER, type SearchProvider } from '@shared/navigation/intent'
 
 import { getProfileRegistry, type ProfileRegistry } from '@main/features/profiles/registry/profile-registry'
@@ -320,13 +320,12 @@ function createOrImportProfileInternal(
   const avatar = options.avatar?.trim() ?? ''
   const id = options.id ?? buildUniqueProfileId(name, registry)
   const partition = buildProfilePartition(id)
-  // Reuse an explicit color when provided, otherwise pick one deterministically
-  // from the id so each profile gets a stable colour even before the user has
-  // visited the picker. Existing persisted profiles without a colour keep this
-  // fallback at read time too, see resolveProfileColor().
+  // Reuse an explicit color when provided, otherwise use the shared profile
+  // default. Existing persisted profiles without a color use the same fallback
+  // at read time too, see resolveProfileColor().
   const color = options.color && isProfileColorId(options.color)
     ? options.color
-    : pickDeterministicProfileColorId(id)
+    : DEFAULT_PROFILE_COLOR_ID
   const searchProvider = options.searchProvider ??
     (importPath ? undefined : DEFAULT_SEARCH_PROVIDER)
 

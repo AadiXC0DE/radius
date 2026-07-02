@@ -87,7 +87,7 @@ import {
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import { GRAPHITE_LOADER_FALLBACK } from '@renderer/features/profiles/lib/profile-frame-style'
-import { DEFAULT_PROFILE_COLOR_ID, resolveProfileColor } from '@shared/profiles/palette'
+import { resolveProfileColor } from '@shared/profiles/palette'
 import {
   buildSolCoreProjectGitDiffPageUrl,
   buildSolCoreTerminalPopoutPageUrl,
@@ -593,7 +593,7 @@ function ShellChatSurfaceControllerHost({
     [currentProfile],
   )
   const chatSubmitAccent =
-    profileColor.id === DEFAULT_PROFILE_COLOR_ID ? GRAPHITE_LOADER_FALLBACK : profileColor.hex
+    profileColor.id === 'graphite' ? GRAPHITE_LOADER_FALLBACK : profileColor.hex
   const chatSurfaceStyle = React.useMemo(
     () => buildChatSurfaceAccentStyle(chatSubmitAccent),
     [chatSubmitAccent],
@@ -621,16 +621,17 @@ function ShellChatSurfaceControllerHost({
     setRevealedEarlierTurnsState({ conversationId: activeConversationId, value: 0 })
     revealedEarlierTurns = 0
   }
+  const expandHydration = session.expandHydration
   const showEarlierTurns = React.useCallback(() => {
     // Pull in any earlier turns the bounded initial hydration left on disk
     // (no-op once fully hydrated), then reveal more of the mounted window.
-    session.expandHydration?.()
+    expandHydration?.()
     setRevealedEarlierTurnsState((state) => ({
       conversationId: activeConversationId,
       value: (state.conversationId === activeConversationId ? state.value : 0) +
         FOREGROUND_CHAT_SHOW_EARLIER_BATCH_TURNS,
     }))
-  }, [activeConversationId, session.expandHydration])
+  }, [activeConversationId, expandHydration])
   const focusChatInput = React.useCallback(() => {
     const focusInput = () => {
       const editor = editorRef.current as BrowserShellRichEditorHandle | null
