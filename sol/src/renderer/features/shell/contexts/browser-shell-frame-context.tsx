@@ -62,6 +62,16 @@ export interface BrowserShellFrameContextValue {
   splitWithTab: (tabId: number) => Promise<void>
   /** Split the active cell with a brand-new tab. */
   splitWithNewTab: () => Promise<void>
+  /** Move the active split cell left within the visible split. */
+  moveSplitLeft: (tabId?: number | null) => Promise<void>
+  /** Move the active split cell right within the visible split. */
+  moveSplitRight: (tabId?: number | null) => Promise<void>
+  /** Add a brand-new split tab to the left of the active cell. */
+  addLeftSplit: (tabId?: number | null) => Promise<void>
+  /** Add a brand-new split tab to the right of the active cell. */
+  addRightSplit: (tabId?: number | null) => Promise<void>
+  /** Separate the active tab from its split group. */
+  separateSplitTab: (tabId?: number | null) => Promise<void>
   /** Open a URL in a brand-new split tab. */
   openUrlInSplit: (url: string) => Promise<number | null>
   /** Persist drag-resize results onto the matching split node so they

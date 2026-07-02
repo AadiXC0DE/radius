@@ -45,6 +45,7 @@ import {
 } from '@shared/navigation/intent'
 import { isNewtabUrl, NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import type { PageZoomIndicatorState } from '@shared/page-zoom'
+import type { SplitWithTabMenuCommand } from '@shared/split-with-tab/contracts'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import { buildSplitWithTabMenuEntries } from '@renderer/features/tabs/lib/tab-hover-card-actions'
@@ -74,6 +75,34 @@ const LOADING_BAR_COMPLETE_HIDE_DELAY_MS = 180
 const PAGE_ZOOM_INDICATOR_VISIBLE_MS = 650
 const ADDRESS_BAR_ROLL_OFFSET_Y_PX = 24
 const NATIVE_OMNIBAR_TOP_OVERLAP_PX = 14
+
+function buildSplitMenuCommands(
+  sourceTabId: number | null,
+  visibleTabIds: readonly number[] | undefined,
+): SplitWithTabMenuCommand[] {
+  const splitTabIds = visibleTabIds && sourceTabId !== null && visibleTabIds.includes(sourceTabId)
+    ? visibleTabIds
+    : sourceTabId === null
+      ? []
+      : [sourceTabId]
+  const sourceIndex = sourceTabId === null ? -1 : splitTabIds.indexOf(sourceTabId)
+  const sourceIsSplit = splitTabIds.length > 1 && sourceIndex >= 0
+
+  return [
+    { action: 'new-tab', label: 'New Tab' },
+    { action: 'move-tab-left', label: 'Move Left', enabled: sourceIsSplit && sourceIndex > 0 },
+    {
+      action: 'move-tab-right',
+      label: 'Move Right',
+      enabled: sourceIsSplit && sourceIndex < splitTabIds.length - 1,
+    },
+    { action: 'add-right-split', label: 'Add Right Split', separatorBefore: true },
+    { action: 'add-left-split', label: 'Add Left Split' },
+    ...(sourceIsSplit
+      ? [{ action: 'separate-tab-from-split', label: 'Separate Tab from Split', separatorBefore: true } as const]
+      : []),
+  ]
+}
 
 function clampLoadingBarProgress(progress: number): number {
   if (!Number.isFinite(progress)) return LOADING_BAR_START_PROGRESS
@@ -1121,6 +1150,11 @@ interface AddressBarProps {
   onSwitchToTab?: (tabId: number) => Promise<void> | void
   onSplitWithTab?: (tabId: number) => Promise<void> | void
   onSplitWithNewTab?: () => Promise<void> | void
+  onMoveSplitLeft?: (tabId?: number | null) => Promise<void> | void
+  onMoveSplitRight?: (tabId?: number | null) => Promise<void> | void
+  onAddLeftSplit?: (tabId?: number | null) => Promise<void> | void
+  onAddRightSplit?: (tabId?: number | null) => Promise<void> | void
+  onSeparateSplitTab?: (tabId?: number | null) => Promise<void> | void
   chromeVariant?: 'browser' | 'page-popup'
   alwaysShowSiteInfo?: boolean
   showInstallAction?: boolean
@@ -1190,6 +1224,11 @@ function AddressBar({
   onSwitchToTab,
   onSplitWithTab,
   onSplitWithNewTab,
+  onMoveSplitLeft,
+  onMoveSplitRight,
+  onAddLeftSplit,
+  onAddRightSplit,
+  onSeparateSplitTab,
   chromeVariant = 'browser',
   alwaysShowSiteInfo = false,
   showInstallAction = true,
@@ -2282,11 +2321,22 @@ function AddressBar({
           getCachedFaviconDataUri,
           excludedTabIds,
         ),
+        commands: buildSplitMenuCommands(sourceTabId, splitMenuExcludedTabIds),
       })
       if (response.action === 'select' && typeof response.tabId === 'number') {
         await onSplitWithTab?.(response.tabId)
       } else if (response.action === 'new-tab') {
         await onSplitWithNewTab?.()
+      } else if (response.action === 'move-tab-left') {
+        await onMoveSplitLeft?.(sourceTabId)
+      } else if (response.action === 'move-tab-right') {
+        await onMoveSplitRight?.(sourceTabId)
+      } else if (response.action === 'add-left-split') {
+        await onAddLeftSplit?.(sourceTabId)
+      } else if (response.action === 'add-right-split') {
+        await onAddRightSplit?.(sourceTabId)
+      } else if (response.action === 'separate-tab-from-split') {
+        await onSeparateSplitTab?.(sourceTabId)
       }
     } catch (error) {
       console.error('[address-bar] split-with-tab menu failed', error)
@@ -2298,6 +2348,11 @@ function AddressBar({
   }, [
     activeTabId,
     onPopoverPreviewTab,
+    onAddLeftSplit,
+    onAddRightSplit,
+    onMoveSplitLeft,
+    onMoveSplitRight,
+    onSeparateSplitTab,
     onSplitWithNewTab,
     onSplitWithTab,
     readTabs,

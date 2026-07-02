@@ -14,6 +14,7 @@ import { useTabHoverCardActions } from '@renderer/features/tabs/hooks/use-tab-ho
 import type { TabHoverCardPayload } from '@renderer/features/tabs/hooks/use-tab-hover-card'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { buildTabHoverCardPreviewItems } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
+import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
 import { getScreenPointFromMouse } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
 import {
   buildGroupContextMenuShowRequest,
@@ -53,17 +54,23 @@ type UseSidebarRowActionsOptions = {
   removeTab: (tabId: number) => void | Promise<void>
   renameTab: (tabId: number) => void
   renameTabGroup: (groupId: string, name: string) => void
+  reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void
   reload: (options?: { tabId?: number | null }) => void
   restoreLastRecentlyClosedEntry: () => void | Promise<unknown>
+  separateTabFromSplit: (tabId: number) => void | Promise<void>
   setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => void | Promise<void>
   setEditingTabGroupId: (groupId: string | null) => void
   setTabGroupPinned: (groupId: string, pinned: boolean) => void
   setTabMuted: (tabId: number, muted: boolean) => boolean
   setTabPinned: (tabId: number, pinned: boolean) => void
   setHoveredGroupId: Dispatch<SetStateAction<string | null>>
+  splitTabWithNewTab: (direction?: 'left' | 'right') => Promise<number | null>
+  splitTabWithTab: (tabId: number, direction?: 'left' | 'right') => void | Promise<void>
   stopTabMediaCapture: (options?: { tabId?: number | null }) => boolean
+  tabs: readonly BrowserTab[]
   tabById: ReadonlyMap<number, BrowserTab>
   tabHoverCard: SidebarTabHoverCard
+  tabSlots: readonly TabSlotView[]
   toggleTabGroupCollapsed: (groupId: string) => void
   ungroupTab: (tabId: number) => void
   ungroupTabGroup: (groupId: string) => void
@@ -90,17 +97,23 @@ export function useSidebarRowActions({
   removeTab,
   renameTab,
   renameTabGroup,
+  reorderTabBlock,
   reload,
   restoreLastRecentlyClosedEntry,
+  separateTabFromSplit,
   setActiveTab,
   setEditingTabGroupId,
   setTabGroupPinned,
   setTabMuted,
   setTabPinned,
   setHoveredGroupId,
+  splitTabWithNewTab,
+  splitTabWithTab,
   stopTabMediaCapture,
+  tabs,
   tabById,
   tabHoverCard,
+  tabSlots,
   toggleTabGroupCollapsed,
   ungroupTab,
   ungroupTabGroup,
@@ -171,6 +184,8 @@ export function useSidebarRowActions({
         buildTabContextMenuShowRequest({
           tabId,
           tab: tabById.get(tabId) ?? null,
+          tabs,
+          tabSlots,
           group,
           finderTargetState,
           screenX: point.x,
@@ -186,8 +201,39 @@ export function useSidebarRowActions({
         tabId,
         tabOwnPinned: tabById.get(tabId)?.pinned === true,
       })
-      if (result.action === 'new-tab-to-right') {
+      const tabSlot = tabSlots.find((slot) => slot.leaves.some((leaf) => leaf.tabId === tabId)) ?? null
+      const focusedLeaf = tabSlot?.leaves.find((leaf) => leaf.tabId === tabId) ?? null
+      const focusTargetTab = async () => {
+        await Promise.resolve(setActiveTab(tabId, focusedLeaf ? { focusedCellId: focusedLeaf.id } : undefined))
+      }
+      const moveTab = async (direction: 'left' | 'right') => {
+        if (tabSlot && tabSlot.leaves.length > 1) {
+          await focusTargetTab()
+          await Promise.resolve(splitTabWithTab(tabId, direction))
+          return
+        }
+        const index = tabs.findIndex((candidate) => candidate.tabId === tabId)
+        if (index < 0) return
+        reorderTabBlock([tabId], direction === 'left' ? index - 1 : index + 1)
+      }
+      const addSplit = async (direction: 'left' | 'right') => {
+        await focusTargetTab()
+        await splitTabWithNewTab(direction)
+      }
+      if (result.action === 'new-tab') {
+        void addTab()
+      } else if (result.action === 'new-tab-to-right') {
         void addTabToRight(tabId)
+      } else if (result.action === 'move-tab-left') {
+        void moveTab('left')
+      } else if (result.action === 'move-tab-right') {
+        void moveTab('right')
+      } else if (result.action === 'add-left-split') {
+        void addSplit('left')
+      } else if (result.action === 'add-right-split') {
+        void addSplit('right')
+      } else if (result.action === 'separate-tab-from-split') {
+        void separateTabFromSplit(tabId)
       } else if (result.action === 'reload-tab') {
         reload({ tabId })
       } else if (result.action === 'duplicate-tab') {
@@ -253,6 +299,7 @@ export function useSidebarRowActions({
       }
     },
     [
+      addTab,
       addTabToRight,
       closeOtherTabs,
       closeTabsToRight,
@@ -266,14 +313,21 @@ export function useSidebarRowActions({
       reload,
       removeTab,
       renameTab,
+      reorderTabBlock,
       restoreLastRecentlyClosedEntry,
+      separateTabFromSplit,
+      setActiveTab,
       setEditingTabGroupId,
       setTabGroupPinned,
       setTabMuted,
       setTabPinned,
+      splitTabWithNewTab,
+      splitTabWithTab,
       stopTabMediaCapture,
+      tabs,
       tabById,
       tabHoverCard,
+      tabSlots,
       toggleTabGroupCollapsed,
       ungroupTab,
       ungroupTabGroup,

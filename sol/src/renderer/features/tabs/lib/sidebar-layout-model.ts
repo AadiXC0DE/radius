@@ -7,6 +7,7 @@ import {
   type TabGroup,
   type TabGroupMembershipTarget,
 } from '../groups/tab-groups.ts'
+import type { SidebarGroupSectionModel } from './sidebar-sections.ts'
 
 export const SIDEBAR_LAYOUT_METRICS = {
   closeSize: 22,
@@ -129,6 +130,10 @@ type SidebarRenderRowBase = {
 
 export type SidebarRenderRow<TabEntry extends { slotId: string }> =
   | (SidebarRenderRowBase & { kind: 'phantom' })
+  | (SidebarRenderRowBase & {
+      kind: 'section-header'
+      section: SidebarGroupSectionModel
+    })
   | (SidebarRenderRowBase & { groupId: string; kind: 'group-spacer' })
   | (SidebarRenderRowBase & {
       kind: 'group-header'
@@ -160,6 +165,11 @@ type SidebarRenderRowWithoutLayout<TabEntry extends { slotId: string }> =
       ? Omit<Row, 'layout'>
       : never
     : never
+
+type MutableSidebarGroupSectionModel = Omit<SidebarGroupSectionModel, 'groupIds' | 'tabIds'> & {
+  groupIds: string[]
+  tabIds: number[]
+}
 
 export type SidebarLayoutSnapshot<TabEntry extends { slotId: string }> = {
   rows: SidebarRenderRow<TabEntry>[]
@@ -612,15 +622,53 @@ export function buildSidebarLayoutSnapshot<TabEntry extends { slotId: string }>(
     hoverInsertionState?: SidebarHoverInsertion | null
     metrics?: SidebarLayoutMetrics
     pendingGroupDrop?: SidebarPendingDropLike | null
+    sectionByGroupId?: ReadonlyMap<string, SidebarGroupSectionModel>
     slots: readonly SidebarTabGroupSlot<TabEntry>[]
   },
 ): SidebarLayoutSnapshot<TabEntry> {
   const metrics = input.metrics ?? SIDEBAR_LAYOUT_METRICS
   const rows: SidebarRenderRowWithoutLayout<TabEntry>[] = []
+  let currentSectionId: string | null = null
+  let currentSectionSegment: MutableSidebarGroupSectionModel | null = null
+  const sectionHeaderOccurrenceById = new Map<string, number>()
 
   for (let slotIndex = 0; slotIndex < input.slots.length; slotIndex++) {
     const slot = input.slots[slotIndex]
     if (slot.kind === 'group-title-slot') {
+      const section = input.sectionByGroupId?.get(slot.group.id) ?? null
+      if (section && currentSectionId !== section.id) {
+        const occurrence = sectionHeaderOccurrenceById.get(section.id) ?? 0
+        sectionHeaderOccurrenceById.set(section.id, occurrence + 1)
+        const sectionHeaderKey = occurrence === 0
+          ? `section-header:${section.id}`
+          : `section-header:${section.id}:${occurrence}`
+        currentSectionSegment = {
+          ...section,
+          empty: true,
+          groupIds: [],
+          rowCount: 0,
+          tabIds: [],
+        }
+        rows.push({
+          key: sectionHeaderKey,
+          kind: 'section-header',
+          motionKey: sectionHeaderKey,
+          renderKey: sectionHeaderKey,
+          section: currentSectionSegment,
+        })
+      }
+      currentSectionId = section?.id ?? null
+      if (!section) {
+        currentSectionSegment = null
+      } else if (currentSectionSegment) {
+        currentSectionSegment.empty = false
+        currentSectionSegment.groupIds.push(slot.group.id)
+        currentSectionSegment.rowCount = currentSectionSegment.groupIds.length
+        currentSectionSegment.tabIds.push(...slot.group.tabIds)
+      }
+      if (section?.collapsed) {
+        continue
+      }
       rows.push({
         key: `group-header:${slot.group.id}`,
         kind: 'group-header',
@@ -653,6 +701,10 @@ export function buildSidebarLayoutSnapshot<TabEntry extends { slotId: string }>(
       continue
     }
     if (slot.kind === 'group-tab-slot') {
+      const section = input.sectionByGroupId?.get(slot.group.id) ?? null
+      if (section?.collapsed) {
+        continue
+      }
       rows.push({
         key: `group-tab:${slot.group.id}:${slot.entry.slotId}`,
         kind: 'group-tab',
@@ -682,6 +734,7 @@ export function buildSidebarLayoutSnapshot<TabEntry extends { slotId: string }>(
       }
       continue
     }
+    currentSectionId = null
     rows.push({
       key: `ungrouped-tab:${slot.entry.slotId}`,
       kind: 'ungrouped-tab',

@@ -15,6 +15,7 @@ import {
   type SidebarRowTransformProjection,
   type SidebarSourceGroupPlaceholder,
 } from './sidebar-layout-model.ts'
+import type { SidebarGroupSectionModel } from './sidebar-sections.ts'
 import {
   resolveSidebarPendingGroupDropVisualGroupId,
   type SidebarPendingGroupDropProjection,
@@ -76,6 +77,7 @@ export type PreparedSidebarDragTransaction<TabEntry extends { slotId: string }> 
   normalGroups: readonly TabGroup[]
   pinningPreviewTabId: number | null
   pinningPreviewTabIsGrouped: boolean
+  sectionByGroupId: ReadonlyMap<string, SidebarGroupSectionModel>
   shouldUsePinnedPreviewPlaceholder: boolean
   sourceGroupBelongsToNormalLayout: boolean
   tabGroups: readonly TabGroup[]
@@ -83,7 +85,9 @@ export type PreparedSidebarDragTransaction<TabEntry extends { slotId: string }> 
 }
 
 export function prepareSidebarDragTransaction<TabEntry extends { slotId: string }>(
-  input: Omit<PreparedSidebarDragTransaction<TabEntry>, 'targetTable'>,
+  input: Omit<PreparedSidebarDragTransaction<TabEntry>, 'sectionByGroupId' | 'targetTable'> & {
+    sectionByGroupId?: ReadonlyMap<string, SidebarGroupSectionModel>
+  },
 ): PreparedSidebarDragTransaction<TabEntry> {
   const transaction: PreparedSidebarDragTransaction<TabEntry> = {
     ...input,
@@ -97,6 +101,7 @@ export function prepareSidebarDragTransaction<TabEntry extends { slotId: string 
     },
     entries: [...input.entries],
     normalGroups: input.normalGroups.map((group) => ({ ...group, tabIds: [...group.tabIds] })),
+    sectionByGroupId: new Map(input.sectionByGroupId ?? []),
     tabGroups: input.tabGroups.map((group) => ({ ...group, tabIds: [...group.tabIds] })),
     targetTable: { commands: new Map() },
   }
@@ -371,6 +376,7 @@ function computeSidebarDragTransactionProjectionResult<TabEntry extends { slotId
   const projectedLayout = buildSidebarLayoutSnapshot({
     hoverInsertionState: transaction.hoverInsertionState,
     pendingGroupDrop,
+    sectionByGroupId: transaction.sectionByGroupId,
     slots: projectedSlots,
   })
   const footerTransformY = projectedLayout.totalHeight - transaction.baseLayout.totalHeight

@@ -66,6 +66,12 @@ export type TabSearchPopoverPayload = {
   menuKind?: 'tab-search' | 'split-with-tab'
   sectionTitle?: string
   includeNewTabItem?: boolean
+  commands?: Array<{
+    action: string
+    label: string
+    enabled?: boolean
+    separatorBefore?: boolean
+  }>
   appearance?: 'light' | 'dark'
 }
 
@@ -83,6 +89,11 @@ export type TabSearchPopoverIntent = {
     | 'cancel'
     | 'dismiss'
     | 'new-tab'
+    | 'move-tab-left'
+    | 'move-tab-right'
+    | 'add-left-split'
+    | 'add-right-split'
+    | 'separate-tab-from-split'
     | 'restore-recently-closed'
     | 'open-history'
     | 'open-bookmarks'
@@ -177,6 +188,11 @@ function parseIntent(json: string): TabSearchPopoverIntent {
       parsed?.action === 'cancel' ||
       parsed?.action === 'dismiss' ||
       parsed?.action === 'new-tab' ||
+      parsed?.action === 'move-tab-left' ||
+      parsed?.action === 'move-tab-right' ||
+      parsed?.action === 'add-left-split' ||
+      parsed?.action === 'add-right-split' ||
+      parsed?.action === 'separate-tab-from-split' ||
       parsed?.action === 'restore-recently-closed' ||
       parsed?.action === 'open-history' ||
       parsed?.action === 'open-bookmarks'
