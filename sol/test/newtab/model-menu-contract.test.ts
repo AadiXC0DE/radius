@@ -79,7 +79,17 @@ test('newtab model selector uses the Codex-style tiered runtime menu', async () 
   assert.match(newtabSource, /otherModelOptions=\{otherModelOptions\}/)
   assert.match(newtabSource, /fastModelOptions=\{fastModelOptions\}/)
   assert.match(newtabSource, /selectedModelSupportsFastMode \? \(/)
-  assert.match(newtabSource, /newtabRuntimeModelId\(selectedRuntimeModelId, defaultRuntimeSelection\.model\)/)
+  // The newtab derives the provider from the selected/seed model so a declared
+  // non-Claude default (~/.sol/settings.toml) is honored, then threads it into
+  // the catalog-validated model id resolution.
+  assert.match(
+    newtabSource,
+    /newtabProviderForSelection\(selectedRuntimeModelId, defaultRuntimeSelection\.model\)/,
+  )
+  assert.match(
+    newtabSource,
+    /newtabRuntimeModelId\(newtabProvider, selectedRuntimeModelId, defaultRuntimeSelection\.model\)/,
+  )
   assert.match(newtabSource, /intelligenceLevel=\{effectiveIntelligenceLevel\}/)
   assert.match(newtabSource, /showIntelligenceTriggerLabel = showIntelligence && effectiveIntelligenceLevel !== 'off'/)
   assert.match(newtabSource, /speed=\{effectiveSpeed\}/)
@@ -123,8 +133,8 @@ test('newtab primary model menu includes the provider default model', async () =
     'utf8',
   )
 
-  assert.match(controlSource, /const defaultRuntimeModelId = defaultModelForProvider\(NEWTAB_RUNTIME_PROVIDER\)/)
-  assert.match(controlSource, /modelsForProvider\(NEWTAB_RUNTIME_PROVIDER\)/)
+  assert.match(controlSource, /const defaultRuntimeModelId = defaultModelForProvider\(provider\)/)
+  assert.match(controlSource, /modelsForProvider\(provider\)/)
   assert.match(controlSource, /\[defaultModel, \.\.\.primary\.filter\(\(model\) => model\.runtimeModelId !== defaultModel\.runtimeModelId\)\]/)
 })
 

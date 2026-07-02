@@ -13,6 +13,7 @@ import { createMacNativeSettingsBridge } from './native-settings-bridge'
 import { MacNativeSettingsPresenter } from './settings-presenter'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
+import { writeSolDeclaredChatDefaults } from './sol-settings-toml'
 import { setNativeChatAgentConnectState } from './native-chat-agent-ui-state'
 import {
   cancelAgentAuth,
@@ -677,6 +678,15 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
     case 'update-content-blocking-preference':
       setContentBlockingPreference(action.key, action.value)
       reloadActiveTabsForContentBlockingProfile()
+      scheduleMacPresenterRefresh()
+      return
+    case 'set-default-chat-model':
+      // Writes ~/.sol/settings.toml [chat] default_model. The file watcher
+      // fans the change back through the settings payload; broadcast now so
+      // open surfaces and this native pane update without waiting on the
+      // watcher's debounce.
+      writeSolDeclaredChatDefaults({ model: action.model })
+      broadcastSettingsPreferences()
       scheduleMacPresenterRefresh()
       return
     case 'update-preference':

@@ -324,6 +324,13 @@ export type NativeSettingsAction =
       value: boolean
     }
   | {
+      // Hand-declared new-chat default model; persisted to ~/.sol/settings.toml
+      // (not the JSON preferences store) so the TOML stays the single source of
+      // truth for new-chat identity.
+      type: 'set-default-chat-model'
+      model: string
+    }
+  | {
       type: 'connect-agent'
       agent: PiInferenceProviderId
     }

@@ -2,6 +2,7 @@ import { existsSync, readFileSync, watch, type FSWatcher } from 'node:fs'
 import path from 'node:path'
 
 import { solBrowserHome } from '@main/lib/persistence/sol-browser-state'
+import { writeUtf8Atomic } from '@main/lib/encoding/safe-utf8'
 
 /**
  * Hand-declared chat defaults from `~/.sol/settings.toml`. This file is the
@@ -67,6 +68,19 @@ const CHAT_DEFAULT_KEYS: Record<string, keyof SolDeclaredChatDefaults> = {
   speed: 'speed',
 }
 
+/** Canonical TOML key written for each declared-default field. */
+const CHAT_FIELD_TOML_KEYS: Record<keyof SolDeclaredChatDefaults, string> = {
+  model: 'default_model',
+  intelligenceLevel: 'intelligence',
+  speed: 'speed',
+}
+
+const CHAT_FIELD_ORDER: readonly (keyof SolDeclaredChatDefaults)[] = [
+  'model',
+  'intelligenceLevel',
+  'speed',
+]
+
 export function parseSolDeclaredChatDefaults(toml: string): SolDeclaredChatDefaults | null {
   const defaults: SolDeclaredChatDefaults = {}
   let inChatSection = false
@@ -87,6 +101,81 @@ export function parseSolDeclaredChatDefaults(toml: string): SolDeclaredChatDefau
     if (value) defaults[field] = value
   }
   return Object.keys(defaults).length > 0 ? defaults : null
+}
+
+function chatDefaultLine(field: keyof SolDeclaredChatDefaults, value: string): string {
+  // JSON.stringify yields a valid TOML basic string for our simple values.
+  return `${CHAT_FIELD_TOML_KEYS[field]} = ${JSON.stringify(value)}`
+}
+
+/**
+ * Upsert a single `[chat]` key into an existing TOML document, preserving every
+ * other section, key, and comment. Mirrors the forgiving read semantics: any
+ * key alias mapping to the same field (e.g. `model` vs `default_model`) is
+ * treated as the same declaration and updated in place. When the `[chat]`
+ * section is absent it is appended; when it exists but lacks the key the new
+ * line is inserted directly under the header.
+ */
+export function upsertChatSectionKey(
+  source: string,
+  field: keyof SolDeclaredChatDefaults,
+  value: string,
+): string {
+  const nextLine = chatDefaultLine(field, value)
+  const lines = source.split(/\r?\n/)
+  const headerIndex = lines.findIndex((line) => stripComment(line).trim() === '[chat]')
+
+  if (headerIndex === -1) {
+    const base = source.replace(/\s*$/, '')
+    return `${base ? `${base}\n\n` : ''}[chat]\n${nextLine}\n`
+  }
+
+  let sectionEnd = lines.length
+  for (let index = headerIndex + 1; index < lines.length; index += 1) {
+    if (stripComment(lines[index]).trim().startsWith('[')) {
+      sectionEnd = index
+      break
+    }
+  }
+
+  for (let index = headerIndex + 1; index < sectionEnd; index += 1) {
+    const content = stripComment(lines[index]).trim()
+    const separatorIndex = content.indexOf('=')
+    if (separatorIndex <= 0) continue
+    if (CHAT_DEFAULT_KEYS[content.slice(0, separatorIndex).trim()] === field) {
+      lines[index] = nextLine
+      return lines.join('\n')
+    }
+  }
+
+  lines.splice(headerIndex + 1, 0, nextLine)
+  return lines.join('\n')
+}
+
+/**
+ * Persist hand-declared new-chat defaults into `~/.sol/settings.toml`, creating
+ * the file (and `[chat]` section) if needed. This is the write side the Settings
+ * UI drives; the file watcher then fans the change back out through the settings
+ * payload. Only provided fields are touched — omitted fields keep whatever the
+ * user (or a prior write) put there.
+ */
+export function writeSolDeclaredChatDefaults(update: SolDeclaredChatDefaults): void {
+  const filePath = solSettingsTomlPath()
+  let source = ''
+  try {
+    if (existsSync(filePath)) source = readFileSync(filePath, 'utf8')
+  } catch {
+    source = ''
+  }
+
+  let next = source
+  for (const field of CHAT_FIELD_ORDER) {
+    const value = update[field]?.trim()
+    if (value) next = upsertChatSectionKey(next, field, value)
+  }
+
+  if (next === source) return
+  writeUtf8Atomic(filePath, next.endsWith('\n') ? next : `${next}\n`)
 }
 
 export function readSolDeclaredChatDefaults(): SolDeclaredChatDefaults | null {

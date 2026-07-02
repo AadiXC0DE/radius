@@ -29,7 +29,15 @@ import {
 
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { PROFILE_COLOR_PALETTE, resolveProfileColor } from '@shared/profiles/palette'
+import { listBuiltinRuntimeManagedAgentRuntimeCatalogs } from '@main/lib/agent-runtime/extensions/builtins'
+import { getPiRuntimeModelOverrides } from '@main/lib/pi/pi-auth'
+import { PI_RUNTIME_PROVIDER_ID } from '@shared/chat/contracts'
+import { CLAUDE_CODE_PROVIDER_ID } from '@shared/claude-code/claude-code-runtime'
+import type {
+  AgentHarnessRuntimeCatalogsByProvider,
+} from '@shared/agent-runtime/harness-model-catalog'
 import { getNativeSettingsPreferences } from './settings-preferences-store'
+import { readSolDeclaredChatDefaults } from './sol-settings-toml'
 import { getNativeSettingsUpdatePhase } from './settings-ui-state'
 import { getNativeChatAgentConnectState } from './native-chat-agent-ui-state'
 import { getAgentAuthStatuses } from '@main/lib/agent-auth/agent-auth-service'
@@ -323,6 +331,59 @@ function buildBookmarkBarVisibilityMenuOptions(selectedPreference: BookmarkBarVi
       value: option.id,
     },
   }))
+}
+
+type DefaultChatModelMenu = {
+  value: string
+  menuOptions: NonNullable<NativeSettingsInfoRowSnapshot['menuOptions']>
+}
+
+/**
+ * Build the Advanced → Chat "Default model" dropdown from the same runtime
+ * catalogs the new-chat resolver validates against. Pi internal-runtime models
+ * and disabled entries are omitted (they aren't user-pickable for a new chat).
+ * Selecting an option writes `[chat] default_model` to ~/.sol/settings.toml via
+ * the `set-default-chat-model` action.
+ *
+ * The row reflects the *effective* new-chat model: the hand-declared default
+ * when it still exists in a catalog, otherwise the bundled default provider's
+ * catalog default — matching `resolveInitialRuntimeSelection` on the renderer.
+ */
+function buildDefaultChatModelMenu(
+  runtimeCatalogs: AgentHarnessRuntimeCatalogsByProvider,
+  declaredModelId: string | undefined,
+): DefaultChatModelMenu {
+  const catalogs = Object.values(runtimeCatalogs).filter(
+    (catalog): catalog is NonNullable<typeof catalog> =>
+      catalog != null && catalog.provider !== PI_RUNTIME_PROVIDER_ID && catalog.models.length > 0,
+  )
+
+  const declaredIsValid = Boolean(
+    declaredModelId
+    && catalogs.some((catalog) => catalog.models.some((model) => model.id === declaredModelId && !model.disabled)),
+  )
+  const effectiveModelId = declaredIsValid
+    ? declaredModelId
+    : runtimeCatalogs[CLAUDE_CODE_PROVIDER_ID]?.defaultModel
+
+  let value = 'System default'
+  const menuOptions = catalogs.flatMap((catalog) =>
+    catalog.models
+      .filter((model) => !model.disabled)
+      .map((model) => {
+        const selected = model.id === effectiveModelId
+        const label = `${catalog.shortLabel} · ${model.label}`
+        if (selected) value = label
+        return {
+          id: model.id,
+          label,
+          selected,
+          actionPayload: { type: 'set-default-chat-model' as const, model: model.id },
+        }
+      }),
+  )
+
+  return { value, menuOptions }
 }
 
 type ProviderAuthSnapshot = {
@@ -1049,6 +1110,12 @@ export async function buildNativeSettingsSnapshot(
   const selectedPaneId = normalizeSettingsSection(options?.section)
   const appVersion = typeof app?.getVersion === 'function' ? app.getVersion() : '0.0.0'
   const preferences = getNativeSettingsPreferences()
+  const defaultChatModelMenu = buildDefaultChatModelMenu(
+    listBuiltinRuntimeManagedAgentRuntimeCatalogs({
+      preferences: { ...preferences, piRuntimeModelOverrides: getPiRuntimeModelOverrides() },
+    }),
+    readSolDeclaredChatDefaults()?.model,
+  )
   const effectiveUpdateChannel = getBrowserShellUpdateState().requestedChannel
   const contentBlockingPrefs = getContentBlockingPrefsForSettings(options)
   const updatePhase = getNativeSettingsUpdatePhase()
@@ -1425,6 +1492,11 @@ export async function buildNativeSettingsSnapshot(
               },
             }),
             sectionHeader('advanced-chat-header', 'Chat'),
+            infoRow('default-chat-model', 'Default model', {
+              description: 'Model new agent chats start with. Saved to ~/.sol/settings.toml.',
+              value: defaultChatModelMenu.value,
+              menuOptions: defaultChatModelMenu.menuOptions,
+            }),
             infoRow('hide-reasoning-events', 'Hide reasoning events', {
               description: 'Hide intermediate reasoning events from agent chats.',
               checkboxValue: preferences.hideReasoningEvents,

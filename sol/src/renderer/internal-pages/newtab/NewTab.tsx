@@ -15,6 +15,7 @@ import {
 import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/components'
 import { createChatInputExtensions, PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
 import type { ChatAttachment } from '@inspector/contracts'
+import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
 
 import {
   CHAT_PAGE,
@@ -80,6 +81,7 @@ import {
   isPlanModeAvailableForRuntimeModel,
   newtabModelOptionForRuntimeModelId,
   newtabModelOptions,
+  newtabProviderForSelection,
   newtabRuntimeModelId,
   otherNewtabModelOptions,
   permissionModeForLabel,
@@ -129,16 +131,17 @@ type NewtabSnapshotHandlers = {
 }
 
 function readNewtabModelCatalog(
+  provider: BrowserShellRuntimeProvider,
   _overridesIdentity: NewtabGlobalSnapshot['piRuntimeModelOverrides'],
   _agentHarnessRuntimeCatalogIdentity: NewtabGlobalSnapshot['agentHarnessRuntimeCatalogs'],
   _agentHarnessCatalogIdentity: NewtabGlobalSnapshot['agentHarnessModelCatalogs'],
 ) {
   return {
-    defaultModelOption: defaultNewtabModelOption(),
-    modelOptions: newtabModelOptions(),
-    primaryModelOptions: primaryNewtabModelOptions(),
-    otherModelOptions: otherNewtabModelOptions(),
-    fastModelOptions: fastNewtabModelOptions(),
+    defaultModelOption: defaultNewtabModelOption(provider),
+    modelOptions: newtabModelOptions(provider),
+    primaryModelOptions: primaryNewtabModelOptions(provider),
+    otherModelOptions: otherNewtabModelOptions(provider),
+    fastModelOptions: fastNewtabModelOptions(provider),
   }
 }
 
@@ -360,6 +363,22 @@ export default function NewTab() {
   // them). The runtime catalog is mutated in place when settings override a
   // provider's models; global.piRuntimeModelOverrides changes identity on each
   // host snapshot, which is exactly when that catalog can change.
+  // The provider whose catalog the newtab lists/validates against: the user's
+  // pick when it maps to a registered catalog, else the host-declared seed's
+  // provider (~/.sol/settings.toml), else the bundled default. Resolving this
+  // from the model id is what lets a declared non-Claude default (codex-bridge,
+  // cursor) actually drive the newtab surface instead of falling back to Claude.
+  const newtabProvider = React.useMemo(
+    () => newtabProviderForSelection(selectedRuntimeModelId, defaultRuntimeSelection.model),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalog identities bust the module-level catalog read inside enabledProviderForModel
+    [
+      defaultRuntimeSelection.model,
+      global.agentHarnessRuntimeCatalogs,
+      global.agentHarnessModelCatalogs,
+      global.piRuntimeModelOverrides,
+      selectedRuntimeModelId,
+    ],
+  )
   const {
     defaultModelOption,
     modelOptions,
@@ -368,11 +387,13 @@ export default function NewTab() {
     fastModelOptions,
   } = React.useMemo(
     () => readNewtabModelCatalog(
+      newtabProvider,
       global.piRuntimeModelOverrides,
       global.agentHarnessRuntimeCatalogs,
       global.agentHarnessModelCatalogs,
     ),
     [
+      newtabProvider,
       global.agentHarnessRuntimeCatalogs,
       global.agentHarnessModelCatalogs,
       global.piRuntimeModelOverrides,
@@ -383,9 +404,10 @@ export default function NewTab() {
   // module-level catalog just before the snapshot lands) re-validates the pick
   // instead of reading a stale membership result.
   const runtimeModelId = React.useMemo(
-    () => newtabRuntimeModelId(selectedRuntimeModelId, defaultRuntimeSelection.model),
+    () => newtabRuntimeModelId(newtabProvider, selectedRuntimeModelId, defaultRuntimeSelection.model),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalog identities bust the module-level catalog read
     [
+      newtabProvider,
       defaultRuntimeSelection.model,
       global.agentHarnessRuntimeCatalogs,
       global.agentHarnessModelCatalogs,
@@ -398,10 +420,10 @@ export default function NewTab() {
   // during render rather than corrected via effect, so there is no stale frame.
   const effectiveModeLabel: ModeOption = isPlanModeAvailable ? modeLabel : 'Agent'
   const effectiveModelOption = React.useMemo(
-    () => newtabModelOptionForRuntimeModelId(runtimeModelId)
+    () => newtabModelOptionForRuntimeModelId(newtabProvider, runtimeModelId)
       ?? defaultModelOption
       ?? modelOptions[0],
-    [defaultModelOption, modelOptions, runtimeModelId],
+    [defaultModelOption, modelOptions, newtabProvider, runtimeModelId],
   )
   const effectiveModelLabel = effectiveModelOption.label
   const intelligenceOptions = React.useMemo(
