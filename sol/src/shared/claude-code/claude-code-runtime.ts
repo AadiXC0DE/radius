@@ -2,6 +2,7 @@ import {
   PI_CODEX_DEFAULT_SPEED,
   PI_CODEX_SPEED_OPTIONS,
   parsePiCodexIntelligenceLevel,
+  parsePiCodexSpeed,
   type PiCodexIntelligenceLevel,
   type PiCodexSpeed,
   type PiCodexSpeedOption,
@@ -31,6 +32,11 @@ export interface ClaudeCodeModelDefinition {
   label: string
   description: string
   rank?: string
+  supportsPrioritySpeed?: boolean
+  /** false ⇒ the 'off' level is not offered; the model rejects explicit thinking-disabled. */
+  supportsThinkingOff?: boolean
+  /** SDK `Options.fallbackModel` used when the primary model declines or is unavailable. */
+  fallbackSdkModel?: string
 }
 
 export const CLAUDE_CODE_MODELS: readonly ClaudeCodeModelDefinition[] = [
@@ -41,6 +47,17 @@ export const CLAUDE_CODE_MODELS: readonly ClaudeCodeModelDefinition[] = [
     label: 'Opus 4.8',
     description: 'Use Claude Opus 4.8 through the Claude Code harness with your native Claude auth and config.',
     rank: 'Default',
+    supportsPrioritySpeed: true,
+  },
+  {
+    modelId: 'fable-5',
+    runtimeModelId: `${CLAUDE_CODE_RUNTIME_MODEL_PREFIX}fable-5`,
+    sdkModel: 'claude-fable-5',
+    label: 'Fable 5',
+    description: 'Use Claude Fable 5, the most capable Claude model, through the Claude Code harness with your native Claude auth and config.',
+    rank: 'Featured',
+    supportsThinkingOff: false,
+    fallbackSdkModel: 'claude-opus-4-8',
   },
   {
     modelId: 'sonnet-5',
@@ -162,9 +179,12 @@ export function claudeCodeEffortFromIntelligenceLevel(
 export function supportedIntelligenceLevelsForClaudeCodeRuntimeModel(
   runtimeModelId?: string | null,
 ): readonly PiCodexIntelligenceLevel[] {
-  return isClaudeCodeRuntimeModel(runtimeModelId)
-    ? CLAUDE_CODE_REASONING_LEVELS
-    : [CLAUDE_CODE_DEFAULT_INTELLIGENCE_LEVEL]
+  if (!isClaudeCodeRuntimeModel(runtimeModelId)) return [CLAUDE_CODE_DEFAULT_INTELLIGENCE_LEVEL]
+  const modelId = parseClaudeCodeRuntimeModel(runtimeModelId).modelId ?? CLAUDE_CODE_DEFAULT_MODEL_ID
+  const definition = CLAUDE_CODE_MODEL_BY_ID.get(modelId)
+  return definition?.supportsThinkingOff === false
+    ? CLAUDE_CODE_REASONING_LEVELS.filter((level) => level !== 'off')
+    : CLAUDE_CODE_REASONING_LEVELS
 }
 
 export function intelligenceOptionsForClaudeCodeRuntimeModel(runtimeModelId?: string | null) {
@@ -187,19 +207,41 @@ export function clampClaudeCodeIntelligenceLevelForRuntimeModel(
   return supported.includes(requested) ? requested : CLAUDE_CODE_DEFAULT_INTELLIGENCE_LEVEL
 }
 
-/** Claude Code has no priority service tier, so only the standard speed is offered. */
+export function supportsClaudeCodePrioritySpeedForRuntimeModel(
+  runtimeModelId?: string | null,
+): boolean {
+  const modelId = parseClaudeCodeRuntimeModel(runtimeModelId).modelId
+  return Boolean(modelId && CLAUDE_CODE_MODEL_BY_ID.get(modelId)?.supportsPrioritySpeed)
+}
+
 export function speedOptionsForClaudeCodeRuntimeModel(
   runtimeModelId?: string | null,
 ): readonly PiCodexSpeedOption[] {
-  void runtimeModelId
-  return PI_CODEX_SPEED_OPTIONS.filter((option) => option.id === PI_CODEX_DEFAULT_SPEED)
+  return supportsClaudeCodePrioritySpeedForRuntimeModel(runtimeModelId)
+    ? PI_CODEX_SPEED_OPTIONS
+    : PI_CODEX_SPEED_OPTIONS.filter((option) => option.id === PI_CODEX_DEFAULT_SPEED)
 }
 
 export function clampClaudeCodeSpeedForRuntimeModel(
   runtimeModelId: string | null | undefined,
   speed?: string | null,
 ): PiCodexSpeed {
-  void runtimeModelId
-  void speed
-  return PI_CODEX_DEFAULT_SPEED
+  const parsed = parsePiCodexSpeed(speed)
+  if (parsed === 'fast' && !supportsClaudeCodePrioritySpeedForRuntimeModel(runtimeModelId)) {
+    return PI_CODEX_DEFAULT_SPEED
+  }
+  return parsed
+}
+
+/** Whether the Sol speed selection maps to Claude Code fast mode (`Settings.fastMode`). */
+export function claudeCodeFastModeFromSpeed(speed?: string | null): boolean {
+  return parsePiCodexSpeed(speed) === 'fast'
+}
+
+/** The SDK `Options.fallbackModel` for the given runtime model, if any. */
+export function claudeCodeFallbackModelFromRuntimeModel(
+  runtimeModelId?: string | null,
+): string | undefined {
+  const modelId = parseClaudeCodeRuntimeModel(runtimeModelId).modelId
+  return modelId ? CLAUDE_CODE_MODEL_BY_ID.get(modelId)?.fallbackSdkModel : undefined
 }

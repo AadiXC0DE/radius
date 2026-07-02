@@ -136,7 +136,6 @@ export type NativeSettingsChatAgentSnapshot = {
   /** @deprecated Use setupStatus. */
   connected?: boolean
   preferenceValue?: NativeSettingsChatAgentId
-  defaultProvider?: boolean
   menuActionLabel?: string
   secondaryActionLabel?: string
   buttonLabel?: string
@@ -305,8 +304,6 @@ export type NativeSettingsAction =
         | 'devToolsMode'
         | 'suppressNextjsOverlay'
         | 'enabledCursorModels'
-        | 'defaultChatAgent'
-        | 'defaultInferenceProvider'
         | 'preferredEditor'
         | 'addCoAuthorTrailer'
         | 'defaultCloneDirectory'
@@ -480,8 +477,5 @@ export type ThemePreference = 'light' | 'dark' | 'system'
 export type TabLayoutPreference = 'top-of-window' | 'sidebar'
 
 export type BookmarkBarVisibilityPreference = 'always' | 'newtab' | 'never'
-
-export type DefaultChatAgent = 'Pi'
-export type DefaultInferenceProvider = PiInferenceProviderId
 
 export type PreferredEditor = ProjectGitOpenFileExternalApp

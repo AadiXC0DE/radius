@@ -8,6 +8,8 @@ import {
   CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
   CLAUDE_CODE_MODELS,
   CLAUDE_CODE_PROVIDER_ID,
+  supportedIntelligenceLevelsForClaudeCodeRuntimeModel,
+  supportsClaudeCodePrioritySpeedForRuntimeModel,
 } from './claude-code-runtime.ts'
 
 export const CLAUDE_CODE_COMPOSER_CONTROLS: AgentHarnessRuntimeComposerControls = {
@@ -21,8 +23,8 @@ export const CLAUDE_CODE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOption
     label: model.label,
     description: model.description,
     thinking: true,
-    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh'],
-    supportsPrioritySpeed: false,
+    supportedThinkingLevels: [...supportedIntelligenceLevelsForClaudeCodeRuntimeModel(model.runtimeModelId)],
+    supportsPrioritySpeed: supportsClaudeCodePrioritySpeedForRuntimeModel(model.runtimeModelId),
     ...(model.rank ? { rank: model.rank } : {}),
     credentialSource: CLAUDE_CODE_CONFIG_CREDENTIAL_SOURCE,
   }))

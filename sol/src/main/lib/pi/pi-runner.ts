@@ -19,6 +19,7 @@ import {
 import {
   getPiInferenceProviderDefinition,
   PI_AZURE_OPENAI_PROVIDER_ID,
+  PI_DEFAULT_INFERENCE_PROVIDER_ID,
 } from '@shared/pi/inference-providers'
 import {
   parsePiCodexIntelligenceLevel,
@@ -54,10 +55,7 @@ import { isPiAuthError } from './pi-event-normalizer'
 import { buildPiPrompt } from './pi-prompt'
 
 function parseRuntimeModelForCurrentDefault(value?: string | null): ParsedPiRuntimeModel {
-  return parsePiRuntimeModelForDefaultProvider(
-    value,
-    getNativeSettingsPreferences().defaultInferenceProvider,
-  )
+  return parsePiRuntimeModelForDefaultProvider(value, PI_DEFAULT_INFERENCE_PROVIDER_ID)
 }
 
 type PiRun = {

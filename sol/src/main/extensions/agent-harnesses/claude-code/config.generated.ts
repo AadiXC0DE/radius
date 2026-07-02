@@ -12,7 +12,7 @@ defaultSetupLane = "claude-oauth"
 advancedSetupLabel = "Claude settings"
 advancedSetupFile = "settings.json"
 advancedSetupTarget = "claude-code-settings-file"
-models = ["Opus 4.8", "Sonnet 5", "Haiku 4.5"]
+models = ["Opus 4.8", "Fable 5", "Sonnet 5", "Haiku 4.5"]
 settings = ["Claude settings.json", "Claude credentials", "Plan / Agent mode"]
 capabilities = ["Browser tools", "File edits with Sol approvals", "Shell commands with Sol approvals", "Runtime workspace roots", "Native Claude input"]
 

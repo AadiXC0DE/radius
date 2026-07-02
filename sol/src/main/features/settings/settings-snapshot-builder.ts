@@ -931,7 +931,7 @@ function buildNativeChatPane(options: {
   credentialAuth: HarnessLaneCredentialSetupSnapshots
   nativeConfigAuth: NativeHarnessConfigAuth
 }): NativeSettingsChatPaneSnapshot {
-  const harnessRows = options.harnessSettingsConfigs.map((config, index): NativeSettingsBuiltinChatAgentSnapshot => {
+  const harnessRows = options.harnessSettingsConfigs.map((config): NativeSettingsBuiltinChatAgentSnapshot => {
     const setupLanes = config.setupLanes.map((lane) => (
       buildNativeSetupLaneSnapshot(lane, options.providerAuth, options.credentialAuth, options.nativeConfigAuth)
     ))
@@ -955,7 +955,6 @@ function buildNativeChatPane(options: {
       setupStatus: status,
       connectionStatus: setupConnectionStatus(status),
       preferenceValue: config.id,
-      defaultProvider: index === 0,
       menuActionLabel: defaultLane?.menuActionLabel,
       buttonLabel: defaultLane?.buttonLabel,
       buttonAccessoryLabel: defaultLane?.buttonAccessoryLabel,
@@ -967,7 +966,7 @@ function buildNativeChatPane(options: {
     }
   })
 
-  const selectedHarness = harnessRows.find((row) => row.defaultProvider) ?? harnessRows[0]
+  const selectedHarness = harnessRows[0]
 
   debugLogNativeProviderButtons(harnessRows)
 
@@ -976,11 +975,12 @@ function buildNativeChatPane(options: {
     connectHeaderLabel: 'Agent Harnesses',
     placeholder: selectedHarness?.label ?? 'Select harness',
     popupEnabled: harnessRows.length > 1,
-    defaultAgentOptions: harnessRows.map((agent) => ({
+    defaultAgentOptions: harnessRows.map((agent, index) => ({
       id: agent.id,
       label: agent.label,
       logo: agent.logo,
-      selected: agent.defaultProvider,
+      // Presentational only — harness selection is per-chat, not a preference.
+      selected: index === 0,
       actionPayload: { type: 'noop', reason: 'Harness selection is controlled by the chat runtime.' },
     })),
     agentRows: harnessRows,

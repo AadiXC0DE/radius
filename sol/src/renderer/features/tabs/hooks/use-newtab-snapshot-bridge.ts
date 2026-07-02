@@ -15,8 +15,8 @@
  * into one of two consolidated payloads:
  *
  *   - {@link NewtabGlobalSnapshot} — app-wide state (skills,
- *     recentProjects, defaultChatAgent, defaultInferenceProvider). Identical for every mounted
- *     newtab webContents.
+ *     recentProjects, defaultRuntimeSelection, model catalogs). Identical
+ *     for every mounted newtab webContents.
  *   - {@link NewtabTabSnapshot} — bound-tab state (projectAttachment).
  *     Fires only when the active newtab's `tabExtras` slice changes.
  *
@@ -31,6 +31,8 @@ import type {
   NewtabGlobalSnapshot,
   NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
+import type { BrowserShellRuntimeSelection } from '@shared/chat/contracts'
+import { resolveInitialRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import { recentProjectsStore } from '@renderer/features/tabs/state/recent-projects-store'
 import { skillsStore } from '@renderer/features/skills/state/skills-store'
@@ -136,7 +138,10 @@ function usePushSnapshotOnChange<TPayload>(
  * object-build work when no newtab is bound so the bridge is inert
  * outside its actual context.
  */
-function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
+function useGlobalSnapshot(
+  active: boolean,
+  lastUsedRuntimeSelection: Partial<BrowserShellRuntimeSelection> | null,
+): NewtabGlobalSnapshot | null {
   const skillsState = React.useSyncExternalStore(
     skillsStore.subscribe,
     skillsStore.getSnapshot,
@@ -161,8 +166,12 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
             ...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
             ...(entry.sourceProjectPath ? { sourceProjectPath: entry.sourceProjectPath } : {}),
           })),
-          defaultChatAgent: settingsPreferences.defaultChatAgent,
-          defaultInferenceProvider: settingsPreferences.defaultInferenceProvider,
+          // Resolved here (not on the page) so every internal page seeds from
+          // the same host state; the catalog deps below re-resolve when a
+          // settings-driven catalog update lands.
+          defaultRuntimeSelection: resolveInitialRuntimeSelection(lastUsedRuntimeSelection, {
+            agentExecutionMode: 'project',
+          }),
           piRuntimeModelOverrides: settingsPreferences.piRuntimeModelOverrides,
           agentHarnessRuntimeCatalogs: settingsPreferences.agentHarnessRuntimeCatalogs,
           agentHarnessModelCatalogs: settingsPreferences.agentHarnessModelCatalogs,
@@ -170,9 +179,8 @@ function useGlobalSnapshot(active: boolean): NewtabGlobalSnapshot | null {
       : null,
     [
       active,
+      lastUsedRuntimeSelection,
       recentProjects,
-      settingsPreferences.defaultChatAgent,
-      settingsPreferences.defaultInferenceProvider,
       settingsPreferences.agentHarnessRuntimeCatalogs,
       settingsPreferences.agentHarnessModelCatalogs,
       settingsPreferences.piRuntimeModelOverrides,
@@ -213,9 +221,10 @@ function useTabSnapshot(
 export function useNewtabSnapshotBridge(
   activeWebContents: WebContentsHandle | null,
   activeTabExtras: BrowserShellTabExtras | null,
+  lastUsedRuntimeSelection: Partial<BrowserShellRuntimeSelection> | null,
 ): void {
   const active = activeWebContents !== null
-  const globalSnapshot = useGlobalSnapshot(active)
+  const globalSnapshot = useGlobalSnapshot(active, lastUsedRuntimeSelection)
   const tabSnapshot = useTabSnapshot(active, activeWebContents, activeTabExtras)
 
   usePushSnapshotOnChange(activeWebContents, globalSnapshot, postGlobalSnapshotToNewtabPage)

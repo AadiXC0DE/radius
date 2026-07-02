@@ -17,7 +17,6 @@ import type {
   ProjectGitStatusResponse,
 } from '@shared/project-git/contracts'
 import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
-import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
 import type {
   AgentHarnessModelCatalogsByProvider,
   AgentHarnessRuntimeCatalogsByProvider,
@@ -47,8 +46,11 @@ export interface NewtabGlobalSnapshot {
     workspaceId?: string
     sourceProjectPath?: string
   }>
-  defaultChatAgent: DefaultChatAgent
-  defaultInferenceProvider: DefaultInferenceProvider
+  /**
+   * Host-resolved seed for new-chat runtime selections: the user's last-used
+   * provider/model when still valid, otherwise the enabled catalog default.
+   */
+  defaultRuntimeSelection: BrowserShellRuntimeSelection
   piRuntimeModelOverrides?: Record<string, unknown>
   agentHarnessRuntimeCatalogs?: AgentHarnessRuntimeCatalogsByProvider
   agentHarnessModelCatalogs?: AgentHarnessModelCatalogsByProvider

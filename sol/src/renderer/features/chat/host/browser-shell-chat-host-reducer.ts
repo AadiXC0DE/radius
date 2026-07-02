@@ -72,7 +72,21 @@ export type ChatHostAction =
       kind: 'setRuntimeSelection'
       conversationId: string
       patch: Partial<BrowserShellRuntimeSelection>
+      /**
+       * Whether this selection reflects user intent and should seed future
+       * chats. Automated repairs (e.g. normalizing a disabled provider) pass
+       * false so they never overwrite the remembered selection.
+       */
+      recordLastUsed?: boolean
     }
+
+const LAST_USED_RUNTIME_FIELDS = [
+  'provider',
+  'model',
+  'credentialSource',
+  'intelligenceLevel',
+  'speed',
+] as const
 
 /**
  * Apply a `ChatHostAction` to the current state. Returns the same reference
@@ -169,23 +183,35 @@ export function chatHostReducer(
           ?? action.patch.credentialSource
           ?? (providerChanged ? undefined : current.credentialSource)
       const revision = (typeof current.revision === 'number' ? current.revision : 0) + 1
+      const merged: Partial<BrowserShellRuntimeSelection> = {
+        ...current,
+        ...action.patch,
+        provider,
+        ...(model ? { model } : {}),
+        ...(credentialSource ? { credentialSource } : { credentialSource: undefined }),
+        intelligenceLevel,
+        speed,
+        chatMode,
+        revision,
+      }
+      const recordLastUsed = action.recordLastUsed !== false
+        && LAST_USED_RUNTIME_FIELDS.some((field) => action.patch[field] !== undefined)
       return {
         ...state,
         runtimeSelectionRevision: (state.runtimeSelectionRevision ?? 0) + 1,
         runtimeByConversationId: {
           ...state.runtimeByConversationId,
-          [action.conversationId]: {
-            ...current,
-            ...action.patch,
-            provider,
-            ...(model ? { model } : {}),
-            ...(credentialSource ? { credentialSource } : { credentialSource: undefined }),
-            intelligenceLevel,
-            speed,
-            chatMode,
-            revision,
-          },
+          [action.conversationId]: merged,
         },
+        ...(recordLastUsed
+          ? {
+              lastUsedRuntimeSelection: Object.fromEntries(
+                LAST_USED_RUNTIME_FIELDS
+                  .map((field) => [field, merged[field]] as const)
+                  .filter(([, value]) => value !== undefined),
+              ) as Partial<BrowserShellRuntimeSelection>,
+            }
+          : {}),
       }
     }
   }

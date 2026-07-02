@@ -49,7 +49,6 @@ export {
   runtimeModelForProvider,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
-  providerForDefaultChatAgent,
 } from './browser-shell-runtime-provider-data'
 export {
   DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION,
@@ -57,7 +56,7 @@ export {
   normalizeBrowserShellRuntimeProvider,
   resolveBrowserShellRuntimeSelection,
   resolveBrowserShellRuntimeSelectionForModelSelection,
-  resolveRuntimeModelForDefaultInferenceProvider,
+  resolveInitialRuntimeSelection,
   type BrowserShellRuntimeSelectionPatch,
 } from './browser-shell-runtime-selection'
 

@@ -68,24 +68,22 @@ import { ProjectGitBranchMenuPortal } from './components/project-git-branch-menu
 import { SolLogoMark } from './components/SolLogoMark'
 import { logNewtabSplitDebug, summarizeDebugElement } from './debug-log'
 import {
-  DEFAULT_INTELLIGENCE_OPTION,
-  DEFAULT_SPEED_OPTION,
   PERMISSION_OPTIONS,
   chatModeForLabel,
   clampIntelligenceForModelId,
   clampSpeedForModelId,
   compactModelLabel,
-  defaultModelOptionForInferenceProvider,
-  fastModelOptionsForInferenceProvider,
+  defaultNewtabModelOption,
+  fastNewtabModelOptions,
   intelligenceLabelForId,
   intelligenceOptionsForModelId,
-  isPlanModeAvailableForAgent,
-  modelIdForInferenceProvider,
-  modelOptionForRuntimeModelId,
-  modelOptionsForInferenceProvider,
-  otherModelOptionsForInferenceProvider,
+  isPlanModeAvailableForRuntimeModel,
+  newtabModelOptionForRuntimeModelId,
+  newtabModelOptions,
+  newtabRuntimeModelId,
+  otherNewtabModelOptions,
   permissionModeForLabel,
-  primaryModelOptionsForInferenceProvider,
+  primaryNewtabModelOptions,
   providerForRuntimeModelId,
   shouldShowIntelligenceForModelId,
   speedOptionsForModelId,
@@ -131,17 +129,16 @@ type NewtabSnapshotHandlers = {
 }
 
 function readNewtabModelCatalog(
-  provider: NewtabGlobalSnapshot['defaultInferenceProvider'],
   _overridesIdentity: NewtabGlobalSnapshot['piRuntimeModelOverrides'],
   _agentHarnessRuntimeCatalogIdentity: NewtabGlobalSnapshot['agentHarnessRuntimeCatalogs'],
   _agentHarnessCatalogIdentity: NewtabGlobalSnapshot['agentHarnessModelCatalogs'],
 ) {
   return {
-    defaultModelOption: defaultModelOptionForInferenceProvider(provider),
-    modelOptions: modelOptionsForInferenceProvider(provider),
-    primaryModelOptions: primaryModelOptionsForInferenceProvider(provider),
-    otherModelOptions: otherModelOptionsForInferenceProvider(provider),
-    fastModelOptions: fastModelOptionsForInferenceProvider(provider),
+    defaultModelOption: defaultNewtabModelOption(),
+    modelOptions: newtabModelOptions(),
+    primaryModelOptions: primaryNewtabModelOptions(),
+    otherModelOptions: otherNewtabModelOptions(),
+    fastModelOptions: fastNewtabModelOptions(),
   }
 }
 
@@ -340,15 +337,16 @@ export default function NewTab() {
   snapshotHandlersRef.current = { applyGlobalSnapshot, applyTabSnapshot }
   const projectAttachment = tab.projectAttachment
   const recentProjects = global.recentProjects
-  const agent = global.defaultChatAgent
-  const defaultInferenceProvider = global.defaultInferenceProvider
+  const defaultRuntimeSelection = global.defaultRuntimeSelection
   const [query, setQuery] = React.useState('')
   const [attachedFiles, setAttachedFiles] = React.useState<NewtabAttachedFile[]>([])
   const [permissionLabel, setPermissionLabel] = React.useState<PermissionOption>(PERMISSION_OPTIONS[0])
+  // Selection state starts null and defers to the host-resolved
+  // `defaultRuntimeSelection` seed (last-used model) until the user picks.
   const [selectedRuntimeModelId, setSelectedRuntimeModelId] = React.useState<string | null>(null)
   const [intelligenceLevel, setIntelligenceLevel] =
-    React.useState<IntelligenceOption>(DEFAULT_INTELLIGENCE_OPTION)
-  const [speed, setSpeed] = React.useState<SpeedOption>(DEFAULT_SPEED_OPTION)
+    React.useState<IntelligenceOption | null>(null)
+  const [speed, setSpeed] = React.useState<SpeedOption | null>(null)
   const [modeLabel, setModeLabel] = React.useState<ModeOption>('Agent')
   const [isFileDragOver, setIsFileDragOver] = React.useState(false)
   const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
@@ -357,10 +355,6 @@ export default function NewTab() {
     React.useState<DefaultBrowserPromptState>('visible')
   const [fallbackTerminalId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
   const attachedFilesRef = React.useRef<NewtabAttachedFile[]>([])
-  const isPlanModeAvailable = isPlanModeAvailableForAgent(agent)
-  // Plan mode falls back to Agent when the active agent can't plan. Derived
-  // during render rather than corrected via effect, so there is no stale frame.
-  const effectiveModeLabel: ModeOption = isPlanModeAvailable ? modeLabel : 'Agent'
   // Memoize the provider's model lists so they keep stable identities across
   // renders (the model menu props and the derived effectiveModelLabel depend on
   // them). The runtime catalog is mutated in place when settings override a
@@ -374,30 +368,40 @@ export default function NewTab() {
     fastModelOptions,
   } = React.useMemo(
     () => readNewtabModelCatalog(
-      defaultInferenceProvider,
       global.piRuntimeModelOverrides,
       global.agentHarnessRuntimeCatalogs,
       global.agentHarnessModelCatalogs,
     ),
     [
-      defaultInferenceProvider,
       global.agentHarnessRuntimeCatalogs,
       global.agentHarnessModelCatalogs,
       global.piRuntimeModelOverrides,
     ],
   )
-  // Store the canonical runtime model id, not the display label. When Settings
-  // changes the default inference provider, a stale id from the previous
-  // provider derives to the new provider's default immediately during render.
+  // Store the canonical runtime model id, not the display label. The catalog
+  // identities are deps so a settings-driven catalog update (which mutates the
+  // module-level catalog just before the snapshot lands) re-validates the pick
+  // instead of reading a stale membership result.
   const runtimeModelId = React.useMemo(
-    () => modelIdForInferenceProvider(defaultInferenceProvider, selectedRuntimeModelId),
-    [defaultInferenceProvider, selectedRuntimeModelId],
+    () => newtabRuntimeModelId(selectedRuntimeModelId, defaultRuntimeSelection.model),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalog identities bust the module-level catalog read
+    [
+      defaultRuntimeSelection.model,
+      global.agentHarnessRuntimeCatalogs,
+      global.agentHarnessModelCatalogs,
+      global.piRuntimeModelOverrides,
+      selectedRuntimeModelId,
+    ],
   )
+  const isPlanModeAvailable = isPlanModeAvailableForRuntimeModel(runtimeModelId)
+  // Plan mode falls back to Agent when the active model can't plan. Derived
+  // during render rather than corrected via effect, so there is no stale frame.
+  const effectiveModeLabel: ModeOption = isPlanModeAvailable ? modeLabel : 'Agent'
   const effectiveModelOption = React.useMemo(
-    () => modelOptionForRuntimeModelId(defaultInferenceProvider, runtimeModelId)
+    () => newtabModelOptionForRuntimeModelId(runtimeModelId)
       ?? defaultModelOption
       ?? modelOptions[0],
-    [defaultInferenceProvider, defaultModelOption, modelOptions, runtimeModelId],
+    [defaultModelOption, modelOptions, runtimeModelId],
   )
   const effectiveModelLabel = effectiveModelOption.label
   const intelligenceOptions = React.useMemo(
@@ -414,8 +418,12 @@ export default function NewTab() {
   // Intelligence/speed are clamped to whatever the active model supports.
   // Derived during render so a model change can't leave an out-of-range value
   // on screen for a frame; the select handlers and submit clamp on write too.
-  const effectiveIntelligenceLevel = clampIntelligenceForModelId(runtimeModelId, intelligenceLevel)
-  const effectiveSpeed = clampSpeedForModelId(runtimeModelId, speed)
+  // Untouched (null) state follows the host seed's last-used values.
+  const effectiveIntelligenceLevel = clampIntelligenceForModelId(
+    runtimeModelId,
+    intelligenceLevel ?? defaultRuntimeSelection.intelligenceLevel,
+  )
+  const effectiveSpeed = clampSpeedForModelId(runtimeModelId, speed ?? defaultRuntimeSelection.speed)
   React.useEffect(() => {
     attachedFilesRef.current = attachedFiles
   }, [attachedFiles])
@@ -593,7 +601,6 @@ export default function NewTab() {
       window.requestAnimationFrame(startLogoExitAnimation)
     },
     [
-      agent,
       attachedFiles,
       cardRef,
       effectiveIntelligenceLevel,
@@ -808,8 +815,13 @@ export default function NewTab() {
   }, [closeMenu])
   const selectModel = React.useCallback((next: ModelOption) => {
     setSelectedRuntimeModelId(next.runtimeModelId)
-    setIntelligenceLevel((current) => clampIntelligenceForModelId(next.runtimeModelId, current))
-    setSpeed((current) => clampSpeedForModelId(next.runtimeModelId, current))
+    // Untouched (null) levels stay null so they keep following the host seed.
+    setIntelligenceLevel((current) => (
+      current === null ? null : clampIntelligenceForModelId(next.runtimeModelId, current)
+    ))
+    setSpeed((current) => (
+      current === null ? null : clampSpeedForModelId(next.runtimeModelId, current)
+    ))
     closeMenu()
   }, [closeMenu])
   const selectIntelligence = React.useCallback((next: string) => {

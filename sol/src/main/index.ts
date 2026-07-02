@@ -1054,7 +1054,7 @@ function focusNativeNuxWindowAfterProviderConnection(bridge: MacNativeSettingsBr
 }
 
 function finishNativeNuxProviderConnection(providerId: PiInferenceProviderId): void {
-  updateNativeSettingsPreferences({ defaultInferenceProvider: providerId })
+  void providerId
   broadcastSettingsPreferencesUpdated()
   resetIdlePiSessions()
   emitAgentAuthChanged()

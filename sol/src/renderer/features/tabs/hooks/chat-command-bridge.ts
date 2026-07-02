@@ -32,7 +32,7 @@ import type {
 import {
   normalizeBrowserShellRuntimeProvider,
   resolveBrowserShellRuntimeSelection,
-  resolveDefaultProjectBrowserShellRuntimeSelection,
+  resolveInitialRuntimeSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import {
   capabilitiesForRuntimeProvider,
@@ -474,18 +474,19 @@ function browserTabContextFromHostTab(tab: BrowserShellHostBrowserTab): BrowserT
   }
 }
 
-function buildStartRuntimeSelection() {
-  return resolveDefaultProjectBrowserShellRuntimeSelection(
-    settingsPreferencesStore.getSnapshot().defaultInferenceProvider,
-  )
+function buildStartRuntimeSelection(
+  lastUsedRuntimeSelection: Partial<BrowserShellRuntimeSelection> | null,
+) {
+  return resolveInitialRuntimeSelection(lastUsedRuntimeSelection, { agentExecutionMode: 'project' })
 }
 
 function buildStartComposerContext(
   activeTab: Pick<BrowserTab, 'tabId' | 'url'>,
   browserTabs: readonly BrowserShellHostBrowserTab[],
   profileId: string | null,
+  lastUsedRuntimeSelection: Partial<BrowserShellRuntimeSelection> | null,
 ): BrowserShellChatContextPayload {
-  const runtime = buildStartRuntimeSelection()
+  const runtime = buildStartRuntimeSelection(lastUsedRuntimeSelection)
   const openBrowserTabs = browserTabs.map(browserTabContextFromHostTab)
   const currentBrowserTab = openBrowserTabs.find((tab) => tab.tabId === String(activeTab.tabId))
 
@@ -598,6 +599,7 @@ export interface ChatCommandBridgeDeps {
   pendingSeedImageAttachmentsByBrowserTabId: ChatHost['pendingSeedImageAttachmentsByBrowserTabId']
   pendingSeedMentionContextsByBrowserTabId: ChatHost['pendingSeedMentionContextsByBrowserTabId']
   conversationFaviconStatusById: ChatHost['conversationFaviconStatusById']
+  lastUsedRuntimeSelection: ChatHost['lastUsedRuntimeSelection']
   effectiveTheme: 'light' | 'dark'
   profilePayload: InternalPageProfileStatePayload
   currentProfileId: string | null
@@ -885,7 +887,6 @@ export function installChatCommandBridge(
         provider,
         model: runtimePatch.model ?? (providerChanged ? defaultModelForProvider(provider) : context.runtime.model),
       },
-      defaultInferenceProvider: settingsPreferencesStore.getSnapshot().defaultInferenceProvider,
     })
     if (!runtimeSelectionsEqual(context.runtime, runtime)) {
       debugHarnessSelection('chat-bridge:command-runtime-applied', {
@@ -1169,7 +1170,12 @@ export function installChatCommandBridge(
       profilePayload,
     )
     if (!effectiveChatId) {
-      const startContext = buildStartComposerContext(activeTab, getDeps().browserTabs, getDeps().currentProfileId)
+      const startContext = buildStartComposerContext(
+        activeTab,
+        getDeps().browserTabs,
+        getDeps().currentProfileId,
+        getDeps().lastUsedRuntimeSelection,
+      )
       sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE, undefined, startContext)
       return
     }
@@ -1630,7 +1636,6 @@ export function installChatCommandBridge(
           model: command.runtime.model
             ?? (providerChanged ? defaultModelForProvider(provider) : session.context.runtime.model),
         },
-        defaultInferenceProvider: settingsPreferencesStore.getSnapshot().defaultInferenceProvider,
       }),
       revision,
     }

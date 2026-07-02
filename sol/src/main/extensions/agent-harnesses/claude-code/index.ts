@@ -1,6 +1,10 @@
 import type { BrowserShellChatStartRequest } from '@shared/chat/contracts'
 import {
+  clampClaudeCodeIntelligenceLevelForRuntimeModel,
+  clampClaudeCodeSpeedForRuntimeModel,
   claudeCodeEffortFromIntelligenceLevel,
+  claudeCodeFallbackModelFromRuntimeModel,
+  claudeCodeFastModeFromSpeed,
 } from '@shared/claude-code/claude-code-runtime'
 import { createClaudeCodeModelCatalog } from '@shared/claude-code/claude-code-model-catalog'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
@@ -50,7 +54,16 @@ export function createClaudeCodeRuntimeConfiguration(args: {
 }): ClaudeCodeRuntimeConfiguration {
   const { request, cwd } = args
   const workspaceRoots = runtimeWorkspaceRoots(request, cwd)
-  const effort = claudeCodeEffortFromIntelligenceLevel(request.context.runtime.intelligenceLevel)
+  const runtimeModel = request.context.runtime.model
+  // Clamp before deriving effort: models with supportsThinkingOff=false (Fable 5)
+  // must never emit thinking:{type:'disabled'} — the API rejects it.
+  const intelligenceLevel = clampClaudeCodeIntelligenceLevelForRuntimeModel(
+    runtimeModel,
+    request.context.runtime.intelligenceLevel,
+  )
+  const effort = claudeCodeEffortFromIntelligenceLevel(intelligenceLevel)
+  const speed = clampClaudeCodeSpeedForRuntimeModel(runtimeModel, request.context.runtime.speed)
+  const fallbackModel = claudeCodeFallbackModelFromRuntimeModel(runtimeModel)
 
   const options: Options = {
     cwd,
@@ -62,6 +75,9 @@ export function createClaudeCodeRuntimeConfiguration(args: {
       append: SOL_CLAUDE_CODE_DEVELOPER_INSTRUCTIONS,
     },
     ...(effort ? { effort } : { thinking: { type: 'disabled' } }),
+    // Flag-settings layer: Sol's speed toggle is authoritative over user settings files.
+    settings: { fastMode: claudeCodeFastModeFromSpeed(speed) },
+    ...(fallbackModel ? { fallbackModel } : {}),
   }
 
   return { options }

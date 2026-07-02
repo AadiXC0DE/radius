@@ -4,25 +4,21 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
-  PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
   PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
-  defaultRuntimeModelForPiInferenceProvider,
 } from '../../src/shared/pi/codex-models.ts'
-import type { PiInferenceProviderId } from '../../src/shared/pi/inference-providers.ts'
 import {
   resolveBrowserShellRuntimeSelection,
-  resolveDefaultProjectBrowserShellRuntimeSelection,
-  resolveRuntimeModelForDefaultInferenceProvider,
+  resolveInitialRuntimeSelection,
 } from '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
 import {
-  CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE,
-  CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
-  CODEX_BRIDGE_PROVIDER_ID,
-} from '../../src/shared/codex/codex-bridge-runtime.ts'
+  CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE,
+  CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+  CLAUDE_CODE_PROVIDER_ID,
+} from '../../src/shared/claude-code/claude-code-runtime.ts'
 import {
-  defaultModelOptionForInferenceProvider,
-  modelIdForInferenceProvider,
-  modelOptionsForInferenceProvider,
+  defaultNewtabModelOption,
+  newtabModelOptions,
+  newtabRuntimeModelId,
 } from '../../src/renderer/internal-pages/newtab/helpers/control-options.ts'
 import {
   settingsPreferencesRuntimeSignature,
@@ -42,148 +38,121 @@ const codexModelCatalogPath = join(
   '../../src/shared/codex/codex-bridge-model-catalog.ts',
 )
 
-test('legacy Pi model resolver still follows the current settings inference provider', () => {
-  const defaultInferenceProvider = 'anthropic' as PiInferenceProviderId
+test('initial runtime selection seeds from the enabled catalog default when nothing was used', () => {
+  const selection = resolveInitialRuntimeSelection(null, { agentExecutionMode: 'project' })
 
-  assert.equal(
-    resolveRuntimeModelForDefaultInferenceProvider(PI_CODEX_DEFAULT_RUNTIME_MODEL_ID, defaultInferenceProvider),
-    PI_ANTHROPIC_DEFAULT_RUNTIME_MODEL_ID,
-  )
+  assert.equal(selection.provider, CLAUDE_CODE_PROVIDER_ID)
+  assert.equal(selection.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
+  assert.equal(selection.credentialSource, CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE)
+  assert.equal(selection.agentExecutionMode, 'project')
 })
 
-test('browser-shell runtime selection defaults to the bundled Codex harness', () => {
+test('initial runtime selection honors a valid last-used model and clamps its settings', () => {
+  const selection = resolveInitialRuntimeSelection({
+    provider: CLAUDE_CODE_PROVIDER_ID,
+    model: 'claude-code/fable-5',
+    intelligenceLevel: 'xhigh',
+    speed: 'fast',
+  })
+
+  assert.equal(selection.provider, CLAUDE_CODE_PROVIDER_ID)
+  assert.equal(selection.model, 'claude-code/fable-5')
+  assert.equal(selection.intelligenceLevel, 'xhigh')
+  // Fable 5 has no fast mode; the last-used speed clamps to standard.
+  assert.equal(selection.speed, 'standard')
+})
+
+test('initial runtime selection falls back when the last-used model left the catalog', () => {
+  const staleModel = resolveInitialRuntimeSelection({ model: 'claude-code/removed-model' })
+  assert.equal(staleModel.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
+
+  // Codex is a registered runtime catalog, so a codex last-used model is honored.
+  const codexModel = resolveInitialRuntimeSelection({ model: 'codex-bridge/gpt-5.5' })
+  assert.equal(codexModel.provider, 'codex-bridge')
+  assert.equal(codexModel.model, 'codex-bridge/gpt-5.5')
+
+  // Pi models have no runtime catalog and fall back to the default harness.
+  const piModel = resolveInitialRuntimeSelection({ model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID })
+  assert.equal(piModel.provider, CLAUDE_CODE_PROVIDER_ID)
+  assert.equal(piModel.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
+})
+
+test('browser-shell runtime selection defaults to the enabled Claude Code harness', () => {
   assert.equal(
     resolveBrowserShellRuntimeSelection().provider,
-    CODEX_BRIDGE_PROVIDER_ID,
+    CLAUDE_CODE_PROVIDER_ID,
   )
   assert.equal(
     resolveBrowserShellRuntimeSelection().model,
-    CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+    CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
   )
   assert.equal(
     resolveBrowserShellRuntimeSelection().credentialSource,
-    CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE,
-  )
-})
-
-test('default project runtime selection starts Codex instead of exposing Pi as an agent', () => {
-  const defaultInferenceProvider = 'deepseek' as PiInferenceProviderId
-  const deepseekDefaultModel = defaultRuntimeModelForPiInferenceProvider(defaultInferenceProvider)
-
-  assert.match(deepseekDefaultModel, /^deepseek\//)
-  assert.equal(
-    resolveRuntimeModelForDefaultInferenceProvider(PI_CODEX_DEFAULT_RUNTIME_MODEL_ID, defaultInferenceProvider),
-    deepseekDefaultModel,
-  )
-  assert.equal(
-    resolveDefaultProjectBrowserShellRuntimeSelection(defaultInferenceProvider).provider,
-    CODEX_BRIDGE_PROVIDER_ID,
-  )
-  assert.equal(
-    resolveDefaultProjectBrowserShellRuntimeSelection(defaultInferenceProvider).model,
-    CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
-  )
-  assert.equal(
-    resolveDefaultProjectBrowserShellRuntimeSelection(defaultInferenceProvider).agentExecutionMode,
-    'project',
+    CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE,
   )
 })
 
 test('existing Pi runtime patches remain on the internal runtime', () => {
-  const defaultInferenceProvider = 'deepseek' as PiInferenceProviderId
-  const deepseekDefaultModel = defaultRuntimeModelForPiInferenceProvider(defaultInferenceProvider)
-
-  assert.equal(
-    resolveBrowserShellRuntimeSelection({
-      patch: {
-        provider: 'pi',
-        model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
-      },
-      defaultInferenceProvider,
-    }).provider,
-    'pi',
-  )
-  assert.equal(
-    resolveBrowserShellRuntimeSelection({
-      patch: {
-        provider: 'pi',
-        model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
-      },
-      defaultInferenceProvider,
-    }).model,
-    deepseekDefaultModel,
-  )
-})
-
-test('browser-shell runtime selection preserves Codex harness model overrides', () => {
   const selection = resolveBrowserShellRuntimeSelection({
     patch: {
-      provider: 'codex-bridge',
-      model: 'codex-bridge/gpt-5.5',
-      credentialSource: 'openai',
+      provider: 'pi',
+      model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
+    },
+  })
+
+  assert.equal(selection.provider, 'pi')
+  assert.equal(selection.model, PI_CODEX_DEFAULT_RUNTIME_MODEL_ID)
+})
+
+test('browser-shell runtime selection preserves Claude Code model overrides', () => {
+  const selection = resolveBrowserShellRuntimeSelection({
+    patch: {
+      provider: CLAUDE_CODE_PROVIDER_ID,
+      model: 'claude-code/sonnet-5',
       intelligenceLevel: 'xhigh',
-      speed: 'fast',
       agentExecutionMode: 'project',
       chatMode: 'plan',
     },
   })
 
-  assert.equal(selection.provider, 'codex-bridge')
-  assert.equal(selection.model, 'codex-bridge/gpt-5.5')
-  assert.equal(selection.credentialSource, CODEX_BRIDGE_DEFAULT_CREDENTIAL_SOURCE)
+  assert.equal(selection.provider, CLAUDE_CODE_PROVIDER_ID)
+  assert.equal(selection.model, 'claude-code/sonnet-5')
+  assert.equal(selection.credentialSource, CLAUDE_CODE_DEFAULT_CREDENTIAL_SOURCE)
   assert.equal(selection.intelligenceLevel, 'xhigh')
-  assert.equal(selection.speed, 'fast')
   assert.equal(selection.chatMode, 'plan')
 })
 
-test('newtab model selection uses Codex runtime model ids instead of display labels', () => {
-  const defaultInferenceProvider = 'anthropic' as PiInferenceProviderId
-
+test('newtab model selection uses Claude runtime model ids instead of display labels', () => {
+  // A stale pick from a disabled provider falls back to the catalog default.
   assert.equal(
-    modelIdForInferenceProvider(defaultInferenceProvider, PI_CODEX_DEFAULT_RUNTIME_MODEL_ID),
-    CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+    newtabRuntimeModelId(PI_CODEX_DEFAULT_RUNTIME_MODEL_ID),
+    CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
+  )
+  // A valid pick wins; a valid seed is used when nothing is picked.
+  assert.equal(
+    newtabRuntimeModelId('claude-code/fable-5', 'claude-code/sonnet-5'),
+    'claude-code/fable-5',
   )
   assert.equal(
-    defaultModelOptionForInferenceProvider(defaultInferenceProvider).runtimeModelId,
-    CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+    newtabRuntimeModelId(null, 'claude-code/sonnet-5'),
+    'claude-code/sonnet-5',
+  )
+  assert.equal(
+    defaultNewtabModelOption().runtimeModelId,
+    CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
   )
   assert.ok(
-    modelOptionsForInferenceProvider(defaultInferenceProvider)
-      .some((model) => model.runtimeModelId === CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID),
+    newtabModelOptions()
+      .some((model) => model.runtimeModelId === CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID),
   )
   assert.ok(
-    modelOptionsForInferenceProvider(defaultInferenceProvider)
-      .some((model) => model.runtimeModelId === 'codex-bridge/gpt-5.5'),
+    newtabModelOptions()
+      .some((model) => model.runtimeModelId === 'claude-code/fable-5'),
   )
 })
 
-test('newtab model selection ignores Pi inference-provider defaults', () => {
-  const defaultInferenceProvider = 'deepseek' as PiInferenceProviderId
-  const deepseekDefaultModel = defaultRuntimeModelForPiInferenceProvider(defaultInferenceProvider)
-
-  assert.match(deepseekDefaultModel, /^deepseek\//)
-  assert.equal(
-    modelIdForInferenceProvider(defaultInferenceProvider, PI_CODEX_DEFAULT_RUNTIME_MODEL_ID),
-    CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
-  )
-  assert.equal(
-    defaultModelOptionForInferenceProvider(defaultInferenceProvider).runtimeModelId,
-    CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
-  )
-  assert.ok(
-    modelOptionsForInferenceProvider(defaultInferenceProvider)
-      .some((model) => model.runtimeModelId === CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID),
-  )
-  assert.ok(
-    modelOptionsForInferenceProvider(defaultInferenceProvider)
-      .some((model) => model.runtimeModelId === 'codex-bridge/gpt-5.4'),
-  )
-})
-
-test('settings preferences snapshot derives chat defaults at the renderer boundary', () => {
+test('settings preferences snapshot derives catalogs at the renderer boundary', () => {
   const snapshot = settingsPreferencesSnapshotFromPreferences({
-    defaultChatAgent: 'Pi',
-    defaultInferenceProvider: 'anthropic',
     piRuntimeModelOverrides: {
       anthropic: [
         {
@@ -195,25 +164,26 @@ test('settings preferences snapshot derives chat defaults at the renderer bounda
     },
   })
 
-  assert.equal(snapshot.defaultChatAgent, 'Pi')
-  assert.equal(snapshot.defaultInferenceProvider, 'anthropic')
   assert.deepEqual(Object.keys(snapshot.piRuntimeModelOverrides), ['anthropic'])
   assert.deepEqual(snapshot.agentHarnessRuntimeCatalogs, {})
   assert.deepEqual(snapshot.agentHarnessModelCatalogs, {})
   assert.equal(
     settingsPreferencesRuntimeSignature(snapshot),
-    JSON.stringify(['anthropic', snapshot.piRuntimeModelOverrides, snapshot.agentHarnessRuntimeCatalogs]),
+    JSON.stringify([snapshot.piRuntimeModelOverrides, snapshot.agentHarnessRuntimeCatalogs]),
   )
 })
 
-test('browser-shell chat exposes bundled Codex as a default harness', async () => {
+test('browser-shell chat exposes bundled Claude Code as the enabled harness', async () => {
   const source = await readFile(runtimeProviderDataPath, 'utf8')
 
   assert.match(source, /DEFAULT_AGENT_HARNESS_RUNTIME_CATALOGS/)
+  assert.match(source, /\[CLAUDE_CODE_PROVIDER_ID\]: createClaudeCodeModelCatalog\(\)/)
   assert.match(source, /\[CODEX_BRIDGE_PROVIDER_ID\]: createCodexBridgeModelCatalog\(\)/)
-  assert.match(source, /DEFAULT_AGENT_RUNTIME_PROVIDER/)
-  assert.match(source, /Pi: DEFAULT_AGENT_RUNTIME_PROVIDER/)
+  assert.match(source, /DEFAULT_AGENT_RUNTIME_PROVIDER: BrowserShellRuntimeProvider = CLAUDE_CODE_PROVIDER_ID/)
+  assert.match(source, /export function enabledProviderForModel/)
   assert.doesNotMatch(source, /ENABLED_RUNTIME_PROVIDERS/)
+  // The old defaultChatAgent-to-provider mapping is gone with the preference.
+  assert.doesNotMatch(source, /DefaultChatAgent/)
   assert.doesNotMatch(source, /VITE_SOL_CODEX_BRIDGE/)
   assert.doesNotMatch(source, /CODEX_BRIDGE_RUNTIME_ENABLED/)
 })
@@ -688,7 +658,7 @@ test('newtab composer exposes chat modes and forwards mode on start-chat', async
   assert.doesNotMatch(controlSource, /MODE_OPTIONS/)
   assert.match(controlSource, /export type ModeOption = 'Agent' \| 'Plan'/)
   assert.match(controlSource, /export function chatModeForLabel\(label: ModeOption\): BrowserShellChatMode/)
-  assert.match(controlSource, /export function isPlanModeAvailableForAgent\(agent: DefaultChatAgent\): boolean/)
+  assert.match(controlSource, /export function isPlanModeAvailableForRuntimeModel\(runtimeModelId\?: string \| null\): boolean/)
   assert.match(controlSource, /provider === CODEX_BRIDGE_PROVIDER_ID/)
   assert.doesNotMatch(controlSource, /provider === 'codex' \|\| provider === 'pi'/)
   assert.match(newtabSource, /togglePlanMode/)
@@ -701,18 +671,19 @@ test('newtab composer exposes chat modes and forwards mode on start-chat', async
 })
 
 
-test('browser-shell keeps Pi catalog internal while Codex remains visible', async () => {
+test('browser-shell keeps Pi catalog internal while Claude Code remains visible', async () => {
   const source = await readFile(runtimeProviderDataPath, 'utf8')
 
   assert.match(source, /defaultModel: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID/)
   assert.match(source, /models: getPiRuntimeModelsForProvider\(PI_DEFAULT_INFERENCE_PROVIDER_ID\)\.map/)
   assert.match(source, /catalog\.provider !== PI_RUNTIME_PROVIDER_ID/)
+  assert.match(source, /\[CLAUDE_CODE_PROVIDER_ID\]: createClaudeCodeModelCatalog\(\)/)
   assert.match(source, /\[CODEX_BRIDGE_PROVIDER_ID\]: createCodexBridgeModelCatalog\(\)/)
   assert.match(source, /modelsForPiInferenceProvider/)
   assert.match(source, /modelsForRuntimeModel/)
 })
 
-test('browser-shell chat preserves settings inference provider only for auth/model catalogs', async () => {
+test('browser-shell chat host no longer reads a default inference provider preference', async () => {
   const [hostSource, settingsStoreSource] = await Promise.all([
     readFile(
       join(
@@ -730,22 +701,22 @@ test('browser-shell chat preserves settings inference provider only for auth/mod
     ),
   ])
 
-  assert.match(hostSource, /useSettingsPreferencesSnapshot\(\)\.defaultInferenceProvider/)
-  assert.match(hostSource, /resolveBrowserShellRuntimeSelection\(\{ patch, defaultInferenceProvider \}\)/)
-  assert.match(hostSource, /defaultInferenceProvider: PiInferenceProviderId/)
-  assert.doesNotMatch(hostSource, /function useDefaultInferenceProvider/)
+  assert.doesNotMatch(hostSource, /defaultInferenceProvider/)
+  assert.match(hostSource, /resolveBrowserShellRuntimeSelection\(\{ patch \}\)/)
+  assert.match(hostSource, /lastUsedRuntimeSelection: state\.lastUsedRuntimeSelection/)
   assert.doesNotMatch(hostSource, /getSettingsPreferences\(\)/)
   assert.doesNotMatch(hostSource, /onSettingsPreferencesUpdated/)
   assert.match(settingsStoreSource, /React\.useSyncExternalStore/)
   assert.match(settingsStoreSource, /getSettingsPreferences\(\)/)
   assert.match(settingsStoreSource, /onSettingsPreferencesUpdated/)
-  assert.match(settingsStoreSource, /parsePiInferenceProviderId\(normalized\.defaultInferenceProvider\)/)
+  assert.doesNotMatch(settingsStoreSource, /defaultInferenceProvider/)
+  assert.doesNotMatch(settingsStoreSource, /defaultChatAgent/)
   assert.match(settingsStoreSource, /applyRuntimeProviderModelsFromSettingsPreferences\(preferences\)/)
   assert.match(settingsStoreSource, /agentHarnessRuntimeCatalogs/)
   assert.match(settingsStoreSource, /agentHarnessModelCatalogs/)
 })
 
-test('fresh chat start composer uses the Codex default project runtime', async () => {
+test('fresh chat start composer seeds from the last-used runtime selection', async () => {
   const [bridgeSource, internalChatSource] = await Promise.all([
     readFile(
       join(
@@ -763,11 +734,16 @@ test('fresh chat start composer uses the Codex default project runtime', async (
     ),
   ])
 
-  assert.match(bridgeSource, /function buildStartRuntimeSelection\(\)/)
-  assert.match(bridgeSource, /settingsPreferencesStore\.getSnapshot\(\)\.defaultInferenceProvider/)
-  assert.match(bridgeSource, /resolveDefaultProjectBrowserShellRuntimeSelection\(/)
-  assert.match(internalChatSource, /resolveDefaultProjectBrowserShellRuntimeSelection\(newtabGlobalSnapshot\.defaultInferenceProvider\)/)
-  assert.doesNotMatch(internalChatSource, /function defaultRuntimeForInferenceProvider/)
+  assert.match(bridgeSource, /function buildStartRuntimeSelection\(/)
+  assert.match(bridgeSource, /resolveInitialRuntimeSelection\(lastUsedRuntimeSelection/)
+  assert.match(bridgeSource, /getDeps\(\)\.lastUsedRuntimeSelection/)
+  assert.doesNotMatch(bridgeSource, /defaultInferenceProvider/)
+  assert.match(internalChatSource, /newtabGlobalSnapshot\.defaultRuntimeSelection/)
+  // The start composer must hold picks made before a chat id exists —
+  // otherwise a model pick is dropped and the send ships the default.
+  assert.match(internalChatSource, /startRuntimeOverride/)
+  assert.match(internalChatSource, /applyOptimisticRuntimePatch/)
+  assert.doesNotMatch(internalChatSource, /defaultInferenceProvider/)
 })
 
 test('composer content carries visible model selection through generated siblings', async () => {
@@ -802,7 +778,7 @@ test('composer content carries visible model selection through generated sibling
   assert.doesNotMatch(generatedInputSource, /onSend\?\.\(/)
 })
 
-test('extension newtab derives its model menu from the Codex runtime catalog', async () => {
+test('extension newtab derives its model menu from the runtime catalog and last-used seed', async () => {
   const [source, snapshotBridgeSource] = await Promise.all([
     readFile(
       join(
@@ -821,19 +797,26 @@ test('extension newtab derives its model menu from the Codex runtime catalog', a
   ])
 
   assert.match(snapshotBridgeSource, /useSettingsPreferencesSnapshot/)
-  assert.doesNotMatch(snapshotBridgeSource, /function useDefaultInferenceProvider/)
-  assert.doesNotMatch(snapshotBridgeSource, /function useDefaultChatAgent/)
-  assert.match(source, /const defaultInferenceProvider = global\.defaultInferenceProvider/)
-  assert.match(source, /readNewtabModelCatalog\([\s\S]*defaultInferenceProvider,[\s\S]*global\.piRuntimeModelOverrides,[\s\S]*global\.agentHarnessRuntimeCatalogs,[\s\S]*global\.agentHarnessModelCatalogs/)
+  assert.match(snapshotBridgeSource, /resolveInitialRuntimeSelection\(lastUsedRuntimeSelection/)
   assert.match(snapshotBridgeSource, /agentHarnessRuntimeCatalogs: settingsPreferences\.agentHarnessRuntimeCatalogs/)
-  assert.match(source, /defaultModelOptionForInferenceProvider\(provider/)
-  assert.match(source, /modelOptionsForInferenceProvider\(provider/)
-  assert.match(source, /primaryModelOptionsForInferenceProvider\(provider\)/)
-  assert.match(source, /otherModelOptionsForInferenceProvider\(provider\)/)
-  assert.match(source, /fastModelOptionsForInferenceProvider\(provider\)/)
+  assert.doesNotMatch(snapshotBridgeSource, /defaultInferenceProvider/)
+  assert.doesNotMatch(snapshotBridgeSource, /defaultChatAgent/)
+  assert.match(source, /const defaultRuntimeSelection = global\.defaultRuntimeSelection/)
+  assert.match(source, /readNewtabModelCatalog\([\s\S]*global\.piRuntimeModelOverrides,[\s\S]*global\.agentHarnessRuntimeCatalogs,[\s\S]*global\.agentHarnessModelCatalogs/)
+  assert.match(source, /defaultNewtabModelOption\(\)/)
+  assert.match(source, /newtabModelOptions\(\)/)
+  assert.match(source, /primaryNewtabModelOptions\(\)/)
+  assert.match(source, /otherNewtabModelOptions\(\)/)
+  assert.match(source, /fastNewtabModelOptions\(\)/)
   assert.match(source, /selectedRuntimeModelId/)
-  assert.match(source, /modelIdForInferenceProvider\(defaultInferenceProvider, selectedRuntimeModelId\)/)
-  assert.match(source, /modelOptionForRuntimeModelId\(defaultInferenceProvider, runtimeModelId\)/)
+  assert.match(source, /newtabRuntimeModelId\(selectedRuntimeModelId, defaultRuntimeSelection\.model\)/)
+  assert.match(source, /newtabModelOptionForRuntimeModelId\(runtimeModelId\)/)
+  // Hazard guard: the model-id memo must re-run when the catalog identities
+  // change, or a settings-driven catalog update reads stale membership.
+  assert.match(
+    source,
+    /newtabRuntimeModelId\(selectedRuntimeModelId, defaultRuntimeSelection\.model\)[\s\S]{0,400}global\.agentHarnessModelCatalogs,[\s\S]{0,80}global\.piRuntimeModelOverrides,/,
+  )
   assert.match(source, /primaryModelOptions=\{primaryModelOptions\}/)
   assert.match(
     await readFile(

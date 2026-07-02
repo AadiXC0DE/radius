@@ -39,12 +39,12 @@ import {
   getStoppedChatStatusEventId,
 } from '@shared/chat/stopped-turn'
 import { parsePiRuntimeModelForDefaultProvider } from '@shared/pi/codex-models'
+import { PI_DEFAULT_INFERENCE_PROVIDER_ID } from '@shared/pi/inference-providers'
 import { CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID, isCodexBridgeRuntimeModel } from '@shared/codex/codex-bridge-runtime'
 import { CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID, isClaudeCodeRuntimeModel } from '@shared/claude-code/claude-code-runtime'
 import { CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID } from '@shared/cursor/cursor-agent-runtime'
 
 import { resolveCwdForChat } from '@main/lib/chat/chat-cwd'
-import { getNativeSettingsPreferences } from '@main/features/settings/settings-preferences-store'
 import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
 import {
   createBrowserHarnessControlLease,
@@ -348,7 +348,7 @@ function modelIdForRequest(request: BrowserShellChatTurnStartRequest, source: Br
   }
   const selectedModel = parsePiRuntimeModelForDefaultProvider(
     request.context.runtime.model?.trim() || request.request.model?.trim(),
-    getNativeSettingsPreferences().defaultInferenceProvider,
+    PI_DEFAULT_INFERENCE_PROVIDER_ID,
   )
   return selectedModel.runtimeModelId
 }

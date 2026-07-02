@@ -51,7 +51,6 @@ import {
 import {
   resolveBrowserShellRuntimeSelection,
   resolveBrowserShellRuntimeSelectionForModelSelection,
-  resolveDefaultProjectBrowserShellRuntimeSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { useSurfaceChatTurns } from './use-surface-chat-turns'
@@ -827,10 +826,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     return () => window.clearTimeout(id)
   }, [state?.exists])
 
-  const defaultRuntime = React.useMemo(
-    () => resolveDefaultProjectBrowserShellRuntimeSelection(newtabGlobalSnapshot.defaultInferenceProvider),
-    [newtabGlobalSnapshot.defaultInferenceProvider],
-  )
+  // Host-resolved seed (last-used selection when valid, else catalog default),
+  // pushed on the global snapshot so both start surfaces agree.
+  const defaultRuntime = newtabGlobalSnapshot.defaultRuntimeSelection
   const [startRuntimeOverride, setStartRuntimeOverride] =
     React.useState<BrowserShellRuntimeSelection | null>(null)
   const [conversationRuntimeOverride, setConversationRuntimeOverride] =
@@ -1243,7 +1241,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const nextRuntime = resolveBrowserShellRuntimeSelectionForModelSelection({
       runtime,
       selection,
-      defaultInferenceProvider: newtabGlobalSnapshot.defaultInferenceProvider,
     })
 
     if (
@@ -1264,7 +1261,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }
 
     return nextRuntime
-  }, [newtabGlobalSnapshot.defaultInferenceProvider, resolvedChatId, runtime])
+  }, [resolvedChatId, runtime])
 
   const submitContent = React.useCallback(async (
     content: ChatInputEditorContent,
@@ -1735,7 +1732,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ...patch,
         revision,
       },
-      defaultInferenceProvider: newtabGlobalSnapshot.defaultInferenceProvider,
     })
     debugHarnessSelection('internal-chat:optimistic-runtime-selected', {
       source,
@@ -1754,7 +1750,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       return
     }
     setStartRuntimeOverride(nextRuntime)
-  }, [newtabGlobalSnapshot.defaultInferenceProvider, resolvedChatId, runtime])
+  }, [resolvedChatId, runtime])
 
   const handleModelChange = React.useCallback((nextModel: string, selection?: ChatInputModelSelection) => {
     const inferredProvider = providerForRuntimeModel(nextModel)

@@ -795,9 +795,15 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
     SETTINGS_SNAPSHOT_SOURCE,
     /label: config\.label/,
   )
+  // The legacy defaultProvider flag was removed with the default-provider
+  // concept; the harness picker's checkmark is purely presentational.
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /defaultProvider/,
+  )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /defaultProvider: index === 0/,
+    /selected: index === 0/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
