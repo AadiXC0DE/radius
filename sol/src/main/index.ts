@@ -204,6 +204,12 @@ import {
   setDefaultBrowser,
   startDefaultBrowserDebugServer,
 } from '@main/features/default-browser/default-browser'
+import {
+  extractExternalFilePathsFromArgv,
+  handleExternalFileOpen,
+  markExternalFileRoutingReady,
+  openExternalFilePath,
+} from '@main/features/external-files/open-external-file'
 import { findHostBrowserShellWindow, setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import {
   dispatchBrowserShortcut,
@@ -3024,6 +3030,13 @@ app.on('open-url', (event, url) => {
   handleDefaultBrowserOpenUrl(url, { openUrlInProfile, resolveProfileId })
 })
 
+if (process.platform === 'darwin') {
+  app.on('open-file', (event, filePath) => {
+    event.preventDefault()
+    handleExternalFileOpen(filePath, { openUrlInProfile, resolveProfileId })
+  })
+}
+
 function openWorkOSAuthCallbackUrl(url: string): void {
   if (!isWorkOSAuthCallbackUrl(url)) return
   if (!shouldHandleWorkOSAuthOpenUrlCallback(url)) return
@@ -3560,6 +3573,9 @@ app.whenReady().then(async () => {
   for (const url of extractDefaultBrowserUrlsFromArgv(process.argv)) {
     openDefaultBrowserUrl(url, { openUrlInProfile, resolveProfileId })
   }
+  for (const filePath of extractExternalFilePathsFromArgv(process.argv)) {
+    openExternalFilePath(filePath, { openUrlInProfile, resolveProfileId })
+  }
   startDefaultBrowserDebugServer()
   registerContentBlockingHandlers({
     resolveSessionForWindow: (window) => {
@@ -4010,6 +4026,7 @@ app.whenReady().then(async () => {
     // Even if restoring prior windows fails, mark routing ready and drain any queued
     // default-browser URLs so the handoff never stalls silently for the whole session.
     markDefaultBrowserUrlRoutingReady({ openUrlInProfile, resolveProfileId })
+    markExternalFileRoutingReady({ openUrlInProfile, resolveProfileId })
     startupDebug('main:after-restore-initial-windows', {
       windowCount: BrowserWindow.getAllWindows().length,
     })

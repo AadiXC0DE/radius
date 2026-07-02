@@ -9,6 +9,11 @@ protocols:
   - name: Sol WorkOS Auth
     schemes:
       - sol-workos-auth
+fileAssociations:
+  - ext: pdf
+    name: PDF Document
+    role: Viewer
+    mimeType: application/pdf
 afterPack: scripts/normalize-mac-frameworks.cjs
 files:
   - out/**
