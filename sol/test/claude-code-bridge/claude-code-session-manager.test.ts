@@ -249,7 +249,51 @@ test('a queued turn attaches after the running turn results', async () => {
   await manager.closeAll()
 })
 
-test('background follow-up with no attached turn opens an agent-initiated turn', async () => {
+function pushBackgroundLaunch(client: FakeSdkClient, conversationTag: string): void {
+  client.push({
+    type: 'assistant',
+    message: { id: `msg-${conversationTag}`, content: [{ type: 'tool_use', id: `bash-${conversationTag}`, name: 'Bash', input: { command: 'sleep 90', run_in_background: true, description: 'sleep then report' } }] },
+    parent_tool_use_id: null,
+  })
+  client.push({ type: 'system', subtype: 'task_started', task_id: `task-${conversationTag}`, tool_use_id: `bash-${conversationTag}`, description: 'sleep then report' })
+}
+
+test('turn holds open while background tasks run and completes when they drain', async () => {
+  const { manager, clients } = managerWithFakes({
+    startAgentTurn: () => {
+      throw new Error('the held turn should receive the follow-up; no agent-initiated turn expected')
+    },
+  })
+
+  const human = recordingSink()
+  const turn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-4' }), human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+
+  // Claude backgrounds a command mid-turn, answers, and the SDK turn ends —
+  // but the Sol turn holds because the task is still running.
+  pushBackgroundLaunch(clients[0], 'conv4')
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await waitUntil(() => human.events.some((event) =>
+    event.kind === 'system.notice' && String(event.payload.message).includes('Waiting for 1 background task')))
+  assert.equal(human.ends.length, 0, 'turn stays open while the task runs')
+
+  // The task finishes: notification + auto-continuation stream into the SAME turn.
+  clients[0].push({ type: 'system', subtype: 'task_notification', task_id: 'task-conv4', tool_use_id: 'bash-conv4', status: 'completed', summary: 'done', output_file: '/tmp/t.log' })
+  clients[0].push({
+    type: 'assistant',
+    message: { id: 'msg-follow', content: [{ type: 'text', text: 'The background command finished.' }] },
+    parent_tool_use_id: null,
+  })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, origin: { kind: 'task-notification' } })
+  await turn
+
+  assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])
+  assert.ok(human.events.some((event) => event.kind === 'tool.completed'), 'task completion renders in the held turn')
+  assert.ok(human.events.some((event) => event.kind === 'message.completed'), 'follow-up text renders in the held turn')
+  await manager.closeAll()
+})
+
+test('stop while holding detaches; a later completion opens an agent-initiated turn', async () => {
   const agentTurns: SinkRecorder[] = []
   const { manager, clients } = managerWithFakes({
     startAgentTurn: () => {
@@ -264,47 +308,49 @@ test('background follow-up with no attached turn opens an agent-initiated turn',
   })
 
   const human = recordingSink()
-  const turn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-4' }), human.sink))
+  const request = startRequest({ conversationId: 'conv-4b' })
+  const turn = manager.startTurn(turnOpts(request, human.sink))
   await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
 
-  // Claude backgrounds a command mid-turn, answers, and the turn ends.
-  clients[0].push({
-    type: 'assistant',
-    message: { id: 'msg-1', content: [{ type: 'tool_use', id: 'bash-1', name: 'Bash', input: { command: 'sleep 90', run_in_background: true } }] },
-    parent_tool_use_id: null,
-  })
-  clients[0].push({ type: 'system', subtype: 'task_started', task_id: 'task-1', tool_use_id: 'bash-1', description: 'sleep then report' })
+  pushBackgroundLaunch(clients[0], 'conv4b')
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
-  await turn
-  assert.equal(human.ends.length, 1)
+  await waitUntil(() => human.events.some((event) => event.kind === 'system.notice'))
 
-  // The task later finishes: notification + auto-continuation with no attached turn.
-  clients[0].push({ type: 'system', subtype: 'task_notification', task_id: 'task-1', tool_use_id: 'bash-1', status: 'completed', summary: 'done', output_file: '/tmp/t.log' })
+  // The user dismisses the wait: the turn ends cleanly, the session (and its
+  // background task) survive, and no hard-restart watchdog fires.
+  manager.interruptTurn(request.requestId)
+  await turn
+  assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])
+  assert.equal(clients[0].closed, false)
+
+  clients[0].push({ type: 'system', subtype: 'task_notification', task_id: 'task-conv4b', tool_use_id: 'bash-conv4b', status: 'completed', summary: 'done', output_file: '/tmp/t.log' })
   await waitUntil(() => agentTurns.length === 1)
   clients[0].push({
     type: 'assistant',
-    message: { id: 'msg-2', content: [{ type: 'text', text: 'The background command finished.' }] },
+    message: { id: 'msg-follow-b', content: [{ type: 'text', text: 'The background command finished.' }] },
     parent_tool_use_id: null,
   })
   clients[0].push({ type: 'result', subtype: 'success', is_error: false, origin: { kind: 'task-notification' } })
 
   await waitUntil(() => agentTurns[0].ends.length === 1)
   assert.deepEqual(agentTurns[0].ends, [{ ok: true, reason: undefined }])
-  const completedTool = agentTurns[0].events.find((event) => event.kind === 'tool.completed')
-  assert.ok(completedTool, 'task_notification renders into the agent-initiated turn')
-  const text = agentTurns[0].events.find((event) => event.kind === 'message.completed')
-  assert.ok(text, 'continuation text renders into the agent-initiated turn')
+  assert.ok(agentTurns[0].events.some((event) => event.kind === 'message.completed'))
   await manager.closeAll()
 })
 
 test('idle sessions are reaped; sessions with running tasks are not', async () => {
   const { manager, clients } = managerWithFakes({ idleReapMs: 30 })
 
+  // conv-5 holds on its running task; the user dismisses the wait so the turn
+  // detaches while the task (and session) stay alive.
   const withTask = recordingSink()
-  const taskTurn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-5' }), withTask.sink))
+  const taskRequest = startRequest({ conversationId: 'conv-5' })
+  const taskTurn = manager.startTurn(turnOpts(taskRequest, withTask.sink))
   await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
   clients[0].push({ type: 'system', subtype: 'task_started', task_id: 'task-5', description: 'watching' })
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await waitUntil(() => withTask.events.some((event) => event.kind === 'system.notice'))
+  manager.interruptTurn(taskRequest.requestId)
   await taskTurn
 
   const idle = recordingSink()

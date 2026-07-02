@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 
 import type {
@@ -53,6 +54,24 @@ type SolHarnessHostEnv = {
 
 const READY_TIMEOUT_MS = 10_000
 const RESTART_BACKOFF_MS = 750
+
+/**
+ * The worker entry is emitted next to the main bundle (`out/main`). When this
+ * module itself is code-split (dev serves it from `out/main/chunks/`),
+ * `__dirname` points one level too deep, so probe the parent directory too —
+ * otherwise every external-process harness spawn crash-loops on
+ * MODULE_NOT_FOUND.
+ */
+function resolveSolHarnessWorkerEntry(): string {
+  const candidates = [
+    path.join(__dirname, 'agent-harness-worker.js'),
+    path.join(__dirname, '..', 'agent-harness-worker.js'),
+  ]
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  return candidates[0]
+}
 
 function rpcError(message: string, code = -32000, data?: unknown): Error {
   const error = new Error(message)
@@ -122,7 +141,7 @@ function resolveExternalProcessCommand(
     return {
       command: runtime.command,
       args: [
-        path.join(__dirname, 'agent-harness-worker.js'),
+        resolveSolHarnessWorkerEntry(),
         ...workerArgs,
       ],
       cwd,

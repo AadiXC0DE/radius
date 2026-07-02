@@ -28,6 +28,8 @@ interface ClaudeAssistantLikeMessage {
   is_error?: boolean
   result?: string
   session_id?: string
+  /** Structured tool output (e.g. BashOutput/AgentOutput) on tool_result user messages. */
+  tool_use_result?: unknown
 }
 
 type ClaudeRaw = Record<string, unknown> & {
@@ -418,6 +420,13 @@ export class ClaudeCodeCanonicalEventNormalizer {
   private readonly toolInfoByCallId = new Map<string, { name: string; args: Record<string, unknown> }>()
   /** Background-task state per `task_id`, learned from `task_started`. */
   private readonly taskInfoByTaskId = new Map<string, ClaudeTaskInfo>()
+  /**
+   * tool_use ids that launched a background task. Their rows are NOT completed
+   * by the launch tool_result — they stay running (live labels) until
+   * task_notification completes them, so a finished-looking group never gets
+   * mutated by later task events.
+   */
+  private readonly backgroundToolUseIds = new Set<string>()
   /** Live activity counters per running subagent (parent Agent tool_use id). */
   private readonly subagentActivityByParentId = new Map<string, ClaudeSubagentActivity>()
   private reasoningOpen = false
@@ -626,13 +635,36 @@ export class ClaudeCodeCanonicalEventNormalizer {
     }
   }
 
-  systemNotice(message: string, raw: unknown): RuntimeAgentCanonicalEventInput {
+  systemNotice(message: string, raw: unknown, level: 'info' | 'warning' = 'warning'): RuntimeAgentCanonicalEventInput {
     return {
       kind: 'system.notice',
       source: CLAUDE_CODE_EVENT_SOURCE,
-      payload: { level: 'warning', message, display: 'notice' },
+      payload: { level, message, display: 'notice' },
       raw,
     }
+  }
+
+  /**
+   * True when this tool_result reports a background launch (the task keeps
+   * running): a Bash `backgroundTaskId`, an Agent `async_launched`, a
+   * task_started already seen for this tool_use, or Bash's textual launch line.
+   */
+  private isBackgroundLaunch(
+    evt: ClaudeAssistantLikeMessage,
+    toolUseId: string,
+    success: unknown,
+  ): boolean {
+    if (this.backgroundToolUseIds.has(toolUseId)) return true
+    for (const candidate of [success, evt.tool_use_result]) {
+      if (!candidate || typeof candidate !== 'object') continue
+      const record = candidate as { backgroundTaskId?: unknown; status?: unknown }
+      if (typeof record.backgroundTaskId === 'string' && record.backgroundTaskId.trim()) return true
+      if (record.status === 'async_launched') return true
+    }
+    const text = success && typeof success === 'object' && typeof (success as { text?: unknown }).text === 'string'
+      ? (success as { text: string }).text
+      : ''
+    return /running in background with id/i.test(text)
   }
 
   turnErrorFromMessage(message: string, raw: unknown = null): RuntimeAgentCanonicalEventInput {
@@ -667,7 +699,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
       status: 'running',
       toolId,
       toolName: displayToolName(toolName),
-      label: claudeToolLabel(toolName, kind, false),
+      label: withSubagentDescription(claudeToolLabel(toolName, kind, false), toolName, args),
       ...(Object.keys(args).length ? { args } : {}),
       tool: claudeToolMetadata(toolName),
       raw,
@@ -760,12 +792,28 @@ export class ClaudeCodeCanonicalEventNormalizer {
       const info = this.toolInfoByCallId.get(toolUseId)
       const toolName = info?.name ?? 'tool'
       const toolId = toolUseId || `claude-tool-${Date.now()}`
-      this.toolInfoByCallId.delete(toolUseId)
       const isError = block.is_error === true
       const kind = claudeToolKind(toolName)
       // For file tools, enrich result.success with renderer-shaped metadata built
       // from the captured args so the completed card shows +N -M and a diff panel.
       const resultPayload = parseToolResultPayload(block.content, isError)
+
+      // A background launch is not a completion: the task is still running, so
+      // the row stays live and task_notification completes it later.
+      if (!isError && toolUseId && this.isBackgroundLaunch(evt, toolUseId, resultPayload.success)) {
+        this.backgroundToolUseIds.add(toolUseId)
+        const description = descriptionFromArgs(info?.args)
+        events.push(this.buildToolUpdate({
+          toolName,
+          toolId,
+          label: `Running in background: ${description ?? claudeToolLabel(toolName, kind, false)}`,
+          args: info?.args,
+          raw,
+        }))
+        continue
+      }
+
+      this.toolInfoByCallId.delete(toolUseId)
       const fileMeta = isError ? undefined : fileResultMetadata(toolName, info?.args ?? {})
       const result = fileMeta
         ? {
@@ -783,7 +831,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
         status: isError ? 'failed' : 'completed',
         toolId,
         toolName: displayToolName(toolName),
-        label: claudeToolLabel(toolName, kind, true),
+        label: withSubagentDescription(claudeToolLabel(toolName, kind, true), toolName, info?.args),
         ...(info?.args ? { args: info.args } : {}),
         result,
         tool: claudeToolMetadata(toolName),
@@ -936,7 +984,11 @@ export class ClaudeCodeCanonicalEventNormalizer {
 
   private normalizeTaskStarted(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
     const info = this.ensureTaskInfo(evt)
-    if (!info || info.skipTranscript) return []
+    if (!info) return []
+    // The spawning tool's launch result must not complete the row (see
+    // isBackgroundLaunch); mark it before that result arrives.
+    if (evt.tool_use_id) this.backgroundToolUseIds.add(evt.tool_use_id)
+    if (info.skipTranscript) return []
     const spawningTool = evt.tool_use_id ? this.toolInfoByCallId.get(evt.tool_use_id) : undefined
     return [this.buildToolUpdate({
       toolName: info.toolName,
@@ -947,9 +999,18 @@ export class ClaudeCodeCanonicalEventNormalizer {
     })]
   }
 
+  /**
+   * A task row is still displayable while its spawning tool row is live (in
+   * toolInfoByCallId) or it is a synthetic task-only row. Once a row has been
+   * completed, later task chatter must not reopen or repaint it.
+   */
+  private taskRowIsLive(info: ClaudeTaskInfo): boolean {
+    return info.toolId.startsWith('claude-task-') || this.toolInfoByCallId.has(info.toolId)
+  }
+
   private normalizeTaskProgress(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
     const info = this.ensureTaskInfo(evt)
-    if (!info || info.skipTranscript) return []
+    if (!info || info.skipTranscript || !this.taskRowIsLive(info)) return []
     const durationMs = evt.usage?.duration_ms
     return [this.buildToolUpdate({
       toolName: info.toolName,
@@ -969,6 +1030,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
     if (evt.task_id) this.taskInfoByTaskId.delete(evt.task_id)
     this.toolInfoByCallId.delete(info.toolId)
     this.subagentActivityByParentId.delete(info.toolId)
+    this.backgroundToolUseIds.delete(info.toolId)
     if (info.skipTranscript) return []
 
     const failed = evt.status === 'failed'
@@ -1000,7 +1062,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
     if (evt.patch?.description?.trim()) info.description = evt.patch.description.trim()
     // Terminal transitions render via task_notification; the only mid-flight
     // change worth a repaint is a foreground task being backgrounded.
-    if (info.skipTranscript || evt.patch?.is_backgrounded !== true) return []
+    if (info.skipTranscript || evt.patch?.is_backgrounded !== true || !this.taskRowIsLive(info)) return []
     return [this.buildToolUpdate({
       toolName: info.toolName,
       toolId: info.toolId,
@@ -1008,6 +1070,23 @@ export class ClaudeCodeCanonicalEventNormalizer {
       raw,
     })]
   }
+}
+
+/** The user-facing description arg both Bash and Agent carry, when present. */
+function descriptionFromArgs(args: Record<string, unknown> | undefined): string | undefined {
+  const description = args?.description
+  return typeof description === 'string' && description.trim() ? description.trim() : undefined
+}
+
+/** Subagent rows read as "Running subagent: {description}" instead of the bare verb. */
+function withSubagentDescription(
+  label: string,
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+): string {
+  if (toolName !== 'Agent' && toolName !== 'Task') return label
+  const description = descriptionFromArgs(args)
+  return description ? `${label}: ${description}` : label
 }
 
 /** Best-effort tool row identity for tasks whose spawning tool is unknown. */

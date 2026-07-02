@@ -67,6 +67,15 @@ interface AttachedTurn {
   origin: 'human' | 'agent'
   aborted: boolean
   finished: boolean
+  /**
+   * The SDK turn finished but background tasks are still running: the Sol turn
+   * stays attached ("Waiting for N background tasks…") so live task rows keep
+   * updating and the follow-up streams in place instead of mutating a
+   * completed transcript.
+   */
+  holding: boolean
+  /** Task count last announced by the waiting notice, to avoid repeats. */
+  lastHoldNoticeCount?: number
   /** Turn input held until attach for turns queued behind a running one. */
   pendingInput?: ClaudeCodeTurnInput
   resolve: () => void
@@ -501,13 +510,15 @@ export class ClaudeCodeSessionManager {
         origin: 'human',
         aborted: false,
         finished: false,
+        holding: false,
         pendingInput: input,
         resolve,
       }
       const current = session.currentTurn
-      if (current && current.origin === 'agent') {
-        // A background follow-up is streaming; the user's message wins the slot.
-        // Its SDK turn keeps running and the fresh user message steers it.
+      if (current && (current.origin === 'agent' || current.holding)) {
+        // A background follow-up is streaming (or a turn is idling on pending
+        // tasks); the user's message wins the slot. Background tasks keep
+        // running and re-enter through this new turn or an agent-initiated one.
         this.finishTurn(session, current, { ok: true })
       }
       if (session.currentTurn) {
@@ -541,6 +552,16 @@ export class ClaudeCodeSessionManager {
     const turn = session.currentTurn
     if (!turn || turn.requestId !== requestId) return
     turn.aborted = true
+    if (turn.holding) {
+      // The SDK turn already finished; the user is dismissing the wait. End the
+      // Sol turn cleanly — the session and its background tasks live on, and
+      // completions re-enter via agent-initiated turns. interrupt() stops a
+      // mid-stream follow-up and no-ops when idle; no watchdog, since a missing
+      // result is expected here and must not hard-restart the session.
+      void session.client.interrupt()
+      this.finishTurn(session, turn, { ok: true })
+      return
+    }
     // Interrupt only: the session and its background tasks survive a Stop.
     void session.client.interrupt()
     this.armAbortWatchdog(session, turn)
@@ -851,6 +872,24 @@ export class ClaudeCodeSessionManager {
     const turn = session.currentTurn
     if (turn) {
       const isError = (message as { is_error?: boolean }).is_error === true
+      const running = this.runningTaskCount(session)
+      // Background tasks still running (and no queued turn wants the slot):
+      // hold the Sol turn open so its live task rows keep updating and the
+      // follow-up streams into place under the last text.
+      if (!isError && !turn.aborted && session.pendingTurns.length === 0 && running > 0) {
+        if (!turn.holding || turn.lastHoldNoticeCount !== running) {
+          turn.holding = true
+          turn.lastHoldNoticeCount = running
+          emitCanonicalEvents(turn.sink, [session.normalizer.systemNotice(
+            running === 1
+              ? 'Waiting for 1 background task to complete…'
+              : `Waiting for ${running} background tasks to complete…`,
+            { __adapter: 'claude-code', reason: 'background-tasks-pending', running },
+            'info',
+          )], turn.modelId)
+        }
+        return
+      }
       this.finishTurn(session, turn, {
         ok: !isError,
         ...(isError ? { reason: turn.aborted ? 'aborted' : 'error' } : {}),
@@ -908,6 +947,7 @@ export class ClaudeCodeSessionManager {
       origin: 'agent',
       aborted: false,
       finished: false,
+      holding: false,
       resolve: () => {},
     }
     this.attachTurn(session, turn)

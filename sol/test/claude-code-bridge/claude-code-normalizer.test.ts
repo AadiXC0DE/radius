@@ -90,6 +90,11 @@ test('task_started without tool_use_id synthesizes a task row; skip_transcript s
 
 test('task_progress composes the one-line activity label', () => {
   const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'agent-1',
+    toolName: 'Agent',
+    input: { description: 'explore auth module', prompt: '...', run_in_background: true },
+  }))
   normalizer.normalize(systemMessage({
     subtype: 'task_started',
     task_id: 'task-4',
@@ -232,6 +237,85 @@ test('tool_progress heartbeats repaint long-running top-level tools only', () =>
     type: 'tool_progress', tool_use_id: 'sub-tool-9', tool_name: 'Bash', parent_tool_use_id: 'agent-1', elapsed_time_seconds: 42,
   } as unknown as SDKMessage)
   assert.deepEqual(subagent, [])
+})
+
+test('a background launch keeps the tool row running until task_notification', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'bash-bg',
+    toolName: 'Bash',
+    input: { command: 'sleep 90', run_in_background: true, description: 'sleep then report' },
+  }))
+
+  // The launch tool_result must NOT complete the row — the task is still running.
+  const launch = normalizer.normalize({
+    type: 'user',
+    parent_tool_use_id: null,
+    message: { content: [{ type: 'tool_result', tool_use_id: 'bash-bg', content: 'Command running in background with ID: task-9' }] },
+    tool_use_result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'task-9' },
+  } as unknown as SDKMessage)
+  assert.equal(launch.length, 1)
+  assert.equal(launch[0].kind, 'tool.started')
+  assert.equal(launch[0].status, 'running')
+  assert.equal(launch[0].payload.label, 'Running in background: sleep then report')
+
+  // Progress keeps repainting the live row; notification finally completes it.
+  const progress = normalizer.normalize(systemMessage({
+    subtype: 'task_progress',
+    task_id: 'task-9',
+    tool_use_id: 'bash-bg',
+    description: 'sleep then report',
+    usage: { total_tokens: 0, tool_uses: 0, duration_ms: 30_000 },
+  }))
+  assert.equal(progress.length, 1)
+  assert.equal(progress[0].kind, 'tool.started')
+
+  const done = normalizer.normalize(systemMessage({
+    subtype: 'task_notification',
+    task_id: 'task-9',
+    tool_use_id: 'bash-bg',
+    status: 'completed',
+    summary: 'done',
+  }))
+  assert.equal(done.length, 1)
+  assert.equal(done[0].kind, 'tool.completed')
+  assert.equal(done[0].status, 'completed')
+})
+
+test('an async_launched subagent row stays running and later task chatter never reopens completed rows', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'agent-bg',
+    toolName: 'Agent',
+    input: { description: 'map the extension system', prompt: '...', run_in_background: true },
+  }))
+  const launch = normalizer.normalize({
+    type: 'user',
+    parent_tool_use_id: null,
+    message: { content: [{ type: 'tool_result', tool_use_id: 'agent-bg', content: 'launched' }] },
+    tool_use_result: { status: 'async_launched', agentId: 'a1', description: 'map the extension system', prompt: '...', outputFile: '/tmp/a1' },
+  } as unknown as SDKMessage)
+  assert.equal(launch[0].kind, 'tool.started')
+  assert.equal(launch[0].payload.label, 'Running in background: map the extension system')
+
+  // A FOREGROUND subagent that already completed must not be reopened by
+  // late task_progress for its tool_use id.
+  normalizer.normalize(assistantToolUse({ toolId: 'agent-fg', toolName: 'Agent', input: { description: 'quick job' } }))
+  const completed = normalizer.normalize({
+    type: 'user',
+    parent_tool_use_id: null,
+    message: { content: [{ type: 'tool_result', tool_use_id: 'agent-fg', content: 'all done' }] },
+  } as unknown as SDKMessage)
+  assert.equal(completed[0].kind, 'tool.completed')
+  assert.equal(completed[0].payload.label, 'Ran subagent: quick job')
+  const stale = normalizer.normalize(systemMessage({
+    subtype: 'task_progress',
+    task_id: 'task-late',
+    tool_use_id: 'agent-fg',
+    description: 'quick job',
+    usage: { total_tokens: 1, tool_uses: 1, duration_ms: 1_000 },
+  }))
+  assert.deepEqual(stale, [], 'completed rows are never repainted by task events')
 })
 
 test('setRunId restamps raw provenance for later turns', () => {
