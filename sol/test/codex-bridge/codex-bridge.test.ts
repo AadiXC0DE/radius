@@ -924,10 +924,56 @@ test('codex runtime extension still maps Sol approval controls', () => {
   assert.equal('modelProvider' in config.thread, false)
   assert.equal(config.thread.serviceTier, CODEX_BRIDGE_PRIORITY_SERVICE_TIER)
   assert.equal(config.thread.approvalPolicy, 'never')
+  // auto-approve skips approvals but keeps the app-server sandbox.
+  assert.equal('sandbox' in config.thread, false)
   assert.equal('modelProvider' in config.turn, false)
   assert.equal('serviceTier' in config.turn, false)
   assert.equal(config.turn.effort, 'xhigh')
   assert.equal('collaborationMode' in config.turn, false)
+})
+
+test('codex runtime extension maps bypass to never + danger-full-access', () => {
+  const config = createCodexRuntimeConfiguration({
+    cwd: '/tmp/project',
+    nativeConfig: {
+      credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+    },
+    request: {
+      requestId: 'request-1',
+      conversationId: 'conversation-config-bypass',
+      sessionId: 'chat-config-bypass',
+      context: {
+        identity: {
+          browserTabId: 1,
+          conversationId: 'conversation-config-bypass',
+          sessionId: 'chat-config-bypass',
+          scopeId: 'scope-config-bypass',
+          projectPath: '/tmp/project',
+          persistenceRootPath: '/tmp/persist',
+        },
+        runtime: {
+          provider: 'codex-bridge',
+          model: 'codex-bridge/gpt-5.5',
+          credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+          intelligenceLevel: 'xhigh',
+          speed: 'fast',
+          agentExecutionMode: 'project',
+          chatMode: 'agent',
+          permissionMode: 'bypass',
+        },
+        openBrowserTabs: [],
+      },
+      request: {
+        scopeId: 'scope-config-bypass',
+        messages: [],
+      },
+    },
+  })
+
+  assert.equal(config.thread.approvalPolicy, 'never')
+  assert.equal(config.thread.sandbox, 'danger-full-access')
+  assert.equal(config.turn.approvalPolicy, 'never')
+  assert.equal(config.turn.sandbox, 'danger-full-access')
 })
 
 test('codex bridge sends native app-server config and unwrapped user input', async () => {

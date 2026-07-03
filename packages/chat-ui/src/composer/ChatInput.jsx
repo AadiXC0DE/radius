@@ -697,7 +697,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
                 {runtimeControls}
 
                 {permissionFeature ? (<div className="-ml-1 min-w-0 shrink-0">
-                    <PermissionSelector value={permissionValue} options={permissionFeature.options} disabled={disabled || permissionFeature.disabled} hideText={permissionFeature.hideText ?? hideAgentText} hideChevron={permissionFeature.hideText ?? hideAgentText} shortText={permissionFeature.shortText ?? shortProviderText} openDirection={permissionFeature.openDirection} isActive={permissionFeature.isActive} onActivate={permissionFeature.onActivate} onChange={handlePermissionChange}/>
+                    <PermissionSelector value={permissionValue} options={permissionFeature.options} disabled={disabled || permissionFeature.disabled} hideText={permissionFeature.hideText ?? hideAgentText} hideChevron={permissionFeature.hideText ?? hideAgentText} revealTextOnHover={permissionFeature.revealTextOnHover} shortText={permissionFeature.shortText ?? shortProviderText} openDirection={permissionFeature.openDirection} isActive={permissionFeature.isActive} onActivate={permissionFeature.onActivate} onChange={handlePermissionChange}/>
                   </div>) : null}
 
                 {providerFeature && (providerPresentation !== 'plan-toggle' || showPlanToggle) ? (<div className="shrink-0">

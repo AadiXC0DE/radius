@@ -1272,6 +1272,7 @@ export function ChatInput({
                       disabled={disabled || permissionFeature.disabled}
                       hideText={permissionFeature.hideText ?? hideAgentText}
                       hideChevron={permissionFeature.hideText ?? hideAgentText}
+                      revealTextOnHover={permissionFeature.revealTextOnHover}
                       shortText={permissionFeature.shortText ?? shortProviderText}
                       openDirection={permissionFeature.openDirection}
                       isActive={permissionFeature.isActive}

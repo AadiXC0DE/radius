@@ -139,6 +139,8 @@ export type ChatInputPermissionsFeature = {
   onChange?: (permissionMode: string) => void
   disabled?: boolean
   hideText?: boolean
+  /** With hideText, slide the label open on hover/focus instead of hiding it outright. */
+  revealTextOnHover?: boolean
   shortText?: boolean
   openDirection?: 'up' | 'down'
   isActive?: boolean

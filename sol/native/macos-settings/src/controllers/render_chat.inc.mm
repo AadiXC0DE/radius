@@ -896,6 +896,81 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   return y + 34.0;
 }
 
+// Per-provider default permission policy ("Permissions" popup). Only rendered
+// when the snapshot carries a permissionsControl for this agent (Claude Code /
+// Codex); Pi and Cursor rows have none. Selecting an item emits its
+// set-agent-permissions payload via settingsPopupSelectionChanged:.
+- (CGFloat)addChatPermissionsControlForAgent:(NSDictionary*)agent
+                                      startY:(CGFloat)y
+                                       width:(CGFloat)width
+                                    document:(NSView*)document {
+  NSDictionary* control = NativeDictionary(DictionaryValue(agent, @"permissionsControl"));
+  if (!control) return y;
+  NSArray* menuOptions = NativeArray(DictionaryValue(control, @"menuOptions")) ?: @[];
+  if (menuOptions.count == 0) return y;
+
+  NSString* label = NativeString(DictionaryValue(control, @"label"), @"Permissions");
+  NSString* description = NativeString(DictionaryValue(control, @"description"), @"");
+
+  y += 6.0;
+  CGFloat popupWidth = MIN(210.0, MAX(150.0, floor(width * 0.45)));
+  NSTextField* labelField = [self makeChatLabel:label
+                                           font:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold]
+                                          color:[NSColor labelColor]
+                                          frame:NSMakeRect(0.0, y + 5.0, MAX(0.0, width - popupWidth - 10.0), 18.0)];
+  [document addSubview:labelField];
+
+  NSPopUpButton* popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(MAX(0.0, width - popupWidth), y, popupWidth, 26.0) pullsDown:NO];
+  popup.target = self;
+  popup.action = @selector(settingsPopupSelectionChanged:);
+  popup.controlSize = NSControlSizeRegular;
+  popup.font = [NSFont systemFontOfSize:13];
+  [popup removeAllItems];
+  popup.menu.autoenablesItems = NO;
+  if ([popup.menu respondsToSelector:@selector(setShowsStateColumn:)]) {
+    [popup.menu setShowsStateColumn:NO];
+  }
+
+  NSInteger selectedIndex = -1;
+  for (NSUInteger optionIndex = 0; optionIndex < menuOptions.count; optionIndex++) {
+    NSDictionary* option = NativeDictionary(menuOptions[optionIndex]);
+    NSString* optionLabel = NativeString(DictionaryValue(option, @"label"), @"");
+    if (optionLabel.length == 0) continue;
+    [popup addItemWithTitle:optionLabel];
+    NSMenuItem* item = popup.lastItem;
+    NSDictionary* optionActionPayload = ActionPayloadForRow(option);
+    if (optionActionPayload) {
+      objc_setAssociatedObject(item, kActionPayloadKey, optionActionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    id selectedValue = DictionaryValue(option, @"selected");
+    if (selectedIndex < 0 && [selectedValue respondsToSelector:@selector(boolValue)] && [selectedValue boolValue]) {
+      selectedIndex = popup.numberOfItems - 1;
+    }
+  }
+  if (selectedIndex >= 0) {
+    [popup selectItemAtIndex:selectedIndex];
+  }
+  for (NSMenuItem* item in popup.itemArray) {
+    item.state = NSControlStateValueOff;
+  }
+  [document addSubview:popup];
+  y += 32.0;
+
+  if (description.length > 0) {
+    NSTextField* descriptionField = [self makeChatLabel:description
+                                                   font:[NSFont systemFontOfSize:12]
+                                                  color:[NSColor secondaryLabelColor]
+                                                  frame:NSMakeRect(0.0, y, width, 30.0)];
+    descriptionField.lineBreakMode = NSLineBreakByWordWrapping;
+    descriptionField.maximumNumberOfLines = 2;
+    descriptionField.cell.wraps = YES;
+    [document addSubview:descriptionField];
+    y += 36.0;
+  }
+
+  return y;
+}
+
 - (void)addChatDetailForAgent:(NSDictionary*)agent
                       atFrame:(NSRect)frame
                     container:(NSView*)container {
@@ -932,6 +1007,10 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
                              startY:y
                               width:frame.size.width
                            document:detailDocument];
+  y = [self addChatPermissionsControlForAgent:agent
+                                       startY:y
+                                        width:frame.size.width
+                                     document:detailDocument];
   CGFloat advancedSetupY = MAX(y + 6.0, detailScrollHeight - 42.0);
   y = [self addChatAdvancedSetupFooterButton:advancedSetup
                                       startY:advancedSetupY

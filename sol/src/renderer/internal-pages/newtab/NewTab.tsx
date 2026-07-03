@@ -8,6 +8,7 @@ import {
   Hand,
   Plus,
   ShieldCheck,
+  ShieldOff,
   ShieldQuestion,
   X,
   Zap,
@@ -84,6 +85,7 @@ import {
   newtabProviderForSelection,
   newtabRuntimeModelId,
   otherNewtabModelOptions,
+  declaredPermissionLabelForProvider,
   permissionModeForLabel,
   primaryNewtabModelOptions,
   providerForRuntimeModelId,
@@ -272,6 +274,8 @@ function renderPermissionOptionIcon(option: PermissionOption): React.ReactNode {
       return <ShieldQuestion size={14} strokeWidth={1.8} />
     case 'Auto approve':
       return <ShieldCheck size={14} strokeWidth={1.8} />
+    case 'Bypass permissions':
+      return <ShieldOff size={14} strokeWidth={1.8} />
   }
 }
 
@@ -344,7 +348,11 @@ export default function NewTab() {
   const defaultRuntimeSelection = global.defaultRuntimeSelection
   const [query, setQuery] = React.useState('')
   const [attachedFiles, setAttachedFiles] = React.useState<NewtabAttachedFile[]>([])
-  const [permissionLabel, setPermissionLabel] = React.useState<PermissionOption>(PERMISSION_OPTIONS[0])
+  // User permission picks, keyed by provider. An untouched provider follows
+  // its declared `[agents.<provider>] permissions` setting (~/.sol/settings.toml),
+  // so switching to another provider's model re-seeds the permission control.
+  const [permissionPickByProvider, setPermissionPickByProvider] =
+    React.useState<Record<string, PermissionOption>>({})
   // Selection state starts null and defers to the host-resolved
   // `defaultRuntimeSelection` seed (last-used model) until the user picks.
   const [selectedRuntimeModelId, setSelectedRuntimeModelId] = React.useState<string | null>(null)
@@ -447,6 +455,8 @@ export default function NewTab() {
     intelligenceLevel ?? defaultRuntimeSelection.intelligenceLevel,
   )
   const effectiveSpeed = clampSpeedForModelId(runtimeModelId, speed ?? defaultRuntimeSelection.speed)
+  const effectivePermissionLabel = permissionPickByProvider[newtabProvider]
+    ?? declaredPermissionLabelForProvider(global.agentPermissions, newtabProvider)
   React.useEffect(() => {
     attachedFilesRef.current = attachedFiles
   }, [attachedFiles])
@@ -618,7 +628,7 @@ export default function NewTab() {
         model: runtimeModelId,
         intelligenceLevel: effectiveIntelligenceLevel,
         speed: effectiveSpeed,
-        permissionMode: permissionModeForLabel(permissionLabel),
+        permissionMode: permissionModeForLabel(effectivePermissionLabel),
         chatMode: chatModeForLabel(effectiveModeLabel),
       }, mentionContexts, htmlContent, imageAttachments)
       window.requestAnimationFrame(startLogoExitAnimation)
@@ -628,8 +638,8 @@ export default function NewTab() {
       cardRef,
       effectiveIntelligenceLevel,
       effectiveModeLabel,
+      effectivePermissionLabel,
       effectiveSpeed,
-      permissionLabel,
       post,
       prepareLogoExitAnimation,
       query,
@@ -853,8 +863,10 @@ export default function NewTab() {
   }, [replaceAttachedFiles])
 
   const selectPermission = React.useCallback((next: PermissionOption) => {
-    withMenuClose(setPermissionLabel, closeMenu)(next)
-  }, [closeMenu])
+    withMenuClose((value: PermissionOption) => {
+      setPermissionPickByProvider((current) => ({ ...current, [newtabProvider]: value }))
+    }, closeMenu)(next)
+  }, [closeMenu, newtabProvider])
   const selectModel = React.useCallback((next: ModelOption) => {
     setSelectedRuntimeModelId(next.runtimeModelId)
     // Untouched (null) levels stay null so they keep following the host seed.
@@ -989,7 +1001,7 @@ export default function NewTab() {
                       <NewtabMenuAnchor
                         isOpen={activeMenu === 'permissions'}
                         options={PERMISSION_OPTIONS}
-                        selectedValue={permissionLabel}
+                        selectedValue={effectivePermissionLabel}
                         menuId="permissions"
                         portalOwnerId={portalOwnerId}
                         getOptionIcon={renderPermissionOptionIcon}
@@ -1001,8 +1013,8 @@ export default function NewTab() {
                           onClick={() => toggleMenu('permissions')}
                           aria-expanded={activeMenu === 'permissions'}
                         >
-                          {renderPermissionOptionIcon(permissionLabel)}
-                          <span className="newtab-control-label">{permissionLabel}</span>
+                          {renderPermissionOptionIcon(effectivePermissionLabel)}
+                          <span className="newtab-control-label">{effectivePermissionLabel}</span>
                           <ChevronDown size={14} strokeWidth={1.8} />
                         </button>
                       </NewtabMenuAnchor>

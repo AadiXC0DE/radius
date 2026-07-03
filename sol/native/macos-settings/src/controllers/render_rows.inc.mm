@@ -334,24 +334,18 @@ static NSColor* HexStringColor(NSString* hexString, NSColor* fallback) {
                                    plateColorHex:(NSString*)plateColorHex {
   if (!sourceImage) return nil;
 
-  sourceImage = [self imageByTrimmingTransparentPadding:sourceImage] ?: sourceImage;
+  // The trim is expressed as a fromRect crop on the ORIGINAL image, and the
+  // canvas is a drawing-handler image, so vector (SVG / SF Symbol) sources
+  // re-rasterize at the menu's backing scale on every draw. A lockFocus canvas
+  // over a CGImage-trimmed source bakes a ~24px 1x bitmap that upscales blurry
+  // on Retina.
+  NSRect contentRect = [self contentRectByTrimmingTransparentPadding:sourceImage];
   const CGFloat iconBoxSize = 16.0;
   const CGFloat canvasWidth = 20.0;
-  NSImage* canvasImage = [[NSImage alloc] initWithSize:NSMakeSize(canvasWidth, iconBoxSize)];
-  [canvasImage lockFocus];
-
   NSColor* plateColor = plateColorHex.length > 0 ? HexStringColor(plateColorHex, nil) : nil;
-  if (plateColor) {
-    NSBezierPath* plate = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1.0, 1.0, 14.0, 14.0)
-                                                          xRadius:3.5
-                                                          yRadius:3.5];
-    [plateColor setFill];
-    [plate fill];
-  }
 
-  NSSize sourceSize = sourceImage.size;
-  CGFloat sourceWidth = sourceSize.width > 0 ? sourceSize.width : iconBoxSize;
-  CGFloat sourceHeight = sourceSize.height > 0 ? sourceSize.height : iconBoxSize;
+  CGFloat sourceWidth = contentRect.size.width > 0 ? contentRect.size.width : iconBoxSize;
+  CGFloat sourceHeight = contentRect.size.height > 0 ? contentRect.size.height : iconBoxSize;
   CGFloat maxIconSize = plateColor ? 10.0 : 13.0;
   CGFloat scale = MIN(maxIconSize / sourceWidth, maxIconSize / sourceHeight);
   CGFloat drawWidth = floor(sourceWidth * scale);
@@ -361,27 +355,44 @@ static NSColor* HexStringColor(NSString* hexString, NSColor* fallback) {
     floor((iconBoxSize - drawHeight) / 2.0),
     drawWidth,
     drawHeight);
-  [sourceImage drawInRect:drawRect
-                 fromRect:NSZeroRect
-                operation:NSCompositingOperationSourceOver
-                 fraction:1.0
-           respectFlipped:YES
-                    hints:@{NSImageHintInterpolation : @(NSImageInterpolationHigh)}];
 
-  [canvasImage unlockFocus];
-  canvasImage.size = NSMakeSize(canvasWidth, iconBoxSize);
-  return canvasImage;
+  return [NSImage imageWithSize:NSMakeSize(canvasWidth, iconBoxSize)
+                        flipped:NO
+                 drawingHandler:^BOOL(NSRect dstRect) {
+    (void)dstRect;
+    if (plateColor) {
+      NSBezierPath* plate = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1.0, 1.0, 14.0, 14.0)
+                                                            xRadius:3.5
+                                                            yRadius:3.5];
+      [plateColor setFill];
+      [plate fill];
+    }
+    [sourceImage drawInRect:drawRect
+                   fromRect:contentRect
+                  operation:NSCompositingOperationSourceOver
+                   fraction:1.0
+             respectFlipped:YES
+                      hints:@{NSImageHintInterpolation : @(NSImageInterpolationHigh)}];
+    return YES;
+  }];
 }
 
-- (NSImage*)imageByTrimmingTransparentPadding:(NSImage*)image {
-  if (!image) return nil;
+// Content bounds of the image with transparent padding trimmed, in the
+// image's own point coordinate space (bottom-left origin, matching
+// -drawInRect:fromRect:). The raster probe is only used to MEASURE alpha
+// bounds — the caller keeps drawing the original (possibly vector) image, so
+// no resolution is baked in here.
+- (NSRect)contentRectByTrimmingTransparentPadding:(NSImage*)image {
+  NSSize pointSize = image.size;
+  NSRect fullRect = NSMakeRect(0, 0, pointSize.width, pointSize.height);
+  if (pointSize.width <= 0.0 || pointSize.height <= 0.0) return NSZeroRect;
 
   CGImageRef cgImage = [image CGImageForProposedRect:NULL context:nil hints:nil];
-  if (!cgImage) return image;
+  if (!cgImage) return fullRect;
 
   size_t width = CGImageGetWidth(cgImage);
   size_t height = CGImageGetHeight(cgImage);
-  if (width == 0 || height == 0) return image;
+  if (width == 0 || height == 0) return fullRect;
 
   size_t bytesPerPixel = 4;
   size_t bytesPerRow = width * bytesPerPixel;
@@ -396,11 +407,12 @@ static NSColor* HexStringColor(NSString* hexString, NSColor* fallback) {
     colorSpace,
     bitmapInfo);
   CGColorSpaceRelease(colorSpace);
-  if (!context) return image;
+  if (!context) return fullRect;
 
   CGContextClearRect(context, CGRectMake(0, 0, width, height));
   CGContextDrawImage(context, CGRectMake(0, 0, width, height), cgImage);
 
+  // Buffer row 0 is the TOP scanline of the rendered image.
   UInt8* pixels = (UInt8*)pixelData.mutableBytes;
   NSInteger minX = (NSInteger)width;
   NSInteger minY = (NSInteger)height;
@@ -418,20 +430,23 @@ static NSColor* HexStringColor(NSString* hexString, NSColor* fallback) {
   }
   CGContextRelease(context);
 
-  if (maxX < minX || maxY < minY) return image;
+  if (maxX < minX || maxY < minY) return fullRect;
   NSInteger padding = MAX(1, (NSInteger)round(MIN(width, height) * 0.03));
   minX = MAX(0, minX - padding);
   minY = MAX(0, minY - padding);
   maxX = MIN((NSInteger)width - 1, maxX + padding);
   maxY = MIN((NSInteger)height - 1, maxY + padding);
+  if ((maxX - minX + 1) >= (NSInteger)width - 1 && (maxY - minY + 1) >= (NSInteger)height - 1) {
+    return fullRect;
+  }
 
-  CGRect cropRect = CGRectMake(minX, minY, maxX - minX + 1, maxY - minY + 1);
-  if (cropRect.size.width >= width - 1 && cropRect.size.height >= height - 1) return image;
-
-  CGImageRef croppedImage = CGImageCreateWithImageInRect(cgImage, cropRect);
-  if (!croppedImage) return image;
-  NSImage* trimmedImage = [[NSImage alloc] initWithCGImage:croppedImage
-                                                      size:NSMakeSize(CGImageGetWidth(croppedImage), CGImageGetHeight(croppedImage))];
-  CGImageRelease(croppedImage);
-  return trimmedImage ?: image;
+  // Convert scan-space pixels (top-left origin) to image points (bottom-left
+  // origin) so the rect can be used directly as a fromRect.
+  CGFloat scaleX = pointSize.width / (CGFloat)width;
+  CGFloat scaleY = pointSize.height / (CGFloat)height;
+  return NSMakeRect(
+    (CGFloat)minX * scaleX,
+    ((CGFloat)height - (CGFloat)(maxY + 1)) * scaleY,
+    (CGFloat)(maxX - minX + 1) * scaleX,
+    (CGFloat)(maxY - minY + 1) * scaleY);
 }

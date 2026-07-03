@@ -93,7 +93,7 @@
 - (NSImage*)settingsMenuIconImageFromSourceImage:(NSImage*)sourceImage
                                            label:(NSString*)label
                                    plateColorHex:(NSString*)plateColorHex;
-- (NSImage*)imageByTrimmingTransparentPadding:(NSImage*)image;
+- (NSRect)contentRectByTrimmingTransparentPadding:(NSImage*)image;
 
 @end
 

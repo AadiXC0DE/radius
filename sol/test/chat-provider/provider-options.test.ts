@@ -7,7 +7,9 @@ import {
   PI_CODEX_DEFAULT_RUNTIME_MODEL_ID,
 } from '../../src/shared/pi/codex-models.ts'
 import {
+  permissionModeForProviderSwitch,
   resolveBrowserShellRuntimeSelection,
+  resolveBrowserShellRuntimeSelectionForModelSelection,
   resolveInitialRuntimeSelection,
 } from '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
 import {
@@ -74,6 +76,96 @@ test('initial runtime selection falls back when the declared model is not in a c
   const piModel = resolveInitialRuntimeSelection({ model: PI_CODEX_DEFAULT_RUNTIME_MODEL_ID })
   assert.equal(piModel.provider, CLAUDE_CODE_PROVIDER_ID)
   assert.equal(piModel.model, CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID)
+})
+
+test('initial runtime selection seeds permission mode from the resolved provider\'s declared setting', () => {
+  const bypass = resolveInitialRuntimeSelection({
+    model: 'claude-code/fable-5',
+    agentPermissions: { 'claude-code': 'bypass' },
+  })
+  assert.equal(bypass.permissionMode, 'bypass')
+
+  const manual = resolveInitialRuntimeSelection({
+    model: 'codex-bridge/gpt-5.5',
+    agentPermissions: { 'codex-bridge': 'manual', 'claude-code': 'bypass' },
+  })
+  assert.equal(manual.permissionMode, 'ask')
+
+  // A setting for a different provider than the resolved one is ignored.
+  const otherProvider = resolveInitialRuntimeSelection({
+    model: 'claude-code/fable-5',
+    agentPermissions: { 'codex-bridge': 'bypass' },
+  })
+  assert.equal(otherProvider.permissionMode, 'default')
+
+  // Missing or invalid settings fall back to the hardcoded default.
+  assert.equal(resolveInitialRuntimeSelection(null).permissionMode, 'default')
+  assert.equal(
+    resolveInitialRuntimeSelection({
+      model: 'claude-code/fable-5',
+      agentPermissions: { 'claude-code': 'yolo' },
+    }).permissionMode,
+    'default',
+  )
+})
+
+test('permission mode follows provider switches: chat pick, then declared setting, then default', () => {
+  const runtime = resolveBrowserShellRuntimeSelection({
+    patch: {
+      provider: CLAUDE_CODE_PROVIDER_ID,
+      model: 'claude-code/fable-5',
+      permissionMode: 'bypass',
+      permissionModeByProvider: { 'claude-code': 'bypass' },
+    },
+  })
+
+  // The map survives the field-by-field rebuild.
+  assert.deepEqual(runtime.permissionModeByProvider, { 'claude-code': 'bypass' })
+
+  // Same provider keeps the current mode.
+  assert.equal(permissionModeForProviderSwitch(CLAUDE_CODE_PROVIDER_ID, runtime), 'bypass')
+
+  // Unseen provider seeds from its declared setting.
+  assert.equal(
+    permissionModeForProviderSwitch('codex-bridge', runtime, { 'codex-bridge': 'manual' }),
+    'ask',
+  )
+
+  // A remembered chat pick wins over the declared setting.
+  const withPick = { ...runtime, permissionModeByProvider: { 'codex-bridge': 'auto-approve' as const } }
+  assert.equal(
+    permissionModeForProviderSwitch('codex-bridge', withPick, { 'codex-bridge': 'manual' }),
+    'auto-approve',
+  )
+
+  // No pick and no declared setting falls back to the default mode.
+  assert.equal(permissionModeForProviderSwitch('codex-bridge', runtime), 'default')
+
+  // Model-selection resolution applies the switch too.
+  const switched = resolveBrowserShellRuntimeSelectionForModelSelection({
+    runtime,
+    selection: { model: 'codex-bridge/gpt-5.5', provider: 'codex-bridge' },
+    declaredAgentPermissions: { 'codex-bridge': 'manual' },
+  })
+  assert.equal(switched.provider, 'codex-bridge')
+  assert.equal(switched.permissionMode, 'ask')
+  assert.deepEqual(switched.permissionModeByProvider, { 'claude-code': 'bypass' })
+})
+
+test('settings preferences store validates declared agent permissions', () => {
+  const snapshot = settingsPreferencesSnapshotFromPreferences({
+    solChatDefaults: {
+      model: 'claude-code/fable-5',
+      agentPermissions: {
+        'claude-code': 'full',
+        'codex-bridge': 'yolo',
+      },
+    },
+  })
+  assert.deepEqual(snapshot.declaredChatDefaults, {
+    model: 'claude-code/fable-5',
+    agentPermissions: { 'claude-code': 'full' },
+  })
 })
 
 test('browser-shell runtime selection defaults to the enabled Claude Code harness', () => {

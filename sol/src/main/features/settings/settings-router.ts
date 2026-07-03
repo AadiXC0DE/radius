@@ -11,7 +11,8 @@ import { createMacNativeSettingsBridge } from './native-settings-bridge'
 import { MacNativeSettingsPresenter } from './settings-presenter'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
-import { writeSolDeclaredChatDefaults } from './sol-settings-toml'
+import { writeSolAgentPermissions, writeSolDeclaredChatDefaults } from './sol-settings-toml'
+import { isAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
 import { setNativeChatAgentConnectState } from './native-chat-agent-ui-state'
 import {
   cancelAgentAuth,
@@ -595,6 +596,14 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       // open surfaces and this native pane update without waiting on the
       // watcher's debounce.
       writeSolDeclaredChatDefaults({ model: action.model })
+      broadcastSettingsPreferences()
+      scheduleMacPresenterRefresh()
+      return
+    case 'set-agent-permissions':
+      // Writes ~/.sol/settings.toml [agents.<provider>] permissions. Same
+      // fan-out contract as set-default-chat-model above.
+      if (!isAgentPermissionSetting(action.permissions)) return
+      writeSolAgentPermissions(action.provider, action.permissions)
       broadcastSettingsPreferences()
       scheduleMacPresenterRefresh()
       return

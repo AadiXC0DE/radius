@@ -35,6 +35,17 @@ function isModelSelectorShortcut(event) {
         && !event.shiftKey
         && (event.code === 'KeyP' || event.key.toLowerCase() === 'p');
 }
+function getGroupedModelShortcutIndex(event) {
+    if (event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        !/^[1-9]$/.test(event.key)) {
+        return null;
+    }
+    return Number(event.key) - 1;
+}
 function focusWithoutScrolling(element) {
     element?.focus({ preventScroll: true });
 }
@@ -415,6 +426,20 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
             onModelSelected?.();
         }, 0);
     }, [closeGroupedMoreRow, onActivate, onChange, onModelSelected]);
+    const selectGroupedModelShortcut = React.useCallback((shortcutIndex) => {
+        const modelRows = groupedModelMenuRows.filter((row) => row.kind === 'model');
+        const row = modelRows[shortcutIndex];
+        if (!row)
+            return false;
+        setHighlightedIndex(row.index);
+        closeGroupedMoreRow();
+        selectModelOption(row.option, {
+            provider: row.option.provider ?? row.group.id,
+            credentialSource: row.option.credentialSource,
+            groupId: row.group.id,
+        });
+        return true;
+    }, [closeGroupedMoreRow, groupedModelMenuRows, selectModelOption]);
     const activateHighlightedMenuItem = React.useCallback(() => {
         if (activeGroupedMoreRow) {
             const entry = activeGroupedMoreEntry ?? activeGroupedMoreRow.entries[0];
@@ -465,6 +490,14 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
     const handleMenuNavigationKeyDown = React.useCallback((event) => {
         if (totalItems === 0)
             return false;
+        if (useGroupedHarnessMenu) {
+            const groupedShortcutIndex = getGroupedModelShortcutIndex(event);
+            if (groupedShortcutIndex !== null && selectGroupedModelShortcut(groupedShortcutIndex)) {
+                event.preventDefault();
+                event.stopPropagation();
+                return true;
+            }
+        }
         if (activeGroupedMoreRow) {
             const groupedMoreEntryCount = activeGroupedMoreRow.entries.length;
             if (event.key === 'ArrowDown') {
@@ -568,6 +601,7 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
         groupedModelMenuRows,
         highlightedIndex,
         openGroupedMoreRow,
+        selectGroupedModelShortcut,
         totalItems,
         useGroupedHarnessMenu,
     ]);

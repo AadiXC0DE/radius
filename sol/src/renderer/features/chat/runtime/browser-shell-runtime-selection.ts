@@ -1,10 +1,12 @@
 import type {
   BrowserShellChatMode,
+  BrowserShellPermissionMode,
   BrowserShellRuntimeProvider,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 import type { ChatInputModelSelection } from '@inspector/chat-ui'
 import { PI_RUNTIME_PROVIDER_ID } from '@shared/chat/contracts'
+import { permissionModeFromAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
 import {
   PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   PI_CODEX_DEFAULT_SPEED,
@@ -63,6 +65,8 @@ export type DeclaredRuntimeDefaults = {
   credentialSource?: string
   intelligenceLevel?: string
   speed?: string
+  /** Per-provider permission policy (`[agents.<provider>] permissions`). */
+  agentPermissions?: Record<string, string>
 }
 
 /**
@@ -88,7 +92,8 @@ export function resolveInitialRuntimeSelection(
     speed: clampRuntimeSpeedForRuntimeModel(model, declared?.speed),
     agentExecutionMode: options?.agentExecutionMode
       ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.agentExecutionMode,
-    permissionMode: DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
+    permissionMode: permissionModeFromAgentPermissionSetting(declared?.agentPermissions?.[provider])
+      ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
     chatMode: DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.chatMode,
   }
 }
@@ -119,16 +124,40 @@ export function resolveBrowserShellRuntimeSelection({
       runtimePatch.chatMode ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.chatMode,
       provider,
     ),
+    ...(runtimePatch.permissionModeByProvider
+      ? { permissionModeByProvider: runtimePatch.permissionModeByProvider }
+      : {}),
     ...(typeof runtimePatch.revision === 'number' ? { revision: runtimePatch.revision } : {}),
   }
+}
+
+/**
+ * Permission mode a chat should use after switching to `nextProvider`: the
+ * chat's own remembered pick for that provider when it has one, else the
+ * provider's declared default (`[agents.<provider>] permissions`), else the
+ * hardcoded default. Same-provider switches keep the current mode.
+ */
+export function permissionModeForProviderSwitch(
+  nextProvider: BrowserShellRuntimeProvider,
+  runtime: BrowserShellRuntimeSelection,
+  declaredAgentPermissions?: Record<string, string>,
+): BrowserShellPermissionMode {
+  if (nextProvider === runtime.provider) {
+    return runtime.permissionMode ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode ?? 'default'
+  }
+  return runtime.permissionModeByProvider?.[nextProvider]
+    ?? permissionModeFromAgentPermissionSetting(declaredAgentPermissions?.[nextProvider])
+    ?? 'default'
 }
 
 export function resolveBrowserShellRuntimeSelectionForModelSelection({
   runtime,
   selection,
+  declaredAgentPermissions,
 }: {
   runtime: BrowserShellRuntimeSelection
   selection?: ChatInputModelSelection | null
+  declaredAgentPermissions?: Record<string, string>
 }): BrowserShellRuntimeSelection {
   if (!selection?.model) return runtime
 
@@ -150,6 +179,11 @@ export function resolveBrowserShellRuntimeSelectionForModelSelection({
         runtime.intelligenceLevel,
       ),
       speed: clampRuntimeSpeedForRuntimeModel(selection.model, runtime.speed),
+      permissionMode: permissionModeForProviderSwitch(
+        nextProvider,
+        runtime,
+        declaredAgentPermissions,
+      ),
     },
   })
 }

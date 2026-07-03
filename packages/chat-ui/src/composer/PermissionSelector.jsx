@@ -15,7 +15,7 @@ const PERMISSION_SELECTOR_MENU_CHROME_HEIGHT = 12;
 function clamp(value, min, max) {
     return Math.min(Math.max(value, min), Math.max(min, max));
 }
-export function PermissionSelector({ value, options, disabled, hideText = false, hideChevron = false, shortText = false, openDirection = 'up', isActive = false, onActivate, onChange, }) {
+export function PermissionSelector({ value, options, disabled, hideText = false, hideChevron = false, revealTextOnHover = false, shortText = false, openDirection = 'up', isActive = false, onActivate, onChange, }) {
     const [open, setOpen] = React.useState(false);
     const [dropdownPos, setDropdownPos] = React.useState(null);
     const ref = React.useRef(null);
@@ -87,14 +87,18 @@ export function PermissionSelector({ value, options, disabled, hideText = false,
         return null;
     }
     const selectedLabel = shortText ? (selectedOption.shortLabel ?? selectedOption.label) : selectedOption.label;
+    const showHoverRevealText = hideText && revealTextOnHover;
     return (<div ref={ref} className="relative">
       <Tooltip title="Select permissions" placement="top">
         <button type="button" disabled={disabled} onClick={() => {
             onActivate?.();
             setOpen((previous) => !previous);
-        }} onFocus={() => onActivate?.()} className={`inline-flex h-8 max-w-[180px] items-center ${hideText && hideChevron ? 'justify-center gap-0 px-1.5' : 'gap-1.5 px-2'} rounded-full border border-transparent bg-transparent text-[13px] font-normal leading-none text-[var(--chat-toolbar-icon)] transition-colors hover:bg-[var(--chat-surface-muted)] hover:text-[var(--chat-toolbar-icon-hover)] active:bg-[var(--chat-surface-muted)] disabled:cursor-not-allowed disabled:opacity-50 ${isActive ? 'bg-[var(--chat-surface-muted)] text-[var(--chat-toolbar-icon-hover)]' : ''} whitespace-nowrap`} aria-haspopup="menu" aria-expanded={open} aria-label={selectedOption.label}>
+        }} onFocus={() => onActivate?.()} className={`chat-input-permission-toggle inline-flex h-8 max-w-[180px] items-center ${hideText && hideChevron ? 'justify-center gap-0 px-1.5' : 'gap-1.5 px-2'} rounded-full border border-transparent bg-transparent text-[13px] font-normal leading-none text-[var(--chat-toolbar-icon)] transition-colors hover:bg-[var(--chat-surface-muted)] hover:text-[var(--chat-toolbar-icon-hover)] active:bg-[var(--chat-surface-muted)] disabled:cursor-not-allowed disabled:opacity-50 ${isActive ? 'bg-[var(--chat-surface-muted)] text-[var(--chat-toolbar-icon-hover)]' : ''} whitespace-nowrap`} aria-haspopup="menu" aria-expanded={open} aria-label={selectedOption.label}>
           {selectedOption.icon}
           {!hideText ? <span className="truncate">{selectedLabel}</span> : null}
+          {showHoverRevealText ? (<span className="chat-input-permission-reveal-label text-[13px] font-normal leading-[18px]" data-visible={open ? 'true' : 'false'}>
+              {selectedLabel}
+            </span>) : null}
           {!hideChevron ? <ChevronDown className="size-3 shrink-0"/> : null}
         </button>
       </Tooltip>
