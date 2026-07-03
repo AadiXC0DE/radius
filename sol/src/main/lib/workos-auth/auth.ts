@@ -66,6 +66,15 @@ const workos = createWorkOS({ clientId: CLIENT_ID })
 const workOSAuthStore = new SecureJsonStore<WorkOSAuthStoreSchema>({
   fileName: 'workos-auth-session.json',
   validate: isWorkOSAuthStoreSchema,
+  onExistingStateDiscarded: (detail) => {
+    // An auth store file existed but could not be read back — the user is
+    // about to be silently signed out without any backend rejection. Surface
+    // it in Sentry with the failure classification (ISSUE-0).
+    captureMainException(
+      new Error(`WorkOS auth store discarded existing state: ${detail.reason}`),
+      { scope: 'workos-auth:store-discarded', ...detail },
+    )
+  },
 })
 
 let inflightRefresh: Promise<BrowserShellWorkOSAuthSession> | null = null
@@ -380,9 +389,22 @@ async function postAuthJson(
   }
 
   if (!response.ok) {
-    throw new Error(parsed.error || text || `Sol auth failed with HTTP ${response.status}`)
+    throw new WorkOSAuthHttpError(
+      parsed.error || text || `Sol auth failed with HTTP ${response.status}`,
+      response.status,
+    )
   }
   return parsed as BrowserShellWorkOSAuthBackendResponse
+}
+
+class WorkOSAuthHttpError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'WorkOSAuthHttpError'
+    this.status = status
+  }
 }
 
 type WorkOSAuthSignInUrlRequest = BrowserShellWorkOSAuthSignInRequest & {
@@ -608,10 +630,64 @@ export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
     }
     return await inflightRefresh
   } catch (error) {
-    authDebug('session:refresh-failed', describeAuthError(error))
+    const transient = isTransientRefreshError(error)
+    // Log unconditionally (not just under SOL_WORKOS_AUTH_DEBUG): this is the
+    // exact moment a user silently loses their session, and a post-auto-update
+    // relaunch — before the network stack / Keychain are warm — is the main
+    // place it bites (ISSUE-0: "logged out on every update").
+    const failureContext = {
+      scope: 'workos-auth:refresh-failed',
+      sessionId: session.sessionId,
+      expiresAt: session.expiresAt,
+      transient,
+      sessionCleared: !transient,
+      httpStatus: error instanceof WorkOSAuthHttpError ? error.status : undefined,
+      ...describeAuthError(error),
+    }
+    console.warn('[browser-shell:workos-auth] session refresh failed', failureContext)
+    // Sentry: `sessionCleared: true` events are real user logouts; transient
+    // ones are the near-misses that used to log users out before ISSUE-0.
+    captureMainException(error, failureContext)
+    if (transient) {
+      // Transport/timeout failure — the request never reached the WorkOS
+      // backend, so the refresh token is still valid. Do NOT delete it: keep
+      // the stored session so the next getSession() retries, and keep the user
+      // signed in instead of bouncing them to the login screen. The access
+      // token is stale, but callers re-driving getSession() will refresh once
+      // connectivity is restored.
+      return toPublicSession(session)
+    }
+    // The backend actively rejected the refresh token (revoked / expired /
+    // invalid) — a real, unrecoverable sign-out. Only now do we clear it.
     await clearSession()
     return toPublicSession(null)
   }
+}
+
+function isTransientRefreshError(error: unknown): boolean {
+  // An HTTP response was received, so classify by status: a 4xx is the backend
+  // actively rejecting the refresh token (revoked / expired / invalid) — the
+  // one case where signing the user out is correct. A 5xx is a server-side
+  // failure; the token was not judged invalid, so keep it and retry later.
+  if (error instanceof WorkOSAuthHttpError) {
+    return error.status >= 500
+  }
+  const message = (error instanceof Error ? error.message : String(error)).toLowerCase()
+  // These are the messages postAuthJson raises when net.fetch never completed
+  // an HTTP round-trip (offline / VPN / proxy / DNS / TLS / timeout). Because
+  // no response reached the WorkOS backend, the refresh token was not consumed
+  // or rejected and remains usable on a later attempt.
+  return (
+    message.includes('reach the sign-in server')
+    || message.includes('timed out')
+    || message.includes('network')
+    || message.includes('fetch failed')
+    || message.includes('econnrefused')
+    || message.includes('econnreset')
+    || message.includes('enotfound')
+    || message.includes('etimedout')
+    || message.includes('eai_again')
+  )
 }
 
 function classifyPasswordError(error: unknown): BrowserShellWorkOSAuthPasswordResult {
