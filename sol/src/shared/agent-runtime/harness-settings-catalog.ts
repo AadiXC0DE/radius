@@ -53,6 +53,8 @@ export type AgentHarnessSettingsConfig = {
   overview?: string
   runtimeProvider?: BrowserShellRuntimeProvider
   runtimeLabel?: string
+  /** Whether Settings offers a per-provider permission-policy dropdown. */
+  permissionsConfigurable?: boolean
   defaultSetupLane?: string
   setupLanes: readonly AgentHarnessSettingsSetupLane[]
   advancedSetup?: AgentHarnessSettingsAdvancedSetup
@@ -344,6 +346,7 @@ export function parseAgentHarnessSettingsConfig(
       ? { runtimeProvider: optionalString(root.runtimeProvider) as BrowserShellRuntimeProvider }
       : {}),
     ...(optionalString(root.runtimeLabel) ? { runtimeLabel: optionalString(root.runtimeLabel) } : {}),
+    ...(root.permissionsConfigurable === true ? { permissionsConfigurable: true } : {}),
     ...(defaultSetupLane ? { defaultSetupLane } : {}),
     ...(advancedSetup ? { advancedSetup } : {}),
     models: optionalStringArray(root.models),

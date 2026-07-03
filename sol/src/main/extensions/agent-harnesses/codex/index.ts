@@ -64,7 +64,7 @@ function shellSingleQuote(value: string): string {
 }
 
 function permissionModeToApprovalPolicy(mode: BrowserShellPermissionMode | undefined): string | undefined {
-  if (mode === 'auto-approve') return 'never'
+  if (mode === 'auto-approve' || mode === 'bypass') return 'never'
   if (mode === 'ask') return 'on-request'
   return undefined
 }
@@ -198,6 +198,10 @@ export function createCodexRuntimeConfiguration(args: {
     runtimeWorkspaceRoots: workspaceRoots,
     approvalsReviewer: 'user',
     ...(approvalPolicy ? { approvalPolicy } : {}),
+    // Bypass drops the app-server sandbox too, not just approvals.
+    ...(request.context.runtime.permissionMode === 'bypass'
+      ? { sandbox: 'danger-full-access' }
+      : {}),
   }
 
   return {

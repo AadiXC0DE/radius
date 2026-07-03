@@ -16,6 +16,7 @@ import type {
   BrowserShellAgentCredentialType,
 } from '@shared/agent-auth/contracts'
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
+import type { AgentPermissionSetting } from '@shared/chat/agent-permission-settings'
 import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
 
 export type SettingsSectionId =
@@ -135,6 +136,13 @@ export type NativeSettingsChatAdvancedSetupSnapshot = {
   actionPayload: NativeSettingsAction
 }
 
+export type NativeSettingsChatPermissionsControlSnapshot = {
+  label: string
+  description?: string
+  value: AgentPermissionSetting
+  menuOptions: NativeSettingsMenuOptionSnapshot[]
+}
+
 export type NativeSettingsChatAgentSnapshot = {
   id: NativeSettingsChatAgentId
   label: string
@@ -147,6 +155,8 @@ export type NativeSettingsChatAgentSnapshot = {
   capabilities?: string[]
   setupLanes?: NativeSettingsChatSetupLaneSnapshot[]
   advancedSetup?: NativeSettingsChatAdvancedSetupSnapshot
+  /** Per-provider default permission policy popup (absent → no control). */
+  permissionsControl?: NativeSettingsChatPermissionsControlSnapshot
   setupItems?: string[]
   authKind?: PiInferenceProviderAuthKind
   credentialSource?: BrowserShellAgentCredentialSource
@@ -350,6 +360,14 @@ export type NativeSettingsAction =
       // truth for new-chat identity.
       type: 'set-default-chat-model'
       model: string
+    }
+  | {
+      // Per-provider default permission policy; persisted to ~/.sol/settings.toml
+      // under [agents.<provider>]. Seeds new chats only; the composer dropdown
+      // still overrides per conversation.
+      type: 'set-agent-permissions'
+      provider: BrowserShellRuntimeProvider
+      permissions: AgentPermissionSetting
     }
   | {
       type: 'connect-agent'

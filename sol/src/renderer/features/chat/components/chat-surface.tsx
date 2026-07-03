@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Hand, Plus, ShieldCheck, ShieldQuestion } from 'lucide-react'
+import { Plus } from 'lucide-react'
 
 import type {
   BrowserChatPageAttachmentSnapshot,
@@ -17,7 +17,6 @@ import {
   ChatInput,
   ChatScrollableTranscript,
   type ChatFileChangeSummaryActionContext,
-  type ChatInputPermissionOption,
   type ChatInputQueuedMessage,
   type ChatScrollableTranscriptUserMessageRenderArgs,
 } from '@inspector/chat-ui'
@@ -100,7 +99,9 @@ import {
 import {
   getPiRuntimeModelOption,
 } from '@shared/pi/codex-models'
-import type { BrowserShellPermissionMode } from '@shared/chat/contracts'
+import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
+import { permissionModeForProviderSwitch } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
+import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
 import {
   ProjectTerminalDock,
@@ -282,26 +283,9 @@ function queuedMessageReferencesCurrentTab(
   )
 }
 
-export const BROWSER_SHELL_CHAT_PERMISSION_OPTIONS: ReadonlyArray<ChatInputPermissionOption> = [
-  {
-    id: 'default',
-    label: 'Default permissions',
-    shortLabel: 'Default',
-    icon: <Hand className="size-3.5" strokeWidth={1.8} />,
-  },
-  {
-    id: 'ask',
-    label: 'Ask every time',
-    shortLabel: 'Ask',
-    icon: <ShieldQuestion className="size-3.5" strokeWidth={1.8} />,
-  },
-  {
-    id: 'auto-approve',
-    label: 'Auto approve',
-    shortLabel: 'Auto',
-    icon: <ShieldCheck className="size-3.5" strokeWidth={1.8} />,
-  },
-]
+import { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS } from '@renderer/features/chat/runtime/permission-options'
+
+export { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS }
 
 const BACKGROUND_CHAT_RENDER_WINDOW_TURNS = 8
 const BACKGROUND_CHAT_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem'
@@ -1323,6 +1307,8 @@ function ShellChatComposerControllerHost({
   // The composer only invokes chat-host actions; subscribing to the action
   // bag avoids unnecessary re-renders when unrelated chat-host state churns.
   const hostActions = useChatHostActions()
+  const declaredAgentPermissions =
+    useSettingsPreferencesSnapshot().declaredChatDefaults?.agentPermissions
   const {
     createConversationInScope,
     clearPendingSeedForBrowserTab,
@@ -1387,14 +1373,28 @@ function ShellChatComposerControllerHost({
         credentialSource: selection?.credentialSource,
         intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
         speed: clampRuntimeSpeedForRuntimeModel(nextModel, runtime.speed),
+        // Provider switches use the chat's remembered pick for the new
+        // provider, else that provider's declared settings default.
+        permissionMode: permissionModeForProviderSwitch(
+          nextProvider,
+          {
+            provider: runtime.provider,
+            permissionMode: runtime.permissionMode,
+            permissionModeByProvider: runtime.permissionModeByProvider,
+          },
+          declaredAgentPermissions,
+        ),
       })
     },
     [
       activeConversation.conversation.id,
+      declaredAgentPermissions,
       hostActions,
       surfaceId,
       runtime.intelligenceLevel,
       runtime.model,
+      runtime.permissionMode,
+      runtime.permissionModeByProvider,
       runtime.provider,
       runtime.speed,
     ],
@@ -1445,11 +1445,23 @@ function ShellChatComposerControllerHost({
 
   const handlePermissionModeChange = React.useCallback(
     (nextPermissionMode: string) => {
+      if (!isBrowserShellPermissionMode(nextPermissionMode)) return
       hostActions.setRuntimeSelection(activeConversation.conversation.id, {
-        permissionMode: nextPermissionMode as BrowserShellPermissionMode,
+        permissionMode: nextPermissionMode,
+        // Remember the pick for the active provider so switching providers and
+        // back restores it (chat-local; declared settings seed unseen providers).
+        permissionModeByProvider: {
+          ...runtime.permissionModeByProvider,
+          [runtime.provider]: nextPermissionMode,
+        },
       })
     },
-    [activeConversation.conversation.id, hostActions],
+    [
+      activeConversation.conversation.id,
+      hostActions,
+      runtime.permissionModeByProvider,
+      runtime.provider,
+    ],
   )
 
   // Intelligence/speed arrive already clamped to runtime.model: getRuntimeSelection
@@ -1947,6 +1959,9 @@ function ShellChatComposerControllerHost({
       options: BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
       onChange: handlePermissionModeChange,
       openDirection: 'up' as const,
+      // Badge-only trigger; the label slides open on hover (drawer reveal).
+      hideText: true,
+      revealTextOnHover: true,
     }),
     [handlePermissionModeChange, runtime.permissionMode],
   )

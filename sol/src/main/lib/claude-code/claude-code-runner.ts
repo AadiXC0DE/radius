@@ -317,7 +317,8 @@ export async function runClaudeCodeChat(opts: RunOptions): Promise<void> {
 
   const modelId = claudeCodeSdkModelFromRuntimeModel(request.context.runtime.model) ?? 'claude-opus-4-8'
   const planMode = request.context.runtime.chatMode === 'plan'
-  const autoApprove = request.context.runtime.permissionMode === 'auto-approve'
+  const runtimePermissionMode = request.context.runtime.permissionMode
+  const autoApprove = runtimePermissionMode === 'auto-approve' || runtimePermissionMode === 'bypass'
 
   const browserHarness = toBrowserHarnessContext(request, opts.browserHarnessControlLease)
   const toolDefinitions = createClaudeCodeBrowserToolDefinitions(browserHarness)
@@ -358,7 +359,12 @@ export async function runClaudeCodeChat(opts: RunOptions): Promise<void> {
     return { behavior: 'allow', updatedInput: input }
   }
 
-  const permissionMode: PermissionMode = planMode ? 'plan' : 'default'
+  // Plan wins over bypass: a plan-mode turn must not execute anything.
+  const permissionMode: PermissionMode = planMode
+    ? 'plan'
+    : runtimePermissionMode === 'bypass'
+      ? 'bypassPermissions'
+      : 'default'
   const client = new ClaudeCodeSdkClient({
     cwd,
     env: nativeConfig.env,

@@ -7,6 +7,7 @@ logo = "claude"
 description = "Bundled Claude Code (Claude Agent SDK) harness"
 runtimeProvider = "claude-code"
 runtimeLabel = "Bundled Claude Agent SDK"
+permissionsConfigurable = true
 overview = "Sol launches the bundled Claude Code agent with your Claude auth and ~/.claude config."
 defaultSetupLane = "claude-oauth"
 advancedSetupLabel = "Claude settings"

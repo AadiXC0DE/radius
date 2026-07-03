@@ -136,6 +136,40 @@
   white-space: nowrap;
 }
 
+/* Permission pill label: same drawer reveal as the speed toggle, but driven
+   by hover/focus on the pill (and pinned open while the menu is up via
+   data-visible). No will-change: keeping the text permanently composited
+   forces grayscale AA and fractional-offset rasters, which blurs the label
+   at rest; without it the layer demotes when the transition ends and the
+   text repaints crisp. */
+.chat-input-permission-reveal-label {
+  display: inline-block;
+  margin-left: 0;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  padding-right: 0;
+  transform: translateX(-4px);
+  transition:
+    max-width 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    margin-left 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    padding-right 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 140ms ease-out,
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  white-space: nowrap;
+}
+
+.chat-input-permission-toggle:hover .chat-input-permission-reveal-label,
+.chat-input-permission-toggle:focus-visible .chat-input-permission-reveal-label,
+.chat-input-permission-reveal-label[data-visible="true"] {
+  margin-left: 6px;
+  max-width: 160px;
+  opacity: 1;
+  /* Breathing room between the label and the pill's right edge. */
+  padding-right: 4px;
+  transform: translateX(0);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .chat-input-speed-toggle-icon,
   .chat-input-thinking-level-label-enter,
@@ -143,7 +177,8 @@
     animation: none;
   }
 
-  .chat-input-speed-toggle-label {
+  .chat-input-speed-toggle-label,
+  .chat-input-permission-reveal-label {
     transition: none;
   }
 }

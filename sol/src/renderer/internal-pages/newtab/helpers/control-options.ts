@@ -3,6 +3,7 @@ import type {
   BrowserShellPermissionMode,
   BrowserShellRuntimeProvider,
 } from '@shared/chat/contracts'
+import { permissionModeFromAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
 import {
   PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   PI_CODEX_DEFAULT_SPEED,
@@ -27,7 +28,12 @@ import {
 
 export type NewtabMenu = 'permissions' | 'model' | 'branch' | 'project' | null
 
-export const PERMISSION_OPTIONS = ['Default permissions', 'Ask every time', 'Auto approve'] as const
+export const PERMISSION_OPTIONS = [
+  'Default permissions',
+  'Ask every time',
+  'Auto approve',
+  'Bypass permissions',
+] as const
 
 export type PermissionOption = typeof PERMISSION_OPTIONS[number]
 export type ModeOption = 'Agent' | 'Plan'
@@ -36,10 +42,34 @@ const PERMISSION_OPTION_TO_MODE: Record<PermissionOption, BrowserShellPermission
   'Default permissions': 'default',
   'Ask every time': 'ask',
   'Auto approve': 'auto-approve',
+  'Bypass permissions': 'bypass',
 }
 
 export function permissionModeForLabel(label: PermissionOption): BrowserShellPermissionMode {
   return PERMISSION_OPTION_TO_MODE[label]
+}
+
+export function permissionLabelForMode(
+  mode?: BrowserShellPermissionMode | null,
+): PermissionOption {
+  for (const option of PERMISSION_OPTIONS) {
+    if (PERMISSION_OPTION_TO_MODE[option] === mode) return option
+  }
+  return PERMISSION_OPTIONS[0]
+}
+
+/**
+ * The permission label a provider's new chat starts with: the declared
+ * `[agents.<provider>] permissions` setting from ~/.sol/settings.toml when
+ * present, otherwise the default option.
+ */
+export function declaredPermissionLabelForProvider(
+  agentPermissions: Record<string, string> | undefined,
+  provider: BrowserShellRuntimeProvider,
+): PermissionOption {
+  return permissionLabelForMode(
+    permissionModeFromAgentPermissionSetting(agentPermissions?.[provider]) ?? 'default',
+  )
 }
 
 const MODE_OPTION_TO_CHAT_MODE: Record<ModeOption, BrowserShellChatMode> = {

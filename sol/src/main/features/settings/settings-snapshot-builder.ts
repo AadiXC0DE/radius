@@ -10,6 +10,7 @@ import {
   type NativeSettingsChatAdvancedSetupSnapshot,
   type NativeSettingsChatAgentSnapshot,
   type NativeSettingsChatPaneSnapshot,
+  type NativeSettingsChatPermissionsControlSnapshot,
   type NativeSettingsChatSetupLaneSnapshot,
   type NativeSettingsChatSetupStatus,
   type NativeSettingsInfoRowSnapshot,
@@ -65,6 +66,7 @@ import type {
   BrowserShellAgentCredentialType,
 } from '@shared/agent-auth/contracts'
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
+import type { AgentPermissionSetting } from '@shared/chat/agent-permission-settings'
 import {
   parseAgentHarnessSettingsConfigSources,
   type AgentHarnessSettingsAdvancedSetup,
@@ -986,11 +988,43 @@ function harnessSetupStatus(
   return 'missing'
 }
 
+/**
+ * Settings display order and labels for the per-provider permission popup;
+ * mirrors the composer dropdown (permission-options.tsx) option order.
+ */
+const AGENT_PERMISSION_MENU_ITEMS: ReadonlyArray<{ setting: AgentPermissionSetting; label: string }> = [
+  { setting: 'auto', label: 'Default permissions' },
+  { setting: 'manual', label: 'Ask every time' },
+  { setting: 'full', label: 'Auto approve' },
+  { setting: 'bypass', label: 'Bypass permissions' },
+]
+
+function buildNativePermissionsControl(
+  provider: BrowserShellRuntimeProvider,
+  declared: AgentPermissionSetting | undefined,
+): NativeSettingsChatPermissionsControlSnapshot {
+  const value = declared ?? 'auto'
+  return {
+    label: 'Permissions',
+    description:
+      'Default approval policy for new chats; each chat can still override it. '
+      + 'Bypass runs every command without approval or sandboxing.',
+    value,
+    menuOptions: AGENT_PERMISSION_MENU_ITEMS.map(({ setting, label }) => ({
+      id: setting,
+      label,
+      selected: setting === value,
+      actionPayload: { type: 'set-agent-permissions' as const, provider, permissions: setting },
+    })),
+  }
+}
+
 function buildNativeChatPane(options: {
   harnessSettingsConfigs: readonly AgentHarnessSettingsConfig[]
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>
   credentialAuth: HarnessLaneCredentialSetupSnapshots
   harnessAuth: HarnessExtensionAuthSnapshots
+  agentPermissions?: Record<string, AgentPermissionSetting>
 }): NativeSettingsChatPaneSnapshot {
   const harnessRows = options.harnessSettingsConfigs.map((config): NativeSettingsBuiltinChatAgentSnapshot => {
     const setupLanes = config.setupLanes.map((lane) => (
@@ -999,6 +1033,12 @@ function buildNativeChatPane(options: {
     const defaultLane = defaultSetupLaneForHarness(config, setupLanes)
     const status = harnessSetupStatus(setupLanes)
     const advancedSetup = buildNativeAdvancedSetupSnapshot(config, config.advancedSetup)
+    const permissionsControl = config.permissionsConfigurable && config.runtimeProvider
+      ? buildNativePermissionsControl(
+          config.runtimeProvider,
+          options.agentPermissions?.[config.runtimeProvider],
+        )
+      : undefined
     return {
       id: config.id,
       label: config.label,
@@ -1011,6 +1051,7 @@ function buildNativeChatPane(options: {
       capabilities: [...config.capabilities],
       setupLanes,
       ...(advancedSetup ? { advancedSetup } : {}),
+      ...(permissionsControl ? { permissionsControl } : {}),
       credentialSource: defaultLane?.credentialSource ?? 'none',
       credentialType: defaultLane?.credentialType ?? 'none',
       setupStatus: status,
@@ -1110,11 +1151,12 @@ export async function buildNativeSettingsSnapshot(
   const selectedPaneId = normalizeSettingsSection(options?.section)
   const appVersion = typeof app?.getVersion === 'function' ? app.getVersion() : '0.0.0'
   const preferences = getNativeSettingsPreferences()
+  const declaredChatDefaults = readSolDeclaredChatDefaults()
   const defaultChatModelMenu = buildDefaultChatModelMenu(
     listRuntimeManagedAgentRuntimeCatalogs({
       preferences: { ...preferences, piRuntimeModelOverrides: getPiRuntimeModelOverrides() },
     }),
-    readSolDeclaredChatDefaults()?.model,
+    declaredChatDefaults?.model,
   )
   const effectiveUpdateChannel = getBrowserShellUpdateState().requestedChannel
   const contentBlockingPrefs = getContentBlockingPrefsForSettings(options)
@@ -1227,6 +1269,7 @@ export async function buildNativeSettingsSnapshot(
             providerAuth,
             credentialAuth: harnessCredentialAuth,
             harnessAuth: harnessExtensionAuth,
+            agentPermissions: declaredChatDefaults?.agentPermissions,
           }),
           rows: [],
         }

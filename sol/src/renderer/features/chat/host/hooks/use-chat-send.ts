@@ -32,6 +32,7 @@ import {
   partitionMentionContexts,
 } from '@renderer/features/chat/input/browser-shell-mention-context'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
+import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
 import {
   resolveBrowserShellRuntimeSelectionForModelSelection,
@@ -193,6 +194,9 @@ export function useChatSend(options: UseChatSendOptions): {
   ) => void
 } {
   const optionsRef = useLatestRef(options)
+  const declaredAgentPermissions =
+    useSettingsPreferencesSnapshot().declaredChatDefaults?.agentPermissions
+  const declaredAgentPermissionsRef = useLatestRef(declaredAgentPermissions)
 
   const prepareSendText = React.useCallback(
     async (
@@ -209,6 +213,7 @@ export function useChatSend(options: UseChatSendOptions): {
       const runtime = resolveBrowserShellRuntimeSelectionForModelSelection({
         runtime: chatContext.runtime,
         selection: sendOptions.modelSelection,
+        declaredAgentPermissions: declaredAgentPermissionsRef.current,
       })
 
       const trimmed = text.trim()
@@ -286,7 +291,7 @@ export function useChatSend(options: UseChatSendOptions): {
         },
       }
     },
-    [optionsRef],
+    [declaredAgentPermissionsRef, optionsRef],
   )
 
   const getMentionContexts = React.useCallback((): MentionContextDescriptor[] => {
