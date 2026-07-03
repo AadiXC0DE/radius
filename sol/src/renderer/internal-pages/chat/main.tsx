@@ -1822,7 +1822,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       // else that provider's declared settings default.
       permissionMode: permissionModeForProviderSwitch(
         nextProvider,
-        runtime,
+        {
+          provider: runtime.provider,
+          permissionMode: runtime.permissionMode,
+          permissionModeByProvider: runtime.permissionModeByProvider,
+        },
         newtabGlobalSnapshot.agentPermissions,
       ),
     }
@@ -1848,7 +1852,12 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     newtabGlobalSnapshot.agentPermissions,
     postChatCommand,
     resolvedChatId,
-    runtime,
+    runtime.intelligenceLevel,
+    runtime.model,
+    runtime.permissionMode,
+    runtime.permissionModeByProvider,
+    runtime.provider,
+    runtime.speed,
   ])
 
   const handleIntelligenceChange = React.useCallback((nextLevel: string) => {

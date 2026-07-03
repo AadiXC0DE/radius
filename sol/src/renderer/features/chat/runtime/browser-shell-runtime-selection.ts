@@ -139,7 +139,9 @@ export function resolveBrowserShellRuntimeSelection({
  */
 export function permissionModeForProviderSwitch(
   nextProvider: BrowserShellRuntimeProvider,
-  runtime: BrowserShellRuntimeSelection,
+  // Only the permission-relevant slice, so callbacks can depend on these
+  // scalar fields instead of the whole (revision-churning) runtime object.
+  runtime: Pick<BrowserShellRuntimeSelection, 'provider' | 'permissionMode' | 'permissionModeByProvider'>,
   declaredAgentPermissions?: Record<string, string>,
 ): BrowserShellPermissionMode {
   if (nextProvider === runtime.provider) {

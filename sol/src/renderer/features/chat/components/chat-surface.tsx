@@ -1377,7 +1377,11 @@ function ShellChatComposerControllerHost({
         // provider, else that provider's declared settings default.
         permissionMode: permissionModeForProviderSwitch(
           nextProvider,
-          runtime,
+          {
+            provider: runtime.provider,
+            permissionMode: runtime.permissionMode,
+            permissionModeByProvider: runtime.permissionModeByProvider,
+          },
           declaredAgentPermissions,
         ),
       })
@@ -1387,7 +1391,12 @@ function ShellChatComposerControllerHost({
       declaredAgentPermissions,
       hostActions,
       surfaceId,
-      runtime,
+      runtime.intelligenceLevel,
+      runtime.model,
+      runtime.permissionMode,
+      runtime.permissionModeByProvider,
+      runtime.provider,
+      runtime.speed,
     ],
   )
 
