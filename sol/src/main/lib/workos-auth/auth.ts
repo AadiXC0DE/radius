@@ -622,46 +622,55 @@ export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
     return toPublicSession(session)
   }
 
-  try {
-    if (!inflightRefresh) {
-      inflightRefresh = refreshSession(session).finally(() => {
+  // Failure handling lives INSIDE the shared inflight promise (which therefore
+  // never rejects) so that concurrent getSession() callers awaiting the same
+  // refresh produce exactly one warn / Sentry event / clearSession per logical
+  // failure, not one per awaiter.
+  if (!inflightRefresh) {
+    inflightRefresh = refreshSession(session)
+      .catch((error) => handleRefreshFailure(session, error))
+      .finally(() => {
         inflightRefresh = null
       })
-    }
-    return await inflightRefresh
-  } catch (error) {
-    const transient = isTransientRefreshError(error)
-    // Log unconditionally (not just under SOL_WORKOS_AUTH_DEBUG): this is the
-    // exact moment a user silently loses their session, and a post-auto-update
-    // relaunch — before the network stack / Keychain are warm — is the main
-    // place it bites (ISSUE-0: "logged out on every update").
-    const failureContext = {
-      scope: 'workos-auth:refresh-failed',
-      sessionId: session.sessionId,
-      expiresAt: session.expiresAt,
-      transient,
-      sessionCleared: !transient,
-      httpStatus: error instanceof WorkOSAuthHttpError ? error.status : undefined,
-      ...describeAuthError(error),
-    }
-    console.warn('[browser-shell:workos-auth] session refresh failed', failureContext)
-    // Sentry: `sessionCleared: true` events are real user logouts; transient
-    // ones are the near-misses that used to log users out before ISSUE-0.
-    captureMainException(error, failureContext)
-    if (transient) {
-      // Transport/timeout failure — the request never reached the WorkOS
-      // backend, so the refresh token is still valid. Do NOT delete it: keep
-      // the stored session so the next getSession() retries, and keep the user
-      // signed in instead of bouncing them to the login screen. The access
-      // token is stale, but callers re-driving getSession() will refresh once
-      // connectivity is restored.
-      return toPublicSession(session)
-    }
-    // The backend actively rejected the refresh token (revoked / expired /
-    // invalid) — a real, unrecoverable sign-out. Only now do we clear it.
-    await clearSession()
-    return toPublicSession(null)
   }
+  return inflightRefresh
+}
+
+async function handleRefreshFailure(
+  session: StoredWorkOSAuthSession,
+  error: unknown,
+): Promise<BrowserShellWorkOSAuthSession> {
+  const transient = isTransientRefreshError(error)
+  // Log unconditionally (not just under SOL_WORKOS_AUTH_DEBUG): this is the
+  // exact moment a user silently loses their session, and a post-auto-update
+  // relaunch — before the network stack / Keychain are warm — is the main
+  // place it bites (ISSUE-0: "logged out on every update").
+  const failureContext = {
+    scope: 'workos-auth:refresh-failed',
+    sessionId: session.sessionId,
+    expiresAt: session.expiresAt,
+    transient,
+    sessionCleared: !transient,
+    httpStatus: error instanceof WorkOSAuthHttpError ? error.status : undefined,
+    ...describeAuthError(error),
+  }
+  console.warn('[browser-shell:workos-auth] session refresh failed', failureContext)
+  // Sentry: `sessionCleared: true` events are real user logouts; transient
+  // ones are the near-misses that used to log users out before ISSUE-0.
+  captureMainException(error, failureContext)
+  if (transient) {
+    // Transport/timeout failure — the request never reached the WorkOS
+    // backend, so the refresh token is still valid. Do NOT delete it: keep
+    // the stored session so the next getSession() retries, and keep the user
+    // signed in instead of bouncing them to the login screen. The access
+    // token is stale, but callers re-driving getSession() will refresh once
+    // connectivity is restored.
+    return toPublicSession(session)
+  }
+  // The backend actively rejected the refresh token (revoked / expired /
+  // invalid) — a real, unrecoverable sign-out. Only now do we clear it.
+  await clearSession()
+  return toPublicSession(null)
 }
 
 function isTransientRefreshError(error: unknown): boolean {
