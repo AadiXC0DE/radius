@@ -642,14 +642,43 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       return
     }
     case 'save-agent-api-key': {
+      console.info('[settings-router:api-key] save-agent-api-key start', {
+        agent: action.agent,
+        hasApiKey: action.apiKey.trim().length > 0,
+        apiKeyLength: action.apiKey.trim().length,
+        rawLength: action.apiKey.length,
+      })
       await savePiProviderApiKey(parsePiInferenceProviderId(action.agent), action.apiKey)
+      console.info('[settings-router:api-key] save-agent-api-key complete', {
+        agent: action.agent,
+      })
       scheduleMacPresenterRefresh()
       return
     }
     case 'submit-harness-settings': {
+      const apiKey = typeof action.values?.apiKey === 'string'
+        ? action.values.apiKey
+        : typeof action.apiKey === 'string'
+          ? action.apiKey
+          : undefined
+      console.info('[settings-router:api-key] submit-harness-settings start', {
+        provider: action.provider,
+        harnessId: action.harnessId,
+        setupLaneId: action.setupLaneId,
+        hasValues: Boolean(action.values),
+        hasApiKey: typeof apiKey === 'string' && apiKey.trim().length > 0,
+        apiKeyLength: typeof apiKey === 'string' ? apiKey.trim().length : 0,
+        rawLength: typeof apiKey === 'string' ? apiKey.length : 0,
+      })
       const result = await submitRuntimeManagedAgentSettings(action.provider, {
         setupLaneId: action.setupLaneId,
         values: action.values ?? (action.apiKey ? { apiKey: action.apiKey } : {}),
+      })
+      console.info('[settings-router:api-key] submit-harness-settings complete', {
+        provider: action.provider,
+        harnessId: action.harnessId,
+        setupLaneId: action.setupLaneId,
+        hasModelCatalog: Boolean(result?.modelCatalog),
       })
       if (result) cacheHarnessModelCatalog(result.modelCatalog)
       emitAgentAuthChanged()

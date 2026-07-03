@@ -429,9 +429,9 @@ test('codex runtime extension owns settings status, actions, and API key submit 
     connected: false,
     credentialSource: 'none',
     credentialType: 'api-key',
-    description: 'Save an OpenAI API key for Codex',
+    description: 'Save an API key for Codex',
     providerLabel: 'openai',
-    authLabel: 'Needs login',
+    authLabel: 'Not configured',
   })
 
   await settings.submit!({
@@ -462,6 +462,60 @@ test('codex runtime extension owns settings status, actions, and API key submit 
     apiKey: 'sk-wrapper-key',
   })
   assert.deepEqual(savedApiKeys, ['sk-test-codex-key', 'sk-wrapper-key'])
+})
+
+test('codex API key settings status prefers native auth file state for immediate UI refresh', async () => {
+  let defaultAuthStatusReads = 0
+  let apiKeyAuthStatusReads = 0
+  const extension = createCodexRuntimeExtension({
+    startTurn: async () => {},
+    abortTurn: () => {},
+    steerTurn: () => {},
+    getAuthStatus: async () => {
+      defaultAuthStatusReads += 1
+      return {
+        connected: true,
+        credentialSource: 'auth-file',
+        credentialType: 'oauth',
+        description: 'Codex app-server reported a ChatGPT account.',
+        providerLabel: 'openai',
+        authLabel: 'ChatGPT (user@example.test)',
+      }
+    },
+    getApiKeyAuthStatus: async () => {
+      apiKeyAuthStatusReads += 1
+      return {
+        connected: true,
+        credentialSource: 'auth-file',
+        credentialType: 'api-key',
+        description: 'Codex auth.json is configured for API key auth.',
+        providerLabel: 'openai',
+        authLabel: 'API key',
+      }
+    },
+    saveApiKey: async () => {},
+  })
+
+  assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'codex-api-key' }), {
+    connected: true,
+    credentialSource: 'auth-file',
+    credentialType: 'api-key',
+    description: 'Codex auth.json is configured for API key auth.',
+    providerLabel: 'openai',
+    authLabel: 'API key',
+  })
+  assert.equal(apiKeyAuthStatusReads, 1)
+  assert.equal(defaultAuthStatusReads, 0)
+
+  assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'codex-cli' }), {
+    connected: true,
+    credentialSource: 'auth-file',
+    credentialType: 'oauth',
+    description: 'Codex app-server reported a ChatGPT account.',
+    providerLabel: 'openai',
+    authLabel: 'ChatGPT (user@example.test)',
+  })
+  assert.equal(defaultAuthStatusReads, 1)
 })
 
 test('codex app-server client handles initialize, notifications, and server requests', async () => {

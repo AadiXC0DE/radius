@@ -6,6 +6,29 @@ import { getShellEnhancedProcessEnv } from '@main/lib/process-env'
 
 export type CodexUserConfigOpenTarget = 'config-file' | 'auth-file' | 'home'
 
+export type CodexUserApiKeyProviderConfig = {
+  configPath: string
+  providerId: string
+  providerLabel: string
+  apiKeyEnvVar: string
+}
+
+export type CodexUserApiKeyAuthState = {
+  authPath: string
+  configPath: string
+  providerId: string
+  providerLabel: string
+  apiKeyEnvVar: string
+  authMode: string | null
+  hasApiKey: boolean
+  hasOpenAiApiKey: boolean
+  configured: boolean
+}
+
+const CODEX_DEFAULT_MODEL_PROVIDER = 'openai'
+const CODEX_OPENAI_API_KEY_ENV_VAR = 'OPENAI_API_KEY'
+const CODEX_AZURE_API_KEY_ENV_VAR = 'AZURE_OPENAI_API_KEY'
+
 const CODEX_CONFIG_TEMPLATE = [
   '# Codex configuration',
   '# Sol launches the bundled Codex app-server with this CODEX_HOME.',
@@ -70,6 +93,171 @@ async function readCodexAuthRecord(authPath: string): Promise<Record<string, unk
   }
 }
 
+function stripTomlComment(line: string): string {
+  let quoted = false
+  let escaped = false
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (char === '\\') {
+      escaped = true
+      continue
+    }
+    if (char === '"') {
+      quoted = !quoted
+      continue
+    }
+    if (char === '#' && !quoted) {
+      return line.slice(0, index).trim()
+    }
+  }
+  return line.trim()
+}
+
+function parseTomlString(value: string): string | null {
+  const trimmed = value.trim()
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      return JSON.parse(trimmed) as string
+    } catch {
+      return null
+    }
+  }
+  if (trimmed.startsWith("'") && trimmed.endsWith("'")) {
+    return trimmed.slice(1, -1)
+  }
+  return null
+}
+
+function parseModelProviderTableId(tableName: string): string | null {
+  if (!tableName.startsWith('model_providers.')) return null
+  const providerId = tableName.slice('model_providers.'.length).trim()
+  if (!providerId) return null
+  const quoted = parseTomlString(providerId)
+  if (quoted) return quoted
+  return /^[A-Za-z0-9_-]+$/.test(providerId) ? providerId : null
+}
+
+function normalizeApiKeyEnvVar(value: string | null | undefined): string | null {
+  const trimmed = value?.trim()
+  if (!trimmed || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(trimmed)) return null
+  if (trimmed === 'CODEX_ACCESS_TOKEN') return null
+  return trimmed
+}
+
+function defaultApiKeyEnvVarForProvider(providerId: string, provider: Record<string, string>): string {
+  const explicitEnvKey = normalizeApiKeyEnvVar(provider.env_key)
+  if (explicitEnvKey) return explicitEnvKey
+
+  const azureSignals = [
+    providerId,
+    provider.name,
+    provider.base_url,
+  ].filter(Boolean).join(' ').toLowerCase()
+  if (azureSignals.includes('azure')) return CODEX_AZURE_API_KEY_ENV_VAR
+  return CODEX_OPENAI_API_KEY_ENV_VAR
+}
+
+function codexProviderLabel(providerId: string, provider: Record<string, string>): string {
+  return provider.name?.trim() || providerId || CODEX_DEFAULT_MODEL_PROVIDER
+}
+
+export async function readUserCodexApiKeyProviderConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<CodexUserApiKeyProviderConfig> {
+  const configPath = getUserCodexConfigPath(env)
+  let providerId = CODEX_DEFAULT_MODEL_PROVIDER
+  const providers: Record<string, Record<string, string>> = {}
+  let currentTable: 'root' | 'model-provider' | 'other' = 'root'
+  let currentProviderId: string | null = null
+
+  try {
+    const toml = await readFile(configPath, 'utf8')
+    for (const rawLine of toml.split(/\r?\n/)) {
+      const line = stripTomlComment(rawLine)
+      if (!line) continue
+      if (line.startsWith('[') && line.endsWith(']')) {
+        currentProviderId = parseModelProviderTableId(line.slice(1, -1).trim())
+        currentTable = currentProviderId ? 'model-provider' : 'other'
+        if (currentTable === 'model-provider' && currentProviderId && !providers[currentProviderId]) {
+          providers[currentProviderId] = {}
+        }
+        continue
+      }
+
+      const separatorIndex = line.indexOf('=')
+      if (separatorIndex < 0) continue
+      const key = line.slice(0, separatorIndex).trim()
+      const parsedValue = parseTomlString(line.slice(separatorIndex + 1))
+      if (!parsedValue) continue
+
+      if (currentTable === 'model-provider' && currentProviderId) {
+        providers[currentProviderId][key] = parsedValue
+      } else if (currentTable === 'root' && key === 'model_provider') {
+        providerId = parsedValue
+      }
+    }
+  } catch {
+    // Missing or invalid config falls back to Codex's built-in OpenAI provider.
+  }
+
+  const provider = providers[providerId] ?? {}
+  return {
+    configPath,
+    providerId,
+    providerLabel: codexProviderLabel(providerId, provider),
+    apiKeyEnvVar: defaultApiKeyEnvVarForProvider(providerId, provider),
+  }
+}
+
+function codexApiKeyAuthRecord(
+  auth: Record<string, unknown>,
+  apiKey: string,
+  apiKeyEnvVar: string,
+): Record<string, unknown> {
+  const {
+    tokens: _tokens,
+    last_refresh: _lastRefresh,
+    ...rest
+  } = auth
+  const next = { ...rest }
+  delete next[CODEX_OPENAI_API_KEY_ENV_VAR]
+  delete next[CODEX_AZURE_API_KEY_ENV_VAR]
+  delete next[apiKeyEnvVar]
+  return {
+    ...next,
+    auth_mode: 'apikey',
+    [apiKeyEnvVar]: apiKey,
+  }
+}
+
+export async function readUserCodexApiKeyAuthState(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<CodexUserApiKeyAuthState> {
+  const provider = await readUserCodexApiKeyProviderConfig(env)
+  const authPath = getUserCodexAuthPath(env)
+  const auth = await readCodexAuthRecord(authPath)
+  const authMode = typeof auth.auth_mode === 'string' ? auth.auth_mode : null
+  const hasApiKey = typeof auth[provider.apiKeyEnvVar] === 'string'
+    && auth[provider.apiKeyEnvVar].trim().length > 0
+  const hasOpenAiApiKey = typeof auth.OPENAI_API_KEY === 'string'
+    && auth.OPENAI_API_KEY.trim().length > 0
+  return {
+    authPath,
+    configPath: provider.configPath,
+    providerId: provider.providerId,
+    providerLabel: provider.providerLabel,
+    apiKeyEnvVar: provider.apiKeyEnvVar,
+    authMode,
+    hasApiKey,
+    hasOpenAiApiKey,
+    configured: authMode === 'apikey' && hasApiKey,
+  }
+}
+
 export async function saveUserCodexApiKey(
   apiKey: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -81,7 +269,24 @@ export async function saveUserCodexApiKey(
 
   const authPath = await ensureUserCodexAuthFile(env)
   const auth = await readCodexAuthRecord(authPath)
-  await writeFile(authPath, `${JSON.stringify({ ...auth, OPENAI_API_KEY: trimmedApiKey }, null, 2)}\n`, {
+  const provider = await readUserCodexApiKeyProviderConfig(env)
+  console.info('[codex:user-config] save API key auth file start', {
+    authPath,
+    codexHome: getUserCodexHome(env),
+    providerId: provider.providerId,
+    providerLabel: provider.providerLabel,
+    apiKeyEnvVar: provider.apiKeyEnvVar,
+    previousAuthMode: typeof auth.auth_mode === 'string' ? auth.auth_mode : null,
+    hadTokens: Boolean(auth.tokens),
+    hadProviderApiKey: typeof auth[provider.apiKeyEnvVar] === 'string'
+      && auth[provider.apiKeyEnvVar].length > 0,
+    hadOpenAiApiKey: typeof auth[CODEX_OPENAI_API_KEY_ENV_VAR] === 'string'
+      && auth[CODEX_OPENAI_API_KEY_ENV_VAR].length > 0,
+    hadAzureOpenAiApiKey: typeof auth[CODEX_AZURE_API_KEY_ENV_VAR] === 'string'
+      && auth[CODEX_AZURE_API_KEY_ENV_VAR].length > 0,
+    apiKeyLength: trimmedApiKey.length,
+  })
+  await writeFile(authPath, `${JSON.stringify(codexApiKeyAuthRecord(auth, trimmedApiKey, provider.apiKeyEnvVar), null, 2)}\n`, {
     mode: 0o600,
   })
   try {
@@ -89,7 +294,25 @@ export async function saveUserCodexApiKey(
   } catch {
     // Permissions are best-effort on non-POSIX filesystems.
   }
+  console.info('[codex:user-config] save API key auth file complete', {
+    authPath,
+    authMode: 'apikey',
+    providerId: provider.providerId,
+    apiKeyEnvVar: provider.apiKeyEnvVar,
+  })
   return authPath
+}
+
+async function applySavedCodexApiKeyEnv(env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
+  const state = await readUserCodexApiKeyAuthState(env)
+  if (!state.configured) return env
+  const auth = await readCodexAuthRecord(state.authPath)
+  const apiKey = auth[state.apiKeyEnvVar]
+  if (typeof apiKey !== 'string' || apiKey.trim().length === 0) return env
+  return {
+    ...env,
+    [state.apiKeyEnvVar]: apiKey.trim(),
+  }
 }
 
 export function buildCodexAppServerEnv(args: {
@@ -114,5 +337,5 @@ export async function resolveCodexAppServerEnv(args: {
   const env = sourceEnv === process.env
     ? await getShellEnhancedProcessEnv(sourceEnv)
     : { ...sourceEnv }
-  return buildCodexAppServerEnv({ cwd: args.cwd, env })
+  return applySavedCodexApiKeyEnv(buildCodexAppServerEnv({ cwd: args.cwd, env }))
 }

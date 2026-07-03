@@ -31,11 +31,11 @@ default = true
 id = "codex-api-key"
 label = "API key"
 logo = "codex"
-description = "Save an OpenAI API key for Codex"
+description = "Save an API key for the active Codex provider"
 credentialType = "api-key"
 fields = ["apiKey"]
 fieldApiKeyType = "secret"
-fieldApiKeyPlaceholder = "OpenAI API key"
+fieldApiKeyPlaceholder = "API key"
 fieldApiKeySaveButtonLabel = "Save"
 `
 export const agentHarnessSettingsConfigSourceLabel = "src/main/extensions/agent-harnesses/codex/config.toml"

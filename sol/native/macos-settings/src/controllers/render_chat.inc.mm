@@ -783,6 +783,13 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
     }
 
     if (apiKeyEditable && !showsApiKeyEditorBelowCard) {
+      NSLog(@"[browser-shell:settings:api-key] render inline editor agent=%@ lane=%@ actionType=%@ provider=%@ harnessId=%@ setupLaneId=%@",
+        agentId,
+        selectedLaneId,
+        NativeString(DictionaryValue(apiKeySavePayload, @"type"), @""),
+        NativeString(DictionaryValue(apiKeySavePayload, @"provider"), @""),
+        NativeString(DictionaryValue(apiKeySavePayload, @"harnessId"), @""),
+        NativeString(DictionaryValue(apiKeySavePayload, @"setupLaneId"), @""));
       CGFloat saveButtonWidth = apiKeySaveButtonLabel.length > 8 ? 88.0 : 70.0;
       CGFloat fieldWidth = MAX(80.0, innerWidth - saveButtonWidth - 10.0);
       NSSecureTextField* apiKeyField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(innerX, 98.0, fieldWidth, 28.0)];
@@ -832,6 +839,13 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
     y += cardHeight;
 
     if (showsApiKeyEditorBelowCard) {
+      NSLog(@"[browser-shell:settings:api-key] render below-card editor agent=%@ lane=%@ actionType=%@ provider=%@ harnessId=%@ setupLaneId=%@",
+        agentId,
+        selectedLaneId,
+        NativeString(DictionaryValue(apiKeySavePayload, @"type"), @""),
+        NativeString(DictionaryValue(apiKeySavePayload, @"provider"), @""),
+        NativeString(DictionaryValue(apiKeySavePayload, @"harnessId"), @""),
+        NativeString(DictionaryValue(apiKeySavePayload, @"setupLaneId"), @""));
       CGFloat fieldY = y + 8.0;
       CGFloat saveButtonWidth = apiKeySaveButtonLabel.length > 8 ? 88.0 : 70.0;
       NSRect apiKeyFieldFrame = NSInsetRect(NSMakeRect(0.0, fieldY, width, 28.0), 3.0, 0.0);

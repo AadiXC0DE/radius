@@ -839,7 +839,7 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
   )
   assert.match(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /\[\[setupLanes\]\][\s\S]*id = "codex-api-key"[\s\S]*label = "API key"[\s\S]*credentialType = "api-key"[\s\S]*fields = \["apiKey"\][\s\S]*fieldApiKeyPlaceholder = "OpenAI API key"/,
+    /\[\[setupLanes\]\][\s\S]*id = "codex-api-key"[\s\S]*label = "API key"[\s\S]*credentialType = "api-key"[\s\S]*fields = \["apiKey"\][\s\S]*fieldApiKeyPlaceholder = "API key"/,
   )
   assert.doesNotMatch(
     CODEX_HARNESS_CONFIG_SOURCE,
@@ -851,7 +851,7 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
   )
   assert.doesNotMatch(
     CODEX_HARNESS_CONFIG_SOURCE,
-    /Use OpenAI API key|Configure a direct OpenAI API key/,
+    /OpenAI API key|Use OpenAI API key|Configure a direct OpenAI API key/,
   )
   assert.match(
     HARNESS_SETTINGS_CATALOG_SOURCE,

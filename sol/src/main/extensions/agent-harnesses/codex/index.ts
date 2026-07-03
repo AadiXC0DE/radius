@@ -34,6 +34,7 @@ export interface CodexRuntimeExtensionDependencies {
   abortTurn(requestId: string): Promise<void> | void
   steerTurn(input: RuntimeAgentTurnSteerInput): Promise<void> | void
   getAuthStatus(): Promise<RuntimeAgentAuthStatus>
+  getApiKeyAuthStatus?(): Promise<RuntimeAgentAuthStatus | null>
   saveApiKey(apiKey: string): Promise<void>
   runLogin(): Promise<void>
   openConfig(target: 'config-file' | 'auth-file' | 'home'): Promise<void>
@@ -232,6 +233,38 @@ const defaultDependencies: CodexRuntimeExtensionDependencies = {
   getAuthStatus: async () => {
     return getCachedDefaultCodexAuthStatus()
   },
+  getApiKeyAuthStatus: async () => {
+    const { readUserCodexApiKeyAuthState } = await import('../../../lib/codex/user-config.ts')
+    const state = await readUserCodexApiKeyAuthState()
+    console.info('[codex:settings:api-key] auth file status checked', {
+      authPath: state.authPath,
+      configPath: state.configPath,
+      providerId: state.providerId,
+      providerLabel: state.providerLabel,
+      apiKeyEnvVar: state.apiKeyEnvVar,
+      authMode: state.authMode,
+      hasApiKey: state.hasApiKey,
+      configured: state.configured,
+    })
+    if (!state.configured) {
+      return {
+        connected: false,
+        credentialSource: 'none',
+        credentialType: 'api-key',
+        description: `Save an API key for ${state.providerLabel}.`,
+        providerLabel: state.providerLabel,
+        authLabel: 'Not configured',
+      }
+    }
+    return {
+      connected: true,
+      credentialSource: 'auth-file',
+      credentialType: 'api-key',
+      description: `Codex auth.json is configured for ${state.providerLabel} API key auth.`,
+      providerLabel: state.providerLabel,
+      authLabel: 'API key',
+    }
+  },
   saveApiKey: async (apiKey) => {
     const { saveUserCodexApiKey } = await import('../../../lib/codex/user-config.ts')
     await saveUserCodexApiKey(apiKey)
@@ -302,9 +335,9 @@ function codexAuthStatusForSetupLane(
       connected: false,
       credentialSource: 'none',
       credentialType: 'api-key',
-      description: 'Save an OpenAI API key for Codex',
+      description: 'Save an API key for Codex',
       providerLabel: status.providerLabel,
-      authLabel: status.authLabel,
+      authLabel: 'Not configured',
     }
   }
   return {
@@ -324,18 +357,47 @@ export function createCodexRuntimeExtension(
 ): RuntimeManagedAgentExtension {
   const settings: RuntimeAgentSettingsController = {
     status: async (input) => {
+      if (input?.setupLaneId === 'codex-api-key') {
+        const apiKeyStatus = await dependencies.getApiKeyAuthStatus?.()
+        if (apiKeyStatus) {
+          console.info('[codex:settings:api-key] status using auth file state', {
+            connected: apiKeyStatus.connected,
+            credentialSource: apiKeyStatus.credentialSource,
+            credentialType: apiKeyStatus.credentialType,
+            providerLabel: apiKeyStatus.providerLabel,
+            authLabel: apiKeyStatus.authLabel,
+          })
+          return apiKeyStatus
+        }
+      }
       const status = await dependencies.getAuthStatus()
       return codexAuthStatusForSetupLane(status, input?.setupLaneId)
     },
     submit: async (input) => {
+      const submittedApiKey = input.values.apiKey
+      console.info('[codex:settings:api-key] submit received', {
+        setupLaneId: input.setupLaneId,
+        hasApiKey: typeof submittedApiKey === 'string' && submittedApiKey.trim().length > 0,
+        apiKeyLength: typeof submittedApiKey === 'string' ? submittedApiKey.trim().length : 0,
+        rawLength: typeof submittedApiKey === 'string' ? submittedApiKey.length : 0,
+      })
       if (input.setupLaneId !== 'codex-api-key') {
+        console.warn('[codex:settings:api-key] submit rejected; unsupported setup lane', {
+          setupLaneId: input.setupLaneId,
+        })
         throw new Error('Codex only supports API key submission from the API key setup lane.')
       }
       const apiKey = input.values.apiKey
       if (typeof apiKey !== 'string') {
+        console.warn('[codex:settings:api-key] submit rejected; values.apiKey missing', {
+          setupLaneId: input.setupLaneId,
+        })
         throw new Error('Codex API key submission requires values.apiKey.')
       }
       await dependencies.saveApiKey(apiKey.trim())
+      console.info('[codex:settings:api-key] submit saved API key', {
+        setupLaneId: input.setupLaneId,
+      })
     },
     execute: async (input) => {
       switch (input.actionId) {

@@ -172,7 +172,7 @@ test('Codex harness settings config exposes native setup lanes', () => {
   assert.deepEqual(codex?.setupLanes[1]?.fields, [{
     id: 'apiKey',
     type: 'secret',
-    placeholder: 'OpenAI API key',
+    placeholder: 'API key',
     saveButtonLabel: 'Save',
   }])
   assert.equal(codex?.advancedSetup?.file, 'config.toml')
