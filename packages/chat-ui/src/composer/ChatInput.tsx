@@ -81,6 +81,7 @@ type ChatInputProps = {
   shellClassName?: string
   editor?: ChatInputEditorFeature
   shortcuts?: ChatInputShortcuts
+  focusHint?: string
 }
 
 function getProviderIcon(provider: string) {
@@ -568,6 +569,7 @@ export function ChatInput({
   shellClassName,
   editor,
   shortcuts,
+  focusHint,
 }: ChatInputProps) {
   const containerRef = React.useRef<HTMLDivElement | null>(null)
   const editorRef = React.useRef<Editor | null>(null)
@@ -994,6 +996,7 @@ export function ChatInput({
   const queuedMessagesPanel = hasQueuedMessages ? <QueuedMessagesPanel queueFeature={queueFeature} /> : null
   const showGeneratingIndicator = !hasQueuedMessages && !reviewFeature?.visible && isStreaming
   const hasComposerOverlay = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator)
+  const showFocusHint = Boolean(focusHint && !isEditorFocused && !value.trim() && !hasAttachments)
 
   const containerClasses = minimal
     ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
@@ -1206,32 +1209,42 @@ export function ChatInput({
               </div>
             ) : null}
 
-            <TipTapEditor
-              value={value}
-              onChange={onChange}
-              onContentChange={editor?.onContentChange}
-              onLongTextPaste={editor?.onLongTextPaste}
-              placeholder={placeholder}
-              disabled={disabled}
-              onKeyDown={handleEditorKeyDown}
-              editorRef={editorRef}
-              workspacePath={editor?.workspacePath}
-              onEditorReady={(nextEditor) => {
-                editorRef.current = nextEditor
-                editor?.onEditorReady?.(editorRef)
-              }}
-              htmlValue={editor?.htmlValue}
-              onFocus={() => {
-                setIsEditorFocused(true)
-                editor?.onFocus?.()
-              }}
-              onBlur={() => {
-                setIsEditorFocused(false)
-                editor?.onBlur?.()
-              }}
-              readOnlyMaxHeight={editor?.readOnlyMaxHeight}
-              extensions={editor?.extensions}
-            />
+            <div className={cn('relative', showFocusHint && '[&_.chat-input-scroll]:pr-24')}>
+              {showFocusHint ? (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-1 top-2.5 z-10 select-none whitespace-nowrap text-[11px] leading-4 text-[var(--chat-input-placeholder)]"
+                >
+                  {focusHint}
+                </div>
+              ) : null}
+              <TipTapEditor
+                value={value}
+                onChange={onChange}
+                onContentChange={editor?.onContentChange}
+                onLongTextPaste={editor?.onLongTextPaste}
+                placeholder={placeholder}
+                disabled={disabled}
+                onKeyDown={handleEditorKeyDown}
+                editorRef={editorRef}
+                workspacePath={editor?.workspacePath}
+                onEditorReady={(nextEditor) => {
+                  editorRef.current = nextEditor
+                  editor?.onEditorReady?.(editorRef)
+                }}
+                htmlValue={editor?.htmlValue}
+                onFocus={() => {
+                  setIsEditorFocused(true)
+                  editor?.onFocus?.()
+                }}
+                onBlur={() => {
+                  setIsEditorFocused(false)
+                  editor?.onBlur?.()
+                }}
+                readOnlyMaxHeight={editor?.readOnlyMaxHeight}
+                extensions={editor?.extensions}
+              />
+            </div>
           </div>
 
           <div className={`overflow-visible transition-all duration-120 ease-in-out ${minimal && !value && !hasAttachments ? 'mt-0 max-h-0 opacity-0' : 'mt-1.5 max-h-10 opacity-100'}`}>

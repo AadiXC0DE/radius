@@ -25,6 +25,8 @@ test('imported browser tab snapshots are converted to persisted restore snapshot
       {
         url: 'https://example.com/a',
         title: 'A',
+        frozen: true,
+        discarded: true,
       },
       {
         url: 'https://example.com/b',
@@ -58,6 +60,8 @@ test('imported browser tab snapshots are converted to persisted restore snapshot
         url: 'https://example.com/a',
         title: 'A',
         groupId: 'group-work',
+        frozen: true,
+        discarded: true,
       },
       {
         id: 'imported-tab-2',
@@ -157,10 +161,14 @@ test('imported browser tab restore uses the normal persisted session handoff', (
 
   assert.match(dialog, /const importInputProfiles = selectedProfiles\.map\(\(profile\) => \(\{/)
   assert.match(dialog, /pendingImportedTabsSnapshot: profile\.pendingImportedTabsSnapshot/)
+  assert.match(createOrImportProfile, /planImportedTabsForStartup/)
   assert.match(createOrImportProfile, /importedTabsSnapshotToTabSessionSnapshot/)
   assert.match(createOrImportProfile, /writeTabSessionProfileSnapshot/)
+  assert.match(createOrImportProfile, /writeImportedTabsArchive/)
   assert.match(createOrImportProfile, /seedImportedTabSessionForProfile/)
-  assert.match(createOrImportProfile, /seedImportedTabSessionForProfile\(persistedProfile\.id, options\.pendingImportedTabsSnapshot\)/)
+  assert.match(createOrImportProfile, /const startupImportedTabsSnapshot = importedTabsPlan\.startupSnapshot/)
+  assert.match(createOrImportProfile, /seedImportedTabSessionForProfile\(persistedProfile\.id, startupImportedTabsSnapshot\)/)
+  assert.doesNotMatch(createOrImportProfile, /seedImportedTabSessionForProfile\(persistedProfile\.id, options\.pendingImportedTabsSnapshot\)/)
   assert.doesNotMatch(createOrImportProfile, /seedImportedTabSessionForProfile\([^)]*sourceBrowser/)
   assert.match(tabsContext, /const importedRestoreSnapshot = React\.useMemo/)
   assert.match(tabsContext, /restoreSnapshot: importedRestoreSnapshot/)

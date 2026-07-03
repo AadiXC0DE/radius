@@ -573,6 +573,34 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     })
   }, [])
 
+  const closeMenuRef = useLatestValue(closeMenu)
+  const focusChatInputRef = useLatestValue(focusChatInput)
+
+  React.useEffect(() => {
+    const handleFocusShortcut = (event: KeyboardEvent) => {
+      if (
+        event.key.toLowerCase() !== 'e' ||
+        !event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.isComposing
+      ) {
+        return
+      }
+
+      event.preventDefault()
+      event.stopPropagation()
+      closeMenuRef.current()
+      focusChatInputRef.current()
+    }
+
+    document.addEventListener('keydown', handleFocusShortcut, true)
+    return () => {
+      document.removeEventListener('keydown', handleFocusShortcut, true)
+    }
+  }, [closeMenuRef, focusChatInputRef])
+
   const requestTerminalFocus = React.useCallback(() => {
     const focus = () => terminalDockRef.current?.focusTerminal()
     window.requestAnimationFrame(() => {
@@ -2122,6 +2150,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     queue: queueFeature,
     editor: editorFeature,
     shortcuts: undefined,
+    focusHint: '⌘E to focus',
     showBranchDropdown: true,
     branchCopyToastContextKey: snapshot?.conversation?.browserTabId ?? resolvedChatId ?? 'new-chat',
     branchFallbackName: composerBranchName,

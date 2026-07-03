@@ -5395,6 +5395,8 @@ html, body, #app {
   display: flex;
   position: relative;
   z-index: 1;
+  width: 100%;
+  min-width: 0;
   align-items: center;
   gap: 4px;
   min-height: var(--sidebar-grouped-row-height);
@@ -5443,6 +5445,7 @@ html, body, #app {
 .tabs-sidebar__group-disclosure,
 .tabs-sidebar__group-menu {
   display: inline-flex;
+  flex: 0 0 auto;
   width: 26px;
   height: 24px;
   align-items: center;
@@ -5517,7 +5520,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__group-header[data-project-group='true'] .tabs-sidebar__group-name {
-  flex: 0 1 auto;
+  flex: 1 1 0;
 }
 
 .tabs-sidebar__group-worktree-indicator {

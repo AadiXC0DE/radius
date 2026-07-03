@@ -25,7 +25,7 @@ export const PROFILE_COLOR_PALETTE: readonly ProfileColorDefinition[] = [
   { id: 'orange', hex: '#EC9A7C', label: 'Orange' },
 ] as const
 
-export const DEFAULT_PROFILE_COLOR_ID: ProfileColorId = 'graphite'
+export const DEFAULT_PROFILE_COLOR_ID: ProfileColorId = 'blue'
 
 export function isProfileColorId(value: unknown): value is ProfileColorId {
   if (typeof value !== 'string') return false
@@ -37,21 +37,7 @@ export function getProfileColorDefinition(id: ProfileColorId | string | undefine
     const match = PROFILE_COLOR_PALETTE.find((entry) => entry.id === id)
     if (match) return match
   }
-  return PROFILE_COLOR_PALETTE[0]
-}
-
-// Stable per-profile color when none has been explicitly chosen.
-// Keep the canonical "default" profile on graphite so a fresh install looks neutral.
-export function pickDeterministicProfileColorId(profileId: string): ProfileColorId {
-  if (profileId === 'default') {
-    return DEFAULT_PROFILE_COLOR_ID
-  }
-  let hash = 0
-  for (let i = 0; i < profileId.length; i += 1) {
-    hash = (hash * 31 + profileId.charCodeAt(i)) | 0
-  }
-  const index = Math.abs(hash) % PROFILE_COLOR_PALETTE.length
-  return PROFILE_COLOR_PALETTE[index].id
+  return PROFILE_COLOR_PALETTE.find((entry) => entry.id === DEFAULT_PROFILE_COLOR_ID) ?? PROFILE_COLOR_PALETTE[0]
 }
 
 export function resolveProfileColor(
@@ -63,5 +49,5 @@ export function resolveProfileColor(
   if (profile.color && isProfileColorId(profile.color)) {
     return getProfileColorDefinition(profile.color)
   }
-  return getProfileColorDefinition(pickDeterministicProfileColorId(profile.id))
+  return getProfileColorDefinition(DEFAULT_PROFILE_COLOR_ID)
 }

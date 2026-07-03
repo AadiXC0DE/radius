@@ -904,7 +904,7 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
   )
   assert.match(
     NATIVE_SETTINGS_SOURCE,
-    /secondaryText = \[\[NSColor whiteColor\] colorWithAlphaComponent:\(selected \? 0\.72 : 0\.62\)\]/,
+    /secondaryText = selected[\s\S]*\[\[NSColor whiteColor\] colorWithAlphaComponent:0\.72\][\s\S]*SettingsViewUsesDarkAppearance\(self\)[\s\S]*\[\[NSColor whiteColor\] colorWithAlphaComponent:0\.62\][\s\S]*\[NSColor labelColor\]/,
   )
   assert.doesNotMatch(
     NATIVE_SETTINGS_SOURCE,

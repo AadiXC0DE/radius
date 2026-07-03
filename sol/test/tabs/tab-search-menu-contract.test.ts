@@ -14,6 +14,10 @@ test('Cmd+Shift+A tab search keeps its search field while split-with-tab stays c
 
   assert.match(nativeSource, /helper\.searchEnabled = !splitMenu;/)
   assert.match(nativeSource, /BSTabSearchHeaderView\* header = nil;[\s\S]*if \(helper\.searchEnabled\) \{[\s\S]*headerWithWidth:/)
+  assert.match(nativeSource, /- \(void\)resizeSearchFieldToMenuWindow \{/)
+  assert.match(nativeSource, /NSWidth\(contentView\.bounds\) - NSMinX\(frameInContent\)/)
+  assert.match(nativeSource, /fieldFrame\.size\.width = MAX\(0, availableWidth - kHorizontalInset \* 2\);/)
+  assert.match(nativeSource, /NSWindow\* menuWindow = field\.window;[\s\S]*\[self\.headerView resizeSearchFieldToMenuWindow\];[\s\S]*\[menuWindow makeFirstResponder:field\];/)
   assert.match(nativeSource, /helper\.defaultVisibleOpenTabCount = visibleOpenTabCount;/)
   assert.match(nativeSource, /for \(NSUInteger index = 0; index < entries\.count; index\+\+\) \{[\s\S]*item\.hidden = index >= visibleOpenTabCount;/)
   assert.match(nativeSource, /BOOL showAllHidden =[\s\S]*hasQuery \|\| self\.tabItems\.count <= self\.defaultVisibleOpenTabCount;/)

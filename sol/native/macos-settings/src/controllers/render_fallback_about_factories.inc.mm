@@ -240,12 +240,96 @@
   return button;
 }
 
+- (NSView*)profileSheetAppearanceSourceView {
+  return self.window.contentView ?: self.paneContainer;
+}
+
+- (BOOL)profileSheetUsesDarkAppearance {
+  return SettingsViewUsesDarkAppearance([self profileSheetAppearanceSourceView]);
+}
+
+- (NSColor*)profileSheetBackgroundColor {
+  return [self profileSheetUsesDarkAppearance]
+           ? [NSColor colorWithSRGBRed:0.168 green:0.143 blue:0.139 alpha:1.0]
+           : [NSColor whiteColor];
+}
+
+- (NSColor*)profileSheetInputBackgroundColor {
+  return [self profileSheetUsesDarkAppearance]
+           ? [NSColor colorWithSRGBRed:0.244 green:0.218 blue:0.214 alpha:1.0]
+           : HexColor(0xE9EEEE);
+}
+
+- (NSColor*)profileSheetInputBorderColor {
+  return [self profileSheetUsesDarkAppearance]
+           ? [[NSColor whiteColor] colorWithAlphaComponent:0.08]
+           : [NSColor clearColor];
+}
+
+- (NSColor*)profileSheetPlaceholderColor {
+  return [self profileSheetUsesDarkAppearance]
+           ? [[NSColor whiteColor] colorWithAlphaComponent:0.42]
+           : [NSColor placeholderTextColor];
+}
+
+- (NSColor*)profileSheetCancelRestingColor {
+  return [self profileSheetUsesDarkAppearance]
+           ? [[NSColor whiteColor] colorWithAlphaComponent:0.10]
+           : HexColor(0xF4F4F5);
+}
+
+- (NSColor*)profileSheetCancelHoverColor {
+  return [self profileSheetUsesDarkAppearance]
+           ? [[NSColor whiteColor] colorWithAlphaComponent:0.15]
+           : HexColor(0xE9E9EC);
+}
+
+- (NSColor*)profileSheetKeycapBackgroundColor {
+  return [self profileSheetUsesDarkAppearance]
+           ? [[NSColor whiteColor] colorWithAlphaComponent:0.12]
+           : [NSColor whiteColor];
+}
+
+- (NSColor*)profileSheetKeycapTextColor {
+  return [self profileSheetUsesDarkAppearance]
+           ? [[NSColor whiteColor] colorWithAlphaComponent:0.54]
+           : [NSColor tertiaryLabelColor];
+}
+
+- (NSView*)makeProfileSheetInputBackgroundWithFrame:(NSRect)frame {
+  NSView* inputBackground = [[NSView alloc] initWithFrame:frame];
+  inputBackground.wantsLayer = YES;
+  inputBackground.layer.cornerRadius = 10.0;
+  inputBackground.layer.backgroundColor = [self profileSheetInputBackgroundColor].CGColor;
+  inputBackground.layer.borderColor = [self profileSheetInputBorderColor].CGColor;
+  inputBackground.layer.borderWidth = [self profileSheetUsesDarkAppearance] ? 0.5 : 0.0;
+  return inputBackground;
+}
+
+- (void)configureProfileSheetInput:(NSTextField*)input placeholder:(NSString*)placeholder {
+  input.font = [NSFont systemFontOfSize:14];
+  input.delegate = self;
+  input.bordered = NO;
+  input.bezeled = NO;
+  input.focusRingType = NSFocusRingTypeNone;
+  input.drawsBackground = NO;
+  input.textColor = [NSColor labelColor];
+  if (placeholder.length > 0) {
+    input.placeholderAttributedString = [[NSAttributedString alloc]
+      initWithString:placeholder
+          attributes:@{
+            NSFontAttributeName : input.font,
+            NSForegroundColorAttributeName : [self profileSheetPlaceholderColor],
+          }];
+  }
+}
+
 - (NSView*)makeProfileSheetCancelControlWithFrame:(NSRect)frame {
   HoverableFillView* container = [[HoverableFillView alloc] initWithFrame:frame];
   container.wantsLayer = YES;
   container.layer.cornerRadius = 10.0;
-  container.restingColor = HexColor(0xF4F4F5);
-  container.hoverColor = HexColor(0xE9E9EC);
+  container.restingColor = [self profileSheetCancelRestingColor];
+  container.hoverColor = [self profileSheetCancelHoverColor];
 
   NSTextField* label = [NSTextField labelWithString:@"Cancel"];
   label.font = [NSFont systemFontOfSize:13.5 weight:NSFontWeightMedium];
@@ -261,7 +345,8 @@
   escLabel.wantsLayer = YES;
   escLabel.layer.cornerRadius = 5.0;
   escLabel.layer.masksToBounds = YES;
-  escLabel.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  escLabel.layer.backgroundColor = [self profileSheetKeycapBackgroundColor].CGColor;
+  escLabel.textColor = [self profileSheetKeycapTextColor];
   escLabel.frame = NSMakeRect(frame.size.width - 38, 10, 26, 14);
   [container addSubview:escLabel];
 
@@ -335,7 +420,11 @@
   sheet.movable = NO;
   sheet.releasedWhenClosed = NO;
   sheet.opaque = YES;
-  sheet.backgroundColor = NSColor.whiteColor;
+  sheet.appearance = self.window.appearance ?: self.window.effectiveAppearance;
+  sheet.backgroundColor = [self profileSheetBackgroundColor];
+  NSView* content = sheet.contentView;
+  content.wantsLayer = YES;
+  content.layer.backgroundColor = [self profileSheetBackgroundColor].CGColor;
   return sheet;
 }
 
@@ -351,21 +440,11 @@
   title.frame = NSMakeRect(24, 158, 407, 24);
   [content addSubview:title];
 
-  NSView* inputBackground = [[NSView alloc] initWithFrame:NSMakeRect(24, 108, 407, 36)];
-  inputBackground.wantsLayer = YES;
-  inputBackground.layer.cornerRadius = 10.0;
-  inputBackground.layer.backgroundColor = HexColor(0xE9EEEE).CGColor;
+  NSView* inputBackground = [self makeProfileSheetInputBackgroundWithFrame:NSMakeRect(24, 108, 407, 36)];
   [content addSubview:inputBackground];
 
   NSTextField* input = [[NSTextField alloc] initWithFrame:NSMakeRect(12, 8, 383, 20)];
-  input.placeholderString = @"Name";
-  input.font = [NSFont systemFontOfSize:14];
-  input.delegate = self;
-  input.bordered = NO;
-  input.bezeled = NO;
-  input.focusRingType = NSFocusRingTypeNone;
-  input.drawsBackground = NO;
-  input.textColor = [NSColor labelColor];
+  [self configureProfileSheetInput:input placeholder:@"Name"];
   [inputBackground addSubview:input];
 
   [content addSubview:[self makeProfileSheetCancelControlWithFrame:NSMakeRect(205, 34, 112, 34)]];
@@ -405,21 +484,12 @@
   title.frame = NSMakeRect(24, 158, 407, 24);
   [content addSubview:title];
 
-  NSView* inputBackground = [[NSView alloc] initWithFrame:NSMakeRect(24, 108, 407, 36)];
-  inputBackground.wantsLayer = YES;
-  inputBackground.layer.cornerRadius = 10.0;
-  inputBackground.layer.backgroundColor = HexColor(0xE9EEEE).CGColor;
+  NSView* inputBackground = [self makeProfileSheetInputBackgroundWithFrame:NSMakeRect(24, 108, 407, 36)];
   [content addSubview:inputBackground];
 
   NSTextField* input = [[NSTextField alloc] initWithFrame:NSMakeRect(12, 8, 383, 20)];
   input.stringValue = NativeString(DictionaryValue(profileItem, @"name"), @"");
-  input.font = [NSFont systemFontOfSize:14];
-  input.delegate = self;
-  input.bordered = NO;
-  input.bezeled = NO;
-  input.focusRingType = NSFocusRingTypeNone;
-  input.drawsBackground = NO;
-  input.textColor = [NSColor labelColor];
+  [self configureProfileSheetInput:input placeholder:nil];
   [inputBackground addSubview:input];
 
   [content addSubview:[self makeProfileSheetCancelControlWithFrame:NSMakeRect(205, 34, 112, 34)]];
@@ -475,21 +545,11 @@
   prompt.frame = NSMakeRect(24, 136, 407, 20);
   [content addSubview:prompt];
 
-  NSView* inputBackground = [[NSView alloc] initWithFrame:NSMakeRect(24, 90, 407, 36)];
-  inputBackground.wantsLayer = YES;
-  inputBackground.layer.cornerRadius = 10.0;
-  inputBackground.layer.backgroundColor = HexColor(0xE9EEEE).CGColor;
+  NSView* inputBackground = [self makeProfileSheetInputBackgroundWithFrame:NSMakeRect(24, 90, 407, 36)];
   [content addSubview:inputBackground];
 
   NSTextField* input = [[NSTextField alloc] initWithFrame:NSMakeRect(12, 8, 383, 20)];
-  input.placeholderString = profileName;
-  input.font = [NSFont systemFontOfSize:14];
-  input.delegate = self;
-  input.bordered = NO;
-  input.bezeled = NO;
-  input.focusRingType = NSFocusRingTypeNone;
-  input.drawsBackground = NO;
-  input.textColor = [NSColor labelColor];
+  [self configureProfileSheetInput:input placeholder:profileName];
   [inputBackground addSubview:input];
 
   [content addSubview:[self makeProfileSheetCancelControlWithFrame:NSMakeRect(175, 24, 112, 34)]];
