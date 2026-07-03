@@ -334,6 +334,16 @@ function codexAuthStatusForSetupLane(
   status: RuntimeAgentAuthStatus,
   setupLaneId: string | undefined,
 ): RuntimeAgentAuthStatus {
+  if (setupLaneId === 'codex-cli' && status.credentialType === 'api-key') {
+    return {
+      connected: false,
+      credentialSource: 'none',
+      credentialType: 'none',
+      description: 'Create config.toml or run codex login to set up your Codex harness.',
+      providerLabel: status.providerLabel,
+      authLabel: 'Needs login',
+    }
+  }
   if (setupLaneId === 'codex-api-key' && status.credentialType !== 'api-key') {
     return {
       connected: false,

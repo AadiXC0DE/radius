@@ -415,6 +415,17 @@ function clearCachedHarnessModelCatalog(provider: string): void {
   broadcastSettingsPreferences()
 }
 
+function setAgentHarnessActiveSetupLane(harnessId: string, setupLaneId: string): void {
+  if (!harnessId || !setupLaneId) return
+  updateNativeSettingsPreferences({
+    agentHarnessActiveSetupLanes: {
+      ...getNativeSettingsPreferences().agentHarnessActiveSetupLanes,
+      [harnessId]: setupLaneId,
+    },
+  })
+  broadcastSettingsPreferences()
+}
+
 async function runQuietSettingsUpdate(action: () => Promise<unknown>): Promise<void> {
   const runId = ++settingsUpdateRunId
   const startedAt = Date.now()
@@ -664,6 +675,11 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       scheduleMacPresenterRefresh()
       return
     }
+    case 'set-harness-active-setup-lane': {
+      setAgentHarnessActiveSetupLane(action.harnessId, action.setupLaneId)
+      scheduleMacPresenterRefresh()
+      return
+    }
     case 'submit-harness-settings': {
       const apiKey = typeof action.values?.apiKey === 'string'
         ? action.values.apiKey
@@ -689,6 +705,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
         setupLaneId: action.setupLaneId,
         hasModelCatalog: Boolean(result?.modelCatalog),
       })
+      setAgentHarnessActiveSetupLane(action.harnessId, action.setupLaneId)
       if (result) cacheHarnessModelCatalog(result.modelCatalog)
       emitAgentAuthChanged()
       scheduleMacPresenterRefresh()
@@ -708,6 +725,9 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
         setupLaneId: action.setupLaneId,
         actionId: action.actionId,
       })
+      if (action.setupLaneId) {
+        setAgentHarnessActiveSetupLane(action.harnessId, action.setupLaneId)
+      }
       if (result) cacheHarnessModelCatalog(result.modelCatalog)
       emitAgentAuthChanged()
       scheduleMacPresenterRefresh()
