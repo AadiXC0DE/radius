@@ -300,6 +300,16 @@ function randomState(): string {
   return randomBytes(32).toString('base64url')
 }
 
+class WorkOSAuthHttpError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'WorkOSAuthHttpError'
+    this.status = status
+  }
+}
+
 async function postAuthJson(
   path: WorkOSAuthEndpoint,
   body: Record<string, unknown>,
@@ -395,16 +405,6 @@ async function postAuthJson(
     )
   }
   return parsed as BrowserShellWorkOSAuthBackendResponse
-}
-
-class WorkOSAuthHttpError extends Error {
-  readonly status: number
-
-  constructor(message: string, status: number) {
-    super(message)
-    this.name = 'WorkOSAuthHttpError'
-    this.status = status
-  }
 }
 
 type WorkOSAuthSignInUrlRequest = BrowserShellWorkOSAuthSignInRequest & {
@@ -665,29 +665,15 @@ export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
 }
 
 function isTransientRefreshError(error: unknown): boolean {
-  // An HTTP response was received, so classify by status: a 4xx is the backend
-  // actively rejecting the refresh token (revoked / expired / invalid) — the
-  // one case where signing the user out is correct. A 5xx is a server-side
-  // failure; the token was not judged invalid, so keep it and retry later.
-  if (error instanceof WorkOSAuthHttpError) {
-    return error.status >= 500
-  }
-  const message = (error instanceof Error ? error.message : String(error)).toLowerCase()
-  // These are the messages postAuthJson raises when net.fetch never completed
-  // an HTTP round-trip (offline / VPN / proxy / DNS / TLS / timeout). Because
-  // no response reached the WorkOS backend, the refresh token was not consumed
-  // or rejected and remains usable on a later attempt.
-  return (
-    message.includes('reach the sign-in server')
-    || message.includes('timed out')
-    || message.includes('network')
-    || message.includes('fetch failed')
-    || message.includes('econnrefused')
-    || message.includes('econnreset')
-    || message.includes('enotfound')
-    || message.includes('etimedout')
-    || message.includes('eai_again')
-  )
+  // Only an HTTP 4xx from the auth backend proves the refresh token itself was
+  // rejected (revoked / expired / invalid) — the one case where deleting the
+  // stored session is correct. Everything else (transport failure, timeout,
+  // response-read or JSON error, 5xx server error, local persistence failure)
+  // leaves the token's validity unknown, so keep the session and let a later
+  // getSession() retry; a genuinely revoked session still surfaces as a 4xx on
+  // that retry. Deleting credentials is unrecoverable, so it must never hinge
+  // on matching error-message wording.
+  return !(error instanceof WorkOSAuthHttpError && error.status >= 400 && error.status < 500)
 }
 
 function classifyPasswordError(error: unknown): BrowserShellWorkOSAuthPasswordResult {
