@@ -704,9 +704,11 @@ export class IncrementalAgentProcessor {
         /(?:^|_)(edit|write|patch|str_replace|apply_diff)(?:$|_)/.test(toolName)
       )
       const isEditTool = !isPlanTool && (isEditByKind || isEditByPattern)
-      // Task tools (subagents) should render as standalone cards with spinner/shimmer
-      // They should NOT be absorbed into interleaved batches
-      const isTaskTool = toolName === 'task'
+      // Task/Agent tools (subagents) should render as standalone rows with
+      // spinner/shimmer. They should NOT be absorbed into interleaved batches:
+      // their labels keep updating while the subagent runs, and a collapsed
+      // "Ran …" group must never be repainted by later activity.
+      const isTaskTool = toolName === 'task' || toolName === 'agent'
       // Context compaction is runtime housekeeping, not agent exploration; it
       // renders as its own status row instead of joining a "Ran …" group.
       const isCompactionTool = toolName === 'picompaction'

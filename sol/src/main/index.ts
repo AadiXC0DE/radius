@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type Rectangle, type SaveDialogOptions } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type NativeImage, type Rectangle, type SaveDialogOptions } from 'electron'
 import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
@@ -220,7 +220,13 @@ import {
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
 } from '@shared/window-controls/contracts'
 import {
+  createDevelopmentDockIconFramePathsAsync,
   createDevelopmentDockIconPath,
+  DEVELOPMENT_DOCK_ICON_FRAME_INTERVAL_MS,
+  DEVELOPMENT_DOCK_ICON_FRAME_RENDER_SIZE,
+  DEVELOPMENT_DOCK_ICON_MARQUEE_CYCLES,
+  doesBranchLabelOverflowDockIcon,
+  getCurrentGitBranchName,
 } from '@main/lib/dev-dock-icon'
 import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
 import { registerDownloadsHandlers } from '@main/features/downloads/downloads'
@@ -3458,10 +3464,110 @@ function registerPagePopupHandlers(): void {
 installTextContextMenu()
 registerWorkOSAuthProtocol()
 
+let developmentDockIconMarqueeTimer: ReturnType<typeof setInterval> | null = null
+let developmentDockIconFramePaths: string[] = []
+let developmentDockIconDecodedFrames: Array<NativeImage | null> = []
+let developmentDockIconFrameIndex = 0
+let developmentDockIconMarqueeCyclesRemaining = 0
+let developmentDockIconStaticPath: string | null = null
+
 function setDevelopmentDockIcon(): void {
   if (app.isPackaged || process.platform !== 'darwin' || !app.dock) return
 
-  setDevelopmentDockIconFrame(createDevelopmentDockIconPath(app.getAppPath(), app.getPath('temp')))
+  developmentDockIconStaticPath = createDevelopmentDockIconPath(app.getAppPath(), app.getPath('temp'))
+  setDevelopmentDockIconFrame(developmentDockIconStaticPath)
+
+  // The marquee only exists so clipped branch names can be read in full;
+  // labels that fit stay static and never pay for frame generation.
+  const branchName = getCurrentGitBranchName(app.getAppPath())
+  if (!branchName || !doesBranchLabelOverflowDockIcon(branchName)) return
+
+  void createDevelopmentDockIconFramePathsAsync(app.getAppPath(), app.getPath('temp')).then((framePaths) => {
+    if (framePaths.length <= 1) return
+
+    developmentDockIconFramePaths = framePaths
+    developmentDockIconDecodedFrames = framePaths.map(() => null)
+    app.on('browser-window-focus', startDevelopmentDockIconMarquee)
+    app.on('browser-window-blur', stopDevelopmentDockIconMarqueeIfInactive)
+    app.on('activate', startDevelopmentDockIconMarqueeIfFocused)
+    app.once('before-quit', stopDevelopmentDockIconMarquee)
+    startDevelopmentDockIconMarqueeIfFocused()
+  })
+}
+
+function startDevelopmentDockIconMarqueeIfFocused(): void {
+  if (!BrowserWindow.getAllWindows().some((window) => window.isFocused())) return
+
+  startDevelopmentDockIconMarquee()
+}
+
+function startDevelopmentDockIconMarquee(): void {
+  if (developmentDockIconFramePaths.length <= 1) return
+
+  developmentDockIconMarqueeCyclesRemaining = DEVELOPMENT_DOCK_ICON_MARQUEE_CYCLES
+  if (developmentDockIconMarqueeTimer) return
+
+  developmentDockIconFrameIndex = 0
+  developmentDockIconMarqueeTimer = setInterval(
+    advanceDevelopmentDockIconMarquee,
+    DEVELOPMENT_DOCK_ICON_FRAME_INTERVAL_MS,
+  )
+}
+
+function advanceDevelopmentDockIconMarquee(): void {
+  developmentDockIconFrameIndex += 1
+  if (developmentDockIconFrameIndex >= developmentDockIconFramePaths.length) {
+    developmentDockIconMarqueeCyclesRemaining -= 1
+    if (developmentDockIconMarqueeCyclesRemaining <= 0) {
+      parkDevelopmentDockIconOnStaticFrame()
+      return
+    }
+    developmentDockIconFrameIndex = 0
+  }
+
+  const frame = getDecodedDevelopmentDockIconFrame(developmentDockIconFrameIndex)
+  if (frame) app.dock.setIcon(frame)
+}
+
+// Frames decode from disk once, spread across the first cycle's ticks;
+// afterwards the marquee costs one setIcon per tick.
+function getDecodedDevelopmentDockIconFrame(frameIndex: number): NativeImage | null {
+  const cachedFrame = developmentDockIconDecodedFrames[frameIndex]
+  if (cachedFrame) return cachedFrame
+
+  const icon = nativeImage.createFromPath(developmentDockIconFramePaths[frameIndex])
+  if (icon.isEmpty()) return null
+
+  const decodedFrame = icon.resize({
+    width: DEVELOPMENT_DOCK_ICON_FRAME_RENDER_SIZE,
+    height: DEVELOPMENT_DOCK_ICON_FRAME_RENDER_SIZE,
+  })
+  developmentDockIconDecodedFrames[frameIndex] = decodedFrame
+  return decodedFrame
+}
+
+function stopDevelopmentDockIconMarqueeIfInactive(): void {
+  // Blur fires while focus moves between this instance's own windows;
+  // only park once the switch settles outside the app.
+  setTimeout(() => {
+    if (BrowserWindow.getAllWindows().some((window) => window.isFocused())) return
+
+    parkDevelopmentDockIconOnStaticFrame()
+  }, 0)
+}
+
+function parkDevelopmentDockIconOnStaticFrame(): void {
+  stopDevelopmentDockIconMarquee()
+  if (developmentDockIconStaticPath) {
+    setDevelopmentDockIconFrame(developmentDockIconStaticPath)
+  }
+}
+
+function stopDevelopmentDockIconMarquee(): void {
+  if (!developmentDockIconMarqueeTimer) return
+
+  clearInterval(developmentDockIconMarqueeTimer)
+  developmentDockIconMarqueeTimer = null
 }
 
 function setDevelopmentDockIconFrame(iconPath: string): void {

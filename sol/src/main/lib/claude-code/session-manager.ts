@@ -880,12 +880,15 @@ export class ClaudeCodeSessionManager {
         if (!turn.holding || turn.lastHoldNoticeCount !== running) {
           turn.holding = true
           turn.lastHoldNoticeCount = running
+          // display 'status' renders like the "Working…" line: gray text under
+          // the last streamed content, no notice chrome.
           emitCanonicalEvents(turn.sink, [session.normalizer.systemNotice(
             running === 1
               ? 'Waiting for 1 background task to complete…'
               : `Waiting for ${running} background tasks to complete…`,
             { __adapter: 'claude-code', reason: 'background-tasks-pending', running },
             'info',
+            'status',
           )], turn.modelId)
         }
         return

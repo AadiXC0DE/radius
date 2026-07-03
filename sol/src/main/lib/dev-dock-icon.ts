@@ -1,8 +1,12 @@
-import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { execFile, execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 
-import { writeUtf8FileSync } from './encoding/safe-utf8.ts'
+import { writeUtf8File, writeUtf8FileSync } from './encoding/safe-utf8.ts'
+
+const execFileAsync = promisify(execFile)
 
 const BRANCH_NAME_MARKUP_TOKEN = '{{BRANCH_NAME_MARKUP}}'
 const BRANCH_NAME_CLIP_PATH = 'M16 174H373C402.823 174 427 149.823 427 120V50H16V174Z'
@@ -12,7 +16,13 @@ const BRANCH_NAME_FONT_SIZE = 114
 const BRANCH_NAME_START_X = 62
 const BRANCH_NAME_BASELINE_Y = 150
 const TICKER_EDGE_PADDING = 24
-export const DEVELOPMENT_DOCK_ICON_FRAME_INTERVAL_MS = 30
+// Bump to invalidate cached rendered icons when layout constants or the
+// frame-offset math change without a template edit.
+const DOCK_ICON_CACHE_VERSION = '2'
+const FRAME_GENERATION_CONCURRENCY = 4
+export const DEVELOPMENT_DOCK_ICON_FRAME_INTERVAL_MS = 80
+export const DEVELOPMENT_DOCK_ICON_MARQUEE_CYCLES = 2
+export const DEVELOPMENT_DOCK_ICON_FRAME_RENDER_SIZE = 256
 
 type BuildDevelopmentDockIconSvgOptions = {
   frameOffsetX?: number
@@ -38,6 +48,11 @@ export function formatBranchLabel(branchName: string): string {
   return branchName.replace(/^refs\/heads\//, '').trim()
 }
 
+export function doesBranchLabelOverflowDockIcon(branchName: string): boolean {
+  const label = formatBranchLabel(branchName)
+  return estimateBranchNameTextWidth(label) > BRANCH_NAME_CLIP_RIGHT_X - BRANCH_NAME_START_X
+}
+
 export function buildDevelopmentDockIconSvg(
   templateSvg: string,
   branchName: string,
@@ -59,21 +74,41 @@ export function buildDevelopmentDockIconSvg(
   return templateSvg.replace(BRANCH_NAME_MARKUP_TOKEN, branchNameMarkup)
 }
 
+type DockIconRenderTarget = {
+  outputDir: string
+  fileStem: string
+  templateSvg: string
+}
+
+// Rendered icons are cached on disk keyed by branch + template + layout
+// version, so concurrent dev instances on the same branch and relaunches
+// reuse frames instead of re-running sips.
+function resolveDockIconRenderTarget(appPath: string, tempPath: string, branchName: string): DockIconRenderTarget {
+  const templateSvg = readFileSync(join(appPath, 'resources/build/icons/sol-dev-template.svg'), 'utf8')
+  const outputDir = join(tempPath, 'solbrowser-dev-icon')
+  mkdirSync(outputDir, { recursive: true })
+
+  const safeBranchName = branchName.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'branch'
+  const cacheKey = createHash('sha256')
+    .update(`${DOCK_ICON_CACHE_VERSION}\n${branchName}\n${templateSvg}`)
+    .digest('hex')
+    .slice(0, 8)
+
+  return { outputDir, fileStem: `sol-dev-${safeBranchName}-${cacheKey}`, templateSvg }
+}
+
 export function createDevelopmentDockIconPath(appPath: string, tempPath: string): string {
   const baseIconPath = join(appPath, 'resources/build/icons/sol-dev.png')
-  const templateIconPath = join(appPath, 'resources/build/icons/sol-dev-template.svg')
   const branchName = getCurrentGitBranchName(appPath)
   if (!branchName) return baseIconPath
 
   try {
-    const outputDir = join(tempPath, 'solbrowser-dev-icon')
-    mkdirSync(outputDir, { recursive: true })
+    const target = resolveDockIconRenderTarget(appPath, tempPath, branchName)
+    const svgPath = join(target.outputDir, `${target.fileStem}.svg`)
+    const pngPath = join(target.outputDir, `${target.fileStem}.png`)
+    if (existsSync(pngPath)) return pngPath
 
-    const safeBranchName = branchName.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'branch'
-    const svgPath = join(outputDir, `sol-dev-${safeBranchName}.svg`)
-    const pngPath = join(outputDir, `sol-dev-${safeBranchName}.png`)
-    const templateSvg = readFileSync(templateIconPath, 'utf8')
-    const svg = buildDevelopmentDockIconSvg(templateSvg, branchName, {
+    const svg = buildDevelopmentDockIconSvg(target.templateSvg, branchName, {
       includeHoverAnimation: false,
     })
 
@@ -88,38 +123,43 @@ export function createDevelopmentDockIconPath(appPath: string, tempPath: string)
   }
 }
 
-export function createDevelopmentDockIconFramePaths(appPath: string, tempPath: string): string[] {
-  const baseIconPath = join(appPath, 'resources/build/icons/sol-dev.png')
-  const templateIconPath = join(appPath, 'resources/build/icons/sol-dev-template.svg')
+export async function createDevelopmentDockIconFramePathsAsync(appPath: string, tempPath: string): Promise<string[]> {
   const branchName = getCurrentGitBranchName(appPath)
-  if (!branchName) return [baseIconPath]
+  if (!branchName) return []
 
   try {
-    const outputDir = join(tempPath, 'solbrowser-dev-icon')
-    mkdirSync(outputDir, { recursive: true })
-
-    const safeBranchName = branchName.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'branch'
-    const templateSvg = readFileSync(templateIconPath, 'utf8')
-    const frameOffsets = buildDockIconFrameOffsets(estimateBranchNameTextWidth(branchName))
-
-    return frameOffsets.map((frameOffsetX, frameIndex) => {
-      const frameName = frameIndex.toString().padStart(2, '0')
-      const svgPath = join(outputDir, `sol-dev-${safeBranchName}-${frameName}.svg`)
-      const pngPath = join(outputDir, `sol-dev-${safeBranchName}-${frameName}.png`)
-      const svg = buildDevelopmentDockIconSvg(templateSvg, branchName, {
+    const target = resolveDockIconRenderTarget(appPath, tempPath, branchName)
+    const frameOffsets = buildDockIconFrameOffsets(estimateBranchNameTextWidth(formatBranchLabel(branchName)))
+    const frames = frameOffsets.map((frameOffsetX, frameIndex) => {
+      const frameStem = `${target.fileStem}-${frameIndex.toString().padStart(2, '0')}`
+      return {
         frameOffsetX,
-        includeHoverAnimation: false,
-      })
-
-      writeUtf8FileSync(svgPath, svg)
-      execFileSync('sips', ['-s', 'format', 'png', svgPath, '--out', pngPath], {
-        stdio: ['ignore', 'ignore', 'ignore'],
-      })
-
-      return pngPath
+        svgPath: join(target.outputDir, `${frameStem}.svg`),
+        pngPath: join(target.outputDir, `${frameStem}.png`),
+      }
     })
+
+    const missingFrames = frames.filter((frame) => !existsSync(frame.pngPath))
+    let nextMissingFrameIndex = 0
+    const renderNextMissingFrames = async (): Promise<void> => {
+      while (nextMissingFrameIndex < missingFrames.length) {
+        const frame = missingFrames[nextMissingFrameIndex]
+        nextMissingFrameIndex += 1
+        const svg = buildDevelopmentDockIconSvg(target.templateSvg, branchName, {
+          frameOffsetX: frame.frameOffsetX,
+          includeHoverAnimation: false,
+        })
+        await writeUtf8File(frame.svgPath, svg)
+        await execFileAsync('sips', ['-s', 'format', 'png', frame.svgPath, '--out', frame.pngPath])
+      }
+    }
+    await Promise.all(
+      Array.from({ length: Math.min(FRAME_GENERATION_CONCURRENCY, missingFrames.length) }, renderNextMissingFrames),
+    )
+
+    return frames.map((frame) => frame.pngPath)
   } catch {
-    return [baseIconPath]
+    return []
   }
 }
 
@@ -127,7 +167,7 @@ export function buildDockIconFrameOffsets(estimatedTextWidth: number): number[] 
   const rightOffset = getTickerRightOffset()
   const leftOffset = getTickerLeftOffset(estimatedTextWidth)
   const travelDistance = Math.abs(leftOffset) + rightOffset
-  const frameCount = Math.max(96, Math.min(180, Math.ceil(travelDistance / 10)))
+  const frameCount = Math.max(24, Math.min(60, Math.ceil(travelDistance / 32)))
   const leftExitFrameCount = Math.max(2, Math.round(frameCount * Math.abs(leftOffset) / travelDistance))
   const rightEntryFrameCount = Math.max(2, frameCount - leftExitFrameCount)
 

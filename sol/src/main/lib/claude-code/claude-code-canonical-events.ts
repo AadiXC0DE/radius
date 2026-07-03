@@ -635,11 +635,16 @@ export class ClaudeCodeCanonicalEventNormalizer {
     }
   }
 
-  systemNotice(message: string, raw: unknown, level: 'info' | 'warning' = 'warning'): RuntimeAgentCanonicalEventInput {
+  systemNotice(
+    message: string,
+    raw: unknown,
+    level: 'info' | 'warning' = 'warning',
+    display: 'notice' | 'status' = 'notice',
+  ): RuntimeAgentCanonicalEventInput {
     return {
       kind: 'system.notice',
       source: CLAUDE_CODE_EVENT_SOURCE,
-      payload: { level, message, display: 'notice' },
+      payload: { level, message, display },
       raw,
     }
   }

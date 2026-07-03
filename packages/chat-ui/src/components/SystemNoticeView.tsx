@@ -37,9 +37,11 @@ export function SystemNoticeView({ item }: { item: SharedSystemItem }) {
         ? 'text-amber-600 dark:text-amber-400'
         : 'text-neutral-500 dark:text-neutral-400'
 
+  // The tone already conveys the level; a literal "[info]" prefix reads as
+  // debug output next to the polished tool rows.
   return (
     <div className={`text-xs ${tone}`}>
-      [{item.level}] {item.message}
+      {item.message}
     </div>
   )
 }

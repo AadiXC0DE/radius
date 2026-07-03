@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 
 import type { AgentEvent } from '@inspector/chat-core'
@@ -269,7 +270,18 @@ class SolAgentHostManager {
   }
 
   private getHostEntryPath(): string {
-    return path.join(__dirname, 'agent-host.js')
+    // The host entry is emitted next to the main bundle (`out/main`). When this
+    // module is code-split, `__dirname` is `out/main/chunks`, so probe the
+    // parent directory too — otherwise the Pi host crash-loops on
+    // MODULE_NOT_FOUND.
+    const candidates = [
+      path.join(__dirname, 'agent-host.js'),
+      path.join(__dirname, '..', 'agent-host.js'),
+    ]
+    for (const candidate of candidates) {
+      if (existsSync(candidate)) return candidate
+    }
+    return candidates[0]
   }
 
   private send(message: SolAgentHostClientMessage): void {
