@@ -237,7 +237,7 @@ const PLAN_PROMPT_TRIGGER_PATTERN = /\bplan\b/i;
 function attachmentCountsForSubmit(item) {
     return item.countsForSubmit !== false;
 }
-export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, actions, shellClassName, editor, shortcuts, }) {
+export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
     const containerRef = React.useRef(null);
     const editorRef = React.useRef(null);
     const providerFeature = providers || undefined;
@@ -597,6 +597,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     const queuedMessagesPanel = hasQueuedMessages ? <QueuedMessagesPanel queueFeature={queueFeature}/> : null;
     const showGeneratingIndicator = !hasQueuedMessages && !reviewFeature?.visible && isStreaming;
     const hasComposerOverlay = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator);
+    const showFocusHint = Boolean(focusHint && !isEditorFocused && !value.trim() && !hasAttachments);
     const containerClasses = minimal
         ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
         : 'rounded-2xl border border-[var(--chat-input-border)] bg-[var(--chat-input-bg)] px-3 pt-1 pb-2 shadow-[var(--chat-input-shadow)] transition-all duration-150';
@@ -669,7 +670,11 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
             })}
               </div>) : null}
 
-            <TipTapEditor value={value} onChange={onChange} onContentChange={editor?.onContentChange} onLongTextPaste={editor?.onLongTextPaste} placeholder={placeholder} disabled={disabled} onKeyDown={handleEditorKeyDown} editorRef={editorRef} workspacePath={editor?.workspacePath} onEditorReady={(nextEditor) => {
+            <div className={cn('relative', showFocusHint && '[&_.chat-input-scroll]:pr-24')}>
+              {showFocusHint ? (<div aria-hidden="true" className="pointer-events-none absolute right-1 top-2.5 z-10 select-none whitespace-nowrap text-[11px] leading-4 text-[var(--chat-input-placeholder)]">
+                  {focusHint}
+                </div>) : null}
+              <TipTapEditor value={value} onChange={onChange} onContentChange={editor?.onContentChange} onLongTextPaste={editor?.onLongTextPaste} placeholder={placeholder} disabled={disabled} onKeyDown={handleEditorKeyDown} editorRef={editorRef} workspacePath={editor?.workspacePath} onEditorReady={(nextEditor) => {
             editorRef.current = nextEditor;
             editor?.onEditorReady?.(editorRef);
         }} htmlValue={editor?.htmlValue} onFocus={() => {
@@ -679,6 +684,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
             setIsEditorFocused(false);
             editor?.onBlur?.();
         }} readOnlyMaxHeight={editor?.readOnlyMaxHeight} extensions={editor?.extensions}/>
+            </div>
           </div>
 
           <div className={`overflow-visible transition-all duration-120 ease-in-out ${minimal && !value && !hasAttachments ? 'mt-0 max-h-0 opacity-0' : 'mt-1.5 max-h-10 opacity-100'}`}>
