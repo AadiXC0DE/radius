@@ -12,6 +12,7 @@ import type {
   BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
 import {
+  ensureKeybindingsSubscription,
   findWebsiteShortcutEntry,
   WEBSITE_KEYBINDING_EVENT,
   type WebsiteKeybindingEventDetail,
@@ -53,6 +54,8 @@ interface ShortcutRegistry {
 }
 
 const ShortcutRegistryContext = createContext<ShortcutRegistry | null>(null)
+const SOL_FIRST_WEBSITE_FALLBACK_DELAY_MS = 50
+const RECENT_MAIN_SHORTCUT_DEDUP_MS = 250
 
 interface BrowserShortcutsProviderProps {
   /**
@@ -71,11 +74,16 @@ export function BrowserShortcutsProvider({
   const declarativeRef = useRef<HandlersMap>(handlers ?? {})
   declarativeRef.current = handlers ?? {}
   const imperativeRef = useRef<HandlersMap>({})
+  const recentMainShortcutAtRef = useRef<Partial<Record<BrowserShortcutId, number>>>({})
 
   const registry = useMemo<ShortcutRegistry>(
     () => ({ declarative: declarativeRef, imperative: imperativeRef }),
     [],
   )
+
+  useEffect(() => {
+    ensureKeybindingsSubscription()
+  }, [])
 
   useEffect(() => {
     const unsubscribe = window.browserShell.onBrowserShortcut((event) => {
@@ -105,6 +113,7 @@ export function BrowserShortcutsProvider({
         if (shouldLogShortcutDebug(event.id)) {
           logShortcutDebug('provider.shortcut.invoke', { id: event.id })
         }
+        recentMainShortcutAtRef.current[event.id] = window.performance.now()
         handler()
         if (shouldLogShortcutDebug(event.id)) {
           logShortcutDebug('provider.shortcut.done', { id: event.id })
@@ -143,6 +152,46 @@ export function BrowserShortcutsProvider({
         imperativeRef.current[entry.id] ?? declarativeRef.current[entry.id]
       if (!action) return
 
+      const invokeWebsiteAction = (stage: string) => {
+        try {
+          if (shouldLogShortcutDebug(entry.id)) {
+            logShortcutDebug(stage, { id: entry.id, accelerator: detail.accelerator })
+          }
+          action()
+        } catch (error) {
+          if (shouldLogShortcutDebug(entry.id)) {
+            logShortcutDebug('provider.website-keybinding.error', {
+              id: entry.id,
+              accelerator: detail.accelerator,
+              error: error instanceof Error ? error.message : String(error),
+            })
+          }
+          console.error(
+            `[browser-shortcuts] website keybinding handler for "${entry.id}" threw`,
+            error,
+          )
+        }
+      }
+
+      if (entry.conflictPolicy === 'sol-first') {
+        window.setTimeout(() => {
+          const recentAt = recentMainShortcutAtRef.current[entry.id] ?? -Infinity
+          const elapsedMs = window.performance.now() - recentAt
+          if (elapsedMs >= 0 && elapsedMs < RECENT_MAIN_SHORTCUT_DEDUP_MS) {
+            if (shouldLogShortcutDebug(entry.id)) {
+              logShortcutDebug('provider.website-keybinding.skip-recent-main', {
+                id: entry.id,
+                accelerator: detail.accelerator,
+                elapsedMs: Math.round(elapsedMs),
+              })
+            }
+            return
+          }
+          invokeWebsiteAction('provider.website-keybinding.sol-first-fallback')
+        }, SOL_FIRST_WEBSITE_FALLBACK_DELAY_MS)
+        return
+      }
+
       if (detail.defaultPrevented && entry.conflictPolicy === 'website-first') {
         return
       }
@@ -158,14 +207,7 @@ export function BrowserShortcutsProvider({
         if (!shouldUseSol) return
       }
 
-      try {
-        action()
-      } catch (error) {
-        console.error(
-          `[browser-shortcuts] website-first handler for "${entry.id}" threw`,
-          error,
-        )
-      }
+      invokeWebsiteAction('provider.website-keybinding.invoke')
     }
     window.addEventListener(WEBSITE_KEYBINDING_EVENT, handler)
     return () => {

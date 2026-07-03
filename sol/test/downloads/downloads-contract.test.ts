@@ -203,6 +203,29 @@ test('electron fork exposes rich download snapshot and event plumbing', (t) => {
   assert.match(delegateSource, /payload\.Set\("downloadGuid"/)
 })
 
+test('electron native Save Image As downloads regular image URLs', (t) => {
+  const contextMenuPath = resolve(repoRoot, '../electron-dev/src/electron/shell/browser/ui/content_view_context_menu_mac.mm')
+  if (!existsSync(contextMenuPath)) {
+    t.skip('Electron fork source checkout is not present.')
+    return
+  }
+
+  const contextMenuSource = readFileSync(contextMenuPath, 'utf8')
+  assert.match(contextMenuSource, /#include "third_party\/blink\/public\/common\/loader\/network_utils\.h"/)
+  assert.match(
+    contextMenuSource,
+    /void SaveImageAs\(content::WebContents\* web_contents,[\s\S]*?params\.src_url\.is_empty\(\)[\s\S]*?render_frame_host->SaveImageAt\(params\.x, params\.y\);[\s\S]*?blink::network_utils::ImageAcceptHeader\(\)[\s\S]*?web_contents->SaveFrameWithHeaders\([\s\S]*?params\.src_url,[\s\S]*?params\.suggested_filename,[\s\S]*?render_frame_host, \/\*is_subresource=\*\/true\);[\s\S]*?\}/,
+  )
+  assert.match(
+    contextMenuSource,
+    /case kSaveImageAs:[\s\S]*?SaveImageAs\(web_contents_, render_frame_host_, params_\);[\s\S]*?break;/,
+  )
+  assert.doesNotMatch(
+    contextMenuSource,
+    /case kSaveImageAs:[\s\S]{0,160}?SaveImageAt\(params_\.x, params_\.y\)/,
+  )
+})
+
 test('electron Chrome downloads WebUI retains terminal rows after native item eviction', (t) => {
   const webuiCcPath = resolve(repoRoot, '../electron-dev/src/electron/shell/browser/ui/webui/electron_downloads_ui.cc')
   const webuiHeaderPath = resolve(repoRoot, '../electron-dev/src/electron/shell/browser/ui/webui/electron_downloads_ui.h')

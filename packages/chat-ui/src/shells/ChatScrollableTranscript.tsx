@@ -1347,6 +1347,7 @@ const WorkedActivityDisclosure: React.FC<{
     }
 
     setOpen(false)
+    return undefined
   }, [hasError, isActive])
 
   React.useEffect(() => {

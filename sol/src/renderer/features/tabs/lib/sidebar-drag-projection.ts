@@ -69,7 +69,7 @@ export function createSidebarPendingDropProjection(input: {
       sourceGroupPlaceholderSide: input.pendingGroupDrop.sourceGroupPlaceholderSide,
       tabId: input.pendingGroupDrop.tabId,
       tabIds: input.pendingGroupDrop.tabIds ?? [input.pendingGroupDrop.tabId],
-      targetRect: input.pendingGroupDrop.targetRect,
+      targetRect: input.pendingGroupDrop.targetRect ?? null,
     }) ?? input.pendingGroupDrop
   return createSidebarPlacementProjection({ pendingGroupDrop, placement })
 }

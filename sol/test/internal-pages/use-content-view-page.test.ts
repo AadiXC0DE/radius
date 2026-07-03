@@ -18,6 +18,19 @@ const repoRoot = resolve(import.meta.dirname, '../..')
 
 type ProbeState = ReturnType<typeof useContentViewPage<typeof CHAT_PAGE>>
 
+function setTestWindow(windowValue: unknown): void {
+  ;(globalThis as { window?: unknown }).window = windowValue
+}
+
+function setTestDocument(documentValue: unknown): void {
+  ;(globalThis as { document?: unknown }).document = documentValue
+}
+
+function readLatestProbeState(latest: ProbeState | null): ProbeState {
+  assert.ok(latest)
+  return latest
+}
+
 function createBridge() {
   const posted: Array<{ channel: string; payload: unknown }> = []
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
@@ -88,8 +101,8 @@ test('useContentViewPage adopts a bridge injected after first render', async () 
   const previousDocument = globalThis.document
   const previousActEnvironment = (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT
 
-  ;(globalThis as typeof globalThis & { window: unknown }).window = dom.window
-  ;(globalThis as typeof globalThis & { document: unknown }).document = dom.window.document
+  setTestWindow(dom.window)
+  setTestDocument(dom.window.document)
   ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
   try {
@@ -107,8 +120,8 @@ test('useContentViewPage adopts a bridge injected after first render', async () 
       root.render(React.createElement(Probe))
     })
 
-    assert.equal(latest?.bridge, null)
-    latest?.post('chat:attach-project', { requestId: 'before-bridge' })
+    assert.equal(readLatestProbeState(latest).bridge, null)
+    readLatestProbeState(latest).post('chat:attach-project', { requestId: 'before-bridge' })
 
     const { bridge, posted } = createBridge()
     dom.window.contentViewPage = bridge
@@ -116,10 +129,10 @@ test('useContentViewPage adopts a bridge injected after first render', async () 
       dom.window.dispatchEvent(new dom.window.CustomEvent(CONTENT_VIEW_PAGE_READY_EVENT))
     })
 
-    assert.equal(latest?.bridge, bridge)
-    assert.equal(latest?.info?.url, 'sol://chat/')
+    assert.equal(readLatestProbeState(latest).bridge, bridge)
+    assert.equal(readLatestProbeState(latest).info?.url, 'sol://chat/')
 
-    latest?.post('chat:attach-project', { requestId: 'after-bridge' })
+    readLatestProbeState(latest).post('chat:attach-project', { requestId: 'after-bridge' })
     assert.deepEqual(posted, [
       {
         channel: 'chat:attach-project',
@@ -132,14 +145,14 @@ test('useContentViewPage adopts a bridge injected after first render', async () 
     })
   } finally {
     if (previousWindow === undefined) {
-      delete (globalThis as typeof globalThis & { window?: unknown }).window
+      delete (globalThis as { window?: unknown }).window
     } else {
-      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
+      setTestWindow(previousWindow)
     }
     if (previousDocument === undefined) {
-      delete (globalThis as typeof globalThis & { document?: unknown }).document
+      delete (globalThis as { document?: unknown }).document
     } else {
-      ;(globalThis as typeof globalThis & { document?: unknown }).document = previousDocument
+      setTestDocument(previousDocument)
     }
     if (previousActEnvironment === undefined) {
       delete (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: unknown }).IS_REACT_ACT_ENVIRONMENT

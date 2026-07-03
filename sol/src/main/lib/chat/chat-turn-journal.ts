@@ -648,6 +648,7 @@ export class SqliteChatTurnJournal implements ChatTurnJournal {
           requestId: record.request_id,
           status: record.status,
           model: record.model,
+          activeTurnIndex: record.active_turn_index ?? 0,
           createdAt: record.created_at,
           completedAt: record.completed_at ?? undefined,
           error: record.error ?? undefined,

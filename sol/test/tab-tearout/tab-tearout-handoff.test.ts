@@ -6,6 +6,8 @@ import test from 'node:test'
 import { adoptPendingTearOutTab } from '../../src/renderer/features/tabs/lib/tab-tearout-handoff.ts'
 import { TabManager } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
 
+type ManagedWebContents = ReturnType<TabManager['open']>
+
 class FakeWebContents extends EventTarget {
   readonly id: number
   readonly url: string
@@ -82,14 +84,22 @@ function pendingFor(wc: FakeWebContents, insertionIndex?: number) {
   }
 }
 
+function asFakeWebContents(wc: ManagedWebContents): FakeWebContents {
+  return wc as unknown as FakeWebContents
+}
+
+function asManagedWebContents(wc: FakeWebContents): ManagedWebContents {
+  return wc as unknown as ManagedWebContents
+}
+
 test('single-tab tear-out adopts the same live WebContents handle without destroying it', () => {
   const restoreWindow = installFakeWebContentsNamespace()
   try {
     const source = new TabManager({ defaultUrl: 'about:blank' })
     const target = new TabManager({ defaultUrl: 'about:blank' })
-    const sourceTab = source.open('https://source.example/') as FakeWebContents
+    const sourceTab = asFakeWebContents(source.open('https://source.example/'))
 
-    const detached = source.removeWithoutDestroy(sourceTab)
+    const detached = source.removeWithoutDestroy(asManagedWebContents(sourceTab))
     assert.equal(detached, sourceTab)
     assert.equal(source.size(), 0)
     assert.equal(sourceTab.isDestroyed, false)
@@ -116,11 +126,11 @@ test('new-window tear-out replaces any pre-existing target tabs with the pulled 
   try {
     const source = new TabManager({ defaultUrl: 'about:blank' })
     const target = new TabManager({ defaultUrl: 'about:blank' })
-    const staleA = target.open('https://stale-a.example/') as FakeWebContents
-    const staleB = target.open('https://stale-b.example/') as FakeWebContents
-    const sourceTab = source.open('https://source.example/') as FakeWebContents
+    const staleA = asFakeWebContents(target.open('https://stale-a.example/'))
+    const staleB = asFakeWebContents(target.open('https://stale-b.example/'))
+    const sourceTab = asFakeWebContents(source.open('https://source.example/'))
 
-    source.removeWithoutDestroy(sourceTab)
+    source.removeWithoutDestroy(asManagedWebContents(sourceTab))
     const adoption = adoptPendingTearOutTab({
       activeTabId: staleA.id,
       lookupWebContentsById: (id) => window.webContents?.fromId?.(id) ?? null,
@@ -144,11 +154,11 @@ test('cross-window tear-out inserts the adopted handle at the target index witho
   try {
     const source = new TabManager({ defaultUrl: 'about:blank' })
     const target = new TabManager({ defaultUrl: 'about:blank' })
-    const first = target.open('https://target-a.example/') as FakeWebContents
-    const second = target.open('https://target-b.example/') as FakeWebContents
-    const sourceTab = source.open('https://source.example/') as FakeWebContents
+    const first = asFakeWebContents(target.open('https://target-a.example/'))
+    const second = asFakeWebContents(target.open('https://target-b.example/'))
+    const sourceTab = asFakeWebContents(source.open('https://source.example/'))
 
-    source.removeWithoutDestroy(sourceTab)
+    source.removeWithoutDestroy(asManagedWebContents(sourceTab))
     const adoption = adoptPendingTearOutTab({
       activeTabId: first.id,
       lookupWebContentsById: (id) => window.webContents?.fromId?.(id) ?? null,

@@ -180,7 +180,7 @@ test('run() falls back to generic extractor when fetcher returns benign ok:false
     conversionStrategy: 'turndown',
     linkStyle: 'none',
     durationMs: 5,
-  })) as ExtractorContext['acquire']
+  })) as unknown as ExtractorContext['acquire']
 
   const out = await extractor.run(ctx)
 

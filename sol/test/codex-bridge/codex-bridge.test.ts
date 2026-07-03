@@ -335,6 +335,8 @@ test('codex bridge is exposed through the runtime managed extension envelope', a
       authLabel: 'ChatGPT',
     }),
     saveApiKey: async () => {},
+    runLogin: async () => {},
+    openConfig: async () => {},
   })
 
   await extension.turn.start({
@@ -440,10 +442,12 @@ test('codex runtime extension owns settings status, actions, and API key submit 
   })
   assert.deepEqual(savedApiKeys, ['sk-test-codex-key'])
   await assert.rejects(
-    () => settings.submit!({
-      setupLaneId: 'codex-cli',
-      values: { apiKey: 'sk-test-codex-key' },
-    }),
+    async () => {
+      await settings.submit!({
+        setupLaneId: 'codex-cli',
+        values: { apiKey: 'sk-test-codex-key' },
+      })
+    },
     /Codex only supports API key submission from the API key setup lane\./,
   )
   await settings.execute!({ actionId: 'codex.login', setupLaneId: 'codex-cli' })
@@ -494,6 +498,8 @@ test('codex API key settings status prefers native auth file state for immediate
       }
     },
     saveApiKey: async () => {},
+    runLogin: async () => {},
+    openConfig: async () => {},
   })
 
   assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'codex-api-key' }), {
@@ -710,9 +716,11 @@ test('codex app-server notifications normalize directly to canonical Sol events'
     method: 'item/agentMessage/delta',
     params: { itemId: 'message-1', delta: 'Done' },
   })
-  assert.equal(assistantEvents[0]?.kind, 'message.delta')
-  assert.equal(assistantEvents[0]?.source, 'codex-bridge')
-  assert.equal(assistantEvents[0]?.payload.text, 'Done')
+  const assistantEvent = assistantEvents[0]
+  assert.ok(assistantEvent)
+  assert.equal(assistantEvent.kind, 'message.delta')
+  assert.equal(assistantEvent.source, 'codex-bridge')
+  assert.equal((assistantEvent.payload as { text?: string } | undefined)?.text, 'Done')
 
   const commandEvents = normalizer.normalize({
     method: 'item/completed',
@@ -726,11 +734,14 @@ test('codex app-server notifications normalize directly to canonical Sol events'
       },
     },
   })
-  assert.equal(commandEvents[0]?.kind, 'tool.completed')
-  assert.equal(commandEvents[0]?.source, 'codex-bridge')
-  assert.equal(commandEvents[0]?.payload.toolId, 'cmd-1')
-  assert.equal((commandEvents[0]?.payload.tool as { kind?: string } | undefined)?.kind, 'grep')
-  assert.equal((commandEvents[0]?.payload.tool as { protocol?: string } | undefined)?.protocol, 'bash')
+  const commandEvent = commandEvents[0]
+  assert.ok(commandEvent)
+  assert.equal(commandEvent.kind, 'tool.completed')
+  assert.equal(commandEvent.source, 'codex-bridge')
+  const commandPayload = commandEvent.payload as { toolId?: string; tool?: unknown } | undefined
+  assert.equal(commandPayload?.toolId, 'cmd-1')
+  assert.equal((commandPayload?.tool as { kind?: string } | undefined)?.kind, 'grep')
+  assert.equal((commandPayload?.tool as { protocol?: string } | undefined)?.protocol, 'bash')
 
   const fileEvents = normalizer.normalize({
     method: 'item/completed',
@@ -744,8 +755,11 @@ test('codex app-server notifications normalize directly to canonical Sol events'
     },
   })
   assert.deepEqual(fileEvents.map((event) => event.kind), ['tool.completed', 'file.patch.updated'])
-  assert.equal(fileEvents[1]?.payload.toolId, 'file-1')
-  assert.equal((fileEvents[1]?.payload.file as { path?: string } | undefined)?.path, 'src/app.ts')
+  const filePatchEvent = fileEvents[1]
+  assert.ok(filePatchEvent)
+  const filePatchPayload = filePatchEvent.payload as { toolId?: string; file?: unknown } | undefined
+  assert.equal(filePatchPayload?.toolId, 'file-1')
+  assert.equal((filePatchPayload?.file as { path?: string } | undefined)?.path, 'src/app.ts')
 
   const webEvents = normalizer.normalize({
     method: 'item/completed',
@@ -758,8 +772,11 @@ test('codex app-server notifications normalize directly to canonical Sol events'
       },
     },
   })
-  assert.equal(webEvents[0]?.kind, 'tool.completed')
-  assert.equal((webEvents[0]?.payload.tool as { protocol?: string } | undefined)?.protocol, 'web')
+  const webEvent = webEvents[0]
+  assert.ok(webEvent)
+  assert.equal(webEvent.kind, 'tool.completed')
+  const webPayload = webEvent.payload as { tool?: unknown } | undefined
+  assert.equal((webPayload?.tool as { protocol?: string } | undefined)?.protocol, 'web')
 })
 
 test('codex bridge runner emits canonical Sol events without the legacy Codex adapter', async () => {

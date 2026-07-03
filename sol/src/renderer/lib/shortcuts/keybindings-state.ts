@@ -81,8 +81,8 @@ export function findWebsiteShortcutEntry(
   const normalized = normalizeAcceleratorForCompare(accelerator)
   if (!normalized) return null
   return snapshot?.commands.find((command) =>
-    command.conflictPolicy !== 'sol-first' &&
-    command.normalizedAccelerator === normalized
+    command.normalizedAccelerator === normalized ||
+    command.normalizedAlternateAccelerators.includes(normalized)
   ) ?? null
 }
 

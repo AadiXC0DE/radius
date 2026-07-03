@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {
   SourcesController,
 } from '../../../src/main/lib/content-fetch/sources-controller.ts'
-import type { ResolvedAttachmentContent } from '../../../../../packages/contracts/src/index.ts'
+import type { ResolvedAttachmentContent } from '@inspector/contracts'
 
 const att = (
   hash: string,

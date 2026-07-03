@@ -48,9 +48,13 @@ function fakeAnimation(finished: Promise<void> = new Promise<void>(() => {})) {
   }
 }
 
+function asAnimation(animation: ReturnType<typeof fakeAnimation>): Animation {
+  return animation as unknown as Animation
+}
+
 test('horizontal motion adapter applies generated keyframes and tracks cancellation', () => {
   const animation = fakeAnimation()
-  const { calls, element, style } = fakeMotionElement(() => animation as Animation)
+  const { calls, element, style } = fakeMotionElement(() => asAnimation(animation))
   const activeAnimations = new Map<string, HorizontalActiveMotion>()
 
   applyHorizontalMotionCommands([
@@ -101,7 +105,7 @@ test('horizontal motion adapter applies generated keyframes and tracks cancellat
 
 test('horizontal group surface adapter applies anchored width keyframes without scaling radius', () => {
   const animation = fakeAnimation()
-  const { calls, element, style } = fakeMotionElement(() => animation as Animation)
+  const { calls, element, style } = fakeMotionElement(() => asAnimation(animation))
   const activeAnimations = new Map<string, HorizontalActiveMotion>()
 
   applyHorizontalGroupSurfaceMotionCommands([
@@ -141,8 +145,8 @@ test('horizontal motion adapter ignores stale finished callbacks after handoff',
   const firstFinished = deferred()
   const firstAnimation = fakeAnimation(firstFinished.promise)
   const secondAnimation = fakeAnimation()
-  const first = fakeMotionElement(() => firstAnimation as Animation)
-  const second = fakeMotionElement(() => secondAnimation as Animation)
+  const first = fakeMotionElement(() => asAnimation(firstAnimation))
+  const second = fakeMotionElement(() => asAnimation(secondAnimation))
   const activeAnimations = new Map<string, HorizontalActiveMotion>()
 
   applyHorizontalMotionCommands([

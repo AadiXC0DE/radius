@@ -429,7 +429,7 @@ export async function invokeSolCoreBrowserShellPath(
     return null
   }
   if (debugLogMethodPaths.has(path)) {
-    return await browserShell.debugLog(toRecord(args[0]))
+    return await browserShell.debugLog(toRecord(args[0]) as Parameters<typeof browserShell.debugLog>[0])
   }
   if (projectGitMethodPaths.has(path)) {
     const method = path.slice('projectGit.'.length) as keyof typeof browserShell.projectGit

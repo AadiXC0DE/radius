@@ -45,15 +45,17 @@ function requireStringArray(value: unknown, label: string): string[] {
   const entries = value as unknown[]
   for (const entry of entries) {
     assert.equal(typeof entry, 'string', `${label} entries must be strings`)
-    assert.notEqual(entry.trim(), '', `${label} entries must not be empty`)
+    const stringEntry = entry as string
+    assert.notEqual(stringEntry.trim(), '', `${label} entries must not be empty`)
   }
   return entries as string[]
 }
 
 function requireString(value: unknown, label: string): string {
   assert.equal(typeof value, 'string', `${label} must be a string`)
-  assert.notEqual(value.trim(), '', `${label} must not be empty`)
-  return value
+  const stringValue = value as string
+  assert.notEqual(stringValue.trim(), '', `${label} must not be empty`)
+  return stringValue
 }
 
 function assertNoDuplicateStrings(values: readonly string[], label: string): void {

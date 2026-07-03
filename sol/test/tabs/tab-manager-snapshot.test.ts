@@ -43,6 +43,16 @@ class FakeWebContents extends EventTarget {
     return true
   }
 
+  loadURL(): void {}
+
+  reload(): void {}
+
+  stop(): void {}
+
+  goBack(): void {}
+
+  goForward(): void {}
+
   destroy(): void {
     this.isDestroyed = true
   }
@@ -221,7 +231,7 @@ test('TabManager caches internal page URLs in user-facing form', () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
     const manager = new TabManager({ defaultUrl: 'sol://newtab' })
-    const tab = manager.open('chrome://settings/security')
+    const tab = manager.open('chrome://settings/security') as unknown as FakeWebContents
 
     assert.equal(manager.observedState(tab)?.url, 'sol://settings/security')
 

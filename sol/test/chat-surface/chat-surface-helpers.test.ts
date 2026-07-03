@@ -20,6 +20,7 @@ import {
   getLastUserText,
   getPropagatedProviderErrorMessage,
   shouldOfferCompletedPlanReply,
+  type UserMessageEntry,
 } from '../../src/renderer/features/chat/components/chat-surface.helpers.ts'
 
 test('buildUserMessageEntries skips non-user messages and keeps text from text parts', () => {
@@ -802,7 +803,7 @@ test('filterReplacedAgentRuns keeps the resting failed run when not streaming', 
 })
 
 test('findErrorRetryUserMessageEntry retries the root message for a steered failed turn', () => {
-  const entries = [
+  const entries: UserMessageEntry[] = [
     { key: 'u1', messageIndex: 0, turnIndex: 0, text: 'first', contentAsHTML: false, imageAttachments: [] },
     { key: 'u2', messageIndex: 1, turnIndex: 1, text: 'start failed turn', contentAsHTML: false, imageAttachments: [] },
     { key: 's1', messageIndex: 2, turnIndex: 1, text: 'mid-turn steer', contentAsHTML: false, delivery: 'steer', imageAttachments: [] },

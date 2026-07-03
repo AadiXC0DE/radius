@@ -57,15 +57,17 @@ async function readFileWithGitAlternates(
 async function readdirWithGitAlternates(
   filepath: Parameters<typeof fsp.readdir>[0],
   options?: Parameters<typeof fsp.readdir>[1],
-): Promise<Awaited<ReturnType<typeof fsp.readdir>>> {
-  const entries = await fsp.readdir(filepath, options)
+): Promise<unknown[]> {
+  if (options !== undefined) return await fsp.readdir(filepath, options)
+
+  const entries = await fsp.readdir(filepath)
   const objectDir = parseGitObjectPackDir(filepath)
-  if (!objectDir || options) return entries
+  if (!objectDir) return entries
 
   const alternates = await getAlternateObjectDirs(objectDir)
   if (alternates.length === 0) return entries
 
-  const names = new Set(entries as string[])
+  const names = new Set(entries)
   for (const alternateObjectDir of alternates) {
     try {
       const alternateEntries = await fsp.readdir(join(alternateObjectDir, 'pack'))
@@ -74,7 +76,7 @@ async function readdirWithGitAlternates(
       // Broken alternates should not make the primary object store unreadable.
     }
   }
-  return Array.from(names) as Awaited<ReturnType<typeof fsp.readdir>>
+  return Array.from(names)
 }
 
 async function statWithGitAlternates(

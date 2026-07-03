@@ -250,7 +250,7 @@ export function migrateChatProjectsState(
 }
 
 function isProjectAttachedNewtabUrl(rawUrl: string | undefined | null): boolean {
-  if (!isNewtabUrl(rawUrl)) return false
+  if (!rawUrl || !isNewtabUrl(rawUrl)) return false
   try {
     return new URL(rawUrl).searchParams.get('projectAttached') === '1'
   } catch {

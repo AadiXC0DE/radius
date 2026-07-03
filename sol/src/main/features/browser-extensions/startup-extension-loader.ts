@@ -1,9 +1,9 @@
-import { existsSync, statSync } from 'fs'
 import { session, type Session } from 'electron'
 
 import type { BrowserShellProfileRecord } from '@shared/profiles/contracts'
 import { profileAllowsExtensionAccess } from '@shared/profiles/extension-access'
 
+import { extensionPathLoadError } from './extension-load-preflight'
 import { resolveStartupExtensionPaths } from './startup-extension-paths'
 
 type ExtensionLoadApi = {
@@ -30,16 +30,6 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function canLoadExtensionPath(extensionPath: string): string | null {
-  try {
-    if (!existsSync(extensionPath)) return 'path does not exist'
-    if (!statSync(extensionPath).isDirectory()) return 'path is not a directory'
-    return null
-  } catch (error) {
-    return errorMessage(error)
-  }
-}
-
 export async function loadStartupExtensionsForProfiles(
   profiles: BrowserShellProfileRecord[],
 ): Promise<StartupExtensionLoadResult[]> {
@@ -54,7 +44,7 @@ export async function loadStartupExtensionsForProfiles(
     const extensions = browserSession.extensions
 
     for (const extensionPath of extensionPaths) {
-      const pathError = canLoadExtensionPath(extensionPath)
+      const pathError = extensionPathLoadError(extensionPath)
       if (pathError) {
         results.push({
           profileId: profile.id,

@@ -240,11 +240,13 @@ export async function readUserCodexApiKeyAuthState(
   const provider = await readUserCodexApiKeyProviderConfig(env)
   const authPath = getUserCodexAuthPath(env)
   const auth = await readCodexAuthRecord(authPath)
+  const providerApiKey = auth[provider.apiKeyEnvVar]
+  const openAiApiKey = auth.OPENAI_API_KEY
   const authMode = typeof auth.auth_mode === 'string' ? auth.auth_mode : null
-  const hasApiKey = typeof auth[provider.apiKeyEnvVar] === 'string'
-    && auth[provider.apiKeyEnvVar].trim().length > 0
-  const hasOpenAiApiKey = typeof auth.OPENAI_API_KEY === 'string'
-    && auth.OPENAI_API_KEY.trim().length > 0
+  const hasApiKey = typeof providerApiKey === 'string'
+    && providerApiKey.trim().length > 0
+  const hasOpenAiApiKey = typeof openAiApiKey === 'string'
+    && openAiApiKey.trim().length > 0
   return {
     authPath,
     configPath: provider.configPath,
@@ -270,6 +272,9 @@ export async function saveUserCodexApiKey(
   const authPath = await ensureUserCodexAuthFile(env)
   const auth = await readCodexAuthRecord(authPath)
   const provider = await readUserCodexApiKeyProviderConfig(env)
+  const providerApiKey = auth[provider.apiKeyEnvVar]
+  const openAiApiKey = auth[CODEX_OPENAI_API_KEY_ENV_VAR]
+  const azureOpenAiApiKey = auth[CODEX_AZURE_API_KEY_ENV_VAR]
   console.info('[codex:user-config] save API key auth file start', {
     authPath,
     codexHome: getUserCodexHome(env),
@@ -278,12 +283,12 @@ export async function saveUserCodexApiKey(
     apiKeyEnvVar: provider.apiKeyEnvVar,
     previousAuthMode: typeof auth.auth_mode === 'string' ? auth.auth_mode : null,
     hadTokens: Boolean(auth.tokens),
-    hadProviderApiKey: typeof auth[provider.apiKeyEnvVar] === 'string'
-      && auth[provider.apiKeyEnvVar].length > 0,
-    hadOpenAiApiKey: typeof auth[CODEX_OPENAI_API_KEY_ENV_VAR] === 'string'
-      && auth[CODEX_OPENAI_API_KEY_ENV_VAR].length > 0,
-    hadAzureOpenAiApiKey: typeof auth[CODEX_AZURE_API_KEY_ENV_VAR] === 'string'
-      && auth[CODEX_AZURE_API_KEY_ENV_VAR].length > 0,
+    hadProviderApiKey: typeof providerApiKey === 'string'
+      && providerApiKey.length > 0,
+    hadOpenAiApiKey: typeof openAiApiKey === 'string'
+      && openAiApiKey.length > 0,
+    hadAzureOpenAiApiKey: typeof azureOpenAiApiKey === 'string'
+      && azureOpenAiApiKey.length > 0,
     apiKeyLength: trimmedApiKey.length,
   })
   await writeFile(authPath, `${JSON.stringify(codexApiKeyAuthRecord(auth, trimmedApiKey, provider.apiKeyEnvVar), null, 2)}\n`, {

@@ -349,7 +349,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
     }
     switch (evt.type) {
       case 'stream_event':
-        return this.normalizeStreamEvent(message as unknown as ClaudeStreamEventMessage, raw)
+        return this.normalizeStreamEvent(message as ClaudeStreamEventMessage, raw)
       case 'assistant':
         return this.normalizeAssistant(evt, raw)
       case 'user':
