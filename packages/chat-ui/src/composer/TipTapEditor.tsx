@@ -47,9 +47,54 @@ const READ_ONLY_MAX_HEIGHT_PX = 60
 // Sub-line slop (paragraph margins, padding) shouldn't surface a show-more toggle
 // that reveals nothing, so only treat content as overflowing past this margin.
 const READ_ONLY_OVERFLOW_TOLERANCE_PX = 8
+const PASTED_LINK_PATTERN = /\b(?:https?:\/\/|www\.)[^\s<>"']+/gi
+const TRAILING_LINK_PUNCTUATION_PATTERN = /[),.;:!?]+$/
+
+type PastedLinkRange = {
+  from: number
+  to: number
+  href: string
+}
+
+function normalizePastedLinkHref(value: string): string | null {
+  const href = /^www\./i.test(value) ? `https://${value}` : value
+
+  try {
+    const parsed = new URL(href)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null
+  } catch {
+    return null
+  }
+}
+
+function trimPastedLinkText(value: string): string {
+  return value.replace(TRAILING_LINK_PUNCTUATION_PATTERN, '')
+}
+
+function findPastedLinkRanges(text: string): PastedLinkRange[] {
+  const ranges: PastedLinkRange[] = []
+
+  for (const match of text.matchAll(PASTED_LINK_PATTERN)) {
+    const rawValue = match[0] ?? ''
+    const start = match.index ?? 0
+    const linkText = trimPastedLinkText(rawValue)
+    if (!linkText) continue
+
+    const href = normalizePastedLinkHref(linkText)
+    if (!href) continue
+
+    ranges.push({
+      from: start,
+      to: start + linkText.length,
+      href,
+    })
+  }
+
+  return ranges
+}
 
 function createDefaultExtensions(placeholder: string): UseEditorOptions['extensions'] {
-  return [
+  const defaultExtensions = [
     StarterKit.configure({
       heading: false,
       blockquote: false,
@@ -67,7 +112,9 @@ function createDefaultExtensions(placeholder: string): UseEditorOptions['extensi
     Placeholder.configure({
       placeholder,
     }),
-  ] as unknown as UseEditorOptions['extensions']
+  ] satisfies NonNullable<UseEditorOptions['extensions']>
+
+  return defaultExtensions
 }
 
 function getChatInputEditorStorage(editor: Editor): NonNullable<ChatInputEditorStorage['chatInput']> {
@@ -136,7 +183,25 @@ export function TipTapEditor({
         }
 
         event.preventDefault()
-        view.dispatch(view.state.tr.insertText(text))
+
+        const linkMark = view.state.schema.marks.link
+        const linkRanges = linkMark ? findPastedLinkRanges(text) : []
+        if (!linkMark || linkRanges.length === 0) {
+          view.dispatch(view.state.tr.insertText(text))
+          return true
+        }
+
+        const { from, to } = view.state.selection
+        let transaction = view.state.tr.insertText(text, from, to)
+        for (const range of linkRanges) {
+          transaction = transaction.addMark(
+            from + range.from,
+            from + range.to,
+            linkMark.create({ href: range.href }),
+          )
+        }
+        transaction = transaction.removeStoredMark(linkMark)
+        view.dispatch(transaction)
         return true
       },
     },

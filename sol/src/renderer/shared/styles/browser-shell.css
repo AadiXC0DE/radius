@@ -8773,6 +8773,18 @@ button.tab-audio-indicator {
   color: var(--chat-input-placeholder, var(--theme-fg-disabled));
 }
 
+[data-chat-input-shell] .chat-input-scroll.ProseMirror a {
+  color: #1683ff;
+  text-decoration-line: underline;
+  text-underline-offset: 2px;
+  cursor: text;
+}
+
+:root[data-theme='dark'] [data-chat-input-shell] .chat-input-scroll.ProseMirror a,
+.dark [data-chat-input-shell] .chat-input-scroll.ProseMirror a {
+  color: #4ea1ff;
+}
+
 /* TipTap mention chip layout (inline-flex pill) used by both the input and
    the user-message editor. */
 .ProseMirror .mention {
