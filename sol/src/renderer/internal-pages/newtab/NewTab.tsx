@@ -60,6 +60,7 @@ import {
   workspaceMetadataWithFallback,
 } from '@renderer/features/workspaces/lib/workspace-metadata'
 import { applyInternalPageTheme } from '@renderer/lib/internal-pages/theme'
+import { dragEventContainsFiles, isDragEventInsideCurrentTarget } from '@renderer/shared/lib/drag-event-files'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
 import { NewtabModelMenu } from './components/newtab-model-menu'
@@ -244,23 +245,6 @@ function revokeAttachedFilePreview(attachment: NewtabAttachedFile): void {
   if (attachment.previewObjectUrl && attachment.previewUrl) {
     URL.revokeObjectURL(attachment.previewUrl)
   }
-}
-
-function dragEventContainsFiles(dataTransfer: DataTransfer | null): boolean {
-  if (!dataTransfer) return false
-  if (Array.from(dataTransfer.types).includes('Files')) return true
-  if (Array.from(dataTransfer.items).some((item) => item.kind === 'file')) return true
-  return dataTransfer.files.length > 0
-}
-
-function isDragEventInsideCurrentTarget(event: React.DragEvent<HTMLElement>): boolean {
-  const rect = event.currentTarget.getBoundingClientRect()
-  return (
-    event.clientX >= rect.left
-    && event.clientX <= rect.right
-    && event.clientY >= rect.top
-    && event.clientY <= rect.bottom
-  )
 }
 
 function renderPermissionOptionIcon(option: PermissionOption): React.ReactNode {

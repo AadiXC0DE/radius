@@ -1,4 +1,4 @@
-import { ipcRenderer, type IpcRendererEvent } from 'electron'
+import { ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type {
   BeginTearOutPreviewLiftRequest,
   BeginTearOutPreviewRequest,
@@ -873,6 +873,7 @@ export const browserShell = {
   debugLog: (payload: BrowserShellDebugLogPayload) => {
     return ipcRenderer.invoke(DEBUG_LOG_RECORD_CHANNEL, payload) as Promise<boolean>
   },
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
   beginTabTearOutPreview: (request: BeginTearOutPreviewRequest) => {
     return ipcRenderer.invoke(TEAROUT_PREVIEW_BEGIN_CHANNEL, request) as Promise<BeginTearOutPreviewResponse>
   },
