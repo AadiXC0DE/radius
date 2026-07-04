@@ -17,10 +17,17 @@ const { app, safeStorage } = electron
 export type SecureJsonStoreDiscardDetail = {
   fileName: string
   bytes: number
-  reason: 'crypto-timeout' | 'decrypt-or-parse-error' | 'schema-validation-failed'
+  reason: 'decrypt-or-parse-error' | 'schema-validation-failed'
   looksPlaintext: boolean
   encryptionAvailable: boolean
   message?: string
+}
+
+export type SecureJsonStoreReadTimeoutDetail = {
+  fileName: string
+  bytes: number
+  looksPlaintext: boolean
+  message: string
 }
 
 type StoreOptions<T> = {
@@ -31,6 +38,11 @@ type StoreOptions<T> = {
   // user-visible state (e.g. the WorkOS session) should report this to
   // telemetry — from the user's perspective it is silent data loss.
   onExistingStateDiscarded?: (detail: SecureJsonStoreDiscardDetail) => void
+  // Invoked when decrypting an existing store file timed out. Unlike a
+  // discard this is TRANSIENT (the keychain was slow/stuck, not the data
+  // invalid): load() rejects with SecureJsonStoreTimeoutError instead of
+  // returning null, nothing is cached, and the next load() retries.
+  onReadTimedOut?: (detail: SecureJsonStoreReadTimeoutDetail) => void
 }
 
 export type SecureJsonStoreRuntime = {
@@ -101,6 +113,14 @@ export class SecureJsonStore<T> {
     return join(this.runtime.app.getPath('userData'), this.options.fileName)
   }
 
+  // The @sandbox-technologies/electron fork's isAsyncEncryptionAvailable()
+  // returns a Promise<boolean> (upstream's is sync). Await through either
+  // shape — truthiness checks on the Promise form are always true and the
+  // raw value serializes as "[Promise]" in telemetry.
+  private async encryptionAvailable(): Promise<boolean> {
+    return await this.runtime.safeStorage.isAsyncEncryptionAvailable()
+  }
+
   async load(): Promise<T | null> {
     if (this.cacheLoaded) return this.cached
     if (this.loadPromise) return this.loadPromise
@@ -122,7 +142,7 @@ export class SecureJsonStore<T> {
     const plaintext = JSON.stringify(value)
     const filePath = this.filePath()
     await fs.mkdir(dirname(filePath), { recursive: true })
-    if (this.runtime.safeStorage.isAsyncEncryptionAvailable()) {
+    if (await this.encryptionAvailable()) {
       try {
         const encrypted = await withSecureJsonStoreTimeout(
           this.runtime.safeStorage.encryptStringAsync(plaintext),
@@ -171,7 +191,7 @@ export class SecureJsonStore<T> {
       return buffer.toString('utf8')
     }
 
-    if (!this.runtime.safeStorage.isAsyncEncryptionAvailable()) {
+    if (!(await this.encryptionAvailable())) {
       return buffer.toString('utf8')
     }
 
@@ -216,17 +236,42 @@ export class SecureJsonStore<T> {
         bytes: buffer.byteLength,
         reason: 'schema-validation-failed',
         looksPlaintext: secureJsonStoreBufferLooksPlaintext(buffer),
-        encryptionAvailable: this.runtime.safeStorage.isAsyncEncryptionAvailable(),
+        encryptionAvailable: await this.encryptionAvailable(),
       })
       return null
     } catch (error) {
-      const timedOut = error instanceof SecureJsonStoreTimeoutError
+      if (error instanceof SecureJsonStoreTimeoutError) {
+        // A hung keychain is transient: the data on disk is (as far as we
+        // know) still valid, we just could not decrypt it in time — e.g. the
+        // first post-auto-update launch while macOS re-verifies the bundle's
+        // code signature before honoring the Keychain ACL. Returning null
+        // here would be indistinguishable from "no state" and led straight
+        // to a spurious logout (ISSUE-0 follow-up). Instead: report, cache
+        // nothing, and rethrow so this load() rejects and the NEXT load()
+        // retries the decrypt.
+        const detail: SecureJsonStoreReadTimeoutDetail = {
+          fileName: this.options.fileName,
+          bytes: buffer.byteLength,
+          looksPlaintext: secureJsonStoreBufferLooksPlaintext(buffer),
+          message: error.message,
+        }
+        console.warn('[browser-shell:secure-json-store] decrypting existing secure store state timed out; treating as transient', detail)
+        try {
+          this.options.onReadTimedOut?.(detail)
+        } catch (hookError) {
+          console.warn('[browser-shell:secure-json-store] onReadTimedOut handler threw', {
+            fileName: this.options.fileName,
+            message: hookError instanceof Error ? hookError.message : String(hookError),
+          })
+        }
+        throw error
+      }
       this.reportExistingStateDiscarded({
         fileName: this.options.fileName,
         bytes: buffer.byteLength,
-        reason: timedOut ? 'crypto-timeout' : 'decrypt-or-parse-error',
+        reason: 'decrypt-or-parse-error',
         looksPlaintext: secureJsonStoreBufferLooksPlaintext(buffer),
-        encryptionAvailable: this.runtime.safeStorage.isAsyncEncryptionAvailable(),
+        encryptionAvailable: await this.encryptionAvailable(),
         message: error instanceof Error ? error.message : String(error),
       })
       return null

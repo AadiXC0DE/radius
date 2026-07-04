@@ -5,8 +5,14 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { SecureJsonStore, type SecureJsonStoreRuntime } from '../../src/main/lib/storage/secure-json-store'
 import {
+  SecureJsonStore,
+  type SecureJsonStoreDiscardDetail,
+  type SecureJsonStoreReadTimeoutDetail,
+  type SecureJsonStoreRuntime,
+} from '../../src/main/lib/storage/secure-json-store'
+import {
+  readSecureJsonStoreCryptoTimeoutMs,
   SecureJsonStoreTimeoutError,
   withSecureJsonStoreTimeout,
 } from '../../src/main/lib/storage/secure-json-store-timeout'
@@ -48,6 +54,21 @@ function createTestRuntime(userDataPath: string, options: {
   }
 }
 
+// withSecureJsonStoreTimeout unref()s its timer so a hung keychain cannot keep
+// the real app from quitting. Under node:test that means a hung crypto promise
+// drains the event loop before the timeout ever fires, and the runner cancels
+// every remaining test ("Promise resolution is still pending but the event
+// loop has already resolved"). Hold a ref'd handle while exercising hung
+// crypto paths.
+async function withEventLoopKeepAlive<T>(fn: () => Promise<T>): Promise<T> {
+  const keepAlive = setInterval(() => {}, 1_000)
+  try {
+    return await fn()
+  } finally {
+    clearInterval(keepAlive)
+  }
+}
+
 async function withCryptoTimeoutEnv<T>(timeoutMs: number, fn: () => Promise<T>): Promise<T> {
   const previous = process.env.SOL_SECURE_JSON_STORE_CRYPTO_TIMEOUT_MS
   process.env.SOL_SECURE_JSON_STORE_CRYPTO_TIMEOUT_MS = String(timeoutMs)
@@ -73,7 +94,7 @@ test('secure JSON store timeout returns crypto results that finish in time', asy
 })
 
 test('secure JSON store timeout rejects a hung crypto operation', async () => {
-  await assert.rejects(
+  await withEventLoopKeepAlive(() => assert.rejects(
     withSecureJsonStoreTimeout(new Promise<string>(() => {}), {
       fileName: 'workos-auth-session.json',
       operation: 'decrypt',
@@ -85,7 +106,7 @@ test('secure JSON store timeout rejects a hung crypto operation', async () => {
       assert.match(error.message, /workos-auth-session\.json/)
       return true
     },
-  )
+  ))
 })
 
 test('secure JSON store timeout observes late crypto rejection after timing out', async () => {
@@ -156,7 +177,7 @@ test('secure JSON store plaintext fallback is dev-only unless explicitly configu
 })
 
 test('secure JSON store save falls back to plaintext in dev when keychain encryption hangs', async () => {
-  await withCryptoTimeoutEnv(5, async () => {
+  await withEventLoopKeepAlive(() => withCryptoTimeoutEnv(5, async () => {
     const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-'))
     const value: TestAuthStoreSchema = { pkce: null, session: null }
     const storePath = join(userDataPath, 'workos-auth-session.json')
@@ -202,7 +223,108 @@ test('secure JSON store save falls back to plaintext in dev when keychain encryp
       console.warn = originalWarn
       await fs.rm(userDataPath, { recursive: true, force: true })
     }
+  }))
+})
+
+test('secure JSON store decrypt timeout budget is longer than encrypt and env-overridable', async () => {
+  assert.equal(readSecureJsonStoreCryptoTimeoutMs('encrypt'), 5_000)
+  assert.equal(readSecureJsonStoreCryptoTimeoutMs('decrypt'), 30_000)
+  await withCryptoTimeoutEnv(123, async () => {
+    assert.equal(readSecureJsonStoreCryptoTimeoutMs('encrypt'), 123)
+    assert.equal(readSecureJsonStoreCryptoTimeoutMs('decrypt'), 123)
   })
+})
+
+test('secure JSON store treats a decrypt timeout on read as transient and retries on next load', async () => {
+  await withEventLoopKeepAlive(() => withCryptoTimeoutEnv(25, async () => {
+    const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-read-timeout-'))
+    const storePath = join(userDataPath, 'workos-auth-session.json')
+    // Bytes that do NOT look like plaintext JSON, so decode goes through
+    // safeStorage decrypt (mirrors a real encrypted session file).
+    await fs.writeFile(storePath, Buffer.from([0x76, 0x31, 0x30, 0xe0]))
+
+    const value: TestAuthStoreSchema = { pkce: null, session: null }
+    const discarded: SecureJsonStoreDiscardDetail[] = []
+    const readTimeouts: SecureJsonStoreReadTimeoutDetail[] = []
+    let decryptCalls = 0
+    const originalWarn = console.warn
+    console.warn = () => {}
+
+    try {
+      const runtime = createTestRuntime(userDataPath, {
+        decryptStringAsync: async () => {
+          decryptCalls += 1
+          // First attempt: keychain stuck (post-update signature verification).
+          // Second attempt: keychain recovered.
+          if (decryptCalls === 1) return new Promise<{ result: string }>(() => {})
+          return { result: JSON.stringify(value) }
+        },
+      })
+      const store = new SecureJsonStore<TestAuthStoreSchema>(
+        {
+          fileName: 'workos-auth-session.json',
+          validate: isTestAuthStoreSchema,
+          onExistingStateDiscarded: (detail) => discarded.push(detail),
+          onReadTimedOut: (detail) => readTimeouts.push(detail),
+        },
+        runtime,
+      )
+
+      await assert.rejects(store.load(), SecureJsonStoreTimeoutError)
+      // Transient: reported as a read timeout, NOT as discarded state, and
+      // the file must survive untouched for the retry.
+      assert.equal(discarded.length, 0)
+      assert.equal(readTimeouts.length, 1)
+      assert.equal(readTimeouts[0].fileName, 'workos-auth-session.json')
+      assert.equal(readTimeouts[0].looksPlaintext, false)
+      await fs.access(storePath)
+
+      // Nothing was cached as "empty": the next load retries the decrypt and
+      // recovers the stored state without any re-authentication.
+      assert.deepEqual(await store.load(), value)
+      assert.equal(decryptCalls, 2)
+      assert.equal(readTimeouts.length, 1)
+    } finally {
+      console.warn = originalWarn
+      await fs.rm(userDataPath, { recursive: true, force: true })
+    }
+  }))
+})
+
+test('secure JSON store still discards state on a real decrypt failure', async () => {
+  const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-discard-'))
+  const storePath = join(userDataPath, 'workos-auth-session.json')
+  await fs.writeFile(storePath, Buffer.from([0x76, 0x31, 0x30, 0xe0]))
+
+  const discarded: SecureJsonStoreDiscardDetail[] = []
+  const readTimeouts: SecureJsonStoreReadTimeoutDetail[] = []
+  const originalWarn = console.warn
+  console.warn = () => {}
+
+  try {
+    const runtime = createTestRuntime(userDataPath, {
+      decryptStringAsync: async () => {
+        throw new Error('decryption failed')
+      },
+    })
+    const store = new SecureJsonStore<TestAuthStoreSchema>(
+      {
+        fileName: 'workos-auth-session.json',
+        validate: isTestAuthStoreSchema,
+        onExistingStateDiscarded: (detail) => discarded.push(detail),
+        onReadTimedOut: (detail) => readTimeouts.push(detail),
+      },
+      runtime,
+    )
+
+    assert.equal(await store.load(), null)
+    assert.equal(readTimeouts.length, 0)
+    assert.equal(discarded.length, 1)
+    assert.equal(discarded[0].reason, 'decrypt-or-parse-error')
+  } finally {
+    console.warn = originalWarn
+    await fs.rm(userDataPath, { recursive: true, force: true })
+  }
 })
 
 test('secure JSON store uses SOL_USER_DATA_PATH when Electron runtime is unavailable', async () => {
