@@ -307,7 +307,7 @@ const AgentRunContent = ({ itemKey, children, dimmedClasses, dimmedStyle, visual
     </div>);
 };
 function getAgentItemStartedAtMs(item) {
-    if ((item.kind === 'thinking' || item.kind === 'interleaved-explore' || item.kind === 'tool') &&
+    if ((item.kind === 'thinking' || item.kind === 'interleaved-explore' || item.kind === 'tool' || item.kind === 'assistant') &&
         typeof item.startedAtMs === 'number') {
         return item.startedAtMs;
     }

@@ -646,7 +646,7 @@ const AgentRunContent: React.FC<{
 
 function getAgentItemStartedAtMs(item: AgentEventItem): number | undefined {
   if (
-    (item.kind === 'thinking' || item.kind === 'interleaved-explore' || item.kind === 'tool') &&
+    (item.kind === 'thinking' || item.kind === 'interleaved-explore' || item.kind === 'tool' || item.kind === 'assistant') &&
     typeof item.startedAtMs === 'number'
   ) {
     return item.startedAtMs

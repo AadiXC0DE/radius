@@ -47,6 +47,8 @@ export type AssistantItem = {
   segmentId: string
   text: string
   isFinal: boolean
+  /** When the first text of this segment arrived; anchors work-header timing for turns that open with text. */
+  startedAtMs?: number
   memoryCitation?: AgentMemoryCitation
 }
 

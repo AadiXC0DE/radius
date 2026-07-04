@@ -762,6 +762,15 @@ describe('IncrementalAgentProcessor', () => {
       expect(tool).toMatchObject({ label: 'Ran subagent: survey repo', status: 'completed' })
     })
 
+    it('stamps assistant timing so the work header ticks from the opening text', () => {
+      const events: AgentEvent[] = [
+        { type: 'assistant', runId: 'run-1', modelCallId: 'msg-1', text: 'Launching agents now.', isFinal: false, timestampMs: 5_000 } as AgentAssistantEvent,
+      ]
+      const result = processWithClaudeCode(events)
+      const assistant = result.items.find((item) => item.kind === 'assistant')
+      expect(assistant).toMatchObject({ startedAtMs: 5_000 })
+    })
+
     it('stamps tool timing so work headers can tick for tool-only blocks', () => {
       const events: AgentEvent[] = [
         {
