@@ -1110,6 +1110,7 @@ export function ChatInput({
             onOpenSettings={modelFeature.onOpenSettings}
             settingsLabel={modelFeature.settingsLabel}
             openDirection={modelFeature.openDirection}
+            menuBoundarySelector={modelFeature.menuBoundarySelector}
             onActivate={modelFeature.onActivate}
             enableShortcut={modelFeature.enableShortcut ?? isEditorFocused}
             compact={compactRuntimeControls}

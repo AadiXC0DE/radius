@@ -145,6 +145,9 @@ type BrowserShellRichEditorHandle = BrowserShellChatEditorHandle & {
 }
 
 const DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS = [50, 180, 240] as const
+type FocusChatInputOptions = {
+  cancelOnOutsideInteraction?: boolean
+}
 
 function clearSubmittedComposerEditorContent(
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>,
@@ -591,6 +594,7 @@ function ShellChatSurfaceControllerHost({
   const inputShellRef = React.useRef<HTMLDivElement | null>(null)
   const fileInputRef = React.useRef<HTMLInputElement | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
+  const pendingChatInputFocusCleanupRef = React.useRef<(() => void) | null>(null)
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
   const activeConversationId = activeConversation.conversation.id
@@ -616,8 +620,56 @@ function ShellChatSurfaceControllerHost({
         FOREGROUND_CHAT_SHOW_EARLIER_BATCH_TURNS,
     }))
   }, [activeConversationId, expandHydration])
-  const focusChatInput = React.useCallback(() => {
+  const focusChatInput = React.useCallback((options: FocusChatInputOptions = {}) => {
+    pendingChatInputFocusCleanupRef.current?.()
+    let cancelled = false
+    let animationFrameId: number | null = null
+    const timeoutIds: number[] = []
+    const cancelOnOutsideInteraction = options.cancelOnOutsideInteraction === true
+
+    const isInsideComposer = (target: EventTarget | null) => {
+      const inputShell = inputShellRef.current
+      return Boolean(inputShell && target instanceof Node && inputShell.contains(target))
+    }
+
+    const cleanup = () => {
+      if (animationFrameId !== null) {
+        window.cancelAnimationFrame(animationFrameId)
+        animationFrameId = null
+      }
+      for (const timeoutId of timeoutIds) {
+        window.clearTimeout(timeoutId)
+      }
+      timeoutIds.length = 0
+      if (cancelOnOutsideInteraction) {
+        document.removeEventListener('pointerdown', handleOutsideInteraction, true)
+        document.removeEventListener('focusin', handleOutsideInteraction, true)
+      }
+      if (pendingChatInputFocusCleanupRef.current === cleanup) {
+        pendingChatInputFocusCleanupRef.current = null
+      }
+    }
+
+    const cancelFocus = () => {
+      cancelled = true
+      cleanup()
+    }
+
+    function handleOutsideInteraction(event: Event) {
+      if (!isInsideComposer(event.target)) {
+        cancelFocus()
+      }
+    }
+
+    if (cancelOnOutsideInteraction) {
+      document.addEventListener('pointerdown', handleOutsideInteraction, true)
+      document.addEventListener('focusin', handleOutsideInteraction, true)
+    }
+
+    pendingChatInputFocusCleanupRef.current = cleanup
+
     const focusInput = () => {
+      if (cancelled) return
       const editor = editorRef.current as BrowserShellRichEditorHandle | null
       if (!editor?.commands?.focus?.('end')) {
         const proseMirror = inputShellRef.current?.querySelector<HTMLElement>('.ProseMirror') ?? null
@@ -625,16 +677,24 @@ function ShellChatSurfaceControllerHost({
       }
     }
     const scheduleFocusAttempts = () => {
-      window.requestAnimationFrame(() => {
+      if (cancelled) return
+      animationFrameId = window.requestAnimationFrame(() => {
+        animationFrameId = null
         focusInput()
-        window.setTimeout(focusInput, 0)
+        timeoutIds.push(window.setTimeout(focusInput, 0))
         for (const delayMs of DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS) {
-          window.setTimeout(focusInput, delayMs)
+          timeoutIds.push(window.setTimeout(focusInput, delayMs))
         }
+        timeoutIds.push(window.setTimeout(cleanup, Math.max(...DOCKED_CHAT_FOCUS_RETRY_DELAYS_MS) + 40))
       })
     }
     const hostFocusPromise = window.browserShell.focusBrowserShellHost()
     void hostFocusPromise.then(scheduleFocusAttempts, scheduleFocusAttempts)
+  }, [])
+
+  React.useEffect(() => () => {
+    pendingChatInputFocusCleanupRef.current?.()
+    pendingChatInputFocusCleanupRef.current = null
   }, [])
 
   // Ensure unknown persisted providers normalize to the bundled runtime before any
@@ -728,12 +788,12 @@ function ShellChatSurfaceControllerHost({
     !activePlanReply
   const handleComposerEditorReady = React.useCallback(() => {
     if (!isDockedSideChatComposerVisible) return
-    focusChatInput()
+    focusChatInput({ cancelOnOutsideInteraction: true })
   }, [focusChatInput, isDockedSideChatComposerVisible])
 
   React.useEffect(() => {
     if (!isDockedSideChatComposerVisible) return
-    focusChatInput()
+    focusChatInput({ cancelOnOutsideInteraction: true })
   }, [
     activeConversation.browserTabId,
     activeConversation.conversation.id,
@@ -1993,8 +2053,11 @@ function ShellChatComposerControllerHost({
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
+      menuBoundarySelector: surfaceId.startsWith('sidechat:')
+        ? '[data-browser-shell-chat-panel]'
+        : undefined,
     }),
-    [handleModelChange, modelGroups, modelOptions, runtime.model],
+    [handleModelChange, modelGroups, modelOptions, runtime.model, surfaceId],
   )
   const intelligenceFeature = React.useMemo(
     () => showIntelligence ? ({

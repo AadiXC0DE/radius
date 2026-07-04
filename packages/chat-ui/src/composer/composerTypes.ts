@@ -156,6 +156,7 @@ export type ChatInputModelsFeature = {
   onOpenSettings?: () => void
   settingsLabel?: string
   openDirection?: 'up' | 'down'
+  menuBoundarySelector?: string
   onActivate?: () => void
   enableShortcut?: boolean
 }
