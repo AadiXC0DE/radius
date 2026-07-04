@@ -35,6 +35,7 @@ export interface PDFTextItem {
 export interface PDFTextBackend {
   /** Whether this backend is loaded + functional. */
   available: boolean
+  describe?: () => string
   extractText(buffer: Uint8Array): Promise<{ pages: PDFPageText[] }>
 }
 

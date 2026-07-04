@@ -70,6 +70,7 @@ export interface BrowserShortcutDefinition {
   menu?: BrowserShortcutMenuPlacement
   remappable?: boolean
   defaultConflictPolicy?: BrowserShortcutConflictPolicy
+  alternateAccelerators?: readonly string[]
 }
 
 export type BrowserShortcutId =
@@ -157,6 +158,7 @@ export interface BrowserShortcutSnapshotEntry {
   display: string | null
   defaultDisplay: string | null
   normalizedAccelerator: string | null
+  normalizedAlternateAccelerators: string[]
   remappable: boolean
   conflictPolicy: BrowserShortcutConflictPolicy
   defaultConflictPolicy: BrowserShortcutConflictPolicy
@@ -414,6 +416,10 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
   {
     id: 'page.zoom-in',
     accelerator: 'CommandOrControl+Plus',
+    alternateAccelerators: [
+      'CommandOrControl+=',
+      'CommandOrControl+Shift+=',
+    ],
     label: 'Zoom In',
     description: 'Increase the active page zoom.',
     category: 'view',
@@ -422,6 +428,9 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
   {
     id: 'page.zoom-out',
     accelerator: 'CommandOrControl+-',
+    alternateAccelerators: [
+      'CommandOrControl+Shift+-',
+    ],
     label: 'Zoom Out',
     description: 'Decrease the active page zoom.',
     category: 'view',
@@ -617,7 +626,20 @@ const KEY_ALIASES: Record<string, string> = {
   backspace: 'Backspace',
   delete: 'Delete',
   del: 'Delete',
+  '=': 'Plus',
   plus: 'Plus',
+}
+
+function canonicalizeParsedAccelerator(
+  parsed: ParsedAccelerator,
+): ParsedAccelerator {
+  if (parsed.key !== 'Plus' || !parsed.modifiers.includes('shift')) {
+    return parsed
+  }
+  return {
+    key: parsed.key,
+    modifiers: parsed.modifiers.filter((modifier) => modifier !== 'shift'),
+  }
 }
 
 export function getShortcut(
@@ -731,7 +753,8 @@ export function normalizeAcceleratorForCompare(
 ): string | null {
   const parsed = parseAccelerator(accelerator, platform)
   if (!parsed) return null
-  return [...parsed.modifiers, parsed.key.toLowerCase()].join('+')
+  const canonical = canonicalizeParsedAccelerator(parsed)
+  return [...canonical.modifiers, canonical.key.toLowerCase()].join('+')
 }
 
 export function normalizeAcceleratorForElectron(
@@ -740,6 +763,7 @@ export function normalizeAcceleratorForElectron(
 ): string | null {
   const parsed = parseAccelerator(accelerator, platform)
   if (!parsed) return null
+  const canonical = canonicalizeParsedAccelerator(parsed)
   const modifierMap: Record<NormalizedModifier, (typeof ELECTRON_MODIFIER_ORDER)[number]> = {
     control: 'Control',
     alt: 'Alt',
@@ -747,14 +771,14 @@ export function normalizeAcceleratorForElectron(
     command: 'Command',
   }
   const modifiers = ELECTRON_MODIFIER_ORDER.filter((modifier) =>
-    parsed.modifiers.includes(
+    canonical.modifiers.includes(
       modifier.toLowerCase() as NormalizedModifier,
     ),
   )
   const canonicalModifiers = modifiers.map((modifier) =>
     modifierMap[modifier.toLowerCase() as NormalizedModifier],
   )
-  return [...canonicalModifiers, parsed.key].join('+')
+  return [...canonicalModifiers, canonical.key].join('+')
 }
 
 export function isAcceleratorBareModifier(

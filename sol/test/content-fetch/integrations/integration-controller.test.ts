@@ -119,17 +119,18 @@ test('IntegrationError carries category + context', () => {
 
 test('youtube-transcript integration validates response shape and rejects bad input', () => {
   const integration = listIntegrations().find((i) => i.name === 'youtube-transcript')
-  assert.ok(integration?.validate)
+  const validate = integration?.validate
+  assert.ok(validate)
   assert.throws(
-    () => integration.validate({ hasTranscript: 'yes' }),
+    () => validate({ hasTranscript: 'yes' }),
     (err) => err instanceof IntegrationError && err.category === 'VALIDATION',
   )
   assert.throws(
-    () => integration.validate({ hasTranscript: true, transcript: 123, languageCode: null }),
+    () => validate({ hasTranscript: true, transcript: 123, languageCode: null }),
     (err) => err instanceof IntegrationError && /transcript must be string/.test(err.message),
   )
   assert.deepEqual(
-    integration.validate({ hasTranscript: false, transcript: null, languageCode: null }),
+    validate({ hasTranscript: false, transcript: null, languageCode: null }),
     { hasTranscript: false, transcript: null, languageCode: null },
   )
 })
@@ -142,7 +143,7 @@ test('runIntegration("youtube-transcript") happy path returns the script result'
   }
   const result = await runIntegration<typeof expected>('youtube-transcript', {
     url: 'https://www.youtube.com/watch?v=abc',
-    evaluateInPage: async () => expected,
+    evaluateInPage: async <T>() => expected as T,
     fetchWithSession: globalThis.fetch,
   })
   assert.deepEqual(result, expected)
@@ -176,7 +177,7 @@ test('google-docs integration prefers mobilebasic, falls back to export when emp
   }) as unknown as typeof fetch
   const out = await runIntegration<{ body: string; variant: string; docId: string }>('google-docs', {
     url: 'https://docs.google.com/document/d/doc1/edit',
-    evaluateInPage: async () => '',
+    evaluateInPage: async <T>() => '' as T,
     fetchWithSession: fetchMock,
   })
   assert.equal(out.docId, 'doc1')
@@ -199,7 +200,7 @@ test('google-docs integration uses mobilebasic when it returns content', async (
   }) as unknown as typeof fetch
   const out = await runIntegration<{ body: string; variant: string }>('google-docs', {
     url: 'https://docs.google.com/document/d/doc1/edit',
-    evaluateInPage: async () => '',
+    evaluateInPage: async <T>() => '' as T,
     fetchWithSession: fetchMock,
   })
   assert.equal(out.variant, 'mobilebasic')
@@ -216,7 +217,7 @@ test('google-docs integration falls back to export when mobilebasic disabled', a
   }) as unknown as typeof fetch
   const out = await runIntegration<{ variant: string }>('google-docs', {
     url: 'https://docs.google.com/document/d/doc1/edit',
-    evaluateInPage: async () => '',
+    evaluateInPage: async <T>() => '' as T,
     fetchWithSession: fetchMock,
   })
   assert.equal(out.variant, 'export-md')
@@ -232,7 +233,7 @@ test('google-slides integration hits htmlpresent endpoint', async () => {
   }) as unknown as typeof fetch
   const out = await runIntegration<{ presentationId: string; html: string }>('google-slides', {
     url: 'https://docs.google.com/presentation/d/p99/edit',
-    evaluateInPage: async () => '',
+    evaluateInPage: async <T>() => '' as T,
     fetchWithSession: fetchMock,
   })
   assert.match(capturedURL, /\/htmlpresent$/)

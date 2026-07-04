@@ -3,7 +3,6 @@ import {
   buildSidebarLayoutSnapshot,
   buildSidebarRowTransformProjection,
   buildSidebarSlotsWithPlaceholder,
-  filterSidebarEntriesForPinnedPreview,
   projectSidebarEntriesForBlockReorderPreview,
   projectSidebarEntriesForPendingDrop,
   projectSidebarTabGroupsForBlockReorderPreview,
@@ -296,10 +295,16 @@ function computeSidebarDragTransactionProjectionResult<TabEntry extends { slotId
     pendingGroupDrop && pendingTargetGroup?.pinned
       ? pendingGroupDrop.tabId
       : null
-  const baseEntries = filterSidebarEntriesForPinnedPreview(
-    transaction.entries,
-    [transaction.pinningPreviewTabId, pendingPinnedTargetTabId],
+  const previewTabIds = new Set(
+    [transaction.pinningPreviewTabId, pendingPinnedTargetTabId].filter((tabId): tabId is number =>
+      typeof tabId === 'number'
+    ),
   )
+  const baseEntries = previewTabIds.size === 0
+    ? [...transaction.entries]
+    : transaction.entries.filter((entry) =>
+        !transaction.getEntryTabIds(entry).some((tabId) => previewTabIds.has(tabId))
+      )
   const pendingTargetsNormalArea =
     Boolean(pendingGroupDrop) &&
     (!pendingGroupDrop?.targetGroupId || pendingTargetGroup?.pinned !== true)

@@ -1,3 +1,5 @@
+import { memo } from 'react'
+
 import {
   SidebarAudioIndicator,
   SidebarCloseIcon,
@@ -14,12 +16,15 @@ import {
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import { buildTabHoverCardPreviewItems } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
 import { sidebarRenderRowKey } from '@renderer/features/tabs/lib/sidebar-layout-model'
+import { sidebarRowDerivedStateEqual } from '@renderer/features/tabs/lib/sidebar-row-memo'
 import { resolveSidebarCloseTabId } from '@renderer/features/tabs/lib/sidebar-tab-groups'
 import {
   getTabSlotVisibleActiveState,
   isTabSlotEntryVisiblyActive,
 } from '@renderer/features/tabs/lib/tab-slot-active-state'
+import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type {
+  TabsSidebarEditingTabTitle,
   TabsSidebarRowActions,
   TabsSidebarRowDragHandlers,
   TabsSidebarRowRefs,
@@ -35,7 +40,67 @@ type TabsSidebarUngroupedTabRowProps = {
   state: TabsSidebarRowState
 }
 
-export function TabsSidebarUngroupedTabRow({
+// Everything this row reads from the shared row state, scoped to the row's
+// own tab and leaves. The memo comparator below compares two of these, so a
+// row only re-renders when its own slice of the state changed. Any new
+// state read in the component body MUST be added here, or the row will
+// render stale values.
+type UngroupedRowDerivedState = {
+  closeTabId: number
+  editingTitleValue: string | null
+  isActive: boolean
+  isAgentClaimed: boolean
+  isDraggingTab: boolean
+  isReordering: boolean
+  isSwitcherHighlighted: boolean
+  isTabDragInProgress: boolean
+  isTornOut: boolean
+  isVisuallyHovered: boolean
+  splitEditingTabTitle: TabsSidebarEditingTabTitle | null
+  splitLeafTabs: readonly (BrowserTab | undefined)[] | null
+  visibleActiveCellId: string | null
+  visibleActiveTabId: number | null
+}
+
+function deriveUngroupedRowState(
+  item: TabsSidebarUngroupedTabRowItem,
+  state: TabsSidebarRowState,
+): UngroupedRowDerivedState {
+  const tab = item.entry.tab
+  const leaves = item.entry.leaves
+  const isSplit = item.entry.kind === 'split'
+  const visibleActiveState = isSplit
+    ? getTabSlotVisibleActiveState(leaves, state)
+    : null
+  return {
+    closeTabId: resolveSidebarCloseTabId(leaves, state.activeCellId, state.activeTabId, tab.tabId),
+    editingTitleValue:
+      state.editingTabTitle?.tabId === tab.tabId
+        ? state.editingTabTitle.value
+        : null,
+    isActive: isTabSlotEntryVisiblyActive(leaves, state),
+    isAgentClaimed: leaves.some((leaf) => state.agentClaimedTabIds.has(leaf.tabId)),
+    isDraggingTab: state.draggingTabId === tab.tabId,
+    isReordering: state.reorderingTabId === tab.tabId,
+    isSwitcherHighlighted: leaves.some(
+      (leaf) => state.tabSwitcherHighlightedTabId === leaf.tabId,
+    ),
+    isTabDragInProgress: state.isTabDragInProgress,
+    isTornOut: state.tornOutTabId === tab.tabId,
+    isVisuallyHovered: state.popoverPreviewTabId === tab.tabId,
+    splitEditingTabTitle:
+      isSplit &&
+      state.editingTabTitle &&
+      leaves.some((leaf) => leaf.tabId === state.editingTabTitle?.tabId)
+        ? state.editingTabTitle
+        : null,
+    splitLeafTabs: isSplit ? leaves.map((leaf) => state.tabById.get(leaf.tabId)) : null,
+    visibleActiveCellId: visibleActiveState?.activeCellId ?? null,
+    visibleActiveTabId: visibleActiveState?.activeTabId ?? null,
+  }
+}
+
+function TabsSidebarUngroupedTabRowComponent({
   actions,
   dragHandlers,
   item,
@@ -48,25 +113,10 @@ export function TabsSidebarUngroupedTabRow({
   const isSplitGroup = item.entry.kind === 'split'
   const tabGroup = null
   const favicon = tab.favicons[0] || ''
-  const splitPreviewItems = isSplitGroup
-    ? buildTabHoverCardPreviewItems(
-        slotLeaves.map((leaf) => state.tabById.get(leaf.tabId)),
-        { includeDefaultRows: true },
-      )
+  const derived = deriveUngroupedRowState(item, state)
+  const splitPreviewItems = derived.splitLeafTabs
+    ? buildTabHoverCardPreviewItems(derived.splitLeafTabs, { includeDefaultRows: true })
     : undefined
-  const visibleActiveState = getTabSlotVisibleActiveState(slotLeaves, state)
-  const isActive = isTabSlotEntryVisiblyActive(slotLeaves, state)
-  const isAgentClaimed = slotLeaves.some((leaf) => state.agentClaimedTabIds.has(leaf.tabId))
-  const isTornOut = state.tornOutTabId === tab.tabId
-  const isReordering = state.reorderingTabId === tab.tabId
-  const isVisuallyHovered = state.popoverPreviewTabId === tab.tabId
-  const isSwitcherHighlighted = slotLeaves.some(
-    (leaf) => state.tabSwitcherHighlightedTabId === leaf.tabId,
-  )
-  const editingTitleValue =
-    state.editingTabTitle?.tabId === tab.tabId
-      ? state.editingTabTitle.value
-      : null
 
   return (
     <li
@@ -77,12 +127,12 @@ export function TabsSidebarUngroupedTabRow({
         refs.setSidebarSlotElementRef(`tab-slot:${item.entry.slotId}`, element)
       }}
       className="tabs-sidebar__item"
-      data-drag-state={isReordering ? 'reordering' : undefined}
+      data-drag-state={derived.isReordering ? 'reordering' : undefined}
       data-in-group={tabGroup ? 'true' : 'false'}
-      data-reordering={isReordering ? 'true' : 'false'}
+      data-reordering={derived.isReordering ? 'true' : 'false'}
       data-row-kind="ungrouped-tab"
       data-slot-kind="ungrouped-tab"
-      data-torn-out={isTornOut ? 'true' : 'false'}
+      data-torn-out={derived.isTornOut ? 'true' : 'false'}
     >
       <div
         ref={(element) => {
@@ -91,12 +141,12 @@ export function TabsSidebarUngroupedTabRow({
         role="button"
         tabIndex={0}
         className="tabs-sidebar__tab"
-        data-active={isActive ? 'true' : 'false'}
-        data-agent-claimed={isAgentClaimed ? 'true' : undefined}
-        data-dragging={state.draggingTabId === tab.tabId ? 'true' : 'false'}
-        data-hovered={!state.isTabDragInProgress && isVisuallyHovered ? 'true' : 'false'}
+        data-active={derived.isActive ? 'true' : 'false'}
+        data-agent-claimed={derived.isAgentClaimed ? 'true' : undefined}
+        data-dragging={derived.isDraggingTab ? 'true' : 'false'}
+        data-hovered={!derived.isTabDragInProgress && derived.isVisuallyHovered ? 'true' : 'false'}
         data-in-group={tabGroup ? 'true' : 'false'}
-        data-switcher-highlighted={isSwitcherHighlighted ? 'true' : undefined}
+        data-switcher-highlighted={derived.isSwitcherHighlighted ? 'true' : undefined}
         onMouseEnter={(event) => {
           actions.tabMouseEnter(event.currentTarget, tab, {
             items: splitPreviewItems,
@@ -120,8 +170,8 @@ export function TabsSidebarUngroupedTabRow({
       >
         {isSplitGroup ? (
           <TabsSidebarSplitSegments
-            activeCellId={visibleActiveState.activeCellId}
-            activeTabId={visibleActiveState.activeTabId}
+            activeCellId={derived.visibleActiveCellId}
+            activeTabId={derived.visibleActiveTabId}
             leaves={slotLeaves}
             onCloseSplitTab={actions.closeTab}
             onCancelSplitTabTitleEdit={actions.cancelEditingTabTitle}
@@ -143,7 +193,7 @@ export function TabsSidebarUngroupedTabRow({
               })
             }}
             tabById={state.tabById}
-            editingTabTitle={state.editingTabTitle}
+            editingTabTitle={derived.splitEditingTabTitle}
           />
         ) : (
           <>
@@ -157,11 +207,11 @@ export function TabsSidebarUngroupedTabRow({
               <SidebarTerminalCommandIndicator tabId={tab.tabId} />
             </span>
             <span className="tabs-sidebar__title-cluster">
-              {editingTitleValue !== null ? (
+              {derived.editingTitleValue !== null ? (
                 <TabTitleInlineEditor
                   ariaLabel="Tab name"
                   className="tabs-sidebar__title tabs-sidebar__title-input"
-                  value={editingTitleValue}
+                  value={derived.editingTitleValue}
                   onCancel={() => actions.cancelEditingTabTitle(tab.tabId)}
                   onChange={(value) => actions.changeEditingTabTitle(tab.tabId, value)}
                   onCommit={(value) => actions.commitEditingTabTitle(tab.tabId, value)}
@@ -186,10 +236,7 @@ export function TabsSidebarUngroupedTabRow({
                 event.stopPropagation()
               }}
               onClick={(event) => {
-                actions.closeTab(
-                  resolveSidebarCloseTabId(slotLeaves, state.activeCellId, state.activeTabId, tab.tabId),
-                  event,
-                )
+                actions.closeTab(derived.closeTabId, event)
               }}
               aria-label="Close tab"
             >
@@ -201,3 +248,25 @@ export function TabsSidebarUngroupedTabRow({
     </li>
   )
 }
+
+function areUngroupedTabRowPropsEqual(
+  previous: TabsSidebarUngroupedTabRowProps,
+  next: TabsSidebarUngroupedTabRowProps,
+): boolean {
+  return (
+    previous.actions === next.actions &&
+    previous.dragHandlers === next.dragHandlers &&
+    previous.refs === next.refs &&
+    previous.item.renderKey === next.item.renderKey &&
+    previous.item.entry === next.item.entry &&
+    sidebarRowDerivedStateEqual(
+      deriveUngroupedRowState(previous.item, previous.state),
+      deriveUngroupedRowState(next.item, next.state),
+    )
+  )
+}
+
+export const TabsSidebarUngroupedTabRow = memo(
+  TabsSidebarUngroupedTabRowComponent,
+  areUngroupedTabRowPropsEqual,
+)

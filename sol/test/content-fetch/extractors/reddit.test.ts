@@ -25,7 +25,7 @@ function makeContext() {
 }
 
 function stubExecInTab(result: unknown): void {
-  setExecInTabForTesting(async () => JSON.stringify(result))
+  setExecInTabForTesting(async <T>() => JSON.stringify(result) as T)
 }
 
 test.afterEach(() => {

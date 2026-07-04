@@ -33,6 +33,7 @@ import {
   type SidebarDragPreviewProjection,
   type SidebarDragPreviewState,
   type SidebarPendingGroupDrop,
+  type SidebarTabPreviewShape,
 } from '../../src/renderer/features/tabs/lib/sidebar-drag-model.ts'
 
 const ROW_HEIGHT = 34
@@ -1379,7 +1380,7 @@ type TraceEntry = {
   order: number[]
   pending: SidebarPendingGroupDrop | null
   previewKind: SidebarDragPreviewState['kind']
-  previewShape: 'grouped' | 'normal'
+  previewShape: SidebarTabPreviewShape
   targetGroup: TabGroupMembershipTarget
   y: number
 }

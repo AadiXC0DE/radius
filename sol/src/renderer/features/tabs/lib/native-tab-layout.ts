@@ -22,6 +22,10 @@ export type NativeWebContentsNamespace = Pick<
   'getTabLayoutSnapshot' | 'setTabLayoutSnapshot'
 >
 
+function toElectronTabLayoutState(layout: TabSlotsState): BrowserShellElectronWebContentsTabLayoutState {
+  return layout as BrowserShellElectronWebContentsTabLayoutState
+}
+
 export function normalizeNativeTabLayoutRevision(value: unknown): number {
   const revision = typeof value === 'number'
     ? value
@@ -59,7 +63,10 @@ export function setNativeTabLayoutSnapshot(
   layout: TabSlotsState,
   anchor?: BrowserShellElectronWebContentsRef | null,
 ): NativeTabLayoutSnapshot {
-  return cloneNativeTabLayoutSnapshot(namespace.setTabLayoutSnapshot(layout, anchor ?? undefined))
+  return cloneNativeTabLayoutSnapshot(namespace.setTabLayoutSnapshot(
+    toElectronTabLayoutState(layout),
+    anchor ?? undefined,
+  ))
 }
 
 export function evaluateNativeTabLayoutEvent(options: {

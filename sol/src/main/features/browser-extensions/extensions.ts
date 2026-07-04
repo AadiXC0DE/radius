@@ -38,6 +38,7 @@ import { profileAllowsExtensionAccess } from '@shared/profiles/extension-access'
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { getProfileWindowManager } from '@main/features/profiles/window-manager/profile-window-manager'
 import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
+import { assertExtensionPathCanLoad } from './extension-load-preflight'
 
 type ExtensionSession = Session & {
   extensions?: Extensions
@@ -162,6 +163,7 @@ export async function loadExtensionIntoSession(
   }
   installSessionListeners(ses)
   const extensionPath = normalizeExtensionPath(request.path)
+  assertExtensionPathCanLoad(extensionPath)
   const extension = await ses.extensions.loadExtension(extensionPath, {
     allowFileAccess: Boolean(request.allowFileAccess),
     allowTemporarySession: Boolean(request.allowTemporarySession),

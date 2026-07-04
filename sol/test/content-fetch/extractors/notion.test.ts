@@ -27,9 +27,9 @@ function makeContext() {
 
 function stubExecInTab(result: unknown): string[] {
   const calls: string[] = []
-  setExecInTabForTesting(async (_tabId, code) => {
+  setExecInTabForTesting(async <T>(_tabId, code) => {
     calls.push(code)
-    return JSON.stringify(result)
+    return JSON.stringify(result) as T
   })
   return calls
 }

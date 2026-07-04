@@ -190,14 +190,14 @@ test('Azure OpenAI runtime models can be overridden by configured deployment nam
 })
 
 test('default Pi inference provider normalizes stale conversation models', () => {
-  const googleDefault = defaultRuntimeModelForPiInferenceProvider('google-generative-ai')
+  const googleDefault = defaultRuntimeModelForPiInferenceProvider('google')
 
   assert.equal(
-    runtimeModelForDefaultPiInferenceProvider('anthropic/claude-opus-4-8', 'google-generative-ai'),
+    runtimeModelForDefaultPiInferenceProvider('anthropic/claude-opus-4-8', 'google'),
     googleDefault,
   )
   assert.equal(
-    runtimeModelForDefaultPiInferenceProvider(googleDefault, 'google-generative-ai'),
+    runtimeModelForDefaultPiInferenceProvider(googleDefault, 'google'),
     googleDefault,
   )
   assert.equal(

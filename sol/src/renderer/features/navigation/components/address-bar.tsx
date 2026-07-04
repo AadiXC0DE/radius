@@ -1599,6 +1599,30 @@ function AddressBar({
     }
   }, [webContents])
 
+  const retargetOpenBlankNewtabOmnibar = useCallback((reason: string): boolean => {
+    const promptId = nativeOmnibarPromptRef.current
+    if (!nativeOmnibarOpenRef.current || !promptId) return false
+    if (!isBlankUrl(url) && !isNewtabUrl(url)) return false
+    if (latestOmnibarInputRef.current.trim().length !== 0) return false
+
+    clearNativeSuggestState()
+    latestQueryRef.current = ''
+    latestOmnibarInputRef.current = ''
+    nativeKeywordModeRef.current = null
+    nativeOmniboxSelectionRef.current = null
+    nativeOmniboxDefaultIndexRef.current = null
+    lastNativeOverlayPayloadSignatureRef.current = ''
+    latestOmnibarInputVersionRef.current += 1
+    storeNativeSuggestions([])
+    void updateNativeOmnibarOverlay(promptId, [], {
+      selection: null,
+      defaultIndex: null,
+    }).catch((error) => {
+      console.warn('[address-bar] native omnibar retarget failed', { reason, error })
+    })
+    return true
+  }, [clearNativeSuggestState, storeNativeSuggestions, updateNativeOmnibarOverlay, url])
+
   const hideNativeOmnibar = useCallback((reason: string) => {
     const promptId = nativeOmnibarPromptRef.current
     clearNativeSuggestState()
@@ -1638,8 +1662,11 @@ function AddressBar({
     }
 
     previousActiveTabIdRef.current = activeTabId
+    if (retargetOpenBlankNewtabOmnibar('active-tab-change')) {
+      return
+    }
     hideNativeOmnibar('active-tab-change')
-  }, [activeTabId, hideNativeOmnibar])
+  }, [activeTabId, hideNativeOmnibar, retargetOpenBlankNewtabOmnibar])
 
   useEffect(() => {
     const omnibox = (webContents as OmniboxCapableWebContents | null)?.omnibox
@@ -2492,7 +2519,10 @@ function AddressBar({
     selectInitialText?: boolean
   } = {}): Promise<boolean> => {
     if (isPagePopupChrome) return false
-    if (nativeOmnibarOpenRef.current) return true
+    if (nativeOmnibarOpenRef.current) {
+      retargetOpenBlankNewtabOmnibar('focus-existing')
+      return true
+    }
     const node = addressBarRootRef.current
     if (!node || !window.browserShell?.showOmnibarOverlay) return false
 
@@ -3036,6 +3066,7 @@ function AddressBar({
     startNativeOmniboxSession,
     storeNativeSuggestions,
     readTabs,
+    retargetOpenBlankNewtabOmnibar,
     updateNativeOmnibarOverlay,
     updateNativeOmniboxSessionInput,
     url,

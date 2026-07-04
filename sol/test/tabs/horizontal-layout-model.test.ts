@@ -20,7 +20,7 @@ type Entry = {
   tabId: number
 }
 
-function entry(tabId: number, leaves = [{ tabId }]): Entry {
+function entry(tabId: number, leaves: Entry['leaves'] = [{ tabId }]): Entry {
   return {
     leaves,
     slotId: `e${tabId}`,

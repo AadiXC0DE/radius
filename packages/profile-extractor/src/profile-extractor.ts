@@ -741,10 +741,6 @@ function browserSupportConfig(source: ExtractableBrowser): BrowserSupportConfig 
   return config
 }
 
-function sourceDisplayName(source: ExtractableBrowser): string {
-  return browserSupportConfig(source).displayName
-}
-
 function browserSortIndex(source: ExtractableBrowser): number {
   return browserSupportConfig(source).sortIndex
 }

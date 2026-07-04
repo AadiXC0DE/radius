@@ -208,7 +208,7 @@ test('JSON Schema converts to a Zod raw shape with required/optional fields', ()
       format: { type: 'string', enum: ['png', 'jpeg'] },
       flag: { type: 'boolean' },
     },
-  })
+  }) as unknown as Record<string, { safeParse: (value: unknown) => { success: boolean } }>
   assert.deepEqual(Object.keys(shape).sort(), ['flag', 'format', 'maxResults', 'query'])
   // Required field parses a value; optional field accepts undefined.
   assert.equal(shape.query.safeParse('hello').success, true)

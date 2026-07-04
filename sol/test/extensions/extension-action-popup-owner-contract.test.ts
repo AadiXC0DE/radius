@@ -65,7 +65,8 @@ test('extension command shortcuts stay routed while an owned popup has focus', (
   assert.match(windowSource, /export function getFocusedBrowserShellWindow/)
   assert.match(windowSource, /ownerWindowForAuxiliaryWindow\(focused\)|browserShellWindowForWindow\(BrowserWindow\.getFocusedWindow\(\)\)/)
 
-  assert.match(shortcutsSource, /function isFocusedBrowserShellWindow\(\): boolean \{\s*return Boolean\(getFocusedBrowserShellWindow\(\)\)\s*\}/s)
+  assert.match(shortcutsSource, /function getBrowserShortcutKeyboardScopeWindow\(\): BrowserWindow \| null \{\s*return getFocusedBrowserShellWindow\(\) \?\?\s*\(isNativeBrowserSurfaceKeyboardScopeActive\(\)\s*\?\s*getActiveNativeBrowserSurfaceOwnerWindow\(\)\s*:\s*null\)\s*\}/s)
+  assert.match(shortcutsSource, /function isFocusedBrowserShellWindow\(\): boolean \{\s*return Boolean\(getBrowserShortcutKeyboardScopeWindow\(\)\)\s*\}/s)
   assert.match(actionsSource, /const ownerWindow = getFocusedBrowserShellWindow\(\)/)
   assert.match(actionsSource, /const ownerWindow = focused\?\.ownerWindow \?\? findHostBrowserShellWindow\(\)/)
 })

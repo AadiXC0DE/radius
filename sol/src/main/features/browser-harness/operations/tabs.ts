@@ -18,7 +18,7 @@ export async function tabs(
   context: SolAgentHostBrowserHarnessContext | undefined,
 ): Promise<Record<string, unknown>> {
   const visibleTabIds = new Set((context?.visibleBrowserTabs ?? []).map((tab) => String(tab.tabId)))
-  const withVisibleFlag = (tab: Record<string, unknown>) => ({
+  const withVisibleFlag = <T extends Record<string, unknown>>(tab: T): T & { visible: boolean } => ({
     ...tab,
     visible: visibleTabIds.has(String(tab.tabId)) || visibleTabIds.has(String(tab.browserTabId)),
   })

@@ -26,8 +26,9 @@ function resolveReferenceRoot(): string | null {
   if (cachedReferenceRoot !== undefined) return cachedReferenceRoot
 
   // Packaged app: templates are shipped via electron-builder extraResources.
-  const resourcesCandidate = process.resourcesPath
-    ? path.join(process.resourcesPath, 'memories')
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  const resourcesCandidate = resourcesPath
+    ? path.join(resourcesPath, 'memories')
     : null
   if (resourcesCandidate && existsSync(path.join(resourcesCandidate, TEMPLATE_PROBE))) {
     cachedReferenceRoot = resourcesCandidate

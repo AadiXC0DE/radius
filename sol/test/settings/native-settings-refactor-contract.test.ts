@@ -31,7 +31,7 @@ function importedSlices(source: string): string[] {
 }
 
 test('macos settings bridge is a thin entrypoint over imported implementation slices', () => {
-  const entrySource = read('native/macos-settings/src/macos_settings_bridge.mm')
+  const entrySource = readFileSync(bridgeEntryPath, 'utf8')
   const slicesOnDisk = walkIncFiles(nativeRoot)
   const slicesImported = importedSlices(entrySource)
 
@@ -65,6 +65,7 @@ test('native settings N-API export surface stays aligned with the TypeScript bri
     'focusSettingsWindow',
     'closeSettingsWindow',
     'showProfileMenu',
+    'showExtensionActionsMenu',
     'showSiteMenu',
     'showCertificatePanel',
     'showDeviceCodeDialog',

@@ -24,7 +24,7 @@ const PREWARM_REENUMERATE_DEBOUNCE_MS = 1_000
 const PREWARM_DIFF_MODE = 'branch'
 
 export interface ProjectGitPrewarmApi {
-  watchChanges: (request: { projectPath: string }) => Promise<{ success: boolean; watchId?: string }>
+  watchChanges: (request: { projectPath: string }) => Promise<{ success: boolean; watchId?: string | null }>
   unwatchChanges: (request: { watchId: string }) => void
   onChanged: (callback: (event: ProjectGitChangedEvent) => void) => () => void
   enumerate: (projectPath: string) => void

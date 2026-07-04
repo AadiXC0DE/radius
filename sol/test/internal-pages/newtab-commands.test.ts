@@ -82,6 +82,31 @@ const browserShellStylesPath = join(
   '../../src/renderer/shared/styles/browser-shell.css',
 )
 
+function setTestWindow(windowValue: unknown): void {
+  ;(globalThis as { window?: unknown }).window = windowValue
+}
+
+function restoreTestWindow(previousWindow: unknown): void {
+  if (previousWindow === undefined) {
+    delete (globalThis as { window?: unknown }).window
+  } else {
+    setTestWindow(previousWindow)
+  }
+}
+
+function newtabPageInfo(allowedPageChannels: string[]) {
+  return {
+    allowedEmbedderChannels: [],
+    allowedPageChannels,
+    params: {},
+    path: '/',
+    pattern: '/',
+    query: {},
+    scheme: 'sol',
+    url: 'sol://newtab/',
+  }
+}
+
 test('newtab start-chat parser extracts the prompt from a chat-command URL', () => {
   const routedUrl = 'sol://chat/?startChat=1&prompt=hello%20browser%20shell'
   const legacyUrl = 'sol://newtab/start-chat?prompt=hello%20browser%20shell'
@@ -130,7 +155,7 @@ test('newtab attach-project carries one request id through bridge and fallback',
   const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
   let hash = ''
 
-  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+  setTestWindow({
     location: {
       set hash(next: string) {
         hash = next
@@ -139,16 +164,12 @@ test('newtab attach-project carries one request id through bridge and fallback',
         return hash
       },
     },
-  }
+  })
 
   try {
     sendNewtabAttachProject((channel, payload) => posted.push({ channel, payload }))
   } finally {
-    if (previousWindow === undefined) {
-      delete (globalThis as typeof globalThis & { window?: unknown }).window
-    } else {
-      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
-    }
+    restoreTestWindow(previousWindow)
   }
 
   assert.equal(posted.length, 1)
@@ -178,11 +199,9 @@ test('newtab open-url commands skip hash fallback when the typed bridge channel 
   const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
   let hash = ''
 
-  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+  setTestWindow({
     contentViewPage: {
-      info: {
-        allowedPageChannels: ['newtab:open-url', 'newtab:open-url-in-split'],
-      },
+      info: newtabPageInfo(['newtab:open-url', 'newtab:open-url-in-split']),
     },
     location: {
       set hash(next: string) {
@@ -192,17 +211,13 @@ test('newtab open-url commands skip hash fallback when the typed bridge channel 
         return hash
       },
     },
-  }
+  })
 
   try {
     sendNewtabOpenUrl((channel, payload) => posted.push({ channel, payload }), 'sol://terminal/')
     sendNewtabOpenUrlInSplit((channel, payload) => posted.push({ channel, payload }), 'sol://terminal/')
   } finally {
-    if (previousWindow === undefined) {
-      delete (globalThis as typeof globalThis & { window?: unknown }).window
-    } else {
-      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
-    }
+    restoreTestWindow(previousWindow)
   }
 
   assert.deepEqual(posted, [
@@ -224,11 +239,9 @@ test('newtab split open-url keeps hash fallback when the typed bridge channel is
   let hash = ''
   const url = 'sol://terminal/?scopeId=scope-1&terminalInstanceId=term-1'
 
-  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+  setTestWindow({
     contentViewPage: {
-      info: {
-        allowedPageChannels: [],
-      },
+      info: newtabPageInfo([]),
     },
     location: {
       set hash(next: string) {
@@ -238,16 +251,12 @@ test('newtab split open-url keeps hash fallback when the typed bridge channel is
         return hash
       },
     },
-  }
+  })
 
   try {
     sendNewtabOpenUrlInSplit((channel, payload) => posted.push({ channel, payload }), url)
   } finally {
-    if (previousWindow === undefined) {
-      delete (globalThis as typeof globalThis & { window?: unknown }).window
-    } else {
-      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
-    }
+    restoreTestWindow(previousWindow)
   }
 
   assert.deepEqual(posted, [
@@ -286,7 +295,7 @@ test('newtab start-chat posts through the typed bridge with hash fallback', () =
   let hash = ''
   let replaced = false
 
-  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+  setTestWindow({
     location: {
       set hash(next: string) {
         hash = next
@@ -298,7 +307,7 @@ test('newtab start-chat posts through the typed bridge with hash fallback', () =
         replaced = true
       },
     },
-  }
+  })
 
   try {
     sendNewtabStartChat((channel, payload) => posted.push({ channel, payload }), 'hello', {
@@ -310,11 +319,7 @@ test('newtab start-chat posts through the typed bridge with hash fallback', () =
       chatMode: 'plan',
     })
   } finally {
-    if (previousWindow === undefined) {
-      delete (globalThis as typeof globalThis & { window?: unknown }).window
-    } else {
-      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
-    }
+    restoreTestWindow(previousWindow)
   }
 
   assert.deepEqual(posted, [
@@ -343,9 +348,9 @@ test('newtab start-chat posts through the typed bridge with hash fallback', () =
 test('newtab start-chat can carry selected skill mention contexts', () => {
   const posted: Array<{ channel: string; payload: unknown }> = []
   const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
-  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+  setTestWindow({
     location: { hash: '', assign: () => {}, replace: () => {} },
-  }
+  })
 
   try {
     sendNewtabStartChat(
@@ -356,11 +361,7 @@ test('newtab start-chat can carry selected skill mention contexts', () => {
       '<p>fix this <span data-type="mention" data-path="skill">visual-debug</span> layout</p>',
     )
   } finally {
-    if (previousWindow === undefined) {
-      delete (globalThis as typeof globalThis & { window?: unknown }).window
-    } else {
-      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
-    }
+    restoreTestWindow(previousWindow)
   }
 
   assert.deepEqual(posted, [
@@ -381,7 +382,7 @@ test('newtab start-chat carries image attachments through the typed bridge only'
   const posted: Array<{ channel: string; payload: unknown }> = []
   const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
   let hash = ''
-  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+  setTestWindow({
     location: {
       set hash(next: string) {
         hash = next
@@ -390,7 +391,7 @@ test('newtab start-chat carries image attachments through the typed bridge only'
         return hash
       },
     },
-  }
+  })
 
   try {
     sendNewtabStartChat(
@@ -409,11 +410,7 @@ test('newtab start-chat carries image attachments through the typed bridge only'
       }],
     )
   } finally {
-    if (previousWindow === undefined) {
-      delete (globalThis as typeof globalThis & { window?: unknown }).window
-    } else {
-      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
-    }
+    restoreTestWindow(previousWindow)
   }
 
   assert.deepEqual(posted, [
@@ -528,7 +525,7 @@ test('newtab default-browser prompt uses typed bridge commands', async () => {
   const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
   let hash = ''
 
-  ;(globalThis as typeof globalThis & { window?: unknown }).window = {
+  setTestWindow({
     location: {
       set hash(next: string) {
         hash = next
@@ -537,17 +534,13 @@ test('newtab default-browser prompt uses typed bridge commands', async () => {
         return hash
       },
     },
-  }
+  })
 
   try {
     sendNewtabDefaultBrowserStatusRequest((channel, payload) => posted.push({ channel, payload }))
     sendNewtabSetDefaultBrowser((channel, payload) => posted.push({ channel, payload }))
   } finally {
-    if (previousWindow === undefined) {
-      delete (globalThis as typeof globalThis & { window?: unknown }).window
-    } else {
-      ;(globalThis as typeof globalThis & { window?: unknown }).window = previousWindow
-    }
+    restoreTestWindow(previousWindow)
   }
 
   assert.deepEqual(posted[0], { channel: 'newtab:default-browser-status-request', payload: {} })

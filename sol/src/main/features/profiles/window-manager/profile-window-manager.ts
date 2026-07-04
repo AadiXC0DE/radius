@@ -11,9 +11,13 @@ let browserWindowModule: BrowserWindowModule | null = null
 
 function getBrowserWindowModule(): BrowserWindowModule {
   if (!browserWindowModule) {
-    browserWindowModule = (requireFromHere('electron') as typeof import('electron')).BrowserWindow
+    const BrowserWindow = (requireFromHere('electron') as typeof import('electron')).BrowserWindow
+    if (!BrowserWindow) throw new Error('Electron BrowserWindow module is unavailable')
+    browserWindowModule = BrowserWindow
   }
-  return browserWindowModule
+  const module = browserWindowModule
+  if (!module) throw new Error('Electron BrowserWindow module is unavailable')
+  return module
 }
 
 export type ProfileWindowManager = {

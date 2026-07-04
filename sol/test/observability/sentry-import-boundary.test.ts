@@ -29,9 +29,9 @@ const ALLOWED_PREFIXES = [
 
 async function walk(dir: string): Promise<string[]> {
   const out: string[] = []
-  let entries: Awaited<ReturnType<typeof readdir>>
+  let entries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>
   try {
-    entries = await readdir(dir, { withFileTypes: true })
+    entries = await readdir(dir, { withFileTypes: true, encoding: 'utf8' })
   } catch {
     return out
   }

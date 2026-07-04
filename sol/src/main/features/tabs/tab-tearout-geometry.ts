@@ -1,4 +1,5 @@
 import type { TabsOrientation } from '@shared/tabs/tab-tearout'
+import type { Rectangle } from 'electron'
 
 export type TearOutScreenPoint = {
   x: number
@@ -36,10 +37,10 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 export function getTargetWindowBoundsForSourceBounds(
-  sourceBounds: Electron.Rectangle,
+  sourceBounds: Rectangle,
   pointer: TearOutScreenPoint,
   tabRect: TearOutScreenRect,
-): Electron.Rectangle {
+): Rectangle {
   const offsetX = Math.round(pointer.x - tabRect.x)
   const offsetY = Math.round(pointer.y - tabRect.y)
 
@@ -51,7 +52,7 @@ export function getTargetWindowBoundsForSourceBounds(
   }
 }
 
-export function getPreviewSizeForSourceBounds(sourceBounds: Electron.Rectangle): TearOutPreviewSize {
+export function getPreviewSizeForSourceBounds(sourceBounds: Rectangle): TearOutPreviewSize {
   const scaledWidth = Math.round(sourceBounds.width * PREVIEW_SCALE)
   const scaledHeight = Math.round(sourceBounds.height * PREVIEW_SCALE)
 
