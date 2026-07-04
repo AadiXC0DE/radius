@@ -23,6 +23,7 @@ import {
   passwordSignUp,
   verifyEmail,
   WORKOS_AUTH_PROTOCOL,
+  workOSAuthUserFacingErrorMessage,
   type WorkOSAuthCallbackResult,
 } from './auth'
 import {
@@ -125,7 +126,7 @@ function isDefaultAppProcess(): boolean {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return workOSAuthUserFacingErrorMessage(error)
 }
 
 function describeActionError(error: unknown): Record<string, unknown> {

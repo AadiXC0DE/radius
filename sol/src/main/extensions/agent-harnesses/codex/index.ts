@@ -1,7 +1,3 @@
-import { chmod, mkdtemp, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-
 import type {
   BrowserShellChatStartRequest,
   BrowserShellPermissionMode,
@@ -58,10 +54,6 @@ const CODEX_AUTH_STATUS_CACHE_MS = 10_000
 let cachedCodexAuthStatus:
   | { expiresAt: number; promise: Promise<RuntimeAgentAuthStatus> }
   | null = null
-
-function shellSingleQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`
-}
 
 function permissionModeToApprovalPolicy(mode: BrowserShellPermissionMode | undefined): string | undefined {
   if (mode === 'auto-approve' || mode === 'bypass') return 'never'
@@ -275,29 +267,12 @@ const defaultDependencies: CodexRuntimeExtensionDependencies = {
     clearCachedDefaultCodexAuthStatus()
   },
   runLogin: async () => {
-    const { resolveBundledCodexPath } = await import('../../../lib/codex/binary.ts')
-    const { getUserCodexHome } = await import('../../../lib/codex/user-config.ts')
-    const codexPath = resolveBundledCodexPath()
-    if (!codexPath) {
-      throw new Error('Bundled Codex was not found. In dev, run `pnpm stage:codex-runtime` from sol/.')
-    }
-
-    const scriptDir = await mkdtemp(join(tmpdir(), 'sol-codex-login-'))
-    const scriptPath = join(scriptDir, 'Run Codex Login.command')
-    const script = [
-      '#!/bin/zsh',
-      'set -e',
-      `export CODEX_HOME=${shellSingleQuote(getUserCodexHome())}`,
-      `${shellSingleQuote(codexPath)} login`,
-      'echo',
-      'echo "Codex login finished. You can close this window."',
-      'read -k 1 "?Press any key to close..." || true',
-      '',
-    ].join('\n')
-    await writeFile(scriptPath, script, { mode: 0o700 })
-    await chmod(scriptPath, 0o700)
+    const { runCodexAppServerAccountLogin } = await import('../../../lib/codex/account-login.ts')
     clearCachedDefaultCodexAuthStatus()
-    await openPathInDefaultApp(scriptPath)
+    console.info('[codex:settings:login] starting app-server account login')
+    await runCodexAppServerAccountLogin()
+    clearCachedDefaultCodexAuthStatus()
+    console.info('[codex:settings:login] app-server account login completed')
   },
   openConfig: async (target) => {
     const {
@@ -334,6 +309,16 @@ function codexAuthStatusForSetupLane(
   status: RuntimeAgentAuthStatus,
   setupLaneId: string | undefined,
 ): RuntimeAgentAuthStatus {
+  if (setupLaneId === 'codex-cli' && status.credentialType === 'api-key') {
+    return {
+      connected: false,
+      credentialSource: 'none',
+      credentialType: 'none',
+      description: 'Create config.toml or run codex login to set up your Codex harness.',
+      providerLabel: status.providerLabel,
+      authLabel: 'Needs login',
+    }
+  }
   if (setupLaneId === 'codex-api-key' && status.credentialType !== 'api-key') {
     return {
       connected: false,

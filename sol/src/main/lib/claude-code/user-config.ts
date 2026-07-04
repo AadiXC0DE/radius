@@ -263,12 +263,17 @@ export async function getUserClaudeCodeConfigStatus(
 export async function buildClaudeCodeEnv(args: {
   cwd?: string
   env?: NodeJS.ProcessEnv
+  activeSetupLaneId?: string
 } = {}): Promise<NodeJS.ProcessEnv> {
   const sourceEnv = args.env ?? process.env
   const env: NodeJS.ProcessEnv = {
     ...sourceEnv,
     CLAUDE_CONFIG_DIR: getUserClaudeCodeHome(sourceEnv),
     CLAUDE_AGENT_SDK_CLIENT_APP: 'sol-browser',
+  }
+  if (args.activeSetupLaneId === 'claude-oauth') {
+    delete env.ANTHROPIC_API_KEY
+    return env
   }
   if (!nonEmptyEnv('ANTHROPIC_API_KEY', env)) {
     const apiKey = await readSolApiKey(sourceEnv)

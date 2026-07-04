@@ -3,6 +3,7 @@ import process from 'node:process'
 
 type ElectronShell = {
   openPath(targetPath: string): Promise<string>
+  openExternal?(targetUrl: string): Promise<void>
 }
 
 type OpenPathSpawn = (
@@ -35,8 +36,14 @@ async function loadElectronShell(): Promise<ElectronShell | null> {
     const electron = await import('electron') as { shell?: Partial<ElectronShell> }
     const shell = electron.shell
     const openPath = shell?.openPath
+    const openExternal = shell?.openExternal
     return typeof openPath === 'function'
-      ? { openPath: (targetPath) => openPath.call(shell, targetPath) }
+      ? {
+          openPath: (targetPath) => openPath.call(shell, targetPath),
+          ...(typeof openExternal === 'function'
+            ? { openExternal: (targetUrl) => openExternal.call(shell, targetUrl) }
+            : {}),
+        }
       : null
   } catch {
     return null
@@ -91,4 +98,17 @@ export async function openPathInDefaultApp(
   }
 
   await openPathWithSystemCommand(targetPath, options)
+}
+
+export async function openUrlInDefaultBrowser(
+  targetUrl: string,
+  options: OpenPathOptions = {},
+): Promise<void> {
+  const electronShell = await (options.loadElectronShell ?? loadElectronShell)()
+  if (electronShell?.openExternal) {
+    await electronShell.openExternal(targetUrl)
+    return
+  }
+
+  await openPathWithSystemCommand(targetUrl, options)
 }

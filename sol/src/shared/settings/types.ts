@@ -91,6 +91,7 @@ export type NativeSettingsChatSetupFieldSnapshot = {
 export type NativeSettingsChatSetupLaneSnapshot = {
   id: string
   label: string
+  active?: boolean
   logo?: NativeSettingsChatAgentLogo
   description?: string
   detailRows?: NativeSettingsChatDetailRowSnapshot[]
@@ -150,10 +151,12 @@ export type NativeSettingsChatAgentSnapshot = {
   description?: string
   overview?: string
   runtimeLabel?: string
+  runtimeProvider?: BrowserShellRuntimeProvider
   models?: string[]
   settingsItems?: string[]
   capabilities?: string[]
   setupLanes?: NativeSettingsChatSetupLaneSnapshot[]
+  activeSetupLaneId?: string
   advancedSetup?: NativeSettingsChatAdvancedSetupSnapshot
   /** Per-provider default permission policy popup (absent → no control). */
   permissionsControl?: NativeSettingsChatPermissionsControlSnapshot
@@ -393,6 +396,12 @@ export type NativeSettingsAction =
       setupLaneId: string
       values?: Record<string, string>
       apiKey?: string
+    }
+  | {
+      type: 'set-harness-active-setup-lane'
+      provider?: BrowserShellRuntimeProvider
+      harnessId: string
+      setupLaneId: string
     }
   | {
       type: 'clear-harness-settings'

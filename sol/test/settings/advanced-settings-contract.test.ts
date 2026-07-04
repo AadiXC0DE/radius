@@ -37,6 +37,10 @@ const SETTINGS_PREFERENCES_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/features/settings/settings-preferences-store.ts'),
   'utf8',
 )
+const NATIVE_CHAT_AGENT_UI_STATE_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/features/settings/native-chat-agent-ui-state.ts'),
+  'utf8',
+)
 const AGENT_AUTH_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/lib/agent-auth/agent-auth-service.ts'),
   'utf8',
@@ -571,6 +575,10 @@ test('native chat harness detail shows connection choices and advanced setup onl
     NATIVE_CHAT_RENDER_SOURCE,
     /@"Not Connected"/,
   )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /ChatProviderConnectionLabel[\s\S]*sourceLabel = @"API Key"[\s\S]*sourceLabel = @"CLI"[\s\S]*stringWithFormat:@"%@ · %@"/,
+  )
   assert.doesNotMatch(
     NATIVE_CHAT_RENDER_SOURCE,
     /@"Models available"/,
@@ -587,6 +595,14 @@ test('native chat harness detail shows connection choices and advanced setup onl
     NATIVE_CHAT_RENDER_SOURCE,
     /addChatSetupLaneSelectorForAgentId:[\s\S]*addChatAdvancedSetupFooterButton:advancedSetup/,
   )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /active \? \[NSString stringWithFormat:@"%@ ✓"[\s\S]*@selector\(selectActiveChatSetupLaneFromSegment:\)[\s\S]*@"set-harness-active-setup-lane"/,
+  )
+  assert.doesNotMatch(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /addChatActiveSetupLaneSelectorForAgent|labelText:@"Use"|labelText:@"Edit"/,
+  )
   assert.doesNotMatch(
     NATIVE_CHAT_RENDER_SOURCE,
     /addChatSectionHeader:@"Configuration"/,
@@ -601,7 +617,7 @@ test('native chat harness detail shows connection choices and advanced setup onl
   )
   assert.match(
     NATIVE_SETTINGS_SOURCE,
-    /selectedChatSetupLaneIds[\s\S]*selectChatSetupLaneFromSegment:/,
+    /selectedChatSetupLaneIds[\s\S]*selectActiveChatSetupLaneFromSegment:[\s\S]*selectChatSetupLaneFromSegment:/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -610,6 +626,14 @@ test('native chat harness detail shows connection choices and advanced setup onl
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
     /selectedSetupLaneIdForAgentId:agentId setupLanes:setupLanes[\s\S]*visibleSetupLanes = selectedLane \? @\[ selectedLane \] : @\[\]/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /addChatPermissionsControlForAgent:[\s\S]*controlRowHeight = 30\.0[\s\S]*popupYOffset = 2\.0[\s\S]*labelY = y \+ floor\(\(controlRowHeight - labelHeight\) \/ 2\.0\)[\s\S]*popupY = y \+ floor\(\(controlRowHeight - popupHeight\) \/ 2\.0\) \+ popupYOffset/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /chatPermissionsControlHeightForAgent:[\s\S]*CGFloat height = 6\.0 \+ 30\.0 \+ 2\.0[\s\S]*bottomAlignedPermissionsY = hasAdvancedSetupAction[\s\S]*advancedSetupY - permissionsHeight - 8\.0/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -781,7 +805,11 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const setupLanes = config\.setupLanes\.map/,
+    /const laneSnapshots = config\.setupLanes\.map/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /activeSetupLaneForHarness[\s\S]*agentHarnessActiveSetupLanes[\s\S]*active: lane\.id === activeLane\?\.id/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -804,6 +832,14 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /selected: index === 0/,
+  )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /set-default-chat-model' as const, model: defaultModel/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /Harness selection is controlled by the chat runtime/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -952,7 +988,27 @@ test('native chat harness setup lanes keep provider and harness settings actions
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
-    /case 'execute-harness-settings-action':[\s\S]*executeRuntimeManagedAgentSettingsAction/,
+    /case 'execute-harness-settings-action':[\s\S]*setNativeHarnessSetupLaneConnectState\(action\.harnessId, action\.setupLaneId, 'running'\)[\s\S]*executeRuntimeManagedAgentSettingsAction/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /setNativeHarnessSetupLaneConnectState\(action\.harnessId, action\.setupLaneId, 'success'\)[\s\S]*setTimeout\(\(\) => \{[\s\S]*setNativeHarnessSetupLaneConnectState\(action\.harnessId, action\.setupLaneId, 'idle'\)/,
+  )
+  assert.match(
+    NATIVE_CHAT_AGENT_UI_STATE_SOURCE,
+    /connectStateByHarnessSetupLane[\s\S]*getNativeHarnessSetupLaneConnectState[\s\S]*setNativeHarnessSetupLaneConnectState/,
+  )
+  assert.match(
+    SETTINGS_PREFERENCES_SOURCE,
+    /agentHarnessActiveSetupLanes: Record<string, string>[\s\S]*agentHarnessActiveSetupLanes: \{\}[\s\S]*parseStringRecord\(next\.agentHarnessActiveSetupLanes\)/,
+  )
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /type: 'set-harness-active-setup-lane'[\s\S]*harnessId: string[\s\S]*setupLaneId: string/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'set-harness-active-setup-lane':[\s\S]*setAgentHarnessActiveSetupLane\(action\.harnessId, action\.setupLaneId\)/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -981,6 +1037,18 @@ test('native chat harness setup lanes keep provider and harness settings actions
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /lane\.primaryActionId[\s\S]*type: 'execute-harness-settings-action'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /getNativeHarnessSetupLaneConnectState\(config\.id, lane\.id\)/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /lane\.primaryActionId && connectState === 'running'[\s\S]*buttonLabel: 'Opening\.\.\.'[\s\S]*buttonEnabled: false/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /lane\.primaryActionId && connectState === 'success'[\s\S]*buttonLabel: 'Connected'[\s\S]*buttonEnabled: false/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -1044,7 +1112,7 @@ test('native chat harness setup lanes keep provider and harness settings actions
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /CGFloat advancedSetupY = MAX\(y \+ 6\.0, detailScrollHeight - 42\.0\)/,
+    /advancedSetupY = MAX\(y \+ 6\.0, advancedSetupY\)/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,

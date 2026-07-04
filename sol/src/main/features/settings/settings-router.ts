@@ -13,7 +13,10 @@ import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from '.
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
 import { writeSolAgentPermissions, writeSolDeclaredChatDefaults } from './sol-settings-toml'
 import { isAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
-import { setNativeChatAgentConnectState } from './native-chat-agent-ui-state'
+import {
+  setNativeChatAgentConnectState,
+  setNativeHarnessSetupLaneConnectState,
+} from './native-chat-agent-ui-state'
 import {
   cancelAgentAuth,
   connectAgentAuth,
@@ -415,6 +418,17 @@ function clearCachedHarnessModelCatalog(provider: string): void {
   broadcastSettingsPreferences()
 }
 
+function setAgentHarnessActiveSetupLane(harnessId: string, setupLaneId: string): void {
+  if (!harnessId || !setupLaneId) return
+  updateNativeSettingsPreferences({
+    agentHarnessActiveSetupLanes: {
+      ...getNativeSettingsPreferences().agentHarnessActiveSetupLanes,
+      [harnessId]: setupLaneId,
+    },
+  })
+  broadcastSettingsPreferences()
+}
+
 async function runQuietSettingsUpdate(action: () => Promise<unknown>): Promise<void> {
   const runId = ++settingsUpdateRunId
   const startedAt = Date.now()
@@ -664,6 +678,11 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       scheduleMacPresenterRefresh()
       return
     }
+    case 'set-harness-active-setup-lane': {
+      setAgentHarnessActiveSetupLane(action.harnessId, action.setupLaneId)
+      scheduleMacPresenterRefresh()
+      return
+    }
     case 'submit-harness-settings': {
       const apiKey = typeof action.values?.apiKey === 'string'
         ? action.values.apiKey
@@ -689,6 +708,7 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
         setupLaneId: action.setupLaneId,
         hasModelCatalog: Boolean(result?.modelCatalog),
       })
+      setAgentHarnessActiveSetupLane(action.harnessId, action.setupLaneId)
       if (result) cacheHarnessModelCatalog(result.modelCatalog)
       emitAgentAuthChanged()
       scheduleMacPresenterRefresh()
@@ -704,13 +724,33 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       return
     }
     case 'execute-harness-settings-action': {
-      const result = await executeRuntimeManagedAgentSettingsAction(action.provider, {
-        setupLaneId: action.setupLaneId,
-        actionId: action.actionId,
-      })
-      if (result) cacheHarnessModelCatalog(result.modelCatalog)
-      emitAgentAuthChanged()
-      scheduleMacPresenterRefresh()
+      if (action.setupLaneId) {
+        setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'running')
+        scheduleMacPresenterRefresh()
+      }
+      try {
+        const result = await executeRuntimeManagedAgentSettingsAction(action.provider, {
+          setupLaneId: action.setupLaneId,
+          actionId: action.actionId,
+        })
+        if (action.setupLaneId) {
+          setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'success')
+          setAgentHarnessActiveSetupLane(action.harnessId, action.setupLaneId)
+          setTimeout(() => {
+            setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'idle')
+            scheduleMacPresenterRefresh()
+          }, 1500)
+        }
+        if (result) cacheHarnessModelCatalog(result.modelCatalog)
+        emitAgentAuthChanged()
+        scheduleMacPresenterRefresh()
+      } catch (error) {
+        if (action.setupLaneId) {
+          setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'idle')
+          scheduleMacPresenterRefresh()
+        }
+        throw error
+      }
       return
     }
     case 'connect-github': {

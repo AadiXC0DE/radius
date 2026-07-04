@@ -18,6 +18,7 @@ import {
   CURSOR_AGENT_FALLBACK_MODELS,
 } from '@shared/cursor/cursor-agent-model-catalog'
 import { SecureJsonStore } from '@main/lib/storage/secure-json-store.ts'
+import { SecureJsonStoreTimeoutError } from '@main/lib/storage/secure-json-store-timeout.ts'
 
 export interface CursorUserConfigStatus {
   connected: boolean
@@ -74,7 +75,16 @@ export async function resolveCursorApiKey(
   if (env.SOL_CURSOR_AGENT_REQUIRE_SCOPED_API_KEY === '1') {
     return null
   }
-  const stored = await cursorAuthStore.load()
+  let stored: CursorAuthRecord | null
+  try {
+    stored = await cursorAuthStore.load()
+  } catch (error) {
+    // Keychain too slow to decrypt the stored key right now — resolve as
+    // "no key" for this call; the store retains the file and the next load
+    // retries the decrypt.
+    if (error instanceof SecureJsonStoreTimeoutError) return null
+    throw error
+  }
   const apiKey = stored?.apiKey.trim()
   return apiKey
     ? {
