@@ -6,6 +6,7 @@ import {
   buildSidebarLayoutSnapshot,
   buildSidebarRowTransformProjection,
   buildSidebarSlotsWithPlaceholder,
+  coalesceRepeatedSidebarSectionSlots,
   filterSidebarEntriesForPinnedPreview,
   projectSidebarEntriesForBlockReorderPreview,
   projectSidebarEntriesForPendingDrop,
@@ -311,7 +312,7 @@ export function useSidebarLayoutState({
 
   const sidebarSlots = useMemo(
     () => {
-      return buildSidebarSlotsWithPlaceholder(
+      const slots = buildSidebarSlotsWithPlaceholder(
         visualBlockOrderedUnpinnedTabSlotEntries,
         visualTabGroups,
         (entry) => entry.tab.tabId,
@@ -319,24 +320,35 @@ export function useSidebarLayoutState({
         placeholderGroup,
         renderPendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
       )
+      return coalesceRepeatedSidebarSectionSlots(slots, sectionByGroupId)
     },
-    [placeholderGroup, renderPendingGroupDrop?.sourceGroupPlaceholderSide, visualBlockOrderedUnpinnedTabSlotEntries, visualTabGroups],
+    [
+      placeholderGroup,
+      renderPendingGroupDrop?.sourceGroupPlaceholderSide,
+      sectionByGroupId,
+      visualBlockOrderedUnpinnedTabSlotEntries,
+      visualTabGroups,
+    ],
   )
 
   const projectedSidebarSlots = useMemo(
-    () => buildSidebarSlotsWithPlaceholder(
-      projectedBlockOrderedUnpinnedTabSlotEntries,
-      projectedTabGroups,
-      (entry) => entry.tab.tabId,
-      (entry) => entry.leaves.map((leaf) => leaf.tabId),
-      projectedPlaceholderGroup,
-      pendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
-    ),
+    () => {
+      const slots = buildSidebarSlotsWithPlaceholder(
+        projectedBlockOrderedUnpinnedTabSlotEntries,
+        projectedTabGroups,
+        (entry) => entry.tab.tabId,
+        (entry) => entry.leaves.map((leaf) => leaf.tabId),
+        projectedPlaceholderGroup,
+        pendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
+      )
+      return coalesceRepeatedSidebarSectionSlots(slots, sectionByGroupId)
+    },
     [
       pendingGroupDrop?.sourceGroupPlaceholderSide,
       projectedBlockOrderedUnpinnedTabSlotEntries,
       projectedPlaceholderGroup,
       projectedTabGroups,
+      sectionByGroupId,
     ],
   )
 

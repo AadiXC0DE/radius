@@ -171,6 +171,11 @@ type MutableSidebarGroupSectionModel = Omit<SidebarGroupSectionModel, 'groupIds'
   tabIds: number[]
 }
 
+type SidebarSlotBlock<TabEntry> = {
+  sectionId: string | null
+  slots: SidebarTabGroupSlot<TabEntry>[]
+}
+
 export type SidebarLayoutSnapshot<TabEntry extends { slotId: string }> = {
   rows: SidebarRenderRow<TabEntry>[]
   totalHeight: number
@@ -617,6 +622,89 @@ export function projectSidebarTabGroupsForBlockReorderPreview(
   return projected ? nextGroups : [...groups]
 }
 
+function sidebarSlotBlockSectionId<TabEntry>(
+  slot: SidebarTabGroupSlot<TabEntry>,
+  sectionByGroupId?: ReadonlyMap<string, SidebarGroupSectionModel>,
+): string | null {
+  if (slot.kind !== 'group-title-slot' && slot.kind !== 'group-tab-slot') return null
+  return sectionByGroupId?.get(slot.group.id)?.id ?? null
+}
+
+function collectSidebarSlotBlocks<TabEntry>(
+  slots: readonly SidebarTabGroupSlot<TabEntry>[],
+  sectionByGroupId?: ReadonlyMap<string, SidebarGroupSectionModel>,
+): SidebarSlotBlock<TabEntry>[] {
+  const blocks: SidebarSlotBlock<TabEntry>[] = []
+
+  for (let slotIndex = 0; slotIndex < slots.length; slotIndex++) {
+    const slot = slots[slotIndex]
+    if (slot.kind === 'group-title-slot') {
+      const groupId = slot.group.id
+      const blockSlots: SidebarTabGroupSlot<TabEntry>[] = [slot]
+      while (slotIndex + 1 < slots.length) {
+        const nextSlot = slots[slotIndex + 1]
+        if (nextSlot?.kind !== 'group-tab-slot' || nextSlot.group.id !== groupId) break
+        slotIndex += 1
+        blockSlots.push(nextSlot)
+      }
+      blocks.push({
+        sectionId: sidebarSlotBlockSectionId(slot, sectionByGroupId),
+        slots: blockSlots,
+      })
+      continue
+    }
+
+    blocks.push({
+      sectionId: sidebarSlotBlockSectionId(slot, sectionByGroupId),
+      slots: [slot],
+    })
+  }
+
+  return blocks
+}
+
+export function coalesceRepeatedSidebarSectionSlots<TabEntry>(
+  slots: readonly SidebarTabGroupSlot<TabEntry>[],
+  sectionByGroupId?: ReadonlyMap<string, SidebarGroupSectionModel>,
+): readonly SidebarTabGroupSlot<TabEntry>[] {
+  if (!sectionByGroupId || sectionByGroupId.size === 0) return slots
+
+  // Source projects can own multiple groups, such as the root project and its worktrees.
+  // Keep those blocks together so one logical section renders one header.
+  const blocks = collectSidebarSlotBlocks(slots, sectionByGroupId)
+  const blocksBySectionId = new Map<string, SidebarSlotBlock<TabEntry>[]>()
+  const seenSectionIds = new Set<string>()
+  let hasRepeatedSection = false
+
+  for (const block of blocks) {
+    if (!block.sectionId) continue
+    const sectionBlocks = blocksBySectionId.get(block.sectionId) ?? []
+    sectionBlocks.push(block)
+    blocksBySectionId.set(block.sectionId, sectionBlocks)
+    if (seenSectionIds.has(block.sectionId)) {
+      hasRepeatedSection = true
+    } else {
+      seenSectionIds.add(block.sectionId)
+    }
+  }
+
+  if (!hasRepeatedSection) return slots
+
+  const emittedSectionIds = new Set<string>()
+  const coalescedBlocks: SidebarSlotBlock<TabEntry>[] = []
+  for (const block of blocks) {
+    if (!block.sectionId) {
+      coalescedBlocks.push(block)
+      continue
+    }
+    if (emittedSectionIds.has(block.sectionId)) continue
+    coalescedBlocks.push(...(blocksBySectionId.get(block.sectionId) ?? [block]))
+    emittedSectionIds.add(block.sectionId)
+  }
+
+  return coalescedBlocks.flatMap((block) => block.slots)
+}
+
 export function buildSidebarLayoutSnapshot<TabEntry extends { slotId: string }>(
   input: {
     hoverInsertionState?: SidebarHoverInsertion | null
@@ -627,13 +715,14 @@ export function buildSidebarLayoutSnapshot<TabEntry extends { slotId: string }>(
   },
 ): SidebarLayoutSnapshot<TabEntry> {
   const metrics = input.metrics ?? SIDEBAR_LAYOUT_METRICS
+  const slots = coalesceRepeatedSidebarSectionSlots(input.slots, input.sectionByGroupId)
   const rows: SidebarRenderRowWithoutLayout<TabEntry>[] = []
   let currentSectionId: string | null = null
   let currentSectionSegment: MutableSidebarGroupSectionModel | null = null
   const sectionHeaderOccurrenceById = new Map<string, number>()
 
-  for (let slotIndex = 0; slotIndex < input.slots.length; slotIndex++) {
-    const slot = input.slots[slotIndex]
+  for (let slotIndex = 0; slotIndex < slots.length; slotIndex++) {
+    const slot = slots[slotIndex]
     if (slot.kind === 'group-title-slot') {
       const section = input.sectionByGroupId?.get(slot.group.id) ?? null
       if (section && currentSectionId !== section.id) {
@@ -718,7 +807,7 @@ export function buildSidebarLayoutSnapshot<TabEntry extends { slotId: string }>(
         renderKey: `group-tab:${slot.group.id}:${slot.entry.slotId}`,
         tabId: slot.tabId,
       })
-      const nextSlot = input.slots[slotIndex + 1]
+      const nextSlot = slots[slotIndex + 1]
       const nextSlotGroupId =
         nextSlot?.kind === 'group-title-slot' || nextSlot?.kind === 'group-tab-slot'
           ? nextSlot.group.id
