@@ -494,6 +494,7 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
         callId: stringPayload(event.payload.toolId, event.parentId ?? event.eventId),
         toolName: stringPayload(event.payload.toolName, 'tool'),
         toolLabel: stringPayload(event.payload.label, stringPayload(event.payload.toolName, 'Running tool')),
+        ...(event.payload.labelAuthoritative === true ? { labelAuthoritative: true } : {}),
         args: event.payload.args as Record<string, unknown> | undefined,
         ...(event.kind === 'tool.output.delta'
           ? { streamingOutput: stringPayload(event.payload.text) }

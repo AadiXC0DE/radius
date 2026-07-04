@@ -25,13 +25,14 @@ import { PlanModeTool } from './PlanMode';
 import { ReadTool } from './Read';
 import { SemanticSearchTool } from './SemanticSearch';
 import { SkillTool } from './Skill';
+import { SubagentTool } from './Subagent';
 import { TaskTool } from './Task';
 import { TerminalTool } from './Terminal';
 import { TodosTool } from './Todos';
 import { WebFetchTool } from './WebFetch';
 import { WebSearchTool } from './WebSearch';
 import { WriteTool } from './Write';
-import { detectToolTypeForItem, findMatchingPendingMcpToolCall, getCodexCommandViewKind, hasEditableContent, isBashFindCommand, isBashLsCommand, isCommandExecutionTool, isCompactionTool, isGenericFileWrite, isImageProcessingEdit, isPlanModeTool, isSkillTool, isTaskTool, } from './helpers';
+import { detectToolTypeForItem, findMatchingPendingMcpToolCall, getCodexCommandViewKind, hasEditableContent, isBashFindCommand, isBashLsCommand, isCommandExecutionTool, isCompactionTool, isGenericFileWrite, isImageProcessingEdit, isPlanModeTool, isSkillTool, isSubagentTool, isTaskTool, } from './helpers';
 import { PermissionApprovalCard } from './PermissionApproval';
 import { useToolHostContext } from './ToolHostContext';
 export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
@@ -64,6 +65,9 @@ export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
     }
     if (isTaskTool(item.toolName)) {
         return <TaskTool item={item} payload={payload}/>;
+    }
+    if (isSubagentTool(item.toolName)) {
+        return <SubagentTool item={item} payload={payload}/>;
     }
     if (isSkillTool(item.toolName)) {
         return <SkillTool item={item} payload={payload}/>;

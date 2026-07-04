@@ -29,6 +29,7 @@ import { PlanModeTool } from './PlanMode'
 import { ReadTool } from './Read'
 import { SemanticSearchTool } from './SemanticSearch'
 import { SkillTool } from './Skill'
+import { SubagentTool } from './Subagent'
 import { TaskTool } from './Task'
 import { TerminalTool } from './Terminal'
 import { TodosTool } from './Todos'
@@ -48,6 +49,7 @@ import {
   isImageProcessingEdit,
   isPlanModeTool,
   isSkillTool,
+  isSubagentTool,
   isTaskTool,
 } from './helpers'
 import { PermissionApprovalCard } from './PermissionApproval'
@@ -91,6 +93,10 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
 
   if (isTaskTool(item.toolName)) {
     return <TaskTool item={item} payload={payload} />
+  }
+
+  if (isSubagentTool(item.toolName)) {
+    return <SubagentTool item={item} payload={payload} />
   }
 
   if (isSkillTool(item.toolName)) {

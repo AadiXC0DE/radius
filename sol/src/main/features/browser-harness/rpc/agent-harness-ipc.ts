@@ -92,6 +92,14 @@ export function registerAgentHarnessIpcHandlers(): void {
         payload.conversationId,
         reason,
       )
+      // Deleting a conversation kills its persistent Claude Code session and any
+      // background tasks; merely closing the tab keeps them running.
+      if (reason === 'conversation-deleted') {
+        void import('@main/lib/claude-code/session-manager.ts')
+          .then(({ stopClaudeCodeSessionForConversation }) =>
+            stopClaudeCodeSessionForConversation(payload.conversationId, reason))
+          .catch(() => {})
+      }
     },
   )
 }

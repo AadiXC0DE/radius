@@ -28,6 +28,8 @@ interface ClaudeAssistantLikeMessage {
   is_error?: boolean
   result?: string
   session_id?: string
+  /** Structured tool output (e.g. BashOutput/AgentOutput) on tool_result user messages. */
+  tool_use_result?: unknown
 }
 
 type ClaudeRaw = Record<string, unknown> & {
@@ -35,9 +37,67 @@ type ClaudeRaw = Record<string, unknown> & {
   inspector_run_id: string
 }
 
+/**
+ * A background/subagent task lifecycle message (`type: 'system'`, subtypes
+ * `task_started` / `task_progress` / `task_notification` / `task_updated`).
+ */
+interface ClaudeTaskMessage {
+  type?: 'system'
+  subtype?: string
+  task_id?: string
+  tool_use_id?: string
+  description?: string
+  subagent_type?: string
+  task_type?: string
+  status?: 'completed' | 'failed' | 'stopped' | string
+  output_file?: string
+  summary?: string
+  skip_transcript?: boolean
+  usage?: { total_tokens?: number; tool_uses?: number; duration_ms?: number }
+  last_tool_name?: string
+  patch?: {
+    status?: string
+    description?: string
+    error?: string
+    is_backgrounded?: boolean
+  }
+}
+
+/** Per-elapsed-time heartbeat for a running tool (`type: 'tool_progress'`). */
+interface ClaudeToolProgressMessage {
+  type?: 'tool_progress'
+  tool_use_id?: string
+  tool_name?: string
+  parent_tool_use_id?: string | null
+  elapsed_time_seconds?: number
+}
+
+/** Tracked state for one background task (keyed by `task_id`). */
+interface ClaudeTaskInfo {
+  toolId: string
+  toolName: string
+  description: string
+  skipTranscript: boolean
+  /**
+   * Assistant text streamed after the task launched. When true, the task's
+   * settlement additionally emits a fresh marker row at the current stream
+   * position: the anchored launch row completes in place (it must not move),
+   * but only a NEW work item after that text makes the transcript treat it as
+   * interim work — the tool-call-boundary semantics Codex streams get for free.
+   */
+  textStreamedSinceStart?: boolean
+}
+
+/** Aggregated activity for one running subagent (keyed by parent tool_use id). */
+interface ClaudeSubagentActivity {
+  toolUses: number
+  lastToolName?: string
+  startedAtMs: number
+}
+
 /** A Claude Agent SDK `stream_event` wrapping a raw Anthropic streaming event. */
 interface ClaudeStreamEventMessage {
-  type: 'stream_event'
+  type?: 'stream_event'
   event?: {
     type: string
     index?: number
@@ -64,7 +124,26 @@ const CLAUDE_CODE_TOOL_NAME_TO_KIND: Record<string, ToolKind> = {
   WebFetch: 'browser',
   WebSearch: 'search',
   TodoWrite: 'todos',
+  // `Task` is the legacy alias for `Agent` (SDK 0.3.x rename); both stay mapped.
   Task: 'terminal',
+  Agent: 'terminal',
+  Monitor: 'terminal',
+  TaskStop: 'terminal',
+  TaskOutput: 'terminal',
+  TaskCreate: 'todos',
+  TaskGet: 'todos',
+  TaskList: 'todos',
+  TaskUpdate: 'todos',
+  Workflow: 'todos',
+  AskUserQuestion: 'unknown',
+  EnterPlanMode: 'todos',
+  ExitPlanMode: 'todos',
+  EnterWorktree: 'terminal',
+  ExitWorktree: 'terminal',
+  CronCreate: 'todos',
+  CronDelete: 'todos',
+  CronList: 'todos',
+  SlashCommand: 'read',
   Skill: 'read',
   ListMcpResources: 'ls',
   ReadMcpResource: 'read',
@@ -84,6 +163,24 @@ const CLAUDE_CODE_TOOL_LABELS: Record<string, string> = {
   WebSearch: 'Searching web',
   TodoWrite: 'Updating tasks',
   Task: 'Running subtask',
+  Agent: 'Running subagent',
+  Monitor: 'Monitoring',
+  TaskStop: 'Stopping task',
+  TaskOutput: 'Getting task output',
+  TaskCreate: 'Updating tasks',
+  TaskGet: 'Reading task',
+  TaskList: 'Listing tasks',
+  TaskUpdate: 'Updating tasks',
+  Workflow: 'Running workflow',
+  AskUserQuestion: 'Asking a question',
+  EnterPlanMode: 'Entering plan mode',
+  ExitPlanMode: 'Presenting plan',
+  EnterWorktree: 'Creating worktree',
+  ExitWorktree: 'Leaving worktree',
+  CronCreate: 'Scheduling task',
+  CronDelete: 'Removing scheduled task',
+  CronList: 'Listing scheduled tasks',
+  SlashCommand: 'Running slash command',
   Skill: 'Reading skill',
   ListMcpResources: 'Listing resources',
   ReadMcpResource: 'Reading resource',
@@ -133,9 +230,21 @@ function claudeToolLabel(toolName: string, kind: ToolKind, completed: boolean): 
     .replace(/^Searching web\b/, 'Searched web')
     .replace(/^Searching\b/, 'Searched')
     .replace(/^Running command\b/, 'Ran command')
+    .replace(/^Running\b/, 'Ran')
     .replace(/^Fetching page\b/, 'Fetched page')
     .replace(/^Fetching\b/, 'Fetched')
     .replace(/^Updating tasks\b/, 'Updated tasks')
+    .replace(/^Updating\b/, 'Updated')
+    .replace(/^Monitoring\b/, 'Monitored')
+    .replace(/^Stopping\b/, 'Stopped')
+    .replace(/^Getting\b/, 'Got')
+    .replace(/^Scheduling\b/, 'Scheduled')
+    .replace(/^Removing\b/, 'Removed')
+    .replace(/^Asking\b/, 'Asked')
+    .replace(/^Entering\b/, 'Entered')
+    .replace(/^Presenting\b/, 'Presented')
+    .replace(/^Creating\b/, 'Created')
+    .replace(/^Leaving\b/, 'Left')
 }
 
 function claudeToolMetadata(toolName: string): ToolMetadata {
@@ -284,6 +393,7 @@ function toolEvent(args: {
   toolId: string
   toolName: string
   label: string
+  labelAuthoritative?: boolean
   args?: Record<string, unknown>
   result?: unknown
   text?: string
@@ -299,6 +409,7 @@ function toolEvent(args: {
       toolId: args.toolId,
       toolName: args.toolName,
       label: args.label,
+      ...(args.labelAuthoritative ? { labelAuthoritative: true } : {}),
       ...(args.args ? { args: args.args } : {}),
       ...(args.result !== undefined ? { result: args.result } : {}),
       ...(args.text !== undefined ? { text: args.text } : {}),
@@ -317,6 +428,24 @@ function toolEvent(args: {
  */
 export class ClaudeCodeCanonicalEventNormalizer {
   private readonly toolInfoByCallId = new Map<string, { name: string; args: Record<string, unknown> }>()
+  /** Background-task state per `task_id`, learned from `task_started`. */
+  private readonly taskInfoByTaskId = new Map<string, ClaudeTaskInfo>()
+  /**
+   * Tasks whose rows were already completed locally by a user stop
+   * (cancelRunningBackgroundTasks). The SDK's own late `task_notification`
+   * for these must be swallowed — ensureTaskInfo would otherwise resurrect
+   * the id and emit a duplicate row, possibly into a fresh turn.
+   */
+  private readonly cancelledTaskIds = new Set<string>()
+  /**
+   * tool_use ids that launched a background task. Their rows are NOT completed
+   * by the launch tool_result — they stay running (live labels) until
+   * task_notification completes them, so a finished-looking group never gets
+   * mutated by later task events.
+   */
+  private readonly backgroundToolUseIds = new Set<string>()
+  /** Live activity counters per running subagent (parent Agent tool_use id). */
+  private readonly subagentActivityByParentId = new Map<string, ClaudeSubagentActivity>()
   private reasoningOpen = false
   /** Streaming (`stream_event`) state: the id of the message currently streaming. */
   private streamMessageId: string | undefined
@@ -334,31 +463,51 @@ export class ClaudeCodeCanonicalEventNormalizer {
    *   messages, so assistant text/reasoning stream as deltas and the completed
    *   `assistant` message is used only to finalize (not re-emit) that text.
    */
-  constructor(private readonly runId: string, private readonly streamText = false) {}
+  constructor(private runId: string, private readonly streamText = false) {}
+
+  /**
+   * The normalizer now lives as long as the SDK session (which spans many Sol
+   * turns); the session pump restamps the run id at each turn attach so `raw`
+   * provenance tracks the turn that rendered the event.
+   */
+  setRunId(runId: string): void {
+    this.runId = runId
+  }
 
   normalize(message: SDKMessage): RuntimeAgentCanonicalEventInput[] {
     return this.routeMessage(message)
   }
 
   private routeMessage(message: SDKMessage): RuntimeAgentCanonicalEventInput[] {
+    // Boundary adapter: the SDK message union is viewed through the structural
+    // interfaces above; a single widening cast keeps every narrowing single-step.
+    const record = message as Record<string, unknown>
     const evt = message as ClaudeAssistantLikeMessage
     const raw: ClaudeRaw = {
-      ...(message as Record<string, unknown>),
+      ...record,
       __adapter: CLAUDE_CODE_EVENT_SOURCE,
       inspector_run_id: this.runId,
     }
+    // Subagent traffic (assistant/user/stream_event with parent_tool_use_id set)
+    // never renders as top-level transcript items: it collapses into a live
+    // one-line label update on the owning Agent tool row.
+    const parentToolUseId = record.parent_tool_use_id
+    if (typeof parentToolUseId === 'string' && parentToolUseId.trim()) {
+      return this.normalizeSubagentMessage(parentToolUseId, evt, raw)
+    }
     switch (evt.type) {
       case 'stream_event':
-        return this.normalizeStreamEvent(message as ClaudeStreamEventMessage, raw)
+        return this.normalizeStreamEvent(record as ClaudeStreamEventMessage, raw)
       case 'assistant':
         return this.normalizeAssistant(evt, raw)
       case 'user':
         return this.normalizeUser(evt, raw)
       case 'result':
         return this.normalizeResult(evt, raw)
+      case 'tool_progress':
+        return this.normalizeToolProgress(record as ClaudeToolProgressMessage, raw)
       case 'system':
-        // Init/session messages are UI noise; session handling stays in the runner.
-        return []
+        return this.normalizeSystem(record as ClaudeTaskMessage, raw)
       default:
         return []
     }
@@ -405,6 +554,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
           if (typeof event.index === 'number') this.streamToolIdByIndex.set(event.index, toolId)
           this.streamToolArgsJson.set(toolId, '')
           this.toolInfoByCallId.set(toolId, { name: toolName, args: initialArgs })
+          this.seedSubagentActivity(toolName, toolId)
           // Defer tool.started until args (path/command) are known — emit now only
           // if the block already carries them — so no path-less placeholder flashes.
           if (Object.keys(initialArgs).length) {
@@ -440,6 +590,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
         if (delta.type === 'text_delta' && typeof delta.text === 'string' && delta.text) {
           // Assistant text resumed → any active reasoning block is finished.
           this.reasoningOpen = false
+          this.markAssistantTextForRunningTasks()
           return [{
             kind: 'message.delta',
             source: CLAUDE_CODE_EVENT_SOURCE,
@@ -503,13 +654,41 @@ export class ClaudeCodeCanonicalEventNormalizer {
     }
   }
 
-  systemNotice(message: string, raw: unknown): RuntimeAgentCanonicalEventInput {
+  systemNotice(
+    message: string,
+    raw: unknown,
+    level: 'info' | 'warning' = 'warning',
+    display: 'notice' | 'status' = 'notice',
+  ): RuntimeAgentCanonicalEventInput {
     return {
       kind: 'system.notice',
       source: CLAUDE_CODE_EVENT_SOURCE,
-      payload: { level: 'warning', message, display: 'notice' },
+      payload: { level, message, display },
       raw,
     }
+  }
+
+  /**
+   * True when this tool_result reports a background launch (the task keeps
+   * running): a Bash `backgroundTaskId`, an Agent `async_launched`, a
+   * task_started already seen for this tool_use, or Bash's textual launch line.
+   */
+  private isBackgroundLaunch(
+    evt: ClaudeAssistantLikeMessage,
+    toolUseId: string,
+    success: unknown,
+  ): boolean {
+    if (this.backgroundToolUseIds.has(toolUseId)) return true
+    for (const candidate of [success, evt.tool_use_result]) {
+      if (!candidate || typeof candidate !== 'object') continue
+      const record = candidate as { backgroundTaskId?: unknown; status?: unknown }
+      if (typeof record.backgroundTaskId === 'string' && record.backgroundTaskId.trim()) return true
+      if (record.status === 'async_launched') return true
+    }
+    const text = success && typeof success === 'object' && typeof (success as { text?: unknown }).text === 'string'
+      ? (success as { text: string }).text
+      : ''
+    return /running in background with id/i.test(text)
   }
 
   turnErrorFromMessage(message: string, raw: unknown = null): RuntimeAgentCanonicalEventInput {
@@ -544,7 +723,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
       status: 'running',
       toolId,
       toolName: displayToolName(toolName),
-      label: claudeToolLabel(toolName, kind, false),
+      label: withSubagentDescription(claudeToolLabel(toolName, kind, false), toolName, args),
       ...(Object.keys(args).length ? { args } : {}),
       tool: claudeToolMetadata(toolName),
       raw,
@@ -566,6 +745,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
     const existing = this.toolInfoByCallId.get(toolId)
     const merged = { ...(existing?.args ?? {}), ...args }
     this.toolInfoByCallId.set(toolId, { name: toolName, args: merged })
+    this.seedSubagentActivity(toolName, toolId)
     if (!this.streamStartedToolIds.has(toolId)) {
       this.streamStartedToolIds.add(toolId)
       return [this.buildToolStarted(toolName, toolId, merged, raw)]
@@ -585,6 +765,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
       if (block.type === 'text') {
         const text = typeof block.text === 'string' ? block.text : ''
         if (!text || text.trim().toLowerCase() === 'none') continue
+        this.markAssistantTextForRunningTasks()
         events.push({
           kind: 'message.completed',
           source: CLAUDE_CODE_EVENT_SOURCE,
@@ -637,12 +818,29 @@ export class ClaudeCodeCanonicalEventNormalizer {
       const info = this.toolInfoByCallId.get(toolUseId)
       const toolName = info?.name ?? 'tool'
       const toolId = toolUseId || `claude-tool-${Date.now()}`
-      this.toolInfoByCallId.delete(toolUseId)
       const isError = block.is_error === true
       const kind = claudeToolKind(toolName)
       // For file tools, enrich result.success with renderer-shaped metadata built
       // from the captured args so the completed card shows +N -M and a diff panel.
       const resultPayload = parseToolResultPayload(block.content, isError)
+
+      // A background launch is not a completion: the task is still running, so
+      // the row stays live and task_notification completes it later.
+      if (!isError && toolUseId && this.isBackgroundLaunch(evt, toolUseId, resultPayload.success)) {
+        this.backgroundToolUseIds.add(toolUseId)
+        const description = descriptionFromArgs(info?.args)
+        events.push(this.buildToolUpdate({
+          toolName,
+          toolId,
+          label: `Running in background: ${description ?? claudeToolLabel(toolName, kind, false)}`,
+          args: info?.args,
+          background: true,
+          raw,
+        }))
+        continue
+      }
+
+      this.toolInfoByCallId.delete(toolUseId)
       const fileMeta = isError ? undefined : fileResultMetadata(toolName, info?.args ?? {})
       const result = fileMeta
         ? {
@@ -660,7 +858,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
         status: isError ? 'failed' : 'completed',
         toolId,
         toolName: displayToolName(toolName),
-        label: claudeToolLabel(toolName, kind, true),
+        label: withSubagentDescription(claudeToolLabel(toolName, kind, true), toolName, info?.args),
         ...(info?.args ? { args: info.args } : {}),
         result,
         tool: claudeToolMetadata(toolName),
@@ -679,4 +877,408 @@ export class ClaudeCodeCanonicalEventNormalizer {
     }
     return []
   }
+
+  /**
+   * Complete a subagent permission card row after the decision. The card was
+   * created by permissionRequested (subagent tool_uses render no rows of their
+   * own), and later subagent traffic is suppressed, so no SDK message will
+   * ever resolve it — Sol closes it out explicitly.
+   */
+  subagentPermissionResolved(args: {
+    toolName: string
+    toolId: string
+    summary: string
+    outcome: 'allow' | 'deny' | 'timeout'
+  }): RuntimeAgentCanonicalEventInput {
+    return this.buildToolUpdate({
+      toolName: args.toolName,
+      toolId: args.toolId,
+      kind: 'tool.completed',
+      status: args.outcome === 'allow' ? 'completed' : 'cancelled',
+      label: args.outcome === 'allow'
+        ? `Approved: ${args.summary}`
+        : args.outcome === 'timeout'
+          ? `Denied (no answer): ${args.summary}`
+          : `Denied: ${args.summary}`,
+      raw: {
+        __adapter: CLAUDE_CODE_EVENT_SOURCE,
+        inspector_run_id: this.runId,
+        reason: 'subagent-permission',
+        outcome: args.outcome,
+      },
+    })
+  }
+
+  /** Same-id `tool.started`/`tool.completed` re-emit used for label/status updates. */
+  private buildToolUpdate(args: {
+    toolName: string
+    toolId: string
+    label: string
+    kind?: 'tool.started' | 'tool.completed'
+    status?: RuntimeAgentCanonicalEventInput['status']
+    args?: Record<string, unknown>
+    result?: unknown
+    /** Task-backed rows anchor in creation order instead of floating like live spinners. */
+    background?: boolean
+    raw: unknown
+  }): RuntimeAgentCanonicalEventInput {
+    return toolEvent({
+      kind: args.kind ?? 'tool.started',
+      status: args.status ?? 'running',
+      toolId: args.toolId,
+      toolName: displayToolName(args.toolName),
+      label: args.label,
+      // Every buildToolUpdate call exists to change the row's text (live
+      // activity, completion past-tense); plain re-emits never touch labels.
+      labelAuthoritative: true,
+      ...(args.args && Object.keys(args.args).length ? { args: args.args } : {}),
+      ...(args.result !== undefined ? { result: args.result } : {}),
+      tool: args.background
+        ? { ...claudeToolMetadata(args.toolName), background: true }
+        : claudeToolMetadata(args.toolName),
+      raw: args.raw,
+    })
+  }
+
+  /**
+   * Collapse a subagent-originated message into a live one-line label on the
+   * owning Agent tool row ("{description} · {last tool} · {n} tools · {s}s").
+   * Only assistant tool_use blocks advance the counters; everything else from
+   * the subagent (text, thinking, tool results, stream deltas) is suppressed.
+   */
+  /** Start a subagent's elapsed-time clock when its Agent tool_use registers. */
+  private seedSubagentActivity(toolName: string, toolId: string): void {
+    if (toolName !== 'Agent' && toolName !== 'Task') return
+    if (this.subagentActivityByParentId.has(toolId)) return
+    this.subagentActivityByParentId.set(toolId, { toolUses: 0, startedAtMs: Date.now() })
+  }
+
+  private normalizeSubagentMessage(
+    parentToolUseId: string,
+    evt: ClaudeAssistantLikeMessage,
+    raw: ClaudeRaw,
+  ): RuntimeAgentCanonicalEventInput[] {
+    if (evt.type !== 'assistant') return []
+    const content = evt.message?.content
+    if (!Array.isArray(content)) return []
+    const toolUses = content.filter(
+      (block): block is Extract<ClaudeContentBlock, { type: 'tool_use' }> => block.type === 'tool_use',
+    )
+    if (toolUses.length === 0) return []
+
+    let activity = this.subagentActivityByParentId.get(parentToolUseId)
+    if (!activity) {
+      // Fallback only: seedSubagentActivity normally created this at the
+      // Agent tool_use, so elapsed time includes subagent startup latency.
+      activity = { toolUses: 0, startedAtMs: Date.now() }
+      this.subagentActivityByParentId.set(parentToolUseId, activity)
+    }
+    activity.toolUses += toolUses.length
+    const lastName = toolUses[toolUses.length - 1]?.name
+    if (typeof lastName === 'string' && lastName.trim()) activity.lastToolName = lastName
+
+    // The parent Agent row must still be live; once it completed (tool_result
+    // or task_notification) stray subagent frames stop updating it.
+    const parent = this.toolInfoByCallId.get(parentToolUseId)
+    if (!parent) return []
+    const description = typeof parent.args.description === 'string' ? parent.args.description : undefined
+    const elapsedSeconds = Math.max(1, Math.round((Date.now() - activity.startedAtMs) / 1000))
+    return [this.buildToolUpdate({
+      toolName: parent.name,
+      toolId: parentToolUseId,
+      label: composeActivityLabel(description ?? 'Subagent', {
+        lastToolName: activity.lastToolName,
+        toolUses: activity.toolUses,
+        elapsedSeconds,
+      }),
+      args: parent.args,
+      background: true,
+      raw,
+    })]
+  }
+
+  /** Elapsed-time heartbeat on a long-running top-level tool row. */
+  private normalizeToolProgress(evt: ClaudeToolProgressMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    if (evt.parent_tool_use_id) return []
+    const toolId = typeof evt.tool_use_id === 'string' && evt.tool_use_id.trim() ? evt.tool_use_id : undefined
+    if (!toolId) return []
+    const info = this.toolInfoByCallId.get(toolId)
+    if (!info) return []
+    const elapsedSeconds = Math.round(evt.elapsed_time_seconds ?? 0)
+    // Sub-5s heartbeats are churn; the plain label already covers that window.
+    if (elapsedSeconds < 5) return []
+    const kind = claudeToolKind(info.name)
+    return [this.buildToolUpdate({
+      toolName: info.name,
+      toolId,
+      label: `${claudeToolLabel(info.name, kind, false)} (${elapsedSeconds}s)`,
+      args: info.args,
+      raw,
+    })]
+  }
+
+  private normalizeSystem(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    switch (evt.subtype) {
+      case 'task_started':
+        return this.normalizeTaskStarted(evt, raw)
+      case 'task_progress':
+        return this.normalizeTaskProgress(evt, raw)
+      case 'task_notification':
+        return this.normalizeTaskNotification(evt, raw)
+      case 'task_updated':
+        return this.normalizeTaskUpdated(evt, raw)
+      default:
+        // init/status/etc. are UI noise; session handling stays in the manager.
+        return []
+    }
+  }
+
+  /**
+   * Resolve (or create) the tracked task record for a task message. The tool row
+   * is the spawning tool_use when the SDK provides it, otherwise a synthetic
+   * `claude-task-<id>` row so ambient tasks still render.
+   */
+  private ensureTaskInfo(evt: ClaudeTaskMessage, opts?: { updateDescription?: boolean }): ClaudeTaskInfo | undefined {
+    const taskId = evt.task_id
+    if (!taskId) return undefined
+    const existing = this.taskInfoByTaskId.get(taskId)
+    if (existing) {
+      if (opts?.updateDescription !== false && evt.description?.trim()) {
+        existing.description = evt.description.trim()
+      }
+      return existing
+    }
+    const spawningTool = evt.tool_use_id ? this.toolInfoByCallId.get(evt.tool_use_id) : undefined
+    const info: ClaudeTaskInfo = {
+      toolId: evt.tool_use_id ?? `claude-task-${taskId}`,
+      toolName: spawningTool?.name ?? taskToolNameForTaskType(evt.task_type, evt.subagent_type),
+      description: evt.description?.trim() || 'background task',
+      skipTranscript: evt.skip_transcript === true,
+    }
+    this.taskInfoByTaskId.set(taskId, info)
+    return info
+  }
+
+  private normalizeTaskStarted(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    const info = this.ensureTaskInfo(evt)
+    if (!info) return []
+    // The spawning tool's launch result must not complete the row (see
+    // isBackgroundLaunch); mark it before that result arrives.
+    if (evt.tool_use_id) this.backgroundToolUseIds.add(evt.tool_use_id)
+    if (info.skipTranscript) return []
+    const spawningTool = evt.tool_use_id ? this.toolInfoByCallId.get(evt.tool_use_id) : undefined
+    return [this.buildToolUpdate({
+      toolName: info.toolName,
+      toolId: info.toolId,
+      label: `Running in background: ${info.description}`,
+      args: spawningTool?.args,
+      background: true,
+      raw,
+    })]
+  }
+
+  /**
+   * A task row is still displayable while its spawning tool row is live (in
+   * toolInfoByCallId) or it is a synthetic task-only row. Once a row has been
+   * completed, later task chatter must not reopen or repaint it.
+   */
+  private taskRowIsLive(info: ClaudeTaskInfo): boolean {
+    return info.toolId.startsWith('claude-task-') || this.toolInfoByCallId.has(info.toolId)
+  }
+
+  private normalizeTaskProgress(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    // task_progress carries the live activity line ("Reading package.json") in
+    // its description field — it must not overwrite the task's real
+    // description, which names completion rows ("Finished in background: …").
+    const info = this.ensureTaskInfo(evt, { updateDescription: false })
+    if (!info || info.skipTranscript || !this.taskRowIsLive(info)) return []
+    const durationMs = evt.usage?.duration_ms
+    return [this.buildToolUpdate({
+      toolName: info.toolName,
+      toolId: info.toolId,
+      label: composeActivityLabel(evt.summary?.trim() || info.description, {
+        lastToolName: evt.last_tool_name,
+        toolUses: evt.usage?.tool_uses,
+        elapsedSeconds: typeof durationMs === 'number' ? Math.max(1, Math.round(durationMs / 1000)) : undefined,
+      }),
+      background: true,
+      raw,
+    })]
+  }
+
+  private normalizeTaskNotification(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    if (evt.task_id && this.cancelledTaskIds.delete(evt.task_id)) return []
+    const info = this.ensureTaskInfo(evt)
+    if (!info) return []
+    if (evt.task_id) this.taskInfoByTaskId.delete(evt.task_id)
+    this.toolInfoByCallId.delete(info.toolId)
+    this.subagentActivityByParentId.delete(info.toolId)
+    this.backgroundToolUseIds.delete(info.toolId)
+    if (info.skipTranscript) return []
+
+    const failed = evt.status === 'failed'
+    const stopped = evt.status === 'stopped'
+    const summary = evt.summary?.trim() || info.description
+    const details: Record<string, unknown> = {
+      ...(summary ? { text: summary } : {}),
+      ...(evt.output_file ? { output_file: evt.output_file } : {}),
+      ...(evt.usage ? { usage: evt.usage } : {}),
+    }
+    const status = failed ? 'failed' as const : stopped ? 'cancelled' as const : 'completed' as const
+    const isSubagentRow = info.toolName === 'Agent' || info.toolName === 'Task'
+    const label = failed
+      ? `Background task failed: ${info.description}`
+      : stopped
+        ? `Stopped background task: ${info.description}`
+        : isSubagentRow
+          ? `Ran subagent: ${info.description}`
+          : `Finished in background: ${info.description}`
+    const events = [this.buildToolUpdate({
+      toolName: info.toolName,
+      toolId: info.toolId,
+      kind: 'tool.completed',
+      status,
+      label,
+      result: failed ? { error: { message: summary, ...details } } : { success: details },
+      background: true,
+      raw,
+    })]
+    // The marker announces the completion at the CURRENT stream position, so
+    // it keeps the announcement phrasing even when the anchored row above
+    // flipped to its past-tense identity ("Ran subagent: …").
+    const markerLabel = status === 'completed' ? `Finished in background: ${info.description}` : label
+    const marker = this.buildSettledMarker(info, status, markerLabel, details, raw)
+    if (marker) events.push(marker)
+    return events
+  }
+
+  /**
+   * A fresh completed row at the CURRENT stream position when a task settles
+   * after assistant text streamed past its anchored launch row. The anchored
+   * row completes in place (it must not move), but only a new work item after
+   * that text makes the transcript demote it into the work block — the
+   * tool-call boundary Codex-style streams get for free. Without it, interim
+   * "the agent is still working…" text renders as final, uncollapsed text.
+   */
+  private buildSettledMarker(
+    info: ClaudeTaskInfo,
+    status: 'completed' | 'failed' | 'cancelled',
+    label: string,
+    details: Record<string, unknown>,
+    raw: unknown,
+  ): RuntimeAgentCanonicalEventInput | null {
+    if (!info.textStreamedSinceStart) return null
+    return this.buildToolUpdate({
+      toolName: info.toolName,
+      toolId: `${info.toolId}-settled`,
+      kind: 'tool.completed',
+      status,
+      label,
+      result: status === 'failed' ? { error: details } : { success: details },
+      background: true,
+      raw,
+    })
+  }
+
+  /** Any top-level assistant text after launch means the task's settlement needs a marker row. */
+  private markAssistantTextForRunningTasks(): void {
+    for (const info of this.taskInfoByTaskId.values()) {
+      info.textStreamedSinceStart = true
+    }
+  }
+
+  /**
+   * User stop: complete every tracked background-task row as cancelled while a
+   * sink is still attached to receive the events, and tombstone the task ids so
+   * the SDK's own late stopped-notifications are swallowed instead of
+   * resurrecting the rows (ensureTaskInfo creates records for unseen ids).
+   */
+  cancelRunningBackgroundTasks(): RuntimeAgentCanonicalEventInput[] {
+    const events: RuntimeAgentCanonicalEventInput[] = []
+    for (const [taskId, info] of this.taskInfoByTaskId) {
+      this.cancelledTaskIds.add(taskId)
+      this.toolInfoByCallId.delete(info.toolId)
+      this.subagentActivityByParentId.delete(info.toolId)
+      this.backgroundToolUseIds.delete(info.toolId)
+      if (info.skipTranscript) continue
+      const label = `Stopped background task: ${info.description}`
+      const raw = {
+        __adapter: CLAUDE_CODE_EVENT_SOURCE,
+        inspector_run_id: this.runId,
+        reason: 'user-stop',
+        task_id: taskId,
+      }
+      events.push(this.buildToolUpdate({
+        toolName: info.toolName,
+        toolId: info.toolId,
+        kind: 'tool.completed',
+        status: 'cancelled',
+        label,
+        result: { success: { text: label } },
+        background: true,
+        raw,
+      }))
+      const marker = this.buildSettledMarker(info, 'cancelled', label, { text: label }, raw)
+      if (marker) events.push(marker)
+    }
+    this.taskInfoByTaskId.clear()
+    return events
+  }
+
+  private normalizeTaskUpdated(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    const info = evt.task_id ? this.taskInfoByTaskId.get(evt.task_id) : undefined
+    if (!info) return []
+    if (evt.patch?.description?.trim()) info.description = evt.patch.description.trim()
+    // Terminal transitions render via task_notification; the only mid-flight
+    // change worth a repaint is a foreground task being backgrounded.
+    if (info.skipTranscript || evt.patch?.is_backgrounded !== true || !this.taskRowIsLive(info)) return []
+    return [this.buildToolUpdate({
+      toolName: info.toolName,
+      toolId: info.toolId,
+      label: `Running in background: ${info.description}`,
+      background: true,
+      raw,
+    })]
+  }
+}
+
+/** The user-facing description arg both Bash and Agent carry, when present. */
+function descriptionFromArgs(args: Record<string, unknown> | undefined): string | undefined {
+  const description = args?.description
+  return typeof description === 'string' && description.trim() ? description.trim() : undefined
+}
+
+/** Subagent rows read as "Running subagent: {description}" instead of the bare verb. */
+function withSubagentDescription(
+  label: string,
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+): string {
+  if (toolName !== 'Agent' && toolName !== 'Task') return label
+  const description = descriptionFromArgs(args)
+  return description ? `${label}: ${description}` : label
+}
+
+/** Best-effort tool row identity for tasks whose spawning tool is unknown. */
+function taskToolNameForTaskType(taskType: string | undefined, subagentType: string | undefined): string {
+  if (subagentType || taskType === 'local_agent' || taskType === 'remote_agent') return 'Agent'
+  if (taskType === 'local_workflow') return 'Workflow'
+  return 'Bash'
+}
+
+/** "{base} · {last tool} · {n} tools · {s}s" — the one-line live activity label. */
+function composeActivityLabel(base: string, activity: {
+  lastToolName?: string
+  toolUses?: number
+  elapsedSeconds?: number
+}): string {
+  const parts = [base]
+  if (activity.lastToolName?.trim()) parts.push(activity.lastToolName.trim())
+  if (typeof activity.toolUses === 'number' && activity.toolUses > 0) {
+    parts.push(`${activity.toolUses} ${activity.toolUses === 1 ? 'tool' : 'tools'}`)
+  }
+  if (typeof activity.elapsedSeconds === 'number' && activity.elapsedSeconds > 0) {
+    parts.push(`${activity.elapsedSeconds}s`)
+  }
+  return parts.join(' · ')
 }

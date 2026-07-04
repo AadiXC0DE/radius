@@ -8,6 +8,14 @@
  *
  * Browser-shell hosts that talk to a backend which always emits pre-normalized
  * `data-normalizedAgentEvent` chunks may not need any of these.
+ *
+ * NOTE: Sol does NOT use this package — its harnesses (claude-code, codex,
+ * cursor) normalize in the main process onto canonical Sol events instead.
+ * The only live consumer is the vendored electron-dev/browser-shell app,
+ * which path-aliases `@inspector/chat-agents` into this workspace directory
+ * (see its tsconfig.node.json / electron.vite.config.ts) for its
+ * claude/codex/opencode runners and `registerAllAgents`. Don't delete these
+ * adapters without migrating browser-shell off them first.
  */
 
 import type { AgentAdapterRegistry } from '@inspector/chat-core'
