@@ -686,8 +686,10 @@ export class ClaudeCodeSessionManager {
     const existing = this.sessions.get(args.conversationId)
     if (existing && !existing.closed) {
       if (existing.fingerprint === fingerprint) {
-        await this.applyRuntimeKnobs(existing, args)
-        return { session: existing, restarted: false }
+        // A failed knob update restarts the session; attach to the replacement,
+        // not the closed original (whose pump is done and can never end a turn).
+        const session = await this.applyRuntimeKnobs(existing, args)
+        return { session, restarted: session !== existing }
       }
       await this.stopSession(args.conversationId, 'fingerprint-changed')
       const session = await this.createSession(args, fingerprint)
@@ -711,7 +713,7 @@ export class ClaudeCodeSessionManager {
     planMode: boolean
     sdkPermissionMode: PermissionMode
     request: BrowserShellChatStartRequest
-  }): Promise<void> {
+  }): Promise<ClaudeCodeSession> {
     const fastMode = (args.options.settings as { fastMode?: boolean } | undefined)?.fastMode === true
     const effort = typeof args.options.effort === 'string' ? args.options.effort : undefined
     try {
@@ -731,11 +733,12 @@ export class ClaudeCodeSessionManager {
         session.applied.fastMode = fastMode
         session.applied.effort = effort
       }
+      return session
     } catch (error) {
       console.warn('[claude-code] live knob update failed; restarting session', error)
       await this.stopSession(args.conversationId, 'knob-update-failed')
       const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env)
-      await this.createSession(args, fingerprint)
+      return await this.createSession(args, fingerprint)
     }
   }
 

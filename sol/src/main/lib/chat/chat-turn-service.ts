@@ -372,7 +372,12 @@ function abortActiveRuntimeRun(active: ActiveTurn): void {
 export class ChatTurnService {
   private readonly activeByRequestId = new Map<string, ActiveTurn>()
   private readonly activeByTurnId = new Map<string, ActiveTurn>()
-  /** Highest activeTurnIndex minted for agent-initiated turns per conversation. */
+  /**
+   * Highest activeTurnIndex minted for agent-initiated turns per conversation.
+   * Deliberately process-lifetime (one small entry per conversation that ever
+   * had an agent turn): dropping an entry while its conversation lives could
+   * reissue an index and confuse replace-boundary pruning.
+   */
   private readonly agentTurnIndexByConversation = new Map<string, number>()
   private readonly journal: ChatTurnJournal
 

@@ -554,6 +554,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
           if (typeof event.index === 'number') this.streamToolIdByIndex.set(event.index, toolId)
           this.streamToolArgsJson.set(toolId, '')
           this.toolInfoByCallId.set(toolId, { name: toolName, args: initialArgs })
+          this.seedSubagentActivity(toolName, toolId)
           // Defer tool.started until args (path/command) are known — emit now only
           // if the block already carries them — so no path-less placeholder flashes.
           if (Object.keys(initialArgs).length) {
@@ -744,6 +745,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
     const existing = this.toolInfoByCallId.get(toolId)
     const merged = { ...(existing?.args ?? {}), ...args }
     this.toolInfoByCallId.set(toolId, { name: toolName, args: merged })
+    this.seedSubagentActivity(toolName, toolId)
     if (!this.streamStartedToolIds.has(toolId)) {
       this.streamStartedToolIds.add(toolId)
       return [this.buildToolStarted(toolName, toolId, merged, raw)]
@@ -944,6 +946,13 @@ export class ClaudeCodeCanonicalEventNormalizer {
    * Only assistant tool_use blocks advance the counters; everything else from
    * the subagent (text, thinking, tool results, stream deltas) is suppressed.
    */
+  /** Start a subagent's elapsed-time clock when its Agent tool_use registers. */
+  private seedSubagentActivity(toolName: string, toolId: string): void {
+    if (toolName !== 'Agent' && toolName !== 'Task') return
+    if (this.subagentActivityByParentId.has(toolId)) return
+    this.subagentActivityByParentId.set(toolId, { toolUses: 0, startedAtMs: Date.now() })
+  }
+
   private normalizeSubagentMessage(
     parentToolUseId: string,
     evt: ClaudeAssistantLikeMessage,
@@ -959,6 +968,8 @@ export class ClaudeCodeCanonicalEventNormalizer {
 
     let activity = this.subagentActivityByParentId.get(parentToolUseId)
     if (!activity) {
+      // Fallback only: seedSubagentActivity normally created this at the
+      // Agent tool_use, so elapsed time includes subagent startup latency.
       activity = { toolUses: 0, startedAtMs: Date.now() }
       this.subagentActivityByParentId.set(parentToolUseId, activity)
     }

@@ -67,7 +67,10 @@ class FakeSdkClient implements ClaudeCodeSdkClientLike {
     this.stoppedTasks.push(taskId)
   }
 
+  setModelError: Error | null = null
+
   async setModel(model: string): Promise<void> {
+    if (this.setModelError) throw this.setModelError
     this.modelChanges.push(model)
   }
 
@@ -226,6 +229,31 @@ test('second turn reuses the live client and applies knob changes', async () => 
 
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
   await secondTurn
+  await manager.closeAll()
+})
+
+test('a failed knob update restarts the session and attaches the turn to the replacement', async () => {
+  const { manager, clients } = managerWithFakes()
+
+  const first = recordingSink()
+  const firstTurn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-2b' }), first.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await firstTurn
+
+  // The live setModel dies (wedged subprocess): the manager must restart and
+  // attach the new turn to the REPLACEMENT session — attaching to the closed
+  // original would hang the request forever (its pump is already done).
+  clients[0].setModelError = new Error('subprocess gone')
+  const second = recordingSink()
+  const secondTurn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-2b', text: 'again', model: 'claude-code/sonnet-5' }), second.sink))
+  await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
+  assert.equal(clients[0].closed, true, 'the wedged session was stopped')
+  assert.equal(clients[1].sent[0].text, 'again')
+
+  clients[1].push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  assert.deepEqual(second.ends, [{ ok: true, reason: undefined }])
   await manager.closeAll()
 })
 
