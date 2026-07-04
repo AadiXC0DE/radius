@@ -624,16 +624,55 @@ static void SolNuxDrawAgentLogo(NSString* logoId, NSRect plateRect) {
               hints:@{NSImageHintInterpolation : @(NSImageInterpolationHigh)}];
 }
 
-static NSArray<NSDictionary<NSString*, NSString*>*>* SolNuxSubscriptionProviders(void) {
+static NSArray<NSDictionary<NSString*, NSString*>*>* SolNuxAgentProviders(void) {
   return @[
-    @{@"provider" : @"openai-codex", @"logo" : @"codex", @"label" : @"Codex", @"subtitle" : @"Subscription"},
-    @{@"provider" : @"anthropic", @"logo" : @"claude", @"label" : @"Claude", @"subtitle" : @"Subscription"},
-    @{@"provider" : @"github-copilot", @"logo" : @"github-copilot", @"label" : @"Copilot", @"subtitle" : @"Subscription"},
+    @{@"provider" : @"cursor", @"logo" : @"cursor", @"label" : @"Cursor", @"subtitle" : @"API Key"},
+    @{@"provider" : @"codex", @"logo" : @"codex", @"label" : @"Codex", @"subtitle" : @"Login · API Key"},
+    @{@"provider" : @"claude", @"logo" : @"claude", @"label" : @"Claude", @"subtitle" : @"Login · API Key"},
   ];
+}
+
+static NSString* SolNuxAgentAuthOptionLabel(NSDictionary* option) {
+  NSString* credentialType = NativeString(DictionaryValue(option, @"credentialType"), @"");
+  if ([credentialType isEqualToString:@"api-key"]) return @"API Key";
+  if ([credentialType isEqualToString:@"ambient"] || [credentialType isEqualToString:@"oauth"]) return @"Login";
+  return @"";
+}
+
+static NSString* SolNuxAgentAuthSubtitleFromOptions(NSArray* options) {
+  if (options.count == 0) return @"";
+
+  NSMutableArray<NSString*>* labels = [NSMutableArray array];
+  NSMutableSet<NSString*>* seenLabels = [NSMutableSet set];
+  for (id rawOption in options) {
+    NSDictionary* option = NativeDictionary(rawOption);
+    if (!option) continue;
+    NSString* label = SolNuxAgentAuthOptionLabel(option);
+    if (label.length == 0 || [seenLabels containsObject:label]) continue;
+    [labels addObject:label];
+    [seenLabels addObject:label];
+  }
+  return labels.count > 0 ? [labels componentsJoinedByString:@" · "] : @"";
+}
+
+static NSArray<NSDictionary<NSString*, NSString*>*>* SolNuxSubscriptionProviders(void) {
+  return SolNuxAgentProviders();
 }
 
 static NSArray<NSDictionary<NSString*, NSString*>*>* SolNuxApiKeyProviders(void) {
   return @[
+    @{@"provider" : @"codex-api-key", @"logo" : @"codex", @"label" : @"Codex", @"subtitle" : @"API key"},
+    @{@"provider" : @"claude-api-key", @"logo" : @"claude", @"label" : @"Claude", @"subtitle" : @"API key"},
+    @{@"provider" : @"cursor-api-key", @"logo" : @"cursor", @"label" : @"Cursor", @"subtitle" : @"API key"},
+  ];
+}
+
+static NSArray<NSDictionary<NSString*, NSString*>*>* SolNuxLegacyProviderLookupRows(void) {
+  return @[
+    @{@"provider" : @"codex-cli", @"logo" : @"codex", @"label" : @"Codex", @"subtitle" : @"Account"},
+    @{@"provider" : @"claude-oauth", @"logo" : @"claude", @"label" : @"Claude", @"subtitle" : @"Account"},
+    @{@"provider" : @"openai-codex", @"logo" : @"codex", @"label" : @"Codex", @"subtitle" : @"Subscription"},
+    @{@"provider" : @"github-copilot", @"logo" : @"github-copilot", @"label" : @"Copilot", @"subtitle" : @"Subscription"},
     @{@"provider" : @"anthropic", @"logo" : @"anthropic", @"label" : @"Anthropic", @"subtitle" : @"API key"},
     @{@"provider" : @"openai", @"logo" : @"openai", @"label" : @"OpenAI", @"subtitle" : @"API key"},
     @{@"provider" : @"deepseek", @"logo" : @"deepseek", @"label" : @"DeepSeek", @"subtitle" : @"API key"},
@@ -649,9 +688,17 @@ static NSArray<NSDictionary<NSString*, NSString*>*>* SolNuxApiKeyProviders(void)
   ];
 }
 
+static NSArray<NSDictionary<NSString*, NSString*>*>* SolNuxProviderLookupRows(void) {
+  NSMutableArray<NSDictionary<NSString*, NSString*>*>* rows = [NSMutableArray array];
+  [rows addObjectsFromArray:SolNuxAgentProviders()];
+  [rows addObjectsFromArray:SolNuxApiKeyProviders()];
+  [rows addObjectsFromArray:SolNuxLegacyProviderLookupRows()];
+  return rows;
+}
+
 static NSString* SolNuxProviderLabelForId(NSString* providerId) {
   NSString* normalizedProviderId = providerId ?: @"";
-  for (NSDictionary<NSString*, NSString*>* provider in [SolNuxSubscriptionProviders() arrayByAddingObjectsFromArray:SolNuxApiKeyProviders()]) {
+  for (NSDictionary<NSString*, NSString*>* provider in SolNuxProviderLookupRows()) {
     if ([provider[@"provider"] isEqualToString:normalizedProviderId]) {
       return provider[@"label"] ?: @"provider";
     }
@@ -661,12 +708,31 @@ static NSString* SolNuxProviderLabelForId(NSString* providerId) {
 
 static NSString* SolNuxProviderLogoForId(NSString* providerId) {
   NSString* normalizedProviderId = providerId ?: @"";
-  for (NSDictionary<NSString*, NSString*>* provider in [SolNuxSubscriptionProviders() arrayByAddingObjectsFromArray:SolNuxApiKeyProviders()]) {
+  for (NSDictionary<NSString*, NSString*>* provider in SolNuxProviderLookupRows()) {
     if ([provider[@"provider"] isEqualToString:normalizedProviderId]) {
       return provider[@"logo"] ?: @"codex";
     }
   }
   return @"codex";
+}
+
+static NSString* SolNuxApiKeyProviderForAgent(NSString* agentId) {
+  NSString* normalizedAgentId = agentId ?: @"";
+  if ([normalizedAgentId isEqualToString:@"cursor"]) return @"cursor-api-key";
+  if ([normalizedAgentId isEqualToString:@"codex"]) return @"codex-api-key";
+  if ([normalizedAgentId isEqualToString:@"claude"]) return @"claude-api-key";
+  return @"";
+}
+
+static NSString* SolNuxAccountProviderForAgent(NSString* agentId) {
+  NSString* normalizedAgentId = agentId ?: @"";
+  if ([normalizedAgentId isEqualToString:@"codex"]) return @"codex-cli";
+  if ([normalizedAgentId isEqualToString:@"claude"]) return @"claude-oauth";
+  return @"";
+}
+
+static BOOL SolNuxAgentUsesApiKeyOnly(NSString* agentId) {
+  return [(agentId ?: @"") isEqualToString:@"cursor"];
 }
 
 @interface SolNuxSubscriptionLogoView : NSView
@@ -1561,6 +1627,8 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (BOOL)isVisible;
 - (NSImage*)cachedImageForPath:(NSString*)path;
 - (NSImage*)cachedAccountAssetImage:(NSString*)fileName;
+- (NSDictionary*)agentAuthOptionsDictionary;
+- (NSString*)setupSubtitleForSubscriptionProvider:(NSDictionary<NSString*, NSString*>*)provider;
 - (void)preloadImagePaths:(NSArray<NSString*>*)paths;
 - (void)preloadConfiguredNuxImages;
 - (void)scheduleConfiguredImagePreload;
@@ -1716,6 +1784,17 @@ static BOOL SolNuxButtonIsActionableNavigationArrowButton(NSButton* button, NSWi
 static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   id firstResponder = window.firstResponder;
   return [firstResponder isKindOfClass:NSButton.class] ? (NSButton*)firstResponder : nil;
+}
+
+static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
+  if (!button) return;
+  button.bordered = NO;
+  button.focusRingType = NSFocusRingTypeNone;
+  button.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
+  button.wantsLayer = YES;
+  button.layer.cornerRadius = 8.0;
+  button.layer.backgroundColor = HexColor(0xF0F1F3).CGColor;
+  button.contentTintColor = HexColor(0x4E5258);
 }
 
 @interface SolNuxPanel : NSPanel
@@ -2172,6 +2251,18 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   return [assetsValue isKindOfClass:NSDictionary.class] ? (NSDictionary*)assetsValue : @{};
 }
 
+- (NSDictionary*)agentAuthOptionsDictionary {
+  id optionsValue = DictionaryValue(self.configuration, @"agentAuthOptions");
+  return [optionsValue isKindOfClass:NSDictionary.class] ? (NSDictionary*)optionsValue : @{};
+}
+
+- (NSString*)setupSubtitleForSubscriptionProvider:(NSDictionary<NSString*, NSString*>*)provider {
+  NSString* providerId = NativeString(DictionaryValue(provider, @"provider"), @"");
+  NSArray* options = NativeArray(DictionaryValue([self agentAuthOptionsDictionary], providerId));
+  NSString* subtitle = SolNuxAgentAuthSubtitleFromOptions(options);
+  return subtitle.length > 0 ? subtitle : NativeString(DictionaryValue(provider, @"subtitle"), @"");
+}
+
 - (void)registerDisplayFontFromAssets {
   NSString* displayFontPath = NativeString(DictionaryValue([self assetDictionary], @"displayFontPath"), @"");
   SolNuxRegisterDisplayFontAtPath(displayFontPath);
@@ -2188,6 +2279,10 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   }
   id firstNameValue = DictionaryValue(data, @"firstName");
   if (firstNameValue) merged[@"firstName"] = firstNameValue;
+  id agentAuthOptionsValue = DictionaryValue(data, @"agentAuthOptions");
+  if ([agentAuthOptionsValue isKindOfClass:NSDictionary.class]) {
+    merged[@"agentAuthOptions"] = agentAuthOptionsValue;
+  }
   self.configuration = merged;
   [self registerDisplayFontFromAssets];
 }
@@ -3745,16 +3840,14 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
     [card addSubview:heroFallback];
   }
 
-  BOOL apiKeyMode = self.subscriptionApiKeyMode;
-  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(YES, apiKeyMode ? @"Connect API Key" : @"Choose Your Default Provider")];
+  self.subscriptionApiKeyMode = NO;
+  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(YES, @"Choose your harness")];
   title.font = SolNuxScreenTitleFont(YES, 26.0, NSFontWeightSemibold);
   title.textColor = [NSColor labelColor];
   title.frame = NSMakeRect(34.0, 40.0, leftWidth - 68.0, 34.0);
   [card addSubview:title];
 
-  NSString* bodyCopy = apiKeyMode
-                         ? @"Choose an API key provider, then paste your key so Sol can start coding with your agent account. You can add more later in settings."
-                         : @"Connect the provider you want Sol to use for coding. You can change it or add API keys later in Settings.";
+  NSString* bodyCopy = @"Sol uses your existing agent configuration for Claude Code, Codex, or Cursor. This can always be changed later in settings.";
   NSTextField* body = [NSTextField wrappingLabelWithString:bodyCopy];
   body.font = [NSFont systemFontOfSize:15.0];
   body.textColor = [NSColor secondaryLabelColor];
@@ -3762,19 +3855,15 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   body.frame = NSMakeRect(34.0, 89.0, leftWidth - 84.0, 58.0);
   [card addSubview:body];
 
-  NSArray<NSDictionary<NSString*, NSString*>*>* providers = apiKeyMode ? SolNuxApiKeyProviders() : SolNuxSubscriptionProviders();
+  NSArray<NSDictionary<NSString*, NSString*>*>* providers = SolNuxSubscriptionProviders();
   NSMutableSet<NSString*>* providerIds = [NSMutableSet setWithCapacity:providers.count];
   for (NSDictionary<NSString*, NSString*>* provider in providers) {
     NSString* providerId = provider[@"provider"] ?: @"";
     if (providerId.length > 0) [providerIds addObject:providerId];
   }
-  NSString* selectedProvider = apiKeyMode ? self.selectedApiKeyProvider : self.selectedSubscriptionProvider;
+  NSString* selectedProvider = self.selectedSubscriptionProvider;
   if (selectedProvider.length > 0 && ![providerIds containsObject:selectedProvider]) {
-    if (apiKeyMode) {
-      self.selectedApiKeyProvider = @"";
-    } else {
-      self.selectedSubscriptionProvider = @"";
-    }
+    self.selectedSubscriptionProvider = @"";
     selectedProvider = @"";
   }
   self.subscriptionOptionButtons = [NSMutableDictionary dictionaryWithCapacity:providers.count];
@@ -3815,7 +3904,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
     CGFloat optionY = (CGFloat)row * (optionHeight + optionGap);
     SolNuxSubscriptionOptionButton* option = [[SolNuxSubscriptionOptionButton alloc] initWithFrame:NSMakeRect(optionX, optionY, optionWidth, optionHeight)
                                                                                              title:provider[@"label"]
-                                                                                          subtitle:provider[@"subtitle"]
+                                                                                          subtitle:[self setupSubtitleForSubscriptionProvider:provider]
                                                                                             logoId:provider[@"logo"]
                                                                                             target:self
                                                                                             action:@selector(connectSubscriptionProvider:)];
@@ -3826,23 +3915,12 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
 
   [self selectSubscriptionProviderId:selectedProvider ?: @""];
 
-  NSString* apiKeyLinkTitle = apiKeyMode ? @"Use a subscription instead →" : @"Use an API key instead →";
-  NSButton* apiKey = [NSButton buttonWithTitle:apiKeyLinkTitle
-                                        target:self
-                                        action:(apiKeyMode ? @selector(connectSubscriptionWithLogin:) : @selector(connectSubscriptionWithApiKey:))];
-  apiKey.bordered = NO;
-  apiKey.focusRingType = NSFocusRingTypeNone;
-  apiKey.font = [NSFont systemFontOfSize:15.0 weight:NSFontWeightMedium];
-  CGFloat apiKeyLinkWidth = ceil([apiKeyLinkTitle sizeWithAttributes:@{NSFontAttributeName : apiKey.font}].width) + 6.0;
-  apiKey.frame = NSMakeRect(34.0, 488.0, MIN(apiKeyLinkWidth, leftWidth - 68.0), 28.0);
-  apiKey.contentTintColor = HexColor(0x2F6BFF);
-  apiKey.alignment = NSTextAlignmentLeft;
-  [card addSubview:apiKey];
-
-  CGFloat nextButtonWidth = apiKeyMode ? 188.0 : 100.0;
-  NSString* nextButtonTitle = apiKeyMode ? @"Connect API Key ↩" : @"Log in ↩";
+  CGFloat nextButtonWidth = 124.0;
+  NSString* nextButtonTitle = @"Continue ↩";
   NSButton* nextButton = [NSButton buttonWithTitle:nextButtonTitle target:self action:@selector(connectSelectedSubscriptionProvider:)];
   nextButton.frame = NSMakeRect(leftWidth - 34.0 - nextButtonWidth, 482.0, nextButtonWidth, 38.0);
+  nextButton.keyEquivalent = @"\r";
+  nextButton.keyEquivalentModifierMask = 0;
   nextButton.bordered = NO;
   nextButton.focusRingType = NSFocusRingTypeNone;
   nextButton.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
@@ -3854,24 +3932,16 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   [card addSubview:nextButton];
   self.subscriptionNextButton = nextButton;
 
-  if (!apiKeyMode) {
-    const CGFloat skipButtonWidth = 76.0;
-    NSButton* skipButton = [NSButton buttonWithTitle:@"Skip" target:self action:@selector(skipSubscription:)];
-    skipButton.frame = NSMakeRect(NSMinX(nextButton.frame) - 12.0 - skipButtonWidth, 482.0, skipButtonWidth, 38.0);
-    skipButton.bordered = NO;
-    skipButton.focusRingType = NSFocusRingTypeNone;
-    skipButton.font = [NSFont systemFontOfSize:16.5 weight:NSFontWeightSemibold];
-    skipButton.wantsLayer = YES;
-    skipButton.layer.cornerRadius = 8.0;
-    skipButton.layer.backgroundColor = HexColor(0xF0F1F3).CGColor;
-    skipButton.contentTintColor = HexColor(0x4E5258);
-    [card addSubview:skipButton];
-  }
+  const CGFloat skipButtonWidth = 76.0;
+  NSButton* skipButton = [NSButton buttonWithTitle:@"Skip" target:self action:@selector(skipSubscription:)];
+  skipButton.frame = NSMakeRect(NSMinX(nextButton.frame) - 12.0 - skipButtonWidth, 482.0, skipButtonWidth, 38.0);
+  SolNuxStyleSecondaryFilledActionButton(skipButton);
+  [card addSubview:skipButton];
 
   [self updateSubscriptionNextButtonState];
 
   [self addBottomNavigationToScene:scene];
-  if (!apiKeyMode && self.subscriptionDeviceCode.length > 0) {
+  if (self.subscriptionDeviceCode.length > 0) {
     [self showSubscriptionDeviceCodeModalAnimated:NO];
   }
 }
@@ -4919,11 +4989,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
     normalizedProviderId = @"";
   }
 
-  if (self.subscriptionApiKeyMode) {
-    self.selectedApiKeyProvider = normalizedProviderId;
-  } else {
-    self.selectedSubscriptionProvider = normalizedProviderId;
-  }
+  self.selectedSubscriptionProvider = normalizedProviderId;
   for (NSString* optionProviderId in self.subscriptionOptionButtons) {
     SolNuxSubscriptionOptionButton* option = self.subscriptionOptionButtons[optionProviderId];
     option.agentSelected = [optionProviderId isEqualToString:normalizedProviderId];
@@ -4933,7 +4999,7 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
 
 - (void)updateSubscriptionNextButtonState {
   if (!self.subscriptionNextButton) return;
-  NSString* selectedProvider = self.subscriptionApiKeyMode ? self.selectedApiKeyProvider : self.selectedSubscriptionProvider;
+  NSString* selectedProvider = self.selectedSubscriptionProvider ?: @"";
   BOOL hasSelection = selectedProvider.length > 0;
   self.subscriptionNextButton.enabled = hasSelection;
   self.subscriptionNextButton.alphaValue = hasSelection ? 1.0 : 0.42;
@@ -4946,20 +5012,15 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
     provider = [(NSButton*)sender identifier] ?: @"";
   }
   [self selectSubscriptionProviderId:provider];
+  [self showAuthMethodModalForSelectedProvider];
 }
 
 - (void)connectSelectedSubscriptionProvider:(id)sender {
   (void)sender;
-  NSString* provider = self.subscriptionApiKeyMode ? (self.selectedApiKeyProvider ?: @"") : (self.selectedSubscriptionProvider ?: @"");
+  NSString* provider = self.selectedSubscriptionProvider ?: @"";
   if (provider.length == 0) return;
-  if (self.subscriptionApiKeyMode) {
-    [self showApiKeyModalForSelectedProvider];
-    return;
-  }
-  EmitNuxActionPayload(@{
-    @"type" : @"connect-subscription",
-    @"provider" : provider,
-  });
+  [self updateSubscriptionDeviceCode:@"" url:@"" provider:@""];
+  [self renderPrivacyScene];
 }
 
 - (void)connectSubscriptionWithApiKey:(id)sender {
@@ -5080,6 +5141,152 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   }
 }
 
+- (void)chooseSelectedAgentAccountAuth:(id)sender {
+  (void)sender;
+  NSString* accountProvider = SolNuxAccountProviderForAgent(self.selectedSubscriptionProvider);
+  if (accountProvider.length == 0) return;
+  [self hideApiKeyModalAnimated:YES];
+  EmitNuxActionPayload(@{
+    @"type" : @"connect-subscription",
+    @"provider" : accountProvider,
+  });
+}
+
+- (void)showAuthMethodModalForSelectedProvider {
+  NSString* agent = self.selectedSubscriptionProvider ?: @"";
+  if (agent.length == 0) return;
+
+  NSString* apiKeyProvider = SolNuxApiKeyProviderForAgent(agent);
+  if (apiKeyProvider.length == 0) return;
+  self.selectedApiKeyProvider = apiKeyProvider;
+  if (SolNuxAgentUsesApiKeyOnly(agent)) {
+    [self showApiKeyModalForSelectedProvider];
+    return;
+  }
+
+  [self.apiKeyOverlay removeFromSuperview];
+
+  NSView* parentView = self.currentSceneContainer ?: self.sceneView;
+  if (!parentView) return;
+  [self clearSubscriptionOptionHoverStates];
+
+  ModalScrimView* overlay = [[ModalScrimView alloc] initWithFrame:parentView.bounds];
+  overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  overlay.wantsLayer = YES;
+  overlay.layer.backgroundColor = [[NSColor blackColor] colorWithAlphaComponent:0.30].CGColor;
+  overlay.alphaValue = 0.0;
+  [parentView addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
+  self.apiKeyOverlay = overlay;
+
+  const CGFloat modalWidth = 456.0;
+  const CGFloat modalHeight = 356.0;
+  FlippedView* modal = [[FlippedView alloc] initWithFrame:NSMakeRect(floor((NSWidth(overlay.bounds) - modalWidth) / 2.0),
+                                                            floor((NSHeight(overlay.bounds) - modalHeight) / 2.0),
+                                                            modalWidth,
+                                                            modalHeight)];
+  modal.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+  modal.wantsLayer = YES;
+  modal.layer.backgroundColor = NSColor.whiteColor.CGColor;
+  modal.layer.cornerRadius = 14.0;
+  modal.layer.shadowColor = [[NSColor blackColor] colorWithAlphaComponent:0.20].CGColor;
+  modal.layer.shadowOpacity = 1.0;
+  modal.layer.shadowRadius = 22.0;
+  modal.layer.shadowOffset = NSMakeSize(0.0, -8.0);
+  modal.alphaValue = 0.0;
+  [overlay addSubview:modal];
+  self.apiKeyModal = modal;
+
+  NSString* providerLabel = SolNuxProviderLabelForId(agent);
+  NSTextField* title = SolNuxLabel([NSString stringWithFormat:@"Connect %@", providerLabel],
+    NSMakeRect(28.0, 31.0, modalWidth - 56.0, 26.0),
+    [NSFont systemFontOfSize:19.0 weight:NSFontWeightSemibold],
+    HexColor(0x242629),
+    NSTextAlignmentLeft);
+  title.maximumNumberOfLines = 1;
+  [modal addSubview:title];
+
+  NSTextField* body = [NSTextField wrappingLabelWithString:@"Sign in with your account or paste an API key."];
+  body.frame = NSMakeRect(28.0, 60.0, modalWidth - 56.0, 38.0);
+  body.font = [NSFont systemFontOfSize:13.5 weight:NSFontWeightRegular];
+  body.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.56];
+  body.lineBreakMode = NSLineBreakByWordWrapping;
+  [modal addSubview:body];
+
+  NSButton* signInButton = [self authButtonWithTitle:@"Sign in"
+                                               frame:NSMakeRect(28.0, 112.0, modalWidth - 56.0, 40.0)
+                                             primary:YES
+                                        providerIcon:SolNuxAuthProviderIconNone
+                                              action:@selector(chooseSelectedAgentAccountAuth:)];
+  [modal addSubview:signInButton];
+
+  const CGFloat dividerY = 174.0;
+  const CGFloat dividerLabelWidth = 32.0;
+  const CGFloat dividerGap = 12.0;
+  const CGFloat dividerLineWidth = floor((modalWidth - 56.0 - dividerLabelWidth - dividerGap * 2.0) / 2.0);
+  [modal addSubview:[self authDividerLineWithFrame:NSMakeRect(28.0, dividerY + 8.0, dividerLineWidth, 1.0)]];
+  NSTextField* dividerLabel = SolNuxLabel(@"OR",
+    NSMakeRect(28.0 + dividerLineWidth + dividerGap, dividerY, dividerLabelWidth, 16.0),
+    [NSFont systemFontOfSize:12.0 weight:NSFontWeightMedium],
+    [[NSColor blackColor] colorWithAlphaComponent:0.56],
+    NSTextAlignmentCenter);
+  [modal addSubview:dividerLabel];
+  [modal addSubview:[self authDividerLineWithFrame:NSMakeRect(28.0 + dividerLineWidth + dividerGap + dividerLabelWidth + dividerGap,
+                                                     dividerY + 8.0,
+                                                     dividerLineWidth,
+                                                     1.0)]];
+
+  self.apiKeyField = [self authTextFieldWithFrame:NSMakeRect(28.0, 204.0, modalWidth - 56.0, 56.0)
+                                      placeholder:@"API key"
+                                           secure:NO
+                                           parent:modal];
+
+  NSTextField* errorLabel = [NSTextField wrappingLabelWithString:@""];
+  errorLabel.frame = NSMakeRect(28.0, 264.0, modalWidth - 56.0, 24.0);
+  errorLabel.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+  errorLabel.textColor = [NSColor systemRedColor];
+  errorLabel.hidden = YES;
+  [modal addSubview:errorLabel];
+  self.apiKeyErrorLabel = errorLabel;
+
+  const CGFloat cancelButtonWidth = 88.0;
+  const CGFloat connectButtonWidth = 104.0;
+  const CGFloat modalButtonGap = 12.0;
+  NSButton* cancelButton = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelApiKeyModal:)];
+  cancelButton.frame = NSMakeRect(modalWidth - 28.0 - connectButtonWidth - modalButtonGap - cancelButtonWidth,
+    modalHeight - 62.0,
+    cancelButtonWidth,
+    38.0);
+  SolNuxStyleSecondaryFilledActionButton(cancelButton);
+  [modal addSubview:cancelButton];
+
+  NSButton* connectButton = [self authButtonWithTitle:@"Connect ↩"
+                                                frame:NSMakeRect(modalWidth - 28.0 - connectButtonWidth,
+                                                  modalHeight - 62.0,
+                                                  connectButtonWidth,
+                                                  38.0)
+                                              primary:YES
+                                         providerIcon:SolNuxAuthProviderIconNone
+                                               action:@selector(submitApiKeyModal:)];
+  connectButton.keyEquivalent = @"\r";
+  connectButton.keyEquivalentModifierMask = 0;
+  AdjustTrailingReturnGlyphForButton(connectButton, -1.0);
+  [modal addSubview:connectButton];
+
+  [NSAnimationContext
+    runAnimationGroup:^(NSAnimationContext* context) {
+      context.duration = 0.18;
+      context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+      overlay.animator.alphaValue = 1.0;
+      modal.animator.alphaValue = 1.0;
+    }
+    completionHandler:nil];
+
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [self.apiKeyField.window makeFirstResponder:self.apiKeyField];
+    [self.apiKeyField selectText:self];
+  });
+}
+
 - (void)showApiKeyModalForSelectedProvider {
   NSString* provider = self.selectedApiKeyProvider ?: @"";
   if (provider.length == 0) return;
@@ -5145,18 +5352,27 @@ static NSButton* SolNuxFocusedActionButton(NSWindow* window) {
   [modal addSubview:errorLabel];
   self.apiKeyErrorLabel = errorLabel;
 
-  NSButton* cancelButton = [self authButtonWithTitle:@"Cancel"
-                                               frame:NSMakeRect(modalWidth - 218.0, modalHeight - 62.0, 88.0, 38.0)
-                                             primary:NO
-                                        providerIcon:SolNuxAuthProviderIconNone
-                                              action:@selector(cancelApiKeyModal:)];
+  const CGFloat cancelButtonWidth = 88.0;
+  const CGFloat connectButtonWidth = 104.0;
+  const CGFloat modalButtonGap = 12.0;
+  NSButton* cancelButton = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(cancelApiKeyModal:)];
+  cancelButton.frame = NSMakeRect(modalWidth - 28.0 - connectButtonWidth - modalButtonGap - cancelButtonWidth,
+    modalHeight - 62.0,
+    cancelButtonWidth,
+    38.0);
+  SolNuxStyleSecondaryFilledActionButton(cancelButton);
   [modal addSubview:cancelButton];
 
   NSButton* connectButton = [self authButtonWithTitle:@"Connect ↩"
-                                                frame:NSMakeRect(modalWidth - 118.0, modalHeight - 62.0, 90.0, 38.0)
+                                                frame:NSMakeRect(modalWidth - 28.0 - connectButtonWidth,
+                                                  modalHeight - 62.0,
+                                                  connectButtonWidth,
+                                                  38.0)
                                               primary:YES
                                          providerIcon:SolNuxAuthProviderIconNone
                                                action:@selector(submitApiKeyModal:)];
+  connectButton.keyEquivalent = @"\r";
+  connectButton.keyEquivalentModifierMask = 0;
   AdjustTrailingReturnGlyphForButton(connectButton, -1.0);
   [modal addSubview:connectButton];
 

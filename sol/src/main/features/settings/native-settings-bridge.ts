@@ -2,6 +2,7 @@ import type {
   NativeSettingsAction,
   NativeSettingsSnapshot,
 } from '@shared/settings/contracts'
+import type { BrowserShellAgentCredentialType } from '@shared/agent-auth/contracts'
 import { loadNativeModule, parseNativeAction } from '@main/lib/native/load-native-module'
 
 type NativeBridgeModule = {
@@ -89,8 +90,16 @@ export type NativeNuxPhase =
   | 'default-browser'
   | 'stamp'
 
-export type NativeNuxSubscriptionProvider = 'openai-codex' | 'anthropic' | 'github-copilot'
+export type NativeNuxSubscriptionProvider =
+  | 'codex-cli'
+  | 'claude-oauth'
+  | 'openai-codex'
+  | 'anthropic'
+  | 'github-copilot'
 export type NativeNuxApiKeyProvider =
+  | 'codex-api-key'
+  | 'claude-api-key'
+  | 'cursor-api-key'
   | 'anthropic'
   | 'openai'
   | 'deepseek'
@@ -121,10 +130,15 @@ export type NativeNuxAction =
 
 export type NativeNuxAuthMode = 'signup' | 'signin'
 export type NativeNuxAuthStep = 'credentials' | 'verify-email'
+export type NativeNuxHarnessAgentId = 'cursor' | 'codex' | 'claude'
+export type NativeNuxHarnessAuthOption = {
+  credentialType: BrowserShellAgentCredentialType
+}
 
 export type NativeNuxWindowData = {
   phase?: NativeNuxPhase
   firstName?: string
+  agentAuthOptions?: Partial<Record<NativeNuxHarnessAgentId, NativeNuxHarnessAuthOption[]>>
   assets?: {
     backdropImagePath?: string
     textureImagePath?: string
@@ -148,6 +162,7 @@ export type NativeNuxWindowData = {
 export type NativeNuxWindowUpdate = {
   phase?: NativeNuxPhase
   firstName?: string
+  agentAuthOptions?: NativeNuxWindowData['agentAuthOptions']
   message?: string
   authMode?: NativeNuxAuthMode
   authStep?: NativeNuxAuthStep
@@ -320,13 +335,24 @@ function nativeNuxAuthMode(value: unknown): NativeNuxAuthMode {
 }
 
 function nativeNuxSubscriptionProvider(value: unknown): NativeNuxSubscriptionProvider | null {
-  if (value === 'openai-codex' || value === 'anthropic' || value === 'github-copilot') return value
+  if (
+    value === 'codex-cli'
+    || value === 'claude-oauth'
+    || value === 'openai-codex'
+    || value === 'anthropic'
+    || value === 'github-copilot'
+  ) {
+    return value
+  }
   return null
 }
 
 function nativeNuxApiKeyProvider(value: unknown): NativeNuxApiKeyProvider | null {
   if (
-    value === 'anthropic'
+    value === 'codex-api-key'
+    || value === 'claude-api-key'
+    || value === 'cursor-api-key'
+    || value === 'anthropic'
     || value === 'openai'
     || value === 'deepseek'
     || value === 'google'
