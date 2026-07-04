@@ -547,12 +547,18 @@ test('NUX navigation arrows are hidden early and mirror the active primary actio
 
 test('NUX auth success keeps the login-to-card scene continuous', () => {
   const nativeBridge = readNativeSettingsSource()
+  const letterViewStart = nativeBridge.indexOf('@implementation SolNuxWelcomeLetterView')
+  const letterViewEnd = nativeBridge.indexOf('@interface SolNuxOpenCardHintButton', letterViewStart)
+  const letterViewSource = nativeBridge.slice(letterViewStart, letterViewEnd)
   const continuityStart = nativeBridge.indexOf('- (BOOL)renderWelcomeSceneFromAuthContinuityIfPossible')
   const continuityEnd = nativeBridge.indexOf('- (void)renderWelcomeScene', continuityStart)
   const continuitySource = nativeBridge.slice(continuityStart, continuityEnd)
 
   assert.match(nativeBridge, /SolNuxWelcomeLetterView\* envelope = \[\[SolNuxWelcomeLetterView alloc\] initWithFrame:envelopeFrame/)
+  assert.match(nativeBridge, /hoverImage:nil\s+target:nil\s+action:NULL/)
   assert.match(nativeBridge, /self\.authEnvelopeView = envelope/)
+  assert.ok(letterViewStart >= 0 && letterViewEnd > letterViewStart)
+  assert.match(letterViewSource, /if \(self\.clickTarget && self\.clickAction\) \{\s*\[self addCursorRect:self\.bounds cursor:NSCursor\.pointingHandCursor\];\s*\}/)
   assert.ok(continuityStart >= 0 && continuityEnd > continuityStart)
   assert.match(continuitySource, /self\.phase = @"welcome"[\s\S]*?formPane\.animator\.frame = NSMakeRect\(-NSWidth\(formStartFrame\) - 24\.0/)
   assert.match(continuitySource, /NSPoint movingCardStartPosition = movingCardPresentationLayer \? movingCardPresentationLayer\.position : movingCard\.layer\.position/)
