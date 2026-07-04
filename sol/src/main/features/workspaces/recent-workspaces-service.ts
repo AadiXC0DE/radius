@@ -156,6 +156,9 @@ function mergeRecentWorkspaces(
     byPath.set(record.path, {
       ...existing,
       ...record,
+      // Worktree metadata owns the durable label; explicit recent opens only
+      // contribute recency and legacy metadata for worktree-backed paths.
+      name: existing?.kind === 'worktree' ? existing.name : record.name,
       kind: record.kind ?? existing?.kind,
       workspaceId: record.workspaceId ?? existing?.workspaceId,
       sourceProjectPath: record.sourceProjectPath ?? existing?.sourceProjectPath,

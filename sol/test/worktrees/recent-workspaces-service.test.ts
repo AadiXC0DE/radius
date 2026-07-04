@@ -192,7 +192,7 @@ test('recording a worktree open updates worktree last-used metadata', async () =
     assert.equal(metadata[0]?.lastUsedAt !== undefined && metadata[0].lastUsedAt > 1, true)
 
     const response = listRecentWorkspaces()
-    assert.equal(response.recentWorkspaces[0]?.name, 'Recent Label')
+    assert.equal(response.recentWorkspaces[0]?.name, 'Original Label')
     assert.equal(response.recentWorkspaces[0]?.workspaceId, workspace.id)
   })
 })

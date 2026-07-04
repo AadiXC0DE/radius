@@ -201,7 +201,7 @@ export function useWorktreeDialogs({
         const response = await window.browserShell.worktrees.deleteWithConfirmation({
           workspaceId: project.workspaceId,
           rootPath,
-          label: project.label || group.name,
+          label: group.name || project.label,
         })
         if (!response.success) {
           if (response.errorType !== 'cancelled') {

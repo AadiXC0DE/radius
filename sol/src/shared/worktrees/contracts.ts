@@ -1,6 +1,7 @@
 export const WORKTREE_CREATE_CHANNEL = 'browser-shell:worktrees:create'
 export const WORKTREE_CREATE_WITH_DIALOG_CHANNEL = 'browser-shell:worktrees:create-with-dialog'
 export const WORKTREE_LIST_CHANNEL = 'browser-shell:worktrees:list'
+export const WORKTREE_RENAME_CHANNEL = 'browser-shell:worktrees:rename'
 export const WORKTREE_DELETE_CHANNEL = 'browser-shell:worktrees:delete'
 export const WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL = 'browser-shell:worktrees:delete-with-confirmation'
 
@@ -18,6 +19,13 @@ export type BrowserShellCreateWorktreeErrorType =
   | 'invalid-starting-ref'
   | 'path-conflict'
   | 'git-command-failed'
+
+export type BrowserShellRenameWorktreeErrorType =
+  | 'invalid-label'
+  | 'duplicate-label'
+  | 'not-found'
+  | 'not-managed'
+  | 'not-ready'
 
 /**
  * Lifecycle intent for a managed worktree.
@@ -96,6 +104,21 @@ export interface BrowserShellDeleteWorktreeRequest {
   rootPath?: string | null
   worktreePath?: string | null
 }
+
+export interface BrowserShellRenameWorktreeRequest extends BrowserShellDeleteWorktreeRequest {
+  label: string
+}
+
+export type BrowserShellRenameWorktreeResponse =
+  | {
+      success: true
+      workspace: BrowserShellWorkspaceRecord
+    }
+  | {
+      success: false
+      error: string
+      errorType: BrowserShellRenameWorktreeErrorType
+    }
 
 export interface BrowserShellDeleteWorktreeWithConfirmationRequest extends BrowserShellDeleteWorktreeRequest {
   label?: string | null
