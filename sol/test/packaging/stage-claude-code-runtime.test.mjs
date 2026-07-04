@@ -21,7 +21,9 @@ const claudeCodeVersion = '0.3.197'
  */
 function claudeAgentSdkInstalled() {
   try {
-    createRequire(path.join(solRoot, 'package.json')).resolve('@anthropic-ai/claude-agent-sdk/package.json')
+    // Bare specifier, matching the staging script: the SDK restricts
+    // `exports`, so subpaths like package.json do not resolve.
+    createRequire(path.join(solRoot, 'package.json')).resolve('@anthropic-ai/claude-agent-sdk')
     return true
   } catch {
     return false
