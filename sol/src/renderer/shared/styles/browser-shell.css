@@ -4419,9 +4419,23 @@ html, body, #app {
   transform: translate3d(0, -50%, 0);
 }
 
-.tabs-sidebar__section-header-add:hover {
+.tabs-sidebar__section-header-add:not(:disabled):hover {
   background: color-mix(in srgb, var(--window-c-tab-hover-bg) 92%, transparent);
   color: var(--theme-fg-secondary);
+}
+
+.tabs-sidebar__section-header-add:disabled {
+  color: color-mix(in srgb, currentColor 70%, transparent);
+}
+
+.tabs-sidebar__section-header-spinner {
+  animation: tabs-sidebar-section-header-spinner-spin 780ms linear infinite;
+}
+
+@keyframes tabs-sidebar-section-header-spinner-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .tabs-sidebar__section-header-menu:hover {

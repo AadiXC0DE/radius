@@ -696,6 +696,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     createGroupWithTab,
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSection,
+    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     duplicateTab,
     moveTabToSidebarSlot,
@@ -3099,6 +3100,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
               dragHandlers={pinnedGroupRowDragHandlers}
               hoverInsertionState={null}
               hoverPhantomSlotHeight={hoverPhantomSlotHeight}
+              creatingWorktreeRootPath={creatingWorktreeRootPath}
               onCreateWorktreeInSection={createWorktreeFromProjectSection}
               onShowSectionMenu={showProjectSectionMenu}
               onToggleSectionCollapsed={toggleSidebarSectionCollapsed}
@@ -3120,6 +3122,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
             dragHandlers={sidebarRowDragHandlers}
             hoverInsertionState={hoverInsertionState}
             hoverPhantomSlotHeight={hoverPhantomSlotHeight}
+            creatingWorktreeRootPath={creatingWorktreeRootPath}
             onCreateWorktreeInSection={createWorktreeFromProjectSection}
             onShowSectionMenu={showProjectSectionMenu}
             onToggleSectionCollapsed={toggleSidebarSectionCollapsed}

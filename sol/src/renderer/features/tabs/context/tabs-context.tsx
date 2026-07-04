@@ -593,6 +593,7 @@ interface TabsContextProps {
     rootPath: string
     title?: string | null
   }) => void
+  creatingWorktreeRootPath: string | null
   deleteWorktreeFromProjectGroup: (group: TabGroup) => void
   setTabTitleOverride: (tabId: number, title: string | null | undefined) => boolean
   renameTabGroup: (groupId: string, name: string) => void
@@ -1265,6 +1266,7 @@ export function TabsContextProvider({
   const {
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSource,
+    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     worktreeDialogs,
   } = useWorktreeDialogs({
@@ -1646,6 +1648,7 @@ export function TabsContextProvider({
     detachProjectFromBrowserTabAndGroup,
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSection,
+    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     setTabTitleOverride,
     renameTabGroup: runtime.renameTabGroup,
@@ -1708,6 +1711,7 @@ export function TabsContextProvider({
     attachProjectToBrowserTabAndGroup,
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSection,
+    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     detachProjectFromBrowserTabAndGroup,
     setTabTitleOverride,
