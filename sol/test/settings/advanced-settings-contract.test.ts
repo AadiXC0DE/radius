@@ -37,6 +37,10 @@ const SETTINGS_PREFERENCES_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/features/settings/settings-preferences-store.ts'),
   'utf8',
 )
+const NATIVE_CHAT_AGENT_UI_STATE_SOURCE = readFileSync(
+  join(process.cwd(), 'src/main/features/settings/native-chat-agent-ui-state.ts'),
+  'utf8',
+)
 const AGENT_AUTH_SOURCE = readFileSync(
   join(process.cwd(), 'src/main/lib/agent-auth/agent-auth-service.ts'),
   'utf8',
@@ -829,6 +833,14 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
     SETTINGS_SNAPSHOT_SOURCE,
     /selected: index === 0/,
   )
+  assert.doesNotMatch(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /set-default-chat-model' as const, model: defaultModel/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /Harness selection is controlled by the chat runtime/,
+  )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /getPiProviderCredentialAuthStatus\(providerId, credentialType\)/,
@@ -976,7 +988,15 @@ test('native chat harness setup lanes keep provider and harness settings actions
   )
   assert.match(
     SETTINGS_ROUTER_SOURCE,
-    /case 'execute-harness-settings-action':[\s\S]*executeRuntimeManagedAgentSettingsAction/,
+    /case 'execute-harness-settings-action':[\s\S]*setNativeHarnessSetupLaneConnectState\(action\.harnessId, action\.setupLaneId, 'running'\)[\s\S]*executeRuntimeManagedAgentSettingsAction/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /setNativeHarnessSetupLaneConnectState\(action\.harnessId, action\.setupLaneId, 'success'\)[\s\S]*setTimeout\(\(\) => \{[\s\S]*setNativeHarnessSetupLaneConnectState\(action\.harnessId, action\.setupLaneId, 'idle'\)/,
+  )
+  assert.match(
+    NATIVE_CHAT_AGENT_UI_STATE_SOURCE,
+    /connectStateByHarnessSetupLane[\s\S]*getNativeHarnessSetupLaneConnectState[\s\S]*setNativeHarnessSetupLaneConnectState/,
   )
   assert.match(
     SETTINGS_PREFERENCES_SOURCE,
@@ -1017,6 +1037,18 @@ test('native chat harness setup lanes keep provider and harness settings actions
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /lane\.primaryActionId[\s\S]*type: 'execute-harness-settings-action'/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /getNativeHarnessSetupLaneConnectState\(config\.id, lane\.id\)/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /lane\.primaryActionId && connectState === 'running'[\s\S]*buttonLabel: 'Opening\.\.\.'[\s\S]*buttonEnabled: false/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /lane\.primaryActionId && connectState === 'success'[\s\S]*buttonLabel: 'Connected'[\s\S]*buttonEnabled: false/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,

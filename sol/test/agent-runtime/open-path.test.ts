@@ -5,6 +5,7 @@ import type { ChildProcess, SpawnOptions } from 'node:child_process'
 
 import {
   openPathInDefaultApp,
+  openUrlInDefaultBrowser,
   systemOpenCommandForPath,
 } from '../../src/main/lib/agent-runtime/open-path.ts'
 
@@ -77,4 +78,40 @@ test('openPathInDefaultApp reports Electron shell errors', async () => {
     }),
     /no application can open this file/,
   )
+})
+
+test('openUrlInDefaultBrowser uses Electron shell openExternal when available', async () => {
+  const openedUrls: string[] = []
+  await openUrlInDefaultBrowser('https://auth.openai.com/oauth/authorize', {
+    loadElectronShell: async () => ({
+      openPath: async () => '',
+      openExternal: async (targetUrl) => {
+        openedUrls.push(targetUrl)
+      },
+    }),
+    spawn: () => {
+      throw new Error('fallback opener should not run')
+    },
+  })
+
+  assert.deepEqual(openedUrls, ['https://auth.openai.com/oauth/authorize'])
+})
+
+test('openUrlInDefaultBrowser falls back to the system opener without openExternal', async () => {
+  const spawned: Array<{ command: string; args: string[]; options: SpawnOptions }> = []
+  await openUrlInDefaultBrowser('https://auth.openai.com/oauth/authorize', {
+    platform: 'darwin',
+    loadElectronShell: async () => ({
+      openPath: async () => '',
+    }),
+    spawn: (command, args, options) => {
+      spawned.push({ command, args, options })
+      return closedChild()
+    },
+  })
+
+  assert.equal(spawned.length, 1)
+  assert.equal(spawned[0]?.command, 'open')
+  assert.deepEqual(spawned[0]?.args, ['https://auth.openai.com/oauth/authorize'])
+  assert.equal(spawned[0]?.options.stdio, 'ignore')
 })

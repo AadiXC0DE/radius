@@ -35,11 +35,15 @@ import { PI_RUNTIME_PROVIDER_ID } from '@shared/chat/contracts'
 import { CLAUDE_CODE_PROVIDER_ID } from '@shared/claude-code/claude-code-runtime'
 import type {
   AgentHarnessRuntimeCatalogsByProvider,
+  AgentHarnessRuntimeProviderRuntimeCatalog,
 } from '@shared/agent-runtime/harness-model-catalog'
 import { getNativeSettingsPreferences, type NativeSettingsPreferences } from './settings-preferences-store'
 import { readSolDeclaredChatDefaults } from './sol-settings-toml'
 import { getNativeSettingsUpdatePhase } from './settings-ui-state'
-import { getNativeChatAgentConnectState } from './native-chat-agent-ui-state'
+import {
+  getNativeChatAgentConnectState,
+  getNativeHarnessSetupLaneConnectState,
+} from './native-chat-agent-ui-state'
 import { getAgentAuthStatuses } from '@main/lib/agent-auth/agent-auth-service'
 import { getWorkOSAuthSession } from '@main/lib/workos-auth'
 import { getWorkOSAuthUserDisplayName } from '@shared/workos-auth/user'
@@ -341,6 +345,28 @@ type DefaultChatModelMenu = {
   menuOptions: NonNullable<NativeSettingsInfoRowSnapshot['menuOptions']>
 }
 
+function selectableRuntimeCatalogs(
+  runtimeCatalogs: AgentHarnessRuntimeCatalogsByProvider,
+): AgentHarnessRuntimeProviderRuntimeCatalog[] {
+  return Object.values(runtimeCatalogs).filter(
+    (catalog): catalog is AgentHarnessRuntimeProviderRuntimeCatalog =>
+      catalog != null && catalog.provider !== PI_RUNTIME_PROVIDER_ID && catalog.models.length > 0,
+  )
+}
+
+function effectiveDefaultChatModelId(
+  runtimeCatalogs: AgentHarnessRuntimeCatalogsByProvider,
+  declaredModelId: string | undefined,
+): string | undefined {
+  const catalogs = selectableRuntimeCatalogs(runtimeCatalogs)
+  const declaredIsValid = Boolean(
+    declaredModelId
+    && catalogs.some((catalog) => catalog.models.some((model) => model.id === declaredModelId && !model.disabled)),
+  )
+  if (declaredIsValid) return declaredModelId
+  return runtimeCatalogs[CLAUDE_CODE_PROVIDER_ID]?.defaultModel ?? catalogs[0]?.defaultModel
+}
+
 /**
  * Build the Advanced → Chat "Default model" dropdown from the same runtime
  * catalogs the new-chat resolver validates against. Pi internal-runtime models
@@ -356,19 +382,8 @@ function buildDefaultChatModelMenu(
   runtimeCatalogs: AgentHarnessRuntimeCatalogsByProvider,
   declaredModelId: string | undefined,
 ): DefaultChatModelMenu {
-  const catalogs = Object.values(runtimeCatalogs).filter(
-    (catalog): catalog is NonNullable<typeof catalog> =>
-      catalog != null && catalog.provider !== PI_RUNTIME_PROVIDER_ID && catalog.models.length > 0,
-  )
-
-  const declaredIsValid = Boolean(
-    declaredModelId
-    && catalogs.some((catalog) => catalog.models.some((model) => model.id === declaredModelId && !model.disabled)),
-  )
-  const effectiveModelId = declaredIsValid
-    ? declaredModelId
-    : runtimeCatalogs[CLAUDE_CODE_PROVIDER_ID]?.defaultModel
-
+  const catalogs = selectableRuntimeCatalogs(runtimeCatalogs)
+  const effectiveModelId = effectiveDefaultChatModelId(runtimeCatalogs, declaredModelId)
   let value = 'System default'
   const menuOptions = catalogs.flatMap((catalog) =>
     catalog.models
@@ -715,6 +730,22 @@ function setupLanePrimaryButton(
     const actionLabel = lane.primaryActionId
       ? lane.primaryActionLabel ?? 'Configure'
       : configLabelForTarget(lane.configTarget ?? 'agent-directory')
+    if (lane.primaryActionId && connectState === 'running') {
+      return {
+        buttonLabel: 'Opening...',
+        buttonStyle: 'primary',
+        buttonEnabled: false,
+        menuActionLabel: 'Opening...',
+      }
+    }
+    if (lane.primaryActionId && connectState === 'success') {
+      return {
+        buttonLabel: 'Connected',
+        buttonStyle: 'secondary',
+        buttonEnabled: false,
+        menuActionLabel: 'Connected',
+      }
+    }
     return {
       buttonLabel: actionLabel,
       buttonStyle: 'secondary',
@@ -926,7 +957,7 @@ function buildNativeSetupLaneSnapshot(
   const auth = authForHarnessSetupLane(config, lane, providerAuth, credentialAuth, harnessAuth)
   const connectState = lane.piProvider
     ? getNativeChatAgentConnectState(lane.piProvider)
-    : 'idle'
+    : getNativeHarnessSetupLaneConnectState(config.id, lane.id)
   const credentialType = isHarnessExtensionSettingsLane(config, lane)
     ? lane.credentialType ?? auth.credentialType
     : credentialTypeForSetupLane(lane, provider ?? undefined)
@@ -1106,7 +1137,7 @@ function buildNativeChatPane(options: {
       id: agent.id,
       label: agent.label,
       logo: agent.logo,
-      // Presentational only — harness selection is per-chat, not a preference.
+      // Presentational only; the default for new chats is Advanced -> Default model.
       selected: index === 0,
       actionPayload: { type: 'noop', reason: 'Harness selection is controlled by the chat runtime.' },
     })),
@@ -1177,12 +1208,10 @@ export async function buildNativeSettingsSnapshot(
   const appVersion = typeof app?.getVersion === 'function' ? app.getVersion() : '0.0.0'
   const preferences = getNativeSettingsPreferences()
   const declaredChatDefaults = readSolDeclaredChatDefaults()
-  const defaultChatModelMenu = buildDefaultChatModelMenu(
-    listRuntimeManagedAgentRuntimeCatalogs({
-      preferences: { ...preferences, piRuntimeModelOverrides: getPiRuntimeModelOverrides() },
-    }),
-    declaredChatDefaults?.model,
-  )
+  const runtimeCatalogs = listRuntimeManagedAgentRuntimeCatalogs({
+    preferences: { ...preferences, piRuntimeModelOverrides: getPiRuntimeModelOverrides() },
+  })
+  const defaultChatModelMenu = buildDefaultChatModelMenu(runtimeCatalogs, declaredChatDefaults?.model)
   const effectiveUpdateChannel = getBrowserShellUpdateState().requestedChannel
   const contentBlockingPrefs = getContentBlockingPrefsForSettings(options)
   const updatePhase = getNativeSettingsUpdatePhase()

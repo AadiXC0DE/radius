@@ -58,6 +58,12 @@ const CODEX_AGENT_HARNESS_MANIFEST_PATH = fileURLToPath(
 const CODEX_BRIDGE_RUNNER_PATH = fileURLToPath(
   new URL('../../src/main/lib/codex/codex-bridge-runner.ts', import.meta.url),
 )
+const CODEX_HARNESS_INDEX_PATH = fileURLToPath(
+  new URL('../../src/main/extensions/agent-harnesses/codex/index.ts', import.meta.url),
+)
+const CODEX_ACCOUNT_LOGIN_PATH = fileURLToPath(
+  new URL('../../src/main/lib/codex/account-login.ts', import.meta.url),
+)
 
 function testCodexExecutableName(): string {
   return process.platform === 'win32' ? 'codex.exe' : 'codex'
@@ -462,6 +468,22 @@ test('codex runtime extension owns settings status, actions, and API key submit 
     apiKey: 'sk-wrapper-key',
   })
   assert.deepEqual(savedApiKeys, ['sk-test-codex-key', 'sk-wrapper-key'])
+})
+
+test('codex login uses app-server browser OAuth without opening a Terminal command file', async () => {
+  const source = await readFile(CODEX_HARNESS_INDEX_PATH, 'utf8')
+  const accountLoginSource = await readFile(CODEX_ACCOUNT_LOGIN_PATH, 'utf8')
+
+  assert.match(source, /runCodexAppServerAccountLogin/)
+  assert.match(accountLoginSource, /account\/login\/start/)
+  assert.match(accountLoginSource, /type: 'chatgpt'/)
+  assert.match(accountLoginSource, /openUrlInDefaultBrowser/)
+  assert.match(accountLoginSource, /account\/login\/completed/)
+  assert.match(accountLoginSource, /account\/login\/cancel/)
+  assert.doesNotMatch(source, /runHiddenCliLogin/)
+  assert.doesNotMatch(source, /Run Codex Login\.command/)
+  assert.doesNotMatch(source, /openPathInDefaultApp\(scriptPath\)/)
+  assert.doesNotMatch(source, /writeFile\(scriptPath/)
 })
 
 test('codex API key settings status prefers native auth file state for immediate UI refresh', async () => {

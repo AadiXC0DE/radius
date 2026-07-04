@@ -1302,6 +1302,11 @@ async function showNativeNuxProviderConnectionError(
     defaultId: 0,
     cancelId: 0,
   })
+  bridge.updateNuxWindow({
+    phase: 'subscription',
+    agentAuthOptions: nativeNuxAgentAuthOptions(),
+    assets: nativeNuxAssets(),
+  })
 }
 
 let nativeNuxImportInFlight = false

@@ -69,7 +69,7 @@ function send(message: AgentHarnessProcessResponse | AgentHarnessProcessNotifica
 }
 
 function sendResponse(id: string | number, result: unknown): void {
-  send({ jsonrpc: '2.0', id, result })
+  send({ jsonrpc: '2.0', id, result: result === undefined ? null : result })
 }
 
 function sendError(id: string | number, message: string, code = -32000, data?: unknown): void {

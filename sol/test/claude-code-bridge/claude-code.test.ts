@@ -32,6 +32,11 @@ import { zodRawShapeFromJsonSchema } from '../../src/main/lib/claude-code/dynami
 import { parseAgentHarnessSettingsConfig } from '../../src/shared/agent-runtime/harness-settings-catalog.ts'
 import { agentHarnessSettingsConfigToml } from '../../src/main/extensions/agent-harnesses/claude-code/config.generated.ts'
 
+const CLAUDE_HARNESS_INDEX_PATH = join(
+  process.cwd(),
+  'src/main/extensions/agent-harnesses/claude-code/index.ts',
+)
+
 test('runtime model id normalizes to the claude-code namespace', () => {
   assert.equal(claudeCodeRuntimeModelId('opus-4-8'), 'claude-code/opus-4-8')
   assert.equal(claudeCodeRuntimeModelId('claude-code/sonnet-5'), 'claude-code/sonnet-5')
@@ -278,6 +283,18 @@ test('extension owns settings status, API key submit, and native actions', async
   await settings.execute!({ actionId: 'claude.login', setupLaneId: 'claude-oauth' })
   await settings.execute!({ actionId: 'claude.openSettings' })
   assert.deepEqual(executedActions, ['login', 'open:settings-file'])
+})
+
+test('Claude login runs hidden without opening a Terminal command file', async () => {
+  const source = await readFile(CLAUDE_HARNESS_INDEX_PATH, 'utf8')
+
+  assert.match(source, /runHiddenCliLogin/)
+  assert.match(source, /command: claudePath/)
+  assert.match(source, /args: \['auth', 'login'\]/)
+  assert.match(source, /CLAUDE_CONFIG_DIR: getUserClaudeCodeHome\(\)/)
+  assert.doesNotMatch(source, /Run Claude Login\.command/)
+  assert.doesNotMatch(source, /openPathInDefaultApp\(scriptPath\)/)
+  assert.doesNotMatch(source, /writeFile\(scriptPath/)
 })
 
 test('Claude account lane is not configured by API key auth status', async () => {

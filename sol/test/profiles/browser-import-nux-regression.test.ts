@@ -444,6 +444,12 @@ test('NUX provider connection advances and uses agent harness setup lanes', () =
   assert.match(authMethodSource, /NSMakeRect\(28\.0, 31\.0, modalWidth - 56\.0, 26\.0\)/)
   assert.match(authMethodSource, /body\.frame = NSMakeRect\(28\.0, 60\.0, modalWidth - 56\.0, 38\.0\)/)
   assert.match(nativeBridge, /- \(void\)showAuthMethodModalForSelectedProvider \{[\s\S]*?self\.selectedApiKeyProvider = apiKeyProvider[\s\S]*?SolNuxAgentUsesApiKeyOnly\(agent\)[\s\S]*?\[self showApiKeyModalForSelectedProvider\][\s\S]*?@"Sign in"[\s\S]*?@selector\(chooseSelectedAgentAccountAuth:\)[\s\S]*?authDividerLineWithFrame[\s\S]*?@"OR"[\s\S]*?authTextFieldWithFrame:NSMakeRect\(28\.0, 204\.0, modalWidth - 56\.0, 56\.0\)[\s\S]*?@selector\(submitApiKeyModal:\)/)
+  assert.match(nativeBridge, /- \(void\)setAgentAccountLoginBusy:\(BOOL\)busy \{[\s\S]*?@"Opening browser\.\.\."[\s\S]*?self\.apiKeyField\.enabled = !busy[\s\S]*?self\.apiKeyConnectButton\.enabled = !busy/)
+  const chooseAccountAuthSource = nativeBridge.match(
+    /- \(void\)chooseSelectedAgentAccountAuth:\(id\)sender \{[\s\S]*?\n\}/,
+  )?.[0] ?? ''
+  assert.match(chooseAccountAuthSource, /\[self setAgentAccountLoginBusy:YES\][\s\S]*?@"type" : @"connect-subscription"/)
+  assert.doesNotMatch(chooseAccountAuthSource, /hideApiKeyModalAnimated/)
   assert.match(nativeBridge, /NSButton\* cancelButton = \[NSButton buttonWithTitle:@"Cancel" target:self action:@selector\(cancelApiKeyModal:\)\][\s\S]*?SolNuxStyleSecondaryFilledActionButton\(cancelButton\)[\s\S]*?authButtonWithTitle:@"Connect ↩"[\s\S]*?connectButton\.keyEquivalent = @"\\r"/)
   assert.doesNotMatch(nativeBridge, /authButtonWithTitle:@"Account"/)
   assert.doesNotMatch(nativeBridge, /authButtonWithTitle:@"API Key ↩"/)
@@ -468,6 +474,8 @@ test('NUX provider connection advances and uses agent harness setup lanes', () =
     /logoRect = SolNuxAspectFitRect\(imageSize, logoRect\)/,
   ], 'NUX provider cards keep real provider logo images')
   assert.doesNotMatch(nativeBridge, /SolNux(?:ShouldDrawNativeProviderBadge|DrawNativeProviderBadge)/)
+  assert.doesNotMatch(main, /writeSolDeclaredChatDefaults/)
+  assert.doesNotMatch(main, /select-harness/)
   // The legacy defaultInferenceProvider preference was torn out. NUX advances
   // after connection, while harness lane preferences are written only in the
   // harness-specific setup paths above the generic Pi provider fallback.

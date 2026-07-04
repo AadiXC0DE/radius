@@ -37,7 +37,11 @@ function descriptorFor(scriptPath: string, provider = 'fake-process'): AgentHarn
   }
 }
 
-async function writeFakeHarnessScript(root: string, crash = false): Promise<string> {
+async function writeFakeHarnessScript(
+  root: string,
+  crash = false,
+  options: { idOnlySettingsExecuteResponse?: boolean } = {},
+): Promise<string> {
   await mkdir(root, { recursive: true })
   const scriptPath = join(root, crash ? 'fake-crash-harness.mjs' : 'fake-harness.mjs')
   await writeFile(scriptPath, `
@@ -86,7 +90,10 @@ function handle(message) {
       models: [{ id: 'submitted-model', label: 'Submitted Model' }],
     },
   })
-  else if (message.method === 'settings/clear' || message.method === 'settings/execute') response(message.id, { ok: true })
+  else if (message.method === 'settings/clear') response(message.id, { ok: true })
+  else if (message.method === 'settings/execute') {
+    ${options.idOnlySettingsExecuteResponse ? "send({ jsonrpc: '2.0', id: message.id })" : "response(message.id, { ok: true })"}
+  }
   else if (message.method === 'turn/start') {
     ${crash ? "process.exit(42)" : ""}
     response(message.id, { ok: true })
@@ -167,6 +174,17 @@ test('external harness process lists models and streams turn notifications', asy
 
   assert.deepEqual(canonicalKinds, ['system.notice'])
   assert.deepEqual(endPayload, { ok: true, reason: 'completed' })
+})
+
+test('external harness settings action resolves id-only responses', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'sol-harness-process-id-only-'))
+  const scriptPath = await writeFakeHarnessScript(root, false, {
+    idOnlySettingsExecuteResponse: true,
+  })
+  const manager = new ExternalAgentHarnessProcessManager({ descriptor: descriptorFor(scriptPath) })
+
+  await manager.executeSettingsAction({ setupLaneId: 'fake-cli', actionId: 'fake.login' })
+  await manager.shutdown()
 })
 
 test('external harness process crash ends the turn with a runtime error', async () => {

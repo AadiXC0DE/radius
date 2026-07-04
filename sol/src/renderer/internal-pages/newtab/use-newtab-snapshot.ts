@@ -33,6 +33,36 @@ import {
 } from '@renderer/features/chat/input/browser-shell-skill-suggestion'
 import { applyRuntimeProviderModelsFromSettingsPreferences } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
 import { resolveInitialRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
+import {
+  useSettingsPreferencesSnapshot,
+  type SettingsPreferencesSnapshot,
+} from '@renderer/features/settings/state/settings-preferences-store'
+
+type NewtabRuntimeGlobalSnapshot = Pick<
+  NewtabGlobalSnapshot,
+  | 'defaultRuntimeSelection'
+  | 'agentPermissions'
+  | 'piRuntimeModelOverrides'
+  | 'agentHarnessRuntimeCatalogs'
+  | 'agentHarnessModelCatalogs'
+>
+
+function runtimeGlobalSnapshotFromSettings(
+  settingsPreferences: SettingsPreferencesSnapshot,
+): NewtabRuntimeGlobalSnapshot {
+  const runtimeSnapshot: NewtabRuntimeGlobalSnapshot = {
+    defaultRuntimeSelection: resolveInitialRuntimeSelection(settingsPreferences.declaredChatDefaults, {
+      agentExecutionMode: 'project',
+    }),
+    piRuntimeModelOverrides: settingsPreferences.piRuntimeModelOverrides,
+    agentHarnessRuntimeCatalogs: settingsPreferences.agentHarnessRuntimeCatalogs,
+    agentHarnessModelCatalogs: settingsPreferences.agentHarnessModelCatalogs,
+  }
+  if (settingsPreferences.declaredChatDefaults?.agentPermissions) {
+    runtimeSnapshot.agentPermissions = settingsPreferences.declaredChatDefaults.agentPermissions
+  }
+  return runtimeSnapshot
+}
 
 export type ProjectAttachmentSource = {
   query?: { projectAttached?: string; projectLabel?: string } | null
@@ -69,7 +99,15 @@ function initialTabSnapshot(info: ProjectAttachmentSource): NewtabTabSnapshot {
 }
 
 export function useNewtabSnapshot(info: ProjectAttachmentSource) {
-  const [global, setGlobalState] = React.useState<NewtabGlobalSnapshot>(EMPTY_GLOBAL)
+  const settingsPreferences = useSettingsPreferencesSnapshot()
+  const settingsRuntimeSnapshot = React.useMemo(
+    () => runtimeGlobalSnapshotFromSettings(settingsPreferences),
+    [settingsPreferences],
+  )
+  const [global, setGlobalState] = React.useState<NewtabGlobalSnapshot>(() => ({
+    ...EMPTY_GLOBAL,
+    ...(settingsPreferences.hydrated ? settingsRuntimeSnapshot : {}),
+  }))
   const [tab, setTabState] = React.useState<NewtabTabSnapshot>(() => initialTabSnapshot(info))
   // Once the host pushes its authoritative tab snapshot, the URL query is no
   // longer a source of truth for projectAttachment. This flag lets the
@@ -90,6 +128,18 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
     hasHostSnapshotRef.current = true
     setTabState(detail)
   }, [])
+
+  React.useEffect(() => {
+    if (!settingsPreferences.hydrated) return
+    setGlobalState((prev) => {
+      const next = {
+        ...prev,
+        ...settingsRuntimeSnapshot,
+      }
+      if (!settingsRuntimeSnapshot.agentPermissions) delete next.agentPermissions
+      return next
+    })
+  }, [settingsPreferences.hydrated, settingsRuntimeSnapshot])
 
   /**
    * TipTap's suggestion plugin captures `slashCommandSuggestion.items`

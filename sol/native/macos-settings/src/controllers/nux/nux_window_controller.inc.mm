@@ -1596,6 +1596,9 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 @property(nonatomic, strong) FlippedView* apiKeyModal;
 @property(nonatomic, strong) NSTextField* apiKeyField;
 @property(nonatomic, strong) NSTextField* apiKeyErrorLabel;
+@property(nonatomic, strong) NSButton* accountLoginButton;
+@property(nonatomic, strong) NSButton* apiKeyCancelButton;
+@property(nonatomic, strong) NSButton* apiKeyConnectButton;
 @property(nonatomic, strong) NSView* authFormPane;
 @property(nonatomic, strong) NSTextField* authTitleLabel;
 @property(nonatomic, strong) NSView* authEmailHost;
@@ -5141,11 +5144,21 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   }
 }
 
+- (void)setAgentAccountLoginBusy:(BOOL)busy {
+  self.accountLoginButton.enabled = !busy;
+  self.accountLoginButton.title = busy ? @"Opening browser..." : @"Sign in";
+  self.apiKeyField.enabled = !busy;
+  self.apiKeyCancelButton.enabled = !busy;
+  self.apiKeyConnectButton.enabled = !busy;
+  self.apiKeyCancelButton.alphaValue = busy ? 0.42 : 1.0;
+  self.apiKeyConnectButton.alphaValue = busy ? 0.42 : 1.0;
+}
+
 - (void)chooseSelectedAgentAccountAuth:(id)sender {
   (void)sender;
   NSString* accountProvider = SolNuxAccountProviderForAgent(self.selectedSubscriptionProvider);
   if (accountProvider.length == 0) return;
-  [self hideApiKeyModalAnimated:YES];
+  [self setAgentAccountLoginBusy:YES];
   EmitNuxActionPayload(@{
     @"type" : @"connect-subscription",
     @"provider" : accountProvider,
@@ -5218,6 +5231,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
                                         providerIcon:SolNuxAuthProviderIconNone
                                               action:@selector(chooseSelectedAgentAccountAuth:)];
   [modal addSubview:signInButton];
+  self.accountLoginButton = signInButton;
 
   const CGFloat dividerY = 174.0;
   const CGFloat dividerLabelWidth = 32.0;
@@ -5258,6 +5272,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     38.0);
   SolNuxStyleSecondaryFilledActionButton(cancelButton);
   [modal addSubview:cancelButton];
+  self.apiKeyCancelButton = cancelButton;
 
   NSButton* connectButton = [self authButtonWithTitle:@"Connect ↩"
                                                 frame:NSMakeRect(modalWidth - 28.0 - connectButtonWidth,
@@ -5271,6 +5286,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   connectButton.keyEquivalentModifierMask = 0;
   AdjustTrailingReturnGlyphForButton(connectButton, -1.0);
   [modal addSubview:connectButton];
+  self.apiKeyConnectButton = connectButton;
 
   [NSAnimationContext
     runAnimationGroup:^(NSAnimationContext* context) {
@@ -5291,6 +5307,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   NSString* provider = self.selectedApiKeyProvider ?: @"";
   if (provider.length == 0) return;
   [self.apiKeyOverlay removeFromSuperview];
+  self.accountLoginButton = nil;
 
   NSView* parentView = self.currentSceneContainer ?: self.sceneView;
   if (!parentView) return;
@@ -5362,6 +5379,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     38.0);
   SolNuxStyleSecondaryFilledActionButton(cancelButton);
   [modal addSubview:cancelButton];
+  self.apiKeyCancelButton = cancelButton;
 
   NSButton* connectButton = [self authButtonWithTitle:@"Connect ↩"
                                                 frame:NSMakeRect(modalWidth - 28.0 - connectButtonWidth,
@@ -5375,6 +5393,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   connectButton.keyEquivalentModifierMask = 0;
   AdjustTrailingReturnGlyphForButton(connectButton, -1.0);
   [modal addSubview:connectButton];
+  self.apiKeyConnectButton = connectButton;
 
   [NSAnimationContext
     runAnimationGroup:^(NSAnimationContext* context) {
@@ -5402,6 +5421,9 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
       self.apiKeyModal = nil;
       self.apiKeyField = nil;
       self.apiKeyErrorLabel = nil;
+      self.accountLoginButton = nil;
+      self.apiKeyCancelButton = nil;
+      self.apiKeyConnectButton = nil;
     }
   };
 

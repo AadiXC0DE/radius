@@ -381,7 +381,7 @@ export class ExternalAgentHarnessProcessManager {
       return
     }
 
-    if ('id' in message && ('result' in message || 'error' in message)) {
+    if ('id' in message && ('result' in message || 'error' in message || !('method' in message))) {
       this.handleResponse(message)
       return
     }
