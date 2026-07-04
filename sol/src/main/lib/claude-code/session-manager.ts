@@ -74,8 +74,6 @@ interface AttachedTurn {
    * completed transcript.
    */
   holding: boolean
-  /** Task count last announced by the waiting notice, to avoid repeats. */
-  lastHoldNoticeCount?: number
   /** Turn input held until attach for turns queued behind a running one. */
   pendingInput?: ClaudeCodeTurnInput
   resolve: () => void
@@ -85,6 +83,8 @@ interface TaskRegistryEntry {
   taskId: string
   status: 'running' | 'completed' | 'failed' | 'stopped'
   description: string
+  /** SDK task kind (`task_type`/`subagent_type`), for kind-aware hold policy. */
+  kind?: string
 }
 
 interface ClaudeCodeSession {
@@ -103,6 +103,12 @@ interface ClaudeCodeSession {
   /** Template request for agent-initiated turns (background-task follow-ups). */
   lastStartRequest: BrowserShellChatStartRequest
   backgroundTasks: Map<string, TaskRegistryEntry>
+  /**
+   * Set on user stop: task traffic already queued in the pump (including a
+   * genuine completed-notification) must not mint agent-initiated turns.
+   * Cleared when the next human turn attaches.
+   */
+  suppressAgentTurns: boolean
   idleTimer: NodeJS.Timeout | null
   abortWatchdog: NodeJS.Timeout | null
   closed: boolean
@@ -123,6 +129,7 @@ export interface ClaudeCodeSdkClientLike {
   start(): AsyncIterable<SDKMessage>
   sendUserMessage(text: string, images?: readonly ClaudeCodeUserInputImage[]): void
   interrupt(): Promise<void>
+  stopTask(taskId: string): Promise<void>
   setModel(model: string): Promise<void>
   setPermissionMode(mode: PermissionMode): Promise<void>
   applyFlagSettings(settings: Record<string, unknown>): Promise<void>
@@ -393,6 +400,7 @@ function taskFieldsFromMessage(message: SDKMessage): {
   taskId?: string
   status?: string
   description?: string
+  kind?: string
   skipTranscript?: boolean
 } | null {
   const evt = message as {
@@ -401,6 +409,8 @@ function taskFieldsFromMessage(message: SDKMessage): {
     task_id?: unknown
     status?: unknown
     description?: unknown
+    task_type?: unknown
+    subagent_type?: unknown
     skip_transcript?: unknown
     patch?: { status?: unknown }
   }
@@ -412,6 +422,9 @@ function taskFieldsFromMessage(message: SDKMessage): {
       ? evt.status
       : typeof evt.patch?.status === 'string' ? evt.patch.status : undefined,
     description: typeof evt.description === 'string' ? evt.description : undefined,
+    kind: typeof evt.subagent_type === 'string' && evt.subagent_type
+      ? evt.subagent_type
+      : typeof evt.task_type === 'string' && evt.task_type ? evt.task_type : undefined,
     skipTranscript: evt.skip_transcript === true,
   }
 }
@@ -419,14 +432,18 @@ function taskFieldsFromMessage(message: SDKMessage): {
 /**
  * True when a message arriving with no attached Sol turn should open an
  * agent-initiated turn: the SDK's synthetic follow-up after a background task
- * finishes (assistant/stream/user traffic and the task_notification itself).
+ * finishes (top-level assistant/stream/user traffic and the completion
+ * notification itself). Subagent progress frames (parent_tool_use_id set) are
+ * row-label updates, never turn openers; user-stopped tasks never follow up.
  * Task progress/bookkeeping without a turn only updates the registry.
  */
 function messageStartsAgentTurn(message: SDKMessage): boolean {
+  const parentToolUseId = (message as { parent_tool_use_id?: unknown }).parent_tool_use_id
+  if (typeof parentToolUseId === 'string' && parentToolUseId.trim()) return false
   const type = (message as { type?: string }).type
   if (type === 'assistant' || type === 'stream_event' || type === 'user') return true
   const task = taskFieldsFromMessage(message)
-  return task?.subtype === 'task_notification' && !task.skipTranscript
+  return task?.subtype === 'task_notification' && !task.skipTranscript && task.status !== 'stopped'
 }
 
 /**
@@ -552,19 +569,40 @@ export class ClaudeCodeSessionManager {
     const turn = session.currentTurn
     if (!turn || turn.requestId !== requestId) return
     turn.aborted = true
-    if (turn.holding) {
-      // The SDK turn already finished; the user is dismissing the wait. End the
-      // Sol turn cleanly — the session and its background tasks live on, and
-      // completions re-enter via agent-initiated turns. interrupt() stops a
-      // mid-stream follow-up and no-ops when idle; no watchdog, since a missing
-      // result is expected here and must not hard-restart the session.
-      void session.client.interrupt()
-      this.finishTurn(session, turn, { ok: true })
+    // User stop is total: the turn's background tasks are its unfinished work
+    // items, so they stop with it, and nothing queued in the pump may mint a
+    // follow-up turn afterwards.
+    session.suppressAgentTurns = true
+    this.stopBackgroundTasks(session, turn)
+    void session.client.interrupt()
+    if (turn.holding || turn.origin === 'agent') {
+      // No SDK turn is streaming (holding) or none may be (agent-origin), so a
+      // `result` can't be relied on: end the Sol turn directly and skip the
+      // watchdog — a missing result is expected here and must not hard-restart
+      // a healthy session.
+      this.finishTurn(session, turn, { ok: false, reason: 'aborted' })
       return
     }
-    // Interrupt only: the session and its background tasks survive a Stop.
-    void session.client.interrupt()
     this.armAbortWatchdog(session, turn)
+  }
+
+  /**
+   * Mark every running task stopped locally first (terminal statuses are
+   * write-once, so a queued completed-notification can't re-arm minting),
+   * complete their rows on the still-attached sink (after finishTurn the
+   * events would be dropped), then ask the SDK to stop them. The SDK's own
+   * late 'stopped' notifications are tombstoned by the normalizer.
+   */
+  private stopBackgroundTasks(session: ClaudeCodeSession, turn: AttachedTurn): void {
+    const running: string[] = []
+    for (const entry of session.backgroundTasks.values()) {
+      if (entry.status !== 'running') continue
+      entry.status = 'stopped'
+      running.push(entry.taskId)
+    }
+    const events = session.normalizer.cancelRunningBackgroundTasks()
+    if (events.length > 0) emitCanonicalEvents(turn.sink, events, turn.modelId)
+    for (const taskId of running) void session.client.stopTask(taskId)
   }
 
   steerTurn(requestId: string, message: string, images?: SolAgentHostImage[]): void {
@@ -713,32 +751,59 @@ export class ClaudeCodeSessionManager {
     const canUseTool = async (
       toolName: string,
       input: Record<string, unknown>,
-      options: { title?: string; toolUseID: string },
+      options: { title?: string; toolUseID: string; agentID?: string; signal?: AbortSignal },
     ): Promise<{ behavior: 'allow'; updatedInput: Record<string, unknown> } | { behavior: 'deny'; message: string }> => {
-      const turn = session?.currentTurn ?? null
-      if (browserToolNames.has(toolName) || turn?.autoApprove) {
+      const debugStarted = process.env.SOL_CLAUDE_CODE_DEBUG ? Date.now() : 0
+      if (debugStarted) console.warn(`[claude-code:canUseTool] enter ${toolName} (${options.toolUseID})`)
+      try {
+        const turn = session?.currentTurn ?? null
+        if (browserToolNames.has(toolName) || turn?.autoApprove) {
+          return { behavior: 'allow', updatedInput: input }
+        }
+        if (typeof options.agentID === 'string' && options.agentID) {
+          // Subagent tool calls have no prompt surface: their rows collapse
+          // into a one-line label, so a permission card would be invisible and
+          // awaiting it deadlocks the whole CLI (observed live: a background
+          // Explore agent's Bash prompt parked the process indefinitely).
+          // Deny so the subagent adapts with tools it is already allowed.
+          return {
+            behavior: 'deny',
+            message: 'Sol cannot prompt for permission from a subagent. Use already-permitted tools, or ask the user to run this in the main conversation or enable auto-approve.',
+          }
+        }
+        if (!turn || !session) {
+          // A background task asked for permission after its turn ended; there is
+          // no live prompt surface, so deny rather than hang the task.
+          return { behavior: 'deny', message: 'The user is not available to approve this background action.' }
+        }
+        // The CLI aborts pending permission requests (task stopped, turn
+        // interrupted); resolve deny instead of leaving the await stranded.
+        const aborted = new Promise<'deny'>((resolve) => {
+          options.signal?.addEventListener('abort', () => resolve('deny'), { once: true })
+        })
+        const decision = await Promise.race([
+          requestSolPermission({
+            toolName,
+            input,
+            title: options.title,
+            requestId: turn.requestId,
+            runId: turn.runId,
+            modelId: turn.modelId,
+            sink: turn.sink,
+            normalizer: session.normalizer,
+            toolUseId: options.toolUseID,
+          }),
+          aborted,
+        ])
+        if (decision === 'deny') {
+          return { behavior: 'deny', message: 'The user denied this action.' }
+        }
         return { behavior: 'allow', updatedInput: input }
+      } finally {
+        if (debugStarted) {
+          console.warn(`[claude-code:canUseTool] exit ${toolName} after ${Date.now() - debugStarted}ms`)
+        }
       }
-      if (!turn || !session) {
-        // A background task asked for permission after its turn ended; there is
-        // no live prompt surface, so deny rather than hang the task.
-        return { behavior: 'deny', message: 'The user is not available to approve this background action.' }
-      }
-      const decision = await requestSolPermission({
-        toolName,
-        input,
-        title: options.title,
-        requestId: turn.requestId,
-        runId: turn.runId,
-        modelId: turn.modelId,
-        sink: turn.sink,
-        normalizer: session.normalizer,
-        toolUseId: options.toolUseID,
-      })
-      if (decision === 'deny') {
-        return { behavior: 'deny', message: 'The user denied this action.' }
-      }
-      return { behavior: 'allow', updatedInput: input }
     }
 
     const permissionMode: PermissionMode = args.planMode ? 'plan' : 'default'
@@ -778,6 +843,7 @@ export class ClaudeCodeSessionManager {
       harnessContext,
       lastStartRequest: args.request,
       backgroundTasks: new Map(),
+      suppressAgentTurns: false,
       idleTimer: null,
       abortWatchdog: null,
       closed: false,
@@ -790,6 +856,8 @@ export class ClaudeCodeSessionManager {
 
   private attachTurn(session: ClaudeCodeSession, turn: AttachedTurn): void {
     session.currentTurn = turn
+    // A fresh human turn re-opens the conversation; follow-ups may mint again.
+    if (turn.origin === 'human') session.suppressAgentTurns = false
     session.normalizer.setRunId(turn.runId)
     const input = turn.pendingInput
     turn.pendingInput = undefined
@@ -808,8 +876,16 @@ export class ClaudeCodeSessionManager {
   }
 
   private async runPump(session: ClaudeCodeSession): Promise<void> {
+    const debugPump = Boolean(process.env.SOL_CLAUDE_CODE_DEBUG)
     try {
       for await (const message of session.client.start()) {
+        if (debugPump) {
+          const record = message as { type?: string; subtype?: string; parent_tool_use_id?: string | null }
+          console.warn(
+            `[claude-code:pump] ${new Date().toISOString()} ${record.type ?? '?'}`
+            + `${record.subtype ? `/${record.subtype}` : ''}${record.parent_tool_use_id ? ' (subagent)' : ''}`,
+          )
+        }
         await this.handleMessage(session, message)
       }
     } catch (error) {
@@ -850,7 +926,12 @@ export class ClaudeCodeSessionManager {
 
     this.updateTaskRegistry(session, message)
 
-    if (!session.currentTurn && !session.closed && messageStartsAgentTurn(message)) {
+    if (
+      !session.currentTurn &&
+      !session.closed &&
+      !session.suppressAgentTurns &&
+      messageStartsAgentTurn(message)
+    ) {
       await this.beginAgentInitiatedTurn(session)
     }
 
@@ -874,23 +955,12 @@ export class ClaudeCodeSessionManager {
       const isError = (message as { is_error?: boolean }).is_error === true
       const running = this.runningTaskCount(session)
       // Background tasks still running (and no queued turn wants the slot):
-      // hold the Sol turn open so its live task rows keep updating and the
-      // follow-up streams into place under the last text.
+      // they are unfinished work items of this turn, so hold it open — its
+      // live task rows keep updating and the follow-up streams into place
+      // under the last text. The turn ends when all its work settles, the
+      // user stops it, or a new human turn displaces it.
       if (!isError && !turn.aborted && session.pendingTurns.length === 0 && running > 0) {
-        if (!turn.holding || turn.lastHoldNoticeCount !== running) {
-          turn.holding = true
-          turn.lastHoldNoticeCount = running
-          // display 'status' renders like the "Working…" line: gray text under
-          // the last streamed content, no notice chrome.
-          emitCanonicalEvents(turn.sink, [session.normalizer.systemNotice(
-            running === 1
-              ? 'Waiting for 1 background task to complete…'
-              : `Waiting for ${running} background tasks to complete…`,
-            { __adapter: 'claude-code', reason: 'background-tasks-pending', running },
-            'info',
-            'status',
-          )], turn.modelId)
-        }
+        turn.holding = true
         return
       }
       this.finishTurn(session, turn, {
@@ -964,18 +1034,27 @@ export class ClaudeCodeSessionManager {
         taskId: task.taskId,
         status: 'running',
         description: task.description ?? 'background task',
+        ...(task.kind ? { kind: task.kind } : {}),
       })
       return
     }
     const entry = session.backgroundTasks.get(task.taskId)
     if (!entry) return
+    // Terminal statuses are write-once: a queued completed-notification must
+    // not un-stop an entry the user already stopped (that would re-arm the
+    // agent-turn minting gate).
+    if (entry.status !== 'running') return
     if (task.subtype === 'task_notification') {
       entry.status = task.status === 'failed' ? 'failed' : task.status === 'stopped' ? 'stopped' : 'completed'
       return
     }
     if (task.subtype === 'task_updated') {
-      if (task.status === 'completed' || task.status === 'failed') entry.status = task.status
-      if (task.status === 'killed') entry.status = 'stopped'
+      // A terminal task_updated precedes the task_notification by up to ~1s,
+      // and the SDK's follow-up turn comes after the notification. Only the
+      // notification settles the registry: if task_updated counted as
+      // terminal, a `result` landing in that window would release the hold
+      // and orphan the completion + follow-up (observed live: updated at
+      // T+0ms, result at T+896ms, notification at T+898ms).
       if (task.description) entry.description = task.description
     }
   }

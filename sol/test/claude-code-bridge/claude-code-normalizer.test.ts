@@ -326,3 +326,124 @@ test('setRunId restamps raw provenance for later turns', () => {
   const second = normalizer.normalize(assistantToolUse({ toolId: 'tool-b', toolName: 'Read', input: { file_path: '/b' } }))
   assert.equal((second[0].raw as { inspector_run_id?: string }).inspector_run_id, 'run-2')
 })
+
+test('cancelRunningBackgroundTasks cancels rows and tombstones late notifications', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'agent-bg',
+    toolName: 'Agent',
+    input: { description: 'survey repo', prompt: '...', run_in_background: true },
+  }))
+  normalizer.normalize(systemMessage({
+    subtype: 'task_started',
+    task_id: 'task-bg',
+    tool_use_id: 'agent-bg',
+    description: 'survey repo',
+    task_type: 'local_agent',
+  }))
+  normalizer.normalize(systemMessage({
+    subtype: 'task_started',
+    task_id: 'task-silent',
+    description: 'housekeeping',
+    skip_transcript: true,
+  }))
+
+  const cancelled = normalizer.cancelRunningBackgroundTasks()
+  assert.equal(cancelled.length, 1, 'skip_transcript tasks produce no row')
+  assert.equal(cancelled[0].kind, 'tool.completed')
+  assert.equal(cancelled[0].status, 'cancelled')
+  assert.equal(cancelled[0].payload.toolId, 'agent-bg')
+  assert.equal(cancelled[0].payload.label, 'Stopped background task: survey repo')
+
+  // The SDK's own late stopped-notification is swallowed, not resurrected.
+  const late = normalizer.normalize(systemMessage({
+    subtype: 'task_notification',
+    task_id: 'task-bg',
+    tool_use_id: 'agent-bg',
+    status: 'stopped',
+  }))
+  assert.deepEqual(late, [])
+  const lateSilent = normalizer.normalize(systemMessage({
+    subtype: 'task_notification',
+    task_id: 'task-silent',
+    status: 'stopped',
+  }))
+  assert.deepEqual(lateSilent, [])
+
+  // A tombstone is consumed once: an unrelated NEW task with the same id later
+  // would still render (fresh task_started recreates state).
+  const events = normalizer.normalize(systemMessage({
+    subtype: 'task_started',
+    task_id: 'task-bg',
+    tool_use_id: 'agent-bg2',
+    description: 'second run',
+    task_type: 'local_agent',
+  }))
+  assert.equal(events.length, 1)
+  assert.equal(events[0].payload.toolId, 'agent-bg2')
+})
+
+test('task settlement emits a marker row only when text streamed past the launch', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+
+  // No interim text: settlement only completes the anchored row in place.
+  normalizer.normalize(assistantToolUse({ toolId: 'agent-a', toolName: 'Agent', input: { description: 'quiet task', run_in_background: true } }))
+  normalizer.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-a', tool_use_id: 'agent-a', description: 'quiet task', task_type: 'local_agent' }))
+  const quiet = normalizer.normalize(systemMessage({ subtype: 'task_notification', task_id: 'task-a', tool_use_id: 'agent-a', status: 'completed', summary: 'done' }))
+  assert.equal(quiet.length, 1)
+  assert.equal(quiet[0].payload.toolId, 'agent-a')
+
+  // Interim assistant text: the anchored row completes in place AND a fresh
+  // marker row lands at the current stream position so that text demotes
+  // into the work block.
+  normalizer.normalize(assistantToolUse({ toolId: 'agent-b', toolName: 'Agent', input: { description: 'chatty task', run_in_background: true } }))
+  normalizer.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-b', tool_use_id: 'agent-b', description: 'chatty task', task_type: 'local_agent' }))
+  normalizer.normalize({
+    type: 'assistant',
+    parent_tool_use_id: null,
+    message: { id: 'msg-interim', content: [{ type: 'text', text: 'The agent is exploring — I will report back.' }] },
+  } as unknown as SDKMessage)
+  const settled = normalizer.normalize(systemMessage({ subtype: 'task_notification', task_id: 'task-b', tool_use_id: 'agent-b', status: 'completed', summary: 'done' }))
+  assert.equal(settled.length, 2)
+  assert.equal(settled[0].payload.toolId, 'agent-b')
+  assert.equal(settled[0].kind, 'tool.completed')
+  assert.equal(settled[1].payload.toolId, 'agent-b-settled')
+  assert.equal(settled[1].kind, 'tool.completed')
+  assert.equal(settled[1].status, 'completed')
+  assert.equal(settled[1].payload.label, 'Finished in background: chatty task')
+  const markerTool = settled[1].payload.tool as { background?: boolean }
+  assert.equal(markerTool.background, true)
+})
+
+test('user stop emits a marker row for tasks whose launch text has scrolled past', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({ toolId: 'agent-c', toolName: 'Agent', input: { description: 'doomed task', run_in_background: true } }))
+  normalizer.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-c', tool_use_id: 'agent-c', description: 'doomed task', task_type: 'local_agent' }))
+  normalizer.normalize({
+    type: 'assistant',
+    parent_tool_use_id: null,
+    message: { id: 'msg-interim-c', content: [{ type: 'text', text: 'Waiting on the background agent.' }] },
+  } as unknown as SDKMessage)
+
+  const cancelled = normalizer.cancelRunningBackgroundTasks()
+  assert.equal(cancelled.length, 2)
+  assert.equal(cancelled[0].payload.toolId, 'agent-c')
+  assert.equal(cancelled[1].payload.toolId, 'agent-c-settled')
+  assert.equal(cancelled[1].status, 'cancelled')
+  assert.equal(cancelled[1].payload.label, 'Stopped background task: doomed task')
+})
+
+test('task_progress activity lines do not rename the task', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({ toolId: 'agent-d', toolName: 'Agent', input: { description: 'repo overview', run_in_background: true } }))
+  normalizer.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-d', tool_use_id: 'agent-d', description: 'repo overview', task_type: 'local_agent' }))
+  normalizer.normalize(systemMessage({
+    subtype: 'task_progress',
+    task_id: 'task-d',
+    tool_use_id: 'agent-d',
+    description: 'Reading package.json',
+    usage: { total_tokens: 10, tool_uses: 1, duration_ms: 2_000 },
+  }))
+  const settled = normalizer.normalize(systemMessage({ subtype: 'task_notification', task_id: 'task-d', tool_use_id: 'agent-d', status: 'completed', summary: 'done' }))
+  assert.equal(settled[0].payload.label, 'Finished in background: repo overview')
+})

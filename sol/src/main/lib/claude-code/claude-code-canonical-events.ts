@@ -78,6 +78,14 @@ interface ClaudeTaskInfo {
   toolName: string
   description: string
   skipTranscript: boolean
+  /**
+   * Assistant text streamed after the task launched. When true, the task's
+   * settlement additionally emits a fresh marker row at the current stream
+   * position: the anchored launch row completes in place (it must not move),
+   * but only a NEW work item after that text makes the transcript treat it as
+   * interim work — the tool-call-boundary semantics Codex streams get for free.
+   */
+  textStreamedSinceStart?: boolean
 }
 
 /** Aggregated activity for one running subagent (keyed by parent tool_use id). */
@@ -421,6 +429,13 @@ export class ClaudeCodeCanonicalEventNormalizer {
   /** Background-task state per `task_id`, learned from `task_started`. */
   private readonly taskInfoByTaskId = new Map<string, ClaudeTaskInfo>()
   /**
+   * Tasks whose rows were already completed locally by a user stop
+   * (cancelRunningBackgroundTasks). The SDK's own late `task_notification`
+   * for these must be swallowed — ensureTaskInfo would otherwise resurrect
+   * the id and emit a duplicate row, possibly into a fresh turn.
+   */
+  private readonly cancelledTaskIds = new Set<string>()
+  /**
    * tool_use ids that launched a background task. Their rows are NOT completed
    * by the launch tool_result — they stay running (live labels) until
    * task_notification completes them, so a finished-looking group never gets
@@ -572,6 +587,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
         if (delta.type === 'text_delta' && typeof delta.text === 'string' && delta.text) {
           // Assistant text resumed → any active reasoning block is finished.
           this.reasoningOpen = false
+          this.markAssistantTextForRunningTasks()
           return [{
             kind: 'message.delta',
             source: CLAUDE_CODE_EVENT_SOURCE,
@@ -745,6 +761,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
       if (block.type === 'text') {
         const text = typeof block.text === 'string' ? block.text : ''
         if (!text || text.trim().toLowerCase() === 'none') continue
+        this.markAssistantTextForRunningTasks()
         events.push({
           kind: 'message.completed',
           source: CLAUDE_CODE_EVENT_SOURCE,
@@ -813,6 +830,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
           toolId,
           label: `Running in background: ${description ?? claudeToolLabel(toolName, kind, false)}`,
           args: info?.args,
+          background: true,
           raw,
         }))
         continue
@@ -865,6 +883,8 @@ export class ClaudeCodeCanonicalEventNormalizer {
     status?: RuntimeAgentCanonicalEventInput['status']
     args?: Record<string, unknown>
     result?: unknown
+    /** Task-backed rows anchor in creation order instead of floating like live spinners. */
+    background?: boolean
     raw: unknown
   }): RuntimeAgentCanonicalEventInput {
     return toolEvent({
@@ -875,7 +895,9 @@ export class ClaudeCodeCanonicalEventNormalizer {
       label: args.label,
       ...(args.args && Object.keys(args.args).length ? { args: args.args } : {}),
       ...(args.result !== undefined ? { result: args.result } : {}),
-      tool: claudeToolMetadata(args.toolName),
+      tool: args.background
+        ? { ...claudeToolMetadata(args.toolName), background: true }
+        : claudeToolMetadata(args.toolName),
       raw: args.raw,
     })
   }
@@ -923,6 +945,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
         elapsedSeconds,
       }),
       args: parent.args,
+      background: true,
       raw,
     })]
   }
@@ -968,12 +991,14 @@ export class ClaudeCodeCanonicalEventNormalizer {
    * is the spawning tool_use when the SDK provides it, otherwise a synthetic
    * `claude-task-<id>` row so ambient tasks still render.
    */
-  private ensureTaskInfo(evt: ClaudeTaskMessage): ClaudeTaskInfo | undefined {
+  private ensureTaskInfo(evt: ClaudeTaskMessage, opts?: { updateDescription?: boolean }): ClaudeTaskInfo | undefined {
     const taskId = evt.task_id
     if (!taskId) return undefined
     const existing = this.taskInfoByTaskId.get(taskId)
     if (existing) {
-      if (evt.description?.trim()) existing.description = evt.description.trim()
+      if (opts?.updateDescription !== false && evt.description?.trim()) {
+        existing.description = evt.description.trim()
+      }
       return existing
     }
     const spawningTool = evt.tool_use_id ? this.toolInfoByCallId.get(evt.tool_use_id) : undefined
@@ -1000,6 +1025,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
       toolId: info.toolId,
       label: `Running in background: ${info.description}`,
       args: spawningTool?.args,
+      background: true,
       raw,
     })]
   }
@@ -1014,7 +1040,10 @@ export class ClaudeCodeCanonicalEventNormalizer {
   }
 
   private normalizeTaskProgress(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
-    const info = this.ensureTaskInfo(evt)
+    // task_progress carries the live activity line ("Reading package.json") in
+    // its description field — it must not overwrite the task's real
+    // description, which names completion rows ("Finished in background: …").
+    const info = this.ensureTaskInfo(evt, { updateDescription: false })
     if (!info || info.skipTranscript || !this.taskRowIsLive(info)) return []
     const durationMs = evt.usage?.duration_ms
     return [this.buildToolUpdate({
@@ -1025,11 +1054,13 @@ export class ClaudeCodeCanonicalEventNormalizer {
         toolUses: evt.usage?.tool_uses,
         elapsedSeconds: typeof durationMs === 'number' ? Math.max(1, Math.round(durationMs / 1000)) : undefined,
       }),
+      background: true,
       raw,
     })]
   }
 
   private normalizeTaskNotification(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    if (evt.task_id && this.cancelledTaskIds.delete(evt.task_id)) return []
     const info = this.ensureTaskInfo(evt)
     if (!info) return []
     if (evt.task_id) this.taskInfoByTaskId.delete(evt.task_id)
@@ -1046,19 +1077,98 @@ export class ClaudeCodeCanonicalEventNormalizer {
       ...(evt.output_file ? { output_file: evt.output_file } : {}),
       ...(evt.usage ? { usage: evt.usage } : {}),
     }
-    return [this.buildToolUpdate({
+    const status = failed ? 'failed' as const : stopped ? 'cancelled' as const : 'completed' as const
+    const label = failed
+      ? `Background task failed: ${info.description}`
+      : stopped
+        ? `Stopped background task: ${info.description}`
+        : `Finished in background: ${info.description}`
+    const events = [this.buildToolUpdate({
       toolName: info.toolName,
       toolId: info.toolId,
       kind: 'tool.completed',
-      status: failed ? 'failed' : stopped ? 'cancelled' : 'completed',
-      label: failed
-        ? `Background task failed: ${info.description}`
-        : stopped
-          ? `Stopped background task: ${info.description}`
-          : `Finished in background: ${info.description}`,
+      status,
+      label,
       result: failed ? { error: { message: summary, ...details } } : { success: details },
+      background: true,
       raw,
     })]
+    const marker = this.buildSettledMarker(info, status, label, details, raw)
+    if (marker) events.push(marker)
+    return events
+  }
+
+  /**
+   * A fresh completed row at the CURRENT stream position when a task settles
+   * after assistant text streamed past its anchored launch row. The anchored
+   * row completes in place (it must not move), but only a new work item after
+   * that text makes the transcript demote it into the work block — the
+   * tool-call boundary Codex-style streams get for free. Without it, interim
+   * "the agent is still working…" text renders as final, uncollapsed text.
+   */
+  private buildSettledMarker(
+    info: ClaudeTaskInfo,
+    status: 'completed' | 'failed' | 'cancelled',
+    label: string,
+    details: Record<string, unknown>,
+    raw: unknown,
+  ): RuntimeAgentCanonicalEventInput | null {
+    if (!info.textStreamedSinceStart) return null
+    return this.buildToolUpdate({
+      toolName: info.toolName,
+      toolId: `${info.toolId}-settled`,
+      kind: 'tool.completed',
+      status,
+      label,
+      result: status === 'failed' ? { error: details } : { success: details },
+      background: true,
+      raw,
+    })
+  }
+
+  /** Any top-level assistant text after launch means the task's settlement needs a marker row. */
+  private markAssistantTextForRunningTasks(): void {
+    for (const info of this.taskInfoByTaskId.values()) {
+      info.textStreamedSinceStart = true
+    }
+  }
+
+  /**
+   * User stop: complete every tracked background-task row as cancelled while a
+   * sink is still attached to receive the events, and tombstone the task ids so
+   * the SDK's own late stopped-notifications are swallowed instead of
+   * resurrecting the rows (ensureTaskInfo creates records for unseen ids).
+   */
+  cancelRunningBackgroundTasks(): RuntimeAgentCanonicalEventInput[] {
+    const events: RuntimeAgentCanonicalEventInput[] = []
+    for (const [taskId, info] of this.taskInfoByTaskId) {
+      this.cancelledTaskIds.add(taskId)
+      this.toolInfoByCallId.delete(info.toolId)
+      this.subagentActivityByParentId.delete(info.toolId)
+      this.backgroundToolUseIds.delete(info.toolId)
+      if (info.skipTranscript) continue
+      const label = `Stopped background task: ${info.description}`
+      const raw = {
+        __adapter: CLAUDE_CODE_EVENT_SOURCE,
+        inspector_run_id: this.runId,
+        reason: 'user-stop',
+        task_id: taskId,
+      }
+      events.push(this.buildToolUpdate({
+        toolName: info.toolName,
+        toolId: info.toolId,
+        kind: 'tool.completed',
+        status: 'cancelled',
+        label,
+        result: { success: { text: label } },
+        background: true,
+        raw,
+      }))
+      const marker = this.buildSettledMarker(info, 'cancelled', label, { text: label }, raw)
+      if (marker) events.push(marker)
+    }
+    this.taskInfoByTaskId.clear()
+    return events
   }
 
   private normalizeTaskUpdated(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
@@ -1072,6 +1182,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
       toolName: info.toolName,
       toolId: info.toolId,
       label: `Running in background: ${info.description}`,
+      background: true,
       raw,
     })]
   }

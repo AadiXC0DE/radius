@@ -111,6 +111,18 @@ export class ClaudeCodeSdkClient {
       ...(this.options.cwd ? { cwd: this.options.cwd } : {}),
       ...(this.options.env ? { env: this.options.env } : {}),
       ...(executablePath ? { pathToClaudeCodeExecutable: executablePath } : {}),
+      // SOL_CLAUDE_CODE_DEBUG=1 surfaces the CLI's --debug stream in the main
+      // process log — the only visibility into background-task internals
+      // (subagent scheduling, API retries) the SDK offers.
+      ...(process.env.SOL_CLAUDE_CODE_DEBUG
+        ? {
+            debug: true,
+            stderr: (data: string) => {
+              const line = data.trimEnd()
+              if (line) console.warn('[claude-code:cli]', line)
+            },
+          }
+        : {}),
     }
     this.query = query({ prompt: this.input, options: sdkOptions })
     return this.query
@@ -128,6 +140,16 @@ export class ClaudeCodeSdkClient {
       await this.query?.interrupt()
     } catch {
       // Interrupt is best-effort; close() still tears the session down.
+    }
+  }
+
+  /** Stop one background task; the SDK answers with a 'stopped' task_notification. */
+  async stopTask(taskId: string): Promise<void> {
+    if (this.closed) return
+    try {
+      await this.query?.stopTask(taskId)
+    } catch {
+      // Best-effort: the task may have already settled or the process died.
     }
   }
 
