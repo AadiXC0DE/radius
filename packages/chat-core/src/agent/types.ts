@@ -139,6 +139,12 @@ export interface AgentToolCallEvent extends AgentEventBase {
   toolName: string
   /** Human-readable label for the tool */
   toolLabel: string
+  /**
+   * The adapter deliberately re-labeled this call: apply `toolLabel` to the
+   * existing item. Without this flag, started/completed re-emits never touch
+   * labels — an event with a defaulted label must not stomp good text.
+   */
+  labelAuthoritative?: boolean
   /** Tool arguments */
   args?: Record<string, unknown>
   /** Tool result (for completed events) */

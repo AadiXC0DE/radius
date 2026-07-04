@@ -393,6 +393,7 @@ function toolEvent(args: {
   toolId: string
   toolName: string
   label: string
+  labelAuthoritative?: boolean
   args?: Record<string, unknown>
   result?: unknown
   text?: string
@@ -408,6 +409,7 @@ function toolEvent(args: {
       toolId: args.toolId,
       toolName: args.toolName,
       label: args.label,
+      ...(args.labelAuthoritative ? { labelAuthoritative: true } : {}),
       ...(args.args ? { args: args.args } : {}),
       ...(args.result !== undefined ? { result: args.result } : {}),
       ...(args.text !== undefined ? { text: args.text } : {}),
@@ -924,6 +926,9 @@ export class ClaudeCodeCanonicalEventNormalizer {
       toolId: args.toolId,
       toolName: displayToolName(args.toolName),
       label: args.label,
+      // Every buildToolUpdate call exists to change the row's text (live
+      // activity, completion past-tense); plain re-emits never touch labels.
+      labelAuthoritative: true,
       ...(args.args && Object.keys(args.args).length ? { args: args.args } : {}),
       ...(args.result !== undefined ? { result: args.result } : {}),
       tool: args.background
@@ -1109,11 +1114,14 @@ export class ClaudeCodeCanonicalEventNormalizer {
       ...(evt.usage ? { usage: evt.usage } : {}),
     }
     const status = failed ? 'failed' as const : stopped ? 'cancelled' as const : 'completed' as const
+    const isSubagentRow = info.toolName === 'Agent' || info.toolName === 'Task'
     const label = failed
       ? `Background task failed: ${info.description}`
       : stopped
         ? `Stopped background task: ${info.description}`
-        : `Finished in background: ${info.description}`
+        : isSubagentRow
+          ? `Ran subagent: ${info.description}`
+          : `Finished in background: ${info.description}`
     const events = [this.buildToolUpdate({
       toolName: info.toolName,
       toolId: info.toolId,
@@ -1124,7 +1132,11 @@ export class ClaudeCodeCanonicalEventNormalizer {
       background: true,
       raw,
     })]
-    const marker = this.buildSettledMarker(info, status, label, details, raw)
+    // The marker announces the completion at the CURRENT stream position, so
+    // it keeps the announcement phrasing even when the anchored row above
+    // flipped to its past-tense identity ("Ran subagent: …").
+    const markerLabel = status === 'completed' ? `Finished in background: ${info.description}` : label
+    const marker = this.buildSettledMarker(info, status, markerLabel, details, raw)
     if (marker) events.push(marker)
     return events
   }

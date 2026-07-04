@@ -445,5 +445,17 @@ test('task_progress activity lines do not rename the task', () => {
     usage: { total_tokens: 10, tool_uses: 1, duration_ms: 2_000 },
   }))
   const settled = normalizer.normalize(systemMessage({ subtype: 'task_notification', task_id: 'task-d', tool_use_id: 'agent-d', status: 'completed', summary: 'done' }))
-  assert.equal(settled[0].payload.label, 'Finished in background: repo overview')
+  assert.equal(settled[0].payload.label, 'Ran subagent: repo overview')
+})
+
+test('anchored subagent rows flip to past tense and carry authoritative labels', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({ toolId: 'agent-e', toolName: 'Agent', input: { description: 'survey repo', run_in_background: true } }))
+  normalizer.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-e', tool_use_id: 'agent-e', description: 'survey repo', task_type: 'local_agent' }))
+  const settled = normalizer.normalize(systemMessage({ subtype: 'task_notification', task_id: 'task-e', tool_use_id: 'agent-e', status: 'completed', summary: 'done' }))
+  assert.equal(settled.length, 1)
+  assert.equal(settled[0].payload.label, 'Ran subagent: survey repo')
+  // Without this flag the processor never applies re-emitted labels, so the
+  // row would read "Running subagent: …" forever after completion.
+  assert.equal(settled[0].payload.labelAuthoritative, true)
 })

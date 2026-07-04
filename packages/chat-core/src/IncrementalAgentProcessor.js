@@ -584,6 +584,11 @@ export class IncrementalAgentProcessor {
         if (evt.tool) {
             item.tool = evt.tool;
         }
+        if (evt.labelAuthoritative === true && evt.toolLabel) {
+            // Adapter-vouched relabel (live background-task activity, completion
+            // past-tense). Ordinary re-emits never touch labels — see the flag docs.
+            item.label = evt.toolLabel;
+        }
         if (isNewTool && item.startedAtMs === undefined) {
             item.startedAtMs = evt.timestampMs ?? Date.now();
         }

@@ -739,6 +739,29 @@ describe('IncrementalAgentProcessor', () => {
       expect(last.kind).toBe('tool')
     })
 
+    it('applies re-emitted labels only when the adapter vouches for them', () => {
+      const events: AgentEvent[] = [
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-1', callId: 'agent-1',
+          toolName: 'Agent', toolLabel: 'Running subagent: survey repo',
+        } as AgentToolCallEvent,
+        // Plain re-emit (no flag): label must not change.
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-1', callId: 'agent-1',
+          toolName: 'Agent', toolLabel: 'Running tool',
+        } as AgentToolCallEvent,
+        // Authoritative completion relabel (background task settled).
+        {
+          type: 'tool_call', subtype: 'completed', runId: 'run-1', callId: 'agent-1',
+          toolName: 'Agent', toolLabel: 'Ran subagent: survey repo', labelAuthoritative: true,
+        } as AgentToolCallEvent,
+      ]
+
+      const result = processWithClaudeCode(events)
+      const tool = result.items.find((item) => item.kind === 'tool')
+      expect(tool).toMatchObject({ label: 'Ran subagent: survey repo', status: 'completed' })
+    })
+
     it('stamps tool timing so work headers can tick for tool-only blocks', () => {
       const events: AgentEvent[] = [
         {
