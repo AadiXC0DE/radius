@@ -76,121 +76,6 @@ function debugImageAttachments(message: string, details?: Record<string, unknown
   console.debug(`[browser-shell:image-attachments] ${message}`, details ?? '')
 }
 
-// #region DEBUG
-const CHAT_IMAGE_PASTE_DEBUG_ENDPOINT = 'http://127.0.0.1:48743/chat-image-paste'
-let chatImagePasteDebugSeq = 0
-let chatImagePasteDebugNextEventId = 0
-const chatImagePasteDebugEventIds = new WeakMap<Event, number>()
-
-function getChatImagePasteDebugEventId(event: Event): number {
-  const existing = chatImagePasteDebugEventIds.get(event)
-  if (existing !== undefined) return existing
-  const next = ++chatImagePasteDebugNextEventId
-  chatImagePasteDebugEventIds.set(event, next)
-  return next
-}
-
-function summarizeDebugFile(file: File | null, index?: number): Record<string, unknown> | null {
-  if (!file) return null
-  return {
-    ...(index === undefined ? {} : { index }),
-    name: file.name,
-    type: file.type,
-    size: file.size,
-    lastModified: file.lastModified,
-    key: `${file.name}:${file.size}:${file.lastModified}:${file.type}`,
-  }
-}
-
-function summarizeDebugTarget(target: EventTarget | null): Record<string, unknown> | null {
-  const elementCtor = typeof Element === 'undefined' ? null : Element
-  if (!target || !elementCtor || !(target instanceof elementCtor)) {
-    return target ? { kind: Object.prototype.toString.call(target) } : null
-  }
-
-  return {
-    tagName: target.tagName,
-    id: target.id || null,
-    className: typeof target.className === 'string' ? target.className.slice(0, 200) : null,
-    inChatInputShell: Boolean(target.closest('[data-chat-input-shell]')),
-    inChatInputDropZone: Boolean(target.closest('[data-chat-input-drop-zone]')),
-    inProseMirror: Boolean(target.closest('.ProseMirror')),
-  }
-}
-
-function summarizeDebugDataTransferItem(item: DataTransferItem, index: number): Record<string, unknown> {
-  let file: Record<string, unknown> | null = null
-  let fileError: string | null = null
-  try {
-    file = item.kind === 'file' ? summarizeDebugFile(item.getAsFile()) : null
-  } catch (error) {
-    fileError = error instanceof Error ? error.message : String(error)
-  }
-
-  return {
-    index,
-    kind: item.kind,
-    type: item.type,
-    file,
-    ...(fileError ? { fileError } : {}),
-  }
-}
-
-function summarizeDebugDataTransfer(dataTransfer: DataTransfer | null): Record<string, unknown> {
-  if (!dataTransfer) return { hasDataTransfer: false }
-  return {
-    hasDataTransfer: true,
-    types: Array.from(dataTransfer.types ?? []),
-    itemCount: dataTransfer.items?.length ?? 0,
-    fileCount: dataTransfer.files?.length ?? 0,
-    files: Array.from(dataTransfer.files ?? []).map((file, index) => summarizeDebugFile(file, index)),
-    items: Array.from(dataTransfer.items ?? []).map((item, index) => summarizeDebugDataTransferItem(item, index)),
-  }
-}
-
-function summarizeDebugFileKeyGroups(files: readonly File[]): Array<Record<string, unknown>> {
-  const groups = new Map<string, File[]>()
-  for (const file of files) {
-    const key = `${file.name}:${file.size}:${file.lastModified}:${file.type}`
-    const group = groups.get(key)
-    if (group) {
-      group.push(file)
-    } else {
-      groups.set(key, [file])
-    }
-  }
-  return Array.from(groups.entries()).map(([key, group]) => ({
-    key,
-    count: group.length,
-    files: group.map((file, index) => summarizeDebugFile(file, index)),
-  }))
-}
-
-function logChatImagePasteDebug(
-  hypothesis: 'H1' | 'H2' | 'H3',
-  stage: string,
-  data: Record<string, unknown> = {},
-): void {
-  const payload = {
-    message: `[DEBUG ${hypothesis}] ${stage}`,
-    hypothesis,
-    stage,
-    seq: ++chatImagePasteDebugSeq,
-    href: typeof window === 'undefined' ? null : window.location.href,
-    time: typeof performance === 'undefined' ? Date.now() : performance.now(),
-    wallTime: new Date().toISOString(),
-    data,
-  }
-
-  void fetch(CHAT_IMAGE_PASTE_DEBUG_ENDPOINT, {
-    body: JSON.stringify(payload),
-    headers: { 'content-type': 'application/json' },
-    keepalive: true,
-    method: 'POST',
-  }).catch(() => undefined)
-}
-// #endregion DEBUG
-
 function describeDataTransfer(dataTransfer: DataTransfer | null): Record<string, unknown> {
   if (!dataTransfer) return { hasDataTransfer: false }
   return {
@@ -589,15 +474,6 @@ export function useBrowserShellImageAttachments() {
     getDisplayTitle?: (file: File) => string | undefined,
   ) => {
     const acceptedFiles = Array.from(files).filter(isSupportedAttachmentFile)
-    // #region DEBUG
-    if (source === 'paste') {
-      logChatImagePasteDebug('H3', 'addFiles received pasted files', {
-        acceptedCount: acceptedFiles.length,
-        acceptedFiles: acceptedFiles.map((file, index) => summarizeDebugFile(file, index)),
-        keyGroups: summarizeDebugFileKeyGroups(acceptedFiles),
-      })
-    }
-    // #endregion DEBUG
     if (acceptedFiles.length === 0) {
       debugImageAttachments('addFiles ignored unsupported files')
       return
@@ -624,26 +500,7 @@ export function useBrowserShellImageAttachments() {
       }
     })
 
-    setAttachments((current) => {
-      const next = [...current, ...nextAttachments]
-      // #region DEBUG
-      if (source === 'paste') {
-        logChatImagePasteDebug('H3', 'setAttachments appended pasted attachments', {
-          previousCount: current.length,
-          appendedCount: nextAttachments.length,
-          nextCount: next.length,
-          appendedAttachments: nextAttachments.map((attachment) => ({
-            id: attachment.id,
-            originalName: attachment.metadata.originalName,
-            mimeType: attachment.metadata.mimeType,
-            size: attachment.metadata.size,
-            status: attachment.status,
-          })),
-        })
-      }
-      // #endregion DEBUG
-      return next
-    })
+    setAttachments((current) => [...current, ...nextAttachments])
 
     nextAttachments.forEach((attachment) => {
       if (!attachment.file) return
@@ -832,38 +689,11 @@ export function useBrowserShellImageAttachments() {
   }, [addFiles])
 
   const handlePaste = React.useCallback((event: ClipboardEvent) => {
-    // #region DEBUG
-    const debugEventId = getChatImagePasteDebugEventId(event)
-    logChatImagePasteDebug('H2', 'handlePaste invoked', {
-      eventId: debugEventId,
-      defaultPrevented: event.defaultPrevented,
-      eventPhase: event.eventPhase,
-      isTrusted: event.isTrusted,
-      timeStamp: event.timeStamp,
-      target: summarizeDebugTarget(event.target),
-      clipboard: summarizeDebugDataTransfer(event.clipboardData),
-    })
-    // #endregion DEBUG
     const acceptedFiles = getSupportedImageFilesFromDataTransfer(event.clipboardData)
-    // #region DEBUG
-    logChatImagePasteDebug('H1', 'clipboard files extracted', {
-      eventId: debugEventId,
-      acceptedCount: acceptedFiles.length,
-      acceptedFiles: acceptedFiles.map((file, index) => summarizeDebugFile(file, index)),
-      keyGroups: summarizeDebugFileKeyGroups(acceptedFiles),
-    })
-    // #endregion DEBUG
     if (acceptedFiles.length === 0) return
 
     event.preventDefault()
     event.stopPropagation()
-    // #region DEBUG
-    logChatImagePasteDebug('H2', 'handlePaste accepted event', {
-      eventId: debugEventId,
-      defaultPrevented: event.defaultPrevented,
-      acceptedCount: acceptedFiles.length,
-    })
-    // #endregion DEBUG
     debugImageAttachments('paste accepted', {
       acceptedCount: acceptedFiles.length,
       files: acceptedFiles.map((file) => ({ name: file.name, type: file.type, size: file.size })),
@@ -879,22 +709,6 @@ export function useBrowserShellImageAttachments() {
     () => attachments.some((attachment) => attachment.status === 'pending'),
     [attachments],
   )
-  // #region DEBUG
-  React.useEffect(() => {
-    if (attachments.length === 0) return
-    logChatImagePasteDebug('H3', 'attachment state changed', {
-      count: attachments.length,
-      attachments: attachments.map((attachment) => ({
-        id: attachment.id,
-        originalName: attachment.metadata.originalName,
-        mimeType: attachment.metadata.mimeType,
-        size: attachment.metadata.size,
-        source: attachment.metadata.source,
-        status: attachment.status,
-      })),
-    })
-  }, [attachments])
-  // #endregion DEBUG
   const attachmentItems = React.useMemo<ChatInputAttachmentItem[]>(
     () =>
       attachments.map((attachment) => {
