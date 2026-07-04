@@ -75,6 +75,7 @@ function TerminalPage() {
     focusTerminalInstance,
     getTerminalContainerRef,
     interruptTerminalInstance,
+    pasteIntoTerminalInstance,
     stopTerminalInstance,
   } = useTerminalXtermViews({
     activeInstanceId,
@@ -207,6 +208,7 @@ function TerminalPage() {
         activeInstanceId={activeInstanceId}
         canStartTerminal={canStartTerminal}
         onFocusTerminal={handleFocusTerminal}
+        onPasteText={pasteIntoTerminalInstance}
         onTerminalFocusChange={(focused) => {
           window.contentViewPage?.postMessage('terminal:focus-changed', { focused })
         }}

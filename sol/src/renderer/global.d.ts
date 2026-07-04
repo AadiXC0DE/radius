@@ -1312,6 +1312,12 @@ declare global {
         message: string
         data: Record<string, unknown>
       }) => Promise<boolean>
+      /**
+       * Resolve a dropped/picked File to its absolute filesystem path via
+       * webUtils.getPathForFile. Optional: absent when the page runs against
+       * a stale preload that predates the helper.
+       */
+      getPathForFile?: (file: File) => string
       beginTabTearOutPreview: (request: BeginTearOutPreviewRequest) => Promise<BeginTearOutPreviewResponse>
       beginTabTearOutLift: (request: BeginTearOutPreviewLiftRequest) => Promise<boolean>
       returnTabTearOutToDockedReplica: (request: ReturnTearOutToDockedReplicaRequest) => Promise<boolean>
