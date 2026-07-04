@@ -301,23 +301,53 @@ function openDatabase(): Promise<IDBDatabase> {
   })
 }
 
+/**
+ * A broken Chromium storage service can leave IndexedDB requests hanging
+ * forever (no success, no error). The store is only a preview/restore cache —
+ * the live `File` stays in memory — so every operation is bounded: reject
+ * after this deadline instead of holding composer state (and the send button)
+ * hostage.
+ */
+export const IMAGE_ATTACHMENT_STORE_TIMEOUT_MS = 2_500
+
+function withStoreTimeout<T>(operation: Promise<T>, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`Image attachment store ${label} timed out after ${IMAGE_ATTACHMENT_STORE_TIMEOUT_MS}ms`)),
+      IMAGE_ATTACHMENT_STORE_TIMEOUT_MS,
+    )
+    operation.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
+
 async function withStore<T>(
   mode: IDBTransactionMode,
   run: (store: IDBObjectStore) => IDBRequest<T>,
 ): Promise<T> {
-  const db = await openDatabase()
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(STORE_NAME, mode)
-    const request = run(transaction.objectStore(STORE_NAME))
+  return withStoreTimeout((async () => {
+    const db = await openDatabase()
+    return new Promise<T>((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, mode)
+      const request = run(transaction.objectStore(STORE_NAME))
 
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error ?? new Error('Image attachment database request failed'))
-    transaction.oncomplete = () => db.close()
-    transaction.onerror = () => {
-      db.close()
-      reject(transaction.error ?? new Error('Image attachment database transaction failed'))
-    }
-  })
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error ?? new Error('Image attachment database request failed'))
+      transaction.oncomplete = () => db.close()
+      transaction.onerror = () => {
+        db.close()
+        reject(transaction.error ?? new Error('Image attachment database transaction failed'))
+      }
+    })
+  })(), mode)
 }
 
 export async function storeImageAttachment(file: File, metadata: BrowserShellImageAttachmentMetadata): Promise<void> {
@@ -375,7 +405,8 @@ export async function getStoredImageAttachment(id: string): Promise<StoredImageA
 }
 
 async function deleteStoredImageAttachment(id: string): Promise<void> {
-  await withStore('readwrite', (store) => store.delete(id))
+  // Best-effort cache eviction; callers fire-and-forget with `void`.
+  await withStore('readwrite', (store) => store.delete(id)).catch(() => undefined)
 }
 
 export async function blobToDataUrl(blob: Blob, fallbackMimeType = 'application/octet-stream'): Promise<string> {
@@ -573,14 +604,18 @@ export function useBrowserShellImageAttachments() {
         })
       })
       .catch((error) => {
-        debugImageAttachments('failed to store attachment', {
+        // The store is only a preview/restore cache; the live File in memory
+        // is what send materializes. Keep the attachment usable so a broken
+        // storage backend never pins status at 'pending' (which disables the
+        // send button) or blocks the paste-to-send flow.
+        debugImageAttachments('failed to store attachment; keeping it in memory only', {
           id: attachment.id,
           name: attachment.metadata.originalName,
           error: error instanceof Error ? error.message : String(error),
         })
         setAttachments((current) =>
           current.map((item) =>
-            item.id === attachment.id ? { ...item, status: 'error' } : item,
+            item.id === attachment.id ? { ...item, status: 'ready' } : item,
           ),
         )
       })

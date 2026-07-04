@@ -8,10 +8,12 @@ import {
   createPastedTextAttachmentFile,
   createPastedTextAttachmentTitle,
   getSupportedImageFilesFromDataTransfer,
+  IMAGE_ATTACHMENT_STORE_TIMEOUT_MS,
   isSupportedAttachmentFile,
   isSupportedImageFile,
   materializeImageAttachmentsForSend,
   shouldAttachPastedTextAsFile,
+  storeImageAttachment,
   stripTransientAttachmentData,
   useBrowserShellImageAttachments,
 } from '../../src/renderer/features/chat/input/browser-shell-image-attachments.ts'
@@ -253,6 +255,53 @@ test('typed chat sends are not disabled by image attachment cache state', async 
   assert.match(chatSurfaceSource, /sendDisabled: false/)
   assert.match(newtabSource, /disabled=\{!hasTyped\}/)
   assert.doesNotMatch(newtabSource, /hasPendingAttachments \|\| hasErroredAttachments/)
+})
+
+test('hung IndexedDB never wedges attachment storage or send materialization', async () => {
+  const hadIndexedDb = 'indexedDB' in globalThis
+  const originalIndexedDb = (globalThis as { indexedDB?: IDBFactory }).indexedDB
+  // A broken Chromium storage service leaves open() requests permanently
+  // silent: no success, no error. Model that with a request that never fires.
+  ;(globalThis as { indexedDB?: unknown }).indexedDB = {
+    open: () => ({}),
+  }
+
+  try {
+    const file = new File(['pasted body'], 'pasted-text.txt', { type: 'text/plain' })
+    const metadata = {
+      id: 'att-hung-store',
+      attachmentKind: 'text' as const,
+      source: 'paste' as const,
+      originalName: 'pasted-text.txt',
+      mimeType: 'text/plain',
+      size: file.size,
+      createdAt: 123,
+    }
+
+    const startedAt = Date.now()
+    const [storeOutcome, materialized] = await Promise.all([
+      storeImageAttachment(file, metadata).then(
+        () => 'resolved',
+        (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      ),
+      // The send path must still produce a data URL from the in-memory File
+      // even while the cache write hangs.
+      materializeImageAttachmentsForSend([
+        { id: metadata.id, file, metadata, status: 'pending' },
+      ]),
+    ])
+
+    assert.match(String(storeOutcome), /timed out/)
+    assert.ok(Date.now() - startedAt < IMAGE_ATTACHMENT_STORE_TIMEOUT_MS + 2_000)
+    assert.equal(materialized.length, 1)
+    assert.match(materialized[0]?.dataUrl ?? '', /^data:text\/plain;base64,/)
+  } finally {
+    if (hadIndexedDb) {
+      (globalThis as { indexedDB?: IDBFactory }).indexedDB = originalIndexedDb
+    } else {
+      delete (globalThis as { indexedDB?: unknown }).indexedDB
+    }
+  }
 })
 
 test('seeded image attachments are persisted before sent-message metadata is stripped', async () => {
