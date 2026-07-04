@@ -20,6 +20,7 @@ import {
 import { WORKOS_AUTH_REDIRECT_URI } from './protocol'
 import { captureMainException } from '../observability/sentry-platform'
 import { SecureJsonStore } from '../storage/secure-json-store'
+import { SecureJsonStoreTimeoutError } from '../storage/secure-json-store-timeout'
 import type {
   AccessTokenPayload,
   StoredWorkOSAuthPkce,
@@ -73,6 +74,17 @@ const workOSAuthStore = new SecureJsonStore<WorkOSAuthStoreSchema>({
     captureMainException(
       new Error(`WorkOS auth store discarded existing state: ${detail.reason}`),
       { scope: 'workos-auth:store-discarded', ...detail },
+    )
+  },
+  onReadTimedOut: (detail) => {
+    // Decrypting the session file timed out — a slow/stuck keychain, classically
+    // the first launch after an auto-update while macOS re-verifies the bundle
+    // signature before honoring the Keychain ACL. The session is NOT lost: the
+    // file stays on disk and the next load retries the decrypt. Reported here
+    // (once per attempt) rather than per-awaiter in getSession().
+    captureMainException(
+      new Error('WorkOS auth store read timed out; keeping stored session for retry'),
+      { scope: 'workos-auth:store-read-timeout', transient: true, sessionCleared: false, ...detail },
     )
   },
 })
@@ -219,7 +231,13 @@ function assertStoredSession(session: StoredWorkOSAuthSession): void {
 }
 
 export async function getSessionId(): Promise<string | null> {
-  const { session } = await loadWorkOSAuthStore()
+  let session: WorkOSAuthStoreSchema['session']
+  try {
+    session = (await loadWorkOSAuthStore()).session
+  } catch (error) {
+    if (error instanceof SecureJsonStoreTimeoutError) return null
+    throw error
+  }
   if (!session?.accessToken) return null
   assertStoredSession(session)
   return session.sessionId
@@ -603,7 +621,21 @@ async function refreshSession(session: StoredWorkOSAuthSession): Promise<Browser
 }
 
 export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
-  const { session } = await loadWorkOSAuthStore()
+  let session: WorkOSAuthStoreSchema['session']
+  try {
+    session = (await loadWorkOSAuthStore()).session
+  } catch (error) {
+    if (error instanceof SecureJsonStoreTimeoutError) {
+      // The keychain was too slow to decrypt the stored session (Sentry:
+      // workos-auth:store-read-timeout, reported by the store hook). Answer
+      // "signed out" for THIS call only — nothing is cached or cleared, so a
+      // later getSession() retries the decrypt and recovers the session
+      // without the user re-authenticating.
+      authDebug('session:get', { authenticated: false, storeReadTimedOut: true })
+      return toPublicSession(null)
+    }
+    throw error
+  }
   if (!session?.accessToken) {
     authDebug('session:get', { authenticated: false })
     return toPublicSession(null)
