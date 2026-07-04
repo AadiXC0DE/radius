@@ -1,6 +1,7 @@
 import { ChevronDown, FolderClosed, FolderOpen, SquarePen, X } from 'lucide-react'
 import { memo } from 'react'
 
+import Tooltip from '@renderer/components/native-tooltip'
 import { TabGroupNameInlineEditor } from '@renderer/features/tabs/components/tab-group-name-inline-editor'
 import { SidebarGroupFaviconPreview } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
 import {
@@ -253,32 +254,49 @@ function TabsSidebarGroupHeaderRowComponent({
             />
           </button>
         ) : null}
-        <button
-          type="button"
-          className="tabs-sidebar__group-menu"
-          onPointerDown={(event) => {
-            event.stopPropagation()
-          }}
-          onClick={(event) => {
-            event.stopPropagation()
-            if (hasProjectMetadata) {
-              void actions.addTabToGroupRight(item.group.id)
-            } else {
+        {hasProjectMetadata ? (
+          <span className="tabs-sidebar__group-menu-tooltip">
+            <Tooltip title="New tab in group" shortcutId="tabs.new-in-active-group">
+              <button
+                type="button"
+                className="tabs-sidebar__group-menu"
+                onPointerDown={(event) => {
+                  event.stopPropagation()
+                }}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void actions.addTabToGroupRight(item.group.id)
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                }}
+                aria-label="New tab in project group"
+              >
+                <SquarePen size={14} strokeWidth={2.1} />
+              </button>
+            </Tooltip>
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="tabs-sidebar__group-menu"
+            onPointerDown={(event) => {
+              event.stopPropagation()
+            }}
+            onClick={(event) => {
+              event.stopPropagation()
               actions.deleteGroup(item.group)
-            }
-          }}
-          onContextMenu={(event) => {
-            event.preventDefault()
-            event.stopPropagation()
-          }}
-          aria-label={hasProjectMetadata ? 'New tab in project group' : 'Close tab group'}
-        >
-          {hasProjectMetadata ? (
-            <SquarePen size={14} strokeWidth={2.1} />
-          ) : (
+            }}
+            onContextMenu={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+            }}
+            aria-label="Close tab group"
+          >
             <X size={16} strokeWidth={2.4} />
-          )}
-        </button>
+          </button>
+        )}
       </div>
     </li>
   )
