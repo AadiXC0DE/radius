@@ -12,7 +12,11 @@ import {
 import {
   deriveChatAddressBarDisplayMetadata,
   deriveChatTabDisplayMetadata,
+  deriveProjectGitDiffTabDisplayMetadata,
 } from '../../src/renderer/features/tabs/lib/chat-tab-display-title.ts'
+import {
+  buildSolCoreProjectGitDiffPageUrl,
+} from '../../src/shared/internal-pages/urls.ts'
 import {
   CHAT_PAGE_CONVERSATION_DARK_FAVICON_DATA_URI,
   CHAT_PAGE_CONVERSATION_FAVICON_DATA_URI,
@@ -29,6 +33,74 @@ test('non-chat tabs do not receive chat display metadata', () => {
   assert.equal(
     deriveChatTabDisplayMetadata('https://example.com', EMPTY_STATE),
     null,
+  )
+})
+
+test('diff tabs use the plus-minus indicator instead of the page title', () => {
+  const diffUrl = buildSolCoreProjectGitDiffPageUrl({
+    projectPath: '/Users/dev/work/inspector',
+    projectLabel: 'inspector',
+  })
+  const turnDiffUrl = buildSolCoreProjectGitDiffPageUrl({
+    projectPath: '/Users/dev/work/inspector',
+    projectLabel: 'inspector',
+    turnFiles: [
+      { path: 'src/a.ts', additions: 12, deletions: 2 },
+      { path: 'src/b.ts', additions: 5, deletions: 1 },
+    ],
+  })
+
+  assert.deepEqual(
+    deriveProjectGitDiffTabDisplayMetadata('https://example.com', 7, {
+      diffStatsByTabId: {},
+    }),
+    null,
+  )
+
+  assert.deepEqual(
+    deriveProjectGitDiffTabDisplayMetadata(diffUrl, 7, {
+      diffStatsByTabId: {},
+    }),
+    {
+      displayTitle: '+0 -0',
+      displayTitleSource: 'diff',
+      diffStats: null,
+    },
+  )
+
+  assert.deepEqual(
+    deriveProjectGitDiffTabDisplayMetadata('sol://diffs/', 7, {
+      diffStatsByTabId: {},
+    }),
+    {
+      displayTitle: '+0 -0',
+      displayTitleSource: 'diff',
+      diffStats: null,
+    },
+  )
+
+  assert.deepEqual(
+    deriveProjectGitDiffTabDisplayMetadata(turnDiffUrl, 7, {
+      diffStatsByTabId: {},
+    }),
+    {
+      displayTitle: '+17 -3',
+      displayTitleSource: 'diff',
+      diffStats: { additions: 17, deletions: 3 },
+    },
+  )
+
+  assert.deepEqual(
+    deriveProjectGitDiffTabDisplayMetadata(turnDiffUrl, 7, {
+      diffStatsByTabId: {
+        7: { additions: 42, deletions: 9 },
+      },
+    }),
+    {
+      displayTitle: '+42 -9',
+      displayTitleSource: 'diff',
+      diffStats: { additions: 42, deletions: 9 },
+    },
   )
 })
 

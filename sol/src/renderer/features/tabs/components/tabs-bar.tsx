@@ -66,6 +66,7 @@ import {
 } from '@renderer/features/tabs/lib/pinned-favicon-border'
 import { isSolInternalPageFavicon } from '@renderer/features/tabs/lib/chat-page-favicon'
 import {
+  getBrowserTabChromeDiffStats,
   getBrowserTabChromeTitle,
   getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
@@ -1032,6 +1033,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                         animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
                         animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                         className="tab-split-title"
+                        diffStats={getBrowserTabChromeDiffStats(childTab)}
                         title={childTitle}
                       />
                       <TabAudioIndicator
@@ -1099,6 +1101,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                   animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
                   animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
                   className="tab-title"
+                  diffStats={getBrowserTabChromeDiffStats(tab)}
                   title={tabTitle}
                 />
               )}
@@ -4501,6 +4504,7 @@ export const TabsBar = memo(function TabsBar() {
                         animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
                         animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                         className="tab-split-title"
+                        diffStats={getBrowserTabChromeDiffStats(childTab)}
                         title={childTitle}
                       />
                       <TabAudioIndicator
@@ -4536,6 +4540,7 @@ export const TabsBar = memo(function TabsBar() {
                 animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
                 animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
                 className="tab-title"
+                diffStats={getBrowserTabChromeDiffStats(tab)}
                 title={tabTitle}
               />
             </div>
@@ -4652,6 +4657,7 @@ export const TabsBar = memo(function TabsBar() {
                 animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
                 animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
                 className="tab-title"
+                diffStats={getBrowserTabChromeDiffStats(tab)}
                 title={tabTitle}
               />
             </div>

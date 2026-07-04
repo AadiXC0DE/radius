@@ -13,6 +13,7 @@ import { BrowserChromeTitleText } from '@renderer/features/tabs/components/brows
 import { TabTitleInlineEditor } from '@renderer/features/tabs/components/tab-title-inline-editor'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import {
+  getBrowserTabChromeDiffStats,
   getBrowserTabChromeTitle,
   getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
@@ -175,6 +176,7 @@ export function TabsSidebarSplitSegments({
                       animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
                       animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                       className="tabs-sidebar__split-title"
+                      diffStats={getBrowserTabChromeDiffStats(childTab)}
                       title={childTitle}
                     />
                   </button>
@@ -210,6 +212,7 @@ export function TabsSidebarSplitSegments({
                     animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
                     animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                     className="tabs-sidebar__split-title"
+                    diffStats={getBrowserTabChromeDiffStats(childTab)}
                     title={childTitle}
                   />
                   <SidebarAudioIndicator
