@@ -84,6 +84,8 @@ export function createClaudeCodeRuntimeConfiguration(args: {
       append: SOL_CLAUDE_CODE_DEVELOPER_INSTRUCTIONS,
     },
     ...(effort ? { effort } : { thinking: { type: 'disabled' } }),
+    // ~30s AI one-liners on task_progress feed the live subagent/background labels.
+    agentProgressSummaries: true,
     // Flag-settings layer: Sol's speed toggle is authoritative over user settings files.
     settings: { fastMode: claudeCodeFastModeFromSpeed(speed) },
     ...(fallbackModel ? { fallbackModel } : {}),
@@ -94,15 +96,15 @@ export function createClaudeCodeRuntimeConfiguration(args: {
 
 const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
   startTurn: async (input) => {
-    const { runClaudeCodeChat } = await import('@main/lib/claude-code/claude-code-runner.ts')
+    const { runClaudeCodeChat } = await import('@main/lib/claude-code/session-manager.ts')
     await runClaudeCodeChat(input)
   },
   abortTurn: async (requestId) => {
-    const { abortClaudeCodeRun } = await import('@main/lib/claude-code/claude-code-runner.ts')
+    const { abortClaudeCodeRun } = await import('@main/lib/claude-code/session-manager.ts')
     abortClaudeCodeRun(requestId)
   },
   steerTurn: async (input) => {
-    const { steerClaudeCodeRun } = await import('@main/lib/claude-code/claude-code-runner.ts')
+    const { steerClaudeCodeRun } = await import('@main/lib/claude-code/session-manager.ts')
     steerClaudeCodeRun(input.requestId, input.message, input.images)
   },
   getAuthStatus: async () => {

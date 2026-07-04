@@ -1,3 +1,7 @@
+import React from 'react'
+
+import { dragEventContainsFiles, isDragEventInsideCurrentTarget } from '@renderer/shared/lib/drag-event-files'
+import { buildDroppedFilesPasteText } from './terminal-drop-paste'
 import type { TerminalTab } from './terminal-types'
 
 interface TerminalViewportProps {
@@ -5,6 +9,7 @@ interface TerminalViewportProps {
   canStartTerminal: boolean
   getTerminalContainerRef: (instanceId: string) => (container: HTMLDivElement | null) => void
   onFocusTerminal: () => void
+  onPasteText?: (instanceId: string, text: string) => void
   onTerminalFocusChange?: (focused: boolean) => void
   tabs: readonly TerminalTab[]
 }
@@ -14,9 +19,43 @@ export function TerminalViewport({
   canStartTerminal,
   getTerminalContainerRef,
   onFocusTerminal,
+  onPasteText,
   onTerminalFocusChange,
   tabs,
 }: TerminalViewportProps) {
+  const [isDragOver, setIsDragOver] = React.useState(false)
+  const acceptsFileDrops = canStartTerminal && Boolean(onPasteText)
+
+  React.useEffect(() => {
+    if (!acceptsFileDrops) setIsDragOver(false)
+  }, [acceptsFileDrops])
+
+  const handleDragEnterOrOver = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!acceptsFileDrops || !dragEventContainsFiles(event.dataTransfer)) return
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'copy'
+    setIsDragOver(true)
+  }
+
+  const handleDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!acceptsFileDrops || !dragEventContainsFiles(event.dataTransfer)) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (isDragEventInsideCurrentTarget(event)) return
+    setIsDragOver(false)
+  }
+
+  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!acceptsFileDrops || !dragEventContainsFiles(event.dataTransfer)) return
+    event.preventDefault()
+    event.stopPropagation()
+    setIsDragOver(false)
+    const pasteText = buildDroppedFilesPasteText(Array.from(event.dataTransfer.files))
+    if (!pasteText) return
+    onPasteText?.(activeInstanceId, pasteText)
+  }
+
   return (
     <div
       className="relative min-h-0 flex-1 overflow-hidden bg-white px-3 py-2 dark:bg-neutral-950"
@@ -33,6 +72,10 @@ export function TerminalViewport({
         if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return
         onTerminalFocusChange?.(false)
       }}
+      onDragEnter={handleDragEnterOrOver}
+      onDragOver={handleDragEnterOrOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
     >
       {!canStartTerminal ? (
         <div className="flex h-full items-center justify-center text-[12px] text-neutral-400 dark:text-neutral-500">
@@ -50,6 +93,9 @@ export function TerminalViewport({
           } [&_.xterm]:h-full [&_.xterm]:bg-white [&_.xterm-screen]:!bg-white [&_.xterm-viewport]:!overflow-y-auto [&_.xterm-viewport]:!bg-white dark:[&_.xterm]:bg-neutral-950 dark:[&_.xterm-screen]:!bg-neutral-950 dark:[&_.xterm-viewport]:!bg-neutral-950`}
         />
       ))}
+      {isDragOver ? (
+        <div className="pointer-events-none absolute inset-1 z-10 rounded-md bg-blue-500/5 ring-2 ring-blue-500/50 dark:bg-blue-400/10 dark:ring-blue-400/50" />
+      ) : null}
     </div>
   )
 }

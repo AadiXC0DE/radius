@@ -29,6 +29,32 @@
     }
   }
   const ipcRendererRef = getIpcRenderer();
+  (() => {
+    let electron = null;
+    try {
+      if (typeof require === 'function') electron = require('electron');
+    } catch (_) {
+      return;
+    }
+    const webUtils = electron && electron.webUtils;
+    if (!webUtils || typeof webUtils.getPathForFile !== 'function') return;
+    const getPathForFile = (file) => {
+      try {
+        return webUtils.getPathForFile(file);
+      } catch (_) {
+        return '';
+      }
+    };
+    try {
+      if (electron.contextBridge && typeof electron.contextBridge.exposeInMainWorld === 'function') {
+        electron.contextBridge.exposeInMainWorld('solGetPathForFile', getPathForFile);
+        return;
+      }
+    } catch (_) {}
+    try {
+      window.solGetPathForFile = getPathForFile;
+    } catch (_) {}
+  })();
   if (
     (!hostBridgeRef || typeof hostBridgeRef.send !== 'function') &&
     (!ipcRendererRef || typeof ipcRendererRef.sendToHost !== 'function')

@@ -238,6 +238,7 @@
       "agent": [
         "agent.turnEvents",
         "agent.turnEnd",
+        "agent.turnStarted",
         "agent.onChanged"
       ],
       "projectGit": [
@@ -255,7 +256,8 @@
       ],
       "chat": [
         "chat.turnEvents",
-        "chat.turnEnd"
+        "chat.turnEnd",
+        "chat.turnStarted"
       ]
     }
   },

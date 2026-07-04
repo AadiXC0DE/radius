@@ -37,6 +37,7 @@
     "@inspector/chat-core": "workspace:*",
     "@inspector/contracts": "workspace:*",
     "@inspector/ui": "workspace:*",
+    "@lobehub/icons": "^5.10.0",
     "@pierre/diffs": "^1.1.3",
     "@tiptap/extension-mention": "^3.10.1",
     "@tiptap/extension-placeholder": "^3.10.1",

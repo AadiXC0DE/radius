@@ -71,7 +71,6 @@
     "@earendil-works/pi-ai": "0.79.1",
     "@earendil-works/pi-coding-agent": "0.79.1",
     "@inspector/brand": "workspace:*",
-    "@inspector/chat-agents": "workspace:*",
     "@inspector/chat-core": "workspace:*",
     "@inspector/contracts": "workspace:*",
     "@inspector/logger": "workspace:*",

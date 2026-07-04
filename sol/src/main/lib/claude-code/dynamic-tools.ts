@@ -30,7 +30,7 @@ type McpCallToolResult = {
 }
 
 function executeBrowserHarnessToolWithContext(
-  context: SolAgentHostBrowserHarnessContext,
+  getContext: () => SolAgentHostBrowserHarnessContext,
 ): (method: string, params: Record<string, unknown> | undefined) => Promise<ToolResult> {
   return async (method, params) => {
     const { browserHarnessService } = await import('@main/features/browser-harness/rpc/browser-harness-service.ts')
@@ -38,16 +38,18 @@ function executeBrowserHarnessToolWithContext(
       method,
       params: {
         input: params || {},
-        context,
+        // Read at call time: the persistent SDK session outlives individual Sol
+        // turns, and the browser-tab context tracks the latest attached turn.
+        context: getContext(),
       },
     }))
   }
 }
 
 export function createClaudeCodeBrowserToolDefinitions(
-  context: SolAgentHostBrowserHarnessContext,
+  getContext: () => SolAgentHostBrowserHarnessContext,
 ): ToolDefinition[] {
-  const executor = executeBrowserHarnessToolWithContext(context)
+  const executor = executeBrowserHarnessToolWithContext(getContext)
   return [
     ...createBrowserHarnessToolDefinitions(executor),
     ...createFigmaBrowserToolDefinitions(executor),
@@ -138,7 +140,7 @@ function mcpContentFromToolResult(result: ToolResult): McpToolContent[] {
 
 function toSdkTool(
   definition: ToolDefinition,
-  planMode: boolean,
+  getPlanMode: () => boolean,
 ): SdkMcpToolDefinition {
   const description = [
     definition.description,
@@ -146,7 +148,7 @@ function toSdkTool(
   ].join('\n')
 
   const handler = async (args: Record<string, unknown>): Promise<McpCallToolResult> => {
-    if (planMode) {
+    if (getPlanMode()) {
       return {
         isError: true,
         content: [{
@@ -185,11 +187,11 @@ function toSdkTool(
  */
 export async function createClaudeCodeBrowserMcpServer(args: {
   definitions: readonly ToolDefinition[]
-  planMode: boolean
+  getPlanMode: () => boolean
 }): Promise<McpSdkServerConfigWithInstance> {
   const { createSdkMcpServer } = await import('@anthropic-ai/claude-agent-sdk')
   return createSdkMcpServer({
     name: CLAUDE_CODE_BROWSER_MCP_SERVER,
-    tools: args.definitions.map((definition) => toSdkTool(definition, args.planMode)),
+    tools: args.definitions.map((definition) => toSdkTool(definition, args.getPlanMode)),
   })
 }

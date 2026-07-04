@@ -202,6 +202,7 @@ export const SOL_CORE_SUBSCRIPTION_PATHS = [
   'workspace.onChanged',
   'agent.turnEvents',
   'agent.turnEnd',
+  'agent.turnStarted',
   'agent.onChanged',
   'projectGit.onChanged',
   'terminal.onData',
@@ -210,6 +211,7 @@ export const SOL_CORE_SUBSCRIPTION_PATHS = [
   'skills.onChanged',
   'chat.turnEvents',
   'chat.turnEnd',
+  'chat.turnStarted',
 ] as const
 
 export type SolCoreRequestPath = (typeof SOL_CORE_REQUEST_PATHS)[number]

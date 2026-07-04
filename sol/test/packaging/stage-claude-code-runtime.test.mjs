@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -11,6 +12,23 @@ const solRoot = path.resolve(testDir, '../..')
 const scriptPath = path.join(solRoot, 'scripts', 'stage-claude-code-runtime.mjs')
 const manifestPath = path.join(solRoot, 'resources', 'agent-binaries.yaml')
 const claudeCodeVersion = '0.3.197'
+
+/**
+ * The staging script resolves the SDK from sol's node_modules (unlike the
+ * codex script, which downloads from the registry), so the end-to-end staging
+ * test only runs where the workspace is installed. The zero-install
+ * "Source contracts" CI job still runs the manifest/builder contract tests.
+ */
+function claudeAgentSdkInstalled() {
+  try {
+    // Bare specifier, matching the staging script: the SDK restricts
+    // `exports`, so subpaths like package.json do not resolve.
+    createRequire(path.join(solRoot, 'package.json')).resolve('@anthropic-ai/claude-agent-sdk')
+    return true
+  } catch {
+    return false
+  }
+}
 
 test('agent binary manifest pins Claude Code consistently with package.json', () => {
   const manifest = YAML.parse(readFileSync(manifestPath, 'utf8'))
@@ -40,7 +58,9 @@ test('electron-builder bundles the staged claude-code resources', () => {
   assert.match(builder, /to:\s*claude-code/)
 })
 
-test('stages the pinned native Claude Code binary for the host architecture', () => {
+test('stages the pinned native Claude Code binary for the host architecture', {
+  skip: claudeAgentSdkInstalled() ? false : 'requires an installed sol workspace (zero-install CI runs source contracts only)',
+}, () => {
   const output = execFileSync(process.execPath, [scriptPath], { encoding: 'utf8' })
   assert.match(output, /Staged @anthropic-ai\/claude-agent-sdk 0\.3\.197 for/)
 

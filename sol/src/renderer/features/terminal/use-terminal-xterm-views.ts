@@ -139,6 +139,14 @@ export function useTerminalXtermViews({
     attachedViewFor(instanceId)?.terminal.focus()
   }, [attachedViewFor])
 
+  /** Paste text into the instance's xterm; rides the onData → pty write path. */
+  const pasteIntoTerminalInstance = React.useCallback((instanceId: string, text: string) => {
+    const view = attachedViewFor(instanceId)
+    if (!view) return
+    view.terminal.paste(text)
+    view.terminal.focus()
+  }, [attachedViewFor])
+
   const interruptTerminalInstance = React.useCallback((instanceId = activeInstanceIdRef.current) => {
     const view = attachedViewFor(instanceId)
     const terminalId = view?.snapshot?.id
@@ -394,6 +402,7 @@ export function useTerminalXtermViews({
     getTerminalContainerRef,
     focusTerminalInstance,
     interruptTerminalInstance,
+    pasteIntoTerminalInstance,
     stopTerminalInstance,
   }
 }

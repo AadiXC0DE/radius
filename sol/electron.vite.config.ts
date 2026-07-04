@@ -42,7 +42,6 @@ const rendererSentryDefines = buildRendererSentryDefines(packageMetadata)
 const bundledMainDeps = [
   '@sandbox-technologies/release-kit/desktop',
   '@sandbox-technologies/release-kit/electron',
-  '@inspector/chat-agents',
   '@inspector/chat-core',
   '@inspector/contracts',
   '@inspector/logger',

@@ -577,6 +577,12 @@ export class IncrementalAgentProcessor {
     }
 
     const item = this.ensureAssistant(runId, evt.modelCallId)
+    if (item.startedAtMs === undefined) {
+      // Text carries the only timing signal in turns that open with prose:
+      // without it the work header freezes at "Working for 1s" until the
+      // first tool or thinking item brings a timestamp.
+      item.startedAtMs = evt.timestampMs ?? Date.now()
+    }
     if (evt.memoryCitation) {
       item.memoryCitation = evt.memoryCitation
     }
@@ -677,6 +683,14 @@ export class IncrementalAgentProcessor {
     if (evt.tool) {
       item.tool = evt.tool
     }
+    if (evt.labelAuthoritative === true && evt.toolLabel) {
+      // Adapter-vouched relabel (live background-task activity, completion
+      // past-tense). Ordinary re-emits never touch labels — see the flag docs.
+      item.label = evt.toolLabel
+    }
+    if (isNewTool && item.startedAtMs === undefined) {
+      item.startedAtMs = evt.timestampMs ?? Date.now()
+    }
 
     const usesInterleavedBatches = isInterleavedAdapter(this.adapterId)
 
@@ -704,9 +718,11 @@ export class IncrementalAgentProcessor {
         /(?:^|_)(edit|write|patch|str_replace|apply_diff)(?:$|_)/.test(toolName)
       )
       const isEditTool = !isPlanTool && (isEditByKind || isEditByPattern)
-      // Task tools (subagents) should render as standalone cards with spinner/shimmer
-      // They should NOT be absorbed into interleaved batches
-      const isTaskTool = toolName === 'task'
+      // Task/Agent tools (subagents) should render as standalone rows with
+      // spinner/shimmer. They should NOT be absorbed into interleaved batches:
+      // their labels keep updating while the subagent runs, and a collapsed
+      // "Ran …" group must never be repainted by later activity.
+      const isTaskTool = toolName === 'task' || toolName === 'agent'
       // Context compaction is runtime housekeeping, not agent exploration; it
       // renders as its own status row instead of joining a "Ran …" group.
       const isCompactionTool = toolName === 'picompaction'
@@ -908,6 +924,9 @@ export class IncrementalAgentProcessor {
         }
       }
       item.status = 'completed'
+      if (item.completedAtMs === undefined) {
+        item.completedAtMs = evt.timestampMs ?? Date.now()
+      }
       this.dispelPermissionRequest(item)
       const existingPayload = (item.payload as { args?: unknown; streamingOutput?: string }) ?? {}
       // Merge args from started event with args from completed event
@@ -922,6 +941,9 @@ export class IncrementalAgentProcessor {
       }
     } else if (evt.subtype === 'cancelled' || evt.subtype === 'skipped') {
       item.status = evt.subtype
+      if (item.completedAtMs === undefined) {
+        item.completedAtMs = evt.timestampMs ?? Date.now()
+      }
       this.dispelPermissionRequest(item)
       const existingPayload = (item.payload as { args?: unknown; result?: unknown; streamingOutput?: string }) ?? {}
       const existingArgs = (existingPayload.args as Record<string, unknown>) ?? {}
@@ -981,6 +1003,9 @@ export class IncrementalAgentProcessor {
     for (const [, tool] of this.toolByCallId) {
       if (tool.runId === runId && (tool.status === 'started' || tool.status === 'streaming')) {
         tool.status = 'completed'
+        if (tool.completedAtMs === undefined) {
+          tool.completedAtMs = timestampMs ?? Date.now()
+        }
       }
     }
 
@@ -1021,6 +1046,9 @@ export class IncrementalAgentProcessor {
     for (const [, tool] of this.toolByCallId) {
       if (tool.runId === runId && (tool.status === 'started' || tool.status === 'streaming')) {
         tool.status = 'completed'
+        if (tool.completedAtMs === undefined) {
+          tool.completedAtMs = evt.timestampMs ?? Date.now()
+        }
         tool.payload = { ...(tool.payload as object || {}), error: { message: evt.message } }
       }
     }
@@ -1127,9 +1155,17 @@ export class IncrementalAgentProcessor {
       const aNum = parseInt(a.key.split('-').pop() ?? '0', 10)
       const bNum = parseInt(b.key.split('-').pop() ?? '0', 10)
       
-      // For tool items, sort completed before in-progress
-      const aIsInProgressTool = a.kind === 'tool' && ((a as ToolItem).status === 'started' || (a as ToolItem).status === 'streaming')
-      const bIsInProgressTool = b.kind === 'tool' && ((b as ToolItem).status === 'started' || (b as ToolItem).status === 'streaming')
+      // For tool items, sort completed before in-progress. Background task
+      // rows (backgrounded subagents/commands) are exempt: they stay running
+      // long after later text streams, so floating them would permanently
+      // detach them from the text that introduced them — anchor those in
+      // creation order instead.
+      const aIsInProgressTool = a.kind === 'tool' &&
+        ((a as ToolItem).status === 'started' || (a as ToolItem).status === 'streaming') &&
+        !(a as ToolItem).tool?.background
+      const bIsInProgressTool = b.kind === 'tool' &&
+        ((b as ToolItem).status === 'started' || (b as ToolItem).status === 'streaming') &&
+        !(b as ToolItem).tool?.background
       
       if (aIsInProgressTool !== bIsInProgressTool) {
         // In-progress tools go to the end

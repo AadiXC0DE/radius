@@ -355,6 +355,7 @@ export const CORONA_DOMAIN_REGISTRY = {
     subscriptions: {
       turnEvents: 'agent.turnEvents',
       turnEnd: 'agent.turnEnd',
+      turnStarted: 'agent.turnStarted',
       onChanged: 'agent.onChanged',
     },
   },

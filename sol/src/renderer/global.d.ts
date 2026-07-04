@@ -229,6 +229,7 @@ import type {
   BrowserShellSaveTextFileResponse,
   BrowserShellPickProjectDirectoryResponse,
   BrowserShellPickFilesResponse,
+  BrowserShellChatConversationCancelRequest,
   BrowserShellChatTurnCancelRequest,
   BrowserShellChatTurnContinueRequest,
   BrowserShellChatTurnContinueResponse,
@@ -1312,6 +1313,12 @@ declare global {
         message: string
         data: Record<string, unknown>
       }) => Promise<boolean>
+      /**
+       * Resolve a dropped/picked File to its absolute filesystem path via
+       * webUtils.getPathForFile. Optional: absent when the page runs against
+       * a stale preload that predates the helper.
+       */
+      getPathForFile?: (file: File) => string
       beginTabTearOutPreview: (request: BeginTearOutPreviewRequest) => Promise<BeginTearOutPreviewResponse>
       beginTabTearOutLift: (request: BeginTearOutPreviewLiftRequest) => Promise<boolean>
       returnTabTearOutToDockedReplica: (request: ReturnTearOutToDockedReplicaRequest) => Promise<boolean>
@@ -1772,6 +1779,7 @@ declare global {
       chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => Promise<BrowserShellChatTurnHydrateResponse>
       getChatBlob: (request: BrowserShellChatBlobGetRequest) => Promise<BrowserShellChatBlobGetResponse>
       chatTurnCancel: (request: BrowserShellChatTurnCancelRequest) => void
+      chatConversationCancel: (request: BrowserShellChatConversationCancelRequest) => void
       chatTurnSteer: (request: BrowserShellChatTurnSteerRequest) => Promise<BrowserShellChatTurnSteerResponse>
       chatPrewarm: (request: BrowserShellChatPrewarmRequest) => Promise<BrowserShellChatPrewarmResponse>
       pickAgentProjectDirectory: () => Promise<BrowserShellPickProjectDirectoryResponse>
@@ -1841,6 +1849,10 @@ declare global {
       onChatTurnEnd: (
         turnId: string,
         callback: (payload: BrowserShellChatEndPayload) => void,
+      ) => () => void
+      onChatConversationTurnStarted: (
+        conversationId: string,
+        callback: (payload: import('@shared/chat/contracts').BrowserShellChatTurnStartedPayload) => void,
       ) => () => void
 
       contentFetch: {

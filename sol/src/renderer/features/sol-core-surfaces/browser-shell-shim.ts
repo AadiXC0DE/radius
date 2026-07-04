@@ -95,8 +95,10 @@ type BrowserShellDebugLogPayload = {
 type CoronaExtensionWindow = Window & {
   browserShell?: Record<string, unknown> & {
     debugLog?: (payload: BrowserShellDebugLogPayload) => Promise<boolean>
+    getPathForFile?: (file: File) => string
   }
   chrome?: Record<string, unknown>
+  solGetPathForFile?: (file: File) => string
 }
 
 type CoronaBridgeClient = {
@@ -701,6 +703,8 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
       client.subscribe('agent.turnEvents', [turnId], callback),
     onTurnEnd: (turnId: string, callback: (payload: unknown) => void) =>
       client.subscribe('agent.turnEnd', [turnId], callback),
+    onConversationTurnStarted: (callback: (payload: unknown) => void) =>
+      client.subscribe('agent.turnStarted', [], callback),
   }
 
   const projectGitState = createSnapshotState(
@@ -903,6 +907,9 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
       bridgeOrThrow().postMessage('chat:command', { type: 'permission-reply', payload })
     }),
     debugLog: existingBrowserShell.debugLog ?? debugLog,
+    // The sol-core contentview preload exposes webUtils.getPathForFile so
+    // internal pages can resolve dropped Files to absolute paths.
+    getPathForFile: existingBrowserShell.getPathForFile ?? root.solGetPathForFile,
     skills: existingBrowserShell.skills ?? skills,
     projectGit: existingBrowserShell.projectGit ?? projectGit,
     // Prefer the direct contentview preload terminal bridge when it exists.

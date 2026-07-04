@@ -139,6 +139,12 @@ export interface AgentToolCallEvent extends AgentEventBase {
   toolName: string
   /** Human-readable label for the tool */
   toolLabel: string
+  /**
+   * The adapter deliberately re-labeled this call: apply `toolLabel` to the
+   * existing item. Without this flag, started/completed re-emits never touch
+   * labels — an event with a defaulted label must not stomp good text.
+   */
+  labelAuthoritative?: boolean
   /** Tool arguments */
   args?: Record<string, unknown>
   /** Tool result (for completed events) */
@@ -333,6 +339,13 @@ export interface ToolMetadata {
   browser?: BrowserToolInfo
   /** The shell command, present for bash/terminal tools */
   command?: string
+  /**
+   * The tool runs as a background task (backgrounded subagent/command). Its
+   * row stays "running" long after later text streams, so the transcript
+   * anchors it in creation order instead of floating it to the end like a
+   * short-lived in-progress spinner.
+   */
+  background?: boolean
 }
 
 /**

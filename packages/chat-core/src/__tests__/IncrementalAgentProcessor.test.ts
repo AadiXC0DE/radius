@@ -700,4 +700,93 @@ describe('IncrementalAgentProcessor', () => {
       expect(tool?.status).toBe('pending')
     })
   })
+
+  describe('background task rows', () => {
+    function processWithClaudeCode(events: AgentEvent[]) {
+      const processor = new IncrementalAgentProcessor()
+      return processor.processEvents(events, { adapterId: 'claude-code', isStreaming: true })
+    }
+
+    it('anchors a running background row in creation order instead of floating it below later text', () => {
+      const events: AgentEvent[] = [
+        { type: 'assistant', runId: 'run-1', modelCallId: 'msg-1', text: 'Launching a background agent.', isFinal: true } as AgentAssistantEvent,
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-1', callId: 'agent-1',
+          toolName: 'Agent', toolLabel: 'Running subagent: survey repo',
+          tool: { kind: 'unknown', protocol: 'native', isExploreLike: false, background: true },
+        } as AgentToolCallEvent,
+        { type: 'assistant', runId: 'run-1', modelCallId: 'msg-2', text: 'The subagent is exploring now.', isFinal: true } as AgentAssistantEvent,
+      ]
+
+      const result = processWithClaudeCode(events)
+      const kinds = result.items.map((item) => `${item.kind}${item.kind === 'tool' ? `:${item.toolName}` : ''}`)
+      expect(kinds).toEqual(['assistant', 'tool:Agent', 'assistant'])
+    })
+
+    it('still floats ordinary in-progress tools to the end', () => {
+      const events: AgentEvent[] = [
+        { type: 'assistant', runId: 'run-1', modelCallId: 'msg-1', text: 'Reading the file now.', isFinal: true } as AgentAssistantEvent,
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-1', callId: 'agent-fg',
+          toolName: 'Agent', toolLabel: 'Running subagent: quick job',
+          tool: { kind: 'unknown', protocol: 'native', isExploreLike: false },
+        } as AgentToolCallEvent,
+        { type: 'assistant', runId: 'run-1', modelCallId: 'msg-2', text: 'More text after.', isFinal: true } as AgentAssistantEvent,
+      ]
+
+      const result = processWithClaudeCode(events)
+      const last = result.items[result.items.length - 1]
+      expect(last.kind).toBe('tool')
+    })
+
+    it('applies re-emitted labels only when the adapter vouches for them', () => {
+      const events: AgentEvent[] = [
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-1', callId: 'agent-1',
+          toolName: 'Agent', toolLabel: 'Running subagent: survey repo',
+        } as AgentToolCallEvent,
+        // Plain re-emit (no flag): label must not change.
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-1', callId: 'agent-1',
+          toolName: 'Agent', toolLabel: 'Running tool',
+        } as AgentToolCallEvent,
+        // Authoritative completion relabel (background task settled).
+        {
+          type: 'tool_call', subtype: 'completed', runId: 'run-1', callId: 'agent-1',
+          toolName: 'Agent', toolLabel: 'Ran subagent: survey repo', labelAuthoritative: true,
+        } as AgentToolCallEvent,
+      ]
+
+      const result = processWithClaudeCode(events)
+      const tool = result.items.find((item) => item.kind === 'tool')
+      expect(tool).toMatchObject({ label: 'Ran subagent: survey repo', status: 'completed' })
+    })
+
+    it('stamps assistant timing so the work header ticks from the opening text', () => {
+      const events: AgentEvent[] = [
+        { type: 'assistant', runId: 'run-1', modelCallId: 'msg-1', text: 'Launching agents now.', isFinal: false, timestampMs: 5_000 } as AgentAssistantEvent,
+      ]
+      const result = processWithClaudeCode(events)
+      const assistant = result.items.find((item) => item.kind === 'assistant')
+      expect(assistant).toMatchObject({ startedAtMs: 5_000 })
+    })
+
+    it('stamps tool timing so work headers can tick for tool-only blocks', () => {
+      const events: AgentEvent[] = [
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-1', callId: 'agent-1',
+          toolName: 'Agent', toolLabel: 'Running subagent: survey repo', timestampMs: 1_000,
+          tool: { kind: 'unknown', protocol: 'native', isExploreLike: false, background: true },
+        } as AgentToolCallEvent,
+        {
+          type: 'tool_call', subtype: 'completed', runId: 'run-1', callId: 'agent-1',
+          toolName: 'Agent', toolLabel: 'Finished in background: survey repo', timestampMs: 61_000,
+        } as AgentToolCallEvent,
+      ]
+
+      const result = processWithClaudeCode(events)
+      const tool = result.items.find((item) => item.kind === 'tool')
+      expect(tool).toMatchObject({ startedAtMs: 1_000, completedAtMs: 61_000 })
+    })
+  })
 })

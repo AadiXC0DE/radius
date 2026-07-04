@@ -1754,4 +1754,79 @@ describe('ChatScrollableTranscript assistant actions', () => {
       }],
     })
   })
+
+  const backgroundSubagentRun = (key: string, turnIndex: number, toolStatus: 'started' | 'completed'): AgentRunEntry => ({
+    key,
+    turnIndex,
+    runId: key,
+    items: [
+      {
+        kind: 'tool',
+        key: `${key}-agent-tool`,
+        runId: key,
+        callId: `${key}-agent-call`,
+        label: 'Running subagent: survey repo',
+        status: toolStatus,
+        toolName: 'Agent',
+      },
+      {
+        kind: 'assistant',
+        key: `${key}-assistant`,
+        runId: key,
+        segmentId: `${key}-segment`,
+        text: 'Background agent launched — I will relay the report.',
+        isFinal: true,
+      },
+    ],
+  })
+
+  const renderSubagentTranscript = async (toolStatus: 'started' | 'completed') => {
+    await act(async () => {
+      root.render(
+        <ChatScrollableTranscript
+          userMessageEntries={[
+            userEntry('user-1', 0, Date.UTC(2026, 6, 3, 16, 50)),
+            userEntry('user-2', 1, Date.UTC(2026, 6, 3, 16, 51)),
+          ]}
+          agentRunEntries={[
+            backgroundSubagentRun('run-1', 0, toolStatus),
+            {
+              key: 'run-2',
+              turnIndex: 1,
+              runId: 'run-2',
+              items: [
+                {
+                  kind: 'assistant',
+                  key: 'run-2-assistant',
+                  runId: 'run-2',
+                  segmentId: 'run-2-segment',
+                  text: 'Looking into it.',
+                  isFinal: false,
+                },
+              ],
+            },
+          ]}
+          renderUserMessage={(entry) => <div>{entry.text}</div>}
+          renderAgentItem={(item) => (
+            item.kind === 'assistant' ? <p>{item.text}</p> : <div data-work-item="true">{item.kind}</div>
+          )}
+          visualStyle="inline-start"
+          isStreaming
+          suppressEmptyState
+        />,
+      )
+    })
+  }
+
+  it('keeps a prior work block "Working" while it holds a live background subagent', async () => {
+    await renderSubagentTranscript('started')
+    // The live Agent row keeps its block active even though a later run streams.
+    expect(container.textContent).toContain('Working')
+    expect(container.textContent).not.toContain('Worked')
+  })
+
+  it('collapses the prior work block to "Worked" once the subagent completed', async () => {
+    await renderSubagentTranscript('completed')
+    expect(container.textContent).toContain('Worked')
+  })
 })

@@ -1,0 +1,659 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+import type { BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
+import type {
+  RuntimeAgentCanonicalEventInput,
+  RuntimeAgentTurnSink,
+} from '../../src/main/lib/agent-runtime/extensions/types.ts'
+import {
+  ClaudeCodeSessionManager,
+  type ClaudeCodeSdkClientLike,
+  type ClaudeCodeSessionManagerHooks,
+} from '../../src/main/lib/claude-code/session-manager.ts'
+
+class FakeSdkClient implements ClaudeCodeSdkClientLike {
+  sent: Array<{ text: string }> = []
+  interrupts = 0
+  closed = false
+  modelChanges: string[] = []
+  permissionModeChanges: string[] = []
+  flagSettings: Array<Record<string, unknown>> = []
+  stoppedTasks: string[] = []
+
+  private queue: SDKMessage[] = []
+  private waiter: ((value: IteratorResult<SDKMessage>) => void) | null = null
+
+  push(message: Record<string, unknown>): void {
+    const sdkMessage = message as unknown as SDKMessage
+    if (this.waiter) {
+      const resolve = this.waiter
+      this.waiter = null
+      resolve({ value: sdkMessage, done: false })
+      return
+    }
+    this.queue.push(sdkMessage)
+  }
+
+  start(): AsyncIterable<SDKMessage> {
+    const self = this
+    return {
+      [Symbol.asyncIterator]() {
+        return {
+          next(): Promise<IteratorResult<SDKMessage>> {
+            if (self.queue.length > 0) {
+              return Promise.resolve({ value: self.queue.shift() as SDKMessage, done: false })
+            }
+            if (self.closed) return Promise.resolve({ value: undefined, done: true })
+            return new Promise((resolve) => {
+              self.waiter = resolve
+            })
+          },
+        }
+      },
+    }
+  }
+
+  sendUserMessage(text: string): void {
+    this.sent.push({ text })
+  }
+
+  async interrupt(): Promise<void> {
+    this.interrupts += 1
+  }
+
+  async stopTask(taskId: string): Promise<void> {
+    this.stoppedTasks.push(taskId)
+  }
+
+  setModelError: Error | null = null
+
+  async setModel(model: string): Promise<void> {
+    if (this.setModelError) throw this.setModelError
+    this.modelChanges.push(model)
+  }
+
+  async setPermissionMode(mode: string): Promise<void> {
+    this.permissionModeChanges.push(mode)
+  }
+
+  async applyFlagSettings(settings: Record<string, unknown>): Promise<void> {
+    this.flagSettings.push(settings)
+  }
+
+  close(): void {
+    this.closed = true
+    if (this.waiter) {
+      const resolve = this.waiter
+      this.waiter = null
+      resolve({ value: undefined as never, done: true })
+    }
+  }
+}
+
+interface SinkRecorder {
+  sink: RuntimeAgentTurnSink
+  events: RuntimeAgentCanonicalEventInput[]
+  ends: Array<{ ok: boolean; reason?: string }>
+  authFallbacks: string[]
+}
+
+function recordingSink(): SinkRecorder {
+  const recorder: SinkRecorder = {
+    events: [],
+    ends: [],
+    authFallbacks: [],
+    sink: {
+      emitEvent: () => {},
+      emitCanonicalEvents: (events) => {
+        recorder.events.push(...events)
+      },
+      authFallback: (message) => {
+        recorder.authFallbacks.push(message)
+      },
+      end: (payload) => {
+        recorder.ends.push({ ok: payload.ok, reason: payload.reason })
+      },
+    },
+  }
+  return recorder
+}
+
+function startRequest(args: {
+  conversationId: string
+  text?: string
+  model?: string
+  chatMode?: string
+  permissionMode?: string
+}): BrowserShellChatStartRequest {
+  return {
+    requestId: `req-${Math.random().toString(36).slice(2)}`,
+    conversationId: args.conversationId,
+    sessionId: `session-${args.conversationId}`,
+    request: {
+      messages: [{ role: 'user', parts: [{ type: 'text', text: args.text ?? 'hello' }] }],
+    },
+    context: {
+      identity: {},
+      runtime: {
+        model: args.model ?? 'claude-code/opus-4-8',
+        chatMode: args.chatMode ?? 'agent',
+        permissionMode: args.permissionMode ?? 'auto-approve',
+        intelligenceLevel: 'high',
+        speed: 'standard',
+      },
+    },
+  } as unknown as BrowserShellChatStartRequest
+}
+
+function managerWithFakes(overrides: Partial<ClaudeCodeSessionManagerHooks> = {}): {
+  manager: ClaudeCodeSessionManager
+  clients: FakeSdkClient[]
+  sessionIds: Map<string, string>
+} {
+  const clients: FakeSdkClient[] = []
+  const sessionIds = new Map<string, string>()
+  const manager = new ClaudeCodeSessionManager({
+    createClient: () => {
+      const client = new FakeSdkClient()
+      clients.push(client)
+      return client
+    },
+    resolveNativeConfig: async () => ({ connected: true, mode: 'claude-config', env: {} }) as never,
+    sessionStore: () => ({
+      getClaudeSessionId: (conversationId: string) => sessionIds.get(conversationId) ?? null,
+      setClaudeSessionId: (conversationId: string, claudeSessionId: string) => {
+        sessionIds.set(conversationId, claudeSessionId)
+      },
+    }),
+    ...overrides,
+  })
+  return { manager, clients, sessionIds }
+}
+
+async function waitUntil(check: () => boolean, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error('waitUntil timed out')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+function turnOpts(request: BrowserShellChatStartRequest, sink: RuntimeAgentTurnSink) {
+  return {
+    requestId: request.requestId,
+    chatId: request.sessionId,
+    cwd: '/tmp',
+    request,
+    sink,
+  }
+}
+
+test('turn ends on result but the session and client survive', async () => {
+  const { manager, clients, sessionIds } = managerWithFakes()
+  const recorder = recordingSink()
+  const request = startRequest({ conversationId: 'conv-1' })
+
+  const turn = manager.startTurn(turnOpts(request, recorder.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  assert.equal(clients[0].sent[0].text, 'hello')
+
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, session_id: 'claude-session-1' })
+  await turn
+
+  assert.deepEqual(recorder.ends, [{ ok: true, reason: undefined }])
+  assert.equal(clients[0].closed, false)
+  assert.equal(sessionIds.get('conv-1'), 'claude-session-1')
+  await manager.closeAll()
+})
+
+test('second turn reuses the live client and applies knob changes', async () => {
+  const { manager, clients } = managerWithFakes()
+
+  const first = recordingSink()
+  const firstRequest = startRequest({ conversationId: 'conv-2' })
+  const firstTurn = manager.startTurn(turnOpts(firstRequest, first.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await firstTurn
+
+  const second = recordingSink()
+  const secondRequest = startRequest({ conversationId: 'conv-2', text: 'again', model: 'claude-code/sonnet-5', chatMode: 'plan' })
+  const secondTurn = manager.startTurn(turnOpts(secondRequest, second.sink))
+  await waitUntil(() => clients[0].sent.length === 2)
+
+  assert.equal(clients.length, 1)
+  assert.deepEqual(clients[0].modelChanges, ['claude-sonnet-5'])
+  assert.deepEqual(clients[0].permissionModeChanges, ['plan'])
+
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  await manager.closeAll()
+})
+
+test('a failed knob update restarts the session and attaches the turn to the replacement', async () => {
+  const { manager, clients } = managerWithFakes()
+
+  const first = recordingSink()
+  const firstTurn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-2b' }), first.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await firstTurn
+
+  // The live setModel dies (wedged subprocess): the manager must restart and
+  // attach the new turn to the REPLACEMENT session — attaching to the closed
+  // original would hang the request forever (its pump is already done).
+  clients[0].setModelError = new Error('subprocess gone')
+  const second = recordingSink()
+  const secondTurn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-2b', text: 'again', model: 'claude-code/sonnet-5' }), second.sink))
+  await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
+  assert.equal(clients[0].closed, true, 'the wedged session was stopped')
+  assert.equal(clients[1].sent[0].text, 'again')
+
+  clients[1].push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  assert.deepEqual(second.ends, [{ ok: true, reason: undefined }])
+  await manager.closeAll()
+})
+
+test('a queued turn attaches after the running turn results', async () => {
+  const { manager, clients } = managerWithFakes()
+
+  const first = recordingSink()
+  const second = recordingSink()
+  const firstTurn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-3', text: 'one' }), first.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  const secondTurn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-3', text: 'two' }), second.sink))
+
+  // The second turn queues: nothing sent until the first result lands.
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.equal(clients[0].sent.length, 1)
+
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await firstTurn
+  await waitUntil(() => clients[0].sent.length === 2)
+  assert.equal(clients[0].sent[1].text, 'two')
+  assert.equal(first.ends.length, 1)
+  assert.equal(second.ends.length, 0)
+
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  assert.deepEqual(second.ends, [{ ok: true, reason: undefined }])
+  await manager.closeAll()
+})
+
+function pushBackgroundLaunch(client: FakeSdkClient, conversationTag: string): void {
+  client.push({
+    type: 'assistant',
+    message: { id: `msg-${conversationTag}`, content: [{ type: 'tool_use', id: `bash-${conversationTag}`, name: 'Bash', input: { command: 'sleep 90', run_in_background: true, description: 'sleep then report' } }] },
+    parent_tool_use_id: null,
+  })
+  client.push({ type: 'system', subtype: 'task_started', task_id: `task-${conversationTag}`, tool_use_id: `bash-${conversationTag}`, description: 'sleep then report' })
+}
+
+test('turn holds open while background tasks run and completes when they drain', async () => {
+  const { manager, clients } = managerWithFakes({
+    startAgentTurn: () => {
+      throw new Error('the held turn should receive the follow-up; no agent-initiated turn expected')
+    },
+  })
+
+  const human = recordingSink()
+  const turn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-4' }), human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+
+  // Claude backgrounds a command mid-turn, answers, and the SDK turn ends —
+  // but the Sol turn holds because the task is still running.
+  pushBackgroundLaunch(clients[0], 'conv4')
+  await waitUntil(() => human.events.some((event) =>
+    event.kind === 'tool.started' && String(event.payload.label).includes('Running in background')))
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.equal(human.ends.length, 0, 'turn stays open while the task runs')
+  assert.ok(
+    !human.events.some((event) =>
+      event.kind === 'system.notice' && String(event.payload.message).includes('Waiting')),
+    'the hold is represented by the live task row, not a transcript notice',
+  )
+
+  // The task finishes: notification + auto-continuation stream into the SAME turn.
+  clients[0].push({ type: 'system', subtype: 'task_notification', task_id: 'task-conv4', tool_use_id: 'bash-conv4', status: 'completed', summary: 'done', output_file: '/tmp/t.log' })
+  clients[0].push({
+    type: 'assistant',
+    message: { id: 'msg-follow', content: [{ type: 'text', text: 'The background command finished.' }] },
+    parent_tool_use_id: null,
+  })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, origin: { kind: 'task-notification' } })
+  await turn
+
+  assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])
+  assert.ok(human.events.some((event) => event.kind === 'tool.completed'), 'task completion renders in the held turn')
+  assert.ok(human.events.some((event) => event.kind === 'message.completed'), 'follow-up text renders in the held turn')
+  await manager.closeAll()
+})
+
+test('stop while holding is total: tasks stop, rows cancel, and nothing follows up', async () => {
+  const agentTurns: SinkRecorder[] = []
+  const { manager, clients } = managerWithFakes({
+    startAgentTurn: () => {
+      const recorder = recordingSink()
+      agentTurns.push(recorder)
+      return {
+        requestId: `agent-req-${agentTurns.length}`,
+        runId: `agent-run-${agentTurns.length}`,
+        sink: recorder.sink,
+      }
+    },
+  })
+
+  const human = recordingSink()
+  const request = startRequest({ conversationId: 'conv-4b' })
+  const turn = manager.startTurn(turnOpts(request, human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+
+  pushBackgroundLaunch(clients[0], 'conv4b')
+  await waitUntil(() => human.events.some((event) =>
+    event.kind === 'tool.started' && String(event.payload.label).includes('Running in background')))
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+
+  // User stop: the task is a work item of this turn, so it stops with it.
+  manager.interruptTurn(request.requestId)
+  await turn
+  assert.deepEqual(human.ends, [{ ok: false, reason: 'aborted' }])
+  assert.deepEqual(clients[0].stoppedTasks, ['task-conv4b'])
+  assert.ok(
+    human.events.some((event) =>
+      event.kind === 'tool.completed' &&
+      event.status === 'cancelled' &&
+      String(event.payload.label).includes('Stopped background task')),
+    'the task row completes as cancelled on the still-attached sink',
+  )
+  assert.equal(clients[0].closed, false, 'the session survives the stop')
+
+  // The SDK's own late stopped-notification is tombstoned: no duplicate row,
+  // no agent-initiated turn.
+  clients[0].push({ type: 'system', subtype: 'task_notification', task_id: 'task-conv4b', tool_use_id: 'bash-conv4b', status: 'stopped' })
+  // Stray top-level traffic after a stop must not mint either (suppression).
+  clients[0].push({
+    type: 'assistant',
+    message: { id: 'msg-stray', content: [{ type: 'text', text: 'leftover frame' }] },
+    parent_tool_use_id: null,
+  })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.equal(agentTurns.length, 0, 'no follow-up turn after a user stop')
+
+  // The next human turn re-opens the conversation normally.
+  const second = recordingSink()
+  const secondTurn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-4b', text: 'again' }), second.sink))
+  await waitUntil(() => clients[0].sent.length === 2)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  assert.deepEqual(second.ends, [{ ok: true, reason: undefined }])
+  await manager.closeAll()
+})
+
+test('displacement keeps tasks alive; the next turn holds and absorbs the completion', async () => {
+  const agentTurns: SinkRecorder[] = []
+  const { manager, clients } = managerWithFakes({
+    startAgentTurn: () => {
+      const recorder = recordingSink()
+      agentTurns.push(recorder)
+      return {
+        requestId: `agent-req-${agentTurns.length}`,
+        runId: `agent-run-${agentTurns.length}`,
+        sink: recorder.sink,
+      }
+    },
+  })
+
+  const human = recordingSink()
+  const turn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-4c' }), human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  pushBackgroundLaunch(clients[0], 'conv4c')
+  await waitUntil(() => human.events.some((event) =>
+    event.kind === 'tool.started' && String(event.payload.label).includes('Running in background')))
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+
+  // A new human message steals the slot: the held turn ends as a quiet
+  // success (not "You stopped"), and the task keeps running.
+  const second = recordingSink()
+  const secondTurn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-4c', text: 'two' }), second.sink))
+  await turn
+  assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])
+  await waitUntil(() => clients[0].sent.length === 2)
+  assert.equal(clients[0].stoppedTasks.length, 0, 'displacement does not stop background tasks')
+
+  // The second turn's result lands while the task still runs, so it holds
+  // too — the conversation's live task is a work item of whichever turn is
+  // attached, and the completion streams into it (no agent-initiated turn).
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.equal(second.ends.length, 0, 'second turn holds on the inherited task')
+
+  clients[0].push({ type: 'system', subtype: 'task_notification', task_id: 'task-conv4c', tool_use_id: 'bash-conv4c', status: 'completed', summary: 'done' })
+  clients[0].push({
+    type: 'assistant',
+    message: { id: 'msg-follow-c', content: [{ type: 'text', text: 'The background command finished.' }] },
+    parent_tool_use_id: null,
+  })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, origin: { kind: 'task-notification' } })
+  await secondTurn
+  assert.deepEqual(second.ends, [{ ok: true, reason: undefined }])
+  assert.ok(second.events.some((event) => event.kind === 'tool.completed'))
+  assert.ok(second.events.some((event) => event.kind === 'message.completed'))
+  assert.equal(agentTurns.length, 0, 'the held turn absorbed the follow-up')
+  await manager.closeAll()
+})
+
+test('subagent progress frames never mint an agent-initiated turn', async () => {
+  const agentTurns: SinkRecorder[] = []
+  const { manager, clients } = managerWithFakes({
+    startAgentTurn: () => {
+      const recorder = recordingSink()
+      agentTurns.push(recorder)
+      return {
+        requestId: `agent-req-${agentTurns.length}`,
+        runId: `agent-run-${agentTurns.length}`,
+        sink: recorder.sink,
+      }
+    },
+  })
+
+  const human = recordingSink()
+  const turn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-4d' }), human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await turn
+
+  // Subagent traffic (parent_tool_use_id set) with no attached turn: no mint.
+  clients[0].push({
+    type: 'assistant',
+    message: { id: 'msg-sub', content: [{ type: 'tool_use', id: 'sub-tool-1', name: 'Read', input: {} }] },
+    parent_tool_use_id: 'agent-parent-1',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.equal(agentTurns.length, 0)
+
+  // Top-level assistant traffic still mints.
+  clients[0].push({
+    type: 'assistant',
+    message: { id: 'msg-top', content: [{ type: 'text', text: 'follow-up' }] },
+    parent_tool_use_id: null,
+  })
+  await waitUntil(() => agentTurns.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await waitUntil(() => agentTurns[0].ends.length === 1)
+  await manager.closeAll()
+})
+
+test('idle sessions are reaped; sessions with running tasks are not', async () => {
+  const { manager, clients } = managerWithFakes({ idleReapMs: 30 })
+
+  // conv-5's turn errors out while its task runs — the one path that leaves
+  // a running task with no attached turn (a success result would hold, and a
+  // user stop would kill the task). The reaper must skip this session.
+  const withTask = recordingSink()
+  const taskRequest = startRequest({ conversationId: 'conv-5' })
+  const taskTurn = manager.startTurn(turnOpts(taskRequest, withTask.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'system', subtype: 'task_started', task_id: 'task-5', description: 'watching' })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: true })
+  await taskTurn
+
+  const idle = recordingSink()
+  const idleTurn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-6' }), idle.sink))
+  await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
+  clients[1].push({ type: 'result', subtype: 'success', is_error: false })
+  await idleTurn
+
+  await waitUntil(() => clients[1].closed)
+  assert.equal(clients[0].closed, false, 'session with a running background task survives the reaper')
+  await manager.closeAll()
+  assert.equal(clients[0].closed, true)
+})
+
+test('cwd change restarts the session with a fresh client', async () => {
+  const { manager, clients } = managerWithFakes()
+
+  const first = recordingSink()
+  const request = startRequest({ conversationId: 'conv-7' })
+  const firstTurn = manager.startTurn(turnOpts(request, first.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await firstTurn
+
+  const second = recordingSink()
+  const secondRequest = startRequest({ conversationId: 'conv-7', text: 'other dir' })
+  const secondTurn = manager.startTurn({ ...turnOpts(secondRequest, second.sink), cwd: '/tmp/elsewhere' })
+  await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
+  assert.equal(clients[0].closed, true)
+
+  clients[1].push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  await manager.closeAll()
+})
+
+test('abort interrupts without closing; the result ends the turn as aborted', async () => {
+  const { manager, clients } = managerWithFakes()
+
+  const recorder = recordingSink()
+  const request = startRequest({ conversationId: 'conv-8' })
+  const turn = manager.startTurn(turnOpts(request, recorder.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+
+  manager.interruptTurn(request.requestId)
+  await waitUntil(() => clients[0].interrupts === 1)
+  assert.equal(clients[0].closed, false)
+
+  clients[0].push({ type: 'result', subtype: 'success', is_error: true })
+  await turn
+  assert.deepEqual(recorder.ends, [{ ok: false, reason: 'aborted' }])
+  assert.equal(clients[0].closed, false, 'session survives the user Stop')
+  await manager.closeAll()
+})
+
+test('a terminal task_updated does not release the hold; only task_notification settles', async () => {
+  const agentTurns: SinkRecorder[] = []
+  const { manager, clients } = managerWithFakes({
+    startAgentTurn: () => {
+      const recorder = recordingSink()
+      agentTurns.push(recorder)
+      return { requestId: 'agent-req-x', runId: 'agent-run-x', sink: recorder.sink }
+    },
+  })
+
+  const human = recordingSink()
+  const turn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-4e' }), human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  pushBackgroundLaunch(clients[0], 'conv4e')
+  await waitUntil(() => human.events.some((event) =>
+    event.kind === 'tool.started' && String(event.payload.label).includes('Running in background')))
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+
+  // The SDK emits a terminal task_updated up to ~1s BEFORE the
+  // task_notification; a follow-up result landing in that window must not
+  // release the hold (observed live: updated T+0ms, result T+896ms,
+  // notification T+898ms — the turn ended and orphaned the follow-up).
+  clients[0].push({ type: 'system', subtype: 'task_updated', task_id: 'task-conv4e', patch: { status: 'completed', end_time: 1 } })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.equal(human.ends.length, 0, 'turn stays held between task_updated and task_notification')
+
+  clients[0].push({ type: 'system', subtype: 'task_notification', task_id: 'task-conv4e', tool_use_id: 'bash-conv4e', status: 'completed', summary: 'done' })
+  clients[0].push({
+    type: 'assistant',
+    message: { id: 'msg-follow-e', content: [{ type: 'text', text: 'The background command finished.' }] },
+    parent_tool_use_id: null,
+  })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, origin: { kind: 'task-notification' } })
+  await turn
+  assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])
+  assert.ok(human.events.some((event) => event.kind === 'message.completed'), 'follow-up streamed into the held turn')
+  assert.equal(agentTurns.length, 0, 'no orphaned agent-initiated turn')
+  await manager.closeAll()
+})
+
+test('subagent permission prompts surface with attribution and fail closed on timeout', async () => {
+  const clients: FakeSdkClient[] = []
+  const capturedOptions: Array<Record<string, unknown>> = []
+  const manager = new ClaudeCodeSessionManager({
+    createClient: (clientOptions) => {
+      capturedOptions.push(clientOptions as unknown as Record<string, unknown>)
+      const client = new FakeSdkClient()
+      clients.push(client)
+      return client
+    },
+    resolveNativeConfig: async () => ({ connected: true, mode: 'claude-config', env: {} }) as never,
+    sessionStore: () => ({
+      getClaudeSessionId: () => null,
+      setClaudeSessionId: () => {},
+    }),
+    subagentPermissionTimeoutMs: 50,
+  })
+
+  const human = recordingSink()
+  const request = startRequest({ conversationId: 'conv-perm', permissionMode: 'manual' })
+  const turn = manager.startTurn(turnOpts(request, human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  // Register the asking task so the card is attributed to it.
+  clients[0].push({ type: 'system', subtype: 'task_started', task_id: 'agent-sub-123', tool_use_id: 'agent-launch-1', description: 'survey repo', task_type: 'local_agent' })
+  await waitUntil(() => human.events.some((event) => event.kind === 'tool.started'))
+
+  const sdkOptions = capturedOptions[0].sdkOptions as {
+    canUseTool: (
+      toolName: string,
+      input: Record<string, unknown>,
+      options: { toolUseID: string; agentID?: string },
+    ) => Promise<{ behavior: string; message?: string }>
+  }
+  // The prompt surfaces like a main-agent permission card (attributed), and —
+  // because a pending permission parks the CLI's whole session — it must fail
+  // closed on the deadline instead of awaiting an unanswered card forever.
+  const decision = await sdkOptions.canUseTool('Bash', { command: 'ls -la /' }, {
+    toolUseID: 'sub-tool-1',
+    agentID: 'agent-sub-123',
+  })
+  assert.equal(decision.behavior, 'deny')
+  assert.match(String(decision.message), /did not answer/)
+  const prompt = human.events.find((event) => {
+    const request = (event.payload as { request?: { summary?: unknown } }).request
+    return typeof request?.summary === 'string' && request.summary.includes('Background agent')
+  })
+  assert.ok(prompt, 'permission prompt event carries subagent attribution')
+  const promptSummary = String((prompt?.payload as { request?: { summary?: unknown } }).request?.summary)
+  assert.ok(promptSummary.includes('survey repo'))
+  const resolution = human.events.find((event) =>
+    event.kind === 'tool.completed' && String(event.payload.label).startsWith('Denied (no answer)'))
+  assert.ok(resolution, 'the pending card is closed out explicitly')
+  assert.equal(resolution?.payload.toolId, 'sub-tool-1')
+
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  manager.interruptTurn(request.requestId)
+  await turn
+  await manager.closeAll()
+})
