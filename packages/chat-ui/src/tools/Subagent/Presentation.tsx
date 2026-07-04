@@ -10,9 +10,10 @@ export interface SubagentToolPresentationProps {
 }
 
 /**
- * One-line subagent row: a small mono Claude mark (matches the size/color of
- * the other tool-row glyphs) plus the live activity label
- * ("Running subagent: {description} · {last tool} · {n} tools · {s}s").
+ * One-line subagent row styled like every other tool row (see
+ * Write/Presentation.tsx for the shared recipe: text-sm/leading-5, neutral
+ * gray, size-3.5 glyph at opacity-75, shimmer only while active). The Claude
+ * mark is the row's identity; everything else must not diverge.
  */
 export function SubagentToolPresentation({
   active,
@@ -27,17 +28,19 @@ export function SubagentToolPresentation({
     ? `${label} · stopped`
     : label
   return (
-    <div className="flex min-w-0 items-center gap-1.5 text-xs text-(--browser-chrome-icon)">
-      <Claude size={14} className="shrink-0" />
-      {active ? (
-        <span style={shimmerStyle} className="min-w-0 truncate text-(--chat-browser-accent)">
-          {label}
-        </span>
-      ) : (
-        <span className={`min-w-0 truncate${hasError ? ' text-red-600 dark:text-red-400' : ''}`}>
-          {displayLabel}
-        </span>
-      )}
+    <div className="inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 dark:text-neutral-500">
+      <Claude size={14} className="size-3.5 shrink-0 text-current opacity-75" />
+      <span className="flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center overflow-hidden truncate text-sm leading-5">
+        {active ? (
+          <span className="min-w-0 truncate text-current" style={shimmerStyle}>
+            {label}
+          </span>
+        ) : (
+          <span className={`min-w-0 truncate${hasError ? ' text-red-600 dark:text-red-400' : ''}`}>
+            {displayLabel}
+          </span>
+        )}
+      </span>
     </div>
   )
 }
