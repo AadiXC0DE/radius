@@ -29,12 +29,17 @@ function makeImageAttachmentState(
     hasPendingAttachments: false,
     hasErroredAttachments: false,
     isDragOver: false,
+    canUndoAttachmentChange: false,
+    canRedoAttachmentChange: false,
+    lastAttachmentHistoryMutationAt: 0,
     addFiles: () => {},
     addPastedText: () => false,
     readAttachmentText: async () => null,
     clearAttachments: () => {},
     restoreAttachments: async () => {},
     removeAttachment: () => {},
+    undoAttachmentChange: () => false,
+    redoAttachmentChange: () => false,
     handleDragEnter: () => {},
     handleDragOver: () => {},
     handleDragLeave: () => {},
@@ -157,12 +162,19 @@ test('browser-shell image attachment feature forwards drag state to shared compo
   const handleDragLeave = () => {}
   const handleDrop = () => {}
   const removeAttachment = () => {}
+  const undoAttachmentChange = () => true
+  const redoAttachmentChange = () => true
 
   const feature = buildChatInputAttachmentFeature(
     makeImageAttachmentState({
       attachmentItems: [],
       isDragOver: true,
+      canUndoAttachmentChange: true,
+      canRedoAttachmentChange: true,
+      lastAttachmentHistoryMutationAt: 42,
       removeAttachment,
+      undoAttachmentChange,
+      redoAttachmentChange,
       handleDragEnter,
       handleDragOver,
       handleDragLeave,
@@ -184,6 +196,11 @@ test('browser-shell image attachment feature forwards drag state to shared compo
   assert.equal(feature.onDragOver, handleDragOver)
   assert.equal(feature.onDragLeave, handleDragLeave)
   assert.equal(feature.onDrop, handleDrop)
+  assert.equal(feature.canUndo, true)
+  assert.equal(feature.canRedo, true)
+  assert.equal(feature.lastHistoryMutationAt, 42)
+  assert.equal(feature.onUndo, undoAttachmentChange)
+  assert.equal(feature.onRedo, redoAttachmentChange)
 })
 
 test('browser-shell image attachment picker stays enabled while streaming', () => {

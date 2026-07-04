@@ -1007,7 +1007,7 @@ export class TabManager {
         }
     const placement = options.placement ??
       (typeof options.index === 'number' ? { index: options.index } : undefined)
-    const handle = getWebContentsNamespace().createTab({
+    const createOptions: BrowserShellElectronWebContentsCreateTabOptions = {
       url: targetUrl,
       partition: this.partition,
       allowPopups: true,
@@ -1018,15 +1018,16 @@ export class TabManager {
       browserLogo: this.browserLogo,
       webPreferences: SOL_CONTENT_WEB_PREFERENCES,
       preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
-      active: options.active,
-      opener: options.opener,
-      placement,
-      group: options.group,
-      pinned: options.pinned,
-      muted: options.muted,
       initialObservedState,
       ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
-    })
+    }
+    if (options.active !== undefined) createOptions.active = options.active
+    if (options.opener !== undefined) createOptions.opener = options.opener
+    if (placement !== undefined) createOptions.placement = placement
+    if (options.group !== undefined) createOptions.group = options.group
+    if (options.pinned !== undefined) createOptions.pinned = options.pinned
+    if (options.muted !== undefined) createOptions.muted = options.muted
+    const handle = getWebContentsNamespace().createTab(createOptions)
     this.attach(handle, {
       ...options,
       initialObservedState,

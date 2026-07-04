@@ -218,7 +218,6 @@ import {
 } from '@main/features/external-files/open-external-file'
 import { findHostBrowserShellWindow, setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import {
-  dispatchBrowserShortcut,
   registerBrowserShortcuts,
   setChatPanelEscapeShortcutActive,
 } from '@main/lib/browser-shortcuts'
@@ -936,22 +935,6 @@ type NativeNuxContentBlockingSession = ReturnType<typeof session.fromPartition> 
 type NativeNuxContentBlockingReloadWindow = BrowserWindow & {
   getBrowserTabs?: () => Array<{ id?: number; active?: boolean }>
   reloadBrowserTab?: (tabId: number, options?: Record<string, unknown>) => unknown
-}
-
-type NativeBrowserTabShortcutWindow = BrowserWindow & {
-  getBrowserTabs?: () => Array<{ active?: boolean; groupId?: number | null }>
-}
-
-function activeNativeBrowserTabIsGrouped(window: BrowserWindow | null): boolean {
-  if (!window || window.isDestroyed()) return false
-  try {
-    const tabs = (window as NativeBrowserTabShortcutWindow).getBrowserTabs?.() ?? []
-    const activeTab = tabs.find((tab) => tab.active)
-    const groupId = Number(activeTab?.groupId ?? -1)
-    return Number.isFinite(groupId) && groupId > 0
-  } catch {
-    return false
-  }
 }
 
 function reloadActiveTabsForNativeNuxContentBlockingChoice(): void {
@@ -4328,16 +4311,6 @@ app.whenReady().then(async () => {
     mainHandlers: {
       'app.open-settings': () => {
         openSettingsWindow({ profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined })
-      },
-      'app.new-window': () => {
-        const focusedWindow = BrowserWindow.getFocusedWindow()
-        if (activeNativeBrowserTabIsGrouped(focusedWindow)) {
-          dispatchBrowserShortcut('tabs.new', { targetWindow: focusedWindow })
-          return
-        }
-        createAndRegisterManagedWindow({
-          profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
-        })
       },
       'app.new-incognito-window': () => {
         void openPrivateBrowsingWindow()

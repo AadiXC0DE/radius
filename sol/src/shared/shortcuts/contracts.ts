@@ -76,6 +76,7 @@ export interface BrowserShortcutDefinition {
 export type BrowserShortcutId =
   // Tabs
   | 'tabs.new'
+  | 'tabs.new-in-active-group'
   | 'tabs.close'
   | 'tabs.reopen-closed'
   | 'tabs.reload'
@@ -128,7 +129,6 @@ export type BrowserShortcutId =
   | 'profiles.switch-9'
   // App / window (main-handled)
   | 'app.open-settings'
-  | 'app.new-window'
   | 'app.new-incognito-window'
   | 'app.close-window'
 
@@ -218,13 +218,11 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     menu: { menuId: 'file', order: 10 },
   },
   {
-    id: 'app.new-window',
-    accelerator: 'Control+N',
-    label: 'New Window',
-    description: 'Open a new browser window.',
+    id: 'tabs.new-in-active-group',
+    accelerator: 'CommandOrControl+N',
+    label: 'New Tab in Group',
+    description: 'Create a new tab in the active tab group.',
     category: 'file',
-    target: 'main',
-    menu: { menuId: 'file', order: 5 },
   },
   {
     id: 'app.new-incognito-window',

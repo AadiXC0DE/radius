@@ -180,6 +180,11 @@ export type ChatInputAttachmentsFeature = {
   imagePicker?: ChatInputToolbarAction
   onRemove?: (id: string) => void
   onOpen?: (id: string) => void
+  canUndo?: boolean
+  canRedo?: boolean
+  lastHistoryMutationAt?: number
+  onUndo?: () => boolean
+  onRedo?: () => boolean
   onDragEnter?: React.DragEventHandler<HTMLDivElement>
   onDragOver?: React.DragEventHandler<HTMLDivElement>
   onDragLeave?: React.DragEventHandler<HTMLDivElement>

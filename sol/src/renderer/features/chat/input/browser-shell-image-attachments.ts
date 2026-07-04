@@ -72,6 +72,24 @@ export type BrowserShellImageAttachment = {
   status: 'pending' | 'ready' | 'error'
 }
 
+type AttachmentHistoryItem = {
+  attachment: BrowserShellImageAttachment
+  index: number
+}
+
+type AttachmentHistoryEntry = {
+  kind: 'add' | 'remove'
+  items: AttachmentHistoryItem[]
+}
+
+type AttachmentHistoryState = {
+  canUndo: boolean
+  canRedo: boolean
+  lastMutationAt: number
+}
+
+const MAX_ATTACHMENT_HISTORY_ENTRIES = 50
+
 function debugImageAttachments(message: string, details?: Record<string, unknown>): void {
   console.debug(`[browser-shell:image-attachments] ${message}`, details ?? '')
 }
@@ -196,6 +214,44 @@ function fileExactDedupeKey(file: File): string {
 
 function fileClipboardMirrorKey(file: File): string {
   return `${file.name}:${file.size}:${file.type}`
+}
+
+function attachmentHistoryNow(): number {
+  return typeof performance === 'undefined' ? Date.now() : performance.now()
+}
+
+function snapshotAttachmentForHistory(attachment: BrowserShellImageAttachment): BrowserShellImageAttachment {
+  const { previewUrl: _previewUrl, metadata, ...rest } = attachment
+  return {
+    ...rest,
+    metadata: { ...metadata },
+  }
+}
+
+function reviveAttachmentFromHistory(snapshot: BrowserShellImageAttachment): BrowserShellImageAttachment {
+  const previewUrl = snapshot.file && isImageAttachmentKind(
+    snapshot.metadata.attachmentKind,
+    snapshot.metadata.mimeType,
+  )
+    ? URL.createObjectURL(snapshot.file)
+    : undefined
+
+  return {
+    ...snapshot,
+    metadata: { ...snapshot.metadata },
+    ...(previewUrl ? { previewUrl } : {}),
+    status: snapshot.file ? 'pending' : snapshot.status,
+  }
+}
+
+function cleanupAttachmentResources(
+  attachment: BrowserShellImageAttachment,
+  options: { deleteStored?: boolean } = {},
+): void {
+  if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
+  if (options.deleteStored === true) {
+    void deleteStoredImageAttachment(attachment.id)
+  }
 }
 
 export function getSupportedImageFilesFromDataTransfer(dataTransfer: DataTransfer | null): File[] {
@@ -452,9 +508,16 @@ async function restoreImageAttachment(
 
 export function useBrowserShellImageAttachments() {
   const latestAttachmentsRef = React.useRef<BrowserShellImageAttachment[]>([])
+  const undoStackRef = React.useRef<AttachmentHistoryEntry[]>([])
+  const redoStackRef = React.useRef<AttachmentHistoryEntry[]>([])
   const dragDepthRef = React.useRef(0)
   const [attachments, setAttachments] = React.useState<BrowserShellImageAttachment[]>([])
   const [isDragOver, setIsDragOver] = React.useState(false)
+  const [historyState, setHistoryState] = React.useState<AttachmentHistoryState>({
+    canUndo: false,
+    canRedo: false,
+    lastMutationAt: 0,
+  })
 
   React.useEffect(() => {
     latestAttachmentsRef.current = attachments
@@ -467,6 +530,126 @@ export function useBrowserShellImageAttachments() {
       })
     }
   }, [])
+
+  const syncHistoryState = React.useCallback((lastMutationAt = attachmentHistoryNow()) => {
+    setHistoryState({
+      canUndo: undoStackRef.current.length > 0,
+      canRedo: redoStackRef.current.length > 0,
+      lastMutationAt,
+    })
+  }, [])
+
+  const resetAttachmentHistory = React.useCallback(() => {
+    undoStackRef.current = []
+    redoStackRef.current = []
+    syncHistoryState(0)
+  }, [syncHistoryState])
+
+  const recordAttachmentHistory = React.useCallback((entry: AttachmentHistoryEntry) => {
+    if (entry.items.length === 0) return
+    undoStackRef.current = [...undoStackRef.current, entry].slice(-MAX_ATTACHMENT_HISTORY_ENTRIES)
+    redoStackRef.current = []
+    syncHistoryState()
+  }, [syncHistoryState])
+
+  const persistAttachmentFile = React.useCallback((attachment: BrowserShellImageAttachment) => {
+    if (!attachment.file) return
+    storeImageAttachment(attachment.file, attachment.metadata)
+      .then(() => {
+        debugImageAttachments('stored attachment', {
+          id: attachment.id,
+          name: attachment.metadata.originalName,
+          mimeType: attachment.metadata.mimeType,
+          size: attachment.metadata.size,
+        })
+        setAttachments((current) => {
+          if (!current.some((item) => item.id === attachment.id)) {
+            void deleteStoredImageAttachment(attachment.id)
+            return current
+          }
+          return current.map((item) =>
+            item.id === attachment.id ? { ...item, status: 'ready' } : item,
+          )
+        })
+      })
+      .catch((error) => {
+        debugImageAttachments('failed to store attachment', {
+          id: attachment.id,
+          name: attachment.metadata.originalName,
+          error: error instanceof Error ? error.message : String(error),
+        })
+        setAttachments((current) =>
+          current.map((item) =>
+            item.id === attachment.id ? { ...item, status: 'error' } : item,
+          ),
+        )
+      })
+  }, [])
+
+  const removeHistoryItems = React.useCallback((items: AttachmentHistoryItem[]) => {
+    const ids = new Set(items.map((item) => item.attachment.id))
+    latestAttachmentsRef.current
+      .filter((attachment) => ids.has(attachment.id))
+      .forEach((attachment) => cleanupAttachmentResources(attachment, { deleteStored: true }))
+    setAttachments((current) => current.filter((attachment) => !ids.has(attachment.id)))
+  }, [])
+
+  const restoreHistoryItems = React.useCallback((items: AttachmentHistoryItem[]) => {
+    const existingIds = new Set(latestAttachmentsRef.current.map((attachment) => attachment.id))
+    const revivedItems = [...items]
+      .sort((left, right) => left.index - right.index)
+      .filter((item) => !existingIds.has(item.attachment.id))
+      .map((item) => ({
+        index: item.index,
+        attachment: reviveAttachmentFromHistory(item.attachment),
+      }))
+
+    if (revivedItems.length === 0) return
+
+    setAttachments((current) => {
+      const next = [...current]
+      for (const item of revivedItems) {
+        const index = Math.max(0, Math.min(item.index, next.length))
+        next.splice(index, 0, item.attachment)
+      }
+      return next
+    })
+    revivedItems.forEach((item) => persistAttachmentFile(item.attachment))
+  }, [persistAttachmentFile])
+
+  const undoAttachmentChange = React.useCallback((): boolean => {
+    const entry = undoStackRef.current.pop()
+    if (!entry) {
+      syncHistoryState()
+      return false
+    }
+
+    redoStackRef.current = [...redoStackRef.current, entry].slice(-MAX_ATTACHMENT_HISTORY_ENTRIES)
+    if (entry.kind === 'add') {
+      removeHistoryItems(entry.items)
+    } else {
+      restoreHistoryItems(entry.items)
+    }
+    syncHistoryState()
+    return true
+  }, [removeHistoryItems, restoreHistoryItems, syncHistoryState])
+
+  const redoAttachmentChange = React.useCallback((): boolean => {
+    const entry = redoStackRef.current.pop()
+    if (!entry) {
+      syncHistoryState()
+      return false
+    }
+
+    undoStackRef.current = [...undoStackRef.current, entry].slice(-MAX_ATTACHMENT_HISTORY_ENTRIES)
+    if (entry.kind === 'add') {
+      restoreHistoryItems(entry.items)
+    } else {
+      removeHistoryItems(entry.items)
+    }
+    syncHistoryState()
+    return true
+  }, [removeHistoryItems, restoreHistoryItems, syncHistoryState])
 
   const addFiles = React.useCallback((
     files: Iterable<File>,
@@ -500,42 +683,17 @@ export function useBrowserShellImageAttachments() {
       }
     })
 
+    recordAttachmentHistory({
+      kind: 'add',
+      items: nextAttachments.map((attachment, index) => ({
+        attachment: snapshotAttachmentForHistory(attachment),
+        index: latestAttachmentsRef.current.length + index,
+      })),
+    })
     setAttachments((current) => [...current, ...nextAttachments])
 
-    nextAttachments.forEach((attachment) => {
-      if (!attachment.file) return
-      storeImageAttachment(attachment.file, attachment.metadata)
-        .then(() => {
-          debugImageAttachments('stored attachment', {
-            id: attachment.id,
-            name: attachment.metadata.originalName,
-            mimeType: attachment.metadata.mimeType,
-            size: attachment.metadata.size,
-          })
-          setAttachments((current) => {
-            if (!current.some((item) => item.id === attachment.id)) {
-              void deleteStoredImageAttachment(attachment.id)
-              return current
-            }
-            return current.map((item) =>
-              item.id === attachment.id ? { ...item, status: 'ready' } : item,
-            )
-          })
-        })
-        .catch((error) => {
-          debugImageAttachments('failed to store attachment', {
-            id: attachment.id,
-            name: attachment.metadata.originalName,
-            error: error instanceof Error ? error.message : String(error),
-          })
-          setAttachments((current) =>
-            current.map((item) =>
-              item.id === attachment.id ? { ...item, status: 'error' } : item,
-            ),
-          )
-        })
-    })
-  }, [])
+    nextAttachments.forEach(persistAttachmentFile)
+  }, [persistAttachmentFile, recordAttachmentHistory])
 
   const addPastedText = React.useCallback((text: string): boolean => {
     if (!shouldAttachPastedTextAsFile(text)) return false
@@ -564,30 +722,35 @@ export function useBrowserShellImageAttachments() {
   }, [])
 
   const removeAttachment = React.useCallback((id: string) => {
-    setAttachments((current) => {
-      const removed = current.find((attachment) => attachment.id === id)
-      if (!removed) return current
-      debugImageAttachments('removing attachment', {
-        id,
-        name: removed.metadata.originalName,
-      })
-      if (removed.previewUrl) URL.revokeObjectURL(removed.previewUrl)
-      void deleteStoredImageAttachment(id)
-      return current.filter((attachment) => attachment.id !== id)
+    const index = latestAttachmentsRef.current.findIndex((attachment) => attachment.id === id)
+    const removed = index === -1 ? null : latestAttachmentsRef.current[index]
+    if (!removed) return
+
+    recordAttachmentHistory({
+      kind: 'remove',
+      items: [{
+        attachment: snapshotAttachmentForHistory(removed),
+        index,
+      }],
     })
-  }, [])
+    debugImageAttachments('removing attachment', {
+      id,
+      name: removed.metadata.originalName,
+    })
+    cleanupAttachmentResources(removed, { deleteStored: true })
+    setAttachments((current) => current.filter((attachment) => attachment.id !== id))
+  }, [recordAttachmentHistory])
 
   const clearAttachments = React.useCallback(() => {
     setAttachments((current) => {
       if (current.length > 0) {
         debugImageAttachments('clearing composer attachments', { count: current.length })
       }
-      current.forEach((attachment) => {
-        if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
-      })
+      current.forEach((attachment) => cleanupAttachmentResources(attachment))
       return []
     })
-  }, [])
+    resetAttachmentHistory()
+  }, [resetAttachmentHistory])
 
   const restoreAttachments = React.useCallback(async (imageAttachments: ChatAttachment[]) => {
     const restoredAttachments = (
@@ -614,7 +777,8 @@ export function useBrowserShellImageAttachments() {
       })
       return [...current, ...uniqueAttachments]
     })
-  }, [])
+    resetAttachmentHistory()
+  }, [resetAttachmentHistory])
 
   const containsSupportedFiles = React.useCallback((dataTransfer: DataTransfer | null) => {
     if (!dataTransfer) return false
@@ -743,12 +907,17 @@ export function useBrowserShellImageAttachments() {
     hasPendingAttachments,
     hasErroredAttachments: attachments.some((attachment) => attachment.status === 'error'),
     isDragOver,
+    canUndoAttachmentChange: historyState.canUndo,
+    canRedoAttachmentChange: historyState.canRedo,
+    lastAttachmentHistoryMutationAt: historyState.lastMutationAt,
     addFiles,
     addPastedText,
     readAttachmentText,
     clearAttachments,
     restoreAttachments,
     removeAttachment,
+    undoAttachmentChange,
+    redoAttachmentChange,
     handleDragEnter,
     handleDragOver,
     handleDragLeave,
@@ -788,6 +957,11 @@ export function buildChatInputAttachmentFeature(
     isDragOver: attachments.isDragOver,
     onRemove: attachments.removeAttachment,
     ...(options.onOpen ? { onOpen: options.onOpen } : {}),
+    canUndo: attachments.canUndoAttachmentChange,
+    canRedo: attachments.canRedoAttachmentChange,
+    lastHistoryMutationAt: attachments.lastAttachmentHistoryMutationAt,
+    onUndo: attachments.undoAttachmentChange,
+    onRedo: attachments.redoAttachmentChange,
     onDragEnter: attachments.handleDragEnter,
     onDragOver: attachments.handleDragOver,
     onDragLeave: attachments.handleDragLeave,

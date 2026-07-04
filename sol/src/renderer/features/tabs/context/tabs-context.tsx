@@ -1329,7 +1329,7 @@ export function TabsContextProvider({
     return tabId
   }, [openWorkspaceTab, projectsById, removeBrowserTab, runtime])
 
-  const addTabForShortcut = React.useCallback(async () => {
+  const addTabInActiveGroup = React.useCallback(async () => {
     if (activeTabGroup) {
       return addTabToGroupRight(activeTabGroup.id)
     }
@@ -1440,7 +1440,11 @@ export function TabsContextProvider({
   useBrowserShortcut('tabs.new', () => {
     if (runFocusedLocalTerminalShortcut('new-tab')) return
     if (runtime.runFocusedTerminalShortcut('new-tab')) return
-    void addTabForShortcut()
+    void addTab()
+  })
+  useBrowserShortcut('tabs.new-in-active-group', () => {
+    if (!activeTabGroup) return
+    void addTabInActiveGroup()
   })
   useBrowserShortcut('tabs.close', () => {
     if (runFocusedLocalTerminalShortcut('close-tab')) return

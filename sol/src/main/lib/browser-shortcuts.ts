@@ -38,9 +38,7 @@ import {
 //     renderer; the renderer's `<BrowserShortcutsProvider>` looks up
 //     the matching handler in O(1).
 //   - `'main'` — call the registered main-process callback directly.
-//     Used for window-level actions (open Settings, new window, close
-//     window) so we don't pay an IPC roundtrip for things that don't
-//     need the renderer.
+//     Used for window-level actions that do not need renderer state.
 //
 // Mirrors the shape of the existing `Ctrl+Tab` registration in
 // `tab-switcher.ts`. The tab switcher stays separate because it has

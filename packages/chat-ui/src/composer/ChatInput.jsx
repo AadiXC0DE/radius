@@ -65,6 +65,26 @@ function isSpeedShortcut(event) {
         && !event.shiftKey
         && (event.code === 'KeyF' || event.key.toLowerCase() === 'f'));
 }
+function isUndoShortcut(event) {
+    return (!event.defaultPrevented
+        && !event.isComposing
+        && (event.metaKey || event.ctrlKey)
+        && !event.altKey
+        && !event.shiftKey
+        && event.key.toLowerCase() === 'z');
+}
+function isRedoShortcut(event) {
+    const key = event.key.toLowerCase();
+    return (!event.defaultPrevented
+        && !event.isComposing
+        && (event.metaKey || event.ctrlKey)
+        && !event.altKey
+        && ((event.shiftKey && key === 'z')
+            || (!event.shiftKey && event.ctrlKey && !event.metaKey && key === 'y')));
+}
+function composerHistoryNow() {
+    return typeof performance === 'undefined' ? Date.now() : performance.now();
+}
 function thinkingLevelBarCount(value, options) {
     const normalizedValue = value.trim().toLowerCase();
     const explicitCount = THINKING_LEVEL_BAR_COUNTS[normalizedValue];
@@ -240,6 +260,7 @@ function attachmentCountsForSubmit(item) {
 export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
     const containerRef = React.useRef(null);
     const editorRef = React.useRef(null);
+    const lastEditorMutationAtRef = React.useRef(0);
     const providerFeature = providers || undefined;
     const providerPresentation = providerFeature?.presentation ?? 'dropdown';
     const permissionFeature = permissions || undefined;
@@ -502,10 +523,57 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
             ...(modelSelection ? { modelSelection } : {}),
         };
     };
+    const handleEditorContentChange = React.useCallback((content) => {
+        lastEditorMutationAtRef.current = composerHistoryNow();
+        editor?.onContentChange?.(content);
+    }, [editor]);
+    const canEditorHistory = React.useCallback((direction) => {
+        const currentEditor = editorRef.current;
+        if (!currentEditor)
+            return false;
+        try {
+            return direction === 'undo'
+                ? currentEditor.can().undo()
+                : currentEditor.can().redo();
+        }
+        catch {
+            return false;
+        }
+    }, []);
+    const handleAttachmentHistoryShortcut = React.useCallback((direction) => {
+        if (!attachmentFeature)
+            return false;
+        const canUseAttachmentHistory = direction === 'undo'
+            ? attachmentFeature.canUndo === true
+            : attachmentFeature.canRedo === true;
+        const handler = direction === 'undo' ? attachmentFeature.onUndo : attachmentFeature.onRedo;
+        if (!canUseAttachmentHistory || !handler)
+            return false;
+        const editorHasHistory = canEditorHistory(direction);
+        const attachmentMutationAt = attachmentFeature.lastHistoryMutationAt ?? 0;
+        if (editorHasHistory && attachmentMutationAt < lastEditorMutationAtRef.current) {
+            return false;
+        }
+        return handler();
+    }, [attachmentFeature, canEditorHistory]);
     const handleEditorKeyDown = (event) => {
         if (event.key === 'c' && event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && isStreaming && onStop) {
             event.preventDefault();
             onStop();
+            return true;
+        }
+        if (isUndoShortcut(event)) {
+            if (!handleAttachmentHistoryShortcut('undo'))
+                return false;
+            event.preventDefault();
+            event.stopPropagation();
+            return true;
+        }
+        if (isRedoShortcut(event)) {
+            if (!handleAttachmentHistoryShortcut('redo'))
+                return false;
+            event.preventDefault();
+            event.stopPropagation();
             return true;
         }
         if (isThinkingLevelShortcut(event)) {
@@ -674,7 +742,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
               {showFocusHint ? (<div aria-hidden="true" className="pointer-events-none absolute right-1 top-2.5 z-10 select-none whitespace-nowrap text-[11px] leading-4 text-[var(--chat-input-placeholder)]">
                   {focusHint}
                 </div>) : null}
-              <TipTapEditor value={value} onChange={onChange} onContentChange={editor?.onContentChange} onLongTextPaste={editor?.onLongTextPaste} placeholder={placeholder} disabled={disabled} onKeyDown={handleEditorKeyDown} editorRef={editorRef} workspacePath={editor?.workspacePath} onEditorReady={(nextEditor) => {
+              <TipTapEditor value={value} onChange={onChange} onContentChange={handleEditorContentChange} onLongTextPaste={editor?.onLongTextPaste} placeholder={placeholder} disabled={disabled} onKeyDown={handleEditorKeyDown} editorRef={editorRef} workspacePath={editor?.workspacePath} onEditorReady={(nextEditor) => {
             editorRef.current = nextEditor;
             editor?.onEditorReady?.(editorRef);
         }} htmlValue={editor?.htmlValue} onFocus={() => {

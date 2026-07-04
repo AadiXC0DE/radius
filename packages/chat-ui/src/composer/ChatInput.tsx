@@ -154,6 +154,35 @@ function isSpeedShortcut(event: KeyboardEvent) {
   )
 }
 
+function isUndoShortcut(event: KeyboardEvent) {
+  return (
+    !event.defaultPrevented
+    && !event.isComposing
+    && (event.metaKey || event.ctrlKey)
+    && !event.altKey
+    && !event.shiftKey
+    && event.key.toLowerCase() === 'z'
+  )
+}
+
+function isRedoShortcut(event: KeyboardEvent) {
+  const key = event.key.toLowerCase()
+  return (
+    !event.defaultPrevented
+    && !event.isComposing
+    && (event.metaKey || event.ctrlKey)
+    && !event.altKey
+    && (
+      (event.shiftKey && key === 'z')
+      || (!event.shiftKey && event.ctrlKey && !event.metaKey && key === 'y')
+    )
+  )
+}
+
+function composerHistoryNow(): number {
+  return typeof performance === 'undefined' ? Date.now() : performance.now()
+}
+
 function thinkingLevelBarCount(
   value: string,
   options: ReadonlyArray<{ id: string; disabled?: boolean }>,
@@ -573,6 +602,7 @@ export function ChatInput({
 }: ChatInputProps) {
   const containerRef = React.useRef<HTMLDivElement | null>(null)
   const editorRef = React.useRef<Editor | null>(null)
+  const lastEditorMutationAtRef = React.useRef(0)
   const providerFeature = providers || undefined
   const providerPresentation = providerFeature?.presentation ?? 'dropdown'
   const permissionFeature = permissions || undefined
@@ -886,10 +916,58 @@ export function ChatInput({
     }
   }
 
+  const handleEditorContentChange = React.useCallback((content: { text: string; html: string }) => {
+    lastEditorMutationAtRef.current = composerHistoryNow()
+    editor?.onContentChange?.(content)
+  }, [editor])
+
+  const canEditorHistory = React.useCallback((direction: 'undo' | 'redo') => {
+    const currentEditor = editorRef.current
+    if (!currentEditor) return false
+    try {
+      return direction === 'undo'
+        ? currentEditor.can().undo()
+        : currentEditor.can().redo()
+    } catch {
+      return false
+    }
+  }, [])
+
+  const handleAttachmentHistoryShortcut = React.useCallback((direction: 'undo' | 'redo') => {
+    if (!attachmentFeature) return false
+    const canUseAttachmentHistory = direction === 'undo'
+      ? attachmentFeature.canUndo === true
+      : attachmentFeature.canRedo === true
+    const handler = direction === 'undo' ? attachmentFeature.onUndo : attachmentFeature.onRedo
+    if (!canUseAttachmentHistory || !handler) return false
+
+    const editorHasHistory = canEditorHistory(direction)
+    const attachmentMutationAt = attachmentFeature.lastHistoryMutationAt ?? 0
+    if (editorHasHistory && attachmentMutationAt < lastEditorMutationAtRef.current) {
+      return false
+    }
+
+    return handler()
+  }, [attachmentFeature, canEditorHistory])
+
   const handleEditorKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'c' && event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && isStreaming && onStop) {
       event.preventDefault()
       onStop()
+      return true
+    }
+
+    if (isUndoShortcut(event)) {
+      if (!handleAttachmentHistoryShortcut('undo')) return false
+      event.preventDefault()
+      event.stopPropagation()
+      return true
+    }
+
+    if (isRedoShortcut(event)) {
+      if (!handleAttachmentHistoryShortcut('redo')) return false
+      event.preventDefault()
+      event.stopPropagation()
       return true
     }
 
@@ -1221,7 +1299,7 @@ export function ChatInput({
               <TipTapEditor
                 value={value}
                 onChange={onChange}
-                onContentChange={editor?.onContentChange}
+                onContentChange={handleEditorContentChange}
                 onLongTextPaste={editor?.onLongTextPaste}
                 placeholder={placeholder}
                 disabled={disabled}
