@@ -76,7 +76,7 @@ test('installPDFJSBackend swaps in the real pdfjs adapter', () => {
   installPDFJSBackend()
   const backend = getPDFTextBackend()
   assert.equal(backend.available, true)
-  assert.match(backend.describe(), /pdfjs-dist/)
+  assert.match(backend.describe?.() ?? '', /pdfjs-dist/)
 })
 
 test('pdfjs adapter extracts text from a minimal hand-built PDF', async () => {

@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { basename } from 'node:path'
 
-import { BrowserWindow, session } from 'electron'
-import type { Session, WebPreferences } from 'electron'
+import { session } from 'electron'
+import type { Session } from 'electron'
 
 import type {
   BrowserImportSurface,
@@ -43,9 +43,35 @@ type SafariArchiveData = {
   warnings: string[]
 }
 
-type ContentViewImportCounts = {
+type SessionStoreImportCounts = {
   imported: number
   skipped: number
+  warnings: string[]
+}
+
+type ElectronImportResult = {
+  success?: boolean
+  imported?: string[]
+  counts?: Record<string, number>
+  skipped?: Array<{
+    surface?: string
+    reason?: string
+    count?: number
+  }>
+  warnings?: string[]
+}
+
+type SafariImportSession = Session & {
+  importBookmarks?: (
+    tree: SafariBookmarkNode | SafariBookmarkNode[],
+    options?: { parentId?: string },
+  ) => Promise<ElectronImportResult>
+  importHistory?: (
+    entries: SafariHistoryEntry[],
+    options?: Record<string, unknown>,
+  ) => Promise<ElectronImportResult>
+  flushProfileStores?: () => Promise<void>
+  _flushHistoryForTesting?: () => Promise<void>
 }
 
 export type SafariArchiveImportResult = {
@@ -56,6 +82,7 @@ export type SafariArchiveImportResult = {
 
 const UNZIP_CLI_CANDIDATES = ['/usr/bin/unzip', 'unzip']
 const HISTORY_CHUNK_SIZE = 250
+const SAFARI_BOOKMARK_IMPORT_ROOT_TITLE = 'Imported From Safari'
 
 function runUnzip(args: string[], maxBuffer = 256 * 1024 * 1024): string {
   let lastError: unknown = null
@@ -296,190 +323,101 @@ function readSafariArchive(archivePath: string): SafariArchiveData {
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+function importResultCount(result: ElectronImportResult | undefined, surface: string): number {
+  const value = Number(result?.counts?.[surface] ?? 0)
+  return Number.isFinite(value) && value > 0 ? value : 0
 }
 
-function escapeAttribute(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
+function importResultSkippedCount(result: ElectronImportResult | undefined, surface: BrowserImportSurface): number {
+  if (!Array.isArray(result?.skipped)) return 0
+  return result.skipped
+    .filter((entry) => entry.surface === surface)
+    .reduce((total, entry) => total + Math.max(1, Number(entry.count ?? 1)), 0)
 }
 
-async function createProfileContentViewWindow(profile: BrowserShellProfileRecord): Promise<BrowserWindow> {
-  const window = new BrowserWindow({
-    show: false,
-    width: 800,
-    height: 600,
-    paintWhenInitiallyHidden: true,
-    webPreferences: {
-      contentviewTag: true,
-      webviewTag: true,
-      nodeIntegration: true,
-      contextIsolation: false,
-    } as WebPreferences,
-  })
+function importResultWarnings(result: ElectronImportResult | undefined, fallback: string): string[] {
+  const warnings = Array.isArray(result?.warnings) ? [...result.warnings] : []
+  if (result?.success === false && warnings.length === 0) {
+    warnings.push(fallback)
+  }
+  return warnings
+}
 
-  const html = `
-    <!doctype html>
-    <html>
-      <body style="margin:0;padding:0;">
-        <contentview id="cv" src="about:blank" partition="${escapeAttribute(profile.partition)}" style="display:flex;width:100vw;height:100vh;"></contentview>
-      </body>
-    </html>
-  `
-  await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
-
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    const ready = await window.webContents.executeJavaScript(`
-      (async () => {
-        const cv = document.getElementById('cv');
-        if (!cv) return false;
-        await Promise.race([
-          cv.whenReady?.() ?? Promise.resolve(),
-          new Promise((resolve) => setTimeout(resolve, 50)),
-        ]);
-        return Boolean(
-          typeof cv.getWebContentsId === 'function' &&
-          cv.getWebContentsId() > 0 &&
-          cv.bookmarks &&
-          cv.history
-        );
-      })()
-    `).catch(() => false)
-    if (ready) return window
-    await sleep(50)
+async function importBookmarksWithSession(
+  browserSession: SafariImportSession,
+  bookmarks: readonly SafariBookmarkNode[],
+): Promise<SessionStoreImportCounts> {
+  if (bookmarks.length === 0) return { imported: 0, skipped: 0, warnings: [] }
+  if (typeof browserSession.importBookmarks !== 'function') {
+    throw new Error('This Electron build does not expose session.importBookmarks(); Safari bookmarks were skipped.')
   }
 
-  window.destroy()
-  throw new Error('Timed out waiting for the Safari import contentview.')
+  const requested = countBookmarkLinks(bookmarks)
+  const result = await browserSession.importBookmarks([{
+    type: 'folder',
+    title: SAFARI_BOOKMARK_IMPORT_ROOT_TITLE,
+    children: [...bookmarks],
+  }])
+  const skipped = importResultSkippedCount(result, 'bookmarks')
+  const nativeImported = importResultCount(result, 'bookmarkUrls') || importResultCount(result, 'bookmarks')
+  const imported = result.imported?.includes('bookmarks') || nativeImported > 0
+    ? Math.min(requested, nativeImported || Math.max(0, requested - skipped))
+    : 0
+  return {
+    imported,
+    skipped,
+    warnings: importResultWarnings(result, 'Safari bookmarks could not be written to the Sol profile.'),
+  }
 }
 
-function safeJson(value: unknown): string {
-  return JSON.stringify(value).replace(/</g, '\\u003c')
-}
-
-async function importBookmarksWithContentView(
-  window: BrowserWindow,
-  bookmarks: readonly SafariBookmarkNode[],
-): Promise<ContentViewImportCounts> {
-  if (bookmarks.length === 0) return { imported: 0, skipped: 0 }
-  return window.webContents.executeJavaScript(`
-    (async () => {
-      const nodes = ${safeJson(bookmarks)};
-      const cv = document.getElementById('cv');
-      let imported = 0;
-      let skipped = 0;
-
-      const countLinks = (items) => items.reduce((count, item) => {
-        if (item.type === 'bookmark') return count + 1;
-        return count + countLinks(item.children || []);
-      }, 0);
-
-      const tree = await cv.bookmarks.getTree();
-      const root = Array.isArray(tree) ? tree[0] : null;
-      const rootChildren = Array.isArray(root?.children) ? root.children : [];
-      const bookmarkBar =
-        rootChildren.find((node) => node.title === 'Bookmarks Bar') ||
-        rootChildren.find((node) => /bookmark/i.test(node.title || '')) ||
-        rootChildren[0];
-      const parentId = bookmarkBar?.id || root?.id;
-      if (!parentId) throw new Error('Could not find a bookmark root for Safari import.');
-
-      const importRoot = await cv.bookmarks.create({
-        parentId,
-        title: 'Imported From Safari',
-      });
-
-      const createNode = async (node, parentId) => {
-        try {
-          if (node.type === 'folder') {
-            const folder = await cv.bookmarks.create({
-              parentId,
-              title: String(node.title || 'Folder'),
-            });
-            for (const child of node.children || []) {
-              await createNode(child, folder.id);
-            }
-            return;
-          }
-
-          if (!node.url) {
-            skipped += 1;
-            return;
-          }
-
-          await cv.bookmarks.create({
-            parentId,
-            title: String(node.title || node.url),
-            url: String(node.url),
-          });
-          imported += 1;
-        } catch {
-          skipped += node.type === 'folder' ? countLinks(node.children || []) : 1;
-        }
-      };
-
-      for (const node of nodes) {
-        await createNode(node, importRoot.id);
-      }
-      return { imported, skipped };
-    })()
-  `) as Promise<ContentViewImportCounts>
-}
-
-async function importHistoryChunkWithContentView(
-  window: BrowserWindow,
+async function importHistoryChunkWithSession(
+  browserSession: SafariImportSession,
   entries: readonly SafariHistoryEntry[],
-): Promise<ContentViewImportCounts> {
-  return window.webContents.executeJavaScript(`
-    (async () => {
-      const entries = ${safeJson(entries)};
-      const cv = document.getElementById('cv');
-      let imported = 0;
-      let skipped = 0;
-      for (const entry of entries) {
-        try {
-          await cv.history.addUrl({
-            url: String(entry.url),
-            ...(entry.title ? { title: String(entry.title) } : {}),
-            ...(Number.isFinite(entry.visitTime) ? { visitTime: entry.visitTime } : {}),
-          });
-          imported += 1;
-        } catch {
-          skipped += 1;
-        }
-      }
-      return { imported, skipped };
-    })()
-  `) as Promise<ContentViewImportCounts>
+): Promise<SessionStoreImportCounts> {
+  if (typeof browserSession.importHistory !== 'function') {
+    throw new Error('This Electron build does not expose session.importHistory(); Safari history was skipped.')
+  }
+
+  const result = await browserSession.importHistory([...entries])
+  const skipped = importResultSkippedCount(result, 'history')
+  const nativeImported = importResultCount(result, 'history')
+  const imported = result.imported?.includes('history') || nativeImported > 0
+    ? nativeImported || Math.max(0, entries.length - skipped)
+    : 0
+  return {
+    imported,
+    skipped,
+    warnings: importResultWarnings(result, 'Safari history could not be written to the Sol profile.'),
+  }
 }
 
-async function importHistoryWithContentView(
-  window: BrowserWindow,
+async function importHistoryWithSession(
+  browserSession: SafariImportSession,
   history: readonly SafariHistoryEntry[],
-): Promise<ContentViewImportCounts> {
+): Promise<SessionStoreImportCounts> {
   let imported = 0
   let skipped = 0
+  const warnings: string[] = []
   for (let index = 0; index < history.length; index += HISTORY_CHUNK_SIZE) {
-    const result = await importHistoryChunkWithContentView(window, history.slice(index, index + HISTORY_CHUNK_SIZE))
+    const result = await importHistoryChunkWithSession(browserSession, history.slice(index, index + HISTORY_CHUNK_SIZE))
     imported += result.imported
     skipped += result.skipped
+    warnings.push(...result.warnings)
   }
-  return { imported, skipped }
+  return { imported, skipped, warnings }
 }
 
 async function flushProfileStores(profile: BrowserShellProfileRecord): Promise<void> {
-  const browserSession = session.fromPartition(profile.partition) as Session & {
-    _flushHistoryForTesting?: () => Promise<void>
+  const browserSession = session.fromPartition(profile.partition) as SafariImportSession
+  if (typeof browserSession.flushProfileStores === 'function') {
+    await browserSession.flushProfileStores()
+  } else {
+    await browserSession._flushHistoryForTesting?.()
+    browserSession.flushStorageData?.()
   }
-  await browserSession._flushHistoryForTesting?.()
-  browserSession.flushStorageData?.()
 }
 
-async function importContentViewStores(options: {
+async function importSessionStores(options: {
   profile: BrowserShellProfileRecord
   stores: BrowserShellProfileImportStores
   bookmarks: SafariBookmarkNode[]
@@ -502,24 +440,27 @@ async function importContentViewStores(options: {
     return { imported, counts, warnings }
   }
 
-  let window: BrowserWindow | null = null
   try {
-    window = await createProfileContentViewWindow(options.profile)
+    const browserSession = session.fromPartition(options.profile.partition) as SafariImportSession
     if (hasBookmarks) {
-      const result = await importBookmarksWithContentView(window, options.bookmarks)
+      const result = await importBookmarksWithSession(browserSession, options.bookmarks)
       counts.bookmarks = result.imported
       if (result.imported > 0) imported.push('bookmarks')
       if (result.skipped > 0) warnings.push(`${result.skipped} Safari bookmarks were skipped.`)
+      warnings.push(...result.warnings)
     }
     if (hasHistory) {
-      const result = await importHistoryWithContentView(window, options.history)
+      const result = await importHistoryWithSession(browserSession, options.history)
       counts.history = result.imported
       if (result.imported > 0) imported.push('history')
       if (result.skipped > 0) warnings.push(`${result.skipped} Safari history entries were skipped.`)
+      warnings.push(...result.warnings)
     }
     await flushProfileStores(options.profile)
-  } finally {
-    window?.destroy()
+  } catch (error) {
+    if (wantsBookmarks) counts.bookmarks = 0
+    if (wantsHistory) counts.history = 0
+    warnings.push(error instanceof Error ? error.message : String(error))
   }
 
   return { imported, counts, warnings }
@@ -535,21 +476,15 @@ export async function importSafariArchiveToProfile(options: {
   const counts: Partial<Record<BrowserImportSurface, number>> = {}
   const warnings = [...archive.warnings]
 
-  try {
-    const contentViewResult = await importContentViewStores({
-      profile: options.profile,
-      stores: options.stores,
-      bookmarks: archive.bookmarks,
-      history: archive.history,
-    })
-    imported.push(...contentViewResult.imported)
-    Object.assign(counts, contentViewResult.counts)
-    warnings.push(...contentViewResult.warnings)
-  } catch (error) {
-    if (options.stores.bookmarks === true) counts.bookmarks = 0
-    if (options.stores.history === true) counts.history = 0
-    warnings.push(error instanceof Error ? error.message : String(error))
-  }
+  const sessionStoreResult = await importSessionStores({
+    profile: options.profile,
+    stores: options.stores,
+    bookmarks: archive.bookmarks,
+    history: archive.history,
+  })
+  imported.push(...sessionStoreResult.imported)
+  Object.assign(counts, sessionStoreResult.counts)
+  warnings.push(...sessionStoreResult.warnings)
 
   if (options.stores.passwords === true) {
     try {

@@ -27,11 +27,11 @@ function makeContext() {
 function stubExecInTab(results: unknown[]): string[] {
   const calls: string[] = []
   const queue = [...results]
-  setExecInTabForTesting(async (_tabId, code) => {
+  setExecInTabForTesting(async <T>(_tabId, code) => {
     calls.push(code)
     const next = queue.shift()
     if (next instanceof Error) throw next
-    return JSON.stringify(next)
+    return JSON.stringify(next) as T
   })
   return calls
 }

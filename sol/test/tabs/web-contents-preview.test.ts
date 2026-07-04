@@ -20,6 +20,10 @@ const NATIVE_PREVIEW_BYTES = new Uint8Array([5, 6, 7, 8])
 const NATIVE_PREVIEW_DATA_URI = 'data:image/png;base64,BQYHCA=='
 
 class TestFileReader {
+  static readonly EMPTY = 0
+  static readonly LOADING = 1
+  static readonly DONE = 2
+
   result: string | ArrayBuffer | null = null
   onerror: (() => void) | null = null
   onload: (() => void) | null = null
@@ -36,7 +40,7 @@ class TestFileReader {
   }
 }
 
-(globalThis as typeof globalThis & { FileReader: typeof TestFileReader }).FileReader = TestFileReader
+(globalThis as unknown as { FileReader: typeof TestFileReader }).FileReader = TestFileReader
 
 test.beforeEach(() => {
   pruneTabPreviewSources(new Set())
@@ -192,7 +196,9 @@ test('stale native preview results do not overwrite the current tab identity', a
     isCurrentIdentity: () => current,
   })
   current = false
-  resolvePreview?.({
+  const finishPreview = resolvePreview as unknown as ((value: PreviewResult) => void) | null
+  assert.ok(finishPreview)
+  finishPreview({
     title: 'Race',
     url: 'https://race.example.test',
     thumbnailPngData: null,

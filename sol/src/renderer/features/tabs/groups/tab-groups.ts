@@ -118,7 +118,7 @@ function projectChatGroupId(projectId: string): string {
 export function isProjectFolderTabGroup(group: Pick<
   TabGroup,
   'kind' | 'projectId'
->): boolean {
+>): group is Pick<TabGroup, 'kind' | 'projectId'> & { kind: 'project-chat'; projectId: string } {
   return (
     group.kind === 'project-chat' &&
     typeof group.projectId === 'string' &&
@@ -1107,16 +1107,16 @@ export function buildSidebarTabGroupSlots<TabEntry>(
   return slots
 }
 
-export function resolveSidebarSlotDropTarget<TabEntry>(
-  slots: readonly SidebarTabGroupSlot<TabEntry>[],
+export function resolveSidebarSlotDropTarget<TabEntry, Slot extends SidebarTabGroupSlot<TabEntry>>(
+  slots: readonly Slot[],
   draggedTabIds: readonly number[],
   pointerY: number,
   bottomExitBufferPx: number,
-  getSlotTabIds: (slot: SidebarTabGroupSlot<TabEntry>) => readonly number[],
-  getSlotRect: (slot: SidebarTabGroupSlot<TabEntry>) => SidebarTabGroupSlotRect | null,
+  getSlotTabIds: (slot: Slot) => readonly number[],
+  getSlotRect: (slot: Slot) => SidebarTabGroupSlotRect | null,
   options: {
     bottomExitGroupId?: string | null
-    canDropOnGroupTitle?: (slot: Extract<SidebarTabGroupSlot<TabEntry>, { kind: 'group-title-slot' }>) => boolean
+    canDropOnGroupTitle?: (slot: Extract<Slot, { kind: 'group-title-slot' }>) => boolean
     draggedSlotBoundaryOffsetPx?: number
     groupTitleTopEntryInsetPx?: number
   } = {},
@@ -1174,7 +1174,7 @@ export function resolveSidebarSlotDropTarget<TabEntry>(
       slot.tabs.length === 0
     if (isEmptyGroupTitleSlot) {
       if (pointerY >= rect.top && pointerY < rect.bottom) {
-        if (options.canDropOnGroupTitle?.(slot) === false) {
+        if (options.canDropOnGroupTitle?.(slot as Extract<Slot, { kind: 'group-title-slot' }>) === false) {
           return { orderIndex, targetGroup: null }
         }
         return {
@@ -1195,7 +1195,7 @@ export function resolveSidebarSlotDropTarget<TabEntry>(
         ? rect.top + (options.groupTitleTopEntryInsetPx ?? 0)
         : rect.top
     if (slot.kind === 'group-title-slot' && pointerY >= topEntryBoundary && pointerY < midpoint) {
-      if (options.canDropOnGroupTitle?.(slot) === false) {
+      if (options.canDropOnGroupTitle?.(slot as Extract<Slot, { kind: 'group-title-slot' }>) === false) {
         return { orderIndex, targetGroup: null }
       }
       return {
@@ -1210,7 +1210,7 @@ export function resolveSidebarSlotDropTarget<TabEntry>(
     if (slot.kind === 'group-title-slot') {
       const collapsedGroupOrderCount = collapsedGroupOrderTabIds?.length ?? 0
       groupTabIndexByGroupId.set(slot.group.id, collapsedGroupOrderCount)
-      if (options.canDropOnGroupTitle?.(slot) === false) {
+      if (options.canDropOnGroupTitle?.(slot as Extract<Slot, { kind: 'group-title-slot' }>) === false) {
         orderIndex += collapsedGroupOrderCount || slotTabIds.length
         targetGroup = null
         previousSlotRect = rect

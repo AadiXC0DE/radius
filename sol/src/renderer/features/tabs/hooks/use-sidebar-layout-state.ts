@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useRef } from 'react'
 
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import {
@@ -85,8 +85,18 @@ export function useSidebarLayoutState({
 }: UseSidebarLayoutStateOptions) {
   const hoverPhantomSlotHeight = getSidebarHoverPhantomSlotHeight(hoverInsertionState)
 
+  const previousTabSlotEntriesRef = useRef<TabSlotEntry[]>([])
   const tabSlotEntries = useMemo<TabSlotEntry[]>(
-    () => buildSidebarTabSlotEntries(tabs, tabSlots, tabById),
+    () => {
+      const entries = buildSidebarTabSlotEntries(
+        tabs,
+        tabSlots,
+        tabById,
+        previousTabSlotEntriesRef.current,
+      )
+      previousTabSlotEntriesRef.current = entries
+      return entries
+    },
     [tabById, tabSlots, tabs],
   )
 

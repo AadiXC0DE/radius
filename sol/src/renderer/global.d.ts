@@ -23,12 +23,21 @@ declare module '*.png?inline' {
   export default dataUri
 }
 
+declare module '../../../../packages/brand/src/assets/logos/logomark.png?inline' {
+  const dataUri: string
+  export default dataUri
+}
+
 declare module '*.svg' {
   const assetUrl: string
   export default assetUrl
 }
 
 declare module '*.css' {}
+
+declare module '@playwright/test' {
+  export const chromium: unknown
+}
 
 import type {
   BeginTearOutPreviewLiftRequest,
@@ -478,8 +487,19 @@ declare global {
   const __SOL_BROWSER_SENTRY_ENABLE_DEV__: boolean
 
   interface ImportMetaEnv {
+    readonly DEV?: boolean
+    readonly VITE_INSPECTOR_CHAT_DEBUG?: string
+    readonly VITE_INSPECTOR_CHAT_SEND_DEBUG?: string
+    readonly VITE_INSPECTOR_CHAT_REVIEW_DIFF_DEBUG?: string
+    readonly VITE_INSPECTOR_HARNESS_DEBUG?: string
+    readonly VITE_INSPECTOR_PROJECT_GIT_DIFF_DEBUG?: string
     readonly VITE_INSPECTOR_PROJECT_GIT_TRACE?: string
     readonly VITE_INSPECTOR_PROJECT_GIT_AUTO_RELOAD?: string
+    readonly VITE_SIDEBAR_DRAG_DEBUG?: string
+    readonly VITE_SOL_TAB_CLOSE_GROUP_DEBUG?: string
+    readonly VITE_SOL_TAB_CLOSE_GROUP_DEBUG_URL?: string
+    readonly VITE_SOL_TAB_FLICKER_DEBUG?: string
+    readonly VITE_SOL_TAB_FLICKER_DEBUG_URL?: string
     readonly VITE_SOL_SHORTCUT_DEBUG?: string
     readonly VITE_SOL_SHORTCUT_DEBUG_URL?: string
   }
@@ -873,6 +893,18 @@ declare global {
     revision: number
   }
 
+  interface BrowserShellElectronWebContentsTabModelValidationIssue {
+    code: string
+    severity: 'warning' | 'error'
+    message: string
+    data?: Record<string, unknown>
+  }
+
+  interface BrowserShellElectronWebContentsTabModelValidationResult {
+    valid: boolean
+    issues: BrowserShellElectronWebContentsTabModelValidationIssue[]
+  }
+
   type BrowserShellElectronWebContentsPlacement =
     | number
     | 'start'
@@ -889,6 +921,96 @@ declare global {
     color?: string
     collapsed?: boolean
     metadata?: unknown
+  }
+
+  interface BrowserShellElectronWebContentsTabGroup {
+    id: number
+    groupId: number
+    windowId: number
+    index?: number
+    collapsed: boolean
+    color: string
+    title?: string
+    shared: boolean
+    metadata?: unknown
+  }
+
+  interface BrowserShellElectronWebContentsCurrentWindowSnapshot {
+    revision: number
+    ids: number[]
+    handles: ElectronWebContents[]
+    states: Array<ElectronWebContentsObservedState & { id: number }>
+    groups: BrowserShellElectronWebContentsTabGroup[]
+    layout: BrowserShellElectronWebContentsTabLayoutState
+    layoutRevision: number
+    validation: BrowserShellElectronWebContentsTabModelValidationResult
+  }
+
+  interface BrowserShellElectronWebContentsSetTabPinnedOptions {
+    index?: number
+    placement?: BrowserShellElectronWebContentsPlacement
+    preserveOrder?: boolean
+    ungroup?: boolean
+    order?: ReadonlyArray<BrowserShellElectronWebContentsRef>
+  }
+
+  type BrowserShellElectronWebContentsTabTransactionOperation =
+    | {
+        type: 'moveTabs'
+        tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>
+        placement: BrowserShellElectronWebContentsPlacement
+      }
+    | {
+        type: 'setPinned'
+        tab: BrowserShellElectronWebContentsRef
+        pinned: boolean
+        options?: BrowserShellElectronWebContentsSetTabPinnedOptions
+      }
+    | {
+        type: 'groupTabs'
+        tabs: ReadonlyArray<BrowserShellElectronWebContentsRef>
+        options?: BrowserShellElectronWebContentsTabGroupOptions
+      }
+    | { type: 'ungroupTabs'; tabs: ReadonlyArray<BrowserShellElectronWebContentsRef> }
+    | {
+        type: 'updateTabGroup'
+        groupId: number
+        properties: { collapsed?: boolean; color?: string; title?: string; metadata?: unknown }
+        anchor?: BrowserShellElectronWebContentsRef
+      }
+    | { type: 'moveTabGroup'; groupId: number; index: number; anchor?: BrowserShellElectronWebContentsRef }
+    | {
+        type: 'setLayout'
+        layout: BrowserShellElectronWebContentsTabLayoutState
+        anchor?: BrowserShellElectronWebContentsRef
+      }
+    | {
+        type: 'splitTabs'
+        anchorTab: BrowserShellElectronWebContentsRef
+        targetTab: BrowserShellElectronWebContentsRef
+        options?: { direction?: BrowserShellElectronWebContentsTabSplitDirection }
+      }
+    | {
+        type: 'unsplitTab'
+        tab: BrowserShellElectronWebContentsRef
+        options?: { closeEmptyWindow?: boolean }
+      }
+    | {
+        type: 'setSplitSizes'
+        splitId: string
+        sizes: readonly number[]
+        anchor?: BrowserShellElectronWebContentsRef
+      }
+
+  interface BrowserShellElectronWebContentsTabTransaction {
+    label?: string
+    operations: ReadonlyArray<BrowserShellElectronWebContentsTabTransactionOperation>
+  }
+
+  interface BrowserShellElectronWebContentsSplitTabWithNewTabResult {
+    tab: ElectronWebContents
+    layout: BrowserShellElectronWebContentsTabLayoutState
+    snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
   }
 
   type BrowserShellElectronWebContentsCreateTabGroup =
@@ -1005,9 +1127,23 @@ declare global {
       }>
       groupIdMap: Record<string, number>
       layout: BrowserShellElectronWebContentsTabLayoutState
+      snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
       errors: string[]
     }
     onCurrentWindowChanged(callback: (webContentsIds: number[]) => void): () => void
+    getCurrentWindowSnapshot(
+      anchor?: BrowserShellElectronWebContentsRef,
+    ): BrowserShellElectronWebContentsCurrentWindowSnapshot
+    onCurrentWindowSnapshotChanged(
+      callback: (snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot) => void,
+    ): () => void
+    validateCurrentWindowTabModel(
+      anchor?: BrowserShellElectronWebContentsRef,
+    ): BrowserShellElectronWebContentsTabModelValidationResult
+    performTabTransaction<T>(operation: () => T): T
+    applyTabTransaction(
+      transaction: BrowserShellElectronWebContentsTabTransaction,
+    ): BrowserShellElectronWebContentsCurrentWindowSnapshot
     getTabLayoutSnapshot(
       anchor?: BrowserShellElectronWebContentsRef,
     ): BrowserShellElectronWebContentsTabLayoutSnapshot
@@ -1023,6 +1159,11 @@ declare global {
       targetTab: BrowserShellElectronWebContentsRef,
       options?: { direction?: BrowserShellElectronWebContentsTabSplitDirection },
     ): BrowserShellElectronWebContentsTabLayoutState
+    splitTabWithNewTab(
+      anchorTab: BrowserShellElectronWebContentsRef,
+      createOptions?: BrowserShellElectronWebContentsCreateTabOptions,
+      options?: { direction?: BrowserShellElectronWebContentsTabSplitDirection },
+    ): BrowserShellElectronWebContentsSplitTabWithNewTabResult
     unsplitTab(
       tab: BrowserShellElectronWebContentsRef,
       options?: { closeEmptyWindow?: boolean },
@@ -1040,12 +1181,7 @@ declare global {
     setTabPinned(
       tab: BrowserShellElectronWebContentsRef,
       pinned: boolean,
-      options?: {
-        index?: number
-        placement?: BrowserShellElectronWebContentsPlacement
-        preserveOrder?: boolean
-        ungroup?: boolean
-      },
+      options?: BrowserShellElectronWebContentsSetTabPinnedOptions,
     ): boolean
     getTabGroups(anchor?: BrowserShellElectronWebContentsRef): Array<{
       id: number

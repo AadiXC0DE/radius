@@ -75,6 +75,7 @@ const IMPORT_ITEM_DEFS: ImportItemDef[] = [
   { surface: 'extensions', id: 'extensions', label: 'Extensions', symbolName: 'puzzlepiece.extension' },
   { surface: 'tabs', id: 'tabs', label: 'Tabs', symbolName: 'rectangle.stack' },
   { surface: 'tabGroups', id: 'tabGroups', label: 'Groups', symbolName: 'square.grid.2x2' },
+  { surface: 'downloadHistory', id: 'downloads', label: 'Downloads', symbolName: 'arrow.down.to.line' },
   {
     surface: 'cookies',
     id: 'cookies',
@@ -102,6 +103,7 @@ const ARC_IMPORT_ITEM_DEFS: ImportItemDef[] = [
   { surface: 'bookmarks', id: 'arc-favorites', label: 'Favorites', symbolName: 'star' },
   { surface: 'extensions', id: 'arc-extensions', label: 'Extensions', symbolName: 'puzzlepiece.extension' },
   { surface: 'tabs', id: 'arc-pinned-tabs', label: 'Pinned Tabs', symbolName: 'pin' },
+  { surface: 'downloadHistory', id: 'downloads', label: 'Downloads', symbolName: 'arrow.down.to.line' },
   {
     surface: 'creditCards',
     id: 'arc-creditCards',

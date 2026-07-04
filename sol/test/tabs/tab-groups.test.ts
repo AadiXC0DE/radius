@@ -515,11 +515,11 @@ test('native group metadata only persists empty order while the group is empty',
   }
 
   assert.equal(
-    nativeMetadataForGroup(emptyProjectGroup)?.sol?.group.emptyGroupOrderIndex,
+    nativeMetadataForGroup(emptyProjectGroup)?.sol?.group?.emptyGroupOrderIndex,
     3,
   )
   assert.equal(
-    nativeMetadataForGroup({ ...emptyProjectGroup, tabIds: [12] })?.sol?.group.emptyGroupOrderIndex,
+    nativeMetadataForGroup({ ...emptyProjectGroup, tabIds: [12] })?.sol?.group?.emptyGroupOrderIndex,
     undefined,
   )
 })
@@ -641,8 +641,6 @@ test('native snapshot reconciliation preserves native group index order after me
         title: 'Restored first',
         collapsed: false,
         color: 'blue',
-        shared: false,
-        windowId: 1,
       },
       {
         id: 20,
@@ -651,8 +649,6 @@ test('native snapshot reconciliation preserves native group index order after me
         title: 'Restored second',
         collapsed: false,
         color: 'red',
-        shared: false,
-        windowId: 1,
       },
     ],
   )

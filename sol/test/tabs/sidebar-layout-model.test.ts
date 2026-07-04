@@ -125,11 +125,11 @@ function fakeTransformElement() {
   const style = {
     setProperty(name: string, value: string, priority?: string) {
       setProperties.push([name, value, priority])
-      ;(style as Record<string, unknown>)[name] = value
+      ;(style as unknown as Record<string, unknown>)[name] = value
     },
     removeProperty(name: string) {
       removedProperties.push(name)
-      delete (style as Record<string, unknown>)[name]
+      delete (style as unknown as Record<string, unknown>)[name]
     },
   } as CSSStyleDeclaration & {
     removedProperties: string[]
@@ -477,7 +477,6 @@ test('pending ungrouped drops project row order without committing tab order', (
   const projectedEntries = projectSidebarEntriesForPendingDrop(
     entries,
     {
-      sourceGroupId: null,
       tabId: 1,
       tabIds: [1],
       targetGroupId: null,
@@ -512,7 +511,6 @@ test('transform projection moves existing rows without changing rendered order',
   const projectedEntries = projectSidebarEntriesForPendingDrop(
     entries,
     {
-      sourceGroupId: null,
       tabId: 1,
       tabIds: [1],
       targetGroupId: null,
@@ -1158,6 +1156,7 @@ test('runtime transform command application diffs writes and clears', () => {
 
   activeTransforms = applySidebarRuntimeTransformCommandFrame({
     groupBackgroundHeights: new Map(),
+    targetLayout: null,
     transforms: new Map([
       ['row-a', 'translate3d(0, 10px, 0)'],
       ['row-b', 'translate3d(0, 20px, 0)'],
@@ -1173,6 +1172,7 @@ test('runtime transform command application diffs writes and clears', () => {
 
   activeTransforms = applySidebarRuntimeTransformCommandFrame({
     groupBackgroundHeights: new Map(),
+    targetLayout: null,
     transforms: new Map([
       ['row-b', 'translate3d(0, 20px, 0)'],
       ['row-c', 'translate3d(0, 30px, 0)'],
@@ -1191,6 +1191,7 @@ test('runtime transform command application diffs writes and clears', () => {
 
   activeTransforms = applySidebarRuntimeTransformCommandFrame({
     groupBackgroundHeights: new Map(),
+    targetLayout: null,
     transforms: new Map([
       ['missing-row', 'translate3d(0, 40px, 0)'],
     ]),

@@ -7,7 +7,7 @@ import type {
   WebContentsObservedState,
 } from '../../src/renderer/features/tabs/runtime/tab-manager.ts'
 
-class FakeWebContents implements WebContentsHandle {
+class FakeWebContents extends EventTarget implements WebContentsHandle {
   readonly id: number
   url = 'sol://newtab/'
   title = 'New Tab'
@@ -19,6 +19,7 @@ class FakeWebContents implements WebContentsHandle {
   readonly highlightWrites: boolean[] = []
 
   constructor(id: number, highlighted?: boolean) {
+    super()
     this.id = id
     this.highlighted = highlighted
   }
@@ -33,8 +34,6 @@ class FakeWebContents implements WebContentsHandle {
     return () => {}
   }
 
-  addEventListener(): void {}
-  removeEventListener(): void {}
   loadURL(): void {}
   destroy(): void {}
   focus(): void {}

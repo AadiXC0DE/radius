@@ -112,9 +112,18 @@ export function installAndConfigureNetworkCapture(
       const send = OriginalXMLHttpRequest.prototype.send
       OriginalXMLHttpRequest.prototype.open = function (
         this: SolNetworkXMLHttpRequest,
-        ...args: Parameters<XMLHttpRequest['open']>
+        method: string,
+        url: string | URL,
+        async?: boolean,
+        username?: string | null,
+        password?: string | null,
       ): void {
-        this.__solUrl = args[1]
+        this.__solUrl = url
+        const args = async === undefined
+          ? [method, url]
+          : username === undefined && password === undefined
+            ? [method, url, async]
+            : [method, url, async, username, password]
         return Reflect.apply(open, this, args) as void
       }
       OriginalXMLHttpRequest.prototype.send = function (

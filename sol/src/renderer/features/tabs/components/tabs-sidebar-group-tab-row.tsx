@@ -1,3 +1,5 @@
+import { memo } from 'react'
+
 import {
   SidebarAudioIndicator,
   SidebarCloseIcon,
@@ -14,13 +16,16 @@ import {
 } from '@renderer/features/tabs/lib/browser-tab-title'
 import { buildTabHoverCardPreviewItems } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
 import { sidebarRenderRowKey } from '@renderer/features/tabs/lib/sidebar-layout-model'
+import { sidebarRowDerivedStateEqual } from '@renderer/features/tabs/lib/sidebar-row-memo'
 import { resolveSidebarCloseTabId } from '@renderer/features/tabs/lib/sidebar-tab-groups'
 import {
   getTabSlotVisibleActiveState,
   isTabSlotEntryVisiblyActive,
 } from '@renderer/features/tabs/lib/tab-slot-active-state'
+import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type {
   SidebarStyle,
+  TabsSidebarEditingTabTitle,
   TabsSidebarGroupTabRowItem,
   TabsSidebarRowActions,
   TabsSidebarRowDragHandlers,
@@ -36,7 +41,81 @@ type TabsSidebarGroupTabRowProps = {
   state: TabsSidebarRowState
 }
 
-export function TabsSidebarGroupTabRow({
+// Everything this row reads from the shared row state, scoped to the row's
+// own tab, leaves, and group. The memo comparator below compares two of
+// these, so a row only re-renders when its own slice of the state changed.
+// Any new state read in the component body MUST be added here, or the row
+// will render stale values.
+type GroupTabRowDerivedState = {
+  closeTabId: number
+  editingTitleValue: string | null
+  groupBackgroundIsHovered: boolean
+  groupDragVisualOffsetY: number
+  isActive: boolean
+  isAgentClaimed: boolean
+  isDraggingTab: boolean
+  isNormalGroupDragPreview: boolean
+  isReordering: boolean
+  isSwitcherHighlighted: boolean
+  isTabDragInProgress: boolean
+  isTornOut: boolean
+  isVisuallyHovered: boolean
+  splitEditingTabTitle: TabsSidebarEditingTabTitle | null
+  splitLeafTabs: readonly (BrowserTab | undefined)[] | null
+  visibleActiveCellId: string | null
+  visibleActiveTabId: number | null
+  wholeGroupIsDragging: boolean
+  wholeGroupIsTornOut: boolean
+}
+
+function deriveGroupTabRowState(
+  item: TabsSidebarGroupTabRowItem,
+  state: TabsSidebarRowState,
+): GroupTabRowDerivedState {
+  const tab = item.entry.tab
+  const leaves = item.entry.leaves
+  const isSplit = item.entry.kind === 'split'
+  const visibleActiveState = isSplit
+    ? getTabSlotVisibleActiveState(leaves, state)
+    : null
+  const wholeGroupIsDragging = state.draggingGroupVisual?.groupId === item.group.id
+  return {
+    closeTabId: resolveSidebarCloseTabId(leaves, state.activeCellId, state.activeTabId, tab.tabId),
+    editingTitleValue:
+      state.editingTabTitle?.tabId === tab.tabId
+        ? state.editingTabTitle.value
+        : null,
+    groupBackgroundIsHovered:
+      state.hoveredGroupId === item.group.id ||
+      item.group.tabIds.some((tabId) => state.popoverPreviewTabId === tabId),
+    groupDragVisualOffsetY:
+      wholeGroupIsDragging && state.draggingGroupVisual ? state.draggingGroupVisual.offsetY : 0,
+    isActive: isTabSlotEntryVisiblyActive(leaves, state),
+    isAgentClaimed: leaves.some((leaf) => state.agentClaimedTabIds.has(leaf.tabId)),
+    isDraggingTab: state.draggingTabId === tab.tabId,
+    isNormalGroupDragPreview: state.normalGroupDragPreviewGroupId === item.group.id,
+    isReordering: state.reorderingTabId === tab.tabId,
+    isSwitcherHighlighted: leaves.some(
+      (leaf) => state.tabSwitcherHighlightedTabId === leaf.tabId,
+    ),
+    isTabDragInProgress: state.isTabDragInProgress,
+    isTornOut: state.tornOutTabId === tab.tabId,
+    isVisuallyHovered: state.popoverPreviewTabId === tab.tabId,
+    splitEditingTabTitle:
+      isSplit &&
+      state.editingTabTitle &&
+      leaves.some((leaf) => leaf.tabId === state.editingTabTitle?.tabId)
+        ? state.editingTabTitle
+        : null,
+    splitLeafTabs: isSplit ? leaves.map((leaf) => state.tabById.get(leaf.tabId)) : null,
+    visibleActiveCellId: visibleActiveState?.activeCellId ?? null,
+    visibleActiveTabId: visibleActiveState?.activeTabId ?? null,
+    wholeGroupIsDragging,
+    wholeGroupIsTornOut: state.tornOutGroupId === item.group.id,
+  }
+}
+
+function TabsSidebarGroupTabRowComponent({
   actions,
   dragHandlers,
   item,
@@ -49,35 +128,12 @@ export function TabsSidebarGroupTabRow({
   const groupSlotLeaves = groupEntry.leaves
   const groupIsSplit = groupEntry.kind === 'split'
   const groupFavicon = groupTab.favicons[0] || ''
-  const splitPreviewItems = groupIsSplit
-    ? buildTabHoverCardPreviewItems(
-        groupSlotLeaves.map((leaf) => state.tabById.get(leaf.tabId)),
-        { includeDefaultRows: true },
-      )
+  const derived = deriveGroupTabRowState(item, state)
+  const splitPreviewItems = derived.splitLeafTabs
+    ? buildTabHoverCardPreviewItems(derived.splitLeafTabs, { includeDefaultRows: true })
     : undefined
-  const visibleActiveState = getTabSlotVisibleActiveState(groupSlotLeaves, state)
-  const groupIsActive = isTabSlotEntryVisiblyActive(groupSlotLeaves, state)
-  const groupIsAgentClaimed = groupSlotLeaves.some((leaf) => state.agentClaimedTabIds.has(leaf.tabId))
-  const draggingGroupVisual = state.draggingGroupVisual
-  const wholeGroupIsDragging = draggingGroupVisual?.groupId === item.group.id
-  const isNormalGroupDragPreview = state.normalGroupDragPreviewGroupId === item.group.id
-  const groupIsVisuallyHovered = state.popoverPreviewTabId === groupTab.tabId
-  const groupBackgroundIsHovered =
-    state.hoveredGroupId === item.group.id ||
-    item.group.tabIds.some((tabId) => state.popoverPreviewTabId === tabId)
-  const groupIsTornOut = state.tornOutTabId === groupTab.tabId
-  const wholeGroupIsTornOut = state.tornOutGroupId === item.group.id
-  const groupIsReordering = state.reorderingTabId === groupTab.tabId
-  const groupIsSwitcherHighlighted = groupSlotLeaves.some(
-    (leaf) => state.tabSwitcherHighlightedTabId === leaf.tabId,
-  )
   const groupIsPendingDrop = item.isPendingDrop
-  const groupDragVisualOffsetY = wholeGroupIsDragging && draggingGroupVisual ? draggingGroupVisual.offsetY : 0
   const groupIsLastVisibleRow = item.groupTabIndex >= item.group.tabIds.length - 1
-  const editingTitleValue =
-    state.editingTabTitle?.tabId === groupTab.tabId
-      ? state.editingTabTitle.value
-      : null
 
   return (
     <li
@@ -87,21 +143,21 @@ export function TabsSidebarGroupTabRow({
         refs.setSidebarSlotElementRef(`tab-slot:${groupEntry.slotId}`, element)
       }}
       className="tabs-sidebar__group-row tabs-sidebar__group-row--tab"
-      data-drag-state={wholeGroupIsDragging ? 'dragging' : groupIsReordering ? 'reordering' : undefined}
+      data-drag-state={derived.wholeGroupIsDragging ? 'dragging' : derived.isReordering ? 'reordering' : undefined}
       data-group-id={item.group.id}
       data-group-last-row={groupIsLastVisibleRow ? 'true' : 'false'}
       data-group-row-index={item.groupTabIndex}
-      data-hovered={!state.isTabDragInProgress && groupBackgroundIsHovered ? 'true' : 'false'}
-      data-normal-group-preview={isNormalGroupDragPreview ? 'true' : undefined}
+      data-hovered={!derived.isTabDragInProgress && derived.groupBackgroundIsHovered ? 'true' : 'false'}
+      data-normal-group-preview={derived.isNormalGroupDragPreview ? 'true' : undefined}
       data-pending-drop={groupIsPendingDrop ? 'true' : 'false'}
-      data-reordering={groupIsReordering ? 'true' : 'false'}
+      data-reordering={derived.isReordering ? 'true' : 'false'}
       data-row-kind="group-tab"
       data-slot-kind="group-tab"
-      data-torn-out={wholeGroupIsTornOut || groupIsTornOut ? 'true' : 'false'}
+      data-torn-out={derived.wholeGroupIsTornOut || derived.isTornOut ? 'true' : 'false'}
       onMouseEnter={() => actions.groupMouseEnter(item.group.id)}
       onMouseLeave={() => actions.groupMouseLeave(item.group.id)}
       style={{
-        '--tabs-sidebar-group-drag-y': `${groupDragVisualOffsetY}px`,
+        '--tabs-sidebar-group-drag-y': `${derived.groupDragVisualOffsetY}px`,
       } as SidebarStyle}
     >
       {groupIsPendingDrop ? null : (
@@ -112,12 +168,12 @@ export function TabsSidebarGroupTabRow({
           role="button"
           tabIndex={0}
           className="tabs-sidebar__tab"
-          data-active={groupIsActive ? 'true' : 'false'}
-          data-agent-claimed={groupIsAgentClaimed ? 'true' : undefined}
-          data-dragging={state.draggingTabId === groupTab.tabId ? 'true' : 'false'}
-          data-hovered={!state.isTabDragInProgress && groupIsVisuallyHovered ? 'true' : 'false'}
+          data-active={derived.isActive ? 'true' : 'false'}
+          data-agent-claimed={derived.isAgentClaimed ? 'true' : undefined}
+          data-dragging={derived.isDraggingTab ? 'true' : 'false'}
+          data-hovered={!derived.isTabDragInProgress && derived.isVisuallyHovered ? 'true' : 'false'}
           data-in-group="true"
-          data-switcher-highlighted={groupIsSwitcherHighlighted ? 'true' : undefined}
+          data-switcher-highlighted={derived.isSwitcherHighlighted ? 'true' : undefined}
           onMouseEnter={(event) => {
             actions.tabMouseEnter(event.currentTarget, groupTab, {
               items: splitPreviewItems,
@@ -141,8 +197,8 @@ export function TabsSidebarGroupTabRow({
         >
           {groupIsSplit ? (
             <TabsSidebarSplitSegments
-              activeCellId={visibleActiveState.activeCellId}
-              activeTabId={visibleActiveState.activeTabId}
+              activeCellId={derived.visibleActiveCellId}
+              activeTabId={derived.visibleActiveTabId}
               leaves={groupSlotLeaves}
               onCloseSplitTab={actions.closeTab}
               onCancelSplitTabTitleEdit={actions.cancelEditingTabTitle}
@@ -164,7 +220,7 @@ export function TabsSidebarGroupTabRow({
                 })
               }}
               tabById={state.tabById}
-              editingTabTitle={state.editingTabTitle}
+              editingTabTitle={derived.splitEditingTabTitle}
             />
           ) : (
             <>
@@ -178,11 +234,11 @@ export function TabsSidebarGroupTabRow({
                 <SidebarTerminalCommandIndicator tabId={groupTab.tabId} />
               </span>
               <span className="tabs-sidebar__title-cluster">
-                {editingTitleValue !== null ? (
+                {derived.editingTitleValue !== null ? (
                   <TabTitleInlineEditor
                     ariaLabel="Tab name"
                     className="tabs-sidebar__title tabs-sidebar__title-input"
-                    value={editingTitleValue}
+                    value={derived.editingTitleValue}
                     onCancel={() => actions.cancelEditingTabTitle(groupTab.tabId)}
                     onChange={(value) => actions.changeEditingTabTitle(groupTab.tabId, value)}
                     onCommit={(value) => actions.commitEditingTabTitle(groupTab.tabId, value)}
@@ -207,10 +263,7 @@ export function TabsSidebarGroupTabRow({
                   event.stopPropagation()
                 }}
                 onClick={(event) => {
-                  actions.closeTab(
-                    resolveSidebarCloseTabId(groupSlotLeaves, state.activeCellId, state.activeTabId, groupTab.tabId),
-                    event,
-                  )
+                  actions.closeTab(derived.closeTabId, event)
                 }}
                 aria-label="Close tab"
               >
@@ -223,3 +276,28 @@ export function TabsSidebarGroupTabRow({
     </li>
   )
 }
+
+function areGroupTabRowPropsEqual(
+  previous: TabsSidebarGroupTabRowProps,
+  next: TabsSidebarGroupTabRowProps,
+): boolean {
+  return (
+    previous.actions === next.actions &&
+    previous.dragHandlers === next.dragHandlers &&
+    previous.refs === next.refs &&
+    previous.item.renderKey === next.item.renderKey &&
+    previous.item.entry === next.item.entry &&
+    previous.item.group === next.item.group &&
+    previous.item.groupTabIndex === next.item.groupTabIndex &&
+    previous.item.isPendingDrop === next.item.isPendingDrop &&
+    sidebarRowDerivedStateEqual(
+      deriveGroupTabRowState(previous.item, previous.state),
+      deriveGroupTabRowState(next.item, next.state),
+    )
+  )
+}
+
+export const TabsSidebarGroupTabRow = memo(
+  TabsSidebarGroupTabRowComponent,
+  areGroupTabRowPropsEqual,
+)

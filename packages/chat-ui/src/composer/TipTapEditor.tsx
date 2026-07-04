@@ -48,7 +48,7 @@ const READ_ONLY_MAX_HEIGHT_PX = 60
 // that reveals nothing, so only treat content as overflowing past this margin.
 const READ_ONLY_OVERFLOW_TOLERANCE_PX = 8
 
-function createDefaultExtensions(placeholder: string) {
+function createDefaultExtensions(placeholder: string): UseEditorOptions['extensions'] {
   return [
     StarterKit.configure({
       heading: false,
@@ -67,7 +67,7 @@ function createDefaultExtensions(placeholder: string) {
     Placeholder.configure({
       placeholder,
     }),
-  ]
+  ] as unknown as UseEditorOptions['extensions']
 }
 
 function getChatInputEditorStorage(editor: Editor): NonNullable<ChatInputEditorStorage['chatInput']> {

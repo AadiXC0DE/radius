@@ -266,7 +266,7 @@ test('TabManager maps cancelled file-open prompts back to FileSelectionCanceled'
 test('TabManager confirms page beforeinstallprompt install prompts', async () => {
   const { pwaRequests } = installFakeWebContentsNamespace()
   const manager = new TabManager({ defaultUrl: 'about:blank' })
-  const source = manager.open('https://app.example/start') as FakeWebContents
+  const source = manager.open('https://app.example/start') as unknown as FakeWebContents
   source.pwaFindLaunchTarget = async () => ({
     appId: 'app-1',
     backgroundColor: '#f8fafd',

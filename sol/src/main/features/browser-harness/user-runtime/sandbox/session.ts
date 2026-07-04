@@ -16,6 +16,17 @@ export type BrowserRunSession = {
 
 const browserRunSessions = new Map<string, BrowserRunSession>()
 
+type BrowserRunTimerHandler = string | ((...args: unknown[]) => void)
+
+type BrowserRunSandboxTimers = {
+  setTimeout: (
+    handler: BrowserRunTimerHandler,
+    delay?: number,
+    ...args: unknown[]
+  ) => ReturnType<typeof setTimeout>
+  clearTimeout: (timeout?: ReturnType<typeof setTimeout>) => void
+}
+
 export function browserRunSessionKey(context: SolAgentHostBrowserHarnessContext | undefined): string {
   return getBrowserHarnessWorkspaceKey(context)
 }
@@ -49,16 +60,16 @@ export function getBrowserRunSession(context: SolAgentHostBrowserHarnessContext 
 }
 
 export function createBrowserRunTimers(maxDelayMs: number): {
-  sandboxTimers: Pick<typeof globalThis, 'setTimeout' | 'clearTimeout'>
+  sandboxTimers: BrowserRunSandboxTimers
   sleep: (delayMs?: number) => Promise<void>
   cleanup: () => void
 } {
-  const activeTimers = new Set<NodeJS.Timeout>()
+  const activeTimers = new Set<ReturnType<typeof setTimeout>>()
   const clampDelay = (delayMs: unknown): number => (
     Math.max(0, Math.min(Number(delayMs) || 0, maxDelayMs))
   )
 
-  const safeSetTimeout: typeof globalThis.setTimeout = (handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+  const safeSetTimeout: BrowserRunSandboxTimers['setTimeout'] = (handler, delay, ...args) => {
     const timeout = setTimeout(() => {
       activeTimers.delete(timeout)
       if (typeof handler === 'function') {
@@ -66,13 +77,13 @@ export function createBrowserRunTimers(maxDelayMs: number): {
       }
     }, clampDelay(delay))
     activeTimers.add(timeout)
-    return timeout as ReturnType<typeof globalThis.setTimeout>
+    return timeout
   }
 
-  const safeClearTimeout: typeof globalThis.clearTimeout = ((timeout?: ReturnType<typeof setTimeout>) => {
+  const safeClearTimeout: BrowserRunSandboxTimers['clearTimeout'] = (timeout) => {
     if (timeout) activeTimers.delete(timeout)
     clearTimeout(timeout)
-  }) as typeof globalThis.clearTimeout
+  }
 
   return {
     sandboxTimers: {
@@ -80,7 +91,7 @@ export function createBrowserRunTimers(maxDelayMs: number): {
       clearTimeout: safeClearTimeout,
     },
     sleep: (delayMs = 0) => new Promise((resolve) => {
-      safeSetTimeout(resolve, clampDelay(delayMs))
+      safeSetTimeout(() => resolve(), clampDelay(delayMs))
     }),
     cleanup: () => {
       for (const timeout of activeTimers) {

@@ -12,7 +12,7 @@ import {
   subscribeFaviconCache,
 } from '../../src/renderer/shared/lib/favicon-cache.ts'
 
-const globalWithWindow = globalThis as typeof globalThis & {
+const globalWithWindow = globalThis as {
   btoa: (value: string) => string
   window?: unknown
 }

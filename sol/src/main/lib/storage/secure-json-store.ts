@@ -145,7 +145,7 @@ export class SecureJsonStore<T> {
     if (await this.encryptionAvailable()) {
       try {
         const encrypted = await withSecureJsonStoreTimeout(
-          this.runtime.safeStorage.encryptStringAsync(plaintext),
+          this.runtime.safeStorage.encryptStringAsync(plaintext) as Promise<Buffer>,
           {
             fileName: this.options.fileName,
             operation: 'encrypt',
@@ -196,7 +196,7 @@ export class SecureJsonStore<T> {
     }
 
     const decrypted = await withSecureJsonStoreTimeout(
-      this.runtime.safeStorage.decryptStringAsync(buffer),
+      this.runtime.safeStorage.decryptStringAsync(buffer) as Promise<{ result: string }>,
       {
         fileName: this.options.fileName,
         operation: 'decrypt',

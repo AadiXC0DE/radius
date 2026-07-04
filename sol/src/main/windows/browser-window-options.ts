@@ -281,7 +281,7 @@ export function buildBrowserWindowOptions(
       allowChromeHistory: true,
       allowChromeSettings: true,
       allowChromeWebUI: true,
-      webPreferences: 'enableBlinkFeatures=WebBluetooth',
+      webPreferences: 'enableBlinkFeatures=WebBluetooth,AIPromptAPI,plugins=yes',
       maxTabs: resolvedBrowserTabSessionWindow.tabs.length,
       ...(partition ? { partition } : {}),
     }

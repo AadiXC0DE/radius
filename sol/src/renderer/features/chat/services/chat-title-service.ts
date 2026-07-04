@@ -22,6 +22,145 @@ export type MaybeGenerateConversationTitleOptions = {
   onTitle: (title: string) => void
 }
 
+type PromptApiAvailability = 'unavailable' | 'downloadable' | 'downloading' | 'available'
+
+type PromptApiLanguageModelMessage = {
+  role: 'system' | 'user' | 'assistant'
+  content: string
+}
+
+type PromptApiLanguageModelCreateOptions = {
+  initialPrompts?: PromptApiLanguageModelMessage[]
+  signal?: AbortSignal
+}
+
+type PromptApiLanguageModelPromptOptions = {
+  signal?: AbortSignal
+}
+
+type PromptApiLanguageModelContent = {
+  type?: string
+  value?: unknown
+}
+
+type PromptApiLanguageModelSession = {
+  prompt: (
+    input: string | PromptApiLanguageModelMessage[],
+    options?: PromptApiLanguageModelPromptOptions,
+  ) => Promise<string | PromptApiLanguageModelContent[]>
+  destroy?: () => void
+}
+
+type PromptApiLanguageModelConstructor = {
+  availability: (options?: Record<string, unknown>) => Promise<PromptApiAvailability>
+  create: (options?: PromptApiLanguageModelCreateOptions) => Promise<PromptApiLanguageModelSession>
+}
+
+const DEFAULT_TITLE_MAX_LENGTH = 50
+const PROMPT_API_TITLE_TIMEOUT_MS = 12_000
+const PROMPT_API_MESSAGE_MAX_LENGTH = 500
+const CHROMIUM_ECHO_AI_PREFIX = 'On-device model is not available in Chromium, this API is just echoing back the input:'
+const PROMPT_API_DEBUG_ECHO_MARKERS = [
+  'cpu backend',
+  'gpu backend',
+  'fastest inference',
+  'highest quality',
+  'topk:',
+  'temp:',
+  'system:',
+  'user:',
+  'model:',
+  'user message:',
+]
+const CHAT_TITLE_SYSTEM_PROMPT =
+  'Generate a concise chat title from the user message. Return only the title, no quotes, no markdown, no explanation.'
+
+function getPromptApiLanguageModel(): PromptApiLanguageModelConstructor | null {
+  const browserWindow =
+    typeof window !== 'undefined' ? (window as Window & { LanguageModel?: unknown }) : undefined
+  const candidate =
+    (globalThis as { LanguageModel?: unknown }).LanguageModel ??
+    browserWindow?.LanguageModel
+  if (!candidate || typeof candidate !== 'object') return null
+
+  const languageModel = candidate as Partial<PromptApiLanguageModelConstructor>
+  if (typeof languageModel.availability !== 'function' || typeof languageModel.create !== 'function') {
+    return null
+  }
+  return languageModel as PromptApiLanguageModelConstructor
+}
+
+function extractPromptApiText(result: string | PromptApiLanguageModelContent[]): string | null {
+  if (typeof result === 'string') return result
+  const text = result
+    .map((item) => (item.type === 'text' && typeof item.value === 'string' ? item.value : ''))
+    .join(' ')
+    .trim()
+  return text || null
+}
+
+function cleanPromptApiTitle(raw: string, maxLength: number): string | null {
+  if (raw.includes(CHROMIUM_ECHO_AI_PREFIX)) return null
+  const lowerRaw = raw.toLowerCase()
+  if (lowerRaw.includes(CHAT_TITLE_SYSTEM_PROMPT.toLowerCase())) return null
+  if (PROMPT_API_DEBUG_ECHO_MARKERS.some((marker) => lowerRaw.includes(marker))) return null
+
+  const firstLine = raw.split(/\r?\n/).find((line) => line.trim()) ?? ''
+  const title = firstLine
+    .trim()
+    .replace(/^#+\s*/, '')
+    .replace(/^title\s*[:-]\s*/i, '')
+    .replace(/^["'`]+|["'`.]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!title) return null
+  return title.length > maxLength ? title.slice(0, maxLength).trim() : title
+}
+
+async function generatePromptApiTitle(options: GenerateTitleOptions): Promise<GenerateTitleResult> {
+  const languageModel = getPromptApiLanguageModel()
+  if (!languageModel) return { title: null }
+
+  const userMessage = options.userMessage.trim()
+  if (!userMessage) return { title: null, error: 'Missing user message' }
+
+  let session: PromptApiLanguageModelSession | null = null
+  let timeoutId: ReturnType<typeof setTimeout> | null = null
+  try {
+    const availability = await languageModel.availability()
+    if (availability === 'unavailable') return { title: null }
+
+    const abortController = typeof AbortController === 'function' ? new AbortController() : null
+    timeoutId = setTimeout(() => abortController?.abort(), PROMPT_API_TITLE_TIMEOUT_MS)
+    const truncatedMessage =
+      userMessage.length > PROMPT_API_MESSAGE_MAX_LENGTH
+        ? `${userMessage.slice(0, PROMPT_API_MESSAGE_MAX_LENGTH)}...`
+        : userMessage
+
+    session = await languageModel.create({
+      initialPrompts: [{ role: 'system', content: CHAT_TITLE_SYSTEM_PROMPT }],
+      ...(abortController ? { signal: abortController.signal } : {}),
+    })
+    const rawResult = await session.prompt(
+      [
+        {
+          role: 'user',
+          content: `User message:\n${truncatedMessage}\n\nTitle:`,
+        },
+      ],
+      abortController ? { signal: abortController.signal } : undefined,
+    )
+    const rawTitle = extractPromptApiText(rawResult)
+    const title = rawTitle ? cleanPromptApiTitle(rawTitle, options.maxLength ?? DEFAULT_TITLE_MAX_LENGTH) : null
+    return { title }
+  } catch (error) {
+    return { title: null, error: error instanceof Error ? error.message : String(error) }
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId)
+    session?.destroy?.()
+  }
+}
+
 class BrowserShellChatTitleService {
   private listeners = new Set<ChatTitleUpdateListener>()
   private generatedTitles = new Map<string, string>()
@@ -53,6 +192,13 @@ class BrowserShellChatTitleService {
 
     this.pendingGenerations.add(sessionId)
     try {
+      const promptApiResult = await generatePromptApiTitle(options)
+      if (promptApiResult.title) {
+        this.generatedTitles.set(sessionId, promptApiResult.title)
+        this.notify(sessionId, promptApiResult.title)
+        return promptApiResult
+      }
+
       const result = await window.browserShell.generateChatTitle({
         userMessage: options.userMessage,
         maxLength: options.maxLength,

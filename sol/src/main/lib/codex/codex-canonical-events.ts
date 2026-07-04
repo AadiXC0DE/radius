@@ -21,9 +21,11 @@ type CodexItem = {
   aggregated_output?: string
   exit_code?: number
   query?: string
+  items?: Array<{ text: string; completed: boolean }>
 }
 
 type CodexNotification = CodexJsonRpcMessage & {
+  __adapter?: typeof CODEX_BRIDGE_EVENT_SOURCE
   inspector_run_id?: string
 }
 
@@ -571,11 +573,12 @@ export class CodexCanonicalEventNormalizer {
   }
 
   turnErrorFromMessage(message: string, raw: unknown): RuntimeAgentCanonicalEventInput {
-    return this.turnError({
+    const notification: CodexNotification = {
       __adapter: CODEX_BRIDGE_EVENT_SOURCE,
       inspector_run_id: this.runId,
       error: { message },
-    }, message, raw)
+    }
+    return this.turnError(notification, message, raw)
   }
 
   private normalizeItemEvent(
@@ -797,7 +800,7 @@ export class CodexCanonicalEventNormalizer {
     item: CodexItem,
     raw: CodexNotification,
   ): RuntimeAgentCanonicalEventInput[] {
-    const todoItems = (item as unknown as { items?: Array<{ text: string; completed: boolean }> }).items ?? []
+    const todoItems = item.items ?? []
     if (todoItems.length === 0) return []
     const todos = todoItems.map((todo, index) => ({
       id: `codex-todo-${index}`,

@@ -8,6 +8,7 @@ import {
   dropStaleMeasurements,
   findRowIndexAt,
   findVisibleRange,
+  type VirtualListMeasurementSnapshot,
 } from '../../src/renderer/features/project-git/diff/components/project-git-virtual-list'
 import {
   DIFF_ROW_BODY_CHROME_HEIGHT,
@@ -68,21 +69,21 @@ test('visible range stays small for a huge diff', () => {
 })
 
 test('an estimate change drops the stale measurement so space opens immediately', () => {
-  const previousEstimates = new Map<string, number>()
+  const previousMeasurements = new Map<string, VirtualListMeasurementSnapshot>()
   const measured = new Map<string, number>()
 
   // First render: placeholder estimates, row "a" gets measured.
   assert.equal(dropStaleMeasurements([
     { key: 'a', estimatedHeight: 124 },
     { key: 'b', estimatedHeight: 124 },
-  ], previousEstimates, measured), false)
+  ], previousMeasurements, measured), false)
   measured.set('a', 126)
 
   // Same estimates re-render: the measurement stays authoritative.
   assert.equal(dropStaleMeasurements([
     { key: 'a', estimatedHeight: 124 },
     { key: 'b', estimatedHeight: 124 },
-  ], previousEstimates, measured), false)
+  ], previousMeasurements, measured), false)
   assert.equal(measured.get('a'), 126)
 
   // Row "a" transitions (placeholder -> loading skeleton): its content is
@@ -90,24 +91,41 @@ test('an estimate change drops the stale measurement so space opens immediately'
   assert.equal(dropStaleMeasurements([
     { key: 'a', estimatedHeight: 420 },
     { key: 'b', estimatedHeight: 124 },
-  ], previousEstimates, measured), true)
+  ], previousMeasurements, measured), true)
   assert.equal(measured.has('a'), false)
 
   // An estimate change with no measurement on record reports nothing dropped.
   assert.equal(dropStaleMeasurements([
     { key: 'a', estimatedHeight: 900 },
     { key: 'b', estimatedHeight: 124 },
-  ], previousEstimates, measured), false)
+  ], previousMeasurements, measured), false)
+})
+
+test('a measurement identity change drops stale measurements even when the estimate is unchanged', () => {
+  const previousMeasurements = new Map<string, VirtualListMeasurementSnapshot>()
+  const measured = new Map<string, number>()
+
+  assert.equal(dropStaleMeasurements([
+    { key: 'a', estimatedHeight: 258, measurementIdentity: 'pending' },
+    { key: 'b', estimatedHeight: 124, measurementIdentity: 'pending' },
+  ], previousMeasurements, measured), false)
+  measured.set('a', 40)
+
+  assert.equal(dropStaleMeasurements([
+    { key: 'a', estimatedHeight: 258, measurementIdentity: 'ready:body-cache-key' },
+    { key: 'b', estimatedHeight: 124, measurementIdentity: 'pending' },
+  ], previousMeasurements, measured), true)
+  assert.equal(measured.has('a'), false)
 })
 
 test('dropStaleMeasurements prunes estimates and measurements for removed rows', () => {
-  const previousEstimates = new Map<string, number>()
+  const previousMeasurements = new Map<string, VirtualListMeasurementSnapshot>()
   const measured = new Map<string, number>()
 
-  dropStaleMeasurements([{ key: 'a', estimatedHeight: 124 }], previousEstimates, measured)
+  dropStaleMeasurements([{ key: 'a', estimatedHeight: 124 }], previousMeasurements, measured)
   measured.set('a', 126)
-  dropStaleMeasurements([{ key: 'b', estimatedHeight: 124 }], previousEstimates, measured)
-  assert.deepEqual(Array.from(previousEstimates.keys()), ['b'])
+  dropStaleMeasurements([{ key: 'b', estimatedHeight: 124 }], previousMeasurements, measured)
+  assert.deepEqual(Array.from(previousMeasurements.keys()), ['b'])
   assert.equal(measured.has('a'), false, 'measurements for removed rows are pruned too')
 
   // A removed row's estimate history is gone: when it comes back with a
@@ -116,7 +134,7 @@ test('dropStaleMeasurements prunes estimates and measurements for removed rows',
   assert.equal(dropStaleMeasurements([
     { key: 'a', estimatedHeight: 900 },
     { key: 'b', estimatedHeight: 124 },
-  ], previousEstimates, measured), false)
+  ], previousMeasurements, measured), false)
   assert.equal(measured.get('a'), 126)
 })
 

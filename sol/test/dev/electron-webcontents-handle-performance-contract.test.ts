@@ -38,7 +38,7 @@ test('Electron renderer webContents.getAll reuses existing handles without nativ
 
   assert.match(
     source,
-    /if \(existing && !existing\.isDestroyed\) \{\s*handles\.push\(existing\)\s*continue\s*\}/,
+    /if \(existing && !existing\.isDestroyed\) \{\s*handles\.push\(existing\);?\s*continue;?\s*\}/,
     'getAll() should not run fromId()._hydrateFromBinding() for every existing tab',
   )
   assert.doesNotMatch(
@@ -48,23 +48,31 @@ test('Electron renderer webContents.getAll reuses existing handles without nativ
   )
 })
 
-test('Electron renderer restore seeds tab handles from session snapshots', async () => {
+test('Electron renderer restore uses the native bulk restore path', async () => {
   const source = await readFile(webContentsSourcePath, 'utf8')
+  const restoreStart = source.indexOf('  restoreWindowSession(\n    session: WebContentsRestoreWindowSession,')
+  const restoreEnd = source.indexOf('\n  /**\n   * Subscribe to browser-process changes', restoreStart)
+  const restoreSource = source.slice(restoreStart, restoreEnd)
 
   assert.match(
     source,
-    /initialObservedState: observedStateFromRestoreTab\(tab, index, activeIndex\)/,
-    'restoreWindowSession() should seed restored handles from saved tab state',
+    /restoreWindowSession\(sessionJson: string, optionsJson: string\): WebContentsNativeRestoreWindowSessionResult/,
+    'the renderer binding contract should expose native bulk restore',
   )
   assert.match(
-    source,
-    /initialHydration: 'identity'/,
-    'restoreWindowSession() should only sync-refresh native identity during bulk restore',
+    restoreSource,
+    /getBinding\(\)\.restoreWindowSession\(/,
+    'restoreWindowSession() should create restored holders through the native bulk restore path',
   )
   assert.match(
-    source,
-    /options\.initialHydration === 'identity'[\s\S]*?this\._refreshBrowserIdentity\(\)[\s\S]*?options\.initialHydration !== 'none'/,
-    'the WebContents constructor should support identity-only and no-hydration modes',
+    restoreSource,
+    /webContents\.fromId\(wcId, \{[\s\S]*?adopt: true,[\s\S]*?hydrate: false,[\s\S]*?initialObservedState: observedStateFromRestoreTab\(restoreTab, index, activeIndex\),[\s\S]*?initialHydration: 'identity'[\s\S]*?\}\)/,
+    'restoreWindowSession() should adopt native-restored holders back into JS handles without eager hydration',
+  )
+  assert.doesNotMatch(
+    restoreSource,
+    /url: tab\.url/,
+    'restoreWindowSession() must not create every restored tab with its saved URL eagerly',
   )
 })
 
@@ -146,7 +154,7 @@ test('Electron content-view observed state uses cached native tab state', async 
   )
   assert.match(
     source,
-    /if \(contentViewTabStates\.has\(target as HTMLElement\)\) \{\s*return null;\s*\}/,
+    /const cachedTabs = contentViewTabStates\.get\(target as HTMLElement\);[\s\S]*?if \(cachedTabs\) \{[\s\S]*?return null;\s*\}/,
     'a native getTabs() seed miss should not turn into a permanent poll loop',
   )
 })
@@ -184,7 +192,7 @@ test('Electron browser tab change notifications do not post dangling WebContents
 test('Electron browser-process URL loader factory is not modeled as a navigation', async () => {
   const source = await readFile(browserContextSourcePath, 'utf8')
   const functionStart = source.indexOf(
-    'ElectronBrowserContext::GetURLLoaderFactory()',
+    'ElectronBrowserContext::CreateURLLoaderFactoryBuilder()',
   )
   const functionEnd = source.indexOf(
     'content::PushMessagingService*',

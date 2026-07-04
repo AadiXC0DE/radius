@@ -27,7 +27,8 @@ if (browserShellUserDataDir) {
 }
 
 const LOCAL_ELECTRON_DISABLED_BLINK_FEATURES = ['ExtendedShapeCache'] as const
-const SOL_ENABLED_CHROMIUM_FEATURES = ['ExperimentalOmniboxLabs'] as const
+const SOL_ENABLED_CHROMIUM_FEATURES = ['ExperimentalOmniboxLabs', 'AIPromptAPI'] as const
+const SOL_ENABLED_BLINK_FEATURES = ['AIPromptAPI'] as const
 
 function configureDevElectronSecurityWarningNoise(): void {
   if (app.isPackaged) return
@@ -64,6 +65,7 @@ function configureLocalElectronBlinkWorkarounds(): void {
 configureDevElectronSecurityWarningNoise()
 configureLocalElectronBlinkWorkarounds()
 appendUniqueCommaSeparatedSwitch('enable-features', SOL_ENABLED_CHROMIUM_FEATURES)
+appendUniqueCommaSeparatedSwitch('enable-blink-features', SOL_ENABLED_BLINK_FEATURES)
 if (process.env.SOL_DEBUG_INPUT_ROUTING === '1') {
   app.commandLine.appendSwitch('enable-logging', 'stderr')
   app.commandLine.appendSwitch('v', '1')
@@ -207,6 +209,7 @@ import {
 import {
   extractExternalFilePathsFromArgv,
   handleExternalFileOpen,
+  handleExternalFileOpenUrl,
   markExternalFileRoutingReady,
   openExternalFilePath,
 } from '@main/features/external-files/open-external-file'
@@ -3241,6 +3244,9 @@ app.on('open-url', (event, url) => {
   event.preventDefault()
   if (isWorkOSAuthCallbackUrl(url)) {
     openWorkOSAuthCallbackUrl(url)
+    return
+  }
+  if (handleExternalFileOpenUrl(url, { openUrlInProfile, resolveProfileId })) {
     return
   }
   handleDefaultBrowserOpenUrl(url, { openUrlInProfile, resolveProfileId })

@@ -216,28 +216,28 @@ test('browser-shell runtime selection preserves Claude Code model overrides', ()
 test('newtab model selection uses Claude runtime model ids instead of display labels', () => {
   // A stale pick from a disabled provider falls back to the catalog default.
   assert.equal(
-    newtabRuntimeModelId(PI_CODEX_DEFAULT_RUNTIME_MODEL_ID),
+    newtabRuntimeModelId(CLAUDE_CODE_PROVIDER_ID, PI_CODEX_DEFAULT_RUNTIME_MODEL_ID),
     CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
   )
   // A valid pick wins; a valid seed is used when nothing is picked.
   assert.equal(
-    newtabRuntimeModelId('claude-code/fable-5', 'claude-code/sonnet-5'),
+    newtabRuntimeModelId(CLAUDE_CODE_PROVIDER_ID, 'claude-code/fable-5', 'claude-code/sonnet-5'),
     'claude-code/fable-5',
   )
   assert.equal(
-    newtabRuntimeModelId(null, 'claude-code/sonnet-5'),
+    newtabRuntimeModelId(CLAUDE_CODE_PROVIDER_ID, undefined, 'claude-code/sonnet-5'),
     'claude-code/sonnet-5',
   )
   assert.equal(
-    defaultNewtabModelOption().runtimeModelId,
+    defaultNewtabModelOption(CLAUDE_CODE_PROVIDER_ID).runtimeModelId,
     CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
   )
   assert.ok(
-    newtabModelOptions()
+    newtabModelOptions(CLAUDE_CODE_PROVIDER_ID)
       .some((model) => model.runtimeModelId === CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID),
   )
   assert.ok(
-    newtabModelOptions()
+    newtabModelOptions(CLAUDE_CODE_PROVIDER_ID)
       .some((model) => model.runtimeModelId === 'claude-code/fable-5'),
   )
 })

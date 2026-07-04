@@ -1,7 +1,7 @@
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { shell } from 'electron'
 
 import type {
@@ -21,6 +21,10 @@ import {
   parseNumstatFiles,
   parsePorcelainStatusFiles,
 } from './status-parsing.ts'
+import {
+  openProjectGitFileWithDependencies,
+  type OpenProjectGitFileOptions,
+} from './open-project-git-file.ts'
 
 export {
   parseGitBranchNames,
@@ -37,34 +41,6 @@ const GIT_TIMEOUT_MS = 5000
 const FALLBACK_DEFAULT_BRANCH_NAMES = ['main', 'master', 'trunk'] as const
 const CHECKOUT_STASH_MESSAGE = 'Stashed Sol branch checkout changes'
 const NO_LOCAL_CHANGES_TO_SAVE = 'No local changes to save'
-
-const EXTERNAL_APP_CONFIG: Record<ProjectGitOpenFileExternalApp, { label: string, macAppName: string }> = {
-  finder: { label: 'Finder', macAppName: 'Finder' },
-  cursor: { label: 'Cursor', macAppName: 'Cursor' },
-  vscode: { label: 'VS Code', macAppName: 'Visual Studio Code' },
-  'vscode-insiders': { label: 'VS Code Insiders', macAppName: 'Visual Studio Code - Insiders' },
-  zed: { label: 'Zed', macAppName: 'Zed' },
-  windsurf: { label: 'Windsurf', macAppName: 'Windsurf' },
-  sublime: { label: 'Sublime Text', macAppName: 'Sublime Text' },
-  xcode: { label: 'Xcode', macAppName: 'Xcode' },
-  warp: { label: 'Warp', macAppName: 'Warp' },
-  terminal: { label: 'Terminal', macAppName: 'Terminal' },
-  iterm: { label: 'iTerm', macAppName: 'iTerm' },
-  ghostty: { label: 'Ghostty', macAppName: 'Ghostty' },
-  intellij: { label: 'IntelliJ IDEA', macAppName: 'IntelliJ IDEA' },
-  webstorm: { label: 'WebStorm', macAppName: 'WebStorm' },
-  pycharm: { label: 'PyCharm', macAppName: 'PyCharm' },
-  phpstorm: { label: 'PhpStorm', macAppName: 'PhpStorm' },
-  rubymine: { label: 'RubyMine', macAppName: 'RubyMine' },
-  goland: { label: 'GoLand', macAppName: 'GoLand' },
-  clion: { label: 'CLion', macAppName: 'CLion' },
-  rider: { label: 'Rider', macAppName: 'Rider' },
-  datagrip: { label: 'DataGrip', macAppName: 'DataGrip' },
-  appcode: { label: 'AppCode', macAppName: 'AppCode' },
-  fleet: { label: 'Fleet', macAppName: 'Fleet' },
-  rustrover: { label: 'RustRover', macAppName: 'RustRover' },
-  system: { label: 'Default Editor', macAppName: '' },
-}
 
 interface CheckoutProjectBranchOptions {
   stashUncommitted?: boolean
@@ -125,10 +101,6 @@ function isDirectory(path: string): boolean {
 
 function normalizeProjectPath(projectPath: string): string {
   return projectPath.trim()
-}
-
-function normalizeExternalApp(app: ProjectGitOpenFileExternalApp | undefined): ProjectGitOpenFileExternalApp {
-  return app && app in EXTERNAL_APP_CONFIG ? app : 'system'
 }
 
 function emptyStatus(projectPath: string, isGitRepository = false): ProjectGitStatusResponse {
@@ -243,48 +215,12 @@ export async function openProjectGitFile(
   rawProjectPath: string,
   rawFilePath: string,
   requestedApp?: ProjectGitOpenFileExternalApp,
+  options: Partial<OpenProjectGitFileOptions> = {},
 ): Promise<ProjectGitOpenFileResponse> {
-  const projectPath = normalizeProjectPath(rawProjectPath)
-  const filePath = rawFilePath.trim()
-  const app = normalizeExternalApp(requestedApp)
-
-  if (!projectPath || !isDirectory(projectPath)) {
-    return { success: false, projectPath, filePath, app, error: 'Project folder was not found.' }
-  }
-
-  if (!filePath) {
-    return { success: false, projectPath, filePath, app, error: 'File path is required.' }
-  }
-
-  const targetPath = isAbsolute(filePath) ? filePath : resolve(projectPath, filePath)
-
-  try {
-    if (process.platform === 'darwin' && app === 'finder') {
-      execFileSync('open', ['-R', targetPath], { stdio: 'ignore' })
-      return { success: true, projectPath, filePath, app }
-    }
-
-    if (process.platform === 'darwin' && app !== 'system') {
-      const config = EXTERNAL_APP_CONFIG[app]
-      execFileSync('open', ['-a', config.macAppName, targetPath], { stdio: 'ignore' })
-      return { success: true, projectPath, filePath, app }
-    }
-
-    const error = await shell.openPath(targetPath)
-    if (error) {
-      return { success: false, projectPath, filePath, app, error }
-    }
-
-    return { success: true, projectPath, filePath, app }
-  } catch (error) {
-    return {
-      success: false,
-      projectPath,
-      filePath,
-      app,
-      error: getErrorMessage(error),
-    }
-  }
+  return openProjectGitFileWithDependencies(rawProjectPath, rawFilePath, requestedApp, {
+    ...options,
+    openPath: options.openPath ?? ((targetPath: string) => shell.openPath(targetPath)),
+  })
 }
 
 export async function getProjectGitBranchDiff(

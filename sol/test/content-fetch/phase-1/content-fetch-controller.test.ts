@@ -8,7 +8,7 @@ import {
   setRendererTransport,
 } from '../../../src/main/lib/content-fetch/content-fetch-controller.ts'
 import type { ExtractRequest, ExtractResponse } from '../../../src/shared/content-fetch/tab-attachment-contracts.ts'
-import type { BrowserTabAttachmentDescriptor } from '../../../../../packages/contracts/src/index.ts'
+import type { BrowserTabAttachmentDescriptor } from '@inspector/contracts'
 
 test('pickExtractor returns the generic extractor when nothing else matches', () => {
   const extractor = pickExtractor('https://example.com/post/1')

@@ -36,11 +36,11 @@ test('autofill facade normalizes browser-owned popup state without generated pas
   } as unknown as WebContents
 
   const { autofill } = createAutofillFacades({ wc })
-  const state = autofill.state() as {
+  const state = (autofill.state as () => {
     visible: boolean
     anchor: { x: number; y: number; width: number; height: number } | null
     suggestions: Array<{ id: string; kind: string; label: string | null; sublabel: string | null }>
-  }
+  })()
 
   assert.equal(state.visible, true)
   assert.deepEqual(state.anchor, { x: 12, y: 34, width: 180, height: 22 })

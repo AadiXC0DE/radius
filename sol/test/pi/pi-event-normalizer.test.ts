@@ -949,7 +949,7 @@ test('Pi compaction start/end pair shares a callId and reports summarized tokens
   assert.equal(endEvent.subtype, 'completed')
   assert.equal(endEvent.callId, startEvent.callId)
   assert.equal(endEvent.toolLabel, 'Compacted context')
-  const success = endEvent.result?.success as { markdown?: string } | undefined
+  const success = (endEvent.result as { success?: { markdown?: string } } | undefined)?.success
   assert.equal(success?.markdown, 'Summarized ~248K tokens of earlier conversation to free up context.')
 })
 
@@ -979,7 +979,10 @@ test('Pi compaction failure renders a cancelled row with the error message', () 
   if (event?.type !== 'tool_call') assert.fail('expected tool_call event')
   assert.equal(event.subtype, 'cancelled')
   assert.equal(event.toolLabel, 'Context compaction failed')
-  assert.equal(event.result?.error, 'Context overflow recovery failed after one compact-and-retry attempt.')
+  assert.equal(
+    (event.result as { error?: string } | undefined)?.error,
+    'Context overflow recovery failed after one compact-and-retry attempt.',
+  )
 })
 
 test('Pi sequential compactions get distinct callIds', () => {

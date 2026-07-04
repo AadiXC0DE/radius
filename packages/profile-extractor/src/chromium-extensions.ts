@@ -7,9 +7,14 @@ export type ChromiumExtensionInstallation = {
   id: string
   name?: string
   version?: string
+  manifestVersion: 2 | 3
   versionDirectory: string
   path: string
 }
+
+export type ChromiumExtensionImportCompatibility =
+  | { supported: true }
+  | { supported: false; reason: string }
 
 type ChromiumExtensionPreferences = {
   extensions?: {
@@ -68,16 +73,59 @@ function extensionManifest(path: string): Record<string, unknown> | null {
   return typeof manifest.manifest_version === 'number' ? manifest : null
 }
 
+function manifestHasOwnKey(manifest: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(manifest, key)
+}
+
+export function chromiumExtensionImportCompatibility(
+  manifest: Record<string, unknown>,
+): ChromiumExtensionImportCompatibility {
+  const manifestVersion = manifest.manifest_version
+  if (manifestVersion !== 2 && manifestVersion !== 3) {
+    return {
+      supported: false,
+      reason: typeof manifestVersion === 'number'
+        ? `Manifest version ${manifestVersion} is not supported.`
+        : 'Manifest version is missing or invalid.',
+    }
+  }
+
+  if (manifestHasOwnKey(manifest, 'app')) {
+    return {
+      supported: false,
+      reason: 'Chrome Apps are not supported by Sol extension import.',
+    }
+  }
+
+  if (manifestHasOwnKey(manifest, 'theme')) {
+    return {
+      supported: false,
+      reason: 'Chrome themes are not supported by Sol extension import.',
+    }
+  }
+
+  if (manifestHasOwnKey(manifest, 'export')) {
+    return {
+      supported: false,
+      reason: 'Chrome shared modules are not supported by Sol extension import.',
+    }
+  }
+
+  return { supported: true }
+}
+
 function latestVersionDirectory(extensionRoot: string): ChromiumExtensionInstallation | null {
   const versions = readdirSync(extensionRoot)
     .map((versionDirectory) => {
       const path = join(extensionRoot, versionDirectory)
       const manifest = isDirectory(path) ? extensionManifest(path) : null
       if (!manifest) return null
+      const compatibility = chromiumExtensionImportCompatibility(manifest)
       return {
         versionDirectory,
         path,
         manifest,
+        compatibility,
         mtimeMs: statSync(path).mtimeMs,
       }
     })
@@ -91,10 +139,12 @@ function latestVersionDirectory(extensionRoot: string): ChromiumExtensionInstall
 
   const latest = versions.at(-1)
   if (!latest) return null
+  if (!latest.compatibility.supported) return null
   return {
     id: '',
     name: typeof latest.manifest.name === 'string' ? latest.manifest.name : undefined,
     version: typeof latest.manifest.version === 'string' ? latest.manifest.version : undefined,
+    manifestVersion: latest.manifest.manifest_version as 2 | 3,
     versionDirectory: latest.versionDirectory,
     path: resolve(latest.path),
   }

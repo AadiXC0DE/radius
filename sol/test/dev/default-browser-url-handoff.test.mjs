@@ -25,6 +25,11 @@ test('default-browser URL handoff opens incoming http URLs as Sol tabs', () => {
   )
   assert.match(
     mainSource,
+    /handleExternalFileOpenUrl\(url,\s*\{ openUrlInProfile,\s*resolveProfileId \}\)/,
+    'macOS file URL handoffs should route through the external-file handler before default-browser URLs',
+  )
+  assert.match(
+    mainSource,
     /extractDefaultBrowserUrlsFromArgv\(process\.argv\)/,
     'startup default-browser URLs should be read from argv',
   )

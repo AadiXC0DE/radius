@@ -371,7 +371,9 @@ export function applyRuntimeProviderModelsFromSettingsPreferences(
   }
   debugHarnessSelection('renderer:runtime-catalog-applied', {
     providerCount: Object.keys(agentHarnessRuntimeCatalogs).length,
-    providers: Object.values(agentHarnessRuntimeCatalogs).map((catalog) => ({
+    providers: Object.values(agentHarnessRuntimeCatalogs).filter((catalog): catalog is NonNullable<typeof catalog> =>
+      catalog !== undefined
+    ).map((catalog) => ({
       provider: catalog.provider,
       harnessId: catalog.harnessId,
       defaultModel: catalog.defaultModel,

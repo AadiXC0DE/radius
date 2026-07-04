@@ -1,11 +1,11 @@
-import { existsSync } from 'node:fs'
-import { extname } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { statSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { app } from 'electron'
+import type { app as ElectronApp } from 'electron'
 
-const OPENABLE_FILE_EXTENSIONS = new Set(['.pdf'])
 const MAX_PENDING_EXTERNAL_FILE_PATHS = 32
+const requireElectron = createRequire(import.meta.url)
 
 type ExternalFileOpenHandlers = {
   openUrlInProfile: (profileId: string, url: string) => void
@@ -19,13 +19,16 @@ function recordExternalFileDebugEvent(event: string, detail: Record<string, unkn
   console.info('[browser-shell:external-file]', event, detail)
 }
 
+function isElectronAppReady(): boolean {
+  const electron = requireElectron('electron') as { app?: typeof ElectronApp }
+  return electron.app?.isReady() === true
+}
+
 export function isOpenableExternalFilePath(filePath: string): boolean {
   const trimmed = filePath.trim()
   if (!trimmed || trimmed.startsWith('-')) return false
-  const ext = extname(trimmed).toLowerCase()
-  if (!OPENABLE_FILE_EXTENSIONS.has(ext)) return false
   try {
-    return existsSync(trimmed)
+    return statSync(trimmed).isFile()
   } catch {
     return false
   }
@@ -34,6 +37,16 @@ export function isOpenableExternalFilePath(filePath: string): boolean {
 export function externalFilePathToTabUrl(filePath: string): string | null {
   if (!isOpenableExternalFilePath(filePath)) return null
   return pathToFileURL(filePath).href
+}
+
+export function externalFileUrlToPath(fileUrl: string): string | null {
+  try {
+    const url = new URL(fileUrl)
+    if (url.protocol !== 'file:') return null
+    return fileURLToPath(url)
+  } catch {
+    return null
+  }
 }
 
 function queueExternalFilePath(filePath: string): void {
@@ -56,7 +69,7 @@ export function openExternalFilePath(
     return
   }
 
-  if (!app.isReady() || !externalFileRoutingReady) {
+  if (!isElectronAppReady() || !externalFileRoutingReady) {
     queueExternalFilePath(filePath)
     return
   }
@@ -66,12 +79,33 @@ export function openExternalFilePath(
   handlers.openUrlInProfile(profileId, url)
 }
 
+export function openExternalFileUrl(
+  fileUrl: string,
+  handlers: ExternalFileOpenHandlers,
+): boolean {
+  const filePath = externalFileUrlToPath(fileUrl)
+  if (!filePath) return false
+  openExternalFilePath(filePath, handlers)
+  return true
+}
+
 export function handleExternalFileOpen(
   filePath: string,
   handlers: ExternalFileOpenHandlers,
 ): void {
   recordExternalFileDebugEvent('open-file', { filePath })
   openExternalFilePath(filePath, handlers)
+}
+
+export function handleExternalFileOpenUrl(
+  fileUrl: string,
+  handlers: ExternalFileOpenHandlers,
+): boolean {
+  const filePath = externalFileUrlToPath(fileUrl)
+  if (!filePath) return false
+  recordExternalFileDebugEvent('open-url', { fileUrl })
+  openExternalFilePath(filePath, handlers)
+  return true
 }
 
 function flushPendingExternalFilePaths(handlers: ExternalFileOpenHandlers): void {
@@ -92,5 +126,7 @@ export function markExternalFileRoutingReady(
 export function extractExternalFilePathsFromArgv(argv: readonly string[]): string[] {
   // macOS delivers cold-start file opens through `open-file`; argv would duplicate them.
   if (process.platform === 'darwin') return []
-  return argv.filter(isOpenableExternalFilePath)
+  return argv
+    .map((arg) => externalFileUrlToPath(arg) ?? arg)
+    .filter(isOpenableExternalFilePath)
 }

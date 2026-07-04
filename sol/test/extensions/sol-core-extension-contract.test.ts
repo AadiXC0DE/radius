@@ -174,6 +174,12 @@ function createFakeSolCoreWebContents(url: string, metadata?: unknown) {
   }
 }
 
+function solCoreBridgeWebContents(
+  wc: ReturnType<typeof createFakeSolCoreWebContents>['wc'],
+): SolCoreSurfaceHostBridgeWebContents {
+  return wc as unknown as SolCoreSurfaceHostBridgeWebContents
+}
+
 function installFakeBrowserShell(value: unknown): () => void {
   const previousWindow = (globalThis as typeof globalThis & { window?: unknown }).window
   Object.defineProperty(globalThis, 'window', {
@@ -636,7 +642,7 @@ test('Sol Core surface host API bridge refreshes internal-page info for an alrea
       query: { projectPath: '/repo/app' },
     }) ?? '',
   )
-  const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+  const cleanup = installSolCoreSurfaceHostApiBridge(solCoreBridgeWebContents(wc))
 
   assert.ok(getRefreshCount() >= 1)
   cleanup()
@@ -659,7 +665,7 @@ test('Sol Core surface host API bridge delegates generic lifecycle plumbing to E
     },
   }
 
-  const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+  const cleanup = installSolCoreSurfaceHostApiBridge(solCoreBridgeWebContents(wc))
   assert.equal(installs.length, 1)
   assert.equal(getRefreshCount(), 0)
 
@@ -697,6 +703,7 @@ test('Sol Core surface host API bridge delegates generic lifecycle plumbing to E
   }) ?? ''
   assert.equal(options.isContextCurrent(context, null), false)
 
+  wc.url = 'about:blank'
   const terminalPageContext = await options.resolveContext({
     webContents: wc,
     page: {
@@ -732,7 +739,7 @@ test('Sol Core surface platform API authorizes against the live URL when page in
     },
   }
 
-  const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+  const cleanup = installSolCoreSurfaceHostApiBridge(solCoreBridgeWebContents(wc))
   const options = installs[0] as {
     resolveContext(input: { webContents: unknown; page: Record<string, unknown> | null }): Promise<Record<string, unknown>> | Record<string, unknown>
     getCapabilities(context: Record<string, unknown>): { actions: string[] }
@@ -780,7 +787,7 @@ test('Sol Core surface host API bridge recognizes restored Diffs display aliases
         baseBranch: 'main',
       }),
     )
-    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+    const cleanup = installSolCoreSurfaceHostApiBridge(solCoreBridgeWebContents(wc))
 
     assert.ok(getRefreshCount() >= 1)
 
@@ -845,7 +852,7 @@ test('Sol Core surface host API bridge answers in-flight restore requests after 
         baseBranch: 'main',
       }),
     )
-    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+    const cleanup = installSolCoreSurfaceHostApiBridge(solCoreBridgeWebContents(wc))
 
     dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
       requestId: 'request-restore-race',
@@ -854,7 +861,9 @@ test('Sol Core surface host API bridge answers in-flight restore requests after 
     })
     assert.ok(resolveStatus)
     ;(wc as { url: string }).url = 'about:blank'
-    resolveStatus?.({ ok: true, request: { projectPath: '/repo/app' } })
+    const resolvePendingStatus = resolveStatus as ((value: unknown) => void) | null
+    assert.ok(resolvePendingStatus)
+    resolvePendingStatus({ ok: true, request: { projectPath: '/repo/app' } })
     await waitForMicrotasks()
 
     assert.deepEqual(posted.filter((message) => message.channel === SOL_CORE_API_RESPONSE_CHANNEL), [
@@ -904,7 +913,7 @@ test('Sol Core surface host API bridge handles raw IPC requests for the active s
         query: { projectPath: '/repo/app' },
       }) ?? '',
     )
-    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+    const cleanup = installSolCoreSurfaceHostApiBridge(solCoreBridgeWebContents(wc))
 
     dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
       requestId: 'request-1',
@@ -962,7 +971,7 @@ test('Sol Core surface host API bridge authorizes restore requests from host-own
       'about:blank',
       metadataWithSolCoreSurfaceInstance(undefined, surfaceUrl),
     )
-    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+    const cleanup = installSolCoreSurfaceHostApiBridge(solCoreBridgeWebContents(wc))
 
     dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
       requestId: 'request-host-owned-metadata-restore',
@@ -1014,7 +1023,7 @@ test('Sol Core surface host API bridge authorizes raw restore requests from page
   })
   try {
     const { wc, posted, dispatchRaw } = createFakeSolCoreWebContents('about:blank')
-    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+    const cleanup = installSolCoreSurfaceHostApiBridge(solCoreBridgeWebContents(wc))
 
     dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
       requestId: 'request-page-info-restore',
@@ -1076,7 +1085,7 @@ test('Sol Core surface host API bridge rejects privileged paths from chat', asyn
         query: { id: 'chat:abc' },
       }) ?? '',
     )
-    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+    const cleanup = installSolCoreSurfaceHostApiBridge(solCoreBridgeWebContents(wc))
 
     dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
       requestId: 'request-1',
@@ -1132,7 +1141,7 @@ test('Sol Core surface host API bridge forwards skill requests from chat', async
         query: { id: 'chat:abc' },
       }) ?? '',
     )
-    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+    const cleanup = installSolCoreSurfaceHostApiBridge(solCoreBridgeWebContents(wc))
 
     dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
       requestId: 'request-1',
@@ -1212,7 +1221,7 @@ test('Sol Core chat APIs use the host-bound conversation when the page URL is ba
     const { wc, posted, dispatchRaw } = createFakeSolCoreWebContents(
       buildSolCoreExtensionSurfaceUrl('chat') ?? '',
     )
-    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+    const cleanup = installSolCoreSurfaceHostApiBridge(solCoreBridgeWebContents(wc))
     setSolCoreSurfaceChatConversationScope(wc, 'chat:restored')
 
     dispatchRaw(SOL_CORE_API_REQUEST_CHANNEL, {
@@ -1282,19 +1291,22 @@ test('Sol Core surface host API bridge unsubscribes terminal events from raw IPC
         },
       }) ?? '',
     )
-    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+    const cleanup = installSolCoreSurfaceHostApiBridge(solCoreBridgeWebContents(wc))
 
     dispatchRaw(SOL_CORE_API_SUBSCRIBE_CHANNEL, {
       subscriptionId: 'subscription-1',
       path: 'terminal.onData',
       args: ['terminal-1'],
     })
-    terminalListener?.({ data: 'hello' })
+    const emitTerminalData = terminalListener as ((payload: unknown) => void) | null
+    assert.ok(emitTerminalData)
+    emitTerminalData({ data: 'hello' })
 
     dispatchRaw(SOL_CORE_API_UNSUBSCRIBE_CHANNEL, {
       subscriptionId: 'subscription-1',
     })
-    terminalListener?.({ data: 'after-unsubscribe' })
+    const emitAfterUnsubscribe = terminalListener as ((payload: unknown) => void) | null
+    emitAfterUnsubscribe?.({ data: 'after-unsubscribe' })
 
     assert.equal(unsubscribeCount, 1)
     assert.deepEqual(posted.filter((message) => message.channel === SOL_CORE_API_EVENT_CHANNEL), [
@@ -1346,7 +1358,7 @@ test('Sol Core surface host API bridge keeps page-authorized terminal subscripti
         query: { id: 'chat:abc' },
       }) ?? '',
     )
-    const cleanup = installSolCoreSurfaceHostApiBridge(wc as SolCoreSurfaceHostBridgeWebContents)
+    const cleanup = installSolCoreSurfaceHostApiBridge(solCoreBridgeWebContents(wc))
     const pageUrl = buildSolCoreExtensionSurfaceUrl('terminal', {
       query: {
         scopeId: 'scope-1',
@@ -1364,8 +1376,10 @@ test('Sol Core surface host API bridge keeps page-authorized terminal subscripti
       },
       { url: pageUrl },
     )
-    terminalListener?.({ data: 'hello' })
-    terminalListener?.({ data: 'still-live' })
+    const emitTerminalData = terminalListener as ((payload: unknown) => void) | null
+    assert.ok(emitTerminalData)
+    emitTerminalData({ data: 'hello' })
+    emitTerminalData({ data: 'still-live' })
 
     assert.equal(unsubscribeCount, 0)
     assert.deepEqual(posted.filter((message) => message.channel === SOL_CORE_API_EVENT_CHANNEL), [

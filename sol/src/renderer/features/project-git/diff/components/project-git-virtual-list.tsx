@@ -16,6 +16,13 @@ export type VirtualListRow = {
   key: string
   /** Height estimate used until the rendered row is measured. */
   estimatedHeight: number
+  /** Changes whenever same-height row content should be remeasured. */
+  measurementIdentity?: string
+}
+
+export type VirtualListMeasurementSnapshot = {
+  estimatedHeight: number
+  measurementIdentity: string
 }
 
 export type VirtualListHandle = {
@@ -72,32 +79,43 @@ export function findRowIndexAt(offsets: number[], top: number): number {
 }
 
 /**
- * A row whose estimate changed is re-rendering with different content
- * (placeholder → skeleton → loaded body), so its old measured height
- * describes content that no longer exists. Drop those measurements before
- * heights derive, so the fresh estimate positions the rows below in the same
- * render instead of painting the grown content underneath them until a
- * ResizeObserver round-trip lands. Also prunes both caches to the live row
- * set. Idempotent, so re-renders and StrictMode double-invokes converge.
+ * A row whose estimate or measurement identity changed is re-rendering with
+ * different content (placeholder → skeleton → loaded body), so its old
+ * measured height describes content that no longer exists. Drop those
+ * measurements before heights derive, so the fresh estimate positions the rows
+ * below in the same render instead of painting the grown content underneath
+ * them until a ResizeObserver round-trip lands. Also prunes both caches to the
+ * live row set. Idempotent, so re-renders and StrictMode double-invokes
+ * converge.
  * Returns whether anything was dropped.
  */
 export function dropStaleMeasurements(
   rows: VirtualListRow[],
-  previousEstimates: Map<string, number>,
+  previousMeasurements: Map<string, VirtualListMeasurementSnapshot>,
   measuredHeights: Map<string, number>,
 ): boolean {
   let dropped = false
   const liveKeys = new Set<string>()
   for (const row of rows) {
     liveKeys.add(row.key)
-    const previous = previousEstimates.get(row.key)
-    if (previous !== undefined && previous !== row.estimatedHeight) {
+    const measurementIdentity = row.measurementIdentity ?? ''
+    const previous = previousMeasurements.get(row.key)
+    if (
+      previous !== undefined
+      && (
+        previous.estimatedHeight !== row.estimatedHeight
+        || previous.measurementIdentity !== measurementIdentity
+      )
+    ) {
       dropped = measuredHeights.delete(row.key) || dropped
     }
-    previousEstimates.set(row.key, row.estimatedHeight)
+    previousMeasurements.set(row.key, {
+      estimatedHeight: row.estimatedHeight,
+      measurementIdentity,
+    })
   }
-  for (const key of Array.from(previousEstimates.keys())) {
-    if (!liveKeys.has(key)) previousEstimates.delete(key)
+  for (const key of Array.from(previousMeasurements.keys())) {
+    if (!liveKeys.has(key)) previousMeasurements.delete(key)
   }
   for (const key of Array.from(measuredHeights.keys())) {
     if (!liveKeys.has(key)) measuredHeights.delete(key)
@@ -144,8 +162,9 @@ export const VirtualList = React.forwardRef(function VirtualList(
   // Content transitions invalidate measurements during render, before heights
   // derive: the rows below an expanding row move down in this same render
   // instead of after an effect-driven second commit.
-  const previousEstimatesRef = React.useRef(new Map<string, number>())
-  dropStaleMeasurements(rows, previousEstimatesRef.current, measuredHeightsRef.current)
+  const previousMeasurementsRef = React.useRef<Map<string, VirtualListMeasurementSnapshot> | null>(null)
+  previousMeasurementsRef.current ??= new Map<string, VirtualListMeasurementSnapshot>()
+  dropStaleMeasurements(rows, previousMeasurementsRef.current, measuredHeightsRef.current)
 
   const heights = rows.map((row) =>
     measuredHeightsRef.current.get(row.key) ?? row.estimatedHeight,
