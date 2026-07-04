@@ -1,4 +1,3 @@
-import * as React from 'react';
 function getUsageColorClass(percentageRemaining) {
     if (percentageRemaining > 50)
         return 'bg-green-500 dark:bg-green-600';

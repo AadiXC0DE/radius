@@ -837,6 +837,7 @@ const WorkedActivityDisclosure = ({ workItems, isActive, defaultOpen, hasError, 
             };
         }
         setOpen(false);
+        return undefined;
     }, [hasError, isActive]);
     React.useEffect(() => {
         if (!isActive)
