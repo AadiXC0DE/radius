@@ -220,6 +220,7 @@ import type {
   BrowserShellSaveTextFileResponse,
   BrowserShellPickProjectDirectoryResponse,
   BrowserShellPickFilesResponse,
+  BrowserShellChatConversationCancelRequest,
   BrowserShellChatTurnCancelRequest,
   BrowserShellChatTurnContinueRequest,
   BrowserShellChatTurnContinueResponse,
@@ -1636,6 +1637,7 @@ declare global {
       chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => Promise<BrowserShellChatTurnHydrateResponse>
       getChatBlob: (request: BrowserShellChatBlobGetRequest) => Promise<BrowserShellChatBlobGetResponse>
       chatTurnCancel: (request: BrowserShellChatTurnCancelRequest) => void
+      chatConversationCancel: (request: BrowserShellChatConversationCancelRequest) => void
       chatTurnSteer: (request: BrowserShellChatTurnSteerRequest) => Promise<BrowserShellChatTurnSteerResponse>
       chatPrewarm: (request: BrowserShellChatPrewarmRequest) => Promise<BrowserShellChatPrewarmResponse>
       pickAgentProjectDirectory: () => Promise<BrowserShellPickProjectDirectoryResponse>

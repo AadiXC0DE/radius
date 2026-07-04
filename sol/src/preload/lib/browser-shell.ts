@@ -299,6 +299,7 @@ import {
   CHAT_PREWARM_CHANNEL,
   CHAT_BLOB_GET_CHANNEL,
   CHAT_TURN_CANCEL_CHANNEL,
+  CHAT_CONVERSATION_CANCEL_CHANNEL,
   CHAT_TURN_CONTINUE_CHANNEL,
   CHAT_TURN_HYDRATE_CHANNEL,
   CHAT_TURN_RESUME_CHANNEL,
@@ -320,6 +321,7 @@ import {
   type BrowserShellChatPrewarmRequest,
   type BrowserShellChatPrewarmResponse,
   type BrowserShellPickProjectDirectoryResponse,
+  type BrowserShellChatConversationCancelRequest,
   type BrowserShellChatTurnCancelRequest,
   type BrowserShellChatTurnContinueRequest,
   type BrowserShellChatTurnContinueResponse,
@@ -2139,6 +2141,9 @@ export const browserShell = {
   },
   chatTurnCancel: (request: BrowserShellChatTurnCancelRequest) => {
     ipcRenderer.send(CHAT_TURN_CANCEL_CHANNEL, request)
+  },
+  chatConversationCancel: (request: BrowserShellChatConversationCancelRequest) => {
+    ipcRenderer.send(CHAT_CONVERSATION_CANCEL_CHANNEL, request)
   },
   chatTurnSteer: (request: BrowserShellChatTurnSteerRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_STEER_CHANNEL, request) as Promise<BrowserShellChatTurnSteerResponse>

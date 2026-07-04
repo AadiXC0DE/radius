@@ -783,6 +783,30 @@ export class ChatTurnService {
       })
       return
     }
+    this.cancelActiveTurn(active)
+  }
+
+  /**
+   * Cancel every running turn in a conversation, regardless of who minted it.
+   * The composer's stop only knows the chat, and the live turn may be an
+   * agent-initiated one the renderer never started (or may have been replaced
+   * since the button was pressed) — user intent is "stop this conversation".
+   */
+  cancelConversation(conversationId: string): void {
+    if (typeof conversationId !== 'string' || !conversationId) return
+    const targets = [...this.activeByRequestId.values()].filter(
+      (active) => active.conversationId === conversationId,
+    )
+    logChatSendDebug('chat-turn-service:cancel-conversation-received', {
+      conversationId,
+      activeTurns: targets.length,
+    })
+    for (const active of targets) {
+      this.cancelActiveTurn(active)
+    }
+  }
+
+  private cancelActiveTurn(active: ActiveTurn): void {
     if (active.phase === 'canceling' || active.phase === 'ended') return
     const shouldEndWithoutRuntime = active.phase === 'starting' || active.phase === 'launching'
     active.phase = 'canceling'

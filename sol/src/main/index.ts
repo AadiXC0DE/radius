@@ -317,6 +317,7 @@ import {
   CHAT_PREWARM_CHANNEL,
   CHAT_BLOB_GET_CHANNEL,
   CHAT_TURN_CANCEL_CHANNEL,
+  CHAT_CONVERSATION_CANCEL_CHANNEL,
   CHAT_TURN_CONTINUE_CHANNEL,
   CHAT_TURN_HYDRATE_CHANNEL,
   CHAT_TURN_RESUME_CHANNEL,
@@ -325,6 +326,7 @@ import {
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
+  type BrowserShellChatConversationCancelRequest,
   type BrowserShellChatTurnSubscribeRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellPermissionReplyPayload,
@@ -4038,6 +4040,12 @@ app.whenReady().then(async () => {
       requestId: request.requestId ?? null,
     })
     chatTurnService.cancelTurn(request)
+  })
+  ipcMain.on(CHAT_CONVERSATION_CANCEL_CHANNEL, (_event, request: BrowserShellChatConversationCancelRequest) => {
+    recordChatSendDebugEvent('main-ipc:chat-conversation-cancel-received', {
+      conversationId: request?.conversationId ?? null,
+    })
+    chatTurnService.cancelConversation(request?.conversationId ?? '')
   })
   ipcMain.handle(
     CHAT_TURN_STEER_CHANNEL,

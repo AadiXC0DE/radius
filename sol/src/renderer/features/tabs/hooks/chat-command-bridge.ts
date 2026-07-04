@@ -1758,6 +1758,10 @@ export function installChatCommandBridge(
       const { scopeId, sessionId } = session.context.identity
       browserShellSolTurnStore.markActiveTurnStopped(scopeId, sessionId)
       BrowserShellStreamingSessionService.stop(scopeId, sessionId)
+      // The local stop only reaches the turn this host started; the live turn
+      // may be agent-initiated (background-task follow-up), so main cancels
+      // every running turn of the conversation.
+      window.browserShell.chatConversationCancel({ conversationId: session.identity.conversation.id })
       syncConversationFaviconStatus(session.identity.conversation.id, false)
       sendChatSnapshot(
         session.identity.conversation.id,

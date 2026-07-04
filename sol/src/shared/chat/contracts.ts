@@ -27,6 +27,7 @@ export const CHAT_TURN_RESUME_CHANNEL = 'browser-shell:chat.turn.resume'
 export const CHAT_TURN_HYDRATE_CHANNEL = 'browser-shell:chat.turn.hydrate'
 export const CHAT_BLOB_GET_CHANNEL = 'browser-shell:chat.blob.get'
 export const CHAT_TURN_CANCEL_CHANNEL = 'browser-shell:chat.turn.cancel'
+export const CHAT_CONVERSATION_CANCEL_CHANNEL = 'browser-shell:chat.conversation.cancel'
 export const CHAT_TURN_STEER_CHANNEL = 'browser-shell:chat.turn.steer'
 export const CHAT_TURN_SUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.subscribe'
 export const CHAT_TURN_UNSUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.unsubscribe'
@@ -315,6 +316,15 @@ export interface BrowserShellChatTurnContinueResponse {
 export interface BrowserShellChatTurnCancelRequest {
   turnId?: string
   requestId?: string
+}
+
+/**
+ * Stop everything running in a conversation. The composer's stop button only
+ * knows the chat, and the live turn may be agent-initiated (never started by
+ * the renderer) or replaced since the press — cancel by conversation, not turn.
+ */
+export interface BrowserShellChatConversationCancelRequest {
+  conversationId: string
 }
 
 export interface BrowserShellChatTurnSteerRequest {
