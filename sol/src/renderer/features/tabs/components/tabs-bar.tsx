@@ -20,6 +20,7 @@ import { SquarePen, X } from 'lucide-react'
 import ProfileSwitcherButton from '@renderer/features/profiles/components/profile-switcher-button'
 import { DownloadsTrigger } from '@renderer/features/downloads/components/DownloadsTrigger'
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
+import { TabGroupNameInlineEditor } from '@renderer/features/tabs/components/tab-group-name-inline-editor'
 import { TabTitleInlineEditor } from '@renderer/features/tabs/components/tab-title-inline-editor'
 import { TabAudioIndicator } from '@renderer/features/tabs/components/tab-audio-indicator'
 import { TabTerminalCommandIndicator } from '@renderer/features/tabs/components/tab-terminal-command-indicator'
@@ -4874,22 +4875,12 @@ export const TabsBar = memo(function TabsBar() {
           aria-label={item.group.collapsed ? 'Expand tab group' : 'Collapse tab group'}
         >
           {isEditing ? (
-            <input
+            <TabGroupNameInlineEditor
+              ariaLabel="Rename tab group"
               className="tab-group-run__input"
               defaultValue={item.group.name}
-              autoFocus
-              onClick={(event) => event.stopPropagation()}
-              onFocus={(event) => event.currentTarget.select()}
-              onBlur={(event) => handleGroupNameCommit(item.group, event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  handleGroupNameCommit(item.group, event.currentTarget.value)
-                } else if (event.key === 'Escape') {
-                  event.preventDefault()
-                  setEditingTabGroupId(null)
-                }
-              }}
+              onCancel={() => setEditingTabGroupId(null)}
+              onCommit={(value) => handleGroupNameCommit(item.group, value)}
             />
           ) : (
             <span className="tab-group-run__name">
