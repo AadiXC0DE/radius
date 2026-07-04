@@ -1038,6 +1038,7 @@ export type BrowserTabActionOptions = {
 
 export type BrowserTabSelectionOptions = {
   focus?: ActiveGuestFocusMode
+  forceFocus?: boolean
   focusedCellId?: string | null
 }
 
@@ -4797,8 +4798,17 @@ export function useContentViewRuntime(options: {
         activeTabIdRef.current === tabId &&
         (requestedFocusedCellId === null || tabSlotsRef.current.focusedCellId === requestedFocusedCellId)
       ) {
+        if (options.forceFocus) {
+          scheduleActiveContentViewFocus({
+            focusMode: options.focus,
+            reason: 'tab-switch',
+            targetTabId: tabId,
+            targetUrl: targetHandle.url,
+          })
+        }
         recordBenchmarkDuration('switchTab.noopActive', switchStartedAtMs, {
           focusedCellId: requestedFocusedCellId,
+          forceFocus: options.forceFocus === true,
           tabId,
           tabCount: handles.length,
         })
