@@ -42,7 +42,7 @@ import {
 } from '../../src/main/lib/codex/codex-runtime-extension.ts'
 import { CodexCanonicalEventNormalizer } from '../../src/main/lib/codex/codex-canonical-events.ts'
 import { getRuntimeManagedAgentExtensionForProvider } from '../../src/main/lib/agent-runtime/extensions/service.ts'
-import { runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
+import { buildCodexTurnInput, runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import {
   CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
@@ -51,6 +51,7 @@ import {
   parseCodexBridgeRuntimeModel,
 } from '../../src/shared/codex/codex-bridge-runtime.ts'
 import type { ToolDefinition } from '../../src/main/lib/pi/runtime-extension/types.ts'
+import type { BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
 
 const CODEX_AGENT_HARNESS_MANIFEST_PATH = fileURLToPath(
   new URL('../../src/main/extensions/agent-harnesses/codex/manifest.yaml', import.meta.url),
@@ -929,6 +930,128 @@ test('codex runtime extension sends model overrides without provider config', ()
       developer_instructions: config.thread.developerInstructions,
     },
   })
+})
+
+test('codex runtime extension includes prepared attachment roots', () => {
+  const config = createCodexRuntimeConfiguration({
+    cwd: '/tmp/project',
+    extraWorkspaceRoots: ['/tmp/project', '/tmp/sol-chat-attachment-root'],
+    request: {
+      requestId: 'request-roots',
+      conversationId: 'conversation-config-roots',
+      sessionId: 'chat-config-roots',
+      context: {
+        identity: {
+          browserTabId: 1,
+          conversationId: 'conversation-config-roots',
+          sessionId: 'chat-config-roots',
+          scopeId: 'scope-config-roots',
+          projectPath: '/tmp/project',
+          persistenceRootPath: '/tmp/persist',
+        },
+        runtime: {
+          provider: 'codex-bridge',
+          model: 'codex-bridge/gpt-5.1-codex',
+          intelligenceLevel: 'medium',
+          speed: 'standard',
+          agentExecutionMode: 'project',
+          chatMode: 'agent',
+          permissionMode: 'ask',
+        },
+        openBrowserTabs: [],
+      },
+      request: {
+        scopeId: 'scope-config-roots',
+        messages: [],
+      },
+    },
+  })
+
+  assert.deepEqual(config.thread.runtimeWorkspaceRoots, ['/tmp/project', '/tmp/sol-chat-attachment-root'])
+  assert.deepEqual(config.turn.runtimeWorkspaceRoots, ['/tmp/project', '/tmp/sol-chat-attachment-root'])
+})
+
+test('codex turn input materializes pasted text attachments into readable scoped mentions', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-pasted-text-'))
+  const pastedText = [
+    'out/main/chunks/browser-shell.js',
+    'The pasted payload should be readable by Codex.',
+    'This line proves the inline data URL was decoded.',
+  ].join('\n')
+  const request: BrowserShellChatStartRequest = {
+    requestId: 'request-pasted-text',
+    conversationId: `conversation-pasted-text-${Date.now()}`,
+    sessionId: 'chat-pasted-text',
+    context: {
+      identity: {
+        browserTabId: 1,
+        conversationId: 'conversation-pasted-text',
+        sessionId: 'chat-pasted-text',
+        scopeId: 'scope-pasted-text',
+        projectPath: dir,
+        persistenceRootPath: join(dir, 'persist'),
+      },
+      runtime: {
+        provider: 'codex-bridge',
+        model: 'codex-bridge/gpt-5.1-codex',
+        intelligenceLevel: 'medium',
+        speed: 'standard',
+        agentExecutionMode: 'project',
+        chatMode: 'agent',
+        permissionMode: 'ask',
+      },
+      openBrowserTabs: [],
+    },
+    request: {
+      scopeId: 'scope-pasted-text',
+      messages: [
+        {
+          id: 'user-pasted-text',
+          role: 'user',
+          parts: [{ type: 'text', text: 'Please inspect the pasted text.\n\nAttached file:\n1. pasted-text.txt' }],
+        },
+      ],
+      attachments: [
+        {
+          id: 'pasted-text-1',
+          source: 'paste',
+          attachmentKind: 'text',
+          originalName: 'pasted-text.txt',
+          mimeType: 'text/plain',
+          size: Buffer.byteLength(pastedText),
+          createdAt: 123,
+          dataUrl: `data:text/plain;base64,${Buffer.from(pastedText).toString('base64')}`,
+        },
+      ],
+    },
+  }
+
+  let materializedDir: string | null = null
+  try {
+    const prepared = await buildCodexTurnInput({ request })
+    const mention = prepared.input.find((item) =>
+      item.type === 'mention' && item.name === 'pasted-text.txt',
+    ) as { path?: string } | undefined
+    assert.ok(mention?.path)
+    materializedDir = dirname(mention.path)
+    assert.equal(await readFile(mention.path, 'utf8'), pastedText)
+    assert.deepEqual(prepared.extraWorkspaceRoots, [materializedDir])
+
+    const preview = prepared.input.find((item) =>
+      item.type === 'text' && typeof item.text === 'string' && item.text.includes('[Attached Files]'),
+    ) as { text?: string } | undefined
+    assert.match(preview?.text ?? '', /The pasted payload should be readable by Codex\./)
+
+    const config = createCodexRuntimeConfiguration({
+      cwd: dir,
+      request,
+      extraWorkspaceRoots: prepared.extraWorkspaceRoots,
+    })
+    assert.ok((config.turn.runtimeWorkspaceRoots as string[]).includes(materializedDir))
+  } finally {
+    if (materializedDir) await rm(materializedDir, { recursive: true, force: true })
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('codex runtime extension sends the default harness model without provider config', () => {

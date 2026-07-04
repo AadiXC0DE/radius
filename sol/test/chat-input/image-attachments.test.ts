@@ -65,6 +65,19 @@ test('browser-shell attachment helper extracts supported files from DataTransfer
   assert.deepEqual(getSupportedImageFilesFromDataTransfer(dataTransfer), [pngFile, textFile, svgFile])
 })
 
+test('browser-shell attachment helper dedupes clipboard file and item mirrors', () => {
+  const pngFile = new File(['x'], 'image.png', { type: 'image/png', lastModified: 1 })
+  const mirroredPngFile = new File(['x'], 'image.png', { type: 'image/png', lastModified: 2 })
+  const dataTransfer = {
+    files: [pngFile],
+    items: [
+      { kind: 'file', type: 'image/png', getAsFile: () => mirroredPngFile },
+    ],
+  } as unknown as DataTransfer
+
+  assert.deepEqual(getSupportedImageFilesFromDataTransfer(dataTransfer), [pngFile])
+})
+
 test('browser-shell attachment helper rejects archives until archive extraction is supported', () => {
   assert.equal(isSupportedAttachmentFile(new File(['x'], 'bundle.zip', { type: 'application/zip' })), false)
   assert.equal(isSupportedAttachmentFile(new File(['x'], 'notes.md', { type: 'text/markdown' })), true)

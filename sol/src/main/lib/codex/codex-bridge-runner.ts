@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { basename } from 'node:path'
+import { basename, dirname } from 'node:path'
 
 import type {
   AgentPermissionDecisionOption,
@@ -20,7 +20,15 @@ import type {
 } from '@shared/agent-runtime/agent-host-contracts'
 import { codexModelFromRuntimeModel } from '@shared/codex/codex-bridge-runtime'
 import { normalizeChatAttachmentForProvider } from '@main/lib/chat/image-normalization.ts'
+import {
+  buildAttachedFilesPromptBlock,
+  prepareFileAttachmentsForAgent,
+} from '@main/lib/chat/file-attachment-processing.ts'
 import { toSolBrowserHarnessContext } from '@main/lib/agent-runtime/browser-harness-context.ts'
+import {
+  classifyChatAttachmentKind,
+  isImageAttachmentKind,
+} from '@shared/chat/attachment-kinds'
 import {
   awaitPermissionDecision,
   type PermissionDecisionId,
@@ -76,6 +84,11 @@ interface CodexThreadResponse {
 
 interface CodexTurnResponse {
   turn?: { id?: string; status?: string }
+}
+
+export interface PreparedCodexTurnInput {
+  input: Array<Record<string, unknown>>
+  extraWorkspaceRoots: string[]
 }
 
 const CODEX_PERMISSION_DECISIONS: AgentPermissionDecisionOption[] = [
@@ -170,11 +183,6 @@ function collectCurrentTurnAttachments(request: BrowserShellChatStartRequest): C
   return result
 }
 
-function attachmentPath(attachment: ChatAttachment): string | null {
-  const candidate = attachment.materializedPath ?? attachment.absolutePath
-  return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : null
-}
-
 function mentionName(label: string | undefined, path: string): string {
   return label?.trim() || basename(path) || path
 }
@@ -191,6 +199,12 @@ function addMentionInput(
   if (seen.has(key)) return
   seen.add(key)
   input.push({ type, name, path })
+}
+
+function addWorkspaceRoot(roots: string[], filePath: string): void {
+  const root = dirname(filePath).trim()
+  if (!root || roots.includes(root)) return
+  roots.push(root)
 }
 
 function appendMentionContextInputs(
@@ -215,27 +229,66 @@ async function appendAttachmentInputs(
   input: Array<Record<string, unknown>>,
   seen: Set<string>,
   request: BrowserShellChatStartRequest,
-): Promise<void> {
+): Promise<string[]> {
   const attachments = collectCurrentTurnAttachments(request)
+  const fileAttachments: ChatAttachment[] = []
+  const imageAttachments: ChatAttachment[] = []
+  const extraWorkspaceRoots: string[] = []
+
   for (const attachment of attachments) {
+    const kind = classifyChatAttachmentKind({
+      originalName: attachment.originalName,
+      mimeType: attachment.mimeType,
+      attachmentKind: attachment.attachmentKind,
+    })
+    if (!isImageAttachmentKind(kind, attachment.mimeType)) {
+      fileAttachments.push(attachment)
+      continue
+    }
+    imageAttachments.push(attachment)
+  }
+
+  const preparedFiles = await prepareFileAttachmentsForAgent(fileAttachments)
+  const pastedTextPreviews = preparedFiles.files.filter((file) =>
+    file.attachment.source === 'paste' &&
+    file.attachment.attachmentKind === 'text' &&
+    Boolean(file.extraction?.text),
+  )
+  const attachedFilesPrompt = buildAttachedFilesPromptBlock(pastedTextPreviews)
+  if (attachedFilesPrompt) {
+    input.push({ type: 'text', text: attachedFilesPrompt, text_elements: [] })
+  }
+
+  for (const file of preparedFiles.files) {
+    if (!file.filePath) continue
+    addWorkspaceRoot(extraWorkspaceRoots, file.filePath)
+    addMentionInput(
+      input,
+      seen,
+      'mention',
+      mentionName(file.attachment.originalName, file.filePath),
+      file.filePath,
+    )
+  }
+
+  for (const attachment of imageAttachments) {
     const normalized = await normalizeChatAttachmentForProvider(attachment)
     if (normalized?.image) {
       input.push({ type: 'image', url: normalized.image.dataUrl })
-      continue
     }
-    const path = attachmentPath(attachment)
-    addMentionInput(input, seen, 'mention', mentionName(attachment.originalName, path ?? attachment.originalName), path)
   }
+
+  return extraWorkspaceRoots
 }
 
-async function buildCodexTurnInput(args: {
+export async function buildCodexTurnInput(args: {
   request: BrowserShellChatStartRequest
-}): Promise<Array<Record<string, unknown>>> {
+}): Promise<PreparedCodexTurnInput> {
   const input = userInputFromTextAndImages(extractCurrentUserText(args.request))
   const seenMentions = new Set<string>()
   appendMentionContextInputs(input, seenMentions, args.request.request.mentionContexts)
-  await appendAttachmentInputs(input, seenMentions, args.request)
-  return input
+  const extraWorkspaceRoots = await appendAttachmentInputs(input, seenMentions, args.request)
+  return { input, extraWorkspaceRoots }
 }
 
 function threadIdFromResponse(response: CodexThreadResponse): string | null {
@@ -368,12 +421,14 @@ async function ensureCodexThread(args: {
   cwd: string
   dynamicTools: unknown[]
   nativeConfig?: CodexBridgeResolvedNativeConfig
+  extraWorkspaceRoots?: readonly string[]
 }): Promise<{ threadId: string; modelId: string }> {
   const store = getCodexBridgeThreadStore()
   const settings = createCodexRuntimeConfiguration({
     request: args.request,
     cwd: args.cwd,
     nativeConfig: args.nativeConfig,
+    extraWorkspaceRoots: args.extraWorkspaceRoots,
   }).thread
   const existingThreadId = store.getCodexThreadId(args.request.conversationId)
   if (existingThreadId) {
@@ -544,18 +599,8 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       return
     }
 
-    const thread = await ensureCodexThread({
-      client,
-      request,
-      cwd,
-      dynamicTools,
-      nativeConfig,
-    })
-    active.threadId = thread.threadId
-    modelId = thread.modelId
-
-    const input = await buildCodexTurnInput({ request })
-    if (input.length === 0) {
+    const turnInput = await buildCodexTurnInput({ request })
+    if (turnInput.input.length === 0) {
       finish({
         ok: false,
         reason: 'error',
@@ -564,11 +609,27 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
       return
     }
 
-    const codexConfiguration = createCodexRuntimeConfiguration({ request, cwd, nativeConfig })
+    const thread = await ensureCodexThread({
+      client,
+      request,
+      cwd,
+      dynamicTools,
+      nativeConfig,
+      extraWorkspaceRoots: turnInput.extraWorkspaceRoots,
+    })
+    active.threadId = thread.threadId
+    modelId = thread.modelId
+
+    const codexConfiguration = createCodexRuntimeConfiguration({
+      request,
+      cwd,
+      nativeConfig,
+      extraWorkspaceRoots: turnInput.extraWorkspaceRoots,
+    })
     const response = await client.request<CodexTurnResponse>('turn/start', {
       threadId: active.threadId,
       clientUserMessageId: `sol-${requestId}`,
-      input,
+      input: turnInput.input,
       ...codexConfiguration.turn,
     })
     active.turnId = turnIdFromResponse(response) ?? active.turnId

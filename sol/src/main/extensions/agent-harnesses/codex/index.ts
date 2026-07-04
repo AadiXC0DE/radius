@@ -61,12 +61,17 @@ function permissionModeToApprovalPolicy(mode: BrowserShellPermissionMode | undef
   return undefined
 }
 
-function runtimeWorkspaceRoots(request: BrowserShellChatStartRequest, cwd: string): string[] {
+function runtimeWorkspaceRoots(
+  request: BrowserShellChatStartRequest,
+  cwd: string,
+  extraRoots: readonly string[] = [],
+): string[] {
   const roots = [
     request.context.identity.workspaceRootPath,
     request.context.identity.projectPath,
     request.context.identity.cwdPath,
     cwd,
+    ...extraRoots,
   ]
     .filter((value): value is string => Boolean(value?.trim()))
     .map((value) => value.trim())
@@ -174,10 +179,11 @@ export function createCodexRuntimeConfiguration(args: {
   request: BrowserShellChatStartRequest
   cwd: string
   nativeConfig?: Pick<CodexBridgeResolvedNativeConfig, 'credentialSource'>
+  extraWorkspaceRoots?: readonly string[]
 }): CodexRuntimeConfiguration {
   const { request, cwd } = args
   const approvalPolicy = permissionModeToApprovalPolicy(request.context.runtime.permissionMode)
-  const workspaceRoots = runtimeWorkspaceRoots(request, cwd)
+  const workspaceRoots = runtimeWorkspaceRoots(request, cwd, args.extraWorkspaceRoots)
   const collaborationMode = collaborationModeForRequest(request)
   const model = codexModelFromRuntimeModel(
     request.context.runtime.model,
