@@ -147,10 +147,15 @@ export function TipTapEditor({
 }: TipTapEditorProps) {
   const containerRef = React.useRef<HTMLDivElement | null>(null)
   const onLongTextPasteRef = React.useRef(onLongTextPaste)
+  const onEditorReadyRef = React.useRef(onEditorReady)
 
   React.useEffect(() => {
     onLongTextPasteRef.current = onLongTextPaste
   }, [onLongTextPaste])
+
+  React.useEffect(() => {
+    onEditorReadyRef.current = onEditorReady
+  }, [onEditorReady])
 
   const editor = useEditor({
     immediatelyRender,
@@ -217,8 +222,8 @@ export function TipTapEditor({
 
   React.useEffect(() => {
     if (!editor) return
-    onEditorReady?.(editor)
-  }, [editor, onEditorReady])
+    onEditorReadyRef.current?.(editor)
+  }, [editor])
 
   React.useEffect(() => {
     if (!editor) return

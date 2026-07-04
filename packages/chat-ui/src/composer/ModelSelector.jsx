@@ -49,6 +49,14 @@ function getGroupedModelShortcutIndex(event) {
 function focusWithoutScrolling(element) {
     element?.focus({ preventScroll: true });
 }
+function rectLikeFromElement(element) {
+    if (!element)
+        return null;
+    const rect = element.getBoundingClientRect();
+    if (!Number.isFinite(rect.left) || !Number.isFinite(rect.right) || rect.right <= rect.left)
+        return null;
+    return rect;
+}
 function getPrimaryModelOptions(options) {
     const ranked = options.filter((option) => option.rank === 'Default' || option.rank === 'Featured');
     if (ranked.length > 0)
@@ -144,7 +152,7 @@ function ModelSelectorButtonTooltip({ id }) {
       <span className="chat-input-runtime-tooltip-shortcut text-white/60">{MODEL_SELECTOR_SHORTCUT}</span>
     </div>);
 }
-export function ModelSelector({ value, options, groups, disabled, onChange, onModelSelected, openDirection = 'up', onActivate, enableShortcut = true, compact = false, onOpenSettings, settingsLabel = 'Add Models', intelligence, speed, }) {
+export function ModelSelector({ value, options, groups, disabled, onChange, onModelSelected, openDirection = 'up', menuBoundarySelector, onActivate, enableShortcut = true, compact = false, onOpenSettings, settingsLabel = 'Add Models', intelligence, speed, }) {
     const [open, setOpen] = React.useState(false);
     const [searchQuery, setSearchQuery] = React.useState('');
     const [highlightedIndex, setHighlightedIndex] = React.useState(-1);
@@ -159,6 +167,20 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
     const itemRefs = React.useRef([]);
     const modelMenuItemRef = React.useRef(null);
     const speedMenuItemRef = React.useRef(null);
+    const getMenuBoundaryRect = React.useCallback(() => {
+        if (!menuBoundarySelector)
+            return null;
+        return rectLikeFromElement(buttonRef.current?.closest(menuBoundarySelector) ?? null);
+    }, [menuBoundarySelector]);
+    const getHorizontalBounds = React.useCallback((width, viewportPadding) => {
+        const boundaryRect = getMenuBoundaryRect();
+        const minLeft = (boundaryRect?.left ?? 0) + viewportPadding;
+        const maxRight = (boundaryRect?.right ?? window.innerWidth) - viewportPadding;
+        return {
+            minLeft,
+            maxLeft: Math.max(minLeft, maxRight - width),
+        };
+    }, [getMenuBoundaryRect]);
     const modelGroups = React.useMemo(() => (groups ?? []).filter((group) => group.options.length > 0 && !group.disabled), [groups]);
     const groupedModelEntries = React.useMemo(() => flattenModelGroups(modelGroups), [modelGroups]);
     const groupedModelOptions = React.useMemo(() => groupedModelEntries.map((entry) => entry.option), [groupedModelEntries]);
@@ -256,15 +278,24 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
             top = MODEL_SELECTOR_VIEWPORT_PADDING;
         const preferredLeft = rect.right + MODEL_SELECTOR_TOOLTIP_GAP;
         const fallbackLeft = rect.left - MODEL_SELECTOR_TOOLTIP_WIDTH - MODEL_SELECTOR_TOOLTIP_GAP;
-        const viewportMaxLeft = window.innerWidth - MODEL_SELECTOR_TOOLTIP_WIDTH - MODEL_SELECTOR_VIEWPORT_PADDING;
-        const rightFits = preferredLeft <= viewportMaxLeft;
-        const leftFits = fallbackLeft >= MODEL_SELECTOR_VIEWPORT_PADDING;
-        const left = rightFits || !leftFits ? preferredLeft : fallbackLeft;
+        const bounds = getHorizontalBounds(MODEL_SELECTOR_TOOLTIP_WIDTH, MODEL_SELECTOR_VIEWPORT_PADDING);
+        const rightFits = preferredLeft <= bounds.maxLeft;
+        const leftFits = fallbackLeft >= bounds.minLeft;
+        const boundaryRect = getMenuBoundaryRect();
+        if (boundaryRect && !rightFits && !leftFits) {
+            return {
+                top: clampToRange(rect.top - estimatedTooltipHeight - MODEL_SELECTOR_TOOLTIP_GAP, MODEL_SELECTOR_VIEWPORT_PADDING, maxTop),
+                left: clampToRange(rect.left, bounds.minLeft, bounds.maxLeft),
+            };
+        }
+        const left = boundaryRect
+            ? (rightFits ? preferredLeft : bounds.maxLeft)
+            : (rightFits || !leftFits ? preferredLeft : fallbackLeft);
         return {
             top,
-            left: clampToRange(left, MODEL_SELECTOR_VIEWPORT_PADDING, viewportMaxLeft),
+            left: clampToRange(left, bounds.minLeft, bounds.maxLeft),
         };
-    }, [dropdownPos, highlightedIndex]);
+    }, [dropdownPos, getHorizontalBounds, getMenuBoundaryRect, highlightedIndex]);
     const updateDropdownPosition = React.useCallback(() => {
         if (!buttonRef.current)
             return;
@@ -284,24 +315,38 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
         const groupedMoreFlyoutReserve = useGroupedHarnessMenu && hasGroupedMoreModels
             ? MODEL_SELECTOR_GROUPED_MORE_SUBMENU_WIDTH + RUNTIME_SUBMENU_GAP
             : 0;
-        const maxLeft = window.innerWidth
+        const boundaryRect = getMenuBoundaryRect();
+        const bounds = getHorizontalBounds(dropdownWidth, MODEL_SELECTOR_VIEWPORT_PADDING);
+        const flyoutReserve = boundaryRect
+            ? 0
+            : Math.max(detailFlyoutReserve, groupedMoreFlyoutReserve);
+        const maxLeft = (boundaryRect?.right ?? window.innerWidth)
             - dropdownWidth
-            - Math.max(detailFlyoutReserve, groupedMoreFlyoutReserve)
+            - flyoutReserve
             - MODEL_SELECTOR_VIEWPORT_PADDING;
         const openUp = openDirection === 'up' ||
             (openDirection !== 'down' && (spaceBelow < dropdownHeight || rect.top > window.innerHeight / 2));
         setDropdownPos({
             top: openUp ? rect.top : rect.bottom + 4,
-            left: clampToRange(rect.left, MODEL_SELECTOR_VIEWPORT_PADDING, maxLeft),
+            left: clampToRange(rect.left, bounds.minLeft, Math.max(bounds.minLeft, maxLeft)),
             openUp,
         });
-    }, [combinedSettingsMenu, hasGroupedMoreModels, hasModelDetails, openDirection, useGroupedHarnessMenu]);
+    }, [
+        combinedSettingsMenu,
+        getHorizontalBounds,
+        getMenuBoundaryRect,
+        hasGroupedMoreModels,
+        hasModelDetails,
+        openDirection,
+        useGroupedHarnessMenu,
+    ]);
     const getRuntimeSubmenuStyle = (submenu, width, estimatedHeight) => {
         const viewportPadding = 8;
         const anchor = submenu === 'speed' ? speedMenuItemRef.current : modelMenuItemRef.current;
         if (!anchor) {
             const fallbackTop = Math.max(viewportPadding, dropdownPos?.top ?? viewportPadding);
-            const fallbackLeft = Math.max(viewportPadding, Math.min((dropdownPos?.left ?? viewportPadding) + RUNTIME_MENU_WIDTH + RUNTIME_SUBMENU_GAP, window.innerWidth - width - viewportPadding));
+            const bounds = getHorizontalBounds(width, viewportPadding);
+            const fallbackLeft = clampToRange((dropdownPos?.left ?? viewportPadding) + RUNTIME_MENU_WIDTH + RUNTIME_SUBMENU_GAP, bounds.minLeft, bounds.maxLeft);
             return {
                 top: fallbackTop,
                 left: fallbackLeft,
@@ -311,10 +356,16 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
         }
         const rect = anchor.getBoundingClientRect();
         const top = Math.max(viewportPadding, Math.min(rect.top - RUNTIME_SUBMENU_VERTICAL_OFFSET, window.innerHeight - estimatedHeight - viewportPadding));
-        const left = Math.max(viewportPadding, Math.min(rect.right + RUNTIME_SUBMENU_GAP, window.innerWidth - width - viewportPadding));
+        const preferredLeft = rect.right + RUNTIME_SUBMENU_GAP;
+        const bounds = getHorizontalBounds(width, viewportPadding);
+        const boundaryRect = getMenuBoundaryRect();
+        const rightFits = preferredLeft <= bounds.maxLeft;
+        const left = boundaryRect
+            ? (rightFits ? preferredLeft : bounds.maxLeft)
+            : preferredLeft;
         return {
             top,
-            left,
+            left: clampToRange(left, bounds.minLeft, bounds.maxLeft),
             width,
             zIndex: MODEL_SELECTOR_SUBMENU_Z_INDEX,
         };
@@ -324,7 +375,8 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
         const anchor = itemRefs.current[rowIndex];
         if (!anchor) {
             const fallbackTop = Math.max(viewportPadding, dropdownPos?.top ?? viewportPadding);
-            const fallbackLeft = Math.max(viewportPadding, Math.min((dropdownPos?.left ?? viewportPadding) + MODEL_SELECTOR_GROUPED_DROPDOWN_WIDTH + RUNTIME_SUBMENU_GAP, window.innerWidth - width - viewportPadding));
+            const bounds = getHorizontalBounds(width, viewportPadding);
+            const fallbackLeft = clampToRange((dropdownPos?.left ?? viewportPadding) + MODEL_SELECTOR_GROUPED_DROPDOWN_WIDTH + RUNTIME_SUBMENU_GAP, bounds.minLeft, bounds.maxLeft);
             return {
                 top: fallbackTop,
                 left: fallbackLeft,
@@ -336,13 +388,15 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
         const top = Math.max(viewportPadding, Math.min(rect.top - RUNTIME_SUBMENU_VERTICAL_OFFSET, window.innerHeight - estimatedHeight - viewportPadding));
         const preferredLeft = rect.right + RUNTIME_SUBMENU_GAP;
         const fallbackLeft = rect.left - width - RUNTIME_SUBMENU_GAP;
-        const viewportMaxLeft = window.innerWidth - width - viewportPadding;
-        const rightFits = preferredLeft <= viewportMaxLeft;
-        const leftFits = fallbackLeft >= viewportPadding;
-        const left = rightFits || !leftFits ? preferredLeft : fallbackLeft;
+        const bounds = getHorizontalBounds(width, viewportPadding);
+        const rightFits = preferredLeft <= bounds.maxLeft;
+        const leftFits = fallbackLeft >= bounds.minLeft;
+        const left = getMenuBoundaryRect()
+            ? (rightFits ? preferredLeft : bounds.maxLeft)
+            : (rightFits || !leftFits ? preferredLeft : fallbackLeft);
         return {
             top,
-            left: clampToRange(left, viewportPadding, viewportMaxLeft),
+            left: clampToRange(left, bounds.minLeft, bounds.maxLeft),
             width,
             zIndex: MODEL_SELECTOR_SUBMENU_Z_INDEX,
         };

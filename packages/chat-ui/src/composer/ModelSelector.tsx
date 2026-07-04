@@ -20,6 +20,7 @@ type ModelSelectorProps = {
   onChange?: (model: string, selection?: ChatInputModelSelection) => void
   onModelSelected?: () => void
   openDirection?: 'up' | 'down'
+  menuBoundarySelector?: string
   onActivate?: () => void
   enableShortcut?: boolean
   compact?: boolean
@@ -59,6 +60,10 @@ type GroupedModelMenuRow = GroupedModelMenuModelRow | GroupedModelMenuMoreRow
 type ActiveGroupedMoreMenu = {
   rowIndex: number
   entryIndex: number | null
+}
+type ModelSelectorHorizontalBounds = {
+  minLeft: number
+  maxLeft: number
 }
 type ModelSelectorNavigationKeyboardEvent = {
   key: string
@@ -124,6 +129,13 @@ function getGroupedModelShortcutIndex(event: ModelSelectorNavigationKeyboardEven
 
 function focusWithoutScrolling(element: HTMLElement | null): void {
   element?.focus({ preventScroll: true })
+}
+
+function rectLikeFromElement(element: Element | null): Pick<DOMRect, 'left' | 'right'> | null {
+  if (!element) return null
+  const rect = element.getBoundingClientRect()
+  if (!Number.isFinite(rect.left) || !Number.isFinite(rect.right) || rect.right <= rect.left) return null
+  return rect
 }
 
 function getPrimaryModelOptions(
@@ -256,6 +268,7 @@ export function ModelSelector({
   onChange,
   onModelSelected,
   openDirection = 'up',
+  menuBoundarySelector,
   onActivate,
   enableShortcut = true,
   compact = false,
@@ -278,6 +291,19 @@ export function ModelSelector({
   const itemRefs = React.useRef<(HTMLButtonElement | null)[]>([])
   const modelMenuItemRef = React.useRef<HTMLButtonElement | null>(null)
   const speedMenuItemRef = React.useRef<HTMLButtonElement | null>(null)
+  const getMenuBoundaryRect = React.useCallback(() => {
+    if (!menuBoundarySelector) return null
+    return rectLikeFromElement(buttonRef.current?.closest(menuBoundarySelector) ?? null)
+  }, [menuBoundarySelector])
+  const getHorizontalBounds = React.useCallback((width: number, viewportPadding: number): ModelSelectorHorizontalBounds => {
+    const boundaryRect = getMenuBoundaryRect()
+    const minLeft = (boundaryRect?.left ?? 0) + viewportPadding
+    const maxRight = (boundaryRect?.right ?? window.innerWidth) - viewportPadding
+    return {
+      minLeft,
+      maxLeft: Math.max(minLeft, maxRight - width),
+    }
+  }, [getMenuBoundaryRect])
   const modelGroups = React.useMemo(
     () => (groups ?? []).filter((group) => group.options.length > 0 && !group.disabled),
     [groups],
@@ -417,20 +443,34 @@ export function ModelSelector({
 
     const preferredLeft = rect.right + MODEL_SELECTOR_TOOLTIP_GAP
     const fallbackLeft = rect.left - MODEL_SELECTOR_TOOLTIP_WIDTH - MODEL_SELECTOR_TOOLTIP_GAP
-    const viewportMaxLeft = window.innerWidth - MODEL_SELECTOR_TOOLTIP_WIDTH - MODEL_SELECTOR_VIEWPORT_PADDING
-    const rightFits = preferredLeft <= viewportMaxLeft
-    const leftFits = fallbackLeft >= MODEL_SELECTOR_VIEWPORT_PADDING
-    const left = rightFits || !leftFits ? preferredLeft : fallbackLeft
+    const bounds = getHorizontalBounds(MODEL_SELECTOR_TOOLTIP_WIDTH, MODEL_SELECTOR_VIEWPORT_PADDING)
+    const rightFits = preferredLeft <= bounds.maxLeft
+    const leftFits = fallbackLeft >= bounds.minLeft
+    const boundaryRect = getMenuBoundaryRect()
+    if (boundaryRect && !rightFits && !leftFits) {
+      return {
+        top: clampToRange(
+          rect.top - estimatedTooltipHeight - MODEL_SELECTOR_TOOLTIP_GAP,
+          MODEL_SELECTOR_VIEWPORT_PADDING,
+          maxTop,
+        ),
+        left: clampToRange(rect.left, bounds.minLeft, bounds.maxLeft),
+      }
+    }
+
+    const left = boundaryRect
+      ? (rightFits ? preferredLeft : bounds.maxLeft)
+      : (rightFits || !leftFits ? preferredLeft : fallbackLeft)
 
     return {
       top,
       left: clampToRange(
         left,
-        MODEL_SELECTOR_VIEWPORT_PADDING,
-        viewportMaxLeft,
+        bounds.minLeft,
+        bounds.maxLeft,
       ),
     }
-  }, [dropdownPos, highlightedIndex])
+  }, [dropdownPos, getHorizontalBounds, getMenuBoundaryRect, highlightedIndex])
 
   const updateDropdownPosition = React.useCallback(() => {
     if (!buttonRef.current) return
@@ -450,9 +490,14 @@ export function ModelSelector({
     const groupedMoreFlyoutReserve = useGroupedHarnessMenu && hasGroupedMoreModels
       ? MODEL_SELECTOR_GROUPED_MORE_SUBMENU_WIDTH + RUNTIME_SUBMENU_GAP
       : 0
-    const maxLeft = window.innerWidth
+    const boundaryRect = getMenuBoundaryRect()
+    const bounds = getHorizontalBounds(dropdownWidth, MODEL_SELECTOR_VIEWPORT_PADDING)
+    const flyoutReserve = boundaryRect
+      ? 0
+      : Math.max(detailFlyoutReserve, groupedMoreFlyoutReserve)
+    const maxLeft = (boundaryRect?.right ?? window.innerWidth)
       - dropdownWidth
-      - Math.max(detailFlyoutReserve, groupedMoreFlyoutReserve)
+      - flyoutReserve
       - MODEL_SELECTOR_VIEWPORT_PADDING
 
     const openUp =
@@ -461,10 +506,18 @@ export function ModelSelector({
 
     setDropdownPos({
       top: openUp ? rect.top : rect.bottom + 4,
-      left: clampToRange(rect.left, MODEL_SELECTOR_VIEWPORT_PADDING, maxLeft),
+      left: clampToRange(rect.left, bounds.minLeft, Math.max(bounds.minLeft, maxLeft)),
       openUp,
     })
-  }, [combinedSettingsMenu, hasGroupedMoreModels, hasModelDetails, openDirection, useGroupedHarnessMenu])
+  }, [
+    combinedSettingsMenu,
+    getHorizontalBounds,
+    getMenuBoundaryRect,
+    hasGroupedMoreModels,
+    hasModelDetails,
+    openDirection,
+    useGroupedHarnessMenu,
+  ])
 
   const getRuntimeSubmenuStyle = (
     submenu: Exclude<RuntimeSettingsSubmenu, null>,
@@ -476,12 +529,11 @@ export function ModelSelector({
 
     if (!anchor) {
       const fallbackTop = Math.max(viewportPadding, dropdownPos?.top ?? viewportPadding)
-      const fallbackLeft = Math.max(
-        viewportPadding,
-        Math.min(
-          (dropdownPos?.left ?? viewportPadding) + RUNTIME_MENU_WIDTH + RUNTIME_SUBMENU_GAP,
-          window.innerWidth - width - viewportPadding,
-        ),
+      const bounds = getHorizontalBounds(width, viewportPadding)
+      const fallbackLeft = clampToRange(
+        (dropdownPos?.left ?? viewportPadding) + RUNTIME_MENU_WIDTH + RUNTIME_SUBMENU_GAP,
+        bounds.minLeft,
+        bounds.maxLeft,
       )
       return {
         top: fallbackTop,
@@ -499,14 +551,17 @@ export function ModelSelector({
         window.innerHeight - estimatedHeight - viewportPadding,
       ),
     )
-    const left = Math.max(
-      viewportPadding,
-      Math.min(rect.right + RUNTIME_SUBMENU_GAP, window.innerWidth - width - viewportPadding),
-    )
+    const preferredLeft = rect.right + RUNTIME_SUBMENU_GAP
+    const bounds = getHorizontalBounds(width, viewportPadding)
+    const boundaryRect = getMenuBoundaryRect()
+    const rightFits = preferredLeft <= bounds.maxLeft
+    const left = boundaryRect
+      ? (rightFits ? preferredLeft : bounds.maxLeft)
+      : preferredLeft
 
     return {
       top,
-      left,
+      left: clampToRange(left, bounds.minLeft, bounds.maxLeft),
       width,
       zIndex: MODEL_SELECTOR_SUBMENU_Z_INDEX,
     }
@@ -522,12 +577,11 @@ export function ModelSelector({
 
     if (!anchor) {
       const fallbackTop = Math.max(viewportPadding, dropdownPos?.top ?? viewportPadding)
-      const fallbackLeft = Math.max(
-        viewportPadding,
-        Math.min(
-          (dropdownPos?.left ?? viewportPadding) + MODEL_SELECTOR_GROUPED_DROPDOWN_WIDTH + RUNTIME_SUBMENU_GAP,
-          window.innerWidth - width - viewportPadding,
-        ),
+      const bounds = getHorizontalBounds(width, viewportPadding)
+      const fallbackLeft = clampToRange(
+        (dropdownPos?.left ?? viewportPadding) + MODEL_SELECTOR_GROUPED_DROPDOWN_WIDTH + RUNTIME_SUBMENU_GAP,
+        bounds.minLeft,
+        bounds.maxLeft,
       )
       return {
         top: fallbackTop,
@@ -547,14 +601,16 @@ export function ModelSelector({
     )
     const preferredLeft = rect.right + RUNTIME_SUBMENU_GAP
     const fallbackLeft = rect.left - width - RUNTIME_SUBMENU_GAP
-    const viewportMaxLeft = window.innerWidth - width - viewportPadding
-    const rightFits = preferredLeft <= viewportMaxLeft
-    const leftFits = fallbackLeft >= viewportPadding
-    const left = rightFits || !leftFits ? preferredLeft : fallbackLeft
+    const bounds = getHorizontalBounds(width, viewportPadding)
+    const rightFits = preferredLeft <= bounds.maxLeft
+    const leftFits = fallbackLeft >= bounds.minLeft
+    const left = getMenuBoundaryRect()
+      ? (rightFits ? preferredLeft : bounds.maxLeft)
+      : (rightFits || !leftFits ? preferredLeft : fallbackLeft)
 
     return {
       top,
-      left: clampToRange(left, viewportPadding, viewportMaxLeft),
+      left: clampToRange(left, bounds.minLeft, bounds.maxLeft),
       width,
       zIndex: MODEL_SELECTOR_SUBMENU_Z_INDEX,
     }

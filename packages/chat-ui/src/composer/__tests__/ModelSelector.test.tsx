@@ -33,6 +33,30 @@ const groupedModels: ReadonlyArray<ChatInputModelGroup> = [
   },
 ]
 
+function createRect({
+  left,
+  right,
+  top = 0,
+  bottom = top,
+}: {
+  left: number
+  right: number
+  top?: number
+  bottom?: number
+}): DOMRect {
+  return {
+    x: left,
+    y: top,
+    left,
+    right,
+    top,
+    bottom,
+    width: right - left,
+    height: bottom - top,
+    toJSON: () => ({}),
+  } as DOMRect
+}
+
 describe('ModelSelector', () => {
   let container: HTMLDivElement
   let root: Root
@@ -41,6 +65,10 @@ describe('ModelSelector', () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     root = createRoot(container)
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    })
   })
 
   afterEach(() => {
@@ -93,5 +121,148 @@ describe('ModelSelector', () => {
       credentialSource: undefined,
       groupId: 'codex',
     })
+  })
+
+  it('keeps grouped menus inside the configured horizontal boundary', async () => {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 1200,
+    })
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      value: 900,
+    })
+
+    await act(async () => {
+      root.render(
+        <div data-model-boundary="">
+          <ModelSelector
+            value="opus-4.8"
+            options={[]}
+            groups={groupedModels}
+            enableShortcut={false}
+            menuBoundarySelector="[data-model-boundary]"
+          />
+        </div>,
+      )
+    })
+
+    const boundary = container.querySelector<HTMLElement>('[data-model-boundary]')
+    const button = container.querySelector<HTMLButtonElement>('button[aria-label="Select model"]')
+    expect(boundary).not.toBeNull()
+    expect(button).not.toBeNull()
+
+    vi.spyOn(boundary!, 'getBoundingClientRect').mockReturnValue(createRect({
+      left: 700,
+      right: 1100,
+      top: 0,
+      bottom: 900,
+    }))
+    vi.spyOn(button!, 'getBoundingClientRect').mockReturnValue(createRect({
+      left: 930,
+      right: 1010,
+      top: 700,
+      bottom: 732,
+    }))
+
+    await act(async () => {
+      button?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const dropdown = document.body.querySelector<HTMLElement>('#model-selector-dropdown')
+    expect(dropdown).not.toBeNull()
+    const dropdownLeft = Number.parseFloat(dropdown!.style.left)
+    expect(dropdownLeft).toBe(800)
+
+    const moreModelsButton = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button'))
+      .find((candidate) => candidate.textContent?.includes('More Models'))
+    expect(moreModelsButton).not.toBeNull()
+
+    vi.spyOn(moreModelsButton!, 'getBoundingClientRect').mockReturnValue(createRect({
+      left: 800,
+      right: 1088,
+      top: 760,
+      bottom: 796,
+    }))
+
+    await act(async () => {
+      moreModelsButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const submenu = document.body.querySelector<HTMLElement>('#model-settings-submenu')
+    expect(submenu).not.toBeNull()
+    const submenuLeft = Number.parseFloat(submenu!.style.left)
+    expect(submenuLeft).toBeGreaterThanOrEqual(708)
+    expect(submenuLeft + 264).toBeLessThanOrEqual(1092)
+  })
+
+  it('places model detail cards above rows when the boundary has no horizontal room', async () => {
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      value: 1200,
+    })
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      value: 900,
+    })
+
+    await act(async () => {
+      root.render(
+        <div data-model-boundary="">
+          <ModelSelector
+            value="opus-4.8"
+            options={[]}
+            groups={groupedModels}
+            enableShortcut={false}
+            menuBoundarySelector="[data-model-boundary]"
+          />
+        </div>,
+      )
+    })
+
+    const boundary = container.querySelector<HTMLElement>('[data-model-boundary]')
+    const button = container.querySelector<HTMLButtonElement>('button[aria-label="Select model"]')
+    expect(boundary).not.toBeNull()
+    expect(button).not.toBeNull()
+
+    vi.spyOn(boundary!, 'getBoundingClientRect').mockReturnValue(createRect({
+      left: 700,
+      right: 1100,
+      top: 0,
+      bottom: 900,
+    }))
+    vi.spyOn(button!, 'getBoundingClientRect').mockReturnValue(createRect({
+      left: 930,
+      right: 1010,
+      top: 700,
+      bottom: 732,
+    }))
+
+    await act(async () => {
+      button?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const detailRow = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button'))
+      .find((candidate) => candidate.textContent?.includes('GPT-5.5'))
+    expect(detailRow).not.toBeNull()
+
+    vi.spyOn(detailRow!, 'getBoundingClientRect').mockReturnValue(createRect({
+      left: 800,
+      right: 1088,
+      top: 620,
+      bottom: 656,
+    }))
+
+    await act(async () => {
+      detailRow?.dispatchEvent(new MouseEvent('mouseover', {
+        bubbles: true,
+        relatedTarget: document.body,
+      }))
+    })
+
+    const tooltip = document.body.querySelector<HTMLElement>('#model-selector-tooltip')
+    expect(tooltip).not.toBeNull()
+    expect(Number.parseFloat(tooltip!.style.top)).toBe(472)
+    expect(Number.parseFloat(tooltip!.style.left)).toBe(800)
   })
 })
