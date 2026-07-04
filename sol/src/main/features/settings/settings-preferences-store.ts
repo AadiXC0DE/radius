@@ -34,6 +34,7 @@ export type NativeSettingsPreferences = {
   agentCompletionSound: boolean
   shareChatTelemetry: boolean
   agentHarnessModelCatalogs: AgentHarnessModelCatalogsByProvider
+  agentHarnessActiveSetupLanes: Record<string, string>
   hideReasoningEvents: boolean
   disableExtensionNewtabOverrides: boolean
   bookmarkBarVisibility: BookmarkBarVisibilityPreference
@@ -77,6 +78,17 @@ function parseUpdateChannel(value: unknown): DesktopUpdateChannel {
   return normalizeReleaseKitSelectableUpdateChannel(value)
 }
 
+function parseStringRecord(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter((entry): entry is [string, string] =>
+        typeof entry[0] === 'string' && entry[0].length > 0
+        && typeof entry[1] === 'string' && entry[1].length > 0
+      ),
+  )
+}
+
 const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   themePreference: 'system',
   tabLayout: 'sidebar',
@@ -90,6 +102,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   agentCompletionSound: false,
   shareChatTelemetry: true,
   agentHarnessModelCatalogs: {},
+  agentHarnessActiveSetupLanes: {},
   hideReasoningEvents: true,
   disableExtensionNewtabOverrides: true,
   bookmarkBarVisibility: 'newtab',
@@ -127,6 +140,7 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     agentCompletionSound: Boolean(next.agentCompletionSound),
     shareChatTelemetry: Boolean(next.shareChatTelemetry),
     agentHarnessModelCatalogs: normalizeAgentHarnessModelCatalogs(next.agentHarnessModelCatalogs),
+    agentHarnessActiveSetupLanes: parseStringRecord(next.agentHarnessActiveSetupLanes),
     hideReasoningEvents: typeof input?.hideReasoningEvents === 'boolean'
       ? input.hideReasoningEvents
       : legacyHideReasoningEvents ?? Boolean(next.hideReasoningEvents),

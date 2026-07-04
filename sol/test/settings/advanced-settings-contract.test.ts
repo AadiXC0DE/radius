@@ -571,6 +571,10 @@ test('native chat harness detail shows connection choices and advanced setup onl
     NATIVE_CHAT_RENDER_SOURCE,
     /@"Not Connected"/,
   )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /ChatProviderConnectionLabel[\s\S]*sourceLabel = @"API Key"[\s\S]*sourceLabel = @"CLI"[\s\S]*stringWithFormat:@"%@ · %@"/,
+  )
   assert.doesNotMatch(
     NATIVE_CHAT_RENDER_SOURCE,
     /@"Models available"/,
@@ -587,6 +591,14 @@ test('native chat harness detail shows connection choices and advanced setup onl
     NATIVE_CHAT_RENDER_SOURCE,
     /addChatSetupLaneSelectorForAgentId:[\s\S]*addChatAdvancedSetupFooterButton:advancedSetup/,
   )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /active \? \[NSString stringWithFormat:@"%@ ✓"[\s\S]*@selector\(selectActiveChatSetupLaneFromSegment:\)[\s\S]*@"set-harness-active-setup-lane"/,
+  )
+  assert.doesNotMatch(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /addChatActiveSetupLaneSelectorForAgent|labelText:@"Use"|labelText:@"Edit"/,
+  )
   assert.doesNotMatch(
     NATIVE_CHAT_RENDER_SOURCE,
     /addChatSectionHeader:@"Configuration"/,
@@ -601,7 +613,7 @@ test('native chat harness detail shows connection choices and advanced setup onl
   )
   assert.match(
     NATIVE_SETTINGS_SOURCE,
-    /selectedChatSetupLaneIds[\s\S]*selectChatSetupLaneFromSegment:/,
+    /selectedChatSetupLaneIds[\s\S]*selectActiveChatSetupLaneFromSegment:[\s\S]*selectChatSetupLaneFromSegment:/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -610,6 +622,14 @@ test('native chat harness detail shows connection choices and advanced setup onl
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
     /selectedSetupLaneIdForAgentId:agentId setupLanes:setupLanes[\s\S]*visibleSetupLanes = selectedLane \? @\[ selectedLane \] : @\[\]/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /addChatPermissionsControlForAgent:[\s\S]*controlRowHeight = 30\.0[\s\S]*popupYOffset = 2\.0[\s\S]*labelY = y \+ floor\(\(controlRowHeight - labelHeight\) \/ 2\.0\)[\s\S]*popupY = y \+ floor\(\(controlRowHeight - popupHeight\) \/ 2\.0\) \+ popupYOffset/,
+  )
+  assert.match(
+    NATIVE_CHAT_RENDER_SOURCE,
+    /chatPermissionsControlHeightForAgent:[\s\S]*CGFloat height = 6\.0 \+ 30\.0 \+ 2\.0[\s\S]*bottomAlignedPermissionsY = hasAdvancedSetupAction[\s\S]*advancedSetupY - permissionsHeight - 8\.0/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
@@ -781,7 +801,11 @@ test('native chat settings are harness rows with config-driven setup lanes', () 
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
-    /const setupLanes = config\.setupLanes\.map/,
+    /const laneSnapshots = config\.setupLanes\.map/,
+  )
+  assert.match(
+    SETTINGS_SNAPSHOT_SOURCE,
+    /activeSetupLaneForHarness[\s\S]*agentHarnessActiveSetupLanes[\s\S]*active: lane\.id === activeLane\?\.id/,
   )
   assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
@@ -955,6 +979,18 @@ test('native chat harness setup lanes keep provider and harness settings actions
     /case 'execute-harness-settings-action':[\s\S]*executeRuntimeManagedAgentSettingsAction/,
   )
   assert.match(
+    SETTINGS_PREFERENCES_SOURCE,
+    /agentHarnessActiveSetupLanes: Record<string, string>[\s\S]*agentHarnessActiveSetupLanes: \{\}[\s\S]*parseStringRecord\(next\.agentHarnessActiveSetupLanes\)/,
+  )
+  assert.match(
+    SETTINGS_TYPES_SOURCE,
+    /type: 'set-harness-active-setup-lane'[\s\S]*harnessId: string[\s\S]*setupLaneId: string/,
+  )
+  assert.match(
+    SETTINGS_ROUTER_SOURCE,
+    /case 'set-harness-active-setup-lane':[\s\S]*setAgentHarnessActiveSetupLane\(action\.harnessId, action\.setupLaneId\)/,
+  )
+  assert.match(
     SETTINGS_SNAPSHOT_SOURCE,
     /function configLabelForTarget[\s\S]*target === 'models-file'[\s\S]*Open models\.json/,
   )
@@ -1044,7 +1080,7 @@ test('native chat harness setup lanes keep provider and harness settings actions
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,
-    /CGFloat advancedSetupY = MAX\(y \+ 6\.0, detailScrollHeight - 42\.0\)/,
+    /advancedSetupY = MAX\(y \+ 6\.0, advancedSetupY\)/,
   )
   assert.match(
     NATIVE_CHAT_RENDER_SOURCE,

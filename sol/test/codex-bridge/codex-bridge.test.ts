@@ -518,6 +518,42 @@ test('codex API key settings status prefers native auth file state for immediate
   assert.equal(defaultAuthStatusReads, 1)
 })
 
+test('codex CLI lane is not configured by API key auth status', async () => {
+  const extension = createCodexRuntimeExtension({
+    startTurn: async () => {},
+    abortTurn: () => {},
+    steerTurn: () => {},
+    getAuthStatus: async () => ({
+      connected: true,
+      credentialSource: 'auth-file',
+      credentialType: 'api-key',
+      description: 'Codex is using auth.json API key auth.',
+      providerLabel: 'openai',
+      authLabel: 'API key',
+    }),
+    saveApiKey: async () => {},
+    runLogin: async () => {},
+    openConfig: async () => {},
+  })
+
+  assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'codex-cli' }), {
+    connected: false,
+    credentialSource: 'none',
+    credentialType: 'none',
+    description: 'Create config.toml or run codex login to set up your Codex harness.',
+    providerLabel: 'openai',
+    authLabel: 'Needs login',
+  })
+  assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'codex-api-key' }), {
+    connected: true,
+    credentialSource: 'auth-file',
+    credentialType: 'api-key',
+    description: 'Codex is using auth.json API key auth.',
+    providerLabel: 'openai',
+    authLabel: 'API key',
+  })
+})
+
 test('codex app-server client handles initialize, notifications, and server requests', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'sol-codex-client-'))
   const serverPath = join(dir, 'fake-codex-app-server.mjs')

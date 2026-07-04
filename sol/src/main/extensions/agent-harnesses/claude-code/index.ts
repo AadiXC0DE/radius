@@ -176,6 +176,16 @@ function claudeCodeAuthStatusForSetupLane(
   status: ClaudeCodeUserConfigStatus,
   setupLaneId: string | undefined,
 ): RuntimeAgentAuthStatus {
+  if (setupLaneId === 'claude-oauth' && status.credentialType === 'api-key') {
+    return {
+      connected: false,
+      credentialSource: 'none',
+      credentialType: 'ambient',
+      description: 'Run claude login to use your Claude subscription login.',
+      providerLabel: 'Claude',
+      authLabel: 'Needs login',
+    }
+  }
   if (setupLaneId === 'claude-api-key' && status.credentialType !== 'api-key') {
     return {
       connected: false,

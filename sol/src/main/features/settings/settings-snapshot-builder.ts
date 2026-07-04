@@ -36,7 +36,7 @@ import { CLAUDE_CODE_PROVIDER_ID } from '@shared/claude-code/claude-code-runtime
 import type {
   AgentHarnessRuntimeCatalogsByProvider,
 } from '@shared/agent-runtime/harness-model-catalog'
-import { getNativeSettingsPreferences } from './settings-preferences-store'
+import { getNativeSettingsPreferences, type NativeSettingsPreferences } from './settings-preferences-store'
 import { readSolDeclaredChatDefaults } from './sol-settings-toml'
 import { getNativeSettingsUpdatePhase } from './settings-ui-state'
 import { getNativeChatAgentConnectState } from './native-chat-agent-ui-state'
@@ -426,6 +426,7 @@ function debugLogNativeProviderButtons(rows: NativeSettingsBuiltinChatAgentSnaps
       id: row.id,
       label: row.label,
       status: row.setupStatus ?? row.connectionStatus,
+      activeSetupLaneId: row.activeSetupLaneId,
       credentialSource: row.credentialSource,
       credentialType: row.credentialType,
       buttonLabel: row.buttonLabel,
@@ -980,6 +981,23 @@ function defaultSetupLaneForHarness(
     ?? laneSnapshots[0]
 }
 
+function activeSetupLaneForHarness(
+  config: AgentHarnessSettingsConfig,
+  laneSnapshots: readonly NativeSettingsChatSetupLaneSnapshot[],
+  preferences: Pick<NativeSettingsPreferences, 'agentHarnessActiveSetupLanes'>,
+): NativeSettingsChatSetupLaneSnapshot | undefined {
+  const preferredLaneId = preferences.agentHarnessActiveSetupLanes[config.id]
+  const preferredLane = preferredLaneId
+    ? laneSnapshots.find((lane) => lane.id === preferredLaneId)
+    : undefined
+  if (preferredLane) return preferredLane
+
+  const configuredLanes = laneSnapshots.filter((lane) => lane.setupStatus === 'configured')
+  if (configuredLanes.length === 1) return configuredLanes[0]
+
+  return defaultSetupLaneForHarness(config, laneSnapshots)
+}
+
 function harnessSetupStatus(
   laneSnapshots: readonly NativeSettingsChatSetupLaneSnapshot[],
 ): NativeSettingsChatSetupStatus {
@@ -1024,14 +1042,19 @@ function buildNativeChatPane(options: {
   providerAuth: Record<PiInferenceProviderId, ProviderAuthSnapshot>
   credentialAuth: HarnessLaneCredentialSetupSnapshots
   harnessAuth: HarnessExtensionAuthSnapshots
+  preferences: Pick<NativeSettingsPreferences, 'agentHarnessActiveSetupLanes'>
   agentPermissions?: Record<string, AgentPermissionSetting>
 }): NativeSettingsChatPaneSnapshot {
   const harnessRows = options.harnessSettingsConfigs.map((config): NativeSettingsBuiltinChatAgentSnapshot => {
-    const setupLanes = config.setupLanes.map((lane) => (
+    const laneSnapshots = config.setupLanes.map((lane) => (
       buildNativeSetupLaneSnapshot(config, lane, options.providerAuth, options.credentialAuth, options.harnessAuth)
     ))
-    const defaultLane = defaultSetupLaneForHarness(config, setupLanes)
-    const status = harnessSetupStatus(setupLanes)
+    const activeLane = activeSetupLaneForHarness(config, laneSnapshots, options.preferences)
+    const setupLanes = laneSnapshots.map((lane) => ({
+      ...lane,
+      active: lane.id === activeLane?.id,
+    }))
+    const status = activeLane?.setupStatus ?? harnessSetupStatus(setupLanes)
     const advancedSetup = buildNativeAdvancedSetupSnapshot(config, config.advancedSetup)
     const permissionsControl = config.permissionsConfigurable && config.runtimeProvider
       ? buildNativePermissionsControl(
@@ -1046,25 +1069,27 @@ function buildNativeChatPane(options: {
       description: config.description ?? config.runtimeLabel,
       ...(config.overview ? { overview: config.overview } : {}),
       runtimeLabel: config.runtimeLabel,
+      ...(config.runtimeProvider ? { runtimeProvider: config.runtimeProvider } : {}),
       models: [...config.models],
       settingsItems: [...config.settings],
       capabilities: [...config.capabilities],
       setupLanes,
+      ...(activeLane ? { activeSetupLaneId: activeLane.id } : {}),
       ...(advancedSetup ? { advancedSetup } : {}),
       ...(permissionsControl ? { permissionsControl } : {}),
-      credentialSource: defaultLane?.credentialSource ?? 'none',
-      credentialType: defaultLane?.credentialType ?? 'none',
+      credentialSource: activeLane?.credentialSource ?? 'none',
+      credentialType: activeLane?.credentialType ?? 'none',
       setupStatus: status,
       connectionStatus: setupConnectionStatus(status),
       preferenceValue: config.id,
-      menuActionLabel: defaultLane?.menuActionLabel,
-      buttonLabel: defaultLane?.buttonLabel,
-      buttonAccessoryLabel: defaultLane?.buttonAccessoryLabel,
-      buttonStyle: defaultLane?.buttonStyle,
-      buttonEnabled: defaultLane?.buttonEnabled,
-      actionPayload: defaultLane?.actionPayload ?? { type: 'noop', reason: `No setup lane for ${config.id}` },
-      buttonAccessoryActionPayload: defaultLane?.buttonAccessoryActionPayload,
-      disconnectActionPayload: defaultLane?.disconnectActionPayload,
+      menuActionLabel: activeLane?.menuActionLabel,
+      buttonLabel: activeLane?.buttonLabel,
+      buttonAccessoryLabel: activeLane?.buttonAccessoryLabel,
+      buttonStyle: activeLane?.buttonStyle,
+      buttonEnabled: activeLane?.buttonEnabled,
+      actionPayload: activeLane?.actionPayload ?? { type: 'noop', reason: `No setup lane for ${config.id}` },
+      buttonAccessoryActionPayload: activeLane?.buttonAccessoryActionPayload,
+      disconnectActionPayload: activeLane?.disconnectActionPayload,
     }
   })
 
@@ -1269,6 +1294,7 @@ export async function buildNativeSettingsSnapshot(
             providerAuth,
             credentialAuth: harnessCredentialAuth,
             harnessAuth: harnessExtensionAuth,
+            preferences,
             agentPermissions: declaredChatDefaults?.agentPermissions,
           }),
           rows: [],
