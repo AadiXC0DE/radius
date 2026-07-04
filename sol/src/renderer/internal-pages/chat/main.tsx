@@ -23,6 +23,7 @@ import {
   type ChatPageCommand,
   type ChatPageSnapshot,
   type ChatPageVisibilityStatePayload,
+  type NewtabProjectGitRequestMetadata,
   type NewtabTabSnapshot,
 } from '@shared/internal-pages/contracts/chat'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
@@ -42,7 +43,13 @@ import {
 import type {
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
-import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
+import type {
+  ProjectGitCheckoutBranchRequest,
+  ProjectGitCommitAndCheckoutBranchRequest,
+  ProjectGitRequestKind,
+  ProjectGitStatusRequest,
+  ProjectGitStatusResponse,
+} from '@shared/project-git/contracts'
 import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import {
   isPiCodexIntelligenceLevel,
@@ -178,6 +185,35 @@ const INTERNAL_CHAT_BACKGROUND_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem'
 const INTERNAL_CHAT_VISIBLE_INITIAL_AGENT_TAIL_TURNS = 12
 const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_SIZE = 4
 const INTERNAL_CHAT_VISIBLE_DEFERRED_AGENT_BATCH_DELAY_MS = 80
+const INTERNAL_CHAT_BRANCH_BRIDGE_REQUEST_ID_BASE = 1_000_000
+const INTERNAL_CHAT_BRANCH_BRIDGE_TIMEOUT_MS = 30_000
+
+interface PendingInternalChatBranchRequest {
+  requestKind: ProjectGitRequestKind
+  resolve: (response: ProjectGitStatusResponse) => void
+  timeoutId: number
+}
+
+function internalChatBranchOperationFailure(
+  projectPath: string,
+  requestId: number,
+  requestKind: ProjectGitRequestKind,
+  error: string,
+): ProjectGitStatusResponse {
+  return {
+    success: false,
+    projectPath,
+    isGitRepository: false,
+    currentBranch: null,
+    defaultBranch: null,
+    dirtyFileCount: 0,
+    branches: [],
+    error,
+    errorType: 'git-command-failed',
+    requestId,
+    requestKind,
+  }
+}
 
 function runtimeCommandSnapshot(runtime: BrowserShellRuntimeSelection): BrowserShellRuntimeSelection {
   return {
@@ -540,6 +576,23 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const newtabSnapshotHandlersRef = React.useRef<ChatPageNewtabSnapshotHandlers | null>(null)
   const projectBranchesUpdatedRef = React.useRef<((payload: ProjectGitStatusResponse) => void) | null>(null)
+  const branchDropdownRequestIdRef = React.useRef(INTERNAL_CHAT_BRANCH_BRIDGE_REQUEST_ID_BASE)
+  const pendingBranchDropdownRequestsRef =
+    React.useRef<Map<number, PendingInternalChatBranchRequest> | null>(null)
+  if (pendingBranchDropdownRequestsRef.current === null) {
+    pendingBranchDropdownRequestsRef.current = new Map()
+  }
+  const pendingBranchDropdownRequests = pendingBranchDropdownRequestsRef.current
+  const branchDropdownBranchesUpdatedRef = React.useRef<((payload: ProjectGitStatusResponse) => void) | null>(null)
+  branchDropdownBranchesUpdatedRef.current = (payload) => {
+    const requestId = payload.requestId
+    if (typeof requestId !== 'number') return
+    const pending = pendingBranchDropdownRequests.get(requestId)
+    if (!pending || payload.requestKind !== pending.requestKind) return
+    window.clearTimeout(pending.timeoutId)
+    pendingBranchDropdownRequests.delete(requestId)
+    pending.resolve(payload)
+  }
   const attachments = useBrowserShellImageAttachments()
   const { activeMenu, cardRef, portalOwnerId, toggleMenu, closeMenu } = useInternalPageMenuState()
   const logProjectTriggerEvent = React.useCallback((
@@ -687,6 +740,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       newtabSnapshotHandlersRef.current?.applyTabSnapshot(payload)
     },
     'project-branches:updated': (payload) => {
+      branchDropdownBranchesUpdatedRef.current?.(payload)
       projectBranchesUpdatedRef.current?.(payload)
     },
   })
@@ -694,6 +748,91 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     hostVisibilityState,
     Boolean(bridge),
   )
+
+  const requestBranchDropdownProjectGit = React.useCallback((
+    projectPath: string,
+    requestKind: ProjectGitRequestKind,
+    dispatch: (metadata: NewtabProjectGitRequestMetadata) => void,
+  ): Promise<ProjectGitStatusResponse> => {
+    const requestId = branchDropdownRequestIdRef.current + 1
+    branchDropdownRequestIdRef.current = requestId
+
+    return new Promise((resolve) => {
+      const timeoutId = window.setTimeout(() => {
+        pendingBranchDropdownRequests.delete(requestId)
+        resolve(internalChatBranchOperationFailure(
+          projectPath,
+          requestId,
+          requestKind,
+          'Timed out waiting for branch operation.',
+        ))
+      }, INTERNAL_CHAT_BRANCH_BRIDGE_TIMEOUT_MS)
+
+      pendingBranchDropdownRequests.set(requestId, {
+        requestKind,
+        resolve,
+        timeoutId,
+      })
+
+      try {
+        dispatch({ requestId, requestKind })
+      } catch (error) {
+        window.clearTimeout(timeoutId)
+        pendingBranchDropdownRequests.delete(requestId)
+        resolve(internalChatBranchOperationFailure(
+          projectPath,
+          requestId,
+          requestKind,
+          error instanceof Error ? error.message : 'Unable to send branch operation.',
+        ))
+      }
+    })
+  }, [pendingBranchDropdownRequests])
+
+  React.useEffect(() => () => {
+    for (const pending of pendingBranchDropdownRequests.values()) {
+      window.clearTimeout(pending.timeoutId)
+    }
+    pendingBranchDropdownRequests.clear()
+  }, [pendingBranchDropdownRequests])
+
+  const branchDropdownProjectGit = React.useMemo<NonNullable<ChatComposerController['branchProjectGit']>>(() => ({
+    status: (request: ProjectGitStatusRequest) =>
+      requestBranchDropdownProjectGit(request.projectPath, 'refresh', (metadata) => {
+        post('chat:project-branches-refresh', {
+          projectPath: request.projectPath,
+          ...metadata,
+        })
+      }),
+    checkoutBranch: (request: ProjectGitCheckoutBranchRequest) =>
+      requestBranchDropdownProjectGit(request.projectPath, 'checkout', (metadata) => {
+        post('chat:project-branch-checkout', {
+          projectPath: request.projectPath,
+          branchName: request.branchName,
+          ...metadata,
+        })
+      }),
+    createAndCheckoutBranch: (request: ProjectGitCheckoutBranchRequest) =>
+      requestBranchDropdownProjectGit(request.projectPath, 'create-checkout', (metadata) => {
+        post('chat:project-branch-create-checkout', {
+          projectPath: request.projectPath,
+          branchName: request.branchName,
+          ...metadata,
+        })
+      }),
+    commitAndCheckoutBranch: (request: ProjectGitCommitAndCheckoutBranchRequest) =>
+      requestBranchDropdownProjectGit(request.projectPath, 'commit-checkout', (metadata) => {
+        post('chat:project-branch-commit-checkout', {
+          projectPath: request.projectPath,
+          branchName: request.branchName,
+          message: request.message,
+          ...(typeof request.includeUnstaged === 'boolean'
+            ? { includeUnstaged: request.includeUnstaged }
+            : {}),
+          ...metadata,
+        })
+      }),
+  }), [post, requestBranchDropdownProjectGit])
 
   const handleTerminalFocusChange = React.useCallback((focused: boolean) => {
     terminalFocusedRef.current = focused
@@ -2163,10 +2302,12 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     showBranchDropdown: true,
     branchCopyToastContextKey: snapshot?.conversation?.browserTabId ?? resolvedChatId ?? 'new-chat',
     branchFallbackName: composerBranchName,
+    branchProjectGit: branchDropdownProjectGit,
     branchProjectPath: composerProjectPath,
   }), [
     attachmentFeature,
     attachments.hasPendingAttachments,
+    branchDropdownProjectGit,
     composerProjectPath,
     composerBranchName,
     draft,

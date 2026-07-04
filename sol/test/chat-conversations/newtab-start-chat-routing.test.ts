@@ -180,7 +180,15 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(chatBranchDropdownSource, /currentBranch=\{displayBranch \?\? ''\}/)
   assert.doesNotMatch(chatBranchDropdownSource, /!nextStatus\.success \|\| !nextStatus\.currentBranch/)
   assert.match(chatPageSource, /branchFallbackName: composerBranchName/)
+  assert.match(chatPageSource, /branchProjectGit: branchDropdownProjectGit/)
   assert.match(chatPageSource, /branchProjectPath: composerProjectPath/)
+  assert.match(
+    chatPageSource,
+    /const branchDropdownProjectGit = React\.useMemo<NonNullable<ChatComposerController\['branchProjectGit'\]>>/,
+  )
+  assert.match(chatPageSource, /post\('chat:project-branch-create-checkout'/)
+  assert.match(chatSurfaceSource, /branchProjectGit\?: ChatBranchProjectGitClient/)
+  assert.match(chatSurfaceSource, /projectGit=\{controller\.branchProjectGit\}/)
   assert.match(chatPageSource, /const branchTriggerLabel = composerBranchName \?\? BRANCH_TRIGGER_LABEL_FALLBACK/)
   assert.match(chatPageSource, /const showBranchControl = hasAttachedProject/)
   assert.match(chatPageSource, /currentBranch=\{composerBranchName \?\? ''\}/)
