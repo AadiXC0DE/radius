@@ -2,15 +2,14 @@ import * as electron from 'electron'
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { writeUtf8File } from '../encoding/safe-utf8.ts'
 import {
   SecureJsonStoreTimeoutError,
   withSecureJsonStoreTimeout,
 } from './secure-json-store-timeout.ts'
 import {
   secureJsonStoreBufferLooksPlaintext,
-  shouldAllowSecureJsonStorePlaintextFallback,
-} from './secure-json-store-fallback.ts'
+  shouldAllowSecureJsonStorePlaintextRead,
+} from './secure-json-store-plaintext.ts'
 
 const { app, safeStorage } = electron
 
@@ -45,9 +44,18 @@ type StoreOptions<T> = {
   onReadTimedOut?: (detail: SecureJsonStoreReadTimeoutDetail) => void
 }
 
+type SecureJsonStoreSafeStorageRuntime =
+  Omit<
+    Pick<typeof safeStorage, 'decryptStringAsync' | 'encryptStringAsync' | 'isAsyncEncryptionAvailable'>,
+    'isAsyncEncryptionAvailable'
+  >
+  & {
+    isAsyncEncryptionAvailable: () => boolean | Promise<boolean>
+  }
+
 export type SecureJsonStoreRuntime = {
   app: Pick<typeof app, 'getPath' | 'isPackaged' | 'isReady' | 'whenReady'>
-  safeStorage: Pick<typeof safeStorage, 'decryptStringAsync' | 'encryptStringAsync' | 'isAsyncEncryptionAvailable'>
+  safeStorage: SecureJsonStoreSafeStorageRuntime
 }
 
 const defaultRuntime: SecureJsonStoreRuntime = {
@@ -115,10 +123,16 @@ export class SecureJsonStore<T> {
 
   // The @sandbox-technologies/electron fork's isAsyncEncryptionAvailable()
   // returns a Promise<boolean> (upstream's is sync). Await through either
-  // shape — truthiness checks on the Promise form are always true and the
-  // raw value serializes as "[Promise]" in telemetry.
+  // shape, but timebox it like real crypto: macOS safeStorage can hang before
+  // encrypt/decrypt ever starts.
   private async encryptionAvailable(): Promise<boolean> {
-    return await this.runtime.safeStorage.isAsyncEncryptionAvailable()
+    return await withSecureJsonStoreTimeout(
+      Promise.resolve(this.runtime.safeStorage.isAsyncEncryptionAvailable()),
+      {
+        fileName: this.options.fileName,
+        operation: 'availability',
+      },
+    )
   }
 
   async load(): Promise<T | null> {
@@ -142,33 +156,20 @@ export class SecureJsonStore<T> {
     const plaintext = JSON.stringify(value)
     const filePath = this.filePath()
     await fs.mkdir(dirname(filePath), { recursive: true })
-    if (await this.encryptionAvailable()) {
-      try {
-        const encrypted = await withSecureJsonStoreTimeout(
-          this.runtime.safeStorage.encryptStringAsync(plaintext) as Promise<Buffer>,
-          {
-            fileName: this.options.fileName,
-            operation: 'encrypt',
-          },
-        )
-        await fs.writeFile(filePath, encrypted)
-      } catch (error) {
-        if (
-          error instanceof SecureJsonStoreTimeoutError
-          && shouldAllowSecureJsonStorePlaintextFallback({ isPackaged: this.runtime.app.isPackaged })
-        ) {
-          console.warn('[browser-shell:secure-json-store] timed out saving secure store; writing plaintext fallback for local development', {
-            fileName: this.options.fileName,
-            message: error.message,
-          })
-          await writeUtf8File(filePath, plaintext)
-        } else {
-          throw error
-        }
-      }
-    } else {
-      await writeUtf8File(filePath, plaintext)
+
+    if (!(await this.encryptionAvailable())) {
+      throw new Error(`Secure JSON store encryption unavailable for ${this.options.fileName}; refusing to write plaintext`)
     }
+
+    const encrypted = await withSecureJsonStoreTimeout(
+      this.runtime.safeStorage.encryptStringAsync(plaintext) as Promise<Buffer>,
+      {
+        fileName: this.options.fileName,
+        operation: 'encrypt',
+      },
+    )
+    await fs.writeFile(filePath, encrypted)
+
     this.cached = value
     this.cacheLoaded = true
   }
@@ -188,11 +189,14 @@ export class SecureJsonStore<T> {
 
   private async decode(buffer: Buffer): Promise<string> {
     if (secureJsonStoreBufferLooksPlaintext(buffer)) {
+      if (!shouldAllowSecureJsonStorePlaintextRead({ isPackaged: this.runtime.app.isPackaged })) {
+        throw new Error(`Plaintext secure JSON store read is disabled for packaged app: ${this.options.fileName}`)
+      }
       return buffer.toString('utf8')
     }
 
     if (!(await this.encryptionAvailable())) {
-      return buffer.toString('utf8')
+      throw new Error(`Secure JSON store encryption unavailable for ${this.options.fileName}; cannot decrypt existing state`)
     }
 
     const decrypted = await withSecureJsonStoreTimeout(

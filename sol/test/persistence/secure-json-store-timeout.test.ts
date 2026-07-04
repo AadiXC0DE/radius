@@ -18,8 +18,8 @@ import {
 } from '../../src/main/lib/storage/secure-json-store-timeout'
 import {
   secureJsonStoreBufferLooksPlaintext,
-  shouldAllowSecureJsonStorePlaintextFallback,
-} from '../../src/main/lib/storage/secure-json-store-fallback'
+  shouldAllowSecureJsonStorePlaintextRead,
+} from '../../src/main/lib/storage/secure-json-store-plaintext'
 
 type TestAuthStoreSchema = {
   pkce: null
@@ -37,6 +37,7 @@ function isTestAuthStoreSchema(value: unknown): value is TestAuthStoreSchema {
 function createTestRuntime(userDataPath: string, options: {
   decryptStringAsync?: (buffer: Buffer) => Promise<{ result: string }>
   encryptStringAsync?: (plaintext: string) => Promise<Buffer>
+  isAsyncEncryptionAvailable?: () => boolean | Promise<boolean>
   isPackaged?: boolean
 } = {}): SecureJsonStoreRuntime {
   return {
@@ -49,7 +50,7 @@ function createTestRuntime(userDataPath: string, options: {
     safeStorage: {
       decryptStringAsync: options.decryptStringAsync ?? (async () => ({ result: '' })),
       encryptStringAsync: options.encryptStringAsync ?? (async (plaintext) => Buffer.from(plaintext)),
-      isAsyncEncryptionAvailable: () => true,
+      isAsyncEncryptionAvailable: options.isAsyncEncryptionAvailable ?? (() => true),
     },
   }
 }
@@ -145,55 +146,38 @@ test('secure JSON store recognizes plaintext JSON without touching keychain cryp
   assert.equal(secureJsonStoreBufferLooksPlaintext(Buffer.from('')), false)
 })
 
-test('secure JSON store plaintext fallback is dev-only unless explicitly configured', () => {
+test('secure JSON store plaintext reads are blocked in packaged builds unless migration is explicit', () => {
   assert.equal(
-    shouldAllowSecureJsonStorePlaintextFallback({
+    shouldAllowSecureJsonStorePlaintextRead({
       env: {},
       isPackaged: false,
     }),
     true,
   )
   assert.equal(
-    shouldAllowSecureJsonStorePlaintextFallback({
+    shouldAllowSecureJsonStorePlaintextRead({
       env: {},
       isPackaged: true,
     }),
     false,
   )
   assert.equal(
-    shouldAllowSecureJsonStorePlaintextFallback({
-      env: { SOL_SECURE_JSON_STORE_ALLOW_PLAINTEXT_FALLBACK: '1' },
+    shouldAllowSecureJsonStorePlaintextRead({
+      env: { SOL_SECURE_JSON_STORE_ALLOW_PACKAGED_PLAINTEXT_READ: '1' },
       isPackaged: true,
     }),
     true,
-  )
-  assert.equal(
-    shouldAllowSecureJsonStorePlaintextFallback({
-      env: { SOL_SECURE_JSON_STORE_ALLOW_PLAINTEXT_FALLBACK: '0' },
-      isPackaged: false,
-    }),
-    false,
   )
 })
 
-test('secure JSON store save falls back to plaintext in dev when keychain encryption hangs', async () => {
+test('secure JSON store save rejects and writes nothing when keychain encryption hangs', async () => {
   await withEventLoopKeepAlive(() => withCryptoTimeoutEnv(5, async () => {
     const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-'))
     const value: TestAuthStoreSchema = { pkce: null, session: null }
     const storePath = join(userDataPath, 'workos-auth-session.json')
-    let decryptCalls = 0
-    const warnings: unknown[][] = []
-    const originalWarn = console.warn
-    console.warn = (...args: unknown[]) => {
-      warnings.push(args)
-    }
 
     try {
       const runtime = createTestRuntime(userDataPath, {
-        decryptStringAsync: async () => {
-          decryptCalls += 1
-          return { result: '' }
-        },
         encryptStringAsync: async () => new Promise<Buffer>(() => {}),
       })
       const store = new SecureJsonStore<TestAuthStoreSchema>(
@@ -204,12 +188,33 @@ test('secure JSON store save falls back to plaintext in dev when keychain encryp
         runtime,
       )
 
-      await store.save(value)
+      await assert.rejects(
+        store.save(value),
+        SecureJsonStoreTimeoutError,
+      )
+      await assert.rejects(fs.access(storePath), /ENOENT/)
+    } finally {
+      await fs.rm(userDataPath, { recursive: true, force: true })
+    }
+  }))
+})
 
-      assert.equal(await fs.readFile(storePath, 'utf8'), JSON.stringify(value))
-      assert.equal(warnings.length, 1)
+test('secure JSON store save rejects before encrypting when keychain availability hangs', { timeout: 1_000 }, async () => {
+  await withEventLoopKeepAlive(() => withCryptoTimeoutEnv(5, async () => {
+    const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-availability-'))
+    const value: TestAuthStoreSchema = { pkce: null, session: null }
+    const storePath = join(userDataPath, 'workos-auth-session.json')
+    let encryptCalls = 0
 
-      const reloadedStore = new SecureJsonStore<TestAuthStoreSchema>(
+    try {
+      const runtime = createTestRuntime(userDataPath, {
+        isAsyncEncryptionAvailable: () => new Promise<boolean>(() => {}),
+        encryptStringAsync: async (plaintext) => {
+          encryptCalls += 1
+          return Buffer.from(plaintext)
+        },
+      })
+      const store = new SecureJsonStore<TestAuthStoreSchema>(
         {
           fileName: 'workos-auth-session.json',
           validate: isTestAuthStoreSchema,
@@ -217,19 +222,140 @@ test('secure JSON store save falls back to plaintext in dev when keychain encryp
         runtime,
       )
 
-      assert.deepEqual(await reloadedStore.load(), value)
-      assert.equal(decryptCalls, 0)
+      await assert.rejects(
+        store.save(value),
+        SecureJsonStoreTimeoutError,
+      )
+      assert.equal(encryptCalls, 0)
+      await assert.rejects(fs.access(storePath), /ENOENT/)
     } finally {
-      console.warn = originalWarn
       await fs.rm(userDataPath, { recursive: true, force: true })
     }
   }))
 })
 
+test('secure JSON store save rejects and writes nothing when encryption is unavailable', async () => {
+  const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-unavailable-'))
+  const value: TestAuthStoreSchema = { pkce: null, session: null }
+  const storePath = join(userDataPath, 'workos-auth-session.json')
+
+  try {
+    const runtime = createTestRuntime(userDataPath, {
+      isAsyncEncryptionAvailable: () => false,
+    })
+    const store = new SecureJsonStore<TestAuthStoreSchema>(
+      {
+        fileName: 'workos-auth-session.json',
+        validate: isTestAuthStoreSchema,
+      },
+      runtime,
+    )
+
+    await assert.rejects(
+      store.save(value),
+      /Secure JSON store encryption unavailable for workos-auth-session\.json; refusing to write plaintext/,
+    )
+    await assert.rejects(fs.access(storePath), /ENOENT/)
+  } finally {
+    await fs.rm(userDataPath, { recursive: true, force: true })
+  }
+})
+
+test('secure JSON store rejects plaintext state in packaged builds by default', async () => {
+  const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-packaged-plaintext-'))
+  const storePath = join(userDataPath, 'workos-auth-session.json')
+  const discarded: SecureJsonStoreDiscardDetail[] = []
+  const originalWarn = console.warn
+  console.warn = () => {}
+
+  try {
+    await fs.writeFile(storePath, JSON.stringify({ pkce: null, session: null }))
+    const store = new SecureJsonStore<TestAuthStoreSchema>(
+      {
+        fileName: 'workos-auth-session.json',
+        validate: isTestAuthStoreSchema,
+        onExistingStateDiscarded: (detail) => discarded.push(detail),
+      },
+      createTestRuntime(userDataPath, {
+        isPackaged: true,
+      }),
+    )
+
+    assert.equal(await store.load(), null)
+    assert.equal(discarded.length, 1)
+    assert.equal(discarded[0].looksPlaintext, true)
+    assert.match(discarded[0].message ?? '', /Plaintext secure JSON store read is disabled/)
+  } finally {
+    console.warn = originalWarn
+    await fs.rm(userDataPath, { recursive: true, force: true })
+  }
+})
+
+test('secure JSON store can read packaged plaintext state only with migration opt-in', async () => {
+  const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-packaged-migration-'))
+  const previous = process.env.SOL_SECURE_JSON_STORE_ALLOW_PACKAGED_PLAINTEXT_READ
+  process.env.SOL_SECURE_JSON_STORE_ALLOW_PACKAGED_PLAINTEXT_READ = '1'
+
+  try {
+    const value: TestAuthStoreSchema = { pkce: null, session: null }
+    await fs.writeFile(join(userDataPath, 'workos-auth-session.json'), JSON.stringify(value))
+    const store = new SecureJsonStore<TestAuthStoreSchema>(
+      {
+        fileName: 'workos-auth-session.json',
+        validate: isTestAuthStoreSchema,
+      },
+      createTestRuntime(userDataPath, {
+        isPackaged: true,
+      }),
+    )
+
+    assert.deepEqual(await store.load(), value)
+  } finally {
+    if (previous === undefined) {
+      delete process.env.SOL_SECURE_JSON_STORE_ALLOW_PACKAGED_PLAINTEXT_READ
+    } else {
+      process.env.SOL_SECURE_JSON_STORE_ALLOW_PACKAGED_PLAINTEXT_READ = previous
+    }
+    await fs.rm(userDataPath, { recursive: true, force: true })
+  }
+})
+
+test('secure JSON store does not parse encrypted-looking state as text when encryption is unavailable', async () => {
+  const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-read-unavailable-'))
+  const storePath = join(userDataPath, 'workos-auth-session.json')
+  const discarded: SecureJsonStoreDiscardDetail[] = []
+  const originalWarn = console.warn
+  console.warn = () => {}
+
+  try {
+    await fs.writeFile(storePath, Buffer.from([0x76, 0x31, 0x30, 0xe0]))
+    const store = new SecureJsonStore<TestAuthStoreSchema>(
+      {
+        fileName: 'workos-auth-session.json',
+        validate: isTestAuthStoreSchema,
+        onExistingStateDiscarded: (detail) => discarded.push(detail),
+      },
+      createTestRuntime(userDataPath, {
+        isAsyncEncryptionAvailable: () => false,
+      }),
+    )
+
+    assert.equal(await store.load(), null)
+    assert.equal(discarded.length, 1)
+    assert.equal(discarded[0].encryptionAvailable, false)
+    assert.match(discarded[0].message ?? '', /cannot decrypt existing state/)
+  } finally {
+    console.warn = originalWarn
+    await fs.rm(userDataPath, { recursive: true, force: true })
+  }
+})
+
 test('secure JSON store decrypt timeout budget is longer than encrypt and env-overridable', async () => {
+  assert.equal(readSecureJsonStoreCryptoTimeoutMs('availability'), 5_000)
   assert.equal(readSecureJsonStoreCryptoTimeoutMs('encrypt'), 5_000)
   assert.equal(readSecureJsonStoreCryptoTimeoutMs('decrypt'), 30_000)
   await withCryptoTimeoutEnv(123, async () => {
+    assert.equal(readSecureJsonStoreCryptoTimeoutMs('availability'), 123)
     assert.equal(readSecureJsonStoreCryptoTimeoutMs('encrypt'), 123)
     assert.equal(readSecureJsonStoreCryptoTimeoutMs('decrypt'), 123)
   })
@@ -344,13 +470,13 @@ test('secure JSON store uses SOL_USER_DATA_PATH when Electron runtime is unavail
       } as unknown as SecureJsonStoreRuntime,
     )
     const value: TestAuthStoreSchema = { pkce: null, session: null }
-    await store.save(value)
+    await fs.writeFile(join(userDataPath, 'worker-auth.json'), JSON.stringify(value))
 
-    assert.equal(
-      await fs.readFile(join(userDataPath, 'worker-auth.json'), 'utf8'),
-      JSON.stringify(value),
-    )
     assert.deepEqual(await store.load(), value)
+    await assert.rejects(
+      store.save(value),
+      /Secure JSON store encryption unavailable for worker-auth\.json; refusing to write plaintext/,
+    )
   } finally {
     if (previousUserDataPath === undefined) {
       delete process.env.SOL_USER_DATA_PATH
