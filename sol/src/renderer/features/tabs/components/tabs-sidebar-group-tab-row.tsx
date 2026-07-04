@@ -10,6 +10,7 @@ import { BrowserChromeTitleText } from '@renderer/features/tabs/components/brows
 import { TabTitleInlineEditor } from '@renderer/features/tabs/components/tab-title-inline-editor'
 import { TabsSidebarSplitSegments } from '@renderer/features/tabs/components/tabs-sidebar-split-segments'
 import {
+  getBrowserTabChromeDiffStats,
   getBrowserTabChromeTitle,
   getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
@@ -248,6 +249,7 @@ function TabsSidebarGroupTabRowComponent({
                     animateFromNewChat={shouldAnimateBrowserTabChromeTitle(groupTab)}
                     animationIdentity={getBrowserTabChromeTitleAnimationIdentity(groupTab)}
                     className="tabs-sidebar__title"
+                    diffStats={getBrowserTabChromeDiffStats(groupTab)}
                     title={groupTabTitle}
                   />
                 )}

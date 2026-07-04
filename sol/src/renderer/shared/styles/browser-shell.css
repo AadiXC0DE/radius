@@ -121,6 +121,8 @@
   --window-c-tab-inactive-text: #000;
   --window-c-tab-favicon-bg: rgba(0, 0, 0, 0.06);
   --window-c-tab-active-favicon-bg: rgba(0, 0, 0, 0.08);
+  --window-c-tab-diff-addition-text: #0EA54F;
+  --window-c-tab-diff-deletion-text: #D93036;
   /* Matches `.tab-add:hover` so the whole right-side cluster (tabs +
    * add button + tab-search chevron) reads as one consistent surface
    * on hover. */
@@ -778,6 +780,8 @@
   --window-c-tab-inactive-text: rgba(255, 255, 255, 0.7);
   --window-c-tab-favicon-bg: rgba(255, 255, 255, 0.08);
   --window-c-tab-active-favicon-bg: rgba(255, 255, 255, 0.1);
+  --window-c-tab-diff-addition-text: #5ECC71;
+  --window-c-tab-diff-deletion-text: #FF6762;
   /* Matches the dark-mode `.tab-add:hover` value. */
   --window-c-tab-hover-bg: rgba(255, 255, 255, 0.105);
   --window-c-tab-active-shadow:
@@ -5162,6 +5166,21 @@ html, body, #app {
 
 [data-browser-chrome-title-typing='true'] {
   position: relative;
+}
+
+[data-browser-chrome-diff-title='true'] {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.browser-chrome-diff-title__addition {
+  color: var(--window-c-tab-diff-addition-text);
+}
+
+.browser-chrome-diff-title__deletion {
+  color: var(--window-c-tab-diff-deletion-text);
 }
 
 .browser-chrome-title-text__measure {
