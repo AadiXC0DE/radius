@@ -605,8 +605,18 @@ export async function handleCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallb
         retryExternalUrl: error.retryExternalUrl,
       }
     }
-    return { success: false, error: error instanceof Error ? error.message : String(error) }
+    return { success: false, error: workOSAuthUserFacingErrorMessage(error) }
   }
+}
+
+// Sign-in flows read/write the secure session store, so a stuck keychain
+// (SecureJsonStoreTimeoutError) can surface here. Translate it for the
+// renderer instead of leaking the internal timeout wording.
+export function workOSAuthUserFacingErrorMessage(error: unknown): string {
+  if (error instanceof SecureJsonStoreTimeoutError) {
+    return 'Sol could not access the macOS keychain to read your sign-in state. Please try again in a moment.'
+  }
+  return error instanceof Error ? error.message : String(error)
 }
 
 async function refreshSession(session: StoredWorkOSAuthSession): Promise<BrowserShellWorkOSAuthSession> {
