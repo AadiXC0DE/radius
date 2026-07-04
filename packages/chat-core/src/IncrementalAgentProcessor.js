@@ -584,6 +584,9 @@ export class IncrementalAgentProcessor {
         if (evt.tool) {
             item.tool = evt.tool;
         }
+        if (isNewTool && item.startedAtMs === undefined) {
+            item.startedAtMs = evt.timestampMs ?? Date.now();
+        }
         const usesInterleavedBatches = isInterleavedAdapter(this.adapterId);
         // For adapters that use interleaved batches: add work tools to the current batch
         // on FIRST occurrence (regardless of subtype - some adapters might send
@@ -813,6 +816,9 @@ export class IncrementalAgentProcessor {
                 }
             }
             item.status = 'completed';
+            if (item.completedAtMs === undefined) {
+                item.completedAtMs = evt.timestampMs ?? Date.now();
+            }
             this.dispelPermissionRequest(item);
             const existingPayload = item.payload ?? {};
             // Merge args from started event with args from completed event
@@ -828,6 +834,9 @@ export class IncrementalAgentProcessor {
         }
         else if (evt.subtype === 'cancelled' || evt.subtype === 'skipped') {
             item.status = evt.subtype;
+            if (item.completedAtMs === undefined) {
+                item.completedAtMs = evt.timestampMs ?? Date.now();
+            }
             this.dispelPermissionRequest(item);
             const existingPayload = item.payload ?? {};
             const existingArgs = existingPayload.args ?? {};
@@ -882,6 +891,9 @@ export class IncrementalAgentProcessor {
         for (const [, tool] of this.toolByCallId) {
             if (tool.runId === runId && (tool.status === 'started' || tool.status === 'streaming')) {
                 tool.status = 'completed';
+                if (tool.completedAtMs === undefined) {
+                    tool.completedAtMs = timestampMs ?? Date.now();
+                }
             }
         }
         this.closeCurrentInterleavedBatch(runId, timestampMs);
@@ -918,6 +930,9 @@ export class IncrementalAgentProcessor {
         for (const [, tool] of this.toolByCallId) {
             if (tool.runId === runId && (tool.status === 'started' || tool.status === 'streaming')) {
                 tool.status = 'completed';
+                if (tool.completedAtMs === undefined) {
+                    tool.completedAtMs = evt.timestampMs ?? Date.now();
+                }
                 tool.payload = { ...(tool.payload || {}), error: { message: evt.message } };
             }
         }
@@ -1011,9 +1026,17 @@ export class IncrementalAgentProcessor {
         items.sort((a, b) => {
             const aNum = parseInt(a.key.split('-').pop() ?? '0', 10);
             const bNum = parseInt(b.key.split('-').pop() ?? '0', 10);
-            // For tool items, sort completed before in-progress
-            const aIsInProgressTool = a.kind === 'tool' && (a.status === 'started' || a.status === 'streaming');
-            const bIsInProgressTool = b.kind === 'tool' && (b.status === 'started' || b.status === 'streaming');
+            // For tool items, sort completed before in-progress. Background task
+            // rows (backgrounded subagents/commands) are exempt: they stay running
+            // long after later text streams, so floating them would permanently
+            // detach them from the text that introduced them — anchor those in
+            // creation order instead.
+            const aIsInProgressTool = a.kind === 'tool' &&
+                (a.status === 'started' || a.status === 'streaming') &&
+                !a.tool?.background;
+            const bIsInProgressTool = b.kind === 'tool' &&
+                (b.status === 'started' || b.status === 'streaming') &&
+                !b.tool?.background;
             if (aIsInProgressTool !== bIsInProgressTool) {
                 // In-progress tools go to the end
                 return aIsInProgressTool ? 1 : -1;

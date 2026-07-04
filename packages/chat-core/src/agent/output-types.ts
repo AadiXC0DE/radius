@@ -65,6 +65,10 @@ export type ToolItem = {
   /** Structured semantic metadata preserved from the normalized agent event. */
   tool?: ToolMetadata
   status: 'pending' | 'started' | 'streaming' | 'completed' | 'skipped' | 'cancelled'
+  /** When the tool call was first observed; lets work headers time tool-only blocks (e.g. background subagents). */
+  startedAtMs?: number
+  /** When the tool reached a terminal status. */
+  completedAtMs?: number
   /**
    * When set, the tool is paused awaiting an explicit user decision on
    * a permission prompt the underlying agent emitted. Cleared once the
