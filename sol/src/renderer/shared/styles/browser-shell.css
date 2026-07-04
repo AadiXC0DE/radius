@@ -5486,6 +5486,14 @@ html, body, #app {
     opacity var(--sidebar-motion-fast-duration) ease;
 }
 
+.tabs-sidebar__group-menu-tooltip {
+  display: inline-flex;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+}
+
 .tabs-sidebar__group-disclosure {
   flex: 0 0 auto;
   width: 22px;
