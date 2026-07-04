@@ -74,6 +74,7 @@
                                      agentRows:(NSArray<NSDictionary*>*)agentRows;
 - (NSButton*)makePrimaryActionButton:(NSString*)title action:(SEL)action;
 - (void)defaultChatAgentSelectionChanged:(NSPopUpButton*)sender;
+- (void)selectActiveChatSetupLaneFromSegment:(NSSegmentedControl*)sender;
 - (void)selectChatSetupLaneFromSegment:(NSSegmentedControl*)sender;
 - (void)saveChatApiKeyFromButton:(NSButton*)sender;
 - (void)saveChatApiKeyFromTextField:(NSTextField*)sender;
@@ -93,7 +94,7 @@
 - (NSImage*)settingsMenuIconImageFromSourceImage:(NSImage*)sourceImage
                                            label:(NSString*)label
                                    plateColorHex:(NSString*)plateColorHex;
-- (NSImage*)imageByTrimmingTransparentPadding:(NSImage*)image;
+- (NSRect)contentRectByTrimmingTransparentPadding:(NSImage*)image;
 
 @end
 

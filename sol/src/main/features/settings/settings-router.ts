@@ -11,8 +11,12 @@ import { createMacNativeSettingsBridge } from './native-settings-bridge'
 import { MacNativeSettingsPresenter } from './settings-presenter'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
-import { writeSolDeclaredChatDefaults } from './sol-settings-toml'
-import { setNativeChatAgentConnectState } from './native-chat-agent-ui-state'
+import { writeSolAgentPermissions, writeSolDeclaredChatDefaults } from './sol-settings-toml'
+import { isAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
+import {
+  setNativeChatAgentConnectState,
+  setNativeHarnessSetupLaneConnectState,
+} from './native-chat-agent-ui-state'
 import {
   cancelAgentAuth,
   connectAgentAuth,
@@ -414,6 +418,17 @@ function clearCachedHarnessModelCatalog(provider: string): void {
   broadcastSettingsPreferences()
 }
 
+function setAgentHarnessActiveSetupLane(harnessId: string, setupLaneId: string): void {
+  if (!harnessId || !setupLaneId) return
+  updateNativeSettingsPreferences({
+    agentHarnessActiveSetupLanes: {
+      ...getNativeSettingsPreferences().agentHarnessActiveSetupLanes,
+      [harnessId]: setupLaneId,
+    },
+  })
+  broadcastSettingsPreferences()
+}
+
 async function runQuietSettingsUpdate(action: () => Promise<unknown>): Promise<void> {
   const runId = ++settingsUpdateRunId
   const startedAt = Date.now()
@@ -598,6 +613,14 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       broadcastSettingsPreferences()
       scheduleMacPresenterRefresh()
       return
+    case 'set-agent-permissions':
+      // Writes ~/.sol/settings.toml [agents.<provider>] permissions. Same
+      // fan-out contract as set-default-chat-model above.
+      if (!isAgentPermissionSetting(action.permissions)) return
+      writeSolAgentPermissions(action.provider, action.permissions)
+      broadcastSettingsPreferences()
+      scheduleMacPresenterRefresh()
+      return
     case 'update-preference':
       updateNativeSettingsPreferences({ [action.key]: action.value })
       if (action.key === 'themePreference' && typeof action.value === 'string') {
@@ -642,15 +665,50 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       return
     }
     case 'save-agent-api-key': {
+      console.info('[settings-router:api-key] save-agent-api-key start', {
+        agent: action.agent,
+        hasApiKey: action.apiKey.trim().length > 0,
+        apiKeyLength: action.apiKey.trim().length,
+        rawLength: action.apiKey.length,
+      })
       await savePiProviderApiKey(parsePiInferenceProviderId(action.agent), action.apiKey)
+      console.info('[settings-router:api-key] save-agent-api-key complete', {
+        agent: action.agent,
+      })
+      scheduleMacPresenterRefresh()
+      return
+    }
+    case 'set-harness-active-setup-lane': {
+      setAgentHarnessActiveSetupLane(action.harnessId, action.setupLaneId)
       scheduleMacPresenterRefresh()
       return
     }
     case 'submit-harness-settings': {
+      const apiKey = typeof action.values?.apiKey === 'string'
+        ? action.values.apiKey
+        : typeof action.apiKey === 'string'
+          ? action.apiKey
+          : undefined
+      console.info('[settings-router:api-key] submit-harness-settings start', {
+        provider: action.provider,
+        harnessId: action.harnessId,
+        setupLaneId: action.setupLaneId,
+        hasValues: Boolean(action.values),
+        hasApiKey: typeof apiKey === 'string' && apiKey.trim().length > 0,
+        apiKeyLength: typeof apiKey === 'string' ? apiKey.trim().length : 0,
+        rawLength: typeof apiKey === 'string' ? apiKey.length : 0,
+      })
       const result = await submitRuntimeManagedAgentSettings(action.provider, {
         setupLaneId: action.setupLaneId,
         values: action.values ?? (action.apiKey ? { apiKey: action.apiKey } : {}),
       })
+      console.info('[settings-router:api-key] submit-harness-settings complete', {
+        provider: action.provider,
+        harnessId: action.harnessId,
+        setupLaneId: action.setupLaneId,
+        hasModelCatalog: Boolean(result?.modelCatalog),
+      })
+      setAgentHarnessActiveSetupLane(action.harnessId, action.setupLaneId)
       if (result) cacheHarnessModelCatalog(result.modelCatalog)
       emitAgentAuthChanged()
       scheduleMacPresenterRefresh()
@@ -666,13 +724,33 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       return
     }
     case 'execute-harness-settings-action': {
-      const result = await executeRuntimeManagedAgentSettingsAction(action.provider, {
-        setupLaneId: action.setupLaneId,
-        actionId: action.actionId,
-      })
-      if (result) cacheHarnessModelCatalog(result.modelCatalog)
-      emitAgentAuthChanged()
-      scheduleMacPresenterRefresh()
+      if (action.setupLaneId) {
+        setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'running')
+        scheduleMacPresenterRefresh()
+      }
+      try {
+        const result = await executeRuntimeManagedAgentSettingsAction(action.provider, {
+          setupLaneId: action.setupLaneId,
+          actionId: action.actionId,
+        })
+        if (action.setupLaneId) {
+          setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'success')
+          setAgentHarnessActiveSetupLane(action.harnessId, action.setupLaneId)
+          setTimeout(() => {
+            setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'idle')
+            scheduleMacPresenterRefresh()
+          }, 1500)
+        }
+        if (result) cacheHarnessModelCatalog(result.modelCatalog)
+        emitAgentAuthChanged()
+        scheduleMacPresenterRefresh()
+      } catch (error) {
+        if (action.setupLaneId) {
+          setNativeHarnessSetupLaneConnectState(action.harnessId, action.setupLaneId, 'idle')
+          scheduleMacPresenterRefresh()
+        }
+        throw error
+      }
       return
     }
     case 'connect-github': {

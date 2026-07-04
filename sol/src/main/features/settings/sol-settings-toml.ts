@@ -3,12 +3,17 @@ import path from 'node:path'
 
 import { solBrowserHome } from '@main/lib/persistence/sol-browser-state'
 import { writeUtf8Atomic } from '@main/lib/encoding/safe-utf8'
+import {
+  isAgentPermissionSetting,
+  type AgentPermissionSetting,
+} from '@shared/chat/agent-permission-settings'
 
 /**
  * Hand-declared chat defaults from `~/.sol/settings.toml`. This file is the
  * user-authored source of truth for new-chat identity — which harness model
- * (and intelligence/speed) a fresh conversation starts with. Per-conversation
- * picks never write here; only the user (or a future Settings UI) does.
+ * (and intelligence/speed) a fresh conversation starts with, and each
+ * provider's default permission policy. Per-conversation picks never write
+ * here; only the user (or the Settings UI) does.
  *
  * Expected shape:
  *
@@ -17,16 +22,22 @@ import { writeUtf8Atomic } from '@main/lib/encoding/safe-utf8'
  *   intelligence = "xhigh"
  *   speed = "fast"
  *
+ *   [agents.claude-code]
+ *   permissions = "auto"   # manual | auto | full | bypass
+ *
  * Parsing is deliberately forgiving: unknown sections/keys are ignored and a
  * malformed file yields `null` rather than an error, because a typo in a
  * hand-edited file must never break settings fan-out. Model/level validity is
  * enforced downstream by the runtime-selection resolver (catalog membership +
- * clamps), not here.
+ * clamps), not here; permission values are the exception since the enum is
+ * closed — unknown values are dropped at parse.
  */
 export type SolDeclaredChatDefaults = {
   model?: string
   intelligenceLevel?: string
   speed?: string
+  /** Per-runtime-provider permission policy from `[agents.<provider>]`. */
+  agentPermissions?: Record<string, AgentPermissionSetting>
 }
 
 const SETTINGS_TOML_FILE = 'settings.toml'
@@ -60,7 +71,10 @@ function parseScalar(raw: string): string | undefined {
   return trimmed
 }
 
-const CHAT_DEFAULT_KEYS: Record<string, keyof SolDeclaredChatDefaults> = {
+/** The scalar `[chat]` fields; `agentPermissions` lives in `[agents.*]` sections. */
+type ChatDefaultField = 'model' | 'intelligenceLevel' | 'speed'
+
+const CHAT_DEFAULT_KEYS: Record<string, ChatDefaultField> = {
   default_model: 'model',
   model: 'model',
   intelligence: 'intelligenceLevel',
@@ -69,65 +83,82 @@ const CHAT_DEFAULT_KEYS: Record<string, keyof SolDeclaredChatDefaults> = {
 }
 
 /** Canonical TOML key written for each declared-default field. */
-const CHAT_FIELD_TOML_KEYS: Record<keyof SolDeclaredChatDefaults, string> = {
+const CHAT_FIELD_TOML_KEYS: Record<ChatDefaultField, string> = {
   model: 'default_model',
   intelligenceLevel: 'intelligence',
   speed: 'speed',
 }
 
-const CHAT_FIELD_ORDER: readonly (keyof SolDeclaredChatDefaults)[] = [
+const CHAT_FIELD_ORDER: readonly ChatDefaultField[] = [
   'model',
   'intelligenceLevel',
   'speed',
 ]
 
+const AGENT_SECTION_PATTERN = /^\[agents\.([A-Za-z0-9_-]+)\]$/
+
+function agentSectionHeader(provider: string): string {
+  return `[agents.${provider}]`
+}
+
 export function parseSolDeclaredChatDefaults(toml: string): SolDeclaredChatDefaults | null {
   const defaults: SolDeclaredChatDefaults = {}
-  let inChatSection = false
+  let section: { kind: 'chat' } | { kind: 'agent'; provider: string } | null = null
   for (const rawLine of toml.split(/\r?\n/)) {
     const line = stripComment(rawLine).trim()
     if (!line) continue
     if (line.startsWith('[')) {
-      inChatSection = line === '[chat]'
+      const agentMatch = AGENT_SECTION_PATTERN.exec(line)
+      section = line === '[chat]'
+        ? { kind: 'chat' }
+        : agentMatch
+          ? { kind: 'agent', provider: agentMatch[1] }
+          : null
       continue
     }
-    if (!inChatSection) continue
+    if (!section) continue
     const separatorIndex = line.indexOf('=')
     if (separatorIndex <= 0) continue
     const key = line.slice(0, separatorIndex).trim()
-    const field = CHAT_DEFAULT_KEYS[key]
-    if (!field) continue
     const value = parseScalar(line.slice(separatorIndex + 1))
-    if (value) defaults[field] = value
+    if (!value) continue
+    if (section.kind === 'chat') {
+      const field = CHAT_DEFAULT_KEYS[key]
+      if (field) defaults[field] = value
+    } else if (key === 'permissions' && isAgentPermissionSetting(value)) {
+      defaults.agentPermissions = {
+        ...defaults.agentPermissions,
+        [section.provider]: value,
+      }
+    }
   }
   return Object.keys(defaults).length > 0 ? defaults : null
 }
 
-function chatDefaultLine(field: keyof SolDeclaredChatDefaults, value: string): string {
+function chatDefaultLine(field: ChatDefaultField, value: string): string {
   // JSON.stringify yields a valid TOML basic string for our simple values.
   return `${CHAT_FIELD_TOML_KEYS[field]} = ${JSON.stringify(value)}`
 }
 
 /**
- * Upsert a single `[chat]` key into an existing TOML document, preserving every
- * other section, key, and comment. Mirrors the forgiving read semantics: any
- * key alias mapping to the same field (e.g. `model` vs `default_model`) is
- * treated as the same declaration and updated in place. When the `[chat]`
- * section is absent it is appended; when it exists but lacks the key the new
- * line is inserted directly under the header.
+ * Upsert a single key into one section of an existing TOML document,
+ * preserving every other section, key, and comment. When the section is
+ * absent it is appended; when it exists but lacks the key the new line is
+ * inserted directly under the header. `matchesKey` decides which existing
+ * declaration counts as the same key (so read-side aliases update in place).
  */
-export function upsertChatSectionKey(
+function upsertSectionKey(
   source: string,
-  field: keyof SolDeclaredChatDefaults,
-  value: string,
+  sectionHeader: string,
+  nextLine: string,
+  matchesKey: (key: string) => boolean,
 ): string {
-  const nextLine = chatDefaultLine(field, value)
   const lines = source.split(/\r?\n/)
-  const headerIndex = lines.findIndex((line) => stripComment(line).trim() === '[chat]')
+  const headerIndex = lines.findIndex((line) => stripComment(line).trim() === sectionHeader)
 
   if (headerIndex === -1) {
     const base = source.replace(/\s*$/, '')
-    return `${base ? `${base}\n\n` : ''}[chat]\n${nextLine}\n`
+    return `${base ? `${base}\n\n` : ''}${sectionHeader}\n${nextLine}\n`
   }
 
   let sectionEnd = lines.length
@@ -142,7 +173,7 @@ export function upsertChatSectionKey(
     const content = stripComment(lines[index]).trim()
     const separatorIndex = content.indexOf('=')
     if (separatorIndex <= 0) continue
-    if (CHAT_DEFAULT_KEYS[content.slice(0, separatorIndex).trim()] === field) {
+    if (matchesKey(content.slice(0, separatorIndex).trim())) {
       lines[index] = nextLine
       return lines.join('\n')
     }
@@ -150,6 +181,24 @@ export function upsertChatSectionKey(
 
   lines.splice(headerIndex + 1, 0, nextLine)
   return lines.join('\n')
+}
+
+/**
+ * Upsert a single `[chat]` key. Mirrors the forgiving read semantics: any key
+ * alias mapping to the same field (e.g. `model` vs `default_model`) is treated
+ * as the same declaration and updated in place.
+ */
+export function upsertChatSectionKey(
+  source: string,
+  field: ChatDefaultField,
+  value: string,
+): string {
+  return upsertSectionKey(
+    source,
+    '[chat]',
+    chatDefaultLine(field, value),
+    (key) => CHAT_DEFAULT_KEYS[key] === field,
+  )
 }
 
 /**
@@ -173,6 +222,35 @@ export function writeSolDeclaredChatDefaults(update: SolDeclaredChatDefaults): v
     const value = update[field]?.trim()
     if (value) next = upsertChatSectionKey(next, field, value)
   }
+
+  if (next === source) return
+  writeUtf8Atomic(filePath, next.endsWith('\n') ? next : `${next}\n`)
+}
+
+/**
+ * Persist one provider's default permission policy into the
+ * `[agents.<provider>]` section of `~/.sol/settings.toml`. Same fan-out
+ * contract as `writeSolDeclaredChatDefaults`; the unchanged-write no-op is
+ * what keeps the router's broadcast + the file watcher from looping.
+ */
+export function writeSolAgentPermissions(
+  provider: string,
+  setting: AgentPermissionSetting,
+): void {
+  const filePath = solSettingsTomlPath()
+  let source = ''
+  try {
+    if (existsSync(filePath)) source = readFileSync(filePath, 'utf8')
+  } catch {
+    source = ''
+  }
+
+  const next = upsertSectionKey(
+    source,
+    agentSectionHeader(provider),
+    `permissions = ${JSON.stringify(setting)}`,
+    (key) => key === 'permissions',
+  )
 
   if (next === source) return
   writeUtf8Atomic(filePath, next.endsWith('\n') ? next : `${next}\n`)

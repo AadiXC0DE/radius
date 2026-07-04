@@ -24,12 +24,18 @@ import {
 } from '../../src/main/extensions/agent-harnesses/claude-code/index.ts'
 import type { BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
 import {
+  buildClaudeCodeEnv,
   getUserClaudeCodeConfigStatus,
   saveUserClaudeCodeApiKey,
 } from '../../src/main/lib/claude-code/user-config.ts'
 import { zodRawShapeFromJsonSchema } from '../../src/main/lib/claude-code/dynamic-tools.ts'
 import { parseAgentHarnessSettingsConfig } from '../../src/shared/agent-runtime/harness-settings-catalog.ts'
 import { agentHarnessSettingsConfigToml } from '../../src/main/extensions/agent-harnesses/claude-code/config.generated.ts'
+
+const CLAUDE_HARNESS_INDEX_PATH = join(
+  process.cwd(),
+  'src/main/extensions/agent-harnesses/claude-code/index.ts',
+)
 
 test('runtime model id normalizes to the claude-code namespace', () => {
   assert.equal(claudeCodeRuntimeModelId('opus-4-8'), 'claude-code/opus-4-8')
@@ -151,6 +157,21 @@ test('API key setup writes a Sol-owned credentials file and reports connected', 
   assert.equal(status.credentialType, 'api-key')
 })
 
+test('Claude Code env only injects Sol-saved API keys for the API key lane', async () => {
+  const claudeHome = await mkdtemp(join(tmpdir(), 'sol-claude-env-'))
+  const env = { BROWSER_SHELL_USER_CLAUDE_HOME: claudeHome } as NodeJS.ProcessEnv
+  await saveUserClaudeCodeApiKey('  sk-ant-lane-key  ', env)
+
+  const apiKeyLaneEnv = await buildClaudeCodeEnv({ env, activeSetupLaneId: 'claude-api-key' })
+  const oauthLaneEnv = await buildClaudeCodeEnv({
+    env: { ...env, ANTHROPIC_API_KEY: 'sk-ant-env-key' },
+    activeSetupLaneId: 'claude-oauth',
+  })
+
+  assert.equal(apiKeyLaneEnv.ANTHROPIC_API_KEY, 'sk-ant-lane-key')
+  assert.equal(oauthLaneEnv.ANTHROPIC_API_KEY, undefined)
+})
+
 test('native OAuth credentials are classified as a Claude account connection', async () => {
   const claudeHome = await mkdtemp(join(tmpdir(), 'sol-claude-oauth-'))
   const env = {
@@ -262,4 +283,55 @@ test('extension owns settings status, API key submit, and native actions', async
   await settings.execute!({ actionId: 'claude.login', setupLaneId: 'claude-oauth' })
   await settings.execute!({ actionId: 'claude.openSettings' })
   assert.deepEqual(executedActions, ['login', 'open:settings-file'])
+})
+
+test('Claude login runs hidden without opening a Terminal command file', async () => {
+  const source = await readFile(CLAUDE_HARNESS_INDEX_PATH, 'utf8')
+
+  assert.match(source, /runHiddenCliLogin/)
+  assert.match(source, /command: claudePath/)
+  assert.match(source, /args: \['auth', 'login'\]/)
+  assert.match(source, /CLAUDE_CONFIG_DIR: getUserClaudeCodeHome\(\)/)
+  assert.doesNotMatch(source, /Run Claude Login\.command/)
+  assert.doesNotMatch(source, /openPathInDefaultApp\(scriptPath\)/)
+  assert.doesNotMatch(source, /writeFile\(scriptPath/)
+})
+
+test('Claude account lane is not configured by API key auth status', async () => {
+  const extension = createClaudeCodeRuntimeExtension({
+    startTurn: async () => {},
+    abortTurn: () => {},
+    steerTurn: () => {},
+    getAuthStatus: async () => ({
+      connected: true,
+      credentialSource: 'auth-file',
+      credentialType: 'api-key',
+      description: 'Claude Code will use the saved Anthropic API key.',
+      providerLabel: 'Anthropic',
+      authLabel: 'API key',
+      homePath: '/tmp/.claude',
+      settingsPath: '/tmp/.claude/settings.json',
+      authPath: '/tmp/.claude/.credentials.json',
+    }),
+    saveApiKey: async () => {},
+    runLogin: async () => {},
+    openConfig: async () => {},
+  })
+
+  assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'claude-oauth' }), {
+    connected: false,
+    credentialSource: 'none',
+    credentialType: 'ambient',
+    description: 'Run claude login to use your Claude subscription login.',
+    providerLabel: 'Claude',
+    authLabel: 'Needs login',
+  })
+  assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'claude-api-key' }), {
+    connected: true,
+    credentialSource: 'auth-file',
+    credentialType: 'api-key',
+    description: 'Claude Code will use the saved Anthropic API key.',
+    providerLabel: 'Anthropic',
+    authLabel: 'API key',
+  })
 })

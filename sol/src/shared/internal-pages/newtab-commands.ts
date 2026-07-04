@@ -1,5 +1,6 @@
 import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '../chat/contracts.ts'
+import { isBrowserShellPermissionMode } from '../chat/agent-permission-settings.ts'
 import { parseSolCoreExtensionSurfaceUrl } from '../sol-core-surfaces'
 import type { BrowserShellWorkspaceKind } from '../worktrees/contracts'
 
@@ -198,9 +199,7 @@ export function parseNewtabStartChatRuntime(input: {
     ...(credentialSource ? { credentialSource } : {}),
     ...(intelligenceLevel ? { intelligenceLevel } : {}),
     ...(speed ? { speed } : {}),
-    ...(permissionMode === 'auto-approve' || permissionMode === 'ask' || permissionMode === 'default'
-      ? { permissionMode }
-      : {}),
+    ...(isBrowserShellPermissionMode(permissionMode) ? { permissionMode } : {}),
     ...(chatMode === 'agent' || chatMode === 'plan'
       ? { chatMode }
       : {}),

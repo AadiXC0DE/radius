@@ -48,7 +48,10 @@ import {
   isPiCodexIntelligenceLevel,
   isPiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
+import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
+import { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS } from '@renderer/features/chat/runtime/permission-options'
 import {
+  permissionModeForProviderSwitch,
   resolveBrowserShellRuntimeSelection,
   resolveBrowserShellRuntimeSelectionForModelSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
@@ -569,6 +572,34 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       window.setTimeout(focusInput, 0)
     })
   }, [])
+
+  const closeMenuRef = useLatestValue(closeMenu)
+  const focusChatInputRef = useLatestValue(focusChatInput)
+
+  React.useEffect(() => {
+    const handleFocusShortcut = (event: KeyboardEvent) => {
+      if (
+        event.key.toLowerCase() !== 'e' ||
+        !event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.isComposing
+      ) {
+        return
+      }
+
+      event.preventDefault()
+      event.stopPropagation()
+      closeMenuRef.current()
+      focusChatInputRef.current()
+    }
+
+    document.addEventListener('keydown', handleFocusShortcut, true)
+    return () => {
+      document.removeEventListener('keydown', handleFocusShortcut, true)
+    }
+  }, [closeMenuRef, focusChatInputRef])
 
   const requestTerminalFocus = React.useCallback(() => {
     const focus = () => terminalDockRef.current?.focusTerminal()
@@ -1262,6 +1293,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const nextRuntime = resolveBrowserShellRuntimeSelectionForModelSelection({
       runtime,
       selection,
+      declaredAgentPermissions: newtabGlobalSnapshot.agentPermissions,
     })
 
     if (
@@ -1282,7 +1314,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }
 
     return nextRuntime
-  }, [resolvedChatId, runtime])
+  }, [newtabGlobalSnapshot.agentPermissions, resolvedChatId, runtime])
 
   const submitContent = React.useCallback(async (
     content: ChatInputEditorContent,
@@ -1786,6 +1818,17 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       credentialSource: selection?.credentialSource,
       intelligenceLevel: clampRuntimeIntelligenceLevelForRuntimeModel(nextModel, runtime.intelligenceLevel),
       speed: clampRuntimeSpeedForRuntimeModel(nextModel, runtime.speed),
+      // Provider switches use the chat's remembered pick for the new provider,
+      // else that provider's declared settings default.
+      permissionMode: permissionModeForProviderSwitch(
+        nextProvider,
+        {
+          provider: runtime.provider,
+          permissionMode: runtime.permissionMode,
+          permissionModeByProvider: runtime.permissionModeByProvider,
+        },
+        newtabGlobalSnapshot.agentPermissions,
+      ),
     }
     debugHarnessSelection('internal-chat:model-selected', {
       chatId: resolvedChatId,
@@ -1806,10 +1849,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     })
   }, [
     applyOptimisticRuntimePatch,
+    newtabGlobalSnapshot.agentPermissions,
     postChatCommand,
     resolvedChatId,
     runtime.intelligenceLevel,
     runtime.model,
+    runtime.permissionMode,
+    runtime.permissionModeByProvider,
     runtime.provider,
     runtime.speed,
   ])
@@ -1841,6 +1887,32 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       runtime: runtimePatch,
     })
   }, [applyOptimisticRuntimePatch, postChatCommand, resolvedChatId, runtime.model])
+
+  const handlePermissionModeChange = React.useCallback((nextPermissionMode: string) => {
+    if (!isBrowserShellPermissionMode(nextPermissionMode)) return
+    const runtimePatch = {
+      permissionMode: nextPermissionMode,
+      // Remember the pick for the active provider so switching providers and
+      // back restores it (chat-local; declared settings seed unseen providers).
+      permissionModeByProvider: {
+        ...runtime.permissionModeByProvider,
+        [runtime.provider]: nextPermissionMode,
+      },
+    }
+    applyOptimisticRuntimePatch(runtimePatch, 'permissions')
+    if (!resolvedChatId) return
+    postChatCommand({
+      type: 'select-runtime',
+      chatId: resolvedChatId,
+      runtime: runtimePatch,
+    })
+  }, [
+    applyOptimisticRuntimePatch,
+    postChatCommand,
+    resolvedChatId,
+    runtime.permissionModeByProvider,
+    runtime.provider,
+  ])
 
   const handleChatModeChange = React.useCallback((nextMode: string) => {
     if (nextMode !== 'agent' && nextMode !== 'plan') return
@@ -1926,6 +1998,18 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       onChange: handleSpeedChange,
     }) : false,
     [handleSpeedChange, runtime.speed, showSpeed, speedOptions],
+  )
+  const permissionsFeature = React.useMemo(
+    () => ({
+      value: runtime.permissionMode ?? 'default',
+      options: BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
+      onChange: handlePermissionModeChange,
+      openDirection: 'up' as const,
+      // Badge-only trigger; the label slides open on hover (drawer reveal).
+      hideText: true,
+      revealTextOnHover: true,
+    }),
+    [handlePermissionModeChange, runtime.permissionMode],
   )
   const projectContextFeature = React.useMemo(
     () => ({
@@ -2065,7 +2149,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     },
     sendDisabled: attachments.hasPendingAttachments,
     projectContext: projectContextFeature,
-    permissions: false,
+    permissions: permissionsFeature,
     providers: modesFeature,
     models: modelsFeature,
     intelligence: intelligenceFeature,
@@ -2075,6 +2159,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     queue: queueFeature,
     editor: editorFeature,
     shortcuts: undefined,
+    focusHint: '⌘E to focus',
     showBranchDropdown: true,
     branchCopyToastContextKey: snapshot?.conversation?.browserTabId ?? resolvedChatId ?? 'new-chat',
     branchFallbackName: composerBranchName,
@@ -2090,6 +2175,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     isStreaming,
     modelsFeature,
     modesFeature,
+    permissionsFeature,
     postChatCommand,
     projectContextFeature,
     queueFeature,

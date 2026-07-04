@@ -78,8 +78,11 @@ export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
  * - `ask`: every write/exec tool that the underlying agent gates is
  *   surfaced to the renderer and waits for an explicit allow/deny.
  * - `default`: the Pi harness chooses its default permission behavior.
+ * - `bypass`: stronger than `auto-approve` — the harness's own permission
+ *   layer is disabled too (Claude Code `bypassPermissions`, Codex
+ *   `approvalPolicy: never` + `sandbox: danger-full-access`).
  */
-export type BrowserShellPermissionMode = 'auto-approve' | 'ask' | 'default'
+export type BrowserShellPermissionMode = 'auto-approve' | 'ask' | 'default' | 'bypass'
 
 /**
  * User reply to a single permission prompt. Provider-agnostic.
@@ -132,6 +135,13 @@ export interface BrowserShellRuntimeSelection {
    * with conversations created before the dropdown shipped.
    */
   permissionMode?: BrowserShellPermissionMode
+  /**
+   * The chat's remembered permission picks, keyed by runtime provider.
+   * Written when the user changes the permission dropdown mid-chat; read
+   * when the chat switches providers so each provider keeps its own mode.
+   * Providers without an entry re-seed from the declared settings default.
+   */
+  permissionModeByProvider?: Record<string, BrowserShellPermissionMode>
   /**
    * Monotonic conversation-local version for runtime selection changes.
    * Host surfaces use this to distinguish a real selection refresh from

@@ -16,6 +16,7 @@ import type {
   BrowserShellAgentCredentialType,
 } from '@shared/agent-auth/contracts'
 import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
+import type { AgentPermissionSetting } from '@shared/chat/agent-permission-settings'
 import type { DesktopUpdateChannel } from '@sandbox-technologies/release-kit/desktop'
 
 export type SettingsSectionId =
@@ -90,6 +91,7 @@ export type NativeSettingsChatSetupFieldSnapshot = {
 export type NativeSettingsChatSetupLaneSnapshot = {
   id: string
   label: string
+  active?: boolean
   logo?: NativeSettingsChatAgentLogo
   description?: string
   detailRows?: NativeSettingsChatDetailRowSnapshot[]
@@ -135,6 +137,13 @@ export type NativeSettingsChatAdvancedSetupSnapshot = {
   actionPayload: NativeSettingsAction
 }
 
+export type NativeSettingsChatPermissionsControlSnapshot = {
+  label: string
+  description?: string
+  value: AgentPermissionSetting
+  menuOptions: NativeSettingsMenuOptionSnapshot[]
+}
+
 export type NativeSettingsChatAgentSnapshot = {
   id: NativeSettingsChatAgentId
   label: string
@@ -142,11 +151,15 @@ export type NativeSettingsChatAgentSnapshot = {
   description?: string
   overview?: string
   runtimeLabel?: string
+  runtimeProvider?: BrowserShellRuntimeProvider
   models?: string[]
   settingsItems?: string[]
   capabilities?: string[]
   setupLanes?: NativeSettingsChatSetupLaneSnapshot[]
+  activeSetupLaneId?: string
   advancedSetup?: NativeSettingsChatAdvancedSetupSnapshot
+  /** Per-provider default permission policy popup (absent → no control). */
+  permissionsControl?: NativeSettingsChatPermissionsControlSnapshot
   setupItems?: string[]
   authKind?: PiInferenceProviderAuthKind
   credentialSource?: BrowserShellAgentCredentialSource
@@ -352,6 +365,14 @@ export type NativeSettingsAction =
       model: string
     }
   | {
+      // Per-provider default permission policy; persisted to ~/.sol/settings.toml
+      // under [agents.<provider>]. Seeds new chats only; the composer dropdown
+      // still overrides per conversation.
+      type: 'set-agent-permissions'
+      provider: BrowserShellRuntimeProvider
+      permissions: AgentPermissionSetting
+    }
+  | {
       type: 'connect-agent'
       agent: PiInferenceProviderId
     }
@@ -375,6 +396,12 @@ export type NativeSettingsAction =
       setupLaneId: string
       values?: Record<string, string>
       apiKey?: string
+    }
+  | {
+      type: 'set-harness-active-setup-lane'
+      provider?: BrowserShellRuntimeProvider
+      harnessId: string
+      setupLaneId: string
     }
   | {
       type: 'clear-harness-settings'

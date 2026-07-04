@@ -97,7 +97,7 @@ interface ClaudeCodeSession {
   currentTurn: AttachedTurn | null
   pendingTurns: AttachedTurn[]
   /** Last-applied runtime knobs, diffed before live setModel/applyFlagSettings. */
-  applied: { sdkModel: string; planMode: boolean; fastMode: boolean; effort: string | undefined }
+  applied: { sdkModel: string; permissionMode: PermissionMode; fastMode: boolean; effort: string | undefined }
   /** Mutable per-turn browser context read by MCP tool executors at call time. */
   harnessContext: { current: SolAgentHostBrowserHarnessContext; planMode: boolean }
   /** Template request for agent-initiated turns (background-task follow-ups). */
@@ -479,7 +479,14 @@ export class ClaudeCodeSessionManager {
 
     const modelId = claudeCodeSdkModelFromRuntimeModel(request.context.runtime.model) ?? 'claude-opus-4-8'
     const planMode = request.context.runtime.chatMode === 'plan'
-    const autoApprove = request.context.runtime.permissionMode === 'auto-approve'
+    const runtimePermissionMode = request.context.runtime.permissionMode
+    const autoApprove = runtimePermissionMode === 'auto-approve' || runtimePermissionMode === 'bypass'
+    // Plan wins over bypass: a plan-mode turn must not execute anything.
+    const sdkPermissionMode: PermissionMode = planMode
+      ? 'plan'
+      : runtimePermissionMode === 'bypass'
+        ? 'bypassPermissions'
+        : 'default'
     const configuration = createClaudeCodeRuntimeConfiguration({ request, cwd })
 
     const input = await buildClaudeCodeTurnInput(request)
@@ -498,6 +505,7 @@ export class ClaudeCodeSessionManager {
         options: configuration.options,
         modelId,
         planMode,
+        sdkPermissionMode,
         request,
       })
       session = ensured.session
@@ -661,6 +669,7 @@ export class ClaudeCodeSessionManager {
     options: import('@anthropic-ai/claude-agent-sdk').Options
     modelId: string
     planMode: boolean
+    sdkPermissionMode: PermissionMode
     request: BrowserShellChatStartRequest
   }): Promise<{ session: ClaudeCodeSession; restarted: boolean }> {
     const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env)
@@ -690,6 +699,7 @@ export class ClaudeCodeSessionManager {
     options: import('@anthropic-ai/claude-agent-sdk').Options
     modelId: string
     planMode: boolean
+    sdkPermissionMode: PermissionMode
     request: BrowserShellChatStartRequest
   }): Promise<void> {
     const fastMode = (args.options.settings as { fastMode?: boolean } | undefined)?.fastMode === true
@@ -699,10 +709,9 @@ export class ClaudeCodeSessionManager {
         await session.client.setModel(args.modelId)
         session.applied.sdkModel = args.modelId
       }
-      if (session.applied.planMode !== args.planMode) {
-        const mode: PermissionMode = args.planMode ? 'plan' : 'default'
-        await session.client.setPermissionMode(mode)
-        session.applied.planMode = args.planMode
+      if (session.applied.permissionMode !== args.sdkPermissionMode) {
+        await session.client.setPermissionMode(args.sdkPermissionMode)
+        session.applied.permissionMode = args.sdkPermissionMode
       }
       if (session.applied.fastMode !== fastMode || session.applied.effort !== effort) {
         await session.client.applyFlagSettings({
@@ -727,6 +736,7 @@ export class ClaudeCodeSessionManager {
     options: import('@anthropic-ai/claude-agent-sdk').Options
     modelId: string
     planMode: boolean
+    sdkPermissionMode: PermissionMode
     request: BrowserShellChatStartRequest
   }, fingerprint: string): Promise<ClaudeCodeSession> {
     const existingSessionId = this.store().getClaudeSessionId(args.conversationId)
@@ -806,7 +816,6 @@ export class ClaudeCodeSessionManager {
       }
     }
 
-    const permissionMode: PermissionMode = args.planMode ? 'plan' : 'default'
     const createClient = this.hooks.createClient
       ?? ((options: ClaudeCodeSdkClientOptions) => new ClaudeCodeSdkClient(options))
     const client = createClient({
@@ -815,7 +824,7 @@ export class ClaudeCodeSessionManager {
       sdkOptions: {
         ...args.options,
         model: args.modelId,
-        permissionMode,
+        permissionMode: args.sdkPermissionMode,
         // Emit fine-grained stream_event messages so assistant text and reasoning
         // render token-by-token instead of one completed block at a time.
         includePartialMessages: true,
@@ -836,7 +845,7 @@ export class ClaudeCodeSessionManager {
       pendingTurns: [],
       applied: {
         sdkModel: args.modelId,
-        planMode: args.planMode,
+        permissionMode: args.sdkPermissionMode,
         fastMode,
         effort: typeof args.options.effort === 'string' ? args.options.effort : undefined,
       },

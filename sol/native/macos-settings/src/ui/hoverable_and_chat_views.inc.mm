@@ -336,7 +336,11 @@ static void ClearCustomHoverStateInView(NSView* view) {
   NSString* label = NativeString(DictionaryValue(agent, @"label"), @"Provider");
   NSString* logoId = NativeString(DictionaryValue(agent, @"logo"), @"codex");
   NSColor* primaryText = selected ? [NSColor whiteColor] : [NSColor labelColor];
-  NSColor* secondaryText = [[NSColor whiteColor] colorWithAlphaComponent:(selected ? 0.72 : 0.62)];
+  NSColor* secondaryText = selected
+                              ? [[NSColor whiteColor] colorWithAlphaComponent:0.72]
+                              : (SettingsViewUsesDarkAppearance(self)
+                                   ? [[NSColor whiteColor] colorWithAlphaComponent:0.62]
+                                   : [NSColor labelColor]);
 
   self.logoId = logoId;
   self.drawsSeparator = drawsSeparator;

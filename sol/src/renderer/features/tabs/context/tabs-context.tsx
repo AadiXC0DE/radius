@@ -1284,6 +1284,7 @@ export function TabsContextProvider({
       rootPath: section.rootPath,
       label: rootProject?.label ?? section.title,
     }, {
+      promptForName: false,
       projectGroupPlacement: {
         groupIds: section.groupIds,
       },

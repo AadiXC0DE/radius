@@ -9,6 +9,7 @@ static const void* kChatSecondaryPayloadKey = &kChatSecondaryPayloadKey;
 static const void* kChatSecondaryActionLabelKey = &kChatSecondaryActionLabelKey;
 static const void* kChatApiKeyFieldKey = &kChatApiKeyFieldKey;
 static const void* kChatSetupLaneAgentIdKey = &kChatSetupLaneAgentIdKey;
+static const void* kChatSetupLaneRuntimeProviderKey = &kChatSetupLaneRuntimeProviderKey;
 static const void* kChatSetupLaneIdsKey = &kChatSetupLaneIdsKey;
 static NSString* const kChatProviderTableColumnIdentifier = @"provider";
 static NSString* const kChatProviderCellIdentifier = @"ChatProviderCell";
@@ -38,7 +39,47 @@ static NSString* ChatProviderStatusLabel(NSDictionary* agent) {
 }
 
 static NSString* ChatProviderConnectionLabel(NSDictionary* agent) {
-  return ChatProviderIsConfigured(agent) ? @"Connected" : @"Not connected";
+  NSString* connectionLabel = ChatProviderIsConfigured(agent) ? @"Connected" : @"Not connected";
+  NSArray* setupLanes = NativeArray(DictionaryValue(agent, @"setupLanes")) ?: @[];
+  if (setupLanes.count == 0) return connectionLabel;
+
+  NSString* activeSetupLaneId = NativeString(DictionaryValue(agent, @"activeSetupLaneId"), @"");
+  NSDictionary* activeLane = nil;
+  if (activeSetupLaneId.length > 0) {
+    for (NSDictionary* lane in setupLanes) {
+      if ([NativeString(DictionaryValue(lane, @"id"), @"") isEqualToString:activeSetupLaneId]) {
+        activeLane = NativeDictionary(lane);
+        break;
+      }
+    }
+  }
+  if (!activeLane) {
+    for (NSDictionary* lane in setupLanes) {
+      id activeValue = DictionaryValue(lane, @"active");
+      if ([activeValue respondsToSelector:@selector(boolValue)] && [activeValue boolValue]) {
+        activeLane = NativeDictionary(lane);
+        break;
+      }
+    }
+  }
+  if (!activeLane && setupLanes.count == 1) {
+    activeLane = NativeDictionary(setupLanes.firstObject);
+  }
+  if (!activeLane) return connectionLabel;
+
+  NSString* credentialType = NativeString(DictionaryValue(activeLane, @"credentialType"), @"");
+  NSString* laneLabel = NativeString(DictionaryValue(activeLane, @"label"), @"");
+  NSString* normalizedLaneLabel = laneLabel.lowercaseString ?: @"";
+  NSString* sourceLabel = @"";
+  if ([credentialType isEqualToString:@"api-key"] || [normalizedLaneLabel containsString:@"api key"]) {
+    sourceLabel = @"API Key";
+  } else if ([normalizedLaneLabel containsString:@"cli"] || [credentialType isEqualToString:@"ambient"] || [credentialType isEqualToString:@"oauth"]) {
+    sourceLabel = @"CLI";
+  }
+
+  return sourceLabel.length > 0
+    ? [NSString stringWithFormat:@"%@ · %@", connectionLabel, sourceLabel]
+    : connectionLabel;
 }
 
 static NSColor* ChatProviderStatusColor(NSDictionary* agent) {
@@ -301,6 +342,14 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
 - (NSString*)selectedSetupLaneIdForAgentId:(NSString*)agentId
                                 setupLanes:(NSArray*)setupLanes {
   if (setupLanes.count == 0) return @"";
+  for (NSDictionary* lane in setupLanes) {
+    NSDictionary* laneDictionary = NativeDictionary(lane);
+    id activeValue = DictionaryValue(laneDictionary, @"active");
+    if ([activeValue respondsToSelector:@selector(boolValue)] && [activeValue boolValue]) {
+      NSString* laneId = NativeString(DictionaryValue(laneDictionary, @"id"), @"");
+      if (laneId.length > 0) return laneId;
+    }
+  }
   NSString* selectedId = agentId.length > 0 ? self.selectedChatSetupLaneIds[agentId] : @"";
   if (selectedId.length > 0) {
     for (NSDictionary* lane in setupLanes) {
@@ -325,6 +374,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
 }
 
 - (CGFloat)addChatSetupLaneSelectorForAgentId:(NSString*)agentId
+                              runtimeProvider:(NSString*)runtimeProvider
                                    setupLanes:(NSArray*)setupLanes
                                selectedLaneId:(NSString*)selectedLaneId
                                        startY:(CGFloat)y
@@ -339,7 +389,10 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
     NSDictionary* lane = NativeDictionary(setupLanes[index]);
     NSString* label = NativeString(DictionaryValue(lane, @"label"), @"");
     NSString* laneId = NativeString(DictionaryValue(lane, @"id"), @"");
-    [labels addObject:label.length > 0 ? label : laneId];
+    NSString* displayLabel = label.length > 0 ? label : laneId;
+    id activeValue = DictionaryValue(lane, @"active");
+    BOOL active = [activeValue respondsToSelector:@selector(boolValue)] && [activeValue boolValue];
+    [labels addObject:active ? [NSString stringWithFormat:@"%@ ✓", displayLabel] : displayLabel];
     [laneIds addObject:laneId];
     if ([laneId isEqualToString:selectedLaneId]) selectedSegment = (NSInteger)index;
   }
@@ -348,7 +401,7 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
     [NSSegmentedControl segmentedControlWithLabels:labels
                                       trackingMode:NSSegmentSwitchTrackingSelectOne
                                             target:self
-                                            action:@selector(selectChatSetupLaneFromSegment:)];
+                                            action:@selector(selectActiveChatSetupLaneFromSegment:)];
   selector.frame = NSMakeRect(0.0, y, width, 28.0);
   selector.segmentStyle = NSSegmentStyleRounded;
   selector.controlSize = NSControlSizeRegular;
@@ -358,15 +411,18 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
     [selector setWidth:segmentWidth forSegment:(NSInteger)index];
   }
   objc_setAssociatedObject(selector, kChatSetupLaneAgentIdKey, agentId ?: @"", OBJC_ASSOCIATION_COPY_NONATOMIC);
+  objc_setAssociatedObject(selector, kChatSetupLaneRuntimeProviderKey, runtimeProvider ?: @"", OBJC_ASSOCIATION_COPY_NONATOMIC);
   objc_setAssociatedObject(selector, kChatSetupLaneIdsKey, laneIds, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   [document addSubview:selector];
   return y + 40.0;
 }
 
-- (void)selectChatSetupLaneFromSegment:(NSSegmentedControl*)sender {
+- (void)selectActiveChatSetupLaneFromSegment:(NSSegmentedControl*)sender {
   id agentAssociated = objc_getAssociatedObject(sender, kChatSetupLaneAgentIdKey);
+  id providerAssociated = objc_getAssociatedObject(sender, kChatSetupLaneRuntimeProviderKey);
   id laneAssociated = objc_getAssociatedObject(sender, kChatSetupLaneIdsKey);
   NSString* agentId = [agentAssociated isKindOfClass:[NSString class]] ? (NSString*)agentAssociated : @"";
+  NSString* runtimeProvider = [providerAssociated isKindOfClass:[NSString class]] ? (NSString*)providerAssociated : @"";
   NSArray* laneIds = [laneAssociated isKindOfClass:[NSArray class]] ? (NSArray*)laneAssociated : nil;
   NSInteger selectedSegment = sender.selectedSegment;
   if (agentId.length == 0 || selectedSegment < 0 || selectedSegment >= (NSInteger)laneIds.count) return;
@@ -374,9 +430,19 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   if (laneId.length == 0) return;
   self.selectedChatSetupLaneIds[agentId] = laneId;
 
-  NSDictionary* pane = SnapshotPane(self.snapshot, self.selectedPaneId ?: @"chat");
-  NSDictionary* selectedAgent = [self selectedChatAgentForPane:pane];
-  [self refreshChatDetailForAgent:selectedAgent];
+  NSMutableDictionary* payload = [@{
+    @"type" : @"set-harness-active-setup-lane",
+    @"harnessId" : agentId,
+    @"setupLaneId" : laneId,
+  } mutableCopy];
+  if (runtimeProvider.length > 0) {
+    payload[@"provider"] = runtimeProvider;
+  }
+  EmitActionPayload(payload);
+}
+
+- (void)selectChatSetupLaneFromSegment:(NSSegmentedControl*)sender {
+  [self selectActiveChatSetupLaneFromSegment:sender];
 }
 
 - (NSDictionary*)chatProviderTableAgentAtRow:(NSInteger)row {
@@ -678,8 +744,10 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   CGFloat cardOuterPadding = 0.0;
   CGFloat cardWidth = MAX(0.0, width - (cardOuterPadding * 2.0));
   NSString* agentId = NativeString(DictionaryValue(agent, @"id"), @"");
+  NSString* runtimeProvider = NativeString(DictionaryValue(agent, @"runtimeProvider"), @"");
   NSString* selectedLaneId = [self selectedSetupLaneIdForAgentId:agentId setupLanes:setupLanes];
   y = [self addChatSetupLaneSelectorForAgentId:agentId
+                               runtimeProvider:runtimeProvider
                                     setupLanes:setupLanes
                                 selectedLaneId:selectedLaneId
                                         startY:y
@@ -783,6 +851,13 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
     }
 
     if (apiKeyEditable && !showsApiKeyEditorBelowCard) {
+      NSLog(@"[browser-shell:settings:api-key] render inline editor agent=%@ lane=%@ actionType=%@ provider=%@ harnessId=%@ setupLaneId=%@",
+        agentId,
+        selectedLaneId,
+        NativeString(DictionaryValue(apiKeySavePayload, @"type"), @""),
+        NativeString(DictionaryValue(apiKeySavePayload, @"provider"), @""),
+        NativeString(DictionaryValue(apiKeySavePayload, @"harnessId"), @""),
+        NativeString(DictionaryValue(apiKeySavePayload, @"setupLaneId"), @""));
       CGFloat saveButtonWidth = apiKeySaveButtonLabel.length > 8 ? 88.0 : 70.0;
       CGFloat fieldWidth = MAX(80.0, innerWidth - saveButtonWidth - 10.0);
       NSSecureTextField* apiKeyField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(innerX, 98.0, fieldWidth, 28.0)];
@@ -832,6 +907,13 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
     y += cardHeight;
 
     if (showsApiKeyEditorBelowCard) {
+      NSLog(@"[browser-shell:settings:api-key] render below-card editor agent=%@ lane=%@ actionType=%@ provider=%@ harnessId=%@ setupLaneId=%@",
+        agentId,
+        selectedLaneId,
+        NativeString(DictionaryValue(apiKeySavePayload, @"type"), @""),
+        NativeString(DictionaryValue(apiKeySavePayload, @"provider"), @""),
+        NativeString(DictionaryValue(apiKeySavePayload, @"harnessId"), @""),
+        NativeString(DictionaryValue(apiKeySavePayload, @"setupLaneId"), @""));
       CGFloat fieldY = y + 8.0;
       CGFloat saveButtonWidth = apiKeySaveButtonLabel.length > 8 ? 88.0 : 70.0;
       NSRect apiKeyFieldFrame = NSInsetRect(NSMakeRect(0.0, fieldY, width, 28.0), 3.0, 0.0);
@@ -896,6 +978,99 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
   return y + 34.0;
 }
 
+// Per-provider default permission policy ("Permissions" popup). Only rendered
+// when the snapshot carries a permissionsControl for this agent (Claude Code /
+// Codex); Pi and Cursor rows have none. Selecting an item emits its
+// set-agent-permissions payload via settingsPopupSelectionChanged:.
+- (CGFloat)chatPermissionsControlHeightForAgent:(NSDictionary*)agent {
+  NSDictionary* control = NativeDictionary(DictionaryValue(agent, @"permissionsControl"));
+  if (!control) return 0.0;
+  NSArray* menuOptions = NativeArray(DictionaryValue(control, @"menuOptions")) ?: @[];
+  if (menuOptions.count == 0) return 0.0;
+
+  NSString* description = NativeString(DictionaryValue(control, @"description"), @"");
+  CGFloat height = 6.0 + 30.0 + 2.0;
+  if (description.length > 0) height += 36.0;
+  return height;
+}
+
+- (CGFloat)addChatPermissionsControlForAgent:(NSDictionary*)agent
+                                      startY:(CGFloat)y
+                                       width:(CGFloat)width
+                                    document:(NSView*)document {
+  NSDictionary* control = NativeDictionary(DictionaryValue(agent, @"permissionsControl"));
+  if (!control) return y;
+  NSArray* menuOptions = NativeArray(DictionaryValue(control, @"menuOptions")) ?: @[];
+  if (menuOptions.count == 0) return y;
+
+  NSString* label = NativeString(DictionaryValue(control, @"label"), @"Permissions");
+  NSString* description = NativeString(DictionaryValue(control, @"description"), @"");
+
+  y += 6.0;
+  CGFloat popupWidth = MIN(210.0, MAX(150.0, floor(width * 0.45)));
+  const CGFloat controlRowHeight = 30.0;
+  const CGFloat labelHeight = 18.0;
+  const CGFloat popupHeight = 26.0;
+  const CGFloat popupYOffset = 2.0;
+  CGFloat labelY = y + floor((controlRowHeight - labelHeight) / 2.0);
+  CGFloat popupY = y + floor((controlRowHeight - popupHeight) / 2.0) + popupYOffset;
+  NSTextField* labelField = [self makeChatLabel:label
+                                           font:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold]
+                                          color:[NSColor labelColor]
+                                          frame:NSMakeRect(0.0, labelY, MAX(0.0, width - popupWidth - 10.0), labelHeight)];
+  [document addSubview:labelField];
+
+  NSPopUpButton* popup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(MAX(0.0, width - popupWidth), popupY, popupWidth, popupHeight) pullsDown:NO];
+  popup.target = self;
+  popup.action = @selector(settingsPopupSelectionChanged:);
+  popup.controlSize = NSControlSizeRegular;
+  popup.font = [NSFont systemFontOfSize:13];
+  [popup removeAllItems];
+  popup.menu.autoenablesItems = NO;
+  if ([popup.menu respondsToSelector:@selector(setShowsStateColumn:)]) {
+    [popup.menu setShowsStateColumn:NO];
+  }
+
+  NSInteger selectedIndex = -1;
+  for (NSUInteger optionIndex = 0; optionIndex < menuOptions.count; optionIndex++) {
+    NSDictionary* option = NativeDictionary(menuOptions[optionIndex]);
+    NSString* optionLabel = NativeString(DictionaryValue(option, @"label"), @"");
+    if (optionLabel.length == 0) continue;
+    [popup addItemWithTitle:optionLabel];
+    NSMenuItem* item = popup.lastItem;
+    NSDictionary* optionActionPayload = ActionPayloadForRow(option);
+    if (optionActionPayload) {
+      objc_setAssociatedObject(item, kActionPayloadKey, optionActionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    id selectedValue = DictionaryValue(option, @"selected");
+    if (selectedIndex < 0 && [selectedValue respondsToSelector:@selector(boolValue)] && [selectedValue boolValue]) {
+      selectedIndex = popup.numberOfItems - 1;
+    }
+  }
+  if (selectedIndex >= 0) {
+    [popup selectItemAtIndex:selectedIndex];
+  }
+  for (NSMenuItem* item in popup.itemArray) {
+    item.state = NSControlStateValueOff;
+  }
+  [document addSubview:popup];
+  y += controlRowHeight + 2.0;
+
+  if (description.length > 0) {
+    NSTextField* descriptionField = [self makeChatLabel:description
+                                                   font:[NSFont systemFontOfSize:12]
+                                                  color:[NSColor secondaryLabelColor]
+                                                  frame:NSMakeRect(0.0, y, width, 30.0)];
+    descriptionField.lineBreakMode = NSLineBreakByWordWrapping;
+    descriptionField.maximumNumberOfLines = 2;
+    descriptionField.cell.wraps = YES;
+    [document addSubview:descriptionField];
+    y += 36.0;
+  }
+
+  return y;
+}
+
 - (void)addChatDetailForAgent:(NSDictionary*)agent
                       atFrame:(NSRect)frame
                     container:(NSView*)container {
@@ -932,11 +1107,26 @@ static CGFloat ChatProviderStatusBadgeWidth(NSString* status) {
                              startY:y
                               width:frame.size.width
                            document:detailDocument];
-  CGFloat advancedSetupY = MAX(y + 6.0, detailScrollHeight - 42.0);
-  y = [self addChatAdvancedSetupFooterButton:advancedSetup
-                                      startY:advancedSetupY
-                                       width:frame.size.width
-                                    document:detailDocument];
+  BOOL hasAdvancedSetupAction = [self chatAdvancedSetupHasAction:advancedSetup];
+  CGFloat advancedSetupY = hasAdvancedSetupAction ? detailScrollHeight - 42.0 : detailScrollHeight;
+  CGFloat permissionsHeight = [self chatPermissionsControlHeightForAgent:agent];
+  if (permissionsHeight > 0.0) {
+    CGFloat bottomAlignedPermissionsY = hasAdvancedSetupAction
+      ? advancedSetupY - permissionsHeight - 8.0
+      : detailScrollHeight - permissionsHeight;
+    CGFloat permissionsY = MAX(y, bottomAlignedPermissionsY);
+    y = [self addChatPermissionsControlForAgent:agent
+                                         startY:permissionsY
+                                          width:frame.size.width
+                                       document:detailDocument];
+  }
+  if (hasAdvancedSetupAction) {
+    advancedSetupY = MAX(y + 6.0, advancedSetupY);
+    y = [self addChatAdvancedSetupFooterButton:advancedSetup
+                                        startY:advancedSetupY
+                                         width:frame.size.width
+                                      document:detailDocument];
+  }
 
   [detailDocument setFrameSize:NSMakeSize(frame.size.width, MAX(detailScrollHeight, y + 8.0))];
 }

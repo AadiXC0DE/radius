@@ -1,5 +1,6 @@
 import { ChevronDown, FolderClosed, FolderOpen, SquarePen, X } from 'lucide-react'
 
+import { TabGroupNameInlineEditor } from '@renderer/features/tabs/components/tab-group-name-inline-editor'
 import { SidebarGroupFaviconPreview } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
 import {
   SIDEBAR_LAYOUT_METRICS,
@@ -168,21 +169,12 @@ export function TabsSidebarGroupHeaderRow({
           )}
         </button>
         {isEditing ? (
-          <input
+          <TabGroupNameInlineEditor
+            ariaLabel="Rename tab group"
             className="tabs-sidebar__group-input"
             defaultValue={item.group.name}
-            autoFocus
-            onFocus={(event) => event.currentTarget.select()}
-            onBlur={(event) => actions.groupNameCommit(item.group, event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                actions.groupNameCommit(item.group, event.currentTarget.value)
-              } else if (event.key === 'Escape') {
-                event.preventDefault()
-                actions.cancelGroupEditing()
-              }
-            }}
+            onCancel={actions.cancelGroupEditing}
+            onCommit={(value) => actions.groupNameCommit(item.group, value)}
           />
         ) : (
           <span

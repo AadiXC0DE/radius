@@ -58,6 +58,12 @@ const CODEX_AGENT_HARNESS_MANIFEST_PATH = fileURLToPath(
 const CODEX_BRIDGE_RUNNER_PATH = fileURLToPath(
   new URL('../../src/main/lib/codex/codex-bridge-runner.ts', import.meta.url),
 )
+const CODEX_HARNESS_INDEX_PATH = fileURLToPath(
+  new URL('../../src/main/extensions/agent-harnesses/codex/index.ts', import.meta.url),
+)
+const CODEX_ACCOUNT_LOGIN_PATH = fileURLToPath(
+  new URL('../../src/main/lib/codex/account-login.ts', import.meta.url),
+)
 
 function testCodexExecutableName(): string {
   return process.platform === 'win32' ? 'codex.exe' : 'codex'
@@ -429,9 +435,9 @@ test('codex runtime extension owns settings status, actions, and API key submit 
     connected: false,
     credentialSource: 'none',
     credentialType: 'api-key',
-    description: 'Save an OpenAI API key for Codex',
+    description: 'Save an API key for Codex',
     providerLabel: 'openai',
-    authLabel: 'Needs login',
+    authLabel: 'Not configured',
   })
 
   await settings.submit!({
@@ -462,6 +468,112 @@ test('codex runtime extension owns settings status, actions, and API key submit 
     apiKey: 'sk-wrapper-key',
   })
   assert.deepEqual(savedApiKeys, ['sk-test-codex-key', 'sk-wrapper-key'])
+})
+
+test('codex login uses app-server browser OAuth without opening a Terminal command file', async () => {
+  const source = await readFile(CODEX_HARNESS_INDEX_PATH, 'utf8')
+  const accountLoginSource = await readFile(CODEX_ACCOUNT_LOGIN_PATH, 'utf8')
+
+  assert.match(source, /runCodexAppServerAccountLogin/)
+  assert.match(accountLoginSource, /account\/login\/start/)
+  assert.match(accountLoginSource, /type: 'chatgpt'/)
+  assert.match(accountLoginSource, /openUrlInDefaultBrowser/)
+  assert.match(accountLoginSource, /account\/login\/completed/)
+  assert.match(accountLoginSource, /account\/login\/cancel/)
+  assert.doesNotMatch(source, /runHiddenCliLogin/)
+  assert.doesNotMatch(source, /Run Codex Login\.command/)
+  assert.doesNotMatch(source, /openPathInDefaultApp\(scriptPath\)/)
+  assert.doesNotMatch(source, /writeFile\(scriptPath/)
+})
+
+test('codex API key settings status prefers native auth file state for immediate UI refresh', async () => {
+  let defaultAuthStatusReads = 0
+  let apiKeyAuthStatusReads = 0
+  const extension = createCodexRuntimeExtension({
+    startTurn: async () => {},
+    abortTurn: () => {},
+    steerTurn: () => {},
+    getAuthStatus: async () => {
+      defaultAuthStatusReads += 1
+      return {
+        connected: true,
+        credentialSource: 'auth-file',
+        credentialType: 'oauth',
+        description: 'Codex app-server reported a ChatGPT account.',
+        providerLabel: 'openai',
+        authLabel: 'ChatGPT (user@example.test)',
+      }
+    },
+    getApiKeyAuthStatus: async () => {
+      apiKeyAuthStatusReads += 1
+      return {
+        connected: true,
+        credentialSource: 'auth-file',
+        credentialType: 'api-key',
+        description: 'Codex auth.json is configured for API key auth.',
+        providerLabel: 'openai',
+        authLabel: 'API key',
+      }
+    },
+    saveApiKey: async () => {},
+  })
+
+  assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'codex-api-key' }), {
+    connected: true,
+    credentialSource: 'auth-file',
+    credentialType: 'api-key',
+    description: 'Codex auth.json is configured for API key auth.',
+    providerLabel: 'openai',
+    authLabel: 'API key',
+  })
+  assert.equal(apiKeyAuthStatusReads, 1)
+  assert.equal(defaultAuthStatusReads, 0)
+
+  assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'codex-cli' }), {
+    connected: true,
+    credentialSource: 'auth-file',
+    credentialType: 'oauth',
+    description: 'Codex app-server reported a ChatGPT account.',
+    providerLabel: 'openai',
+    authLabel: 'ChatGPT (user@example.test)',
+  })
+  assert.equal(defaultAuthStatusReads, 1)
+})
+
+test('codex CLI lane is not configured by API key auth status', async () => {
+  const extension = createCodexRuntimeExtension({
+    startTurn: async () => {},
+    abortTurn: () => {},
+    steerTurn: () => {},
+    getAuthStatus: async () => ({
+      connected: true,
+      credentialSource: 'auth-file',
+      credentialType: 'api-key',
+      description: 'Codex is using auth.json API key auth.',
+      providerLabel: 'openai',
+      authLabel: 'API key',
+    }),
+    saveApiKey: async () => {},
+    runLogin: async () => {},
+    openConfig: async () => {},
+  })
+
+  assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'codex-cli' }), {
+    connected: false,
+    credentialSource: 'none',
+    credentialType: 'none',
+    description: 'Create config.toml or run codex login to set up your Codex harness.',
+    providerLabel: 'openai',
+    authLabel: 'Needs login',
+  })
+  assert.deepEqual(await extension.settings?.status?.({ setupLaneId: 'codex-api-key' }), {
+    connected: true,
+    credentialSource: 'auth-file',
+    credentialType: 'api-key',
+    description: 'Codex is using auth.json API key auth.',
+    providerLabel: 'openai',
+    authLabel: 'API key',
+  })
 })
 
 test('codex app-server client handles initialize, notifications, and server requests', async () => {
@@ -924,10 +1036,56 @@ test('codex runtime extension still maps Sol approval controls', () => {
   assert.equal('modelProvider' in config.thread, false)
   assert.equal(config.thread.serviceTier, CODEX_BRIDGE_PRIORITY_SERVICE_TIER)
   assert.equal(config.thread.approvalPolicy, 'never')
+  // auto-approve skips approvals but keeps the app-server sandbox.
+  assert.equal('sandbox' in config.thread, false)
   assert.equal('modelProvider' in config.turn, false)
   assert.equal('serviceTier' in config.turn, false)
   assert.equal(config.turn.effort, 'xhigh')
   assert.equal('collaborationMode' in config.turn, false)
+})
+
+test('codex runtime extension maps bypass to never + danger-full-access', () => {
+  const config = createCodexRuntimeConfiguration({
+    cwd: '/tmp/project',
+    nativeConfig: {
+      credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+    },
+    request: {
+      requestId: 'request-1',
+      conversationId: 'conversation-config-bypass',
+      sessionId: 'chat-config-bypass',
+      context: {
+        identity: {
+          browserTabId: 1,
+          conversationId: 'conversation-config-bypass',
+          sessionId: 'chat-config-bypass',
+          scopeId: 'scope-config-bypass',
+          projectPath: '/tmp/project',
+          persistenceRootPath: '/tmp/persist',
+        },
+        runtime: {
+          provider: 'codex-bridge',
+          model: 'codex-bridge/gpt-5.5',
+          credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+          intelligenceLevel: 'xhigh',
+          speed: 'fast',
+          agentExecutionMode: 'project',
+          chatMode: 'agent',
+          permissionMode: 'bypass',
+        },
+        openBrowserTabs: [],
+      },
+      request: {
+        scopeId: 'scope-config-bypass',
+        messages: [],
+      },
+    },
+  })
+
+  assert.equal(config.thread.approvalPolicy, 'never')
+  assert.equal(config.thread.sandbox, 'danger-full-access')
+  assert.equal(config.turn.approvalPolicy, 'never')
+  assert.equal(config.turn.sandbox, 'danger-full-access')
 })
 
 test('codex bridge sends native app-server config and unwrapped user input', async () => {

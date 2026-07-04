@@ -8,6 +8,10 @@ import {
   type AgentHarnessRuntimeCatalogsByProvider,
 } from '@shared/agent-runtime/harness-model-catalog'
 import { createExternalStore } from '@renderer/shared/state/create-external-store'
+import {
+  isAgentPermissionSetting,
+  type AgentPermissionSetting,
+} from '@shared/chat/agent-permission-settings'
 
 const EMPTY_PREFERENCES: Record<string, unknown> = Object.freeze({})
 const EMPTY_RUNTIME_MODEL_OVERRIDES: Record<string, unknown> = Object.freeze({})
@@ -17,6 +21,7 @@ export type DeclaredChatDefaults = {
   model?: string
   intelligenceLevel?: string
   speed?: string
+  agentPermissions?: Record<string, AgentPermissionSetting>
 }
 
 export type SettingsPreferencesSnapshot = {
@@ -44,6 +49,13 @@ function declaredChatDefaultsFromPreferences(
     defaults.intelligenceLevel = raw.intelligenceLevel
   }
   if (typeof raw.speed === 'string' && raw.speed) defaults.speed = raw.speed
+  if (isRecord(raw.agentPermissions)) {
+    const agentPermissions: Record<string, AgentPermissionSetting> = {}
+    for (const [provider, setting] of Object.entries(raw.agentPermissions)) {
+      if (isAgentPermissionSetting(setting)) agentPermissions[provider] = setting
+    }
+    if (Object.keys(agentPermissions).length > 0) defaults.agentPermissions = agentPermissions
+  }
   return Object.keys(defaults).length > 0 ? defaults : null
 }
 

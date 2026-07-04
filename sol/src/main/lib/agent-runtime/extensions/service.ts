@@ -414,19 +414,53 @@ export async function submitRuntimeManagedAgentSettings(
   provider: BrowserShellRuntimeProvider,
   input: RuntimeAgentSettingsSubmitInput,
 ): Promise<RuntimeAgentSettingsSubmitResult | void> {
+  const apiKey = input.values.apiKey
+  if (typeof apiKey === 'string' || input.setupLaneId.toLowerCase().includes('api')) {
+    console.info('[agent-harness-settings:api-key] submit start', {
+      provider,
+      setupLaneId: input.setupLaneId,
+      hasApiKey: typeof apiKey === 'string' && apiKey.trim().length > 0,
+      apiKeyLength: typeof apiKey === 'string' ? apiKey.trim().length : 0,
+      rawLength: typeof apiKey === 'string' ? apiKey.length : 0,
+    })
+  }
   const extension = getRuntimeManagedAgentExtensionForProvider(provider)
   if (!extension) {
+    console.warn('[agent-harness-settings:api-key] submit failed; harness not registered', {
+      provider,
+      setupLaneId: input.setupLaneId,
+    })
     throw new Error(`Harness ${provider} is not registered.`)
   }
   if (extension.settings?.submit) {
-    return await extension.settings.submit(input)
+    const result = await extension.settings.submit(input)
+    if (typeof apiKey === 'string' || input.setupLaneId.toLowerCase().includes('api')) {
+      console.info('[agent-harness-settings:api-key] submit complete via settings controller', {
+        provider,
+        setupLaneId: input.setupLaneId,
+        hasModelCatalog: Boolean(result?.modelCatalog),
+      })
+    }
+    return result
   }
   if (extension.auth?.saveApiKey && typeof input.values.apiKey === 'string') {
-    return await extension.auth.saveApiKey({
+    const result = await extension.auth.saveApiKey({
       setupLaneId: input.setupLaneId,
       apiKey: input.values.apiKey,
     })
+    console.info('[agent-harness-settings:api-key] submit complete via auth controller', {
+      provider,
+      setupLaneId: input.setupLaneId,
+      hasModelCatalog: Boolean(result?.modelCatalog),
+    })
+    return result
   }
+  console.warn('[agent-harness-settings:api-key] submit failed; no settings submission handler', {
+    provider,
+    setupLaneId: input.setupLaneId,
+    hasSettingsController: Boolean(extension.settings?.submit),
+    hasAuthSaveApiKey: Boolean(extension.auth?.saveApiKey),
+  })
   throw new Error(`Harness ${provider} does not support settings submission.`)
 }
 

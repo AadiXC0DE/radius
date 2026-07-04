@@ -42,6 +42,7 @@ export type WorktreeWorkspaceOpenOptions = {
 }
 
 type CreateWorktreeOptions = {
+  promptForName?: boolean
   onWorkspaceOpened?: (
     result: OpenedWorktreeWorkspaceTab,
     workspace: BrowserShellWorkspaceRecord,
@@ -70,11 +71,11 @@ type UseWorktreeDialogsResult = {
 }
 
 /**
- * Owns the "Create Worktree" and "Delete Worktree" native prompt flows for project
- * groups: the worktree IPC calls, naming defaults, and delete confirmation
- * response handling. Workspace-tab opening/deletion is injected by the tabs
- * provider so tab grouping, recent-workspace updates, and focus policy stay in
- * one renderer orchestration path.
+ * Owns the "Create Worktree" and "Delete Worktree" flows for project groups:
+ * the worktree IPC calls, naming defaults, and delete confirmation response
+ * handling. Workspace-tab opening/deletion is injected by the tabs provider so
+ * tab grouping, recent-workspace updates, and focus policy stay in one renderer
+ * orchestration path.
  */
 export function useWorktreeDialogs({
   openWorkspaceTab,
@@ -114,12 +115,38 @@ export function useWorktreeDialogs({
             .filter((projectPath): projectPath is string => Boolean(projectPath)),
         ]))
 
-        const response = await window.browserShell.worktrees.createWithDialog({
-          sourceProjectPath,
-          defaultLabel: defaultWorktreeName(baseLabel, takenLabels),
-          startingState: 'head',
-          protectedRootPaths,
-        })
+        const promptForName = options?.promptForName !== false
+        let defaultLabel = defaultWorktreeName(baseLabel, takenLabels)
+        const response = promptForName
+          ? await window.browserShell.worktrees.createWithDialog({
+              sourceProjectPath,
+              defaultLabel,
+              startingState: 'head',
+              protectedRootPaths,
+            })
+          : await (async () => {
+              for (let attempt = 0; attempt < 5; attempt += 1) {
+                const createResponse = await window.browserShell.worktrees.create({
+                  sourceProjectPath,
+                  label: defaultLabel,
+                  startingState: 'head',
+                  protectedRootPaths,
+                  showErrorDialog: true,
+                  suppressErrorDialogTypes: ['duplicate-label'],
+                })
+                if (createResponse.success) return createResponse
+                if (createResponse.errorType !== 'duplicate-label') return createResponse
+                takenLabels.add(worktreeNameKey(defaultLabel))
+                defaultLabel = defaultWorktreeName(baseLabel, takenLabels)
+              }
+              return window.browserShell.worktrees.create({
+                sourceProjectPath,
+                label: defaultLabel,
+                startingState: 'head',
+                protectedRootPaths,
+                showErrorDialog: true,
+              })
+            })()
         if (!response.success) {
           if (response.errorType !== 'cancelled') {
             console.warn('[worktrees] failed to create worktree:', response.error)

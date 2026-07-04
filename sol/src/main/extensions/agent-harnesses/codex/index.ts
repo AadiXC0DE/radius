@@ -1,7 +1,3 @@
-import { chmod, mkdtemp, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-
 import type {
   BrowserShellChatStartRequest,
   BrowserShellPermissionMode,
@@ -34,6 +30,7 @@ export interface CodexRuntimeExtensionDependencies {
   abortTurn(requestId: string): Promise<void> | void
   steerTurn(input: RuntimeAgentTurnSteerInput): Promise<void> | void
   getAuthStatus(): Promise<RuntimeAgentAuthStatus>
+  getApiKeyAuthStatus?(): Promise<RuntimeAgentAuthStatus | null>
   saveApiKey(apiKey: string): Promise<void>
   runLogin(): Promise<void>
   openConfig(target: 'config-file' | 'auth-file' | 'home'): Promise<void>
@@ -58,12 +55,8 @@ let cachedCodexAuthStatus:
   | { expiresAt: number; promise: Promise<RuntimeAgentAuthStatus> }
   | null = null
 
-function shellSingleQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`
-}
-
 function permissionModeToApprovalPolicy(mode: BrowserShellPermissionMode | undefined): string | undefined {
-  if (mode === 'auto-approve') return 'never'
+  if (mode === 'auto-approve' || mode === 'bypass') return 'never'
   if (mode === 'ask') return 'on-request'
   return undefined
 }
@@ -197,6 +190,10 @@ export function createCodexRuntimeConfiguration(args: {
     runtimeWorkspaceRoots: workspaceRoots,
     approvalsReviewer: 'user',
     ...(approvalPolicy ? { approvalPolicy } : {}),
+    // Bypass drops the app-server sandbox too, not just approvals.
+    ...(request.context.runtime.permissionMode === 'bypass'
+      ? { sandbox: 'danger-full-access' }
+      : {}),
   }
 
   return {
@@ -232,35 +229,50 @@ const defaultDependencies: CodexRuntimeExtensionDependencies = {
   getAuthStatus: async () => {
     return getCachedDefaultCodexAuthStatus()
   },
+  getApiKeyAuthStatus: async () => {
+    const { readUserCodexApiKeyAuthState } = await import('../../../lib/codex/user-config.ts')
+    const state = await readUserCodexApiKeyAuthState()
+    console.info('[codex:settings:api-key] auth file status checked', {
+      authPath: state.authPath,
+      configPath: state.configPath,
+      providerId: state.providerId,
+      providerLabel: state.providerLabel,
+      apiKeyEnvVar: state.apiKeyEnvVar,
+      authMode: state.authMode,
+      hasApiKey: state.hasApiKey,
+      configured: state.configured,
+    })
+    if (!state.configured) {
+      return {
+        connected: false,
+        credentialSource: 'none',
+        credentialType: 'api-key',
+        description: `Save an API key for ${state.providerLabel}.`,
+        providerLabel: state.providerLabel,
+        authLabel: 'Not configured',
+      }
+    }
+    return {
+      connected: true,
+      credentialSource: 'auth-file',
+      credentialType: 'api-key',
+      description: `Codex auth.json is configured for ${state.providerLabel} API key auth.`,
+      providerLabel: state.providerLabel,
+      authLabel: 'API key',
+    }
+  },
   saveApiKey: async (apiKey) => {
     const { saveUserCodexApiKey } = await import('../../../lib/codex/user-config.ts')
     await saveUserCodexApiKey(apiKey)
     clearCachedDefaultCodexAuthStatus()
   },
   runLogin: async () => {
-    const { resolveBundledCodexPath } = await import('../../../lib/codex/binary.ts')
-    const { getUserCodexHome } = await import('../../../lib/codex/user-config.ts')
-    const codexPath = resolveBundledCodexPath()
-    if (!codexPath) {
-      throw new Error('Bundled Codex was not found. In dev, run `pnpm stage:codex-runtime` from sol/.')
-    }
-
-    const scriptDir = await mkdtemp(join(tmpdir(), 'sol-codex-login-'))
-    const scriptPath = join(scriptDir, 'Run Codex Login.command')
-    const script = [
-      '#!/bin/zsh',
-      'set -e',
-      `export CODEX_HOME=${shellSingleQuote(getUserCodexHome())}`,
-      `${shellSingleQuote(codexPath)} login`,
-      'echo',
-      'echo "Codex login finished. You can close this window."',
-      'read -k 1 "?Press any key to close..." || true',
-      '',
-    ].join('\n')
-    await writeFile(scriptPath, script, { mode: 0o700 })
-    await chmod(scriptPath, 0o700)
+    const { runCodexAppServerAccountLogin } = await import('../../../lib/codex/account-login.ts')
     clearCachedDefaultCodexAuthStatus()
-    await openPathInDefaultApp(scriptPath)
+    console.info('[codex:settings:login] starting app-server account login')
+    await runCodexAppServerAccountLogin()
+    clearCachedDefaultCodexAuthStatus()
+    console.info('[codex:settings:login] app-server account login completed')
   },
   openConfig: async (target) => {
     const {
@@ -297,14 +309,24 @@ function codexAuthStatusForSetupLane(
   status: RuntimeAgentAuthStatus,
   setupLaneId: string | undefined,
 ): RuntimeAgentAuthStatus {
+  if (setupLaneId === 'codex-cli' && status.credentialType === 'api-key') {
+    return {
+      connected: false,
+      credentialSource: 'none',
+      credentialType: 'none',
+      description: 'Create config.toml or run codex login to set up your Codex harness.',
+      providerLabel: status.providerLabel,
+      authLabel: 'Needs login',
+    }
+  }
   if (setupLaneId === 'codex-api-key' && status.credentialType !== 'api-key') {
     return {
       connected: false,
       credentialSource: 'none',
       credentialType: 'api-key',
-      description: 'Save an OpenAI API key for Codex',
+      description: 'Save an API key for Codex',
       providerLabel: status.providerLabel,
-      authLabel: status.authLabel,
+      authLabel: 'Not configured',
     }
   }
   return {
@@ -324,18 +346,47 @@ export function createCodexRuntimeExtension(
 ): RuntimeManagedAgentExtension {
   const settings: RuntimeAgentSettingsController = {
     status: async (input) => {
+      if (input?.setupLaneId === 'codex-api-key') {
+        const apiKeyStatus = await dependencies.getApiKeyAuthStatus?.()
+        if (apiKeyStatus) {
+          console.info('[codex:settings:api-key] status using auth file state', {
+            connected: apiKeyStatus.connected,
+            credentialSource: apiKeyStatus.credentialSource,
+            credentialType: apiKeyStatus.credentialType,
+            providerLabel: apiKeyStatus.providerLabel,
+            authLabel: apiKeyStatus.authLabel,
+          })
+          return apiKeyStatus
+        }
+      }
       const status = await dependencies.getAuthStatus()
       return codexAuthStatusForSetupLane(status, input?.setupLaneId)
     },
     submit: async (input) => {
+      const submittedApiKey = input.values.apiKey
+      console.info('[codex:settings:api-key] submit received', {
+        setupLaneId: input.setupLaneId,
+        hasApiKey: typeof submittedApiKey === 'string' && submittedApiKey.trim().length > 0,
+        apiKeyLength: typeof submittedApiKey === 'string' ? submittedApiKey.trim().length : 0,
+        rawLength: typeof submittedApiKey === 'string' ? submittedApiKey.length : 0,
+      })
       if (input.setupLaneId !== 'codex-api-key') {
+        console.warn('[codex:settings:api-key] submit rejected; unsupported setup lane', {
+          setupLaneId: input.setupLaneId,
+        })
         throw new Error('Codex only supports API key submission from the API key setup lane.')
       }
       const apiKey = input.values.apiKey
       if (typeof apiKey !== 'string') {
+        console.warn('[codex:settings:api-key] submit rejected; values.apiKey missing', {
+          setupLaneId: input.setupLaneId,
+        })
         throw new Error('Codex API key submission requires values.apiKey.')
       }
       await dependencies.saveApiKey(apiKey.trim())
+      console.info('[codex:settings:api-key] submit saved API key', {
+        setupLaneId: input.setupLaneId,
+      })
     },
     execute: async (input) => {
       switch (input.actionId) {
