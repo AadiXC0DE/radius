@@ -569,7 +569,7 @@ test('a terminal task_updated does not release the hold; only task_notification 
   await manager.closeAll()
 })
 
-test('subagent permission requests are denied instead of prompting (the prompt has no surface)', async () => {
+test('subagent permission prompts surface with attribution and fail closed on timeout', async () => {
   const clients: FakeSdkClient[] = []
   const capturedOptions: Array<Record<string, unknown>> = []
   const manager = new ClaudeCodeSessionManager({
@@ -584,12 +584,16 @@ test('subagent permission requests are denied instead of prompting (the prompt h
       getClaudeSessionId: () => null,
       setClaudeSessionId: () => {},
     }),
+    subagentPermissionTimeoutMs: 50,
   })
 
   const human = recordingSink()
   const request = startRequest({ conversationId: 'conv-perm', permissionMode: 'manual' })
   const turn = manager.startTurn(turnOpts(request, human.sink))
   await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  // Register the asking task so the card is attributed to it.
+  clients[0].push({ type: 'system', subtype: 'task_started', task_id: 'agent-sub-123', tool_use_id: 'agent-launch-1', description: 'survey repo', task_type: 'local_agent' })
+  await waitUntil(() => human.events.some((event) => event.kind === 'tool.started'))
 
   const sdkOptions = capturedOptions[0].sdkOptions as {
     canUseTool: (
@@ -598,17 +602,30 @@ test('subagent permission requests are denied instead of prompting (the prompt h
       options: { toolUseID: string; agentID?: string },
     ) => Promise<{ behavior: string; message?: string }>
   }
-  const eventsBefore = human.events.length
-  // Must resolve promptly with a deny — awaiting an invisible prompt here is
-  // the exact deadlock that parked the CLI in live testing.
+  // The prompt surfaces like a main-agent permission card (attributed), and —
+  // because a pending permission parks the CLI's whole session — it must fail
+  // closed on the deadline instead of awaiting an unanswered card forever.
   const decision = await sdkOptions.canUseTool('Bash', { command: 'ls -la /' }, {
     toolUseID: 'sub-tool-1',
     agentID: 'agent-sub-123',
   })
   assert.equal(decision.behavior, 'deny')
-  assert.equal(human.events.length, eventsBefore, 'no invisible permission prompt was emitted')
+  assert.match(String(decision.message), /did not answer/)
+  const prompt = human.events.find((event) => {
+    const request = (event.payload as { request?: { summary?: unknown } }).request
+    return typeof request?.summary === 'string' && request.summary.includes('Background agent')
+  })
+  assert.ok(prompt, 'permission prompt event carries subagent attribution')
+  const promptSummary = String((prompt?.payload as { request?: { summary?: unknown } }).request?.summary)
+  assert.ok(promptSummary.includes('survey repo'))
+  const resolution = human.events.find((event) =>
+    event.kind === 'tool.completed' && String(event.payload.label).startsWith('Denied (no answer)'))
+  assert.ok(resolution, 'the pending card is closed out explicitly')
+  assert.equal(resolution?.payload.toolId, 'sub-tool-1')
 
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  manager.interruptTurn(request.requestId)
   await turn
   await manager.closeAll()
 })

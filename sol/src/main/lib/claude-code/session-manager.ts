@@ -152,10 +152,17 @@ export interface ClaudeCodeSessionManagerHooks {
   }) => Promise<ClaudeCodeAgentTurnHandle | null> | ClaudeCodeAgentTurnHandle | null
   idleReapMs?: number
   abortWatchdogMs?: number
+  subagentPermissionTimeoutMs?: number
 }
 
 const IDLE_SESSION_REAP_MS = 10 * 60 * 1000
 const ABORT_WATCHDOG_MS = 10 * 1000
+/**
+ * A pending permission blocks the CLI's ENTIRE session (every subagent and the
+ * main turn), so a subagent's prompt fails closed after this deadline instead
+ * of freezing the conversation on a card the user may never notice.
+ */
+const SUBAGENT_PERMISSION_TIMEOUT_MS = 2 * 60 * 1000
 
 const CLAUDE_CODE_PERMISSION_DECISIONS: AgentPermissionDecisionOption[] = [
   { id: 'allow_once', label: 'Allow once' },
@@ -358,12 +365,15 @@ async function requestSolPermission(args: {
   /** The SDK's real `tool_use.id` for this call, so the permission prompt, the
    * approval resolution, and the tool lifecycle all key off one item. */
   toolUseId: string
+  /** Precomputed card text (subagent prompts carry attribution). */
+  summary?: string
 }): Promise<PermissionDecisionId> {
   // The permissionId only correlates the user's reply via awaitPermissionDecision;
   // the item key (toolId) must be the real tool_use.id so the prompt resolves in
-  // place instead of spawning a separate "Running" row.
+  // place instead of spawning a separate "Running" row. (Subagent tool_uses have
+  // no row — for those this same event CREATES the pending card row.)
   const permissionId = `claude-${randomUUID()}`
-  const summary = permissionSummary(args.toolName, args.input, args.title)
+  const summary = args.summary ?? permissionSummary(args.toolName, args.input, args.title)
   const request: AgentPermissionRequest = {
     permissionId,
     requestId: args.requestId,
@@ -770,21 +780,70 @@ export class ClaudeCodeSessionManager {
         if (browserToolNames.has(toolName) || turn?.autoApprove) {
           return { behavior: 'allow', updatedInput: input }
         }
-        if (typeof options.agentID === 'string' && options.agentID) {
-          // Subagent tool calls have no prompt surface: their rows collapse
-          // into a one-line label, so a permission card would be invisible and
-          // awaiting it deadlocks the whole CLI (observed live: a background
-          // Explore agent's Bash prompt parked the process indefinitely).
-          // Deny so the subagent adapts with tools it is already allowed.
-          return {
-            behavior: 'deny',
-            message: 'Sol cannot prompt for permission from a subagent. Use already-permitted tools, or ask the user to run this in the main conversation or enable auto-approve.',
-          }
-        }
         if (!turn || !session) {
           // A background task asked for permission after its turn ended; there is
           // no live prompt surface, so deny rather than hang the task.
           return { behavior: 'deny', message: 'The user is not available to approve this background action.' }
+        }
+        if (typeof options.agentID === 'string' && options.agentID) {
+          // Subagent prompts surface like main-agent prompts — same card,
+          // keyed to the subagent's tool_use id (which CREATES the row, since
+          // subagent traffic renders no rows of its own) and attributed to the
+          // asking agent. Unlike foreground prompts this one is deadline-bound
+          // and fails closed: a pending permission parks the CLI's entire
+          // session, and later subagent traffic never resolves the card, so
+          // both the timeout and the resolution row are Sol's responsibility.
+          const description = session.backgroundTasks.get(options.agentID)?.description ?? 'background task'
+          const summary = `Background agent “${description}”: ${permissionSummary(toolName, input, options.title)}`
+          let timeoutTimer: NodeJS.Timeout | undefined
+          // Deliberately not unref'd: this timer is the only thing guaranteed
+          // to resolve an unanswered prompt, and it is cleared on decision.
+          const timedOut = new Promise<'timeout'>((resolve) => {
+            timeoutTimer = setTimeout(
+              () => resolve('timeout'),
+              this.hooks.subagentPermissionTimeoutMs ?? SUBAGENT_PERMISSION_TIMEOUT_MS,
+            )
+          })
+          const abortedSubagent = new Promise<'deny'>((resolve) => {
+            options.signal?.addEventListener('abort', () => resolve('deny'), { once: true })
+          })
+          let outcome: PermissionDecisionId | 'timeout'
+          try {
+            outcome = await Promise.race([
+              requestSolPermission({
+                toolName,
+                input,
+                title: options.title,
+                requestId: turn.requestId,
+                runId: turn.runId,
+                modelId: turn.modelId,
+                sink: turn.sink,
+                normalizer: session.normalizer,
+                toolUseId: options.toolUseID,
+                summary,
+              }),
+              timedOut,
+              abortedSubagent,
+            ])
+          } finally {
+            if (timeoutTimer) clearTimeout(timeoutTimer)
+          }
+          const resolutionTurn = session.currentTurn
+          if (resolutionTurn) {
+            emitCanonicalEvents(resolutionTurn.sink, [session.normalizer.subagentPermissionResolved({
+              toolName,
+              toolId: options.toolUseID,
+              summary,
+              outcome: outcome === 'deny' ? 'deny' : outcome === 'timeout' ? 'timeout' : 'allow',
+            })], resolutionTurn.modelId)
+          }
+          if (outcome === 'timeout') {
+            return { behavior: 'deny', message: 'The user did not answer the permission prompt in time; the action was denied.' }
+          }
+          if (outcome === 'deny') {
+            return { behavior: 'deny', message: 'The user denied this action.' }
+          }
+          return { behavior: 'allow', updatedInput: input }
         }
         // The CLI aborts pending permission requests (task stopped, turn
         // interrupted); resolve deny instead of leaving the await stranded.

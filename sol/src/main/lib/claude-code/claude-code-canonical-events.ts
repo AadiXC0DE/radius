@@ -874,6 +874,37 @@ export class ClaudeCodeCanonicalEventNormalizer {
     return []
   }
 
+  /**
+   * Complete a subagent permission card row after the decision. The card was
+   * created by permissionRequested (subagent tool_uses render no rows of their
+   * own), and later subagent traffic is suppressed, so no SDK message will
+   * ever resolve it — Sol closes it out explicitly.
+   */
+  subagentPermissionResolved(args: {
+    toolName: string
+    toolId: string
+    summary: string
+    outcome: 'allow' | 'deny' | 'timeout'
+  }): RuntimeAgentCanonicalEventInput {
+    return this.buildToolUpdate({
+      toolName: args.toolName,
+      toolId: args.toolId,
+      kind: 'tool.completed',
+      status: args.outcome === 'allow' ? 'completed' : 'cancelled',
+      label: args.outcome === 'allow'
+        ? `Approved: ${args.summary}`
+        : args.outcome === 'timeout'
+          ? `Denied (no answer): ${args.summary}`
+          : `Denied: ${args.summary}`,
+      raw: {
+        __adapter: CLAUDE_CODE_EVENT_SOURCE,
+        inspector_run_id: this.runId,
+        reason: 'subagent-permission',
+        outcome: args.outcome,
+      },
+    })
+  }
+
   /** Same-id `tool.started`/`tool.completed` re-emit used for label/status updates. */
   private buildToolUpdate(args: {
     toolName: string
