@@ -20,9 +20,16 @@ import type {
   TabSwitcherPreviewLayout,
   TabSwitcherTab,
 } from '@shared/tabs/tab-switcher'
-import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
+import type {
+  BrowserTab,
+  BrowserTabSelectionOptions,
+} from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
-import type { TabSlotNode, TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
+import type {
+  TabSlotLeaf,
+  TabSlotNode,
+  TabSlotView,
+} from '@renderer/features/tabs/lib/tab-slots'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { TabGroup } from '@renderer/features/tabs/groups/tab-groups'
 
@@ -31,34 +38,83 @@ interface UseTabSwitcherOptions {
   tabGroups: readonly TabGroup[]
   tabSlots: TabSlotView[]
   activeTabId: number | null
-  setActiveTab: (tabId: number) => void | Promise<void>
+  setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => void | Promise<void>
   setHighlightedTabId: (tabId: number | null) => void
   getContentViewElement: () => Element | null
   getWebContentsById: (tabId: number | null | undefined) => WebContentsHandle | null
 }
 const MAX_VISIBLE_TABS = 10
 
+interface SwitcherTarget {
+  slotId: string
+  tabId: number
+  focusedCellId: string | null
+}
+
 interface SwitcherEntry {
   slot: TabSlotView
   tabs: BrowserTab[]
-  leadTab: BrowserTab
+  target: SwitcherTarget
+  targetTab: BrowserTab
+}
+
+function selectTargetLeaf(
+  leaves: readonly TabSlotLeaf[],
+  activity: ReadonlyMap<number, number>,
+  activeTabId: number | null,
+): TabSlotLeaf | null {
+  if (leaves.length === 0) return null
+  const activeLeaf = activeTabId === null
+    ? null
+    : leaves.find((leaf) => leaf.tabId === activeTabId) ?? null
+  if (activeLeaf) return activeLeaf
+
+  let targetLeaf: TabSlotLeaf | null = leaves[0] ?? null
+  if (!targetLeaf) return null
+  let targetActivity = activity.get(targetLeaf.tabId) ?? 0
+  for (const leaf of leaves.slice(1)) {
+    const leafActivity = activity.get(leaf.tabId) ?? 0
+    if (leafActivity > targetActivity) {
+      targetLeaf = leaf
+      targetActivity = leafActivity
+    }
+  }
+  return targetLeaf
 }
 
 function selectMostRecentEntries(
   tabSlots: TabSlotView[],
   tabs: BrowserTab[],
   activity: ReadonlyMap<number, number>,
+  activeTabId: number | null,
 ): SwitcherEntry[] {
   const tabsById = new Map(tabs.map((tab) => [tab.tabId, tab]))
   const indexed = tabSlots
     .map((slot, index): { entry: SwitcherEntry; index: number; ts: number } | null => {
-      const slotTabs = slot.leaves
+      const liveLeaves = slot.leaves.filter((leaf) => tabsById.has(leaf.tabId))
+      const slotTabs = liveLeaves
         .map((leaf) => tabsById.get(leaf.tabId))
         .filter((tab): tab is BrowserTab => Boolean(tab))
-      const leadTab = slotTabs[0]
-      if (!leadTab) return null
+      if (slotTabs.length === 0) return null
+      const targetLeaf = selectTargetLeaf(liveLeaves, activity, activeTabId)
+      if (!targetLeaf) return null
+      const targetTab = tabsById.get(targetLeaf.tabId)
+      if (!targetTab) return null
       const ts = Math.max(...slotTabs.map((tab) => activity.get(tab.tabId) ?? 0))
-      return { entry: { slot, tabs: slotTabs, leadTab }, index, ts }
+      return {
+        entry: {
+          slot,
+          tabs: slotTabs,
+          target: {
+            slotId: slot.slotId,
+            tabId: targetTab.tabId,
+            focusedCellId: targetLeaf.id,
+          },
+          targetTab,
+        },
+        index,
+        ts,
+      }
     })
     .filter((entry): entry is { entry: SwitcherEntry; index: number; ts: number } => Boolean(entry))
 
@@ -128,8 +184,8 @@ function buildSwitcherTabs(
   tabGroups: readonly TabGroup[],
 ): TabSwitcherTab[] {
   const tabGroupByTabId = buildTabGroupByTabId(tabGroups)
-  return entries.map(({ slot, tabs, leadTab }) => {
-    const tab = leadTab
+  return entries.map(({ slot, tabs, targetTab }) => {
+    const tab = targetTab
     const rawFavicon = tab.favicons[0]
     const nativePreview = getCachedTabPreviewSource(tab)
     const preview = nativePreview?.previewDataUri
@@ -175,7 +231,7 @@ function generateSessionId(): string {
 interface SessionState {
   sessionId: string
   selectedIndex: number
-  orderedTabIds: number[]
+  orderedTargets: SwitcherTarget[]
 }
 export function useTabSwitcher(options: UseTabSwitcherOptions): void {
   const optionsRef = React.useRef(options)
@@ -184,8 +240,8 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
   const tabActivityRef = React.useRef<Map<number, number>>(new Map())
 
   const updateHighlightedTab = React.useCallback((state: SessionState | null) => {
-    const tabId = state ? state.orderedTabIds[state.selectedIndex] ?? null : null
-    optionsRef.current.setHighlightedTabId(tabId)
+    const target = state ? state.orderedTargets[state.selectedIndex] ?? null : null
+    optionsRef.current.setHighlightedTabId(target?.tabId ?? null)
   }, [])
 
   // Track when each tab was last active so the switcher can show the
@@ -213,10 +269,16 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
       const opts = optionsRef.current
       // Keep the displayed list locked to the order we picked at session
       // start so the layout doesn't shuffle while the user is cycling.
-      const orderedSet = new Set(state.orderedTabIds)
-      const sessionEntries = selectMostRecentEntries(opts.tabSlots, opts.tabs, tabActivityRef.current)
-        .filter((entry) => orderedSet.has(entry.leadTab.tabId))
-        .sort((a, b) => state.orderedTabIds.indexOf(a.leadTab.tabId) - state.orderedTabIds.indexOf(b.leadTab.tabId))
+      const orderedSlotIds = state.orderedTargets.map((target) => target.slotId)
+      const orderedSet = new Set(orderedSlotIds)
+      const sessionEntries = selectMostRecentEntries(
+        opts.tabSlots,
+        opts.tabs,
+        tabActivityRef.current,
+        opts.activeTabId,
+      )
+        .filter((entry) => orderedSet.has(entry.slot.slotId))
+        .sort((a, b) => orderedSlotIds.indexOf(a.slot.slotId) - orderedSlotIds.indexOf(b.slot.slotId))
       const tabs = buildSwitcherTabs(sessionEntries, opts.tabGroups)
       try {
         await window.browserShell.updateTabSwitcher({
@@ -251,10 +313,13 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
         // Native side may have already torn down the session.
       }
       if (commit) {
-        const tabId = state.orderedTabIds[state.selectedIndex]
-        if (tabId !== undefined) {
+        const target = state.orderedTargets[state.selectedIndex]
+        if (target) {
           try {
-            await Promise.resolve(optionsRef.current.setActiveTab(tabId))
+            await Promise.resolve(optionsRef.current.setActiveTab(target.tabId, {
+              focusedCellId: target.focusedCellId,
+              forceFocus: true,
+            }))
           } catch {
             // Ignore: committing should not leave a stale native overlay around.
           }
@@ -266,7 +331,7 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
       const opts = optionsRef.current
       if (sessionRef.current) {
         const state = sessionRef.current
-        const count = state.orderedTabIds.length
+        const count = state.orderedTargets.length
         if (count === 0) {
           return
         }
@@ -278,25 +343,30 @@ export function useTabSwitcher(options: UseTabSwitcherOptions): void {
 
       // Pick the most-recently-used tabs (capped at MAX_VISIBLE_TABS).
       // Always include the active tab so the user has an anchor.
-      const visibleEntries = selectMostRecentEntries(opts.tabSlots, opts.tabs, tabActivityRef.current)
+      const visibleEntries = selectMostRecentEntries(
+        opts.tabSlots,
+        opts.tabs,
+        tabActivityRef.current,
+        opts.activeTabId,
+      )
       if (visibleEntries.length < 2) {
         return
       }
-      const orderedTabIds = visibleEntries.map((entry) => entry.leadTab.tabId)
+      const orderedTargets = visibleEntries.map((entry) => entry.target)
       const activeId = opts.activeTabId
       const activeSlot = visibleEntries.find((entry) =>
         entry.tabs.some((tab) => tab.tabId === activeId),
       )
       const activeIndex = activeSlot
-        ? Math.max(0, orderedTabIds.indexOf(activeSlot.leadTab.tabId))
+        ? Math.max(0, visibleEntries.indexOf(activeSlot))
         : 0
       const initialIndex =
-        (activeIndex + direction + orderedTabIds.length) % orderedTabIds.length
+        (activeIndex + direction + orderedTargets.length) % orderedTargets.length
       const sessionId = generateSessionId()
       const state: SessionState = {
         sessionId,
         selectedIndex: initialIndex,
-        orderedTabIds,
+        orderedTargets,
       }
       sessionRef.current = state
       const switcherTabs = buildSwitcherTabs(visibleEntries, opts.tabGroups)
