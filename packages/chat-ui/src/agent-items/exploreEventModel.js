@@ -3,6 +3,8 @@ import { isMcpTool, parseMcpToolIdentity } from '@inspector/chat-core';
 import { titleCaseWords } from '../helpers/mcpDisplay';
 export function isToolVisible(tool) {
     if (tool.status === 'started') {
+        if (isMcpToolItem(tool))
+            return true;
         const payload = tool.payload;
         const args = payload?.args;
         const command = args?.command || args?.cmd || '';

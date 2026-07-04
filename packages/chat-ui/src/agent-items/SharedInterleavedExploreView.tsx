@@ -1,6 +1,6 @@
 import * as React from 'react'
 import clsx from 'clsx'
-import { BookOpenText, Check, ChevronRight, Copy, Globe, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react'
+import { BookOpenText, Check, ChevronRight, Copy, Globe, Layers, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react'
 import type {
   AgentEventItem,
   InterleavedExploreItem,
@@ -40,6 +40,7 @@ const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339C
 function isToolVisible(tool: ToolItem): boolean {
   if (tool.status === 'started' || tool.status === 'streaming') {
     const toolName = tool.toolName?.toLowerCase() ?? ''
+    if (tool.tool?.protocol === 'mcp' || isMcpTool(tool.toolName)) return true
     if (isBrowserHarnessToolName(toolName)) return true
     if (tool.tool?.kind === 'edit' || tool.tool?.kind === 'write' || /(?:edit|write|patch|filechange)/.test(toolName)) return true
     const payload = tool.payload as Record<string, unknown> | undefined
@@ -1034,6 +1035,7 @@ function MemoryReadDisclosure({ detail, active }: { detail: WorkDetail; active: 
 function activityIconForDetail(detail: WorkDetail) {
   if (detail.isMemoryRead) return BookOpenText
   if (isBrowserHarnessDetail(detail)) return Globe
+  if (detail.tool?.tool?.protocol === 'mcp' || isMcpTool(detail.tool?.toolName)) return Layers
   if (detail.verb === 'created' || detail.verb === 'edited' || detail.verb === 'deleted') return PencilLine
   if (detail.verb === 'fetched') return Globe
   if (detail.verb === 'searched') return detail.tool?.tool?.protocol === 'web' ? Globe : Search
@@ -1060,6 +1062,9 @@ function activityIconForWorkModel(model: WorkModel, latestDetail: WorkDetail | u
 
   const hasLists = model.counts.lists + model.counts.runningLists > 0
   if (hasLists) return ListTree
+
+  const hasMcpCalls = model.counts.mcp + model.counts.runningMcp > 0
+  if (hasMcpCalls) return Layers
 
   return SquareTerminal
 }
