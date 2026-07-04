@@ -36,8 +36,17 @@ export function registerWorktreeHandlers(): void {
     // A created worktree already surfaces in the recent-workspaces response via
     // the worktree-metadata merge, and the renderer records the explicit open
     // when it attaches the new tab — so no record/broadcast is needed here.
-    (_event, request: BrowserShellCreateWorktreeRequest): Promise<BrowserShellCreateWorktreeResponse> =>
-      createSolWorktree(request),
+    async (event, request: BrowserShellCreateWorktreeRequest): Promise<BrowserShellCreateWorktreeResponse> => {
+      const response = await createSolWorktree(request)
+      if (
+        !response.success &&
+        request.showErrorDialog === true &&
+        !request.suppressErrorDialogTypes?.includes(response.errorType)
+      ) {
+        await showNativeWorktreeCreateError(dialogParentForSender(event.sender), response)
+      }
+      return response
+    },
   )
   ipcMain.handle(
     WORKTREE_CREATE_WITH_DIALOG_CHANNEL,

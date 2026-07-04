@@ -10,6 +10,15 @@ export type BrowserShellWorktreeStatus = 'ready' | 'creating' | 'failed' | 'dele
 
 export type BrowserShellWorktreeStartingState = 'head' | 'working-tree'
 
+export type BrowserShellCreateWorktreeErrorType =
+  | 'invalid-label'
+  | 'duplicate-label'
+  | 'invalid-source'
+  | 'not-git-repository'
+  | 'invalid-starting-ref'
+  | 'path-conflict'
+  | 'git-command-failed'
+
 /**
  * Lifecycle intent for a managed worktree.
  *
@@ -54,6 +63,8 @@ export interface BrowserShellCreateWorktreeRequest {
   origin?: BrowserShellWorktreeOrigin
   ownerId?: string | null
   protectedRootPaths?: string[]
+  showErrorDialog?: boolean
+  suppressErrorDialogTypes?: BrowserShellCreateWorktreeErrorType[]
 }
 
 export interface BrowserShellCreateWorktreeWithDialogRequest
@@ -69,14 +80,7 @@ export type BrowserShellCreateWorktreeResponse =
   | {
       success: false
       error: string
-      errorType:
-        | 'invalid-label'
-        | 'duplicate-label'
-        | 'invalid-source'
-        | 'not-git-repository'
-        | 'invalid-starting-ref'
-        | 'path-conflict'
-        | 'git-command-failed'
+      errorType: BrowserShellCreateWorktreeErrorType
     }
 
 export type BrowserShellCreateWorktreeWithDialogResponse =
