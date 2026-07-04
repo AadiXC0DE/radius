@@ -68,7 +68,7 @@ if (process.env.SOL_DEBUG_INPUT_ROUTING === '1') {
   app.commandLine.appendSwitch('enable-logging', 'stderr')
   app.commandLine.appendSwitch('v', '1')
 }
-if (process.env.SOL_REMOTE_DEBUG_PORT) {
+if (!app.isPackaged && process.env.SOL_REMOTE_DEBUG_PORT) {
   app.commandLine.appendSwitch('remote-debugging-port', process.env.SOL_REMOTE_DEBUG_PORT)
 }
 app.commandLine.appendSwitch('enable-web-bluetooth')

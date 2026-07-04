@@ -26,6 +26,10 @@ export function TerminalViewport({
   const [isDragOver, setIsDragOver] = React.useState(false)
   const acceptsFileDrops = canStartTerminal && Boolean(onPasteText)
 
+  React.useEffect(() => {
+    if (!acceptsFileDrops) setIsDragOver(false)
+  }, [acceptsFileDrops])
+
   const handleDragEnterOrOver = (event: React.DragEvent<HTMLDivElement>) => {
     if (!acceptsFileDrops || !dragEventContainsFiles(event.dataTransfer)) return
     event.preventDefault()
