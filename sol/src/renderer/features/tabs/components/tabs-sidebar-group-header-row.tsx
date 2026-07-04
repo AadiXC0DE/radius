@@ -1,4 +1,5 @@
 import { ChevronDown, FolderClosed, FolderOpen, SquarePen, X } from 'lucide-react'
+import { memo } from 'react'
 
 import { SidebarGroupFaviconPreview } from '@renderer/features/tabs/components/tabs-sidebar-primitives'
 import {
@@ -9,6 +10,7 @@ import {
   resolveSidebarPendingGroupDropSuppressedGroupId,
   resolveSidebarPendingGroupDropVisualGroupId,
 } from '@renderer/features/tabs/lib/sidebar-pending-group-drop'
+import { sidebarRowDerivedStateEqual } from '@renderer/features/tabs/lib/sidebar-row-memo'
 import { isTabGroupVisiblyActive } from '@renderer/features/tabs/lib/tab-slot-active-state'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import type {
@@ -21,6 +23,7 @@ import type {
 } from '@renderer/features/tabs/components/tabs-sidebar-row-types'
 
 type TabsSidebarGroupHeaderRowProps = {
+  actions: TabsSidebarRowActions
   dragHandlers: TabsSidebarRowDragHandlers
   item: TabsSidebarGroupHeaderRowItem
   refs: TabsSidebarRowRefs
@@ -29,30 +32,67 @@ type TabsSidebarGroupHeaderRowProps = {
 
 const SIDEBAR_GROUP_BACKGROUND_BOTTOM_PADDING_PX = SIDEBAR_LAYOUT_METRICS.groupBackgroundBottomPadding
 
-export function TabsSidebarGroupHeaderRow({
+// Everything this row reads from the shared row state, scoped to its group.
+// The memo comparator below compares two of these, so the header only
+// re-renders when its group's slice of the state changed. Any new state
+// read in the component body MUST be added here, or the row will render
+// stale values.
+type GroupHeaderRowDerivedState = {
+  groupBackgroundIsSuppressed: boolean
+  groupDragVisualOffsetY: number
+  groupHasPendingDrop: boolean
+  groupHasSwitcherHighlight: boolean
+  groupIsActive: boolean
+  groupIsAgentClaimed: boolean
+  groupIsHovered: boolean
+  isDraggingGroup: boolean
+  isDraggingTabFromGroup: boolean
+  isEditing: boolean
+  isNormalGroupDragPreview: boolean
+  isTabDragInProgress: boolean
+  isTornOutGroup: boolean
+}
+
+function deriveGroupHeaderRowState(
+  item: TabsSidebarGroupHeaderRowItem,
+  state: TabsSidebarRowState,
+): GroupHeaderRowDerivedState {
+  const isDraggingGroup = state.draggingGroupVisual?.groupId === item.group.id
+  return {
+    groupBackgroundIsSuppressed:
+      resolveSidebarPendingGroupDropSuppressedGroupId(state.pendingGroupDrop) === item.group.id,
+    groupDragVisualOffsetY: isDraggingGroup ? state.draggingGroupVisual?.offsetY ?? 0 : 0,
+    groupHasPendingDrop:
+      resolveSidebarPendingGroupDropVisualGroupId(state.pendingGroupDrop) === item.group.id,
+    groupHasSwitcherHighlight:
+      state.tabSwitcherHighlightedTabId !== null &&
+      item.group.tabIds.includes(state.tabSwitcherHighlightedTabId),
+    groupIsActive: isTabGroupVisiblyActive(item.group.tabIds, state),
+    groupIsAgentClaimed: state.agentClaimedGroupIds.has(item.group.id),
+    groupIsHovered:
+      state.hoveredGroupId === item.group.id ||
+      item.group.tabIds.some((tabId) => state.popoverPreviewTabId === tabId),
+    isDraggingGroup,
+    isDraggingTabFromGroup:
+      state.draggingTabId !== null && item.group.tabIds.includes(state.draggingTabId),
+    isEditing: state.editingTabGroupId === item.group.id && !item.group.managed,
+    isNormalGroupDragPreview: state.normalGroupDragPreviewGroupId === item.group.id,
+    isTabDragInProgress: state.isTabDragInProgress,
+    isTornOutGroup: state.tornOutGroupId === item.group.id,
+  }
+}
+
+function TabsSidebarGroupHeaderRowComponent({
   dragHandlers,
   item,
   refs,
   state,
   actions,
-}: TabsSidebarGroupHeaderRowProps & { actions: TabsSidebarRowActions }) {
+}: TabsSidebarGroupHeaderRowProps) {
   const groupOverflowCount = item.tabs.length > 4 ? item.tabs.length - 3 : 0
   const groupPreviewTabs = item.tabs.slice(0, 4).map((entry) => entry.tab)
   const groupPreviewVariant = 'grid'
-  const isEditing = state.editingTabGroupId === item.group.id && !item.group.managed
-  const isDraggingGroup = state.draggingGroupVisual?.groupId === item.group.id
-  const isNormalGroupDragPreview = state.normalGroupDragPreviewGroupId === item.group.id
-  const isTornOutGroup = state.tornOutGroupId === item.group.id
-  const groupDragVisualOffsetY =
-    isDraggingGroup ? state.draggingGroupVisual?.offsetY ?? 0 : 0
-  const groupIsActive = isTabGroupVisiblyActive(item.group.tabIds, state)
-  const groupIsAgentClaimed = state.agentClaimedGroupIds.has(item.group.id)
-  const groupIsHovered =
-    state.hoveredGroupId === item.group.id ||
-    item.group.tabIds.some((tabId) => state.popoverPreviewTabId === tabId)
-  const groupHasSwitcherHighlight =
-    state.tabSwitcherHighlightedTabId !== null &&
-    item.group.tabIds.includes(state.tabSwitcherHighlightedTabId)
+  const derived = deriveGroupHeaderRowState(item, state)
   const hasProjectMetadata = typeof item.group.projectId === 'string' && item.group.projectId.length > 0
   const isWorktreeProjectGroup = hasProjectMetadata && item.group.workspaceKind === 'worktree'
   const showsEmptyProjectFolderPlaceholder =
@@ -67,22 +107,18 @@ export function TabsSidebarGroupHeaderRow({
     visibleGroupTabRowCount *
       (SIDEBAR_LAYOUT_METRICS.groupedHeight + SIDEBAR_LAYOUT_METRICS.groupedRowGap) +
     (visibleGroupTabRowCount > 0 ? SIDEBAR_GROUP_BACKGROUND_BOTTOM_PADDING_PX : 0)
-  const pendingDropVisualGroupId = resolveSidebarPendingGroupDropVisualGroupId(state.pendingGroupDrop)
-  const backgroundSuppressedGroupId = resolveSidebarPendingGroupDropSuppressedGroupId(state.pendingGroupDrop)
-  const groupHasPendingDrop = pendingDropVisualGroupId === item.group.id
-  const groupBackgroundIsSuppressed = backgroundSuppressedGroupId === item.group.id
-  const isDraggingTabFromGroup =
-    state.draggingTabId !== null && item.group.tabIds.includes(state.draggingTabId)
   const headerDataActive =
-    !groupBackgroundIsSuppressed && !isTornOutGroup && (groupIsActive || isDraggingGroup)
+    !derived.groupBackgroundIsSuppressed &&
+    !derived.isTornOutGroup &&
+    (derived.groupIsActive || derived.isDraggingGroup)
       ? 'true'
       : 'false'
   const headerDataHovered =
-    !groupBackgroundIsSuppressed &&
-    (!state.isTabDragInProgress || isDraggingTabFromGroup) &&
-    !isDraggingGroup &&
-    !isTornOutGroup &&
-    groupIsHovered
+    !derived.groupBackgroundIsSuppressed &&
+    (!derived.isTabDragInProgress || derived.isDraggingTabFromGroup) &&
+    !derived.isDraggingGroup &&
+    !derived.isTornOutGroup &&
+    derived.groupIsHovered
       ? 'true'
       : 'false'
 
@@ -95,23 +131,23 @@ export function TabsSidebarGroupHeaderRow({
       }}
       className="tabs-sidebar__group-row tabs-sidebar__group-row--header"
       data-active={headerDataActive}
-      data-agent-claimed={groupIsAgentClaimed ? 'true' : undefined}
-      data-background-suppressed={groupBackgroundIsSuppressed ? 'true' : undefined}
+      data-agent-claimed={derived.groupIsAgentClaimed ? 'true' : undefined}
+      data-background-suppressed={derived.groupBackgroundIsSuppressed ? 'true' : undefined}
       data-collapsed={item.group.collapsed ? 'true' : 'false'}
-      data-dragging={isDraggingGroup ? 'true' : 'false'}
-      data-drag-state={isDraggingGroup ? 'dragging' : undefined}
+      data-dragging={derived.isDraggingGroup ? 'true' : 'false'}
+      data-drag-state={derived.isDraggingGroup ? 'dragging' : undefined}
       data-group-id={item.group.id}
       data-hovered={headerDataHovered}
-      data-normal-group-preview={isNormalGroupDragPreview ? 'true' : undefined}
-      data-pending-drop={groupHasPendingDrop ? 'true' : 'false'}
+      data-normal-group-preview={derived.isNormalGroupDragPreview ? 'true' : undefined}
+      data-pending-drop={derived.groupHasPendingDrop ? 'true' : 'false'}
       data-row-kind="group-header"
-      data-switcher-highlighted={groupHasSwitcherHighlight ? 'true' : undefined}
-      data-torn-out={isTornOutGroup ? 'true' : 'false'}
+      data-switcher-highlighted={derived.groupHasSwitcherHighlight ? 'true' : undefined}
+      data-torn-out={derived.isTornOutGroup ? 'true' : 'false'}
       onMouseEnter={() => actions.groupMouseEnter(item.group.id)}
       onMouseLeave={() => actions.groupMouseLeave(item.group.id)}
       style={{
         '--tabs-sidebar-group-background-height': `${groupBackgroundHeight}px`,
-        '--tabs-sidebar-group-drag-y': `${groupDragVisualOffsetY}px`,
+        '--tabs-sidebar-group-drag-y': `${derived.groupDragVisualOffsetY}px`,
       } as SidebarStyle}
     >
       <span className="tabs-sidebar__group-background-span" aria-hidden="true" />
@@ -167,7 +203,7 @@ export function TabsSidebarGroupHeaderRow({
             <ChevronDown size={17} strokeWidth={2.4} />
           )}
         </button>
-        {isEditing ? (
+        {derived.isEditing ? (
           <input
             className="tabs-sidebar__group-input"
             defaultValue={item.group.name}
@@ -255,3 +291,28 @@ export function TabsSidebarGroupHeaderRow({
     </li>
   )
 }
+
+function areGroupHeaderRowPropsEqual(
+  previous: TabsSidebarGroupHeaderRowProps,
+  next: TabsSidebarGroupHeaderRowProps,
+): boolean {
+  return (
+    previous.actions === next.actions &&
+    previous.dragHandlers === next.dragHandlers &&
+    previous.refs === next.refs &&
+    previous.item.renderKey === next.item.renderKey &&
+    previous.item.group === next.item.group &&
+    previous.item.representativeTab === next.item.representativeTab &&
+    previous.item.tabs.length === next.item.tabs.length &&
+    previous.item.tabs.every((entry, index) => entry === next.item.tabs[index]) &&
+    sidebarRowDerivedStateEqual(
+      deriveGroupHeaderRowState(previous.item, previous.state),
+      deriveGroupHeaderRowState(next.item, next.state),
+    )
+  )
+}
+
+export const TabsSidebarGroupHeaderRow = memo(
+  TabsSidebarGroupHeaderRowComponent,
+  areGroupHeaderRowPropsEqual,
+)
