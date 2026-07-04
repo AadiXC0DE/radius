@@ -373,7 +373,8 @@ test('diff panel positions scroll by exact arithmetic through the virtual list',
   // Content transitions (placeholder -> skeleton -> body) invalidate stale
   // measurements pre-paint so rows below move down in the same frame.
   assert.match(VIRTUAL_LIST_SOURCE, /export function dropStaleMeasurements/)
-  assert.match(VIRTUAL_LIST_SOURCE, /dropStaleMeasurements\(rows, previousEstimatesRef\.current, measuredHeightsRef\.current\)/)
+  assert.match(VIRTUAL_LIST_SOURCE, /measurementIdentity/)
+  assert.match(VIRTUAL_LIST_SOURCE, /dropStaleMeasurements\(rows, previousMeasurementsRef\.current, measuredHeightsRef\.current\)/)
 })
 
 test('diff panel uses path-summary watcher refreshes without blanking cached rows', () => {
@@ -611,6 +612,7 @@ test('diff panel memoizes file rows so one row update does not rerender every vi
 test('diff panel collapses file rows without mounting expensive diff bodies', () => {
   assert.match(PANEL_SOURCE, /collapsedFileKeysByTargetKey/)
   assert.match(PANEL_SOURCE, /estimatedHeight: estimateDiffRowHeight\(entry, collapsedFileKeys\.has\(entry\.key\)\)/)
+  assert.match(PANEL_SOURCE, /measurementIdentity: getDiffFileMeasurementIdentity\(entry, collapsedFileKeys\.has\(entry\.key\)\)/)
   assert.match(PANEL_SOURCE, /if \(collapsedFileKeys\.has\(entry\.key\)\) continue/)
   assert.match(PANEL_FILE_SECTION_COMPONENT_SOURCE, /collapsed: boolean/)
   assert.match(PANEL_FILE_SECTION_COMPONENT_SOURCE, /const renderedMetadata = React\.useMemo<FileDiffMetadata \| null>/)

@@ -14,7 +14,7 @@ import {
 import { DiffFileSection } from './project-git-diff-file-section'
 import { ProjectGitDiffFileTree } from './project-git-diff-file-tree'
 import { BranchCompareSelector, DiffScopeSelector } from './project-git-diff-panel-controls'
-import type { ProjectGitDiffPanelProps } from '../lib/project-git-diff-panel-types'
+import type { FileEntry, ProjectGitDiffPanelProps } from '../lib/project-git-diff-panel-types'
 import { DIFF_THEME, type DiffThemeType } from '../lib/project-git-diff-rendering'
 import {
   traceDiffPanelMounted,
@@ -68,6 +68,28 @@ const DEFAULT_PROJECT_GIT_DIFF_FILE_TREE_WIDTH_PX = 300
 const MIN_PROJECT_GIT_DIFF_FILE_TREE_WIDTH_PX = 220
 const MAX_PROJECT_GIT_DIFF_FILE_TREE_WIDTH_PX = 520
 const MIN_PROJECT_GIT_DIFF_LIST_WIDTH_PX = 280
+
+function getDiffFileMeasurementIdentity(entry: FileEntry, collapsed: boolean): string {
+  if (collapsed) return 'collapsed'
+
+  const load = entry.load
+  switch (load.kind) {
+    case 'ready':
+    case 'refreshing':
+      return `${load.kind}:${entry.exactBodyKey}:${load.metadata.cacheKey ?? entry.revisionBodyKey}`
+    case 'deferred':
+      return `deferred:${load.reason}:${load.canLoad ? 'loadable' : 'blocked'}`
+    case 'loading':
+      return `loading:${load.reason ?? 'auto-preview'}`
+    case 'too-large':
+      return `too-large:${load.reason}:${load.title ?? ''}:${load.message}`
+    case 'error':
+      return `error:${load.message}`
+    case 'binary':
+    case 'pending':
+      return load.kind
+  }
+}
 
 function readDiffThemeType(): DiffThemeType {
   if (typeof document === 'undefined') return 'light'
@@ -319,6 +341,7 @@ export function ProjectGitDiffPanel({
     () => renderedTargetFiles.map((entry) => ({
       key: entry.key,
       estimatedHeight: estimateDiffRowHeight(entry, collapsedFileKeys.has(entry.key)),
+      measurementIdentity: getDiffFileMeasurementIdentity(entry, collapsedFileKeys.has(entry.key)),
     })),
     [collapsedFileKeys, renderedTargetFiles],
   )
