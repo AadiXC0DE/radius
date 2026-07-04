@@ -1,6 +1,6 @@
 import * as React from 'react';
 import clsx from 'clsx';
-import { BookOpenText, Check, ChevronRight, Copy, Globe, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react';
+import { BookOpenText, Check, ChevronRight, Copy, Globe, Layers, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react';
 import { CappedPre } from '../tools/CappedPre';
 import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
 import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
@@ -14,6 +14,8 @@ const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339C
 function isToolVisible(tool) {
     if (tool.status === 'started' || tool.status === 'streaming') {
         const toolName = tool.toolName?.toLowerCase() ?? '';
+        if (tool.tool?.protocol === 'mcp' || isMcpTool(tool.toolName))
+            return true;
         if (isBrowserHarnessToolName(toolName))
             return true;
         if (tool.tool?.kind === 'edit' || tool.tool?.kind === 'write' || /(?:edit|write|patch|filechange)/.test(toolName))
@@ -704,6 +706,8 @@ function activityIconForDetail(detail) {
         return BookOpenText;
     if (isBrowserHarnessDetail(detail))
         return Globe;
+    if (detail.tool?.tool?.protocol === 'mcp' || isMcpTool(detail.tool?.toolName))
+        return Layers;
     if (detail.verb === 'created' || detail.verb === 'edited' || detail.verb === 'deleted')
         return PencilLine;
     if (detail.verb === 'fetched')
@@ -732,6 +736,9 @@ function activityIconForWorkModel(model, latestDetail, isActive) {
     const hasLists = model.counts.lists + model.counts.runningLists > 0;
     if (hasLists)
         return ListTree;
+    const hasMcpCalls = model.counts.mcp + model.counts.runningMcp > 0;
+    if (hasMcpCalls)
+        return Layers;
     return SquareTerminal;
 }
 function commandOutputFromTool(item) {

@@ -115,6 +115,40 @@ describe('explore event model', () => {
     expect(getMcpSummary([mcpTool])).toBe('Openai Developer Docs')
   })
 
+  it('keeps started MCP tools visible before output arrives', () => {
+    const startedMcpTool = tool({
+      callId: 'computer-use-state',
+      toolName: 'CodexMcpTool',
+      label: 'get_app_state:computer_use',
+      status: 'started',
+      payload: {
+        args: {
+          server: 'computer_use',
+          name: 'get_app_state',
+          app: 'Sol',
+        },
+      },
+      tool: {
+        kind: 'unknown',
+        protocol: 'mcp',
+        isExploreLike: true,
+        mcp: { serverId: 'computer_use', toolName: 'get_app_state' },
+      },
+    })
+    const model = __sharedInterleavedExploreViewTest.buildWorkModel([startedMcpTool])
+
+    expect(model.details).toMatchObject([
+      {
+        verb: 'called',
+        label: 'get_app_state:computer_use',
+        isRunning: true,
+      },
+    ])
+    expect(__sharedInterleavedExploreViewTest.generateWorkSummary(model)).toBe('Calling 1 tool')
+    expect(__sharedInterleavedExploreViewTest.activityIconForDetail(model.details[0])).toBe(Layers)
+    expect(__sharedInterleavedExploreViewTest.activityIconForWorkModel(model, model.details[0], true)).toBe(Layers)
+  })
+
   it('summarizes browser harness failures as harness actions instead of fetched pages or commands', () => {
     const model = __sharedInterleavedExploreViewTest.buildWorkModel([
       tool({

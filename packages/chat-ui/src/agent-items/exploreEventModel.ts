@@ -25,6 +25,7 @@ export type ExploreToolCategory =
 
 export function isToolVisible(tool: ToolItem): boolean {
   if (tool.status === 'started') {
+    if (isMcpToolItem(tool)) return true
     const payload = tool.payload as Record<string, unknown> | undefined
     const args = payload?.args as Record<string, unknown> | undefined
     const command = args?.command || (args as { cmd?: unknown })?.cmd || ''
