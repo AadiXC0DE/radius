@@ -91,6 +91,22 @@ const terminalTabCommandStorePath = join(
   import.meta.dirname,
   '../../src/renderer/features/terminal/terminal-tab-command-store.ts',
 )
+const terminalTabDisplayStorePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/terminal-tab-display-store.ts',
+)
+const terminalDisplayTrackerPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/terminal-display-tracker.ts',
+)
+const terminalTabDisplayTitlePath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/lib/terminal-tab-display-title.ts',
+)
+const chatTabDisplayMetadataHookPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/tabs/hooks/use-chat-tab-display-metadata.ts',
+)
 const tabsSidebarPrimitivesPath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/components/tabs-sidebar-primitives.tsx',
@@ -845,5 +861,61 @@ test('chat surface reserves the dragged terminal height', async () => {
     source,
     /bottomDockHeight=\{isTerminalOpen \? 240 : 0\}/,
     'chat surface should not reserve a hard-coded terminal height',
+  )
+})
+
+test('CLI app terminal display flows from the fullscreen dock to the tab chrome', async () => {
+  const dockSource = await readFile(dockPath, 'utf8')
+  const displayTrackerSource = await readFile(terminalDisplayTrackerPath, 'utf8')
+  const displayStoreSource = await readFile(terminalTabDisplayStorePath, 'utf8')
+  const displayTitleSource = await readFile(terminalTabDisplayTitlePath, 'utf8')
+  const metadataHookSource = await readFile(chatTabDisplayMetadataHookPath, 'utf8')
+  const terminalPageSource = await readFile(terminalExtensionPagePath, 'utf8')
+  const capabilities = JSON.parse(await readFile(capabilitiesPath, 'utf8')) as {
+    channelGroups: Record<string, string[]>
+  }
+
+  assert.match(
+    displayTrackerSource,
+    /detectTerminalCliAppId\(snapshot\)/,
+    'terminal display state should detect CLI apps through the shared registry',
+  )
+  assert.match(
+    dockSource,
+    /displayTrackerRef\.current\.update\(instanceId, snapshot\)/,
+    'dock should track per-instance display state through the shared tracker',
+  )
+  assert.match(
+    terminalPageSource,
+    /displayTrackerRef\.current\.update\(instanceId, snapshot\)/,
+    'terminal popout page should track per-instance display state through the shared tracker',
+  )
+  assert.match(
+    dockSource,
+    /isFullscreen && isOpen[\s\S]*publishTerminalTabDisplayState\(browserTabId, display\)/,
+    'dock should publish terminal display state only while it covers the page',
+  )
+  assert.match(
+    displayStoreSource,
+    /postMessage\('terminal:display-changed'/,
+    'terminal display state should bridge internal pages to the host store',
+  )
+  assert.ok(
+    capabilities.channelGroups.chatPage.includes('terminal:display-changed'),
+    'chat surface must be allowed to post terminal display changes for its fullscreen dock',
+  )
+  assert.ok(
+    capabilities.channelGroups.terminalPage.includes('terminal:display-changed'),
+    'terminal surface must be allowed to post terminal display changes',
+  )
+  assert.match(
+    metadataHookSource,
+    /applyTerminalDisplayToTabMetadata\(/,
+    'chat tab metadata should overlay live terminal display state',
+  )
+  assert.match(
+    displayTitleSource,
+    /displayTitleSource: oscTitle \? 'terminal-osc' : 'terminal'/,
+    'OSC titles must be marked so they are not re-adopted after the command exits',
   )
 })

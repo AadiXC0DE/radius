@@ -27,6 +27,11 @@ import {
   publishTerminalTabCommandRunning,
   registerTerminalTabCommandInterruptHandler,
 } from './terminal-tab-command-store'
+import {
+  createTerminalDisplayTracker,
+  EMPTY_TERMINAL_TAB_DISPLAY,
+} from './terminal-display-tracker'
+import { publishTerminalTabDisplayState } from './terminal-tab-display-store'
 import type { TerminalTab } from './terminal-types'
 import { useTerminalResizeHeight } from './use-terminal-resize-height'
 import { useTerminalTabReorder } from './use-terminal-tab-reorder'
@@ -85,6 +90,8 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   const [isFullscreen, setIsFullscreen] = React.useState(false)
   const [isResizeHandleHovered, setIsResizeHandleHovered] = React.useState(false)
   const commandRunningByInstanceIdRef = React.useRef<Record<string, boolean>>({})
+  const displayTrackerRef = React.useRef(createTerminalDisplayTracker())
+  const publishDisplayRef = React.useRef<() => void>(() => {})
   const terminalInstanceIdsRef = React.useRef<Set<string> | null>(null)
   const onTerminalFocusChangeRef = React.useRef(onTerminalFocusChange)
   const runTerminalShortcutRef = React.useRef<(action: TerminalShortcutAction) => void>(() => {})
@@ -108,6 +115,9 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     instanceId: string,
   ) => {
     if (!terminalInstanceIdsRef.current?.has(instanceId)) {
+      if (displayTrackerRef.current.remove(instanceId)) {
+        publishDisplayRef.current()
+      }
       const current = commandRunningByInstanceIdRef.current
       if (current[instanceId] !== undefined) {
         const next = { ...current }
@@ -116,6 +126,10 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
         publishTerminalTabCommandRunning(browserTabId, Object.values(next).some(Boolean))
       }
       return
+    }
+
+    if (displayTrackerRef.current.update(instanceId, snapshot)) {
+      publishDisplayRef.current()
     }
 
     const commandRunning = snapshot?.commandRunning === true
@@ -213,13 +227,28 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     newTerminal: handleNewTerminal,
   }), [closeActiveTerminalTab, handleFocusTerminal, handleNewTerminal, interruptActiveTerminalCommand])
 
+  // The dock owns the tab's title/favicon only while it covers the page;
+  // as a bottom dock the chat content stays the tab's identity.
+  publishDisplayRef.current = () => {
+    const display = displayTrackerRef.current.displayFor(activeInstanceId, isFullscreen && isOpen)
+    if (!displayTrackerRef.current.shouldPublish(display)) return
+    publishTerminalTabDisplayState(browserTabId, display)
+  }
+
   React.useEffect(() => {
+    publishDisplayRef.current()
+  }, [activeInstanceId, browserTabId, isFullscreen, isOpen])
+
+  React.useEffect(() => {
+    const displayTracker = displayTrackerRef.current
     publishTerminalTabCommandRunning(
       browserTabId,
       Object.values(commandRunningByInstanceIdRef.current).some(Boolean),
     )
     return () => {
       publishTerminalTabCommandRunning(browserTabId, false)
+      displayTracker.resetPublishDedupe()
+      publishTerminalTabDisplayState(browserTabId, EMPTY_TERMINAL_TAB_DISPLAY)
     }
   }, [browserTabId])
 
@@ -266,6 +295,8 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     resetTerminalDockTabs(tabsKey, createTerminalInstanceId())
     commandRunningByInstanceIdRef.current = {}
     publishTerminalTabCommandRunning(browserTabId, false)
+    displayTrackerRef.current.clear()
+    publishDisplayRef.current()
     onClose()
   }, [
     browserTabId,

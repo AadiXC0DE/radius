@@ -19,6 +19,7 @@ import {
   TerminalCommandOscTracker,
   TerminalCwdOscTracker,
   TerminalStartupIntegrationOutputFilter,
+  TerminalTitleOscTracker,
 } from './terminal-cwd-integration.ts'
 
 const DEFAULT_COLS = 120
@@ -107,6 +108,7 @@ export class BrowserShellTerminalSession {
   private exitDisposable: IDisposable | null = null
   private readonly commandOscTracker = new TerminalCommandOscTracker()
   private readonly cwdOscTracker = new TerminalCwdOscTracker()
+  private readonly titleOscTracker = new TerminalTitleOscTracker()
   private readonly startupIntegrationFilter = new TerminalStartupIntegrationOutputFilter()
   private replayData = ''
   private snapshot: BrowserShellTerminalSnapshot
@@ -164,6 +166,8 @@ export class BrowserShellTerminalSession {
       this.snapshot.signal = signal ?? null
       this.snapshot.exitedAt = Date.now()
       this.snapshot.commandRunning = false
+      this.snapshot.commandName = undefined
+      this.snapshot.title = undefined
       this.disposePtyListeners()
       this.pty = null
       this.setState(this.snapshot.state === 'failed' ? 'failed' : 'exited')
@@ -199,6 +203,8 @@ export class BrowserShellTerminalSession {
       return this.getSnapshot()
     }
     this.snapshot.commandRunning = false
+    this.snapshot.commandName = undefined
+    this.snapshot.title = undefined
     this.setState('stopping')
     try {
       if (process.platform === 'win32') {
@@ -231,19 +237,28 @@ export class BrowserShellTerminalSession {
     broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
   }
 
-  private setCommandRunning(commandRunning: boolean): void {
-    if (this.snapshot.commandRunning === commandRunning) return
+  private setCommandRunning(commandRunning: boolean, commandName: string | null = null): void {
+    const nextCommandName = commandRunning ? commandName ?? undefined : undefined
+    const nextTitle = commandRunning ? this.snapshot.title : undefined
+    if (
+      this.snapshot.commandRunning === commandRunning &&
+      this.snapshot.commandName === nextCommandName &&
+      this.snapshot.title === nextTitle
+    ) return
 
     this.snapshot.commandRunning = commandRunning
+    this.snapshot.commandName = nextCommandName
+    this.snapshot.title = nextTitle
     this.snapshot.updatedAt = Date.now()
     broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
   }
 
   private pushData(data: string): void {
-    const dataWithoutCommandOsc = this.commandOscTracker.consume(data, (running) => {
-      this.setCommandRunning(running)
+    const dataWithoutCommandOsc = this.commandOscTracker.consume(data, (running, commandName) => {
+      this.setCommandRunning(running, commandName)
     })
     this.cwdOscTracker.consume(dataWithoutCommandOsc, (cwd) => this.updateCwd(cwd))
+    this.titleOscTracker.consume(dataWithoutCommandOsc, (title) => this.updateTitle(title))
     const visibleData = this.startupIntegrationFilter.removeSetupOutput(dataWithoutCommandOsc)
     if (!visibleData) return
 
@@ -260,6 +275,19 @@ export class BrowserShellTerminalSession {
     if (this.replayData.length > MAX_REPLAY_CHARS) {
       this.replayData = this.replayData.slice(this.replayData.length - MAX_REPLAY_CHARS)
     }
+  }
+
+  private updateTitle(rawTitle: string): void {
+    // Titles describe the foreground app (OSC 0/2); ignoring them at the
+    // prompt keeps a stale title from outliving its command.
+    if (!this.snapshot.commandRunning) return
+
+    const title = rawTitle.trim() || undefined
+    if (title === this.snapshot.title) return
+
+    this.snapshot.title = title
+    this.snapshot.updatedAt = Date.now()
+    broadcast(terminalStateChannel(this.snapshot.id), this.getSnapshot())
   }
 
   private updateCwd(cwd: string): void {

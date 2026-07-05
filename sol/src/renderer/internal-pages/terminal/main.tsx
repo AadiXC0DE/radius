@@ -12,6 +12,10 @@ import {
   registerInternalPageThemeBootstrap,
 } from '@renderer/lib/internal-pages/theme'
 import { installSolCoreSurfaceBrowserShellShim } from '@renderer/features/sol-core-surfaces/browser-shell-shim'
+import {
+  createTerminalDisplayTracker,
+  EMPTY_TERMINAL_TAB_DISPLAY,
+} from '@renderer/features/terminal/terminal-display-tracker'
 import { buildTerminalPageTabsKey } from '@renderer/features/terminal/terminal-session-keys'
 import { TerminalTabsHeader } from '@renderer/features/terminal/terminal-tabs-header'
 import { TerminalViewport } from '@renderer/features/terminal/terminal-viewport'
@@ -32,6 +36,8 @@ function TerminalPage() {
   const closeBrowserTabRef = React.useRef<() => void>(() => {})
   const commandRunningByInstanceIdRef = React.useRef<Record<string, boolean>>({})
   const postTerminalCommandRunningRef = React.useRef<(running: boolean) => void>(() => {})
+  const displayTrackerRef = React.useRef(createTerminalDisplayTracker())
+  const postTerminalDisplayRef = React.useRef<() => void>(() => {})
 
   const initialInstanceId = payload?.terminalInstanceId ?? ''
   const tabsKey = React.useMemo(() => {
@@ -60,6 +66,10 @@ function TerminalPage() {
     snapshot: BrowserShellTerminalSnapshot | null,
     instanceId: string,
   ) => {
+    if (displayTrackerRef.current.update(instanceId, snapshot)) {
+      postTerminalDisplayRef.current()
+    }
+
     const commandRunning = snapshot?.commandRunning === true
     const current = commandRunningByInstanceIdRef.current
     if (current[instanceId] === commandRunning) return
@@ -153,6 +163,16 @@ function TerminalPage() {
   postTerminalCommandRunningRef.current = (running) => {
     post('terminal:command-running-changed', { running })
   }
+  postTerminalDisplayRef.current = () => {
+    // A popout terminal tab always owns its tab's identity.
+    const display = displayTrackerRef.current.displayFor(activeInstanceId, true)
+    if (!displayTrackerRef.current.shouldPublish(display)) return
+    post('terminal:display-changed', display)
+  }
+
+  React.useEffect(() => {
+    postTerminalDisplayRef.current()
+  }, [activeInstanceId])
 
   React.useEffect(() => {
     post('terminal:command-running-changed', {
@@ -160,6 +180,7 @@ function TerminalPage() {
     })
     return () => {
       post('terminal:command-running-changed', { running: false })
+      post('terminal:display-changed', EMPTY_TERMINAL_TAB_DISPLAY)
     }
   }, [post])
 
