@@ -62,6 +62,10 @@ import {
   type PiInferenceProviderId,
 } from '@shared/pi/inference-providers'
 import {
+  parsePiCodexIntelligenceLevel,
+  PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
+} from '@shared/pi/codex-runtime-settings'
+import {
   getPiProviderCredentialAuthStatus,
   type PiProviderAuthStatus,
 } from '@main/lib/pi/pi-auth'
@@ -402,6 +406,56 @@ function buildDefaultChatModelMenu(
   )
 
   return { value, menuOptions }
+}
+
+/** Composer fallback levels for thinking models without an explicit list
+ * (mirrors DEFAULT_AGENT_HARNESS_INTELLIGENCE_LEVELS on the renderer). */
+const DEFAULT_CHAT_EFFORT_LEVELS: readonly string[] = ['off', 'low', 'medium', 'high', 'xhigh']
+
+function effortLabelForLevel(level: string): string {
+  return level === 'xhigh'
+    ? 'Extra High'
+    : level.slice(0, 1).toUpperCase() + level.slice(1)
+}
+
+/**
+ * Build the Advanced → Chat "Default effort" dropdown: the reasoning-effort
+ * level new agent chats start with, persisted as `[chat] effort` in
+ * ~/.sol/settings.toml via the `set-default-chat-effort` action. Options come
+ * from the effective default chat model's supported levels (the same model the
+ * "Default model" row shows), and the selected value mirrors the renderer's
+ * `clampRuntimeIntelligenceLevelForRuntimeModel`, so the row reflects the
+ * effort a new chat will actually use. Absent when that model doesn't think.
+ */
+function buildDefaultChatEffortMenu(
+  runtimeCatalogs: AgentHarnessRuntimeCatalogsByProvider,
+  declaredModelId: string | undefined,
+  declaredEffort: string | undefined,
+): DefaultChatModelMenu | undefined {
+  const effectiveModelId = effectiveDefaultChatModelId(runtimeCatalogs, declaredModelId)
+  const model = selectableRuntimeCatalogs(runtimeCatalogs)
+    .flatMap((catalog) => catalog.models)
+    .find((option) => option.id === effectiveModelId)
+  if (!model || model.thinking === false) return undefined
+  const levels = model.supportedThinkingLevels?.length
+    ? model.supportedThinkingLevels
+    : model.thinking === true
+      ? DEFAULT_CHAT_EFFORT_LEVELS
+      : undefined
+  if (!levels) return undefined
+
+  const parsed = parsePiCodexIntelligenceLevel(declaredEffort ?? PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL)
+  const requested = parsed === 'minimal' && levels.includes('off') ? 'off' : parsed
+  const effectiveLevel = levels.includes(requested) ? requested : PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL
+  return {
+    value: effortLabelForLevel(effectiveLevel),
+    menuOptions: levels.map((level) => ({
+      id: level,
+      label: effortLabelForLevel(level),
+      selected: level === effectiveLevel,
+      actionPayload: { type: 'set-default-chat-effort' as const, effort: level },
+    })),
+  }
 }
 
 type ProviderAuthSnapshot = {
@@ -1212,6 +1266,11 @@ export async function buildNativeSettingsSnapshot(
     preferences: { ...preferences, piRuntimeModelOverrides: getPiRuntimeModelOverrides() },
   })
   const defaultChatModelMenu = buildDefaultChatModelMenu(runtimeCatalogs, declaredChatDefaults?.model)
+  const defaultChatEffortMenu = buildDefaultChatEffortMenu(
+    runtimeCatalogs,
+    declaredChatDefaults?.model,
+    declaredChatDefaults?.intelligenceLevel,
+  )
   const effectiveUpdateChannel = getBrowserShellUpdateState().requestedChannel
   const contentBlockingPrefs = getContentBlockingPrefsForSettings(options)
   const updatePhase = getNativeSettingsUpdatePhase()
@@ -1567,6 +1626,13 @@ export async function buildNativeSettingsSnapshot(
               value: defaultChatModelMenu.value,
               menuOptions: defaultChatModelMenu.menuOptions,
             }),
+            ...(defaultChatEffortMenu
+              ? [infoRow('default-chat-effort', 'Default effort', {
+                  description: 'Reasoning effort new agent chats start with. Saved to ~/.sol/settings.toml.',
+                  value: defaultChatEffortMenu.value,
+                  menuOptions: defaultChatEffortMenu.menuOptions,
+                })]
+              : []),
             infoRow('hide-reasoning-events', 'Hide reasoning events', {
               description: 'Hide intermediate reasoning events from agent chats.',
               checkboxValue: preferences.hideReasoningEvents,

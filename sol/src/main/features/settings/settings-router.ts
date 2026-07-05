@@ -613,6 +613,13 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       broadcastSettingsPreferences()
       scheduleMacPresenterRefresh()
       return
+    case 'set-default-chat-effort':
+      // Writes ~/.sol/settings.toml [chat] effort. Same fan-out contract as
+      // set-default-chat-model above.
+      writeSolDeclaredChatDefaults({ intelligenceLevel: action.effort })
+      broadcastSettingsPreferences()
+      scheduleMacPresenterRefresh()
+      return
     case 'set-agent-permissions':
       // Writes ~/.sol/settings.toml [agents.<provider>] permissions. Same
       // fan-out contract as set-default-chat-model above.
