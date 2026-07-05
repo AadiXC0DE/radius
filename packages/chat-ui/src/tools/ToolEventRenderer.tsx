@@ -53,6 +53,7 @@ import {
   isTaskTool,
 } from './helpers'
 import { PermissionApprovalCard } from './PermissionApproval'
+import { QuestionPromptCard } from './QuestionPrompt'
 import { useToolHostContext } from './ToolHostContext'
 
 export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading?: boolean }> = ({
@@ -68,8 +69,12 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
   // the approval card in place of the regular tool view; the runner
   // dispels the prompt by emitting the next lifecycle event (which
   // clears `permissionRequest` in `IncrementalAgentProcessor`).
+  // Requests with `kind: 'question'` render the question card instead;
+  // older journaled events carry no kind and default to the approval card.
   if (item.permissionRequest) {
-    return <PermissionApprovalCard item={item} />
+    return item.permissionRequest.kind === 'question'
+      ? <QuestionPromptCard item={item} />
+      : <PermissionApprovalCard item={item} />
   }
 
   if (isCommandExecutionTool(item)) {

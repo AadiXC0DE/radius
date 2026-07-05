@@ -12,7 +12,7 @@ import {
   type ChatInputEditorContent,
   type ChatInputModelSelection,
 } from '@inspector/chat-ui'
-import { PermissionApprovalCard, PlanReplyCard } from '@inspector/chat-ui/tools'
+import { PermissionApprovalCard, PlanReplyCard, QuestionPromptCard } from '@inspector/chat-ui/tools'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { ChevronDown, GitBranch, Plus, X } from 'lucide-react'
@@ -2696,12 +2696,19 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         compactInputGap: Boolean(activePlanReply),
         messagesContent: surfaceMessagesContent,
         permissionBanner: pendingPermissionSurface.pendingPermissionItem
-          ? (
-              <PermissionApprovalCard
-                key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
-                item={pendingPermissionSurface.pendingPermissionItem}
-              />
-            )
+          ? pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind === 'question'
+            ? (
+                <QuestionPromptCard
+                  key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
+                  item={pendingPermissionSurface.pendingPermissionItem}
+                />
+              )
+            : (
+                <PermissionApprovalCard
+                  key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
+                  item={pendingPermissionSurface.pendingPermissionItem}
+                />
+              )
           : null,
         authFallbackBanner: null,
         errorBanner: (

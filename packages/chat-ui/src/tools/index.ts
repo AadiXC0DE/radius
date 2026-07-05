@@ -1,5 +1,6 @@
 export { ToolEventRenderer } from './ToolEventRenderer'
 export { PermissionApprovalCard } from './PermissionApproval'
+export { QuestionPromptCard } from './QuestionPrompt'
 export {
   ToolHostProvider,
   useDefaultInspectorScreenshotData,
