@@ -122,7 +122,7 @@ test('terminal tab title prefers the live OSC title from the foreground app', ()
     }, {
       cwd: '/Users/example/inspector-monorepo',
       sessionProjectPath: '/Users/example/inspector-monorepo',
-      terminalDisplay: { title: '✳ Fix logout issue on app updates', claudeCode: false },
+      terminalDisplay: { title: '✳ Fix logout issue on app updates', cliAppId: null },
     }),
     {
       displayTitle: '✳ Fix logout issue on app updates',
@@ -142,7 +142,7 @@ test('terminal tab running Claude Code swaps in the Claude Code favicon', () => 
       projectLabel: 'Inspector',
       allowHomeDirectory: true,
     }, {
-      terminalDisplay: { title: '✳ Fix logout issue on app updates', claudeCode: true },
+      terminalDisplay: { title: '✳ Fix logout issue on app updates', cliAppId: 'claude-code' },
     }),
     {
       displayTitle: '✳ Fix logout issue on app updates',
@@ -167,7 +167,7 @@ test('terminal tab OSC title overrides a previously derived terminal title', () 
       displayTitle: 'Inspector',
       displayTitleSource: 'terminal',
     }, {
-      terminalDisplay: { title: '✳ Fix logout issue on app updates', claudeCode: true },
+      terminalDisplay: { title: '✳ Fix logout issue on app updates', cliAppId: 'claude-code' },
     }),
     {
       displayTitle: '✳ Fix logout issue on app updates',
@@ -235,7 +235,7 @@ test('fullscreen-dock terminal display overlays chat tab metadata', () => {
   assert.deepEqual(
     applyTerminalDisplayToTabMetadata(chatMetadata, {
       title: '✳ Fix logout issue on app updates',
-      claudeCode: true,
+      cliAppId: 'claude-code',
     }),
     {
       displayTitle: '✳ Fix logout issue on app updates',
@@ -246,7 +246,7 @@ test('fullscreen-dock terminal display overlays chat tab metadata', () => {
 
   // Claude detected before it sets a title: favicon swaps, title untouched.
   assert.deepEqual(
-    applyTerminalDisplayToTabMetadata(chatMetadata, { title: null, claudeCode: true }),
+    applyTerminalDisplayToTabMetadata(chatMetadata, { title: null, cliAppId: 'claude-code' }),
     {
       displayTitle: 'New Chat',
       displayTitleSource: 'chat',
@@ -257,8 +257,8 @@ test('fullscreen-dock terminal display overlays chat tab metadata', () => {
   // Cleared display state leaves chat metadata untouched.
   assert.equal(applyTerminalDisplayToTabMetadata(chatMetadata, null), chatMetadata)
   assert.equal(
-    applyTerminalDisplayToTabMetadata(chatMetadata, { title: null, claudeCode: false }),
+    applyTerminalDisplayToTabMetadata(chatMetadata, { title: null, cliAppId: null }),
     chatMetadata,
   )
-  assert.equal(applyTerminalDisplayToTabMetadata(null, { title: '✳ x', claudeCode: true }), null)
+  assert.equal(applyTerminalDisplayToTabMetadata(null, { title: '✳ x', cliAppId: 'claude-code' }), null)
 })

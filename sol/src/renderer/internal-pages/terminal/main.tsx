@@ -5,7 +5,6 @@ import '@xterm/xterm/css/xterm.css'
 
 import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
 import { parseTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
-import { isClaudeCodeTerminalSnapshot } from '@shared/terminal/claude-code'
 import type { BrowserShellTerminalSnapshot } from '@shared/terminal/contracts'
 import {
   applyInternalPagePrivateState,
@@ -13,6 +12,10 @@ import {
   registerInternalPageThemeBootstrap,
 } from '@renderer/lib/internal-pages/theme'
 import { installSolCoreSurfaceBrowserShellShim } from '@renderer/features/sol-core-surfaces/browser-shell-shim'
+import {
+  createTerminalDisplayTracker,
+  EMPTY_TERMINAL_TAB_DISPLAY,
+} from '@renderer/features/terminal/terminal-display-tracker'
 import { buildTerminalPageTabsKey } from '@renderer/features/terminal/terminal-session-keys'
 import { TerminalTabsHeader } from '@renderer/features/terminal/terminal-tabs-header'
 import { TerminalViewport } from '@renderer/features/terminal/terminal-viewport'
@@ -28,18 +31,12 @@ initSentryRenderer()
 registerInternalPageThemeBootstrap()
 installSolCoreSurfaceBrowserShellShim()
 
-type TerminalTabDisplay = {
-  title: string | null
-  claudeCode: boolean
-}
-
 function TerminalPage() {
   const payload = React.useMemo(() => parseTerminalPopoutPageUrl(window.location.href), [])
   const closeBrowserTabRef = React.useRef<() => void>(() => {})
   const commandRunningByInstanceIdRef = React.useRef<Record<string, boolean>>({})
   const postTerminalCommandRunningRef = React.useRef<(running: boolean) => void>(() => {})
-  const displayByInstanceIdRef = React.useRef<Record<string, TerminalTabDisplay>>({})
-  const lastPostedDisplayRef = React.useRef<TerminalTabDisplay | null>(null)
+  const displayTrackerRef = React.useRef(createTerminalDisplayTracker())
   const postTerminalDisplayRef = React.useRef<() => void>(() => {})
 
   const initialInstanceId = payload?.terminalInstanceId ?? ''
@@ -69,20 +66,7 @@ function TerminalPage() {
     snapshot: BrowserShellTerminalSnapshot | null,
     instanceId: string,
   ) => {
-    const display: TerminalTabDisplay = {
-      title: snapshot?.title?.trim() || null,
-      claudeCode: isClaudeCodeTerminalSnapshot(snapshot),
-    }
-    const currentDisplay = displayByInstanceIdRef.current[instanceId]
-    if (
-      !currentDisplay ||
-      currentDisplay.title !== display.title ||
-      currentDisplay.claudeCode !== display.claudeCode
-    ) {
-      displayByInstanceIdRef.current = {
-        ...displayByInstanceIdRef.current,
-        [instanceId]: display,
-      }
+    if (displayTrackerRef.current.update(instanceId, snapshot)) {
       postTerminalDisplayRef.current()
     }
 
@@ -179,11 +163,9 @@ function TerminalPage() {
     post('terminal:command-running-changed', { running })
   }
   postTerminalDisplayRef.current = () => {
-    const display = displayByInstanceIdRef.current[activeInstanceId] ??
-      { title: null, claudeCode: false }
-    const last = lastPostedDisplayRef.current
-    if (last && last.title === display.title && last.claudeCode === display.claudeCode) return
-    lastPostedDisplayRef.current = display
+    // A popout terminal tab always owns its tab's identity.
+    const display = displayTrackerRef.current.displayFor(activeInstanceId, true)
+    if (!displayTrackerRef.current.shouldPublish(display)) return
     post('terminal:display-changed', display)
   }
 
@@ -197,7 +179,7 @@ function TerminalPage() {
     })
     return () => {
       post('terminal:command-running-changed', { running: false })
-      post('terminal:display-changed', { title: null, claudeCode: false })
+      post('terminal:display-changed', EMPTY_TERMINAL_TAB_DISPLAY)
     }
   }, [post])
 

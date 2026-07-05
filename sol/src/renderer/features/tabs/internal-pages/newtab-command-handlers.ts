@@ -26,6 +26,7 @@ import {
 import { debugChatSend as logChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import type { DefaultBrowserStatus, SetDefaultBrowserResponse } from '@shared/default-browser/contracts'
 import { isChatPageUrl } from '@shared/chat/chat-url'
+import { normalizeTerminalCliAppId, type TerminalCliAppId } from '@shared/terminal/cli-apps'
 import { isNewtabUrl, NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import {
   extractHtmlContentFromPayload,
@@ -55,7 +56,7 @@ interface NewtabCommandCallbacks {
   onTerminalDisplayChanged: (request: {
     browserTabId: number
     title: string | null
-    claudeCode: boolean
+    cliAppId: TerminalCliAppId | null
   }) => void
   onTerminalFocusChanged: (request: { browserTabId: number; focused: boolean }) => void
   onStartChat: (request: NewtabStartChatRequest) => void
@@ -298,7 +299,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     onTerminalDisplayChanged({
       browserTabId: activeWebContents.id,
       title: title || null,
-      claudeCode: payload?.claudeCode === true,
+      cliAppId: normalizeTerminalCliAppId(payload?.cliAppId),
     })
   }
 

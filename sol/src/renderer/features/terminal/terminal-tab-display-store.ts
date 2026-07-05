@@ -1,16 +1,17 @@
 import * as React from 'react'
 
 import { createExternalStore } from '@renderer/shared/state/create-external-store'
+import type { TerminalCliAppId } from '@shared/terminal/cli-apps'
 
 /**
- * Per-browser-tab display state published by the fullscreen terminal page:
- * the OSC title set by the foreground app and whether that app is Claude
- * Code. The tab strip uses it for the tab title, favicon, and to suppress
- * the command-activity stop indicator.
+ * Per-browser-tab display state published by a fullscreen terminal surface:
+ * the OSC title set by the foreground app and which known CLI app (if any)
+ * is running. The tab strip uses it for the tab title, favicon, and to
+ * suppress the command-activity stop indicator.
  */
 export interface TerminalTabDisplayState {
   title: string | null
-  claudeCode: boolean
+  cliAppId: TerminalCliAppId | null
 }
 
 const displayStore = createExternalStore<ReadonlyMap<number, TerminalTabDisplayState>>({
@@ -32,9 +33,9 @@ export function setTerminalTabDisplayState(
 
   displayStore.setState((current) => {
     const existing = current.get(normalizedBrowserTabId)
-    const empty = !state.title && !state.claudeCode
+    const empty = !state.title && !state.cliAppId
     if (empty && !existing) return current
-    if (existing && existing.title === state.title && existing.claudeCode === state.claudeCode) {
+    if (existing && existing.title === state.title && existing.cliAppId === state.cliAppId) {
       return current
     }
 
@@ -63,7 +64,7 @@ export function publishTerminalTabDisplayState(
   if (typeof window !== 'undefined' && window.contentViewPage) {
     window.contentViewPage.postMessage('terminal:display-changed', {
       title: state.title,
-      claudeCode: state.claudeCode,
+      cliAppId: state.cliAppId,
     })
     return
   }
@@ -79,8 +80,10 @@ export function useTerminalTabDisplaySnapshot(): ReadonlyMap<number, TerminalTab
   )
 }
 
-export function useTerminalTabClaudeCode(browserTabId: number | null | undefined): boolean {
+export function useTerminalTabCliAppId(browserTabId: number | null | undefined): TerminalCliAppId | null {
   const snapshot = useTerminalTabDisplaySnapshot()
   const normalizedBrowserTabId = normalizeBrowserTabId(browserTabId)
-  return normalizedBrowserTabId !== null && snapshot.get(normalizedBrowserTabId)?.claudeCode === true
+  return normalizedBrowserTabId === null
+    ? null
+    : snapshot.get(normalizedBrowserTabId)?.cliAppId ?? null
 }

@@ -1,6 +1,6 @@
 import type { BrowserTabDisplayMetadata } from './browser-tab-display-metadata'
 import {
-  CLAUDE_CODE_TAB_FAVICON_DATA_URI,
+  getTerminalCliAppFaviconDataUri,
   getTerminalPageFaviconDataUri,
   type BrowserTabFaviconTheme,
 } from './chat-page-favicon'
@@ -99,9 +99,8 @@ export function deriveTerminalTabDisplayMetadataForPayload(
   return {
     displayTitle: oscTitle ?? contextLabel ?? 'Terminal',
     displayTitleSource: oscTitle ? 'terminal-osc' : 'terminal',
-    faviconOverride: options.terminalDisplay?.claudeCode === true
-      ? CLAUDE_CODE_TAB_FAVICON_DATA_URI
-      : getTerminalPageFaviconDataUri(options.faviconTheme),
+    faviconOverride: getTerminalCliAppFaviconDataUri(options.terminalDisplay?.cliAppId) ??
+      getTerminalPageFaviconDataUri(options.faviconTheme),
   }
 }
 
@@ -116,12 +115,12 @@ export function applyTerminalDisplayToTabMetadata(
 ): BrowserTabDisplayMetadata | null {
   if (!metadata) return metadata
   const oscTitle = terminalDisplay?.title?.trim() || null
-  const claudeCode = terminalDisplay?.claudeCode === true
-  if (!oscTitle && !claudeCode) return metadata
+  const cliAppFavicon = getTerminalCliAppFaviconDataUri(terminalDisplay?.cliAppId)
+  if (!oscTitle && !cliAppFavicon) return metadata
 
   return {
     ...metadata,
     ...(oscTitle ? { displayTitle: oscTitle, displayTitleSource: 'terminal-osc' as const } : {}),
-    ...(claudeCode ? { faviconOverride: CLAUDE_CODE_TAB_FAVICON_DATA_URI } : {}),
+    ...(cliAppFavicon ? { faviconOverride: cliAppFavicon } : {}),
   }
 }

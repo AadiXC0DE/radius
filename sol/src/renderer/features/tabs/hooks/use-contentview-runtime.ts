@@ -3427,8 +3427,8 @@ export function useContentViewRuntime(options: {
         onTerminalCommandRunningChanged: ({ browserTabId, running }) => {
           setTerminalTabCommandRunning(browserTabId, running)
         },
-        onTerminalDisplayChanged: ({ browserTabId, title, claudeCode }) => {
-          setTerminalTabDisplayState(browserTabId, { title, claudeCode })
+        onTerminalDisplayChanged: ({ browserTabId, title, cliAppId }) => {
+          setTerminalTabDisplayState(browserTabId, { title, cliAppId })
         },
         onStartChat: dispatchNewtabStartChat,
         onAttachFiles: dispatchNewtabAttachFiles,

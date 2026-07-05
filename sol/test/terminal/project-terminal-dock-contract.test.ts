@@ -95,6 +95,10 @@ const terminalTabDisplayStorePath = join(
   import.meta.dirname,
   '../../src/renderer/features/terminal/terminal-tab-display-store.ts',
 )
+const terminalDisplayTrackerPath = join(
+  import.meta.dirname,
+  '../../src/renderer/features/terminal/terminal-display-tracker.ts',
+)
 const terminalTabDisplayTitlePath = join(
   import.meta.dirname,
   '../../src/renderer/features/tabs/lib/terminal-tab-display-title.ts',
@@ -860,19 +864,31 @@ test('chat surface reserves the dragged terminal height', async () => {
   )
 })
 
-test('claude code terminal display flows from the fullscreen dock to the tab chrome', async () => {
+test('CLI app terminal display flows from the fullscreen dock to the tab chrome', async () => {
   const dockSource = await readFile(dockPath, 'utf8')
+  const displayTrackerSource = await readFile(terminalDisplayTrackerPath, 'utf8')
   const displayStoreSource = await readFile(terminalTabDisplayStorePath, 'utf8')
   const displayTitleSource = await readFile(terminalTabDisplayTitlePath, 'utf8')
   const metadataHookSource = await readFile(chatTabDisplayMetadataHookPath, 'utf8')
+  const terminalPageSource = await readFile(terminalExtensionPagePath, 'utf8')
   const capabilities = JSON.parse(await readFile(capabilitiesPath, 'utf8')) as {
     channelGroups: Record<string, string[]>
   }
 
   assert.match(
+    displayTrackerSource,
+    /detectTerminalCliAppId\(snapshot\)/,
+    'terminal display state should detect CLI apps through the shared registry',
+  )
+  assert.match(
     dockSource,
-    /isClaudeCodeTerminalSnapshot\(snapshot\)/,
-    'dock should detect Claude Code from terminal snapshots',
+    /displayTrackerRef\.current\.update\(instanceId, snapshot\)/,
+    'dock should track per-instance display state through the shared tracker',
+  )
+  assert.match(
+    terminalPageSource,
+    /displayTrackerRef\.current\.update\(instanceId, snapshot\)/,
+    'terminal popout page should track per-instance display state through the shared tracker',
   )
   assert.match(
     dockSource,
