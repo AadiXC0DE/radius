@@ -24,6 +24,11 @@ export type PermissionDecisionId = AgentPermissionDecisionId
 export interface PermissionDecisionResult {
   decision: PermissionDecisionId
   guidance?: string
+  /**
+   * Question-card answers (question text → answer), present only on
+   * non-deny decisions for `kind: 'question'` prompts.
+   */
+  answers?: Record<string, string>
 }
 
 export interface RegisteredPermission {
@@ -80,6 +85,7 @@ export function resolvePermissionReply(payload: BrowserShellPermissionReplyPaylo
   waiter.resolve({
     decision,
     guidance: decision === 'deny' ? payload.guidance?.trim() || undefined : undefined,
+    answers: decision === 'deny' ? undefined : payload.answers,
   })
 }
 
