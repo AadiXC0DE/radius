@@ -389,6 +389,7 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       typeof payload.permissionId === 'string' &&
       typeof payload.decision === 'string'
     ) {
+      const answers = toQuestionAnswers(payload.answers)
       return {
         type,
         payload: {
@@ -396,11 +397,23 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
           permissionId: payload.permissionId,
           decision: payload.decision as BrowserShellPermissionReplyPayload['decision'],
           ...(typeof payload.guidance === 'string' ? { guidance: payload.guidance } : {}),
+          ...(answers ? { answers } : {}),
         },
       }
     }
   }
   return null
+}
+
+/** Question-card answers: a plain string→string record, else dropped. */
+function toQuestionAnswers(value: unknown): Record<string, string> | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const answers: Record<string, string> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry !== 'string') return null
+    answers[key] = entry
+  }
+  return Object.keys(answers).length > 0 ? answers : null
 }
 
 type ChatHost = ReturnType<typeof useBrowserShellChatHost>

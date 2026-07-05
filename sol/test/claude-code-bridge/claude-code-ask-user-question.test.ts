@@ -284,7 +284,7 @@ test('skipping the questions resolves as a plain decline', async () => {
   })
   const decision = await pendingDecision
   assert.equal(decision.behavior, 'deny')
-  assert.equal(decision.message, 'The user declined to answer the questions.')
+  assert.match(String(decision.message), /dismissed the questions to continue in chat/)
   await harness.finish()
 })
 
@@ -302,7 +302,7 @@ test('an allow reply missing an answer collapses to a decline', async () => {
   })
   const decision = await pendingDecision
   assert.equal(decision.behavior, 'deny')
-  assert.equal(decision.message, 'The user declined to answer the questions.')
+  assert.match(String(decision.message), /dismissed the questions to continue in chat/)
   await harness.finish()
 })
 
@@ -318,7 +318,7 @@ test('an aborted turn declines a pending question', async () => {
   controller.abort()
   const decision = await pendingDecision
   assert.equal(decision.behavior, 'deny')
-  assert.equal(decision.message, 'The user declined to answer the questions.')
+  assert.match(String(decision.message), /dismissed the questions to continue in chat/)
   await harness.finish()
 })
 

@@ -368,5 +368,8 @@ async function promptForUserQuestion(
       message: `Instead of selecting an option, the user replied: "${reply.text}". Respond to their message directly.`,
     }
   }
-  return { behavior: 'deny', message: 'The user declined to answer the questions.' }
+  return {
+    behavior: 'deny',
+    message: 'The user dismissed the questions to continue in chat. Do not repeat the questions as text; end your turn and wait for their next message.',
+  }
 }

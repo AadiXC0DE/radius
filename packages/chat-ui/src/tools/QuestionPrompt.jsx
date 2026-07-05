@@ -7,8 +7,9 @@
  * picking a provider-supplied option or typing a free-text "Other"
  * answer, then submits all answers at once (`allow_once` + `answers`
  * keyed by exact question text, multi-select joined with `', '`).
- * A "chat about it" textarea resolves the prompt as `deny` with the
- * typed message as guidance, so the agent responds conversationally.
+ * "Chat about it instead" mirrors the CLI's dismiss affordance: it
+ * declines the prompt (bare `deny`) so the card dispels and the user
+ * continues in the conversation.
  *
  * Like the approval card, local state deliberately has no
  * reset-on-prop-change effects: hosts pass `key={permissionId}` so a
@@ -35,10 +36,6 @@ function targetIsTextInput(target) {
     return target instanceof Element
         && target.closest('[data-permission-guidance-input=""]') != null;
 }
-function targetIsChatInput(target) {
-    return target instanceof Element
-        && target.closest('[data-question-chat-input=""]') != null;
-}
 export const QuestionPromptCard = ({ item }) => {
     const { onPermissionReply } = useToolHostContext();
     const request = item.permissionRequest;
@@ -48,7 +45,6 @@ export const QuestionPromptCard = ({ item }) => {
     // Highlighted row within the current question: option index, or
     // options.length for the "Other" row (the Enter target).
     const [highlight, setHighlight] = React.useState(0);
-    const [chatText, setChatText] = React.useState('');
     const [pending, setPending] = React.useState(false);
     const otherTextareaRef = React.useRef(null);
     const disabled = pending || onPermissionReply == null;
@@ -132,21 +128,8 @@ export const QuestionPromptCard = ({ item }) => {
             answers,
         });
     }, [drafts, onPermissionReply, pending, questions, request]);
-    const submitChat = React.useCallback(() => {
-        if (!request || pending)
-            return;
-        const text = chatText.trim();
-        if (!text)
-            return;
-        setPending(true);
-        onPermissionReply?.({
-            permissionId: request.permissionId,
-            requestId: request.requestId,
-            decision: 'deny',
-            guidance: text,
-        });
-    }, [chatText, onPermissionReply, pending, request]);
-    const skip = React.useCallback(() => {
+    /** Dismiss the questions and punt back to the conversation. */
+    const chatInstead = React.useCallback(() => {
         if (!request || pending)
             return;
         setPending(true);
@@ -156,12 +139,8 @@ export const QuestionPromptCard = ({ item }) => {
             decision: 'deny',
         });
     }, [onPermissionReply, pending, request]);
-    /** Primary submit: chat text wins, then answers, else jump to a gap. */
+    /** Primary submit: send answers, or jump to the first gap. */
     const submit = React.useCallback(() => {
-        if (chatText.trim()) {
-            submitChat();
-            return;
-        }
         if (allAnswered) {
             submitAnswers();
             return;
@@ -171,28 +150,46 @@ export const QuestionPromptCard = ({ item }) => {
             setCurrentIndex(firstUnanswered);
             setHighlight(0);
         }
-    }, [allAnswered, chatText, drafts, questions, submitAnswers, submitChat]);
-    /** Enter on the highlighted row: pick it (or confirm Other) and advance. */
-    const confirmHighlight = React.useCallback(() => {
+    }, [allAnswered, drafts, questions, submitAnswers]);
+    /** Pick a row directly (mouse click or digit key). */
+    const pickRow = React.useCallback((row) => {
         if (!question)
             return;
-        if (highlight < question.options.length) {
-            const option = question.options[highlight];
+        setHighlight(row);
+        if (row < question.options.length) {
+            const option = question.options[row];
             if (option)
                 chooseOption(option.label);
-            if (question.multiSelect)
-                advanceFrom(currentIndex, drafts);
-            return;
-        }
-        // Other row: with text it already counts as the answer; advance.
-        if (draftFor(currentIndex).other.trim()) {
-            advanceFrom(currentIndex, drafts);
             return;
         }
         otherTextareaRef.current?.focus();
-    }, [advanceFrom, chooseOption, currentIndex, drafts, highlight, question]);
-    const handlersRef = React.useRef({ submit, confirmHighlight, submitChat });
-    handlersRef.current = { submit, confirmHighlight, submitChat };
+    }, [chooseOption, question]);
+    /**
+     * Enter: select the highlighted row while the current question is
+     * unanswered, then walk to the next gap, and finally submit.
+     */
+    const handleEnter = React.useCallback(() => {
+        if (!question)
+            return;
+        if (answerFor(currentIndex) == null) {
+            if (highlight < question.options.length) {
+                const option = question.options[highlight];
+                if (option)
+                    chooseOption(option.label);
+            }
+            else {
+                otherTextareaRef.current?.focus();
+            }
+            return;
+        }
+        if (!allAnswered) {
+            advanceFrom(currentIndex, drafts);
+            return;
+        }
+        submitAnswers();
+    }, [advanceFrom, allAnswered, chooseOption, currentIndex, drafts, highlight, question, submitAnswers]);
+    const handlersRef = React.useRef({ handleEnter, pickRow });
+    handlersRef.current = { handleEnter, pickRow };
     const rowCountRef = React.useRef(0);
     rowCountRef.current = question ? question.options.length + 1 : 0;
     const permissionId = request?.permissionId;
@@ -209,7 +206,7 @@ export const QuestionPromptCard = ({ item }) => {
                 return;
             }
             if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                if (targetIsTextInput(event.target) || targetIsChatInput(event.target))
+                if (targetIsTextInput(event.target))
                     return;
                 const rowCount = rowCountRef.current;
                 if (rowCount === 0)
@@ -221,28 +218,20 @@ export const QuestionPromptCard = ({ item }) => {
                 return;
             }
             if (/^[1-9]$/.test(event.key)) {
-                if (targetIsTextInput(event.target) || targetIsChatInput(event.target))
+                if (targetIsTextInput(event.target))
                     return;
                 const row = Number(event.key) - 1;
                 if (row >= rowCountRef.current)
                     return;
                 event.preventDefault();
                 event.stopPropagation();
-                setHighlight(row);
+                handlersRef.current.pickRow(row);
                 return;
             }
             if (event.key === 'Enter') {
                 event.preventDefault();
                 event.stopPropagation();
-                if (targetIsChatInput(event.target)) {
-                    handlersRef.current.submitChat();
-                    return;
-                }
-                if (targetIsTextInput(event.target)) {
-                    handlersRef.current.confirmHighlight();
-                    return;
-                }
-                handlersRef.current.confirmHighlight();
+                handlersRef.current.handleEnter();
             }
         };
         window.addEventListener('keydown', handleKeyDown, true);
@@ -252,24 +241,8 @@ export const QuestionPromptCard = ({ item }) => {
         return null;
     const providerName = providerDisplayName(request.provider);
     const currentDraft = draftFor(currentIndex);
-    const chatArmed = chatText.trim().length > 0;
-    const submitLabel = pending
-        ? 'Submitting…'
-        : chatArmed
-            ? 'Send'
-            : allAnswered
-                ? 'Submit'
-                : 'Answer';
-    const submitBlocked = !chatArmed && !allAnswered;
-    const actionButtons = (<div className="ml-auto flex items-center gap-2">
-      <button type="button" onClick={skip} disabled={disabled} className="rounded-full px-2 py-1 text-sm text-neutral-500 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-400 dark:hover:text-neutral-100">
-        Skip
-      </button>
-      <button type="button" onClick={submit} disabled={disabled} aria-disabled={submitBlocked || undefined} title={submitBlocked ? 'Answer every question to submit' : undefined} className={`inline-flex h-9 items-center gap-2 rounded-full bg-[var(--chat-input-send-bg)] px-3.5 text-sm font-medium text-[var(--chat-input-send-fg)] shadow-sm transition-colors hover:bg-[var(--chat-input-send-bg-hover)] disabled:cursor-not-allowed disabled:opacity-60 ${submitBlocked ? 'opacity-70' : ''}`}>
-        <span>{submitLabel}</span>
-        <CornerDownLeft className="size-3.5 opacity-70"/>
-      </button>
-    </div>);
+    const submitLabel = pending ? 'Submitting…' : allAnswered ? 'Submit' : 'Answer';
+    const submitBlocked = !allAnswered;
     return (<div className="my-2 overflow-hidden rounded-[1.35rem] border border-neutral-200 bg-white px-3 pb-3 pt-3 text-sm shadow-[0_1px_10px_rgba(15,23,42,0.08)] dark:border-neutral-800 dark:bg-neutral-950" data-question-prompt-card="" data-provider={request.provider}>
       {questions.length > 1 ? (<div className="flex flex-wrap items-center gap-1.5 px-2 pb-2">
           {questions.map((entry, index) => {
@@ -300,10 +273,7 @@ export const QuestionPromptCard = ({ item }) => {
         {question.options.map((option, index) => {
             const isHighlighted = index === highlight;
             const isChosen = currentDraft.chosen.includes(option.label);
-            return (<button key={option.label} type="button" onClick={() => {
-                    setHighlight(index);
-                    chooseOption(option.label);
-                }} disabled={disabled} title={option.description} className={`group flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-xl px-2.5 text-left transition-colors ${isHighlighted || isChosen
+            return (<button key={option.label} type="button" onClick={() => pickRow(index)} disabled={disabled} title={option.description} className={`group flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-xl px-2.5 text-left transition-colors ${isHighlighted || isChosen
                     ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
                     : 'text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-neutral-900 dark:hover:text-neutral-100'} ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
               <span className={`flex w-4 shrink-0 items-center text-[15px] tabular-nums ${isHighlighted || isChosen
@@ -332,13 +302,14 @@ export const QuestionPromptCard = ({ item }) => {
         }} disabled={disabled} rows={1} placeholder="Other…" data-permission-guidance-input="" className="min-h-6 w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"/>
         </label>
 
-        <div className="flex min-h-9 flex-wrap items-end gap-2 sm:flex-nowrap">
-          <label className={`group flex min-h-9 min-w-[14rem] flex-1 items-start gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition-colors ${chatArmed
-            ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
-            : 'text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-neutral-900 dark:hover:text-neutral-100'} ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-text'}`}>
-            <textarea aria-label={`Chat with ${providerName} instead`} value={chatText} onChange={(event) => setChatText(event.target.value)} disabled={disabled} rows={1} placeholder={`Chat with ${providerName} instead…`} data-question-chat-input="" className="min-h-6 w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"/>
-          </label>
-          {actionButtons}
+        <div className="flex min-h-9 items-center justify-end gap-2 pt-1">
+          <button type="button" onClick={chatInstead} disabled={disabled} title={`Dismiss the questions and reply to ${providerName} in chat`} className="rounded-full px-2 py-1 text-sm text-neutral-500 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-400 dark:hover:text-neutral-100">
+            Chat about it instead
+          </button>
+          <button type="button" onClick={submit} disabled={disabled} aria-disabled={submitBlocked || undefined} title={submitBlocked ? 'Answer every question to submit' : undefined} className={`inline-flex h-9 items-center gap-2 rounded-full bg-[var(--chat-input-send-bg)] px-3.5 text-sm font-medium text-[var(--chat-input-send-fg)] shadow-sm transition-colors hover:bg-[var(--chat-input-send-bg-hover)] disabled:cursor-not-allowed disabled:opacity-60 ${submitBlocked ? 'opacity-70' : ''}`}>
+            <span>{submitLabel}</span>
+            <CornerDownLeft className="size-3.5 opacity-70"/>
+          </button>
         </div>
       </div>
     </div>);
