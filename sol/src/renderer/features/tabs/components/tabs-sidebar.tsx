@@ -54,6 +54,7 @@ import { useSidebarWidth } from '@renderer/features/tabs/hooks/use-sidebar-width
 import {
   buildSidebarLayoutSnapshot,
   buildSidebarSlotsWithPlaceholder,
+  coalesceRepeatedSidebarSectionSlots,
   type SidebarBlockReorderPreviewState,
   type SidebarSourceGroupPlaceholder,
 } from '@renderer/features/tabs/lib/sidebar-layout-model'
@@ -696,6 +697,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     createGroupWithTab,
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSection,
+    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     duplicateTab,
     moveTabToSidebarSlot,
@@ -1220,16 +1222,20 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     [pendingPinnedGroupTabId, pinnedGroupTabIds, pinnedGroupTabOrderById, tabSlotEntries],
   )
   const pinnedGroupSidebarSlots = useMemo(
-    () => buildSidebarSlotsWithPlaceholder(
-      pinnedGroupTabSlotEntries,
-      visualPinnedTabGroups,
-      (entry) => entry.tab.tabId,
-      (entry) => entry.leaves.map((leaf) => leaf.tabId),
-      pinnedSourceGroupPlaceholder,
-      renderPendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
-    ),
+    () => {
+      const slots = buildSidebarSlotsWithPlaceholder(
+        pinnedGroupTabSlotEntries,
+        visualPinnedTabGroups,
+        (entry) => entry.tab.tabId,
+        (entry) => entry.leaves.map((leaf) => leaf.tabId),
+        pinnedSourceGroupPlaceholder,
+        renderPendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
+      )
+      return coalesceRepeatedSidebarSectionSlots(slots, pinnedGroupSectionByGroupId)
+    },
     [
       pinnedGroupTabSlotEntries,
+      pinnedGroupSectionByGroupId,
       pinnedSourceGroupPlaceholder,
       renderPendingGroupDrop?.sourceGroupPlaceholderSide,
       visualPinnedTabGroups,
@@ -3099,6 +3105,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
               dragHandlers={pinnedGroupRowDragHandlers}
               hoverInsertionState={null}
               hoverPhantomSlotHeight={hoverPhantomSlotHeight}
+              creatingWorktreeRootPath={creatingWorktreeRootPath}
               onCreateWorktreeInSection={createWorktreeFromProjectSection}
               onShowSectionMenu={showProjectSectionMenu}
               onToggleSectionCollapsed={toggleSidebarSectionCollapsed}
@@ -3120,6 +3127,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
             dragHandlers={sidebarRowDragHandlers}
             hoverInsertionState={hoverInsertionState}
             hoverPhantomSlotHeight={hoverPhantomSlotHeight}
+            creatingWorktreeRootPath={creatingWorktreeRootPath}
             onCreateWorktreeInSection={createWorktreeFromProjectSection}
             onShowSectionMenu={showProjectSectionMenu}
             onToggleSectionCollapsed={toggleSidebarSectionCollapsed}

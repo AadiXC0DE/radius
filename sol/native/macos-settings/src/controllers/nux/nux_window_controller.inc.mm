@@ -302,6 +302,16 @@ static NSRect SolNuxAuthEnvelopeFrame(NSRect bounds, NSImage* letter) {
 
 @implementation SolNuxWelcomeLetterView
 
+- (void)setClickTarget:(id)clickTarget {
+  _clickTarget = clickTarget;
+  [self.window invalidateCursorRectsForView:self];
+}
+
+- (void)setClickAction:(SEL)clickAction {
+  _clickAction = clickAction;
+  [self.window invalidateCursorRectsForView:self];
+}
+
 - (BOOL)acceptsFirstMouse:(NSEvent*)event {
   (void)event;
   return YES;
@@ -349,7 +359,9 @@ static NSRect SolNuxAuthEnvelopeFrame(NSRect bounds, NSImage* letter) {
 
 - (void)resetCursorRects {
   [super resetCursorRects];
-  [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
+  if (self.clickTarget && self.clickAction) {
+    [self addCursorRect:self.bounds cursor:NSCursor.pointingHandCursor];
+  }
 }
 
 - (void)mouseEntered:(NSEvent*)event {

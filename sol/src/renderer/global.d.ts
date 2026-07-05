@@ -314,6 +314,8 @@ import type {
   BrowserShellDeleteWorktreeWithConfirmationRequest,
   BrowserShellDeleteWorktreeWithConfirmationResponse,
   BrowserShellListWorktreesResponse,
+  BrowserShellRenameWorktreeRequest,
+  BrowserShellRenameWorktreeResponse,
 } from '@shared/worktrees/contracts'
 import type {
   BrowserShellRecentWorkspacesResponse,
@@ -1820,6 +1822,7 @@ declare global {
           request: BrowserShellCreateWorktreeWithDialogRequest,
         ) => Promise<BrowserShellCreateWorktreeWithDialogResponse>
         list: () => Promise<BrowserShellListWorktreesResponse>
+        rename: (request: BrowserShellRenameWorktreeRequest) => Promise<BrowserShellRenameWorktreeResponse>
         delete: (request: BrowserShellDeleteWorktreeRequest) => Promise<BrowserShellDeleteWorktreeResponse>
         deleteWithConfirmation: (
           request: BrowserShellDeleteWorktreeWithConfirmationRequest,

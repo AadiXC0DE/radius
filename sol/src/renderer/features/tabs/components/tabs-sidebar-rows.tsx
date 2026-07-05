@@ -26,6 +26,7 @@ import type {
 
 type TabsSidebarRowsProps = {
   actions: TabsSidebarRowActions
+  creatingWorktreeRootPath?: string | null
   dragHandlers: TabsSidebarRowDragHandlers
   hoverInsertionState: SidebarHoverInsertionState | null
   hoverPhantomSlotHeight: number
@@ -39,6 +40,7 @@ type TabsSidebarRowsProps = {
 
 function TabsSidebarRowsComponent({
   actions,
+  creatingWorktreeRootPath,
   dragHandlers,
   hoverInsertionState,
   hoverPhantomSlotHeight,
@@ -78,6 +80,7 @@ function TabsSidebarRowsComponent({
               rowRef={(element) => {
                 refs.setSidebarRowElementRef(item.renderKey, element)
               }}
+              creatingWorktree={creatingWorktreeRootPath === item.section.rootPath}
               section={item.section}
               onCreateWorktree={onCreateWorktreeInSection ?? (() => {})}
               onShowMenu={onShowSectionMenu ?? (() => {})}

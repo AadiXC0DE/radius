@@ -313,7 +313,7 @@ test('project section headers are layout rows and collapsed sections hide group 
   assert.equal(collapsed.totalHeight, 42)
 })
 
-test('interleaved project section headers keep unique keys and segment group targets', () => {
+test('interleaved project section groups coalesce under one source-project header', () => {
   const rootProjectId = 'project:%2Ftmp%2Finspector'
   const nestedProjectId = 'project:%2Ftmp%2Finspector_3'
   const rootWorktreeProjectId = 'project:%2Ftmp%2Finspector_5'
@@ -373,10 +373,10 @@ test('interleaved project section headers keep unique keys and segment group tar
     tabIds: row.section.tabIds,
   })), [
     {
-      groupIds: ['root-group'],
+      groupIds: ['root-group', 'root-worktree-group'],
       key: 'section-header:project:%2Ftmp%2Finspector',
       sectionId: 'project:%2Ftmp%2Finspector',
-      tabIds: [1],
+      tabIds: [1, 3],
     },
     {
       groupIds: ['nested-group'],
@@ -384,14 +384,8 @@ test('interleaved project section headers keep unique keys and segment group tar
       sectionId: 'project:%2Ftmp%2Finspector_3',
       tabIds: [2],
     },
-    {
-      groupIds: ['root-worktree-group'],
-      key: 'section-header:project:%2Ftmp%2Finspector:1',
-      sectionId: 'project:%2Ftmp%2Finspector',
-      tabIds: [3],
-    },
   ])
-  assert.equal(new Set(sectionRows.map((row) => row.key)).size, sectionRows.length)
+  assert.equal(new Set(sectionRows.map((row) => row.section.id)).size, sectionRows.length)
 })
 
 test('empty project folder groups render a placeholder row', () => {

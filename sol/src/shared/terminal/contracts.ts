@@ -40,6 +40,10 @@ export interface BrowserShellTerminalSnapshot {
   pid?: number
   state: BrowserShellTerminalState
   commandRunning: boolean
+  /** Basename of the foreground command's first word, captured at shell preexec. */
+  commandName?: string
+  /** Terminal title set by the foreground app via OSC 0/2; cleared when the command ends. */
+  title?: string
   createdAt: number
   updatedAt: number
   exitedAt?: number

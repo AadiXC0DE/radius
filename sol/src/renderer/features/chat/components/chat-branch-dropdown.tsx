@@ -2,7 +2,12 @@ import * as React from 'react'
 import { ChevronDown, GitBranch, Info, X } from 'lucide-react'
 import { toast } from 'sonner'
 
-import type { ProjectGitStatusResponse } from '@shared/project-git/contracts'
+import type {
+  ProjectGitCheckoutBranchRequest,
+  ProjectGitCommitAndCheckoutBranchRequest,
+  ProjectGitStatusRequest,
+  ProjectGitStatusResponse,
+} from '@shared/project-git/contracts'
 import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/components/project-git-blocked-checkout-modal'
 import { ProjectGitBranchMenu } from '@renderer/features/project-git/components/project-git-branch-menu'
 import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
@@ -14,7 +19,17 @@ import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut
 interface ChatBranchDropdownProps {
   copyToastContextKey?: string | number | null
   fallbackBranchName?: string | null
+  projectGit?: ChatBranchProjectGitClient
   projectPath?: string | null
+}
+
+export interface ChatBranchProjectGitClient {
+  status: (request: ProjectGitStatusRequest) => Promise<ProjectGitStatusResponse>
+  checkoutBranch: (request: ProjectGitCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
+  createAndCheckoutBranch: (request: ProjectGitCheckoutBranchRequest) => Promise<ProjectGitStatusResponse>
+  commitAndCheckoutBranch: (
+    request: ProjectGitCommitAndCheckoutBranchRequest,
+  ) => Promise<ProjectGitStatusResponse>
 }
 
 const BRANCH_COPY_TOAST_ID = 'browser-shell-chat-copy-branch'
@@ -110,6 +125,7 @@ function showBranchCopiedToast(branchName: string, ownerKey: string | number): v
 export function ChatBranchDropdown({
   copyToastContextKey,
   fallbackBranchName,
+  projectGit,
   projectPath,
 }: ChatBranchDropdownProps) {
   const [status, setStatus] = React.useState<ProjectGitStatusResponse | null>(null)
@@ -129,6 +145,7 @@ export function ChatBranchDropdown({
   const activeOperationRequestIdRef = React.useRef(0)
   const copyToastOwnerKey = copyToastContextKey ?? projectPath ?? 'chat-branch-dropdown'
   const copyToastOwnerKeyRef = React.useRef<string | number | null>(copyToastOwnerKey)
+  const projectGitClient = projectGit ?? window.browserShell.projectGit
 
   React.useEffect(() => {
     copyToastOwnerKeyRef.current = copyToastOwnerKey
@@ -159,11 +176,11 @@ export function ChatBranchDropdown({
 
     const requestId = nextRequestId()
     latestStatusRequestIdRef.current = requestId
-    const nextStatus = await window.browserShell.projectGit.status({ projectPath })
+    const nextStatus = await projectGitClient.status({ projectPath })
     if (latestStatusRequestIdRef.current !== requestId || activeOperationRequestIdRef.current !== 0) return
     setStatus(nextStatus)
     setBranchError(nextStatus.success ? null : nextStatus.error)
-  }, [nextRequestId, projectPath])
+  }, [nextRequestId, projectGitClient, projectPath])
 
   React.useEffect(() => {
     let disposed = false
@@ -177,7 +194,7 @@ export function ChatBranchDropdown({
 
       const requestId = nextRequestId()
       latestStatusRequestIdRef.current = requestId
-      const nextStatus = await window.browserShell.projectGit.status({ projectPath })
+      const nextStatus = await projectGitClient.status({ projectPath })
       if (disposed || latestStatusRequestIdRef.current !== requestId || activeOperationRequestIdRef.current !== 0) return
       setStatus(nextStatus)
       setBranchError(nextStatus.success ? null : nextStatus.error)
@@ -196,7 +213,7 @@ export function ChatBranchDropdown({
     return () => {
       disposed = true
     }
-  }, [nextRequestId, projectPath])
+  }, [nextRequestId, projectGitClient, projectPath])
 
   React.useEffect(() => {
     if (!isOpen) return
@@ -234,7 +251,7 @@ export function ChatBranchDropdown({
     const requestId = nextRequestId()
     latestStatusRequestIdRef.current = requestId
     if (activeOperationRequestIdRef.current !== 0) return null
-    const nextStatus = await window.browserShell.projectGit.status({ projectPath })
+    const nextStatus = await projectGitClient.status({ projectPath })
     const shouldIgnoreStatus = latestStatusRequestIdRef.current !== requestId || activeOperationRequestIdRef.current !== 0
     if (!nextStatus.success || shouldIgnoreStatus) {
       if (!shouldIgnoreStatus) {
@@ -246,7 +263,7 @@ export function ChatBranchDropdown({
     setStatus(nextStatus)
     setBranchError(null)
     return nextStatus.currentBranch?.trim() || null
-  }, [displayBranch, nextRequestId, projectPath])
+  }, [displayBranch, nextRequestId, projectGitClient, projectPath])
 
   const handleCopyCurrentBranch = React.useCallback(() => {
     void (async () => {
@@ -301,7 +318,7 @@ export function ChatBranchDropdown({
 
     const requestId = nextRequestId()
     activeOperationRequestIdRef.current = requestId
-    const nextStatus = await window.browserShell.projectGit.checkoutBranch({ projectPath, branchName })
+    const nextStatus = await projectGitClient.checkoutBranch({ projectPath, branchName })
     if (activeOperationRequestIdRef.current !== requestId) return
     activeOperationRequestIdRef.current = 0
     setPendingBranchName(null)
@@ -310,7 +327,7 @@ export function ChatBranchDropdown({
       return
     }
     handleBranchFailure(branchName, nextStatus)
-  }, [currentBranch, handleBranchFailure, nextRequestId, projectPath])
+  }, [currentBranch, handleBranchFailure, nextRequestId, projectGitClient, projectPath])
 
   const openCreateBranch = React.useCallback(() => {
     setNewBranchName('')
@@ -331,7 +348,7 @@ export function ChatBranchDropdown({
     activeOperationRequestIdRef.current = requestId
     let nextStatus: ProjectGitStatusResponse
     try {
-      nextStatus = await window.browserShell.projectGit.createAndCheckoutBranch({ projectPath, branchName })
+      nextStatus = await projectGitClient.createAndCheckoutBranch({ projectPath, branchName })
     } catch (error) {
       if (activeOperationRequestIdRef.current !== requestId) return
       activeOperationRequestIdRef.current = 0
@@ -354,7 +371,7 @@ export function ChatBranchDropdown({
     }
 
     handleBranchFailure(branchName, nextStatus)
-  }, [handleBranchFailure, newBranchName, nextRequestId, pendingCreateBranchName, projectPath])
+  }, [handleBranchFailure, newBranchName, nextRequestId, pendingCreateBranchName, projectGitClient, projectPath])
 
   const openCommitFlow = React.useCallback(() => {
     setBranchError(null)
@@ -380,7 +397,7 @@ export function ChatBranchDropdown({
 
     const requestId = nextRequestId()
     activeOperationRequestIdRef.current = requestId
-    const nextStatus = await window.browserShell.projectGit.commitAndCheckoutBranch({
+    const nextStatus = await projectGitClient.commitAndCheckoutBranch({
       projectPath,
       branchName: blockedCheckout.branchName,
       message,
@@ -404,7 +421,7 @@ export function ChatBranchDropdown({
       return
     }
     setCommitError(nextStatus.error)
-  }, [blockedCheckout, nextRequestId, projectPath])
+  }, [blockedCheckout, nextRequestId, projectGitClient, projectPath])
 
   if (!projectPath) {
     return null

@@ -19,6 +19,8 @@ import {
   type BrowserShellDeleteWorktreeRequest,
   type BrowserShellDeleteWorktreeResponse,
   type BrowserShellListWorktreesResponse,
+  type BrowserShellRenameWorktreeRequest,
+  type BrowserShellRenameWorktreeResponse,
   type BrowserShellWorktreeOrigin,
   type BrowserShellWorktreeStatus,
   type BrowserShellWorktreeStartingState,
@@ -544,6 +546,20 @@ function findWorktreeRecord(request: BrowserShellDeleteWorktreeRequest): Browser
   ) ?? null
 }
 
+function findWorktreeRecordIndex(
+  records: readonly BrowserShellWorkspaceRecord[],
+  request: BrowserShellDeleteWorktreeRequest,
+): number {
+  const workspaceId = request.workspaceId?.trim()
+  const rootPath = normalizeOptionalPath(request.rootPath)
+  const worktreePath = normalizeOptionalPath(request.worktreePath)
+  return records.findIndex((record) =>
+    (workspaceId && record.id === workspaceId) ||
+    (rootPath && path.resolve(record.rootPath) === rootPath) ||
+    (worktreePath && record.worktree && path.resolve(record.worktree.path) === worktreePath)
+  )
+}
+
 function isSolManagedWorktreeRecord(record: BrowserShellWorkspaceRecord): boolean {
   return (
     record.kind === 'worktree' &&
@@ -732,6 +748,54 @@ export async function createSolWorktree(
       errorType: 'git-command-failed',
     }
   }
+}
+
+export function renameSolWorktree(
+  request: BrowserShellRenameWorktreeRequest,
+): BrowserShellRenameWorktreeResponse {
+  const label = normalizeLabel(request.label)
+  if (!label) {
+    return { success: false, error: 'Worktree name is required.', errorType: 'invalid-label' }
+  }
+
+  const records = readWorktreesMetadata()
+  const index = findWorktreeRecordIndex(records, request)
+  if (index < 0) {
+    return { success: false, error: 'Worktree was not found.', errorType: 'not-found' }
+  }
+
+  const record = records[index]
+  if (!record.worktree || !isSolManagedWorktreeRecord(record)) {
+    return { success: false, error: 'Only Sol-managed worktrees can be renamed.', errorType: 'not-managed' }
+  }
+  if (record.worktree.status === 'creating' || record.worktree.status === 'deleting') {
+    return { success: false, error: 'Worktree is not ready to rename yet.', errorType: 'not-ready' }
+  }
+
+  const labelKey = worktreeLabelKey(label)
+  const existingDuplicate = records.find((candidate) =>
+    candidate.id !== record.id &&
+    worktreeLabelKey(candidate.label) === labelKey
+  )
+  if (existingDuplicate) {
+    return {
+      success: false,
+      error: `A worktree named "${label}" already exists. Choose a different name.`,
+      errorType: 'duplicate-label',
+    }
+  }
+
+  const renamed: BrowserShellWorkspaceRecord = {
+    ...record,
+    label,
+    updatedAt: Date.now(),
+  }
+  const nextRecords = records.map((candidate, candidateIndex) =>
+    candidateIndex === index ? renamed : candidate,
+  )
+  writeWorktreesMetadata(nextRecords)
+  notifyWorktreeMetadataChanged()
+  return { success: true, workspace: renamed }
 }
 
 function prepareSolWorktreeDeletion(request: BrowserShellDeleteWorktreeRequest): PreparedWorktreeDeletion {

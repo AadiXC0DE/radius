@@ -593,6 +593,7 @@ interface TabsContextProps {
     rootPath: string
     title?: string | null
   }) => void
+  creatingWorktreeRootPath: string | null
   deleteWorktreeFromProjectGroup: (group: TabGroup) => void
   setTabTitleOverride: (tabId: number, title: string | null | undefined) => boolean
   renameTabGroup: (groupId: string, name: string) => void
@@ -908,6 +909,7 @@ export function TabsContextProvider({
     removeBrowserTab,
     tabExtrasById,
     updateConversationLabel,
+    updateBrowserTabExtras,
   } = chatHost
   const handleImportedTabsConsumed = React.useCallback(() => {
     if (!currentProfile?.id) return
@@ -1262,9 +1264,55 @@ export function TabsContextProvider({
     recentProjectsStore.remove(rootPath)
   }, [runtime])
 
+  const renameTabGroup = React.useCallback((groupId: string, name: string) => {
+    const group = runtime.tabGroups.find((candidate) => candidate.id === groupId)
+    const project = group?.projectId ? projectsById[group.projectId] : null
+    const trimmedName = name.trim()
+
+    runtime.renameTabGroup(groupId, name)
+    if (!group || group.workspaceKind !== 'worktree' || project?.kind !== 'worktree') return
+    if (!project.rootPath || !trimmedName) return
+
+    void window.browserShell.worktrees.rename({
+      workspaceId: project.workspaceId,
+      rootPath: project.rootPath,
+      label: trimmedName,
+    }).then((response) => {
+      if (!response.success) {
+        console.warn('[worktrees] failed to rename worktree:', response.error)
+        runtime.renameTabGroup(groupId, project.label || group.name)
+        return
+      }
+
+      const workspace = response.workspace
+      runtime.renameTabGroup(groupId, workspace.label)
+      const tabIdsToUpdate = new Set(group.tabIds)
+      for (const [tabIdText, extras] of Object.entries(tabExtrasById)) {
+        if (extras.workspaceId === workspace.id || extras.projectPath === workspace.rootPath) {
+          const tabId = Number(tabIdText)
+          if (Number.isFinite(tabId)) tabIdsToUpdate.add(tabId)
+        }
+      }
+      for (const tabId of tabIdsToUpdate) {
+        updateBrowserTabExtras(tabId, {
+          projectPath: workspace.rootPath,
+          projectLabel: workspace.label,
+          persistenceRootPath: workspace.rootPath,
+          workspaceKind: workspace.kind,
+          workspaceId: workspace.id,
+          sourceProjectPath: workspace.sourceProjectPath,
+        })
+      }
+    }).catch((error: unknown) => {
+      console.warn('[worktrees] failed to rename worktree:', error)
+      runtime.renameTabGroup(groupId, project.label || group.name)
+    })
+  }, [projectsById, runtime, tabExtrasById, updateBrowserTabExtras])
+
   const {
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSource,
+    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     worktreeDialogs,
   } = useWorktreeDialogs({
@@ -1646,9 +1694,10 @@ export function TabsContextProvider({
     detachProjectFromBrowserTabAndGroup,
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSection,
+    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     setTabTitleOverride,
-    renameTabGroup: runtime.renameTabGroup,
+    renameTabGroup,
     toggleTabGroupCollapsed: runtime.toggleTabGroupCollapsed,
     setTabGroupPinned: runtime.setTabGroupPinned,
     ungroupTab: runtime.ungroupTab,
@@ -1708,6 +1757,7 @@ export function TabsContextProvider({
     attachProjectToBrowserTabAndGroup,
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSection,
+    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     detachProjectFromBrowserTabAndGroup,
     setTabTitleOverride,
@@ -1749,7 +1799,7 @@ export function TabsContextProvider({
     runtime.openPrintPreview,
     runtime.primeTabTearOutPreview,
     runtime.reload,
-    runtime.renameTabGroup,
+    renameTabGroup,
     runtime.reorderTab,
     runtime.reorderTabBlock,
     runtime.reorderTabGroup,
@@ -1911,7 +1961,7 @@ export function TabsContextProvider({
     deleteWorktreeFromProjectGroup,
     setTabTitleOverride,
     duplicateTab: runtime.duplicateTab,
-    renameTabGroup: runtime.renameTabGroup,
+    renameTabGroup,
     reload: runtime.reload,
     restoreLastRecentlyClosedEntry: runtime.restoreLastRecentlyClosedEntry,
     toggleTabGroupCollapsed: runtime.toggleTabGroupCollapsed,

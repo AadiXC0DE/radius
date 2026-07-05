@@ -65,6 +65,7 @@ type UseWorktreeDialogsResult = {
     source: WorktreeCreationSource,
     options?: CreateWorktreeOptions,
   ) => void
+  creatingWorktreeRootPath: string | null
   deleteWorktreeFromProjectGroup: (group: TabGroup) => void
   /** Reserved for renderer-owned dialogs that still need provider-root placement. */
   worktreeDialogs: React.ReactNode
@@ -84,6 +85,7 @@ export function useWorktreeDialogs({
   tabExtrasById,
 }: UseWorktreeDialogsOptions): UseWorktreeDialogsResult {
   const worktreeDialogPendingRef = React.useRef(false)
+  const [creatingWorktreeRootPath, setCreatingWorktreeRootPath] = React.useState<string | null>(null)
 
   const createWorktreeFromProjectSource = React.useCallback((
     source: WorktreeCreationSource,
@@ -93,6 +95,7 @@ export function useWorktreeDialogs({
     if (!sourceProjectPath) return
     if (worktreeDialogPendingRef.current) return
     worktreeDialogPendingRef.current = true
+    setCreatingWorktreeRootPath(sourceProjectPath)
 
     const baseLabel = source.label?.trim() || projectLabelForRootPath(sourceProjectPath)
     void (async () => {
@@ -166,6 +169,7 @@ export function useWorktreeDialogs({
         console.warn('[worktrees] failed to create worktree:', error)
       } finally {
         worktreeDialogPendingRef.current = false
+        setCreatingWorktreeRootPath(null)
       }
     })()
   }, [openWorkspaceTab, tabExtrasById])
@@ -197,7 +201,7 @@ export function useWorktreeDialogs({
         const response = await window.browserShell.worktrees.deleteWithConfirmation({
           workspaceId: project.workspaceId,
           rootPath,
-          label: project.label || group.name,
+          label: group.name || project.label,
         })
         if (!response.success) {
           if (response.errorType !== 'cancelled') {
@@ -219,6 +223,7 @@ export function useWorktreeDialogs({
   return {
     createWorktreeFromProjectGroup,
     createWorktreeFromProjectSource,
+    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     worktreeDialogs,
   }

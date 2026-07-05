@@ -116,7 +116,7 @@ import { CitationSourceProvider } from './citation-source-context'
 import { useConversationSources } from './use-conversation-sources'
 import { AuthFallbackBanner } from './auth-fallback-banner'
 import { BrowserShellToolHostProvider } from './browser-shell-tool-host-provider'
-import { ChatBranchDropdown } from './chat-branch-dropdown'
+import { ChatBranchDropdown, type ChatBranchProjectGitClient } from './chat-branch-dropdown'
 import { BrowserShellUserMessage } from './browser-shell-user-message'
 import { BrowserShellChatErrorBanner } from './chat-error-banner'
 import { ChatSurfaceLayout } from './chat-surface-layout'
@@ -1334,6 +1334,7 @@ export interface ChatComposerController {
   showBranchDropdown: boolean
   branchCopyToastContextKey?: string | number | null
   branchFallbackName?: string | null
+  branchProjectGit?: ChatBranchProjectGitClient
   branchProjectPath?: string | null
 }
 
@@ -2225,6 +2226,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         <ChatBranchDropdown
           copyToastContextKey={controller.branchCopyToastContextKey}
           fallbackBranchName={controller.branchFallbackName}
+          projectGit={controller.branchProjectGit}
           projectPath={controller.branchProjectPath}
         />
       ) : null}
