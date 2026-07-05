@@ -6,7 +6,7 @@ import type {
 } from '@inspector/chat-core'
 import {
   awaitPermissionDecision,
-  type PermissionDecisionId,
+  type PermissionDecisionResult,
 } from '@main/lib/agent-runtime/permission-router'
 import type {
   RuntimeAgentCanonicalEventInput,
@@ -98,7 +98,7 @@ async function requestSolPermission(args: {
   toolUseId: string
   /** Precomputed card text (subagent prompts carry attribution). */
   summary?: string
-}): Promise<PermissionDecisionId> {
+}): Promise<PermissionDecisionResult> {
   // The permissionId only correlates the user's reply via awaitPermissionDecision;
   // the item key (toolId) must be the real tool_use.id so the prompt resolves in
   // place instead of spawning a separate "Running" row. (Subagent tool_uses have
@@ -123,12 +123,18 @@ async function requestSolPermission(args: {
     toolId: args.toolUseId,
   })], args.turn.modelId)
 
-  const result = await awaitPermissionDecision({
+  return await awaitPermissionDecision({
     requestId: args.turn.requestId,
     permissionId,
     decisions: CLAUDE_CODE_PERMISSION_DECISIONS,
   })
-  return result.decision
+}
+
+/** Deny message for the SDK; carries the user's typed guidance when present. */
+function deniedMessage(guidance?: string): string {
+  return guidance
+    ? `The user denied this action and said: ${guidance}`
+    : 'The user denied this action.'
 }
 
 /** Build the SDK `canUseTool` handler for one session. */
@@ -156,10 +162,10 @@ export function createClaudeCodeCanUseTool(deps: ClaudeCodeCanUseToolDeps) {
       }
       // The CLI aborts pending permission requests (task stopped, turn
       // interrupted); resolve deny instead of leaving the await stranded.
-      const aborted = new Promise<'deny'>((resolve) => {
-        options.signal?.addEventListener('abort', () => resolve('deny'), { once: true })
+      const aborted = new Promise<PermissionDecisionResult>((resolve) => {
+        options.signal?.addEventListener('abort', () => resolve({ decision: 'deny' }), { once: true })
       })
-      const decision = await Promise.race([
+      const result = await Promise.race([
         requestSolPermission({
           toolName,
           input,
@@ -170,8 +176,8 @@ export function createClaudeCodeCanUseTool(deps: ClaudeCodeCanUseToolDeps) {
         }),
         aborted,
       ])
-      if (decision === 'deny') {
-        return { behavior: 'deny', message: 'The user denied this action.' }
+      if (result.decision === 'deny') {
+        return { behavior: 'deny', message: deniedMessage(result.guidance) }
       }
       return { behavior: 'allow', updatedInput: input }
     } finally {
@@ -209,10 +215,10 @@ async function promptForSubagent(
       deps.subagentPermissionTimeoutMs ?? SUBAGENT_PERMISSION_TIMEOUT_MS,
     )
   })
-  const aborted = new Promise<'deny'>((resolve) => {
-    options.signal?.addEventListener('abort', () => resolve('deny'), { once: true })
+  const aborted = new Promise<PermissionDecisionResult>((resolve) => {
+    options.signal?.addEventListener('abort', () => resolve({ decision: 'deny' }), { once: true })
   })
-  let outcome: PermissionDecisionId | 'timeout'
+  let outcome: PermissionDecisionResult | 'timeout'
   try {
     outcome = await Promise.race([
       requestSolPermission({
@@ -238,14 +244,14 @@ async function promptForSubagent(
       toolName,
       toolId: options.toolUseID,
       summary,
-      outcome: outcome === 'deny' ? 'deny' : outcome === 'timeout' ? 'timeout' : 'allow',
+      outcome: outcome === 'timeout' ? 'timeout' : outcome.decision === 'deny' ? 'deny' : 'allow',
     })], resolutionTurn.modelId)
   }
   if (outcome === 'timeout') {
     return { behavior: 'deny', message: 'The user did not answer the permission prompt in time; the action was denied.' }
   }
-  if (outcome === 'deny') {
-    return { behavior: 'deny', message: 'The user denied this action.' }
+  if (outcome.decision === 'deny') {
+    return { behavior: 'deny', message: deniedMessage(outcome.guidance) }
   }
   return { behavior: 'allow', updatedInput: input }
 }
