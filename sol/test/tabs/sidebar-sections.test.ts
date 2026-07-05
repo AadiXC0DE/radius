@@ -2,8 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  buildSidebarGroupSectionMap,
   buildSidebarSectionsModel,
   resolveSidebarPinnedGroupBoundaryTop,
+  resolveSidebarSectionHeaderChromeHeight,
+  sidebarProjectSectionIdForRootPath,
   shouldEnterSidebarPinnedGroupSectionByDirectionalEdge,
   shouldExitSidebarPinnedGroupSectionByDirectionalEdge,
 } from '../../src/renderer/features/tabs/lib/sidebar-sections.ts'
@@ -19,11 +22,16 @@ test('sidebar sections hide the pinned group boundary when the section is empty 
   })
 
   assert.deepEqual(sections.pinnedTabGroups, {
+    collapsed: false,
+    chromeHeight: 0,
+    contentVisible: false,
     empty: true,
     height: 0,
     id: 'pinned-tab-groups',
     mounted: false,
     rowCount: 0,
+    title: null,
+    titleVisible: false,
   })
   assert.equal(sections.pinnedGroupBoundary.state, 'hidden')
   assert.equal(sections.pinnedGroupBoundary.motionKey, 'section-boundary:pinned-tab-groups:normal-tabs')
@@ -49,6 +57,120 @@ test('sidebar sections expose a preview boundary while a group crosses into pinn
   assert.equal(sections.pinnedGroupBoundary.previewActive, true)
   assert.equal(sections.pinnedGroupBoundary.top, 96)
   assert.equal(sections.pinnedGroupBoundary.visible, true)
+})
+
+test('sidebar sections do not show aggregate pinned group header chrome', () => {
+  const headerChromeHeight = resolveSidebarSectionHeaderChromeHeight({
+    contentVisible: true,
+    headerVisible: true,
+  })
+  const sections = buildSidebarSectionsModel({
+    groupDragPreviewActive: false,
+    normalRowsLength: 5,
+    pendingDropTargetsPinnedGroup: false,
+    pinnedGroupHeight: 88,
+    pinnedGroupRowsLength: 3,
+    pinnedGroupSectionMounted: true,
+    pinnedGroupTitle: 'Projects',
+  })
+
+  assert.equal(headerChromeHeight, 38)
+  assert.equal(sections.pinnedTabGroups.chromeHeight, 0)
+  assert.equal(sections.pinnedTabGroups.contentVisible, true)
+  assert.equal(sections.pinnedTabGroups.height, 88)
+  assert.equal(sections.pinnedTabGroups.title, 'Projects')
+  assert.equal(sections.pinnedTabGroups.titleVisible, false)
+  assert.equal(sections.pinnedGroupBoundary.top, 96)
+})
+
+test('sidebar sections ignore stale pinned group collapsed state without a header', () => {
+  const headerChromeHeight = resolveSidebarSectionHeaderChromeHeight({
+    contentVisible: false,
+    headerVisible: true,
+  })
+  const sections = buildSidebarSectionsModel({
+    groupDragPreviewActive: false,
+    normalRowsLength: 5,
+    pendingDropTargetsPinnedGroup: false,
+    pinnedGroupCollapsed: true,
+    pinnedGroupHeight: 88,
+    pinnedGroupRowsLength: 3,
+    pinnedGroupSectionMounted: true,
+    pinnedGroupTitle: 'Projects',
+  })
+
+  assert.equal(headerChromeHeight, 42)
+  assert.equal(sections.pinnedTabGroups.collapsed, false)
+  assert.equal(sections.pinnedTabGroups.chromeHeight, 0)
+  assert.equal(sections.pinnedTabGroups.contentVisible, true)
+  assert.equal(sections.pinnedTabGroups.height, 88)
+  assert.equal(sections.pinnedTabGroups.titleVisible, false)
+  assert.equal(sections.pinnedGroupBoundary.top, 96)
+})
+
+test('sidebar sections hide pinned group titles when no rows render', () => {
+  const sections = buildSidebarSectionsModel({
+    groupDragPreviewActive: false,
+    normalRowsLength: 5,
+    pendingDropTargetsPinnedGroup: false,
+    pinnedGroupHeight: 0,
+    pinnedGroupRowsLength: 0,
+    pinnedGroupSectionMounted: true,
+    pinnedGroupTitle: 'Projects',
+  })
+
+  assert.equal(sections.pinnedTabGroups.chromeHeight, 0)
+  assert.equal(sections.pinnedTabGroups.contentVisible, false)
+  assert.equal(sections.pinnedTabGroups.height, 0)
+  assert.equal(sections.pinnedTabGroups.title, 'Projects')
+  assert.equal(sections.pinnedTabGroups.titleVisible, false)
+  assert.equal(sections.pinnedGroupBoundary.top, 0)
+})
+
+test('sidebar project section map groups worktrees under their source project', () => {
+  const rootPath = '/Users/dev/inspector/inspector-monorepo'
+  const worktreePath = '/Users/dev/.codex/worktrees/21c6/inspector-monorepo'
+  const sectionId = sidebarProjectSectionIdForRootPath(rootPath)
+  const sectionByGroupId = buildSidebarGroupSectionMap({
+    collapsedSectionIds: new Set([sectionId]),
+    groups: [
+      {
+        id: 'group-root',
+        kind: 'project-chat',
+        name: 'Inspector',
+        projectId: `project:${encodeURIComponent(rootPath)}`,
+        tabIds: [1],
+      },
+      {
+        id: 'group-worktree',
+        kind: 'project-chat',
+        name: '21c6',
+        projectId: `project:${encodeURIComponent(worktreePath)}`,
+        tabIds: [2, 3],
+      },
+    ],
+    projectsById: {
+      [`project:${encodeURIComponent(rootPath)}`]: {
+        id: `project:${encodeURIComponent(rootPath)}`,
+        label: 'Inspector',
+        rootPath,
+      },
+      [`project:${encodeURIComponent(worktreePath)}`]: {
+        id: `project:${encodeURIComponent(worktreePath)}`,
+        kind: 'worktree',
+        label: '21c6',
+        rootPath: worktreePath,
+        sourceProjectPath: rootPath,
+      },
+    },
+  })
+
+  assert.equal(sectionByGroupId.get('group-root')?.id, sectionId)
+  assert.equal(sectionByGroupId.get('group-worktree')?.id, sectionId)
+  assert.equal(sectionByGroupId.get('group-root')?.title, 'Inspector')
+  assert.equal(sectionByGroupId.get('group-worktree')?.collapsed, true)
+  assert.deepEqual(sectionByGroupId.get('group-root')?.groupIds, ['group-root', 'group-worktree'])
+  assert.deepEqual(sectionByGroupId.get('group-root')?.tabIds, [1, 2, 3])
 })
 
 test('sidebar sections prioritize pending-drop boundary state over passive visibility', () => {

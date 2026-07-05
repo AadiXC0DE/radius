@@ -147,6 +147,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     focusTerminalInstance,
     getTerminalContainerRef,
     interruptTerminalInstance,
+    pasteIntoTerminalInstance,
     stopTerminalInstance,
   } = useTerminalXtermViews({
     activeInstanceId,
@@ -403,6 +404,7 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
         activeInstanceId={activeInstanceId}
         canStartTerminal={canStartTerminal}
         onFocusTerminal={handleFocusTerminal}
+        onPasteText={pasteIntoTerminalInstance}
         onTerminalFocusChange={handleTerminalFocusChange}
         getTerminalContainerRef={getTerminalContainerRef}
         tabs={tabs}

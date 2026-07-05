@@ -15,7 +15,8 @@ import type {
   ImportChromeProfileInput,
 } from '@shared/profiles/contracts'
 import { importedTabsSnapshotToTabSessionSnapshot } from '@shared/profiles/imported-tabs-session'
-import { isProfileColorId, pickDeterministicProfileColorId } from '@shared/profiles/palette'
+import { planImportedTabsForStartup } from '@shared/profiles/imported-tabs-startup'
+import { DEFAULT_PROFILE_COLOR_ID, isProfileColorId } from '@shared/profiles/palette'
 import { DEFAULT_SEARCH_PROVIDER, type SearchProvider } from '@shared/navigation/intent'
 
 import { getProfileRegistry, type ProfileRegistry } from '@main/features/profiles/registry/profile-registry'
@@ -24,6 +25,7 @@ import { registerDownloadsForSession } from '@main/features/downloads/session'
 import { registerDisplayMediaForSession } from '@main/features/profiles/session/display-media'
 import { loadSolCoreExtensionForProfile } from '@main/features/sol-core-surfaces/loader'
 import { writeTabSessionProfileSnapshot } from '@main/features/tabs/tab-session-store'
+import { writeImportedTabsArchive } from './imported-tabs-archive-store'
 
 type BrowserProfileMetadata = {
   name?: string
@@ -81,6 +83,14 @@ type BrowserProfileSession = Session & {
 
 const pendingStartupTabsImports = new Map<string, Promise<void>>()
 const IMPORTED_STARTUP_WINDOW_ID = 'imported-startup-window'
+const BROWSER_IMPORT_SOURCE_LABELS: Record<BrowserImportSource, string> = {
+  arc: 'Arc',
+  dia: 'Dia',
+  chrome: 'Chrome',
+  brave: 'Brave',
+  safari: 'Safari',
+  firefox: 'Firefox',
+}
 
 function normalizeProfileName(name?: string, fallback = 'Profile'): string {
   const trimmed = name?.trim()
@@ -102,6 +112,22 @@ function buildUniqueProfileId(name: string, registry: ProfileRegistry): string {
     candidate = `${base}-${randomUUID().slice(0, 8)}`
   }
   return candidate
+}
+
+function importedTabsSourceLabel(options: CreateOrImportOptions): string {
+  if (options.sourceBrowser) return BROWSER_IMPORT_SOURCE_LABELS[options.sourceBrowser]
+  if (options.chromeProfilePath) return BROWSER_IMPORT_SOURCE_LABELS.chrome
+  return 'Browser'
+}
+
+function importOptionsWithoutNativeTabs(
+  importOptions: BrowserShellProfileImportStores | undefined,
+): BrowserShellProfileImportStores {
+  return {
+    ...importOptions,
+    tabs: false,
+    tabGroups: false,
+  }
 }
 
 function toImportSummary(metadata: BrowserProfileMetadata): BrowserShellProfileImportSummary | undefined {
@@ -253,6 +279,9 @@ function toStartupTabsSnapshot(
       pinned: tab.pinned,
       title: tab.title,
       url: tab.url,
+      ...(tab.discarded === true ? { discarded: true } : {}),
+      ...(tab.frozen === true ? { frozen: true } : {}),
+      ...(typeof tab.autoDiscardable === 'boolean' ? { autoDiscardable: tab.autoDiscardable } : {}),
     })),
     groups: snapshot.groups.map((group) => ({
       collapsed: group.collapsed,
@@ -320,15 +349,22 @@ function createOrImportProfileInternal(
   const avatar = options.avatar?.trim() ?? ''
   const id = options.id ?? buildUniqueProfileId(name, registry)
   const partition = buildProfilePartition(id)
-  // Reuse an explicit color when provided, otherwise pick one deterministically
-  // from the id so each profile gets a stable colour even before the user has
-  // visited the picker. Existing persisted profiles without a colour keep this
-  // fallback at read time too, see resolveProfileColor().
+  // Reuse an explicit color when provided, otherwise use the shared profile
+  // default. Existing persisted profiles without a color use the same fallback
+  // at read time too, see resolveProfileColor().
   const color = options.color && isProfileColorId(options.color)
     ? options.color
-    : pickDeterministicProfileColorId(id)
+    : DEFAULT_PROFILE_COLOR_ID
   const searchProvider = options.searchProvider ??
     (importPath ? undefined : DEFAULT_SEARCH_PROVIDER)
+  const importedTabsPlan = planImportedTabsForStartup(options.pendingImportedTabsSnapshot, {
+    createdAtMs,
+    sourceLabel: importedTabsSourceLabel(options),
+  })
+  const startupImportedTabsSnapshot = importedTabsPlan.startupSnapshot
+  const importOptions = importPath
+    ? importOptionsWithoutNativeTabs(options.importOptions)
+    : options.importOptions
 
   const browserSession = createElectronProfileSession({
     id,
@@ -339,14 +375,14 @@ function createOrImportProfileInternal(
     sourceBrowser: options.sourceBrowser,
     sourceProfileName: options.sourceProfileName,
     sourceWorkspaceName: options.sourceWorkspaceName,
-    pendingImportedTabsSnapshot: options.pendingImportedTabsSnapshot,
-    importOptions: options.importOptions,
+    pendingImportedTabsSnapshot: startupImportedTabsSnapshot,
+    importOptions,
     searchProvider,
   })
   applyDefaultSearchProvider(browserSession, searchProvider)
 
   const metadata = enableChromeInternalPages(browserSession, partition)
-  const startupTabsSnapshot = toStartupTabsSnapshot(options.pendingImportedTabsSnapshot)
+  const startupTabsSnapshot = toStartupTabsSnapshot(startupImportedTabsSnapshot)
   preloadStartupTabsForProfile(id, browserSession, startupTabsSnapshot)
   const record = toProfileRecord(metadata, {
     id,
@@ -359,14 +395,15 @@ function createOrImportProfileInternal(
     importedFromBrowser: options.sourceBrowser,
     importedFromProfileName: options.sourceProfileName,
     importedFromWorkspaceName: options.sourceWorkspaceName,
-    pendingImportedTabsSnapshot: options.pendingImportedTabsSnapshot,
+    pendingImportedTabsSnapshot: startupImportedTabsSnapshot,
     searchProvider,
   })
   registerDownloadsForSession(browserSession, record)
   void loadSolCoreExtensionForProfile(record)
 
   const persistedProfile = registry.upsertProfile(record)
-  seedImportedTabSessionForProfile(persistedProfile.id, options.pendingImportedTabsSnapshot)
+  writeImportedTabsArchive(persistedProfile.id, importedTabsPlan.archiveSnapshot)
+  seedImportedTabSessionForProfile(persistedProfile.id, startupImportedTabsSnapshot)
   return persistedProfile
 }
 
@@ -444,6 +481,8 @@ export function importBrowserProfile(
     input.sourceBrowser === 'brave'
   const safeImportOptions: BrowserShellProfileImportStores = {
     ...input.importOptions,
+    tabs: false,
+    tabGroups: false,
     cookies: false,
     passwords: false,
     extensions: false,

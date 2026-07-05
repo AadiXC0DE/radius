@@ -136,6 +136,7 @@ type SecretAccessResult = {
 
 const SECRET_IMPORT_SURFACES = ['cookies', 'passwords', 'creditCards'] as const
 const CHROMIUM_PASSWORD_STORE_NAMES = ['Login Data For Account', 'Login Data'] as const
+const PASSWORD_IMPORT_CHUNK_SIZE = 250
 const GOOGLE_AUTH_COOKIE_NAMES = new Set(['SID', 'SSID', 'HSID', 'SIDCC', 'SAPISID', 'APISID', 'LSID', 'NID', 'OTZ'])
 const GOOGLE_BROWSER_BOUND_COOKIE_NAMES = new Set(['__Host-GAPS', '__Host-1PLSID', '__Host-3PLSID'])
 
@@ -862,6 +863,7 @@ async function prepareProfilePasswordStoreForImport(
 export async function importPasswordEntriesToProfile(
   profile: BrowserShellProfileRecord,
   entries: ImportedPasswordEntry[],
+  options: { prepareDestination?: boolean } = {},
 ): Promise<SecretImportResult> {
   if (entries.length === 0) {
     return {
@@ -884,24 +886,41 @@ export async function importPasswordEntriesToProfile(
       }],
     }
   }
+  if (options.prepareDestination !== false) {
+    const prepareResult = await prepareProfilePasswordStoreForImport(profile)
+    if (prepareResult) return prepareResult
+  }
   const loginDataPath = passwordImportLoginDataPath(browserSession)
-  const result = await browserSession.importPasswords(entries, { conflictPolicy: 'skip' })
-  const storedCount = await waitForStoredPasswordEntries(loginDataPath, entries)
-  if (result && typeof result === 'object') {
-    const importedCount = storedCount ?? importResultCount(result, 'passwords')
-    const skippedCount = Math.max(0, importResultSkippedCount(result, 'passwords') || entries.length - importedCount)
-    return {
-      importedCount,
-      skippedCount,
-      warnings: Array.isArray(result.warnings) ? result.warnings : [],
-      warningDetails: importResultWarningDetails(result, 'passwords'),
+  let importedCount = 0
+  let skippedCount = 0
+  const warnings: string[] = []
+  let warningDetails: BrowserImportWarningDetail[] = []
+
+  for (let index = 0; index < entries.length; index += PASSWORD_IMPORT_CHUNK_SIZE) {
+    const chunk = entries.slice(index, index + PASSWORD_IMPORT_CHUNK_SIZE)
+    const result = await browserSession.importPasswords(chunk, { conflictPolicy: 'skip' })
+    const storedCount = await waitForStoredPasswordEntries(loginDataPath, chunk)
+    if (result && typeof result === 'object') {
+      const chunkImportedCount = storedCount ?? importResultCount(result, 'passwords')
+      importedCount += chunkImportedCount
+      skippedCount += Math.max(0, importResultSkippedCount(result, 'passwords') || chunk.length - chunkImportedCount)
+      if (Array.isArray(result.warnings)) warnings.push(...result.warnings)
+      warningDetails = [...warningDetails, ...importResultWarningDetails(result, 'passwords')]
+    } else {
+      const chunkImportedCount = storedCount ?? chunk.length
+      importedCount += chunkImportedCount
+      skippedCount += Math.max(0, chunk.length - chunkImportedCount)
     }
   }
-  const importedCount = storedCount ?? entries.length
+
   return {
     importedCount,
-    skippedCount: Math.max(0, entries.length - importedCount),
-    warnings: importedCount === 0 ? ['Passwords could not be written to the Sol profile password store.'] : [],
+    skippedCount,
+    warnings: [
+      ...warnings,
+      ...(importedCount === 0 ? ['Passwords could not be written to the Sol profile password store.'] : []),
+    ],
+    warningDetails,
   }
 }
 
@@ -917,7 +936,7 @@ export async function importChromiumPasswordsToProfile(options: {
     const password = await getChromiumSafeStoragePassword(options.sourceBrowser)
     const secret = deriveChromiumMacSecret(password)
     const entries = dedupePasswordEntriesForElectron(readChromiumPasswordStores(options.loginDataPaths, secret))
-    return importPasswordEntriesToProfile(options.profile, entries)
+    return importPasswordEntriesToProfile(options.profile, entries, { prepareDestination: false })
   } catch (error) {
     return {
       importedCount: 0,

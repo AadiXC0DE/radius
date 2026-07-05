@@ -1,0 +1,138 @@
+import type { AgentEvent, CanonicalSolEventInput } from '@inspector/chat-core'
+import type {
+  BrowserShellChatEndPayload,
+  BrowserShellChatStartRequest,
+  BrowserShellRuntimeProvider,
+} from '@shared/chat/contracts'
+import type {
+  SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostImage,
+} from '@shared/agent-runtime/agent-host-contracts'
+import type {
+  AgentHarnessModelCatalogListInput,
+  AgentHarnessRuntimeProviderModelCatalog,
+} from '@shared/agent-runtime/harness-model-catalog'
+import type {
+  BrowserShellAgentCredentialSource,
+  BrowserShellAgentCredentialType,
+} from '@shared/agent-auth/contracts'
+
+export type RuntimeManagedAgentExtensionId = 'pi' | 'codex' | 'claude-code' | (string & {})
+export type RuntimeManagedAgentRawAdapter = 'pi' | 'codex' | 'claude-code' | (string & {})
+export type RuntimeAgentCanonicalEventInput = Omit<
+  CanonicalSolEventInput,
+  'conversationId' | 'turnId' | 'seq' | 'source' | 'runId'
+> & {
+  runId?: string
+  source?: CanonicalSolEventInput['source']
+}
+
+export interface RuntimeAgentTurnSink {
+  emitEvent(event: AgentEvent, modelId: string): void
+  emitCanonicalEvents?(events: RuntimeAgentCanonicalEventInput[], modelId: string): void
+  end(payload: BrowserShellChatEndPayload): void
+  authFallback(message: string): void
+}
+
+export interface RuntimeAgentTurnStartInput {
+  requestId: string
+  chatId: string
+  cwd: string
+  request: BrowserShellChatStartRequest
+  runId?: string
+  sink: RuntimeAgentTurnSink
+  browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+}
+
+export interface RuntimeAgentTurnSteerInput {
+  requestId: string
+  message: string
+  images?: SolAgentHostImage[]
+}
+
+export interface RuntimeAgentTurnAbortInput {
+  requestId: string
+}
+
+export interface RuntimeAgentAuthStatusInput {
+  setupLaneId?: string
+}
+
+export interface RuntimeAgentAuthApiKeyInput {
+  setupLaneId: string
+  apiKey: string
+}
+
+export interface RuntimeAgentAuthClearInput {
+  setupLaneId: string
+}
+
+export interface RuntimeAgentAuthStatus {
+  connected: boolean
+  credentialSource: BrowserShellAgentCredentialSource
+  credentialType: BrowserShellAgentCredentialType
+  description?: string
+  providerLabel?: string
+  authLabel?: string
+  canClear?: boolean
+}
+
+export interface RuntimeAgentAuthSaveResult {
+  modelCatalog?: AgentHarnessRuntimeProviderModelCatalog
+}
+
+export interface RuntimeAgentAuthController {
+  status(input?: RuntimeAgentAuthStatusInput): Promise<RuntimeAgentAuthStatus> | RuntimeAgentAuthStatus
+  saveApiKey?(input: RuntimeAgentAuthApiKeyInput): Promise<RuntimeAgentAuthSaveResult | void> | RuntimeAgentAuthSaveResult | void
+  clear?(input: RuntimeAgentAuthClearInput): Promise<void> | void
+}
+
+export type RuntimeAgentSettingsFieldValue = string | number | boolean | null
+
+export interface RuntimeAgentSettingsStatusInput {
+  setupLaneId?: string
+}
+
+export interface RuntimeAgentSettingsSubmitInput {
+  setupLaneId: string
+  values: Record<string, RuntimeAgentSettingsFieldValue>
+}
+
+export interface RuntimeAgentSettingsClearInput {
+  setupLaneId: string
+}
+
+export interface RuntimeAgentSettingsExecuteInput {
+  actionId: string
+  setupLaneId?: string
+}
+
+export type RuntimeAgentSettingsStatus = RuntimeAgentAuthStatus
+export type RuntimeAgentSettingsSubmitResult = RuntimeAgentAuthSaveResult
+
+export interface RuntimeAgentSettingsController {
+  status?(input?: RuntimeAgentSettingsStatusInput): Promise<RuntimeAgentSettingsStatus> | RuntimeAgentSettingsStatus
+  submit?(input: RuntimeAgentSettingsSubmitInput): Promise<RuntimeAgentSettingsSubmitResult | void> | RuntimeAgentSettingsSubmitResult | void
+  clear?(input: RuntimeAgentSettingsClearInput): Promise<void> | void
+  execute?(input: RuntimeAgentSettingsExecuteInput): Promise<RuntimeAgentSettingsSubmitResult | void> | RuntimeAgentSettingsSubmitResult | void
+}
+
+export interface RuntimeManagedAgentExtension {
+  id: RuntimeManagedAgentExtensionId
+  provider: BrowserShellRuntimeProvider
+  rawAdapter: RuntimeManagedAgentRawAdapter
+  metadata?: {
+    label?: string
+    harness?: string
+  }
+  models?: {
+    list(input?: AgentHarnessModelCatalogListInput): AgentHarnessRuntimeProviderModelCatalog
+  }
+  settings?: RuntimeAgentSettingsController
+  auth?: RuntimeAgentAuthController
+  turn: {
+    start(input: RuntimeAgentTurnStartInput): Promise<void>
+    steer?(input: RuntimeAgentTurnSteerInput): Promise<void> | void
+    abort(input: RuntimeAgentTurnAbortInput): Promise<void> | void
+  }
+}

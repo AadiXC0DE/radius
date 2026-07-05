@@ -4,6 +4,7 @@ import {
   getShortcut,
   isShortcutEnabledOnPlatform,
   type BrowserShortcutId,
+  type BrowserShortcutSnapshotEntry,
   type BrowserShortcutTriggerEvent,
 } from '@shared/shortcuts/contracts'
 import {
@@ -37,9 +38,7 @@ import {
 //     renderer; the renderer's `<BrowserShortcutsProvider>` looks up
 //     the matching handler in O(1).
 //   - `'main'` — call the registered main-process callback directly.
-//     Used for window-level actions (open Settings, new window, close
-//     window) so we don't pay an IPC roundtrip for things that don't
-//     need the renderer.
+//     Used for window-level actions that do not need renderer state.
 //
 // Mirrors the shape of the existing `Ctrl+Tab` registration in
 // `tab-switcher.ts`. The tab switcher stays separate because it has
@@ -54,6 +53,12 @@ interface BrowserShortcutDispatchOptions {
   allowVisibleFallback?: boolean
   source?: 'keyboard' | 'menu'
   targetWindow?: BrowserWindow
+}
+
+interface ShortcutRegistrationAttemptStatus {
+  registered: boolean
+  unavailable?: boolean
+  error?: string
 }
 
 export interface ExtensionCommandShortcut {
@@ -188,6 +193,37 @@ function isFocusedBrowserShellWindow(): boolean {
   return Boolean(getBrowserShortcutKeyboardScopeWindow())
 }
 
+function getRegistrationAccelerators(
+  entry: BrowserShortcutSnapshotEntry,
+): string[] {
+  if (!entry.accelerator) return []
+  const accelerators = [entry.accelerator]
+  const shortcut = getShortcut(entry.id)
+  if (
+    shortcut?.alternateAccelerators?.length &&
+    entry.accelerator === entry.defaultAccelerator
+  ) {
+    accelerators.push(...shortcut.alternateAccelerators)
+  }
+
+  const seen = new Set<string>()
+  return accelerators.filter((accelerator) => {
+    if (seen.has(accelerator)) return false
+    seen.add(accelerator)
+    return true
+  })
+}
+
+function noteShortcutRegistrationStatus(
+  statuses: Map<BrowserShortcutId, ShortcutRegistrationAttemptStatus>,
+  id: BrowserShortcutId,
+  status: ShortcutRegistrationAttemptStatus,
+): void {
+  const current = statuses.get(id)
+  if (current?.registered) return
+  statuses.set(id, status.registered ? { registered: true } : status)
+}
+
 function unregisterChatPanelEscapeShortcut(): void {
   if (!chatPanelEscapeShortcutRegistered) return
   if (globalShortcut.isRegistered(CHAT_PANEL_ESCAPE_ACCELERATOR)) {
@@ -238,7 +274,8 @@ function updateRegistration(): void {
   const effectiveEntries = getEffectiveShortcutEntries()
   const desired = new Map<string, BrowserShortcutId>()
   for (const entry of effectiveEntries) {
-    if (!entry.accelerator) {
+    const accelerators = getRegistrationAccelerators(entry)
+    if (accelerators.length === 0) {
       setShortcutRegistrationStatus(entry.id, { registered: false })
       continue
     }
@@ -246,7 +283,9 @@ function updateRegistration(): void {
       setShortcutRegistrationStatus(entry.id, { registered: false })
       continue
     }
-    desired.set(entry.accelerator, entry.id)
+    for (const accelerator of accelerators) {
+      desired.set(accelerator, entry.id)
+    }
   }
   const shouldRegisterTerminalToggleMacAlias =
     process.platform === 'darwin' &&
@@ -286,16 +325,20 @@ function updateRegistration(): void {
   unregisterExtensionCommandShortcuts()
   updateChatPanelEscapeShortcutRegistration()
   if (!focusedIsBrowserShell) return
+  const registrationStatuses = new Map<
+    BrowserShortcutId,
+    ShortcutRegistrationAttemptStatus
+  >()
   for (const [accelerator, id] of desired.entries()) {
     if (registeredAccelerators.get(accelerator) === id) {
-      setShortcutRegistrationStatus(id, { registered: true })
+      noteShortcutRegistrationStatus(registrationStatuses, id, { registered: true })
       continue
     }
     if (globalShortcut.isRegistered(accelerator)) {
       if (shouldLogShortcutDebug(id)) {
         logShortcutDebug('registration.unavailable', { id, accelerator })
       }
-      setShortcutRegistrationStatus(id, {
+      noteShortcutRegistrationStatus(registrationStatuses, id, {
         registered: false,
         unavailable: true,
         error: 'Shortcut is already registered by another app or system service.',
@@ -317,16 +360,16 @@ function updateRegistration(): void {
       }
       if (registered) {
         registeredAccelerators.set(accelerator, id)
-        setShortcutRegistrationStatus(id, { registered: true })
+        noteShortcutRegistrationStatus(registrationStatuses, id, { registered: true })
       } else {
-        setShortcutRegistrationStatus(id, {
+        noteShortcutRegistrationStatus(registrationStatuses, id, {
           registered: false,
           unavailable: true,
           error: 'Electron could not register this shortcut.',
         })
       }
     } catch (error) {
-      setShortcutRegistrationStatus(id, {
+      noteShortcutRegistrationStatus(registrationStatuses, id, {
         registered: false,
         unavailable: true,
         error: error instanceof Error ? error.message : String(error),
@@ -336,6 +379,9 @@ function updateRegistration(): void {
         error,
       )
     }
+  }
+  for (const [id, status] of registrationStatuses.entries()) {
+    setShortcutRegistrationStatus(id, status)
   }
   if (shouldRegisterTerminalToggleMacAlias && !terminalToggleMacAliasRegistered) {
     const registered = globalShortcut.register(TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR, () => {

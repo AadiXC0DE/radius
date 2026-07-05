@@ -1,6 +1,7 @@
 export type ChatTabConversation = {
   id: string
   label: string
+  lastMessageAt?: number
   projectId?: string
   workspace?: { kind: 'project'; cwdPath: string; projectId: string } | { kind: 'scratch'; scratchId: string; cwdPath?: string }
 }

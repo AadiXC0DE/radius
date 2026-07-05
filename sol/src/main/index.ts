@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type Rectangle, type SaveDialogOptions } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type NativeImage, type Rectangle, type SaveDialogOptions } from 'electron'
 import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
@@ -27,7 +27,8 @@ if (browserShellUserDataDir) {
 }
 
 const LOCAL_ELECTRON_DISABLED_BLINK_FEATURES = ['ExtendedShapeCache'] as const
-const SOL_ENABLED_CHROMIUM_FEATURES = ['ExperimentalOmniboxLabs'] as const
+const SOL_ENABLED_CHROMIUM_FEATURES = ['ExperimentalOmniboxLabs', 'AIPromptAPI'] as const
+const SOL_ENABLED_BLINK_FEATURES = ['AIPromptAPI'] as const
 
 function configureDevElectronSecurityWarningNoise(): void {
   if (app.isPackaged) return
@@ -64,9 +65,13 @@ function configureLocalElectronBlinkWorkarounds(): void {
 configureDevElectronSecurityWarningNoise()
 configureLocalElectronBlinkWorkarounds()
 appendUniqueCommaSeparatedSwitch('enable-features', SOL_ENABLED_CHROMIUM_FEATURES)
+appendUniqueCommaSeparatedSwitch('enable-blink-features', SOL_ENABLED_BLINK_FEATURES)
 if (process.env.SOL_DEBUG_INPUT_ROUTING === '1') {
   app.commandLine.appendSwitch('enable-logging', 'stderr')
   app.commandLine.appendSwitch('v', '1')
+}
+if (!app.isPackaged && process.env.SOL_REMOTE_DEBUG_PORT) {
+  app.commandLine.appendSwitch('remote-debugging-port', process.env.SOL_REMOTE_DEBUG_PORT)
 }
 app.commandLine.appendSwitch('enable-web-bluetooth')
 
@@ -204,9 +209,15 @@ import {
   setDefaultBrowser,
   startDefaultBrowserDebugServer,
 } from '@main/features/default-browser/default-browser'
+import {
+  extractExternalFilePathsFromArgv,
+  handleExternalFileOpen,
+  handleExternalFileOpenUrl,
+  markExternalFileRoutingReady,
+  openExternalFilePath,
+} from '@main/features/external-files/open-external-file'
 import { findHostBrowserShellWindow, setIsBrowserShellWindow } from '@main/lib/browser-shell-windows'
 import {
-  dispatchBrowserShortcut,
   registerBrowserShortcuts,
   setChatPanelEscapeShortcutActive,
 } from '@main/lib/browser-shortcuts'
@@ -214,7 +225,13 @@ import {
   WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
 } from '@shared/window-controls/contracts'
 import {
+  createDevelopmentDockIconFramePathsAsync,
   createDevelopmentDockIconPath,
+  DEVELOPMENT_DOCK_ICON_FRAME_INTERVAL_MS,
+  DEVELOPMENT_DOCK_ICON_FRAME_RENDER_SIZE,
+  DEVELOPMENT_DOCK_ICON_MARQUEE_CYCLES,
+  doesBranchLabelOverflowDockIcon,
+  getCurrentGitBranchName,
 } from '@main/lib/dev-dock-icon'
 import { registerBookmarkHandlers } from '@main/features/bookmarks/bookmarks'
 import { registerDownloadsHandlers } from '@main/features/downloads/downloads'
@@ -274,6 +291,16 @@ import {
   registerAgentAuthIpcHandlers,
 } from '@main/lib/agent-auth/agent-auth-service'
 import {
+  executeRuntimeManagedAgentSettingsAction,
+  listAgentHarnessSettingsConfigSources,
+  onAgentHarnessRegistryChanged,
+  submitRuntimeManagedAgentSettings,
+} from '@main/lib/agent-runtime/extensions/service'
+import {
+  parseAgentHarnessSettingsConfigSources,
+  type AgentHarnessSettingsConfig,
+} from '@shared/agent-runtime/harness-settings-catalog.ts'
+import {
   handleWorkOSAuthCallbackUrl,
   isWorkOSAuthCallbackUrl,
   passwordSignInToWorkOSAuth,
@@ -293,8 +320,12 @@ import {
   createMacNativeSettingsBridge,
   type MacNativeSettingsBridge,
   type NativeNuxAction,
+  type NativeNuxHarnessAuthOption,
+  type NativeNuxHarnessAgentId,
   type NativeNuxWindowData,
 } from '@main/features/settings/native-settings-bridge'
+import type { AgentHarnessRuntimeProviderModelCatalog } from '@shared/agent-runtime/harness-model-catalog'
+import type { BrowserShellAgentCredentialType } from '@shared/agent-auth/contracts'
 import {
   BROWSER_SHELL_CLIPBOARD_WRITE_TEXT_CHANNEL,
   BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL,
@@ -304,6 +335,7 @@ import {
   CHAT_PREWARM_CHANNEL,
   CHAT_BLOB_GET_CHANNEL,
   CHAT_TURN_CANCEL_CHANNEL,
+  CHAT_CONVERSATION_CANCEL_CHANNEL,
   CHAT_TURN_CONTINUE_CHANNEL,
   CHAT_TURN_HYDRATE_CHANNEL,
   CHAT_TURN_RESUME_CHANNEL,
@@ -312,6 +344,7 @@ import {
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
+  type BrowserShellChatConversationCancelRequest,
   type BrowserShellChatTurnSubscribeRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellPermissionReplyPayload,
@@ -443,6 +476,7 @@ import {
   updateNativeSettingsPreferences,
 } from '@main/features/settings/settings-preferences-store'
 import { getSettingsPreferencesPayload } from '@main/features/settings/settings-preferences-payload'
+import { watchSolSettingsToml } from '@main/features/settings/sol-settings-toml'
 import {
   BROWSER_CHAT_ESCAPE_SHORTCUT_SET_CHANNEL,
   BROWSER_KEYBINDINGS_GET_SNAPSHOT_CHANNEL,
@@ -843,6 +877,51 @@ function nativeNuxAssets(): NonNullable<NativeNuxWindowData['assets']> {
   }
 }
 
+const NATIVE_NUX_HARNESS_AGENT_IDS: Partial<Record<string, NativeNuxHarnessAgentId>> = {
+  cursor: 'cursor',
+  codex: 'codex',
+  'claude-code': 'claude',
+}
+
+function nativeNuxHarnessAgentIdForConfig(config: AgentHarnessSettingsConfig): NativeNuxHarnessAgentId | null {
+  return NATIVE_NUX_HARNESS_AGENT_IDS[config.id]
+    ?? (config.runtimeProvider ? NATIVE_NUX_HARNESS_AGENT_IDS[config.runtimeProvider] : undefined)
+    ?? null
+}
+
+function nativeNuxCanShowCredentialTypeAsAuthOption(
+  credentialType: BrowserShellAgentCredentialType | undefined,
+): credentialType is Extract<BrowserShellAgentCredentialType, 'ambient' | 'api-key' | 'oauth'> {
+  return credentialType === 'ambient' || credentialType === 'api-key' || credentialType === 'oauth'
+}
+
+function addNativeNuxAuthOption(
+  options: NativeNuxHarnessAuthOption[],
+  credentialType: BrowserShellAgentCredentialType | undefined,
+): void {
+  if (!nativeNuxCanShowCredentialTypeAsAuthOption(credentialType)) return
+  if (options.some((option) => option.credentialType === credentialType)) return
+  options.push({ credentialType })
+}
+
+function nativeNuxAgentAuthOptions(): NonNullable<NativeNuxWindowData['agentAuthOptions']> {
+  const options: Record<NativeNuxHarnessAgentId, NativeNuxHarnessAuthOption[]> = {
+    cursor: [],
+    codex: [],
+    claude: [],
+  }
+
+  for (const config of parseAgentHarnessSettingsConfigSources(listAgentHarnessSettingsConfigSources())) {
+    const agentId = nativeNuxHarnessAgentIdForConfig(config)
+    if (!agentId) continue
+    for (const lane of config.setupLanes) {
+      addNativeNuxAuthOption(options[agentId], lane.credentialType)
+    }
+  }
+
+  return options
+}
+
 type NativeNuxContentBlockingPrefsPatch = {
   enabled?: boolean
   blockAds?: boolean
@@ -856,22 +935,6 @@ type NativeNuxContentBlockingSession = ReturnType<typeof session.fromPartition> 
 type NativeNuxContentBlockingReloadWindow = BrowserWindow & {
   getBrowserTabs?: () => Array<{ id?: number; active?: boolean }>
   reloadBrowserTab?: (tabId: number, options?: Record<string, unknown>) => unknown
-}
-
-type NativeBrowserTabShortcutWindow = BrowserWindow & {
-  getBrowserTabs?: () => Array<{ active?: boolean; groupId?: number | null }>
-}
-
-function activeNativeBrowserTabIsGrouped(window: BrowserWindow | null): boolean {
-  if (!window || window.isDestroyed()) return false
-  try {
-    const tabs = (window as NativeBrowserTabShortcutWindow).getBrowserTabs?.() ?? []
-    const activeTab = tabs.find((tab) => tab.active)
-    const groupId = Number(activeTab?.groupId ?? -1)
-    return Number.isFinite(groupId) && groupId > 0
-  } catch {
-    return false
-  }
 }
 
 function reloadActiveTabsForNativeNuxContentBlockingChoice(): void {
@@ -1110,6 +1173,94 @@ function broadcastSettingsPreferencesUpdated(): void {
   }
 }
 
+type NativeNuxHarnessSetup = {
+  nuxProviderId: string
+  provider: 'codex-bridge' | 'claude-code' | 'cursor'
+  harnessId: 'codex' | 'claude-code' | 'cursor'
+  setupLaneId: 'codex-cli' | 'codex-api-key' | 'claude-oauth' | 'claude-api-key' | 'cursor-api-key'
+  actionId?: 'codex.login' | 'claude.login'
+  label: string
+}
+
+function nativeNuxHarnessSetupForProvider(providerId: string): NativeNuxHarnessSetup | null {
+  switch (providerId) {
+    case 'codex-cli':
+      return {
+        nuxProviderId: providerId,
+        provider: 'codex-bridge',
+        harnessId: 'codex',
+        setupLaneId: 'codex-cli',
+        actionId: 'codex.login',
+        label: 'Codex',
+      }
+    case 'codex-api-key':
+      return {
+        nuxProviderId: providerId,
+        provider: 'codex-bridge',
+        harnessId: 'codex',
+        setupLaneId: 'codex-api-key',
+        label: 'Codex',
+      }
+    case 'claude-oauth':
+      return {
+        nuxProviderId: providerId,
+        provider: 'claude-code',
+        harnessId: 'claude-code',
+        setupLaneId: 'claude-oauth',
+        actionId: 'claude.login',
+        label: 'Claude Code',
+      }
+    case 'claude-api-key':
+      return {
+        nuxProviderId: providerId,
+        provider: 'claude-code',
+        harnessId: 'claude-code',
+        setupLaneId: 'claude-api-key',
+        label: 'Claude Code',
+      }
+    case 'cursor-api-key':
+      return {
+        nuxProviderId: providerId,
+        provider: 'cursor',
+        harnessId: 'cursor',
+        setupLaneId: 'cursor-api-key',
+        label: 'Cursor',
+      }
+    default:
+      return null
+  }
+}
+
+function nativeNuxProviderLabel(providerId: string): string {
+  const harnessSetup = nativeNuxHarnessSetupForProvider(providerId)
+  if (harnessSetup) return harnessSetup.label
+  return getPiInferenceProviderDefinition(providerId as PiInferenceProviderId).shortLabel
+}
+
+function setNativeNuxHarnessActiveSetupLane(harnessId: string, setupLaneId: string): void {
+  if (!harnessId || !setupLaneId) return
+  updateNativeSettingsPreferences({
+    agentHarnessActiveSetupLanes: {
+      ...getNativeSettingsPreferences().agentHarnessActiveSetupLanes,
+      [harnessId]: setupLaneId,
+    },
+  })
+  broadcastSettingsPreferencesUpdated()
+}
+
+function cacheNativeNuxHarnessModelCatalog(
+  catalog: AgentHarnessRuntimeProviderModelCatalog | undefined,
+): void {
+  if (!catalog) return
+  updateNativeSettingsPreferences({
+    agentHarnessModelCatalogs: {
+      ...getNativeSettingsPreferences().agentHarnessModelCatalogs,
+      [catalog.provider]: catalog,
+    },
+  })
+  broadcastSettingsPreferencesUpdated()
+}
+
 function focusNativeNuxWindowAfterProviderConnection(bridge: MacNativeSettingsBridge): void {
   bridge.focusNuxWindow()
   setTimeout(() => {
@@ -1117,8 +1268,8 @@ function focusNativeNuxWindowAfterProviderConnection(bridge: MacNativeSettingsBr
   }, 250)
 }
 
-function finishNativeNuxProviderConnection(providerId: PiInferenceProviderId): void {
-  updateNativeSettingsPreferences({ defaultInferenceProvider: providerId })
+function finishNativeNuxProviderConnection(providerId: string): void {
+  void providerId
   broadcastSettingsPreferencesUpdated()
   resetIdlePiSessions()
   emitAgentAuthChanged()
@@ -1134,19 +1285,24 @@ function finishNativeNuxProviderConnection(providerId: PiInferenceProviderId): v
 }
 
 async function showNativeNuxProviderConnectionError(
-  providerId: PiInferenceProviderId,
+  providerId: string,
   message?: string,
 ): Promise<void> {
-  const provider = getPiInferenceProviderDefinition(providerId)
+  const providerLabel = nativeNuxProviderLabel(providerId)
   const bridge = createMacNativeSettingsBridge()
   bridge.focusNuxWindow()
   await dialog.showMessageBox(BrowserWindow.getFocusedWindow() ?? undefined, {
     type: 'error',
-    message: `Could not connect ${provider.shortLabel}`,
-    detail: message || `Try connecting ${provider.shortLabel} again, or skip this step and add it later in Settings.`,
+    message: `Could not connect ${providerLabel}`,
+    detail: message || `Try connecting ${providerLabel} again, or skip this step and add it later in Settings.`,
     buttons: ['OK'],
     defaultId: 0,
     cancelId: 0,
+  })
+  bridge.updateNuxWindow({
+    phase: 'subscription',
+    agentAuthOptions: nativeNuxAgentAuthOptions(),
+    assets: nativeNuxAssets(),
   })
 }
 
@@ -1372,6 +1528,32 @@ async function handleNativeNuxOAuthAuth(action: Extract<NativeNuxAction, { type:
 }
 
 async function handleNativeNuxApiKeyConnect(action: Extract<NativeNuxAction, { type: 'connect-api-key' }>): Promise<void> {
+  const harnessSetup = nativeNuxHarnessSetupForProvider(action.provider)
+  if (harnessSetup) {
+    try {
+      const result = await submitRuntimeManagedAgentSettings(harnessSetup.provider, {
+        setupLaneId: harnessSetup.setupLaneId,
+        values: { apiKey: action.apiKey },
+      })
+      console.info('[browser-shell:nux] harness API key connected', {
+        nuxProviderId: harnessSetup.nuxProviderId,
+        provider: harnessSetup.provider,
+        harnessId: harnessSetup.harnessId,
+        setupLaneId: harnessSetup.setupLaneId,
+        hasModelCatalog: Boolean(result?.modelCatalog),
+      })
+      setNativeNuxHarnessActiveSetupLane(harnessSetup.harnessId, harnessSetup.setupLaneId)
+      cacheNativeNuxHarnessModelCatalog(result?.modelCatalog)
+      finishNativeNuxProviderConnection(harnessSetup.nuxProviderId)
+    } catch (error) {
+      await showNativeNuxProviderConnectionError(
+        harnessSetup.nuxProviderId,
+        error instanceof Error ? error.message : String(error),
+      )
+    }
+    return
+  }
+
   try {
     const authPath = await savePiProviderApiKey(action.provider, action.apiKey)
     console.info('[browser-shell:nux] API key provider connected', {
@@ -1388,8 +1570,35 @@ async function handleNativeNuxApiKeyConnect(action: Extract<NativeNuxAction, { t
 }
 
 function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { type: 'connect-subscription' }>): void {
+  const harnessSetup = nativeNuxHarnessSetupForProvider(action.provider)
+  if (harnessSetup?.actionId) {
+    void executeRuntimeManagedAgentSettingsAction(harnessSetup.provider, {
+      setupLaneId: harnessSetup.setupLaneId,
+      actionId: harnessSetup.actionId,
+    }).then((result) => {
+      console.info('[browser-shell:nux] harness login launched', {
+        nuxProviderId: harnessSetup.nuxProviderId,
+        provider: harnessSetup.provider,
+        harnessId: harnessSetup.harnessId,
+        setupLaneId: harnessSetup.setupLaneId,
+        actionId: harnessSetup.actionId,
+        hasModelCatalog: Boolean(result?.modelCatalog),
+      })
+      setNativeNuxHarnessActiveSetupLane(harnessSetup.harnessId, harnessSetup.setupLaneId)
+      cacheNativeNuxHarnessModelCatalog(result?.modelCatalog)
+      finishNativeNuxProviderConnection(harnessSetup.nuxProviderId)
+    }).catch((error) => {
+      void showNativeNuxProviderConnectionError(
+        harnessSetup.nuxProviderId,
+        error instanceof Error ? error.message : String(error),
+      )
+    })
+    return
+  }
+
   const bridge = createMacNativeSettingsBridge()
-  nativeNuxPendingSubscriptionProvider = action.provider
+  const providerId = action.provider as PiInferenceProviderId
+  nativeNuxPendingSubscriptionProvider = providerId
   void connectNativeSettingsAgent(action.provider, {
     suppressInstructionDialog: true,
     suppressResultDialog: true,
@@ -1399,31 +1608,32 @@ function handleNativeNuxSubscriptionConnect(action: Extract<NativeNuxAction, { t
         phase: 'subscription',
         subscriptionDeviceCode: info.userCode,
         subscriptionDeviceCodeUrl: info.verificationUri,
-        subscriptionDeviceCodeProvider: action.provider,
+        subscriptionDeviceCodeProvider: providerId,
+        agentAuthOptions: nativeNuxAgentAuthOptions(),
         assets: nativeNuxAssets(),
       })
       if (updated) bridge.focusNuxWindow()
     },
   }).then((result) => {
     if (result.ok) {
-      if (nativeNuxPendingSubscriptionProvider === action.provider) {
+      if (nativeNuxPendingSubscriptionProvider === providerId) {
         nativeNuxPendingSubscriptionProvider = null
-        finishNativeNuxProviderConnection(action.provider)
+        finishNativeNuxProviderConnection(providerId)
       }
       return
     }
-    if (nativeNuxPendingSubscriptionProvider === action.provider) {
+    if (nativeNuxPendingSubscriptionProvider === providerId) {
       nativeNuxPendingSubscriptionProvider = null
     }
     if (!result.canceled) {
-      void showNativeNuxProviderConnectionError(action.provider, result.message)
+      void showNativeNuxProviderConnectionError(providerId, result.message)
     }
   }).catch((error) => {
-    if (nativeNuxPendingSubscriptionProvider === action.provider) {
+    if (nativeNuxPendingSubscriptionProvider === providerId) {
       nativeNuxPendingSubscriptionProvider = null
     }
     void showNativeNuxProviderConnectionError(
-      action.provider,
+      providerId,
       error instanceof Error ? error.message : String(error),
     )
   })
@@ -1487,6 +1697,7 @@ async function handleNativeNuxAction(action: NativeNuxAction): Promise<void> {
       })
       bridge.updateNuxWindow({
         phase: 'subscription',
+        agentAuthOptions: nativeNuxAgentAuthOptions(),
         assets: nativeNuxAssets(),
       })
     } finally {
@@ -1553,6 +1764,7 @@ function replayNuxFromDevMenu(section: DevNuxReplaySection = 'splash'): void {
     {
       phase: section,
       firstName: 'there',
+      agentAuthOptions: nativeNuxAgentAuthOptions(),
       assets: nativeNuxAssets(),
     },
     {
@@ -1598,6 +1810,7 @@ async function playStartupNativeNux(): Promise<boolean> {
       {
         phase: 'splash',
         firstName: 'there',
+        agentAuthOptions: nativeNuxAgentAuthOptions(),
         assets: nativeNuxAssets(),
       },
       {
@@ -2906,7 +3119,12 @@ function registerSettingsHandlers(): void {
   ipcMain.handle(BROWSER_SHELL_FOCUS_HOST_CHANNEL, (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (!window || window.isDestroyed()) return false
-    if (!window.isFocused()) window.focus()
+    // Only move focus WITHIN an already-focused window. Never raise Sol over
+    // another app the user is working in: the docked side chat re-requests host
+    // focus whenever its conversation/tab/surface changes, which fires while the
+    // agent drives the page in the background, and `window.focus()` here would
+    // yank OS focus away from whatever the user is typing in.
+    if (!window.isFocused()) return false
     event.sender.focus()
     return true
   })
@@ -2996,6 +3214,7 @@ function summarizeChatTurnStartRequest(request: BrowserShellChatTurnStartRequest
     projectPath: request.context.identity.projectPath ?? null,
     provider: request.context.runtime.provider,
     model: request.context.runtime.model,
+    credentialSource: request.context.runtime.credentialSource ?? null,
     intelligenceLevel: request.context.runtime.intelligenceLevel,
     speed: request.context.runtime.speed,
     agentExecutionMode: request.context.runtime.agentExecutionMode,
@@ -3013,8 +3232,18 @@ app.on('open-url', (event, url) => {
     openWorkOSAuthCallbackUrl(url)
     return
   }
+  if (handleExternalFileOpenUrl(url, { openUrlInProfile, resolveProfileId })) {
+    return
+  }
   handleDefaultBrowserOpenUrl(url, { openUrlInProfile, resolveProfileId })
 })
+
+if (process.platform === 'darwin') {
+  app.on('open-file', (event, filePath) => {
+    event.preventDefault()
+    handleExternalFileOpen(filePath, { openUrlInProfile, resolveProfileId })
+  })
+}
 
 function openWorkOSAuthCallbackUrl(url: string): void {
   if (!isWorkOSAuthCallbackUrl(url)) return
@@ -3437,10 +3666,110 @@ function registerPagePopupHandlers(): void {
 installTextContextMenu()
 registerWorkOSAuthProtocol()
 
+let developmentDockIconMarqueeTimer: ReturnType<typeof setInterval> | null = null
+let developmentDockIconFramePaths: string[] = []
+let developmentDockIconDecodedFrames: Array<NativeImage | null> = []
+let developmentDockIconFrameIndex = 0
+let developmentDockIconMarqueeCyclesRemaining = 0
+let developmentDockIconStaticPath: string | null = null
+
 function setDevelopmentDockIcon(): void {
   if (app.isPackaged || process.platform !== 'darwin' || !app.dock) return
 
-  setDevelopmentDockIconFrame(createDevelopmentDockIconPath(app.getAppPath(), app.getPath('temp')))
+  developmentDockIconStaticPath = createDevelopmentDockIconPath(app.getAppPath(), app.getPath('temp'))
+  setDevelopmentDockIconFrame(developmentDockIconStaticPath)
+
+  // The marquee only exists so clipped branch names can be read in full;
+  // labels that fit stay static and never pay for frame generation.
+  const branchName = getCurrentGitBranchName(app.getAppPath())
+  if (!branchName || !doesBranchLabelOverflowDockIcon(branchName)) return
+
+  void createDevelopmentDockIconFramePathsAsync(app.getAppPath(), app.getPath('temp')).then((framePaths) => {
+    if (framePaths.length <= 1) return
+
+    developmentDockIconFramePaths = framePaths
+    developmentDockIconDecodedFrames = framePaths.map(() => null)
+    app.on('browser-window-focus', startDevelopmentDockIconMarquee)
+    app.on('browser-window-blur', stopDevelopmentDockIconMarqueeIfInactive)
+    app.on('activate', startDevelopmentDockIconMarqueeIfFocused)
+    app.once('before-quit', stopDevelopmentDockIconMarquee)
+    startDevelopmentDockIconMarqueeIfFocused()
+  })
+}
+
+function startDevelopmentDockIconMarqueeIfFocused(): void {
+  if (!BrowserWindow.getAllWindows().some((window) => window.isFocused())) return
+
+  startDevelopmentDockIconMarquee()
+}
+
+function startDevelopmentDockIconMarquee(): void {
+  if (developmentDockIconFramePaths.length <= 1) return
+
+  developmentDockIconMarqueeCyclesRemaining = DEVELOPMENT_DOCK_ICON_MARQUEE_CYCLES
+  if (developmentDockIconMarqueeTimer) return
+
+  developmentDockIconFrameIndex = 0
+  developmentDockIconMarqueeTimer = setInterval(
+    advanceDevelopmentDockIconMarquee,
+    DEVELOPMENT_DOCK_ICON_FRAME_INTERVAL_MS,
+  )
+}
+
+function advanceDevelopmentDockIconMarquee(): void {
+  developmentDockIconFrameIndex += 1
+  if (developmentDockIconFrameIndex >= developmentDockIconFramePaths.length) {
+    developmentDockIconMarqueeCyclesRemaining -= 1
+    if (developmentDockIconMarqueeCyclesRemaining <= 0) {
+      parkDevelopmentDockIconOnStaticFrame()
+      return
+    }
+    developmentDockIconFrameIndex = 0
+  }
+
+  const frame = getDecodedDevelopmentDockIconFrame(developmentDockIconFrameIndex)
+  if (frame) app.dock.setIcon(frame)
+}
+
+// Frames decode from disk once, spread across the first cycle's ticks;
+// afterwards the marquee costs one setIcon per tick.
+function getDecodedDevelopmentDockIconFrame(frameIndex: number): NativeImage | null {
+  const cachedFrame = developmentDockIconDecodedFrames[frameIndex]
+  if (cachedFrame) return cachedFrame
+
+  const icon = nativeImage.createFromPath(developmentDockIconFramePaths[frameIndex])
+  if (icon.isEmpty()) return null
+
+  const decodedFrame = icon.resize({
+    width: DEVELOPMENT_DOCK_ICON_FRAME_RENDER_SIZE,
+    height: DEVELOPMENT_DOCK_ICON_FRAME_RENDER_SIZE,
+  })
+  developmentDockIconDecodedFrames[frameIndex] = decodedFrame
+  return decodedFrame
+}
+
+function stopDevelopmentDockIconMarqueeIfInactive(): void {
+  // Blur fires while focus moves between this instance's own windows;
+  // only park once the switch settles outside the app.
+  setTimeout(() => {
+    if (BrowserWindow.getAllWindows().some((window) => window.isFocused())) return
+
+    parkDevelopmentDockIconOnStaticFrame()
+  }, 0)
+}
+
+function parkDevelopmentDockIconOnStaticFrame(): void {
+  stopDevelopmentDockIconMarquee()
+  if (developmentDockIconStaticPath) {
+    setDevelopmentDockIconFrame(developmentDockIconStaticPath)
+  }
+}
+
+function stopDevelopmentDockIconMarquee(): void {
+  if (!developmentDockIconMarqueeTimer) return
+
+  clearInterval(developmentDockIconMarqueeTimer)
+  developmentDockIconMarqueeTimer = null
 }
 
 function setDevelopmentDockIconFrame(iconPath: string): void {
@@ -3454,6 +3783,9 @@ app.whenReady().then(async () => {
   startupDebug('main:when-ready:start', {
     windowCount: BrowserWindow.getAllWindows().length,
   })
+  // Hand edits to ~/.sol/settings.toml (declared chat defaults) propagate to
+  // open surfaces through the same settings-preferences broadcast.
+  watchSolSettingsToml(broadcastSettingsPreferencesUpdated)
   nativeTheme.themeSource = getNativeSettingsPreferences().themePreference
   startupDebug('main:theme-configured', {
     themeSource: nativeTheme.themeSource,
@@ -3507,6 +3839,12 @@ app.whenReady().then(async () => {
       console.warn('[browser-shell:nux] failed to finish pending provider connection:', error)
     })
   })
+  onAgentHarnessRegistryChanged(() => {
+    broadcastSettingsPreferencesUpdated()
+    refreshSettingsWindow({
+      profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
+    })
+  })
   configureProfileSettingsActions({
     getFocusedProfileId: () => profileWindowManager.getFocusedWindowProfileId(),
     openProfileWindow,
@@ -3542,6 +3880,9 @@ app.whenReady().then(async () => {
   flushPendingWorkOSAuthCallbackUrls()
   for (const url of extractDefaultBrowserUrlsFromArgv(process.argv)) {
     openDefaultBrowserUrl(url, { openUrlInProfile, resolveProfileId })
+  }
+  for (const filePath of extractExternalFilePathsFromArgv(process.argv)) {
+    openExternalFilePath(filePath, { openUrlInProfile, resolveProfileId })
   }
   startDefaultBrowserDebugServer()
   registerContentBlockingHandlers({
@@ -3900,6 +4241,12 @@ app.whenReady().then(async () => {
     })
     chatTurnService.cancelTurn(request)
   })
+  ipcMain.on(CHAT_CONVERSATION_CANCEL_CHANNEL, (_event, request: BrowserShellChatConversationCancelRequest) => {
+    recordChatSendDebugEvent('main-ipc:chat-conversation-cancel-received', {
+      conversationId: request?.conversationId ?? null,
+    })
+    chatTurnService.cancelConversation(request?.conversationId ?? '')
+  })
   ipcMain.handle(
     CHAT_TURN_STEER_CHANNEL,
     async (_event, request: BrowserShellChatTurnSteerRequest): Promise<BrowserShellChatTurnSteerResponse> => {
@@ -3965,16 +4312,6 @@ app.whenReady().then(async () => {
       'app.open-settings': () => {
         openSettingsWindow({ profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined })
       },
-      'app.new-window': () => {
-        const focusedWindow = BrowserWindow.getFocusedWindow()
-        if (activeNativeBrowserTabIsGrouped(focusedWindow)) {
-          dispatchBrowserShortcut('tabs.new', { targetWindow: focusedWindow })
-          return
-        }
-        createAndRegisterManagedWindow({
-          profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
-        })
-      },
       'app.new-incognito-window': () => {
         void openPrivateBrowsingWindow()
       },
@@ -3993,6 +4330,7 @@ app.whenReady().then(async () => {
     // Even if restoring prior windows fails, mark routing ready and drain any queued
     // default-browser URLs so the handoff never stalls silently for the whole session.
     markDefaultBrowserUrlRoutingReady({ openUrlInProfile, resolveProfileId })
+    markExternalFileRoutingReady({ openUrlInProfile, resolveProfileId })
     startupDebug('main:after-restore-initial-windows', {
       windowCount: BrowserWindow.getAllWindows().length,
     })
@@ -4026,6 +4364,9 @@ async function runAppQuitCleanup(): Promise<void> {
     closeAllProjectGitChangeWatches(),
     // Detach the browser harness's CDP sessions; Electron tears down the pages.
     browserSessions.disposeAll('quit'),
+    // Persistent Claude Code SDK sessions (and their background tasks) die with the app.
+    import('@main/lib/claude-code/session-manager.ts')
+      .then(({ closeAllClaudeCodeSessions }) => closeAllClaudeCodeSessions()),
   ]).then((results) => {
     for (const result of results) {
       if (result.status === 'rejected') {

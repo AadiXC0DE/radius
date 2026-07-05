@@ -6,6 +6,7 @@ import {
   WORKTREE_DELETE_CHANNEL,
   WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
   WORKTREE_LIST_CHANNEL,
+  WORKTREE_RENAME_CHANNEL,
   type BrowserShellCreateWorktreeRequest,
   type BrowserShellCreateWorktreeResponse,
   type BrowserShellCreateWorktreeWithDialogRequest,
@@ -15,6 +16,8 @@ import {
   type BrowserShellDeleteWorktreeWithConfirmationRequest,
   type BrowserShellDeleteWorktreeWithConfirmationResponse,
   type BrowserShellListWorktreesResponse,
+  type BrowserShellRenameWorktreeRequest,
+  type BrowserShellRenameWorktreeResponse,
 } from '@shared/worktrees/contracts'
 import {
   confirmNativeWorktreeDelete,
@@ -27,6 +30,7 @@ import {
   createSolWorktree,
   deleteSolWorktree,
   listSolWorktrees,
+  renameSolWorktree,
   startDeletingSolWorktree,
 } from './worktree-service'
 
@@ -36,8 +40,17 @@ export function registerWorktreeHandlers(): void {
     // A created worktree already surfaces in the recent-workspaces response via
     // the worktree-metadata merge, and the renderer records the explicit open
     // when it attaches the new tab — so no record/broadcast is needed here.
-    (_event, request: BrowserShellCreateWorktreeRequest): Promise<BrowserShellCreateWorktreeResponse> =>
-      createSolWorktree(request),
+    async (event, request: BrowserShellCreateWorktreeRequest): Promise<BrowserShellCreateWorktreeResponse> => {
+      const response = await createSolWorktree(request)
+      if (
+        !response.success &&
+        request.showErrorDialog === true &&
+        !request.suppressErrorDialogTypes?.includes(response.errorType)
+      ) {
+        await showNativeWorktreeCreateError(dialogParentForSender(event.sender), response)
+      }
+      return response
+    },
   )
   ipcMain.handle(
     WORKTREE_CREATE_WITH_DIALOG_CHANNEL,
@@ -69,6 +82,11 @@ export function registerWorktreeHandlers(): void {
   ipcMain.handle(
     WORKTREE_LIST_CHANNEL,
     (): BrowserShellListWorktreesResponse => listSolWorktrees(),
+  )
+  ipcMain.handle(
+    WORKTREE_RENAME_CHANNEL,
+    (_event, request: BrowserShellRenameWorktreeRequest): BrowserShellRenameWorktreeResponse =>
+      renameSolWorktree(request),
   )
   ipcMain.handle(
     WORKTREE_DELETE_CHANNEL,

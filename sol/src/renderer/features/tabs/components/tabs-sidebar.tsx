@@ -1,5 +1,6 @@
 import {
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent,
   type SetStateAction,
   type UIEvent,
@@ -53,6 +54,7 @@ import { useSidebarWidth } from '@renderer/features/tabs/hooks/use-sidebar-width
 import {
   buildSidebarLayoutSnapshot,
   buildSidebarSlotsWithPlaceholder,
+  coalesceRepeatedSidebarSectionSlots,
   type SidebarBlockReorderPreviewState,
   type SidebarSourceGroupPlaceholder,
 } from '@renderer/features/tabs/lib/sidebar-layout-model'
@@ -76,9 +78,12 @@ import {
   buildSidebarTabGroupIdByTabId,
 } from '@renderer/features/tabs/lib/sidebar-tab-groups'
 import {
+  buildSidebarGroupSectionMap,
   SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX,
   buildSidebarSectionsModel,
   resolveSidebarPinnedGroupBoundaryTop,
+  type SidebarGroupSectionModel,
+  type SidebarSectionId,
 } from '@renderer/features/tabs/lib/sidebar-sections'
 import {
   applySidebarPinnedRuntimeTransformCommandFrame,
@@ -111,6 +116,7 @@ import {
   SIDEBAR_TAB_GEOMETRY,
 } from '@renderer/features/tabs/lib/sidebar-drag-constants'
 import {
+  getScreenPointFromMouse,
   getScreenRect,
   readSidebarRowLayoutRect,
 } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
@@ -123,6 +129,7 @@ type DraggingGroupVisual = { groupId: string; offsetY: number }
 type PinnedGroupReorderPreview = { groupId: string; targetGroupIndex: number }
 type SidebarRenderRows = ReturnType<typeof useSidebarLayoutState>['renderRows']
 const SIDEBAR_SCROLL_AFFORDANCE_EPSILON_PX = 0.5
+const SIDEBAR_SECTION_COLLAPSE_STORAGE_KEY = 'browser-shell:sidebar-sections:collapsed:v1'
 
 const SIDEBAR_WINDOW_DRAG_INTERACTIVE_SELECTOR = [
   'button',
@@ -138,6 +145,38 @@ const SIDEBAR_WINDOW_DRAG_INTERACTIVE_SELECTOR = [
   '.tabs-sidebar__footer-item',
   '.tabs-sidebar__resize-handle',
 ].join(',')
+
+function readCollapsedSidebarSectionIds(): Set<SidebarSectionId> {
+  if (typeof window === 'undefined') return new Set()
+  try {
+    const parsed = JSON.parse(
+      window.localStorage.getItem(SIDEBAR_SECTION_COLLAPSE_STORAGE_KEY) ?? '[]',
+    ) as unknown
+    if (!Array.isArray(parsed)) return new Set()
+    return new Set(
+      parsed.filter((value): value is SidebarSectionId =>
+        value === 'pinned-tabs' ||
+        value === 'pinned-tab-groups' ||
+        value === 'normal-tabs' ||
+        (typeof value === 'string' && value.startsWith('project:'))
+      ),
+    )
+  } catch {
+    return new Set()
+  }
+}
+
+function writeCollapsedSidebarSectionIds(sectionIds: ReadonlySet<SidebarSectionId>) {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(
+      SIDEBAR_SECTION_COLLAPSE_STORAGE_KEY,
+      JSON.stringify([...sectionIds]),
+    )
+  } catch {
+    // Storage can be unavailable in constrained renderer contexts.
+  }
+}
 
 function shouldStartSidebarWindowDrag(event: PointerEvent<HTMLElement>): boolean {
   const target = event.target
@@ -578,6 +617,8 @@ function summarizeSidebarDebugRows(rows: SidebarRenderRows) {
     motionKey: row.motionKey,
     pendingDrop: row.kind === 'group-tab' ? row.isPendingDrop : false,
     renderKey: row.renderKey,
+    sectionId: row.kind === 'section-header' ? row.section.id : null,
+    sectionTitle: row.kind === 'section-header' ? row.section.title : null,
     tabId: row.kind === 'group-tab' || row.kind === 'ungrouped-tab'
       ? row.tabId
       : null,
@@ -626,6 +667,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   const {
     tabs,
     tabGroups,
+    projectsById,
     editingTabGroupId,
     tabSlots,
     activeTabId,
@@ -644,6 +686,8 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     returnTabTearOutToDockedReplica,
     setActiveTab,
     splitTabWithTab,
+    splitTabWithNewTab,
+    separateTabFromSplit,
     removeTab,
     commitTabGroupTearOut,
     closeOtherTabs,
@@ -652,6 +696,8 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     closeTabsToRightOfGroup,
     createGroupWithTab,
     createWorktreeFromProjectGroup,
+    createWorktreeFromProjectSection,
+    creatingWorktreeRootPath,
     deleteWorktreeFromProjectGroup,
     duplicateTab,
     moveTabToSidebarSlot,
@@ -672,6 +718,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     updateTabTearOutPreview,
     popoverPreviewTabId,
     setPopoverPreviewTabId,
+    tabSwitcherHighlightedTabId,
   } = useTabs()
   const tabHoverCard = useTabHoverCard()
   // Project groups can be created pinned by explicit project attach actions
@@ -791,6 +838,88 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   })
   const sidebarLayoutDebugFrameBudgetRef = useRef(0)
   const sidebarLayoutDebugSignatureRef = useRef<string | null>(null)
+  const [collapsedSectionIds, setCollapsedSectionIds] = useState<ReadonlySet<SidebarSectionId>>(
+    () => readCollapsedSidebarSectionIds(),
+  )
+  useEffect(() => {
+    writeCollapsedSidebarSectionIds(collapsedSectionIds)
+  }, [collapsedSectionIds])
+  const toggleSidebarSectionCollapsed = useCallback((sectionId: SidebarSectionId) => {
+    setCollapsedSectionIds((previous) => {
+      const next = new Set(previous)
+      if (next.has(sectionId)) {
+        next.delete(sectionId)
+      } else {
+        next.add(sectionId)
+      }
+      return next
+    })
+  }, [])
+  const closeProjectSection = useCallback((section: SidebarGroupSectionModel) => {
+    void (async () => {
+      if (section.groupIds.length > 0) {
+        await Promise.all(section.groupIds.map((groupId) => Promise.resolve(deleteTabGroup(groupId))))
+        return
+      }
+      await Promise.all(section.tabIds.map((tabId) => Promise.resolve(removeTab(tabId))))
+    })()
+  }, [deleteTabGroup, removeTab])
+  const showProjectSectionMenu = useCallback(async (
+    event: ReactMouseEvent<HTMLElement>,
+    section: SidebarGroupSectionModel,
+  ) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const point = getScreenPointFromMouse(event)
+    const result = await window.browserShell.showTabContextMenu({
+      sectionId: section.id,
+      sectionTitle: section.title,
+      sectionCollapsed: section.collapsed,
+      canCreateWorktree: true,
+      canCloseProjectSection: section.groupIds.length > 0 || section.tabIds.length > 0,
+      screenX: point.x,
+      screenY: point.y,
+    })
+    if (result.action === 'create-worktree') {
+      createWorktreeFromProjectSection(section)
+    } else if (result.action === 'toggle-section-collapsed') {
+      toggleSidebarSectionCollapsed(section.id)
+    } else if (result.action === 'close-project-section') {
+      closeProjectSection(section)
+    }
+  }, [
+    closeProjectSection,
+    createWorktreeFromProjectSection,
+    toggleSidebarSectionCollapsed,
+  ])
+  const normalSidebarTabGroupsForSections = useMemo(
+    () => {
+      const groups: typeof sidebarTabGroups[number][] = []
+      for (const group of sidebarTabGroups) {
+        if (
+          (group.pinned && group.id !== normalGroupDragPreviewGroupId) ||
+          group.id === pinnedGroupDragPreviewGroupId
+        ) {
+          continue
+        }
+        groups.push(
+          group.id === normalGroupDragPreviewGroupId
+            ? { ...group, pinned: false }
+            : group,
+        )
+      }
+      return groups
+    },
+    [normalGroupDragPreviewGroupId, pinnedGroupDragPreviewGroupId, sidebarTabGroups],
+  )
+  const normalGroupSectionByGroupId = useMemo(
+    () => buildSidebarGroupSectionMap({
+      collapsedSectionIds,
+      groups: normalSidebarTabGroupsForSections,
+      projectsById,
+    }),
+    [collapsedSectionIds, normalSidebarTabGroupsForSections, projectsById],
+  )
   const [sidebarMotionSuppressed, setSidebarMotionSuppressed] = useState(false)
   const sidebarDragVisualActive =
     draggingTabId !== null ||
@@ -930,6 +1059,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     pinnedGroupDragPreviewGroupId,
     pinningPreviewTabId,
     reorderingTabId,
+    sectionByGroupId: normalGroupSectionByGroupId,
     tabById,
     tabGroups: sidebarTabGroups,
     tabs,
@@ -1006,11 +1136,20 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     ),
     [pinnedGroupBaseTabSlotEntries, statePinnedTabGroups],
   )
+  const pinnedGroupBaseSectionByGroupId = useMemo(
+    () => buildSidebarGroupSectionMap({
+      collapsedSectionIds,
+      groups: statePinnedTabGroups,
+      projectsById,
+    }),
+    [collapsedSectionIds, projectsById, statePinnedTabGroups],
+  )
   const pinnedGroupBaseLayout = useMemo(
     () => buildSidebarLayoutSnapshot({
+      sectionByGroupId: pinnedGroupBaseSectionByGroupId,
       slots: pinnedGroupBaseSidebarSlots,
     }),
-    [pinnedGroupBaseSidebarSlots],
+    [pinnedGroupBaseSectionByGroupId, pinnedGroupBaseSidebarSlots],
   )
   const previewPinnedTabGroups = useMemo(() => {
     if (!pinnedGroupDragPreviewGroupId) return pinnedTabGroups
@@ -1033,6 +1172,14 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   const visualPinnedTabGroups = useMemo(
     () => projectSidebarTabGroupsForPreview(reorderedPreviewPinnedTabGroups, renderPendingGroupDrop),
     [reorderedPreviewPinnedTabGroups, renderPendingGroupDrop],
+  )
+  const pinnedGroupSectionByGroupId = useMemo(
+    () => buildSidebarGroupSectionMap({
+      collapsedSectionIds,
+      groups: visualPinnedTabGroups,
+      projectsById,
+    }),
+    [collapsedSectionIds, projectsById, visualPinnedTabGroups],
   )
   const pinnedGroupTabIds = useMemo(
     () => new Set(visualPinnedTabGroups.flatMap((group) => group.tabIds)),
@@ -1075,16 +1222,20 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     [pendingPinnedGroupTabId, pinnedGroupTabIds, pinnedGroupTabOrderById, tabSlotEntries],
   )
   const pinnedGroupSidebarSlots = useMemo(
-    () => buildSidebarSlotsWithPlaceholder(
-      pinnedGroupTabSlotEntries,
-      visualPinnedTabGroups,
-      (entry) => entry.tab.tabId,
-      (entry) => entry.leaves.map((leaf) => leaf.tabId),
-      pinnedSourceGroupPlaceholder,
-      renderPendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
-    ),
+    () => {
+      const slots = buildSidebarSlotsWithPlaceholder(
+        pinnedGroupTabSlotEntries,
+        visualPinnedTabGroups,
+        (entry) => entry.tab.tabId,
+        (entry) => entry.leaves.map((leaf) => leaf.tabId),
+        pinnedSourceGroupPlaceholder,
+        renderPendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
+      )
+      return coalesceRepeatedSidebarSectionSlots(slots, pinnedGroupSectionByGroupId)
+    },
     [
       pinnedGroupTabSlotEntries,
+      pinnedGroupSectionByGroupId,
       pinnedSourceGroupPlaceholder,
       renderPendingGroupDrop?.sourceGroupPlaceholderSide,
       visualPinnedTabGroups,
@@ -1093,11 +1244,14 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   const pinnedGroupLayout = useMemo(
     () => buildSidebarLayoutSnapshot({
       pendingGroupDrop: renderPendingGroupDrop,
+      sectionByGroupId: pinnedGroupSectionByGroupId,
       slots: pinnedGroupSidebarSlots,
     }),
-    [pinnedGroupSidebarSlots, renderPendingGroupDrop],
+    [pinnedGroupSectionByGroupId, pinnedGroupSidebarSlots, renderPendingGroupDrop],
   )
   const pinnedGroupRows = pinnedGroupLayout.rows
+  const renderedPinnedGroupRows = pinnedGroupRows
+  const renderedPinnedGroupLayout = pinnedGroupLayout
   const pinnedGroupMotionContext = useMemo(() => {
     const pendingTargetGroupId =
       renderPendingGroupDrop?.previewState?.kind === 'insideGroup'
@@ -1237,7 +1391,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     scheduleSidebarScrollAffordanceUpdate()
   }, [
     collapsed,
-    pinnedGroupLayout.totalHeight,
+    renderedPinnedGroupLayout.totalHeight,
     renderRows.length,
     scheduleSidebarScrollAffordanceUpdate,
     sidebarLayout.totalHeight,
@@ -1729,7 +1883,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     previewMode: string
     totalHeight: number
   } | null>(null)
-  const pinnedGroupsDividerSignature = pinnedGroupRows
+  const pinnedGroupsDividerSignature = renderedPinnedGroupRows
     .map((row) => `${row.motionKey}:${row.layout.top}:${row.layout.height}`)
     .join('|')
   const pinnedGroupsPreviewMode =
@@ -1749,10 +1903,16 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   const shouldRenderPinnedGroupsSection =
     pinnedGroupRows.length > 0 ||
     keepPinnedGroupsSectionMountedForGroupDrag
-  const pinnedGroupsSectionHeight =
-    pinnedGroupRows.length > 0
-      ? pinnedGroupLayout.totalHeight
+  const pinnedGroupsRowsHeight =
+    renderedPinnedGroupRows.length > 0
+      ? renderedPinnedGroupLayout.totalHeight
       : 0
+  const pinnedGroupsSectionHeight = pinnedGroupsRowsHeight
+  const pinnedGroupBaseRowsHeight =
+    pinnedGroupBaseLayout.rows.length > 0
+      ? pinnedGroupBaseLayout.totalHeight
+      : 0
+  const pinnedGroupBaseSectionHeight = pinnedGroupBaseRowsHeight
   // Both preview directions take real space immediately: the section reserves
   // the projected target band in normal layout flow, while FLIP/WAAPI animates
   // the displaced rows visually. Animating the flow height itself leaves one
@@ -1768,8 +1928,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   })
   pinnedGroupSectionBoundaryModelStateRef.current = {
     baseBoundaryTop: resolveSidebarPinnedGroupBoundaryTop({
-      pinnedGroupHeight:
-        pinnedGroupBaseLayout.rows.length > 0 ? pinnedGroupBaseLayout.totalHeight : 0,
+      pinnedGroupHeight: pinnedGroupBaseSectionHeight,
       pinnedGroupRowsLength: pinnedGroupBaseLayout.rows.length,
     }),
     currentBoundaryTop: resolveSidebarPinnedGroupBoundaryTop({
@@ -1798,9 +1957,9 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   })
   pinnedGroupsSectionRefDebugStateRef.current = {
     pinnedGroupDragPreviewGroupId,
-    pinnedGroupLayoutTotalHeight: pinnedGroupLayout.totalHeight,
+    pinnedGroupLayoutTotalHeight: renderedPinnedGroupLayout.totalHeight,
     pinnedGroupReorderPreview,
-    pinnedGroupRows,
+    pinnedGroupRows: renderedPinnedGroupRows,
     pinnedGroupsSectionVisualHeight: pinnedGroupsSectionHeight,
     pinnedGroupsPreviewMode,
   }
@@ -1873,8 +2032,8 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         groupHeader: sidebarDebugElementSnapshot(groupHeaderElement),
         groupId: previewGroupId,
         phase,
-        pinnedGroupRowsLength: pinnedGroupRows.length,
-        pinnedGroupTotalHeight: pinnedGroupLayout.totalHeight,
+        pinnedGroupRowsLength: renderedPinnedGroupRows.length,
+        pinnedGroupTotalHeight: renderedPinnedGroupLayout.totalHeight,
         pinnedGroupsSection: sidebarDebugElementSnapshot(pinnedGroupsSectionRef.current),
         pinnedSection: sidebarDebugElementSnapshot(pinnedSectionElementRef.current),
         previewKind,
@@ -1896,8 +2055,8 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   }, [
     normalGroupDragPreviewGroupId,
     pinnedGroupDragPreviewGroupId,
-    pinnedGroupLayout.totalHeight,
-    pinnedGroupRows.length,
+    renderedPinnedGroupLayout.totalHeight,
+    renderedPinnedGroupRows.length,
     sidebarRowElementRefs,
   ])
 
@@ -1917,7 +2076,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     )
     const pinnedGroupsBoundaryLogicalTop =
       pinnedGroupRows.length > 0
-        ? SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX + pinnedGroupLayout.totalHeight
+        ? SIDEBAR_PINNED_GROUP_SECTION_MARGIN_TOP_PX + pinnedGroupsSectionHeight
         : 0
 
     const logPinnedGroupsDividerGeometry = (phase: 'layout' | 'raf' | 'second-raf') => {
@@ -1941,7 +2100,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         pendingDropTargetsPinnedGroup,
         phase,
         pinnedGroupDragPreviewGroupId,
-        pinnedGroupLayoutTotalHeight: pinnedGroupLayout.totalHeight,
+        pinnedGroupLayoutTotalHeight: renderedPinnedGroupLayout.totalHeight,
         pinnedGroupReorderPreview,
         pinnedGroupsSectionVisualHeight: pinnedGroupsSectionHeight,
         pinnedGroupsBoundaryLogicalClientY,
@@ -1949,7 +2108,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         pinnedGroupsBoundary: sidebarDebugElementSnapshot(pinnedGroupsBoundary),
         pinnedGroupsBoundaryLineStyle: sidebarDebugComputedStyleSnapshot(pinnedGroupsBoundary, '::before'),
         pinnedGroupsPreviewMode,
-        pinnedGroupsRows: summarizeSidebarDebugRows(pinnedGroupRows),
+        pinnedGroupsRows: summarizeSidebarDebugRows(renderedPinnedGroupRows),
         pinnedGroupsSection: sidebarDebugElementSnapshot(pinnedGroupsSection),
         pinnedGroupsSectionComputedStyle: sidebarDebugComputedStyleSnapshot(pinnedGroupsSection),
         previousDividerBottom: previousBottom,
@@ -1967,7 +2126,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         : {
             bottom: layoutBottom,
             previewMode: pinnedGroupsPreviewMode,
-            totalHeight: pinnedGroupLayout.totalHeight,
+            totalHeight: pinnedGroupsSectionHeight,
           }
 
     let secondRafId: number | null = null
@@ -1984,9 +2143,10 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   }, [
     normalGroupDragPreviewGroupId,
     pinnedGroupDragPreviewGroupId,
-    pinnedGroupLayout.totalHeight,
+    pinnedGroupRows.length,
+    renderedPinnedGroupLayout.totalHeight,
     pinnedGroupReorderPreview,
-    pinnedGroupRows,
+    renderedPinnedGroupRows,
     pinnedGroupsDividerSignature,
     pinnedGroupsSectionHeight,
     pinnedGroupsPreviewMode,
@@ -2009,7 +2169,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         eventType: event.type,
         normalGroupDragPreviewGroupId,
         pinnedGroupDragPreviewGroupId,
-        pinnedGroupLayoutTotalHeight: pinnedGroupLayout.totalHeight,
+        pinnedGroupLayoutTotalHeight: renderedPinnedGroupLayout.totalHeight,
         pinnedGroupReorderPreview,
         pinnedGroupsBoundary: sidebarDebugElementSnapshot(boundary),
         pinnedGroupsBoundaryLineStyle: sidebarDebugComputedStyleSnapshot(boundary, '::before'),
@@ -2032,7 +2192,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   }, [
     normalGroupDragPreviewGroupId,
     pinnedGroupDragPreviewGroupId,
-    pinnedGroupLayout.totalHeight,
+    renderedPinnedGroupLayout.totalHeight,
     pinnedGroupReorderPreview,
     pinnedGroupsDividerSignature,
     pinnedGroupsPreviewMode,
@@ -2042,7 +2202,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     const shouldLogPinnedRows =
       sidebarDragVisualActive ||
       pinnedGroupsPreviewMode !== 'none' ||
-      pinnedGroupRows.length > 0
+      renderedPinnedGroupRows.length > 0
     if (!shouldLogPinnedRows) return
 
     const logPinnedRowsDom = (phase: 'layout' | 'raf' | 'second-raf') => {
@@ -2058,7 +2218,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       const overlayRows = overlay
         ? Array.from(overlay.querySelectorAll<HTMLElement>('.tabs-sidebar__group-row'))
         : []
-      const rowRefSnapshots = pinnedGroupRows
+      const rowRefSnapshots = renderedPinnedGroupRows
         .map((row) => {
           const element = sidebarRowElementRefs.current.get(row.renderKey)
           return element
@@ -2077,10 +2237,10 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         normalGroupDragPreviewGroupId,
         phase,
         pinnedGroupDragPreviewGroupId,
-        pinnedGroupLayoutTotalHeight: pinnedGroupLayout.totalHeight,
+        pinnedGroupLayoutTotalHeight: renderedPinnedGroupLayout.totalHeight,
         pinnedGroupReorderPreview,
         pinnedGroupsPreviewMode,
-        pinnedGroupsRows: summarizeSidebarDebugRows(pinnedGroupRows),
+        pinnedGroupsRows: summarizeSidebarDebugRows(renderedPinnedGroupRows),
         rowRefSnapshots,
         rows: directRows.map(sidebarDebugRowDomSnapshot),
         section: sidebarDebugElementSnapshot(section),
@@ -2108,9 +2268,9 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     draggingGroupVisual,
     normalGroupDragPreviewGroupId,
     pinnedGroupDragPreviewGroupId,
-    pinnedGroupLayout.totalHeight,
+    renderedPinnedGroupLayout.totalHeight,
     pinnedGroupReorderPreview,
-    pinnedGroupRows,
+    renderedPinnedGroupRows,
     pinnedGroupsDividerSignature,
     pinnedGroupsPreviewMode,
     sidebarDragVisualActive,
@@ -2187,7 +2347,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         eventType: event.type,
         normalGroupDragPreviewGroupId,
         pinnedGroupDragPreviewGroupId,
-        pinnedGroupLayoutTotalHeight: pinnedGroupLayout.totalHeight,
+        pinnedGroupLayoutTotalHeight: renderedPinnedGroupLayout.totalHeight,
         pinnedGroupReorderPreview,
         pinnedGroupsPreviewMode,
         propertyName: event instanceof TransitionEvent ? event.propertyName : null,
@@ -2214,7 +2374,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
   }, [
     normalGroupDragPreviewGroupId,
     pinnedGroupDragPreviewGroupId,
-    pinnedGroupLayout.totalHeight,
+    renderedPinnedGroupLayout.totalHeight,
     pinnedGroupReorderPreview,
     pinnedGroupsPreviewMode,
     sidebarDragVisualActive,
@@ -2306,7 +2466,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       let orderIndex = 0
       for (let rowIndex = 0; rowIndex < rows.length; rowIndex++) {
         const row = rows[rowIndex]
-        if (row.kind === 'group-spacer' || row.kind === 'group-empty') continue
+        if (row.kind === 'group-spacer' || row.kind === 'group-empty' || row.kind === 'section-header') continue
         if (row.kind === 'group-header') {
           if (targetOrderIndex <= orderIndex) return rowIndex
           if (row.group.collapsed) {
@@ -2522,17 +2682,23 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     removeTab,
     renameTab: beginEditingTabTitle,
     renameTabGroup,
+    reorderTabBlock,
     reload,
     restoreLastRecentlyClosedEntry,
+    separateTabFromSplit,
     setActiveTab,
     setEditingTabGroupId,
     setTabGroupPinned,
     setTabMuted,
     setTabPinned,
     setHoveredGroupId,
+    splitTabWithNewTab,
+    splitTabWithTab,
     stopTabMediaCapture,
+    tabs,
     tabById,
     tabHoverCard,
+    tabSlots,
     toggleTabGroupCollapsed,
     ungroupTab,
     ungroupTabGroup,
@@ -2637,7 +2803,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     const rowRefKeys = [...sidebarRowElementRefs.current.keys()]
       .filter((key) => key !== SIDEBAR_FOOTER_RUNTIME_ROW_KEY)
       .sort()
-    const expectedRowKeys = [...renderRows, ...pinnedGroupRows].map((row) => row.renderKey)
+    const expectedRowKeys = [...renderRows, ...renderedPinnedGroupRows].map((row) => row.renderKey)
     const missingRowRefs = expectedRowKeys
       .filter((rowKey) => !sidebarRowElementRefs.current.has(rowKey))
       .slice(0, 40)
@@ -2684,7 +2850,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       pinnedGroupPendingDropActive,
       pinnedGroupReorderPreview,
       pinnedGroups: summarizeSidebarDebugGroups(visualPinnedTabGroups),
-      pinnedRows: summarizeSidebarDebugRows(pinnedGroupRows),
+      pinnedRows: summarizeSidebarDebugRows(renderedPinnedGroupRows),
       pinnedRuntimeTransformCount: pinnedRuntimeTransformKeys.length,
       pinnedRuntimeTransformKeys: pinnedRuntimeTransformKeys.slice(0, 40),
       renderPendingGroupDrop,
@@ -2713,7 +2879,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     pinnedGroupDragPreviewGroupId,
     pinnedGroupReorderPreview,
     pinnedGroupPendingDropActive,
-    pinnedGroupRows,
+    renderedPinnedGroupRows,
     pinnedGroupSidebarMotionEnabled,
     renderPendingGroupDrop,
     renderRows,
@@ -2740,7 +2906,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     containerRef: pinnedGroupsSectionRef,
     context: effectivePinnedGroupMotionContext,
     enabled: pinnedGroupSidebarMotionEnabled,
-    layout: pinnedGroupLayout,
+    layout: renderedPinnedGroupLayout,
     rowElementsRef: sidebarRowElementRefs,
   })
   useSidebarRowTransformProjection({
@@ -2779,6 +2945,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     popoverPreviewTabId,
     reorderingTabId,
     rowActions,
+    tabSwitcherHighlightedTabId,
     setSidebarItemElementRef,
     setSidebarRowElementRef,
     setSidebarSlotElementRef,
@@ -2838,14 +3005,14 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     groupDragPreviewActive: groupDragPreviewFloating,
     normalRowsLength: renderRows.length,
     pendingDropTargetsPinnedGroup,
-    pinnedGroupHeight: pinnedGroupsSectionHeight,
+    pinnedGroupHeight: pinnedGroupsRowsHeight,
     pinnedGroupRowsLength: pinnedGroupRows.length,
     pinnedGroupSectionMounted: shouldRenderPinnedGroupsSection,
   }), [
     groupDragPreviewFloating,
     pendingDropTargetsPinnedGroup,
     pinnedGroupRows.length,
-    pinnedGroupsSectionHeight,
+    pinnedGroupsRowsHeight,
     renderRows.length,
     shouldRenderPinnedGroupsSection,
   ])
@@ -2911,6 +3078,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         refs={pinnedSectionRefs}
         reorderingTabId={reorderingTabId}
         sectionRef={setPinnedSectionElementWithRuntime}
+        tabSwitcherHighlightedTabId={tabSwitcherHighlightedTabId}
         tabById={tabById}
         tornOutTabId={tornOutTabId}
       />
@@ -2924,9 +3092,12 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         {shouldRenderPinnedGroupsSection ? (
           <ul
             ref={setPinnedGroupsSectionRefs}
+            aria-label={sidebarSections.pinnedTabGroups.title ?? undefined}
             className="tabs-sidebar__pinned-groups-section"
+            data-collapsed={sidebarSections.pinnedTabGroups.collapsed ? 'true' : 'false'}
             data-empty={sidebarSections.pinnedTabGroups.empty ? 'true' : 'false'}
             data-section-id={sidebarSections.pinnedTabGroups.id}
+            data-title-visible={sidebarSections.pinnedTabGroups.titleVisible ? 'true' : 'false'}
             style={pinnedGroupsSectionStyle}
           >
             <TabsSidebarRows
@@ -2934,8 +3105,12 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
               dragHandlers={pinnedGroupRowDragHandlers}
               hoverInsertionState={null}
               hoverPhantomSlotHeight={hoverPhantomSlotHeight}
+              creatingWorktreeRootPath={creatingWorktreeRootPath}
+              onCreateWorktreeInSection={createWorktreeFromProjectSection}
+              onShowSectionMenu={showProjectSectionMenu}
+              onToggleSectionCollapsed={toggleSidebarSectionCollapsed}
               refs={sidebarRowRefs}
-              renderRows={pinnedGroupRows}
+              renderRows={renderedPinnedGroupRows}
               state={sidebarRowState}
             />
           </ul>
@@ -2952,6 +3127,10 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
             dragHandlers={sidebarRowDragHandlers}
             hoverInsertionState={hoverInsertionState}
             hoverPhantomSlotHeight={hoverPhantomSlotHeight}
+            creatingWorktreeRootPath={creatingWorktreeRootPath}
+            onCreateWorktreeInSection={createWorktreeFromProjectSection}
+            onShowSectionMenu={showProjectSectionMenu}
+            onToggleSectionCollapsed={toggleSidebarSectionCollapsed}
             refs={sidebarRowRefs}
             renderRows={renderRows}
             state={sidebarRowState}

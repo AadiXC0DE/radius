@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 
 import type { ChatMessage } from '@inspector/contracts'
 import type { AgentRunEntry } from '@inspector/chat-core'
+import { CODEX_BRIDGE_PROVIDER_ID } from '../../src/shared/codex/codex-bridge-runtime.ts'
+import { CURSOR_AGENT_PROVIDER_ID } from '../../src/shared/cursor/cursor-agent-runtime.ts'
 
 import {
   buildAttachmentNote,
@@ -18,6 +20,7 @@ import {
   getLastUserText,
   getPropagatedProviderErrorMessage,
   shouldOfferCompletedPlanReply,
+  type UserMessageEntry,
 } from '../../src/renderer/features/chat/components/chat-surface.helpers.ts'
 
 test('buildUserMessageEntries skips non-user messages and keeps text from text parts', () => {
@@ -456,17 +459,34 @@ test('buildModelChangeEvents marks top-level user messages that switch models', 
   ])
 })
 
-test('buildProviderConnectionStatus reports nulls for missing statuses and bool for known ones', () => {
+test('buildProviderConnectionStatus keeps Pi provider auth and Codex harness setup independent', () => {
   assert.deepEqual(buildProviderConnectionStatus(null), {
     pi: true,
+    [CODEX_BRIDGE_PROVIDER_ID]: true,
+    [CURSOR_AGENT_PROVIDER_ID]: true,
   })
 
   assert.deepEqual(
     buildProviderConnectionStatus({
       pi: { connected: false },
+      [CODEX_BRIDGE_PROVIDER_ID]: { connected: true },
     } as never),
     {
+      [CURSOR_AGENT_PROVIDER_ID]: true,
       pi: false,
+      [CODEX_BRIDGE_PROVIDER_ID]: true,
+    },
+  )
+
+  assert.deepEqual(
+    buildProviderConnectionStatus({
+      pi: { connected: true },
+      [CODEX_BRIDGE_PROVIDER_ID]: { connected: false },
+    } as never),
+    {
+      [CURSOR_AGENT_PROVIDER_ID]: true,
+      pi: true,
+      [CODEX_BRIDGE_PROVIDER_ID]: false,
     },
   )
 })
@@ -783,7 +803,7 @@ test('filterReplacedAgentRuns keeps the resting failed run when not streaming', 
 })
 
 test('findErrorRetryUserMessageEntry retries the root message for a steered failed turn', () => {
-  const entries = [
+  const entries: UserMessageEntry[] = [
     { key: 'u1', messageIndex: 0, turnIndex: 0, text: 'first', contentAsHTML: false, imageAttachments: [] },
     { key: 'u2', messageIndex: 1, turnIndex: 1, text: 'start failed turn', contentAsHTML: false, imageAttachments: [] },
     { key: 's1', messageIndex: 2, turnIndex: 1, text: 'mid-turn steer', contentAsHTML: false, delivery: 'steer', imageAttachments: [] },

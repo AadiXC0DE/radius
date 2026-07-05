@@ -5,7 +5,7 @@ import test from 'node:test'
 
 const chatUiRoot = join(import.meta.dirname, '../../../packages/chat-ui/src')
 
-test('active thinking rows render inline without Thought dropdowns', async () => {
+test('active thinking rows render inline as a generic shimmer without Thought dropdowns', async () => {
   const source = await readFile(join(chatUiRoot, 'agent-items/SharedThinkingView.tsx'), 'utf8')
 
   assert.match(
@@ -15,9 +15,10 @@ test('active thinking rows render inline without Thought dropdowns', async () =>
   )
   assert.match(
     source,
-    /data-streaming-style-part="thinking-markdown-wrapper"/,
-    'thinking text should stay visible without a nested disclosure',
+    /data-streaming-style-part="thinking-shimmer"/,
+    'reasoning should render as a generic active shimmer without exposing hidden text',
   )
+  assert.doesNotMatch(source, /data-streaming-style-part="thinking-markdown-wrapper"/)
   assert.doesNotMatch(source, /data-streaming-style-part="thinking-details"/)
   assert.doesNotMatch(source, /<details/)
   assert.doesNotMatch(source, /<summary/)

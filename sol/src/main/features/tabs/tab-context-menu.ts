@@ -99,11 +99,59 @@ export function registerTabContextMenuHandlers(): void {
           resolveAction(action)
         }
 
-        if (request.tabId !== undefined) {
+        if (request.sectionId) {
+          items.push({
+            label: 'New Worktree',
+            enabled: request.canCreateWorktree !== false,
+            click: () => resolveAction('create-worktree'),
+          })
+          items.push({
+            label: request.sectionCollapsed ? 'Expand Section' : 'Collapse Section',
+            click: () => resolveAction('toggle-section-collapsed'),
+          })
+          pushSeparatorIfNeeded(items)
+          items.push({
+            label: 'Close Project',
+            enabled: request.canCloseProjectSection !== false,
+            click: () => resolveAction('close-project-section'),
+          })
+        } else if (request.tabId !== undefined) {
+          items.push({
+            label: 'New Tab',
+            click: () => resolveAction('new-tab'),
+          })
           items.push({
             label: 'New Tab to the Right',
             click: () => resolveAction('new-tab-to-right'),
           })
+          pushSeparatorIfNeeded(items)
+          // Split tab moving is not user-facing yet.
+          // items.push({
+          //   label: 'Move Left',
+          //   enabled: request.canMoveTabLeft === true,
+          //   click: () => resolveAction('move-tab-left'),
+          // })
+          // items.push({
+          //   label: 'Move Right',
+          //   enabled: request.canMoveTabRight === true,
+          //   click: () => resolveAction('move-tab-right'),
+          // })
+          pushSeparatorIfNeeded(items)
+          items.push({
+            label: 'Add Right Split',
+            click: () => resolveAction('add-right-split'),
+          })
+          items.push({
+            label: 'Add Left Split',
+            click: () => resolveAction('add-left-split'),
+          })
+          if (request.canSeparateTabFromSplit === true) {
+            pushSeparatorIfNeeded(items)
+            items.push({
+              label: 'Separate Tab from Split',
+              click: () => resolveAction('separate-tab-from-split'),
+            })
+          }
           pushSeparatorIfNeeded(items)
           items.push({
             label: 'Reload Tab',
@@ -142,17 +190,6 @@ export function registerTabContextMenuHandlers(): void {
             label: request.tabPinned ? 'Unpin Tab' : 'Pin Tab',
             enabled: request.canPinTab !== false,
             click: () => resolveAction(request.tabPinned ? 'unpin-tab' : 'pin-tab'),
-          })
-          pushSeparatorIfNeeded(items)
-          items.push({
-            label: 'Move Tab Left',
-            enabled: request.canMoveTabLeft === true,
-            click: () => resolveAction('move-tab-left'),
-          })
-          items.push({
-            label: 'Move Tab Right',
-            enabled: request.canMoveTabRight === true,
-            click: () => resolveAction('move-tab-right'),
           })
           pushSeparatorIfNeeded(items)
           items.push({

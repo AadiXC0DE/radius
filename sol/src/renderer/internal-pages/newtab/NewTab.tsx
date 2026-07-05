@@ -8,6 +8,7 @@ import {
   Hand,
   Plus,
   ShieldCheck,
+  ShieldOff,
   ShieldQuestion,
   X,
   Zap,
@@ -15,6 +16,7 @@ import {
 import { ImagePreviewCard, PageReferenceCard } from '@inspector/chat-ui/components'
 import { createChatInputExtensions, PlanModeToggle, TipTapEditor } from '@inspector/chat-ui/composer'
 import type { ChatAttachment } from '@inspector/contracts'
+import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
 
 import {
   CHAT_PAGE,
@@ -60,6 +62,7 @@ import {
   workspaceMetadataWithFallback,
 } from '@renderer/features/workspaces/lib/workspace-metadata'
 import { applyInternalPageTheme } from '@renderer/lib/internal-pages/theme'
+import { dragEventContainsFiles, isDragEventInsideCurrentTarget } from '@renderer/shared/lib/drag-event-files'
 import { useContentViewPage } from '@renderer/lib/internal-pages/use-content-view-page'
 import { NewtabMenuAnchor } from './components/newtab-menu-anchor'
 import { NewtabModelMenu } from './components/newtab-model-menu'
@@ -68,26 +71,25 @@ import { ProjectGitBranchMenuPortal } from './components/project-git-branch-menu
 import { SolLogoMark } from './components/SolLogoMark'
 import { logNewtabSplitDebug, summarizeDebugElement } from './debug-log'
 import {
-  DEFAULT_INTELLIGENCE_OPTION,
-  DEFAULT_SPEED_OPTION,
-  NEWTAB_RUNTIME_PROVIDER,
   PERMISSION_OPTIONS,
   chatModeForLabel,
   clampIntelligenceForModelId,
   clampSpeedForModelId,
   compactModelLabel,
-  defaultModelOptionForInferenceProvider,
-  fastModelOptionsForInferenceProvider,
+  defaultNewtabModelOption,
+  fastNewtabModelOptions,
   intelligenceLabelForId,
   intelligenceOptionsForModelId,
-  isPlanModeAvailableForAgent,
-  modelIdForInferenceProvider,
-  modelOptionForRuntimeModelId,
-  modelOptionsForInferenceProvider,
-  otherModelOptionsForInferenceProvider,
+  isPlanModeAvailableForRuntimeModel,
+  newtabModelOptionForRuntimeModelId,
+  newtabModelOptions,
+  newtabProviderForSelection,
+  newtabRuntimeModelId,
+  otherNewtabModelOptions,
+  declaredPermissionLabelForProvider,
   permissionModeForLabel,
-  primaryModelOptionsForInferenceProvider,
-  providerForAgent,
+  primaryNewtabModelOptions,
+  providerForRuntimeModelId,
   shouldShowIntelligenceForModelId,
   speedOptionsForModelId,
   type IntelligenceOption,
@@ -132,15 +134,17 @@ type NewtabSnapshotHandlers = {
 }
 
 function readNewtabModelCatalog(
-  provider: NewtabGlobalSnapshot['defaultInferenceProvider'],
+  provider: BrowserShellRuntimeProvider,
   _overridesIdentity: NewtabGlobalSnapshot['piRuntimeModelOverrides'],
+  _agentHarnessRuntimeCatalogIdentity: NewtabGlobalSnapshot['agentHarnessRuntimeCatalogs'],
+  _agentHarnessCatalogIdentity: NewtabGlobalSnapshot['agentHarnessModelCatalogs'],
 ) {
   return {
-    defaultModelOption: defaultModelOptionForInferenceProvider(provider),
-    modelOptions: modelOptionsForInferenceProvider(provider),
-    primaryModelOptions: primaryModelOptionsForInferenceProvider(provider),
-    otherModelOptions: otherModelOptionsForInferenceProvider(provider),
-    fastModelOptions: fastModelOptionsForInferenceProvider(provider),
+    defaultModelOption: defaultNewtabModelOption(provider),
+    modelOptions: newtabModelOptions(provider),
+    primaryModelOptions: primaryNewtabModelOptions(provider),
+    otherModelOptions: otherNewtabModelOptions(provider),
+    fastModelOptions: fastNewtabModelOptions(provider),
   }
 }
 
@@ -246,23 +250,6 @@ function revokeAttachedFilePreview(attachment: NewtabAttachedFile): void {
   }
 }
 
-function dragEventContainsFiles(dataTransfer: DataTransfer | null): boolean {
-  if (!dataTransfer) return false
-  if (Array.from(dataTransfer.types).includes('Files')) return true
-  if (Array.from(dataTransfer.items).some((item) => item.kind === 'file')) return true
-  return dataTransfer.files.length > 0
-}
-
-function isDragEventInsideCurrentTarget(event: React.DragEvent<HTMLElement>): boolean {
-  const rect = event.currentTarget.getBoundingClientRect()
-  return (
-    event.clientX >= rect.left
-    && event.clientX <= rect.right
-    && event.clientY >= rect.top
-    && event.clientY <= rect.bottom
-  )
-}
-
 function renderPermissionOptionIcon(option: PermissionOption): React.ReactNode {
   switch (option) {
     case 'Default permissions':
@@ -271,6 +258,8 @@ function renderPermissionOptionIcon(option: PermissionOption): React.ReactNode {
       return <ShieldQuestion size={14} strokeWidth={1.8} />
     case 'Auto approve':
       return <ShieldCheck size={14} strokeWidth={1.8} />
+    case 'Bypass permissions':
+      return <ShieldOff size={14} strokeWidth={1.8} />
   }
 }
 
@@ -340,15 +329,20 @@ export default function NewTab() {
   snapshotHandlersRef.current = { applyGlobalSnapshot, applyTabSnapshot }
   const projectAttachment = tab.projectAttachment
   const recentProjects = global.recentProjects
-  const agent = global.defaultChatAgent
-  const defaultInferenceProvider = global.defaultInferenceProvider
+  const defaultRuntimeSelection = global.defaultRuntimeSelection
   const [query, setQuery] = React.useState('')
   const [attachedFiles, setAttachedFiles] = React.useState<NewtabAttachedFile[]>([])
-  const [permissionLabel, setPermissionLabel] = React.useState<PermissionOption>(PERMISSION_OPTIONS[0])
+  // User permission picks, keyed by provider. An untouched provider follows
+  // its declared `[agents.<provider>] permissions` setting (~/.sol/settings.toml),
+  // so switching to another provider's model re-seeds the permission control.
+  const [permissionPickByProvider, setPermissionPickByProvider] =
+    React.useState<Record<string, PermissionOption>>({})
+  // Selection state starts null and defers to the host-resolved
+  // `defaultRuntimeSelection` seed (last-used model) until the user picks.
   const [selectedRuntimeModelId, setSelectedRuntimeModelId] = React.useState<string | null>(null)
   const [intelligenceLevel, setIntelligenceLevel] =
-    React.useState<IntelligenceOption>(DEFAULT_INTELLIGENCE_OPTION)
-  const [speed, setSpeed] = React.useState<SpeedOption>(DEFAULT_SPEED_OPTION)
+    React.useState<IntelligenceOption | null>(null)
+  const [speed, setSpeed] = React.useState<SpeedOption | null>(null)
   const [modeLabel, setModeLabel] = React.useState<ModeOption>('Agent')
   const [isFileDragOver, setIsFileDragOver] = React.useState(false)
   const [isTerminalOpen, setIsTerminalOpen] = React.useState(false)
@@ -357,15 +351,27 @@ export default function NewTab() {
     React.useState<DefaultBrowserPromptState>('visible')
   const [fallbackTerminalId] = React.useState(() => `newtab-terminal-${crypto.randomUUID()}`)
   const attachedFilesRef = React.useRef<NewtabAttachedFile[]>([])
-  const isPlanModeAvailable = isPlanModeAvailableForAgent(agent)
-  // Plan mode falls back to Agent when the active agent can't plan. Derived
-  // during render rather than corrected via effect, so there is no stale frame.
-  const effectiveModeLabel: ModeOption = isPlanModeAvailable ? modeLabel : 'Agent'
   // Memoize the provider's model lists so they keep stable identities across
   // renders (the model menu props and the derived effectiveModelLabel depend on
   // them). The runtime catalog is mutated in place when settings override a
   // provider's models; global.piRuntimeModelOverrides changes identity on each
   // host snapshot, which is exactly when that catalog can change.
+  // The provider whose catalog the newtab lists/validates against: the user's
+  // pick when it maps to a registered catalog, else the host-declared seed's
+  // provider (~/.sol/settings.toml), else the bundled default. Resolving this
+  // from the model id is what lets a declared non-Claude default (codex-bridge,
+  // cursor) actually drive the newtab surface instead of falling back to Claude.
+  const newtabProvider = React.useMemo(
+    () => newtabProviderForSelection(selectedRuntimeModelId, defaultRuntimeSelection.model),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalog identities bust the module-level catalog read inside enabledProviderForModel
+    [
+      defaultRuntimeSelection.model,
+      global.agentHarnessRuntimeCatalogs,
+      global.agentHarnessModelCatalogs,
+      global.piRuntimeModelOverrides,
+      selectedRuntimeModelId,
+    ],
+  )
   const {
     defaultModelOption,
     modelOptions,
@@ -373,21 +379,44 @@ export default function NewTab() {
     otherModelOptions,
     fastModelOptions,
   } = React.useMemo(
-    () => readNewtabModelCatalog(defaultInferenceProvider, global.piRuntimeModelOverrides),
-    [defaultInferenceProvider, global.piRuntimeModelOverrides],
+    () => readNewtabModelCatalog(
+      newtabProvider,
+      global.piRuntimeModelOverrides,
+      global.agentHarnessRuntimeCatalogs,
+      global.agentHarnessModelCatalogs,
+    ),
+    [
+      newtabProvider,
+      global.agentHarnessRuntimeCatalogs,
+      global.agentHarnessModelCatalogs,
+      global.piRuntimeModelOverrides,
+    ],
   )
-  // Store the canonical runtime model id, not the display label. When Settings
-  // changes the default inference provider, a stale id from the previous
-  // provider derives to the new provider's default immediately during render.
+  // Store the canonical runtime model id, not the display label. The catalog
+  // identities are deps so a settings-driven catalog update (which mutates the
+  // module-level catalog just before the snapshot lands) re-validates the pick
+  // instead of reading a stale membership result.
   const runtimeModelId = React.useMemo(
-    () => modelIdForInferenceProvider(defaultInferenceProvider, selectedRuntimeModelId),
-    [defaultInferenceProvider, selectedRuntimeModelId],
+    () => newtabRuntimeModelId(newtabProvider, selectedRuntimeModelId, defaultRuntimeSelection.model),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalog identities bust the module-level catalog read
+    [
+      newtabProvider,
+      defaultRuntimeSelection.model,
+      global.agentHarnessRuntimeCatalogs,
+      global.agentHarnessModelCatalogs,
+      global.piRuntimeModelOverrides,
+      selectedRuntimeModelId,
+    ],
   )
+  const isPlanModeAvailable = isPlanModeAvailableForRuntimeModel(runtimeModelId)
+  // Plan mode falls back to Agent when the active model can't plan. Derived
+  // during render rather than corrected via effect, so there is no stale frame.
+  const effectiveModeLabel: ModeOption = isPlanModeAvailable ? modeLabel : 'Agent'
   const effectiveModelOption = React.useMemo(
-    () => modelOptionForRuntimeModelId(defaultInferenceProvider, runtimeModelId)
+    () => newtabModelOptionForRuntimeModelId(newtabProvider, runtimeModelId)
       ?? defaultModelOption
       ?? modelOptions[0],
-    [defaultInferenceProvider, defaultModelOption, modelOptions, runtimeModelId],
+    [defaultModelOption, modelOptions, newtabProvider, runtimeModelId],
   )
   const effectiveModelLabel = effectiveModelOption.label
   const intelligenceOptions = React.useMemo(
@@ -404,8 +433,14 @@ export default function NewTab() {
   // Intelligence/speed are clamped to whatever the active model supports.
   // Derived during render so a model change can't leave an out-of-range value
   // on screen for a frame; the select handlers and submit clamp on write too.
-  const effectiveIntelligenceLevel = clampIntelligenceForModelId(runtimeModelId, intelligenceLevel)
-  const effectiveSpeed = clampSpeedForModelId(runtimeModelId, speed)
+  // Untouched (null) state follows the host seed's last-used values.
+  const effectiveIntelligenceLevel = clampIntelligenceForModelId(
+    runtimeModelId,
+    intelligenceLevel ?? defaultRuntimeSelection.intelligenceLevel,
+  )
+  const effectiveSpeed = clampSpeedForModelId(runtimeModelId, speed ?? defaultRuntimeSelection.speed)
+  const effectivePermissionLabel = permissionPickByProvider[newtabProvider]
+    ?? declaredPermissionLabelForProvider(global.agentPermissions, newtabProvider)
   React.useEffect(() => {
     attachedFilesRef.current = attachedFiles
   }, [attachedFiles])
@@ -571,23 +606,24 @@ export default function NewTab() {
       }
       const startLogoExitAnimation = prepareLogoExitAnimation()
       sendNewtabStartChat(post, prompt, {
-        provider: providerForAgent(agent) ?? NEWTAB_RUNTIME_PROVIDER,
+        // Derive the provider from the selected model so a Claude model routes to
+        // the Claude Code harness instead of the hardcoded newtab default.
+        provider: providerForRuntimeModelId(runtimeModelId),
         model: runtimeModelId,
         intelligenceLevel: effectiveIntelligenceLevel,
         speed: effectiveSpeed,
-        permissionMode: permissionModeForLabel(permissionLabel),
+        permissionMode: permissionModeForLabel(effectivePermissionLabel),
         chatMode: chatModeForLabel(effectiveModeLabel),
       }, mentionContexts, htmlContent, imageAttachments)
       window.requestAnimationFrame(startLogoExitAnimation)
     },
     [
-      agent,
       attachedFiles,
       cardRef,
       effectiveIntelligenceLevel,
       effectiveModeLabel,
+      effectivePermissionLabel,
       effectiveSpeed,
-      permissionLabel,
       post,
       prepareLogoExitAnimation,
       query,
@@ -811,15 +847,22 @@ export default function NewTab() {
   }, [replaceAttachedFiles])
 
   const selectPermission = React.useCallback((next: PermissionOption) => {
-    withMenuClose(setPermissionLabel, closeMenu)(next)
-  }, [closeMenu])
+    withMenuClose((value: PermissionOption) => {
+      setPermissionPickByProvider((current) => ({ ...current, [newtabProvider]: value }))
+    }, closeMenu)(next)
+  }, [closeMenu, newtabProvider])
   const selectModel = React.useCallback((next: ModelOption) => {
     setSelectedRuntimeModelId(next.runtimeModelId)
-    setIntelligenceLevel((current) => clampIntelligenceForModelId(next.runtimeModelId, current))
-    setSpeed((current) => clampSpeedForModelId(next.runtimeModelId, current))
+    // Untouched (null) levels stay null so they keep following the host seed.
+    setIntelligenceLevel((current) => (
+      current === null ? null : clampIntelligenceForModelId(next.runtimeModelId, current)
+    ))
+    setSpeed((current) => (
+      current === null ? null : clampSpeedForModelId(next.runtimeModelId, current)
+    ))
     closeMenu()
   }, [closeMenu])
-  const selectIntelligence = React.useCallback((next: IntelligenceOption) => {
+  const selectIntelligence = React.useCallback((next: string) => {
     withMenuClose(setIntelligenceLevel, closeMenu)(clampIntelligenceForModelId(runtimeModelId, next))
   }, [closeMenu, runtimeModelId])
   const selectSpeed = React.useCallback((next: SpeedOption) => {
@@ -852,6 +895,7 @@ export default function NewTab() {
 
   const modelTriggerLabel = compactModelLabel(effectiveModelLabel)
   const intelligenceTriggerLabel = intelligenceLabelForId(effectiveIntelligenceLevel)
+  const showIntelligenceTriggerLabel = showIntelligence && effectiveIntelligenceLevel !== 'off'
   const newtabCardClassName = [
     'newtab-card',
     hasAttachedFiles ? 'newtab-card--has-attachments' : null,
@@ -941,7 +985,7 @@ export default function NewTab() {
                       <NewtabMenuAnchor
                         isOpen={activeMenu === 'permissions'}
                         options={PERMISSION_OPTIONS}
-                        selectedValue={permissionLabel}
+                        selectedValue={effectivePermissionLabel}
                         menuId="permissions"
                         portalOwnerId={portalOwnerId}
                         getOptionIcon={renderPermissionOptionIcon}
@@ -953,8 +997,8 @@ export default function NewTab() {
                           onClick={() => toggleMenu('permissions')}
                           aria-expanded={activeMenu === 'permissions'}
                         >
-                          {renderPermissionOptionIcon(permissionLabel)}
-                          <span className="newtab-control-label">{permissionLabel}</span>
+                          {renderPermissionOptionIcon(effectivePermissionLabel)}
+                          <span className="newtab-control-label">{effectivePermissionLabel}</span>
                           <ChevronDown size={14} strokeWidth={1.8} />
                         </button>
                       </NewtabMenuAnchor>
@@ -1006,7 +1050,7 @@ export default function NewTab() {
                               <Cpu size={15} strokeWidth={2} />
                             )}
                             <span>{modelTriggerLabel}</span>
-                            {showIntelligence ? (
+                            {showIntelligenceTriggerLabel ? (
                               <span className="newtab-model-intelligence-label">{intelligenceTriggerLabel}</span>
                             ) : null}
                             <ChevronDown size={14} strokeWidth={1.8} />

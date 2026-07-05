@@ -8,7 +8,7 @@ import {
   fetchTabAttachment,
   setRendererTransport,
 } from '../../../src/main/lib/content-fetch/content-fetch-controller.ts'
-import type { BrowserTabAttachmentDescriptor } from '../../../../../packages/contracts/src/index.ts'
+import type { BrowserTabAttachmentDescriptor } from '@inspector/contracts'
 
 test('prefetcher warms the controller; subsequent fetchTabAttachment of the same url returns quickly', async () => {
   let dispatchCount = 0

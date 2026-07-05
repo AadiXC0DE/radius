@@ -19,6 +19,9 @@ test('findConversationForTab reads matching conversation without mutating select
       ],
     },
     conversationHistoryByScopeId: {},
+    dismissedCurrentTabByConversationId: {},
+    displayedCurrentTabByConversationId: {},
+    projectsById: {},
     activeConversationIdByBrowserTabId: {},
     tabExtrasById: {},
     activeBrowserTabId: null,
@@ -27,8 +30,14 @@ test('findConversationForTab reads matching conversation without mutating select
     modeByBrowserViewId: {},
     modeByBrowserTabId: {},
     pendingSeedByBrowserTabId: {},
+    pendingSeedMentionContextsByBrowserTabId: {},
+    pendingSeedHtmlContentByBrowserTabId: {},
+    pendingSeedImageAttachmentsByBrowserTabId: {},
     browserTabs: [],
     runtimeByConversationId: {},
+    runtimeSelectionRevision: 0,
+    conversationFaviconStatusById: {},
+    conversationHoverPreviewTextById: {},
   }
 
   const identity = findConversationForTab(

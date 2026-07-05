@@ -36,6 +36,7 @@ import type { SplitDirection } from '../lib/tab-slots'
 export interface ChatTabRuntimeRequest {
   provider: string
   model: string
+  credentialSource?: string
   intelligenceLevel?: string
   speed?: string
   permissionMode?: BrowserShellPermissionMode
@@ -48,6 +49,7 @@ function normalizeChatTabRuntime(
   | {
       provider: BrowserShellRuntimeProvider
       model: string
+      credentialSource?: string
       intelligenceLevel: ReturnType<typeof parsePiCodexIntelligenceLevel>
       speed: ReturnType<typeof parsePiCodexSpeed>
       permissionMode?: BrowserShellPermissionMode
@@ -59,6 +61,7 @@ function normalizeChatTabRuntime(
   return {
     provider: request.provider,
     model: request.model,
+    ...(request.credentialSource ? { credentialSource: request.credentialSource } : {}),
     intelligenceLevel: parsePiCodexIntelligenceLevel(request.intelligenceLevel),
     speed: parsePiCodexSpeed(request.speed),
     ...(request.permissionMode ? { permissionMode: request.permissionMode } : {}),

@@ -27,6 +27,7 @@ export const CHAT_TURN_RESUME_CHANNEL = 'browser-shell:chat.turn.resume'
 export const CHAT_TURN_HYDRATE_CHANNEL = 'browser-shell:chat.turn.hydrate'
 export const CHAT_BLOB_GET_CHANNEL = 'browser-shell:chat.blob.get'
 export const CHAT_TURN_CANCEL_CHANNEL = 'browser-shell:chat.turn.cancel'
+export const CHAT_CONVERSATION_CANCEL_CHANNEL = 'browser-shell:chat.conversation.cancel'
 export const CHAT_TURN_STEER_CHANNEL = 'browser-shell:chat.turn.steer'
 export const CHAT_TURN_SUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.subscribe'
 export const CHAT_TURN_UNSUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.unsubscribe'
@@ -36,8 +37,37 @@ export const chatTurnEventsChannel = (turnId: string): string =>
   `browser-shell:chat.turn.events:${turnId}`
 export const chatTurnEndChannel = (turnId: string): string =>
   `browser-shell:chat.turn.end:${turnId}`
+/**
+ * Push channel for turns the renderer did not start — today only agent-initiated
+ * turns (a Claude Code background task finished and its follow-up is streaming).
+ * Broadcast to every window; surfaces filter by conversation id and attach via
+ * the normal subscribe path.
+ */
+export const chatConversationTurnStartedChannel = (conversationId: string): string =>
+  `browser-shell:chat.conversation.turn-started:${conversationId}`
 
-export type BrowserShellRuntimeProvider = 'pi'
+export interface BrowserShellChatTurnStartedPayload {
+  conversationId: string
+  sessionId: string
+  turnId: string
+  requestId: string
+  activeTurnIndex: number
+  source: string
+  /** Why the turn exists without a user message. */
+  reason: 'task-notification' | 'auto-continuation'
+}
+
+export const PI_RUNTIME_PROVIDER_ID = 'pi' as const
+export const CODEX_BRIDGE_RUNTIME_PROVIDER_ID = 'codex-bridge' as const
+export const CLAUDE_CODE_RUNTIME_PROVIDER_ID = 'claude-code' as const
+export const CURSOR_RUNTIME_PROVIDER_ID = 'cursor' as const
+
+export type BrowserShellRuntimeProvider =
+  | typeof PI_RUNTIME_PROVIDER_ID
+  | typeof CODEX_BRIDGE_RUNTIME_PROVIDER_ID
+  | typeof CLAUDE_CODE_RUNTIME_PROVIDER_ID
+  | typeof CURSOR_RUNTIME_PROVIDER_ID
+  | (string & {})
 export type BrowserShellChatMode = 'agent' | 'plan'
 export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
 
@@ -48,8 +78,11 @@ export type BrowserShellSurfaceMode = ContractBrowserShellSurfaceMode
  * - `ask`: every write/exec tool that the underlying agent gates is
  *   surfaced to the renderer and waits for an explicit allow/deny.
  * - `default`: the Pi harness chooses its default permission behavior.
+ * - `bypass`: stronger than `auto-approve` — the harness's own permission
+ *   layer is disabled too (Claude Code `bypassPermissions`, Codex
+ *   `approvalPolicy: never` + `sandbox: danger-full-access`).
  */
-export type BrowserShellPermissionMode = 'auto-approve' | 'ask' | 'default'
+export type BrowserShellPermissionMode = 'auto-approve' | 'ask' | 'default' | 'bypass'
 
 /**
  * User reply to a single permission prompt. Provider-agnostic.
@@ -83,6 +116,12 @@ export type BrowserShellSaveTextFileResponse =
 export interface BrowserShellRuntimeSelection {
   provider: BrowserShellRuntimeProvider
   model: string
+  /**
+   * Optional auth/config lane used by full harnesses. Codex currently uses its
+   * native config lane (`codex-config`) while the runtime provider remains
+   * `codex-bridge`.
+   */
+  credentialSource?: string
   intelligenceLevel: PiCodexIntelligenceLevel
   speed: PiCodexSpeed
   agentExecutionMode: 'project' | 'no-project-browsing'
@@ -96,6 +135,19 @@ export interface BrowserShellRuntimeSelection {
    * with conversations created before the dropdown shipped.
    */
   permissionMode?: BrowserShellPermissionMode
+  /**
+   * The chat's remembered permission picks, keyed by runtime provider.
+   * Written when the user changes the permission dropdown mid-chat; read
+   * when the chat switches providers so each provider keeps its own mode.
+   * Providers without an entry re-seed from the declared settings default.
+   */
+  permissionModeByProvider?: Record<string, BrowserShellPermissionMode>
+  /**
+   * Monotonic conversation-local version for runtime selection changes.
+   * Host surfaces use this to distinguish a real selection refresh from
+   * unrelated context snapshots.
+   */
+  revision?: number
 }
 
 export interface BrowserShellChatIdentity {
@@ -274,6 +326,15 @@ export interface BrowserShellChatTurnContinueResponse {
 export interface BrowserShellChatTurnCancelRequest {
   turnId?: string
   requestId?: string
+}
+
+/**
+ * Stop everything running in a conversation. The composer's stop button only
+ * knows the chat, and the live turn may be agent-initiated (never started by
+ * the renderer) or replaced since the press — cancel by conversation, not turn.
+ */
+export interface BrowserShellChatConversationCancelRequest {
+  conversationId: string
 }
 
 export interface BrowserShellChatTurnSteerRequest {

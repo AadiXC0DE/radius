@@ -19,6 +19,7 @@ import {
 import {
   getPiInferenceProviderDefinition,
   PI_AZURE_OPENAI_PROVIDER_ID,
+  PI_DEFAULT_INFERENCE_PROVIDER_ID,
 } from '@shared/pi/inference-providers'
 import {
   parsePiCodexIntelligenceLevel,
@@ -54,10 +55,7 @@ import { isPiAuthError } from './pi-event-normalizer'
 import { buildPiPrompt } from './pi-prompt'
 
 function parseRuntimeModelForCurrentDefault(value?: string | null): ParsedPiRuntimeModel {
-  return parsePiRuntimeModelForDefaultProvider(
-    value,
-    getNativeSettingsPreferences().defaultInferenceProvider,
-  )
+  return parsePiRuntimeModelForDefaultProvider(value, PI_DEFAULT_INFERENCE_PROVIDER_ID)
 }
 
 type PiRun = {
@@ -224,7 +222,7 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
       await ensurePiProviderModelsConfig(PI_AZURE_OPENAI_PROVIDER_ID)
       solAgentHostManager.resetIdlePiSessions()
       if (selectedModel.modelId === PI_AZURE_OPENAI_CONFIGURE_MODEL_ID) {
-        const message = 'Configure an Azure OpenAI deployment in Settings > Providers before starting the Pi agent.'
+        const message = 'Configure an Azure OpenAI deployment in Settings > Agents before starting the selected agent harness.'
         sink.authFallback(message)
         sink.end({
           ok: false,
@@ -237,7 +235,7 @@ export async function runPiChat(opts: RunOptions): Promise<void> {
 
     if (!await hasPiProviderAuth(selectedModel.provider)) {
       const provider = getPiInferenceProviderDefinition(selectedModel.provider)
-      const message = `Connect ${provider.label} in Settings > Providers before starting the Pi agent.`
+      const message = `Connect ${provider.label} in Settings > Agents before starting the selected agent harness.`
       sink.authFallback(message)
       sink.end({
         ok: false,
@@ -367,7 +365,7 @@ export async function generatePiChatTitle(options: GeneratePiChatTitleOptions): 
   const selectedModel = parseRuntimeModelForCurrentDefault(runtime.model?.trim())
   if (!await hasPiProviderAuth(selectedModel.provider)) {
     const provider = getPiInferenceProviderDefinition(selectedModel.provider)
-    throw new Error(`Connect ${provider.label} in Settings > Providers before generating chat titles.`)
+    throw new Error(`Connect ${provider.label} in Settings > Agents before generating chat titles.`)
   }
 
   const titlePrompt = [

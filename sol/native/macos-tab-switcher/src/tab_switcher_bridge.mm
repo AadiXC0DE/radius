@@ -25,6 +25,8 @@ constexpr CGFloat kThumbnailWidth = 168.0;
 constexpr CGFloat kThumbnailHeight = 105.0;
 constexpr CGFloat kLabelTopGap = 8.0;
 constexpr CGFloat kLabelHeight = 16.0;
+constexpr CGFloat kGroupLabelTopGap = 1.0;
+constexpr CGFloat kGroupLabelHeight = 14.0;
 constexpr NSInteger kTwoRowThreshold = 6;
 constexpr CGFloat kCardMaxWidthRatio = 0.94;
 
@@ -108,6 +110,13 @@ NSColor* LabelTextColor(BOOL usesDarkAppearance, BOOL selected) {
     return [NSColor colorWithWhite:1.0 alpha:selected ? 1.0 : 0.92];
   }
   return [NSColor colorWithWhite:0.0 alpha:0.92];
+}
+
+NSColor* GroupLabelTextColor(BOOL usesDarkAppearance, BOOL selected) {
+  if (usesDarkAppearance) {
+    return [NSColor colorWithWhite:1.0 alpha:selected ? 0.78 : 0.58];
+  }
+  return [NSColor colorWithWhite:0.0 alpha:selected ? 0.72 : 0.54];
 }
 
 CGRect AspectFillRect(NSSize imageSize, CGRect bounds) {
@@ -294,6 +303,7 @@ napi_value CreateBoolean(napi_env env, bool value) {
   CALayer* _thumbnailLayer;
   CALayer* _previewImageLayer;
   CATextLayer* _titleLayer;
+  CATextLayer* _groupNameLayer;
   CALayer* _faviconLayer;
   NSMutableArray<CALayer*>* _labelItemLayers;
   NSMutableArray<CATextLayer*>* _labelTextLayers;
@@ -314,7 +324,8 @@ napi_value CreateBoolean(napi_env env, bool value) {
   const CGFloat selectionInset = 8.0;
   const CGFloat cardWidth = kThumbnailWidth + selectionInset * 2.0;
   const CGFloat cardHeight =
-      kThumbnailHeight + kLabelTopGap + kLabelHeight + selectionInset * 2.0;
+      kThumbnailHeight + kLabelTopGap + kLabelHeight +
+      kGroupLabelTopGap + kGroupLabelHeight + selectionInset * 2.0;
   self = [super initWithFrame:NSMakeRect(0, 0, cardWidth, cardHeight)];
   if (!self) {
     return nil;
@@ -388,6 +399,24 @@ napi_value CreateBoolean(napi_env env, bool value) {
   _titleLayer.contentsScale = NSScreen.mainScreen.backingScaleFactor ?: 2.0;
   [self.layer addSublayer:_titleLayer];
 
+  const CGFloat groupNameY = labelY + kLabelHeight + kGroupLabelTopGap;
+  _groupNameLayer = [CATextLayer layer];
+  _groupNameLayer.frame = CGRectMake(titleX,
+                                     groupNameY,
+                                     cardWidth - titleX - selectionInset,
+                                     kGroupLabelHeight);
+  _groupNameLayer.foregroundColor =
+      GroupLabelTextColor(_usesDarkAppearance, NO).CGColor;
+  NSFont* groupNameFont =
+      [NSFont systemFontOfSize:11.0 weight:NSFontWeightMedium];
+  _groupNameLayer.font = (__bridge CFTypeRef)groupNameFont;
+  _groupNameLayer.fontSize = groupNameFont.pointSize;
+  _groupNameLayer.truncationMode = kCATruncationEnd;
+  _groupNameLayer.alignmentMode = kCAAlignmentLeft;
+  _groupNameLayer.contentsScale = NSScreen.mainScreen.backingScaleFactor ?: 2.0;
+  _groupNameLayer.hidden = YES;
+  [self.layer addSublayer:_groupNameLayer];
+
   _labelItemLayers = [NSMutableArray array];
   _labelTextLayers = [NSMutableArray array];
 
@@ -406,6 +435,8 @@ napi_value CreateBoolean(napi_env env, bool value) {
 - (void)applyLabelTextColor {
   CGColorRef color = LabelTextColor(_usesDarkAppearance, _selected).CGColor;
   _titleLayer.foregroundColor = color;
+  _groupNameLayer.foregroundColor =
+      GroupLabelTextColor(_usesDarkAppearance, _selected).CGColor;
   for (CATextLayer* layer in _labelTextLayers) {
     layer.foregroundColor = color;
   }
@@ -505,9 +536,27 @@ napi_value CreateBoolean(napi_env env, bool value) {
     title = @"New Tab";
   }
   _titleLayer.string = title;
+  NSString* groupName = [tab[@"groupName"] isKindOfClass:[NSString class]]
+      ? tab[@"groupName"]
+      : nil;
+  groupName = [groupName stringByTrimmingCharactersInSet:
+      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+  _groupNameLayer.string = groupName ?: @"";
+  _groupNameLayer.hidden = groupName.length == 0;
   [self clearSplitLabelLayers];
   _faviconLayer.hidden = NO;
   _titleLayer.hidden = NO;
+
+  const CGFloat selectionInset = 8.0;
+  const CGFloat faviconSize = 14.0;
+  const CGFloat labelY =
+      selectionInset + kThumbnailHeight + kLabelTopGap;
+  const CGFloat groupNameY = labelY + kLabelHeight + kGroupLabelTopGap;
+  const CGFloat titleX = selectionInset + faviconSize + 6.0;
+  _groupNameLayer.frame = CGRectMake(titleX,
+                                     groupNameY,
+                                     NSWidth(self.frame) - titleX - selectionInset,
+                                     kGroupLabelHeight);
 
   NSImage* favicon = ImageFromDataUri(tab[@"favicon"]);
   if (!favicon) {
@@ -530,12 +579,16 @@ napi_value CreateBoolean(napi_env env, bool value) {
       ? tab[@"labelItems"]
       : nil;
   if ([self applySplitLabelItems:labelItems
-                  selectionInset:8.0
-                     faviconSize:14.0
-                          labelY:8.0 + kThumbnailHeight + kLabelTopGap
+                  selectionInset:selectionInset
+                     faviconSize:faviconSize
+                          labelY:labelY
                       labelHeight:kLabelHeight
                         cardWidth:NSWidth(self.frame)]) {
     // Split label renderer installed its own favicon/title layers.
+    _groupNameLayer.frame = CGRectMake(selectionInset,
+                                       groupNameY,
+                                       NSWidth(self.frame) - selectionInset * 2.0,
+                                       kGroupLabelHeight);
   }
 
   for (CALayer* layer in [_thumbnailLayer.sublayers copy]) {

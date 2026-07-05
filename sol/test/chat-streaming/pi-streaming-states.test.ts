@@ -31,6 +31,10 @@ test('Pi is treated as an interleaved adapter for Codex-style streaming rows', (
   assert.equal(isInterleavedAdapter('pi'), true)
 })
 
+test('Codex bridge is treated as an interleaved adapter for harness-normalized events', () => {
+  assert.equal(isInterleavedAdapter('codex-bridge'), true)
+})
+
 test('active Pi exploration groups thinking and tools into one streaming row', () => {
   const tool = readTool('started')
   const grouped = groupInterleavedBatches(

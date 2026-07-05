@@ -71,7 +71,7 @@ function installFakeWindow(contentViewPage?: FakeContentViewPage): () => void {
     location: { href: 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/diffs/index.html' },
     setInterval: globalThis.setInterval.bind(globalThis),
     setTimeout: globalThis.setTimeout.bind(globalThis),
-  } as ShimWindow
+  } as unknown as ShimWindow
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: windowValue,
@@ -490,12 +490,13 @@ test('Corona terminal API preserves direct contentview preload terminal on Sol C
   try {
     let directTerminalSubscribeCount = 0
     const directTerminal = {
-      onData: () => {
+      onData: (_terminalId: string, _callback: (payload: unknown) => void) => {
         directTerminalSubscribeCount += 1
         return () => {}
       },
     }
-    installedShimWindow().browserShell = {
+    const fakeWindow = installedShimWindow() as unknown as { browserShell?: Record<string, unknown> }
+    fakeWindow.browserShell = {
       terminal: directTerminal,
     }
 
@@ -516,7 +517,7 @@ test('Corona terminal API preserves direct contentview preload terminal on Sol C
     assert.equal(subscribeRequests.length, 1)
     assert.equal(directTerminalSubscribeCount, 0)
 
-    const directUnsubscribe = (installedShimWindow().browserShell?.terminal as typeof directTerminal)
+    const directUnsubscribe = (installedShimWindow().browserShell?.terminal as unknown as typeof directTerminal)
       .onData('terminal-1', () => {})
     directUnsubscribe()
     assert.equal(directTerminalSubscribeCount, 1)
@@ -701,11 +702,11 @@ test('Corona shim exposes browserShell chat affordances through chat commands', 
   const restoreWindow = installFakeWindow(page)
   try {
     installSolCoreSurfaceBrowserShellShim()
-    const shell = installedShimWindow().browserShell as {
+    const shell = installedShimWindow().browserShell as unknown as {
       chatPermissionReply: (payload: unknown) => void
       openSettings: (options?: { section?: string }) => Promise<void>
       onBrowserShortcut: (listener: unknown) => () => void
-      setKeybindingConflictPolicy: (...args: unknown[]) => Promise<void>
+      setKeybindingConflictPolicy: (...args: unknown[]) => Promise<unknown>
     }
 
     shell.chatPermissionReply({
@@ -812,7 +813,8 @@ test('Corona registry helpers and mock Corona make local development permissive 
     },
   ])
 
-  await corona.tabs.create({ url: 'https://example.com' })
+  await (corona.tabs as unknown as { create: (request: { url: string }) => Promise<unknown> })
+    .create({ url: 'https://example.com' })
   assert.deepEqual(corona.__mock.requests.at(-1), {
     path: 'tabs.create',
     args: [{ url: 'https://example.com' }],

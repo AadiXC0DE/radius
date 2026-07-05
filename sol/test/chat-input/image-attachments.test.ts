@@ -29,12 +29,17 @@ function makeImageAttachmentState(
     hasPendingAttachments: false,
     hasErroredAttachments: false,
     isDragOver: false,
+    canUndoAttachmentChange: false,
+    canRedoAttachmentChange: false,
+    lastAttachmentHistoryMutationAt: 0,
     addFiles: () => {},
     addPastedText: () => false,
     readAttachmentText: async () => null,
     clearAttachments: () => {},
     restoreAttachments: async () => {},
     removeAttachment: () => {},
+    undoAttachmentChange: () => false,
+    redoAttachmentChange: () => false,
     handleDragEnter: () => {},
     handleDragOver: () => {},
     handleDragLeave: () => {},
@@ -63,6 +68,19 @@ test('browser-shell attachment helper extracts supported files from DataTransfer
   } as unknown as DataTransfer
 
   assert.deepEqual(getSupportedImageFilesFromDataTransfer(dataTransfer), [pngFile, textFile, svgFile])
+})
+
+test('browser-shell attachment helper dedupes clipboard file and item mirrors', () => {
+  const pngFile = new File(['x'], 'image.png', { type: 'image/png', lastModified: 1 })
+  const mirroredPngFile = new File(['x'], 'image.png', { type: 'image/png', lastModified: 2 })
+  const dataTransfer = {
+    files: [pngFile],
+    items: [
+      { kind: 'file', type: 'image/png', getAsFile: () => mirroredPngFile },
+    ],
+  } as unknown as DataTransfer
+
+  assert.deepEqual(getSupportedImageFilesFromDataTransfer(dataTransfer), [pngFile])
 })
 
 test('browser-shell attachment helper rejects archives until archive extraction is supported', () => {
@@ -144,12 +162,19 @@ test('browser-shell image attachment feature forwards drag state to shared compo
   const handleDragLeave = () => {}
   const handleDrop = () => {}
   const removeAttachment = () => {}
+  const undoAttachmentChange = () => true
+  const redoAttachmentChange = () => true
 
   const feature = buildChatInputAttachmentFeature(
     makeImageAttachmentState({
       attachmentItems: [],
       isDragOver: true,
+      canUndoAttachmentChange: true,
+      canRedoAttachmentChange: true,
+      lastAttachmentHistoryMutationAt: 42,
       removeAttachment,
+      undoAttachmentChange,
+      redoAttachmentChange,
       handleDragEnter,
       handleDragOver,
       handleDragLeave,
@@ -171,6 +196,11 @@ test('browser-shell image attachment feature forwards drag state to shared compo
   assert.equal(feature.onDragOver, handleDragOver)
   assert.equal(feature.onDragLeave, handleDragLeave)
   assert.equal(feature.onDrop, handleDrop)
+  assert.equal(feature.canUndo, true)
+  assert.equal(feature.canRedo, true)
+  assert.equal(feature.lastHistoryMutationAt, 42)
+  assert.equal(feature.onUndo, undoAttachmentChange)
+  assert.equal(feature.onRedo, redoAttachmentChange)
 })
 
 test('browser-shell image attachment picker stays enabled while streaming', () => {

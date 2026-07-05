@@ -1,6 +1,6 @@
 {
   "extends": "@electron-toolkit/tsconfig/tsconfig.node.json",
-  "include": ["test/**/*", "src/shared/**/*.json"],
+  "include": ["test/**/*", "src/renderer/global.d.ts", "src/shared/**/*.json"],
   "compilerOptions": {
     "baseUrl": ".",
     "ignoreDeprecations": "6.0",
@@ -14,8 +14,12 @@
       "@preload/*": ["src/preload/*"],
       "@renderer/*": ["src/renderer/*"],
       "@shared/*": ["src/shared/*"],
+      "@inspector/brand-icons": ["../packages/brand-icons/src/index.tsx"],
+      "@inspector/brand/assets/*": ["../packages/brand/src/assets/*"],
       "@inspector/contracts": ["../packages/contracts/src/index.ts"],
+      "@inspector/chat-agents": ["../packages/chat-agents/src/index.ts"],
       "@inspector/profile-extractor": ["../packages/profile-extractor/src/index.ts"],
+      "@inspector/logger": ["../packages/logger/src/index.ts"],
       "@sandbox-technologies/release-kit/electron": ["../release-kit/packages/desktop-updates/src/electron.ts"],
       "@sandbox-technologies/release-kit/desktop": ["../release-kit/packages/desktop-updates/src/index.ts"],
       "@inspector/chat-core": ["../packages/chat-core/src/index.ts"],

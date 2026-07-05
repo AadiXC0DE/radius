@@ -19,6 +19,7 @@ import {
   createSolWorktree,
   deleteSolWorktree,
   listSolWorktrees,
+  renameSolWorktree,
   startDeletingSolWorktree,
 } from '../../src/main/features/worktrees/worktree-service.ts'
 
@@ -138,6 +139,74 @@ test('worktree nicknames must be unique (case-insensitive) across worktrees', as
       assert.equal(duplicate.errorType, 'duplicate-label')
       assert.match(duplicate.error, /already exists/i)
       assert.equal(listSolWorktrees().worktrees.length, 1)
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
+
+test('rename updates a Sol-managed worktree label without moving the worktree path', async () => {
+  await withSolHome('rename-label', async () => {
+    const repoPath = createRepo('rename-label')
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'base\n')
+      commitAll(repoPath, 'initial commit')
+
+      const response = await createSolWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Original Label',
+        startingState: 'head',
+      })
+      assert.equal(response.success, true)
+      if (!response.success) return
+      const originalPath = response.workspace.rootPath
+
+      const rename = renameSolWorktree({
+        workspaceId: response.workspace.id,
+        label: '  Better   Label  ',
+      })
+      assert.equal(rename.success, true)
+      if (!rename.success) return
+
+      assert.equal(rename.workspace.label, 'Better Label')
+      assert.equal(rename.workspace.rootPath, originalPath)
+      assert.equal(rename.workspace.worktree?.path, response.workspace.worktree?.path)
+      assert.equal(listSolWorktrees().worktrees[0]?.label, 'Better Label')
+    } finally {
+      rmSync(repoPath, { recursive: true, force: true })
+    }
+  })
+})
+
+test('rename rejects duplicate worktree nicknames', async () => {
+  await withSolHome('rename-duplicate-label', async () => {
+    const repoPath = createRepo('rename-duplicate-label')
+    try {
+      writeRepoFile(repoPath, 'tracked.txt', 'base\n')
+      commitAll(repoPath, 'initial commit')
+
+      const first = await createSolWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Feature One',
+        startingState: 'head',
+      })
+      const second = await createSolWorktree({
+        sourceProjectPath: repoPath,
+        label: 'Feature Two',
+        startingState: 'head',
+      })
+      assert.equal(first.success, true)
+      assert.equal(second.success, true)
+      if (!first.success || !second.success) return
+
+      const duplicate = renameSolWorktree({
+        workspaceId: second.workspace.id,
+        label: ' feature   one ',
+      })
+      assert.equal(duplicate.success, false)
+      if (duplicate.success) return
+      assert.equal(duplicate.errorType, 'duplicate-label')
+      assert.equal(listSolWorktrees().worktrees.find((record) => record.id === second.workspace.id)?.label, 'Feature Two')
     } finally {
       rmSync(repoPath, { recursive: true, force: true })
     }

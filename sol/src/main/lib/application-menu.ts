@@ -245,10 +245,8 @@ export function installApplicationMenu(deps: ApplicationMenuDeps): void {
   template.push({
     label: 'File',
     submenu: [
-      // `app.new-window`, `tabs.new`, `tabs.close` come from the
-      // registry — `app.new-window` sits at order 5 so it ranks above
-      // tab actions. The "New Window for Current Profile" item below
-      // doesn't have a shortcut so it stays inline.
+      // Tab actions come from the shortcut registry. The "New Window for
+      // Current Profile" item below is intentionally menu-only.
       ...shortcutMenuItems('file'),
       {
         label: 'New Window for Current Profile',

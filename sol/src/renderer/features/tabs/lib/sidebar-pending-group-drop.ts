@@ -3,7 +3,7 @@ import { sidebarPreviewTransitionKey } from './sidebar-drag-preview-log.ts'
 
 export type SidebarPendingGroupDropProjection = SidebarDragPreviewProjection & {
   requiresStructuralProjection?: boolean
-  targetRect: { x: number; y: number; width: number; height: number } | null
+  targetRect?: { x: number; y: number; width: number; height: number } | null
 }
 
 export function resolveSidebarPendingDropRequiresStructuralProjection(input: {

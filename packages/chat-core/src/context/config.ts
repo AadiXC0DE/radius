@@ -32,7 +32,7 @@ export const DEFAULT_TOKEN_LIMITS: Record<string, number> = {
   'claude-opus-4-6': 200_000,
   'claude-sonnet-4': 200_000,
   'claude-sonnet-4-6': 200_000,
-  // Inspector Agent models
+  // Sol Agent models
   'zai-glm-4.7': 128_000,
   'cerebras-glm-4.7': 128_000,
   // ChatGPT Codex models via Pi

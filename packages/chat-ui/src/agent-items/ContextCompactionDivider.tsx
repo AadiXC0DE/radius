@@ -1,5 +1,3 @@
-import * as React from 'react'
-
 import { Layers } from 'lucide-react'
 
 import { shimmerTextStyles } from '../styles/shimmerStyles'

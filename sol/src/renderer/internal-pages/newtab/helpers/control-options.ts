@@ -3,17 +3,7 @@ import type {
   BrowserShellPermissionMode,
   BrowserShellRuntimeProvider,
 } from '@shared/chat/contracts'
-import type { DefaultChatAgent, DefaultInferenceProvider } from '@shared/settings/contracts'
-import {
-  clampPiCodexIntelligenceLevelForRuntimeModel,
-  clampPiCodexSpeedForRuntimeModel,
-  defaultRuntimeModelForPiInferenceProvider,
-  getPiRuntimeModelsForProvider,
-  intelligenceOptionsForPiRuntimeModel,
-  shouldShowPiIntelligenceControl,
-  speedOptionsForPiRuntimeModel,
-  type PiCodexModelOption,
-} from '@shared/pi/codex-models'
+import { permissionModeFromAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
 import {
   PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   PI_CODEX_DEFAULT_SPEED,
@@ -22,11 +12,28 @@ import {
   type PiCodexIntelligenceLevel,
   type PiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
-import { resolveRuntimeModelForDefaultInferenceProvider } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
+import {
+  DEFAULT_AGENT_RUNTIME_PROVIDER,
+  clampRuntimeIntelligenceLevelForRuntimeModel,
+  clampRuntimeSpeedForRuntimeModel,
+  defaultModelForProvider,
+  enabledProviderForModel,
+  intelligenceOptionsForRuntimeModel,
+  modelsForProvider,
+  providerForRuntimeModel,
+  runtimeCatalogForProvider,
+  shouldShowIntelligenceControlForRuntimeModel,
+  speedOptionsForRuntimeModel,
+} from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
 
 export type NewtabMenu = 'permissions' | 'model' | 'branch' | 'project' | null
 
-export const PERMISSION_OPTIONS = ['Default permissions', 'Ask every time', 'Auto approve'] as const
+export const PERMISSION_OPTIONS = [
+  'Default permissions',
+  'Ask every time',
+  'Auto approve',
+  'Bypass permissions',
+] as const
 
 export type PermissionOption = typeof PERMISSION_OPTIONS[number]
 export type ModeOption = 'Agent' | 'Plan'
@@ -35,10 +42,34 @@ const PERMISSION_OPTION_TO_MODE: Record<PermissionOption, BrowserShellPermission
   'Default permissions': 'default',
   'Ask every time': 'ask',
   'Auto approve': 'auto-approve',
+  'Bypass permissions': 'bypass',
 }
 
 export function permissionModeForLabel(label: PermissionOption): BrowserShellPermissionMode {
   return PERMISSION_OPTION_TO_MODE[label]
+}
+
+export function permissionLabelForMode(
+  mode?: BrowserShellPermissionMode | null,
+): PermissionOption {
+  for (const option of PERMISSION_OPTIONS) {
+    if (PERMISSION_OPTION_TO_MODE[option] === mode) return option
+  }
+  return PERMISSION_OPTIONS[0]
+}
+
+/**
+ * The permission label a provider's new chat starts with: the declared
+ * `[agents.<provider>] permissions` setting from ~/.sol/settings.toml when
+ * present, otherwise the default option.
+ */
+export function declaredPermissionLabelForProvider(
+  agentPermissions: Record<string, string> | undefined,
+  provider: BrowserShellRuntimeProvider,
+): PermissionOption {
+  return permissionLabelForMode(
+    permissionModeFromAgentPermissionSetting(agentPermissions?.[provider]) ?? 'default',
+  )
 }
 
 const MODE_OPTION_TO_CHAT_MODE: Record<ModeOption, BrowserShellChatMode> = {
@@ -50,19 +81,47 @@ export function chatModeForLabel(label: ModeOption): BrowserShellChatMode {
   return MODE_OPTION_TO_CHAT_MODE[label]
 }
 
-export const NEWTAB_RUNTIME_PROVIDER = 'pi' as const
-export type NewtabRuntimeProvider = typeof NEWTAB_RUNTIME_PROVIDER
-
-export function providerForAgent(_agent: DefaultChatAgent): BrowserShellRuntimeProvider {
-  return NEWTAB_RUNTIME_PROVIDER
+/**
+ * Resolve the runtime provider for a send from the *selected model*, not a
+ * hardcoded default. The model id is the single source of truth, so a Claude
+ * model routes to the Claude Code harness even from the newtab surface.
+ */
+export function providerForRuntimeModelId(runtimeModelId?: string | null): BrowserShellRuntimeProvider {
+  return providerForRuntimeModel(runtimeModelId) ?? DEFAULT_AGENT_RUNTIME_PROVIDER
 }
 
-export function isPlanModeAvailableForAgent(agent: DefaultChatAgent): boolean {
-  const provider = providerForAgent(agent)
-  return provider === 'pi'
+/**
+ * The provider whose catalog the newtab model menu lists: the user's pick when
+ * it belongs to a registered catalog, else the host-declared seed's provider
+ * (~/.sol/settings.toml), else the bundled default. This is what lets a
+ * declared non-Claude default (e.g. a codex-bridge model) drive the newtab
+ * surface instead of being silently rejected against a hardcoded catalog.
+ */
+export function newtabProviderForSelection(
+  selectedRuntimeModelId?: string | null,
+  seedRuntimeModelId?: string | null,
+): BrowserShellRuntimeProvider {
+  return enabledProviderForModel(selectedRuntimeModelId)
+    ?? enabledProviderForModel(seedRuntimeModelId)
+    ?? DEFAULT_AGENT_RUNTIME_PROVIDER
 }
 
-export type ModelOption = PiCodexModelOption
+export function isPlanModeAvailableForRuntimeModel(runtimeModelId?: string | null): boolean {
+  const provider = providerForRuntimeModelId(runtimeModelId)
+  return runtimeCatalogForProvider(provider)?.chatModes?.includes('plan') === true
+}
+
+export type ModelOption = {
+  modelId: string
+  runtimeModelId: string
+  label: string
+  description?: string
+  thinking?: boolean
+  supportsImages?: boolean
+  supportsPrioritySpeed?: boolean
+  rank?: string
+  disabled?: boolean
+}
 export type IntelligenceOption = PiCodexIntelligenceLevel
 export type SpeedOption = PiCodexSpeed
 
@@ -71,54 +130,75 @@ export const SPEED_OPTIONS = PI_CODEX_SPEED_OPTIONS
 export const DEFAULT_INTELLIGENCE_OPTION = PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL
 export const DEFAULT_SPEED_OPTION = PI_CODEX_DEFAULT_SPEED
 
-export function modelOptionsForInferenceProvider(
-  provider: DefaultInferenceProvider,
-): readonly ModelOption[] {
-  return getPiRuntimeModelsForProvider(provider)
+function modelIdFromRuntimeModelId(runtimeModelId: string): string {
+  return runtimeModelId.split('/').pop() ?? runtimeModelId
 }
 
-function fallbackModelOptionForProvider(provider: DefaultInferenceProvider): ModelOption {
-  const runtimeModelId = defaultRuntimeModelForPiInferenceProvider(provider)
+export function newtabModelOptions(provider: BrowserShellRuntimeProvider): readonly ModelOption[] {
+  return modelsForProvider(provider).map((model) => ({
+    modelId: modelIdFromRuntimeModelId(model.id),
+    runtimeModelId: model.id,
+    label: model.label,
+    description: model.description ?? '',
+    thinking: model.thinking,
+    supportsImages: true,
+    supportsPrioritySpeed: model.supportsPrioritySpeed,
+    rank: model.rank,
+    disabled: model.disabled,
+  }))
+}
+
+function fallbackNewtabModelOption(provider: BrowserShellRuntimeProvider): ModelOption {
+  const runtimeModelId = defaultModelForProvider(provider)
   return {
-    modelId: runtimeModelId.split('/').pop() ?? runtimeModelId,
+    modelId: modelIdFromRuntimeModelId(runtimeModelId),
     runtimeModelId,
     label: runtimeModelId,
     description: '',
     thinking: true,
-    supportsImages: false,
+    supportsImages: true,
   }
 }
 
-export function modelOptionForRuntimeModelId(
-  provider: DefaultInferenceProvider,
+export function newtabModelOptionForRuntimeModelId(
+  provider: BrowserShellRuntimeProvider,
   runtimeModelId: string,
 ): ModelOption | undefined {
-  return getPiRuntimeModelsForProvider(provider)
+  return newtabModelOptions(provider)
     .find((model) => model.runtimeModelId === runtimeModelId)
 }
 
-export function defaultModelOptionForInferenceProvider(
-  provider: DefaultInferenceProvider,
-): ModelOption {
-  const runtimeModelId = defaultRuntimeModelForPiInferenceProvider(provider)
-  const models = getPiRuntimeModelsForProvider(provider)
+export function defaultNewtabModelOption(provider: BrowserShellRuntimeProvider): ModelOption {
+  const runtimeModelId = defaultModelForProvider(provider)
+  const models = newtabModelOptions(provider)
   return models.find((model) => model.runtimeModelId === runtimeModelId)
     ?? models[0]
-    ?? fallbackModelOptionForProvider(provider)
+    ?? fallbackNewtabModelOption(provider)
 }
 
-export function modelIdForInferenceProvider(
-  provider: DefaultInferenceProvider,
+/**
+ * The runtime model id a newtab send should use: the picked model when it is
+ * still offered by the provider's current catalog, else the seed, else the
+ * catalog default. Membership is re-checked against the live catalog so a
+ * stale pick (e.g. a model removed by a settings-driven catalog update)
+ * falls back.
+ */
+export function newtabRuntimeModelId(
+  provider: BrowserShellRuntimeProvider,
   selectedRuntimeModelId?: string | null,
+  seedRuntimeModelId?: string | null,
 ): string {
-  return resolveRuntimeModelForDefaultInferenceProvider(selectedRuntimeModelId, provider)
+  const models = newtabModelOptions(provider)
+  const isOffered = (candidate?: string | null): candidate is string =>
+    Boolean(candidate && models.some((model) => model.runtimeModelId === candidate))
+  if (isOffered(selectedRuntimeModelId)) return selectedRuntimeModelId
+  if (isOffered(seedRuntimeModelId)) return seedRuntimeModelId
+  return defaultModelForProvider(provider)
 }
 
-export function primaryModelOptionsForInferenceProvider(
-  provider: DefaultInferenceProvider,
-): readonly ModelOption[] {
-  const models = getPiRuntimeModelsForProvider(provider)
-  const defaultRuntimeModelId = defaultRuntimeModelForPiInferenceProvider(provider)
+export function primaryNewtabModelOptions(provider: BrowserShellRuntimeProvider): readonly ModelOption[] {
+  const models = newtabModelOptions(provider)
+  const defaultRuntimeModelId = defaultModelForProvider(provider)
   const defaultModel = models.find((model) => model.runtimeModelId === defaultRuntimeModelId)
   const featured = models
     .filter((model) => model.rank === 'Default' || model.rank === 'Featured')
@@ -128,20 +208,16 @@ export function primaryModelOptionsForInferenceProvider(
     : primary
 }
 
-export function otherModelOptionsForInferenceProvider(
-  provider: DefaultInferenceProvider,
-): readonly ModelOption[] {
+export function otherNewtabModelOptions(provider: BrowserShellRuntimeProvider): readonly ModelOption[] {
   const primaryModels = new Set(
-    primaryModelOptionsForInferenceProvider(provider).map((model) => model.runtimeModelId),
+    primaryNewtabModelOptions(provider).map((model) => model.runtimeModelId),
   )
-  return getPiRuntimeModelsForProvider(provider)
+  return newtabModelOptions(provider)
     .filter((model) => !primaryModels.has(model.runtimeModelId))
 }
 
-export function fastModelOptionsForInferenceProvider(
-  provider: DefaultInferenceProvider,
-): readonly ModelOption[] {
-  return getPiRuntimeModelsForProvider(provider)
+export function fastNewtabModelOptions(provider: BrowserShellRuntimeProvider): readonly ModelOption[] {
+  return newtabModelOptions(provider)
     .filter((model) => model.supportsPrioritySpeed === true)
 }
 
@@ -154,27 +230,27 @@ export function intelligenceLabelForId(id: IntelligenceOption): string {
 }
 
 export function intelligenceOptionsForModelId(runtimeModelId: string) {
-  return intelligenceOptionsForPiRuntimeModel(runtimeModelId)
+  return intelligenceOptionsForRuntimeModel(runtimeModelId)
 }
 
 export function speedOptionsForModelId(runtimeModelId: string) {
-  return speedOptionsForPiRuntimeModel(runtimeModelId)
+  return speedOptionsForRuntimeModel(runtimeModelId)
 }
 
 export function shouldShowIntelligenceForModelId(runtimeModelId: string): boolean {
-  return shouldShowPiIntelligenceControl(runtimeModelId)
+  return shouldShowIntelligenceControlForRuntimeModel(runtimeModelId)
 }
 
 export function clampIntelligenceForModelId(
   runtimeModelId: string,
   level?: string | null,
 ): IntelligenceOption {
-  return clampPiCodexIntelligenceLevelForRuntimeModel(runtimeModelId, level)
+  return clampRuntimeIntelligenceLevelForRuntimeModel(runtimeModelId, level)
 }
 
 export function clampSpeedForModelId(
   runtimeModelId: string,
   speed?: string | null,
 ): SpeedOption {
-  return clampPiCodexSpeedForRuntimeModel(runtimeModelId, speed)
+  return clampRuntimeSpeedForRuntimeModel(runtimeModelId, speed)
 }

@@ -22,6 +22,7 @@ import {
   loginToPiOAuthProvider,
 } from '@main/lib/pi/pi-auth'
 import { resetIdlePiSessions } from '@main/lib/pi/pi-runner'
+import { listRuntimeManagedAgentExtensions } from '@main/lib/agent-runtime/extensions/service.ts'
 
 type AgentAuthResult = {
   ok: boolean
@@ -147,6 +148,28 @@ export async function getAgentAuthStatuses(): Promise<BrowserShellAgentAuthStatu
     error: firstConnectedProvider ? undefined : firstError,
   }
 
+  for (const extension of listRuntimeManagedAgentExtensions()) {
+    const statusController = extension.settings?.status ?? extension.auth?.status
+    if (!statusController) continue
+    try {
+      const authStatus = await statusController()
+      statuses[extension.provider] = {
+        connected: authStatus.connected,
+        source: authStatus.connected ? extension.provider : 'none',
+        credentialSource: authStatus.credentialSource,
+        credentialType: authStatus.credentialType,
+      }
+    } catch (error) {
+      statuses[extension.provider] = {
+        connected: false,
+        source: 'none',
+        credentialSource: 'none',
+        credentialType: 'none',
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+
   return statuses
 }
 
@@ -164,7 +187,7 @@ async function connectAgentAuthOnce(
   if (provider.authKind !== 'oauth') {
     return {
       ok: false,
-      message: `${provider.label} is configured through Pi auth.json, environment variables, or models.json. Open Settings > Providers and use Configure instead of browser login.`,
+      message: `${provider.label} is configured through Pi auth.json, environment variables, or models.json. Open Settings > Agents and use Configure instead of browser login.`,
     }
   }
 

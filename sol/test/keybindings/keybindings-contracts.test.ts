@@ -22,6 +22,7 @@ test('keybinding catalog keeps stable command ids and categories', () => {
 
   for (const id of [
     'tabs.new',
+    'tabs.new-in-active-group',
     'app.open-settings',
     'app.new-incognito-window',
     'page.find',
@@ -68,6 +69,50 @@ test('address bar focus shortcut fans out to the active address bar event', asyn
   assert.match(tabsContextSource, /new CustomEvent\('browser-shell:focus-active-address-bar'\)/)
 })
 
+test('new tab shortcut is neutral while command-n is group-only', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const repoRoot = resolve(import.meta.dirname, '../..')
+  const tabsContextSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/tabs/context/tabs-context.tsx'),
+    'utf8',
+  )
+
+  const neutralNewTabHandler = tabsContextSource.match(
+    /useBrowserShortcut\('tabs\.new', \(\) => \{([\s\S]*?)\n\s{2}\}\)/,
+  )
+  assert.ok(neutralNewTabHandler, 'tabs.new handler should be registered')
+  assert.match(neutralNewTabHandler[1] ?? '', /void addTab\(\)/)
+  assert.doesNotMatch(neutralNewTabHandler[1] ?? '', /addTabInActiveGroup|addTabToGroupRight/)
+
+  const groupedNewTabHandler = tabsContextSource.match(
+    /useBrowserShortcut\('tabs\.new-in-active-group', \(\) => \{([\s\S]*?)\n\s{2}\}\)/,
+  )
+  assert.ok(groupedNewTabHandler, 'grouped new-tab handler should be registered')
+  assert.match(groupedNewTabHandler[1] ?? '', /if \(!activeTabGroup\) return/)
+  assert.match(groupedNewTabHandler[1] ?? '', /void addTabInActiveGroup\(\)/)
+  assert.doesNotMatch(groupedNewTabHandler[1] ?? '', /openNewWindow|createAndRegisterManagedWindow/)
+})
+
+test('automatic blank newtab focus reuses an already-open native omnibar', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const repoRoot = resolve(import.meta.dirname, '../..')
+  const runtimeSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/tabs/hooks/use-contentview-runtime.ts'),
+    'utf8',
+  )
+  const addressBarSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/navigation/components/address-bar.tsx'),
+    'utf8',
+  )
+
+  assert.match(runtimeSource, /new CustomEvent\('browser-shell:focus-active-address-bar'\)/)
+  assert.doesNotMatch(runtimeSource, /pendingNewtabInputFocusIdsRef|newtab\.focus-input-requested/)
+  assert.match(addressBarSource, /retargetOpenBlankNewtabOmnibar\('active-tab-change'\)/)
+  assert.match(addressBarSource, /latestOmnibarInputRef\.current\.trim\(\)\.length !== 0/)
+})
+
 test('accelerators normalize consistently for comparison and Electron', () => {
   assert.deepEqual(parseAccelerator('CommandOrControl+Shift+t', 'darwin'), {
     key: 'T',
@@ -78,7 +123,23 @@ test('accelerators normalize consistently for comparison and Electron', () => {
     'shift+command+t',
   )
   assert.equal(
+    normalizeAcceleratorForCompare('CommandOrControl+Shift+Plus', 'darwin'),
+    'command+plus',
+  )
+  assert.equal(
+    normalizeAcceleratorForCompare('CommandOrControl+=', 'darwin'),
+    'command+plus',
+  )
+  assert.equal(
     normalizeAcceleratorForElectron('cmdorctrl+plus', 'darwin'),
+    'Command+Plus',
+  )
+  assert.equal(
+    normalizeAcceleratorForElectron('CommandOrControl+Shift+Plus', 'darwin'),
+    'Command+Plus',
+  )
+  assert.equal(
+    normalizeAcceleratorForElectron('CommandOrControl+=', 'darwin'),
     'Command+Plus',
   )
   assert.equal(
@@ -101,8 +162,14 @@ test('shortcut display uses macOS menu glyphs', () => {
 
 test('platform defaults and remapping flags are exposed from the catalog', () => {
   assert.equal(getDefaultShortcutAccelerator('tabs.new', 'darwin'), 'CommandOrControl+T')
+  assert.equal(getDefaultShortcutAccelerator('tabs.new-in-active-group', 'darwin'), 'CommandOrControl+N')
   assert.equal(getDefaultShortcutAccelerator('chat.toggle-side-panel', 'darwin'), 'CommandOrControl+Shift+E')
   assert.equal(getDefaultShortcutAccelerator('chat.attach-project', 'darwin'), 'CommandOrControl+O')
+  assert.equal(getShortcut('app.new-window' as BrowserShortcutId), undefined)
+  assert.equal(normalizeAcceleratorForElectron(
+    getDefaultShortcutAccelerator('tabs.new-in-active-group', 'darwin'),
+    'darwin',
+  ), 'Command+N')
   assert.equal(
     getDefaultShortcutAccelerator('chat.copy-branch', 'darwin'),
     null,
@@ -110,7 +177,14 @@ test('platform defaults and remapping flags are exposed from the catalog', () =>
   )
   assert.equal(getDefaultShortcutAccelerator('app.new-incognito-window', 'darwin'), 'CommandOrControl+Shift+N')
   assert.equal(getDefaultShortcutAccelerator('page.zoom-in', 'darwin'), 'CommandOrControl+Plus')
+  assert.deepEqual(getShortcut('page.zoom-in')?.alternateAccelerators, [
+    'CommandOrControl+=',
+    'CommandOrControl+Shift+=',
+  ])
   assert.equal(getDefaultShortcutAccelerator('page.zoom-out', 'darwin'), 'CommandOrControl+-')
+  assert.deepEqual(getShortcut('page.zoom-out')?.alternateAccelerators, [
+    'CommandOrControl+Shift+-',
+  ])
   assert.equal(getDefaultShortcutAccelerator('page.zoom-reset', 'darwin'), 'CommandOrControl+0')
   assert.equal(getDefaultShortcutAccelerator('app.close-window', 'darwin'), null)
   assert.equal(getDefaultShortcutAccelerator('app.close-window', 'win32'), 'CommandOrControl+Shift+W')

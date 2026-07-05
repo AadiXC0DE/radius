@@ -130,6 +130,33 @@ export function ensureAgentChatSchema(db: AgentChatDatabase): void {
       ON chat_conversations(archived, updated_at DESC, conversation_id DESC);
     CREATE INDEX IF NOT EXISTS idx_agent_chat_conversations_scope
       ON chat_conversations(scope_id, updated_at DESC, conversation_id DESC);
+
+    CREATE TABLE IF NOT EXISTS codex_bridge_threads (
+      conversation_id TEXT PRIMARY KEY,
+      codex_thread_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_codex_bridge_threads_updated_at
+      ON codex_bridge_threads(updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS claude_code_sessions (
+      conversation_id TEXT PRIMARY KEY,
+      claude_session_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_claude_code_sessions_updated_at
+      ON claude_code_sessions(updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS cursor_agent_threads (
+      conversation_id TEXT PRIMARY KEY,
+      cursor_agent_id TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_chat_cursor_agent_threads_updated_at
+      ON cursor_agent_threads(updated_at DESC);
   `)
   if (!hasColumn(db, 'turn_file_changes', 'display_diff')) {
     db.exec('ALTER TABLE turn_file_changes ADD COLUMN display_diff TEXT')

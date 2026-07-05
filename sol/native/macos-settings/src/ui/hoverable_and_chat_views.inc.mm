@@ -240,14 +240,14 @@ static void ClearCustomHoverStateInView(NSView* view) {
 @property(nonatomic, strong) NSView* statusDot;
 @property(nonatomic, strong) NSView* separator;
 @property(nonatomic, copy) NSString* logoId;
-@property(nonatomic, assign) BOOL defaultProvider;
 @property(nonatomic, assign) BOOL drawsSeparator;
 - (void)configureWithAgent:(NSDictionary*)agent
                   selected:(BOOL)selected
                  isDefault:(BOOL)isDefault
             drawsSeparator:(BOOL)drawsSeparator
                statusColor:(NSColor*)statusColor
-               statusLabel:(NSString*)statusLabel;
+               statusLabel:(NSString*)statusLabel
+           connectionLabel:(NSString*)connectionLabel;
 @end
 
 @implementation ChatProviderTableCellView
@@ -287,7 +287,7 @@ static void ClearCustomHoverStateInView(NSView* view) {
   self.subtitleLabel.bordered = NO;
   self.subtitleLabel.bezeled = NO;
   self.subtitleLabel.drawsBackground = NO;
-  self.subtitleLabel.stringValue = @"Default Provider";
+  self.subtitleLabel.stringValue = @"Not connected";
   self.subtitleLabel.font = [NSFont systemFontOfSize:11];
   self.subtitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
   [self addSubview:self.subtitleLabel];
@@ -316,7 +316,7 @@ static void ClearCustomHoverStateInView(NSView* view) {
   self.iconView.frame = AgentLogoFrame(self.logoId ?: @"codex");
 
   CGFloat nameWidth = MAX(0.0, innerWidth - 90.0);
-  self.nameLabel.frame = NSMakeRect(52, self.defaultProvider ? 8 : 15, nameWidth, 18);
+  self.nameLabel.frame = NSMakeRect(52, 8, nameWidth, 18);
   self.subtitleLabel.frame = NSMakeRect(52, 26, nameWidth, 15);
 
   const CGFloat dotSize = 8.0;
@@ -330,14 +330,19 @@ static void ClearCustomHoverStateInView(NSView* view) {
                  isDefault:(BOOL)isDefault
             drawsSeparator:(BOOL)drawsSeparator
                statusColor:(NSColor*)statusColor
-               statusLabel:(NSString*)statusLabel {
+               statusLabel:(NSString*)statusLabel
+           connectionLabel:(NSString*)connectionLabel {
+  (void)isDefault;
   NSString* label = NativeString(DictionaryValue(agent, @"label"), @"Provider");
   NSString* logoId = NativeString(DictionaryValue(agent, @"logo"), @"codex");
   NSColor* primaryText = selected ? [NSColor whiteColor] : [NSColor labelColor];
-  NSColor* secondaryText = selected ? [[NSColor whiteColor] colorWithAlphaComponent:0.72] : [[NSColor labelColor] colorWithAlphaComponent:0.55];
+  NSColor* secondaryText = selected
+                              ? [[NSColor whiteColor] colorWithAlphaComponent:0.72]
+                              : (SettingsViewUsesDarkAppearance(self)
+                                   ? [[NSColor whiteColor] colorWithAlphaComponent:0.62]
+                                   : [NSColor labelColor]);
 
   self.logoId = logoId;
-  self.defaultProvider = isDefault;
   self.drawsSeparator = drawsSeparator;
   self.layer.backgroundColor = (selected ? HexColor(0x0076F9) : NSColor.clearColor).CGColor;
 
@@ -345,7 +350,8 @@ static void ClearCustomHoverStateInView(NSView* view) {
   self.iconView.image = AgentLogoImage(logoId);
   self.nameLabel.stringValue = label;
   self.nameLabel.textColor = primaryText;
-  self.subtitleLabel.hidden = !isDefault;
+  self.subtitleLabel.stringValue = connectionLabel ?: @"";
+  self.subtitleLabel.hidden = NO;
   self.subtitleLabel.textColor = secondaryText;
   self.statusDot.layer.backgroundColor = (statusColor ?: [NSColor systemGrayColor]).CGColor;
   self.statusDot.toolTip = statusLabel ?: @"";

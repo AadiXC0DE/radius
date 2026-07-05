@@ -8,7 +8,8 @@
 //
 // Surface:
 //   - normal tab-search menu: Open Tabs, Recently Closed, History,
-//     and Bookmarks sections/actions
+//     and Bookmarks sections/actions, with a search field for open
+//     tabs
 //   - split-with-tab menu: compact list of split targets
 //   - one NSMenuItem per tab/recent entry (favicon as `image`, title
 //     as `title`)
@@ -17,9 +18,11 @@
 // resolves the promise with the chosen intent. Esc / outside-click
 // dismisses with no selection.
 //
-// The search-field plumbing remains available for future menu kinds,
-// but the normal Cmd+Shift+A menu intentionally uses a sectioned,
-// Chrome-style layout without a search row.
+// Live filtering: in the normal tab-search menu, character keystrokes
+// flow into the search field via a local NSEvent monitor; on each text
+// change we hide non-matching tab items via NSMenuItem.hidden so the
+// visible open-tab surface tracks the query without rebuilding the
+// menu.
 //
 // JavaScript surface (consumed by
 // browser-shell/src/main/lib/native-tab-search-popover-bridge.ts):
@@ -278,6 +281,16 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @implementation BSTabSearchRecentlyClosedEntry
 @end
 
+@interface BSTabSearchCommandEntry : NSObject
+@property(nonatomic, copy) NSString* action;
+@property(nonatomic, copy) NSString* label;
+@property(nonatomic, assign) BOOL enabled;
+@property(nonatomic, assign) BOOL separatorBefore;
+@end
+
+@implementation BSTabSearchCommandEntry
+@end
+
 @class BSTabSearchHeaderView;
 @class BSTabSearchMenuHelper;
 @class BSTabSearchTabItemView;
@@ -313,10 +326,12 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @property(nonatomic, strong) NSMutableArray<NSMenuItem*>* tabItems;
 @property(nonatomic, strong) NSMutableArray<BSTabSearchEntry*>* tabEntries;
 @property(nonatomic, strong, nullable) NSMenuItem* sectionHeaderItem;
+@property(nonatomic, strong, nullable) NSMenuItem* showAllOpenTabsItem;
 @property(nonatomic, strong, nullable) NSMenuItem* emptyStateItem;
 @property(nonatomic, strong, nullable) BSTabSearchHeaderView* headerView;
 @property(nonatomic, strong, nullable) NSTimer* caretBlinkTimer;
 @property(nonatomic, assign) BOOL searchEnabled;
+@property(nonatomic, assign) NSUInteger defaultVisibleOpenTabCount;
 /**
  * Fired on every highlight change (mouse hover or arrow-key
  * navigation). `tabId` is the represented tabId of the highlighted
@@ -328,6 +343,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @property(nonatomic, copy, nullable) void (^previewHandler)(NSNumber* _Nullable tabId);
 - (void)didSelectTab:(NSMenuItem*)sender;
 - (void)didSelectNewTab:(NSMenuItem*)sender;
+- (void)didSelectCommand:(NSMenuItem*)sender;
 - (void)didSelectRecentlyClosedEntry:(NSMenuItem*)sender;
 - (void)didSelectHistory:(NSMenuItem*)sender;
 - (void)didSelectBookmarks:(NSMenuItem*)sender;
@@ -339,6 +355,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
 @interface BSTabSearchHeaderView : NSView
 @property(nonatomic, strong) NSSearchField* searchField;
 @property(nonatomic, weak) BSTabSearchMenuHelper* helper;
+- (void)resizeSearchFieldToMenuWindow;
 @end
 
 @implementation BSTabSearchHeaderView
@@ -382,6 +399,27 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   [header addSubview:field];
   header.searchField = field;
   return header;
+}
+
+- (void)resizeSearchFieldToMenuWindow {
+  NSWindow* window = self.window;
+  NSView* contentView = window.contentView;
+  if (!window || !contentView || !self.searchField) return;
+
+  const CGFloat kHorizontalInset = 4.0;
+  NSRect frameInContent = [self convertRect:self.bounds toView:contentView];
+  CGFloat availableWidth =
+      NSWidth(contentView.bounds) - NSMinX(frameInContent);
+  if (availableWidth <= 0) return;
+
+  NSRect headerFrame = self.frame;
+  headerFrame.size.width = availableWidth;
+  self.frame = headerFrame;
+
+  NSRect fieldFrame = self.searchField.frame;
+  fieldFrame.origin.x = kHorizontalInset;
+  fieldFrame.size.width = MAX(0, availableWidth - kHorizontalInset * 2);
+  self.searchField.frame = fieldFrame;
 }
 
 @end
@@ -555,6 +593,13 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   self.selectedAction = @"new-tab";
 }
 
+- (void)didSelectCommand:(NSMenuItem*)sender {
+  id payload = objc_getAssociatedObject(sender, kTabSearchMenuPayloadKey);
+  if (![payload isKindOfClass:[NSString class]]) return;
+  self.selectedTabId = nil;
+  self.selectedAction = (NSString*)payload;
+}
+
 - (void)didSelectRecentlyClosedEntry:(NSMenuItem*)sender {
   id payload = objc_getAssociatedObject(sender, kTabSearchMenuPayloadKey);
   if (![payload isKindOfClass:[NSDictionary class]]) return;
@@ -620,6 +665,7 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   // makeKeyWindow flips an internal flag that disables hover-driven
   // item highlighting). The caret-blink keep-alive timer below is
   // sufficient to keep the field editor's insertion point visible.
+  [self.headerView resizeSearchFieldToMenuWindow];
   [menuWindow makeFirstResponder:field];
   // Force the field editor into the cell. selectText: ensures the
   // current editor exists and the caret is visible immediately even
@@ -704,12 +750,13 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
   NSString* query = [self.headerView.searchField.stringValue
       stringByTrimmingCharactersInSet:[NSCharacterSet
                                           whitespaceAndNewlineCharacterSet]];
+  BOOL hasQuery = query.length > 0;
   NSUInteger visibleCount = 0;
   for (NSUInteger i = 0; i < self.tabItems.count; i++) {
     NSMenuItem* item = self.tabItems[i];
     BSTabSearchEntry* entry = self.tabEntries[i];
-    BOOL match = YES;
-    if (query.length > 0) {
+    BOOL match = i < self.defaultVisibleOpenTabCount;
+    if (hasQuery) {
       match =
           ([entry.title rangeOfString:query
                               options:NSCaseInsensitiveSearch].location !=
@@ -725,7 +772,10 @@ NSString* TruncateTitleToWidth(NSString* title, CGFloat maxWidth) {
     if (match) visibleCount++;
   }
   self.sectionHeaderItem.hidden = (visibleCount == 0);
-  self.emptyStateItem.hidden = (visibleCount > 0);
+  BOOL showAllHidden =
+      hasQuery || self.tabItems.count <= self.defaultVisibleOpenTabCount;
+  self.showAllOpenTabsItem.hidden = showAllHidden;
+  self.emptyStateItem.hidden = !hasQuery || visibleCount > 0;
 }
 
 @end
@@ -844,6 +894,39 @@ NSArray<BSTabSearchRecentlyClosedEntry*>* BuildRecentlyClosedEntriesFromPayload(
   return entries;
 }
 
+NSArray<BSTabSearchCommandEntry*>* BuildCommandEntriesFromPayload(
+    NSDictionary* payload) {
+  NSArray* raw = payload[@"commands"];
+  if (![raw isKindOfClass:[NSArray class]]) return @[];
+  NSMutableArray<BSTabSearchCommandEntry*>* entries =
+      [NSMutableArray arrayWithCapacity:raw.count];
+  for (id rawEntry in raw) {
+    if (![rawEntry isKindOfClass:[NSDictionary class]]) continue;
+    NSDictionary* dict = (NSDictionary*)rawEntry;
+    NSString* action = [dict[@"action"] isKindOfClass:[NSString class]]
+                           ? (NSString*)dict[@"action"]
+                           : @"";
+    NSString* label = [dict[@"label"] isKindOfClass:[NSString class]]
+                          ? (NSString*)dict[@"label"]
+                          : @"";
+    if (action.length == 0 || label.length == 0) continue;
+
+    BSTabSearchCommandEntry* entry = [[BSTabSearchCommandEntry alloc] init];
+    entry.action = action;
+    entry.label = label;
+    id rawEnabled = dict[@"enabled"];
+    entry.enabled = [rawEnabled respondsToSelector:@selector(boolValue)]
+                        ? [rawEnabled boolValue]
+                        : YES;
+    id rawSeparatorBefore = dict[@"separatorBefore"];
+    entry.separatorBefore =
+        [rawSeparatorBefore respondsToSelector:@selector(boolValue)] &&
+        [rawSeparatorBefore boolValue];
+    [entries addObject:entry];
+  }
+  return entries;
+}
+
 NSMenuItem* BuildSectionHeaderItem(NSString* title, CGFloat width) {
   // Use a custom view rather than `attributedTitle` so we control the
   // leading indent and font size ourselves. Stock NSMenu items
@@ -909,6 +992,19 @@ NSMenuItem* BuildNewTabItem(BSTabSearchMenuHelper* helper) {
                                                action:@selector(didSelectNewTab:)
                                         keyEquivalent:@""];
   item.target = helper;
+  return item;
+}
+
+NSMenuItem* BuildCommandItem(BSTabSearchCommandEntry* entry,
+                             BSTabSearchMenuHelper* helper) {
+  NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:entry.label
+                                               action:@selector(didSelectCommand:)
+                                        keyEquivalent:@""];
+  item.target = helper;
+  item.enabled = entry.enabled;
+  objc_setAssociatedObject(item, kTabSearchMenuPayloadKey,
+                           entry.action ?: @"",
+                           OBJC_ASSOCIATION_COPY_NONATOMIC);
   return item;
 }
 
@@ -1107,6 +1203,8 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   NSArray<BSTabSearchEntry*>* entries = BuildEntriesFromPayload(payload);
   NSArray<BSTabSearchRecentlyClosedEntry*>* recentlyClosedEntries =
       BuildRecentlyClosedEntriesFromPayload(payload);
+  NSArray<BSTabSearchCommandEntry*>* commandEntries =
+      BuildCommandEntriesFromPayload(payload);
   NSRect anchorRect = AnchorRectFromPayload(payload);
   if (NSIsEmptyRect(anchorRect)) {
     NSRect bounds = sourceView.bounds;
@@ -1126,7 +1224,7 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   helper.tabItems = [NSMutableArray arrayWithCapacity:entries.count];
   helper.tabEntries = [NSMutableArray arrayWithArray:entries];
   helper.previewHandler = previewBlock;
-  helper.searchEnabled = NO;
+  helper.searchEnabled = !splitMenu;
 
   NSMenu* menu = [[NSMenu alloc] init];
   menu.autoenablesItems = NO;
@@ -1140,10 +1238,9 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     menu.presentationStyle = NSMenuPresentationStyleRegular;
   }
 
-  // Search field header. The normal Cmd+Shift+A menu now follows the
-  // sectioned Chrome-style treatment (Open Tabs / Recently Closed /
-  // History / Bookmarks), so search is only present if explicitly
-  // re-enabled for a future menu kind.
+  // Search field header. The split-with-tab menu intentionally omits
+  // search so the first visible row is the section title, matching the
+  // native menu treatment in the address bar.
   BSTabSearchHeaderView* header = nil;
   if (helper.searchEnabled) {
     header = [BSTabSearchHeaderView headerWithWidth:kMenuMinWidth
@@ -1160,13 +1257,26 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   [menu addItem:sectionHeaderItem];
   helper.sectionHeaderItem = sectionHeaderItem;
 
+  for (BSTabSearchCommandEntry* entry in commandEntries) {
+    if (entry.separatorBefore) {
+      [menu addItem:[NSMenuItem separatorItem]];
+    }
+    [menu addItem:BuildCommandItem(entry, helper)];
+  }
+
+  if (commandEntries.count > 0 && entries.count > 0) {
+    [menu addItem:[NSMenuItem separatorItem]];
+  }
+
   // Tab rows.
   NSUInteger visibleOpenTabCount = splitMenu
                                        ? entries.count
                                        : MIN(entries.count, kVisibleOpenTabs);
-  for (NSUInteger index = 0; index < visibleOpenTabCount; index++) {
+  helper.defaultVisibleOpenTabCount = visibleOpenTabCount;
+  for (NSUInteger index = 0; index < entries.count; index++) {
     BSTabSearchEntry* entry = entries[index];
     NSMenuItem* item = BuildTabRowItem(entry, helper, kMenuMinWidth);
+    item.hidden = index >= visibleOpenTabCount;
     [menu addItem:item];
     [helper.tabItems addObject:item];
   }
@@ -1175,8 +1285,19 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     NSArray<BSTabSearchEntry*>* hiddenOpenTabs =
         [entries subarrayWithRange:NSMakeRange(
             visibleOpenTabCount, entries.count - visibleOpenTabCount)];
-    [menu addItem:BuildTabSubmenuItem(@"Show All", @"ellipsis",
-                                      hiddenOpenTabs, helper, kMenuMinWidth)];
+    NSMenuItem* showAllItem =
+        BuildTabSubmenuItem(@"Show All", @"ellipsis", hiddenOpenTabs, helper,
+                            kMenuMinWidth);
+    [menu addItem:showAllItem];
+    helper.showAllOpenTabsItem = showAllItem;
+  }
+
+  // Empty-state row (shown when filtering zeroes out open tabs).
+  if (helper.searchEnabled) {
+    NSMenuItem* emptyStateItem = BuildEmptyStateItem();
+    emptyStateItem.hidden = YES;
+    [menu addItem:emptyStateItem];
+    helper.emptyStateItem = emptyStateItem;
   }
 
   if (includeNewTabItem) {
@@ -1212,14 +1333,6 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     [menu addItem:BuildFooterActionItem(@"Bookmarks", @"bookmark",
                                         @selector(didSelectBookmarks:),
                                         helper)];
-  }
-
-  // Empty-state row (shown when filter zeroes out the list).
-  if (helper.searchEnabled) {
-    NSMenuItem* emptyStateItem = BuildEmptyStateItem();
-    emptyStateItem.hidden = (entries.count > 0);
-    [menu addItem:emptyStateItem];
-    helper.emptyStateItem = emptyStateItem;
   }
 
   // Register session for programmatic hide().

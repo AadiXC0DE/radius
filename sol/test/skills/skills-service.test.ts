@@ -68,7 +68,7 @@ async function writeSkillInSkillsDir(
     '---',
     `name: ${id}`,
     `description: ${description}`,
-    'author: Inspector',
+    'author: Sol',
     '---',
     body,
     '',
@@ -129,7 +129,7 @@ test('browser-shell skills service loads Sol and Codex skills and prefers Sol du
   })
 })
 
-test('browser-shell skills service ignores legacy Inspector skills', async () => {
+test('browser-shell skills service ignores legacy Sol skills', async () => {
   await withTempSkills(async ({ root }) => {
     await writeSkillInSkillsDir(join(root, '.inspector', 'skills'), 'legacy-inspector-skill')
 
@@ -468,6 +468,6 @@ test('browser-shell skills service returns full content for a skill', async () =
 
     assert.equal(result.success, true)
     assert.match(result.content ?? '', /Full skill instructions\./)
-    assert.equal(result.skill?.author, 'Inspector')
+    assert.equal(result.skill?.author, 'Sol')
   })
 })

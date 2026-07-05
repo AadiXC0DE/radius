@@ -135,6 +135,9 @@ export function importedTabsSnapshotToTabSessionSnapshot(
       ...(tab.favicons?.length ? { favicons: [...tab.favicons] } : {}),
       ...(groupId ? { groupId } : {}),
       ...(tab.pinned === true ? { pinned: true } : {}),
+      ...(tab.frozen === true ? { frozen: true } : {}),
+      ...(tab.discarded === true ? { discarded: true } : {}),
+      ...(tab.autoDiscardable === false ? { autoDiscardable: false } : {}),
     }
   })
 

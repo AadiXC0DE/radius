@@ -8,6 +8,7 @@
 
 import type { ChatAttachment, MentionContextDescriptor } from '@inspector/contracts'
 import type { BrowserShellChatMode, BrowserShellPermissionMode } from '@shared/chat/contracts'
+import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 import { debugChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
 
@@ -19,6 +20,7 @@ export type NewtabNavigationMode = 'push' | 'replace'
 export interface NewtabRuntimeSelectionRequest {
   provider: string
   model: string
+  credentialSource?: string
   intelligenceLevel?: string
   speed?: string
   permissionMode?: BrowserShellPermissionMode
@@ -85,11 +87,8 @@ function isRuntimeSelection(value: unknown): value is NewtabRuntimeSelectionRequ
   if (typeof candidate.model !== 'string' || candidate.model.length === 0) return false
   if (candidate.intelligenceLevel !== undefined && typeof candidate.intelligenceLevel !== 'string') return false
   if (candidate.speed !== undefined && typeof candidate.speed !== 'string') return false
-  const validPermissionMode = candidate.permissionMode === undefined || (
-    candidate.permissionMode === 'auto-approve'
-    || candidate.permissionMode === 'ask'
-    || candidate.permissionMode === 'default'
-  )
+  const validPermissionMode = candidate.permissionMode === undefined
+    || isBrowserShellPermissionMode(candidate.permissionMode)
   const validChatMode = (
     candidate.chatMode === undefined
     || candidate.chatMode === 'agent'

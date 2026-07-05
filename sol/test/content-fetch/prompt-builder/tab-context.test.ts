@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { preparePiPrompt } from '../../../src/main/lib/pi/pi-prompt-builder.ts'
 import type { BrowserShellChatStartRequest } from '../../../src/shared/chat/contracts.ts'
-import type { ResolvedAttachmentContent } from '../../../../../packages/contracts/src/index.ts'
+import type { ResolvedAttachmentContent } from '@inspector/contracts'
 
 const BASE_REQUEST: BrowserShellChatStartRequest = {
   requestId: 'rq-1',

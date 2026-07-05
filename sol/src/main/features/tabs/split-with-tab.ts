@@ -69,7 +69,15 @@ export function registerSplitWithTabHandlers(): void {
             placement: request?.placement === 'left' ? 'left' : 'below',
             menuKind: 'split-with-tab',
             sectionTitle: 'SPLIT WITH TAB',
-            includeNewTabItem: true,
+            includeNewTabItem: !Array.isArray(request?.commands) || request.commands.length === 0,
+            commands: Array.isArray(request?.commands)
+              ? request.commands.map((command) => ({
+                  action: String(command?.action ?? ''),
+                  label: String(command?.label ?? ''),
+                  enabled: command?.enabled !== false,
+                  separatorBefore: Boolean(command?.separatorBefore),
+                }))
+              : [],
             appearance: getNativeAppearanceForWindow(sourceWindow),
           },
           onPreview,
@@ -77,6 +85,11 @@ export function registerSplitWithTabHandlers(): void {
         if (
           intent.action === 'select' ||
           intent.action === 'new-tab' ||
+          intent.action === 'move-tab-left' ||
+          intent.action === 'move-tab-right' ||
+          intent.action === 'add-left-split' ||
+          intent.action === 'add-right-split' ||
+          intent.action === 'separate-tab-from-split' ||
           intent.action === 'cancel' ||
           intent.action === 'dismiss'
         ) {

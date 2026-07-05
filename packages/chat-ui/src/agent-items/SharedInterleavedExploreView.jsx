@@ -1,6 +1,6 @@
 import * as React from 'react';
 import clsx from 'clsx';
-import { BookOpenText, Check, ChevronRight, Copy, Globe, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react';
+import { BookOpenText, Check, ChevronRight, Copy, Globe, Layers, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react';
 import { CappedPre } from '../tools/CappedPre';
 import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
 import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
@@ -14,6 +14,8 @@ const FILE_LINK_CLASS_NAME = 'inline-flex min-w-0 truncate text-left text-[#339C
 function isToolVisible(tool) {
     if (tool.status === 'started' || tool.status === 'streaming') {
         const toolName = tool.toolName?.toLowerCase() ?? '';
+        if (tool.tool?.protocol === 'mcp' || isMcpTool(tool.toolName))
+            return true;
         if (isBrowserHarnessToolName(toolName))
             return true;
         if (tool.tool?.kind === 'edit' || tool.tool?.kind === 'write' || /(?:edit|write|patch|filechange)/.test(toolName))
@@ -704,6 +706,8 @@ function activityIconForDetail(detail) {
         return BookOpenText;
     if (isBrowserHarnessDetail(detail))
         return Globe;
+    if (detail.tool?.tool?.protocol === 'mcp' || isMcpTool(detail.tool?.toolName))
+        return Layers;
     if (detail.verb === 'created' || detail.verb === 'edited' || detail.verb === 'deleted')
         return PencilLine;
     if (detail.verb === 'fetched')
@@ -732,6 +736,9 @@ function activityIconForWorkModel(model, latestDetail, isActive) {
     const hasLists = model.counts.lists + model.counts.runningLists > 0;
     if (hasLists)
         return ListTree;
+    const hasMcpCalls = model.counts.mcp + model.counts.runningMcp > 0;
+    if (hasMcpCalls)
+        return Layers;
     return SquareTerminal;
 }
 function commandOutputFromTool(item) {
@@ -925,7 +932,7 @@ export function SharedInterleavedExploreView({ item, isStreaming, renderTool, })
     </>) : (<span data-streaming-style-part="interleaved-title" className="font-normal text-current">{displayedTitlePrefix}</span>);
     const summaryContent = (<>
       <ActivityIcon className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8}/>
-      <span data-streaming-style-part="interleaved-header" className={clsx('flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5', isExpandable && 'group-hover/collapsed-tool-activity:text-neutral-700 dark:group-hover/collapsed-tool-activity:text-neutral-200')} style={isActive && !fileChangeTitleDetail ? shimmerTextStyles : undefined} title={[displayedTitlePrefix, durationText].filter(Boolean).join(' ')}>
+      <span data-streaming-style-part="interleaved-header" className={clsx('flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate text-sm leading-5', isExpandable && 'group-hover/collapsed-tool-activity:text-neutral-700 dark:group-hover/collapsed-tool-activity:text-neutral-200')} style={isActive && (!fileChangeTitleDetail || fileChangeTitleIsRunning) ? shimmerTextStyles : undefined} title={[displayedTitlePrefix, durationText].filter(Boolean).join(' ')}>
         {summaryTitleContent}
         {durationText && <span data-streaming-style-part="interleaved-duration" className="ml-1.5 font-normal text-current">{durationText}</span>}
       </span>

@@ -429,7 +429,7 @@ export async function invokeSolCoreBrowserShellPath(
     return null
   }
   if (debugLogMethodPaths.has(path)) {
-    return await browserShell.debugLog(toRecord(args[0]))
+    return await browserShell.debugLog(toRecord(args[0]) as Parameters<typeof browserShell.debugLog>[0])
   }
   if (projectGitMethodPaths.has(path)) {
     const method = path.slice('projectGit.'.length) as keyof typeof browserShell.projectGit
@@ -508,6 +508,12 @@ export function subscribeSolCoreBrowserShellPath(
   }
   if (agentSubscriptionPaths.has(path) || chatSubscriptionPaths.has(path)) {
     if (path === 'agent.onChanged') return () => {}
+    // Conversation-scoped (no turn id): fires when main starts a turn the
+    // renderer didn't request, e.g. a background-task follow-up.
+    if (path === 'agent.turnStarted' || path === 'chat.turnStarted') {
+      const conversationId = requireChatConversationId(path, scope)
+      return window.browserShell.onChatConversationTurnStarted(conversationId, (payload) => emit(payload))
+    }
     const turnId = toStringValue(args[0])
     if (!turnId) throw new Error(`${path} requires a turn id`)
     const conversationId = requireChatConversationId(path, scope)

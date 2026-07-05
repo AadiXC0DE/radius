@@ -30,7 +30,7 @@ function getVisibleOptions(options: ChatInputProviderOption[]) {
 
 function isExplicitlyDisconnected(option: ChatInputProviderOption, connectionStatus?: ChatInputProviderStatusMap) {
   if (!connectionStatus) return false
-  if (option.id === 'Claude' || option.id === 'Inspector Agent') return false
+  if (option.id === 'Claude' || option.id === 'Sol Agent') return false
   return connectionStatus[option.id] === false
 }
 

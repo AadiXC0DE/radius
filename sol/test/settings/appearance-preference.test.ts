@@ -69,7 +69,7 @@ test('renderer appearance wiring uses persisted settings and private root state'
   assert.match(styles, /\.window-frame\s*\{[\s\S]*--window-c-titlebar-background:\s*var\(--window-titlebar-glass-highlight\), var\(--window-profile-glass-tint\);/)
   assert.match(app, /const privateBrowsing = currentProfile\?\.offTheRecord === true/)
   assert.match(app, /data-private-browsing=\{privateBrowsing \? 'true' : 'false'\}/)
-  assert.match(app, /ActivePageTintFrameSync enabled=\{!isPwaWindow && !isSidebar && !privateBrowsing\}/)
+  assert.match(app, /ActivePageTintFrameSync enabled=\{!isStandaloneWindow && !isSidebar && !privateBrowsing\}/)
   assert.match(app, /const \{ profiles, openProfileWindow, currentProfile \} = useProfiles\(\)/)
   assert.match(app, /forceTheme: privateBrowsing \? 'dark' : undefined/)
 
@@ -293,6 +293,7 @@ test('native overlays receive explicit appearance payloads', () => {
 
 test('internal pages receive theme and private profile state', () => {
   const chatBridge = source('src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts')
+  const chatCommandBridge = source('src/renderer/features/tabs/hooks/chat-command-bridge.ts')
   const profileBridge = source('src/renderer/features/tabs/hooks/use-profile-color-bridge.ts')
   const theme = source('src/renderer/lib/internal-pages/theme.ts')
   const chatPage = source('src/renderer/internal-pages/chat/main.tsx')
@@ -300,9 +301,9 @@ test('internal pages receive theme and private profile state', () => {
   const haloColor = source('src/renderer/internal-pages/newtab/helpers/halo-color.ts')
   const styles = source('src/renderer/shared/styles/browser-shell.css')
 
-  assert.match(chatBridge, /postThemeToInternalPage/)
+  assert.match(chatBridge, /postAppearanceStateToInternalPage/)
   assert.match(chatBridge, /subscribeToNewtabReady/)
-  assert.match(chatBridge, /theme:changed/)
+  assert.match(chatCommandBridge, /theme:changed/)
   assert.match(chatBridge, /forceTheme: privateBrowsing \? 'dark' : undefined/)
   assert.match(profileBridge, /offTheRecord: currentProfile\?\.offTheRecord === true/)
   assert.match(profileBridge, /subscribeToNewtabReady/)

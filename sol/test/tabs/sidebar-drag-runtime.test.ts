@@ -26,7 +26,9 @@ const groups = [
   {
     collapsed: false,
     color: '#aaa',
+    createdAt: 1,
     id: 'normal',
+    name: 'Normal',
     pinned: false,
     tabIds: [2, 3],
     title: 'Normal',
@@ -34,7 +36,9 @@ const groups = [
   {
     collapsed: false,
     color: '#bbb',
+    createdAt: 2,
     id: 'pinned',
+    name: 'Pinned',
     pinned: true,
     tabIds: [5],
     title: 'Pinned',
@@ -133,6 +137,7 @@ test('pinned and native drag handoffs clear stale group reentry memory', () => {
 
 test('leaving pinned preview clears the temporary source-order anchor', () => {
   const session = {
+    normalDropAcceptedClientY: 320,
     normalDropOrderIndex: 4,
     pinnedDropIndex: 1,
     sourceOrderRestoredForPinnedPreview: true,
@@ -141,6 +146,7 @@ test('leaving pinned preview clears the temporary source-order anchor', () => {
   resetSidebarTabDragPinnedPreviewState(session)
 
   assert.deepEqual(session, {
+    normalDropAcceptedClientY: null,
     normalDropOrderIndex: null,
     pinnedDropIndex: null,
     sourceOrderRestoredForPinnedPreview: false,
@@ -149,6 +155,7 @@ test('leaving pinned preview clears the temporary source-order anchor', () => {
 
 test('pinned preview cleanup preserves normal reorder anchors outside pinned handoff', () => {
   const session = {
+    normalDropAcceptedClientY: 320,
     normalDropOrderIndex: 4,
     pinnedDropIndex: null,
     sourceOrderRestoredForPinnedPreview: false,
@@ -157,6 +164,7 @@ test('pinned preview cleanup preserves normal reorder anchors outside pinned han
   resetSidebarTabDragPinnedPreviewState(session)
 
   assert.deepEqual(session, {
+    normalDropAcceptedClientY: 320,
     normalDropOrderIndex: 4,
     pinnedDropIndex: null,
     sourceOrderRestoredForPinnedPreview: false,

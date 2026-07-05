@@ -151,6 +151,27 @@ function getEffectiveConflictPolicy(
   return getPlatformStore(store, platform).conflictPolicies?.[id] ?? defaultPolicy
 }
 
+function getNormalizedAlternateAccelerators(
+  id: BrowserShortcutId,
+  accelerator: string | null,
+  defaultAccelerator: string | null,
+  platform: NodeJS.Platform,
+): string[] {
+  if (!accelerator || accelerator !== defaultAccelerator) return []
+  const normalizedPrimary = normalizeAcceleratorForCompare(accelerator, platform)
+  const shortcut = getShortcut(id)
+  const seen = new Set<string>()
+  return (shortcut?.alternateAccelerators ?? [])
+    .map((alternate) => normalizeAcceleratorForCompare(alternate, platform))
+    .filter((normalized): normalized is string => {
+      if (!normalized || normalized === normalizedPrimary || seen.has(normalized)) {
+        return false
+      }
+      seen.add(normalized)
+      return true
+    })
+}
+
 function isUnsafeBareKey(accelerator: string, platform: NodeJS.Platform): boolean {
   const parsed = parseAccelerator(accelerator, platform)
   if (!parsed) return true
@@ -214,6 +235,12 @@ export function getEffectiveShortcutEntries(
       display: accelerator ? formatShortcutForDisplay(accelerator) : null,
       defaultDisplay: defaultAccelerator ? formatShortcutForDisplay(defaultAccelerator) : null,
       normalizedAccelerator: normalizeAcceleratorForCompare(accelerator, platform),
+      normalizedAlternateAccelerators: getNormalizedAlternateAccelerators(
+        shortcut.id,
+        accelerator,
+        defaultAccelerator,
+        platform,
+      ),
       remappable: isShortcutRemappable(shortcut),
       conflictPolicy: getEffectiveConflictPolicy(shortcut.id, store, platform),
       defaultConflictPolicy: getDefaultConflictPolicy(shortcut),

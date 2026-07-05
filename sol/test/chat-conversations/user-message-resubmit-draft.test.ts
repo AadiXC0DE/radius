@@ -11,9 +11,10 @@ const readResubmitDraft = resubmitDraftModule.readResubmitDraft
   ?? resubmitDraftModule.default?.readResubmitDraft
 
 assert.equal(typeof readResubmitDraft, 'function')
+const readDraft = readResubmitDraft as NonNullable<typeof readResubmitDraft>
 
 test('resubmit draft reads the live editor value instead of stale React state', () => {
-  const draft = readResubmitDraft({
+  const draft = readDraft({
     getText: () => 'edited message',
     getHTML: () => '<p>edited message</p>',
   }, {
@@ -28,7 +29,7 @@ test('resubmit draft reads the live editor value instead of stale React state', 
 })
 
 test('resubmit draft falls back to state when no editor is mounted', () => {
-  const draft = readResubmitDraft(null, {
+  const draft = readDraft(null, {
     text: 'state message',
     html: '<p>state message</p>',
   })

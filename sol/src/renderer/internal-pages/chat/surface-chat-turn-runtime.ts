@@ -65,6 +65,13 @@ export interface SurfaceChatTurns {
 export interface SolCoreChatTurnApi {
   onTurnEvents(turnId: string, callback: (payload: unknown) => void): () => void
   onTurnEnd(turnId: string, callback: (payload: unknown) => void): () => void
+  /**
+   * Conversation-scoped push for turns this surface did not start (e.g. a
+   * Claude Code background task finished and its follow-up turn is streaming).
+   * Optional: older hosts don't expose it, and the runtime degrades to
+   * hydrate-time discovery.
+   */
+  onConversationTurnStarted?(callback: (payload: unknown) => void): () => void
   resumeTurn(request: { turnId: string; afterSeq: number }): Promise<unknown>
   activeTurnForConversation(request: {
     conversationId: string
@@ -203,6 +210,8 @@ export class SurfaceChatTurnRuntime {
   private activeTurnId: string | null = null
   private offEvents: (() => void) | null = null
   private offEnd: (() => void) | null = null
+  /** Conversation-lifetime listener for turns started without this surface. */
+  private offTurnStarted: (() => void) | null = null
   private poll: ReturnType<typeof setInterval> | null = null
   private commitTimer: CoalescedSchedule | null = null
 
@@ -244,10 +253,14 @@ export class SurfaceChatTurnRuntime {
     this.activeTurnIndexHint = null
     this.commit()
 
+    this.offTurnStarted?.()
+    this.offTurnStarted = null
+
     if (!chatId) {
       this.reconcileSubscription()
       return
     }
+    this.subscribeConversationTurnStarted(chatId)
     void this.hydrate(chatId, this.hydrateToken)
     this.reconcileSubscription()
   }
@@ -257,6 +270,31 @@ export class SurfaceChatTurnRuntime {
     this.hydrateToken++
     this.cancelScheduledCommit()
     this.teardownSubscription()
+    this.offTurnStarted?.()
+    this.offTurnStarted = null
+  }
+
+  /**
+   * Watch for turns main starts without a renderer request (agent-initiated
+   * background-task follow-ups) and attach to them like a discovered turn.
+   */
+  private subscribeConversationTurnStarted(chatId: string): void {
+    const api = this.resolveApi()
+    if (!api?.onConversationTurnStarted) return
+    this.offTurnStarted = api.onConversationTurnStarted((payload) => {
+      if (this.chatId !== chatId) return
+      const started = payload as Partial<{
+        conversationId: string
+        turnId: string
+        activeTurnIndex: number
+      }> | null
+      const turnId = typeof started?.turnId === 'string' && started.turnId ? started.turnId : null
+      if (!turnId || started?.conversationId !== chatId) return
+      const activeTurnIndex = normalizeTurnIndex(started?.activeTurnIndex ?? null)
+      if (activeTurnIndex !== null) this.recordTurnIndex(turnId, activeTurnIndex, { prune: false })
+      this.discoveredTurnId = turnId
+      this.reconcileSubscription()
+    })
   }
 
   /**

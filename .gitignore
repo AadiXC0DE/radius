@@ -48,6 +48,8 @@ Thumbs.db
 !.agents/skills/sol-contentview-overlays/**
 !.agents/skills/sol-chat-surface-bindings/
 !.agents/skills/sol-chat-surface-bindings/**
+!.agents/skills/sol-agent-harnesses/
+!.agents/skills/sol-agent-harnesses/**
 .claude/
 .codex/
 .gemini/

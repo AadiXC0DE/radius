@@ -8,12 +8,16 @@ import test from 'node:test'
 
 const solRoot = join(import.meta.dirname, '../..')
 const resolverPath = join(solRoot, 'scripts/resolve-electron-exec-path.cjs')
+const devElectronCliArgsPath = join(solRoot, 'scripts/resolve-dev-electron-cli-args.cjs')
+const devElectronViteRunnerPath = join(solRoot, 'scripts/run-electron-vite-dev.cjs')
+const devUserDataDirPath = join(solRoot, 'scripts/resolve-dev-user-data-dir.cjs')
 
 test('Sol dev forces electron-vite to use the Sol Electron fork alias', async () => {
   const packageJson = JSON.parse(
     await readFile(join(solRoot, 'package.json'), 'utf8'),
   ) as { scripts?: Record<string, string> }
   const devScript = packageJson.scripts?.dev ?? ''
+  const devRunner = await readFile(devElectronViteRunnerPath, 'utf8')
   const builderConfig = await readFile(join(solRoot, 'electron-builder.yml'), 'utf8')
   const makefile = await readFile(join(solRoot, '..', 'Makefile'), 'utf8')
   const electronForkRoot = join(solRoot, '..', 'electron-dev', 'src', 'electron')
@@ -30,6 +34,36 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
     devScript,
     /ELECTRON_EXEC_PATH="\$\(node \.\/scripts\/resolve-electron-exec-path\.cjs\)"/,
     'electron-vite should not resolve a root workspace electron peer',
+  )
+  assert.match(
+    devScript,
+    /ELECTRON_OS_CRYPT_APP_NAME="\$\{ELECTRON_OS_CRYPT_APP_NAME:-Sol Dev\}"/,
+    'direct Sol dev launches should use the dev-only macOS OSCrypt identity',
+  )
+  assert.match(
+    devScript,
+    /run-electron-vite-dev\.cjs/,
+    'direct Sol dev launches should use the wrapper that forwards Electron CLI args after --',
+  )
+  assert.match(
+    devRunner,
+    /resolveDevElectronCliArgs/,
+    'the dev runner should merge required Electron CLI args instead of replacing developer args',
+  )
+  assert.match(
+    devRunner,
+    /args\.push\('--', \.\.\.electronArgs\)/,
+    'the dev runner should pass Electron args after -- so electron-vite does not overwrite them with []',
+  )
+  assert.match(
+    devScript,
+    /resolve-dev-user-data-dir\.cjs/,
+    'direct Sol dev launches should use an isolated dev user data directory',
+  )
+  assert.doesNotMatch(
+    devScript,
+    /SOL_SECURE_JSON_STORE_ALLOW_PLAINTEXT_FALLBACK/,
+    'direct Sol dev launches should not expose a plaintext secure-store write fallback',
   )
   assert.doesNotMatch(
     devScript,
@@ -52,6 +86,26 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
     makefile,
     /ELECTRON_OS_CRYPT_APP_NAME="Sol Dev"/,
     'local Electron.app launches should use a dev-only macOS OSCrypt Keychain identity',
+  )
+  assert.doesNotMatch(
+    makefile,
+    /node scripts\/resolve-dev-electron-cli-args\.cjs/,
+    'make dev should let the Sol dev runner forward Electron args after --',
+  )
+  assert.match(
+    makefile,
+    /BROWSER_SHELL_USER_DATA_DIR="\$\$BROWSER_SHELL_USER_DATA_DIR"/,
+    'make dev should pass an isolated dev user data directory to Sol',
+  )
+  assert.match(
+    makefile,
+    /node scripts\/resolve-dev-user-data-dir\.cjs/,
+    'make dev should compute an isolated dev user data directory',
+  )
+  assert.doesNotMatch(
+    makefile,
+    /SOL_SECURE_JSON_STORE_ALLOW_PLAINTEXT_FALLBACK/,
+    'make dev should not expose a plaintext secure-store write fallback',
   )
   assert.match(
     builderConfig,
@@ -78,6 +132,82 @@ test('Sol dev forces electron-vite to use the Sol Electron fork alias', async ()
     /os_crypt_async_->GetInstance\(base::BindOnce\([\s\S]*OSCrypt\.AsyncInitialization\.Time/,
     'Electron should prewarm OSCrypt providers at startup like Chrome',
   )
+
+  const cliArgsEnv = {
+    ...process.env,
+    ELECTRON_CLI_ARGS: '["--remote-debugging-port=9444"]',
+  }
+  delete cliArgsEnv.SOL_DEV_USE_MOCK_KEYCHAIN
+  const mergedCliArgs = JSON.parse(execFileSync(
+    process.execPath,
+    [devElectronCliArgsPath],
+    { cwd: solRoot, env: cliArgsEnv, encoding: 'utf8' },
+  )) as string[]
+  assert.deepEqual(
+    mergedCliArgs,
+    process.platform === 'darwin'
+      ? ['--remote-debugging-port=9444', '--use-mock-keychain']
+      : ['--remote-debugging-port=9444'],
+    'dev Electron CLI args should preserve existing args and add mock keychain only on macOS',
+  )
+
+  const disabledMockCliArgs = JSON.parse(execFileSync(
+    process.execPath,
+    [devElectronCliArgsPath],
+    {
+      cwd: solRoot,
+      env: {
+        ...cliArgsEnv,
+        SOL_DEV_USE_MOCK_KEYCHAIN: '0',
+      },
+      encoding: 'utf8',
+    },
+  )) as string[]
+  assert.deepEqual(
+    disabledMockCliArgs,
+    ['--remote-debugging-port=9444'],
+    'SOL_DEV_USE_MOCK_KEYCHAIN=0 should be the explicit escape hatch for real Keychain testing',
+  )
+
+  const runnerDryRun = JSON.parse(execFileSync(
+    process.execPath,
+    [devElectronViteRunnerPath],
+    {
+      cwd: solRoot,
+      env: {
+        ...cliArgsEnv,
+        SOL_ELECTRON_VITE_DEV_DRY_RUN: '1',
+      },
+      encoding: 'utf8',
+    },
+  )) as { args: string[] }
+  assert.deepEqual(
+    runnerDryRun.args,
+    process.platform === 'darwin'
+      ? ['dev', '--', '--remote-debugging-port=9444', '--use-mock-keychain']
+      : ['dev', '--', '--remote-debugging-port=9444'],
+    'the dev runner should forward merged Electron args after electron-vite dev --',
+  )
+
+  const userDataEnv = {
+    ...process.env,
+    SLOT: '7',
+  }
+  delete userDataEnv.BROWSER_SHELL_USER_DATA_DIR
+  const devUserDataDir = execFileSync(
+    process.execPath,
+    [devUserDataDirPath],
+    { cwd: solRoot, env: userDataEnv, encoding: 'utf8' },
+  ).trim()
+  assert.doesNotMatch(
+    devUserDataDir,
+    /Application Support[/\\]Electron/,
+    'dev user data should not share Electron.app default storage',
+  )
+  assert.match(devUserDataDir, /slot7/, 'dev user data should be slot-scoped')
+  if (process.platform === 'darwin') {
+    assert.match(devUserDataDir, /Application Support[/\\]Sol Dev/, 'macOS dev user data should live under Sol Dev')
+  }
 })
 
 test('Sol omnibox search metadata does not access macOS Safe Storage', async () => {

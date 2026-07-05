@@ -14,6 +14,8 @@ type PermissionSelectorProps = {
   disabled?: boolean
   hideText?: boolean
   hideChevron?: boolean
+  /** With hideText, slide the label open on hover/focus instead of hiding it outright. */
+  revealTextOnHover?: boolean
   shortText?: boolean
   openDirection?: 'up' | 'down'
   isActive?: boolean
@@ -42,6 +44,7 @@ export function PermissionSelector({
   disabled,
   hideText = false,
   hideChevron = false,
+  revealTextOnHover = false,
   shortText = false,
   openDirection = 'up',
   isActive = false,
@@ -152,6 +155,7 @@ export function PermissionSelector({
   }
 
   const selectedLabel = shortText ? (selectedOption.shortLabel ?? selectedOption.label) : selectedOption.label
+  const showHoverRevealText = hideText && revealTextOnHover
 
   return (
     <div ref={ref} className="relative">
@@ -164,13 +168,21 @@ export function PermissionSelector({
             setOpen((previous) => !previous)
           }}
           onFocus={() => onActivate?.()}
-          className={`inline-flex h-8 max-w-[180px] items-center ${hideText && hideChevron ? 'justify-center gap-0 px-1.5' : 'gap-1.5 px-2'} rounded-full border border-transparent bg-transparent text-[13px] font-normal leading-none text-[var(--chat-toolbar-icon)] transition-colors hover:bg-[var(--chat-surface-muted)] hover:text-[var(--chat-toolbar-icon-hover)] active:bg-[var(--chat-surface-muted)] disabled:cursor-not-allowed disabled:opacity-50 ${isActive ? 'bg-[var(--chat-surface-muted)] text-[var(--chat-toolbar-icon-hover)]' : ''} whitespace-nowrap`}
+          className={`chat-input-permission-toggle inline-flex h-8 max-w-[180px] items-center ${hideText && hideChevron ? 'justify-center gap-0 px-1.5' : 'gap-1.5 px-2'} rounded-full border border-transparent bg-transparent text-[13px] font-normal leading-none text-[var(--chat-toolbar-icon)] transition-colors hover:bg-[var(--chat-surface-muted)] hover:text-[var(--chat-toolbar-icon-hover)] active:bg-[var(--chat-surface-muted)] disabled:cursor-not-allowed disabled:opacity-50 ${isActive ? 'bg-[var(--chat-surface-muted)] text-[var(--chat-toolbar-icon-hover)]' : ''} whitespace-nowrap`}
           aria-haspopup="menu"
           aria-expanded={open}
           aria-label={selectedOption.label}
         >
           {selectedOption.icon}
           {!hideText ? <span className="truncate">{selectedLabel}</span> : null}
+          {showHoverRevealText ? (
+            <span
+              className="chat-input-permission-reveal-label text-[13px] font-normal leading-[18px]"
+              data-visible={open ? 'true' : 'false'}
+            >
+              {selectedLabel}
+            </span>
+          ) : null}
           {!hideChevron ? <ChevronDown className="size-3 shrink-0" /> : null}
         </button>
       </Tooltip>

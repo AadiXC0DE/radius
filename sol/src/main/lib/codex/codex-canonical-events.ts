@@ -1,0 +1,875 @@
+import {
+  type AgentPermissionRequest,
+  type ToolKind,
+  type ToolMetadata,
+} from '@inspector/chat-core'
+import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
+import type { CodexJsonRpcMessage } from './app-server-client.ts'
+
+type CodexFileChange = { path?: string; kind?: string; diff?: string }
+
+type CodexItem = {
+  id?: string
+  type?: string
+  text?: string
+  status?: string
+  command?: string
+  cwd?: string
+  changes?: CodexFileChange[]
+  error?: { message?: string }
+  result?: unknown
+  aggregated_output?: string
+  exit_code?: number
+  query?: string
+  items?: Array<{ text: string; completed: boolean }>
+}
+
+type CodexNotification = CodexJsonRpcMessage & {
+  __adapter?: typeof CODEX_BRIDGE_EVENT_SOURCE
+  inspector_run_id?: string
+}
+
+type CodexMcpToolInfo = { serverId: string; toolName: string }
+type CodexShellCommandKind = 'read' | 'ls' | 'search' | 'command'
+
+const CODEX_BRIDGE_EVENT_SOURCE = 'codex-bridge' as const
+
+const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
+  'account/rateLimits/updated',
+  'approval/granted',
+  'approval/requested',
+  'item/delta',
+  'item/reasoning/completed',
+  'item/reasoning/contentPartDone',
+  'item/reasoning/summaryPartDone',
+  'mcpServer/startupStatus/updated',
+  'remoteControl/status/changed',
+  'skills/changed',
+  'thread/created',
+  'thread/goal/cleared',
+  'thread/settings/updated',
+  'thread/started',
+  'thread/status/changed',
+  'thread/tokenUsage/updated',
+  'thread/updated',
+  'turn/diff/updated',
+  'turn/failed',
+  'turn/progress',
+])
+
+function stringField(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function recordField(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+function cleanedString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+function parseDelimitedMcpName(raw: string, delimiter: string): CodexMcpToolInfo | null {
+  const parts = raw.split(delimiter).filter(Boolean)
+  if (parts.length >= 3 && parts[0].toLowerCase() === 'mcp') {
+    return { serverId: parts[1], toolName: parts.slice(2).join('_') }
+  }
+  if (parts.length >= 2 && parts[0].toLowerCase() !== 'mcp') {
+    return { serverId: parts[0], toolName: parts.slice(1).join('_') }
+  }
+  return null
+}
+
+function resolveCodexMcpToolIdentity(rawServer: unknown, rawTool: unknown): CodexMcpToolInfo {
+  const tool = cleanedString(rawTool)
+  if (tool) {
+    if (tool.includes('__')) {
+      const parsed = parseDelimitedMcpName(tool, '__')
+      if (parsed) return parsed
+    }
+    if (tool.includes('::')) {
+      const parsed = parseDelimitedMcpName(tool, '::')
+      if (parsed) return parsed
+    }
+  }
+  return {
+    serverId: cleanedString(rawServer) ?? 'MCP',
+    toolName: tool ?? 'tool_call',
+  }
+}
+
+function buildCodexMcpToolMetadata(info: CodexMcpToolInfo): ToolMetadata {
+  return {
+    kind: 'unknown',
+    protocol: 'mcp',
+    isExploreLike: true,
+    mcp: info,
+  }
+}
+
+function basenameFromPath(value: string): string {
+  return value.split('/').filter(Boolean).pop() || value
+}
+
+function stripShellWrapper(command: string): string {
+  const shellMatch = command.match(/(?:\/bin\/(?:zsh|bash|sh)|zsh|bash|sh)\s+(?:-[a-z]+\s+)*['"]?(.+?)['"]?$/)
+  return (shellMatch?.[1] ?? command).trim()
+}
+
+function shellCommandKind(command: string): CodexShellCommandKind {
+  const inner = stripShellWrapper(command)
+  if (/(?:^|\|\s*|&&\s*|;\s*)sed\b/.test(inner)) return 'command'
+  if (/^\s*(cat|head|tail|less|more|nl)\b/.test(inner)) return 'read'
+  if (/^\s*(ls|tree|pwd)\b/.test(inner)) return 'ls'
+  if (/^\s*(rg|grep|ag|ack|find)\b/.test(inner)) return 'search'
+  return 'command'
+}
+
+function searchQueryFromShellCommand(command: string): string {
+  const inner = stripShellWrapper(command)
+  const quoted = inner.match(/(?:rg|grep|ag|ack|find)\s+(?:[^\s]*\s+)*["']([^"']+)["']/)
+  if (quoted) return quoted[1]
+  const unquoted = inner.match(/(?:rg|grep|ag|ack|find)\s+(?:-\w+\s+)*([^\s"'-][^\s]*)(?:\s|$)/)
+  return unquoted?.[1] ?? ''
+}
+
+function summarizeShellCommand(command: string): string {
+  const inner = stripShellWrapper(command)
+  const nlMatch = inner.match(/\bnl\s+(?:-[^\s]+\s+)*(?:"([^"]+)"|'([^']+)'|([^\s|<>]+))/)
+  if (nlMatch) return `Reading ${basenameFromPath(nlMatch[1] ?? nlMatch[2] ?? nlMatch[3] ?? '')}`
+
+  const readMatch = inner.match(/\b(?:cat|head|tail|less|more)\s+(?:-[a-zA-Z0-9]+\s+)*["']?([^"'\s|>]+)["']?/)
+  if (readMatch && !readMatch[1].startsWith('<<')) return `Reading ${basenameFromPath(readMatch[1])}`
+
+  if (/^\s*(ls|tree|pwd)\b/.test(inner)) return 'Listing files'
+
+  const query = searchQueryFromShellCommand(inner)
+  if (query) return `Searching for ${query.length > 32 ? `${query.slice(0, 29)}...` : query}`
+  if (/^\s*(rg|grep|ag|ack|find)\b/.test(inner)) return 'Searching files'
+
+  const truncated = inner.length > 72 ? `${inner.slice(0, 69)}...` : inner
+  return `Running ${truncated || 'command'}`
+}
+
+function summarizeDiff(diff?: string): { additions: number; deletions: number } {
+  if (!diff) return { additions: 0, deletions: 0 }
+  let additions = 0
+  let deletions = 0
+  for (const line of diff.split('\n')) {
+    if (!line || line.startsWith('+++') || line.startsWith('---') || line.startsWith('@@')) continue
+    if (line.startsWith('+')) additions += 1
+    if (line.startsWith('-')) deletions += 1
+  }
+  return { additions, deletions }
+}
+
+function isUnifiedPatch(diff?: string): boolean {
+  return Boolean(diff?.trim() && /(^diff --git)|(^--- )|(^@@ )/m.test(diff))
+}
+
+function countContentLines(content?: string): number {
+  if (!content) return 0
+  return content.endsWith('\n') ? content.slice(0, -1).split('\n').length : content.split('\n').length
+}
+
+function summarizeFileChange(change?: CodexFileChange): {
+  hasUnifiedPatch: boolean
+  contentLikeDiff: string
+  isDelete: boolean
+  additions: number
+  deletions: number
+} {
+  const diffString = change?.diff
+  const hasUnifiedPatch = isUnifiedPatch(diffString)
+  const contentLikeDiff = diffString && !hasUnifiedPatch ? diffString : ''
+  const isDelete = change?.kind === 'delete'
+
+  if (hasUnifiedPatch) {
+    const { additions, deletions } = summarizeDiff(diffString)
+    return { hasUnifiedPatch, contentLikeDiff, isDelete, additions, deletions }
+  }
+
+  return {
+    hasUnifiedPatch,
+    contentLikeDiff,
+    isDelete,
+    additions: contentLikeDiff && !isDelete ? countContentLines(contentLikeDiff) : 0,
+    deletions: contentLikeDiff && isDelete ? countContentLines(contentLikeDiff) : 0,
+  }
+}
+
+function normalizeFileChangeForDisplay(change: CodexFileChange) {
+  const diffString = change.diff
+  const { hasUnifiedPatch, contentLikeDiff, isDelete, additions, deletions } =
+    summarizeFileChange(change)
+
+  return {
+    path: change.path ?? 'unknown',
+    kind: change.kind === 'add' || change.kind === 'delete' ? change.kind : 'modify',
+    ...(hasUnifiedPatch ? { patch: diffString, diffString, diff: diffString } : {}),
+    ...(contentLikeDiff && isDelete ? { beforeFullFileContent: contentLikeDiff } : {}),
+    ...(contentLikeDiff && !isDelete ? { afterFullFileContent: contentLikeDiff } : {}),
+    linesAdded: additions,
+    linesRemoved: deletions,
+    newFile: change.kind === 'add' || Boolean(contentLikeDiff && !isDelete),
+  }
+}
+
+function commandToolKind(command: string | undefined): ToolKind {
+  if (!command) return 'terminal'
+  const kind = shellCommandKind(command)
+  if (kind === 'read') return 'read'
+  if (kind === 'ls') return 'ls'
+  if (kind === 'search') return 'grep'
+  return 'terminal'
+}
+
+function commandToolMetadata(command: string | undefined): ToolMetadata {
+  const kind = commandToolKind(command)
+  return {
+    kind,
+    protocol: 'bash',
+    isExploreLike: kind === 'read' || kind === 'ls' || kind === 'grep',
+    ...(command ? { command } : {}),
+  }
+}
+
+function commandLabel(command: string | undefined, completed: boolean): string {
+  if (!command?.trim()) return completed ? 'Ran command' : 'Running command'
+  const label = summarizeShellCommand(command)
+  if (completed) {
+    const query = searchQueryFromShellCommand(command)
+    if (query) return `Searched for "${query}"`
+    if (label.startsWith('Running ')) return label.replace(/^Running /, 'Ran ')
+    if (label.startsWith('Reading ')) return label.replace(/^Reading /, 'Read ')
+    if (label.startsWith('Listing ')) return label.replace(/^Listing /, 'Listed ')
+  }
+  return label
+}
+
+function webSearchToolMetadata(): ToolMetadata {
+  return {
+    kind: 'search',
+    protocol: 'web',
+    isExploreLike: true,
+  }
+}
+
+function patchToolMetadata(): ToolMetadata {
+  return {
+    kind: 'edit',
+    protocol: 'codex_wrapper',
+    isExploreLike: false,
+  }
+}
+
+function planToolMetadata(): ToolMetadata {
+  return {
+    kind: 'todos',
+    protocol: 'codex_wrapper',
+    isExploreLike: false,
+  }
+}
+
+function genericCodexToolMetadata(toolName: string): ToolMetadata {
+  const lower = toolName.toLowerCase()
+  const isBrowserTool = lower.startsWith('browser_') || lower.includes('browser')
+  return {
+    kind: isBrowserTool ? 'browser' : 'unknown',
+    protocol: isBrowserTool ? 'web' : 'codex_wrapper',
+    isExploreLike: isBrowserTool,
+    ...(isBrowserTool ? { browser: { action: toolName } } : {}),
+  }
+}
+
+function normalizeMcpToolResult(result: unknown): { success?: unknown; error?: unknown } {
+  if (result && typeof result === 'object' && ('success' in result || 'error' in result)) {
+    return result as { success?: unknown; error?: unknown }
+  }
+  return { success: result }
+}
+
+function toolEvent(args: {
+  kind: RuntimeAgentCanonicalEventInput['kind']
+  status?: RuntimeAgentCanonicalEventInput['status']
+  toolId: string
+  toolName: string
+  label: string
+  args?: Record<string, unknown>
+  result?: unknown
+  text?: string
+  tool?: ToolMetadata
+  raw: CodexNotification
+}): RuntimeAgentCanonicalEventInput {
+  return {
+    kind: args.kind,
+    status: args.status,
+    parentId: args.toolId,
+    source: CODEX_BRIDGE_EVENT_SOURCE,
+    payload: {
+      toolId: args.toolId,
+      toolName: args.toolName,
+      label: args.label,
+      ...(args.args ? { args: args.args } : {}),
+      ...(args.result !== undefined ? { result: args.result } : {}),
+      ...(args.text !== undefined ? { text: args.text } : {}),
+      ...(args.tool ? { tool: args.tool, kind: args.tool.kind, protocol: args.tool.protocol } : {}),
+    },
+    raw: args.raw,
+  }
+}
+
+function errorMessageFromNotification(message: CodexNotification, fallback = 'Codex encountered an error'): string {
+  const params = recordField(message.params)
+  const error = recordField(params?.error)
+  return stringField(message.error?.message)
+    || stringField((message as { message?: unknown }).message)
+    || stringField(params?.message)
+    || stringField(error?.message)
+    || stringField(params?.error)
+    || fallback
+}
+
+function errorMessageFromItem(item: CodexItem): string {
+  const result = recordField(item.result)
+  return item.error?.message
+    || item.text
+    || stringField((item as { message?: unknown }).message)
+    || (typeof item.result === 'string' ? item.result : '')
+    || stringField(result?.message)
+    || `Codex item error (${item.type || 'unknown'})`
+}
+
+export class CodexCanonicalEventNormalizer {
+  private readonly planDeltaTextByCallId = new Map<string, string>()
+  private readonly mcpToolInfoByItemId = new Map<string, { serverId: string; toolName: string }>()
+
+  constructor(private readonly runId: string) {}
+
+  normalize(message: CodexJsonRpcMessage): RuntimeAgentCanonicalEventInput[] {
+    const raw = {
+      ...message,
+      __adapter: CODEX_BRIDGE_EVENT_SOURCE,
+      inspector_run_id: this.runId,
+    } as CodexNotification
+    const method = raw.method ?? ''
+    const params = recordField(raw.params) ?? {}
+
+    if (raw.error || method === 'error' || (raw as { type?: string }).type === 'error') {
+      return [this.turnError(raw, errorMessageFromNotification(raw))]
+    }
+
+    if (method === 'item/agentMessage/delta') {
+      const text = stringField(params.delta) || stringField(params.text)
+      if (!text || text.trim().toLowerCase() === 'none') return []
+      return [{
+        kind: 'message.delta',
+        source: CODEX_BRIDGE_EVENT_SOURCE,
+        parentId: stringField(params.itemId) || undefined,
+        payload: {
+          itemId: stringField(params.itemId) || undefined,
+          text,
+          role: 'assistant',
+        },
+        raw,
+      }]
+    }
+
+    if (method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta') {
+      const text = stringField(params.delta)
+      if (!text) return []
+      return [{
+        kind: 'reasoning.delta',
+        source: CODEX_BRIDGE_EVENT_SOURCE,
+        payload: { text },
+        raw,
+      }]
+    }
+
+    if (method === 'item/reasoning/summaryPartAdded') {
+      const index = typeof params.summaryIndex === 'number' ? params.summaryIndex : undefined
+      if (index === 0) return [this.reasoningStarted(raw)]
+      if (typeof index === 'number' && index > 0) {
+        return [{
+          kind: 'reasoning.delta',
+          source: CODEX_BRIDGE_EVENT_SOURCE,
+          payload: { text: '\n\n' },
+          raw,
+        }]
+      }
+      return []
+    }
+
+    if (method === 'item/reasoning/contentPartAdded') {
+      return params.contentIndex === 0 ? [this.reasoningStarted(raw)] : []
+    }
+
+    if (method === 'item/commandExecution/outputDelta') {
+      const text = stringField(params.delta)
+      if (!text) return []
+      const toolId = stringField(params.itemId) || `codex-command-${Date.now()}`
+      return [toolEvent({
+        kind: 'tool.output.delta',
+        status: 'running',
+        toolId,
+        toolName: 'CodexCommandExec',
+        label: 'Running command',
+        text,
+        tool: commandToolMetadata(undefined),
+        raw,
+      })]
+    }
+
+    if (method === 'item/fileChange/outputDelta') {
+      const text = stringField(params.delta)
+      if (!text) return []
+      const toolId = stringField(params.itemId) || `codex-file-${Date.now()}`
+      return [toolEvent({
+        kind: 'tool.output.delta',
+        status: 'running',
+        toolId,
+        toolName: 'CodexApplyPatch',
+        label: 'Applying patch',
+        text,
+        tool: patchToolMetadata(),
+        raw,
+      })]
+    }
+
+    if (method === 'item/mcpToolCall/progress') {
+      const text = stringField(params.message)
+      if (!text) return []
+      const toolId = stringField(params.itemId) || `codex-mcp-${Date.now()}`
+      const cached = this.mcpToolInfoByItemId.get(toolId)
+      const info = cached ?? resolveCodexMcpToolIdentity(params.server, params.tool ?? params.name)
+      return [toolEvent({
+        kind: 'tool.output.delta',
+        status: 'running',
+        toolId,
+        toolName: 'CodexMcpTool',
+        label: `${info.toolName}:${info.serverId}`,
+        args: { server: info.serverId, name: info.toolName },
+        text,
+        tool: buildCodexMcpToolMetadata(info),
+        raw,
+      })]
+    }
+
+    if (method === 'item/plan/delta') {
+      const delta = stringField(params.delta)
+      if (!delta) return []
+      const itemId = stringField(params.itemId) || `codex-plan-item-${this.runId}`
+      const toolId = `codex-plan-${this.runId}-${itemId}`
+      const nextText = `${this.planDeltaTextByCallId.get(toolId) ?? ''}${delta}`
+      this.planDeltaTextByCallId.set(toolId, nextText)
+      return [toolEvent({
+        kind: 'tool.completed',
+        status: 'completed',
+        toolId,
+        toolName: 'CodexPlan',
+        label: 'Plan',
+        args: {},
+        result: { success: { markdown: nextText } },
+        tool: planToolMetadata(),
+        raw,
+      })]
+    }
+
+    if (method === 'turn/plan/updated') {
+      const plan = Array.isArray(params.plan) ? params.plan : []
+      if (plan.length === 0) return []
+      const todos = plan.map((item, index) => {
+        const record = recordField(item) ?? {}
+        const status = record.status === 'inProgress' ? 'in_progress' : record.status
+        return {
+          id: `codex-plan-${index}`,
+          content: stringField(record.step),
+          status,
+        }
+      })
+      return [toolEvent({
+        kind: 'tool.completed',
+        status: 'completed',
+        toolId: `codex-plan-${this.runId}`,
+        toolName: 'CodexPlan',
+        label: stringField(params.explanation) || 'Plan',
+        args: {},
+        result: { success: { todos, totalCount: todos.length } },
+        tool: planToolMetadata(),
+        raw,
+      })]
+    }
+
+    if (method === 'turn/started') {
+      const turn = recordField(params.turn)
+      const error = recordField(turn?.error)
+      const messageText = stringField(error?.message)
+      return messageText ? [this.turnError(raw, messageText)] : []
+    }
+
+    if (method === 'turn/completed' || method === 'turn/failed') {
+      this.clearPlanDeltaText()
+      return []
+    }
+
+    if (method.startsWith('item/')) {
+      const item = recordField(params.item) as CodexItem | undefined
+      if (!item) return []
+      if (item.type === 'userMessage' || item.type === 'user_message') return []
+      const normalized = this.normalizeItemEvent(item, method, raw)
+      if (normalized) return normalized
+      if (item.error || item.status === 'error') return [this.turnError(raw, errorMessageFromItem(item))]
+      return []
+    }
+
+    if (IGNORED_CODEX_NOTIFICATION_METHODS.has(method)) return []
+    return []
+  }
+
+  permissionRequested(args: {
+    method: string
+    params: Record<string, unknown>
+    request: AgentPermissionRequest
+    toolId: string
+  }): RuntimeAgentCanonicalEventInput {
+    const toolName = args.method.includes('commandExecution') ? 'CodexCommandExec' : 'CodexApproval'
+    const tool = args.method.includes('commandExecution')
+      ? commandToolMetadata(stringField(args.params.command))
+      : genericCodexToolMetadata(toolName)
+    return {
+      kind: 'permission.requested',
+      status: 'blocked',
+      parentId: args.toolId,
+      source: CODEX_BRIDGE_EVENT_SOURCE,
+      payload: {
+        permissionId: args.request.permissionId,
+        toolId: args.toolId,
+        toolName,
+        request: args.request,
+        tool,
+      },
+      raw: {
+        __adapter: CODEX_BRIDGE_EVENT_SOURCE,
+        method: args.method,
+        params: args.params,
+        inspector_run_id: this.runId,
+      },
+    }
+  }
+
+  systemNotice(message: string, raw: unknown): RuntimeAgentCanonicalEventInput {
+    return {
+      kind: 'system.notice',
+      source: CODEX_BRIDGE_EVENT_SOURCE,
+      payload: {
+        level: 'warning',
+        message,
+        display: 'notice',
+      },
+      raw,
+    }
+  }
+
+  turnErrorFromMessage(message: string, raw: unknown): RuntimeAgentCanonicalEventInput {
+    const notification: CodexNotification = {
+      __adapter: CODEX_BRIDGE_EVENT_SOURCE,
+      inspector_run_id: this.runId,
+      error: { message },
+    }
+    return this.turnError(notification, message, raw)
+  }
+
+  private normalizeItemEvent(
+    item: CodexItem,
+    method: string,
+    raw: CodexNotification,
+  ): RuntimeAgentCanonicalEventInput[] | null {
+    switch (item.type) {
+      case 'agentMessage':
+      case 'agent_message': {
+        const text = item.text ?? ''
+        if (text.trim().toLowerCase() === 'none') return []
+        return [{
+          kind: 'message.completed',
+          source: CODEX_BRIDGE_EVENT_SOURCE,
+          parentId: item.id,
+          payload: {
+            itemId: item.id,
+            text,
+            role: 'assistant',
+          },
+          raw,
+        }]
+      }
+      case 'reasoning': {
+        if (method === 'item/started') return [this.reasoningStarted(raw)]
+        return []
+      }
+      case 'plan': {
+        if (method !== 'item/completed') return []
+        const text = item.text ?? ''
+        if (!text.trim()) return []
+        return [toolEvent({
+          kind: 'tool.completed',
+          status: 'completed',
+          toolId: `codex-plan-${this.runId}-${item.id ?? 'plan'}`,
+          toolName: 'CodexPlan',
+          label: 'Plan',
+          args: {},
+          result: { success: { markdown: text } },
+          tool: planToolMetadata(),
+          raw,
+        })]
+      }
+      case 'commandExecution':
+      case 'command_execution':
+        return this.normalizeCommandItem(item, method, raw)
+      case 'fileChange':
+      case 'file_change':
+        return this.normalizeFileChangeItem(item, method, raw)
+      case 'mcpToolCall':
+      case 'mcp_tool_call':
+        return this.normalizeMcpToolItem(item, method, raw)
+      case 'webSearch':
+      case 'web_search':
+        return this.normalizeWebSearchItem(item, method, raw)
+      case 'todo_list':
+        return this.normalizeTodoListItem(item, raw)
+      case 'toolCall':
+      case 'tool_call':
+      case 'function_call':
+        return this.normalizeGenericToolItem(item, method, raw)
+      case 'error':
+        return [this.turnError(raw, errorMessageFromItem(item))]
+      default:
+        return null
+    }
+  }
+
+  private normalizeCommandItem(
+    item: CodexItem,
+    method: string,
+    raw: CodexNotification,
+  ): RuntimeAgentCanonicalEventInput[] {
+    const isCompleted = method === 'item/completed' || item.status === 'completed'
+    const isFailed = item.status === 'failed' || item.status === 'error'
+    if (!isCompleted && !isFailed) return []
+    const toolId = item.id ?? `codex-command-${Date.now()}`
+    const result = recordField(item.result)
+    const exitCode = typeof result?.exitCode === 'number'
+      ? result.exitCode
+      : typeof item.exit_code === 'number'
+        ? item.exit_code
+        : 0
+    const status = isFailed || exitCode !== 0 ? 'failed' : 'completed'
+    return [toolEvent({
+      kind: 'tool.completed',
+      status,
+      toolId,
+      toolName: 'CodexCommandExec',
+      label: commandLabel(item.command, true),
+      args: { command: item.command, cwd: item.cwd },
+      result: {
+        success: {
+          command: item.command,
+          stdout: stringField(result?.stdout) || stringField(item.aggregated_output),
+          stderr: stringField(result?.stderr),
+          exitCode,
+        },
+      },
+      tool: commandToolMetadata(item.command),
+      raw,
+    })]
+  }
+
+  private normalizeFileChangeItem(
+    item: CodexItem,
+    method: string,
+    raw: CodexNotification,
+  ): RuntimeAgentCanonicalEventInput[] {
+    const isCompleted = method === 'item/completed' || item.status === 'completed'
+    const toolId = item.id ?? `codex-file-${Date.now()}`
+    const changes = item.changes ?? []
+    const firstChange = changes[0]
+    const isMultiFileChange = changes.length > 1
+    const path = isMultiFileChange ? `${changes.length} files` : firstChange?.path ?? 'unknown'
+
+    if (!isCompleted) {
+      return [toolEvent({
+        kind: 'tool.started',
+        status: 'running',
+        toolId,
+        toolName: 'CodexApplyPatch',
+        label: 'Applying patch',
+        args: { path },
+        tool: patchToolMetadata(),
+        raw,
+      })]
+    }
+
+    const files = changes.map(normalizeFileChangeForDisplay)
+    const additions = files.reduce((total, file) => total + file.linesAdded, 0)
+    const deletions = files.reduce((total, file) => total + file.linesRemoved, 0)
+    const event = toolEvent({
+      kind: 'tool.completed',
+      status: 'completed',
+      toolId,
+      toolName: 'CodexApplyPatch',
+      label: 'Applying patch',
+      args: { path },
+      result: {
+        success: {
+          path,
+          ...(isMultiFileChange ? { files } : {}),
+          ...(!isMultiFileChange && files[0] ? files[0] : {}),
+          linesAdded: additions,
+          linesRemoved: deletions,
+          newFile: files.length > 0 && files.every((file) => file.newFile),
+        },
+      },
+      tool: patchToolMetadata(),
+      raw,
+    })
+    const patchEvents = files.map((file) => ({
+      kind: 'file.patch.updated' as const,
+      status: 'completed' as const,
+      parentId: toolId,
+      source: CODEX_BRIDGE_EVENT_SOURCE,
+      payload: {
+        toolId,
+        toolName: 'CodexApplyPatch',
+        file,
+      },
+      raw,
+    }))
+    return [event, ...patchEvents]
+  }
+
+  private normalizeMcpToolItem(
+    item: CodexItem,
+    method: string,
+    raw: CodexNotification,
+  ): RuntimeAgentCanonicalEventInput[] {
+    const subtype = method === 'item/completed' || item.status === 'completed' ? 'tool.completed' : 'tool.started'
+    const rawItem = item as CodexItem & {
+      server?: unknown
+      tool?: unknown
+      arguments?: Record<string, unknown>
+    }
+    const info = resolveCodexMcpToolIdentity(rawItem.server, rawItem.tool)
+    const toolId = item.id ?? `codex-mcp-${Date.now()}`
+    this.mcpToolInfoByItemId.set(toolId, info)
+    if (subtype === 'tool.completed') this.mcpToolInfoByItemId.delete(toolId)
+    return [toolEvent({
+      kind: subtype,
+      status: subtype === 'tool.completed' ? 'completed' : 'running',
+      toolId,
+      toolName: 'CodexMcpTool',
+      label: `${info.toolName}:${info.serverId}`,
+      args: { server: info.serverId, name: info.toolName, ...(rawItem.arguments ?? {}) },
+      result: subtype === 'tool.completed' ? normalizeMcpToolResult(item.result) : undefined,
+      tool: buildCodexMcpToolMetadata(info),
+      raw,
+    })]
+  }
+
+  private normalizeWebSearchItem(
+    item: CodexItem,
+    method: string,
+    raw: CodexNotification,
+  ): RuntimeAgentCanonicalEventInput[] {
+    const isCompleted = method === 'item/completed' || method.endsWith('/completed') || item.status === 'completed'
+    const query = typeof item.query === 'string' && item.query.trim() ? item.query.trim() : undefined
+    return [toolEvent({
+      kind: isCompleted ? 'tool.completed' : 'tool.started',
+      status: isCompleted ? 'completed' : 'running',
+      toolId: item.id ?? `codex-search-${Date.now()}`,
+      toolName: 'CodexWebSearch',
+      label: query
+        ? `${isCompleted ? 'Searched' : 'Searching'} web for "${query}"`
+        : isCompleted ? 'Searched web' : 'Searching web',
+      args: query ? { query } : {},
+      tool: webSearchToolMetadata(),
+      raw,
+    })]
+  }
+
+  private normalizeTodoListItem(
+    item: CodexItem,
+    raw: CodexNotification,
+  ): RuntimeAgentCanonicalEventInput[] {
+    const todoItems = item.items ?? []
+    if (todoItems.length === 0) return []
+    const todos = todoItems.map((todo, index) => ({
+      id: `codex-todo-${index}`,
+      content: todo.text,
+      status: todo.completed ? 'completed' : 'pending',
+    }))
+    return [toolEvent({
+      kind: 'tool.completed',
+      status: 'completed',
+      toolId: `codex-plan-${this.runId}`,
+      toolName: 'CodexPlan',
+      label: 'Plan',
+      args: {},
+      result: { success: { todos, totalCount: todos.length } },
+      tool: planToolMetadata(),
+      raw,
+    })]
+  }
+
+  private normalizeGenericToolItem(
+    item: CodexItem,
+    method: string,
+    raw: CodexNotification,
+  ): RuntimeAgentCanonicalEventInput[] {
+    const rawItem = item as CodexItem & {
+      tool?: unknown
+      name?: unknown
+      arguments?: Record<string, unknown>
+    }
+    const toolName = stringField(rawItem.tool) || stringField(rawItem.name) || 'CodexTool'
+    const isCompleted = method === 'item/completed' || item.status === 'completed'
+    return [toolEvent({
+      kind: isCompleted ? 'tool.completed' : 'tool.started',
+      status: isCompleted ? 'completed' : 'running',
+      toolId: item.id ?? `codex-tool-${Date.now()}`,
+      toolName,
+      label: toolName,
+      args: rawItem.arguments ?? {},
+      result: isCompleted ? normalizeMcpToolResult(item.result) : undefined,
+      tool: genericCodexToolMetadata(toolName),
+      raw,
+    })]
+  }
+
+  private reasoningStarted(raw: CodexNotification): RuntimeAgentCanonicalEventInput {
+    return {
+      kind: 'reasoning.started',
+      status: 'running',
+      source: CODEX_BRIDGE_EVENT_SOURCE,
+      payload: { text: '' },
+      raw,
+    }
+  }
+
+  private turnError(
+    raw: CodexNotification,
+    message: string,
+    originalRaw: unknown = raw,
+  ): RuntimeAgentCanonicalEventInput {
+    return {
+      kind: 'turn.error',
+      status: 'failed',
+      source: CODEX_BRIDGE_EVENT_SOURCE,
+      payload: { message },
+      raw: originalRaw,
+    }
+  }
+
+  private clearPlanDeltaText(): void {
+    this.planDeltaTextByCallId.clear()
+  }
+}

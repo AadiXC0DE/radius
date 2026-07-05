@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict'
+import { chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+
+import { parseAgentHarnessManifest } from '../../src/main/lib/agent-runtime/extensions/loader.ts'
+import { ExternalAgentHarnessProcessManager } from '../../src/main/lib/agent-runtime/extensions/external-process-manager.ts'
+import type { AgentHarnessExtensionDescriptor } from '../../src/main/lib/agent-runtime/extensions/plugin-types.ts'
+import type { RuntimeAgentTurnSink } from '../../src/main/lib/agent-runtime/extensions/types.ts'
+
+function descriptorFor(scriptPath: string, provider = 'fake-process'): AgentHarnessExtensionDescriptor {
+  const manifest = parseAgentHarnessManifest([
+    'schemaVersion: 1',
+    'id: fake-process',
+    'kind: agent-harness',
+    'version: 0.1.0',
+    'entry: ./index.js',
+    'activation:',
+    '  type: external-process',
+    `  command: ${JSON.stringify(process.execPath)}`,
+    '  args:',
+    `    - ${JSON.stringify(scriptPath)}`,
+    '  catalogSource: rpc',
+    'runtime:',
+    `  provider: ${provider}`,
+    '  rawAdapter: fake',
+    '  label: Fake Process',
+    '',
+  ].join('\n'), 'fake-process-manifest')
+  return {
+    manifest,
+    sourceLabel: 'fake-process-manifest',
+    trustLevel: 'dev',
+    activationMode: 'external-process-required',
+    packageSource: 'dev',
+  }
+}
+
+async function writeFakeHarnessScript(
+  root: string,
+  crash = false,
+  options: { idOnlySettingsExecuteResponse?: boolean } = {},
+): Promise<string> {
+  await mkdir(root, { recursive: true })
+  const scriptPath = join(root, crash ? 'fake-crash-harness.mjs' : 'fake-harness.mjs')
+  await writeFile(scriptPath, `
+const catalog = {
+  provider: 'fake-process',
+  harnessId: 'fake-process',
+  label: 'Fake Process',
+  shortLabel: 'Fake',
+  defaultModel: 'fake-model',
+  models: [{ id: 'fake-model', label: 'Fake Model' }],
+}
+function send(value) {
+  process.stdout.write(JSON.stringify(value) + '\\n')
+}
+let buffer = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (chunk) => {
+  buffer += chunk
+  let index = buffer.indexOf('\\n')
+  while (index >= 0) {
+    const line = buffer.slice(0, index).trim()
+    buffer = buffer.slice(index + 1)
+    if (line) handle(JSON.parse(line))
+    index = buffer.indexOf('\\n')
+  }
+})
+function response(id, result) {
+  send({ jsonrpc: '2.0', id, result })
+}
+function handle(message) {
+  if (message.method === 'initialize') response(message.id, { ok: true, extensionId: 'fake-process', provider: 'fake-process', protocolVersion: 1 })
+  else if (message.method === 'models/list') response(message.id, catalog)
+  else if (message.method === 'settings/status') response(message.id, {
+    connected: false,
+    credentialSource: 'none',
+    credentialType: 'api-key',
+    description: 'Fake setup',
+    providerLabel: 'Fake Process',
+    authLabel: 'API key',
+    canClear: true,
+  })
+  else if (message.method === 'settings/submit') response(message.id, {
+    modelCatalog: {
+      ...catalog,
+      defaultModel: 'submitted-model',
+      models: [{ id: 'submitted-model', label: 'Submitted Model' }],
+    },
+  })
+  else if (message.method === 'settings/clear') response(message.id, { ok: true })
+  else if (message.method === 'settings/execute') {
+    ${options.idOnlySettingsExecuteResponse ? "send({ jsonrpc: '2.0', id: message.id })" : "response(message.id, { ok: true })"}
+  }
+  else if (message.method === 'turn/start') {
+    ${crash ? "process.exit(42)" : ""}
+    response(message.id, { ok: true })
+    send({ jsonrpc: '2.0', method: 'events/canonical', params: { requestId: message.params.requestId, modelId: 'fake-model', events: [{ kind: 'system.notice', payload: { message: 'hello' } }] } })
+    send({ jsonrpc: '2.0', method: 'turn/end', params: { requestId: message.params.requestId, payload: { ok: true, reason: 'completed' } } })
+  } else if (message.method === 'turn/steer' || message.method === 'turn/abort' || message.method === 'shutdown') {
+    response(message.id, { ok: true })
+    if (message.method === 'shutdown') process.exit(0)
+  }
+}
+`, { mode: 0o755 })
+  await chmod(scriptPath, 0o755)
+  return scriptPath
+}
+
+function minimalStartParams() {
+  return {
+    requestId: 'request-1',
+    chatId: 'chat-1',
+    cwd: process.cwd(),
+    request: {
+      requestId: 'request-1',
+      conversationId: 'conversation-1',
+      sessionId: 'chat-1',
+      context: {
+        identity: {
+          scopeId: 'scope-1',
+          sessionId: 'chat-1',
+          persistenceRootPath: process.cwd(),
+        },
+        runtime: {
+          provider: 'fake-process',
+          model: 'fake-model',
+        },
+      },
+      request: {
+        model: 'fake-model',
+        messages: [],
+      },
+    },
+  } as never
+}
+
+test('external harness process lists models and streams turn notifications', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'sol-harness-process-'))
+  const scriptPath = await writeFakeHarnessScript(root)
+  const manager = new ExternalAgentHarnessProcessManager({ descriptor: descriptorFor(scriptPath) })
+  const catalog = await manager.listModels({})
+  assert.equal(catalog?.provider, 'fake-process')
+  assert.equal(catalog?.defaultModel, 'fake-model')
+  const status = await manager.getSettingsStatus({ setupLaneId: 'fake-api-key' })
+  assert.equal(status?.credentialType, 'api-key')
+  assert.equal(status?.providerLabel, 'Fake Process')
+  const submitResult = await manager.submitSettings({
+    setupLaneId: 'fake-api-key',
+    values: { apiKey: 'secret' },
+  })
+  assert.equal(submitResult?.modelCatalog?.defaultModel, 'submitted-model')
+  await manager.clearSettings({ setupLaneId: 'fake-api-key' })
+  await manager.executeSettingsAction({ setupLaneId: 'fake-cli', actionId: 'fake.login' })
+
+  const canonicalKinds: string[] = []
+  let endPayload: unknown
+  const sink: RuntimeAgentTurnSink = {
+    emitEvent: () => {},
+    emitCanonicalEvents: (events) => {
+      canonicalKinds.push(...events.map((event) => event.kind))
+    },
+    authFallback: () => {},
+    end: (payload) => {
+      endPayload = payload
+    },
+  }
+  await manager.startTurn(minimalStartParams(), sink)
+  await manager.steerTurn({ requestId: 'request-1', message: 'continue' })
+  await manager.abortTurn({ requestId: 'request-1' })
+  await manager.shutdown()
+
+  assert.deepEqual(canonicalKinds, ['system.notice'])
+  assert.deepEqual(endPayload, { ok: true, reason: 'completed' })
+})
+
+test('external harness settings action resolves id-only responses', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'sol-harness-process-id-only-'))
+  const scriptPath = await writeFakeHarnessScript(root, false, {
+    idOnlySettingsExecuteResponse: true,
+  })
+  const manager = new ExternalAgentHarnessProcessManager({ descriptor: descriptorFor(scriptPath) })
+
+  await manager.executeSettingsAction({ setupLaneId: 'fake-cli', actionId: 'fake.login' })
+  await manager.shutdown()
+})
+
+test('external harness process crash ends the turn with a runtime error', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'sol-harness-process-crash-'))
+  const scriptPath = await writeFakeHarnessScript(root, true)
+  const manager = new ExternalAgentHarnessProcessManager({ descriptor: descriptorFor(scriptPath) })
+  let endPayload: { ok: boolean; reason?: string; message?: string } | undefined
+  const sink: RuntimeAgentTurnSink = {
+    emitEvent: () => {},
+    authFallback: () => {},
+    end: (payload) => {
+      endPayload = payload
+    },
+  }
+
+  await assert.rejects(
+    () => manager.startTurn(minimalStartParams(), sink),
+    /External agent harness fake-process exited/,
+  )
+  assert.equal(endPayload?.ok, false)
+  assert.equal(endPayload?.reason, 'error')
+})

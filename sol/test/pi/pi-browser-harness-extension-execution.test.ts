@@ -17,6 +17,13 @@ function restoreEnv(name: string, value: string | undefined): void {
   else process.env[name] = value
 }
 
+function harnessInput<T extends Record<string, unknown>>(payload: unknown): T {
+  const input = (payload as { params?: { input?: unknown } }).params?.input
+  return input && typeof input === 'object' && !Array.isArray(input)
+    ? input as T
+    : {} as T
+}
+
 let builtExtensionPromise: Promise<string> | null = null
 
 // The runtime extension is a CommonJS bundle produced from the TypeScript source tree under
@@ -73,7 +80,7 @@ test('Pi browser harness extension executes tools through RPC and preserves grou
   const server = new BrowserHarnessRpcServer(async (payload) => {
     switch (payload.method) {
       case 'browser_observe':
-        if ((payload.params?.input as { maxChars?: unknown } | undefined)?.maxChars === 0) {
+        if (harnessInput<{ maxChars?: unknown }>(payload).maxChars === 0) {
           return {
             ok: true,
             tab: {
@@ -127,7 +134,7 @@ test('Pi browser harness extension executes tools through RPC and preserves grou
             text: visibleStatus,
             buttons: ['Run probe'],
           },
-          visibleDom: (payload.params?.input as { visibleDom?: unknown } | undefined)?.visibleDom === true
+          visibleDom: harnessInput<{ visibleDom?: unknown }>(payload).visibleDom === true
             ? {
                 buttons: [{ node_id: 'css:#probe-button', text: 'Run probe', rect: { x: 10, y: 20, width: 100, height: 30 } }],
                 inputs: [{ node_id: 'css:#password', type: 'password', label: 'Password', rect: { x: 10, y: 60, width: 100, height: 30 } }],
@@ -220,7 +227,7 @@ test('Pi browser harness extension executes tools through RPC and preserves grou
       case 'browser_drag':
         return { ok: true, action: 'drag', pointCount: 2, delta: actionDelta(), observation: observation() }
       case 'browser_type': {
-        const text = (payload.params?.input as { text?: unknown } | undefined)?.text
+        const text = harnessInput<{ text?: unknown }>(payload).text
         return { ok: true, charCount: typeof text === 'string' ? text.length : 0, delta: actionDelta(), observation: observation() }
       }
       case 'browser_keypress':
@@ -230,7 +237,7 @@ test('Pi browser harness extension executes tools through RPC and preserves grou
       case 'browser_clipboard_read_text':
         return { ok: true, text: 'clipboard secret', charCount: 16 }
       case 'browser_clipboard_write_text': {
-        const text = (payload.params?.input as { text?: unknown } | undefined)?.text
+        const text = harnessInput<{ text?: unknown }>(payload).text
         return { ok: true, charCount: typeof text === 'string' ? text.length : 0 }
       }
       case 'browser_clipboard_read':
@@ -250,13 +257,13 @@ test('Pi browser harness extension executes tools through RPC and preserves grou
       case 'browser_dom_keypress':
         return { ok: true, key: 'Enter', modifiers: [], delta: actionDelta(), observation: observation() }
       case 'browser_dom_type': {
-        const text = (payload.params?.input as { text?: unknown } | undefined)?.text
+        const text = harnessInput<{ text?: unknown }>(payload).text
         return { ok: true, charCount: typeof text === 'string' ? text.length : 0, delta: actionDelta(), observation: observation() }
       }
       case 'browser_wait':
         return { ok: true, kind: 'load', elapsedMs: 20, observation: observation() }
       case 'browser_run': {
-        const code = (payload.params?.input as { code?: unknown } | undefined)?.code
+        const code = harnessInput<{ code?: unknown }>(payload).code
         assert.equal(typeof code, 'string')
         assert.match(code as string, /tab\.playwright/)
         assert.match(code as string, /globalThis/)
@@ -276,7 +283,7 @@ test('Pi browser harness extension executes tools through RPC and preserves grou
         }
       }
       case 'browser_save_skill': {
-        const content = (payload.params?.input as { content?: unknown } | undefined)?.content
+        const content = harnessInput<{ content?: unknown }>(payload).content
         assert.match(String(content), /process-oriented workflow/)
         await writeFile(savedSkillPath, String(content), 'utf8')
         return {
@@ -508,7 +515,7 @@ test('Pi web_search tool calls OpenAI hosted Responses web_search and returns re
   const previousFetch = globalThis.fetch
   const updates: unknown[] = []
   let requestUrl = ''
-  let requestHeaders: Headers
+  let requestHeaders: Headers | null = null
   let requestBody: any
 
   try {
@@ -571,7 +578,9 @@ test('Pi web_search tool calls OpenAI hosted Responses web_search and returns re
     )
 
     assert.equal(requestUrl, 'https://api.openai.com/v1/responses')
-    assert.equal(requestHeaders.get('authorization'), 'Bearer test-api-key')
+    const sentHeaders = requestHeaders as unknown as Headers | null
+    assert.ok(sentHeaders)
+    assert.equal(sentHeaders.get('authorization'), 'Bearer test-api-key')
     assert.deepEqual(requestBody.tools, [{ type: 'web_search' }])
     assert.deepEqual(requestBody.include, ['web_search_call.action.sources'])
     assert.equal(requestBody.stream, true)

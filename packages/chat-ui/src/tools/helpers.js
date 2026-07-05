@@ -120,6 +120,10 @@ export function isBashLsCommand(payload) {
 export function isTaskTool(toolName) {
     return toolName?.toLowerCase() === 'task';
 }
+/** Claude Code's subagent tool (`Agent`, the SDK 0.3.x rename of `Task`). */
+export function isSubagentTool(toolName) {
+    return toolName?.toLowerCase() === 'agent';
+}
 export function isSkillTool(toolName) {
     return toolName?.toLowerCase() === 'skill';
 }

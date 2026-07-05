@@ -1,5 +1,6 @@
 import { isChatPageUrl, parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
 import { parseProjectGitDiffPageUrl } from '../../../../shared/internal-pages/urls.ts'
+import { parseSolCoreExtensionSurfaceUrl } from '../../../../shared/sol-core-surfaces/index.ts'
 import { projectPathFromScopeId } from '../../chat/lib/chat-project-domain.ts'
 
 import {
@@ -48,6 +49,68 @@ export type ChatAddressBarDisplayMetadata = {
 }
 
 export type { ChatTabConversationMatch }
+
+type ProjectGitDiffTabStats = {
+  additions: number
+  deletions: number
+}
+
+type ProjectGitDiffTabDisplayUrl = {
+  turnFiles?: readonly ProjectGitDiffTabStats[] | null
+}
+
+function isRootPathname(url: URL): boolean {
+  return url.pathname === '/' || url.pathname === ''
+}
+
+function parseProjectGitDiffTabDisplayUrl(rawUrl: string | undefined | null): ProjectGitDiffTabDisplayUrl | null {
+  const diffPage = parseProjectGitDiffPageUrl(rawUrl)
+  if (diffPage) return { turnFiles: diffPage.turnFiles ?? null }
+  if (!rawUrl) return null
+
+  try {
+    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(rawUrl)
+    if (solCoreSurface?.surfaceName === 'diffs') return {}
+
+    const url = new URL(rawUrl)
+    const isDiffsPage = (url.protocol === 'sol:' || url.protocol === 'browser-shell:') &&
+      url.hostname === 'diffs' &&
+      isRootPathname(url)
+    return isDiffsPage ? {} : null
+  } catch {
+    return null
+  }
+}
+
+function normalizeProjectGitDiffTabStats(
+  diffStats: ProjectGitDiffTabStats | null | undefined,
+): ProjectGitDiffTabStats | null {
+  if (!diffStats) return null
+  return {
+    additions: Math.max(0, Number(diffStats.additions) || 0),
+    deletions: Math.max(0, Number(diffStats.deletions) || 0),
+  }
+}
+
+function sumProjectGitDiffTurnFileStats(
+  turnFiles: readonly ProjectGitDiffTabStats[] | null | undefined,
+): ProjectGitDiffTabStats | null {
+  if (!turnFiles?.length) return null
+  return normalizeProjectGitDiffTabStats(turnFiles.reduce((totals, file) => ({
+    additions: totals.additions + Math.max(0, Number(file.additions) || 0),
+    deletions: totals.deletions + Math.max(0, Number(file.deletions) || 0),
+  }), { additions: 0, deletions: 0 }))
+}
+
+export function formatProjectGitDiffTabDisplayTitle(
+  diffStats: ProjectGitDiffTabStats | null | undefined,
+): string {
+  const { additions, deletions } = normalizeProjectGitDiffTabStats(diffStats) ?? {
+    additions: 0,
+    deletions: 0,
+  }
+  return `+${additions} -${deletions}`
+}
 
 function getFolderName(path: string | null | undefined): string | null {
   const normalized = path?.trim().replace(/[\\/]+$/, '')
@@ -180,9 +243,15 @@ export function deriveProjectGitDiffTabDisplayMetadata(
   tabId: number,
   state: Pick<ChatTabDisplayState, 'diffStatsByTabId'>,
 ): BrowserTabDisplayMetadata | null {
-  if (!parseProjectGitDiffPageUrl(rawUrl)) return null
-  const diffStats = state.diffStatsByTabId?.[tabId]
-  return diffStats ? { diffStats } : null
+  const diffUrl = parseProjectGitDiffTabDisplayUrl(rawUrl)
+  if (!diffUrl) return null
+  const diffStats = normalizeProjectGitDiffTabStats(state.diffStatsByTabId?.[tabId]) ??
+    sumProjectGitDiffTurnFileStats(diffUrl.turnFiles)
+  return {
+    displayTitle: formatProjectGitDiffTabDisplayTitle(diffStats),
+    displayTitleSource: 'diff',
+    diffStats: diffStats ?? null,
+  }
 }
 
 export function deriveChatAddressBarDisplayMetadata(

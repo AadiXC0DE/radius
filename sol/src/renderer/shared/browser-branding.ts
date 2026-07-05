@@ -1,4 +1,4 @@
-import solLogomark from '../../../../packages/brand/src/assets/logos/logomark.png?inline'
+import solLogomark from '@inspector/brand/assets/logos/logomark.png?inline'
 
 const DEFAULT_SOL_BROWSER_NAME = 'Sol'
 

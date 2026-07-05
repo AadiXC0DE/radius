@@ -645,14 +645,20 @@ const AgentRunContent: React.FC<{
 }
 
 function getAgentItemStartedAtMs(item: AgentEventItem): number | undefined {
-  if ((item.kind === 'thinking' || item.kind === 'interleaved-explore') && typeof item.startedAtMs === 'number') {
+  if (
+    (item.kind === 'thinking' || item.kind === 'interleaved-explore' || item.kind === 'tool' || item.kind === 'assistant') &&
+    typeof item.startedAtMs === 'number'
+  ) {
     return item.startedAtMs
   }
   return undefined
 }
 
 function getAgentItemCompletedAtMs(item: AgentEventItem): number | undefined {
-  if ((item.kind === 'thinking' || item.kind === 'interleaved-explore') && typeof item.completedAtMs === 'number') {
+  if (
+    (item.kind === 'thinking' || item.kind === 'interleaved-explore' || item.kind === 'tool') &&
+    typeof item.completedAtMs === 'number'
+  ) {
     return item.completedAtMs
   }
   return undefined
@@ -740,6 +746,23 @@ function isSteeringTranscriptStatusItem(item: AgentEventItem): boolean {
  */
 function isPlanDocumentItem(item: AgentEventItem): boolean {
   return item.kind === 'tool' && extractPlanDocumentPayload(item) !== null
+}
+
+function isLiveToolStatus(status: ToolItem['status']): boolean {
+  return status === 'started' || status === 'streaming'
+}
+
+/**
+ * True while the item contains a tool that is still running — e.g. a
+ * background subagent row that outlives the text streamed after it. A block
+ * holding such a tool must not read "Worked"/collapse, whatever its position.
+ */
+function workItemHasLiveTool(item: AgentEventItem): boolean {
+  if (item.kind === 'tool') return isLiveToolStatus(item.status)
+  if (item.kind === 'explore' || item.kind === 'interleaved-explore') {
+    return item.items.some((child) => child.kind === 'tool' && isLiveToolStatus(child.status))
+  }
+  return false
 }
 
 function isSteeringTranscriptUserEntry(entry: ChatTranscriptUserEntry): boolean {
@@ -1347,6 +1370,7 @@ const WorkedActivityDisclosure: React.FC<{
     }
 
     setOpen(false)
+    return undefined
   }, [hasError, isActive])
 
   React.useEffect(() => {
@@ -1862,9 +1886,13 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     // The block holding the final work item stays "Working" (expanded) until the
     // turn actually ends — interim assistant text streaming in below it must not
     // flip it to "Worked"/collapsed. Earlier blocks superseded by later work do
-    // collapse once their successor block exists.
+    // collapse once their successor block exists — unless they still contain a
+    // live tool (a background subagent keeps its block "Working" even from a
+    // prior position or a prior run). The isStreaming gate protects against
+    // stuck-started items on history rehydration.
     const containsLastWorkEntry = lastWorkEntry !== undefined && workEntriesInBlock.includes(lastWorkEntry)
-    const isActiveWorkBlock = isStreaming && isLastAgentRun && containsLastWorkEntry
+    const blockHasLiveToolChild = workEntriesInBlock.some((entry) => workItemHasLiveTool(entry.agentItem))
+    const isActiveWorkBlock = isStreaming && ((isLastAgentRun && containsLastWorkEntry) || blockHasLiveToolChild)
 
     // Coalesce consecutive work entries into one collapsible body; a pinned steer
     // bubble breaks the run but keeps the single shared header/toggle.

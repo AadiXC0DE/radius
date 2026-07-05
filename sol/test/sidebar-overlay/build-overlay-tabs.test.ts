@@ -2,12 +2,26 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { buildSidebarOverlayTabs } from '../../src/renderer/features/sidebar-overlay/lib/build-sidebar-overlay-tabs.ts'
+import type { TabSlotLeaf, TabSlotView } from '../../src/renderer/features/tabs/lib/tab-slots.ts'
 
 const SAMPLE_TABS = [
   { tabId: 1, title: 'GitHub', url: 'https://github.com', favicons: ['data:image/png;base64,1'] },
   { tabId: 2, title: '', url: '', favicons: [] },
   { tabId: 3, title: 'Notion', url: 'https://notion.so', favicons: ['data:image/png;base64,3'] },
 ]
+
+function slotView(leaves: Array<{ id: string; tabId: number }>): TabSlotView {
+  const slotLeaves: TabSlotLeaf[] = leaves.map((leaf) => ({ ...leaf, kind: 'leaf' }))
+  return {
+    active: false,
+    leaves: slotLeaves,
+    root: slotLeaves.length === 1
+      ? slotLeaves[0]
+      : { axis: 'horizontal', children: slotLeaves, id: `split:${leaves.map((leaf) => leaf.id).join(':')}`, kind: 'split' },
+    slotId: `slot:${leaves.map((leaf) => leaf.id).join(':')}`,
+    split: slotLeaves.length > 1,
+  }
+}
 
 test('with no slots, every tab becomes a flat entry without leaves', () => {
   const entries = buildSidebarOverlayTabs([], SAMPLE_TABS, /* activeTabId */ 2, /* activeCellId */ null)
@@ -43,7 +57,7 @@ test('display title overrides raw tab title for overlay chrome', () => {
 
 test('a single-leaf slot becomes a non-split entry with one leaf', () => {
   const slots = [
-    { leaves: [{ id: 'cell-A', tabId: 1 }] },
+    slotView([{ id: 'cell-A', tabId: 1 }]),
   ]
   const entries = buildSidebarOverlayTabs(slots, SAMPLE_TABS, /* activeTabId */ 1, /* activeCellId */ 'cell-A')
   assert.equal(entries.length, 1)
@@ -56,7 +70,7 @@ test('a single-leaf slot becomes a non-split entry with one leaf', () => {
 
 test('a multi-leaf slot becomes a split entry whose surface comes from the first leaf', () => {
   const slots = [
-    { leaves: [{ id: 'cell-A', tabId: 1 }, { id: 'cell-B', tabId: 3 }] },
+    slotView([{ id: 'cell-A', tabId: 1 }, { id: 'cell-B', tabId: 3 }]),
   ]
   const entries = buildSidebarOverlayTabs(slots, SAMPLE_TABS, /* activeTabId */ 3, /* activeCellId */ null)
   assert.equal(entries.length, 1)
@@ -73,7 +87,7 @@ test('a multi-leaf slot becomes a split entry whose surface comes from the first
 
 test('a slot referencing a missing tab is skipped (no surface, no entry)', () => {
   const slots = [
-    { leaves: [{ id: 'cell-A', tabId: 999 }] },
+    slotView([{ id: 'cell-A', tabId: 999 }]),
   ]
   const entries = buildSidebarOverlayTabs(slots, SAMPLE_TABS, null, null)
   assert.equal(entries.length, 0)
@@ -81,7 +95,7 @@ test('a slot referencing a missing tab is skipped (no surface, no entry)', () =>
 
 test('slots with mixed missing and present leaves drop the missing ones but keep the rest', () => {
   const slots = [
-    { leaves: [{ id: 'gone', tabId: 999 }, { id: 'cell-A', tabId: 1 }] },
+    slotView([{ id: 'gone', tabId: 999 }, { id: 'cell-A', tabId: 1 }]),
   ]
   const entries = buildSidebarOverlayTabs(slots, SAMPLE_TABS, 1, null)
   assert.equal(entries.length, 1)

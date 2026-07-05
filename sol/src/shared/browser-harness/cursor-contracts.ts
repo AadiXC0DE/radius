@@ -14,6 +14,7 @@ export type BrowserHarnessCursorAction =
   | 'dom_double_click'
   | 'dom_scroll'
   | 'dom_type'
+  | 'autofill_trigger'
 
 export type BrowserHarnessCursorPoint = {
   x: number

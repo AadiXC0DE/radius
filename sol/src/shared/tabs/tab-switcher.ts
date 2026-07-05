@@ -35,6 +35,7 @@ export interface TabSwitcherTab {
   slotId?: string
   tabIds?: number[]
   title: string
+  groupName?: string
   url: string
   favicon?: string
   /** Small source thumbnail/icon, analogous to Chromium DesktopMediaList::Source.thumbnail. */

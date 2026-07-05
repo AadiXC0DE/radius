@@ -274,33 +274,34 @@ function resolvePlacementSlotRegion(input: {
   placement: SidebarDragPlacement
   sampleY: number
 }): SidebarDragPlacementSlotRegion {
-  if (input.placement.kind !== 'group' && input.placement.kind !== 'pinned-group') {
+  const placement = input.placement
+  if (placement.kind !== 'group' && placement.kind !== 'pinned-group') {
     return resolveOutsidePlacementSlotRegion(input.groupRanges, input.sampleY)
   }
 
-  const groupRange = input.groupRanges.find((range) => range.groupId === input.placement.groupId)
+  const groupRange = input.groupRanges.find((range) => range.groupId === placement.groupId)
   if (!groupRange) {
     return {
-      groupId: input.placement.groupId,
+      groupId: placement.groupId,
       kind: 'inside-group-index',
-      tabIndex: input.placement.tabIndex,
+      tabIndex: placement.tabIndex,
     }
   }
 
   if (input.sampleY < groupRange.top) {
-    return { groupId: input.placement.groupId, kind: 'before-group' }
+    return { groupId: placement.groupId, kind: 'before-group' }
   }
   if (input.sampleY > groupRange.bottom) {
-    return { groupId: input.placement.groupId, kind: 'after-group' }
+    return { groupId: placement.groupId, kind: 'after-group' }
   }
 
-  if (input.sampleY <= groupRange.titleBottom && input.placement.tabIndex <= 0) {
-    return { groupId: input.placement.groupId, kind: 'group-header' }
+  if (input.sampleY <= groupRange.titleBottom && placement.tabIndex <= 0) {
+    return { groupId: placement.groupId, kind: 'group-header' }
   }
   return {
-    groupId: input.placement.groupId,
+    groupId: placement.groupId,
     kind: 'inside-group-index',
-    tabIndex: input.placement.tabIndex,
+    tabIndex: placement.tabIndex,
   }
 }
 

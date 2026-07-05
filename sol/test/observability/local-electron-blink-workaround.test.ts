@@ -20,3 +20,9 @@ test('dev Electron launches suppress Electron security warnings in page consoles
   assert.match(MAIN_PROCESS_SOURCE, /process\.env\.ELECTRON_DISABLE_SECURITY_WARNINGS \|\|= 'true'/)
   assert.match(MAIN_PROCESS_SOURCE, /app\.isPackaged/)
 })
+
+test('Sol enables the Chromium Prompt API for local chat title generation', () => {
+  assert.match(MAIN_PROCESS_SOURCE, /SOL_ENABLED_CHROMIUM_FEATURES[\s\S]*AIPromptAPI/)
+  assert.match(MAIN_PROCESS_SOURCE, /SOL_ENABLED_BLINK_FEATURES[\s\S]*AIPromptAPI/)
+  assert.match(MAIN_PROCESS_SOURCE, /enable-blink-features/)
+})

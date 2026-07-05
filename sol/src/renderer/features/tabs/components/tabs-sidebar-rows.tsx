@@ -1,13 +1,21 @@
-import { memo } from 'react'
+import {
+  memo,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
 
 import { TabsSidebarGroupEmptyRow } from '@renderer/features/tabs/components/tabs-sidebar-group-empty-row'
 import { TabsSidebarGroupHeaderRow } from '@renderer/features/tabs/components/tabs-sidebar-group-header-row'
 import { TabsSidebarGroupSpacerRow } from '@renderer/features/tabs/components/tabs-sidebar-group-spacer-row'
 import { TabsSidebarGroupTabRow } from '@renderer/features/tabs/components/tabs-sidebar-group-tab-row'
 import { TabsSidebarPhantomSlot } from '@renderer/features/tabs/components/tabs-sidebar-phantom-slot'
+import { TabsSidebarSectionHeaderRow } from '@renderer/features/tabs/components/tabs-sidebar-section-header-row'
 import { TabsSidebarUngroupedTabRow } from '@renderer/features/tabs/components/tabs-sidebar-ungrouped-tab-row'
 import type { SidebarHoverInsertionState } from '@renderer/features/tabs/lib/sidebar-hover-insertion'
 import type { SidebarLayoutSnapshot } from '@renderer/features/tabs/lib/sidebar-layout-model'
+import type {
+  SidebarGroupSectionModel,
+  SidebarSectionId,
+} from '@renderer/features/tabs/lib/sidebar-sections'
 import type { TabSlotEntry } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import type {
   TabsSidebarRowActions,
@@ -18,21 +26,29 @@ import type {
 
 type TabsSidebarRowsProps = {
   actions: TabsSidebarRowActions
+  creatingWorktreeRootPath?: string | null
   dragHandlers: TabsSidebarRowDragHandlers
   hoverInsertionState: SidebarHoverInsertionState | null
   hoverPhantomSlotHeight: number
   refs: TabsSidebarRowRefs
   renderRows: SidebarLayoutSnapshot<TabSlotEntry>['rows']
+  onCreateWorktreeInSection?: (section: SidebarGroupSectionModel) => void
+  onShowSectionMenu?: (event: ReactMouseEvent<HTMLElement>, section: SidebarGroupSectionModel) => void
+  onToggleSectionCollapsed?: (sectionId: SidebarSectionId) => void
   state: TabsSidebarRowState
 }
 
 function TabsSidebarRowsComponent({
   actions,
+  creatingWorktreeRootPath,
   dragHandlers,
   hoverInsertionState,
   hoverPhantomSlotHeight,
   refs,
   renderRows,
+  onCreateWorktreeInSection,
+  onShowSectionMenu,
+  onToggleSectionCollapsed,
   state,
 }: TabsSidebarRowsProps) {
   return (
@@ -52,6 +68,25 @@ function TabsSidebarRowsComponent({
         }
         if (item.kind === 'group-spacer') {
           return <TabsSidebarGroupSpacerRow key={item.renderKey} item={item} refs={refs} />
+        }
+        if (item.kind === 'section-header') {
+          return (
+            <TabsSidebarSectionHeaderRow
+              key={item.renderKey}
+              active={
+                state.activeTabId !== null &&
+                item.section.tabIds.includes(state.activeTabId)
+              }
+              rowRef={(element) => {
+                refs.setSidebarRowElementRef(item.renderKey, element)
+              }}
+              creatingWorktree={creatingWorktreeRootPath === item.section.rootPath}
+              section={item.section}
+              onCreateWorktree={onCreateWorktreeInSection ?? (() => {})}
+              onShowMenu={onShowSectionMenu ?? (() => {})}
+              onToggleCollapsed={onToggleSectionCollapsed ?? (() => {})}
+            />
+          )
         }
         if (item.kind === 'group-header') {
           return (

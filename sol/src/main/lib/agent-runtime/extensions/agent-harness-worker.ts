@@ -1,0 +1,331 @@
+import process from 'node:process'
+
+import type {
+  AgentHarnessProcessInitializeParams,
+  AgentHarnessProcessInitializeResult,
+  AgentHarnessProcessMessage,
+  AgentHarnessProcessModelsListResult,
+  AgentHarnessProcessNotification,
+  AgentHarnessProcessRequest,
+  AgentHarnessProcessRequestMethod,
+  AgentHarnessProcessRequestParamsByMethod,
+  AgentHarnessProcessResponse,
+  AgentHarnessProcessSettingsClearParams,
+  AgentHarnessProcessSettingsExecuteParams,
+  AgentHarnessProcessSettingsStatusParams,
+  AgentHarnessProcessSettingsStatusResult,
+  AgentHarnessProcessSettingsSubmitParams,
+  AgentHarnessProcessSettingsSubmitResult,
+  AgentHarnessProcessTurnAbortParams,
+  AgentHarnessProcessTurnStartParams,
+  AgentHarnessProcessTurnSteerParams,
+} from '@shared/agent-runtime/agent-harness-process-protocol'
+import { writeJsonLineToWritable } from '@main/lib/encoding/safe-utf8'
+import type { RuntimeManagedAgentExtension } from './types.ts'
+import { createCodexRuntimeExtension } from '@main/extensions/agent-harnesses/codex/index.ts'
+import { createCursorRuntimeExtension } from '@main/extensions/agent-harnesses/cursor/index.ts'
+import { createClaudeCodeRuntimeExtension } from '@main/extensions/agent-harnesses/claude-code/index.ts'
+
+type WorkerArgs = {
+  provider: string
+  extensionId: string
+}
+
+function parseArgs(argv: readonly string[]): WorkerArgs {
+  const args: Record<string, string> = {}
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index]
+    if (!arg.startsWith('--')) continue
+    const key = arg.slice(2)
+    const value = argv[index + 1]
+    if (!value || value.startsWith('--')) continue
+    args[key] = value
+    index += 1
+  }
+  return {
+    provider: args.provider ?? '',
+    extensionId: args['extension-id'] ?? '',
+  }
+}
+
+const workerArgs = parseArgs(process.argv.slice(2))
+const extension = createWorkerExtension(workerArgs)
+
+function createWorkerExtension(args: WorkerArgs): RuntimeManagedAgentExtension {
+  if (args.provider === 'codex-bridge' || args.extensionId === 'codex') {
+    return createCodexRuntimeExtension()
+  }
+  if (args.provider === 'cursor' || args.extensionId === 'cursor') {
+    return createCursorRuntimeExtension()
+  }
+  if (args.provider === 'claude-code' || args.extensionId === 'claude-code') {
+    return createClaudeCodeRuntimeExtension()
+  }
+  throw new Error(`Unsupported bundled agent harness worker provider: ${args.provider || args.extensionId}`)
+}
+
+function send(message: AgentHarnessProcessResponse | AgentHarnessProcessNotification): void {
+  writeJsonLineToWritable(process.stdout, message)
+}
+
+function sendResponse(id: string | number, result: unknown): void {
+  send({ jsonrpc: '2.0', id, result: result === undefined ? null : result })
+}
+
+function sendError(id: string | number, message: string, code = -32000, data?: unknown): void {
+  send({
+    jsonrpc: '2.0',
+    id,
+    error: {
+      code,
+      message,
+      ...(data === undefined ? {} : { data }),
+    },
+  })
+}
+
+function notify(message: AgentHarnessProcessNotification): void {
+  send(message)
+}
+
+function applyScopedEnv<T>(
+  env: Record<string, string | undefined> | undefined,
+  run: () => Promise<T>,
+): Promise<T> {
+  if (!env || Object.keys(env).length === 0) return run()
+  const previous = new Map<string, string | undefined>()
+  for (const [key, value] of Object.entries(env)) {
+    previous.set(key, process.env[key])
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+  return run().finally(() => {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+}
+
+async function handleInitialize(
+  params: AgentHarnessProcessInitializeParams,
+): Promise<AgentHarnessProcessInitializeResult> {
+  if (params.provider !== extension.provider) {
+    throw new Error(`Harness worker provider mismatch: expected ${extension.provider}, got ${params.provider}.`)
+  }
+  return {
+    ok: true,
+    extensionId: extension.id,
+    provider: extension.provider,
+    protocolVersion: 1,
+  }
+}
+
+async function handleModelsList(
+  params: AgentHarnessProcessRequestParamsByMethod['models/list'],
+): Promise<AgentHarnessProcessModelsListResult> {
+  return extension.models?.list(params ?? {}) ?? null
+}
+
+async function handleSettingsStatus(
+  params: AgentHarnessProcessSettingsStatusParams | undefined,
+): Promise<AgentHarnessProcessSettingsStatusResult> {
+  if (extension.settings?.status) return await extension.settings.status(params ?? {})
+  if (extension.auth) return await extension.auth.status(params ?? {})
+  return null
+}
+
+async function handleSettingsSubmit(
+  params: AgentHarnessProcessSettingsSubmitParams,
+): Promise<AgentHarnessProcessSettingsSubmitResult> {
+  if (extension.settings?.submit) return await extension.settings.submit(params)
+  if (extension.auth?.saveApiKey && typeof params.values.apiKey === 'string') {
+    return await extension.auth.saveApiKey({
+      setupLaneId: params.setupLaneId,
+      apiKey: params.values.apiKey,
+    })
+  }
+  throw new Error(`Harness ${extension.id} does not support settings submission.`)
+}
+
+async function handleSettingsClear(params: AgentHarnessProcessSettingsClearParams): Promise<void> {
+  if (extension.settings?.clear) {
+    await extension.settings.clear(params)
+    return
+  }
+  if (extension.auth?.clear) {
+    await extension.auth.clear(params)
+    return
+  }
+  throw new Error(`Harness ${extension.id} does not support clearing settings.`)
+}
+
+async function handleSettingsExecute(
+  params: AgentHarnessProcessSettingsExecuteParams,
+): Promise<AgentHarnessProcessSettingsSubmitResult> {
+  if (!extension.settings?.execute) {
+    throw new Error(`Harness ${extension.id} does not support settings actions.`)
+  }
+  return await extension.settings.execute(params)
+}
+
+function startTurn(params: AgentHarnessProcessTurnStartParams): void {
+  void applyScopedEnv(params.secrets?.env, async () => {
+    await extension.turn.start({
+      requestId: params.requestId,
+      chatId: params.chatId,
+      cwd: params.cwd,
+      request: params.request,
+      runId: params.runId,
+      browserHarnessControlLease: params.browserHarnessControlLease,
+      sink: {
+        emitEvent: (event, modelId) => {
+          notify({
+            jsonrpc: '2.0',
+            method: 'events/legacy',
+            params: {
+              requestId: params.requestId,
+              modelId,
+              event,
+            },
+          })
+        },
+        emitCanonicalEvents: (events, modelId) => {
+          notify({
+            jsonrpc: '2.0',
+            method: 'events/canonical',
+            params: {
+              requestId: params.requestId,
+              modelId,
+              events,
+            },
+          })
+        },
+        authFallback: (message) => {
+          notify({
+            jsonrpc: '2.0',
+            method: 'auth/fallback',
+            params: {
+              requestId: params.requestId,
+              message,
+            },
+          })
+        },
+        end: (payload) => {
+          notify({
+            jsonrpc: '2.0',
+            method: 'turn/end',
+            params: {
+              requestId: params.requestId,
+              payload,
+            },
+          })
+        },
+      },
+    })
+  }).catch((error) => {
+    notify({
+      jsonrpc: '2.0',
+      method: 'turn/end',
+      params: {
+        requestId: params.requestId,
+        payload: {
+          ok: false,
+          reason: 'error',
+          message: error instanceof Error ? error.message : String(error),
+        },
+      },
+    })
+  })
+}
+
+async function handleSteer(params: AgentHarnessProcessTurnSteerParams): Promise<void> {
+  await extension.turn.steer?.(params)
+}
+
+async function handleAbort(params: AgentHarnessProcessTurnAbortParams): Promise<void> {
+  await extension.turn.abort(params)
+}
+
+async function handleRequest(message: AgentHarnessProcessRequest): Promise<void> {
+  const method = message.method as AgentHarnessProcessRequestMethod
+  switch (method) {
+    case 'initialize':
+      sendResponse(message.id, await handleInitialize(message.params as AgentHarnessProcessInitializeParams))
+      return
+    case 'models/list':
+      sendResponse(message.id, await handleModelsList(message.params as AgentHarnessProcessRequestParamsByMethod['models/list']))
+      return
+    case 'settings/status':
+      sendResponse(message.id, await handleSettingsStatus(message.params as AgentHarnessProcessSettingsStatusParams | undefined))
+      return
+    case 'settings/submit':
+      sendResponse(message.id, await handleSettingsSubmit(message.params as AgentHarnessProcessSettingsSubmitParams))
+      return
+    case 'settings/clear':
+      await handleSettingsClear(message.params as AgentHarnessProcessSettingsClearParams)
+      sendResponse(message.id, { ok: true })
+      return
+    case 'settings/execute':
+      sendResponse(message.id, await handleSettingsExecute(message.params as AgentHarnessProcessSettingsExecuteParams))
+      return
+    case 'turn/start':
+      startTurn(message.params as AgentHarnessProcessTurnStartParams)
+      sendResponse(message.id, { ok: true })
+      return
+    case 'turn/steer':
+      await handleSteer(message.params as AgentHarnessProcessTurnSteerParams)
+      sendResponse(message.id, { ok: true })
+      return
+    case 'turn/abort':
+      await handleAbort(message.params as AgentHarnessProcessTurnAbortParams)
+      sendResponse(message.id, { ok: true })
+      return
+    case 'shutdown':
+      sendResponse(message.id, { ok: true })
+      process.exit(0)
+      return
+    default:
+      sendError(message.id, `Unsupported harness process method: ${method}`, -32601)
+  }
+}
+
+let stdinBuffer = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (chunk) => {
+  stdinBuffer += chunk
+  let newlineIndex = stdinBuffer.indexOf('\n')
+  while (newlineIndex >= 0) {
+    const line = stdinBuffer.slice(0, newlineIndex).trim()
+    stdinBuffer = stdinBuffer.slice(newlineIndex + 1)
+    if (line) {
+      let message: AgentHarnessProcessMessage
+      try {
+        message = JSON.parse(line) as AgentHarnessProcessMessage
+      } catch {
+        continue
+      }
+      if ('id' in message && 'method' in message) {
+        void handleRequest(message).catch((error) => {
+          sendError(
+            message.id,
+            error instanceof Error ? error.message : String(error),
+          )
+        })
+      }
+    }
+    newlineIndex = stdinBuffer.indexOf('\n')
+  }
+})
+
+notify({
+  jsonrpc: '2.0',
+  method: 'health',
+  params: {
+    state: 'ready',
+    details: {
+      extensionId: extension.id,
+      provider: extension.provider,
+    },
+  },
+})

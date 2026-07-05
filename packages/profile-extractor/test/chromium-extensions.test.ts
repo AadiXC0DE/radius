@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  chromiumExtensionImportCompatibility,
   chromiumExtensionCount,
   discoverChromiumExtensions,
 } from '../src/index.ts'
@@ -57,4 +58,87 @@ test('Chromium extension discovery returns enabled latest unpacked extension ver
   } finally {
     rmSync(profilePath, { recursive: true, force: true })
   }
+})
+
+test('Chromium extension discovery only returns loadable MV2 and MV3 browser extensions', () => {
+  const profilePath = mkdtempSync(join(tmpdir(), 'profile-extractor-extension-compat-'))
+  try {
+    const mv1Id = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    const mv2Id = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    const mv3Id = 'cccccccccccccccccccccccccccccccc'
+    const appId = 'dddddddddddddddddddddddddddddddd'
+    const themeId = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
+    const sharedModuleId = 'ffffffffffffffffffffffffffffffff'
+    const futureId = 'gggggggggggggggggggggggggggggggg'
+
+    makeExtension(profilePath, mv1Id, '1.0_0', { manifest_version: 1 })
+    makeExtension(profilePath, mv2Id, '2.0_0', {
+      manifest_version: 2,
+      background: { scripts: ['background.js'] },
+      browser_action: { default_title: 'MV2' },
+    })
+    makeExtension(profilePath, mv3Id, '3.0_0', {
+      manifest_version: 3,
+      background: { service_worker: 'background.js' },
+      action: { default_title: 'MV3' },
+    })
+    makeExtension(profilePath, appId, '1.0_0', {
+      manifest_version: 2,
+      app: { background: { scripts: ['background.js'] } },
+    })
+    makeExtension(profilePath, themeId, '1.0_0', {
+      manifest_version: 2,
+      theme: { colors: { frame: [255, 255, 255] } },
+    })
+    makeExtension(profilePath, sharedModuleId, '1.0_0', {
+      manifest_version: 2,
+      export: { resources: ['shared.js'] },
+    })
+    makeExtension(profilePath, futureId, '4.0_0', { manifest_version: 4 })
+
+    const extensions = discoverChromiumExtensions(profilePath)
+
+    const manifestVersionsById = new Map(
+      extensions.map((extension) => [extension.id, extension.manifestVersion]),
+    )
+    assert.deepEqual([...manifestVersionsById.keys()].sort(), [mv2Id, mv3Id])
+    assert.equal(manifestVersionsById.get(mv2Id), 2)
+    assert.equal(manifestVersionsById.get(mv3Id), 3)
+    assert.equal(chromiumExtensionCount(profilePath), 2)
+  } finally {
+    rmSync(profilePath, { recursive: true, force: true })
+  }
+})
+
+test('Chromium extension import compatibility reports precise skip reasons', () => {
+  assert.deepEqual(chromiumExtensionImportCompatibility({ manifest_version: 2 }), {
+    supported: true,
+  })
+  assert.deepEqual(chromiumExtensionImportCompatibility({ manifest_version: 3 }), {
+    supported: true,
+  })
+  assert.deepEqual(chromiumExtensionImportCompatibility({ manifest_version: 1 }), {
+    supported: false,
+    reason: 'Manifest version 1 is not supported.',
+  })
+  assert.deepEqual(chromiumExtensionImportCompatibility({ manifest_version: 4 }), {
+    supported: false,
+    reason: 'Manifest version 4 is not supported.',
+  })
+  assert.deepEqual(chromiumExtensionImportCompatibility({ manifest_version: '3' }), {
+    supported: false,
+    reason: 'Manifest version is missing or invalid.',
+  })
+  assert.deepEqual(chromiumExtensionImportCompatibility({ manifest_version: 2, app: {} }), {
+    supported: false,
+    reason: 'Chrome Apps are not supported by Sol extension import.',
+  })
+  assert.deepEqual(chromiumExtensionImportCompatibility({ manifest_version: 2, theme: {} }), {
+    supported: false,
+    reason: 'Chrome themes are not supported by Sol extension import.',
+  })
+  assert.deepEqual(chromiumExtensionImportCompatibility({ manifest_version: 2, export: {} }), {
+    supported: false,
+    reason: 'Chrome shared modules are not supported by Sol extension import.',
+  })
 })

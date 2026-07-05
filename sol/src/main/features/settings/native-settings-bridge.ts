@@ -2,6 +2,7 @@ import type {
   NativeSettingsAction,
   NativeSettingsSnapshot,
 } from '@shared/settings/contracts'
+import type { BrowserShellAgentCredentialType } from '@shared/agent-auth/contracts'
 import { loadNativeModule, parseNativeAction } from '@main/lib/native/load-native-module'
 
 type NativeBridgeModule = {
@@ -89,8 +90,16 @@ export type NativeNuxPhase =
   | 'default-browser'
   | 'stamp'
 
-export type NativeNuxSubscriptionProvider = 'openai-codex' | 'anthropic' | 'github-copilot'
+export type NativeNuxSubscriptionProvider =
+  | 'codex-cli'
+  | 'claude-oauth'
+  | 'openai-codex'
+  | 'anthropic'
+  | 'github-copilot'
 export type NativeNuxApiKeyProvider =
+  | 'codex-api-key'
+  | 'claude-api-key'
+  | 'cursor-api-key'
   | 'anthropic'
   | 'openai'
   | 'deepseek'
@@ -121,10 +130,15 @@ export type NativeNuxAction =
 
 export type NativeNuxAuthMode = 'signup' | 'signin'
 export type NativeNuxAuthStep = 'credentials' | 'verify-email'
+export type NativeNuxHarnessAgentId = 'cursor' | 'codex' | 'claude'
+export type NativeNuxHarnessAuthOption = {
+  credentialType: BrowserShellAgentCredentialType
+}
 
 export type NativeNuxWindowData = {
   phase?: NativeNuxPhase
   firstName?: string
+  agentAuthOptions?: Partial<Record<NativeNuxHarnessAgentId, NativeNuxHarnessAuthOption[]>>
   assets?: {
     backdropImagePath?: string
     textureImagePath?: string
@@ -148,6 +162,7 @@ export type NativeNuxWindowData = {
 export type NativeNuxWindowUpdate = {
   phase?: NativeNuxPhase
   firstName?: string
+  agentAuthOptions?: NativeNuxWindowData['agentAuthOptions']
   message?: string
   authMode?: NativeNuxAuthMode
   authStep?: NativeNuxAuthStep
@@ -278,6 +293,35 @@ export type MacNativeSettingsBridge = {
 
 const NOOP_ACTION: NativeSettingsAction = { type: 'noop', reason: 'invalid-native-action' }
 
+function logNativeSettingsApiKeyAction(action: NativeSettingsAction): void {
+  if (action.type === 'save-agent-api-key') {
+    console.info('[native-settings-bridge:api-key] received native action', {
+      type: action.type,
+      agent: action.agent,
+      hasApiKey: action.apiKey.trim().length > 0,
+      apiKeyLength: action.apiKey.trim().length,
+      rawLength: action.apiKey.length,
+    })
+    return
+  }
+  if (action.type !== 'submit-harness-settings') return
+  const apiKey = typeof action.values?.apiKey === 'string'
+    ? action.values.apiKey
+    : typeof action.apiKey === 'string'
+      ? action.apiKey
+      : undefined
+  console.info('[native-settings-bridge:api-key] received native action', {
+    type: action.type,
+    provider: action.provider,
+    harnessId: action.harnessId,
+    setupLaneId: action.setupLaneId,
+    hasValues: Boolean(action.values),
+    hasApiKey: typeof apiKey === 'string' && apiKey.trim().length > 0,
+    apiKeyLength: typeof apiKey === 'string' ? apiKey.trim().length : 0,
+    rawLength: typeof apiKey === 'string' ? apiKey.length : 0,
+  })
+}
+
 function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
 }
@@ -291,13 +335,24 @@ function nativeNuxAuthMode(value: unknown): NativeNuxAuthMode {
 }
 
 function nativeNuxSubscriptionProvider(value: unknown): NativeNuxSubscriptionProvider | null {
-  if (value === 'openai-codex' || value === 'anthropic' || value === 'github-copilot') return value
+  if (
+    value === 'codex-cli'
+    || value === 'claude-oauth'
+    || value === 'openai-codex'
+    || value === 'anthropic'
+    || value === 'github-copilot'
+  ) {
+    return value
+  }
   return null
 }
 
 function nativeNuxApiKeyProvider(value: unknown): NativeNuxApiKeyProvider | null {
   if (
-    value === 'anthropic'
+    value === 'codex-api-key'
+    || value === 'claude-api-key'
+    || value === 'cursor-api-key'
+    || value === 'anthropic'
     || value === 'openai'
     || value === 'deepseek'
     || value === 'google'
@@ -420,7 +475,11 @@ export function createMacNativeSettingsBridge(): MacNativeSettingsBridge {
 
       return mod.showSettingsWindow(JSON.stringify(snapshot), {
         onAction: callbacks?.onAction
-          ? (actionJson) => callbacks.onAction?.(parseNativeAction(actionJson, NOOP_ACTION))
+          ? (actionJson) => {
+              const action = parseNativeAction(actionJson, NOOP_ACTION)
+              logNativeSettingsApiKeyAction(action)
+              callbacks.onAction?.(action)
+            }
           : undefined,
         onClose: callbacks?.onClose,
       })

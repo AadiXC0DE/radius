@@ -7,12 +7,14 @@ import test from 'node:test'
 import * as canonicalSolEventsModule from '../../../packages/chat-core/src/agent/canonical-sol-events.ts'
 import type { AgentToolCallEvent } from '../../../packages/chat-core/src/agent/types.ts'
 
-const canonicalSolEvents = canonicalSolEventsModule as typeof canonicalSolEventsModule & {
-  default?: typeof canonicalSolEventsModule
+const canonicalSolEvents = canonicalSolEventsModule as Partial<typeof canonicalSolEventsModule> & {
+  default?: Partial<typeof canonicalSolEventsModule>
 }
-const { agentEventToCanonicalSolEvents } = canonicalSolEvents.agentEventToCanonicalSolEvents
+const maybeAgentEventToCanonicalSolEvents = (canonicalSolEvents.agentEventToCanonicalSolEvents
   ? canonicalSolEvents
-  : canonicalSolEvents.default ?? canonicalSolEvents
+  : canonicalSolEvents.default ?? canonicalSolEvents).agentEventToCanonicalSolEvents
+assert.ok(maybeAgentEventToCanonicalSolEvents)
+const agentEventToCanonicalSolEvents = maybeAgentEventToCanonicalSolEvents
 
 import {
   capturePiWriteStart,
@@ -280,7 +282,7 @@ test('Pi write patches flow into canonical file patch events', async () => {
       result: enriched.result as AgentToolCallEvent['result'],
       tool: { kind: 'write', protocol: 'native', isExploreLike: false },
     }
-    const success = completedTool.result?.success as { details?: Record<string, unknown> } | undefined
+    const success = (completedTool.result as { success?: { details?: Record<string, unknown> } } | undefined)?.success
     assert.match(String(success?.details?.patch), /diff --git a\/src\/canonical\.ts b\/src\/canonical\.ts/)
 
     let seq = 0

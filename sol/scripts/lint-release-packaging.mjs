@@ -17,6 +17,16 @@ const nodeBuiltins = new Set([
 
 const electronProvidedPackages = new Set(['electron'])
 const internalAliasPrefixes = ['@main/', '@preload/', '@renderer/', '@shared/']
+const runtimeExportConditions = new Set([
+  'default',
+  'development',
+  'electron',
+  'import',
+  'node',
+  'node-addons',
+  'production',
+  'require',
+])
 
 const requiredAsarUnpackPackages = new Map([
   ['@earendil-works/pi-coding-agent', 'ships agent runtime files that must be readable outside app.asar'],
@@ -60,6 +70,7 @@ export function validateReleasePackaging(projectRoot = defaultProjectRoot) {
   validateAppIcons({ projectRoot, builderConfig, errors })
   validateRuntimeDependencies({ runtimePackages: runtimeScan.packages, dependencies, devDependencies, errors })
   validateRuntimeExcludes({ runtimePackages: runtimeScan.packages, files, errors })
+  validateRuntimePackageEntrypoints({ projectRoot, runtimePackages: runtimeScan.packages, errors })
   validateAsarUnpack({ projectRoot, runtimePackages: runtimeScan.packages, dependencies, asarUnpack, errors })
   validateSharpRuntimePackaging({ dependencies, optionalDependencies, asarUnpack, errors })
 
@@ -129,6 +140,26 @@ function validateRuntimeExcludes({ runtimePackages, files, errors }) {
   }
 }
 
+function validateRuntimePackageEntrypoints({ projectRoot, runtimePackages, errors }) {
+  for (const packageName of runtimePackages) {
+    const packageJsonPath = packageJsonPathForPackage(projectRoot, packageName)
+    if (!existsSync(packageJsonPath)) {
+      continue
+    }
+
+    const packageJson = readJson(packageJsonPath)
+    const rawTypeScriptEntrypoints = collectRuntimeEntrypointRefs(packageJson)
+      .filter((entrypoint) => /\.[cm]?tsx?$/.test(entrypoint) && !/\.d\.[cm]?ts$/.test(entrypoint))
+
+    if (rawTypeScriptEntrypoints.length > 0) {
+      errors.push(
+        `Runtime import ${packageName} resolves to raw TypeScript entrypoint(s): ${rawTypeScriptEntrypoints.join(', ')}. ` +
+          'Bundle it in electron.vite.config.ts or publish JavaScript entrypoints so packaged Electron does not load .ts from node_modules.',
+      )
+    }
+  }
+}
+
 function validateAsarUnpack({ projectRoot, runtimePackages, dependencies, asarUnpack, errors }) {
   for (const [packageName, reason] of requiredAsarUnpackPackages.entries()) {
     if (!shouldRequireAsarUnpack(projectRoot, packageName, runtimePackages, dependencies)) {
@@ -163,6 +194,52 @@ function shouldRequireAsarUnpack(projectRoot, packageName, runtimePackages, depe
 
 function packageJsonPathForPackage(projectRoot, packageName) {
   return path.join(projectRoot, 'node_modules', ...packageName.split('/'), 'package.json')
+}
+
+function collectRuntimeEntrypointRefs(packageJson) {
+  const refs = new Set()
+
+  if (typeof packageJson.main === 'string') {
+    refs.add(packageJson.main)
+  }
+
+  collectExportRefs(packageJson.exports, refs)
+  return [...refs]
+}
+
+function collectExportRefs(value, refs, keyName = '') {
+  if (!value) {
+    return
+  }
+
+  if (typeof value === 'string') {
+    if (isRuntimeExportRefKey(keyName)) {
+      refs.add(value)
+    }
+    return
+  }
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      collectExportRefs(item, refs, keyName)
+    }
+    return
+  }
+
+  if (typeof value === 'object') {
+    for (const [childKey, childValue] of Object.entries(value)) {
+      collectExportRefs(childValue, refs, childKey)
+    }
+  }
+}
+
+function isRuntimeExportRefKey(keyName) {
+  return (
+    keyName === '' ||
+    keyName === '.' ||
+    keyName.startsWith('./') ||
+    runtimeExportConditions.has(keyName)
+  )
 }
 
 function collectRuntimeImports(projectRoot) {

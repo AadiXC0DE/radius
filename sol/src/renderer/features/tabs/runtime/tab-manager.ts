@@ -31,7 +31,7 @@ import { metadataWithSolCoreSurfaceInstance } from '../../../../shared/sol-core-
 
 export type WebContentsHandle = ElectronWebContents
 
-export const SOL_CONTENT_WEB_PREFERENCES = 'enableBlinkFeatures=WebBluetooth'
+export const SOL_CONTENT_WEB_PREFERENCES = 'enableBlinkFeatures=WebBluetooth,AIPromptAPI,plugins=yes'
 
 export interface WebContentsObservedState extends ElectronWebContentsObservedState {
   readonly url?: string
@@ -127,6 +127,8 @@ function getWebContentsNamespace(): ElectronWebContentsNamespace {
     typeof window.webContents.createTab !== 'function' ||
     typeof window.webContents.moveTabs !== 'function' ||
     typeof window.webContents.duplicateTab !== 'function' ||
+    typeof window.webContents.splitTabWithNewTab !== 'function' ||
+    typeof window.webContents.performTabTransaction !== 'function' ||
     typeof window.webContents.setTabPinned !== 'function' ||
     typeof window.webContents.groupTabs !== 'function' ||
     typeof window.webContents.ungroupTabs !== 'function' ||
@@ -1005,7 +1007,7 @@ export class TabManager {
         }
     const placement = options.placement ??
       (typeof options.index === 'number' ? { index: options.index } : undefined)
-    const handle = getWebContentsNamespace().createTab({
+    const createOptions: BrowserShellElectronWebContentsCreateTabOptions = {
       url: targetUrl,
       partition: this.partition,
       allowPopups: true,
@@ -1016,15 +1018,16 @@ export class TabManager {
       browserLogo: this.browserLogo,
       webPreferences: SOL_CONTENT_WEB_PREFERENCES,
       preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
-      active: options.active,
-      opener: options.opener,
-      placement,
-      group: options.group,
-      pinned: options.pinned,
-      muted: options.muted,
       initialObservedState,
       ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
-    })
+    }
+    if (options.active !== undefined) createOptions.active = options.active
+    if (options.opener !== undefined) createOptions.opener = options.opener
+    if (placement !== undefined) createOptions.placement = placement
+    if (options.group !== undefined) createOptions.group = options.group
+    if (options.pinned !== undefined) createOptions.pinned = options.pinned
+    if (options.muted !== undefined) createOptions.muted = options.muted
+    const handle = getWebContentsNamespace().createTab(createOptions)
     this.attach(handle, {
       ...options,
       initialObservedState,
@@ -1034,6 +1037,45 @@ export class TabManager {
       this.syncLocalOrderFromNative()
     }
     return handle
+  }
+
+  splitWithNewTab(
+    anchor: WebContentsHandle,
+    url?: string,
+    options: { direction?: BrowserShellElectronWebContentsTabSplitDirection; active?: boolean } = {},
+  ): BrowserShellElectronWebContentsSplitTabWithNewTabResult {
+    const targetUrl = this.resolveLoadTarget(url ?? this.defaultUrl)
+    const nativeMetadata = metadataWithSolCoreSurfaceInstance(undefined, targetUrl)
+    const initialObservedState = nativeMetadata !== undefined
+      ? { metadata: nativeMetadata } satisfies Partial<ElectronWebContentsObservedState>
+      : undefined
+    const result = getWebContentsNamespace().splitTabWithNewTab(
+      anchor,
+      {
+        url: targetUrl,
+        partition: this.partition,
+        allowPopups: true,
+        allowChromeHistory: this.allowChromeHistory,
+        allowChromeSettings: this.allowChromeSettings,
+        allowChromeWebUI: this.allowChromeWebUI,
+        browserName: this.browserName,
+        browserLogo: this.browserLogo,
+        webPreferences: SOL_CONTENT_WEB_PREFERENCES,
+        preloadPath: window.browserShell.getContentViewKeybindingsPreloadPath?.(),
+        active: options.active ?? true,
+        initialObservedState,
+        ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
+      },
+      { direction: options.direction },
+    )
+    this.attach(result.tab, {
+      active: options.active ?? true,
+      placement: { after: anchor },
+      initialObservedState,
+      ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
+    })
+    this.syncLocalOrderFromNative()
+    return result
   }
 
   duplicate(
@@ -1136,16 +1178,19 @@ export class TabManager {
       return
     }
 
-    const current = [...this.tabs]
-    for (let targetIndex = 0; targetIndex < next.length; targetIndex += 1) {
-      const targetHandle = next[targetIndex]
-      if (current[targetIndex] === targetHandle) continue
-      const sourceIndex = current.indexOf(targetHandle, targetIndex + 1)
-      if (sourceIndex < 0) continue
-      getWebContentsNamespace().moveTabs([targetHandle], { placement: targetIndex })
-      current.splice(sourceIndex, 1)
-      current.splice(targetIndex, 0, targetHandle)
-    }
+    const namespace = getWebContentsNamespace()
+    namespace.performTabTransaction(() => {
+      const current = [...this.tabs]
+      for (let targetIndex = 0; targetIndex < next.length; targetIndex += 1) {
+        const targetHandle = next[targetIndex]
+        if (current[targetIndex] === targetHandle) continue
+        const sourceIndex = current.indexOf(targetHandle, targetIndex + 1)
+        if (sourceIndex < 0) continue
+        namespace.moveTabs([targetHandle], { placement: targetIndex })
+        current.splice(sourceIndex, 1)
+        current.splice(targetIndex, 0, targetHandle)
+      }
+    })
 
     this.syncLocalOrderFromNative()
   }
@@ -1362,7 +1407,9 @@ export class TabManager {
       ))
     })
     if (unsubscribePasswordSaveRequest) cleanups.push(unsubscribePasswordSaveRequest)
-    cleanups.push(installSolCoreSurfaceHostApiBridge(wc))
+    cleanups.push(installSolCoreSurfaceHostApiBridge(
+      wc as Parameters<typeof installSolCoreSurfaceHostApiBridge>[0],
+    ))
 
     const emit = () => this.emitSoon()
     const refreshChromeWebStoreBranding = () => {
@@ -1723,7 +1770,7 @@ export class TabManager {
         console.error('[tab-manager] tabAdded listener threw', error)
       }
     }
-    this.emit()
+    this.emitSoon()
   }
 
   private detach(wc: WebContentsHandle): boolean {
@@ -1750,7 +1797,7 @@ export class TabManager {
         console.error('[tab-manager] tabRemoved listener threw', error)
       }
     }
-    this.emit()
+    this.emitSoon()
     return true
   }
 

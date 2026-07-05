@@ -13,7 +13,7 @@ import {
   bucketCountKey,
   bucketKey,
 } from '../../../src/shared/content-fetch/attachment-bucket.ts'
-import type { ResolvedAttachmentContent } from '../../../../../packages/contracts/src/index.ts'
+import type { ResolvedAttachmentContent } from '@inspector/contracts'
 
 const ATT = (title: string, body: string): ResolvedAttachmentContent => ({
   descriptor: { kind: 'browser-tab', tabId: 'tab:1', tabIds: ['tab:1'] },

@@ -15,17 +15,19 @@ import {
 function createTimerHarness() {
   let nextId = 1
   const callbacks = new Map<number, () => void>()
+  const setTimeoutFn = ((callback: () => void) => {
+    const id = nextId
+    nextId += 1
+    callbacks.set(id, callback)
+    return id as unknown as ReturnType<typeof globalThis.setTimeout>
+  }) as typeof globalThis.setTimeout
+  const clearTimeoutFn = ((handle: ReturnType<typeof globalThis.setTimeout>) => {
+    callbacks.delete(Number(handle))
+  }) as typeof globalThis.clearTimeout
 
   return {
-    setTimeoutFn(callback: () => void) {
-      const id = nextId
-      nextId += 1
-      callbacks.set(id, callback)
-      return id as unknown as ReturnType<typeof globalThis.setTimeout>
-    },
-    clearTimeoutFn(handle: ReturnType<typeof globalThis.setTimeout>) {
-      callbacks.delete(Number(handle))
-    },
+    setTimeoutFn,
+    clearTimeoutFn,
     flushAll() {
       const pending = Array.from(callbacks.entries()).sort(([first], [second]) => first - second)
       callbacks.clear()

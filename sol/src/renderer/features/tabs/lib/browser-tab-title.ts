@@ -13,6 +13,20 @@ export type BrowserTabChromeTitleLike = {
   url?: string | null
 }
 
+export type BrowserTabChromeDiffTitleLike = BrowserTabChromeTitleLike & {
+  diffStats?: {
+    additions: number
+    deletions: number
+  } | null
+}
+
+export function getBrowserTabChromeDiffStats(
+  tab: BrowserTabChromeDiffTitleLike | null | undefined,
+): BrowserTabChromeDiffTitleLike['diffStats'] | undefined {
+  if (tab?.displayTitleSource !== 'diff') return undefined
+  return tab.diffStats ?? null
+}
+
 export function normalizeChatChromeTitle(label: string | null | undefined): string {
   const trimmed = label?.trim()
   if (!trimmed) return DEFAULT_CHAT_CHROME_TITLE

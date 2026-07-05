@@ -140,6 +140,10 @@ function fakeAnimation(finished: Promise<void> = new Promise<void>(() => {})) {
   }
 }
 
+function asAnimation(animation: ReturnType<typeof fakeAnimation>): Animation {
+  return animation as unknown as Animation
+}
+
 test('pinned tab handoff holds normal rows instead of animating a correction', () => {
   const previous = layout([entry(1), entry(2), entry(3)], [])
   const next = layout([entry(2), entry(3)], [])
@@ -1157,7 +1161,7 @@ test('ghost motion records path and shape changes', () => {
 
 test('motion adapter applies generated keyframes and tracks cancellation', () => {
   const animation = fakeAnimation()
-  const { calls, element, style } = fakeMotionElement(() => animation as Animation)
+  const { calls, element, style } = fakeMotionElement(() => asAnimation(animation))
   const activeAnimations = new Map<string, SidebarActiveMotion>()
 
   applySidebarMotionCommands([
@@ -1207,10 +1211,10 @@ test('motion adapter applies generated keyframes and tracks cancellation', () =>
 
 test('motion adapter preserves drag overlay source opacity during dragging holds', () => {
   const animation = fakeAnimation()
-  const { element, style } = fakeMotionElement(() => animation as Animation)
+  const { element, style } = fakeMotionElement(() => asAnimation(animation))
   const activeAnimations = new Map<string, SidebarActiveMotion>([
     ['group-header:g', {
-      animation: animation as Animation,
+      animation: asAnimation(animation),
       carryRetarget: true,
       element: element as never,
       renderKey: 'group-header:g',
@@ -1243,10 +1247,10 @@ test('motion adapter preserves drag overlay source opacity during dragging holds
 
 test('motion adapter cancels stale ownership when a stable row changes motion key', () => {
   const animation = fakeAnimation()
-  const { element, style } = fakeMotionElement(() => animation as Animation)
+  const { element, style } = fakeMotionElement(() => asAnimation(animation))
   const activeAnimations = new Map<string, SidebarActiveMotion>([
     ['tab:1', {
-      animation: animation as Animation,
+      animation: asAnimation(animation),
       carryRetarget: false,
       element: element as never,
       renderKey: 'group-tab:g:split-a',
@@ -1279,8 +1283,8 @@ test('motion adapter cancels stale ownership when a stable row changes motion ke
 test('motion adapter hands animation ownership across render row changes by motion key', () => {
   const firstAnimation = fakeAnimation()
   const secondAnimation = fakeAnimation()
-  const first = fakeMotionElement(() => firstAnimation as Animation)
-  const second = fakeMotionElement(() => secondAnimation as Animation)
+  const first = fakeMotionElement(() => asAnimation(firstAnimation))
+  const second = fakeMotionElement(() => asAnimation(secondAnimation))
   const activeAnimations = new Map<string, SidebarActiveMotion>()
 
   applySidebarMotionCommands([
@@ -1326,7 +1330,7 @@ test('motion adapter hands animation ownership across render row changes by moti
 
 test('motion adapter does not use enter animations as retarget carry sources', () => {
   const animation = fakeAnimation()
-  const { calls, element } = fakeMotionElement(() => animation as Animation)
+  const { calls, element } = fakeMotionElement(() => asAnimation(animation))
   const activeAnimations = new Map<string, SidebarActiveMotion>()
 
   applySidebarMotionCommands([
@@ -1354,8 +1358,8 @@ test('motion adapter ignores stale finished callbacks after a logical handoff', 
   const firstFinished = deferred()
   const firstAnimation = fakeAnimation(firstFinished.promise)
   const secondAnimation = fakeAnimation()
-  const first = fakeMotionElement(() => firstAnimation as Animation)
-  const second = fakeMotionElement(() => secondAnimation as Animation)
+  const first = fakeMotionElement(() => asAnimation(firstAnimation))
+  const second = fakeMotionElement(() => asAnimation(secondAnimation))
   const activeAnimations = new Map<string, SidebarActiveMotion>()
 
   applySidebarMotionCommands([

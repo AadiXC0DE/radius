@@ -1,4 +1,4 @@
-import { ipcRenderer, type IpcRendererEvent } from 'electron'
+import { ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type {
   BeginTearOutPreviewLiftRequest,
   BeginTearOutPreviewRequest,
@@ -299,6 +299,7 @@ import {
   CHAT_PREWARM_CHANNEL,
   CHAT_BLOB_GET_CHANNEL,
   CHAT_TURN_CANCEL_CHANNEL,
+  CHAT_CONVERSATION_CANCEL_CHANNEL,
   CHAT_TURN_CONTINUE_CHANNEL,
   CHAT_TURN_HYDRATE_CHANNEL,
   CHAT_TURN_RESUME_CHANNEL,
@@ -307,10 +308,12 @@ import {
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
+  chatConversationTurnStartedChannel,
   chatTurnEndChannel,
   chatTurnEventsChannel,
   type BrowserShellChatAuthFallbackPayload,
   type BrowserShellChatEndPayload,
+  type BrowserShellChatTurnStartedPayload,
   type BrowserShellPermissionReplyPayload,
   type BrowserShellSaveTextFileRequest,
   type BrowserShellSaveTextFileResponse,
@@ -318,6 +321,7 @@ import {
   type BrowserShellChatPrewarmRequest,
   type BrowserShellChatPrewarmResponse,
   type BrowserShellPickProjectDirectoryResponse,
+  type BrowserShellChatConversationCancelRequest,
   type BrowserShellChatTurnCancelRequest,
   type BrowserShellChatTurnContinueRequest,
   type BrowserShellChatTurnContinueResponse,
@@ -430,6 +434,7 @@ import {
   WORKTREE_DELETE_CHANNEL,
   WORKTREE_DELETE_WITH_CONFIRMATION_CHANNEL,
   WORKTREE_LIST_CHANNEL,
+  WORKTREE_RENAME_CHANNEL,
   type BrowserShellCreateWorktreeRequest,
   type BrowserShellCreateWorktreeResponse,
   type BrowserShellCreateWorktreeWithDialogRequest,
@@ -439,6 +444,8 @@ import {
   type BrowserShellDeleteWorktreeWithConfirmationRequest,
   type BrowserShellDeleteWorktreeWithConfirmationResponse,
   type BrowserShellListWorktreesResponse,
+  type BrowserShellRenameWorktreeRequest,
+  type BrowserShellRenameWorktreeResponse,
 } from '@shared/worktrees/contracts'
 import {
   RECENT_WORKSPACES_CHANGED_EVENT,
@@ -873,6 +880,7 @@ export const browserShell = {
   debugLog: (payload: BrowserShellDebugLogPayload) => {
     return ipcRenderer.invoke(DEBUG_LOG_RECORD_CHANNEL, payload) as Promise<boolean>
   },
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
   beginTabTearOutPreview: (request: BeginTearOutPreviewRequest) => {
     return ipcRenderer.invoke(TEAROUT_PREVIEW_BEGIN_CHANNEL, request) as Promise<BeginTearOutPreviewResponse>
   },
@@ -2138,6 +2146,9 @@ export const browserShell = {
   chatTurnCancel: (request: BrowserShellChatTurnCancelRequest) => {
     ipcRenderer.send(CHAT_TURN_CANCEL_CHANNEL, request)
   },
+  chatConversationCancel: (request: BrowserShellChatConversationCancelRequest) => {
+    ipcRenderer.send(CHAT_CONVERSATION_CANCEL_CHANNEL, request)
+  },
   chatTurnSteer: (request: BrowserShellChatTurnSteerRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_STEER_CHANNEL, request) as Promise<BrowserShellChatTurnSteerResponse>
   },
@@ -2242,6 +2253,9 @@ export const browserShell = {
     },
     list: () => {
       return ipcRenderer.invoke(WORKTREE_LIST_CHANNEL) as Promise<BrowserShellListWorktreesResponse>
+    },
+    rename: (request: BrowserShellRenameWorktreeRequest) => {
+      return ipcRenderer.invoke(WORKTREE_RENAME_CHANNEL, request) as Promise<BrowserShellRenameWorktreeResponse>
     },
     delete: (request: BrowserShellDeleteWorktreeRequest) => {
       return ipcRenderer.invoke(WORKTREE_DELETE_CHANNEL, request) as Promise<BrowserShellDeleteWorktreeResponse>
@@ -2383,6 +2397,19 @@ export const browserShell = {
   onChatTurnEnd: (turnId: string, callback: (payload: BrowserShellChatEndPayload) => void) => {
     const channel = chatTurnEndChannel(turnId)
     const handler = (_event: IpcRendererEvent, payload: BrowserShellChatEndPayload) => {
+      callback(payload)
+    }
+    ipcRenderer.on(channel, handler)
+    return () => {
+      ipcRenderer.removeListener(channel, handler)
+    }
+  },
+  onChatConversationTurnStarted: (
+    conversationId: string,
+    callback: (payload: BrowserShellChatTurnStartedPayload) => void,
+  ) => {
+    const channel = chatConversationTurnStartedChannel(conversationId)
+    const handler = (_event: IpcRendererEvent, payload: BrowserShellChatTurnStartedPayload) => {
       callback(payload)
     }
     ipcRenderer.on(channel, handler)

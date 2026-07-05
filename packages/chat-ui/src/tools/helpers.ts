@@ -156,6 +156,11 @@ export function isTaskTool(toolName?: string): boolean {
   return toolName?.toLowerCase() === 'task'
 }
 
+/** Claude Code's subagent tool (`Agent`, the SDK 0.3.x rename of `Task`). */
+export function isSubagentTool(toolName?: string): boolean {
+  return toolName?.toLowerCase() === 'agent'
+}
+
 export function isSkillTool(toolName?: string): boolean {
   return toolName?.toLowerCase() === 'skill'
 }

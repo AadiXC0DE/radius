@@ -26,6 +26,7 @@ type UseSidebarRowPropsOptions = {
   popoverPreviewTabId: number | null
   reorderingTabId: number | null
   rowActions: TabsSidebarRowActions
+  tabSwitcherHighlightedTabId: number | null
   setSidebarItemElementRef: TabsSidebarRowRefs['setSidebarItemElementRef']
   setSidebarRowElementRef: TabsSidebarRowRefs['setSidebarRowElementRef']
   setSidebarSlotElementRef: TabsSidebarRowRefs['setSidebarSlotElementRef']
@@ -55,6 +56,7 @@ export function useSidebarRowProps({
   popoverPreviewTabId,
   reorderingTabId,
   rowActions,
+  tabSwitcherHighlightedTabId,
   setSidebarItemElementRef,
   setSidebarRowElementRef,
   setSidebarSlotElementRef,
@@ -83,6 +85,7 @@ export function useSidebarRowProps({
     pendingGroupDrop,
     popoverPreviewTabId,
     reorderingTabId,
+    tabSwitcherHighlightedTabId,
     tabById,
     tornOutGroupId,
     tornOutTabId,
@@ -101,6 +104,7 @@ export function useSidebarRowProps({
     pendingGroupDrop,
     popoverPreviewTabId,
     reorderingTabId,
+    tabSwitcherHighlightedTabId,
     tabById,
     tornOutGroupId,
     tornOutTabId,

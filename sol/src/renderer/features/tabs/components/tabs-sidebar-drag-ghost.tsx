@@ -8,6 +8,7 @@ import { BrowserChromeTitleText } from '@renderer/features/tabs/components/brows
 import { TabsSidebarSplitSegments } from '@renderer/features/tabs/components/tabs-sidebar-split-segments'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import {
+  getBrowserTabChromeDiffStats,
   getBrowserTabChromeTitle,
   getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
@@ -92,6 +93,7 @@ export function TabsSidebarDragGhost({
               animateFromNewChat={shouldAnimateBrowserTabChromeTitle(ghostTab)}
               animationIdentity={getBrowserTabChromeTitleAnimationIdentity(ghostTab)}
               className="tabs-sidebar__title"
+              diffStats={getBrowserTabChromeDiffStats(ghostTab)}
               title={ghostTitle}
             />
             <span className="tabs-sidebar__close">

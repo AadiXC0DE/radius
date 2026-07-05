@@ -67,8 +67,8 @@
   NSDictionary* defaultPayload = [defaultAssociated isKindOfClass:[NSDictionary class]] ? (NSDictionary*)defaultAssociated : nil;
   id defaultValue = objc_getAssociatedObject(sender, kChatIsDefaultProviderKey);
   BOOL isDefaultProvider = [defaultValue respondsToSelector:@selector(boolValue)] && [defaultValue boolValue];
-  id connectedValue = objc_getAssociatedObject(sender, kChatIsConnectedProviderKey);
-  BOOL isConnectedProvider = [connectedValue respondsToSelector:@selector(boolValue)] && [connectedValue boolValue];
+  id configuredValue = objc_getAssociatedObject(sender, kChatIsConfiguredHarnessKey);
+  BOOL isConfiguredHarness = [configuredValue respondsToSelector:@selector(boolValue)] && [configuredValue boolValue];
   id disconnectAssociated = objc_getAssociatedObject(sender, kChatDisconnectPayloadKey);
   NSDictionary* disconnectPayload = [disconnectAssociated isKindOfClass:[NSDictionary class]] ? (NSDictionary*)disconnectAssociated : nil;
   id menuLabelAssociated = objc_getAssociatedObject(sender, kChatMenuActionLabelKey);
@@ -84,7 +84,7 @@
     agentMenu.presentationStyle = NSMenuPresentationStyleRegular;
   }
 
-  NSMenuItem* defaultItem = [[NSMenuItem alloc] initWithTitle:@"Make Default Provider" action:@selector(performNativeRowAction:) keyEquivalent:@""];
+  NSMenuItem* defaultItem = [[NSMenuItem alloc] initWithTitle:@"Make Default Harness" action:@selector(performNativeRowAction:) keyEquivalent:@""];
   defaultItem.target = self;
   defaultItem.enabled = defaultPayload != nil && !isDefaultProvider;
   if (defaultPayload) {
@@ -97,7 +97,7 @@
     [agentMenu addItem:[NSMenuItem separatorItem]];
     hasActionSection = YES;
 
-    NSString* actionTitle = menuActionLabel.length > 0 ? menuActionLabel : (isConnectedProvider ? @"Disconnect" : @"Connect");
+    NSString* actionTitle = menuActionLabel.length > 0 ? menuActionLabel : (isConfiguredHarness ? @"Open Setup" : @"Configure");
     NSMenuItem* connectionItem = [[NSMenuItem alloc] initWithTitle:actionTitle action:@selector(performNativeRowAction:) keyEquivalent:@""];
     connectionItem.target = self;
     objc_setAssociatedObject(connectionItem, kActionPayloadKey, actionPayload, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -134,6 +134,64 @@
   }
   NSString* ident = [sender respondsToSelector:@selector(identifier)] ? [sender identifier] : nil;
   EmitActionPayload(@{@"type" : NativeString(ident, @"noop")});
+}
+
+- (void)saveChatApiKeyFromField:(NSTextField*)field payload:(NSDictionary*)payload {
+  if (!field || !payload) {
+    NSLog(@"[browser-shell:settings:api-key] save field aborted field=%@ payload=%@",
+      field ? @"yes" : @"no",
+      payload ? @"yes" : @"no");
+    return;
+  }
+  NSMutableDictionary* nextPayload = [payload mutableCopy];
+  NSString* actionType = NativeString(DictionaryValue(nextPayload, @"type"), @"");
+  NSString* rawValue = field.stringValue ?: @"";
+  NSString* trimmedValue = [rawValue stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+  if ([actionType isEqualToString:@"submit-harness-settings"]) {
+    NSDictionary* existingValues = NativeDictionary(DictionaryValue(nextPayload, @"values"));
+    NSMutableDictionary* values = existingValues ? [existingValues mutableCopy] : [NSMutableDictionary dictionary];
+    values[@"apiKey"] = field.stringValue;
+    nextPayload[@"values"] = values;
+    [nextPayload removeObjectForKey:@"apiKey"];
+  } else {
+    nextPayload[@"apiKey"] = rawValue;
+  }
+  NSLog(@"[browser-shell:settings:api-key] save field emitting actionType=%@ provider=%@ harnessId=%@ setupLaneId=%@ agent=%@ hasApiKey=%@ apiKeyLength=%lu rawLength=%lu",
+    actionType,
+    NativeString(DictionaryValue(nextPayload, @"provider"), @""),
+    NativeString(DictionaryValue(nextPayload, @"harnessId"), @""),
+    NativeString(DictionaryValue(nextPayload, @"setupLaneId"), @""),
+    NativeString(DictionaryValue(nextPayload, @"agent"), @""),
+    trimmedValue.length > 0 ? @"yes" : @"no",
+    (unsigned long)trimmedValue.length,
+    (unsigned long)rawValue.length);
+  EmitActionPayload(nextPayload);
+}
+
+- (void)saveChatApiKeyFromButton:(NSButton*)sender {
+  id payload = objc_getAssociatedObject(sender, kActionPayloadKey);
+  id field = objc_getAssociatedObject(sender, kChatApiKeyFieldKey);
+  NSLog(@"[browser-shell:settings:api-key] save button clicked payload=%@ field=%@",
+    [payload isKindOfClass:[NSDictionary class]] ? @"yes" : @"no",
+    [field isKindOfClass:[NSTextField class]] ? @"yes" : @"no");
+  if (![payload isKindOfClass:[NSDictionary class]] || ![field isKindOfClass:[NSTextField class]]) {
+    NSLog(@"[browser-shell:settings:api-key] save button missing associated payload or field");
+    EmitActionPayload(@{@"type" : @"noop", @"reason" : @"missing-api-key-field"});
+    return;
+  }
+  [self saveChatApiKeyFromField:(NSTextField*)field payload:(NSDictionary*)payload];
+}
+
+- (void)saveChatApiKeyFromTextField:(NSTextField*)sender {
+  id payload = objc_getAssociatedObject(sender, kActionPayloadKey);
+  NSLog(@"[browser-shell:settings:api-key] save text field submitted payload=%@",
+    [payload isKindOfClass:[NSDictionary class]] ? @"yes" : @"no");
+  if (![payload isKindOfClass:[NSDictionary class]]) {
+    NSLog(@"[browser-shell:settings:api-key] save text field missing associated payload");
+    EmitActionPayload(@{@"type" : @"noop", @"reason" : @"missing-api-key-payload"});
+    return;
+  }
+  [self saveChatApiKeyFromField:sender payload:(NSDictionary*)payload];
 }
 
 - (void)defaultChatAgentSelectionChanged:(NSPopUpButton*)sender {

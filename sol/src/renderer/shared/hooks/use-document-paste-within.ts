@@ -21,8 +21,10 @@ export function useDocumentPasteWithin(
   React.useEffect(() => {
     const handler = (event: ClipboardEvent) => {
       const container = containerRef.current
-      if (!container || !event.target) return
-      if (!container.contains(event.target as Node)) return
+      const target = event.target as Node | null
+      const containsTarget = Boolean(container && target && container.contains(target))
+      if (!container || !target) return
+      if (!containsTarget) return
       onPasteRef.current(event)
     }
 

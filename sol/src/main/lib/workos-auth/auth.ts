@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto'
 
+import { net } from 'electron'
+
 import { createWorkOS } from '@workos-inc/node'
 
 import type {
@@ -16,7 +18,9 @@ import {
   validateWorkOSAuthCallbackState,
 } from './callback-url'
 import { WORKOS_AUTH_REDIRECT_URI } from './protocol'
+import { captureMainException } from '../observability/sentry-platform'
 import { SecureJsonStore } from '../storage/secure-json-store'
+import { SecureJsonStoreTimeoutError } from '../storage/secure-json-store-timeout'
 import type {
   AccessTokenPayload,
   StoredWorkOSAuthPkce,
@@ -63,6 +67,26 @@ const workos = createWorkOS({ clientId: CLIENT_ID })
 const workOSAuthStore = new SecureJsonStore<WorkOSAuthStoreSchema>({
   fileName: 'workos-auth-session.json',
   validate: isWorkOSAuthStoreSchema,
+  onExistingStateDiscarded: (detail) => {
+    // An auth store file existed but could not be read back — the user is
+    // about to be silently signed out without any backend rejection. Surface
+    // it in Sentry with the failure classification (ISSUE-0).
+    captureMainException(
+      new Error(`WorkOS auth store discarded existing state: ${detail.reason}`),
+      { scope: 'workos-auth:store-discarded', ...detail },
+    )
+  },
+  onReadTimedOut: (detail) => {
+    // Decrypting the session file timed out — a slow/stuck keychain, classically
+    // the first launch after an auto-update while macOS re-verifies the bundle
+    // signature before honoring the Keychain ACL. The session is NOT lost: the
+    // file stays on disk and the next load retries the decrypt. Reported here
+    // (once per attempt) rather than per-awaiter in getSession().
+    captureMainException(
+      new Error('WorkOS auth store read timed out; keeping stored session for retry'),
+      { scope: 'workos-auth:store-read-timeout', transient: true, sessionCleared: false, ...detail },
+    )
+  },
 })
 
 let inflightRefresh: Promise<BrowserShellWorkOSAuthSession> | null = null
@@ -207,7 +231,13 @@ function assertStoredSession(session: StoredWorkOSAuthSession): void {
 }
 
 export async function getSessionId(): Promise<string | null> {
-  const { session } = await loadWorkOSAuthStore()
+  let session: WorkOSAuthStoreSchema['session']
+  try {
+    session = (await loadWorkOSAuthStore()).session
+  } catch (error) {
+    if (error instanceof SecureJsonStoreTimeoutError) return null
+    throw error
+  }
   if (!session?.accessToken) return null
   assertStoredSession(session)
   return session.sessionId
@@ -288,6 +318,16 @@ function randomState(): string {
   return randomBytes(32).toString('base64url')
 }
 
+class WorkOSAuthHttpError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'WorkOSAuthHttpError'
+    this.status = status
+  }
+}
+
 async function postAuthJson(
   path: WorkOSAuthEndpoint,
   body: Record<string, unknown>,
@@ -303,7 +343,13 @@ async function postAuthJson(
   })
   let response: Response
   try {
-    response = await fetch(url, {
+    // Use Electron's net.fetch (Chromium network stack) rather than Node's
+    // global fetch (undici). undici ignores the OS/system proxy, PAC files, and
+    // OS-trusted CAs, so users behind a corporate proxy, VPN, or TLS-intercepting
+    // network complete the OAuth browser login (proxy-aware) but then fail this
+    // code exchange ("fetch failed" → no session.created). net.fetch shares the
+    // same proxy/DNS/CA config the browser already used.
+    response = await net.fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -316,10 +362,18 @@ async function postAuthJson(
       elapsedMs: Date.now() - startedAt,
       ...describeAuthError(error),
     })
-    if ((error as { name?: string })?.name === 'TimeoutError') {
+    const errorName = (error as { name?: string })?.name
+    if (errorName === 'TimeoutError' || errorName === 'AbortError') {
       throw new Error(`Sol auth timed out after ${AUTH_HTTP_TIMEOUT_MS / 1000}s. Check your connection and try again.`)
     }
-    throw error
+    // Transport failure — no HTTP response was received (proxy/VPN/DNS/TLS/
+    // offline). Record the underlying cause for telemetry and surface an
+    // actionable message instead of the raw "fetch failed".
+    captureMainException(error, { scope: 'workos-auth:transport', path, ...describeAuthError(error) })
+    throw new Error(
+      "Sol couldn't reach the sign-in server. Check your connection — if you're on a VPN or restricted network, try switching it off or changing networks, then sign in again.",
+      { cause: error },
+    )
   }
 
   let text = ''
@@ -363,7 +417,10 @@ async function postAuthJson(
   }
 
   if (!response.ok) {
-    throw new Error(parsed.error || text || `Sol auth failed with HTTP ${response.status}`)
+    throw new WorkOSAuthHttpError(
+      parsed.error || text || `Sol auth failed with HTTP ${response.status}`,
+      response.status,
+    )
   }
   return parsed as BrowserShellWorkOSAuthBackendResponse
 }
@@ -548,8 +605,18 @@ export async function handleCallbackUrl(rawUrl: string): Promise<WorkOSAuthCallb
         retryExternalUrl: error.retryExternalUrl,
       }
     }
-    return { success: false, error: error instanceof Error ? error.message : String(error) }
+    return { success: false, error: workOSAuthUserFacingErrorMessage(error) }
   }
+}
+
+// Sign-in flows read/write the secure session store, so a stuck keychain
+// (SecureJsonStoreTimeoutError) can surface here. Translate it for the
+// renderer instead of leaking the internal timeout wording.
+export function workOSAuthUserFacingErrorMessage(error: unknown): string {
+  if (error instanceof SecureJsonStoreTimeoutError) {
+    return 'Sol could not access the macOS keychain to read your sign-in state. Please try again in a moment.'
+  }
+  return error instanceof Error ? error.message : String(error)
 }
 
 async function refreshSession(session: StoredWorkOSAuthSession): Promise<BrowserShellWorkOSAuthSession> {
@@ -564,7 +631,21 @@ async function refreshSession(session: StoredWorkOSAuthSession): Promise<Browser
 }
 
 export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
-  const { session } = await loadWorkOSAuthStore()
+  let session: WorkOSAuthStoreSchema['session']
+  try {
+    session = (await loadWorkOSAuthStore()).session
+  } catch (error) {
+    if (error instanceof SecureJsonStoreTimeoutError) {
+      // The keychain was too slow to decrypt the stored session (Sentry:
+      // workos-auth:store-read-timeout, reported by the store hook). Answer
+      // "signed out" for THIS call only — nothing is cached or cleared, so a
+      // later getSession() retries the decrypt and recovers the session
+      // without the user re-authenticating.
+      authDebug('session:get', { authenticated: false, storeReadTimedOut: true })
+      return toPublicSession(null)
+    }
+    throw error
+  }
   if (!session?.accessToken) {
     authDebug('session:get', { authenticated: false })
     return toPublicSession(null)
@@ -583,18 +664,67 @@ export async function getSession(): Promise<BrowserShellWorkOSAuthSession> {
     return toPublicSession(session)
   }
 
-  try {
-    if (!inflightRefresh) {
-      inflightRefresh = refreshSession(session).finally(() => {
+  // Failure handling lives INSIDE the shared inflight promise (which therefore
+  // never rejects) so that concurrent getSession() callers awaiting the same
+  // refresh produce exactly one warn / Sentry event / clearSession per logical
+  // failure, not one per awaiter.
+  if (!inflightRefresh) {
+    inflightRefresh = refreshSession(session)
+      .catch((error) => handleRefreshFailure(session, error))
+      .finally(() => {
         inflightRefresh = null
       })
-    }
-    return await inflightRefresh
-  } catch (error) {
-    authDebug('session:refresh-failed', describeAuthError(error))
-    await clearSession()
-    return toPublicSession(null)
   }
+  return inflightRefresh
+}
+
+async function handleRefreshFailure(
+  session: StoredWorkOSAuthSession,
+  error: unknown,
+): Promise<BrowserShellWorkOSAuthSession> {
+  const transient = isTransientRefreshError(error)
+  // Log unconditionally (not just under SOL_WORKOS_AUTH_DEBUG): this is the
+  // exact moment a user silently loses their session, and a post-auto-update
+  // relaunch — before the network stack / Keychain are warm — is the main
+  // place it bites (ISSUE-0: "logged out on every update").
+  const failureContext = {
+    scope: 'workos-auth:refresh-failed',
+    sessionId: session.sessionId,
+    expiresAt: session.expiresAt,
+    transient,
+    sessionCleared: !transient,
+    httpStatus: error instanceof WorkOSAuthHttpError ? error.status : undefined,
+    ...describeAuthError(error),
+  }
+  console.warn('[browser-shell:workos-auth] session refresh failed', failureContext)
+  // Sentry: `sessionCleared: true` events are real user logouts; transient
+  // ones are the near-misses that used to log users out before ISSUE-0.
+  captureMainException(error, failureContext)
+  if (transient) {
+    // Transport/timeout failure — the request never reached the WorkOS
+    // backend, so the refresh token is still valid. Do NOT delete it: keep
+    // the stored session so the next getSession() retries, and keep the user
+    // signed in instead of bouncing them to the login screen. The access
+    // token is stale, but callers re-driving getSession() will refresh once
+    // connectivity is restored.
+    return toPublicSession(session)
+  }
+  // The backend actively rejected the refresh token (revoked / expired /
+  // invalid) — a real, unrecoverable sign-out. Only now do we clear it.
+  await clearSession()
+  return toPublicSession(null)
+}
+
+function isTransientRefreshError(error: unknown): boolean {
+  // Only an HTTP 4xx from the auth backend proves the refresh token itself was
+  // rejected (revoked / expired / invalid) — the one case where deleting the
+  // stored session is correct. Everything else (transport failure, timeout,
+  // response-read or JSON error, 5xx server error, local persistence failure)
+  // leaves the token's validity unknown, so keep the session and let a later
+  // getSession() retry; a genuinely revoked session still surfaces as a 4xx on
+  // that retry. Deleting credentials is unrecoverable, so it must never hinge
+  // on matching error-message wording.
+  return !(error instanceof WorkOSAuthHttpError && error.status >= 400 && error.status < 500)
 }
 
 function classifyPasswordError(error: unknown): BrowserShellWorkOSAuthPasswordResult {

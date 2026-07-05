@@ -96,6 +96,90 @@ test('release packaging lint rejects dev icons, unpacked SDKs, excluded runtime 
   assert.match(message, /asarUnpack must include node_modules\/@earendil-works\/pi-coding-agent/)
 })
 
+test('release packaging lint rejects runtime packages that expose raw TypeScript entrypoints', () => {
+  const fixture = createFixture({
+    packageJson: {
+      name: 'fixture-app',
+      version: '1.0.0',
+      type: 'module',
+      dependencies: {
+        '@inspector/logger': '0.0.1',
+      },
+      devDependencies: {},
+    },
+    builderConfig: [
+      'files:',
+      '  - out/**',
+      '  - node_modules/**',
+      'mac:',
+      '  icon: resources/build/icons/sol-prod.icns',
+      'dmg:',
+      '  icon: resources/build/icons/sol-prod.icns',
+      '',
+    ].join('\n'),
+    mainSource: "import { createLogger } from '@inspector/logger'\n",
+    iconName: 'sol-prod.icns',
+    packages: {
+      '@inspector/logger': {
+        name: '@inspector/logger',
+        main: './src/index.ts',
+        exports: {
+          '.': './src/index.ts',
+        },
+      },
+    },
+  })
+
+  const result = validateReleasePackaging(fixture)
+  const message = result.errors.join('\n')
+
+  assert.match(message, /Runtime import @inspector\/logger resolves to raw TypeScript entrypoint/)
+  assert.match(message, /Bundle it in electron\.vite\.config\.ts/)
+})
+
+test('release packaging lint allows source-only export conditions with JavaScript runtime entrypoints', () => {
+  const fixture = createFixture({
+    packageJson: {
+      name: 'fixture-app',
+      version: '1.0.0',
+      type: 'module',
+      dependencies: {
+        '@fixture/sourceful': '1.0.0',
+      },
+      devDependencies: {},
+    },
+    builderConfig: [
+      'files:',
+      '  - out/**',
+      '  - node_modules/**',
+      'mac:',
+      '  icon: resources/build/icons/sol-prod.icns',
+      'dmg:',
+      '  icon: resources/build/icons/sol-prod.icns',
+      '',
+    ].join('\n'),
+    mainSource: "import '@fixture/sourceful'\n",
+    iconName: 'sol-prod.icns',
+    packages: {
+      '@fixture/sourceful': {
+        name: '@fixture/sourceful',
+        main: './index.cjs',
+        module: './index.js',
+        exports: {
+          '.': {
+            '@fixture/source': './src/index.ts',
+            types: './index.d.ts',
+            import: './index.js',
+            require: './index.cjs',
+          },
+        },
+      },
+    },
+  })
+
+  assert.deepEqual(validateReleasePackaging(fixture).errors, [])
+})
+
 test('release packaging lint rejects sharp without macOS runtime packages and unpack rules', () => {
   const fixture = createFixture({
     packageJson: {
@@ -132,7 +216,7 @@ test('release packaging lint rejects sharp without macOS runtime packages and un
   assert.match(message, /asarUnpack must include node_modules\/@img\/sharp-libvips-darwin-arm64/)
 })
 
-function createFixture({ packageJson, builderConfig, mainSource, iconName }) {
+function createFixture({ packageJson, builderConfig, mainSource, iconName, packages = {} }) {
   const root = mkdtempSync(path.join(tmpdir(), 'sol-release-packaging-lint-'))
 
   mkdirSync(path.join(root, 'out/main'), { recursive: true })
@@ -142,6 +226,12 @@ function createFixture({ packageJson, builderConfig, mainSource, iconName }) {
   writeFileSync(path.join(root, 'electron-builder.yml'), builderConfig)
   writeFileSync(path.join(root, 'out/main/main.js'), mainSource)
   writeFileSync(path.join(root, 'resources/build/icons', iconName), 'icon')
+
+  for (const [packageName, packageManifest] of Object.entries(packages)) {
+    const packagePath = path.join(root, 'node_modules', ...packageName.split('/'))
+    mkdirSync(packagePath, { recursive: true })
+    writeFileSync(path.join(packagePath, 'package.json'), `${JSON.stringify(packageManifest, null, 2)}\n`)
+  }
 
   return root
 }

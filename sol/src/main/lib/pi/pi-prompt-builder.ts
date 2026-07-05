@@ -470,7 +470,7 @@ function buildDevServerContext(request: BrowserShellChatStartRequest): string | 
   const statusText = devServerRunning ? 'is running' : 'may be running'
   return [
     '[Dev Server Status]',
-    `A development server ${statusText}${urlText} and is managed by Inspector.`,
+    `A development server ${statusText}${urlText} and is managed by Sol.`,
     'Do not start, restart, or build the app unless the user explicitly asks.',
   ].join('\n')
 }

@@ -45,6 +45,7 @@ import {
 } from '@shared/navigation/intent'
 import { isNewtabUrl, NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import type { PageZoomIndicatorState } from '@shared/page-zoom'
+import type { SplitWithTabMenuCommand } from '@shared/split-with-tab/contracts'
 import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
 import { buildSplitWithTabMenuEntries } from '@renderer/features/tabs/lib/tab-hover-card-actions'
@@ -57,6 +58,7 @@ import { useDragOrClick } from '@renderer/shared/hooks/use-drag-or-click'
 import { HatGlasses } from '@renderer/shared/icons/hat-glasses'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import { FIND_COMMAND_EVENT } from '@renderer/features/shell/lib/find-in-page-result'
+import { isChatPageUrl } from '@shared/chat/chat-url'
 
 const OPEN_ACTIVE_SPLIT_MENU_EVENT = 'browser-shell:open-active-split-menu'
 const FOCUS_ACTIVE_ADDRESS_BAR_EVENT = 'browser-shell:focus-active-address-bar'
@@ -74,6 +76,35 @@ const LOADING_BAR_COMPLETE_HIDE_DELAY_MS = 180
 const PAGE_ZOOM_INDICATOR_VISIBLE_MS = 650
 const ADDRESS_BAR_ROLL_OFFSET_Y_PX = 24
 const NATIVE_OMNIBAR_TOP_OVERLAP_PX = 14
+
+function buildSplitMenuCommands(
+  sourceTabId: number | null,
+  visibleTabIds: readonly number[] | undefined,
+): SplitWithTabMenuCommand[] {
+  const splitTabIds = visibleTabIds && sourceTabId !== null && visibleTabIds.includes(sourceTabId)
+    ? visibleTabIds
+    : sourceTabId === null
+      ? []
+      : [sourceTabId]
+  const sourceIndex = sourceTabId === null ? -1 : splitTabIds.indexOf(sourceTabId)
+  const sourceIsSplit = splitTabIds.length > 1 && sourceIndex >= 0
+
+  return [
+    { action: 'new-tab', label: 'New Tab' },
+    // Split tab moving is not user-facing yet.
+    // { action: 'move-tab-left', label: 'Move Left', enabled: sourceIsSplit && sourceIndex > 0 },
+    // {
+    //   action: 'move-tab-right',
+    //   label: 'Move Right',
+    //   enabled: sourceIsSplit && sourceIndex < splitTabIds.length - 1,
+    // },
+    { action: 'add-right-split', label: 'Add Right Split', separatorBefore: true },
+    { action: 'add-left-split', label: 'Add Left Split' },
+    ...(sourceIsSplit
+      ? [{ action: 'separate-tab-from-split', label: 'Separate Tab from Split', separatorBefore: true } as const]
+      : []),
+  ]
+}
 
 function clampLoadingBarProgress(progress: number): number {
   if (!Number.isFinite(progress)) return LOADING_BAR_START_PROGRESS
@@ -1121,6 +1152,11 @@ interface AddressBarProps {
   onSwitchToTab?: (tabId: number) => Promise<void> | void
   onSplitWithTab?: (tabId: number) => Promise<void> | void
   onSplitWithNewTab?: () => Promise<void> | void
+  onMoveSplitLeft?: (tabId?: number | null) => Promise<void> | void
+  onMoveSplitRight?: (tabId?: number | null) => Promise<void> | void
+  onAddLeftSplit?: (tabId?: number | null) => Promise<void> | void
+  onAddRightSplit?: (tabId?: number | null) => Promise<void> | void
+  onSeparateSplitTab?: (tabId?: number | null) => Promise<void> | void
   chromeVariant?: 'browser' | 'page-popup'
   alwaysShowSiteInfo?: boolean
   showInstallAction?: boolean
@@ -1190,6 +1226,11 @@ function AddressBar({
   onSwitchToTab,
   onSplitWithTab,
   onSplitWithNewTab,
+  onMoveSplitLeft,
+  onMoveSplitRight,
+  onAddLeftSplit,
+  onAddRightSplit,
+  onSeparateSplitTab,
   chromeVariant = 'browser',
   alwaysShowSiteInfo = false,
   showInstallAction = true,
@@ -1558,6 +1599,30 @@ function AddressBar({
     }
   }, [webContents])
 
+  const retargetOpenBlankNewtabOmnibar = useCallback((reason: string): boolean => {
+    const promptId = nativeOmnibarPromptRef.current
+    if (!nativeOmnibarOpenRef.current || !promptId) return false
+    if (!isBlankUrl(url) && !isNewtabUrl(url)) return false
+    if (latestOmnibarInputRef.current.trim().length !== 0) return false
+
+    clearNativeSuggestState()
+    latestQueryRef.current = ''
+    latestOmnibarInputRef.current = ''
+    nativeKeywordModeRef.current = null
+    nativeOmniboxSelectionRef.current = null
+    nativeOmniboxDefaultIndexRef.current = null
+    lastNativeOverlayPayloadSignatureRef.current = ''
+    latestOmnibarInputVersionRef.current += 1
+    storeNativeSuggestions([])
+    void updateNativeOmnibarOverlay(promptId, [], {
+      selection: null,
+      defaultIndex: null,
+    }).catch((error) => {
+      console.warn('[address-bar] native omnibar retarget failed', { reason, error })
+    })
+    return true
+  }, [clearNativeSuggestState, storeNativeSuggestions, updateNativeOmnibarOverlay, url])
+
   const hideNativeOmnibar = useCallback((reason: string) => {
     const promptId = nativeOmnibarPromptRef.current
     clearNativeSuggestState()
@@ -1597,8 +1662,11 @@ function AddressBar({
     }
 
     previousActiveTabIdRef.current = activeTabId
+    if (retargetOpenBlankNewtabOmnibar('active-tab-change')) {
+      return
+    }
     hideNativeOmnibar('active-tab-change')
-  }, [activeTabId, hideNativeOmnibar])
+  }, [activeTabId, hideNativeOmnibar, retargetOpenBlankNewtabOmnibar])
 
   useEffect(() => {
     const omnibox = (webContents as OmniboxCapableWebContents | null)?.omnibox
@@ -2282,11 +2350,22 @@ function AddressBar({
           getCachedFaviconDataUri,
           excludedTabIds,
         ),
+        commands: buildSplitMenuCommands(sourceTabId, splitMenuExcludedTabIds),
       })
       if (response.action === 'select' && typeof response.tabId === 'number') {
         await onSplitWithTab?.(response.tabId)
       } else if (response.action === 'new-tab') {
         await onSplitWithNewTab?.()
+      } else if (response.action === 'move-tab-left') {
+        await onMoveSplitLeft?.(sourceTabId)
+      } else if (response.action === 'move-tab-right') {
+        await onMoveSplitRight?.(sourceTabId)
+      } else if (response.action === 'add-left-split') {
+        await onAddLeftSplit?.(sourceTabId)
+      } else if (response.action === 'add-right-split') {
+        await onAddRightSplit?.(sourceTabId)
+      } else if (response.action === 'separate-tab-from-split') {
+        await onSeparateSplitTab?.(sourceTabId)
       }
     } catch (error) {
       console.error('[address-bar] split-with-tab menu failed', error)
@@ -2298,6 +2377,11 @@ function AddressBar({
   }, [
     activeTabId,
     onPopoverPreviewTab,
+    onAddLeftSplit,
+    onAddRightSplit,
+    onMoveSplitLeft,
+    onMoveSplitRight,
+    onSeparateSplitTab,
     onSplitWithNewTab,
     onSplitWithTab,
     readTabs,
@@ -2435,15 +2519,20 @@ function AddressBar({
     selectInitialText?: boolean
   } = {}): Promise<boolean> => {
     if (isPagePopupChrome) return false
-    if (nativeOmnibarOpenRef.current) return true
+    if (nativeOmnibarOpenRef.current) {
+      retargetOpenBlankNewtabOmnibar('focus-existing')
+      return true
+    }
     const node = addressBarRootRef.current
     if (!node || !window.browserShell?.showOmnibarOverlay) return false
 
-    const opensAsEmptyInput = isBlankUrl(url) || isNewtabUrl(url)
+    const opensAsEmptyChatInput = isChatPageUrl(url)
+    const opensAsEmptyInput = isBlankUrl(url) || isNewtabUrl(url) || opensAsEmptyChatInput
     const rawInitialValue = opensAsEmptyInput ? '' : url
-    const initialValue = addressBarDisplayValue || rawInitialValue
+    const friendlyInitialValue = opensAsEmptyChatInput ? '' : addressBarDisplayValue
+    const initialValue = friendlyInitialValue || rawInitialValue
     const selectInitialText = options.selectInitialText !== false
-    const isShowingFriendlyUrlValue = Boolean(addressBarDisplayValue && addressBarDisplayValue !== rawInitialValue)
+    const isShowingFriendlyUrlValue = Boolean(friendlyInitialValue && friendlyInitialValue !== rawInitialValue)
     const rect = node.getBoundingClientRect()
     const rootStyles = getComputedStyle(document.documentElement)
     const frameStyles = addressBarRootRef.current
@@ -2977,6 +3066,7 @@ function AddressBar({
     startNativeOmniboxSession,
     storeNativeSuggestions,
     readTabs,
+    retargetOpenBlankNewtabOmnibar,
     updateNativeOmnibarOverlay,
     updateNativeOmniboxSessionInput,
     url,
@@ -3033,6 +3123,19 @@ function AddressBar({
     () => ADDRESS_BAR_INACTIVE_HOVER_STYLE,
     [],
   )
+  const showActionIcons =
+    !isPagePopupChrome
+    && (alwaysShowSiteInfo ||
+      isHovered ||
+      siteMenuOpen ||
+      splitMenuOpen ||
+      Boolean(pendingPermission) ||
+      pwaInstallAvailable)
+  const showAddressBarFocusHint =
+    !showActionIcons &&
+    !isPagePopupChrome &&
+    shortcutsEnabled &&
+    !visibleZoomIndicator
 
   useAddressBarRenderCauseDiagnostics({
     url,
@@ -3202,45 +3305,44 @@ function AddressBar({
           autoCapitalize="none"
         />
 
-        {(() => {
-          const showActionIcons =
-            !isPagePopupChrome
-            && (alwaysShowSiteInfo ||
-              isHovered ||
-              siteMenuOpen ||
-              splitMenuOpen ||
-              Boolean(pendingPermission) ||
-              pwaInstallAvailable)
-          return (
-          <div
-            className={`absolute right-1.5 top-1/2 z-20 flex -translate-y-1/2 items-center gap-0.5 transition-opacity duration-100 ease-out ${
-              showActionIcons ? 'opacity-100' : 'pointer-events-none opacity-0'
-            }`}
-            aria-hidden={!showActionIcons}
-          >
-            {pwaInstallAvailable && (
-              <Tooltip title={`Install ${pwaInstall?.appName || 'app'}`}>
-                <button
-                  type="button"
-                  aria-label={`Install ${pwaInstall?.appName || 'app'}`}
-                  className="flex h-6 w-6 items-center justify-center rounded-md border border-transparent bg-transparent text-(--theme-fg-muted) transition-colors hover:bg-(--browser-chrome-hover-bg) hover:text-(--theme-fg-primary) disabled:cursor-default disabled:opacity-60"
-                  disabled={pwaInstall?.installing}
-                  onMouseDown={(event) => {
-                    event.preventDefault()
-                    event.stopPropagation()
-                  }}
-                  onClick={(event) => {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    void pwaInstall?.install()
-                  }}
-                >
-                  <Download className="size-[16px]" />
-                </button>
-              </Tooltip>
-            )}
-            {showBookmarkAction && bookmark ? <BookmarkButton {...bookmark} /> : null}
-            {showSplitAction ? (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute right-3 top-1/2 z-20 -translate-y-1/2 select-none whitespace-nowrap text-[11px] leading-4 text-(--theme-fg-disabled) transition-opacity duration-100 ease-out ${
+            showAddressBarFocusHint ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
+          ⌘L to focus
+        </div>
+
+        <div
+          className={`absolute right-1.5 top-1/2 z-20 flex -translate-y-1/2 items-center gap-0.5 transition-opacity duration-100 ease-out ${
+            showActionIcons ? 'opacity-100' : 'pointer-events-none opacity-0'
+          }`}
+          aria-hidden={!showActionIcons}
+        >
+          {pwaInstallAvailable && (
+            <Tooltip title={`Install ${pwaInstall?.appName || 'app'}`}>
+              <button
+                type="button"
+                aria-label={`Install ${pwaInstall?.appName || 'app'}`}
+                className="flex h-6 w-6 items-center justify-center rounded-md border border-transparent bg-transparent text-(--theme-fg-muted) transition-colors hover:bg-(--browser-chrome-hover-bg) hover:text-(--theme-fg-primary) disabled:cursor-default disabled:opacity-60"
+                disabled={pwaInstall?.installing}
+                onMouseDown={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                }}
+                onClick={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  void pwaInstall?.install()
+                }}
+              >
+                <Download className="size-[16px]" />
+              </button>
+            </Tooltip>
+          )}
+          {showBookmarkAction && bookmark ? <BookmarkButton {...bookmark} /> : null}
+          {showSplitAction ? (
             <Tooltip title="Split with tab" shortcutId="tabs.split">
               <button
                 ref={splitMenuButtonRef}
@@ -3264,23 +3366,21 @@ function AddressBar({
                 <Columns2 className="h-[16px] w-[20px]" strokeWidth={1} />
               </button>
             </Tooltip>
-            ) : null}
-            {!isPagePopupChrome && siteMenuAvailable && (
-              <SiteMenuTriggerButton
-                ref={siteMenuButtonRef}
-                variant={chromeVariant}
-                pendingPermission={pendingPermission}
-                privateBrowsing={privateBrowsing}
-                registerPermissionAnchor={registerPermissionAnchor}
-                siteMenuOpen={siteMenuOpen}
-                onClick={() => {
-                  void handleOpenSiteMenu()
-                }}
-              />
-            )}
-          </div>
-          )
-        })()}
+          ) : null}
+          {!isPagePopupChrome && siteMenuAvailable && (
+            <SiteMenuTriggerButton
+              ref={siteMenuButtonRef}
+              variant={chromeVariant}
+              pendingPermission={pendingPermission}
+              privateBrowsing={privateBrowsing}
+              registerPermissionAnchor={registerPermissionAnchor}
+              siteMenuOpen={siteMenuOpen}
+              onClick={() => {
+                void handleOpenSiteMenu()
+              }}
+            />
+          )}
+        </div>
 
       </div>
 

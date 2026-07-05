@@ -12,7 +12,7 @@ import {
 } from '../../../src/main/lib/content-fetch/content-fetch-controller.ts'
 import '../../../src/main/lib/content-fetch/extractors/index.ts'
 import type { ExtractRequest } from '../../../src/shared/content-fetch/tab-attachment-contracts.ts'
-import type { BrowserTabAttachmentDescriptor } from '../../../../../packages/contracts/src/index.ts'
+import type { BrowserTabAttachmentDescriptor } from '@inspector/contracts'
 
 test('rules registry has notion / github / reddit / linkedin / google-serp', () => {
   const names = listScrapingRules().map((r) => r.name).sort()
@@ -213,7 +213,8 @@ test('Google SERP extractor uses reference linkStyle and matches data-attrid blo
       source: 'user-attached-tab',
       callSource: 'chat',
     })
-    assert.equal(captured?.linkStyle, 'reference')
+    const capturedRequest = captured as ExtractRequest | null
+    assert.equal(capturedRequest?.linkStyle, 'reference')
     assert.match(resolved.contentMarkdown, /\[Node\.js\]\[1\]/)
     assert.match(resolved.contentMarkdown, /\[1\]: https:\/\/nodejs\.org/)
     assert.deepEqual(resolved.methods, ['google-serp', 'rule:google-serp@v2'])

@@ -29,9 +29,17 @@ import { buildSolCoreProjectGitDiffPageUrl } from '@shared/internal-pages/urls'
 import type {
   BrowserShellChatContextPayload,
   BrowserShellPermissionReplyPayload,
+  BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
-import { getBrowserShellRuntimeCapabilities } from '@shared/chat/capabilities'
-import { resolveDefaultProjectBrowserShellRuntimeSelection } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
+import {
+  normalizeBrowserShellRuntimeProvider,
+  resolveBrowserShellRuntimeSelection,
+  resolveInitialRuntimeSelection,
+} from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
+import {
+  capabilitiesForRuntimeProvider,
+  defaultModelForProvider,
+} from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import type {
   BrowserShellHostBrowserTab,
   useBrowserShellChatHost,
@@ -47,6 +55,7 @@ import {
 import { browserShellChatPersistence } from '@renderer/features/chat/transport/browser-shell-chat-persistence'
 import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { debugChatSend as logChatSendDebug, warnChatSend as warnChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
+import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
 import { stripTransientAttachmentData } from '@renderer/features/chat/input/browser-shell-image-attachments'
 import { DEFAULT_CHAT_CHROME_TITLE, getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { buildChatHoverPreviewText } from '@renderer/features/tabs/lib/chat-hover-preview-text'
@@ -117,6 +126,9 @@ function summarizeChatPageCommand(command: ChatPageCommand | null): Record<strin
       tabAttachmentCount: command.tabAttachments?.length ?? 0,
       isResubmit: Boolean(command.resubmit),
       resubmitMessageIndex: command.resubmit?.messageIndex ?? null,
+      runtimeProvider: command.runtime?.provider ?? null,
+      runtimeModel: command.runtime?.model ?? null,
+      runtimeRevision: command.runtime?.revision ?? null,
     }
   }
   if (command.type === 'open-review-diff') {
@@ -145,6 +157,13 @@ function summarizeChatPageCommand(command: ChatPageCommand | null): Record<strin
   }
 }
 
+const chatSnapshotRefreshByWebContentsId = new Map<number, () => void>()
+
+export function refreshInstalledChatBridgeSnapshot(webContentsId: number | null | undefined): void {
+  if (webContentsId == null) return
+  chatSnapshotRefreshByWebContentsId.get(webContentsId)?.()
+}
+
 function runtimeSelectionsEqual(
   left: BrowserShellRuntimeSelection,
   right: BrowserShellRuntimeSelection,
@@ -152,11 +171,13 @@ function runtimeSelectionsEqual(
   return (
     left.provider === right.provider &&
     left.model === right.model &&
+    left.credentialSource === right.credentialSource &&
     left.intelligenceLevel === right.intelligenceLevel &&
     left.speed === right.speed &&
     left.agentExecutionMode === right.agentExecutionMode &&
     left.permissionMode === right.permissionMode &&
-    left.chatMode === right.chatMode
+    left.chatMode === right.chatMode &&
+    left.revision === right.revision
   )
 }
 
@@ -242,6 +263,39 @@ function toTabAttachments(value: unknown): BrowserTabAttachmentDescriptor[] | un
   return attachments.length > 0 ? attachments : undefined
 }
 
+function toRuntimeSelectionPatch(value: unknown): Partial<BrowserShellRuntimeSelection> | undefined {
+  const record = toMessagePayload(value)
+  const patch: Partial<BrowserShellRuntimeSelection> = {}
+  if (typeof record.provider === 'string' && record.provider.trim()) {
+    patch.provider = record.provider.trim() as BrowserShellRuntimeSelection['provider']
+  }
+  if (typeof record.model === 'string' && record.model.trim()) {
+    patch.model = record.model.trim()
+  }
+  if (typeof record.credentialSource === 'string' && record.credentialSource.trim()) {
+    patch.credentialSource = record.credentialSource.trim()
+  }
+  if (typeof record.intelligenceLevel === 'string') {
+    patch.intelligenceLevel = record.intelligenceLevel as BrowserShellRuntimeSelection['intelligenceLevel']
+  }
+  if (typeof record.speed === 'string') {
+    patch.speed = record.speed as BrowserShellRuntimeSelection['speed']
+  }
+  if (record.agentExecutionMode === 'project' || record.agentExecutionMode === 'no-project-browsing') {
+    patch.agentExecutionMode = record.agentExecutionMode
+  }
+  if (record.chatMode === 'agent' || record.chatMode === 'plan') {
+    patch.chatMode = record.chatMode
+  }
+  if (typeof record.permissionMode === 'string') {
+    patch.permissionMode = record.permissionMode as BrowserShellRuntimeSelection['permissionMode']
+  }
+  if (typeof record.revision === 'number' && Number.isFinite(record.revision)) {
+    patch.revision = record.revision
+  }
+  return Object.keys(patch).length > 0 ? patch : undefined
+}
+
 /** Convert a chat image attachment's data URL into the steer image wire shape. */
 function toSteerImage(
   attachment: { dataUrl?: string; mimeType?: string },
@@ -280,10 +334,12 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
   if ((type === 'send' || type === 'steer') && typeof message.chatId === 'string') {
     const text = typeof message.text === 'string' ? message.text : ''
     if (!text.trim()) return null
+    const runtime = toRuntimeSelectionPatch(message.runtime)
     return {
       type,
       chatId: message.chatId,
       ...(typeof message.clientMessageId === 'string' ? { clientMessageId: message.clientMessageId } : {}),
+      ...(runtime ? { runtime } : {}),
       text,
       ...(typeof message.htmlContent === 'string' ? { htmlContent: message.htmlContent } : {}),
       ...(Array.isArray(message.mentionContexts)
@@ -309,6 +365,7 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
       type === 'cancel' ||
       type === 'continue' ||
       type === 'set-draft' ||
+      type === 'select-runtime' ||
       type === 'update-runtime' ||
       type === 'generate-title'
     ) &&
@@ -317,7 +374,7 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
     if (type === 'set-draft') {
       return { type, chatId: message.chatId, value: typeof message.value === 'string' ? message.value : '' }
     }
-    if (type === 'update-runtime') {
+    if (type === 'select-runtime' || type === 'update-runtime') {
       const runtime = toMessagePayload(message.runtime)
       return { type, chatId: message.chatId, runtime }
     }
@@ -421,8 +478,9 @@ function browserTabContextFromHostTab(tab: BrowserShellHostBrowserTab): BrowserT
 }
 
 function buildStartRuntimeSelection() {
-  return resolveDefaultProjectBrowserShellRuntimeSelection(
-    settingsPreferencesStore.getSnapshot().defaultInferenceProvider,
+  return resolveInitialRuntimeSelection(
+    settingsPreferencesStore.getSnapshot().declaredChatDefaults,
+    { agentExecutionMode: 'project' },
   )
 }
 
@@ -449,7 +507,7 @@ function buildStartComposerContext(
     visibleBrowserTabs: currentBrowserTab ? [currentBrowserTab] : undefined,
     openBrowserTabs,
     browserUrl: currentBrowserTab?.url || activeTab.url || undefined,
-    capabilities: getBrowserShellRuntimeCapabilities(runtime.provider),
+    capabilities: capabilitiesForRuntimeProvider(runtime.provider),
   }
 }
 
@@ -726,6 +784,10 @@ export function installChatCommandBridge(
       projectPath: project.projectPath,
       currentBranch: git.currentBranch,
       gitStatus: git.status,
+      runtimeProvider: context?.runtime.provider ?? null,
+      runtimeModel: context?.runtime.model ?? null,
+      runtimeRevision: context?.runtime.revision ?? null,
+      runtimeChatMode: context?.runtime.chatMode ?? 'agent',
     })
     setSolCoreSurfaceChatConversationScope(wc, chatId)
     wc.internalPages?.postMessage?.('chat:snapshot', payload)
@@ -786,6 +848,109 @@ export function installChatCommandBridge(
 
   const sessionKeyForContext = (context: ResolvedChatContext): string =>
     `${context.identity.scopeId}|${context.identity.sessionId}`
+
+  const runtimeRevisionValue = (runtime: Partial<BrowserShellRuntimeSelection> | null | undefined): number => {
+    const revision = runtime?.revision
+    return typeof revision === 'number' && Number.isFinite(revision) ? revision : -1
+  }
+
+  const contextWithRuntime = (
+    context: ResolvedChatContext,
+    runtime: BrowserShellRuntimeSelection,
+  ): ResolvedChatContext => ({
+    ...context,
+    runtime,
+    capabilities: capabilitiesForRuntimeProvider(runtime.provider),
+  })
+
+  const contextWithFreshSelectedRuntime = (context: ResolvedChatContext): ResolvedChatContext => {
+    const currentSession = selectedSession
+    if (
+      !currentSession ||
+      sessionKeyForContext(currentSession.context) !== sessionKeyForContext(context) ||
+      runtimeRevisionValue(currentSession.context.runtime) <= runtimeRevisionValue(context.runtime)
+    ) {
+      return context
+    }
+    debugHarnessSelection('chat-bridge:preserve-selected-runtime', {
+      scopeId: context.identity.scopeId,
+      sessionId: context.identity.sessionId,
+      incomingProvider: context.runtime.provider,
+      incomingModel: context.runtime.model,
+      incomingRevision: context.runtime.revision ?? null,
+      preservedProvider: currentSession.context.runtime.provider,
+      preservedModel: currentSession.context.runtime.model,
+      preservedRevision: currentSession.context.runtime.revision ?? null,
+    })
+    return contextWithRuntime(context, currentSession.context.runtime)
+  }
+
+  const contextWithCommandRuntime = (
+    context: ResolvedChatContext,
+    runtimePatch: Partial<BrowserShellRuntimeSelection> | undefined,
+    commandType: 'send' | 'steer',
+  ): ResolvedChatContext => {
+    if (!runtimePatch) return context
+    if (
+      runtimeRevisionValue(runtimePatch) >= 0 &&
+      runtimeRevisionValue(context.runtime) >= 0 &&
+      runtimeRevisionValue(runtimePatch) < runtimeRevisionValue(context.runtime)
+    ) {
+      debugHarnessSelection('chat-bridge:ignore-stale-command-runtime', {
+        commandType,
+        scopeId: context.identity.scopeId,
+        sessionId: context.identity.sessionId,
+        contextProvider: context.runtime.provider,
+        contextModel: context.runtime.model,
+        contextRevision: context.runtime.revision ?? null,
+        commandProvider: runtimePatch.provider ?? null,
+        commandModel: runtimePatch.model ?? null,
+        commandRevision: runtimePatch.revision ?? null,
+      })
+      return context
+    }
+    const provider = normalizeBrowserShellRuntimeProvider(runtimePatch.provider ?? context.runtime.provider)
+    const providerChanged = provider !== context.runtime.provider
+    const runtime = resolveBrowserShellRuntimeSelection({
+      patch: {
+        ...context.runtime,
+        ...runtimePatch,
+        provider,
+        model: runtimePatch.model ?? (providerChanged ? defaultModelForProvider(provider) : context.runtime.model),
+      },
+    })
+    if (!runtimeSelectionsEqual(context.runtime, runtime)) {
+      debugHarnessSelection('chat-bridge:command-runtime-applied', {
+        commandType,
+        scopeId: context.identity.scopeId,
+        sessionId: context.identity.sessionId,
+        previousProvider: context.runtime.provider,
+        previousModel: context.runtime.model,
+        previousRevision: context.runtime.revision ?? null,
+        nextProvider: runtime.provider,
+        nextModel: runtime.model,
+        nextRevision: runtime.revision ?? null,
+      })
+      getDeps().setRuntimeSelection(context.identity.conversationId, {
+        provider: runtime.provider,
+        model: runtime.model,
+        credentialSource: runtime.credentialSource,
+        intelligenceLevel: runtime.intelligenceLevel,
+        speed: runtime.speed,
+        permissionMode: runtime.permissionMode,
+        chatMode: runtime.chatMode,
+        agentExecutionMode: runtime.agentExecutionMode,
+      })
+      debugHarnessSelection('chat-bridge:command-runtime-committed', {
+        commandType,
+        chatId: context.identity.conversationId,
+        provider: runtime.provider,
+        model: runtime.model,
+        credentialSource: runtime.credentialSource ?? null,
+      })
+    }
+    return contextWithRuntime(context, runtime)
+  }
 
   const latestSessionForSnapshot = (
     selected: ActiveConversationIdentity,
@@ -851,9 +1016,10 @@ export function installChatCommandBridge(
 
   const bindLiveSession = async (
     selected: ActiveConversationIdentity,
-    context: ResolvedChatContext,
+    rawContext: ResolvedChatContext,
     seed?: ChatPageSeedSnapshot,
   ) => {
+    const context = contextWithFreshSelectedRuntime(rawContext)
     const sessionKey = sessionKeyForContext(context)
     const sameSessionLive = boundSessionKey === sessionKey && unsubscribeSession !== null
     logChatSendDebug('chat-bridge:bind-live-session', {
@@ -865,6 +1031,7 @@ export function installChatCommandBridge(
       cwdPath: context.identity.cwdPath ?? null,
       provider: context.runtime.provider,
       model: context.runtime.model,
+      credentialSource: context.runtime.credentialSource ?? null,
       chatMode: context.runtime.chatMode ?? 'agent',
       sameSessionLive,
     })
@@ -901,6 +1068,7 @@ export function installChatCommandBridge(
           errorMessage: state.error?.message ?? null,
           provider: latestSession.context.runtime.provider,
           model: latestSession.context.runtime.model,
+          credentialSource: latestSession.context.runtime.credentialSource ?? null,
         })
         sendChatSnapshot(
           latestSession.identity.conversation.id,
@@ -1038,7 +1206,11 @@ export function installChatCommandBridge(
       profilePayload,
     )
     if (!effectiveChatId) {
-      const startContext = buildStartComposerContext(activeTab, getDeps().browserTabs, getDeps().currentProfileId)
+      const startContext = buildStartComposerContext(
+        activeTab,
+        getDeps().browserTabs,
+        getDeps().currentProfileId,
+      )
       sendChatSnapshot(null, true, DEFAULT_CHAT_CHROME_TITLE, undefined, startContext)
       return
     }
@@ -1071,11 +1243,22 @@ export function installChatCommandBridge(
     void openChatSplit({ chatId })
   }
 
-  const ensureCommandSession = (chatId: string) => {
+  const ensureCommandSession = (
+    chatId: string,
+    runtimePatch?: Partial<BrowserShellRuntimeSelection>,
+    commandType?: 'send' | 'steer',
+  ) => {
     const activeTab = getActiveTab()
     if (!activeTab) return null
     const selected = getDeps().selectConversationForTab({ ...getRequest(activeTab), conversationId: chatId })
-    const context = selected ? resolveSelectedChatContext(selected) : null
+    const resolvedContext = selected ? resolveSelectedChatContext(selected) : null
+    const context = resolvedContext
+      ? contextWithCommandRuntime(
+          contextWithFreshSelectedRuntime(resolvedContext),
+          runtimePatch,
+          commandType ?? 'send',
+        )
+      : null
     const currentSelectedSession = selectedSession
     const selectedSessionStillCurrent =
       selected !== null &&
@@ -1145,7 +1328,7 @@ export function installChatCommandBridge(
       }
       handledClientMessageIds.add(command.clientMessageId)
     }
-    const session = ensureCommandSession(command.chatId)
+    const session = ensureCommandSession(command.chatId, command.runtime, 'steer')
     if (!session) return { handled: false, reason: 'steer: no session for chat' }
     const trimmed = command.text.trim()
     if (!trimmed) return { handled: false, reason: 'steer: empty text' }
@@ -1226,7 +1409,7 @@ export function installChatCommandBridge(
       }
       handledClientMessageIds.add(command.clientMessageId)
     }
-    const session = ensureCommandSession(command.chatId)
+    const session = ensureCommandSession(command.chatId, command.runtime, 'send')
     if (!session) {
       warnChatSendDebug('chat-bridge:send-command-no-session', {
         chatId: command.chatId,
@@ -1258,6 +1441,7 @@ export function installChatCommandBridge(
       resubmitMessageIndex: command.resubmit?.messageIndex ?? null,
       provider: session.context.runtime.provider,
       model: session.context.runtime.model,
+      credentialSource: session.context.runtime.credentialSource ?? null,
       intelligenceLevel: session.context.runtime.intelligenceLevel,
       speed: session.context.runtime.speed,
       agentExecutionMode: session.context.runtime.agentExecutionMode,
@@ -1283,6 +1467,7 @@ export function installChatCommandBridge(
       body: {
         model: session.context.runtime.model,
         provider: session.context.runtime.provider,
+        credentialSource: session.context.runtime.credentialSource,
         intelligenceLevel: session.context.runtime.intelligenceLevel,
         speed: session.context.runtime.speed,
         browserUrl: session.context.browserUrl,
@@ -1452,6 +1637,75 @@ export function installChatCommandBridge(
   // Exhaustive handler map: the mapped type forces one entry per
   // ChatPageCommand variant, so a new command cannot compile until it is
   // either handled here or declared a gap in CHAT_COMMAND_HANDLING.
+  const handleRuntimeSelectionCommand = (
+    command: Extract<ChatPageCommand, { type: 'select-runtime' | 'update-runtime' }>,
+  ): CommandOutcome => {
+    debugHarnessSelection('chat-bridge:runtime-command-received', {
+      commandType: command.type,
+      chatId: command.chatId,
+      patch: command.runtime,
+    })
+    getDeps().setRuntimeSelection(command.chatId, command.runtime)
+    // Reflect the change on the surface immediately. setRuntimeSelection
+    // dispatches to host React state, which only commits (and updates
+    // stateRef) on the next render — so re-reading host runtime here would
+    // be stale. Instead merge the patch we were just given onto the current
+    // context and push that optimistic snapshot.
+    const session = ensureCommandSession(command.chatId)
+    if (!session) {
+      debugHarnessSelection('chat-bridge:runtime-command-no-session', {
+        commandType: command.type,
+        chatId: command.chatId,
+      })
+      return { handled: false, reason: `${command.type}: no session for chat` }
+    }
+    const provider = normalizeBrowserShellRuntimeProvider(command.runtime.provider ?? session.context.runtime.provider)
+    const providerChanged = provider !== session.context.runtime.provider
+    const revision = (session.context.runtime.revision ?? 0) + 1
+    const optimisticRuntime = {
+      ...resolveBrowserShellRuntimeSelection({
+        patch: {
+          ...session.context.runtime,
+          ...command.runtime,
+          provider,
+          model: command.runtime.model
+            ?? (providerChanged ? defaultModelForProvider(provider) : session.context.runtime.model),
+        },
+      }),
+      revision,
+    }
+    const optimisticContext = {
+      ...session.context,
+      runtime: optimisticRuntime,
+      capabilities: capabilitiesForRuntimeProvider(optimisticRuntime.provider),
+    }
+    selectedSession = { identity: session.identity, context: optimisticContext }
+    setBrowserShellChatContext(
+      optimisticContext.identity.scopeId,
+      optimisticContext.identity.sessionId,
+      optimisticContext,
+    )
+    debugHarnessSelection('chat-bridge:runtime-command-optimistic-snapshot', {
+      commandType: command.type,
+      chatId: command.chatId,
+      previousProvider: session.context.runtime.provider,
+      previousModel: session.context.runtime.model,
+      previousRevision: session.context.runtime.revision ?? null,
+      nextProvider: optimisticRuntime.provider,
+      nextModel: optimisticRuntime.model,
+      nextRevision: optimisticRuntime.revision,
+      chatMode: optimisticRuntime.chatMode ?? 'agent',
+    })
+    sendChatSnapshot(
+      session.identity.conversation.id,
+      true,
+      session.identity.conversation.label,
+      session.identity,
+      optimisticContext,
+    )
+    return { handled: true }
+  }
+
   const commandHandlers: {
     [K in ChatPageCommand['type']]: (command: Extract<ChatPageCommand, { type: K }>) => CommandOutcome
   } = {
@@ -1476,24 +1730,8 @@ export function installChatCommandBridge(
       })
       return { handled: true }
     },
-    'update-runtime': (command) => {
-      getDeps().setRuntimeSelection(command.chatId, command.runtime)
-      // Reflect the change on the surface immediately. setRuntimeSelection
-      // dispatches to host React state, which only commits (and updates
-      // stateRef) on the next render — so re-reading host runtime here would
-      // be stale. Instead merge the patch we were just given onto the current
-      // context and push that optimistic snapshot.
-      const session = ensureCommandSession(command.chatId)
-      if (!session) return { handled: false, reason: 'update-runtime: no session for chat' }
-      sendChatSnapshot(
-        session.identity.conversation.id,
-        true,
-        session.identity.conversation.label,
-        session.identity,
-        { ...session.context, runtime: { ...session.context.runtime, ...command.runtime } },
-      )
-      return { handled: true }
-    },
+    'select-runtime': handleRuntimeSelectionCommand,
+    'update-runtime': handleRuntimeSelectionCommand,
     'generate-title': (command) => {
       const session = ensureCommandSession(command.chatId)
       if (!session) return { handled: false, reason: 'generate-title: no session for chat' }
@@ -1520,6 +1758,10 @@ export function installChatCommandBridge(
       const { scopeId, sessionId } = session.context.identity
       browserShellSolTurnStore.markActiveTurnStopped(scopeId, sessionId)
       BrowserShellStreamingSessionService.stop(scopeId, sessionId)
+      // The local stop only reaches the turn this host started; the live turn
+      // may be agent-initiated (background-task follow-up), so main cancels
+      // every running turn of the conversation.
+      window.browserShell.chatConversationCancel({ conversationId: session.identity.conversation.id })
       syncConversationFaviconStatus(session.identity.conversation.id, false)
       sendChatSnapshot(
         session.identity.conversation.id,
@@ -1775,6 +2017,12 @@ export function installChatCommandBridge(
       runChatReadyForUrl(getActiveTab()?.url)
     }, 0)
   }
+  chatSnapshotRefreshByWebContentsId.set(wc.id, scheduleActiveTabSnapshotRefresh)
+  commandCleanups.push(() => {
+    if (chatSnapshotRefreshByWebContentsId.get(wc.id) === scheduleActiveTabSnapshotRefresh) {
+      chatSnapshotRefreshByWebContentsId.delete(wc.id)
+    }
+  })
 
   // whenReady() and observeState() both report the *same* initial ready event
   // when the bridge installs before the contentview is ready (a fresh load),

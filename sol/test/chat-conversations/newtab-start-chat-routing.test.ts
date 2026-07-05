@@ -180,7 +180,15 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(chatBranchDropdownSource, /currentBranch=\{displayBranch \?\? ''\}/)
   assert.doesNotMatch(chatBranchDropdownSource, /!nextStatus\.success \|\| !nextStatus\.currentBranch/)
   assert.match(chatPageSource, /branchFallbackName: composerBranchName/)
+  assert.match(chatPageSource, /branchProjectGit: branchDropdownProjectGit/)
   assert.match(chatPageSource, /branchProjectPath: composerProjectPath/)
+  assert.match(
+    chatPageSource,
+    /const branchDropdownProjectGit = React\.useMemo<NonNullable<ChatComposerController\['branchProjectGit'\]>>/,
+  )
+  assert.match(chatPageSource, /post\('chat:project-branch-create-checkout'/)
+  assert.match(chatSurfaceSource, /branchProjectGit\?: ChatBranchProjectGitClient/)
+  assert.match(chatSurfaceSource, /projectGit=\{controller\.branchProjectGit\}/)
   assert.match(chatPageSource, /const branchTriggerLabel = composerBranchName \?\? BRANCH_TRIGGER_LABEL_FALLBACK/)
   assert.match(chatPageSource, /const showBranchControl = hasAttachedProject/)
   assert.match(chatPageSource, /currentBranch=\{composerBranchName \?\? ''\}/)
@@ -350,7 +358,7 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(bridgeSource, /imageAttachments\.length \? \{ imageAttachments \}/)
   assert.match(bridgeSource, /clearPendingSeedForBrowserTab\(session\.identity\.browserTabId\)/)
   assert.match(bridgeSource, /type === 'send' \|\| type === 'steer'/)
-  assert.match(bridgeSource, /type === 'update-runtime'/)
+  assert.match(bridgeSource, /type === 'select-runtime'[\s\S]*type === 'update-runtime'/)
   assert.match(bridgeSource, /type === 'set-draft'/)
   assert.match(chatContractSource, /export interface ChatPageSnapshot/)
   assert.match(chatContractSource, /export interface ChatPageConversationSnapshot/)
@@ -366,6 +374,7 @@ test('chat internal-page bridge exposes one snapshot stream and one command lane
   assert.match(chatContractSource, /type: 'steer'/)
   assert.match(chatContractSource, /type: 'cancel'/)
   assert.match(chatContractSource, /type: 'continue'/)
+  assert.match(chatContractSource, /type: 'select-runtime'/)
   assert.match(chatContractSource, /type: 'update-runtime'/)
   assert.match(chatContractSource, /type: 'set-draft'/)
   assert.match(chatContractSource, /'newtab:attach-files': channel<Record<string, never>>\(\)/)

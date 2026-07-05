@@ -20,6 +20,7 @@ import { SquarePen, X } from 'lucide-react'
 import ProfileSwitcherButton from '@renderer/features/profiles/components/profile-switcher-button'
 import { DownloadsTrigger } from '@renderer/features/downloads/components/DownloadsTrigger'
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
+import { TabGroupNameInlineEditor } from '@renderer/features/tabs/components/tab-group-name-inline-editor'
 import { TabTitleInlineEditor } from '@renderer/features/tabs/components/tab-title-inline-editor'
 import { TabAudioIndicator } from '@renderer/features/tabs/components/tab-audio-indicator'
 import { TabTerminalCommandIndicator } from '@renderer/features/tabs/components/tab-terminal-command-indicator'
@@ -65,6 +66,7 @@ import {
 } from '@renderer/features/tabs/lib/pinned-favicon-border'
 import { isSolInternalPageFavicon } from '@renderer/features/tabs/lib/chat-page-favicon'
 import {
+  getBrowserTabChromeDiffStats,
   getBrowserTabChromeTitle,
   getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
@@ -949,6 +951,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                   key={leaf.id}
                   className="tab-split-segment"
                   data-active={childActive ? 'true' : 'false'}
+                  onContextMenu={(event) => handleShowTabContextMenu(event, leaf.tabId, tabGroup)}
                 >
                   <span className="tab-split-favicon-stack">
                     {childEditingTitleValue !== null ? (
@@ -1030,6 +1033,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                         animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
                         animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                         className="tab-split-title"
+                        diffStats={getBrowserTabChromeDiffStats(childTab)}
                         title={childTitle}
                       />
                       <TabAudioIndicator
@@ -1097,6 +1101,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                   animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
                   animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
                   className="tab-title"
+                  diffStats={getBrowserTabChromeDiffStats(tab)}
                   title={tabTitle}
                 />
               )}
@@ -1189,6 +1194,8 @@ export const TabsBar = memo(function TabsBar() {
     setActiveTab,
     setTabPinned,
     splitTabWithTab,
+    splitTabWithNewTab,
+    separateTabFromSplit,
     removeTab,
     commitTabGroupTearOut,
     closeOtherTabs,
@@ -2502,6 +2509,7 @@ export const TabsBar = memo(function TabsBar() {
   )
 
   const contextMenuStateRef = useRef({
+    addTab,
     addTabToGroupRight,
     addTabToRight,
     closeOtherTabs,
@@ -2517,19 +2525,26 @@ export const TabsBar = memo(function TabsBar() {
     getFinderTargetState,
     reload,
     removeTab,
+    reorderTabBlock,
     restoreLastRecentlyClosedEntry,
+    separateTabFromSplit,
+    setActiveTab,
     setEditingTabGroupId,
     setTabGroupPinned,
     setTabMuted,
     setTabPinned,
+    splitTabWithNewTab,
+    splitTabWithTab,
     stopTabMediaCapture,
     tabHoverCard,
+    tabSlots,
     tabs,
     toggleTabGroupCollapsed,
     ungroupTab,
     ungroupTabGroup,
   })
   contextMenuStateRef.current = {
+    addTab,
     addTabToGroupRight,
     addTabToRight,
     closeOtherTabs,
@@ -2545,13 +2560,19 @@ export const TabsBar = memo(function TabsBar() {
     getFinderTargetState,
     reload,
     removeTab,
+    reorderTabBlock,
     restoreLastRecentlyClosedEntry,
+    separateTabFromSplit,
+    setActiveTab,
     setEditingTabGroupId,
     setTabGroupPinned,
     setTabMuted,
     setTabPinned,
+    splitTabWithNewTab,
+    splitTabWithTab,
     stopTabMediaCapture,
     tabHoverCard,
+    tabSlots,
     tabs,
     toggleTabGroupCollapsed,
     ungroupTab,
@@ -2573,14 +2594,47 @@ export const TabsBar = memo(function TabsBar() {
       buildTabContextMenuShowRequest({
         tabId,
         tab,
+        tabs: state.tabs,
+        tabSlots: state.tabSlots,
         group,
         finderTargetState: state.getFinderTargetState(),
         screenX: point.x,
         screenY: point.y,
       }),
     )
-    if (result.action === 'new-tab-to-right') {
+    const tabSlot = state.tabSlots.find((slot) => slot.leaves.some((leaf) => leaf.tabId === tabId)) ?? null
+    const focusedLeaf = tabSlot?.leaves.find((leaf) => leaf.tabId === tabId) ?? null
+    const focusTargetTab = async () => {
+      await state.setActiveTab(tabId, focusedLeaf ? { focusedCellId: focusedLeaf.id } : undefined)
+    }
+    const moveTab = async (direction: 'left' | 'right') => {
+      if (tabSlot && tabSlot.leaves.length > 1) {
+        await focusTargetTab()
+        await state.splitTabWithTab(tabId, direction)
+        return
+      }
+      const index = state.tabs.findIndex((candidate) => candidate.tabId === tabId)
+      if (index < 0) return
+      state.reorderTabBlock([tabId], direction === 'left' ? index - 1 : index + 1)
+    }
+    const addSplit = async (direction: 'left' | 'right') => {
+      await focusTargetTab()
+      await state.splitTabWithNewTab(direction)
+    }
+    if (result.action === 'new-tab') {
+      void state.addTab()
+    } else if (result.action === 'new-tab-to-right') {
       void state.addTabToRight(tabId)
+    } else if (result.action === 'move-tab-left') {
+      void moveTab('left')
+    } else if (result.action === 'move-tab-right') {
+      void moveTab('right')
+    } else if (result.action === 'add-left-split') {
+      void addSplit('left')
+    } else if (result.action === 'add-right-split') {
+      void addSplit('right')
+    } else if (result.action === 'separate-tab-from-split') {
+      void state.separateTabFromSplit(tabId)
     } else if (result.action === 'reload-tab') {
       state.reload({ tabId })
     } else if (result.action === 'duplicate-tab') {
@@ -4450,6 +4504,7 @@ export const TabsBar = memo(function TabsBar() {
                         animateFromNewChat={shouldAnimateBrowserTabChromeTitle(childTab)}
                         animationIdentity={getBrowserTabChromeTitleAnimationIdentity(childTab)}
                         className="tab-split-title"
+                        diffStats={getBrowserTabChromeDiffStats(childTab)}
                         title={childTitle}
                       />
                       <TabAudioIndicator
@@ -4485,6 +4540,7 @@ export const TabsBar = memo(function TabsBar() {
                 animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
                 animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
                 className="tab-title"
+                diffStats={getBrowserTabChromeDiffStats(tab)}
                 title={tabTitle}
               />
             </div>
@@ -4601,6 +4657,7 @@ export const TabsBar = memo(function TabsBar() {
                 animateFromNewChat={shouldAnimateBrowserTabChromeTitle(tab)}
                 animationIdentity={getBrowserTabChromeTitleAnimationIdentity(tab)}
                 className="tab-title"
+                diffStats={getBrowserTabChromeDiffStats(tab)}
                 title={tabTitle}
               />
             </div>
@@ -4824,22 +4881,12 @@ export const TabsBar = memo(function TabsBar() {
           aria-label={item.group.collapsed ? 'Expand tab group' : 'Collapse tab group'}
         >
           {isEditing ? (
-            <input
+            <TabGroupNameInlineEditor
+              ariaLabel="Rename tab group"
               className="tab-group-run__input"
               defaultValue={item.group.name}
-              autoFocus
-              onClick={(event) => event.stopPropagation()}
-              onFocus={(event) => event.currentTarget.select()}
-              onBlur={(event) => handleGroupNameCommit(item.group, event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  handleGroupNameCommit(item.group, event.currentTarget.value)
-                } else if (event.key === 'Escape') {
-                  event.preventDefault()
-                  setEditingTabGroupId(null)
-                }
-              }}
+              onCancel={() => setEditingTabGroupId(null)}
+              onCommit={(value) => handleGroupNameCommit(item.group, value)}
             />
           ) : (
             <span className="tab-group-run__name">
