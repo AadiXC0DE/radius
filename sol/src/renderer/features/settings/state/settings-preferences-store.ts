@@ -118,13 +118,9 @@ const INITIAL_SETTINGS_PREFERENCES_SNAPSHOT: SettingsPreferencesSnapshot = {
   hydrated: false,
 }
 
-const settingsPreferencesExternalStore = createExternalStore<SettingsPreferencesSnapshot>({
-  initial: INITIAL_SETTINGS_PREFERENCES_SNAPSHOT,
-})
-
 type BrowserShellSettingsApi = Pick<
   Window['browserShell'],
-  'getSettingsPreferences' | 'onSettingsPreferencesUpdated'
+  'getSettingsPreferences' | 'getSettingsPreferencesSync' | 'onSettingsPreferencesUpdated'
 >
 
 function getBrowserShellSettingsApi(): BrowserShellSettingsApi | null {
@@ -138,6 +134,37 @@ function getBrowserShellSettingsApi(): BrowserShellSettingsApi | null {
   }
   return api
 }
+
+/**
+ * Synchronous boot seed. `useSyncExternalStore` reads the snapshot during
+ * the first render — before any subscription or async IPC can land — so a
+ * fresh webContents would otherwise paint composer identity (default
+ * model/effort/permissions) from hardcoded fallbacks and visibly repaint
+ * once the real payload arrives (the new-tab effort flash). Reading the
+ * payload synchronously here makes the very first snapshot hydrated.
+ * Best-effort: falls back to the unhydrated snapshot when the preload
+ * lacks the sync API or main fails to build the payload; the async
+ * fetch + subscription in startSettingsPreferencesStore still run and
+ * converge on the same data.
+ */
+function readInitialSettingsPreferencesSnapshot(): SettingsPreferencesSnapshot {
+  const api = getBrowserShellSettingsApi()
+  if (typeof api?.getSettingsPreferencesSync !== 'function') {
+    return INITIAL_SETTINGS_PREFERENCES_SNAPSHOT
+  }
+  try {
+    const preferences = api.getSettingsPreferencesSync()
+    if (!isRecord(preferences)) return INITIAL_SETTINGS_PREFERENCES_SNAPSHOT
+    applyRuntimeProviderModelsFromSettingsPreferences(preferences)
+    return settingsPreferencesSnapshotFromPreferences(preferences)
+  } catch {
+    return INITIAL_SETTINGS_PREFERENCES_SNAPSHOT
+  }
+}
+
+const settingsPreferencesExternalStore = createExternalStore<SettingsPreferencesSnapshot>({
+  initial: readInitialSettingsPreferencesSnapshot(),
+})
 
 function publishSettingsPreferences(
   preferences: Record<string, unknown> | null | undefined,

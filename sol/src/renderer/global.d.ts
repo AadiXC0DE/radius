@@ -1429,6 +1429,7 @@ declare global {
       openDevToolsWindow: (request: DevToolsWindowRequest) => Promise<DevToolsWindowResponse>
       closeDevToolsWindow: (request: DevToolsWindowRequest) => Promise<boolean>
       getSettingsPreferences: () => Promise<Record<string, unknown>>
+      getSettingsPreferencesSync: () => Record<string, unknown> | null
       updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
       setTrafficLightsVisible: (visible: boolean) => Promise<boolean>
       onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => () => void

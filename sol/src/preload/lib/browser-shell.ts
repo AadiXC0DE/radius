@@ -1242,6 +1242,15 @@ export const browserShell = {
   getSettingsPreferences: () => {
     return ipcRenderer.invoke('browser-shell:settings:get-preferences') as Promise<Record<string, unknown>>
   },
+  // Boot-time synchronous read so the first render resolves composer
+  // identity from real declared defaults instead of hardcoded fallbacks
+  // (same pattern as hasPendingTabTearOut). Null when main can't build
+  // the payload.
+  getSettingsPreferencesSync: () => {
+    return ipcRenderer.sendSync(
+      'browser-shell:settings:get-preferences-sync',
+    ) as Record<string, unknown> | null
+  },
   updateSettingsPreferences: (updates: Record<string, unknown>) => {
     return ipcRenderer.invoke('browser-shell:settings:update-preferences', updates) as Promise<Record<string, unknown>>
   },

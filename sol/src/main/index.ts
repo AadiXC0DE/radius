@@ -3061,6 +3061,19 @@ function registerSettingsHandlers(): void {
     return getSettingsPreferencesPayload()
   })
 
+  // Synchronous twin of get-preferences for renderer boot: a fresh
+  // webContents reads this before its first paint so composer identity
+  // (default model/effort/permissions) never flashes the hardcoded
+  // fallback while the async payload is in flight. returnValue must be
+  // set on every path or the sending renderer blocks forever.
+  ipcMain.on('browser-shell:settings:get-preferences-sync', (event) => {
+    try {
+      event.returnValue = getSettingsPreferencesPayload()
+    } catch {
+      event.returnValue = null
+    }
+  })
+
   ipcMain.handle('browser-shell:settings:update-preferences', async (_event, updates) => {
     const result = await applySettingsPreferenceUpdates(updates)
     const payload = getSettingsPreferencesPayload()
