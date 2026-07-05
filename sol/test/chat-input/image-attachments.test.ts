@@ -12,6 +12,7 @@ import {
   isSupportedAttachmentFile,
   isSupportedImageFile,
   materializeImageAttachmentsForSend,
+  resetImageAttachmentStoreAvailabilityForTests,
   shouldAttachPastedTextAsFile,
   storeImageAttachment,
   stripTransientAttachmentData,
@@ -250,7 +251,10 @@ test('typed chat sends are not disabled by image attachment cache state', async 
   ])
 
   assert.match(sendHookSource, /materializeImageAttachmentsForSend\(imageAttachments\)/)
-  assert.match(attachmentSource, /await storeImageAttachment\(attachment\.file, attachment\.metadata\)/)
+  // The send-path cache write must stay fire-and-forget: awaiting it stalls
+  // every submit for the full store timeout when the backend is wedged.
+  assert.match(attachmentSource, /void storeImageAttachment\(attachment\.file, attachment\.metadata\)/)
+  assert.doesNotMatch(attachmentSource, /await storeImageAttachment\(attachment\.file, attachment\.metadata\)/)
   assert.doesNotMatch(sendHookSource, /hasPendingAttachments \|\| hasErroredAttachments/)
   assert.match(chatSurfaceSource, /sendDisabled: false/)
   assert.match(newtabSource, /disabled=\{!hasTyped\}/)
@@ -278,24 +282,35 @@ test('hung IndexedDB never wedges attachment storage or send materialization', a
       createdAt: 123,
     }
 
-    const startedAt = Date.now()
-    const [storeOutcome, materialized] = await Promise.all([
-      storeImageAttachment(file, metadata).then(
-        () => 'resolved',
-        (error: unknown) => (error instanceof Error ? error.message : String(error)),
-      ),
-      // The send path must still produce a data URL from the in-memory File
-      // even while the cache write hangs.
-      materializeImageAttachmentsForSend([
-        { id: metadata.id, file, metadata, status: 'pending' },
-      ]),
+    // The send path must produce a data URL from the in-memory File without
+    // waiting on the hung cache write: submits stay instant.
+    const materializeStartedAt = Date.now()
+    const materialized = await materializeImageAttachmentsForSend([
+      { id: metadata.id, file, metadata, status: 'pending' },
     ])
-
-    assert.match(String(storeOutcome), /timed out/)
-    assert.ok(Date.now() - startedAt < IMAGE_ATTACHMENT_STORE_TIMEOUT_MS + 2_000)
+    assert.ok(Date.now() - materializeStartedAt < IMAGE_ATTACHMENT_STORE_TIMEOUT_MS)
     assert.equal(materialized.length, 1)
     assert.match(materialized[0]?.dataUrl ?? '', /^data:text\/plain;base64,/)
+
+    const startedAt = Date.now()
+    const storeOutcome = await storeImageAttachment(file, metadata).then(
+      () => 'resolved',
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    )
+    assert.match(String(storeOutcome), /timed out/)
+    assert.ok(Date.now() - startedAt < IMAGE_ATTACHMENT_STORE_TIMEOUT_MS + 2_000)
+
+    // The first timeout trips the breaker: later operations fail fast instead
+    // of each paying the full timeout.
+    const fastFailStartedAt = Date.now()
+    const fastFailOutcome = await storeImageAttachment(file, metadata).then(
+      () => 'resolved',
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    )
+    assert.match(String(fastFailOutcome), /unavailable/)
+    assert.ok(Date.now() - fastFailStartedAt < 500)
   } finally {
+    resetImageAttachmentStoreAvailabilityForTests()
     if (hadIndexedDb) {
       (globalThis as { indexedDB?: IDBFactory }).indexedDB = originalIndexedDb
     } else {

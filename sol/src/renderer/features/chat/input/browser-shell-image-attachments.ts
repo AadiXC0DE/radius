@@ -310,12 +310,25 @@ function openDatabase(): Promise<IDBDatabase> {
  */
 export const IMAGE_ATTACHMENT_STORE_TIMEOUT_MS = 2_500
 
+/**
+ * Trips after the first timed-out operation so later ones fail fast instead
+ * of each paying the full timeout: a wedged storage backend stays wedged for
+ * the page's lifetime, and one 2.5s stall per page is the acceptable cost of
+ * detecting it.
+ */
+let imageAttachmentStoreUnavailable = false
+
+/** Test-only: clear the tripped-store breaker between test cases. */
+export function resetImageAttachmentStoreAvailabilityForTests(): void {
+  imageAttachmentStoreUnavailable = false
+}
+
 function withStoreTimeout<T>(operation: Promise<T>, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`Image attachment store ${label} timed out after ${IMAGE_ATTACHMENT_STORE_TIMEOUT_MS}ms`)),
-      IMAGE_ATTACHMENT_STORE_TIMEOUT_MS,
-    )
+    const timer = setTimeout(() => {
+      imageAttachmentStoreUnavailable = true
+      reject(new Error(`Image attachment store ${label} timed out after ${IMAGE_ATTACHMENT_STORE_TIMEOUT_MS}ms`))
+    }, IMAGE_ATTACHMENT_STORE_TIMEOUT_MS)
     operation.then(
       (value) => {
         clearTimeout(timer)
@@ -333,6 +346,9 @@ async function withStore<T>(
   mode: IDBTransactionMode,
   run: (store: IDBObjectStore) => IDBRequest<T>,
 ): Promise<T> {
+  if (imageAttachmentStoreUnavailable) {
+    throw new Error('Image attachment store is unavailable: a previous operation timed out')
+  }
   return withStoreTimeout((async () => {
     const db = await openDatabase()
     return new Promise<T>((resolve, reject) => {
@@ -465,7 +481,10 @@ export async function materializeImageAttachmentsForSend(
         })
       if (!dataUrl) return null
       if (typeof indexedDB !== 'undefined') {
-        await storeImageAttachment(attachment.file, attachment.metadata).catch((error) => {
+        // Cache write only (sent-message previews hydrate from it); never
+        // block the send on it — the data URL above is what the send carries,
+        // and a slow or wedged store would stall the submit otherwise.
+        void storeImageAttachment(attachment.file, attachment.metadata).catch((error) => {
           debugImageAttachments('failed to store image attachment during send materialization', {
             id: attachment.id,
             name: attachment.metadata.originalName,
