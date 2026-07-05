@@ -5,6 +5,7 @@ import '@xterm/xterm/css/xterm.css'
 
 import { CHAT_PAGE } from '@shared/internal-pages/contracts/chat'
 import { parseTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
+import { isClaudeCodeTerminalSnapshot } from '@shared/terminal/claude-code'
 import type { BrowserShellTerminalSnapshot } from '@shared/terminal/contracts'
 import {
   applyInternalPagePrivateState,
@@ -27,11 +28,19 @@ initSentryRenderer()
 registerInternalPageThemeBootstrap()
 installSolCoreSurfaceBrowserShellShim()
 
+type TerminalTabDisplay = {
+  title: string | null
+  claudeCode: boolean
+}
+
 function TerminalPage() {
   const payload = React.useMemo(() => parseTerminalPopoutPageUrl(window.location.href), [])
   const closeBrowserTabRef = React.useRef<() => void>(() => {})
   const commandRunningByInstanceIdRef = React.useRef<Record<string, boolean>>({})
   const postTerminalCommandRunningRef = React.useRef<(running: boolean) => void>(() => {})
+  const displayByInstanceIdRef = React.useRef<Record<string, TerminalTabDisplay>>({})
+  const lastPostedDisplayRef = React.useRef<TerminalTabDisplay | null>(null)
+  const postTerminalDisplayRef = React.useRef<() => void>(() => {})
 
   const initialInstanceId = payload?.terminalInstanceId ?? ''
   const tabsKey = React.useMemo(() => {
@@ -60,6 +69,23 @@ function TerminalPage() {
     snapshot: BrowserShellTerminalSnapshot | null,
     instanceId: string,
   ) => {
+    const display: TerminalTabDisplay = {
+      title: snapshot?.title?.trim() || null,
+      claudeCode: isClaudeCodeTerminalSnapshot(snapshot),
+    }
+    const currentDisplay = displayByInstanceIdRef.current[instanceId]
+    if (
+      !currentDisplay ||
+      currentDisplay.title !== display.title ||
+      currentDisplay.claudeCode !== display.claudeCode
+    ) {
+      displayByInstanceIdRef.current = {
+        ...displayByInstanceIdRef.current,
+        [instanceId]: display,
+      }
+      postTerminalDisplayRef.current()
+    }
+
     const commandRunning = snapshot?.commandRunning === true
     const current = commandRunningByInstanceIdRef.current
     if (current[instanceId] === commandRunning) return
@@ -152,6 +178,18 @@ function TerminalPage() {
   postTerminalCommandRunningRef.current = (running) => {
     post('terminal:command-running-changed', { running })
   }
+  postTerminalDisplayRef.current = () => {
+    const display = displayByInstanceIdRef.current[activeInstanceId] ??
+      { title: null, claudeCode: false }
+    const last = lastPostedDisplayRef.current
+    if (last && last.title === display.title && last.claudeCode === display.claudeCode) return
+    lastPostedDisplayRef.current = display
+    post('terminal:display-changed', display)
+  }
+
+  React.useEffect(() => {
+    postTerminalDisplayRef.current()
+  }, [activeInstanceId])
 
   React.useEffect(() => {
     post('terminal:command-running-changed', {
@@ -159,6 +197,7 @@ function TerminalPage() {
     })
     return () => {
       post('terminal:command-running-changed', { running: false })
+      post('terminal:display-changed', { title: null, claudeCode: false })
     }
   }, [post])
 

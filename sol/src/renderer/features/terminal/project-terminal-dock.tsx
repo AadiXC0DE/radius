@@ -3,6 +3,7 @@ import { motion } from 'framer-motion'
 import '@xterm/xterm/css/xterm.css'
 import './project-terminal-dock.css'
 
+import { isClaudeCodeTerminalSnapshot } from '@shared/terminal/claude-code'
 import type { BrowserShellTerminalSnapshot } from '@shared/terminal/contracts'
 
 import {
@@ -27,6 +28,10 @@ import {
   publishTerminalTabCommandRunning,
   registerTerminalTabCommandInterruptHandler,
 } from './terminal-tab-command-store'
+import {
+  publishTerminalTabDisplayState,
+  type TerminalTabDisplayState,
+} from './terminal-tab-display-store'
 import type { TerminalTab } from './terminal-types'
 import { useTerminalResizeHeight } from './use-terminal-resize-height'
 import { useTerminalTabReorder } from './use-terminal-tab-reorder'
@@ -85,6 +90,9 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
   const [isFullscreen, setIsFullscreen] = React.useState(false)
   const [isResizeHandleHovered, setIsResizeHandleHovered] = React.useState(false)
   const commandRunningByInstanceIdRef = React.useRef<Record<string, boolean>>({})
+  const displayByInstanceIdRef = React.useRef<Record<string, TerminalTabDisplayState>>({})
+  const lastPublishedDisplayRef = React.useRef<TerminalTabDisplayState | null>(null)
+  const publishDisplayRef = React.useRef<() => void>(() => {})
   const terminalInstanceIdsRef = React.useRef<Set<string> | null>(null)
   const onTerminalFocusChangeRef = React.useRef(onTerminalFocusChange)
   const runTerminalShortcutRef = React.useRef<(action: TerminalShortcutAction) => void>(() => {})
@@ -108,6 +116,12 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     instanceId: string,
   ) => {
     if (!terminalInstanceIdsRef.current?.has(instanceId)) {
+      if (displayByInstanceIdRef.current[instanceId] !== undefined) {
+        const nextDisplay = { ...displayByInstanceIdRef.current }
+        delete nextDisplay[instanceId]
+        displayByInstanceIdRef.current = nextDisplay
+        publishDisplayRef.current()
+      }
       const current = commandRunningByInstanceIdRef.current
       if (current[instanceId] !== undefined) {
         const next = { ...current }
@@ -116,6 +130,23 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
         publishTerminalTabCommandRunning(browserTabId, Object.values(next).some(Boolean))
       }
       return
+    }
+
+    const display: TerminalTabDisplayState = {
+      title: snapshot?.title?.trim() || null,
+      claudeCode: isClaudeCodeTerminalSnapshot(snapshot),
+    }
+    const currentDisplay = displayByInstanceIdRef.current[instanceId]
+    if (
+      !currentDisplay ||
+      currentDisplay.title !== display.title ||
+      currentDisplay.claudeCode !== display.claudeCode
+    ) {
+      displayByInstanceIdRef.current = {
+        ...displayByInstanceIdRef.current,
+        [instanceId]: display,
+      }
+      publishDisplayRef.current()
     }
 
     const commandRunning = snapshot?.commandRunning === true
@@ -212,6 +243,22 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     newTerminal: handleNewTerminal,
   }), [closeActiveTerminalTab, handleFocusTerminal, handleNewTerminal, interruptActiveTerminalCommand])
 
+  // The dock owns the tab's title/favicon only while it covers the page;
+  // as a bottom dock the chat content stays the tab's identity.
+  publishDisplayRef.current = () => {
+    const display = (isFullscreen && isOpen
+      ? displayByInstanceIdRef.current[activeInstanceId]
+      : null) ?? { title: null, claudeCode: false }
+    const last = lastPublishedDisplayRef.current
+    if (last && last.title === display.title && last.claudeCode === display.claudeCode) return
+    lastPublishedDisplayRef.current = display
+    publishTerminalTabDisplayState(browserTabId, display)
+  }
+
+  React.useEffect(() => {
+    publishDisplayRef.current()
+  }, [activeInstanceId, browserTabId, isFullscreen, isOpen])
+
   React.useEffect(() => {
     publishTerminalTabCommandRunning(
       browserTabId,
@@ -219,6 +266,8 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     )
     return () => {
       publishTerminalTabCommandRunning(browserTabId, false)
+      lastPublishedDisplayRef.current = null
+      publishTerminalTabDisplayState(browserTabId, { title: null, claudeCode: false })
     }
   }, [browserTabId])
 
@@ -265,6 +314,8 @@ export const ProjectTerminalDock = React.forwardRef<ProjectTerminalDockHandle, P
     resetTerminalDockTabs(tabsKey, createTerminalInstanceId())
     commandRunningByInstanceIdRef.current = {}
     publishTerminalTabCommandRunning(browserTabId, false)
+    displayByInstanceIdRef.current = {}
+    publishDisplayRef.current()
     onClose()
   }, [
     browserTabId,

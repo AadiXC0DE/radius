@@ -10,6 +10,7 @@ import {
   requestTerminalTabCommandInterrupt,
   useTerminalTabCommandRunning,
 } from '@renderer/features/terminal/terminal-tab-command-store'
+import { useTerminalTabClaudeCode } from '@renderer/features/terminal/terminal-tab-display-store'
 
 interface TabTerminalCommandIndicatorProps {
   className: string
@@ -23,8 +24,11 @@ export function TabTerminalCommandIndicator({
   tabId,
 }: TabTerminalCommandIndicatorProps) {
   const commandRunning = useTerminalTabCommandRunning(tabId)
+  // Claude Code owns the tab's title and favicon while it runs; the stop
+  // square would just cover them up.
+  const claudeCode = useTerminalTabClaudeCode(tabId)
   const [delayElapsed, setDelayElapsed] = useState(false)
-  const commandVisible = commandRunning && delayElapsed
+  const commandVisible = commandRunning && delayElapsed && !claudeCode
   const label = 'Stop running terminal command'
 
   useEffect(() => {

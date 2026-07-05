@@ -9,7 +9,11 @@ import {
   deriveChatTabDisplayMetadata,
   deriveProjectGitDiffTabDisplayMetadata,
 } from '@renderer/features/tabs/lib/chat-tab-display-title'
-import { deriveTerminalTabDisplayMetadataForTab } from '@renderer/features/tabs/lib/terminal-tab-display-title'
+import {
+  applyTerminalDisplayToTabMetadata,
+  deriveTerminalTabDisplayMetadataForTab,
+} from '@renderer/features/tabs/lib/terminal-tab-display-title'
+import { useTerminalTabDisplaySnapshot } from '@renderer/features/terminal/terminal-tab-display-store'
 import { parseChatPageUrl } from '@shared/chat/chat-url'
 import { resolveProfileColor } from '@shared/profiles/palette'
 import { useAppearance } from '@renderer/shared/hooks/use-appearance'
@@ -28,6 +32,7 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
   } = useChatHostState()
   const { setConversationFaviconStatus } = useChatHostActions()
   const diffStatsByTabId = useProjectGitDiffTabStatsSnapshot()
+  const terminalDisplayByTabId = useTerminalTabDisplaySnapshot()
   const { tabs } = runtime.browser
   const { setTabDisplayMetadata } = runtime
   const currentProfile = useCurrentProfile()
@@ -48,19 +53,26 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
 
   React.useEffect(() => {
     for (const tab of tabs) {
+      const terminalDisplay = terminalDisplayByTabId.get(tab.tabId) ?? null
       const metadata =
         deriveTerminalTabDisplayMetadataForTab(tab, {
           faviconTheme: effectiveTheme,
+          terminalDisplay,
         }) ??
-        deriveChatTabDisplayMetadata(tab.url, {
-          conversationsByScopeId,
-          conversationFaviconStatusById,
-          conversationHoverPreviewTextById,
-          conversationHistoryByScopeId,
-          faviconBadgeColor,
-          faviconTheme: effectiveTheme,
-          projectsById,
-        }) ??
+        // A chat tab can still carry live terminal display state when its
+        // terminal dock is fullscreen and covering the page.
+        applyTerminalDisplayToTabMetadata(
+          deriveChatTabDisplayMetadata(tab.url, {
+            conversationsByScopeId,
+            conversationFaviconStatusById,
+            conversationHoverPreviewTextById,
+            conversationHistoryByScopeId,
+            faviconBadgeColor,
+            faviconTheme: effectiveTheme,
+            projectsById,
+          }),
+          terminalDisplay,
+        ) ??
         deriveProjectGitDiffTabDisplayMetadata(tab.url, tab.tabId, {
           diffStatsByTabId,
         })
@@ -80,6 +92,7 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
     projectsById,
     setTabDisplayMetadata,
     tabs,
+    terminalDisplayByTabId,
   ])
 
   React.useEffect(() => {

@@ -101,6 +101,12 @@ export function getTerminalPageFaviconDataUri(theme?: BrowserTabFaviconTheme | n
     : TERMINAL_PAGE_FAVICON_DATA_URI
 }
 
+// Claude Code mark from @lobehub/icons (`ClaudeCode.Color`, claudecode-color.svg),
+// inlined like the other tab favicons. The brand orange reads on both themes.
+const CLAUDE_CODE_FAVICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"/></svg>'
+
+export const CLAUDE_CODE_TAB_FAVICON_DATA_URI = encodeSvgDataUri(CLAUDE_CODE_FAVICON_SVG)
+
 // This is used by React chrome to mark legacy dark artwork that should be
 // inverted in dark contexts. Theme-specific white artwork intentionally does not
 // match here, because they are already the final rendered color.

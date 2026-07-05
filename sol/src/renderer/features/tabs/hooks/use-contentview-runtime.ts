@@ -32,6 +32,7 @@ import {
   setTerminalTabCommandRunning,
   TERMINAL_INTERRUPT_COMMAND_EVENT,
 } from '@renderer/features/terminal/terminal-tab-command-store'
+import { setTerminalTabDisplayState } from '@renderer/features/terminal/terminal-tab-display-store'
 import { pruneProjectGitDiffTabStats } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import {
   postAuthCompletedToNewtabPage,
@@ -3425,6 +3426,9 @@ export function useContentViewRuntime(options: {
         },
         onTerminalCommandRunningChanged: ({ browserTabId, running }) => {
           setTerminalTabCommandRunning(browserTabId, running)
+        },
+        onTerminalDisplayChanged: ({ browserTabId, title, claudeCode }) => {
+          setTerminalTabDisplayState(browserTabId, { title, claudeCode })
         },
         onStartChat: dispatchNewtabStartChat,
         onAttachFiles: dispatchNewtabAttachFiles,
