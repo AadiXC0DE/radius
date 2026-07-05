@@ -789,4 +789,157 @@ describe('IncrementalAgentProcessor', () => {
       expect(tool).toMatchObject({ startedAtMs: 1_000, completedAtMs: 61_000 })
     })
   })
+
+  // ==========================================================================
+  // Abandoned-run settlement (cancelled turn followed by a new turn)
+  // ==========================================================================
+
+  describe('abandoned-run settlement', () => {
+    // A cancelled Codex turn can leave a tool stuck on a live status: the
+    // renderer detaches from the stream immediately on abort while
+    // `turn/interrupt` resolves asynchronously, so the run's terminal `result`
+    // event is never applied. The next run's first event must settle it —
+    // otherwise the in-progress float pushes the stale tool below the new
+    // run's items and splits the run grouping (the "Working/Worked flashing
+    // after cancel + resend" bug).
+
+    function permissionGatedCommand(runId: string, callId: string): AgentEvent[] {
+      return [
+        {
+          type: 'tool_call', subtype: 'pending', runId, callId,
+          toolName: 'CodexCommandExec', toolLabel: 'Run `npm install`',
+          permissionRequest: { permissionId: `${callId}-perm`, summary: 'Run `npm install`' },
+          tool: { kind: 'terminal', protocol: 'bash', isExploreLike: false },
+        } as AgentToolCallEvent,
+        {
+          type: 'tool_call', subtype: 'started', runId, callId,
+          toolName: 'CodexCommandExec', toolLabel: 'Run `npm install`',
+          args: { command: 'npm install' },
+        } as AgentToolCallEvent,
+      ]
+    }
+
+    it('cancels a stale in-progress tool from a previous run when a new run starts', () => {
+      const processor = new IncrementalAgentProcessor()
+      const events: AgentEvent[] = [
+        // Turn 1: approval-gated command still running when the turn was cancelled.
+        // Permission-lifecycle tools stay standalone (never absorbed into batches).
+        ...permissionGatedCommand('run-1', 'cmd-1'),
+        // Turn 2 begins — run-1 never received its `result` event.
+        { type: 'thinking', subtype: 'started', runId: 'run-2', text: '' } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-2', text: 'planning' } as AgentThinkingEvent,
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-2', callId: 'cmd-2',
+          toolName: 'commandExecution', toolLabel: 'pwd', args: { command: 'pwd' },
+        } as AgentToolCallEvent,
+        {
+          type: 'tool_call', subtype: 'completed', runId: 'run-2', callId: 'cmd-2',
+          toolName: 'commandExecution', toolLabel: 'pwd', result: { success: { output: '/tmp' } },
+        } as AgentToolCallEvent,
+        { type: 'assistant', runId: 'run-2', modelCallId: 'msg-1', text: 'Interim update.', isFinal: false } as AgentAssistantEvent,
+      ]
+
+      const result = processor.processEvents(events, { adapterId: 'codex', isStreaming: true })
+      const staleTool = result.items.find(
+        (item) => item.kind === 'tool' && item.toolName === 'CodexCommandExec',
+      )
+      expect(staleTool).toMatchObject({ status: 'cancelled' })
+      expect((staleTool as { completedAtMs?: number }).completedAtMs).toBeDefined()
+      expect((staleTool as { permissionRequest?: unknown }).permissionRequest).toBeUndefined()
+
+      // With the stale tool settled, nothing floats past run-2's items: the run
+      // grouping stays contiguous and the streaming run keeps the last-run slot.
+      expect(result.runs.map((run) => run.runId)).toEqual(['run-1', 'run-2'])
+    })
+
+    it('keeps the last-run anchor on the streaming run across command completions', () => {
+      // Incremental version of the flashing repro: the last run entry must stay
+      // run-2 at every step (running / completed+text / next command running).
+      const processor = new IncrementalAgentProcessor()
+      const step1: AgentEvent[] = [
+        ...permissionGatedCommand('run-1', 'cmd-1'),
+        { type: 'thinking', subtype: 'started', runId: 'run-2', text: '' } as AgentThinkingEvent,
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-2', callId: 'cmd-2',
+          toolName: 'commandExecution', toolLabel: 'pwd', args: { command: 'pwd' },
+        } as AgentToolCallEvent,
+      ]
+      const step2: AgentEvent[] = [
+        ...step1,
+        {
+          type: 'tool_call', subtype: 'completed', runId: 'run-2', callId: 'cmd-2',
+          toolName: 'commandExecution', toolLabel: 'pwd', result: { success: { output: '/tmp' } },
+        } as AgentToolCallEvent,
+        { type: 'assistant', runId: 'run-2', modelCallId: 'msg-1', text: 'Interim update.', isFinal: false } as AgentAssistantEvent,
+      ]
+      const step3: AgentEvent[] = [
+        ...step2,
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-2', callId: 'cmd-3',
+          toolName: 'commandExecution', toolLabel: 'git status', args: { command: 'git status' },
+        } as AgentToolCallEvent,
+      ]
+
+      for (const events of [step1, step2, step3]) {
+        const result = processor.processEvents(events, { adapterId: 'codex', isStreaming: true })
+        expect(result.runs[result.runs.length - 1].runId).toBe('run-2')
+      }
+    })
+
+    it('leaves background rows from previous runs running', () => {
+      const processor = new IncrementalAgentProcessor()
+      const events: AgentEvent[] = [
+        {
+          type: 'tool_call', subtype: 'started', runId: 'run-1', callId: 'agent-bg',
+          toolName: 'Agent', toolLabel: 'Running subagent: survey repo',
+          tool: { kind: 'unknown', protocol: 'native', isExploreLike: false, background: true },
+        } as AgentToolCallEvent,
+        { type: 'assistant', runId: 'run-2', modelCallId: 'msg-1', text: 'Next turn.', isFinal: false } as AgentAssistantEvent,
+      ]
+
+      const result = processor.processEvents(events, { adapterId: 'claude-code', isStreaming: true })
+      const backgroundTool = result.items
+        .flatMap((item) => (item.kind === 'interleaved-explore' ? item.items : [item]))
+        .find((item) => item.kind === 'tool' && item.toolName === 'Agent')
+      expect(backgroundTool).toMatchObject({ status: 'started' })
+    })
+
+    it('lets a late completion overwrite the settled status with the real result', () => {
+      const processor = new IncrementalAgentProcessor()
+      processor.processEvents([
+        ...permissionGatedCommand('run-1', 'cmd-1'),
+        { type: 'assistant', runId: 'run-2', modelCallId: 'msg-1', text: 'Next turn.', isFinal: false } as AgentAssistantEvent,
+      ], { adapterId: 'codex', isStreaming: true })
+
+      const result = processor.processEvents([
+        ...permissionGatedCommand('run-1', 'cmd-1'),
+        { type: 'assistant', runId: 'run-2', modelCallId: 'msg-1', text: 'Next turn.', isFinal: false } as AgentAssistantEvent,
+        {
+          type: 'tool_call', subtype: 'completed', runId: 'run-1', callId: 'cmd-1',
+          toolName: 'CodexCommandExec', toolLabel: 'Run `npm install`', result: { success: { output: 'done' } },
+        } as AgentToolCallEvent,
+      ], { adapterId: 'codex', isStreaming: true })
+
+      const tool = result.items.find(
+        (item) => item.kind === 'tool' && item.toolName === 'CodexCommandExec',
+      )
+      expect(tool).toMatchObject({ status: 'completed' })
+    })
+
+    it('completes stale thinking from a previous run when a new run starts', () => {
+      // Non-interleaved adapter: thinking renders as a standalone item whose
+      // shimmer is driven by `isComplete` (interleaved adapters route thinking
+      // into batches, which finalizeBatchesForPreviousRuns already settles).
+      const processor = new IncrementalAgentProcessor()
+      const events: AgentEvent[] = [
+        { type: 'thinking', subtype: 'started', runId: 'run-1', text: '' } as AgentThinkingEvent,
+        { type: 'thinking', subtype: 'delta', runId: 'run-1', text: 'half a thought' } as AgentThinkingEvent,
+        { type: 'assistant', runId: 'run-2', modelCallId: 'msg-1', text: 'Next turn.', isFinal: false } as AgentAssistantEvent,
+      ]
+
+      const result = processor.processEvents(events, { adapterId: 'gemini', isStreaming: true })
+      const staleThinking = result.items.find((item) => item.kind === 'thinking')
+      expect(staleThinking).toMatchObject({ isComplete: true })
+    })
+  })
 })

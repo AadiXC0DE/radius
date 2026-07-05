@@ -62,6 +62,17 @@ function isSyntheticPermissionCallId(callId: string): boolean {
 }
 
 /**
+ * Statuses the item sort treats as in-progress: non-background tools with one
+ * of these statuses float past completed items to the end of the transcript.
+ * Any tool that can float must be settled once its run is over (result, error,
+ * or abandonment) — a floater from a finished run lands after the next run's
+ * items and splits the run grouping.
+ */
+function isInProgressToolStatus(status: ToolItem['status']): boolean {
+  return status === 'started' || status === 'streaming'
+}
+
+/**
  * Stateful processor that efficiently handles incremental event updates.
  * Maintains internal state to avoid rebuilding from scratch on each update.
  */
@@ -312,9 +323,57 @@ export class IncrementalAgentProcessor {
     if (!this.seenRunIds.has(resolvedRunId)) {
       this.seenRunIds.add(resolvedRunId)
       this.finalizeBatchesForPreviousRuns(resolvedRunId, timestampMs)
+      this.settleAbandonedItemsForPreviousRuns(resolvedRunId, timestampMs)
     }
-    
+
     return resolvedRunId
+  }
+
+  /**
+   * Settle live items left behind by earlier runs when a new run begins.
+   *
+   * Only one run streams at a time, so a new run's first event proves every
+   * earlier run is over — but a run can end without its terminal `result`
+   * event ever reaching this processor (a cancelled Codex turn: the renderer
+   * detaches from the stream immediately while `turn/interrupt` resolves
+   * asynchronously, so the journal's terminal events are never applied).
+   *
+   * A stale in-progress tool is not cosmetic: the item sort floats live tools
+   * to the end of the list, so a stuck tool from a previous run lands after
+   * the new run's items and splits the run grouping into a phantom trailing
+   * run — the transcript then anchors "last run" to that fragment and
+   * collapses the genuinely-streaming block after every tool completion.
+   *
+   * Background rows are exempt: they legitimately outlive their run and
+   * settle through their own lifecycle events. A late completion for a
+   * settled tool still applies normally and records the real result.
+   */
+  private settleAbandonedItemsForPreviousRuns(currentRunId: string, timestampMs?: number): void {
+    for (const tool of this.toolByCallId.values()) {
+      if (tool.runId === currentRunId || tool.tool?.background) continue
+      if (tool.status === 'pending' || isInProgressToolStatus(tool.status)) {
+        tool.status = 'cancelled'
+        if (tool.completedAtMs === undefined) {
+          tool.completedAtMs = timestampMs ?? Date.now()
+        }
+        this.dispelPermissionRequest(tool)
+      }
+    }
+    for (const runId of this.thinkingListByRunId.keys()) {
+      if (runId === currentRunId) continue
+      this.completeThinkingItemsForRun(runId, timestampMs)
+    }
+  }
+
+  /** Mark every thinking item recorded for a run complete and stamp its end time. */
+  private completeThinkingItemsForRun(runId: string, timestampMs?: number): void {
+    for (const thinking of this.thinkingListByRunId.get(runId) ?? []) {
+      thinking.isComplete = true
+      if (!thinking.completedAtMs) {
+        thinking.completedAtMs = timestampMs ?? Date.now()
+      }
+    }
+    this.thinkingByRunId.delete(runId)
   }
 
   private applyEvent(evt: AgentEvent): void {
@@ -989,19 +1048,12 @@ export class IncrementalAgentProcessor {
     this.activeAssistantByRunId.delete(runId)
 
     // Mark all thinking for this run as complete
-    const thinkingItems = this.thinkingListByRunId.get(runId) ?? []
-    for (const thinking of thinkingItems) {
-      thinking.isComplete = true
-      if (!thinking.completedAtMs) {
-        thinking.completedAtMs = timestampMs ?? Date.now()
-      }
-    }
-    this.thinkingByRunId.delete(runId)
-    
+    this.completeThinkingItemsForRun(runId, timestampMs)
+
     // Mark all in-progress tools for this run as completed
     // This ensures tools don't get stuck in "started" state when the run ends
     for (const [, tool] of this.toolByCallId) {
-      if (tool.runId === runId && (tool.status === 'started' || tool.status === 'streaming')) {
+      if (tool.runId === runId && isInProgressToolStatus(tool.status)) {
         tool.status = 'completed'
         if (tool.completedAtMs === undefined) {
           tool.completedAtMs = timestampMs ?? Date.now()
@@ -1044,7 +1096,7 @@ export class IncrementalAgentProcessor {
     // This prevents tools from being stuck in "started" state and getting
     // displaced by the sort logic that pushes in-progress tools to the end
     for (const [, tool] of this.toolByCallId) {
-      if (tool.runId === runId && (tool.status === 'started' || tool.status === 'streaming')) {
+      if (tool.runId === runId && isInProgressToolStatus(tool.status)) {
         tool.status = 'completed'
         if (tool.completedAtMs === undefined) {
           tool.completedAtMs = evt.timestampMs ?? Date.now()
@@ -1151,22 +1203,22 @@ export class IncrementalAgentProcessor {
     // Sort items by their key counter, but push in-progress tools to the end
     // This ensures completed items appear in the order they were created,
     // while still-running items appear last (as they're still in progress)
+    //
+    // Background task rows (backgrounded subagents/commands) are exempt: they
+    // stay running long after later text streams, so floating them would
+    // permanently detach them from the text that introduced them — anchor
+    // those in creation order instead.
+    const floatsAsInProgressTool = (item: AgentEventItem): boolean =>
+      item.kind === 'tool' &&
+      isInProgressToolStatus((item as ToolItem).status) &&
+      !(item as ToolItem).tool?.background
     items.sort((a, b) => {
       const aNum = parseInt(a.key.split('-').pop() ?? '0', 10)
       const bNum = parseInt(b.key.split('-').pop() ?? '0', 10)
-      
-      // For tool items, sort completed before in-progress. Background task
-      // rows (backgrounded subagents/commands) are exempt: they stay running
-      // long after later text streams, so floating them would permanently
-      // detach them from the text that introduced them — anchor those in
-      // creation order instead.
-      const aIsInProgressTool = a.kind === 'tool' &&
-        ((a as ToolItem).status === 'started' || (a as ToolItem).status === 'streaming') &&
-        !(a as ToolItem).tool?.background
-      const bIsInProgressTool = b.kind === 'tool' &&
-        ((b as ToolItem).status === 'started' || (b as ToolItem).status === 'streaming') &&
-        !(b as ToolItem).tool?.background
-      
+
+      const aIsInProgressTool = floatsAsInProgressTool(a)
+      const bIsInProgressTool = floatsAsInProgressTool(b)
+
       if (aIsInProgressTool !== bIsInProgressTool) {
         // In-progress tools go to the end
         return aIsInProgressTool ? 1 : -1
