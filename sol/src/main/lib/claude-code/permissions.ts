@@ -3,11 +3,18 @@ import { randomUUID } from 'node:crypto'
 import type {
   AgentPermissionDecisionOption,
   AgentPermissionRequest,
+  AgentQuestion,
 } from '@inspector/chat-core'
 import {
   awaitPermissionDecision,
   type PermissionDecisionResult,
 } from '@main/lib/agent-runtime/permission-router'
+import {
+  buildQuestionPermissionRequest,
+  mapQuestionReply,
+  parseAgentQuestions,
+  QUESTION_PROMPT_DECISIONS,
+} from '@main/lib/agent-runtime/user-questions'
 import type {
   RuntimeAgentCanonicalEventInput,
   RuntimeAgentTurnSink,
@@ -149,6 +156,19 @@ export function createClaudeCodeCanUseTool(deps: ClaudeCodeCanUseToolDeps) {
     try {
       const turn = deps.getTurn()
       const normalizer = deps.getNormalizer()
+      // AskUserQuestion is intercepted BEFORE the auto-approve branch: a
+      // blind allow would run the tool with empty answers and the user
+      // would never see the question. Malformed input falls through to
+      // the generic permission path.
+      if (toolName === 'AskUserQuestion') {
+        const questions = parseAgentQuestions(input)
+        if (questions) {
+          if (!turn || !normalizer) {
+            return { behavior: 'deny', message: 'The user is not available to answer questions right now.' }
+          }
+          return await promptForUserQuestion(deps, turn, normalizer, input, questions, options)
+        }
+      }
       if (deps.browserToolNames.has(toolName) || turn?.autoApprove) {
         return { behavior: 'allow', updatedInput: input }
       }
@@ -254,4 +274,99 @@ async function promptForSubagent(
     return { behavior: 'deny', message: deniedMessage(outcome.guidance) }
   }
   return { behavior: 'allow', updatedInput: input }
+}
+
+/**
+ * Surface an AskUserQuestion call as Sol's question card and answer the
+ * SDK per its own contract: allow with `answers` merged into the input
+ * (question text → chosen label, multi-select comma-joined), or deny
+ * whose message carries the user's free-text reply / decline. Subagent
+ * questions are deadline-bound like subagent permissions — a pending
+ * prompt parks the CLI's entire session — and close out their card with
+ * an explicit resolution row.
+ */
+async function promptForUserQuestion(
+  deps: ClaudeCodeCanUseToolDeps,
+  turn: ClaudeCodePermissionTurn,
+  normalizer: ClaudeCodeCanonicalEventNormalizer,
+  input: Record<string, unknown>,
+  questions: AgentQuestion[],
+  options: ClaudeCodeCanUseToolOptions,
+): Promise<ClaudeCodeCanUseToolResult> {
+  const permissionId = `claude-${randomUUID()}`
+  const isSubagent = typeof options.agentID === 'string' && options.agentID.length > 0
+  const firstQuestion = questions[0]?.question ?? 'Question'
+  const summary = isSubagent
+    ? `Background agent “${deps.getTaskDescription(options.agentID ?? '') ?? 'background task'}” asks: ${firstQuestion}`
+    : firstQuestion
+  const request = buildQuestionPermissionRequest({
+    permissionId,
+    requestId: turn.requestId,
+    provider: 'claude-code',
+    questions,
+    summary,
+  })
+  emitCanonicalEvents(turn.sink, [normalizer.permissionRequested({
+    toolName: 'AskUserQuestion',
+    input,
+    request,
+    toolId: options.toolUseID,
+  })], turn.modelId)
+
+  const aborted = new Promise<PermissionDecisionResult>((resolve) => {
+    options.signal?.addEventListener('abort', () => resolve({ decision: 'deny' }), { once: true })
+  })
+  const races: Array<Promise<PermissionDecisionResult | 'timeout'>> = [
+    awaitPermissionDecision({
+      requestId: turn.requestId,
+      permissionId,
+      decisions: QUESTION_PROMPT_DECISIONS,
+    }),
+    aborted,
+  ]
+  let timeoutTimer: NodeJS.Timeout | undefined
+  if (isSubagent) {
+    // Deliberately not unref'd, matching promptForSubagent: the timer is
+    // the only guaranteed resolution for an unanswered prompt.
+    races.push(new Promise<'timeout'>((resolve) => {
+      timeoutTimer = setTimeout(
+        () => resolve('timeout'),
+        deps.subagentPermissionTimeoutMs ?? SUBAGENT_PERMISSION_TIMEOUT_MS,
+      )
+    }))
+  }
+  let outcome: PermissionDecisionResult | 'timeout'
+  try {
+    outcome = await Promise.race(races)
+  } finally {
+    if (timeoutTimer) clearTimeout(timeoutTimer)
+  }
+
+  const reply = outcome === 'timeout'
+    ? null
+    : mapQuestionReply(outcome, questions)
+  if (isSubagent) {
+    const resolutionTurn = deps.getTurn()
+    if (resolutionTurn) {
+      emitCanonicalEvents(resolutionTurn.sink, [normalizer.subagentPermissionResolved({
+        toolName: 'AskUserQuestion',
+        toolId: options.toolUseID,
+        summary,
+        outcome: reply?.type === 'answered' ? 'allow' : outcome === 'timeout' ? 'timeout' : 'deny',
+      })], resolutionTurn.modelId)
+    }
+  }
+  if (reply == null) {
+    return { behavior: 'deny', message: 'The user did not answer the question in time.' }
+  }
+  if (reply.type === 'answered') {
+    return { behavior: 'allow', updatedInput: { ...input, answers: reply.answers } }
+  }
+  if (reply.type === 'chat') {
+    return {
+      behavior: 'deny',
+      message: `Instead of selecting an option, the user replied: "${reply.text}". Respond to their message directly.`,
+    }
+  }
+  return { behavior: 'deny', message: 'The user declined to answer the questions.' }
 }
