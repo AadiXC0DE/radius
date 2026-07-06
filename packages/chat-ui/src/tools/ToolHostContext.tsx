@@ -131,6 +131,8 @@ export interface ToolHostContextValue {
     requestId: string
     decision: AgentPermissionDecisionId
     guidance?: string
+    /** Question-card replies: exact question text → chosen answer. */
+    answers?: Record<string, string>
   }) => void
   /**
    * Reply to a completed native Codex plan. Codex plan mode completes the

@@ -235,6 +235,7 @@ function claudeToolLabel(toolName: string, kind: ToolKind, completed: boolean): 
     .replace(/^Fetching\b/, 'Fetched')
     .replace(/^Updating tasks\b/, 'Updated tasks')
     .replace(/^Updating\b/, 'Updated')
+    .replace(/^Asking\b/, 'Asked')
     .replace(/^Monitoring\b/, 'Monitored')
     .replace(/^Stopping\b/, 'Stopped')
     .replace(/^Getting\b/, 'Got')

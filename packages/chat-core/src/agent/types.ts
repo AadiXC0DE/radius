@@ -97,6 +97,33 @@ export interface AgentPermissionDecisionOption {
   description?: string
 }
 
+/** One choice offered for an {@link AgentQuestion}. */
+export interface AgentQuestionOption {
+  /** Display text, concise (1–5 words). */
+  label: string
+  /** What choosing this option means; renderers may show it as a tooltip. */
+  description?: string
+}
+
+/**
+ * One question in a blocking question prompt (e.g. Claude Code's
+ * `AskUserQuestion` tool). Rendered by the question card variant of the
+ * permission prompt; replies are keyed by the exact `question` text.
+ */
+export interface AgentQuestion {
+  /** Full question text. Also the answer key on the reply payload. */
+  question: string
+  /** Very short chip/tab label (providers constrain it, e.g. ≤12 chars). */
+  header: string
+  /**
+   * Provider-supplied choices (typically 2–4). Renderers append their
+   * own free-text "Other" affordance; providers never include one.
+   */
+  options: AgentQuestionOption[]
+  /** Allow choosing multiple options; answers are comma-joined. */
+  multiSelect?: boolean
+}
+
 /**
  * Permission prompt the agent is blocked on. Surfaced as part of a
  * pending `tool_call` so the existing tool-card renderer can light up
@@ -125,6 +152,15 @@ export interface AgentPermissionRequest {
   }
   /** Available decisions, in display order. */
   decisions: AgentPermissionDecisionOption[]
+  /**
+   * Discriminates the blocking-interaction card. Absent or
+   * `'permission'` renders the approval card (back-compat with
+   * journaled events); `'question'` renders the question card and
+   * expects `answers` on the reply payload.
+   */
+  kind?: 'permission' | 'question'
+  /** The questions to ask; present when `kind === 'question'`. */
+  questions?: AgentQuestion[]
 }
 
 /**

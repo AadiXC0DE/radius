@@ -20,7 +20,7 @@ import {
   type ChatInputQueuedMessage,
   type ChatScrollableTranscriptUserMessageRenderArgs,
 } from '@inspector/chat-ui'
-import { PermissionApprovalCard, PlanReplyCard, type ToolHostContextValue } from '@inspector/chat-ui/tools'
+import { PermissionApprovalCard, PlanReplyCard, QuestionPromptCard, type ToolHostContextValue } from '@inspector/chat-ui/tools'
 
 import {
   useChatConversations,
@@ -1203,16 +1203,25 @@ function ShellChatSurfaceControllerHost({
         compactInputGap: Boolean(activePlanReply),
         messagesContent,
         permissionBanner: pendingPermissionSurface.pendingPermissionItem
-          ? (
-              <PermissionApprovalCard
-                // Remount on a new prompt so local card state
-                // (selected option, guidance text, submitting flag)
-                // resets without a prop-into-state useEffect inside
-                // the card.
-                key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
-                item={pendingPermissionSurface.pendingPermissionItem}
-              />
-            )
+          ? pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind === 'question'
+            ? (
+                <QuestionPromptCard
+                  // Remount on a new prompt so local card state resets
+                  // without a prop-into-state useEffect inside the card.
+                  key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
+                  item={pendingPermissionSurface.pendingPermissionItem}
+                />
+              )
+            : (
+                <PermissionApprovalCard
+                  // Remount on a new prompt so local card state
+                  // (selected option, guidance text, submitting flag)
+                  // resets without a prop-into-state useEffect inside
+                  // the card.
+                  key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
+                  item={pendingPermissionSurface.pendingPermissionItem}
+                />
+              )
           : null,
         authFallbackBanner: (
           <AuthFallbackBanner

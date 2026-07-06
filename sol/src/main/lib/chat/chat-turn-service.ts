@@ -925,6 +925,7 @@ export class ChatTurnService {
       permissionId: payload.permissionId,
       decision: payload.decision,
       guidance: payload.guidance,
+      answers: payload.answers,
       toolId: pending?.toolId,
       request: pending?.request,
     }, 'completed')
