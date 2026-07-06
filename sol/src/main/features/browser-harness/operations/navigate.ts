@@ -22,6 +22,9 @@ export async function navigate(
 ): Promise<Record<string, unknown>> {
   const { url, timeoutMs, groupTitle } = parseBrowserNavigateInput(input)
   const { page, created } = await browserSessions.for(context).ensureActivePageWithInfo(context, {
+    // Navigation carries explicit intent for a destination, so replacing a lost
+    // target with a fresh tab here is correct (unlike a bare browser_run ensure).
+    allowCreateOnLostTarget: true,
     ...(groupTitle ? { groupTitle } : {}),
   })
   await page.goto(url, { timeoutMs, label: 'browser_navigate' })

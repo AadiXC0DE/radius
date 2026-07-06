@@ -5,6 +5,7 @@ import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/ag
 
 import { getBrowserPageSession } from '../page-session/index.ts'
 import { withTimeout } from '../operations/browser-harness-utils.ts'
+import { ExtendableCellDeadline, settleWithin } from './cell-deadline.ts'
 import { normalizeBrowserRunErrorMessage } from './run-error-message.ts'
 
 import type {
@@ -90,6 +91,13 @@ export type BrowserRunRuntimeOptions = {
  */
 type ReleaseGuardState = { decisiveFailed: boolean; releaseDeferred: boolean; decisivePassed: boolean }
 
+// Timeout semantics for a cell: deadline (extendable for checkpoint work, hard
+// capped) → natural settle grace → abort cooperative waiters → abort grace →
+// epoch fence for whatever still refuses to die.
+const CELL_DEADLINE_MAX_EXTENSION_MS = 20_000
+const CELL_TIMEOUT_NATURAL_GRACE_MS = 1_500
+const CELL_TIMEOUT_ABORT_GRACE_MS = 1_000
+
 /**
  * Fences a cell's continuations after its tool call has returned. A timed-out
  * cell keeps executing (promises are not cancelable) inside the persistent
@@ -101,6 +109,9 @@ type CellGuard = {
   isCurrent: () => boolean
   signal: AbortSignal
   noteStale: (message: string) => void
+  // Grants extra runway on the cell deadline for runtime-owned work the model
+  // should not have to budget for (decisive checkpoint evaluation).
+  extendDeadline: (ms: number) => void
 }
 
 function staleCellRefusal(operation: string): Record<string, unknown> {
@@ -205,6 +216,7 @@ function createBrowserRuntimeApi(
         recordCheckpoint: options.recordCheckpoint,
         constraintStore: options.constraintStore,
         signal: options.cellGuard?.signal,
+        extendDeadline: options.cellGuard?.extendDeadline,
       })
     : undefined
   const tabCapabilities = BROWSER_RUN_TAB_CAPABILITIES
@@ -523,12 +535,16 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
   // stale, and the abort signal stops its assertion polling promptly.
   session.cellEpoch += 1
   const cellAbort = new AbortController()
+  const cellDeadline = new ExtendableCellDeadline(options.timeoutMs, CELL_DEADLINE_MAX_EXTENSION_MS)
   const cellGuard: CellGuard = {
     epoch: session.cellEpoch,
     isCurrent: () => session.cellEpoch === cellGuard.epoch,
     signal: cellAbort.signal,
     noteStale: (message) => {
       session.staleCellNotices.push(message)
+    },
+    extendDeadline: (ms) => {
+      cellDeadline.extend(ms)
     },
   }
   const constraintStore = {
@@ -610,14 +626,51 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     ${options.code}
   })()`)
   let result: unknown
+  let lateCompletion: 'after-deadline' | 'after-abort' | null = null
   try {
     session.cellCount += 1
     session.lastUsedAt = Date.now()
-    result = await withTimeout(
-      Promise.resolve(script.runInContext(session.vmContext, { timeout: 1_000 })),
-      options.timeoutMs,
-      'browser_run',
-    )
+    // The vm timeout only bounds the synchronous pass; the async body races the
+    // extendable deadline. `expired()` re-arms across checkpoint extensions.
+    const cellPromise = Promise.resolve(script.runInContext(session.vmContext, { timeout: 1_000 }))
+    // Swallow late rejections of a promise we may stop awaiting below.
+    cellPromise.catch(() => undefined)
+    const TIMED_OUT = Symbol('browser_run-timed-out')
+    const raced = await Promise.race([
+      cellPromise,
+      cellDeadline.expired().then(() => TIMED_OUT),
+    ])
+    if (raced !== TIMED_OUT) {
+      result = raced
+    } else {
+      // Grace 1 — natural settle: a deliberate tail (a release, a click commit)
+      // usually lands within moments of the deadline. Effects that complete
+      // here are applied and reported truthfully instead of blocked-and-retried.
+      const natural = await settleWithin(cellPromise, CELL_TIMEOUT_NATURAL_GRACE_MS)
+      if (natural.settled === 'resolved') {
+        result = natural.value
+        lateCompletion = 'after-deadline'
+      } else if (natural.settled === 'rejected') {
+        // A real cell error that lost the race by a hair — surface it as such.
+        throw natural.error
+      } else {
+        // Still stuck: collapse cooperative waiters (assertion polling) and give
+        // the unwind a beat to finish deliberate work already past its await.
+        const timeoutError = new Error(
+          `browser_run timed out after ${options.timeoutMs}ms. In-flight work was aborted; anything it still attempts is blocked and will surface as staleCellEffects in your next cell result.`,
+        )
+        cellAbort.abort(timeoutError)
+        const afterAbort = await settleWithin(cellPromise, CELL_TIMEOUT_ABORT_GRACE_MS)
+        if (afterAbort.settled === 'resolved') {
+          result = afterAbort.value
+          lateCompletion = 'after-abort'
+        } else {
+          // A rejection here is almost always the abort unwinding, not new
+          // information — report the timeout. The epoch fence owns the rest.
+          throw timeoutError
+        }
+      }
+    }
   } catch (error) {
     // The cell's promise cannot be canceled, but its cooperative waiters can:
     // signal-aware loops (assertion polling) stop, and the epoch fence blocks
@@ -656,6 +709,15 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
   return {
     ok: true,
     result: serializeBrowserRunResult(result),
+    ...(lateCompletion
+      ? {
+          lateCompletion: {
+            message: lateCompletion === 'after-deadline'
+              ? 'This cell finished shortly AFTER its timeoutMs deadline. The result below is complete and its effects are applied — do NOT re-issue them. Budget more time or split the cell next time.'
+              : 'This cell finished after its deadline, after in-flight waits were aborted. The result below is what completed and its effects are applied — do NOT re-issue them; aborted assertions read as failed and should be re-run if still needed.',
+          },
+        }
+      : {}),
     ...(staleCellEffects.length > 0
       ? { staleCellEffects: { message: 'An earlier timed-out cell kept running and attempted the following; the runtime blocked them. Re-issue any that are still intended.', blocked: staleCellEffects } }
       : {}),

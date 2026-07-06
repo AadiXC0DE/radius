@@ -51,6 +51,12 @@ export type VerifyFacadeOptions = {
    * hammering the renderer instead of retrying until its own deadline.
    */
   signal?: AbortSignal
+  /**
+   * Requests extra cell-deadline runway (hard-capped by the runtime). Called at
+   * checkpoint start so a decisive verification is never killed mid-evaluation
+   * by a tight cell timeoutMs the model chose for its interaction steps.
+   */
+  extendDeadline?: (ms: number) => void
 }
 
 type RegexLike = { test: (value: string) => boolean; source: string }
@@ -291,8 +297,12 @@ function normalizeAssertList(value: unknown): unknown[] {
  * page — which is inherently the result tab, so no harness-side tab resolution
  * is needed.
  */
+// Runway granted per checkpoint: covers parallel assertion polling (4s default
+// each), the fresh observation, and the decisive proof screenshot on slow pages.
+const CHECKPOINT_DEADLINE_BUDGET_MS = 15_000
+
 export function createVerifyFacade(options: VerifyFacadeOptions) {
-  const { wc, captureScreenshot, compactObserve, recordCheckpoint, signal } = options
+  const { wc, captureScreenshot, compactObserve, recordCheckpoint, signal, extendDeadline } = options
 
   const expect = (target: unknown, expectOptions: { name?: string; timeout?: number } = {}) => {
     const label = typeof expectOptions.name === 'string' && expectOptions.name ? expectOptions.name : undefined
@@ -313,6 +323,7 @@ export function createVerifyFacade(options: VerifyFacadeOptions) {
     if (signal?.aborted) {
       throw new Error('browser_run cell ended before this checkpoint ran; it was not recorded.')
     }
+    extendDeadline?.(CHECKPOINT_DEADLINE_BUDGET_MS)
     const claim = typeof input.claim === 'string' && input.claim.trim() ? input.claim.trim() : 'checkpoint'
     const decisive = Boolean(input.decisive)
     const note = typeof input.note === 'string' && input.note ? input.note : undefined
@@ -330,6 +341,10 @@ export function createVerifyFacade(options: VerifyFacadeOptions) {
         return { ok: Boolean(value), matcher: 'custom', target: claim, actual: value }
       }),
     )
+
+    if (signal?.aborted) {
+      throw new Error('browser_run cell ended while this checkpoint was evaluating; it was not recorded. Re-run the checkpoint if it is still needed.')
+    }
 
     const observed = await compactObserve().catch(() => undefined)
 

@@ -93,3 +93,84 @@ test('checkpoint refuses to run once the owning cell has ended', async () => {
   // the release gate the current cell is negotiating with.
   assert.equal(ledger.length, 0)
 })
+
+// --- deadline extension + grace-settle ---
+
+import { ExtendableCellDeadline, settleWithin } from '../../src/main/features/browser-harness/user-runtime/cell-deadline.ts'
+
+test('checkpoint start requests deadline runway via extendDeadline', async () => {
+  const extensions: number[] = []
+  const ledger: BrowserRunVerificationEntry[] = []
+  const facade = createVerifyFacade({
+    wc: fakeWc('https://example.test/page'),
+    captureScreenshot: async () => ({}),
+    compactObserve: async () => ({}),
+    recordCheckpoint: (entry) => ledger.push(entry),
+    extendDeadline: (ms) => extensions.push(ms),
+  })
+  await facade.checkpoint({ claim: 'runway request', assert: [] })
+  assert.equal(extensions.length, 1)
+  assert.ok(extensions[0] >= 10_000, `checkpoint budget should be generous, got ${extensions[0]}`)
+  assert.equal(ledger.length, 1)
+})
+
+test('extendable deadline grants runway but never past the hard cap', () => {
+  const now = 1_000_000
+  const deadline = new ExtendableCellDeadline(5_000, 20_000, now)
+  assert.equal(deadline.remainingMs(now), 5_000)
+
+  // Extension pushes the deadline out relative to "now".
+  deadline.extend(15_000, now + 4_000)
+  assert.equal(deadline.remainingMs(now + 4_000), 15_000)
+
+  // Requests beyond the cap clamp to startedAt + timeoutMs + maxExtensionMs.
+  deadline.extend(60_000, now + 5_000)
+  assert.equal(deadline.remainingMs(now + 5_000), 20_000)
+
+  // Extensions never move the deadline backwards.
+  deadline.extend(0, now + 6_000)
+  assert.equal(deadline.remainingMs(now + 6_000), 19_000)
+})
+
+test('settleWithin reports natural resolution inside the grace window', async () => {
+  const value = new Promise((resolve) => setTimeout(() => resolve('late but done'), 50))
+  const outcome = await settleWithin(value, 1_000)
+  assert.deepEqual(outcome, { settled: 'resolved', value: 'late but done' })
+})
+
+test('settleWithin reports rejection and pending without throwing', async () => {
+  const failing = new Promise((_resolve, reject) => setTimeout(() => reject(new Error('cell blew up')), 20))
+  const rejected = await settleWithin(failing, 1_000)
+  assert.equal(rejected.settled, 'rejected')
+
+  const stuck = new Promise(() => {})
+  const pending = await settleWithin(stuck, 50)
+  assert.deepEqual(pending, { settled: 'pending' })
+})
+
+test('checkpoint aborted mid-evaluation refuses to record rather than logging a hollow result', async () => {
+  const controller = new AbortController()
+  const ledger: BrowserRunVerificationEntry[] = []
+  const facade = createVerifyFacade({
+    wc: fakeWc('https://example.test/page'),
+    captureScreenshot: async () => ({}),
+    compactObserve: async () => ({}),
+    recordCheckpoint: (entry) => ledger.push(entry),
+    signal: controller.signal,
+  })
+  // The assertion is a thunk so the abort fires while the checkpoint is
+  // evaluating (not before it starts), simulating the runner pulling the plug
+  // mid-poll.
+  await assert.rejects(
+    facade.checkpoint({
+      claim: 'cut down mid-flight',
+      assert: [() => {
+        controller.abort(new Error('cell timed out'))
+        return { ok: false, matcher: 'custom', target: 'x', actual: null }
+      }],
+      decisive: true,
+    }),
+    /cell ended while this checkpoint was evaluating/,
+  )
+  assert.equal(ledger.length, 0)
+})
