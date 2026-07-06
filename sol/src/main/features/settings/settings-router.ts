@@ -13,6 +13,7 @@ import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from '.
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
 import { writeSolAgentPermissions, writeSolDeclaredChatDefaults } from './sol-settings-toml'
 import { isAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
+import { isPiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
 import {
   setNativeChatAgentConnectState,
   setNativeHarnessSetupLaneConnectState,
@@ -615,7 +616,11 @@ async function handleMacNativeActionImpl(action: NativeSettingsAction): Promise<
       return
     case 'set-default-chat-effort':
       // Writes ~/.sol/settings.toml [chat] effort. Same fan-out contract as
-      // set-default-chat-model above.
+      // set-default-chat-model above. The menu only offers known levels, but
+      // the action arrives over IPC — validate like set-agent-permissions so
+      // a fuzzed payload can't persist junk in the hand-edited file (the
+      // composer guards level changes with this same predicate).
+      if (!isPiCodexIntelligenceLevel(action.effort)) return
       writeSolDeclaredChatDefaults({ intelligenceLevel: action.effort })
       broadcastSettingsPreferences()
       scheduleMacPresenterRefresh()

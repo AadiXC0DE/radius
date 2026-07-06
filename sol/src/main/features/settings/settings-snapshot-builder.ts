@@ -33,9 +33,11 @@ import { PROFILE_COLOR_PALETTE, resolveProfileColor } from '@shared/profiles/pal
 import { getPiRuntimeModelOverrides } from '@main/lib/pi/pi-auth'
 import { PI_RUNTIME_PROVIDER_ID } from '@shared/chat/contracts'
 import { CLAUDE_CODE_PROVIDER_ID } from '@shared/claude-code/claude-code-runtime'
-import type {
-  AgentHarnessRuntimeCatalogsByProvider,
-  AgentHarnessRuntimeProviderRuntimeCatalog,
+import {
+  DEFAULT_AGENT_HARNESS_INTELLIGENCE_LEVELS,
+  intelligenceLabelForLevel,
+  type AgentHarnessRuntimeCatalogsByProvider,
+  type AgentHarnessRuntimeProviderRuntimeCatalog,
 } from '@shared/agent-runtime/harness-model-catalog'
 import { getNativeSettingsPreferences, type NativeSettingsPreferences } from './settings-preferences-store'
 import { readSolDeclaredChatDefaults } from './sol-settings-toml'
@@ -408,16 +410,6 @@ function buildDefaultChatModelMenu(
   return { value, menuOptions }
 }
 
-/** Composer fallback levels for thinking models without an explicit list
- * (mirrors DEFAULT_AGENT_HARNESS_INTELLIGENCE_LEVELS on the renderer). */
-const DEFAULT_CHAT_EFFORT_LEVELS: readonly string[] = ['off', 'low', 'medium', 'high', 'xhigh']
-
-function effortLabelForLevel(level: string): string {
-  return level === 'xhigh'
-    ? 'Extra High'
-    : level.slice(0, 1).toUpperCase() + level.slice(1)
-}
-
 /**
  * Build the Advanced → Chat "Default effort" dropdown: the reasoning-effort
  * level new agent chats start with, persisted as `[chat] effort` in
@@ -440,7 +432,7 @@ function buildDefaultChatEffortMenu(
   const levels = model.supportedThinkingLevels?.length
     ? model.supportedThinkingLevels
     : model.thinking === true
-      ? DEFAULT_CHAT_EFFORT_LEVELS
+      ? DEFAULT_AGENT_HARNESS_INTELLIGENCE_LEVELS
       : undefined
   if (!levels) return undefined
 
@@ -448,10 +440,10 @@ function buildDefaultChatEffortMenu(
   const requested = parsed === 'minimal' && levels.includes('off') ? 'off' : parsed
   const effectiveLevel = levels.includes(requested) ? requested : PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL
   return {
-    value: effortLabelForLevel(effectiveLevel),
+    value: intelligenceLabelForLevel(effectiveLevel),
     menuOptions: levels.map((level) => ({
       id: level,
-      label: effortLabelForLevel(level),
+      label: intelligenceLabelForLevel(level),
       selected: level === effectiveLevel,
       actionPayload: { type: 'set-default-chat-effort' as const, effort: level },
     })),
