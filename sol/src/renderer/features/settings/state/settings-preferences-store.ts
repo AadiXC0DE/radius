@@ -142,18 +142,18 @@ function getBrowserShellSettingsApi(): BrowserShellSettingsApi | null {
  * model/effort/permissions) from hardcoded fallbacks and visibly repaint
  * once the real payload arrives (the new-tab effort flash). Reading the
  * payload synchronously here makes the very first snapshot hydrated.
- * Best-effort: falls back to the unhydrated snapshot when the preload
- * lacks the sync API or main fails to build the payload; the async
- * fetch + subscription in startSettingsPreferencesStore still run and
- * converge on the same data.
+ * Only surfaces with the full contentview preload have the sync API; the
+ * extension-hosted internal pages have no synchronous IPC at all and stay
+ * unhydrated here — they gate composer identity on hydration instead
+ * (`runtimeDefaultsReady` in use-newtab-snapshot). The async fetch +
+ * subscription in startSettingsPreferencesStore still run and converge.
  */
 function readInitialSettingsPreferencesSnapshot(): SettingsPreferencesSnapshot {
-  const api = getBrowserShellSettingsApi()
-  if (typeof api?.getSettingsPreferencesSync !== 'function') {
-    return INITIAL_SETTINGS_PREFERENCES_SNAPSHOT
-  }
+  if (typeof window === 'undefined') return INITIAL_SETTINGS_PREFERENCES_SNAPSHOT
+  const read = window.browserShell?.getSettingsPreferencesSync
+  if (typeof read !== 'function') return INITIAL_SETTINGS_PREFERENCES_SNAPSHOT
   try {
-    const preferences = api.getSettingsPreferencesSync()
+    const preferences = read()
     if (!isRecord(preferences)) return INITIAL_SETTINGS_PREFERENCES_SNAPSHOT
     applyRuntimeProviderModelsFromSettingsPreferences(preferences)
     return settingsPreferencesSnapshotFromPreferences(preferences)

@@ -842,6 +842,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const {
     global: newtabGlobalSnapshot,
     tab: newtabTabSnapshot,
+    runtimeDefaultsReady,
     setProjectAttachment,
     applyGlobalSnapshot,
     applyTabSnapshot,
@@ -1061,6 +1062,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       return null
     })
   }, [resolvedChatId, snapshot?.runtime])
+  // Runtime identity is trustworthy when it comes from the conversation
+  // itself or an explicit user pick; a fresh start surface is only showing
+  // `defaultRuntime`, which holds hardcoded fallbacks until a real settings
+  // source lands. Composer identity controls (model/effort/speed/
+  // permissions) render only once this is true, so the first paint never
+  // shows a default the user didn't declare (the effort-flash bug).
+  const runtimeIdentityReady = runtimeDefaultsReady
+    || Boolean(snapshot?.runtime)
+    || Boolean(localRuntimeOverride)
   const capabilities = context?.capabilities ?? capabilitiesForRuntimeProvider(runtime.provider)
   const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES
   const persistedComposerImageAttachments = React.useMemo(
@@ -2111,7 +2121,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     [chatModeOptions, handleChatModeChange, runtime.chatMode],
   )
   const modelsFeature = React.useMemo(
-    () => ({
+    () => runtimeIdentityReady ? ({
       value: runtime.model,
       options: modelOptions,
       groups: modelGroups,
@@ -2119,27 +2129,27 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
-    }),
-    [handleModelChange, modelGroups, modelOptions, runtime.model],
+    }) : false,
+    [handleModelChange, modelGroups, modelOptions, runtime.model, runtimeIdentityReady],
   )
   const intelligenceFeature = React.useMemo(
-    () => showIntelligence ? ({
+    () => showIntelligence && runtimeIdentityReady ? ({
       value: runtime.intelligenceLevel,
       options: intelligenceOptions,
       onChange: handleIntelligenceChange,
     }) : false,
-    [handleIntelligenceChange, intelligenceOptions, runtime.intelligenceLevel, showIntelligence],
+    [handleIntelligenceChange, intelligenceOptions, runtime.intelligenceLevel, runtimeIdentityReady, showIntelligence],
   )
   const speedFeature = React.useMemo(
-    () => showSpeed ? ({
+    () => showSpeed && runtimeIdentityReady ? ({
       value: runtime.speed,
       options: speedOptions,
       onChange: handleSpeedChange,
     }) : false,
-    [handleSpeedChange, runtime.speed, showSpeed, speedOptions],
+    [handleSpeedChange, runtime.speed, runtimeIdentityReady, showSpeed, speedOptions],
   )
   const permissionsFeature = React.useMemo(
-    () => ({
+    () => runtimeIdentityReady ? ({
       value: runtime.permissionMode ?? 'default',
       options: BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
       onChange: handlePermissionModeChange,
@@ -2147,8 +2157,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       // Badge-only trigger; the label slides open on hover (drawer reveal).
       hideText: true,
       revealTextOnHover: true,
-    }),
-    [handlePermissionModeChange, runtime.permissionMode],
+    }) : false,
+    [handlePermissionModeChange, runtime.permissionMode, runtimeIdentityReady],
   )
   const projectContextFeature = React.useMemo(
     () => ({
