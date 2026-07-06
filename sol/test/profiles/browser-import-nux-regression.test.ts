@@ -295,7 +295,7 @@ test('NUX finishes with default-browser choice and stamp scratch screens', () =>
   assert.match(nativeBridge, /DictionaryValue\(\[self assetDictionary\], @"displayFontPath"\)/)
   assert.match(nativeBridge, /\[self registerDisplayFontFromAssets\]/)
   assert.match(nativeBridge, /- \(void\)renderPrivacyScene/)
-  assert.match(nativeBridge, /SolNuxScreenTitleText\(YES, @"Skip the ads and trackers\."\)/)
+  assert.match(nativeBridge, /SolNuxScreenTitleText\(YES, @"Skip the ads and trackers"\)/)
   assert.match(nativeBridge, /Browse with fewer distractions thanks to a built-in ad blocker\. You can always use your own Chrome extensions too\./)
   assert.match(nativeBridge, /settings\/nux\/privacy-hero\.png/)
   assert.match(nativeBridge, /Yes, use our built in Sol Adblock/)

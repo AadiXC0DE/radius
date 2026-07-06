@@ -1218,6 +1218,7 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
   // will auto-grow horizontally if a title is wider.
   const CGFloat kMenuMinWidth = splitMenu ? 254.0 : 320.0;
   const NSUInteger kVisibleOpenTabs = 5;
+  const NSUInteger kVisibleSplitTabs = 12;
   const NSUInteger kVisibleRecentlyClosed = 6;
 
   BSTabSearchMenuHelper* helper = [[BSTabSearchMenuHelper alloc] init];
@@ -1270,7 +1271,7 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
 
   // Tab rows.
   NSUInteger visibleOpenTabCount = splitMenu
-                                       ? entries.count
+                                       ? MIN(entries.count, kVisibleSplitTabs)
                                        : MIN(entries.count, kVisibleOpenTabs);
   helper.defaultVisibleOpenTabCount = visibleOpenTabCount;
   for (NSUInteger index = 0; index < entries.count; index++) {
@@ -1281,12 +1282,13 @@ bool ShowMenuImpl(NSString* promptId, NSView* sourceView,
     [helper.tabItems addObject:item];
   }
 
-  if (!splitMenu && entries.count > visibleOpenTabCount) {
+  if (entries.count > visibleOpenTabCount) {
     NSArray<BSTabSearchEntry*>* hiddenOpenTabs =
         [entries subarrayWithRange:NSMakeRange(
             visibleOpenTabCount, entries.count - visibleOpenTabCount)];
+    NSString* showMoreTitle = splitMenu ? @"Show More" : @"Show All";
     NSMenuItem* showAllItem =
-        BuildTabSubmenuItem(@"Show All", @"ellipsis", hiddenOpenTabs, helper,
+        BuildTabSubmenuItem(showMoreTitle, @"ellipsis", hiddenOpenTabs, helper,
                             kMenuMinWidth);
     [menu addItem:showAllItem];
     helper.showAllOpenTabsItem = showAllItem;

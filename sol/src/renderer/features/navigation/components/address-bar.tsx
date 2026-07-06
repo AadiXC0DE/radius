@@ -90,14 +90,17 @@ function buildSplitMenuCommands(
   const sourceIsSplit = splitTabIds.length > 1 && sourceIndex >= 0
 
   return [
-    { action: 'new-tab', label: 'New Tab' },
-    // Split tab moving is not user-facing yet.
-    // { action: 'move-tab-left', label: 'Move Left', enabled: sourceIsSplit && sourceIndex > 0 },
-    // {
-    //   action: 'move-tab-right',
-    //   label: 'Move Right',
-    //   enabled: sourceIsSplit && sourceIndex < splitTabIds.length - 1,
-    // },
+    ...(sourceIsSplit
+      ? [
+          { action: 'move-tab-left', label: 'Move Left', enabled: sourceIndex > 0 } as const,
+          {
+            action: 'move-tab-right',
+            label: 'Move Right',
+            enabled: sourceIndex < splitTabIds.length - 1,
+          } as const,
+        ]
+      : []),
+    { action: 'new-tab', label: 'New Tab', separatorBefore: sourceIsSplit },
     { action: 'add-right-split', label: 'Add Right Split', separatorBefore: true },
     { action: 'add-left-split', label: 'Add Left Split' },
     ...(sourceIsSplit
@@ -3079,20 +3082,38 @@ function AddressBar({
       await handleNativeOmnibar({ selectInitialText: true })
     })()
   }, [handleNativeOmnibar, isPagePopupChrome])
+  const focusActiveAddressBarStateRef = useRef({
+    activeTabId,
+    handleFocus,
+    shortcutsEnabled,
+  })
+  focusActiveAddressBarStateRef.current = {
+    activeTabId,
+    handleFocus,
+    shortcutsEnabled,
+  }
 
   // Cmd+L is owned once by BrowserFrame and fanned out here. In split
   // mode every cell has an AddressBar, so only the active cell should
   // answer the broadcast.
   useEffect(() => {
-    const handleFocusActiveAddressBar = () => {
-      if (!shortcutsEnabled) return
-      handleFocus()
+    const handleFocusActiveAddressBar = (event: Event) => {
+      const {
+        activeTabId: currentActiveTabId,
+        handleFocus: focusAddressBar,
+        shortcutsEnabled: currentShortcutsEnabled,
+      } = focusActiveAddressBarStateRef.current
+      if (!currentShortcutsEnabled) return
+      const targetTabId = (event as CustomEvent<{ targetTabId?: number }>).detail
+        ?.targetTabId
+      if (typeof targetTabId === 'number' && currentActiveTabId !== targetTabId) return
+      focusAddressBar()
     }
     window.addEventListener(FOCUS_ACTIVE_ADDRESS_BAR_EVENT, handleFocusActiveAddressBar)
     return () => {
       window.removeEventListener(FOCUS_ACTIVE_ADDRESS_BAR_EVENT, handleFocusActiveAddressBar)
     }
-  }, [handleFocus, shortcutsEnabled])
+  }, [])
 
   const handleBlur = useCallback(() => {
     clearNativeSuggestState()

@@ -8,6 +8,11 @@ export type ProjectGitDiffTabStats = {
   partialTotals?: boolean
 }
 
+export type ProjectGitDiffLineStatsLike = {
+  additions: unknown
+  deletions: unknown
+}
+
 type ProjectGitDiffTabStatsSnapshot = Record<number, ProjectGitDiffTabStats | undefined>
 
 const listeners = new Set<() => void>()
@@ -50,6 +55,21 @@ export function setProjectGitDiffTabStats(
     [tabId]: nextStats,
   }
   emitChange()
+}
+
+export function setProjectGitDiffTabStatsFromFiles(
+  tabId: number,
+  files: readonly ProjectGitDiffLineStatsLike[] | null | undefined,
+): void {
+  if (!files?.length) return
+  const totals = files.reduce(
+    (acc, file) => ({
+      additions: acc.additions + normalizeCount(file.additions),
+      deletions: acc.deletions + normalizeCount(file.deletions),
+    }),
+    { additions: 0, deletions: 0 },
+  )
+  setProjectGitDiffTabStats(tabId, totals)
 }
 
 export function clearProjectGitDiffTabStats(tabId: number): void {

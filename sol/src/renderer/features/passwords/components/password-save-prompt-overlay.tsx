@@ -44,6 +44,22 @@ function promptDecisionFromNative(decision: PasswordSavePromptDecision): Passwor
   return 'decline'
 }
 
+function ReturnArrowIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      className="password-save-prompt__return-icon"
+      focusable="false"
+      viewBox="0 0 63 66"
+    >
+      <path
+        d="M54.5 41L54.5 43.5L54.5 43.5L54.5 41ZM4.23223 39.2322C3.25592 40.2085 3.25592 41.7914 4.23223 42.7678L20.1421 58.6777C21.1184 59.654 22.7013 59.654 23.6777 58.6777C24.654 57.7013 24.654 56.1184 23.6777 55.1421L9.53553 41L23.6777 26.8579C24.654 25.8815 24.654 24.2986 23.6777 23.3223C22.7014 22.346 21.1184 22.346 20.1421 23.3223L4.23223 39.2322ZM33.5 9C32.1193 9 31 10.1193 31 11.5C31 12.8807 32.1193 14 33.5 14L33.5 11.5L33.5 9ZM57.5 11.5L57.5 14L57.5 14L57.5 11.5ZM58.5 12.5L56 12.5L56 12.5L58.5 12.5ZM58.5 37L61 37L61 37L58.5 37ZM54.5 41L54.5 38.5L6 38.5L6 41L5.99999 43.5L54.5 43.5L54.5 41ZM33.5 11.5L33.5 14L57.5 14L57.5 11.5L57.5 9.00002L33.5 9L33.5 11.5ZM58.5 12.5L56 12.5L56 37L58.5 37L61 37L61 12.5L58.5 12.5ZM57.5 11.5L57.5 14C56.6716 14 56 13.3284 56 12.5L58.5 12.5L61 12.5C61 10.567 59.433 9.00002 57.5 9.00001L57.5 11.5ZM54.5 41L54.5 43.5C58.0898 43.5 61 40.5898 61 37L58.5 37L56 37C56 37.8284 55.3284 38.5 54.5 38.5V41Z"
+        fill="currentColor"
+      />
+    </svg>
+  )
+}
+
 export function PasswordSavePromptOverlay() {
   const [prompt, setPrompt] = React.useState<BrowserPasswordSavePromptRequest | null>(null)
   const hostRef = React.useRef<HTMLDivElement | null>(null)
@@ -199,7 +215,7 @@ export function PasswordSavePromptOverlay() {
           aria-describedby="password-save-prompt-description"
         >
           <div className="password-save-prompt__icon" aria-hidden="true">
-            <KeyRound size={16} strokeWidth={2.2} />
+            <KeyRound size={18} strokeWidth={2.2} />
           </div>
           <div className="password-save-prompt__copy">
             <h2 id="password-save-prompt-title">{title}</h2>
@@ -210,7 +226,7 @@ export function PasswordSavePromptOverlay() {
           </div>
           <div className="password-save-prompt__actions">
             <button
-              className="password-save-prompt__button password-save-prompt__button--secondary"
+              className="password-save-prompt__button password-save-prompt__button--secondary password-save-prompt__button--wide"
               type="button"
               onClick={() => settle('never')}
             >
@@ -226,9 +242,11 @@ export function PasswordSavePromptOverlay() {
             <button
               className="password-save-prompt__button password-save-prompt__button--primary"
               type="button"
+              aria-label={prompt.isUpdate ? 'Update' : 'Save'}
               onClick={() => settle('save')}
             >
-              Save
+              <span>{prompt.isUpdate ? 'Update' : 'Save'}</span>
+              <ReturnArrowIcon />
             </button>
           </div>
         </section>

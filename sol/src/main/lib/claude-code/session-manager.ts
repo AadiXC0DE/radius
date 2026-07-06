@@ -18,6 +18,15 @@ import type {
 import type { PermissionMode, SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import { claudeCodeSdkModelFromRuntimeModel } from '@shared/claude-code/claude-code-runtime'
 import { normalizeChatAttachmentForProvider } from '@main/lib/chat/image-normalization.ts'
+import {
+  attachmentScratchRoot,
+  buildAttachedFilesPromptBlock,
+  prepareFileAttachmentsForAgent,
+} from '@main/lib/chat/file-attachment-processing.ts'
+import {
+  classifyChatAttachmentKind,
+  isImageAttachmentKind,
+} from '@shared/chat/attachment-kinds'
 import { cancelPermissionsForRequest } from '@main/lib/agent-runtime/permission-router'
 import { createClaudeCodeCanUseTool } from './permissions.ts'
 import type {
@@ -263,11 +272,6 @@ function collectCurrentTurnAttachments(request: BrowserShellChatStartRequest): C
   return result
 }
 
-function attachmentPath(attachment: ChatAttachment): string | null {
-  const candidate = attachment.materializedPath ?? attachment.absolutePath
-  return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : null
-}
-
 function mentionPathsFromContexts(
   mentionContexts: readonly MentionContextDescriptor[] | undefined,
 ): string[] {
@@ -293,26 +297,52 @@ interface ClaudeCodeTurnInput {
 /**
  * Build the initial Claude Code turn: current user text plus image blocks, with
  * file mentions and non-image attachments appended as reference paths the model
- * can open with its Read tool.
+ * can open with its Read tool. Attachments that only exist as inline data
+ * (pasted text has no path until then) are materialized to disk first, and
+ * pasted-text previews are inlined so the model can read them without a tool
+ * round-trip.
  */
-async function buildClaudeCodeTurnInput(
+export async function buildClaudeCodeTurnInput(
   request: BrowserShellChatStartRequest,
 ): Promise<ClaudeCodeTurnInput> {
   const images: ClaudeCodeUserInputImage[] = []
   const referencePaths = new Set<string>(mentionPathsFromContexts(request.request.mentionContexts))
 
+  const fileAttachments: ChatAttachment[] = []
+  const imageAttachments: ChatAttachment[] = []
   for (const attachment of collectCurrentTurnAttachments(request)) {
-    const normalized = await normalizeChatAttachmentForProvider(attachment)
-    if (normalized?.image) {
-      const image = imageFromDataUrl(normalized.image.dataUrl)
-      if (image) images.push(image)
-      continue
+    const kind = classifyChatAttachmentKind({
+      originalName: attachment.originalName,
+      mimeType: attachment.mimeType,
+      attachmentKind: attachment.attachmentKind,
+    })
+    if (isImageAttachmentKind(kind, attachment.mimeType)) {
+      imageAttachments.push(attachment)
+    } else {
+      fileAttachments.push(attachment)
     }
-    const path = attachmentPath(attachment)
-    if (path) referencePaths.add(path)
+  }
+
+  const preparedFiles = await prepareFileAttachmentsForAgent(fileAttachments)
+  for (const file of preparedFiles.files) {
+    if (file.filePath) referencePaths.add(file.filePath)
+  }
+  const pastedTextPreviews = preparedFiles.files.filter((file) =>
+    file.attachment.source === 'paste' &&
+    file.attachment.attachmentKind === 'text' &&
+    Boolean(file.extraction?.text),
+  )
+  const attachedFilesPrompt = buildAttachedFilesPromptBlock(pastedTextPreviews)
+
+  for (const attachment of imageAttachments) {
+    const normalized = await normalizeChatAttachmentForProvider(attachment)
+    if (!normalized?.image) continue
+    const image = imageFromDataUrl(normalized.image.dataUrl)
+    if (image) images.push(image)
   }
 
   const parts = [extractCurrentUserText(request)]
+  if (attachedFilesPrompt) parts.push('', attachedFilesPrompt)
   if (referencePaths.size > 0) {
     parts.push('', 'Referenced files:')
     for (const path of referencePaths) parts.push(`- ${path} (${basename(path)})`)
@@ -418,7 +448,14 @@ export class ClaudeCodeSessionManager {
       : runtimePermissionMode === 'bypass'
         ? 'bypassPermissions'
         : 'default'
-    const configuration = createClaudeCodeRuntimeConfiguration({ request, cwd })
+    // Options are fixed at session creation and later turns reuse the session,
+    // so grant the stable attachment scratch root rather than per-file dirs:
+    // it covers attachments materialized on any turn of this conversation.
+    const configuration = createClaudeCodeRuntimeConfiguration({
+      request,
+      cwd,
+      extraWorkspaceRoots: [attachmentScratchRoot()],
+    })
 
     const input = await buildClaudeCodeTurnInput(request)
     if (!input.text && input.images.length === 0) {

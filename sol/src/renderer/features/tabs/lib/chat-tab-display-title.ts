@@ -50,6 +50,8 @@ export type ChatAddressBarDisplayMetadata = {
 
 export type { ChatTabConversationMatch }
 
+export const DEFAULT_PROJECT_GIT_DIFF_CHROME_TITLE = 'Diffs'
+
 type ProjectGitDiffTabStats = {
   additions: number
   deletions: number
@@ -248,9 +250,11 @@ export function deriveProjectGitDiffTabDisplayMetadata(
   const diffStats = normalizeProjectGitDiffTabStats(state.diffStatsByTabId?.[tabId]) ??
     sumProjectGitDiffTurnFileStats(diffUrl.turnFiles)
   return {
-    displayTitle: formatProjectGitDiffTabDisplayTitle(diffStats),
+    displayTitle: diffStats
+      ? formatProjectGitDiffTabDisplayTitle(diffStats)
+      : DEFAULT_PROJECT_GIT_DIFF_CHROME_TITLE,
     displayTitleSource: 'diff',
-    diffStats: diffStats ?? null,
+    ...(diffStats ? { diffStats } : {}),
   }
 }
 

@@ -365,6 +365,13 @@ export type NativeSettingsAction =
       model: string
     }
   | {
+      // Hand-declared new-chat default reasoning effort; persisted to
+      // ~/.sol/settings.toml ([chat] effort) next to default_model. Seeds new
+      // chats only; the composer control still overrides per conversation.
+      type: 'set-default-chat-effort'
+      effort: string
+    }
+  | {
       // Per-provider default permission policy; persisted to ~/.sol/settings.toml
       // under [agents.<provider>]. Seeds new chats only; the composer dropdown
       // still overrides per conversation.

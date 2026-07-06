@@ -265,6 +265,7 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:open-url-in-split': channel<{ url: string }>(),
     'terminal:focus-changed': channel<{ focused: boolean }>(),
     'terminal:command-running-changed': channel<{ running: boolean }>(),
+    'terminal:display-changed': channel<{ title: string | null; cliAppId: string | null }>(),
     'terminal:close-browser-tab': channel<Record<string, never>>(),
     'newtab:start-chat': channel<{
       prompt: string

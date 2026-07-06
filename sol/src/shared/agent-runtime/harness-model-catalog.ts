@@ -3,6 +3,27 @@ import type {
   BrowserShellRuntimeProvider,
 } from '../chat/contracts.ts'
 import type { BrowserShellChatCapabilities } from '../chat/capabilities.ts'
+import type { PiCodexIntelligenceLevel } from '../pi/codex-runtime-settings.ts'
+
+/**
+ * Composer fallback levels for harness thinking models that don't declare an
+ * explicit `supportedThinkingLevels` list. Shared so the main-process
+ * settings pane and the renderer composer always offer the same option set.
+ */
+export const DEFAULT_AGENT_HARNESS_INTELLIGENCE_LEVELS: readonly PiCodexIntelligenceLevel[] = [
+  'off',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+]
+
+/** Display label for a harness thinking/effort level id. */
+export function intelligenceLabelForLevel(level: string): string {
+  return level === 'xhigh'
+    ? 'Extra High'
+    : level.slice(0, 1).toUpperCase() + level.slice(1)
+}
 
 export type AgentHarnessRuntimeModelOption = {
   id: string

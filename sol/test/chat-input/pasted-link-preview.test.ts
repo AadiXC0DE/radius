@@ -27,14 +27,25 @@ test('chat input paste renders URL text with link marks while preserving plain t
   assert.match(source, /onChange\(text\)/)
 })
 
-test('chat input styles pasted URL marks like editable links', async () => {
+test('chat input and sent user messages style pasted URL marks like links', async () => {
   const source = await readFile(browserShellCssPath, 'utf8')
 
   assert.match(
     source,
-    /\[data-chat-input-shell\] \.chat-input-scroll\.ProseMirror a\s*\{[\s\S]*color:\s*#1683ff;/,
+    /\[data-chat-input-shell\] \.chat-input-scroll\.ProseMirror a,\s*\.user-message-editor \.chat-input-scroll\.ProseMirror a\s*\{[\s\S]*color:\s*#1683ff;/,
   )
   assert.match(source, /text-decoration-line:\s*underline;/)
   assert.match(source, /text-underline-offset:\s*2px;/)
-  assert.match(source, /cursor:\s*text;/)
+  assert.match(
+    source,
+    /\[data-chat-input-shell\] \.chat-input-scroll\.ProseMirror a,\s*\.user-message-editor \.chat-input-scroll\.ProseMirror\[contenteditable='true'\] a\s*\{[\s\S]*cursor:\s*text;/,
+  )
+  assert.match(
+    source,
+    /\.user-message-editor \.chat-input-scroll\.ProseMirror:not\(\[contenteditable='true'\]\) a\s*\{[\s\S]*cursor:\s*pointer;/,
+  )
+  assert.match(
+    source,
+    /:root\[data-theme='dark'\] \.user-message-editor \.chat-input-scroll\.ProseMirror a,[\s\S]*\.dark \.user-message-editor \.chat-input-scroll\.ProseMirror a\s*\{[\s\S]*color:\s*#4ea1ff;/,
+  )
 })

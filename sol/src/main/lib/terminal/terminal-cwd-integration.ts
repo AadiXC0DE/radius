@@ -2,6 +2,7 @@ import { basename } from 'node:path'
 
 const MAX_CWD_OSC_BUFFER_CHARS = 4_096
 const MAX_COMMAND_OSC_BUFFER_CHARS = 512
+const MAX_TITLE_OSC_BUFFER_CHARS = 1_024
 const CWD_INTEGRATION_READY_PRINTF = "printf '\\033]777;sol-cwd-ready\\007'"
 const OSC_ESCAPE = '\\x1b'
 const OSC_BEL = '\\x07'
@@ -10,7 +11,11 @@ const CWD_INTEGRATION_READY_PATTERN = new RegExp(`${OSC_ESCAPE}\\]777;sol-cwd-re
 const CWD_OSC_PATTERN = new RegExp(`${OSC_ESCAPE}\\]7;([^${OSC_BEL}${OSC_ESCAPE}]*)(?:${OSC_BEL}|${OSC_ESCAPE}\\\\)`, 'g')
 const COMMAND_OSC_PREFIX = '\x1b]777;sol-command:'
 const COMMAND_OSC_PATTERN = new RegExp(
-  `${OSC_ESCAPE}\\]777;sol-command:(start|end)${OSC_TERMINATOR_PATTERN.source}`,
+  `${OSC_ESCAPE}\\]777;sol-command:(start|end)(?:;([^${OSC_BEL}${OSC_ESCAPE}]*))?${OSC_TERMINATOR_PATTERN.source}`,
+  'g',
+)
+const TITLE_OSC_PATTERN = new RegExp(
+  `${OSC_ESCAPE}\\][02];([^${OSC_BEL}${OSC_ESCAPE}]*)${OSC_TERMINATOR_PATTERN.source}`,
   'g',
 )
 
@@ -23,7 +28,7 @@ export function createCwdIntegrationCommand(shellCommandPath: string): string | 
   if (shellName === 'zsh') {
     return shellCommand([
       '__sol_emit_cwd() { printf \'\\033]7;file://%s%s\\007\' "${HOST:-localhost}" "$PWD"; }',
-      '__sol_emit_command_start() { printf \'\\033]777;sol-command:start\\007\'; }',
+      '__sol_emit_command_start() { local cmd="${3:-$1}"; cmd="${cmd%%[[:space:]]*}"; cmd="${cmd##*/}"; printf \'\\033]777;sol-command:start;%s\\007\' "${cmd//[^a-zA-Z0-9_.-]/}"; }',
       '__sol_emit_command_end() { printf \'\\033]777;sol-command:end\\007\'; __sol_emit_cwd; }',
       'autoload -Uz add-zsh-hook 2>/dev/null',
       'add-zsh-hook preexec __sol_emit_command_start 2>/dev/null || {',
@@ -39,7 +44,7 @@ export function createCwdIntegrationCommand(shellCommandPath: string): string | 
   if (shellName === 'bash') {
     return shellCommand([
       '__sol_emit_cwd() { printf \'\\033]7;file://%s%s\\007\' "${HOSTNAME:-localhost}" "$PWD"; }',
-      '__sol_emit_command_start() { case "$BASH_COMMAND" in __sol_emit_command_start*|__sol_emit_command_end*|__sol_emit_cwd*|printf*sol-cwd-ready*) return;; esac; if [ "${__sol_command_running:-0}" != "1" ]; then __sol_command_running=1; printf \'\\033]777;sol-command:start\\007\'; fi; }',
+      '__sol_emit_command_start() { case "$BASH_COMMAND" in __sol_emit_command_start*|__sol_emit_command_end*|__sol_emit_cwd*|printf*sol-cwd-ready*) return;; esac; if [ "${__sol_command_running:-0}" != "1" ]; then __sol_command_running=1; local cmd="${BASH_COMMAND%%[[:space:]]*}"; cmd="${cmd##*/}"; printf \'\\033]777;sol-command:start;%s\\007\' "${cmd//[^a-zA-Z0-9_.-]/}"; fi; }',
       '__sol_emit_command_end() { __sol_command_running=0; printf \'\\033]777;sol-command:end\\007\'; __sol_emit_cwd; }',
       'case ";${PROMPT_COMMAND:-};" in *";__sol_emit_command_end;"*) ;; *) PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND;}__sol_emit_command_end";; esac',
       "trap '__sol_emit_command_start' DEBUG",
@@ -50,7 +55,7 @@ export function createCwdIntegrationCommand(shellCommandPath: string): string | 
   if (shellName === 'fish') {
     return shellCommand([
       'function __sol_emit_cwd; printf \'\\033]7;file://%s%s\\007\' (hostname) "$PWD"; end',
-      'function __sol_emit_command_start --on-event fish_preexec; printf \'\\033]777;sol-command:start\\007\'; end',
+      'function __sol_emit_command_start --on-event fish_preexec; set -l cmd (string match -r \'^\\S+\' -- "$argv[1]"); set cmd (string replace -r \'^.*/\' \'\' -- "$cmd"); printf \'\\033]777;sol-command:start;%s\\007\' (string replace -ra \'[^a-zA-Z0-9_.-]\' \'\' -- "$cmd"); end',
       'function __sol_emit_command_end --on-event fish_prompt; printf \'\\033]777;sol-command:end\\007\'; __sol_emit_cwd; end',
       '__sol_emit_command_end',
       CWD_INTEGRATION_READY_PRINTF,
@@ -104,7 +109,7 @@ export class TerminalCwdOscTracker {
 export class TerminalCommandOscTracker {
   private buffer = ''
 
-  consume(data: string, onCommandRunning: (running: boolean) => void): string {
+  consume(data: string, onCommandRunning: (running: boolean, commandName: string | null) => void): string {
     const input = `${this.buffer}${data}`
     this.buffer = ''
     COMMAND_OSC_PATTERN.lastIndex = 0
@@ -116,7 +121,8 @@ export class TerminalCommandOscTracker {
     while ((match = COMMAND_OSC_PATTERN.exec(input))) {
       visibleData += input.slice(lastMatchEnd, match.index)
       lastMatchEnd = COMMAND_OSC_PATTERN.lastIndex
-      onCommandRunning(match[1] === 'start')
+      const running = match[1] === 'start'
+      onCommandRunning(running, running ? match[2]?.trim() || null : null)
     }
 
     visibleData += input.slice(lastMatchEnd)
@@ -128,6 +134,29 @@ export class TerminalCommandOscTracker {
     }
 
     return visibleData
+  }
+}
+
+export class TerminalTitleOscTracker {
+  private buffer = ''
+
+  consume(data: string, onTitle: (title: string) => void): void {
+    const input = `${this.buffer}${data}`
+    TITLE_OSC_PATTERN.lastIndex = 0
+    let lastMatchEnd = 0
+    let match: RegExpExecArray | null
+
+    while ((match = TITLE_OSC_PATTERN.exec(input))) {
+      lastMatchEnd = TITLE_OSC_PATTERN.lastIndex
+      onTitle(match[1])
+    }
+
+    const lastStart = Math.max(input.lastIndexOf('\x1b]0;'), input.lastIndexOf('\x1b]2;'))
+    if (lastStart >= lastMatchEnd && !OSC_TERMINATOR_PATTERN.test(input.slice(lastStart))) {
+      this.buffer = input.slice(lastStart, lastStart + MAX_TITLE_OSC_BUFFER_CHARS)
+    } else {
+      this.buffer = ''
+    }
   }
 }
 

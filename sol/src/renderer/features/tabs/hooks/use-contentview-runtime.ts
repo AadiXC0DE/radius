@@ -32,6 +32,7 @@ import {
   setTerminalTabCommandRunning,
   TERMINAL_INTERRUPT_COMMAND_EVENT,
 } from '@renderer/features/terminal/terminal-tab-command-store'
+import { setTerminalTabDisplayState } from '@renderer/features/terminal/terminal-tab-display-store'
 import { pruneProjectGitDiffTabStats } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import {
   postAuthCompletedToNewtabPage,
@@ -71,6 +72,7 @@ import {
   detachTabsPreservingSplitSlots,
   tabSlotsStateEqual,
   expandTabIdsToContainingSplitSlots,
+  flattenLeaves,
   focusedLeaf as getFocusedLeaf,
   findLeaf,
   findSlotContainingTab,
@@ -88,6 +90,7 @@ import {
   type SplitDirection,
   type TabSlotsState,
 } from '@renderer/features/tabs/lib/tab-slots'
+import { syncSplitViewportRectsForLayout } from '@renderer/features/tabs/lib/split-viewport-sync'
 import {
   targetActiveTabIdForPendingIntent,
   type PendingActiveTabIntent,
@@ -230,6 +233,14 @@ const ACTIVE_SWITCH_NATIVE_HIGHLIGHT_QUIET_MS = 1500
 const PENDING_ACTIVE_TAB_INTENT_MS =
   ACTIVE_SWITCH_NATIVE_HIGHLIGHT_QUIET_MS + BACKGROUND_MANAGER_SNAPSHOT_SYNC_MS
 const SPLIT_LAYOUT_MUTATION_SYNC_QUIET_MS = 500
+const SPLIT_MOVE_VIEWPORT_DEBUG_RUN_ID = 'split-tab-move-viewport-white-r1'
+const SPLIT_MOVE_VIEWPORT_DEBUG_ENDPOINT = 'http://127.0.0.1:3334/debug'
+
+let splitMoveViewportDebugSeq = 0
+
+type SplitMoveDebugWindow = Window & {
+  browserShell?: Window['browserShell']
+}
 
 type SplitTabWithTabOptions = {
   createNewTabForSameSplitDrop?: boolean
@@ -238,6 +249,104 @@ type SplitTabWithTabOptions = {
     x: number
     y: number
   } | null
+}
+
+function elementRectForSplitMoveDebug(element: Element | null | undefined): Record<string, number> | null {
+  if (!element) return null
+  try {
+    const rect = element.getBoundingClientRect()
+    return {
+      x: Math.round(rect.left),
+      y: Math.round(rect.top),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    }
+  } catch {
+    return null
+  }
+}
+
+function summarizeSplitLayoutForMoveDebug(layout: TabSlotsState): Record<string, unknown> {
+  return {
+    activeSlotId: layout.activeSlotId,
+    focusedCellId: layout.focusedCellId,
+    slots: layout.slots.map((slot, slotIndex) => ({
+      slotId: slot.id,
+      slotIndex,
+      leaves: flattenLeaves(slot.root).map((leaf, leafIndex) => ({
+        cellId: leaf.id,
+        leafIndex,
+        tabId: leaf.tabId,
+      })),
+    })),
+  }
+}
+
+function summarizeSplitViewportCellsForMoveDebug(
+  layout: TabSlotsState,
+  resolveCell: (cellId: string) => ContentViewElement | null | undefined,
+): Record<string, unknown>[] {
+  return layout.slots.flatMap((slot, slotIndex) =>
+    flattenLeaves(slot.root).map((leaf, leafIndex) => {
+      const element = resolveCell(leaf.id)
+      return {
+        cellId: leaf.id,
+        connected: Boolean(element?.isConnected),
+        hasSyncViewportRect: typeof element?.syncViewportRect === 'function',
+        leafIndex,
+        rect: elementRectForSplitMoveDebug(element as Element | null | undefined),
+        slotId: slot.id,
+        slotIndex,
+        tabId: leaf.tabId,
+        webContentsId:
+          typeof element?.getBoundWebContentsId === 'function'
+            ? element.getBoundWebContentsId()
+            : null,
+      }
+    }),
+  )
+}
+
+function logSplitMoveViewportDebug(
+  hypothesisId: 'H1' | 'H2' | 'H3',
+  event: string,
+  data: Record<string, unknown> = {},
+): void {
+  const payload = {
+    data,
+    event,
+    href: typeof window === 'undefined' ? null : window.location.href,
+    seq: ++splitMoveViewportDebugSeq,
+    time: typeof performance === 'undefined' ? Date.now() : performance.now(),
+    wallTime: new Date().toISOString(),
+  }
+  try {
+    console.info(`[CV][${hypothesisId}] split-tab-move`, JSON.stringify(payload))
+  } catch {
+    // Debug logging must not affect split movement.
+  }
+  if (typeof window === 'undefined') return
+
+  const browserShell = (window as SplitMoveDebugWindow).browserShell
+  void browserShell?.debugLog?.({
+    runId: SPLIT_MOVE_VIEWPORT_DEBUG_RUN_ID,
+    hypothesisId,
+    location: `tabs.split.move.${event}`,
+    message: 'Split tab move viewport debug event',
+    data: payload,
+  }).catch(() => undefined)
+
+  if (typeof fetch === 'function') {
+    void fetch(SPLIT_MOVE_VIEWPORT_DEBUG_ENDPOINT, {
+      body: JSON.stringify({
+        label: `[CV][${hypothesisId}] tabs.split.move.${event}`,
+        data: payload,
+      }),
+      headers: { 'content-type': 'application/json' },
+      keepalive: true,
+      method: 'POST',
+    }).catch(() => undefined)
+  }
 }
 
 function areTabGroupsEqual(left: readonly TabGroup[], right: readonly TabGroup[]): boolean {
@@ -763,6 +872,7 @@ type BrowserWebContentsHandle = WebContentsHandle & {
   readonly topEdgeColor?: string | null
   readonly metadata?: unknown
   setMetadata?: (metadata: unknown) => boolean
+  stashForRestore?: (restoreToken: string) => boolean
   setHighlighted?: (highlighted: boolean) => boolean
   setAudioMuted?: (muted: boolean) => void
   printOpenPreview?: (options?: { saveAsPdfPath?: string; selectionOnly?: boolean }) => Promise<boolean>
@@ -800,6 +910,12 @@ type BrowserWebContentsHandle = WebContentsHandle & {
     whenReady?: () => Promise<unknown>
   }
   sendToInternalPage?: (channel: string, payload?: unknown) => void
+}
+
+function createLiveRestoreToken(wcId: number): string {
+  const uuid = globalThis.crypto?.randomUUID?.()
+  const nonce = uuid || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  return `sol-live-restore:${wcId}:${nonce}`
 }
 
 type TerminalFocusTarget = Parameters<typeof focusTerminalContentView>[0]
@@ -1045,6 +1161,7 @@ export type BrowserTabSelectionOptions = {
 const SITE_DETAILS_SETTINGS_URL = 'sol://settings/content/siteDetails?site='
 const LOG_NEWTAB_COMMANDS = import.meta.env.DEV
 const ACTIVE_GUEST_FOCUS_RETRY_DELAYS_MS = [0, 50, 150] as const
+const BLANK_TAB_ADDRESS_BAR_FOCUS_RETRY_DELAYS_MS = [0, 50, 150] as const
 
 function createInitialBrowserState(initialUrl: string): BrowserState {
   return {
@@ -2066,6 +2183,17 @@ export function useContentViewRuntime(options: {
   )
 
   React.useEffect(() => clearScheduledActiveGuestFocus, [clearScheduledActiveGuestFocus])
+
+  const scheduleBlankTabAddressBarFocus = React.useCallback((targetTabId: number) => {
+    for (const delayMs of BLANK_TAB_ADDRESS_BAR_FOCUS_RETRY_DELAYS_MS) {
+      window.setTimeout(() => {
+        if (activeTabIdRef.current !== targetTabId) return
+        window.dispatchEvent(new CustomEvent('browser-shell:focus-active-address-bar', {
+          detail: { targetTabId },
+        }))
+      }, delayMs)
+    }
+  }, [])
 
   const managerConfig = {
     allowChromeHistory,
@@ -3637,6 +3765,9 @@ export function useContentViewRuntime(options: {
         onTerminalCommandRunningChanged: ({ browserTabId, running }) => {
           setTerminalTabCommandRunning(browserTabId, running)
         },
+        onTerminalDisplayChanged: ({ browserTabId, title, cliAppId }) => {
+          setTerminalTabDisplayState(browserTabId, { title, cliAppId })
+        },
         onStartChat: dispatchNewtabStartChat,
         onAttachFiles: dispatchNewtabAttachFiles,
         onAttachProject: dispatchNewtabAttachProject,
@@ -4678,7 +4809,9 @@ export function useContentViewRuntime(options: {
       } = {},
     ) => {
       if (!webContentsReady) return null
-      const target = resolveTargetUrl(rawValue?.trim() || '', initialUrl)
+      const trimmedRawValue = rawValue?.trim() ?? ''
+      const isBlankTabCreation = trimmedRawValue.length === 0
+      const target = resolveTargetUrl(trimmedRawValue, initialUrl)
       if (!target) return null
       const loadTarget = resolveInternalPageAlias(target)
       clearAutoLastTabReplacement('tab-created')
@@ -4702,12 +4835,10 @@ export function useContentViewRuntime(options: {
         setActiveTabId(wc.id)
       }
       syncTabs({}, activate ? wc.id : undefined)
-      if (activate && !rawValue?.trim()) {
-        window.setTimeout(() => {
-          window.dispatchEvent(new CustomEvent('browser-shell:focus-active-address-bar'))
-        }, 0)
+      if (activate && isBlankTabCreation) {
+        scheduleBlankTabAddressBarFocus(wc.id)
       }
-      if (activate) {
+      if (activate && !isBlankTabCreation) {
         scheduleActiveContentViewFocus({
           reason: 'active-tab-create',
           targetTabId: wc.id,
@@ -4716,7 +4847,17 @@ export function useContentViewRuntime(options: {
       }
       return wc.id
     },
-    [clearAutoLastTabReplacement, initialUrl, logTabSelectionDebug, manager, markPendingActiveTabIntent, scheduleActiveContentViewFocus, syncTabs, webContentsReady],
+    [
+      clearAutoLastTabReplacement,
+      initialUrl,
+      logTabSelectionDebug,
+      manager,
+      markPendingActiveTabIntent,
+      scheduleActiveContentViewFocus,
+      scheduleBlankTabAddressBarFocus,
+      syncTabs,
+      webContentsReady,
+    ],
   )
 
   const createInactiveTabForSplit = React.useCallback(
@@ -4895,6 +5036,7 @@ export function useContentViewRuntime(options: {
       return {
         url: toUserFacingInternalPageUrl(wc.url) || 'about:blank',
         tabIndex,
+        restoreToken: createLiveRestoreToken(wc.id),
         active: activeTabId === wc.id,
         pinned: pinnedTabIdSetRef.current.has(wc.id) || typed.pinned === true,
         muted: typed.muted === true || observed?.muted === true,
@@ -4912,6 +5054,23 @@ export function useContentViewRuntime(options: {
       }
     },
     [activeTabId, manager, tabGroups],
+  )
+
+  const stashRecentlyClosedTabForRestore = React.useCallback(
+    (
+      wc: WebContentsHandle,
+      request: BrowserShellRecentlyClosedTabRecordRequest | null | undefined,
+    ): void => {
+      if (offTheRecord || !request?.restoreToken) return
+      const stashForRestore = (wc as BrowserWebContentsHandle).stashForRestore
+      if (typeof stashForRestore !== 'function') return
+      try {
+        stashForRestore.call(wc, request.restoreToken)
+      } catch (error) {
+        console.warn('[browser-shell] failed to stash recently closed tab for restore', error)
+      }
+    },
+    [offTheRecord],
   )
 
   const recordRecentlyClosedTabRequest = React.useCallback(
@@ -5245,6 +5404,7 @@ export function useContentViewRuntime(options: {
             : recentlyClosedTabRequestForHandle(onlyTab, 0)
           ownsLastTabReplacement = true
           lastTabReplacementOwnerRef.current = tabId
+          stashRecentlyClosedTabForRestore(onlyTab, recentlyClosedRequest)
           const closed = await requestNativeClose(onlyTab)
           if (!closed) return false
           void recordRecentlyClosedTabRequest(recentlyClosedRequest)
@@ -5393,6 +5553,7 @@ export function useContentViewRuntime(options: {
         if (closingActiveTab && nextActiveTabId !== null) {
           markPendingActiveTabIntent(nextActiveTabId)
         }
+        stashRecentlyClosedTabForRestore(wc, recentlyClosedRequest)
         const closed = await requestNativeClose(wc)
         if (!closed) {
           clearPreseededEmptyGroupOrder()
@@ -5470,6 +5631,7 @@ export function useContentViewRuntime(options: {
       manager,
       recentlyClosedTabRequestForHandle,
       recordRecentlyClosedTabRequest,
+      stashRecentlyClosedTabForRestore,
       setTabSlots,
       syncTabs,
       tabGroups,
@@ -5873,6 +6035,86 @@ export function useContentViewRuntime(options: {
     [manager, markSplitLayoutMutationQuietWindow, setTabSlots, syncTabs],
   )
 
+  const moveSplitTab = React.useCallback(
+    async (
+      tabId: number,
+      direction: BrowserShellElectronWebContentsSplitTabMoveDirection,
+    ) => {
+      const targetHandle = manager.list().find((handle) => handle.id === tabId) ?? null
+      if (!targetHandle) return
+
+      const sourceSlot = findSlotContainingTab(tabSlotsRef.current, tabId)
+      if (!sourceSlot || visibleTabIds(sourceSlot.root).length <= 1) return
+
+      logSplitMoveViewportDebug('H1', 'request', {
+        activeTabId: activeTabIdRef.current,
+        cells: summarizeSplitViewportCellsForMoveDebug(
+          tabSlotsRef.current,
+          activeContentViewRegistry.getCell,
+        ),
+        direction,
+        layout: summarizeSplitLayoutForMoveDebug(tabSlotsRef.current),
+        sourceSlotId: sourceSlot.id,
+        tabId,
+      })
+      markSplitLayoutMutationQuietWindow()
+      const result = manager.moveSplitTab(targetHandle, { direction })
+      logSplitMoveViewportDebug('H1', 'native-result', {
+        direction,
+        moved: result.moved,
+        resultActiveSlotId: result.layout?.activeSlotId ?? null,
+        resultFocusedCellId: result.layout?.focusedCellId ?? null,
+        resultRevision: result.snapshot.layoutRevision,
+        tabId,
+      })
+      if (!result.moved) return
+
+      const nextLayout = cloneTabSlotsState(result.layout as TabSlotsState)
+      acceptedNativeLayoutRevisionRef.current = Math.max(
+        acceptedNativeLayoutRevisionRef.current,
+        result.snapshot.layoutRevision,
+      )
+      activeTabIdRef.current = tabId
+      tabSlotsRef.current = nextLayout
+      flushSync(() => {
+        setTabSlots(nextLayout)
+        setActiveTabId(tabId)
+      })
+      const immediateViewportSync = syncSplitViewportRectsForLayout(
+        nextLayout,
+        activeContentViewRegistry.getCell,
+      )
+      logSplitMoveViewportDebug('H1', 'viewport-sync-immediate', {
+        cells: summarizeSplitViewportCellsForMoveDebug(
+          nextLayout,
+          activeContentViewRegistry.getCell,
+        ),
+        layout: summarizeSplitLayoutForMoveDebug(nextLayout),
+        sync: immediateViewportSync,
+        tabId,
+      })
+      if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => {
+          const rafViewportSync = syncSplitViewportRectsForLayout(
+            tabSlotsRef.current,
+            activeContentViewRegistry.getCell,
+          )
+          logSplitMoveViewportDebug('H1', 'viewport-sync-raf', {
+            cells: summarizeSplitViewportCellsForMoveDebug(
+              tabSlotsRef.current,
+              activeContentViewRegistry.getCell,
+            ),
+            layout: summarizeSplitLayoutForMoveDebug(tabSlotsRef.current),
+            sync: rafViewportSync,
+            tabId,
+          })
+        })
+      }
+      syncTabs({}, tabId)
+    },
+    [activeContentViewRegistry, manager, markSplitLayoutMutationQuietWindow, setTabSlots, syncTabs],
+  )
+
   const focusSplitCell = React.useCallback(
     async (cellId: string) => {
       const focusStartedAtMs = window.performance.now()
@@ -5887,6 +6129,18 @@ export function useContentViewRuntime(options: {
       const targetSlot = findSlotContainingCell(currentLayout, cellId)
       if (!targetSlot) {
         recordBenchmarkDuration('focusSplitCell.staleCell', focusStartedAtMs, {
+          cellId,
+          tabCount: handles.length,
+        })
+        return
+      }
+      const currentTargetLeaf = findLeaf(targetSlot.root, cellId)
+      if (
+        currentLayout.focusedCellId === cellId &&
+        activeTabIdRef.current === currentTargetLeaf?.tabId
+      ) {
+        recordBenchmarkDuration('focusSplitCell.alreadyFocused', focusStartedAtMs, {
+          activeTabId: activeTabIdRef.current,
           cellId,
           tabCount: handles.length,
         })
@@ -6743,8 +6997,9 @@ export function useContentViewRuntime(options: {
           groupId: group.id,
         })),
       }
-    for (const handle of handlesToClose) {
+    for (const [handleIndex, handle] of handlesToClose.entries()) {
       try {
+        stashRecentlyClosedTabForRestore(handle, recentlyClosedGroupRequest?.tabs[handleIndex])
         const closed = await manager.requestClose(handle)
         if (!closed) return
       } catch (error) {
@@ -6793,6 +7048,7 @@ export function useContentViewRuntime(options: {
     offTheRecord,
     pinnedTabIds,
     recentlyClosedTabRequestForHandle,
+    stashRecentlyClosedTabForRestore,
     setTabSlots,
     syncTabs,
     tabGroups,
@@ -7324,6 +7580,7 @@ export function useContentViewRuntime(options: {
     splitTabWithNewTab,
     splitTabWithUrl,
     separateTabFromSplit,
+    moveSplitTab,
     focusSplitCell,
     closeSplitCell,
     setSplitSizes,
@@ -7410,6 +7667,7 @@ export function useContentViewRuntime(options: {
     loadAddress,
     replaceAddressInPlace,
     moveTabToSidebarSlot,
+    moveSplitTab,
     openAdvancedSettings,
     openPrintPreview,
     primeTabTearOutPreview,

@@ -28,6 +28,9 @@ allowBuilds:
   tesseract.js: set this to true or false
   unrs-resolver: set this to true or false
 
+minimumReleaseAgeExclude:
+  - '@sandbox-technologies/electron@43.0.3'
+
 onlyBuiltDependencies:
   - "@sandbox-technologies/electron"
   - "@clerk/shared"

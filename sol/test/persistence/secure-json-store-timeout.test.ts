@@ -38,8 +38,26 @@ function createTestRuntime(userDataPath: string, options: {
   decryptStringAsync?: (buffer: Buffer) => Promise<{ result: string }>
   encryptStringAsync?: (plaintext: string) => Promise<Buffer>
   isAsyncEncryptionAvailable?: () => boolean | Promise<boolean>
+  decryptString?: (buffer: Buffer) => string
+  encryptString?: (plaintext: string) => Buffer
+  isEncryptionAvailable?: () => boolean
   isPackaged?: boolean
 } = {}): SecureJsonStoreRuntime {
+  const testSafeStorage: SecureJsonStoreRuntime['safeStorage'] = {
+    decryptStringAsync: options.decryptStringAsync ?? (async () => ({ result: '' })),
+    encryptStringAsync: options.encryptStringAsync ?? (async (plaintext) => Buffer.from(plaintext)),
+    isAsyncEncryptionAvailable: options.isAsyncEncryptionAvailable ?? (() => true),
+  }
+  if (
+    options.decryptString
+    || options.encryptString
+    || options.isEncryptionAvailable
+  ) {
+    testSafeStorage.decryptString = options.decryptString ?? ((buffer) => buffer.toString('utf8'))
+    testSafeStorage.encryptString = options.encryptString ?? ((plaintext) => Buffer.from(plaintext))
+    testSafeStorage.isEncryptionAvailable = options.isEncryptionAvailable ?? (() => true)
+  }
+
   return {
     app: {
       getPath: () => userDataPath,
@@ -47,11 +65,7 @@ function createTestRuntime(userDataPath: string, options: {
       isReady: () => true,
       whenReady: async () => undefined,
     },
-    safeStorage: {
-      decryptStringAsync: options.decryptStringAsync ?? (async () => ({ result: '' })),
-      encryptStringAsync: options.encryptStringAsync ?? (async (plaintext) => Buffer.from(plaintext)),
-      isAsyncEncryptionAvailable: options.isAsyncEncryptionAvailable ?? (() => true),
-    },
+    safeStorage: testSafeStorage,
   }
 }
 
@@ -238,6 +252,11 @@ test('secure JSON store save rejects and writes nothing when encryption is unava
   const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-unavailable-'))
   const value: TestAuthStoreSchema = { pkce: null, session: null }
   const storePath = join(userDataPath, 'workos-auth-session.json')
+  const warnings: unknown[][] = []
+  const originalWarn = console.warn
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args)
+  }
 
   try {
     const runtime = createTestRuntime(userDataPath, {
@@ -256,6 +275,76 @@ test('secure JSON store save rejects and writes nothing when encryption is unava
       /Secure JSON store encryption unavailable for workos-auth-session\.json; refusing to write plaintext/,
     )
     await assert.rejects(fs.access(storePath), /ENOENT/)
+    assert.equal(warnings.length, 1)
+    assert.equal(warnings[0][0], '[browser-shell:secure-json-store] encryption unavailable')
+    assert.deepEqual(warnings[0][1], {
+      fileName: 'workos-auth-session.json',
+      operation: 'encrypt',
+      platform: process.platform,
+      isPackaged: false,
+      appReady: true,
+      asyncApiAvailable: true,
+      asyncAvailable: false,
+      asyncAvailabilityError: undefined,
+      syncApiAvailable: false,
+      syncAvailable: false,
+      syncAvailabilityError: undefined,
+    })
+  } finally {
+    console.warn = originalWarn
+    await fs.rm(userDataPath, { recursive: true, force: true })
+  }
+})
+
+test('secure JSON store falls back to sync safeStorage when async encryption is unavailable', async () => {
+  const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-sync-fallback-'))
+  const value: TestAuthStoreSchema = { pkce: null, session: null }
+  const storePath = join(userDataPath, 'workos-auth-session.json')
+  let asyncEncryptCalls = 0
+  let syncEncryptCalls = 0
+  let syncDecryptCalls = 0
+
+  try {
+    const runtime = createTestRuntime(userDataPath, {
+      isAsyncEncryptionAvailable: () => false,
+      encryptStringAsync: async (plaintext) => {
+        asyncEncryptCalls += 1
+        return Buffer.from(plaintext)
+      },
+      isEncryptionAvailable: () => true,
+      encryptString: (plaintext) => {
+        syncEncryptCalls += 1
+        return Buffer.from(`encrypted:${Buffer.from(plaintext, 'utf8').toString('base64')}`)
+      },
+      decryptString: (buffer) => {
+        syncDecryptCalls += 1
+        return Buffer.from(buffer.toString('utf8').replace(/^encrypted:/, ''), 'base64').toString('utf8')
+      },
+    })
+    const store = new SecureJsonStore<TestAuthStoreSchema>(
+      {
+        fileName: 'workos-auth-session.json',
+        validate: isTestAuthStoreSchema,
+      },
+      runtime,
+    )
+
+    await store.save(value)
+    const written = await fs.readFile(storePath)
+    assert.equal(written.toString('utf8'), 'encrypted:eyJwa2NlIjpudWxsLCJzZXNzaW9uIjpudWxsfQ==')
+    assert.equal(asyncEncryptCalls, 0)
+    assert.equal(syncEncryptCalls, 1)
+
+    const reloadedStore = new SecureJsonStore<TestAuthStoreSchema>(
+      {
+        fileName: 'workos-auth-session.json',
+        validate: isTestAuthStoreSchema,
+      },
+      runtime,
+    )
+
+    assert.deepEqual(await reloadedStore.load(), value)
+    assert.equal(syncDecryptCalls, 1)
   } finally {
     await fs.rm(userDataPath, { recursive: true, force: true })
   }

@@ -81,7 +81,7 @@ export function createCursorRuntimeExtension(
       const status = await dependencies.getAuthStatus()
       return {
         ...status,
-        canClear: status.connected && status.credentialSource === 'secure-store',
+        canClear: status.connected && status.credentialSource === 'auth-file',
       }
     },
     submit: async (input) => {

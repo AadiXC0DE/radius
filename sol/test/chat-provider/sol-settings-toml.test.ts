@@ -34,6 +34,14 @@ test('accepts key aliases and unquoted values', () => {
     ].join('\n')),
     { model: 'claude-code/opus-4-8', intelligenceLevel: 'high' },
   )
+  assert.deepEqual(
+    parseSolDeclaredChatDefaults('[chat]\neffort = "medium"'),
+    { intelligenceLevel: 'medium' },
+  )
+  assert.deepEqual(
+    parseSolDeclaredChatDefaults('[chat]\ndefault_effort = low'),
+    { intelligenceLevel: 'low' },
+  )
 })
 
 test('ignores unknown sections and keys instead of failing', () => {
@@ -74,6 +82,18 @@ test('upsertChatSectionKey replaces an existing declaration in place (incl. alia
   assert.equal(
     upsertChatSectionKey(source, 'model', 'claude-code/opus-4-8'),
     ['# header', '[chat]', 'default_model = "claude-code/opus-4-8"', 'speed = "fast"'].join('\n'),
+  )
+})
+
+test('effort writes use the effort key and migrate a legacy intelligence line in place', () => {
+  assert.equal(
+    upsertChatSectionKey('', 'intelligenceLevel', 'high'),
+    '[chat]\neffort = "high"\n',
+  )
+  const source = ['[chat]', 'default_model = "claude-code/fable-5"', 'intelligence = "xhigh"'].join('\n')
+  assert.equal(
+    upsertChatSectionKey(source, 'intelligenceLevel', 'medium'),
+    ['[chat]', 'default_model = "claude-code/fable-5"', 'effort = "medium"'].join('\n'),
   )
 })
 
@@ -164,11 +184,18 @@ test('writeSolDeclaredChatDefaults round-trips through the reader', () => {
     writeSolDeclaredChatDefaults({ model: 'claude-code/opus-4-8' })
     assert.deepEqual(readSolDeclaredChatDefaults(), { model: 'claude-code/opus-4-8' })
 
-    // A second write updates in place rather than appending a duplicate.
+    // A second write updates in place rather than appending a duplicate;
+    // omitted fields (model) keep their existing declarations.
     writeSolDeclaredChatDefaults({ model: 'claude-code/sonnet-5' })
-    assert.deepEqual(readSolDeclaredChatDefaults(), { model: 'claude-code/sonnet-5' })
+    writeSolDeclaredChatDefaults({ intelligenceLevel: 'high' })
+    writeSolDeclaredChatDefaults({ intelligenceLevel: 'medium' })
+    assert.deepEqual(readSolDeclaredChatDefaults(), {
+      model: 'claude-code/sonnet-5',
+      intelligenceLevel: 'medium',
+    })
     const contents = readFileSync(join(home, 'settings.toml'), 'utf8')
     assert.equal(contents.match(/default_model/g)?.length, 1)
+    assert.equal(contents.match(/effort =/g)?.length, 1)
   } finally {
     if (previousHome === undefined) delete process.env.SOL_HOME
     else process.env.SOL_HOME = previousHome

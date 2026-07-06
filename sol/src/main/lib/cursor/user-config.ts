@@ -1,4 +1,7 @@
 import type { SDKModel } from '@cursor/sdk'
+import { promises as fs } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import type {
   BrowserShellAgentCredentialSource,
   BrowserShellAgentCredentialType,
@@ -17,8 +20,6 @@ import {
   CURSOR_AGENT_COMPOSER_CONTROLS,
   CURSOR_AGENT_FALLBACK_MODELS,
 } from '@shared/cursor/cursor-agent-model-catalog'
-import { SecureJsonStore } from '@main/lib/storage/secure-json-store.ts'
-import { SecureJsonStoreTimeoutError } from '@main/lib/storage/secure-json-store-timeout.ts'
 
 export interface CursorUserConfigStatus {
   connected: boolean
@@ -38,18 +39,61 @@ type CursorAuthRecord = {
   apiKey: string
 }
 
-const cursorAuthStore = new SecureJsonStore<CursorAuthRecord>({
-  fileName: 'cursor-agent-auth.json',
-  validate(value): value is CursorAuthRecord {
-    return Boolean(
-      value &&
-      typeof value === 'object' &&
-      !Array.isArray(value) &&
-      typeof (value as CursorAuthRecord).apiKey === 'string' &&
-      (value as CursorAuthRecord).apiKey.trim().length > 0,
-    )
-  },
-})
+function isCursorAuthRecord(value: unknown): value is CursorAuthRecord {
+  return Boolean(
+    value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    typeof (value as CursorAuthRecord).apiKey === 'string' &&
+    (value as CursorAuthRecord).apiKey.trim().length > 0,
+  )
+}
+
+function cursorAuthFilePath(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env.SOL_CURSOR_AGENT_AUTH_FILE?.trim()
+  if (explicit) return explicit
+  const userDataPath = env.SOL_USER_DATA_PATH?.trim()
+    || env.BROWSER_SHELL_USER_DATA_DIR?.trim()
+    || join(homedir(), '.sol')
+  return join(userDataPath, 'cursor-agent-auth.json')
+}
+
+async function readCursorAuthRecord(env: NodeJS.ProcessEnv = process.env): Promise<CursorAuthRecord | null> {
+  const filePath = cursorAuthFilePath(env)
+  let raw: string
+  try {
+    raw = await fs.readFile(filePath, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null
+    throw error
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return isCursorAuthRecord(parsed) ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+async function writeCursorAuthRecord(record: CursorAuthRecord, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const filePath = cursorAuthFilePath(env)
+  await fs.mkdir(dirname(filePath), { recursive: true })
+  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  await fs.writeFile(tempPath, `${JSON.stringify(record, null, 2)}\n`, {
+    mode: 0o600,
+  })
+  await fs.rename(tempPath, filePath)
+  await fs.chmod(filePath, 0o600).catch(() => {})
+}
+
+async function clearCursorAuthRecord(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  try {
+    await fs.unlink(cursorAuthFilePath(env))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
+  }
+}
 
 function nonEmptyEnv(name: string, env: NodeJS.ProcessEnv): string | null {
   const value = env[name]?.trim()
@@ -58,7 +102,7 @@ function nonEmptyEnv(name: string, env: NodeJS.ProcessEnv): string | null {
 
 function cursorAuthDescription(source: BrowserShellAgentCredentialSource): string {
   if (source === 'environment') return 'Cursor Agent will read CURSOR_API_KEY from the environment.'
-  if (source === 'secure-store') return 'Cursor Agent will use the API key saved in Sol settings.'
+  if (source === 'auth-file') return 'Cursor Agent will use the API key saved in its local auth file.'
   return 'Save a Cursor API key to use the Cursor Agent harness.'
 }
 
@@ -72,24 +116,12 @@ export async function resolveCursorApiKey(
       credentialSource: 'environment',
     }
   }
-  if (env.SOL_CURSOR_AGENT_REQUIRE_SCOPED_API_KEY === '1') {
-    return null
-  }
-  let stored: CursorAuthRecord | null
-  try {
-    stored = await cursorAuthStore.load()
-  } catch (error) {
-    // Keychain too slow to decrypt the stored key right now — resolve as
-    // "no key" for this call; the store retains the file and the next load
-    // retries the decrypt.
-    if (error instanceof SecureJsonStoreTimeoutError) return null
-    throw error
-  }
+  const stored = await readCursorAuthRecord(env)
   const apiKey = stored?.apiKey.trim()
   return apiKey
     ? {
       apiKey,
-      credentialSource: 'secure-store',
+      credentialSource: 'auth-file',
     }
     : null
 }
@@ -102,11 +134,11 @@ export async function saveUserCursorApiKey(apiKey: string): Promise<void> {
 
   const { Cursor } = await import('@cursor/sdk')
   await Cursor.me({ apiKey: trimmedApiKey })
-  await cursorAuthStore.save({ apiKey: trimmedApiKey })
+  await writeCursorAuthRecord({ apiKey: trimmedApiKey })
 }
 
 export async function clearUserCursorApiKey(): Promise<void> {
-  await cursorAuthStore.clear()
+  await clearCursorAuthRecord()
 }
 
 export async function getUserCursorConfigStatus(

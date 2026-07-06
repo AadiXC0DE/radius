@@ -100,6 +100,13 @@ test('native omnibar input font matches collapsed address bar text size', () => 
   assert.doesNotMatch(nativeOmnibarOverlay, /kOmnibarInputFontSize = 15\.0;/)
 })
 
+test('native omnibar reasserts text field focus after show', () => {
+  const nativeOmnibarOverlay = readNativeOverlaySource()
+
+  assert.match(nativeOmnibarOverlay, /- \(void\)focusTextFieldAfterShow \{[\s\S]*\[self\.panel makeKeyAndOrderFront:nil\];[\s\S]*\[self\.panel makeFirstResponder:self\.textField\];[\s\S]*\[self selectInitialEditorText\];[\s\S]*\[self placeCaretAtInitialSelection\];/)
+  assert.match(nativeOmnibarOverlay, /\[self focusTextFieldAfterShow\];\s*dispatch_async\(dispatch_get_main_queue\(\), \^\{\s*BSOmnibarOverlay\* strongSelf = weakSelf;[\s\S]*\[strongSelf focusTextFieldAfterShow\];\s*\}\);/)
+})
+
 test('native omnibar recommendations use the same regular 13pt typography', () => {
   const nativeOmnibarOverlay = readNativeOverlaySource()
 

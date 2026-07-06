@@ -54,7 +54,7 @@ test('tab runtime creates real native contentview tabs and activates them throug
   const managerSource = readBrowserShellSource('src/renderer/features/tabs/runtime/tab-manager.ts')
 
   assert.match(source, /const wc = manager\.open\(\s*(?:target|loadTarget)(?:,\s*\{)?/)
-  assert.match(managerSource, /getWebContentsNamespace\(\)\.createTab\(\{/)
+  assert.match(managerSource, /getWebContentsNamespace\(\)\.createTab\(createOptions\)/)
   assert.match(source, /syncTabs\(\)/)
 })
 
@@ -66,6 +66,7 @@ test('browser-shell routes password save prompts through the native Sol overlay'
   const preloadSource = readBrowserShellSource('src/preload/lib/browser-shell.ts')
   const nativeBridgeSource = readBrowserShellSource('src/main/features/passwords/native-password-save-prompt-bridge.ts')
   const nativeAddonSource = readBrowserShellSource('native/macos-password-save-prompt/src/password_save_prompt_bridge.mm')
+  const stylesSource = readBrowserShellSource('src/renderer/shared/styles/browser-shell.css')
 
   assert.match(managerSource, /BROWSER_PASSWORD_SAVE_REQUEST_EVENT/)
   assert.match(managerSource, /passwords\?\.setSavePromptEnabled\?\.\(false\)/)
@@ -85,6 +86,18 @@ test('browser-shell routes password save prompts through the native Sol overlay'
   assert.match(nativeBridgeSource, /macos-password-save-prompt/)
   assert.match(nativeAddonSource, /showPasswordSavePrompt/)
   assert.match(nativeAddonSource, /NSWindowStyleMaskNonactivatingPanel/)
+  assert.match(nativeAddonSource, /const CGFloat cardWidth = 455\.0;/)
+  assert.match(nativeAddonSource, /const CGFloat cardHeight = 206\.0;/)
+  assert.match(nativeAddonSource, /NSMakeRect\(65, buttonY, 166, 34\)/)
+  assert.match(nativeAddonSource, /SettingsAssetImage\(@"settings\/buttons\/return-arrow\.svg"\)/)
+  assert.match(nativeAddonSource, /button\.imagePosition = NSImageRight;/)
+  assert.match(nativeAddonSource, /NSString\* primaryTitle = isUpdate \? @"Update" : @"Save";/)
+  assert.match(nativeAddonSource, /saveButton\.keyEquivalent = @"\\r";/)
+  assert.match(overlaySource, /password-save-prompt__button--wide/)
+  assert.match(overlaySource, /function ReturnArrowIcon/)
+  assert.match(stylesSource, /width: min\(455px, calc\(100vw - 48px\)\)/)
+  assert.match(stylesSource, /\.password-save-prompt__button--wide\s*\{\s*min-width: 166px;\s*padding-inline: 22px;/)
+  assert.match(stylesSource, /\.password-save-prompt__return-icon\s*\{/)
 })
 
 test('handle-backed webContents attach autofill before password manager', {

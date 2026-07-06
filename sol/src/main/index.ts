@@ -13,7 +13,7 @@ import { createServer, type Server } from 'node:http'
 import { appendFileSync } from 'node:fs'
 // #endregion DEBUG
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type NativeImage, type Rectangle, type SaveDialogOptions } from 'electron'
@@ -3061,6 +3061,19 @@ function registerSettingsHandlers(): void {
     return getSettingsPreferencesPayload()
   })
 
+  // Synchronous twin of get-preferences for renderer boot: a fresh
+  // webContents reads this before its first paint so composer identity
+  // (default model/effort/permissions) never flashes the hardcoded
+  // fallback while the async payload is in flight. returnValue must be
+  // set on every path or the sending renderer blocks forever.
+  ipcMain.on('browser-shell:settings:get-preferences-sync', (event) => {
+    try {
+      event.returnValue = getSettingsPreferencesPayload()
+    } catch {
+      event.returnValue = null
+    }
+  })
+
   ipcMain.handle('browser-shell:settings:update-preferences', async (_event, updates) => {
     const result = await applySettingsPreferenceUpdates(updates)
     const payload = getSettingsPreferencesPayload()
@@ -3152,8 +3165,9 @@ const browserShellDebugLogEvents: Array<{
 }> = []
 
 // #region DEBUG
-const BROWSER_SHELL_DEBUG_LOG_DIR = '/Users/dev/inspector-monorepo/.claude'
-const BROWSER_SHELL_DEBUG_LOG_PATH = '/Users/dev/inspector-monorepo/.claude/debug.log'
+const BROWSER_SHELL_DEBUG_LOG_PATH =
+  process.env.SOL_DEBUG_LOG_PATH?.trim() || join(process.cwd(), '.cursor', 'debug.log')
+const BROWSER_SHELL_DEBUG_LOG_DIR = dirname(BROWSER_SHELL_DEBUG_LOG_PATH)
 
 function appendBrowserShellDebugLogToFile(
   timestamp: string,

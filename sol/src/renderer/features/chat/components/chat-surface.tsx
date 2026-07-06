@@ -80,6 +80,7 @@ import { mergeAttachmentItems } from '@renderer/features/chat/input/merge-attach
 import { useDocumentPasteWithin } from '@renderer/shared/hooks/use-document-paste-within'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { useTabs } from '@renderer/features/tabs/context/tabs-context'
+import { setProjectGitDiffTabStatsFromFiles } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import {
   DEFAULT_CHAT_CHROME_TITLE,
   getBrowserTabChromeTitle,
@@ -1000,6 +1001,9 @@ function ShellChatSurfaceControllerHost({
           turnId,
           targetProjectPath: reviewDiffTarget.projectPath,
         })
+        if (tabId !== null) {
+          setProjectGitDiffTabStatsFromFiles(tabId, context.files)
+        }
       })
       .catch((error) => {
         warnChatReviewDiff('review:open-split-error', {
