@@ -135,4 +135,19 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   assert.match(pageSource, /type: 'queue-clear', chatId: resolvedChatId/)
   assert.match(pageSource, /if \(hostOwnsQueue\) return/)
   assert.match(pageSource, /if \(!hostOwnsQueue \|\| queuedMessages\.length === 0\) return/)
+
+  // An explicit per-message model pick survives leaving the queue: the queue
+  // command carries `runtime` only for explicit picks, the bridge stamps it
+  // onto the entry and the projection exposes it, and the page restores it on
+  // edit and re-stamps it on steer.
+  assert.match(contractsSource, /runtime\?: BrowserShellRuntimeSelection\s*\n\}\s*\n\s*export interface ChatPageComposerSnapshot/)
+  assert.match(bridgeSource, /\.\.\.\(command\.runtime \? \{ runtime: session\.context\.runtime \} : \{\}\)/)
+  assert.match(bridgeSource, /\.\.\.\(entry\.prepared\.runtime \? \{ runtime: entry\.prepared\.runtime \} : \{\}\)/)
+  assert.match(pageSource, /\.\.\.\(queued\.modelSelection\s*\n\s*\? \{ runtime: runtimeCommandSnapshot\(runtimeForModelSelection\(queued\.modelSelection\)\) \}/)
+  assert.match(pageSource, /if \(queued\.runtime\) \{[\s\S]*?handleModelChange\(queued\.runtime\.model/)
+  assert.match(pageSource, /\.\.\.\(queued\.runtime \? \{ runtime: runtimeCommandSnapshot\(queued\.runtime\) \} : \{\}\)/)
+
+  // Migration re-fires must not double-post: the stable local id is the
+  // dedupe clientMessageId.
+  assert.match(pageSource, /postQueueCommand\(queued, \{ clientMessageId: queued\.id \}\)/)
 })

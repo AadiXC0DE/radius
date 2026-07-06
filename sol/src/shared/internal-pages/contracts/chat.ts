@@ -134,14 +134,17 @@ export interface ChatPageSeedSnapshot {
 /**
  * A host-queued composer message, projected for chip rendering and
  * edit-restore. `text` is the chip display text; `inputText`/`html` restore
- * the composer on edit. Attachments and model selections stay host-side (the
- * queued send delivers them); an edit restores text only.
+ * the composer on edit. Attachments stay host-side (the queued send delivers
+ * them). `runtime` is present only when the message was queued with an
+ * explicit per-message model pick — edit restores it to the model picker and
+ * steer re-stamps it, so the pick survives leaving the queue.
  */
 export interface ChatPageQueuedMessageSnapshot {
   id: string
   text: string
   inputText: string
   html: string
+  runtime?: BrowserShellRuntimeSelection
 }
 
 export interface ChatPageComposerSnapshot {

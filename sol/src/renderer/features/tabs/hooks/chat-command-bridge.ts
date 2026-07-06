@@ -796,6 +796,8 @@ export function installChatCommandBridge(
                         text: entry.text,
                         inputText: entry.inputText,
                         html: entry.html,
+                        // Present only for an explicit per-message model pick.
+                        ...(entry.prepared.runtime ? { runtime: entry.prepared.runtime } : {}),
                       })),
                   }
                 : {}),
@@ -1813,6 +1815,11 @@ export function installChatCommandBridge(
       prepared: {
         text: trimmed,
         displayText: inputText || 'Attachment',
+        // The page sends `runtime` only for an explicit per-message model
+        // pick; session.context.runtime already resolved that patch. Stamping
+        // it here lets the snapshot projection distinguish "picked a model
+        // for this message" (edit restores it, steer re-stamps it).
+        ...(command.runtime ? { runtime: session.context.runtime } : {}),
         metadata: {
           ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
           ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),

@@ -1606,19 +1606,26 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   // Ship a queued message to the host-owned queue. Combines attachment notes
   // into the send text the same way submitContent does, and echoes the raw
   // inputText so the snapshot chip can edit-restore.
-  const postQueueCommand = React.useCallback((queued: Omit<QueuedComposerMessage, 'id' | 'text'>): boolean => {
+  const postQueueCommand = React.useCallback((
+    queued: Omit<QueuedComposerMessage, 'id' | 'text'>,
+    options: { clientMessageId?: string } = {},
+  ): boolean => {
     if (!resolvedChatId) return false
     const imageAttachmentMetadata = stripTransientAttachmentData(queued.imageAttachments)
     const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
     const combinedMessage = [queued.inputText, attachmentNote].filter(Boolean).join('\n\n')
     if (!combinedMessage) return false
     const tabAttachments = buildTabAttachments(queued.mentionContexts)
-    const sendRuntime = runtimeForModelSelection(queued.modelSelection)
     postChatCommand({
       type: 'queue',
       chatId: resolvedChatId,
-      clientMessageId: createClientMessageId(),
-      runtime: runtimeCommandSnapshot(sendRuntime),
+      clientMessageId: options.clientMessageId ?? createClientMessageId(),
+      // Only stamp a runtime for an explicit per-message model pick. The host
+      // snapshots its session runtime at enqueue anyway; presence here is the
+      // marker that lets edit restore the pick and steer re-stamp it.
+      ...(queued.modelSelection
+        ? { runtime: runtimeCommandSnapshot(runtimeForModelSelection(queued.modelSelection)) }
+        : {}),
       text: combinedMessage,
       inputText: queued.inputText,
       ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
@@ -1684,8 +1691,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   // render as host chips and drain centrally.
   React.useEffect(() => {
     if (!hostOwnsQueue || queuedMessages.length === 0) return
+    // The stable local id doubles as the dedupe clientMessageId: if this
+    // effect re-fires before the state update lands (StrictMode double
+    // effects, dep churn), the bridge drops the duplicate post.
     const migrated = new Set(
-      queuedMessages.filter((queued) => postQueueCommand(queued)).map((queued) => queued.id),
+      queuedMessages
+        .filter((queued) => postQueueCommand(queued, { clientMessageId: queued.id }))
+        .map((queued) => queued.id),
     )
     if (migrated.size === 0) return
     setQueuedMessages((current) => current.filter((queued) => !migrated.has(queued.id)))
@@ -2157,6 +2169,17 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           if (!queued || !resolvedChatId) return
           postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
           updateDraft(queued.inputText)
+          if (queued.runtime) {
+            // The message was queued with an explicit model pick — restore it
+            // to the picker so the edited resend keeps the chosen model.
+            handleModelChange(queued.runtime.model, {
+              model: queued.runtime.model,
+              provider: queued.runtime.provider,
+              ...(queued.runtime.credentialSource
+                ? { credentialSource: queued.runtime.credentialSource }
+                : {}),
+            })
+          }
           window.requestAnimationFrame(() => {
             const editor = editorRef.current as BrowserShellRichEditorHandle | null
             editor?.commands?.setContent?.(queued.html || queued.inputText, { emitUpdate: true })
@@ -2172,13 +2195,28 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
           }
           postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
           if (!isStreaming) {
-            void submitContent({ text: queued.inputText, html: queued.html }).catch(() => {})
+            void submitContent({
+              text: queued.inputText,
+              html: queued.html,
+              ...(queued.runtime
+                ? {
+                    modelSelection: {
+                      model: queued.runtime.model,
+                      provider: queued.runtime.provider,
+                      ...(queued.runtime.credentialSource
+                        ? { credentialSource: queued.runtime.credentialSource }
+                        : {}),
+                    },
+                  }
+                : {}),
+            }).catch(() => {})
             return
           }
           postChatCommand({
             type: 'steer',
             chatId: resolvedChatId,
             clientMessageId: createClientMessageId(),
+            ...(queued.runtime ? { runtime: runtimeCommandSnapshot(queued.runtime) } : {}),
             text: queued.inputText,
             ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
           })
