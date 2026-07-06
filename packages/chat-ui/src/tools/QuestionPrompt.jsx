@@ -291,7 +291,7 @@ export const QuestionPromptCard = ({ item }) => {
                 {entry.options.map((option, index) => {
                     const isHighlighted = active && index === highlight;
                     const isChosen = draft.chosen.includes(option.label);
-                    return (<button key={option.label} type="button" onClick={() => pickRow(index)} onMouseEnter={() => setHighlight(index)} disabled={disabled} title={option.description} className={`group flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-xl px-2.5 text-left transition-colors ${isHighlighted || isChosen
+                    return (<button key={option.label} type="button" onClick={() => pickRow(index)} onMouseEnter={() => setHighlight(index)} disabled={disabled} className={`group flex min-h-9 w-full min-w-0 items-start gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition-colors ${isHighlighted || isChosen
                             ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
                             : 'text-neutral-500 dark:text-neutral-500'} ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
                       <span className={`flex h-6 w-4 shrink-0 items-center text-[15px] tabular-nums ${isHighlighted || isChosen
@@ -299,10 +299,12 @@ export const QuestionPromptCard = ({ item }) => {
                             : 'text-neutral-300 dark:text-neutral-600'}`}>
                         {isChosen ? <Check className="size-3.5"/> : `${index + 1}.`}
                       </span>
-                      <span className="min-w-0 flex-1 truncate text-[14px]">{option.label}</span>
-                      {option.description ? (<span className="hidden min-w-0 flex-1 truncate text-right text-[12px] text-neutral-400 sm:block dark:text-neutral-600">
-                          {option.description}
-                        </span>) : null}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px] leading-6">{option.label}</span>
+                        {option.description ? (<span className="block text-[12.5px] leading-[18px] text-neutral-400 dark:text-neutral-600">
+                            {option.description}
+                          </span>) : null}
+                      </span>
                     </button>);
                 })}
 
