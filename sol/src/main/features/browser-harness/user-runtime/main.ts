@@ -90,6 +90,27 @@ export type BrowserRunRuntimeOptions = {
  */
 type ReleaseGuardState = { decisiveFailed: boolean; releaseDeferred: boolean; decisivePassed: boolean }
 
+/**
+ * Fences a cell's continuations after its tool call has returned. A timed-out
+ * cell keeps executing (promises are not cancelable) inside the persistent
+ * session; without this fence its late `release`/`claim`/checkpoint calls
+ * silently mutate the state the next cell is working with.
+ */
+type CellGuard = {
+  epoch: number
+  isCurrent: () => boolean
+  signal: AbortSignal
+  noteStale: (message: string) => void
+}
+
+function staleCellRefusal(operation: string): Record<string, unknown> {
+  return {
+    ok: false,
+    ignoredStaleCell: true,
+    reason: `${operation} came from a browser_run cell that already timed out; it was ignored. Re-issue it from the current cell if it is still intended.`,
+  }
+}
+
 type BrowserRuntimeApiOptions = BrowserRunRuntimeOptions & {
   recordAction?: BrowserRunActionTraceRecorder
   recordCheckpoint?: BrowserRunVerificationRecorder
@@ -99,6 +120,7 @@ type BrowserRuntimeApiOptions = BrowserRunRuntimeOptions & {
   // top of the browser_run result — the model must see the gate to act on it.
   onReleaseDeferred?: (reason: string) => void
   constraintStore?: ConstraintStore
+  cellGuard?: CellGuard
 }
 
 /**
@@ -182,6 +204,7 @@ function createBrowserRuntimeApi(
         compactObserve: () => getBrowserPageSession(wc).compactObserve(),
         recordCheckpoint: options.recordCheckpoint,
         constraintStore: options.constraintStore,
+        signal: options.cellGuard?.signal,
       })
     : undefined
   const tabCapabilities = BROWSER_RUN_TAB_CAPABILITIES
@@ -361,10 +384,31 @@ function createBrowserRuntimeApi(
   // re-reading the task — instead of ending the turn on "I saw the answer".
   // One-shot: the second release call goes through, so a tab is never stranded.
   const releaseGuard = options.releaseGuard
-  const tabs = (browser as { tabs?: { release?: (input?: unknown) => Promise<unknown> } }).tabs
+  const cellGuard = options.cellGuard
+  const tabs = (browser as { tabs?: Record<string, unknown> & { release?: (input?: unknown) => Promise<unknown> } }).tabs
+  // Zombie fence: claim/open from a cell that already timed out must not
+  // retarget or spawn tabs under the feet of the current cell.
+  if (cellGuard && tabs) {
+    for (const mutating of ['claim', 'open'] as const) {
+      const real = tabs[mutating]
+      if (typeof real !== 'function') continue
+      const bound = (real as (input?: unknown) => Promise<unknown>).bind(tabs)
+      tabs[mutating] = async (input?: unknown) => {
+        if (!cellGuard.isCurrent()) {
+          cellGuard.noteStale(`Blocked browser.tabs.${mutating} from timed-out cell #${cellGuard.epoch}.`)
+          return staleCellRefusal(`browser.tabs.${mutating}`)
+        }
+        return bound(input)
+      }
+    }
+  }
   if (releaseGuard && tabs && typeof tabs.release === 'function') {
     const realRelease = tabs.release.bind(tabs)
     tabs.release = async (input?: unknown) => {
+      if (cellGuard && !cellGuard.isCurrent()) {
+        cellGuard.noteStale(`Blocked browser.tabs.release from timed-out cell #${cellGuard.epoch}.`)
+        return staleCellRefusal('browser.tabs.release')
+      }
       if (!releaseGuard.releaseDeferred) {
         releaseGuard.releaseDeferred = true
         const unmet = options.constraintStore?.snapshot()?.unmet ?? []
@@ -475,8 +519,24 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     releaseGuard.decisivePassed = false
     session.taskConstraints = []
   }
+  // Fence for this cell's continuations: a newer cell's start marks this one
+  // stale, and the abort signal stops its assertion polling promptly.
+  session.cellEpoch += 1
+  const cellAbort = new AbortController()
+  const cellGuard: CellGuard = {
+    epoch: session.cellEpoch,
+    isCurrent: () => session.cellEpoch === cellGuard.epoch,
+    signal: cellAbort.signal,
+    noteStale: (message) => {
+      session.staleCellNotices.push(message)
+    },
+  }
   const constraintStore = {
     declare: (items: string[]) => {
+      if (!cellGuard.isCurrent()) {
+        cellGuard.noteStale(`Blocked tab.constraints declaration from timed-out cell #${cellGuard.epoch}.`)
+        return { total: session.taskConstraints.length, unmet: session.taskConstraints.filter((entry) => !entry.met).map((entry) => entry.text) }
+      }
       for (const text of items) {
         if (!session.taskConstraints.some((entry) => entry.text.toLowerCase() === text.toLowerCase())) {
           session.taskConstraints.push({ text, met: false })
@@ -488,6 +548,10 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       }
     },
     cover: (items: string[]) => {
+      if (!cellGuard.isCurrent()) {
+        cellGuard.noteStale(`Blocked constraint coverage from timed-out cell #${cellGuard.epoch}.`)
+        return
+      }
       for (const covered of items) {
         const needle = covered.toLowerCase()
         for (const entry of session.taskConstraints) {
@@ -503,6 +567,12 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     },
   }
   const recordCheckpoint: BrowserRunVerificationRecorder = (entry) => {
+    if (!cellGuard.isCurrent()) {
+      // A checkpoint that lands after its cell timed out must not satisfy (or
+      // trip) the release gate the current cell is negotiating with.
+      cellGuard.noteStale(`Blocked checkpoint "${entry.claim}" recorded by timed-out cell #${cellGuard.epoch}.`)
+      return
+    }
     verificationLedger.push(entry)
     if (!entry.decisive) return
     if (entry.ok) {
@@ -520,6 +590,7 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     releaseGuard,
     onReleaseDeferred: (reason) => { releaseGateNotice = reason },
     constraintStore,
+    cellGuard,
   }, timers.sleep)
   Object.assign(session.sandbox, {
     ...timers.sandboxTimers,
@@ -548,6 +619,10 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       'browser_run',
     )
   } catch (error) {
+    // The cell's promise cannot be canceled, but its cooperative waiters can:
+    // signal-aware loops (assertion polling) stop, and the epoch fence blocks
+    // any state mutation it attempts from here on.
+    cellAbort.abort(error instanceof Error ? error : new Error(String(error)))
     // Guarantee a textful failure so the cause always reaches the model and the
     // artifact log instead of collapsing to a generic "Tool failed". Errors
     // thrown by the locator/browser layers already carry rich messages — re-throw
@@ -576,9 +651,14 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       }
     : undefined
 
+  const staleCellEffects = session.staleCellNotices.splice(0, session.staleCellNotices.length)
+
   return {
     ok: true,
     result: serializeBrowserRunResult(result),
+    ...(staleCellEffects.length > 0
+      ? { staleCellEffects: { message: 'An earlier timed-out cell kept running and attempted the following; the runtime blocked them. Re-issue any that are still intended.', blocked: staleCellEffects } }
+      : {}),
     ...(shouldRecordActionTrace ? { actionTrace } : {}),
     ...(verificationLedger.length > 0 ? { verificationLedger } : {}),
     ...(decisiveCheckpointFailed ? { decisiveCheckpointFailed } : {}),

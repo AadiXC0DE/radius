@@ -25,6 +25,15 @@ export type BrowserRunSession = {
   // Task-constraint checklist declared by the agent (tab.constraints), marked
   // met by passing checkpoints. Turn-scoped: reset alongside the guard.
   taskConstraints: Array<{ text: string; met: boolean }>
+  // Monotonic cell counter used to fence zombie continuations: a timed-out
+  // cell's promise keeps running after the tool call has returned, holding the
+  // same session objects as the next cell. State-mutating operations capture
+  // their cell's epoch and refuse to act once a newer cell has started.
+  cellEpoch: number
+  // Messages describing late effects that stale cells attempted (and the
+  // runtime blocked); drained into the next cell's result so the model can see
+  // what its timed-out code tried to do.
+  staleCellNotices: string[]
 }
 
 const browserRunSessions = new Map<string, BrowserRunSession>()
@@ -70,6 +79,8 @@ export function getBrowserRunSession(context: SolAgentHostBrowserHarnessContext 
     releaseGuard: { decisiveFailed: false, releaseDeferred: false, decisivePassed: false },
     guardTurnId: null,
     taskConstraints: [],
+    cellEpoch: 0,
+    staleCellNotices: [],
   }
   browserRunSessions.set(key, session)
   return session
