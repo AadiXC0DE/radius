@@ -1,5 +1,6 @@
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import { browserHarnessToolResult, toolText } from './redaction.ts'
+import { createBrowserHarnessRpcExecutor, type BrowserHarnessRpcEndpoint } from './rpc.ts'
 import {
   createBrowserHarnessToolDefinitions,
   createFigmaBrowserToolDefinitions,
@@ -21,10 +22,21 @@ function executeBrowserHarnessToolWithContext(
   }
 }
 
+export interface SolBrowserToolDefinitionOptions {
+  // Endpoint of the main process's browser-harness RPC server. REQUIRED whenever the
+  // tools execute outside the Electron main process (the external agent-harness worker
+  // hosting codex/cursor): the in-process executor imports browser-harness-service,
+  // which imports electron and cannot load in a plain Node process.
+  rpc?: BrowserHarnessRpcEndpoint
+}
+
 export function createSolBrowserToolDefinitions(
   context: SolAgentHostBrowserHarnessContext,
+  options?: SolBrowserToolDefinitionOptions,
 ): ToolDefinition[] {
-  const executor = executeBrowserHarnessToolWithContext(context)
+  const executor = options?.rpc
+    ? createBrowserHarnessRpcExecutor(options.rpc, () => context as unknown as Record<string, unknown>)
+    : executeBrowserHarnessToolWithContext(context)
   return [
     ...createBrowserHarnessToolDefinitions(executor),
     ...createFigmaBrowserToolDefinitions(executor),

@@ -91,11 +91,11 @@ test('browser harness RPC singleton delegates to the Electron-backed service', a
   assert.match(source, /browserHarnessService\.handleRpc/)
 })
 
-test('Pi browser harness RPC client sets timeout and propagates JSON-RPC errors', async () => {
-  // The RPC client moved into the runtime-extension TS source tree as part of the Pi CLI
-  // refactor (see `sol/src/main/lib/pi/runtime-extension/browser-harness/rpc-client.ts`).
+test('browser harness RPC transport sets timeout and propagates JSON-RPC errors', async () => {
+  // The HTTP transport is the shared browser-use module; every out-of-process harness
+  // (pi child process, external agent-harness worker) rides it.
   const source = await readFile(
-    join(repoRoot, 'sol/src/main/lib/pi/runtime-extension/browser-harness/rpc-client.ts'),
+    join(repoRoot, 'sol/src/main/lib/browser-use/rpc.ts'),
     'utf8',
   )
 
@@ -106,5 +106,17 @@ test('Pi browser harness RPC client sets timeout and propagates JSON-RPC errors'
   assert.match(source, /statusCode < 200 \|\| statusCode >= 300/)
   assert.match(source, /if \(parsed && parsed\.error\)/)
   assert.match(source, /reject\(new Error\(parsed\.error\.message \|\| 'Browser harness RPC failed\.'\)\)/)
-  assert.match(source, /authorization: 'Bearer ' \+ token/)
+  assert.match(source, /authorization: 'Bearer ' \+ endpointConfig\.token/)
+})
+
+test('Pi browser harness RPC client delegates to the shared transport with env endpoint', async () => {
+  const source = await readFile(
+    join(repoRoot, 'sol/src/main/lib/pi/runtime-extension/browser-harness/rpc-client.ts'),
+    'utf8',
+  )
+
+  assert.match(source, /INSPECTOR_BROWSER_HARNESS_RPC_URL/)
+  assert.match(source, /INSPECTOR_BROWSER_HARNESS_RPC_TOKEN/)
+  assert.match(source, /from '\.\.\/\.\.\/\.\.\/browser-use\/rpc\.ts'/)
+  assert.match(source, /readBrowserHarnessContext\(\)/)
 })

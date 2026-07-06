@@ -24,6 +24,7 @@ import type {
 } from '@shared/chat/contracts'
 import type {
   SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostBrowserHarnessRpcConfig,
 } from '@shared/agent-runtime/agent-host-contracts'
 import { CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID, cursorModelFromRuntimeModel } from '@shared/cursor/cursor-agent-runtime'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
@@ -53,6 +54,7 @@ interface RunOptions {
   runId?: string
   sink: CursorAgentChatSink
   browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+  browserHarnessRpc?: SolAgentHostBrowserHarnessRpcConfig
 }
 
 interface ActiveCursorRun {
@@ -413,7 +415,8 @@ export async function runCursorAgentChat(opts: RunOptions): Promise<void> {
     }
 
     const browserHarness = toSolBrowserHarnessContext(request, opts.browserHarnessControlLease)
-    const toolDefinitions = createSolBrowserToolDefinitions(browserHarness)
+    // Runs in the external agent-harness worker: execute browser tools over RPC.
+    const toolDefinitions = createSolBrowserToolDefinitions(browserHarness, { rpc: opts.browserHarnessRpc })
     const planMode = request.context.runtime.chatMode === 'plan'
     const customTools = cursorCustomToolsFromDefinitions(toolDefinitions, { planMode })
     debugHarnessRuntime('cursor-agent:tools-built', {

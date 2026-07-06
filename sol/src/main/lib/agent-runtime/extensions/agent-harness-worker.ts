@@ -178,6 +178,7 @@ function startTurn(params: AgentHarnessProcessTurnStartParams): void {
       request: params.request,
       runId: params.runId,
       browserHarnessControlLease: params.browserHarnessControlLease,
+      browserHarnessRpc: params.browserHarnessRpc,
       sink: {
         emitEvent: (event, modelId) => {
           notify({
