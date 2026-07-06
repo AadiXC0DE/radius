@@ -319,16 +319,17 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
               key={option.label}
               type="button"
               onClick={() => pickRow(index)}
+              onMouseEnter={() => setHighlight(index)}
               disabled={disabled}
               title={option.description}
               className={`group flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-xl px-2.5 text-left transition-colors ${
                 isHighlighted || isChosen
                   ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
-                  : 'text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-neutral-900 dark:hover:text-neutral-100'
+                  : 'text-neutral-500 dark:text-neutral-500'
               } ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
             >
               <span
-                className={`flex w-4 shrink-0 items-center text-[15px] tabular-nums ${
+                className={`flex h-6 w-4 shrink-0 items-center text-[15px] tabular-nums ${
                   isHighlighted || isChosen
                     ? 'text-neutral-400 dark:text-neutral-500'
                     : 'text-neutral-300 dark:text-neutral-600'
@@ -347,14 +348,15 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
         })}
 
         <label
+          onMouseEnter={() => setHighlight(question.options.length)}
           className={`group flex min-h-9 w-full min-w-0 items-start gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition-colors ${
             highlight === question.options.length || currentDraft.other.trim()
               ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
-              : 'text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-neutral-900 dark:hover:text-neutral-100'
+              : 'text-neutral-500 dark:text-neutral-500'
           } ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-text'}`}
         >
           <span
-            className={`mt-0.5 flex w-4 shrink-0 items-center text-[15px] tabular-nums ${
+            className={`flex h-6 w-4 shrink-0 items-center text-[15px] tabular-nums ${
               highlight === question.options.length || currentDraft.other.trim()
                 ? 'text-neutral-400 dark:text-neutral-500'
                 : 'text-neutral-300 dark:text-neutral-600'
