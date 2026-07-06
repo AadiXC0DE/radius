@@ -927,6 +927,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [resolvedChatId, snapshot?.runtime])
   const capabilities = context?.capabilities ?? capabilitiesForRuntimeProvider(runtime.provider)
   const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES
+  // Host-owned queue: a host that projects composer.queuedMessages owns
+  // queueing end-to-end (one store + one drain for every surface, which keeps
+  // draining while this tab is backgrounded). The page renders chips from the
+  // projection and posts queue commands. Absence means an older host — the
+  // legacy page-local queue below stays active as a fallback.
+  const hostQueuedMessages = snapshot?.composer?.queuedMessages
+  const hostOwnsQueue = Array.isArray(hostQueuedMessages)
   const persistedComposerImageAttachments = React.useMemo(
     () => stripTransientAttachmentData(attachments.attachments.map((attachment) => attachment.metadata)),
     [attachments.attachments],
@@ -1596,6 +1603,32 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     hostActions: planReplyHostActions,
   })
 
+  // Ship a queued message to the host-owned queue. Combines attachment notes
+  // into the send text the same way submitContent does, and echoes the raw
+  // inputText so the snapshot chip can edit-restore.
+  const postQueueCommand = React.useCallback((queued: Omit<QueuedComposerMessage, 'id' | 'text'>): boolean => {
+    if (!resolvedChatId) return false
+    const imageAttachmentMetadata = stripTransientAttachmentData(queued.imageAttachments)
+    const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
+    const combinedMessage = [queued.inputText, attachmentNote].filter(Boolean).join('\n\n')
+    if (!combinedMessage) return false
+    const tabAttachments = buildTabAttachments(queued.mentionContexts)
+    const sendRuntime = runtimeForModelSelection(queued.modelSelection)
+    postChatCommand({
+      type: 'queue',
+      chatId: resolvedChatId,
+      clientMessageId: createClientMessageId(),
+      runtime: runtimeCommandSnapshot(sendRuntime),
+      text: combinedMessage,
+      inputText: queued.inputText,
+      ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
+      ...(queued.mentionContexts.length ? { mentionContexts: queued.mentionContexts } : {}),
+      ...(queued.imageAttachments.length ? { imageAttachments: queued.imageAttachments } : {}),
+      ...(tabAttachments.length ? { tabAttachments } : {}),
+    })
+    return true
+  }, [postChatCommand, resolvedChatId, runtimeForModelSelection])
+
   const queueContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const inputText = content.text.trim()
     if (!inputText) return
@@ -1608,6 +1641,19 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       warnChatSend('internal-page:queue-materialize-attachments-failed', {
         message: error instanceof Error ? error.message : String(error),
       })
+      return
+    }
+
+    if (hostOwnsQueue && postQueueCommand({
+      inputText,
+      html: content.html,
+      ...(content.modelSelection ? { modelSelection: content.modelSelection } : {}),
+      mentionContexts,
+      imageAttachments,
+    })) {
+      updateDraft('')
+      clearEditorContent(editorRef.current)
+      attachments.clearAttachments()
       return
     }
 
@@ -1630,7 +1676,20 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     updateDraft('')
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
-  }, [attachments, getMentionContexts, updateDraft])
+  }, [attachments, getMentionContexts, hostOwnsQueue, postQueueCommand, updateDraft])
+
+  // One-shot migration: legacy local/persisted queue entries (queued before
+  // this page learned the host owns queueing — a restore from an older run,
+  // or a race before the first snapshot) move to the host store so they
+  // render as host chips and drain centrally.
+  React.useEffect(() => {
+    if (!hostOwnsQueue || queuedMessages.length === 0) return
+    const migrated = new Set(
+      queuedMessages.filter((queued) => postQueueCommand(queued)).map((queued) => queued.id),
+    )
+    if (migrated.size === 0) return
+    setQueuedMessages((current) => current.filter((queued) => !migrated.has(queued.id)))
+  }, [hostOwnsQueue, postQueueCommand, queuedMessages])
 
   const steerContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const trimmed = content.text.trim()
@@ -1735,6 +1794,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [])
 
   React.useEffect(() => {
+    // Host-owned queue mode: the host store drains; this legacy local drain
+    // only serves older hosts that don't project composer.queuedMessages.
+    if (hostOwnsQueue) return
     if (isStreaming) {
       drainingQueuedMessageRef.current = null
       return
@@ -1778,7 +1840,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       .catch(() => {
         restoreQueuedMessageAfterFailedDrain(next)
       })
-  }, [isStreaming, queuedMessages, resolvedChatId, restoreQueuedMessageAfterFailedDrain, submitContent])
+  }, [hostOwnsQueue, isStreaming, queuedMessages, resolvedChatId, restoreQueuedMessageAfterFailedDrain, submitContent])
 
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
     editorRef.current = ref.current as BrowserShellChatEditorHandle | null
@@ -2076,8 +2138,58 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       submitContent,
     ],
   )
-  const queueFeature = React.useMemo(
-    () => ({
+  const queueFeature = React.useMemo(() => {
+    if (hostOwnsQueue) {
+      // Host-owned queue: chips project the host store; every mutation is a
+      // command. Edits restore text/html into the composer (attachments and
+      // model picks stay host-side and deliver with the queued send).
+      return {
+        messages: (hostQueuedMessages ?? []).map((message) => ({
+          id: message.id,
+          text: message.text,
+        })),
+        onDelete: (id: string) => {
+          if (!resolvedChatId) return
+          postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
+        },
+        onEdit: (id: string) => {
+          const queued = hostQueuedMessages?.find((message) => message.id === id)
+          if (!queued || !resolvedChatId) return
+          postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
+          updateDraft(queued.inputText)
+          window.requestAnimationFrame(() => {
+            const editor = editorRef.current as BrowserShellRichEditorHandle | null
+            editor?.commands?.setContent?.(queued.html || queued.inputText, { emitUpdate: true })
+            editor?.commands?.focus?.()
+          })
+        },
+        onSteer: (id: string) => {
+          const queued = hostQueuedMessages?.find((message) => message.id === id)
+          if (!queued || !resolvedChatId) return
+          if (isStreaming && !canSteerActiveTurn) {
+            // Turn is settling — leave it queued to drain as the next turn.
+            return
+          }
+          postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
+          if (!isStreaming) {
+            void submitContent({ text: queued.inputText, html: queued.html }).catch(() => {})
+            return
+          }
+          postChatCommand({
+            type: 'steer',
+            chatId: resolvedChatId,
+            clientMessageId: createClientMessageId(),
+            text: queued.inputText,
+            ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
+          })
+        },
+        onTurnOffQueueing: () => {
+          if (!resolvedChatId) return
+          postChatCommand({ type: 'queue-clear', chatId: resolvedChatId })
+        },
+      }
+    }
+    return {
       messages: queuedMessages.map((message) => ({
         id: message.id,
         text: message.text,
@@ -2142,20 +2254,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         })
       },
       onTurnOffQueueing: () => setQueuedMessages([]),
-    }),
-    [
-      attachments,
-      canSteerActiveTurn,
-      handleModelChange,
-      isStreaming,
-      postChatCommand,
-      queuedMessages,
-      resolvedChatId,
-      runtimeForModelSelection,
-      submitContent,
-      updateDraft,
-    ],
-  )
+    }
+  }, [
+    attachments,
+    canSteerActiveTurn,
+    handleModelChange,
+    hostOwnsQueue,
+    hostQueuedMessages,
+    isStreaming,
+    postChatCommand,
+    queuedMessages,
+    resolvedChatId,
+    runtimeForModelSelection,
+    submitContent,
+    updateDraft,
+  ])
 
   const composerController = React.useMemo<ChatComposerController>(() => ({
     input: draft,

@@ -44,7 +44,7 @@ import { useFaviconStreamingTransition } from '@renderer/features/chat/host/hook
 import { usePendingSeedDispatch } from '@renderer/features/chat/host/hooks/use-pending-seed-dispatch'
 import { useUserMessageAdapters } from '@renderer/features/chat/host/hooks/use-user-message-adapters'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
-import { debugChatSend, warnChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
+import { maybeGenerateConversationTitle } from '@renderer/features/chat/services/chat-title-service'
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
 import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import { type BrowserShellMentionTab } from '@renderer/features/chat/input/browser-shell-mention-tabs'
@@ -1407,9 +1407,8 @@ function ShellChatComposerControllerHost({
     getQueuedMessagesSnapshot,
   )
 
-  // Claim this conversation's drain while mounted: the interactive path adds
-  // title generation and activity marking, so the background drainer defers
-  // to us until we unmount or switch away.
+  // Register presence while mounted: the store owns all draining; a returning
+  // composer only lifts retry suspensions so stuck messages try again.
   React.useEffect(() => {
     return browserShellQueuedMessagesStore.registerComposer(
       activeConversation.scopeId,
@@ -1727,16 +1726,34 @@ function ShellChatComposerControllerHost({
       const prepared = await prepareSendWithContent(content)
       if (!prepared) return
 
+      // Interactive extras run at ENQUEUE time — the store's drain is uniform
+      // and headless, so anything needing this surface's context happens now.
+      markConversationMessageActivity(activeConversation.scopeId, activeConversation.conversation.id)
+      void maybeGenerateConversationTitle({
+        conversationId: activeConversation.conversation.id,
+        currentLabel: activeConversation.conversation.label,
+        context: chatContext,
+        pendingSeed,
+        userMessage: prepared.text,
+        onTitle: (title) => {
+          updateConversationLabel(
+            activeConversation.scopeId,
+            activeConversation.conversation.id,
+            title,
+          )
+        },
+      })
       browserShellQueuedMessagesStore.enqueue({
         scopeId: activeConversation.scopeId,
         sessionId: chatContext.identity.sessionId,
         conversationId: activeConversation.conversation.id,
+        origin: 'composer',
         text: prepared.displayText,
         inputText: content.text,
         html: content.html,
         prepared,
-        // Snapshot the send context so the store's background drainer can
-        // deliver this with the same runtime/body stamping if we unmount.
+        // Snapshot the send context so the store's drain can deliver this
+        // with the same runtime/body stamping whether or not we stay mounted.
         chatContext,
       })
       commitInput('')
@@ -1746,13 +1763,17 @@ function ShellChatComposerControllerHost({
     },
     [
       activeConversation.conversation.id,
+      activeConversation.conversation.label,
       activeConversation.scopeId,
       chatContext,
       clearAttachments,
       clearCurrentTabPageAttachments,
       commitInput,
       editorRef,
+      markConversationMessageActivity,
+      pendingSeed,
       prepareSendWithContent,
+      updateConversationLabel,
     ],
   )
 
@@ -1783,51 +1804,9 @@ function ShellChatComposerControllerHost({
     ],
   )
 
-  React.useEffect(() => {
-    if (isStreaming || queuedMessages.length === 0) return
-
-    const scopeId = activeConversation.scopeId
-    const conversationId = activeConversation.conversation.id
-    // The snapshot is keyed to the active conversation, so entries here are
-    // always this chat's; the id check is a cheap invariant guard.
-    const nextQueuedMessage = queuedMessages[0]
-    if (!nextQueuedMessage || nextQueuedMessage.conversationId !== conversationId) return
-    // Single-flight through the store so the background drainer and other
-    // mounted composers for this conversation can't double-send.
-    if (!browserShellQueuedMessagesStore.beginDrain(scopeId, conversationId)) return
-
-    debugChatSend('chat-surface:queued-drain-start', {
-      surfaceId,
-      queuedMessageId: nextQueuedMessage.id,
-      conversationId,
-      queuedForMs: Date.now() - nextQueuedMessage.queuedAtMs,
-      textLength: nextQueuedMessage.text.length,
-    })
-    browserShellQueuedMessagesStore.remove(scopeId, conversationId, nextQueuedMessage.id)
-    void handleSendPrepared(nextQueuedMessage.prepared)
-      .then((sent) => {
-        if (sent) return
-        warnChatSend('chat-surface:queued-drain-requeued', {
-          surfaceId,
-          queuedMessageId: nextQueuedMessage.id,
-          conversationId,
-          reason: 'send-not-accepted',
-        })
-        browserShellQueuedMessagesStore.requeueFront(nextQueuedMessage)
-      })
-      .catch((error) => {
-        warnChatSend('chat-surface:queued-drain-requeued', {
-          surfaceId,
-          queuedMessageId: nextQueuedMessage.id,
-          conversationId,
-          reason: error instanceof Error ? error.message : String(error),
-        })
-        browserShellQueuedMessagesStore.requeueFront(nextQueuedMessage)
-      })
-      .finally(() => {
-        browserShellQueuedMessagesStore.endDrain(scopeId, conversationId)
-      })
-  }, [activeConversation.conversation.id, activeConversation.scopeId, handleSendPrepared, isStreaming, queuedMessages, surfaceId])
+  // No drain effect here: the queued-messages store owns the single drain
+  // loop for every surface (it watches the streaming session and sends
+  // headlessly). This composer only renders chips and edits the queue.
 
   const handleQueuedDelete = React.useCallback((id: string) => {
     browserShellQueuedMessagesStore.remove(

@@ -7,81 +7,78 @@ const repoRoot = join(import.meta.dirname, '../../..')
 
 /**
  * Queued-messages contract: queued composer messages belong to a conversation,
- * not to a mounted composer. They survive tab/conversation switches and
- * surface unmounts, and they keep draining in the background — a turn ending
- * while the user is on another tab still sends the next queued message and
- * starts the next turn. The pieces:
+ * not to a mounted surface. There is ONE queue (a host-renderer module store
+ * keyed by scopeId:conversationId) and ONE drain loop serving every surface —
+ * host composers and internal chat pages alike. Queued messages survive
+ * tab/conversation switches and surface unmounts, and keep draining in the
+ * background: a turn ending while the user is on another tab still sends the
+ * next queued message and starts the next turn.
  *
- *  1. A host-renderer module store keyed by scopeId:conversationId holds the
- *     queue plus a chatContext snapshot for headless sends.
- *  2. A mounted composer registers itself and owns its conversation's drain
- *     (interactive path adds title generation / activity marking); the store's
- *     background drainer only touches unregistered conversations, waking on
- *     streaming-session state changes and sending through
- *     BrowserShellStreamingSessionService (the chat command bridge's headless
- *     send pattern).
- *  3. Both paths single-flight through the store, and failed sends requeue —
- *     never drop — with background retries capped by suspension.
+ *  1. The store holds fully-contextualized entries (prepared send +
+ *     chatContext snapshot) and drains headlessly through
+ *     BrowserShellStreamingSessionService, waking on streaming-state changes.
+ *  2. Host composers enqueue directly (interactive extras — title generation,
+ *     activity marking — run at enqueue time) and render chips from the store.
+ *  3. Internal chat pages enqueue via queue/queue-remove/queue-clear commands
+ *     on the per-tab command bridge and render chips from the snapshot's
+ *     composer.queuedMessages projection (its absence falls the page back to
+ *     its legacy local queue, for older hosts).
+ *  4. Failed sends requeue — never drop — with retries capped by suspension;
+ *     a returning composer lifts suspensions.
  */
 
-test('queued messages live in a per-conversation module store with a background drainer', async () => {
+test('one store, one drain loop, for every conversation and surface', async () => {
   const storeSource = await readFile(
     join(repoRoot, 'sol/src/renderer/features/chat/host/browser-shell-queued-messages-store.ts'),
     'utf8',
   )
 
-  // Keyed per conversation; entries carry the identities a headless send needs.
+  // Keyed per conversation; entries carry the identities a headless send needs
+  // and which surface queued them.
   assert.match(storeSource, /return `\$\{scopeId\}:\$\{conversationId\}`/)
   assert.match(storeSource, /scopeId: string\s*\n\s*sessionId: string\s*\n\s*conversationId: string/)
+  assert.match(storeSource, /origin: 'composer' \| 'page'/)
   assert.match(storeSource, /chatContext: BrowserShellChatContextPayload/)
 
-  // Background drain defers to any mounted composer and single-flights.
-  assert.match(storeSource, /if \(this\.composerRegistrations\.has\(key\)\) return/)
+  // The drain is unconditional — no surface owns it, so it must not defer to
+  // composer registration (registration only lifts retry suspensions).
+  assert.match(storeSource, /private maybeDrain\(key: string\): void/)
+  assert.doesNotMatch(storeSource, /if \(this\.composerRegistrations\.has\(key\)\) return/)
   assert.match(storeSource, /beginDrain\(scopeId: string, conversationId: string\): boolean/)
 
-  // Wakes on streaming-session state changes and sends through the session
-  // service directly (no composer required).
+  // Wakes on streaming-session state changes, drains fresh enqueues onto an
+  // idle session immediately, and sends through the session service directly.
   assert.match(storeSource, /BrowserShellStreamingSessionService\.subscribe\(scopeId, sessionId/)
   assert.match(storeSource, /BrowserShellStreamingSessionService\.sendMessage\(/)
   assert.match(storeSource, /bodyWithChatContext\(entry\.prepared\.body, entry\.chatContext\)/)
+  assert.match(storeSource, /this\.ensureSessionWatcher\(queued\)\s*[\s\S]*?this\.maybeDrain\(key\)/)
 
-  // Failed background sends requeue (never drop) and suspend after repeated
-  // failures; a returning composer lifts suspensions to retry interactively.
+  // Failed sends requeue (never drop) and suspend after repeated failures; a
+  // returning composer lifts suspensions and retries.
   assert.match(storeSource, /this\.requeueFront\(\{ \.\.\.next, backgroundSendAttempts: attempts, suspended \}\)/)
   assert.match(storeSource, /attempts >= MAX_BACKGROUND_SEND_ATTEMPTS/)
   assert.match(storeSource, /suspended: false, backgroundSendAttempts: 0/)
 })
 
 test('backgrounded chat-page tabs keep a live command bridge with own-tab resolution', async () => {
-  const [installerSource, bridgeSource, pageSource] = await Promise.all([
+  const [installerSource, bridgeSource] = await Promise.all([
     readFile(join(repoRoot, 'sol/src/renderer/features/tabs/hooks/use-chat-internal-page-bridge.ts'), 'utf8'),
     readFile(join(repoRoot, 'sol/src/renderer/features/tabs/hooks/chat-command-bridge.ts'), 'utf8'),
-    readFile(join(repoRoot, 'sol/src/renderer/internal-pages/chat/main.tsx'), 'utf8'),
   ])
 
-  // The chat page's queue drains post chat:command to the host. The bridge
-  // used to exist only for the ACTIVE tab's webContents, so every command a
-  // backgrounded chat page posted was silently dropped (message consumed from
-  // the queue, no turn started, drain wedged). Bridges must exist for every
-  // chat-hosting tab, not just the active one.
+  // Queue commands ride chat:command. The bridge used to exist only for the
+  // ACTIVE tab's webContents, so every command a backgrounded chat page posted
+  // was silently dropped. Bridges must exist for every chat-hosting tab.
   assert.match(installerSource, /isChatPageUrl\(wcUrl\) && !isChatPageUrl\(tab\.url\)/)
   assert.match(installerSource, /installChatCommandBridge\(wc, getTabForBridge/)
   assert.doesNotMatch(installerSource, /\}, \[webContentsId\]\)/)
 
-  // Each bridge resolves ITS OWN tab, never the window's active tab —
-  // resolving sessions through the active tab misrouted or dropped commands
-  // from hidden chat pages.
+  // Each bridge resolves ITS OWN tab, never the window's active tab.
   assert.match(bridgeSource, /getTab: \(\) => BrowserTab \| null/)
   assert.doesNotMatch(bridgeSource, /getActiveTab/)
-
-  // Anti-wedge: a drained send that never starts a turn must not stall the
-  // queue forever; the watchdog clears the draining ref (without restoring
-  // the chip — a false positive on a slow start must not double-send).
-  assert.match(pageSource, /QUEUED_DRAIN_WATCHDOG_MS/)
-  assert.match(pageSource, /internal-page:queued-drain-watchdog-cleared/)
 })
 
-test('the composer reads and drains the store instead of holding queue state', async () => {
+test('host composers enqueue with interactive extras and render chips from the store', async () => {
   const surfaceSource = await readFile(
     join(repoRoot, 'sol/src/renderer/features/chat/components/chat-surface.tsx'),
     'utf8',
@@ -91,17 +88,43 @@ test('the composer reads and drains the store instead of holding queue state', a
   // it survive conversation switches and unmounts.
   assert.match(surfaceSource, /React\.useSyncExternalStore\(\s*browserShellQueuedMessagesStore\.subscribe/)
   assert.doesNotMatch(surfaceSource, /useState<QueuedComposerMessage\[\]>/)
-  // The old behavior discarded queues on conversation switch; that reset must
-  // not come back.
-  assert.doesNotMatch(surfaceSource, /queued-messages-discarded-on-conversation-switch/)
 
-  // Enqueue snapshots the send context for headless background delivery.
-  assert.match(surfaceSource, /browserShellQueuedMessagesStore\.enqueue\(\{[\s\S]*?chatContext,\s*\}\)/)
-
-  // The mounted composer claims its conversation's drain and single-flights
-  // through the shared store guard; failures requeue.
+  // Interactive extras run at enqueue time; the drain itself is store-owned
+  // and headless, so the composer must NOT run its own drain loop.
+  assert.match(surfaceSource, /markConversationMessageActivity\([\s\S]*?maybeGenerateConversationTitle\(\{[\s\S]*?browserShellQueuedMessagesStore\.enqueue\(\{[\s\S]*?origin: 'composer',[\s\S]*?chatContext,\s*\}\)/)
+  assert.doesNotMatch(surfaceSource, /browserShellQueuedMessagesStore\.beginDrain/)
   assert.match(surfaceSource, /browserShellQueuedMessagesStore\.registerComposer\(/)
-  assert.match(surfaceSource, /if \(!browserShellQueuedMessagesStore\.beginDrain\(scopeId, conversationId\)\) return/)
-  assert.match(surfaceSource, /browserShellQueuedMessagesStore\.requeueFront\(nextQueuedMessage\)/)
-  assert.match(surfaceSource, /browserShellQueuedMessagesStore\.endDrain\(scopeId, conversationId\)/)
+})
+
+test('chat pages queue through the bridge and render chips from the snapshot projection', async () => {
+  const [bridgeSource, pageSource, contractsSource, handlingSource] = await Promise.all([
+    readFile(join(repoRoot, 'sol/src/renderer/features/tabs/hooks/chat-command-bridge.ts'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/renderer/internal-pages/chat/main.tsx'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/shared/internal-pages/contracts/chat.ts'), 'utf8'),
+    readFile(join(repoRoot, 'sol/src/shared/internal-pages/chat-command-handling.ts'), 'utf8'),
+  ])
+
+  // Protocol: queue commands + host projection on the composer snapshot.
+  assert.match(contractsSource, /type: 'queue'\s*\n\s*chatId: string/)
+  assert.match(contractsSource, /type: 'queue-remove'; chatId: string; queuedMessageId: string/)
+  assert.match(contractsSource, /type: 'queue-clear'; chatId: string/)
+  assert.match(contractsSource, /queuedMessages\?: ChatPageQueuedMessageSnapshot\[\]/)
+  assert.match(handlingSource, /queue: true,\s*\n\s*'queue-remove': true,\s*\n\s*'queue-clear': true,/)
+
+  // Bridge: queue commands land in the host store (origin 'page') with the
+  // session context snapshot; the snapshot projects the queue back, and store
+  // changes trigger a snapshot resend.
+  assert.match(bridgeSource, /browserShellQueuedMessagesStore\.enqueue\(\{[\s\S]*?origin: 'page',[\s\S]*?chatContext: session\.context,\s*\}\)/)
+  assert.match(bridgeSource, /queuedMessages: browserShellQueuedMessagesStore\s*\.getQueue\(context\.identity\.scopeId, selected\.conversation\.id\)/)
+  assert.match(bridgeSource, /browserShellQueuedMessagesStore\.subscribe\(\(\) => \{\s*scheduleActiveTabSnapshotRefresh\(\)/)
+
+  // Page: host-owned mode posts commands and renders projection chips; the
+  // legacy local queue survives only as the older-host fallback, and local
+  // entries migrate to the host once the projection appears.
+  assert.match(pageSource, /const hostOwnsQueue = Array\.isArray\(hostQueuedMessages\)/)
+  assert.match(pageSource, /type: 'queue',\s*\n\s*chatId: resolvedChatId/)
+  assert.match(pageSource, /type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id/)
+  assert.match(pageSource, /type: 'queue-clear', chatId: resolvedChatId/)
+  assert.match(pageSource, /if \(hostOwnsQueue\) return/)
+  assert.match(pageSource, /if \(!hostOwnsQueue \|\| queuedMessages\.length === 0\) return/)
 })
