@@ -132,6 +132,17 @@ export interface RuntimeManagedAgentExtension {
   auth?: RuntimeAgentAuthController
   turn: {
     start(input: RuntimeAgentTurnStartInput): Promise<void>
+    /**
+     * Deliver a user message into the in-flight turn.
+     *
+     * Contract: resolve only once the harness has actually accepted the
+     * message into the live turn's context; throw when it cannot (turn
+     * already ended, harness rejected it, no session). Omit entirely when
+     * the provider cannot steer. Never resolve without delivering, drop the
+     * message, or substitute a notice — the chat turn service treats a
+     * rejection as "not delivered" and re-delivers the message as the next
+     * turn, so faking success here is the only way to lose user input.
+     */
     steer?(input: RuntimeAgentTurnSteerInput): Promise<void> | void
     abort(input: RuntimeAgentTurnAbortInput): Promise<void> | void
   }

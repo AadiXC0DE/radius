@@ -643,3 +643,14 @@ test('cursor harness runner is safe to import in the external worker process', a
   assert.doesNotMatch(source, /from ['"]electron['"]/)
   assert.match(source, /SOL_USER_DATA_PATH/)
 })
+
+test('cursor steer throws instead of dropping the message', async () => {
+  // turn.steer contract: Cursor has no steer API, so the runner must throw —
+  // the chat turn service then re-delivers the message as the next turn. The
+  // old behavior swallowed the text behind a "send a follow-up" notice.
+  const { steerCursorAgentRun } = await import('../../src/main/lib/cursor/cursor-agent-runner.ts')
+  assert.throws(
+    () => steerCursorAgentRun('cursor-steer-request-without-active-run'),
+    /does not support steering/,
+  )
+})

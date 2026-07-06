@@ -42,7 +42,7 @@ import {
 } from '../../src/main/lib/codex/codex-runtime-extension.ts'
 import { CodexCanonicalEventNormalizer } from '../../src/main/lib/codex/codex-canonical-events.ts'
 import { getRuntimeManagedAgentExtensionForProvider } from '../../src/main/lib/agent-runtime/extensions/service.ts'
-import { buildCodexTurnInput, runCodexBridgeChat } from '../../src/main/lib/codex/codex-bridge-runner.ts'
+import { buildCodexTurnInput, runCodexBridgeChat, steerCodexBridgeRun } from '../../src/main/lib/codex/codex-bridge-runner.ts'
 import {
   CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
   CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
@@ -1391,4 +1391,15 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     else process.env.SOL_CODEX_TEST_CAPTURE_PATH = previousCapturePath
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('codex bridge steer rejects when there is no active run', async () => {
+  // The app-server has no queue: turn/steer only lands on the in-flight turn.
+  // A steer with no active run must reject (not silently drop) so the chat
+  // turn service reports ok:false and the renderer queues the message as the
+  // next turn.
+  await assert.rejects(
+    steerCodexBridgeRun('codex-steer-request-without-active-run', 'follow up'),
+    /No active Codex turn to steer/,
+  )
 })

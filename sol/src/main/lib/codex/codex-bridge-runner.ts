@@ -668,21 +668,32 @@ export function abortCodexBridgeRun(requestId: string): void {
   active.client.close()
 }
 
-export function steerCodexBridgeRun(
+export async function steerCodexBridgeRun(
   requestId: string,
   message: string,
   images?: SolAgentHostImage[],
-): void {
+): Promise<void> {
   const active = activeRuns.get(requestId)
-  if (!active?.threadId || !active.turnId) return
+  // The app-server only accepts turn/steer for the in-flight turn
+  // (expectedTurnId must match); there is no server-side queue. Throw instead
+  // of silently dropping so the caller can queue the message as the next turn.
+  if (!active?.threadId || !active.turnId) {
+    throw new Error('No active Codex turn to steer.')
+  }
   const input = userInputFromTextAndImages(message, images ?? [])
-  if (input.length === 0) return
-  void active.client.request('turn/steer', {
-    threadId: active.threadId,
-    expectedTurnId: active.turnId,
-    clientUserMessageId: `sol-steer-${randomUUID()}`,
-    input,
-  }).catch((error) => {
-    console.warn('[codex-bridge] failed to steer Codex turn:', error instanceof Error ? error.message : String(error))
-  })
+  if (input.length === 0) {
+    throw new Error('Cannot steer a Codex turn with empty input.')
+  }
+  try {
+    await active.client.request('turn/steer', {
+      threadId: active.threadId,
+      expectedTurnId: active.turnId,
+      clientUserMessageId: `sol-steer-${randomUUID()}`,
+      input,
+    })
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    console.warn('[codex-bridge] failed to steer Codex turn:', detail)
+    throw new Error(`Codex app-server rejected the steer: ${detail}`)
+  }
 }

@@ -734,7 +734,6 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
           textLength: text.length,
           imageCount: images?.length ?? 0,
         })
-        queue.push({ type: 'append-message', message })
         const steerStartedAt = nowMs()
         const response = await window.browserShell.chatTurnSteer({
           turnId: activeTurnId,
@@ -752,6 +751,10 @@ export const browserShellChatTransport: ChatTransport<ChatRequest<ChatMessage>> 
         if (!response.ok) {
           throw new Error(response.error ?? 'Failed to steer chat turn')
         }
+        // Append the steer bubble only after the backend accepted the steer, so
+        // a rejected steer (turn ended; harness refused) leaves no orphan bubble
+        // when the caller re-delivers the message as a queued/next-turn send.
+        queue.push({ type: 'append-message', message })
       },
     })
     if (finished || options?.signal?.aborted) {

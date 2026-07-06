@@ -37,12 +37,14 @@ import { useChatAuthFallback } from '@renderer/features/chat/host/hooks/use-chat
 import { useChatErrorRetry } from '@renderer/features/chat/host/hooks/use-chat-error-retry'
 import { useChatSend, type PreparedChatSend } from '@renderer/features/chat/host/hooks/use-chat-send'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
+import { browserShellQueuedMessagesStore } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
 import { useDraftInput } from '@renderer/features/chat/host/hooks/use-draft-input'
 import { useEnsureRuntimeProvider } from '@renderer/features/chat/host/hooks/use-ensure-runtime-provider'
 import { useFaviconStreamingTransition } from '@renderer/features/chat/host/hooks/use-favicon-streaming-transition'
 import { usePendingSeedDispatch } from '@renderer/features/chat/host/hooks/use-pending-seed-dispatch'
 import { useUserMessageAdapters } from '@renderer/features/chat/host/hooks/use-user-message-adapters'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
+import { debugChatSend, warnChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
 import { createBrowserShellChatInputExtensions } from '@renderer/features/chat/input/browser-shell-chat-input-extensions'
 import { exitBrowserShellComposerSuggestions } from '@renderer/features/chat/input/browser-shell-editor-suggestions'
 import { type BrowserShellMentionTab } from '@renderer/features/chat/input/browser-shell-mention-tabs'
@@ -185,15 +187,6 @@ function editorHtmlFromContent(html: string | undefined, text: string): string {
 
 function joinEditorHtmlFragments(...fragments: string[]): string {
   return fragments.map((fragment) => fragment.trim()).filter(Boolean).join('')
-}
-
-type QueuedComposerMessage = {
-  id: string
-  text: string
-  inputText: string
-  html: string
-  queuedAtMs: number
-  prepared: PreparedChatSend
 }
 
 function getPreparedImageAttachments(prepared: PreparedChatSend): ChatAttachment[] {
@@ -1411,16 +1404,32 @@ function ShellChatComposerControllerHost({
   } = attachments
   const isStreaming = session.isStreaming
   const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(session.agentRuns)
-  const queuedMessageIdRef = React.useRef(0)
-  const drainingQueuedMessageRef = React.useRef<string | null>(null)
   const prewarmRef = React.useRef<{ key: string; requestedAtMs: number } | null>(null)
-  const [queuedMessages, setQueuedMessages] = React.useState<QueuedComposerMessage[]>([])
+  // Queued messages live in a module store keyed per conversation: they
+  // survive tab/conversation switches and unmounts, and the store's
+  // background drainer keeps sending them while no composer is mounted for
+  // their conversation.
+  const getQueuedMessagesSnapshot = React.useCallback(
+    () => browserShellQueuedMessagesStore.getQueue(
+      activeConversation.scopeId,
+      activeConversation.conversation.id,
+    ),
+    [activeConversation.conversation.id, activeConversation.scopeId],
+  )
+  const queuedMessages = React.useSyncExternalStore(
+    browserShellQueuedMessagesStore.subscribe,
+    getQueuedMessagesSnapshot,
+  )
 
+  // Claim this conversation's drain while mounted: the interactive path adds
+  // title generation and activity marking, so the background drainer defers
+  // to us until we unmount or switch away.
   React.useEffect(() => {
-    queuedMessageIdRef.current = 0
-    drainingQueuedMessageRef.current = null
-    setQueuedMessages([])
-  }, [activeConversation.conversation.id])
+    return browserShellQueuedMessagesStore.registerComposer(
+      activeConversation.scopeId,
+      activeConversation.conversation.id,
+    )
+  }, [activeConversation.conversation.id, activeConversation.scopeId])
 
   const handleModelChange = React.useCallback(
     (nextModel: string, selection?: ChatInputModelSelection) => {
@@ -1732,24 +1741,27 @@ function ShellChatComposerControllerHost({
       const prepared = await prepareSendWithContent(content)
       if (!prepared) return
 
-      const id = `queued-${Date.now()}-${++queuedMessageIdRef.current}`
-      setQueuedMessages((current) => [
-        ...current,
-        {
-          id,
-          text: prepared.displayText,
-          inputText: content.text,
-          html: content.html,
-          queuedAtMs: Date.now(),
-          prepared,
-        },
-      ])
+      browserShellQueuedMessagesStore.enqueue({
+        scopeId: activeConversation.scopeId,
+        sessionId: chatContext.identity.sessionId,
+        conversationId: activeConversation.conversation.id,
+        text: prepared.displayText,
+        inputText: content.text,
+        html: content.html,
+        prepared,
+        // Snapshot the send context so the store's background drainer can
+        // deliver this with the same runtime/body stamping if we unmount.
+        chatContext,
+      })
       commitInput('')
       clearSubmittedComposerEditorContent(editorRef)
       clearAttachments()
       clearCurrentTabPageAttachments()
     },
     [
+      activeConversation.conversation.id,
+      activeConversation.scopeId,
+      chatContext,
       clearAttachments,
       clearCurrentTabPageAttachments,
       commitInput,
@@ -1766,7 +1778,16 @@ function ShellChatComposerControllerHost({
         await handleQueueWithContent(content)
         return false
       }
-      return handleSteerWithContent(content)
+      const steered = await handleSteerWithContent(content)
+      if (!steered) {
+        // Not delivered, per the turn.steer contract: the harness refused the
+        // message (turn ended mid-flight, or the provider can't steer at
+        // all). Queue it so it drains as the next turn — this composer is the
+        // recovery point that makes steer-or-queue uniform across providers.
+        await handleQueueWithContent(content)
+        return false
+      }
+      return true
     },
     [
       canSteerActiveTurn,
@@ -1779,40 +1800,67 @@ function ShellChatComposerControllerHost({
   React.useEffect(() => {
     if (isStreaming || queuedMessages.length === 0) return
 
+    const scopeId = activeConversation.scopeId
+    const conversationId = activeConversation.conversation.id
+    // The snapshot is keyed to the active conversation, so entries here are
+    // always this chat's; the id check is a cheap invariant guard.
     const nextQueuedMessage = queuedMessages[0]
-    if (!nextQueuedMessage || drainingQueuedMessageRef.current) return
+    if (!nextQueuedMessage || nextQueuedMessage.conversationId !== conversationId) return
+    // Single-flight through the store so the background drainer and other
+    // mounted composers for this conversation can't double-send.
+    if (!browserShellQueuedMessagesStore.beginDrain(scopeId, conversationId)) return
 
-    drainingQueuedMessageRef.current = nextQueuedMessage.id
-    setQueuedMessages((current) =>
-      current[0]?.id === nextQueuedMessage.id ? current.slice(1) : current,
-    )
+    debugChatSend('chat-surface:queued-drain-start', {
+      surfaceId,
+      queuedMessageId: nextQueuedMessage.id,
+      conversationId,
+      queuedForMs: Date.now() - nextQueuedMessage.queuedAtMs,
+      textLength: nextQueuedMessage.text.length,
+    })
+    browserShellQueuedMessagesStore.remove(scopeId, conversationId, nextQueuedMessage.id)
     void handleSendPrepared(nextQueuedMessage.prepared)
       .then((sent) => {
         if (sent) return
-        setQueuedMessages((current) => [nextQueuedMessage, ...current])
+        warnChatSend('chat-surface:queued-drain-requeued', {
+          surfaceId,
+          queuedMessageId: nextQueuedMessage.id,
+          conversationId,
+          reason: 'send-not-accepted',
+        })
+        browserShellQueuedMessagesStore.requeueFront(nextQueuedMessage)
       })
-      .catch(() => {
-        setQueuedMessages((current) => [nextQueuedMessage, ...current])
+      .catch((error) => {
+        warnChatSend('chat-surface:queued-drain-requeued', {
+          surfaceId,
+          queuedMessageId: nextQueuedMessage.id,
+          conversationId,
+          reason: error instanceof Error ? error.message : String(error),
+        })
+        browserShellQueuedMessagesStore.requeueFront(nextQueuedMessage)
       })
       .finally(() => {
-        if (drainingQueuedMessageRef.current === nextQueuedMessage.id) {
-          drainingQueuedMessageRef.current = null
-        }
+        browserShellQueuedMessagesStore.endDrain(scopeId, conversationId)
       })
-  }, [activeConversation.conversation.id, handleSendPrepared, isStreaming, queuedMessages, surfaceId])
+  }, [activeConversation.conversation.id, activeConversation.scopeId, handleSendPrepared, isStreaming, queuedMessages, surfaceId])
 
   const handleQueuedDelete = React.useCallback((id: string) => {
-    setQueuedMessages((current) => current.filter((message) => message.id !== id))
-  }, [])
+    browserShellQueuedMessagesStore.remove(
+      activeConversation.scopeId,
+      activeConversation.conversation.id,
+      id,
+    )
+  }, [activeConversation.conversation.id, activeConversation.scopeId])
 
   const handleQueuedEdit = React.useCallback(
     (id: string) => {
       const queuedMessage = queuedMessages.find((message) => message.id === id)
       if (!queuedMessage) return
 
-      setQueuedMessages((current) => {
-        return current.filter((message) => message.id !== id)
-      })
+      browserShellQueuedMessagesStore.remove(
+        activeConversation.scopeId,
+        activeConversation.conversation.id,
+        id,
+      )
 
       const queuedInput = queuedMessage.inputText || queuedMessage.text
       const nextInput = [queuedInput, input]
@@ -1856,6 +1904,7 @@ function ShellChatComposerControllerHost({
     [
       activeConversation.browserTabId,
       activeConversation.conversation.id,
+      activeConversation.scopeId,
       commitInputContent,
       editorRef,
       hostActions,
@@ -1875,15 +1924,17 @@ function ShellChatComposerControllerHost({
         // Turn is settling — leave the message queued to drain as the next turn.
         return
       }
-      setQueuedMessages((current) => current.filter((message) => message.id !== id))
+      const scopeId = activeConversation.scopeId
+      const conversationId = activeConversation.conversation.id
+      browserShellQueuedMessagesStore.remove(scopeId, conversationId, id)
       if (isStreaming) {
         void handleSteerPrepared(queuedMessage.prepared)
           .then((steered) => {
             if (steered) return
-            setQueuedMessages((current) => [queuedMessage, ...current])
+            browserShellQueuedMessagesStore.requeueFront(queuedMessage)
           })
           .catch(() => {
-            setQueuedMessages((current) => [queuedMessage, ...current])
+            browserShellQueuedMessagesStore.requeueFront(queuedMessage)
           })
         return
       }
@@ -1891,13 +1942,15 @@ function ShellChatComposerControllerHost({
       void handleSendPrepared(queuedMessage.prepared)
         .then((sent) => {
           if (sent) return
-          setQueuedMessages((current) => [queuedMessage, ...current])
+          browserShellQueuedMessagesStore.requeueFront(queuedMessage)
         })
         .catch(() => {
-          setQueuedMessages((current) => [queuedMessage, ...current])
+          browserShellQueuedMessagesStore.requeueFront(queuedMessage)
         })
     },
     [
+      activeConversation.conversation.id,
+      activeConversation.scopeId,
       canSteerActiveTurn,
       handleSendPrepared,
       handleSteerPrepared,
@@ -1915,9 +1968,19 @@ function ShellChatComposerControllerHost({
       onDelete: handleQueuedDelete,
       onEdit: handleQueuedEdit,
       onSteer: handleQueuedSteer,
-      onTurnOffQueueing: () => setQueuedMessages([]),
+      onTurnOffQueueing: () => browserShellQueuedMessagesStore.clearConversation(
+        activeConversation.scopeId,
+        activeConversation.conversation.id,
+      ),
     }),
-    [handleQueuedDelete, handleQueuedEdit, handleQueuedSteer, queuedMessages],
+    [
+      activeConversation.conversation.id,
+      activeConversation.scopeId,
+      handleQueuedDelete,
+      handleQueuedEdit,
+      handleQueuedSteer,
+      queuedMessages,
+    ],
   )
 
   usePendingSeedDispatch({
