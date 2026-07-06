@@ -25,7 +25,7 @@ import { PlanModeTool } from './PlanMode';
 import { ReadTool } from './Read';
 import { SemanticSearchTool } from './SemanticSearch';
 import { SkillTool } from './Skill';
-import { SubagentTool } from './Subagent';
+import { SubagentTool, SubagentToolPresentation } from './Subagent';
 import { TaskTool } from './Task';
 import { TerminalTool } from './Terminal';
 import { TodosTool } from './Todos';
@@ -39,7 +39,7 @@ import { useToolHostContext } from './ToolHostContext';
 export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
     const toolType = detectToolTypeForItem(item);
     const payload = item.payload;
-    const { pendingMcpToolCalls, inspector } = useToolHostContext();
+    const { pendingMcpToolCalls, inspector, isGlobalStreaming, shimmerStyle } = useToolHostContext();
     // A permission prompt the runner attached to this tool call. Render
     // the approval card in place of the regular tool view; the runner
     // dispels the prompt by emitting the next lifecycle event (which
@@ -50,6 +50,13 @@ export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
         return item.permissionRequest.kind === 'question'
             ? <QuestionPromptCard item={item}/>
             : <PermissionApprovalCard item={item}/>;
+    }
+    // AskUserQuestion renders like a subagent row (Claude mark, shimmering
+    // label) — the permission projection stamps bash/terminal metadata on
+    // the item, which would otherwise route it to the command view below.
+    if (item.toolName === 'AskUserQuestion') {
+        const questionPending = item.status === 'pending' || item.status === 'started' || item.status === 'streaming';
+        return (<SubagentToolPresentation active={questionPending && isGlobalStreaming} label={item.label || (questionPending ? 'Asking a question' : 'Asked a question')} wasCancelled={item.status === 'cancelled' || (questionPending && !isGlobalStreaming)} shimmerStyle={shimmerStyle}/>);
     }
     if (isCommandExecutionTool(item)) {
         switch (getCodexCommandViewKind(payload)) {
