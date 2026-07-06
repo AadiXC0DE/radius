@@ -36,6 +36,10 @@ import { useAgentAuthStatuses } from '@renderer/features/chat/host/hooks/use-age
 import { useChatAuthFallback } from '@renderer/features/chat/host/hooks/use-chat-auth-fallback'
 import { useChatErrorRetry } from '@renderer/features/chat/host/hooks/use-chat-error-retry'
 import { useChatSend, type PreparedChatSend } from '@renderer/features/chat/host/hooks/use-chat-send'
+import {
+  useStaleResumeGate,
+  type StaleResumeGate,
+} from '@renderer/features/chat/hooks/use-stale-resume-gate'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import { browserShellQueuedMessagesStore } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
 import { useDraftInput } from '@renderer/features/chat/host/hooks/use-draft-input'
@@ -1333,6 +1337,7 @@ export interface ChatComposerController {
   contextUsage: ChatInputProps['contextUsage']
   attachments: ChatInputProps['attachments']
   queue: ChatInputProps['queue']
+  preSendNotice?: ChatInputProps['preSendNotice']
   shellClassName?: ChatInputProps['shellClassName']
   editor: ChatInputProps['editor']
   shortcuts: ChatInputProps['shortcuts']
@@ -1404,6 +1409,7 @@ function ShellChatComposerControllerHost({
   } = attachments
   const isStreaming = session.isStreaming
   const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(session.agentRuns)
+  const staleResumeGateRef = React.useRef<StaleResumeGate<PreparedChatSend> | null>(null)
   const prewarmRef = React.useRef<{ key: string; requestedAtMs: number } | null>(null)
   // Queued messages live in a module store keyed per conversation: they
   // survive tab/conversation switches and unmounts, and the store's
@@ -1712,6 +1718,7 @@ function ShellChatComposerControllerHost({
   )
 
   const {
+    prepareSendText,
     prepareSendWithContent,
     handleSendWithContent,
     handleSendPrepared,
@@ -1733,6 +1740,12 @@ function ShellChatComposerControllerHost({
     markConversationMessageActivity,
     editorRef,
     clearEditorContent: () => clearSubmittedComposerEditorContent(editorRef),
+    preSendGate: (prepared) => {
+      const gate = staleResumeGateRef.current
+      if (!gate) return Promise.resolve(false)
+      const provider = (prepared.runtime ?? chatContext.runtime).provider
+      return gate.gate(prepared, activeConversation.conversation.id, provider)
+    },
   })
 
   const handleQueueWithContent = React.useCallback(
@@ -1790,6 +1803,69 @@ function ShellChatComposerControllerHost({
       updateConversationLabel,
     ],
   )
+
+  const clearComposerAfterHeldSend = React.useCallback(() => {
+    commitInput('')
+    clearSubmittedComposerEditorContent(editorRef)
+    clearAttachments()
+    clearCurrentTabPageAttachments()
+  }, [clearAttachments, clearCurrentTabPageAttachments, commitInput, editorRef])
+  const proceedHeldStaleSend = React.useCallback((held: PreparedChatSend) => {
+    clearComposerAfterHeldSend()
+    void handleSendPrepared(held).catch(() => undefined)
+  }, [clearComposerAfterHeldSend, handleSendPrepared])
+  const summarizeThenSendHeldSend = React.useCallback((held: PreparedChatSend, summarizeCommand: string) => {
+    // Sequencing rides the host-owned queue: the compact command is enqueued
+    // ahead of the held message and the store drains in order, waiting for
+    // the compact turn to settle before delivering the message. If preparing
+    // the compact send fails, the held message just drains as a plain send.
+    clearComposerAfterHeldSend()
+    void (async () => {
+      const enqueue = (prepared: PreparedChatSend, inputText: string) => {
+        browserShellQueuedMessagesStore.enqueue({
+          scopeId: activeConversation.scopeId,
+          sessionId: chatContext.identity.sessionId,
+          conversationId: activeConversation.conversation.id,
+          origin: 'composer',
+          text: prepared.displayText,
+          inputText,
+          html: '',
+          prepared,
+          chatContext,
+        })
+      }
+      try {
+        const compact = await prepareSendText(summarizeCommand, [])
+        if (compact) enqueue(compact, summarizeCommand)
+      } catch {
+        // Fall through: the held message still drains as a plain send.
+      }
+      enqueue(held, held.text)
+    })()
+  }, [
+    activeConversation.conversation.id,
+    activeConversation.scopeId,
+    chatContext,
+    clearComposerAfterHeldSend,
+    prepareSendText,
+  ])
+  const requestStaleResumeAdvice = React.useCallback(
+    (request: Parameters<typeof window.browserShell.chatTurnResumeAdvice>[0]) =>
+      window.browserShell.chatTurnResumeAdvice(request),
+    [],
+  )
+  const dismissStaleResumeWarning = React.useCallback(
+    (request: Parameters<typeof window.browserShell.chatResumeWarningDismiss>[0]) =>
+      window.browserShell.chatResumeWarningDismiss(request),
+    [],
+  )
+  const staleResumeGate = useStaleResumeGate<PreparedChatSend>({
+    requestAdvice: requestStaleResumeAdvice,
+    dismissWarning: dismissStaleResumeWarning,
+    onProceed: proceedHeldStaleSend,
+    onSummarizeFirst: summarizeThenSendHeldSend,
+  })
+  staleResumeGateRef.current = staleResumeGate
 
   const handleSteerWithContentOrQueue = React.useCallback(
     async (content: { text: string; html: string }): Promise<boolean> => {
@@ -2214,6 +2290,7 @@ function ShellChatComposerControllerHost({
       contextUsage: false,
       attachments: attachmentFeature,
       queue: queueFeature,
+      preSendNotice: staleResumeGate.notice,
       editor: editorFeature,
       shortcuts: shortcutsFeature,
       showBranchDropdown,
@@ -2239,6 +2316,7 @@ function ShellChatComposerControllerHost({
       shortcutsFeature,
       showBranchDropdown,
       speedFeature,
+      staleResumeGate.notice,
     ],
   )
 
@@ -2272,6 +2350,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         contextUsage={controller.contextUsage}
         attachments={controller.attachments}
         queue={controller.queue}
+        preSendNotice={controller.preSendNotice}
         shellClassName={controller.shellClassName}
         editor={controller.editor}
         shortcuts={controller.shortcuts}

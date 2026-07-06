@@ -131,6 +131,7 @@ export class SqliteChatConversationIndexStore {
   private readonly upsertConversation: StatementLike
   private readonly touchConversation: StatementLike
   private readonly selectRecent: StatementLike
+  private readonly selectByConversationId: StatementLike
   private readonly writeManyTransaction: (entries: BrowserShellChatConversationIndexEntry[]) => void
 
   constructor(db: AgentChatDatabase = openAgentChatDatabase()) {
@@ -250,6 +251,27 @@ export class SqliteChatConversationIndexStore {
       ORDER BY updated_at DESC, conversation_id DESC
       LIMIT ?
     `)
+    this.selectByConversationId = this.db.prepare(`
+      SELECT
+        conversation_id,
+        session_id,
+        scope_id,
+        persistence_root_path,
+        label,
+        preview,
+        created_at,
+        updated_at,
+        last_used_at,
+        last_message_at,
+        workspace_kind,
+        project_id,
+        project_path,
+        project_label,
+        profile_id,
+        archived
+      FROM chat_conversations
+      WHERE conversation_id = ?
+    `)
     this.writeManyTransaction = this.db.transaction((entries: unknown) => {
       for (const entry of entries as BrowserShellChatConversationIndexEntry[]) {
         this.writeOne(entry)
@@ -263,6 +285,15 @@ export class SqliteChatConversationIndexStore {
       .filter((entry): entry is BrowserShellChatConversationIndexEntry => entry !== null)
     if (entries.length === 0) return
     this.writeManyTransaction(entries)
+  }
+
+  getByConversationId(conversationId: string): BrowserShellChatConversationIndexEntry | null {
+    const normalized = nonEmptyString(conversationId)
+    if (!normalized) return null
+    const row = this.selectByConversationId.get(normalized) as Record<string, unknown> | undefined
+    if (!row) return null
+    const entry = toIndexEntry(row)
+    return entry.conversationId && entry.scopeId ? entry : null
   }
 
   listRecent(limit = MAX_RECENT_CHAT_CONVERSATIONS): BrowserShellChatConversationIndexEntry[] {

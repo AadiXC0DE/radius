@@ -12,6 +12,7 @@ import { ModelSelector } from './ModelSelector';
 import { PermissionSelector } from './PermissionSelector';
 import { PlanModeToggle } from './PlanModeToggle';
 import { ProviderSelector } from './ProviderSelector';
+import { PreSendNoticePanel } from './PreSendNoticePanel';
 import { QueuedMessagesPanel } from './QueuedMessagesPanel';
 import { ReviewActionsPanel } from '../components/ReviewActionsPanel';
 import { TipTapEditor } from './TipTapEditor';
@@ -285,7 +286,7 @@ const PLAN_PROMPT_TRIGGER_PATTERN = /\bplan\b/i;
 function attachmentCountsForSubmit(item) {
     return item.countsForSubmit !== false;
 }
-export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
+export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context, / for skills, ...', disabled = false, sendDisabled = false, isStreaming = false, onStop, minimal = false, providers = false, permissions = false, models = false, intelligence = false, speed = false, contextUsage = false, attachments = false, projectContext = false, review = false, queue = false, preSendNotice = false, actions, shellClassName, editor, shortcuts, focusHint, }) {
     const containerRef = React.useRef(null);
     const editorRef = React.useRef(null);
     const lastEditorMutationAtRef = React.useRef(0);
@@ -300,6 +301,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     const projectContextFeature = projectContext || undefined;
     const reviewFeature = review || undefined;
     const queueFeature = queue || undefined;
+    const preSendNoticeFeature = (preSendNotice && preSendNotice.visible) ? preSendNotice : undefined;
     const hasModelFeature = Boolean(modelFeature);
     const modelFeatureValue = modelFeature
         ? modelFeature.value ?? modelFeature.defaultValue ?? modelFeature.options[0]?.id ?? ''
@@ -677,7 +679,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
     };
     const queuedMessagesPanel = hasQueuedMessages ? <QueuedMessagesPanel queueFeature={queueFeature}/> : null;
     const showGeneratingIndicator = !hasQueuedMessages && !reviewFeature?.visible && isStreaming;
-    const hasComposerOverlay = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator);
+    const hasComposerOverlay = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator || preSendNoticeFeature);
     const showFocusHint = Boolean(focusHint && !isEditorFocused && !value.trim() && !hasAttachments);
     const containerClasses = minimal
         ? 'border-none shadow-none bg-transparent dark:bg-transparent px-2 py-1'
@@ -706,6 +708,7 @@ export function ChatInput({ value, onChange, placeholder = 'Plan, @ for context,
       {hasComposerOverlay ? (<div className="pointer-events-auto absolute bottom-full left-0 right-0 z-40 px-2">
           <div className="flex flex-col">
             {reviewFeature?.visible ? (<ReviewActionsPanel onUndoAll={reviewFeature.onUndoAll} onKeepAll={reviewFeature.onKeepAll} onStop={reviewFeature.onStop} files={reviewFeature.files} fileCount={reviewFeature.fileCount} isProcessing={reviewFeature.isProcessing} isStreaming={reviewFeature.isStreaming}/>) : null}
+            {preSendNoticeFeature ? <PreSendNoticePanel notice={preSendNoticeFeature}/> : null}
             {queuedMessagesPanel}
             {showGeneratingIndicator ? (<GeneratingIndicator isStreaming={isStreaming} onStop={onStop}/>) : null}
           </div>

@@ -32,6 +32,7 @@ export interface ClaudeCodeRuntimeExtensionDependencies {
   saveApiKey(apiKey: string): Promise<void>
   runLogin(): Promise<void>
   openConfig(target: 'settings-file' | 'auth-file' | 'home'): Promise<void>
+  resumeBillsAgainstUsageLimits(): Promise<boolean>
 }
 
 export interface ClaudeCodeRuntimeConfiguration {
@@ -148,6 +149,27 @@ const defaultDependencies: ClaudeCodeRuntimeExtensionDependencies = {
       : await ensureUserClaudeCodeHome()
     await openPathInDefaultApp(targetPath)
   },
+  resumeBillsAgainstUsageLimits: async () => {
+    // Send-path check: file/preference reads only, never the CLI auth probe
+    // (it execs the bundled binary with an 8s timeout).
+    const { getNativeSettingsPreferences } = await import('@main/features/settings/settings-preferences-store')
+    const lane = getNativeSettingsPreferences().agentHarnessActiveSetupLanes['claude-code']
+    if (lane === 'claude-oauth') return true
+    if (lane === 'claude-api-key') return false
+    if (process.env.ANTHROPIC_API_KEY?.trim()) return false
+    const { hasUserClaudeCodeSavedApiKey } = await import('../../../lib/claude-code/user-config.ts')
+    if (await hasUserClaudeCodeSavedApiKey()) return false
+    // No API key anywhere: a connected session is a subscription (OAuth) login.
+    return true
+  },
+}
+
+/** Env-overridable threshold, mirroring the Claude Code CLI's knobs. */
+function thresholdFromEnv(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim()
+  if (!raw) return fallback
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
 }
 
 function defaultManifest(): AgentHarnessManifest {
@@ -246,6 +268,16 @@ export function createClaudeCodeRuntimeExtension(
     },
     models: {
       list: (input = {}) => createClaudeCodeModelCatalog(input.preferences),
+    },
+    resume: {
+      // Same defaults and env knobs as the Claude Code CLI's stale-session
+      // warning (interactive-only upstream, so Sol replicates it host-side).
+      policy: {
+        staleAfterMinutes: thresholdFromEnv('CLAUDE_CODE_RESUME_THRESHOLD_MINUTES', 70),
+        minEstimatedTokens: thresholdFromEnv('CLAUDE_CODE_RESUME_TOKEN_THRESHOLD', 100_000),
+      },
+      billsAgainstUsageLimits: () => dependencies.resumeBillsAgainstUsageLimits(),
+      summarizeCommand: '/compact',
     },
     settings,
     auth: {

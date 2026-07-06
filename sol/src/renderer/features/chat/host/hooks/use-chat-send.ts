@@ -68,6 +68,12 @@ interface UseChatSendOptions {
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
   clearEditorContent?: () => void
   prepareSend?: (request: PrepareSendRequest) => Promise<BrowserShellPreflightBodyPatch | void>
+  /**
+   * Pre-submit gate for interactive composer sends (e.g. the stale-resume
+   * warning). Resolving true means the send was held — the composer is left
+   * untouched and the gate's own UI re-dispatches or drops the prepared send.
+   */
+  preSendGate?: (prepared: PreparedChatSend) => Promise<boolean>
 }
 
 /**
@@ -450,6 +456,9 @@ export function useChatSend(options: UseChatSendOptions): {
 
       const prepared = await prepareSendText(text, mentionContexts, sendOptions)
       if (!prepared) return
+
+      // Held by a pre-submit gate (composer untouched); its card takes over.
+      if (opts.preSendGate && await opts.preSendGate(prepared).catch(() => false)) return
 
       persistInput('')
       clearEditorContent?.()

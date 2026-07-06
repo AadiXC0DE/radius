@@ -41,6 +41,10 @@ import {
   sendChatSurfaceTerminalFocusChanged,
 } from '@shared/internal-pages/chat-surface-commands'
 import type {
+  BrowserShellChatResumeAdviceRequest,
+  BrowserShellChatResumeAdviceResponse,
+  BrowserShellChatResumeWarningDismissRequest,
+  BrowserShellChatResumeWarningDismissResponse,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 import type {
@@ -57,6 +61,10 @@ import {
 } from '@shared/pi/codex-runtime-settings'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
 import { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS } from '@renderer/features/chat/runtime/permission-options'
+import {
+  useStaleResumeGate,
+  type StaleResumeGate,
+} from '@renderer/features/chat/hooks/use-stale-resume-gate'
 import {
   permissionModeForProviderSwitch,
   resolveBrowserShellRuntimeSelection,
@@ -195,6 +203,25 @@ interface PendingInternalChatBranchRequest {
   requestKind: ProjectGitRequestKind
   resolve: (response: ProjectGitStatusResponse) => void
   timeoutId: number
+}
+
+/**
+ * Queue-drain sentinel: parks the user's message while the stale-resume
+ * summarize-first flow runs its compact turn. Cleared when streaming starts
+ * (normal drain effect) or when the compact send fails.
+ */
+const STALE_RESUME_COMPACT_HOLD = 'stale-resume-compact-hold'
+
+/** A composer send held by the stale-resume gate, re-dispatchable verbatim. */
+type StaleHeldSubmit = {
+  content: ChatInputEditorContent
+  options: {
+    mentionContexts?: MentionContextDescriptor[]
+    imageAttachments?: ChatAttachment[]
+    htmlContent?: string
+    includeComposerAttachments?: boolean
+    clearComposerOnSend?: boolean
+  }
 }
 
 function internalChatBranchOperationFailure(
@@ -374,6 +401,10 @@ function queuedMessagesFromPersisted(
 type SolCoreChatApi = {
   sendCommand(command: ChatPageCommand): void
   onSnapshot(listener: (snapshot: ChatPageSnapshot) => void): () => void
+  resumeAdvice?(request: BrowserShellChatResumeAdviceRequest): Promise<BrowserShellChatResumeAdviceResponse>
+  dismissResumeWarning?(
+    request: BrowserShellChatResumeWarningDismissRequest,
+  ): Promise<BrowserShellChatResumeWarningDismissResponse>
 }
 
 type BrowserShellTabMentionEditorHandle = BrowserShellChatEditorHandle & {
@@ -569,6 +600,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const startTransitionTimerRef = React.useRef<number | null>(null)
   const skipNextPageStatePersistRef = React.useRef(false)
   const drainingQueuedMessageRef = React.useRef<string | null>(null)
+  const staleResumeGateRef = React.useRef<StaleResumeGate<StaleHeldSubmit> | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
   const terminalFocusedRef = React.useRef(false)
@@ -1490,6 +1522,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       }
       includeComposerAttachments?: boolean
       clearComposerOnSend?: boolean
+      /** Set when re-dispatching a send the stale-resume card already vetted. */
+      skipStaleResumeGate?: boolean
     } = {},
   ): Promise<boolean> => {
     debugChatSend('internal-page:submit-content', {
@@ -1508,6 +1542,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         isStreaming,
       })
       return false
+    }
+
+    // Pre-submit stale-resume gate: hold the send (composer untouched) when
+    // resuming this conversation would be expensive. Runs before any composer
+    // mutation so Cancel is a no-op.
+    if (!options.skipStaleResumeGate && !options.resubmit && resolvedChatId && content.text.trim()) {
+      const staleGate = staleResumeGateRef.current
+      const gateProvider = runtimeForModelSelection(content.modelSelection).provider
+      if (staleGate && await staleGate.gate({ content, options }, resolvedChatId, gateProvider)) {
+        debugChatSend('internal-page:submit-held-stale-resume', {
+          chatId: resolvedChatId,
+          provider: gateProvider,
+        })
+        return false
+      }
     }
 
     const trimmed = content.text.trim()
@@ -1837,6 +1886,69 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     attachments.clearAttachments()
   }, [attachments, getMentionContexts, hostOwnsQueue, postQueueCommand, updateDraft])
 
+  const requestStaleResumeAdvice = React.useCallback(async (request: BrowserShellChatResumeAdviceRequest) => {
+    const chatApi = getSolCoreChatApi()
+    if (!chatApi?.resumeAdvice) return { warn: false }
+    return await chatApi.resumeAdvice(request)
+  }, [])
+  const dismissStaleResumeWarning = React.useCallback(async (request: BrowserShellChatResumeWarningDismissRequest) => {
+    await getSolCoreChatApi()?.dismissResumeWarning?.(request)
+  }, [])
+  const proceedHeldStaleSubmit = React.useCallback((held: StaleHeldSubmit) => {
+    void submitContent(held.content, { ...held.options, skipStaleResumeGate: true }).catch(() => undefined)
+  }, [submitContent])
+  const summarizeThenSendHeldSubmit = React.useCallback((held: StaleHeldSubmit, summarizeCommand: string) => {
+    if (!held.content.text.trim()) {
+      proceedHeldStaleSubmit(held)
+      return
+    }
+    if (hostOwnsQueue && resolvedChatId) {
+      // Sequencing rides the host-owned queue: post the compact command ahead
+      // of the held message; the store drains in order, waiting for the
+      // compact turn to settle before delivering the message.
+      const compactPosted = postQueueCommand({
+        inputText: summarizeCommand,
+        html: '',
+        ...(held.content.modelSelection ? { modelSelection: held.content.modelSelection } : {}),
+        mentionContexts: [],
+        imageAttachments: [],
+      })
+      if (compactPosted) {
+        void queueContent(held.content)
+        return
+      }
+    }
+    // Legacy page-local queue: park the message behind a drain hold, run the
+    // compact command as its own turn, and let the drain effect deliver the
+    // message when compaction ends.
+    drainingQueuedMessageRef.current = STALE_RESUME_COMPACT_HOLD
+    const releaseHold = () => {
+      if (drainingQueuedMessageRef.current === STALE_RESUME_COMPACT_HOLD) {
+        drainingQueuedMessageRef.current = null
+      }
+    }
+    void queueContent(held.content)
+      .then(() => submitContent(
+        {
+          text: summarizeCommand,
+          html: '',
+          ...(held.content.modelSelection ? { modelSelection: held.content.modelSelection } : {}),
+        },
+        { skipStaleResumeGate: true, includeComposerAttachments: false, clearComposerOnSend: false },
+      ))
+      .then((sent) => {
+        if (!sent) releaseHold()
+      })
+      .catch(releaseHold)
+  }, [hostOwnsQueue, postQueueCommand, proceedHeldStaleSubmit, queueContent, resolvedChatId, submitContent])
+  const staleResumeGate = useStaleResumeGate<StaleHeldSubmit>({
+    requestAdvice: requestStaleResumeAdvice,
+    dismissWarning: dismissStaleResumeWarning,
+    onProceed: proceedHeldStaleSubmit,
+    onSummarizeFirst: summarizeThenSendHeldSubmit,
+  })
+  staleResumeGateRef.current = staleResumeGate
+
   const steerContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const trimmed = content.text.trim()
     if (!trimmed || !resolvedChatId) return
@@ -1977,6 +2089,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       {
         mentionContexts: next.mentionContexts,
         imageAttachments: next.imageAttachments,
+        // Queued messages continue an active conversation; the just-finished
+        // turn makes it fresh, so the stale-resume gate never applies.
+        skipStaleResumeGate: true,
       },
     )
       .then((sent) => {
@@ -2402,6 +2517,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             {
               mentionContexts: queued.mentionContexts,
               imageAttachments: queued.imageAttachments,
+              skipStaleResumeGate: true,
             },
           ).catch(() => {})
           return
@@ -2460,6 +2576,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     contextUsage: false,
     attachments: attachmentFeature,
     queue: queueFeature,
+    preSendNotice: staleResumeGate.notice,
     editor: editorFeature,
     shortcuts: undefined,
     focusHint: '⌘E to focus',
@@ -2487,6 +2604,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     resolvedChatId,
     snapshot?.conversation?.browserTabId,
     speedFeature,
+    staleResumeGate.notice,
     updateDraft,
   ])
   const visibleComposerController = React.useMemo<ChatComposerController>(

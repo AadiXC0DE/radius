@@ -117,6 +117,33 @@ export interface RuntimeAgentSettingsController {
   execute?(input: RuntimeAgentSettingsExecuteInput): Promise<RuntimeAgentSettingsSubmitResult | void> | RuntimeAgentSettingsSubmitResult | void
 }
 
+/**
+ * Opt-in stale-resume advice for a harness. When declared, Sol warns before a
+ * send that would resume a long-idle, large conversation whose re-ingestion is
+ * billed against subscription usage limits (mirrors the Claude Code CLI's
+ * stale-session warning). Harnesses without the block never warn.
+ */
+export interface RuntimeAgentResumeCapability {
+  policy: {
+    /** Warn only when the conversation has been idle at least this long. */
+    staleAfterMinutes: number
+    /** Warn only when the estimated transcript is at least this many tokens. */
+    minEstimatedTokens: number
+  }
+  /**
+   * Whether a resume would actually bill against subscription usage limits
+   * (e.g. Claude subscription OAuth vs. an API key). Must be cheap — this runs
+   * on the send path, so no CLI probes or network calls.
+   */
+  billsAgainstUsageLimits(): Promise<boolean> | boolean
+  /**
+   * Slash command that compacts the session before resuming (e.g. '/compact').
+   * Omit when the harness has no summarize-first affordance; the warning then
+   * offers only proceed/cancel.
+   */
+  summarizeCommand?: string
+}
+
 export interface RuntimeManagedAgentExtension {
   id: RuntimeManagedAgentExtensionId
   provider: BrowserShellRuntimeProvider
@@ -125,6 +152,7 @@ export interface RuntimeManagedAgentExtension {
     label?: string
     harness?: string
   }
+  resume?: RuntimeAgentResumeCapability
   models?: {
     list(input?: AgentHarnessModelCatalogListInput): AgentHarnessRuntimeProviderModelCatalog
   }

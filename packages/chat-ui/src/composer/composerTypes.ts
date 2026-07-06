@@ -229,6 +229,28 @@ export type ChatInputQueueFeature = {
   onTurnOffQueueing?: () => void
 }
 
+export type ChatInputPreSendNoticeOption = {
+  id: string
+  label: string
+  description?: string
+}
+
+/**
+ * A blocking notice rendered above the composer when a send needs explicit
+ * confirmation (e.g. resuming a stale session would burn significant usage
+ * limits). Presentational only: the caller owns detection, the held message,
+ * and what each option does.
+ */
+export type ChatInputPreSendNoticeFeature = {
+  visible: boolean
+  title: string
+  description?: string
+  options: ChatInputPreSendNoticeOption[]
+  onSelect: (id: string) => void
+  /** Escape hatch (X / Esc); callers usually treat it as cancel. */
+  onDismiss: () => void
+}
+
 export type ChatInputEditorFeature = {
   htmlValue?: string
   onContentChange?: (content: { text: string; html: string }) => void

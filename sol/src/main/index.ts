@@ -342,9 +342,15 @@ import {
   CHAT_TURN_SUBSCRIBE_CHANNEL,
   CHAT_TURN_UNSUBSCRIBE_CHANNEL,
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
+  CHAT_TURN_RESUME_ADVICE_CHANNEL,
+  CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
   type BrowserShellChatConversationCancelRequest,
+  type BrowserShellChatResumeAdviceRequest,
+  type BrowserShellChatResumeAdviceResponse,
+  type BrowserShellChatResumeWarningDismissRequest,
+  type BrowserShellChatResumeWarningDismissResponse,
   type BrowserShellChatTurnSubscribeRequest,
   type BrowserShellChatTurnActiveForConversationRequest,
   type BrowserShellPermissionReplyPayload,
@@ -4233,6 +4239,29 @@ app.whenReady().then(async () => {
           turns: [],
           error: err instanceof Error ? err.message : String(err),
         }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_RESUME_ADVICE_CHANNEL,
+    async (_event, request: BrowserShellChatResumeAdviceRequest): Promise<BrowserShellChatResumeAdviceResponse> => {
+      try {
+        const { adviseChatResume } = await import('./lib/chat/chat-resume-advisor.ts')
+        return await adviseChatResume(request)
+      } catch (err) {
+        // Fail open: a broken advisor must never block sending.
+        return { warn: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
+    async (_event, request: BrowserShellChatResumeWarningDismissRequest): Promise<BrowserShellChatResumeWarningDismissResponse> => {
+      try {
+        const { dismissChatResumeWarning } = await import('./lib/chat/chat-resume-advisor.ts')
+        return dismissChatResumeWarning(request)
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
     },
   )

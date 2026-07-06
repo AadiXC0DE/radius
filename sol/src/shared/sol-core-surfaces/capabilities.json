@@ -170,7 +170,9 @@
         "agent.stop",
         "agent.resumeTurn",
         "agent.activeTurnForConversation",
-        "agent.hydrateConversation"
+        "agent.hydrateConversation",
+        "agent.resumeAdvice",
+        "agent.dismissResumeWarning"
       ],
       "projectGit": [
         "projectGit.status",
@@ -212,7 +214,9 @@
       "chat": [
         "chat.resumeTurn",
         "chat.activeTurnForConversation",
-        "chat.hydrateConversation"
+        "chat.hydrateConversation",
+        "chat.resumeAdvice",
+        "chat.dismissResumeWarning"
       ]
     },
     "subscription": {
