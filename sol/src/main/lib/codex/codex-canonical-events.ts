@@ -641,6 +641,9 @@ export class CodexCanonicalEventNormalizer {
       case 'tool_call':
       case 'function_call':
         return this.normalizeGenericToolItem(item, method, raw)
+      case 'dynamicToolCall':
+      case 'dynamic_tool_call':
+        return this.normalizeDynamicToolItem(item, method, raw)
       case 'error':
         return [this.turnError(raw, errorMessageFromItem(item))]
       default:
@@ -840,6 +843,49 @@ export class CodexCanonicalEventNormalizer {
       label: toolName,
       args: rawItem.arguments ?? {},
       result: isCompleted ? normalizeMcpToolResult(item.result) : undefined,
+      tool: genericCodexToolMetadata(toolName),
+      raw,
+    })]
+  }
+
+  // Sol-registered dynamic tools (the browser-use surface) stream as dedicated
+  // dynamicToolCall items: in_progress on item/started, completed or failed with
+  // content_items once Sol answers the item/tool/call request. Without this case
+  // those items fall through the switch and browser tool activity never reaches
+  // the chat UI.
+  private normalizeDynamicToolItem(
+    item: CodexItem,
+    method: string,
+    raw: CodexNotification,
+  ): RuntimeAgentCanonicalEventInput[] {
+    const rawItem = item as CodexItem & {
+      tool?: unknown
+      arguments?: unknown
+      content_items?: unknown
+      contentItems?: unknown
+    }
+    const toolName = stringField(rawItem.tool) || 'CodexTool'
+    const isFailed = item.status === 'failed' || item.status === 'error'
+    const isCompleted = isFailed || method === 'item/completed' || item.status === 'completed'
+    const contentItems = Array.isArray(rawItem.content_items)
+      ? rawItem.content_items
+      : Array.isArray(rawItem.contentItems)
+        ? rawItem.contentItems
+        : []
+    const outputText = contentItems
+      .map((entry) => stringField(recordField(entry)?.text))
+      .filter(Boolean)
+      .join('\n')
+    return [toolEvent({
+      kind: isCompleted ? 'tool.completed' : 'tool.started',
+      status: isFailed ? 'failed' : isCompleted ? 'completed' : 'running',
+      toolId: item.id ?? `codex-dynamic-tool-${Date.now()}`,
+      toolName,
+      label: toolName,
+      args: recordField(rawItem.arguments) ?? {},
+      result: isCompleted
+        ? (isFailed ? { error: outputText || 'Tool call failed.' } : { success: { output: outputText } })
+        : undefined,
       tool: genericCodexToolMetadata(toolName),
       raw,
     })]
