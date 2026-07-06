@@ -111,6 +111,14 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   assert.match(contractsSource, /queuedMessages\?: ChatPageQueuedMessageSnapshot\[\]/)
   assert.match(handlingSource, /queue: true,\s*\n\s*'queue-remove': true,\s*\n\s*'queue-clear': true,/)
 
+  // Bridge INGRESS: toChatPageCommand is a whitelist parser — a command type
+  // it doesn't parse is silently dropped before the handler map ever sees it
+  // (this exact gap shipped once: queue commands parsed to null, chips never
+  // appeared, and the queued text was lost).
+  assert.match(bridgeSource, /type === 'queue' && typeof message\.chatId === 'string'/)
+  assert.match(bridgeSource, /type === 'queue-remove' && typeof message\.chatId === 'string' && typeof message\.queuedMessageId === 'string'/)
+  assert.match(bridgeSource, /type === 'queue-clear' && typeof message\.chatId === 'string'/)
+
   // Bridge: queue commands land in the host store (origin 'page') with the
   // session context snapshot; the snapshot projects the queue back, and store
   // changes trigger a snapshot resend.

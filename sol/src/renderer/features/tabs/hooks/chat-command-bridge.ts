@@ -361,6 +361,35 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
         : {}),
     }
   }
+  if (type === 'queue' && typeof message.chatId === 'string') {
+    const text = typeof message.text === 'string' ? message.text : ''
+    if (!text.trim()) return null
+    const runtime = toRuntimeSelectionPatch(message.runtime)
+    return {
+      type,
+      chatId: message.chatId,
+      ...(typeof message.clientMessageId === 'string' ? { clientMessageId: message.clientMessageId } : {}),
+      ...(runtime ? { runtime } : {}),
+      text,
+      ...(typeof message.inputText === 'string' ? { inputText: message.inputText } : {}),
+      ...(typeof message.htmlContent === 'string' ? { htmlContent: message.htmlContent } : {}),
+      ...(Array.isArray(message.mentionContexts)
+        ? { mentionContexts: message.mentionContexts as MentionContextDescriptor[] }
+        : {}),
+      ...(toChatAttachments(message.imageAttachments)
+        ? { imageAttachments: toChatAttachments(message.imageAttachments) }
+        : {}),
+      ...(toTabAttachments(message.tabAttachments)
+        ? { tabAttachments: toTabAttachments(message.tabAttachments) }
+        : {}),
+    }
+  }
+  if (type === 'queue-remove' && typeof message.chatId === 'string' && typeof message.queuedMessageId === 'string') {
+    return { type, chatId: message.chatId, queuedMessageId: message.queuedMessageId }
+  }
+  if (type === 'queue-clear' && typeof message.chatId === 'string') {
+    return { type, chatId: message.chatId }
+  }
   if (
     (
       type === 'cancel' ||
