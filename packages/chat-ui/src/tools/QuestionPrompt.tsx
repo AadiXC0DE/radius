@@ -65,6 +65,128 @@ function targetIsEditable(target: EventTarget | null): boolean {
   return targetIsOtherAnswerInput(target)
 }
 
+/** Answer rows share one shell; `lit` is the highlight/chosen background. */
+function answerRowClassName(lit: boolean, disabled: boolean, cursorClass: string): string {
+  return `group flex min-h-9 w-full min-w-0 items-start gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition-colors ${
+    lit
+      ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
+      : 'text-neutral-500 dark:text-neutral-500'
+  } ${disabled ? 'cursor-not-allowed opacity-60' : cursorClass}`
+}
+
+/** Row gutter: the option number, swapped for a check once chosen. */
+function RowMarker({ lit, chosen, number }: { lit: boolean; chosen: boolean; number: number }) {
+  return (
+    <span
+      className={`flex h-6 w-4 shrink-0 items-center text-[15px] tabular-nums ${
+        lit ? 'text-neutral-400 dark:text-neutral-500' : 'text-neutral-300 dark:text-neutral-600'
+      }`}
+    >
+      {chosen ? <Check className="size-3.5" /> : `${number}.`}
+    </span>
+  )
+}
+
+interface QuestionPanelProps {
+  question: AgentQuestion
+  draft: QuestionDraft
+  /** Only the active panel is visible; inactive ones stay mounted so the
+   * grid cell keeps the tallest question's height. */
+  active: boolean
+  /** Highlighted row index for the ACTIVE panel (Enter target). */
+  highlight: number
+  disabled: boolean
+  /**
+   * Row callbacks act on the card's current question. Inactive panels are
+   * visibility-hidden (unclickable, unfocusable), so only the active panel
+   * can ever fire them.
+   */
+  onPickRow: (row: number) => void
+  onHighlightRow: (row: number) => void
+  onOtherTextChange: (value: string) => void
+  registerOtherTextarea: (element: HTMLTextAreaElement | null) => void
+}
+
+/** One question: title, option rows, and the free-text "Other" row. */
+function QuestionPanel({
+  question,
+  draft,
+  active,
+  highlight,
+  disabled,
+  onPickRow,
+  onHighlightRow,
+  onOtherTextChange,
+  registerOtherTextarea,
+}: QuestionPanelProps) {
+  const otherRow = question.options.length
+  const otherHasText = Boolean(draft.other.trim())
+  const otherLit = (active && highlight === otherRow) || otherHasText
+
+  return (
+    <div aria-hidden={!active} className={`col-start-1 row-start-1 ${active ? '' : 'invisible'}`}>
+      <div className="px-2 pb-2">
+        <div className="text-[15px] font-medium leading-6 text-neutral-950 dark:text-neutral-50">
+          {question.question}
+        </div>
+        {question.multiSelect ? (
+          <div className="mt-1 text-[13px] text-neutral-400 dark:text-neutral-500">
+            Select all that apply
+          </div>
+        ) : null}
+      </div>
+
+      <div className="space-y-0.5">
+        {question.options.map((option, index) => {
+          const lit = (active && index === highlight) || draft.chosen.includes(option.label)
+          return (
+            <button
+              key={option.label}
+              type="button"
+              onClick={() => onPickRow(index)}
+              onMouseEnter={() => onHighlightRow(index)}
+              disabled={disabled}
+              className={answerRowClassName(lit, disabled, 'cursor-pointer')}
+            >
+              <RowMarker lit={lit} chosen={draft.chosen.includes(option.label)} number={index + 1} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[14px] leading-6">{option.label}</span>
+                {option.description ? (
+                  <span className="block text-[12.5px] leading-[18px] text-neutral-400 dark:text-neutral-600">
+                    {option.description}
+                  </span>
+                ) : null}
+              </span>
+            </button>
+          )
+        })}
+
+        <label
+          onMouseEnter={() => onHighlightRow(otherRow)}
+          className={answerRowClassName(otherLit, disabled, 'cursor-text')}
+        >
+          <RowMarker lit={otherLit} chosen={otherHasText} number={otherRow + 1} />
+          <textarea
+            ref={registerOtherTextarea}
+            aria-label="Other answer"
+            value={draft.other}
+            onFocus={() => onHighlightRow(otherRow)}
+            onChange={(event) => {
+              onOtherTextChange(event.target.value)
+              onHighlightRow(otherRow)
+            }}
+            disabled={disabled}
+            rows={1}
+            placeholder="Other…"
+            data-permission-guidance-input=""
+            className="min-h-6 w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"
+          />
+        </label>
+      </div>
+    </div>
+  )
+}
+
 export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) => {
   const { onPermissionReply } = useToolHostContext()
   const request = item.permissionRequest
@@ -327,105 +449,22 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
         unclickable and out of the tab order.
       */}
       <div className="grid">
-        {questions.map((entry, questionIndex) => {
-          const active = questionIndex === currentIndex
-          const draft = draftFor(questionIndex)
-          const otherHasText = Boolean(draft.other.trim())
-          const otherLit = (active && highlight === entry.options.length) || otherHasText
-          return (
-            <div
-              key={entry.question}
-              aria-hidden={!active}
-              className={`col-start-1 row-start-1 ${active ? '' : 'invisible'}`}
-            >
-              <div className="px-2 pb-2">
-                <div className="text-[15px] font-medium leading-6 text-neutral-950 dark:text-neutral-50">
-                  {entry.question}
-                </div>
-                {entry.multiSelect ? (
-                  <div className="mt-1 text-[13px] text-neutral-400 dark:text-neutral-500">
-                    Select all that apply
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="space-y-0.5">
-                {entry.options.map((option, index) => {
-                  const isHighlighted = active && index === highlight
-                  const isChosen = draft.chosen.includes(option.label)
-                  return (
-                    <button
-                      key={option.label}
-                      type="button"
-                      onClick={() => pickRow(index)}
-                      onMouseEnter={() => setHighlight(index)}
-                      disabled={disabled}
-                      className={`group flex min-h-9 w-full min-w-0 items-start gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition-colors ${
-                        isHighlighted || isChosen
-                          ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
-                          : 'text-neutral-500 dark:text-neutral-500'
-                      } ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
-                    >
-                      <span
-                        className={`flex h-6 w-4 shrink-0 items-center text-[15px] tabular-nums ${
-                          isHighlighted || isChosen
-                            ? 'text-neutral-400 dark:text-neutral-500'
-                            : 'text-neutral-300 dark:text-neutral-600'
-                        }`}
-                      >
-                        {isChosen ? <Check className="size-3.5" /> : `${index + 1}.`}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[14px] leading-6">{option.label}</span>
-                        {option.description ? (
-                          <span className="block text-[12.5px] leading-[18px] text-neutral-400 dark:text-neutral-600">
-                            {option.description}
-                          </span>
-                        ) : null}
-                      </span>
-                    </button>
-                  )
-                })}
-
-                <label
-                  onMouseEnter={() => setHighlight(entry.options.length)}
-                  className={`group flex min-h-9 w-full min-w-0 items-start gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition-colors ${
-                    otherLit
-                      ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
-                      : 'text-neutral-500 dark:text-neutral-500'
-                  } ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-text'}`}
-                >
-                  <span
-                    className={`flex h-6 w-4 shrink-0 items-center text-[15px] tabular-nums ${
-                      otherLit
-                        ? 'text-neutral-400 dark:text-neutral-500'
-                        : 'text-neutral-300 dark:text-neutral-600'
-                    }`}
-                  >
-                    {otherHasText ? <Check className="size-3.5" /> : `${entry.options.length + 1}.`}
-                  </span>
-                  <textarea
-                    ref={(element) => {
-                      otherTextareaRefs.current[questionIndex] = element
-                    }}
-                    aria-label="Other answer"
-                    value={draft.other}
-                    onFocus={() => setHighlight(entry.options.length)}
-                    onChange={(event) => {
-                      setOtherText(event.target.value)
-                      setHighlight(entry.options.length)
-                    }}
-                    disabled={disabled}
-                    rows={1}
-                    placeholder="Other…"
-                    data-permission-guidance-input=""
-                    className="min-h-6 w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"
-                  />
-                </label>
-              </div>
-            </div>
-          )
-        })}
+        {questions.map((entry, questionIndex) => (
+          <QuestionPanel
+            key={entry.question}
+            question={entry}
+            draft={draftFor(questionIndex)}
+            active={questionIndex === currentIndex}
+            highlight={highlight}
+            disabled={disabled}
+            onPickRow={pickRow}
+            onHighlightRow={setHighlight}
+            onOtherTextChange={setOtherText}
+            registerOtherTextarea={(element) => {
+              otherTextareaRefs.current[questionIndex] = element
+            }}
+          />
+        ))}
       </div>
 
       <div className="flex min-h-9 items-center justify-end gap-2 pt-1.5">
