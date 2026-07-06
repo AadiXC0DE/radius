@@ -45,6 +45,7 @@ import type {
 import type { ActiveConversationIdentity } from '@renderer/features/chat/context/chat-conversations-state'
 import { setBrowserShellChatContext } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
+import { browserShellQueuedMessagesStore } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
 import { browserShellSolTurnStore } from '@renderer/features/chat/host/browser-shell-sol-turn-store'
 import {
   hydrateBrowserShellChatTurnJournal,
@@ -339,6 +340,35 @@ function toChatPageCommand(payload: unknown): ChatPageCommand | null {
           }
         : {}),
     }
+  }
+  if (type === 'queue' && typeof message.chatId === 'string') {
+    const text = typeof message.text === 'string' ? message.text : ''
+    if (!text.trim()) return null
+    const runtime = toRuntimeSelectionPatch(message.runtime)
+    return {
+      type,
+      chatId: message.chatId,
+      ...(typeof message.clientMessageId === 'string' ? { clientMessageId: message.clientMessageId } : {}),
+      ...(runtime ? { runtime } : {}),
+      text,
+      ...(typeof message.inputText === 'string' ? { inputText: message.inputText } : {}),
+      ...(typeof message.htmlContent === 'string' ? { htmlContent: message.htmlContent } : {}),
+      ...(Array.isArray(message.mentionContexts)
+        ? { mentionContexts: message.mentionContexts as MentionContextDescriptor[] }
+        : {}),
+      ...(toChatAttachments(message.imageAttachments)
+        ? { imageAttachments: toChatAttachments(message.imageAttachments) }
+        : {}),
+      ...(toTabAttachments(message.tabAttachments)
+        ? { tabAttachments: toTabAttachments(message.tabAttachments) }
+        : {}),
+    }
+  }
+  if (type === 'queue-remove' && typeof message.chatId === 'string' && typeof message.queuedMessageId === 'string') {
+    return { type, chatId: message.chatId, queuedMessageId: message.queuedMessageId }
+  }
+  if (type === 'queue-clear' && typeof message.chatId === 'string') {
+    return { type, chatId: message.chatId }
   }
   if (
     (
@@ -747,6 +777,23 @@ export function installChatCommandBridge(
             composer: {
               draft: selected?.conversation.inputState?.inputValue ?? '',
               ...(seed?.prompt ? { pendingSeed: seed } : {}),
+              // Host-owned queue projection: present (possibly empty) tells
+              // the page to render chips from here and post queue commands
+              // instead of keeping its legacy page-local queue.
+              ...(selected && context
+                ? {
+                    queuedMessages: browserShellQueuedMessagesStore
+                      .getQueue(context.identity.scopeId, selected.conversation.id)
+                      .map((entry) => ({
+                        id: entry.id,
+                        text: entry.text,
+                        inputText: entry.inputText,
+                        html: entry.html,
+                        // Present only for an explicit per-message model pick.
+                        ...(entry.prepared.runtime ? { runtime: entry.prepared.runtime } : {}),
+                      })),
+                  }
+                : {}),
             },
           }
         : {}),
@@ -1724,6 +1771,70 @@ export function installChatCommandBridge(
     return { handled: true }
   }
 
+  // Queue commands land in the host-owned queued-messages store — the single
+  // queue + drain for every surface. The page renders chips back from the
+  // snapshot's composer.queuedMessages projection.
+  const handleQueueCommand = (
+    command: Extract<ChatPageCommand, { type: 'queue' }>,
+  ): CommandOutcome => {
+    if (command.clientMessageId) {
+      if (handledClientMessageIds.has(command.clientMessageId)) {
+        logChatSendDebug('chat-bridge:queue-command-deduped', {
+          chatId: command.chatId,
+          clientMessageId: command.clientMessageId,
+        })
+        return { handled: true }
+      }
+      handledClientMessageIds.add(command.clientMessageId)
+    }
+    const session = ensureCommandSession(command.chatId, command.runtime, 'send')
+    if (!session) return { handled: false, reason: 'queue: no session for chat' }
+    const trimmed = command.text.trim()
+    if (!trimmed) return { handled: false, reason: 'queue: empty text' }
+    const inputText = (command.inputText ?? command.text).trim()
+    const imageAttachmentMetadata = stripTransientAttachmentData(command.imageAttachments ?? [])
+    getDeps().markConversationMessageActivity(
+      session.identity.scopeId,
+      session.identity.conversation.id,
+    )
+    browserShellQueuedMessagesStore.enqueue({
+      scopeId: session.context.identity.scopeId,
+      sessionId: session.context.identity.sessionId,
+      conversationId: session.identity.conversation.id,
+      origin: 'page',
+      text: inputText || 'Attachment',
+      inputText,
+      html: command.htmlContent ?? '',
+      prepared: {
+        text: trimmed,
+        displayText: inputText || 'Attachment',
+        // The page sends `runtime` only for an explicit per-message model
+        // pick; session.context.runtime already resolved that patch. Stamping
+        // it here lets the snapshot projection distinguish "picked a model
+        // for this message" (edit restores it, steer re-stamps it).
+        ...(command.runtime ? { runtime: session.context.runtime } : {}),
+        metadata: {
+          ...(command.clientMessageId ? { clientMessageId: command.clientMessageId } : {}),
+          ...(command.htmlContent ? { htmlContent: command.htmlContent } : {}),
+          ...(imageAttachmentMetadata.length ? { imageAttachments: imageAttachmentMetadata } : {}),
+        },
+        body: {
+          ...(command.mentionContexts?.length ? { mentionContexts: command.mentionContexts } : {}),
+          ...(command.imageAttachments?.length ? { imageAttachments: command.imageAttachments } : {}),
+          ...(command.tabAttachments?.length ? { tabAttachments: command.tabAttachments } : {}),
+        },
+      },
+      chatContext: session.context,
+    })
+    logChatSendDebug('chat-bridge:queue-command-enqueued', {
+      chatId: command.chatId,
+      clientMessageId: command.clientMessageId ?? null,
+      textLength: trimmed.length,
+      imageAttachmentCount: command.imageAttachments?.length ?? 0,
+    })
+    return { handled: true }
+  }
+
   const commandHandlers: {
     [K in ChatPageCommand['type']]: (command: Extract<ChatPageCommand, { type: K }>) => CommandOutcome
   } = {
@@ -1740,6 +1851,26 @@ export function installChatCommandBridge(
       return { handled: true }
     },
     steer: (command) => handleSteerCommand(command),
+    queue: handleQueueCommand,
+    'queue-remove': (command) => {
+      const session = ensureCommandSession(command.chatId)
+      if (!session) return { handled: false, reason: 'queue-remove: no session for chat' }
+      browserShellQueuedMessagesStore.remove(
+        session.context.identity.scopeId,
+        session.identity.conversation.id,
+        command.queuedMessageId,
+      )
+      return { handled: true }
+    },
+    'queue-clear': (command) => {
+      const session = ensureCommandSession(command.chatId)
+      if (!session) return { handled: false, reason: 'queue-clear: no session for chat' }
+      browserShellQueuedMessagesStore.clearConversation(
+        session.context.identity.scopeId,
+        session.identity.conversation.id,
+      )
+      return { handled: true }
+    },
     'set-draft': (command) => {
       const session = ensureCommandSession(command.chatId)
       if (!session) return { handled: false, reason: 'set-draft: no session for chat' }
@@ -2064,6 +2195,14 @@ export function installChatCommandBridge(
     const nextRuntimeSettingsSignature = settingsPreferencesRuntimeSignature(settingsPreferencesStore.getSnapshot())
     if (nextRuntimeSettingsSignature === lastRuntimeSettingsSignature) return
     lastRuntimeSettingsSignature = nextRuntimeSettingsSignature
+    scheduleActiveTabSnapshotRefresh()
+  }))
+
+  // The queued-messages store owns the queue this page's chips render from
+  // (snapshot composer.queuedMessages); resend the snapshot when it changes
+  // (enqueue, drain, remove). The one-tick defer coalesces bursts and the
+  // snapshot signature drops no-op resends for unrelated conversations.
+  commandCleanups.push(browserShellQueuedMessagesStore.subscribe(() => {
     scheduleActiveTabSnapshotRefresh()
   }))
 

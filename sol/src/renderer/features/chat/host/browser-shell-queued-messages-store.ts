@@ -1,26 +1,21 @@
 /**
- * Per-conversation queued-message store + background drainer.
+ * THE queue for chat messages, host-renderer-wide: one per-conversation store
+ * (keyed scopeId:conversationId) and one drain loop serving every surface —
+ * host composers (sidechat/dock) and internal chat pages (via the chat
+ * command bridge's queue commands, projected back as snapshot chips).
  *
- * Queued messages used to live in chat-surface component state, which meant
- * they were discarded on conversation switch and only drained while the
- * composer was mounted with that conversation active. Real workflows queue a
- * message and switch tabs expecting the conversation to keep chaining turns in
- * the background — so the queue lives here, in a host-renderer module store
- * keyed by scopeId:conversationId, and this module also drains queues for
- * conversations with no mounted composer by watching the streaming session
- * state and sending through BrowserShellStreamingSessionService directly (the
- * same headless send path the chat command bridge uses).
+ * Queued messages used to live in per-surface component state, which meant
+ * they were discarded on conversation switch and only drained while their
+ * surface was mounted and active. Real workflows queue a message and switch
+ * tabs expecting the conversation to keep chaining turns in the background —
+ * so the queue lives here, and the store drains it by watching the streaming
+ * session state and sending through BrowserShellStreamingSessionService
+ * directly, whether or not any surface is mounted.
  *
- * Coordination with the composer: a mounted composer registers itself for its
- * conversation (registerComposer) and owns that conversation's drain — its
- * send path additionally runs title generation and activity marking. The
- * background drainer only touches unregistered conversations. Both paths
- * single-flight through beginDrain/endDrain.
- *
- * Background sends intentionally skip title generation and activity marking
- * (those are host-context actions the module can't reach); the send itself,
- * persistence, and streaming all ride the normal session service path, so the
- * full transcript is there when the user switches back.
+ * Surfaces enqueue fully-contextualized entries (prepared send + chatContext
+ * snapshot) and run their interactive extras (title generation, activity
+ * marking) at ENQUEUE time; the drain itself is uniform and headless. A
+ * mounted composer's registration only lifts retry suspensions.
  */
 
 import type { ChatMessageMetadata } from '@inspector/contracts'
@@ -47,6 +42,8 @@ export type QueuedConversationMessage = {
   scopeId: string
   sessionId: string
   conversationId: string
+  /** Which surface queued it: a host composer or an internal chat page. */
+  origin: 'composer' | 'page'
   /** Display text for the composer's queue chips. */
   text: string
   /** Raw composer input, restored on "edit". */
@@ -55,13 +52,14 @@ export type QueuedConversationMessage = {
   queuedAtMs: number
   prepared: PreparedChatSend
   /**
-   * Context snapshot from queue time. Background drains stamp runtime
-   * metadata and the host body from this, mirroring the composer send path
-   * (use-chat-send handleSendPrepared + mergeOptionsWithHostBody).
+   * Context snapshot from queue time. Drains stamp runtime metadata and the
+   * host body from this, mirroring the interactive send paths
+   * (use-chat-send handleSendPrepared + mergeOptionsWithHostBody for host
+   * composers; handleSendCommand for chat pages).
    */
   chatContext: BrowserShellChatContextPayload
   backgroundSendAttempts: number
-  /** Set once background retries are exhausted; cleared when a composer returns. */
+  /** Set once drain retries are exhausted; cleared when a composer returns. */
   suspended?: boolean
 }
 
@@ -165,6 +163,9 @@ export class BrowserShellQueuedMessagesStore {
     const key = queueKey(entry.scopeId, entry.conversationId)
     this.setQueue(key, [...this.getQueue(entry.scopeId, entry.conversationId), queued])
     this.ensureSessionWatcher(queued)
+    // The watcher only self-fires on creation; an enqueue onto an existing
+    // watcher while the session is already idle must drain now.
+    this.maybeDrain(key)
     return queued
   }
 
@@ -185,9 +186,10 @@ export class BrowserShellQueuedMessagesStore {
   }
 
   /**
-   * A mounted composer claims its conversation's drain: the background
-   * drainer stays away while any registration is held. Returning also lifts
-   * background-retry suspensions so the interactive path can retry them.
+   * A mounted composer registers presence for its conversation. The store owns
+   * ALL draining (there is no separate interactive drain path); registration
+   * only lifts retry suspensions — the user coming back to the conversation is
+   * the signal to try suspended messages again.
    */
   registerComposer(scopeId: string, conversationId: string): () => void {
     const key = queueKey(scopeId, conversationId)
@@ -197,6 +199,7 @@ export class BrowserShellQueuedMessagesStore {
       this.setQueue(key, current.map((entry) => (
         entry.suspended ? { ...entry, suspended: false, backgroundSendAttempts: 0 } : entry
       )))
+      this.maybeDrain(key)
     }
     let released = false
     return () => {
@@ -205,8 +208,6 @@ export class BrowserShellQueuedMessagesStore {
       const count = this.composerRegistrations.get(key) ?? 0
       if (count <= 1) {
         this.composerRegistrations.delete(key)
-        // The composer left with messages still queued — background takes over.
-        this.maybeBackgroundDrain(key)
       } else {
         this.composerRegistrations.set(key, count - 1)
       }
@@ -249,13 +250,18 @@ export class BrowserShellQueuedMessagesStore {
     const key = queueKey(entry.scopeId, entry.conversationId)
     if (this.sessionWatchers.has(key)) return
     const unsubscribe = this.probe.subscribe(entry.scopeId, entry.sessionId, () => {
-      this.maybeBackgroundDrain(key)
+      this.maybeDrain(key)
     })
     this.sessionWatchers.set(key, unsubscribe)
   }
 
-  private maybeBackgroundDrain(key: string): void {
-    if (this.composerRegistrations.has(key)) return
+  /**
+   * The single drain loop for every conversation and every surface, mounted
+   * or not — the sole path from "queued" to "sent". It fires from the session
+   * watcher (streaming-state changes), enqueues, suspension-clears, and its
+   * own completion chain.
+   */
+  private maybeDrain(key: string): void {
     const queue = this.queues.get(key)
     const next = queue?.find((entry) => !entry.suspended)
     if (!next) return
@@ -263,10 +269,11 @@ export class BrowserShellQueuedMessagesStore {
     if (!this.beginDrain(next.scopeId, next.conversationId)) return
 
     this.remove(next.scopeId, next.conversationId, next.id)
-    debugChatSend('queued-messages:background-drain-start', {
+    debugChatSend('queued-messages:drain-start', {
       queuedMessageId: next.id,
       scopeId: next.scopeId,
       conversationId: next.conversationId,
+      origin: next.origin,
       queuedForMs: Date.now() - next.queuedAtMs,
       attempt: next.backgroundSendAttempts + 1,
       textLength: next.text.length,
@@ -275,10 +282,11 @@ export class BrowserShellQueuedMessagesStore {
       .catch((error) => {
         const attempts = next.backgroundSendAttempts + 1
         const suspended = attempts >= MAX_BACKGROUND_SEND_ATTEMPTS
-        warnChatSend('queued-messages:background-drain-failed', {
+        warnChatSend('queued-messages:drain-failed', {
           queuedMessageId: next.id,
           scopeId: next.scopeId,
           conversationId: next.conversationId,
+          origin: next.origin,
           attempt: attempts,
           suspended,
           reason: error instanceof Error ? error.message : String(error),
@@ -292,7 +300,7 @@ export class BrowserShellQueuedMessagesStore {
         // Chain: drain the next queued message once this turn settles (the
         // session watcher also fires on streaming-state changes; this covers
         // sends that resolve without ever flipping isStreaming).
-        this.maybeBackgroundDrain(key)
+        this.maybeDrain(key)
       })
   }
 }

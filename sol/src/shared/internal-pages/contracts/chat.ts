@@ -131,9 +131,33 @@ export interface ChatPageSeedSnapshot {
   imageAttachments?: ChatAttachment[]
 }
 
+/**
+ * A host-queued composer message, projected for chip rendering and
+ * edit-restore. `text` is the chip display text; `inputText`/`html` restore
+ * the composer on edit. Attachments stay host-side (the queued send delivers
+ * them). `runtime` is present only when the message was queued with an
+ * explicit per-message model pick — edit restores it to the model picker and
+ * steer re-stamps it, so the pick survives leaving the queue.
+ */
+export interface ChatPageQueuedMessageSnapshot {
+  id: string
+  text: string
+  inputText: string
+  html: string
+  runtime?: BrowserShellRuntimeSelection
+}
+
 export interface ChatPageComposerSnapshot {
   draft: string
   pendingSeed?: ChatPageSeedSnapshot
+  /**
+   * Host-owned queued messages for this conversation. Present (possibly
+   * empty) whenever the host owns queueing — the page renders chips from
+   * this list and posts queue/queue-remove/queue-clear commands instead of
+   * keeping a local queue. Absent on older hosts, which tells the page to
+   * fall back to its legacy page-local queue.
+   */
+  queuedMessages?: ChatPageQueuedMessageSnapshot[]
 }
 
 export interface ChatPageProjectSnapshot {
@@ -218,6 +242,22 @@ export type ChatPageCommand =
       imageAttachments?: ChatAttachment[]
       tabAttachments?: BrowserTabAttachmentDescriptor[]
     }
+  | {
+      type: 'queue'
+      chatId: string
+      clientMessageId?: string
+      runtime?: Partial<BrowserShellRuntimeSelection>
+      /** Final send text (attachment notes already combined in). */
+      text: string
+      /** Raw composer text, echoed back in the snapshot for edit-restore. */
+      inputText?: string
+      htmlContent?: string
+      mentionContexts?: MentionContextDescriptor[]
+      imageAttachments?: ChatAttachment[]
+      tabAttachments?: BrowserTabAttachmentDescriptor[]
+    }
+  | { type: 'queue-remove'; chatId: string; queuedMessageId: string }
+  | { type: 'queue-clear'; chatId: string }
   | { type: 'cancel'; chatId: string }
   | { type: 'continue'; chatId: string }
   | { type: 'preview-tab'; tabId: number | null }
