@@ -71,6 +71,7 @@ import { normalizeProviderImagesForPi } from './image-normalization'
 import { startSolMemoryStartupTask } from '@main/lib/memory/memory-pipeline'
 import { memoryThreadIdForChatIdentity } from '@main/lib/memory/memory-sqlite'
 import { recordMemoryUsageFromCanonicalEvents } from '@main/lib/memory/memory-usage'
+import { chatTurnTccTelemetryRecorder } from '@main/lib/observability/tcc/chat-turn-recorder'
 import { isPrivateBrowsingProfileId } from '@main/features/private-browsing/private-browsing'
 import type {
   SolAgentHostBrowserHarnessContext,
@@ -268,7 +269,7 @@ function resolveRuntimeCwd(request: Pick<BrowserShellChatTurnStartRequest, 'cont
   return resolveCwdForChat(request.sessionId, request.chatTitle)
 }
 
-function turnStatusFromEnd(payload: BrowserShellChatEndPayload): ChatTurnStatus {
+function turnStatusFromEnd(payload: BrowserShellChatEndPayload): Exclude<ChatTurnStatus, 'running'> {
   if (payload.ok) return 'completed'
   if (payload.reason === 'aborted') return 'cancelled'
   return 'failed'
@@ -484,6 +485,7 @@ export class ChatTurnService {
     })
     this.activeByRequestId.set(request.requestId, active)
     this.activeByTurnId.set(turnId, active)
+    this.beginTurnTccTelemetry(active, 'user')
     logChatSendDebug('chat-turn-service:start-turn-created', {
       requestId: request.requestId,
       turnId,
@@ -585,6 +587,7 @@ export class ChatTurnService {
     })
     this.activeByRequestId.set(requestId, active)
     this.activeByTurnId.set(turnId, active)
+    this.beginTurnTccTelemetry(active, 'agent')
     logChatSendDebug('chat-turn-service:agent-initiated-turn-created', {
       requestId,
       turnId,
@@ -1133,6 +1136,7 @@ export class ChatTurnService {
       reason: 'aborted',
     }, 'cancelled')
     this.journal.completeTurn(active.turnId, 'cancelled', undefined, completedAt)
+    this.finishTurnTccTelemetry(active, 'cancelled', undefined, completedAt)
     this.sendEnd(active, endPayload)
     this.disposeActiveTurn(active)
   }
@@ -1396,6 +1400,7 @@ export class ChatTurnService {
     void persistChatTurnCompletedHistory(active.request, events, endPayload).catch((error) => {
       console.warn('[chat-turn-service] failed to persist completed chat history:', error instanceof Error ? error.message : String(error))
     })
+    this.finishTurnTccTelemetry(active, status, endPayload.message, completedAt)
     this.sendEnd(active, endPayload)
     this.disposeActiveTurn(active)
   }
@@ -1524,6 +1529,45 @@ export class ChatTurnService {
     return { ok: true, turnId: null }
   }
 
+  /**
+   * TCC chat telemetry is a host concern recorded here, at the one point every
+   * harness's turns flow through, so new runtime extensions are covered by
+   * default. Pi turns are skipped: the Pi harness keeps its richer raw-event
+   * instrumentation inside the agent host (see chat-turn-recorder.ts).
+   */
+  private beginTurnTccTelemetry(active: ActiveTurn, origin: 'user' | 'agent'): void {
+    if (active.source === PI_RUNTIME_PROVIDER_ID) return
+    chatTurnTccTelemetryRecorder.beginTurn({
+      turnId: active.turnId,
+      chatSessionId: active.request.sessionId,
+      conversationId: active.conversationId,
+      runId: active.runId,
+      provider: active.source,
+      modelId: active.modelId,
+      harnessLabel: getRuntimeManagedAgentExtensionForProvider(active.source)?.metadata?.label,
+      chatMode: active.request.context.runtime.chatMode === 'plan' ? 'plan' : 'agent',
+      origin,
+      userText: latestUserTextFromRequest(active.request),
+      startedAt: active.startedAt,
+    })
+  }
+
+  private finishTurnTccTelemetry(
+    active: ActiveTurn,
+    status: Exclude<ChatTurnStatus, 'running'>,
+    message: string | undefined,
+    completedAt: number,
+  ): void {
+    void chatTurnTccTelemetryRecorder.finishTurn(active.turnId, {
+      status,
+      message,
+      completedAt,
+      // Both sinks stamp active.modelId with the model each harness reports
+      // per event, so by turn end this is the model actually used.
+      usedModelId: active.modelId,
+    })
+  }
+
   private persistAndBroadcast(active: ActiveTurn, events: CanonicalSolAgentEvent[]): void {
     if (events.length === 0) return
     // File-back large inline image bytes ONCE here, at the single fan-out point,
@@ -1535,6 +1579,7 @@ export class ChatTurnService {
     // OOM. Idempotent: the journal insert re-running this is a no-op on refs.
     const refEvents = events.map((event) => this.journal.fileBackEventImages(event))
     this.journal.appendEvents(refEvents)
+    chatTurnTccTelemetryRecorder.recordEvents(active.turnId, refEvents)
     const payload: BrowserShellChatTurnEventsPayload = {
       turnId: active.turnId,
       events: refEvents,
@@ -1610,6 +1655,10 @@ export class ChatTurnService {
     active.subscribers.clear()
     this.activeByRequestId.delete(active.requestId)
     this.activeByTurnId.delete(active.turnId)
+    // Safety net: finishTurnTccTelemetry already popped the record on the end
+    // paths; this only drops a leftover record if a turn is disposed without
+    // ever reaching an end payload.
+    chatTurnTccTelemetryRecorder.abandonTurn(active.turnId)
   }
 }
 
