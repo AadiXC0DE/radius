@@ -1,6 +1,7 @@
 import * as React from 'react';
 import clsx from 'clsx';
 import { BookOpenText, Check, ChevronRight, Copy, Globe, Layers, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react';
+import { Claude } from '@lobehub/icons';
 import { CappedPre } from '../tools/CappedPre';
 import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
 import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
@@ -53,6 +54,7 @@ const EMPTY_COUNTS = {
     browser: 0,
     mcp: 0,
     skills: 0,
+    questions: 0,
     other: 0,
     runningCreated: 0,
     runningEdited: 0,
@@ -65,6 +67,7 @@ const EMPTY_COUNTS = {
     runningBrowser: 0,
     runningMcp: 0,
     runningSkills: 0,
+    runningQuestions: 0,
     runningOther: 0,
 };
 function plural(count, singular, pluralValue = `${singular}s`) {
@@ -92,6 +95,8 @@ function sentenceVerb(verb, active) {
             return active ? 'Fetching' : 'Fetched';
         case 'used':
             return active ? 'Using' : 'Used';
+        case 'asked':
+            return active ? 'Asking' : 'Asked';
     }
 }
 function lowerVerb(verb, active) {
@@ -177,6 +182,12 @@ function classifyTool(item) {
     const metadata = item.tool;
     const command = commandFromTool(item);
     const path = pathFromTool(item);
+    // A blocking user question (Claude Code AskUserQuestion): its own verb
+    // so the row reads "Asking/Asked a question" with the Claude mark
+    // instead of a terminal command row.
+    if (toolName === 'askuserquestion') {
+        return { key: item.key, verb: 'asked', label: 'a question', tool: item };
+    }
     if (isBrowserHarnessToolName(toolName)) {
         return {
             key: item.key,
@@ -291,6 +302,8 @@ function buildWorkModel(items) {
             isRunning ? counts.runningMcp += 1 : counts.mcp += 1;
         else if (detail.verb === 'used')
             isRunning ? counts.runningSkills += 1 : counts.skills += 1;
+        else if (detail.verb === 'asked')
+            isRunning ? counts.runningQuestions += 1 : counts.questions += 1;
         else
             isRunning ? counts.runningOther += 1 : counts.other += 1;
     }
@@ -375,6 +388,8 @@ function generateWorkSummary(model) {
     }
     pushSummaryPart(parts, 'ran', counts.commands, 'command');
     pushSummaryPart(parts, 'ran', counts.runningCommands, 'command', undefined, true);
+    pushSummaryPart(parts, 'asked', counts.questions, 'question');
+    pushSummaryPart(parts, 'asked', counts.runningQuestions, 'question', undefined, true);
     pushSummaryPart(parts, 'fetched', counts.fetched, 'page');
     pushSummaryPart(parts, 'fetched', counts.runningFetched, 'page', undefined, true);
     const browserDetails = model.details.filter(isBrowserHarnessDetail);
@@ -701,11 +716,21 @@ function MemoryReadDisclosure({ detail, active }) {
         </div>)}
     </div>);
 }
+/**
+ * The Claude mark (same glyph as subagent rows) sized like the lucide
+ * activity icons; the interleaved row passes lucide-only props such as
+ * strokeWidth, which the mark ignores.
+ */
+function AskedQuestionIcon({ className }) {
+    return <Claude size={14} className={className}/>;
+}
 function activityIconForDetail(detail) {
     if (detail.isMemoryRead)
         return BookOpenText;
     if (isBrowserHarnessDetail(detail))
         return Globe;
+    if (detail.verb === 'asked')
+        return AskedQuestionIcon;
     if (detail.tool?.tool?.protocol === 'mcp' || isMcpTool(detail.tool?.toolName))
         return Layers;
     if (detail.verb === 'created' || detail.verb === 'edited' || detail.verb === 'deleted')
@@ -739,6 +764,9 @@ function activityIconForWorkModel(model, latestDetail, isActive) {
     const hasMcpCalls = model.counts.mcp + model.counts.runningMcp > 0;
     if (hasMcpCalls)
         return Layers;
+    const hasQuestions = model.counts.questions + model.counts.runningQuestions > 0;
+    if (hasQuestions)
+        return AskedQuestionIcon;
     return SquareTerminal;
 }
 function commandOutputFromTool(item) {
