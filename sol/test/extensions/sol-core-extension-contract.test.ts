@@ -631,7 +631,7 @@ test('Sol Core surface host API bridge waits for extension contentview readiness
   assert.match(chatCommandBridgeSource, /setSolCoreSurfaceChatConversationScope\(wc, chatId\)/)
   assert.match(chatCommandBridgeSource, /settingsPreferencesStore\.subscribe/)
   assert.match(chatCommandBridgeSource, /settingsPreferencesRuntimeSignature/)
-  assert.match(chatCommandBridgeSource, /runChatReadyForUrl\(getActiveTab\(\)\?\.url\)/)
+  assert.match(chatCommandBridgeSource, /runChatReadyForUrl\(getTab\(\)\?\.url\)/)
   assert.doesNotMatch(chatInternalPageBridgeSource, /chatBridgeRef/)
   assert.doesNotMatch(chatInternalPageBridgeSource, /host\.defaultInferenceProvider/)
 })

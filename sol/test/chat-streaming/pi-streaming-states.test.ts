@@ -182,8 +182,9 @@ test('Pi steering uses the active Sol turn and emits a visible steering event', 
   assert.match(mainSource, /ipcMain\.handle\(\s*CHAT_TURN_STEER_CHANNEL/)
   assert.match(preloadSource, /chatTurnSteer: \(request/)
   assert.match(turnServiceSource, /steerTurn\(request: BrowserShellChatTurnSteerRequest\)/)
-  // Steer emits the "Steered conversation" marker at submission; the renderer
-  // treats it as a collapsible work item (Codex steering model).
+  // Steer emits the "Steered conversation" marker once the harness accepted
+  // the message (steer-delivery contract); the renderer treats it as a
+  // collapsible work item (Codex steering model).
   assert.match(turnServiceSource, /appendServiceEvent\(active, 'system\.notice', \{\s*level: 'info',\s*message: 'Steered conversation',\s*display: 'status',\s*presentation: 'steering',\s*\}\)/)
   assert.doesNotMatch(turnServiceSource, /pendingSteerPivot/)
   assert.doesNotMatch(turnServiceSource, /steer-anchor/)
@@ -192,7 +193,9 @@ test('Pi steering uses the active Sol turn and emits a visible steering event', 
   assert.match(turnServiceSource, /!message && !request\.images\?\.length/)
   assert.match(turnServiceSource, /normalizeProviderImagesForPi\(request\.images\)/)
   assert.match(turnServiceSource, /const steeredMessage = \[message, \.\.\.normalizedImages\.sourceTextParts\]/)
-  assert.match(turnServiceSource, /steerPiRun\(active\.requestId, steeredMessage, normalizedImages\.images\)/)
+  // Pi steers dispatch through the shared per-provider hook.
+  assert.match(turnServiceSource, /await this\.dispatchSteerToHarness\(active, steeredMessage, normalizedImages\.images\)/)
+  assert.match(turnServiceSource, /steerPiRun\(active\.requestId, message, images\)/)
   assert.match(runnerSource, /export function steerPiRun/)
   assert.match(managerSource, /type: 'steer_pi_turn'/)
   assert.match(hostEntrySource, /type: 'steer'/)

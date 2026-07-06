@@ -230,7 +230,7 @@ const defaultDependencies: CodexRuntimeExtensionDependencies = {
   },
   steerTurn: async (input) => {
     const { steerCodexBridgeRun } = await import('../../../lib/codex/codex-bridge-runner.ts')
-    steerCodexBridgeRun(input.requestId, input.message, input.images)
+    await steerCodexBridgeRun(input.requestId, input.message, input.images)
   },
   getAuthStatus: async () => {
     return getCachedDefaultCodexAuthStatus()

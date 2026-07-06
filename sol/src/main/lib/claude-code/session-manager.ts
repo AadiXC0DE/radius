@@ -545,8 +545,13 @@ export class ClaudeCodeSessionManager {
   }
 
   steerTurn(requestId: string, message: string, images?: SolAgentHostImage[]): void {
+    // Per the turn.steer contract: throw when the message cannot reach the
+    // live turn (session already gone) so the chat turn service re-delivers
+    // it as the next turn instead of dropping it.
     const session = this.findSessionByRequestId(requestId)
-    if (!session) return
+    if (!session) {
+      throw new Error('No active Claude Code session to steer.')
+    }
     const inputImages: ClaudeCodeUserInputImage[] = (images ?? [])
       .filter((image): image is SolAgentHostImage => Boolean(image?.data && image.mimeType))
       .map((image) => ({ mimeType: image.mimeType, data: image.data }))

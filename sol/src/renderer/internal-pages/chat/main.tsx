@@ -169,6 +169,9 @@ import '@renderer/shared/styles/browser-shell.css'
 const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
 const DEFAULT_INTERNAL_CHAT_ACCENT = '#8ddfba'
 const INTERNAL_CHAT_TERMINAL_HEIGHT_PX = 240
+// Long enough for slow turn starts (model spin-up, permission prompts); a
+// wedge only resolves this way when a drained send truly went nowhere.
+const QUEUED_DRAIN_WATCHDOG_MS = 30_000
 const EMPTY_CHAT_MESSAGES: readonly ChatMessage[] = []
 const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
@@ -1741,6 +1744,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const next = queuedMessages[0]
     if (!next || drainingQueuedMessageRef.current) return
     drainingQueuedMessageRef.current = next.id
+    // Anti-wedge watchdog: the draining ref normally clears when the turn
+    // starts streaming. If the posted command dies in transit (a host bridge
+    // gap) no turn ever starts, the ref stays set, and the whole queue stalls
+    // permanently. Clear the ref (never restore the chip — a false positive
+    // on a slow turn start must not double-send) so later queued messages can
+    // still drain.
+    window.setTimeout(() => {
+      if (drainingQueuedMessageRef.current !== next.id) return
+      drainingQueuedMessageRef.current = null
+      warnChatSend('internal-page:queued-drain-watchdog-cleared', {
+        chatId: resolvedChatId,
+        queuedMessageId: next.id,
+        textLength: next.inputText.length,
+      })
+    }, QUEUED_DRAIN_WATCHDOG_MS)
     setQueuedMessages((current) => current[0]?.id === next.id ? current.slice(1) : current)
     void submitContent(
       {

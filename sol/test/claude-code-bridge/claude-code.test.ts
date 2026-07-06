@@ -335,3 +335,14 @@ test('Claude account lane is not configured by API key auth status', async () =>
     authLabel: 'API key',
   })
 })
+
+test('claude code steer throws when no live session can accept the message', async () => {
+  // turn.steer contract: a steer that cannot reach a live SDK session must
+  // throw (not silently return) so the chat turn service re-delivers the
+  // message as the next turn instead of dropping it.
+  const { steerClaudeCodeRun } = await import('../../src/main/lib/claude-code/session-manager.ts')
+  assert.throws(
+    () => steerClaudeCodeRun('claude-steer-request-without-active-session', 'follow up'),
+    /No active Claude Code session to steer/,
+  )
+})
