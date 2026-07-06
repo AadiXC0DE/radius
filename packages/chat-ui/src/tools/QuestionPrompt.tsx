@@ -285,7 +285,10 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
                   setHighlight(0)
                 }}
                 disabled={disabled}
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-colors ${
+                // pt/pb are deliberately asymmetric by 2px: the text's
+                // descender space reads as bottom padding, so a geometric
+                // center leaves the glyphs looking high in the pill.
+                className={`inline-flex items-center gap-1 rounded-full border px-2 pb-px pt-[3px] text-xs transition-colors ${
                   active
                     ? 'border-neutral-300 bg-neutral-100 text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100'
                     : 'border-neutral-200 text-neutral-500 hover:text-neutral-900 dark:border-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-100'
