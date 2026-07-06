@@ -21,7 +21,12 @@ async function walkRuntimeExtensionFiles(dir: string): Promise<string[]> {
 // content assertions used to grep `pi-cli.ts`; they now grep the concatenation of every TS
 // file under `runtime-extension/` so a moved-but-still-present substring still matches.
 async function readRuntimeExtensionAggregate(): Promise<string> {
-  const files = await walkRuntimeExtensionFiles(runtimeExtensionDir)
+  // The harness-agnostic browser-use primitive (tool factory, schemas, redaction, RPC
+  // transport) lives beside the pi extension and is bundled into it; span both trees.
+  const files = [
+    ...(await walkRuntimeExtensionFiles(runtimeExtensionDir)),
+    ...(await walkRuntimeExtensionFiles(join(repoRoot, 'sol/src/main/lib/browser-use'))),
+  ]
   const sources = await Promise.all(files.map((file) => readFile(file, 'utf8')))
   return sources.join('\n')
 }
@@ -329,7 +334,7 @@ test('Sol packages Pi runtime with browser harness tools and RPC bridge', async 
   assert.match(runtimeExtension, /tab\.playwright/)
   assert.match(runtimeExtension, /globalThis\.\*/)
   assert.match(runtimeExtension, /executeBrowserHarnessRpcTool/)
-  assert.match(runtimeExtension, /content: ToolResult\['content'\] = \[\{ type: 'text', text: toolText\(value\) \}\]/)
+  assert.match(runtimeExtension, /content: ToolResult\['content'\] = \[\{ type: 'text', text: capModelVisibleToolText\(toolText\(value\)\) \}\]/)
   assert.match(runtimeExtension, /\{ type: 'image', mimeType: image\.mimeType, data: image\.data \}/)
   assert.match(runtimeExtension, /record\.data\.trim\(\)\.length > 0/)
   assert.match(runtimeExtension, /sanitizeProviderPayloadImages/)
