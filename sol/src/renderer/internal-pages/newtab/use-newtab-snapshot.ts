@@ -108,6 +108,20 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
     ...EMPTY_GLOBAL,
     ...(settingsPreferences.hydrated ? settingsRuntimeSnapshot : {}),
   }))
+  // True once a real source's values are actually IN `global`. Until then it
+  // holds the module-scope fallbacks in EMPTY_GLOBAL, and painting composer
+  // identity (default model/effort/permissions) from those shows values the
+  // user never chose — the new-tab "Extra High → High" effort flash.
+  // Surfaces with a synchronous preload read are hydrated at first render;
+  // the extension-hosted chat page flips this when the async bridge answers.
+  // Deliberately set in the same state batch as the corresponding
+  // setGlobalState so there is no commit where the gate is open but the
+  // values are still the fallbacks.
+  const [settingsApplied, setSettingsApplied] = React.useState(
+    () => settingsPreferences.hydrated,
+  )
+  const [hostGlobalApplied, setHostGlobalApplied] = React.useState(false)
+  const runtimeDefaultsReady = settingsApplied || hostGlobalApplied
   const [tab, setTabState] = React.useState<NewtabTabSnapshot>(() => initialTabSnapshot(info))
   // Once the host pushes its authoritative tab snapshot, the URL query is no
   // longer a source of truth for projectAttachment. This flag lets the
@@ -122,6 +136,7 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
       agentHarnessModelCatalogs: detail.agentHarnessModelCatalogs,
     })
     setGlobalState({ ...EMPTY_GLOBAL, ...detail })
+    setHostGlobalApplied(true)
   }, [])
   const applyTabSnapshot = React.useCallback((detail: NewtabTabSnapshot | null | undefined) => {
     if (!detail) return
@@ -139,6 +154,7 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
       if (!settingsRuntimeSnapshot.agentPermissions) delete next.agentPermissions
       return next
     })
+    setSettingsApplied(true)
   }, [settingsPreferences.hydrated, settingsRuntimeSnapshot])
 
   /**
@@ -202,6 +218,7 @@ export function useNewtabSnapshot(info: ProjectAttachmentSource) {
   return {
     global,
     tab,
+    runtimeDefaultsReady,
     setProjectAttachment,
     suggestionLoader,
     applyGlobalSnapshot,

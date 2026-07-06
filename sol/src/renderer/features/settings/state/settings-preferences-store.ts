@@ -118,13 +118,9 @@ const INITIAL_SETTINGS_PREFERENCES_SNAPSHOT: SettingsPreferencesSnapshot = {
   hydrated: false,
 }
 
-const settingsPreferencesExternalStore = createExternalStore<SettingsPreferencesSnapshot>({
-  initial: INITIAL_SETTINGS_PREFERENCES_SNAPSHOT,
-})
-
 type BrowserShellSettingsApi = Pick<
   Window['browserShell'],
-  'getSettingsPreferences' | 'onSettingsPreferencesUpdated'
+  'getSettingsPreferences' | 'getSettingsPreferencesSync' | 'onSettingsPreferencesUpdated'
 >
 
 function getBrowserShellSettingsApi(): BrowserShellSettingsApi | null {
@@ -138,6 +134,37 @@ function getBrowserShellSettingsApi(): BrowserShellSettingsApi | null {
   }
   return api
 }
+
+/**
+ * Synchronous boot seed. `useSyncExternalStore` reads the snapshot during
+ * the first render — before any subscription or async IPC can land — so a
+ * fresh webContents would otherwise paint composer identity (default
+ * model/effort/permissions) from hardcoded fallbacks and visibly repaint
+ * once the real payload arrives (the new-tab effort flash). Reading the
+ * payload synchronously here makes the very first snapshot hydrated.
+ * Only surfaces with the full contentview preload have the sync API; the
+ * extension-hosted internal pages have no synchronous IPC at all and stay
+ * unhydrated here — they gate composer identity on hydration instead
+ * (`runtimeDefaultsReady` in use-newtab-snapshot). The async fetch +
+ * subscription in startSettingsPreferencesStore still run and converge.
+ */
+function readInitialSettingsPreferencesSnapshot(): SettingsPreferencesSnapshot {
+  if (typeof window === 'undefined') return INITIAL_SETTINGS_PREFERENCES_SNAPSHOT
+  const read = window.browserShell?.getSettingsPreferencesSync
+  if (typeof read !== 'function') return INITIAL_SETTINGS_PREFERENCES_SNAPSHOT
+  try {
+    const preferences = read()
+    if (!isRecord(preferences)) return INITIAL_SETTINGS_PREFERENCES_SNAPSHOT
+    applyRuntimeProviderModelsFromSettingsPreferences(preferences)
+    return settingsPreferencesSnapshotFromPreferences(preferences)
+  } catch {
+    return INITIAL_SETTINGS_PREFERENCES_SNAPSHOT
+  }
+}
+
+const settingsPreferencesExternalStore = createExternalStore<SettingsPreferencesSnapshot>({
+  initial: readInitialSettingsPreferencesSnapshot(),
+})
 
 function publishSettingsPreferences(
   preferences: Record<string, unknown> | null | undefined,

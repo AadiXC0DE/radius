@@ -503,7 +503,10 @@ test('composer runtime picker groups models by harness and keeps runtime chips a
   assert.match(inputSource, /const groupedModelPicker = Boolean\(modelFeature\?\.groups\?\.length\)/)
   assert.match(inputSource, /const modelFeatureValue = modelFeature/)
   assert.match(inputSource, /setModelValue\(modelFeatureValue\)/)
-  assert.match(inputSource, /\[hasModelFeature, modelFeatureValue\]/)
+  // The model mirror resyncs during render (not in an effect) so outside
+  // runtime changes paint in the same commit; keyed on the same pair the
+  // old effect used as deps.
+  assert.match(inputSource, /prevModelSync\.hasModelFeature !== hasModelFeature \|\| prevModelSync\.modelFeatureValue !== modelFeatureValue/)
   assert.match(inputSource, /const modelSelectionRef = React\.useRef<ChatInputModelSelection \| null>\(null\)/)
   assert.match(inputSource, /modelSelectionRef\.current = nextSelection/)
   assert.match(inputSource, /const modelSelection = explicitSelection \?\? visibleSelection/)

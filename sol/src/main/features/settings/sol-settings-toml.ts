@@ -19,7 +19,7 @@ import {
  *
  *   [chat]
  *   default_model = "claude-code/opus-4-8"
- *   intelligence = "xhigh"
+ *   effort = "xhigh"
  *   speed = "fast"
  *
  *   [agents.claude-code]
@@ -77,6 +77,8 @@ type ChatDefaultField = 'model' | 'intelligenceLevel' | 'speed'
 const CHAT_DEFAULT_KEYS: Record<string, ChatDefaultField> = {
   default_model: 'model',
   model: 'model',
+  effort: 'intelligenceLevel',
+  default_effort: 'intelligenceLevel',
   intelligence: 'intelligenceLevel',
   intelligence_level: 'intelligenceLevel',
   speed: 'speed',
@@ -85,7 +87,7 @@ const CHAT_DEFAULT_KEYS: Record<string, ChatDefaultField> = {
 /** Canonical TOML key written for each declared-default field. */
 const CHAT_FIELD_TOML_KEYS: Record<ChatDefaultField, string> = {
   model: 'default_model',
-  intelligenceLevel: 'intelligence',
+  intelligenceLevel: 'effort',
   speed: 'speed',
 }
 
