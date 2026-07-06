@@ -65,7 +65,8 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
   // options.length for the "Other" row (the Enter target).
   const [highlight, setHighlight] = React.useState(0)
   const [pending, setPending] = React.useState(false)
-  const otherTextareaRef = React.useRef<HTMLTextAreaElement | null>(null)
+  // One "Other" textarea per question panel (all panels stay mounted).
+  const otherTextareaRefs = React.useRef<Record<number, HTMLTextAreaElement | null>>({})
 
   const disabled = pending || onPermissionReply == null
   const question = questions[currentIndex] ?? null
@@ -180,8 +181,8 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
       if (option) chooseOption(option.label)
       return
     }
-    otherTextareaRef.current?.focus()
-  }, [chooseOption, question])
+    otherTextareaRefs.current[currentIndex]?.focus()
+  }, [chooseOption, currentIndex, question])
 
   /**
    * Enter: select the highlighted row while the current question is
@@ -194,7 +195,7 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
         const option = question.options[highlight]
         if (option) chooseOption(option.label)
       } else {
-        otherTextareaRef.current?.focus()
+        otherTextareaRefs.current[currentIndex]?.focus()
       }
       return
     }
@@ -261,7 +262,6 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
   if (!request || !question) return null
 
   const providerName = providerDisplayName(request.provider)
-  const currentDraft = draftFor(currentIndex)
   const submitLabel = pending ? 'Submitting…' : allAnswered ? 'Submit' : 'Answer'
   const submitBlocked = !allAnswered
 
@@ -302,112 +302,137 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
         </div>
       ) : null}
 
-      <div className="px-2 pb-2">
-        <div className="text-[15px] font-medium leading-6 text-neutral-950 dark:text-neutral-50">
-          {question.question}
-        </div>
-        {question.multiSelect ? (
-          <div className="mt-1 text-[13px] text-neutral-400 dark:text-neutral-500">
-            Select all that apply
-          </div>
-        ) : null}
-      </div>
-
-      <div className="space-y-0.5">
-        {question.options.map((option, index) => {
-          const isHighlighted = index === highlight
-          const isChosen = currentDraft.chosen.includes(option.label)
+      {/*
+        Every question panel occupies the same grid cell, so the card takes
+        the tallest question's height for the whole prompt and never resizes
+        when switching questions — the header pills and footer stay put under
+        the pointer. Inactive panels are visibility-hidden: still sized, but
+        unclickable and out of the tab order.
+      */}
+      <div className="grid">
+        {questions.map((entry, questionIndex) => {
+          const active = questionIndex === currentIndex
+          const draft = draftFor(questionIndex)
+          const otherHasText = Boolean(draft.other.trim())
+          const otherLit = (active && highlight === entry.options.length) || otherHasText
           return (
-            <button
-              key={option.label}
-              type="button"
-              onClick={() => pickRow(index)}
-              onMouseEnter={() => setHighlight(index)}
-              disabled={disabled}
-              title={option.description}
-              className={`group flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-xl px-2.5 text-left transition-colors ${
-                isHighlighted || isChosen
-                  ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
-                  : 'text-neutral-500 dark:text-neutral-500'
-              } ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+            <div
+              key={entry.question}
+              aria-hidden={!active}
+              className={`col-start-1 row-start-1 ${active ? '' : 'invisible'}`}
             >
-              <span
-                className={`flex h-6 w-4 shrink-0 items-center text-[15px] tabular-nums ${
-                  isHighlighted || isChosen
-                    ? 'text-neutral-400 dark:text-neutral-500'
-                    : 'text-neutral-300 dark:text-neutral-600'
-                }`}
-              >
-                {isChosen ? <Check className="size-3.5" /> : `${index + 1}.`}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-[14px]">{option.label}</span>
-              {option.description ? (
-                <span className="hidden min-w-0 flex-1 truncate text-right text-[12px] text-neutral-400 sm:block dark:text-neutral-600">
-                  {option.description}
-                </span>
-              ) : null}
-            </button>
+              <div className="px-2 pb-2">
+                <div className="text-[15px] font-medium leading-6 text-neutral-950 dark:text-neutral-50">
+                  {entry.question}
+                </div>
+                {entry.multiSelect ? (
+                  <div className="mt-1 text-[13px] text-neutral-400 dark:text-neutral-500">
+                    Select all that apply
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="space-y-0.5">
+                {entry.options.map((option, index) => {
+                  const isHighlighted = active && index === highlight
+                  const isChosen = draft.chosen.includes(option.label)
+                  return (
+                    <button
+                      key={option.label}
+                      type="button"
+                      onClick={() => pickRow(index)}
+                      onMouseEnter={() => setHighlight(index)}
+                      disabled={disabled}
+                      title={option.description}
+                      className={`group flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-xl px-2.5 text-left transition-colors ${
+                        isHighlighted || isChosen
+                          ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
+                          : 'text-neutral-500 dark:text-neutral-500'
+                      } ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
+                    >
+                      <span
+                        className={`flex h-6 w-4 shrink-0 items-center text-[15px] tabular-nums ${
+                          isHighlighted || isChosen
+                            ? 'text-neutral-400 dark:text-neutral-500'
+                            : 'text-neutral-300 dark:text-neutral-600'
+                        }`}
+                      >
+                        {isChosen ? <Check className="size-3.5" /> : `${index + 1}.`}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-[14px]">{option.label}</span>
+                      {option.description ? (
+                        <span className="hidden min-w-0 flex-1 truncate text-right text-[12px] text-neutral-400 sm:block dark:text-neutral-600">
+                          {option.description}
+                        </span>
+                      ) : null}
+                    </button>
+                  )
+                })}
+
+                <label
+                  onMouseEnter={() => setHighlight(entry.options.length)}
+                  className={`group flex min-h-9 w-full min-w-0 items-start gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition-colors ${
+                    otherLit
+                      ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
+                      : 'text-neutral-500 dark:text-neutral-500'
+                  } ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-text'}`}
+                >
+                  <span
+                    className={`flex h-6 w-4 shrink-0 items-center text-[15px] tabular-nums ${
+                      otherLit
+                        ? 'text-neutral-400 dark:text-neutral-500'
+                        : 'text-neutral-300 dark:text-neutral-600'
+                    }`}
+                  >
+                    {otherHasText ? <Check className="size-3.5" /> : `${entry.options.length + 1}.`}
+                  </span>
+                  <textarea
+                    ref={(element) => {
+                      otherTextareaRefs.current[questionIndex] = element
+                    }}
+                    aria-label="Other answer"
+                    value={draft.other}
+                    onFocus={() => setHighlight(entry.options.length)}
+                    onChange={(event) => {
+                      setOtherText(event.target.value)
+                      setHighlight(entry.options.length)
+                    }}
+                    disabled={disabled}
+                    rows={1}
+                    placeholder="Other…"
+                    data-permission-guidance-input=""
+                    className="min-h-6 w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"
+                  />
+                </label>
+              </div>
+            </div>
           )
         })}
+      </div>
 
-        <label
-          onMouseEnter={() => setHighlight(question.options.length)}
-          className={`group flex min-h-9 w-full min-w-0 items-start gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition-colors ${
-            highlight === question.options.length || currentDraft.other.trim()
-              ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50'
-              : 'text-neutral-500 dark:text-neutral-500'
-          } ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-text'}`}
+      <div className="flex min-h-9 items-center justify-end gap-2 pt-1.5">
+        <button
+          type="button"
+          onClick={chatInstead}
+          disabled={disabled}
+          title={`Dismiss the questions and reply to ${providerName} in chat`}
+          className="rounded-full px-2 py-1 text-sm text-neutral-500 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-400 dark:hover:text-neutral-100"
         >
-          <span
-            className={`flex h-6 w-4 shrink-0 items-center text-[15px] tabular-nums ${
-              highlight === question.options.length || currentDraft.other.trim()
-                ? 'text-neutral-400 dark:text-neutral-500'
-                : 'text-neutral-300 dark:text-neutral-600'
-            }`}
-          >
-            {currentDraft.other.trim() ? <Check className="size-3.5" /> : `${question.options.length + 1}.`}
-          </span>
-          <textarea
-            ref={otherTextareaRef}
-            aria-label="Other answer"
-            value={currentDraft.other}
-            onFocus={() => setHighlight(question.options.length)}
-            onChange={(event) => {
-              setOtherText(event.target.value)
-              setHighlight(question.options.length)
-            }}
-            disabled={disabled}
-            rows={1}
-            placeholder="Other…"
-            data-permission-guidance-input=""
-            className="min-h-6 w-full resize-none overflow-hidden border-0 bg-transparent p-0 text-[14px] leading-6 text-neutral-900 outline-none placeholder:text-neutral-400 disabled:cursor-not-allowed dark:text-neutral-100 dark:placeholder:text-neutral-600"
-          />
-        </label>
-
-        <div className="flex min-h-9 items-center justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={chatInstead}
-            disabled={disabled}
-            title={`Dismiss the questions and reply to ${providerName} in chat`}
-            className="rounded-full px-2 py-1 text-sm text-neutral-500 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-60 dark:text-neutral-400 dark:hover:text-neutral-100"
-          >
-            Chat about it instead
-          </button>
-          <button
-            type="button"
-            onClick={submit}
-            disabled={disabled}
-            aria-disabled={submitBlocked || undefined}
-            title={submitBlocked ? 'Answer every question to submit' : undefined}
-            className={`inline-flex h-9 items-center gap-2 rounded-full bg-[var(--chat-input-send-bg)] px-3.5 text-sm font-medium text-[var(--chat-input-send-fg)] shadow-sm transition-colors hover:bg-[var(--chat-input-send-bg-hover)] disabled:cursor-not-allowed disabled:opacity-60 ${
-              submitBlocked ? 'opacity-70' : ''
-            }`}
-          >
-            <span>{submitLabel}</span>
-            <CornerDownLeft className="size-3.5 opacity-70" />
-          </button>
-        </div>
+          Chat about it instead
+        </button>
+        <button
+          type="button"
+          onClick={submit}
+          disabled={disabled}
+          aria-disabled={submitBlocked || undefined}
+          title={submitBlocked ? 'Answer every question to submit' : undefined}
+          className={`inline-flex h-9 items-center gap-2 rounded-full bg-[var(--chat-input-send-bg)] px-3.5 text-sm font-medium text-[var(--chat-input-send-fg)] shadow-sm transition-colors hover:bg-[var(--chat-input-send-bg-hover)] disabled:cursor-not-allowed disabled:opacity-60 ${
+            submitBlocked ? 'opacity-70' : ''
+          }`}
+        >
+          <span>{submitLabel}</span>
+          <CornerDownLeft className="size-3.5 opacity-70" />
+        </button>
       </div>
     </div>
   )
