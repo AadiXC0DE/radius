@@ -1161,6 +1161,7 @@ export type BrowserTabSelectionOptions = {
 const SITE_DETAILS_SETTINGS_URL = 'sol://settings/content/siteDetails?site='
 const LOG_NEWTAB_COMMANDS = import.meta.env.DEV
 const ACTIVE_GUEST_FOCUS_RETRY_DELAYS_MS = [0, 50, 150] as const
+const BLANK_TAB_ADDRESS_BAR_FOCUS_RETRY_DELAYS_MS = [0, 50, 150] as const
 
 function createInitialBrowserState(initialUrl: string): BrowserState {
   return {
@@ -2182,6 +2183,17 @@ export function useContentViewRuntime(options: {
   )
 
   React.useEffect(() => clearScheduledActiveGuestFocus, [clearScheduledActiveGuestFocus])
+
+  const scheduleBlankTabAddressBarFocus = React.useCallback((targetTabId: number) => {
+    for (const delayMs of BLANK_TAB_ADDRESS_BAR_FOCUS_RETRY_DELAYS_MS) {
+      window.setTimeout(() => {
+        if (activeTabIdRef.current !== targetTabId) return
+        window.dispatchEvent(new CustomEvent('browser-shell:focus-active-address-bar', {
+          detail: { targetTabId },
+        }))
+      }, delayMs)
+    }
+  }, [])
 
   const managerConfig = {
     allowChromeHistory,
@@ -4797,7 +4809,9 @@ export function useContentViewRuntime(options: {
       } = {},
     ) => {
       if (!webContentsReady) return null
-      const target = resolveTargetUrl(rawValue?.trim() || '', initialUrl)
+      const trimmedRawValue = rawValue?.trim() ?? ''
+      const isBlankTabCreation = trimmedRawValue.length === 0
+      const target = resolveTargetUrl(trimmedRawValue, initialUrl)
       if (!target) return null
       const loadTarget = resolveInternalPageAlias(target)
       clearAutoLastTabReplacement('tab-created')
@@ -4821,12 +4835,10 @@ export function useContentViewRuntime(options: {
         setActiveTabId(wc.id)
       }
       syncTabs({}, activate ? wc.id : undefined)
-      if (activate && !rawValue?.trim()) {
-        window.setTimeout(() => {
-          window.dispatchEvent(new CustomEvent('browser-shell:focus-active-address-bar'))
-        }, 0)
+      if (activate && isBlankTabCreation) {
+        scheduleBlankTabAddressBarFocus(wc.id)
       }
-      if (activate) {
+      if (activate && !isBlankTabCreation) {
         scheduleActiveContentViewFocus({
           reason: 'active-tab-create',
           targetTabId: wc.id,
@@ -4835,7 +4847,17 @@ export function useContentViewRuntime(options: {
       }
       return wc.id
     },
-    [clearAutoLastTabReplacement, initialUrl, logTabSelectionDebug, manager, markPendingActiveTabIntent, scheduleActiveContentViewFocus, syncTabs, webContentsReady],
+    [
+      clearAutoLastTabReplacement,
+      initialUrl,
+      logTabSelectionDebug,
+      manager,
+      markPendingActiveTabIntent,
+      scheduleActiveContentViewFocus,
+      scheduleBlankTabAddressBarFocus,
+      syncTabs,
+      webContentsReady,
+    ],
   )
 
   const createInactiveTabForSplit = React.useCallback(

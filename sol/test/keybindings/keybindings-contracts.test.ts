@@ -107,7 +107,23 @@ test('automatic blank newtab focus reuses an already-open native omnibar', async
     'utf8',
   )
 
-  assert.match(runtimeSource, /new CustomEvent\('browser-shell:focus-active-address-bar'\)/)
+  assert.match(
+    runtimeSource,
+    /BLANK_TAB_ADDRESS_BAR_FOCUS_RETRY_DELAYS_MS = \[0, 50, 150\] as const/,
+  )
+  assert.match(runtimeSource, /activeTabIdRef\.current !== targetTabId/)
+  assert.match(runtimeSource, /new CustomEvent\('browser-shell:focus-active-address-bar', \{/)
+  assert.match(runtimeSource, /detail: \{ targetTabId \}/)
+  assert.match(
+    runtimeSource,
+    /if \(activate && isBlankTabCreation\) \{\s*scheduleBlankTabAddressBarFocus\(wc\.id\)/,
+  )
+  assert.match(runtimeSource, /if \(activate && !isBlankTabCreation\) \{/)
+  assert.match(
+    addressBarSource,
+    /const targetTabId = \(event as CustomEvent<\{ targetTabId\?: number \}>\)\.detail\s*\?\.targetTabId/,
+  )
+  assert.match(addressBarSource, /typeof targetTabId === 'number' && currentActiveTabId !== targetTabId/)
   assert.doesNotMatch(runtimeSource, /pendingNewtabInputFocusIdsRef|newtab\.focus-input-requested/)
   assert.match(addressBarSource, /retargetOpenBlankNewtabOmnibar\('active-tab-change'\)/)
   assert.match(addressBarSource, /latestOmnibarInputRef\.current\.trim\(\)\.length !== 0/)
