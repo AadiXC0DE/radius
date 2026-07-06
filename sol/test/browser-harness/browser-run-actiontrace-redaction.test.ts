@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {
   browserHarnessToolResult,
   redactedBrowserHarnessValue,
-} from '../../src/main/lib/pi/runtime-extension/browser-harness/redaction.ts'
+} from '../../src/main/lib/browser-use/redaction.ts'
 
 // A browser_run result shaped like the harness `evidence` action-trace mode: each
 // action embeds a full page observation. Use a marker string deep inside the

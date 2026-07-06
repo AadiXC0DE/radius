@@ -12,15 +12,6 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
-export function prepareWebSearchArguments(input: unknown): Record<string, unknown> {
-  const candidate = typeof input === 'string' ? { query: input } : sanitizeObjectInput(input)
-  const prepared: Record<string, unknown> = {
-    query: typeof candidate.query === 'string' ? candidate.query.trim() : '',
-  }
-  if (isFiniteNumber(candidate.maxResults)) prepared.maxResults = candidate.maxResults
-  return prepared
-}
-
 export function prepareBrowserRunArguments(input: unknown): Record<string, unknown> {
   const candidate = sanitizeObjectInput(input)
   const code =

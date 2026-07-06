@@ -28,6 +28,9 @@ import type { SolAgentHostBrowserHarnessContext } from '../../src/shared/agent-r
 
 const repoRoot = join(import.meta.dirname, '../../..')
 const runtimeExtensionDir = join(repoRoot, 'sol/src/main/lib/pi/runtime-extension')
+// The harness-agnostic browser-use primitive (tool factory, schemas, redaction) lives
+// beside the pi extension and is bundled into it; the aggregate spans both trees.
+const browserUseDir = join(repoRoot, 'sol/src/main/lib/browser-use')
 
 async function walkRuntimeExtensionFiles(dir: string): Promise<string[]> {
   const collected: string[] = []
@@ -40,7 +43,10 @@ async function walkRuntimeExtensionFiles(dir: string): Promise<string[]> {
 }
 
 async function readRuntimeExtensionAggregate(): Promise<string> {
-  const files = await walkRuntimeExtensionFiles(runtimeExtensionDir)
+  const files = [
+    ...(await walkRuntimeExtensionFiles(runtimeExtensionDir)),
+    ...(await walkRuntimeExtensionFiles(browserUseDir)),
+  ]
   const sources = await Promise.all(files.map((file) => readFile(file, 'utf8')))
   return sources.join('\n')
 }

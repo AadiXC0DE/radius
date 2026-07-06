@@ -1,4 +1,4 @@
-import type { ToolResult } from '../types.ts'
+import type { ToolResult } from './types.ts'
 
 // Strip large/sensitive payloads (image base64 blobs, clipboard text) from harness tool
 // outputs before they are converted into a model-visible string. The canonical observation

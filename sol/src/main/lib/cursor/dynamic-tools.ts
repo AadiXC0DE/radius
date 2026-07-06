@@ -7,9 +7,9 @@ import type {
 import {
   imageUrlFromToolContent,
   textFromToolResult,
-} from '@main/lib/agent-runtime/browser-dynamic-tools.ts'
+} from '@main/lib/browser-use/definitions.ts'
 import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
-import type { ToolDefinition, ToolResult, ToolResultContent } from '@main/lib/pi/runtime-extension/types.ts'
+import type { ToolDefinition, ToolResult, ToolResultContent } from '@main/lib/browser-use/types.ts'
 
 function imageContentFromToolContent(content: ToolResultContent): SDKCustomToolContent | null {
   const imageUrl = imageUrlFromToolContent(content)

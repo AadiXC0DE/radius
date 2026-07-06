@@ -28,7 +28,7 @@ import type {
 import { CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID, cursorModelFromRuntimeModel } from '@shared/cursor/cursor-agent-runtime'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import { toSolBrowserHarnessContext } from '@main/lib/agent-runtime/browser-harness-context.ts'
-import { createSolBrowserToolDefinitions } from '@main/lib/agent-runtime/browser-dynamic-tools.ts'
+import { createSolBrowserToolDefinitions } from '@main/lib/browser-use/definitions.ts'
 import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
 import {
   normalizeChatAttachmentForProvider,

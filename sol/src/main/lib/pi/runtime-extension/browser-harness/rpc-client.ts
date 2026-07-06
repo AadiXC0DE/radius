@@ -2,7 +2,7 @@ import http from 'node:http'
 import https from 'node:https'
 
 import { readBrowserHarnessContext } from '../runtime-options.ts'
-import { browserHarnessToolResult } from './redaction.ts'
+import { browserHarnessToolResult } from '../../../browser-use/redaction.ts'
 import type { ToolResult } from '../types.ts'
 
 interface RpcConfig {

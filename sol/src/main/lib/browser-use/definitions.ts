@@ -1,10 +1,10 @@
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
-import { browserHarnessToolResult, toolText } from '@main/lib/pi/runtime-extension/browser-harness/redaction.ts'
+import { browserHarnessToolResult, toolText } from './redaction.ts'
 import {
   createBrowserHarnessToolDefinitions,
   createFigmaBrowserToolDefinitions,
-} from '@main/lib/pi/runtime-extension/tools/browser-tool-factory.ts'
-import type { ToolDefinition, ToolResult, ToolResultContent } from '@main/lib/pi/runtime-extension/types.ts'
+} from './tool-factory.ts'
+import type { ToolDefinition, ToolResult, ToolResultContent } from './types.ts'
 
 function executeBrowserHarnessToolWithContext(
   context: SolAgentHostBrowserHarnessContext,
