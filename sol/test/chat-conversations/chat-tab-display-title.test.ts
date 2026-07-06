@@ -10,6 +10,7 @@ import {
   normalizeChatChromeTitle,
 } from '../../src/renderer/features/tabs/lib/browser-tab-title.ts'
 import {
+  DEFAULT_PROJECT_GIT_DIFF_CHROME_TITLE,
   deriveChatAddressBarDisplayMetadata,
   deriveChatTabDisplayMetadata,
   deriveProjectGitDiffTabDisplayMetadata,
@@ -62,9 +63,8 @@ test('diff tabs use the plus-minus indicator instead of the page title', () => {
       diffStatsByTabId: {},
     }),
     {
-      displayTitle: '+0 -0',
+      displayTitle: DEFAULT_PROJECT_GIT_DIFF_CHROME_TITLE,
       displayTitleSource: 'diff',
-      diffStats: null,
     },
   )
 
@@ -73,9 +73,8 @@ test('diff tabs use the plus-minus indicator instead of the page title', () => {
       diffStatsByTabId: {},
     }),
     {
-      displayTitle: '+0 -0',
+      displayTitle: DEFAULT_PROJECT_GIT_DIFF_CHROME_TITLE,
       displayTitleSource: 'diff',
-      diffStats: null,
     },
   )
 

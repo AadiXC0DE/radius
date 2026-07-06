@@ -45,11 +45,44 @@ type SplitDebugWindow = Window & {
   __browserShellSplitDebugLogRunId?: string
 }
 
+const CLEANSHOT_FOCUS_DEBUG_RUN_ID = 'cleanshot-input-focus-r1'
+
 function logSplitInputDebug(
-  _location: string,
-  _message: string,
-  _data: BrowserSplitCellRenderCauseInputs = {},
-): void {}
+  location: string,
+  message: string,
+  data: BrowserSplitCellRenderCauseInputs = {},
+): void {
+  const hypothesisId = location.includes('Replay') || location.includes('replay')
+    ? 'H2'
+    : 'H1'
+  const payload = {
+    ...data,
+    activeElement: document.activeElement instanceof Element
+      ? {
+          tag: document.activeElement.tagName,
+          id: document.activeElement.id || '',
+          className: typeof document.activeElement.className === 'string'
+            ? document.activeElement.className.slice(0, 120)
+            : '',
+        }
+      : null,
+    documentHasFocus: document.hasFocus(),
+    href: window.location.href,
+    nowMs: Math.round(window.performance.now()),
+  }
+  try {
+    console.info(`[CV][${hypothesisId}] browserSplitCell.${location}`, payload)
+  } catch {
+    // Debug logging must not affect focus.
+  }
+  void window.browserShell?.debugLog?.({
+    runId: splitDebugRunId() || CLEANSHOT_FOCUS_DEBUG_RUN_ID,
+    hypothesisId,
+    location: `browserSplitCell.${location}`,
+    message,
+    data: payload,
+  }).catch(() => {})
+}
 
 function useBrowserSplitCellRenderCauseDiagnostics(
   inputs: BrowserSplitCellRenderCauseInputs,
@@ -375,6 +408,8 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
 
   const latestLeafIdRef = React.useRef(leaf.id)
   latestLeafIdRef.current = leaf.id
+  const latestLeafTabIdRef = React.useRef(leaf.tabId)
+  latestLeafTabIdRef.current = leaf.tabId
   const latestActiveCellIdRef = React.useRef(activeCellId)
   latestActiveCellIdRef.current = activeCellId
   const latestActiveTabIdRef = React.useRef(activeTabId)
@@ -388,6 +423,22 @@ export const BrowserSplitCell = React.memo(function BrowserSplitCell({
   const pendingContentViewClickReplayRef = React.useRef<PendingContentViewClickReplay | null>(null)
 
   const focusLatestCell = React.useCallback((source: string) => {
+    if (latestActiveCellIdRef.current === latestLeafIdRef.current) {
+      recordBenchmarkEvent('[CV][H1][H3] browserSplitCell.focusCell.skipAlreadyFocused', {
+        activeCellId: latestActiveCellIdRef.current,
+        activeTabId: latestActiveTabIdRef.current,
+        cellId: latestLeafIdRef.current,
+        source,
+      })
+      logSplitInputDebug('focusLatestCell:skip-already-focused', 'Split cell is already focused', {
+        activeCellId: latestActiveCellIdRef.current,
+        activeTabId: latestActiveTabIdRef.current,
+        cellId: latestLeafIdRef.current,
+        leafTabId: latestLeafTabIdRef.current,
+        source,
+      })
+      return
+    }
     recordBenchmarkEvent('[CV][H1][H3] browserSplitCell.focusCell', {
       activeCellId: latestActiveCellIdRef.current,
       activeTabId: latestActiveTabIdRef.current,

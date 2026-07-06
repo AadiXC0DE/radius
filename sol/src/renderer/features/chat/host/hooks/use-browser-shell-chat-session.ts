@@ -276,13 +276,22 @@ function useBoundChatSession(
           ? ({ ...baseMetadata, turnId: steerSnapshot.activeTurnId } as ChatMessageMetadata)
           : baseMetadata,
       })
-      const steered = await steerActiveBrowserShellChatTurn({
-        scopeId,
-        sessionId,
-        text: input.text,
-        message: userMessage,
-        imageAttachments: merged.body.imageAttachments,
-      })
+      let steered = false
+      try {
+        steered = await steerActiveBrowserShellChatTurn({
+          scopeId,
+          sessionId,
+          text: input.text,
+          message: userMessage,
+          imageAttachments: merged.body.imageAttachments,
+        })
+      } catch {
+        // The service reported the steer as not delivered (turn.steer
+        // contract: harnesses refuse steers they can't accept). Report "not
+        // steered" so the composer's steer-or-queue policy re-delivers the
+        // message as the next turn instead of throwing.
+        steered = false
+      }
       if (steered) return true
 
       const { activeTurnId, activeRequestId, isStreaming } =

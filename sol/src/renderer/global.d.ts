@@ -864,6 +864,7 @@ declare global {
   type BrowserShellElectronWebContentsRef = number | ElectronWebContents
   type BrowserShellElectronWebContentsTabLayoutAxis = 'horizontal' | 'vertical'
   type BrowserShellElectronWebContentsTabSplitDirection = 'left' | 'right' | 'up' | 'down'
+  type BrowserShellElectronWebContentsSplitTabMoveDirection = 'left' | 'right'
 
   interface BrowserShellElectronWebContentsTabLayoutLeaf {
     kind: 'leaf'
@@ -997,6 +998,11 @@ declare global {
         options?: { direction?: BrowserShellElectronWebContentsTabSplitDirection }
       }
     | {
+        type: 'moveSplitTab'
+        tab: BrowserShellElectronWebContentsRef
+        options?: { direction?: BrowserShellElectronWebContentsSplitTabMoveDirection }
+      }
+    | {
         type: 'unsplitTab'
         tab: BrowserShellElectronWebContentsRef
         options?: { closeEmptyWindow?: boolean }
@@ -1017,6 +1023,12 @@ declare global {
     tab: ElectronWebContents
     layout: BrowserShellElectronWebContentsTabLayoutState
     snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
+  }
+
+  interface BrowserShellElectronWebContentsMoveSplitTabResult {
+    layout: BrowserShellElectronWebContentsTabLayoutState
+    snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
+    moved: boolean
   }
 
   type BrowserShellElectronWebContentsCreateTabGroup =
@@ -1165,6 +1177,10 @@ declare global {
       targetTab: BrowserShellElectronWebContentsRef,
       options?: { direction?: BrowserShellElectronWebContentsTabSplitDirection },
     ): BrowserShellElectronWebContentsTabLayoutState
+    moveSplitTab(
+      tab: BrowserShellElectronWebContentsRef,
+      options?: { direction?: BrowserShellElectronWebContentsSplitTabMoveDirection },
+    ): BrowserShellElectronWebContentsMoveSplitTabResult
     splitTabWithNewTab(
       anchorTab: BrowserShellElectronWebContentsRef,
       createOptions?: BrowserShellElectronWebContentsCreateTabOptions,
@@ -1247,6 +1263,12 @@ declare global {
     readonly webContents?: ElectronWebContents
     bindWebContents(webContents: ElectronWebContents): Promise<void>
     unbindWebContents(): Promise<void>
+    /**
+     * Flushes the native viewport bounds from the element's current DOM
+     * rectangle. Use after moving an already-bound contentview without a
+     * resize, such as split-pane reordering.
+     */
+    syncViewportRect?(): boolean
     send?(channel: string, payload?: unknown): void
     getBoundWebContentsId?(): number | undefined
     focusGuest?(): boolean
@@ -1433,6 +1455,7 @@ declare global {
       openDevToolsWindow: (request: DevToolsWindowRequest) => Promise<DevToolsWindowResponse>
       closeDevToolsWindow: (request: DevToolsWindowRequest) => Promise<boolean>
       getSettingsPreferences: () => Promise<Record<string, unknown>>
+      getSettingsPreferencesSync: () => Record<string, unknown> | null
       updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
       setTrafficLightsVisible: (visible: boolean) => Promise<boolean>
       onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => () => void

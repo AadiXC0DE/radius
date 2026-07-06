@@ -104,6 +104,12 @@ export interface BrowserShellPermissionReplyPayload {
   decision: BrowserShellPermissionDecision
   /** Optional user guidance for deny flows, when the provider supports it. */
   guidance?: string
+  /**
+   * Question-card replies (`AgentPermissionRequest.kind === 'question'`):
+   * exact question text → chosen answer. Multi-select answers are joined
+   * with `', '`, matching the Claude Code SDK's answers contract.
+   */
+  answers?: Record<string, string>
 }
 
 export interface BrowserShellSaveTextFileRequest {

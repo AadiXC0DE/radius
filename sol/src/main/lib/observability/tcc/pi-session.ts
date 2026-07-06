@@ -67,7 +67,7 @@ const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}
 const SOL_PI_AGENT_PREFIX = 'sol-browser-pi'
 const SOL_AGENT_HARNESS_AGENT_PREFIX = 'sol-browser-agent-harness'
 
-function extractUuid(value: string): string {
+export function extractTccRunUuid(value: string): string {
   return value.match(UUID_PATTERN)?.[0] ?? value
 }
 
@@ -277,7 +277,7 @@ export function createPiTccTelemetrySession(
       }
     },
     setRunId(runId) {
-      instrumentation.setRunId(extractUuid(runId))
+      instrumentation.setRunId(extractTccRunUuid(runId))
     },
     dispose() {
       if (disposed) return

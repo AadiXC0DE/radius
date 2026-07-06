@@ -25,6 +25,7 @@ import {
 } from '@renderer/features/tabs/hooks/use-active-tab-host-sync'
 import { useChatTabDisplayMetadata } from '@renderer/features/tabs/hooks/use-chat-tab-display-metadata'
 import { useChatInternalPageBridge } from '@renderer/features/tabs/hooks/use-chat-internal-page-bridge'
+import { useProjectGitDiffTabStatsBridge } from '@renderer/features/tabs/hooks/use-project-git-diff-tab-stats-bridge'
 import { useChatPageVisibilityStateBridge } from '@renderer/features/tabs/hooks/use-chat-page-visibility-state-bridge'
 import {
   useChatTabRouting,
@@ -554,6 +555,7 @@ interface TabsContextProps {
   splitTabWithNewTab: (direction?: SplitDirection) => Promise<number | null>
   splitTabWithUrl: (url: string, direction?: SplitDirection) => Promise<number | null>
   separateTabFromSplit: (tabId: number) => Promise<void>
+  moveSplitTab: (tabId: number, direction: 'left' | 'right') => Promise<void>
   openChatSplit: (options?: OpenChatSplitOptions) => Promise<number | null>
   openChatInCurrentTab: (options?: OpenChatInCurrentTabOptions) => Promise<number | null>
   openChatInNewTab: (options?: OpenChatInNewTabOptions) => Promise<number | null>
@@ -710,6 +712,7 @@ type TabsBarContextProps = Pick<
   | 'setTabPinned'
   | 'splitTabWithTab'
   | 'splitTabWithNewTab'
+  | 'moveSplitTab'
   | 'separateTabFromSplit'
   | 'focusSplitCell'
   | 'removeTab'
@@ -764,6 +767,7 @@ type TabsFrameActionContextProps = Pick<
   | 'splitTabWithTab'
   | 'splitTabWithNewTab'
   | 'splitTabWithUrl'
+  | 'moveSplitTab'
   | 'separateTabFromSplit'
   | 'setSplitSizes'
   | 'openChatPanelForActiveTab'
@@ -800,6 +804,7 @@ type TabsFrameContextProps = Pick<
   | 'splitTabWithTab'
   | 'splitTabWithNewTab'
   | 'splitTabWithUrl'
+  | 'moveSplitTab'
   | 'separateTabFromSplit'
   | 'setSplitSizes'
   | 'openChatPanelForActiveTab'
@@ -999,6 +1004,7 @@ export function TabsContextProvider({
     activeTab?.title ?? runtime.browser.title,
   )
   const runtimeGetWebContentsById = runtime.getWebContentsById
+  useProjectGitDiffTabStatsBridge(runtime)
   useChatTabDisplayMetadata(runtime)
 
   const {
@@ -1392,6 +1398,7 @@ export function TabsContextProvider({
   useChatInternalPageBridge({
     activeTab,
     activeWebContents: runtime.activeWebContents,
+    tabs: runtime.browser.tabs,
     browserTabs: hostBrowserTabs,
     openChatSplit,
     openChatInCurrentTab,
@@ -1678,6 +1685,7 @@ export function TabsContextProvider({
     splitTabWithTab: runtime.splitTabWithTab,
     splitTabWithNewTab: runtime.splitTabWithNewTab,
     splitTabWithUrl: runtime.splitTabWithUrl,
+    moveSplitTab: runtime.moveSplitTab,
     separateTabFromSplit: runtime.separateTabFromSplit,
     openChatSplit,
     openChatInCurrentTab,
@@ -1795,6 +1803,7 @@ export function TabsContextProvider({
     runtime.hasRecentlyClosedEntry,
     runtime.loadAddress,
     runtime.moveTabToSidebarSlot,
+    runtime.moveSplitTab,
     runtime.openAdvancedSettings,
     runtime.openPrintPreview,
     runtime.primeTabTearOutPreview,
@@ -1844,6 +1853,7 @@ export function TabsContextProvider({
     splitTabWithTab: runtime.splitTabWithTab,
     splitTabWithNewTab: runtime.splitTabWithNewTab,
     splitTabWithUrl: runtime.splitTabWithUrl,
+    moveSplitTab: runtime.moveSplitTab,
     separateTabFromSplit: runtime.separateTabFromSplit,
     setSplitSizes: runtime.setSplitSizes,
     openChatPanelForActiveTab,
@@ -1880,6 +1890,7 @@ export function TabsContextProvider({
       splitTabWithTab: (...args) => currentActions().splitTabWithTab(...args),
       splitTabWithNewTab: (...args) => currentActions().splitTabWithNewTab(...args),
       splitTabWithUrl: (...args) => currentActions().splitTabWithUrl(...args),
+      moveSplitTab: (...args) => currentActions().moveSplitTab(...args),
       separateTabFromSplit: (...args) => currentActions().separateTabFromSplit(...args),
       setSplitSizes: (...args) => currentActions().setSplitSizes(...args),
       openChatPanelForActiveTab: (...args) => currentActions().openChatPanelForActiveTab(...args),
@@ -1914,6 +1925,7 @@ export function TabsContextProvider({
     splitTabWithTab: tabsFrameActions.splitTabWithTab,
     splitTabWithNewTab: tabsFrameActions.splitTabWithNewTab,
     splitTabWithUrl: tabsFrameActions.splitTabWithUrl,
+    moveSplitTab: tabsFrameActions.moveSplitTab,
     separateTabFromSplit: tabsFrameActions.separateTabFromSplit,
     setSplitSizes: tabsFrameActions.setSplitSizes,
     openChatPanelForActiveTab: tabsFrameActions.openChatPanelForActiveTab,
@@ -1947,6 +1959,7 @@ export function TabsContextProvider({
     splitTabWithTab: runtime.splitTabWithTab,
     splitTabWithNewTab: runtime.splitTabWithNewTab,
     splitTabWithUrl: runtime.splitTabWithUrl,
+    moveSplitTab: runtime.moveSplitTab,
     separateTabFromSplit: runtime.separateTabFromSplit,
     focusSplitCell: runtime.focusSplitCell,
     removeTab: runtime.closeTab,
@@ -2003,6 +2016,7 @@ export function TabsContextProvider({
       setTabPinned: (...args) => currentActions().setTabPinned(...args),
       splitTabWithTab: (...args) => currentActions().splitTabWithTab(...args),
       splitTabWithNewTab: (...args) => currentActions().splitTabWithNewTab(...args),
+      moveSplitTab: (...args) => currentActions().moveSplitTab(...args),
       separateTabFromSplit: (...args) => currentActions().separateTabFromSplit(...args),
       focusSplitCell: (...args) => currentActions().focusSplitCell(...args),
       removeTab: (...args) => currentActions().removeTab(...args),

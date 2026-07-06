@@ -13,6 +13,8 @@ export type {
   AgentPermissionDecisionId,
   AgentPermissionDecisionOption,
   AgentPermissionRequest,
+  AgentQuestion,
+  AgentQuestionOption,
   AgentThinkingEvent,
   AgentAssistantEvent,
   AgentMemoryCitation,

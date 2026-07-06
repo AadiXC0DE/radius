@@ -1,96 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFile, rm } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
 import type {
   RuntimeAgentCanonicalEventInput,
   RuntimeAgentTurnSink,
 } from '../../src/main/lib/agent-runtime/extensions/types.ts'
 import {
+  buildClaudeCodeTurnInput,
   ClaudeCodeSessionManager,
-  type ClaudeCodeSdkClientLike,
   type ClaudeCodeSessionManagerHooks,
 } from '../../src/main/lib/claude-code/session-manager.ts'
-
-class FakeSdkClient implements ClaudeCodeSdkClientLike {
-  sent: Array<{ text: string }> = []
-  interrupts = 0
-  closed = false
-  modelChanges: string[] = []
-  permissionModeChanges: string[] = []
-  flagSettings: Array<Record<string, unknown>> = []
-  stoppedTasks: string[] = []
-
-  private queue: SDKMessage[] = []
-  private waiter: ((value: IteratorResult<SDKMessage>) => void) | null = null
-
-  push(message: Record<string, unknown>): void {
-    const sdkMessage = message as unknown as SDKMessage
-    if (this.waiter) {
-      const resolve = this.waiter
-      this.waiter = null
-      resolve({ value: sdkMessage, done: false })
-      return
-    }
-    this.queue.push(sdkMessage)
-  }
-
-  start(): AsyncIterable<SDKMessage> {
-    const self = this
-    return {
-      [Symbol.asyncIterator]() {
-        return {
-          next(): Promise<IteratorResult<SDKMessage>> {
-            if (self.queue.length > 0) {
-              return Promise.resolve({ value: self.queue.shift() as SDKMessage, done: false })
-            }
-            if (self.closed) return Promise.resolve({ value: undefined, done: true })
-            return new Promise((resolve) => {
-              self.waiter = resolve
-            })
-          },
-        }
-      },
-    }
-  }
-
-  sendUserMessage(text: string): void {
-    this.sent.push({ text })
-  }
-
-  async interrupt(): Promise<void> {
-    this.interrupts += 1
-  }
-
-  async stopTask(taskId: string): Promise<void> {
-    this.stoppedTasks.push(taskId)
-  }
-
-  setModelError: Error | null = null
-
-  async setModel(model: string): Promise<void> {
-    if (this.setModelError) throw this.setModelError
-    this.modelChanges.push(model)
-  }
-
-  async setPermissionMode(mode: string): Promise<void> {
-    this.permissionModeChanges.push(mode)
-  }
-
-  async applyFlagSettings(settings: Record<string, unknown>): Promise<void> {
-    this.flagSettings.push(settings)
-  }
-
-  close(): void {
-    this.closed = true
-    if (this.waiter) {
-      const resolve = this.waiter
-      this.waiter = null
-      resolve({ value: undefined as never, done: true })
-    }
-  }
-}
+import { FakeSdkClient } from './fake-sdk-client.ts'
 
 interface SinkRecorder {
   sink: RuntimeAgentTurnSink
@@ -189,6 +112,41 @@ function turnOpts(request: BrowserShellChatStartRequest, sink: RuntimeAgentTurnS
     sink,
   }
 }
+
+test('turn input materializes pasted text attachments into readable reference paths', async () => {
+  const pastedText = [
+    'out/main/chunks/browser-shell.js',
+    'The pasted payload should be readable by Claude Code.',
+    'This line proves the inline data URL was decoded.',
+  ].join('\n')
+  const request = startRequest({ conversationId: 'conv-pasted-text', text: 'Please inspect the pasted text.' })
+  ;(request.request as { attachments?: unknown }).attachments = [
+    {
+      id: `pasted-text-${Math.random().toString(36).slice(2)}`,
+      source: 'paste',
+      attachmentKind: 'text',
+      originalName: 'pasted-text.txt',
+      mimeType: 'text/plain',
+      size: Buffer.byteLength(pastedText),
+      createdAt: 123,
+      dataUrl: `data:text/plain;base64,${Buffer.from(pastedText).toString('base64')}`,
+    },
+  ]
+
+  let materializedDir: string | null = null
+  try {
+    const input = await buildClaudeCodeTurnInput(request)
+    const referenced = /^- (.+) \(pasted-text\.txt\)$/m.exec(input.text)
+    assert.ok(referenced?.[1], `expected a referenced pasted-text path in:\n${input.text}`)
+    materializedDir = dirname(referenced[1])
+    assert.equal(await readFile(referenced[1], 'utf8'), pastedText)
+    assert.match(input.text, /\[Attached Files\]/)
+    assert.match(input.text, /The pasted payload should be readable by Claude Code\./)
+    assert.equal(input.images.length, 0)
+  } finally {
+    if (materializedDir) await rm(materializedDir, { recursive: true, force: true })
+  }
+})
 
 test('turn ends on result but the session and client survive', async () => {
   const { manager, clients, sessionIds } = managerWithFakes()

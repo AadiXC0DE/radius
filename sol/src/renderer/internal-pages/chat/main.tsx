@@ -12,7 +12,7 @@ import {
   type ChatInputEditorContent,
   type ChatInputModelSelection,
 } from '@inspector/chat-ui'
-import { PermissionApprovalCard, PlanReplyCard } from '@inspector/chat-ui/tools'
+import { PermissionApprovalCard, PlanReplyCard, QuestionPromptCard } from '@inspector/chat-ui/tools'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { ChevronDown, GitBranch, Plus, X } from 'lucide-react'
@@ -184,6 +184,9 @@ import '@renderer/shared/styles/browser-shell.css'
 const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
 const DEFAULT_INTERNAL_CHAT_ACCENT = '#8ddfba'
 const INTERNAL_CHAT_TERMINAL_HEIGHT_PX = 240
+// Long enough for slow turn starts (model spin-up, permission prompts); a
+// wedge only resolves this way when a drained send truly went nowhere.
+const QUEUED_DRAIN_WATCHDOG_MS = 30_000
 const EMPTY_CHAT_MESSAGES: readonly ChatMessage[] = []
 const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
@@ -874,6 +877,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const {
     global: newtabGlobalSnapshot,
     tab: newtabTabSnapshot,
+    runtimeDefaultsReady,
     setProjectAttachment,
     applyGlobalSnapshot,
     applyTabSnapshot,
@@ -1095,6 +1099,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [resolvedChatId, snapshot?.runtime])
   const capabilities = context?.capabilities ?? capabilitiesForRuntimeProvider(runtime.provider)
   const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES
+  // Host-owned queue: a host that projects composer.queuedMessages owns
+  // queueing end-to-end (one store + one drain for every surface, which keeps
+  // draining while this tab is backgrounded). The page renders chips from the
+  // projection and posts queue commands. Absence means an older host — the
+  // legacy page-local queue below stays active as a fallback.
+  const hostQueuedMessages = snapshot?.composer?.queuedMessages
+  const hostOwnsQueue = Array.isArray(hostQueuedMessages)
   const persistedComposerImageAttachments = React.useMemo(
     () => stripTransientAttachmentData(attachments.attachments.map((attachment) => attachment.metadata)),
     [attachments.attachments],
@@ -1202,6 +1213,19 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
   const showIntelligence = shouldShowIntelligenceControlForRuntimeModel(runtime.model)
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
+  // Runtime identity is trustworthy when it comes from the conversation
+  // itself or an explicit user pick. A fresh start surface is only showing
+  // `defaultRuntime`, which holds hardcoded fallbacks until a real settings
+  // source lands — and even then the first payload's catalogs can be
+  // incomplete (harness extensions still registering), which renders chips
+  // with failed label lookups for a commit. So on the defaults path the
+  // identity controls (model/effort/speed/permissions) render only once the
+  // declared defaults have landed AND the resolved model is present in the
+  // current catalog options; the first paint never shows a default the user
+  // didn't declare (the effort-flash bug) nor an empty/degenerate chip.
+  const runtimeIdentityReady = Boolean(snapshot?.runtime)
+    || Boolean(localRuntimeOverride)
+    || (runtimeDefaultsReady && modelOptions.some((option) => option.id === runtime.model))
   const modelChangeEvents = React.useMemo(
     () => buildModelChangeEvents(userMessageEntries),
     [userMessageEntries],
@@ -1781,6 +1805,38 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     hostActions: planReplyHostActions,
   })
 
+  // Ship a queued message to the host-owned queue. Combines attachment notes
+  // into the send text the same way submitContent does, and echoes the raw
+  // inputText so the snapshot chip can edit-restore.
+  const postQueueCommand = React.useCallback((
+    queued: Omit<QueuedComposerMessage, 'id' | 'text'>,
+  ): boolean => {
+    if (!resolvedChatId) return false
+    const imageAttachmentMetadata = stripTransientAttachmentData(queued.imageAttachments)
+    const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
+    const combinedMessage = [queued.inputText, attachmentNote].filter(Boolean).join('\n\n')
+    if (!combinedMessage) return false
+    const tabAttachments = buildTabAttachments(queued.mentionContexts)
+    postChatCommand({
+      type: 'queue',
+      chatId: resolvedChatId,
+      clientMessageId: createClientMessageId(),
+      // Only stamp a runtime for an explicit per-message model pick. The host
+      // snapshots its session runtime at enqueue anyway; presence here is the
+      // marker that lets edit restore the pick and steer re-stamp it.
+      ...(queued.modelSelection
+        ? { runtime: runtimeCommandSnapshot(runtimeForModelSelection(queued.modelSelection)) }
+        : {}),
+      text: combinedMessage,
+      inputText: queued.inputText,
+      ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
+      ...(queued.mentionContexts.length ? { mentionContexts: queued.mentionContexts } : {}),
+      ...(queued.imageAttachments.length ? { imageAttachments: queued.imageAttachments } : {}),
+      ...(tabAttachments.length ? { tabAttachments } : {}),
+    })
+    return true
+  }, [postChatCommand, resolvedChatId, runtimeForModelSelection])
+
   const queueContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const inputText = content.text.trim()
     if (!inputText) return
@@ -1793,6 +1849,19 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       warnChatSend('internal-page:queue-materialize-attachments-failed', {
         message: error instanceof Error ? error.message : String(error),
       })
+      return
+    }
+
+    if (hostOwnsQueue && postQueueCommand({
+      inputText,
+      html: content.html,
+      ...(content.modelSelection ? { modelSelection: content.modelSelection } : {}),
+      mentionContexts,
+      imageAttachments,
+    })) {
+      updateDraft('')
+      clearEditorContent(editorRef.current)
+      attachments.clearAttachments()
       return
     }
 
@@ -1815,7 +1884,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     updateDraft('')
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
-  }, [attachments, getMentionContexts, updateDraft])
+  }, [attachments, getMentionContexts, hostOwnsQueue, postQueueCommand, updateDraft])
 
   const requestStaleResumeAdvice = React.useCallback(async (request: BrowserShellChatResumeAdviceRequest) => {
     const chatApi = getSolCoreChatApi()
@@ -1833,9 +1902,25 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       proceedHeldStaleSubmit(held)
       return
     }
-    // Park the user's message in the queue — blocked from draining until the
-    // compact turn starts streaming — then run the compact command as its own
-    // turn. The normal drain effect delivers the message when compaction ends.
+    if (hostOwnsQueue && resolvedChatId) {
+      // Sequencing rides the host-owned queue: post the compact command ahead
+      // of the held message; the store drains in order, waiting for the
+      // compact turn to settle before delivering the message.
+      const compactPosted = postQueueCommand({
+        inputText: summarizeCommand,
+        html: '',
+        ...(held.content.modelSelection ? { modelSelection: held.content.modelSelection } : {}),
+        mentionContexts: [],
+        imageAttachments: [],
+      })
+      if (compactPosted) {
+        void queueContent(held.content)
+        return
+      }
+    }
+    // Legacy page-local queue: park the message behind a drain hold, run the
+    // compact command as its own turn, and let the drain effect deliver the
+    // message when compaction ends.
     drainingQueuedMessageRef.current = STALE_RESUME_COMPACT_HOLD
     const releaseHold = () => {
       if (drainingQueuedMessageRef.current === STALE_RESUME_COMPACT_HOLD) {
@@ -1855,7 +1940,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         if (!sent) releaseHold()
       })
       .catch(releaseHold)
-  }, [proceedHeldStaleSubmit, queueContent, submitContent])
+  }, [hostOwnsQueue, postQueueCommand, proceedHeldStaleSubmit, queueContent, resolvedChatId, submitContent])
   const staleResumeGate = useStaleResumeGate<StaleHeldSubmit>({
     requestAdvice: requestStaleResumeAdvice,
     dismissWarning: dismissStaleResumeWarning,
@@ -1967,6 +2052,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [])
 
   React.useEffect(() => {
+    // Host-owned queue mode: the host store drains; this legacy local drain
+    // only serves older hosts that don't project composer.queuedMessages.
+    if (hostOwnsQueue) return
     if (isStreaming) {
       drainingQueuedMessageRef.current = null
       return
@@ -1976,6 +2064,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const next = queuedMessages[0]
     if (!next || drainingQueuedMessageRef.current) return
     drainingQueuedMessageRef.current = next.id
+    // Anti-wedge watchdog: the draining ref normally clears when the turn
+    // starts streaming. If the posted command dies in transit (a host bridge
+    // gap) no turn ever starts, the ref stays set, and the whole queue stalls
+    // permanently. Clear the ref (never restore the chip — a false positive
+    // on a slow turn start must not double-send) so later queued messages can
+    // still drain.
+    window.setTimeout(() => {
+      if (drainingQueuedMessageRef.current !== next.id) return
+      drainingQueuedMessageRef.current = null
+      warnChatSend('internal-page:queued-drain-watchdog-cleared', {
+        chatId: resolvedChatId,
+        queuedMessageId: next.id,
+        textLength: next.inputText.length,
+      })
+    }, QUEUED_DRAIN_WATCHDOG_MS)
     setQueuedMessages((current) => current[0]?.id === next.id ? current.slice(1) : current)
     void submitContent(
       {
@@ -1998,7 +2101,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       .catch(() => {
         restoreQueuedMessageAfterFailedDrain(next)
       })
-  }, [isStreaming, queuedMessages, resolvedChatId, restoreQueuedMessageAfterFailedDrain, submitContent])
+  }, [hostOwnsQueue, isStreaming, queuedMessages, resolvedChatId, restoreQueuedMessageAfterFailedDrain, submitContent])
 
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
     editorRef.current = ref.current as BrowserShellChatEditorHandle | null
@@ -2210,7 +2313,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     [chatModeOptions, handleChatModeChange, runtime.chatMode],
   )
   const modelsFeature = React.useMemo(
-    () => ({
+    () => runtimeIdentityReady ? ({
       value: runtime.model,
       options: modelOptions,
       groups: modelGroups,
@@ -2218,27 +2321,27 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
-    }),
-    [handleModelChange, modelGroups, modelOptions, runtime.model],
+    }) : false,
+    [handleModelChange, modelGroups, modelOptions, runtime.model, runtimeIdentityReady],
   )
   const intelligenceFeature = React.useMemo(
-    () => showIntelligence ? ({
+    () => showIntelligence && runtimeIdentityReady ? ({
       value: runtime.intelligenceLevel,
       options: intelligenceOptions,
       onChange: handleIntelligenceChange,
     }) : false,
-    [handleIntelligenceChange, intelligenceOptions, runtime.intelligenceLevel, showIntelligence],
+    [handleIntelligenceChange, intelligenceOptions, runtime.intelligenceLevel, runtimeIdentityReady, showIntelligence],
   )
   const speedFeature = React.useMemo(
-    () => showSpeed ? ({
+    () => showSpeed && runtimeIdentityReady ? ({
       value: runtime.speed,
       options: speedOptions,
       onChange: handleSpeedChange,
     }) : false,
-    [handleSpeedChange, runtime.speed, showSpeed, speedOptions],
+    [handleSpeedChange, runtime.speed, runtimeIdentityReady, showSpeed, speedOptions],
   )
   const permissionsFeature = React.useMemo(
-    () => ({
+    () => runtimeIdentityReady ? ({
       value: runtime.permissionMode ?? 'default',
       options: BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
       onChange: handlePermissionModeChange,
@@ -2246,8 +2349,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       // Badge-only trigger; the label slides open on hover (drawer reveal).
       hideText: true,
       revealTextOnHover: true,
-    }),
-    [handlePermissionModeChange, runtime.permissionMode],
+    }) : false,
+    [handlePermissionModeChange, runtime.permissionMode, runtimeIdentityReady],
   )
   const projectContextFeature = React.useMemo(
     () => ({
@@ -2296,8 +2399,84 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       submitContent,
     ],
   )
-  const queueFeature = React.useMemo(
-    () => ({
+  const queueFeature = React.useMemo(() => {
+    if (hostOwnsQueue) {
+      // Host-owned queue: chips project the host store; every mutation is a
+      // command. Edits restore text/html into the composer (attachments and
+      // model picks stay host-side and deliver with the queued send).
+      return {
+        messages: (hostQueuedMessages ?? []).map((message) => ({
+          id: message.id,
+          text: message.text,
+        })),
+        onDelete: (id: string) => {
+          if (!resolvedChatId) return
+          postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
+        },
+        onEdit: (id: string) => {
+          const queued = hostQueuedMessages?.find((message) => message.id === id)
+          if (!queued || !resolvedChatId) return
+          postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
+          updateDraft(queued.inputText)
+          if (queued.runtime) {
+            // The message was queued with an explicit model pick — restore it
+            // to the picker so the edited resend keeps the chosen model.
+            handleModelChange(queued.runtime.model, {
+              model: queued.runtime.model,
+              provider: queued.runtime.provider,
+              ...(queued.runtime.credentialSource
+                ? { credentialSource: queued.runtime.credentialSource }
+                : {}),
+            })
+          }
+          window.requestAnimationFrame(() => {
+            const editor = editorRef.current as BrowserShellRichEditorHandle | null
+            editor?.commands?.setContent?.(queued.html || queued.inputText, { emitUpdate: true })
+            editor?.commands?.focus?.()
+          })
+        },
+        onSteer: (id: string) => {
+          const queued = hostQueuedMessages?.find((message) => message.id === id)
+          if (!queued || !resolvedChatId) return
+          if (isStreaming && !canSteerActiveTurn) {
+            // Turn is settling — leave it queued to drain as the next turn.
+            return
+          }
+          postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
+          if (!isStreaming) {
+            void submitContent({
+              text: queued.inputText,
+              html: queued.html,
+              ...(queued.runtime
+                ? {
+                    modelSelection: {
+                      model: queued.runtime.model,
+                      provider: queued.runtime.provider,
+                      ...(queued.runtime.credentialSource
+                        ? { credentialSource: queued.runtime.credentialSource }
+                        : {}),
+                    },
+                  }
+                : {}),
+            }).catch(() => {})
+            return
+          }
+          postChatCommand({
+            type: 'steer',
+            chatId: resolvedChatId,
+            clientMessageId: createClientMessageId(),
+            ...(queued.runtime ? { runtime: runtimeCommandSnapshot(queued.runtime) } : {}),
+            text: queued.inputText,
+            ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
+          })
+        },
+        onTurnOffQueueing: () => {
+          if (!resolvedChatId) return
+          postChatCommand({ type: 'queue-clear', chatId: resolvedChatId })
+        },
+      }
+    }
+    return {
       messages: queuedMessages.map((message) => ({
         id: message.id,
         text: message.text,
@@ -2363,20 +2542,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         })
       },
       onTurnOffQueueing: () => setQueuedMessages([]),
-    }),
-    [
-      attachments,
-      canSteerActiveTurn,
-      handleModelChange,
-      isStreaming,
-      postChatCommand,
-      queuedMessages,
-      resolvedChatId,
-      runtimeForModelSelection,
-      submitContent,
-      updateDraft,
-    ],
-  )
+    }
+  }, [
+    attachments,
+    canSteerActiveTurn,
+    handleModelChange,
+    hostOwnsQueue,
+    hostQueuedMessages,
+    isStreaming,
+    postChatCommand,
+    queuedMessages,
+    resolvedChatId,
+    runtimeForModelSelection,
+    submitContent,
+    updateDraft,
+  ])
 
   const composerController = React.useMemo<ChatComposerController>(() => ({
     input: draft,
@@ -2798,12 +2978,19 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         compactInputGap: Boolean(activePlanReply),
         messagesContent: surfaceMessagesContent,
         permissionBanner: pendingPermissionSurface.pendingPermissionItem
-          ? (
-              <PermissionApprovalCard
-                key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
-                item={pendingPermissionSurface.pendingPermissionItem}
-              />
-            )
+          ? pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind === 'question'
+            ? (
+                <QuestionPromptCard
+                  key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
+                  item={pendingPermissionSurface.pendingPermissionItem}
+                />
+              )
+            : (
+                <PermissionApprovalCard
+                  key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
+                  item={pendingPermissionSurface.pendingPermissionItem}
+                />
+              )
           : null,
         authFallbackBanner: null,
         errorBanner: (
