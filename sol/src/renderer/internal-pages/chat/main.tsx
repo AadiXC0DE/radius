@@ -1608,7 +1608,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   // inputText so the snapshot chip can edit-restore.
   const postQueueCommand = React.useCallback((
     queued: Omit<QueuedComposerMessage, 'id' | 'text'>,
-    options: { clientMessageId?: string } = {},
   ): boolean => {
     if (!resolvedChatId) return false
     const imageAttachmentMetadata = stripTransientAttachmentData(queued.imageAttachments)
@@ -1619,7 +1618,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     postChatCommand({
       type: 'queue',
       chatId: resolvedChatId,
-      clientMessageId: options.clientMessageId ?? createClientMessageId(),
+      clientMessageId: createClientMessageId(),
       // Only stamp a runtime for an explicit per-message model pick. The host
       // snapshots its session runtime at enqueue anyway; presence here is the
       // marker that lets edit restore the pick and steer re-stamp it.
@@ -1684,24 +1683,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
   }, [attachments, getMentionContexts, hostOwnsQueue, postQueueCommand, updateDraft])
-
-  // One-shot migration: legacy local/persisted queue entries (queued before
-  // this page learned the host owns queueing — a restore from an older run,
-  // or a race before the first snapshot) move to the host store so they
-  // render as host chips and drain centrally.
-  React.useEffect(() => {
-    if (!hostOwnsQueue || queuedMessages.length === 0) return
-    // The stable local id doubles as the dedupe clientMessageId: if this
-    // effect re-fires before the state update lands (StrictMode double
-    // effects, dep churn), the bridge drops the duplicate post.
-    const migrated = new Set(
-      queuedMessages
-        .filter((queued) => postQueueCommand(queued, { clientMessageId: queued.id }))
-        .map((queued) => queued.id),
-    )
-    if (migrated.size === 0) return
-    setQueuedMessages((current) => current.filter((queued) => !migrated.has(queued.id)))
-  }, [hostOwnsQueue, postQueueCommand, queuedMessages])
 
   const steerContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const trimmed = content.text.trim()

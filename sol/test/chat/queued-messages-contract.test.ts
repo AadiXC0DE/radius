@@ -126,15 +126,14 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   assert.match(bridgeSource, /queuedMessages: browserShellQueuedMessagesStore\s*\.getQueue\(context\.identity\.scopeId, selected\.conversation\.id\)/)
   assert.match(bridgeSource, /browserShellQueuedMessagesStore\.subscribe\(\(\) => \{\s*scheduleActiveTabSnapshotRefresh\(\)/)
 
-  // Page: host-owned mode posts commands and renders projection chips; the
-  // legacy local queue survives only as the older-host fallback, and local
-  // entries migrate to the host once the projection appears.
+  // Page: host-owned mode posts commands and renders projection chips. The
+  // legacy local queue remains only as a defensive fallback for a missing
+  // projection (page and host ship together, so no migration path exists).
   assert.match(pageSource, /const hostOwnsQueue = Array\.isArray\(hostQueuedMessages\)/)
   assert.match(pageSource, /type: 'queue',\s*\n\s*chatId: resolvedChatId/)
   assert.match(pageSource, /type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id/)
   assert.match(pageSource, /type: 'queue-clear', chatId: resolvedChatId/)
   assert.match(pageSource, /if \(hostOwnsQueue\) return/)
-  assert.match(pageSource, /if \(!hostOwnsQueue \|\| queuedMessages\.length === 0\) return/)
 
   // An explicit per-message model pick survives leaving the queue: the queue
   // command carries `runtime` only for explicit picks, the bridge stamps it
@@ -146,8 +145,4 @@ test('chat pages queue through the bridge and render chips from the snapshot pro
   assert.match(pageSource, /\.\.\.\(queued\.modelSelection\s*\n\s*\? \{ runtime: runtimeCommandSnapshot\(runtimeForModelSelection\(queued\.modelSelection\)\) \}/)
   assert.match(pageSource, /if \(queued\.runtime\) \{[\s\S]*?handleModelChange\(queued\.runtime\.model/)
   assert.match(pageSource, /\.\.\.\(queued\.runtime \? \{ runtime: runtimeCommandSnapshot\(queued\.runtime\) \} : \{\}\)/)
-
-  // Migration re-fires must not double-post: the stable local id is the
-  // dedupe clientMessageId.
-  assert.match(pageSource, /postQueueCommand\(queued, \{ clientMessageId: queued\.id \}\)/)
 })
