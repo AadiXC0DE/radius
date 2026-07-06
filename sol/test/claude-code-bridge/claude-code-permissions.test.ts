@@ -1,78 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
 import type {
   RuntimeAgentCanonicalEventInput,
   RuntimeAgentTurnSink,
 } from '../../src/main/lib/agent-runtime/extensions/types.ts'
 import { resolvePermissionReply } from '../../src/main/lib/agent-runtime/permission-router.ts'
-import {
-  ClaudeCodeSessionManager,
-  type ClaudeCodeSdkClientLike,
-} from '../../src/main/lib/claude-code/session-manager.ts'
-
-class FakeSdkClient implements ClaudeCodeSdkClientLike {
-  sent: Array<{ text: string }> = []
-  interrupts = 0
-  closed = false
-
-  private queue: SDKMessage[] = []
-  private waiter: ((value: IteratorResult<SDKMessage>) => void) | null = null
-
-  push(message: Record<string, unknown>): void {
-    const sdkMessage = message as unknown as SDKMessage
-    if (this.waiter) {
-      const resolve = this.waiter
-      this.waiter = null
-      resolve({ value: sdkMessage, done: false })
-      return
-    }
-    this.queue.push(sdkMessage)
-  }
-
-  start(): AsyncIterable<SDKMessage> {
-    const self = this
-    return {
-      [Symbol.asyncIterator]() {
-        return {
-          next(): Promise<IteratorResult<SDKMessage>> {
-            if (self.queue.length > 0) {
-              return Promise.resolve({ value: self.queue.shift() as SDKMessage, done: false })
-            }
-            if (self.closed) return Promise.resolve({ value: undefined, done: true })
-            return new Promise((resolve) => {
-              self.waiter = resolve
-            })
-          },
-        }
-      },
-    }
-  }
-
-  sendUserMessage(text: string): void {
-    this.sent.push({ text })
-  }
-
-  async interrupt(): Promise<void> {
-    this.interrupts += 1
-  }
-
-  async stopTask(): Promise<void> {}
-  async setModel(): Promise<void> {}
-  async setPermissionMode(): Promise<void> {}
-  async applyFlagSettings(): Promise<void> {}
-
-  close(): void {
-    this.closed = true
-    if (this.waiter) {
-      const resolve = this.waiter
-      this.waiter = null
-      resolve({ value: undefined as never, done: true })
-    }
-  }
-}
+import { ClaudeCodeSessionManager } from '../../src/main/lib/claude-code/session-manager.ts'
+import { FakeSdkClient } from './fake-sdk-client.ts'
 
 interface SinkRecorder {
   sink: RuntimeAgentTurnSink
