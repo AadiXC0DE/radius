@@ -46,9 +46,23 @@ function draftAnswer(question: AgentQuestion, draft: QuestionDraft): string | nu
   return parts.join(', ')
 }
 
-function targetIsTextInput(target: EventTarget | null): boolean {
+/** The card's own "Other" free-text answer field. */
+function targetIsOtherAnswerInput(target: EventTarget | null): boolean {
   return target instanceof Element
     && target.closest('[data-permission-guidance-input=""]') != null
+}
+
+/**
+ * Any editable field, including foreign ones like the chat composer (a
+ * contenteditable ProseMirror div, so tag checks alone are not enough).
+ * The window-level capture handler must never steal keys from these.
+ */
+function targetIsEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  const tag = target.tagName.toLowerCase()
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return true
+  if (target instanceof HTMLElement && target.isContentEditable) return true
+  return targetIsOtherAnswerInput(target)
 }
 
 export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) => {
@@ -228,7 +242,7 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
       }
 
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        if (targetIsTextInput(event.target)) return
+        if (targetIsEditable(event.target)) return
         const rowCount = rowCountRef.current
         if (rowCount === 0) return
         event.preventDefault()
@@ -239,7 +253,7 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
       }
 
       if (/^[1-9]$/.test(event.key)) {
-        if (targetIsTextInput(event.target)) return
+        if (targetIsEditable(event.target)) return
         const row = Number(event.key) - 1
         if (row >= rowCountRef.current) return
         event.preventDefault()
@@ -249,6 +263,9 @@ export const QuestionPromptCard: React.FC<QuestionPromptCardProps> = ({ item }) 
       }
 
       if (event.key === 'Enter') {
+        // Enter in the card's own answer field confirms it; Enter in any
+        // other editable (e.g. the chat composer) belongs to that field.
+        if (targetIsEditable(event.target) && !targetIsOtherAnswerInput(event.target)) return
         event.preventDefault()
         event.stopPropagation()
         handlersRef.current.handleEnter()
