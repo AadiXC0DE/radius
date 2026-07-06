@@ -26,6 +26,7 @@ import {
 import { debugChatSend as logChatSendDebug } from '@renderer/features/chat/debug/chat-send-debug-log'
 import type { DefaultBrowserStatus, SetDefaultBrowserResponse } from '@shared/default-browser/contracts'
 import { isChatPageUrl } from '@shared/chat/chat-url'
+import { normalizeTerminalCliAppId, type TerminalCliAppId } from '@shared/terminal/cli-apps'
 import { isNewtabUrl, NEWTAB_URL, resolveInternalPageAlias } from '@shared/internal-pages/urls'
 import {
   extractHtmlContentFromPayload,
@@ -52,6 +53,11 @@ interface NewtabCommandCallbacks {
   onOpenUrlInSplit: (url: string) => void
   onCloseBrowserTab: (request: { browserTabId: number }) => void
   onTerminalCommandRunningChanged: (request: { browserTabId: number; running: boolean }) => void
+  onTerminalDisplayChanged: (request: {
+    browserTabId: number
+    title: string | null
+    cliAppId: TerminalCliAppId | null
+  }) => void
   onTerminalFocusChanged: (request: { browserTabId: number; focused: boolean }) => void
   onStartChat: (request: NewtabStartChatRequest) => void
   onAttachFiles: (request: { browserTabId: number }) => void
@@ -202,6 +208,7 @@ const PAGE_MESSAGE_CHANNELS = [
   'newtab:open-url-in-split',
   'terminal:close-browser-tab',
   'terminal:command-running-changed',
+  'terminal:display-changed',
   'terminal:focus-changed',
   'newtab:start-chat',
   'newtab:attach-files',
@@ -228,6 +235,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     onOpenUrlInSplit,
     onCloseBrowserTab,
     onTerminalCommandRunningChanged,
+    onTerminalDisplayChanged,
     onTerminalFocusChanged,
     onStartChat,
     onAttachFiles,
@@ -282,6 +290,16 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     onTerminalCommandRunningChanged({
       browserTabId: activeWebContents.id,
       running: payload?.running === true,
+    })
+  }
+
+  const handleTerminalDisplayChanged = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    const title = typeof payload?.title === 'string' ? payload.title.trim() : ''
+    onTerminalDisplayChanged({
+      browserTabId: activeWebContents.id,
+      title: title || null,
+      cliAppId: normalizeTerminalCliAppId(payload?.cliAppId),
     })
   }
 
@@ -461,6 +479,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'newtab:open-url-in-split': handleOpenUrlInSplit,
     'terminal:close-browser-tab': handleCloseBrowserTab,
     'terminal:command-running-changed': handleTerminalCommandRunningChanged,
+    'terminal:display-changed': handleTerminalDisplayChanged,
     'terminal:focus-changed': handleTerminalFocusChanged,
     'newtab:start-chat': handleStartChat,
     'newtab:attach-files': handleAttachFiles,

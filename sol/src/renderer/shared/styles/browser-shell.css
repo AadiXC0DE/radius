@@ -8829,16 +8829,27 @@ button.tab-audio-indicator {
   color: var(--chat-input-placeholder, var(--theme-fg-disabled));
 }
 
-[data-chat-input-shell] .chat-input-scroll.ProseMirror a {
+[data-chat-input-shell] .chat-input-scroll.ProseMirror a,
+.user-message-editor .chat-input-scroll.ProseMirror a {
   color: #1683ff;
   text-decoration-line: underline;
   text-underline-offset: 2px;
+}
+
+[data-chat-input-shell] .chat-input-scroll.ProseMirror a,
+.user-message-editor .chat-input-scroll.ProseMirror[contenteditable='true'] a {
   cursor: text;
 }
 
 :root[data-theme='dark'] [data-chat-input-shell] .chat-input-scroll.ProseMirror a,
-.dark [data-chat-input-shell] .chat-input-scroll.ProseMirror a {
+:root[data-theme='dark'] .user-message-editor .chat-input-scroll.ProseMirror a,
+.dark [data-chat-input-shell] .chat-input-scroll.ProseMirror a,
+.dark .user-message-editor .chat-input-scroll.ProseMirror a {
   color: #4ea1ff;
+}
+
+.user-message-editor .chat-input-scroll.ProseMirror:not([contenteditable='true']) a {
+  cursor: pointer;
 }
 
 /* TipTap mention chip layout (inline-flex pill) used by both the input and

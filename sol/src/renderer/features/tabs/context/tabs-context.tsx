@@ -25,6 +25,7 @@ import {
 } from '@renderer/features/tabs/hooks/use-active-tab-host-sync'
 import { useChatTabDisplayMetadata } from '@renderer/features/tabs/hooks/use-chat-tab-display-metadata'
 import { useChatInternalPageBridge } from '@renderer/features/tabs/hooks/use-chat-internal-page-bridge'
+import { useProjectGitDiffTabStatsBridge } from '@renderer/features/tabs/hooks/use-project-git-diff-tab-stats-bridge'
 import { useChatPageVisibilityStateBridge } from '@renderer/features/tabs/hooks/use-chat-page-visibility-state-bridge'
 import {
   useChatTabRouting,
@@ -1003,6 +1004,7 @@ export function TabsContextProvider({
     activeTab?.title ?? runtime.browser.title,
   )
   const runtimeGetWebContentsById = runtime.getWebContentsById
+  useProjectGitDiffTabStatsBridge(runtime)
   useChatTabDisplayMetadata(runtime)
 
   const {

@@ -18,9 +18,7 @@ import type {
 import { computeChatSnapshotSignature } from '@shared/internal-pages/chat-snapshot-signature'
 import { capAgentRunsForSnapshot } from '@shared/internal-pages/chat-snapshot-agentruns-cap'
 import {
-  PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL,
   PROJECT_GIT_DIFF_SET_TURN_FILES_CHANNEL,
-  type ProjectGitDiffStatsChangedMessage,
   type ProjectGitDiffSetTurnFilesMessage,
 } from '@shared/internal-pages/contracts/diffs'
 import type { CommandOutcome } from '@shared/internal-pages/chat-command-handling'
@@ -74,7 +72,7 @@ import {
   getCachedProjectGitSurfaceStatus,
   subscribeProjectGitSurfaceStatus,
 } from '@renderer/features/tabs/internal-pages/project-git-surface-state'
-import { setProjectGitDiffTabStats } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
+import { setProjectGitDiffTabStatsFromFiles } from '@renderer/features/tabs/state/project-git-diff-tab-stats-store'
 import { browserShellTabExtrasStore } from '@renderer/features/tabs/state/tab-extras-store'
 import { fanOutInternalPageMessage } from '@renderer/features/tabs/internal-pages/newtab-host-bridge-helpers'
 import {
@@ -233,24 +231,6 @@ function toReviewDiffFiles(value: unknown): ChatPageReviewDiffFile[] {
       ...(Number.isFinite(firstChangedLine) ? { firstChangedLine } : {}),
     }]
   })
-}
-
-function toProjectGitDiffStatsChangedMessage(value: unknown): ProjectGitDiffStatsChangedMessage | null {
-  const record = toMessagePayload(value)
-  const projectPath = typeof record.projectPath === 'string' ? record.projectPath.trim() : ''
-  if (!projectPath) return null
-  const mode = record.mode === 'staged' || record.mode === 'unstaged' ? record.mode : 'branch'
-  const additions = Number(record.additions)
-  const deletions = Number(record.deletions)
-  return {
-    projectPath,
-    mode,
-    baseBranch: typeof record.baseBranch === 'string' ? record.baseBranch.trim() || null : null,
-    turnId: typeof record.turnId === 'string' ? record.turnId.trim() || null : null,
-    additions: Number.isFinite(additions) ? additions : 0,
-    deletions: Number.isFinite(deletions) ? deletions : 0,
-    ...(record.partialTotals === true ? { partialTotals: true } : {}),
-  }
 }
 
 function toTabAttachments(value: unknown): BrowserTabAttachmentDescriptor[] | undefined {
@@ -1829,6 +1809,7 @@ export function installChatCommandBridge(
           fileCount: command.files.length,
         })
         if (tabId === null || command.files.length === 0) return
+        setProjectGitDiffTabStatsFromFiles(tabId, command.files)
         void postReviewDiffTurnFilesToSplit(tabId, {
           projectPath,
           turnId,
@@ -1861,12 +1842,6 @@ export function installChatCommandBridge(
       warnChatSendDebug('chat-bridge:command-unhandled', { type: command.type, reason: outcome.reason })
     }
   }
-  const handleProjectGitDiffStatsPayload = (rawPayload: unknown) => {
-    const message = toProjectGitDiffStatsChangedMessage(rawPayload)
-    if (!message) return
-    setProjectGitDiffTabStats(wc.id, message)
-  }
-
   // Attach the surface→host chat:command listener robustly. `internalPages` is
   // a native-provided bridge whose `onMessage` is frequently NOT ready at
   // install time for restored/background chat tabs. Mirror the sol-core host
@@ -1875,9 +1850,8 @@ export function installChatCommandBridge(
   // render data), the retry loop now runs to completion instead of being
   // cancelled mid-flight by churn — the fix for "can't submit on stale tabs".
   let chatCommandListenerCleanup: (() => void) | null = null
-  let projectGitDiffStatsListenerCleanup: (() => void) | null = null
   const attachChatCommandListener = (): boolean => {
-    if (chatCommandListenerCleanup && projectGitDiffStatsListenerCleanup) return true
+    if (chatCommandListenerCleanup) return true
     const onMessage = wc.internalPages?.onMessage
     if (typeof onMessage !== 'function') return false
     if (!chatCommandListenerCleanup) {
@@ -1887,17 +1861,10 @@ export function installChatCommandBridge(
         webContentsId: wc.id,
       })
     }
-    if (!projectGitDiffStatsListenerCleanup) {
-      projectGitDiffStatsListenerCleanup = onMessage(
-        PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL,
-        handleProjectGitDiffStatsPayload,
-      )
-    }
     return true
   }
   const commandCleanups: Array<() => void> = [
     () => chatCommandListenerCleanup?.(),
-    () => projectGitDiffStatsListenerCleanup?.(),
     () => getDeps().setPopoverPreviewTabId(null),
   ]
   if (!attachChatCommandListener()) {
@@ -1970,11 +1937,6 @@ export function installChatCommandBridge(
         const rawEvent = event as Event & { channel?: unknown; args?: unknown }
         if (rawEvent.channel !== CONTENT_VIEW_INTERNAL_PAGE_CHANNEL) return
         const envelope = toInternalPageMessageEnvelope(rawEvent.args)
-        if (envelope?.channel === PROJECT_GIT_DIFF_STATS_CHANGED_CHANNEL) {
-          if (projectGitDiffStatsListenerCleanup) return
-          handleProjectGitDiffStatsPayload(envelope.args)
-          return
-        }
         if (envelope?.channel !== 'chat:command') return
         // Electron relays each contentViewPage.postMessage to BOTH the
         // internalPages.onMessage bridge and this raw ipc-message event. The

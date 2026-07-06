@@ -1,5 +1,6 @@
 import { isChatPageUrl } from '../../../../shared/chat/chat-url.ts'
 import { parseSolCoreExtensionSurfaceUrl } from '../../../../shared/sol-core-surfaces/urls.ts'
+import type { TerminalCliAppId } from '../../../../shared/terminal/cli-apps.ts'
 
 const SOL_INTERNAL_PAGE_FAVICON_LIGHT_COLOR = '#22201A'
 const SOL_INTERNAL_PAGE_FAVICON_DARK_COLOR = '#FFFFFF'
@@ -99,6 +100,24 @@ export function getTerminalPageFaviconDataUri(theme?: BrowserTabFaviconTheme | n
   return normalizeFaviconTheme(theme) === 'dark'
     ? TERMINAL_PAGE_DARK_FAVICON_DATA_URI
     : TERMINAL_PAGE_FAVICON_DATA_URI
+}
+
+// Claude Code mark from @lobehub/icons (`ClaudeCode.Color`, claudecode-color.svg),
+// inlined like the other tab favicons. The brand orange reads on both themes.
+const CLAUDE_CODE_FAVICON_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd"/></svg>'
+
+export const CLAUDE_CODE_TAB_FAVICON_DATA_URI = encodeSvgDataUri(CLAUDE_CODE_FAVICON_SVG)
+
+// Tab favicon per known terminal CLI app (see shared/terminal/cli-apps.ts).
+// Adding a provider means one descriptor there plus one entry here.
+const TERMINAL_CLI_APP_FAVICON_DATA_URIS: Record<TerminalCliAppId, string> = {
+  'claude-code': CLAUDE_CODE_TAB_FAVICON_DATA_URI,
+}
+
+export function getTerminalCliAppFaviconDataUri(
+  cliAppId: TerminalCliAppId | null | undefined,
+): string | null {
+  return cliAppId ? TERMINAL_CLI_APP_FAVICON_DATA_URIS[cliAppId] ?? null : null
 }
 
 // This is used by React chrome to mark legacy dark artwork that should be

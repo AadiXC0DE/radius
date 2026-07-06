@@ -6,8 +6,8 @@ import {
   sanitizeProjectGitBranchInput,
 } from '../../src/renderer/features/project-git/lib/branch-validation.ts'
 
-test('sanitizeProjectGitBranchInput removes characters git never accepts in branch names', () => {
-  assert.equal(sanitizeProjectGitBranchInput('sol /bad~branch:name'), 'sol/badbranchname')
+test('sanitizeProjectGitBranchInput replaces spaces and removes characters git never accepts in branch names', () => {
+  assert.equal(sanitizeProjectGitBranchInput('sol /bad~branch:name'), 'sol-/badbranchname')
 })
 
 test('getProjectGitCreateBranchError catches common invalid ref names', () => {
