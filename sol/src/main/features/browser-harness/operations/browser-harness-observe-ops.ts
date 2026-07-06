@@ -35,6 +35,41 @@ export async function getDomSummary(wc: WebContents): Promise<BrowserHarnessDomS
   }
 }
 
+// A page hosted in a zero-sized contentview (e.g. a side-chat panel whose
+// browser area was never laid out) returns an empty capture without throwing.
+// Emulating a real viewport forces layout so the capture shows actual page
+// content instead of silently degrading to a 0x0 image.
+async function captureWithViewportOverride(
+  wc: WebContents,
+  options: { format: 'png' | 'jpeg'; quality: number; crop?: { x: number; y: number; width: number; height: number } },
+  timeoutMs: number,
+  label: string,
+): Promise<Buffer> {
+  const session = getBrowserPageSession(wc)
+  await session.send('Emulation.setDeviceMetricsOverride', {
+    width: 1280,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  })
+  try {
+    const shot = await withTimeout(
+      session.captureScreenshot({
+        format: options.format,
+        ...(options.format === 'jpeg' ? { quality: options.quality } : {}),
+        ...(options.crop ? { clip: { ...options.crop, scale: 1 } } : {}),
+        captureBeyondViewport: true,
+        fromSurface: false,
+      }),
+      timeoutMs,
+      label,
+    )
+    return Buffer.from(shot.data, 'base64')
+  } finally {
+    await session.send('Emulation.clearDeviceMetricsOverride', {}).catch(() => {})
+  }
+}
+
 export async function captureBrowserScreenshot(
   wc: WebContents,
   context: SolAgentHostBrowserHarnessContext | undefined,
@@ -62,6 +97,14 @@ export async function captureBrowserScreenshot(
   } catch {
     image = await withTimeout(wc.capturePage(crop), timeoutMs, label) as NativeImage
     buffer = format === 'jpeg' ? image.toJPEG(quality) : image.toPNG()
+  }
+  if (image.isEmpty() || buffer.byteLength === 0) {
+    try {
+      buffer = await captureWithViewportOverride(wc, { format, quality, crop }, timeoutMs, label)
+      image = nativeImage.createFromBuffer(buffer)
+    } catch {
+      // Keep the empty capture; the payload below already reports 0x0 honestly.
+    }
   }
   const size = image.getSize()
   const mimeType = format === 'jpeg' ? 'image/jpeg' : 'image/png'

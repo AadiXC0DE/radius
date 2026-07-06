@@ -16,6 +16,16 @@ export const BROWSER_RUN_TAB_CAPABILITIES = {
   ],
   solwright: ['observe', 'controls', 'selectOption', 'expectPopup', 'dragAndDrop'],
   network: ['startCapture', 'collect', 'stop', 'captureResponses'],
+  verification: {
+    note: 'Verify outcomes against live page state, not against what your code returned. tab.expect(...) re-reads the page; tab.checkpoint(...) records a falsifiable verification-ledger entry. Mark the final result state with { decisive: true } to capture a proof screenshot of the working tab.',
+    expect: [
+      'toBeVisible', 'toBeHidden', 'toBeEnabled', 'toBeChecked',
+      'toHaveCount', 'toHaveCountGreaterThan', 'toHaveCountAtLeast',
+      'toHaveText', 'toContainText', 'toHaveAttribute', 'toHaveURL', 'toHaveTitle',
+    ],
+    checkpoint: ['claim', 'assert', 'decisive', 'note'],
+    example: 'await tab.checkpoint({ claim: "price filter applied", assert: [tab.expect(tab.getByText(/under \\$50/)).toBeVisible(), tab.expect(tab.locator(".results .item")).toHaveCountGreaterThan(0), tab.expect(tab).toHaveURL(/price_max=50/)], decisive: true })',
+  },
   workbench: {
     note: 'The browser_run cell is a web-flavored JS workbench, not a Node REPL and not the page.',
     globals: [

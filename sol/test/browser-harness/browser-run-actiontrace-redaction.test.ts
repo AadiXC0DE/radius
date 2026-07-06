@@ -175,3 +175,59 @@ test('only the first image is surfaced even when several are present', () => {
   }
   assert.equal(imageParts(browserHarnessToolResult(value)).length, 1)
 })
+
+const LEDGER_MARKER = 'CHECKPOINT_OBSERVATION_SHOULD_NOT_REACH_MODEL'
+
+function browserRunResultWithVerificationLedger() {
+  return {
+    ok: true,
+    result: { ok: true },
+    verificationLedger: [
+      {
+        claim: 'price filter applied',
+        ok: true,
+        decisive: true,
+        url: 'https://shop.example/search?price_max=50',
+        title: 'Search',
+        assertions: [
+          { ok: true, matcher: 'toHaveURL', target: 'page', expected: '/price_max=50/', actual: 'https://shop.example/search?price_max=50' },
+          { ok: true, matcher: 'toHaveCountGreaterThan', target: 'locator', expected: 0, actual: 42 },
+        ],
+        observed: { url: 'https://shop.example/search?price_max=50', summary: LEDGER_MARKER },
+        screenshot: { width: 1280, height: 720, observation: { summary: LEDGER_MARKER } },
+        image: { mimeType: 'image/png', data: PNG_DATA },
+      },
+    ],
+    session: { key: 'k' },
+  }
+}
+
+test('verification ledger keeps assertions for the model but strips observation/screenshot/image', () => {
+  const redacted = redactedBrowserHarnessValue(browserRunResultWithVerificationLedger()) as Record<string, unknown>
+  const text = JSON.stringify(redacted)
+  // The falsifiable assertions (the retry signal) survive into model context.
+  assert.match(text, /price filter applied/)
+  assert.match(text, /toHaveCountGreaterThan/)
+  assert.match(text, /"actual":42/)
+  // The heavy decisive evidence must never reach the model.
+  assert.doesNotMatch(text, new RegExp(LEDGER_MARKER))
+  assert.doesNotMatch(text, new RegExp(PNG_DATA))
+})
+
+test('decisive checkpoint screenshot does NOT surface as a model image', () => {
+  const result = browserHarnessToolResult(browserRunResultWithVerificationLedger())
+  assert.equal(imageParts(result).length, 0, 'ledger screenshots must stay in the artifact channel')
+  // Full evidence is retained for the artifact log / judge via details.
+  const details = result.details as { verificationLedger: Array<{ image?: { data?: string } }> }
+  assert.equal(details.verificationLedger[0].image?.data, PNG_DATA)
+})
+
+test('model-visible tool text is capped far below the provider 10MB output limit', () => {
+  const huge = { ok: true, result: { html: 'x'.repeat(13_000_000) } }
+  const toolResult = browserHarnessToolResult(huge)
+  const text = (toolResult.content[0] as { text: string }).text
+  assert.ok(text.length < 300_000, `capped text is still ${text.length} chars`)
+  assert.match(text, /tool output truncated: [\d,]+ characters omitted/)
+  // The full untruncated value still reaches the artifact log via details.
+  assert.equal((toolResult.details as { result: { html: string } }).result.html.length, 13_000_000)
+})

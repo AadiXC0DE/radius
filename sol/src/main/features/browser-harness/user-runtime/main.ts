@@ -32,6 +32,12 @@ import { createBrowserRunQueryFacade } from './facades/query.ts'
 import { createSolwrightFacade } from './facades/solwright.ts'
 import { createBrowserRunStorageFacade } from './facades/storage.ts'
 import {
+  createVerifyFacade,
+  type BrowserRunVerificationEntry,
+  type BrowserRunVerificationRecorder,
+  type ConstraintStore,
+} from './facades/verify.ts'
+import {
   clampTimeout,
   parseBrowserRunNavigateInput,
 } from './inputs.ts'
@@ -76,8 +82,23 @@ export type BrowserRunRuntimeOptions = {
   actionTraceMode?: BrowserRunActionTraceMode
 }
 
+/**
+ * Per-browser_run gate that lets a failed *decisive* checkpoint veto an
+ * end-of-turn `browser.tabs.release()` once, so the agent cannot tear the page
+ * down and stop on red. The agent can still force the release by calling it
+ * again (the veto is one-shot), keeping a genuinely stuck tab releasable.
+ */
+type ReleaseGuardState = { decisiveFailed: boolean; releaseDeferred: boolean; decisivePassed: boolean }
+
 type BrowserRuntimeApiOptions = BrowserRunRuntimeOptions & {
   recordAction?: BrowserRunActionTraceRecorder
+  recordCheckpoint?: BrowserRunVerificationRecorder
+  releaseGuard?: ReleaseGuardState
+  // Fired when the gate defers a release. User code routinely discards the
+  // release call's return value, so the runtime surfaces the deferral at the
+  // top of the browser_run result — the model must see the gate to act on it.
+  onReleaseDeferred?: (reason: string) => void
+  constraintStore?: ConstraintStore
 }
 
 /**
@@ -154,6 +175,15 @@ function createBrowserRuntimeApi(
     captureScreenshot: options.captureScreenshot,
     recordAction: options.recordAction,
   })
+  const verify = options.recordCheckpoint
+    ? createVerifyFacade({
+        wc,
+        captureScreenshot: options.captureScreenshot,
+        compactObserve: () => getBrowserPageSession(wc).compactObserve(),
+        recordCheckpoint: options.recordCheckpoint,
+        constraintStore: options.constraintStore,
+      })
+    : undefined
   const tabCapabilities = BROWSER_RUN_TAB_CAPABILITIES
   const waitForLoad = playwright.waitForLoadState as (state?: 'load' | 'domcontentloaded', options?: { timeoutMs?: number }) => Promise<void>
   const loadUrlForRuntime = async (
@@ -307,6 +337,7 @@ function createBrowserRuntimeApi(
     autofill: autofillFacades.autofill,
     passwords: autofillFacades.passwords,
     clipboard: clipboardFacade,
+    ...(verify ? { expect: verify.expect, checkpoint: verify.checkpoint, constraints: verify.constraints } : {}),
   }
 
   // Playwright-shaped history aliases so `page.goBack()` / `page.reload()` resolve.
@@ -323,6 +354,49 @@ function createBrowserRuntimeApi(
     currentTab,
     agentTabs: options.agentTabs,
   })
+
+  // Release gate: the first release of a session is always deferred once, with a
+  // message keyed to the verification state. This forces the model to confront
+  // the task text and its ledger at teardown — the moment it has stopped
+  // re-reading the task — instead of ending the turn on "I saw the answer".
+  // One-shot: the second release call goes through, so a tab is never stranded.
+  const releaseGuard = options.releaseGuard
+  const tabs = (browser as { tabs?: { release?: (input?: unknown) => Promise<unknown> } }).tabs
+  if (releaseGuard && tabs && typeof tabs.release === 'function') {
+    const realRelease = tabs.release.bind(tabs)
+    tabs.release = async (input?: unknown) => {
+      if (!releaseGuard.releaseDeferred) {
+        releaseGuard.releaseDeferred = true
+        const unmet = options.constraintStore?.snapshot()?.unmet ?? []
+        const unmetNote = unmet.length > 0
+          ? ` Your declared constraint checklist still has UNMET entries: ${unmet.map((item) => JSON.stringify(item)).join(', ')}.`
+          : ''
+        // Escape hatch: the gate must not train the model to bluff past it — an
+        // honestly-reported partial with a stated blocker is a legitimate exit.
+        const escapeHatch = ' If a requirement is genuinely blocked or does not exist on this site, do not force a weaker claim past this check — state the blocker explicitly in a checkpoint note and in your final answer, then call release again; a verified partial with a stated blocker beats an overclaimed success.'
+        const reason = (releaseGuard.decisiveFailed
+          ? 'A decisive checkpoint failed in this run, so the page was NOT released. Resolve the failing assertions and re-verify before releasing. Call release again to force it.'
+          : !releaseGuard.decisivePassed
+            ? 'The page was NOT released: no decisive checkpoint has been recorded. Re-read the task statement word by word and record a decisive tab.checkpoint whose assertions cover every constraint and qualifier in it — exact item names, filters, superlatives, and the specific facts or values requested (assert scraped values with toContainText or state them in the claim). Then call release again.'
+            : 'Final check — the page was NOT released yet. Re-read the task statement word by word: does a passing assertion cover every constraint and qualifier — exact item names, filters, superlatives, and each requested fact or value, including values you scraped rather than saw on-page? If anything is uncovered, record a decisive checkpoint for it now, then call release again. If everything is covered, call release again to proceed.'
+        ) + unmetNote + escapeHatch
+        options.onReleaseDeferred?.(reason)
+        return {
+          ok: false,
+          released: false,
+          releaseDeferred: true,
+          reason,
+        }
+      }
+      const released = await realRelease(input)
+      // The tab is gone; stand the guard down so a future run in this session
+      // does not inherit stale state.
+      releaseGuard.decisiveFailed = false
+      releaseGuard.releaseDeferred = false
+      releaseGuard.decisivePassed = false
+      return released
+    }
+  }
 
   return {
     agent,
@@ -380,9 +454,73 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     }
     actionTrace.push(traced)
   } : undefined
+  const verificationLedger: BrowserRunVerificationEntry[] = []
   const session = getBrowserRunSession(options.context)
   const sessionKey = browserRunSessionKey(options.context)
-  const api = createBrowserRuntimeApi({ ...options, recordAction }, timers.sleep)
+  let releaseGateNotice: string | null = null
+  // Verification gate shared across all cells of this session (not per-call): a
+  // failed *decisive* checkpoint means the agent's claimed end state is not
+  // actually true, so we must not let it tear the page down and end the turn on
+  // red — even when the release comes from a later browser_run call. A later
+  // green decisive checkpoint supersedes the red and stands the guard down.
+  const releaseGuard: ReleaseGuardState = session.releaseGuard
+  // The session outlives turns; re-arm the gate and reset the constraint
+  // checklist whenever a new turn starts so state consumed (or abandoned) in a
+  // previous turn cannot leak into this one.
+  const currentTurnId = options.context?.controlLease?.turnId ?? null
+  if (currentTurnId && session.guardTurnId !== currentTurnId) {
+    session.guardTurnId = currentTurnId
+    releaseGuard.decisiveFailed = false
+    releaseGuard.releaseDeferred = false
+    releaseGuard.decisivePassed = false
+    session.taskConstraints = []
+  }
+  const constraintStore = {
+    declare: (items: string[]) => {
+      for (const text of items) {
+        if (!session.taskConstraints.some((entry) => entry.text.toLowerCase() === text.toLowerCase())) {
+          session.taskConstraints.push({ text, met: false })
+        }
+      }
+      return {
+        total: session.taskConstraints.length,
+        unmet: session.taskConstraints.filter((entry) => !entry.met).map((entry) => entry.text),
+      }
+    },
+    cover: (items: string[]) => {
+      for (const covered of items) {
+        const needle = covered.toLowerCase()
+        for (const entry of session.taskConstraints) {
+          const text = entry.text.toLowerCase()
+          if (text === needle || text.includes(needle) || needle.includes(text)) entry.met = true
+        }
+      }
+    },
+    snapshot: () => {
+      if (session.taskConstraints.length === 0) return null
+      const unmet = session.taskConstraints.filter((entry) => !entry.met).map((entry) => entry.text)
+      return { total: session.taskConstraints.length, met: session.taskConstraints.length - unmet.length, unmet }
+    },
+  }
+  const recordCheckpoint: BrowserRunVerificationRecorder = (entry) => {
+    verificationLedger.push(entry)
+    if (!entry.decisive) return
+    if (entry.ok) {
+      releaseGuard.decisiveFailed = false
+      releaseGuard.decisivePassed = true
+    } else {
+      releaseGuard.decisiveFailed = true
+      releaseGuard.decisivePassed = false
+    }
+  }
+  const api = createBrowserRuntimeApi({
+    ...options,
+    recordAction,
+    recordCheckpoint,
+    releaseGuard,
+    onReleaseDeferred: (reason) => { releaseGateNotice = reason },
+    constraintStore,
+  }, timers.sleep)
   Object.assign(session.sandbox, {
     ...timers.sandboxTimers,
     ...createBrowserRunWebPrimitives(),
@@ -421,10 +559,36 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     timers.cleanup()
   }
 
+  // Surface a failed decisive checkpoint loudly at the top of the result so the
+  // model cannot miss it (the per-assertion detail lives in the ledger, which the
+  // redaction layer renders compactly). A red decisive checkpoint means the task
+  // is not done — the agent should keep acting, not stop here.
+  const failedDecisive = verificationLedger.filter((entry) => entry.decisive && !entry.ok)
+  const decisiveCheckpointFailed = failedDecisive.length > 0
+    ? {
+        passed: false,
+        message: 'A decisive checkpoint did not pass — the claimed end state is not verified. Do NOT stop; take the next action to satisfy the failed assertions, then re-verify.',
+        claims: failedDecisive.map((entry) => entry.claim),
+        failedAssertions: failedDecisive.flatMap((entry) => (entry.assertions ?? [])
+          .filter((assertion) => !assertion.ok)
+          .map((assertion) => ({ claim: entry.claim, matcher: assertion.matcher, target: assertion.target }))),
+        ...(releaseGuard.releaseDeferred ? { releaseDeferred: true } : {}),
+      }
+    : undefined
+
   return {
     ok: true,
     result: serializeBrowserRunResult(result),
     ...(shouldRecordActionTrace ? { actionTrace } : {}),
+    ...(verificationLedger.length > 0 ? { verificationLedger } : {}),
+    ...(decisiveCheckpointFailed ? { decisiveCheckpointFailed } : {}),
+    ...(releaseGateNotice ? { releaseGate: { released: false, message: releaseGateNotice } } : {}),
+    // Echo the constraint checklist every cell so it lives in context, not in
+    // the model's working memory (which demonstrably drops entries under load).
+    ...((() => {
+      const snapshot = constraintStore.snapshot()
+      return snapshot ? { taskConstraints: snapshot } : {}
+    })()),
     session: {
       key: sessionKey,
       cellCount: session.cellCount,

@@ -12,6 +12,19 @@ export type BrowserRunSession = {
   vmContext: Context
   lastUsedAt: number
   cellCount: number
+  // Verification gate shared across the browser_run cells of one session: a red
+  // decisive checkpoint in one cell must still veto a release issued from a
+  // later cell, so the guard cannot be scoped to a single invocation.
+  // decisivePassed tracks whether a green decisive checkpoint currently stands,
+  // so the first release can be gated on verification coverage, not just redness.
+  releaseGuard: { decisiveFailed: boolean; releaseDeferred: boolean; decisivePassed: boolean }
+  // Turn that last touched the guard. Sessions outlive turns (they are keyed by
+  // workspace), so without a per-turn reset a consumed deferral from one turn
+  // would leave the gate disarmed for every later turn in the same workspace.
+  guardTurnId: string | null
+  // Task-constraint checklist declared by the agent (tab.constraints), marked
+  // met by passing checkpoints. Turn-scoped: reset alongside the guard.
+  taskConstraints: Array<{ text: string; met: boolean }>
 }
 
 const browserRunSessions = new Map<string, BrowserRunSession>()
@@ -54,6 +67,9 @@ export function getBrowserRunSession(context: SolAgentHostBrowserHarnessContext 
     vmContext: createContext(sandbox),
     lastUsedAt: now,
     cellCount: 0,
+    releaseGuard: { decisiveFailed: false, releaseDeferred: false, decisivePassed: false },
+    guardTurnId: null,
+    taskConstraints: [],
   }
   browserRunSessions.set(key, session)
   return session
