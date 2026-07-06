@@ -54,6 +54,7 @@ export type BrowserShellPersistedTabEntry = {
   discarded?: boolean
   autoDiscardable?: boolean
   openerTabId?: string
+  restoreToken?: string
   metadata?: unknown
 }
 
@@ -232,6 +233,7 @@ function normalizeTab(
   )
   const groupId = stringValue(record['groupId'])
   const openerTabId = stringValue(record['openerTabId'])
+  const restoreToken = stringValue(record['restoreToken'])
   const metadata = cloneJsonValue(record['metadata'])
   return {
     id,
@@ -246,6 +248,7 @@ function normalizeTab(
     ...(record['discarded'] === true ? { discarded: true } : {}),
     ...(record['autoDiscardable'] === false ? { autoDiscardable: false } : {}),
     ...(openerTabId ? { openerTabId } : {}),
+    ...(restoreToken ? { restoreToken } : {}),
     ...(metadata !== undefined ? { metadata } : {}),
   }
 }

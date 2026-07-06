@@ -126,6 +126,7 @@ function getWebContentsNamespace(): ElectronWebContentsNamespace {
     !window.webContents ||
     typeof window.webContents.createTab !== 'function' ||
     typeof window.webContents.moveTabs !== 'function' ||
+    typeof window.webContents.moveSplitTab !== 'function' ||
     typeof window.webContents.duplicateTab !== 'function' ||
     typeof window.webContents.splitTabWithNewTab !== 'function' ||
     typeof window.webContents.performTabTransaction !== 'function' ||
@@ -1074,6 +1075,15 @@ export class TabManager {
       initialObservedState,
       ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
     })
+    this.syncLocalOrderFromNative()
+    return result
+  }
+
+  moveSplitTab(
+    tab: WebContentsHandle,
+    options: { direction?: BrowserShellElectronWebContentsSplitTabMoveDirection } = {},
+  ): BrowserShellElectronWebContentsMoveSplitTabResult {
+    const result = getWebContentsNamespace().moveSplitTab(tab, options)
     this.syncLocalOrderFromNative()
     return result
   }

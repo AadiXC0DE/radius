@@ -13,7 +13,7 @@ import { createServer, type Server } from 'node:http'
 import { appendFileSync } from 'node:fs'
 // #endregion DEBUG
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type NativeImage, type Rectangle, type SaveDialogOptions } from 'electron'
@@ -3152,8 +3152,9 @@ const browserShellDebugLogEvents: Array<{
 }> = []
 
 // #region DEBUG
-const BROWSER_SHELL_DEBUG_LOG_DIR = '/Users/dev/inspector-monorepo/.claude'
-const BROWSER_SHELL_DEBUG_LOG_PATH = '/Users/dev/inspector-monorepo/.claude/debug.log'
+const BROWSER_SHELL_DEBUG_LOG_PATH =
+  process.env.SOL_DEBUG_LOG_PATH?.trim() || join(process.cwd(), '.cursor', 'debug.log')
+const BROWSER_SHELL_DEBUG_LOG_DIR = dirname(BROWSER_SHELL_DEBUG_LOG_PATH)
 
 function appendBrowserShellDebugLogToFile(
   timestamp: string,

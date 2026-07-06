@@ -122,13 +122,44 @@ NSColor* PrimaryButtonText(BOOL dark) {
   return dark ? ColorRGB(17, 24, 39) : NSColor.whiteColor;
 }
 
-NSAttributedString* ButtonTitle(NSString* title, NSColor* color) {
+NSString* SettingsAssetPath(NSString* relativePath) {
+  NSArray<NSString*>* roots = @[
+    [[[NSFileManager defaultManager] currentDirectoryPath]
+        stringByAppendingPathComponent:@"assets"],
+    [[NSBundle.mainBundle resourcePath] stringByAppendingPathComponent:@"assets"],
+  ];
+
+  for (NSString* root in roots) {
+    NSString* path = [root stringByAppendingPathComponent:relativePath];
+    if ([[NSFileManager defaultManager] fileExistsAtPath:path]) return path;
+  }
+
+  return nil;
+}
+
+NSImage* SettingsAssetImage(NSString* relativePath) {
+  NSString* path = SettingsAssetPath(relativePath);
+  return path ? [[NSImage alloc] initWithContentsOfFile:path] : nil;
+}
+
+NSImage* ReturnArrowImage() {
+  NSImage* image = SettingsAssetImage(@"settings/buttons/return-arrow.svg");
+  if (!image) return nil;
+  [image setTemplate:YES];
+  image.size = NSMakeSize(15.0, 15.0);
+  return image;
+}
+
+NSAttributedString* ButtonTitle(NSString* title,
+                                NSColor* color,
+                                CGFloat fontSize,
+                                NSFontWeight fontWeight) {
   return [[NSAttributedString alloc]
       initWithString:title ?: @""
           attributes:@{
             NSForegroundColorAttributeName : color,
             NSFontAttributeName :
-                [NSFont systemFontOfSize:12 weight:NSFontWeightBold],
+                [NSFont systemFontOfSize:fontSize weight:fontWeight],
           }];
 }
 
@@ -282,95 +313,133 @@ NSButton* Button(NSString* title,
                  SEL action,
                  NSRect frame,
                  NSColor* fill,
-                 NSColor* textColor) {
+                 NSColor* textColor,
+                 BOOL primary) {
   NSButton* button = [NSButton buttonWithTitle:title target:target action:action];
   button.bordered = NO;
+  button.focusRingType = NSFocusRingTypeNone;
+  button.font = [NSFont systemFontOfSize:(primary ? 15.0 : 13.5)
+                                  weight:(primary ? NSFontWeightSemibold
+                                                  : NSFontWeightMedium)];
   button.wantsLayer = YES;
   button.layer.backgroundColor = fill.CGColor;
-  button.layer.cornerRadius = 8.0;
+  button.layer.cornerRadius = 10.0;
   button.layer.masksToBounds = YES;
-  button.attributedTitle = ButtonTitle(title, textColor);
+  if (@available(macOS 10.15, *)) {
+    button.layer.cornerCurve = kCACornerCurveContinuous;
+  }
+  button.contentTintColor = textColor;
+  button.attributedTitle = ButtonTitle(title, textColor,
+                                       primary ? 15.0 : 13.5,
+                                       primary ? NSFontWeightSemibold
+                                               : NSFontWeightMedium);
+  if (primary) {
+    NSImage* returnArrow = ReturnArrowImage();
+    if (returnArrow) {
+      button.image = returnArrow;
+      button.imagePosition = NSImageRight;
+      button.imageScaling = NSImageScaleProportionallyDown;
+      if ([button respondsToSelector:@selector(setImageHugsTitle:)]) {
+        button.imageHugsTitle = YES;
+      }
+    }
+  }
   button.frame = frame;
+  if ([button.cell respondsToSelector:@selector(setLineBreakMode:)]) {
+    button.cell.lineBreakMode = NSLineBreakByTruncatingTail;
+  }
   return button;
 }
 
 NSView* BuildCard(BSPasswordSavePromptSession* session, NSDictionary* payload) {
   const BOOL dark = IsDarkPayload(payload);
-  const CGFloat cardWidth = 318.0;
-  const CGFloat cardHeight = 154.0;
+  const BOOL isUpdate = [payload[@"isUpdate"] boolValue];
+  const CGFloat cardWidth = 455.0;
+  const CGFloat cardHeight = 206.0;
   BSFlippedView* card =
       [[BSFlippedView alloc] initWithFrame:NSMakeRect(0, 0, cardWidth, cardHeight)];
   card.wantsLayer = YES;
   card.layer.backgroundColor = CardBackground(dark).CGColor;
-  card.layer.cornerRadius = 8.0;
+  card.layer.cornerRadius = 12.0;
+  card.layer.borderColor =
+      (dark ? [[NSColor whiteColor] colorWithAlphaComponent:0.10]
+            : ColorRGB(220, 219, 226))
+          .CGColor;
+  card.layer.borderWidth = 0.5;
   if (@available(macOS 10.15, *)) {
     card.layer.cornerCurve = kCACornerCurveContinuous;
   }
   card.layer.shadowColor = NSColor.blackColor.CGColor;
-  card.layer.shadowOpacity = dark ? 0.50 : 0.22;
-  card.layer.shadowRadius = 24.0;
-  card.layer.shadowOffset = NSMakeSize(0, -10);
+  card.layer.shadowOpacity = dark ? 0.48 : 0.20;
+  card.layer.shadowRadius = 30.0;
+  card.layer.shadowOffset = NSMakeSize(0, -12);
 
-  NSView* iconCircle = [[NSView alloc] initWithFrame:NSMakeRect(22, 22, 28, 28)];
+  NSView* iconCircle = [[NSView alloc] initWithFrame:NSMakeRect(28, 28, 36, 36)];
   iconCircle.wantsLayer = YES;
-  iconCircle.layer.cornerRadius = 6.0;
+  iconCircle.layer.cornerRadius = 9.0;
   iconCircle.layer.backgroundColor =
       (dark ? [NSColor.whiteColor colorWithAlphaComponent:0.10]
             : ColorRGB(238, 240, 243))
           .CGColor;
   iconCircle.layer.masksToBounds = YES;
 
-  NSImageView* icon = [[NSImageView alloc] initWithFrame:NSMakeRect(6, 6, 16, 16)];
+  NSImageView* icon = [[NSImageView alloc] initWithFrame:NSMakeRect(9, 9, 18, 18)];
   icon.imageScaling = NSImageScaleProportionallyUpOrDown;
   if (@available(macOS 11.0, *)) {
     NSImage* image = [NSImage imageWithSystemSymbolName:@"key.fill"
                                accessibilityDescription:nil];
     icon.image = [image imageWithSymbolConfiguration:
                             [NSImageSymbolConfiguration
-                                configurationWithPointSize:14
+                                configurationWithPointSize:16
                                                     weight:NSFontWeightSemibold]];
   }
   icon.contentTintColor = dark ? ColorRGB(243, 244, 246) : ColorRGB(52, 54, 58);
   [iconCircle addSubview:icon];
   [card addSubview:iconCircle];
 
-  NSString* title =
-      [payload[@"isUpdate"] boolValue] ? @"Update this password?"
-                                       : @"Save this password?";
+  NSString* title = isUpdate ? @"Update this password?" : @"Save this password?";
   NSTextField* titleLabel =
-      Label(title, [NSFont systemFontOfSize:13 weight:NSFontWeightBold],
+      Label(title, [NSFont systemFontOfSize:15.5 weight:NSFontWeightBold],
             TitleColor(dark));
-  titleLabel.frame = NSMakeRect(64, 22, 226, 18);
+  titleLabel.frame = NSMakeRect(82, 28, 345, 22);
   [card addSubview:titleLabel];
 
   NSTextField* subtitle =
       Label(@"That way, it'll be auto-filled next time",
-            [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold],
+            [NSFont systemFontOfSize:13.5 weight:NSFontWeightSemibold],
             BodyColor(dark));
-  subtitle.frame = NSMakeRect(64, 44, 226, 17);
+  subtitle.frame = NSMakeRect(82, 56, 345, 18);
   [card addSubview:subtitle];
 
   NSString* host = StringFromPayload(payload, @"host", @"");
   NSTextField* origin =
-      Label(host, [NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
+      Label(host, [NSFont systemFontOfSize:13 weight:NSFontWeightMedium],
             MutedColor(dark));
-  origin.frame = NSMakeRect(64, 65, 226, 16);
+  origin.frame = NSMakeRect(82, 80, 345, 18);
   [card addSubview:origin];
 
-  const CGFloat buttonY = 108.0;
-  [card addSubview:Button(@"Never on this site", session,
-                          @selector(neverClicked:),
-                          NSMakeRect(64, buttonY, 108, 28),
-                          SecondaryButtonBackground(dark),
-                          SecondaryButtonText(dark))];
-  [card addSubview:Button(@"No", session, @selector(declineClicked:),
-                          NSMakeRect(180, buttonY, 48, 28),
-                          SecondaryButtonBackground(dark),
-                          SecondaryButtonText(dark))];
-  [card addSubview:Button(@"Save", session, @selector(saveClicked:),
-                          NSMakeRect(236, buttonY, 60, 28),
-                          PrimaryButtonBackground(dark),
-                          PrimaryButtonText(dark))];
+  const CGFloat buttonY = 148.0;
+  NSButton* neverButton =
+      Button(@"Never on this site", session, @selector(neverClicked:),
+             NSMakeRect(65, buttonY, 166, 34), SecondaryButtonBackground(dark),
+             SecondaryButtonText(dark), NO);
+  [card addSubview:neverButton];
+
+  NSButton* noButton = Button(@"No", session, @selector(declineClicked:),
+                              NSMakeRect(241, buttonY, 64, 34),
+                              SecondaryButtonBackground(dark),
+                              SecondaryButtonText(dark), NO);
+  noButton.keyEquivalent = @"\e";
+  [card addSubview:noButton];
+
+  NSString* primaryTitle = isUpdate ? @"Update" : @"Save";
+  NSButton* saveButton =
+      Button(primaryTitle, session, @selector(saveClicked:),
+             NSMakeRect(315, buttonY, 112, 34), PrimaryButtonBackground(dark),
+             PrimaryButtonText(dark), YES);
+  saveButton.keyEquivalent = @"\r";
+  saveButton.keyEquivalentModifierMask = 0;
+  [card addSubview:saveButton];
 
   return card;
 }

@@ -90,14 +90,17 @@ function buildSplitMenuCommands(
   const sourceIsSplit = splitTabIds.length > 1 && sourceIndex >= 0
 
   return [
-    { action: 'new-tab', label: 'New Tab' },
-    // Split tab moving is not user-facing yet.
-    // { action: 'move-tab-left', label: 'Move Left', enabled: sourceIsSplit && sourceIndex > 0 },
-    // {
-    //   action: 'move-tab-right',
-    //   label: 'Move Right',
-    //   enabled: sourceIsSplit && sourceIndex < splitTabIds.length - 1,
-    // },
+    ...(sourceIsSplit
+      ? [
+          { action: 'move-tab-left', label: 'Move Left', enabled: sourceIndex > 0 } as const,
+          {
+            action: 'move-tab-right',
+            label: 'Move Right',
+            enabled: sourceIndex < splitTabIds.length - 1,
+          } as const,
+        ]
+      : []),
+    { action: 'new-tab', label: 'New Tab', separatorBefore: sourceIsSplit },
     { action: 'add-right-split', label: 'Add Right Split', separatorBefore: true },
     { action: 'add-left-split', label: 'Add Left Split' },
     ...(sourceIsSplit
