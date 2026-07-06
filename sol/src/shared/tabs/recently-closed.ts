@@ -54,6 +54,7 @@ export type BrowserShellRecentlyClosedTabEntry = {
   autoDiscardable?: boolean
   openerTabIndex?: number
   groupId?: string
+  restoreToken?: string
 }
 
 export type BrowserShellRecentlyClosedTabRecordRequest =
@@ -174,6 +175,7 @@ export function normalizeBrowserShellRecentlyClosedTabEntry(
   const tabIndex = nonNegativeIntegerValue(record['tabIndex'])
   const openerTabIndex = nonNegativeIntegerValue(record['openerTabIndex'])
   const groupId = stringValue(record['groupId'])
+  const restoreToken = stringValue(record['restoreToken'])
   return {
     id,
     closedAt,
@@ -190,6 +192,7 @@ export function normalizeBrowserShellRecentlyClosedTabEntry(
     ...(record['autoDiscardable'] === false ? { autoDiscardable: false } : {}),
     ...(typeof openerTabIndex === 'number' ? { openerTabIndex } : {}),
     ...(groupId ? { groupId } : {}),
+    ...(restoreToken ? { restoreToken } : {}),
   }
 }
 
@@ -330,6 +333,7 @@ function recentlyClosedTabToPersistedTab(
     ...(tab.discarded ? { discarded: true } : {}),
     ...(tab.autoDiscardable === false ? { autoDiscardable: false } : {}),
     ...(openerTabId ? { openerTabId } : {}),
+    ...(tab.restoreToken ? { restoreToken: tab.restoreToken } : {}),
   }
 }
 

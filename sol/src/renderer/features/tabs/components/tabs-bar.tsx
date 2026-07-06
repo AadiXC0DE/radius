@@ -1195,6 +1195,7 @@ export const TabsBar = memo(function TabsBar() {
     setTabPinned,
     splitTabWithTab,
     splitTabWithNewTab,
+    moveSplitTab,
     separateTabFromSplit,
     removeTab,
     commitTabGroupTearOut,
@@ -1575,6 +1576,7 @@ export const TabsBar = memo(function TabsBar() {
     setTabMuted,
     setTabPinned,
     splitTabWithTab,
+    moveSplitTab,
     stopTabMediaCapture,
     tabById,
     tabHoverCard,
@@ -2535,6 +2537,7 @@ export const TabsBar = memo(function TabsBar() {
     setTabPinned,
     splitTabWithNewTab,
     splitTabWithTab,
+    moveSplitTab,
     stopTabMediaCapture,
     tabHoverCard,
     tabSlots,
@@ -2570,6 +2573,7 @@ export const TabsBar = memo(function TabsBar() {
     setTabPinned,
     splitTabWithNewTab,
     splitTabWithTab,
+    moveSplitTab,
     stopTabMediaCapture,
     tabHoverCard,
     tabSlots,
@@ -2610,7 +2614,7 @@ export const TabsBar = memo(function TabsBar() {
     const moveTab = async (direction: 'left' | 'right') => {
       if (tabSlot && tabSlot.leaves.length > 1) {
         await focusTargetTab()
-        await state.splitTabWithTab(tabId, direction)
+        await state.moveSplitTab(tabId, direction)
         return
       }
       const index = state.tabs.findIndex((candidate) => candidate.tabId === tabId)

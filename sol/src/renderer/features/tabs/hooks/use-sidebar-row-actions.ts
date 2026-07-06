@@ -58,6 +58,7 @@ type UseSidebarRowActionsOptions = {
   reload: (options?: { tabId?: number | null }) => void
   restoreLastRecentlyClosedEntry: () => void | Promise<unknown>
   separateTabFromSplit: (tabId: number) => void | Promise<void>
+  moveSplitTab: (tabId: number, direction: 'left' | 'right') => void | Promise<void>
   setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => void | Promise<void>
   setEditingTabGroupId: (groupId: string | null) => void
   setTabGroupPinned: (groupId: string, pinned: boolean) => void
@@ -65,7 +66,6 @@ type UseSidebarRowActionsOptions = {
   setTabPinned: (tabId: number, pinned: boolean) => void
   setHoveredGroupId: Dispatch<SetStateAction<string | null>>
   splitTabWithNewTab: (direction?: 'left' | 'right') => Promise<number | null>
-  splitTabWithTab: (tabId: number, direction?: 'left' | 'right') => void | Promise<void>
   stopTabMediaCapture: (options?: { tabId?: number | null }) => boolean
   tabs: readonly BrowserTab[]
   tabById: ReadonlyMap<number, BrowserTab>
@@ -101,6 +101,7 @@ export function useSidebarRowActions({
   reload,
   restoreLastRecentlyClosedEntry,
   separateTabFromSplit,
+  moveSplitTab,
   setActiveTab,
   setEditingTabGroupId,
   setTabGroupPinned,
@@ -108,7 +109,6 @@ export function useSidebarRowActions({
   setTabPinned,
   setHoveredGroupId,
   splitTabWithNewTab,
-  splitTabWithTab,
   stopTabMediaCapture,
   tabs,
   tabById,
@@ -209,7 +209,7 @@ export function useSidebarRowActions({
       const moveTab = async (direction: 'left' | 'right') => {
         if (tabSlot && tabSlot.leaves.length > 1) {
           await focusTargetTab()
-          await Promise.resolve(splitTabWithTab(tabId, direction))
+          await Promise.resolve(moveSplitTab(tabId, direction))
           return
         }
         const index = tabs.findIndex((candidate) => candidate.tabId === tabId)
@@ -316,13 +316,13 @@ export function useSidebarRowActions({
       reorderTabBlock,
       restoreLastRecentlyClosedEntry,
       separateTabFromSplit,
+      moveSplitTab,
       setActiveTab,
       setEditingTabGroupId,
       setTabGroupPinned,
       setTabMuted,
       setTabPinned,
       splitTabWithNewTab,
-      splitTabWithTab,
       stopTabMediaCapture,
       tabs,
       tabById,

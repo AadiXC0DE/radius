@@ -2112,20 +2112,20 @@ html, body, #app {
 
 .password-save-prompt {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
+  grid-template-columns: 36px minmax(0, 1fr);
   grid-template-areas:
     'icon copy'
     '. actions';
-  column-gap: 14px;
-  row-gap: 16px;
-  width: min(318px, calc(100vw - 48px));
-  padding: 20px 22px 18px;
-  border: 1px solid rgba(15, 23, 42, 0.12);
-  border-radius: 8px;
+  column-gap: 18px;
+  row-gap: 28px;
+  width: min(455px, calc(100vw - 48px));
+  padding: 28px 28px 24px;
+  border: 0.5px solid #dcdbe2;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.98);
   color: #202124;
   box-shadow:
-    0 22px 54px rgba(15, 23, 42, 0.24),
+    0 28px 70px rgba(15, 23, 42, 0.20),
     0 2px 8px rgba(15, 23, 42, 0.12);
   font-family: var(--sol-font-sans);
 }
@@ -2135,9 +2135,9 @@ html, body, #app {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
   background: #eef0f3;
   color: #34363a;
 }
@@ -2150,7 +2150,7 @@ html, body, #app {
 .password-save-prompt__copy h2 {
   margin: 0;
   color: #202124;
-  font-size: 13px;
+  font-size: 15.5px;
   font-weight: 700;
   line-height: 1.25;
 }
@@ -2158,7 +2158,7 @@ html, body, #app {
 .password-save-prompt__copy p {
   margin: 8px 0 0;
   color: #3c4043;
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 600;
   line-height: 1.35;
 }
@@ -2176,7 +2176,7 @@ html, body, #app {
   display: flex;
   min-width: 0;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 10px;
 }
 
 .password-save-prompt__button {
@@ -2185,30 +2185,45 @@ html, body, #app {
   align-items: center;
   justify-content: center;
   min-width: 0;
-  height: 28px;
+  height: 34px;
   gap: 6px;
   border: 0;
-  border-radius: 8px;
-  padding: 0 12px;
-  font-size: 12px;
-  font-weight: 700;
+  border-radius: 10px;
+  padding: 0 16px;
+  font-size: 13.5px;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
 }
 
 .password-save-prompt__button--secondary {
-  background: #f1f3f4;
-  color: #303134;
+  background: #f4f4f5;
+  color: #4e5258;
+}
+
+.password-save-prompt__button--wide {
+  min-width: 166px;
+  padding-inline: 22px;
 }
 
 .password-save-prompt__button--secondary:hover {
-  background: #e7eaee;
+  background: #e9e9ec;
 }
 
 .password-save-prompt__button--primary {
+  min-width: 112px;
   background: #202124;
   color: #ffffff;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.password-save-prompt__return-icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  margin-left: 1px;
 }
 
 .password-save-prompt__button--primary:hover {
