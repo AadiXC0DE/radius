@@ -44,14 +44,14 @@ type StoreOptions<T> = {
   onReadTimedOut?: (detail: SecureJsonStoreReadTimeoutDetail) => void
 }
 
-type SecureJsonStoreSafeStorageRuntime =
-  Omit<
-    Pick<typeof safeStorage, 'decryptStringAsync' | 'encryptStringAsync' | 'isAsyncEncryptionAvailable'>,
-    'isAsyncEncryptionAvailable'
-  >
-  & {
-    isAsyncEncryptionAvailable: () => boolean | Promise<boolean>
-  }
+type SecureJsonStoreSafeStorageRuntime = {
+  decryptStringAsync?: (encrypted: Buffer) => Promise<{ result: string }>
+  encryptStringAsync?: (plainText: string) => Promise<Buffer>
+  isAsyncEncryptionAvailable?: () => boolean | Promise<boolean>
+  decryptString?: (encrypted: Buffer) => string
+  encryptString?: (plainText: string) => Buffer
+  isEncryptionAvailable?: () => boolean
+}
 
 export type SecureJsonStoreRuntime = {
   app: Pick<typeof app, 'getPath' | 'isPackaged' | 'isReady' | 'whenReady'>
@@ -79,23 +79,54 @@ function fallbackAppRuntime(): SecureJsonStoreRuntime['app'] {
 
 function fallbackSafeStorageRuntime(): SecureJsonStoreRuntime['safeStorage'] {
   return {
-    decryptStringAsync: async () => ({ result: '' }),
-    encryptStringAsync: async (plaintext) => Buffer.from(plaintext),
     isAsyncEncryptionAvailable: () => false,
+    isEncryptionAvailable: () => false,
   }
 }
 
+function hasAsyncSafeStorageRuntime(
+  runtime: SecureJsonStoreRuntime['safeStorage'] | undefined,
+): runtime is Required<Pick<
+  SecureJsonStoreSafeStorageRuntime,
+  'decryptStringAsync' | 'encryptStringAsync' | 'isAsyncEncryptionAvailable'
+>> & SecureJsonStoreSafeStorageRuntime {
+  return typeof runtime?.isAsyncEncryptionAvailable === 'function'
+    && typeof runtime.encryptStringAsync === 'function'
+    && typeof runtime.decryptStringAsync === 'function'
+}
+
+function hasSyncSafeStorageRuntime(
+  runtime: SecureJsonStoreRuntime['safeStorage'] | undefined,
+): runtime is Required<Pick<
+  SecureJsonStoreSafeStorageRuntime,
+  'decryptString' | 'encryptString' | 'isEncryptionAvailable'
+>> & SecureJsonStoreSafeStorageRuntime {
+  return typeof runtime?.isEncryptionAvailable === 'function'
+    && typeof runtime.encryptString === 'function'
+    && typeof runtime.decryptString === 'function'
+}
+
 function normalizeRuntime(runtime: SecureJsonStoreRuntime): SecureJsonStoreRuntime {
+  const safeStorageRuntime = hasAsyncSafeStorageRuntime(runtime.safeStorage)
+    || hasSyncSafeStorageRuntime(runtime.safeStorage)
+    ? runtime.safeStorage
+    : fallbackSafeStorageRuntime()
+
   return {
     app: runtime.app?.isReady && runtime.app?.whenReady && runtime.app?.getPath
       ? runtime.app
       : fallbackAppRuntime(),
-    safeStorage: runtime.safeStorage?.isAsyncEncryptionAvailable
-      && runtime.safeStorage?.encryptStringAsync
-      && runtime.safeStorage?.decryptStringAsync
-      ? runtime.safeStorage
-      : fallbackSafeStorageRuntime(),
+    safeStorage: safeStorageRuntime,
   }
+}
+
+type SecureJsonStoreEncryptionMode = 'async' | 'sync'
+
+type SecureJsonStoreEncryptionOperation = 'availability' | 'encrypt' | 'decrypt'
+
+function secureJsonStoreErrorMessage(error: unknown): string | undefined {
+  if (!error) return undefined
+  return error instanceof Error ? error.message : String(error)
 }
 
 export class SecureJsonStore<T> {
@@ -121,11 +152,13 @@ export class SecureJsonStore<T> {
     return join(this.runtime.app.getPath('userData'), this.options.fileName)
   }
 
-  // The @sandbox-technologies/electron fork's isAsyncEncryptionAvailable()
-  // returns a Promise<boolean> (upstream's is sync). Await through either
-  // shape, but timebox it like real crypto: macOS safeStorage can hang before
-  // encrypt/decrypt ever starts.
-  private async encryptionAvailable(): Promise<boolean> {
+  private async asyncEncryptionAvailable(): Promise<boolean> {
+    if (!hasAsyncSafeStorageRuntime(this.runtime.safeStorage)) return false
+
+    // The @sandbox-technologies/electron fork's isAsyncEncryptionAvailable()
+    // returns a Promise<boolean> (upstream's is sync). Await through either
+    // shape, but timebox it like real crypto: macOS safeStorage can hang before
+    // encrypt/decrypt ever starts.
     return await withSecureJsonStoreTimeout(
       Promise.resolve(this.runtime.safeStorage.isAsyncEncryptionAvailable()),
       {
@@ -133,6 +166,87 @@ export class SecureJsonStore<T> {
         operation: 'availability',
       },
     )
+  }
+
+  private async encryptionMode(operation: SecureJsonStoreEncryptionOperation): Promise<SecureJsonStoreEncryptionMode | null> {
+    const asyncApiAvailable = hasAsyncSafeStorageRuntime(this.runtime.safeStorage)
+    const syncApiAvailable = hasSyncSafeStorageRuntime(this.runtime.safeStorage)
+    let asyncAvailabilityError: unknown = null
+    let asyncAvailable = false
+    try {
+      asyncAvailable = await this.asyncEncryptionAvailable()
+      if (asyncAvailable) return 'async'
+    } catch (error) {
+      asyncAvailabilityError = error
+    }
+
+    let syncAvailabilityError: unknown = null
+    let syncAvailable = false
+    try {
+      if (syncApiAvailable && hasSyncSafeStorageRuntime(this.runtime.safeStorage)) {
+        syncAvailable = this.runtime.safeStorage.isEncryptionAvailable()
+      }
+      if (syncAvailable) return 'sync'
+    } catch (error) {
+      syncAvailabilityError = error
+    }
+
+    console.warn('[browser-shell:secure-json-store] encryption unavailable', {
+      fileName: this.options.fileName,
+      operation,
+      platform: process.platform,
+      isPackaged: this.runtime.app.isPackaged,
+      appReady: this.runtime.app.isReady(),
+      asyncApiAvailable,
+      asyncAvailable,
+      asyncAvailabilityError: secureJsonStoreErrorMessage(asyncAvailabilityError),
+      syncApiAvailable,
+      syncAvailable,
+      syncAvailabilityError: secureJsonStoreErrorMessage(syncAvailabilityError),
+    })
+
+    if (asyncAvailabilityError) throw asyncAvailabilityError
+    if (syncAvailabilityError) throw syncAvailabilityError
+    return null
+  }
+
+  private async encryptionAvailable(): Promise<boolean> {
+    return (await this.encryptionMode('availability')) !== null
+  }
+
+  private async encrypt(plaintext: string): Promise<Buffer> {
+    const mode = await this.encryptionMode('encrypt')
+    if (mode === 'async' && hasAsyncSafeStorageRuntime(this.runtime.safeStorage)) {
+      return await withSecureJsonStoreTimeout(
+        this.runtime.safeStorage.encryptStringAsync(plaintext),
+        {
+          fileName: this.options.fileName,
+          operation: 'encrypt',
+        },
+      )
+    }
+    if (mode === 'sync' && hasSyncSafeStorageRuntime(this.runtime.safeStorage)) {
+      return this.runtime.safeStorage.encryptString(plaintext)
+    }
+    throw new Error(`Secure JSON store encryption unavailable for ${this.options.fileName}; refusing to write plaintext`)
+  }
+
+  private async decrypt(buffer: Buffer): Promise<string> {
+    const mode = await this.encryptionMode('decrypt')
+    if (mode === 'async' && hasAsyncSafeStorageRuntime(this.runtime.safeStorage)) {
+      const decrypted = await withSecureJsonStoreTimeout(
+        this.runtime.safeStorage.decryptStringAsync(buffer),
+        {
+          fileName: this.options.fileName,
+          operation: 'decrypt',
+        },
+      )
+      return decrypted.result
+    }
+    if (mode === 'sync' && hasSyncSafeStorageRuntime(this.runtime.safeStorage)) {
+      return this.runtime.safeStorage.decryptString(buffer)
+    }
+    throw new Error(`Secure JSON store encryption unavailable for ${this.options.fileName}; cannot decrypt existing state`)
   }
 
   async load(): Promise<T | null> {
@@ -157,17 +271,7 @@ export class SecureJsonStore<T> {
     const filePath = this.filePath()
     await fs.mkdir(dirname(filePath), { recursive: true })
 
-    if (!(await this.encryptionAvailable())) {
-      throw new Error(`Secure JSON store encryption unavailable for ${this.options.fileName}; refusing to write plaintext`)
-    }
-
-    const encrypted = await withSecureJsonStoreTimeout(
-      this.runtime.safeStorage.encryptStringAsync(plaintext) as Promise<Buffer>,
-      {
-        fileName: this.options.fileName,
-        operation: 'encrypt',
-      },
-    )
+    const encrypted = await this.encrypt(plaintext)
     await fs.writeFile(filePath, encrypted)
 
     this.cached = value
@@ -195,18 +299,7 @@ export class SecureJsonStore<T> {
       return buffer.toString('utf8')
     }
 
-    if (!(await this.encryptionAvailable())) {
-      throw new Error(`Secure JSON store encryption unavailable for ${this.options.fileName}; cannot decrypt existing state`)
-    }
-
-    const decrypted = await withSecureJsonStoreTimeout(
-      this.runtime.safeStorage.decryptStringAsync(buffer) as Promise<{ result: string }>,
-      {
-        fileName: this.options.fileName,
-        operation: 'decrypt',
-      },
-    )
-    return decrypted.result
+    return await this.decrypt(buffer)
   }
 
   private async readFromDisk(): Promise<T | null> {
