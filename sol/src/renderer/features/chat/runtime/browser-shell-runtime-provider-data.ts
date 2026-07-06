@@ -18,7 +18,6 @@ import {
   PI_CODEX_SPEED_OPTIONS,
   parsePiCodexIntelligenceLevel,
   parsePiCodexSpeed,
-  type PiCodexIntelligenceLevel,
 } from '@shared/pi/codex-runtime-settings'
 import {
   PI_DEFAULT_INFERENCE_PROVIDER_ID,
@@ -45,6 +44,8 @@ import {
 import { createCursorAgentModelCatalog } from '@shared/cursor/cursor-agent-model-catalog'
 import {
   agentHarnessRuntimeCatalogsFromSettingsPreferences,
+  DEFAULT_AGENT_HARNESS_INTELLIGENCE_LEVELS,
+  intelligenceLabelForLevel,
   type AgentHarnessRuntimeCatalogsByProvider,
   type AgentHarnessRuntimeProviderRuntimeCatalog,
 } from '@shared/agent-runtime/harness-model-catalog'
@@ -116,13 +117,6 @@ const DEFAULT_AGENT_HARNESS_RUNTIME_CATALOGS: AgentHarnessRuntimeCatalogsByProvi
 let agentHarnessRuntimeCatalogs: AgentHarnessRuntimeCatalogsByProvider =
   DEFAULT_AGENT_HARNESS_RUNTIME_CATALOGS
 
-const DEFAULT_AGENT_HARNESS_INTELLIGENCE_LEVELS: readonly PiCodexIntelligenceLevel[] = [
-  'off',
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-]
 const DEFAULT_HIDDEN_INTELLIGENCE_OPTIONS = [{
   id: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   label: 'Default',
@@ -178,12 +172,6 @@ function unavailableHarnessRuntimeModel(model?: string | null): boolean {
   if (!model || isPiCodexRuntimeModel(model)) return false
   const provider = providerForRuntimeModel(model)
   return Boolean(provider && provider !== PI_RUNTIME_PROVIDER_ID && !runtimeCatalogForProvider(provider))
-}
-
-function intelligenceLabelForLevel(level: string): string {
-  return level === 'xhigh'
-    ? 'Extra High'
-    : level.slice(0, 1).toUpperCase() + level.slice(1)
 }
 
 function modelOptionForRuntimeModel(model: string | null | undefined): RuntimeProviderModel | undefined {

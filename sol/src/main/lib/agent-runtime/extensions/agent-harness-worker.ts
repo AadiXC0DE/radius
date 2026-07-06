@@ -241,7 +241,13 @@ function startTurn(params: AgentHarnessProcessTurnStartParams): void {
 }
 
 async function handleSteer(params: AgentHarnessProcessTurnSteerParams): Promise<void> {
-  await extension.turn.steer?.(params)
+  // Resolving without a steer implementation would report the message as
+  // delivered and lose it. Reject so the chat turn service re-delivers the
+  // message as the next turn.
+  if (!extension.turn.steer) {
+    throw new Error('Harness does not support steering the active turn.')
+  }
+  await extension.turn.steer(params)
 }
 
 async function handleAbort(params: AgentHarnessProcessTurnAbortParams): Promise<void> {

@@ -580,14 +580,13 @@ export function abortCursorAgentRun(requestId: string): void {
 }
 
 export function steerCursorAgentRun(requestId: string): void {
+  // Cursor Agent has no steer API. Per the turn.steer contract, throw instead
+  // of pretending delivery — the chat turn service re-delivers the message as
+  // the next turn once this run finishes.
   const active = activeRuns.get(requestId)
-  if (!active) return
   debugHarnessRuntime('cursor-agent:steer-unsupported', {
     requestId,
-    modelId: active.modelId,
+    modelId: active?.modelId ?? null,
   })
-  emitCanonicalEvents(active.sink, [active.normalizer.systemNotice(
-    'Cursor Agent does not support steering active runs yet. Send a follow-up message after this run finishes.',
-    { __adapter: 'cursor', requestId, method: 'turn/steer' },
-  )], active.modelId)
+  throw new Error('Cursor Agent does not support steering an active run.')
 }

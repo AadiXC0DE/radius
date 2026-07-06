@@ -4012,7 +4012,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     [card addSubview:heroFallback];
   }
 
-  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(YES, @"Skip the ads and trackers.")];
+  NSTextField* title = [NSTextField labelWithString:SolNuxScreenTitleText(YES, @"Skip the ads and trackers")];
   title.font = SolNuxScreenTitleFont(YES, 26.0, NSFontWeightSemibold);
   title.textColor = [NSColor labelColor];
   title.frame = NSMakeRect(34.0, 40.0, leftWidth - 68.0, 34.0);

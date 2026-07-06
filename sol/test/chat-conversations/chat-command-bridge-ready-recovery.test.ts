@@ -58,8 +58,8 @@ test('chat bridge resends the surface snapshot when the active tab switches work
   )
   assert.match(
     bridgeSource,
-    /const scheduleActiveTabSnapshotRefresh = \(\) => \{[\s\S]*runChatReadyForUrl\(getActiveTab\(\)\?\.url\)/,
-    'the deferred refresh should re-run ready handling for the active chat tab',
+    /const scheduleActiveTabSnapshotRefresh = \(\) => \{[\s\S]*runChatReadyForUrl\(getTab\(\)\?\.url\)/,
+    'the deferred refresh should re-run ready handling for this bridge’s chat tab',
   )
 })
 

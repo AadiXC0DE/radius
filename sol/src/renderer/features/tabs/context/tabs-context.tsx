@@ -1398,6 +1398,7 @@ export function TabsContextProvider({
   useChatInternalPageBridge({
     activeTab,
     activeWebContents: runtime.activeWebContents,
+    tabs: runtime.browser.tabs,
     browserTabs: hostBrowserTabs,
     openChatSplit,
     openChatInCurrentTab,

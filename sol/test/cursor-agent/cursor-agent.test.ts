@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -31,6 +31,7 @@ import { createRuntimeManagedAgentExtensionRegistry } from '../../src/main/lib/a
 import { CursorCanonicalEventNormalizer } from '../../src/main/lib/cursor/cursor-canonical-events.ts'
 import { cursorCustomToolsFromDefinitions } from '../../src/main/lib/cursor/dynamic-tools.ts'
 import { CursorAgentThreadStore } from '../../src/main/lib/cursor/thread-map.ts'
+import { resolveCursorApiKey } from '../../src/main/lib/cursor/user-config.ts'
 import { openAgentChatDatabase } from '../../src/main/lib/chat/chat-sqlite.ts'
 import { parseAgentHarnessSettingsConfig } from '../../src/shared/agent-runtime/harness-settings-catalog.ts'
 import {
@@ -172,9 +173,9 @@ test('cursor extension owns settings status, API key submit, and clear semantics
     steerTurn: () => {},
     getAuthStatus: async () => ({
       connected: true,
-      credentialSource: 'secure-store',
+      credentialSource: 'auth-file',
       credentialType: 'api-key',
-      description: 'Cursor Agent will use the API key saved in Sol settings.',
+      description: 'Cursor Agent will use the API key saved in its local auth file.',
       providerLabel: 'Cursor',
       authLabel: 'API key',
     }),
@@ -204,9 +205,9 @@ test('cursor extension owns settings status, API key submit, and clear semantics
 
   assert.deepEqual(await settings.status?.({ setupLaneId: 'cursor-api-key' }), {
     connected: true,
-    credentialSource: 'secure-store',
+    credentialSource: 'auth-file',
     credentialType: 'api-key',
-    description: 'Cursor Agent will use the API key saved in Sol settings.',
+    description: 'Cursor Agent will use the API key saved in its local auth file.',
     providerLabel: 'Cursor',
     authLabel: 'API key',
     canClear: true,
@@ -226,6 +227,30 @@ test('cursor extension owns settings status, API key submit, and clear semantics
     apiKey: 'wrapper-key',
   })
   assert.deepEqual(savedApiKeys, ['cursor-key', 'wrapper-key'])
+})
+
+test('cursor user config resolves environment keys before harness auth file keys', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'sol-cursor-auth-file-'))
+  const authFile = join(root, 'cursor-agent-auth.json')
+
+  try {
+    await writeFile(authFile, JSON.stringify({ apiKey: 'file-cursor-key' }))
+    assert.deepEqual(await resolveCursorApiKey({
+      SOL_CURSOR_AGENT_AUTH_FILE: authFile,
+    }), {
+      apiKey: 'file-cursor-key',
+      credentialSource: 'auth-file',
+    })
+    assert.deepEqual(await resolveCursorApiKey({
+      CURSOR_API_KEY: 'env-cursor-key',
+      SOL_CURSOR_AGENT_AUTH_FILE: authFile,
+    }), {
+      apiKey: 'env-cursor-key',
+      credentialSource: 'environment',
+    })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('cursor model catalog uses fallback models and accepts cached settings catalog', async () => {
@@ -617,4 +642,15 @@ test('cursor harness runner is safe to import in the external worker process', a
   const source = await readFile(CURSOR_AGENT_RUNNER_PATH, 'utf8')
   assert.doesNotMatch(source, /from ['"]electron['"]/)
   assert.match(source, /SOL_USER_DATA_PATH/)
+})
+
+test('cursor steer throws instead of dropping the message', async () => {
+  // turn.steer contract: Cursor has no steer API, so the runner must throw —
+  // the chat turn service then re-delivers the message as the next turn. The
+  // old behavior swallowed the text behind a "send a follow-up" notice.
+  const { steerCursorAgentRun } = await import('../../src/main/lib/cursor/cursor-agent-runner.ts')
+  assert.throws(
+    () => steerCursorAgentRun('cursor-steer-request-without-active-run'),
+    /does not support steering/,
+  )
 })

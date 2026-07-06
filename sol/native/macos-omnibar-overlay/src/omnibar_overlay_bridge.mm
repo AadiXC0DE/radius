@@ -1666,6 +1666,7 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
 - (void)restoreUserTypedValueFromSelectionPreview;
 - (void)selectInitialEditorText;
 - (void)placeCaretAtInitialSelection;
+- (void)focusTextFieldAfterShow;
 - (void)show;
 - (void)dismiss;
 - (void)updateSuggestions:(NSArray*)suggestions;
@@ -2121,19 +2122,12 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
     });
   }];
   __weak BSOmnibarOverlay* weakSelf = self;
-  [self.panel makeFirstResponder:self.textField];
-  if (self.selectInitialTextOnShow) {
-    [self selectInitialEditorText];
-    dispatch_async(dispatch_get_main_queue(), ^{
-      BSOmnibarOverlay* strongSelf = weakSelf;
-      if (!strongSelf || strongSelf.finished || strongSelf.hasUserEditedInput) {
-        return;
-      }
-      [strongSelf selectInitialEditorText];
-    });
-  } else {
-    [self placeCaretAtInitialSelection];
-  }
+  [self focusTextFieldAfterShow];
+  dispatch_async(dispatch_get_main_queue(), ^{
+    BSOmnibarOverlay* strongSelf = weakSelf;
+    if (!strongSelf) return;
+    [strongSelf focusTextFieldAfterShow];
+  });
 
   dispatch_async(dispatch_get_main_queue(), ^{
     BSOmnibarOverlay* strongSelf = weakSelf;
@@ -2583,6 +2577,19 @@ CGFloat OmnibarCardWidthForPanelWidth(CGFloat panelWidth) {
   if (editor) {
     [editor setSelectedRange:NSMakeRange(location, 0)];
     [editor scrollRangeToVisible:NSMakeRange(location, 0)];
+  }
+}
+
+- (void)focusTextFieldAfterShow {
+  if (self.finished || self.hasUserEditedInput || !self.panel || !self.textField) {
+    return;
+  }
+  [self.panel makeKeyAndOrderFront:nil];
+  [self.panel makeFirstResponder:self.textField];
+  if (self.selectInitialTextOnShow) {
+    [self selectInitialEditorText];
+  } else {
+    [self placeCaretAtInitialSelection];
   }
 }
 

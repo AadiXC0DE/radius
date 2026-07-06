@@ -1,6 +1,7 @@
 import * as React from 'react'
 import clsx from 'clsx'
 import { BookOpenText, Check, ChevronRight, Copy, Globe, Layers, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react'
+import { Claude } from '@lobehub/icons'
 import type {
   AgentEventItem,
   InterleavedExploreItem,
@@ -65,7 +66,7 @@ function extractTaskDescription(items: InterleavedItem[]): string | null {
   return cleaned || null
 }
 
-type WorkVerb = 'created' | 'edited' | 'deleted' | 'explored' | 'searched' | 'listed' | 'ran' | 'called' | 'fetched' | 'used'
+type WorkVerb = 'created' | 'edited' | 'deleted' | 'explored' | 'searched' | 'listed' | 'ran' | 'called' | 'fetched' | 'used' | 'asked'
 
 type WorkSummaryCounts = {
   created: number
@@ -79,6 +80,7 @@ type WorkSummaryCounts = {
   browser: number
   mcp: number
   skills: number
+  questions: number
   other: number
   runningCreated: number
   runningEdited: number
@@ -91,6 +93,7 @@ type WorkSummaryCounts = {
   runningBrowser: number
   runningMcp: number
   runningSkills: number
+  runningQuestions: number
   runningOther: number
 }
 
@@ -135,6 +138,7 @@ const EMPTY_COUNTS: WorkSummaryCounts = {
   browser: 0,
   mcp: 0,
   skills: 0,
+  questions: 0,
   other: 0,
   runningCreated: 0,
   runningEdited: 0,
@@ -147,6 +151,7 @@ const EMPTY_COUNTS: WorkSummaryCounts = {
   runningBrowser: 0,
   runningMcp: 0,
   runningSkills: 0,
+  runningQuestions: 0,
   runningOther: 0,
 }
 
@@ -176,6 +181,8 @@ function sentenceVerb(verb: WorkVerb, active: boolean): string {
       return active ? 'Fetching' : 'Fetched'
     case 'used':
       return active ? 'Using' : 'Used'
+    case 'asked':
+      return active ? 'Asking' : 'Asked'
   }
 }
 
@@ -274,6 +281,13 @@ function classifyTool(item: ToolItem): WorkDetail {
   const metadata = item.tool
   const command = commandFromTool(item)
   const path = pathFromTool(item)
+
+  // A blocking user question (Claude Code AskUserQuestion): its own verb
+  // so the row reads "Asking/Asked a question" with the Claude mark
+  // instead of a terminal command row.
+  if (toolName === 'askuserquestion') {
+    return { key: item.key, verb: 'asked', label: 'a question', tool: item }
+  }
 
   if (isBrowserHarnessToolName(toolName)) {
     return {
@@ -389,6 +403,7 @@ function buildWorkModel(items: InterleavedItem[]): WorkModel {
     else if (detail.verb === 'fetched') isRunning ? counts.runningFetched += 1 : counts.fetched += 1
     else if (detail.verb === 'called') isRunning ? counts.runningMcp += 1 : counts.mcp += 1
     else if (detail.verb === 'used') isRunning ? counts.runningSkills += 1 : counts.skills += 1
+    else if (detail.verb === 'asked') isRunning ? counts.runningQuestions += 1 : counts.questions += 1
     else isRunning ? counts.runningOther += 1 : counts.other += 1
   }
 
@@ -476,6 +491,8 @@ function generateWorkSummary(model: WorkModel): string {
 
   pushSummaryPart(parts, 'ran', counts.commands, 'command')
   pushSummaryPart(parts, 'ran', counts.runningCommands, 'command', undefined, true)
+  pushSummaryPart(parts, 'asked', counts.questions, 'question')
+  pushSummaryPart(parts, 'asked', counts.runningQuestions, 'question', undefined, true)
   pushSummaryPart(parts, 'fetched', counts.fetched, 'page')
   pushSummaryPart(parts, 'fetched', counts.runningFetched, 'page', undefined, true)
   const browserDetails = model.details.filter(isBrowserHarnessDetail)
@@ -1032,9 +1049,19 @@ function MemoryReadDisclosure({ detail, active }: { detail: WorkDetail; active: 
   )
 }
 
+/**
+ * The Claude mark (same glyph as subagent rows) sized like the lucide
+ * activity icons; the interleaved row passes lucide-only props such as
+ * strokeWidth, which the mark ignores.
+ */
+function AskedQuestionIcon({ className }: { className?: string; strokeWidth?: number }) {
+  return <Claude size={14} className={className} />
+}
+
 function activityIconForDetail(detail: WorkDetail) {
   if (detail.isMemoryRead) return BookOpenText
   if (isBrowserHarnessDetail(detail)) return Globe
+  if (detail.verb === 'asked') return AskedQuestionIcon
   if (detail.tool?.tool?.protocol === 'mcp' || isMcpTool(detail.tool?.toolName)) return Layers
   if (detail.verb === 'created' || detail.verb === 'edited' || detail.verb === 'deleted') return PencilLine
   if (detail.verb === 'fetched') return Globe
@@ -1065,6 +1092,9 @@ function activityIconForWorkModel(model: WorkModel, latestDetail: WorkDetail | u
 
   const hasMcpCalls = model.counts.mcp + model.counts.runningMcp > 0
   if (hasMcpCalls) return Layers
+
+  const hasQuestions = model.counts.questions + model.counts.runningQuestions > 0
+  if (hasQuestions) return AskedQuestionIcon
 
   return SquareTerminal
 }

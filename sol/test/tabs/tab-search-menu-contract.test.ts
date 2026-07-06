@@ -24,3 +24,11 @@ test('Cmd+Shift+A tab search keeps its search field while split-with-tab stays c
   assert.match(nativeSource, /self\.showAllOpenTabsItem\.hidden = showAllHidden;/)
   assert.match(nativeSource, /self\.emptyStateItem\.hidden = !hasQuery \|\| visibleCount > 0;/)
 })
+
+test('split-with-tab menu caps visible tab targets behind Show More', () => {
+  const nativeSource = source('native/macos-tab-search-popover/src/tab_search_popover_bridge.mm')
+
+  assert.match(nativeSource, /const NSUInteger kVisibleSplitTabs = 12;/)
+  assert.match(nativeSource, /NSUInteger visibleOpenTabCount = splitMenu[\s\S]*\? MIN\(entries\.count, kVisibleSplitTabs\)[\s\S]*: MIN\(entries\.count, kVisibleOpenTabs\);/)
+  assert.match(nativeSource, /if \(entries\.count > visibleOpenTabCount\) \{[\s\S]*NSString\* showMoreTitle = splitMenu \? @"Show More" : @"Show All";[\s\S]*BuildTabSubmenuItem\(showMoreTitle, @"ellipsis", hiddenOpenTabs, helper,/)
+})
