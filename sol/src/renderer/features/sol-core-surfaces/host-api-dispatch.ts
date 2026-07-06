@@ -63,9 +63,11 @@ const chatConversationScopedPaths = new Set<string>([
   'chat.hydrateConversation',
   'chat.activeTurnForConversation',
   'chat.resumeTurn',
+  'chat.resumeAdvice',
   'agent.hydrateConversation',
   'agent.activeTurnForConversation',
   'agent.resumeTurn',
+  'agent.resumeAdvice',
 ])
 
 function toRecord(value: unknown): Record<string, unknown> {
@@ -359,6 +361,16 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: SolCoreSur
       scopedArgs[0] as Parameters<typeof browserShell.chatTurnHydrate>[0],
     )
   }
+  if (path === 'agent.resumeAdvice') {
+    return await browserShell.chatTurnResumeAdvice(
+      scopedArgs[0] as Parameters<typeof browserShell.chatTurnResumeAdvice>[0],
+    )
+  }
+  if (path === 'agent.dismissResumeWarning') {
+    return await browserShell.chatResumeWarningDismiss(
+      scopedArgs[0] as Parameters<typeof browserShell.chatResumeWarningDismiss>[0],
+    )
+  }
   if (path === 'agent.start') return await browserShell.chatTurnStart(args[0] as never)
   if (path === 'agent.send') return await browserShell.chatTurnContinue(args[0] as never)
   if (path === 'agent.steer') return await browserShell.chatTurnSteer(args[0] as never)
@@ -467,6 +479,16 @@ export async function invokeSolCoreBrowserShellPath(
     if (path === 'chat.hydrateConversation') {
       return await browserShell.chatTurnHydrate(
         scopedArgs[0] as Parameters<typeof browserShell.chatTurnHydrate>[0],
+      )
+    }
+    if (path === 'chat.resumeAdvice') {
+      return await browserShell.chatTurnResumeAdvice(
+        scopedArgs[0] as Parameters<typeof browserShell.chatTurnResumeAdvice>[0],
+      )
+    }
+    if (path === 'chat.dismissResumeWarning') {
+      return await browserShell.chatResumeWarningDismiss(
+        scopedArgs[0] as Parameters<typeof browserShell.chatResumeWarningDismiss>[0],
       )
     }
   }

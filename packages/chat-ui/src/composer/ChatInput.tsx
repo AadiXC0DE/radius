@@ -32,6 +32,7 @@ import { ModelSelector } from './ModelSelector'
 import { PermissionSelector } from './PermissionSelector'
 import { PlanModeToggle } from './PlanModeToggle'
 import { ProviderSelector } from './ProviderSelector'
+import { PreSendNoticePanel } from './PreSendNoticePanel'
 import { QueuedMessagesPanel } from './QueuedMessagesPanel'
 import { ReviewActionsPanel } from '../components/ReviewActionsPanel'
 import { TipTapEditor } from './TipTapEditor'
@@ -45,6 +46,7 @@ import type {
   ChatInputModelSelection,
   ChatInputModelsFeature,
   ChatInputPermissionsFeature,
+  ChatInputPreSendNoticeFeature,
   ChatInputProjectContextFeature,
   ChatInputProvidersFeature,
   ChatInputQueueFeature,
@@ -73,6 +75,7 @@ type ChatInputProps = {
   projectContext?: false | ChatInputProjectContextFeature
   review?: false | ChatInputReviewFeature
   queue?: false | ChatInputQueueFeature
+  preSendNotice?: false | ChatInputPreSendNoticeFeature
   actions?: {
     elementPicker?: ChatInputToolbarAction
     consoleLogs?: ChatInputToolbarAction
@@ -594,6 +597,7 @@ export function ChatInput({
   projectContext = false,
   review = false,
   queue = false,
+  preSendNotice = false,
   actions,
   shellClassName,
   editor,
@@ -614,6 +618,7 @@ export function ChatInput({
   const projectContextFeature = projectContext || undefined
   const reviewFeature = review || undefined
   const queueFeature = queue || undefined
+  const preSendNoticeFeature = (preSendNotice && preSendNotice.visible) ? preSendNotice : undefined
   const hasModelFeature = Boolean(modelFeature)
   const modelFeatureValue = modelFeature
     ? modelFeature.value ?? modelFeature.defaultValue ?? modelFeature.options[0]?.id ?? ''
@@ -1073,7 +1078,9 @@ export function ChatInput({
 
   const queuedMessagesPanel = hasQueuedMessages ? <QueuedMessagesPanel queueFeature={queueFeature} /> : null
   const showGeneratingIndicator = !hasQueuedMessages && !reviewFeature?.visible && isStreaming
-  const hasComposerOverlay = Boolean(reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator)
+  const hasComposerOverlay = Boolean(
+    reviewFeature?.visible || queuedMessagesPanel || showGeneratingIndicator || preSendNoticeFeature,
+  )
   const showFocusHint = Boolean(focusHint && !isEditorFocused && !value.trim() && !hasAttachments)
 
   const containerClasses = minimal
@@ -1180,6 +1187,7 @@ export function ChatInput({
                 isStreaming={reviewFeature.isStreaming}
               />
             ) : null}
+            {preSendNoticeFeature ? <PreSendNoticePanel notice={preSendNoticeFeature} /> : null}
             {queuedMessagesPanel}
             {showGeneratingIndicator ? (
               <GeneratingIndicator isStreaming={isStreaming} onStop={onStop} />

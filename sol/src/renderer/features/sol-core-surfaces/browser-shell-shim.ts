@@ -699,6 +699,8 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
     activeTurnForConversation: (request: unknown) =>
       requestOne(client, 'agent.activeTurnForConversation', request),
     hydrateConversation: (request: unknown) => requestOne(client, 'agent.hydrateConversation', request),
+    resumeAdvice: (request: unknown) => requestOne(client, 'agent.resumeAdvice', request),
+    dismissResumeWarning: (request: unknown) => requestOne(client, 'agent.dismissResumeWarning', request),
     onTurnEvents: (turnId: string, callback: (payload: unknown) => void) =>
       client.subscribe('agent.turnEvents', [turnId], callback),
     onTurnEnd: (turnId: string, callback: (payload: unknown) => void) =>

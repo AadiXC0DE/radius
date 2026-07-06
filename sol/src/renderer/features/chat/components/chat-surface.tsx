@@ -36,6 +36,10 @@ import { useAgentAuthStatuses } from '@renderer/features/chat/host/hooks/use-age
 import { useChatAuthFallback } from '@renderer/features/chat/host/hooks/use-chat-auth-fallback'
 import { useChatErrorRetry } from '@renderer/features/chat/host/hooks/use-chat-error-retry'
 import { useChatSend, type PreparedChatSend } from '@renderer/features/chat/host/hooks/use-chat-send'
+import {
+  useStaleResumeGate,
+  type StaleResumeGate,
+} from '@renderer/features/chat/hooks/use-stale-resume-gate'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import { useDraftInput } from '@renderer/features/chat/host/hooks/use-draft-input'
 import { useEnsureRuntimeProvider } from '@renderer/features/chat/host/hooks/use-ensure-runtime-provider'
@@ -1287,6 +1291,13 @@ function ShellChatSurfaceControllerHost({
 type BrowserShellChatSession = ReturnType<typeof useBrowserShellChatSession>
 type ChatInputProps = React.ComponentProps<typeof ChatInput>
 
+/**
+ * Queue-drain sentinel: parks the held message while the stale-resume
+ * summarize-first flow runs its compact turn; released once the compact send
+ * settles so the normal drain effect delivers the message afterwards.
+ */
+const STALE_RESUME_COMPACT_HOLD = 'stale-resume-compact-hold'
+
 interface ShellChatComposerControllerHostProps {
   activeConversation: ActiveConversationIdentity
   attachments: ReturnType<typeof useBrowserShellImageAttachments>
@@ -1327,6 +1338,7 @@ export interface ChatComposerController {
   contextUsage: ChatInputProps['contextUsage']
   attachments: ChatInputProps['attachments']
   queue: ChatInputProps['queue']
+  preSendNotice?: ChatInputProps['preSendNotice']
   shellClassName?: ChatInputProps['shellClassName']
   editor: ChatInputProps['editor']
   shortcuts: ChatInputProps['shortcuts']
@@ -1400,6 +1412,7 @@ function ShellChatComposerControllerHost({
   const canSteerActiveTurn = isStreaming && canSteerActiveAgentRuns(session.agentRuns)
   const queuedMessageIdRef = React.useRef(0)
   const drainingQueuedMessageRef = React.useRef<string | null>(null)
+  const staleResumeGateRef = React.useRef<StaleResumeGate<PreparedChatSend> | null>(null)
   const prewarmRef = React.useRef<{ key: string; requestedAtMs: number } | null>(null)
   const [queuedMessages, setQueuedMessages] = React.useState<QueuedComposerMessage[]>([])
 
@@ -1691,6 +1704,7 @@ function ShellChatComposerControllerHost({
   )
 
   const {
+    prepareSendText,
     prepareSendWithContent,
     handleSendWithContent,
     handleSendPrepared,
@@ -1712,6 +1726,12 @@ function ShellChatComposerControllerHost({
     markConversationMessageActivity,
     editorRef,
     clearEditorContent: () => clearSubmittedComposerEditorContent(editorRef),
+    preSendGate: (prepared) => {
+      const gate = staleResumeGateRef.current
+      if (!gate) return Promise.resolve(false)
+      const provider = (prepared.runtime ?? chatContext.runtime).provider
+      return gate.gate(prepared, activeConversation.conversation.id, provider)
+    },
   })
 
   const handleQueueWithContent = React.useCallback(
@@ -1744,6 +1764,65 @@ function ShellChatComposerControllerHost({
       prepareSendWithContent,
     ],
   )
+
+  const clearComposerAfterHeldSend = React.useCallback(() => {
+    commitInput('')
+    clearSubmittedComposerEditorContent(editorRef)
+    clearAttachments()
+    clearCurrentTabPageAttachments()
+  }, [clearAttachments, clearCurrentTabPageAttachments, commitInput, editorRef])
+  const proceedHeldStaleSend = React.useCallback((held: PreparedChatSend) => {
+    clearComposerAfterHeldSend()
+    void handleSendPrepared(held).catch(() => undefined)
+  }, [clearComposerAfterHeldSend, handleSendPrepared])
+  const summarizeThenSendHeldSend = React.useCallback((held: PreparedChatSend, summarizeCommand: string) => {
+    // Park the held message in the queue — blocked from draining until the
+    // compact send settles — then run the compact command as its own turn. The
+    // drain effect delivers the message once compaction finishes.
+    drainingQueuedMessageRef.current = STALE_RESUME_COMPACT_HOLD
+    const id = `queued-${Date.now()}-${++queuedMessageIdRef.current}`
+    setQueuedMessages((current) => [
+      ...current,
+      {
+        id,
+        text: held.displayText,
+        inputText: held.text,
+        html: '',
+        queuedAtMs: Date.now(),
+        prepared: held,
+      },
+    ])
+    clearComposerAfterHeldSend()
+    void (async () => {
+      try {
+        const prepared = await prepareSendText(summarizeCommand, [])
+        if (prepared) await handleSendPrepared(prepared)
+      } catch {
+        // Fall through: the queued message still drains as a plain send.
+      } finally {
+        if (drainingQueuedMessageRef.current === STALE_RESUME_COMPACT_HOLD) {
+          drainingQueuedMessageRef.current = null
+        }
+      }
+    })()
+  }, [clearComposerAfterHeldSend, handleSendPrepared, prepareSendText])
+  const requestStaleResumeAdvice = React.useCallback(
+    (request: Parameters<typeof window.browserShell.chatTurnResumeAdvice>[0]) =>
+      window.browserShell.chatTurnResumeAdvice(request),
+    [],
+  )
+  const dismissStaleResumeWarning = React.useCallback(
+    (request: Parameters<typeof window.browserShell.chatResumeWarningDismiss>[0]) =>
+      window.browserShell.chatResumeWarningDismiss(request),
+    [],
+  )
+  const staleResumeGate = useStaleResumeGate<PreparedChatSend>({
+    requestAdvice: requestStaleResumeAdvice,
+    dismissWarning: dismissStaleResumeWarning,
+    onProceed: proceedHeldStaleSend,
+    onSummarizeFirst: summarizeThenSendHeldSend,
+  })
+  staleResumeGateRef.current = staleResumeGate
 
   const handleSteerWithContentOrQueue = React.useCallback(
     async (content: { text: string; html: string }): Promise<boolean> => {
@@ -2159,6 +2238,7 @@ function ShellChatComposerControllerHost({
       contextUsage: false,
       attachments: attachmentFeature,
       queue: queueFeature,
+      preSendNotice: staleResumeGate.notice,
       editor: editorFeature,
       shortcuts: shortcutsFeature,
       showBranchDropdown,
@@ -2184,6 +2264,7 @@ function ShellChatComposerControllerHost({
       shortcutsFeature,
       showBranchDropdown,
       speedFeature,
+      staleResumeGate.notice,
     ],
   )
 
@@ -2217,6 +2298,7 @@ export const ChatComposerCore = React.memo(function ChatComposerCore({
         contextUsage={controller.contextUsage}
         attachments={controller.attachments}
         queue={controller.queue}
+        preSendNotice={controller.preSendNotice}
         shellClassName={controller.shellClassName}
         editor={controller.editor}
         shortcuts={controller.shortcuts}

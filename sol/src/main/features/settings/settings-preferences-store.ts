@@ -35,6 +35,8 @@ export type NativeSettingsPreferences = {
   shareChatTelemetry: boolean
   agentHarnessModelCatalogs: AgentHarnessModelCatalogsByProvider
   agentHarnessActiveSetupLanes: Record<string, string>
+  /** Providers whose stale-resume warning the user dismissed with "Don't ask again". */
+  staleResumeWarningDismissedProviders: string[]
   hideReasoningEvents: boolean
   disableExtensionNewtabOverrides: boolean
   bookmarkBarVisibility: BookmarkBarVisibilityPreference
@@ -103,6 +105,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   shareChatTelemetry: true,
   agentHarnessModelCatalogs: {},
   agentHarnessActiveSetupLanes: {},
+  staleResumeWarningDismissedProviders: [],
   hideReasoningEvents: true,
   disableExtensionNewtabOverrides: true,
   bookmarkBarVisibility: 'newtab',
@@ -141,6 +144,11 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     shareChatTelemetry: Boolean(next.shareChatTelemetry),
     agentHarnessModelCatalogs: normalizeAgentHarnessModelCatalogs(next.agentHarnessModelCatalogs),
     agentHarnessActiveSetupLanes: parseStringRecord(next.agentHarnessActiveSetupLanes),
+    staleResumeWarningDismissedProviders: Array.isArray(next.staleResumeWarningDismissedProviders)
+      ? [...new Set(next.staleResumeWarningDismissedProviders.filter(
+          (value): value is string => typeof value === 'string' && value.length > 0,
+        ))]
+      : [],
     hideReasoningEvents: typeof input?.hideReasoningEvents === 'boolean'
       ? input.hideReasoningEvents
       : legacyHideReasoningEvents ?? Boolean(next.hideReasoningEvents),

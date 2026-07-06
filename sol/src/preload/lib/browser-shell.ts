@@ -306,6 +306,8 @@ import {
   CHAT_TURN_SUBSCRIBE_CHANNEL,
   CHAT_TURN_UNSUBSCRIBE_CHANNEL,
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
+  CHAT_TURN_RESUME_ADVICE_CHANNEL,
+  CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
   chatConversationTurnStartedChannel,
@@ -328,6 +330,10 @@ import {
   type BrowserShellChatTurnEventsPayload,
   type BrowserShellChatTurnHydrateRequest,
   type BrowserShellChatTurnHydrateResponse,
+  type BrowserShellChatResumeAdviceRequest,
+  type BrowserShellChatResumeAdviceResponse,
+  type BrowserShellChatResumeWarningDismissRequest,
+  type BrowserShellChatResumeWarningDismissResponse,
   type BrowserShellChatBlobGetRequest,
   type BrowserShellChatBlobGetResponse,
   type BrowserShellChatTurnResumeRequest,
@@ -2139,6 +2145,12 @@ export const browserShell = {
   },
   chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_HYDRATE_CHANNEL, request) as Promise<BrowserShellChatTurnHydrateResponse>
+  },
+  chatTurnResumeAdvice: (request: BrowserShellChatResumeAdviceRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_RESUME_ADVICE_CHANNEL, request) as Promise<BrowserShellChatResumeAdviceResponse>
+  },
+  chatResumeWarningDismiss: (request: BrowserShellChatResumeWarningDismissRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL, request) as Promise<BrowserShellChatResumeWarningDismissResponse>
   },
   getChatBlob: (request: BrowserShellChatBlobGetRequest) => {
     return ipcRenderer.invoke(CHAT_BLOB_GET_CHANNEL, request) as Promise<BrowserShellChatBlobGetResponse>

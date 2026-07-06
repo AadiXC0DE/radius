@@ -32,6 +32,8 @@ export const CHAT_TURN_STEER_CHANNEL = 'browser-shell:chat.turn.steer'
 export const CHAT_TURN_SUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.subscribe'
 export const CHAT_TURN_UNSUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.unsubscribe'
 export const CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL = 'browser-shell:chat.turn.active-for-conversation'
+export const CHAT_TURN_RESUME_ADVICE_CHANNEL = 'browser-shell:chat.turn.resume-advice'
+export const CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL = 'browser-shell:chat.turn.resume-warning-dismiss'
 
 export const chatTurnEventsChannel = (turnId: string): string =>
   `browser-shell:chat.turn.events:${turnId}`
@@ -299,6 +301,42 @@ export interface BrowserShellChatTurnHydrateResponse {
   turns: BrowserShellChatTurnHydratedTurn[]
   /** Total turns that exist on disk (>= turns.length when hydration was capped). */
   totalTurns?: number
+  error?: string
+}
+
+export interface BrowserShellChatResumeAdviceRequest {
+  conversationId: string
+  /** Runtime provider the send would use (e.g. 'claude-code'). */
+  provider: BrowserShellRuntimeProvider
+}
+
+/**
+ * Pre-send advice for resuming a stale conversation. Mirrors the Claude Code
+ * CLI's stale-session warning: `warn` is true when the conversation has been
+ * idle past the harness's staleness threshold, the estimated transcript size
+ * crosses the token threshold, and the harness would bill the resume against
+ * subscription usage limits.
+ */
+export interface BrowserShellChatResumeAdviceResponse {
+  warn: boolean
+  /** Minutes since the conversation's last message; present when `warn`. */
+  idleMinutes?: number
+  /** Rough transcript token estimate; present when `warn`. */
+  estimatedTokens?: number
+  /**
+   * Slash command that compacts the session before resuming (e.g. '/compact').
+   * Absent when the harness has no summarize-first affordance.
+   */
+  summarizeCommand?: string
+  error?: string
+}
+
+export interface BrowserShellChatResumeWarningDismissRequest {
+  provider: BrowserShellRuntimeProvider
+}
+
+export interface BrowserShellChatResumeWarningDismissResponse {
+  ok: boolean
   error?: string
 }
 

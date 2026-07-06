@@ -162,6 +162,8 @@ export const SOL_CORE_REQUEST_PATHS = [
   'agent.resumeTurn',
   'agent.activeTurnForConversation',
   'agent.hydrateConversation',
+  'agent.resumeAdvice',
+  'agent.dismissResumeWarning',
   'projectGit.status',
   'projectGit.branchDiff',
   'projectGit.branchDiffEnumerate',
@@ -190,6 +192,8 @@ export const SOL_CORE_REQUEST_PATHS = [
   'chat.resumeTurn',
   'chat.activeTurnForConversation',
   'chat.hydrateConversation',
+  'chat.resumeAdvice',
+  'chat.dismissResumeWarning',
 ] as const
 
 export const SOL_CORE_SUBSCRIPTION_PATHS = [
