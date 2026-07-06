@@ -174,6 +174,22 @@ test('cancelled turns send with a cancelled status message', async () => {
   assert.equal(sent[0].statusMessage, 'cancelled')
 })
 
+test('reports the harness-reported model as used when it differs from the request', async () => {
+  const { recorder, sent } = createRecorder({})
+  recorder.beginTurn(baseStart)
+  await recorder.finishTurn(TURN_ID, {
+    status: 'completed',
+    completedAt: baseStart.startedAt + 1_000,
+    usedModelId: 'claude-opus-4-8-20260115',
+  })
+
+  assert.equal(sent.length, 1)
+  assert.deepEqual(sent[0].steps?.[0].model, {
+    requested: 'claude-opus-4-8',
+    used: 'claude-opus-4-8-20260115',
+  })
+})
+
 test('does not send when the share-chat-telemetry preference is off', async () => {
   const { recorder, sent } = createRecorder({ preference: false })
   recorder.beginTurn(baseStart)

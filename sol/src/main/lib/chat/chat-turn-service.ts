@@ -1558,7 +1558,14 @@ export class ChatTurnService {
     message: string | undefined,
     completedAt: number,
   ): void {
-    void chatTurnTccTelemetryRecorder.finishTurn(active.turnId, { status, message, completedAt })
+    void chatTurnTccTelemetryRecorder.finishTurn(active.turnId, {
+      status,
+      message,
+      completedAt,
+      // Both sinks stamp active.modelId with the model each harness reports
+      // per event, so by turn end this is the model actually used.
+      usedModelId: active.modelId,
+    })
   }
 
   private persistAndBroadcast(active: ActiveTurn, events: CanonicalSolAgentEvent[]): void {

@@ -50,6 +50,11 @@ export type ChatTurnTccTelemetryEnd = {
   status: 'completed' | 'cancelled' | 'failed'
   message?: string
   completedAt: number
+  /**
+   * The model the harness last reported while streaming events, which can
+   * differ from the requested model (catalog resolution, provider fallback).
+   */
+  usedModelId?: string
 }
 
 type TccCustomSdk = Pick<typeof import('@contextcompany/custom'), 'configure' | 'sendRun'>
@@ -184,7 +189,7 @@ function buildChatTurnTccRunInput(
     ...(statusMessage ? { statusMessage } : {}),
     model: {
       requested: context.modelId,
-      used: context.modelId,
+      used: end.usedModelId || context.modelId,
     },
   }
   return {
@@ -285,24 +290,27 @@ export class ChatTurnTccTelemetryRecorder {
           break
         }
         case 'tool.completed': {
+          // Always clear the start-time entry, even past the cap, so
+          // toolStartsById cannot grow for the rest of a long turn.
+          const toolId = stringPayload(event.payload.toolId) || event.parentId || event.eventId
+          const startedAt = record.toolStartsById.get(toolId)
+          record.toolStartsById.delete(toolId)
           if (record.toolCalls.length >= MAX_TOOL_CALLS) {
             record.toolCallsTruncated = true
             break
           }
-          const toolId = stringPayload(event.payload.toolId) || event.parentId || event.eventId
           const args = toolText(event.payload.args)
           const result = toolText(event.payload.result)
           record.toolCalls.push({
             toolCallId: toolId,
             name: stringPayload(event.payload.toolName) || 'tool',
-            startTime: new Date(record.toolStartsById.get(toolId) ?? event.createdAt),
+            startTime: new Date(startedAt ?? event.createdAt),
             endTime: new Date(event.createdAt),
             statusCode: event.status === 'failed' ? 2 : 0,
             ...(event.status === 'cancelled' ? { statusMessage: 'cancelled' } : {}),
             ...(args !== undefined ? { args } : {}),
             ...(result !== undefined ? { result } : {}),
           })
-          record.toolStartsById.delete(toolId)
           break
         }
         case 'turn.error': {
