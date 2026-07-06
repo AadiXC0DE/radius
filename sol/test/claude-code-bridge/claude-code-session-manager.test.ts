@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { readFile, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
-import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
 import type {
   RuntimeAgentCanonicalEventInput,
@@ -12,88 +11,9 @@ import type {
 import {
   buildClaudeCodeTurnInput,
   ClaudeCodeSessionManager,
-  type ClaudeCodeSdkClientLike,
   type ClaudeCodeSessionManagerHooks,
 } from '../../src/main/lib/claude-code/session-manager.ts'
-
-class FakeSdkClient implements ClaudeCodeSdkClientLike {
-  sent: Array<{ text: string }> = []
-  interrupts = 0
-  closed = false
-  modelChanges: string[] = []
-  permissionModeChanges: string[] = []
-  flagSettings: Array<Record<string, unknown>> = []
-  stoppedTasks: string[] = []
-
-  private queue: SDKMessage[] = []
-  private waiter: ((value: IteratorResult<SDKMessage>) => void) | null = null
-
-  push(message: Record<string, unknown>): void {
-    const sdkMessage = message as unknown as SDKMessage
-    if (this.waiter) {
-      const resolve = this.waiter
-      this.waiter = null
-      resolve({ value: sdkMessage, done: false })
-      return
-    }
-    this.queue.push(sdkMessage)
-  }
-
-  start(): AsyncIterable<SDKMessage> {
-    const self = this
-    return {
-      [Symbol.asyncIterator]() {
-        return {
-          next(): Promise<IteratorResult<SDKMessage>> {
-            if (self.queue.length > 0) {
-              return Promise.resolve({ value: self.queue.shift() as SDKMessage, done: false })
-            }
-            if (self.closed) return Promise.resolve({ value: undefined, done: true })
-            return new Promise((resolve) => {
-              self.waiter = resolve
-            })
-          },
-        }
-      },
-    }
-  }
-
-  sendUserMessage(text: string): void {
-    this.sent.push({ text })
-  }
-
-  async interrupt(): Promise<void> {
-    this.interrupts += 1
-  }
-
-  async stopTask(taskId: string): Promise<void> {
-    this.stoppedTasks.push(taskId)
-  }
-
-  setModelError: Error | null = null
-
-  async setModel(model: string): Promise<void> {
-    if (this.setModelError) throw this.setModelError
-    this.modelChanges.push(model)
-  }
-
-  async setPermissionMode(mode: string): Promise<void> {
-    this.permissionModeChanges.push(mode)
-  }
-
-  async applyFlagSettings(settings: Record<string, unknown>): Promise<void> {
-    this.flagSettings.push(settings)
-  }
-
-  close(): void {
-    this.closed = true
-    if (this.waiter) {
-      const resolve = this.waiter
-      this.waiter = null
-      resolve({ value: undefined as never, done: true })
-    }
-  }
-}
+import { FakeSdkClient } from './fake-sdk-client.ts'
 
 interface SinkRecorder {
   sink: RuntimeAgentTurnSink
