@@ -1062,15 +1062,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       return null
     })
   }, [resolvedChatId, snapshot?.runtime])
-  // Runtime identity is trustworthy when it comes from the conversation
-  // itself or an explicit user pick; a fresh start surface is only showing
-  // `defaultRuntime`, which holds hardcoded fallbacks until a real settings
-  // source lands. Composer identity controls (model/effort/speed/
-  // permissions) render only once this is true, so the first paint never
-  // shows a default the user didn't declare (the effort-flash bug).
-  const runtimeIdentityReady = runtimeDefaultsReady
-    || Boolean(snapshot?.runtime)
-    || Boolean(localRuntimeOverride)
   const capabilities = context?.capabilities ?? capabilitiesForRuntimeProvider(runtime.provider)
   const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES
   const persistedComposerImageAttachments = React.useMemo(
@@ -1180,6 +1171,19 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
   const showIntelligence = shouldShowIntelligenceControlForRuntimeModel(runtime.model)
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
+  // Runtime identity is trustworthy when it comes from the conversation
+  // itself or an explicit user pick. A fresh start surface is only showing
+  // `defaultRuntime`, which holds hardcoded fallbacks until a real settings
+  // source lands — and even then the first payload's catalogs can be
+  // incomplete (harness extensions still registering), which renders chips
+  // with failed label lookups for a commit. So on the defaults path the
+  // identity controls (model/effort/speed/permissions) render only once the
+  // declared defaults have landed AND the resolved model is present in the
+  // current catalog options; the first paint never shows a default the user
+  // didn't declare (the effort-flash bug) nor an empty/degenerate chip.
+  const runtimeIdentityReady = Boolean(snapshot?.runtime)
+    || Boolean(localRuntimeOverride)
+    || (runtimeDefaultsReady && modelOptions.some((option) => option.id === runtime.model))
   const modelChangeEvents = React.useMemo(
     () => buildModelChangeEvents(userMessageEntries),
     [userMessageEntries],
