@@ -112,10 +112,34 @@ static void SolNuxConfigureSingleLineFieldEditor(NSText* editor, CGFloat leftIns
   }
 }
 
+@protocol SolNuxAuthFieldValueListener <NSObject>
+- (void)noteFieldValueChangedProgrammatically:(NSTextField*)field;
+@end
+
+static void SolNuxNotifyAuthFieldValueChanged(NSTextField* field) {
+  NSView* host = field.superview;
+  if ([host conformsToProtocol:@protocol(SolNuxAuthFieldValueListener)]) {
+    [(id<SolNuxAuthFieldValueListener>)host noteFieldValueChangedProgrammatically:field];
+  }
+}
+
+static void SolNuxNotifyAuthCellValueChanged(NSCell* cell) {
+  NSView* controlView = cell.controlView;
+  if ([controlView isKindOfClass:NSTextField.class]) {
+    SolNuxNotifyAuthFieldValueChanged((NSTextField*)controlView);
+  }
+}
+
 @interface SolNuxAuthTextFieldCell : NSTextFieldCell
 @end
 
 @implementation SolNuxAuthTextFieldCell
+- (void)accessibilitySetValue:(id)value forAttribute:(NSString*)attribute {
+  [super accessibilitySetValue:value forAttribute:attribute];
+  if ([attribute isEqualToString:NSAccessibilityValueAttribute]) {
+    SolNuxNotifyAuthCellValueChanged(self);
+  }
+}
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView*)controlView {
   NSString* value = [controlView isKindOfClass:NSTextField.class] ? ((NSTextField*)controlView).stringValue : @"";
   [super drawInteriorWithFrame:SolNuxAuthTextContentRect(cellFrame, SolNuxAuthCellLeftInsetForValue(value)) inView:controlView];
@@ -138,6 +162,12 @@ static void SolNuxConfigureSingleLineFieldEditor(NSText* editor, CGFloat leftIns
 @end
 
 @implementation SolNuxAuthSecureTextFieldCell
+- (void)accessibilitySetValue:(id)value forAttribute:(NSString*)attribute {
+  [super accessibilitySetValue:value forAttribute:attribute];
+  if ([attribute isEqualToString:NSAccessibilityValueAttribute]) {
+    SolNuxNotifyAuthCellValueChanged(self);
+  }
+}
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView*)controlView {
   NSString* value = [controlView isKindOfClass:NSTextField.class] ? ((NSTextField*)controlView).stringValue : @"";
   [super drawInteriorWithFrame:SolNuxAuthTextContentRect(cellFrame, SolNuxAuthCellLeftInsetForValue(value)) inView:controlView];
@@ -175,6 +205,10 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 @implementation SolNuxAuthTextField
 + (Class)cellClass {
   return SolNuxAuthTextFieldCell.class;
+}
+- (void)setObjectValue:(id)objectValue {
+  [super setObjectValue:objectValue];
+  SolNuxNotifyAuthFieldValueChanged(self);
 }
 - (BOOL)acceptsFirstResponder {
   return YES;
@@ -214,6 +248,10 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 + (Class)cellClass {
   return SolNuxAuthSecureTextFieldCell.class;
 }
+- (void)setObjectValue:(id)objectValue {
+  [super setObjectValue:objectValue];
+  SolNuxNotifyAuthFieldValueChanged(self);
+}
 - (BOOL)acceptsFirstResponder {
   return YES;
 }
@@ -245,7 +283,7 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 }
 @end
 
-@interface SolNuxAuthFieldHost : NSView <NSTextFieldDelegate>
+@interface SolNuxAuthFieldHost : NSView <NSTextFieldDelegate, SolNuxAuthFieldValueListener>
 @property(nonatomic, strong) NSTextField* inputField;
 @property(nonatomic, strong) NSTextField* revealedInputField;
 @property(nonatomic, strong) NSButton* revealButton;
@@ -389,6 +427,20 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   if (![twin.stringValue isEqualToString:value]) {
     twin.stringValue = value;
   }
+}
+
+// Programmatic value writes (accessibility clients, password managers) bypass
+// the field editor and its delegate notifications, so sync the twin and the
+// floating label here or the placeholder stays overlapping the new text.
+- (void)noteFieldValueChangedProgrammatically:(NSTextField*)field {
+  if (self.secureEntry && self.revealedInputField) {
+    NSTextField* twin = field == self.inputField ? self.revealedInputField : self.inputField;
+    NSString* value = field.stringValue ?: @"";
+    if (![twin.stringValue isEqualToString:value]) {
+      twin.stringValue = value;
+    }
+  }
+  [self updateLabelAnimated:NO];
 }
 
 - (void)setInputStringValue:(NSString*)value {
