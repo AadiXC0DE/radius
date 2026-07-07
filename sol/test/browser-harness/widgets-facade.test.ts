@@ -169,3 +169,61 @@ test('setRange reports failure when a committed value does not match the request
   assert.equal(result.committedMax, '')
   assert.match(String(result.error), /did not commit/)
 })
+
+
+// --- #4: combobox scopes options to its aria-controls listbox ---
+
+test('setCombobox scopes suggestions to the field aria-controls listbox, not a sibling portal', async () => {
+  const field = makeInput('')
+  ;(field as { state: { value: string } }).state.value = ''
+  // The field owns listbox "lb-from"; a sibling autocomplete portal also has an
+  // option with the same text but must never be chosen.
+  const correct = makeOption('Las Vegas (LAS)', () => { field.state.value = 'Las Vegas (LAS)' })
+  const wrongSibling = makeOption('Las Vegas (LAS)', () => { field.state.value = 'WRONG SIBLING' })
+  // aria-controls read comes through evaluate on the field.
+  field.evaluate = async (fn: (node: unknown) => unknown) => fn({
+    value: field.state.value,
+    getAttribute: (name: string) => (name === 'aria-controls' || name === 'aria-owns' ? 'lb-from' : null),
+    textContent: field.state.value,
+  })
+  const roots = {
+    // Scoped selector query returns only the correct listbox's option.
+    locator: (selector: string) => (selector.includes('lb-from')
+      ? { all: async () => [correct], first: () => correct }
+      : field),
+    // Unscoped role query would return BOTH (sibling first) — must not be used.
+    getByRole: (role: string) => (role === 'option'
+      ? { all: async () => [wrongSibling, correct], first: () => wrongSibling }
+      : field),
+    getByText: () => field,
+  }
+  const { facade } = facadeWith(roots)
+
+  const result = await (facade.setCombobox as (t: unknown, text: string, o?: unknown) => Promise<Record<string, unknown>>)(
+    field, 'Las Vegas', { choose: 'Las Vegas (LAS)' },
+  )
+  assert.equal(result.ok, true)
+  assert.equal(result.committed, 'Las Vegas (LAS)')
+})
+
+// --- #5: setDate refuses to guess between multiple visible calendars ---
+
+test('setDate refuses a dual-calendar picker without monthName instead of clicking the wrong grid', async () => {
+  const field = makeInput('')
+  ;(field as { state: { readonly: string | null } }).state.readonly = 'true' // force picker escalation
+  const roots = {
+    locator: () => field,
+    getByRole: (role: string) => {
+      if (role === 'grid') return { count: async () => 2, first: () => field }
+      return { first: () => ({ isVisible: async () => false, isEnabled: async () => false, click: async () => {} }), isVisible: async () => false }
+    },
+    getByText: () => field,
+  }
+  const { facade } = facadeWith(roots)
+
+  const result = await (facade.setDate as (t: unknown, v: string, o?: unknown) => Promise<Record<string, unknown>>)(
+    field, '2026-03-15', { dayName: '15' },
+  )
+  assert.equal(result.ok, false)
+  assert.match(String(result.error), /2 calendars|will not guess/)
+})

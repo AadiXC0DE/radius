@@ -88,10 +88,18 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
   }
 
   // Collect the currently-visible suggestion option texts, bounded, for the
-  // informed-error payload and for choosing a match.
-  const readVisibleOptions = async (limit = 12): Promise<Array<{ index: number; text: string; locator: LocatorLike }>> => {
-    const optionRole = roots.getByRole('option')
-    let candidates: LocatorLike[] = await optionRole.all().catch(() => [])
+  // informed-error payload and for choosing a match. When `scopeId` is set (the
+  // combobox's aria-controls/aria-owns listbox), options are scoped to that
+  // listbox so a sibling autocomplete's open portal cannot be matched instead.
+  const readVisibleOptions = async (limit = 12, scopeId?: string): Promise<Array<{ index: number; text: string; locator: LocatorLike }>> => {
+    let candidates: LocatorLike[] = []
+    if (scopeId) {
+      const escaped = scopeId.replace(/["\\]/g, '\\$&')
+      candidates = await roots.locator(`#${escaped} [role="option"], #${escaped} li, [aria-labelledby~="${escaped}"] [role="option"]`).all().catch(() => [])
+    }
+    if (candidates.length === 0) {
+      candidates = await roots.getByRole('option').all().catch(() => [])
+    }
     if (candidates.length === 0) {
       candidates = await roots.locator(OPTION_SELECTOR).all().catch(() => [])
     }
@@ -131,16 +139,28 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
     const choose = setOptions.choose ?? query
     const timeoutMs = Math.min(Math.max(Number(setOptions.timeoutMs) || 6_000, 1_000), 15_000)
 
+    // The listbox this combobox owns (ARIA), so options are scoped to it rather
+    // than to any open portal on the page. Read after focus, since some widgets
+    // only set aria-controls once expanded.
+    const listboxId = async (): Promise<string | undefined> => {
+      const id = normalize(await locator
+        .evaluate((node) => node.getAttribute('aria-controls') || node.getAttribute('aria-owns') || '')
+        .catch(() => ''))
+      // aria-controls may list multiple ids; scope to the first.
+      return id ? id.split(/\s+/)[0] : undefined
+    }
+
     const attempt = async (): Promise<{ ok: boolean; committed: string; chosen?: string; options: string[] }> => {
       await locator.click().catch(() => undefined)
       await locator.clear().catch(() => undefined)
       await locator.type(query)
+      const scopeId = await listboxId()
       // Wait a render cycle for the portal-rendered suggestion panel; acting in
       // the same beat races it.
       const deadline = Date.now() + timeoutMs
       let visible: Array<{ text: string; locator: LocatorLike }> = []
       for (;;) {
-        visible = await readVisibleOptions()
+        visible = await readVisibleOptions(12, scopeId)
         const hit = visible.find((option) => matchesText(option.text, choose, setOptions.exact))
         if (hit) {
           await hit.locator.click().catch(() => undefined)
@@ -213,6 +233,21 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
 
     const dayName = setOptions.dayName ?? String(Number.parseInt(wanted.replace(/.*?(\d{1,2}).*/, '$1'), 10) || wanted)
     const monthName = setOptions.monthName
+
+    // Dual-calendar layouts (check-in/check-out, start/end) render two visible
+    // grids. Clicking the .first() matching day cell would silently target the
+    // wrong picker, so refuse and ask for disambiguation instead of guessing —
+    // unless a monthName was given to steer navigation within one grid.
+    const visibleGridCount = Number(await roots.getByRole('grid').count().catch(() => 0)) || 0
+    if (visibleGridCount > 1 && !monthName) {
+      await record('setDate', wanted, false, { mode: 'picker', ambiguous: true })
+      return {
+        ok: false,
+        error: `The date picker shows ${visibleGridCount} calendars (e.g. start/end or check-in/check-out). setDate will not guess which one to click. Target the specific field's own input, pass { monthName } to steer month navigation, or drive the calendar manually.`,
+        committed: await readCommitted(locator),
+        observation: await options.getObservation(),
+      }
+    }
 
     const gridDayCell = () => {
       // Day cells are usually gridcell/button with the day number as the name.

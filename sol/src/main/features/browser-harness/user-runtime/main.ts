@@ -455,9 +455,13 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
   const releaseGuard: ReleaseGuardState = session.releaseGuard
   // The session outlives turns; re-arm the gate and reset the constraint
   // checklist whenever a new turn starts so state consumed (or abandoned) in a
-  // previous turn cannot leak into this one.
+  // previous turn cannot leak into this one. When there is no turnId we cannot
+  // scope a turn, so we reset every cell: that forfeits cross-cell gate
+  // persistence (unachievable without a turn identity anyway) but is the safe
+  // default — never let gateSatisfied/releaseDeferred or stale constraints from
+  // an earlier task carry into an unrelated one.
   const currentTurnId = options.context?.controlLease?.turnId ?? null
-  if (currentTurnId && session.guardTurnId !== currentTurnId) {
+  if (!currentTurnId || session.guardTurnId !== currentTurnId) {
     session.guardTurnId = currentTurnId
     resetReleaseGuard(releaseGuard)
     session.taskConstraints = []

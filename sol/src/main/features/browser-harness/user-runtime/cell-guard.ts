@@ -37,7 +37,12 @@ export function createCellGuard(
   session.cellEpoch += 1
   const guard: CellGuard = {
     epoch: session.cellEpoch,
-    isCurrent: () => session.cellEpoch === guard.epoch,
+    // Stale as soon as EITHER a newer cell starts (epoch bumped) OR this cell's
+    // own run ends (signal aborted on timeout/error). The abort clause closes
+    // the window between "the tool reported a timeout" and "the next cell
+    // starts": a continuation firing a release/claim/checkpoint in that gap
+    // would otherwise still see itself as current and mutate the session.
+    isCurrent: () => session.cellEpoch === guard.epoch && !signal.aborted,
     signal,
     noteStale: (message) => {
       session.staleCellNotices.push(message)
