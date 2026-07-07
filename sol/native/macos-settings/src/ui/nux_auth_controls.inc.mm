@@ -169,6 +169,17 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   }
 }
 
+@protocol SolNuxAuthFieldFocusListener <NSObject>
+- (void)noteInputFieldFocused;
+@end
+
+static void SolNuxNotifyAuthFieldFocused(NSView* field) {
+  NSView* host = field.superview;
+  if ([host conformsToProtocol:@protocol(SolNuxAuthFieldFocusListener)]) {
+    [(id<SolNuxAuthFieldFocusListener>)host noteInputFieldFocused];
+  }
+}
+
 @interface SolNuxAuthTextField : NSTextField
 @end
 
@@ -178,6 +189,11 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 }
 - (BOOL)acceptsFirstResponder {
   return YES;
+}
+- (BOOL)becomeFirstResponder {
+  BOOL became = [super becomeFirstResponder];
+  if (became) SolNuxNotifyAuthFieldFocused(self);
+  return became;
 }
 - (BOOL)acceptsFirstMouse:(NSEvent*)event {
   (void)event;
@@ -217,6 +233,11 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 - (BOOL)acceptsFirstResponder {
   return YES;
 }
+- (BOOL)becomeFirstResponder {
+  BOOL became = [super becomeFirstResponder];
+  if (became) SolNuxNotifyAuthFieldFocused(self);
+  return became;
+}
 - (BOOL)acceptsFirstMouse:(NSEvent*)event {
   (void)event;
   return YES;
@@ -245,10 +266,11 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 }
 @end
 
-@interface SolNuxAuthFieldHost : NSView <NSTextFieldDelegate>
+@interface SolNuxAuthFieldHost : NSView <NSTextFieldDelegate, SolNuxAuthFieldFocusListener>
 @property(nonatomic, strong) NSTextField* inputField;
 @property(nonatomic, strong) NSTextField* revealedInputField;
 @property(nonatomic, strong) NSButton* revealButton;
+@property(nonatomic, copy) void (^onInputFocused)(void);
 @property(nonatomic, strong) NSTextField* floatingLabel;
 @property(nonatomic, strong) NSTrackingArea* trackingArea;
 @property(nonatomic, copy) NSString* labelText;
@@ -264,6 +286,7 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 - (NSTextField*)activeInputField;
 - (void)applyRevealsSecureText:(BOOL)reveals;
 - (void)setInputStringValue:(NSString*)value;
+- (void)noteInputFieldFocused;
 - (void)updateLabelAnimated:(BOOL)animated;
 - (void)focusInputWithEvent:(NSEvent*)event;
 - (void)sanitizeInputToSingleLine;
@@ -381,6 +404,10 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   SolNuxConfigureSingleLineFieldEditor([self activeInputField].currentEditor, [self currentFieldEditorLeftInset]);
 }
 
+- (void)noteInputFieldFocused {
+  if (self.onInputFocused) self.onInputFocused();
+}
+
 - (void)mirrorActiveInputToTwin {
   if (!self.secureEntry || !self.revealedInputField) return;
   NSTextField* active = [self activeInputField];
@@ -477,14 +504,16 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 }
 
 - (NSView*)hitTest:(NSPoint)point {
-  if (!self.enabledState || self.hidden || self.alphaValue <= 0.01 || !NSPointInRect(point, self.bounds)) return nil;
+  // hitTest receives the point in the superview's coordinate system.
+  NSPoint localPoint = self.superview ? [self convertPoint:point fromView:self.superview] : point;
+  if (!self.enabledState || self.hidden || self.alphaValue <= 0.01 || !NSPointInRect(localPoint, self.bounds)) return nil;
   if (self.revealButton && !self.revealButton.hidden && self.revealButton.enabled &&
-      NSPointInRect(point, self.revealButton.frame)) {
+      NSPointInRect(localPoint, self.revealButton.frame)) {
     return self.revealButton;
   }
   NSTextField* active = [self activeInputField];
   if (!active.hidden && active.enabled) {
-    NSPoint inputPoint = [active convertPoint:point fromView:self];
+    NSPoint inputPoint = [active convertPoint:localPoint fromView:self];
     if (NSPointInRect(inputPoint, active.bounds)) {
       return active;
     }
