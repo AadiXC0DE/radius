@@ -1143,7 +1143,7 @@ function getNativeNuxPasswordAuthErrorMessage(
       return `An account already exists for ${email}. Sign in instead, or use the Google or GitHub button if that is how you created the account.`
     }
     if (lower.includes('stronger password') || lower.includes('password')) {
-      return rawError || 'Use a stronger password and try again.'
+      return 'That password is too weak. Use at least 10 characters — easily guessed or previously breached passwords are rejected.'
     }
     return rawError || 'Sol could not create that account. Check your details and try again.'
   }
