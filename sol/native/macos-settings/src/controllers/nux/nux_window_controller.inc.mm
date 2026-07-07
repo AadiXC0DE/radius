@@ -1632,7 +1632,6 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 @property(nonatomic, strong) NSSecureTextField* authPasswordField;
 @property(nonatomic, strong) NSSecureTextField* authConfirmField;
 @property(nonatomic, strong) NSTextField* authPasswordHintLabel;
-@property(nonatomic, assign) BOOL authPasswordHintRevealed;
 @property(nonatomic, strong) NSView* authVerificationCodeHost;
 @property(nonatomic, strong) NSTextField* authVerificationCodeField;
 @property(nonatomic, strong) NSTextField* authVerificationHintLabel;
@@ -1721,6 +1720,8 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (void)confirmDefaultBrowserChoice:(id)sender;
 @end
 
+static BOOL SolNuxWindowHasTextEntryFocus(NSWindow* window);
+
 @interface SolNuxAuthFormPaneView : FlippedView
 @property(nonatomic, weak) SolNuxWindowController* controller;
 @end
@@ -1734,6 +1735,11 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (void)mouseDown:(NSEvent*)event {
   if ([self.controller focusAuthFieldForEvent:event]) {
     return;
+  }
+  // Clicking empty form space blurs whichever field was being edited so the
+  // caret stops blinking.
+  if (SolNuxWindowHasTextEntryFocus(self.window)) {
+    [self.window makeFirstResponder:nil];
   }
   [super mouseDown:event];
 }
@@ -3129,23 +3135,6 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   self.authErrorLabel.hidden = error.length == 0;
 }
 
-// The password-policy hint stays invisible until the user first focuses the
-// password field, then sticks for the rest of the signup form session.
-- (void)revealAuthPasswordHint {
-  if (self.authPasswordHintRevealed) return;
-  self.authPasswordHintRevealed = YES;
-  if (!self.authSignupMode || !self.authPasswordHintLabel) return;
-  [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
-    context.duration = 0.16;
-    context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    self.authPasswordHintLabel.animator.alphaValue = 1.0;
-  }];
-}
-
-- (CGFloat)authPasswordHintVisibleAlphaForSignupMode:(BOOL)signupMode {
-  return (signupMode && self.authPasswordHintRevealed) ? 1.0 : 0.0;
-}
-
 - (void)updateAuthModeCopyForSignupMode:(BOOL)signupMode busy:(BOOL)busy {
   self.authTitleLabel.stringValue = SolNuxDisplayText(SolNuxAuthTitleText(signupMode));
   self.authSubmitButton.title = SolNuxAuthSubmitText(signupMode, busy);
@@ -3172,7 +3161,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     self.authPasswordHintLabel.hidden = NO;
     if (shouldAnimate) {
       self.authConfirmHost.alphaValue = visibleConfirmAlpha;
-      self.authPasswordHintLabel.alphaValue = [self authPasswordHintVisibleAlphaForSignupMode:YES];
+      self.authPasswordHintLabel.alphaValue = 1.0;
     }
   }
 
@@ -3193,7 +3182,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
       self.authModeButton.animator.frame = layout.switchButtonFrame;
       self.authErrorLabel.animator.frame = layout.errorFrame;
       self.authConfirmHost.animator.alphaValue = signupMode ? visibleConfirmAlpha : 0.0;
-      self.authPasswordHintLabel.animator.alphaValue = [self authPasswordHintVisibleAlphaForSignupMode:signupMode];
+      self.authPasswordHintLabel.animator.alphaValue = signupMode ? 1.0 : 0.0;
     } else {
       self.authTitleLabel.frame = layout.titleFrame;
       self.authEmailHost.frame = layout.emailFrame;
@@ -3210,7 +3199,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
       self.authModeButton.frame = layout.switchButtonFrame;
       self.authErrorLabel.frame = layout.errorFrame;
       self.authConfirmHost.alphaValue = signupMode ? visibleConfirmAlpha : 0.0;
-      self.authPasswordHintLabel.alphaValue = [self authPasswordHintVisibleAlphaForSignupMode:signupMode];
+      self.authPasswordHintLabel.alphaValue = signupMode ? 1.0 : 0.0;
     }
   };
 
@@ -3232,7 +3221,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
       self.authConfirmHost.alphaValue = signupMode ? visibleConfirmAlpha : 0.0;
       self.authConfirmHost.frame = layout.confirmFrame;
       self.authPasswordHintLabel.hidden = !signupMode;
-      self.authPasswordHintLabel.alphaValue = [self authPasswordHintVisibleAlphaForSignupMode:signupMode];
+      self.authPasswordHintLabel.alphaValue = signupMode ? 1.0 : 0.0;
       self.authPasswordHintLabel.frame = layout.passwordHintFrame;
     }];
 }
@@ -3416,7 +3405,6 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     self.authPasswordField = (NSSecureTextField*)[self authTextFieldWithFrame:layout.passwordFrame placeholder:@"Password" secure:YES parent:formPane];
     self.authPasswordHost = self.authPasswordField.superview;
 
-    self.authPasswordHintRevealed = NO;
     self.authPasswordHintLabel = [NSTextField wrappingLabelWithString:SolNuxAuthPasswordHintText()];
     self.authPasswordHintLabel.frame = layout.passwordHintFrame;
     self.authPasswordHintLabel.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightRegular];
@@ -3425,7 +3413,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     self.authPasswordHintLabel.selectable = NO;
     self.authPasswordHintLabel.maximumNumberOfLines = 2;
     self.authPasswordHintLabel.hidden = !self.authSignupMode;
-    self.authPasswordHintLabel.alphaValue = 0.0;
+    self.authPasswordHintLabel.alphaValue = self.authSignupMode ? 1.0 : 0.0;
     [formPane addSubview:self.authPasswordHintLabel];
 
     self.authConfirmField = (NSSecureTextField*)[self authTextFieldWithFrame:layout.confirmFrame placeholder:@"Confirm Password" secure:YES parent:formPane];
@@ -3450,9 +3438,6 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     };
     if ([self.authPasswordHost isKindOfClass:SolNuxAuthFieldHost.class]) {
       ((SolNuxAuthFieldHost*)self.authPasswordHost).onRevealToggled = applySharedReveal;
-      ((SolNuxAuthFieldHost*)self.authPasswordHost).onInputFocused = ^{
-        [weakSelf revealAuthPasswordHint];
-      };
     }
     if ([self.authConfirmHost isKindOfClass:SolNuxAuthFieldHost.class]) {
       ((SolNuxAuthFieldHost*)self.authConfirmHost).onRevealToggled = applySharedReveal;

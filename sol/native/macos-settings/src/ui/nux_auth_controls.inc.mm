@@ -169,17 +169,6 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   }
 }
 
-@protocol SolNuxAuthFieldFocusListener <NSObject>
-- (void)noteInputFieldFocused;
-@end
-
-static void SolNuxNotifyAuthFieldFocused(NSView* field) {
-  NSView* host = field.superview;
-  if ([host conformsToProtocol:@protocol(SolNuxAuthFieldFocusListener)]) {
-    [(id<SolNuxAuthFieldFocusListener>)host noteInputFieldFocused];
-  }
-}
-
 @interface SolNuxAuthTextField : NSTextField
 @end
 
@@ -189,11 +178,6 @@ static void SolNuxNotifyAuthFieldFocused(NSView* field) {
 }
 - (BOOL)acceptsFirstResponder {
   return YES;
-}
-- (BOOL)becomeFirstResponder {
-  BOOL became = [super becomeFirstResponder];
-  if (became) SolNuxNotifyAuthFieldFocused(self);
-  return became;
 }
 - (BOOL)acceptsFirstMouse:(NSEvent*)event {
   (void)event;
@@ -233,11 +217,6 @@ static void SolNuxNotifyAuthFieldFocused(NSView* field) {
 - (BOOL)acceptsFirstResponder {
   return YES;
 }
-- (BOOL)becomeFirstResponder {
-  BOOL became = [super becomeFirstResponder];
-  if (became) SolNuxNotifyAuthFieldFocused(self);
-  return became;
-}
 - (BOOL)acceptsFirstMouse:(NSEvent*)event {
   (void)event;
   return YES;
@@ -266,11 +245,10 @@ static void SolNuxNotifyAuthFieldFocused(NSView* field) {
 }
 @end
 
-@interface SolNuxAuthFieldHost : NSView <NSTextFieldDelegate, SolNuxAuthFieldFocusListener>
+@interface SolNuxAuthFieldHost : NSView <NSTextFieldDelegate>
 @property(nonatomic, strong) NSTextField* inputField;
 @property(nonatomic, strong) NSTextField* revealedInputField;
 @property(nonatomic, strong) NSButton* revealButton;
-@property(nonatomic, copy) void (^onInputFocused)(void);
 @property(nonatomic, strong) NSTextField* floatingLabel;
 @property(nonatomic, strong) NSTrackingArea* trackingArea;
 @property(nonatomic, copy) NSString* labelText;
@@ -286,7 +264,6 @@ static void SolNuxNotifyAuthFieldFocused(NSView* field) {
 - (NSTextField*)activeInputField;
 - (void)applyRevealsSecureText:(BOOL)reveals;
 - (void)setInputStringValue:(NSString*)value;
-- (void)noteInputFieldFocused;
 - (void)updateLabelAnimated:(BOOL)animated;
 - (void)focusInputWithEvent:(NSEvent*)event;
 - (void)sanitizeInputToSingleLine;
@@ -402,10 +379,6 @@ static void SolNuxNotifyAuthFieldFocused(NSView* field) {
 
 - (void)configureCurrentFieldEditor {
   SolNuxConfigureSingleLineFieldEditor([self activeInputField].currentEditor, [self currentFieldEditorLeftInset]);
-}
-
-- (void)noteInputFieldFocused {
-  if (self.onInputFocused) self.onInputFocused();
 }
 
 - (void)mirrorActiveInputToTwin {
