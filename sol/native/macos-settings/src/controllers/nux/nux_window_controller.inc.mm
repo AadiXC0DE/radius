@@ -85,7 +85,7 @@ static BOOL SolNuxAuthIsVerificationStep(NSString* authStep) {
 }
 
 static NSString* SolNuxAuthPasswordHintText(void) {
-  return @"Use at least 10 characters. Common or easily guessed passwords are rejected.";
+  return @"Use at least 10 characters. Easily guessed or previously breached passwords are rejected.";
 }
 
 static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL signupMode) {
