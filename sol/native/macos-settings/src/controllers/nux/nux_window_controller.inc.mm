@@ -87,7 +87,7 @@ static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL s
   SolNuxAuthLayoutMetrics metrics = {};
 
   CGFloat formX = floor((NSWidth(paneBounds) - SolNuxAuthFormWidth) / 2.0);
-  CGFloat y = floor((NSHeight(paneBounds) - (signupMode ? 364.0 : 296.0)) / 2.0);
+  CGFloat y = floor((NSHeight(paneBounds) - (signupMode ? 412.0 : 344.0)) / 2.0);
 
   metrics.titleFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 34.0);
   y += 54.0;
@@ -102,7 +102,12 @@ static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL s
   if (signupMode) y += 68.0;
 
   metrics.submitFrame = NSMakeRect(formX, y + 4.0, SolNuxAuthFormWidth, 40.0);
-  y += 60.0;
+  y += 52.0;
+
+  // Fixed slot between the submit button and the OR divider so errors never
+  // shift the social buttons or switch row when they appear.
+  metrics.errorFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 48.0);
+  y += 56.0;
 
   CGFloat dividerLabelWidth = 28.0;
   CGFloat dividerGap = 12.0;
@@ -126,9 +131,7 @@ static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL s
   CGFloat switchX = formX + floor((SolNuxAuthFormWidth - switchTotalWidth) / 2.0);
   metrics.switchPromptFrame = NSMakeRect(switchX, y, promptWidth, 20.0);
   metrics.switchButtonFrame = NSMakeRect(switchX + promptWidth + 4.0, y - 1.0, actionWidth + 2.0, 22.0);
-  y += 34.0;
 
-  metrics.errorFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 58.0);
   return metrics;
 }
 
