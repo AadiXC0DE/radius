@@ -1534,12 +1534,28 @@ export function TabsContextProvider({
   useBrowserShortcut('chat.focus-composer', () => {
     if (!activeTab || !runtime.activeWebContents) return
     if (!isNewtabUrl(activeTab.url) && parseChatPageUrl(activeTab.url) === null) return
-    focusContentViewGuest(runtime.getContentViewElement())
-    fanOutInternalPageMessage(
-      runtime.activeWebContents as NewtabHostWebContents,
-      'newtab:focus-input',
-      {},
-    )
+    const wc = runtime.activeWebContents as NewtabHostWebContents
+    const targetTabId = activeTab.tabId
+    // focusGuest can fail transiently (contentview not registered or bound
+    // yet right after a tab switch), so retry on the same short ladder the
+    // runtime uses for active-guest focus, re-asking the page each attempt.
+    // Bail once the guest took focus or the user moved to another tab.
+    let settled = false
+    const attempt = () => {
+      if (settled) return
+      const element = runtime.getContentViewElement()
+      const boundTabId = element?.getBoundWebContentsId?.()
+      if (boundTabId !== undefined && boundTabId !== targetTabId) {
+        settled = true
+        return
+      }
+      const focusedGuest = focusContentViewGuest(element)
+      fanOutInternalPageMessage(wc, 'newtab:focus-input', {})
+      if (focusedGuest) settled = true
+    }
+    for (const delayMs of [0, 50, 150]) {
+      window.setTimeout(attempt, delayMs)
+    }
   })
   useBrowserShortcut('tabs.reload', () => {
     runtime.reload()
