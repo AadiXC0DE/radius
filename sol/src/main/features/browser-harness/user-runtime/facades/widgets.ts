@@ -1,0 +1,338 @@
+import type { WebContents } from 'electron'
+
+import { sleep } from '../../operations/browser-harness-utils.ts'
+import type { BrowserRunActionTraceRecorder } from '../action-trace.ts'
+
+// Composite setters for widgets whose value only changes through a commit
+// protocol the agent has primitives for but no reliable playbook for:
+// typed autocompletes (combobox), popup date pickers, and custom min/max
+// range fields. Each setter drives the protocol once, re-reads the committed
+// state (never trusting that the call "succeeded"), and on failure returns the
+// observed options so the model's retry is informed rather than blind.
+
+type LocatorLike = {
+  click: (options?: { force?: boolean }) => Promise<unknown>
+  fill: (value: string) => Promise<unknown>
+  clear: () => Promise<unknown>
+  type: (value: string) => Promise<unknown>
+  press: (key: string) => Promise<unknown>
+  isVisible: () => Promise<unknown>
+  isEnabled: () => Promise<unknown>
+  count: () => Promise<unknown>
+  getAttribute: (name: string) => Promise<unknown>
+  evaluate: (source: (node: Element) => unknown) => Promise<unknown>
+  first: () => LocatorLike
+  all: () => Promise<LocatorLike[]>
+}
+
+type RootLocators = {
+  locator: (selector: string) => LocatorLike
+  getByRole: (role: string, options?: { name?: string | RegExp; exact?: boolean }) => LocatorLike
+  getByText: (text: string | RegExp, options?: { exact?: boolean }) => LocatorLike
+}
+
+export type WidgetsFacadeOptions = {
+  wc: WebContents
+  roots: RootLocators
+  getObservation: () => Promise<Record<string, unknown>>
+  recordAction?: BrowserRunActionTraceRecorder
+}
+
+function looksLikeLocator(target: unknown): target is LocatorLike {
+  return Boolean(
+    target &&
+    typeof target === 'object' &&
+    typeof (target as Record<string, unknown>).click === 'function' &&
+    typeof (target as Record<string, unknown>).evaluate === 'function',
+  )
+}
+
+function normalize(value: unknown): string {
+  return String(value ?? '').replace(/\s+/g, ' ').trim()
+}
+
+function matchesText(haystack: string, needle: string | RegExp, exact = false): boolean {
+  const hay = normalize(haystack)
+  if (needle instanceof RegExp) return needle.test(hay)
+  const want = normalize(needle)
+  if (!want) return false
+  return exact ? hay.toLowerCase() === want.toLowerCase() : hay.toLowerCase().includes(want.toLowerCase())
+}
+
+// Reads the element's *committed* value: the input `.value` for form controls,
+// the accessible value for ARIA widgets, else the trimmed text. This is the
+// falsifiable signal — typed text that a combobox reverted to its last valid
+// value will show the reverted value here, not what was typed.
+async function readCommitted(locator: LocatorLike): Promise<string> {
+  const value = await locator
+    .evaluate((node) => {
+      const el = node as HTMLElement & { value?: unknown }
+      if (el && typeof el.value === 'string') return el.value
+      const aria = el?.getAttribute?.('aria-valuetext') || el?.getAttribute?.('value')
+      if (aria) return aria
+      return (el?.textContent || '').trim()
+    })
+    .catch(() => '')
+  return normalize(value)
+}
+
+const OPTION_SELECTOR = '[role="option"], [role="listbox"] li, ul[role="listbox"] li, .autocomplete-suggestion, [class*="suggestion"]'
+
+export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<string, unknown> {
+  const { roots } = options
+
+  const resolve = (target: unknown, label: string): LocatorLike => {
+    if (looksLikeLocator(target)) return target
+    if (typeof target === 'string' && target.trim()) return roots.locator(target)
+    throw new Error(`${label} expects a locator or a selector string.`)
+  }
+
+  // Collect the currently-visible suggestion option texts, bounded, for the
+  // informed-error payload and for choosing a match.
+  const readVisibleOptions = async (limit = 12): Promise<Array<{ index: number; text: string; locator: LocatorLike }>> => {
+    const optionRole = roots.getByRole('option')
+    let candidates: LocatorLike[] = await optionRole.all().catch(() => [])
+    if (candidates.length === 0) {
+      candidates = await roots.locator(OPTION_SELECTOR).all().catch(() => [])
+    }
+    const out: Array<{ index: number; text: string; locator: LocatorLike }> = []
+    for (let index = 0; index < candidates.length && out.length < limit; index += 1) {
+      const locator = candidates[index]
+      if (!(await locator.isVisible().catch(() => false))) continue
+      const text = normalize(await locator.evaluate((node) => (node as HTMLElement).innerText || node.textContent || '').catch(() => ''))
+      if (text) out.push({ index, text, locator })
+    }
+    return out
+  }
+
+  const record = async (action: string, target: string, ok: boolean, extra: Record<string, unknown> = {}) => {
+    await options.recordAction?.({
+      action: 'TYPE',
+      source: `tab.solwright.${action}`,
+      ok,
+      target,
+      ...extra,
+    })
+  }
+
+  /**
+   * Type into an autocomplete/combobox and COMMIT by selecting a suggestion —
+   * never by pressing Enter (which submits the surrounding form with the
+   * uncommitted value). Verifies the committed display value stuck; on failure
+   * returns the observed option list.
+   */
+  const setCombobox = async (
+    target: unknown,
+    text: string,
+    setOptions: { choose?: string | RegExp; exact?: boolean; timeoutMs?: number } = {},
+  ): Promise<Record<string, unknown>> => {
+    const locator = resolve(target, 'tab.solwright.setCombobox')
+    const query = String(text ?? '')
+    const choose = setOptions.choose ?? query
+    const timeoutMs = Math.min(Math.max(Number(setOptions.timeoutMs) || 6_000, 1_000), 15_000)
+
+    const attempt = async (): Promise<{ ok: boolean; committed: string; chosen?: string; options: string[] }> => {
+      await locator.click().catch(() => undefined)
+      await locator.clear().catch(() => undefined)
+      await locator.type(query)
+      // Wait a render cycle for the portal-rendered suggestion panel; acting in
+      // the same beat races it.
+      const deadline = Date.now() + timeoutMs
+      let visible: Array<{ text: string; locator: LocatorLike }> = []
+      for (;;) {
+        visible = await readVisibleOptions()
+        const hit = visible.find((option) => matchesText(option.text, choose, setOptions.exact))
+        if (hit) {
+          await hit.locator.click().catch(() => undefined)
+          await sleep(150)
+          const committed = await readCommitted(locator)
+          // Committed iff the field now reflects the chosen suggestion (or the
+          // panel closed onto a non-empty committed value that contains it).
+          const ok = committed.length > 0 && (matchesText(committed, choose, false) || matchesText(hit.text, committed, false))
+          return { ok, committed, chosen: hit.text, options: visible.map((option) => option.text) }
+        }
+        if (Date.now() >= deadline) break
+        await sleep(200)
+      }
+      return { ok: false, committed: await readCommitted(locator), options: visible.map((option) => option.text) }
+    }
+
+    let result = await attempt()
+    if (!result.ok) {
+      // Fail-fast: one reopen-and-retry, then yield to the model. Internal retry
+      // loops lose fights with portal panels that self-dismiss on focus changes.
+      await sleep(200)
+      result = await attempt()
+    }
+
+    await record('setCombobox', normalize(query), result.ok, { option: result.chosen })
+    if (result.ok) {
+      return { ok: true, committed: result.committed, chosen: result.chosen, observation: await options.getObservation() }
+    }
+    return {
+      ok: false,
+      error: result.options.length > 0
+        ? 'Typed text did not commit to a suggestion. An autocomplete is not set until an option is selected; pick from availableOptions (exact text) via { choose }.'
+        : 'No suggestion options appeared for the typed text. The value is not committed. Try a different query, or set the field via a URL query parameter if the site supports it.',
+      committed: result.committed,
+      availableOptions: result.options,
+      observation: await options.getObservation(),
+    }
+  }
+
+  /**
+   * Set a date input, escalating from a direct fill to driving the picker
+   * popup when the input is readonly/disabled or the value does not stick.
+   * `value` is matched loosely against the committed display value.
+   */
+  const setDate = async (
+    target: unknown,
+    value: string,
+    setOptions: { dayName?: string | RegExp; monthName?: string | RegExp; timeoutMs?: number; maxMonthSteps?: number } = {},
+  ): Promise<Record<string, unknown>> => {
+    const locator = resolve(target, 'tab.solwright.setDate')
+    const wanted = String(value ?? '')
+    const maxMonthSteps = Math.min(Math.max(Number(setOptions.maxMonthSteps) || 12, 0), 24)
+
+    // 1. Direct fill — cheapest path; works for plain <input type="date"/text>.
+    const readonly = normalize(await locator.getAttribute('readonly').catch(() => null))
+    const enabled = Boolean(await locator.isEnabled().catch(() => true))
+    if (!readonly && enabled) {
+      await locator.fill(wanted).catch(() => undefined)
+      const committed = await readCommitted(locator)
+      if (committed && matchesText(committed, wanted, false)) {
+        await record('setDate', wanted, true, { mode: 'fill' })
+        return { ok: true, mode: 'fill', committed, observation: await options.getObservation() }
+      }
+    }
+
+    // 2. Picker escalation: the input only accepts dates through the calendar UI
+    // (Angular/readonly models). Open it and navigate to the target day cell.
+    await locator.click().catch(() => undefined)
+    await sleep(250)
+
+    const dayName = setOptions.dayName ?? String(Number.parseInt(wanted.replace(/.*?(\d{1,2}).*/, '$1'), 10) || wanted)
+    const monthName = setOptions.monthName
+
+    const gridDayCell = () => {
+      // Day cells are usually gridcell/button with the day number as the name.
+      const byRole = roots.getByRole('gridcell', { name: dayName as string })
+      return byRole
+    }
+
+    const clickDayIfPresent = async (): Promise<boolean> => {
+      for (const candidate of [gridDayCell(), roots.getByRole('button', { name: dayName as string })]) {
+        const cell = candidate.first()
+        if ((await cell.isVisible().catch(() => false)) && (await cell.isEnabled().catch(() => true))) {
+          await cell.click().catch(() => undefined)
+          return true
+        }
+      }
+      return false
+    }
+
+    const headerMatchesMonth = async (): Promise<boolean> => {
+      if (!monthName) return true
+      const observation = await options.getObservation().catch(() => ({}))
+      const headings = Array.isArray((observation as Record<string, unknown>).headings)
+        ? (observation as Record<string, unknown>).headings as Array<{ text?: unknown }>
+        : []
+      return headings.some((heading) => matchesText(String(heading.text ?? ''), monthName, false))
+    }
+
+    // Navigate months (if a monthName was given) then click the day.
+    for (let step = 0; step <= maxMonthSteps; step += 1) {
+      if (await headerMatchesMonth()) {
+        if (await clickDayIfPresent()) {
+          await sleep(150)
+          const committed = await readCommitted(locator)
+          const ok = Boolean(committed) && (matchesText(committed, wanted, false) || matchesText(committed, dayName, false))
+          await record('setDate', wanted, ok, { mode: 'picker' })
+          return {
+            ok,
+            mode: 'picker',
+            committed,
+            ...(ok ? {} : { error: 'Clicked a day cell but the committed value did not update as expected.' }),
+            observation: await options.getObservation(),
+          }
+        }
+      }
+      if (step === maxMonthSteps) break
+      const next = roots.getByRole('button', { name: /next|forward|›|»/i }).first()
+      if (!(await next.isVisible().catch(() => false))) break
+      await next.click().catch(() => undefined)
+      await sleep(200)
+    }
+
+    await record('setDate', wanted, false, { mode: 'picker' })
+    return {
+      ok: false,
+      error: 'Could not set the date. Direct fill was rejected or reverted, and the picker day cell was not reachable. Pass { monthName, dayName } to guide navigation, or drive the calendar manually.',
+      committed: await readCommitted(locator),
+      observation: await options.getObservation(),
+    }
+  }
+
+  /**
+   * Set a custom min/max range (price, radius) by filling both fields and
+   * committing. Prefers the custom fields over a preset bucket; verifies the
+   * committed values and, when given, a URL parameter reflecting the range.
+   */
+  const setRange = async (
+    setOptions: {
+      minField?: unknown
+      maxField?: unknown
+      min?: string | number
+      max?: string | number
+      apply?: unknown
+      verifyUrlParam?: string
+    } = {},
+  ): Promise<Record<string, unknown>> => {
+    const minField = setOptions.minField != null ? resolve(setOptions.minField, 'tab.solwright.setRange minField') : null
+    const maxField = setOptions.maxField != null ? resolve(setOptions.maxField, 'tab.solwright.setRange maxField') : null
+    if (!minField && !maxField) {
+      throw new Error('tab.solwright.setRange needs at least one of { minField, maxField }.')
+    }
+
+    const fillField = async (field: LocatorLike | null, value: string | number | undefined) => {
+      if (!field || value == null) return
+      await field.click().catch(() => undefined)
+      await field.fill(String(value)).catch(() => undefined)
+    }
+    await fillField(minField, setOptions.min)
+    await fillField(maxField, setOptions.max)
+
+    // Commit: an explicit Apply button if provided, else Enter+blur on the last
+    // filled field (many sites apply on Enter; blur commits the rest).
+    if (setOptions.apply != null) {
+      await resolve(setOptions.apply, 'tab.solwright.setRange apply').click().catch(() => undefined)
+    } else {
+      const last = maxField ?? minField
+      await last?.press('Enter').catch(() => undefined)
+      await last?.press('Tab').catch(() => undefined)
+    }
+    await sleep(400)
+
+    const committedMin = minField ? await readCommitted(minField) : undefined
+    const committedMax = maxField ? await readCommitted(maxField) : undefined
+    const url = options.wc.getURL()
+    const urlOk = setOptions.verifyUrlParam ? url.includes(setOptions.verifyUrlParam) : undefined
+
+    const minOk = setOptions.min == null || matchesText(committedMin ?? '', String(setOptions.min), false)
+    const maxOk = setOptions.max == null || matchesText(committedMax ?? '', String(setOptions.max), false)
+    const ok = minOk && maxOk && urlOk !== false
+
+    await record('setRange', `${setOptions.min ?? ''}-${setOptions.max ?? ''}`, ok, {})
+    return {
+      ok,
+      committedMin,
+      committedMax,
+      url,
+      ...(urlOk !== undefined ? { urlParamPresent: urlOk } : {}),
+      ...(ok ? {} : { error: 'Range fields did not commit the requested values. Confirm you targeted the custom min/max inputs (not a preset bucket) and that an Apply step is needed.' }),
+      observation: await options.getObservation(),
+    }
+  }
+
+  return { setCombobox, setDate, setRange }
+}
