@@ -208,22 +208,52 @@ test('setCombobox scopes suggestions to the field aria-controls listbox, not a s
 
 // --- #5: setDate refuses to guess between multiple visible calendars ---
 
-test('setDate refuses a dual-calendar picker without monthName instead of clicking the wrong grid', async () => {
-  const field = makeInput('')
-  ;(field as { state: { readonly: string | null } }).state.readonly = 'true' // force picker escalation
+test('setDate refuses a dual-calendar picker instead of clicking the wrong grid — even with monthName', async () => {
+  // monthName must NOT license guessing between two calendars: the day/next
+  // lookups are page-global, so a match could land in the wrong calendar.
+  for (const extra of [{ dayName: '15' }, { dayName: '15', monthName: 'March' }]) {
+    const field = makeInput('')
+    ;(field as { state: { readonly: string | null } }).state.readonly = 'true' // force picker escalation
+    const roots = {
+      locator: () => field,
+      getByRole: (role: string) => {
+        if (role === 'grid') return { count: async () => 2, first: () => field }
+        return { first: () => ({ isVisible: async () => false, isEnabled: async () => false, click: async () => {} }), isVisible: async () => false }
+      },
+      getByText: () => field,
+    }
+    const { facade } = facadeWith(roots)
+
+    const result = await (facade.setDate as (t: unknown, v: string, o?: unknown) => Promise<Record<string, unknown>>)(
+      field, '2026-03-15', extra,
+    )
+    assert.equal(result.ok, false, `monthName=${'monthName' in extra} should still refuse`)
+    assert.match(String(result.error), /2 calendars|will not guess/)
+  }
+})
+
+test('setCombobox refuses to click when options cannot be attributed to the field (multiple open portals)', async () => {
+  const field = makeInput('SFO')
+  // The field exposes no aria-controls, and two listboxes are visibly open, so
+  // the global option search cannot attribute a suggestion to THIS field.
+  const siblingOption = makeOption('Las Vegas (LAS)', () => { field.state.value = 'WRONG SIBLING' })
+  const visibleListbox = { isVisible: async () => true }
   const roots = {
     locator: () => field,
     getByRole: (role: string) => {
-      if (role === 'grid') return { count: async () => 2, first: () => field }
-      return { first: () => ({ isVisible: async () => false, isEnabled: async () => false, click: async () => {} }), isVisible: async () => false }
+      if (role === 'listbox') return { all: async () => [visibleListbox, visibleListbox] }
+      if (role === 'option') return { all: async () => [siblingOption], first: () => siblingOption }
+      return field
     },
     getByText: () => field,
   }
   const { facade } = facadeWith(roots)
 
-  const result = await (facade.setDate as (t: unknown, v: string, o?: unknown) => Promise<Record<string, unknown>>)(
-    field, '2026-03-15', { dayName: '15' },
+  const result = await (facade.setCombobox as (t: unknown, text: string, o?: unknown) => Promise<Record<string, unknown>>)(
+    field, 'Las Vegas', { choose: 'Las Vegas (LAS)', timeoutMs: 1_000 },
   )
   assert.equal(result.ok, false)
-  assert.match(String(result.error), /2 calendars|will not guess/)
+  // The sibling option's click sets "WRONG SIBLING"; refusing means it never fires.
+  assert.notEqual(field.state.value, 'WRONG SIBLING', 'no sibling option should have been clicked')
+  assert.match(String(result.error), /cannot be attributed|Multiple suggestion panels/)
 })

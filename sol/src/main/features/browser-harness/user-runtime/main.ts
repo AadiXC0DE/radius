@@ -567,6 +567,13 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     if (error instanceof Error && (error.message || '').trim()) throw error
     throw new Error(normalizeBrowserRunErrorMessage(error))
   } finally {
+    // A cell's authority ends the moment its result is delivered, on EVERY
+    // path — normal completion, grace-window late completion, or error. Without
+    // this, fire-and-forget work the cell launched (un-awaited checkpoints,
+    // releases) stays "current" until the next cell starts and can mutate the
+    // release state the model is about to reason over. No-op when the catch
+    // path already aborted.
+    cellAbort.abort(new Error('browser_run cell ended; post-completion work is fenced.'))
     timers.cleanup()
   }
 

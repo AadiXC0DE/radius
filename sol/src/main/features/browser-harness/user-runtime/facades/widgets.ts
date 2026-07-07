@@ -91,11 +91,24 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
   // informed-error payload and for choosing a match. When `scopeId` is set (the
   // combobox's aria-controls/aria-owns listbox), options are scoped to that
   // listbox so a sibling autocomplete's open portal cannot be matched instead.
-  const readVisibleOptions = async (limit = 12, scopeId?: string): Promise<Array<{ index: number; text: string; locator: LocatorLike }>> => {
+  const visibleCount = async (candidates: LocatorLike[]): Promise<number> => {
+    let count = 0
+    for (const candidate of candidates) {
+      if (await candidate.isVisible().catch(() => false)) count += 1
+    }
+    return count
+  }
+
+  const readVisibleOptions = async (
+    limit = 12,
+    scopeId?: string,
+  ): Promise<{ options: Array<{ index: number; text: string; locator: LocatorLike }>; unattributable: boolean }> => {
     let candidates: LocatorLike[] = []
+    let scoped = false
     if (scopeId) {
       const escaped = scopeId.replace(/["\\]/g, '\\$&')
       candidates = await roots.locator(`#${escaped} [role="option"], #${escaped} li, [aria-labelledby~="${escaped}"] [role="option"]`).all().catch(() => [])
+      scoped = candidates.length > 0
     }
     if (candidates.length === 0) {
       candidates = await roots.getByRole('option').all().catch(() => [])
@@ -103,6 +116,11 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
     if (candidates.length === 0) {
       candidates = await roots.locator(OPTION_SELECTOR).all().catch(() => [])
     }
+    // A global (unscoped) search cannot attribute options to THIS field when
+    // more than one suggestion panel is open — clicking would gamble on a
+    // sibling widget. The caller must refuse instead of acting.
+    const unattributable = !scoped
+      && (await visibleCount(await roots.getByRole('listbox').all().catch(() => []))) > 1
     const out: Array<{ index: number; text: string; locator: LocatorLike }> = []
     for (let index = 0; index < candidates.length && out.length < limit; index += 1) {
       const locator = candidates[index]
@@ -110,7 +128,7 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
       const text = normalize(await locator.evaluate((node) => (node as HTMLElement).innerText || node.textContent || '').catch(() => ''))
       if (text) out.push({ index, text, locator })
     }
-    return out
+    return { options: out, unattributable }
   }
 
   const record = async (action: string, target: string, ok: boolean, extra: Record<string, unknown> = {}) => {
@@ -150,7 +168,7 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
       return id ? id.split(/\s+/)[0] : undefined
     }
 
-    const attempt = async (): Promise<{ ok: boolean; committed: string; chosen?: string; options: string[] }> => {
+    const attempt = async (): Promise<{ ok: boolean; committed: string; chosen?: string; options: string[]; unattributable?: boolean }> => {
       await locator.click().catch(() => undefined)
       await locator.clear().catch(() => undefined)
       await locator.type(query)
@@ -160,7 +178,13 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
       const deadline = Date.now() + timeoutMs
       let visible: Array<{ text: string; locator: LocatorLike }> = []
       for (;;) {
-        visible = await readVisibleOptions(12, scopeId)
+        const read = await readVisibleOptions(12, scopeId)
+        visible = read.options
+        if (read.unattributable) {
+          // Multiple suggestion panels are open and nothing ties these options
+          // to THIS field — clicking would gamble on a sibling widget.
+          return { ok: false, committed: await readCommitted(locator), options: visible.map((option) => option.text), unattributable: true }
+        }
         const hit = visible.find((option) => matchesText(option.text, choose, setOptions.exact))
         if (hit) {
           await hit.locator.click().catch(() => undefined)
@@ -191,9 +215,11 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
     }
     return {
       ok: false,
-      error: result.options.length > 0
-        ? 'Typed text did not commit to a suggestion. An autocomplete is not set until an option is selected; pick from availableOptions (exact text) via { choose }.'
-        : 'No suggestion options appeared for the typed text. The value is not committed. Try a different query, or set the field via a URL query parameter if the site supports it.',
+      error: result.unattributable
+        ? 'Multiple suggestion panels are open and this field exposes no aria-controls/aria-owns listbox, so the visible options cannot be attributed to it. Nothing was clicked. Close the other panel (press Escape or click elsewhere), or interact with the correct suggestion list directly.'
+        : result.options.length > 0
+          ? 'Typed text did not commit to a suggestion. An autocomplete is not set until an option is selected; pick from availableOptions (exact text) via { choose }.'
+          : 'No suggestion options appeared for the typed text. The value is not committed. Try a different query, or set the field via a URL query parameter if the site supports it.',
       committed: result.committed,
       availableOptions: result.options,
       observation: await options.getObservation(),
@@ -235,15 +261,16 @@ export function createWidgetsFacade(options: WidgetsFacadeOptions): Record<strin
     const monthName = setOptions.monthName
 
     // Dual-calendar layouts (check-in/check-out, start/end) render two visible
-    // grids. Clicking the .first() matching day cell would silently target the
-    // wrong picker, so refuse and ask for disambiguation instead of guessing —
-    // unless a monthName was given to steer navigation within one grid.
+    // grids. The month check, day lookup, and next-button lookup below are all
+    // page-global, so ANY action here could land in the wrong calendar —
+    // monthName steers navigation within one calendar but cannot attribute a
+    // grid to this field. Refuse unconditionally and ask for manual driving.
     const visibleGridCount = Number(await roots.getByRole('grid').count().catch(() => 0)) || 0
-    if (visibleGridCount > 1 && !monthName) {
+    if (visibleGridCount > 1) {
       await record('setDate', wanted, false, { mode: 'picker', ambiguous: true })
       return {
         ok: false,
-        error: `The date picker shows ${visibleGridCount} calendars (e.g. start/end or check-in/check-out). setDate will not guess which one to click. Target the specific field's own input, pass { monthName } to steer month navigation, or drive the calendar manually.`,
+        error: `The date picker shows ${visibleGridCount} calendars (e.g. start/end or check-in/check-out). setDate will not guess which one to click. Drive this calendar manually: scope locators under the grid whose header matches your target month, click the day cell there, then re-read the input's committed value.`,
         committed: await readCommitted(locator),
         observation: await options.getObservation(),
       }
