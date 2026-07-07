@@ -55,7 +55,10 @@ static NSString* SolNuxSingleLineInputString(NSString* value) {
 
 static const CGFloat SolNuxAuthTextInsetX = 14.0;
 static const CGFloat SolNuxAuthTextFieldRightInsetX = 14.0;
-static const CGFloat SolNuxAuthCursorNudgeX = 2.0;
+// One left inset shared by the static cell draw and the live field editor.
+// These are two independent text renderers; any time they use different
+// insets the text visibly hops when the field gains or loses focus.
+static const CGFloat SolNuxAuthTextContentLeftInset = 0.0;
 static const CGFloat SolNuxAuthPastedTextNudgeX = 6.0;
 static const NSUInteger SolNuxAuthPastedTextLengthThreshold = 16;
 static const CGFloat SolNuxAuthRevealButtonSize = 28.0;
@@ -81,18 +84,16 @@ static NSRect SolNuxAuthTextContentRect(NSRect rect, CGFloat leftInset) {
 
 static CGFloat SolNuxAuthCellLeftInsetForValue(NSString* value) {
   (void)value;
-  return 0.0;
+  return SolNuxAuthTextContentLeftInset;
 }
 
 static CGFloat SolNuxAuthFieldEditorLeftInset(NSString* value, BOOL bulkInserted) {
   (void)value;
   (void)bulkInserted;
-  // Keep the live field editor on the same x as the resting/blurred text. The
-  // statically drawn text rests at +SolNuxAuthCursorNudgeX (the cell's intrinsic
-  // left margin), which is why the empty caret was already nudged by the same
-  // amount. Applying it for every value keeps filled text from snapping ~2px
-  // left when the field gains focus.
-  return SolNuxAuthCursorNudgeX;
+  // Measured on macOS 15: the borderless cell draws at the cell frame origin
+  // with no intrinsic margin, so the editor must use the exact same inset or
+  // filled text hops right by the difference when the field gains focus.
+  return SolNuxAuthTextContentLeftInset;
 }
 
 static void SolNuxConfigureSingleLineFieldEditor(NSText* editor, CGFloat leftInset) {
