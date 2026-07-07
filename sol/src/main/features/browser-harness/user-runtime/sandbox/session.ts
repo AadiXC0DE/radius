@@ -17,7 +17,16 @@ export type BrowserRunSession = {
   // later cell, so the guard cannot be scoped to a single invocation.
   // decisivePassed tracks whether a green decisive checkpoint currently stands,
   // so the first release can be gated on verification coverage, not just redness.
-  releaseGuard: { decisiveFailed: boolean; releaseDeferred: boolean; decisivePassed: boolean }
+  releaseGuard: {
+    decisiveFailed: boolean
+    releaseDeferred: boolean
+    decisivePassed: boolean
+    // True once one release has passed through the gate this turn. The gate is
+    // a verification nudge, not a per-tab toll: after the primary release has
+    // been negotiated, cleanup releases of remaining tabs flow freely instead
+    // of each demanding a fresh decisive checkpoint.
+    gateSatisfied: boolean
+  }
   // Turn that last touched the guard. Sessions outlive turns (they are keyed by
   // workspace), so without a per-turn reset a consumed deferral from one turn
   // would leave the gate disarmed for every later turn in the same workspace.
@@ -76,7 +85,7 @@ export function getBrowserRunSession(context: SolAgentHostBrowserHarnessContext 
     vmContext: createContext(sandbox),
     lastUsedAt: now,
     cellCount: 0,
-    releaseGuard: { decisiveFailed: false, releaseDeferred: false, decisivePassed: false },
+    releaseGuard: { decisiveFailed: false, releaseDeferred: false, decisivePassed: false, gateSatisfied: false },
     guardTurnId: null,
     taskConstraints: [],
     cellEpoch: 0,

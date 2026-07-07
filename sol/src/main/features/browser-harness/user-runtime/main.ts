@@ -89,7 +89,7 @@ export type BrowserRunRuntimeOptions = {
  * down and stop on red. The agent can still force the release by calling it
  * again (the veto is one-shot), keeping a genuinely stuck tab releasable.
  */
-type ReleaseGuardState = { decisiveFailed: boolean; releaseDeferred: boolean; decisivePassed: boolean }
+type ReleaseGuardState = { decisiveFailed: boolean; releaseDeferred: boolean; decisivePassed: boolean; gateSatisfied: boolean }
 
 // Timeout semantics for a cell: deadline (extendable for checkpoint work, hard
 // capped) → natural settle grace → abort cooperative waiters → abort grace →
@@ -421,6 +421,11 @@ function createBrowserRuntimeApi(
         cellGuard.noteStale(`Blocked browser.tabs.release from timed-out cell #${cellGuard.epoch}.`)
         return staleCellRefusal('browser.tabs.release')
       }
+      // One verification cycle per turn: once the primary release has been
+      // negotiated, cleanup releases of remaining tabs are not re-gated.
+      if (releaseGuard.gateSatisfied) {
+        return realRelease(input)
+      }
       if (!releaseGuard.releaseDeferred) {
         releaseGuard.releaseDeferred = true
         const unmet = options.constraintStore?.snapshot()?.unmet ?? []
@@ -446,10 +451,12 @@ function createBrowserRuntimeApi(
       }
       const released = await realRelease(input)
       // The tab is gone; stand the guard down so a future run in this session
-      // does not inherit stale state.
+      // does not inherit stale state. gateSatisfied stays up for the rest of
+      // the turn so cleanup releases flow freely.
       releaseGuard.decisiveFailed = false
       releaseGuard.releaseDeferred = false
       releaseGuard.decisivePassed = false
+      releaseGuard.gateSatisfied = true
       return released
     }
   }
@@ -529,6 +536,7 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     releaseGuard.decisiveFailed = false
     releaseGuard.releaseDeferred = false
     releaseGuard.decisivePassed = false
+    releaseGuard.gateSatisfied = false
     session.taskConstraints = []
   }
   // Fence for this cell's continuations: a newer cell's start marks this one

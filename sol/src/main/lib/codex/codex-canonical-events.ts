@@ -665,7 +665,9 @@ export class CodexCanonicalEventNormalizer {
       ? result.exitCode
       : typeof item.exit_code === 'number'
         ? item.exit_code
-        : 0
+        : typeof (item as { exitCode?: unknown }).exitCode === 'number'
+          ? (item as { exitCode: number }).exitCode
+          : 0
     const status = isFailed || exitCode !== 0 ? 'failed' : 'completed'
     return [toolEvent({
       kind: 'tool.completed',
@@ -677,8 +679,17 @@ export class CodexCanonicalEventNormalizer {
       result: {
         success: {
           command: item.command,
-          stdout: stringField(result?.stdout) || stringField(item.aggregated_output),
-          stderr: stringField(result?.stderr),
+          // The app-server sends output as top-level item fields (stdout /
+          // aggregated_output / formatted_output, casing varies by protocol
+          // revision); only reading result.stdout rendered real output as
+          // "No output" in the chat UI.
+          stdout: stringField(result?.stdout)
+            || stringField((item as { stdout?: unknown }).stdout)
+            || stringField(item.aggregated_output)
+            || stringField((item as { aggregatedOutput?: unknown }).aggregatedOutput)
+            || stringField((item as { formatted_output?: unknown }).formatted_output)
+            || stringField((item as { formattedOutput?: unknown }).formattedOutput),
+          stderr: stringField(result?.stderr) || stringField((item as { stderr?: unknown }).stderr),
           exitCode,
         },
       },
