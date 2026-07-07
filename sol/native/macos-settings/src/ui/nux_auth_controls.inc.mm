@@ -616,7 +616,9 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   (void)notification;
   self.editing = YES;
   self.previousInputLength = [self activeInputField].stringValue.length;
-  self.bulkInsertedInput = SolNuxAuthLooksLikePastedInput([self activeInputField].stringValue ?: @"");
+  // Do not re-derive bulkInsertedInput from length here: long values the user
+  // TYPED would start nudging right on every refocus. Real pastes are detected
+  // by the bulk length jump in controlTextDidChange.
   [self configureCurrentFieldEditor];
   [self updateLabelAnimated:YES];
   [self setNeedsDisplay:YES];
