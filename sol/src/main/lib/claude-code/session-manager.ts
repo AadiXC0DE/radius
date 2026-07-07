@@ -160,6 +160,37 @@ export interface ClaudeCodeSessionManagerHooks {
 const IDLE_SESSION_REAP_MS = 10 * 60 * 1000
 const ABORT_WATCHDOG_MS = 10 * 1000
 
+/**
+ * Free-text frame fields that can carry command output or session content
+ * (hook stdout/stderr, informational banners, task summaries/prompts). The
+ * SOL_CLAUDE_CODE_DEBUG frame dump strips them so lifecycle diagnosis never
+ * routes command output into shared logs.
+ */
+const DEBUG_FRAME_REDACTED_FIELDS = [
+  'stdout',
+  'stderr',
+  'output',
+  'content',
+  'text',
+  'summary',
+  'description',
+  'prompt',
+  'message',
+] as const
+
+function redactDebugFrame(message: SDKMessage): Record<string, unknown> {
+  const frame: Record<string, unknown> = { ...(message as Record<string, unknown>) }
+  for (const field of DEBUG_FRAME_REDACTED_FIELDS) {
+    const value = frame[field]
+    if (typeof value === 'string' && value) {
+      frame[field] = `[redacted ${value.length} chars]`
+    } else if (value && typeof value === 'object') {
+      frame[field] = '[redacted]'
+    }
+  }
+  return frame
+}
+
 function emitCanonicalEvents(
   sink: RuntimeAgentTurnSink,
   events: RuntimeAgentCanonicalEventInput[],
@@ -815,6 +846,12 @@ export class ClaudeCodeSessionManager {
     if (turn.finished) return
     turn.finished = true
     if (session.currentTurn === turn) session.currentTurn = null
+    // A held turn ending before its tasks settled (displacement, teardown)
+    // must close its trailing wait row while the sink still accepts events;
+    // no-op when task settlement or a user stop already completed it.
+    if (turn.holding) {
+      emitCanonicalEvents(turn.sink, session.normalizer.endBackgroundHold(), turn.modelId)
+    }
     try {
       turn.sink.end(payload)
     } finally {
@@ -832,6 +869,18 @@ export class ClaudeCodeSessionManager {
             `[claude-code:pump] ${new Date().toISOString()} ${record.type ?? '?'}`
             + `${record.subtype ? `/${record.subtype}` : ''}${record.parent_tool_use_id ? ' (subagent)' : ''}`,
           )
+          // System frames carry the interesting lifecycle fields (task_type,
+          // hook_name, status patches); dump those for diagnosis. Free-text
+          // content (hook stdout/stderr, informational text, task summaries)
+          // is redacted — the dump exists to trace lifecycle ordering, and
+          // command output must not leak into shared logs.
+          if (record.type === 'system' || record.type === 'tool_progress') {
+            try {
+              console.warn(`[claude-code:pump:frame] ${JSON.stringify(redactDebugFrame(message)).slice(0, 2000)}`)
+            } catch {
+              // Non-serializable frames only lose the debug dump.
+            }
+          }
         }
         await this.handleMessage(session, message)
       }
@@ -908,6 +957,11 @@ export class ClaudeCodeSessionManager {
       // user stops it, or a new human turn displaces it.
       if (!isError && !turn.aborted && session.pendingTurns.length === 0 && running > 0) {
         turn.holding = true
+        // The trailing wait row is the visible reason the send button keeps
+        // playing: without it the transcript ends in finished-looking text
+        // while the turn silently waits on its tasks. Idempotent — an active
+        // row is repainted with a fresh label, a settled one is re-armed.
+        emitCanonicalEvents(turn.sink, session.normalizer.beginBackgroundHold(), turn.modelId)
         return
       }
       this.finishTurn(session, turn, {
