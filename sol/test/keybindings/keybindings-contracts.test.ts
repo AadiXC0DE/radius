@@ -31,6 +31,7 @@ test('keybinding catalog keeps stable command ids and categories', () => {
     'page.zoom-reset',
     'address-bar.focus',
     'chat.toggle-side-panel',
+    'chat.focus-composer',
     'chat.attach-project',
     'chat.copy-branch',
   ] satisfies BrowserShortcutId[]) {
@@ -67,6 +68,47 @@ test('address bar focus shortcut fans out to the active address bar event', asyn
 
   assert.match(tabsContextSource, /useBrowserShortcut\('address-bar\.focus'/)
   assert.match(tabsContextSource, /new CustomEvent\('browser-shell:focus-active-address-bar'\)/)
+})
+
+test('focus composer shortcut reaches the chat page from any focus state', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const repoRoot = resolve(import.meta.dirname, '../..')
+  const tabsContextSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/tabs/context/tabs-context.tsx'),
+    'utf8',
+  )
+  const chatPageSource = readFileSync(
+    resolve(repoRoot, 'src/renderer/internal-pages/chat/main.tsx'),
+    'utf8',
+  )
+  const capabilities = JSON.parse(readFileSync(
+    resolve(repoRoot, 'src/shared/sol-core-surfaces/capabilities.json'),
+    'utf8',
+  )) as { channelGroups: Record<string, string[]> }
+
+  // Host: Cmd+E is a real catalog shortcut whose handler focuses the guest
+  // contentview and posts the allowlisted focus message to the chat page.
+  assert.match(tabsContextSource, /useBrowserShortcut\('chat\.focus-composer'/)
+  assert.match(tabsContextSource, /focusContentViewGuest\(runtime\.getContentViewElement\(\)\)/)
+  const focusComposerHandler = tabsContextSource.match(
+    /useBrowserShortcut\('chat\.focus-composer', \(\) => \{([\s\S]*?)\n\s{2}\}\)/,
+  )
+  assert.ok(focusComposerHandler, 'chat.focus-composer handler should be registered')
+  assert.match(focusComposerHandler[1] ?? '', /'newtab:focus-input'/)
+
+  // The chat surface must allowlist the focus message or the host fan-out
+  // is silently dropped by the capabilities gate.
+  assert.ok(
+    capabilities.channelGroups.chatHost.includes('newtab:focus-input'),
+    'newtab:focus-input must stay in the chatHost channel group',
+  )
+
+  // Page: handles the focus message and derives the composer hint from the
+  // catalog so the displayed shortcut can never drift from the binding.
+  assert.match(chatPageSource, /'newtab:focus-input': \(\) => \{/)
+  assert.match(chatPageSource, /formatShortcutById\('chat\.focus-composer'\)/)
+  assert.doesNotMatch(chatPageSource, /'⌘E to focus'/)
 })
 
 test('new tab shortcut is neutral while command-n is group-only', async () => {
@@ -180,6 +222,7 @@ test('platform defaults and remapping flags are exposed from the catalog', () =>
   assert.equal(getDefaultShortcutAccelerator('tabs.new', 'darwin'), 'CommandOrControl+T')
   assert.equal(getDefaultShortcutAccelerator('tabs.new-in-active-group', 'darwin'), 'CommandOrControl+N')
   assert.equal(getDefaultShortcutAccelerator('chat.toggle-side-panel', 'darwin'), 'CommandOrControl+Shift+E')
+  assert.equal(getDefaultShortcutAccelerator('chat.focus-composer', 'darwin'), 'CommandOrControl+E')
   assert.equal(getDefaultShortcutAccelerator('chat.attach-project', 'darwin'), 'CommandOrControl+O')
   assert.equal(getShortcut('app.new-window' as BrowserShortcutId), undefined)
   assert.equal(normalizeAcceleratorForElectron(

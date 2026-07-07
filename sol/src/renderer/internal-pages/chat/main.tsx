@@ -80,6 +80,7 @@ import {
 } from '@renderer/lib/internal-pages/theme'
 import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoundary'
 import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortcuts-provider'
+import { formatShortcutById } from '@shared/shortcuts/contracts'
 import { useDocumentPasteWithin } from '@renderer/shared/hooks/use-document-paste-within'
 import {
   ChatComposerCore,
@@ -190,6 +191,10 @@ const QUEUED_DRAIN_WATCHDOG_MS = 30_000
 const EMPTY_CHAT_MESSAGES: readonly ChatMessage[] = []
 const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
+const COMPOSER_FOCUS_HINT_DISPLAY = formatShortcutById('chat.focus-composer')
+const COMPOSER_FOCUS_HINT = COMPOSER_FOCUS_HINT_DISPLAY
+  ? `${COMPOSER_FOCUS_HINT_DISPLAY} to focus`
+  : undefined
 const BRANCH_TRIGGER_LABEL_FALLBACK = 'Choose a branch'
 const INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS = 8
 const INTERNAL_CHAT_BACKGROUND_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem'
@@ -664,7 +669,19 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const closeMenuRef = useLatestValue(closeMenu)
   const focusChatInputRef = useLatestValue(focusChatInput)
 
+  const focusComposerFromShortcut = React.useCallback(() => {
+    closeMenuRef.current()
+    focusChatInputRef.current()
+  }, [closeMenuRef, focusChatInputRef])
+  const focusComposerFromShortcutRef = useLatestValue(focusComposerFromShortcut)
+
   React.useEffect(() => {
+    // Fallback for the in-page case when the `chat.focus-composer`
+    // globalShortcut registration is unavailable (another app owns Cmd+E):
+    // with page focus the raw keydown still reaches this document. The
+    // primary delivery is the host's `newtab:focus-input` message, which
+    // works even when key focus is in the address bar or native omnibar —
+    // states this page's own key listeners can never observe.
     const handleFocusShortcut = (event: KeyboardEvent) => {
       if (
         event.key.toLowerCase() !== 'e' ||
@@ -679,15 +696,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
       event.preventDefault()
       event.stopPropagation()
-      closeMenuRef.current()
-      focusChatInputRef.current()
+      focusComposerFromShortcut()
     }
 
     document.addEventListener('keydown', handleFocusShortcut, true)
     return () => {
       document.removeEventListener('keydown', handleFocusShortcut, true)
     }
-  }, [closeMenuRef, focusChatInputRef])
+  }, [focusComposerFromShortcut])
 
   const requestTerminalFocus = React.useCallback(() => {
     const focus = () => terminalDockRef.current?.focusTerminal()
@@ -750,6 +766,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     },
     'newtab:toggle-terminal': (payload) => {
       toggleTerminalRef.current({ focusIfOpen: payload.focusIfOpen === true })
+    },
+    'newtab:focus-input': () => {
+      focusComposerFromShortcutRef.current()
     },
     'terminal:new-tab': () => {
       terminalDockRef.current?.newTerminal()
@@ -2579,7 +2598,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     preSendNotice: staleResumeGate.notice,
     editor: editorFeature,
     shortcuts: undefined,
-    focusHint: '⌘E to focus',
+    focusHint: COMPOSER_FOCUS_HINT,
     showBranchDropdown: true,
     branchCopyToastContextKey: snapshot?.conversation?.browserTabId ?? resolvedChatId ?? 'new-chat',
     branchFallbackName: composerBranchName,
