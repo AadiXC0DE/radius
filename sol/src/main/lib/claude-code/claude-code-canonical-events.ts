@@ -63,6 +63,32 @@ interface ClaudeTaskMessage {
   }
 }
 
+/**
+ * Non-task system frames the normalizer surfaces: hook lifecycle
+ * (`hook_started` / `hook_response`), loop banners (`informational`),
+ * notifications, permission auto-denies, and compaction status.
+ */
+interface ClaudeSystemInfoMessage {
+  type?: 'system'
+  subtype?: string
+  hook_id?: string
+  hook_name?: string
+  hook_event?: string
+  output?: string
+  stdout?: string
+  stderr?: string
+  outcome?: 'success' | 'error' | 'cancelled' | string
+  content?: string
+  level?: 'info' | 'notice' | 'suggestion' | 'warning' | string
+  prevent_continuation?: boolean
+  text?: string
+  priority?: 'low' | 'medium' | 'high' | 'immediate' | string
+  status?: string
+  compact_result?: 'success' | 'failed' | string
+  compact_error?: string
+  tool_name?: string
+}
+
 /** Per-elapsed-time heartbeat for a running tool (`type: 'tool_progress'`). */
 interface ClaudeToolProgressMessage {
   type?: 'tool_progress'
@@ -86,6 +112,12 @@ interface ClaudeTaskInfo {
    * interim work — the tool-call-boundary semantics Codex streams get for free.
    */
   textStreamedSinceStart?: boolean
+  /**
+   * Latest composed activity line from `task_progress` ("… · Read foo.ts ·
+   * 3 tools · 12s"). Carried on the wait row's args so the expanded task list
+   * shows live progress per task, not just the launch description.
+   */
+  lastActivity?: string
 }
 
 /** Aggregated activity for one running subagent (keyed by parent tool_use id). */
@@ -147,6 +179,8 @@ const CLAUDE_CODE_TOOL_NAME_TO_KIND: Record<string, ToolKind> = {
   Skill: 'read',
   ListMcpResources: 'ls',
   ReadMcpResource: 'read',
+  // Synthetic row identities Sol mints (no matching Claude tool_use).
+  Hook: 'terminal',
 }
 
 const CLAUDE_CODE_TOOL_LABELS: Record<string, string> = {
@@ -184,6 +218,7 @@ const CLAUDE_CODE_TOOL_LABELS: Record<string, string> = {
   Skill: 'Reading skill',
   ListMcpResources: 'Listing resources',
   ReadMcpResource: 'Reading resource',
+  Hook: 'Running hook',
 }
 
 const TOOL_KIND_LABELS: Record<ToolKind, string> = {
@@ -447,6 +482,16 @@ export class ClaudeCodeCanonicalEventNormalizer {
   private readonly backgroundToolUseIds = new Set<string>()
   /** Live activity counters per running subagent (parent Agent tool_use id). */
   private readonly subagentActivityByParentId = new Map<string, ClaudeSubagentActivity>()
+  /** Hook rows keyed by `hook_id` (hook_started → hook_response). */
+  private readonly hookInfoById = new Map<string, { name: string; event: string }>()
+  /**
+   * The trailing "Waiting on background tasks" row appended when the SDK turn
+   * ends while tasks still run (the manager holds the Sol turn open). It is the
+   * visible reason the send button keeps playing; task settlement completes it
+   * in place of the settled marker while it is active.
+   */
+  private backgroundWaitRow: { toolId: string } | null = null
+  private backgroundWaitSeq = 0
   private reasoningOpen = false
   /** Streaming (`stream_event`) state: the id of the message currently streaming. */
   private streamMessageId: string | undefined
@@ -473,6 +518,10 @@ export class ClaudeCodeCanonicalEventNormalizer {
    */
   setRunId(runId: string): void {
     this.runId = runId
+    // A new turn is attaching; any wait row belonged to the previous turn and
+    // was completed on its way out (finishTurn / task settlement). Drop stale
+    // state defensively so a leftover id can never repaint across turns.
+    this.backgroundWaitRow = null
   }
 
   normalize(message: SDKMessage): RuntimeAgentCanonicalEventInput[] {
@@ -1028,10 +1077,112 @@ export class ClaudeCodeCanonicalEventNormalizer {
         return this.normalizeTaskNotification(evt, raw)
       case 'task_updated':
         return this.normalizeTaskUpdated(evt, raw)
+      case 'hook_started':
+      case 'hook_progress':
+      case 'hook_response':
+        return this.normalizeHookMessage(evt as ClaudeSystemInfoMessage, raw)
+      case 'informational':
+        return this.normalizeInformational(evt as ClaudeSystemInfoMessage, raw)
+      case 'notification':
+        return this.normalizeNotification(evt as ClaudeSystemInfoMessage, raw)
+      case 'status':
+        return this.normalizeStatus(evt as ClaudeSystemInfoMessage, raw)
+      case 'permission_denied':
+        return this.normalizePermissionDenied(evt as ClaudeSystemInfoMessage, raw)
       default:
-        // init/status/etc. are UI noise; session handling stays in the manager.
+        // init/thinking_tokens/etc. are UI noise; session handling stays in the manager.
         return []
     }
+  }
+
+  /**
+   * Hooks render as tool rows so the transcript shows why the loop paused or
+   * resumed (Stop hooks resuming the model, PostToolUse hooks blocking): the
+   * `hook_started` frame opens a running row, `hook_response` completes it with
+   * the outcome. `hook_progress` keeps the row live without repainting.
+   */
+  private normalizeHookMessage(evt: ClaudeSystemInfoMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    const hookId = typeof evt.hook_id === 'string' && evt.hook_id.trim() ? evt.hook_id : undefined
+    if (!hookId) return []
+    const toolId = `claude-hook-${hookId}`
+    const name = evt.hook_name?.trim() || evt.hook_event?.trim() || 'hook'
+    const eventName = evt.hook_event?.trim() ?? ''
+
+    if (evt.subtype === 'hook_started') {
+      this.hookInfoById.set(hookId, { name, event: eventName })
+      return [this.buildToolUpdate({
+        toolName: 'Hook',
+        toolId,
+        label: eventName ? `Running ${eventName} hook: ${name}` : `Running hook: ${name}`,
+        args: { hook_name: name, ...(eventName ? { hook_event: eventName } : {}) },
+        raw,
+      })]
+    }
+    if (evt.subtype === 'hook_progress') return []
+
+    // hook_response — complete the row (creating it if hook_started was missed).
+    const info = this.hookInfoById.get(hookId)
+    this.hookInfoById.delete(hookId)
+    const displayName = info?.name ?? name
+    const displayEvent = info?.event || eventName
+    const outcome = evt.outcome === 'error' ? 'failed' as const
+      : evt.outcome === 'cancelled' ? 'cancelled' as const
+        : 'completed' as const
+    const output = (evt.output ?? evt.stdout ?? '').trim()
+    const errorText = (evt.stderr ?? evt.output ?? '').trim()
+    const label = outcome === 'failed'
+      ? `Hook failed: ${displayName}`
+      : outcome === 'cancelled'
+        ? `Hook cancelled: ${displayName}`
+        : displayEvent ? `Ran ${displayEvent} hook: ${displayName}` : `Ran hook: ${displayName}`
+    return [this.buildToolUpdate({
+      toolName: 'Hook',
+      toolId,
+      kind: 'tool.completed',
+      status: outcome,
+      label,
+      result: outcome === 'failed'
+        ? { error: { message: errorText || label } }
+        : { success: { text: output || label } },
+      raw,
+    })]
+  }
+
+  /**
+   * Loop banners (hook feedback, Stop-hook block reasons, slash-command
+   * output). `info` is transcript-only noise per the SDK contract; the rest
+   * render as notices so a hook-forced continuation or block is explained.
+   */
+  private normalizeInformational(evt: ClaudeSystemInfoMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    const content = evt.content?.trim()
+    if (!content || evt.level === 'info') return []
+    return [this.systemNotice(content, raw, evt.level === 'warning' ? 'warning' : 'info')]
+  }
+
+  private normalizeNotification(evt: ClaudeSystemInfoMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    const text = evt.text?.trim()
+    if (!text) return []
+    const urgent = evt.priority === 'high' || evt.priority === 'immediate'
+    return [this.systemNotice(text, raw, urgent ? 'warning' : 'info')]
+  }
+
+  /** Only compaction is worth a status line; `requesting` fires every API call. */
+  private normalizeStatus(evt: ClaudeSystemInfoMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    if (evt.status === 'compacting') {
+      return [this.systemNotice('Compacting conversation…', raw, 'info', 'status')]
+    }
+    if (evt.compact_result === 'failed') {
+      const detail = evt.compact_error?.trim()
+      return [this.systemNotice(detail ? `Compaction failed: ${detail}` : 'Compaction failed.', raw, 'warning')]
+    }
+    return []
+  }
+
+  /** A tool call auto-denied without a prompt (deny rule, dontAsk) — say so. */
+  private normalizePermissionDenied(evt: ClaudeSystemInfoMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    const toolName = evt.tool_name?.trim()
+    if (!toolName) return []
+    return [this.systemNotice(`Permission rules denied a ${toolName} call.`, raw, 'warning')]
   }
 
   /**
@@ -1094,17 +1245,32 @@ export class ClaudeCodeCanonicalEventNormalizer {
     const info = this.ensureTaskInfo(evt, { updateDescription: false })
     if (!info || info.skipTranscript || !this.taskRowIsLive(info)) return []
     const durationMs = evt.usage?.duration_ms
-    return [this.buildToolUpdate({
+    const activityLabel = composeActivityLabel(evt.summary?.trim() || info.description, {
+      lastToolName: evt.last_tool_name,
+      toolUses: evt.usage?.tool_uses,
+      elapsedSeconds: typeof durationMs === 'number' ? Math.max(1, Math.round(durationMs / 1000)) : undefined,
+    })
+    info.lastActivity = activityLabel
+    const events = [this.buildToolUpdate({
       toolName: info.toolName,
       toolId: info.toolId,
-      label: composeActivityLabel(evt.summary?.trim() || info.description, {
-        lastToolName: evt.last_tool_name,
-        toolUses: evt.usage?.tool_uses,
-        elapsedSeconds: typeof durationMs === 'number' ? Math.max(1, Math.round(durationMs / 1000)) : undefined,
-      }),
+      label: activityLabel,
       background: true,
       raw,
     })]
+    // While the turn holds on this task, mirror the live activity onto the
+    // trailing wait row so the bottom of the transcript shows progress too.
+    if (this.backgroundWaitRow) {
+      events.push(this.buildToolUpdate({
+        toolName: 'Agent',
+        toolId: this.backgroundWaitRow.toolId,
+        label: `Waiting on: ${activityLabel}`,
+        args: this.backgroundWaitArgs(),
+        background: true,
+        raw,
+      }))
+    }
+    return events
   }
 
   private normalizeTaskNotification(evt: ClaudeTaskMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
@@ -1148,9 +1314,113 @@ export class ClaudeCodeCanonicalEventNormalizer {
     // it keeps the announcement phrasing even when the anchored row above
     // flipped to its past-tense identity ("Ran subagent: …").
     const markerLabel = status === 'completed' ? `Finished in background: ${info.description}` : label
+    if (this.backgroundWaitRow) {
+      // The trailing wait row is already at the current stream position, so it
+      // plays the marker's role: complete it with this settlement, and re-arm
+      // a fresh wait row when other visible tasks are still holding the turn.
+      const row = this.backgroundWaitRow
+      this.backgroundWaitRow = null
+      events.push(this.buildToolUpdate({
+        toolName: 'Agent',
+        toolId: row.toolId,
+        kind: 'tool.completed',
+        status,
+        label: markerLabel,
+        // The settled task keeps the completed row routed to (and expandable
+        // in) the background-wait presentation.
+        args: { backgroundWait: { tasks: [{ id: info.toolId, description: info.description }] } },
+        result: status === 'failed' ? { error: details } : { success: details },
+        background: true,
+        raw,
+      }))
+      if ([...this.taskInfoByTaskId.values()].some((task) => !task.skipTranscript)) {
+        events.push(...this.beginBackgroundHold())
+      }
+      return events
+    }
     const marker = this.buildSettledMarker(info, status, markerLabel, details, raw)
     if (marker) events.push(marker)
     return events
+  }
+
+  /**
+   * The SDK turn ended while background tasks still run and the session
+   * manager is holding the Sol turn open. Append the trailing wait row — the
+   * visible reason the send button keeps playing — anchored after the final
+   * text (background rows keep creation order). Safe to call while a row is
+   * active: it re-emits the same row with a fresh label.
+   */
+  beginBackgroundHold(): RuntimeAgentCanonicalEventInput[] {
+    const visible = [...this.taskInfoByTaskId.values()].filter((info) => !info.skipTranscript)
+    const label = visible.length === 1
+      ? `Waiting on background task: ${visible[0].description}`
+      : visible.length > 1
+        ? `Waiting on ${visible.length} background tasks`
+        : 'Waiting on background work'
+    if (!this.backgroundWaitRow) {
+      this.backgroundWaitRow = { toolId: `claude-bgwait-${++this.backgroundWaitSeq}` }
+    }
+    // 'Agent' keeps the row a standalone live line in the renderer: other
+    // tool names are absorbed into collapsed interleaved batches (and Bash
+    // rows without a command are hidden entirely), which would bury the one
+    // row whose job is to trail the transcript. The backgroundWait args route
+    // it to the expandable wait presentation instead of the subagent line.
+    return [this.buildToolUpdate({
+      toolName: 'Agent',
+      toolId: this.backgroundWaitRow.toolId,
+      label,
+      args: this.backgroundWaitArgs(),
+      background: true,
+      raw: this.backgroundHoldRaw('background-hold'),
+    })]
+  }
+
+  /**
+   * Per-task detail carried on the wait row so the renderer can expand it
+   * into a task list (description + live activity). Refreshed on every wait
+   * row re-emit; task_progress keeps `lastActivity` current.
+   */
+  private backgroundWaitArgs(): Record<string, unknown> {
+    const tasks = [...this.taskInfoByTaskId.values()]
+      .filter((info) => !info.skipTranscript)
+      .map((info) => ({
+        id: info.toolId,
+        description: info.description,
+        ...(info.lastActivity ? { activity: info.lastActivity } : {}),
+      }))
+    return { backgroundWait: { tasks } }
+  }
+
+  /**
+   * The held turn is ending before its tasks settled (displaced by a new
+   * human turn, or the session died): close the wait row so it never lingers
+   * as a running spinner inside a finished transcript. No-op when task
+   * settlement already completed it.
+   */
+  endBackgroundHold(): RuntimeAgentCanonicalEventInput[] {
+    const row = this.backgroundWaitRow
+    if (!row) return []
+    this.backgroundWaitRow = null
+    const label = 'Continuing in background'
+    return [this.buildToolUpdate({
+      toolName: 'Agent',
+      toolId: row.toolId,
+      kind: 'tool.completed',
+      status: 'completed',
+      label,
+      args: this.backgroundWaitArgs(),
+      result: { success: { text: label } },
+      background: true,
+      raw: this.backgroundHoldRaw('background-hold-released'),
+    })]
+  }
+
+  private backgroundHoldRaw(reason: string): ClaudeRaw {
+    return {
+      __adapter: CLAUDE_CODE_EVENT_SOURCE,
+      inspector_run_id: this.runId,
+      reason,
+    }
   }
 
   /**
@@ -1169,8 +1439,12 @@ export class ClaudeCodeCanonicalEventNormalizer {
     raw: unknown,
   ): RuntimeAgentCanonicalEventInput | null {
     if (!info.textStreamedSinceStart) return null
+    // 'Agent' identity for the same reason as the wait row: the marker must
+    // render as a standalone line — a Bash-named row with no command arg is
+    // hidden by the renderer, and any other name is absorbed into a closed
+    // interleaved group where the announcement is invisible.
     return this.buildToolUpdate({
-      toolName: info.toolName,
+      toolName: 'Agent',
       toolId: `${info.toolId}-settled`,
       kind: 'tool.completed',
       status,
@@ -1196,12 +1470,14 @@ export class ClaudeCodeCanonicalEventNormalizer {
    */
   cancelRunningBackgroundTasks(): RuntimeAgentCanonicalEventInput[] {
     const events: RuntimeAgentCanonicalEventInput[] = []
+    const stoppedTasks: Array<{ id: string; description: string }> = []
     for (const [taskId, info] of this.taskInfoByTaskId) {
       this.cancelledTaskIds.add(taskId)
       this.toolInfoByCallId.delete(info.toolId)
       this.subagentActivityByParentId.delete(info.toolId)
       this.backgroundToolUseIds.delete(info.toolId)
       if (info.skipTranscript) continue
+      stoppedTasks.push({ id: info.toolId, description: info.description })
       const label = `Stopped background task: ${info.description}`
       const raw = {
         __adapter: CLAUDE_CODE_EVENT_SOURCE,
@@ -1223,6 +1499,22 @@ export class ClaudeCodeCanonicalEventNormalizer {
       if (marker) events.push(marker)
     }
     this.taskInfoByTaskId.clear()
+    if (this.backgroundWaitRow) {
+      const row = this.backgroundWaitRow
+      this.backgroundWaitRow = null
+      const label = 'Stopped background tasks'
+      events.push(this.buildToolUpdate({
+        toolName: 'Agent',
+        toolId: row.toolId,
+        kind: 'tool.completed',
+        status: 'cancelled',
+        label,
+        args: { backgroundWait: { tasks: stoppedTasks } },
+        result: { success: { text: label } },
+        background: true,
+        raw: this.backgroundHoldRaw('user-stop'),
+      }))
+    }
     return events
   }
 

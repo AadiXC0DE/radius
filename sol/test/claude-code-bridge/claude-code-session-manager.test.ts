@@ -615,3 +615,105 @@ test('subagent permission prompts surface with attribution and fail closed on ti
   await turn
   await manager.closeAll()
 })
+
+test('the hold appends a trailing wait row and settlement completes it before the follow-up', async () => {
+  const { manager, clients } = managerWithFakes({
+    startAgentTurn: () => {
+      throw new Error('the held turn should receive the follow-up; no agent-initiated turn expected')
+    },
+  })
+
+  const human = recordingSink()
+  const turn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-wait' }), human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  pushBackgroundLaunch(clients[0], 'convwait')
+  await waitUntil(() => human.events.some((event) =>
+    event.kind === 'tool.started' && String(event.payload.label).includes('Running in background')))
+
+  // SDK turn ends with the task still running: the hold begins and the wait
+  // row is the trailing explanation for the still-playing send button.
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await waitUntil(() => human.events.some((event) =>
+    String(event.payload.toolId ?? '').startsWith('claude-bgwait-')))
+  const waitRow = human.events.find((event) =>
+    String(event.payload.toolId ?? '').startsWith('claude-bgwait-'))
+  assert.equal(waitRow?.kind, 'tool.started')
+  assert.equal(waitRow?.payload.label, 'Waiting on background task: sleep then report')
+  assert.equal((waitRow?.payload.tool as { background?: boolean }).background, true)
+  assert.equal(human.ends.length, 0)
+
+  // Settlement completes the wait row (no dangling spinner), then the
+  // follow-up streams and the turn ends.
+  clients[0].push({ type: 'system', subtype: 'task_notification', task_id: 'task-convwait', tool_use_id: 'bash-convwait', status: 'completed', summary: 'done', output_file: '/tmp/t.log' })
+  clients[0].push({
+    type: 'assistant',
+    message: { id: 'msg-follow-wait', content: [{ type: 'text', text: 'The background command finished.' }] },
+    parent_tool_use_id: null,
+  })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false, origin: { kind: 'task-notification' } })
+  await turn
+
+  assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])
+  const waitCompleted = human.events.find((event) =>
+    event.kind === 'tool.completed' && String(event.payload.toolId ?? '').startsWith('claude-bgwait-'))
+  assert.ok(waitCompleted, 'the wait row completes when the task settles')
+  assert.equal(waitCompleted?.payload.label, 'Finished in background: sleep then report')
+  await manager.closeAll()
+})
+
+test('displacement closes the held turn wait row as continuing in background', async () => {
+  const { manager, clients } = managerWithFakes({
+    startAgentTurn: () => null,
+  })
+
+  const human = recordingSink()
+  const turn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-wait2' }), human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  pushBackgroundLaunch(clients[0], 'convwait2')
+  await waitUntil(() => human.events.some((event) =>
+    event.kind === 'tool.started' && String(event.payload.label).includes('Running in background')))
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await waitUntil(() => human.events.some((event) =>
+    String(event.payload.toolId ?? '').startsWith('claude-bgwait-')))
+
+  // A new human message steals the slot; the held turn must close its wait
+  // row before ending so no running spinner is left in a finished transcript.
+  const second = recordingSink()
+  const secondTurn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-wait2', text: 'two' }), second.sink))
+  await turn
+  const closed = human.events.find((event) =>
+    event.kind === 'tool.completed' && String(event.payload.toolId ?? '').startsWith('claude-bgwait-'))
+  assert.ok(closed, 'displaced held turn completes its wait row')
+  assert.equal(closed?.payload.label, 'Continuing in background')
+  assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])
+
+  await waitUntil(() => clients[0].sent.length === 2)
+  clients[0].push({ type: 'system', subtype: 'task_notification', task_id: 'task-convwait2', tool_use_id: 'bash-convwait2', status: 'completed', summary: 'done' })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  await manager.closeAll()
+})
+
+test('user stop while holding cancels the wait row with the task rows', async () => {
+  const { manager, clients } = managerWithFakes({ startAgentTurn: () => null })
+  const human = recordingSink()
+  const request = startRequest({ conversationId: 'conv-wait3' })
+  const turn = manager.startTurn(turnOpts(request, human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  pushBackgroundLaunch(clients[0], 'convwait3')
+  await waitUntil(() => human.events.some((event) =>
+    event.kind === 'tool.started' && String(event.payload.label).includes('Running in background')))
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await waitUntil(() => human.events.some((event) =>
+    String(event.payload.toolId ?? '').startsWith('claude-bgwait-')))
+
+  manager.interruptTurn(request.requestId)
+  await turn
+  const waitCancelled = human.events.find((event) =>
+    event.kind === 'tool.completed' &&
+    String(event.payload.toolId ?? '').startsWith('claude-bgwait-'))
+  assert.ok(waitCancelled)
+  assert.equal(waitCancelled?.status, 'cancelled')
+  assert.equal(waitCancelled?.payload.label, 'Stopped background tasks')
+  await manager.closeAll()
+})
