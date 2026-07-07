@@ -6,6 +6,14 @@ import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/ag
 import { getBrowserPageSession } from '../page-session/index.ts'
 import { withTimeout } from '../operations/browser-harness-utils.ts'
 import { ExtendableCellDeadline, settleWithin } from './cell-deadline.ts'
+import { createCellGuard, guardTabLifecycleMethods, type CellGuard } from './cell-guard.ts'
+import { createConstraintStore } from './constraint-store.ts'
+import {
+  applyCheckpointToReleaseGuard,
+  installReleaseGate,
+  resetReleaseGuard,
+  type ReleaseGuardState,
+} from './release-gate.ts'
 import { normalizeBrowserRunErrorMessage } from './run-error-message.ts'
 
 import type {
@@ -83,44 +91,12 @@ export type BrowserRunRuntimeOptions = {
   actionTraceMode?: BrowserRunActionTraceMode
 }
 
-/**
- * Per-browser_run gate that lets a failed *decisive* checkpoint veto an
- * end-of-turn `browser.tabs.release()` once, so the agent cannot tear the page
- * down and stop on red. The agent can still force the release by calling it
- * again (the veto is one-shot), keeping a genuinely stuck tab releasable.
- */
-type ReleaseGuardState = { decisiveFailed: boolean; releaseDeferred: boolean; decisivePassed: boolean; gateSatisfied: boolean }
-
 // Timeout semantics for a cell: deadline (extendable for checkpoint work, hard
 // capped) → natural settle grace → abort cooperative waiters → abort grace →
 // epoch fence for whatever still refuses to die.
 const CELL_DEADLINE_MAX_EXTENSION_MS = 20_000
 const CELL_TIMEOUT_NATURAL_GRACE_MS = 1_500
 const CELL_TIMEOUT_ABORT_GRACE_MS = 1_000
-
-/**
- * Fences a cell's continuations after its tool call has returned. A timed-out
- * cell keeps executing (promises are not cancelable) inside the persistent
- * session; without this fence its late `release`/`claim`/checkpoint calls
- * silently mutate the state the next cell is working with.
- */
-type CellGuard = {
-  epoch: number
-  isCurrent: () => boolean
-  signal: AbortSignal
-  noteStale: (message: string) => void
-  // Grants extra runway on the cell deadline for runtime-owned work the model
-  // should not have to budget for (decisive checkpoint evaluation).
-  extendDeadline: (ms: number) => void
-}
-
-function staleCellRefusal(operation: string): Record<string, unknown> {
-  return {
-    ok: false,
-    ignoredStaleCell: true,
-    reason: `${operation} came from a browser_run cell that already timed out; it was ignored. Re-issue it from the current cell if it is still intended.`,
-  }
-}
 
 type BrowserRuntimeApiOptions = BrowserRunRuntimeOptions & {
   recordAction?: BrowserRunActionTraceRecorder
@@ -398,67 +374,17 @@ function createBrowserRuntimeApi(
   const releaseGuard = options.releaseGuard
   const cellGuard = options.cellGuard
   const tabs = (browser as { tabs?: Record<string, unknown> & { release?: (input?: unknown) => Promise<unknown> } }).tabs
-  // Zombie fence: claim/open from a cell that already timed out must not
-  // retarget or spawn tabs under the feet of the current cell.
   if (cellGuard && tabs) {
-    for (const mutating of ['claim', 'open'] as const) {
-      const real = tabs[mutating]
-      if (typeof real !== 'function') continue
-      const bound = (real as (input?: unknown) => Promise<unknown>).bind(tabs)
-      tabs[mutating] = async (input?: unknown) => {
-        if (!cellGuard.isCurrent()) {
-          cellGuard.noteStale(`Blocked browser.tabs.${mutating} from timed-out cell #${cellGuard.epoch}.`)
-          return staleCellRefusal(`browser.tabs.${mutating}`)
-        }
-        return bound(input)
-      }
-    }
+    guardTabLifecycleMethods(tabs, cellGuard)
   }
-  if (releaseGuard && tabs && typeof tabs.release === 'function') {
-    const realRelease = tabs.release.bind(tabs)
-    tabs.release = async (input?: unknown) => {
-      if (cellGuard && !cellGuard.isCurrent()) {
-        cellGuard.noteStale(`Blocked browser.tabs.release from timed-out cell #${cellGuard.epoch}.`)
-        return staleCellRefusal('browser.tabs.release')
-      }
-      // One verification cycle per turn: once the primary release has been
-      // negotiated, cleanup releases of remaining tabs are not re-gated.
-      if (releaseGuard.gateSatisfied) {
-        return realRelease(input)
-      }
-      if (!releaseGuard.releaseDeferred) {
-        releaseGuard.releaseDeferred = true
-        const unmet = options.constraintStore?.snapshot()?.unmet ?? []
-        const unmetNote = unmet.length > 0
-          ? ` Your declared constraint checklist still has UNMET entries: ${unmet.map((item) => JSON.stringify(item)).join(', ')}.`
-          : ''
-        // Escape hatch: the gate must not train the model to bluff past it — an
-        // honestly-reported partial with a stated blocker is a legitimate exit.
-        const escapeHatch = ' If a requirement is genuinely blocked or does not exist on this site, do not force a weaker claim past this check — state the blocker explicitly in a checkpoint note and in your final answer, then call release again; a verified partial with a stated blocker beats an overclaimed success.'
-        const reason = (releaseGuard.decisiveFailed
-          ? 'A decisive checkpoint failed in this run, so the page was NOT released. Resolve the failing assertions and re-verify before releasing. Call release again to force it.'
-          : !releaseGuard.decisivePassed
-            ? 'The page was NOT released: no decisive checkpoint has been recorded. Re-read the task statement word by word and record a decisive tab.checkpoint whose assertions cover every constraint and qualifier in it — exact item names, filters, superlatives, and the specific facts or values requested (assert scraped values with toContainText or state them in the claim). Then call release again.'
-            : 'Final check — the page was NOT released yet. Re-read the task statement word by word: does a passing assertion cover every constraint and qualifier — exact item names, filters, superlatives, and each requested fact or value, including values you scraped rather than saw on-page? If anything is uncovered, record a decisive checkpoint for it now, then call release again. If everything is covered, call release again to proceed.'
-        ) + unmetNote + escapeHatch
-        options.onReleaseDeferred?.(reason)
-        return {
-          ok: false,
-          released: false,
-          releaseDeferred: true,
-          reason,
-        }
-      }
-      const released = await realRelease(input)
-      // The tab is gone; stand the guard down so a future run in this session
-      // does not inherit stale state. gateSatisfied stays up for the rest of
-      // the turn so cleanup releases flow freely.
-      releaseGuard.decisiveFailed = false
-      releaseGuard.releaseDeferred = false
-      releaseGuard.decisivePassed = false
-      releaseGuard.gateSatisfied = true
-      return released
-    }
+  if (releaseGuard && tabs) {
+    installReleaseGate({
+      tabs,
+      releaseGuard,
+      cellGuard,
+      constraintStore: options.constraintStore,
+      onReleaseDeferred: options.onReleaseDeferred,
+    })
   }
 
   return {
@@ -533,63 +459,15 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
   const currentTurnId = options.context?.controlLease?.turnId ?? null
   if (currentTurnId && session.guardTurnId !== currentTurnId) {
     session.guardTurnId = currentTurnId
-    releaseGuard.decisiveFailed = false
-    releaseGuard.releaseDeferred = false
-    releaseGuard.decisivePassed = false
-    releaseGuard.gateSatisfied = false
+    resetReleaseGuard(releaseGuard)
     session.taskConstraints = []
   }
   // Fence for this cell's continuations: a newer cell's start marks this one
   // stale, and the abort signal stops its assertion polling promptly.
-  session.cellEpoch += 1
   const cellAbort = new AbortController()
   const cellDeadline = new ExtendableCellDeadline(options.timeoutMs, CELL_DEADLINE_MAX_EXTENSION_MS)
-  const cellGuard: CellGuard = {
-    epoch: session.cellEpoch,
-    isCurrent: () => session.cellEpoch === cellGuard.epoch,
-    signal: cellAbort.signal,
-    noteStale: (message) => {
-      session.staleCellNotices.push(message)
-    },
-    extendDeadline: (ms) => {
-      cellDeadline.extend(ms)
-    },
-  }
-  const constraintStore = {
-    declare: (items: string[]) => {
-      if (!cellGuard.isCurrent()) {
-        cellGuard.noteStale(`Blocked tab.constraints declaration from timed-out cell #${cellGuard.epoch}.`)
-        return { total: session.taskConstraints.length, unmet: session.taskConstraints.filter((entry) => !entry.met).map((entry) => entry.text) }
-      }
-      for (const text of items) {
-        if (!session.taskConstraints.some((entry) => entry.text.toLowerCase() === text.toLowerCase())) {
-          session.taskConstraints.push({ text, met: false })
-        }
-      }
-      return {
-        total: session.taskConstraints.length,
-        unmet: session.taskConstraints.filter((entry) => !entry.met).map((entry) => entry.text),
-      }
-    },
-    cover: (items: string[]) => {
-      if (!cellGuard.isCurrent()) {
-        cellGuard.noteStale(`Blocked constraint coverage from timed-out cell #${cellGuard.epoch}.`)
-        return
-      }
-      for (const covered of items) {
-        const needle = covered.toLowerCase()
-        for (const entry of session.taskConstraints) {
-          const text = entry.text.toLowerCase()
-          if (text === needle || text.includes(needle) || needle.includes(text)) entry.met = true
-        }
-      }
-    },
-    snapshot: () => {
-      if (session.taskConstraints.length === 0) return null
-      const unmet = session.taskConstraints.filter((entry) => !entry.met).map((entry) => entry.text)
-      return { total: session.taskConstraints.length, met: session.taskConstraints.length - unmet.length, unmet }
-    },
-  }
+  const cellGuard = createCellGuard(session, cellDeadline, cellAbort.signal)
+  const constraintStore = createConstraintStore(session, cellGuard)
   const recordCheckpoint: BrowserRunVerificationRecorder = (entry) => {
     if (!cellGuard.isCurrent()) {
       // A checkpoint that lands after its cell timed out must not satisfy (or
@@ -598,14 +476,7 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
       return
     }
     verificationLedger.push(entry)
-    if (!entry.decisive) return
-    if (entry.ok) {
-      releaseGuard.decisiveFailed = false
-      releaseGuard.decisivePassed = true
-    } else {
-      releaseGuard.decisiveFailed = true
-      releaseGuard.decisivePassed = false
-    }
+    applyCheckpointToReleaseGuard(releaseGuard, entry)
   }
   const api = createBrowserRuntimeApi({
     ...options,

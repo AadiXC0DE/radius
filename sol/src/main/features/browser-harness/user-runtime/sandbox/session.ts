@@ -6,6 +6,7 @@ import { BROWSER_RUN_SESSION_TTL_MS } from '../constants.ts'
 import { getBrowserHarnessWorkspaceKey } from '../../workspace/workspace.ts'
 
 import { createBrowserRunWebPrimitives } from './web-primitives.ts'
+import type { ReleaseGuardState } from '../release-gate.ts'
 
 export type BrowserRunSession = {
   sandbox: Record<string, unknown>
@@ -15,18 +16,7 @@ export type BrowserRunSession = {
   // Verification gate shared across the browser_run cells of one session: a red
   // decisive checkpoint in one cell must still veto a release issued from a
   // later cell, so the guard cannot be scoped to a single invocation.
-  // decisivePassed tracks whether a green decisive checkpoint currently stands,
-  // so the first release can be gated on verification coverage, not just redness.
-  releaseGuard: {
-    decisiveFailed: boolean
-    releaseDeferred: boolean
-    decisivePassed: boolean
-    // True once one release has passed through the gate this turn. The gate is
-    // a verification nudge, not a per-tab toll: after the primary release has
-    // been negotiated, cleanup releases of remaining tabs flow freely instead
-    // of each demanding a fresh decisive checkpoint.
-    gateSatisfied: boolean
-  }
+  releaseGuard: ReleaseGuardState
   // Turn that last touched the guard. Sessions outlive turns (they are keyed by
   // workspace), so without a per-turn reset a consumed deferral from one turn
   // would leave the gate disarmed for every later turn in the same workspace.
