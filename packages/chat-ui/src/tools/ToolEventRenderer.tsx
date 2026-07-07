@@ -12,6 +12,7 @@ import * as React from 'react'
 
 import type { ToolItem } from '@inspector/chat-core'
 
+import { BackgroundWaitTool, extractBackgroundWaitPayload } from './BackgroundWait'
 import { BashLsTool } from './BashLs'
 import { CodexLsTool } from './CodexLs'
 import { CompactionTool } from './Compaction'
@@ -116,6 +117,13 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
   }
 
   if (isSubagentTool(item.toolName)) {
+    // The trailing background-wait row rides the Agent identity (so it renders
+    // standalone) but is a calm status line, not a live subagent: plain text
+    // instead of shimmer, expandable into the tasks it is waiting on.
+    const backgroundWait = extractBackgroundWaitPayload(payload)
+    if (backgroundWait) {
+      return <BackgroundWaitTool item={item} payload={payload} tasks={backgroundWait.tasks} />
+    }
     return <SubagentTool item={item} payload={payload} />
   }
 
