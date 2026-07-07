@@ -42,6 +42,7 @@ typedef struct {
   NSRect hintFrame;
   NSRect emailFrame;
   NSRect passwordFrame;
+  NSRect passwordHintFrame;
   NSRect confirmFrame;
   NSRect submitFrame;
   NSRect dividerLeftFrame;
@@ -83,11 +84,15 @@ static BOOL SolNuxAuthIsVerificationStep(NSString* authStep) {
   return [authStep isEqualToString:@"verify-email"];
 }
 
+static NSString* SolNuxAuthPasswordHintText(void) {
+  return @"Use at least 10 characters. Common or easily guessed passwords are rejected.";
+}
+
 static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL signupMode) {
   SolNuxAuthLayoutMetrics metrics = {};
 
   CGFloat formX = floor((NSWidth(paneBounds) - SolNuxAuthFormWidth) / 2.0);
-  CGFloat y = floor((NSHeight(paneBounds) - (signupMode ? 364.0 : 296.0)) / 2.0);
+  CGFloat y = floor((NSHeight(paneBounds) - (signupMode ? 398.0 : 296.0)) / 2.0);
 
   metrics.titleFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 34.0);
   y += 54.0;
@@ -97,6 +102,13 @@ static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL s
 
   metrics.passwordFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 56.0);
   y += 68.0;
+
+  if (signupMode) {
+    metrics.passwordHintFrame = NSMakeRect(formX + 2.0, y - 8.0, SolNuxAuthFormWidth - 4.0, 30.0);
+    y += 34.0;
+  } else {
+    metrics.passwordHintFrame = NSMakeRect(formX + 2.0, y - 8.0, SolNuxAuthFormWidth - 4.0, 0.0);
+  }
 
   metrics.confirmFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, signupMode ? 56.0 : 0.0);
   if (signupMode) y += 68.0;
@@ -1619,6 +1631,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 @property(nonatomic, strong) NSTextField* authEmailField;
 @property(nonatomic, strong) NSSecureTextField* authPasswordField;
 @property(nonatomic, strong) NSSecureTextField* authConfirmField;
+@property(nonatomic, strong) NSTextField* authPasswordHintLabel;
 @property(nonatomic, strong) NSView* authVerificationCodeHost;
 @property(nonatomic, strong) NSTextField* authVerificationCodeField;
 @property(nonatomic, strong) NSTextField* authVerificationHintLabel;
@@ -1661,6 +1674,7 @@ static CAEmitterCell* SolNuxConfettiEmitterCell(NSColor* color, NSSize size, NSS
 - (NSButton*)activeForwardActionButton;
 - (BOOL)handlePrimaryReturnKeyEquivalent:(NSEvent*)event;
 - (BOOL)handleAuthTabKeyEquivalent:(NSEvent*)event;
+- (void)connectAuthFieldKeyViewLoop;
 - (BOOL)handleEmbeddedImportTabKeyEquivalent:(NSEvent*)event;
 - (BOOL)handleBottomNavigationArrowKeyEquivalent:(NSEvent*)event;
 - (void)appendEmbeddedImportKeyboardNavigationViewsFromView:(NSView*)view toArray:(NSMutableArray<NSView*>*)keyViews;
@@ -1893,6 +1907,9 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     self.panel.titlebarAppearsTransparent = YES;
     self.panel.movableByWindowBackground = YES;
     self.panel.becomesKeyOnlyIfNeeded = NO;
+    // Keep the manually wired auth-field key-view loop; automatic recalculation
+    // would overwrite nextKeyView with a geometry-derived loop.
+    self.panel.autorecalculatesKeyViewLoop = NO;
     self.panel.releasedWhenClosed = NO;
     self.panel.hidesOnDeactivate = NO;
     self.panel.delegate = self;
@@ -2618,9 +2635,34 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 }
 
 - (void)appendAuthKeyboardNavigationField:(NSTextField*)field toArray:(NSMutableArray<NSTextField*>*)fields {
+  if ([field.superview isKindOfClass:SolNuxAuthFieldHost.class]) {
+    field = ((SolNuxAuthFieldHost*)field.superview).activeInputField ?: field;
+  }
   if (!field || !field.enabled || !field.editable) return;
   if (!SolNuxViewTreeIsVisibleForPrimaryReturn(field, self.panel)) return;
   [fields addObject:field];
+}
+
+// Fallback path for Tab: even when handleAuthTabKeyEquivalent declines an
+// event, the AppKit key-view loop should land on the next auth field instead of
+// re-selecting the current one (which eats whatever the user just typed).
+- (void)connectAuthFieldKeyViewLoop {
+  NSMutableArray<NSTextField*>* loop = [NSMutableArray array];
+  void (^appendWithTwin)(NSTextField*) = ^(NSTextField* canonical) {
+    if (!canonical) return;
+    [loop addObject:canonical];
+    if ([canonical.superview isKindOfClass:SolNuxAuthFieldHost.class]) {
+      NSTextField* twin = ((SolNuxAuthFieldHost*)canonical.superview).revealedInputField;
+      if (twin) [loop addObject:twin];
+    }
+  };
+  appendWithTwin(self.authEmailField);
+  appendWithTwin(self.authPasswordField);
+  appendWithTwin(self.authConfirmField);
+  if (loop.count < 2) return;
+  for (NSUInteger index = 0; index < loop.count; index += 1) {
+    loop[index].nextKeyView = loop[(index + 1) % loop.count];
+  }
 }
 
 - (NSArray<NSTextField*>*)authKeyboardNavigationFields {
@@ -2636,7 +2678,14 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
 - (BOOL)authField:(NSTextField*)field matchesFirstResponder:(id)firstResponder {
   if (!field) return NO;
-  return firstResponder == field || firstResponder == field.currentEditor;
+  if (firstResponder == field || firstResponder == field.currentEditor) return YES;
+  // The shared field editor's delegate is the control being edited; match on it
+  // as well so a stale/missing currentEditor can never make Tab fall back to
+  // "focus the first field and select all" while the user is mid-form.
+  if ([firstResponder isKindOfClass:NSTextView.class]) {
+    return (id)((NSTextView*)firstResponder).delegate == (id)field;
+  }
+  return NO;
 }
 
 - (BOOL)handleAuthTabKeyEquivalent:(NSEvent*)event {
@@ -3095,13 +3144,17 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
   if (signupMode) {
     self.authConfirmHost.hidden = NO;
+    self.authPasswordHintLabel.hidden = NO;
     if (shouldAnimate) {
       self.authConfirmHost.alphaValue = 0.0;
+      self.authPasswordHintLabel.alphaValue = 0.0;
     }
   } else {
     self.authConfirmHost.hidden = NO;
+    self.authPasswordHintLabel.hidden = NO;
     if (shouldAnimate) {
       self.authConfirmHost.alphaValue = visibleConfirmAlpha;
+      self.authPasswordHintLabel.alphaValue = 1.0;
     }
   }
 
@@ -3110,6 +3163,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
       self.authTitleLabel.animator.frame = layout.titleFrame;
       self.authEmailHost.animator.frame = layout.emailFrame;
       self.authPasswordHost.animator.frame = layout.passwordFrame;
+      self.authPasswordHintLabel.animator.frame = layout.passwordHintFrame;
       self.authConfirmHost.animator.frame = layout.confirmFrame;
       self.authSubmitButton.animator.frame = layout.submitFrame;
       self.authDividerLeftLine.animator.frame = layout.dividerLeftFrame;
@@ -3121,10 +3175,12 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
       self.authModeButton.animator.frame = layout.switchButtonFrame;
       self.authErrorLabel.animator.frame = layout.errorFrame;
       self.authConfirmHost.animator.alphaValue = signupMode ? visibleConfirmAlpha : 0.0;
+      self.authPasswordHintLabel.animator.alphaValue = signupMode ? 1.0 : 0.0;
     } else {
       self.authTitleLabel.frame = layout.titleFrame;
       self.authEmailHost.frame = layout.emailFrame;
       self.authPasswordHost.frame = layout.passwordFrame;
+      self.authPasswordHintLabel.frame = layout.passwordHintFrame;
       self.authConfirmHost.frame = layout.confirmFrame;
       self.authSubmitButton.frame = layout.submitFrame;
       self.authDividerLeftLine.frame = layout.dividerLeftFrame;
@@ -3136,12 +3192,14 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
       self.authModeButton.frame = layout.switchButtonFrame;
       self.authErrorLabel.frame = layout.errorFrame;
       self.authConfirmHost.alphaValue = signupMode ? visibleConfirmAlpha : 0.0;
+      self.authPasswordHintLabel.alphaValue = signupMode ? 1.0 : 0.0;
     }
   };
 
   if (!shouldAnimate) {
     applyFrames(NO);
     self.authConfirmHost.hidden = !signupMode;
+    self.authPasswordHintLabel.hidden = !signupMode;
     return;
   }
 
@@ -3155,6 +3213,9 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
       self.authConfirmHost.hidden = !signupMode;
       self.authConfirmHost.alphaValue = signupMode ? visibleConfirmAlpha : 0.0;
       self.authConfirmHost.frame = layout.confirmFrame;
+      self.authPasswordHintLabel.hidden = !signupMode;
+      self.authPasswordHintLabel.alphaValue = signupMode ? 1.0 : 0.0;
+      self.authPasswordHintLabel.frame = layout.passwordHintFrame;
     }];
 }
 
@@ -3196,9 +3257,10 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   self.authSignupMode = nextSignupMode;
   [self updateAuthModeCopyForSignupMode:nextSignupMode busy:busy];
   if (previousSignupMode != nextSignupMode) {
-    self.authConfirmField.stringValue = @"";
     if ([self.authConfirmHost isKindOfClass:SolNuxAuthFieldHost.class]) {
-      [(SolNuxAuthFieldHost*)self.authConfirmHost updateLabelAnimated:NO];
+      [(SolNuxAuthFieldHost*)self.authConfirmHost setInputStringValue:@""];
+    } else {
+      self.authConfirmField.stringValue = @"";
     }
   }
   [self updateAuthFormWithEmail:email error:error busy:busy];
@@ -3272,6 +3334,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   self.authEmailField = nil;
   self.authPasswordField = nil;
   self.authConfirmField = nil;
+  self.authPasswordHintLabel = nil;
   self.authVerificationCodeHost = nil;
   self.authVerificationCodeField = nil;
   self.authVerificationHintLabel = nil;
@@ -3335,12 +3398,45 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     self.authPasswordField = (NSSecureTextField*)[self authTextFieldWithFrame:layout.passwordFrame placeholder:@"Password" secure:YES parent:formPane];
     self.authPasswordHost = self.authPasswordField.superview;
 
+    self.authPasswordHintLabel = [NSTextField wrappingLabelWithString:SolNuxAuthPasswordHintText()];
+    self.authPasswordHintLabel.frame = layout.passwordHintFrame;
+    self.authPasswordHintLabel.font = [NSFont systemFontOfSize:12.0 weight:NSFontWeightRegular];
+    self.authPasswordHintLabel.textColor = [[NSColor blackColor] colorWithAlphaComponent:0.5];
+    self.authPasswordHintLabel.editable = NO;
+    self.authPasswordHintLabel.selectable = NO;
+    self.authPasswordHintLabel.maximumNumberOfLines = 2;
+    self.authPasswordHintLabel.hidden = !self.authSignupMode;
+    self.authPasswordHintLabel.alphaValue = self.authSignupMode ? 1.0 : 0.0;
+    [formPane addSubview:self.authPasswordHintLabel];
+
     self.authConfirmField = (NSSecureTextField*)[self authTextFieldWithFrame:layout.confirmFrame placeholder:@"Confirm Password" secure:YES parent:formPane];
     self.authConfirmHost = self.authConfirmField.superview;
     self.authConfirmHost.hidden = !self.authSignupMode;
     self.authConfirmHost.alphaValue = self.authSignupMode ? 1.0 : 0.0;
     self.authConfirmHost.wantsLayer = YES;
     self.authConfirmHost.layer.masksToBounds = YES;
+
+    // Both secure fields share one reveal state, matching the sign-in gate where
+    // toggling either eye shows or hides both password inputs together.
+    __weak __typeof__(self) weakSelf = self;
+    void (^applySharedReveal)(BOOL) = ^(BOOL reveals) {
+      __typeof__(self) strongSelf = weakSelf;
+      if (!strongSelf) return;
+      if ([strongSelf.authPasswordHost isKindOfClass:SolNuxAuthFieldHost.class]) {
+        [(SolNuxAuthFieldHost*)strongSelf.authPasswordHost applyRevealsSecureText:reveals];
+      }
+      if ([strongSelf.authConfirmHost isKindOfClass:SolNuxAuthFieldHost.class]) {
+        [(SolNuxAuthFieldHost*)strongSelf.authConfirmHost applyRevealsSecureText:reveals];
+      }
+    };
+    if ([self.authPasswordHost isKindOfClass:SolNuxAuthFieldHost.class]) {
+      ((SolNuxAuthFieldHost*)self.authPasswordHost).onRevealToggled = applySharedReveal;
+    }
+    if ([self.authConfirmHost isKindOfClass:SolNuxAuthFieldHost.class]) {
+      ((SolNuxAuthFieldHost*)self.authConfirmHost).onRevealToggled = applySharedReveal;
+    }
+
+    [self connectAuthFieldKeyViewLoop];
 
     self.authSubmitButton = [self authButtonWithTitle:SolNuxAuthSubmitText(self.authSignupMode, busy)
                                                 frame:layout.submitFrame
