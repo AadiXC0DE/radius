@@ -6,8 +6,11 @@ import { tmpdir } from 'node:os'
 
 import {
   buildBrowserHarnessSkillHint,
+  getBrowserHarnessProfileKey,
   getBrowserHarnessWorkspaceKey,
+  loadBrowserHarnessHelperModules,
   saveBrowserHarnessArtifact,
+  type BrowserHarnessStorageRoots,
 } from '../../src/main/features/browser-harness/workspace/workspace.ts'
 import {
   emitSkillsChanged,
@@ -89,12 +92,15 @@ async function readOperationsAggregate(): Promise<string> {
   return sources.join('\n')
 }
 
-async function withTempWorkspace(fn: (workspaceRoot: string) => Promise<void>): Promise<void> {
+async function withTempWorkspace(fn: (roots: BrowserHarnessStorageRoots) => Promise<void>): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), 'sol-browser-harness-'))
   const prevSolBrowserHome = process.env.SOL_BROWSER_HOME
   process.env.SOL_BROWSER_HOME = join(root, '.sol-browser')
   try {
-    await fn(root)
+    await fn({
+      workspaceRoot: join(root, 'workspaces', 'workspace-1'),
+      profileRoot: join(root, 'profiles', 'profile-1'),
+    })
   } finally {
     if (prevSolBrowserHome === undefined) delete process.env.SOL_BROWSER_HOME
     else process.env.SOL_BROWSER_HOME = prevSolBrowserHome
@@ -165,47 +171,67 @@ test('browser harness workspace keys are stable per profile/project identity', (
   )
 })
 
-test('browser harness writes stay constrained to helper and skill directories', async () => {
-  await withTempWorkspace(async (workspaceRoot) => {
+test('browser harness profile keys follow the profile across projects', () => {
+  const context = makeContext()
+  // Same profile, different project: site knowledge stays shared.
+  assert.equal(
+    getBrowserHarnessProfileKey(context),
+    getBrowserHarnessProfileKey({
+      ...context,
+      identity: { ...context.identity, projectPath: '/Users/test/other-project' },
+    }),
+  )
+  assert.notEqual(
+    getBrowserHarnessProfileKey(context),
+    getBrowserHarnessProfileKey({
+      ...context,
+      identity: { ...context.identity, profileId: 'profile-2' },
+    }),
+  )
+  assert.equal(getBrowserHarnessProfileKey(undefined), 'default')
+})
+
+test('browser harness writes route site knowledge to the profile root and task state to the workspace', async () => {
+  await withTempWorkspace(async (roots) => {
     const context = makeContext()
 
-    const helper = await saveBrowserHarnessArtifact(workspaceRoot, {
+    const helper = await saveBrowserHarnessArtifact(roots, {
       kind: 'helper',
       name: 'read-title',
       content: 'export const readTitle = () => document.title\n',
     }, context)
-    assert.equal(relative(workspaceRoot, helper.path), 'helpers/read-title.mjs')
+    assert.equal(relative(roots.profileRoot, helper.path), 'helpers/read-title.mjs')
     assert.equal(await readFile(helper.path, 'utf8'), 'export const readTitle = () => document.title\n')
 
-    const interaction = await saveBrowserHarnessArtifact(workspaceRoot, {
+    const interaction = await saveBrowserHarnessArtifact(roots, {
       kind: 'interaction',
       name: 'login-flow',
       content: 'Prefer locators discovered from visible form labels.',
     }, context)
-    assert.equal(relative(workspaceRoot, interaction.path), 'interaction-skills/login-flow.md')
+    assert.equal(relative(roots.workspaceRoot, interaction.path), 'interaction-skills/login-flow.md')
 
-    const workflow = await saveBrowserHarnessArtifact(workspaceRoot, {
+    const workflow = await saveBrowserHarnessArtifact(roots, {
       kind: 'workflow',
       name: 'route-crawl',
       content: '# Route Crawl\n\nInspect links, visit safe same-origin pages, summarize titles/headings/forms/buttons, then ask `is this done?`.',
     }, context)
-    assert.equal(relative(workspaceRoot, workflow.path), 'workflow-skills/route-crawl/SKILL.md')
-    assert.equal(relative(workspaceRoot, workflow.attemptsPath ?? ''), 'workflow-skills/route-crawl/ATTEMPTS.md')
+    assert.equal(relative(roots.workspaceRoot, workflow.path), 'workflow-skills/route-crawl/SKILL.md')
+    assert.equal(relative(roots.workspaceRoot, workflow.attemptsPath ?? ''), 'workflow-skills/route-crawl/ATTEMPTS.md')
     assert.match(await readFile(workflow.attemptsPath ?? '', 'utf8'), /# Attempts/)
 
-    const domain = await saveBrowserHarnessArtifact(workspaceRoot, {
+    const domain = await saveBrowserHarnessArtifact(roots, {
       kind: 'domain',
       content: 'Docs pages use a nav tree with aria-current.',
     }, context)
-    assert.equal(relative(workspaceRoot, domain.path), 'domain-skills/docs.example.com/SKILL.md')
+    assert.equal(relative(roots.profileRoot, domain.path), 'domain-skills/docs.example.com/SKILL.md')
   })
 })
 
 test('browser harness rejects path traversal in writable artifact names', async () => {
-  await withTempWorkspace(async (workspaceRoot) => {
+  await withTempWorkspace(async (roots) => {
     const context = makeContext()
     await assert.rejects(
-      () => saveBrowserHarnessArtifact(workspaceRoot, {
+      () => saveBrowserHarnessArtifact(roots, {
         kind: 'helper',
         name: '../escape',
         content: 'export default {}',
@@ -213,7 +239,7 @@ test('browser harness rejects path traversal in writable artifact names', async 
       /path traversal/,
     )
     await assert.rejects(
-      () => saveBrowserHarnessArtifact(workspaceRoot, {
+      () => saveBrowserHarnessArtifact(roots, {
         kind: 'domain',
         domain: '../example.com',
         content: 'bad',
@@ -221,7 +247,7 @@ test('browser harness rejects path traversal in writable artifact names', async 
       /path traversal/,
     )
     await assert.rejects(
-      () => saveBrowserHarnessArtifact(workspaceRoot, {
+      () => saveBrowserHarnessArtifact(roots, {
         kind: 'workflow',
         name: '../route-crawl',
         content: 'bad',
@@ -232,15 +258,16 @@ test('browser harness rejects path traversal in writable artifact names', async 
 })
 
 test('browser harness skill hint loads only the matching domain and small workflow/interaction sets', async () => {
-  await withTempWorkspace(async (workspaceRoot) => {
-    await mkdir(join(workspaceRoot, 'domain-skills', 'docs.example.com'), { recursive: true })
-    await mkdir(join(workspaceRoot, 'domain-skills', 'other.example.com'), { recursive: true })
+  await withTempWorkspace(async (roots) => {
+    const { workspaceRoot, profileRoot } = roots
+    await mkdir(join(profileRoot, 'domain-skills', 'docs.example.com'), { recursive: true })
+    await mkdir(join(profileRoot, 'domain-skills', 'other.example.com'), { recursive: true })
     await mkdir(join(workspaceRoot, 'interaction-skills'), { recursive: true })
     await mkdir(join(workspaceRoot, 'workflow-skills', 'crawl'), { recursive: true })
     await mkdir(join(workspaceRoot, 'workflow-skills', 'forms'), { recursive: true })
     await mkdir(join(workspaceRoot, 'workflow-skills', 'unused'), { recursive: true })
-    await writeFile(join(workspaceRoot, 'domain-skills', 'docs.example.com', 'SKILL.md'), 'matching domain skill', 'utf8')
-    await writeFile(join(workspaceRoot, 'domain-skills', 'other.example.com', 'SKILL.md'), 'wrong domain skill', 'utf8')
+    await writeFile(join(profileRoot, 'domain-skills', 'docs.example.com', 'SKILL.md'), 'matching domain skill', 'utf8')
+    await writeFile(join(profileRoot, 'domain-skills', 'other.example.com', 'SKILL.md'), 'wrong domain skill', 'utf8')
     await writeFile(join(workspaceRoot, 'interaction-skills', 'a.md'), 'first interaction', 'utf8')
     await writeFile(join(workspaceRoot, 'interaction-skills', 'b.md'), 'second interaction', 'utf8')
     await writeFile(join(workspaceRoot, 'interaction-skills', 'c.md'), 'third interaction', 'utf8')
@@ -248,7 +275,7 @@ test('browser harness skill hint loads only the matching domain and small workfl
     await writeFile(join(workspaceRoot, 'workflow-skills', 'forms', 'SKILL.md'), 'forms workflow', 'utf8')
     await writeFile(join(workspaceRoot, 'workflow-skills', 'unused', 'SKILL.md'), 'unused workflow', 'utf8')
 
-    const hint = await buildBrowserHarnessSkillHint(workspaceRoot, makeContext())
+    const hint = await buildBrowserHarnessSkillHint(roots, makeContext())
 
     assert.match(hint, /matching domain skill/)
     assert.doesNotMatch(hint, /wrong domain skill/)
@@ -270,8 +297,67 @@ test('browser harness skill hint loads only the matching domain and small workfl
   })
 })
 
+test('browser harness domain skills prefer the profile root and fall back to legacy workspace copies', async () => {
+  await withTempWorkspace(async (roots) => {
+    const context = makeContext()
+
+    // Only the legacy workspace copy exists: fallback read finds it.
+    await mkdir(join(roots.workspaceRoot, 'domain-skills', 'docs.example.com'), { recursive: true })
+    await writeFile(
+      join(roots.workspaceRoot, 'domain-skills', 'docs.example.com', 'SKILL.md'),
+      'legacy workspace domain skill',
+      'utf8',
+    )
+    const legacyHint = await buildBrowserHarnessSkillHint(roots, context)
+    assert.match(legacyHint, /legacy workspace domain skill/)
+
+    // Once the profile copy exists it wins over the legacy one.
+    await mkdir(join(roots.profileRoot, 'domain-skills', 'docs.example.com'), { recursive: true })
+    await writeFile(
+      join(roots.profileRoot, 'domain-skills', 'docs.example.com', 'SKILL.md'),
+      'profile domain skill',
+      'utf8',
+    )
+    const profileHint = await buildBrowserHarnessSkillHint(roots, context)
+    assert.match(profileHint, /profile domain skill/)
+    assert.doesNotMatch(profileHint, /legacy workspace domain skill/)
+  })
+})
+
+test('browser harness helpers merge legacy workspace modules with profile modules winning collisions', async () => {
+  await withTempWorkspace(async (roots) => {
+    await mkdir(join(roots.workspaceRoot, 'helpers'), { recursive: true })
+    await mkdir(join(roots.profileRoot, 'helpers'), { recursive: true })
+    await writeFile(
+      join(roots.workspaceRoot, 'helpers', 'legacy-only.mjs'),
+      'export const source = "workspace"\n',
+      'utf8',
+    )
+    await writeFile(
+      join(roots.workspaceRoot, 'helpers', 'shared.mjs'),
+      'export const source = "workspace"\n',
+      'utf8',
+    )
+    await writeFile(
+      join(roots.profileRoot, 'helpers', 'shared.mjs'),
+      'export const source = "profile"\n',
+      'utf8',
+    )
+    await writeFile(
+      join(roots.profileRoot, 'helpers', 'profile-only.mjs'),
+      'export const source = "profile"\n',
+      'utf8',
+    )
+
+    const helpers = await loadBrowserHarnessHelperModules(roots)
+    assert.equal((helpers['legacy-only'] as { source: string }).source, 'workspace')
+    assert.equal((helpers['profile-only'] as { source: string }).source, 'profile')
+    assert.equal((helpers.shared as { source: string }).source, 'profile')
+  })
+})
+
 test('browser harness skill hint resolves bundled site skills from the current browser domain', async () => {
-  await withTempWorkspace(async (workspaceRoot) => {
+  await withTempWorkspace(async (roots) => {
     const solBrowserHome = process.env.SOL_BROWSER_HOME
     assert.ok(solBrowserHome)
     const staleGithubSkillDir = join(solBrowserHome, 'skills', 'github')
@@ -290,7 +376,7 @@ test('browser harness skill hint resolves bundled site skills from the current b
     emitSkillsChanged()
 
     const githubHint = await buildBrowserHarnessSkillHint(
-      workspaceRoot,
+      roots,
       makeContext('https://github.com/sandbox-technologies/inspector/pull/205'),
     )
 
@@ -303,12 +389,12 @@ test('browser harness skill hint resolves bundled site skills from the current b
 
     const staleCurrentTabContext = makeContext('about:blank')
     staleCurrentTabContext.browserUrl = 'https://github.com/sandbox-technologies/inspector/pull/205'
-    const activeUrlHint = await buildBrowserHarnessSkillHint(workspaceRoot, staleCurrentTabContext)
+    const activeUrlHint = await buildBrowserHarnessSkillHint(roots, staleCurrentTabContext)
     assert.match(activeUrlHint, /## Browser Harness Site Skill: github\.com/)
     assert.match(activeUrlHint, /# GitHub/)
 
     const evilGitHubHint = await buildBrowserHarnessSkillHint(
-      workspaceRoot,
+      roots,
       makeContext('https://github.evil.com/sandbox-technologies/inspector/pull/205'),
     )
     assert.doesNotMatch(evilGitHubHint, /## Browser Harness Site Skill: github\.com/)
@@ -318,7 +404,7 @@ test('browser harness skill hint resolves bundled site skills from the current b
     process.env.BROWSER_HARNESS_GITHUB_ENTERPRISE_HOSTS = 'https://github.company.com:8443'
     try {
       const enterpriseGitHubHint = await buildBrowserHarnessSkillHint(
-        workspaceRoot,
+        roots,
         makeContext('https://github.company.com/sandbox-technologies/inspector/pull/205'),
       )
       assert.match(enterpriseGitHubHint, /## Browser Harness Site Skill: github\.com/)
@@ -329,11 +415,12 @@ test('browser harness skill hint resolves bundled site skills from the current b
     }
 
     const previousGhHostsPath = process.env.BROWSER_HARNESS_GH_HOSTS_PATH
-    const ghHostsPath = join(workspaceRoot, 'gh-hosts.yml')
+    await mkdir(roots.workspaceRoot, { recursive: true })
+    const ghHostsPath = join(roots.workspaceRoot, 'gh-hosts.yml')
     process.env.BROWSER_HARNESS_GH_HOSTS_PATH = ghHostsPath
     try {
       const beforeGhHostsFile = await buildBrowserHarnessSkillHint(
-        workspaceRoot,
+        roots,
         makeContext('https://github.internal.test/sandbox-technologies/inspector/pull/205'),
       )
       assert.doesNotMatch(beforeGhHostsFile, /## Browser Harness Site Skill: github\.com/)
@@ -348,7 +435,7 @@ test('browser harness skill hint resolves bundled site skills from the current b
       ].join('\n'), 'utf8')
 
       const afterGhHostsFile = await buildBrowserHarnessSkillHint(
-        workspaceRoot,
+        roots,
         makeContext('https://github.internal.test/sandbox-technologies/inspector/pull/205'),
       )
       assert.match(afterGhHostsFile, /## Browser Harness Site Skill: github\.com/)
@@ -359,7 +446,7 @@ test('browser harness skill hint resolves bundled site skills from the current b
     }
 
     const figmaHint = await buildBrowserHarnessSkillHint(
-      workspaceRoot,
+      roots,
       makeContext('https://www.figma.com/design/abc/Brand?node-id=2-2747'),
     )
 
@@ -370,7 +457,7 @@ test('browser harness skill hint resolves bundled site skills from the current b
     assert.doesNotMatch(figmaHint, /# GitHub/)
 
     const linearHint = await buildBrowserHarnessSkillHint(
-      workspaceRoot,
+      roots,
       makeContext('https://linear.app/acme/issue/ISSUE-0'),
     )
 
@@ -381,7 +468,7 @@ test('browser harness skill hint resolves bundled site skills from the current b
     assert.doesNotMatch(linearHint, /# GitHub/)
 
     const nonLinearHint = await buildBrowserHarnessSkillHint(
-      workspaceRoot,
+      roots,
       makeContext('https://linear.evil.com/acme/issue/ISSUE-0'),
     )
     assert.doesNotMatch(nonLinearHint, /## Browser Harness Site Skill: linear\.app/)
@@ -389,10 +476,10 @@ test('browser harness skill hint resolves bundled site skills from the current b
 })
 
 test('browser harness skill hint resolves bundled site skills from explicit user intent', async () => {
-  await withTempWorkspace(async (workspaceRoot) => {
+  await withTempWorkspace(async (roots) => {
     const neutralContext = makeContext('https://example.com/')
 
-    const neutralHint = await buildBrowserHarnessSkillHint(workspaceRoot, neutralContext)
+    const neutralHint = await buildBrowserHarnessSkillHint(roots, neutralContext)
     assert.match(neutralHint, /## Browser Harness Site Skill Options/)
     assert.match(neutralHint, /- figma \(figma\.com\): Use for Figma design files/)
     assert.match(neutralHint, /- github \(github\.com\): Use for GitHub repositories/)
@@ -403,7 +490,7 @@ test('browser harness skill hint resolves bundled site skills from explicit user
     assert.doesNotMatch(neutralHint, /# Figma/)
 
     const linearHint = await buildBrowserHarnessSkillHint(
-      workspaceRoot,
+      roots,
       neutralContext,
       'Use Linear to find ISSUE-0 and summarize its latest status.',
     )
@@ -414,7 +501,7 @@ test('browser harness skill hint resolves bundled site skills from explicit user
     assert.doesNotMatch(linearHint, /# GitHub/)
 
     const githubHint = await buildBrowserHarnessSkillHint(
-      workspaceRoot,
+      roots,
       neutralContext,
       'Review pr #265 and check the GitHub Actions run.',
     )
@@ -424,7 +511,7 @@ test('browser harness skill hint resolves bundled site skills from explicit user
     assert.doesNotMatch(githubHint, /# Linear/)
 
     const figmaHint = await buildBrowserHarnessSkillHint(
-      workspaceRoot,
+      roots,
       neutralContext,
       'Use the Figma design-to-code workflow for the attached frame.',
     )
@@ -434,7 +521,7 @@ test('browser harness skill hint resolves bundled site skills from explicit user
     assert.doesNotMatch(figmaHint, /# Linear/)
 
     const genericIssueHint = await buildBrowserHarnessSkillHint(
-      workspaceRoot,
+      roots,
       neutralContext,
       'Fix this issue in the current project.',
     )
@@ -448,8 +535,8 @@ test('browser harness skill hint resolves bundled site skills from explicit user
 })
 
 test('browser harness skill hint refreshes the system prompt after skills changes', async () => {
-  await withTempWorkspace(async (workspaceRoot) => {
-    const initial = await buildBrowserHarnessSkillHint(workspaceRoot, undefined)
+  await withTempWorkspace(async (roots) => {
+    const initial = await buildBrowserHarnessSkillHint(roots, undefined)
     assert.match(initial, /persistent JavaScript workbench/)
 
     const solBrowserHome = process.env.SOL_BROWSER_HOME
@@ -469,7 +556,7 @@ test('browser harness skill hint refreshes the system prompt after skills change
     ].join('\n'), 'utf8')
     emitSkillsChanged()
 
-    const refreshed = await buildBrowserHarnessSkillHint(workspaceRoot, undefined)
+    const refreshed = await buildBrowserHarnessSkillHint(roots, undefined)
     assert.match(refreshed, /Updated harness prompt/)
     assert.doesNotMatch(refreshed, /persistent JavaScript workbench/)
   })

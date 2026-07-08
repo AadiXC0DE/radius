@@ -9,7 +9,7 @@ import {
   type BrowserRunActionTraceMode,
 } from '../user-runtime/index.ts'
 import {
-  getBrowserHarnessWorkspaceRoot,
+  getBrowserHarnessStorageRoots,
   loadBrowserHarnessHelperModules,
 } from '../workspace/workspace.ts'
 
@@ -52,8 +52,8 @@ export async function runCode(
     ...(groupTitle ? { groupTitle } : {}),
   })
   const wc = page.wc
-  const workspaceRoot = getBrowserHarnessWorkspaceRoot(app.getPath('userData'), context)
-  const helpers = await loadBrowserHarnessHelperModules(workspaceRoot)
+  const roots = getBrowserHarnessStorageRoots(app.getPath('userData'), context)
+  const helpers = await loadBrowserHarnessHelperModules(roots)
   const result = await runBrowserHarnessCode({
     code,
     timeoutMs,
