@@ -2,7 +2,7 @@ import path from 'node:path'
 
 import type { AgentMemoryCitation, AgentMemoryCitationEntry } from '@inspector/chat-core'
 
-import { solBrowserHome } from '../persistence/sol-browser-state.ts'
+import { ensureSolBrowserDir, solBrowserHome } from '../persistence/sol-browser-state.ts'
 
 // Streaming-safe parsing for <oai-mem-citation> blocks in Pi/Codex model text.
 // The memory pipeline that produced these was removed; parsing stays so blocks
@@ -13,7 +13,10 @@ const COMPLETE_MEMORY_CITATION_BLOCK_RE = /<oai-mem-citation>[\s\S]*?<\/oai-mem-
 const MEMORY_CITATION_STRIP_RE = /(?:\r?\n)?<oai-mem-citation>[\s\S]*?(?:<\/oai-mem-citation>|$)/g
 
 function solMemoryRoot(): string {
-  return path.join(solBrowserHome(), 'memories')
+  // Ensure-on-access (matching the deleted memory-config helper) so citation
+  // links in old transcripts resolve against an empty workspace rather than a
+  // missing directory. Only reached when a citation block actually parses.
+  return ensureSolBrowserDir(path.join(solBrowserHome(), 'memories'))
 }
 
 export function stripMemoryCitationBlocks(text: string): string {
