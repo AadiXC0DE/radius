@@ -7,10 +7,12 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import {
   SecureJsonStore,
+  SecureJsonStoreDecryptFailedError,
   type SecureJsonStoreDiscardDetail,
-  type SecureJsonStoreReadTimeoutDetail,
+  type SecureJsonStoreReadTransientDetail,
   type SecureJsonStoreRuntime,
 } from '../../src/main/lib/storage/secure-json-store'
+import { SecureJsonStoreTransientCryptoError } from '../../src/main/lib/storage/secure-json-store-errors'
 import {
   readSecureJsonStoreCryptoTimeoutMs,
   SecureJsonStoreTimeoutError,
@@ -409,10 +411,11 @@ test('secure JSON store can read packaged plaintext state only with migration op
   }
 })
 
-test('secure JSON store does not parse encrypted-looking state as text when encryption is unavailable', async () => {
+test('secure JSON store treats encrypted state as transient (never plaintext) when encryption is unavailable', async () => {
   const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-read-unavailable-'))
   const storePath = join(userDataPath, 'workos-auth-session.json')
   const discarded: SecureJsonStoreDiscardDetail[] = []
+  const transients: SecureJsonStoreReadTransientDetail[] = []
   const originalWarn = console.warn
   console.warn = () => {}
 
@@ -423,16 +426,23 @@ test('secure JSON store does not parse encrypted-looking state as text when encr
         fileName: 'workos-auth-session.json',
         validate: isTestAuthStoreSchema,
         onExistingStateDiscarded: (detail) => discarded.push(detail),
+        onReadTransientFailure: (detail) => transients.push(detail),
+        decryptRetryDelaysMs: [],
       },
       createTestRuntime(userDataPath, {
         isAsyncEncryptionAvailable: () => false,
       }),
     )
 
-    assert.equal(await store.load(), null)
-    assert.equal(discarded.length, 1)
-    assert.equal(discarded[0].encryptionAvailable, false)
-    assert.match(discarded[0].message ?? '', /cannot decrypt existing state/)
+    // Encrypted bytes with no working keychain: neither parsed as text nor
+    // discarded — an unavailable keychain looks identical to the post-update
+    // denial window, so keep the file and let a later load() retry.
+    await assert.rejects(store.load(), SecureJsonStoreDecryptFailedError)
+    assert.equal(discarded.length, 0)
+    assert.equal(transients.length, 1)
+    assert.equal(transients[0].kind, 'decrypt-failed')
+    assert.match(transients[0].message, /cannot decrypt existing state/)
+    await fs.access(storePath)
   } finally {
     console.warn = originalWarn
     await fs.rm(userDataPath, { recursive: true, force: true })
@@ -460,7 +470,7 @@ test('secure JSON store treats a decrypt timeout on read as transient and retrie
 
     const value: TestAuthStoreSchema = { pkce: null, session: null }
     const discarded: SecureJsonStoreDiscardDetail[] = []
-    const readTimeouts: SecureJsonStoreReadTimeoutDetail[] = []
+    const readTimeouts: SecureJsonStoreReadTransientDetail[] = []
     let decryptCalls = 0
     const originalWarn = console.warn
     console.warn = () => {}
@@ -480,7 +490,7 @@ test('secure JSON store treats a decrypt timeout on read as transient and retrie
           fileName: 'workos-auth-session.json',
           validate: isTestAuthStoreSchema,
           onExistingStateDiscarded: (detail) => discarded.push(detail),
-          onReadTimedOut: (detail) => readTimeouts.push(detail),
+          onReadTransientFailure: (detail) => readTimeouts.push(detail),
         },
         runtime,
       )
@@ -490,6 +500,7 @@ test('secure JSON store treats a decrypt timeout on read as transient and retrie
       // the file must survive untouched for the retry.
       assert.equal(discarded.length, 0)
       assert.equal(readTimeouts.length, 1)
+      assert.equal(readTimeouts[0].kind, 'timeout')
       assert.equal(readTimeouts[0].fileName, 'workos-auth-session.json')
       assert.equal(readTimeouts[0].looksPlaintext, false)
       await fs.access(storePath)
@@ -506,19 +517,24 @@ test('secure JSON store treats a decrypt timeout on read as transient and retrie
   }))
 })
 
-test('secure JSON store still discards state on a real decrypt failure', async () => {
+test('secure JSON store discards and preserves the file when decrypt fails but the keychain canary round-trips', async () => {
   const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-discard-'))
   const storePath = join(userDataPath, 'workos-auth-session.json')
   await fs.writeFile(storePath, Buffer.from([0x76, 0x31, 0x30, 0xe0]))
 
   const discarded: SecureJsonStoreDiscardDetail[] = []
-  const readTimeouts: SecureJsonStoreReadTimeoutDetail[] = []
+  const transients: SecureJsonStoreReadTransientDetail[] = []
   const originalWarn = console.warn
   console.warn = () => {}
 
   try {
     const runtime = createTestRuntime(userDataPath, {
-      decryptStringAsync: async () => {
+      // The canary (encrypted by the echoing fake encrypt) decrypts fine;
+      // the stored file does not — the key genuinely no longer matches.
+      decryptStringAsync: async (buffer) => {
+        if (buffer.toString('utf8').startsWith('sol-secure-json-store-canary:')) {
+          return { result: buffer.toString('utf8') }
+        }
         throw new Error('decryption failed')
       },
     })
@@ -527,15 +543,128 @@ test('secure JSON store still discards state on a real decrypt failure', async (
         fileName: 'workos-auth-session.json',
         validate: isTestAuthStoreSchema,
         onExistingStateDiscarded: (detail) => discarded.push(detail),
-        onReadTimedOut: (detail) => readTimeouts.push(detail),
+        onReadTransientFailure: (detail) => transients.push(detail),
+        decryptRetryDelaysMs: [],
       },
       runtime,
     )
 
     assert.equal(await store.load(), null)
-    assert.equal(readTimeouts.length, 0)
+    assert.equal(transients.length, 0)
     assert.equal(discarded.length, 1)
     assert.equal(discarded[0].reason, 'decrypt-or-parse-error')
+    assert.equal(discarded[0].keychainHealthy, true)
+    assert.match(discarded[0].preservedAs ?? '', /workos-auth-session\.json\.undecryptable-\d+$/)
+    // The undecryptable ciphertext is moved aside, not left for save() to
+    // clobber — and the original path reads as "no state" from now on.
+    await assert.rejects(fs.access(storePath), /ENOENT/)
+    await fs.access(discarded[0].preservedAs ?? '')
+  } finally {
+    console.warn = originalWarn
+    await fs.rm(userDataPath, { recursive: true, force: true })
+  }
+})
+
+test('secure JSON store treats a decrypt failure as transient while the keychain canary also fails', async () => {
+  const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-denied-'))
+  const storePath = join(userDataPath, 'workos-auth-session.json')
+  await fs.writeFile(storePath, Buffer.from([0x76, 0x31, 0x30, 0xe0]))
+
+  const value: TestAuthStoreSchema = { pkce: null, session: null }
+  const discarded: SecureJsonStoreDiscardDetail[] = []
+  const transients: SecureJsonStoreReadTransientDetail[] = []
+  let keychainDenying = true
+  const originalWarn = console.warn
+  console.warn = () => {}
+
+  try {
+    const runtime = createTestRuntime(userDataPath, {
+      // Post-update ACL denial: EVERY decrypt (file and canary) hard-errors,
+      // exactly like Electron's "Error while decrypting the ciphertext".
+      decryptStringAsync: async (buffer) => {
+        if (keychainDenying) throw new Error('Error while decrypting the ciphertext')
+        if (buffer.toString('utf8').startsWith('sol-secure-json-store-canary:')) {
+          return { result: buffer.toString('utf8') }
+        }
+        return { result: JSON.stringify(value) }
+      },
+    })
+    const store = new SecureJsonStore<TestAuthStoreSchema>(
+      {
+        fileName: 'workos-auth-session.json',
+        validate: isTestAuthStoreSchema,
+        onExistingStateDiscarded: (detail) => discarded.push(detail),
+        onReadTransientFailure: (detail) => transients.push(detail),
+        decryptRetryDelaysMs: [1],
+      },
+      runtime,
+    )
+
+    await assert.rejects(store.load(), (error) => {
+      assert.ok(error instanceof SecureJsonStoreDecryptFailedError)
+      assert.ok(error instanceof SecureJsonStoreTransientCryptoError)
+      return true
+    })
+    // Transient: no state discarded, the file survives untouched.
+    assert.equal(discarded.length, 0)
+    assert.equal(transients.length, 1)
+    assert.equal(transients[0].kind, 'decrypt-failed')
+    assert.equal(transients[0].looksPlaintext, false)
+    await fs.access(storePath)
+
+    // Once the keychain recovers, the next load() reads the session back
+    // without any re-authentication.
+    keychainDenying = false
+    assert.deepEqual(await store.load(), value)
+    assert.equal(transients.length, 1)
+  } finally {
+    console.warn = originalWarn
+    await fs.rm(userDataPath, { recursive: true, force: true })
+  }
+})
+
+test('secure JSON store recovers within a single load when the keychain denial clears mid-retry', async () => {
+  const userDataPath = await fs.mkdtemp(join(tmpdir(), 'sol-secure-json-store-retry-'))
+  const storePath = join(userDataPath, 'workos-auth-session.json')
+  await fs.writeFile(storePath, Buffer.from([0x76, 0x31, 0x30, 0xe0]))
+
+  const value: TestAuthStoreSchema = { pkce: null, session: null }
+  const discarded: SecureJsonStoreDiscardDetail[] = []
+  const transients: SecureJsonStoreReadTransientDetail[] = []
+  let fileDecryptCalls = 0
+  const originalWarn = console.warn
+  console.warn = () => {}
+
+  try {
+    const runtime = createTestRuntime(userDataPath, {
+      decryptStringAsync: async (buffer) => {
+        // Canary stays broken (keychain still unhealthy at probe time)...
+        if (buffer.toString('utf8').startsWith('sol-secure-json-store-canary:')) {
+          throw new Error('Error while decrypting the ciphertext')
+        }
+        // ...but the file decrypt succeeds on the in-load retry attempt.
+        fileDecryptCalls += 1
+        if (fileDecryptCalls === 1) throw new Error('Error while decrypting the ciphertext')
+        return { result: JSON.stringify(value) }
+      },
+    })
+    const store = new SecureJsonStore<TestAuthStoreSchema>(
+      {
+        fileName: 'workos-auth-session.json',
+        validate: isTestAuthStoreSchema,
+        onExistingStateDiscarded: (detail) => discarded.push(detail),
+        onReadTransientFailure: (detail) => transients.push(detail),
+        decryptRetryDelaysMs: [1],
+      },
+      runtime,
+    )
+
+    // A single load() rides out the denial window: no rejection ever reaches
+    // the caller, so nothing upstream can even briefly render signed-out.
+    assert.deepEqual(await store.load(), value)
+    assert.equal(fileDecryptCalls, 2)
+    assert.equal(discarded.length, 0)
+    assert.equal(transients.length, 0)
   } finally {
     console.warn = originalWarn
     await fs.rm(userDataPath, { recursive: true, force: true })
