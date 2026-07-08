@@ -5,7 +5,7 @@ import { type BrowserShellMentionTab } from './browser-shell-mention-tabs'
 import {
   createBrowserShellSlashCommandSuggestion,
   slashCommandSuggestion,
-  type GetSlashCommandProvider,
+  type BrowserShellSlashCommandOptions,
 } from './browser-shell-skill-suggestion'
 import { createBrowserTabMentionSuggestion } from './browser-shell-tab-mention-suggestion'
 
@@ -30,10 +30,10 @@ export type CreateBrowserShellChatInputExtensionsOptions = {
    */
   onMentionTabPreviewChange?: (tabId: number | null) => void
   /**
-   * Current runtime provider, read at `/` menu open time. Surfaces provider
-   * slash commands (e.g. Claude Code's /compact) alongside skills.
+   * Provider slash-command wiring for the `/` menu (e.g. Claude Code's
+   * /compact): current provider, streaming gate, and the immediate dispatcher.
    */
-  getSlashCommandProvider?: GetSlashCommandProvider
+  slashCommandOptions?: BrowserShellSlashCommandOptions
 }
 
 export function createBrowserShellChatInputExtensions(
@@ -47,14 +47,14 @@ export function createBrowserShellChatInputExtensions(
     getSplitTabIds,
     onActiveTabMentioned,
     onMentionTabPreviewChange,
-    getSlashCommandProvider,
+    slashCommandOptions,
   } = options
 
   return createChatInputExtensions({
     placeholder,
     slashCommandSuggestion: enableSlashCommands
-      ? getSlashCommandProvider
-        ? createBrowserShellSlashCommandSuggestion(getSlashCommandProvider)
+      ? slashCommandOptions
+        ? createBrowserShellSlashCommandSuggestion(slashCommandOptions)
         : slashCommandSuggestion
       : undefined,
     mentionSuggestion: enableBrowserTabMentions

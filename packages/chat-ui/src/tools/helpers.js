@@ -127,8 +127,10 @@ export function isSubagentTool(toolName) {
 export function isSkillTool(toolName) {
     return toolName?.toLowerCase() === 'skill';
 }
+/** Pi emits `PiCompaction`; Claude Code emits `Compaction`. Same renderer. */
 export function isCompactionTool(toolName) {
-    return toolName?.toLowerCase() === 'picompaction';
+    const lower = toolName?.toLowerCase();
+    return lower === 'picompaction' || lower === 'compaction';
 }
 export function isPlanModeTool(toolName) {
     const lower = toolName?.toLowerCase() ?? '';

@@ -1457,6 +1457,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   // Model-id-wins, matching the send path: the model prefix names the harness
   // this send will actually reach; runtime.provider can lag it.
   const runtimeProviderRef = useLatestValue(providerForRuntimeModel(runtime.model) ?? runtime.provider)
+  const isStreamingRef = useLatestValue(isStreaming)
+  // Assigned below once submitContent exists (the extensions memo only closes
+  // over the ref); dispatches a provider slash command as its own turn.
+  const runSlashCommandRef = React.useRef<(text: string) => void>(() => {})
   const handleMentionTabPreviewChange = React.useCallback((tabId: number | null) => {
     post('chat:command', { type: 'preview-tab', tabId })
   }, [post])
@@ -1464,9 +1468,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => createBrowserShellChatInputExtensions({
       getMentionTabs: () => mentionTabsRef.current,
       onMentionTabPreviewChange: handleMentionTabPreviewChange,
-      getSlashCommandProvider: () => runtimeProviderRef.current,
+      slashCommandOptions: {
+        getProvider: () => runtimeProviderRef.current,
+        getIsStreaming: () => isStreamingRef.current,
+        onRunSlashCommand: (text) => runSlashCommandRef.current(text),
+      },
     }),
-    [handleMentionTabPreviewChange, mentionTabsRef, runtimeProviderRef],
+    [handleMentionTabPreviewChange, isStreamingRef, mentionTabsRef, runtimeProviderRef],
   )
 
   const getMentionContexts = React.useCallback((): MentionContextDescriptor[] => {
@@ -1726,6 +1734,23 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     runtimeForModelSelection,
     updateDraft,
   ])
+
+  // Latest-value assignment (same idiom as useLatestValue): the composer
+  // extensions memo above closes over this ref, but submitContent is only in
+  // scope here. A provider slash command (/compact) sends immediately as its
+  // own turn — no composer text, no attachments, and no stale-resume gate
+  // (compaction IS the gate's mitigation, re-prompting would loop).
+  runSlashCommandRef.current = (text: string) => {
+    void submitContent(
+      { text, html: '' },
+      {
+        mentionContexts: [],
+        includeComposerAttachments: false,
+        clearComposerOnSend: false,
+        skipStaleResumeGate: true,
+      },
+    )
+  }
 
   const submitText = React.useCallback((
     value: string,

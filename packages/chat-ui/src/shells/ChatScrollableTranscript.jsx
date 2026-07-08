@@ -15,6 +15,7 @@ import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-r
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
+import { isCompactionTool } from '../tools/helpers';
 import { ChatEmptyState } from './ChatEmptyState';
 import { CopyChatHistoryButton } from './CopyChatHistoryButton';
 import { PlanningTransition } from '../agent-items/PlanningTransition';
@@ -363,6 +364,14 @@ function hasRenderableAgentItemSurface(item) {
             return true;
     }
 }
+/**
+ * Compaction tool rows (Pi's PiCompaction, Claude Code's Compaction) are
+ * context markers, not work: like the ContextCompactionDivider they stay
+ * visible in the transcript instead of collapsing into "Worked for Xs".
+ */
+function isCompactionToolItem(item) {
+    return item.kind === 'tool' && isCompactionTool(item.toolName);
+}
 function isContextCompactionItem(item) {
     if (item.kind !== 'system')
         return false;
@@ -505,6 +514,7 @@ function hasRenderableWorkSurface(item) {
     return (hasRenderableAgentItemSurface(item) &&
         !isTranscriptStatusItem(item) &&
         !isContextCompactionItem(item) &&
+        !isCompactionToolItem(item) &&
         !isPlanDocumentItem(item) &&
         item.kind !== 'assistant');
 }
@@ -1061,6 +1071,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
                 agentItem: orderedAgentItem,
                 isWorkItem: !isFinalAssistantText &&
                     !isPlanDocumentItem(orderedAgentItem) &&
+                    !isCompactionToolItem(orderedAgentItem) &&
                     // The steering notice collapses into "Worked for Xs" like a tool call;
                     // other status notices (stopped, provider-backoff) stay top-level.
                     (!isTranscriptStatusItem(orderedAgentItem) ||
@@ -1072,7 +1083,7 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
     const finalEntries = renderedEntries.filter((entry) => !entry.isWorkItem);
     const hasFinalText = finalEntries.some((entry) => entry.agentItem.kind === 'assistant' && entry.agentItem.text.trim().length > 0);
     const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error');
-    const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem));
+    const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem));
     const fileChanges = React.useMemo(() => collectFileChanges(item.entry.items), [item.entry.items]);
     const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0;
     React.useEffect(() => {
@@ -2183,7 +2194,10 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         const lastRun = agentRunEntries[agentRunEntries.length - 1];
         return `agent-${lastRun.key}`;
     }, [agentRunEntries, userMessageEntries, isAwaitingAgentEvent, isCompacting, isStreaming, sessionLifecycle]);
-    const planningStatusOverride = React.useMemo(() => computePlanningStatusOverride(isCompacting, isStreaming, agentRunEntries), [isStreaming, isCompacting, agentRunEntries]);
+    const planningStatusOverride = React.useMemo(() => computePlanningStatusOverride(isCompacting, isStreaming, agentRunEntries, {
+        isAwaitingAgentEvent,
+        lastUserMessageText: userMessageEntries[userMessageEntries.length - 1]?.text,
+    }), [isStreaming, isCompacting, agentRunEntries, isAwaitingAgentEvent, userMessageEntries]);
     const agentStreamingContextValue = React.useMemo(() => ({
         isAwaitingAgentEvent,
         isStreaming,

@@ -1630,15 +1630,23 @@ function ShellChatComposerControllerHost({
   // Model-id-wins, matching the send path: the model prefix names the harness
   // this send will actually reach; runtime.provider can lag it.
   const runtimeProviderRef = useLatestRef(providerForRuntimeModel(runtime.model) ?? runtime.provider)
+  const isStreamingRef = useLatestRef(isStreaming)
+  // Assigned below once the send hook exists (the extensions memo only closes
+  // over the ref); dispatches a provider slash command as its own turn.
+  const runSlashCommandRef = React.useRef<(text: string) => void>(() => {})
   const inputExtensions = React.useMemo(
     () => createBrowserShellChatInputExtensions({
       getMentionTabs: () => mentionTabsRef.current,
       getSplitTabIds: () => activeBrowserViewTabIdsRef.current,
       onActiveTabMentioned: () => restorePageAttachmentRef.current(),
       onMentionTabPreviewChange: setPopoverPreviewTabId,
-      getSlashCommandProvider: () => runtimeProviderRef.current,
+      slashCommandOptions: {
+        getProvider: () => runtimeProviderRef.current,
+        getIsStreaming: () => isStreamingRef.current,
+        onRunSlashCommand: (text) => runSlashCommandRef.current(text),
+      },
     }),
-    [activeBrowserViewTabIdsRef, mentionTabsRef, restorePageAttachmentRef, runtimeProviderRef, setPopoverPreviewTabId],
+    [activeBrowserViewTabIdsRef, isStreamingRef, mentionTabsRef, restorePageAttachmentRef, runtimeProviderRef, setPopoverPreviewTabId],
   )
 
   // Auto-attach each visible browser page as a `PageReferenceCard` (favicon +
@@ -1751,6 +1759,18 @@ function ShellChatComposerControllerHost({
       return gate.gate(prepared, activeConversation.conversation.id, provider)
     },
   })
+
+  // Latest-value assignment (same idiom as useLatestRef): the composer
+  // extensions memo above closes over this ref, but the send hook is only in
+  // scope here. A provider slash command (/compact) sends immediately as its
+  // own turn, bypassing the stale-resume gate — compaction IS the gate's
+  // mitigation, re-prompting would loop.
+  runSlashCommandRef.current = (text: string) => {
+    void (async () => {
+      const prepared = await prepareSendText(text, [])
+      if (prepared) await handleSendPrepared(prepared)
+    })().catch(() => undefined)
+  }
 
   const handleQueueWithContent = React.useCallback(
     async (content: { text: string; html: string }) => {

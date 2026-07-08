@@ -165,8 +165,10 @@ export function isSkillTool(toolName?: string): boolean {
   return toolName?.toLowerCase() === 'skill'
 }
 
+/** Pi emits `PiCompaction`; Claude Code emits `Compaction`. Same renderer. */
 export function isCompactionTool(toolName?: string): boolean {
-  return toolName?.toLowerCase() === 'picompaction'
+  const lower = toolName?.toLowerCase()
+  return lower === 'picompaction' || lower === 'compaction'
 }
 
 export function isPlanModeTool(toolName?: string): boolean {

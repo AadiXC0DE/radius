@@ -552,12 +552,14 @@ test('notifications and compaction status surface; per-request status stays sile
   assert.deepEqual(requesting, [])
   const compacting = normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
   assert.equal(compacting.length, 1)
-  assert.equal(compacting[0].payload.display, 'status')
+  assert.equal(compacting[0].kind, 'tool.started')
+  assert.equal(compacting[0].payload.toolName, 'Compaction')
   const compactFailed = normalizer.normalize(systemMessage({
     subtype: 'status', status: null, compact_result: 'failed', compact_error: 'too large',
   }))
   assert.equal(compactFailed.length, 1)
-  assert.equal(compactFailed[0].payload.level, 'warning')
+  assert.equal(compactFailed[0].kind, 'tool.completed')
+  assert.equal(compactFailed[0].status, 'failed')
 })
 
 test('the background hold row names the tasks holding the turn open', () => {
@@ -865,65 +867,73 @@ test('file paths inside the session cwd are reported relative', () => {
   assert.equal(outsideSuccess.path, '/home/user/.claude/memory.md')
 })
 
-test('compaction status frames render start and failure notices', () => {
+test('compaction status frames open and fail the Compaction tool row', () => {
   const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
 
   const compacting = normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
   assert.equal(compacting.length, 1)
-  assert.equal(compacting[0].kind, 'system.notice')
-  assert.deepEqual(compacting[0].payload, { level: 'info', message: 'Compacting conversation…', display: 'status' })
+  assert.equal(compacting[0].kind, 'tool.started')
+  assert.equal(compacting[0].payload.toolName, 'Compaction')
+  assert.equal(compacting[0].payload.label, 'Compacting context')
+  const toolId = compacting[0].payload.toolId
 
   const failed = normalizer.normalize(systemMessage({
     subtype: 'status', status: null, compact_result: 'failed', compact_error: 'Not enough messages to compact.',
   }))
   assert.equal(failed.length, 1)
-  assert.deepEqual(failed[0].payload, {
-    level: 'warning',
-    message: 'Compaction failed: Not enough messages to compact.',
-    display: 'notice',
-  })
+  assert.equal(failed[0].kind, 'tool.completed')
+  assert.equal(failed[0].status, 'failed')
+  assert.equal(failed[0].payload.toolId, toolId)
+  assert.equal(failed[0].payload.label, 'Context compaction failed')
+  // CompactionTool reads `result.error` (a string) as the failure detail.
+  assert.deepEqual(failed[0].payload.result, { error: 'Not enough messages to compact.' })
 
   // Success rides the compact_boundary that follows; the status frame is silent.
   const success = normalizer.normalize(systemMessage({ subtype: 'status', status: null, compact_result: 'success' }))
   assert.equal(success.length, 0)
 })
 
-test('manual compact_boundary renders a token-stats completion line', () => {
+test('compact_boundary completes the compaction row with Pi-shaped token stats', () => {
   const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const started = normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
   const events = normalizer.normalize(systemMessage({
     subtype: 'compact_boundary',
     compact_metadata: { trigger: 'manual', pre_tokens: 27346, post_tokens: 1452 },
   }))
   assert.equal(events.length, 1)
-  assert.equal(events[0].kind, 'system.notice')
-  assert.deepEqual(events[0].payload, {
-    level: 'info',
-    message: 'Compacted conversation (27.3K → 1.5K tokens).',
-    display: 'status',
+  assert.equal(events[0].kind, 'tool.completed')
+  assert.equal(events[0].status, 'completed')
+  assert.equal(events[0].payload.toolId, started[0].payload.toolId)
+  assert.equal(events[0].payload.label, 'Compacted context')
+  // Same success contract as Pi's PiCompaction: tokensBefore drives the
+  // "summarized ~NK tokens" detail in chat-ui's CompactionTool renderer.
+  assert.deepEqual(events[0].payload.result, {
+    success: {
+      markdown: 'Summarized ~27.3K tokens of earlier conversation to free up context.',
+      title: 'Context compacted',
+      tokensBefore: 27346,
+    },
   })
-
-  // Missing post_tokens still reports what was summarized; no stats degrades cleanly.
-  const preOnly = normalizer.normalize(systemMessage({
-    subtype: 'compact_boundary',
-    compact_metadata: { trigger: 'manual', pre_tokens: 980 },
-  }))
-  assert.equal(preOnly[0].payload?.message, 'Compacted conversation (980 tokens summarized).')
-  const bare = normalizer.normalize(systemMessage({ subtype: 'compact_boundary' }))
-  assert.equal(bare[0].payload?.message, 'Compacted conversation.')
 })
 
-test('auto compact_boundary emits the transcript compaction-divider message', () => {
+test('a bare compact_boundary synthesizes its own start row', () => {
   const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
   const events = normalizer.normalize(systemMessage({
     subtype: 'compact_boundary',
     compact_metadata: { trigger: 'auto', pre_tokens: 180000, post_tokens: 12000 },
   }))
-  assert.equal(events.length, 1)
-  // Exact string contract: ChatScrollableTranscript's isContextCompactionItem
-  // matches this message to render the ContextCompactionDivider.
-  assert.deepEqual(events[0].payload, {
-    level: 'info',
-    message: 'Context automatically compacted',
-    display: 'status',
+  assert.equal(events.length, 2)
+  assert.equal(events[0].kind, 'tool.started')
+  assert.equal(events[1].kind, 'tool.completed')
+  assert.equal(events[0].payload.toolId, events[1].payload.toolId)
+  const success = (events[1].payload.result as { success: Record<string, unknown> }).success
+  assert.equal(success.tokensBefore, 180000)
+
+  // Missing token stats degrade to the generic summary line.
+  const bare = normalizer.normalize(systemMessage({ subtype: 'compact_boundary' }))
+  const bareSuccess = (bare[1].payload.result as { success: Record<string, unknown> }).success
+  assert.deepEqual(bareSuccess, {
+    markdown: 'Summarized earlier conversation to free up context.',
+    title: 'Context compacted',
   })
 })

@@ -790,7 +790,8 @@ export class IncrementalAgentProcessor {
       const isTaskTool = toolName === 'task' || toolName === 'agent'
       // Context compaction is runtime housekeeping, not agent exploration; it
       // renders as its own status row instead of joining a "Ran …" group.
-      const isCompactionTool = toolName === 'picompaction'
+      // Pi emits `PiCompaction`; Claude Code emits `Compaction`.
+      const isCompactionTool = toolName === 'picompaction' || toolName === 'compaction'
 
       if (isTaskTool || isCompactionTool) {
         // Standalone tools close the current batch so their dedicated UI stays visible.
