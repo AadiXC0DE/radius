@@ -159,7 +159,7 @@ function normalizeToolResult(result: unknown, status?: CanonicalSolEventStatus):
   return { success: result }
 }
 
-type NormalizedFilePatch = {
+export type NormalizedFilePatch = {
   path: string
   kind: 'add' | 'modify' | 'delete'
   patch?: string
@@ -167,12 +167,27 @@ type NormalizedFilePatch = {
   firstChangedLine?: number
   linesAdded?: number
   linesRemoved?: number
+  isBinary?: boolean
 }
 
-function isFileEditTool(event: AgentToolCallEvent): boolean {
-  const kind = event.tool?.kind
-  if (kind === 'edit' || kind === 'write') return true
-  const haystack = `${event.toolName} ${event.toolLabel}`.toLowerCase()
+/**
+ * Harness-agnostic description of a completed tool call, used to derive
+ * `file.patch.updated` payloads. Every harness normalizer (pi, Claude Code,
+ * Codex, the chat-turn journal's legacy scrape) funnels its own tool-completion
+ * shape through this so the Last-turn diffs pipeline sees one patch format.
+ */
+export interface FilePatchToolCompletionInput {
+  toolName: string
+  toolLabel?: string
+  toolKind?: string
+  args?: unknown
+  result?: unknown
+  text?: string
+}
+
+function isFileEditToolCompletion(input: FilePatchToolCompletionInput): boolean {
+  if (input.toolKind === 'edit' || input.toolKind === 'write') return true
+  const haystack = `${input.toolName} ${input.toolLabel ?? ''}`.toLowerCase()
   return haystack.includes('applypatch')
     || haystack.includes('apply_patch')
     || /\b(edit|write|patch)\b/.test(haystack)
@@ -295,6 +310,55 @@ function normalizeFirstChangedLine(value: number | undefined): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 1
 }
 
+const REPLACEMENT_PATCH_CONTEXT_LINES = 3
+
+/**
+ * Build a single-hunk unified patch from before/after content of a changed
+ * region. The region may be an edit snippet rather than the whole file (Claude
+ * Code's Edit sends only old_string/new_string), so hunk offsets are anchored
+ * at `firstChangedLine` when the caller knows where the region starts and are
+ * best-effort (line 1) otherwise.
+ */
+function createReplacementPatch(
+  path: string,
+  before: string,
+  after: string,
+  firstChangedLine: number | undefined,
+): string | undefined {
+  if (before === after) return undefined
+  const oldLines = splitPatchContentLines(before)
+  const newLines = splitPatchContentLines(after)
+  let prefix = 0
+  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) prefix += 1
+  let suffix = 0
+  while (
+    suffix < oldLines.length - prefix
+    && suffix < newLines.length - prefix
+    && oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) suffix += 1
+  const removed = oldLines.slice(prefix, oldLines.length - suffix)
+  const added = newLines.slice(prefix, newLines.length - suffix)
+  if (removed.length === 0 && added.length === 0) return undefined
+  const contextBefore = oldLines.slice(Math.max(0, prefix - REPLACEMENT_PATCH_CONTEXT_LINES), prefix)
+  const contextAfter = oldLines.slice(oldLines.length - suffix, oldLines.length - suffix + REPLACEMENT_PATCH_CONTEXT_LINES)
+  const oldStart = Math.max(1, normalizeFirstChangedLine(firstChangedLine) + prefix - contextBefore.length)
+  const oldCount = contextBefore.length + removed.length + contextAfter.length
+  const newCount = contextBefore.length + added.length + contextAfter.length
+  const header = [
+    `diff --git ${patchPathLabel(path, 'a')} ${patchPathLabel(path, 'b')}`,
+    `--- ${patchPathLabel(path, 'a')}`,
+    `+++ ${patchPathLabel(path, 'b')}`,
+    `@@ -${oldStart},${oldCount} +${oldStart},${newCount} @@`,
+  ]
+  const body = [
+    ...contextBefore.map((line) => ` ${line}`),
+    ...removed.map((line) => `-${line}`),
+    ...added.map((line) => `+${line}`),
+    ...contextAfter.map((line) => ` ${line}`),
+  ]
+  return [...header, ...body, ''].join('\n')
+}
+
 function lineNumberedDisplayDiffBody(displayDiff: string): { lines: string[]; firstOldLine?: number; firstNewLine?: number } | null {
   const lines: string[] = []
   let firstOldLine: number | undefined
@@ -313,7 +377,7 @@ function lineNumberedDisplayDiffBody(displayDiff: string): { lines: string[]; fi
   return lines.length > 0 ? { lines, firstOldLine, firstNewLine } : null
 }
 
-function createPatchFromDisplayDiff(
+export function createPatchFromDisplayDiff(
   path: string,
   kind: NormalizedFilePatch['kind'],
   displayDiff: string | undefined,
@@ -356,12 +420,13 @@ function isUnifiedPatch(value: string | undefined): boolean {
   return Boolean(value?.trim() && /(^diff --git )|(^--- )|(^@@ )/m.test(value))
 }
 
-function filePatchFromPayload(payload: Record<string, unknown>): NormalizedFilePatch | null {
+export function filePatchFromPayload(payload: Record<string, unknown>): NormalizedFilePatch | null {
   const mergedPayload = mergeToolDetails(payload)
   const explicitPatch = stringPayload(mergedPayload.patch)
     || (isUnifiedPatch(stringPayload(mergedPayload.diffString)) ? stringPayload(mergedPayload.diffString) : '')
     || (isUnifiedPatch(stringPayload(mergedPayload.diff)) ? stringPayload(mergedPayload.diff) : '')
-  const displayDiff = stringPayload(mergedPayload.diff)
+  const displayDiff = stringPayload(mergedPayload.displayDiff)
+    || stringPayload(mergedPayload.diff)
     || stringPayload(mergedPayload.diffString)
   const path = normalizePatchPath(mergedPayload.path ?? mergedPayload.file_path ?? mergedPayload.filePath)
     || inferPatchPathFromUnifiedPatch(explicitPatch)
@@ -379,6 +444,9 @@ function filePatchFromPayload(payload: Record<string, unknown>): NormalizedFileP
     || createPatchFromDisplayDiff(path, kind, displayDiff, firstChangedLine)
     || (afterContent !== undefined && kind === 'add' ? createFullFilePatch(path, 'add', afterContent) : '')
     || (beforeContent !== undefined && kind === 'delete' ? createFullFilePatch(path, 'delete', beforeContent) : '')
+    || (beforeContent !== undefined && afterContent !== undefined && kind === 'modify'
+      ? createReplacementPatch(path, beforeContent, afterContent, firstChangedLine)
+      : '')
     || undefined
   const linesAdded = numberPayload(mergedPayload.linesAdded)
     ?? numberPayload(mergedPayload.additions)
@@ -396,20 +464,32 @@ function filePatchFromPayload(payload: Record<string, unknown>): NormalizedFileP
     ...(firstChangedLine !== undefined ? { firstChangedLine } : {}),
     ...(linesAdded !== undefined ? { linesAdded } : {}),
     ...(linesRemoved !== undefined ? { linesRemoved } : {}),
+    ...(mergedPayload.isBinary === true ? { isBinary: true } : {}),
   }
 }
 
-function filePatchesFromToolEvent(event: AgentToolCallEvent): NormalizedFilePatch[] {
-  if (event.subtype !== 'completed' || !isFileEditTool(event)) return []
-  const success = toolSuccessPayload(event.result)
+export function filePatchesFromToolCompletion(input: FilePatchToolCompletionInput): NormalizedFilePatch[] {
+  if (!isFileEditToolCompletion(input)) return []
+  const success = toolSuccessPayload(input.result)
   if (!success) return []
-  const args = recordPayload(event.args) ?? {}
+  const args = recordPayload(input.args) ?? {}
   const files = Array.isArray(success.files)
     ? success.files.map(recordPayload).filter((file): file is Record<string, unknown> => Boolean(file))
-    : [{ ...args, ...success }]
+    : [{ ...args, ...success, ...(input.text !== undefined ? { text: input.text } : {}) }]
   return files
     .map(filePatchFromPayload)
     .filter((file): file is NormalizedFilePatch => file !== null)
+}
+
+function filePatchesFromToolEvent(event: AgentToolCallEvent): NormalizedFilePatch[] {
+  if (event.subtype !== 'completed') return []
+  return filePatchesFromToolCompletion({
+    toolName: event.toolName,
+    toolLabel: event.toolLabel,
+    toolKind: event.tool?.kind,
+    args: event.args,
+    result: event.result,
+  })
 }
 
 export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEvent): AgentEvent[] {

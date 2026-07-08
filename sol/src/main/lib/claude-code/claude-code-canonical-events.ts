@@ -3,8 +3,22 @@ import {
   type ToolKind,
   type ToolMetadata,
 } from '@inspector/chat-core'
+// Namespace import + unwrap (mirrors pi-event-normalizer): chat-core value
+// imports only link reliably via subpath + CJS default-interop unwrapping
+// under the node:test tsx loader.
+import * as canonicalSolEventsModule from '@inspector/chat-core/agent/canonical-sol-events'
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
+
+type CanonicalSolEventsModule = typeof import('@inspector/chat-core/agent/canonical-sol-events')
+
+function unwrapModuleNamespace<T extends object>(module: T): T {
+  const defaultExport = Reflect.get(module, 'default')
+  return defaultExport && typeof defaultExport === 'object' ? defaultExport as T : module
+}
+
+const { filePatchesFromToolCompletion } =
+  unwrapModuleNamespace(canonicalSolEventsModule) as CanonicalSolEventsModule
 
 const CLAUDE_CODE_EVENT_SOURCE = 'claude-code' as const
 /** Prefix the in-process Sol browser MCP server prepends to every tool name. */
@@ -358,22 +372,118 @@ function countLines(text: string): number {
   return normalized.length === 0 ? 0 : normalized.split('\n').length
 }
 
+interface ClaudeStructuredPatchHunk {
+  oldStart: number
+  oldLines: number
+  newStart: number
+  newLines: number
+  lines: string[]
+}
+
+/**
+ * Hunks from the SDK's `tool_use_result` on Edit/Write tool_result messages.
+ * Returns [] when absent or malformed, so callers fall back to synthesizing a
+ * patch from the captured args (which lacks real file line numbers).
+ */
+function structuredPatchHunks(toolUseResult: unknown): ClaudeStructuredPatchHunk[] {
+  if (!toolUseResult || typeof toolUseResult !== 'object') return []
+  const raw = (toolUseResult as { structuredPatch?: unknown }).structuredPatch
+  if (!Array.isArray(raw) || raw.length === 0) return []
+  const hunks: ClaudeStructuredPatchHunk[] = []
+  for (const hunk of raw) {
+    if (!hunk || typeof hunk !== 'object') return []
+    const { oldStart, oldLines, newStart, newLines, lines } = hunk as Record<string, unknown>
+    if (
+      typeof oldStart !== 'number' || typeof oldLines !== 'number'
+      || typeof newStart !== 'number' || typeof newLines !== 'number'
+      || !Array.isArray(lines) || !lines.every((line): line is string => typeof line === 'string')
+    ) return []
+    hunks.push({ oldStart, oldLines, newStart, newLines, lines })
+  }
+  return hunks
+}
+
+/** Format Claude's structuredPatch hunks as a git-style unified patch. */
+function unifiedPatchFromStructuredPatch(path: string, hunks: ClaudeStructuredPatchHunk[]): string {
+  const label = path.replace(/\t/g, ' ').replace(/^\/+/, '')
+  const body = hunks.flatMap((hunk) => [
+    `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
+    ...hunk.lines,
+  ])
+  return [
+    `diff --git a/${label} b/${label}`,
+    `--- a/${label}`,
+    `+++ b/${label}`,
+    ...body,
+    '',
+  ].join('\n')
+}
+
+function firstChangedLineFromStructuredPatch(hunks: ClaudeStructuredPatchHunk[]): number | undefined {
+  const first = hunks[0]
+  if (!first) return undefined
+  let newLine = first.newStart
+  for (const line of first.lines) {
+    if (line.startsWith('+') || line.startsWith('-')) return newLine
+    newLine += 1
+  }
+  return first.newStart
+}
+
+function countStructuredPatchLines(hunks: ClaudeStructuredPatchHunk[], prefix: '+' | '-'): number {
+  return hunks.reduce(
+    (total, hunk) => total + hunk.lines.filter((line) => line.startsWith(prefix)).length,
+    0,
+  )
+}
+
+/**
+ * Report file paths relative to the session cwd (matching how pi's tools
+ * report), so chat cards and Last-turn diffs show `src/app.ts` instead of the
+ * absolute path. Files outside the cwd keep their absolute path — that is the
+ * honest label for e.g. a memory file in the user's home directory.
+ */
+function cwdRelativePath(path: string | undefined, cwd: string | undefined): string | undefined {
+  if (!path || !cwd) return path
+  const prefix = cwd.endsWith('/') ? cwd : `${cwd}/`
+  return path.startsWith(prefix) && path.length > prefix.length ? path.slice(prefix.length) : path
+}
+
 /**
  * Build the renderer-shaped `result.success` file metadata the interleaved file
  * card needs (`+N -M` counts and the diff disclosure) from the captured tool args
  * — Claude's tool_result text alone lacks path/diff/content. Field names mirror
  * what Codex emits and `SharedInterleavedExploreView` reads (path, newFile,
- * before/afterFullFileContent, linesAdded/linesRemoved). Edit's before/after are
- * the replaced span (best available without re-reading the file), so `+N -M`
- * reflects the edited region.
+ * before/afterFullFileContent, linesAdded/linesRemoved). When the SDK's
+ * tool_use_result carries structuredPatch hunks, an exact git-style `patch` is
+ * included (with real line numbers) so the Last-turn diffs pipeline renders it;
+ * otherwise Edit's before/after are the replaced span and `+N -M` reflects the
+ * edited region.
  */
-function fileResultMetadata(toolName: string, args: Record<string, unknown>): Record<string, unknown> | undefined {
-  const path =
+function fileResultMetadata(
+  toolName: string,
+  args: Record<string, unknown>,
+  toolUseResult?: unknown,
+  cwd?: string,
+): Record<string, unknown> | undefined {
+  const rawPath =
     typeof args.file_path === 'string'
       ? args.file_path
       : typeof args.notebook_path === 'string'
         ? args.notebook_path
         : undefined
+  const path = cwdRelativePath(rawPath, cwd)
+  const hunks = path ? structuredPatchHunks(toolUseResult) : []
+  const patchMeta = path && hunks.length > 0
+    ? {
+        patch: unifiedPatchFromStructuredPatch(path, hunks),
+        linesAdded: countStructuredPatchLines(hunks, '+'),
+        linesRemoved: countStructuredPatchLines(hunks, '-'),
+        ...(firstChangedLineFromStructuredPatch(hunks) !== undefined
+          ? { firstChangedLine: firstChangedLineFromStructuredPatch(hunks) }
+          : {}),
+      }
+    : undefined
   if (toolName === 'Write') {
     const after = typeof args.content === 'string' ? args.content : ''
     return {
@@ -384,6 +494,7 @@ function fileResultMetadata(toolName: string, args: Record<string, unknown>): Re
       content: after,
       linesAdded: countLines(after),
       linesRemoved: 0,
+      ...patchMeta,
     }
   }
   if (toolName === 'Edit') {
@@ -395,6 +506,7 @@ function fileResultMetadata(toolName: string, args: Record<string, unknown>): Re
       afterFullFileContent: after,
       linesAdded: countLines(after),
       linesRemoved: countLines(before),
+      ...patchMeta,
     }
   }
   if (toolName === 'NotebookEdit') {
@@ -404,6 +516,7 @@ function fileResultMetadata(toolName: string, args: Record<string, unknown>): Re
       afterFullFileContent: after,
       linesAdded: countLines(after),
       linesRemoved: 0,
+      ...patchMeta,
     }
   }
   return undefined
@@ -509,7 +622,12 @@ export class ClaudeCodeCanonicalEventNormalizer {
    *   messages, so assistant text/reasoning stream as deltas and the completed
    *   `assistant` message is used only to finalize (not re-emit) that text.
    */
-  constructor(private runId: string, private readonly streamText = false) {}
+  constructor(
+    private runId: string,
+    private readonly streamText = false,
+    /** Session working directory; file paths inside it are reported relative. */
+    private readonly cwd?: string,
+  ) {}
 
   /**
    * The normalizer now lives as long as the SDK session (which spans many Sol
@@ -891,7 +1009,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
       }
 
       this.toolInfoByCallId.delete(toolUseId)
-      const fileMeta = isError ? undefined : fileResultMetadata(toolName, info?.args ?? {})
+      const fileMeta = isError ? undefined : fileResultMetadata(toolName, info?.args ?? {}, evt.tool_use_result, this.cwd)
       const result = fileMeta
         ? {
             ...resultPayload,
@@ -903,17 +1021,40 @@ export class ClaudeCodeCanonicalEventNormalizer {
             },
           }
         : resultPayload
+      const completedToolName = displayToolName(toolName)
+      const completedLabel = withSubagentDescription(claudeToolLabel(toolName, kind, true), toolName, info?.args)
       events.push(toolEvent({
         kind: 'tool.completed',
         status: isError ? 'failed' : 'completed',
         toolId,
-        toolName: displayToolName(toolName),
-        label: withSubagentDescription(claudeToolLabel(toolName, kind, true), toolName, info?.args),
+        toolName: completedToolName,
+        label: completedLabel,
         ...(info?.args ? { args: info.args } : {}),
         result,
         tool: claudeToolMetadata(toolName),
         raw,
       }))
+      // File edits also emit the first-class file.patch.updated contract the
+      // Last-turn diffs pipeline consumes (mirrors Codex/Cursor/pi), instead of
+      // relying on the journal's legacy tool.completed payload scrape.
+      if (fileMeta) {
+        for (const file of filePatchesFromToolCompletion({
+          toolName: completedToolName,
+          toolLabel: completedLabel,
+          toolKind: kind,
+          args: info?.args,
+          result,
+        })) {
+          events.push({
+            kind: 'file.patch.updated',
+            status: 'completed',
+            parentId: toolId,
+            source: CLAUDE_CODE_EVENT_SOURCE,
+            payload: { toolId, toolName: completedToolName, file },
+            raw,
+          })
+        }
+      }
     }
     return events
   }

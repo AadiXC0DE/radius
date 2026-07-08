@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto'
 
+// Namespace import + unwrap (mirrors pi-event-normalizer): chat-core value
+// imports only link reliably via subpath + CJS default-interop unwrapping
+// under the node:test tsx loader.
+import * as canonicalSolEventsModule from '@inspector/chat-core/agent/canonical-sol-events'
 import { chatTurnService } from '@main/lib/chat/chat-turn-service'
 import type { ChatTurnFileChangeRecord } from '@main/lib/chat/chat-turn-journal'
 import type {
@@ -8,6 +12,16 @@ import type {
   ProjectGitTurnDiffEnumerateResponse,
   ProjectGitTurnDiffFilesResponse,
 } from '@shared/project-git/contracts'
+
+type CanonicalSolEventsModule = typeof import('@inspector/chat-core/agent/canonical-sol-events')
+
+function unwrapModuleNamespace<T extends object>(module: T): T {
+  const defaultExport = Reflect.get(module, 'default')
+  return defaultExport && typeof defaultExport === 'object' ? defaultExport as T : module
+}
+
+const { createPatchFromDisplayDiff } =
+  unwrapModuleNamespace(canonicalSolEventsModule) as CanonicalSolEventsModule
 
 type AggregatedTurnFileChange = {
   path: string
@@ -101,12 +115,24 @@ function aggregateNormalizedTurnFileChanges(records: ChatTurnFileChangeRecord[])
     const patchSections = sorted
       .map((record) => record.patch)
       .filter((patch): patch is string => typeof patch === 'string' && patch.length > 0)
-    const patch = patchSections.length > 0 ? patchSections.join('\n') : null
     const displayDiffSections = sorted
       .map((record) => record.displayDiff)
       .filter((displayDiff): displayDiff is string => typeof displayDiff === 'string' && displayDiff.length > 0)
     const displayDiff = displayDiffSections.length > 0 ? displayDiffSections.join('\n') : null
     const firstChangedLine = sorted.find((record) => record.firstChangedLine !== null)?.firstChangedLine ?? null
+    const status = statusFromRecord(latest)
+    // Records persisted before patch synthesis existed may carry only a
+    // line-numbered display diff; render that instead of an error row.
+    const patch = patchSections.length > 0
+      ? patchSections.join('\n')
+      : (displayDiff
+          ? createPatchFromDisplayDiff(
+              path,
+              status === 'added' ? 'add' : status === 'deleted' ? 'delete' : 'modify',
+              displayDiff,
+              firstChangedLine ?? undefined,
+            ) ?? null
+          : null)
     const additions = sorted.reduce((total, record) => total + record.additions, 0)
     const deletions = sorted.reduce((total, record) => total + record.deletions, 0)
     const revisionParts = sorted.flatMap((record) => [
@@ -119,7 +145,7 @@ function aggregateNormalizedTurnFileChanges(records: ChatTurnFileChangeRecord[])
     ])
     return {
       path,
-      status: statusFromRecord(latest),
+      status,
       additions,
       deletions,
       isBinary: sorted.some((record) => record.isBinary),

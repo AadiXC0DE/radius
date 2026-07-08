@@ -60,6 +60,9 @@ export {
 export {
   agentEventToCanonicalSolEvents,
   createCanonicalSolAgentEvent,
+  createPatchFromDisplayDiff,
+  filePatchFromPayload,
+  filePatchesFromToolCompletion,
   isCanonicalSolAgentEvent,
   projectCanonicalSolEventToAgentEvents,
   projectCanonicalSolEventsToAgentEvents,
@@ -80,6 +83,8 @@ export type {
   CanonicalSolAgentEvent,
   CanonicalSolEventInput,
   CanonicalSolEventStatus,
+  FilePatchToolCompletionInput,
+  NormalizedFilePatch,
   SolAgentEventKind,
 } from './canonical-sol-events'
 

@@ -2,6 +2,7 @@ import * as electron from 'electron'
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 
+import { SecureJsonStoreTransientCryptoError } from './secure-json-store-errors.ts'
 import {
   SecureJsonStoreTimeoutError,
   withSecureJsonStoreTimeout,
@@ -20,9 +21,16 @@ export type SecureJsonStoreDiscardDetail = {
   looksPlaintext: boolean
   encryptionAvailable: boolean
   message?: string
+  // Set on decrypt failures that were condemned only after the keychain
+  // round-tripped a canary with its current key — the file, not the keychain,
+  // is the problem (key rotated or ciphertext corrupt).
+  keychainHealthy?: boolean
+  // Where the undecryptable file was moved so it survives future save()s.
+  preservedAs?: string
 }
 
-export type SecureJsonStoreReadTimeoutDetail = {
+export type SecureJsonStoreReadTransientDetail = {
+  kind: 'timeout' | 'decrypt-failed'
   fileName: string
   bytes: number
   looksPlaintext: boolean
@@ -37,11 +45,42 @@ type StoreOptions<T> = {
   // user-visible state (e.g. the WorkOS session) should report this to
   // telemetry — from the user's perspective it is silent data loss.
   onExistingStateDiscarded?: (detail: SecureJsonStoreDiscardDetail) => void
-  // Invoked when decrypting an existing store file timed out. Unlike a
-  // discard this is TRANSIENT (the keychain was slow/stuck, not the data
-  // invalid): load() rejects with SecureJsonStoreTimeoutError instead of
-  // returning null, nothing is cached, and the next load() retries.
-  onReadTimedOut?: (detail: SecureJsonStoreReadTimeoutDetail) => void
+  // Invoked when reading an existing store file failed TRANSIENTLY (the
+  // keychain was slow, stuck, or unhealthy — not the data invalid): load()
+  // rejects with a SecureJsonStoreTransientCryptoError instead of returning
+  // null, nothing is cached, and the next load() retries.
+  onReadTransientFailure?: (detail: SecureJsonStoreReadTransientDetail) => void
+  // Waits between in-load decrypt retries while the keychain is unhealthy
+  // (post-update code-signature re-verification usually clears in seconds).
+  // Tests pass [] to fail fast.
+  decryptRetryDelaysMs?: number[]
+}
+
+// Two retries, ~4.5s total: long enough to outlast the post-auto-update
+// keychain ACL window in the field, short enough that startup callers
+// awaiting getSession() are not visibly hung.
+const DEFAULT_DECRYPT_RETRY_DELAYS_MS = [1_500, 3_000]
+
+// The keychain rejected the decrypt outright (as opposed to timing out, or
+// the decrypted text failing JSON parse/validation). Only these failures are
+// candidates for the transient-keychain treatment: a denial during the
+// post-update signature re-verification window looks EXACTLY like a wrong
+// key, so the caller must probe keychain health before condemning the file.
+class DecryptStepError extends Error {
+  constructor(message: string, readonly failure?: unknown) {
+    super(message)
+    this.name = 'DecryptStepError'
+  }
+}
+
+export class SecureJsonStoreDecryptFailedError extends SecureJsonStoreTransientCryptoError {
+  constructor(fileName: string, cause?: unknown) {
+    super(
+      `Secure JSON store decrypt failed for ${fileName} while the keychain was unhealthy; treating as transient`,
+      cause === undefined ? undefined : { cause },
+    )
+    this.name = 'SecureJsonStoreDecryptFailedError'
+  }
 }
 
 type SecureJsonStoreSafeStorageRuntime = {
@@ -232,21 +271,68 @@ export class SecureJsonStore<T> {
   }
 
   private async decrypt(buffer: Buffer): Promise<string> {
-    const mode = await this.encryptionMode('decrypt')
+    let mode: SecureJsonStoreEncryptionMode | null
+    try {
+      mode = await this.encryptionMode('decrypt')
+    } catch (error) {
+      if (error instanceof SecureJsonStoreTimeoutError) throw error
+      throw new DecryptStepError(secureJsonStoreErrorMessage(error) ?? 'availability check failed', error)
+    }
     if (mode === 'async' && hasAsyncSafeStorageRuntime(this.runtime.safeStorage)) {
-      const decrypted = await withSecureJsonStoreTimeout(
-        this.runtime.safeStorage.decryptStringAsync(buffer),
-        {
-          fileName: this.options.fileName,
-          operation: 'decrypt',
-        },
-      )
-      return decrypted.result
+      try {
+        const decrypted = await withSecureJsonStoreTimeout(
+          this.runtime.safeStorage.decryptStringAsync(buffer),
+          {
+            fileName: this.options.fileName,
+            operation: 'decrypt',
+          },
+        )
+        return decrypted.result
+      } catch (error) {
+        if (error instanceof SecureJsonStoreTimeoutError) throw error
+        throw new DecryptStepError(secureJsonStoreErrorMessage(error) ?? 'decrypt failed', error)
+      }
     }
     if (mode === 'sync' && hasSyncSafeStorageRuntime(this.runtime.safeStorage)) {
-      return this.runtime.safeStorage.decryptString(buffer)
+      try {
+        return this.runtime.safeStorage.decryptString(buffer)
+      } catch (error) {
+        throw new DecryptStepError(secureJsonStoreErrorMessage(error) ?? 'decrypt failed', error)
+      }
     }
-    throw new Error(`Secure JSON store encryption unavailable for ${this.options.fileName}; cannot decrypt existing state`)
+    throw new DecryptStepError(`Secure JSON store encryption unavailable for ${this.options.fileName}; cannot decrypt existing state`)
+  }
+
+  // Round-trip a canary through safeStorage with the CURRENT key. If this
+  // fails, the keychain itself is unhealthy (locked, denying, or still
+  // re-verifying the post-update code signature) and stored ciphertext must
+  // not be blamed for a failed decrypt.
+  private async keychainCanaryHealthy(): Promise<boolean> {
+    const canary = `sol-secure-json-store-canary:${this.options.fileName}`
+    try {
+      return (await this.decrypt(await this.encrypt(canary))) === canary
+    } catch {
+      return false
+    }
+  }
+
+  // Move an undecryptable file aside instead of leaving it in place: the next
+  // save() would otherwise overwrite ciphertext that a later launch (or a
+  // support session) might still be able to recover. Timestamped so repeated
+  // discards never overwrite an earlier preserved copy.
+  private async preserveUndecryptableFile(): Promise<string | undefined> {
+    const filePath = this.filePath()
+    const preservedPath = `${filePath}.undecryptable-${Date.now()}`
+    try {
+      await fs.rename(filePath, preservedPath)
+      return preservedPath
+    } catch (error) {
+      console.warn('[browser-shell:secure-json-store] failed to preserve undecryptable secure store file', {
+        fileName: this.options.fileName,
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return undefined
+    }
   }
 
   async load(): Promise<T | null> {
@@ -325,53 +411,100 @@ export class SecureJsonStore<T> {
     // WorkOS session after an auto-update relaunch. Log loudly (unconditionally,
     // not behind a debug flag) with the failure classification so this is
     // diagnosable in the field instead of a silent sign-out.
-    try {
-      const parsed = JSON.parse(await this.decode(buffer)) as unknown
-      if (this.options.validate(parsed)) return parsed
-      this.reportExistingStateDiscarded({
-        fileName: this.options.fileName,
-        bytes: buffer.byteLength,
-        reason: 'schema-validation-failed',
-        looksPlaintext: secureJsonStoreBufferLooksPlaintext(buffer),
-        encryptionAvailable: await this.encryptionAvailable(),
-      })
-      return null
-    } catch (error) {
-      if (error instanceof SecureJsonStoreTimeoutError) {
-        // A hung keychain is transient: the data on disk is (as far as we
-        // know) still valid, we just could not decrypt it in time — e.g. the
-        // first post-auto-update launch while macOS re-verifies the bundle's
-        // code signature before honoring the Keychain ACL. Returning null
-        // here would be indistinguishable from "no state" and led straight
-        // to a spurious logout (ISSUE-0 follow-up). Instead: report, cache
-        // nothing, and rethrow so this load() rejects and the NEXT load()
-        // retries the decrypt.
-        const detail: SecureJsonStoreReadTimeoutDetail = {
+    const retryDelaysMs = this.options.decryptRetryDelaysMs ?? DEFAULT_DECRYPT_RETRY_DELAYS_MS
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const parsed = JSON.parse(await this.decode(buffer)) as unknown
+        if (this.options.validate(parsed)) return parsed
+        this.reportExistingStateDiscarded({
           fileName: this.options.fileName,
           bytes: buffer.byteLength,
+          reason: 'schema-validation-failed',
           looksPlaintext: secureJsonStoreBufferLooksPlaintext(buffer),
-          message: error.message,
-        }
-        console.warn('[browser-shell:secure-json-store] decrypting existing secure store state timed out; treating as transient', detail)
-        try {
-          this.options.onReadTimedOut?.(detail)
-        } catch (hookError) {
-          console.warn('[browser-shell:secure-json-store] onReadTimedOut handler threw', {
+          encryptionAvailable: await this.encryptionAvailable(),
+        })
+        return null
+      } catch (error) {
+        if (error instanceof SecureJsonStoreTimeoutError) {
+          // A hung keychain is transient: the data on disk is (as far as we
+          // know) still valid, we just could not decrypt it in time — e.g. the
+          // first post-auto-update launch while macOS re-verifies the bundle's
+          // code signature before honoring the Keychain ACL. Returning null
+          // here would be indistinguishable from "no state" and led straight
+          // to a spurious logout (ISSUE-0 follow-up). Instead: report, cache
+          // nothing, and rethrow so this load() rejects and the NEXT load()
+          // retries the decrypt.
+          this.reportReadTransientFailure({
+            kind: 'timeout',
             fileName: this.options.fileName,
-            message: hookError instanceof Error ? hookError.message : String(hookError),
+            bytes: buffer.byteLength,
+            looksPlaintext: secureJsonStoreBufferLooksPlaintext(buffer),
+            message: error.message,
           })
+          throw error
         }
-        throw error
+        if (error instanceof DecryptStepError) {
+          // The keychain answered but rejected the decrypt. That is exactly
+          // what a transient post-update ACL denial looks like on the 43.x
+          // Electron fork (it errors instantly where 42.x hung), so a hard
+          // error alone must not condemn the file: probe keychain health
+          // with a canary round-trip first.
+          if (await this.keychainCanaryHealthy()) {
+            // The keychain round-trips fine with its current key, yet this
+            // file still fails: the key genuinely no longer matches (rotated
+            // key or corrupted ciphertext). Discarding is correct — but move
+            // the file aside rather than leaving it for save() to clobber.
+            const preservedAs = await this.preserveUndecryptableFile()
+            this.reportExistingStateDiscarded({
+              fileName: this.options.fileName,
+              bytes: buffer.byteLength,
+              reason: 'decrypt-or-parse-error',
+              looksPlaintext: secureJsonStoreBufferLooksPlaintext(buffer),
+              encryptionAvailable: true,
+              message: error.message,
+              keychainHealthy: true,
+              preservedAs,
+            })
+            return null
+          }
+          if (attempt < retryDelaysMs.length) {
+            // Keychain unhealthy: wait out the post-update verification
+            // window and retry within this load() so the session is usually
+            // back before any caller renders a signed-out state.
+            await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]))
+            continue
+          }
+          this.reportReadTransientFailure({
+            kind: 'decrypt-failed',
+            fileName: this.options.fileName,
+            bytes: buffer.byteLength,
+            looksPlaintext: secureJsonStoreBufferLooksPlaintext(buffer),
+            message: error.message,
+          })
+          throw new SecureJsonStoreDecryptFailedError(this.options.fileName, error.failure)
+        }
+        this.reportExistingStateDiscarded({
+          fileName: this.options.fileName,
+          bytes: buffer.byteLength,
+          reason: 'decrypt-or-parse-error',
+          looksPlaintext: secureJsonStoreBufferLooksPlaintext(buffer),
+          encryptionAvailable: await this.encryptionAvailable(),
+          message: error instanceof Error ? error.message : String(error),
+        })
+        return null
       }
-      this.reportExistingStateDiscarded({
+    }
+  }
+
+  private reportReadTransientFailure(detail: SecureJsonStoreReadTransientDetail): void {
+    console.warn('[browser-shell:secure-json-store] transient failure reading existing secure store state; keeping file for retry', detail)
+    try {
+      this.options.onReadTransientFailure?.(detail)
+    } catch (hookError) {
+      console.warn('[browser-shell:secure-json-store] onReadTransientFailure handler threw', {
         fileName: this.options.fileName,
-        bytes: buffer.byteLength,
-        reason: 'decrypt-or-parse-error',
-        looksPlaintext: secureJsonStoreBufferLooksPlaintext(buffer),
-        encryptionAvailable: await this.encryptionAvailable(),
-        message: error instanceof Error ? error.message : String(error),
+        message: hookError instanceof Error ? hookError.message : String(hookError),
       })
-      return null
     }
   }
 
