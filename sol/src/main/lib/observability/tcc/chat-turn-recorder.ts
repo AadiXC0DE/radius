@@ -9,6 +9,7 @@ import {
   tccEnvironmentFromApiKey,
 } from '@inspector/contracts'
 
+import { getActiveDomainSkillVersion } from './domain-skill-versions'
 import {
   extractTccRunUuid,
   readPiTccCustomEndpoint,
@@ -141,6 +142,9 @@ function buildChatTurnTccMetadata(
   const { context } = record
   const environment = tccEnvironmentFromApiKey(readPiTccTelemetryApiKey(env))
   const model = parseTccRuntimeModel(context.modelId, { defaultProvider: context.provider })
+  // Read at metadata-build time (turn end), so the skill version noted while
+  // building this turn's prompt hint is already registered.
+  const domainSkill = getActiveDomainSkillVersion(context.conversationId)
   return stringTccMetadata({
     'tcc.agent': buildTccAgentName('sol-browser-chat', context.provider) ?? 'sol-browser-chat',
     product: 'sol',
@@ -151,6 +155,7 @@ function buildChatTurnTccMetadata(
     turnId: context.turnId,
     turnStatus: end.status,
     ...(context.harnessLabel ? { harness: context.harnessLabel } : {}),
+    ...(domainSkill ? { domainSkill: `${domainSkill.domain}@${domainSkill.hash}` } : {}),
     ...(environment ? { environment } : {}),
     ...buildTccModelMetadata({
       provider: model.provider || context.provider,

@@ -92,6 +92,9 @@ export class AgentBrowserSession {
   // explicit target acquisition (claim, open, navigate, create).
   lostActivePage: { targetId: string; url: string; title: string } | null = null
   readonly pages = new Map<number, AgentPage>()
+  // Domains whose saved skill has already been surfaced to the agent in this
+  // session, so mid-run navigation disclosures fire once per domain.
+  readonly disclosedSkillDomains = new Set<string>()
   lastUsedAt: number
 
   private readonly deps: AgentBrowserSessionDeps

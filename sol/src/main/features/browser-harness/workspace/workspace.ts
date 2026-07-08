@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -12,6 +12,8 @@ import {
   onSkillsChanged,
   stripSkillFrontmatter,
 } from '../../../lib/skills/skills-service.ts'
+
+import { noteActiveDomainSkillVersion } from '../../../lib/observability/tcc/domain-skill-versions.ts'
 
 import { BROWSER_HARNESS_EXTENSION_ID } from './browser-harness-ids.ts'
 
@@ -74,6 +76,17 @@ export type BrowserHarnessSavedArtifact = {
   kind: BrowserHarnessArtifactKind
   path: string
   attemptsPath?: string
+  detail?: string
+}
+
+// Caps keep agent saves from ballooning the injected prompt context (SKILL.md
+// travels into every matching turn) and bound the notes fast-state file.
+export const BROWSER_HARNESS_SKILL_MAX_BYTES = 64 * 1024
+export const BROWSER_HARNESS_HELPER_MAX_BYTES = 128 * 1024
+export const BROWSER_HARNESS_NOTES_MAX_BYTES = 256 * 1024
+
+export function getDomainSkillDir(profileRoot: string, domain: string): string {
+  return path.join(profileRoot, 'domain-skills', sanitizeHarnessPathSegment(domain, 'current-site'))
 }
 
 export function getBrowserHarnessWorkspacesRoot(userDataPath: string): string {
@@ -122,6 +135,14 @@ export function getBrowserHarnessProfileRoot(
   context: SolAgentHostBrowserHarnessContext | undefined,
 ): string {
   return path.join(getBrowserHarnessProfilesRoot(userDataPath), getBrowserHarnessProfileKey(context))
+}
+
+export function getBrowserHarnessProfileRootForProfileId(
+  userDataPath: string,
+  profileId: string | null | undefined,
+): string {
+  const segment = profileId?.trim() ? sanitizeHarnessPathSegment(profileId, 'default') : 'default'
+  return path.join(getBrowserHarnessProfilesRoot(userDataPath), segment)
 }
 
 /**
@@ -411,6 +432,59 @@ function resolveArtifactPath(
   }
 }
 
+/**
+ * Import the helper source from a staging directory before it lands in
+ * helpers/. Module load errors surface at save time (where the agent can fix
+ * them) instead of at browser_run time, where a broken module would just make
+ * the helper silently absent.
+ */
+export async function validateBrowserHarnessHelperModule(finalPath: string, content: string): Promise<void> {
+  const stagingDir = path.join(path.dirname(finalPath), '.staging')
+  await mkdir(stagingDir, { recursive: true })
+  const stagingPath = path.join(stagingDir, `${process.pid}-${Date.now()}.mjs`)
+  await writeUtf8File(stagingPath, content)
+  try {
+    const moduleUrl = pathToFileURL(stagingPath)
+    moduleUrl.searchParams.set('staged', String(Date.now()))
+    await import(moduleUrl.href)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    throw new Error(`browser_save_skill helper module failed to load; fix it and retry: ${message}`)
+  } finally {
+    await rm(stagingPath, { force: true })
+  }
+}
+
+export function domainNotesPathForSkillPath(skillPath: string): string {
+  return path.join(path.dirname(skillPath), 'NOTES.md')
+}
+
+const DOMAIN_NOTES_HEADER = [
+  '# Notes',
+  '',
+  'Raw per-run observations for this domain. The offline consolidation pass',
+  'folds these into SKILL.md and prunes consumed entries.',
+  '',
+].join('\n')
+
+async function appendDomainNote(notesPath: string, content: string): Promise<void> {
+  const existing = (await readIfExists(notesPath)) ?? DOMAIN_NOTES_HEADER
+  const entry = `\n---\n${new Date().toISOString()}\n\n${content.trim()}\n`
+  let next = existing + entry
+  if (Buffer.byteLength(next, 'utf8') > BROWSER_HARNESS_NOTES_MAX_BYTES) {
+    // Drop oldest entries until under the cap; consolidation should prune
+    // long before this triggers.
+    const parts = next.split('\n---\n')
+    const header = parts.shift() ?? ''
+    while (parts.length > 1 && Buffer.byteLength([header, ...parts].join('\n---\n'), 'utf8') > BROWSER_HARNESS_NOTES_MAX_BYTES) {
+      parts.shift()
+    }
+    next = [header, ...parts].join('\n---\n')
+  }
+  await mkdir(path.dirname(notesPath), { recursive: true })
+  await writeUtf8File(notesPath, next)
+}
+
 export async function saveBrowserHarnessArtifact(
   roots: BrowserHarnessStorageRoots,
   input: BrowserHarnessSaveArtifactInput,
@@ -430,6 +504,32 @@ export async function saveBrowserHarnessArtifact(
     const attemptsRelative = path.relative(baseRoot, attemptsPath)
     if (attemptsRelative.startsWith('..') || path.isAbsolute(attemptsRelative)) {
       throw new Error('Refusing to write browser harness attempts outside the harness workspace.')
+    }
+  }
+
+  const maxBytes = kind === 'helper' ? BROWSER_HARNESS_HELPER_MAX_BYTES : BROWSER_HARNESS_SKILL_MAX_BYTES
+  if (Buffer.byteLength(content, 'utf8') > maxBytes) {
+    throw new Error(
+      `browser_save_skill content exceeds ${maxBytes} bytes for kind "${kind}"; save a tighter artifact.`,
+    )
+  }
+
+  if (kind === 'helper') {
+    await validateBrowserHarnessHelperModule(filePath, content)
+  }
+
+  if (kind === 'domain') {
+    const existingSkill = await readIfExists(filePath)
+    if (existingSkill?.trim()) {
+      // Fast/slow split: the first save seeds SKILL.md; once it exists the
+      // consolidation pass owns it, and agent saves append to NOTES.md.
+      const notesPath = domainNotesPathForSkillPath(filePath)
+      await appendDomainNote(notesPath, content)
+      return {
+        kind,
+        path: notesPath,
+        detail: 'A SKILL.md already exists for this domain, so this was appended to NOTES.md; the consolidation pass folds notes into SKILL.md.',
+      }
     }
   }
 
@@ -517,19 +617,20 @@ async function readWorkflowSkills(workspaceRoot: string, limit: number): Promise
   }
 }
 
-async function readDomainSkill(
+export async function findDomainSkill(
   roots: BrowserHarnessStorageRoots,
   domain: string,
-): Promise<string | null> {
+): Promise<{ content: string; path: string } | null> {
   const segment = sanitizeHarnessPathSegment(domain, 'current-site')
-  const profileSkill = await readIfExists(
-    path.join(roots.profileRoot, 'domain-skills', segment, 'SKILL.md'),
-  )
-  if (profileSkill?.trim()) return profileSkill
+  const profilePath = path.join(roots.profileRoot, 'domain-skills', segment, 'SKILL.md')
+  const profileSkill = await readIfExists(profilePath)
+  if (profileSkill?.trim()) return { content: profileSkill, path: profilePath }
   // Legacy location: domain skills were workspace-keyed before they moved to
   // the profile root. Reads fall back so existing knowledge keeps resolving;
   // writes only ever go to the profile root.
-  return readIfExists(path.join(roots.workspaceRoot, 'domain-skills', segment, 'SKILL.md'))
+  const legacyPath = path.join(roots.workspaceRoot, 'domain-skills', segment, 'SKILL.md')
+  const legacySkill = await readIfExists(legacyPath)
+  return legacySkill?.trim() ? { content: legacySkill, path: legacyPath } : null
 }
 
 export async function buildBrowserHarnessSkillHint(
@@ -545,9 +646,17 @@ export async function buildBrowserHarnessSkillHint(
 
   const domain = domainFromHarnessContext(context)
   if (domain) {
-    const domainSkill = await readDomainSkill(roots, domain)
-    if (domainSkill?.trim()) {
-      parts.push('', `## Browser Harness Domain Skill: ${domain}`, domainSkill.trim())
+    const domainSkill = await findDomainSkill(roots, domain)
+    if (domainSkill) {
+      const conversationId = context?.identity?.conversationId
+      if (conversationId) {
+        noteActiveDomainSkillVersion(
+          conversationId,
+          domain,
+          createHash('sha256').update(domainSkill.content).digest('hex').slice(0, 12),
+        )
+      }
+      parts.push('', `## Browser Harness Domain Skill: ${domain}`, domainSkill.content.trim())
     }
   }
 

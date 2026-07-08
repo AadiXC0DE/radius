@@ -130,9 +130,9 @@ export function createBrowserHarnessToolDefinitions(
     {
       name: 'browser_save_skill',
       description:
-        'Persist a reusable local browser helper, domain skill, interaction skill, or workflow skill in the current Sol harness workspace. Workflow skills create SKILL.md plus an ATTEMPTS.md ledger.',
+        'Persist a reusable local browser helper, domain skill, interaction skill, or workflow skill. Helper modules are load-checked at save time. Domain saves seed SKILL.md on first save; afterwards they append to the domain\'s NOTES.md as raw observations for the offline consolidation pass, which owns SKILL.md. Workflow skills create SKILL.md plus an ATTEMPTS.md ledger.',
       promptSnippet:
-        'browser_save_skill: save reusable helpers or process-oriented browser workflows after a pattern proves repeatable; workflow skills include ATTEMPTS.md.',
+        'browser_save_skill: save reusable helpers or process-oriented browser workflows after a pattern proves repeatable; domain saves become notes for offline consolidation once a SKILL.md exists; workflow skills include ATTEMPTS.md.',
       parameters: BrowserSaveSkillParams,
       prepareArguments: prepareBrowserSaveSkillArguments,
       execute: async (_toolCallId, params) => executeBrowserHarnessTool('browser_save_skill', params),

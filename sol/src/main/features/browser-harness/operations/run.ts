@@ -18,6 +18,7 @@ import {
   diffBrowserHarnessTargets,
   normalizeBrowserHarnessTab,
 } from './browser-harness-observation.ts'
+import { domainSkillDisclosureForUrl } from './domain-skill-disclosure.ts'
 import {
   captureBrowserScreenshot,
   getDomSummary,
@@ -48,7 +49,8 @@ export async function runCode(
 ): Promise<Record<string, unknown>> {
   const { code, timeoutMs, groupTitle } = parseBrowserRunInput(input)
   const beforeTargets = getTargetSnapshots(context)
-  const { page, created } = await browserSessions.for(context).ensureActivePageWithInfo(context, {
+  const session = browserSessions.for(context)
+  const { page, created } = await session.ensureActivePageWithInfo(context, {
     ...(groupTitle ? { groupTitle } : {}),
   })
   const wc = page.wc
@@ -73,10 +75,12 @@ export async function runCode(
     },
   })
   const afterTargets = getTargetSnapshots(context)
+  const domainSkillAvailable = await domainSkillDisclosureForUrl(context, session, wc.getURL())
   return {
     ...result,
     tab: normalizeBrowserHarnessTab(context, wc),
     targetDelta: diffBrowserHarnessTargets(beforeTargets, afterTargets),
+    ...(domainSkillAvailable ? { domainSkillAvailable } : {}),
     ...(created ? { opened: normalizedOpenedPage(page), background: true } : {}),
   }
 }
