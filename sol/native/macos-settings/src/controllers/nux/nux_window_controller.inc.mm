@@ -87,7 +87,7 @@ static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL s
   SolNuxAuthLayoutMetrics metrics = {};
 
   CGFloat formX = floor((NSWidth(paneBounds) - SolNuxAuthFormWidth) / 2.0);
-  CGFloat y = floor((NSHeight(paneBounds) - (signupMode ? 412.0 : 344.0)) / 2.0);
+  CGFloat y = floor((NSHeight(paneBounds) - (signupMode ? 428.0 : 360.0)) / 2.0);
 
   metrics.titleFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 34.0);
   y += 54.0;
@@ -105,9 +105,10 @@ static SolNuxAuthLayoutMetrics SolNuxAuthLayoutForPane(NSRect paneBounds, BOOL s
   y += 52.0;
 
   // Fixed slot between the submit button and the OR divider so errors never
-  // shift the social buttons or switch row when they appear.
-  metrics.errorFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 48.0);
-  y += 56.0;
+  // shift the social buttons or switch row when they appear. Four lines at
+  // 13pt — the account-exists message with a long email needs the room.
+  metrics.errorFrame = NSMakeRect(formX, y, SolNuxAuthFormWidth, 64.0);
+  y += 72.0;
 
   CGFloat dividerLabelWidth = 28.0;
   CGFloat dividerGap = 12.0;
