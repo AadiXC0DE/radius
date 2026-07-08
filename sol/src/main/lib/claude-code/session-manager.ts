@@ -808,7 +808,7 @@ export class ClaudeCodeSessionManager {
       conversationId: args.conversationId,
       fingerprint,
       client,
-      normalizer: new ClaudeCodeCanonicalEventNormalizer(`claude-run-${randomUUID()}`, true),
+      normalizer: new ClaudeCodeCanonicalEventNormalizer(`claude-run-${randomUUID()}`, true, args.cwd),
       pump: Promise.resolve(),
       currentTurn: null,
       pendingTurns: [],

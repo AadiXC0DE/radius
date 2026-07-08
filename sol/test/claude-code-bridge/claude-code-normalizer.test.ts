@@ -689,3 +689,178 @@ test('the wait row carries the waited-on task list for the expandable UI', () =>
   const rearmedArgs = rearmed?.payload.args as { backgroundWait?: { tasks?: Array<{ description: string }> } }
   assert.deepEqual(rearmedArgs.backgroundWait?.tasks?.map((task) => task.description), ['second job'])
 })
+
+function userToolResult(args: {
+  toolId: string
+  content?: unknown
+  toolUseResult?: unknown
+}): SDKMessage {
+  return {
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: args.toolId, content: args.content ?? 'ok' }] },
+    ...(args.toolUseResult !== undefined ? { tool_use_result: args.toolUseResult } : {}),
+  } as unknown as SDKMessage
+}
+
+test('Edit results with structuredPatch emit file.patch.updated with an exact unified patch', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'edit-1',
+    toolName: 'Edit',
+    input: { file_path: '/repo/src/app.ts', old_string: 'const a = 1', new_string: 'const a = 2' },
+  }))
+  const events = normalizer.normalize(userToolResult({
+    toolId: 'edit-1',
+    content: 'The file /repo/src/app.ts has been updated.',
+    toolUseResult: {
+      filePath: '/repo/src/app.ts',
+      oldString: 'const a = 1',
+      newString: 'const a = 2',
+      structuredPatch: [{
+        oldStart: 10,
+        oldLines: 3,
+        newStart: 10,
+        newLines: 3,
+        lines: [' before', '-const a = 1', '+const a = 2', ' after'],
+      }],
+      userModified: false,
+    },
+  }))
+
+  const completed = events.find((event) => event.kind === 'tool.completed')
+  assert.ok(completed)
+  const patchEvent = events.find((event) => event.kind === 'file.patch.updated')
+  assert.ok(patchEvent, 'expected a file.patch.updated event alongside the tool completion')
+  assert.equal(patchEvent.parentId, 'edit-1')
+  const file = patchEvent.payload.file as Record<string, unknown>
+  assert.equal(file.path, 'repo/src/app.ts')
+  assert.equal(file.kind, 'modify')
+  assert.equal(file.firstChangedLine, 11)
+  assert.equal(file.linesAdded, 1)
+  assert.equal(file.linesRemoved, 1)
+  assert.equal(file.patch, [
+    'diff --git a/repo/src/app.ts b/repo/src/app.ts',
+    '--- a/repo/src/app.ts',
+    '+++ b/repo/src/app.ts',
+    '@@ -10,3 +10,3 @@',
+    ' before',
+    '-const a = 1',
+    '+const a = 2',
+    ' after',
+    '',
+  ].join('\n'))
+})
+
+test('Edit results without structuredPatch still emit a renderable synthesized patch', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'edit-2',
+    toolName: 'Edit',
+    input: { file_path: '/repo/src/app.ts', old_string: 'old line', new_string: 'new line' },
+  }))
+  const events = normalizer.normalize(userToolResult({
+    toolId: 'edit-2',
+    content: 'The file /repo/src/app.ts has been updated.',
+  }))
+
+  const patchEvent = events.find((event) => event.kind === 'file.patch.updated')
+  assert.ok(patchEvent)
+  const file = patchEvent.payload.file as Record<string, unknown>
+  assert.equal(file.kind, 'modify')
+  // No line-number source, so the hunk anchors at line 1 — renderable, not exact.
+  assert.equal(file.patch, [
+    'diff --git a/repo/src/app.ts b/repo/src/app.ts',
+    '--- a/repo/src/app.ts',
+    '+++ b/repo/src/app.ts',
+    '@@ -1,1 +1,1 @@',
+    '-old line',
+    '+new line',
+    '',
+  ].join('\n'))
+})
+
+test('Write results emit file.patch.updated with a new-file patch', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'write-1',
+    toolName: 'Write',
+    input: { file_path: '/repo/src/new.ts', content: 'line one\nline two\n' },
+  }))
+  const events = normalizer.normalize(userToolResult({
+    toolId: 'write-1',
+    content: 'File created successfully at: /repo/src/new.ts',
+  }))
+
+  const patchEvent = events.find((event) => event.kind === 'file.patch.updated')
+  assert.ok(patchEvent)
+  const file = patchEvent.payload.file as Record<string, unknown>
+  assert.equal(file.path, 'repo/src/new.ts')
+  assert.equal(file.kind, 'add')
+  assert.equal(file.linesAdded, 2)
+  assert.equal(file.patch, [
+    'diff --git a/repo/src/new.ts b/repo/src/new.ts',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/repo/src/new.ts',
+    '@@ -0,0 +1,2 @@',
+    '+line one',
+    '+line two',
+    '',
+  ].join('\n'))
+})
+
+test('failed edit tool results do not emit file.patch.updated', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'edit-3',
+    toolName: 'Edit',
+    input: { file_path: '/repo/src/app.ts', old_string: 'a', new_string: 'b' },
+  }))
+  const events = normalizer.normalize({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'edit-3', content: 'String not found', is_error: true }] },
+  } as unknown as SDKMessage)
+
+  assert.equal(events.some((event) => event.kind === 'file.patch.updated'), false)
+})
+
+test('file paths inside the session cwd are reported relative', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1', false, '/repo')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'edit-4',
+    toolName: 'Edit',
+    input: { file_path: '/repo/src/app.ts', old_string: 'a', new_string: 'b' },
+  }))
+  const events = normalizer.normalize(userToolResult({
+    toolId: 'edit-4',
+    content: 'The file /repo/src/app.ts has been updated.',
+    toolUseResult: {
+      filePath: '/repo/src/app.ts',
+      oldString: 'a',
+      newString: 'b',
+      structuredPatch: [{ oldStart: 5, oldLines: 1, newStart: 5, newLines: 1, lines: ['-a', '+b'] }],
+    },
+  }))
+
+  const completed = events.find((event) => event.kind === 'tool.completed')
+  assert.ok(completed)
+  const success = (completed.payload.result as { success: Record<string, unknown> }).success
+  assert.equal(success.path, 'src/app.ts')
+  const patchEvent = events.find((event) => event.kind === 'file.patch.updated')
+  assert.ok(patchEvent)
+  const file = patchEvent.payload.file as Record<string, unknown>
+  assert.equal(file.path, 'src/app.ts')
+  assert.match(String(file.patch), /^diff --git a\/src\/app\.ts b\/src\/app\.ts\n/)
+
+  // Files outside the cwd keep their absolute path.
+  normalizer.normalize(assistantToolUse({
+    toolId: 'edit-5',
+    toolName: 'Edit',
+    input: { file_path: '/home/user/.claude/memory.md', old_string: 'x', new_string: 'y' },
+  }))
+  const outside = normalizer.normalize(userToolResult({ toolId: 'edit-5', content: 'updated' }))
+  const outsideCompleted = outside.find((event) => event.kind === 'tool.completed')
+  assert.ok(outsideCompleted)
+  const outsideSuccess = (outsideCompleted.payload.result as { success: Record<string, unknown> }).success
+  assert.equal(outsideSuccess.path, '/home/user/.claude/memory.md')
+})
