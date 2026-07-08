@@ -84,6 +84,13 @@ function parseWebContentsId(value: unknown): number | null {
 export class AgentBrowserSession {
   readonly key: string
   activePage: AgentPage | null = null
+  // Set when the active target dies underneath the session (tab closed,
+  // renderer crashed) rather than being deliberately released. While set, a
+  // bare ensure (browser_run with no navigation intent) refuses to invent a
+  // replacement tab: the old fallback silently adopted the newtab page — a
+  // chat-shaped surface that assertions then graded against. Cleared by any
+  // explicit target acquisition (claim, open, navigate, create).
+  lostActivePage: { targetId: string; url: string; title: string } | null = null
   readonly pages = new Map<number, AgentPage>()
   lastUsedAt: number
 
@@ -122,8 +129,9 @@ export class AgentBrowserSession {
 
   async ensureActivePageWithInfo(
     context: SolAgentHostBrowserHarnessContext | undefined,
-    options: CreateOwnedPageOptions = {},
+    options: CreateOwnedPageOptions & { allowCreateOnLostTarget?: boolean } = {},
   ): Promise<{ page: AgentPage; created: boolean }> {
+    const { allowCreateOnLostTarget, ...createOptions } = options
     if (this.disposed) {
       throw new Error('Browser session has been disposed; start a new conversation turn to browse.')
     }
@@ -132,18 +140,36 @@ export class AgentBrowserSession {
     if (this.activePage?.isLive()) {
       return { page: this.activePage, created: false }
     }
+    if (this.activePage) {
+      // The target died underneath the session (closed tab / crashed renderer),
+      // as opposed to a deliberate release which nulls activePage first.
+      this.lostActivePage = {
+        targetId: this.activePage.targetId,
+        url: this.activePage.url,
+        title: this.activePage.title,
+      }
+    }
     this.activePage = null
 
     const seeded = this.seedFromContext(context)
     if (seeded) {
+      this.lostActivePage = null
       return { page: seeded, created: false }
     }
 
-    const created = await this.deps.createOwnedPage(options, context)
+    if (this.lostActivePage && !allowCreateOnLostTarget) {
+      const lost = this.lostActivePage
+      throw new Error(
+        `The browser target this session was driving (${lost.targetId}${lost.url ? `, ${lost.url}` : ''}) is gone — the tab was closed or its renderer crashed. No replacement tab was created. Re-acquire a target explicitly: browser.tabs.claim({...}) to take over an existing tab, browser.tabs.open({ url, background: true, groupTitle }) or browser_navigate for a new one.`,
+      )
+    }
+
+    const created = await this.deps.createOwnedPage(createOptions, context)
     if (this.disposed) {
       await this.discardPageAfterDisposal(created, context)
       throw new Error('Browser session was disposed while creating its page; start a new conversation turn to browse.')
     }
+    this.lostActivePage = null
     this.adoptPage(created)
     this.bind(created)
     return { page: created, created: true }
@@ -164,6 +190,7 @@ export class AgentBrowserSession {
       await this.discardPageAfterDisposal(page, context)
       throw new Error('Browser session was disposed while creating its page; start a new conversation turn to browse.')
     }
+    this.lostActivePage = null
     this.adoptPage(page)
     this.bind(page)
     return page
@@ -179,11 +206,13 @@ export class AgentBrowserSession {
     const existing = this.pages.get(wc.id)
     if (existing?.isLive()) {
       if (options.rendererManaged) existing.rendererManaged = true
+      this.lostActivePage = null
       this.bind(existing)
       return existing
     }
     const page = this.deps.wrapBorrowedPage(wc)
     if (options.rendererManaged) page.rendererManaged = true
+    this.lostActivePage = null
     this.adoptPage(page)
     this.bind(page)
     return page
@@ -272,7 +301,13 @@ export class AgentBrowserSession {
     this.pages.set(page.wc.id, page)
     page.onDestroyed(() => {
       this.pages.delete(page.wc.id)
-      if (this.activePage === page) this.activePage = null
+      if (this.activePage === page) {
+        // Destroyed while still the active target: the tab died underneath the
+        // session (user closed it, renderer crashed). Deliberate releases unbind
+        // before any destruction, so they never take this branch.
+        this.lostActivePage = { targetId: page.targetId, url: page.url, title: page.title }
+        this.activePage = null
+      }
     })
   }
 

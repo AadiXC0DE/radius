@@ -90,6 +90,7 @@ export function createExternalProcessRuntimeExtension(
           request: input.request,
           runId: input.runId,
           browserHarnessControlLease: input.browserHarnessControlLease,
+          browserHarnessRpc: input.browserHarnessRpc,
         }, input.sink)
       },
       steer: (input) => manager.steerTurn(input),

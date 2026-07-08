@@ -53,6 +53,7 @@ import {
   refreshBrowserHarnessControlLease,
   releaseBrowserHarnessControlLease,
 } from '@main/features/browser-harness/rpc/browser-harness-control-lease'
+import { browserHarnessRpcServer } from '@main/features/browser-harness/rpc/browser-harness-rpc-server.ts'
 import {
   hideBrowserHarnessCursorForLease,
   registerBrowserHarnessCursorTurn,
@@ -1085,6 +1086,9 @@ export class ChatTurnService {
       modelId: active.modelId,
       latestUserTextLength: latestUserTextFromRequest(request).length,
     })
+    // External-process harnesses (codex, cursor) execute browser tools over the RPC
+    // server; the in-process browser-harness service is unreachable from the worker.
+    const browserHarnessRpc = await browserHarnessRpcServer.ensureStarted()
     await extension.turn.start({
       requestId: request.requestId,
       chatId: request.sessionId,
@@ -1093,6 +1097,7 @@ export class ChatTurnService {
       runId: active.runId,
       sink: this.buildRuntimeExtensionSink(active, extension.id),
       browserHarnessControlLease: active.controlLease,
+      browserHarnessRpc,
     })
     logChatSendDebug('chat-turn-service:run-runtime-extension-turn-returned', {
       requestId: active.requestId,

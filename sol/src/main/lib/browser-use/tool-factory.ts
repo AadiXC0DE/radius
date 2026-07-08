@@ -16,7 +16,7 @@ import {
   prepareBrowserSaveSkillArguments,
   prepareFigmaCopySvgArguments,
 } from './prepare-arguments.ts'
-import type { ToolDefinition, ToolResult } from '../types.ts'
+import type { ToolDefinition, ToolResult } from './types.ts'
 
 type BrowserHarnessModule = typeof import('@inspector/chat-core/agent/browser-harness')
 

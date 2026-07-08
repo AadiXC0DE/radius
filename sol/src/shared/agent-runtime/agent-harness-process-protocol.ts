@@ -11,6 +11,7 @@ import type {
 } from '../agent-auth/contracts.ts'
 import type {
   SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostBrowserHarnessRpcConfig,
   SolAgentHostImage,
 } from './agent-host-contracts.ts'
 
@@ -40,6 +41,10 @@ export type AgentHarnessProcessTurnStartParams = {
   request: BrowserShellChatStartRequest
   runId?: string
   browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+  // Endpoint of main's browser-harness RPC server. External-process harnesses execute
+  // browser tools over this endpoint; the in-process service is unreachable from the
+  // worker (it imports electron).
+  browserHarnessRpc?: SolAgentHostBrowserHarnessRpcConfig
   secrets?: {
     env?: Record<string, string | undefined>
   }

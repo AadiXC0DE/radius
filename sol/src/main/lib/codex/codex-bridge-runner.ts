@@ -16,6 +16,7 @@ import type {
 import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
 import type {
   SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostBrowserHarnessRpcConfig,
   SolAgentHostImage,
 } from '@shared/agent-runtime/agent-host-contracts'
 import { codexModelFromRuntimeModel } from '@shared/codex/codex-bridge-runtime'
@@ -67,6 +68,7 @@ interface RunOptions {
   runId?: string
   sink: CodexBridgeChatSink
   browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+  browserHarnessRpc?: SolAgentHostBrowserHarnessRpcConfig
 }
 
 interface ActiveCodexRun {
@@ -491,7 +493,9 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
 
   const normalizer = new CodexCanonicalEventNormalizer(runId)
   const browserHarness = toSolBrowserHarnessContext(request, opts.browserHarnessControlLease)
-  const toolDefinitions = createCodexBrowserToolDefinitions(browserHarness)
+  // This runner executes in the external agent-harness worker: browser tools must go
+  // through the RPC endpoint, not the in-process (electron-importing) service.
+  const toolDefinitions = createCodexBrowserToolDefinitions(browserHarness, { rpc: opts.browserHarnessRpc })
   const dynamicTools = codexDynamicToolsFromDefinitions(toolDefinitions)
   const planMode = request.context.runtime.chatMode === 'plan'
   let modelId = codexModelFromRuntimeModel(

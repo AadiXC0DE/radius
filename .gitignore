@@ -10,6 +10,9 @@ out/
 .next/
 build/
 
+# Agent-harness run artifacts (large, generated locally; ~10GB)
+tools/agent-harness/artifacts/
+
 # Root-level generated bundles
 /app-session-*.js
 /main-*.js

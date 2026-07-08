@@ -503,6 +503,8 @@ import {
   setKeybindingOverride,
 } from '@main/lib/keybindings/keybindings-store'
 import { ensureDefaultProfile } from '@main/features/profiles/bootstrap/ensure-default-profile'
+import { importCookiesToProfile } from '@main/features/profiles/import/browser-secret-import'
+import { getChromiumCookiePathForProfile } from '@main/features/profiles/import/browser-import-discovery'
 import {
   createProfile,
   enableChromeInternalPagesForAllProfiles,
@@ -3802,6 +3804,50 @@ function setDevelopmentDockIconFrame(iconPath: string): void {
   }
 }
 
+// Agent-harness seed hook: when INSPECTOR_HARNESS_IMPORT_CHROME_PROFILE points at
+// a Chrome profile dir, import its cookies into the default profile (the one the
+// harness agent operates in), record a sentinel, and exit — so the harness can
+// build one logged-in seed profile and clone it per worker. Gated on the harness
+// flag so it can never run in a normal session.
+async function runHarnessChromeCookieSeedIfRequested(): Promise<boolean> {
+  const chromeProfilePath = process.env.INSPECTOR_HARNESS_IMPORT_CHROME_PROFILE?.trim()
+  if (!chromeProfilePath || process.env.INSPECTOR_AGENT_HARNESS !== '1') return false
+  const sentinelPath = join(app.getPath('userData'), '.harness-chrome-import.json')
+  try {
+    const defaultProfile = ensureDefaultProfile(profileRegistry)
+    const cookieDbPath = getChromiumCookiePathForProfile(chromeProfilePath)
+    if (!cookieDbPath) throw new Error(`No Chrome cookie DB found under ${chromeProfilePath}`)
+    const result = await importCookiesToProfile({
+      sourceBrowser: 'chrome',
+      sourceProfilePath: chromeProfilePath,
+      cookieDbPath,
+      profile: defaultProfile,
+    })
+    writeFileSync(sentinelPath, JSON.stringify({
+      ok: true,
+      profileId: defaultProfile.id,
+      partition: defaultProfile.partition,
+      importedCount: result.importedCount,
+      skippedCount: result.skippedCount,
+      warnings: result.warnings,
+    }, null, 2))
+    startupDebug('main:harness-chrome-cookies-imported', {
+      importedCount: result.importedCount,
+      skippedCount: result.skippedCount,
+      warningCount: result.warnings.length,
+    })
+  } catch (error) {
+    writeFileSync(sentinelPath, JSON.stringify({
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    }, null, 2))
+    startupDebug('main:harness-chrome-cookies-failed', {
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+  return true
+}
+
 app.whenReady().then(async () => {
   startupDebug('main:when-ready:start', {
     windowCount: BrowserWindow.getAllWindows().length,
@@ -3817,6 +3863,12 @@ app.whenReady().then(async () => {
   setTelemetrySink(createSentryContentFetchTelemetrySink())
   const hasStoredProfilesBeforeBootstrap = profileRegistry.listProfiles().length > 0
   ensureDefaultProfile(profileRegistry)
+  if (await runHarnessChromeCookieSeedIfRequested()) {
+    // Seed-builder run: cookies imported into the default profile and flushed to
+    // disk. Quit before opening any window so the harness can clone the seed.
+    app.quit()
+    return
+  }
   enableChromeInternalPagesForAllProfiles(profileRegistry)
   startupDebug('main:profiles-and-internal-pages-prep', {
     hasStoredProfilesBeforeBootstrap,

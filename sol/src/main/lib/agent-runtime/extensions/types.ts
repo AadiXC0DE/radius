@@ -6,6 +6,7 @@ import type {
 } from '@shared/chat/contracts'
 import type {
   SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostBrowserHarnessRpcConfig,
   SolAgentHostImage,
 } from '@shared/agent-runtime/agent-host-contracts'
 import type {
@@ -42,6 +43,7 @@ export interface RuntimeAgentTurnStartInput {
   runId?: string
   sink: RuntimeAgentTurnSink
   browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+  browserHarnessRpc?: SolAgentHostBrowserHarnessRpcConfig
 }
 
 export interface RuntimeAgentTurnSteerInput {

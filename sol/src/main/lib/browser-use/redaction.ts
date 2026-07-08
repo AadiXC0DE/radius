@@ -1,4 +1,4 @@
-import type { ToolResult } from '../types.ts'
+import type { ToolResult } from './types.ts'
 
 // Strip large/sensitive payloads (image base64 blobs, clipboard text) from harness tool
 // outputs before they are converted into a model-visible string. The canonical observation
@@ -67,6 +67,10 @@ export function redactedBrowserHarnessValue(value: unknown): unknown {
       output.actionTrace = current.map(modelVisibleActionTraceEntry)
       continue
     }
+    if (key === 'verificationLedger' && Array.isArray(current)) {
+      output.verificationLedger = current.map(modelVisibleVerificationEntry)
+      continue
+    }
     output[key] = redactedBrowserHarnessValue(current)
   }
   return output
@@ -90,6 +94,28 @@ function modelVisibleActionTraceEntry(entry: unknown): unknown {
   for (const [key, current] of Object.entries(record)) {
     if (MODEL_OMITTED_ACTION_TRACE_EVIDENCE_KEYS.has(key) && current && typeof current === 'object') {
       output[key] = '[per-action ' + key + ' omitted from model context; retained in artifact log]'
+      continue
+    }
+    output[key] = redactedBrowserHarnessValue(current)
+  }
+  return output
+}
+
+// A verification checkpoint keeps its assertions (the falsifiable, runtime-observed
+// signal the agent uses to decide whether to retry) but drops the heavy decisive
+// screenshot and full page observation from the model-visible rendering — both stay
+// in `details` for the artifact log and the substrate-native judge.
+const MODEL_OMITTED_VERIFICATION_KEYS = new Set(['observed', 'screenshot', 'image'])
+
+function modelVisibleVerificationEntry(entry: unknown): unknown {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    return redactedBrowserHarnessValue(entry)
+  }
+  const record = entry as Record<string, unknown>
+  const output: Record<string, unknown> = {}
+  for (const [key, current] of Object.entries(record)) {
+    if (MODEL_OMITTED_VERIFICATION_KEYS.has(key) && current && typeof current === 'object') {
+      output[key] = '[checkpoint ' + key + ' omitted from model context; retained in artifact log]'
       continue
     }
     output[key] = redactedBrowserHarnessValue(current)
@@ -137,15 +163,31 @@ function findSurfaceableImage(value: unknown, depth = 0): { mimeType: string; da
   const direct = imagePayloadFrom(record.image)
   if (direct) return direct
   for (const [key, current] of Object.entries(record)) {
-    if (key === 'actionTrace' || key === 'image') continue
+    if (key === 'actionTrace' || key === 'verificationLedger' || key === 'image') continue
     const found = findSurfaceableImage(current, depth + 1)
     if (found) return found
   }
   return null
 }
 
+// Hard ceiling on the model-visible text of one tool result. Providers reject
+// requests whose per-item output exceeds ~10MB outright, and anything near that
+// size is far beyond a usable context anyway — keep the head (where structured
+// status/ledger fields live) plus a tail, and tell the agent to re-query
+// narrowly instead of silently losing the middle.
+const MODEL_VISIBLE_TOOL_TEXT_MAX_CHARS = 200_000
+const MODEL_VISIBLE_TOOL_TEXT_TAIL_CHARS = 20_000
+
+function capModelVisibleToolText(text: string): string {
+  if (text.length <= MODEL_VISIBLE_TOOL_TEXT_MAX_CHARS) return text
+  const head = text.slice(0, MODEL_VISIBLE_TOOL_TEXT_MAX_CHARS - MODEL_VISIBLE_TOOL_TEXT_TAIL_CHARS)
+  const tail = text.slice(-MODEL_VISIBLE_TOOL_TEXT_TAIL_CHARS)
+  const omitted = text.length - head.length - tail.length
+  return `${head}\n\n[tool output truncated: ${omitted.toLocaleString('en-US')} characters omitted. Re-run with a narrower query (e.g. compact observe, sliced text, or specific locators) instead of requesting this much data at once.]\n\n${tail}`
+}
+
 export function browserHarnessToolResult(value: unknown): ToolResult {
-  const content: ToolResult['content'] = [{ type: 'text', text: toolText(value) }]
+  const content: ToolResult['content'] = [{ type: 'text', text: capModelVisibleToolText(toolText(value)) }]
   const image = findSurfaceableImage(value)
   if (image) {
     content.push({ type: 'image', mimeType: image.mimeType, data: image.data })

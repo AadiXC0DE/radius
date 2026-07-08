@@ -1,4 +1,4 @@
-import type { JsonSchema } from '../types.ts'
+import type { JsonSchema } from './types.ts'
 
 const cropSchema: JsonSchema = {
   type: 'object',
@@ -9,16 +9,6 @@ const cropSchema: JsonSchema = {
     y: { type: 'number', description: 'Viewport CSS pixel y coordinate.' },
     width: { type: 'number', description: 'Viewport CSS pixel width.' },
     height: { type: 'number', description: 'Viewport CSS pixel height.' },
-  },
-}
-
-export const WebSearchParams: JsonSchema = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['query'],
-  properties: {
-    query: { type: 'string', description: 'Search query for current and factual information from the web.' },
-    maxResults: { type: 'number', description: 'Maximum number of results to return. Defaults to 5.' },
   },
 }
 

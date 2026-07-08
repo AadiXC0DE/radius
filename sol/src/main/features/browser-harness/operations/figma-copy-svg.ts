@@ -48,7 +48,7 @@ export async function figmaCopySvg(
   // Resolve the durable session's active page (opens/owns one if needed) rather
   // than the raw target — keeps fullscreen chat fullscreen and handles disallowed
   // initial targets the same way the rest of the harness does.
-  const { page } = await browserSessions.for(context).ensureActivePageWithInfo(context)
+  const { page } = await browserSessions.for(context).ensureActivePageWithInfo(context, { allowCreateOnLostTarget: true })
   const wc = page.wc
 
   // Defense in depth: the tool is only announced to the model on a figma.com

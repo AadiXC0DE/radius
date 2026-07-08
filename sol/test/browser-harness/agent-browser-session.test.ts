@@ -182,7 +182,7 @@ test('owned active page identity survives turn end and context drift', async () 
   assert.equal(harness.createdPages.length, 1)
 })
 
-test('destroyed active page self-heals by lazily creating a replacement', async () => {
+test('destroyed active page refuses a silent replacement and demands explicit re-acquisition', async () => {
   const harness = makeHarness()
   const context = makeHarnessContext({
     browserTabId: 5,
@@ -193,11 +193,54 @@ test('destroyed active page self-heals by lazily creating a replacement', async 
   assert.ok(firstWc)
   firstWc.destroy()
   assert.equal(harness.session.activePage, null)
+  assert.equal(harness.session.lostActivePage?.targetId, first.targetId)
 
-  const second = await harness.session.ensureActivePage(context)
+  // A bare ensure (browser_run with no navigation intent) must not invent a
+  // replacement tab — the old fallback adopted the chat-shaped newtab page and
+  // assertions were graded against it.
+  await assert.rejects(harness.session.ensureActivePage(context), /is gone|closed or its renderer crashed/)
+  // Still refused on retry: the loss persists until an explicit acquisition.
+  await assert.rejects(harness.session.ensureActivePage(context), /No replacement tab was created/)
+
+  // Navigation-style ensure carries explicit destination intent and may create.
+  const second = await harness.session.ensureActivePage(context, { allowCreateOnLostTarget: true })
   assert.notEqual(second, first)
   assert.equal(second.isLive(), true)
+  assert.equal(harness.session.lostActivePage, null)
   assert.equal(harness.session.pages.size, 1)
+})
+
+test('explicit claim after a lost target clears the loss and binds the new tab', async () => {
+  const harness = makeHarness()
+  const context = makeHarnessContext({
+    browserTabId: 5,
+    currentBrowserTab: { tabId: '5', title: 'New Chat', url: CHAT_SURFACE_URL },
+  })
+  const first = await harness.session.ensureActivePage(context)
+  harness.tracked.get(first.wc.id)?.destroy()
+  await assert.rejects(harness.session.ensureActivePage(context))
+
+  const userTab = new FakeWebContents(41, 'https://docs.example/')
+  harness.addTracked(userTab)
+  const bound = harness.session.bindWebContents(userTab.asWebContents())
+  assert.equal(harness.session.lostActivePage, null)
+  assert.equal(harness.session.activePage, bound)
+})
+
+test('deliberate release does not mark the target as lost', async () => {
+  const harness = makeHarness()
+  const context = makeHarnessContext({
+    browserTabId: 5,
+    currentBrowserTab: { tabId: '5', title: 'New Chat', url: CHAT_SURFACE_URL },
+  })
+  const first = await harness.session.ensureActivePage(context)
+  await harness.session.releasePage(first, { closeOwned: false }, context)
+  assert.equal(harness.session.lostActivePage, null)
+
+  // After a deliberate release, the lazy-create fallback is legitimate again.
+  const second = await harness.session.ensureActivePage(context)
+  assert.equal(second.isLive(), true)
+  assert.notEqual(second, first)
 })
 
 test('bindWebContents reuses an existing live page for the same WebContents', async () => {
