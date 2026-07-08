@@ -1627,14 +1627,18 @@ function ShellChatComposerControllerHost({
     hostActions.restoreCurrentTabAttachment(activeConversation.conversation.id)
   }, [activeConversation.conversation.id, hostActions])
   const restorePageAttachmentRef = useLatestRef(restoreActiveConversationPageAttachment)
+  // Model-id-wins, matching the send path: the model prefix names the harness
+  // this send will actually reach; runtime.provider can lag it.
+  const runtimeProviderRef = useLatestRef(providerForRuntimeModel(runtime.model) ?? runtime.provider)
   const inputExtensions = React.useMemo(
     () => createBrowserShellChatInputExtensions({
       getMentionTabs: () => mentionTabsRef.current,
       getSplitTabIds: () => activeBrowserViewTabIdsRef.current,
       onActiveTabMentioned: () => restorePageAttachmentRef.current(),
       onMentionTabPreviewChange: setPopoverPreviewTabId,
+      getSlashCommandProvider: () => runtimeProviderRef.current,
     }),
-    [activeBrowserViewTabIdsRef, mentionTabsRef, restorePageAttachmentRef, setPopoverPreviewTabId],
+    [activeBrowserViewTabIdsRef, mentionTabsRef, restorePageAttachmentRef, runtimeProviderRef, setPopoverPreviewTabId],
   )
 
   // Auto-attach each visible browser page as a `PageReferenceCard` (favicon +

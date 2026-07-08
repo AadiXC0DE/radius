@@ -2,7 +2,7 @@ import * as React from 'react'
 import { ReactRenderer } from '@tiptap/react'
 import type { Editor } from '@tiptap/react'
 import { PluginKey } from '@tiptap/pm/state'
-import { Cuboid } from 'lucide-react'
+import { Cuboid, Layers } from 'lucide-react'
 
 import type { CommandSuggestionItem } from '@inspector/chat-ui/composer'
 import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
@@ -126,6 +126,48 @@ const SkillCommandList = React.forwardRef<
 
 export type LoadSkillSuggestionItems = (query: string) => Promise<CommandSuggestionItem[]>
 
+/**
+ * A `/` menu row that inserts literal text instead of a skill mention.
+ * Provider slash commands (e.g. Claude Code's `/compact`) are plain message
+ * text on the wire — the harness CLI recognizes them, not Sol.
+ */
+type BrowserShellSlashCommandItem = CommandSuggestionItem & { insertText?: string }
+
+/**
+ * Built-in slash commands per runtime provider. These mirror commands the
+ * harness itself executes when they arrive as the message text (verified
+ * against the bundled Claude Code CLI over stream-json input), so the
+ * composer offers them instead of answering "No skills found".
+ */
+const PROVIDER_SLASH_COMMANDS: Record<string, BrowserShellSlashCommandItem[]> = {
+  'claude-code': [
+    {
+      id: 'compact',
+      name: '/compact',
+      description: 'Summarize this conversation to free up context',
+      icon: Layers,
+      insertText: '/compact',
+    },
+  ],
+}
+
+export type GetSlashCommandProvider = () => string | null | undefined
+
+function providerSlashCommandItems(
+  provider: string | null | undefined,
+  query: string,
+): BrowserShellSlashCommandItem[] {
+  const commands = provider ? PROVIDER_SLASH_COMMANDS[provider] : undefined
+  if (!commands?.length) return []
+  const trimmed = query.trim().toLowerCase()
+  if (!trimmed) return commands
+  return commands.filter((command) =>
+    command.id.toLowerCase().includes(trimmed) ||
+    command.name?.toLowerCase().includes(trimmed) ||
+    command.description?.toLowerCase().includes(trimmed),
+  )
+}
+
 export function skillToCommandSuggestion(
   skill: BrowserShellSkillConfig,
   content?: string,
@@ -169,7 +211,10 @@ async function loadBrowserShellSkillItems(query: string): Promise<CommandSuggest
   })
 }
 
-export function createSkillSlashCommandSuggestion(loadItems: LoadSkillSuggestionItems) {
+export function createSkillSlashCommandSuggestion(
+  loadItems: LoadSkillSuggestionItems,
+  getProvider?: GetSlashCommandProvider,
+) {
   return {
     char: '/',
     pluginKey: browserShellSkillSuggestionPluginKey,
@@ -181,19 +226,25 @@ export function createSkillSlashCommandSuggestion(loadItems: LoadSkillSuggestion
     }: {
       editor: Editor
       range: { from: number; to: number }
-      props: CommandSuggestionItem
+      props: BrowserShellSlashCommandItem
     }) => {
+      // Provider commands are literal message text (the harness parses them);
+      // skills insert a mention node the send path expands.
+      const insertText = props.insertText
       editor
         .chain()
         .focus()
         .insertContentAt(range, [
-          buildSkillMentionContent(props),
+          insertText ? { type: 'text', text: insertText } : buildSkillMentionContent(props),
           { type: 'text', text: ' ' },
         ])
         .run()
     },
     items: async ({ editor, query }: { editor?: Editor; query?: string }): Promise<CommandSuggestionItem[]> => {
-      const items = await loadItems(query ?? '')
+      const items: CommandSuggestionItem[] = [
+        ...providerSlashCommandItems(getProvider?.(), query ?? ''),
+        ...await loadItems(query ?? ''),
+      ]
       // Guard against out-of-order async resolution: only record this load's
       // result if the editor's current suggestion query still matches the
       // query we loaded for. A stale `/ab` load that resolves after the user
@@ -274,3 +325,8 @@ export function createSkillSlashCommandSuggestion(loadItems: LoadSkillSuggestion
 }
 
 export const slashCommandSuggestion = createSkillSlashCommandSuggestion(loadBrowserShellSkillItems)
+
+/** Skills plus the current provider's built-in slash commands (e.g. /compact). */
+export function createBrowserShellSlashCommandSuggestion(getProvider: GetSlashCommandProvider) {
+  return createSkillSlashCommandSuggestion(loadBrowserShellSkillItems, getProvider)
+}

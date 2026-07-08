@@ -86,6 +86,10 @@ export class SolAgentEventReducer {
                 this.applyReducedEvent(event);
         }
         else {
+            // Out-of-order arrival (e.g. a fast turn ends before the surface
+            // subscribes: the live push lands turn.completed first and the resume
+            // backfill delivers the earlier events after it). Rebuild from scratch —
+            // processor.reset() must leave no residue or re-fed events duplicate.
             this.orderedEvents = Array.from(this.eventsById.values()).sort(compareCanonicalEvents);
             this.agentEvents = this.orderedEvents.flatMap((event) => projectCanonicalSolEventToAgentEvents(event));
             this.processor.reset();

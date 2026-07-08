@@ -211,6 +211,12 @@ export class IncrementalAgentProcessor {
     this.toolsInInterleaved.clear()
     this.thinkingSequenceByRunId.clear()
     this.assistantSequenceByRunId.clear()
+    // Append-only item lists (declared next to their apply methods below).
+    // A reset that misses one duplicates its items on every out-of-order
+    // rebuild re-feed (SolAgentEventReducer resets + replays all events).
+    this.systemItems = []
+    this.errorItems = []
+    this.logItems = []
     this.itemCounter = 0
     this.defaultRunCounter = 0
     this.activeDefaultRunId = null

@@ -1454,6 +1454,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }))
   }, [context?.currentBrowserTab?.tabId, context?.openBrowserTabs])
   const mentionTabsRef = useLatestValue(mentionTabs)
+  // Model-id-wins, matching the send path: the model prefix names the harness
+  // this send will actually reach; runtime.provider can lag it.
+  const runtimeProviderRef = useLatestValue(providerForRuntimeModel(runtime.model) ?? runtime.provider)
   const handleMentionTabPreviewChange = React.useCallback((tabId: number | null) => {
     post('chat:command', { type: 'preview-tab', tabId })
   }, [post])
@@ -1461,8 +1464,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => createBrowserShellChatInputExtensions({
       getMentionTabs: () => mentionTabsRef.current,
       onMentionTabPreviewChange: handleMentionTabPreviewChange,
+      getSlashCommandProvider: () => runtimeProviderRef.current,
     }),
-    [handleMentionTabPreviewChange, mentionTabsRef],
+    [handleMentionTabPreviewChange, mentionTabsRef, runtimeProviderRef],
   )
 
   const getMentionContexts = React.useCallback((): MentionContextDescriptor[] => {
