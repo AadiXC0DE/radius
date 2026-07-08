@@ -10,7 +10,7 @@ import * as shellCommandSummary from '@inspector/chat-core/agent/shell-command-s
 import type { BrowserShellChatMode } from '@shared/chat/contracts'
 import {
   splitMemoryCitationFromText,
-} from '@main/lib/memory/memory-usage'
+} from '@main/lib/pi/pi-memory-citations'
 import {
   createProposedPlanStreamState,
   parseProposedPlanDelta,

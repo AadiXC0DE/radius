@@ -1,11 +1,20 @@
-import type { AgentMemoryCitation, AgentMemoryCitationEntry, CanonicalSolAgentEvent } from '@inspector/chat-core'
+import path from 'node:path'
 
-import { openAgentChatDatabase } from '../chat/chat-sqlite.ts'
-import { solMemoryRoot } from './memory-config.ts'
-import { SolMemoryStore } from './memory-sqlite.ts'
+import type { AgentMemoryCitation, AgentMemoryCitationEntry } from '@inspector/chat-core'
+
+import { solBrowserHome } from '../persistence/sol-browser-state.ts'
+
+// Streaming-safe parsing for <oai-mem-citation> blocks in Pi/Codex model text.
+// The memory pipeline that produced these was removed; parsing stays so blocks
+// in old transcripts (or a model that still emits them) never render as raw
+// XML, and citations recorded before the removal keep resolving.
 
 const COMPLETE_MEMORY_CITATION_BLOCK_RE = /<oai-mem-citation>[\s\S]*?<\/oai-mem-citation>/g
 const MEMORY_CITATION_STRIP_RE = /(?:\r?\n)?<oai-mem-citation>[\s\S]*?(?:<\/oai-mem-citation>|$)/g
+
+function solMemoryRoot(): string {
+  return path.join(solBrowserHome(), 'memories')
+}
 
 export function stripMemoryCitationBlocks(text: string): string {
   if (!text.includes('<oai-mem-citation>')) return text
@@ -91,22 +100,5 @@ export function splitMemoryCitationFromText(text: string): {
     text: stripMemoryCitationBlocks(text),
     threadIds: memoryCitation?.threadIds ?? [],
     ...(memoryCitation ? { memoryCitation } : {}),
-  }
-}
-
-export function recordMemoryUsageFromCanonicalEvents(events: CanonicalSolAgentEvent[]): void {
-  const threadIds = events.flatMap((event) => {
-    if (event.kind !== 'message.completed') return []
-    const raw = event.raw
-    if (!raw || typeof raw !== 'object') return []
-    const ids = (raw as { __memoryThreadIds?: unknown }).__memoryThreadIds
-    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string' && id.length > 0) : []
-  })
-  if (threadIds.length === 0) return
-  try {
-    const store = new SolMemoryStore(openAgentChatDatabase())
-    store.recordStage1OutputUsage(threadIds)
-  } catch (error) {
-    console.warn('[sol-memory] failed to record memory usage', error)
   }
 }

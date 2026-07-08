@@ -55,8 +55,7 @@ export type SolAgentHostRuntimeSettings = {
   speed: PiCodexSpeed
   chatMode: BrowserShellChatMode
   addCoAuthorTrailer: boolean
-  purpose?: 'chat' | 'memory-consolidation' | 'title-generation'
-  memoryRoot?: string
+  purpose?: 'chat' | 'title-generation'
 }
 
 export type SolAgentHostTelemetryUser = {
@@ -80,14 +79,6 @@ export type SolAgentHostClientMessage =
       runtimeSettings: SolAgentHostRuntimeSettings
       browserHarness: SolAgentHostBrowserHarnessContext
       prompt: string
-      /**
-       * Memory-summary developer instructions. The host relays these into the
-       * Pi runtime options; the Pi runtime extension injects them once per
-       * conversation as a persistent custom message (re-materialized after a
-       * compaction) instead of baking them into every turn's `prompt`. Omitted
-       * when no memory summary is available.
-       */
-      memoryContext?: string
       images: SolAgentHostImage[]
       telemetryEnabled: boolean
       telemetryUser?: SolAgentHostTelemetryUser

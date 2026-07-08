@@ -97,11 +97,6 @@ export interface PiRuntimeOptions {
     runtimeModelId?: string
     supportsPrioritySpeed?: boolean
   }
-  purpose?: 'chat' | 'memory-consolidation' | 'title-generation'
-  memoryRoot?: string
-  // Rendered memory-summary developer instructions. The extension injects these
-  // once into the conversation as a persistent custom message (see
-  // injectMemorySummaryIfAbsent) instead of repeating them on every turn.
-  memoryInstructions?: string
+  purpose?: 'chat' | 'title-generation'
   browserHarness?: Record<string, unknown> | null
 }
