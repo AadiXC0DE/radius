@@ -20,6 +20,7 @@ import {
 } from '@renderer/shared/lib/favicon-cache'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
 import { useTabLayoutPreference } from '@renderer/features/tabs/hooks/use-tab-layout-preference'
+import { useFocusModeTabsOverlayGate } from '@renderer/features/sidebar-overlay/hooks/use-focus-mode-tabs-overlay-gate'
 import { resolvePageTopBarTint } from '@renderer/features/shell/lib/page-topbar-tint'
 import {
   getCachedPageTopBarTintColor,
@@ -853,6 +854,7 @@ function AppShell() {
   )
   const tabLayout = useTabLayoutPreference()
   const isSidebar = tabLayout === 'sidebar'
+  const focusModeTabsOverlayEnabled = useFocusModeTabsOverlayGate()
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const chatPanel = useChatPanelSurfaceState()
   const chatPanelOpen = chatPanel.mode !== 'closed'
@@ -927,7 +929,11 @@ function AppShell() {
         }
         style={frameStyle}
       >
-        <SidebarOverlayHotZone enabled={!isStandaloneWindow && isSidebar && sidebarCollapsed} />
+        <SidebarOverlayHotZone
+          enabled={
+            focusModeTabsOverlayEnabled && !isStandaloneWindow && isSidebar && sidebarCollapsed
+          }
+        />
         {isPagePopupWindow ? null : isPwaWindow ? (
           <div className="window-titlebar window-titlebar--pwa" />
         ) : isSidebar ? (

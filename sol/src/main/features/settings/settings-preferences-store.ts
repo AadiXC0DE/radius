@@ -43,6 +43,12 @@ export type NativeSettingsPreferences = {
   arrowKeysMoveElement: boolean
   updateChannel: DesktopUpdateChannel
   shareContentData: boolean
+  /**
+   * Feature gate for the focus-mode native tabs sidebar overlay.
+   * `null` means "no explicit choice" so the launch-time default
+   * (dev on, packaged off) keeps applying; see feature-gates.ts.
+   */
+  focusModeTabsOverlay: boolean | null
 }
 
 type NativeSettingsPreferencesInput = Partial<NativeSettingsPreferences> & {
@@ -112,6 +118,7 @@ const DEFAULT_SETTINGS_PREFERENCES: NativeSettingsPreferences = {
   arrowKeysMoveElement: true,
   updateChannel: 'stable',
   shareContentData: true,
+  focusModeTabsOverlay: null,
 }
 
 function getPreferencesPath(): string {
@@ -159,6 +166,8 @@ function sanitizePreferences(input: NativeSettingsPreferencesInput | null | unde
     arrowKeysMoveElement: Boolean(next.arrowKeysMoveElement),
     updateChannel: parseUpdateChannel(next.updateChannel),
     shareContentData: Boolean(next.shareContentData),
+    focusModeTabsOverlay:
+      typeof next.focusModeTabsOverlay === 'boolean' ? next.focusModeTabsOverlay : null,
   }
 }
 
