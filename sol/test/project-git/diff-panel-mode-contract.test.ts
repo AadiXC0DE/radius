@@ -511,7 +511,7 @@ test('diff panel virtualizes all file rows and uses the file tree as the whole-d
   assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /flattenProjectGitDiffFileTree/)
   assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /scrollSelectedFileIntoView/)
   assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /selectedVisibleNodeIndex/)
-  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /listRef\.current\?\.scrollToIndex\(selectedVisibleNodeIndex, \{ align: 'center' \}\)/)
+  assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /list\.scrollToIndex\(selectedVisibleNodeIndex, \{ align: 'center' \}\)/)
   assert.match(VIRTUAL_LIST_SOURCE, /scrollToIndex: \(index: number, options: \{ align\?: 'start' \| 'center' \} = \{\}\)/)
   assert.match(VIRTUAL_LIST_SOURCE, /options\.align === 'center'/)
   assert.match(PANEL_FILE_TREE_COMPONENT_SOURCE, /const \[collapsedDirectoryState, setCollapsedDirectoryState\] = React\.useState/)

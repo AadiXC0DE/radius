@@ -114,6 +114,23 @@ function isProbablyBinaryBuffer(buffer: Buffer): boolean {
   return false
 }
 
+// UTF-16 text is full of null bytes, so BOM detection must run before the
+// binary heuristic. A truncated read can end mid code unit; the trailing
+// odd byte is dropped rather than decoded as garbage.
+function decodeTextFileBuffer(buffer: Buffer): string | null {
+  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+    const body = buffer.subarray(2, 2 + Math.floor((buffer.length - 2) / 2) * 2)
+    return body.toString('utf16le')
+  }
+  if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+    const body = Buffer.from(buffer.subarray(2, 2 + Math.floor((buffer.length - 2) / 2) * 2))
+    return body.swap16().toString('utf16le')
+  }
+  if (isProbablyBinaryBuffer(buffer)) return null
+  const content = buffer.toString('utf8')
+  return content.charCodeAt(0) === 0xfeff ? content.slice(1) : content
+}
+
 function readFileErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -177,7 +194,8 @@ async function readBrowserShellTextFile(
     }
   }
 
-  if (isProbablyBinaryBuffer(buffer)) {
+  const content = decodeTextFileBuffer(buffer)
+  if (content === null) {
     return {
       success: false,
       path: filePath,
@@ -189,7 +207,7 @@ async function readBrowserShellTextFile(
   return {
     success: true,
     path: filePath,
-    content: buffer.toString('utf8'),
+    content,
     sizeBytes: stats.size,
     readBytes: buffer.byteLength,
     truncated: stats.size > buffer.byteLength,

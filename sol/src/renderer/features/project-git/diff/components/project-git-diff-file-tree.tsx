@@ -17,6 +17,7 @@ type ProjectGitDiffFileTreeProps = {
   collapseDirectoriesByDefault?: boolean
   files: FileEntry[]
   scrollSelectedFileIntoView?: boolean
+  scrollSelectedFileIntoViewRequestKey?: string | null
   selectedFileKey: string | null
   onSelectFile: (fileKey: string) => void
 }
@@ -34,10 +35,12 @@ export function ProjectGitDiffFileTree({
   collapseDirectoriesByDefault = false,
   files,
   scrollSelectedFileIntoView = false,
+  scrollSelectedFileIntoViewRequestKey = null,
   selectedFileKey,
   onSelectFile,
 }: ProjectGitDiffFileTreeProps) {
   const listRef = React.useRef<VirtualListHandle | null>(null)
+  const lastSelectedFileScrollRequestKeyRef = React.useRef<string | null>(null)
   const [filterText, setFilterText] = React.useState('')
   const tree = React.useMemo(() => buildProjectGitDiffFileTree(files), [files])
   const defaultCollapsedDirectoryPaths = React.useMemo(
@@ -90,8 +93,18 @@ export function ProjectGitDiffFileTree({
 
   React.useLayoutEffect(() => {
     if (!scrollSelectedFileIntoView || selectedVisibleNodeIndex < 0) return
-    listRef.current?.scrollToIndex(selectedVisibleNodeIndex, { align: 'center' })
-  }, [scrollSelectedFileIntoView, selectedVisibleNodeIndex])
+    const requestKey = scrollSelectedFileIntoViewRequestKey ?? '__default__'
+    if (lastSelectedFileScrollRequestKeyRef.current === requestKey) return
+    const list = listRef.current
+    if (!list) return
+    list.scrollToIndex(selectedVisibleNodeIndex, { align: 'center' })
+    lastSelectedFileScrollRequestKeyRef.current = requestKey
+  }, [scrollSelectedFileIntoView, scrollSelectedFileIntoViewRequestKey, selectedVisibleNodeIndex])
+
+  React.useEffect(() => {
+    if (scrollSelectedFileIntoView) return
+    lastSelectedFileScrollRequestKeyRef.current = null
+  }, [scrollSelectedFileIntoView])
 
   const toggleDirectory = React.useCallback((path: string) => {
     const next = new Set(collapsedDirectoryPaths)

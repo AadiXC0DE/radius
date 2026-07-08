@@ -7,6 +7,7 @@ import { getSetiIconData } from '@inspector/chat-ui/agent-items/seti-file-icon'
 
 import { useColResizeCursor } from '@renderer/shared/hooks/use-col-resize-cursor'
 import { useDragHandle } from '@renderer/shared/hooks/use-drag-handle'
+import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { getFilePageFaviconDataUri } from '@renderer/features/tabs/lib/chat-page-favicon'
 import {
   BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES,
@@ -68,10 +69,15 @@ const MAX_FILE_VIEWER_FILE_TREE_WIDTH_PX = 520
 const MIN_FILE_VIEWER_CONTENT_WIDTH_PX = 280
 const FILE_VIEWER_HIGHLIGHT_MAX_CHARS = 300_000
 const FILE_VIEWER_HIGHLIGHT_MAX_LINES = 4_000
+const FILE_VIEWER_PLAIN_MAX_LINES = 10_000
 const FILE_VIEWER_SYNTAX_THEME_LIGHT = createTransparentTheme(ghcolors)
 const FILE_VIEWER_SYNTAX_THEME_DARK = createTransparentTheme(vscDarkPlus)
 
 const FILE_VIEWER_CODE_FONT_FAMILY = "ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace"
+const FILE_VIEWER_LINE_NUMBER_COLOR_LIGHT = 'rgb(107, 114, 128)'
+const FILE_VIEWER_LINE_NUMBER_COLOR_DARK = 'rgb(156, 163, 175)'
+const FILE_VIEWER_LINE_NUMBER_BORDER_LIGHT = '#e5e7eb'
+const FILE_VIEWER_LINE_NUMBER_BORDER_DARK = '#262626'
 const FILE_VIEWER_SETI_FAVICON_FONT = '34px seti'
 
 function getFileName(path: string): string {
@@ -107,6 +113,10 @@ function getWorkspaceRootPath(filePath: string, workspacePath?: string | null): 
 
 function shouldOpenFileTreeForPayload(payload: FileViewerPageUrlPayload): boolean {
   return Boolean(payload.workspacePath?.trim())
+}
+
+function fileTreeScrollRequestKeyForPayload(payload: FileViewerPageUrlPayload): string | null {
+  return shouldOpenFileTreeForPayload(payload) ? normalizeAbsolutePath(payload.filePath) : null
 }
 
 function formatBytes(bytes: number): string {
@@ -356,17 +366,20 @@ function FileViewerStatusMessage({
   )
 }
 
-function FileViewerPlainCode({
+const FileViewerPlainCode = React.memo(function FileViewerPlainCode({
   lines,
   targetLine,
 }: {
   lines: string[]
   targetLine: number | null
 }) {
+  const visibleLines = lines.length > FILE_VIEWER_PLAIN_MAX_LINES
+    ? lines.slice(0, FILE_VIEWER_PLAIN_MAX_LINES)
+    : lines
   return (
     <pre className="m-0 min-w-max py-2 font-mono text-[12px] leading-5 text-neutral-900 dark:text-neutral-100">
       <code>
-        {lines.map((line, index) => {
+        {visibleLines.map((line, index) => {
           const lineNumber = index + 1
           const selected = targetLine === lineNumber
           return (
@@ -380,7 +393,7 @@ function FileViewerPlainCode({
                   : 'hover:bg-neutral-50 dark:hover:bg-neutral-900/70',
               ].join(' ')}
             >
-              <span className="select-none border-r border-neutral-200 pr-3 text-right text-neutral-400 dark:border-neutral-800 dark:text-neutral-600">
+              <span className="select-none border-r border-neutral-200 pr-3 text-right text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
                 {lineNumber}
               </span>
               <span className="px-3 whitespace-pre">{line || ' '}</span>
@@ -388,11 +401,16 @@ function FileViewerPlainCode({
           )
         })}
       </code>
+      {visibleLines.length < lines.length ? (
+        <span className="block select-none px-3 py-2 font-sans text-[12px] leading-5 text-neutral-400 dark:text-neutral-500">
+          Showing first {visibleLines.length.toLocaleString()} of {lines.length.toLocaleString()} lines.
+        </span>
+      ) : null}
     </pre>
   )
-}
+})
 
-function FileViewerHighlightedCode({
+const FileViewerHighlightedCode = React.memo(function FileViewerHighlightedCode({
   content,
   filePath,
   targetLine,
@@ -404,6 +422,8 @@ function FileViewerHighlightedCode({
   const isDarkMode = useIsDarkMode()
   const syntaxLanguage = React.useMemo(() => getSyntaxLanguageFromPath(filePath), [filePath])
   const syntaxTheme = isDarkMode ? FILE_VIEWER_SYNTAX_THEME_DARK : FILE_VIEWER_SYNTAX_THEME_LIGHT
+  const lineNumberColor = isDarkMode ? FILE_VIEWER_LINE_NUMBER_COLOR_DARK : FILE_VIEWER_LINE_NUMBER_COLOR_LIGHT
+  const lineNumberBorderColor = isDarkMode ? FILE_VIEWER_LINE_NUMBER_BORDER_DARK : FILE_VIEWER_LINE_NUMBER_BORDER_LIGHT
 
   return (
     <SyntaxHighlighter
@@ -434,7 +454,7 @@ function FileViewerHighlightedCode({
       showLineNumbers
       showInlineLineNumbers
       wrapLines
-      lineNumberStyle={(lineNumber) => ({
+      lineNumberStyle={() => ({
         display: 'inline-block',
         boxSizing: 'border-box',
         width: '4.5rem',
@@ -443,10 +463,8 @@ function FileViewerHighlightedCode({
         paddingRight: '0.75rem',
         textAlign: 'right',
         userSelect: 'none',
-        borderRight: '1px solid light-dark(#e5e7eb, #262626)',
-        color: lineNumber === targetLine
-          ? 'light-dark(#6b7280, #d4d4d4)'
-          : 'light-dark(#9ca3af, #525252)',
+        borderRight: `1px solid ${lineNumberBorderColor}`,
+        color: lineNumberColor,
       })}
       lineProps={(lineNumber) => ({
         id: lineId(lineNumber),
@@ -462,7 +480,7 @@ function FileViewerHighlightedCode({
       {content}
     </SyntaxHighlighter>
   )
-}
+})
 
 export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const [activePayload, setActivePayload] = React.useState(payload)
@@ -479,11 +497,14 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const requestIdRef = React.useRef(0)
+  const loadedFilePathRef = React.useRef<string | null>(null)
+  const scrolledPayloadKeyRef = React.useRef<string | null>(null)
   const fileListRequestIdRef = React.useRef(0)
   const contentGridRef = React.useRef<HTMLDivElement | null>(null)
   const scrollerRef = React.useRef<HTMLDivElement | null>(null)
   const [contentGridWidthPx, setContentGridWidthPx] = React.useState(0)
   const [fileTreeOpen, setFileTreeOpen] = React.useState(() => shouldOpenFileTreeForPayload(payload))
+  const [selectedFileTreeScrollRequestKey, setSelectedFileTreeScrollRequestKey] = React.useState(() => fileTreeScrollRequestKeyForPayload(payload))
   const [fileTreeWidthPx, setFileTreeWidthPx] = React.useState(DEFAULT_FILE_VIEWER_FILE_TREE_WIDTH_PX)
   const [isFileTreeResizeHandleHovered, setIsFileTreeResizeHandleHovered] = React.useState(false)
 
@@ -492,7 +513,9 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
       const nextPayload = parseFileViewerPageUrl(window.location.href)
       if (nextPayload) {
         setActivePayload(nextPayload)
-        if (shouldOpenFileTreeForPayload(nextPayload)) setFileTreeOpen(true)
+        const shouldOpenFileTree = shouldOpenFileTreeForPayload(nextPayload)
+        setSelectedFileTreeScrollRequestKey(fileTreeScrollRequestKeyForPayload(nextPayload))
+        if (shouldOpenFileTree) setFileTreeOpen(true)
       }
     }
     window.addEventListener('popstate', handlePopState)
@@ -512,10 +535,12 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
     try {
       const nextResponse = await readTextFile(filePath)
       if (requestIdRef.current !== requestId) return
+      loadedFilePathRef.current = filePath
       setResponse(nextResponse)
       setError(nextResponse.success ? null : nextResponse.error)
     } catch (loadError) {
       if (requestIdRef.current !== requestId) return
+      loadedFilePathRef.current = filePath
       setResponse(null)
       setError(loadError instanceof Error ? loadError.message : String(loadError))
     } finally {
@@ -523,13 +548,18 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
     }
   }, [filePath])
 
+  // Read the selected path through a ref so the workspace listing only
+  // refetches when the root changes, not on every file selection. Files
+  // missing from a stale listing are prepended client-side by
+  // `fileTreeFiles` below.
+  const selectedFilePathRef = useLatestRef(filePath)
   const loadWorkspaceFiles = React.useCallback(async () => {
     const requestId = fileListRequestIdRef.current + 1
     fileListRequestIdRef.current = requestId
     setFileListLoading(true)
 
     try {
-      const nextResponse = await listWorkspaceFiles(workspaceRootPath, filePath)
+      const nextResponse = await listWorkspaceFiles(workspaceRootPath, selectedFilePathRef.current)
       if (fileListRequestIdRef.current !== requestId) return
       setFileListResponse(nextResponse)
     } catch (loadError) {
@@ -543,7 +573,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
     } finally {
       if (fileListRequestIdRef.current === requestId) setFileListLoading(false)
     }
-  }, [filePath, workspaceRootPath])
+  }, [selectedFilePathRef, workspaceRootPath])
 
   const fileTreeFiles = React.useMemo(
     () => {
@@ -663,10 +693,21 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
     element?.scrollIntoView({ block: 'center' })
   }, [targetLine])
 
+  // Auto-scroll only when the loaded content belongs to the current payload
+  // and we have not scrolled for this file/line yet. Refreshing the same
+  // payload keeps the user's scroll position; scrolling stale content while
+  // a newly selected file is still loading is skipped.
   React.useLayoutEffect(() => {
-    if (!response?.success) return
+    if (loadedFilePathRef.current !== filePath) return
+    if (!response?.success) {
+      scrolledPayloadKeyRef.current = null
+      return
+    }
+    const payloadKey = `${filePath}\n${targetLine ?? ''}`
+    if (scrolledPayloadKeyRef.current === payloadKey) return
+    scrolledPayloadKeyRef.current = payloadKey
     scrollToTargetLine()
-  }, [response, scrollToTargetLine])
+  }, [filePath, response, scrollToTargetLine, targetLine])
 
   const toggleFileTree = React.useCallback(() => {
     if (!canOpenFileTree) return
@@ -676,6 +717,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const selectFileFromTree = React.useCallback((fileKey: string) => {
     const selectedFile = fileTreeFiles.find((file) => file.key === fileKey)
     if (!selectedFile) return
+    setSelectedFileTreeScrollRequestKey(null)
     if (normalizeAbsolutePath(selectedFile.absolutePath) === normalizeAbsolutePath(filePath)) {
       scrollToTargetLine()
       return
@@ -816,7 +858,8 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
             <ProjectGitDiffFileTree
               collapseDirectoriesByDefault
               files={fileTreeFiles}
-              scrollSelectedFileIntoView
+              scrollSelectedFileIntoView={selectedFileTreeScrollRequestKey !== null}
+              scrollSelectedFileIntoViewRequestKey={selectedFileTreeScrollRequestKey}
               selectedFileKey={selectedFileKey}
               onSelectFile={selectFileFromTree}
             />

@@ -15,8 +15,18 @@ test('file viewer opens and scrolls the file tree for workspace file links', () 
     FILE_VIEWER_PANEL_SOURCE,
     /const \[fileTreeOpen, setFileTreeOpen\] = React\.useState\(\(\) => shouldOpenFileTreeForPayload\(payload\)\)/,
   )
-  assert.match(FILE_VIEWER_PANEL_SOURCE, /if \(shouldOpenFileTreeForPayload\(nextPayload\)\) setFileTreeOpen\(true\)/)
+  assert.match(
+    FILE_VIEWER_PANEL_SOURCE,
+    /const \[selectedFileTreeScrollRequestKey, setSelectedFileTreeScrollRequestKey\] = React\.useState\(\(\) => fileTreeScrollRequestKeyForPayload\(payload\)\)/,
+  )
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /setSelectedFileTreeScrollRequestKey\(fileTreeScrollRequestKeyForPayload\(nextPayload\)\)/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /if \(shouldOpenFileTree\) setFileTreeOpen\(true\)/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /collapseDirectoriesByDefault/)
-  assert.match(FILE_VIEWER_PANEL_SOURCE, /scrollSelectedFileIntoView/)
+  assert.match(
+    FILE_VIEWER_PANEL_SOURCE,
+    /const selectFileFromTree = React\.useCallback\(\(fileKey: string\) => \{[\s\S]*?setSelectedFileTreeScrollRequestKey\(null\)/,
+  )
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /scrollSelectedFileIntoView=\{selectedFileTreeScrollRequestKey !== null\}/)
+  assert.match(FILE_VIEWER_PANEL_SOURCE, /scrollSelectedFileIntoViewRequestKey=\{selectedFileTreeScrollRequestKey\}/)
   assert.match(FILE_VIEWER_PANEL_SOURCE, /selectedFileKey=\{selectedFileKey\}/)
 })
