@@ -55,58 +55,37 @@ static NSString* SolNuxSingleLineInputString(NSString* value) {
 
 static const CGFloat SolNuxAuthTextInsetX = 14.0;
 static const CGFloat SolNuxAuthTextFieldRightInsetX = 14.0;
-static const CGFloat SolNuxAuthCursorNudgeX = 2.0;
-static const CGFloat SolNuxAuthPastedTextNudgeX = 6.0;
-static const NSUInteger SolNuxAuthPastedTextLengthThreshold = 16;
+static const CGFloat SolNuxAuthRevealButtonSize = 28.0;
+static const CGFloat SolNuxAuthRevealButtonRightInset = 8.0;
 
-static BOOL SolNuxAuthLooksLikePastedInput(NSString* value) {
-  return (value ?: @"").length >= SolNuxAuthPastedTextLengthThreshold;
-}
-
-static NSRect SolNuxAuthTextFieldFrameForHost(NSRect hostBounds, CGFloat y, CGFloat height, CGFloat extraLeftInset) {
-  CGFloat textInset = SolNuxAuthTextInsetX + extraLeftInset;
-  return NSMakeRect(textInset,
+// Text alignment between the blurred (cell-drawn) and focused (field-editor)
+// states is left entirely to stock NSTextFieldCell editor management. Custom
+// editor geometry lived here once — container insets, cursor nudges, pasted
+// text frame shifts — and every constant was a compensation for an artifact
+// another one created: text hopped on focus, slid past the field padding on
+// overflow, and drifted after pastes. Do not reintroduce per-state insets.
+static NSRect SolNuxAuthTextFieldFrameForHost(NSRect hostBounds, CGFloat y, CGFloat height, CGFloat extraRightInset) {
+  return NSMakeRect(SolNuxAuthTextInsetX,
                     y,
-                    MAX(0.0, NSWidth(hostBounds) - textInset - SolNuxAuthTextFieldRightInsetX),
+                    MAX(0.0, NSWidth(hostBounds) - SolNuxAuthTextInsetX - SolNuxAuthTextFieldRightInsetX - extraRightInset),
                     height);
 }
 
-static NSRect SolNuxAuthTextContentRect(NSRect rect, CGFloat leftInset) {
-  rect.origin.x += leftInset;
-  rect.size.width = MAX(0.0, rect.size.width - leftInset);
-  return rect;
+@protocol SolNuxAuthFieldValueListener <NSObject>
+- (void)noteFieldValueChangedProgrammatically:(NSTextField*)field;
+@end
+
+static void SolNuxNotifyAuthFieldValueChanged(NSTextField* field) {
+  NSView* host = field.superview;
+  if ([host conformsToProtocol:@protocol(SolNuxAuthFieldValueListener)]) {
+    [(id<SolNuxAuthFieldValueListener>)host noteFieldValueChangedProgrammatically:field];
+  }
 }
 
-static CGFloat SolNuxAuthCellLeftInsetForValue(NSString* value) {
-  (void)value;
-  return 0.0;
-}
-
-static CGFloat SolNuxAuthFieldEditorLeftInset(NSString* value, BOOL bulkInserted) {
-  (void)value;
-  (void)bulkInserted;
-  // Keep the live field editor on the same x as the resting/blurred text. The
-  // statically drawn text rests at +SolNuxAuthCursorNudgeX (the cell's intrinsic
-  // left margin), which is why the empty caret was already nudged by the same
-  // amount. Applying it for every value keeps filled text from snapping ~2px
-  // left when the field gains focus.
-  return SolNuxAuthCursorNudgeX;
-}
-
-static void SolNuxConfigureSingleLineFieldEditor(NSText* editor, CGFloat leftInset) {
-  if (![editor isKindOfClass:NSTextView.class]) return;
-
-  NSTextView* textView = (NSTextView*)editor;
-  textView.textContainerInset = NSMakeSize(leftInset, 0.0);
-  textView.horizontallyResizable = YES;
-  textView.verticallyResizable = NO;
-  textView.maxSize = NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX);
-  NSTextContainer* textContainer = textView.textContainer;
-  if (textContainer) {
-    textContainer.lineFragmentPadding = 0.0;
-    textContainer.widthTracksTextView = NO;
-    textContainer.heightTracksTextView = YES;
-    textContainer.containerSize = NSMakeSize(CGFLOAT_MAX, MAX(1.0, NSHeight(textView.bounds)));
+static void SolNuxNotifyAuthCellValueChanged(NSCell* cell) {
+  NSView* controlView = cell.controlView;
+  if ([controlView isKindOfClass:NSTextField.class]) {
+    SolNuxNotifyAuthFieldValueChanged((NSTextField*)controlView);
   }
 }
 
@@ -114,21 +93,11 @@ static void SolNuxConfigureSingleLineFieldEditor(NSText* editor, CGFloat leftIns
 @end
 
 @implementation SolNuxAuthTextFieldCell
-- (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView*)controlView {
-  NSString* value = [controlView isKindOfClass:NSTextField.class] ? ((NSTextField*)controlView).stringValue : @"";
-  [super drawInteriorWithFrame:SolNuxAuthTextContentRect(cellFrame, SolNuxAuthCellLeftInsetForValue(value)) inView:controlView];
-}
-- (void)editWithFrame:(NSRect)aRect inView:(NSView*)controlView editor:(NSText*)textObj delegate:(id)anObject event:(NSEvent*)theEvent {
-  NSString* value = [controlView isKindOfClass:NSTextField.class] ? ((NSTextField*)controlView).stringValue : @"";
-  CGFloat leftInset = SolNuxAuthFieldEditorLeftInset(value, NO);
-  SolNuxConfigureSingleLineFieldEditor(textObj, leftInset);
-  [super editWithFrame:SolNuxAuthTextContentRect(aRect, 0.0) inView:controlView editor:textObj delegate:anObject event:theEvent];
-}
-- (void)selectWithFrame:(NSRect)aRect inView:(NSView*)controlView editor:(NSText*)textObj delegate:(id)anObject start:(NSInteger)selStart length:(NSInteger)selLength {
-  NSString* value = [controlView isKindOfClass:NSTextField.class] ? ((NSTextField*)controlView).stringValue : @"";
-  CGFloat leftInset = SolNuxAuthFieldEditorLeftInset(value, NO);
-  SolNuxConfigureSingleLineFieldEditor(textObj, leftInset);
-  [super selectWithFrame:SolNuxAuthTextContentRect(aRect, 0.0) inView:controlView editor:textObj delegate:anObject start:selStart length:selLength];
+- (void)accessibilitySetValue:(id)value forAttribute:(NSString*)attribute {
+  [super accessibilitySetValue:value forAttribute:attribute];
+  if ([attribute isEqualToString:NSAccessibilityValueAttribute]) {
+    SolNuxNotifyAuthCellValueChanged(self);
+  }
 }
 @end
 
@@ -136,21 +105,11 @@ static void SolNuxConfigureSingleLineFieldEditor(NSText* editor, CGFloat leftIns
 @end
 
 @implementation SolNuxAuthSecureTextFieldCell
-- (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView*)controlView {
-  NSString* value = [controlView isKindOfClass:NSTextField.class] ? ((NSTextField*)controlView).stringValue : @"";
-  [super drawInteriorWithFrame:SolNuxAuthTextContentRect(cellFrame, SolNuxAuthCellLeftInsetForValue(value)) inView:controlView];
-}
-- (void)editWithFrame:(NSRect)aRect inView:(NSView*)controlView editor:(NSText*)textObj delegate:(id)anObject event:(NSEvent*)theEvent {
-  NSString* value = [controlView isKindOfClass:NSTextField.class] ? ((NSTextField*)controlView).stringValue : @"";
-  CGFloat leftInset = SolNuxAuthFieldEditorLeftInset(value, NO);
-  SolNuxConfigureSingleLineFieldEditor(textObj, leftInset);
-  [super editWithFrame:SolNuxAuthTextContentRect(aRect, 0.0) inView:controlView editor:textObj delegate:anObject event:theEvent];
-}
-- (void)selectWithFrame:(NSRect)aRect inView:(NSView*)controlView editor:(NSText*)textObj delegate:(id)anObject start:(NSInteger)selStart length:(NSInteger)selLength {
-  NSString* value = [controlView isKindOfClass:NSTextField.class] ? ((NSTextField*)controlView).stringValue : @"";
-  CGFloat leftInset = SolNuxAuthFieldEditorLeftInset(value, NO);
-  SolNuxConfigureSingleLineFieldEditor(textObj, leftInset);
-  [super selectWithFrame:SolNuxAuthTextContentRect(aRect, 0.0) inView:controlView editor:textObj delegate:anObject start:selStart length:selLength];
+- (void)accessibilitySetValue:(id)value forAttribute:(NSString*)attribute {
+  [super accessibilitySetValue:value forAttribute:attribute];
+  if ([attribute isEqualToString:NSAccessibilityValueAttribute]) {
+    SolNuxNotifyAuthCellValueChanged(self);
+  }
 }
 @end
 
@@ -174,6 +133,10 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 + (Class)cellClass {
   return SolNuxAuthTextFieldCell.class;
 }
+- (void)setObjectValue:(id)objectValue {
+  [super setObjectValue:objectValue];
+  SolNuxNotifyAuthFieldValueChanged(self);
+}
 - (BOOL)acceptsFirstResponder {
   return YES;
 }
@@ -182,7 +145,7 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   return YES;
 }
 - (BOOL)canBecomeKeyView {
-  return YES;
+  return self.enabled && !self.isHiddenOrHasHiddenAncestor;
 }
 - (BOOL)needsPanelToBecomeKey {
   return YES;
@@ -212,6 +175,10 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 + (Class)cellClass {
   return SolNuxAuthSecureTextFieldCell.class;
 }
+- (void)setObjectValue:(id)objectValue {
+  [super setObjectValue:objectValue];
+  SolNuxNotifyAuthFieldValueChanged(self);
+}
 - (BOOL)acceptsFirstResponder {
   return YES;
 }
@@ -220,7 +187,7 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   return YES;
 }
 - (BOOL)canBecomeKeyView {
-  return YES;
+  return self.enabled && !self.isHiddenOrHasHiddenAncestor;
 }
 - (BOOL)needsPanelToBecomeKey {
   return YES;
@@ -243,21 +210,26 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 }
 @end
 
-@interface SolNuxAuthFieldHost : NSView <NSTextFieldDelegate>
+@interface SolNuxAuthFieldHost : NSView <NSTextFieldDelegate, SolNuxAuthFieldValueListener>
 @property(nonatomic, strong) NSTextField* inputField;
+@property(nonatomic, strong) NSTextField* revealedInputField;
+@property(nonatomic, strong) NSButton* revealButton;
 @property(nonatomic, strong) NSTextField* floatingLabel;
 @property(nonatomic, strong) NSTrackingArea* trackingArea;
 @property(nonatomic, copy) NSString* labelText;
 @property(nonatomic, assign) BOOL editing;
 @property(nonatomic, assign) BOOL hovered;
 @property(nonatomic, assign) BOOL enabledState;
-@property(nonatomic, assign) BOOL bulkInsertedInput;
-@property(nonatomic, assign) NSUInteger previousInputLength;
+@property(nonatomic, assign) BOOL secureEntry;
+@property(nonatomic, assign) BOOL revealsSecureText;
+@property(nonatomic, copy) void (^onRevealToggled)(BOOL revealsSecureText);
 - (instancetype)initWithFrame:(NSRect)frame placeholder:(NSString*)placeholder secure:(BOOL)secure;
+- (NSTextField*)activeInputField;
+- (void)applyRevealsSecureText:(BOOL)reveals;
+- (void)setInputStringValue:(NSString*)value;
 - (void)updateLabelAnimated:(BOOL)animated;
 - (void)focusInputWithEvent:(NSEvent*)event;
 - (void)sanitizeInputToSingleLine;
-- (void)configureCurrentFieldEditor;
 @end
 
 @implementation SolNuxAuthFieldHost
@@ -283,29 +255,65 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   return NO;
 }
 
+- (NSTextField*)makeInputFieldSecure:(BOOL)secure frame:(NSRect)fieldFrame {
+  NSTextField* field = secure ? [[SolNuxAuthSecureTextField alloc] initWithFrame:fieldFrame]
+                              : [[SolNuxAuthTextField alloc] initWithFrame:fieldFrame];
+  field.bezeled = NO;
+  field.bordered = NO;
+  field.drawsBackground = NO;
+  field.editable = YES;
+  field.selectable = YES;
+  field.focusRingType = NSFocusRingTypeNone;
+  field.autoresizingMask = NSViewWidthSizable;
+  field.font = [NSFont systemFontOfSize:17.0 weight:NSFontWeightRegular];
+  field.textColor = HexColor(0x202020);
+  field.delegate = self;
+  field.placeholderString = @"";
+  SolNuxConfigureSingleLineTextField(field);
+  return field;
+}
+
+- (CGFloat)trailingAccessoryInset {
+  return self.secureEntry ? (SolNuxAuthRevealButtonSize + SolNuxAuthRevealButtonRightInset) : 0.0;
+}
+
+- (NSTextField*)activeInputField {
+  return (self.secureEntry && self.revealsSecureText && self.revealedInputField) ? self.revealedInputField : self.inputField;
+}
+
 - (instancetype)initWithFrame:(NSRect)frame placeholder:(NSString*)placeholder secure:(BOOL)secure {
   self = [super initWithFrame:frame];
   if (self) {
     self.labelText = placeholder ?: @"";
     self.enabledState = YES;
+    self.secureEntry = secure;
     self.wantsLayer = YES;
     self.autoresizesSubviews = YES;
 
-    self.inputField = secure ? [[SolNuxAuthSecureTextField alloc] initWithFrame:SolNuxAuthTextFieldFrameForHost(frame, 10.0, 36.0, 0.0)]
-                             : [[SolNuxAuthTextField alloc] initWithFrame:SolNuxAuthTextFieldFrameForHost(frame, 10.0, 36.0, 0.0)];
-    self.inputField.bezeled = NO;
-    self.inputField.bordered = NO;
-    self.inputField.drawsBackground = NO;
-    self.inputField.editable = YES;
-    self.inputField.selectable = YES;
-    self.inputField.focusRingType = NSFocusRingTypeNone;
-    self.inputField.autoresizingMask = NSViewWidthSizable;
-    self.inputField.font = [NSFont systemFontOfSize:17.0 weight:NSFontWeightRegular];
-    self.inputField.textColor = HexColor(0x202020);
-    self.inputField.delegate = self;
-    self.inputField.placeholderString = @"";
-    SolNuxConfigureSingleLineTextField(self.inputField);
+    NSRect fieldFrame = SolNuxAuthTextFieldFrameForHost(frame, 10.0, 36.0, [self trailingAccessoryInset]);
+    self.inputField = [self makeInputFieldSecure:secure frame:fieldFrame];
     [self addSubview:self.inputField];
+
+    if (secure) {
+      self.revealedInputField = [self makeInputFieldSecure:NO frame:fieldFrame];
+      self.revealedInputField.hidden = YES;
+      [self addSubview:self.revealedInputField];
+
+      self.revealButton = [[NSButton alloc] initWithFrame:NSMakeRect(NSWidth(frame) - SolNuxAuthRevealButtonSize - SolNuxAuthRevealButtonRightInset,
+                                                                     floor((NSHeight(frame) - SolNuxAuthRevealButtonSize) / 2.0),
+                                                                     SolNuxAuthRevealButtonSize,
+                                                                     SolNuxAuthRevealButtonSize)];
+      self.revealButton.autoresizingMask = NSViewMinXMargin;
+      [self.revealButton setButtonType:NSButtonTypeMomentaryChange];
+      self.revealButton.bordered = NO;
+      self.revealButton.imagePosition = NSImageOnly;
+      self.revealButton.focusRingType = NSFocusRingTypeNone;
+      self.revealButton.contentTintColor = [[NSColor blackColor] colorWithAlphaComponent:0.45];
+      self.revealButton.target = self;
+      self.revealButton.action = @selector(toggleRevealSecureText:);
+      [self updateRevealButtonAppearance];
+      [self addSubview:self.revealButton];
+    }
 
     self.floatingLabel = [NSTextField labelWithString:self.labelText];
     self.floatingLabel.autoresizingMask = NSViewWidthSizable;
@@ -320,18 +328,97 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 }
 
 - (BOOL)hasActiveInputEditor {
-  NSText* editor = self.inputField.currentEditor;
+  NSTextField* active = [self activeInputField];
+  NSText* editor = active.currentEditor;
   if (!editor) return NO;
   id firstResponder = self.window.firstResponder;
-  return firstResponder == editor || firstResponder == self.inputField;
+  return firstResponder == editor || firstResponder == active;
 }
 
-- (CGFloat)currentFieldEditorLeftInset {
-  return SolNuxAuthFieldEditorLeftInset(self.inputField.stringValue ?: @"", self.bulkInsertedInput);
+- (void)mirrorActiveInputToTwin {
+  if (!self.secureEntry || !self.revealedInputField) return;
+  NSTextField* active = [self activeInputField];
+  NSTextField* twin = active == self.inputField ? self.revealedInputField : self.inputField;
+  NSString* value = active.stringValue ?: @"";
+  if (![twin.stringValue isEqualToString:value]) {
+    twin.stringValue = value;
+  }
 }
 
-- (void)configureCurrentFieldEditor {
-  SolNuxConfigureSingleLineFieldEditor(self.inputField.currentEditor, [self currentFieldEditorLeftInset]);
+// Programmatic value writes (accessibility clients, password managers) bypass
+// the field editor and its delegate notifications, so sync the twin and the
+// floating label here or the placeholder stays overlapping the new text.
+- (void)noteFieldValueChangedProgrammatically:(NSTextField*)field {
+  if (self.secureEntry && self.revealedInputField) {
+    NSTextField* twin = field == self.inputField ? self.revealedInputField : self.inputField;
+    NSString* value = field.stringValue ?: @"";
+    if (![twin.stringValue isEqualToString:value]) {
+      twin.stringValue = value;
+    }
+  }
+  [self updateLabelAnimated:NO];
+}
+
+- (void)setInputStringValue:(NSString*)value {
+  NSString* nextValue = value ?: @"";
+  self.inputField.stringValue = nextValue;
+  if (self.revealedInputField) {
+    self.revealedInputField.stringValue = nextValue;
+  }
+  [self updateLabelAnimated:NO];
+}
+
+- (void)updateRevealButtonAppearance {
+  if (!self.revealButton) return;
+  NSString* symbolName = self.revealsSecureText ? @"eye.slash" : @"eye";
+  NSString* label = self.revealsSecureText ? @"Hide password" : @"Show password";
+  NSImage* image = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:label];
+  NSImageSymbolConfiguration* configuration = [NSImageSymbolConfiguration configurationWithPointSize:14.0 weight:NSFontWeightMedium];
+  self.revealButton.image = [image imageWithSymbolConfiguration:configuration] ?: image;
+  self.revealButton.toolTip = label;
+  self.revealButton.accessibilityLabel = label;
+}
+
+- (void)toggleRevealSecureText:(id)sender {
+  (void)sender;
+  if (!self.secureEntry || !self.enabledState) return;
+  BOOL nextReveals = !self.revealsSecureText;
+  if (self.onRevealToggled) {
+    self.onRevealToggled(nextReveals);
+  } else {
+    [self applyRevealsSecureText:nextReveals];
+  }
+}
+
+- (void)applyRevealsSecureText:(BOOL)reveals {
+  if (!self.secureEntry || !self.revealedInputField) return;
+  if (self.revealsSecureText == reveals) {
+    [self updateRevealButtonAppearance];
+    return;
+  }
+
+  NSTextField* fromField = [self activeInputField];
+  BOOL wasEditing = [self hasActiveInputEditor];
+  self.revealsSecureText = reveals;
+  NSTextField* toField = [self activeInputField];
+
+  toField.stringValue = fromField.stringValue ?: @"";
+  toField.frame = fromField.frame;
+  fromField.hidden = YES;
+  toField.hidden = NO;
+
+  if (wasEditing) {
+    [self.window makeFirstResponder:toField];
+    NSText* editor = toField.currentEditor;
+    if ([editor isKindOfClass:NSText.class]) {
+      [editor setSelectedRange:NSMakeRange(toField.stringValue.length, 0)];
+    }
+    self.editing = YES;
+  }
+
+  [self updateRevealButtonAppearance];
+  [self updateLabelAnimated:NO];
+  [self setNeedsDisplay:YES];
 }
 
 - (void)updateTrackingAreas {
@@ -350,15 +437,25 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   [super resetCursorRects];
   if (self.enabledState) {
     [self addCursorRect:self.bounds cursor:NSCursor.IBeamCursor];
+    if (self.revealButton && !self.revealButton.hidden) {
+      [self addCursorRect:self.revealButton.frame cursor:NSCursor.pointingHandCursor];
+    }
   }
 }
 
 - (NSView*)hitTest:(NSPoint)point {
-  if (!self.enabledState || self.hidden || self.alphaValue <= 0.01 || !NSPointInRect(point, self.bounds)) return nil;
-  if (!self.inputField.hidden && self.inputField.enabled) {
-    NSPoint inputPoint = [self.inputField convertPoint:point fromView:self];
-    if (NSPointInRect(inputPoint, self.inputField.bounds)) {
-      return self.inputField;
+  // hitTest receives the point in the superview's coordinate system.
+  NSPoint localPoint = self.superview ? [self convertPoint:point fromView:self.superview] : point;
+  if (!self.enabledState || self.hidden || self.alphaValue <= 0.01 || !NSPointInRect(localPoint, self.bounds)) return nil;
+  if (self.revealButton && !self.revealButton.hidden && self.revealButton.enabled &&
+      NSPointInRect(localPoint, self.revealButton.frame)) {
+    return self.revealButton;
+  }
+  NSTextField* active = [self activeInputField];
+  if (!active.hidden && active.enabled) {
+    NSPoint inputPoint = [active convertPoint:localPoint fromView:self];
+    if (NSPointInRect(inputPoint, active.bounds)) {
+      return active;
     }
   }
   return self;
@@ -383,7 +480,8 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 }
 
 - (void)focusInputWithEvent:(NSEvent*)event {
-  if (!self.enabledState || !self.inputField.enabled) return;
+  NSTextField* active = [self activeInputField];
+  if (!self.enabledState || !active.enabled) return;
   BOOL selectAllText = event.clickCount >= 2;
 
   self.editing = YES;
@@ -395,13 +493,12 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
     [self.window makeKeyAndOrderFront:nil];
   }
 
-  [self.window makeFirstResponder:self.inputField];
-  [self.inputField selectText:self];
+  [self.window makeFirstResponder:active];
+  [active selectText:self];
 
-  NSText* editor = self.inputField.currentEditor;
+  NSText* editor = active.currentEditor;
   if ([editor isKindOfClass:NSText.class]) {
-    [self configureCurrentFieldEditor];
-    NSUInteger inputLength = self.inputField.stringValue.length;
+    NSUInteger inputLength = active.stringValue.length;
     [editor setSelectedRange:selectAllText ? NSMakeRange(0, inputLength) : NSMakeRange(inputLength, 0)];
   }
 }
@@ -422,6 +519,8 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 - (void)setEnabled:(BOOL)enabled {
   self.enabledState = enabled;
   self.inputField.enabled = enabled;
+  self.revealedInputField.enabled = enabled;
+  self.revealButton.enabled = enabled;
   self.alphaValue = enabled ? 1.0 : 0.58;
   [self setNeedsDisplay:YES];
   [self.window invalidateCursorRectsForView:self];
@@ -430,9 +529,6 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 - (void)controlTextDidBeginEditing:(NSNotification*)notification {
   (void)notification;
   self.editing = YES;
-  self.previousInputLength = self.inputField.stringValue.length;
-  self.bulkInsertedInput = SolNuxAuthLooksLikePastedInput(self.inputField.stringValue ?: @"");
-  [self configureCurrentFieldEditor];
   [self updateLabelAnimated:YES];
   [self setNeedsDisplay:YES];
 }
@@ -442,7 +538,7 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   self.editing = NO;
   [self updateLabelAnimated:YES];
   dispatch_async(dispatch_get_main_queue(), ^{
-    if (!self.editing && self.inputField.stringValue.length == 0) {
+    if (!self.editing && [self activeInputField].stringValue.length == 0) {
       [self updateLabelAnimated:YES];
     }
   });
@@ -451,39 +547,25 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 
 - (void)controlTextDidChange:(NSNotification*)notification {
   (void)notification;
-  NSUInteger incomingLength = self.inputField.stringValue.length;
-  BOOL bulkIncrease = incomingLength > self.previousInputLength + 1;
-
   [self sanitizeInputToSingleLine];
-
-  NSUInteger currentLength = self.inputField.stringValue.length;
-  if (currentLength == 0) {
-    self.bulkInsertedInput = NO;
-  } else if (bulkIncrease) {
-    self.bulkInsertedInput = YES;
-  } else if (!self.bulkInsertedInput && currentLength < SolNuxAuthPastedTextLengthThreshold) {
-    self.bulkInsertedInput = NO;
-  }
-  self.previousInputLength = currentLength;
-
-  [self configureCurrentFieldEditor];
+  [self mirrorActiveInputToTwin];
   [self updateLabelAnimated:YES];
 }
 
 - (void)sanitizeInputToSingleLine {
-  NSString* current = self.inputField.stringValue ?: @"";
+  NSTextField* active = [self activeInputField];
+  NSString* current = active.stringValue ?: @"";
   NSString* singleLine = SolNuxSingleLineInputString(current);
   if ([singleLine isEqualToString:current]) return;
 
-  NSText* editor = self.inputField.currentEditor;
+  NSText* editor = active.currentEditor;
   NSRange selectedRange = [editor isKindOfClass:NSText.class]
                             ? editor.selectedRange
                             : NSMakeRange(singleLine.length, 0);
   NSUInteger cursorLocation = MIN(selectedRange.location, singleLine.length);
 
-  self.inputField.stringValue = singleLine;
+  active.stringValue = singleLine;
   if ([editor isKindOfClass:NSText.class]) {
-    [self configureCurrentFieldEditor];
     [editor setString:singleLine];
     [editor setSelectedRange:NSMakeRange(cursorLocation, 0)];
   }
@@ -491,16 +573,14 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
 
 - (void)updateLabelAnimated:(BOOL)animated {
   BOOL activeEditor = [self hasActiveInputEditor];
-  BOOL floating = self.editing || activeEditor || self.inputField.stringValue.length > 0;
+  NSTextField* activeField = [self activeInputField];
+  NSTextField* inactiveField = activeField == self.inputField ? self.revealedInputField : self.inputField;
+  BOOL floating = self.editing || activeEditor || activeField.stringValue.length > 0;
   NSRect labelFrame = floating ? NSMakeRect(14.0, 10.0, NSWidth(self.bounds) - 28.0, 15.0)
                                : NSMakeRect(14.0, 19.0, NSWidth(self.bounds) - 28.0, 20.0);
-  // Keep cursor and normal typing on the label-inset geometry. Pasted API keys
-  // stay in the live field editor while focused, so cell/text-container nudges
-  // can be ignored by AppKit; move the actual field frame only for detected bulk
-  // inserts, preserving the right edge and leaving normal typed text untouched.
-  CGFloat pastedFrameNudge = self.bulkInsertedInput ? SolNuxAuthPastedTextNudgeX : 0.0;
-  NSRect fieldFrame = floating ? SolNuxAuthTextFieldFrameForHost(self.bounds, 25.0, 24.0, pastedFrameNudge)
-                               : SolNuxAuthTextFieldFrameForHost(self.bounds, 10.0, 36.0, pastedFrameNudge);
+  CGFloat accessoryInset = [self trailingAccessoryInset];
+  NSRect fieldFrame = floating ? SolNuxAuthTextFieldFrameForHost(self.bounds, 25.0, 24.0, accessoryInset)
+                               : SolNuxAuthTextFieldFrameForHost(self.bounds, 10.0, 36.0, accessoryInset);
   NSFont* labelFont = [NSFont systemFontOfSize:(floating ? 13.0 : 17.0) weight:NSFontWeightRegular];
   NSColor* labelColor = [[NSColor blackColor] colorWithAlphaComponent:(floating ? 0.44 : 0.38)];
   BOOL applyImmediately = animated && (self.editing || activeEditor);
@@ -509,11 +589,12 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
     self.floatingLabel.textColor = labelColor;
     if (animated && !applyImmediately) {
       self.floatingLabel.animator.frame = labelFrame;
-      self.inputField.animator.frame = fieldFrame;
+      activeField.animator.frame = fieldFrame;
     } else {
       self.floatingLabel.frame = labelFrame;
-      self.inputField.frame = fieldFrame;
+      activeField.frame = fieldFrame;
     }
+    inactiveField.frame = fieldFrame;
   };
   if (animated) {
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext* context) {
