@@ -415,6 +415,102 @@ test('chat turn journal backfills turn file changes from persisted completed edi
   })
 })
 
+test('chat turn journal synthesizes a patch for Claude-style edits carrying only before/after snippets', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'claude-code/claude-fable-5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    journal.appendEvents([
+      event(1, 'tool.completed', {
+        projectPath: '/tmp/work',
+        toolId: 'edit-1',
+        toolName: 'Edit',
+        label: 'Edited file',
+        kind: 'edit',
+        args: { file_path: '/repo/src/app.ts', old_string: 'old line', new_string: 'new line' },
+        result: {
+          success: {
+            path: '/repo/src/app.ts',
+            beforeFullFileContent: 'old line',
+            afterFullFileContent: 'new line',
+            linesAdded: 1,
+            linesRemoved: 1,
+            firstChangedLine: 42,
+          },
+        },
+        tool: { kind: 'edit', protocol: 'native', isExploreLike: false },
+      }),
+    ])
+
+    const [record] = journal.getFileChangesForTurn('turn-1', '/tmp/work')
+    assert.ok(record)
+    assert.equal(record.path, 'repo/src/app.ts')
+    assert.equal(record.status, 'modified')
+    assert.equal(record.firstChangedLine, 42)
+    assert.equal(record.patch, [
+      'diff --git a/repo/src/app.ts b/repo/src/app.ts',
+      '--- a/repo/src/app.ts',
+      '+++ b/repo/src/app.ts',
+      '@@ -42,1 +42,1 @@',
+      '-old line',
+      '+new line',
+      '',
+    ].join('\n'))
+  })
+})
+
+test('chat turn journal synthesizes a patch for content-only file.patch.updated payloads', async () => {
+  await withJournal((journal) => {
+    journal.createTurn({
+      id: 'turn-1',
+      conversationId: 'conversation-1',
+      requestId: 'request-1',
+      status: 'running',
+      model: 'openai-codex/gpt-5.5',
+      activeTurnIndex: 0,
+      createdAt: 1,
+    })
+
+    journal.appendEvents([
+      event(1, 'file.patch.updated', {
+        projectPath: '/tmp/work',
+        toolId: 'apply-1',
+        file: {
+          path: 'src/new.ts',
+          kind: 'add',
+          afterFullFileContent: 'line one\nline two\n',
+          linesAdded: 2,
+          linesRemoved: 0,
+          newFile: true,
+        },
+      }),
+    ])
+
+    const [record] = journal.getFileChangesForTurn('turn-1', '/tmp/work')
+    assert.ok(record)
+    assert.equal(record.path, 'src/new.ts')
+    assert.equal(record.status, 'added')
+    assert.equal(record.additions, 2)
+    assert.equal(record.patch, [
+      'diff --git a/src/new.ts b/src/new.ts',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/src/new.ts',
+      '@@ -0,0 +1,2 @@',
+      '+line one',
+      '+line two',
+      '',
+    ].join('\n'))
+  })
+})
+
 test('chat turn journal serializes circular and non-json payload values before sqlite binding', async () => {
   await withJournal((journal) => {
     journal.createTurn({

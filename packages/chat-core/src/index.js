@@ -125,6 +125,7 @@ export * from './agent';
 export { SolAgentEventReducer } from './agent/sol-event-reducer';
 export { collectAgentEvents } from './agent/collect-events';
 export { reconcileText } from './agent/reconcile-text';
+export { createPatchFromDisplayDiff, filePatchFromPayload, filePatchesFromToolCompletion, } from './agent/canonical-sol-events';
 export { TOOL_TYPE_PATTERNS, BASH_EXPLORE_PATTERNS, INTERLEAVED_ADAPTER_IDS, isInterleavedAdapter, detectToolType, isBashExploreCommand, isExploreTask, isImageProcessingEdit, isInspectorNativeTool, isMcpTool, isExploreLikeTool, getToolMetadata, isToolMcp, isToolExploreLike, } from './agent/tool-detection';
 export { buildMcpToolMetadata, parseMcpToolIdentity, resolveMcpToolIdentity, } from './agent/mcp';
 export { AgentAdapterRegistry, AgentAdapterRegistryImpl } from './agent/registry';

@@ -13,6 +13,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./agent/browser-harness": "./src/agent/browser-harness.ts",
+    "./agent/canonical-sol-events": "./src/agent/canonical-sol-events.ts",
     "./agent/mcp": "./src/agent/mcp.ts",
     "./agent/shell-command-summary": "./src/agent/shell-command-summary.ts"
   },
