@@ -244,8 +244,14 @@ function getOrCreateSetiIcon(glyph: string): ComponentType<LanguageIconProps> {
 export function getSetiIconData(path?: string): {
   component: ComponentType<LanguageIconProps>
   colorClass: string
+  glyph: string
 } {
-  const defaultResult = { component: getOrCreateSetiIcon('\uE023'), colorClass: SETI_WHITE }
+  const defaultEntry = { glyph: '\uE023', color: SETI_WHITE }
+  const defaultResult = {
+    component: getOrCreateSetiIcon(defaultEntry.glyph),
+    colorClass: defaultEntry.color,
+    glyph: defaultEntry.glyph,
+  }
 
   if (!path) return defaultResult
 
@@ -253,7 +259,11 @@ export function getSetiIconData(path?: string): {
   const fileName = lower.split(/[/\\]/).pop() || ''
   const filenameEntry = setiFilenameMap[fileName]
   if (filenameEntry) {
-    return { component: getOrCreateSetiIcon(filenameEntry.glyph), colorClass: filenameEntry.color }
+    return {
+      component: getOrCreateSetiIcon(filenameEntry.glyph),
+      colorClass: filenameEntry.color,
+      glyph: filenameEntry.glyph,
+    }
   }
 
   const lastDot = fileName.lastIndexOf('.')
@@ -261,7 +271,11 @@ export function getSetiIconData(path?: string): {
     const extension = fileName.substring(lastDot + 1)
     const extensionEntry = setiExtensionMap[extension]
     if (extensionEntry) {
-      return { component: getOrCreateSetiIcon(extensionEntry.glyph), colorClass: extensionEntry.color }
+      return {
+        component: getOrCreateSetiIcon(extensionEntry.glyph),
+        colorClass: extensionEntry.color,
+        glyph: extensionEntry.glyph,
+      }
     }
   }
 

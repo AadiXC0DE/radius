@@ -27,6 +27,7 @@
       "newtab:ready",
       "newtab:clipboard-read-request",
       "newtab:open-url",
+      "newtab:open-url-in-tab",
       "newtab:open-url-in-split",
       "terminal:focus-changed",
       "terminal:command-running-changed",
@@ -70,6 +71,9 @@
       "terminal:focus-changed",
       "terminal:command-running-changed",
       "terminal:close-browser-tab"
+    ],
+    "openUrlInTabPage": [
+      "newtab:open-url-in-tab"
     ],
     "terminalHost": [
       "terminal:focus",
@@ -338,7 +342,8 @@
     },
     "diffs": {
       "pageChannelGroups": [
-        "solCoreApiPage"
+        "solCoreApiPage",
+        "openUrlInTabPage"
       ],
       "hostChannelGroups": [
         "baseHost",

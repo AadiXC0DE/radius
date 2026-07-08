@@ -11,11 +11,12 @@ import {
   type ProjectGitDiffFileTreeVisibleNode,
 } from '../lib/project-git-diff-file-tree'
 import { splitFileNameForExtensionTruncation } from '../lib/project-git-file-name'
-import { VirtualList, type VirtualListRow } from './project-git-virtual-list'
+import { VirtualList, type VirtualListHandle, type VirtualListRow } from './project-git-virtual-list'
 
 type ProjectGitDiffFileTreeProps = {
   collapseDirectoriesByDefault?: boolean
   files: FileEntry[]
+  scrollSelectedFileIntoView?: boolean
   selectedFileKey: string | null
   onSelectFile: (fileKey: string) => void
 }
@@ -23,12 +24,20 @@ type ProjectGitDiffFileTreeProps = {
 const EMPTY_COLLAPSED_DIRECTORY_PATHS = new Set<string>()
 const FILE_TREE_ROW_HEIGHT = 30
 
+type CollapsedDirectoryState = {
+  defaultIdentity: string
+  filterText: string
+  paths: ReadonlySet<string>
+}
+
 export function ProjectGitDiffFileTree({
   collapseDirectoriesByDefault = false,
   files,
+  scrollSelectedFileIntoView = false,
   selectedFileKey,
   onSelectFile,
 }: ProjectGitDiffFileTreeProps) {
+  const listRef = React.useRef<VirtualListHandle | null>(null)
   const [filterText, setFilterText] = React.useState('')
   const tree = React.useMemo(() => buildProjectGitDiffFileTree(files), [files])
   const defaultCollapsedDirectoryPaths = React.useMemo(
@@ -37,9 +46,25 @@ export function ProjectGitDiffFileTree({
       : EMPTY_COLLAPSED_DIRECTORY_PATHS,
     [collapseDirectoriesByDefault, selectedFileKey, tree],
   )
-  const [collapsedDirectoryPaths, setCollapsedDirectoryPaths] = React.useState<ReadonlySet<string>>(
-    defaultCollapsedDirectoryPaths,
+  const defaultCollapsedDirectoryPathsIdentity = React.useMemo(
+    () => collapsedDirectoryPathsIdentity(defaultCollapsedDirectoryPaths),
+    [defaultCollapsedDirectoryPaths],
   )
+  const [collapsedDirectoryState, setCollapsedDirectoryState] = React.useState<CollapsedDirectoryState | null>(null)
+  const collapsedDirectoryPaths = React.useMemo(() => {
+    if (
+      collapsedDirectoryState?.defaultIdentity === defaultCollapsedDirectoryPathsIdentity &&
+      collapsedDirectoryState.filterText === filterText
+    ) {
+      return collapsedDirectoryState.paths
+    }
+    return filterText ? EMPTY_COLLAPSED_DIRECTORY_PATHS : defaultCollapsedDirectoryPaths
+  }, [
+    collapsedDirectoryState,
+    defaultCollapsedDirectoryPaths,
+    defaultCollapsedDirectoryPathsIdentity,
+    filterText,
+  ])
   const filteredTree = React.useMemo(
     () => filterProjectGitDiffFileTree(tree, filterText),
     [filterText, tree],
@@ -55,23 +80,32 @@ export function ProjectGitDiffFileTree({
     })),
     [visibleNodes],
   )
+  const selectedVisibleNodeIndex = React.useMemo(
+    () => visibleNodes.findIndex((visibleNode) => (
+      visibleNode.node.kind === 'file' &&
+      visibleNode.node.fileKey === selectedFileKey
+    )),
+    [selectedFileKey, visibleNodes],
+  )
 
-  React.useEffect(() => {
-    if (filterText) return
-    setCollapsedDirectoryPaths(defaultCollapsedDirectoryPaths)
-  }, [defaultCollapsedDirectoryPaths, filterText])
+  React.useLayoutEffect(() => {
+    if (!scrollSelectedFileIntoView || selectedVisibleNodeIndex < 0) return
+    listRef.current?.scrollToIndex(selectedVisibleNodeIndex, { align: 'center' })
+  }, [scrollSelectedFileIntoView, selectedVisibleNodeIndex])
 
   const toggleDirectory = React.useCallback((path: string) => {
-    setCollapsedDirectoryPaths((current) => {
-      const next = new Set(current)
-      if (next.has(path)) {
-        next.delete(path)
-      } else {
-        next.add(path)
-      }
-      return next.size === 0 ? EMPTY_COLLAPSED_DIRECTORY_PATHS : next
+    const next = new Set(collapsedDirectoryPaths)
+    if (next.has(path)) {
+      next.delete(path)
+    } else {
+      next.add(path)
+    }
+    setCollapsedDirectoryState({
+      defaultIdentity: defaultCollapsedDirectoryPathsIdentity,
+      filterText,
+      paths: next.size === 0 ? EMPTY_COLLAPSED_DIRECTORY_PATHS : next,
     })
-  }, [])
+  }, [collapsedDirectoryPaths, defaultCollapsedDirectoryPathsIdentity, filterText])
 
   const renderRow = React.useCallback((row: VirtualListRow, index: number) => {
     const visibleNode = visibleNodes[index]
@@ -117,9 +151,11 @@ export function ProjectGitDiffFileTree({
             onChange={(event) => {
               const nextFilterText = event.currentTarget.value
               setFilterText(nextFilterText)
-              setCollapsedDirectoryPaths(
-                nextFilterText ? EMPTY_COLLAPSED_DIRECTORY_PATHS : defaultCollapsedDirectoryPaths,
-              )
+              setCollapsedDirectoryState({
+                defaultIdentity: defaultCollapsedDirectoryPathsIdentity,
+                filterText: nextFilterText,
+                paths: nextFilterText ? EMPTY_COLLAPSED_DIRECTORY_PATHS : defaultCollapsedDirectoryPaths,
+              })
             }}
           />
           {filterText ? (
@@ -130,7 +166,11 @@ export function ProjectGitDiffFileTree({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 setFilterText('')
-                setCollapsedDirectoryPaths(defaultCollapsedDirectoryPaths)
+                setCollapsedDirectoryState({
+                  defaultIdentity: defaultCollapsedDirectoryPathsIdentity,
+                  filterText: '',
+                  paths: defaultCollapsedDirectoryPaths,
+                })
               }}
             >
               <X className="size-3.5" strokeWidth={2.5} />
@@ -151,6 +191,7 @@ export function ProjectGitDiffFileTree({
           </div>
         ) : (
           <VirtualList
+            ref={listRef}
             rows={rows}
             renderRow={renderRow}
             overscanPx={420}
@@ -161,6 +202,10 @@ export function ProjectGitDiffFileTree({
       </div>
     </aside>
   )
+}
+
+function collapsedDirectoryPathsIdentity(paths: ReadonlySet<string>): string {
+  return Array.from(paths).sort().join('\n')
 }
 
 function collectDefaultCollapsedDirectoryPaths(

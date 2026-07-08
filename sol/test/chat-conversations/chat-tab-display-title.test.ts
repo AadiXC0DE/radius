@@ -134,6 +134,20 @@ test('file viewer tabs display the file name and target line', () => {
       hoverPreviewText: '/Users/dev/sandbox-technologies-dot-dev/app/page.jsx',
     },
   )
+
+  const workspaceFileUrl = buildSolCoreFileViewerPageUrl({
+    filePath: '/Users/dev/.sol/worktrees/5baafbf3/inspector-monorepo/packages/chat-ui/src/agent-items/setiFileIcon.tsx',
+    workspacePath: '/Users/dev/.sol/worktrees/5baafbf3/inspector-monorepo',
+  })
+
+  assert.deepEqual(
+    deriveFileViewerTabDisplayMetadata(workspaceFileUrl),
+    {
+      displayTitle: 'setiFileIcon.tsx',
+      displayTitleSource: 'file',
+      hoverPreviewText: 'packages/chat-ui/src/agent-items/setiFileIcon.tsx',
+    },
+  )
 })
 
 test('chat URL without an id displays New Chat while routing canonicalizes it', () => {

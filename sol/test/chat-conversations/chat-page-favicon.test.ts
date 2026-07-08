@@ -106,7 +106,7 @@ test('files page URLs use a file-type favicon derived from the selected file', (
     assert.deepEqual(
       getBrowserTabFaviconsForUrl(
         url,
-        ['data:image/png;base64,generic'],
+        [],
         null,
       ),
       [favicon],
@@ -126,6 +126,20 @@ test('files page URLs keep the page-emitted file favicon when it changes in-page
       null,
     ),
     [emittedFavicon],
+  )
+})
+
+test('files page URLs prefer the page-rendered Seti favicon over the generated badge', () => {
+  const generatedFavicon = getFilePageFaviconDataUri('/repo/app/page.tsx')
+  const renderedSetiFavicon = 'data:image/png;base64,seti-rendered'
+
+  assert.deepEqual(
+    getBrowserTabFaviconsForUrl(
+      'sol://files/?path=%2Frepo%2Fapp%2Fpage.tsx',
+      [generatedFavicon, renderedSetiFavicon],
+      null,
+    ),
+    [renderedSetiFavicon],
   )
 })
 

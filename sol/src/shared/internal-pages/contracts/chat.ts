@@ -262,6 +262,7 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:ready': channel<{ url: string | null }>(),
     'newtab:clipboard-read-request': channel<{ requestId: string }>(),
     'newtab:open-url': channel<{ url: string; fullscreen?: boolean }>(),
+    'newtab:open-url-in-tab': channel<{ url: string }>(),
     'newtab:open-url-in-split': channel<{ url: string }>(),
     'terminal:focus-changed': channel<{ focused: boolean }>(),
     'terminal:command-running-changed': channel<{ running: boolean }>(),

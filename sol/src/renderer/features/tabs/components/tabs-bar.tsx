@@ -71,7 +71,10 @@ import {
   getBrowserTabChromeTitleAnimationIdentity,
   shouldAnimateBrowserTabChromeTitle,
 } from '@renderer/features/tabs/lib/browser-tab-title'
-import { buildTabHoverCardPreviewItems } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
+import {
+  buildTabHoverCardPreviewItems,
+  getTabHoverCardDisplayHost,
+} from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
 import {
   findActiveTabSlotLeaf,
   isTabSlotEntryActive,
@@ -806,6 +809,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
           tabId: tab.tabId,
           title: tabTitle,
           url: tab.url || '',
+          displayHost: isSplitGroup ? undefined : getTabHoverCardDisplayHost(tab),
           favicon: tab.favicons[0],
           items: hoverPreviewItems,
           ...hoverCardActionPayload,
@@ -1073,7 +1077,7 @@ const HorizontalTabItem = memo(function HorizontalTabItem({
                   <img
                     src={faviconSrc}
                     alt=""
-                    style={{ width: 16, height: 16, objectFit: 'cover', borderRadius: 3 }}
+                    style={{ width: 18, height: 18, objectFit: 'cover', borderRadius: 3 }}
                   />
                 ) : (
                   <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor">
@@ -4082,6 +4086,7 @@ export const TabsBar = memo(function TabsBar() {
             tabId: tab.tabId,
             title: tabTitle,
             url: tab.url || '',
+            displayHost: isSplitGroup ? undefined : getTabHoverCardDisplayHost(tab),
             favicon: tab.favicons[0],
             items: hoverPreviewItems,
             ...hoverCardActionPayload,
@@ -4528,7 +4533,7 @@ export const TabsBar = memo(function TabsBar() {
                   <img
                     src={faviconSrc}
                     alt=""
-                    style={{ width: 16, height: 16, objectFit: 'cover', borderRadius: 3 }}
+                    style={{ width: 18, height: 18, objectFit: 'cover', borderRadius: 3 }}
                   />
                 ) : (
                   <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor">
@@ -4645,7 +4650,7 @@ export const TabsBar = memo(function TabsBar() {
                   <img
                     src={faviconSrc}
                     alt=""
-                    style={{ width: 16, height: 16, objectFit: 'cover', borderRadius: 3 }}
+                    style={{ width: 18, height: 18, objectFit: 'cover', borderRadius: 3 }}
                   />
                 ) : (
                   <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor">
@@ -5090,7 +5095,7 @@ export const TabsBar = memo(function TabsBar() {
                       <img
                         src={phantomFaviconSrc}
                         alt=""
-                        style={{ width: 16, height: 16, objectFit: 'cover', borderRadius: 3 }}
+                        style={{ width: 18, height: 18, objectFit: 'cover', borderRadius: 3 }}
                       />
                     ) : (
                       <svg width="12" height="12" viewBox="0 0 10 10" fill="currentColor">

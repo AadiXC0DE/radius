@@ -188,6 +188,10 @@ function isFilePageFaviconDataUri(favicon: string): boolean {
   }
 }
 
+function isRenderedFilePageFaviconDataUri(favicon: string): boolean {
+  return favicon.startsWith('data:image/png')
+}
+
 function isDiffsPageProtocol(url: URL): boolean {
   return url.protocol === 'sol:' || url.protocol === 'browser-shell:'
 }
@@ -249,8 +253,9 @@ export function getBrowserTabFaviconsForUrl(
   const filePage = parseFileViewerPageUrl(url)
   if (filePage) {
     const pageFavicons = normalizeFavicons(favicons, fallback)
+    const renderedFileFavicon = pageFavicons.find(isRenderedFilePageFaviconDataUri)
     const fileFavicon = pageFavicons.find(isFilePageFaviconDataUri)
-    return [fileFavicon ?? getFilePageFaviconDataUri(filePage.filePath)]
+    return [renderedFileFavicon ?? fileFavicon ?? getFilePageFaviconDataUri(filePage.filePath)]
   }
 
   if (isBrowserShellInternalPageUrl(url)) {

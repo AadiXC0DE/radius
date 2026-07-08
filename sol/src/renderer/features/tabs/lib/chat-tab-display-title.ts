@@ -124,6 +124,24 @@ function getFileName(path: string | null | undefined): string | null {
   return normalized.split(/[\\/]/u).pop() || normalized
 }
 
+function normalizeFilePathForDisplay(path: string | null | undefined): string | null {
+  const normalized = path?.trim().replace(/\\/gu, '/').replace(/\/+$/u, '')
+  return normalized || null
+}
+
+function getFileViewerDisplayPath(filePath: string, workspacePath: string | null | undefined): string {
+  const normalizedFilePath = normalizeFilePathForDisplay(filePath) ?? filePath
+  const normalizedWorkspacePath = normalizeFilePathForDisplay(workspacePath)
+  if (!normalizedWorkspacePath) return normalizedFilePath
+
+  const workspacePrefix = `${normalizedWorkspacePath}/`
+  if (normalizedFilePath.startsWith(workspacePrefix)) {
+    return normalizedFilePath.slice(workspacePrefix.length) || normalizedFilePath
+  }
+
+  return normalizedFilePath
+}
+
 function getProjectLabelFromExtras(extras: ChatTabDisplayExtras | undefined): string | null {
   return extras?.projectLabel?.trim() || getFolderName(extras?.projectPath)
 }
@@ -266,10 +284,11 @@ export function deriveFileViewerTabDisplayMetadata(
   const filePage = parseFileViewerPageUrl(rawUrl)
   if (!filePage) return null
   const fileName = getFileName(filePage.filePath) ?? 'File'
+  const displayPath = getFileViewerDisplayPath(filePage.filePath, filePage.workspacePath)
   return {
     displayTitle: filePage.line ? `${fileName}:${filePage.line}` : fileName,
     displayTitleSource: 'file',
-    hoverPreviewText: filePage.filePath,
+    hoverPreviewText: displayPath,
   }
 }
 

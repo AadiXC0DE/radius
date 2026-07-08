@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { ghcolors, vscDarkPlus } from 'react-syntax-highlighter/dist/cjs/styles/prism'
 import { ExternalLink, Folders, RefreshCw } from 'lucide-react'
+import { getSetiIconData } from '@inspector/chat-ui/agent-items/seti-file-icon'
 
 import { useColResizeCursor } from '@renderer/shared/hooks/use-col-resize-cursor'
 import { useDragHandle } from '@renderer/shared/hooks/use-drag-handle'
@@ -71,6 +72,7 @@ const FILE_VIEWER_SYNTAX_THEME_LIGHT = createTransparentTheme(ghcolors)
 const FILE_VIEWER_SYNTAX_THEME_DARK = createTransparentTheme(vscDarkPlus)
 
 const FILE_VIEWER_CODE_FONT_FAMILY = "ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace"
+const FILE_VIEWER_SETI_FAVICON_FONT = '34px seti'
 
 function getFileName(path: string): string {
   const normalized = path.trim().replace(/[\\/]+$/u, '')
@@ -101,6 +103,10 @@ function getWorkspaceRootPath(filePath: string, workspacePath?: string | null): 
     return normalizedWorkspacePath
   }
   return getParentPath(filePath)
+}
+
+function shouldOpenFileTreeForPayload(payload: FileViewerPageUrlPayload): boolean {
+  return Boolean(payload.workspacePath?.trim())
 }
 
 function formatBytes(bytes: number): string {
@@ -204,19 +210,23 @@ function lineId(lineNumber: number): string {
   return `file-viewer-line-${lineNumber}`
 }
 
+function getCurrentDocumentTheme(): 'light' | 'dark' {
+  if (typeof document === 'undefined') return 'light'
+  const root = document.documentElement
+  return root.classList.contains('dark') || root.dataset.theme === 'dark' ? 'dark' : 'light'
+}
+
 function useIsDarkMode() {
   const [isDarkMode, setIsDarkMode] = React.useState(() => {
-    if (typeof document === 'undefined') return false
-    return document.documentElement.classList.contains('dark') || document.documentElement.dataset.theme === 'dark'
+    return getCurrentDocumentTheme() === 'dark'
   })
 
   React.useEffect(() => {
     if (typeof document === 'undefined') return undefined
     const root = document.documentElement
     const update = () => {
-      setIsDarkMode(root.classList.contains('dark') || root.dataset.theme === 'dark')
+      setIsDarkMode(getCurrentDocumentTheme() === 'dark')
     }
-    update()
     if (typeof MutationObserver === 'undefined') return undefined
     const observer = new MutationObserver(update)
     observer.observe(root, { attributes: true, attributeFilter: ['class', 'data-theme'] })
@@ -237,6 +247,41 @@ function createTransparentTheme<T extends Record<string, object>>(baseTheme: T):
     } as T[typeof key]
   }
   return transparentTheme
+}
+
+function getSetiColorHex(colorClass: string, theme: 'light' | 'dark'): string {
+  const lightColor = /(?:^|\s)text-\[(#[0-9a-fA-F]{6})\]/u.exec(colorClass)?.[1]
+  const darkColor = /(?:^|\s)dark:text-\[(#[0-9a-fA-F]{6})\]/u.exec(colorClass)?.[1]
+  return (theme === 'dark' ? darkColor : lightColor) ?? lightColor ?? darkColor ?? '#6d8086'
+}
+
+function createSetiFileFaviconPngDataUri(filePath: string): string | null {
+  if (typeof document === 'undefined') return null
+  const canvas = document.createElement('canvas')
+  canvas.width = 32
+  canvas.height = 32
+  const context = canvas.getContext('2d')
+  if (!context) return null
+
+  const icon = getSetiIconData(filePath)
+  context.clearRect(0, 0, canvas.width, canvas.height)
+  context.fillStyle = getSetiColorHex(icon.colorClass, getCurrentDocumentTheme())
+  context.font = FILE_VIEWER_SETI_FAVICON_FONT
+  context.textAlign = 'center'
+  context.textBaseline = 'middle'
+  context.fillText(icon.glyph, 16, 17)
+  return canvas.toDataURL('image/png')
+}
+
+async function resolveSetiFileFaviconDataUri(filePath: string): Promise<string | null> {
+  if (typeof document === 'undefined') return null
+  try {
+    await document.fonts?.load(FILE_VIEWER_SETI_FAVICON_FONT)
+    await document.fonts?.ready
+  } catch {
+    return null
+  }
+  return createSetiFileFaviconPngDataUri(filePath)
 }
 
 function normalizeSyntaxLanguage(language: string): string {
@@ -277,7 +322,17 @@ function setFileViewerDocumentMetadata(filePath: string, line: number | null): v
     favicon.setAttribute('data-file-viewer-favicon', 'true')
     document.head.appendChild(favicon)
   }
+  favicon.type = 'image/svg+xml'
   favicon.href = getFilePageFaviconDataUri(filePath)
+  favicon.dataset.fileViewerFaviconPath = filePath
+  void resolveSetiFileFaviconDataUri(filePath).then((setiFaviconHref) => {
+    if (!setiFaviconHref) return
+    const currentFavicon = document.querySelector<HTMLLinkElement>('link[rel="icon"][data-file-viewer-favicon]')
+    if (currentFavicon?.dataset.fileViewerFaviconPath === filePath) {
+      currentFavicon.type = 'image/png'
+      currentFavicon.href = setiFaviconHref
+    }
+  })
 }
 
 function FileViewerStatusMessage({
@@ -316,7 +371,7 @@ function FileViewerPlainCode({
           const selected = targetLine === lineNumber
           return (
             <span
-              key={lineNumber}
+              key={lineId(lineNumber)}
               id={lineId(lineNumber)}
               className={[
                 'grid min-h-5 grid-cols-[4.5rem_minmax(0,1fr)]',
@@ -377,9 +432,11 @@ function FileViewerHighlightedCode({
         },
       }}
       showLineNumbers
+      showInlineLineNumbers
       wrapLines
       lineNumberStyle={(lineNumber) => ({
         display: 'inline-block',
+        boxSizing: 'border-box',
         width: '4.5rem',
         minWidth: '4.5rem',
         marginRight: '0.75rem',
@@ -426,14 +483,17 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const contentGridRef = React.useRef<HTMLDivElement | null>(null)
   const scrollerRef = React.useRef<HTMLDivElement | null>(null)
   const [contentGridWidthPx, setContentGridWidthPx] = React.useState(0)
-  const [fileTreeOpen, setFileTreeOpen] = React.useState(false)
+  const [fileTreeOpen, setFileTreeOpen] = React.useState(() => shouldOpenFileTreeForPayload(payload))
   const [fileTreeWidthPx, setFileTreeWidthPx] = React.useState(DEFAULT_FILE_VIEWER_FILE_TREE_WIDTH_PX)
   const [isFileTreeResizeHandleHovered, setIsFileTreeResizeHandleHovered] = React.useState(false)
 
   React.useEffect(() => {
     const handlePopState = () => {
       const nextPayload = parseFileViewerPageUrl(window.location.href)
-      if (nextPayload) setActivePayload(nextPayload)
+      if (nextPayload) {
+        setActivePayload(nextPayload)
+        if (shouldOpenFileTreeForPayload(nextPayload)) setFileTreeOpen(true)
+      }
     }
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
@@ -636,10 +696,8 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
     })
   }, [activePayload.workspacePath, filePath])
 
-  const titleFaviconSrc = React.useMemo(
-    () => getFilePageFaviconDataUri(filePath),
-    [filePath],
-  )
+  const titleFileIcon = React.useMemo(() => getSetiIconData(filePath), [filePath])
+  const TitleFileIcon = titleFileIcon.component
   const subtitle = response?.success
     ? `${formatBytes(response.sizeBytes)}${response.truncated ? `, showing first ${formatBytes(response.readBytes)}` : ''}`
     : filePath
@@ -662,12 +720,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
               title={filePath}
             >
               <span className="grid size-5 shrink-0 place-items-center overflow-hidden rounded-[3px]" aria-hidden="true">
-                <img
-                  src={titleFaviconSrc}
-                  alt=""
-                  className="size-4"
-                  draggable={false}
-                />
+                <TitleFileIcon className={titleFileIcon.colorClass} fontSize="19px" />
               </span>
               <span className="min-w-0 truncate">
                 {title}
@@ -763,6 +816,7 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
             <ProjectGitDiffFileTree
               collapseDirectoriesByDefault
               files={fileTreeFiles}
+              scrollSelectedFileIntoView
               selectedFileKey={selectedFileKey}
               onSelectFile={selectFileFromTree}
             />
