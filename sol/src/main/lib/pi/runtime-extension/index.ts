@@ -3,8 +3,6 @@
 // `pi.registerTool`, `pi.setActiveTools`, and `pi.on(...)` lives here; everything else is
 // split into focused modules under sibling folders.
 
-import path from 'node:path'
-
 import { BROWSER_HARNESS_TOOL_DEFINITIONS, FIGMA_BROWSER_TOOL_DEFINITIONS } from './tools/browser-tools.ts'
 import { HOSTED_WEB_SEARCH_TOOL_DEFINITION } from './tools/web-search-tool.ts'
 import {
@@ -22,7 +20,6 @@ import {
   runtimeChatMode,
   runtimeSurfaceMode,
 } from './runtime-options.ts'
-import { buildMemorySummaryInjection } from './memory-context.ts'
 import { isSafePlanCommand } from './policies/destructive-bash.ts'
 import {
   AGENT_BEHAVIOR_INSTRUCTIONS,
@@ -106,18 +103,10 @@ function browserHarnessContextMessage(): string {
   return messages.join('\n\n')
 }
 
-function runtimePurpose(): 'chat' | 'memory-consolidation' | 'title-generation' {
+function runtimePurpose(): 'chat' | 'title-generation' {
   const options = readRuntimeOptions() as PiRuntimeOptions | null
-  if (options?.purpose === 'memory-consolidation') return 'memory-consolidation'
   if (options?.purpose === 'title-generation') return 'title-generation'
   return 'chat'
-}
-
-function memoryRoot(): string | null {
-  const options = readRuntimeOptions() as PiRuntimeOptions | null
-  return typeof options?.memoryRoot === 'string' && options.memoryRoot.trim()
-    ? path.resolve(options.memoryRoot)
-    : null
 }
 
 async function handleBrowserHarnessToolCall(event: PiToolCallEvent): Promise<BlockedToolResult | undefined> {
@@ -132,106 +121,6 @@ async function handleBrowserHarnessToolCall(event: PiToolCallEvent): Promise<Blo
   }
 
   return undefined
-}
-
-const FILESYSTEM_PATH_KEYS = new Set([
-  'path',
-  'filepath',
-  'cwd',
-  'root',
-  'dir',
-  'directory',
-  'paths',
-  'files',
-  'file',
-  'filename',
-  'input',
-  'inputpath',
-  'output',
-  'outputpath',
-  'source',
-  'sourcepath',
-  'src',
-  'srcpath',
-  'dest',
-  'destination',
-  'dst',
-  'dstpath',
-  'target',
-  'from',
-  'to',
-])
-
-function normalizeFilesystemPathKey(keyHint: string): string {
-  return keyHint.replace(/[_-]/g, '').toLowerCase()
-}
-
-function isFilesystemPathKey(keyHint: string): boolean {
-  const key = normalizeFilesystemPathKey(keyHint)
-  return FILESYSTEM_PATH_KEYS.has(key) ||
-    key.endsWith('path') ||
-    key.endsWith('file') ||
-    key.endsWith('dir') ||
-    key.endsWith('directory')
-}
-
-function collectInputPaths(value: unknown, keyHint = ''): string[] {
-  if (typeof value === 'string') {
-    return isFilesystemPathKey(keyHint) && value.trim() ? [value.trim()] : []
-  }
-  if (Array.isArray(value)) {
-    return value.flatMap((item) => collectInputPaths(item, keyHint))
-  }
-  if (!value || typeof value !== 'object') {
-    return []
-  }
-  const paths: string[] = []
-  for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-    paths.push(...collectInputPaths(nested, key))
-  }
-  return paths
-}
-
-function isInsideRoot(candidate: string, root: string): boolean {
-  const resolved = path.resolve(candidate)
-  const relative = path.relative(root, resolved)
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative))
-}
-
-function handleMemoryConsolidationToolCall(event: PiToolCallEvent & { input?: unknown }): BlockedToolResult | undefined {
-  if (runtimePurpose() !== 'memory-consolidation') return undefined
-  const toolName = typeof event.toolName === 'string' ? event.toolName : typeof event.name === 'string' ? event.name : ''
-  if (toolName === 'bash' || toolName === 'web_search' || isBrowserHarnessToolName(toolName)) {
-    return {
-      block: true,
-      reason: 'Memory consolidation mode: shell, browser, and hosted web tools are disabled.',
-    }
-  }
-
-  const root = memoryRoot()
-  if (!root) return undefined
-  const input = event.input && typeof event.input === 'object' ? event.input as Record<string, unknown> : {}
-  for (const candidate of collectInputPaths(input)) {
-    const resolved = path.isAbsolute(candidate) ? candidate : path.join(root, candidate)
-    if (isInsideRoot(resolved, root)) continue
-    return {
-      block: true,
-      reason: 'Memory consolidation mode: filesystem access is restricted to the memory workspace.',
-    }
-  }
-  return undefined
-}
-
-function handleMemoryConsolidationCommandTool(event: PiToolCallEvent & { input?: unknown }): BlockedToolResult | undefined {
-  if (runtimePurpose() !== 'memory-consolidation') return undefined
-  const toolName = typeof event.toolName === 'string' ? event.toolName : typeof event.name === 'string' ? event.name : ''
-  if (toolName !== 'bash' && toolName !== 'web_search' && !isBrowserHarnessToolName(toolName)) {
-    return undefined
-  }
-  return {
-    block: true,
-    reason: 'Memory consolidation mode: shell, browser, and hosted web tools are disabled.',
-  }
 }
 
 function inspectorRuntimeSettings(pi: PiHost): void {
@@ -269,11 +158,6 @@ function inspectorRuntimeSettings(pi: PiHost): void {
     const systemPrompt = typeof event.systemPrompt === 'string'
       ? rewritePiSkillsSystemPrompt(event.systemPrompt, event.systemPromptOptions?.skills)
       : undefined
-
-    if (runtimePurpose() === 'memory-consolidation') {
-      pi.setActiveTools(['read', 'grep', 'find', 'ls', 'edit', 'write'])
-      return systemPrompt ? { systemPrompt } : undefined
-    }
 
     if (runtimePurpose() === 'title-generation') {
       pi.setActiveTools([])
@@ -322,21 +206,8 @@ function inspectorRuntimeSettings(pi: PiHost): void {
     }
   })
 
-  // Inject the memory summary once per conversation, as its own persistent
-  // custom message. Pi restores it on resume and the runner aggregates this
-  // handler's message alongside the browser-harness one above, so this stays
-  // decoupled from per-turn context. Title/consolidation runs never carry it.
-  pi.on('before_agent_start', async (_rawEvent, ctx) => {
-    if (runtimePurpose() !== 'chat') return undefined
-    return buildMemorySummaryInjection(ctx)
-  })
-
   pi.on('tool_call', async (rawEvent) => {
     const event = rawEvent as PiToolCallEvent & { input?: unknown }
-    const memoryConsolidationResult =
-      handleMemoryConsolidationCommandTool(event) ?? handleMemoryConsolidationToolCall(event)
-    if (memoryConsolidationResult) return memoryConsolidationResult
-
     const browserHarnessResult = await handleBrowserHarnessToolCall(event)
     if (browserHarnessResult) return browserHarnessResult
 

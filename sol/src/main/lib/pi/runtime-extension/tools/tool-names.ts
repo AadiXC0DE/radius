@@ -24,7 +24,7 @@ export type BrowserHarnessToolName = (typeof BROWSER_HARNESS_TOOL_NAMES)[number]
 // surface but only *activated* (announced to the model) when the active tab is on
 // the matching site — see the `before_agent_start` gate in `index.ts`. Keeping
 // them out of `BROWSER_HARNESS_TOOL_NAMES` means they are never unconditionally
-// active, while still counting as harness tools for plan/memory-mode gating.
+// active, while still counting as harness tools for plan-mode gating.
 export const FIGMA_BROWSER_TOOL_NAMES = ['figma_copy_svg'] as const
 
 export type FigmaBrowserToolName = (typeof FIGMA_BROWSER_TOOL_NAMES)[number]

@@ -69,11 +69,7 @@ import type {
   RuntimeManagedAgentExtension,
 } from '@main/lib/agent-runtime/extensions/types.ts'
 import { normalizeProviderImagesForPi } from './image-normalization'
-import { startSolMemoryStartupTask } from '@main/lib/memory/memory-pipeline'
-import { memoryThreadIdForChatIdentity } from '@main/lib/memory/memory-sqlite'
-import { recordMemoryUsageFromCanonicalEvents } from '@main/lib/memory/memory-usage'
 import { chatTurnTccTelemetryRecorder } from '@main/lib/observability/tcc/chat-turn-recorder'
-import { isPrivateBrowsingProfileId } from '@main/features/private-browsing/private-browsing'
 import type {
   SolAgentHostBrowserHarnessContext,
   SolAgentHostBrowserHarnessControlLease,
@@ -157,20 +153,6 @@ function steerImagesFromRequest(
     }]
   })
   return images.length > 0 ? images : undefined
-}
-
-function memoryThreadIdForRequest(request: BrowserShellChatTurnStartRequest): string {
-  return memoryThreadIdForChatIdentity({
-    scopeId: request.context.identity.scopeId,
-    sessionId: request.context.identity.sessionId,
-    persistenceRootPath: request.context.identity.persistenceRootPath,
-  })
-}
-
-function shouldStartMemoryTaskForTurn(request: BrowserShellChatTurnStartRequest): boolean {
-  if (!requestHasUserInput(request)) return false
-  const profileId = request.context.identity.profileId
-  return !(profileId && isPrivateBrowsingProfileId(profileId))
 }
 
 function logChatSendDebug(stage: string, detail: Record<string, unknown> = {}): void {
@@ -523,9 +505,6 @@ export class ChatTurnService {
       webContentsId: webContents.id,
     })
     registerBrowserHarnessCursorTurn(controlLease, webContents)
-    if (shouldStartMemoryTaskForTurn(request)) {
-      startSolMemoryStartupTask({ currentThreadId: memoryThreadIdForRequest(request) })
-    }
 
     const initial = this.appendServiceEvent(active, 'turn.started', {
       requestId: request.requestId,
@@ -571,7 +550,7 @@ export class ChatTurnService {
     const lastIssued = this.agentTurnIndexByConversation.get(args.conversationId) ?? 0
     const activeTurnIndex = Math.max(baseIndex, lastIssued) + 1
     this.agentTurnIndexByConversation.set(args.conversationId, activeTurnIndex)
-    // Empty messages: started-history sync no-ops and no memory task spins up.
+    // Empty messages: started-history sync no-ops.
     const request: BrowserShellChatTurnStartRequest = {
       ...base,
       requestId,
@@ -1258,7 +1237,6 @@ export class ChatTurnService {
         active.emittedTerminalEventKinds.add(solEvent.kind)
       }
     }
-    recordMemoryUsageFromCanonicalEvents(events)
     logChatSendDebug('chat-turn-service:append-canonical-events', {
       requestId: active.requestId,
       turnId: active.turnId,
@@ -1311,7 +1289,6 @@ export class ChatTurnService {
         active.emittedTerminalEventKinds.add(solEvent.kind)
       }
     }
-    recordMemoryUsageFromCanonicalEvents(events)
     logChatSendDebug('chat-turn-service:append-agent-event', {
       requestId: active.requestId,
       turnId: active.turnId,
