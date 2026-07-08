@@ -568,15 +568,29 @@ async function loadHelperModulesFromDir(
   helpersDir: string,
   helpers: Record<string, unknown>,
 ): Promise<void> {
-  const entries = await readdir(helpersDir, { withFileTypes: true })
+  let entries
+  try {
+    entries = await readdir(helpersDir, { withFileTypes: true })
+  } catch {
+    // No helpers directory under this root.
+    return
+  }
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.mjs')) continue
     const filePath = path.join(helpersDir, entry.name)
-    const info = await stat(filePath)
-    const moduleUrl = pathToFileURL(filePath)
-    moduleUrl.searchParams.set('mtime', String(info.mtimeMs))
-    const imported = await import(moduleUrl.href)
-    helpers[path.basename(entry.name, '.mjs')] = imported
+    const name = path.basename(entry.name, '.mjs')
+    try {
+      const info = await stat(filePath)
+      const moduleUrl = pathToFileURL(filePath)
+      moduleUrl.searchParams.set('mtime', String(info.mtimeMs))
+      helpers[name] = await import(moduleUrl.href)
+    } catch (error) {
+      // A module that fails to import must not leave a same-named module from
+      // an earlier root standing: an absent helper fails loudly in browser_run,
+      // silently running the stale one does not.
+      delete helpers[name]
+      console.warn('[browser-harness] failed to load helper module', filePath, error)
+    }
   }
 }
 
@@ -587,11 +601,7 @@ export async function loadBrowserHarnessHelperModules(
   // Legacy workspace helpers load first so a profile helper with the same
   // name wins.
   for (const root of [roots.workspaceRoot, roots.profileRoot]) {
-    try {
-      await loadHelperModulesFromDir(path.join(root, 'helpers'), helpers)
-    } catch {
-      // Missing directory or unreadable helper module: skip this root.
-    }
+    await loadHelperModulesFromDir(path.join(root, 'helpers'), helpers)
   }
   return helpers
 }

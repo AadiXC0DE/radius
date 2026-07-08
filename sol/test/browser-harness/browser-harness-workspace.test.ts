@@ -356,6 +356,35 @@ test('browser harness helpers merge legacy workspace modules with profile module
   })
 })
 
+test('browser harness helpers drop stale entries when the overriding module fails to load', async () => {
+  await withTempWorkspace(async (roots) => {
+    await mkdir(join(roots.workspaceRoot, 'helpers'), { recursive: true })
+    await mkdir(join(roots.profileRoot, 'helpers'), { recursive: true })
+    await writeFile(
+      join(roots.workspaceRoot, 'helpers', 'shared.mjs'),
+      'export const source = "workspace"\n',
+      'utf8',
+    )
+    // The profile copy is meant to win the collision but fails to import; the
+    // stale workspace copy must not silently stand in for it.
+    await writeFile(
+      join(roots.profileRoot, 'helpers', 'shared.mjs'),
+      'export const source = %%% not javascript %%%\n',
+      'utf8',
+    )
+    // A broken sibling must not block the rest of the profile root.
+    await writeFile(
+      join(roots.profileRoot, 'helpers', 'working.mjs'),
+      'export const source = "profile"\n',
+      'utf8',
+    )
+
+    const helpers = await loadBrowserHarnessHelperModules(roots)
+    assert.equal(helpers.shared, undefined)
+    assert.equal((helpers.working as { source: string }).source, 'profile')
+  })
+})
+
 test('browser harness skill hint resolves bundled site skills from the current browser domain', async () => {
   await withTempWorkspace(async (roots) => {
     const solBrowserHome = process.env.SOL_BROWSER_HOME
