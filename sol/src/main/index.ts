@@ -7,17 +7,21 @@ import '@main/lib/swallow-stdio-epipe'
 // crashes — install before any dependency can register one.
 import '@main/lib/observability/fatal-signal-guard-install'
 
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 // #region DEBUG
 import { appendFileSync } from 'node:fs'
 // #endregion DEBUG
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, mkdirSync, promises as fsPromises, readFileSync, writeFileSync, type Dirent, type Stats } from 'node:fs'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, nativeTheme, screen, session, shell, webContents as webContentsModule, type IpcMainEvent, type MouseInputEvent, type NativeImage, type Rectangle, type SaveDialogOptions } from 'electron'
 import { writeJsonAtomic, writeUtf8File } from '@main/lib/encoding/safe-utf8'
+
+const execFileAsync = promisify(execFile)
 
 const browserShellUserDataDir = process.env.BROWSER_SHELL_USER_DATA_DIR?.trim()
 if (browserShellUserDataDir) {
@@ -90,6 +94,305 @@ function startupDebug(event: string, detail: Record<string, unknown> = {}): void
     console.info('[browser-shell:startup]', JSON.stringify(payload))
   } catch {
     console.info('[browser-shell:startup]', event, detail)
+  }
+}
+
+function normalizeReadTextFileMaxBytes(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES
+  }
+  const rounded = Math.floor(value)
+  if (rounded <= 0) return BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES
+  return Math.min(rounded, BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES)
+}
+
+function isProbablyBinaryBuffer(buffer: Buffer): boolean {
+  const scanLength = Math.min(buffer.length, 8192)
+  for (let index = 0; index < scanLength; index += 1) {
+    if (buffer[index] === 0) return true
+  }
+  return false
+}
+
+function readFileErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+async function readBrowserShellTextFile(
+  request: BrowserShellReadTextFileRequest,
+): Promise<BrowserShellReadTextFileResponse> {
+  const filePath = String(request?.path ?? '').trim()
+  if (!filePath) {
+    return { success: false, path: '', error: 'File path is required.' }
+  }
+
+  let stats: Stats
+  try {
+    stats = await fsPromises.stat(filePath)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    return {
+      success: false,
+      path: filePath,
+      error: code === 'ENOENT' ? 'File was not found.' : readFileErrorMessage(error),
+      ...(code === 'ENOENT' ? { notFound: true } : {}),
+    }
+  }
+
+  if (stats.isDirectory()) {
+    return {
+      success: false,
+      path: filePath,
+      error: 'Path is a directory.',
+      isDirectory: true,
+    }
+  }
+  if (!stats.isFile()) {
+    return {
+      success: false,
+      path: filePath,
+      error: 'Path is not a regular file.',
+    }
+  }
+
+  const maxBytes = normalizeReadTextFileMaxBytes(request?.maxBytes)
+  const readBytes = Math.min(stats.size, maxBytes)
+  let buffer = Buffer.alloc(0)
+  try {
+    if (readBytes > 0) {
+      const handle = await fsPromises.open(filePath, 'r')
+      try {
+        buffer = Buffer.alloc(readBytes)
+        const result = await handle.read(buffer, 0, readBytes, 0)
+        buffer = buffer.subarray(0, result.bytesRead)
+      } finally {
+        await handle.close()
+      }
+    }
+  } catch (error) {
+    return {
+      success: false,
+      path: filePath,
+      error: readFileErrorMessage(error),
+    }
+  }
+
+  if (isProbablyBinaryBuffer(buffer)) {
+    return {
+      success: false,
+      path: filePath,
+      error: 'Binary file preview is not supported.',
+      binary: true,
+    }
+  }
+
+  return {
+    success: true,
+    path: filePath,
+    content: buffer.toString('utf8'),
+    sizeBytes: stats.size,
+    readBytes: buffer.byteLength,
+    truncated: stats.size > buffer.byteLength,
+    mtimeMs: Number.isFinite(stats.mtimeMs) ? stats.mtimeMs : null,
+  }
+}
+
+function normalizeListWorkspaceFilesMaxFiles(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES
+  }
+  const rounded = Math.floor(value)
+  if (rounded <= 0) return BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES
+  return Math.min(rounded, BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES)
+}
+
+function normalizeWorkspaceFileRelativePath(value: string): string {
+  return value.trim().replace(/\\/g, '/').replace(/^\.\/+/u, '').replace(/^\/+/u, '')
+}
+
+function isRelativePathInsideRoot(path: string): boolean {
+  return Boolean(path) && path !== '..' && !path.startsWith('../') && !isAbsolute(path)
+}
+
+function relativeWorkspaceFilePath(rootPath: string, filePath: string): string | null {
+  const normalized = normalizeWorkspaceFileRelativePath(relative(rootPath, filePath))
+  return isRelativePathInsideRoot(normalized) ? normalized : null
+}
+
+function workspaceFileEntry(rootPath: string, relativePath: string): BrowserShellWorkspaceFileEntry | null {
+  const normalized = normalizeWorkspaceFileRelativePath(relativePath)
+  if (!normalized) return null
+  return {
+    path: normalized,
+    absolutePath: resolve(rootPath, normalized),
+  }
+}
+
+function isSkippedWorkspaceDirectoryName(name: string): boolean {
+  return name === '.git' ||
+    name === 'node_modules' ||
+    name === '.next' ||
+    name === '.nuxt' ||
+    name === '.turbo' ||
+    name === '.cache' ||
+    name === '.parcel-cache' ||
+    name === '.vercel' ||
+    name === 'dist' ||
+    name === 'build' ||
+    name === 'out' ||
+    name === 'coverage' ||
+    name === 'vendor'
+}
+
+async function listWorkspaceFilesWithGit(
+  rootPath: string,
+  maxFiles: number,
+): Promise<{ files: BrowserShellWorkspaceFileEntry[]; truncated: boolean } | null> {
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['-C', rootPath, 'ls-files', '-co', '--exclude-standard', '-z'],
+      {
+        encoding: 'utf8',
+        maxBuffer: 8 * 1024 * 1024,
+        timeout: 5_000,
+      },
+    )
+    const files: BrowserShellWorkspaceFileEntry[] = []
+    let seen = 0
+    for (const value of stdout.split('\0')) {
+      const entry = workspaceFileEntry(rootPath, value)
+      if (!entry) continue
+      seen += 1
+      if (files.length < maxFiles) files.push(entry)
+    }
+    if (seen === 0) return null
+    return {
+      files,
+      truncated: seen > files.length,
+    }
+  } catch {
+    return null
+  }
+}
+
+async function scanWorkspaceFiles(
+  rootPath: string,
+  maxFiles: number,
+): Promise<{ files: BrowserShellWorkspaceFileEntry[]; truncated: boolean }> {
+  const files: BrowserShellWorkspaceFileEntry[] = []
+  const directories: string[] = ['']
+  let truncated = false
+
+  while (directories.length > 0 && files.length < maxFiles) {
+    const directory = directories.shift() ?? ''
+    const absoluteDirectory = directory ? join(rootPath, directory) : rootPath
+    let entries: Dirent[]
+    try {
+      entries = await fsPromises.readdir(absoluteDirectory, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    entries.sort((left, right) => {
+      if (left.isDirectory() !== right.isDirectory()) return left.isDirectory() ? -1 : 1
+      return left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: 'base' })
+    })
+
+    for (const entry of entries) {
+      const relativePath = directory ? `${directory}/${entry.name}` : entry.name
+      if (entry.isDirectory()) {
+        if (!isSkippedWorkspaceDirectoryName(entry.name)) directories.push(relativePath)
+        continue
+      }
+      if (!entry.isFile()) continue
+      const fileEntry = workspaceFileEntry(rootPath, relativePath)
+      if (!fileEntry) continue
+      if (files.length >= maxFiles) {
+        truncated = true
+        break
+      }
+      files.push(fileEntry)
+    }
+  }
+
+  return {
+    files,
+    truncated: truncated || directories.length > 0,
+  }
+}
+
+async function ensureSelectedWorkspaceFile(
+  rootPath: string,
+  files: BrowserShellWorkspaceFileEntry[],
+  selectedPath: string | null | undefined,
+  maxFiles: number,
+): Promise<{ files: BrowserShellWorkspaceFileEntry[]; truncated: boolean }> {
+  const normalizedSelectedPath = selectedPath?.trim()
+  if (!normalizedSelectedPath) return { files, truncated: false }
+  const absoluteSelectedPath = resolve(normalizedSelectedPath)
+  const relativeSelectedPath = relativeWorkspaceFilePath(rootPath, absoluteSelectedPath)
+  if (!relativeSelectedPath || files.some((file) => file.path === relativeSelectedPath)) {
+    return { files, truncated: false }
+  }
+  try {
+    const stats = await fsPromises.stat(absoluteSelectedPath)
+    if (!stats.isFile()) return { files, truncated: false }
+  } catch {
+    return { files, truncated: false }
+  }
+  const selectedEntry = workspaceFileEntry(rootPath, relativeSelectedPath)
+  if (!selectedEntry) return { files, truncated: false }
+  const nextFiles = files.length >= maxFiles
+    ? [selectedEntry, ...files.slice(0, Math.max(0, maxFiles - 1))]
+    : [selectedEntry, ...files]
+  return { files: nextFiles, truncated: files.length >= maxFiles }
+}
+
+async function listBrowserShellWorkspaceFiles(
+  request: BrowserShellListWorkspaceFilesRequest,
+): Promise<BrowserShellListWorkspaceFilesResponse> {
+  const rawRootPath = String(request?.rootPath ?? '').trim()
+  const rootPath = rawRootPath ? resolve(rawRootPath) : ''
+  if (!rootPath) {
+    return { success: false, rootPath: '', files: [], error: 'Workspace root path is required.' }
+  }
+
+  let stats: Stats
+  try {
+    stats = await fsPromises.stat(rootPath)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    return {
+      success: false,
+      rootPath,
+      files: [],
+      error: code === 'ENOENT' ? 'Workspace root was not found.' : readFileErrorMessage(error),
+      ...(code === 'ENOENT' ? { notFound: true } : {}),
+    }
+  }
+  if (!stats.isDirectory()) {
+    return {
+      success: false,
+      rootPath,
+      files: [],
+      error: 'Workspace root is not a directory.',
+      isDirectory: false,
+    }
+  }
+
+  const maxFiles = normalizeListWorkspaceFilesMaxFiles(request?.maxFiles)
+  const gitFiles = await listWorkspaceFilesWithGit(rootPath, maxFiles)
+  const listed = gitFiles
+    ? { ...gitFiles, source: 'git' as const }
+    : { ...(await scanWorkspaceFiles(rootPath, maxFiles)), source: 'scan' as const }
+  const selected = await ensureSelectedWorkspaceFile(rootPath, listed.files, request?.selectedPath, maxFiles)
+
+  return {
+    success: true,
+    rootPath,
+    files: selected.files,
+    truncated: listed.truncated || selected.truncated,
+    source: listed.source,
   }
 }
 
@@ -368,6 +671,17 @@ import {
   type BrowserShellChatTurnSteerRequest,
   type BrowserShellChatTurnSteerResponse,
 } from '@shared/chat/contracts'
+import {
+  BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
+  BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES,
+  BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
+  BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES,
+  type BrowserShellListWorkspaceFilesRequest,
+  type BrowserShellListWorkspaceFilesResponse,
+  type BrowserShellWorkspaceFileEntry,
+  type BrowserShellReadTextFileRequest,
+  type BrowserShellReadTextFileResponse,
+} from '@shared/files/contracts'
 import {
   CHAT_CONVERSATION_OPEN_FROM_HISTORY_EVENT,
   type ChatConversationOpenFromHistoryRequest,
@@ -4042,6 +4356,16 @@ app.whenReady().then(async () => {
         }
       }
     },
+  )
+  ipcMain.handle(
+    BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
+    (_event, request: BrowserShellReadTextFileRequest): Promise<BrowserShellReadTextFileResponse> =>
+      readBrowserShellTextFile(request),
+  )
+  ipcMain.handle(
+    BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
+    (_event, request: BrowserShellListWorkspaceFilesRequest): Promise<BrowserShellListWorkspaceFilesResponse> =>
+      listBrowserShellWorkspaceFiles(request),
   )
   ipcMain.handle(
     CHAT_PICK_PROJECT_DIRECTORY_CHANNEL,

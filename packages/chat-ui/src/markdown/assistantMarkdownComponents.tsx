@@ -206,6 +206,7 @@ function ShellMarkdownBlock({ code }: { code: string }) {
 
 export function createAssistantMarkdownComponents(options?: {
   inlineCodeRenderer?: (props: any) => React.ReactNode
+  normalizeHref?: (href: string) => string
 }): Partial<Components> {
   return {
     p({ node, children, ...props }: any) {
@@ -274,9 +275,12 @@ export function createAssistantMarkdownComponents(options?: {
     },
     a(props: any) {
       const { href, children, ...rest } = props
+      const normalizedHref = typeof href === 'string' && options?.normalizeHref
+        ? options.normalizeHref(href)
+        : href
       return (
         <a
-          href={href}
+          href={normalizedHref}
           className="text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
           target="_blank"
           rel="noopener noreferrer"

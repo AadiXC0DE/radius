@@ -155,6 +155,8 @@ export const SOL_CORE_REQUEST_PATHS = [
   'workspace.recordRecent',
   'workspace.removeRecent',
   'workspace.clearRecent',
+  'fs.read',
+  'fs.list',
   'agent.start',
   'agent.send',
   'agent.steer',

@@ -630,7 +630,7 @@ function collectFileChangeTools(items) {
         visit(item);
     return tools;
 }
-function collectFileChanges(items) {
+export function collectFileChanges(items) {
     const byPath = new Map();
     const addFile = (file) => {
         const current = byPath.get(file.path);

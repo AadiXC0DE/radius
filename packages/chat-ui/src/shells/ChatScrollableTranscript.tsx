@@ -1053,7 +1053,7 @@ function collectFileChangeTools(items: AgentEventItem[]): ToolItem[] {
   return tools
 }
 
-function collectFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[] {
+export function collectFileChanges(items: AgentEventItem[]): ChatFileChangeSummaryFile[] {
   const byPath = new Map<string, ChatFileChangeSummaryFile>()
 
   const addFile = (file: ChatFileChangeSummaryFile) => {

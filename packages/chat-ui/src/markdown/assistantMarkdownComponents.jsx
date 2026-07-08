@@ -217,7 +217,10 @@ export function createAssistantMarkdownComponents(options) {
         },
         a(props) {
             const { href, children, ...rest } = props;
-            return (<a href={href} className="text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300" target="_blank" rel="noopener noreferrer" {...rest}>
+            const normalizedHref = typeof href === 'string' && options?.normalizeHref
+                ? options.normalizeHref(href)
+                : href;
+            return (<a href={normalizedHref} className="text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300" target="_blank" rel="noopener noreferrer" {...rest}>
           {children}
         </a>);
         },

@@ -29,28 +29,6 @@ const iconButtonClass = (disabled: boolean) =>
       : 'text-[var(--browser-chrome-icon)] hover:bg-[var(--browser-chrome-hover-bg)] hover:text-[var(--browser-chrome-icon-hover)] cursor-pointer'
   }`
 
-function DiffViewerIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" />
-      <path d="M9 10h6" />
-      <path d="M12 13V7" />
-      <path d="M9 17h6" />
-    </svg>
-  )
-}
-
 function extensionActionLabel(action: BrowserShellExtensionActionMetadata): string {
   return action.extensionName || action.title || action.extensionId
 }
@@ -103,7 +81,6 @@ interface BrowserTopBarProps {
   onAddRightSplit?: (tabId?: number | null) => Promise<void> | void
   onSeparateSplitTab?: (tabId?: number | null) => Promise<void> | void
   onToggleChatPanel?: () => void
-  onToggleDiffPanel?: () => void
   onToggleTerminal?: () => void
   reserveChatButtonSlot?: boolean
   showTerminalToggleButton?: boolean
@@ -179,7 +156,6 @@ export default function BrowserTopBar({
   onAddRightSplit,
   onSeparateSplitTab,
   onToggleChatPanel,
-  onToggleDiffPanel,
   onToggleTerminal,
   reserveChatButtonSlot = false,
   showTerminalToggleButton = false,
@@ -440,18 +416,6 @@ export default function BrowserTopBar({
                   aria-label="Toggle terminal"
                 >
                   <SquareTerminal className="size-[17px]" />
-                </button>
-              </Tooltip>
-            ) : null}
-            {onToggleDiffPanel ? (
-              <Tooltip title="View diffs">
-                <button
-                  type="button"
-                  className={iconButtonClass(false)}
-                  onClick={onToggleDiffPanel}
-                  aria-label="Open diff viewer"
-                >
-                  <DiffViewerIcon className="size-[17px]" />
                 </button>
               </Tooltip>
             ) : null}

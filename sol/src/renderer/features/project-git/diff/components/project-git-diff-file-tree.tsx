@@ -14,6 +14,7 @@ import { splitFileNameForExtensionTruncation } from '../lib/project-git-file-nam
 import { VirtualList, type VirtualListRow } from './project-git-virtual-list'
 
 type ProjectGitDiffFileTreeProps = {
+  collapseDirectoriesByDefault?: boolean
   files: FileEntry[]
   selectedFileKey: string | null
   onSelectFile: (fileKey: string) => void
@@ -23,15 +24,22 @@ const EMPTY_COLLAPSED_DIRECTORY_PATHS = new Set<string>()
 const FILE_TREE_ROW_HEIGHT = 30
 
 export function ProjectGitDiffFileTree({
+  collapseDirectoriesByDefault = false,
   files,
   selectedFileKey,
   onSelectFile,
 }: ProjectGitDiffFileTreeProps) {
   const [filterText, setFilterText] = React.useState('')
-  const [collapsedDirectoryPaths, setCollapsedDirectoryPaths] = React.useState<ReadonlySet<string>>(
-    EMPTY_COLLAPSED_DIRECTORY_PATHS,
-  )
   const tree = React.useMemo(() => buildProjectGitDiffFileTree(files), [files])
+  const defaultCollapsedDirectoryPaths = React.useMemo(
+    () => collapseDirectoriesByDefault
+      ? collectDefaultCollapsedDirectoryPaths(tree, selectedFileKey)
+      : EMPTY_COLLAPSED_DIRECTORY_PATHS,
+    [collapseDirectoriesByDefault, selectedFileKey, tree],
+  )
+  const [collapsedDirectoryPaths, setCollapsedDirectoryPaths] = React.useState<ReadonlySet<string>>(
+    defaultCollapsedDirectoryPaths,
+  )
   const filteredTree = React.useMemo(
     () => filterProjectGitDiffFileTree(tree, filterText),
     [filterText, tree],
@@ -47,6 +55,11 @@ export function ProjectGitDiffFileTree({
     })),
     [visibleNodes],
   )
+
+  React.useEffect(() => {
+    if (filterText) return
+    setCollapsedDirectoryPaths(defaultCollapsedDirectoryPaths)
+  }, [defaultCollapsedDirectoryPaths, filterText])
 
   const toggleDirectory = React.useCallback((path: string) => {
     setCollapsedDirectoryPaths((current) => {
@@ -102,8 +115,11 @@ export function ProjectGitDiffFileTree({
             className="h-8 w-full min-w-0 rounded-lg border bg-white pl-8 pr-8 text-sm leading-5 text-neutral-800 outline-none transition-colors placeholder:text-neutral-400 focus:border-neutral-300 focus:bg-white dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus:border-neutral-700"
             style={{ borderColor: 'var(--window-c-separator, #e5e5e5)' }}
             onChange={(event) => {
-              setFilterText(event.currentTarget.value)
-              setCollapsedDirectoryPaths(EMPTY_COLLAPSED_DIRECTORY_PATHS)
+              const nextFilterText = event.currentTarget.value
+              setFilterText(nextFilterText)
+              setCollapsedDirectoryPaths(
+                nextFilterText ? EMPTY_COLLAPSED_DIRECTORY_PATHS : defaultCollapsedDirectoryPaths,
+              )
             }}
           />
           {filterText ? (
@@ -114,7 +130,7 @@ export function ProjectGitDiffFileTree({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 setFilterText('')
-                setCollapsedDirectoryPaths(EMPTY_COLLAPSED_DIRECTORY_PATHS)
+                setCollapsedDirectoryPaths(defaultCollapsedDirectoryPaths)
               }}
             >
               <X className="size-3.5" strokeWidth={2.5} />
@@ -145,6 +161,46 @@ export function ProjectGitDiffFileTree({
       </div>
     </aside>
   )
+}
+
+function collectDefaultCollapsedDirectoryPaths(
+  root: ProjectGitDiffFileTreeNode,
+  selectedFileKey: string | null,
+): ReadonlySet<string> {
+  const directoryPaths = new Set<string>()
+  const selectedAncestorPaths = new Set<string>()
+
+  const visit = (
+    nodes: readonly ProjectGitDiffFileTreeNode[],
+    ancestorDirectoryPaths: readonly string[],
+  ) => {
+    for (const node of nodes) {
+      if (node.kind === 'file') {
+        if (node.fileKey === selectedFileKey) {
+          for (const ancestorPath of ancestorDirectoryPaths) {
+            selectedAncestorPaths.add(ancestorPath)
+          }
+        }
+        continue
+      }
+
+      if (node.path) directoryPaths.add(node.path)
+      visit(
+        node.children,
+        node.path ? [...ancestorDirectoryPaths, node.path] : ancestorDirectoryPaths,
+      )
+    }
+  }
+
+  if (root.kind === 'directory') {
+    visit(root.children, [])
+  }
+
+  for (const ancestorPath of selectedAncestorPaths) {
+    directoryPaths.delete(ancestorPath)
+  }
+
+  return directoryPaths.size > 0 ? directoryPaths : EMPTY_COLLAPSED_DIRECTORY_PATHS
 }
 
 function ProjectGitDiffFileTreeRow({

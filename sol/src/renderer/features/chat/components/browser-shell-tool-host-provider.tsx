@@ -16,6 +16,10 @@ import { ExternalLink } from 'lucide-react'
 // chat-ui root barrel is reserved for cross-cutting starter symbols.
 import { ToolHostProvider, type OpenInEditor, type RenderOpenInEditor, type ToolHostContextValue } from '@inspector/chat-ui/tools'
 import { shimmerTextStyles } from '@inspector/chat-ui/styles'
+import {
+  buildSolCoreFileViewerPageUrl,
+  parseLocalFileReferenceUrl,
+} from '@shared/internal-pages/urls'
 import { useInspectorScreenshotData } from '../host/use-inspector-screenshot-data'
 
 // Resolve screenshots filed to disk at ingestion back to bytes on demand. Stable
@@ -94,6 +98,15 @@ export function BrowserShellToolHostProvider({
     )
   }, [openInEditor, workspacePath])
 
+  const normalizeMarkdownHref = React.useCallback((href: string) => {
+    const localFileReference = parseLocalFileReferenceUrl(href)
+    if (!localFileReference) return href
+    return buildSolCoreFileViewerPageUrl({
+      ...localFileReference,
+      workspacePath: localFileReference.workspacePath ?? workspacePath,
+    })
+  }, [workspacePath])
+
   const value = React.useMemo<ToolHostContextValue>(
     () => ({
       isGlobalStreaming: isStreaming,
@@ -103,6 +116,7 @@ export function BrowserShellToolHostProvider({
       workspacePath,
       openInEditor,
       renderOpenInEditor,
+      normalizeMarkdownHref,
       onPermissionReply,
       onPlanReply,
       onPlanDismiss,
@@ -111,6 +125,7 @@ export function BrowserShellToolHostProvider({
     [
       isStreaming,
       onPermissionReply,
+      normalizeMarkdownHref,
       onPlanDismiss,
       onPlanReply,
       openInEditor,

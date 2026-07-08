@@ -117,6 +117,12 @@ import { useConversationSources } from './use-conversation-sources'
 import { AuthFallbackBanner } from './auth-fallback-banner'
 import { BrowserShellToolHostProvider } from './browser-shell-tool-host-provider'
 import { ChatBranchDropdown, type ChatBranchProjectGitClient } from './chat-branch-dropdown'
+import {
+  ChatDiffReviewPill,
+  logChatDiffPill,
+  type ChatDiffReviewPillAction,
+  useChatDiffReviewPillAction,
+} from './chat-diff-review-pill'
 import { BrowserShellUserMessage } from './browser-shell-user-message'
 import { BrowserShellChatErrorBanner } from './chat-error-banner'
 import { ChatSurfaceLayout } from './chat-surface-layout'
@@ -482,6 +488,8 @@ export function ChatSurfaceCore({
         compactInputGap={controller.compactInputGap}
         messagesContent={controller.messagesContent}
         permissionBanner={controller.permissionBanner}
+        inputAccessory={controller.inputAccessory}
+        inputAccessoryPlacement={controller.inputAccessoryPlacement}
         authFallbackBanner={controller.authFallbackBanner}
         errorBanner={controller.errorBanner}
         inputShellRef={controller.inputShellRef}
@@ -513,6 +521,8 @@ export interface ChatSurfaceController {
   compactInputGap: boolean
   messagesContent: React.ReactNode
   permissionBanner: React.ReactNode
+  inputAccessory?: React.ReactNode
+  inputAccessoryPlacement?: 'above-input' | 'bottom-right'
   authFallbackBanner: React.ReactNode
   errorBanner: React.ReactNode
   inputShellRef: React.Ref<HTMLDivElement>
@@ -1061,6 +1071,97 @@ function ShellChatSurfaceControllerHost({
   const displayedIsStreaming = isSyntheticMarkdownStreaming ? syntheticMarkdownStream.isStreaming : isStreaming
   const transcriptIsStreaming = isDocumentVisible ? displayedIsStreaming : false
   const latestDisplayedAgentRun = displayedAgentRuns[displayedAgentRuns.length - 1]
+  const diffReviewPillAction = useChatDiffReviewPillAction({
+    agentRuns: displayedAgentRuns,
+    isStreaming: displayedIsStreaming,
+    projectPath: reviewDiffTarget?.projectPath ?? null,
+    enabled: canOpenReviewDiff,
+  })
+  React.useEffect(() => {
+    logChatDiffPill('host-surface:inputs', {
+      activeConversationId: activeConversation.conversation.id,
+      activeBrowserTabId: activeConversation.browserTabId,
+      mode,
+      presentation: layoutPresentation,
+      canOpenReviewDiff,
+      reviewTargetProjectPath: reviewDiffTarget?.projectPath ?? null,
+      reviewTargetProjectLabel: reviewDiffTarget?.projectLabel ?? null,
+      reviewTargetSource: reviewDiffTarget?.source ?? null,
+      identityProjectPath: chatContext.identity.projectPath ?? null,
+      identityCwdPath: chatContext.identity.cwdPath ?? null,
+      identityWorkspaceRootPath: chatContext.identity.workspaceRootPath ?? null,
+      currentBrowserTabUrl: chatContext.currentBrowserTab?.url ?? null,
+      displayedIsStreaming,
+      displayedAgentRunCount: displayedAgentRuns.length,
+      selectedActionSource: diffReviewPillAction?.source ?? null,
+      selectedActionMode: diffReviewPillAction?.source === 'branch' ? diffReviewPillAction.mode : null,
+      selectedActionFileCount: diffReviewPillAction?.fileCount ?? 0,
+    })
+  }, [
+    activeConversation.browserTabId,
+    activeConversation.conversation.id,
+    canOpenReviewDiff,
+    chatContext.currentBrowserTab?.url,
+    chatContext.identity.cwdPath,
+    chatContext.identity.projectPath,
+    chatContext.identity.workspaceRootPath,
+    diffReviewPillAction,
+    displayedAgentRuns.length,
+    displayedIsStreaming,
+    layoutPresentation,
+    mode,
+    reviewDiffTarget,
+  ])
+  const handleOpenDiffReviewPill = React.useCallback((action: ChatDiffReviewPillAction) => {
+    logChatDiffPill('host-surface:click', {
+      source: action.source,
+      mode: action.source === 'branch' ? action.mode : null,
+      fileCount: action.fileCount,
+      additions: action.additions,
+      deletions: action.deletions,
+      reviewTargetProjectPath: reviewDiffTarget?.projectPath ?? null,
+      reviewTargetProjectLabel: reviewDiffTarget?.projectLabel ?? null,
+    })
+    if (action.source === 'turn') {
+      handleReviewFileChanges({
+        run: action.run,
+        ...(action.turnId ? { turnId: action.turnId } : {}),
+        files: action.files,
+        additions: action.additions,
+        deletions: action.deletions,
+      })
+      return
+    }
+
+    if (!reviewDiffTarget) return
+    const diffUrl = buildSolCoreProjectGitDiffPageUrl({
+      projectPath: reviewDiffTarget.projectPath,
+      projectLabel: reviewDiffTarget.projectLabel,
+      mode: action.mode,
+    })
+    debugChatReviewDiff('review:pill-open-branch-split', {
+      diffUrl,
+      targetProjectPath: reviewDiffTarget.projectPath,
+      targetSource: reviewDiffTarget.source,
+      fileCount: action.fileCount,
+      additions: action.additions,
+      deletions: action.deletions,
+      mode: action.mode,
+    })
+    void splitTabWithUrl(diffUrl, 'right').catch((error) => {
+      warnChatReviewDiff('review:pill-open-branch-error', {
+        targetProjectPath: reviewDiffTarget.projectPath,
+        message: error instanceof Error ? error.message : String(error),
+      })
+    })
+  }, [
+    handleReviewFileChanges,
+    reviewDiffTarget,
+    splitTabWithUrl,
+  ])
+  const diffReviewPill = diffReviewPillAction ? (
+    <ChatDiffReviewPill action={diffReviewPillAction} onClick={handleOpenDiffReviewPill} />
+  ) : null
   const previousReviewSurfaceDebugKeyRef = React.useRef<string | null>(null)
   React.useEffect(() => {
     const latestRunSummary = summarizeAgentRunForReviewDebug(latestDisplayedAgentRun)
@@ -1210,6 +1311,7 @@ function ShellChatSurfaceControllerHost({
               />
             )
           : null,
+        inputAccessory: diffReviewPill,
         authFallbackBanner: (
           <AuthFallbackBanner
             payload={authFallback}

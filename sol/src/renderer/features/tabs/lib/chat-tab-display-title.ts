@@ -1,5 +1,5 @@
 import { isChatPageUrl, parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
-import { parseProjectGitDiffPageUrl } from '../../../../shared/internal-pages/urls.ts'
+import { parseFileViewerPageUrl, parseProjectGitDiffPageUrl } from '../../../../shared/internal-pages/urls.ts'
 import { parseSolCoreExtensionSurfaceUrl } from '../../../../shared/sol-core-surfaces/index.ts'
 import { projectPathFromScopeId } from '../../chat/lib/chat-project-domain.ts'
 
@@ -116,6 +116,12 @@ function getFolderName(path: string | null | undefined): string | null {
   const normalized = path?.trim().replace(/[\\/]+$/, '')
   if (!normalized) return null
   return normalized.split(/[\\/]/).pop() || normalized
+}
+
+function getFileName(path: string | null | undefined): string | null {
+  const normalized = path?.trim().replace(/[\\/]+$/u, '')
+  if (!normalized) return null
+  return normalized.split(/[\\/]/u).pop() || normalized
 }
 
 function getProjectLabelFromExtras(extras: ChatTabDisplayExtras | undefined): string | null {
@@ -251,6 +257,19 @@ export function deriveProjectGitDiffTabDisplayMetadata(
     displayTitle: formatProjectGitDiffTabDisplayTitle(diffStats),
     displayTitleSource: 'diff',
     diffStats: diffStats ?? null,
+  }
+}
+
+export function deriveFileViewerTabDisplayMetadata(
+  rawUrl: string | undefined | null,
+): BrowserTabDisplayMetadata | null {
+  const filePage = parseFileViewerPageUrl(rawUrl)
+  if (!filePage) return null
+  const fileName = getFileName(filePage.filePath) ?? 'File'
+  return {
+    displayTitle: filePage.line ? `${fileName}:${filePage.line}` : fileName,
+    displayTitleSource: 'file',
+    hoverPreviewText: filePage.filePath,
   }
 }
 

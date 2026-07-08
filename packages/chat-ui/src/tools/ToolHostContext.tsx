@@ -114,6 +114,8 @@ export interface ToolHostContextValue {
   openInEditor?: OpenInEditor
   /** Open an image in the host's image preview modal. */
   onPreviewImage?: (image: ToolHostImage) => void
+  /** Host-specific markdown href normalization, e.g. local file links. */
+  normalizeMarkdownHref?: (href: string) => string
   /** Sol-specific view overrides (desktop only). */
   inspector?: InspectorToolRenderers
   /** Markdown renderers for compact tool surfaces (TaskView). */

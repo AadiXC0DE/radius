@@ -7,6 +7,7 @@ import {
 } from '@renderer/features/chat/host/browser-shell-chat-host'
 import {
   deriveChatTabDisplayMetadata,
+  deriveFileViewerTabDisplayMetadata,
   deriveProjectGitDiffTabDisplayMetadata,
 } from '@renderer/features/tabs/lib/chat-tab-display-title'
 import { deriveTerminalTabDisplayMetadataForTab } from '@renderer/features/tabs/lib/terminal-tab-display-title'
@@ -63,7 +64,8 @@ export function useChatTabDisplayMetadata(runtime: Pick<ContentViewRuntime, 'bro
         }) ??
         deriveProjectGitDiffTabDisplayMetadata(tab.url, tab.tabId, {
           diffStatsByTabId,
-        })
+        }) ??
+        deriveFileViewerTabDisplayMetadata(tab.url)
       setTabDisplayMetadata(
         tab.tabId,
         metadata,

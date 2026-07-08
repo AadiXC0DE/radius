@@ -39,6 +39,7 @@ import {
 } from '../helpers/toolViewUtils'
 import { normalizeLanguage } from '../helpers/diffUtils'
 import { getSetiIconData } from './setiFileIcon'
+import { useToolHostContext } from '../tools/ToolHostContext'
 
 export interface SharedAgentItemRendererProps {
   item: AgentEventItem
@@ -47,7 +48,7 @@ export interface SharedAgentItemRendererProps {
   nestedInSharedHeading?: boolean
 }
 
-const assistantMarkdownComponents = createAssistantMarkdownComponents()
+const defaultAssistantMarkdownComponents = createAssistantMarkdownComponents()
 
 function SharedAgentItemRendererImpl({
   item,
@@ -55,6 +56,13 @@ function SharedAgentItemRendererImpl({
   solRendererRegistry,
   nestedInSharedHeading = false,
 }: SharedAgentItemRendererProps) {
+  const { normalizeMarkdownHref } = useToolHostContext()
+  const assistantMarkdownComponents = React.useMemo(
+    () => normalizeMarkdownHref
+      ? createAssistantMarkdownComponents({ normalizeHref: normalizeMarkdownHref })
+      : defaultAssistantMarkdownComponents,
+    [normalizeMarkdownHref],
+  )
   const renderDefault = (): React.ReactNode => {
     switch (item.kind) {
     case 'assistant':

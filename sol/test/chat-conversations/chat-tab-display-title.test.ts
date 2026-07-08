@@ -12,9 +12,11 @@ import {
 import {
   deriveChatAddressBarDisplayMetadata,
   deriveChatTabDisplayMetadata,
+  deriveFileViewerTabDisplayMetadata,
   deriveProjectGitDiffTabDisplayMetadata,
 } from '../../src/renderer/features/tabs/lib/chat-tab-display-title.ts'
 import {
+  buildSolCoreFileViewerPageUrl,
   buildSolCoreProjectGitDiffPageUrl,
 } from '../../src/shared/internal-pages/urls.ts'
 import {
@@ -100,6 +102,36 @@ test('diff tabs use the plus-minus indicator instead of the page title', () => {
       displayTitle: '+42 -9',
       displayTitleSource: 'diff',
       diffStats: { additions: 42, deletions: 9 },
+    },
+  )
+})
+
+test('file viewer tabs display the file name and target line', () => {
+  const fileUrl = buildSolCoreFileViewerPageUrl({
+    filePath: '/Users/dev/sandbox-technologies-dot-dev/app/page.jsx',
+    line: 1,
+  })
+
+  assert.deepEqual(
+    deriveFileViewerTabDisplayMetadata('https://example.com'),
+    null,
+  )
+
+  assert.deepEqual(
+    deriveFileViewerTabDisplayMetadata(fileUrl),
+    {
+      displayTitle: 'page.jsx:1',
+      displayTitleSource: 'file',
+      hoverPreviewText: '/Users/dev/sandbox-technologies-dot-dev/app/page.jsx',
+    },
+  )
+
+  assert.deepEqual(
+    deriveFileViewerTabDisplayMetadata('chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/Users/dev/sandbox-technologies-dot-dev/app/page.jsx:1'),
+    {
+      displayTitle: 'page.jsx:1',
+      displayTitleSource: 'file',
+      hoverPreviewText: '/Users/dev/sandbox-technologies-dot-dev/app/page.jsx',
     },
   )
 })

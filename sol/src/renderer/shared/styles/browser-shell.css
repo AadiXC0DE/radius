@@ -2512,6 +2512,10 @@ html, body, #app {
   transform: translateY(var(--internal-chat-start-input-translate-y));
 }
 
+.internal-chat-surface--start[data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-accessory-placement='bottom-right'] {
+  transform: translateY(var(--internal-chat-start-input-translate-y));
+}
+
 .internal-chat-surface [data-chat-input-shell] button:not(:disabled):not([aria-label='Send message']):not([aria-label='Stop run']):hover,
 .internal-chat-surface [data-chat-input-shell] button:not(:disabled):not([aria-label='Send message']):not([aria-label='Stop run']):focus-visible {
   background: var(--newtab-control-hover-bg);

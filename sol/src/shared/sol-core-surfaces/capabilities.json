@@ -161,6 +161,10 @@
         "workspace.removeRecent",
         "workspace.clearRecent"
       ],
+      "fs": [
+        "fs.read",
+        "fs.list"
+      ],
       "agent": [
         "agent.start",
         "agent.send",
@@ -366,6 +370,32 @@
         "workspace",
         "projectGit",
         "settings"
+      ]
+    },
+    "files": {
+      "pageChannelGroups": [
+        "solCoreApiPage"
+      ],
+      "hostChannelGroups": [
+        "baseHost",
+        "solCoreApiHost"
+      ],
+      "requestGroups": [
+        "runtime",
+        "capabilities",
+        "permissions",
+        "views",
+        "tabsRead",
+        "windowsMutate",
+        "windowsRead",
+        "fs",
+        "projectGit"
+      ],
+      "subscriptionGroups": [
+        "runtime",
+        "permissions",
+        "tabs",
+        "windows"
       ]
     }
   }
