@@ -6,6 +6,7 @@ import {
   isModelForProvider,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
+import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-context'
 import type { useBrowserShellChatHost } from '../browser-shell-chat-host'
@@ -29,6 +30,7 @@ export function useEnsureRuntimeProvider(
   const runtime = host.getRuntimeSelection(conversationId)
   const provider = runtime?.provider ?? null
   const model = runtime?.model ?? null
+  const declaredModel = useSettingsPreferencesSnapshot().declaredChatDefaults?.model
 
   React.useEffect(() => {
     if (!provider) return
@@ -41,7 +43,11 @@ export function useEnsureRuntimeProvider(
       return
     }
     if (isModelForProvider(provider, model)) return
-    const nextModel = defaultModelForProvider(provider)
+    // Repair to the declared settings default when it lives in this
+    // provider's catalog; otherwise the provider's bundled default.
+    const nextModel = declaredModel && isModelForProvider(provider, declaredModel)
+      ? declaredModel
+      : defaultModelForProvider(provider)
     debugHarnessSelection('ensure-runtime-provider:repair-model', {
       conversationId,
       provider,
@@ -49,5 +55,5 @@ export function useEnsureRuntimeProvider(
       nextModel,
     })
     host.setRuntimeSelection(conversationId, { provider, model: nextModel })
-  }, [conversationId, host, model, provider])
+  }, [conversationId, declaredModel, host, model, provider])
 }

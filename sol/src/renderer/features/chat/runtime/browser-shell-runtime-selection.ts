@@ -98,6 +98,28 @@ export function resolveInitialRuntimeSelection(
   }
 }
 
+/**
+ * Resolve a conversation's runtime selection from its stored patch plus the
+ * declared settings defaults. Until the chat explicitly picks a harness/model
+ * (no provider and no model in the patch), its identity is the declared
+ * default — model, effort, speed, and per-provider permissions — matching the
+ * new-tab and fullscreen chat surfaces; a partial patch (say, a
+ * permission-mode tweak) still wins field-wise. Once a harness/model pick is
+ * stored, the patch resolves alone and declared defaults stop applying.
+ */
+export function resolveRuntimeSelectionForConversation(
+  patch: BrowserShellRuntimeSelectionPatch,
+  declared?: DeclaredRuntimeDefaults | null,
+): BrowserShellRuntimeSelection {
+  if (patch?.provider || patch?.model) {
+    return resolveBrowserShellRuntimeSelection({ patch })
+  }
+  const seeded = resolveInitialRuntimeSelection(declared)
+  return patch
+    ? resolveBrowserShellRuntimeSelection({ patch: { ...seeded, ...patch } })
+    : seeded
+}
+
 export function resolveBrowserShellRuntimeSelection({
   patch,
 }: {

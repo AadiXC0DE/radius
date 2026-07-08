@@ -31,8 +31,9 @@ import {
   credentialSourceForRuntimeModel,
   defaultModelForProvider,
   normalizeBrowserShellRuntimeProvider,
-  resolveBrowserShellRuntimeSelection,
+  resolveRuntimeSelectionForConversation,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
+import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
 import { DEFAULT_CHAT_CHROME_TITLE } from '@renderer/features/tabs/lib/browser-tab-title'
 import type { BrowserTabFaviconStatus } from '@renderer/features/tabs/lib/browser-tab-display-metadata'
@@ -652,10 +653,15 @@ export function BrowserShellChatHostProvider({ children }: { children: React.Rea
     })
   }, [conversationIndexEntries, conversationIndexSignature])
 
+  // Declared new-chat defaults (~/.sol/settings.toml [chat] / [agents.*]).
+  // Depending on the snapshot keeps runtime resolution live: a TOML edit
+  // re-renders every open surface whose conversation has no explicit pick.
+  const declaredChatDefaults = useSettingsPreferencesSnapshot().declaredChatDefaults
+
   const getRuntimeSelection = React.useCallback((conversationId?: string | null): BrowserShellRuntimeSelection => {
     const patch = conversationId ? stateRef.current.runtimeByConversationId[conversationId] : undefined
-    return resolveBrowserShellRuntimeSelection({ patch })
-  }, [])
+    return resolveRuntimeSelectionForConversation(patch, declaredChatDefaults)
+  }, [declaredChatDefaults])
 
   const dismissCurrentTabAttachment = React.useCallback((conversationId: string, browserTabId?: number | null) => {
     dispatch({ kind: 'dismissCurrentTab', conversationId, browserTabId })

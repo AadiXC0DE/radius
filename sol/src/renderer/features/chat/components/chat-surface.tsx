@@ -1401,7 +1401,6 @@ function ShellChatComposerControllerHost({
     commitInputContent,
     flushInput,
   } = useDraftInput(activeConversation, updateConversationInputState, surfaceId)
-  const showPermissionSelector = !surfaceId.startsWith('sidechat:')
   const {
     attachments: imageAttachments,
     clearAttachments,
@@ -2282,7 +2281,7 @@ function ShellChatComposerControllerHost({
       onStop: session.stop,
       sendDisabled: false,
       projectContext: projectContextFeature,
-      permissions: showPermissionSelector ? permissionsFeature : false,
+      permissions: permissionsFeature,
       providers: modesFeature,
       models: modelsFeature,
       intelligence: intelligenceFeature,
@@ -2312,7 +2311,6 @@ function ShellChatComposerControllerHost({
       queueFeature,
       session.stop,
       setInput,
-      showPermissionSelector,
       shortcutsFeature,
       showBranchDropdown,
       speedFeature,
