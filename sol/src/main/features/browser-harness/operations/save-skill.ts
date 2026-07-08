@@ -4,7 +4,7 @@ import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/ag
 
 import {
   buildBrowserHarnessSkillHint,
-  getBrowserHarnessWorkspaceRoot,
+  getBrowserHarnessStorageRoots,
   saveBrowserHarnessArtifact,
   type BrowserHarnessSaveArtifactInput,
 } from '../workspace/workspace.ts'
@@ -16,9 +16,9 @@ export async function saveSkill(
   if (!input || typeof input !== 'object') {
     throw new Error('browser_save_skill expects an object input.')
   }
-  const workspaceRoot = getBrowserHarnessWorkspaceRoot(app.getPath('userData'), context)
+  const roots = getBrowserHarnessStorageRoots(app.getPath('userData'), context)
   const saved = await saveBrowserHarnessArtifact(
-    workspaceRoot,
+    roots,
     input as BrowserHarnessSaveArtifactInput,
     context,
   )
@@ -32,6 +32,6 @@ export async function buildPromptHint(
   context: SolAgentHostBrowserHarnessContext | undefined,
   userIntentText?: string,
 ): Promise<string> {
-  const workspaceRoot = getBrowserHarnessWorkspaceRoot(app.getPath('userData'), context)
-  return buildBrowserHarnessSkillHint(workspaceRoot, context, userIntentText)
+  const roots = getBrowserHarnessStorageRoots(app.getPath('userData'), context)
+  return buildBrowserHarnessSkillHint(roots, context, userIntentText)
 }
