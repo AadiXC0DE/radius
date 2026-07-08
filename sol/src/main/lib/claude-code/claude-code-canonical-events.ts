@@ -103,6 +103,17 @@ interface ClaudeSystemInfoMessage {
   tool_name?: string
 }
 
+/** Post-compaction marker (`subtype: 'compact_boundary'`) with token stats. */
+interface ClaudeCompactBoundaryMessage {
+  type?: 'system'
+  subtype?: string
+  compact_metadata?: {
+    trigger?: 'manual' | 'auto' | string
+    pre_tokens?: number
+    post_tokens?: number
+  }
+}
+
 /** Per-elapsed-time heartbeat for a running tool (`type: 'tool_progress'`). */
 interface ClaudeToolProgressMessage {
   type?: 'tool_progress'
@@ -251,6 +262,14 @@ const TOOL_KIND_LABELS: Record<ToolKind, string> = {
 const EXPLORE_LIKE_KINDS = new Set<ToolKind>(['read', 'ls', 'grep', 'search', 'browser'])
 
 /** Strip the Sol browser MCP prefix so a tool reads as `browser_click`, not the raw MCP id. */
+/** 27346 → "27.3K", 1452 → "1.5K", 980 → "980"; undefined/invalid → undefined. */
+function tokenCountLabel(value: number | undefined): string | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1).replace(/\.0$/, '')}K`
+  return String(Math.round(value))
+}
+
 function displayToolName(toolName: string): string {
   return toolName.startsWith(BROWSER_MCP_PREFIX) ? toolName.slice(BROWSER_MCP_PREFIX.length) : toolName
 }
@@ -1228,6 +1247,8 @@ export class ClaudeCodeCanonicalEventNormalizer {
         return this.normalizeNotification(evt as ClaudeSystemInfoMessage, raw)
       case 'status':
         return this.normalizeStatus(evt as ClaudeSystemInfoMessage, raw)
+      case 'compact_boundary':
+        return this.normalizeCompactBoundary(evt as ClaudeCompactBoundaryMessage, raw)
       case 'permission_denied':
         return this.normalizePermissionDenied(evt as ClaudeSystemInfoMessage, raw)
       default:
@@ -1316,7 +1337,25 @@ export class ClaudeCodeCanonicalEventNormalizer {
       const detail = evt.compact_error?.trim()
       return [this.systemNotice(detail ? `Compaction failed: ${detail}` : 'Compaction failed.', raw, 'warning')]
     }
+    // compact_result 'success' is deliberately silent: the compact_boundary
+    // that follows carries the token stats and renders the completion line.
     return []
+  }
+
+  /**
+   * Successful compaction marker. Auto-compaction emits the exact message the
+   * transcript recognizes as a compaction boundary (ContextCompactionDivider);
+   * a manual /compact reads better as a stats line ("automatically" would lie).
+   */
+  private normalizeCompactBoundary(evt: ClaudeCompactBoundaryMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    const metadata = evt.compact_metadata
+    if (metadata?.trigger === 'auto') {
+      return [this.systemNotice('Context automatically compacted', raw, 'info', 'status')]
+    }
+    const pre = tokenCountLabel(metadata?.pre_tokens)
+    const post = tokenCountLabel(metadata?.post_tokens)
+    const stats = pre && post ? ` (${pre} → ${post} tokens)` : pre ? ` (${pre} tokens summarized)` : ''
+    return [this.systemNotice(`Compacted conversation${stats}.`, raw, 'info', 'status')]
   }
 
   /** A tool call auto-denied without a prompt (deny rule, dontAsk) — say so. */

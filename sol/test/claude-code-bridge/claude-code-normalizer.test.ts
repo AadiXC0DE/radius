@@ -864,3 +864,66 @@ test('file paths inside the session cwd are reported relative', () => {
   const outsideSuccess = (outsideCompleted.payload.result as { success: Record<string, unknown> }).success
   assert.equal(outsideSuccess.path, '/home/user/.claude/memory.md')
 })
+
+test('compaction status frames render start and failure notices', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+
+  const compacting = normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
+  assert.equal(compacting.length, 1)
+  assert.equal(compacting[0].kind, 'system.notice')
+  assert.deepEqual(compacting[0].payload, { level: 'info', message: 'Compacting conversation…', display: 'status' })
+
+  const failed = normalizer.normalize(systemMessage({
+    subtype: 'status', status: null, compact_result: 'failed', compact_error: 'Not enough messages to compact.',
+  }))
+  assert.equal(failed.length, 1)
+  assert.deepEqual(failed[0].payload, {
+    level: 'warning',
+    message: 'Compaction failed: Not enough messages to compact.',
+    display: 'notice',
+  })
+
+  // Success rides the compact_boundary that follows; the status frame is silent.
+  const success = normalizer.normalize(systemMessage({ subtype: 'status', status: null, compact_result: 'success' }))
+  assert.equal(success.length, 0)
+})
+
+test('manual compact_boundary renders a token-stats completion line', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const events = normalizer.normalize(systemMessage({
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger: 'manual', pre_tokens: 27346, post_tokens: 1452 },
+  }))
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, 'system.notice')
+  assert.deepEqual(events[0].payload, {
+    level: 'info',
+    message: 'Compacted conversation (27.3K → 1.5K tokens).',
+    display: 'status',
+  })
+
+  // Missing post_tokens still reports what was summarized; no stats degrades cleanly.
+  const preOnly = normalizer.normalize(systemMessage({
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger: 'manual', pre_tokens: 980 },
+  }))
+  assert.equal(preOnly[0].payload?.message, 'Compacted conversation (980 tokens summarized).')
+  const bare = normalizer.normalize(systemMessage({ subtype: 'compact_boundary' }))
+  assert.equal(bare[0].payload?.message, 'Compacted conversation.')
+})
+
+test('auto compact_boundary emits the transcript compaction-divider message', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const events = normalizer.normalize(systemMessage({
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger: 'auto', pre_tokens: 180000, post_tokens: 12000 },
+  }))
+  assert.equal(events.length, 1)
+  // Exact string contract: ChatScrollableTranscript's isContextCompactionItem
+  // matches this message to render the ContextCompactionDivider.
+  assert.deepEqual(events[0].payload, {
+    level: 'info',
+    message: 'Context automatically compacted',
+    display: 'status',
+  })
+})
