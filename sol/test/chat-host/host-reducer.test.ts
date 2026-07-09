@@ -211,6 +211,58 @@ test('setRuntimeSelection leaves model unset when no model is supplied', () => {
   assert.equal(next.runtimeByConversationId.c1.revision, 1)
 })
 
+test('setRuntimeSelection keeps unpicked conversations partial so declared defaults still apply', () => {
+  // A permission tweak on a conversation with no harness/model pick must not
+  // materialize the fallback provider or the hardcoded effort/speed — reads
+  // treat a stored provider as an explicit pick and would stop tracking the
+  // declared settings defaults.
+  const permissionOnly = chatHostReducer(
+    makeBaseState(),
+    {
+      kind: 'setRuntimeSelection',
+      conversationId: 'c1',
+      patch: { permissionMode: 'ask', permissionModeByProvider: { 'claude-code': 'ask' } },
+    },
+    deps,
+  )
+  const stored = permissionOnly.runtimeByConversationId.c1
+  assert.equal(stored.provider, undefined)
+  assert.equal(stored.model, undefined)
+  assert.equal(stored.intelligenceLevel, undefined)
+  assert.equal(stored.speed, undefined)
+  assert.equal(stored.permissionMode, 'ask')
+  assert.equal(stored.revision, 1)
+  assert.equal(permissionOnly.runtimeSelectionRevision, 1)
+
+  // Stacked partial tweaks stay partial.
+  const effortToo = chatHostReducer(
+    permissionOnly,
+    { kind: 'setRuntimeSelection', conversationId: 'c1', patch: { intelligenceLevel: 'high' } },
+    deps,
+  )
+  assert.equal(effortToo.runtimeByConversationId.c1.provider, undefined)
+  assert.equal(effortToo.runtimeByConversationId.c1.intelligenceLevel, 'high')
+  assert.equal(effortToo.runtimeByConversationId.c1.permissionMode, 'ask')
+  assert.equal(effortToo.runtimeByConversationId.c1.revision, 2)
+
+  // An explicit pick flips the conversation to the normalized full path and
+  // keeps the earlier tweaks.
+  const picked = chatHostReducer(
+    effortToo,
+    {
+      kind: 'setRuntimeSelection',
+      conversationId: 'c1',
+      patch: { provider: 'pi', model: 'openai-codex/gpt-5.5' },
+    },
+    deps,
+  )
+  assert.equal(picked.runtimeByConversationId.c1.provider, 'pi')
+  assert.equal(picked.runtimeByConversationId.c1.model, 'openai-codex/gpt-5.5')
+  assert.equal(picked.runtimeByConversationId.c1.permissionMode, 'ask')
+  assert.equal(picked.runtimeByConversationId.c1.intelligenceLevel, 'high')
+  assert.equal(picked.runtimeByConversationId.c1.revision, 3)
+})
+
 test('setRuntimeSelection preserves existing model when patch has no model', () => {
   const seeded = chatHostReducer(
     makeBaseState(),
@@ -332,7 +384,10 @@ test('setRuntimeSelection persists permission mode settings', () => {
   assert.equal(next.runtimeByConversationId.c1.permissionMode, 'ask')
 })
 
-test('setRuntimeSelection keeps plan mode for the default Pi provider', () => {
+test('setRuntimeSelection stores a chat-mode tweak partially until a harness is picked', () => {
+  // No conjured provider: chat-mode validity is normalized on read against
+  // the resolved (declared-default) provider, not pinned to the fallback
+  // provider at write time.
   const next = chatHostReducer(
     makeBaseState(),
     {
@@ -343,9 +398,19 @@ test('setRuntimeSelection keeps plan mode for the default Pi provider', () => {
     deps,
   )
 
-  assert.equal(next.runtimeByConversationId.c1.provider, 'pi')
+  assert.equal(next.runtimeByConversationId.c1.provider, undefined)
   assert.equal(next.runtimeByConversationId.c1.model, undefined)
   assert.equal(next.runtimeByConversationId.c1.chatMode, 'plan')
+
+  // Once a provider is picked, the full normalize path applies: plan mode
+  // survives for Pi, which supports it.
+  const picked = chatHostReducer(
+    next,
+    { kind: 'setRuntimeSelection', conversationId: 'c1', patch: { provider: 'pi' } },
+    deps,
+  )
+  assert.equal(picked.runtimeByConversationId.c1.provider, 'pi')
+  assert.equal(picked.runtimeByConversationId.c1.chatMode, 'plan')
 })
 
 test('reducer keeps unrelated state slices untouched', () => {

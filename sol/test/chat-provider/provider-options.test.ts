@@ -176,6 +176,17 @@ test('conversation runtime resolution seeds unpicked chats from declared default
   assert.equal(permissionTweak.model, 'codex-bridge/gpt-5.5')
   assert.equal(permissionTweak.permissionMode, 'ask')
 
+  // Same for an effort-only tweak (reducer-shaped: tweak + revision only):
+  // model and permissions keep tracking settings.
+  const effortTweak = resolveRuntimeSelectionForConversation(
+    { intelligenceLevel: 'high', revision: 2 },
+    declared,
+  )
+  assert.equal(effortTweak.model, 'codex-bridge/gpt-5.5')
+  assert.equal(effortTweak.intelligenceLevel, 'high')
+  assert.equal(effortTweak.permissionMode, 'auto-approve')
+  assert.equal(effortTweak.revision, 2)
+
   // An explicit harness/model pick resolves alone; declared defaults stop
   // applying so the conversation's own identity is stable.
   const picked = resolveRuntimeSelectionForConversation(
