@@ -489,6 +489,44 @@ test('cwd change restarts the session with a fresh client', async () => {
   await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
   assert.equal(clients[0].closed, true)
 
+  // The restart notice names the actual cause and renders as a status line
+  // (not a work item — a tool-less turn must not grow a "Worked" block).
+  const notice = second.events.find((event) => event.kind === 'system.notice')
+  assert.ok(notice, 'restart emits a system notice')
+  assert.equal(notice.payload?.message, 'Restarted the Claude Code session for a new working directory.')
+  assert.equal(notice.payload?.display, 'status')
+
+  clients[1].push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  await manager.closeAll()
+})
+
+test('an env-only fingerprint change says so instead of blaming the cwd', async () => {
+  let env: Record<string, string> = { CLAUDE_CONFIG_DIR: '/tmp/claude-home' }
+  const { manager, clients } = managerWithFakes({
+    resolveNativeConfig: async () => ({ connected: true, mode: 'claude-config', env }) as never,
+  })
+
+  const first = recordingSink()
+  const request = startRequest({ conversationId: 'conv-env' })
+  const firstTurn = manager.startTurn(turnOpts(request, first.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await firstTurn
+
+  // e.g. an API key or auth lane resolving between turns.
+  env = { ...env, ANTHROPIC_API_KEY: 'sk-late-arrival' }
+  const second = recordingSink()
+  const secondRequest = startRequest({ conversationId: 'conv-env', text: 'after env change' })
+  const secondTurn = manager.startTurn(turnOpts(secondRequest, second.sink))
+  await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
+  assert.equal(clients[0].closed, true)
+
+  const notice = second.events.find((event) => event.kind === 'system.notice')
+  assert.ok(notice, 'restart emits a system notice')
+  assert.equal(notice.payload?.message, 'Restarted the Claude Code session to apply updated environment settings.')
+  assert.equal(notice.payload?.display, 'status')
+
   clients[1].push({ type: 'result', subtype: 'success', is_error: false })
   await secondTurn
   await manager.closeAll()
