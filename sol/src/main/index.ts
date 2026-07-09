@@ -510,7 +510,7 @@ import {
   enableChromeInternalPagesForAllProfiles,
 } from '@main/features/profiles/import/create-or-import-profile'
 import { runChromeBrowserImportWizard } from '@main/features/profiles/import/browser-import-dialog'
-import { discoverBrowserImports } from '@main/features/profiles/import/browser-import-discovery'
+import { discoverBrowserImportsInBackground } from '@main/features/profiles/import/browser-import-discovery-background'
 import {
   type BrowserImportLaunchResult,
   runBrowserImportLaunch,
@@ -1074,15 +1074,7 @@ function startNativeNuxBrowserImportDiscovery(): Promise<DiscoverBrowserImportsR
     nativeNuxBrowserImportDiscoveryTimer = null
   }
 
-  nativeNuxBrowserImportDiscoveryPromise = new Promise<DiscoverBrowserImportsResult>((resolve, reject) => {
-    setTimeout(() => {
-      try {
-        resolve(discoverBrowserImports())
-      } catch (error) {
-        reject(error)
-      }
-    }, 0)
-  })
+  nativeNuxBrowserImportDiscoveryPromise = discoverBrowserImportsInBackground()
     .then((discovery) => {
       nativeNuxBrowserImportDiscoverySnapshot = discovery
       return discovery
