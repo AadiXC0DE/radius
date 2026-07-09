@@ -113,6 +113,7 @@ interface ClaudeCodeSession {
   suppressAgentTurns: boolean
   idleTimer: NodeJS.Timeout | null
   abortWatchdog: NodeJS.Timeout | null
+  holdReleaseTimer: NodeJS.Timeout | null
   closed: boolean
 }
 
@@ -154,11 +155,13 @@ export interface ClaudeCodeSessionManagerHooks {
   }) => Promise<ClaudeCodeAgentTurnHandle | null> | ClaudeCodeAgentTurnHandle | null
   idleReapMs?: number
   abortWatchdogMs?: number
+  holdReleaseGraceMs?: number
   subagentPermissionTimeoutMs?: number
 }
 
 const IDLE_SESSION_REAP_MS = 10 * 60 * 1000
 const ABORT_WATCHDOG_MS = 10 * 1000
+const HOLD_RELEASE_GRACE_MS = 30 * 1000
 
 /**
  * Free-text frame fields that can carry command output or session content
@@ -824,6 +827,7 @@ export class ClaudeCodeSessionManager {
       suppressAgentTurns: false,
       idleTimer: null,
       abortWatchdog: null,
+      holdReleaseTimer: null,
       closed: false,
     }
     session = created
@@ -842,9 +846,48 @@ export class ClaudeCodeSessionManager {
     if (input) session.client.sendUserMessage(input.text, input.images)
   }
 
+  /**
+   * Backstop for leaked background holds. A held turn is normally released by
+   * the SDK's synthetic follow-up (assistant traffic + result) that lands
+   * within about a second of the terminal task_notification. When that
+   * follow-up never arrives — observed with resumable async subagents, which
+   * stop without a further result — the turn, and the composer's stop-square,
+   * stay open until app teardown sweeps the task as "Stopped background
+   * task". So: when a notification leaves the registry with zero running
+   * tasks, give the follow-up a generous grace window, then finish the held
+   * turn. Any other session traffic cancels the backstop — the normal result
+   * path owns the release again.
+   */
+  private maybeScheduleHoldRelease(session: ClaudeCodeSession, message: SDKMessage): void {
+    const isNotification = taskFieldsFromMessage(message)?.subtype === 'task_notification'
+    if (!isNotification) {
+      if (session.holdReleaseTimer) {
+        clearTimeout(session.holdReleaseTimer)
+        session.holdReleaseTimer = null
+      }
+      return
+    }
+    const turn = session.currentTurn
+    if (!turn?.holding || this.runningTaskCount(session) > 0) return
+    if (session.holdReleaseTimer) clearTimeout(session.holdReleaseTimer)
+    session.holdReleaseTimer = setTimeout(() => {
+      session.holdReleaseTimer = null
+      const held = session.currentTurn
+      if (held !== turn || !held.holding || held.finished) return
+      if (this.runningTaskCount(session) > 0) return
+      this.finishTurn(session, held, { ok: true })
+      const next = session.pendingTurns.shift()
+      if (next) this.attachTurn(session, next)
+    }, this.hooks.holdReleaseGraceMs ?? HOLD_RELEASE_GRACE_MS)
+  }
+
   private finishTurn(session: ClaudeCodeSession, turn: AttachedTurn, payload: BrowserShellChatEndPayload): void {
     if (turn.finished) return
     turn.finished = true
+    if (session.holdReleaseTimer) {
+      clearTimeout(session.holdReleaseTimer)
+      session.holdReleaseTimer = null
+    }
     if (session.currentTurn === turn) session.currentTurn = null
     // A held turn ending before its tasks settled (displacement, teardown)
     // must close its trailing wait row while the sink still accepts events;
@@ -921,6 +964,7 @@ export class ClaudeCodeSessionManager {
     }
 
     this.updateTaskRegistry(session, message)
+    this.maybeScheduleHoldRelease(session, message)
 
     if (
       !session.currentTurn &&
