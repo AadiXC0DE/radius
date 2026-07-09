@@ -1,6 +1,8 @@
 import { createRequire } from 'node:module'
 import type { BrowserWindow as ElectronBrowserWindow } from 'electron'
 
+import { windowActivationSuppressed } from '@main/windows/agent-window-mode'
+
 const requireFromHere = createRequire(import.meta.url)
 
 type BrowserWindowModule = {
@@ -149,8 +151,12 @@ export function createProfileWindowManager(
         if (existing.isMinimized()) {
           existing.restore()
         }
-        existing.show()
-        existing.focus()
+        if (windowActivationSuppressed()) {
+          existing.showInactive()
+        } else {
+          existing.show()
+          existing.focus()
+        }
         return { window: existing, created: false }
       }
 

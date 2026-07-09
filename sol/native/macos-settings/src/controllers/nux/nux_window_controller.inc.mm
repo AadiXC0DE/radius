@@ -1928,8 +1928,9 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
   SolNuxApplyLightAppearance(self.panel);
   [self configureBackdropFromAssets];
 
-  [NSApp activateIgnoringOtherApps:YES];
+  SolAgentActivateApp();
   [self.panel center];
+  SolAgentApplyWindowPlacement(self.panel);
   [self.panel makeKeyAndOrderFront:nil];
   if ([requestedPhase isEqualToString:@"import"]) {
     [self renderImportLoadingScene];
@@ -2057,7 +2058,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
 
 - (BOOL)focus {
   if (!self.panel) return NO;
-  [NSApp activateIgnoringOtherApps:YES];
+  SolAgentActivateApp();
   if (self.panel.isMiniaturized) {
     [self.panel deminiaturize:nil];
   }
@@ -2174,7 +2175,7 @@ static void SolNuxStyleSecondaryFilledActionButton(NSButton* button) {
     });
   }
 
-  [NSApp activateIgnoringOtherApps:YES];
+  SolAgentActivateApp();
   [self.panel makeKeyAndOrderFront:nil];
   [self addBottomNavigationToScene:scene];
   return panelContent;
