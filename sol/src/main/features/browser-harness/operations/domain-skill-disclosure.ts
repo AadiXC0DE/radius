@@ -39,9 +39,15 @@ export async function domainSkillDisclosureForUrl(
   try {
     const roots = getBrowserHarnessStorageRoots(app.getPath('userData'), context)
     const skill = await findDomainSkill(roots, domain)
+    console.info('[browser-harness:domain-skill] disclosure probe', {
+      domain,
+      profileRoot: roots.profileRoot,
+      found: Boolean(skill),
+    })
     if (!skill) return undefined
     return `A saved domain skill exists for ${domain}; read it before working on this site: ${skill.path}`
-  } catch {
+  } catch (error) {
+    console.warn('[browser-harness:domain-skill] disclosure failed', { domain, error })
     return undefined
   }
 }
