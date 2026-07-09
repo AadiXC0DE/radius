@@ -26,7 +26,9 @@ export const BROWSER_TRACE_MAX_FILES = 400
 
 const SECRET_KV_RE = /\b(password|passwd|secret|token|cookie|authorization|set-cookie|api[_-]?key|bearer)\b(["']?\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)/gi
 const JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b/g
-const LONG_OPAQUE_RE = /\b[A-Za-z0-9+/_-]{48,}={0,2}\b/g
+// Trailing lookahead (not \b) so base64 `=` padding is consumed with the
+// token instead of surviving redaction as stray `==`.
+const LONG_OPAQUE_RE = /\b[A-Za-z0-9+/_-]{48,}={0,2}(?=\s|$|[^A-Za-z0-9=])/g
 
 /**
  * Best-effort scrub before trace text is written where an offline LLM pass

@@ -1,8 +1,10 @@
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 
 import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/agent-host-contracts'
 import { writeUtf8File } from '../../../lib/encoding/safe-utf8.ts'
@@ -56,6 +58,8 @@ const BROWSER_HARNESS_SITE_SKILLS = [
     ],
   },
 ] as const
+
+const execFileAsync = promisify(execFile)
 
 let browserHarnessAgentPromptCache: string | null = null
 
@@ -433,10 +437,12 @@ function resolveArtifactPath(
 }
 
 /**
- * Import the helper source from a staging directory before it lands in
- * helpers/. Module load errors surface at save time (where the agent can fix
- * them) instead of at browser_run time, where a broken module would just make
- * the helper silently absent.
+ * Syntax-check the helper source in a staging directory before it lands in
+ * helpers/, so parse errors surface at save time (where the agent can fix
+ * them) instead of at browser_run time. Validation runs `node --check` in a
+ * subprocess — it parses the module without executing its top-level code, so
+ * agent-written source never runs during validation. Import-time failures
+ * (missing dependencies) remain handled by the loader's per-module isolation.
  */
 export async function validateBrowserHarnessHelperModule(finalPath: string, content: string): Promise<void> {
   const stagingDir = path.join(path.dirname(finalPath), '.staging')
@@ -444,12 +450,14 @@ export async function validateBrowserHarnessHelperModule(finalPath: string, cont
   const stagingPath = path.join(stagingDir, `${process.pid}-${Date.now()}.mjs`)
   await writeUtf8File(stagingPath, content)
   try {
-    const moduleUrl = pathToFileURL(stagingPath)
-    moduleUrl.searchParams.set('staged', String(Date.now()))
-    await import(moduleUrl.href)
+    await execFileAsync(process.execPath, ['--check', stagingPath], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      timeout: 10_000,
+    })
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    throw new Error(`browser_save_skill helper module failed to load; fix it and retry: ${message}`)
+    const failure = error as { stderr?: string; message?: string }
+    const message = (failure.stderr?.trim() || failure.message || String(error)).slice(0, 500)
+    throw new Error(`browser_save_skill helper module failed to parse; fix it and retry: ${message}`)
   } finally {
     await rm(stagingPath, { force: true })
   }
@@ -468,21 +476,30 @@ const DOMAIN_NOTES_HEADER = [
 ].join('\n')
 
 async function appendDomainNote(notesPath: string, content: string): Promise<void> {
-  const existing = (await readIfExists(notesPath)) ?? DOMAIN_NOTES_HEADER
-  const entry = `\n---\n${new Date().toISOString()}\n\n${content.trim()}\n`
-  let next = existing + entry
-  if (Buffer.byteLength(next, 'utf8') > BROWSER_HARNESS_NOTES_MAX_BYTES) {
-    // Drop oldest entries until under the cap; consolidation should prune
-    // long before this triggers.
-    const parts = next.split('\n---\n')
-    const header = parts.shift() ?? ''
-    while (parts.length > 1 && Buffer.byteLength([header, ...parts].join('\n---\n'), 'utf8') > BROWSER_HARNESS_NOTES_MAX_BYTES) {
-      parts.shift()
-    }
-    next = [header, ...parts].join('\n---\n')
-  }
   await mkdir(path.dirname(notesPath), { recursive: true })
-  await writeUtf8File(notesPath, next)
+  // Create-if-absent then O_APPEND: concurrent turns appending to the same
+  // domain each land their entry, where a read-modify-write would silently
+  // drop one writer's note.
+  try {
+    await writeFile(notesPath, DOMAIN_NOTES_HEADER, { encoding: 'utf8', flag: 'wx' })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  }
+  const entry = `\n---\n${new Date().toISOString()}\n\n${content.trim()}\n`
+  await appendFile(notesPath, entry, 'utf8')
+
+  const size = (await stat(notesPath)).size
+  if (size <= BROWSER_HARNESS_NOTES_MAX_BYTES) return
+  // Over the cap: drop oldest entries. This prune is a read-modify-write and
+  // can race a concurrent append, but it only runs once the file is already
+  // oversized — consolidation should prune long before this triggers.
+  const current = (await readIfExists(notesPath)) ?? ''
+  const parts = current.split('\n---\n')
+  const header = parts.shift() ?? ''
+  while (parts.length > 1 && Buffer.byteLength([header, ...parts].join('\n---\n'), 'utf8') > BROWSER_HARNESS_NOTES_MAX_BYTES) {
+    parts.shift()
+  }
+  await writeUtf8File(notesPath, [header, ...parts].join('\n---\n'))
 }
 
 export async function saveBrowserHarnessArtifact(

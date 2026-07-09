@@ -104,7 +104,7 @@ test('helper saves are load-checked before landing', async () => {
         name: 'broken',
         content: 'export const x = %%% not javascript %%%\n',
       }, undefined),
-      /failed to load/,
+      /failed to parse/,
     )
 
     const saved = await saveBrowserHarnessArtifact(roots, {
@@ -141,12 +141,16 @@ test('trace redaction scrubs credentials and opaque blobs', () => {
     'Authorization: Bearer abc.def.ghi',
     `jwt=${'eyJhbGciOiJIUzI1NiJ9'}.${'eyJzdWIiOiIxMjM0In0'}.${'SflKxwRJSMeKKF2QT4fwpM'}`,
     `blob ${'A'.repeat(64)} end`,
+    `padded ${'B'.repeat(64)}== end`,
     'Click the Submit button on checkout.',
   ].join('\n')
   const redacted = redactBrowserTraceText(raw)
   assert.doesNotMatch(redacted, /hunter2/)
   assert.doesNotMatch(redacted, /eyJhbGciOiJIUzI1NiJ9/)
   assert.doesNotMatch(redacted, /A{64}/)
+  assert.doesNotMatch(redacted, /B{64}/)
+  // Padding is consumed with the token, not left behind as stray `==`.
+  assert.match(redacted, /padded \[redacted-opaque\] end/)
   assert.match(redacted, /password: \[redacted\]/)
   assert.match(redacted, /Click the Submit button on checkout\./)
 })
