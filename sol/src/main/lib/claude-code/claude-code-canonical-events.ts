@@ -649,6 +649,13 @@ export class ClaudeCodeCanonicalEventNormalizer {
   /** Compaction rows: `status: compacting` opens one, boundary/failure closes it. */
   private compactionCount = 0
   private activeCompactionToolId: string | undefined
+  /**
+   * A failed compaction is followed by a synthetic assistant message carrying
+   * the same error text (e.g. "Not enough messages to compact."). The failed
+   * row already shows it — swallow the one-shot echo so it doesn't render as
+   * an assistant bubble too.
+   */
+  private pendingCompactErrorEcho: string | undefined
 
   /**
    * @param streamText when true the SDK is emitting `stream_event` partial
@@ -673,6 +680,9 @@ export class ClaudeCodeCanonicalEventNormalizer {
     // was completed on its way out (finishTurn / task settlement). Drop stale
     // state defensively so a leftover id can never repaint across turns.
     this.backgroundWaitRow = null
+    // An unclaimed compact-error echo must not swallow a future assistant
+    // message that merely repeats the same wording.
+    this.pendingCompactErrorEcho = undefined
   }
 
   normalize(message: SDKMessage): RuntimeAgentCanonicalEventInput[] {
@@ -966,6 +976,10 @@ export class ClaudeCodeCanonicalEventNormalizer {
       if (block.type === 'text') {
         const text = typeof block.text === 'string' ? block.text : ''
         if (!text || text.trim().toLowerCase() === 'none') continue
+        if (this.pendingCompactErrorEcho && text.trim() === this.pendingCompactErrorEcho) {
+          this.pendingCompactErrorEcho = undefined
+          continue
+        }
         this.markAssistantTextForRunningTasks()
         events.push({
           kind: 'message.completed',
@@ -1384,6 +1398,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
         ?? `claude-compaction-${this.runId}-${++this.compactionCount}`
       this.activeCompactionToolId = undefined
       const detail = evt.compact_error?.trim()
+      this.pendingCompactErrorEcho = detail || undefined
       return [this.compactionToolEvent({
         kind: 'tool.completed',
         status: 'failed',

@@ -893,6 +893,29 @@ test('compaction status frames open and fail the Compaction tool row', () => {
   assert.equal(success.length, 0)
 })
 
+test('the synthetic assistant echo of a compact error is swallowed once', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
+  normalizer.normalize(systemMessage({
+    subtype: 'status', status: null, compact_result: 'failed', compact_error: 'Not enough messages to compact.',
+  }))
+
+  // The failed row already carries this text; the assistant bubble would duplicate it.
+  const echo = normalizer.normalize({
+    type: 'assistant',
+    message: { id: 'msg-echo', content: [{ type: 'text', text: 'Not enough messages to compact.' }] },
+  } as never)
+  assert.deepEqual(echo, [])
+
+  // Only a one-shot: identical wording later renders normally.
+  const later = normalizer.normalize({
+    type: 'assistant',
+    message: { id: 'msg-later', content: [{ type: 'text', text: 'Not enough messages to compact.' }] },
+  } as never)
+  assert.equal(later.length, 1)
+  assert.equal(later[0].kind, 'message.completed')
+})
+
 test('compact_boundary completes the compaction row with Pi-shaped token stats', () => {
   const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
   const started = normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
