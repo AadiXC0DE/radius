@@ -148,6 +148,26 @@ export function chatHostReducer(
     }
     case 'setRuntimeSelection': {
       const current = state.runtimeByConversationId[action.conversationId] ?? {}
+      // A conversation with no harness/model pick (in the patch or stored)
+      // must stay truly partial: materializing the fallback provider or the
+      // hardcoded effort/speed here would read back as an explicit pick and
+      // stop the conversation from tracking the declared settings defaults
+      // (~/.sol/settings.toml). Reads clamp against the resolved model, so
+      // storing the tweak raw is safe.
+      const hasHarnessIdentity = Boolean(
+        action.patch.provider ?? current.provider ?? action.patch.model ?? current.model,
+      )
+      if (!hasHarnessIdentity) {
+        const revision = (typeof current.revision === 'number' ? current.revision : 0) + 1
+        return {
+          ...state,
+          runtimeSelectionRevision: (state.runtimeSelectionRevision ?? 0) + 1,
+          runtimeByConversationId: {
+            ...state.runtimeByConversationId,
+            [action.conversationId]: { ...current, ...action.patch, revision },
+          },
+        }
+      }
       const provider = deps.normalizeRuntimeProvider(action.patch.provider ?? current.provider)
       const providerChanged = Boolean(current.provider) && provider !== current.provider
       const model = action.patch.model ?? (providerChanged ? deps.defaultModelForProvider(provider) : current.model)
