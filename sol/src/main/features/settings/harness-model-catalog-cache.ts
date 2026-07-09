@@ -26,6 +26,9 @@ export function cacheHarnessModelCatalog(
     },
   })
   broadcastSettingsPreferences()
+  // A settings submit that just fetched this catalog also fires an
+  // agent-auth change; marking fresh keeps that trigger from refetching.
+  harnessModelCatalogRefresher.markFresh(catalog.provider)
 }
 
 export function clearCachedHarnessModelCatalog(provider: string): void {
@@ -35,16 +38,15 @@ export function clearCachedHarnessModelCatalog(provider: string): void {
   broadcastSettingsPreferences()
 }
 
-const refreshMissingHarnessModelCatalogs = createHarnessModelCatalogRefresher({
+const harnessModelCatalogRefresher = createHarnessModelCatalogRefresher({
   listExtensions: listRuntimeManagedAgentExtensions,
-  hasCachedCatalog: (provider) =>
-    Boolean(getNativeSettingsPreferences().agentHarnessModelCatalogs?.[provider]),
   cacheCatalog: cacheHarnessModelCatalog,
   warn: (message, error) => console.warn(message, error),
+  now: Date.now,
 })
 
 export function scheduleHarnessModelCatalogRefresh(): void {
-  void refreshMissingHarnessModelCatalogs().catch((error) => {
+  void harnessModelCatalogRefresher.refresh().catch((error) => {
     console.warn('[browser-shell:harness-model-catalog] refresh failed:', error)
   })
 }

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { createHarnessModelCatalogRefresher } from '../../src/main/features/settings/harness-model-catalog-refresh.ts'
+import {
+  createHarnessModelCatalogRefresher,
+  HARNESS_MODEL_CATALOG_FRESH_MS,
+} from '../../src/main/features/settings/harness-model-catalog-refresh.ts'
 import type { RuntimeManagedAgentExtension } from '../../src/main/lib/agent-runtime/extensions/types.ts'
 import type { AgentHarnessRuntimeProviderModelCatalog } from '../../src/shared/agent-runtime/harness-model-catalog.ts'
 
@@ -54,48 +57,73 @@ function extensionFor(options: {
 }
 
 type RefresherHarness = {
-  refresh: () => Promise<void>
+  refresher: ReturnType<typeof createHarnessModelCatalogRefresher>
   cached: Map<string, AgentHarnessRuntimeProviderModelCatalog>
   warnings: string[]
+  clock: { now: number }
 }
 
 function harnessFor(extensions: RuntimeManagedAgentExtension[]): RefresherHarness {
   const cached = new Map<string, AgentHarnessRuntimeProviderModelCatalog>()
   const warnings: string[] = []
-  const refresh = createHarnessModelCatalogRefresher({
+  const clock = { now: 1_000 }
+  const refresher = createHarnessModelCatalogRefresher({
     listExtensions: () => extensions,
-    hasCachedCatalog: (provider) => cached.has(provider),
     cacheCatalog: (catalog) => cached.set(catalog.provider, catalog),
     warn: (message) => warnings.push(message),
+    now: () => clock.now,
   })
-  return { refresh, cached, warnings }
+  return { refresher, cached, warnings, clock }
 }
 
-test('fetches and caches the catalog for a connected harness with no cache', async () => {
-  const { refresh, cached, warnings } = harnessFor([extensionFor({ provider: 'cursor' })])
-  await refresh()
+test('fetches and caches the catalog for a connected harness', async () => {
+  const { refresher, cached, warnings } = harnessFor([extensionFor({ provider: 'cursor' })])
+  await refresher.refresh()
   assert.equal(cached.get('cursor')?.defaultModel, 'cursor/default')
   assert.deepEqual(warnings, [])
 })
 
-test('skips harnesses that already have a cached catalog', async () => {
+test('skips refetch inside the freshness window, refetches after it', async () => {
   let fetchCount = 0
-  const { refresh, cached } = harnessFor([extensionFor({
+  const { refresher, clock } = harnessFor([extensionFor({
     provider: 'cursor',
     fetch: async () => {
       fetchCount += 1
       return catalogFor('cursor')
     },
   })])
-  await refresh()
-  await refresh()
+  await refresher.refresh()
+  await refresher.refresh()
   assert.equal(fetchCount, 1)
-  assert.equal(cached.size, 1)
+
+  // Stale caches (a rotated env key, dashboard model toggles) re-sync on the
+  // next trigger once the freshness window has passed.
+  clock.now += HARNESS_MODEL_CATALOG_FRESH_MS + 1
+  await refresher.refresh()
+  assert.equal(fetchCount, 2)
+})
+
+test('markFresh suppresses the refetch that follows a settings submit', async () => {
+  let fetchCount = 0
+  const { refresher, clock } = harnessFor([extensionFor({
+    provider: 'cursor',
+    fetch: async () => {
+      fetchCount += 1
+      return catalogFor('cursor')
+    },
+  })])
+  refresher.markFresh('cursor')
+  await refresher.refresh()
+  assert.equal(fetchCount, 0)
+
+  clock.now += HARNESS_MODEL_CATALOG_FRESH_MS + 1
+  await refresher.refresh()
+  assert.equal(fetchCount, 1)
 })
 
 test('skips disconnected harnesses without fetching', async () => {
   let fetchCount = 0
-  const { refresh, cached } = harnessFor([extensionFor({
+  const { refresher, cached } = harnessFor([extensionFor({
     provider: 'cursor',
     connected: false,
     fetch: async () => {
@@ -103,23 +131,23 @@ test('skips disconnected harnesses without fetching', async () => {
       return catalogFor('cursor')
     },
   })])
-  await refresh()
+  await refresher.refresh()
   assert.equal(fetchCount, 0)
   assert.equal(cached.size, 0)
 })
 
 test('skips harnesses without models.fetch or a status controller', async () => {
-  const { refresh, cached } = harnessFor([
+  const { refresher, cached } = harnessFor([
     extensionFor({ provider: 'no-fetch', fetch: undefined }),
     extensionFor({ provider: 'no-status', status: undefined }),
   ])
-  await refresh()
+  await refresher.refresh()
   assert.equal(cached.size, 0)
 })
 
-test('logs fetch failures and retries on the next trigger', async () => {
+test('logs fetch failures, keeps no cache, and retries on the next trigger', async () => {
   let attempts = 0
-  const { refresh, cached, warnings } = harnessFor([extensionFor({
+  const { refresher, cached, warnings } = harnessFor([extensionFor({
     provider: 'cursor',
     fetch: async () => {
       attempts += 1
@@ -127,12 +155,12 @@ test('logs fetch failures and retries on the next trigger', async () => {
       return catalogFor('cursor')
     },
   })])
-  await refresh()
+  await refresher.refresh()
   assert.equal(cached.size, 0)
   assert.equal(warnings.length, 1)
   assert.match(warnings[0]!, /cursor/)
 
-  await refresh()
+  await refresher.refresh()
   assert.equal(attempts, 2)
   assert.equal(cached.get('cursor')?.defaultModel, 'cursor/default')
 })
@@ -143,7 +171,7 @@ test('concurrent triggers share one in-flight fetch per provider', async () => {
   const gate = new Promise<void>((resolve) => {
     releaseFetch = resolve
   })
-  const { refresh, cached } = harnessFor([extensionFor({
+  const { refresher, cached } = harnessFor([extensionFor({
     provider: 'cursor',
     fetch: async () => {
       fetchCount += 1
@@ -151,8 +179,8 @@ test('concurrent triggers share one in-flight fetch per provider', async () => {
       return catalogFor('cursor')
     },
   })])
-  const first = refresh()
-  const second = refresh()
+  const first = refresher.refresh()
+  const second = refresher.refresh()
   releaseFetch()
   await Promise.all([first, second])
   assert.equal(fetchCount, 1)
