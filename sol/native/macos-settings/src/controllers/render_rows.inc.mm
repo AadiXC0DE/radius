@@ -212,6 +212,11 @@
             NSDictionary* option = menuOptions[optionIndex];
             NSString* optionLabel = NativeString(DictionaryValue(option, @"label"), @"");
             if (optionLabel.length == 0) continue;
+            id separatorBefore = DictionaryValue(option, @"separatorBefore");
+            if (popup.numberOfItems > 0 && [separatorBefore respondsToSelector:@selector(boolValue)] &&
+                [separatorBefore boolValue]) {
+              [popup.menu addItem:[NSMenuItem separatorItem]];
+            }
             [popup addItemWithTitle:optionLabel];
             NSMenuItem* item = popup.lastItem;
             NSImage* itemImage = [self settingsMenuIconImageForOption:option label:optionLabel];

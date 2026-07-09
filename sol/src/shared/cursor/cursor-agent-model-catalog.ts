@@ -49,6 +49,59 @@ function withoutCursorTuningControls(
   }
 }
 
+/**
+ * Frontier picks pinned to the top level of the Cursor group in the composer
+ * model menu ('Featured' rank renders beside the 'Default' Composer row;
+ * everything else goes under "More Models").
+ */
+const CURSOR_AGENT_FEATURED_MODEL_IDS: ReadonlySet<string> = new Set([
+  cursorAgentRuntimeModelId('claude-fable-5'),
+  cursorAgentRuntimeModelId('claude-opus-4-8'),
+  cursorAgentRuntimeModelId('gpt-5.5'),
+])
+
+function bareCursorModelId(id: string): string {
+  const slashIndex = id.indexOf('/')
+  return slashIndex >= 0 ? id.slice(slashIndex + 1) : id
+}
+
+/**
+ * Family bucket for ordering the Cursor account catalog: Cursor's house
+ * models first ("Cursor Grok" is Cursor-branded), then Anthropic, OpenAI,
+ * Google, and everything else in upstream order.
+ */
+function cursorModelFamilyOrder(id: string): number {
+  const bare = bareCursorModelId(id)
+  if (bare === 'default' || bare === 'auto' || bare.startsWith('composer') || bare.startsWith('grok')) return 0
+  if (bare.startsWith('claude-')) return 1
+  if (bare.startsWith('gpt-') || bare.includes('codex')) return 2
+  if (bare.startsWith('gemini-')) return 3
+  return 4
+}
+
+/**
+ * Curate the account catalog for display: rank the pinned rows (Composer as
+ * 'Default', the featured frontier picks as 'Featured') and group the rest by
+ * provider family, preserving Cursor's upstream order within each family.
+ * Runs on the read path so already-cached catalogs are curated too.
+ */
+export function curateCursorAgentModelOptions(
+  models: readonly AgentHarnessRuntimeModelOption[],
+): AgentHarnessRuntimeModelOption[] {
+  const ranked = models.map((model) => {
+    const { rank: _rank, ...rest } = model
+    if (model.id === CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID) return { ...rest, rank: 'Default' }
+    if (CURSOR_AGENT_FEATURED_MODEL_IDS.has(model.id)) return { ...rest, rank: 'Featured' }
+    return rest
+  })
+  return ranked
+    .map((model, index) => ({ model, index }))
+    .sort((a, b) =>
+      cursorModelFamilyOrder(a.model.id) - cursorModelFamilyOrder(b.model.id) || a.index - b.index,
+    )
+    .map((entry) => entry.model)
+}
+
 export function createCursorAgentModelCatalog(
   preferences?: Record<string, unknown> | null,
 ): AgentHarnessRuntimeProviderModelCatalog {
@@ -76,7 +129,9 @@ export function createCursorAgentModelCatalog(
             attachments: true,
             pdfs: true,
           },
-          models: typed.models.map((model) => withoutCursorTuningControls(model)),
+          models: curateCursorAgentModelOptions(
+            typed.models.map((model) => withoutCursorTuningControls(model)),
+          ),
         }
       }
     }
