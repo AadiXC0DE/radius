@@ -268,7 +268,7 @@ test('Sol exposes multi-browser import IPC while keeping Chrome compatibility', 
   assert.match(dialog, /browserCards/)
   assert.match(dialog, /BrowserImportWizardOptions/)
   assert.match(dialog, /discovered\?: DiscoverBrowserImportsResult/)
-  assert.match(dialog, /const discovered = options\.discovered \?\? discoverBrowserImports\(\)/)
+  assert.match(dialog, /const discovered = options\.discovered \?\? await discoverBrowserImportsInBackground\(\)/)
   assert.match(dialog, /const presentationMode = options\.presentationMode \?\? 'standalone'/)
   assert.match(dialog, /presentationMode,\s*\.\.\.nuxBackdropAssets/)
   assert.match(dialog, /nuxBackdropImagePath/)

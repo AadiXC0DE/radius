@@ -19,10 +19,8 @@ import {
   createMacNativeSettingsBridge,
 } from '@main/features/settings/native-settings-bridge'
 
-import {
-  discoverBrowserImports,
-  refreshDiaPinnedTabsForSelectedProfiles,
-} from './browser-import-discovery'
+import { refreshDiaPinnedTabsForSelectedProfiles } from './browser-import-discovery'
+import { discoverBrowserImportsInBackground } from './browser-import-discovery-background.ts'
 import { runBrowserImport } from './browser-import-orchestrator'
 import { prepareBrowserSecretImportAccess } from './browser-secret-import'
 import {
@@ -440,7 +438,7 @@ export async function runChromeBrowserImportWizard(
 export async function runBrowserImportWizard(
   options: BrowserImportWizardOptions = {},
 ): Promise<BrowserShellProfileRecord[]> {
-  const discovered = options.discovered ?? discoverBrowserImports()
+  const discovered = options.discovered ?? await discoverBrowserImportsInBackground()
   if (discovered.profiles.length === 0) {
     await dialog.showMessageBox({
       type: 'info',
