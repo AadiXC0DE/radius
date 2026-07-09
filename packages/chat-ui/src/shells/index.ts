@@ -5,7 +5,6 @@ export {
 } from './ChatTranscript'
 export {
   ChatScrollableTranscript,
-  collectFileChanges,
   type ChatFileChangeSummaryActionContext,
   type ChatFileChangeSummaryFile,
   type ChatScrollableTranscriptProps,

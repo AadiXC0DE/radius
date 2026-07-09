@@ -24,10 +24,13 @@ import { getSetiIconData } from './setiFileIcon';
 import { useToolHostContext } from '../tools/ToolHostContext';
 const defaultAssistantMarkdownComponents = createAssistantMarkdownComponents();
 function SharedAgentItemRendererImpl({ item, isStreaming = false, solRendererRegistry, nestedInSharedHeading = false, }) {
-    const { normalizeMarkdownHref } = useToolHostContext();
-    const assistantMarkdownComponents = React.useMemo(() => normalizeMarkdownHref
-        ? createAssistantMarkdownComponents({ normalizeHref: normalizeMarkdownHref })
-        : defaultAssistantMarkdownComponents, [normalizeMarkdownHref]);
+    const { fileLinkFromMarkdownHref, normalizeMarkdownHref } = useToolHostContext();
+    const assistantMarkdownComponents = React.useMemo(() => normalizeMarkdownHref || fileLinkFromMarkdownHref
+        ? createAssistantMarkdownComponents({
+            normalizeHref: normalizeMarkdownHref,
+            fileLinkFromHref: fileLinkFromMarkdownHref,
+        })
+        : defaultAssistantMarkdownComponents, [fileLinkFromMarkdownHref, normalizeMarkdownHref]);
     const renderDefault = () => {
         switch (item.kind) {
             case 'assistant':

@@ -50,10 +50,7 @@ import type {
   ProjectGitStatusRequest,
   ProjectGitStatusResponse,
 } from '@shared/project-git/contracts'
-import {
-  buildSolCoreProjectGitDiffPageUrl,
-  buildSolCoreTerminalPopoutPageUrl,
-} from '@shared/internal-pages/urls'
+import { buildSolCoreTerminalPopoutPageUrl } from '@shared/internal-pages/urls'
 import {
   isPiCodexIntelligenceLevel,
   isPiCodexSpeed,
@@ -85,12 +82,6 @@ import { usePlanReplyFlow } from '@renderer/features/chat/components/use-plan-re
 import { AgentItemRenderer } from '@renderer/features/chat/components/agent-item-renderer'
 import { BrowserShellUserMessage } from '@renderer/features/chat/components/browser-shell-user-message'
 import { BrowserShellChatErrorBanner } from '@renderer/features/chat/components/chat-error-banner'
-import {
-  ChatDiffReviewPill,
-  logChatDiffPill,
-  type ChatDiffReviewPillAction,
-  useChatDiffReviewPillAction,
-} from '@renderer/features/chat/components/chat-diff-review-pill'
 import { CitationSourceProvider } from '@renderer/features/chat/components/citation-source-context'
 import {
   TRANSPARENT_IMAGE_PLACEHOLDER,
@@ -329,12 +320,6 @@ function getProjectLabel(projectPath: string): string {
 
 function hasProjectAttachment(attachment: ChatProjectAttachment | null | undefined): boolean {
   return Boolean(attachment?.projectPath || attachment?.projectLabel)
-}
-
-function concreteProjectPath(path: string | null | undefined): string | null {
-  const trimmed = path?.trim() || null
-  if (!trimmed || trimmed === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH) return null
-  return trimmed
 }
 
 function projectAttachmentFromChatContext(
@@ -983,15 +968,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const surfaceGit = snapshot?.surface?.git
   const recentProjects = newtabGlobalSnapshot.recentProjects
   const hasAttachedProject = hasProjectAttachment(projectAttachment)
-  const projectAttachmentPath = concreteProjectPath(projectAttachment.projectPath)
-  const tabSnapshotProjectPath = concreteProjectPath(newtabTabSnapshot.projectAttachment.projectPath)
-  const contextIdentityProjectPath = concreteProjectPath(context?.identity.projectPath)
-  const surfaceGitProjectPath = concreteProjectPath(surfaceGit?.projectPath)
-  const composerProjectPath = projectAttachmentPath
-    ?? tabSnapshotProjectPath
-    ?? contextIdentityProjectPath
-    ?? surfaceGitProjectPath
-    ?? null
+  const projectAttachmentPath = projectAttachment.projectPath === NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH
+    ? null
+    : projectAttachment.projectPath
+  const composerProjectPath = projectAttachmentPath ?? context?.identity.projectPath ?? null
   const branchWorkflowProjectPath = composerProjectPath
     ?? (hasAttachedProject ? NEWTAB_ATTACHED_PROJECT_PLACEHOLDER_PATH : null)
   const {
@@ -1006,8 +986,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     isCommitting,
     commitError,
     currentBranch,
-    projectBranchPath,
-    projectBranchDirtyFileCount,
     isCreatingBranch,
     setNewBranchName,
     handleProjectBranchesUpdated,
@@ -1261,8 +1239,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const composerProjectLabel = projectAttachment.projectLabel
     ?? context?.identity.projectLabel
     ?? (composerProjectPath ? getProjectLabel(composerProjectPath) : null)
-  const branchStatusProjectPath = concreteProjectPath(projectBranchPath)
-  const projectPath = composerProjectPath ?? branchStatusProjectPath
+  const projectPath = composerProjectPath
   const projectLabel = composerProjectLabel ?? (projectPath ? undefined : 'Home')
   const conversationId = snapshot?.conversation?.id ?? resolvedChatId
   const scopeId = snapshot?.conversation?.scopeId ?? context?.identity.scopeId ?? conversationId ?? 'new-chat'
@@ -1347,130 +1324,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     projectLabel,
     projectPath,
   ])
-  const diffReviewPillAction = useChatDiffReviewPillAction({
-    agentRuns: transcriptAgentRuns,
-    isStreaming,
-    projectPath,
-    enabled: Boolean(projectPath),
-  })
-  const effectiveDiffReviewPillAction = diffReviewPillAction
-  React.useEffect(() => {
-    logChatDiffPill('internal-page:inputs', {
-      chatId,
-      resolvedChatId,
-      conversationId: conversationId ?? null,
-      routeExists: state?.exists ?? null,
-      isStartSurface,
-      isStartTransitioning,
-      isStreaming,
-      transcriptAgentRunCount: transcriptAgentRuns.length,
-      latestRunId: transcriptAgentRuns[transcriptAgentRuns.length - 1]?.runId ?? null,
-      latestTurnId: transcriptAgentRuns[transcriptAgentRuns.length - 1]?.turnId ?? null,
-      hasAttachedProject,
-      projectAttachmentProjectPath: projectAttachment.projectPath ?? null,
-      projectAttachmentProjectLabel: projectAttachment.projectLabel ?? null,
-      projectAttachmentPath,
-      tabSnapshotProjectPath,
-      tabSnapshotProjectLabel: newtabTabSnapshot.projectAttachment.projectLabel ?? null,
-      contextProjectPath: context?.identity.projectPath ?? null,
-      contextCwdPath: context?.identity.cwdPath ?? null,
-      surfaceProjectPath: snapshot?.surface?.project?.projectPath ?? null,
-      surfaceGitProjectPath: surfaceGit?.projectPath ?? null,
-      surfaceGitCurrentBranch: surfaceGit?.currentBranch ?? null,
-      surfaceGitDefaultBranch: surfaceGit?.defaultBranch ?? null,
-      surfaceGitDirtyFileCount: surfaceGit?.dirtyFileCount ?? null,
-      surfaceGitStatus: surfaceGit?.status ?? null,
-      branchWorkflowProjectPath,
-      branchStatusProjectPath,
-      projectBranchPath,
-      projectBranchDirtyFileCount,
-      resolvedProjectPath: projectPath,
-      projectLabel: projectLabel ?? null,
-      canOpenReviewDiff,
-      selectedActionSource: effectiveDiffReviewPillAction?.source ?? null,
-      selectedActionMode: effectiveDiffReviewPillAction?.source === 'branch'
-        ? effectiveDiffReviewPillAction.mode
-        : null,
-      selectedActionFileCount: effectiveDiffReviewPillAction?.fileCount ?? 0,
-    })
-  }, [
-    canOpenReviewDiff,
-    chatId,
-    context?.identity.cwdPath,
-    context?.identity.projectPath,
-    conversationId,
-    diffReviewPillAction,
-    effectiveDiffReviewPillAction,
-    hasAttachedProject,
-    isStartSurface,
-    isStartTransitioning,
-    isStreaming,
-    projectAttachment.projectLabel,
-    projectAttachment.projectPath,
-    projectAttachmentPath,
-    branchStatusProjectPath,
-    branchWorkflowProjectPath,
-    projectLabel,
-    projectBranchDirtyFileCount,
-    projectBranchPath,
-    projectPath,
-    resolvedChatId,
-    snapshot?.surface?.project?.projectPath,
-    state?.exists,
-    surfaceGit?.currentBranch,
-    surfaceGit?.defaultBranch,
-    surfaceGit?.dirtyFileCount,
-    surfaceGit?.projectPath,
-    surfaceGit?.status,
-    tabSnapshotProjectPath,
-    newtabTabSnapshot.projectAttachment.projectLabel,
-    transcriptAgentRuns,
-  ])
-  const handleOpenDiffReviewPill = React.useCallback((action: ChatDiffReviewPillAction) => {
-    logChatDiffPill('internal-page:click', {
-      source: action.source,
-      mode: action.source === 'branch' ? action.mode : null,
-      fileCount: action.fileCount,
-      additions: action.additions,
-      deletions: action.deletions,
-      conversationId: conversationId ?? null,
-      projectPath,
-      projectLabel: projectLabel ?? null,
-    })
-    if (action.source === 'turn') {
-      handleReviewFileChanges({
-        run: action.run,
-        ...(action.turnId ? { turnId: action.turnId } : {}),
-        files: action.files,
-        additions: action.additions,
-        deletions: action.deletions,
-      })
-      return
-    }
-
-    if (!projectPath) return
-    sendChatSurfaceOpenUrlInSplit(post, buildSolCoreProjectGitDiffPageUrl({
-      projectPath,
-      projectLabel: projectLabel ?? null,
-      mode: action.mode,
-    }))
-  }, [
-    conversationId,
-    handleReviewFileChanges,
-    post,
-    projectLabel,
-    projectPath,
-  ])
-  const diffReviewPill = effectiveDiffReviewPillAction ? (
-    <ChatDiffReviewPill action={effectiveDiffReviewPillAction} onClick={handleOpenDiffReviewPill} />
-  ) : null
-  const startComposerDiffReviewControl = shouldRenderStartComposerControls && effectiveDiffReviewPillAction ? (
-    <ChatDiffReviewPill
-      action={effectiveDiffReviewPillAction}
-      onClick={handleOpenDiffReviewPill}
-      variant="newtab-control"
-    />
-  ) : null
 
   const handleAttachProject = React.useCallback(() => {
     sendChatSurfaceAttachProject(post)
@@ -2551,12 +2404,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             />
           </div>
         ) : null}
-
-        {startComposerDiffReviewControl ? (
-          <div className="ml-auto flex shrink-0">
-            {startComposerDiffReviewControl}
-          </div>
-        ) : null}
       </div>
 
       {branchError && !createBranchOpen && !blockedCheckout ? (
@@ -2854,10 +2701,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
                 key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
                 item={pendingPermissionSurface.pendingPermissionItem}
               />
-          )
+            )
           : null,
-        inputAccessory: shouldRenderStartComposerControls ? null : diffReviewPill,
-        inputAccessoryPlacement: 'above-input',
         authFallbackBanner: null,
         errorBanner: (
           <BrowserShellChatErrorBanner

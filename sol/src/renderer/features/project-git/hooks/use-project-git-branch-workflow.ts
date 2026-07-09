@@ -69,8 +69,6 @@ export function useProjectGitBranchWorkflow({
 
   const projectBranchState = branchState?.success ? branchState : null
   const currentBranch = projectBranchState?.currentBranch ?? null
-  const projectBranchPath = projectBranchState?.projectPath?.trim() || null
-  const projectBranchDirtyFileCount = projectBranchState?.dirtyFileCount ?? 0
   const branchOptions: ProjectGitBranch[] = projectBranchState?.branches ?? []
   const branchNames = branchOptions.map((branch) => branch.name)
 
@@ -321,8 +319,6 @@ export function useProjectGitBranchWorkflow({
     isCommitting,
     commitError,
     currentBranch,
-    projectBranchPath,
-    projectBranchDirtyFileCount,
     isCreatingBranch: pendingCreateBranchRef.current !== null,
     setNewBranchName,
     handleStatusResponse,

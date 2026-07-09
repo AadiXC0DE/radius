@@ -24,7 +24,6 @@ const GIT_DIFF_TIMEOUT_MS = 30_000
 const GIT_DIFF_MAX_BUFFER_BYTES = 64 * 1024 * 1024
 const PROJECT_GIT_TRACE_ENABLED = process.env.INSPECTOR_PROJECT_GIT_TRACE === '1'
 const alternateObjectDirsCache = new Map<string, Promise<string[]>>()
-const linkedWorktreeCommonDirCache = new Map<string, Promise<string | null>>()
 
 const gitFs = {
   ...fs,
@@ -43,10 +42,9 @@ function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
 }
 
 async function readFileWithGitAlternates(
-  rawFilepath: Parameters<typeof fsp.readFile>[0],
+  filepath: Parameters<typeof fsp.readFile>[0],
   options?: Parameters<typeof fsp.readFile>[1],
 ): Promise<Awaited<ReturnType<typeof fsp.readFile>>> {
-  const filepath = await resolveLinkedWorktreeGitPath(rawFilepath)
   try {
     return await fsp.readFile(filepath, options)
   } catch (error) {
@@ -57,10 +55,9 @@ async function readFileWithGitAlternates(
 }
 
 async function readdirWithGitAlternates(
-  rawFilepath: Parameters<typeof fsp.readdir>[0],
+  filepath: Parameters<typeof fsp.readdir>[0],
   options?: Parameters<typeof fsp.readdir>[1],
 ): Promise<unknown[]> {
-  const filepath = await resolveLinkedWorktreeGitPath(rawFilepath)
   if (options !== undefined) return await fsp.readdir(filepath, options)
 
   const entries = await fsp.readdir(filepath)
@@ -83,10 +80,9 @@ async function readdirWithGitAlternates(
 }
 
 async function statWithGitAlternates(
-  rawFilepath: Parameters<typeof fsp.stat>[0],
+  filepath: Parameters<typeof fsp.stat>[0],
   options?: Parameters<typeof fsp.stat>[1],
 ): Promise<Awaited<ReturnType<typeof fsp.stat>>> {
-  const filepath = await resolveLinkedWorktreeGitPath(rawFilepath)
   try {
     return await fsp.stat(filepath, options)
   } catch (error) {
@@ -97,10 +93,9 @@ async function statWithGitAlternates(
 }
 
 async function lstatWithGitAlternates(
-  rawFilepath: Parameters<typeof fsp.lstat>[0],
+  filepath: Parameters<typeof fsp.lstat>[0],
   options?: Parameters<typeof fsp.lstat>[1],
 ): Promise<Awaited<ReturnType<typeof fsp.lstat>>> {
-  const filepath = await resolveLinkedWorktreeGitPath(rawFilepath)
   try {
     return await fsp.lstat(filepath, options)
   } catch (error) {
@@ -131,71 +126,6 @@ async function findGitAlternateObjectPath(
   }
 
   return null
-}
-
-/**
- * Linked git worktrees keep only per-worktree state (`HEAD`, `index`,
- * `MERGE_HEAD`, bisect/worktree refs, ...) in their private gitdir at
- * `<main>/.git/worktrees/<name>`; refs, packed-refs, objects, and config live
- * in the `commondir` shared with the main repository. isomorphic-git follows
- * the `.git` file pointer into the private gitdir but never consults
- * `commondir`, so every shared read must be redirected here — mirroring what
- * git itself does — or ref and object lookups silently fail inside a linked
- * worktree (branch diffs enumerate zero files, base branches resolve to null).
- */
-async function resolveLinkedWorktreeGitPath<TPath>(filepath: TPath): Promise<TPath | string> {
-  if (typeof filepath !== 'string') return filepath
-  const normalized = filepath.replace(/\\/g, '/')
-  const marker = '/.git/worktrees/'
-  const markerIndex = normalized.indexOf(marker)
-  if (markerIndex < 0) return filepath
-
-  const afterMarker = normalized.slice(markerIndex + marker.length)
-  const nameEnd = afterMarker.indexOf('/')
-  if (nameEnd <= 0) return filepath
-
-  const rest = afterMarker.slice(nameEnd + 1)
-  if (!rest || !isSharedWorktreeGitPath(rest)) return filepath
-
-  const worktreeGitDir = filepath.slice(0, markerIndex + marker.length + nameEnd)
-  const commonDir = await getLinkedWorktreeCommonDir(worktreeGitDir)
-  if (!commonDir) return filepath
-  return join(commonDir, rest)
-}
-
-function isSharedWorktreeGitPath(rest: string): boolean {
-  if (rest === 'objects' || rest.startsWith('objects/')) return true
-  if (rest === 'refs' || rest.startsWith('refs/')) {
-    return !(
-      rest.startsWith('refs/bisect') ||
-      rest.startsWith('refs/worktree') ||
-      rest.startsWith('refs/rewritten')
-    )
-  }
-  if (rest === 'packed-refs' || rest === 'config' || rest === 'shallow') return true
-  if (rest === 'info' || rest.startsWith('info/')) return true
-  if (rest.startsWith('logs/refs/')) return true
-  return false
-}
-
-function getLinkedWorktreeCommonDir(worktreeGitDir: string): Promise<string | null> {
-  const cached = linkedWorktreeCommonDirCache.get(worktreeGitDir)
-  if (cached) return cached
-
-  const loaded = loadLinkedWorktreeCommonDir(worktreeGitDir)
-  linkedWorktreeCommonDirCache.set(worktreeGitDir, loaded)
-  return loaded
-}
-
-async function loadLinkedWorktreeCommonDir(worktreeGitDir: string): Promise<string | null> {
-  try {
-    const contents = await fsp.readFile(join(worktreeGitDir, 'commondir'), 'utf8')
-    const target = contents.trim()
-    if (!target) return null
-    return isAbsolute(target) ? target : resolve(worktreeGitDir, target)
-  } catch {
-    return null
-  }
 }
 
 function isNotFoundError(error: unknown): boolean {

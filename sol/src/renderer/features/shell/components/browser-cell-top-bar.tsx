@@ -11,7 +11,7 @@ import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-r
 import { derivePageAddressBarDisplayMetadata } from '@renderer/features/tabs/lib/page-address-bar-display-title'
 import { useBookmarksBarItems } from '@renderer/features/bookmarks/hooks/use-bookmarks-bar-items'
 import { useBookmarkBarVisibilityPreference } from '@renderer/features/bookmarks/hooks/use-bookmark-bar-visibility-preference'
-import { isNewtabUrl } from '@shared/internal-pages/urls'
+import { buildSolCoreProjectGitDiffPageUrl, isNewtabUrl } from '@shared/internal-pages/urls'
 import { isChatPageUrl } from '@shared/chat/chat-url'
 import { useBrowserShortcut } from '@renderer/lib/shortcuts/use-browser-shortcut'
 import { recordBenchmarkEvent } from '@renderer/features/tabs/lib/benchmark-diagnostics'
@@ -20,12 +20,14 @@ import {
   getCachedPageTopBarTintColor,
   rememberPageTopBarTintColor,
 } from '@renderer/features/shell/lib/page-topbar-tint-cache'
+import { useOptionalProjectGitDiffDock } from '@renderer/features/project-git/diff/components/project-git-diff-dock'
 import {
   PAGE_ZOOM_INDICATOR_EVENT,
   type PageZoomIndicatorEventDetail,
   type PageZoomIndicatorState,
 } from '@shared/page-zoom'
 
+const PROJECT_GIT_TRACE_ENABLED = import.meta.env.VITE_INSPECTOR_PROJECT_GIT_TRACE === '1'
 const MemoizedBrowserTopBar = React.memo(BrowserTopBar)
 const EMPTY_CHAT_CHROME_STATE: ChatChromeState = {
   addressBarDisplay: null,
@@ -38,6 +40,11 @@ type InternalPageMessageWebContents = WebContentsHandle & {
     send?: (channel: string, payload?: unknown) => void
   }
   sendToInternalPage?: (channel: string, payload?: unknown) => void
+}
+
+function traceProjectGit(event: string, details: Record<string, unknown> = {}) {
+  if (!PROJECT_GIT_TRACE_ENABLED) return
+  console.info('[project-git:top-bar]', event, details)
 }
 
 function tabChromeMenuSignature(tab: BrowserTab): string {
@@ -197,12 +204,29 @@ function BrowserCellTopBarBody({
     () => derivePageAddressBarDisplayMetadata(cell.cellUrl, tab?.title ?? null),
     [cell.cellUrl, tab?.title],
   )
+  const diffDock = useOptionalProjectGitDiffDock()
+  const diffProjectPath = diffDock?.projectPath ?? null
+  const diffProjectLabel = diffDock?.projectLabel ?? null
   const terminalProjectPath = chatAddressBarDisplay?.projectPath ?? null
   const terminalProjectLabel = chatAddressBarDisplay?.displaySubtitle ?? null
   const canToggleTerminal = Boolean(tab && chatAddressBarDisplay)
   const showTerminalChromeButton = chatAddressBarDisplay !== null
   const pageZoomTargetId = cell.webContents?.id ?? tab?.tabId ?? null
   const [pageZoomIndicator, setPageZoomIndicator] = React.useState<PageZoomIndicatorState | null>(null)
+  const handleToggleDiffPanel = React.useCallback(() => {
+    if (tab?.tabId === undefined || !diffDock?.canOpen) return
+    traceProjectGit('toggle-click', {
+      browserTabId: tab.tabId,
+      projectPath: diffProjectPath,
+      projectLabel: diffProjectLabel,
+      url: cell.cellUrl,
+    })
+    if (!diffProjectPath) return
+    void frame.openUrlInSplit(buildSolCoreProjectGitDiffPageUrl({
+      projectPath: diffProjectPath,
+      projectLabel: diffProjectLabel,
+    }))
+  }, [cell.cellUrl, diffDock?.canOpen, diffProjectLabel, diffProjectPath, frame, tab?.tabId])
   const handleToggleTerminal = React.useCallback((options: TerminalToggleOptions = {}) => {
     if (tab?.tabId === undefined) return
     const targetWebContents = cell.webContents ?? frame.getWebContentsById(tab.tabId)
@@ -329,6 +353,7 @@ function BrowserCellTopBarBody({
         onAddRightSplit={frame.addRightSplit}
         onSeparateSplitTab={frame.separateSplitTab}
         onToggleChatPanel={cell.chatButton.onToggle ? handleToggleChatPanel : undefined}
+        onToggleDiffPanel={diffDock?.canOpen && tab ? handleToggleDiffPanel : undefined}
         onToggleTerminal={canToggleTerminal ? handleToggleTerminal : undefined}
         reserveChatButtonSlot={cell.chatButton.reserveSlot}
         showTerminalToggleButton={showTerminalChromeButton}

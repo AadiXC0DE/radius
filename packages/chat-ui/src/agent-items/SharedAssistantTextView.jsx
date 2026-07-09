@@ -23,10 +23,13 @@ const StreamingAssistantMarkdown = React.memo(function StreamingAssistantMarkdow
  * streaming state — all of that lives in `useStreamingDrain`.
  */
 export function SharedAssistantTextView({ text, segmentId: segmentIdProp, runId, isFinal = false, memoryCitation, components, }) {
-    const { normalizeMarkdownHref } = useToolHostContext();
-    const markdownComponents = React.useMemo(() => components ?? (normalizeMarkdownHref
-        ? createAssistantMarkdownComponents({ normalizeHref: normalizeMarkdownHref })
-        : defaultAssistantMarkdownComponents), [components, normalizeMarkdownHref]);
+    const { fileLinkFromMarkdownHref, normalizeMarkdownHref } = useToolHostContext();
+    const markdownComponents = React.useMemo(() => components ?? (normalizeMarkdownHref || fileLinkFromMarkdownHref
+        ? createAssistantMarkdownComponents({
+            normalizeHref: normalizeMarkdownHref,
+            fileLinkFromHref: fileLinkFromMarkdownHref,
+        })
+        : defaultAssistantMarkdownComponents), [components, fileLinkFromMarkdownHref, normalizeMarkdownHref]);
     const { displayText, segmentKey } = useStreamingDrain({
         text: text ?? '',
         isFinal,

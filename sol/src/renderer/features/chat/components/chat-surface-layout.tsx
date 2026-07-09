@@ -46,8 +46,6 @@ interface ChatSurfaceLayoutProps {
   errorBanner?: React.ReactNode
   authFallbackBanner?: React.ReactNode
   permissionBanner?: React.ReactNode
-  inputAccessory?: React.ReactNode
-  inputAccessoryPlacement?: 'above-input' | 'bottom-right'
   inputShellRef?: React.Ref<HTMLDivElement>
   dragHandlers?: ChatSurfaceDragHandlers
   /** Hidden file input rendered inside the drop zone (picker target). */
@@ -76,7 +74,6 @@ export interface BrowserShellChatComposerFrameProps {
   errorBanner?: React.ReactNode
   authFallbackBanner?: React.ReactNode
   permissionBanner?: React.ReactNode
-  inputAccessory?: React.ReactNode
   inputShellRef?: React.Ref<HTMLDivElement>
   dragHandlers?: ChatSurfaceDragHandlers
   fileInput?: React.ReactNode
@@ -98,7 +95,6 @@ export function BrowserShellChatComposerFrame({
   errorBanner,
   authFallbackBanner,
   permissionBanner,
-  inputAccessory,
   inputShellRef,
   dragHandlers,
   fileInput,
@@ -122,11 +118,6 @@ export function BrowserShellChatComposerFrame({
       ) : null}
       {authFallbackBanner}
       {errorBanner}
-      {inputAccessory ? (
-        <div className="mb-2 flex justify-center px-1">
-          {inputAccessory}
-        </div>
-      ) : null}
       <div
         ref={setDropZoneRef}
         data-chat-input-drop-zone=""
@@ -147,8 +138,6 @@ export function ChatSurfaceLayout({
   errorBanner,
   authFallbackBanner,
   permissionBanner,
-  inputAccessory,
-  inputAccessoryPlacement = 'above-input',
   inputShellRef,
   dragHandlers,
   fileInput,
@@ -272,9 +261,6 @@ export function ChatSurfaceLayout({
         transition: bottomDockResizing ? 'none' : undefined,
       }
     : undefined
-  const accessoryContent = inputAccessoryPlacement === 'above-input' ? inputAccessory : null
-  const floatingAccessoryContent = inputAccessoryPlacement === 'bottom-right' ? inputAccessory : null
-  const inputFrameUnderlayTopPx = (compactInputGap ? 12 : 24) + (accessoryContent ? 36 : 0)
   const surface = (
     <div
       ref={surfaceRef}
@@ -297,13 +283,11 @@ export function ChatSurfaceLayout({
             <div
               aria-hidden="true"
               data-chat-input-frame-underlay=""
-              className="pointer-events-none absolute bottom-0 left-1/2 w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 bg-[#fffefe] dark:bg-[#000000]"
-              style={{ top: inputFrameUnderlayTopPx }}
+              className={`pointer-events-none absolute bottom-0 left-1/2 w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 bg-[#fffefe] dark:bg-[#000000] ${compactInputGap ? 'top-[12px]' : 'top-[24px]'}`}
             />
           ) : null}
           <BrowserShellChatComposerFrame
             permissionBanner={permissionBanner}
-            inputAccessory={accessoryContent}
             authFallbackBanner={authFallbackBanner}
             errorBanner={errorBanner}
             inputShellRef={inputShellRef}
@@ -318,23 +302,6 @@ export function ChatSurfaceLayout({
       </div>
 
       {isFullscreen ? bottomDock : null}
-
-      {floatingAccessoryContent ? (
-        <div
-          data-chat-input-accessory-placement="bottom-right"
-          className="pointer-events-none absolute left-0 z-30 px-4"
-          style={{
-            right: activeRightDockWidth,
-            bottom: activeBottomDockHeight + 16,
-          }}
-        >
-          <div className="mx-auto flex w-full max-w-3xl justify-end">
-            <div className="pointer-events-auto">
-              {floatingAccessoryContent}
-            </div>
-          </div>
-        </div>
-      ) : null}
 
       {isFullscreen ? (
         <div

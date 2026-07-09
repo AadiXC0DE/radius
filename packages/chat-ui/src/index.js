@@ -31,7 +31,7 @@ export { MarkdownMessage, normalizeCodeFences, } from './markdown/MarkdownMessag
 // Shells — full-screen / scrollable chat surfaces
 // ----------------------------------------------------------------------------
 export { ChatPageShell } from './shells/ChatPageShell';
-export { ChatScrollableTranscript, collectFileChanges, } from './shells/ChatScrollableTranscript';
+export { ChatScrollableTranscript, } from './shells/ChatScrollableTranscript';
 export { ChatTranscript, } from './shells/ChatTranscript';
 export { ChatEmptyState } from './shells/ChatEmptyState';
 // ----------------------------------------------------------------------------
