@@ -61,10 +61,13 @@ import {
   intelligenceOptionsForRuntimeModel,
   isRuntimeProvider,
   modelGroupsForRuntimeModel,
+  modelGroupsWithProviderConnectionStatus,
+  modelOptionsWithProviderConnectionStatus,
   modelsForRuntimeModel,
   providerForRuntimeModel,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
+  useRuntimeProviderCatalogsVersion,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 import {
   ACCEPTED_BROWSER_SHELL_ATTACHMENT_TYPES,
@@ -557,19 +560,26 @@ function ShellChatSurfaceControllerHost({
   }
   const runtime = chatContext.runtime
   const capabilities = chatContext.capabilities
+  // These memos read the module-level catalog registry, which settings
+  // preference pushes mutate after first render — the version dep is what
+  // recomputes them when host catalogs arrive without runtime.model changing.
+  const runtimeCatalogsVersion = useRuntimeProviderCatalogsVersion()
   const modelOptions = modelsForRuntimeModel(runtime.model)
   const modelGroups = React.useMemo(
     () => modelGroupsForRuntimeModel(runtime.model, runtime.provider),
-    [runtime.model, runtime.provider],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runtime.model, runtime.provider, runtimeCatalogsVersion],
   )
   const intelligenceOptions = React.useMemo(
     () => intelligenceOptionsForRuntimeModel(runtime.model),
-    [runtime.model],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runtime.model, runtimeCatalogsVersion],
   )
   const showIntelligence = shouldShowIntelligenceControlForRuntimeModel(runtime.model)
   const speedOptions = React.useMemo(
     () => speedOptionsForRuntimeModel(runtime.model),
-    [runtime.model],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runtime.model, runtimeCatalogsVersion],
   )
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
   const currentProfile = useCurrentProfile()
@@ -746,6 +756,14 @@ function ShellChatSurfaceControllerHost({
     () => buildProviderConnectionStatus(agentAuthStatuses),
     [agentAuthStatuses],
   )
+  const gatedModelGroups = React.useMemo(
+    () => modelGroupsWithProviderConnectionStatus(modelGroups, providerConnectionStatus),
+    [modelGroups, providerConnectionStatus],
+  )
+  const gatedModelOptions = React.useMemo(
+    () => modelOptionsWithProviderConnectionStatus(modelOptions, runtime.provider, providerConnectionStatus),
+    [modelOptions, providerConnectionStatus, runtime.provider],
+  )
 
   const userMessageEntryRecordsRef = React.useRef<readonly UserMessageEntryRecord[]>([])
   const userMessageEntries = React.useMemo(() => {
@@ -819,7 +837,7 @@ function ShellChatSurfaceControllerHost({
         entry={entry}
         args={args}
         runtime={runtime}
-        modelOptions={modelOptions}
+        modelOptions={gatedModelOptions}
         providerConnectionStatus={providerConnectionStatus}
         refreshConnectionStatus={refreshAgentAuthStatuses}
         workspacePath={chatContext.identity.cwdPath}
@@ -828,7 +846,7 @@ function ShellChatSurfaceControllerHost({
     ),
     [
       chatContext.identity.cwdPath,
-      modelOptions,
+      gatedModelOptions,
       providerConnectionStatus,
       refreshAgentAuthStatuses,
       runtime,
@@ -1267,8 +1285,8 @@ function ShellChatSurfaceControllerHost({
                 editorRef={editorRef}
                 fileInputRef={fileInputRef}
                 intelligenceOptions={intelligenceOptions}
-                modelGroups={modelGroups}
-                modelOptions={modelOptions}
+                modelGroups={gatedModelGroups}
+                modelOptions={gatedModelOptions}
                 onEditorReady={handleComposerEditorReady}
                 pendingSeed={pendingSeed}
                 pendingSeedMentionContexts={pendingSeedMentionContexts}

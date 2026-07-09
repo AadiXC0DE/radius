@@ -167,6 +167,8 @@ test('cursor agent harness is bundled beside codex and exposes runtime-managed r
 test('cursor extension owns settings status, API key submit, and clear semantics', async () => {
   const savedApiKeys: string[] = []
   const clearedSetupLanes: string[] = []
+  const fetchedCatalogKeys: string[] = []
+  let resolvedApiKey: string | null = 'resolved-cursor-key'
   const extension = createCursorRuntimeExtension({
     startTurn: async () => {},
     abortTurn: () => {},
@@ -185,14 +187,20 @@ test('cursor extension owns settings status, API key submit, and clear semantics
     clearApiKey: async () => {
       clearedSetupLanes.push('cursor-api-key')
     },
-    fetchModelCatalog: async () => ({
-      provider: CURSOR_AGENT_PROVIDER_ID,
-      harnessId: 'cursor',
-      label: 'Cursor',
-      shortLabel: 'Cursor',
-      defaultModel: cursorAgentRuntimeModelId('fast'),
-      models: [{ id: cursorAgentRuntimeModelId('fast'), label: 'Fast' }],
-    }),
+    resolveApiKey: async () => resolvedApiKey
+      ? { apiKey: resolvedApiKey, credentialSource: 'auth-file' }
+      : null,
+    fetchModelCatalog: async (apiKey) => {
+      fetchedCatalogKeys.push(apiKey)
+      return {
+        provider: CURSOR_AGENT_PROVIDER_ID,
+        harnessId: 'cursor',
+        label: 'Cursor',
+        shortLabel: 'Cursor',
+        defaultModel: cursorAgentRuntimeModelId('fast'),
+        models: [{ id: cursorAgentRuntimeModelId('fast'), label: 'Fast' }],
+      }
+    },
   })
   const settings = extension.settings
   assert.ok(settings)
@@ -227,6 +235,19 @@ test('cursor extension owns settings status, API key submit, and clear semantics
     apiKey: 'wrapper-key',
   })
   assert.deepEqual(savedApiKeys, ['cursor-key', 'wrapper-key'])
+
+  // models.fetch resolves the harness credential itself so the host can
+  // fetch-on-connect for keys that never pass through settings submit
+  // (env vars, keys saved before catalog fetching existed).
+  const fetched = await extension.models?.fetch?.()
+  assert.equal(fetched?.defaultModel, cursorAgentRuntimeModelId('fast'))
+  assert.deepEqual(fetchedCatalogKeys.at(-1), 'resolved-cursor-key')
+
+  resolvedApiKey = null
+  await assert.rejects(
+    async () => extension.models!.fetch!(),
+    /Cursor API key is not configured/,
+  )
 })
 
 test('cursor user config resolves environment keys before harness auth file keys', async () => {
@@ -317,6 +338,58 @@ test('cursor model catalog uses fallback models and accepts cached settings cata
     log: () => {},
   }, parseAgentHarnessManifest(cursorAgentHarnessManifestYaml, 'cursor-test-manifest'))
   assert.deepEqual(await activated.models?.list({ preferences: { agentHarnessModelCatalogs: { cursor: cached } } }), expectedCached)
+})
+
+test('cursor cached catalog is curated: ranks pinned picks and groups models by family', () => {
+  const option = (bare: string, label: string) => ({
+    id: cursorAgentRuntimeModelId(bare),
+    label,
+    credentialSource: CURSOR_AGENT_API_KEY_CREDENTIAL_SOURCE,
+  })
+  // Upstream account order interleaves families (mirrors Cursor.models.list).
+  const catalog = createCursorAgentModelCatalog({
+    agentHarnessModelCatalogs: {
+      cursor: {
+        provider: CURSOR_AGENT_PROVIDER_ID,
+        defaultModel: CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID,
+        models: [
+          option('default', 'Auto'),
+          option('grok-4.5', 'Cursor Grok 4.5'),
+          option('composer-2.5', 'Composer 2.5'),
+          option('claude-opus-4-8', 'Opus 4.8'),
+          option('gpt-5.5', 'GPT-5.5'),
+          option('claude-fable-5', 'Fable 5'),
+          option('gpt-5.3-codex', 'Codex 5.3'),
+          option('gemini-3.1-pro', 'Gemini 3.1 Pro'),
+          option('claude-sonnet-5', 'Sonnet 5'),
+          option('kimi-k2.7-code', 'Kimi K2.7 Code'),
+        ],
+      },
+    },
+  })
+  // Family blocks: Cursor house → Anthropic → OpenAI → Google → rest,
+  // preserving upstream order within each family.
+  assert.deepEqual(catalog.models.map((model) => model.id), [
+    cursorAgentRuntimeModelId('default'),
+    cursorAgentRuntimeModelId('grok-4.5'),
+    cursorAgentRuntimeModelId('composer-2.5'),
+    cursorAgentRuntimeModelId('claude-opus-4-8'),
+    cursorAgentRuntimeModelId('claude-fable-5'),
+    cursorAgentRuntimeModelId('claude-sonnet-5'),
+    cursorAgentRuntimeModelId('gpt-5.5'),
+    cursorAgentRuntimeModelId('gpt-5.3-codex'),
+    cursorAgentRuntimeModelId('gemini-3.1-pro'),
+    cursorAgentRuntimeModelId('kimi-k2.7-code'),
+  ])
+  // Composer is the pinned Default row; the frontier picks are Featured so
+  // they render top-level instead of under More Models.
+  const ranks = new Map(catalog.models.map((model) => [model.id, model.rank]))
+  assert.equal(ranks.get(CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID), 'Default')
+  assert.equal(ranks.get(cursorAgentRuntimeModelId('claude-fable-5')), 'Featured')
+  assert.equal(ranks.get(cursorAgentRuntimeModelId('claude-opus-4-8')), 'Featured')
+  assert.equal(ranks.get(cursorAgentRuntimeModelId('gpt-5.5')), 'Featured')
+  assert.equal(ranks.get(cursorAgentRuntimeModelId('default')), undefined)
+  assert.equal(ranks.get(cursorAgentRuntimeModelId('claude-sonnet-5')), undefined)
 })
 
 test('cursor extension catalog owns composer control visibility and credentials', () => {

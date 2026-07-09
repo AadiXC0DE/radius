@@ -19,6 +19,7 @@ import {
 import {
   CURSOR_AGENT_COMPOSER_CONTROLS,
   CURSOR_AGENT_FALLBACK_MODELS,
+  curateCursorAgentModelOptions,
 } from '@shared/cursor/cursor-agent-model-catalog'
 
 export interface CursorUserConfigStatus {
@@ -172,9 +173,9 @@ export async function fetchCursorAgentModelCatalog(
 ): Promise<AgentHarnessRuntimeProviderModelCatalog> {
   const { Cursor } = await import('@cursor/sdk')
   const models = await Cursor.models.list({ apiKey })
-  const options = models
+  const options = curateCursorAgentModelOptions(models
     .filter((model) => typeof model.id === 'string' && model.id.trim().length > 0)
-    .map(modelOptionFromCursorModel)
+    .map(modelOptionFromCursorModel))
   const fallbackOptions = options.length > 0 ? options : CURSOR_AGENT_FALLBACK_MODELS
   const defaultModel = fallbackOptions.some((model) => model.id === CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID)
     ? CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID

@@ -21,6 +21,7 @@ import type {
   AgentHarnessModelCatalogsByProvider,
   AgentHarnessRuntimeCatalogsByProvider,
 } from '@shared/agent-runtime/harness-model-catalog'
+import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
 import {
   NEWTAB_AUTH_COMPLETED_CHANNEL,
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
@@ -60,6 +61,12 @@ export interface NewtabGlobalSnapshot {
   piRuntimeModelOverrides?: Record<string, unknown>
   agentHarnessRuntimeCatalogs?: AgentHarnessRuntimeCatalogsByProvider
   agentHarnessModelCatalogs?: AgentHarnessModelCatalogsByProvider
+  /**
+   * Host-fetched agent auth statuses so the page can grey out providers the
+   * user has not connected. Absent until the host's first fetch resolves;
+   * the page treats absence as optimistically connected.
+   */
+  agentAuthStatuses?: BrowserShellAgentAuthStatuses
 }
 
 export interface NewtabTabSnapshot {

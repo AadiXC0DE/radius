@@ -1299,6 +1299,8 @@ export function ModelSelector({
                       {modelGroups.map((group, groupIndex) => {
                         const groupRows = groupedModelMenuRows.filter((row) => row.group.id === group.id)
                         if (groupRows.length === 0) return null
+                        const groupFullyDisabled = group.options.length > 0 &&
+                          group.options.every((option) => option.disabled)
 
                         return (
                           <div key={group.id}>
@@ -1307,7 +1309,7 @@ export function ModelSelector({
                             ) : null}
                             <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-1.5 text-[12px] leading-4 text-neutral-400 dark:text-neutral-500">
                               {group.icon ? (
-                                <span className="flex size-3.5 items-center justify-center text-neutral-400 dark:text-neutral-500">
+                                <span className={`flex size-3.5 items-center justify-center text-neutral-400 dark:text-neutral-500 ${groupFullyDisabled ? 'opacity-40' : ''}`}>
                                   {group.icon}
                                 </span>
                               ) : null}
@@ -1358,14 +1360,22 @@ export function ModelSelector({
                                       itemRefs.current[row.index] = element
                                     }}
                                     type="button"
-                                    disabled={row.option.disabled}
-                                    onClick={() => selectModelOption(row.option, {
-                                      provider: row.option.provider ?? group.id,
-                                      credentialSource: row.option.credentialSource,
-                                      groupId: group.id,
-                                    })}
+                                    // aria-disabled instead of the native attribute: a disabled
+                                    // button swallows mouse events, so hovering it would never
+                                    // fire the onMouseEnter that collapses the More Models flyout.
+                                    aria-disabled={row.option.disabled || undefined}
+                                    onClick={() => {
+                                      if (row.option.disabled) return
+                                      selectModelOption(row.option, {
+                                        provider: row.option.provider ?? group.id,
+                                        credentialSource: row.option.credentialSource,
+                                        groupId: group.id,
+                                      })
+                                    }}
                                     onMouseEnter={() => {
-                                      setHighlightedIndex(row.index)
+                                      // Disabled rows never take the highlight, but must clear a
+                                      // stale one so the previously hovered row doesn't stay dark.
+                                      setHighlightedIndex(row.option.disabled ? -1 : row.index)
                                       closeGroupedMoreRow()
                                     }}
                                     className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-[13px] leading-[18px] ${
@@ -1380,7 +1390,7 @@ export function ModelSelector({
                                   >
                                     <span className="flex min-w-0 flex-1 items-center gap-2">
                                       {row.option.icon ? (
-                                        <span className="flex size-3.5 shrink-0 items-center justify-center text-neutral-500 dark:text-neutral-400">
+                                        <span className={`flex size-3.5 shrink-0 items-center justify-center text-neutral-500 dark:text-neutral-400 ${row.option.disabled ? 'opacity-40' : ''}`}>
                                           {row.option.icon}
                                         </span>
                                       ) : null}
@@ -1489,7 +1499,7 @@ export function ModelSelector({
                               >
                                 <span className="flex min-w-0 flex-1 items-center gap-2">
                                   {entry.option.icon ? (
-                                    <span className="flex size-3.5 shrink-0 items-center justify-center text-neutral-500 dark:text-neutral-400">
+                                    <span className={`flex size-3.5 shrink-0 items-center justify-center text-neutral-500 dark:text-neutral-400 ${entry.option.disabled ? 'opacity-40' : ''}`}>
                                       {entry.option.icon}
                                     </span>
                                   ) : null}

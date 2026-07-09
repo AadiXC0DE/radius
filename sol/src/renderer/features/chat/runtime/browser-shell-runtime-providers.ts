@@ -1,5 +1,10 @@
-import { createElement, type ReactNode } from 'react'
-import type { ChatInputModelGroup, ChatInputModelOption, ChatInputProviderOption } from '@inspector/chat-ui'
+import { createElement, useSyncExternalStore, type ReactNode } from 'react'
+import type {
+  ChatInputModelGroup,
+  ChatInputModelOption,
+  ChatInputProviderOption,
+  ChatInputProviderStatusMap,
+} from '@inspector/chat-ui'
 import { Infinity as InfinityIcon, ListTodo } from 'lucide-react'
 import { Claude, Cursor, OpenAI, ZLM } from '@renderer/shared/inspector-stubs/ui'
 import type {
@@ -23,9 +28,11 @@ import {
 } from '@shared/cursor/cursor-agent-runtime'
 
 import {
+  getRuntimeProviderCatalogsVersion,
   isRuntimeModelForProvider,
   runtimeCatalogForProvider,
   runtimeModelGroupsForModel,
+  subscribeToRuntimeProviderCatalogs,
 } from './browser-shell-runtime-provider-data'
 
 export {
@@ -132,6 +139,70 @@ export function modelGroupsForRuntimeModel(
       })),
     }
   })
+}
+
+/**
+ * Grey out model options whose provider is explicitly disconnected. Only an
+ * explicit `false` disables — a missing status stays optimistic so the menu
+ * doesn't flash disabled before the first auth payload arrives. Options keep
+ * rendering (show-but-disabled, matching the provider dropdown) so unauthed
+ * harnesses stay discoverable; the group itself is never marked disabled
+ * because ModelSelector hides disabled groups instead of greying them.
+ */
+export function modelGroupsWithProviderConnectionStatus(
+  groups: ChatInputModelGroup[],
+  connectionStatus: ChatInputProviderStatusMap | null | undefined,
+): ChatInputModelGroup[] {
+  if (!connectionStatus) return groups
+  return groups.map((group) => {
+    if (!group.options.some((option) => option.provider && connectionStatus[option.provider] === false)) {
+      return group
+    }
+    return {
+      ...group,
+      options: group.options.map((option) =>
+        option.provider && connectionStatus[option.provider] === false
+          ? { ...option, disabled: true }
+          : option,
+      ),
+    }
+  })
+}
+
+/**
+ * Flat-list variant of {@link modelGroupsWithProviderConnectionStatus} for
+ * single-provider option lists (composer flat picker, user-message edit
+ * picker), whose options may not carry their own `provider` field.
+ */
+export function modelOptionsWithProviderConnectionStatus(
+  options: ChatInputModelOption[],
+  provider: BrowserShellRuntimeProvider | null | undefined,
+  connectionStatus: ChatInputProviderStatusMap | null | undefined,
+): ChatInputModelOption[] {
+  if (!connectionStatus) return options
+  if (!options.some((option) => connectionStatus[option.provider ?? provider ?? ''] === false)) {
+    return options
+  }
+  return options.map((option) =>
+    connectionStatus[option.provider ?? provider ?? ''] === false
+      ? { ...option, disabled: true }
+      : option,
+  )
+}
+
+/**
+ * Re-render subscription for the module-level runtime catalog registry.
+ * Include the returned version in the deps of any memo that calls the
+ * catalog-reading helpers (modelGroupsForRuntimeModel, modelsForRuntimeModel,
+ * intelligence/speed options…) — the registry mutates when host catalogs
+ * arrive asynchronously, which model/provider deps alone never observe.
+ */
+export function useRuntimeProviderCatalogsVersion(): number {
+  return useSyncExternalStore(
+    subscribeToRuntimeProviderCatalogs,
+    getRuntimeProviderCatalogsVersion,
+    getRuntimeProviderCatalogsVersion,
+  )
 }
 
 export function isPlanModeProvider(provider: BrowserShellRuntimeProvider): boolean {
