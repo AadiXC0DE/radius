@@ -80,8 +80,12 @@ function runDiscoveryWorker(): Promise<DiscoverBrowserImportsResult> {
       })
     })
     worker.once('exit', (code) => {
-      settle(() => {
-        reject(new Error(`Browser import discovery worker exited with code ${code} before returning a result.`))
+      // A result posted just before the worker died may already be queued
+      // behind this event; let it dispatch first before failing the scan.
+      setImmediate(() => {
+        settle(() => {
+          reject(new Error(`Browser import discovery worker exited with code ${code} before returning a result.`))
+        })
       })
     })
   })

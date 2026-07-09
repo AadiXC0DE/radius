@@ -17,9 +17,24 @@ type UtilityProcessGlobal = NodeJS.Process & {
   parentPort?: { postMessage(message: unknown): void }
 }
 
-function post(message: BrowserImportDiscoveryWorkerMessage): void {
-  ;(process as UtilityProcessGlobal).parentPort?.postMessage(message)
+const maybeParentPort = (process as UtilityProcessGlobal).parentPort
+if (!maybeParentPort) {
+  // Fail fast — before the scan — so the parent's exit handler rejects
+  // immediately instead of silently dropping the result and waiting out the
+  // parent-side timeout.
+  console.error('[browser-import] discovery worker has no parentPort; it must be forked via utilityProcess')
+  process.exit(1)
 }
+const parentPort = maybeParentPort
+
+function post(message: BrowserImportDiscoveryWorkerMessage): void {
+  parentPort.postMessage(message)
+}
+
+// Keep the event loop alive after posting: exiting on our own would race the
+// result delivery against the exit notification. The parent kills this
+// process once it receives the message (or on its timeout).
+setInterval(() => {}, 60_000)
 
 try {
   post({ ok: true, result: discoverBrowserImports() })
