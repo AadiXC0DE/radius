@@ -555,6 +555,37 @@ test('a terminal task_updated does not release the hold; only task_notification 
   await manager.closeAll()
 })
 
+test('a leaked hold releases after the grace window when no follow-up ever arrives', async () => {
+  const agentTurns: SinkRecorder[] = []
+  const { manager, clients } = managerWithFakes({
+    holdReleaseGraceMs: 50,
+    startAgentTurn: () => {
+      const recorder = recordingSink()
+      agentTurns.push(recorder)
+      return { requestId: 'agent-req-leak', runId: 'agent-run-leak', sink: recorder.sink }
+    },
+  })
+
+  const human = recordingSink()
+  const turn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-leak' }), human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  pushBackgroundLaunch(clients[0], 'convleak')
+  await waitUntil(() => human.events.some((event) =>
+    event.kind === 'tool.started' && String(event.payload.label).includes('Running in background')))
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.equal(human.ends.length, 0, 'turn holds while the task runs')
+
+  // Resumable async subagents can settle with a notification and then go
+  // idle without the SDK's usual follow-up + result. The grace backstop must
+  // finish the held turn instead of leaving the composer stuck on stop.
+  clients[0].push({ type: 'system', subtype: 'task_notification', task_id: 'task-convleak', tool_use_id: 'bash-convleak', status: 'completed', summary: 'done' })
+  await turn
+  assert.deepEqual(human.ends, [{ ok: true, reason: undefined }])
+  assert.equal(agentTurns.length, 0, 'no orphaned agent-initiated turn')
+  await manager.closeAll()
+})
+
 test('subagent permission prompts surface with attribution and fail closed on timeout', async () => {
   const clients: FakeSdkClient[] = []
   const capturedOptions: Array<Record<string, unknown>> = []
