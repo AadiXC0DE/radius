@@ -137,7 +137,7 @@
     "@electron-toolkit/tsconfig": "^2.0.0",
     "@electron-toolkit/utils": "^4.0.0",
     "@eslint/js": "^9.39.4",
-    "@openai/codex": "0.142.0",
+    "@openai/codex": "0.144.0",
     "@sandbox-technologies/electron": "43.0.3",
     "@sentry/cli": "2.58.5",
     "@sentry/vite-plugin": "^5.1.1",
