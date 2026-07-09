@@ -939,6 +939,22 @@ test('compact_boundary completes the compaction row with Pi-shaped token stats',
   })
 })
 
+test('a compaction interrupted by a turn change never completes the stale row', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const started = normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
+
+  // Turn ends without a boundary (e.g. user Stop); the next turn attaches.
+  normalizer.setRunId('run-2')
+  const events = normalizer.normalize(systemMessage({
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger: 'auto', pre_tokens: 5000 },
+  }))
+  assert.equal(events.length, 2)
+  assert.equal(events[0].kind, 'tool.started')
+  assert.equal(events[1].kind, 'tool.completed')
+  assert.notEqual(events[1].payload.toolId, started[0].payload.toolId)
+})
+
 test('a bare compact_boundary synthesizes its own start row', () => {
   const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
   const events = normalizer.normalize(systemMessage({

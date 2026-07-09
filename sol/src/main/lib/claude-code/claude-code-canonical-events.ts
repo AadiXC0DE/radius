@@ -683,6 +683,10 @@ export class ClaudeCodeCanonicalEventNormalizer {
     // An unclaimed compact-error echo must not swallow a future assistant
     // message that merely repeats the same wording.
     this.pendingCompactErrorEcho = undefined
+    // A compaction never spans turns: an id left open by an interrupted
+    // compaction must not let a later turn's boundary complete the old row
+    // (normalizeCompactBoundary synthesizes its own start when none is open).
+    this.activeCompactionToolId = undefined
   }
 
   normalize(message: SDKMessage): RuntimeAgentCanonicalEventInput[] {
