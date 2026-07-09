@@ -18,6 +18,7 @@ import { ToolHostProvider, type OpenInEditor, type RenderOpenInEditor, type Tool
 import { shimmerTextStyles } from '@inspector/chat-ui/styles'
 import {
   buildSolCoreFileViewerPageUrl,
+  parseFileViewerPageUrl,
   parseLocalFileReferenceUrl,
 } from '@shared/internal-pages/urls'
 import { useInspectorScreenshotData } from '../host/use-inspector-screenshot-data'
@@ -107,6 +108,21 @@ export function BrowserShellToolHostProvider({
     })
   }, [workspacePath])
 
+  const fileLinkFromMarkdownHref = React.useCallback<NonNullable<ToolHostContextValue['fileLinkFromMarkdownHref']>>((
+    href,
+    normalizedHref,
+  ) => {
+    const fileReference =
+      parseLocalFileReferenceUrl(href) ??
+      parseFileViewerPageUrl(href) ??
+      parseFileViewerPageUrl(normalizedHref)
+    if (!fileReference) return null
+    return {
+      filePath: fileReference.filePath,
+      line: fileReference.line,
+    }
+  }, [])
+
   const value = React.useMemo<ToolHostContextValue>(
     () => ({
       isGlobalStreaming: isStreaming,
@@ -117,6 +133,7 @@ export function BrowserShellToolHostProvider({
       openInEditor,
       renderOpenInEditor,
       normalizeMarkdownHref,
+      fileLinkFromMarkdownHref,
       onPermissionReply,
       onPlanReply,
       onPlanDismiss,
@@ -124,6 +141,7 @@ export function BrowserShellToolHostProvider({
     }),
     [
       isStreaming,
+      fileLinkFromMarkdownHref,
       onPermissionReply,
       normalizeMarkdownHref,
       onPlanDismiss,

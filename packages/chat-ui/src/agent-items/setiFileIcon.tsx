@@ -3,12 +3,13 @@ import type { ComponentType } from 'react'
 
 export type LanguageIconProps = {
   className?: string
+  color?: string
   size?: string | number
   fontSize?: string | number
 }
 
 export const createSetiIcon = (char: string, baseScale: number = 1.5): ComponentType<LanguageIconProps> =>
-  ({ className, size, fontSize: fontSizeOverride }) => {
+  ({ className, color, size, fontSize: fontSizeOverride }) => {
     let fontSize: string | number = fontSizeOverride ?? `${baseScale}em`
 
     if (fontSizeOverride !== undefined) {
@@ -28,6 +29,7 @@ export const createSetiIcon = (char: string, baseScale: number = 1.5): Component
       justifyContent: 'center',
       fontFamily: 'seti',
       fontSize,
+      color,
       lineHeight: 1,
       fontStyle: 'normal',
     }
@@ -112,8 +114,8 @@ const setiExtensionMap: Record<string, SetiEntry> = {
   sql: { glyph: '\uE022', color: SETI_PINK },
   graphql: { glyph: '\uE03E', color: SETI_PINK },
   gql: { glyph: '\uE03E', color: SETI_PINK },
-  md: { glyph: '\uE060', color: SETI_BLUE },
-  mdx: { glyph: '\uE060', color: SETI_BLUE },
+  md: { glyph: '\uE04D', color: SETI_BLUE },
+  mdx: { glyph: '\uE04D', color: SETI_BLUE },
   txt: { glyph: '\uE04D', color: SETI_WHITE },
   csv: { glyph: '\uE01E', color: SETI_GREEN },
 

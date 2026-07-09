@@ -56,12 +56,15 @@ function SharedAgentItemRendererImpl({
   solRendererRegistry,
   nestedInSharedHeading = false,
 }: SharedAgentItemRendererProps) {
-  const { normalizeMarkdownHref } = useToolHostContext()
+  const { fileLinkFromMarkdownHref, normalizeMarkdownHref } = useToolHostContext()
   const assistantMarkdownComponents = React.useMemo(
-    () => normalizeMarkdownHref
-      ? createAssistantMarkdownComponents({ normalizeHref: normalizeMarkdownHref })
+    () => normalizeMarkdownHref || fileLinkFromMarkdownHref
+      ? createAssistantMarkdownComponents({
+          normalizeHref: normalizeMarkdownHref,
+          fileLinkFromHref: fileLinkFromMarkdownHref,
+        })
       : defaultAssistantMarkdownComponents,
-    [normalizeMarkdownHref],
+    [fileLinkFromMarkdownHref, normalizeMarkdownHref],
   )
   const renderDefault = (): React.ReactNode => {
     switch (item.kind) {

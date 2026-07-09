@@ -71,14 +71,17 @@ export function SharedAssistantTextView({
   memoryCitation,
   components,
 }: SharedAssistantTextViewProps) {
-  const { normalizeMarkdownHref } = useToolHostContext()
+  const { fileLinkFromMarkdownHref, normalizeMarkdownHref } = useToolHostContext()
   const markdownComponents = React.useMemo(
     () => components ?? (
-      normalizeMarkdownHref
-        ? createAssistantMarkdownComponents({ normalizeHref: normalizeMarkdownHref })
+      normalizeMarkdownHref || fileLinkFromMarkdownHref
+        ? createAssistantMarkdownComponents({
+            normalizeHref: normalizeMarkdownHref,
+            fileLinkFromHref: fileLinkFromMarkdownHref,
+          })
         : defaultAssistantMarkdownComponents
     ),
-    [components, normalizeMarkdownHref],
+    [components, fileLinkFromMarkdownHref, normalizeMarkdownHref],
   )
   const { displayText, segmentKey } = useStreamingDrain({
     text: text ?? '',

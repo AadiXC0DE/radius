@@ -1312,3 +1312,51 @@ test('enumerateBranchDiff ships patch hunk stats that match what Pierre will ren
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('enumerateBranchDiff resolves refs and changes inside a linked git worktree', async () => {
+  const dir = makeTempRepo('linked-worktree-main')
+  const worktreeDir = makeTempRepo('linked-worktree-attached')
+  const { execFileSync } = await import('node:child_process')
+  const runGit = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: 'pipe' })
+
+  try {
+    await initRepo(dir)
+    await writeAndCommit(dir, { 'app.ts': 'base\n', 'README.md': 'readme\n' }, 'init')
+
+    // `git worktree add` needs system git; isomorphic-git has no worktree
+    // support, which is exactly what this regression test guards.
+    rmSync(worktreeDir, { recursive: true, force: true })
+    runGit(dir, 'worktree', 'add', '-b', 'feature', worktreeDir)
+
+    // Committed change on the feature branch plus an unstaged edit, both made
+    // through the linked worktree.
+    writeFileSync(join(worktreeDir, 'app.ts'), 'base\nfeature\n')
+    runGit(worktreeDir, 'add', 'app.ts')
+    runGit(worktreeDir, '-c', 'user.name=Sol Test', '-c', 'user.email=sol-test@example.com', 'commit', '-m', 'feature change', '--no-gpg-sign')
+    writeFileSync(join(worktreeDir, 'README.md'), 'readme\ndirty\n')
+
+    const branchResponse = await enumerateBranchDiff(worktreeDir, null, 'branch')
+    assert.equal(branchResponse.success, true)
+    if (!branchResponse.success) return
+    assert.equal(branchResponse.currentBranch, 'feature')
+    assert.equal(branchResponse.baseBranch, 'main')
+    assert.ok(branchResponse.baseCommitOid, 'expected a resolved base commit oid')
+    const branchPaths = branchResponse.files.map((file) => file.path).sort()
+    assert.deepEqual(branchPaths, ['README.md', 'app.ts'])
+
+    const unstagedResponse = await enumerateBranchDiff(worktreeDir, null, 'unstaged')
+    assert.equal(unstagedResponse.success, true)
+    if (!unstagedResponse.success) return
+    const unstagedPaths = unstagedResponse.files.map((file) => file.path)
+    assert.deepEqual(unstagedPaths, ['README.md'])
+  } finally {
+    try {
+      execFileSync('git', ['-C', dir, 'worktree', 'remove', '--force', worktreeDir], { stdio: 'pipe' })
+    } catch {
+      // Directory cleanup below is the fallback.
+    }
+    rmSync(worktreeDir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

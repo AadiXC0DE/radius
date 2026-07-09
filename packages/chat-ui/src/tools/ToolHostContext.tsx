@@ -16,6 +16,7 @@ import * as React from 'react'
 import type { Components } from 'react-markdown'
 
 import type { AgentPermissionDecisionId } from '@inspector/chat-core'
+import type { AssistantMarkdownFileLink } from '../markdown/assistantMarkdownComponents'
 
 import type { McpApprovalMode } from './Mcp'
 
@@ -116,6 +117,8 @@ export interface ToolHostContextValue {
   onPreviewImage?: (image: ToolHostImage) => void
   /** Host-specific markdown href normalization, e.g. local file links. */
   normalizeMarkdownHref?: (href: string) => string
+  /** Host-specific markdown file-link detection after href normalization. */
+  fileLinkFromMarkdownHref?: (href: string, normalizedHref: string) => AssistantMarkdownFileLink | null
   /** Sol-specific view overrides (desktop only). */
   inspector?: InspectorToolRenderers
   /** Markdown renderers for compact tool surfaces (TaskView). */
