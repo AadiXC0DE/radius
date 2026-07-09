@@ -167,6 +167,8 @@ test('cursor agent harness is bundled beside codex and exposes runtime-managed r
 test('cursor extension owns settings status, API key submit, and clear semantics', async () => {
   const savedApiKeys: string[] = []
   const clearedSetupLanes: string[] = []
+  const fetchedCatalogKeys: string[] = []
+  let resolvedApiKey: string | null = 'resolved-cursor-key'
   const extension = createCursorRuntimeExtension({
     startTurn: async () => {},
     abortTurn: () => {},
@@ -185,14 +187,20 @@ test('cursor extension owns settings status, API key submit, and clear semantics
     clearApiKey: async () => {
       clearedSetupLanes.push('cursor-api-key')
     },
-    fetchModelCatalog: async () => ({
-      provider: CURSOR_AGENT_PROVIDER_ID,
-      harnessId: 'cursor',
-      label: 'Cursor',
-      shortLabel: 'Cursor',
-      defaultModel: cursorAgentRuntimeModelId('fast'),
-      models: [{ id: cursorAgentRuntimeModelId('fast'), label: 'Fast' }],
-    }),
+    resolveApiKey: async () => resolvedApiKey
+      ? { apiKey: resolvedApiKey, credentialSource: 'auth-file' }
+      : null,
+    fetchModelCatalog: async (apiKey) => {
+      fetchedCatalogKeys.push(apiKey)
+      return {
+        provider: CURSOR_AGENT_PROVIDER_ID,
+        harnessId: 'cursor',
+        label: 'Cursor',
+        shortLabel: 'Cursor',
+        defaultModel: cursorAgentRuntimeModelId('fast'),
+        models: [{ id: cursorAgentRuntimeModelId('fast'), label: 'Fast' }],
+      }
+    },
   })
   const settings = extension.settings
   assert.ok(settings)
@@ -227,6 +235,19 @@ test('cursor extension owns settings status, API key submit, and clear semantics
     apiKey: 'wrapper-key',
   })
   assert.deepEqual(savedApiKeys, ['cursor-key', 'wrapper-key'])
+
+  // models.fetch resolves the harness credential itself so the host can
+  // fetch-on-connect for keys that never pass through settings submit
+  // (env vars, keys saved before catalog fetching existed).
+  const fetched = await extension.models?.fetch?.()
+  assert.equal(fetched?.defaultModel, cursorAgentRuntimeModelId('fast'))
+  assert.deepEqual(fetchedCatalogKeys.at(-1), 'resolved-cursor-key')
+
+  resolvedApiKey = null
+  await assert.rejects(
+    async () => extension.models!.fetch!(),
+    /Cursor API key is not configured/,
+  )
 })
 
 test('cursor user config resolves environment keys before harness auth file keys', async () => {

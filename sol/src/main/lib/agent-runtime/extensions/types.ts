@@ -157,6 +157,12 @@ export interface RuntimeManagedAgentExtension {
   resume?: RuntimeAgentResumeCapability
   models?: {
     list(input?: AgentHarnessModelCatalogListInput): AgentHarnessRuntimeProviderModelCatalog
+    /**
+     * Fetch the live per-account catalog using the harness's own resolved
+     * credentials. Rejects when no credential is configured or the upstream
+     * request fails; the host decides when to call and caches the result.
+     */
+    fetch?(): Promise<AgentHarnessRuntimeProviderModelCatalog>
   }
   settings?: RuntimeAgentSettingsController
   auth?: RuntimeAgentAuthController

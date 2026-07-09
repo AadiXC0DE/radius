@@ -11,6 +11,7 @@ import { createMacNativeSettingsBridge } from './native-settings-bridge'
 import { MacNativeSettingsPresenter } from './settings-presenter'
 import { getNativeSettingsPreferences, updateNativeSettingsPreferences } from './settings-preferences-store'
 import { getSettingsPreferencesPayload } from './settings-preferences-payload'
+import { cacheHarnessModelCatalog, clearCachedHarnessModelCatalog } from './harness-model-catalog-cache'
 import { writeSolAgentPermissions, writeSolDeclaredChatDefaults } from './sol-settings-toml'
 import { isAgentPermissionSetting } from '@shared/chat/agent-permission-settings'
 import { isPiCodexIntelligenceLevel } from '@shared/pi/codex-runtime-settings'
@@ -46,7 +47,6 @@ import {
   checkForBrowserShellUpdatesManually,
   setBrowserShellUpdateChannel,
 } from '@main/lib/updates/update-controller'
-import type { AgentHarnessRuntimeProviderModelCatalog } from '@shared/agent-runtime/harness-model-catalog'
 import {
   resetAllKeybindings,
   resetKeybinding,
@@ -397,26 +397,6 @@ function redactNativeSettingsActionForLog(action: NativeSettingsAction): NativeS
     ...(action.apiKey ? { apiKey: '[redacted]' } : {}),
     ...(action.values ? { values: Object.fromEntries(Object.keys(action.values).map((key) => [key, '[redacted]'])) } : {}),
   }
-}
-
-function cacheHarnessModelCatalog(
-  catalog: AgentHarnessRuntimeProviderModelCatalog | undefined,
-): void {
-  if (!catalog) return
-  updateNativeSettingsPreferences({
-    agentHarnessModelCatalogs: {
-      ...getNativeSettingsPreferences().agentHarnessModelCatalogs,
-      [catalog.provider]: catalog,
-    },
-  })
-  broadcastSettingsPreferences()
-}
-
-function clearCachedHarnessModelCatalog(provider: string): void {
-  const catalogs = { ...getNativeSettingsPreferences().agentHarnessModelCatalogs }
-  delete catalogs[provider]
-  updateNativeSettingsPreferences({ agentHarnessModelCatalogs: catalogs })
-  broadcastSettingsPreferences()
 }
 
 function setAgentHarnessActiveSetupLane(harnessId: string, setupLaneId: string): void {

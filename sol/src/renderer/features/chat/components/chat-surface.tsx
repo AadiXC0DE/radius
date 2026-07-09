@@ -61,6 +61,8 @@ import {
   intelligenceOptionsForRuntimeModel,
   isRuntimeProvider,
   modelGroupsForRuntimeModel,
+  modelGroupsWithProviderConnectionStatus,
+  modelOptionsWithProviderConnectionStatus,
   modelsForRuntimeModel,
   providerForRuntimeModel,
   shouldShowIntelligenceControlForRuntimeModel,
@@ -746,6 +748,14 @@ function ShellChatSurfaceControllerHost({
     () => buildProviderConnectionStatus(agentAuthStatuses),
     [agentAuthStatuses],
   )
+  const gatedModelGroups = React.useMemo(
+    () => modelGroupsWithProviderConnectionStatus(modelGroups, providerConnectionStatus),
+    [modelGroups, providerConnectionStatus],
+  )
+  const gatedModelOptions = React.useMemo(
+    () => modelOptionsWithProviderConnectionStatus(modelOptions, runtime.provider, providerConnectionStatus),
+    [modelOptions, providerConnectionStatus, runtime.provider],
+  )
 
   const userMessageEntryRecordsRef = React.useRef<readonly UserMessageEntryRecord[]>([])
   const userMessageEntries = React.useMemo(() => {
@@ -819,7 +829,7 @@ function ShellChatSurfaceControllerHost({
         entry={entry}
         args={args}
         runtime={runtime}
-        modelOptions={modelOptions}
+        modelOptions={gatedModelOptions}
         providerConnectionStatus={providerConnectionStatus}
         refreshConnectionStatus={refreshAgentAuthStatuses}
         workspacePath={chatContext.identity.cwdPath}
@@ -828,7 +838,7 @@ function ShellChatSurfaceControllerHost({
     ),
     [
       chatContext.identity.cwdPath,
-      modelOptions,
+      gatedModelOptions,
       providerConnectionStatus,
       refreshAgentAuthStatuses,
       runtime,
@@ -1267,8 +1277,8 @@ function ShellChatSurfaceControllerHost({
                 editorRef={editorRef}
                 fileInputRef={fileInputRef}
                 intelligenceOptions={intelligenceOptions}
-                modelGroups={modelGroups}
-                modelOptions={modelOptions}
+                modelGroups={gatedModelGroups}
+                modelOptions={gatedModelOptions}
                 onEditorReady={handleComposerEditorReady}
                 pendingSeed={pendingSeed}
                 pendingSeedMentionContexts={pendingSeedMentionContexts}

@@ -457,7 +457,9 @@ export type ProviderConnectionStatus = Record<string, boolean>
  * Map the agent auth statuses payload to the connection-status shape that
  * the shared `ChatInput` provider dropdown expects. Pi reflects Sol-owned
  * inference provider credentials; runtime harnesses report their own config
- * and auth readiness under their provider ids.
+ * and auth readiness under their provider ids. Before the first statuses
+ * payload arrives, providers read as optimistically connected — the picker
+ * only greys out an explicit `false`.
  */
 export function buildProviderConnectionStatus(
   statuses: BrowserShellAgentAuthStatuses | null,
@@ -469,13 +471,9 @@ export function buildProviderConnectionStatus(
       [CURSOR_AGENT_PROVIDER_ID]: true,
     }
   }
-  return {
-    [CODEX_BRIDGE_PROVIDER_ID]: true,
-    [CURSOR_AGENT_PROVIDER_ID]: true,
-    ...Object.fromEntries(
-      Object.entries(statuses).map(([provider, status]) => [provider, status.connected]),
-    ),
-  }
+  return Object.fromEntries(
+    Object.entries(statuses).map(([provider, status]) => [provider, status.connected]),
+  )
 }
 
 const PROVIDER_ERROR_MESSAGE_PATTERNS = [

@@ -290,6 +290,7 @@ import {
   onAgentAuthChanged,
   registerAgentAuthIpcHandlers,
 } from '@main/lib/agent-auth/agent-auth-service'
+import { scheduleHarnessModelCatalogRefresh } from '@main/features/settings/harness-model-catalog-cache'
 import {
   executeRuntimeManagedAgentSettingsAction,
   listAgentHarnessSettingsConfigSources,
@@ -3902,11 +3903,13 @@ app.whenReady().then(async () => {
 
   void syncSentryUser()
   emitAgentAuthChanged()
+  scheduleHarnessModelCatalogRefresh()
   setupBrowserShellAutoUpdater({
     beforeInstall: prepareUpdateRestartBrowserRestore,
     armRestartWindowCloseGuard: armUpdateRestartWindowCloseGuard,
   })
   onAgentAuthChanged(() => {
+    scheduleHarnessModelCatalogRefresh()
     refreshSettingsWindow({
       profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,
     })
@@ -3915,6 +3918,7 @@ app.whenReady().then(async () => {
     })
   })
   onAgentHarnessRegistryChanged(() => {
+    scheduleHarnessModelCatalogRefresh()
     broadcastSettingsPreferencesUpdated()
     refreshSettingsWindow({
       profileId: profileWindowManager.getFocusedWindowProfileId() ?? undefined,

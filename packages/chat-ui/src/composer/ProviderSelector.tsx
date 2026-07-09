@@ -160,7 +160,11 @@ export function ProviderSelector({
                   }`}
                 >
                   <span className="inline-flex min-w-0 items-center gap-2">
-                    {option.icon}
+                    {option.icon ? (
+                      <span className={`inline-flex items-center justify-center ${isDisabled ? 'opacity-40' : ''}`}>
+                        {option.icon}
+                      </span>
+                    ) : null}
                     <span className="truncate">{option.label}</span>
                   </span>
                   {isSelected && !isDisabled ? (

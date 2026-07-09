@@ -136,6 +136,8 @@ import {
   intelligenceOptionsForRuntimeModel,
   isRuntimeProvider,
   modelGroupsForRuntimeModel,
+  modelGroupsWithProviderConnectionStatus,
+  modelOptionsWithProviderConnectionStatus,
   modelsForProvider,
   modelsForRuntimeModel,
   providerForRuntimeModel,
@@ -1281,7 +1283,18 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     : { placeholderMinHeight: INTERNAL_CHAT_BACKGROUND_AGENT_PLACEHOLDER_MIN_HEIGHT }
   const citationSources = useConversationSources(snapshot?.conversation?.id ?? resolvedChatId)
   const messageAttachmentPreviewUrls = useBrowserShellMessageAttachmentPreviews(confirmedMessages)
-  const providerConnectionStatus = React.useMemo(() => buildProviderConnectionStatus(null), [])
+  const providerConnectionStatus = React.useMemo(
+    () => buildProviderConnectionStatus(newtabGlobalSnapshot.agentAuthStatuses ?? null),
+    [newtabGlobalSnapshot.agentAuthStatuses],
+  )
+  const gatedModelGroups = React.useMemo(
+    () => modelGroupsWithProviderConnectionStatus(modelGroups, providerConnectionStatus),
+    [modelGroups, providerConnectionStatus],
+  )
+  const gatedModelOptions = React.useMemo(
+    () => modelOptionsWithProviderConnectionStatus(modelOptions, runtime.provider, providerConnectionStatus),
+    [modelOptions, providerConnectionStatus, runtime.provider],
+  )
   const visibleError = React.useMemo(() => {
     const errorMessage = snapshot?.session?.errorMessage?.trim()
     if (!errorMessage || dismissedErrorMessage === errorMessage) return null
@@ -2334,14 +2347,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const modelsFeature = React.useMemo(
     () => runtimeIdentityReady ? ({
       value: runtime.model,
-      options: modelOptions,
-      groups: modelGroups,
+      options: gatedModelOptions,
+      groups: gatedModelGroups,
       onChange: handleModelChange,
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
     }) : false,
-    [handleModelChange, modelGroups, modelOptions, runtime.model, runtimeIdentityReady],
+    [handleModelChange, gatedModelGroups, gatedModelOptions, runtime.model, runtimeIdentityReady],
   )
   const intelligenceFeature = React.useMemo(
     () => showIntelligence && runtimeIdentityReady ? ({
@@ -2804,7 +2817,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         entry={entry}
         args={args}
         runtime={runtime}
-        modelOptions={modelOptions}
+        modelOptions={gatedModelOptions}
         providerConnectionStatus={providerConnectionStatus}
         refreshConnectionStatus={() => {}}
         workspacePath={context?.identity.cwdPath}
@@ -2813,7 +2826,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     ),
     [
       context?.identity.cwdPath,
-      modelOptions,
+      gatedModelOptions,
       providerConnectionStatus,
       runtime,
       userMessageAdapters,
