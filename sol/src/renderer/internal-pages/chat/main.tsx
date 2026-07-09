@@ -140,6 +140,7 @@ import {
   modelOptionsWithProviderConnectionStatus,
   modelsForProvider,
   modelsForRuntimeModel,
+  useRuntimeProviderCatalogsVersion,
   providerForRuntimeModel,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
@@ -1219,18 +1220,30 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     return [...entries, ...pendingEntries]
   }, [confirmedMessages, confirmedClientMessageIds, pendingUserMessages, surfaceAgentRuns])
 
-  const modelOptions = React.useMemo(() => modelsForRuntimeModel(runtime.model), [runtime.model])
+  // These memos read the module-level catalog registry, which the async
+  // newtab snapshot mutates after first render — the version dep is what
+  // recomputes them when host catalogs (e.g. the fetched Cursor account
+  // model list) arrive without runtime.model/provider changing.
+  const runtimeCatalogsVersion = useRuntimeProviderCatalogsVersion()
+  const modelOptions = React.useMemo(
+    () => modelsForRuntimeModel(runtime.model),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runtime.model, runtimeCatalogsVersion],
+  )
   const modelGroups = React.useMemo(
     () => modelGroupsForRuntimeModel(runtime.model, runtime.provider),
-    [runtime.model, runtime.provider],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runtime.model, runtime.provider, runtimeCatalogsVersion],
   )
   const intelligenceOptions = React.useMemo(
     () => intelligenceOptionsForRuntimeModel(runtime.model),
-    [runtime.model],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runtime.model, runtimeCatalogsVersion],
   )
   const speedOptions = React.useMemo(
     () => speedOptionsForRuntimeModel(runtime.model),
-    [runtime.model],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runtime.model, runtimeCatalogsVersion],
   )
   const showIntelligence = shouldShowIntelligenceControlForRuntimeModel(runtime.model)
   const showSpeed = speedOptions.some((option) => option.id === 'fast')

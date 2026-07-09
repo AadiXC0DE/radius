@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from 'react'
+import { createElement, useSyncExternalStore, type ReactNode } from 'react'
 import type {
   ChatInputModelGroup,
   ChatInputModelOption,
@@ -28,9 +28,11 @@ import {
 } from '@shared/cursor/cursor-agent-runtime'
 
 import {
+  getRuntimeProviderCatalogsVersion,
   isRuntimeModelForProvider,
   runtimeCatalogForProvider,
   runtimeModelGroupsForModel,
+  subscribeToRuntimeProviderCatalogs,
 } from './browser-shell-runtime-provider-data'
 
 export {
@@ -184,6 +186,21 @@ export function modelOptionsWithProviderConnectionStatus(
     connectionStatus[option.provider ?? provider ?? ''] === false
       ? { ...option, disabled: true }
       : option,
+  )
+}
+
+/**
+ * Re-render subscription for the module-level runtime catalog registry.
+ * Include the returned version in the deps of any memo that calls the
+ * catalog-reading helpers (modelGroupsForRuntimeModel, modelsForRuntimeModel,
+ * intelligence/speed options…) — the registry mutates when host catalogs
+ * arrive asynchronously, which model/provider deps alone never observe.
+ */
+export function useRuntimeProviderCatalogsVersion(): number {
+  return useSyncExternalStore(
+    subscribeToRuntimeProviderCatalogs,
+    getRuntimeProviderCatalogsVersion,
+    getRuntimeProviderCatalogsVersion,
   )
 }
 

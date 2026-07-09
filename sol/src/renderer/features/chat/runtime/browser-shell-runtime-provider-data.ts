@@ -117,6 +117,39 @@ const DEFAULT_AGENT_HARNESS_RUNTIME_CATALOGS: AgentHarnessRuntimeCatalogsByProvi
 let agentHarnessRuntimeCatalogs: AgentHarnessRuntimeCatalogsByProvider =
   DEFAULT_AGENT_HARNESS_RUNTIME_CATALOGS
 
+/**
+ * Version signal for the module-level catalog registry above. Every function
+ * in this module reads that hidden mutable state, so React memos keyed only
+ * on runtime.model/provider go stale when a catalog update lands after first
+ * render (the internal chat page always receives catalogs via an async
+ * snapshot push). Components include the version in their memo deps via
+ * `useRuntimeProviderCatalogsVersion` so catalog updates recompute them.
+ */
+let runtimeProviderCatalogsVersion = 0
+const runtimeProviderCatalogsListeners = new Set<() => void>()
+
+export function getRuntimeProviderCatalogsVersion(): number {
+  return runtimeProviderCatalogsVersion
+}
+
+export function subscribeToRuntimeProviderCatalogs(listener: () => void): () => void {
+  runtimeProviderCatalogsListeners.add(listener)
+  return () => {
+    runtimeProviderCatalogsListeners.delete(listener)
+  }
+}
+
+function notifyRuntimeProviderCatalogsChanged(): void {
+  runtimeProviderCatalogsVersion += 1
+  for (const listener of runtimeProviderCatalogsListeners) {
+    try {
+      listener()
+    } catch {
+      // Keep catalog notifications best-effort.
+    }
+  }
+}
+
 const DEFAULT_HIDDEN_INTELLIGENCE_OPTIONS = [{
   id: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
   label: 'Default',
@@ -369,6 +402,7 @@ export function applyRuntimeProviderModelsFromSettingsPreferences(
       chatModes: catalog.chatModes,
     })),
   })
+  notifyRuntimeProviderCatalogsChanged()
 }
 
 export function intelligenceOptionsForRuntimeModel(model: string) {
