@@ -496,6 +496,7 @@ export class ClaudeCodeSessionManager {
 
     let session: ClaudeCodeSession
     let restarted = false
+    let restartReason: string | undefined
     try {
       const ensured = await this.ensureSession({
         conversationId: request.conversationId,
@@ -509,6 +510,7 @@ export class ClaudeCodeSessionManager {
       })
       session = ensured.session
       restarted = ensured.restarted
+      restartReason = ensured.restartReason
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       if (/ENOENT|not found/i.test(message)) {
@@ -551,9 +553,13 @@ export class ClaudeCodeSessionManager {
       }
       this.attachTurn(session, turn)
       if (restarted) {
+        // Status display: a housekeeping line, not work — it must not grow a
+        // "Worked" block around an otherwise tool-less turn (e.g. /compact).
         emitCanonicalEvents(sink, [session.normalizer.systemNotice(
-          'Restarted the Claude Code session for a new working directory.',
+          restartReason ?? 'Restarted the Claude Code session.',
           { __adapter: 'claude-code', reason: 'session-restart' },
+          'info',
+          'status',
         )], modelId)
       }
     })
@@ -666,6 +672,26 @@ export class ClaudeCodeSessionManager {
     return `${cwd} ${roots} ${JSON.stringify(env ?? {})}`
   }
 
+  /**
+   * Name WHICH spawn-time property forced the restart — the notice used to
+   * blame the working directory even when only the env snapshot changed.
+   * Fingerprints are NUL-joined `cwd\0roots\0envJson` (see sessionFingerprint).
+   */
+  private describeFingerprintChange(oldFingerprint: string, newFingerprint: string): string {
+    const [oldCwd, oldRoots, oldEnv] = oldFingerprint.split(' ')
+    const [newCwd, newRoots, newEnv] = newFingerprint.split(' ')
+    console.log('[claude-code] session fingerprint changed', JSON.stringify({
+      cwdChanged: oldCwd !== newCwd,
+      rootsChanged: oldRoots !== newRoots,
+      envChanged: oldEnv !== newEnv,
+      oldCwd,
+      newCwd,
+    }))
+    if (oldCwd !== newCwd) return 'Restarted the Claude Code session for a new working directory.'
+    if (oldRoots !== newRoots) return 'Restarted the Claude Code session for updated workspace folders.'
+    return 'Restarted the Claude Code session to apply updated environment settings.'
+  }
+
   private async ensureSession(args: {
     conversationId: string
     cwd: string
@@ -675,7 +701,7 @@ export class ClaudeCodeSessionManager {
     planMode: boolean
     sdkPermissionMode: PermissionMode
     request: BrowserShellChatStartRequest
-  }): Promise<{ session: ClaudeCodeSession; restarted: boolean }> {
+  }): Promise<{ session: ClaudeCodeSession; restarted: boolean; restartReason?: string }> {
     const fingerprint = this.sessionFingerprint(args.cwd, args.options, args.env)
     const existing = this.sessions.get(args.conversationId)
     if (existing && !existing.closed) {
@@ -683,11 +709,16 @@ export class ClaudeCodeSessionManager {
         // A failed knob update restarts the session; attach to the replacement,
         // not the closed original (whose pump is done and can never end a turn).
         const session = await this.applyRuntimeKnobs(existing, args)
-        return { session, restarted: session !== existing }
+        return {
+          session,
+          restarted: session !== existing,
+          restartReason: 'Restarted the Claude Code session to apply updated settings.',
+        }
       }
+      const restartReason = this.describeFingerprintChange(existing.fingerprint, fingerprint)
       await this.stopSession(args.conversationId, 'fingerprint-changed')
       const session = await this.createSession(args, fingerprint)
-      return { session, restarted: true }
+      return { session, restarted: true, restartReason }
     }
     const session = await this.createSession(args, fingerprint)
     return { session, restarted: false }
