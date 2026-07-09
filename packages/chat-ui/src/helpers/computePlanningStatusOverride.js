@@ -3,19 +3,13 @@
  *
  * Returns `'Summarizing chat history...'` when a manual /summarize command
  * is in progress or when the OpenCode server fires an auto-compaction event
- * during streaming. Returns `'Compacting context'` during the pre-event gap
- * of a user-initiated /compact turn (which goes straight to compaction, so
- * flashing "Thinking" would be wrong). Returns `undefined` to fall back to
- * the default "Thinking" text.
+ * during streaming. Returns `undefined` to fall back to the default
+ * "Thinking" text. (A pending user /compact turn takes a different path
+ * entirely: `isAwaitingCompaction` renders the compaction divider.)
  */
-export function computePlanningStatusOverride(isCompacting, isStreaming, agentRunEntries, opts) {
+export function computePlanningStatusOverride(isCompacting, isStreaming, agentRunEntries) {
     if (isCompacting)
         return 'Summarizing chat history...';
-    if ((isStreaming || opts?.isAwaitingAgentEvent) &&
-        opts?.lastUserMessageText?.trim() === '/compact') {
-        // Matches the CompactionTool row label that replaces this shimmer.
-        return 'Compacting context';
-    }
     if (!isStreaming || agentRunEntries.length === 0)
         return undefined;
     const lastRun = agentRunEntries[agentRunEntries.length - 1];

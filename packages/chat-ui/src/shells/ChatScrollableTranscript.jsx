@@ -2194,14 +2194,17 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         const lastRun = agentRunEntries[agentRunEntries.length - 1];
         return `agent-${lastRun.key}`;
     }, [agentRunEntries, userMessageEntries, isAwaitingAgentEvent, isCompacting, isStreaming, sessionLifecycle]);
-    const planningStatusOverride = React.useMemo(() => computePlanningStatusOverride(isCompacting, isStreaming, agentRunEntries, {
-        isAwaitingAgentEvent,
-        lastUserMessageText: userMessageEntries[userMessageEntries.length - 1]?.text,
-    }), [isStreaming, isCompacting, agentRunEntries, isAwaitingAgentEvent, userMessageEntries]);
+    const planningStatusOverride = React.useMemo(() => computePlanningStatusOverride(isCompacting, isStreaming, agentRunEntries), [isStreaming, isCompacting, agentRunEntries]);
+    // A pending user /compact turn can only compact: the planning gap (which is
+    // long when the session must respawn on a resumed conversation) renders the
+    // compaction divider the real row will replace, never the "Thinking" shimmer.
+    const isAwaitingCompaction = (isAwaitingAgentEvent || isStreaming) &&
+        userMessageEntries[userMessageEntries.length - 1]?.text.trim() === '/compact';
     const agentStreamingContextValue = React.useMemo(() => ({
         isAwaitingAgentEvent,
         isStreaming,
         isCompacting,
+        isAwaitingCompaction,
         lastAgentRunKey,
         userMessageEntries,
         agentRunEntries,
@@ -2210,6 +2213,7 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         isAwaitingAgentEvent,
         isStreaming,
         isCompacting,
+        isAwaitingCompaction,
         lastAgentRunKey,
         userMessageEntries,
         agentRunEntries,
