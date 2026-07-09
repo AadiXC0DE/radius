@@ -31,13 +31,17 @@ export const CompactionTool = ({ item, payload }) => {
             : tokensBefore !== undefined
                 ? `summarized ~${formatTokenCount(tokensBefore)} tokens of earlier conversation`
                 : 'summarized earlier conversation';
-    return (<div className="text-sm">
-      <div className="inline-flex w-fit max-w-full items-center gap-1.5 self-start leading-5 text-neutral-400 dark:text-neutral-500">
-        <Layers className="size-3.5 shrink-0 text-current opacity-75" strokeWidth={1.8}/>
-        <span className="flex min-w-0 max-w-[min(56rem,calc(100vw-10rem))] items-center gap-1.5 overflow-hidden truncate leading-5" style={active ? shimmerTextStyles : undefined}>
-          <span className="shrink-0">{title}:</span>
-          <span className="min-w-0 truncate text-neutral-400/80 dark:text-neutral-500/80">{detail}</span>
+    // Full-width divider, matching the transcript's model-change event row
+    // (lines on both sides, centered icon + label).
+    return (<div data-streaming-style-part="compaction-tool-divider" data-state={active ? 'active' : failed ? 'failed' : 'completed'} className="flex w-full items-center gap-3 py-1 text-[13px] leading-none text-neutral-500 dark:text-neutral-400">
+      <div data-streaming-style-part="compaction-tool-line" className="h-px min-w-0 flex-1 bg-neutral-200 dark:bg-neutral-800"/>
+      {/* Unlike the short model-change label this can carry a long error detail — let it shrink and truncate. */}
+      <div data-streaming-style-part="compaction-tool-label" className="flex min-w-0 items-center gap-1.5">
+        <Layers className="size-4 shrink-0 text-current" strokeWidth={1.75} aria-hidden="true"/>
+        <span className={`min-w-0 truncate${active ? ' shimmer-text' : ''}`} style={active ? shimmerTextStyles : undefined}>
+          {title}: {detail}
         </span>
       </div>
+      <div data-streaming-style-part="compaction-tool-line" className="h-px min-w-0 flex-1 bg-neutral-200 dark:bg-neutral-800"/>
     </div>);
 };
