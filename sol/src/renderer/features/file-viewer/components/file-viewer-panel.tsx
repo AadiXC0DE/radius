@@ -1,14 +1,25 @@
 import * as React from 'react'
 import { flushSync } from 'react-dom'
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
-import { ghcolors, vscDarkPlus } from 'react-syntax-highlighter/dist/cjs/styles/prism'
-import { ExternalLink, Folders, RefreshCw } from 'lucide-react'
+import { Virtualizer } from '@pierre/diffs'
+import { File as PierreFile, VirtualizerContext, WorkerPoolContextProvider } from '@pierre/diffs/react'
+import DiffsWorkerUrl from '../../project-git/project-git-diffs-worker.ts?worker&url'
+import {
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  Copy,
+  FileText,
+  FolderOpen,
+  MoreHorizontal,
+  WrapText,
+} from 'lucide-react'
 import { getSetiIconData } from '@inspector/chat-ui/agent-items/seti-file-icon'
 
 import { useColResizeCursor } from '@renderer/shared/hooks/use-col-resize-cursor'
 import { useDragHandle } from '@renderer/shared/hooks/use-drag-handle'
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { getFilePageFaviconDataUri } from '@renderer/features/tabs/lib/chat-page-favicon'
+import { useProjectGitPreferredEditor } from '@renderer/features/project-git/diff/hooks/use-project-git-preferred-editor'
 import {
   BROWSER_SHELL_LIST_WORKSPACE_FILES_MAX_FILES,
   BROWSER_SHELL_READ_TEXT_FILE_MAX_BYTES,
@@ -21,7 +32,12 @@ import {
   parseFileViewerPageUrl,
   type FileViewerPageUrlPayload,
 } from '@shared/internal-pages/urls'
+import {
+  PROJECT_GIT_OPEN_FILE_APP_OPTIONS,
+  type ProjectGitOpenFileExternalApp,
+} from '@shared/project-git/contracts'
 import { ProjectGitDiffFileTree } from '@renderer/features/project-git/diff/components/project-git-diff-file-tree'
+import { DIFF_STYLE, DIFF_THEME } from '@renderer/features/project-git/diff/lib/project-git-diff-rendering'
 import type { FileEntry } from '@renderer/features/project-git/diff/lib/project-git-diff-panel-types'
 
 type FileViewerWindow = Window & {
@@ -48,7 +64,7 @@ const FILE_VIEWER_SCROLLER_STYLE = {
 } as React.CSSProperties
 
 const FILE_VIEWER_SCROLLER_CLASS_NAME = [
-  'browser-shell-diff-scroller h-full min-h-0 min-w-0 overflow-auto',
+  'browser-shell-diff-scroller h-full min-h-0 min-w-0 overflow-x-hidden overflow-y-auto',
   'border-t border-[var(--window-c-separator,#e5e5e5)]',
   '[scrollbar-width:thin]',
   '[&::-webkit-scrollbar]:h-2',
@@ -67,18 +83,74 @@ const DEFAULT_FILE_VIEWER_FILE_TREE_WIDTH_PX = 300
 const MIN_FILE_VIEWER_FILE_TREE_WIDTH_PX = 220
 const MAX_FILE_VIEWER_FILE_TREE_WIDTH_PX = 520
 const MIN_FILE_VIEWER_CONTENT_WIDTH_PX = 280
-const FILE_VIEWER_HIGHLIGHT_MAX_CHARS = 300_000
-const FILE_VIEWER_HIGHLIGHT_MAX_LINES = 4_000
-const FILE_VIEWER_PLAIN_MAX_LINES = 10_000
-const FILE_VIEWER_SYNTAX_THEME_LIGHT = createTransparentTheme(ghcolors)
-const FILE_VIEWER_SYNTAX_THEME_DARK = createTransparentTheme(vscDarkPlus)
+// Seti glyphs carry generous built-in padding, so the font size is pushed
+// past the canvas size to make the icon fill the favicon area.
+const FILE_VIEWER_SETI_FAVICON_CANVAS_PX = 64
+const FILE_VIEWER_SETI_FAVICON_FONT = '84px seti'
 
-const FILE_VIEWER_CODE_FONT_FAMILY = "ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace"
-const FILE_VIEWER_LINE_NUMBER_COLOR_LIGHT = 'rgb(107, 114, 128)'
-const FILE_VIEWER_LINE_NUMBER_COLOR_DARK = 'rgb(156, 163, 175)'
-const FILE_VIEWER_LINE_NUMBER_BORDER_LIGHT = '#e5e7eb'
-const FILE_VIEWER_LINE_NUMBER_BORDER_DARK = '#262626'
-const FILE_VIEWER_SETI_FAVICON_FONT = '34px seti'
+// The file body renders through @pierre/diffs — the same worker-pool shiki
+// highlighter and virtualizer the project-git diff panel uses — so
+// highlighting stays off the main thread and only visible lines hit the DOM.
+const FILE_VIEWER_WORKER_POOL_OPTIONS = {
+  workerFactory: () => new Worker(DiffsWorkerUrl, { type: 'module' }),
+  poolSize: 2,
+} as const
+
+const FILE_VIEWER_HIGHLIGHTER_OPTIONS = {
+  theme: DIFF_THEME,
+} as const
+
+// Must match --diffs-line-height in DIFF_STYLE; used to compute the target
+// scroll offset because virtualized target lines may not be in the DOM.
+const FILE_VIEWER_LINE_HEIGHT_PX = 22
+
+const FILE_VIEWER_CODE_CSS = /* css */ `
+[data-diffs-header] {
+  display: none;
+}
+
+[data-code] {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(115, 115, 115, 0.35) transparent;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+`
+
+const FILE_VIEWER_CODE_STYLE = {
+  ...DIFF_STYLE,
+  display: 'block',
+  minWidth: 0,
+} satisfies React.CSSProperties
+const FILE_VIEWER_OPEN_APP_IDS = ['vscode', 'cursor', 'zed', 'terminal', 'warp', 'xcode'] as const satisfies ReadonlyArray<ProjectGitOpenFileExternalApp>
+const FILE_VIEWER_OPEN_IN_FOLDER_APP: ProjectGitOpenFileExternalApp = 'finder'
+const FILE_VIEWER_OPEN_APP_ICON_URLS: Partial<Record<ProjectGitOpenFileExternalApp, string>> = {
+  appcode: new URL('../../../../../assets/settings/editor-icons/appcode.svg', import.meta.url).href,
+  clion: new URL('../../../../../assets/settings/editor-icons/clion.svg', import.meta.url).href,
+  cursor: new URL('../../../../../assets/settings/editor-icons/cursor.svg', import.meta.url).href,
+  datagrip: new URL('../../../../../assets/settings/editor-icons/datagrip.svg', import.meta.url).href,
+  finder: new URL('../../../../../assets/settings/editor-icons/finder.png', import.meta.url).href,
+  fleet: new URL('../../../../../assets/settings/editor-icons/fleet.svg', import.meta.url).href,
+  ghostty: new URL('../../../../../assets/settings/editor-icons/ghostty.svg', import.meta.url).href,
+  goland: new URL('../../../../../assets/settings/editor-icons/goland.svg', import.meta.url).href,
+  intellij: new URL('../../../../../assets/settings/editor-icons/intellij.svg', import.meta.url).href,
+  iterm: new URL('../../../../../assets/settings/editor-icons/iterm.png', import.meta.url).href,
+  phpstorm: new URL('../../../../../assets/settings/editor-icons/phpstorm.svg', import.meta.url).href,
+  pycharm: new URL('../../../../../assets/settings/editor-icons/pycharm.svg', import.meta.url).href,
+  rider: new URL('../../../../../assets/settings/editor-icons/rider.svg', import.meta.url).href,
+  rubymine: new URL('../../../../../assets/settings/editor-icons/rubymine.svg', import.meta.url).href,
+  rustrover: new URL('../../../../../assets/settings/editor-icons/rustrover.svg', import.meta.url).href,
+  sublime: new URL('../../../../../assets/settings/editor-icons/sublime.svg', import.meta.url).href,
+  terminal: new URL('../../../../../assets/settings/editor-icons/terminal.png', import.meta.url).href,
+  vscode: new URL('../../../../../assets/settings/editor-icons/vscode.svg', import.meta.url).href,
+  'vscode-insiders': new URL('../../../../../assets/settings/editor-icons/vscode-insiders.svg', import.meta.url).href,
+  warp: new URL('../../../../../assets/settings/editor-icons/warp.png', import.meta.url).href,
+  webstorm: new URL('../../../../../assets/settings/editor-icons/webstorm.svg', import.meta.url).href,
+  windsurf: new URL('../../../../../assets/settings/editor-icons/windsurf.svg', import.meta.url).href,
+  xcode: new URL('../../../../../assets/settings/editor-icons/xcode.svg', import.meta.url).href,
+  zed: new URL('../../../../../assets/settings/editor-icons/zed.png', import.meta.url).href,
+}
 
 function getFileName(path: string): string {
   const normalized = path.trim().replace(/[\\/]+$/u, '')
@@ -86,11 +158,23 @@ function getFileName(path: string): string {
   return normalized.split(/[\\/]/u).pop() || normalized
 }
 
+function pathSegments(path: string): string[] {
+  return path
+    .trim()
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter(Boolean)
+}
+
 function getParentPath(path: string): string {
   const trimmed = path.trim()
   const slash = trimmed.lastIndexOf('/')
   if (slash <= 0) return '/'
   return trimmed.slice(0, slash)
+}
+
+function getProjectPathForFile(filePath: string, workspacePath?: string | null): string {
+  return workspacePath?.trim() || getParentPath(filePath)
 }
 
 function normalizeAbsolutePath(path: string): string {
@@ -119,12 +203,6 @@ function fileTreeScrollRequestKeyForPayload(payload: FileViewerPageUrlPayload): 
   return shouldOpenFileTreeForPayload(payload) ? normalizeAbsolutePath(payload.filePath) : null
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
 function clampNumber(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max)
 }
@@ -136,6 +214,17 @@ function getFileTreePath(filePath: string, workspacePath?: string | null): strin
     return normalizedFilePath.slice(normalizedWorkspacePath.length + 1)
   }
   return normalizedFilePath.replace(/^\/+/u, '')
+}
+
+function getFileViewerBreadcrumbSegments(filePath: string, workspacePath?: string | null): string[] {
+  const normalizedFilePath = normalizeAbsolutePath(filePath)
+  const normalizedWorkspacePath = workspacePath ? normalizeAbsolutePath(workspacePath) : ''
+  const workspaceName = normalizedWorkspacePath ? getFileName(normalizedWorkspacePath) : ''
+  const relativePath = workspaceName && pathIsInsideRoot(normalizedFilePath, normalizedWorkspacePath)
+    ? getFileTreePath(normalizedFilePath, normalizedWorkspacePath)
+    : normalizedFilePath
+  const segments = pathSegments(relativePath)
+  return workspaceName ? [workspaceName, ...segments] : segments
 }
 
 function currentWorkspaceFileEntry(filePath: string, rootPath: string): BrowserShellWorkspaceFileEntry {
@@ -166,6 +255,17 @@ function createFileTreeEntry(file: BrowserShellWorkspaceFileEntry): FileViewerTr
     bodyMetadata: null,
     load: { kind: 'pending' },
   }
+}
+
+function getFileViewerOpenAppOptions(): Array<{ id: ProjectGitOpenFileExternalApp; label: string }> {
+  return FILE_VIEWER_OPEN_APP_IDS.flatMap((id) => {
+    const option = PROJECT_GIT_OPEN_FILE_APP_OPTIONS.find(candidate => candidate.id === id)
+    if (!option) return []
+    return [{
+      id,
+      label: option.label,
+    }]
+  })
 }
 
 function normalizeReadResponse(value: unknown, path: string): BrowserShellReadTextFileResponse {
@@ -216,10 +316,6 @@ async function listWorkspaceFiles(rootPath: string, selectedPath: string): Promi
   return window.browserShell.listWorkspaceFiles(request)
 }
 
-function lineId(lineNumber: number): string {
-  return `file-viewer-line-${lineNumber}`
-}
-
 function getCurrentDocumentTheme(): 'light' | 'dark' {
   if (typeof document === 'undefined') return 'light'
   const root = document.documentElement
@@ -246,19 +342,6 @@ function useIsDarkMode() {
   return isDarkMode
 }
 
-function createTransparentTheme<T extends Record<string, object>>(baseTheme: T): T {
-  const transparentTheme = {} as T
-  for (const key in baseTheme) {
-    const style = baseTheme[key]
-    transparentTheme[key] = {
-      ...style,
-      background: 'transparent',
-      backgroundColor: 'transparent',
-    } as T[typeof key]
-  }
-  return transparentTheme
-}
-
 function getSetiColorHex(colorClass: string, theme: 'light' | 'dark'): string {
   const lightColor = /(?:^|\s)text-\[(#[0-9a-fA-F]{6})\]/u.exec(colorClass)?.[1]
   const darkColor = /(?:^|\s)dark:text-\[(#[0-9a-fA-F]{6})\]/u.exec(colorClass)?.[1]
@@ -268,18 +351,19 @@ function getSetiColorHex(colorClass: string, theme: 'light' | 'dark'): string {
 function createSetiFileFaviconPngDataUri(filePath: string): string | null {
   if (typeof document === 'undefined') return null
   const canvas = document.createElement('canvas')
-  canvas.width = 32
-  canvas.height = 32
+  canvas.width = FILE_VIEWER_SETI_FAVICON_CANVAS_PX
+  canvas.height = FILE_VIEWER_SETI_FAVICON_CANVAS_PX
   const context = canvas.getContext('2d')
   if (!context) return null
 
   const icon = getSetiIconData(filePath)
+  const center = FILE_VIEWER_SETI_FAVICON_CANVAS_PX / 2
   context.clearRect(0, 0, canvas.width, canvas.height)
   context.fillStyle = getSetiColorHex(icon.colorClass, getCurrentDocumentTheme())
   context.font = FILE_VIEWER_SETI_FAVICON_FONT
   context.textAlign = 'center'
   context.textBaseline = 'middle'
-  context.fillText(icon.glyph, 16, 17)
+  context.fillText(icon.glyph, center, center + 2)
   return canvas.toDataURL('image/png')
 }
 
@@ -292,32 +376,6 @@ async function resolveSetiFileFaviconDataUri(filePath: string): Promise<string |
     return null
   }
   return createSetiFileFaviconPngDataUri(filePath)
-}
-
-function normalizeSyntaxLanguage(language: string): string {
-  const trimmed = language.trim().toLowerCase()
-  if (!trimmed) return 'text'
-  if (['html', 'htm', 'xhtml'].includes(trimmed)) return 'markup'
-  if (['react', 'jsx', 'javascriptreact'].includes(trimmed)) return 'jsx'
-  if (['tsx', 'typescriptreact'].includes(trimmed)) return 'tsx'
-  if (trimmed === 'svg') return 'xml'
-  if (trimmed === 'shell') return 'bash'
-  if (trimmed === 'py') return 'python'
-  if (trimmed === 'js' || trimmed === 'cjs' || trimmed === 'mjs') return 'javascript'
-  if (trimmed === 'ts' || trimmed === 'mts' || trimmed === 'cts') return 'typescript'
-  if (trimmed === 'yml') return 'yaml'
-  if (trimmed === 'md') return 'markdown'
-  if (trimmed === 'rs') return 'rust'
-  return trimmed
-}
-
-function getSyntaxLanguageFromPath(path: string): string {
-  const fileName = getFileName(path).toLowerCase()
-  if (fileName === 'dockerfile') return 'docker'
-  if (fileName === 'makefile') return 'makefile'
-  const lastDot = fileName.lastIndexOf('.')
-  if (lastDot === -1 || lastDot === fileName.length - 1) return 'text'
-  return normalizeSyntaxLanguage(fileName.slice(lastDot + 1))
 }
 
 function setFileViewerDocumentMetadata(filePath: string, line: number | null): void {
@@ -366,119 +424,219 @@ function FileViewerStatusMessage({
   )
 }
 
-const FileViewerPlainCode = React.memo(function FileViewerPlainCode({
-  lines,
+const FileViewerBreadcrumb = React.memo(function FileViewerBreadcrumb({
+  filePath,
+  segments,
   targetLine,
 }: {
-  lines: string[]
+  filePath: string
+  segments: string[]
   targetLine: number | null
 }) {
-  const visibleLines = lines.length > FILE_VIEWER_PLAIN_MAX_LINES
-    ? lines.slice(0, FILE_VIEWER_PLAIN_MAX_LINES)
-    : lines
+  const visibleSegments = segments.length > 0 ? segments : [getFileName(filePath)]
+  const breadcrumbItems: Array<{ key: string; segment: string }> = []
+  let segmentKey = ''
+  for (const segment of visibleSegments) {
+    segmentKey = segmentKey ? `${segmentKey}/${segment}` : segment
+    breadcrumbItems.push({ key: segmentKey, segment })
+  }
+  const firstItemKey = breadcrumbItems[0]?.key
+  const lastItemKey = breadcrumbItems[breadcrumbItems.length - 1]?.key
+
   return (
-    <pre className="m-0 min-w-max py-2 font-mono text-[12px] leading-5 text-neutral-900 dark:text-neutral-100">
-      <code>
-        {visibleLines.map((line, index) => {
-          const lineNumber = index + 1
-          const selected = targetLine === lineNumber
-          return (
+    <nav
+      aria-label="File path"
+      className="flex h-7 min-w-0 items-center overflow-hidden px-1.5 text-[13px] leading-5"
+      title={filePath}
+    >
+      {breadcrumbItems.map(({ key, segment }) => {
+        const isLast = key === lastItemKey
+        return (
+          <React.Fragment key={key}>
+            {key !== firstItemKey ? (
+              <ChevronRight
+                aria-hidden="true"
+                className="mx-1.5 size-3.5 shrink-0 text-neutral-400 dark:text-neutral-600"
+                strokeWidth={1.8}
+              />
+            ) : null}
             <span
-              key={lineId(lineNumber)}
-              id={lineId(lineNumber)}
               className={[
-                'grid min-h-5 grid-cols-[4.5rem_minmax(0,1fr)]',
-                selected
-                  ? 'bg-yellow-100 text-neutral-950 dark:bg-yellow-500/20 dark:text-neutral-50'
-                  : 'hover:bg-neutral-50 dark:hover:bg-neutral-900/70',
+                'min-w-0 truncate',
+                isLast
+                  ? 'font-medium text-neutral-950 dark:text-neutral-100'
+                  : 'shrink-0 text-neutral-500 dark:text-neutral-400',
               ].join(' ')}
             >
-              <span className="select-none border-r border-neutral-200 pr-3 text-right text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
-                {lineNumber}
-              </span>
-              <span className="px-3 whitespace-pre">{line || ' '}</span>
+              {segment}
+              {isLast && targetLine ? <span className="font-normal text-neutral-400 dark:text-neutral-500">:{targetLine}</span> : null}
             </span>
-          )
-        })}
-      </code>
-      {visibleLines.length < lines.length ? (
-        <span className="block select-none px-3 py-2 font-sans text-[12px] leading-5 text-neutral-400 dark:text-neutral-500">
-          Showing first {visibleLines.length.toLocaleString()} of {lines.length.toLocaleString()} lines.
-        </span>
-      ) : null}
-    </pre>
+          </React.Fragment>
+        )
+      })}
+    </nav>
   )
 })
 
-const FileViewerHighlightedCode = React.memo(function FileViewerHighlightedCode({
+function FileViewerToolbarIconButton({
+  active = false,
+  children,
+  className,
+  disabled = false,
+  label,
+  onClick,
+  pressed,
+  title,
+  ...buttonProps
+}: {
+  active?: boolean
+  children: React.ReactNode
+  className?: string
+  disabled?: boolean
+  label: string
+  onClick: () => void
+  pressed?: boolean
+  title?: string
+} & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'children' | 'className' | 'disabled' | 'onClick' | 'title'>) {
+  return (
+    <button
+      type="button"
+      {...buttonProps}
+      className={[
+        'grid size-7 shrink-0 place-items-center rounded-[10px] text-neutral-600 transition-colors',
+        'hover:bg-neutral-100 hover:text-neutral-950',
+        'disabled:cursor-default disabled:opacity-40',
+        'dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-50',
+        active ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50' : '',
+        className ?? '',
+      ].join(' ')}
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      aria-pressed={pressed}
+      title={title ?? label}
+    >
+      {children}
+    </button>
+  )
+}
+
+function FileViewerMenuItem({
+  children,
+  icon,
+  onSelect,
+}: {
+  children: React.ReactNode
+  icon: React.ReactNode
+  onSelect: () => void
+}) {
+  return (
+    <button
+      type="button"
+      className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] font-normal text-neutral-800 transition-colors hover:bg-neutral-100 dark:text-neutral-100 dark:hover:bg-neutral-800"
+      role="menuitem"
+      onClick={onSelect}
+    >
+      <span className="grid size-4 shrink-0 place-items-center text-neutral-500 dark:text-neutral-400">
+        {icon}
+      </span>
+      <span className="min-w-0 truncate">{children}</span>
+    </button>
+  )
+}
+
+function FileViewerExternalAppIcon({ app }: { app: ProjectGitOpenFileExternalApp }) {
+  const iconUrl = FILE_VIEWER_OPEN_APP_ICON_URLS[app]
+  if (iconUrl) {
+    return (
+      <img
+        src={iconUrl}
+        alt=""
+        className="size-4 rounded-[3px] object-contain"
+        draggable={false}
+      />
+    )
+  }
+
+  return <Code2 className="size-4 rounded-[3px] text-neutral-600 dark:text-neutral-300" strokeWidth={1.8} />
+}
+
+function useDismissableFileViewerPopover<T extends HTMLElement>({
+  open,
+  rootRef,
+  onClose,
+}: {
+  open: boolean
+  rootRef: React.RefObject<T | null>
+  onClose: () => void
+}) {
+  React.useEffect(() => {
+    if (!open) return undefined
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && rootRef.current?.contains(event.target)) return
+      onClose()
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+
+    window.addEventListener('pointerdown', handlePointerDown)
+    window.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [onClose, open, rootRef])
+}
+
+const FileViewerCode = React.memo(function FileViewerCode({
+  cacheKey,
   content,
   filePath,
   targetLine,
+  wordWrap,
+  onRendered,
 }: {
+  cacheKey: string
   content: string
   filePath: string
   targetLine: number | null
+  wordWrap: boolean
+  onRendered?: () => void
 }) {
   const isDarkMode = useIsDarkMode()
-  const syntaxLanguage = React.useMemo(() => getSyntaxLanguageFromPath(filePath), [filePath])
-  const syntaxTheme = isDarkMode ? FILE_VIEWER_SYNTAX_THEME_DARK : FILE_VIEWER_SYNTAX_THEME_LIGHT
-  const lineNumberColor = isDarkMode ? FILE_VIEWER_LINE_NUMBER_COLOR_DARK : FILE_VIEWER_LINE_NUMBER_COLOR_LIGHT
-  const lineNumberBorderColor = isDarkMode ? FILE_VIEWER_LINE_NUMBER_BORDER_DARK : FILE_VIEWER_LINE_NUMBER_BORDER_LIGHT
+  const onRenderedRef = useLatestRef(onRendered)
+  const file = React.useMemo(() => ({
+    name: filePath,
+    contents: content,
+    cacheKey,
+  }), [cacheKey, content, filePath])
+  const options = React.useMemo(() => ({
+    theme: DIFF_THEME,
+    themeType: (isDarkMode ? 'dark' : 'light') as 'dark' | 'light',
+    disableFileHeader: true,
+    overflow: wordWrap ? 'wrap' as const : 'scroll' as const,
+    unsafeCSS: FILE_VIEWER_CODE_CSS,
+    onPostRender: () => {
+      onRenderedRef.current?.()
+    },
+  }), [isDarkMode, onRenderedRef, wordWrap])
+  const selectedLines = React.useMemo(
+    () => (targetLine ? { start: targetLine, end: targetLine } : null),
+    [targetLine],
+  )
 
   return (
-    <SyntaxHighlighter
-      language={syntaxLanguage}
-      style={syntaxTheme}
-      customStyle={{
-        margin: 0,
-        minWidth: 'max-content',
-        overflow: 'visible',
-        padding: '8px 0',
-        background: 'transparent',
-        border: 'none',
-        boxShadow: 'none',
-        fontFamily: FILE_VIEWER_CODE_FONT_FAMILY,
-        fontSize: '12px',
-        lineHeight: '20px',
-      }}
-      codeTagProps={{
-        style: {
-          fontFamily: FILE_VIEWER_CODE_FONT_FAMILY,
-          fontSize: '12px',
-          lineHeight: '20px',
-          background: 'transparent',
-          border: 'none',
-          boxShadow: 'none',
-        },
-      }}
-      showLineNumbers
-      showInlineLineNumbers
-      wrapLines
-      lineNumberStyle={() => ({
-        display: 'inline-block',
-        boxSizing: 'border-box',
-        width: '4.5rem',
-        minWidth: '4.5rem',
-        marginRight: '0.75rem',
-        paddingRight: '0.75rem',
-        textAlign: 'right',
-        userSelect: 'none',
-        borderRight: `1px solid ${lineNumberBorderColor}`,
-        color: lineNumberColor,
-      })}
-      lineProps={(lineNumber) => ({
-        id: lineId(lineNumber),
-        className: [
-          'block min-h-5 pr-3',
-          lineNumber === targetLine
-            ? 'bg-yellow-100 text-neutral-950 dark:bg-yellow-500/20 dark:text-neutral-50'
-            : 'hover:bg-neutral-50 dark:hover:bg-neutral-900/70',
-        ].join(' '),
-      })}
-      PreTag="pre"
-    >
-      {content}
-    </SyntaxHighlighter>
+    <PierreFile
+      className="block w-full min-w-0"
+      file={file}
+      options={options}
+      selectedLines={selectedLines}
+      style={FILE_VIEWER_CODE_STYLE}
+    />
   )
 })
 
@@ -486,14 +644,13 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const [activePayload, setActivePayload] = React.useState(payload)
   const filePath = activePayload.filePath
   const targetLine = activePayload.line ?? null
-  const title = getFileName(filePath)
   const workspaceRootPath = React.useMemo(
     () => getWorkspaceRootPath(filePath, activePayload.workspacePath),
     [activePayload.workspacePath, filePath],
   )
   const [response, setResponse] = React.useState<BrowserShellReadTextFileResponse | null>(null)
   const [fileListResponse, setFileListResponse] = React.useState<BrowserShellListWorkspaceFilesResponse | null>(null)
-  const [fileListLoading, setFileListLoading] = React.useState(true)
+  const [, setFileListLoading] = React.useState(true)
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
   const requestIdRef = React.useRef(0)
@@ -502,11 +659,23 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
   const fileListRequestIdRef = React.useRef(0)
   const contentGridRef = React.useRef<HTMLDivElement | null>(null)
   const scrollerRef = React.useRef<HTMLDivElement | null>(null)
+  const [codeVirtualizer] = React.useState(() => new Virtualizer())
+  const scrollerCallbackRef = React.useCallback((node: HTMLDivElement | null) => {
+    scrollerRef.current = node
+    if (node) codeVirtualizer.setup(node)
+    else codeVirtualizer.cleanUp()
+  }, [codeVirtualizer])
   const [contentGridWidthPx, setContentGridWidthPx] = React.useState(0)
   const [fileTreeOpen, setFileTreeOpen] = React.useState(() => shouldOpenFileTreeForPayload(payload))
   const [selectedFileTreeScrollRequestKey, setSelectedFileTreeScrollRequestKey] = React.useState(() => fileTreeScrollRequestKeyForPayload(payload))
   const [fileTreeWidthPx, setFileTreeWidthPx] = React.useState(DEFAULT_FILE_VIEWER_FILE_TREE_WIDTH_PX)
   const [isFileTreeResizeHandleHovered, setIsFileTreeResizeHandleHovered] = React.useState(false)
+  const [wordWrapEnabled, setWordWrapEnabled] = React.useState(false)
+  const [moreMenuOpen, setMoreMenuOpen] = React.useState(false)
+  const [openMenuOpen, setOpenMenuOpen] = React.useState(false)
+  const moreMenuRootRef = React.useRef<HTMLDivElement | null>(null)
+  const openMenuRootRef = React.useRef<HTMLDivElement | null>(null)
+  const preferredEditor = useProjectGitPreferredEditor()
 
   React.useEffect(() => {
     const handlePopState = () => {
@@ -669,50 +838,72 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
     }
   }, [loadWorkspaceFiles])
 
-  const lines = React.useMemo(() => {
-    if (!response?.success) return []
-    const contentLines = response.content.split('\n')
-    if (contentLines.length > 1 && contentLines[contentLines.length - 1] === '') {
-      contentLines.pop()
-    }
-    return contentLines.length > 0 ? contentLines : ['']
-  }, [response])
-  const highlightedContent = React.useMemo(() => lines.join('\n'), [lines])
-  const canSyntaxHighlight = response?.success
-    ? highlightedContent.length > 0 &&
-      response.content.length <= FILE_VIEWER_HIGHLIGHT_MAX_CHARS &&
-      lines.length <= FILE_VIEWER_HIGHLIGHT_MAX_LINES
-    : false
+  // The worker pool caches highlighted files by this key; mtime and size
+  // capture content identity without hashing the content itself.
+  const fileCacheKey = response?.success
+    ? `file-viewer:${response.path}:${response.mtimeMs ?? 'unknown'}:${response.readBytes}`
+    : null
 
+  // Virtualized target lines may not exist in the DOM, so the scroll offset
+  // is computed from the fixed line height instead of an element lookup.
   const scrollToTargetLine = React.useCallback(() => {
+    const scroller = scrollerRef.current
+    if (!scroller) return
     if (!targetLine) {
-      scrollerRef.current?.scrollTo({ top: 0 })
+      scroller.scrollTo({ top: 0 })
       return
     }
-    const element = document.getElementById(lineId(targetLine))
-    element?.scrollIntoView({ block: 'center' })
+    const lineTop = (targetLine - 1) * FILE_VIEWER_LINE_HEIGHT_PX
+    scroller.scrollTo({
+      top: Math.max(0, lineTop - (scroller.clientHeight - FILE_VIEWER_LINE_HEIGHT_PX) / 2),
+    })
   }, [targetLine])
 
   // Auto-scroll only when the loaded content belongs to the current payload
   // and we have not scrolled for this file/line yet. Refreshing the same
   // payload keeps the user's scroll position; scrolling stale content while
-  // a newly selected file is still loading is skipped.
+  // a newly selected file is still loading is skipped. Pierre renders the
+  // body asynchronously, so this re-runs from onPostRender and defers until
+  // the scroller is tall enough to reach the target line.
+  const maybeAutoScrollToTargetLine = React.useCallback(() => {
+    if (loadedFilePathRef.current !== filePath) return
+    const scroller = scrollerRef.current
+    if (!scroller) return
+    const payloadKey = `${filePath}\n${targetLine ?? ''}`
+    if (scrolledPayloadKeyRef.current === payloadKey) return
+    if (targetLine && scroller.scrollHeight < targetLine * FILE_VIEWER_LINE_HEIGHT_PX) return
+    scrolledPayloadKeyRef.current = payloadKey
+    scrollToTargetLine()
+  }, [filePath, scrollToTargetLine, targetLine])
+
   React.useLayoutEffect(() => {
     if (loadedFilePathRef.current !== filePath) return
     if (!response?.success) {
       scrolledPayloadKeyRef.current = null
       return
     }
-    const payloadKey = `${filePath}\n${targetLine ?? ''}`
-    if (scrolledPayloadKeyRef.current === payloadKey) return
-    scrolledPayloadKeyRef.current = payloadKey
-    scrollToTargetLine()
-  }, [filePath, response, scrollToTargetLine, targetLine])
+    maybeAutoScrollToTargetLine()
+  }, [filePath, maybeAutoScrollToTargetLine, response])
 
   const toggleFileTree = React.useCallback(() => {
     if (!canOpenFileTree) return
     setFileTreeOpen((current) => !current)
   }, [canOpenFileTree])
+
+  const closeMoreMenu = React.useCallback(() => setMoreMenuOpen(false), [])
+  const closeOpenMenu = React.useCallback(() => setOpenMenuOpen(false), [])
+
+  useDismissableFileViewerPopover({
+    open: moreMenuOpen,
+    rootRef: moreMenuRootRef,
+    onClose: closeMoreMenu,
+  })
+
+  useDismissableFileViewerPopover({
+    open: openMenuOpen,
+    rootRef: openMenuRootRef,
+    onClose: closeOpenMenu,
+  })
 
   const selectFileFromTree = React.useCallback((fileKey: string) => {
     const selectedFile = fileTreeFiles.find((file) => file.key === fileKey)
@@ -730,94 +921,176 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
     setActivePayload(nextPayload)
   }, [filePath, fileTreeFiles, scrollToTargetLine, workspaceRootPath])
 
-  const openInEditor = React.useCallback(() => {
-    const projectPath = activePayload.workspacePath?.trim() || getParentPath(filePath)
+  const openFileWithApp = React.useCallback((app?: ProjectGitOpenFileExternalApp) => {
+    const projectPath = getProjectPathForFile(filePath, activePayload.workspacePath)
     void window.browserShell.projectGit.openFile({
       projectPath,
       filePath,
+      ...(app ? { app } : {}),
     })
   }, [activePayload.workspacePath, filePath])
 
-  const titleFileIcon = React.useMemo(() => getSetiIconData(filePath), [filePath])
-  const TitleFileIcon = titleFileIcon.component
-  const subtitle = response?.success
-    ? `${formatBytes(response.sizeBytes)}${response.truncated ? `, showing first ${formatBytes(response.readBytes)}` : ''}`
-    : filePath
-  const fileListDetail = fileListResponse?.success
-    ? `${fileListResponse.files.length}${fileListResponse.truncated ? '+' : ''} files`
-    : fileListLoading ? 'Loading files' : 'Files unavailable'
-  const toolbarDetail = [
-    targetLine ? `Line ${targetLine}` : null,
-    subtitle,
-    fileListDetail,
-  ].filter(Boolean).join(' - ')
+  const copyFilePath = React.useCallback(() => {
+    void navigator.clipboard.writeText(filePath)
+  }, [filePath])
+
+  const copyFileContents = React.useCallback(() => {
+    void (async () => {
+      if (loadedFilePathRef.current === filePath && response?.success) {
+        await navigator.clipboard.writeText(response.content)
+        return
+      }
+      const nextResponse = await readTextFile(filePath)
+      if (nextResponse.success) await navigator.clipboard.writeText(nextResponse.content)
+    })()
+  }, [filePath, response])
+
+  const openAppOptions = React.useMemo(() => getFileViewerOpenAppOptions(), [])
+
+  const breadcrumbSegments = React.useMemo(
+    () => getFileViewerBreadcrumbSegments(filePath, workspaceRootPath),
+    [filePath, workspaceRootPath],
+  )
 
   return (
     <section className="browser-shell-diff-panel relative flex h-full w-full min-w-0 flex-col overflow-hidden bg-white dark:bg-neutral-950" aria-label="File viewer">
       <header className="relative z-50 flex shrink-0 flex-col overflow-visible border-b" style={{ borderColor: 'var(--window-c-separator, #e5e5e5)' }}>
         <div className="grid h-[37px] shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1 pl-2 pr-1">
-          <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center text-[13px] font-normal text-neutral-800 dark:text-neutral-100">
-            <div
-              className="flex h-7 min-w-0 max-w-64 items-center gap-1 rounded-md px-1.5 text-[13px] font-normal text-neutral-800 dark:text-neutral-100"
-              title={filePath}
-            >
-              <span className="grid size-5 shrink-0 place-items-center overflow-hidden rounded-[3px]" aria-hidden="true">
-                <TitleFileIcon className={titleFileIcon.colorClass} fontSize="19px" />
-              </span>
-              <span className="min-w-0 truncate">
-                {title}
-                {targetLine ? <span className="font-normal text-neutral-400 dark:text-neutral-500">:{targetLine}</span> : null}
-              </span>
-            </div>
-            <div
-              data-file-viewer-toolbar-detail=""
-              className="ml-2 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[12px] text-neutral-400 dark:text-neutral-500"
-              title={filePath}
-            >
-              {toolbarDetail}
-            </div>
+          <div className="min-w-0 text-[13px] font-normal">
+            <FileViewerBreadcrumb
+              filePath={filePath}
+              segments={breadcrumbSegments}
+              targetLine={targetLine}
+            />
           </div>
-          <div data-file-viewer-toolbar-actions="" className="flex shrink-0 items-center">
-            <button
-              type="button"
+          <div data-file-viewer-toolbar-actions="" className="flex shrink-0 items-center gap-1">
+            <div ref={moreMenuRootRef} className="relative shrink-0">
+              <button
+                type="button"
+                className={[
+                  'grid size-7 shrink-0 place-items-center rounded-[10px] text-neutral-500 transition-colors',
+                  'hover:bg-neutral-100 hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-50',
+                  moreMenuOpen ? 'bg-neutral-100 text-neutral-950 dark:bg-neutral-800 dark:text-neutral-50' : '',
+                ].join(' ')}
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                aria-label="File options"
+                title="File options"
+                onClick={() => {
+                  setOpenMenuOpen(false)
+                  setMoreMenuOpen((current) => !current)
+                }}
+              >
+                <MoreHorizontal className="size-4" strokeWidth={2} />
+              </button>
+              {moreMenuOpen ? (
+                <div
+                  className="absolute right-0 top-full z-50 mt-1 w-56 rounded-xl border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-800 dark:bg-neutral-950"
+                  role="menu"
+                >
+                  <FileViewerMenuItem
+                    icon={<Copy className="size-4" strokeWidth={1.8} />}
+                    onSelect={() => {
+                      copyFilePath()
+                      setMoreMenuOpen(false)
+                    }}
+                  >
+                    Copy path
+                  </FileViewerMenuItem>
+                  <FileViewerMenuItem
+                    icon={<FileText className="size-4" strokeWidth={1.8} />}
+                    onSelect={() => {
+                      copyFileContents()
+                      setMoreMenuOpen(false)
+                    }}
+                  >
+                    Copy file contents
+                  </FileViewerMenuItem>
+                  <FileViewerMenuItem
+                    icon={<WrapText className="size-4" strokeWidth={1.8} />}
+                    onSelect={() => {
+                      setWordWrapEnabled((current) => !current)
+                      setMoreMenuOpen(false)
+                    }}
+                  >
+                    {wordWrapEnabled ? 'Disable word wrap' : 'Enable word wrap'}
+                  </FileViewerMenuItem>
+                </div>
+              ) : null}
+            </div>
+            <div ref={openMenuRootRef} className="relative flex h-7 shrink-0 items-stretch rounded-[10px] border border-neutral-200 bg-white text-[13px] font-normal text-neutral-900 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100">
+              <button
+                type="button"
+                className="flex h-full items-center gap-1.5 rounded-l-[10px] px-2 transition-colors hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                onClick={() => {
+                  setOpenMenuOpen(false)
+                  openFileWithApp(preferredEditor)
+                }}
+                aria-label="Open file"
+                title="Open file"
+              >
+                <FileViewerExternalAppIcon app={preferredEditor} />
+                <span>Open</span>
+              </button>
+              <button
+                type="button"
+                className={[
+                  'grid h-full w-6 place-items-center rounded-r-[10px] border-l border-neutral-200 transition-colors',
+                  'hover:bg-neutral-100 dark:border-neutral-800 dark:hover:bg-neutral-800',
+                  openMenuOpen ? 'bg-neutral-100 dark:bg-neutral-800' : '',
+                ].join(' ')}
+                aria-haspopup="menu"
+                aria-expanded={openMenuOpen}
+                aria-label="Choose app"
+                title="Choose app"
+                onClick={() => {
+                  setMoreMenuOpen(false)
+                  setOpenMenuOpen((current) => !current)
+                }}
+              >
+                <ChevronDown className="size-3.5 text-neutral-500 dark:text-neutral-400" strokeWidth={1.8} />
+              </button>
+              {openMenuOpen ? (
+                <div
+                  className="absolute right-0 top-full z-50 mt-1 w-52 rounded-xl border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-800 dark:bg-neutral-950"
+                  role="menu"
+                >
+                  {openAppOptions.map((option) => (
+                    <FileViewerMenuItem
+                      key={option.id}
+                      icon={<FileViewerExternalAppIcon app={option.id} />}
+                      onSelect={() => {
+                        openFileWithApp(option.id)
+                        setOpenMenuOpen(false)
+                      }}
+                    >
+                      {option.label}
+                    </FileViewerMenuItem>
+                  ))}
+                  <div className="my-0.5 h-px bg-neutral-200 dark:bg-neutral-800" />
+                  <FileViewerMenuItem
+                    icon={<FileViewerExternalAppIcon app={FILE_VIEWER_OPEN_IN_FOLDER_APP} />}
+                    onSelect={() => {
+                      openFileWithApp(FILE_VIEWER_OPEN_IN_FOLDER_APP)
+                      setOpenMenuOpen(false)
+                    }}
+                  >
+                    Open in folder
+                  </FileViewerMenuItem>
+                </div>
+              ) : null}
+            </div>
+            <FileViewerToolbarIconButton
+              active={fileTreeOpen}
               data-project-git-diff-file-tree-toggle=""
-              className={[
-                'grid size-7 shrink-0 place-items-center rounded-lg transition-colors',
-                fileTreeOpen
-                  ? 'bg-neutral-100 text-neutral-950 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-50 dark:hover:bg-neutral-700'
-                  : 'text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-neutral-800 dark:hover:text-neutral-50',
-                canOpenFileTree ? '' : 'cursor-default opacity-40',
-              ].filter(Boolean).join(' ')}
-              onClick={toggleFileTree}
               disabled={!canOpenFileTree}
-              aria-label={fileTreeOpen ? 'Hide files' : 'Show files'}
-              aria-pressed={fileTreeOpen}
+              label={fileTreeOpen ? 'Hide files' : 'Show files'}
+              onClick={toggleFileTree}
+              pressed={fileTreeOpen}
               title={fileTreeOpen ? 'Hide files' : 'Show files'}
             >
-              <Folders className="size-4" strokeWidth={2} />
-            </button>
-            <button
-              type="button"
-              className="grid size-7 shrink-0 place-items-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
-              onClick={() => {
-                void loadFile()
-                void loadWorkspaceFiles()
-              }}
-              disabled={loading || fileListLoading}
-              aria-label="Refresh file"
-              title="Refresh file"
-            >
-              <RefreshCw className={loading || fileListLoading ? 'size-3.5 animate-spin' : 'size-3.5'} />
-            </button>
-            <button
-              type="button"
-              className="grid size-7 shrink-0 place-items-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
-              onClick={openInEditor}
-              aria-label="Open in editor"
-              title="Open in editor"
-            >
-              <ExternalLink className="size-3.5" />
-            </button>
+              <FolderOpen className="size-4" strokeWidth={1.8} />
+            </FileViewerToolbarIconButton>
           </div>
         </div>
       </header>
@@ -838,17 +1111,30 @@ export function FileViewerPanel({ payload }: FileViewerPanelProps) {
               <FileViewerStatusMessage title="Loading file" subtitle={filePath} />
             ) : error ? (
               <FileViewerStatusMessage title="Unable to open file" subtitle={error} />
-            ) : response?.success ? (
-              <div ref={scrollerRef} className={FILE_VIEWER_SCROLLER_CLASS_NAME} style={FILE_VIEWER_SCROLLER_STYLE}>
-                {canSyntaxHighlight ? (
-                  <FileViewerHighlightedCode
-                    content={highlightedContent}
-                    filePath={filePath}
-                    targetLine={targetLine}
-                  />
-                ) : (
-                  <FileViewerPlainCode lines={lines} targetLine={targetLine} />
-                )}
+            ) : response?.success && fileCacheKey ? (
+              <div ref={scrollerCallbackRef} className={FILE_VIEWER_SCROLLER_CLASS_NAME} style={FILE_VIEWER_SCROLLER_STYLE}>
+                <WorkerPoolContextProvider
+                  poolOptions={FILE_VIEWER_WORKER_POOL_OPTIONS}
+                  highlighterOptions={FILE_VIEWER_HIGHLIGHTER_OPTIONS}
+                >
+                  <VirtualizerContext.Provider value={codeVirtualizer}>
+                    {/* Keyed by body identity so every loaded file gets a fresh
+                        Pierre instance — mounted instances do not reliably
+                        re-render to different contents (same pattern as
+                        DiffFileSection). The name comes from the response, not
+                        the active payload, so name/contents/cacheKey always
+                        describe the same snapshot while the next file loads. */}
+                    <FileViewerCode
+                      key={fileCacheKey}
+                      cacheKey={fileCacheKey}
+                      content={response.content}
+                      filePath={response.path || filePath}
+                      targetLine={targetLine}
+                      wordWrap={wordWrapEnabled}
+                      onRendered={maybeAutoScrollToTargetLine}
+                    />
+                  </VirtualizerContext.Provider>
+                </WorkerPoolContextProvider>
               </div>
             ) : (
               <FileViewerStatusMessage title="No file selected" />

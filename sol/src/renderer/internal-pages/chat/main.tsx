@@ -1353,22 +1353,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     projectPath,
     enabled: Boolean(projectPath),
   })
-  const branchStatusDiffReviewPillAction = React.useMemo<ChatDiffReviewPillAction | null>(() => {
-    if (diffReviewPillAction || !projectPath || projectBranchDirtyFileCount <= 0) return null
-    return {
-      source: 'branch',
-      mode: 'unstaged',
-      files: [],
-      fileCount: projectBranchDirtyFileCount,
-      additions: 0,
-      deletions: 0,
-    }
-  }, [
-    diffReviewPillAction,
-    projectBranchDirtyFileCount,
-    projectPath,
-  ])
-  const effectiveDiffReviewPillAction = diffReviewPillAction ?? branchStatusDiffReviewPillAction
+  const effectiveDiffReviewPillAction = diffReviewPillAction
   React.useEffect(() => {
     logChatDiffPill('internal-page:inputs', {
       chatId,
@@ -1402,7 +1387,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       resolvedProjectPath: projectPath,
       projectLabel: projectLabel ?? null,
       canOpenReviewDiff,
-      statusFallbackUsed: Boolean(branchStatusDiffReviewPillAction),
       selectedActionSource: effectiveDiffReviewPillAction?.source ?? null,
       selectedActionMode: effectiveDiffReviewPillAction?.source === 'branch'
         ? effectiveDiffReviewPillAction.mode
@@ -1410,7 +1394,6 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       selectedActionFileCount: effectiveDiffReviewPillAction?.fileCount ?? 0,
     })
   }, [
-    branchStatusDiffReviewPillAction,
     canOpenReviewDiff,
     chatId,
     context?.identity.cwdPath,

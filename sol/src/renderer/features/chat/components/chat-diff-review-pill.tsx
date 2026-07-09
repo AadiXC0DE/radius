@@ -33,6 +33,7 @@ type BranchDiffSummary = {
   fileCount: number
   additions: number
   deletions: number
+  lineStatsReady: boolean
 }
 
 type FileStats = {
@@ -84,6 +85,7 @@ export type ChatDiffReviewPillAction =
       fileCount: number
       additions: number
       deletions: number
+      lineStatsReady?: true
     }
   | {
       source: 'branch'
@@ -92,6 +94,7 @@ export type ChatDiffReviewPillAction =
       fileCount: number
       additions: number
       deletions: number
+      lineStatsReady: boolean
     }
 
 interface UseChatDiffReviewPillActionOptions {
@@ -107,7 +110,7 @@ interface ChatDiffReviewPillProps {
   variant?: 'pill' | 'newtab-control'
 }
 
-function sumFiles(files: readonly FileStats[]): Omit<BranchDiffSummary, 'mode'> {
+function sumFiles(files: readonly FileStats[]): Omit<BranchDiffSummary, 'mode' | 'lineStatsReady'> {
   return files.reduce(
     (total, file) => ({
       fileCount: total.fileCount + 1,
@@ -116,6 +119,17 @@ function sumFiles(files: readonly FileStats[]): Omit<BranchDiffSummary, 'mode'> 
     }),
     { fileCount: 0, additions: 0, deletions: 0 },
   )
+}
+
+function summarizeStatus(response: ProjectGitStatusResponse): BranchDiffSummary | null {
+  if (!response.success || response.dirtyFileCount <= 0) return null
+  return {
+    mode: 'unstaged',
+    fileCount: response.dirtyFileCount,
+    additions: 0,
+    deletions: 0,
+    lineStatsReady: false,
+  }
 }
 
 function useBranchDiffSummary(
@@ -138,43 +152,6 @@ function useBranchDiffSummary(
     }
 
     const requestId = ++requestIdRef.current
-    const summarizeStatus = async (): Promise<BranchDiffSummary | null> => {
-      try {
-        logChatDiffPill('branch-summary:status:start', {
-          requestId,
-          projectPath: normalizedProjectPath,
-        })
-        const response: ProjectGitStatusResponse = await window.browserShell.projectGit.status({
-          projectPath: normalizedProjectPath,
-        })
-        logChatDiffPill('branch-summary:status:response', {
-          requestId,
-          projectPath: normalizedProjectPath,
-          success: response.success,
-          isGitRepository: response.isGitRepository,
-          currentBranch: response.currentBranch,
-          defaultBranch: response.defaultBranch,
-          dirtyFileCount: response.dirtyFileCount,
-          branchCount: response.branches.length,
-          error: response.success ? null : response.error,
-          errorType: response.success ? null : response.errorType,
-        })
-        if (!response.success || response.dirtyFileCount <= 0) return null
-        return {
-          mode: 'unstaged',
-          fileCount: response.dirtyFileCount,
-          additions: 0,
-          deletions: 0,
-        }
-      } catch (error) {
-        logChatDiffPill('branch-summary:status:error', {
-          requestId,
-          projectPath: normalizedProjectPath,
-          message: error instanceof Error ? error.message : String(error),
-        })
-        return null
-      }
-    }
     const summarizeMode = async (mode: ProjectGitDiffMode): Promise<BranchDiffSummary | null> => {
       try {
         logChatDiffPill('branch-summary:mode:start', {
@@ -213,7 +190,7 @@ function useBranchDiffSummary(
           deletions: next.deletions,
           firstPaths: response.files.slice(0, 12).map((file) => file.path),
         })
-        return next.fileCount > 0 ? { mode, ...next } : null
+        return next.fileCount > 0 ? { mode, ...next, lineStatsReady: true } : null
       } catch (error) {
         logChatDiffPill('branch-summary:mode:error', {
           requestId,
@@ -225,8 +202,60 @@ function useBranchDiffSummary(
       }
     }
 
-    const [status, branch, unstaged, staged] = await Promise.all([
-      summarizeStatus(),
+    const summarizeDirtyStatus = async (): Promise<BranchDiffSummary | null> => {
+      try {
+        logChatDiffPill('branch-summary:status:start', {
+          requestId,
+          projectPath: normalizedProjectPath,
+        })
+        const response = await window.browserShell.projectGit.status({
+          projectPath: normalizedProjectPath,
+        })
+        const next = summarizeStatus(response)
+        logChatDiffPill('branch-summary:status:success', {
+          requestId,
+          projectPath: normalizedProjectPath,
+          isGitRepository: response.isGitRepository,
+          currentBranch: response.currentBranch,
+          defaultBranch: response.defaultBranch,
+          dirtyFileCount: response.dirtyFileCount,
+          fileCount: next?.fileCount ?? 0,
+          lineStatsReady: false,
+          error: response.success ? null : response.error,
+          errorType: response.success ? null : response.errorType,
+        })
+        return next
+      } catch (error) {
+        logChatDiffPill('branch-summary:status:error', {
+          requestId,
+          projectPath: normalizedProjectPath,
+          message: error instanceof Error ? error.message : String(error),
+        })
+        return null
+      }
+    }
+
+    const status = await summarizeDirtyStatus()
+    if (requestId !== requestIdRef.current) {
+      logChatDiffPill('branch-summary:stale-after-status', {
+        requestId,
+        latestRequestId: requestIdRef.current,
+        projectPath: normalizedProjectPath,
+      })
+      return
+    }
+    if (status) {
+      logChatDiffPill('branch-summary:status:fallback-selected', {
+        requestId,
+        projectPath: normalizedProjectPath,
+        selectedMode: status.mode,
+        fileCount: status.fileCount,
+        lineStatsReady: false,
+      })
+      setSummary(status)
+    }
+
+    const [branch, unstaged, staged] = await Promise.all([
       summarizeMode('branch'),
       summarizeMode('unstaged'),
       summarizeMode('staged'),
@@ -239,7 +268,7 @@ function useBranchDiffSummary(
       })
       return
     }
-    const nextSummary = branch ?? unstaged ?? staged ?? status ?? null
+    const nextSummary = unstaged ?? staged ?? branch ?? status ?? null
     logChatDiffPill('branch-summary:selected', {
       requestId,
       projectPath: normalizedProjectPath,
@@ -247,10 +276,11 @@ function useBranchDiffSummary(
       fileCount: nextSummary?.fileCount ?? 0,
       additions: nextSummary?.additions ?? 0,
       deletions: nextSummary?.deletions ?? 0,
+      lineStatsReady: nextSummary?.lineStatsReady ?? null,
       branchFileCount: branch?.fileCount ?? 0,
       unstagedFileCount: unstaged?.fileCount ?? 0,
       stagedFileCount: staged?.fileCount ?? 0,
-      statusDirtyFileCount: status?.fileCount ?? 0,
+      statusFileCount: status?.fileCount ?? 0,
       hiddenReason: nextSummary ? null : 'no-files-in-any-mode',
     })
     setSummary(nextSummary)
@@ -418,6 +448,7 @@ export function useChatDiffReviewPillAction({
             fileCount: branchSummary.fileCount,
             additions: branchSummary.additions,
             deletions: branchSummary.deletions,
+            lineStatsReady: branchSummary.lineStatsReady,
           }
   ), [branchSummary, latestTurnAction])
 
@@ -449,6 +480,7 @@ export function useChatDiffReviewPillAction({
       agentRunCount: agentRuns.length,
       branchMode: branchSummary?.mode ?? null,
       branchFileCount: branchSummary?.fileCount ?? 0,
+      branchLineStatsReady: branchSummary?.lineStatsReady ?? null,
       turnRunId: latestTurnAction?.source === 'turn' ? latestTurnAction.run.runId : null,
       turnFileCount: latestTurnAction?.source === 'turn' ? latestTurnAction.fileCount : 0,
       selectedSource: action?.source ?? null,
@@ -495,10 +527,12 @@ export function ChatDiffReviewPill({ action, onClick, variant = 'pill' }: ChatDi
 
   const fileLabel = action.fileCount === 1 ? '1 file' : `${action.fileCount} files`
   const label = action.source === 'turn' ? 'Review diffs' : 'View diffs'
-  const hasLineStats = action.additions > 0 || action.deletions > 0
-  const ariaLabel = hasLineStats
+  const lineStatsReady = action.source === 'turn' || action.lineStatsReady
+  const additionsLabel = lineStatsReady ? `+${action.additions}` : '+...'
+  const deletionsLabel = lineStatsReady ? `-${action.deletions}` : '-...'
+  const ariaLabel = lineStatsReady
     ? `${label}, ${fileLabel}, ${action.additions} additions and ${action.deletions} deletions`
-    : `${label}, ${fileLabel}`
+    : `${label}, ${fileLabel}, line counts loading`
   const handleClick = () => {
     logChatDiffPill('pill:click', {
       variant,
@@ -507,6 +541,7 @@ export function ChatDiffReviewPill({ action, onClick, variant = 'pill' }: ChatDi
       fileCount: action.fileCount,
       additions: action.additions,
       deletions: action.deletions,
+      lineStatsReady,
     })
     onClick(action)
   }
@@ -522,7 +557,8 @@ export function ChatDiffReviewPill({ action, onClick, variant = 'pill' }: ChatDi
         onClick={handleClick}
       >
         <FileDiff size={15} strokeWidth={1.8} aria-hidden="true" />
-        <span>{`${label} ${fileLabel}`}</span>
+        <span className="tabular-nums text-emerald-600 dark:text-emerald-400">{additionsLabel}</span>
+        <span className="tabular-nums text-red-500 dark:text-red-400">{deletionsLabel}</span>
       </button>
     )
   }
@@ -537,14 +573,8 @@ export function ChatDiffReviewPill({ action, onClick, variant = 'pill' }: ChatDi
       onClick={handleClick}
     >
       <FileDiff className="size-3.5 shrink-0" aria-hidden="true" />
-      <span className="shrink-0">{label}</span>
-      <span className="shrink-0 text-[var(--theme-fg-muted)]">{fileLabel}</span>
-      {hasLineStats ? (
-        <>
-          <span className="shrink-0 tabular-nums text-emerald-600 dark:text-emerald-400">+{action.additions}</span>
-          <span className="shrink-0 tabular-nums text-red-500 dark:text-red-400">-{action.deletions}</span>
-        </>
-      ) : null}
+      <span className="shrink-0 tabular-nums text-emerald-600 dark:text-emerald-400">{additionsLabel}</span>
+      <span className="shrink-0 tabular-nums text-red-500 dark:text-red-400">{deletionsLabel}</span>
     </button>
   )
 }
