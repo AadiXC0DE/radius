@@ -27,6 +27,7 @@ const profilesReadMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('prof
 const profilesMutateMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('profilesMutate'))
 const commandsMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('commands'))
 const workspaceMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('workspace'))
+const fsMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('fs'))
 const agentMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('agent'))
 const projectGitMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('projectGit'))
 const debugLogMethodPaths = new Set(getSolCoreHostApiRequestGroupPaths('debugLog'))
@@ -435,6 +436,11 @@ export async function invokeSolCoreBrowserShellPath(
   if (profilesReadMethodPaths.has(path) || profilesMutateMethodPaths.has(path)) return await invokeProfilesPath(path, args)
   if (commandsMethodPaths.has(path)) return await invokeCommandsPath(path, args)
   if (workspaceMethodPaths.has(path)) return await invokeWorkspacePath(path, args)
+  if (fsMethodPaths.has(path)) {
+    if (path === 'fs.read') return await browserShell.readTextFile(firstArg(args))
+    if (path === 'fs.list') return await browserShell.listWorkspaceFiles(firstArg(args))
+    throw new Error(`Corona fs method unavailable: ${path}`)
+  }
   if (agentMethodPaths.has(path)) return await invokeAgentPath(path, args, scope)
   if (path === 'projectGit.reportHeightTrace') {
     browserShell.projectGit.reportHeightTrace?.(toRecord(args[0]))

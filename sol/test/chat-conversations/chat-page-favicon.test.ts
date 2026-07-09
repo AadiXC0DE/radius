@@ -13,6 +13,7 @@ import {
   SOL_INTERNAL_PAGE_FAVICON_DATA_URI,
   TERMINAL_PAGE_FAVICON_DATA_URI,
   getBrowserTabFaviconsForUrl,
+  getFilePageFaviconDataUri,
   isSolInternalPageFavicon,
 } from '../../src/renderer/features/tabs/lib/chat-page-favicon.ts'
 
@@ -92,6 +93,54 @@ test('diffs page URLs use the diffs favicon asset', () => {
 
   assert.match(DIFFS_PAGE_FAVICON_DATA_URI, /^data:image\/png;base64,/)
   assert.notEqual(DIFFS_PAGE_FAVICON_DATA_URI, SOL_INTERNAL_PAGE_FAVICON_DATA_URI)
+})
+
+test('files page URLs use a file-type favicon derived from the selected file', () => {
+  const favicon = getFilePageFaviconDataUri('/repo/app/page.tsx')
+  for (const url of [
+    'sol://files/?path=%2Frepo%2Fapp%2Fpage.tsx',
+    'browser-shell://files/?path=%2Frepo%2Fapp%2Fpage.tsx',
+    'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/files/index.html?path=%2Frepo%2Fapp%2Fpage.tsx',
+    'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/repo/app/page.tsx:12',
+  ]) {
+    assert.deepEqual(
+      getBrowserTabFaviconsForUrl(
+        url,
+        [],
+        null,
+      ),
+      [favicon],
+    )
+  }
+  assert.match(favicon, /^data:image\/svg\+xml/)
+  assert.match(decodeURIComponent(favicon.split(',')[1] ?? ''), /data-sol-file-favicon="true"/)
+  assert.match(decodeURIComponent(favicon.split(',')[1] ?? ''), />TSX</)
+})
+
+test('files page URLs keep the page-emitted file favicon when it changes in-page', () => {
+  const emittedFavicon = getFilePageFaviconDataUri('/repo/app/SKILL.md')
+  assert.deepEqual(
+    getBrowserTabFaviconsForUrl(
+      'sol://files/?path=%2Frepo%2Fapp%2Fpage.tsx',
+      [emittedFavicon],
+      null,
+    ),
+    [emittedFavicon],
+  )
+})
+
+test('files page URLs prefer the page-rendered Seti favicon over the generated badge', () => {
+  const generatedFavicon = getFilePageFaviconDataUri('/repo/app/page.tsx')
+  const renderedSetiFavicon = 'data:image/png;base64,seti-rendered'
+
+  assert.deepEqual(
+    getBrowserTabFaviconsForUrl(
+      'sol://files/?path=%2Frepo%2Fapp%2Fpage.tsx',
+      [generatedFavicon, renderedSetiFavicon],
+      null,
+    ),
+    [renderedSetiFavicon],
+  )
 })
 
 test('chat streaming status swaps the tab favicon to the active agent indicator', () => {
@@ -179,6 +228,7 @@ test('sol internal page favicon can be identified for chrome theming', () => {
   assert.equal(isSolInternalPageFavicon(CHAT_PAGE_DONE_FAVICON_DATA_URI), false)
   assert.equal(isSolInternalPageFavicon(TERMINAL_PAGE_FAVICON_DATA_URI), false)
   assert.equal(isSolInternalPageFavicon(DIFFS_PAGE_FAVICON_DATA_URI), false)
+  assert.equal(isSolInternalPageFavicon(getFilePageFaviconDataUri('/repo/app/page.tsx')), false)
   assert.equal(isSolInternalPageFavicon('https://example.com/favicon.ico'), false)
   assert.equal(isSolInternalPageFavicon(null), false)
 })

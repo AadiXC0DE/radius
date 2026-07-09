@@ -137,7 +137,13 @@ import {
   type BrowserShellChooserDialogResponse,
 } from '@shared/choosers/contracts'
 import {
+  BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
+  BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
   FILE_DIALOG_SHOW_CHANNEL,
+  type BrowserShellListWorkspaceFilesRequest,
+  type BrowserShellListWorkspaceFilesResponse,
+  type BrowserShellReadTextFileRequest,
+  type BrowserShellReadTextFileResponse,
   type BrowserShellFileDialogRequest,
   type BrowserShellFileDialogResponse,
 } from '@shared/files/contracts'
@@ -2118,6 +2124,12 @@ export const browserShell = {
   },
   saveTextFile: (request: BrowserShellSaveTextFileRequest) => {
     return ipcRenderer.invoke(BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL, request) as Promise<BrowserShellSaveTextFileResponse>
+  },
+  readTextFile: (request: BrowserShellReadTextFileRequest) => {
+    return ipcRenderer.invoke(BROWSER_SHELL_READ_TEXT_FILE_CHANNEL, request) as Promise<BrowserShellReadTextFileResponse>
+  },
+  listWorkspaceFiles: (request: BrowserShellListWorkspaceFilesRequest) => {
+    return ipcRenderer.invoke(BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL, request) as Promise<BrowserShellListWorkspaceFilesResponse>
   },
 
   loadChatHistory: (request: ChatHistoryLoadRequest) => {

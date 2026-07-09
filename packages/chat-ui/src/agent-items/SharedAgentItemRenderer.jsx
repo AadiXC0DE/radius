@@ -21,8 +21,16 @@ import { createAssistantMarkdownComponents } from '../markdown/assistantMarkdown
 import { bytesWrittenFromToolContent, commandOutputToString, deriveFileResultViewModel, deriveIsNewFile, extractFileResults, fileContentFromToolContent, getDomain, getFileName, mergeToolResultDetails, toolContentToString, } from '../helpers/toolViewUtils';
 import { normalizeLanguage } from '../helpers/diffUtils';
 import { getSetiIconData } from './setiFileIcon';
-const assistantMarkdownComponents = createAssistantMarkdownComponents();
+import { useToolHostContext } from '../tools/ToolHostContext';
+const defaultAssistantMarkdownComponents = createAssistantMarkdownComponents();
 function SharedAgentItemRendererImpl({ item, isStreaming = false, solRendererRegistry, nestedInSharedHeading = false, }) {
+    const { fileLinkFromMarkdownHref, normalizeMarkdownHref } = useToolHostContext();
+    const assistantMarkdownComponents = React.useMemo(() => normalizeMarkdownHref || fileLinkFromMarkdownHref
+        ? createAssistantMarkdownComponents({
+            normalizeHref: normalizeMarkdownHref,
+            fileLinkFromHref: fileLinkFromMarkdownHref,
+        })
+        : defaultAssistantMarkdownComponents, [fileLinkFromMarkdownHref, normalizeMarkdownHref]);
     const renderDefault = () => {
         switch (item.kind) {
             case 'assistant':

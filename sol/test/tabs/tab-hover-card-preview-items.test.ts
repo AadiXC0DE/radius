@@ -9,6 +9,7 @@ import {
 } from '../../src/shared/internal-pages/urls.ts'
 import {
   buildTabHoverCardPreviewItems,
+  getTabHoverCardDisplayHost,
 } from '../../src/renderer/features/tabs/lib/tab-hover-card-preview-items.ts'
 import {
   buildChatHoverPreviewText,
@@ -113,6 +114,29 @@ test('buildTabHoverCardPreviewItems keeps ordinary split tab rows', () => {
       { title: 'Example', url: 'https://example.com/' },
       { title: 'Docs', url: 'https://docs.example.com/' },
     ],
+  )
+})
+
+test('buildTabHoverCardPreviewItems uses file paths for file tab metadata', () => {
+  const fileTab = {
+    displayTitle: 'setiFileIcon.tsx',
+    displayTitleSource: 'file' as const,
+    hoverPreviewText: 'packages/chat-ui/src/agent-items/setiFileIcon.tsx',
+    title: 'files',
+    url: 'sol://files/?path=%2FUsers%2Fdev%2Fwork%2Finspector%2Fpackages%2Fchat-ui%2Fsrc%2Fagent-items%2FsetiFileIcon.tsx',
+  }
+
+  assert.equal(
+    getTabHoverCardDisplayHost(fileTab),
+    'packages/chat-ui/src/agent-items/setiFileIcon.tsx',
+  )
+  assert.deepEqual(
+    buildTabHoverCardPreviewItems([fileTab], { includeDefaultRows: true }),
+    [{
+      title: 'setiFileIcon.tsx',
+      url: fileTab.url,
+      host: 'packages/chat-ui/src/agent-items/setiFileIcon.tsx',
+    }],
   )
 })
 

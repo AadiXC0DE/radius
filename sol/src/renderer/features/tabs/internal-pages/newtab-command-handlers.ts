@@ -50,6 +50,7 @@ interface NewtabCommandCallbacks {
   activeWebContents: WebContentsHandle
   state: NewtabCommandHandlerState
   onOpenUrl: (url: string, options?: { fullscreen?: boolean }) => void
+  onOpenUrlInTab: (url: string) => void
   onOpenUrlInSplit: (url: string) => void
   onCloseBrowserTab: (request: { browserTabId: number }) => void
   onTerminalCommandRunningChanged: (request: { browserTabId: number; running: boolean }) => void
@@ -205,6 +206,7 @@ const PAGE_MESSAGE_CHANNELS = [
   'chat:remove-project',
   'chat:select-recent-project',
   'newtab:open-url',
+  'newtab:open-url-in-tab',
   'newtab:open-url-in-split',
   'terminal:close-browser-tab',
   'terminal:command-running-changed',
@@ -232,6 +234,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     activeWebContents,
     state,
     onOpenUrl,
+    onOpenUrlInTab,
     onOpenUrlInSplit,
     onCloseBrowserTab,
     onTerminalCommandRunningChanged,
@@ -267,6 +270,14 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     const url = String(payload?.url || '')
     if (duplicate) return
     if (url) onOpenUrlInSplit(resolveInternalPageAlias(url))
+  }
+
+  const handleOpenUrlInTab = (rawPayload: unknown) => {
+    const payload = toPageMessagePayload(rawPayload)
+    const duplicate = shouldSkipDuplicateMessage('newtab:open-url-in-tab', rawPayload)
+    const url = String(payload?.url || '')
+    if (duplicate) return
+    if (url) onOpenUrlInTab(resolveInternalPageAlias(url))
   }
 
   const handleCloseBrowserTab = (rawPayload: unknown) => {
@@ -476,6 +487,7 @@ export function createNewtabCommandHandlers(callbacks: NewtabCommandCallbacks) {
     'chat:remove-project': handleChatRemoveProject,
     'chat:select-recent-project': handleSelectRecentProject,
     'newtab:open-url': handleOpenUrl,
+    'newtab:open-url-in-tab': handleOpenUrlInTab,
     'newtab:open-url-in-split': handleOpenUrlInSplit,
     'terminal:close-browser-tab': handleCloseBrowserTab,
     'terminal:command-running-changed': handleTerminalCommandRunningChanged,

@@ -4,6 +4,7 @@ import { Check, Copy } from 'lucide-react'
 
 import { CodeBlock } from './CodeBlock'
 import { FileTreeView, isFileTreeContent } from '../agent-items/FileTreeView'
+import { getSetiIconData } from '../agent-items/setiFileIcon'
 import { parseCodeReferenceLanguage } from '../helpers/markdownHelpers'
 import { capOutputForDisplay } from '../tools/output-cap'
 
@@ -30,6 +31,11 @@ function formatCodeBytes(bytes: number): string {
 const SHELL_CODE_LANGUAGES = new Set(['bash', 'sh', 'shell', 'zsh', 'terminal', 'console'])
 const BLOCK_COPY_BUTTON_CLASS =
   'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-neutral-500 opacity-0 transition-colors hover:bg-black/5 hover:text-neutral-800 focus-visible:opacity-100 focus-visible:outline-none dark:text-neutral-400 dark:hover:bg-white/10 dark:hover:text-neutral-100'
+
+export interface AssistantMarkdownFileLink {
+  filePath: string
+  line?: number | null
+}
 
 export function isShellCodeLanguage(language?: string): boolean {
   return SHELL_CODE_LANGUAGES.has((language ?? '').trim().toLowerCase())
@@ -204,8 +210,57 @@ function ShellMarkdownBlock({ code }: { code: string }) {
   )
 }
 
+function textFromReactNode(node: React.ReactNode): string {
+  if (node === null || node === undefined || typeof node === 'boolean') return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textFromReactNode).join('')
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    return textFromReactNode(node.props.children)
+  }
+  return ''
+}
+
+function AssistantFileLink({
+  children,
+  fileLink,
+  href,
+  rest,
+}: {
+  children: React.ReactNode
+  fileLink: AssistantMarkdownFileLink
+  href: string | undefined
+  rest: Record<string, unknown>
+}) {
+  const { component: Icon } = getSetiIconData(fileLink.filePath)
+  const childText = textFromReactNode(children)
+  const shouldAppendLine = Boolean(fileLink.line && !/\(\s*line\s+\d+\s*\)/iu.test(childText))
+
+  return (
+    <a
+      href={href}
+      className="inline text-[#339CFF] decoration-[#339CFF] underline-offset-2 no-underline hover:underline hover:decoration-dotted"
+      target="_blank"
+      rel="noopener noreferrer"
+      data-chat-file-link=""
+      {...rest}
+    >
+      <span
+        className="mr-1.5 inline-flex size-[1.1em] items-center justify-center align-middle text-current"
+        data-chat-file-link-icon=""
+        aria-hidden="true"
+      >
+        <Icon className="size-[1.1em]" color="currentColor" fontSize="1.45em" />
+      </span>
+      {children}
+      {shouldAppendLine ? ` (line ${fileLink.line})` : null}
+    </a>
+  )
+}
+
 export function createAssistantMarkdownComponents(options?: {
   inlineCodeRenderer?: (props: any) => React.ReactNode
+  normalizeHref?: (href: string) => string
+  fileLinkFromHref?: (href: string, normalizedHref: string) => AssistantMarkdownFileLink | null
 }): Partial<Components> {
   return {
     p({ node, children, ...props }: any) {
@@ -274,9 +329,26 @@ export function createAssistantMarkdownComponents(options?: {
     },
     a(props: any) {
       const { href, children, ...rest } = props
+      const normalizedHref = typeof href === 'string' && options?.normalizeHref
+        ? options.normalizeHref(href)
+        : href
+      const fileLink = typeof href === 'string' && typeof normalizedHref === 'string'
+        ? options?.fileLinkFromHref?.(href, normalizedHref) ?? null
+        : null
+      if (fileLink) {
+        return (
+          <AssistantFileLink
+            href={normalizedHref}
+            fileLink={fileLink}
+            rest={rest}
+          >
+            {children}
+          </AssistantFileLink>
+        )
+      }
       return (
         <a
-          href={href}
+          href={normalizedHref}
           className="text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
           target="_blank"
           rel="noopener noreferrer"

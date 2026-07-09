@@ -96,6 +96,8 @@ type CoronaExtensionWindow = Window & {
   browserShell?: Record<string, unknown> & {
     debugLog?: (payload: BrowserShellDebugLogPayload) => Promise<boolean>
     getPathForFile?: (file: File) => string
+    readTextFile?: (request: unknown) => Promise<unknown>
+    listWorkspaceFiles?: (request: unknown) => Promise<unknown>
   }
   chrome?: Record<string, unknown>
   solGetPathForFile?: (file: File) => string
@@ -912,6 +914,8 @@ export function installSolCoreSurfaceBrowserShellShim(): void {
     // The sol-core contentview preload exposes webUtils.getPathForFile so
     // internal pages can resolve dropped Files to absolute paths.
     getPathForFile: existingBrowserShell.getPathForFile ?? root.solGetPathForFile,
+    readTextFile: existingBrowserShell.readTextFile ?? ((request: unknown) => requestOne(client, 'fs.read', request)),
+    listWorkspaceFiles: existingBrowserShell.listWorkspaceFiles ?? ((request: unknown) => requestOne(client, 'fs.list', request)),
     skills: existingBrowserShell.skills ?? skills,
     projectGit: existingBrowserShell.projectGit ?? projectGit,
     // Prefer the direct contentview preload terminal bridge when it exists.

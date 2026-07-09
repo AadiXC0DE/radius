@@ -208,6 +208,12 @@ import type { BrowserShellProfilesApi } from '@shared/profiles/contracts'
 import type { SettingsWindowShowOptions } from '@shared/settings/contracts'
 import type { OpenUrlInTabRequest } from '@shared/tabs/open-url-in-tab'
 import type {
+  BrowserShellListWorkspaceFilesRequest,
+  BrowserShellListWorkspaceFilesResponse,
+  BrowserShellReadTextFileRequest,
+  BrowserShellReadTextFileResponse,
+} from '@shared/files/contracts'
+import type {
   DownloadActionResponse,
   DownloadTestActionLogEntry,
   DownloadsEventPayload,
@@ -1789,6 +1795,8 @@ declare global {
       readClipboardText: () => Promise<string>
       writeClipboardText: (text: string) => Promise<boolean>
       saveTextFile: (request: BrowserShellSaveTextFileRequest) => Promise<BrowserShellSaveTextFileResponse>
+      readTextFile: (request: BrowserShellReadTextFileRequest) => Promise<BrowserShellReadTextFileResponse>
+      listWorkspaceFiles: (request: BrowserShellListWorkspaceFilesRequest) => Promise<BrowserShellListWorkspaceFilesResponse>
       loadChatHistory: (request: ChatHistoryLoadRequest) => Promise<BrowserShellPersistedChatSession>
       saveChatHistory: (request: ChatHistorySaveRequest) => Promise<void>
       upsertChatConversations: (

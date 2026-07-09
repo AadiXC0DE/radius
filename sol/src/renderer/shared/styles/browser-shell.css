@@ -2527,6 +2527,10 @@ html, body, #app {
   transform: translateY(var(--internal-chat-start-input-translate-y));
 }
 
+.internal-chat-surface--start[data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-accessory-placement='bottom-right'] {
+  transform: translateY(var(--internal-chat-start-input-translate-y));
+}
+
 .internal-chat-surface [data-chat-input-shell] button:not(:disabled):not([aria-label='Send message']):not([aria-label='Stop run']):hover,
 .internal-chat-surface [data-chat-input-shell] button:not(:disabled):not([aria-label='Send message']):not([aria-label='Stop run']):focus-visible {
   background: var(--newtab-control-hover-bg);
@@ -4728,8 +4732,8 @@ html, body, #app {
 }
 
 .tabs-sidebar__tab[data-in-group='true'] .tabs-sidebar__favicon img {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
 
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:not([data-active='true']):hover,
@@ -4934,8 +4938,8 @@ html, body, #app {
 }
 
 .tabs-sidebar__favicon img {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   object-fit: cover;
   border-radius: 3px;
   pointer-events: none;
@@ -6613,8 +6617,8 @@ html, body, #app {
 }
 
 .horizontal-pinned-tab__favicon img {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 4px;
   object-fit: cover;
   -webkit-user-drag: none;

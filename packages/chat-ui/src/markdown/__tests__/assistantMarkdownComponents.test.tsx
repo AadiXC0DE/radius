@@ -83,4 +83,52 @@ describe('assistant markdown shell blocks', () => {
     expect(rendered).not.toContain('<header')
     expect(rendered).not.toContain('border-b')
   })
+
+  it('renders local file links with a leading file icon and line label', () => {
+    const components = createAssistantMarkdownComponents({
+      normalizeHref: (href) => href.includes('DEVELOPMENT.md')
+        ? 'sol://files/?path=%2Frepo%2Fapp%2FDEVELOPMENT.md'
+        : 'sol://files/?path=%2Frepo%2Fapp%2Fpackage.json&line=7',
+      fileLinkFromHref: (href) => href.includes('DEVELOPMENT.md')
+        ? { filePath: '/repo/app/DEVELOPMENT.md' }
+        : {
+            filePath: '/repo/app/package.json',
+            line: 7,
+          },
+    })
+    const Anchor = components.a
+    expect(Anchor).toBeTypeOf('function')
+
+    const rendered = renderToStaticMarkup(
+      <>
+        {Anchor?.({
+          href: 'file:///repo/app/package.json?line=7',
+          children: 'package.json',
+        })}
+      </>,
+    )
+
+    expect(rendered).toContain('data-chat-file-link=""')
+    expect(rendered).toContain('data-chat-file-link-icon=""')
+    expect(rendered).toContain('href="sol://files/?path=%2Frepo%2Fapp%2Fpackage.json&amp;line=7"')
+    expect(rendered).toContain('package.json (line 7)')
+    expect(rendered).toContain('no-underline')
+    expect(rendered).toContain('text-[#339CFF]')
+    expect(rendered).toContain('decoration-[#339CFF]')
+    expect(rendered).toContain('hover:decoration-dotted')
+    expect(rendered).toContain('color:currentColor')
+    expect(rendered).toContain('font-size:1.45em')
+    expect(rendered).toContain('align-middle')
+
+    const markdownRendered = renderToStaticMarkup(
+      <>
+        {Anchor?.({
+          href: 'file:///repo/app/DEVELOPMENT.md',
+          children: 'DEVELOPMENT.md',
+        })}
+      </>,
+    )
+    expect(markdownRendered).toContain('\uE04D')
+    expect(markdownRendered).not.toContain('\uE060')
+  })
 })

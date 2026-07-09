@@ -240,6 +240,7 @@ function assertPackagedSolCoreExtension(resourcesPath) {
     [path.join('pages', 'chat', 'index.html'), 'Sol Core chat page'],
     [path.join('pages', 'terminal', 'index.html'), 'Sol Core terminal page'],
     [path.join('pages', 'diffs', 'index.html'), 'Sol Core diffs page'],
+    [path.join('pages', 'files', 'index.html'), 'Sol Core files page'],
   ]) {
     assertFile(path.join(extensionPath, relativePath), label)
   }
@@ -498,6 +499,7 @@ function makeFixture(root, arch) {
     path.join('out', 'sol-core-extension', 'pages', 'chat', 'index.html'),
     path.join('out', 'sol-core-extension', 'pages', 'terminal', 'index.html'),
     path.join('out', 'sol-core-extension', 'pages', 'diffs', 'index.html'),
+    path.join('out', 'sol-core-extension', 'pages', 'files', 'index.html'),
   ]) {
     const filePath = path.join(resourcesPath, 'app.asar.unpacked', relativePath)
     mkdirSync(path.dirname(filePath), { recursive: true })
