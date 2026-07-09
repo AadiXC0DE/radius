@@ -1,4 +1,4 @@
-import { BrowserWindow, type WebContents } from 'electron'
+import { app, BrowserWindow, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 
 import {
@@ -60,6 +60,12 @@ import {
   unregisterBrowserHarnessCursorTurn,
 } from '@main/features/browser-harness/cursor/browser-harness-cursor'
 import { browserSessions } from '@main/features/browser-harness/session'
+import {
+  finishBrowserTraceForTurn,
+  recordBrowserTraceEvents,
+  type BrowserTraceTurnMeta,
+} from '@main/features/browser-harness/consolidation'
+import { isPrivateBrowsingProfileId } from '@main/features/private-browsing/private-browsing'
 import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
 import { getRuntimeManagedAgentExtensionForProvider } from '@main/lib/agent-runtime/extensions/service.ts'
 import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
@@ -153,6 +159,21 @@ function steerImagesFromRequest(
     }]
   })
   return images.length > 0 ? images : undefined
+}
+
+/**
+ * Browser-run traces feed the offline skill consolidation pass. Private
+ * browsing turns never record traces — knowledge learned there must not
+ * persist into the profile's skills.
+ */
+function browserTraceMetaForTurn(active: { turnId: string; conversationId: string; request: BrowserShellChatTurnStartRequest }): BrowserTraceTurnMeta | null {
+  const profileId = active.request.context.identity.profileId
+  if (profileId && isPrivateBrowsingProfileId(profileId)) return null
+  return {
+    turnId: active.turnId,
+    conversationId: active.conversationId,
+    profileId,
+  }
 }
 
 function logChatSendDebug(stage: string, detail: Record<string, unknown> = {}): void {
@@ -1237,6 +1258,8 @@ export class ChatTurnService {
         active.emittedTerminalEventKinds.add(solEvent.kind)
       }
     }
+    const canonicalTraceMeta = browserTraceMetaForTurn(active)
+    if (canonicalTraceMeta) recordBrowserTraceEvents(canonicalTraceMeta, events)
     logChatSendDebug('chat-turn-service:append-canonical-events', {
       requestId: active.requestId,
       turnId: active.turnId,
@@ -1289,6 +1312,8 @@ export class ChatTurnService {
         active.emittedTerminalEventKinds.add(solEvent.kind)
       }
     }
+    const agentTraceMeta = browserTraceMetaForTurn(active)
+    if (agentTraceMeta) recordBrowserTraceEvents(agentTraceMeta, events)
     logChatSendDebug('chat-turn-service:append-agent-event', {
       requestId: active.requestId,
       turnId: active.turnId,
@@ -1446,6 +1471,14 @@ export class ChatTurnService {
       console.warn('[chat-turn-service] failed to persist completed chat history:', error instanceof Error ? error.message : String(error))
     })
     this.finishTurnTccTelemetry(active, status, endPayload.message, completedAt)
+    const traceMeta = browserTraceMetaForTurn(active)
+    if (traceMeta) {
+      finishBrowserTraceForTurn(active.turnId, traceMeta, {
+        userDataPath: app.getPath('userData'),
+        status,
+        goal: latestUserTextFromRequest(active.request),
+      })
+    }
     this.sendEnd(active, endPayload)
     this.disposeActiveTurn(active)
   }
