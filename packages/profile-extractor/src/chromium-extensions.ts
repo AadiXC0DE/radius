@@ -10,6 +10,8 @@ export type ChromiumExtensionInstallation = {
   manifestVersion: 2 | 3
   versionDirectory: string
   path: string
+  /** Pinned to the source browser's toolbar; null when the profile records no pinning state. */
+  pinnedInSource: boolean | null
 }
 
 export type ChromiumExtensionImportCompatibility =
@@ -20,7 +22,9 @@ type ChromiumExtensionPreferences = {
   extensions?: {
     settings?: Record<string, {
       state?: unknown
+      disable_reasons?: unknown
     }>
+    pinned_extensions?: unknown
   }
 }
 
@@ -36,7 +40,23 @@ function readJsonObject(path: string): Record<string, unknown> | null {
 }
 
 function readPreferences(profilePath: string): ChromiumExtensionPreferences {
-  return readJsonObject(join(profilePath, 'Preferences')) as ChromiumExtensionPreferences | null ?? {}
+  // Chrome splits extension prefs across two files: tracked prefs such as
+  // extensions.settings live in "Secure Preferences" (macOS/Windows), while
+  // extensions.pinned_extensions stays in "Preferences". Merge both, with the
+  // secure file winning per extension id.
+  const plain = readJsonObject(join(profilePath, 'Preferences')) as ChromiumExtensionPreferences | null
+  const secure = readJsonObject(join(profilePath, 'Secure Preferences')) as ChromiumExtensionPreferences | null
+  return {
+    extensions: {
+      settings: {
+        ...plain?.extensions?.settings,
+        ...secure?.extensions?.settings,
+      },
+      pinned_extensions: Array.isArray(plain?.extensions?.pinned_extensions)
+        ? plain.extensions.pinned_extensions
+        : secure?.extensions?.pinned_extensions,
+    },
+  }
 }
 
 function isDirectory(path: string): boolean {
@@ -64,7 +84,18 @@ function enabledByPreferences(
 ): boolean {
   const setting = preferences.extensions?.settings?.[extensionId]
   const state = setting?.state
-  return typeof state === 'number' ? state !== 0 : true
+  if (typeof state === 'number' && state === 0) return false
+  // Modern Chrome drops the numeric state and records disablement as a
+  // non-empty disable_reasons list instead.
+  const disableReasons = setting?.disable_reasons
+  if (Array.isArray(disableReasons) && disableReasons.length > 0) return false
+  return true
+}
+
+function pinnedExtensionIds(preferences: ChromiumExtensionPreferences): Set<string> | null {
+  const pinned = preferences.extensions?.pinned_extensions
+  if (!Array.isArray(pinned)) return null
+  return new Set(pinned.filter((entry): entry is string => typeof entry === 'string'))
 }
 
 function extensionManifest(path: string): Record<string, unknown> | null {
@@ -147,6 +178,7 @@ function latestVersionDirectory(extensionRoot: string): ChromiumExtensionInstall
     manifestVersion: latest.manifest.manifest_version as 2 | 3,
     versionDirectory: latest.versionDirectory,
     path: resolve(latest.path),
+    pinnedInSource: null,
   }
 }
 
@@ -155,12 +187,19 @@ export function discoverChromiumExtensions(profilePath: string): ChromiumExtensi
   if (!existsSync(extensionRoot) || !isDirectory(extensionRoot)) return []
 
   const preferences = readPreferences(profilePath)
+  const pinnedIds = pinnedExtensionIds(preferences)
   return readdirSync(extensionRoot)
     .filter((extensionId) => CHROMIUM_EXTENSION_ID_PATTERN.test(extensionId))
     .filter((extensionId) => enabledByPreferences(preferences, extensionId))
     .map((extensionId) => {
       const installation = latestVersionDirectory(join(extensionRoot, extensionId))
-      return installation ? { ...installation, id: extensionId } : null
+      return installation
+        ? {
+            ...installation,
+            id: extensionId,
+            pinnedInSource: pinnedIds === null ? null : pinnedIds.has(extensionId),
+          }
+        : null
     })
     .filter((entry): entry is ChromiumExtensionInstallation => entry !== null)
 }
