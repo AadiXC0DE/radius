@@ -1593,6 +1593,104 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
   }
 })
 
+test('codex bridge reports failed turns from turn/completed status', async () => {
+  // The current app-server protocol has no turn/failed notification; failures
+  // arrive as turn/completed with turn.status === 'failed' and turn.error.
+  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-turn-failed-'))
+  const serverPath = join(dir, 'fake-codex-turn-failed-server.mjs')
+  const codexHome = join(dir, 'codex-home')
+  await mkdir(codexHome, { recursive: true })
+  await writeFile(serverPath, `
+    import readline from 'node:readline'
+
+    const rl = readline.createInterface({ input: process.stdin })
+    rl.on('line', (line) => {
+      const message = JSON.parse(line)
+      if (message.method === 'initialize') {
+        process.stdout.write(JSON.stringify({ id: message.id, result: {} }) + '\\n')
+        return
+      }
+      if (message.method === 'thread/start') {
+        process.stdout.write(JSON.stringify({ id: message.id, result: { thread: { id: 'thread-turn-failed' } } }) + '\\n')
+        return
+      }
+      if (message.method === 'turn/start') {
+        process.stdout.write(JSON.stringify({ id: message.id, result: { turn: { id: 'turn-failed', status: 'running' } } }) + '\\n')
+        setTimeout(() => {
+          process.stdout.write(JSON.stringify({ method: 'turn/started', params: { threadId: 'thread-turn-failed', turnId: 'turn-failed' } }) + '\\n')
+          process.stdout.write(JSON.stringify({
+            method: 'turn/completed',
+            params: {
+              threadId: 'thread-turn-failed',
+              turn: { id: 'turn-failed', items: [], status: 'failed', error: { message: 'model overloaded' } },
+            },
+          }) + '\\n')
+        }, 0)
+      }
+    })
+  `)
+  const binaryRuntime = await writeFakeBundledCodex(dir, `
+    import ${JSON.stringify(serverPath)}
+  `)
+  const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
+  const previousCodexHome = process.env.CODEX_HOME
+
+  try {
+    process.env.CODEX_HOME = codexHome
+    const endPayloads: unknown[] = []
+    await runCodexBridgeChat({
+      requestId: 'request-turn-failed',
+      chatId: 'chat-turn-failed',
+      cwd: dir,
+      request: {
+        requestId: 'request-turn-failed',
+        // Unique per run: the codex thread store persists conversation->thread
+        // mappings globally, and a reused id makes the runner send
+        // thread/resume, which this fake server does not implement.
+        conversationId: `conversation-turn-failed-${Date.now()}`,
+        sessionId: 'chat-turn-failed',
+        context: {
+          identity: {
+            browserTabId: 1,
+            conversationId: 'conversation-turn-failed',
+            sessionId: 'chat-turn-failed',
+            scopeId: 'scope-turn-failed',
+            projectPath: dir,
+            persistenceRootPath: join(dir, 'persist'),
+          },
+          runtime: {
+            provider: 'codex-bridge',
+            model: 'codex-bridge/gpt-5.6-sol',
+            intelligenceLevel: 'medium',
+            speed: 'standard',
+            agentExecutionMode: 'project',
+            permissionMode: 'ask',
+          },
+          openBrowserTabs: [],
+        },
+        request: {
+          scopeId: 'scope-turn-failed',
+          messages: [
+            { id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'Fail this turn' }] },
+          ],
+        },
+      },
+      sink: {
+        emitCanonicalEvents: () => {},
+        authFallback: () => {},
+        end: (payload) => endPayloads.push(payload),
+      },
+    })
+
+    assert.deepEqual(endPayloads, [{ ok: false, reason: 'error', message: 'model overloaded' }])
+  } finally {
+    restoreResourcesPath()
+    if (previousCodexHome === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = previousCodexHome
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('codex bridge steer rejects when there is no active run', async () => {
   // The app-server has no queue: turn/steer only lands on the in-flight turn.
   // A steer with no active run must reject (not silently drop) so the chat
