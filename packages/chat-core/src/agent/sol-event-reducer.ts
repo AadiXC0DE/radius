@@ -1,6 +1,7 @@
 import type { AgentEvent } from './types'
 import type { AgentEventItem, AgentRunEntry } from './output-types'
 import type { ContextWindowState } from '../context/types'
+import type { InterleavedToolGrouping } from './legacy-harness-compat'
 import { IncrementalAgentProcessor } from '../IncrementalAgentProcessor'
 import {
   projectCanonicalSolEventToAgentEvents,
@@ -102,6 +103,13 @@ export class SolAgentEventReducer {
   private latestTurnId: string | null = null
   private readonly lastSeqByTurnId = new Map<string, number>()
   private terminalStatus: SolAgentEventReducerState['terminalStatus'] = 'idle'
+  /**
+   * Harness-declared interleaved grouping mode, read from `turn.started`
+   * payloads (stamped by chat-turn-service from the manifest). Latest turn
+   * wins; absent on old journals, where the processor's legacy source map
+   * takes over.
+   */
+  private interleavedToolGrouping: InterleavedToolGrouping | undefined
   private state = createSolAgentEventReducerState()
 
   getState(): SolAgentEventReducerState {
@@ -164,7 +172,10 @@ export class SolAgentEventReducer {
     }
 
     const ordered = this.orderedEvents
-    const processed = this.processor.processEvents(this.agentEvents, { isStreaming: options.isStreaming ?? false })
+    const processed = this.processor.processEvents(this.agentEvents, {
+      isStreaming: options.isStreaming ?? false,
+      ...(this.interleavedToolGrouping ? { interleavedToolGrouping: this.interleavedToolGrouping } : {}),
+    })
     const assistantText = this.reduceAssistantText()
     const tools = Array.from(this.toolsById.values()).sort((a, b) => a.lastSeq - b.lastSeq)
     const permissions = Array.from(this.permissionsById.values()).sort((a, b) => a.lastSeq - b.lastSeq)
@@ -207,6 +218,7 @@ export class SolAgentEventReducer {
     this.latestTurnId = null
     this.lastSeqByTurnId.clear()
     this.terminalStatus = 'idle'
+    this.interleavedToolGrouping = undefined
   }
 
   private applyReducedEvent(event: CanonicalSolAgentEvent): void {
@@ -270,7 +282,14 @@ export class SolAgentEventReducer {
       // Intentionally not tracked in the reduced state (no-ops, but explicit so
       // the exhaustiveness check holds): lifecycle/heartbeat, message/reasoning
       // start markers, and reasoning/system rows handled by the processor layer.
-      case 'turn.started':
+      case 'turn.started': {
+        const transcript = (event.payload as { transcript?: { interleavedTools?: unknown } } | undefined)?.transcript
+        const mode = transcript?.interleavedTools
+        if (mode === 'all' || mode === 'explore-and-edits') {
+          this.interleavedToolGrouping = mode
+        }
+        return
+      }
       case 'turn.heartbeat':
       case 'message.started':
       case 'reasoning.started':

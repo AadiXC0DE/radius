@@ -67,7 +67,11 @@ import {
 } from '@main/features/browser-harness/consolidation'
 import { isPrivateBrowsingProfileId } from '@main/features/private-browsing/private-browsing'
 import { abortPiRun, runPiChat, steerPiRun } from '@main/lib/pi/pi-runner'
-import { getRuntimeManagedAgentExtensionForProvider } from '@main/lib/agent-runtime/extensions/service.ts'
+import {
+  getAgentHarnessTranscriptCapabilitiesForProvider,
+  getRuntimeManagedAgentExtensionForProvider,
+} from '@main/lib/agent-runtime/extensions/service.ts'
+import type { AgentHarnessTranscriptCapabilities } from '@main/lib/agent-runtime/extensions/plugin-types.ts'
 import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
 import type {
   RuntimeAgentCanonicalEventInput,
@@ -313,6 +317,19 @@ function harnessProviderForModel(model?: string | null): BrowserShellRuntimeProv
   return undefined
 }
 
+/** Pi is first-party (not a harness extension), so its transcript mode is declared here. */
+const PI_TRANSCRIPT_CAPABILITIES: AgentHarnessTranscriptCapabilities = { interleavedTools: 'all' }
+
+/**
+ * Transcript presentation capabilities stamped onto `turn.started` so the
+ * journal replays each turn with the grouping mode it ran under. Unknown
+ * providers get undefined; the transcript falls back to its legacy source map.
+ */
+function transcriptCapabilitiesForSource(source: string): AgentHarnessTranscriptCapabilities | undefined {
+  if (source === PI_RUNTIME_PROVIDER_ID) return PI_TRANSCRIPT_CAPABILITIES
+  return getAgentHarnessTranscriptCapabilitiesForProvider(source as BrowserShellRuntimeProvider)
+}
+
 function activeTurnSourceForRequest(request: BrowserShellChatTurnStartRequest): BrowserShellRuntimeProvider | null {
   const declaredProvider = request.context.runtime.provider
   const model = request.context.runtime.model?.trim() || request.request.model?.trim()
@@ -527,10 +544,12 @@ export class ChatTurnService {
     })
     registerBrowserHarnessCursorTurn(controlLease, webContents)
 
+    const transcript = transcriptCapabilitiesForSource(source)
     const initial = this.appendServiceEvent(active, 'turn.started', {
       requestId: request.requestId,
       model: modelId,
       provider: source,
+      ...(transcript ? { transcript } : {}),
     })
 
     return {
@@ -624,12 +643,14 @@ export class ChatTurnService {
       activeTurnIndex,
     })
 
+    const transcript = transcriptCapabilitiesForSource(args.source)
     this.appendServiceEvent(active, 'turn.started', {
       requestId,
       model: args.modelId,
       provider: args.source,
       origin: 'agent',
       reason: args.reason,
+      ...(transcript ? { transcript } : {}),
     })
     this.appendServiceEvent(active, 'system.notice', {
       level: 'info',

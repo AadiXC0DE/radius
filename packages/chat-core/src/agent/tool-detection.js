@@ -9,6 +9,7 @@
  * regex-based detection functions. These functions remain for backward compatibility
  * and for cases where raw events haven't been normalized by an adapter.
  */
+import { INTERLEAVED_ADAPTER_IDS } from './legacy-harness-compat';
 // ============================================================================
 // Tool Type Patterns
 // ============================================================================
@@ -43,11 +44,15 @@ export const BASH_EXPLORE_PATTERNS = [
 // Adapter Detection
 // ============================================================================
 /**
- * Adapter IDs that use interleaved batch handling for explore tools
+ * @deprecated relocated to `legacy-harness-compat` — harnesses now declare
+ * their interleaved mode on the manifest (`runtime.transcript`), stamped
+ * onto `turn.started`; the id list serves journaled turns only. Re-exported
+ * here so existing imports keep working.
  */
-export const INTERLEAVED_ADAPTER_IDS = ['codex', 'codex-bridge', 'claude-code', 'cursor', 'opencode', 'pi'];
+export { INTERLEAVED_ADAPTER_IDS };
+/** @deprecated prefer the turn-declared interleaved mode; see INTERLEAVED_ADAPTER_IDS. */
 export function isInterleavedAdapter(adapterId) {
-    return INTERLEAVED_ADAPTER_IDS.includes(adapterId);
+    return INTERLEAVED_ADAPTER_IDS.includes(adapterId ?? '');
 }
 // ============================================================================
 // Tool Detection Functions

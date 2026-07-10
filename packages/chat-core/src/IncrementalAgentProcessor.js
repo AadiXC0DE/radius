@@ -8,9 +8,10 @@
  * Inspired by VSCode's chat rendering architecture which uses similar
  * incremental diffing and state tracking for efficient streaming.
  */
-import { isBashExploreCommand, isImageProcessingEdit, isExploreLikeTool, isInspectorNativeTool, isInterleavedAdapter, } from './agent/tool-detection';
+import { isBashExploreCommand, isImageProcessingEdit, isExploreLikeTool, isInspectorNativeTool, } from './agent/tool-detection';
 import { groupInterleavedBatches } from './agent/group-interleaved';
 import { isCompactionItem, isPlanItem, isSubagentItem } from './agent/tool-semantics';
+import { legacyInterleavedModeForSource } from './agent/legacy-harness-compat';
 import { reconcileText } from './agent/reconcile-text';
 function isSyntheticPermissionCallId(callId) {
     return (callId.startsWith('codex-permission-') ||
@@ -47,6 +48,9 @@ export class IncrementalAgentProcessor {
     toolParentThinkingKey = new Map();
     // Adapter tracking for agent-specific behavior
     adapterId;
+    // Harness-declared interleaved grouping mode (turn.started payload); when
+    // unset the legacy adapterId source map decides.
+    interleavedToolGrouping;
     // Codex-specific: Track interleaved batches per run for InterleavedExploreItem
     // Each batch is separated by assistant text
     interleavedBatchesByRunId = new Map();
@@ -65,6 +69,10 @@ export class IncrementalAgentProcessor {
     cachedItems = null;
     cachedRuns = null;
     isDirty = false;
+    /** Effective interleaved grouping: turn-declared mode, else the legacy source map. */
+    interleavedMode() {
+        return this.interleavedToolGrouping ?? legacyInterleavedModeForSource(this.adapterId);
+    }
     /**
      * Process events incrementally. Only processes events not yet seen.
      * Returns the full list of items (can be used with diff-based rendering).
@@ -73,6 +81,9 @@ export class IncrementalAgentProcessor {
         // Store adapterId for use in nesting logic
         if (options?.adapterId !== undefined) {
             this.adapterId = options.adapterId;
+        }
+        if (options?.interleavedToolGrouping !== undefined) {
+            this.interleavedToolGrouping = options.interleavedToolGrouping;
         }
         // Auto-detect adapter from events if not explicitly set
         if (!this.adapterId && events.length > 0) {
@@ -371,7 +382,7 @@ export class IncrementalAgentProcessor {
         return item;
     }
     applyThinkingEvent(evt, runId) {
-        const usesInterleavedBatches = isInterleavedAdapter(this.adapterId);
+        const usesInterleavedBatches = this.interleavedMode() !== 'off';
         // For adapters that use interleaved batches (Codex, Claude Code): track thinking in current batch
         if (usesInterleavedBatches) {
             const batch = this.getCurrentInterleavedBatch(runId, evt.timestampMs);
@@ -551,7 +562,7 @@ export class IncrementalAgentProcessor {
         // Whitespace-only deltas (e.g. leading "\n\n") would otherwise prematurely
         // collapse the explore phase and let an in-progress thinking/tool stream
         // render after the assistant block.
-        if (isInterleavedAdapter(this.adapterId) && text.trim().length > 0) {
+        if (this.interleavedMode() !== 'off' && text.trim().length > 0) {
             this.closeCurrentInterleavedBatch(runId, evt.timestampMs);
         }
         const item = this.ensureAssistant(runId, evt.modelCallId);
@@ -663,7 +674,7 @@ export class IncrementalAgentProcessor {
         if (isNewTool && item.startedAtMs === undefined) {
             item.startedAtMs = evt.timestampMs ?? Date.now();
         }
-        const usesInterleavedBatches = isInterleavedAdapter(this.adapterId);
+        const usesInterleavedBatches = this.interleavedMode() !== 'off';
         // For adapters that use interleaved batches: add work tools to the current batch
         // on FIRST occurrence (regardless of subtype - some adapters might send
         // 'completed' first).
@@ -717,11 +728,7 @@ export class IncrementalAgentProcessor {
                 const isExploreLike = item.tool?.isExploreLike ?? isExploreLikeTool(item.toolName, item.label, eventPayload);
                 const isPermissionLifecycleTool = Boolean(evt.permissionRequest) || isSyntheticPermissionCallId(evt.callId);
                 const shouldAddToInterleaved = !isPermissionLifecycleTool &&
-                    (this.adapterId === 'codex' ||
-                        this.adapterId === 'codex-bridge' ||
-                        this.adapterId === 'claude-code' ||
-                        this.adapterId === 'opencode' ||
-                        this.adapterId === 'pi' ||
+                    (this.interleavedMode() === 'all' ||
                         isExploreLike ||
                         isEditTool);
                 if (shouldAddToInterleaved) {
@@ -1127,7 +1134,7 @@ export class IncrementalAgentProcessor {
      * For other agents: Returns items unchanged.
      */
     groupAndNestItems(items) {
-        const usesInterleavedBatches = isInterleavedAdapter(this.adapterId);
+        const usesInterleavedBatches = this.interleavedMode() !== 'off';
         const grouped = [];
         if (usesInterleavedBatches) {
             const result = groupInterleavedBatches(items, this.interleavedBatchesByRunId, this.toolsInInterleaved, { skipBashWithoutCommand: true });
