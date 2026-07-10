@@ -73,12 +73,14 @@ function serializeExtensionLabel(installation: ChromiumExtensionInstallation): s
 function pinImportedExtensionAction(
   extensions: NonNullable<ExtensionSession['extensions']>,
   extension: Extension,
+  pinned: boolean,
 ): void {
   try {
-    extensions.setActionPinned?.(extension.id, true)
+    extensions.setActionPinned?.(extension.id, pinned)
   } catch (error) {
     console.warn('[browser-shell:extensions] failed to pin imported extension action', {
       extensionId: extension.id,
+      pinned,
       error,
     })
   }
@@ -131,7 +133,10 @@ export async function importBrowserExtensionsToProfile(options: {
       if (existing) {
         persistExtensionPathForProfile(options.profile.id, destination)
       }
-      pinImportedExtensionAction(ses.extensions, extension)
+      // Mirror the source browser's toolbar pinning. Profiles without recorded
+      // pinning state fall back to pinned so imported extensions stay reachable
+      // (Sol has no unpinned-extensions overflow menu).
+      pinImportedExtensionAction(ses.extensions, extension, installation.pinnedInSource ?? true)
       if (extension.id !== installation.id) {
         warnings.push(
           `Imported ${serializeExtensionLabel(installation)} with generated extension id ${extension.id}.`,

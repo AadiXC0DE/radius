@@ -54,7 +54,72 @@ test('Chromium extension discovery returns enabled latest unpacked extension ver
     assert.equal(enabled?.versionDirectory, '8.6_0')
     assert.equal(enabled?.path, latestPath)
     assert.ok(extensions.some((extension) => extension.id === nonDisabledId))
+    assert.ok(extensions.every((extension) => extension.pinnedInSource === null))
     assert.equal(chromiumExtensionCount(profilePath), 2)
+  } finally {
+    rmSync(profilePath, { recursive: true, force: true })
+  }
+})
+
+test('Chromium extension discovery honors Secure Preferences settings and disable_reasons', () => {
+  const profilePath = mkdtempSync(join(tmpdir(), 'profile-extractor-extension-secure-'))
+  try {
+    const enabledId = 'fdpohaocaechififmbbbbbknoalclacl'
+    const disabledByReasonsId = 'liecbddmkiiihnedobmlmillhodjkdmb'
+    const disabledByStateId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    makeExtension(profilePath, enabledId, '1.0_0', { name: 'Enabled', version: '1.0' })
+    makeExtension(profilePath, disabledByReasonsId, '1.0_0', { name: 'Disabled by reasons', version: '1.0' })
+    makeExtension(profilePath, disabledByStateId, '1.0_0', { name: 'Disabled by state', version: '1.0' })
+    writeJson(join(profilePath, 'Preferences'), {
+      extensions: {
+        pinned_extensions: [enabledId, disabledByReasonsId],
+      },
+    })
+    writeJson(join(profilePath, 'Secure Preferences'), {
+      extensions: {
+        settings: {
+          [enabledId]: { disable_reasons: [] },
+          [disabledByReasonsId]: { disable_reasons: [1] },
+          [disabledByStateId]: { state: 0 },
+        },
+      },
+    })
+
+    const extensions = discoverChromiumExtensions(profilePath)
+    assert.deepEqual(extensions.map((extension) => extension.id), [enabledId])
+    assert.equal(extensions[0]?.pinnedInSource, true)
+  } finally {
+    rmSync(profilePath, { recursive: true, force: true })
+  }
+})
+
+test('Chromium extension discovery reports the source toolbar pinned state', () => {
+  const profilePath = mkdtempSync(join(tmpdir(), 'profile-extractor-extension-pinned-'))
+  try {
+    const pinnedId = 'fdpohaocaechififmbbbbbknoalclacl'
+    const unpinnedId = 'liecbddmkiiihnedobmlmillhodjkdmb'
+    makeExtension(profilePath, pinnedId, '1.0_0', { name: 'Pinned', version: '1.0' })
+    makeExtension(profilePath, unpinnedId, '1.0_0', { name: 'Unpinned', version: '1.0' })
+    writeJson(join(profilePath, 'Preferences'), {
+      extensions: {
+        pinned_extensions: [pinnedId, 42],
+      },
+    })
+
+    const extensions = discoverChromiumExtensions(profilePath)
+    assert.equal(extensions.length, 2)
+    assert.equal(extensions.find((extension) => extension.id === pinnedId)?.pinnedInSource, true)
+    assert.equal(extensions.find((extension) => extension.id === unpinnedId)?.pinnedInSource, false)
+
+    writeJson(join(profilePath, 'Preferences'), {
+      extensions: {
+        pinned_extensions: 'not-an-array',
+      },
+    })
+    assert.ok(
+      discoverChromiumExtensions(profilePath)
+        .every((extension) => extension.pinnedInSource === null),
+    )
   } finally {
     rmSync(profilePath, { recursive: true, force: true })
   }
