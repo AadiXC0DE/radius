@@ -1,10 +1,11 @@
 import * as React from 'react';
 import { SubagentToolPresentation } from './Presentation';
+import { subagentToolBrand } from '../helpers';
 import { useToolHostContext } from '../ToolHostContext';
 /**
- * Claude Code subagent (`Agent` tool) row. Unlike the legacy Task card this is
- * a single collapsed line — the label carries the live activity summary and
- * the row completes when the subagent's task_notification lands.
+ * Subagent row (Claude Code `Agent`, Cursor `CursorAgent`). Unlike the legacy
+ * Task card this is a single collapsed line — the label carries the live
+ * activity summary and the row completes when the subagent finishes.
  */
 export const SubagentTool = ({ item, payload }) => {
     const { isGlobalStreaming, shimmerStyle } = useToolHostContext();
@@ -16,5 +17,5 @@ export const SubagentTool = ({ item, payload }) => {
         ((item.status === 'started' || item.status === 'streaming') && !isGlobalStreaming);
     const result = payload && typeof payload === 'object' ? payload.result : undefined;
     const hasError = Boolean(result && typeof result === 'object' && 'error' in result);
-    return (<SubagentToolPresentation active={active} label={item.label || 'Running subagent'} hasError={hasError} wasCancelled={wasCancelled} shimmerStyle={shimmerStyle}/>);
+    return (<SubagentToolPresentation active={active} label={item.label || 'Running subagent'} hasError={hasError} wasCancelled={wasCancelled} shimmerStyle={shimmerStyle} brand={subagentToolBrand(item.toolName)}/>);
 };

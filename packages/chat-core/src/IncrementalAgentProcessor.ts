@@ -787,7 +787,7 @@ export class IncrementalAgentProcessor {
       // spinner/shimmer. They should NOT be absorbed into interleaved batches:
       // their labels keep updating while the subagent runs, and a collapsed
       // "Ran …" group must never be repainted by later activity.
-      const isTaskTool = toolName === 'task' || toolName === 'agent'
+      const isTaskTool = toolName === 'task' || toolName === 'agent' || toolName === 'cursoragent'
       // Context compaction is runtime housekeeping, not agent exploration; it
       // renders as its own status row instead of joining a "Ran …" group.
       // Pi emits `PiCompaction`; Claude Code emits `Compaction`.
