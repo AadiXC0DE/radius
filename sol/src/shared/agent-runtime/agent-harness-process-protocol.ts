@@ -23,6 +23,24 @@ export type AgentHarnessProcessCanonicalEventInput = Omit<
   source?: CanonicalSolEventInput['source']
 }
 
+export type AgentHarnessProcessConversationTitleSource =
+  | 'harness-native'
+  | 'harness-generated'
+  | 'harness-preview'
+  | (string & {})
+
+export type AgentHarnessProcessConversationTitleReplacePolicy =
+  | 'if-generic'
+  | 'if-not-user'
+  | 'always'
+
+export type AgentHarnessProcessConversationTitleUpdate = {
+  title: string
+  source?: AgentHarnessProcessConversationTitleSource
+  replacePolicy?: AgentHarnessProcessConversationTitleReplacePolicy
+  raw?: unknown
+}
+
 export type AgentHarnessProcessJsonRpcId = string | number
 
 export type AgentHarnessProcessInitializeParams = {
@@ -141,6 +159,13 @@ export type AgentHarnessProcessNotification =
         modelId: string
         events: AgentHarnessProcessCanonicalEventInput[]
       }
+    }
+  | {
+      jsonrpc: '2.0'
+      method: 'conversation/title'
+      params: {
+        requestId: string
+      } & AgentHarnessProcessConversationTitleUpdate
     }
   | {
       jsonrpc: '2.0'

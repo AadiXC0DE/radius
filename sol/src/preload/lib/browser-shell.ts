@@ -314,12 +314,14 @@ import {
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
   CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
+  CHAT_CONVERSATION_TITLE_UPDATED_EVENT,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
   chatConversationTurnStartedChannel,
   chatTurnEndChannel,
   chatTurnEventsChannel,
   type BrowserShellChatAuthFallbackPayload,
+  type BrowserShellChatConversationTitleUpdatedPayload,
   type BrowserShellChatEndPayload,
   type BrowserShellChatTurnStartedPayload,
   type BrowserShellPermissionReplyPayload,
@@ -2448,6 +2450,29 @@ export const browserShell = {
     ipcRenderer.on(channel, handler)
     return () => {
       ipcRenderer.removeListener(channel, handler)
+    }
+  },
+  onChatConversationTitleUpdated: (
+    callback: (payload: BrowserShellChatConversationTitleUpdatedPayload) => void,
+  ) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserShellChatConversationTitleUpdatedPayload) => {
+      console.info('[browser-shell:chat-title-debug]', JSON.stringify({
+        stage: 'preload:title-event-delivered',
+        atMs: Date.now(),
+        requestId: payload.requestId,
+        conversationId: payload.conversationId,
+        provider: payload.provider,
+        harnessId: payload.harnessId,
+        source: payload.source,
+        replacePolicy: payload.replacePolicy,
+        titleLength: payload.title.length,
+        titlePreview: payload.title.slice(0, 80),
+      }))
+      callback(payload)
+    }
+    ipcRenderer.on(CHAT_CONVERSATION_TITLE_UPDATED_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(CHAT_CONVERSATION_TITLE_UPDATED_EVENT, handler)
     }
   },
 

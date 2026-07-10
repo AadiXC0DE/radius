@@ -1,6 +1,7 @@
 import type { BrowserShellTabExtras } from '@renderer/features/tabs/state/tab-extras-store'
 import type {
   BrowserShellBrowserViewContext,
+  BrowserShellChatConversationTitleReplacePolicy,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
@@ -26,6 +27,7 @@ export type ConversationWorkspace =
 export type BrowserShellChatConversation = {
   id: string
   label: string
+  labelSource?: BrowserShellChatConversationLabelSource
   createdAt: number
   lastUsedAt: number
   lastMessageAt?: number
@@ -35,6 +37,18 @@ export type BrowserShellChatConversation = {
   }
   projectId?: string
   workspace?: ConversationWorkspace
+}
+
+export type BrowserShellChatConversationLabelSource =
+  | 'default'
+  | 'seed'
+  | 'sol-generated'
+  | 'harness'
+  | 'user'
+
+export interface BrowserShellChatConversationLabelUpdateOptions {
+  source?: BrowserShellChatConversationLabelSource
+  replacePolicy?: BrowserShellChatConversationTitleReplacePolicy
 }
 
 export type BrowserShellChatTabExtras = BrowserShellTabExtras

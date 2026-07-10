@@ -88,6 +88,15 @@ function notify(message: AgentHarnessProcessNotification): void {
   send(message)
 }
 
+function logHarnessTitleDebug(stage: string, detail: Record<string, unknown> = {}): void {
+  process.stderr.write(`${JSON.stringify({
+    tag: 'browser-shell:chat-title-debug',
+    stage,
+    atMs: Date.now(),
+    ...detail,
+  })}\n`)
+}
+
 function applyScopedEnv<T>(
   env: Record<string, string | undefined> | undefined,
   run: () => Promise<T>,
@@ -199,6 +208,24 @@ function startTurn(params: AgentHarnessProcessTurnStartParams): void {
               requestId: params.requestId,
               modelId,
               events,
+            },
+          })
+        },
+        updateConversationTitle: (update) => {
+          logHarnessTitleDebug('worker:title-notification-sent', {
+            requestId: params.requestId,
+            chatId: params.chatId,
+            source: update.source ?? null,
+            replacePolicy: update.replacePolicy ?? null,
+            titleLength: update.title.length,
+            titlePreview: update.title.slice(0, 80),
+          })
+          notify({
+            jsonrpc: '2.0',
+            method: 'conversation/title',
+            params: {
+              requestId: params.requestId,
+              ...update,
             },
           })
         },

@@ -846,6 +846,206 @@ test('codex bridge runner emits canonical Sol events without the legacy Codex ad
   assert.match(runnerSource, /emitCanonicalEvents\(sink, normalizer\.normalize\(message\), modelId\)/)
 })
 
+test('codex bridge runner emits app-server thread names before turn end', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-thread-name-'))
+  const serverPath = join(dir, 'fake-codex-thread-name-server.mjs')
+  await writeFile(serverPath, `
+    import readline from 'node:readline'
+    const rl = readline.createInterface({ input: process.stdin })
+    const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n')
+    rl.on('line', (line) => {
+      const message = JSON.parse(line)
+      if (message.method === 'initialize') {
+        send({ id: message.id, result: {} })
+        return
+      }
+      if (message.method === 'thread/start') {
+        send({ id: message.id, result: { thread: { id: 'thread-title-1' }, model: 'gpt-test' } })
+        return
+      }
+      if (message.method === 'turn/start') {
+        send({ id: message.id, result: { turn: { id: 'turn-title-1', status: 'running' } } })
+        setTimeout(() => {
+          send({ method: 'turn/started', params: { threadId: 'thread-title-1', turnId: 'turn-title-1' } })
+          send({ method: 'turn/completed', params: { threadId: 'thread-title-1', turnId: 'turn-title-1' } })
+        }, 0)
+        return
+      }
+      if (message.method === 'thread/read') {
+        send({ id: message.id, result: { thread: { id: 'thread-title-1', name: 'Implement tab naming' } } })
+      }
+    })
+  `)
+  const binaryRuntime = await writeFakeBundledCodex(dir, `
+    import ${JSON.stringify(serverPath)}
+  `)
+  const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
+  const events: string[] = []
+
+  try {
+    const request: BrowserShellChatStartRequest = {
+      requestId: 'request-thread-name',
+      conversationId: `conversation-thread-name-${Date.now()}`,
+      sessionId: 'chat-thread-name',
+      context: {
+        identity: {
+          browserTabId: 1,
+          conversationId: 'conversation-thread-name',
+          sessionId: 'chat-thread-name',
+          scopeId: 'scope-thread-name',
+          projectPath: dir,
+          persistenceRootPath: join(dir, 'persist'),
+        },
+        runtime: {
+          provider: 'codex-bridge',
+          model: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+          intelligenceLevel: 'medium',
+          speed: 'standard',
+          agentExecutionMode: 'project',
+          chatMode: 'agent',
+          permissionMode: 'ask',
+        },
+        openBrowserTabs: [],
+      },
+      request: {
+        scopeId: 'scope-thread-name',
+        messages: [
+          {
+            id: 'user-thread-name',
+            role: 'user',
+            parts: [{ type: 'text', text: 'Please implement tab naming.' }],
+          },
+        ],
+      },
+    }
+
+    await runCodexBridgeChat({
+      requestId: request.requestId,
+      chatId: request.sessionId,
+      cwd: dir,
+      request,
+      sink: {
+        emitCanonicalEvents: () => {},
+        updateConversationTitle: (update) => {
+          events.push(`title:${update.title}:${update.source}:${update.replacePolicy}`)
+        },
+        authFallback: (message) => {
+          events.push(`auth:${message}`)
+        },
+        end: (payload) => {
+          events.push(`end:${payload.ok}`)
+        },
+      },
+    })
+
+    assert.ok(events.includes('title:Implement tab naming:harness-native:if-not-user'))
+    assert.ok(events.indexOf('title:Implement tab naming:harness-native:if-not-user') < events.indexOf('end:true'))
+  } finally {
+    restoreResourcesPath()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('codex bridge runner does not emit app-server thread preview as a title', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'sol-codex-thread-preview-title-'))
+  const serverPath = join(dir, 'fake-codex-thread-preview-title-server.mjs')
+  await writeFile(serverPath, `
+    import readline from 'node:readline'
+    const rl = readline.createInterface({ input: process.stdin })
+    const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n')
+    rl.on('line', (line) => {
+      const message = JSON.parse(line)
+      if (message.method === 'initialize') {
+        send({ id: message.id, result: {} })
+        return
+      }
+      if (message.method === 'thread/start') {
+        send({ id: message.id, result: { thread: { id: 'thread-preview-1', preview: 'Please implement tab naming.' }, model: 'gpt-test' } })
+        return
+      }
+      if (message.method === 'turn/start') {
+        send({ id: message.id, result: { turn: { id: 'turn-preview-1', status: 'running' } } })
+        setTimeout(() => {
+          send({ method: 'turn/started', params: { threadId: 'thread-preview-1', turnId: 'turn-preview-1' } })
+          send({ method: 'turn/completed', params: { threadId: 'thread-preview-1', turnId: 'turn-preview-1' } })
+        }, 0)
+        return
+      }
+      if (message.method === 'thread/read') {
+        send({ id: message.id, result: { thread: { id: 'thread-preview-1', preview: 'Please implement tab naming.' } } })
+      }
+    })
+  `)
+  const binaryRuntime = await writeFakeBundledCodex(dir, `
+    import ${JSON.stringify(serverPath)}
+  `)
+  const restoreResourcesPath = useProcessResourcesPath(binaryRuntime.resourcesPath)
+  const events: string[] = []
+
+  try {
+    const request: BrowserShellChatStartRequest = {
+      requestId: 'request-thread-preview-title',
+      conversationId: `conversation-thread-preview-title-${Date.now()}`,
+      sessionId: 'chat-thread-preview-title',
+      context: {
+        identity: {
+          browserTabId: 1,
+          conversationId: 'conversation-thread-preview-title',
+          sessionId: 'chat-thread-preview-title',
+          scopeId: 'scope-thread-preview-title',
+          projectPath: dir,
+          persistenceRootPath: join(dir, 'persist'),
+        },
+        runtime: {
+          provider: 'codex-bridge',
+          model: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
+          intelligenceLevel: 'medium',
+          speed: 'standard',
+          agentExecutionMode: 'project',
+          chatMode: 'agent',
+          permissionMode: 'ask',
+        },
+        openBrowserTabs: [],
+      },
+      request: {
+        scopeId: 'scope-thread-preview-title',
+        messages: [
+          {
+            id: 'user-thread-preview-title',
+            role: 'user',
+            parts: [{ type: 'text', text: 'Please implement tab naming.' }],
+          },
+        ],
+      },
+    }
+
+    await runCodexBridgeChat({
+      requestId: request.requestId,
+      chatId: request.sessionId,
+      cwd: dir,
+      request,
+      sink: {
+        emitCanonicalEvents: () => {},
+        updateConversationTitle: (update) => {
+          events.push(`title:${update.title}:${update.source}:${update.replacePolicy}`)
+        },
+        authFallback: (message) => {
+          events.push(`auth:${message}`)
+        },
+        end: (payload) => {
+          events.push(`end:${payload.ok}`)
+        },
+      },
+    })
+
+    assert.ok(events.includes('end:true'))
+    assert.deepEqual(events.filter((event) => event.startsWith('title:')), [])
+  } finally {
+    restoreResourcesPath()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('codex bridge thread store persists conversation to Codex thread mapping', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'sol-codex-thread-map-'))
   try {

@@ -34,6 +34,7 @@ export const CHAT_TURN_UNSUBSCRIBE_CHANNEL = 'browser-shell:chat.turn.unsubscrib
 export const CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL = 'browser-shell:chat.turn.active-for-conversation'
 export const CHAT_TURN_RESUME_ADVICE_CHANNEL = 'browser-shell:chat.turn.resume-advice'
 export const CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL = 'browser-shell:chat.turn.resume-warning-dismiss'
+export const CHAT_CONVERSATION_TITLE_UPDATED_EVENT = 'browser-shell:chat.conversation.title-updated'
 
 export const chatTurnEventsChannel = (turnId: string): string =>
   `browser-shell:chat.turn.events:${turnId}`
@@ -57,6 +58,27 @@ export interface BrowserShellChatTurnStartedPayload {
   source: string
   /** Why the turn exists without a user message. */
   reason: 'task-notification' | 'auto-continuation'
+}
+
+export type BrowserShellChatConversationTitleSource =
+  | 'harness-native'
+  | 'harness-generated'
+  | 'harness-preview'
+  | (string & {})
+
+export type BrowserShellChatConversationTitleReplacePolicy =
+  | 'if-generic'
+  | 'if-not-user'
+  | 'always'
+
+export interface BrowserShellChatConversationTitleUpdatedPayload {
+  conversationId: string
+  title: string
+  source: BrowserShellChatConversationTitleSource
+  replacePolicy: BrowserShellChatConversationTitleReplacePolicy
+  provider: BrowserShellRuntimeProvider
+  harnessId: string
+  requestId: string
 }
 
 export const PI_RUNTIME_PROVIDER_ID = 'pi' as const

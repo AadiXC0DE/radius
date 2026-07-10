@@ -28,9 +28,28 @@ export type RuntimeAgentCanonicalEventInput = Omit<
   source?: CanonicalSolEventInput['source']
 }
 
+export type RuntimeAgentConversationTitleSource =
+  | 'harness-native'
+  | 'harness-generated'
+  | 'harness-preview'
+  | (string & {})
+
+export type RuntimeAgentConversationTitleReplacePolicy =
+  | 'if-generic'
+  | 'if-not-user'
+  | 'always'
+
+export interface RuntimeAgentConversationTitleUpdate {
+  title: string
+  source?: RuntimeAgentConversationTitleSource
+  replacePolicy?: RuntimeAgentConversationTitleReplacePolicy
+  raw?: unknown
+}
+
 export interface RuntimeAgentTurnSink {
   emitEvent(event: AgentEvent, modelId: string): void
   emitCanonicalEvents?(events: RuntimeAgentCanonicalEventInput[], modelId: string): void
+  updateConversationTitle?(update: RuntimeAgentConversationTitleUpdate): void
   end(payload: BrowserShellChatEndPayload): void
   authFallback(message: string): void
 }

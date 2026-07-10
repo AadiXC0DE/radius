@@ -41,6 +41,7 @@ import {
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-context'
+import type { BrowserShellChatConversationLabelUpdateOptions } from '../../context/chat-conversations-state'
 import { buildAttachmentNote } from '../../components/chat-surface.helpers'
 import type { BrowserShellChatEditorHandle } from '../types'
 import type {
@@ -63,7 +64,12 @@ interface UseChatSendOptions {
   clearPageAttachments?: () => void
   persistInput: (value: string) => void
   resolveAttachedChatPages?: (pageReferences: readonly PageReferenceLike[]) => BrowserChatPageAttachmentSnapshot[]
-  updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
+  updateConversationLabel: (
+    scopeId: string,
+    conversationId: string,
+    label: string,
+    options?: BrowserShellChatConversationLabelUpdateOptions,
+  ) => void
   markConversationMessageActivity: (scopeId: string, conversationId: string) => void
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
   clearEditorContent?: () => void
@@ -347,6 +353,7 @@ export function useChatSend(options: UseChatSendOptions): {
             activeConversation.scopeId,
             activeConversation.conversation.id,
             title,
+            { source: 'sol-generated', replacePolicy: 'if-generic' },
           )
         },
       })
