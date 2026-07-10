@@ -344,6 +344,16 @@ export function detectToolTypeForItem(item) {
             return 'browser';
         case 'todos':
             return 'todos';
+        case 'skill':
+            return 'skill';
+        // Row-semantics kinds route to dedicated renderers before this dispatch
+        // runs (ToolEventRenderer checks them first); these cases only satisfy
+        // exhaustiveness for items that somehow reach the generic path.
+        case 'subagent':
+        case 'compaction':
+        case 'plan':
+        case 'question':
+            return 'unknown';
         case 'unknown':
         case undefined:
             return detectToolType(item.label, item.toolName);
