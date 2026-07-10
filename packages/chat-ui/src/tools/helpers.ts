@@ -156,9 +156,19 @@ export function isTaskTool(toolName?: string): boolean {
   return toolName?.toLowerCase() === 'task'
 }
 
-/** Claude Code's subagent tool (`Agent`, the SDK 0.3.x rename of `Task`). */
+/**
+ * Subagent tools that render as the shared one-line subagent row: Claude
+ * Code's `Agent` (the SDK 0.3.x rename of `Task`) and Cursor's `CursorAgent`
+ * (minted by the Cursor normalizer for SDK `task` tool calls).
+ */
 export function isSubagentTool(toolName?: string): boolean {
-  return toolName?.toLowerCase() === 'agent'
+  const lower = toolName?.toLowerCase()
+  return lower === 'agent' || lower === 'cursoragent'
+}
+
+/** Which brand mark the subagent row shows (Claude by default). */
+export function subagentToolBrand(toolName?: string): 'claude' | 'cursor' {
+  return toolName?.toLowerCase() === 'cursoragent' ? 'cursor' : 'claude'
 }
 
 export function isSkillTool(toolName?: string): boolean {

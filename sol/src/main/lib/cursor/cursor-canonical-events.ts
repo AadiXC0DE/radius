@@ -78,6 +78,17 @@ function toolType(toolCall: CursorToolCall | null | undefined, fallback = 'tool'
   return stringField(toolCall?.type) || fallback
 }
 
+/**
+ * Cursor's subagent tool call (SDK `type: "task"`) rides a dedicated
+ * canonical identity so chat-ui renders it as the shared one-line subagent
+ * row (like Claude Code's `Agent`) instead of the legacy Task card.
+ */
+const CURSOR_SUBAGENT_TOOL_NAME = 'CursorAgent'
+
+function canonicalToolName(type: string): string {
+  return type === 'task' ? CURSOR_SUBAGENT_TOOL_NAME : type
+}
+
 function cursorToolResult(toolCall: CursorToolCall | null | undefined): CursorToolResult | undefined {
   const result = recordField(toolCall?.result)
   return result as CursorToolResult | undefined
@@ -118,6 +129,9 @@ function toolKindForType(type: string): ToolKind {
     case 'createPlan':
     case 'updateTodos':
       return 'todos'
+    // Subagent rows mirror Claude Code's `Agent` kind mapping.
+    case 'task':
+      return 'terminal'
     default:
       return type.startsWith('browser_') || type.includes('browser') || type.startsWith('figma_')
         ? 'browser'
@@ -141,6 +155,10 @@ function toolMetadata(toolCall: CursorToolCall | null | undefined, fallbackName 
     kind,
     protocol,
     isExploreLike: kind === 'read' || kind === 'ls' || kind === 'grep' || kind === 'search' || kind === 'browser' || protocol === 'mcp',
+    // Subagent rows anchor in creation order instead of floating like live
+    // spinners (same contract as Claude Code's task-backed rows) — otherwise
+    // the first task to finish jumps above the ones still running.
+    ...(type === 'task' ? { background: true } : {}),
     ...(protocol === 'bash' ? { command: commandFromShellArgs(args) } : {}),
     ...(protocol === 'mcp' ? { mcp: mcpInfo(args, type) } : {}),
     ...(protocol === 'web' ? { browser: { action: type } } : {}),
@@ -190,6 +208,11 @@ function toolLabel(toolCall: CursorToolCall | null | undefined, completed: boole
     case 'createPlan':
     case 'updateTodos':
       return 'Plan'
+    case 'task': {
+      const description = stringField(args.description)
+      const base = completed ? 'Ran subagent' : 'Running subagent'
+      return description ? `${base}: ${description}` : base
+    }
     default:
       return type
   }
@@ -217,6 +240,10 @@ function toolEvent(args: {
   text?: string
   raw: unknown
 }): RuntimeAgentCanonicalEventInput {
+  // Subagent completions must flip the row to past-tense ("Ran subagent: …");
+  // ordinary re-emits never touch labels, so the relabel is adapter-vouched.
+  const labelAuthoritative =
+    args.toolName === CURSOR_SUBAGENT_TOOL_NAME && args.kind === 'tool.completed'
   return {
     kind: args.kind,
     status: args.status,
@@ -229,6 +256,7 @@ function toolEvent(args: {
       tool: args.tool,
       kind: args.tool.kind,
       protocol: args.tool.protocol,
+      ...(labelAuthoritative ? { labelAuthoritative: true } : {}),
       ...(args.args ? { args: args.args } : {}),
       ...(args.result !== undefined ? { result: args.result } : {}),
       ...(args.text !== undefined ? { text: args.text } : {}),
@@ -512,7 +540,7 @@ export class CursorCanonicalEventNormalizer {
         kind: 'tool.started',
         status: 'running',
         toolId,
-        toolName: type,
+        toolName: canonicalToolName(type),
         label: toolLabel(toolCall, false, type),
         args: asArgsRecord(toolCall.args),
         tool: toolMetadata(toolCall, type),
@@ -537,7 +565,7 @@ export class CursorCanonicalEventNormalizer {
       kind: 'tool.completed',
       status: failed ? 'failed' : 'completed',
       toolId,
-      toolName: type,
+      toolName: canonicalToolName(type),
       label: toolLabel(toolCall, true, type),
       args: asArgsRecord(toolCall.args),
       result: normalizeToolResult(toolCall.result, failed),
@@ -565,7 +593,7 @@ export class CursorCanonicalEventNormalizer {
         kind: 'tool.started',
         status: 'running',
         toolId,
-        toolName: message.name,
+        toolName: canonicalToolName(message.name),
         label: toolLabel(toolCall, false, message.name),
         args: asArgsRecord(message.args),
         tool: toolMetadata(toolCall, message.name),
@@ -579,7 +607,7 @@ export class CursorCanonicalEventNormalizer {
       kind: 'tool.completed',
       status: failed ? 'failed' : 'completed',
       toolId,
-      toolName: message.name,
+      toolName: canonicalToolName(message.name),
       label: toolLabel(toolCall, true, message.name),
       args: asArgsRecord(message.args),
       result: normalizeToolResult(message.result, failed),
