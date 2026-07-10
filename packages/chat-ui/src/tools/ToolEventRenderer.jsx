@@ -8,6 +8,7 @@
  * it actually has.
  */
 import * as React from 'react';
+import { legacySubagentBrandForToolName } from '@inspector/chat-core';
 import { BackgroundWaitTool, extractBackgroundWaitPayload } from './BackgroundWait';
 import { BashLsTool } from './BashLs';
 import { CodexLsTool } from './CodexLs';
@@ -40,7 +41,7 @@ import { useToolHostContext } from './ToolHostContext';
 export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
     const toolType = detectToolTypeForItem(item);
     const payload = item.payload;
-    const { pendingMcpToolCalls, inspector, isGlobalStreaming, shimmerStyle } = useToolHostContext();
+    const { pendingMcpToolCalls, inspector, isGlobalStreaming, shimmerStyle, brandForProvider } = useToolHostContext();
     // A permission prompt the runner attached to this tool call. Render
     // the approval card in place of the regular tool view; the runner
     // dispels the prompt by emitting the next lifecycle event (which
@@ -58,7 +59,7 @@ export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
     // otherwise route them to the command view below.
     if (isQuestionTool(item)) {
         const questionPending = item.status === 'pending' || item.status === 'started' || item.status === 'streaming';
-        return (<SubagentToolPresentation active={questionPending && isGlobalStreaming} label={item.label || (questionPending ? 'Asking a question' : 'Asked a question')} wasCancelled={item.status === 'cancelled' || (questionPending && !isGlobalStreaming)} shimmerStyle={shimmerStyle}/>);
+        return (<SubagentToolPresentation active={questionPending && isGlobalStreaming} label={item.label || (questionPending ? 'Asking a question' : 'Asked a question')} wasCancelled={item.status === 'cancelled' || (questionPending && !isGlobalStreaming)} shimmerStyle={shimmerStyle} brand={brandForProvider?.(item.tool?.provider) ?? legacySubagentBrandForToolName(item.toolName)}/>);
     }
     if (isCommandExecutionTool(item)) {
         switch (getCodexCommandViewKind(item, payload)) {

@@ -49,6 +49,12 @@ export type AgentHarnessRuntimeProviderRuntimeCatalog = {
   harnessId?: string
   label: string
   shortLabel: string
+  /**
+   * Brand mark id the transcript uses for this harness's rows (subagents,
+   * questions) — resolved against the shared brand-icon registry in chat-ui,
+   * with a generic glyph fallback for ids/providers it doesn't know.
+   */
+  brand?: string
   defaultModel: string
   chatModes?: readonly BrowserShellChatMode[]
   composerControls?: AgentHarnessRuntimeComposerControls
@@ -154,6 +160,7 @@ function normalizeCatalog(
   const harnessId = optionalString(value.harnessId)
   const label = optionalString(value.label) ?? provider
   const shortLabel = optionalString(value.shortLabel) ?? label
+  const brand = optionalString(value.brand)
   const defaultModel = optionalString(value.defaultModel)
   const rawModels = value.models
   if (!defaultModel || !Array.isArray(rawModels)) return null
@@ -170,6 +177,7 @@ function normalizeCatalog(
     ...(harnessId ? { harnessId } : {}),
     label,
     shortLabel,
+    ...(brand ? { brand } : {}),
     defaultModel,
     ...(chatModes ? { chatModes } : {}),
     ...(composerControls ? { composerControls } : {}),

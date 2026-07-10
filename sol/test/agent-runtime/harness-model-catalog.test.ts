@@ -246,3 +246,32 @@ inputSaveButtonLabel = "Save legacy"
     saveButtonLabel: 'Save legacy',
   }])
 })
+
+test('catalog brand ids survive normalization and default to absent', () => {
+  const catalogs = normalizeAgentHarnessRuntimeCatalogs({
+    'acme-harness': {
+      provider: 'acme-harness',
+      label: 'Acme',
+      brand: 'acme',
+      defaultModel: 'acme-1',
+      models: [{ id: 'acme-1', label: 'Acme One' }],
+    },
+    'plain-harness': {
+      provider: 'plain-harness',
+      label: 'Plain',
+      defaultModel: 'plain-1',
+      models: [{ id: 'plain-1', label: 'Plain One' }],
+    },
+  })
+  assert.equal(catalogs['acme-harness' as never]?.brand, 'acme')
+  assert.equal(catalogs['plain-harness' as never]?.brand, undefined)
+})
+
+test('bundled harness catalogs declare their brand marks', async () => {
+  const { createClaudeCodeModelCatalog } = await import('../../src/shared/claude-code/claude-code-model-catalog.ts')
+  const { createCodexBridgeModelCatalog } = await import('../../src/shared/codex/codex-bridge-model-catalog.ts')
+  const { createCursorAgentModelCatalog } = await import('../../src/shared/cursor/cursor-agent-model-catalog.ts')
+  assert.equal(createClaudeCodeModelCatalog().brand, 'claude')
+  assert.equal(createCodexBridgeModelCatalog().brand, 'openai')
+  assert.equal(createCursorAgentModelCatalog().brand, 'cursor')
+})
