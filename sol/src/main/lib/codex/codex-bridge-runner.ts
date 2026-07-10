@@ -13,7 +13,10 @@ import type {
   BrowserShellChatEndPayload,
   BrowserShellChatStartRequest,
 } from '@shared/chat/contracts'
-import type { RuntimeAgentCanonicalEventInput } from '@main/lib/agent-runtime/extensions/types.ts'
+import type {
+  RuntimeAgentCanonicalEventInput,
+  RuntimeAgentConversationTitleUpdate,
+} from '@main/lib/agent-runtime/extensions/types.ts'
 import type {
   SolAgentHostBrowserHarnessControlLease,
   SolAgentHostImage,
@@ -55,6 +58,7 @@ import { CodexCanonicalEventNormalizer } from './codex-canonical-events.ts'
 
 export interface CodexBridgeChatSink {
   emitCanonicalEvents?(events: RuntimeAgentCanonicalEventInput[], modelId: string): void
+  updateConversationTitle?(update: RuntimeAgentConversationTitleUpdate): void
   end(payload: BrowserShellChatEndPayload): void
   authFallback(message: string): void
 }
@@ -78,7 +82,7 @@ interface ActiveCodexRun {
 }
 
 interface CodexThreadResponse {
-  thread?: { id?: string }
+  thread?: { id?: string; name?: string | null; preview?: string | null }
   model?: string
 }
 
@@ -97,7 +101,16 @@ const CODEX_PERMISSION_DECISIONS: AgentPermissionDecisionOption[] = [
   { id: 'deny', label: 'Deny' },
 ]
 
+const CODEX_THREAD_TITLE_READ_TIMEOUT_MS = 1_000
+
 const activeRuns = new Map<string, ActiveCodexRun>()
+
+function logCodexTitleDebug(stage: string, detail: Record<string, unknown> = {}): void {
+  console.warn('[browser-shell:chat-title-debug]', stage, {
+    atMs: Date.now(),
+    ...detail,
+  })
+}
 
 function emitCanonicalEvents(
   sink: CodexBridgeChatSink,
@@ -106,6 +119,110 @@ function emitCanonicalEvents(
 ): void {
   if (events.length === 0) return
   sink.emitCanonicalEvents?.(events, modelId)
+}
+
+function recordFromUnknown(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null
+}
+
+function stringFromUnknown(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+function emitConversationTitleUpdate(
+  sink: CodexBridgeChatSink,
+  update: RuntimeAgentConversationTitleUpdate,
+): void {
+  if (!update.title.trim()) return
+  logCodexTitleDebug('codex:title-update-emitted-to-sink', {
+    source: update.source ?? null,
+    replacePolicy: update.replacePolicy ?? null,
+    titleLength: update.title.length,
+    titlePreview: update.title.slice(0, 80),
+    hasSinkConsumer: Boolean(sink.updateConversationTitle),
+  })
+  sink.updateConversationTitle?.(update)
+}
+
+function emitCodexThreadTitleFromThread(
+  sink: CodexBridgeChatSink,
+  thread: CodexThreadResponse['thread'] | undefined,
+  raw?: unknown,
+): void {
+  const name = stringFromUnknown(thread?.name)
+  if (name) {
+    logCodexTitleDebug('codex:thread-title-from-thread-name', {
+      titleLength: name.length,
+      titlePreview: name.slice(0, 80),
+      hasPreview: Boolean(stringFromUnknown(thread?.preview)),
+    })
+    emitConversationTitleUpdate(sink, {
+      title: name,
+      source: 'harness-native',
+      replacePolicy: 'if-not-user',
+      raw,
+    })
+    return
+  }
+
+  const preview = stringFromUnknown(thread?.preview)
+  if (preview) {
+    logCodexTitleDebug('codex:thread-preview-ignored-for-title', {
+      titleLength: preview.length,
+      titlePreview: preview.slice(0, 80),
+      reason: 'codex-preview-is-list-display-not-thread-name',
+    })
+  }
+}
+
+function codexThreadNameFromNotification(message: CodexJsonRpcMessage): string | null {
+  const params = recordFromUnknown(message.params)
+  if (!params) return null
+  return stringFromUnknown(params.threadName) ??
+    stringFromUnknown(params.thread_name) ??
+    stringFromUnknown(recordFromUnknown(params.thread)?.name)
+}
+
+async function emitCodexThreadTitleFromRead(
+  client: CodexAppServerClient,
+  threadId: string,
+  sink: CodexBridgeChatSink,
+): Promise<void> {
+  try {
+    let timeout: NodeJS.Timeout | undefined
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timeout = setTimeout(() => {
+        reject(new Error('Timed out reading Codex thread title.'))
+      }, CODEX_THREAD_TITLE_READ_TIMEOUT_MS)
+      timeout.unref?.()
+    })
+    const readPromise = client.request<CodexThreadResponse>('thread/read', {
+      threadId,
+      includeTurns: false,
+    })
+    readPromise.catch(() => {})
+    logCodexTitleDebug('codex:thread-title-read-start', {
+      threadId,
+      timeoutMs: CODEX_THREAD_TITLE_READ_TIMEOUT_MS,
+    })
+    const response = await Promise.race([readPromise, timeoutPromise]).finally(() => {
+      if (timeout) clearTimeout(timeout)
+    })
+    logCodexTitleDebug('codex:thread-title-read-success', {
+      threadId,
+      hasName: Boolean(stringFromUnknown(response.thread?.name)),
+      hasPreview: Boolean(stringFromUnknown(response.thread?.preview)),
+    })
+    emitCodexThreadTitleFromThread(sink, response.thread, response)
+  } catch (error) {
+    logCodexTitleDebug('codex:thread-title-read-failed', {
+      threadId,
+      message: error instanceof Error ? error.message : String(error),
+    })
+    console.warn('[codex-bridge] failed to read Codex thread title:', error instanceof Error ? error.message : String(error))
+  }
 }
 
 function userInputFromTextAndImages(
@@ -422,7 +539,7 @@ async function ensureCodexThread(args: {
   dynamicTools: unknown[]
   nativeConfig?: CodexBridgeResolvedNativeConfig
   extraWorkspaceRoots?: readonly string[]
-}): Promise<{ threadId: string; modelId: string }> {
+}): Promise<{ threadId: string; modelId: string; thread?: CodexThreadResponse['thread'] }> {
   const store = getCodexBridgeThreadStore()
   const settings = createCodexRuntimeConfiguration({
     request: args.request,
@@ -439,6 +556,7 @@ async function ensureCodexThread(args: {
       })
       return {
         threadId: threadIdFromResponse(response) ?? existingThreadId,
+        thread: response.thread,
         modelId: response.model
           ?? codexModelFromRuntimeModel(
             args.request.context.runtime.model,
@@ -460,6 +578,7 @@ async function ensureCodexThread(args: {
   store.setCodexThreadId(args.request.conversationId, threadId)
   return {
     threadId,
+    thread: response.thread,
     modelId: response.model
       ?? codexModelFromRuntimeModel(
         args.request.context.runtime.model,
@@ -499,6 +618,7 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     request.context.runtime.credentialSource ?? nativeConfig.credentialSource,
   ) ?? 'codex'
   let turnFinished = false
+  let turnCompleted = false
 
   const finish = (payload: BrowserShellChatEndPayload): void => {
     if (turnFinished) return
@@ -516,11 +636,31 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
 
       emitCanonicalEvents(sink, normalizer.normalize(message), modelId)
 
+      if (method === 'thread/name/updated') {
+        const title = codexThreadNameFromNotification(message)
+        logCodexTitleDebug('codex:thread-name-notification-received', {
+          requestId,
+          conversationId: request.conversationId,
+          threadId: threadId ?? active.threadId ?? null,
+          turnId: turnId ?? active.turnId ?? null,
+          hasTitle: Boolean(title),
+          titleLength: title?.length ?? 0,
+          titlePreview: title?.slice(0, 80) ?? null,
+        })
+        if (title) {
+          emitConversationTitleUpdate(sink, {
+            title,
+            source: 'harness-native',
+            replacePolicy: 'if-not-user',
+            raw: message,
+          })
+        }
+      }
       if (method === 'turn/started' && turnId) {
         active.turnId = turnId
       }
       if (method === 'turn/completed') {
-        finish({ ok: true })
+        turnCompleted = true
         resolve()
       }
       if (method === 'turn/failed') {
@@ -535,11 +675,15 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     })
     client.on('exit', () => {
       if (!turnFinished) {
-        finish({
-          ok: false,
-          reason: active.aborted ? 'aborted' : 'error',
-          message: active.aborted ? undefined : 'Codex app-server exited before the turn completed.',
-        })
+        if (turnCompleted) {
+          finish({ ok: true })
+        } else {
+          finish({
+            ok: false,
+            reason: active.aborted ? 'aborted' : 'error',
+            message: active.aborted ? undefined : 'Codex app-server exited before the turn completed.',
+          })
+        }
       }
       resolve()
     })
@@ -619,6 +763,14 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     })
     active.threadId = thread.threadId
     modelId = thread.modelId
+    logCodexTitleDebug('codex:thread-ensured-title-metadata', {
+      requestId,
+      conversationId: request.conversationId,
+      threadId: thread.threadId,
+      hasName: Boolean(stringFromUnknown(thread.thread?.name)),
+      hasPreview: Boolean(stringFromUnknown(thread.thread?.preview)),
+    })
+    emitCodexThreadTitleFromThread(sink, thread.thread, thread)
 
     const codexConfiguration = createCodexRuntimeConfiguration({
       request,
@@ -634,6 +786,17 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
     })
     active.turnId = turnIdFromResponse(response) ?? active.turnId
     await done
+    if (turnCompleted && !turnFinished && !active.aborted) {
+      if (active.threadId && sink.updateConversationTitle) {
+        logCodexTitleDebug('codex:thread-title-final-read-before-end', {
+          requestId,
+          conversationId: request.conversationId,
+          threadId: active.threadId,
+        })
+        await emitCodexThreadTitleFromRead(client, active.threadId, sink)
+      }
+      finish({ ok: true })
+    }
   } catch (error) {
     if (!active.aborted) {
       const message = error instanceof Error ? error.message : String(error)

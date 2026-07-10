@@ -243,6 +243,35 @@ export async function getSessionId(): Promise<string | null> {
   return session.sessionId
 }
 
+export async function getAccessToken(): Promise<string | null> {
+  let session: WorkOSAuthStoreSchema['session']
+  try {
+    session = (await loadWorkOSAuthStore()).session
+  } catch (error) {
+    if (error instanceof SecureJsonStoreTimeoutError) return null
+    throw error
+  }
+  if (!session?.accessToken) return null
+  assertStoredSession(session)
+
+  if (Date.now() > session.expiresAt - TOKEN_REFRESH_BUFFER_MS) {
+    const refreshed = await getSession()
+    if (!refreshed.authenticated) return null
+
+    try {
+      session = (await loadWorkOSAuthStore()).session
+    } catch (error) {
+      if (error instanceof SecureJsonStoreTimeoutError) return null
+      throw error
+    }
+    if (!session?.accessToken) return null
+    assertStoredSession(session)
+    if (Date.now() > session.expiresAt - TOKEN_REFRESH_BUFFER_MS) return null
+  }
+
+  return session.accessToken
+}
+
 function toPublicSession(session: StoredWorkOSAuthSession | null): BrowserShellWorkOSAuthSession {
   if (!session) {
     return {

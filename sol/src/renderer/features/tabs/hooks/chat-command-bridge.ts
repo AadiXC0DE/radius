@@ -1747,6 +1747,7 @@ export function installChatCommandBridge(
             session.identity.scopeId,
             session.identity.conversation.id,
             title,
+            { source: 'sol-generated', replacePolicy: 'if-generic' },
           )
         },
       })

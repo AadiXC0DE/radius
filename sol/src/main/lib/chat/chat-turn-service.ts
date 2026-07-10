@@ -10,10 +10,14 @@ import {
 } from '@inspector/chat-core'
 import {
   CHAT_AUTH_FALLBACK_EVENT,
+  CHAT_CONVERSATION_TITLE_UPDATED_EVENT,
   chatConversationTurnStartedChannel,
   chatTurnEndChannel,
   chatTurnEventsChannel,
   type BrowserShellChatAuthFallbackPayload,
+  type BrowserShellChatConversationTitleReplacePolicy,
+  type BrowserShellChatConversationTitleSource,
+  type BrowserShellChatConversationTitleUpdatedPayload,
   type BrowserShellChatTurnStartedPayload,
   type BrowserShellChatEndPayload,
   type BrowserShellChatTurnContinueRequest,
@@ -64,6 +68,7 @@ import { getRuntimeManagedAgentExtensionForProvider } from '@main/lib/agent-runt
 import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
 import type {
   RuntimeAgentCanonicalEventInput,
+  RuntimeAgentConversationTitleUpdate,
   RuntimeAgentTurnSink,
   RuntimeManagedAgentExtension,
 } from '@main/lib/agent-runtime/extensions/types.ts'
@@ -92,6 +97,7 @@ const CHAT_SEND_DEBUG_ENABLED =
   process.env.SOL_CHAT_SEND_DEBUG === '1'
 
 const HEARTBEAT_INTERVAL_MS = 15_000
+const MAX_HARNESS_CONVERSATION_TITLE_LENGTH = 120
 
 function requestHasUserInput(request: BrowserShellChatTurnStartRequest): boolean {
   return (request.request.messages ?? []).some((message) => {
@@ -177,6 +183,36 @@ function logChatSendDebug(stage: string, detail: Record<string, unknown> = {}): 
 
 function warnChatSendDebug(stage: string, detail: Record<string, unknown> = {}): void {
   console.warn('[browser-shell:chat-send-debug]', stage, detail)
+}
+
+function logChatTitleDebug(stage: string, detail: Record<string, unknown> = {}): void {
+  console.info('[browser-shell:chat-title-debug]', stage, {
+    atMs: Date.now(),
+    ...detail,
+  })
+}
+
+function sanitizeHarnessConversationTitle(title: string): string | null {
+  const normalized = title.replace(/\s+/g, ' ').trim()
+  if (!normalized) return null
+  return normalized.length > MAX_HARNESS_CONVERSATION_TITLE_LENGTH
+    ? normalized.slice(0, MAX_HARNESS_CONVERSATION_TITLE_LENGTH).trim()
+    : normalized
+}
+
+function normalizeHarnessConversationTitleSource(
+  source: RuntimeAgentConversationTitleUpdate['source'],
+): BrowserShellChatConversationTitleSource {
+  const normalized = typeof source === 'string' ? source.trim() : ''
+  return normalized || 'harness-native'
+}
+
+function normalizeHarnessConversationTitleReplacePolicy(
+  policy: RuntimeAgentConversationTitleUpdate['replacePolicy'],
+): BrowserShellChatConversationTitleReplacePolicy {
+  return policy === 'if-generic' || policy === 'always' || policy === 'if-not-user'
+    ? policy
+    : 'if-not-user'
 }
 
 function summarizeStartRequest(request: BrowserShellChatTurnStartRequest): Record<string, unknown> {
@@ -634,6 +670,63 @@ export class ChatTurnService {
         window.webContents.send(channel, payload)
       }
     }
+  }
+
+  private broadcastConversationTitleUpdated(
+    active: ActiveTurn,
+    update: RuntimeAgentConversationTitleUpdate,
+    harnessId: string,
+  ): void {
+    const title = sanitizeHarnessConversationTitle(update.title)
+    if (!title) {
+      logChatTitleDebug('main:title-update-dropped-empty', {
+        requestId: active.requestId,
+        turnId: active.turnId,
+        runId: active.runId,
+        conversationId: active.conversationId,
+        provider: active.source,
+        harnessId,
+        rawTitleType: typeof update.title,
+      })
+      return
+    }
+    const payload: BrowserShellChatConversationTitleUpdatedPayload = {
+      conversationId: active.conversationId,
+      title,
+      source: normalizeHarnessConversationTitleSource(update.source),
+      replacePolicy: normalizeHarnessConversationTitleReplacePolicy(update.replacePolicy),
+      provider: active.source,
+      harnessId,
+      requestId: active.requestId,
+    }
+    logChatTitleDebug('main:title-broadcast-start', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      conversationId: active.conversationId,
+      provider: active.source,
+      harnessId,
+      source: payload.source,
+      replacePolicy: payload.replacePolicy,
+      titleLength: title.length,
+      titlePreview: title.slice(0, 80),
+      windowCount: BrowserWindow.getAllWindows().length,
+    })
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.webContents.isDestroyed()) {
+        window.webContents.send(CHAT_CONVERSATION_TITLE_UPDATED_EVENT, payload)
+      }
+    }
+    logChatSendDebug('chat-turn-service:broadcast-conversation-title-updated', {
+      requestId: active.requestId,
+      turnId: active.turnId,
+      runId: active.runId,
+      provider: active.source,
+      harnessId,
+      source: payload.source,
+      replacePolicy: payload.replacePolicy,
+      titleLength: title.length,
+    })
   }
 
   continueTurn(request: BrowserShellChatTurnContinueRequest): BrowserShellChatTurnContinueResponse {
@@ -1281,6 +1374,30 @@ export class ChatTurnService {
         })
         active.modelId = eventModelId
         this.appendCanonicalEventInputs(active, events)
+      },
+      updateConversationTitle: (update) => {
+        logChatSendDebug('chat-turn-service:run-runtime-extension-title-update', {
+          requestId: active.requestId,
+          turnId: active.turnId,
+          runId: active.runId,
+          extensionId,
+          source: update.source ?? null,
+          replacePolicy: update.replacePolicy ?? null,
+          titleLength: update.title.length,
+        })
+        logChatTitleDebug('main:title-update-received-from-harness', {
+          requestId: active.requestId,
+          turnId: active.turnId,
+          runId: active.runId,
+          conversationId: active.conversationId,
+          extensionId,
+          provider: active.source,
+          source: update.source ?? null,
+          replacePolicy: update.replacePolicy ?? null,
+          titleLength: update.title.length,
+          titlePreview: update.title.slice(0, 80),
+        })
+        this.broadcastConversationTitleUpdated(active, update, extensionId)
       },
       authFallback: (message) => {
         warnChatSendDebug('chat-turn-service:run-runtime-extension-auth-fallback', {

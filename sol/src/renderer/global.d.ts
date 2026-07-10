@@ -221,6 +221,7 @@ import type {
 import type { DownloadRecord } from '@shared/downloads/types'
 import type {
   BrowserShellChatAuthFallbackPayload,
+  BrowserShellChatConversationTitleUpdatedPayload,
   BrowserShellChatEndPayload,
   BrowserShellChatPrewarmRequest,
   BrowserShellChatPrewarmResponse,
@@ -1856,6 +1857,9 @@ declare global {
       onChatConversationTurnStarted: (
         conversationId: string,
         callback: (payload: import('@shared/chat/contracts').BrowserShellChatTurnStartedPayload) => void,
+      ) => () => void
+      onChatConversationTitleUpdated: (
+        callback: (payload: BrowserShellChatConversationTitleUpdatedPayload) => void,
       ) => () => void
 
       contentFetch: {

@@ -33,6 +33,7 @@ import {
 import { startMacAuthSession, type MacAuthSessionResult } from './native-auth-session'
 
 export { isWorkOSAuthCallbackUrl, WORKOS_AUTH_PROTOCOL } from './auth'
+export { getAccessToken as getWorkOSAuthAccessToken } from './auth'
 
 type WorkOSAuthRuntime = {
   onChanged?: () => void
