@@ -23,6 +23,9 @@ import {
   parseAgentHarnessManifest,
   readAgentHarnessManifestFile,
 } from '../../src/main/lib/agent-runtime/extensions/loader.ts'
+// Namespace import + unwrap: chat-core value imports only link reliably via
+// subpath + CJS default-interop unwrapping under the node:test tsx loader.
+import * as canonicalEventGrammarModule from '@inspector/chat-core/agent/canonical-event-grammar'
 import { createRuntimeManagedAgentExtensionRegistry } from '../../src/main/lib/agent-runtime/extensions/registry.ts'
 import {
   codexVendorTriple,
@@ -52,6 +55,16 @@ import {
 } from '../../src/shared/codex/codex-bridge-runtime.ts'
 import type { ToolDefinition } from '../../src/main/lib/pi/runtime-extension/types.ts'
 import type { BrowserShellChatStartRequest } from '../../src/shared/chat/contracts.ts'
+
+type CanonicalEventGrammarModule = typeof import('@inspector/chat-core/agent/canonical-event-grammar')
+
+function unwrapModuleNamespace<T extends object>(module: T): T {
+  const defaultExport = Reflect.get(module, 'default')
+  return defaultExport && typeof defaultExport === 'object' ? defaultExport as T : module
+}
+
+const { canonicalEventGrammarErrors, validateCanonicalEventStream } =
+  unwrapModuleNamespace(canonicalEventGrammarModule) as CanonicalEventGrammarModule
 
 const CODEX_AGENT_HARNESS_MANIFEST_PATH = fileURLToPath(
   new URL('../../src/main/extensions/agent-harnesses/codex/manifest.yaml', import.meta.url),
@@ -1548,6 +1561,13 @@ test('codex bridge sends native app-server config and unwrapped user input', asy
     assert.deepEqual(canonicalEvents.map((event) => [event.kind, event.source, event.payload?.text]), [
       ['message.delta', 'codex-bridge', 'Canonical hello'],
     ])
+    // Conformance: the adapter's canonical event stream must be grammar-legal.
+    assert.deepEqual(
+      canonicalEventGrammarErrors(validateCanonicalEventStream(
+        canonicalEvents as Parameters<typeof validateCanonicalEventStream>[0],
+      )),
+      [],
+    )
     const captured = (await readFile(capturePath, 'utf8'))
       .trim()
       .split('\n')
