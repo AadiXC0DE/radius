@@ -238,7 +238,7 @@ function AssistantFileLink({
   return (
     <a
       href={href}
-      className="inline text-[#339CFF] decoration-[#339CFF] underline-offset-2 no-underline hover:underline hover:decoration-dotted"
+      className="inline break-words text-[#339CFF] decoration-[#339CFF] underline-offset-2 no-underline hover:underline hover:decoration-dotted"
       target="_blank"
       rel="noopener noreferrer"
       data-chat-file-link=""
