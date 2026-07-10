@@ -1956,6 +1956,10 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
     const handleWheel = React.useCallback((event) => {
         if (event.deltaY >= 0)
             return;
+        // Pinch-zoom and ctrl+wheel zoom arrive as wheel events with ctrlKey set;
+        // they express zoom intent, not scroll intent.
+        if (event.ctrlKey)
+            return;
         if (Math.abs(event.deltaY) <= Math.abs(event.deltaX))
             return;
         const container = scrollContainerRef.current;
@@ -1965,6 +1969,17 @@ export function ChatScrollableTranscript({ userMessageEntries, agentRunEntries, 
         // scroll event would ever fire to re-arm follow mode.
         if (container.scrollHeight - container.clientHeight <= 1)
             return;
+        // A wheel-up consumed by a nested scrollable (an expanded terminal/diff/task
+        // pane mid-scroll) does not move the transcript. Only when every scrollable
+        // between the target and the container is already at its top does scroll
+        // chaining reach the transcript and express intent to leave the bottom.
+        for (let node = event.target instanceof Element ? event.target : null; node && node !== container; node = node.parentElement) {
+            if (node.scrollTop > 0) {
+                const { overflowY } = getComputedStyle(node);
+                if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay')
+                    return;
+            }
+        }
         pinnedScrollTopRef.current = null;
         shouldAutoScrollRef.current = false;
     }, []);
