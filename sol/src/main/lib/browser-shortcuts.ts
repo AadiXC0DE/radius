@@ -85,6 +85,37 @@ const TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR = 'Command+J'
 let chatPanelEscapeShortcutActive = false
 let chatPanelEscapeShortcutRegistered = false
 let terminalToggleMacAliasRegistered = false
+// Electron throws a synchronous `TypeError` when an accelerator string
+// cannot be converted (e.g. a Chrome `commands` token like `Alt+Period`
+// that slipped through translation, or a malformed custom keybinding).
+// These wrappers keep one bad accelerator from escaping as an uncaught
+// exception on hot paths like the `browser-window-focus` listener and
+// taking down the whole main process.
+function safeIsRegistered(accelerator: string): boolean {
+  try {
+    return globalShortcut.isRegistered(accelerator)
+  } catch (error) {
+    console.error(
+      `[browser-shortcuts] isRegistered("${accelerator}") threw`,
+      error,
+    )
+    return false
+  }
+}
+
+function safeUnregister(accelerator: string): void {
+  try {
+    if (globalShortcut.isRegistered(accelerator)) {
+      globalShortcut.unregister(accelerator)
+    }
+  } catch (error) {
+    console.error(
+      `[browser-shortcuts] unregister("${accelerator}") threw`,
+      error,
+    )
+  }
+}
+
 function getBrowserShortcutKeyboardScopeWindow(): BrowserWindow | null {
   return getFocusedBrowserShellWindow() ??
     (isNativeBrowserSurfaceKeyboardScopeActive()
@@ -181,9 +212,7 @@ function unregisterAll(): void {
   unregisterTerminalToggleMacAliasShortcut()
   unregisterExtensionCommandShortcuts()
   for (const accelerator of registeredAccelerators.keys()) {
-    if (globalShortcut.isRegistered(accelerator)) {
-      globalShortcut.unregister(accelerator)
-    }
+    safeUnregister(accelerator)
   }
   registeredAccelerators.clear()
   clearShortcutRegistrationStatuses()
@@ -226,9 +255,7 @@ function noteShortcutRegistrationStatus(
 
 function unregisterChatPanelEscapeShortcut(): void {
   if (!chatPanelEscapeShortcutRegistered) return
-  if (globalShortcut.isRegistered(CHAT_PANEL_ESCAPE_ACCELERATOR)) {
-    globalShortcut.unregister(CHAT_PANEL_ESCAPE_ACCELERATOR)
-  }
+  safeUnregister(CHAT_PANEL_ESCAPE_ACCELERATOR)
   chatPanelEscapeShortcutRegistered = false
 }
 
@@ -238,7 +265,7 @@ function updateChatPanelEscapeShortcutRegistration(): void {
     return
   }
   if (chatPanelEscapeShortcutRegistered) return
-  if (globalShortcut.isRegistered(CHAT_PANEL_ESCAPE_ACCELERATOR)) return
+  if (safeIsRegistered(CHAT_PANEL_ESCAPE_ACCELERATOR)) return
   const registered = globalShortcut.register(CHAT_PANEL_ESCAPE_ACCELERATOR, () => {
     dispatchBrowserShortcut('chat.close-side-panel')
   })
@@ -247,17 +274,13 @@ function updateChatPanelEscapeShortcutRegistration(): void {
 
 function unregisterTerminalToggleMacAliasShortcut(): void {
   if (!terminalToggleMacAliasRegistered) return
-  if (globalShortcut.isRegistered(TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR)) {
-    globalShortcut.unregister(TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR)
-  }
+  safeUnregister(TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR)
   terminalToggleMacAliasRegistered = false
 }
 
 function unregisterExtensionCommandShortcuts(): void {
   for (const accelerator of registeredExtensionAccelerators) {
-    if (globalShortcut.isRegistered(accelerator)) {
-      globalShortcut.unregister(accelerator)
-    }
+    safeUnregister(accelerator)
   }
   registeredExtensionAccelerators.clear()
 }
@@ -311,9 +334,7 @@ function updateRegistration(): void {
   })
   for (const [accelerator, id] of [...registeredAccelerators.entries()]) {
     if (!focusedIsBrowserShell || desired.get(accelerator) !== id) {
-      if (globalShortcut.isRegistered(accelerator)) {
-        globalShortcut.unregister(accelerator)
-      }
+      safeUnregister(accelerator)
       registeredAccelerators.delete(accelerator)
       setShortcutRegistrationStatus(id, { registered: false })
     }
@@ -334,7 +355,7 @@ function updateRegistration(): void {
       noteShortcutRegistrationStatus(registrationStatuses, id, { registered: true })
       continue
     }
-    if (globalShortcut.isRegistered(accelerator)) {
+    if (safeIsRegistered(accelerator)) {
       if (shouldLogShortcutDebug(id)) {
         logShortcutDebug('registration.unavailable', { id, accelerator })
       }
@@ -391,7 +412,7 @@ function updateRegistration(): void {
   }
   if (!extensionCommandShortcutProvider || !actualFocusedBrowserShellWindow) return
   for (const shortcut of extensionCommandShortcutProvider.list()) {
-    if (!shortcut.accelerator || globalShortcut.isRegistered(shortcut.accelerator)) {
+    if (!shortcut.accelerator || safeIsRegistered(shortcut.accelerator)) {
       continue
     }
     try {
