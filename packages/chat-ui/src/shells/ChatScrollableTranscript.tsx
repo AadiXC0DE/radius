@@ -2574,6 +2574,12 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null)
   const shouldAutoScrollRef = React.useRef(true)
   const isAutoScrollingRef = React.useRef(false)
+  // Position written by the last programmatic scroll while isAutoScrollingRef
+  // was raised. A scroll event only counts as programmatic when the flag is up
+  // AND the position matches this value — a coalesced event that also includes
+  // user input lands elsewhere, so a user gesture is never mistaken for our own
+  // write even while the streaming loop scrolls every frame.
+  const lastProgrammaticScrollTopRef = React.useRef<number | null>(null)
   const prevScrollTopRef = React.useRef(0)
   const scrollInitializedRef = React.useRef(false)
   const lastRefreshKeyRef = React.useRef<number | undefined>(refreshKey)
@@ -3011,14 +3017,23 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     const prevScrollTop = prevScrollTopRef.current
     prevScrollTopRef.current = currentScrollTop
 
-    // Cheap per-event bookkeeping stays inline. (shouldAutoScroll mirrors what
-    // captureTranscriptScrollAnchor set before: anchor.kind === 'bottom' === isAtBottom.)
+    const isProgrammaticScroll =
+      isAutoScrollingRef.current &&
+      lastProgrammaticScrollTopRef.current !== null &&
+      Math.abs(currentScrollTop - lastProgrammaticScrollTopRef.current) <= 1
+
     if (currentScrollTop < prevScrollTop) {
-      pinnedScrollTopRef.current = null
-      shouldAutoScrollRef.current =
-        renderWindowTurnCountRef.current === null ? isAtBottom(container) : false
+      // A user scroll up breaks follow mode unconditionally — no isAtBottom
+      // re-check. While streaming, the auto-scroll loop keeps the viewport
+      // inside the at-bottom threshold every frame, so a positional re-check
+      // would discard slow upward gestures and pin the user to the bottom.
+      // Re-arming is positional: scroll back down to the bottom (below).
+      if (!isProgrammaticScroll) {
+        pinnedScrollTopRef.current = null
+        shouldAutoScrollRef.current = false
+      }
     } else {
-      if (isAutoScrollingRef.current) return
+      if (isProgrammaticScroll) return
       shouldAutoScrollRef.current = isAtBottom(container)
     }
 
@@ -3034,6 +3049,22 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     }
   }, [])
 
+  // Wheel-up is unambiguous user intent to leave the bottom: it fires before
+  // the scroll position changes and is never produced by the programmatic
+  // scrollers, so it can break follow mode without any position bookkeeping —
+  // even while the streaming loop is writing scrollTop every frame.
+  const handleWheel = React.useCallback((event: WheelEvent) => {
+    if (event.deltaY >= 0) return
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+    const container = scrollContainerRef.current
+    if (!container) return
+    // With no scrollable overflow there is nothing to disengage from, and no
+    // scroll event would ever fire to re-arm follow mode.
+    if (container.scrollHeight - container.clientHeight <= 1) return
+    pinnedScrollTopRef.current = null
+    shouldAutoScrollRef.current = false
+  }, [])
+
   const hasScrollContent = allItems.length > 0
   React.useEffect(() => {
     const container = scrollContainerRef.current
@@ -3041,11 +3072,13 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
 
     prevScrollTopRef.current = container.scrollTop
     container.addEventListener('scroll', handleScroll, { passive: true })
+    container.addEventListener('wheel', handleWheel, { passive: true })
 
     return () => {
       container.removeEventListener('scroll', handleScroll)
+      container.removeEventListener('wheel', handleWheel)
     }
-  }, [handleScroll, hasScrollContent])
+  }, [handleScroll, handleWheel, hasScrollContent])
 
   // ----- Scroll: initial scroll to bottom on mount / refresh -----
 
@@ -3079,6 +3112,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
           if (pinnedScrollTopRef.current !== null) return
           isAutoScrollingRef.current = true
           container.scrollTop = container.scrollHeight
+          lastProgrammaticScrollTopRef.current = container.scrollTop
           transcriptScrollAnchorRef.current = { kind: 'bottom' }
           requestAnimationFrame(() => {
             isAutoScrollingRef.current = false
@@ -3217,6 +3251,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
           container.scrollTop = container.scrollHeight
           pinnedScrollTopRef.current = null
         }
+        lastProgrammaticScrollTopRef.current = container.scrollTop
         isPinningRef.current = false
         shouldAutoScrollRef.current = true
         requestAnimationFrame(() => {
@@ -3251,6 +3286,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
           setLastGroupState((prev) => ({ minHeight: 0, seq: prev.seq + 1 }))
           isAutoScrollingRef.current = true
           container.scrollTop = container.scrollHeight - container.clientHeight
+          lastProgrammaticScrollTopRef.current = container.scrollTop
           requestAnimationFrame(() => {
             isAutoScrollingRef.current = false
           })
@@ -3262,6 +3298,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
         if (distance > 0.5) {
           isAutoScrollingRef.current = true
           container.scrollTop = current + distance * 0.25
+          lastProgrammaticScrollTopRef.current = container.scrollTop
           requestAnimationFrame(() => {
             isAutoScrollingRef.current = false
           })
