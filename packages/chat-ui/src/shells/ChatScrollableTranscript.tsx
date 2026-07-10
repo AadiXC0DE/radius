@@ -1901,12 +1901,14 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     // turn actually ends — interim assistant text streaming in below it must not
     // flip it to "Worked"/collapsed. Earlier blocks superseded by later work do
     // collapse once their successor block exists — unless they still contain a
-    // live tool (a background subagent keeps its block "Working" even from a
-    // prior position or a prior run). The isStreaming gate protects against
-    // stuck-started items on history rehydration.
+    // live tool (a background subagent keeps its block "Working" from a prior
+    // position within the current run). Only the last run can be active: a
+    // background row left 'started' by a cancelled turn must not re-expand its
+    // block whenever a later turn streams. The isStreaming gate protects
+    // against stuck-started items on history rehydration.
     const containsLastWorkEntry = lastWorkEntry !== undefined && workEntriesInBlock.includes(lastWorkEntry)
     const blockHasLiveToolChild = workEntriesInBlock.some((entry) => workItemHasLiveTool(entry.agentItem))
-    const isActiveWorkBlock = isStreaming && ((isLastAgentRun && containsLastWorkEntry) || blockHasLiveToolChild)
+    const isActiveWorkBlock = isStreaming && isLastAgentRun && (containsLastWorkEntry || blockHasLiveToolChild)
 
     // Coalesce consecutive work entries into one collapsible body; a pinned steer
     // bubble breaks the run but keeps the single shared header/toggle.
