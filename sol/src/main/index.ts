@@ -794,6 +794,10 @@ import { closeNativeBrowserSurfaceForWindow } from '@main/features/browser-surfa
 import { cleanupTabSwitcherSessionsForWindow, registerTabSwitcherHandlers } from '@main/features/tabs/tab-switcher'
 import { cleanupTabTearOutState, queuePendingTabAdoption, registerTabTearOutHandlers } from '@main/features/tabs/tab-tearout'
 import { registerWindowDragHandlers } from '@main/features/window/window-drag'
+import {
+  showWindowRespectingActivationMode,
+  windowActivationSuppressed,
+} from '@main/windows/agent-window-mode'
 import { createBrowserWindow } from '@main/windows/create-browser-window'
 import {
   applyTrafficLightPositionForPagePopup,
@@ -2496,8 +2500,8 @@ function openRecentChatFromApplicationMenu(entry: ChatConversationOpenFromHistor
     ?? createAndRegisterManagedWindow({ profileId })
 
   if (window.isMinimized()) window.restore()
-  window.show()
-  window.focus()
+  showWindowRespectingActivationMode(window)
+  if (!windowActivationSuppressed()) window.focus()
   sendOpenChatFromHistory(window, entry)
 }
 
