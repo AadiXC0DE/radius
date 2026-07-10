@@ -253,7 +253,7 @@ export function createAssistantMarkdownComponents(options) {
             {children}
           </AssistantFileLink>);
             }
-            return (<a href={normalizedHref} className="text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300" target="_blank" rel="noopener noreferrer" {...rest}>
+            return (<a href={normalizedHref} className="break-words text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300" target="_blank" rel="noopener noreferrer" {...rest}>
           {children}
         </a>);
         },
