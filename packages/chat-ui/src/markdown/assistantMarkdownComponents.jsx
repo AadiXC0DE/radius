@@ -180,7 +180,7 @@ function AssistantFileLink({ children, fileLink, href, rest, }) {
     const { component: Icon } = getSetiIconData(fileLink.filePath);
     const childText = textFromReactNode(children);
     const shouldAppendLine = Boolean(fileLink.line && !/\(\s*line\s+\d+\s*\)/iu.test(childText));
-    return (<a href={href} className="inline text-[#339CFF] decoration-[#339CFF] underline-offset-2 no-underline hover:underline hover:decoration-dotted" target="_blank" rel="noopener noreferrer" data-chat-file-link="" {...rest}>
+    return (<a href={href} className="inline break-words text-[#339CFF] decoration-[#339CFF] underline-offset-2 no-underline hover:underline hover:decoration-dotted" target="_blank" rel="noopener noreferrer" data-chat-file-link="" {...rest}>
       <span className="mr-1.5 inline-flex size-[1.1em] items-center justify-center align-middle text-current" data-chat-file-link-icon="" aria-hidden="true">
         <Icon className="size-[1.1em]" color="currentColor" fontSize="1.45em"/>
       </span>
@@ -253,7 +253,7 @@ export function createAssistantMarkdownComponents(options) {
             {children}
           </AssistantFileLink>);
             }
-            return (<a href={normalizedHref} className="text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300" target="_blank" rel="noopener noreferrer" {...rest}>
+            return (<a href={normalizedHref} className="break-words text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300" target="_blank" rel="noopener noreferrer" {...rest}>
           {children}
         </a>);
         },

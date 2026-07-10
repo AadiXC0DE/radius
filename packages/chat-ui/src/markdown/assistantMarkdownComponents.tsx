@@ -238,7 +238,7 @@ function AssistantFileLink({
   return (
     <a
       href={href}
-      className="inline text-[#339CFF] decoration-[#339CFF] underline-offset-2 no-underline hover:underline hover:decoration-dotted"
+      className="inline break-words text-[#339CFF] decoration-[#339CFF] underline-offset-2 no-underline hover:underline hover:decoration-dotted"
       target="_blank"
       rel="noopener noreferrer"
       data-chat-file-link=""
@@ -349,7 +349,7 @@ export function createAssistantMarkdownComponents(options?: {
       return (
         <a
           href={normalizedHref}
-          className="text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+          className="break-words text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
           target="_blank"
           rel="noopener noreferrer"
           {...rest}
