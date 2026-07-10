@@ -6,7 +6,12 @@
  */
 
 import {
+  isCompactionItem,
   isMcpTool,
+  isPlanItem,
+  isQuestionItem,
+  isSkillItem,
+  isSubagentItem,
   parseMcpToolIdentity,
   resolveMcpToolIdentity,
   type ToolItem,
@@ -152,18 +157,27 @@ export function isBashLsCommand(payload?: unknown): boolean {
   return /^\s*ls\b/.test(command)
 }
 
+/** Identity slice the kind-first routing predicates need. */
+export type ToolRoutingIdentity = Pick<ToolItem, 'toolName' | 'tool'>
+
+/**
+ * QUARANTINED legacy check: rows literally named `task` (the pre-0.3.x
+ * Claude SDK / Pi subagent tool) keep the rich Task card. This is name-only
+ * on purpose — kind-declared subagents render the one-line row, and this
+ * check must run BEFORE the subagent routing so journaled Task cards never
+ * downgrade. Do not extend.
+ */
 export function isTaskTool(toolName?: string): boolean {
   return toolName?.toLowerCase() === 'task'
 }
 
 /**
- * Subagent tools that render as the shared one-line subagent row: Claude
- * Code's `Agent` (the SDK 0.3.x rename of `Task`) and Cursor's `CursorAgent`
- * (minted by the Cursor normalizer for SDK `task` tool calls).
+ * Kind-first routing predicates: declared `tool.kind` wins, with the
+ * quarantined legacy name table (chat-core `legacy-harness-compat`) as the
+ * fallback for events that never passed the hydration chokepoint.
  */
-export function isSubagentTool(toolName?: string): boolean {
-  const lower = toolName?.toLowerCase()
-  return lower === 'agent' || lower === 'cursoragent'
+export function isSubagentTool(item: ToolRoutingIdentity): boolean {
+  return isSubagentItem(item.tool, item.toolName)
 }
 
 /** Which brand mark the subagent row shows (Claude by default). */
@@ -171,19 +185,20 @@ export function subagentToolBrand(toolName?: string): 'claude' | 'cursor' {
   return toolName?.toLowerCase() === 'cursoragent' ? 'cursor' : 'claude'
 }
 
-export function isSkillTool(toolName?: string): boolean {
-  return toolName?.toLowerCase() === 'skill'
+export function isSkillTool(item: ToolRoutingIdentity): boolean {
+  return isSkillItem(item.tool, item.toolName)
 }
 
-/** Pi emits `PiCompaction`; Claude Code emits `Compaction`. Same renderer. */
-export function isCompactionTool(toolName?: string): boolean {
-  const lower = toolName?.toLowerCase()
-  return lower === 'picompaction' || lower === 'compaction'
+export function isCompactionTool(item: ToolRoutingIdentity): boolean {
+  return isCompactionItem(item.tool, item.toolName)
 }
 
-export function isPlanModeTool(toolName?: string): boolean {
-  const lower = toolName?.toLowerCase() ?? ''
-  return lower === 'enterplanmode' || lower === 'exitplanmode'
+export function isQuestionTool(item: ToolRoutingIdentity): boolean {
+  return isQuestionItem(item.tool, item.toolName)
+}
+
+export function isPlanTool(item: ToolRoutingIdentity): boolean {
+  return isPlanItem(item.tool, item.toolName)
 }
 
 export function getSkillDisplayName(skillId?: string): string {
@@ -298,7 +313,24 @@ export function findMatchingPendingMcpToolCall(
 
 export type CodexCommandViewKind = 'search' | 'find' | 'ls' | 'read' | 'terminal'
 
-export function getCodexCommandViewKind(payload?: unknown): CodexCommandViewKind {
+/**
+ * Which rich command view a command-execution row gets.
+ *
+ * Declared metadata first: a normalizer that sub-classified the command
+ * (codex stamps `read`/`ls`/`grep` + the command string) routes on its kind —
+ * `find` vs the grep search view is a presentational split made from the
+ * declared command, not a ToolKind. Rows declared plain `terminal` (claude,
+ * cursor — their normalizers don't sub-classify) and journaled events without
+ * a declared command fall back to the legacy payload sniff.
+ */
+export function getCodexCommandViewKind(item: ToolRoutingIdentity, payload?: unknown): CodexCommandViewKind {
+  const declared = item.tool
+  if (declared?.command) {
+    const inner = extractInnerCommand(declared.command)
+    if (declared.kind === 'grep') return /^\s*find\b/.test(inner) ? 'find' : 'search'
+    if (declared.kind === 'ls') return 'ls'
+    if (declared.kind === 'read') return 'read'
+  }
   if (isCodexSearchCommand(payload)) return 'search'
   if (isCodexFindCommand(payload)) return 'find'
   if (isCodexLsCommand(payload)) return 'ls'

@@ -33,7 +33,7 @@ import { TodosTool } from './Todos';
 import { WebFetchTool } from './WebFetch';
 import { WebSearchTool } from './WebSearch';
 import { WriteTool } from './Write';
-import { detectToolTypeForItem, findMatchingPendingMcpToolCall, getCodexCommandViewKind, hasEditableContent, isBashFindCommand, isBashLsCommand, isCommandExecutionTool, isCompactionTool, isGenericFileWrite, isImageProcessingEdit, isPlanModeTool, isSkillTool, isSubagentTool, isTaskTool, } from './helpers';
+import { detectToolTypeForItem, findMatchingPendingMcpToolCall, getCodexCommandViewKind, hasEditableContent, isBashFindCommand, isBashLsCommand, isCommandExecutionTool, isCompactionTool, isGenericFileWrite, isImageProcessingEdit, isPlanTool, isQuestionTool, isSkillTool, isSubagentTool, isTaskTool, } from './helpers';
 import { PermissionApprovalCard } from './PermissionApproval';
 import { QuestionPromptCard } from './QuestionPrompt';
 import { useToolHostContext } from './ToolHostContext';
@@ -52,15 +52,16 @@ export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
             ? <QuestionPromptCard item={item}/>
             : <PermissionApprovalCard item={item}/>;
     }
-    // AskUserQuestion renders like a subagent row (Claude mark, shimmering
-    // label) — the permission projection stamps bash/terminal metadata on
-    // the item, which would otherwise route it to the command view below.
-    if (item.toolName === 'AskUserQuestion') {
+    // Question rows render like a subagent row (brand mark, shimmering label).
+    // This must precede the command-exec dispatch: the permission projection
+    // stamps bash/terminal metadata on AskUserQuestion items, which would
+    // otherwise route them to the command view below.
+    if (isQuestionTool(item)) {
         const questionPending = item.status === 'pending' || item.status === 'started' || item.status === 'streaming';
         return (<SubagentToolPresentation active={questionPending && isGlobalStreaming} label={item.label || (questionPending ? 'Asking a question' : 'Asked a question')} wasCancelled={item.status === 'cancelled' || (questionPending && !isGlobalStreaming)} shimmerStyle={shimmerStyle}/>);
     }
     if (isCommandExecutionTool(item)) {
-        switch (getCodexCommandViewKind(payload)) {
+        switch (getCodexCommandViewKind(item, payload)) {
             case 'search':
                 return <CodexSearchTool item={item} payload={payload}/>;
             case 'find':
@@ -73,13 +74,17 @@ export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
                 return <TerminalTool item={item} payload={payload}/>;
         }
     }
-    if (isCompactionTool(item.toolName)) {
+    if (isCompactionTool(item)) {
         return <CompactionTool item={item} payload={payload}/>;
     }
+    // QUARANTINED legacy routing: rows literally named `task` (pre-0.3.x
+    // Claude SDK / Pi subagents) keep the rich Task card. Checked BEFORE the
+    // kind-based subagent branch so journaled Task cards never downgrade to
+    // the one-line row.
     if (isTaskTool(item.toolName)) {
         return <TaskTool item={item} payload={payload}/>;
     }
-    if (isSubagentTool(item.toolName)) {
+    if (isSubagentTool(item)) {
         // The trailing background-wait row rides the Agent identity (so it renders
         // standalone) but is a calm status line, not a live subagent: plain text
         // instead of shimmer, expandable into the tasks it is waiting on.
@@ -89,12 +94,19 @@ export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
         }
         return <SubagentTool item={item} payload={payload}/>;
     }
-    if (isSkillTool(item.toolName)) {
+    if (isSkillTool(item)) {
         return <SkillTool item={item} payload={payload}/>;
     }
-    if (isPlanModeTool(item.toolName)) {
-        return <PlanModeTool item={item} payload={payload}/>;
+    if (isPlanTool(item)) {
+        // Plan-document rows (authored markdown plans, e.g. CodexPlan) render the
+        // document card; plan-mode lifecycle rows (Enter/ExitPlanMode) render the
+        // inline status line.
+        return extractPlanDocumentPayload(item, payload)
+            ? <PlanDocumentTool item={item} payload={payload}/>
+            : <PlanModeTool item={item} payload={payload}/>;
     }
+    // Legacy fallback for journaled CodexPlan rows that predate the `plan`
+    // kind (payload-shape detection keyed on the codexplan name).
     if (extractPlanDocumentPayload(item, payload)) {
         return <PlanDocumentTool item={item} payload={payload}/>;
     }

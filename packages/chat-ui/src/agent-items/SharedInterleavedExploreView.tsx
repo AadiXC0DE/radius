@@ -13,6 +13,9 @@ import {
   fileFromShellReadCommand,
   isShellSedCommand,
   isMcpTool,
+  isQuestionItem,
+  isSkillItem,
+  isSubagentItem,
   meaningfulToolLabel,
   searchQueryFromShellCommand,
   shellArgCommand,
@@ -55,7 +58,7 @@ function isToolVisible(tool: ToolItem): boolean {
 
 function extractTaskDescription(items: InterleavedItem[]): string | null {
   const taskTool = items.find(
-    (item): item is ToolItem => item.kind === 'tool' && item.toolName?.toLowerCase() === 'task',
+    (item): item is ToolItem => item.kind === 'tool' && isSubagentItem(item.tool, item.toolName),
   )
   if (!taskTool) return null
   const payload = taskTool.payload as Record<string, unknown> | undefined
@@ -285,7 +288,7 @@ function classifyTool(item: ToolItem): WorkDetail {
   // A blocking user question (Claude Code AskUserQuestion): its own verb
   // so the row reads "Asking/Asked a question" with the Claude mark
   // instead of a terminal command row.
-  if (toolName === 'askuserquestion') {
+  if (isQuestionItem(metadata, item.toolName)) {
     return { key: item.key, verb: 'asked', label: 'a question', tool: item }
   }
 
@@ -368,7 +371,7 @@ function classifyTool(item: ToolItem): WorkDetail {
     }
   }
 
-  if (toolName === 'skill') {
+  if (isSkillItem(metadata, item.toolName)) {
     return { key: item.key, verb: 'used', label, tool: item }
   }
 
@@ -385,7 +388,7 @@ function buildWorkModel(items: InterleavedItem[]): WorkModel {
   const counts: WorkSummaryCounts = { ...EMPTY_COUNTS }
 
   for (const tool of tools) {
-    if (tool.toolName?.toLowerCase() === 'task') continue
+    if (isSubagentItem(tool.tool, tool.toolName)) continue
     const detail: WorkDetail = {
       ...classifyTool(tool),
       isRunning: tool.status === 'started' || tool.status === 'streaming',

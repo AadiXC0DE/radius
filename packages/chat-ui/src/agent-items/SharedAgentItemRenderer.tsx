@@ -294,7 +294,7 @@ function SharedToolItemView({
     return <PlanDocumentTool item={item} payload={payload} />
   }
 
-  if (toolName === 'todowrite' || toolName === 'todoread' || toolName === 'codexplan') {
+  if (item.tool?.kind === 'todos' || toolName === 'todowrite' || toolName === 'todoread' || toolName === 'codexplan') {
     const todos = ((success as { todos?: unknown }).todos ?? (args as { todos?: unknown }).todos ?? []) as SharedTodoItem[]
     const totalCount = Number((success as { totalCount?: unknown }).totalCount ?? (Array.isArray(todos) ? todos.length : 0))
     const hasExplicitMerge = (args as { merge?: unknown }).merge !== undefined
@@ -322,6 +322,8 @@ function SharedToolItemView({
   }
 
   if (
+    item.tool?.kind === 'edit' ||
+    item.tool?.kind === 'write' ||
     /(?:^|_)(write|create|edit|patch)(?:$|_)/.test(toolName) ||
     toolName === 'str_replace' ||
     toolName === 'str_replace_editor' ||
