@@ -14,6 +14,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowUpRight, Box, ChevronDown, FileDiff, ChevronRight } from 'lucide-react';
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider';
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper';
+import { BackgroundTasksStrip, collectRunningBackgroundTasks } from '../agent-items/BackgroundTasksStrip';
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload';
 import { isCompactionTool } from '../tools/helpers';
 import { ChatEmptyState } from './ChatEmptyState';
@@ -1002,7 +1003,7 @@ function AgentContentPlaceholder({ kind, visualStyle, minHeight, }) {
     return (<div data-chat-deferred-agent-content={kind === 'deferred' ? 'true' : undefined} data-chat-suspended-agent-content={kind === 'suspended' ? 'true' : undefined} aria-hidden="true" className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-2')} style={{ minHeight }}/>);
 }
 function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, onUndoFileChanges, onReviewFileChanges, fileChangeSummaryActionsDisabled, scrollContainerRef, stickyMask, renderAgentItem, intraTurnUserEntries, renderUserMessage, userMessageIndex, userMessageDimmed, userMessageDimOpacity, timeLabel, suppressCopyHistoryButton = false, }) {
-    const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext);
+    const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey, agentRunEntries } = React.useContext(AgentStreamingContext);
     const itemCount = item.entry.items.length;
     const itemKey = `agent-${item.entry.key}`;
     const isLastAgentRun = lastAgentRunKey === itemKey;
@@ -1120,6 +1121,16 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         onReviewFileChanges,
         reviewSummaryAvailable,
     ]);
+    // Session-scoped: a daemon launched three turns ago still belongs at the
+    // tail of the conversation, so the strip scans every run and renders only
+    // on the last one, once the turn has ended (mid-stream, the live task rows
+    // in the work block already show this work).
+    const runningBackgroundTasks = React.useMemo(() => (isLastAgentRun && !isStreaming ? collectRunningBackgroundTasks(agentRunEntries) : []), [agentRunEntries, isLastAgentRun, isStreaming]);
+    const backgroundTasksStrip = runningBackgroundTasks.length > 0
+        ? (<div key={`${itemKey}-background-tasks`} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-1 pt-1', dimmedClasses)} style={dimmedStyle}>
+          <BackgroundTasksStrip tasks={runningBackgroundTasks}/>
+        </div>)
+        : null;
     const fileChangeSummary = reviewSummaryAvailable
         ? (<div key={`${itemKey}-files-changed`} className={clsx(visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2', 'pb-3 pt-1', dimmedClasses)} style={dimmedStyle}>
           <FileChangesSummaryCard run={item.entry} files={fileChanges} onUndoFileChanges={isLastAgentRun ? onUndoFileChanges : undefined} onReviewFileChanges={isLastAgentRun ? onReviewFileChanges : undefined} actionsDisabled={fileChangeSummaryActionsDisabled}/>
@@ -1233,11 +1244,15 @@ function AgentMessageContent({ item, dimmedClasses, dimmedStyle, visualStyle, on
         renderedItems.push(entry.content);
         lastRenderedContentKind = 'agent';
     }
-    flushWorkEntries(Boolean(fileChangeSummary));
+    flushWorkEntries(Boolean(fileChangeSummary) || Boolean(backgroundTasksStrip));
     // Steer bubbles whose "Steered conversation" notice has not arrived yet
     // (optimistic, pre-round-trip) render top-level at the tail.
     while (nextIntraTurnUserEntryIndex < intraTurnUserEntries.length) {
         renderNextIntraTurnUserEntry();
+    }
+    if (backgroundTasksStrip) {
+        renderedItems.push(backgroundTasksStrip);
+        lastRenderedContentKind = 'agent';
     }
     if (fileChangeSummary) {
         renderedItems.push(fileChangeSummary);

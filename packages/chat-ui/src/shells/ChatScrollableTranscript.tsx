@@ -25,6 +25,7 @@ import type {
 
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider'
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper'
+import { BackgroundTasksStrip, collectRunningBackgroundTasks } from '../agent-items/BackgroundTasksStrip'
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload'
 import { isCompactionTool } from '../tools/helpers'
 import { ChatEmptyState } from './ChatEmptyState'
@@ -1689,7 +1690,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   timeLabel?: string | null
   suppressCopyHistoryButton?: boolean
 }) {
-  const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey } = React.useContext(AgentStreamingContext)
+  const { isAwaitingAgentEvent, isCompacting, isStreaming, lastAgentRunKey, agentRunEntries } = React.useContext(AgentStreamingContext)
 
   const itemCount = item.entry.items.length
   const itemKey = `agent-${item.entry.key}`
@@ -1847,6 +1848,30 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     onReviewFileChanges,
     reviewSummaryAvailable,
   ])
+
+  // Session-scoped: a daemon launched three turns ago still belongs at the
+  // tail of the conversation, so the strip scans every run and renders only
+  // on the last one, once the turn has ended (mid-stream, the live task rows
+  // in the work block already show this work).
+  const runningBackgroundTasks = React.useMemo(
+    () => (isLastAgentRun && !isStreaming ? collectRunningBackgroundTasks(agentRunEntries) : []),
+    [agentRunEntries, isLastAgentRun, isStreaming],
+  )
+  const backgroundTasksStrip = runningBackgroundTasks.length > 0
+    ? (
+        <div
+          key={`${itemKey}-background-tasks`}
+          className={clsx(
+            visualStyle === 'inline-start' ? 'pl-3.5 pr-2' : 'px-2',
+            'pb-1 pt-1',
+            dimmedClasses,
+          )}
+          style={dimmedStyle}
+        >
+          <BackgroundTasksStrip tasks={runningBackgroundTasks} />
+        </div>
+      )
+    : null
 
   const fileChangeSummary = reviewSummaryAvailable
     ? (
@@ -2012,11 +2037,15 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
     lastRenderedContentKind = 'agent'
   }
 
-  flushWorkEntries(Boolean(fileChangeSummary))
+  flushWorkEntries(Boolean(fileChangeSummary) || Boolean(backgroundTasksStrip))
   // Steer bubbles whose "Steered conversation" notice has not arrived yet
   // (optimistic, pre-round-trip) render top-level at the tail.
   while (nextIntraTurnUserEntryIndex < intraTurnUserEntries.length) {
     renderNextIntraTurnUserEntry()
+  }
+  if (backgroundTasksStrip) {
+    renderedItems.push(backgroundTasksStrip)
+    lastRenderedContentKind = 'agent'
   }
   if (fileChangeSummary) {
     renderedItems.push(fileChangeSummary)
