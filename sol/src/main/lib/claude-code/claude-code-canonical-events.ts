@@ -103,6 +103,17 @@ interface ClaudeSystemInfoMessage {
   tool_name?: string
 }
 
+/** Post-compaction marker (`subtype: 'compact_boundary'`) with token stats. */
+interface ClaudeCompactBoundaryMessage {
+  type?: 'system'
+  subtype?: string
+  compact_metadata?: {
+    trigger?: 'manual' | 'auto' | string
+    pre_tokens?: number
+    post_tokens?: number
+  }
+}
+
 /** Per-elapsed-time heartbeat for a running tool (`type: 'tool_progress'`). */
 interface ClaudeToolProgressMessage {
   type?: 'tool_progress'
@@ -250,7 +261,26 @@ const TOOL_KIND_LABELS: Record<ToolKind, string> = {
 
 const EXPLORE_LIKE_KINDS = new Set<ToolKind>(['read', 'ls', 'grep', 'search', 'browser'])
 
+/**
+ * Compaction renders through chat-ui's CompactionTool row (the same renderer
+ * Pi's `PiCompaction` uses), keyed off `toolName` — see `isCompactionTool`.
+ */
+const COMPACTION_TOOL_NAME = 'Compaction'
+const COMPACTION_TOOL_METADATA: ToolMetadata = {
+  kind: 'unknown',
+  protocol: 'native',
+  isExploreLike: false,
+}
+
 /** Strip the Sol browser MCP prefix so a tool reads as `browser_click`, not the raw MCP id. */
+/** 27346 → "27.3K", 1452 → "1.5K", 980 → "980"; undefined/invalid → undefined. */
+function tokenCountLabel(value: number | undefined): string | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1).replace(/\.0$/, '')}K`
+  return String(Math.round(value))
+}
+
 function displayToolName(toolName: string): string {
   return toolName.startsWith(BROWSER_MCP_PREFIX) ? toolName.slice(BROWSER_MCP_PREFIX.length) : toolName
 }
@@ -616,6 +646,16 @@ export class ClaudeCodeCanonicalEventNormalizer {
   private readonly streamToolArgsJson = new Map<string, string>()
   /** Tool ids whose `tool.started` already streamed, so the aggregate dedupes. */
   private readonly streamStartedToolIds = new Set<string>()
+  /** Compaction rows: `status: compacting` opens one, boundary/failure closes it. */
+  private compactionCount = 0
+  private activeCompactionToolId: string | undefined
+  /**
+   * A failed compaction is followed by a synthetic assistant message carrying
+   * the same error text (e.g. "Not enough messages to compact."). The failed
+   * row already shows it — swallow the one-shot echo so it doesn't render as
+   * an assistant bubble too.
+   */
+  private pendingCompactErrorEcho: string | undefined
 
   /**
    * @param streamText when true the SDK is emitting `stream_event` partial
@@ -640,6 +680,13 @@ export class ClaudeCodeCanonicalEventNormalizer {
     // was completed on its way out (finishTurn / task settlement). Drop stale
     // state defensively so a leftover id can never repaint across turns.
     this.backgroundWaitRow = null
+    // An unclaimed compact-error echo must not swallow a future assistant
+    // message that merely repeats the same wording.
+    this.pendingCompactErrorEcho = undefined
+    // A compaction never spans turns: an id left open by an interrupted
+    // compaction must not let a later turn's boundary complete the old row
+    // (normalizeCompactBoundary synthesizes its own start when none is open).
+    this.activeCompactionToolId = undefined
   }
 
   normalize(message: SDKMessage): RuntimeAgentCanonicalEventInput[] {
@@ -933,6 +980,10 @@ export class ClaudeCodeCanonicalEventNormalizer {
       if (block.type === 'text') {
         const text = typeof block.text === 'string' ? block.text : ''
         if (!text || text.trim().toLowerCase() === 'none') continue
+        if (this.pendingCompactErrorEcho && text.trim() === this.pendingCompactErrorEcho) {
+          this.pendingCompactErrorEcho = undefined
+          continue
+        }
         this.markAssistantTextForRunningTasks()
         events.push({
           kind: 'message.completed',
@@ -1228,6 +1279,8 @@ export class ClaudeCodeCanonicalEventNormalizer {
         return this.normalizeNotification(evt as ClaudeSystemInfoMessage, raw)
       case 'status':
         return this.normalizeStatus(evt as ClaudeSystemInfoMessage, raw)
+      case 'compact_boundary':
+        return this.normalizeCompactBoundary(evt as ClaudeCompactBoundaryMessage, raw)
       case 'permission_denied':
         return this.normalizePermissionDenied(evt as ClaudeSystemInfoMessage, raw)
       default:
@@ -1307,16 +1360,95 @@ export class ClaudeCodeCanonicalEventNormalizer {
     return [this.systemNotice(text, raw, urgent ? 'warning' : 'info')]
   }
 
-  /** Only compaction is worth a status line; `requesting` fires every API call. */
+  private compactionToolEvent(args: {
+    kind: 'tool.started' | 'tool.completed'
+    status: RuntimeAgentCanonicalEventInput['status']
+    toolId: string
+    label: string
+    result?: unknown
+    raw: unknown
+  }): RuntimeAgentCanonicalEventInput {
+    return toolEvent({
+      kind: args.kind,
+      status: args.status,
+      toolId: args.toolId,
+      toolName: COMPACTION_TOOL_NAME,
+      label: args.label,
+      ...(args.result !== undefined ? { result: args.result } : {}),
+      tool: COMPACTION_TOOL_METADATA,
+      raw: args.raw,
+    })
+  }
+
+  private openCompactionRow(raw: ClaudeRaw): RuntimeAgentCanonicalEventInput {
+    const toolId = `claude-compaction-${this.runId}-${++this.compactionCount}`
+    this.activeCompactionToolId = toolId
+    return this.compactionToolEvent({
+      kind: 'tool.started',
+      status: 'running',
+      toolId,
+      label: 'Compacting context',
+      raw,
+    })
+  }
+
+  /** Only compaction is worth surfacing; `requesting` fires every API call. */
   private normalizeStatus(evt: ClaudeSystemInfoMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
     if (evt.status === 'compacting') {
-      return [this.systemNotice('Compacting conversation…', raw, 'info', 'status')]
+      return [this.openCompactionRow(raw)]
     }
     if (evt.compact_result === 'failed') {
+      const toolId = this.activeCompactionToolId
+        ?? `claude-compaction-${this.runId}-${++this.compactionCount}`
+      this.activeCompactionToolId = undefined
       const detail = evt.compact_error?.trim()
-      return [this.systemNotice(detail ? `Compaction failed: ${detail}` : 'Compaction failed.', raw, 'warning')]
+      this.pendingCompactErrorEcho = detail || undefined
+      return [this.compactionToolEvent({
+        kind: 'tool.completed',
+        status: 'failed',
+        toolId,
+        label: 'Context compaction failed',
+        // CompactionTool renders `result.error` (a string) as the failure detail.
+        result: { error: detail || 'Compaction failed.' },
+        raw,
+      })]
     }
+    // compact_result 'success' is deliberately silent: the compact_boundary
+    // that follows completes the row with the token stats.
     return []
+  }
+
+  /**
+   * Successful compaction marker (manual /compact and auto alike): completes
+   * the row opened by `status: compacting`, mirroring Pi's `PiCompaction`
+   * payload contract (`result.success.tokensBefore` drives the summary text).
+   */
+  private normalizeCompactBoundary(evt: ClaudeCompactBoundaryMessage, raw: ClaudeRaw): RuntimeAgentCanonicalEventInput[] {
+    const events: RuntimeAgentCanonicalEventInput[] = []
+    if (!this.activeCompactionToolId) events.push(this.openCompactionRow(raw))
+    const toolId = this.activeCompactionToolId as string
+    this.activeCompactionToolId = undefined
+
+    const pre = evt.compact_metadata?.pre_tokens
+    const tokensBefore = typeof pre === 'number' && Number.isFinite(pre) && pre > 0 ? pre : undefined
+    const markdown = tokensBefore !== undefined
+      ? `Summarized ~${tokenCountLabel(tokensBefore)} tokens of earlier conversation to free up context.`
+      : 'Summarized earlier conversation to free up context.'
+    events.push(this.compactionToolEvent({
+      kind: 'tool.completed',
+      status: 'completed',
+      toolId,
+      label: 'Compacted context',
+      result: {
+        success: {
+          markdown,
+          title: 'Context compacted',
+          ...(tokensBefore !== undefined ? { tokensBefore } : {}),
+        },
+      },
+      raw,
+    }))
+    return events
   }
 
   /** A tool call auto-denied without a prompt (deny rule, dontAsk) — say so. */

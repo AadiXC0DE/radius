@@ -148,6 +148,12 @@ export class IncrementalAgentProcessor {
         this.toolsInInterleaved.clear();
         this.thinkingSequenceByRunId.clear();
         this.assistantSequenceByRunId.clear();
+        // Append-only item lists (declared next to their apply methods below).
+        // A reset that misses one duplicates its items on every out-of-order
+        // rebuild re-feed (SolAgentEventReducer resets + replays all events).
+        this.systemItems = [];
+        this.errorItems = [];
+        this.logItems = [];
         this.itemCounter = 0;
         this.defaultRunCounter = 0;
         this.activeDefaultRunId = null;
@@ -686,7 +692,8 @@ export class IncrementalAgentProcessor {
             const isTaskTool = toolName === 'task' || toolName === 'agent';
             // Context compaction is runtime housekeeping, not agent exploration; it
             // renders as its own status row instead of joining a "Ran …" group.
-            const isCompactionTool = toolName === 'picompaction';
+            // Pi emits `PiCompaction`; Claude Code emits `Compaction`.
+            const isCompactionTool = toolName === 'picompaction' || toolName === 'compaction';
             if (isTaskTool || isCompactionTool) {
                 // Standalone tools close the current batch so their dedicated UI stays visible.
                 this.closeCurrentInterleavedBatch(runId, evt.timestampMs);

@@ -9148,6 +9148,24 @@ button.tab-audio-indicator {
   white-space: nowrap;
 }
 
+/* Section headings render inside the scrollable list (the menu can hold a
+   "Commands" section above "Skills"); follow-on sections get breathing room. */
+.browser-shell-skill-menu-list .browser-shell-skill-menu-heading {
+  padding: 6px 6px 4px;
+}
+
+.browser-shell-skill-menu-list .browser-shell-skill-menu-heading.is-follow-on {
+  margin-top: 4px;
+}
+
+.browser-shell-skill-menu-item.is-disabled {
+  opacity: 0.45;
+}
+
+.browser-shell-skill-menu-item.is-disabled:hover {
+  background: transparent;
+}
+
 .browser-shell-skill-menu-empty {
   padding: 8px 6px;
   color: #9f9f9f;
@@ -9205,6 +9223,12 @@ button.tab-audio-indicator {
 :root[data-theme='dark'] .browser-shell-skill-menu-item.is-selected,
 .dark .browser-shell-skill-menu-item.is-selected {
   background: #171717;
+}
+
+:root.dark .browser-shell-skill-menu-item.is-disabled:hover,
+:root[data-theme='dark'] .browser-shell-skill-menu-item.is-disabled:hover,
+.dark .browser-shell-skill-menu-item.is-disabled:hover {
+  background: transparent;
 }
 
 :root.dark .browser-shell-skill-menu-fade,

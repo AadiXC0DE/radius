@@ -2,7 +2,7 @@ import * as React from 'react'
 import { ReactRenderer } from '@tiptap/react'
 import type { Editor } from '@tiptap/react'
 import { PluginKey } from '@tiptap/pm/state'
-import { Cuboid } from 'lucide-react'
+import { ChevronsDownUp, Cuboid } from 'lucide-react'
 
 import type { CommandSuggestionItem } from '@inspector/chat-ui/composer'
 import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
@@ -43,6 +43,14 @@ const skillSuggestionItemsByEditor = new WeakMap<object, BrowserShellSkillSugges
 
 function normalizeSkillSuggestionQuery(query: string | null | undefined): string {
   return query ?? ''
+}
+
+/**
+ * Rows Enter can actually select. Disabled provider commands (streaming) must
+ * not block Enter, or a `/`-prefixed queued message could never be submitted.
+ */
+function countSelectableSuggestionItems(items: readonly CommandSuggestionItem[]): number {
+  return items.filter((item) => !(item as { disabled?: boolean }).disabled).length
 }
 
 function recordSkillSuggestionItems(
@@ -98,6 +106,7 @@ export function isBrowserShellSkillSuggestionSendBlocked(editor: unknown): boole
 }
 
 function skillSuggestionMenuRow(item: CommandSuggestionItem): BrowserShellSuggestionMenuRow {
+  const commandItem = item as BrowserShellSlashCommandItem
   const Icon = item.icon ?? Cuboid
   const label = item.name?.trim() || item.id
   return {
@@ -105,6 +114,9 @@ function skillSuggestionMenuRow(item: CommandSuggestionItem): BrowserShellSugges
     title: label,
     description: item.description,
     icon: <Icon strokeWidth={2.25} />,
+    // Provider commands sit in their own "Commands" section above Skills.
+    ...(commandItem.sendText ? { heading: 'Commands' } : {}),
+    ...(commandItem.disabled ? { disabled: true } : {}),
   }
 }
 
@@ -125,6 +137,62 @@ const SkillCommandList = React.forwardRef<
 })
 
 export type LoadSkillSuggestionItems = (query: string) => Promise<CommandSuggestionItem[]>
+
+/**
+ * A `/` menu row that dispatches a provider command instead of inserting a
+ * skill mention. Provider slash commands (e.g. Claude Code's `/compact`) are
+ * plain message text on the wire — the harness CLI recognizes them, not Sol.
+ * Selecting one sends `sendText` as a turn immediately (via the surface's
+ * `onRunSlashCommand`); `disabled` grays the row while a turn is streaming.
+ */
+type BrowserShellSlashCommandItem = CommandSuggestionItem & {
+  sendText?: string
+  disabled?: boolean
+}
+
+/**
+ * Built-in slash commands per runtime provider. These mirror commands the
+ * harness itself executes when they arrive as the message text (verified
+ * against the bundled Claude Code CLI over stream-json input), so the
+ * composer offers them instead of answering "No skills found".
+ */
+const PROVIDER_SLASH_COMMANDS: Record<string, BrowserShellSlashCommandItem[]> = {
+  'claude-code': [
+    {
+      id: 'compact',
+      name: '/compact',
+      description: 'Summarize this conversation to free up context',
+      icon: ChevronsDownUp,
+      sendText: '/compact',
+    },
+  ],
+}
+
+export type GetSlashCommandProvider = () => string | null | undefined
+
+export type BrowserShellSlashCommandOptions = {
+  /** Runtime provider, read at `/` menu open time (model-id-wins). */
+  getProvider: GetSlashCommandProvider
+  /** Provider commands can't run mid-turn: gray them out while streaming. */
+  getIsStreaming?: () => boolean
+  /** Immediately dispatch a provider command (e.g. send `/compact`) as a turn. */
+  onRunSlashCommand?: (text: string) => void
+}
+
+function providerSlashCommandItems(
+  provider: string | null | undefined,
+  query: string,
+): BrowserShellSlashCommandItem[] {
+  const commands = provider ? PROVIDER_SLASH_COMMANDS[provider] : undefined
+  if (!commands?.length) return []
+  const trimmed = query.trim().toLowerCase()
+  if (!trimmed) return commands
+  return commands.filter((command) =>
+    command.id.toLowerCase().includes(trimmed) ||
+    command.name?.toLowerCase().includes(trimmed) ||
+    command.description?.toLowerCase().includes(trimmed),
+  )
+}
 
 export function skillToCommandSuggestion(
   skill: BrowserShellSkillConfig,
@@ -169,7 +237,10 @@ async function loadBrowserShellSkillItems(query: string): Promise<CommandSuggest
   })
 }
 
-export function createSkillSlashCommandSuggestion(loadItems: LoadSkillSuggestionItems) {
+export function createSkillSlashCommandSuggestion(
+  loadItems: LoadSkillSuggestionItems,
+  commandOptions?: BrowserShellSlashCommandOptions,
+) {
   return {
     char: '/',
     pluginKey: browserShellSkillSuggestionPluginKey,
@@ -181,19 +252,35 @@ export function createSkillSlashCommandSuggestion(loadItems: LoadSkillSuggestion
     }: {
       editor: Editor
       range: { from: number; to: number }
-      props: CommandSuggestionItem
+      props: BrowserShellSlashCommandItem
     }) => {
+      if (props.disabled) return
+      // Provider commands dispatch immediately: the typed `/query` is removed
+      // and the command text is sent as its own turn (no composer round-trip).
+      if (props.sendText && commandOptions?.onRunSlashCommand) {
+        const run = commandOptions.onRunSlashCommand
+        editor.chain().focus().deleteRange(range).run()
+        run(props.sendText)
+        return
+      }
+      // Skills insert a mention node the send path expands; a provider command
+      // without a dispatcher degrades to literal text (the harness parses it).
       editor
         .chain()
         .focus()
         .insertContentAt(range, [
-          buildSkillMentionContent(props),
+          props.sendText ? { type: 'text', text: props.sendText } : buildSkillMentionContent(props),
           { type: 'text', text: ' ' },
         ])
         .run()
     },
     items: async ({ editor, query }: { editor?: Editor; query?: string }): Promise<CommandSuggestionItem[]> => {
-      const items = await loadItems(query ?? '')
+      const isStreaming = commandOptions?.getIsStreaming?.() === true
+      const items: CommandSuggestionItem[] = [
+        ...providerSlashCommandItems(commandOptions?.getProvider(), query ?? '')
+          .map((command) => (isStreaming ? { ...command, disabled: true } : command)),
+        ...await loadItems(query ?? ''),
+      ]
       // Guard against out-of-order async resolution: only record this load's
       // result if the editor's current suggestion query still matches the
       // query we loaded for. A stale `/ab` load that resolves after the user
@@ -207,7 +294,7 @@ export function createSkillSlashCommandSuggestion(loadItems: LoadSkillSuggestion
         currentState?.active === true &&
         normalizeSkillSuggestionQuery(currentState.query) === normalizeSkillSuggestionQuery(query)
       ) {
-        recordSkillSuggestionItems(editor, query, items.length)
+        recordSkillSuggestionItems(editor, query, countSelectableSuggestionItems(items))
       }
       return items
     },
@@ -231,7 +318,7 @@ export function createSkillSlashCommandSuggestion(loadItems: LoadSkillSuggestion
           if (suggestionState?.active !== true) destroyComponent()
           return
         }
-        recordSkillSuggestionItems(props.editor, props.query, props.items.length)
+        recordSkillSuggestionItems(props.editor, props.query, countSelectableSuggestionItems(props.items))
 
         if (!component) {
           component = new ReactRenderer(SkillCommandList, {
@@ -274,3 +361,8 @@ export function createSkillSlashCommandSuggestion(loadItems: LoadSkillSuggestion
 }
 
 export const slashCommandSuggestion = createSkillSlashCommandSuggestion(loadBrowserShellSkillItems)
+
+/** Skills plus the current provider's built-in slash commands (e.g. /compact). */
+export function createBrowserShellSlashCommandSuggestion(options: BrowserShellSlashCommandOptions) {
+  return createSkillSlashCommandSuggestion(loadBrowserShellSkillItems, options)
+}

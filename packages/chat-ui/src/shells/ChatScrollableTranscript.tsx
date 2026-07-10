@@ -26,6 +26,7 @@ import type {
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider'
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper'
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload'
+import { isCompactionTool } from '../tools/helpers'
 import { ChatEmptyState } from './ChatEmptyState'
 import { CopyChatHistoryButton } from './CopyChatHistoryButton'
 import { PlanningTransition } from '../agent-items/PlanningTransition'
@@ -715,6 +716,15 @@ function hasRenderableAgentItemSurface(item: AgentEventItem): boolean {
   }
 }
 
+/**
+ * Compaction tool rows (Pi's PiCompaction, Claude Code's Compaction) are
+ * context markers, not work: like the ContextCompactionDivider they stay
+ * visible in the transcript instead of collapsing into "Worked for Xs".
+ */
+function isCompactionToolItem(item: AgentEventItem): boolean {
+  return item.kind === 'tool' && isCompactionTool(item.toolName)
+}
+
 function isContextCompactionItem(item: AgentEventItem): boolean {
   if (item.kind !== 'system') return false
   const normalizedMessage = item.message.trim().toLowerCase()
@@ -898,6 +908,7 @@ function hasRenderableWorkSurface(item: AgentEventItem): boolean {
     hasRenderableAgentItemSurface(item) &&
     !isTranscriptStatusItem(item) &&
     !isContextCompactionItem(item) &&
+    !isCompactionToolItem(item) &&
     !isPlanDocumentItem(item) &&
     item.kind !== 'assistant'
   )
@@ -1784,6 +1795,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
         isWorkItem:
           !isFinalAssistantText &&
           !isPlanDocumentItem(orderedAgentItem) &&
+          !isCompactionToolItem(orderedAgentItem) &&
           // The steering notice collapses into "Worked for Xs" like a tool call;
           // other status notices (stopped, provider-backoff) stay top-level.
           (!isTranscriptStatusItem(orderedAgentItem) ||
@@ -1796,7 +1808,9 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   const finalEntries = renderedEntries.filter((entry) => !entry.isWorkItem)
   const hasFinalText = finalEntries.some((entry) => entry.agentItem.kind === 'assistant' && entry.agentItem.text.trim().length > 0)
   const hasErrorWorkItem = workEntries.some((entry) => entry.agentItem.kind === 'error')
-  const hasCompactionBoundary = finalEntries.some((entry) => isContextCompactionItem(entry.agentItem))
+  const hasCompactionBoundary = finalEntries.some(
+    (entry) => isContextCompactionItem(entry.agentItem) || isCompactionToolItem(entry.agentItem),
+  )
   const fileChanges = React.useMemo(() => collectFileChanges(item.entry.items), [item.entry.items])
   const reviewSummaryAvailable = hasFinalText && fileChanges.length > 0
 
@@ -3329,11 +3343,19 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
     [isStreaming, isCompacting, agentRunEntries],
   )
 
+  // A pending user /compact turn can only compact: the planning gap (which is
+  // long when the session must respawn on a resumed conversation) renders the
+  // compaction divider the real row will replace, never the "Thinking" shimmer.
+  const isAwaitingCompaction =
+    (isAwaitingAgentEvent || isStreaming) &&
+    userMessageEntries[userMessageEntries.length - 1]?.text.trim() === '/compact'
+
   const agentStreamingContextValue = React.useMemo<AgentStreamingContextValue>(
     () => ({
       isAwaitingAgentEvent,
       isStreaming,
       isCompacting,
+      isAwaitingCompaction,
       lastAgentRunKey,
       userMessageEntries,
       agentRunEntries,
@@ -3343,6 +3365,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
       isAwaitingAgentEvent,
       isStreaming,
       isCompacting,
+      isAwaitingCompaction,
       lastAgentRunKey,
       userMessageEntries,
       agentRunEntries,

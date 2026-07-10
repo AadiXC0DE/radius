@@ -1,1 +1,1 @@
-export { CompactionTool } from './Container';
+export { CompactionTool, CompactionDivider, PendingCompactionDivider } from './Container';

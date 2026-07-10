@@ -552,12 +552,14 @@ test('notifications and compaction status surface; per-request status stays sile
   assert.deepEqual(requesting, [])
   const compacting = normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
   assert.equal(compacting.length, 1)
-  assert.equal(compacting[0].payload.display, 'status')
+  assert.equal(compacting[0].kind, 'tool.started')
+  assert.equal(compacting[0].payload.toolName, 'Compaction')
   const compactFailed = normalizer.normalize(systemMessage({
     subtype: 'status', status: null, compact_result: 'failed', compact_error: 'too large',
   }))
   assert.equal(compactFailed.length, 1)
-  assert.equal(compactFailed[0].payload.level, 'warning')
+  assert.equal(compactFailed[0].kind, 'tool.completed')
+  assert.equal(compactFailed[0].status, 'failed')
 })
 
 test('the background hold row names the tasks holding the turn open', () => {
@@ -863,4 +865,114 @@ test('file paths inside the session cwd are reported relative', () => {
   assert.ok(outsideCompleted)
   const outsideSuccess = (outsideCompleted.payload.result as { success: Record<string, unknown> }).success
   assert.equal(outsideSuccess.path, '/home/user/.claude/memory.md')
+})
+
+test('compaction status frames open and fail the Compaction tool row', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+
+  const compacting = normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
+  assert.equal(compacting.length, 1)
+  assert.equal(compacting[0].kind, 'tool.started')
+  assert.equal(compacting[0].payload.toolName, 'Compaction')
+  assert.equal(compacting[0].payload.label, 'Compacting context')
+  const toolId = compacting[0].payload.toolId
+
+  const failed = normalizer.normalize(systemMessage({
+    subtype: 'status', status: null, compact_result: 'failed', compact_error: 'Not enough messages to compact.',
+  }))
+  assert.equal(failed.length, 1)
+  assert.equal(failed[0].kind, 'tool.completed')
+  assert.equal(failed[0].status, 'failed')
+  assert.equal(failed[0].payload.toolId, toolId)
+  assert.equal(failed[0].payload.label, 'Context compaction failed')
+  // CompactionTool reads `result.error` (a string) as the failure detail.
+  assert.deepEqual(failed[0].payload.result, { error: 'Not enough messages to compact.' })
+
+  // Success rides the compact_boundary that follows; the status frame is silent.
+  const success = normalizer.normalize(systemMessage({ subtype: 'status', status: null, compact_result: 'success' }))
+  assert.equal(success.length, 0)
+})
+
+test('the synthetic assistant echo of a compact error is swallowed once', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
+  normalizer.normalize(systemMessage({
+    subtype: 'status', status: null, compact_result: 'failed', compact_error: 'Not enough messages to compact.',
+  }))
+
+  // The failed row already carries this text; the assistant bubble would duplicate it.
+  const echo = normalizer.normalize({
+    type: 'assistant',
+    message: { id: 'msg-echo', content: [{ type: 'text', text: 'Not enough messages to compact.' }] },
+  } as never)
+  assert.deepEqual(echo, [])
+
+  // Only a one-shot: identical wording later renders normally.
+  const later = normalizer.normalize({
+    type: 'assistant',
+    message: { id: 'msg-later', content: [{ type: 'text', text: 'Not enough messages to compact.' }] },
+  } as never)
+  assert.equal(later.length, 1)
+  assert.equal(later[0].kind, 'message.completed')
+})
+
+test('compact_boundary completes the compaction row with Pi-shaped token stats', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const started = normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
+  const events = normalizer.normalize(systemMessage({
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger: 'manual', pre_tokens: 27346, post_tokens: 1452 },
+  }))
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, 'tool.completed')
+  assert.equal(events[0].status, 'completed')
+  assert.equal(events[0].payload.toolId, started[0].payload.toolId)
+  assert.equal(events[0].payload.label, 'Compacted context')
+  // Same success contract as Pi's PiCompaction: tokensBefore drives the
+  // "summarized ~NK tokens" detail in chat-ui's CompactionTool renderer.
+  assert.deepEqual(events[0].payload.result, {
+    success: {
+      markdown: 'Summarized ~27.3K tokens of earlier conversation to free up context.',
+      title: 'Context compacted',
+      tokensBefore: 27346,
+    },
+  })
+})
+
+test('a compaction interrupted by a turn change never completes the stale row', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const started = normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
+
+  // Turn ends without a boundary (e.g. user Stop); the next turn attaches.
+  normalizer.setRunId('run-2')
+  const events = normalizer.normalize(systemMessage({
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger: 'auto', pre_tokens: 5000 },
+  }))
+  assert.equal(events.length, 2)
+  assert.equal(events[0].kind, 'tool.started')
+  assert.equal(events[1].kind, 'tool.completed')
+  assert.notEqual(events[1].payload.toolId, started[0].payload.toolId)
+})
+
+test('a bare compact_boundary synthesizes its own start row', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const events = normalizer.normalize(systemMessage({
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger: 'auto', pre_tokens: 180000, post_tokens: 12000 },
+  }))
+  assert.equal(events.length, 2)
+  assert.equal(events[0].kind, 'tool.started')
+  assert.equal(events[1].kind, 'tool.completed')
+  assert.equal(events[0].payload.toolId, events[1].payload.toolId)
+  const success = (events[1].payload.result as { success: Record<string, unknown> }).success
+  assert.equal(success.tokensBefore, 180000)
+
+  // Missing token stats degrade to the generic summary line.
+  const bare = normalizer.normalize(systemMessage({ subtype: 'compact_boundary' }))
+  const bareSuccess = (bare[1].payload.result as { success: Record<string, unknown> }).success
+  assert.deepEqual(bareSuccess, {
+    markdown: 'Summarized earlier conversation to free up context.',
+    title: 'Context compacted',
+  })
 })
