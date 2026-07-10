@@ -130,13 +130,13 @@ const OPENCODE_TOOL_NAME_TO_KIND: Record<string, ToolKind> = {
   'browser': 'browser',
   'web_search': 'search',
   // OpenCode special tools
-  'skill': 'read',
-  'question': 'terminal',
+  'skill': 'skill',
+  'question': 'question',
   'todoread': 'todos',
   'todowrite': 'todos',
   'lsp': 'grep',
-  // Task/subagent tools - used for chain-of-thought exploration
-  'task': 'search',
+  // Task/subagent tool
+  'task': 'subagent',
   // MCP (Model Context Protocol) tools
   // Note: MCP tools are detected by prefix pattern (mcp_, mcp__, mcp::) in isMcpTool()
   // These are fallback mappings for built-in MCP operations
@@ -185,8 +185,8 @@ const OPENCODE_TOOL_LABELS: Record<string, string> = {
   'todoread': 'Reading todos',
   'todowrite': 'Writing todos',
   'lsp': 'LSP query',
-  // Task/subagent - chain-of-thought exploration
-  'task': 'Exploring',
+  // Task/subagent
+  'task': 'Running subagent',
   // MCP (Model Context Protocol) tools
   'listmcpresources': 'Listing MCP resources',
   'readmcpresource': 'Reading MCP resource',
@@ -509,8 +509,9 @@ export class OpenCodeAgentAdapter extends BaseAgentAdapter {
       return true
     }
     
-    // Read-only tool kinds
-    if (kind === 'read' || kind === 'grep' || kind === 'ls' || kind === 'search') {
+    // Read-only tool kinds (`skill` keeps the explore-like batching it had
+    // when it was classified as a plain `read`)
+    if (kind === 'read' || kind === 'grep' || kind === 'ls' || kind === 'search' || kind === 'skill') {
       return true
     }
     
@@ -563,11 +564,15 @@ export class OpenCodeAgentAdapter extends BaseAgentAdapter {
   ): ToolMetadata {
     const protocol = this.getToolProtocol(toolName)
     const isExploreLike = this.isExploreLikeTool(toolName, kind, args)
-    
+
     const metadata: ToolMetadata = {
       kind,
       protocol,
       isExploreLike,
+      // This adapter emits AgentEvents directly (no canonical projection),
+      // so provenance is stamped here instead of backfilled from the event
+      // source at the hydration chokepoint.
+      provider: 'opencode',
     }
     
     // Add MCP info if this is an MCP tool

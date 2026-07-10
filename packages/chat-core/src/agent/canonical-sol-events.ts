@@ -19,6 +19,7 @@ import {
   type SolAgentEventProtocol,
   type SolAgentEventVersion,
 } from './sol-events'
+import { upgradeLegacyToolMetadata } from './legacy-harness-compat'
 
 export type SolAgentEventKind =
   | 'turn.started'
@@ -560,7 +561,17 @@ export function projectCanonicalSolEventToAgentEvents(event: CanonicalSolAgentEv
     case 'tool.started':
     case 'tool.output.delta':
     case 'tool.completed': {
-      const tool = payloadToolMetadata(event.payload)
+      // THE legacy-compat chokepoint: journaled-era events carry no
+      // row-semantics kind and no provider, so every projected tool event —
+      // live or replayed — passes through the upgrade. Kind-declared
+      // metadata from current normalizers flows through untouched (bar the
+      // provider backfill from the event source).
+      const tool = upgradeLegacyToolMetadata(
+        stringPayload(event.payload.toolName, 'tool'),
+        payloadToolMetadata(event.payload),
+        event.source,
+        event.payload.args as Record<string, unknown> | undefined,
+      )
       const toolCall: AgentToolCallEvent = {
         ...base,
         type: 'tool_call',

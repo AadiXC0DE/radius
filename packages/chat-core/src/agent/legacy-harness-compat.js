@@ -41,16 +41,26 @@ export function legacyToolKindForName(toolName) {
     return LEGACY_TOOL_NAME_TO_KIND[toolName.toLowerCase()];
 }
 /**
+ * Legacy Explore-subagent detection for MINTED metadata only (journaled
+ * events that predate ToolMetadata entirely): a `Task`/`Agent` spawned with
+ * subagent_type "Explore" grouped into explore batches, and must keep doing
+ * so when we mint metadata for it.
+ */
+function legacyExploreSubagent(args) {
+    const subagentType = args?.subagent_type;
+    return typeof subagentType === 'string' && subagentType.toLowerCase() === 'explore';
+}
+/**
  * Upgrade journaled-era tool metadata to the current vocabulary: assign the
  * row-semantics kind the tool name implies (unless the metadata already
  * declares one) and backfill `provider` from the event source.
  *
- * Deliberately touches ONLY `kind` and `provider`. Flags like
- * `isExploreLike`/`background`/`protocol` must survive unchanged — e.g. old
- * OpenCode `task` rows are explore-like and their journaled batch membership
- * must not move.
+ * Deliberately touches ONLY `kind` and `provider` on existing metadata.
+ * Flags like `isExploreLike`/`background`/`protocol` must survive unchanged —
+ * e.g. old OpenCode `task` rows are explore-like and their journaled batch
+ * membership must not move.
  */
-export function upgradeLegacyToolMetadata(toolName, metadata, source) {
+export function upgradeLegacyToolMetadata(toolName, metadata, source, args) {
     const provider = metadata?.provider ?? source;
     const legacyKind = legacyToolKindForName(toolName);
     const needsKind = legacyKind !== undefined
@@ -63,7 +73,7 @@ export function upgradeLegacyToolMetadata(toolName, metadata, source) {
     const base = metadata ?? {
         kind: 'unknown',
         protocol: 'native',
-        isExploreLike: false,
+        isExploreLike: legacyKind === 'subagent' && legacyExploreSubagent(args),
     };
     return { ...base, kind: legacyKind, ...(provider !== undefined ? { provider } : {}) };
 }
