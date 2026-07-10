@@ -154,7 +154,7 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   return NO;
 }
 - (void)mouseDown:(NSEvent*)event {
-  [NSApp activateIgnoringOtherApps:YES];
+  SolAgentActivateApp();
   [self.window makeKeyAndOrderFront:nil];
   [self.window makeFirstResponder:self];
   if (event.clickCount >= 2) {
@@ -196,7 +196,7 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   return NO;
 }
 - (void)mouseDown:(NSEvent*)event {
-  [NSApp activateIgnoringOtherApps:YES];
+  SolAgentActivateApp();
   [self.window makeKeyAndOrderFront:nil];
   [self.window makeFirstResponder:self];
   if (event.clickCount >= 2) {
@@ -488,7 +488,7 @@ static void SolNuxConfigureSingleLineTextField(NSTextField* field) {
   [self updateLabelAnimated:YES];
   [self setNeedsDisplay:YES];
 
-  [NSApp activateIgnoringOtherApps:YES];
+  SolAgentActivateApp();
   if (!self.window.isKeyWindow) {
     [self.window makeKeyAndOrderFront:nil];
   }
