@@ -620,6 +620,33 @@ test('cursor canonical normalizer maps assistant, thinking, shell, edit, request
   assert.deepEqual(lateAssistantEvents, [])
 })
 
+test('cursor file labels strip shell quotes from path args', () => {
+  // The model sometimes passes shell-quoted paths; the label must not keep a
+  // dangling quote (`Listing some-dir"`).
+  const normalizer = new CursorCanonicalEventNormalizer('cursor-run-quoted')
+  const events = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-started',
+    callId: 'call-ls',
+    toolCall: {
+      type: 'ls',
+      args: { path: '"/Users/dev/Documents/Sol/2026-07-11-final-check"' },
+    },
+  }))
+  const payload = eventPayload(events, events.length - 1)
+  assert.equal(payload.label, 'Listing 2026-07-11-final-check')
+
+  const readEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-started',
+    callId: 'call-read',
+    toolCall: {
+      type: 'read',
+      args: { path: "'/tmp/notes.md'" },
+    },
+  }))
+  const readPayload = eventPayload(readEvents, readEvents.length - 1)
+  assert.equal(readPayload.label, 'Reading notes.md')
+})
+
 test('cursor stream assistant fallback uses a stable assistant item id', () => {
   const normalizer = new CursorCanonicalEventNormalizer('cursor-run-stream-only')
   const streamAssistantEvents = normalizer.normalizeStreamMessage({

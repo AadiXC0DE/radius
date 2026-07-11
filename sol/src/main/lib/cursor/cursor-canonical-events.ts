@@ -165,7 +165,10 @@ function toolMetadata(toolCall: CursorToolCall | null | undefined, fallbackName 
 }
 
 function basenameFromPath(value: string): string {
-  return value.split('/').filter(Boolean).pop() || value
+  // The model sometimes passes shell-quoted paths ('"/tmp/dir"'); strip the
+  // quotes or the label keeps a dangling one (`Listing some-dir"`).
+  const cleaned = value.trim().replace(/^["']+|["']+$/g, '')
+  return cleaned.split('/').filter(Boolean).pop() || cleaned || value
 }
 
 function toolLabel(toolCall: CursorToolCall | null | undefined, completed: boolean, fallbackName = 'tool'): string {
