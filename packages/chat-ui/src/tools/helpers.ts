@@ -180,11 +180,6 @@ export function isSubagentTool(item: ToolRoutingIdentity): boolean {
   return isSubagentItem(item.tool, item.toolName)
 }
 
-/** Which brand mark the subagent row shows (Claude by default). */
-export function subagentToolBrand(toolName?: string): 'claude' | 'cursor' {
-  return toolName?.toLowerCase() === 'cursoragent' ? 'cursor' : 'claude'
-}
-
 export function isSkillTool(item: ToolRoutingIdentity): boolean {
   return isSkillItem(item.tool, item.toolName)
 }

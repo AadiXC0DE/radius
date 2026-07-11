@@ -135,10 +135,6 @@ export function isTaskTool(toolName) {
 export function isSubagentTool(item) {
     return isSubagentItem(item.tool, item.toolName);
 }
-/** Which brand mark the subagent row shows (Claude by default). */
-export function subagentToolBrand(toolName) {
-    return toolName?.toLowerCase() === 'cursoragent' ? 'cursor' : 'claude';
-}
 export function isSkillTool(item) {
     return isSkillItem(item.tool, item.toolName);
 }

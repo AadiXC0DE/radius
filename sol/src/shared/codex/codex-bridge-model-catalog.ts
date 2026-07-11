@@ -65,6 +65,7 @@ export function createCodexBridgeModelCatalog(
     harnessId: 'codex',
     label: 'Codex',
     shortLabel: 'Codex',
+    brand: 'openai',
     defaultModel: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
     chatModes: ['agent', 'plan'],
     composerControls: CODEX_BRIDGE_COMPOSER_CONTROLS,

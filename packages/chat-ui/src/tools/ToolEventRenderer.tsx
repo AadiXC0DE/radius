@@ -10,7 +10,7 @@
 
 import * as React from 'react'
 
-import type { ToolItem } from '@inspector/chat-core'
+import { resolveHarnessBrand, type ToolItem } from '@inspector/chat-core'
 
 import { BackgroundWaitTool, extractBackgroundWaitPayload } from './BackgroundWait'
 import { BashLsTool } from './BashLs'
@@ -65,7 +65,7 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
   const toolType = detectToolTypeForItem(item)
   const payload = item.payload
 
-  const { pendingMcpToolCalls, inspector, isGlobalStreaming, shimmerStyle } = useToolHostContext()
+  const { pendingMcpToolCalls, inspector, isGlobalStreaming, shimmerStyle, brandForProvider } = useToolHostContext()
 
   // A permission prompt the runner attached to this tool call. Render
   // the approval card in place of the regular tool view; the runner
@@ -91,6 +91,7 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
         label={item.label || (questionPending ? 'Asking a question' : 'Asked a question')}
         wasCancelled={item.status === 'cancelled' || (questionPending && !isGlobalStreaming)}
         shimmerStyle={shimmerStyle}
+        brand={resolveHarnessBrand(item.tool?.provider, item.toolName, brandForProvider)}
       />
     )
   }

@@ -90,6 +90,12 @@ export interface InspectorToolRenderers {
 export interface ToolHostContextValue {
   /** True while the agent is actively streaming. Drives spinner / shimmer. */
   isGlobalStreaming: boolean
+  /**
+   * Brand mark id for a harness provider (from the harness runtime catalog's
+   * `brand` field) — drives the mark on subagent/question rows. Hosts that
+   * don't wire it fall back to the quarantined legacy name mapping.
+   */
+  brandForProvider?: (provider?: string) => string | undefined
   /** Active MCP tool calls awaiting user approval. */
   pendingMcpToolCalls: ToolHostMcpPendingToolCall[]
   /** User approves a single MCP tool call. */

@@ -21,6 +21,8 @@ import {
   parseFileViewerPageUrl,
   parseLocalFileReferenceUrl,
 } from '@shared/internal-pages/urls'
+import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
+import { runtimeCatalogForProvider } from '../runtime/browser-shell-runtime-provider-data'
 import { useInspectorScreenshotData } from '../host/use-inspector-screenshot-data'
 
 // Resolve screenshots filed to disk at ingestion back to bytes on demand. Stable
@@ -29,6 +31,12 @@ import { useInspectorScreenshotData } from '../host/use-inspector-screenshot-dat
 const BROWSER_SHELL_INSPECTOR_TOOL_RENDERERS: ToolHostContextValue['inspector'] = {
   useInspectorScreenshotData,
 }
+
+// Brand id from the harness runtime catalog (settings preferences snapshot).
+// Module-level so the context value keeps a constant identity; the catalogs
+// object is module state read lazily per call.
+const brandForProvider: NonNullable<ToolHostContextValue['brandForProvider']> = (provider) =>
+  runtimeCatalogForProvider(provider as BrowserShellRuntimeProvider | undefined)?.brand
 
 interface BrowserShellToolHostProviderProps {
   isStreaming: boolean
@@ -126,6 +134,7 @@ export function BrowserShellToolHostProvider({
   const value = React.useMemo<ToolHostContextValue>(
     () => ({
       isGlobalStreaming: isStreaming,
+      brandForProvider,
       shimmerStyle: shimmerTextStyles,
       pendingMcpToolCalls: [],
       approvalMode: 'run_everything',

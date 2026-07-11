@@ -1,5 +1,6 @@
 import * as React from 'react'
-import { Claude, Cursor } from '@lobehub/icons'
+
+import { brandMarkFor } from '../brandMarks'
 
 export interface SubagentToolPresentationProps {
   active: boolean
@@ -7,8 +8,11 @@ export interface SubagentToolPresentationProps {
   hasError?: boolean
   wasCancelled?: boolean
   shimmerStyle?: React.CSSProperties
-  /** Harness brand mark shown on the row; defaults to the Claude mark. */
-  brand?: 'claude' | 'cursor'
+  /**
+   * Harness brand mark id shown on the row (resolved via the brand mark
+   * registry; unknown or missing ids get the generic agent glyph).
+   */
+  brand?: string
 }
 
 /**
@@ -23,14 +27,14 @@ export function SubagentToolPresentation({
   hasError,
   wasCancelled,
   shimmerStyle,
-  brand = 'claude',
+  brand,
 }: SubagentToolPresentationProps) {
   // A stopped row usually already carries a "Stopped background task" label
   // from the cancellation event; the suffix covers rows that never got one.
   const displayLabel = !active && wasCancelled && !label.startsWith('Stopped')
     ? `${label} · stopped`
     : label
-  const BrandMark = brand === 'cursor' ? Cursor : Claude
+  const BrandMark = brandMarkFor(brand)
   return (
     <div className="inline-flex w-fit max-w-full items-center gap-1 self-start text-left leading-5 text-neutral-400 dark:text-neutral-500">
       <BrandMark size={14} className="size-3.5 shrink-0 text-current opacity-75" />
