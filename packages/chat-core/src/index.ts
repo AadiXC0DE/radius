@@ -230,6 +230,13 @@ export {
   legacySubagentBrandForToolName,
   type InterleavedToolGrouping,
 } from './agent/legacy-harness-compat'
+export {
+  isSubagentItem,
+  isCompactionItem,
+  isSkillItem,
+  isPlanItem,
+  isQuestionItem,
+} from './agent/tool-semantics'
 export type { ToolProtocol, ToolMetadata, McpToolInfo } from './agent/types'
 export { AgentAdapterRegistry, AgentAdapterRegistryImpl } from './agent/registry'
 export { groupInterleavedBatches, type GroupInterleavedOptions } from './agent/group-interleaved'

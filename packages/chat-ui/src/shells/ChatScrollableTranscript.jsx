@@ -370,7 +370,7 @@ function hasRenderableAgentItemSurface(item) {
  * visible in the transcript instead of collapsing into "Worked for Xs".
  */
 function isCompactionToolItem(item) {
-    return item.kind === 'tool' && isCompactionTool(item.toolName);
+    return item.kind === 'tool' && isCompactionTool(item);
 }
 function isContextCompactionItem(item) {
     if (item.kind !== 'system')

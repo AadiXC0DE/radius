@@ -26,6 +26,7 @@ import {
   isInterleavedAdapter,
 } from './agent/tool-detection'
 import { groupInterleavedBatches } from './agent/group-interleaved'
+import { isCompactionItem, isPlanItem, isSubagentItem } from './agent/tool-semantics'
 import { reconcileText } from './agent/reconcile-text'
 
 import type {
@@ -765,9 +766,13 @@ export class IncrementalAgentProcessor {
     if (usesInterleavedBatches && isNewTool) {
       const label = item.label.toLowerCase()
       const toolName = (item.toolName || '').toLowerCase()
-      // Plan/todo tools must be checked BEFORE edit tools because 'todowrite'.includes('write') is true
-      const isPlanTool = toolName === 'codexplan' || toolName.includes('todo') ||
-                        toolName === 'enterplanmode' || toolName === 'exitplanmode'
+      // Plan/todo tools must be checked BEFORE edit tools because 'todowrite'.includes('write') is true.
+      // Deliberately NOT `kind === 'todos'`: task-tracking tools (Claude's
+      // TaskCreate/TaskUpdate, cron tools) declare `todos` but have always
+      // been absorbed into batches — only the plan kind and the legacy
+      // todo/codexplan NAMES render standalone.
+      const isPlanTool = isPlanItem(item.tool, item.toolName)
+        || toolName === 'codexplan' || toolName.includes('todo')
       // Prefer the structured metadata `kind` (set by adapters via
       // `getToolKind`, which uses word-boundary matching). Fall back to
       // word-bounded regex on label/toolName for adapters that don't
@@ -783,15 +788,14 @@ export class IncrementalAgentProcessor {
         /(?:^|_)(edit|write|patch|str_replace|apply_diff)(?:$|_)/.test(toolName)
       )
       const isEditTool = !isPlanTool && (isEditByKind || isEditByPattern)
-      // Task/Agent tools (subagents) should render as standalone rows with
-      // spinner/shimmer. They should NOT be absorbed into interleaved batches:
-      // their labels keep updating while the subagent runs, and a collapsed
-      // "Ran …" group must never be repainted by later activity.
-      const isTaskTool = toolName === 'task' || toolName === 'agent' || toolName === 'cursoragent'
+      // Subagent rows render standalone with spinner/shimmer. They must NOT
+      // be absorbed into interleaved batches: their labels keep updating
+      // while the subagent runs, and a collapsed "Ran …" group must never be
+      // repainted by later activity.
+      const isTaskTool = isSubagentItem(item.tool, item.toolName)
       // Context compaction is runtime housekeeping, not agent exploration; it
       // renders as its own status row instead of joining a "Ran …" group.
-      // Pi emits `PiCompaction`; Claude Code emits `Compaction`.
-      const isCompactionTool = toolName === 'picompaction' || toolName === 'compaction'
+      const isCompactionTool = isCompactionItem(item.tool, item.toolName)
 
       if (isTaskTool || isCompactionTool) {
         // Standalone tools close the current batch so their dedicated UI stays visible.
@@ -903,7 +907,7 @@ export class IncrementalAgentProcessor {
         item.status = 'streaming'
       }
       // For Task tools, set streamingContent and accumulate activity/content history
-      if ((item.toolName || '').toLowerCase() === 'task' && evt.streamingOutput) {
+      if (isSubagentItem(item.tool, item.toolName) && evt.streamingOutput) {
         item.streamingContent = evt.streamingOutput
         // Accumulate activity history for subtitle
         if (!item.activityHistory) {
@@ -940,7 +944,7 @@ export class IncrementalAgentProcessor {
       }
     } else if (evt.subtype === 'thinking_delta') {
       // Accumulate thinking text from child session for Task tools
-      if ((item.toolName || '').toLowerCase() === 'task' && evt.thinkingDelta) {
+      if (isSubagentItem(item.tool, item.toolName) && evt.thinkingDelta) {
         if (!item.thinkingHistory) {
           item.thinkingHistory = ''
         }
@@ -964,7 +968,7 @@ export class IncrementalAgentProcessor {
       }
     } else if (evt.subtype === 'text_delta') {
       // Accumulate text from child session for Task tools
-      if ((item.toolName || '').toLowerCase() === 'task' && evt.textDelta) {
+      if (isSubagentItem(item.tool, item.toolName) && evt.textDelta) {
         // Add to structured content history for expanded view
         if (!item.contentHistory) {
           item.contentHistory = []

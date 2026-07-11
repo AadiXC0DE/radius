@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { BookOpenText, Check, ChevronRight, Copy, Globe, Layers, ListTree, PencilLine, Search, SquareTerminal } from 'lucide-react';
 import { Claude } from '@lobehub/icons';
 import { CappedPre } from '../tools/CappedPre';
-import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
+import { fileFromShellReadCommand, isShellSedCommand, isMcpTool, isQuestionItem, isSkillItem, isSubagentItem, meaningfulToolLabel, searchQueryFromShellCommand, shellArgCommand, shellArgPath, shellCommandKind, stripToolLabelPrefix, } from '@inspector/chat-core';
 import { buildBrowserHarnessPayloadView as browserHarnessPayloadView, getBrowserHarnessDetailLabel, getBrowserHarnessTargetLabel, getBrowserHarnessTranscriptTitle, isBrowserHarnessToolName, stringifyBrowserHarnessJson, } from '@inspector/chat-core/agent/browser-harness';
 import { getSearchDetailLabel } from './exploreEventModel';
 import { shimmerTextStyles } from '../styles/shimmerStyles';
@@ -31,7 +31,7 @@ function isToolVisible(tool) {
     return true;
 }
 function extractTaskDescription(items) {
-    const taskTool = items.find((item) => item.kind === 'tool' && item.toolName?.toLowerCase() === 'task');
+    const taskTool = items.find((item) => item.kind === 'tool' && isSubagentItem(item.tool, item.toolName));
     if (!taskTool)
         return null;
     const payload = taskTool.payload;
@@ -185,7 +185,7 @@ function classifyTool(item) {
     // A blocking user question (Claude Code AskUserQuestion): its own verb
     // so the row reads "Asking/Asked a question" with the Claude mark
     // instead of a terminal command row.
-    if (toolName === 'askuserquestion') {
+    if (isQuestionItem(metadata, item.toolName)) {
         return { key: item.key, verb: 'asked', label: 'a question', tool: item };
     }
     if (isBrowserHarnessToolName(toolName)) {
@@ -259,7 +259,7 @@ function classifyTool(item) {
             tool: item,
         };
     }
-    if (toolName === 'skill') {
+    if (isSkillItem(metadata, item.toolName)) {
         return { key: item.key, verb: 'used', label, tool: item };
     }
     return { key: item.key, verb: 'ran', label: command || meaningfulToolLabel(label) || 'command', tool: item };
@@ -272,7 +272,7 @@ function buildWorkModel(items) {
     const details = [];
     const counts = { ...EMPTY_COUNTS };
     for (const tool of tools) {
-        if (tool.toolName?.toLowerCase() === 'task')
+        if (isSubagentItem(tool.tool, tool.toolName))
             continue;
         const detail = {
             ...classifyTool(tool),
