@@ -204,9 +204,8 @@ export function PermissionSelector({
               const isSelected = option.id === selectedOption.id
               const isDisabled = option.disabled
 
-              return (
+              const row = (
                 <button
-                  key={option.id}
                   type="button"
                   disabled={isDisabled}
                   onClick={() => {
@@ -229,6 +228,16 @@ export function PermissionSelector({
                     <Check className="size-3.5 text-[var(--chat-toolbar-icon-hover)] dark:text-neutral-400" />
                   ) : null}
                 </button>
+              )
+
+              // Disabled buttons swallow hover, so the reason tooltip rides
+              // the Tooltip wrapper div instead of the button itself.
+              return isDisabled && option.disabledReason ? (
+                <Tooltip key={option.id} title={option.disabledReason} placement="top" fullWidth>
+                  {row}
+                </Tooltip>
+              ) : (
+                <React.Fragment key={option.id}>{row}</React.Fragment>
               )
             })}
           </div>

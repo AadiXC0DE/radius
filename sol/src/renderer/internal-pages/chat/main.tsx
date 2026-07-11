@@ -60,7 +60,7 @@ import {
   isPiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
-import { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS } from '@renderer/features/chat/runtime/permission-options'
+import { permissionOptionsForRuntimeProvider } from '@renderer/features/chat/runtime/permission-options'
 import {
   useStaleResumeGate,
   type StaleResumeGate,
@@ -2417,14 +2417,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const permissionsFeature = React.useMemo(
     () => runtimeIdentityReady ? ({
       value: runtime.permissionMode ?? 'default',
-      options: BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
+      options: permissionOptionsForRuntimeProvider(runtime.provider),
       onChange: handlePermissionModeChange,
       openDirection: 'up' as const,
       // Badge-only trigger; the label slides open on hover (drawer reveal).
       hideText: true,
       revealTextOnHover: true,
     }) : false,
-    [handlePermissionModeChange, runtime.permissionMode, runtimeIdentityReady],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [handlePermissionModeChange, runtime.permissionMode, runtime.provider, runtimeCatalogsVersion, runtimeIdentityReady],
   )
   const projectContextFeature = React.useMemo(
     () => ({

@@ -287,7 +287,7 @@ function queuedMessageReferencesCurrentTab(
   )
 }
 
-import { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS } from '@renderer/features/chat/runtime/permission-options'
+import { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS, permissionOptionsForRuntimeProvider } from '@renderer/features/chat/runtime/permission-options'
 
 export { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS }
 
@@ -2189,14 +2189,15 @@ function ShellChatComposerControllerHost({
   const permissionsFeature = React.useMemo(
     () => ({
       value: runtime.permissionMode ?? 'default',
-      options: BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
+      options: permissionOptionsForRuntimeProvider(runtime.provider),
       onChange: handlePermissionModeChange,
       openDirection: 'up' as const,
       // Badge-only trigger; the label slides open on hover (drawer reveal).
       hideText: true,
       revealTextOnHover: true,
     }),
-    [handlePermissionModeChange, runtime.permissionMode],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [handlePermissionModeChange, runtime.permissionMode, runtime.provider, runtimeCatalogsVersion],
   )
   const chatModeOptions = React.useMemo(
     () => chatModeOptionsForProvider(runtime.provider),
