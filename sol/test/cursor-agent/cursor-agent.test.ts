@@ -721,6 +721,21 @@ test('cursor harness runner is safe to import in the external worker process', a
   assert.match(source, /SOL_USER_DATA_PATH/)
 })
 
+test('cursor auto-review follows the session permission mode', async () => {
+  // autoReview: true selects the SDK's classifier-backed allowlist approval
+  // mode, which rejects unclassified shell commands — under auto-approve or
+  // bypass the run must be unrestricted instead of silently rejecting tools.
+  const { cursorAutoReview } = await import('../../src/main/lib/cursor/cursor-agent-runner.ts')
+  assert.equal(cursorAutoReview('bypass'), false)
+  assert.equal(cursorAutoReview('auto-approve'), false)
+  assert.equal(cursorAutoReview('ask'), true)
+  assert.equal(cursorAutoReview('default'), true)
+  assert.equal(cursorAutoReview(undefined), true)
+  // The runner must wire it from the request instead of hardcoding true.
+  const source = await readFile(CURSOR_AGENT_RUNNER_PATH, 'utf8')
+  assert.match(source, /autoReview: cursorAutoReview\(args\.request\.context\.runtime\.permissionMode\)/)
+})
+
 test('cursor steer throws instead of dropping the message', async () => {
   // turn.steer contract: Cursor has no steer API, so the runner must throw —
   // the chat turn service then re-delivers the message as the next turn. The
