@@ -1332,6 +1332,12 @@ export function SharedInterleavedExploreView({
 
   if (!items.length || (!hasTools && !hasNonEmptyThinking)) return null
 
+  // A group whose tools are all still invisible (started, args not yet
+  // streamed, nothing classified) has no title and no detail rows — render
+  // nothing instead of a bare activity icon flashing beside empty text. The
+  // header pops in the moment classification lands.
+  if (hasTools && !titlePrefix.trim() && !hasDetailRows) return null
+
   if (!hasTools && hasNonEmptyThinking) {
     // Reasoning is surfaced ONLY as a generic "Thinking" shimmer while active;
     // the actual reasoning text is never rendered, and the line vanishes once
