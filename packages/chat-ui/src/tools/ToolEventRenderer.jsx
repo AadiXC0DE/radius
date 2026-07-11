@@ -8,7 +8,7 @@
  * it actually has.
  */
 import * as React from 'react';
-import { legacySubagentBrandForToolName } from '@inspector/chat-core';
+import { resolveHarnessBrand } from '@inspector/chat-core';
 import { BackgroundWaitTool, extractBackgroundWaitPayload } from './BackgroundWait';
 import { BashLsTool } from './BashLs';
 import { CodexLsTool } from './CodexLs';
@@ -59,7 +59,7 @@ export const ToolEventRenderer = ({ item, nestedInSharedHeading = false, }) => {
     // otherwise route them to the command view below.
     if (isQuestionTool(item)) {
         const questionPending = item.status === 'pending' || item.status === 'started' || item.status === 'streaming';
-        return (<SubagentToolPresentation active={questionPending && isGlobalStreaming} label={item.label || (questionPending ? 'Asking a question' : 'Asked a question')} wasCancelled={item.status === 'cancelled' || (questionPending && !isGlobalStreaming)} shimmerStyle={shimmerStyle} brand={brandForProvider?.(item.tool?.provider) ?? legacySubagentBrandForToolName(item.toolName)}/>);
+        return (<SubagentToolPresentation active={questionPending && isGlobalStreaming} label={item.label || (questionPending ? 'Asking a question' : 'Asked a question')} wasCancelled={item.status === 'cancelled' || (questionPending && !isGlobalStreaming)} shimmerStyle={shimmerStyle} brand={resolveHarnessBrand(item.tool?.provider, item.toolName, brandForProvider)}/>);
     }
     if (isCommandExecutionTool(item)) {
         switch (getCodexCommandViewKind(item, payload)) {

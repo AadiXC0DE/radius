@@ -10,8 +10,7 @@ export interface SubagentToolPresentationProps {
   shimmerStyle?: React.CSSProperties
   /**
    * Harness brand mark id shown on the row (resolved via the brand mark
-   * registry; unknown ids get the generic agent glyph). Defaults to the
-   * Claude mark for rows that predate provider provenance.
+   * registry; unknown or missing ids get the generic agent glyph).
    */
   brand?: string
 }
@@ -28,7 +27,7 @@ export function SubagentToolPresentation({
   hasError,
   wasCancelled,
   shimmerStyle,
-  brand = 'claude',
+  brand,
 }: SubagentToolPresentationProps) {
   // A stopped row usually already carries a "Stopped background task" label
   // from the cancellation event; the suffix covers rows that never got one.

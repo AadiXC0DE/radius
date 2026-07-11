@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { SubagentToolPresentation } from './Presentation';
-import { legacySubagentBrandForToolName } from '@inspector/chat-core';
+import { resolveHarnessBrand } from '@inspector/chat-core';
 import { useToolHostContext } from '../ToolHostContext';
 /**
  * Subagent row (any harness — routed by `tool.kind === 'subagent'`). Unlike
@@ -17,9 +17,8 @@ export const SubagentTool = ({ item, payload }) => {
         ((item.status === 'started' || item.status === 'streaming') && !isGlobalStreaming);
     const result = payload && typeof payload === 'object' ? payload.result : undefined;
     const hasError = Boolean(result && typeof result === 'object' && 'error' in result);
-    // Provenance-declared brand first; journaled rows without a provider fall
-    // back to the quarantined legacy name mapping.
-    const brand = brandForProvider?.(item.tool?.provider)
-        ?? legacySubagentBrandForToolName(item.toolName);
+    // Provenance-declared brand resolves through the catalog only (a no-brand
+    // provider stays generic); the legacy name map serves provider-less rows.
+    const brand = resolveHarnessBrand(item.tool?.provider, item.toolName, brandForProvider);
     return (<SubagentToolPresentation active={active} label={item.label || 'Running subagent'} hasError={hasError} wasCancelled={wasCancelled} shimmerStyle={shimmerStyle} brand={brand}/>);
 };

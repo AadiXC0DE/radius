@@ -10,7 +10,7 @@
 
 import * as React from 'react'
 
-import { legacySubagentBrandForToolName, type ToolItem } from '@inspector/chat-core'
+import { resolveHarnessBrand, type ToolItem } from '@inspector/chat-core'
 
 import { BackgroundWaitTool, extractBackgroundWaitPayload } from './BackgroundWait'
 import { BashLsTool } from './BashLs'
@@ -91,7 +91,7 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
         label={item.label || (questionPending ? 'Asking a question' : 'Asked a question')}
         wasCancelled={item.status === 'cancelled' || (questionPending && !isGlobalStreaming)}
         shimmerStyle={shimmerStyle}
-        brand={brandForProvider?.(item.tool?.provider) ?? legacySubagentBrandForToolName(item.toolName)}
+        brand={resolveHarnessBrand(item.tool?.provider, item.toolName, brandForProvider)}
       />
     )
   }
