@@ -117,3 +117,27 @@ test('legacy-named subagent without metadata still renders standalone (fallback 
     'legacy Agent name must keep standalone rendering via the quarantined fallback',
   )
 })
+
+test('task-tracking tools (kind todos, non-todo names) stay absorbed in batches', () => {
+  // Claude's TaskCreate/TaskUpdate declare kind `todos` but never rendered
+  // standalone — widening the plan gate to the kind made them escape as bare
+  // "Todo / 0 todos" cards in old chats (found on real journals).
+  const processor = new IncrementalAgentProcessor()
+  const events: AgentEvent[] = [
+    startedTool({ callId: 'read-1', toolName: 'acme_read', kind: 'read', isExploreLike: true }),
+    startedTool({ callId: 'task-create-1', toolName: 'TaskCreate', kind: 'todos' }),
+  ]
+  const { items } = processor.processEvents(events, { isStreaming: true, adapterId: 'claude-code' })
+  const standalone = items.find((i) => i.kind === 'tool' && (i as ToolItem).callId === 'task-create-1')
+  assert.equal(standalone, undefined, 'TaskCreate must be absorbed into the interleaved batch, not standalone')
+  // Name-based plan tools keep rendering standalone.
+  const events2: AgentEvent[] = [
+    startedTool({ callId: 'todo-1', toolName: 'TodoWrite', kind: 'todos' }),
+  ]
+  const p2 = new IncrementalAgentProcessor()
+  const r2 = p2.processEvents(events2, { isStreaming: true, adapterId: 'claude-code' })
+  assert.ok(
+    r2.items.find((i) => i.kind === 'tool' && (i as ToolItem).callId === 'todo-1'),
+    'TodoWrite (todo name) still renders standalone',
+  )
+})

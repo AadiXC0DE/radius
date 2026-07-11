@@ -670,9 +670,12 @@ export class IncrementalAgentProcessor {
         if (usesInterleavedBatches && isNewTool) {
             const label = item.label.toLowerCase();
             const toolName = (item.toolName || '').toLowerCase();
-            // Plan/todo tools must be checked BEFORE edit tools because 'todowrite'.includes('write') is true
+            // Plan/todo tools must be checked BEFORE edit tools because 'todowrite'.includes('write') is true.
+            // Deliberately NOT `kind === 'todos'`: task-tracking tools (Claude's
+            // TaskCreate/TaskUpdate, cron tools) declare `todos` but have always
+            // been absorbed into batches — only the plan kind and the legacy
+            // todo/codexplan NAMES render standalone.
             const isPlanTool = isPlanItem(item.tool, item.toolName)
-                || item.tool?.kind === 'todos'
                 || toolName === 'codexplan' || toolName.includes('todo');
             // Prefer the structured metadata `kind` (set by adapters via
             // `getToolKind`, which uses word-boundary matching). Fall back to
