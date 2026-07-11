@@ -56,9 +56,16 @@ export interface IncrementalProcessorOptions {
    * Harness-declared interleaved tool grouping mode (from the manifest's
    * `runtime.transcript`, carried on `turn.started` payloads). When absent —
    * old journals, adapters outside the canonical pipeline — the processor
-   * falls back to the quarantined legacy source map keyed by adapterId.
+   * falls back to the quarantined legacy source map keyed by each event's
+   * own adapter.
    */
   interleavedToolGrouping?: InterleavedToolGrouping
+  /**
+   * Per-run declared modes (runId → mode), for conversations that switch
+   * harnesses mid-chat: each turn's tools must group under the mode its own
+   * harness declared, not whichever harness spoke first or last.
+   */
+  interleavedToolGroupingByRunId?: Record<string, InterleavedToolGrouping>
 }
 
 function isSyntheticPermissionCallId(callId: string): boolean {
@@ -105,6 +112,9 @@ export class IncrementalAgentProcessor {
   // Harness-declared interleaved grouping mode (turn.started payload); when
   // unset the legacy adapterId source map decides.
   private interleavedToolGrouping: InterleavedToolGrouping | undefined
+  // Per-run declared modes — mixed-provider conversations resolve grouping
+  // per turn, never from the processor-global adapter.
+  private readonly interleavedModeByRunId = new Map<string, InterleavedToolGrouping>()
   
   // Codex-specific: Track interleaved batches per run for InterleavedExploreItem
   // Each batch is separated by assistant text
@@ -128,9 +138,25 @@ export class IncrementalAgentProcessor {
   private cachedRuns: AgentRunEntry[] | null = null
   private isDirty = false
 
-  /** Effective interleaved grouping: turn-declared mode, else the legacy source map. */
-  private interleavedMode(): InterleavedToolGrouping {
-    return this.interleavedToolGrouping ?? legacyInterleavedModeForSource(this.adapterId)
+  /**
+   * Effective interleaved grouping for one run's events: per-run declared
+   * mode → globally declared mode → the legacy source map keyed by the
+   * EVENT's own adapter. The event-level fallback matters in mixed-provider
+   * conversations: the processor-global adapterId is whichever harness spoke
+   * first, and (pre-capability journals) a claude turn following a cursor
+   * turn would otherwise inherit cursor's explore-and-edits mode and shed
+   * its plain commands as standalone rows.
+   */
+  private interleavedMode(runId?: string, eventAdapter?: string): InterleavedToolGrouping {
+    if (runId) {
+      const perRun = this.interleavedModeByRunId.get(runId)
+      if (perRun) return perRun
+    }
+    return this.interleavedToolGrouping ?? legacyInterleavedModeForSource(eventAdapter ?? this.adapterId)
+  }
+
+  private adapterOf(evt: AgentEvent): string | undefined {
+    return (evt as AgentEvent & { __adapter?: string }).__adapter ?? this.adapterId
   }
 
   /**
@@ -144,6 +170,11 @@ export class IncrementalAgentProcessor {
     }
     if (options?.interleavedToolGrouping !== undefined) {
       this.interleavedToolGrouping = options.interleavedToolGrouping
+    }
+    if (options?.interleavedToolGroupingByRunId) {
+      for (const [runId, mode] of Object.entries(options.interleavedToolGroupingByRunId)) {
+        this.interleavedModeByRunId.set(runId, mode)
+      }
     }
     
     // Auto-detect adapter from events if not explicitly set
@@ -468,7 +499,7 @@ export class IncrementalAgentProcessor {
   }
 
   private applyThinkingEvent(evt: AgentThinkingEvent, runId: string): void {
-    const usesInterleavedBatches = this.interleavedMode() !== 'off'
+    const usesInterleavedBatches = this.interleavedMode(runId, this.adapterOf(evt)) !== 'off'
     
     // For adapters that use interleaved batches (Codex, Claude Code): track thinking in current batch
     if (usesInterleavedBatches) {
@@ -656,7 +687,7 @@ export class IncrementalAgentProcessor {
     // Whitespace-only deltas (e.g. leading "\n\n") would otherwise prematurely
     // collapse the explore phase and let an in-progress thinking/tool stream
     // render after the assistant block.
-    if (this.interleavedMode() !== 'off' && text.trim().length > 0) {
+    if (this.interleavedMode(runId, this.adapterOf(evt)) !== 'off' && text.trim().length > 0) {
       this.closeCurrentInterleavedBatch(runId, evt.timestampMs)
     }
 
@@ -776,7 +807,7 @@ export class IncrementalAgentProcessor {
       item.startedAtMs = evt.timestampMs ?? Date.now()
     }
 
-    const usesInterleavedBatches = this.interleavedMode() !== 'off'
+    const usesInterleavedBatches = this.interleavedMode(runId, this.adapterOf(evt)) !== 'off'
 
     // For adapters that use interleaved batches: add work tools to the current batch
     // on FIRST occurrence (regardless of subtype - some adapters might send
@@ -835,7 +866,7 @@ export class IncrementalAgentProcessor {
         const shouldAddToInterleaved =
           !isPermissionLifecycleTool &&
           (
-            this.interleavedMode() === 'all' ||
+            this.interleavedMode(runId, this.adapterOf(evt)) === 'all' ||
             isExploreLike ||
             isEditTool
           )
@@ -1265,7 +1296,10 @@ export class IncrementalAgentProcessor {
    * For other agents: Returns items unchanged.
    */
   private groupAndNestItems(items: AgentEventItem[]): AgentEventItem[] {
-    const usesInterleavedBatches = this.interleavedMode() !== 'off'
+    // Grouping only matters once some event actually batched; when no run
+    // used interleaved mode the maps are empty and pass-through is identical.
+    const usesInterleavedBatches = this.interleavedBatchesByRunId.size > 0
+      || this.interleavedMode() !== 'off'
     const grouped: AgentEventItem[] = []
     
     if (usesInterleavedBatches) {

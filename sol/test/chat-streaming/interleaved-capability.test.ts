@@ -90,3 +90,57 @@ test('unknown source without a declaration gets no interleaved grouping', () => 
   const ids = standaloneToolIds(makeEvents({ source: 'acme-harness' }))
   assert.deepEqual(ids, ['read-1', 'gen-1'], 'both tools render standalone with grouping off')
 })
+
+test('mixed-provider conversation groups each turn under its own mode', () => {
+  // Turn 1: cursor (explore-and-edits via legacy source map) — generic tool
+  // stays standalone. Turn 2: claude-code (absorb-all via legacy map) — its
+  // plain commands must group even though cursor spoke first (the
+  // processor-global adapter must not leak across turns).
+  let seq = 0
+  const event = (turn: string, source: string, kind: string, payload: Record<string, unknown>): CanonicalSolAgentEvent =>
+    createCanonicalSolAgentEvent({
+      conversationId: 'conv-mixed',
+      turnId: turn,
+      seq: (seq += 1),
+      runId: `${turn}-run`,
+      source,
+      kind: kind as CanonicalSolAgentEvent['kind'],
+      payload,
+    })
+  const events = [
+    event('turn-1', 'cursor', 'turn.started', { requestId: 'r1', provider: 'cursor' }),
+    event('turn-1', 'cursor', 'tool.started', {
+      toolId: 'cur-gen',
+      toolName: 'acme_generic',
+      label: 'Doing something',
+      tool: { kind: 'unknown', protocol: 'native', isExploreLike: false },
+    }),
+    event('turn-1', 'cursor', 'turn.completed', {}),
+    event('turn-2', 'claude-code', 'turn.started', { requestId: 'r2', provider: 'claude-code' }),
+    event('turn-2', 'claude-code', 'tool.started', {
+      toolId: 'cl-bash-1',
+      toolName: 'Bash',
+      label: 'Running command',
+      args: { command: 'sleep 5' },
+      tool: { kind: 'terminal', protocol: 'bash', isExploreLike: false, command: 'sleep 5' },
+    }),
+    event('turn-2', 'claude-code', 'tool.started', {
+      toolId: 'cl-bash-2',
+      toolName: 'Bash',
+      label: 'Running command',
+      args: { command: 'sleep 5' },
+      tool: { kind: 'terminal', protocol: 'bash', isExploreLike: false, command: 'sleep 5' },
+    }),
+  ]
+  const reducer = new SolAgentEventReducer()
+  const state = reducer.apply(events, { isStreaming: true })
+  const standalone = state.agentItems
+    .filter((item) => item.kind === 'tool')
+    .map((item) => (item as ToolItem).callId)
+  assert.deepEqual(standalone, ['cur-gen'], 'cursor generic tool stays standalone; claude commands must group')
+  const grouped = state.agentItems.filter((item) => item.kind === 'interleaved-explore')
+  assert.ok(
+    grouped.some((g) => (g as { items: ToolItem[] }).items.some((t) => t.callId === 'cl-bash-1')),
+    'claude commands should live inside an interleaved group',
+  )
+})

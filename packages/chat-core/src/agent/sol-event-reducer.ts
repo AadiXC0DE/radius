@@ -104,12 +104,13 @@ export class SolAgentEventReducer {
   private readonly lastSeqByTurnId = new Map<string, number>()
   private terminalStatus: SolAgentEventReducerState['terminalStatus'] = 'idle'
   /**
-   * Harness-declared interleaved grouping mode, read from `turn.started`
-   * payloads (stamped by chat-turn-service from the manifest). Latest turn
-   * wins; absent on old journals, where the processor's legacy source map
-   * takes over.
+   * Harness-declared interleaved grouping modes, read from `turn.started`
+   * payloads (stamped by chat-turn-service from the manifest), keyed by
+   * runId so mixed-provider conversations group each turn under its own
+   * harness's mode. Absent on old journals, where the processor falls back
+   * to the legacy source map keyed by each event's adapter.
    */
-  private interleavedToolGrouping: InterleavedToolGrouping | undefined
+  private readonly interleavedToolGroupingByRunId = new Map<string, InterleavedToolGrouping>()
   private state = createSolAgentEventReducerState()
 
   getState(): SolAgentEventReducerState {
@@ -174,7 +175,9 @@ export class SolAgentEventReducer {
     const ordered = this.orderedEvents
     const processed = this.processor.processEvents(this.agentEvents, {
       isStreaming: options.isStreaming ?? false,
-      ...(this.interleavedToolGrouping ? { interleavedToolGrouping: this.interleavedToolGrouping } : {}),
+      ...(this.interleavedToolGroupingByRunId.size
+        ? { interleavedToolGroupingByRunId: Object.fromEntries(this.interleavedToolGroupingByRunId) }
+        : {}),
     })
     const assistantText = this.reduceAssistantText()
     const tools = Array.from(this.toolsById.values()).sort((a, b) => a.lastSeq - b.lastSeq)
@@ -218,7 +221,7 @@ export class SolAgentEventReducer {
     this.latestTurnId = null
     this.lastSeqByTurnId.clear()
     this.terminalStatus = 'idle'
-    this.interleavedToolGrouping = undefined
+    this.interleavedToolGroupingByRunId.clear()
   }
 
   private applyReducedEvent(event: CanonicalSolAgentEvent): void {
@@ -286,7 +289,7 @@ export class SolAgentEventReducer {
         const transcript = (event.payload as { transcript?: { interleavedTools?: unknown } } | undefined)?.transcript
         const mode = transcript?.interleavedTools
         if (mode === 'all' || mode === 'explore-and-edits') {
-          this.interleavedToolGrouping = mode
+          this.interleavedToolGroupingByRunId.set(event.runId, mode)
         }
         return
       }
