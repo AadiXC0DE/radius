@@ -222,6 +222,14 @@ export {
   resolveMcpToolIdentity,
   type ParseMcpToolIdentityOptions,
 } from './agent/mcp'
+export {
+  LEGACY_TOOL_NAME_TO_KIND,
+  legacyToolKindForName,
+  upgradeLegacyToolMetadata,
+  legacyInterleavedModeForSource,
+  legacySubagentBrandForToolName,
+  type InterleavedToolGrouping,
+} from './agent/legacy-harness-compat'
 export type { ToolProtocol, ToolMetadata, McpToolInfo } from './agent/types'
 export { AgentAdapterRegistry, AgentAdapterRegistryImpl } from './agent/registry'
 export { groupInterleavedBatches, type GroupInterleavedOptions } from './agent/group-interleaved'

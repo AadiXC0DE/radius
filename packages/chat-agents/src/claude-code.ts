@@ -179,6 +179,11 @@ const TOOL_KIND_LABELS: Record<ToolKind, string> = {
   browser: 'Fetching',
   search: 'Searching',
   todos: 'Planning',
+  subagent: 'Running subagent',
+  compaction: 'Compacting context',
+  skill: 'Loading skill',
+  plan: 'Planning',
+  question: 'Asking a question',
   unknown: 'Running tool',
 }
 

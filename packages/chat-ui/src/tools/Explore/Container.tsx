@@ -27,7 +27,9 @@ type ExploreToolType = 'grep' | 'read' | 'ls' | 'bash_explore' | 'task_explore' 
 function getExploreToolType(item: ToolItem): ExploreToolType {
   const toolType = detectToolTypeForItem(item)
   if (toolType === 'grep') return 'grep'
-  if (toolType === 'read') return 'read'
+  // `skill` groups like `read`: skill loads were classified as plain reads
+  // before the kind existed, and their explore-view coalescing must not change.
+  if (toolType === 'read' || toolType === 'skill') return 'read'
   if (toolType === 'ls') return 'ls'
   if (toolType === 'terminal' && isBashExploreCommand(item.payload)) return 'bash_explore'
   if (isExploreTask(item.toolName, item.payload)) return 'task_explore'

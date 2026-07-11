@@ -196,6 +196,11 @@ export const ToolEventRenderer: React.FC<{ item: ToolItem; nestedInSharedHeading
       return <WebSearchTool item={item} payload={payload} />
     case 'todos':
       return <TodosTool item={item} payload={payload} />
+    // Defense in depth: skill rows normally route via the dedicated check
+    // above, but a kind-declared skill from a host that skips it must still
+    // reach the skill view rather than the generic renderer.
+    case 'skill':
+      return <SkillTool item={item} payload={payload} />
     case 'lints':
       return <LintsTool item={item} payload={payload} />
     case 'mcp': {

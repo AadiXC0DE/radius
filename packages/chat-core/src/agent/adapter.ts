@@ -122,6 +122,11 @@ export abstract class BaseAgentAdapter implements AgentAdapter {
       browser: 'Browsing',
       search: 'Searching',
       todos: 'Planning',
+      subagent: 'Running subagent',
+      compaction: 'Compacting context',
+      skill: 'Loading skill',
+      plan: 'Planning',
+      question: 'Asking a question',
       unknown: toolName || 'Running tool',
     }
     return labels[kind]
