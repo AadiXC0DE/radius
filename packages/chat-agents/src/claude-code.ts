@@ -128,14 +128,15 @@ const CLAUDE_CODE_TOOL_NAME_TO_KIND: Record<string, ToolKind> = {
   
   // Task management
   'TodoWrite': 'unknown', // Could be a dedicated kind
-  'Task': 'terminal', // Subagent task
-  
+  'Task': 'subagent',
+  'Agent': 'subagent',
+
   // Skill reading
-  'Skill': 'read',
-  
+  'Skill': 'skill',
+
   // Planning
-  'EnterPlanMode': 'unknown',
-  'ExitPlanMode': 'unknown',
+  'EnterPlanMode': 'plan',
+  'ExitPlanMode': 'plan',
   
   // MCP operations
   'ListMcpResources': 'ls',

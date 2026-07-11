@@ -304,7 +304,7 @@ function redactPiRawEvent(raw: PiRawEvent): PiRawEvent {
 }
 
 const PI_COMPACTION_TOOL_METADATA: ToolMetadata = {
-  kind: 'unknown',
+  kind: 'compaction',
   protocol: 'native',
   isExploreLike: false,
 }

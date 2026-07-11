@@ -182,8 +182,8 @@ const CLAUDE_CODE_TOOL_NAME_TO_KIND: Record<string, ToolKind> = {
   WebSearch: 'search',
   TodoWrite: 'todos',
   // `Task` is the legacy alias for `Agent` (SDK 0.3.x rename); both stay mapped.
-  Task: 'terminal',
-  Agent: 'terminal',
+  Task: 'subagent',
+  Agent: 'subagent',
   Monitor: 'terminal',
   TaskStop: 'terminal',
   TaskOutput: 'terminal',
@@ -192,16 +192,16 @@ const CLAUDE_CODE_TOOL_NAME_TO_KIND: Record<string, ToolKind> = {
   TaskList: 'todos',
   TaskUpdate: 'todos',
   Workflow: 'todos',
-  AskUserQuestion: 'unknown',
-  EnterPlanMode: 'todos',
-  ExitPlanMode: 'todos',
+  AskUserQuestion: 'question',
+  EnterPlanMode: 'plan',
+  ExitPlanMode: 'plan',
   EnterWorktree: 'terminal',
   ExitWorktree: 'terminal',
   CronCreate: 'todos',
   CronDelete: 'todos',
   CronList: 'todos',
   SlashCommand: 'read',
-  Skill: 'read',
+  Skill: 'skill',
   ListMcpResources: 'ls',
   ReadMcpResource: 'read',
   // Synthetic row identities Sol mints (no matching Claude tool_use).
@@ -264,7 +264,9 @@ const TOOL_KIND_LABELS: Record<ToolKind, string> = {
   unknown: 'Running tool',
 }
 
-const EXPLORE_LIKE_KINDS = new Set<ToolKind>(['read', 'ls', 'grep', 'search', 'browser'])
+// `skill` is here so Skill keeps the explore-like batching it had when it was
+// classified as a plain `read`.
+const EXPLORE_LIKE_KINDS = new Set<ToolKind>(['read', 'ls', 'grep', 'search', 'browser', 'skill'])
 
 /**
  * Compaction renders through chat-ui's CompactionTool row (the same renderer
@@ -272,7 +274,7 @@ const EXPLORE_LIKE_KINDS = new Set<ToolKind>(['read', 'ls', 'grep', 'search', 'b
  */
 const COMPACTION_TOOL_NAME = 'Compaction'
 const COMPACTION_TOOL_METADATA: ToolMetadata = {
-  kind: 'unknown',
+  kind: 'compaction',
   protocol: 'native',
   isExploreLike: false,
 }
@@ -332,7 +334,7 @@ function claudeToolLabel(toolName: string, kind: ToolKind, completed: boolean): 
     .replace(/^Leaving\b/, 'Left')
 }
 
-function claudeToolMetadata(toolName: string): ToolMetadata {
+function claudeToolMetadata(toolName: string, args?: Record<string, unknown>): ToolMetadata {
   const kind = claudeToolKind(toolName)
   if (isBrowserTool(toolName)) {
     return {
@@ -342,10 +344,15 @@ function claudeToolMetadata(toolName: string): ToolMetadata {
       browser: { action: displayToolName(toolName) },
     }
   }
+  const isBash = toolName === 'Bash' || toolName === 'BashOutput' || toolName === 'KillBash'
+  const command = isBash && typeof args?.command === 'string' && args.command.trim()
+    ? args.command
+    : undefined
   return {
     kind,
-    protocol: toolName === 'Bash' || toolName === 'BashOutput' || toolName === 'KillBash' ? 'bash' : 'native',
+    protocol: isBash ? 'bash' : 'native',
     isExploreLike: EXPLORE_LIKE_KINDS.has(kind),
+    ...(command !== undefined ? { command } : {}),
   }
 }
 
@@ -945,7 +952,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
       toolName: displayToolName(toolName),
       label: withSubagentDescription(claudeToolLabel(toolName, kind, false), toolName, args),
       ...(Object.keys(args).length ? { args } : {}),
-      tool: claudeToolMetadata(toolName),
+      tool: claudeToolMetadata(toolName, args),
       raw,
     })
   }
@@ -1087,7 +1094,7 @@ export class ClaudeCodeCanonicalEventNormalizer {
         label: completedLabel,
         ...(info?.args ? { args: info.args } : {}),
         result,
-        tool: claudeToolMetadata(toolName),
+        tool: claudeToolMetadata(toolName, info?.args),
         raw,
       }))
       // File edits also emit the first-class file.patch.updated contract the
@@ -1181,8 +1188,8 @@ export class ClaudeCodeCanonicalEventNormalizer {
       ...(args.args && Object.keys(args.args).length ? { args: args.args } : {}),
       ...(args.result !== undefined ? { result: args.result } : {}),
       tool: args.background
-        ? { ...claudeToolMetadata(args.toolName), background: true }
-        : claudeToolMetadata(args.toolName),
+        ? { ...claudeToolMetadata(args.toolName, args.args), background: true }
+        : claudeToolMetadata(args.toolName, args.args),
       raw: args.raw,
     })
   }

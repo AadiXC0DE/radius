@@ -129,9 +129,8 @@ function toolKindForType(type: string): ToolKind {
     case 'createPlan':
     case 'updateTodos':
       return 'todos'
-    // Subagent rows mirror Claude Code's `Agent` kind mapping.
     case 'task':
-      return 'terminal'
+      return 'subagent'
     default:
       return type.startsWith('browser_') || type.includes('browser') || type.startsWith('figma_')
         ? 'browser'

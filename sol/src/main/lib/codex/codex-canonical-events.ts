@@ -265,9 +265,19 @@ function patchToolMetadata(): ToolMetadata {
   }
 }
 
+/** Todo-list plan updates (turn/plan/updated, todo items). */
 function planToolMetadata(): ToolMetadata {
   return {
     kind: 'todos',
+    protocol: 'codex_wrapper',
+    isExploreLike: false,
+  }
+}
+
+/** Authored markdown plan documents (item/plan) — a `plan` row, not a todo list. */
+function planDocumentToolMetadata(): ToolMetadata {
+  return {
+    kind: 'plan',
     protocol: 'codex_wrapper',
     isExploreLike: false,
   }
@@ -344,6 +354,13 @@ function errorMessageFromItem(item: CodexItem): string {
 
 export class CodexCanonicalEventNormalizer {
   private readonly planDeltaTextByCallId = new Map<string, string>()
+  /**
+   * Shell command per command-execution item, learned from item/started.
+   * Output deltas don't carry the command, and their `tool` metadata
+   * overwrites the item's — without this, a `read`/`ls`/`grep`-classified
+   * command flips to plain `terminal` the moment output streams.
+   */
+  private readonly commandByToolId = new Map<string, string>()
   private readonly mcpToolInfoByItemId = new Map<string, { serverId: string; toolName: string }>()
 
   constructor(private readonly runId: string) {}
@@ -410,14 +427,15 @@ export class CodexCanonicalEventNormalizer {
       const text = stringField(params.delta)
       if (!text) return []
       const toolId = stringField(params.itemId) || `codex-command-${Date.now()}`
+      const command = this.commandByToolId.get(toolId)
       return [toolEvent({
         kind: 'tool.output.delta',
         status: 'running',
         toolId,
         toolName: 'CodexCommandExec',
-        label: 'Running command',
+        label: command ? commandLabel(command, false) : 'Running command',
         text,
-        tool: commandToolMetadata(undefined),
+        tool: commandToolMetadata(command),
         raw,
       })]
     }
@@ -472,7 +490,7 @@ export class CodexCanonicalEventNormalizer {
         label: 'Plan',
         args: {},
         result: { success: { markdown: nextText } },
-        tool: planToolMetadata(),
+        tool: planDocumentToolMetadata(),
         raw,
       })]
     }
@@ -619,7 +637,7 @@ export class CodexCanonicalEventNormalizer {
           label: 'Plan',
           args: {},
           result: { success: { markdown: text } },
-          tool: planToolMetadata(),
+          tool: planDocumentToolMetadata(),
           raw,
         })]
       }
@@ -658,7 +676,14 @@ export class CodexCanonicalEventNormalizer {
   ): RuntimeAgentCanonicalEventInput[] {
     const isCompleted = method === 'item/completed' || item.status === 'completed'
     const isFailed = item.status === 'failed' || item.status === 'error'
-    if (!isCompleted && !isFailed) return []
+    if (!isCompleted && !isFailed) {
+      // No started row is emitted (matches existing behavior), but remember
+      // the command so output-delta metadata keeps the declared kind.
+      if (item.id && typeof item.command === 'string' && item.command.trim()) {
+        this.commandByToolId.set(item.id, item.command)
+      }
+      return []
+    }
     const toolId = item.id ?? `codex-command-${Date.now()}`
     const result = recordField(item.result)
     const exitCode = typeof result?.exitCode === 'number'
