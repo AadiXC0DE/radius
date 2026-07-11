@@ -41,7 +41,7 @@ test('interleaved groups with no title and no details render nothing (no bare ic
   const source = await readFile(join(chatUiRoot, 'agent-items/SharedInterleavedExploreView.tsx'), 'utf8')
   assert.match(
     source,
-    /if \(hasTools && !titlePrefix\.trim\(\) && !hasDetailRows\) return null/,
-    'empty unclassified groups must not render a bare activity icon',
+    /if \(hasTools && !titlePrefix\.trim\(\) && !hasDetailRows\) \{\n\s*return isActive && hasNonEmptyThinking \? thinkingShimmer : null\n\s*\}/,
+    'empty unclassified groups render the Thinking shimmer while reasoning is live, otherwise nothing — never a bare activity icon',
   )
 })
