@@ -18,6 +18,8 @@ runtime:
   rawAdapter: cursor
   label: Cursor Agent Harness
   harness: Cursor Agent SDK
+  transcript:
+    interleavedTools: explore-and-edits
 capabilities:
   - chat.turn.start
   - chat.turn.steer

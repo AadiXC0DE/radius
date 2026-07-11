@@ -68,6 +68,24 @@ export interface AgentHarnessPackageVerification {
   sha256?: Record<string, string>
 }
 
+/**
+ * How the transcript groups this harness's tool rows into interleaved
+ * "Exploring …"/"Ran …" batches.
+ *
+ * - `all`: every non-plan/non-standalone tool joins the batch (codex,
+ *   claude-code style)
+ * - `explore-and-edits`: only explore-like and edit tools join; other tools
+ *   render as their own rows (cursor style)
+ *
+ * Omitted → no interleaved grouping. Declared here (not via `capabilities`)
+ * because it is a presentation mode, not a host-API grant. chat-turn-service
+ * stamps it onto `turn.started` payloads so journals replay with the mode
+ * the turn ran under.
+ */
+export interface AgentHarnessTranscriptCapabilities {
+  interleavedTools?: 'all' | 'explore-and-edits'
+}
+
 export interface AgentHarnessManifest {
   schemaVersion: 1
   id: RuntimeManagedAgentExtensionId
@@ -80,6 +98,7 @@ export interface AgentHarnessManifest {
     rawAdapter: RuntimeManagedAgentRawAdapter
     label?: string
     harness?: string
+    transcript?: AgentHarnessTranscriptCapabilities
   }
   capabilities?: readonly AgentHarnessCapability[]
   binaries?: readonly AgentHarnessBinaryReference[]

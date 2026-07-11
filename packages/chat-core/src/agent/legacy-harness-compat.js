@@ -78,6 +78,14 @@ export function upgradeLegacyToolMetadata(toolName, metadata, source, args) {
     return { ...base, kind: legacyKind, ...(provider !== undefined ? { provider } : {}) };
 }
 /**
+ * Adapter ids that used interleaved batching before harnesses declared
+ * `runtime.transcript.interleavedTools` on their manifests.
+ *
+ * @deprecated for new code — the mode rides `turn.started` payloads; this
+ * list backs `legacyInterleavedModeForSource` for journaled turns only.
+ */
+export const INTERLEAVED_ADAPTER_IDS = ['codex', 'codex-bridge', 'claude-code', 'cursor', 'opencode', 'pi'];
+/**
  * Interleaved-batching mode implied by a canonical event source / adapter id,
  * for turns journaled before harnesses declared
  * `runtime.transcript.interleavedTools`.

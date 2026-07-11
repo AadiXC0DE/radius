@@ -11,6 +11,7 @@
  */
 
 import type { ToolKind, ToolMetadata, ToolProtocol, AgentToolCallEvent } from './types'
+import { INTERLEAVED_ADAPTER_IDS, type InterleavedAdapterId } from './legacy-harness-compat'
 
 // ============================================================================
 // Tool Type Patterns
@@ -50,13 +51,16 @@ export const BASH_EXPLORE_PATTERNS = [
 // ============================================================================
 
 /**
- * Adapter IDs that use interleaved batch handling for explore tools
+ * @deprecated relocated to `legacy-harness-compat` — harnesses now declare
+ * their interleaved mode on the manifest (`runtime.transcript`), stamped
+ * onto `turn.started`; the id list serves journaled turns only. Re-exported
+ * here so existing imports keep working.
  */
-export const INTERLEAVED_ADAPTER_IDS = ['codex', 'codex-bridge', 'claude-code', 'cursor', 'opencode', 'pi'] as const
-export type InterleavedAdapterId = typeof INTERLEAVED_ADAPTER_IDS[number]
+export { INTERLEAVED_ADAPTER_IDS, type InterleavedAdapterId }
 
+/** @deprecated prefer the turn-declared interleaved mode; see INTERLEAVED_ADAPTER_IDS. */
 export function isInterleavedAdapter(adapterId?: string): adapterId is InterleavedAdapterId {
-  return INTERLEAVED_ADAPTER_IDS.includes(adapterId as InterleavedAdapterId)
+  return (INTERLEAVED_ADAPTER_IDS as readonly string[]).includes(adapterId ?? '')
 }
 
 // ============================================================================

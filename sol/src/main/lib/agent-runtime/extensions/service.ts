@@ -25,6 +25,7 @@ import {
 import { RuntimeManagedAgentExtensionRegistry } from './registry.ts'
 import type {
   AgentHarnessExtensionDescriptor,
+  AgentHarnessTranscriptCapabilities,
   BundledAgentHarnessExtensionDefinition,
   InstalledAgentHarnessStatus,
 } from './plugin-types.ts'
@@ -250,6 +251,18 @@ export class AgentHarnessRegistryService extends EventEmitter<AgentHarnessRegist
     return this.registry.getByProvider(provider)
   }
 
+  /**
+   * Manifest-declared transcript presentation capabilities for a provider
+   * (interleaved tool grouping mode). chat-turn-service stamps this onto
+   * `turn.started` payloads; unknown providers get undefined and the
+   * transcript falls back to the legacy source map.
+   */
+  getTranscriptCapabilitiesForProvider(
+    provider: BrowserShellRuntimeProvider,
+  ): AgentHarnessTranscriptCapabilities | undefined {
+    return this.recordsByProvider.get(provider)?.descriptor.manifest.runtime.transcript
+  }
+
   listRuntimeCatalogs(input: AgentHarnessModelCatalogListInput = {}): AgentHarnessRuntimeCatalogsByProvider {
     const catalogs = this.registry.listRuntimeCatalogs(input)
     for (const status of this.statuses) {
@@ -365,6 +378,12 @@ export function getRuntimeManagedAgentExtensionForProvider(
   provider: BrowserShellRuntimeProvider,
 ): RuntimeManagedAgentExtension | null {
   return agentHarnessRegistryService.getByProvider(provider)
+}
+
+export function getAgentHarnessTranscriptCapabilitiesForProvider(
+  provider: BrowserShellRuntimeProvider,
+): AgentHarnessTranscriptCapabilities | undefined {
+  return agentHarnessRegistryService.getTranscriptCapabilitiesForProvider(provider)
 }
 
 export function listRuntimeManagedAgentExtensions(): RuntimeManagedAgentExtension[] {
