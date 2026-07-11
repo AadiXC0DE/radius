@@ -298,7 +298,29 @@ export type AgentEvent =
 // ============================================================================
 
 /**
- * Known tool kinds across all agents
+ * The semantic tool vocabulary — the harness ABI.
+ *
+ * This union (together with `ToolMetadata`) is the contract between agent
+ * harness normalizers and the host chat pipeline. Normalizers classify each
+ * harness-native tool into a kind ONCE at their boundary; the processor and
+ * renderer branch only on kinds and metadata flags, never on harness tool
+ * names. A harness added as an extension gets full transcript behavior by
+ * declaring kinds — no host edits.
+ *
+ * The union is append-only: removing or repurposing a kind breaks journaled
+ * transcripts and external harnesses.
+ *
+ * Work kinds classify what the tool does (grep/read/edit/write/ls/terminal/
+ * browser/search/todos). Row-semantics kinds select dedicated transcript
+ * behavior:
+ * - `subagent`: one-line brand row; standalone (never absorbed into "Ran …"
+ *   batches); anchors in creation order when `background` is set.
+ * - `compaction`: context-compaction status row / divider.
+ * - `skill`: skill-load row; explore-like.
+ * - `plan`: plan lifecycle or plan-document row (enter/exit plan mode,
+ *   authored plan documents); standalone.
+ * - `question`: a question the agent asked the user; renders like a subagent
+ *   row with the harness mark.
  */
 export type ToolKind =
   | 'grep'
@@ -310,6 +332,11 @@ export type ToolKind =
   | 'browser'
   | 'search'
   | 'todos'
+  | 'subagent'
+  | 'compaction'
+  | 'skill'
+  | 'plan'
+  | 'question'
   | 'unknown'
 
 /**
@@ -382,6 +409,14 @@ export interface ToolMetadata {
    * short-lived in-progress spinner.
    */
   background?: boolean
+  /**
+   * Provenance: the harness provider id that emitted this tool (e.g.
+   * 'claude-code', 'cursor'). Per-item because a conversation can switch
+   * harnesses mid-chat. Backfilled from the canonical event `source` at the
+   * hydration chokepoint, so normalizers emitting canonical events get it
+   * for free; adapters outside that path must stamp it explicitly.
+   */
+  provider?: string
 }
 
 /**
@@ -397,6 +432,11 @@ export const DEFAULT_TOOL_LABELS: Record<ToolKind, string> = {
   browser: 'Browsing',
   search: 'Searching',
   todos: 'Planning',
+  subagent: 'Running subagent',
+  compaction: 'Compacting context',
+  skill: 'Loading skill',
+  plan: 'Planning',
+  question: 'Asking a question',
   unknown: 'Running tool',
 }
 
