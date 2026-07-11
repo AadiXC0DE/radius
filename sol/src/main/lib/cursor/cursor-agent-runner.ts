@@ -21,6 +21,7 @@ import type {
   BrowserShellChatEndPayload,
   BrowserShellChatMode,
   BrowserShellChatStartRequest,
+  BrowserShellPermissionMode,
 } from '@shared/chat/contracts'
 import type {
   SolAgentHostBrowserHarnessControlLease,
@@ -245,6 +246,17 @@ function cursorMode(chatMode: BrowserShellChatMode | undefined): 'agent' | 'plan
   return chatMode === 'plan' ? 'plan' : 'agent'
 }
 
+/**
+ * `autoReview: true` flips the SDK's local approval mode to the
+ * classifier-backed allowlist, which rejects unclassified shell commands —
+ * the only tool-gating mechanism the headless SDK exposes. Sol's
+ * auto-approve/bypass modes promise unattended execution, so they must run
+ * unrestricted (same mapping codex uses for its `never` approval policy).
+ */
+export function cursorAutoReview(mode: BrowserShellPermissionMode | undefined): boolean {
+  return mode !== 'auto-approve' && mode !== 'bypass'
+}
+
 function cursorAgentStorePath(): string {
   const userDataPath = process.env.SOL_USER_DATA_PATH?.trim()
   return join(userDataPath || join(homedir(), '.sol'), 'cursor-agent-store')
@@ -282,7 +294,7 @@ async function createOrResumeCursorAgent(args: {
     mode: args.mode,
     local: {
       cwd: args.cwd,
-      autoReview: true,
+      autoReview: cursorAutoReview(args.request.context.runtime.permissionMode),
       store: args.store,
       customTools: args.customTools,
       enableAgentRetries: true,
