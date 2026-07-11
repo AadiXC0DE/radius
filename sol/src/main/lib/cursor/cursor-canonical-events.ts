@@ -632,8 +632,11 @@ export class CursorCanonicalEventNormalizer {
    * Synthetic completions for tools the SDK never closed: emitted at
    * turn-ended so rows settle (past-tense label, declared kind/command
    * preserved) instead of shimmering as `started` after the turn is over.
-   * No result payload is fabricated — the row completes with whatever
-   * streamed.
+   * No result payload is fabricated — the SDK gave no outcome signal, so
+   * the journal records none and the row completes with whatever streamed.
+   * File tools still funnel through filePatchEventsForTool (path and, for
+   * writes, full content live in the args) so Last-turn diffs don't drop
+   * an edit whose completion frame never arrived.
    */
   private settleOpenTools(raw: unknown): RuntimeAgentCanonicalEventInput[] {
     if (this.openToolsById.size === 0) return []
@@ -642,17 +645,19 @@ export class CursorCanonicalEventNormalizer {
       if (this.completedToolIds.has(toolId)) continue
       this.completedToolIds.add(toolId)
       const pseudoCall: CursorToolCall = { type: open.type, args: open.args }
-      events.push(toolEvent({
-        kind: 'tool.completed',
-        status: 'completed',
-        toolId,
-        toolName: canonicalToolName(open.type),
-        label: toolLabel(pseudoCall, true, open.type),
-        args: open.args,
-        result: { success: {} },
-        tool: toolMetadata(pseudoCall, open.type),
-        raw,
-      }))
+      events.push(
+        toolEvent({
+          kind: 'tool.completed',
+          status: 'completed',
+          toolId,
+          toolName: canonicalToolName(open.type),
+          label: toolLabel(pseudoCall, true, open.type),
+          args: open.args,
+          tool: toolMetadata(pseudoCall, open.type),
+          raw,
+        }),
+        ...filePatchEventsForTool({ toolId, toolName: open.type, toolCall: pseudoCall, raw }),
+      )
     }
     this.openToolsById.clear()
     this.lastRunningToolId = null

@@ -765,8 +765,33 @@ test('cursor normalizer settles never-completed tools at turn end', () => {
   assert.equal(payload.toolName, 'glob')
   assert.equal(String(payload.label), 'Searched files')
   assert.equal(asRecord(payload.tool).kind, 'search')
+  // The SDK gave no outcome signal, so the journal must not fabricate one.
+  assert.equal('result' in payload, false, 'settlement fabricates no result payload')
 
   // Settlement is idempotent: a second turn-ended settles nothing.
   const again = normalizer.normalizeInteractionUpdate(asInteractionUpdate({ type: 'turn-ended' }))
   assert.equal(again.filter((event) => event.kind === 'tool.completed').length, 0)
+})
+
+test('settled file tools still emit file.patch.updated for turn diffs', () => {
+  // A write whose completion frame never arrives must not vanish from
+  // Last-turn diffs — the args carry the path and full content.
+  const normalizer = new CursorCanonicalEventNormalizer('cursor-run-settle-write')
+  normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-started',
+    callId: 'call-write',
+    toolCall: { type: 'write', args: { path: '/tmp/motto.html', fileText: '<html>\n</html>' } },
+  }))
+
+  const endEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({ type: 'turn-ended' }))
+  const completed = endEvents.filter((event) => event.kind === 'tool.completed')
+  assert.equal(completed.length, 1)
+  const patches = endEvents.filter((event) => event.kind === 'file.patch.updated')
+  assert.equal(patches.length, 1, 'settled write emits a patch event')
+  const patchPayload = eventPayload(patches)
+  assert.equal(patchPayload.toolId, 'call-write')
+  const file = asRecord(patchPayload.file)
+  assert.equal(file.path, '/tmp/motto.html')
+  assert.equal(file.afterFullFileContent, '<html>\n</html>')
+  assert.equal(file.linesAdded, 2)
 })
