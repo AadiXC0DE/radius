@@ -597,12 +597,16 @@ test('cursor canonical normalizer maps assistant, thinking, shell, edit, request
     },
   }))
   assert.deepEqual(endedEvents.map((event) => event.kind), [
+    // `call-shell` started earlier and never completed — turn-ended settles
+    // it synthetically before the flushes.
+    'tool.completed',
     'message.completed',
     'reasoning.completed',
     'context.updated',
   ])
-  assert.equal(eventPayload(endedEvents).text, 'Done')
-  assert.equal(eventPayload(endedEvents).itemId, 'cursor-run-test:assistant-message-2')
+  assert.equal(eventPayload(endedEvents).toolId, 'call-shell')
+  assert.equal(eventPayload(endedEvents, 1).text, 'Done')
+  assert.equal(eventPayload(endedEvents, 1).itemId, 'cursor-run-test:assistant-message-2')
 
   const lateAssistantEvents = normalizer.normalizeStreamMessage({
     type: 'assistant',
@@ -726,4 +730,43 @@ test('cursor steer throws instead of dropping the message', async () => {
     () => steerCursorAgentRun('cursor-steer-request-without-active-run'),
     /does not support steering/,
   )
+})
+
+test('cursor normalizer settles never-completed tools at turn end', () => {
+  // @cursor/sdk 1.0.22 omits completion frames for the parent agent's plain
+  // tools when a turn also runs subagents — without settlement those rows
+  // shimmer as `started` forever (bare group headers, stuck lines).
+  const normalizer = new CursorCanonicalEventNormalizer('cursor-run-settle')
+
+  // Two tools start (update path + stream path); only one completes.
+  normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-started',
+    callId: 'call-read',
+    toolCall: { type: 'read', args: { path: '/tmp/README.md' } },
+  }))
+  normalizer.normalizeStreamMessage({
+    type: 'tool_call',
+    call_id: 'call-glob',
+    name: 'glob',
+    status: 'running',
+    args: { pattern: '**/*.ts' },
+  } as unknown as SDKMessage)
+  normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-completed',
+    callId: 'call-read',
+    toolCall: { type: 'read', args: { path: '/tmp/README.md' }, result: { status: 'success', value: {} } },
+  }))
+
+  const endEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({ type: 'turn-ended' }))
+  const settled = endEvents.filter((event) => event.kind === 'tool.completed')
+  assert.equal(settled.length, 1, 'only the never-completed tool settles')
+  const payload = eventPayload(settled)
+  assert.equal(payload.toolId, 'call-glob')
+  assert.equal(payload.toolName, 'glob')
+  assert.equal(String(payload.label), 'Searched files')
+  assert.equal(asRecord(payload.tool).kind, 'search')
+
+  // Settlement is idempotent: a second turn-ended settles nothing.
+  const again = normalizer.normalizeInteractionUpdate(asInteractionUpdate({ type: 'turn-ended' }))
+  assert.equal(again.filter((event) => event.kind === 'tool.completed').length, 0)
 })
