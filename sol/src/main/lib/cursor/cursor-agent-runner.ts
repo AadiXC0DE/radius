@@ -309,6 +309,7 @@ async function createOrResumeCursorAgent(args: {
         cwd: args.cwd,
         model: args.model.id,
         mode: args.mode,
+        autoReview: commonOptions.local.autoReview,
         toolCount: Object.keys(args.customTools).length,
       })
       const agent = await Agent.resume(existingAgentId, commonOptions)
@@ -331,6 +332,7 @@ async function createOrResumeCursorAgent(args: {
     cwd: args.cwd,
     model: args.model.id,
     mode: args.mode,
+    autoReview: commonOptions.local.autoReview,
     toolCount: Object.keys(args.customTools).length,
   })
   const agent = await Agent.create({
