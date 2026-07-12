@@ -15,6 +15,7 @@ import { PI_DEFAULT_INFERENCE_PROVIDER_ID } from '@shared/pi/inference-providers
 import {
   DEFAULT_AGENT_RUNTIME_PROVIDER,
   clampRuntimeIntelligenceLevelForRuntimeModel,
+  clampPermissionModeForRuntimeProvider,
   clampRuntimeSpeedForRuntimeModel,
   credentialSourceForRuntimeModel,
   defaultModelForProvider,
@@ -92,8 +93,11 @@ export function resolveInitialRuntimeSelection(
     speed: clampRuntimeSpeedForRuntimeModel(model, declared?.speed),
     agentExecutionMode: options?.agentExecutionMode
       ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.agentExecutionMode,
-    permissionMode: permissionModeFromAgentPermissionSetting(declared?.agentPermissions?.[provider])
-      ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
+    permissionMode: clampPermissionModeForRuntimeProvider(
+      provider,
+      permissionModeFromAgentPermissionSetting(declared?.agentPermissions?.[provider])
+        ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
+    ),
     chatMode: DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.chatMode,
   }
 }
@@ -140,8 +144,10 @@ export function resolveBrowserShellRuntimeSelection({
     speed: clampRuntimeSpeedForRuntimeModel(model, runtimePatch.speed),
     agentExecutionMode: runtimePatch.agentExecutionMode
       ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.agentExecutionMode,
-    permissionMode: runtimePatch.permissionMode
-      ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
+    permissionMode: clampPermissionModeForRuntimeProvider(
+      provider,
+      runtimePatch.permissionMode ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode,
+    ),
     chatMode: normalizeBrowserShellChatMode(
       runtimePatch.chatMode ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.chatMode,
       provider,
@@ -167,11 +173,17 @@ export function permissionModeForProviderSwitch(
   declaredAgentPermissions?: Record<string, string>,
 ): BrowserShellPermissionMode {
   if (nextProvider === runtime.provider) {
-    return runtime.permissionMode ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode ?? 'default'
+    return clampPermissionModeForRuntimeProvider(
+      nextProvider,
+      runtime.permissionMode ?? DEFAULT_BROWSER_SHELL_RUNTIME_SELECTION.permissionMode ?? 'default',
+    )
   }
-  return runtime.permissionModeByProvider?.[nextProvider]
-    ?? permissionModeFromAgentPermissionSetting(declaredAgentPermissions?.[nextProvider])
-    ?? 'default'
+  return clampPermissionModeForRuntimeProvider(
+    nextProvider,
+    runtime.permissionModeByProvider?.[nextProvider]
+      ?? permissionModeFromAgentPermissionSetting(declaredAgentPermissions?.[nextProvider])
+      ?? 'default',
+  )
 }
 
 export function resolveBrowserShellRuntimeSelectionForModelSelection({

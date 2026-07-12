@@ -28,6 +28,7 @@ import type {
 } from '@shared/chat/capabilities'
 import {
   PI_RUNTIME_PROVIDER_ID,
+  type BrowserShellPermissionMode,
   type BrowserShellRuntimeProvider,
 } from '@shared/chat/contracts'
 import {
@@ -462,6 +463,21 @@ export function clampRuntimeIntelligenceLevelForRuntimeModel(
   }
   if (unavailableHarnessRuntimeModel(model)) return PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL
   return clampPiCodexIntelligenceLevelForRuntimeModel(model, level)
+}
+
+/**
+ * Clamp a permission mode to what the provider's catalog can honor: modes the
+ * harness declares in `permissions.unsupportedModes` fall back to 'default'
+ * (e.g. cursor's 'ask' — no interactive approval round-trip). Mirrors the
+ * intelligence/speed clamps above so persisted or inherited selections never
+ * send a harness a mode it declared it cannot keep.
+ */
+export function clampPermissionModeForRuntimeProvider(
+  provider: BrowserShellRuntimeProvider | undefined,
+  mode: BrowserShellPermissionMode,
+): BrowserShellPermissionMode {
+  const unsupported = runtimeCatalogForProvider(provider)?.permissions?.unsupportedModes
+  return unsupported?.includes(mode) ? 'default' : mode
 }
 
 export function clampRuntimeSpeedForRuntimeModel(

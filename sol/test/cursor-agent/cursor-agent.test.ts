@@ -723,6 +723,36 @@ test('cursor catalog declares ask mode unsupported; selector options grey it wit
   assert.ok(claudeOptions.every((option) => !option.disabled))
 })
 
+test('runtime selection clamps declared-unsupported permission modes to default', async () => {
+  // Greying the selector row is not enough: persisted patches, provider
+  // switches, and settings.toml defaults can all still say 'ask' — the
+  // resolver chokepoint must clamp so the harness never receives a mode it
+  // declared it cannot honor.
+  const { resolveBrowserShellRuntimeSelection, permissionModeForProviderSwitch } = await import(
+    '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
+  )
+  const cursorSelection = resolveBrowserShellRuntimeSelection({
+    patch: {
+      provider: CURSOR_AGENT_PROVIDER_ID,
+      model: CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID,
+      permissionMode: 'ask',
+    },
+  })
+  assert.equal(cursorSelection.permissionMode, 'default', 'persisted ask clamps to default for cursor')
+
+  const claudeSelection = resolveBrowserShellRuntimeSelection({
+    patch: { provider: 'claude-code', model: 'claude-code/claude-fable-5', permissionMode: 'ask' },
+  })
+  assert.equal(claudeSelection.permissionMode, 'ask', 'claude keeps ask — no declaration')
+
+  const switched = permissionModeForProviderSwitch(CURSOR_AGENT_PROVIDER_ID, {
+    provider: 'claude-code',
+    permissionMode: 'ask',
+    permissionModeByProvider: { [CURSOR_AGENT_PROVIDER_ID]: 'ask' },
+  })
+  assert.equal(switched, 'default', 'remembered cursor ask clamps on provider switch')
+})
+
 test('cursor chat surfaces consume catalog-owned composer controls', async () => {
   const [surfaceSource, internalPageSource] = await Promise.all([
     readFile(CHAT_SURFACE_PATH, 'utf8'),
