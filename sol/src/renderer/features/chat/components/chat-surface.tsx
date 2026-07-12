@@ -606,6 +606,17 @@ function ShellChatSurfaceControllerHost({
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
   const activeConversationId = activeConversation.conversation.id
+  const handleStopBackgroundTask = React.useCallback(async (task: { taskId: string }) => {
+    try {
+      const response = await window.browserShell.chatBackgroundTaskStop({
+        conversationId: activeConversationId,
+        taskId: task.taskId,
+      })
+      return response?.status ?? ('unreachable' as const)
+    } catch {
+      return 'unreachable' as const
+    }
+  }, [activeConversationId])
   // How many extra earlier turns the user has chosen to reveal beyond the
   // foreground render window. Reset whenever the active conversation changes.
   const [revealedEarlierTurnsState, setRevealedEarlierTurnsState] = React.useState(() => ({
@@ -1164,6 +1175,7 @@ function ShellChatSurfaceControllerHost({
         visualStyle={visualStyle}
         stickyUserMessage={false}
         onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
+        onStopBackgroundTask={handleStopBackgroundTask}
         suppressAgentRunCopyButton={Boolean(activePlanReply) || fadeOutContent}
         suppressEmptyState
         scrollToBottomOnMount={isDocumentVisible && scrollToBottomOnMount}

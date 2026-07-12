@@ -674,6 +674,56 @@ test('a background command never holds the turn: the result ends it and the comp
   await manager.closeAll()
 })
 
+test('strip stop: stopTask settles via the SDK notification and reports the terminal status', async () => {
+  const { manager, clients } = managerWithFakes({ stopSettleTimeoutMs: 2_000 })
+
+  const human = recordingSink()
+  const turn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-stop' }), human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  pushBackgroundLaunch(clients[0], 'convstop')
+  await waitUntil(() => human.events.some((event) =>
+    event.kind === 'tool.started' && String(event.payload?.label).includes('Running in background')))
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await turn
+
+  const stopPromise = manager.stopBackgroundTask('conv-stop', 'task-convstop')
+  await waitUntil(() => clients[0].stoppedTasks.includes('task-convstop'))
+  clients[0].push({ type: 'system', subtype: 'task_notification', task_id: 'task-convstop', tool_use_id: 'bash-convstop', status: 'stopped' })
+  assert.equal(await stopPromise, 'stopped')
+  await manager.closeAll()
+})
+
+test('strip stop edge cases: unreachable session/task, already-terminal race, unconfirmed timeout', async () => {
+  const { manager, clients } = managerWithFakes({ stopSettleTimeoutMs: 120 })
+
+  assert.equal(await manager.stopBackgroundTask('conv-nowhere', 'task-x'), 'unreachable', 'no session for the conversation')
+
+  const human = recordingSink()
+  const turn = manager.startTurn(turnOpts(startRequest({ conversationId: 'conv-stop2' }), human.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  pushBackgroundLaunch(clients[0], 'convstop2')
+  pushBackgroundLaunch(clients[0], 'convstop2b')
+  await waitUntil(() => human.events.filter((event) =>
+    event.kind === 'tool.started' && String(event.payload?.label).includes('Running in background')).length >= 2)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await turn
+
+  assert.equal(await manager.stopBackgroundTask('conv-stop2', 'task-untracked'), 'unreachable', 'session does not track the task')
+
+  // Race: the task finishes on its own before the user's stop lands — the
+  // write-once registry reports what actually happened, never 'stopped'.
+  // (skip_transcript keeps the sessionless notification from minting a turn.)
+  clients[0].push({ type: 'system', subtype: 'task_notification', task_id: 'task-convstop2', tool_use_id: 'bash-convstop2', status: 'completed', summary: 'done', skip_transcript: true })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+  assert.equal(await manager.stopBackgroundTask('conv-stop2', 'task-convstop2'), 'completed')
+
+  // Unconfirmed: a task whose stop never produces a terminal notification
+  // must settle as timeout, not pretend the task died.
+  assert.equal(await manager.stopBackgroundTask('conv-stop2', 'task-convstop2b'), 'timeout')
+  assert.ok(clients[0].stoppedTasks.includes('task-convstop2b'), 'the stop was still sent to the SDK')
+  await manager.closeAll()
+})
+
 test('a stray system frame between the notification and a missing follow-up does not defuse the grace backstop', async () => {
   const agentTurns: SinkRecorder[] = []
   const { manager, clients } = managerWithFakes({

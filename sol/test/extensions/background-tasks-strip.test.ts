@@ -57,7 +57,7 @@ function backgroundToolPayload(overrides: Record<string, unknown> = {}): Record<
     toolName: 'Bash',
     label: 'Running in background: pnpm dev',
     labelAuthoritative: true,
-    args: { command: 'pnpm dev', run_in_background: true },
+    args: { command: 'pnpm dev', run_in_background: true, backgroundTaskId: 'task-strip-1' },
     tool: { kind: 'command', background: true },
     kind: 'command',
     ...overrides,
@@ -77,6 +77,8 @@ test('a running background command survives the pipeline into the strip collecto
   assert.equal(tasks.length, 1, 'the running background command is collected')
   assert.equal(tasks[0].label, 'Running in background: pnpm dev')
   assert.equal(tasks[0].isSubagent, false)
+  assert.equal(tasks[0].taskId, 'task-strip-1', 'the stamped SDK task id rides through for the stop affordance')
+  assert.equal(tasks[0].detail, 'pnpm dev')
 })
 
 test('a later turn completing the row clears it; the wait row never counts', () => {

@@ -44,6 +44,8 @@ import type {
   BrowserShellChatResumeAdviceRequest,
   BrowserShellChatResumeAdviceResponse,
   BrowserShellChatResumeWarningDismissRequest,
+  BrowserShellChatBackgroundTaskStopRequest,
+  BrowserShellChatBackgroundTaskStopResponse,
   BrowserShellChatResumeWarningDismissResponse,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
@@ -413,6 +415,9 @@ type SolCoreChatApi = {
   dismissResumeWarning?(
     request: BrowserShellChatResumeWarningDismissRequest,
   ): Promise<BrowserShellChatResumeWarningDismissResponse>
+  stopBackgroundTask?(
+    request: BrowserShellChatBackgroundTaskStopRequest,
+  ): Promise<BrowserShellChatBackgroundTaskStopResponse>
 }
 
 type BrowserShellTabMentionEditorHandle = BrowserShellChatEditorHandle & {
@@ -1425,6 +1430,17 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     projectLabel,
     projectPath,
   ])
+
+  const handleStopBackgroundTask = React.useCallback(async (task: { taskId: string }): Promise<BrowserShellChatBackgroundTaskStopResponse['status']> => {
+    const chatApi = getSolCoreChatApi()
+    if (!conversationId || !chatApi?.stopBackgroundTask) return 'unreachable'
+    try {
+      const response = await chatApi.stopBackgroundTask({ conversationId, taskId: task.taskId })
+      return response?.status ?? 'unreachable'
+    } catch {
+      return 'unreachable'
+    }
+  }, [conversationId])
 
   const handleAttachProject = React.useCallback(() => {
     sendChatSurfaceAttachProject(post)
@@ -2962,6 +2978,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         visualStyle="inline-start"
         stickyUserMessage={false}
         onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
+        onStopBackgroundTask={handleStopBackgroundTask}
         suppressAgentRunCopyButton={Boolean(activePlanReply)}
         suppressEmptyState
         scrollToBottomOnMount={isInternalChatPageVisible}

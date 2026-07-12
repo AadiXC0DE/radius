@@ -35,6 +35,7 @@ export const CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL = 'browser-shell:chat.tur
 export const CHAT_TURN_RESUME_ADVICE_CHANNEL = 'browser-shell:chat.turn.resume-advice'
 export const CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL = 'browser-shell:chat.turn.resume-warning-dismiss'
 export const CHAT_CONVERSATION_TITLE_UPDATED_EVENT = 'browser-shell:chat.conversation.title-updated'
+export const CHAT_BACKGROUND_TASK_STOP_CHANNEL = 'browser-shell:chat.background-task.stop'
 
 export const chatTurnEventsChannel = (turnId: string): string =>
   `browser-shell:chat.turn.events:${turnId}`
@@ -336,6 +337,24 @@ export interface BrowserShellChatResumeAdviceRequest {
   conversationId: string
   /** Runtime provider the send would use (e.g. 'claude-code'). */
   provider: BrowserShellRuntimeProvider
+}
+
+export interface BrowserShellChatBackgroundTaskStopRequest {
+  conversationId: string
+  /** SDK task id (the row's `backgroundTaskId` arg), not the tool_use id. */
+  taskId: string
+}
+
+/**
+ * Outcome of a per-task stop from the transcript's background-tasks strip.
+ * 'stopped'/'completed'/'failed' are the registry's terminal truth (a task
+ * finishing on its own while the stop was in flight reports what actually
+ * happened); 'unreachable' means no live session tracks the task (restarted
+ * since launch); 'timeout' means the stop was sent but never confirmed.
+ */
+export interface BrowserShellChatBackgroundTaskStopResponse {
+  status: 'stopped' | 'completed' | 'failed' | 'unreachable' | 'timeout'
+  error?: string
 }
 
 /**

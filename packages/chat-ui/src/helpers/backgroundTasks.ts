@@ -5,11 +5,15 @@ import type { AgentEventItem, AgentRunEntry, ToolItem } from '@inspector/chat-co
  * integration test under sol/test can import it via tsx --test).
  */
 
+export type BackgroundTaskStopStatus = 'stopped' | 'completed' | 'failed' | 'unreachable' | 'timeout'
+
 export interface BackgroundTaskStripEntry {
   key: string
   label: string
   /** Subheading: the command line (Bash) or prompt (subagent) behind the description. */
   detail?: string
+  /** SDK task id (stamped into row args by the normalizer); enables per-row stop. */
+  taskId?: string
   /** Subagent tasks pluralize the summary as "tasks" instead of "commands". */
   isSubagent: boolean
 }
@@ -63,10 +67,14 @@ export function collectRunningBackgroundTasks(runs: readonly AgentRunEntry[]): B
         const detail = typeof args?.command === 'string' && args.command.trim()
           ? args.command.trim()
           : typeof args?.prompt === 'string' && args.prompt.trim() ? args.prompt.trim() : undefined
+        const taskId = typeof args?.backgroundTaskId === 'string' && args.backgroundTaskId
+          ? args.backgroundTaskId
+          : undefined
         entries.push({
           key: tool.key,
           label: tool.label,
           ...(detail ? { detail } : {}),
+          ...(taskId ? { taskId } : {}),
           isSubagent: tool.toolName === 'Agent' || tool.toolName === 'Task',
         })
       })

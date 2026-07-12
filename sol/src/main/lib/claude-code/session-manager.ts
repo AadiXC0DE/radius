@@ -164,12 +164,15 @@ export interface ClaudeCodeSessionManagerHooks {
   idleReapMs?: number
   abortWatchdogMs?: number
   holdReleaseGraceMs?: number
+  stopSettleTimeoutMs?: number
   subagentPermissionTimeoutMs?: number
 }
 
 const IDLE_SESSION_REAP_MS = 10 * 60 * 1000
 const ABORT_WATCHDOG_MS = 10 * 1000
 const HOLD_RELEASE_GRACE_MS = 30 * 1000
+const STOP_SETTLE_TIMEOUT_MS = 10 * 1000
+const STOP_SETTLE_POLL_MS = 150
 
 /**
  * Free-text frame fields that can carry command output or session content
@@ -644,6 +647,44 @@ export class ClaudeCodeSessionManager {
     const events = session.normalizer.cancelRunningBackgroundTasks()
     if (events.length > 0) emitCanonicalEvents(turn.sink, events, turn.modelId)
     for (const taskId of running) void session.client.stopTask(taskId)
+  }
+
+  /**
+   * Stop ONE background task on user request (the transcript strip's per-row
+   * stop). Unlike the total user stop above, the registry is NOT pre-marked:
+   * the SDK's own 'stopped' task_notification settles it through the normal
+   * sessionless path, and the result reports the truth the registry reached.
+   *
+   * Edge cases by return value:
+   * - 'unreachable': no live session, or the session no longer tracks the
+   *   task (app/session restarted since launch — the CLI's resume sweep owns
+   *   those). The caller shows "couldn't stop".
+   * - 'completed' | 'failed' | 'stopped': terminal state, including the race
+   *   where the task finished on its own while the stop was in flight —
+   *   statuses are write-once, so whichever landed first wins honestly.
+   * - 'timeout': stopTask was sent but no terminal notification arrived in
+   *   the settle window; the task may still die late.
+   */
+  async stopBackgroundTask(
+    conversationId: string,
+    taskId: string,
+  ): Promise<'stopped' | 'completed' | 'failed' | 'unreachable' | 'timeout'> {
+    const session = this.sessions.get(conversationId)
+    if (!session || session.closed) return 'unreachable'
+    const entry = session.backgroundTasks.get(taskId)
+    if (!entry) return 'unreachable'
+    if (entry.status !== 'running') return entry.status
+    void session.client.stopTask(taskId).catch((error) => {
+      console.warn(`[claude-code] stopTask(${taskId}) failed:`, error)
+    })
+    const settleMs = this.hooks.stopSettleTimeoutMs ?? STOP_SETTLE_TIMEOUT_MS
+    const deadline = Date.now() + settleMs
+    while (Date.now() < deadline) {
+      if (session.closed) return 'unreachable'
+      if (entry.status !== 'running') return entry.status
+      await new Promise((resolve) => setTimeout(resolve, STOP_SETTLE_POLL_MS))
+    }
+    return entry.status === 'running' ? 'timeout' : entry.status
   }
 
   steerTurn(requestId: string, message: string, images?: SolAgentHostImage[]): void {

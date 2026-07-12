@@ -25,7 +25,7 @@ import type {
 
 import { ContextCompactionDivider } from '../agent-items/ContextCompactionDivider'
 import { AgentEventPayloadWrapper } from '../agent-items/AgentEventPayloadWrapper'
-import { BackgroundTasksStrip, collectRunningBackgroundTasks } from '../agent-items/BackgroundTasksStrip'
+import { BackgroundTasksStrip, collectRunningBackgroundTasks, type BackgroundTaskStopHandler } from '../agent-items/BackgroundTasksStrip'
 import { extractPlanDocumentPayload } from '../tools/PlanDocument/payload'
 import { isCompactionTool } from '../tools/helpers'
 import { ChatEmptyState } from './ChatEmptyState'
@@ -170,6 +170,7 @@ export interface ChatScrollableTranscriptProps<TUser extends ChatTranscriptUserE
   onEditingStateChange?: (isEditing: boolean) => void
   onUndoFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
   onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
+  onStopBackgroundTask?: BackgroundTaskStopHandler
   fileChangeSummaryActionsDisabled?: boolean
   suppressAgentRunCopyButton?: boolean
   /**
@@ -1660,6 +1661,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   visualStyle,
   onUndoFileChanges,
   onReviewFileChanges,
+  onStopBackgroundTask,
   fileChangeSummaryActionsDisabled,
   scrollContainerRef,
   stickyMask,
@@ -1678,6 +1680,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
   visualStyle: 'default' | 'inline-start'
   onUndoFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
   onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
+  onStopBackgroundTask?: BackgroundTaskStopHandler
   fileChangeSummaryActionsDisabled?: boolean
   scrollContainerRef: React.RefObject<HTMLDivElement | null>
   stickyMask: StickyTranscriptMask | null
@@ -1868,7 +1871,7 @@ function AgentMessageContent<TUser extends ChatTranscriptUserEntry>({
           )}
           style={dimmedStyle}
         >
-          <BackgroundTasksStrip tasks={runningBackgroundTasks} />
+          <BackgroundTasksStrip tasks={runningBackgroundTasks} onStopTask={onStopBackgroundTask} />
         </div>
       )
     : null
@@ -2114,6 +2117,7 @@ interface TurnGroupContentProps<TUser extends ChatTranscriptUserEntry> {
   animateUserMessageEntrance: boolean
   onUndoFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
   onReviewFileChanges?: (context: ChatFileChangeSummaryActionContext) => void | Promise<void>
+  onStopBackgroundTask?: BackgroundTaskStopHandler
   fileChangeSummaryActionsDisabled?: boolean
   suppressAgentRunCopyButton: boolean
   onTurnGroupMeasuredHeightChange: (key: string, height: number) => void
@@ -2213,6 +2217,7 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
   animateUserMessageEntrance,
   onUndoFileChanges,
   onReviewFileChanges,
+  onStopBackgroundTask,
   fileChangeSummaryActionsDisabled,
   suppressAgentRunCopyButton,
   onTurnGroupMeasuredHeightChange,
@@ -2409,6 +2414,7 @@ function TurnGroupContent<TUser extends ChatTranscriptUserEntry>({
           stickyMask={stickyMask}
           onUndoFileChanges={onUndoFileChanges}
           onReviewFileChanges={onReviewFileChanges}
+          onStopBackgroundTask={onStopBackgroundTask}
           fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled}
           renderAgentItem={renderAgentItem}
           intraTurnUserEntries={group.intraTurnUserEntries}
@@ -2455,6 +2461,7 @@ function areTurnGroupContentPropsEqual<TUser extends ChatTranscriptUserEntry>(
     prev.animateUserMessageEntrance === next.animateUserMessageEntrance &&
     prev.onUndoFileChanges === next.onUndoFileChanges &&
     prev.onReviewFileChanges === next.onReviewFileChanges &&
+    prev.onStopBackgroundTask === next.onStopBackgroundTask &&
     prev.fileChangeSummaryActionsDisabled === next.fileChangeSummaryActionsDisabled &&
     prev.suppressAgentRunCopyButton === next.suppressAgentRunCopyButton &&
     prev.onTurnGroupMeasuredHeightChange === next.onTurnGroupMeasuredHeightChange &&
@@ -2590,6 +2597,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
   onEditingStateChange,
   onUndoFileChanges,
   onReviewFileChanges,
+  onStopBackgroundTask,
   fileChangeSummaryActionsDisabled = false,
   renderWindow,
   deferHistoricalAgentContent,
@@ -3596,6 +3604,7 @@ export function ChatScrollableTranscript<TUser extends ChatTranscriptUserEntry =
                               animateUserMessageEntrance={group.userEntry.key === firstUserMessageEntranceKey}
                               onUndoFileChanges={onUndoFileChanges}
                               onReviewFileChanges={onReviewFileChanges}
+                              onStopBackgroundTask={onStopBackgroundTask}
                               fileChangeSummaryActionsDisabled={fileChangeSummaryActionsDisabled}
                               suppressAgentRunCopyButton={suppressAgentRunCopyButton}
                               onTurnGroupMeasuredHeightChange={handleTurnGroupMeasuredHeightChange}

@@ -53,10 +53,14 @@ export function collectRunningBackgroundTasks(runs) {
                 const detail = typeof args?.command === 'string' && args.command.trim()
                     ? args.command.trim()
                     : typeof args?.prompt === 'string' && args.prompt.trim() ? args.prompt.trim() : undefined;
+                const taskId = typeof args?.backgroundTaskId === 'string' && args.backgroundTaskId
+                    ? args.backgroundTaskId
+                    : undefined;
                 entries.push({
                     key: tool.key,
                     label: tool.label,
                     ...(detail ? { detail } : {}),
+                    ...(taskId ? { taskId } : {}),
                     isSubagent: tool.toolName === 'Agent' || tool.toolName === 'Task',
                 });
             });

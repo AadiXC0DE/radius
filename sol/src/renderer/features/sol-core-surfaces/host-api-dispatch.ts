@@ -65,10 +65,12 @@ const chatConversationScopedPaths = new Set<string>([
   'chat.activeTurnForConversation',
   'chat.resumeTurn',
   'chat.resumeAdvice',
+  'chat.stopBackgroundTask',
   'agent.hydrateConversation',
   'agent.activeTurnForConversation',
   'agent.resumeTurn',
   'agent.resumeAdvice',
+  'agent.stopBackgroundTask',
 ])
 
 function toRecord(value: unknown): Record<string, unknown> {
@@ -372,6 +374,11 @@ async function invokeAgentPath(path: string, args: unknown[], scope?: SolCoreSur
       scopedArgs[0] as Parameters<typeof browserShell.chatResumeWarningDismiss>[0],
     )
   }
+  if (path === 'agent.stopBackgroundTask') {
+    return await browserShell.chatBackgroundTaskStop(
+      scopedArgs[0] as Parameters<typeof browserShell.chatBackgroundTaskStop>[0],
+    )
+  }
   if (path === 'agent.start') return await browserShell.chatTurnStart(args[0] as never)
   if (path === 'agent.send') return await browserShell.chatTurnContinue(args[0] as never)
   if (path === 'agent.steer') return await browserShell.chatTurnSteer(args[0] as never)
@@ -495,6 +502,11 @@ export async function invokeSolCoreBrowserShellPath(
     if (path === 'chat.dismissResumeWarning') {
       return await browserShell.chatResumeWarningDismiss(
         scopedArgs[0] as Parameters<typeof browserShell.chatResumeWarningDismiss>[0],
+      )
+    }
+    if (path === 'chat.stopBackgroundTask') {
+      return await browserShell.chatBackgroundTaskStop(
+        scopedArgs[0] as Parameters<typeof browserShell.chatBackgroundTaskStop>[0],
       )
     }
   }
