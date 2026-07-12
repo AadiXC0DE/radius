@@ -204,10 +204,15 @@ export function PermissionSelector({
               const isSelected = option.id === selectedOption.id
               const isDisabled = option.disabled
 
+              // A truly `disabled` button swallows every mouse event (Chrome
+              // hit-tests it as inert), so rows that must show a hover reason
+              // stay technically enabled with aria-disabled + a click guard.
+              const showsDisabledReason = Boolean(isDisabled && option.disabledReason)
               const row = (
                 <button
                   type="button"
-                  disabled={isDisabled}
+                  disabled={isDisabled && !showsDisabledReason}
+                  aria-disabled={isDisabled || undefined}
                   onClick={() => {
                     if (isDisabled) return
                     onActivate?.()
@@ -230,12 +235,19 @@ export function PermissionSelector({
                 </button>
               )
 
-              // Disabled buttons swallow hover, so the reason tooltip rides
-              // the Tooltip wrapper div instead of the button itself.
-              return isDisabled && option.disabledReason ? (
-                <Tooltip key={option.id} title={option.disabledReason} placement="top" fullWidth>
+              // CSS-only hover bubble (RuntimeControlTooltip pattern): the
+              // @inspector/ui Tooltip is stubbed to a passthrough div on
+              // internal pages, so it can never render there.
+              return showsDisabledReason ? (
+                <div key={option.id} className="group/permission-disabled relative">
                   {row}
-                </Tooltip>
+                  <div
+                    role="tooltip"
+                    className="pointer-events-none absolute bottom-full left-1/2 z-[1000] mb-1.5 w-max max-w-[220px] -translate-x-1/2 rounded-md border border-white/10 bg-black/90 px-2 py-1 text-[11px] font-medium leading-[14px] text-white opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.22)] backdrop-blur-sm group-hover/permission-disabled:opacity-100"
+                  >
+                    {option.disabledReason}
+                  </div>
+                </div>
               ) : (
                 <React.Fragment key={option.id}>{row}</React.Fragment>
               )
