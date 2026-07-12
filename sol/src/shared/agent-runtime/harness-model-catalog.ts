@@ -4,6 +4,10 @@ import type {
 } from '../chat/contracts.ts'
 import type { BrowserShellChatCapabilities } from '../chat/capabilities.ts'
 import type { PiCodexIntelligenceLevel } from '../pi/codex-runtime-settings.ts'
+import {
+  normalizeAgentHarnessSlashCommands,
+  type AgentHarnessSlashCommand,
+} from './harness-slash-commands.ts'
 
 /**
  * Composer fallback levels for harness thinking models that don't declare an
@@ -53,6 +57,8 @@ export type AgentHarnessRuntimeProviderRuntimeCatalog = {
   chatModes?: readonly BrowserShellChatMode[]
   composerControls?: AgentHarnessRuntimeComposerControls
   capabilities?: AgentHarnessRuntimeChatCapabilities
+  /** Slash commands the harness elevates into the composer `/` popup. */
+  commands?: readonly AgentHarnessSlashCommand[]
   models: readonly AgentHarnessRuntimeModelOption[]
 }
 
@@ -160,6 +166,7 @@ function normalizeCatalog(
   const composerControls = normalizeComposerControls(value.composerControls)
   const chatModes = normalizeChatModes(value.chatModes)
   const capabilities = normalizeCapabilities(value.capabilities)
+  const commands = normalizeAgentHarnessSlashCommands(value.commands)
   const models = rawModels
     .map(normalizeModelOption)
     .filter((model): model is AgentHarnessRuntimeModelOption => Boolean(model))
@@ -174,6 +181,7 @@ function normalizeCatalog(
     ...(chatModes ? { chatModes } : {}),
     ...(composerControls ? { composerControls } : {}),
     ...(capabilities ? { capabilities } : {}),
+    ...(commands ? { commands } : {}),
     models,
   }
 }

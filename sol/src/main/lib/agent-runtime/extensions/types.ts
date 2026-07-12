@@ -13,6 +13,7 @@ import type {
   AgentHarnessModelCatalogListInput,
   AgentHarnessRuntimeProviderModelCatalog,
 } from '@shared/agent-runtime/harness-model-catalog'
+import type { AgentHarnessSlashCommand } from '@shared/agent-runtime/harness-slash-commands'
 import type {
   BrowserShellAgentCredentialSource,
   BrowserShellAgentCredentialType,
@@ -182,6 +183,18 @@ export interface RuntimeManagedAgentExtension {
      * request fails; the host decides when to call and caches the result.
      */
     fetch?(): Promise<AgentHarnessRuntimeProviderModelCatalog>
+  }
+  /**
+   * Slash commands the harness elevates into the composer `/` popup. When
+   * present, the registry stamps the result onto the provider's runtime
+   * catalog (overriding any `commands` the catalog factory or manifest
+   * declared), so the renderer sees one merged list per provider. Return only
+   * curated commands — never TUI-only CLI commands Sol can't deliver.
+   * Harnesses whose commands are static can skip this facet and declare them
+   * directly on their runtime catalog / manifest `runtimeCatalog.commands`.
+   */
+  commands?: {
+    list(input?: AgentHarnessModelCatalogListInput): readonly AgentHarnessSlashCommand[]
   }
   settings?: RuntimeAgentSettingsController
   auth?: RuntimeAgentAuthController

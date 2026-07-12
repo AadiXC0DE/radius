@@ -2,10 +2,20 @@ import * as React from 'react'
 import { ReactRenderer } from '@tiptap/react'
 import type { Editor } from '@tiptap/react'
 import { PluginKey } from '@tiptap/pm/state'
-import { ChevronsDownUp, Cuboid } from 'lucide-react'
+import { ChevronsDownUp, Cuboid, SquareSlash, type LucideIcon } from 'lucide-react'
 
 import type { CommandSuggestionItem } from '@inspector/chat-ui/composer'
+import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
 import type { BrowserShellSkillConfig } from '@shared/skills/contracts'
+import {
+  composerVisibleSlashCommands,
+  slashCommandInvokeMode,
+  slashCommandSendText,
+  type AgentHarnessSlashCommand,
+} from '@shared/agent-runtime/harness-slash-commands'
+import { runtimeCatalogForProvider } from '@renderer/features/chat/runtime/browser-shell-runtime-provider-data'
+
+import { SUPPORTED_SLASH_COMMAND_AFFORDANCES } from './browser-shell-slash-command-affordances'
 
 import { buildSkillMentionContent } from './browser-shell-skill-command'
 import {
@@ -139,33 +149,17 @@ const SkillCommandList = React.forwardRef<
 export type LoadSkillSuggestionItems = (query: string) => Promise<CommandSuggestionItem[]>
 
 /**
- * A `/` menu row that dispatches a provider command instead of inserting a
- * skill mention. Provider slash commands (e.g. Claude Code's `/compact`) are
- * plain message text on the wire — the harness CLI recognizes them, not Sol.
- * Selecting one sends `sendText` as a turn immediately (via the surface's
- * `onRunSlashCommand`); `disabled` grays the row while a turn is streaming.
+ * A `/` menu row for a harness-declared slash command (as opposed to a skill
+ * mention). Harness slash commands (e.g. Claude Code's `/compact`) are plain
+ * message text on the wire — the harness CLI recognizes them, not Sol.
+ * `invoke: 'immediate'` dispatches `sendText` as its own turn on select (via
+ * the surface's `onRunSlashCommand`); `'composed'` inserts `sendText ` so the
+ * user appends arguments. `disabled` grays the row while a turn is streaming.
  */
 type BrowserShellSlashCommandItem = CommandSuggestionItem & {
   sendText?: string
+  invoke?: 'immediate' | 'composed'
   disabled?: boolean
-}
-
-/**
- * Built-in slash commands per runtime provider. These mirror commands the
- * harness itself executes when they arrive as the message text (verified
- * against the bundled Claude Code CLI over stream-json input), so the
- * composer offers them instead of answering "No skills found".
- */
-const PROVIDER_SLASH_COMMANDS: Record<string, BrowserShellSlashCommandItem[]> = {
-  'claude-code': [
-    {
-      id: 'compact',
-      name: '/compact',
-      description: 'Summarize this conversation to free up context',
-      icon: ChevronsDownUp,
-      sendText: '/compact',
-    },
-  ],
 }
 
 export type GetSlashCommandProvider = () => string | null | undefined
@@ -179,18 +173,50 @@ export type BrowserShellSlashCommandOptions = {
   onRunSlashCommand?: (text: string) => void
 }
 
+/**
+ * Renderer-side icon picks for well-known harness commands. Icons are a
+ * presentation concern, so they live here rather than on the shared
+ * `AgentHarnessSlashCommand` contract.
+ */
+const HARNESS_COMMAND_ICONS: Record<string, LucideIcon> = {
+  compact: ChevronsDownUp,
+}
+
+function harnessCommandSuggestionItem(command: AgentHarnessSlashCommand): BrowserShellSlashCommandItem {
+  const sendText = slashCommandSendText(command)
+  return {
+    id: `harness-command:${command.name}`,
+    name: command.argumentHint ? `${sendText} ${command.argumentHint}` : sendText,
+    description: command.description,
+    icon: HARNESS_COMMAND_ICONS[command.name] ?? SquareSlash,
+    sendText,
+    invoke: slashCommandInvokeMode(command),
+  }
+}
+
+/**
+ * The active provider's harness-declared slash commands, read from its
+ * runtime catalog (`runtimeCatalogForProvider`) at menu-open time — so a
+ * model-picker switch, a catalog refresh (`models.fetch`), or a newly
+ * installed harness changes the list with no composer rewiring. Visibility
+ * and sol-ui affordance gating happen in `composerVisibleSlashCommands`.
+ */
 function providerSlashCommandItems(
   provider: string | null | undefined,
   query: string,
 ): BrowserShellSlashCommandItem[] {
-  const commands = provider ? PROVIDER_SLASH_COMMANDS[provider] : undefined
-  if (!commands?.length) return []
+  const commands = composerVisibleSlashCommands(
+    runtimeCatalogForProvider(provider as BrowserShellRuntimeProvider | null | undefined)?.commands,
+    SUPPORTED_SLASH_COMMAND_AFFORDANCES,
+  )
+  if (!commands.length) return []
+  const items = commands.map(harnessCommandSuggestionItem)
   const trimmed = query.trim().toLowerCase()
-  if (!trimmed) return commands
-  return commands.filter((command) =>
-    command.id.toLowerCase().includes(trimmed) ||
-    command.name?.toLowerCase().includes(trimmed) ||
-    command.description?.toLowerCase().includes(trimmed),
+  if (!trimmed) return items
+  return items.filter((item) =>
+    item.id.toLowerCase().includes(trimmed) ||
+    item.name?.toLowerCase().includes(trimmed) ||
+    item.description?.toLowerCase().includes(trimmed),
   )
 }
 
@@ -255,16 +281,17 @@ export function createSkillSlashCommandSuggestion(
       props: BrowserShellSlashCommandItem
     }) => {
       if (props.disabled) return
-      // Provider commands dispatch immediately: the typed `/query` is removed
+      // Immediate commands dispatch on select: the typed `/query` is removed
       // and the command text is sent as its own turn (no composer round-trip).
-      if (props.sendText && commandOptions?.onRunSlashCommand) {
+      if (props.sendText && props.invoke !== 'composed' && commandOptions?.onRunSlashCommand) {
         const run = commandOptions.onRunSlashCommand
         editor.chain().focus().deleteRange(range).run()
         run(props.sendText)
         return
       }
-      // Skills insert a mention node the send path expands; a provider command
-      // without a dispatcher degrades to literal text (the harness parses it).
+      // Skills insert a mention node the send path expands. Composed commands
+      // (and immediate ones without a dispatcher) insert literal `/name ` text
+      // for the user to extend — the harness parses it off the message.
       editor
         .chain()
         .focus()
