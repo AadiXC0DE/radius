@@ -96,6 +96,7 @@ test('runtime catalog normalization accepts third-party harness providers', () =
       chatModes: ['agent', 'plan'],
       composerControls: { intelligence: false, speed: true },
       capabilities: { images: true, attachments: true },
+      permissions: { unsupportedModes: ['ask', 'ask', 'not-a-mode'] },
       models: [
         {
           id: 'acme-harness/fast',
@@ -111,6 +112,9 @@ test('runtime catalog normalization accepts third-party harness providers', () =
   assert.equal(catalogs['acme-harness']?.shortLabel, 'Acme')
   assert.deepEqual(catalogs['acme-harness']?.chatModes, ['agent', 'plan'])
   assert.equal(catalogs['acme-harness']?.capabilities?.images, true)
+  // Unknown mode ids are dropped, duplicates deduped — extension harnesses
+  // can declare unsupported permission modes without host code changes.
+  assert.deepEqual(catalogs['acme-harness']?.permissions, { unsupportedModes: ['ask'] })
   assert.equal(catalogs['acme-harness']?.models[0]?.credentialSource, 'acme-api-key')
 })
 

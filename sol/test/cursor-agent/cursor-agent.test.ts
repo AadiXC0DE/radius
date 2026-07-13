@@ -316,6 +316,9 @@ test('cursor model catalog uses fallback models and accepts cached settings cata
       attachments: true,
       pdfs: true,
     },
+    permissions: {
+      unsupportedModes: ['ask'],
+    },
     models: [{
       id: cursorAgentRuntimeModelId('fast'),
       label: 'Fast',
@@ -722,6 +725,63 @@ test('cursor canonical normalizer splits assistant segments around tool calls', 
   assert.deepEqual(endedEvents.map((event) => event.kind), ['message.completed'])
   assert.equal(eventPayload(endedEvents).text, 'After editing.')
   assert.equal(eventPayload(endedEvents).itemId, 'cursor-run-split:assistant-message-2')
+})
+
+test('cursor catalog declares ask mode unsupported; selector options grey it with the reason', async () => {
+  // @cursor/sdk has no interactive approval round-trip — escalations are
+  // denied headlessly, so 'Ask every time' cannot be honored. The catalog
+  // declares it; the composer branches only on the declaration.
+  const catalog = createCursorAgentModelCatalog()
+  assert.deepEqual(catalog.permissions, { unsupportedModes: ['ask'] })
+
+  const { permissionOptionsForRuntimeProvider } = await import(
+    '../../src/renderer/features/chat/runtime/permission-options.tsx'
+  )
+  const cursorOptions = permissionOptionsForRuntimeProvider(CURSOR_AGENT_PROVIDER_ID)
+  const ask = cursorOptions.find((option) => option.id === 'ask')
+  assert.equal(ask?.disabled, true)
+  assert.equal(
+    ask?.disabledReason,
+    'Cursor SDK does not support this mode. Switch to default permissions or auto approve to get started.',
+  )
+  for (const id of ['default', 'auto-approve', 'bypass']) {
+    const option = cursorOptions.find((entry) => entry.id === id)
+    assert.equal(option?.disabled, undefined, `${id} stays enabled for cursor`)
+  }
+
+  // Harnesses with no declaration keep the untouched shared options.
+  const claudeOptions = permissionOptionsForRuntimeProvider('claude-code')
+  assert.ok(claudeOptions.every((option) => !option.disabled))
+})
+
+test('runtime selection clamps declared-unsupported permission modes to default', async () => {
+  // Greying the selector row is not enough: persisted patches, provider
+  // switches, and settings.toml defaults can all still say 'ask' — the
+  // resolver chokepoint must clamp so the harness never receives a mode it
+  // declared it cannot honor.
+  const { resolveBrowserShellRuntimeSelection, permissionModeForProviderSwitch } = await import(
+    '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
+  )
+  const cursorSelection = resolveBrowserShellRuntimeSelection({
+    patch: {
+      provider: CURSOR_AGENT_PROVIDER_ID,
+      model: CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID,
+      permissionMode: 'ask',
+    },
+  })
+  assert.equal(cursorSelection.permissionMode, 'default', 'persisted ask clamps to default for cursor')
+
+  const claudeSelection = resolveBrowserShellRuntimeSelection({
+    patch: { provider: 'claude-code', model: 'claude-code/claude-fable-5', permissionMode: 'ask' },
+  })
+  assert.equal(claudeSelection.permissionMode, 'ask', 'claude keeps ask — no declaration')
+
+  const switched = permissionModeForProviderSwitch(CURSOR_AGENT_PROVIDER_ID, {
+    provider: 'claude-code',
+    permissionMode: 'ask',
+    permissionModeByProvider: { [CURSOR_AGENT_PROVIDER_ID]: 'ask' },
+  })
+  assert.equal(switched, 'default', 'remembered cursor ask clamps on provider switch')
 })
 
 test('cursor chat surfaces consume catalog-owned composer controls', async () => {

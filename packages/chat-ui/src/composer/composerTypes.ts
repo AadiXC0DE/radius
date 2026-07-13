@@ -20,6 +20,8 @@ export type ChatInputPermissionOption = {
   shortLabel?: string
   icon?: React.ReactNode
   disabled?: boolean
+  /** Hover explanation for a disabled row (e.g. why a harness can't honor the mode). */
+  disabledReason?: string
   hidden?: boolean
 }
 
