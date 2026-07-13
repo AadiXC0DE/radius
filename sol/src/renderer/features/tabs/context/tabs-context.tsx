@@ -3,6 +3,7 @@ import {
   type BrowserState,
   type BrowserTab,
   type BrowserTabSelectionOptions,
+  type MoveTabToSidebarSlotOptions,
   useContentViewRuntime,
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
@@ -87,7 +88,7 @@ import {
   SOL_URL_PREFIX,
 } from '@shared/internal-pages/urls'
 import { importedTabsSnapshotToTabSessionSnapshot } from '@shared/profiles/imported-tabs-session'
-import { isSolCoreExtensionSurfaceUrl } from '@shared/sol-core-surfaces'
+import { isSolCoreSurfaceUrl } from '@shared/sol-core-surfaces'
 import { BROWSER_SHORTCUT_TRIGGER_CHANNEL } from '@shared/shortcuts/contracts'
 import {
   DEFAULT_CHAT_CHROME_TITLE,
@@ -103,8 +104,12 @@ import {
 import type { ProjectRecord } from '@renderer/features/chat/context/chat-conversations-state'
 import { useChatTabRestore } from '@renderer/features/chat/tab-restore/use-chat-tab-restore'
 import {
+  beginBenchmarkInteractionTrace,
   clearBenchmarkDiagnostics,
+  endBenchmarkInteractionTrace,
   getBenchmarkDiagnostics,
+  recordBenchmarkDuration,
+  recordBenchmarkEvent,
 } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 import {
   applyPageZoom,
@@ -151,7 +156,7 @@ function shouldForwardShortcutToWebContents(
   if (typeof rawUrl !== 'string') return false
   return rawUrl.startsWith(SOL_URL_PREFIX) ||
     rawUrl.startsWith(LEGACY_BROWSER_SHELL_URL_PREFIX) ||
-    isSolCoreExtensionSurfaceUrl(rawUrl)
+    isSolCoreSurfaceUrl(rawUrl)
 }
 
 function forwardUnhandledShortcutToInternalPage(
@@ -172,9 +177,20 @@ function benchmarkSleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
 
+function benchmarkRuntimeTabs(runtime: ContentViewRuntime): BrowserTab[] {
+  const activeBrowserTab = runtime.activeBrowserTab
+  if (
+    !activeBrowserTab ||
+    runtime.browser.tabs.some((tab) => tab.tabId === activeBrowserTab.tabId)
+  ) {
+    return runtime.browser.tabs
+  }
+  return [...runtime.browser.tabs, activeBrowserTab]
+}
+
 function benchmarkTabSnapshots(runtime: ContentViewRuntime): BrowserShellBenchmarkTabSnapshot[] {
   const activeTabId = runtime.activeTabId
-  return runtime.browser.tabs.map((tab) => ({
+  return benchmarkRuntimeTabs(runtime).map((tab) => ({
     tabId: tab.tabId,
     url: tab.url,
     title: tab.title,
@@ -202,7 +218,7 @@ function benchmarkSurfaceDiagnostics(
 
 function benchmarkLifecycleSnapshots(runtime: ContentViewRuntime): BrowserShellBenchmarkLifecycleSnapshot[] {
   const activeTabId = runtime.activeTabId
-  return runtime.browser.tabs.map((tab) => {
+  return benchmarkRuntimeTabs(runtime).map((tab) => {
     const wc = runtime.getWebContentsById(tab.tabId)
     const surfaceDiagnostics = benchmarkSurfaceDiagnostics(wc)
     return {
@@ -226,10 +242,40 @@ function benchmarkLifecycleSnapshots(runtime: ContentViewRuntime): BrowserShellB
   })
 }
 
-function benchmarkActiveSplitLeaves(runtime: ContentViewRuntime): BrowserShellBenchmarkSplitLeafSnapshot[] {
+function benchmarkSplitLayout(runtime: ContentViewRuntime): TabSlotsState {
+  try {
+    const nativeLayout = window.webContents?.getCurrentWindowSnapshot?.().layout
+    if (nativeLayout && Array.isArray(nativeLayout.slots)) {
+      return nativeLayout as TabSlotsState
+    }
+  } catch {
+    // Fall back to the renderer projection when the native snapshot is unavailable.
+  }
+  return runtime.splitLayout
+}
+
+function benchmarkActiveSplitLeaves(
+  runtime: ContentViewRuntime,
+  preferredTabIds: readonly number[] = [],
+): BrowserShellBenchmarkSplitLeafSnapshot[] {
+  const splitLayout = benchmarkSplitLayout(runtime)
+  const preferredIds = preferredTabIds
+    .map((tabId) => Number(tabId))
+    .filter((tabId) => Number.isFinite(tabId) && tabId > 0)
+  const preferredSlot = preferredIds.length > 0
+    ? splitLayout.slots.find((slot) => {
+        const leafIds = new Set(flattenLeaves(slot.root).map((leaf) => leaf.tabId))
+        return preferredIds.every((tabId) => leafIds.has(tabId))
+      }) ?? null
+    : null
+  const activeTabSlot = runtime.activeTabId !== null
+    ? splitLayout.slots.find((slot) => flattenLeaves(slot.root).some((leaf) => leaf.tabId === runtime.activeTabId)) ?? null
+    : null
   const activeSlot =
-    runtime.splitLayout.slots.find((slot) => slot.id === runtime.splitLayout.activeSlotId) ??
-    runtime.splitLayout.slots[0] ??
+    preferredSlot ??
+    splitLayout.slots.find((slot) => slot.id === splitLayout.activeSlotId) ??
+    activeTabSlot ??
+    splitLayout.slots[0] ??
     null
   return activeSlot
     ? flattenLeaves(activeSlot.root).map((leaf) => ({
@@ -361,10 +407,11 @@ function useBrowserShellBenchmarkBridge(runtime: ContentViewRuntime): void {
         const backgroundUrls = Array.isArray(request.backgroundUrls)
           ? request.backgroundUrls.map((url) => url.trim()).filter(Boolean)
           : []
+        const forceNewActive = request.forceNewActive === true
 
         let activeTabId = runtime.browser.tabs.find((tab) => tab.active)?.tabId ?? null
         if (activeUrl) {
-          if (activeTabId === null) {
+          if (forceNewActive || activeTabId === null) {
             activeTabId = await runtime.createTab(activeUrl, true)
           } else {
             await runtime.loadAddress(activeUrl, { tabId: activeTabId })
@@ -397,6 +444,42 @@ function useBrowserShellBenchmarkBridge(runtime: ContentViewRuntime): void {
         }
       },
 
+      openBlankTabs: async (count) => {
+        const requestedCount = Math.max(0, Math.floor(Number(count) || 0))
+        if (requestedCount > 1) {
+          await runtimeRef.current.createBlankTabs(requestedCount)
+        } else {
+          for (let index = 0; index < requestedCount; index += 1) {
+            await runtimeRef.current.addTab()
+          }
+        }
+        return benchmarkTabSnapshots(runtimeRef.current)
+      },
+
+      runShortcut: async (id, count = 1) => {
+        const requestedCount = Math.max(0, Math.floor(Number(count) || 0))
+        const startedAtMs = window.performance.now()
+        recordBenchmarkEvent('shortcut.batch.begin', {
+          count: requestedCount,
+          id,
+        })
+        const pending: Array<Promise<boolean>> = []
+        for (let index = 0; index < requestedCount; index += 1) {
+          pending.push(window.browserShell.runBrowserShortcut(id, { source: 'keyboard' }))
+        }
+        await Promise.all(pending)
+        recordBenchmarkDuration('shortcut.batch.ipcResolved', startedAtMs, {
+          count: requestedCount,
+          id,
+        })
+        await benchmarkSleep(80)
+        recordBenchmarkDuration('shortcut.batch.afterSettle', startedAtMs, {
+          count: requestedCount,
+          id,
+        })
+        return benchmarkTabSnapshots(runtimeRef.current)
+      },
+
       focusTab: async (tabId) => {
         await runtimeRef.current.switchTab(tabId)
         await benchmarkSleep(40)
@@ -404,12 +487,19 @@ function useBrowserShellBenchmarkBridge(runtime: ContentViewRuntime): void {
       },
 
       splitActiveWithTabs: async (tabIds) => {
+        const anchorTabId = runtimeRef.current.activeTabId
         for (const tabId of tabIds) {
           await runtimeRef.current.splitTabWithTab(tabId, 'right')
           await benchmarkSleep(80)
         }
         return {
-          leaves: benchmarkActiveSplitLeaves(runtimeRef.current),
+          leaves: benchmarkActiveSplitLeaves(
+            runtimeRef.current,
+            [
+              ...(anchorTabId === null ? [] : [anchorTabId]),
+              ...tabIds,
+            ],
+          ),
           snapshot: benchmarkTabSnapshots(runtimeRef.current),
         }
       },
@@ -427,6 +517,15 @@ function useBrowserShellBenchmarkBridge(runtime: ContentViewRuntime): void {
         for (const tabId of tabIds) {
           await runtimeRef.current.closeTab(tabId)
         }
+        return benchmarkTabSnapshots(runtimeRef.current)
+      },
+
+      closeActiveTabs: async (count) => {
+        const requestedCount = Math.max(0, Math.floor(Number(count) || 0))
+        for (let index = 0; index < requestedCount; index += 1) {
+          await runtimeRef.current.closeActiveTab()
+        }
+        await runtimeRef.current.flushPendingCloseBursts('benchmark-close-active-tabs')
         return benchmarkTabSnapshots(runtimeRef.current)
       },
 
@@ -472,6 +571,22 @@ function useBrowserShellBenchmarkBridge(runtime: ContentViewRuntime): void {
           failed,
           snapshot: benchmarkLifecycleSnapshots(runtimeRef.current),
         }
+      },
+
+      beginInteractionTrace: (label = 'manual', detail) =>
+        beginBenchmarkInteractionTrace(label, detail),
+
+      endInteractionTrace: (traceId, detail) => {
+        endBenchmarkInteractionTrace(traceId, detail)
+        return getBenchmarkDiagnostics()
+      },
+
+      setProfilerEnabled: (enabled) => {
+        window.__browserShellBenchmarkProfilerEnabled = Boolean(enabled)
+        recordBenchmarkEvent('benchmark.profiler.setEnabled', {
+          enabled: Boolean(enabled),
+        })
+        return window.__browserShellBenchmarkProfilerEnabled === true
       },
 
       clearDiagnostics: () => {
@@ -536,11 +651,15 @@ interface TabsContextProps {
    *  closes still address tabs by `tabId`, which is order-independent. */
   reorderTab: (tabId: number, newIndex: number) => void
   reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void
+  /** Reorder the whole entry (split-slot block) containing `tabId` to an
+   *  entry-aligned index (remove-then-insert basis). */
+  reorderTabEntryBlock: (tabId: number, targetEntryIndex: number) => void
   reorderTabGroup: (groupId: string, newIndex: number, options?: ReorderTabGroupOptions) => void
   moveTabToSidebarSlot: (
     tabIds: readonly number[],
     newIndex: number,
     targetGroup: TabGroupMembershipTarget,
+    options?: MoveTabToSidebarSlotOptions,
   ) => void
   setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => Promise<void>
   splitTabWithTab: (
@@ -962,10 +1081,11 @@ export function TabsContextProvider({
 
   const activeTab = useMemo(
     () =>
+      runtime.activeBrowserTab ??
       runtime.browser.tabs.find((tab) => tab.tabId === runtime.activeTabId) ??
       runtime.browser.tabs.find((tab) => tab.active) ??
       null,
-    [runtime.activeTabId, runtime.browser.tabs],
+    [runtime.activeBrowserTab, runtime.activeTabId, runtime.browser.tabs],
   )
   const activeTabId = runtime.activeTabId ?? activeTab?.tabId ?? null
   const activeBrowserViewContext = useMemo(
@@ -1359,16 +1479,12 @@ export function TabsContextProvider({
   }, [detachProjectFromBrowserTab, runtime, tabExtrasById])
 
   const addTab = React.useCallback(async (url?: string) => {
-    const tabId = await runtime.addTab(url)
-    if (tabId !== null) removeBrowserTab(tabId)
-    return tabId
-  }, [removeBrowserTab, runtime])
+    return runtime.addTab(url)
+  }, [runtime])
 
   const addTabToRight = React.useCallback(async (tabId: number) => {
-    const createdTabId = await runtime.addTabToRight(tabId)
-    if (createdTabId !== null) removeBrowserTab(createdTabId)
-    return createdTabId
-  }, [removeBrowserTab, runtime])
+    return runtime.addTabToRight(tabId)
+  }, [runtime])
 
   const addTabToGroupRight = React.useCallback(async (groupId: string) => {
     const group = runtime.tabGroups.find((candidate) => candidate.id === groupId)
@@ -1379,9 +1495,8 @@ export function TabsContextProvider({
       }
     }
     const tabId = await runtime.addTabToGroupRight(groupId)
-    if (tabId !== null) removeBrowserTab(tabId)
     return tabId
-  }, [openWorkspaceTab, projectsById, removeBrowserTab, runtime])
+  }, [openWorkspaceTab, projectsById, runtime])
 
   const addTabInActiveGroup = React.useCallback(async () => {
     if (activeTabGroup) {
@@ -1479,31 +1594,141 @@ export function TabsContextProvider({
   // renderer keydown listener. The renderer listener was silently broken
   // whenever an embedded <contentview> tab had focus, because compositor-
   // native tabs don't surface keys to the host renderer.
+  //
+  // Remember the last-active tab per slot so Cmd+Shift+[/] traversal can
+  // re-enter a split on the pane the user last focused instead of always the
+  // first leaf (mirrors the recency tracking in use-tab-switcher).
+  const lastActiveTabIdBySlotIdRef = React.useRef<Map<string, number>>(new Map())
+  React.useEffect(() => {
+    if (activeTabId === null) return
+    const activeSlot = runtime.tabSlots.find((slot) =>
+      slot.leaves.some((leaf) => leaf.tabId === activeTabId))
+    if (!activeSlot) return
+    const lastActiveBySlotId = lastActiveTabIdBySlotIdRef.current
+    lastActiveBySlotId.set(activeSlot.slotId, activeTabId)
+    const liveSlotIds = new Set(runtime.tabSlots.map((slot) => slot.slotId))
+    for (const slotId of Array.from(lastActiveBySlotId.keys())) {
+      if (!liveSlotIds.has(slotId)) lastActiveBySlotId.delete(slotId)
+    }
+  }, [activeTabId, runtime.tabSlots])
+
   const switchToAdjacentTab = React.useCallback((direction: -1 | 1) => {
     const tabs = runtime.browser.tabs
-    if (tabs.length < 2 || activeTabId === null) return
-    const currentIndex = tabs.findIndex((tab) => tab.tabId === activeTabId)
-    if (currentIndex < 0) return
+    // Resolve the active tab at invoke time from the runtime's committed ref
+    // rather than closure-captured render state: a held Cmd+Shift+[/] chord
+    // (or a shortcut burst) can deliver the next press before React re-renders,
+    // and the stale closure would re-target the same tab and no-op the switch.
+    const currentActiveTabId = runtime.getActiveTabId() ?? activeTabId
+    if (tabs.length < 2 || currentActiveTabId === null) return
 
+    // Traverse slots, not raw strip ids: a split occupies one traversal stop
+    // (matching the strip/sidebar, which render a split slot as one entry),
+    // so the cycle visits each split exactly once instead of visiting every
+    // split member at its raw native-strip position.
+    const liveTabIds = new Set(tabs.map((tab) => tab.tabId))
+    const slotEntries = runtime.tabSlots
+      .map((slot) => ({ slot, leaves: slot.leaves.filter((leaf) => liveTabIds.has(leaf.tabId)) }))
+      .filter((entry) => entry.leaves.length > 0)
+    const currentSlotIndex = slotEntries.findIndex((entry) =>
+      entry.leaves.some((leaf) => leaf.tabId === currentActiveTabId))
+    if (currentSlotIndex >= 0 && slotEntries.length > 1) {
+      const nextEntry =
+        slotEntries[(currentSlotIndex + direction + slotEntries.length) % slotEntries.length]
+      const lastActiveTabId = lastActiveTabIdBySlotIdRef.current.get(nextEntry.slot.slotId)
+      const targetLeaf =
+        nextEntry.leaves.find((leaf) => leaf.tabId === lastActiveTabId) ?? nextEntry.leaves[0]
+      if (!targetLeaf || targetLeaf.tabId === currentActiveTabId) return
+      void runtime.switchTab(targetLeaf.tabId, { focusedCellId: targetLeaf.id })
+      return
+    }
+
+    // Fallback (no slot state yet, e.g. before the first layout sync): walk
+    // the flat strip order.
+    const currentIndex = tabs.findIndex((tab) => tab.tabId === currentActiveTabId)
+    if (currentIndex < 0) return
     const nextIndex = (currentIndex + direction + tabs.length) % tabs.length
     const nextTabId = tabs[nextIndex]?.tabId
-    if (typeof nextTabId !== 'number' || nextTabId === activeTabId) return
+    if (typeof nextTabId !== 'number' || nextTabId === currentActiveTabId) return
     void runtime.switchTab(nextTabId)
   }, [activeTabId, runtime])
 
   useBrowserShortcut('tabs.new', () => {
-    if (runFocusedLocalTerminalShortcut('new-tab')) return
-    if (runtime.runFocusedTerminalShortcut('new-tab')) return
-    void addTab()
+    const startedAtMs = window.performance.now()
+    recordBenchmarkEvent('shortcut.tabs.new.received', {
+      activeTabId,
+      tabCount: runtime.browser.tabs.length,
+    })
+    if (runFocusedLocalTerminalShortcut('new-tab')) {
+      recordBenchmarkDuration('shortcut.tabs.new.total', startedAtMs, {
+        handledBy: 'local-terminal',
+      })
+      return
+    }
+    if (runtime.runFocusedTerminalShortcut('new-tab')) {
+      recordBenchmarkDuration('shortcut.tabs.new.total', startedAtMs, {
+        handledBy: 'content-terminal',
+      })
+      return
+    }
+    recordBenchmarkEvent('shortcut.tabs.new.addTabDispatch', {
+      activeTabId,
+      tabCount: runtime.browser.tabs.length,
+    })
+    window.queueMicrotask(() => {
+      recordBenchmarkDuration('shortcut.tabs.new.microtaskAfterDispatch', startedAtMs, {
+        activeTabId,
+        tabCount: runtime.browser.tabs.length,
+      })
+    })
+    window.requestAnimationFrame(() => {
+      recordBenchmarkDuration('shortcut.tabs.new.nextAnimationFrameAfterDispatch', startedAtMs, {
+        activeTabId,
+        tabCount: runtime.browser.tabs.length,
+      })
+    })
+    void addTab().then((tabId) => {
+      recordBenchmarkDuration('shortcut.tabs.new.total', startedAtMs, {
+        handledBy: 'tabs-runtime',
+        tabCountAfter: runtime.browser.tabs.length,
+        tabId,
+      })
+    }).catch((error) => {
+      recordBenchmarkDuration('shortcut.tabs.new.failed', startedAtMs, {
+        error: error instanceof Error ? error.message : String(error),
+      })
+    })
   })
   useBrowserShortcut('tabs.new-in-active-group', () => {
     if (!activeTabGroup) return
     void addTabInActiveGroup()
   })
   useBrowserShortcut('tabs.close', () => {
-    if (runFocusedLocalTerminalShortcut('close-tab')) return
-    if (runtime.runFocusedTerminalShortcut('close-tab')) return
-    if (!activeTab) return
+    const startedAtMs = window.performance.now()
+    recordBenchmarkEvent('shortcut.tabs.close.received', {
+      activeTabId,
+      tabCount: runtime.browser.tabs.length,
+    })
+    if (runFocusedLocalTerminalShortcut('close-tab')) {
+      recordBenchmarkDuration('shortcut.tabs.close.total', startedAtMs, {
+        handledBy: 'local-terminal',
+      })
+      return
+    }
+    if (runtime.runFocusedTerminalShortcut('close-tab')) {
+      recordBenchmarkDuration('shortcut.tabs.close.total', startedAtMs, {
+        handledBy: 'content-terminal',
+      })
+      return
+    }
+    if (!activeTab) {
+      // Transient quiet-window/restore/tearout states can project a null
+      // active tab; closing then would let closeActiveTab's fallbacks pick
+      // an arbitrary tab with the pinned guard skipped.
+      recordBenchmarkDuration('shortcut.tabs.close.total', startedAtMs, {
+        handledBy: 'no-active-tab',
+      })
+      return
+    }
     const pinnedCloseShortcutTarget = resolvePinnedTabCloseShortcutTarget(
       activeTab,
       runtime.browser.tabs,
@@ -1513,9 +1738,18 @@ export function TabsContextProvider({
       if (pinnedCloseShortcutTarget !== null) {
         void runtime.switchTab(pinnedCloseShortcutTarget)
       }
+      recordBenchmarkDuration('shortcut.tabs.close.total', startedAtMs, {
+        handledBy: 'pinned-close-target',
+        pinnedCloseShortcutTarget,
+      })
       return
     }
-    void runtime.closeTab(activeTab.tabId)
+    void runtime.closeActiveTab().then(() => {
+      recordBenchmarkDuration('shortcut.tabs.close.total', startedAtMs, {
+        handledBy: 'tabs-runtime',
+        tabCountAfter: runtime.browser.tabs.length,
+      })
+    })
   })
   useBrowserShortcut('tabs.reopen-closed', () => {
     void runtime.restoreLastRecentlyClosedEntry()
@@ -1678,6 +1912,7 @@ export function TabsContextProvider({
     getRecentlyClosedEntryType: runtime.getRecentlyClosedEntryType,
     reorderTab: runtime.reorderTab,
     reorderTabBlock: runtime.reorderTabBlock,
+    reorderTabEntryBlock: runtime.reorderTabEntryBlock,
     reorderTabGroup: runtime.reorderTabGroup,
     moveTabToSidebarSlot: runtime.moveTabToSidebarSlot,
     setActiveTab: runtime.switchTab,
@@ -1810,6 +2045,7 @@ export function TabsContextProvider({
     renameTabGroup,
     runtime.reorderTab,
     runtime.reorderTabBlock,
+    runtime.reorderTabEntryBlock,
     runtime.reorderTabGroup,
     runtime.restoreLastRecentlyClosedEntry,
     runtime.restoreRecentlyClosedEntry,

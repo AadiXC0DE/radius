@@ -211,8 +211,9 @@ export function buildBrowserWindowOptions(
   layout: TabLayoutPreference = 'top-of-window',
   additionalArguments: string[] = [],
   browserTabSessionWindow: BrowserShellTabSessionSnapshot | null = null,
-  partition?: string,
+  contentPartition?: string,
   chromeStyle: BrowserWindowChromeStyle = 'browser',
+  hostPartition?: string,
 ): BrowserWindowConstructorOptions {
   const resolvedBrowserTabSessionWindow = resolveBrowserTabSessionWindowUrls(browserTabSessionWindow)
   const disableWindowEffectsForResizeDebug =
@@ -266,7 +267,7 @@ export function buildBrowserWindowOptions(
         }),
     webPreferences: {
       preload: preloadPath,
-      ...(partition ? { partition } : {}),
+      ...(hostPartition ? { partition: hostPartition } : {}),
       ...(additionalArguments.length > 0 ? { additionalArguments } : {}),
       contextIsolation: true,
       nodeIntegration: false,
@@ -283,7 +284,7 @@ export function buildBrowserWindowOptions(
       allowChromeWebUI: true,
       webPreferences: 'enableBlinkFeatures=WebBluetooth,AIPromptAPI,plugins=yes',
       maxTabs: resolvedBrowserTabSessionWindow.tabs.length,
-      ...(partition ? { partition } : {}),
+      ...(contentPartition ? { partition: contentPartition } : {}),
     }
   }
   return options

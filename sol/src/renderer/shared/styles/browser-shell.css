@@ -666,9 +666,7 @@
   min-width: 0;
   min-height: 100vh;
   overflow: hidden;
-  background:
-    linear-gradient(90deg, rgb(255 255 255 / 0.2), transparent 18%),
-    url('../../../../../packages/brand/src/assets/imagery/ocean_waves_auth.png') center / cover no-repeat;
+  background: linear-gradient(135deg, #eef4ff 0%, #f7f9fc 42%, #e9eff7 100%);
 }
 
 .sol-auth-gate__image-pane::before {
@@ -676,7 +674,7 @@
   position: absolute;
   inset: 0;
   z-index: 0;
-  background: url('../../../../../packages/brand/src/assets/materials/cardboard_paper_texture.png') center / cover repeat;
+  background: none;
   mix-blend-mode: soft-light;
   opacity: 0.42;
   pointer-events: none;
@@ -690,7 +688,7 @@
   z-index: 1;
   width: clamp(112px, 13vw, 180px);
   aspect-ratio: 1;
-  background: url('../../../../../packages/brand/src/assets/logos/round-logo-on-white.png') center / contain no-repeat;
+  background: none;
   pointer-events: none;
   transform: translate(-50%, -50%);
 }
@@ -2738,6 +2736,15 @@ html, body, #app {
     var(--internal-chat-start-motion-easing, cubic-bezier(0.22, 1, 0.36, 1)) both;
 }
 
+/* Settled still frame: the boot shell and the app's boot-shell hydration
+   mount render the start screen with no entrance motion — the page must look
+   identical from its very first paint through hydration. Genuine in-app
+   returns to the start surface keep the enter animation. */
+.internal-chat-start-screen--settled .internal-chat-start-logo,
+.internal-chat-start-screen--settled.internal-chat-start-screen:not(.internal-chat-start-screen--exiting) .internal-chat-start-logo {
+  animation: none;
+}
+
 .internal-chat-start-screen--exiting .internal-chat-start-logo {
   animation:
     internalChatStartLogoExit var(--internal-chat-start-motion-duration, 325ms)
@@ -3734,9 +3741,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__header,
-.tabs-sidebar__pinned-section,
-.tabs-sidebar__scroll-area,
-.tabs-sidebar__footer {
+.tabs-sidebar__pinned-section {
   box-sizing: border-box;
   width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
   min-width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
@@ -3821,14 +3826,17 @@ html, body, #app {
 
 .tabs-sidebar__scroll-area {
   -webkit-app-region: no-drag;
+  box-sizing: border-box;
   flex: 1 1 auto;
   min-height: 0;
+  min-width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
   position: relative;
   scrollbar-width: none;
   transition: opacity 120ms ease;
+  width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
   -webkit-overflow-scrolling: touch;
 }
 
@@ -4569,6 +4577,13 @@ html, body, #app {
     height var(--sidebar-motion-collapse-duration) var(--sidebar-motion-ease),
     margin var(--sidebar-motion-collapse-duration) var(--sidebar-motion-ease),
     opacity var(--sidebar-motion-fast-duration) var(--sidebar-motion-ease);
+}
+
+.tabs-sidebar__virtual-spacer {
+  flex: 0 0 auto;
+  list-style: none;
+  margin: 0;
+  pointer-events: none;
 }
 
 .tabs-sidebar__item[data-row-kind='phantom'] {
@@ -5503,7 +5518,7 @@ html, body, #app {
 }
 
 .tabs-sidebar__group-toggle {
-  cursor: pointer;
+  cursor: default;
 }
 
 .tabs-sidebar__group-menu {
@@ -5838,6 +5853,13 @@ html, body, #app {
   overflow: hidden;
 }
 
+/* A partial-leaf drag hides only the dragged segment at origin: the drag
+   ghost owns that leaf's visual while the residual segment stays in place. */
+.tabs-sidebar__split-segment[data-dragging='true'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .tabs-sidebar__split-focus {
   --tab-audio-inline-gap: 4px;
   display: flex;
@@ -5960,10 +5982,13 @@ html, body, #app {
 }
 
 .tabs-sidebar__footer {
+  box-sizing: border-box;
   position: relative;
   flex-shrink: 0;
   display: flex;
   align-items: stretch;
+  width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
+  min-width: var(--tabs-sidebar-expanded-width, var(--tabs-sidebar-width, 220px));
   /* Match the tab list's horizontal inset so the New Tab row lines up
    * with the tab rows above it. The component renders this row inline
    * while the list bottom is visible, then as a bottom section once

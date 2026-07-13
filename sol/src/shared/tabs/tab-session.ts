@@ -78,6 +78,7 @@ export type BrowserShellPersistedTabLayoutLeaf = {
   kind: 'leaf'
   id: string
   tabId: string
+  metadata?: unknown
 }
 
 export type BrowserShellPersistedTabLayoutSplit = {
@@ -86,6 +87,7 @@ export type BrowserShellPersistedTabLayoutSplit = {
   axis: BrowserShellPersistedTabLayoutAxis
   children: BrowserShellPersistedTabLayoutNode[]
   sizes?: number[]
+  metadata?: unknown
 }
 
 export type BrowserShellPersistedTabLayoutNode =
@@ -95,6 +97,7 @@ export type BrowserShellPersistedTabLayoutNode =
 export type BrowserShellPersistedTabLayoutSlot = {
   id: string
   root: BrowserShellPersistedTabLayoutNode
+  metadata?: unknown
 }
 
 export type BrowserShellPersistedTabLayoutState = {
@@ -306,6 +309,9 @@ function normalizeLayoutNode(
       kind: 'leaf',
       id: stringValue(record['id']) ?? `cell-${tabId}`,
       tabId,
+      ...(cloneJsonValue(record['metadata']) !== undefined
+        ? { metadata: cloneJsonValue(record['metadata']) }
+        : {}),
     }
   }
   if (record['kind'] !== 'split') return null
@@ -324,6 +330,9 @@ function normalizeLayoutNode(
     axis: record['axis'] === 'vertical' ? 'vertical' : 'horizontal',
     children,
     ...(sizes.length === children.length ? { sizes } : {}),
+    ...(cloneJsonValue(record['metadata']) !== undefined
+      ? { metadata: cloneJsonValue(record['metadata']) }
+      : {}),
   }
 }
 
@@ -354,6 +363,9 @@ function normalizeLayoutState(
       return {
         id: stringValue(slotRecord['id']) ?? `slot-${firstTabIdInLayoutNode(root)}`,
         root,
+        ...(cloneJsonValue(slotRecord['metadata']) !== undefined
+          ? { metadata: cloneJsonValue(slotRecord['metadata']) }
+          : {}),
       }
     })
     .filter((slot): slot is BrowserShellPersistedTabLayoutSlot => Boolean(slot))

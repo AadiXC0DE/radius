@@ -1,4 +1,5 @@
 import type { TabContextMenuShowRequest } from '@shared/tabs/tab-context-menu'
+import { parseChatPageUrl } from '@shared/chat/chat-url'
 
 import {
   resolveFinderTargetForGroup,
@@ -43,8 +44,27 @@ function hasMediaCapture(tab: FinderTargetTabLike | null): boolean {
   )
 }
 
-function canRenameTab(tab: FinderTargetTabLike | null, pinned: boolean): boolean {
-  return Boolean(tab && !pinned)
+function hasHydratedChatConversation(
+  state: TabFinderTargetState,
+  conversationId: string | null,
+): boolean {
+  if (!conversationId) return false
+  for (const conversations of Object.values(state.conversationsByScopeId)) {
+    if (conversations.some((conversation) => conversation.id === conversationId)) return true
+  }
+  for (const conversations of Object.values(state.conversationHistoryByScopeId)) {
+    if (conversations.some((conversation) => conversation.id === conversationId)) return true
+  }
+  return false
+}
+
+function canRenameTab(
+  tab: FinderTargetTabLike | null,
+  pinned: boolean,
+  finderTargetState: TabFinderTargetState,
+): boolean {
+  if (!tab || pinned) return false
+  return hasHydratedChatConversation(finderTargetState, parseChatPageUrl(tab.url))
 }
 
 function canCreateWorktreeFromGroup(group: TabGroup | null): boolean {
@@ -103,7 +123,7 @@ export function buildTabContextMenuShowRequest({
     tabMuted: tab?.muted === true,
     tabMediaCapture: hasMediaCapture(tab),
     tabBookmarkable: true,
-    canRenameTab: canRenameTab(tab, tabPinned),
+    canRenameTab: canRenameTab(tab, tabPinned, finderTargetState),
     canPinTab: !tabIsPinnedByGroup || groupIsEditable,
     canMoveTabLeft: tabIsInSplit ? splitLeafIndex > 0 : tabIndex > 0,
     canMoveTabRight: tabIsInSplit

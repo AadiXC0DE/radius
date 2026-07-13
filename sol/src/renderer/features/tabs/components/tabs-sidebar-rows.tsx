@@ -32,6 +32,10 @@ type TabsSidebarRowsProps = {
   hoverPhantomSlotHeight: number
   refs: TabsSidebarRowRefs
   renderRows: SidebarLayoutSnapshot<TabSlotEntry>['rows']
+  virtualSpacers?: {
+    after: number
+    before: number
+  } | null
   onCreateWorktreeInSection?: (section: SidebarGroupSectionModel) => void
   onShowSectionMenu?: (event: ReactMouseEvent<HTMLElement>, section: SidebarGroupSectionModel) => void
   onToggleSectionCollapsed?: (sectionId: SidebarSectionId) => void
@@ -46,6 +50,7 @@ function TabsSidebarRowsComponent({
   hoverPhantomSlotHeight,
   refs,
   renderRows,
+  virtualSpacers,
   onCreateWorktreeInSection,
   onShowSectionMenu,
   onToggleSectionCollapsed,
@@ -53,6 +58,13 @@ function TabsSidebarRowsComponent({
 }: TabsSidebarRowsProps) {
   return (
     <>
+      {virtualSpacers && virtualSpacers.before > 0.5 ? (
+        <li
+          aria-hidden="true"
+          className="tabs-sidebar__virtual-spacer"
+          style={{ height: `${virtualSpacers.before}px` }}
+        />
+      ) : null}
       {renderRows.map((item) => {
         if (item.kind === 'phantom') {
           if (!hoverInsertionState) return null
@@ -126,6 +138,13 @@ function TabsSidebarRowsComponent({
           />
         )
       })}
+      {virtualSpacers && virtualSpacers.after > 0.5 ? (
+        <li
+          aria-hidden="true"
+          className="tabs-sidebar__virtual-spacer"
+          style={{ height: `${virtualSpacers.after}px` }}
+        />
+      ) : null}
     </>
   )
 }

@@ -68,7 +68,7 @@ test('blank Sol Core chat start surface keeps a fallback terminal dock identity'
   assert.doesNotMatch(chatPageSource, /const canRenderTerminalDock = conversationId !== null && typeof browserTabId === 'number'/)
 })
 
-test('Sol Core chat page owns the former newtab UI and conversation chats', () => {
+test('Sol Core chat page owns the newtab UI and conversation chats', () => {
   const chatContractSource = readSolSource('src/shared/internal-pages/contracts/chat.ts')
   const chatPageSource = readSolSource('src/renderer/internal-pages/chat/main.tsx')
   const mainSource = readSolSource('src/main/index.ts')
@@ -242,7 +242,11 @@ test('Sol Core chat page owns the former newtab UI and conversation chats', () =
   assert.match(inputFrameHeightSource, /const groupTop = \(surfaceHeight - groupHeight\) \/ 2 \+ START_GROUP_VERTICAL_OFFSET_PX/)
   assert.match(inputFrameHeightSource, /restingInputBottom/)
   assert.match(stylesSource, /--internal-chat-start-motion-duration:\s*325ms/)
-  assert.match(urlSource, /buildSolCoreExtensionSurfaceUrl\('chat'/)
+  assert.match(urlSource, /export const NEWTAB_URL = 'sol:\/\/chat\/'/)
+  assert.match(urlSource, /return url\.hostname === 'chat' && !url\.searchParams\.has\('id'\)/)
+  assert.match(urlSource, /const solCoreChatUrl = buildSolCoreSurfaceUrl\('chat'/)
+  assert.doesNotMatch(urlSource, /const solCoreNewtabUrl = buildSolCoreSurfaceUrl\('newtab'/)
+  assert.match(urlSource, /buildSolCoreSurfaceUrl\('chat'/)
   assert.match(mainSource, /await loadSolCoreExtensionForProfiles\(profileRegistry\.listProfiles\(\)\)/)
   assert.doesNotMatch(mainSource, /registerInternalPagesForAllProfiles/)
   assert.match(buildInternalPagesSource, /sol-core-surfaces/)

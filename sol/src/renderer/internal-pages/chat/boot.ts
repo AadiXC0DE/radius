@@ -1,0 +1,109 @@
+/**
+ * Chat surface boot entry — the only JavaScript on the critical
+ * first-paint path of the Sol newtab (the sol-core chat surface).
+ *
+ * Responsibilities, in order:
+ *   1. Pull in the page stylesheet (extracted to CSS at build time, so it
+ *      still loads as a <link> before first paint).
+ *   2. Buffer any errors thrown before Sentry initializes in the app chunk.
+ *   3. Paint the boot shell: canvas, glows, greeting logo and a real,
+ *      focused composer placeholder that buffers keystrokes (see
+ *      `boot-shell.ts` / `prelaunch-composer.ts`).
+ *   4. Kick off the dynamic import of the full chat app (`./main`), which
+ *      self-renders into #app and dismisses the shell once its TipTap
+ *      composer has adopted the buffered input.
+ *
+ * Everything heavy (React, TipTap, chat-ui, xterm, Sentry, provider SDKs)
+ * lives behind the `import('./main')` boundary.
+ */
+
+import '@renderer/shared/styles/browser-shell.css'
+
+import { parseChatPageUrl } from '@shared/chat/chat-url'
+
+import { mountChatBootShell } from './boot-shell'
+import { dismissPrelaunchBootShell, isPrelaunchBootShellDismissed } from './prelaunch-composer'
+
+// If the app never signals handoff (crash before the composer mounts,
+// benchmark-like routes, "chat not found"), reveal whatever the app managed
+// to render rather than keeping the shell on screen.
+const BOOT_SHELL_FORCE_DISMISS_MS = 3000
+
+type ChatBootErrorEntry = {
+  message: string
+  stack?: string
+  source: 'error' | 'unhandledrejection'
+  timestamp: number
+}
+
+// Buffered for `main.tsx` to flush into Sentry after initSentryRenderer().
+const bootErrors: ChatBootErrorEntry[] = []
+;(window as Window & { __solChatBootErrors?: ChatBootErrorEntry[] }).__solChatBootErrors = bootErrors
+
+function recordBootError(entry: ChatBootErrorEntry): void {
+  if (bootErrors.length >= 20) return
+  bootErrors.push(entry)
+}
+
+window.addEventListener('error', (event) => {
+  recordBootError({
+    message: event.message || String(event.error ?? 'Unknown boot error'),
+    stack: event.error instanceof Error ? event.error.stack : undefined,
+    source: 'error',
+    timestamp: Date.now(),
+  })
+})
+
+window.addEventListener('unhandledrejection', (event) => {
+  const reason: unknown = event.reason
+  recordBootError({
+    message: reason instanceof Error ? reason.message : String(reason),
+    stack: reason instanceof Error ? reason.stack : undefined,
+    source: 'unhandledrejection',
+    timestamp: Date.now(),
+  })
+})
+
+// Scope the page-level CSS variables before the shell paints (main.tsx sets
+// this again; both are idempotent).
+document.documentElement.dataset.page = 'chat'
+
+// Mirrors isChatRenderBenchmarkMode in ./chat-render-benchmark.tsx without
+// importing it (that module drags the transcript/render graph into the
+// critical chunk). The benchmark page has no composer, so no shell.
+function isChatRenderBenchmarkUrl(): boolean {
+  try {
+    const url = new URL(window.location.href)
+    return (
+      url.searchParams.get('benchmark') === 'render'
+      || url.searchParams.get('chatRenderBenchmark') === '1'
+    )
+  } catch {
+    return false
+  }
+}
+
+if (isChatRenderBenchmarkUrl()) {
+  dismissPrelaunchBootShell()
+} else {
+  // A URL without a chat id is the pristine newtab start surface (centered
+  // logo + composer); with a chat id the composer sits at the bottom while
+  // the transcript resolves — matching the app's own first frame.
+  mountChatBootShell({ startSurface: parseChatPageUrl(window.location.href) === null })
+}
+
+// Start fetching/parsing the app immediately behind first paint. The build
+// also emits a <link rel="modulepreload"> for this chunk so the fetch begins
+// during HTML parse.
+import('./main')
+  .then(() => {
+    window.setTimeout(() => {
+      if (isPrelaunchBootShellDismissed()) return
+      console.warn('[sol-chat-boot] composer handoff did not complete; force-dismissing boot shell')
+      dismissPrelaunchBootShell()
+    }, BOOT_SHELL_FORCE_DISMISS_MS)
+  })
+  .catch((error) => {
+    console.error('[sol-chat-boot] failed to load the chat app module', error)
+    dismissPrelaunchBootShell()
+  })

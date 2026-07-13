@@ -167,7 +167,7 @@ test('renderer agent tabs service resolves before marking borrowed tabs claimed'
   assert.match(service, /command\.closeOwned/)
   assert.match(bridge, /subscribePopupOpened/)
   assert.match(groups, /kind\?: 'user' \| 'project-chat' \| 'agent'/)
-  assert.match(runtime, /groupTabs\(groupTabIds, \{/)
+  assert.match(runtime, /type:\s*'groupTabs'[\s\S]*tabs:\s*groupTabIds/)
   assert.match(runtime, /collapsed: options\?\.collapsed/)
   assert.match(runtime, /metadata: nativeMetadataForGroup/)
   assert.match(sidebarGroupDrag, /group\.kind !== 'agent'/)

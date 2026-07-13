@@ -1139,7 +1139,10 @@ export function resolveSidebarSlotDropTarget<TabEntry, Slot extends SidebarTabGr
         : null
     const slotTabIds = getSlotTabIds(slot)
     const visibleSlotTabCount = slotTabIds.filter((tabId) => !draggedSet.has(tabId)).length
-    if (slotTabIds.some((tabId) => draggedSet.has(tabId))) {
+    // Only fully-dragged slots vanish from the strip during the drag. A
+    // partially-dragged split slot keeps its residual leaves rendered, so it
+    // must keep contributing its visible leaf count to the order index below.
+    if (visibleSlotTabCount === 0 && slotTabIds.some((tabId) => draggedSet.has(tabId))) {
       const draggedSlotBoundaryOffsetPx =
         options.draggedSlotBoundaryOffsetPx ?? rect.height / 2
       if (targetGroup && slotGroupId === targetGroup.groupId) {
@@ -1624,6 +1627,9 @@ function persistedLayoutNodeFromTabSlotNode(
       kind: 'leaf',
       id: node.id,
       tabId,
+      ...(cloneJsonValue(node.metadata) !== undefined
+        ? { metadata: cloneJsonValue(node.metadata) }
+        : {}),
     }
   }
 
@@ -1638,6 +1644,9 @@ function persistedLayoutNodeFromTabSlotNode(
     axis: node.axis,
     children,
     ...(node.sizes?.length === children.length ? { sizes: [...node.sizes] } : {}),
+    ...(cloneJsonValue(node.metadata) !== undefined
+      ? { metadata: cloneJsonValue(node.metadata) }
+      : {}),
   }
 }
 
@@ -1676,7 +1685,15 @@ function persistedLayoutFromTabSlots(
   const slots = layout.slots
     .map((slot): BrowserShellPersistedTabLayoutSlot | null => {
       const root = persistedLayoutNodeFromTabSlotNode(slot.root, persistedIdByRuntimeTabId, emittedPersistedTabIds)
-      return root ? { id: slot.id, root } : null
+      return root
+        ? {
+            id: slot.id,
+            root,
+            ...(cloneJsonValue(slot.metadata) !== undefined
+              ? { metadata: cloneJsonValue(slot.metadata) }
+              : {}),
+          }
+        : null
     })
     .filter((slot): slot is BrowserShellPersistedTabLayoutSlot => Boolean(slot))
 

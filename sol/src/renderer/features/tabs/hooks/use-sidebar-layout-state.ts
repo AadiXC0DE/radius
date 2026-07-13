@@ -31,8 +31,10 @@ import {
 import type { SidebarGroupSectionModel } from '@renderer/features/tabs/lib/sidebar-sections'
 import {
   buildSidebarTabSlotEntries,
+  splitSidebarTabSlotEntriesForPartialDrag,
   type TabSlotEntry,
 } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
+import { assertSidebarPendingDropProjectedSlotsInvariant } from '@renderer/features/tabs/lib/sidebar-drag-projection'
 import { filterStandalonePinnedTabSlotEntries } from '@renderer/features/tabs/lib/pinned-tab-slot-entries'
 import {
   isProjectFolderTabGroup,
@@ -40,6 +42,7 @@ import {
 } from '@renderer/features/tabs/groups/tab-groups'
 import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
 import type { SidebarHoverInsertionState } from '@renderer/features/tabs/lib/sidebar-hover-insertion'
+import { benchmarkTime } from '@renderer/features/tabs/lib/benchmark-diagnostics'
 
 const EMPTY_SIDEBAR_ROW_TRANSFORM_PROJECTION: SidebarRowTransformProjection = {
   active: false,
@@ -89,11 +92,18 @@ export function useSidebarLayoutState({
   const previousTabSlotEntriesRef = useRef<TabSlotEntry[]>([])
   const tabSlotEntries = useMemo<TabSlotEntry[]>(
     () => {
-      const entries = buildSidebarTabSlotEntries(
-        tabs,
-        tabSlots,
-        tabById,
-        previousTabSlotEntriesRef.current,
+      const entries = benchmarkTime(
+        'tabsSidebar.projection.tabSlotEntries',
+        () => buildSidebarTabSlotEntries(
+          tabs,
+          tabSlots,
+          tabById,
+          previousTabSlotEntriesRef.current,
+        ),
+        {
+          tabCount: tabs.length,
+          tabSlotCount: tabSlots.length,
+        },
       )
       previousTabSlotEntriesRef.current = entries
       return entries
@@ -102,40 +112,66 @@ export function useSidebarLayoutState({
   )
 
   const normalTabGroups = useMemo(
-    () => tabGroups
-      .filter((group) => (
-        (!group.pinned || group.id === normalGroupDragPreviewGroupId) &&
-        group.id !== pinnedGroupDragPreviewGroupId
-      ))
-      .map((group) =>
-        group.id === normalGroupDragPreviewGroupId
-          ? { ...group, pinned: false }
-          : group
+    () => benchmarkTime(
+      'tabsSidebar.projection.normalTabGroups',
+      () => tabGroups
+        .filter((group) => (
+          (!group.pinned || group.id === normalGroupDragPreviewGroupId) &&
+          group.id !== pinnedGroupDragPreviewGroupId
+        ))
+        .map((group) =>
+          group.id === normalGroupDragPreviewGroupId
+            ? { ...group, pinned: false }
+            : group
+        ),
+      {
+        groupCount: tabGroups.length,
+      },
       ),
     [normalGroupDragPreviewGroupId, pinnedGroupDragPreviewGroupId, tabGroups],
   )
 
   const pinnedGroupTabIds = useMemo(
-    () => new Set(
-      tabGroups
-        .filter((group) => (
-          (group.pinned || group.id === pinnedGroupDragPreviewGroupId) &&
-          group.id !== normalGroupDragPreviewGroupId
-        ))
-        .flatMap((group) => group.tabIds),
+    () => benchmarkTime(
+      'tabsSidebar.projection.pinnedGroupTabIds',
+      () => new Set(
+        tabGroups
+          .filter((group) => (
+            (group.pinned || group.id === pinnedGroupDragPreviewGroupId) &&
+            group.id !== normalGroupDragPreviewGroupId
+          ))
+          .flatMap((group) => group.tabIds),
+      ),
+      {
+        groupCount: tabGroups.length,
+      },
     ),
     [normalGroupDragPreviewGroupId, pinnedGroupDragPreviewGroupId, tabGroups],
   )
 
   const pinnedTabSlotEntries = useMemo(
-    () => filterStandalonePinnedTabSlotEntries(tabSlotEntries, pinnedGroupTabIds),
+    () => benchmarkTime(
+      'tabsSidebar.projection.pinnedTabSlotEntries',
+      () => filterStandalonePinnedTabSlotEntries(tabSlotEntries, pinnedGroupTabIds),
+      {
+        pinnedGroupTabCount: pinnedGroupTabIds.size,
+        tabSlotEntryCount: tabSlotEntries.length,
+      },
+    ),
     [pinnedGroupTabIds, tabSlotEntries],
   )
 
   const unpinnedTabSlotEntries = useMemo(
-    () => tabSlotEntries.filter((entry) =>
-      !entry.tab.pinned &&
-      !entry.leaves.some((leaf) => pinnedGroupTabIds.has(leaf.tabId)),
+    () => benchmarkTime(
+      'tabsSidebar.projection.unpinnedTabSlotEntries',
+      () => tabSlotEntries.filter((entry) =>
+        !entry.tab.pinned &&
+        !entry.leaves.some((leaf) => pinnedGroupTabIds.has(leaf.tabId)),
+      ),
+      {
+        pinnedGroupTabCount: pinnedGroupTabIds.size,
+        tabSlotEntryCount: tabSlotEntries.length,
+      },
     ),
     [pinnedGroupTabIds, tabSlotEntries],
   )
@@ -199,21 +235,33 @@ export function useSidebarLayoutState({
 
   const renderUnpinnedTabSlotEntries = useMemo(() => {
     if (!renderPendingGroupDrop || !pendingDropTargetsNormalArea) return normalPreviewTabSlotEntries
-    return projectSidebarEntriesForPendingDrop(
+    // Partial-leaf drags (a single leaf grabbed out of a split row) move only
+    // the dragged leaves: split the entry so the residual stays at origin.
+    const entriesForDrag = splitSidebarTabSlotEntriesForPartialDrag(
       normalPreviewTabSlotEntries,
+      renderPendingGroupDrop.tabIds ?? [renderPendingGroupDrop.tabId],
+      tabById,
+    )
+    return projectSidebarEntriesForPendingDrop(
+      entriesForDrag,
       renderPendingGroupDrop,
       (entry) => entry.leaves.map((leaf) => leaf.tabId),
     )
-  }, [normalPreviewTabSlotEntries, pendingDropTargetsNormalArea, renderPendingGroupDrop])
+  }, [normalPreviewTabSlotEntries, pendingDropTargetsNormalArea, renderPendingGroupDrop, tabById])
 
   const projectedUnpinnedTabSlotEntries = useMemo(() => {
     if (!pendingGroupDrop || !pendingDropTargetsNormalArea) return normalPreviewTabSlotEntries
-    return projectSidebarEntriesForPendingDrop(
+    const entriesForDrag = splitSidebarTabSlotEntriesForPartialDrag(
       normalPreviewTabSlotEntries,
+      pendingGroupDrop.tabIds ?? [pendingGroupDrop.tabId],
+      tabById,
+    )
+    return projectSidebarEntriesForPendingDrop(
+      entriesForDrag,
       pendingGroupDrop,
       (entry) => entry.leaves.map((leaf) => leaf.tabId),
     )
-  }, [normalPreviewTabSlotEntries, pendingDropTargetsNormalArea, pendingGroupDrop])
+  }, [normalPreviewTabSlotEntries, pendingDropTargetsNormalArea, pendingGroupDrop, tabById])
 
   const visualBlockOrderedUnpinnedTabSlotEntries = useMemo(() => {
     if (useTransformOnlyBlockReorder) return renderUnpinnedTabSlotEntries
@@ -312,15 +360,28 @@ export function useSidebarLayoutState({
 
   const sidebarSlots = useMemo(
     () => {
-      const slots = buildSidebarSlotsWithPlaceholder(
-        visualBlockOrderedUnpinnedTabSlotEntries,
-        visualTabGroups,
-        (entry) => entry.tab.tabId,
-        (entry) => entry.leaves.map((leaf) => leaf.tabId),
-        placeholderGroup,
-        renderPendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
+      const slots = benchmarkTime(
+        'tabsSidebar.projection.sidebarSlots',
+        () => buildSidebarSlotsWithPlaceholder(
+          visualBlockOrderedUnpinnedTabSlotEntries,
+          visualTabGroups,
+          (entry) => entry.tab.tabId,
+          (entry) => entry.leaves.map((leaf) => leaf.tabId),
+          placeholderGroup,
+          renderPendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
+        ),
+        {
+          groupCount: visualTabGroups.length,
+          tabSlotEntryCount: visualBlockOrderedUnpinnedTabSlotEntries.length,
+        },
       )
-      return coalesceRepeatedSidebarSectionSlots(slots, sectionByGroupId)
+      return benchmarkTime(
+        'tabsSidebar.projection.sidebarSlots.coalesce',
+        () => coalesceRepeatedSidebarSectionSlots(slots, sectionByGroupId),
+        {
+          slotCount: slots.length,
+        },
+      )
     },
     [
       placeholderGroup,
@@ -333,18 +394,45 @@ export function useSidebarLayoutState({
 
   const projectedSidebarSlots = useMemo(
     () => {
-      const slots = buildSidebarSlotsWithPlaceholder(
-        projectedBlockOrderedUnpinnedTabSlotEntries,
-        projectedTabGroups,
-        (entry) => entry.tab.tabId,
-        (entry) => entry.leaves.map((leaf) => leaf.tabId),
-        projectedPlaceholderGroup,
-        pendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
+      const slots = benchmarkTime(
+        'tabsSidebar.projection.projectedSidebarSlots',
+        () => buildSidebarSlotsWithPlaceholder(
+          projectedBlockOrderedUnpinnedTabSlotEntries,
+          projectedTabGroups,
+          (entry) => entry.tab.tabId,
+          (entry) => entry.leaves.map((leaf) => leaf.tabId),
+          projectedPlaceholderGroup,
+          pendingGroupDrop?.sourceGroupPlaceholderSide ?? 'before-dragged-tab',
+        ),
+        {
+          groupCount: projectedTabGroups.length,
+          tabSlotEntryCount: projectedBlockOrderedUnpinnedTabSlotEntries.length,
+        },
       )
-      return coalesceRepeatedSidebarSectionSlots(slots, sectionByGroupId)
+      if (
+        import.meta.env?.DEV &&
+        pendingGroupDrop &&
+        pendingDropTargetsNormalArea &&
+        pendingGroupDrop.targetGroupId &&
+        projectedTabGroups.some((group) => group.id === pendingGroupDrop.targetGroupId)
+      ) {
+        assertSidebarPendingDropProjectedSlotsInvariant({
+          getEntryTabIds: (entry) => entry.leaves.map((leaf) => leaf.tabId),
+          pendingGroupDrop,
+          slots,
+        })
+      }
+      return benchmarkTime(
+        'tabsSidebar.projection.projectedSidebarSlots.coalesce',
+        () => coalesceRepeatedSidebarSectionSlots(slots, sectionByGroupId),
+        {
+          slotCount: slots.length,
+        },
+      )
     },
     [
-      pendingGroupDrop?.sourceGroupPlaceholderSide,
+      pendingDropTargetsNormalArea,
+      pendingGroupDrop,
       projectedBlockOrderedUnpinnedTabSlotEntries,
       projectedPlaceholderGroup,
       projectedTabGroups,
@@ -352,29 +440,41 @@ export function useSidebarLayoutState({
     ],
   )
 
-  const sidebarLayout = useMemo(() => buildSidebarLayoutSnapshot({
-    hoverInsertionState: hoverInsertionState
-      ? {
-          insertionIndex: hoverInsertionState.insertionIndex,
-          slotSizePx: hoverPhantomSlotHeight,
-        }
-      : null,
-    pendingGroupDrop: renderPendingGroupDrop,
-    sectionByGroupId,
-    slots: sidebarSlots,
-  }), [hoverInsertionState, hoverPhantomSlotHeight, renderPendingGroupDrop, sectionByGroupId, sidebarSlots])
+  const sidebarLayout = useMemo(() => benchmarkTime(
+    'tabsSidebar.projection.sidebarLayout',
+    () => buildSidebarLayoutSnapshot({
+      hoverInsertionState: hoverInsertionState
+        ? {
+            insertionIndex: hoverInsertionState.insertionIndex,
+            slotSizePx: hoverPhantomSlotHeight,
+          }
+        : null,
+      pendingGroupDrop: renderPendingGroupDrop,
+      sectionByGroupId,
+      slots: sidebarSlots,
+    }),
+    {
+      slotCount: sidebarSlots.length,
+    },
+  ), [hoverInsertionState, hoverPhantomSlotHeight, renderPendingGroupDrop, sectionByGroupId, sidebarSlots])
 
-  const projectedSidebarLayout = useMemo(() => buildSidebarLayoutSnapshot({
-    hoverInsertionState: hoverInsertionState
-      ? {
-          insertionIndex: hoverInsertionState.insertionIndex,
-          slotSizePx: hoverPhantomSlotHeight,
-        }
-      : null,
-    pendingGroupDrop,
-    sectionByGroupId,
-    slots: projectedSidebarSlots,
-  }), [hoverInsertionState, hoverPhantomSlotHeight, pendingGroupDrop, projectedSidebarSlots, sectionByGroupId])
+  const projectedSidebarLayout = useMemo(() => benchmarkTime(
+    'tabsSidebar.projection.projectedSidebarLayout',
+    () => buildSidebarLayoutSnapshot({
+      hoverInsertionState: hoverInsertionState
+        ? {
+            insertionIndex: hoverInsertionState.insertionIndex,
+            slotSizePx: hoverPhantomSlotHeight,
+          }
+        : null,
+      pendingGroupDrop,
+      sectionByGroupId,
+      slots: projectedSidebarSlots,
+    }),
+    {
+      slotCount: projectedSidebarSlots.length,
+    },
+  ), [hoverInsertionState, hoverPhantomSlotHeight, pendingGroupDrop, projectedSidebarSlots, sectionByGroupId])
 
   const sidebarRowTransformProjection = useMemo(() => {
     if (!useTransformOnlyPendingDrop && !useTransformOnlyBlockReorder) {
@@ -397,11 +497,19 @@ export function useSidebarLayoutState({
         skippedMotionKeys.add(`group-spacer:${groupId}`)
       }
     }
-    return buildSidebarRowTransformProjection({
-      base: sidebarLayout,
-      projected: projectedSidebarLayout,
-      skippedMotionKeys,
-    })
+    return benchmarkTime(
+      'tabsSidebar.projection.rowTransformProjection',
+      () => buildSidebarRowTransformProjection({
+        base: sidebarLayout,
+        projected: projectedSidebarLayout,
+        skippedMotionKeys,
+      }),
+      {
+        baseRowCount: sidebarLayout.rows.length,
+        projectedRowCount: projectedSidebarLayout.rows.length,
+        skippedMotionKeyCount: skippedMotionKeys.size,
+      },
+    )
   }, [
     blockReorderPreviewState,
     pendingGroupDrop,
@@ -424,11 +532,15 @@ export function useSidebarLayoutState({
         dragSourceGroupPlaceholderOverride
           ? normalTabGroups.some((group) => group.id === dragSourceGroupPlaceholderOverride.group.id)
           : false
-      const transactionEntries = appendSidebarEntriesForMissingTabIds(
-        unpinnedTabSlotEntries,
-        tabSlotEntries,
+      const transactionEntries = splitSidebarTabSlotEntriesForPartialDrag(
+        appendSidebarEntriesForMissingTabIds(
+          unpinnedTabSlotEntries,
+          tabSlotEntries,
+          options.activeDrag?.draggedTabIds ?? [],
+          (entry) => entry.leaves.map((leaf) => leaf.tabId),
+        ),
         options.activeDrag?.draggedTabIds ?? [],
-        (entry) => entry.leaves.map((leaf) => leaf.tabId),
+        tabById,
       )
       return prepareSidebarDragTransaction({
         activeDrag: options.activeDrag ?? {},
@@ -462,6 +574,7 @@ export function useSidebarLayoutState({
       sectionByGroupId,
       shouldUsePinnedPreviewPlaceholder,
       sidebarLayout,
+      tabById,
       tabGroups,
       tabSlotEntries,
       unpinnedTabSlotEntries,
@@ -473,7 +586,16 @@ export function useSidebarLayoutState({
       blockReorderPreviewState: runtimeBlockReorderPreviewState = null,
       pendingGroupDrop: runtimePendingGroupDrop = null,
     }: RuntimeSidebarProjectionInput): SidebarRowTransformProjection | null => {
-      const transaction = prepareSidebarRuntimeDragTransaction()
+      // Carry the dragged tab ids so partial-leaf drags project against
+      // split entries even when no prepared drag scene provided them.
+      const transaction = prepareSidebarRuntimeDragTransaction({
+        activeDrag: {
+          draggedTabIds:
+            runtimePendingGroupDrop?.tabIds ??
+            (runtimePendingGroupDrop ? [runtimePendingGroupDrop.tabId] : undefined) ??
+            runtimeBlockReorderPreviewState?.draggedTabIds,
+        },
+      })
       if (runtimePendingGroupDrop) {
         return resolveSidebarDragTransactionProjection(transaction, {
           kind: 'pending-drop',

@@ -141,7 +141,50 @@ export function useSidebarPointerGestureController(options: UseSidebarPointerGes
       .finally(() => endSidebarDragPerformanceSession('pointer-end'))
   }, [flushPendingPointerMoveFrame])
 
+  const cancelActiveTabDragSession = useCallback((): boolean => {
+    const context = flowContextRef.current
+    if (!context?.dragSessionRef.current) return false
+    // Drop any queued move frame — a canceled gesture must not apply one
+    // more reorder before tearing down.
+    const rafId = pointerMoveFrameRafIdRef.current
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId)
+      pointerMoveFrameRafIdRef.current = null
+    }
+    pendingPointerMoveFrameRef.current = null
+    void finishDragSession()
+    return true
+  }, [finishDragSession])
+
+  // `pointercancel` = system revoked the pointer mid-gesture. Committing
+  // here (the old behavior: pointercancel shared the pointerup handler)
+  // could tear the tab out or reorder it from a gesture the user never
+  // released; cancel the session instead. Group drags keep the legacy
+  // end-handler path.
+  const handleTrackedPointerCancel = useCallback((event: PointerEvent) => {
+    if (cancelActiveTabDragSession()) {
+      endSidebarDragPerformanceSession('pointer-cancel')
+      return
+    }
+    handleTrackedPointerEnd(event)
+  }, [cancelActiveTabDragSession, handleTrackedPointerEnd])
+
+  // Escape cancels an in-flight sidebar tab drag.
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (cancelActiveTabDragSession()) {
+        event.preventDefault()
+        event.stopPropagation()
+        endSidebarDragPerformanceSession('escape-cancel')
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown, { capture: true })
+    return () => window.removeEventListener('keydown', handleKeyDown, { capture: true })
+  }, [cancelActiveTabDragSession])
+
   useWindowPointerDragListeners({
+    onPointerCancel: handleTrackedPointerCancel,
     onPointerEnd: handleTrackedPointerEnd,
     onPointerMove: handleTrackedPointerMove,
   })

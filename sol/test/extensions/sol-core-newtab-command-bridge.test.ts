@@ -148,7 +148,7 @@ test('newtab start-chat accepts Sol Core extension internal-page envelopes', () 
   }])
 })
 
-test('newtab open-url can request fullscreen promotion from Sol Core extension envelopes', () => {
+test('newtab open-url can request fullscreen promotion from Sol Core envelopes', () => {
   const { handlers, openedUrls } = createFakeCommandHost()
 
   const handled = handlers.handlePageMessage(CONTENT_VIEW_INTERNAL_PAGE_CHANNEL, [{
@@ -162,7 +162,7 @@ test('newtab open-url can request fullscreen promotion from Sol Core extension e
 
   assert.equal(handled, true)
   assert.deepEqual(openedUrls, [{
-    url: 'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
+    url: 'sol://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
     options: { fullscreen: true },
   }])
 })
@@ -180,7 +180,7 @@ test('newtab split-url accepts Sol Core extension internal-page envelopes', () =
 
   assert.equal(handled, true)
   assert.deepEqual(splitUrls, [
-    'chrome-extension://ipfpagldkkhnhogkiickbhfhealnoimd/pages/terminal/index.html?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
+    'sol://terminal/?scopeId=scope-1&conversationId=chat-1&terminalInstanceId=term-1',
   ])
 })
 

@@ -46,10 +46,10 @@ import {
 // simple fire-and-forget action and lives in the registry.
 
 export type BrowserShortcutMainHandlers = Partial<
-  Record<BrowserShortcutId, () => void>
+  Record<BrowserShortcutId, (options: BrowserShortcutDispatchOptions) => void>
 >
 
-interface BrowserShortcutDispatchOptions {
+export interface BrowserShortcutDispatchOptions {
   allowVisibleFallback?: boolean
   source?: 'keyboard' | 'menu'
   targetWindow?: BrowserWindow
@@ -123,7 +123,7 @@ function dispatchShortcut(
     }
     if (handler) {
       try {
-        handler()
+        handler(options)
       } catch (error) {
         console.error(
           `[browser-shortcuts] main handler for "${id}" threw`,
@@ -170,8 +170,14 @@ export function dispatchBrowserShortcut(
  * `globalShortcut`. Used by the application menu so a menu pick fires
  * exactly the same code path as the keyboard accelerator.
  */
-export function runBrowserShortcut(id: BrowserShortcutId): void {
-  dispatchShortcut(id, { allowVisibleFallback: true, source: 'menu' })
+export function runBrowserShortcut(
+  id: BrowserShortcutId,
+  options: { source?: BrowserShortcutDispatchOptions['source'] } = {},
+): void {
+  dispatchShortcut(id, {
+    allowVisibleFallback: true,
+    source: options.source ?? 'menu',
+  })
 }
 
 function unregisterAll(): void {

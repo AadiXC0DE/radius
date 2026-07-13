@@ -37,6 +37,97 @@ function maybeReuseSidebarTabSlotEntry(
   return entry
 }
 
+/**
+ * Suffix appended to a slot id when a drag carries only SOME of a split
+ * slot's leaves. The dragged leaves project as their own synthetic entry
+ * (this id) while the residual leaves keep the original slot id, so the
+ * origin row's DOM identity survives the preview.
+ */
+export const SIDEBAR_PARTIAL_DRAG_SLOT_ID_SUFFIX = '::drag'
+
+function sidebarPartialDragSlotId(slotId: string): string {
+  return `${slotId}${SIDEBAR_PARTIAL_DRAG_SLOT_ID_SUFFIX}`
+}
+
+function buildLeafSubsetEntry(
+  entry: TabSlotEntry,
+  leaves: TabSlotEntry['leaves'],
+  slotId: string,
+  tabById: ReadonlyMap<number, BrowserTab>,
+): TabSlotEntry {
+  const primaryLeaf = leaves[0]
+  return {
+    kind: leaves.length > 1 ? 'split' : 'single',
+    slotId,
+    tab: (primaryLeaf ? tabById.get(primaryLeaf.tabId) : undefined) ?? entry.tab,
+    leaves,
+  }
+}
+
+/**
+ * Narrow an entry to the given leaves (for drag ghosts/snapshots of a
+ * partial-leaf drag). Returns the entry unchanged when the leaves cover it.
+ */
+export function narrowSidebarTabSlotEntryToLeaves(
+  entry: TabSlotEntry,
+  leafTabIds: readonly number[],
+  tabById: ReadonlyMap<number, BrowserTab>,
+): TabSlotEntry {
+  const leafTabIdSet = new Set(leafTabIds)
+  const narrowedLeaves = entry.leaves.filter((leaf) => leafTabIdSet.has(leaf.tabId))
+  if (narrowedLeaves.length === 0 || narrowedLeaves.length === entry.leaves.length) {
+    return entry
+  }
+  return buildLeafSubsetEntry(entry, narrowedLeaves, sidebarPartialDragSlotId(entry.slotId), tabById)
+}
+
+/**
+ * Split any entry that contains SOME (but not all) of the dragged tab ids
+ * into a residual entry (remaining leaves, original slot id) plus a synthetic
+ * dragged entry (dragged leaves only). Downstream drag projections move
+ * entries whole, so without this a partial-leaf drag out of a split row
+ * would relocate the entire split. Returns the input array when no entry
+ * needs splitting.
+ */
+export function splitSidebarTabSlotEntriesForPartialDrag(
+  entries: readonly TabSlotEntry[],
+  draggedTabIds: readonly number[] | null | undefined,
+  tabById: ReadonlyMap<number, BrowserTab>,
+): readonly TabSlotEntry[] {
+  if (!draggedTabIds || draggedTabIds.length === 0) return entries
+  const draggedTabIdSet = new Set(draggedTabIds)
+  const needsSplit = entries.some((entry) => {
+    const draggedLeafCount = entry.leaves.filter((leaf) => draggedTabIdSet.has(leaf.tabId)).length
+    return draggedLeafCount > 0 && draggedLeafCount < entry.leaves.length
+  })
+  if (!needsSplit) return entries
+
+  const nextEntries: TabSlotEntry[] = []
+  for (const entry of entries) {
+    const draggedLeaves = entry.leaves.filter((leaf) => draggedTabIdSet.has(leaf.tabId))
+    if (draggedLeaves.length === 0 || draggedLeaves.length === entry.leaves.length) {
+      nextEntries.push(entry)
+      continue
+    }
+    const residualLeaves = entry.leaves.filter((leaf) => !draggedTabIdSet.has(leaf.tabId))
+    const residualEntry = buildLeafSubsetEntry(entry, residualLeaves, entry.slotId, tabById)
+    const draggedEntry = buildLeafSubsetEntry(
+      entry,
+      draggedLeaves,
+      sidebarPartialDragSlotId(entry.slotId),
+      tabById,
+    )
+    // Keep the flat leaf order stable: a dragged first leaf stays in front
+    // of the residual so leaf-count order indexes are unchanged by the split.
+    if (entry.leaves[0] && draggedTabIdSet.has(entry.leaves[0].tabId)) {
+      nextEntries.push(draggedEntry, residualEntry)
+    } else {
+      nextEntries.push(residualEntry, draggedEntry)
+    }
+  }
+  return nextEntries
+}
+
 export function buildSidebarTabSlotEntries(
   tabs: readonly BrowserTab[],
   tabSlots: readonly TabSlotView[],

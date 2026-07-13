@@ -226,8 +226,11 @@ function buildPinnedDropOrder(
   insertionIndex: number,
 ): number[] {
   const pinnedTabIdsWithoutDragged = pinnedEntries
-    .filter((entry) => !entry.leaves.some((leaf) => leaf.tabId === tabId))
-    .map((entry) => entry.tab.tabId)
+    .flatMap((entry) => {
+      const onlyLeaf = entry.leaves.length === 1 ? entry.leaves[0] : null
+      if (!onlyLeaf || onlyLeaf.tabId === tabId) return []
+      return [onlyLeaf.tabId]
+    })
   const targetIndex = Math.max(
     0,
     Math.min(pinnedTabIdsWithoutDragged.length, Math.floor(insertionIndex)),
@@ -488,7 +491,12 @@ export function handleSidebarTabPointerMove(
     pinnedTabSlotEntriesLength,
     sourcePinned: current.sourcePinned,
   })
+  // Split rows drag as multi-leaf blocks; pinned tiles are single tabs, so
+  // offering the pinned drop surface to a multi-leaf drag would half-pin the
+  // block (pin one leaf, strand the rest). Gate the surface off entirely.
+  const multiLeafDrag = current.draggedTabIds.length > 1
   const pinnedDropSurfaceEntered =
+    !multiLeafDrag &&
     !leftStripBand &&
     (current.sourcePinned
       ? (
@@ -506,6 +514,7 @@ export function handleSidebarTabPointerMove(
       : normalTabPinnedEntryActive) &&
     !pointerInPinnedGroupDropZone
   const pinnedDropSurfaceRetained =
+    !multiLeafDrag &&
     current.pinnedDropSurfaceLatched &&
     !leftStripBand &&
     (current.sourcePinned
@@ -531,29 +540,31 @@ export function handleSidebarTabPointerMove(
   current.pinnedDropSurfaceLatched = pinnedDropSurfaceActive
   if (pinnedDropSurfaceActive !== wasPinnedDropSurfaceActive) {
     setPinnedDropTargetActive(pinnedDropSurfaceActive)
-    logSidebarDragDebug('pinned-drag:surface-change', {
-      draggedLeadingEdgeInPinnedDropZoneExitBuffer,
-      leftStripBand,
-      normalTabPinnedEntryActive,
-      normalTabPinnedRetainActive,
-      pinnedBoundary,
-      pinnedBoundaryRect: summarizeClientRect(pinnedBoundaryRect),
-      pinnedDropSurfaceActive,
-      pinnedDropSurfaceEntered,
-      pinnedDropSurfaceRetained,
-      pinnedDropZoneRect: summarizeClientRect(pinnedDropZoneRect),
-      pointer: { x: event.clientX, y: event.clientY },
-      pointerInPinnedDropZone,
-      pointerInPinnedDropZoneExitBuffer,
-      pointerInPinnedGroupDropZone,
-      projectedSourceCenterY,
-      projectedSourceTop,
-      sourceGrabOffsetY,
-      sourcePinnedBoundaryExitSlopPx,
-      sourcePinned: current.sourcePinned,
-      tabId: current.tabId,
-      wasPinnedDropSurfaceActive,
-    })
+    if (dragDebugEnabled) {
+      logSidebarDragDebug('pinned-drag:surface-change', {
+        draggedLeadingEdgeInPinnedDropZoneExitBuffer,
+        leftStripBand,
+        normalTabPinnedEntryActive,
+        normalTabPinnedRetainActive,
+        pinnedBoundary,
+        pinnedBoundaryRect: summarizeClientRect(pinnedBoundaryRect),
+        pinnedDropSurfaceActive,
+        pinnedDropSurfaceEntered,
+        pinnedDropSurfaceRetained,
+        pinnedDropZoneRect: summarizeClientRect(pinnedDropZoneRect),
+        pointer: { x: event.clientX, y: event.clientY },
+        pointerInPinnedDropZone,
+        pointerInPinnedDropZoneExitBuffer,
+        pointerInPinnedGroupDropZone,
+        projectedSourceCenterY,
+        projectedSourceTop,
+        sourceGrabOffsetY,
+        sourcePinnedBoundaryExitSlopPx,
+        sourcePinned: current.sourcePinned,
+        tabId: current.tabId,
+        wasPinnedDropSurfaceActive,
+      })
+    }
   }
   if (dragDebugEnabled) {
     logSidebarDragDebug('move:zones', {
@@ -756,21 +767,23 @@ export function handleSidebarTabPointerMove(
           sourcePinned: current.sourcePinned,
           targetIndex: pinnedDropIndex,
         })
-      logSidebarDragDebug('pinned-drag:preview', {
-        currentPinnedDropIndex: current.pinnedDropIndex,
-        pinnedDropIndex,
-        pinnedDropSurfaceActive,
-        pinnedPreviewLayout: pinnedPreviewLayout
-          ? {
-              index: pinnedPreviewLayout.index,
-              rect: pinnedPreviewLayout.rect,
-            }
-          : null,
-        pointer: { x: event.clientX, y: event.clientY },
-        sourcePinned: current.sourcePinned,
-        tabId: current.tabId,
-        usedPinnedRuntimePreview,
-      })
+      if (dragDebugEnabled) {
+        logSidebarDragDebug('pinned-drag:preview', {
+          currentPinnedDropIndex: current.pinnedDropIndex,
+          pinnedDropIndex,
+          pinnedDropSurfaceActive,
+          pinnedPreviewLayout: pinnedPreviewLayout
+            ? {
+                index: pinnedPreviewLayout.index,
+                rect: pinnedPreviewLayout.rect,
+              }
+            : null,
+          pointer: { x: event.clientX, y: event.clientY },
+          sourcePinned: current.sourcePinned,
+          tabId: current.tabId,
+          usedPinnedRuntimePreview,
+        })
+      }
       if (usedPinnedRuntimePreview) {
         if (current.pinnedDropIndex !== pinnedDropIndex) {
           setPinnedDropPreviewIndex(null)
@@ -1292,7 +1305,9 @@ export function handleSidebarTabPointerMove(
           }
           collapsedGroupDragOpenRef.current = null
           allowedCollapsedGroupDropRef.current = groupId
-          const dropTarget = computeSidebarSlotDropTarget(activeSession.latestClientY, [activeSession.tabId], {
+          // Exclude every dragged leaf (split rows drag as blocks): excluding
+          // only the primary tab skews the order index for multi-leaf drags.
+          const dropTarget = computeSidebarSlotDropTarget(activeSession.latestClientY, activeSession.draggedTabIds, {
             allowedCollapsedGroupId: groupId,
             bottomExitBufferPx: TAB_GROUP_BOTTOM_EXIT_BUFFER_PX,
             bottomExitGroupId: groupId,
@@ -1827,13 +1842,15 @@ export function handleSidebarTabPointerMove(
           sourcePinned: true,
           targetIndex: pinnedDropIndex,
         })
-      logSidebarDragDebug('pinned-drag:initial-preview', {
-        pinnedDropIndex,
-        pinnedDropZoneRect: summarizeClientRect(pinnedDropZoneRect),
-        pointer: { x: event.clientX, y: event.clientY },
-        tabId: current.tabId,
-        usedInitialPinnedRuntimePreview,
-      })
+      if (dragDebugEnabled) {
+        logSidebarDragDebug('pinned-drag:initial-preview', {
+          pinnedDropIndex,
+          pinnedDropZoneRect: summarizeClientRect(pinnedDropZoneRect),
+          pointer: { x: event.clientX, y: event.clientY },
+          tabId: current.tabId,
+          usedInitialPinnedRuntimePreview,
+        })
+      }
     }
     const initialGrabOffsetY =
       current.sourcePinned && initialPreviewShape === 'pinned'
@@ -2064,6 +2081,7 @@ export async function handleSidebarTabPointerEnd(
   if (!current || event.pointerId !== current.pointerId) {
     return false
   }
+  const dragDebugEnabled = isSidebarDragDebugEnabled()
   const stageAtRelease = current.dragStage
   const releaseProjection = current.dragProjection
   const projectionOwnsRelease =
@@ -2185,48 +2203,56 @@ export async function handleSidebarTabPointerEnd(
     releaseProjection?.placement.kind === 'pinned-tab' &&
     stageAtRelease !== 'pressed' &&
     projectionPinnedDropIndex !== null
-  const effectiveReleasedInPinnedDropZone = projectionOwnsRelease
-    ? projectionPinnedDropActive
-    : shouldUseSidebarPinnedDropZoneRelease({
-        pendingGroupDrop: releasePreviewPendingGroupDrop,
-        releasedInPinnedDropZone,
-        tabGroups,
-        tabId: current.tabId,
-      }) || projectionPinnedDropActive
+  // Multi-leaf (split-row) drags never commit onto the pinned surface: the
+  // pinned tile model is single-tab, and pinning one leaf would strand the
+  // rest of the block (see the matching move-handler gate).
+  const multiLeafReleaseDrag = current.draggedTabIds.length > 1
+  const effectiveReleasedInPinnedDropZone =
+    !multiLeafReleaseDrag &&
+    (projectionOwnsRelease
+      ? projectionPinnedDropActive
+      : shouldUseSidebarPinnedDropZoneRelease({
+          pendingGroupDrop: releasePreviewPendingGroupDrop,
+          releasedInPinnedDropZone,
+          tabGroups,
+          tabId: current.tabId,
+        }) || projectionPinnedDropActive)
   const finalPinnedDropIndex = effectiveReleasedInPinnedDropZone
     ? projectionPinnedDropIndex ?? current.pinnedDropIndex ?? releasedPinnedDropIndex
     : null
   resetCollapsedGroupDragOpenDwell()
-  logSidebarDragDebug('release:start', {
-    cachedPinnedGroupDrop: summarizeSidebarPendingDrop(current.lastPinnedGroupPendingDrop),
-    effectiveReleasedInPinnedDropZone,
-    finalPinnedDropIndex,
-    pendingGroupDrop: summarizeSidebarPendingDrop(pendingGroupDropRef.current),
-    projectedPendingGroupDrop: summarizeSidebarPendingDrop(projectionPendingGroupDrop),
-    projectionPlacement: releaseProjection?.placement ?? null,
-    pointer: { x: event.clientX, y: event.clientY },
-    releasePendingPinnedGroupMembership: summarizeSidebarPendingDrop(releasePendingPinnedGroupMembership),
-    releasedInPinnedBoundary,
-    releasedInPinnedDropZone,
-    releasedInPinnedGroupDropZone,
-    releasedInPinnedGroupDropZoneCore,
-    releasedLeadingEdgeInPinnedDropZone,
-    releasedPinnedBoundary,
-    releasedPinnedBoundaryRect: summarizeClientRect(releasedPinnedBoundaryRect),
-    releasedPinnedDropZoneRect: summarizeClientRect(releasedPinnedDropZoneRect),
-    releasedPinnedDropIndex,
-    releasedPinnedGroupSourceExitActive,
-    releasedPointerInPinnedDropZone,
-    releasedProjectedSourceCenterY,
-    releasedProjectedSourceTop,
-    releasedSourceGrabOffsetY,
-    releasedSourcePinnedBoundaryExitSlopPx,
-    releaseSourcePinnedGroup,
-    sourceGroupId: current.sourceGroupId,
-    sourcePinned: current.sourcePinned,
-    stageAtRelease,
-    tabId: current.tabId,
-  })
+  if (dragDebugEnabled) {
+    logSidebarDragDebug('release:start', {
+      cachedPinnedGroupDrop: summarizeSidebarPendingDrop(current.lastPinnedGroupPendingDrop),
+      effectiveReleasedInPinnedDropZone,
+      finalPinnedDropIndex,
+      pendingGroupDrop: summarizeSidebarPendingDrop(pendingGroupDropRef.current),
+      projectedPendingGroupDrop: summarizeSidebarPendingDrop(projectionPendingGroupDrop),
+      projectionPlacement: releaseProjection?.placement ?? null,
+      pointer: { x: event.clientX, y: event.clientY },
+      releasePendingPinnedGroupMembership: summarizeSidebarPendingDrop(releasePendingPinnedGroupMembership),
+      releasedInPinnedBoundary,
+      releasedInPinnedDropZone,
+      releasedInPinnedGroupDropZone,
+      releasedInPinnedGroupDropZoneCore,
+      releasedLeadingEdgeInPinnedDropZone,
+      releasedPinnedBoundary,
+      releasedPinnedBoundaryRect: summarizeClientRect(releasedPinnedBoundaryRect),
+      releasedPinnedDropZoneRect: summarizeClientRect(releasedPinnedDropZoneRect),
+      releasedPinnedDropIndex,
+      releasedPinnedGroupSourceExitActive,
+      releasedPointerInPinnedDropZone,
+      releasedProjectedSourceCenterY,
+      releasedProjectedSourceTop,
+      releasedSourceGrabOffsetY,
+      releasedSourcePinnedBoundaryExitSlopPx,
+      releaseSourcePinnedGroup,
+      sourceGroupId: current.sourceGroupId,
+      sourcePinned: current.sourcePinned,
+      stageAtRelease,
+      tabId: current.tabId,
+    })
+  }
   if (
     releasedInPinnedGroupDropZone &&
     stageAtRelease !== 'pressed' &&
@@ -2304,18 +2330,20 @@ export async function handleSidebarTabPointerEnd(
       setSidebarDragProjectionFromPendingDrop(current, nextPendingGroupDrop, {
         isPinnedGroupId: (groupId) => tabGroups.some((group) => group.id === groupId && group.pinned),
       })
-      logSidebarDragDebug('release:pinned-group-target', {
-        dropTarget,
-        nextPendingGroupDrop: summarizeSidebarPendingDrop(nextPendingGroupDrop),
-        pendingMembership: summarizeSidebarPendingDrop(pendingMembership),
-        pointer: { x: event.clientX, y: event.clientY },
-        rawDropTarget,
-        targetGroupId,
-        targetGroupTabIndex,
-        tabId: current.tabId,
-      })
+      if (dragDebugEnabled) {
+        logSidebarDragDebug('release:pinned-group-target', {
+          dropTarget,
+          nextPendingGroupDrop: summarizeSidebarPendingDrop(nextPendingGroupDrop),
+          pendingMembership: summarizeSidebarPendingDrop(pendingMembership),
+          pointer: { x: event.clientX, y: event.clientY },
+          rawDropTarget,
+          targetGroupId,
+          targetGroupTabIndex,
+          tabId: current.tabId,
+        })
+      }
       updatePendingGroupDrop(nextPendingGroupDrop)
-    } else {
+    } else if (dragDebugEnabled) {
       logSidebarDragDebug('release:pinned-group-target:null', {
         dropTarget,
         pendingMembership: summarizeSidebarPendingDrop(pendingMembership),
@@ -2356,18 +2384,20 @@ export async function handleSidebarTabPointerEnd(
     tabId: current.tabId,
     visitedPinnedDropSurface: current.visitedPinnedDropSurface,
   })
-  logSidebarDragDebug('release:commit-decision', {
-    cachedPinnedGroupDrop: summarizeSidebarPendingDrop(current.lastPinnedGroupPendingDrop),
-    pendingGroupDrop: summarizeSidebarPendingDrop(pendingGroupDropRef.current),
-    releasePlanKind: releasePlan.kind,
-    releasePinnedGroupPendingDrop: summarizeSidebarPendingDrop(releasePinnedGroupPendingDrop),
-    shouldUnpinSourcePinnedTab:
-      releasePlan.kind === 'sidebar-slot'
-        ? releasePlan.shouldUnpinSourcePinnedTab
-        : false,
-    stageAtRelease,
-    tabId: current.tabId,
-  })
+  if (dragDebugEnabled) {
+    logSidebarDragDebug('release:commit-decision', {
+      cachedPinnedGroupDrop: summarizeSidebarPendingDrop(current.lastPinnedGroupPendingDrop),
+      pendingGroupDrop: summarizeSidebarPendingDrop(pendingGroupDropRef.current),
+      releasePlanKind: releasePlan.kind,
+      releasePinnedGroupPendingDrop: summarizeSidebarPendingDrop(releasePinnedGroupPendingDrop),
+      shouldUnpinSourcePinnedTab:
+        releasePlan.kind === 'sidebar-slot'
+          ? releasePlan.shouldUnpinSourcePinnedTab
+          : false,
+      stageAtRelease,
+      tabId: current.tabId,
+    })
+  }
   // Split-drop release must win before the sidebar placement commit below.
   // Otherwise a stale pending group/drop projection can briefly move the tab
   // as a normal row before the split layout replaces it.
@@ -2484,26 +2514,31 @@ export async function handleSidebarTabPointerEnd(
     holdNormalRowsForPinnedTabHandoff()
   }
 
-  if (releasePlan.pendingGroupDrop) {
-    updatePendingGroupDrop(releasePlan.pendingGroupDrop)
-  }
-  commitPendingGroupDrop(current.tabId)
-  if (releasePlan.shouldUnpinSourcePinnedTab) {
-    setTabPinned(current.tabId, false, { preserveOrder: true })
-  }
+  dragSessionRef.current = null
+  flushSync(() => {
+    if (releasePlan.pendingGroupDrop) {
+      updatePendingGroupDrop(releasePlan.pendingGroupDrop)
+    }
+    commitPendingGroupDrop(current.tabId)
+    if (releasePlan.shouldUnpinSourcePinnedTab) {
+      setTabPinned(current.tabId, false, { preserveOrder: true })
+    }
+    setDraggingTabId(null)
+    setDragSourceGroupPlaceholder(null)
+    setPinnedDropPreviewIndex(null)
+    setPinnedDropTargetActive(false)
+    clearLocalHoverInsertionState()
+
+    if (!current.previewSessionId) {
+      setTornOutTabId(null)
+      setReorderingTabId(null)
+      setRendererDragGhost(null)
+    }
+  })
   settleSidebarRuntimeReorderPreviewAfterCommit()
   clearSidebarDragScene()
-  dragSessionRef.current = null
-  setDraggingTabId(null)
-  setDragSourceGroupPlaceholder(null)
-  setPinnedDropPreviewIndex(null)
-  setPinnedDropTargetActive(false)
-  clearLocalHoverInsertionState()
 
   if (!current.previewSessionId) {
-    setTornOutTabId(null)
-    setReorderingTabId(null)
-    setRendererDragGhost(null)
     sourceHoverActiveRef.current = false
     if (stageAtRelease === 'pressed') {
       void discardTabTearOutPrime()

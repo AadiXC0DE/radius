@@ -749,14 +749,34 @@ export function useSidebarDragGeometry({
     recordSidebarDragPerformanceCounter('domRectReads')
     const stripRect = strip.getBoundingClientRect()
     const tabBarRect = getScreenRect(stripRect)
-    const slots: Array<{ tabId: number; rect: ReturnType<typeof getScreenRect> }> = []
-    for (const tab of publishTabsRef.current) {
-      const element = tabElementRefs.current.get(tab.tabId)
+    // Entry-aligned publish: one slot per visual row (a split row is one
+    // entry carrying every leaf tabId), so main's midpoint hit-test yields
+    // entry indexes and consumers can convert them to tab-strip indexes
+    // via the published `tabIds`.
+    const slots: Array<{
+      tabId: number
+      tabIds: number[]
+      rect: ReturnType<typeof getScreenRect>
+    }> = []
+    const publishedTabIds = new Set<number>()
+    for (const entry of tabSlotEntriesRef.current) {
+      const entryTabIds = entry.leaves.length > 0
+        ? entry.leaves.map((leaf) => leaf.tabId)
+        : [entry.tab.tabId]
+      const anchorTabId = entryTabIds.find((tabId) => tabElementRefs.current.has(tabId))
+      if (anchorTabId === undefined) continue
+      if (entryTabIds.some((tabId) => publishedTabIds.has(tabId))) continue
+      const element = tabElementRefs.current.get(anchorTabId)
       if (!element) continue
       recordSidebarDragPerformanceCounter('domRectReads')
       const rect = element.getBoundingClientRect()
       if (rect.height < 4) continue
-      slots.push({ tabId: tab.tabId, rect: getScreenRect(rect) })
+      for (const tabId of entryTabIds) publishedTabIds.add(tabId)
+      slots.push({
+        tabId: anchorTabId,
+        tabIds: entryTabIds,
+        rect: getScreenRect(rect),
+      })
     }
     window.browserShell.publishTearOutTargetBarLayout({
       tabBarRect,
@@ -764,13 +784,13 @@ export function useSidebarDragGeometry({
       orientation: 'vertical',
     })
     if (isSidebarDragDebugEnabled()) {
-      const publishedTabIds = slots.map((slot) => slot.tabId)
+      const coveredTabIds = [...publishedTabIds]
       const missingTabIds = publishTabsRef.current
         .map((tab) => tab.tabId)
-        .filter((tabId) => !publishedTabIds.includes(tabId))
+        .filter((tabId) => !publishedTabIds.has(tabId))
       const signature = JSON.stringify({
         missingTabIds,
-        publishedTabIds,
+        publishedTabIds: coveredTabIds,
         tabBarRect,
       })
       if (signature !== lastPublishedLayoutDebugSignatureRef.current || missingTabIds.length > 0) {
@@ -779,13 +799,41 @@ export function useSidebarDragGeometry({
           missingTabIds: summarizeIds(missingTabIds),
           orientation: 'vertical',
           publishedSlots: slots.slice(0, 16),
-          publishedTabIds: summarizeIds(publishedTabIds),
+          publishedTabIds: summarizeIds(coveredTabIds),
           tabBarRect,
           totalTabs: publishTabsRef.current.length,
         })
       }
     }
   }, [])
+
+  // A cross-window hover just entered this strip: the source drag is now
+  // hit-testing against this window's cached layout in main, which may be
+  // up to its staleness window (5s) old. Re-publish immediately so the
+  // insertion-index math runs against fresh geometry.
+  useEffect(() => {
+    return window.browserShell.onTearOutTargetHoverEnter((event) => {
+      if ((event.orientation ?? 'horizontal') !== 'vertical') return
+      publishLayoutNow()
+    })
+  }, [publishLayoutNow])
+
+  // While an in-window strip drag is active (prepared scene, not lifted into
+  // a native tear-out), structural-fallback commits re-run the slot-change
+  // effect below many times per gesture. The published tear-out target layout
+  // only feeds CROSS-WINDOW hover consumers, which cannot be hovering this
+  // strip mid-gesture (the hover-enter republish above covers them the moment
+  // one arrives), so skip those publishes and flush once when the drag scene
+  // clears on release. Lift (tornOut*) publishes immediately: the source
+  // window is a re-dock target for its own torn-out preview.
+  const suppressedDragCommitLayoutPublishRef = useRef(false)
+  const flushSuppressedTearOutLayoutPublish = useCallback(() => {
+    if (!suppressedDragCommitLayoutPublishRef.current) return
+    suppressedDragCommitLayoutPublishRef.current = false
+    // The release commit renders after the synchronous scene clear; defer a
+    // frame so the rect reads observe the committed row order.
+    window.requestAnimationFrame(() => publishLayoutNow())
+  }, [publishLayoutNow])
 
   useEffect(() => {
     const strip = stripRef.current
@@ -837,7 +885,16 @@ export function useSidebarDragGeometry({
   }, [publishLayoutNow, refreshSidebarDragGeometry])
 
   useEffect(() => {
-    publishLayoutNow()
+    const inStripDragActive =
+      sidebarDragSceneRef.current !== null &&
+      tornOutTabId === null &&
+      tornOutGroupId === null
+    if (inStripDragActive) {
+      suppressedDragCommitLayoutPublishRef.current = true
+    } else {
+      suppressedDragCommitLayoutPublishRef.current = false
+      publishLayoutNow()
+    }
     window.requestAnimationFrame(refreshSidebarDragGeometry)
   }, [
     hoverInsertionState,
@@ -845,6 +902,7 @@ export function useSidebarDragGeometry({
     pinnedGroupSidebarSlots,
     publishLayoutNow,
     refreshSidebarDragGeometry,
+    sidebarDragSceneRef,
     sidebarSlots,
     sidebarWidth,
     tabGroups,
@@ -1289,6 +1347,7 @@ export function useSidebarDragGeometry({
     computeSidebarPlacementSlot,
     computeSidebarSlotDropTarget,
     findCollapsedGroupTitleAtPointer,
+    flushSuppressedTearOutLayoutPublish,
     freezeSidebarBlockTargetGeometry,
     getSidebarDragItems,
     readDragPreviewTargetScreenRect,

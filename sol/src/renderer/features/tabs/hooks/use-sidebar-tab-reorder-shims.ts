@@ -26,6 +26,10 @@ interface UseSidebarTabReorderShimsArgs {
     tabIds: readonly number[],
     targetOrderIndex: number,
     targetGroup: TabGroupMembershipTarget,
+    options?: {
+      anchorTabId?: number | null
+      anchorPosition?: 'before' | 'after'
+    },
   ) => void
   reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void
   reorderTabGroup: (groupId: string, newIndex: number, options?: ReorderTabGroupOptions) => void
@@ -194,8 +198,21 @@ export function useSidebarTabReorderShims({
         liveTabIds: liveTabIdsWithoutDragged,
         newIndex,
       })
+      // Anchor-tab commit: the absolute index above is computed from
+      // render-time state, but the runtime applies it against the live
+      // manager order — which can shift mid-drag. Pass the anchor tab so
+      // the commit re-resolves the index against the live order.
+      const clampedFrameIndex = Math.max(0, Math.min(frameTabIds.length, Math.floor(newIndex)))
+      const beforeAnchorTabId = frameTabIds[clampedFrameIndex]
+      const afterAnchorTabId = frameTabIds[frameTabIds.length - 1]
+      const anchorOptions = beforeAnchorTabId !== undefined
+        ? { anchorTabId: beforeAnchorTabId, anchorPosition: 'before' as const }
+        : afterAnchorTabId !== undefined
+          ? { anchorTabId: afterAnchorTabId, anchorPosition: 'after' as const }
+          : {}
       logSidebarDragDebug('commit-shim:move-to-unpinned-sidebar-slot', {
         absoluteIndex,
+        anchorOptions,
         draggedTabIds: [...draggedTabIds],
         frameTabIds,
         legacyOffset: targetPinnedGroup
@@ -221,7 +238,7 @@ export function useSidebarTabReorderShims({
         targetGroup,
         targetPinnedGroup,
       })
-      moveTabToSidebarSlot(tabIds, absoluteIndex, targetGroup)
+      moveTabToSidebarSlot(tabIds, absoluteIndex, targetGroup, anchorOptions)
     },
     [
       moveTabToSidebarSlot,

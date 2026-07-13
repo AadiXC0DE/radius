@@ -88,12 +88,15 @@ export function useSidebarPendingGroupDrop({
         tabId,
       })
       recordSidebarDragPerformanceCounter('commitWrites')
-      clearPendingGroupDrop()
-      commitSidebarPendingGroupDrop({
-        moveTabToSidebarSlot,
-        pendingGroupDrop: pending,
-        tabId,
-      })
+      try {
+        commitSidebarPendingGroupDrop({
+          moveTabToSidebarSlot,
+          pendingGroupDrop: pending,
+          tabId,
+        })
+      } finally {
+        clearPendingGroupDrop()
+      }
     },
     [clearPendingGroupDrop, moveTabToSidebarSlot],
   )

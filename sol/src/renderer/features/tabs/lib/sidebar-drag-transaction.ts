@@ -477,28 +477,17 @@ function getTargetGroupOrderIndex(input: {
 	return orderIndex
 }
 
-function addPreparedTargetCommand<TabEntry extends { slotId: string }>(
-  commands: Map<SidebarDragTargetSignature, PreparedSidebarDragTargetCommand>,
-  transaction: PreparedSidebarDragTransaction<TabEntry>,
+function addPreparedTargetCandidate(
+  candidates: Map<SidebarDragTargetSignature, SidebarDragTransactionProjectionTarget>,
   target: SidebarDragTransactionProjectionTarget,
 ) {
   const signature = sidebarDragTransactionTargetSignature(target)
-  if (commands.has(signature)) return
-  const result = computeSidebarDragTransactionProjectionResult(transaction, target)
-  if (!result) return
-  commands.set(signature, {
-    runtimeCommand: createSidebarRuntimeTransformCommand(
-      result.projection,
-      result.targetLayout,
-      result.groupBackgroundHeights,
-      result.footerTransformY,
-    ),
-    signature,
-  })
+  if (candidates.has(signature)) return
+  candidates.set(signature, target)
 }
 
 function preparePendingDropTargets<TabEntry extends { slotId: string }>(
-  commands: Map<SidebarDragTargetSignature, PreparedSidebarDragTargetCommand>,
+  candidates: Map<SidebarDragTargetSignature, SidebarDragTransactionProjectionTarget>,
   transaction: PreparedSidebarDragTransaction<TabEntry>,
 ) {
   const draggedTabIds = getTransactionDraggedTabIds(transaction)
@@ -517,7 +506,7 @@ function preparePendingDropTargets<TabEntry extends { slotId: string }>(
   for (const direction of directions) {
     for (const sourceGroupPlaceholderSide of placeholderSides) {
       for (let targetOrderIndex = 0; targetOrderIndex <= maxOrderIndex; targetOrderIndex += 1) {
-        addPreparedTargetCommand(commands, transaction, {
+        addPreparedTargetCandidate(candidates, {
           kind: 'pending-drop',
           pendingGroupDrop: {
             previewState: {
@@ -546,7 +535,7 @@ function preparePendingDropTargets<TabEntry extends { slotId: string }>(
       for (let targetOrderIndex = 0; targetOrderIndex <= maxOrderIndex; targetOrderIndex += 1) {
         for (let targetGroupTabIndex = 0; targetGroupTabIndex <= sourceGroupLength; targetGroupTabIndex += 1) {
           for (const sourceGroupPlaceholderSide of placeholderSides) {
-            addPreparedTargetCommand(commands, transaction, {
+            addPreparedTargetCandidate(candidates, {
               kind: 'pending-drop',
               pendingGroupDrop: {
                 previewState: {
@@ -579,7 +568,7 @@ function preparePendingDropTargets<TabEntry extends { slotId: string }>(
         for (let targetOrderIndex = 0; targetOrderIndex <= maxOrderIndex; targetOrderIndex += 1) {
           for (const targetGroupTabIndex of exitGroupTabIndexes) {
             for (const sourceGroupPlaceholderSide of placeholderSides) {
-              addPreparedTargetCommand(commands, transaction, {
+              addPreparedTargetCandidate(candidates, {
                 kind: 'pending-drop',
                 pendingGroupDrop: {
                   previewState: {
@@ -611,7 +600,7 @@ function preparePendingDropTargets<TabEntry extends { slotId: string }>(
           normalTabOrder,
           targetGroupTabIndex,
         })
-        addPreparedTargetCommand(commands, transaction, {
+        addPreparedTargetCandidate(candidates, {
           kind: 'pending-drop',
           pendingGroupDrop: {
             previewState: {
@@ -636,7 +625,7 @@ function preparePendingDropTargets<TabEntry extends { slotId: string }>(
 }
 
 function prepareBlockReorderTargets<TabEntry extends { slotId: string }>(
-  commands: Map<SidebarDragTargetSignature, PreparedSidebarDragTargetCommand>,
+  candidates: Map<SidebarDragTargetSignature, SidebarDragTransactionProjectionTarget>,
   transaction: PreparedSidebarDragTransaction<TabEntry>,
 ) {
   const draggedTabIds = getTransactionDraggedTabIds(transaction)
@@ -666,7 +655,7 @@ function prepareBlockReorderTargets<TabEntry extends { slotId: string }>(
   const draggedOrderSize = draggedIsEmptyProjectGroup ? 1 : Math.max(1, draggedTabIds.length)
   const maxOrderIndex = Math.max(0, getNormalBlockOrderLength(transaction) - draggedOrderSize)
   for (let targetOrderIndex = 0; targetOrderIndex <= maxOrderIndex; targetOrderIndex += 1) {
-    addPreparedTargetCommand(commands, transaction, {
+    addPreparedTargetCandidate(candidates, {
       kind: 'block-reorder',
       previewState: {
         draggedItemId,
@@ -678,20 +667,89 @@ function prepareBlockReorderTargets<TabEntry extends { slotId: string }>(
   }
 }
 
+function enumerateSidebarDragTargetCandidates<TabEntry extends { slotId: string }>(
+  transaction: PreparedSidebarDragTransaction<TabEntry>,
+): Map<SidebarDragTargetSignature, SidebarDragTransactionProjectionTarget> {
+  const candidates = new Map<SidebarDragTargetSignature, SidebarDragTransactionProjectionTarget>()
+  preparePendingDropTargets(candidates, transaction)
+  prepareBlockReorderTargets(candidates, transaction)
+  return candidates
+}
+
+// Baking the full target table eagerly at pointer-down costs
+// O(tabs × groups × group-length) layout projections before the first drag
+// frame can run. The table is instead resolved lazily: the candidate target
+// set (signature strings only, no projections) is enumerated on the first
+// lookup, and each candidate's transform command is computed once on its
+// first hit and memoized into `targetTable.commands`. Candidate membership is
+// identical to the old eager enumeration, so hit/miss semantics (including
+// pinned/collapsed-group structural fallbacks) are unchanged.
+type LazySidebarDragTargetTableState = {
+  candidates: Map<SidebarDragTargetSignature, SidebarDragTransactionProjectionTarget> | null
+  computeCommand: (
+    target: SidebarDragTransactionProjectionTarget,
+    signature: SidebarDragTargetSignature,
+  ) => PreparedSidebarDragTargetCommand | null
+  enumerateCandidates: () => Map<SidebarDragTargetSignature, SidebarDragTransactionProjectionTarget>
+  nullSignatures: Set<SidebarDragTargetSignature>
+}
+
+const lazySidebarDragTargetTables = new WeakMap<
+  PreparedSidebarDragTargetTable,
+  LazySidebarDragTargetTableState
+>()
+
 export function prepareSidebarDragTargetTable<TabEntry extends { slotId: string }>(
   transaction: PreparedSidebarDragTransaction<TabEntry>,
 ): PreparedSidebarDragTargetTable {
-  const commands = new Map<SidebarDragTargetSignature, PreparedSidebarDragTargetCommand>()
-  preparePendingDropTargets(commands, transaction)
-  prepareBlockReorderTargets(commands, transaction)
-  return { commands }
+  const table: PreparedSidebarDragTargetTable = { commands: new Map() }
+  lazySidebarDragTargetTables.set(table, {
+    candidates: null,
+    computeCommand: (target, signature) => {
+      const result = computeSidebarDragTransactionProjectionResult(transaction, target)
+      if (!result) return null
+      return {
+        runtimeCommand: createSidebarRuntimeTransformCommand(
+          result.projection,
+          result.targetLayout,
+          result.groupBackgroundHeights,
+          result.footerTransformY,
+        ),
+        signature,
+      }
+    },
+    enumerateCandidates: () => enumerateSidebarDragTargetCandidates(transaction),
+    nullSignatures: new Set(),
+  })
+  return table
 }
 
 export function resolvePreparedSidebarDragTargetCommand<TabEntry extends { slotId: string }>(
   transaction: PreparedSidebarDragTransaction<TabEntry>,
   target: SidebarDragTransactionProjectionTarget,
 ): PreparedSidebarDragTargetCommand | null {
-  return transaction.targetTable.commands.get(sidebarDragTransactionTargetSignature(target)) ?? null
+  const memoized =
+    transaction.targetTable.commands.get(sidebarDragTransactionTargetSignature(target)) ?? null
+  if (memoized) return memoized
+  const lazy = lazySidebarDragTargetTables.get(transaction.targetTable)
+  if (!lazy) return null
+  const signature = sidebarDragTransactionTargetSignature(target)
+  if (lazy.nullSignatures.has(signature)) return null
+  if (!lazy.candidates) {
+    lazy.candidates = lazy.enumerateCandidates()
+  }
+  // Compute from the enumerated candidate (not the live target object) so the
+  // memoized command matches what the eager bake produced for this signature.
+  const candidate = lazy.candidates.get(signature)
+  if (!candidate) return null
+  const command = lazy.computeCommand(candidate, signature)
+  if (!command) {
+    lazy.nullSignatures.add(signature)
+    return null
+  }
+  ;(transaction.targetTable.commands as Map<SidebarDragTargetSignature, PreparedSidebarDragTargetCommand>)
+    .set(signature, command)
+  return command
 }
 
 export function resolveSidebarDragTransactionProjection<TabEntry extends { slotId: string }>(

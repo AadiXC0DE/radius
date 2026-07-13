@@ -33,6 +33,14 @@ function pinnedEntry(id: string, tabId: number, pinned = true): PinnedEntry {
   }
 }
 
+function splitPinnedEntry(id: string, tabIds: readonly number[], pinned = true): PinnedEntry {
+  return {
+    id,
+    leaves: tabIds.map((tabId) => ({ tabId })),
+    tab: { pinned },
+  }
+}
+
 test('pinned preview reserves a placeholder even when no tabs are pinned yet', () => {
   const result = buildSidebarPinnedSectionItems({
     collapseSingleDraggedOut: false,
@@ -85,6 +93,18 @@ test('standalone pinned entries exclude tabs that belong to pinned groups', () =
   const result = filterStandalonePinnedTabSlotEntries(
     [standalone, groupedButNativePinned, unpinned],
     new Set([2]),
+  )
+
+  assert.deepEqual(result, [standalone])
+})
+
+test('standalone pinned entries exclude split slots', () => {
+  const standalone = pinnedEntry('standalone', 1)
+  const split = splitPinnedEntry('split', [2, 3])
+
+  const result = filterStandalonePinnedTabSlotEntries(
+    [standalone, split],
+    new Set(),
   )
 
   assert.deepEqual(result, [standalone])

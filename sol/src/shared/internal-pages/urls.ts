@@ -1,7 +1,7 @@
 import {
-  buildSolCoreExtensionSurfaceUrl,
+  buildSolCoreSurfaceUrl,
   metadataWithSolCoreSurfaceInstance,
-  parseSolCoreExtensionSurfaceUrl,
+  parseSolCoreSurfaceUrl,
 } from '../sol-core-surfaces'
 import type { ProjectGitDiffMode } from '../project-git/contracts'
 import type { ProjectGitDiffTurnFileMessage } from './contracts/diffs'
@@ -261,7 +261,7 @@ export function buildSolCoreTerminalPopoutPageUrl(payload: TerminalPopoutPageUrl
     terminalTabs: payload.terminalTabs ? JSON.stringify(payload.terminalTabs) : null,
     ownerBrowserTabId: positiveIntegerValue(payload.ownerBrowserTabId)?.toString() ?? null,
   }
-  return buildSolCoreExtensionSurfaceUrl('terminal', { query }) ?? buildTerminalPopoutPageUrl(payload)
+  return buildSolCoreSurfaceUrl('terminal', { query }) ?? buildTerminalPopoutPageUrl(payload)
 }
 
 export function buildProjectGitDiffPageUrl(payload: ProjectGitDiffPageUrlPayload): string {
@@ -293,7 +293,7 @@ export function buildSolCoreProjectGitDiffPageUrl(payload: ProjectGitDiffPageUrl
     mode: normalizeProjectGitDiffMode(payload.mode),
     baseBranch: payload.baseBranch?.trim() || null,
   }
-  return buildSolCoreExtensionSurfaceUrl('diffs', { query }) ?? buildProjectGitDiffPageUrl(payload)
+  return buildSolCoreSurfaceUrl('diffs', { query }) ?? buildProjectGitDiffPageUrl(payload)
 }
 
 export function metadataWithSolCoreSurfaceInstanceForInternalPageUrl(
@@ -312,7 +312,7 @@ export function parseTerminalPopoutPageUrl(
 ): TerminalPopoutPageUrlPayload | null {
   if (!rawUrl) return null
   try {
-    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(rawUrl)
+    const solCoreSurface = parseSolCoreSurfaceUrl(rawUrl)
     const url = solCoreSurface?.surfaceName === 'terminal'
       ? solCoreSurface.url
       : new URL(rawUrl)
@@ -349,7 +349,7 @@ export function parseProjectGitDiffPageUrl(
 ): ProjectGitDiffPageUrlPayload | null {
   if (!rawUrl) return null
   try {
-    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(rawUrl)
+    const solCoreSurface = parseSolCoreSurfaceUrl(rawUrl)
     const url = solCoreSurface?.surfaceName === 'diffs'
       ? solCoreSurface.url
       : new URL(rawUrl)
@@ -388,6 +388,7 @@ function chromeUrlFor(url: URL): string {
 
 function solAliasUrlForSolCoreSurface(surfaceName: string, url: URL): string | null {
   if (surfaceName === 'chat') return `${NEWTAB_URL}${url.search}${url.hash}`
+  if (surfaceName === 'newtab') return `${LEGACY_NEWTAB_URL}${url.search}${url.hash}`
   if (surfaceName === 'terminal') return `${TERMINAL_URL}${url.search}${url.hash}`
   if (surfaceName === 'diffs') return `${DIFFS_URL}${url.search}${url.hash}`
   return null
@@ -396,19 +397,25 @@ function solAliasUrlForSolCoreSurface(surfaceName: string, url: URL): string | n
 function buildSolCoreSurfaceUrlForSolAlias(url: URL): string | null {
   if (!isSolInternalPageProtocol(url)) return null
   if (url.hostname === 'chat') {
-    return buildSolCoreExtensionSurfaceUrl('chat', {
+    return buildSolCoreSurfaceUrl('chat', {
+      query: url.searchParams,
+      hash: url.hash,
+    })
+  }
+  if (url.hostname === 'newtab') {
+    return buildSolCoreSurfaceUrl('newtab', {
       query: url.searchParams,
       hash: url.hash,
     })
   }
   if (url.hostname === 'terminal') {
-    return buildSolCoreExtensionSurfaceUrl('terminal', {
+    return buildSolCoreSurfaceUrl('terminal', {
       query: url.searchParams,
       hash: url.hash,
     })
   }
   if (url.hostname === 'diffs') {
-    return buildSolCoreExtensionSurfaceUrl('diffs', {
+    return buildSolCoreSurfaceUrl('diffs', {
       query: url.searchParams,
       hash: url.hash,
     })
@@ -444,7 +451,7 @@ export function resolveInternalPageAlias(rawUrl: string): string {
   try {
     const url = new URL(input)
     if (isChromeNewtabAliasRoute(url) || isSolNewtabRoute(url)) {
-      const solCoreChatUrl = buildSolCoreExtensionSurfaceUrl('chat', {
+      const solCoreChatUrl = buildSolCoreSurfaceUrl('chat', {
         query: url.searchParams,
         hash: url.hash,
       })
@@ -496,7 +503,7 @@ export function toUserFacingInternalPageUrl(rawUrl: string | undefined | null): 
 
   try {
     const url = new URL(input)
-    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(input)
+    const solCoreSurface = parseSolCoreSurfaceUrl(input)
     if (solCoreSurface) {
       return solAliasUrlForSolCoreSurface(solCoreSurface.surfaceName, solCoreSurface.url) ?? input
     }

@@ -38,9 +38,17 @@ export function logSidebarDragDebug(event: string, data: Record<string, unknown>
   writeSidebarDragDebug(event, data)
 }
 
+export function isSidebarDragDebugAlwaysEnabled(): boolean {
+  if (!import.meta.env?.DEV) return false
+  if (typeof window === 'undefined') return false
+  return (
+    import.meta.env?.VITE_SIDEBAR_DRAG_DEBUG_ALWAYS === '1' ||
+    isSidebarDragDebugEnabled()
+  )
+}
+
 export function logSidebarDragDebugAlways(event: string, data: Record<string, unknown> = {}): void {
-  if (!import.meta.env?.DEV) return
-  if (typeof window === 'undefined') return
+  if (!isSidebarDragDebugAlwaysEnabled()) return
   writeSidebarDragDebug(event, data)
 }
 

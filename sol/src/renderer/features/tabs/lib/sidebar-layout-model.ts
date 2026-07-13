@@ -24,6 +24,7 @@ export const SIDEBAR_LAYOUT_METRICS = {
   itemGap: 8,
   listGap: 4,
   listPaddingTop: 8,
+  listPaddingTopAfterPinned: 4,
   normalHeight: 34,
   paddingX: 8,
   radius: 8,

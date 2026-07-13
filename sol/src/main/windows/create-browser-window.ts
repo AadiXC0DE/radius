@@ -38,6 +38,7 @@ interface CreateBrowserWindowOptions {
   bounds?: Rectangle
   show?: boolean
   partition?: string
+  hostPartition?: string
   profileId?: string
   chromeStyle?: BrowserWindowChromeStyle
   browserTabSessionWindow?: BrowserShellTabSessionSnapshot
@@ -74,6 +75,8 @@ type RendererLoadTarget =
 
 const RENDERER_LOAD_RETRY_DELAYS_MS = [250, 1000] as const
 const STARTUP_TRACE_ARGUMENT_PREFIX = '--browser-shell-startup-trace-id='
+const HOST_PARTITION_PREFIX = 'browser-shell-host-'
+const PERSISTENT_HOST_PARTITION_PREFIX = `persist:${HOST_PARTITION_PREFIX}`
 // Small delay before reloading after a render-process death so the crashed
 // renderer is fully torn down before the new load starts.
 const RENDER_PROCESS_RECOVERY_DELAY_MS = 250
@@ -93,6 +96,24 @@ function describeStartupError(error: unknown): Record<string, unknown> {
     }
   }
   return { message: String(error) }
+}
+
+function partitionToken(value: string): string {
+  return value.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'default'
+}
+
+function resolveHostPartition(
+  profileId: string | undefined,
+  contentPartition: string | undefined,
+  explicitHostPartition: string | undefined,
+): string | undefined {
+  if (explicitHostPartition) return explicitHostPartition
+  const tokenSource = profileId ?? contentPartition
+  if (!tokenSource) return undefined
+  const prefix = contentPartition?.startsWith('persist:')
+    ? PERSISTENT_HOST_PARTITION_PREFIX
+    : HOST_PARTITION_PREFIX
+  return `${prefix}${partitionToken(tokenSource)}`
 }
 
 function startupDebug(event: string, detail: Record<string, unknown> = {}): void {
@@ -115,8 +136,9 @@ export function buildWindowOptions(
   show = true,
   additionalArguments: string[] = [],
   browserTabSessionWindow: BrowserShellTabSessionSnapshot | null = null,
-  partition?: string,
+  contentPartition?: string,
   chromeStyle: BrowserWindowChromeStyle = 'browser',
+  hostPartition?: string,
 ): BrowserWindowConstructorOptions {
   // Read the persisted tab layout so the macOS traffic-light origin
   // is correct from the very first paint. The settings IPC also
@@ -130,8 +152,9 @@ export function buildWindowOptions(
     layout,
     additionalArguments,
     browserTabSessionWindow,
-    partition,
+    contentPartition,
     chromeStyle,
+    hostPartition,
   )
 }
 
@@ -342,6 +365,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     bounds,
     browserTabSessionWindow,
     chromeStyle = 'browser',
+    hostPartition: explicitHostPartition,
     onClosed,
     partition,
     profileId,
@@ -349,12 +373,14 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     tabSessionWindowId,
   } = options
   const requestedShow = show
+  const hostPartition = resolveHostPartition(profileId, partition, explicitHostPartition)
   startupDebug('browser-window:create-request', {
     traceId,
     profileId,
     hasBounds: Boolean(bounds),
     show,
-    partition,
+    contentPartition: partition ?? null,
+    hostPartition: hostPartition ?? null,
     chromeStyle,
     hasBrowserTabSessionWindow: Boolean(browserTabSessionWindow),
     tabSessionWindowId: tabSessionWindowId ?? null,
@@ -379,6 +405,7 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     initialTabSession,
     partition,
     chromeStyle,
+    hostPartition,
   )
   startupDebug('browser-window:options-resolved', {
     traceId,
@@ -394,7 +421,9 @@ export function createBrowserWindow(options: CreateBrowserWindowOptions = {}): B
     frame: windowOptions.frame,
     chromeStyle,
     hasPreload: Boolean(windowOptions.webPreferences?.preload),
-    partition: windowOptions.webPreferences?.partition ?? null,
+    hostPartition: windowOptions.webPreferences?.partition ?? null,
+    contentPartition: partition ?? null,
+    nativeTabSessionPartition: windowOptions.browserTabSessionOptions?.partition ?? null,
     argumentCount: additionalArguments.length,
     initialTabCount: initialTabSession?.tabs.length ?? 0,
     initialActiveTabId: initialTabSession?.activeTabId ?? null,

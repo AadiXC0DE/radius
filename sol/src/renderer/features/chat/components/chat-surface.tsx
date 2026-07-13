@@ -104,12 +104,20 @@ import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-sett
 import { permissionModeForProviderSwitch } from '@renderer/features/chat/runtime/browser-shell-runtime-selection'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { resolveChatReviewDiffTarget } from '@shared/chat/review-diff-target'
-import {
-  ProjectTerminalDock,
-  type ProjectTerminalDockHandle,
-  type ProjectTerminalSplitOptions,
+import type {
+  ProjectTerminalDockHandle,
+  ProjectTerminalSplitOptions,
 } from '@renderer/features/terminal/project-terminal-dock'
 import { useChatProjectTerminalDock } from '@renderer/features/chat/hooks/use-chat-project-terminal-dock'
+
+// The terminal dock (xterm + addons + framer-motion) renders closed until the
+// user opens it, so it loads as its own lazy chunk instead of weighing down
+// every chat surface's initial bundle (notably the sol-core chat page, where
+// parse time is the newtab's first-paint budget). Usages wrap it in
+// <React.Suspense fallback={null}> — invisible while closed.
+const ProjectTerminalDock = React.lazy(async () => ({
+  default: (await import('@renderer/features/terminal/project-terminal-dock')).ProjectTerminalDock,
+}))
 import { debugChatReviewDiff, warnChatReviewDiff } from '@renderer/features/chat/debug/chat-review-diff-debug-log'
 
 import { AgentItemRenderer } from './agent-item-renderer'
@@ -1183,22 +1191,24 @@ function ShellChatSurfaceControllerHost({
         bottomDockOpen: isTerminalOpen,
         bottomDockResizing: isTerminalOpen && isTerminalResizing,
         bottomDock: (
-          <ProjectTerminalDock
-            ref={terminalDockRef}
-            allowHomeDirectory
-            browserTabId={activeConversation.browserTabId}
-            conversationId={activeConversation.conversation.id}
-            height={terminalHeightPx}
-            isOpen={isTerminalOpen}
-            onClose={handleCloseTerminal}
-            onHeightChange={setTerminalHeightPx}
-            onOpenTerminalInSplit={handleOpenTerminalInSplit}
-            onResizeStateChange={setIsTerminalResizing}
-            onTerminalFocusChange={handleTerminalFocusChange}
-            projectLabel={chatContext.identity.projectLabel ?? (chatContext.identity.projectPath ? undefined : 'Home')}
-            projectPath={chatContext.identity.projectPath}
-            scopeId={activeConversation.scopeId}
-          />
+          <React.Suspense fallback={null}>
+            <ProjectTerminalDock
+              ref={terminalDockRef}
+              allowHomeDirectory
+              browserTabId={activeConversation.browserTabId}
+              conversationId={activeConversation.conversation.id}
+              height={terminalHeightPx}
+              isOpen={isTerminalOpen}
+              onClose={handleCloseTerminal}
+              onHeightChange={setTerminalHeightPx}
+              onOpenTerminalInSplit={handleOpenTerminalInSplit}
+              onResizeStateChange={setIsTerminalResizing}
+              onTerminalFocusChange={handleTerminalFocusChange}
+              projectLabel={chatContext.identity.projectLabel ?? (chatContext.identity.projectPath ? undefined : 'Home')}
+              projectPath={chatContext.identity.projectPath}
+              scopeId={activeConversation.scopeId}
+            />
+          </React.Suspense>
         ),
         compactInputGap: Boolean(activePlanReply),
         messagesContent,

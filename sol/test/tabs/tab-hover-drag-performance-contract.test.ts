@@ -95,32 +95,32 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
   assert.match(
     tabsBar,
     /import \{ TabAudioIndicator \} from '@renderer\/features\/tabs\/components\/tab-audio-indicator'/,
-    'horizontal tabs should use the shared delayed audio indicator',
+    'horizontal tabs should use the shared audio indicator',
   )
   assert.match(
     tabsBar,
-    /className="tab-title-cluster"[\s\S]*className="tab-title"[\s\S]*<TabAudioIndicator audible=\{tab\.audible === true\} className="tab-audio-indicator" \/>/,
+    /className="tab-title-cluster"[\s\S]*className="tab-title"[\s\S]*<TabAudioIndicator[\s\S]*?audible=\{tab\.audible === true\}[\s\S]*?muted=\{tab\.muted === true\}[\s\S]*?className="tab-audio-indicator"[\s\S]*?\/>/,
     'horizontal tabs should append the audio indicator to the tab title while audio is playing',
   )
   assert.match(
     tabAudioIndicator,
-    /const AUDIO_SILENCE_GRACE_MS = 3000[\s\S]*const AUDIO_FADE_MS = 180[\s\S]*const AUDIO_ICON_SIZE = 13[\s\S]*const AUDIO_ICON_STROKE_WIDTH = 1\.8/,
-    'audio indicator should wait three seconds of silence before starting the fade',
+    /type TabAudioIndicatorProps = \{[\s\S]*audible: boolean[\s\S]*muted\?: boolean[\s\S]*onClick\?: MouseEventHandler/,
+    'audio indicator should expose audible, muted, and optional interactive controls through one shared component',
   )
   assert.match(
     tabAudioIndicator,
-    /setActivityState\('holding'\)[\s\S]*window\.setTimeout\(\(\) => \{[\s\S]*setActivityState\('fading'\)[\s\S]*AUDIO_SILENCE_GRACE_MS/,
-    'audio indicator should hold visible during the silence grace period before fading',
+    /const hasAudioState = audible \|\| muted[\s\S]*muted \? 'Unmute tab' : audible \? 'Mute tab'/,
+    'audio indicator should keep muted state visible and interactive even when the tab is not currently audible',
   )
   assert.match(
     tabAudioIndicator,
-    /data-audio-activity=\{activityState\}[\s\S]*<Volume2 size=\{AUDIO_ICON_SIZE\} strokeWidth=\{AUDIO_ICON_STROKE_WIDTH\}/,
-    'audio indicator should expose fade state while using the lighter tab-sized lucide volume icon',
+    /data-muted=\{muted \? 'true' : 'false'\}[\s\S]*aria-pressed=\{hasAudioState \? muted : undefined\}/,
+    'audio indicator should expose muted state for CSS and accessibility',
   )
   assert.match(
     tabAudioIndicator,
-    /aria-label="Playing audio"[\s\S]*title="Playing audio"/,
-    'audio indicator should keep a stable label while the grace period prevents visual flashing',
+    /<TabAudioOnIcon \/>[\s\S]*<TabAudioOffIcon \/>/,
+    'audio indicator should keep separate visible glyphs for audible and muted states',
   )
   assert.match(
     tabsBar,
@@ -149,13 +149,13 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
   )
   assert.match(
     css,
-    /\.tab-audio-indicator \{[\s\S]*?width: 14px;[\s\S]*?height: 14px;[\s\S]*?flex: 0 0 auto;[\s\S]*?opacity: 1;[\s\S]*?pointer-events: none;[\s\S]*?transform: translateY\(0\.5px\);[\s\S]*?transition: opacity 180ms ease;/,
-    'horizontal audio indicator should be inline with the title, optically aligned, and fade instead of disappearing abruptly',
+    /\.tab-audio-indicator \{[\s\S]*?--tab-audio-fade-delay: 3000ms;[\s\S]*?--tab-audio-fade-duration: 180ms;[\s\S]*?width: 0;[\s\S]*?height: 14px;[\s\S]*?opacity: 0;[\s\S]*?pointer-events: none;[\s\S]*?transition:[\s\S]*?opacity var\(--tab-audio-fade-duration\) ease var\(--tab-audio-fade-delay\),/,
+    'horizontal audio indicator should stay inline and let CSS own the delayed fade/collapse',
   )
   assert.match(
     css,
-    /\.tab-audio-indicator\[data-audio-activity='fading'\] \{[\s\S]*?opacity: 0;/,
-    'horizontal audio indicator should fade out after the silence grace period',
+    /\.tab-audio-indicator\[data-audible='true'\],[\s\S]*?\.tab-audio-indicator\[data-muted='true'\] \{[\s\S]*?width: 14px;[\s\S]*?opacity: 1;[\s\S]*?transition-delay: 0ms, 0ms, 0ms;/,
+    'horizontal audio indicator should appear immediately for audible or muted tabs',
   )
   assert.match(
     css,
@@ -169,23 +169,23 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
   )
   assert.match(
     sidebarPrimitives,
-    /import \{ TabAudioIndicator \} from '@renderer\/features\/tabs\/components\/tab-audio-indicator'[\s\S]*export function SidebarAudioIndicator\(\{ audible \}: \{ audible: boolean \}\)[\s\S]*<TabAudioIndicator audible=\{audible\} className="tabs-sidebar__audio-indicator" \/>/,
-    'sidebar tab audio affordance should reuse the shared delayed audio indicator',
+    /import \{ TabAudioIndicator \} from '@renderer\/features\/tabs\/components\/tab-audio-indicator'[\s\S]*export function SidebarAudioIndicator\(\{[\s\S]*audible,[\s\S]*muted = false,[\s\S]*onToggleMuted,[\s\S]*<TabAudioIndicator[\s\S]*audible=\{audible\}[\s\S]*muted=\{muted\}[\s\S]*className="tabs-sidebar__audio-indicator"/,
+    'sidebar tab audio affordance should reuse the shared muted-aware audio indicator',
   )
   assert.match(
     sidebarSplitSegments,
-    /SidebarAudioIndicator[\s\S]*className="tabs-sidebar__split-title"[\s\S]*<SidebarAudioIndicator audible=\{childTab\?\.audible === true\} \/>/,
+    /SidebarAudioIndicator[\s\S]*className="tabs-sidebar__split-title"[\s\S]*<SidebarAudioIndicator[\s\S]*audible=\{childTab\?\.audible === true\}[\s\S]*muted=\{childTab\?\.muted === true\}/,
     'sidebar split tab children should show which split child is producing audio',
   )
   assert.match(
     sidebarUngroupedTabRow,
-    /className="tabs-sidebar__title-cluster"[\s\S]*className="tabs-sidebar__title"[\s\S]*<SidebarAudioIndicator audible=\{tab\.audible === true\} \/>/,
-    'ungrouped sidebar tabs should append the audio indicator to the tab title when a tab is audible',
+    /className="tabs-sidebar__favicon-cluster"[\s\S]*<SidebarFavicon src=\{favicon\} \/>[\s\S]*<SidebarAudioIndicator[\s\S]*audible=\{tab\.audible === true\}[\s\S]*muted=\{tab\.muted === true\}/,
+    'ungrouped sidebar tabs should keep audio and mute state in the favicon/status cluster',
   )
   assert.match(
     sidebarGroupTabRow,
-    /className="tabs-sidebar__title-cluster"[\s\S]*className="tabs-sidebar__title"[\s\S]*<SidebarAudioIndicator audible=\{groupTab\.audible === true\} \/>/,
-    'grouped sidebar tabs should append the audio indicator to the tab title when a tab is audible',
+    /className="tabs-sidebar__favicon-cluster"[\s\S]*<SidebarFavicon src=\{groupFavicon\} \/>[\s\S]*<SidebarAudioIndicator[\s\S]*audible=\{groupTab\.audible === true\}[\s\S]*muted=\{groupTab\.muted === true\}/,
+    'grouped sidebar tabs should keep audio and mute state in the favicon/status cluster',
   )
   assert.match(
     css,
@@ -204,13 +204,13 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
   )
   assert.match(
     css,
-    /\.tabs-sidebar__audio-indicator \{[\s\S]*?width: 14px;[\s\S]*?height: 14px;[\s\S]*?flex: 0 0 auto;[\s\S]*?opacity: 1;[\s\S]*?pointer-events: none;[\s\S]*?transform: translateY\(0\.5px\);[\s\S]*?transition: opacity 180ms ease;/,
-    'sidebar audio indicator should be inline with the title, optically aligned, and fade instead of disappearing abruptly',
+    /\.tabs-sidebar__audio-indicator \{[\s\S]*?--tab-audio-fade-delay: 3000ms;[\s\S]*?--tab-audio-fade-duration: 180ms;[\s\S]*?width: 0;[\s\S]*?height: var\(--tabs-sidebar-audio-size\);[\s\S]*?opacity: 0;[\s\S]*?pointer-events: none;[\s\S]*?transition:[\s\S]*?opacity var\(--tab-audio-fade-duration\) ease var\(--tab-audio-fade-delay\),/,
+    'sidebar audio indicator should stay inline and let CSS own the delayed fade/collapse',
   )
   assert.match(
     css,
-    /\.tabs-sidebar__audio-indicator\[data-audio-activity='fading'\] \{[\s\S]*?opacity: 0;/,
-    'sidebar audio indicator should fade out after the silence grace period',
+    /\.tabs-sidebar__audio-indicator\[data-audible='true'\],[\s\S]*?\.tabs-sidebar__audio-indicator\[data-muted='true'\] \{[\s\S]*?width: var\(--tabs-sidebar-audio-size\);[\s\S]*?opacity: 1;[\s\S]*?transition-delay: 0ms, 0ms, 0ms, 0ms;/,
+    'sidebar audio indicator should appear immediately for audible or muted tabs',
   )
   assert.match(
     css,
@@ -503,8 +503,8 @@ test('sidebar drag animation ownership stays in the runtime projection layer', a
   )
   assert.match(
     tabsSidebar,
-    /enabled: normalSidebarMotionEnabled,[\s\S]*?layout: sidebarLayout/,
-    'normal row WAAPI motion should be disabled while drag projection owns row movement',
+    /enabled: normalSidebarMotionEnabled && normalRowsForRender\.spacers === null,[\s\S]*?layout: sidebarLayout/,
+    'normal row WAAPI motion should be disabled while drag projection owns row movement or rows are windowed',
   )
   assert.match(
     tabsSidebar,
@@ -518,7 +518,7 @@ test('sidebar drag animation ownership stays in the runtime projection layer', a
   )
   assert.match(
     tabsSidebar,
-    /enabled: pinnedGroupSidebarMotionEnabled,[\s\S]*?layout: pinnedGroupLayout/,
+    /enabled: pinnedGroupSidebarMotionEnabled,[\s\S]*?layout: renderedPinnedGroupLayout/,
     'pinned-group row WAAPI motion should be wired to the pinned group layout gate',
   )
   assert.match(
@@ -636,9 +636,9 @@ test('sidebar pinned group preview keeps section layout neutral while the divide
     /data-group-preview-flow-immediate=\{groupDragPreviewRecentlyActive \? 'true' : 'false'\}/,
     'the immediate-flow override should stay active for the preview-clear render too, so collapse does not animate flow for one stale frame',
   )
-  assert.doesNotMatch(
+  assert.match(
     tabsSidebar,
-    /suppressMeasuredContainerOffsetY:/,
+    /suppressMeasuredContainerOffsetY:\s*\n\s*Boolean\(sidebarMotionContext\.suppressMeasuredContainerOffsetY\) \|\|\s*\n\s*!groupDragPreviewRecentlyActive/,
     'with preview flow reserved immediately, normal-row FLIP should include measured container offsets instead of suppressing them',
   )
   assert.match(
@@ -1381,7 +1381,12 @@ test('bulk tab reorder does not move every native tab on each drag tick', async 
   )
   assert.match(
     reorderMethod,
-    /getWebContentsNamespace\(\)\.moveTabs\(\[targetHandle\], \{ placement: targetIndex \}\)/,
+    /operations\.push\(\{ type: 'moveTabs', tabs: \[targetHandle\], placement: targetIndex \}\)/,
     'TabManager.reorder should still keep native tab order in sync',
+  )
+  assert.match(
+    reorderMethod,
+    /this\.applyNativeTabTransaction\(\{\s*label: 'tab-manager\.reorder',\s*operations,\s*\}\)/,
+    'TabManager.reorder should batch native moves into a single transaction per drag tick',
   )
 })

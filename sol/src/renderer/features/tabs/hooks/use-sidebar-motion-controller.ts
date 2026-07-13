@@ -9,7 +9,10 @@ import {
   type SidebarMotionContext,
   type SidebarMotionPlan,
 } from '../lib/sidebar-motion-model.ts'
-import { logSidebarDragDebugAlways } from '../lib/sidebar-drag-debug-log.ts'
+import {
+  isSidebarDragDebugAlwaysEnabled,
+  logSidebarDragDebugAlways,
+} from '../lib/sidebar-drag-debug-log.ts'
 
 type SidebarMotionElement = Pick<HTMLElement, 'animate' | 'dataset' | 'style'>
 export type SidebarActiveMotion = {
@@ -291,7 +294,7 @@ export function useSidebarMotionController<TabEntry extends { slotId: string }>(
         input.context?.holdRemovedGroupId ||
         input.context?.isDraggingGroupVisual,
       )
-      if (dragContextActive) {
+      if (dragContextActive && isSidebarDragDebugAlwaysEnabled()) {
         logSidebarDragDebugAlways('sidebar:motion-disabled', {
           container: input.containerRef?.current?.className ?? null,
           context: input.context ?? null,
@@ -336,11 +339,13 @@ export function useSidebarMotionController<TabEntry extends { slotId: string }>(
     // plan is indistinguishable from a disabled controller in the logs, and
     // both produce the same visible snap.
     const shouldLogMotionPlan =
-      enterExitCount > 0 ||
-      context?.animateRowsDuringGroupDrag ||
-      context?.draggingGroupId ||
-      context?.holdRemovedGroupId ||
-      context?.isDraggingGroupVisual
+      isSidebarDragDebugAlwaysEnabled() && (
+        enterExitCount > 0 ||
+        context?.animateRowsDuringGroupDrag ||
+        context?.draggingGroupId ||
+        context?.holdRemovedGroupId ||
+        context?.isDraggingGroupVisual
+      )
     if (shouldLogMotionPlan) {
       logSidebarDragDebugAlways('sidebar:motion-plan', {
         commandCount: plan.commands.length,
@@ -368,18 +373,20 @@ export function useSidebarMotionController<TabEntry extends { slotId: string }>(
       input.rowElementsRef.current,
       activeAnimationsRef.current,
     )
-    traceSidebarMotionFrame({
-      appliedMotionKeys: plan.commands
-        .filter((command) => command.kind !== 'hold' && input.rowElementsRef.current.has(command.rowKey))
-        .map((command) => command.motionKey),
-      appliedRowKeys: plan.commands
-        .filter((command) => command.kind !== 'hold' && input.rowElementsRef.current.has(command.rowKey))
-        .map((command) => command.rowKey),
-      context,
-      next: input.layout,
-      plan,
-      previous,
-    })
+    if (shouldTraceSidebarMotion()) {
+      traceSidebarMotionFrame({
+        appliedMotionKeys: plan.commands
+          .filter((command) => command.kind !== 'hold' && input.rowElementsRef.current.has(command.rowKey))
+          .map((command) => command.motionKey),
+        appliedRowKeys: plan.commands
+          .filter((command) => command.kind !== 'hold' && input.rowElementsRef.current.has(command.rowKey))
+          .map((command) => command.rowKey),
+        context,
+        next: input.layout,
+        plan,
+        previous,
+      })
+    }
   }, [input.containerRef, input.context, input.enabled, input.layout, input.rowElementsRef])
 
   useLayoutEffect(() => {

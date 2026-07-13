@@ -225,6 +225,13 @@ export interface CommitTearOutPreviewRequest {
   previewSessionId: string
   /** Single-tab handoff snapshot. Target resolves `webContentsId` to adopt the live handle. */
   tab?: TearOutTabSnapshot
+  /**
+   * Whole-block handoff for split rows: every leaf of the torn-out slot in
+   * strip order. When present (length > 1) the target adopts all of them and
+   * re-splits; `tab` still carries the grabbed leaf for the preview panel
+   * and for targets that predate this field.
+   */
+  tabs?: TearOutTabSnapshot[]
   transferToken: string
 }
 
@@ -238,6 +245,8 @@ export interface PendingTearOutAdoption {
   previewSessionId: string
   /** Present for single-tab adoptions; omitted when a group snapshot is replayed. */
   tab?: TearOutTabSnapshot
+  /** Whole-block adoption for torn-out split rows (see CommitTearOutPreviewRequest.tabs). */
+  tabs?: TearOutTabSnapshot[]
   transferToken: string
   /**
    * Renderer-side insertion index for the adopted tab. Set when the tab
@@ -256,6 +265,14 @@ export interface PendingTearOutAdoption {
 export interface TearOutTargetTabSlot {
   tabId: number
   rect: ScreenRect
+  /**
+   * All tab ids the visual slot (entry) represents, in strip order. Split
+   * rows publish one slot for the whole block, so slot indexes are
+   * entry-aligned; consumers converting an entry insertion index into a
+   * tab-strip index sum these lengths. Absent for plain single-tab slots
+   * published by older strips (treat as `[tabId]`).
+   */
+  tabIds?: number[]
 }
 
 export interface TearOutTargetBarLayoutRequest {

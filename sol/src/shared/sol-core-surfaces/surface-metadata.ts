@@ -2,7 +2,7 @@ import {
   SOL_CORE_EXTENSION_ID,
   type SolCoreSurfaceName,
 } from './manifest'
-import { parseSolCoreExtensionSurfaceUrl } from './urls'
+import { parseSolCoreSurfaceUrl } from './urls'
 
 export const SOL_CORE_SURFACE_METADATA_KEY = 'coreSurface'
 
@@ -33,7 +33,7 @@ function cloneJsonValue(value: unknown): unknown {
 export function createSolCoreSurfaceInstanceFromUrl(
   rawUrl: string | undefined | null,
 ): SolCoreSurfaceInstance | null {
-  const parsed = parseSolCoreExtensionSurfaceUrl(rawUrl)
+  const parsed = parseSolCoreSurfaceUrl(rawUrl)
   if (!parsed) return null
   return {
     schemaVersion: 1,

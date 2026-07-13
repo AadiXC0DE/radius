@@ -218,7 +218,7 @@ test('Electron webcontents-only viewports survive transient DOM reorder disconne
   assert.match(disconnectedStart, /__webContentsOnlyDisconnectTeardownReady/)
   assert.match(disconnectedStart, /window\.setTimeout/)
   assert.match(disconnectedStart, /this\.isConnected/)
-  assert.match(disconnectedStart, /this\.disconnectedCallback\(\)/)
+  assert.match(disconnectedStart, /this\.__runDisconnectedCallbackTeardown\(\)/)
   assert.match(disconnectedStart, /return/)
   assert.ok(disconnectedStart.indexOf('window.setTimeout') < disconnectedStart.indexOf('viewport.destroy?.()'))
   assert.ok(disconnectedStart.indexOf('return;') < disconnectedStart.indexOf('const native = nativeImpls.get(this)'))

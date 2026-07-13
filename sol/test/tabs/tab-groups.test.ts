@@ -2530,14 +2530,16 @@ test('snapshot serialization persists split layout by tab ids', () => {
         slots: [
           {
             id: 'slot-split',
+            metadata: { slot: { source: 'native' } },
             root: {
               kind: 'split',
               id: 'split-main',
               axis: 'horizontal',
               sizes: [40, 60],
+              metadata: { split: { source: 'restore' } },
               children: [
-                { kind: 'leaf', id: 'cell-a', tabId: 10 },
-                { kind: 'leaf', id: 'cell-b', tabId: 20 },
+                { kind: 'leaf', id: 'cell-a', tabId: 10, metadata: { cell: 'a' } },
+                { kind: 'leaf', id: 'cell-b', tabId: 20, metadata: { cell: 'b' } },
               ],
             },
           },
@@ -2552,14 +2554,16 @@ test('snapshot serialization persists split layout by tab ids', () => {
     slots: [
       {
         id: 'slot-split',
+        metadata: { slot: { source: 'native' } },
         root: {
           kind: 'split',
           id: 'split-main',
           axis: 'horizontal',
           sizes: [40, 60],
+          metadata: { split: { source: 'restore' } },
           children: [
-            { kind: 'leaf', id: 'cell-a', tabId: 'tab-0' },
-            { kind: 'leaf', id: 'cell-b', tabId: 'tab-1' },
+            { kind: 'leaf', id: 'cell-a', tabId: 'tab-0', metadata: { cell: 'a' } },
+            { kind: 'leaf', id: 'cell-b', tabId: 'tab-1', metadata: { cell: 'b' } },
           ],
         },
       },

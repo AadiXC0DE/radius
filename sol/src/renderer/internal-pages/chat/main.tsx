@@ -138,10 +138,7 @@ import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-sel
 import { ProjectGitBlockedCheckoutModal } from '@renderer/features/project-git/components/project-git-blocked-checkout-modal'
 import { ProjectGitCommitCheckoutModal } from '@renderer/features/project-git/components/project-git-commit-checkout-modal'
 import { ProjectGitCreateBranchModal } from '@renderer/features/project-git/components/project-git-create-branch-modal'
-import {
-  ProjectTerminalDock,
-  type ProjectTerminalDockHandle,
-} from '@renderer/features/terminal/project-terminal-dock'
+import type { ProjectTerminalDockHandle } from '@renderer/features/terminal/project-terminal-dock'
 import { WorkspaceIcon } from '@renderer/features/workspaces/components/workspace-icon'
 import {
   toRecentProjectWorkspaceOptions,
@@ -161,17 +158,70 @@ import {
   type PersistedQueuedComposerMessage,
 } from './chat-page-state'
 import {
-  ChatRenderBenchmarkPage,
-  isChatRenderBenchmarkMode,
-} from './chat-render-benchmark'
-import {
   getChatMessageText,
   getConfirmedUserMessageIds,
   isPendingUserMessageConfirmed,
   type PendingUserMessage,
 } from './pending-user-message-reconciliation'
 import { installSolCoreSurfaceBrowserShellShim } from '@renderer/features/sol-core-surfaces/browser-shell-shim'
+import {
+  dismissPrelaunchBootShell,
+  isPrelaunchBootShellDismissed,
+  isPrelaunchComposerComposing,
+  oncePrelaunchCompositionSettled,
+  readPrelaunchComposerSnapshot,
+} from './prelaunch-composer'
 import '@renderer/shared/styles/browser-shell.css'
+
+// --- Lazy chunk boundaries ---------------------------------------------------
+// These render behind the first interaction (or never, on a pristine newtab),
+// so they load as their own chunks instead of weighing down the main chat-app
+// chunk. The terminal dock is warmed via requestIdleCallback right after
+// hydration (see bottom of file), so opening it never waits on a fetch.
+//
+// Note: the markdown/diff/tool render graph (streamdown, @pierre/diffs, shiki
+// core, chat-ui tools) intentionally stays in the main chat-app chunk for now:
+// it is pinned by static value imports of the `@inspector/chat-ui` root barrel
+// (BrowserShellUserMessage, ChatScrollableTranscript) whose CSS side effects
+// defeat tree-shaking. Splitting it needs subpath-import surgery inside
+// chat-ui — a follow-up step of this rearchitecture.
+
+// Terminal dock: xterm + addons + framer-motion; only visible once opened.
+const ProjectTerminalDock = React.lazy(async () => ({
+  default: (await import('@renderer/features/terminal/project-terminal-dock')).ProjectTerminalDock,
+}))
+
+// Benchmark surface (?benchmark=render): dev/CI-only page.
+const ChatRenderBenchmarkPage = React.lazy(async () => ({
+  default: (await import('./chat-render-benchmark')).ChatRenderBenchmarkPage,
+}))
+
+// Mirrors isChatRenderBenchmarkMode in ./chat-render-benchmark.tsx (which
+// keeps the canonical constants + automation API) without statically
+// importing that module, so the benchmark surface stays a lazy chunk.
+function isChatRenderBenchmarkMode(rawUrl = window.location.href): boolean {
+  try {
+    const url = new URL(rawUrl)
+    return (
+      url.searchParams.get('benchmark') === 'render'
+      || url.searchParams.get('chatRenderBenchmark') === '1'
+    )
+  } catch {
+    return false
+  }
+}
+
+const DEFAULT_BROWSER_PROMPT_DEBUG_LOGS =
+  import.meta.env.VITE_DEFAULT_BROWSER_PROMPT_DEBUG_LOGS === '1'
+
+function logDefaultBrowserPromptDebug(message: string, detail?: unknown): void {
+  if (!DEFAULT_BROWSER_PROMPT_DEBUG_LOGS) return
+  if (detail === undefined) {
+    console.info(message)
+    return
+  }
+  console.info(message, detail)
+}
 
 const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
 const DEFAULT_INTERNAL_CHAT_ACCENT = '#8ddfba'
@@ -245,7 +295,11 @@ function runtimeSelectionValuesEqual(
   )
 }
 
-type DefaultBrowserPromptState = 'visible' | 'pending' | 'dismissed'
+// 'unknown' until the host answers `newtab:default-browser-status-request`:
+// the banner is omitted from the first frame (and from the boot shell, which
+// must match it pixel-for-pixel) and only appears once the host confirms Sol
+// is not the default browser and prompting is allowed.
+type DefaultBrowserPromptState = 'unknown' | 'visible' | 'pending' | 'dismissed'
 type ChatProjectAttachment = NewtabTabSnapshot['projectAttachment']
 
 type ChatPageNewtabSnapshotHandlers = {
@@ -338,7 +392,33 @@ function projectAttachmentFromChatContext(
   }
 }
 
+/**
+ * Report errors that fired during the boot-shell window (before this module
+ * — and Sentry with it — loaded). The boot entry buffers them on `window`;
+ * see boot.ts. The dynamic import resolves from this same chunk, so it adds
+ * no network cost — it only avoids a second static import of sentry-runtime
+ * (the entrypoint contract test pins the first import line).
+ */
+function flushChatBootShellErrors(): void {
+  const holder = window as Window & {
+    __solChatBootErrors?: Array<{ message: string; stack?: string; source: string }>
+  }
+  const buffered = holder.__solChatBootErrors
+  delete holder.__solChatBootErrors
+  if (!Array.isArray(buffered) || buffered.length === 0) return
+  void import('@renderer/lib/observability/sentry-runtime').then(({ withSentryRenderer }) => {
+    withSentryRenderer((sentry) => {
+      for (const entry of buffered) {
+        const error = new Error(`[chat-boot:${entry.source}] ${entry.message}`)
+        if (entry.stack) error.stack = entry.stack
+        sentry.captureException(error)
+      }
+    })
+  })
+}
+
 initSentryRenderer()
+flushChatBootShellErrors()
 registerInternalPageThemeBootstrap()
 installSolCoreSurfaceBrowserShellShim()
 
@@ -556,7 +636,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const [terminalHeightPx, setTerminalHeightPx] = React.useState(INTERNAL_CHAT_TERMINAL_HEIGHT_PX)
   const [defaultBrowserPromptState, setDefaultBrowserPromptState] =
-    React.useState<DefaultBrowserPromptState>('visible')
+    React.useState<DefaultBrowserPromptState>('unknown')
   const [isStartTransitioning, setIsStartTransitioning] = React.useState(false)
   const [hostVisibilityState, setHostVisibilityState] =
     React.useState<ChatPageVisibilityStatePayload | null>(null)
@@ -575,6 +655,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const projectTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const branchTriggerRef = React.useRef<HTMLButtonElement | null>(null)
   const newtabSnapshotHandlersRef = React.useRef<ChatPageNewtabSnapshotHandlers | null>(null)
+  // Warm newtab adoption (Cmd+T primary path). Ref-indirected because the
+  // useContentViewPage handler map is built before the callbacks exist in
+  // render order (same pattern as newtabSnapshotHandlersRef).
+  const warmNewtabAdoptHandlersRef = React.useRef<{
+    adopt: (payload: { adoptId: string }) => void
+    commit: (payload: { adoptId: string; browserTabId: number }) => void
+  } | null>(null)
   const projectBranchesUpdatedRef = React.useRef<((payload: ProjectGitStatusResponse) => void) | null>(null)
   const branchDropdownRequestIdRef = React.useRef(INTERNAL_CHAT_BRANCH_BRIDGE_REQUEST_ID_BASE)
   const pendingBranchDropdownRequestsRef =
@@ -726,10 +813,11 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       terminalDockRef.current?.interruptActiveTerminalCommand()
     },
     'newtab:default-browser-status': ({ isDefault, canPrompt }) => {
-      console.info('[internal-chat:default-browser] status', { isDefault, canPrompt })
+      logDefaultBrowserPromptDebug('[internal-chat:default-browser] status', { isDefault, canPrompt })
       setDefaultBrowserPromptState((current) => {
         if (isDefault || !canPrompt) return 'dismissed'
         if (current === 'pending') return 'visible'
+        if (current === 'unknown') return 'visible'
         return current
       })
     },
@@ -738,6 +826,12 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     },
     [NEWTAB_TAB_SNAPSHOT_CHANNEL]: (payload) => {
       newtabSnapshotHandlersRef.current?.applyTabSnapshot(payload)
+    },
+    'newtab:adopt': (payload) => {
+      warmNewtabAdoptHandlersRef.current?.adopt(payload)
+    },
+    'newtab:adopt-commit': (payload) => {
+      warmNewtabAdoptHandlersRef.current?.commit(payload)
     },
     'project-branches:updated': (payload) => {
       branchDropdownBranchesUpdatedRef.current?.(payload)
@@ -898,6 +992,59 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       postChatCommand({ type: 'set-draft', chatId: nextChatId, value: storedDraft })
     }
   }, [attachments, postChatCommand])
+
+  // --- Warm newtab adoption (Cmd+T primary path) ---------------------------
+  // The hidden warm surface is a fully hydrated bare start page. On
+  // 'newtab:adopt' it must become pristine SYNCHRONOUSLY (the page is idle
+  // and hidden, so the reset is cheap) and ack so the shell never presents a
+  // half-reset page; on 'newtab:adopt-commit' (the tab is active now) it
+  // re-announces chat:command {type:'ready'} — the chat bridge installed on
+  // adoption needs the announcement to deliver identity + start snapshot —
+  // and takes real editor focus so Cmd+T-then-type hits the composer.
+  const warmAdoptReadyRetryTimersRef = React.useRef<number[]>([])
+  const snapshotForWarmAdoptRef = React.useRef<ChatPageSnapshot | null>(null)
+  snapshotForWarmAdoptRef.current = snapshot
+  const clearWarmAdoptReadyRetries = React.useCallback(() => {
+    for (const timer of warmAdoptReadyRetryTimersRef.current) window.clearTimeout(timer)
+    warmAdoptReadyRetryTimersRef.current = []
+  }, [])
+  const handleWarmNewtabAdopt = React.useCallback((payload: { adoptId: string }) => {
+    const adoptId = typeof payload?.adoptId === 'string' ? payload.adoptId : ''
+    if (!adoptId) return
+    clearWarmAdoptReadyRetries()
+    // Reset synchronously: composer text/attachments, queued + pending
+    // messages, conversation snapshot, terminal, dismissed error, scroll.
+    clearEditorContent(editorRef.current)
+    restoreStoredPageState(null)
+    setPendingUserMessages([])
+    setSnapshot(null)
+    setShowMissingChat(false)
+    dispatchedSeedRef.current = null
+    window.scrollTo(0, 0)
+    post('newtab:adopt-ack', { adoptId })
+  }, [clearWarmAdoptReadyRetries, post, restoreStoredPageState])
+  const handleWarmNewtabAdoptCommit = React.useCallback(
+    (_payload: { adoptId: string; browserTabId: number }) => {
+      clearWarmAdoptReadyRetries()
+      postChatCommand({ type: 'ready', chatId })
+      focusChatInput()
+      // Bounded re-announce in case the bridge install races the commit; a
+      // delivered snapshot stops the retries.
+      for (const delayMs of [150, 450, 1050]) {
+        const timer = window.setTimeout(() => {
+          if (snapshotForWarmAdoptRef.current) return
+          postChatCommand({ type: 'ready', chatId })
+        }, delayMs)
+        warmAdoptReadyRetryTimersRef.current.push(timer)
+      }
+    },
+    [chatId, clearWarmAdoptReadyRetries, focusChatInput, postChatCommand],
+  )
+  warmNewtabAdoptHandlersRef.current = {
+    adopt: handleWarmNewtabAdopt,
+    commit: handleWarmNewtabAdoptCommit,
+  }
+  React.useEffect(() => clearWarmAdoptReadyRetries, [clearWarmAdoptReadyRetries])
 
   const previousChatIdRef = React.useRef<string | null>(null)
   React.useEffect(() => {
@@ -1915,12 +2062,83 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       })
   }, [isStreaming, queuedMessages, resolvedChatId, restoreQueuedMessageAfterFailedDrain, submitContent])
 
+  // --- Boot-shell composer handoff -----------------------------------------
+  // While this chunk was loading, the boot shell (boot.ts) kept a focused
+  // plain-DOM textarea on screen buffering keystrokes. Once the TipTap editor
+  // mounts
+  // we adopt the buffered text + caret + submit intent, focus the editor, and
+  // only then tear the shell down — all in one synchronous block, so no
+  // keystroke can land between the two inputs.
+  const prelaunchHandoffStartedRef = React.useRef(false)
+  const [prelaunchSubmit, setPrelaunchSubmit] = React.useState<{ text: string; html: string } | null>(null)
+
+  const completePrelaunchComposerHandoff = React.useCallback(() => {
+    if (prelaunchHandoffStartedRef.current) return
+    prelaunchHandoffStartedRef.current = true
+
+    const finish = () => {
+      const snapshot = readPrelaunchComposerSnapshot()
+      const editor = editorRef.current as BrowserShellRichEditorHandle | null
+      const bufferedText = snapshot?.text ?? ''
+      if (bufferedText) {
+        // What the user typed into the (visually empty) boot input wins over
+        // any restored draft — that empty input is what they were looking at.
+        const html = editorHtmlFromText(bufferedText)
+        editor?.commands?.setContent?.(html || bufferedText, { emitUpdate: true })
+        const selectionStart = snapshot?.selectionStart ?? bufferedText.length
+        const selectionEnd = snapshot?.selectionEnd ?? bufferedText.length
+        const caretInsideSingleParagraph =
+          selectionStart === selectionEnd
+          && selectionStart < bufferedText.length
+          && !bufferedText.includes('\n')
+        if (caretInsideSingleParagraph) {
+          // Plain single-paragraph text maps 1:1 into ProseMirror (+1 for the
+          // paragraph open token). Multi-paragraph carets fall back to 'end'.
+          editor?.commands?.focus?.(selectionStart + 1)
+        } else {
+          editor?.commands?.focus?.('end')
+        }
+      } else {
+        // Take focus synchronously before the shell (and its focused
+        // textarea) unmounts so there is no keystroke gap until the
+        // auto-focus rAF below runs.
+        editor?.commands?.focus?.('end')
+      }
+      if (snapshot?.submitRequested && bufferedText.trim()) {
+        // Enter was pressed pre-hydration; replay the send once the host
+        // bridge is up (effect below).
+        setPrelaunchSubmit({ text: bufferedText, html: editorHtmlFromText(bufferedText) })
+      }
+      dismissPrelaunchBootShell()
+    }
+
+    // queueMicrotask: run after the mount commit's effects (draft restore)
+    // so a stored draft can never overwrite the adopted text afterwards.
+    if (isPrelaunchComposerComposing()) {
+      // Mid-IME composition: let it settle in the textarea first so composed
+      // characters are not truncated.
+      oncePrelaunchCompositionSettled(() => window.queueMicrotask(finish))
+      return
+    }
+    window.queueMicrotask(finish)
+  }, [])
+
+  React.useEffect(() => {
+    if (!prelaunchSubmit) return
+    // Wait for the content-view bridge before replaying the buffered Enter —
+    // the same ordering a fast manual Enter relies on today.
+    if (!info) return
+    setPrelaunchSubmit(null)
+    void submitContent({ text: prelaunchSubmit.text, html: prelaunchSubmit.html }).catch(() => {})
+  }, [info, prelaunchSubmit, submitContent])
+
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
     editorRef.current = ref.current as BrowserShellChatEditorHandle | null
+    completePrelaunchComposerHandoff()
     if (didAutoFocusComposerRef.current || isTerminalOpen) return
     didAutoFocusComposerRef.current = true
     focusChatInput()
-  }, [focusChatInput, isTerminalOpen])
+  }, [completePrelaunchComposerHandoff, focusChatInput, isTerminalOpen])
 
   const handleComposerBlur = React.useCallback(() => {
     exitBrowserShellComposerSuggestions(editorRef.current)
@@ -2541,7 +2759,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   )
 
   const handleSetDefaultBrowserClick = React.useCallback(() => {
-    console.info('[internal-chat:default-browser] set-default-click', {
+    logDefaultBrowserPromptDebug('[internal-chat:default-browser] set-default-click', {
       bridgeReady: Boolean(info),
       internalPageUrl: info?.url ?? null,
       promptState: defaultBrowserPromptState,
@@ -2551,16 +2769,30 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [defaultBrowserPromptState, info, post])
 
   const shouldRenderStartOverlay = isStartSurface || isStartTransitioning
+  // Boot-shell hydration path: the app mounts behind the boot shell's still
+  // frame, so the start screen must render settled — no logo float-in — or
+  // the entrance animation replays over an already-settled page. The ref
+  // clears once this hydration start overlay unmounts, so a genuine in-app
+  // return to the start surface animates as before.
+  const suppressStartEntranceRef = React.useRef(!isPrelaunchBootShellDismissed())
+  React.useEffect(() => {
+    if (!shouldRenderStartOverlay) suppressStartEntranceRef.current = false
+  }, [shouldRenderStartOverlay])
+  const startScreenSettled = suppressStartEntranceRef.current && !isStartTransitioning
   const startScreenContent = shouldRenderStartOverlay ? (
     <div
       className={
         isStartTransitioning
           ? 'internal-chat-start-screen internal-chat-start-screen--exiting'
-          : 'internal-chat-start-screen'
+          : startScreenSettled
+            ? 'internal-chat-start-screen internal-chat-start-screen--settled'
+            : 'internal-chat-start-screen'
       }
     >
       <SolLogoMark className="internal-chat-start-logo" />
-      {defaultBrowserPromptState !== 'dismissed' && !isTerminalOpen && !isStartTransitioning ? (
+      {(defaultBrowserPromptState === 'visible' || defaultBrowserPromptState === 'pending') &&
+      !isTerminalOpen &&
+      !isStartTransitioning ? (
         <section className="newtab-default-browser-prompt" aria-label="Default browser suggestion">
           <div className="newtab-default-browser-copy">
             <span>Sol works best as your default browser</span>
@@ -2676,6 +2908,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         bottomDockOpen: shouldReserveTerminalDockSpace,
         bottomDockResizing: shouldReserveTerminalDockSpace && isTerminalResizing,
         bottomDock: canRenderTerminalDock ? (
+          // Lazy chunk: mounts a tick after hydration (invisible — the dock
+          // renders closed) and keeps xterm out of the main chat-app chunk.
+          <React.Suspense fallback={null}>
           <ProjectTerminalDock
             ref={terminalDockRef}
             allowHomeDirectory
@@ -2706,6 +2941,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             projectPath={projectPath}
             scopeId={terminalScopeId}
           />
+          </React.Suspense>
         ) : null,
         compactInputGap: Boolean(activePlanReply),
         messagesContent: surfaceMessagesContent,
@@ -2775,7 +3011,11 @@ function ChatPageRoot() {
   }, [])
 
   if (isBenchmarkMode) {
-    return <ChatRenderBenchmarkPage />
+    return (
+      <React.Suspense fallback={null}>
+        <ChatRenderBenchmarkPage />
+      </React.Suspense>
+    )
   }
 
   return <ChatInternalPage chatId={chatId} />
@@ -2795,3 +3035,15 @@ createRoot(appElement).render(
     </BrowserShortcutsProvider>
   </React.StrictMode>,
 )
+
+// Warm the lazily split chunks once the page is idle so the first user
+// action that needs them (opening the terminal dock) never waits on a fetch.
+// The benchmark page is intentionally not warmed — it is dev/CI-only.
+const warmDeferredChatChunks = () => {
+  void import('@renderer/features/terminal/project-terminal-dock')
+}
+if (typeof window.requestIdleCallback === 'function') {
+  window.requestIdleCallback(() => warmDeferredChatChunks(), { timeout: 2000 })
+} else {
+  window.setTimeout(warmDeferredChatChunks, 1000)
+}

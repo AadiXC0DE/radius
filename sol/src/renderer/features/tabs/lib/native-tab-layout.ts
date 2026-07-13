@@ -15,11 +15,19 @@ export type NativeTabLayoutDecision = {
   acceptedRevision: number
   nextAcceptedRevision: number
   wouldChangeState: boolean
+  /**
+   * True when the event's revision skips at least one revision past the
+   * accepted high-water (`eventRevision > acceptedRevision + 1`), meaning
+   * one or more layout events were missed (dropped IPC, coalescing bug).
+   * The event itself still carries a full layout so it is applied, but
+   * callers should treat the gap as a resync signal for derived state.
+   */
+  gapDetected: boolean
 }
 
 export type NativeWebContentsNamespace = Pick<
   ElectronWebContentsNamespace,
-  'getTabLayoutSnapshot' | 'setTabLayoutSnapshot'
+  'getTabLayoutSnapshot' | 'setTabLayoutSnapshot' | 'setTabLayoutSnapshotAsync'
 >
 
 function toElectronTabLayoutState(layout: TabSlotsState): BrowserShellElectronWebContentsTabLayoutState {
@@ -69,6 +77,23 @@ export function setNativeTabLayoutSnapshot(
   ))
 }
 
+/**
+ * Fire the native layout write without blocking the caller. Returns null when
+ * the fork binary does not expose the async write (callers fall back to the
+ * sync call). The resolved snapshot carries the authoritative revision used
+ * to anchor the renderer's accepted-layout fence.
+ */
+export function setNativeTabLayoutSnapshotAsync(
+  namespace: NativeWebContentsNamespace,
+  layout: TabSlotsState,
+  anchor?: BrowserShellElectronWebContentsRef | null,
+): Promise<NativeTabLayoutSnapshot> | null {
+  if (typeof namespace.setTabLayoutSnapshotAsync !== 'function') return null
+  return namespace
+    .setTabLayoutSnapshotAsync(toElectronTabLayoutState(layout), anchor ?? undefined)
+    .then((snapshot) => cloneNativeTabLayoutSnapshot(snapshot))
+}
+
 export function evaluateNativeTabLayoutEvent(options: {
   currentLayout: TabSlotsState
   nextLayout: TabSlotsState
@@ -78,6 +103,10 @@ export function evaluateNativeTabLayoutEvent(options: {
   const eventRevision = normalizeNativeTabLayoutRevision(options.eventRevision)
   const acceptedRevision = normalizeNativeTabLayoutRevision(options.acceptedRevision)
   const wouldChangeState = !tabSlotsStateEqual(options.currentLayout, options.nextLayout)
+  const gapDetected =
+    eventRevision > 0 &&
+    acceptedRevision > 0 &&
+    eventRevision > acceptedRevision + 1
   if (eventRevision > 0 && eventRevision < acceptedRevision) {
     return {
       status: 'stale',
@@ -85,6 +114,7 @@ export function evaluateNativeTabLayoutEvent(options: {
       acceptedRevision,
       nextAcceptedRevision: acceptedRevision,
       wouldChangeState,
+      gapDetected,
     }
   }
   return {
@@ -93,5 +123,6 @@ export function evaluateNativeTabLayoutEvent(options: {
     acceptedRevision,
     nextAcceptedRevision: Math.max(acceptedRevision, eventRevision),
     wouldChangeState,
+    gapDetected,
   }
 }

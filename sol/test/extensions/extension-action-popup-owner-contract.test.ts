@@ -36,6 +36,7 @@ test('main passes extension popup owner metadata to the native popup host', () =
   assert.match(actionsSource, /function extensionActionPopupBrowserSurface\(/)
   assert.match(actionsSource, /ownerTabId: fallback\.tabId/)
   assert.match(actionsSource, /ownerWindowId: fallback\.windowId/)
+  assert.match(actionsSource, /autoSize: request\.autoSize !== false/)
   assert.match(actionsSource, /browserSurface: extensionActionPopupBrowserSurface\(popupSurface,\s*\{\s*popupUrl: result\.popupUrl,\s*tabId: result\.tabId,\s*windowId: result\.windowId,\s*\}\)/s)
   assert.match(actionsSource, /browserSurface: extensionActionPopupBrowserSurface\(popupSurface,\s*\{\s*popupUrl: request\.popupUrl,\s*tabId: request\.tabId,\s*windowId: request\.windowId,\s*\}\)/s)
 })

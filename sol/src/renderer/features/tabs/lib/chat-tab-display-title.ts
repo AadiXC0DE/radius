@@ -1,6 +1,6 @@
 import { isChatPageUrl, parseChatPageUrl } from '../../../../shared/chat/chat-url.ts'
 import { parseProjectGitDiffPageUrl } from '../../../../shared/internal-pages/urls.ts'
-import { parseSolCoreExtensionSurfaceUrl } from '../../../../shared/sol-core-surfaces/index.ts'
+import { parseSolCoreSurfaceUrl } from '../../../../shared/sol-core-surfaces/index.ts'
 import { projectPathFromScopeId } from '../../chat/lib/chat-project-domain.ts'
 
 import {
@@ -71,7 +71,7 @@ function parseProjectGitDiffTabDisplayUrl(rawUrl: string | undefined | null): Pr
   if (!rawUrl) return null
 
   try {
-    const solCoreSurface = parseSolCoreExtensionSurfaceUrl(rawUrl)
+    const solCoreSurface = parseSolCoreSurfaceUrl(rawUrl)
     if (solCoreSurface?.surfaceName === 'diffs') return {}
 
     const url = new URL(rawUrl)

@@ -107,13 +107,15 @@ function newtabPageInfo(allowedPageChannels: string[]) {
   }
 }
 
-test('newtab start-chat parser extracts the prompt from a chat-command URL', () => {
+test('newtab start-chat parser extracts the prompt from routed and legacy command URLs', () => {
   const routedUrl = 'sol://chat/?startChat=1&prompt=hello%20browser%20shell'
+  const legacyNewtabUrl = 'sol://newtab/?startChat=1&prompt=hello%20browser%20shell'
   const legacyUrl = 'sol://newtab/start-chat?prompt=hello%20browser%20shell'
   const extensionUrl = buildSolCoreExtensionSurfaceUrl('chat', {
     query: { startChat: '1', prompt: 'hello browser shell' },
   })
   assert.equal(parseNewtabStartChatCommandUrl(routedUrl), 'hello browser shell')
+  assert.equal(parseNewtabStartChatCommandUrl(legacyNewtabUrl), 'hello browser shell')
   assert.equal(parseNewtabStartChatCommandUrl(legacyUrl), 'hello browser shell')
   assert.equal(parseNewtabStartChatCommandUrl(extensionUrl ?? undefined), 'hello browser shell')
   assert.equal(
@@ -579,7 +581,7 @@ test('newtab default-browser prompt uses typed bridge commands', async () => {
   )
   assert.match(
     runtimeSource,
-    /onSetDefaultBrowser: \(\) => window\.browserShell\.setDefaultBrowser\(\)/,
+    /const setDefaultBrowserAndRefreshStatus = React\.useCallback\(async \(\) => \{[\s\S]*window\.browserShell\.setDefaultBrowser\(\)[\s\S]*onSetDefaultBrowser: setDefaultBrowserAndRefreshStatus/,
     'newtab command handler should call the main-process default-browser API',
   )
   assert.match(
@@ -730,8 +732,8 @@ test('internal-page commands subscribe per tab and split from the emitting tab',
 
   assert.match(
     runtimeSource,
-    /buildNewtabCommands\(webContents\)[\s\S]*newtabCommands\.subscribe\(\{ signal: controller\.signal \}\)[\s\S]*for \(const webContents of manager\.list\(\)\) subscribeWebContents\(webContents\)[\s\S]*manager\.onTabAdded\(subscribeWebContents\)/,
-    'typed internal-page commands should attach to every tab, including visible inactive split cells',
+    /buildNewtabCommands\(webContents\)[\s\S]*newtabCommands\.subscribe\(\{ signal: controller\.signal \}\)[\s\S]*for \(const webContents of manager\.list\(\)\) \{[\s\S]*scheduleSubscribeWebContents\(webContents, 'initial'\)[\s\S]*manager\.onTabAdded\(\(webContents\) => \{[\s\S]*scheduleSubscribeWebContents\(webContents, 'tab-added'\)/,
+    'typed internal-page commands should schedule attachment for every tab, including visible inactive split cells',
   )
   assert.match(
     runtimeSource,
@@ -790,8 +792,8 @@ test('internal-page commands subscribe per tab and split from the emitting tab',
   )
   assert.match(
     runtimeSource,
-    /const requestedAnchorTabId[\s\S]*setActiveTabSlot\(initialLayout, anchorTabId\)[\s\S]*splitFocusedCellWithTab\(sourceLayout, tabId, direction\)/,
-    'splitTabWithUrl should focus the requested anchor before creating the split layout',
+    /const requestedAnchorTabId[\s\S]*const anchorTabId = requestedAnchorTabId[\s\S]*const anchor = anchorTabId === null[\s\S]*manager\.splitWithNewTab\(anchor, splitUrl, \{ active: true, direction \}\)/,
+    'splitTabWithUrl should pass the requested anchor into the native split creation path',
   )
 })
 

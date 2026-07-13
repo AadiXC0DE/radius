@@ -73,3 +73,36 @@ test('empty project folder groups use the native tab-session writer', () => {
     'successful native writes should still refresh the file snapshot for migration and fallback reads',
   )
 })
+
+test('renderer startup and restored-tab bootstrap cannot strand the static splash', () => {
+  const rendererMainSource = readSolSource('src/renderer/main.tsx')
+  const runtimeSource = readSolSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+
+  assert.match(rendererMainSource, /const RENDERER_IMPORT_STALL_MS = 8_000/)
+  assert.match(
+    rendererMainSource,
+    /startupDebug\('renderer:module-start'\)[\s\S]*startupDebug\('renderer:imports:start'\)/,
+    'host renderer should emit startup logs before loading the heavy app graph',
+  )
+  assert.match(rendererMainSource, /startupDebug\('renderer:imports:still-pending'/)
+  assert.match(rendererMainSource, /function importStartupModule<T>\(label: string,/)
+  assert.match(rendererMainSource, /startupDebug\('renderer:import:failed'/)
+  assert.match(rendererMainSource, /renderBootstrapFailure\(error\)/)
+
+  assert.match(runtimeSource, /const RESTORE_BOOTSTRAP_FALLBACK_MS = 8_000/)
+  assert.match(runtimeSource, /function tabSlotsForRestoredNativeOrder\(/)
+  assert.match(runtimeSource, /const completeRestoreBootstrapFallback = \(reason: string, error\?: unknown\): boolean =>/)
+  assert.match(runtimeSource, /const restoreFallbackTimer = window\.setTimeout/)
+  assert.match(runtimeSource, /completeRestoreBootstrapFallback\('timeout'\)/)
+  assert.match(runtimeSource, /completeRestoreBootstrapFallback\('error', error\)/)
+  assert.match(
+    runtimeSource,
+    /tabSlotsForRestoredNativeOrder\(\s*nativeWindowSnapshot\.layout as TabSlotsState,/,
+    'adopted native handles should repair empty native layouts from handle order',
+  )
+  assert.match(
+    runtimeSource,
+    /tabSlotsForRestoredNativeOrder\(\s*restored\.snapshot\.layout as TabSlotsState,/,
+    'restored session handles should repair empty native layouts from handle order',
+  )
+})

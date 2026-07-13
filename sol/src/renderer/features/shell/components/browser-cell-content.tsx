@@ -14,7 +14,7 @@ import {
 } from '@renderer/features/tabs/lib/web-contents-preview'
 import { getCachedTabThumbnail } from '@renderer/features/tabs/lib/tab-thumbnails'
 import { BrowserFrameBenchmarkProfiler } from '@renderer/features/shell/components/browser-frame-benchmark-profiler'
-import { isSolCoreExtensionSurfaceUrl } from '@shared/sol-core-surfaces'
+import { isSolCoreSurfaceUrl } from '@shared/sol-core-surfaces'
 import { requestContentViewHtmlFullscreenSync } from '@renderer/features/contentview/lib/html-fullscreen-events'
 
 const DEFAULT_USER_AGENT = ''
@@ -50,8 +50,8 @@ function rendererPreviewDecisionForUrl(rawUrl: string | undefined): {
     return { use: false, reason: 'disabled-by-env' }
   }
   if (!rawUrl) return { use: true, reason: 'missing-url' }
-  if (isSolCoreExtensionSurfaceUrl(rawUrl)) {
-    return { use: false, reason: 'sol-core-extension-surface' }
+  if (isSolCoreSurfaceUrl(rawUrl)) {
+    return { use: false, reason: 'sol-core-surface' }
   }
 
   try {
@@ -92,7 +92,7 @@ function getCachedPreviewForWebContents(webContentsId: number, rawUrl: string | 
 
 /**
  * Renders the body of a split cell: the live `<contentview>` when a
- * webContents is bound, otherwise a small loading placeholder.
+ * webContents is bound, otherwise an empty pane-background surface.
  *
  * Sole owner of the bound `<contentview>` element handoff: the
  * `onBound` callback forwards into the active-contentview registry
@@ -164,11 +164,10 @@ export function BrowserCellContent() {
         </BrowserFrameBenchmarkProfiler>
       ) : null}
 
-      {webContents ? null : (
-        <div className="flex h-full items-center justify-center text-sm text-(--browser-chrome-icon-disabled)">
-          Loading tab&hellip;
-        </div>
-      )}
+      {/* No "Loading tab…" placeholder: tabs are at their real URL from
+          birth (newtab included) and the container already paints the pane
+          background, so an empty pane is the correct interim for the rare
+          not-yet-adopted handle. */}
     </div>
   )
 }
@@ -380,6 +379,7 @@ function ContentViewportPane({
         onBindError={(error) => {
           console.error('[browser-shell] content viewport bind failed', error)
         }}
+        bindDelayMs={0}
         allowchromehistory="true"
         allowchromesettings="true"
         allowchromewebui="true"

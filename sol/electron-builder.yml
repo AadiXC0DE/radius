@@ -102,6 +102,9 @@ asarUnpack:
   # first-party Sol core extension outside app.asar so session.extensions can
   # load its manifest, sol.json, and page assets in packaged builds.
   - 'out/sol-core-extension/**'
+  # The Electron fork serves first-party Sol WebUI pages through
+  # session.contentViewPages from normal filesystem paths.
+  - 'out/sol-webui-resources/**'
 mac:
   icon: resources/build/icons/sol-prod.icns
   target:

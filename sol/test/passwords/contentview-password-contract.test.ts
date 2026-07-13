@@ -54,7 +54,8 @@ test('tab runtime creates real native contentview tabs and activates them throug
   const managerSource = readBrowserShellSource('src/renderer/features/tabs/runtime/tab-manager.ts')
 
   assert.match(source, /const wc = manager\.open\(\s*(?:target|loadTarget)(?:,\s*\{)?/)
-  assert.match(managerSource, /getWebContentsNamespace\(\)\.createTab\(createOptions\)/)
+  assert.match(managerSource, /getWebContentsNamespace\(\)\.applyTabTransaction\(/)
+  assert.match(managerSource, /operations: \[\{ type: 'createTab', options: createOptions, ref: 'tab' \}\]/)
   assert.match(source, /syncTabs\(\)/)
 })
 
@@ -138,12 +139,21 @@ test('handle-backed webContents attach favicon helpers before initial navigation
 }, () => {
   const source = readBrowserShellSource('../src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
 
-  const faviconIndex = source.indexOf('favicon::ContentFaviconDriver::CreateForWebContents(web_contents_')
-  const loadIndex = source.indexOf('web_contents_->GetController().LoadURLWithParams(load_params)')
+  const constructorStart = source.indexOf('WebContentsHolder::WebContentsHolder(')
+  const serviceStart = source.indexOf('void WebContentsHolder::EnsureBrowserTabServicesInitialized()')
+  const destructorStart = source.indexOf('WebContentsHolder::~WebContentsHolder()')
+  const constructorSection = source.slice(constructorStart, serviceStart)
+  const serviceSection = source.slice(serviceStart, destructorStart)
+  const serviceCallIndex = constructorSection.indexOf('EnsureBrowserTabServicesInitialized();')
+  const loadIndex = constructorSection.indexOf('web_contents_->GetController().LoadURLWithParams(load_params)')
 
-  assert.notEqual(faviconIndex, -1)
+  assert.notEqual(constructorStart, -1)
+  assert.notEqual(serviceStart, -1)
+  assert.notEqual(destructorStart, -1)
+  assert.notEqual(serviceCallIndex, -1)
   assert.notEqual(loadIndex, -1)
-  assert.ok(faviconIndex < loadIndex)
+  assert.match(serviceSection, /favicon::ContentFaviconDriver::CreateForWebContents\(web_contents_,/)
+  assert.ok(serviceCallIndex < loadIndex)
 })
 
 test('handle-backed save prompt uses the current page favicon', {
