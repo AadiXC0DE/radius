@@ -665,10 +665,13 @@ import {
   CHAT_TURN_UNSUBSCRIBE_CHANNEL,
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
   CHAT_TURN_RESUME_ADVICE_CHANNEL,
+  CHAT_BACKGROUND_TASK_STOP_CHANNEL,
   CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
   type BrowserShellChatConversationCancelRequest,
+  type BrowserShellChatBackgroundTaskStopRequest,
+  type BrowserShellChatBackgroundTaskStopResponse,
   type BrowserShellChatResumeAdviceRequest,
   type BrowserShellChatResumeAdviceResponse,
   type BrowserShellChatResumeWarningDismissRequest,
@@ -4659,6 +4662,23 @@ app.whenReady().then(async () => {
         return dismissChatResumeWarning(request)
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    },
+  )
+  ipcMain.handle(
+    CHAT_BACKGROUND_TASK_STOP_CHANNEL,
+    async (_event, request: BrowserShellChatBackgroundTaskStopRequest): Promise<BrowserShellChatBackgroundTaskStopResponse> => {
+      try {
+        const conversationId = request?.conversationId ?? ''
+        const taskId = request?.taskId ?? ''
+        if (!conversationId || !taskId) return { status: 'unreachable', error: 'Missing conversation or task id.' }
+        // Background-task registries are a Claude Code concept today; the
+        // session manager answers 'unreachable' for conversations it does not
+        // own, which is also the honest answer for other providers.
+        const { claudeCodeSessionManager } = await import('./lib/claude-code/session-manager.ts')
+        return { status: await claudeCodeSessionManager.stopBackgroundTask(conversationId, taskId) }
+      } catch (err) {
+        return { status: 'unreachable', error: err instanceof Error ? err.message : String(err) }
       }
     },
   )

@@ -87,6 +87,14 @@ interface TaskRegistryEntry {
   description: string
   /** SDK task kind (`task_type`/`subagent_type`), for kind-aware hold policy. */
   kind?: string
+  /**
+   * Whether this task keeps the Sol turn open after the SDK result (agent
+   * kinds: subagents, workflows, remote agents). Plain background commands
+   * (`local_bash`) never hold — a dev server or `while true` watcher never
+   * exits, and "will this shell end?" is undecidable, so any hold on it is
+   * unbounded. Their completions re-enter via agent-initiated turns instead.
+   */
+  holdsTurn: boolean
 }
 
 interface ClaudeCodeSession {
@@ -156,12 +164,15 @@ export interface ClaudeCodeSessionManagerHooks {
   idleReapMs?: number
   abortWatchdogMs?: number
   holdReleaseGraceMs?: number
+  stopSettleTimeoutMs?: number
   subagentPermissionTimeoutMs?: number
 }
 
 const IDLE_SESSION_REAP_MS = 10 * 60 * 1000
 const ABORT_WATCHDOG_MS = 10 * 1000
 const HOLD_RELEASE_GRACE_MS = 30 * 1000
+const STOP_SETTLE_TIMEOUT_MS = 10 * 1000
+const STOP_SETTLE_POLL_MS = 150
 
 /**
  * Free-text frame fields that can carry command output or session content
@@ -396,6 +407,8 @@ function taskFieldsFromMessage(message: SDKMessage): {
   status?: string
   description?: string
   kind?: string
+  subagentType?: string
+  taskType?: string
   skipTranscript?: boolean
 } | null {
   const evt = message as {
@@ -410,6 +423,8 @@ function taskFieldsFromMessage(message: SDKMessage): {
     patch?: { status?: unknown }
   }
   if (evt.type !== 'system' || typeof evt.subtype !== 'string' || !evt.subtype.startsWith('task_')) return null
+  const subagentType = typeof evt.subagent_type === 'string' && evt.subagent_type ? evt.subagent_type : undefined
+  const taskType = typeof evt.task_type === 'string' && evt.task_type ? evt.task_type : undefined
   return {
     subtype: evt.subtype,
     taskId: typeof evt.task_id === 'string' ? evt.task_id : undefined,
@@ -417,11 +432,24 @@ function taskFieldsFromMessage(message: SDKMessage): {
       ? evt.status
       : typeof evt.patch?.status === 'string' ? evt.patch.status : undefined,
     description: typeof evt.description === 'string' ? evt.description : undefined,
-    kind: typeof evt.subagent_type === 'string' && evt.subagent_type
-      ? evt.subagent_type
-      : typeof evt.task_type === 'string' && evt.task_type ? evt.task_type : undefined,
+    kind: subagentType ?? taskType,
+    subagentType,
+    taskType,
     skipTranscript: evt.skip_transcript === true,
   }
+}
+
+/**
+ * Agent-kind tasks (Task-tool subagents, workflow scripts, remote CCR agents)
+ * hold the Sol turn open: they are bounded delegated work with reliable
+ * terminal notifications. Everything else — `local_bash` foremost, and any
+ * unknown future kind — must not hold: a background command can be a daemon
+ * that never exits, so holding on it leaves the composer's stop square and
+ * the Working ticker running until app teardown (observed live at 245m).
+ */
+function taskHoldsTurn(task: { subagentType?: string; taskType?: string }): boolean {
+  if (task.subagentType) return true
+  return task.taskType === 'local_workflow' || task.taskType === 'remote_agent'
 }
 
 /**
@@ -619,6 +647,44 @@ export class ClaudeCodeSessionManager {
     const events = session.normalizer.cancelRunningBackgroundTasks()
     if (events.length > 0) emitCanonicalEvents(turn.sink, events, turn.modelId)
     for (const taskId of running) void session.client.stopTask(taskId)
+  }
+
+  /**
+   * Stop ONE background task on user request (the transcript strip's per-row
+   * stop). Unlike the total user stop above, the registry is NOT pre-marked:
+   * the SDK's own 'stopped' task_notification settles it through the normal
+   * sessionless path, and the result reports the truth the registry reached.
+   *
+   * Edge cases by return value:
+   * - 'unreachable': no live session, or the session no longer tracks the
+   *   task (app/session restarted since launch — the CLI's resume sweep owns
+   *   those). The caller shows "couldn't stop".
+   * - 'completed' | 'failed' | 'stopped': terminal state, including the race
+   *   where the task finished on its own while the stop was in flight —
+   *   statuses are write-once, so whichever landed first wins honestly.
+   * - 'timeout': stopTask was sent but no terminal notification arrived in
+   *   the settle window; the task may still die late.
+   */
+  async stopBackgroundTask(
+    conversationId: string,
+    taskId: string,
+  ): Promise<'stopped' | 'completed' | 'failed' | 'unreachable' | 'timeout'> {
+    const session = this.sessions.get(conversationId)
+    if (!session || session.closed) return 'unreachable'
+    const entry = session.backgroundTasks.get(taskId)
+    if (!entry) return 'unreachable'
+    if (entry.status !== 'running') return entry.status
+    void session.client.stopTask(taskId).catch((error) => {
+      console.warn(`[claude-code] stopTask(${taskId}) failed:`, error)
+    })
+    const settleMs = this.hooks.stopSettleTimeoutMs ?? STOP_SETTLE_TIMEOUT_MS
+    const deadline = Date.now() + settleMs
+    while (Date.now() < deadline) {
+      if (session.closed) return 'unreachable'
+      if (entry.status !== 'running') return entry.status
+      await new Promise((resolve) => setTimeout(resolve, STOP_SETTLE_POLL_MS))
+    }
+    return entry.status === 'running' ? 'timeout' : entry.status
   }
 
   steerTurn(requestId: string, message: string, images?: SolAgentHostImage[]): void {
@@ -886,26 +952,32 @@ export class ClaudeCodeSessionManager {
    * stay open until app teardown sweeps the task as "Stopped background
    * task". So: when a notification leaves the registry with zero running
    * tasks, give the follow-up a generous grace window, then finish the held
-   * turn. Any other session traffic cancels the backstop — the normal result
-   * path owns the release again.
+   * turn. Follow-up traffic (assistant/stream/user frames and the result
+   * itself) cancels the backstop — the normal result path owns the release
+   * again. Bookkeeping frames (system pings, tool_progress) must NOT cancel
+   * it: nothing re-arms the backstop after them, so a stray status frame
+   * between the notification and the never-arriving follow-up would leak the
+   * hold permanently.
    */
   private maybeScheduleHoldRelease(session: ClaudeCodeSession, message: SDKMessage): void {
     const isNotification = taskFieldsFromMessage(message)?.subtype === 'task_notification'
     if (!isNotification) {
-      if (session.holdReleaseTimer) {
+      const type = (message as { type?: string }).type
+      const isFollowUpTraffic = type === 'assistant' || type === 'stream_event' || type === 'user' || type === 'result'
+      if (isFollowUpTraffic && session.holdReleaseTimer) {
         clearTimeout(session.holdReleaseTimer)
         session.holdReleaseTimer = null
       }
       return
     }
     const turn = session.currentTurn
-    if (!turn?.holding || this.runningTaskCount(session) > 0) return
+    if (!turn?.holding || this.holdingTaskCount(session) > 0) return
     if (session.holdReleaseTimer) clearTimeout(session.holdReleaseTimer)
     session.holdReleaseTimer = setTimeout(() => {
       session.holdReleaseTimer = null
       const held = session.currentTurn
       if (held !== turn || !held.holding || held.finished) return
-      if (this.runningTaskCount(session) > 0) return
+      if (this.holdingTaskCount(session) > 0) return
       this.finishTurn(session, held, { ok: true })
       const next = session.pendingTurns.shift()
       if (next) this.attachTurn(session, next)
@@ -1024,13 +1096,16 @@ export class ClaudeCodeSessionManager {
     const turn = session.currentTurn
     if (turn) {
       const isError = (message as { is_error?: boolean }).is_error === true
-      const running = this.runningTaskCount(session)
-      // Background tasks still running (and no queued turn wants the slot):
-      // they are unfinished work items of this turn, so hold it open — its
-      // live task rows keep updating and the follow-up streams into place
-      // under the last text. The turn ends when all its work settles, the
-      // user stops it, or a new human turn displaces it.
-      if (!isError && !turn.aborted && session.pendingTurns.length === 0 && running > 0) {
+      const holding = this.holdingTaskCount(session)
+      // Agent-kind background tasks still running (and no queued turn wants
+      // the slot): they are unfinished delegated work of this turn, so hold
+      // it open — live task rows keep updating and the follow-up streams into
+      // place under the last text. The turn ends when they settle, the user
+      // stops it, or a new human turn displaces it. Plain background commands
+      // never hold (see taskHoldsTurn): the result IS the end of the turn,
+      // and a command's later completion re-enters as an agent-initiated
+      // turn.
+      if (!isError && !turn.aborted && session.pendingTurns.length === 0 && holding > 0) {
         turn.holding = true
         // The trailing wait row is the visible reason the send button keeps
         // playing: without it the transcript ends in finished-looking text
@@ -1111,6 +1186,7 @@ export class ClaudeCodeSessionManager {
         status: 'running',
         description: task.description ?? 'background task',
         ...(task.kind ? { kind: task.kind } : {}),
+        holdsTurn: taskHoldsTurn(task),
       })
       return
     }
@@ -1139,6 +1215,15 @@ export class ClaudeCodeSessionManager {
     let count = 0
     for (const entry of session.backgroundTasks.values()) {
       if (entry.status === 'running') count += 1
+    }
+    return count
+  }
+
+  /** Running tasks that keep the Sol turn open past the SDK result (see taskHoldsTurn). */
+  private holdingTaskCount(session: ClaudeCodeSession): number {
+    let count = 0
+    for (const entry of session.backgroundTasks.values()) {
+      if (entry.status === 'running' && entry.holdsTurn) count += 1
     }
     return count
   }
