@@ -3,6 +3,7 @@ import type {
   AgentHarnessRuntimeModelOption,
   AgentHarnessRuntimeProviderModelCatalog,
 } from '../agent-runtime/harness-model-catalog.ts'
+import { CLAUDE_CODE_SLASH_COMMANDS } from './claude-code-slash-commands.ts'
 import {
   CLAUDE_CODE_CONFIG_CREDENTIAL_SOURCE,
   CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
@@ -49,6 +50,7 @@ export function createClaudeCodeModelCatalog(
       mcp: true,
       skills: true,
     },
+    commands: CLAUDE_CODE_SLASH_COMMANDS,
     models: CLAUDE_CODE_HARNESS_MODELS,
   }
 }

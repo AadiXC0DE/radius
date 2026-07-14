@@ -185,8 +185,9 @@ test('browser-shell empty skill suggestions can submit as literal text', () => {
 
   assert.match(skillSuggestionSource, /export function isBrowserShellSkillSuggestionSendBlocked/)
   assert.match(skillSuggestionSource, /return itemsSnapshot\.itemCount > 0/)
-  assert.match(skillSuggestionSource, /recordSkillSuggestionItems\(editor, query, items\.length\)/)
-  assert.match(skillSuggestionSource, /recordSkillSuggestionItems\(props\.editor, props\.query, props\.items\.length\)/)
+  // Disabled harness-command rows must not count toward the Enter block.
+  assert.match(skillSuggestionSource, /recordSkillSuggestionItems\(editor, query, countSelectableSuggestionItems\(items\)\)/)
+  assert.match(skillSuggestionSource, /recordSkillSuggestionItems\(props\.editor, props\.query, countSelectableSuggestionItems\(props\.items\)\)/)
   assert.match(chatSurfaceSource, /return isBrowserShellSkillSuggestionSendBlocked\(editor\)/)
   assert.match(internalChatSource, /return isBrowserShellSkillSuggestionSendBlocked\(editor\)/)
   assert.match(newtabSource, /isBrowserShellSkillSuggestionSendBlocked\(inputRef\.current\)/)
