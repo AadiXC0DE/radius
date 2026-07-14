@@ -583,11 +583,13 @@ export class ClaudeCodeSessionManager {
         return
       }
       this.attachTurn(session, turn)
-      if (restarted) {
+      // No reason means the restart was imperceptible (see restartNotice):
+      // console diagnostics only, nothing in the transcript.
+      if (restarted && restartReason) {
         // Status display: a housekeeping line, not work — it must not grow a
         // "Worked" block around an otherwise tool-less turn (e.g. /compact).
         emitCanonicalEvents(sink, [session.normalizer.systemNotice(
-          restartReason ?? 'Restarted the Claude Code session.',
+          restartReason,
           { __adapter: 'claude-code', reason: 'session-restart' },
           'info',
           'status',
@@ -736,19 +738,33 @@ export class ClaudeCodeSessionManager {
     return undefined
   }
 
+  /**
+   * Only env vars addressed to the Claude stack (ANTHROPIC_* / CLAUDE_*)
+   * participate in the fingerprint, as sorted entries so serialization is
+   * order-stable. Hashing all of process.env restarted healthy sessions
+   * (killing their background tasks) whenever an unrelated var churned
+   * inside Sol; vars outside the allowlist stay whatever they were at spawn
+   * until the session is otherwise recycled.
+   */
+  private sessionEnvFingerprint(env: NodeJS.ProcessEnv | undefined): string {
+    const entries = Object.entries(env ?? {})
+      .filter(([key]) => key.startsWith('ANTHROPIC_') || key.startsWith('CLAUDE_'))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return JSON.stringify(entries)
+  }
+
   private sessionFingerprint(cwd: string, options: { additionalDirectories?: string[] }, env: NodeJS.ProcessEnv | undefined): string {
     const roots = [...(options.additionalDirectories ?? [])].sort().join('|')
-    return `${cwd} ${roots} ${JSON.stringify(env ?? {})}`
+    return `${cwd}\0${roots}\0${this.sessionEnvFingerprint(env)}`
   }
 
   /**
-   * Name WHICH spawn-time property forced the restart — the notice used to
-   * blame the working directory even when only the env snapshot changed.
-   * Fingerprints are NUL-joined `cwd\0roots\0envJson` (see sessionFingerprint).
+   * Name WHICH spawn-time property forced the restart. Fingerprints are
+   * NUL-joined `cwd\0roots\0envJson` (see sessionFingerprint).
    */
-  private describeFingerprintChange(oldFingerprint: string, newFingerprint: string): string {
-    const [oldCwd, oldRoots, oldEnv] = oldFingerprint.split(' ')
-    const [newCwd, newRoots, newEnv] = newFingerprint.split(' ')
+  private describeFingerprintChange(oldFingerprint: string, newFingerprint: string): 'cwd' | 'roots' | 'env' {
+    const [oldCwd, oldRoots, oldEnv] = oldFingerprint.split('\0')
+    const [newCwd, newRoots, newEnv] = newFingerprint.split('\0')
     console.log('[claude-code] session fingerprint changed', JSON.stringify({
       cwdChanged: oldCwd !== newCwd,
       rootsChanged: oldRoots !== newRoots,
@@ -756,9 +772,34 @@ export class ClaudeCodeSessionManager {
       oldCwd,
       newCwd,
     }))
-    if (oldCwd !== newCwd) return 'Restarted the Claude Code session for a new working directory.'
-    if (oldRoots !== newRoots) return 'Restarted the Claude Code session for updated workspace folders.'
-    return 'Restarted the Claude Code session to apply updated environment settings.'
+    if (oldCwd !== newCwd) return 'cwd'
+    if (oldRoots !== newRoots) return 'roots'
+    return 'env'
+  }
+
+  /**
+   * The transcript notice for a fingerprint restart, or undefined when the
+   * restart cost the user nothing they can perceive (the conversation itself
+   * survives via resume). Cwd/roots changes follow a deliberate user action,
+   * so they always get a notice. An env-only change is internal churn (an API
+   * key resolving late, an auth lane flipping): it stays a console-only
+   * diagnostic unless the restart killed running background tasks — the one
+   * casualty the user can observe, so it is named.
+   */
+  private restartNotice(cause: 'cwd' | 'roots' | 'env', stoppedTaskDescriptions: string[]): string | undefined {
+    const base = cause === 'cwd'
+      ? 'Restarted the Claude Code session for a new working directory'
+      : cause === 'roots'
+        ? 'Restarted the Claude Code session for updated workspace folders'
+        : stoppedTaskDescriptions.length > 0
+          ? 'Restarted the Claude Code session to apply updated environment settings'
+          : undefined
+    if (!base) return undefined
+    if (stoppedTaskDescriptions.length === 0) return `${base}.`
+    const casualty = stoppedTaskDescriptions.length === 1
+      ? `stopped background task: ${stoppedTaskDescriptions[0]}`
+      : `stopped ${stoppedTaskDescriptions.length} background tasks: ${stoppedTaskDescriptions.join(', ')}`
+    return `${base} (${casualty}).`
   }
 
   private async ensureSession(args: {
@@ -784,10 +825,13 @@ export class ClaudeCodeSessionManager {
           restartReason: 'Restarted the Claude Code session to apply updated settings.',
         }
       }
-      const restartReason = this.describeFingerprintChange(existing.fingerprint, fingerprint)
+      const cause = this.describeFingerprintChange(existing.fingerprint, fingerprint)
+      const stoppedTaskDescriptions = [...existing.backgroundTasks.values()]
+        .filter((entry) => entry.status === 'running')
+        .map((entry) => entry.description)
       await this.stopSession(args.conversationId, 'fingerprint-changed')
       const session = await this.createSession(args, fingerprint)
-      return { session, restarted: true, restartReason }
+      return { session, restarted: true, restartReason: this.restartNotice(cause, stoppedTaskDescriptions) }
     }
     const session = await this.createSession(args, fingerprint)
     return { session, restarted: false }
