@@ -27,6 +27,11 @@ const runnerPath = join(
 const LEGACY_NOTIFICATION_METHODS = new Set([
   'approval/granted',
   'approval/requested',
+  'item/delta',
+  'item/reasoning/completed',
+  'item/reasoning/contentPartAdded',
+  'item/reasoning/contentPartDone',
+  'item/reasoning/summaryPartDone',
   'thread/created',
   'thread/updated',
   'turn/failed',
@@ -66,9 +71,11 @@ assert.ok(ignoredBlock, 'normalizer defines IGNORED_CODEX_NOTIFICATION_METHODS')
 const explicitlyIgnored = quotedStrings(ignoredBlock, /'([^']+)'/g)
 
 test('every app-server notification method is handled or explicitly ignored', () => {
-  assert.match(normalizerSource, /method\.startsWith\('item\/'\)/)
+  // No item/* family exemption: a new item notification must be explicitly
+  // handled or explicitly ignored — the generic item branch silently drops
+  // item shapes normalizeItemEvent does not understand, which is exactly the
+  // failure mode this gate exists to catch.
   const uncovered = [...serverNotificationMethods].filter((method) => (
-    !method.startsWith('item/') &&
     !explicitlyHandled.has(method) &&
     !explicitlyIgnored.has(method)
   )).sort()
@@ -85,7 +92,7 @@ test('every app-server notification method is handled or explicitly ignored', ()
 test('normalizer does not reference notification methods the protocol dropped', () => {
   const referenced = [...explicitlyHandled, ...explicitlyIgnored]
   const stale = referenced.filter((method) => (
-    !method.startsWith('item/') &&
+    method.includes('/') &&
     !serverNotificationMethods.has(method) &&
     !LEGACY_NOTIFICATION_METHODS.has(method)
   )).sort()

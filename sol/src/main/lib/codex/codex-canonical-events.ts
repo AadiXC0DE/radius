@@ -35,10 +35,12 @@ type CodexShellCommandKind = 'read' | 'ls' | 'search' | 'command'
 const CODEX_BRIDGE_EVENT_SOURCE = 'codex-bridge' as const
 
 // Every ServerNotification method in the pinned app-server protocol snapshot
-// (test/codex-bridge/protocol-snapshot/) must be either handled above or
+// (test/codex-bridge/protocol-snapshot/) must be either handled explicitly or
 // listed here; test/codex-bridge/protocol-coverage.test.ts enforces this, so
 // a codex bump that adds a notification method fails loudly instead of being
-// silently dropped.
+// silently dropped. item/* entries listed here still flow through the generic
+// item branch first — listing them records that they have no dedicated
+// handling, not that they are filtered out.
 const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
   'account/login/completed',
   'account/rateLimits/updated',
@@ -57,7 +59,11 @@ const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
   'guardianWarning',
   'hook/completed',
   'hook/started',
+  'item/autoApprovalReview/completed',
+  'item/autoApprovalReview/started',
+  'item/commandExecution/terminalInteraction',
   'item/delta',
+  'item/fileChange/patchUpdated',
   'item/reasoning/completed',
   'item/reasoning/contentPartDone',
   'item/reasoning/summaryPartDone',
