@@ -533,6 +533,29 @@ function buildTabAttachments(mentionContexts: readonly MentionContextDescriptor[
     .filter((attachment): attachment is BrowserTabAttachmentDescriptor => attachment !== null)
 }
 
+/**
+ * A start-surface submit captured before the host has resolved a conversation
+ * id. The bubble renders immediately from `pendingUserMessages`; the send
+ * itself dispatches when the id arrives, reusing the same clientMessageId so
+ * the confirmed message adopts the optimistic bubble.
+ */
+interface PendingStartSend {
+  clientMessageId: string
+  text: string
+  htmlContent?: string
+  mentionContexts: MentionContextDescriptor[]
+  imageAttachments: ChatAttachment[]
+  tabAttachments: BrowserTabAttachmentDescriptor[]
+  runtime: BrowserShellRuntimeSelection
+}
+
+/**
+ * The start transition normally ends when the first-message lift animation
+ * lands (animationend); this timer is only the safety net for a transition
+ * where that animation never runs.
+ */
+const START_TRANSITION_FALLBACK_MS = 1500
+
 function tabIdToMentionNumber(tabId: string, fallback: number): number {
   const normalized = tabId.startsWith('tab:') ? tabId.slice('tab:'.length) : tabId
   const parsed = Number.parseInt(normalized, 10)
@@ -608,9 +631,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const [hostVisibilityState, setHostVisibilityState] =
     React.useState<ChatPageVisibilityStatePayload | null>(null)
   const dispatchedSeedRef = React.useRef<string | null>(null)
+  const pendingStartSendsRef = React.useRef<PendingStartSend[]>([])
   const draftHydratedRef = React.useRef(false)
   const didAutoFocusComposerRef = React.useRef(false)
-  const startTransitionTimerRef = React.useRef<number | null>(null)
+  const startTransitionCleanupRef = React.useRef<(() => void) | null>(null)
   const skipNextPageStatePersistRef = React.useRef(false)
   const drainingQueuedMessageRef = React.useRef<string | null>(null)
   const staleResumeGateRef = React.useRef<StaleResumeGate<StaleHeldSubmit> | null>(null)
@@ -977,6 +1001,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     setSnapshot(null)
     setShowMissingChat(false)
     setPendingUserMessages([])
+    pendingStartSendsRef.current = []
     restoreStoredPageState(chatId)
   }, [chatId, restoreStoredPageState])
 
@@ -994,9 +1019,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [chatId])
 
   React.useEffect(() => () => {
-    if (startTransitionTimerRef.current !== null) {
-      window.clearTimeout(startTransitionTimerRef.current)
-    }
+    startTransitionCleanupRef.current?.()
+    startTransitionCleanupRef.current = null
     document.documentElement.removeAttribute('data-internal-chat-start-transition')
     document.documentElement.style.removeProperty('--internal-chat-first-message-offset-y')
   }, [])
@@ -1544,15 +1568,29 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     document.documentElement.style.setProperty('--internal-chat-first-message-offset-y', `${firstMessageOffsetY}px`)
     setIsStartTransitioning(true)
 
-    if (startTransitionTimerRef.current !== null) {
-      window.clearTimeout(startTransitionTimerRef.current)
-    }
-    startTransitionTimerRef.current = window.setTimeout(() => {
-      startTransitionTimerRef.current = null
+    // Disarm any prior end triggers without ending the transition just begun.
+    startTransitionCleanupRef.current?.()
+
+    const end = () => {
+      startTransitionCleanupRef.current?.()
+      startTransitionCleanupRef.current = null
       setIsStartTransitioning(false)
       document.documentElement.removeAttribute('data-internal-chat-start-transition')
       document.documentElement.style.removeProperty('--internal-chat-first-message-offset-y')
-    }, 700)
+    }
+    // The transition is over when the first-message lift lands, however late
+    // the paint runs — a wall clock here would cut the animation on slow
+    // starts. The timeout only covers a lift that never runs at all.
+    const handleAnimationEnd = (event: AnimationEvent) => {
+      if (event.animationName !== 'internalChatFirstUserMessageLift') return
+      end()
+    }
+    document.addEventListener('animationend', handleAnimationEnd)
+    const fallbackTimerId = window.setTimeout(end, START_TRANSITION_FALLBACK_MS)
+    startTransitionCleanupRef.current = () => {
+      document.removeEventListener('animationend', handleAnimationEnd)
+      window.clearTimeout(fallbackTimerId)
+    }
   }, [])
 
   const runtimeForModelSelection = React.useCallback((
@@ -1667,6 +1705,37 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       if (isStartSurface) {
         beginStartTransition()
       }
+      // Local echo: render the first bubble immediately instead of waiting for
+      // the prompt to boomerang back through the host seed. The send itself
+      // dispatches once the conversation id resolves (route-replaced / first
+      // snapshot); reusing this clientMessageId lets the confirmed message
+      // adopt the optimistic bubble.
+      const clientMessageId = createClientMessageId()
+      setPendingUserMessages((current) => [
+        ...current,
+        {
+          clientMessageId,
+          displayText,
+          htmlContent,
+          createdAt: Date.now(),
+          imageAttachments: imageAttachmentMetadata,
+          providerId: sendRuntime.provider,
+          modelId: sendRuntime.model,
+        },
+      ])
+      const isFirstStartSend = pendingStartSendsRef.current.length === 0
+      pendingStartSendsRef.current = [
+        ...pendingStartSendsRef.current,
+        {
+          clientMessageId,
+          text: combinedMessage,
+          htmlContent,
+          mentionContexts: [...mentionContexts],
+          imageAttachments,
+          tabAttachments,
+          runtime: runtimeCommandSnapshot(sendRuntime),
+        },
+      ]
       if (options.clearComposerOnSend !== false) {
         updateDraft('')
         clearEditorContent(editorRef.current)
@@ -1682,21 +1751,26 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         chatMode: sendRuntime.chatMode ?? 'agent',
         textLength: combinedMessage.length,
       })
-      post('newtab:start-chat', {
-        prompt: combinedMessage,
-        runtime: {
-          provider: sendRuntime.provider,
-          model: sendRuntime.model,
-          credentialSource: sendRuntime.credentialSource,
-          intelligenceLevel: sendRuntime.intelligenceLevel,
-          speed: sendRuntime.speed,
-          permissionMode: sendRuntime.permissionMode,
-          chatMode: sendRuntime.chatMode,
-        },
-        ...(mentionContexts.length ? { mentionContexts } : {}),
-        ...(htmlContent ? { htmlContent } : {}),
-        ...(imageAttachments.length ? { imageAttachments } : {}),
-      })
+      // A rapid follow-up submit before the id resolves must not create a
+      // second conversation — it queues behind the first start-chat and
+      // dispatches into the same conversation when the id arrives.
+      if (isFirstStartSend) {
+        post('newtab:start-chat', {
+          prompt: combinedMessage,
+          runtime: {
+            provider: sendRuntime.provider,
+            model: sendRuntime.model,
+            credentialSource: sendRuntime.credentialSource,
+            intelligenceLevel: sendRuntime.intelligenceLevel,
+            speed: sendRuntime.speed,
+            permissionMode: sendRuntime.permissionMode,
+            chatMode: sendRuntime.chatMode,
+          },
+          ...(mentionContexts.length ? { mentionContexts } : {}),
+          ...(htmlContent ? { htmlContent } : {}),
+          ...(imageAttachments.length ? { imageAttachments } : {}),
+        })
+      }
       return true
     }
 
@@ -2118,6 +2192,42 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     surfaceAgentRuns,
     updateDraft,
   ])
+
+  // Page-originated start submits: dispatch the stashed send(s) as soon as the
+  // host resolves the conversation id (route-replaced or first snapshot,
+  // whichever lands first). The bubble already rendered at submit. Marking the
+  // seed dispatched here keeps the pendingSeed drain below from double-sending
+  // the same prompt — the host-side seed remains purely as crash recovery (a
+  // reload that loses this page's state drains it through the normal path).
+  // This effect must stay ABOVE the drain effect: same-commit effect order is
+  // source order, and the guard ref write has to happen first.
+  React.useEffect(() => {
+    if (!resolvedChatId) return
+    const sends = pendingStartSendsRef.current
+    const [firstSend] = sends
+    if (!firstSend) return
+    pendingStartSendsRef.current = []
+    dispatchedSeedRef.current = `${resolvedChatId}:${firstSend.text}:${firstSend.htmlContent ?? ''}`
+    for (const send of sends) {
+      debugChatSend('internal-page:start-send-dispatched', {
+        chatId: resolvedChatId,
+        clientMessageId: send.clientMessageId,
+        textLength: send.text.length,
+      })
+      postChatCommand({
+        type: 'send',
+        chatId: resolvedChatId,
+        clientMessageId: send.clientMessageId,
+        runtime: send.runtime,
+        text: send.text,
+        ...(send.htmlContent ? { htmlContent: send.htmlContent } : {}),
+        ...(send.mentionContexts.length ? { mentionContexts: send.mentionContexts } : {}),
+        ...(send.imageAttachments.length ? { imageAttachments: send.imageAttachments } : {}),
+        ...(send.tabAttachments.length ? { tabAttachments: send.tabAttachments } : {}),
+      })
+    }
+    requestChatTitle(firstSend.text)
+  }, [postChatCommand, requestChatTitle, resolvedChatId])
 
   React.useEffect(() => {
     const seed = snapshot?.composer?.pendingSeed
