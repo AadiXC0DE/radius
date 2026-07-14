@@ -34,27 +34,78 @@ type CodexShellCommandKind = 'read' | 'ls' | 'search' | 'command'
 
 const CODEX_BRIDGE_EVENT_SOURCE = 'codex-bridge' as const
 
+// Every ServerNotification method in the pinned app-server protocol snapshot
+// (test/codex-bridge/protocol-snapshot/) must be either handled explicitly or
+// listed here; test/codex-bridge/protocol-coverage.test.ts enforces this, so
+// a codex bump that adds a notification method fails loudly instead of being
+// silently dropped. item/* entries listed here still flow through the generic
+// item branch first — listing them records that they have no dedicated
+// handling, not that they are filtered out.
 const IGNORED_CODEX_NOTIFICATION_METHODS = new Set([
+  'account/login/completed',
   'account/rateLimits/updated',
+  'account/updated',
+  'app/list/updated',
   'approval/granted',
   'approval/requested',
+  'command/exec/outputDelta',
+  'configWarning',
+  'deprecationNotice',
+  'externalAgentConfig/import/completed',
+  'externalAgentConfig/import/progress',
+  'fs/changed',
+  'fuzzyFileSearch/sessionCompleted',
+  'fuzzyFileSearch/sessionUpdated',
+  'guardianWarning',
+  'hook/completed',
+  'hook/started',
+  'item/autoApprovalReview/completed',
+  'item/autoApprovalReview/started',
+  'item/commandExecution/terminalInteraction',
   'item/delta',
+  'item/fileChange/patchUpdated',
   'item/reasoning/completed',
   'item/reasoning/contentPartDone',
   'item/reasoning/summaryPartDone',
+  'mcpServer/oauthLogin/completed',
   'mcpServer/startupStatus/updated',
+  'model/rerouted',
+  'model/safetyBuffering/updated',
+  'model/verification',
+  'process/exited',
+  'process/outputDelta',
   'remoteControl/status/changed',
+  'serverRequest/resolved',
   'skills/changed',
+  'thread/archived',
+  'thread/closed',
+  'thread/compacted',
   'thread/created',
+  'thread/deleted',
   'thread/goal/cleared',
+  'thread/goal/updated',
+  'thread/name/updated',
+  'thread/realtime/closed',
+  'thread/realtime/error',
+  'thread/realtime/itemAdded',
+  'thread/realtime/outputAudio/delta',
+  'thread/realtime/sdp',
+  'thread/realtime/started',
+  'thread/realtime/transcript/delta',
+  'thread/realtime/transcript/done',
   'thread/settings/updated',
   'thread/started',
   'thread/status/changed',
   'thread/tokenUsage/updated',
+  'thread/unarchived',
   'thread/updated',
   'turn/diff/updated',
   'turn/failed',
+  'turn/moderationMetadata',
   'turn/progress',
+  'warning',
+  'windows/worldWritableWarning',
+  'windowsSandbox/setupCompleted',
 ])
 
 function stringField(value: unknown): string {

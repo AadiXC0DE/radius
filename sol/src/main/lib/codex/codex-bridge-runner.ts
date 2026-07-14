@@ -664,7 +664,18 @@ export async function runCodexBridgeChat(opts: RunOptions): Promise<void> {
         active.turnId = turnId
       }
       if (method === 'turn/completed') {
-        turnCompleted = true
+        // The current app-server protocol has no turn/failed notification:
+        // failures arrive as turn/completed with turn.status === 'failed'.
+        const params = message.params as { turn?: { status?: string; error?: { message?: string } } } | undefined
+        if (params?.turn?.status === 'failed') {
+          finish({
+            ok: false,
+            reason: active.aborted ? 'aborted' : 'error',
+            message: params.turn.error?.message,
+          })
+        } else {
+          turnCompleted = true
+        }
         resolve()
       }
       if (method === 'turn/failed') {

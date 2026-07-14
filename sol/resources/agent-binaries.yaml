@@ -4,7 +4,7 @@ agents:
   codex:
     source: npm
     package: "@openai/codex"
-    version: "0.142.0"
+    version: "0.144.0"
     outputResource: codex
     platforms:
       darwin-arm64:
