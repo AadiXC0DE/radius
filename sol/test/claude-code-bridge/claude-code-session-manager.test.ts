@@ -512,7 +512,7 @@ test('cwd change restarts the session with a fresh client', async () => {
   await manager.closeAll()
 })
 
-test('an env-only fingerprint change says so instead of blaming the cwd', async () => {
+test('an env-only restart with nothing running stays out of the transcript', async () => {
   let env: Record<string, string> = { CLAUDE_CONFIG_DIR: '/tmp/claude-home' }
   const { manager, clients } = managerWithFakes({
     resolveNativeConfig: async () => ({ connected: true, mode: 'claude-config', env }) as never,
@@ -525,7 +525,9 @@ test('an env-only fingerprint change says so instead of blaming the cwd', async 
   clients[0].push({ type: 'result', subtype: 'success', is_error: false })
   await firstTurn
 
-  // e.g. an API key or auth lane resolving between turns.
+  // e.g. an API key or auth lane resolving between turns: the session must
+  // restart (env is spawn-time), but the conversation resumes seamlessly and
+  // the user perceives nothing — the notice is console-only.
   env = { ...env, ANTHROPIC_API_KEY: 'sk-late-arrival' }
   const second = recordingSink()
   const secondRequest = startRequest({ conversationId: 'conv-env', text: 'after env change' })
@@ -534,11 +536,72 @@ test('an env-only fingerprint change says so instead of blaming the cwd', async 
   assert.equal(clients[0].closed, true)
 
   const notice = second.events.find((event) => event.kind === 'system.notice')
-  assert.ok(notice, 'restart emits a system notice')
-  assert.equal(notice.payload?.message, 'Restarted the Claude Code session to apply updated environment settings.')
+  assert.equal(notice, undefined, 'an imperceptible restart must not emit a transcript notice')
+
+  clients[1].push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  await manager.closeAll()
+})
+
+test('an env-only restart that kills a running background task names the casualty', async () => {
+  let env: Record<string, string> = { CLAUDE_CONFIG_DIR: '/tmp/claude-home' }
+  const { manager, clients } = managerWithFakes({
+    resolveNativeConfig: async () => ({ connected: true, mode: 'claude-config', env }) as never,
+  })
+
+  // An errored turn leaves its started task running with no attached turn
+  // (same setup as the reaper test) — the restart will kill that task.
+  const first = recordingSink()
+  const request = startRequest({ conversationId: 'conv-env-task' })
+  const firstTurn = manager.startTurn(turnOpts(request, first.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'system', subtype: 'task_started', task_id: 'task-env', description: 'dev server' })
+  clients[0].push({ type: 'result', subtype: 'success', is_error: true })
+  await firstTurn
+
+  env = { ...env, ANTHROPIC_API_KEY: 'sk-late-arrival' }
+  const second = recordingSink()
+  const secondRequest = startRequest({ conversationId: 'conv-env-task', text: 'after env change' })
+  const secondTurn = manager.startTurn(turnOpts(secondRequest, second.sink))
+  await waitUntil(() => clients.length === 2 && clients[1].sent.length === 1)
+  assert.equal(clients[0].closed, true)
+
+  const notice = second.events.find((event) => event.kind === 'system.notice')
+  assert.ok(notice, 'a restart that stops a background task emits a system notice')
+  assert.equal(
+    notice.payload?.message,
+    'Restarted the Claude Code session to apply updated environment settings (stopped background task: dev server).',
+  )
   assert.equal(notice.payload?.display, 'status')
 
   clients[1].push({ type: 'result', subtype: 'success', is_error: false })
+  await secondTurn
+  await manager.closeAll()
+})
+
+test('env churn outside the Claude allowlist does not restart the session', async () => {
+  let env: Record<string, string> = { CLAUDE_CONFIG_DIR: '/tmp/claude-home', PATH: '/usr/bin' }
+  const { manager, clients } = managerWithFakes({
+    resolveNativeConfig: async () => ({ connected: true, mode: 'claude-config', env }) as never,
+  })
+
+  const first = recordingSink()
+  const request = startRequest({ conversationId: 'conv-env-churn' })
+  const firstTurn = manager.startTurn(turnOpts(request, first.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 1)
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
+  await firstTurn
+
+  // Unrelated process.env churn inside Sol must not recycle a healthy session.
+  env = { ...env, PATH: '/usr/bin:/opt/homebrew/bin', SOME_FEATURE_FLAG: '1' }
+  const second = recordingSink()
+  const secondRequest = startRequest({ conversationId: 'conv-env-churn', text: 'after unrelated churn' })
+  const secondTurn = manager.startTurn(turnOpts(secondRequest, second.sink))
+  await waitUntil(() => clients.length === 1 && clients[0].sent.length === 2)
+  assert.equal(clients[0].closed, false, 'the session survives unrelated env churn')
+  assert.equal(second.events.find((event) => event.kind === 'system.notice'), undefined)
+
+  clients[0].push({ type: 'result', subtype: 'success', is_error: false })
   await secondTurn
   await manager.closeAll()
 })
