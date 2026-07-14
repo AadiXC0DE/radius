@@ -228,6 +228,7 @@ export {
   upgradeLegacyToolMetadata,
   legacyInterleavedModeForSource,
   legacySubagentBrandForToolName,
+  resolveHarnessBrand,
   type InterleavedToolGrouping,
 } from './agent/legacy-harness-compat'
 export {

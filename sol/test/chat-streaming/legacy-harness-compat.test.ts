@@ -10,6 +10,7 @@ const {
   upgradeLegacyToolMetadata,
   legacyInterleavedModeForSource,
   legacySubagentBrandForToolName,
+  resolveHarnessBrand,
 } = (
   legacyCompatModule as typeof legacyCompatModule & { default?: typeof legacyCompatModule }
 ).default ?? legacyCompatModule
@@ -106,4 +107,24 @@ test('legacySubagentBrandForToolName picks cursor only for the minted CursorAgen
   assert.equal(legacySubagentBrandForToolName('CursorAgent'), 'cursor')
   assert.equal(legacySubagentBrandForToolName('Agent'), 'claude')
   assert.equal(legacySubagentBrandForToolName(undefined), 'claude')
+})
+
+test('resolveHarnessBrand: catalog brand wins for provenance-declared providers', () => {
+  const catalog = (provider?: string) => (provider === 'claude-code' ? 'claude' : undefined)
+  // Even a Cursor-looking name defers to the catalog once a provider exists.
+  assert.equal(resolveHarnessBrand('claude-code', 'CursorAgent', catalog), 'claude')
+})
+
+test('resolveHarnessBrand: a provider the catalog has no brand for stays generic', () => {
+  // The extensibility contract: an extension harness without a catalog brand
+  // must resolve to undefined (generic mark), never fall into the legacy name
+  // map — that map reads as Claude for almost any tool name.
+  const catalog = (_provider?: string) => undefined
+  assert.equal(resolveHarnessBrand('acme-harness', 'AcmeAgent', catalog), undefined)
+  assert.equal(resolveHarnessBrand('acme-harness', 'AcmeAgent', undefined), undefined)
+})
+
+test('resolveHarnessBrand: provider-less rows keep the legacy name mapping', () => {
+  assert.equal(resolveHarnessBrand(undefined, 'CursorAgent', () => undefined), 'cursor')
+  assert.equal(resolveHarnessBrand(undefined, 'Task', () => undefined), 'claude')
 })

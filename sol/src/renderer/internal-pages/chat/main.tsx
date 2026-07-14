@@ -44,6 +44,8 @@ import type {
   BrowserShellChatResumeAdviceRequest,
   BrowserShellChatResumeAdviceResponse,
   BrowserShellChatResumeWarningDismissRequest,
+  BrowserShellChatBackgroundTaskStopRequest,
+  BrowserShellChatBackgroundTaskStopResponse,
   BrowserShellChatResumeWarningDismissResponse,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
@@ -60,7 +62,7 @@ import {
   isPiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
-import { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS } from '@renderer/features/chat/runtime/permission-options'
+import { permissionOptionsForRuntimeProvider } from '@renderer/features/chat/runtime/permission-options'
 import {
   useStaleResumeGate,
   type StaleResumeGate,
@@ -413,6 +415,9 @@ type SolCoreChatApi = {
   dismissResumeWarning?(
     request: BrowserShellChatResumeWarningDismissRequest,
   ): Promise<BrowserShellChatResumeWarningDismissResponse>
+  stopBackgroundTask?(
+    request: BrowserShellChatBackgroundTaskStopRequest,
+  ): Promise<BrowserShellChatBackgroundTaskStopResponse>
 }
 
 type BrowserShellTabMentionEditorHandle = BrowserShellChatEditorHandle & {
@@ -1426,6 +1431,17 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     projectPath,
   ])
 
+  const handleStopBackgroundTask = React.useCallback(async (task: { taskId: string }): Promise<BrowserShellChatBackgroundTaskStopResponse['status']> => {
+    const chatApi = getSolCoreChatApi()
+    if (!conversationId || !chatApi?.stopBackgroundTask) return 'unreachable'
+    try {
+      const response = await chatApi.stopBackgroundTask({ conversationId, taskId: task.taskId })
+      return response?.status ?? 'unreachable'
+    } catch {
+      return 'unreachable'
+    }
+  }, [conversationId])
+
   const handleAttachProject = React.useCallback(() => {
     sendChatSurfaceAttachProject(post)
     closeMenu()
@@ -2417,14 +2433,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const permissionsFeature = React.useMemo(
     () => runtimeIdentityReady ? ({
       value: runtime.permissionMode ?? 'default',
-      options: BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
+      options: permissionOptionsForRuntimeProvider(runtime.provider),
       onChange: handlePermissionModeChange,
       openDirection: 'up' as const,
       // Badge-only trigger; the label slides open on hover (drawer reveal).
       hideText: true,
       revealTextOnHover: true,
     }) : false,
-    [handlePermissionModeChange, runtime.permissionMode, runtimeIdentityReady],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [handlePermissionModeChange, runtime.permissionMode, runtime.provider, runtimeCatalogsVersion, runtimeIdentityReady],
   )
   const projectContextFeature = React.useMemo(
     () => ({
@@ -2962,6 +2979,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         visualStyle="inline-start"
         stickyUserMessage={false}
         onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
+        onStopBackgroundTask={handleStopBackgroundTask}
         suppressAgentRunCopyButton={Boolean(activePlanReply)}
         suppressEmptyState
         scrollToBottomOnMount={isInternalChatPageVisible}

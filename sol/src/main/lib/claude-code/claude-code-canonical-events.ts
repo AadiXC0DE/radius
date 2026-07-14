@@ -1064,7 +1064,9 @@ export class ClaudeCodeCanonicalEventNormalizer {
           toolName,
           toolId,
           label: `Running in background: ${description ?? claudeToolLabel(toolName, kind, false)}`,
-          args: info?.args,
+          // Args updates replace the row's payload wholesale, so this emit
+          // must re-stamp the task id or the strip loses its stop handle.
+          args: withBackgroundTaskId(info?.args, this.taskIdForToolUseId(toolUseId)),
           background: true,
           raw,
         }))
@@ -1508,10 +1510,19 @@ export class ClaudeCodeCanonicalEventNormalizer {
       toolName: info.toolName,
       toolId: info.toolId,
       label: `Running in background: ${info.description}`,
-      args: spawningTool?.args,
+      // The task id rides the row args so the strip can address stopTask.
+      args: withBackgroundTaskId(spawningTool?.args, evt.task_id),
       background: true,
       raw,
     })]
+  }
+
+  /** The task registered for a spawning tool call, for re-stamping row args. */
+  private taskIdForToolUseId(toolUseId: string): string | undefined {
+    for (const [taskId, info] of this.taskInfoByTaskId) {
+      if (info.toolId === toolUseId) return taskId
+    }
+    return undefined
   }
 
   /**
@@ -1824,6 +1835,19 @@ export class ClaudeCodeCanonicalEventNormalizer {
 function descriptionFromArgs(args: Record<string, unknown> | undefined): string | undefined {
   const description = args?.description
   return typeof description === 'string' && description.trim() ? description.trim() : undefined
+}
+
+/**
+ * Stamp the SDK task id into a background row's args so the renderer's strip
+ * can address `stopTask`. Row args are replaced wholesale by later updates,
+ * so every emit that carries args for a background row must go through this.
+ */
+function withBackgroundTaskId(
+  args: Record<string, unknown> | undefined,
+  taskId: string | undefined,
+): Record<string, unknown> | undefined {
+  if (!taskId) return args
+  return { ...(args ?? {}), backgroundTaskId: taskId }
 }
 
 /** Subagent rows read as "Running subagent: {description}" instead of the bare verb. */

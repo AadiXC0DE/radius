@@ -1332,21 +1332,33 @@ export function SharedInterleavedExploreView({
 
   if (!items.length || (!hasTools && !hasNonEmptyThinking)) return null
 
+  // Reasoning is surfaced ONLY as a generic "Thinking" shimmer while active;
+  // the actual reasoning text is never rendered, and the line vanishes once
+  // the reasoning completes (no persisted "Thought" trace).
+  const thinkingShimmer = (
+    <div
+      data-streaming-style-part="interleaved-thinking-inline"
+      className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 dark:text-neutral-500"
+    >
+      <span data-streaming-style-part="thinking-shimmer" className="shimmer-text min-w-0 select-none truncate font-normal">
+        Thinking
+      </span>
+    </div>
+  )
+
+  // A group whose tools are all still invisible (started, args not yet
+  // streamed, nothing classified) has no title and no detail rows — render
+  // nothing instead of a bare activity icon flashing beside empty text. The
+  // header pops in the moment classification lands; live reasoning in the
+  // same group keeps the Thinking shimmer up so the transcript isn't blank
+  // while work is happening.
+  if (hasTools && !titlePrefix.trim() && !hasDetailRows) {
+    return isActive && hasNonEmptyThinking ? thinkingShimmer : null
+  }
+
   if (!hasTools && hasNonEmptyThinking) {
-    // Reasoning is surfaced ONLY as a generic "Thinking" shimmer while active;
-    // the actual reasoning text is never rendered, and the line vanishes once
-    // the reasoning completes (no persisted "Thought" trace).
     if (!isActive) return null
-    return (
-      <div
-        data-streaming-style-part="interleaved-thinking-inline"
-        className="inline-flex max-w-full items-center gap-1 text-left text-[15px] leading-6 text-neutral-400 dark:text-neutral-500"
-      >
-        <span data-streaming-style-part="thinking-shimmer" className="shimmer-text min-w-0 select-none truncate font-normal">
-          Thinking
-        </span>
-      </div>
-    )
+    return thinkingShimmer
   }
 
   const summaryClassName = clsx(

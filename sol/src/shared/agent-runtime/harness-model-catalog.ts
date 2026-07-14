@@ -1,5 +1,6 @@
 import type {
   BrowserShellChatMode,
+  BrowserShellPermissionMode,
   BrowserShellRuntimeProvider,
 } from '../chat/contracts.ts'
 import type { BrowserShellChatCapabilities } from '../chat/capabilities.ts'
@@ -48,15 +49,33 @@ export type AgentHarnessRuntimeComposerControls = {
 
 export type AgentHarnessRuntimeChatCapabilities = Partial<BrowserShellChatCapabilities>
 
+/**
+ * Permission-mode support a harness declares on its catalog. Modes listed in
+ * `unsupportedModes` render disabled in the composer permission selector —
+ * e.g. cursor lists 'ask' because its SDK has no interactive approval
+ * round-trip (escalations are denied headlessly, never prompted). The host
+ * branches only on this declaration; there are no per-provider special cases.
+ */
+export type AgentHarnessRuntimePermissionCapabilities = {
+  unsupportedModes?: readonly BrowserShellPermissionMode[]
+}
+
 export type AgentHarnessRuntimeProviderRuntimeCatalog = {
   provider: BrowserShellRuntimeProvider
   harnessId?: string
   label: string
   shortLabel: string
+  /**
+   * Brand mark id the transcript uses for this harness's rows (subagents,
+   * questions) — resolved against the shared brand-icon registry in chat-ui,
+   * with a generic glyph fallback for ids/providers it doesn't know.
+   */
+  brand?: string
   defaultModel: string
   chatModes?: readonly BrowserShellChatMode[]
   composerControls?: AgentHarnessRuntimeComposerControls
   capabilities?: AgentHarnessRuntimeChatCapabilities
+  permissions?: AgentHarnessRuntimePermissionCapabilities
   /** Slash commands the harness elevates into the composer `/` popup. */
   commands?: readonly AgentHarnessSlashCommand[]
   models: readonly AgentHarnessRuntimeModelOption[]
@@ -125,6 +144,16 @@ function normalizeCapabilities(value: unknown): AgentHarnessRuntimeChatCapabilit
   return Object.keys(capabilities).length > 0 ? capabilities : undefined
 }
 
+function normalizePermissions(value: unknown): AgentHarnessRuntimePermissionCapabilities | undefined {
+  if (!isRecord(value)) return undefined
+  const raw = value.unsupportedModes
+  if (!Array.isArray(raw)) return undefined
+  const unsupportedModes = raw.filter((entry): entry is BrowserShellPermissionMode =>
+    entry === 'default' || entry === 'ask' || entry === 'auto-approve' || entry === 'bypass',
+  )
+  return unsupportedModes.length > 0 ? { unsupportedModes: [...new Set(unsupportedModes)] } : undefined
+}
+
 function normalizeModelOption(value: unknown): AgentHarnessRuntimeModelOption | null {
   if (!isRecord(value)) return null
   const id = optionalString(value.id)
@@ -160,12 +189,14 @@ function normalizeCatalog(
   const harnessId = optionalString(value.harnessId)
   const label = optionalString(value.label) ?? provider
   const shortLabel = optionalString(value.shortLabel) ?? label
+  const brand = optionalString(value.brand)
   const defaultModel = optionalString(value.defaultModel)
   const rawModels = value.models
   if (!defaultModel || !Array.isArray(rawModels)) return null
   const composerControls = normalizeComposerControls(value.composerControls)
   const chatModes = normalizeChatModes(value.chatModes)
   const capabilities = normalizeCapabilities(value.capabilities)
+  const permissions = normalizePermissions(value.permissions)
   const commands = normalizeAgentHarnessSlashCommands(value.commands)
   const models = rawModels
     .map(normalizeModelOption)
@@ -177,10 +208,12 @@ function normalizeCatalog(
     ...(harnessId ? { harnessId } : {}),
     label,
     shortLabel,
+    ...(brand ? { brand } : {}),
     defaultModel,
     ...(chatModes ? { chatModes } : {}),
     ...(composerControls ? { composerControls } : {}),
     ...(capabilities ? { capabilities } : {}),
+    ...(permissions ? { permissions } : {}),
     ...(commands ? { commands } : {}),
     models,
   }

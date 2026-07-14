@@ -316,6 +316,9 @@ test('cursor model catalog uses fallback models and accepts cached settings cata
       attachments: true,
       pdfs: true,
     },
+    permissions: {
+      unsupportedModes: ['ask'],
+    },
     models: [{
       id: cursorAgentRuntimeModelId('fast'),
       label: 'Fast',
@@ -597,12 +600,16 @@ test('cursor canonical normalizer maps assistant, thinking, shell, edit, request
     },
   }))
   assert.deepEqual(endedEvents.map((event) => event.kind), [
+    // `call-shell` started earlier and never completed — turn-ended settles
+    // it synthetically before the flushes.
+    'tool.completed',
     'message.completed',
     'reasoning.completed',
     'context.updated',
   ])
-  assert.equal(eventPayload(endedEvents).text, 'Done')
-  assert.equal(eventPayload(endedEvents).itemId, 'cursor-run-test:assistant-message-2')
+  assert.equal(eventPayload(endedEvents).toolId, 'call-shell')
+  assert.equal(eventPayload(endedEvents, 1).text, 'Done')
+  assert.equal(eventPayload(endedEvents, 1).itemId, 'cursor-run-test:assistant-message-2')
 
   const lateAssistantEvents = normalizer.normalizeStreamMessage({
     type: 'assistant',
@@ -614,6 +621,33 @@ test('cursor canonical normalizer maps assistant, thinking, shell, edit, request
     },
   } as SDKMessage)
   assert.deepEqual(lateAssistantEvents, [])
+})
+
+test('cursor file labels strip shell quotes from path args', () => {
+  // The model sometimes passes shell-quoted paths; the label must not keep a
+  // dangling quote (`Listing some-dir"`).
+  const normalizer = new CursorCanonicalEventNormalizer('cursor-run-quoted')
+  const events = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-started',
+    callId: 'call-ls',
+    toolCall: {
+      type: 'ls',
+      args: { path: '"/Users/dev/Documents/Sol/2026-07-11-final-check"' },
+    },
+  }))
+  const payload = eventPayload(events, events.length - 1)
+  assert.equal(payload.label, 'Listing 2026-07-11-final-check')
+
+  const readEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-started',
+    callId: 'call-read',
+    toolCall: {
+      type: 'read',
+      args: { path: "'/tmp/notes.md'" },
+    },
+  }))
+  const readPayload = eventPayload(readEvents, readEvents.length - 1)
+  assert.equal(readPayload.label, 'Reading notes.md')
 })
 
 test('cursor stream assistant fallback uses a stable assistant item id', () => {
@@ -693,6 +727,63 @@ test('cursor canonical normalizer splits assistant segments around tool calls', 
   assert.equal(eventPayload(endedEvents).itemId, 'cursor-run-split:assistant-message-2')
 })
 
+test('cursor catalog declares ask mode unsupported; selector options grey it with the reason', async () => {
+  // @cursor/sdk has no interactive approval round-trip — escalations are
+  // denied headlessly, so 'Ask every time' cannot be honored. The catalog
+  // declares it; the composer branches only on the declaration.
+  const catalog = createCursorAgentModelCatalog()
+  assert.deepEqual(catalog.permissions, { unsupportedModes: ['ask'] })
+
+  const { permissionOptionsForRuntimeProvider } = await import(
+    '../../src/renderer/features/chat/runtime/permission-options.tsx'
+  )
+  const cursorOptions = permissionOptionsForRuntimeProvider(CURSOR_AGENT_PROVIDER_ID)
+  const ask = cursorOptions.find((option) => option.id === 'ask')
+  assert.equal(ask?.disabled, true)
+  assert.equal(
+    ask?.disabledReason,
+    'Cursor SDK does not support this mode. Switch to default permissions or auto approve to get started.',
+  )
+  for (const id of ['default', 'auto-approve', 'bypass']) {
+    const option = cursorOptions.find((entry) => entry.id === id)
+    assert.equal(option?.disabled, undefined, `${id} stays enabled for cursor`)
+  }
+
+  // Harnesses with no declaration keep the untouched shared options.
+  const claudeOptions = permissionOptionsForRuntimeProvider('claude-code')
+  assert.ok(claudeOptions.every((option) => !option.disabled))
+})
+
+test('runtime selection clamps declared-unsupported permission modes to default', async () => {
+  // Greying the selector row is not enough: persisted patches, provider
+  // switches, and settings.toml defaults can all still say 'ask' — the
+  // resolver chokepoint must clamp so the harness never receives a mode it
+  // declared it cannot honor.
+  const { resolveBrowserShellRuntimeSelection, permissionModeForProviderSwitch } = await import(
+    '../../src/renderer/features/chat/runtime/browser-shell-runtime-selection.ts'
+  )
+  const cursorSelection = resolveBrowserShellRuntimeSelection({
+    patch: {
+      provider: CURSOR_AGENT_PROVIDER_ID,
+      model: CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID,
+      permissionMode: 'ask',
+    },
+  })
+  assert.equal(cursorSelection.permissionMode, 'default', 'persisted ask clamps to default for cursor')
+
+  const claudeSelection = resolveBrowserShellRuntimeSelection({
+    patch: { provider: 'claude-code', model: 'claude-code/claude-fable-5', permissionMode: 'ask' },
+  })
+  assert.equal(claudeSelection.permissionMode, 'ask', 'claude keeps ask — no declaration')
+
+  const switched = permissionModeForProviderSwitch(CURSOR_AGENT_PROVIDER_ID, {
+    provider: 'claude-code',
+    permissionMode: 'ask',
+    permissionModeByProvider: { [CURSOR_AGENT_PROVIDER_ID]: 'ask' },
+  })
+  assert.equal(switched, 'default', 'remembered cursor ask clamps on provider switch')
+})
+
 test('cursor chat surfaces consume catalog-owned composer controls', async () => {
   const [surfaceSource, internalPageSource] = await Promise.all([
     readFile(CHAT_SURFACE_PATH, 'utf8'),
@@ -717,6 +808,21 @@ test('cursor harness runner is safe to import in the external worker process', a
   assert.match(source, /SOL_USER_DATA_PATH/)
 })
 
+test('cursor auto-review follows the session permission mode', async () => {
+  // autoReview: true selects the SDK's classifier-backed allowlist approval
+  // mode, which rejects unclassified shell commands — under auto-approve or
+  // bypass the run must be unrestricted instead of silently rejecting tools.
+  const { cursorAutoReview } = await import('../../src/main/lib/cursor/cursor-agent-runner.ts')
+  assert.equal(cursorAutoReview('bypass'), false)
+  assert.equal(cursorAutoReview('auto-approve'), false)
+  assert.equal(cursorAutoReview('ask'), true)
+  assert.equal(cursorAutoReview('default'), true)
+  assert.equal(cursorAutoReview(undefined), true)
+  // The runner must wire it from the request instead of hardcoding true.
+  const source = await readFile(CURSOR_AGENT_RUNNER_PATH, 'utf8')
+  assert.match(source, /autoReview: cursorAutoReview\(args\.request\.context\.runtime\.permissionMode\)/)
+})
+
 test('cursor steer throws instead of dropping the message', async () => {
   // turn.steer contract: Cursor has no steer API, so the runner must throw —
   // the chat turn service then re-delivers the message as the next turn. The
@@ -726,4 +832,68 @@ test('cursor steer throws instead of dropping the message', async () => {
     () => steerCursorAgentRun('cursor-steer-request-without-active-run'),
     /does not support steering/,
   )
+})
+
+test('cursor normalizer settles never-completed tools at turn end', () => {
+  // @cursor/sdk 1.0.22 omits completion frames for the parent agent's plain
+  // tools when a turn also runs subagents — without settlement those rows
+  // shimmer as `started` forever (bare group headers, stuck lines).
+  const normalizer = new CursorCanonicalEventNormalizer('cursor-run-settle')
+
+  // Two tools start (update path + stream path); only one completes.
+  normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-started',
+    callId: 'call-read',
+    toolCall: { type: 'read', args: { path: '/tmp/README.md' } },
+  }))
+  normalizer.normalizeStreamMessage({
+    type: 'tool_call',
+    call_id: 'call-glob',
+    name: 'glob',
+    status: 'running',
+    args: { pattern: '**/*.ts' },
+  } as unknown as SDKMessage)
+  normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-completed',
+    callId: 'call-read',
+    toolCall: { type: 'read', args: { path: '/tmp/README.md' }, result: { status: 'success', value: {} } },
+  }))
+
+  const endEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({ type: 'turn-ended' }))
+  const settled = endEvents.filter((event) => event.kind === 'tool.completed')
+  assert.equal(settled.length, 1, 'only the never-completed tool settles')
+  const payload = eventPayload(settled)
+  assert.equal(payload.toolId, 'call-glob')
+  assert.equal(payload.toolName, 'glob')
+  assert.equal(String(payload.label), 'Searched files')
+  assert.equal(asRecord(payload.tool).kind, 'search')
+  // The SDK gave no outcome signal, so the journal must not fabricate one.
+  assert.equal('result' in payload, false, 'settlement fabricates no result payload')
+
+  // Settlement is idempotent: a second turn-ended settles nothing.
+  const again = normalizer.normalizeInteractionUpdate(asInteractionUpdate({ type: 'turn-ended' }))
+  assert.equal(again.filter((event) => event.kind === 'tool.completed').length, 0)
+})
+
+test('settled file tools still emit file.patch.updated for turn diffs', () => {
+  // A write whose completion frame never arrives must not vanish from
+  // Last-turn diffs — the args carry the path and full content.
+  const normalizer = new CursorCanonicalEventNormalizer('cursor-run-settle-write')
+  normalizer.normalizeInteractionUpdate(asInteractionUpdate({
+    type: 'tool-call-started',
+    callId: 'call-write',
+    toolCall: { type: 'write', args: { path: '/tmp/motto.html', fileText: '<html>\n</html>' } },
+  }))
+
+  const endEvents = normalizer.normalizeInteractionUpdate(asInteractionUpdate({ type: 'turn-ended' }))
+  const completed = endEvents.filter((event) => event.kind === 'tool.completed')
+  assert.equal(completed.length, 1)
+  const patches = endEvents.filter((event) => event.kind === 'file.patch.updated')
+  assert.equal(patches.length, 1, 'settled write emits a patch event')
+  const patchPayload = eventPayload(patches)
+  assert.equal(patchPayload.toolId, 'call-write')
+  const file = asRecord(patchPayload.file)
+  assert.equal(file.path, '/tmp/motto.html')
+  assert.equal(file.afterFullFileContent, '<html>\n</html>')
+  assert.equal(file.linesAdded, 2)
 })

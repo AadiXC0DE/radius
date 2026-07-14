@@ -165,7 +165,10 @@ function toolMetadata(toolCall: CursorToolCall | null | undefined, fallbackName 
 }
 
 function basenameFromPath(value: string): string {
-  return value.split('/').filter(Boolean).pop() || value
+  // The model sometimes passes shell-quoted paths ('"/tmp/dir"'); strip the
+  // quotes or the label keeps a dangling one (`Listing some-dir"`).
+  const cleaned = value.trim().replace(/^["']+|["']+$/g, '')
+  return cleaned.split('/').filter(Boolean).pop() || cleaned || value
 }
 
 function toolLabel(toolCall: CursorToolCall | null | undefined, completed: boolean, fallbackName = 'tool'): string {
@@ -338,6 +341,13 @@ export class CursorCanonicalEventNormalizer {
   private lastRunningToolId: string | null = null
   private readonly startedToolIds = new Set<string>()
   private readonly completedToolIds = new Set<string>()
+  /**
+   * Tool calls we've started but never seen complete. @cursor/sdk (1.0.22)
+   * omits completion frames for the parent agent's plain tools when the turn
+   * also runs subagents, which would leave rows shimmering as `started`
+   * forever — the turn-ended handler settles these synthetically.
+   */
+  private readonly openToolsById = new Map<string, { type: string; args: Record<string, unknown> }>()
 
   constructor(private readonly runId: string) {}
 
@@ -398,6 +408,7 @@ export class CursorCanonicalEventNormalizer {
       }
       case 'turn-ended':
         return [
+          ...this.settleOpenTools(raw),
           ...this.completeOpenAssistantMessage(raw),
           ...this.reasoningCompleted(raw),
           ...(update.usage ? [{
@@ -533,6 +544,7 @@ export class CursorCanonicalEventNormalizer {
     this.startedToolIds.add(toolId)
     this.lastRunningToolId = toolId
     const type = toolType(toolCall)
+    this.openToolsById.set(toolId, { type, args: asArgsRecord(toolCall.args) })
     return [
       ...this.completeAssistantBeforeTool(raw),
       toolEvent({
@@ -556,6 +568,7 @@ export class CursorCanonicalEventNormalizer {
     const toolId = stringField(recordField(update)?.callId) || `cursor-tool-${Date.now()}`
     if (!toolCall || this.completedToolIds.has(toolId)) return []
     this.completedToolIds.add(toolId)
+    this.openToolsById.delete(toolId)
     if (this.lastRunningToolId === toolId) this.lastRunningToolId = null
     const type = toolType(toolCall)
     const result = cursorToolResult(toolCall)
@@ -588,6 +601,7 @@ export class CursorCanonicalEventNormalizer {
       if (this.startedToolIds.has(toolId) || this.completedToolIds.has(toolId)) return []
       this.startedToolIds.add(toolId)
       this.lastRunningToolId = toolId
+      this.openToolsById.set(toolId, { type: message.name, args: asArgsRecord(message.args) })
       return [toolEvent({
         kind: 'tool.started',
         status: 'running',
@@ -601,6 +615,7 @@ export class CursorCanonicalEventNormalizer {
     }
     if (this.completedToolIds.has(toolId)) return []
     this.completedToolIds.add(toolId)
+    this.openToolsById.delete(toolId)
     const failed = message.status === 'error'
     const event = toolEvent({
       kind: 'tool.completed',
@@ -614,6 +629,42 @@ export class CursorCanonicalEventNormalizer {
       raw,
     })
     return [event, ...filePatchEventsForTool({ toolId, toolName: message.name, toolCall, raw })]
+  }
+
+  /**
+   * Synthetic completions for tools the SDK never closed: emitted at
+   * turn-ended so rows settle (past-tense label, declared kind/command
+   * preserved) instead of shimmering as `started` after the turn is over.
+   * No result payload is fabricated — the SDK gave no outcome signal, so
+   * the journal records none and the row completes with whatever streamed.
+   * File tools still funnel through filePatchEventsForTool (path and, for
+   * writes, full content live in the args) so Last-turn diffs don't drop
+   * an edit whose completion frame never arrived.
+   */
+  private settleOpenTools(raw: unknown): RuntimeAgentCanonicalEventInput[] {
+    if (this.openToolsById.size === 0) return []
+    const events: RuntimeAgentCanonicalEventInput[] = []
+    for (const [toolId, open] of this.openToolsById) {
+      if (this.completedToolIds.has(toolId)) continue
+      this.completedToolIds.add(toolId)
+      const pseudoCall: CursorToolCall = { type: open.type, args: open.args }
+      events.push(
+        toolEvent({
+          kind: 'tool.completed',
+          status: 'completed',
+          toolId,
+          toolName: canonicalToolName(open.type),
+          label: toolLabel(pseudoCall, true, open.type),
+          args: open.args,
+          tool: toolMetadata(pseudoCall, open.type),
+          raw,
+        }),
+        ...filePatchEventsForTool({ toolId, toolName: open.type, toolCall: pseudoCall, raw }),
+      )
+    }
+    this.openToolsById.clear()
+    this.lastRunningToolId = null
+    return events
   }
 
   private reasoningStartedEvent(raw: unknown): RuntimeAgentCanonicalEventInput[] {

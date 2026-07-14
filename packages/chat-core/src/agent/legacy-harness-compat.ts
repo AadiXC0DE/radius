@@ -132,3 +132,21 @@ export function legacyInterleavedModeForSource(source: string | undefined): Inte
 export function legacySubagentBrandForToolName(toolName: string | undefined): 'claude' | 'cursor' {
   return toolName?.toLowerCase() === 'cursoragent' ? 'cursor' : 'claude'
 }
+
+/**
+ * Brand mark id for a subagent/question row. Provenance-declared providers
+ * resolve through the host's harness catalog and NOTHING else — a provider
+ * the catalog has no brand for stays undefined (generic mark), it must not
+ * fall into the legacy name map (which reads as Claude for almost any name).
+ * The name map serves only rows with no provider at all: journaled turns
+ * from before provider provenance and live legacy adapters that emit no
+ * ToolMetadata.
+ */
+export function resolveHarnessBrand(
+  provider: string | undefined,
+  toolName: string | undefined,
+  brandForProvider: ((provider?: string) => string | undefined) | undefined,
+): string | undefined {
+  if (provider) return brandForProvider?.(provider)
+  return legacySubagentBrandForToolName(toolName)
+}

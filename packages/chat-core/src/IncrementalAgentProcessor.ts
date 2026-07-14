@@ -1107,9 +1107,13 @@ export class IncrementalAgentProcessor {
     this.completeThinkingItemsForRun(runId, timestampMs)
 
     // Mark all in-progress tools for this run as completed
-    // This ensures tools don't get stuck in "started" state when the run ends
+    // This ensures tools don't get stuck in "started" state when the run ends.
+    // Background rows are exempt (same rule as settleAbandonedItemsForPreviousRuns):
+    // the turn legitimately ends while a backgrounded command/subagent still
+    // runs, and its row must stay live until its own lifecycle event settles it
+    // (task completion, or the explicit cancel sweep on user stop/teardown).
     for (const [, tool] of this.toolByCallId) {
-      if (tool.runId === runId && isInProgressToolStatus(tool.status)) {
+      if (tool.runId === runId && isInProgressToolStatus(tool.status) && !tool.tool?.background) {
         tool.status = 'completed'
         if (tool.completedAtMs === undefined) {
           tool.completedAtMs = timestampMs ?? Date.now()
@@ -1150,9 +1154,11 @@ export class IncrementalAgentProcessor {
     
     // Mark all in-progress tools for this run as completed when error occurs
     // This prevents tools from being stuck in "started" state and getting
-    // displaced by the sort logic that pushes in-progress tools to the end
+    // displaced by the sort logic that pushes in-progress tools to the end.
+    // Background rows are exempt: a turn error does not stop the backgrounded
+    // command/subagent, whose row settles through its own lifecycle events.
     for (const [, tool] of this.toolByCallId) {
-      if (tool.runId === runId && isInProgressToolStatus(tool.status)) {
+      if (tool.runId === runId && isInProgressToolStatus(tool.status) && !tool.tool?.background) {
         tool.status = 'completed'
         if (tool.completedAtMs === undefined) {
           tool.completedAtMs = evt.timestampMs ?? Date.now()

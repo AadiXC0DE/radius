@@ -287,7 +287,7 @@ function queuedMessageReferencesCurrentTab(
   )
 }
 
-import { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS } from '@renderer/features/chat/runtime/permission-options'
+import { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS, permissionOptionsForRuntimeProvider } from '@renderer/features/chat/runtime/permission-options'
 
 export { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS }
 
@@ -606,6 +606,17 @@ function ShellChatSurfaceControllerHost({
   const [isTerminalResizing, setIsTerminalResizing] = React.useState(false)
   const isDocumentVisible = useDocumentVisible()
   const activeConversationId = activeConversation.conversation.id
+  const handleStopBackgroundTask = React.useCallback(async (task: { taskId: string }) => {
+    try {
+      const response = await window.browserShell.chatBackgroundTaskStop({
+        conversationId: activeConversationId,
+        taskId: task.taskId,
+      })
+      return response?.status ?? ('unreachable' as const)
+    } catch {
+      return 'unreachable' as const
+    }
+  }, [activeConversationId])
   // How many extra earlier turns the user has chosen to reveal beyond the
   // foreground render window. Reset whenever the active conversation changes.
   const [revealedEarlierTurnsState, setRevealedEarlierTurnsState] = React.useState(() => ({
@@ -1164,6 +1175,7 @@ function ShellChatSurfaceControllerHost({
         visualStyle={visualStyle}
         stickyUserMessage={false}
         onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
+        onStopBackgroundTask={handleStopBackgroundTask}
         suppressAgentRunCopyButton={Boolean(activePlanReply) || fadeOutContent}
         suppressEmptyState
         scrollToBottomOnMount={isDocumentVisible && scrollToBottomOnMount}
@@ -2189,14 +2201,15 @@ function ShellChatComposerControllerHost({
   const permissionsFeature = React.useMemo(
     () => ({
       value: runtime.permissionMode ?? 'default',
-      options: BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
+      options: permissionOptionsForRuntimeProvider(runtime.provider),
       onChange: handlePermissionModeChange,
       openDirection: 'up' as const,
       // Badge-only trigger; the label slides open on hover (drawer reveal).
       hideText: true,
       revealTextOnHover: true,
     }),
-    [handlePermissionModeChange, runtime.permissionMode],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [handlePermissionModeChange, runtime.permissionMode, runtime.provider, runtimeCatalogsVersion],
   )
   const chatModeOptions = React.useMemo(
     () => chatModeOptionsForProvider(runtime.provider),

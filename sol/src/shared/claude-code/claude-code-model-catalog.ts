@@ -39,6 +39,7 @@ export function createClaudeCodeModelCatalog(
     harnessId: 'claude-code',
     label: 'Claude Code',
     shortLabel: 'Claude',
+    brand: 'claude',
     defaultModel: CLAUDE_CODE_DEFAULT_RUNTIME_MODEL_ID,
     chatModes: ['agent', 'plan'],
     composerControls: CLAUDE_CODE_COMPOSER_CONTROLS,

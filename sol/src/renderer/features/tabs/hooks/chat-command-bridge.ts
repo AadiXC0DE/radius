@@ -43,6 +43,7 @@ import type {
   useBrowserShellChatHost,
 } from '@renderer/features/chat/host/browser-shell-chat-host'
 import type { ActiveConversationIdentity } from '@renderer/features/chat/context/chat-conversations-state'
+import { resolvePendingReplacementIndex } from '@renderer/features/chat/components/chat-surface.helpers'
 import { setBrowserShellChatContext } from '@renderer/features/chat/host/browser-shell-chat-context-registry'
 import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import { browserShellQueuedMessagesStore } from '@renderer/features/chat/host/browser-shell-queued-messages-store'
@@ -733,17 +734,7 @@ export function installChatCommandBridge(
     const extras = getBrowserTabExtras(selected?.browserTabId ?? activeTab?.tabId ?? -1)
     const project = buildProjectSnapshot(context, extras)
     const git = buildGitSnapshot(project.projectPath)
-    // Expose the pending replacement turn index only while a send/resubmit is
-    // actively streaming (preflighting/submitted/streaming). On failure the
-    // lifecycle keeps its `activeTurnIndex` with phase 'error'; surfacing it then
-    // would make the surface prune the resting failed run (the "Failed" card).
-    const lifecyclePhase = sessionState?.lifecycle?.phase
-    const pendingActiveTurnIndex =
-      lifecyclePhase === 'preflighting' ||
-      lifecyclePhase === 'submitted' ||
-      lifecyclePhase === 'streaming'
-        ? sessionState?.lifecycle.activeTurnIndex ?? null
-        : null
+    const pendingActiveTurnIndex = resolvePendingReplacementIndex(sessionState?.lifecycle)
     const payload: ChatPageSnapshot = {
       route: {
         chatId,

@@ -1,6 +1,7 @@
 import type {
   AgentHarnessRuntimeComposerControls,
   AgentHarnessRuntimeModelOption,
+  AgentHarnessRuntimePermissionCapabilities,
   AgentHarnessRuntimeProviderModelCatalog,
 } from '../agent-runtime/harness-model-catalog.ts'
 import {
@@ -13,6 +14,17 @@ import {
 export const CURSOR_AGENT_COMPOSER_CONTROLS: AgentHarnessRuntimeComposerControls = {
   intelligence: false,
   speed: false,
+}
+
+/**
+ * @cursor/sdk (≤1.0.23) exposes no interactive approval round-trip: tool
+ * escalations under auto-review are denied headlessly with "Local SDK runs
+ * cannot request interactive approval", never surfaced as a prompt. 'Ask
+ * every time' therefore cannot be honored — the selector renders it disabled
+ * until the SDK ships an embedder approval callback.
+ */
+export const CURSOR_AGENT_PERMISSION_CAPABILITIES: AgentHarnessRuntimePermissionCapabilities = {
+  unsupportedModes: ['ask'],
 }
 
 export const CURSOR_AGENT_FALLBACK_MODELS: readonly AgentHarnessRuntimeModelOption[] = [
@@ -121,6 +133,7 @@ export function createCursorAgentModelCatalog(
           harnessId: 'cursor',
           label: 'Cursor',
           shortLabel: 'Cursor',
+          brand: 'cursor',
           defaultModel: typed.defaultModel,
           chatModes: ['agent', 'plan'],
           composerControls: CURSOR_AGENT_COMPOSER_CONTROLS,
@@ -129,6 +142,7 @@ export function createCursorAgentModelCatalog(
             attachments: true,
             pdfs: true,
           },
+          permissions: CURSOR_AGENT_PERMISSION_CAPABILITIES,
           models: curateCursorAgentModelOptions(
             typed.models.map((model) => withoutCursorTuningControls(model)),
           ),
@@ -142,6 +156,7 @@ export function createCursorAgentModelCatalog(
     harnessId: 'cursor',
     label: 'Cursor',
     shortLabel: 'Cursor',
+    brand: 'cursor',
     defaultModel: CURSOR_AGENT_DEFAULT_RUNTIME_MODEL_ID,
     chatModes: ['agent', 'plan'],
     composerControls: CURSOR_AGENT_COMPOSER_CONTROLS,
@@ -150,6 +165,7 @@ export function createCursorAgentModelCatalog(
       attachments: true,
       pdfs: true,
     },
+    permissions: CURSOR_AGENT_PERMISSION_CAPABILITIES,
     models: CURSOR_AGENT_FALLBACK_MODELS,
   }
 }
