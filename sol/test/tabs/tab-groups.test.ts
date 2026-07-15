@@ -35,7 +35,54 @@ import {
   type TabGroup,
   type SidebarTabGroupSlot,
 } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
-import { normalizeBrowserShellTabSessionSnapshot } from '../../src/shared/tabs/tab-session.ts'
+import {
+  browserShellTabSessionSnapshotForNativeRestore,
+  normalizeBrowserShellTabSessionSnapshot,
+} from '../../src/shared/tabs/tab-session.ts'
+import {
+  linkSavedTabGroupToProject,
+  normalizeBrowserShellSavedTabGroupMetadata,
+  savedTabGroupEnsureCandidateIds,
+  savedTabGroupIdForProject,
+  unlinkSavedTabGroupMetadata,
+} from '../../src/shared/tabs/saved-tab-groups.ts'
+
+test('saved project group metadata keeps one Chromium GUID per project', () => {
+  const initial = normalizeBrowserShellSavedTabGroupMetadata({
+    version: 99,
+    groups: {
+      'saved-old': { projectId: 'project:one' },
+      malformed: { projectId: '' },
+    },
+  })
+  const linked = linkSavedTabGroupToProject(initial, 'saved-new', 'project:one')
+  const withSecondProject = linkSavedTabGroupToProject(linked, 'saved-two', 'project:two')
+
+  assert.deepEqual(withSecondProject, {
+    version: 1,
+    groups: {
+      'saved-new': { projectId: 'project:one' },
+      'saved-two': { projectId: 'project:two' },
+    },
+  })
+  assert.equal(savedTabGroupIdForProject(withSecondProject, 'project:one'), 'saved-new')
+  assert.equal(savedTabGroupIdForProject(withSecondProject, 'project:two'), 'saved-two')
+  assert.equal(savedTabGroupIdForProject(withSecondProject, 'project:missing'), null)
+  assert.deepEqual(
+    savedTabGroupEnsureCandidateIds('saved-canonical', 'saved-stale-renderer'),
+    ['saved-canonical', 'saved-stale-renderer'],
+  )
+  assert.deepEqual(
+    savedTabGroupEnsureCandidateIds('saved-canonical', 'saved-canonical'),
+    ['saved-canonical'],
+  )
+  assert.deepEqual(unlinkSavedTabGroupMetadata(withSecondProject, 'saved-new'), {
+    version: 1,
+    groups: {
+      'saved-two': { projectId: 'project:two' },
+    },
+  })
+})
 
 test('creating a group removes the tab from older groups', () => {
   _resetTabGroupIdCounterForTests()
@@ -104,6 +151,86 @@ test('adding the first tab to an empty pinned project group honors the group ord
     orderTabIdsForGroupMembershipInsertion([1, 2, 3], [3], emptyBottomGroups, 'empty', [1], 0),
     [1, 2, 3],
   )
+})
+
+test('empty project groups keep durable saved identity and discard deleted live ids', () => {
+  const next = pruneTabGroups([
+    {
+      id: 'native-42',
+      savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42e',
+      nativeGroupId: 42,
+      nativeOrderIndex: 3,
+      name: 'Durable Project',
+      tabIds: [],
+      collapsed: false,
+      createdAt: 1,
+      kind: 'project-chat',
+      projectId: 'project:durable',
+      pinned: true,
+    },
+  ], [])
+
+  assert.deepEqual(next, [{
+    id: 'native-42',
+    savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42e',
+    name: 'Durable Project',
+    tabIds: [],
+    collapsed: false,
+    createdAt: 1,
+    kind: 'project-chat',
+    projectId: 'project:durable',
+    pinned: true,
+  }])
+})
+
+test('project group native metadata links the saved GUID without preserving a fake empty group', () => {
+  const metadata = nativeMetadataForGroup({
+    id: 'project-chat:project:durable',
+    savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42e',
+    nativeGroupId: 52,
+    name: 'Durable Project',
+    tabIds: [7],
+    collapsed: false,
+    createdAt: 1,
+    kind: 'project-chat',
+    projectId: 'project:durable',
+    pinned: true,
+  })
+
+  assert.equal(metadata?.sol?.group?.savedGroupId, '69c9f77c-9597-45aa-aaf7-a829d349c42e')
+  assert.equal(metadata?.sol?.group?.preserveWhenEmpty, undefined)
+})
+
+test('native session restore excludes durable empty project records', () => {
+  const snapshot = normalizeBrowserShellTabSessionSnapshot({
+    version: 2,
+    tabs: [{ id: 'tab-1', url: 'https://example.test' }],
+    groups: [{
+      id: 'project-chat:project:durable',
+      savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42e',
+      nativeGroupId: 52,
+      name: 'Durable Project',
+      collapsed: false,
+      createdAt: 1,
+      tabIds: [],
+      metadata: {
+        sol: {
+          group: {
+            kind: 'project-chat',
+            projectId: 'project:durable',
+            savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42e',
+          },
+        },
+      },
+    }],
+    activeTabId: 'tab-1',
+  })
+  assert.ok(snapshot)
+  assert.equal(snapshot.groups.length, 1)
+  assert.equal(snapshot.groups[0].nativeGroupId, 52)
+
+  const nativeSnapshot = browserShellTabSessionSnapshotForNativeRestore(snapshot)
+  assert.deepEqual(nativeSnapshot.groups, [])
 })
 
 test('adding the first tab to an empty unpinned project group honors its placeholder order', () => {
@@ -429,12 +556,11 @@ test('empty project folder groups can stay collapsed after reconciliation', () =
   ]
 
   const collapsed = toggleTabGroupCollapsed(groups, 'native-12')
+  const expected = { ...groups[0], collapsed: true }
+  delete expected.nativeGroupId
 
   assert.equal(collapsed[0].collapsed, true)
-  assert.deepEqual(pruneTabGroups(collapsed, [1, 2]), [{
-    ...groups[0],
-    collapsed: true,
-  }])
+  assert.deepEqual(pruneTabGroups(collapsed, [1, 2]), [expected])
 })
 
 test('pinning a group preserves membership and can be reversed', () => {
@@ -834,7 +960,6 @@ test('pruning preserves empty project folder groups without remounting the heade
     { id: 'keep', name: 'Keep', tabIds: [1], collapsed: false, createdAt: 1 },
     {
       id: 'native-12',
-      nativeGroupId: 12,
       name: 'Project',
       tabIds: [2],
       collapsed: true,
@@ -850,7 +975,6 @@ test('pruning preserves empty project folder groups without remounting the heade
     groups[0],
     {
       id: 'native-12',
-      nativeGroupId: 12,
       name: 'Project',
       tabIds: [],
       collapsed: true,
@@ -1383,8 +1507,11 @@ test('native tab group merge preserves empty restored group insertion index', ()
     [emptyNativeProjectGroup],
     [1, 2, 3, 5, 6, 7],
   )
+  const expectedEmptyGroup = { ...emptyNativeProjectGroup }
+  delete expectedEmptyGroup.nativeGroupId
+  delete expectedEmptyGroup.nativeOrderIndex
 
-  assert.deepEqual(merged, [emptyNativeProjectGroup])
+  assert.deepEqual(merged, [expectedEmptyGroup])
   assert.deepEqual(
     orderTabIdsForGroupMembershipInsertion(
       [1, 2, 3, 5, 6, 7, 8],
@@ -1527,8 +1654,9 @@ test('sidebar slot projection keeps a project folder visible while its last tab 
   const groupSlot = slots[2]
   assert.equal(groupSlot.kind, 'group-title-slot')
   const expectedGroup = { ...groups[0], tabIds: [] }
+  delete expectedGroup.nativeGroupId
   assert.deepEqual(groupSlot.group.tabIds, [])
-  assert.equal(groupSlot.group.nativeGroupId, 12)
+  assert.equal(groupSlot.group.nativeGroupId, undefined)
   assert.deepEqual(groupSlot.group, expectedGroup)
   assert.deepEqual(groupSlot.tabs, [])
   assert.equal(groupSlot.representativeTab, null)
@@ -1539,7 +1667,6 @@ test('sidebar slot projection keeps empty folders between neighboring groups', (
     { id: 'first', name: 'First', tabIds: [1], collapsed: false, createdAt: 1 },
     {
       id: 'native-12',
-      nativeGroupId: 12,
       name: 'Project',
       tabIds: [],
       collapsed: false,
@@ -1599,6 +1726,7 @@ test('sidebar slot projection suppresses stale empty project duplicates', () => 
   const groups: TabGroup[] = [
     {
       id: 'project-chat:project:%2Ftmp%2Fproject',
+      savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42e',
       name: 'Project',
       tabIds: [],
       collapsed: false,
@@ -1610,7 +1738,6 @@ test('sidebar slot projection suppresses stale empty project duplicates', () => 
     },
     {
       id: 'native-12',
-      nativeGroupId: 12,
       name: 'Project',
       tabIds: [2],
       collapsed: false,
@@ -2235,7 +2362,6 @@ test('moving the last tab out of a project folder group leaves an empty folder',
   assert.deepEqual(moveTabGroupMembership(groups, 3, null), [
     {
       id: 'native-12',
-      nativeGroupId: 12,
       name: 'Project',
       tabIds: [],
       collapsed: false,
@@ -2274,6 +2400,7 @@ test('snapshot restore keeps empty project folders', () => {
   const groups: TabGroup[] = [
     {
       id: 'project-chat:project:%2Ftmp%2Fproject',
+      savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42e',
       name: 'Project',
       tabIds: [],
       collapsed: false,
@@ -2307,6 +2434,7 @@ test('snapshot restore accepts empty project folders without tabs', () => {
     groups: [
       {
         id: 'project-chat:project:%2Ftmp%2Fempty-a',
+        savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42a',
         name: 'Empty A',
         collapsed: true,
         createdAt: 1,
@@ -2314,6 +2442,7 @@ test('snapshot restore accepts empty project folders without tabs', () => {
           sol: {
             group: {
               id: 'project-chat:project:%2Ftmp%2Fempty-a',
+              savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42a',
               name: 'Empty A',
               pinned: true,
               kind: 'project-chat',
@@ -2329,6 +2458,7 @@ test('snapshot restore accepts empty project folders without tabs', () => {
       },
       {
         id: 'project-chat:project:%2Ftmp%2Fempty-b',
+        savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42b',
         name: 'Empty B',
         collapsed: false,
         createdAt: 2,
@@ -2336,6 +2466,7 @@ test('snapshot restore accepts empty project folders without tabs', () => {
           sol: {
             group: {
               id: 'project-chat:project:%2Ftmp%2Fempty-b',
+              savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42b',
               name: 'Empty B',
               pinned: true,
               kind: 'project-chat',
@@ -2368,6 +2499,7 @@ test('snapshot restore accepts empty project folders without tabs', () => {
   assert.deepEqual(restoreTabGroupsFromSnapshot(parsed, []), [
     {
       id: 'project-chat:project:%2Ftmp%2Fempty-a',
+      savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42a',
       name: 'Empty A',
       tabIds: [],
       collapsed: true,
@@ -2381,6 +2513,7 @@ test('snapshot restore accepts empty project folders without tabs', () => {
     },
     {
       id: 'project-chat:project:%2Ftmp%2Fempty-b',
+      savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42b',
       name: 'Empty B',
       tabIds: [],
       collapsed: false,
@@ -2784,6 +2917,7 @@ test('snapshot restore preserves managed worktree group metadata', () => {
   const groups: TabGroup[] = [
     {
       id: 'project-chat:project:%2Ftmp%2Fworktree',
+      savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42e',
       name: 'Worktree',
       tabIds: [10],
       collapsed: false,
@@ -2816,12 +2950,12 @@ test('snapshot restore preserves managed worktree group metadata', () => {
     sol: {
       group: {
         id: 'project-chat:project:%2Ftmp%2Fworktree',
+        savedGroupId: '69c9f77c-9597-45aa-aaf7-a829d349c42e',
         name: 'Worktree',
         pinned: true,
         kind: 'project-chat',
         managed: true,
         projectId: 'project:%2Ftmp%2Fworktree',
-        preserveWhenEmpty: true,
         workspaceKind: 'worktree',
         createdAt: 1,
       },

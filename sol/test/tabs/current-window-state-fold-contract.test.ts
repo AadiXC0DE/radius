@@ -238,6 +238,44 @@ test('native tab-strip observer coalesces current-window events through the cent
   )
 })
 
+test('current-window snapshot listeners receive each committed native revision once', () => {
+  const renderer = readWorkspaceFile(
+    'electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts',
+  )
+  assertIncludes(renderer, 'let currentWindowLastEmittedSnapshotRevision = 0;')
+  const emitSnapshot = sliceBetween(
+    renderer,
+    'function emitCurrentWindowSnapshot(',
+    'function currentWindowDispatchStates(',
+  )
+  assertOrder(
+    emitSnapshot,
+    [
+      'const snapshot = createCurrentWindowSnapshot(',
+      'updateTabStripStoreFromSnapshot(snapshot);',
+      'if (revision <= currentWindowLastEmittedSnapshotRevision) {',
+      'return snapshot;',
+      'currentWindowLastEmittedSnapshotRevision = revision;',
+      'for (const listener of [...currentWindowSnapshotListeners]) {',
+    ],
+    'snapshot revision dispatch fence',
+  )
+  const queueState = sliceBetween(
+    renderer,
+    'function queueCurrentWindowStateForTransaction(',
+    'function commitCurrentWindowOperation(',
+  )
+  assertOrder(
+    queueState,
+    [
+      'currentWindowSnapshotRevision = Math.max(',
+      'if (tabTransactionDepth <= 0) return;',
+      'pendingCurrentWindowWebContentsChange = {',
+    ],
+    'native reply transaction fold',
+  )
+})
+
 test('central current-window emitter preserves Sol payload shape and cancels observer echoes', () => {
   const service = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
@@ -645,12 +683,36 @@ test('observer-covered renderer transactions skip explicit current-window commit
     applyOrder,
     [
       'let movedAny = false;',
+      'for (let target = next.length - 1; target >= 0; target -= 1) {',
       'handle._moveToIndexRaw(target)',
       'movedAny = true;',
       'if (movedAny) {',
       'markCurrentWindowTransactionObserverCovered();',
     ],
     'transactional native tab reorders are observer-covered',
+  )
+
+  const moveTabs = sliceBetween(
+    renderer,
+    '  moveTabs(tabs: readonly WebContentsRef[], options: WebContentsMoveTabsOptions): WebContentsMoveTabsResult {',
+    '  duplicateTab(source: WebContentsRef, options: WebContentsDuplicateTabOptions = {}): WebContents {',
+  )
+  assertOrder(
+    moveTabs,
+    [
+      'const joinTarget = placementGroupJoinTarget(options.placement);',
+      'const baseHandles = current.filter((handle) => !movingIdSet.has(handle.id));',
+      'const targetIndex = resolveGroupJoinPlacementIndex(joinTarget, baseHandles);',
+      'const result = getBinding().moveTabsToIndex(movingIds, targetIndex, { groupId: joinTarget.id });',
+      'markCurrentWindowTransactionObserverCovered();',
+      'invalidateGroupRunMembershipCache();',
+    ],
+    'existing-group joins commit through the native bulk move/group primitive',
+  )
+  assertNotIncludes(
+    moveTabs,
+    'applyCurrentWindowTabOrder(next)',
+    'moveTabs must not apply a renderer-computed full tab order',
   )
 
   const fromId = sliceBetween(
@@ -695,17 +757,30 @@ test('observer-covered renderer transactions skip explicit current-window commit
   assertOrder(
     groupTabs,
     [
-      'const result = getBinding().groupTabs(wcIds, options.groupId);',
-      'if (!result.success) {',
+      'const joinsExistingGroup = typeof options.groupId === \'number\' && options.groupId > 0;',
+      'if (joinsExistingGroup) {',
+      'const moveResult = getBinding().moveTabsToIndex(wcIds, targetIndex, { groupId: options.groupId });',
+      'if (!moveResult.success) {',
+      'markCurrentWindowTransactionObserverCovered();',
+      'result = { success: true, groupId: options.groupId as number };',
+      'result = getBinding().groupTabs(wcIds, options.groupId);',
       'const update: { collapsed?: boolean; color?: string; title?: string; metadata?: unknown } = {};',
       'if (Object.keys(update).length > 0 && wcIds.length > 0) {',
       'keep the explicit transaction commit as the coalescing boundary.',
       'normalizeTabGroupResult(',
       'forceCurrentWindowTransactionCommit();',
-      '} else {',
-      'markCurrentWindowTransactionObserverCovered();',
     ],
-    'simple transactional group membership is observer-covered',
+    'existing group membership uses native bulk move and simple group creation remains observer-covered',
+  )
+  assertIncludes(
+    groupTabs,
+    'markCurrentWindowTransactionObserverCovered();',
+    'groupTabs mutations that are covered by native observers should mark the transaction covered',
+  )
+  assertNotIncludes(
+    groupTabs,
+    'orderCurrentWindowHandlesForGroupIndexAfterJoin',
+    'groupTabs must not repair existing-group order in the renderer',
   )
 
   const ungroupTabs = sliceBetween(
@@ -731,11 +806,54 @@ test('observer-covered renderer transactions skip explicit current-window commit
   assertOrder(
     setPinned,
     [
-      'const success = handle.setPinned(pinned);',
-      'if (!success) return false;',
+      'const shouldApplyPlacement = !options.preserveOrder && placement !== undefined;',
+      'const plan = buildPinnedStateAndOrderPlan(',
+      'if (!plan.changed) return false;',
+      'const result = getBinding().setPinnedStateAndOrder(',
+      'if (!result.success) {',
+      'if (!result.changed) return false;',
+      'queueCurrentWindowStateForTransaction(',
       'markCurrentWindowTransactionObserverCovered();',
     ],
-    'transactional pin changes are observer-covered',
+    'transactional pin state and order commit through one native operation and one final snapshot',
+  )
+  assertNotIncludes(
+    setPinned,
+    'webContents.ungroupTabs([handle])',
+    'pinning must rely on Chromium SetTabPinned to clear group membership',
+  )
+  assertNotIncludes(
+    setPinned,
+    'handle.setPinned(pinned)',
+    'setTabPinned must not split pin state from pinned order',
+  )
+  assertNotIncludes(
+    setPinned,
+    'moveTabsToIndex',
+    'setTabPinned must not decompose one pinned reorder into per-tab moves',
+  )
+
+  const pinnedPlan = sliceBetween(
+    renderer,
+    'function buildPinnedStateAndOrderPlan(',
+    'function groupOptionsFromInput(',
+  )
+  assertOrder(
+    pinnedPlan,
+    [
+      'if (!seen.add(id)) {',
+      "throw new Error('Pinned tab order contains a duplicate tab');",
+      "throw new Error('Pinned tab order contains a tab outside the current window');",
+      "throw new Error('Pinned tab order contains a tab outside the final pinned set');",
+      'const targetIndex = !pinned && shouldApplyPlacement',
+      'const pinnedOrderChanged =',
+    ],
+    'pinned order planning rejects malformed input before the native mutation',
+  )
+  assertNotIncludes(
+    pinnedPlan,
+    'getBinding()',
+    'pinned planning must stay side-effect free so invalid input rolls back completely',
   )
 
   const updateGroup = sliceBetween(
@@ -904,12 +1022,388 @@ test('explicit renderer transaction commits remain required for create/layout co
   )
 })
 
+test('Sol tab transactions mirror accepted native snapshots', () => {
+  const tabManager = readWorkspaceFile('sol/src/renderer/features/tabs/runtime/tab-manager.ts')
+  const contentviewRuntime = readWorkspaceFile(
+    'sol/src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
+  )
+
+  const open = sliceBetween(
+    tabManager,
+    '  open(url?: string, options: TabAttachOptions = {}): WebContentsHandle {',
+    '  /**\n   * Create the hidden, detached, already-navigated warm newtab surface',
+  )
+  assertOrder(
+    open,
+    [
+      'const result = this.applyNativeTabTransaction({',
+      "label: 'tab-manager.open'",
+      'this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [handle])',
+    ],
+    'open tab snapshot sync',
+  )
+  assertNotIncludes(
+    open,
+    'this.syncLocalOrderFromNative()',
+    'open tab must not reread current-window order after the native transaction',
+  )
+
+  const splitWithNewTab = sliceBetween(
+    tabManager,
+    '  splitWithNewTab(',
+    '  moveSplitTab(',
+  )
+  assertOrder(
+    splitWithNewTab,
+    [
+      'const result = this.applyNativeTabTransaction({',
+      "label: 'tab-manager.split-with-new-tab'",
+      'this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [tab])',
+    ],
+    'split with new tab snapshot sync',
+  )
+  assertNotIncludes(
+    splitWithNewTab,
+    'this.syncLocalOrderFromNative()',
+    'split tab create must not reread current-window order after the native transaction',
+  )
+
+  const duplicate = sliceBetween(
+    tabManager,
+    '  duplicate(\n    source: WebContentsHandle,',
+    '  close(wc: WebContentsHandle): void {',
+  )
+  assertOrder(
+    duplicate,
+    [
+      'const result = this.applyNativeTabTransaction({',
+      "label: 'tab-manager.duplicate'",
+      'this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [handle])',
+    ],
+    'duplicate tab snapshot sync',
+  )
+  assertNotIncludes(
+    duplicate,
+    'this.syncLocalOrderFromNative()',
+    'duplicate tab must not reread current-window order after the native transaction',
+  )
+
+  const move = sliceBetween(
+    tabManager,
+    '  move(wc: WebContentsHandle, to: number): void {',
+    '  reorder(orderedHandles: readonly WebContentsHandle[]): void {',
+  )
+  assertOrder(
+    move,
+    [
+      'const result = this.applyNativeTabTransaction({',
+      "label: 'tab-manager.move'",
+      'this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [wc])',
+    ],
+    'single tab move snapshot sync',
+  )
+  assertNotIncludes(
+    move,
+    'this.syncLocalOrderFromNative()',
+    'single tab move must not reread current-window order after the native transaction',
+  )
+
+  const reorder = sliceBetween(
+    tabManager,
+    '  reorder(orderedHandles: readonly WebContentsHandle[]): void {',
+    '  private applyContiguousBlockReorder',
+  )
+  assertOrder(
+    reorder,
+    [
+      'const result = this.applyNativeTabTransaction({',
+      "label: 'tab-manager.reorder'",
+      'this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, next)',
+    ],
+    'multi-step reorder snapshot sync',
+  )
+  assertIncludes(
+    reorder,
+    'this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, next)\n      return',
+    'multi-step reorder must stop after applying the accepted native snapshot',
+  )
+
+  const blockReorder = sliceBetween(
+    tabManager,
+    '  private applyContiguousBlockReorder',
+    '  syncLocalOrderFromNative(): void {',
+  )
+  assertOrder(
+    blockReorder,
+    [
+      'const result = this.applyNativeTabTransaction({',
+      "label: 'tab-manager.reorder-block'",
+      'this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, move.handles)',
+    ],
+    'contiguous block reorder snapshot sync',
+  )
+  assertNotIncludes(
+    blockReorder,
+    'this.syncLocalOrderFromNative()',
+    'contiguous block reorder must not reread current-window order after the native transaction',
+  )
+
+  const snapshotSync = sliceBetween(
+    tabManager,
+    '  syncLocalOrderFromSnapshotIds(',
+    '  private syncLocalOrderFromNativeIds(',
+  )
+  assertOrder(
+    snapshotSync,
+    [
+      'this.syncLocalOrderFromNativeIds(ids, knownHandles)',
+    ],
+    'transaction snapshot sync disables native reread fallback',
+  )
+  assertNotIncludes(
+    snapshotSync,
+    'allowNativeReadFallback',
+    'transaction snapshot sync has no mutation-time native reread option',
+  )
+
+  const runtimeTransaction = sliceBetween(
+    contentviewRuntime,
+    '  const applyNativeTabTransactionAndSync = React.useCallback((',
+    '  const setSplitSizes = React.useCallback(',
+  )
+  assertOrder(
+    runtimeTransaction,
+    [
+      'const result = getWebContentsNamespace().applyTabTransaction({',
+      'nativeSnapshotRevisionRef.current = result.snapshot.revision',
+      'manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)',
+      'return result',
+    ],
+    'runtime transaction helper snapshot sync',
+  )
+  assertNotIncludes(
+    runtimeTransaction,
+    'manager.syncLocalOrderFromNative()',
+    'runtime transaction helper must not reread current-window order after the native transaction',
+  )
+
+  const nativeTabStripIds = sliceBetween(
+    contentviewRuntime,
+    'function nativeTabStripIds(',
+    'function tabFromWebContents(',
+  )
+  assertIncludes(
+    nativeTabStripIds,
+    'snapshot.revision < options.minimumRevision',
+    'native tab-strip store reads must not override a newer accepted transaction snapshot',
+  )
+
+  const syncTabs = sliceBetween(
+    contentviewRuntime,
+    '  const syncTabs = React.useCallback(',
+    '  const syncTabsRef = React.useRef(syncTabs)',
+  )
+  assertOrder(
+    syncTabs,
+    [
+      'nativeSnapshotRevisionRef.current = syncOptions.nativeSnapshot.revision',
+      'const rawNativeDisplayIds = syncOptions.nativeSnapshot',
+      '? syncOptions.nativeSnapshot.ids',
+      'minimumRevision: nativeSnapshotRevisionRef.current',
+    ],
+    'syncTabs prefers accepted transaction snapshots over older tabStripStore revisions',
+  )
+
+  const runtimeBlockReorder = sliceBetween(
+    contentviewRuntime,
+    '  const reorderTabBlock = React.useCallback(',
+    '  /**\n   * Reorder the whole entry',
+  )
+  assertOrder(
+    runtimeBlockReorder,
+    [
+      "label: 'runtime.reorder-tab-block'",
+      "type: 'moveTabs'",
+      'manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids, movingHandles)',
+      'syncTabs({}, undefined, { nativeSnapshot: result.snapshot })',
+    ],
+    'runtime block reorder uses one native move transaction and accepted snapshot',
+  )
+  assertNotIncludes(
+    runtimeBlockReorder,
+    'reorderManagerToTabIds',
+    'runtime block reorder must not predict local order before native moveTabs',
+  )
+
+  const runtimeSingleReorder = sliceBetween(
+    contentviewRuntime,
+    '  const reorderTab = React.useCallback(',
+    '  const reorderTabBlock = React.useCallback(',
+  )
+  assertOrder(
+    runtimeSingleReorder,
+    [
+      "label: 'runtime.reorder-tab'",
+      "type: 'moveTabs'",
+      'manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [wc])',
+      'syncTabs({}, undefined, { nativeSnapshot: result.snapshot })',
+    ],
+    'runtime single reorder uses native move transaction and accepted snapshot',
+  )
+  assertNotIncludes(
+    runtimeSingleReorder,
+    'reorderManagerToTabIds',
+    'runtime single reorder must not predict local order before native moveTabs',
+  )
+
+  const runtimeSetPinned = sliceBetween(
+    contentviewRuntime,
+    '  const setTabPinned = React.useCallback(',
+    '  const setTabMuted = React.useCallback(',
+  )
+  assertOrder(
+    runtimeSetPinned,
+    [
+      'result = applyNativeTabTransactionAndSync({',
+      'if (pinned) {',
+      'const committedPinnedTabIds = pinnedTabIdsFromNativeSnapshot(result.snapshot)',
+      'pinnedTabIdSetRef.current = new Set(committedPinnedTabIds)',
+      'syncTabs({}, undefined, { nativeSnapshot: result.snapshot })',
+    ],
+    'runtime setTabPinned renders committed native snapshot order',
+  )
+  assertNotIncludes(
+    runtimeSetPinned,
+    'setPinnedTabIds(requestedPinnedTabIds)',
+    'runtime setTabPinned must not render the requested order before native accepts it',
+  )
+
+  const sidebarJoin = sliceBetween(
+    contentviewRuntime,
+    "label: 'runtime.sidebar-slot.join-group'",
+    "label: 'runtime.sidebar-slot.ungroup-tabs'",
+  )
+  assertIncludes(sidebarJoin, 'manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)')
+  assertIncludes(sidebarJoin, 'committedNativeSnapshot = result.snapshot')
+  assertNotIncludes(
+    sidebarJoin,
+    'manager.syncLocalOrderFromNative()',
+    'sidebar group join must not reread current-window order after the native transaction',
+  )
+
+  const sidebarUngroup = sliceBetween(
+    contentviewRuntime,
+    '} else if (!targetGroup) {',
+    '} else {',
+  )
+  assertIncludes(
+    sidebarUngroup,
+    "type: 'moveTabs'",
+    'sidebar outside drops must express reorder through native moveTabs',
+  )
+  assertIncludes(sidebarUngroup, 'manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)')
+  assertIncludes(sidebarUngroup, 'committedNativeSnapshot = result.snapshot')
+  assertNotIncludes(
+    sidebarUngroup,
+    'reorderManagerToTabIds(nextOrder)',
+    'sidebar outside drops must not pre-reorder the local manager before the native move',
+  )
+  assertNotIncludes(
+    sidebarUngroup,
+    'manager.syncLocalOrderFromNative()',
+    'sidebar outside drops must not reread current-window order after the native transaction',
+  )
+
+  const sidebarMove = sliceBetween(
+    contentviewRuntime,
+    '  const moveTabToSidebarSlot = React.useCallback(',
+    '  const captureActiveTab = React.useCallback(',
+  )
+  assertOrder(
+    sidebarMove,
+    [
+      'createNativeTabGroupTransactionForExistingGroup(targetGroupRecord, seedTabIds)',
+      "label: 'runtime.sidebar-slot.join-group'",
+      'committedNativeSnapshot = result.snapshot',
+      'manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)',
+    ],
+    'sidebar group join mirrors Sol-only groups into native before rendering native snapshot',
+  )
+
+  assertNotIncludes(
+    contentviewRuntime,
+    'reorderManagerToTabIds',
+    'runtime drag/group paths must not retain a local manager reorder fallback',
+  )
+  assertNotIncludes(
+    contentviewRuntime,
+    'Product-only group (no native group id): local reorder only.',
+    'Sol-only groups must be mirrored to native before drag/drop instead of locally reordered',
+  )
+
+  const runtimeGroupReorder = sliceBetween(
+    contentviewRuntime,
+    '  const reorderTabGroup = React.useCallback(',
+    '  const moveTabToSidebarSlot = React.useCallback(',
+  )
+  assertOrder(
+    runtimeGroupReorder,
+    [
+      'createNativeTabGroupTransactionForExistingGroup(group, groupTabIds)',
+      "label: 'runtime.reorder-tab-group.move'",
+      'manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)',
+      'const committedOrder = manager.list().map((handle) => handle.id)',
+    ],
+    'runtime group reorder mirrors missing native group and renders committed native order',
+  )
+
+  const runtimeAddToGroup = sliceBetween(
+    contentviewRuntime,
+    '  const addTabToGroup = React.useCallback(',
+    '  const addTabToGroupRight = React.useCallback(',
+  )
+  assertOrder(
+    runtimeAddToGroup,
+    [
+      'createNativeTabGroupTransactionForExistingGroup(existing, nativeGroupSeedTabIds)',
+      "label: 'runtime.add-tab-to-group'",
+      'committedNativeSnapshot = result.snapshot',
+      'const committedOrder = manager.list().map((handle) => handle.id)',
+      'syncTabs(',
+    ],
+    'addTabToGroup waits for native grouping before ordering rendered slots',
+  )
+  assertNotIncludes(
+    runtimeAddToGroup,
+    'orderTabIdsForGroupMembershipInsertion',
+    'addTabToGroup must not precompute a local group insertion order before native accepts it',
+  )
+
+  const splitCommit = sliceBetween(
+    contentviewRuntime,
+    'const commitSplitResult = (',
+    'const splitDropAnchorTabId =',
+  )
+  assertIncludes(splitCommit, 'manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)')
+  assertNotIncludes(
+    splitCommit,
+    'manager.syncLocalOrderFromNative()',
+    'split commit must not reread current-window order after the native transaction',
+  )
+})
+
 test('model-first current-window mutations narrow observer-covered manual notifications', () => {
   const holder = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
   )
   const browserWindow = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/browser_window/electron_browser_window_interface.cc',
+  )
+  const browserWindowApi = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_browser_window.cc',
+  )
+  const webContentsService = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
   )
   const extensionTabsApi = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/extensions/api/tabs/tabs_api.cc',
@@ -921,20 +1415,108 @@ test('model-first current-window mutations narrow observer-covered manual notifi
   const moveTab = sliceBetween(
     holder,
     'bool WebContentsHolder::MoveToIndexWithTabStripModel(',
-    'bool WebContentsHolder::ActivateWithTabStripModel(',
+    'bool WebContentsHolder::SetPinnedWithTabStripModel(',
   )
   assertOrder(
     moveTab,
     [
       'tab_strip_model->MoveWebContentsAt(',
-      'WriteTabOrderFallbackFromTabStripModelForEmbedder(embedder)',
+      'MirrorTabStripModelStateToHolders(',
     ],
     'model-first tab move',
+  )
+  assertNotIncludes(moveTab, 'WriteTabOrderFallbackForEmbedder(embedder,')
+  assertNotIncludes(
+    moveTab,
+    'GetTabGroupForTab(from_index)',
+    'model-first tab move should let Chrome TabStripModel own grouped tab moves',
   )
   assertNotIncludes(
     moveTab,
     'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
     'model-first tab move should rely on TabStripModelObserver',
+  )
+
+  const pinTab = sliceBetween(
+    holder,
+    'bool WebContentsHolder::SetPinnedWithTabStripModel(',
+    'bool WebContentsHolder::ActivateWithTabStripModel(',
+  )
+  assertOrder(
+    pinTab,
+    [
+      'tab_strip_model->SetTabPinned(from_index, pinned);',
+      'MirrorTabStripModelStateToHolders(',
+    ],
+    'model-first tab pin',
+  )
+  assertNotIncludes(pinTab, 'WriteTabOrderFallbackForEmbedder(embedder,')
+  assertNotIncludes(
+    pinTab,
+    'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
+    'model-first tab pin should rely on TabStripModelObserver',
+  )
+
+  const serviceMove = sliceBetween(
+    webContentsService,
+    'void WebContentsServiceImpl::MoveToIndex(',
+    'void WebContentsServiceImpl::SetPinned(',
+  )
+  assertIncludes(serviceMove, 'WebContentsHolder::MoveToIndexWithTabStripModel(wc_id, to_index)')
+  assertNotIncludes(
+    serviceMove,
+    'WebContentsHolder::MoveToIndex(wc_id, to_index)',
+    'renderer moveToIndex must fail instead of falling back to holder order',
+  )
+
+  const servicePin = sliceBetween(
+    webContentsService,
+    'void WebContentsServiceImpl::SetPinned(',
+    'void WebContentsServiceImpl::SetHighlighted(',
+  )
+  assertIncludes(servicePin, 'WebContentsHolder::SetPinnedWithTabStripModel(wc_id, pinned)')
+  assertNotIncludes(
+    servicePin,
+    'holder->SetPinned(pinned)',
+    'renderer setPinned must fail instead of falling back to holder pin state',
+  )
+
+  const browserWindowMoveTab = sliceBetween(
+    browserWindowApi,
+    'v8::Local<v8::Value> BrowserWindow::MoveBrowserTab(',
+    'v8::Local<v8::Value> BrowserWindow::SetBrowserTabPinned(',
+  )
+  assertIncludes(browserWindowMoveTab, 'WebContentsHolder::MoveToIndexWithTabStripModel(*holder_id, to_index)')
+  assertIncludes(browserWindowMoveTab, 'return v8::Null(isolate);')
+  assertNotIncludes(
+    browserWindowMoveTab,
+    'WebContentsHolder::MoveToIndex(*holder_id, to_index)',
+    'BrowserWindow tab moves must fail instead of falling back to holder order',
+  )
+
+  const browserWindowPinTab = sliceBetween(
+    browserWindowApi,
+    'v8::Local<v8::Value> BrowserWindow::SetBrowserTabPinned(',
+    'v8::Local<v8::Value> BrowserWindow::SetBrowserTabHighlighted(',
+  )
+  assertIncludes(browserWindowPinTab, 'WebContentsHolder::SetPinnedWithTabStripModel(*holder_id, pinned)')
+  assertIncludes(browserWindowPinTab, 'return v8::Null(isolate);')
+  assertNotIncludes(
+    browserWindowPinTab,
+    'holder->SetPinned(pinned)',
+    'BrowserWindow tab pinning must fail instead of falling back to holder pin state',
+  )
+
+  const browserInterfaceMoveTab = sliceBetween(
+    browserWindow,
+    'void ElectronBrowserWindowInterface::MoveTab(',
+    'void ElectronBrowserWindowInterface::CloseTab(',
+  )
+  assertIncludes(browserInterfaceMoveTab, 'WebContentsHolder::MoveToIndexWithTabStripModel(holder->wc_id(), index)')
+  assertNotIncludes(
+    browserInterfaceMoveTab,
+    'WebContentsHolder::MoveToIndex(holder->wc_id(), index)',
+    'BrowserWindowInterface tab moves must fail instead of falling back to holder order',
   )
 
   const activateTab = sliceBetween(
@@ -1064,8 +1646,8 @@ test('model-first current-window mutations narrow observer-covered manual notifi
     modelCloseTab,
     [
       'tab_strip_model->DetachAndDeleteWebContentsAt(model_index);',
-      'MirrorTabStripModelStateToHolders(',
       'detached_from_tab_strip_model = true;',
+      'MirrorTabStripModelStateToHolders(',
     ],
     'model-first tab close',
   )
@@ -1379,11 +1961,17 @@ test('model-first current-window mutations narrow observer-covered manual notifi
   assertOrder(
     pinFromTabInterface,
     [
-      'holder->SetPinned(pinned);',
+      'WebContentsHolder::SetPinnedWithTabStripModel(holder->wc_id(),',
+      'effective_pinned = holder->pinned();',
       'pinned_state_changed_callbacks_.Notify(this, pinned_);',
       'browser_window_->SyncShadowTabStripModel();',
     ],
-    'holder-backed tab pin bridge',
+    'model-backed tab pin bridge',
+  )
+  assertNotIncludes(
+    pinFromTabInterface,
+    'holder->SetPinned(pinned)',
+    'holder-backed tab pin bridge must fail instead of falling back to holder pin state',
   )
 
   const nativePinnedObserver = sliceBetween(
@@ -1562,4 +2150,25 @@ test('remaining manual current-window notifications stay scoped to explicit non-
     'void ElectronBrowserWindowInterface::OnTabStripModelChanged(',
   )
   assert.equal(countMatches(observerFlush, holderManualNotify), 1, 'single observer current-window flush')
+})
+
+test('pinned tab commits fail closed instead of applying local fallback state', () => {
+  const runtime = readWorkspaceFile(
+    'sol/src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
+  )
+  const setPinned = sliceBetween(
+    runtime,
+    'const setTabPinned = React.useCallback',
+    'const duplicateTab = React.useCallback',
+  )
+
+  assert.match(setPinned, /try \{\s*result = applyNativeTabTransactionAndSync\(/)
+  assert.match(
+    setPinned,
+    /catch \(error\) \{\s*console\.warn\('\[browser-shell\] failed to sync native pinned tab state', error\)\s*return\s*\}/,
+  )
+  assert.match(
+    setPinned,
+    /catch \(error\) \{\s*console\.warn\('\[browser-shell\] failed to sync native pinned tab state', error\)\s*return\s*\}\s*if \(pinned\) \{\s*setTabGroups\(\(prev\) => ungroupTabModel\(prev, tabId\)\)\s*\}\s*manager\.updateObservedState\(wc, \{ pinned \}\)/,
+  )
 })

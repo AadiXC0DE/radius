@@ -232,7 +232,13 @@ export type UseSidebarPointerGestureControllerOptions = {
   setTabPinned: (
     tabId: number,
     pinned: boolean,
-    options?: { index?: number | null; order?: readonly number[]; preserveOrder?: boolean },
+    options?: {
+      anchorPosition?: 'after' | 'before'
+      anchorTabId?: number | null
+      index?: number | null
+      order?: readonly number[]
+      preserveOrder?: boolean
+    },
   ) => void
   setRendererDragGhost: Dispatch<SetStateAction<SidebarRendererDragGhost | null>>
   setReorderingTabId: Dispatch<SetStateAction<number | null>>

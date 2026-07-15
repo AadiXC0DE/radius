@@ -157,6 +157,7 @@ function TabsSidebarUngroupedTabRowComponent({
         data-hovered={!derived.isTabDragInProgress && derived.isVisuallyHovered ? 'true' : 'false'}
         data-in-group={tabGroup ? 'true' : 'false'}
         data-switcher-highlighted={derived.isSwitcherHighlighted ? 'true' : undefined}
+        data-tab-id={tab.tabId}
         onMouseEnter={(event) => {
           actions.tabMouseEnter(event.currentTarget, tab, {
             items: splitPreviewItems,

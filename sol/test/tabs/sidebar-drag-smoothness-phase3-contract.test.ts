@@ -199,6 +199,16 @@ test('sidebar drag debug payloads are gated so disabled builds pay nothing', () 
     'the always-log channel should expose its enabled check for payload gating',
   )
   assert.match(
+    debugLog,
+    /enqueueRendererDebugLog\(\(\) => \{/,
+    'enabled drag diagnostics should serialize and send after the interaction frame',
+  )
+  assert.match(
+    debugLog,
+    /catch \{\s*\/\/ IPC structured-clone failures must not escape into the drag commit\./,
+    'synchronous debug IPC failures must not escape into native tab commits',
+  )
+  assert.match(
     tabsSidebar,
     /if \(dragDebugEnabled && runtimeCommand\.transforms\.has\(SIDEBAR_FOOTER_RUNTIME_ROW_KEY\)\)/,
     'the footer rect debug rAF (4× getBoundingClientRect per slot change) should be debug-gated',

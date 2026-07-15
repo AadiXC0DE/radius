@@ -1701,11 +1701,13 @@ test('Electron keeps extension tabs index and event parity fork-owned', () => {
   const holderModelMove = sliceBetween(
     holder,
     'bool WebContentsHolder::MoveToIndexWithTabStripModel(',
-    'bool WebContentsHolder::ActivateWithTabStripModel(',
+    'bool WebContentsHolder::SetPinnedWithTabStripModel(',
   )
   assertIncludes(holderModelMove, 'TabStripModel* tab_strip_model = GetSupportedTabStripModelForEmbedder(')
   assertIncludes(holderModelMove, 'tab_strip_model->MoveWebContentsAt(')
-  assertIncludes(holderModelMove, 'WriteTabOrderFallbackFromTabStripModelForEmbedder(embedder)')
+  assertIncludes(holderModelMove, 'MirrorTabStripModelStateToHolders(')
+  assertNotIncludes(holderModelMove, 'WriteTabOrderFallbackForEmbedder(embedder,')
+  assertNotIncludes(holderModelMove, 'GetTabGroupForTab(from_index)')
   assertIncludes(holderModelMove, 'ElectronExtensionTabEventRouter::NotifyTabMoved(')
 
   const holderSelection = sliceBetween(
@@ -11315,9 +11317,14 @@ test('Electron keeps Chrome session service recording on canonical owners withou
   assert.match(sessionServiceWall, /SessionService\* SessionServiceFactory::GetForProfileIfExisting[\s\S]*?return nullptr;/)
   assert.match(sessionServiceWall, /SessionService\* SessionServiceFactory::GetForProfileForSessionRestore[\s\S]*?return nullptr;/)
   assertIncludes(sessionServiceWall, 'void SessionServiceFactory::ShutdownForProfile(Profile* profile) {}')
+  assertIncludes(sessionServiceWall, 'LogUnsupportedChromeSessionService(')
+  assertIncludes(linkShims, 'startup/window restore is owned by the Electron browser-tab')
   assert.match(sessionServiceWall, /AppSessionService\* AppSessionServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
   assert.match(sessionServiceWall, /SessionServiceBase\* GetAppropriateSessionServiceForProfile[\s\S]*?return nullptr;/)
-  assert.match(sessionServiceWall, /sessions::TabRestoreService\* TabRestoreServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
+  assert.match(
+    sessionServiceWall,
+    /sessions::TabRestoreService\* TabRestoreServiceFactory::GetForProfile[\s\S]*?browser_context->GetTabRestoreService\(\)/,
+  )
   assertIncludes(sessionServiceWall, 'bool SessionService::RestoreIfNecessary(const StartupTabs& startup_tabs,')
   assertIncludes(sessionServiceWall, 'return false;')
   assertNotIncludes(sessionServiceWall, 'ProfileBrowserCollection')
@@ -11347,7 +11354,9 @@ test('Electron keeps Chrome session service recording on canonical owners withou
   assertIncludes(restoreWindowSession, 'ReconcileTabOrderForEmbedder(embedder)')
   assertIncludes(restoreWindowSession, 'TryTransferHolderTabWithTabStripModel(')
   assertIncludes(restoreWindowSession, 'InsertHolderTabIntoModel(')
-  assertIncludes(restoreWindowSession, 'WriteTabOrderFallbackForEmbedder(')
+  assertIncludes(restoreWindowSession, 'restore_model_authoritative')
+  assertIncludes(restoreWindowSession, 'GetAuthoritativeTabStripModelForEmbedder(embedder)')
+  assertNotIncludes(restoreWindowSession, 'WriteTabOrderFallbackForEmbedder(')
   assertIncludes(restoreWindowSession, 'tab_diagnostics.Append(')
   assertNotIncludes(restoreWindowSession, 'SessionServiceFactory')
   assertNotIncludes(restoreWindowSession, 'TabRestoreServiceFactory')
@@ -19043,7 +19052,7 @@ test('Electron keeps Chrome file-system/find/download/history helper block split
   assert.match(fileSystemWall, /FileSystemAccessPermissionContextFactory::GetForProfile[\s\S]*?return nullptr;/)
   assert.match(fileSystemWall, /FileSystemAccessPermissionContextFactory::GetForProfileIfExists[\s\S]*?return nullptr;/)
   assert.match(fileSystemWall, /ChromeFileSystemAccessPermissionContext::OriginHasReadAccess[\s\S]*?return false;/)
-  assert.match(fileSystemWall, /FileSystemAccessPermissionRequestManager::\s*\n    DocumentOnLoadCompletedInPrimaryMainFrame\(\) \{\}/)
+  assert.match(fileSystemWall, /FileSystemAccessPermissionRequestManager::\s*\n {4}DocumentOnLoadCompletedInPrimaryMainFrame\(\) \{\}/)
   const fileSystemTabHelperWall = sliceBetween(
     linkShims,
     'FileSystemAccessTabHelper::FileSystemAccessTabHelper(',
@@ -19442,7 +19451,7 @@ test('Electron keeps Chrome mixed-content/navigation/optimization page-content h
   assert.match(preconnectOptimizationWall, /OptimizationGuideWebContentsObserver::WebContentsDestroyed\(\) \{\}/)
   assert.match(
     preconnectOptimizationWall,
-    /OptimizationGuideWebContentsObserver::\s*\n    DocumentOnLoadCompletedInPrimaryMainFrame\(\) \{\}/,
+    /OptimizationGuideWebContentsObserver::\s*\n {4}DocumentOnLoadCompletedInPrimaryMainFrame\(\) \{\}/,
   )
   assertNotIncludes(preconnectOptimizationWall, 'ElectronBrowserContextFromProfile')
 
@@ -31809,11 +31818,13 @@ test('Electron M5 retained profile and session boundaries are explicit', () => {
   assertIncludes(restore, '"tabStripModelTransfer"')
   assertIncludes(restore, '"tabStripModelInsert"')
   assertIncludes(restore, '"holderFallback"')
-  assertIncludes(restore, '"deferredModelTab"')
+  assertNotIncludes(restore, '"deferredModelTab"')
   assertIncludes(restore, '"unsupportedTabStripModel"')
   assertIncludes(restore, '"insertFailed"')
   assertIncludes(restore, '"transferFailed"')
-  assertIncludes(restore, 'WriteTabOrderFallbackForEmbedder')
+  assertIncludes(restore, 'restore_model_authoritative')
+  assertIncludes(restore, 'GetAuthoritativeTabStripModelForEmbedder(embedder)')
+  assertNotIncludes(restore, 'WriteTabOrderFallbackForEmbedder')
   assertNotIncludes(restore, 'TabOrderByEmbedder()[embedder] =')
 
   const linkShims = readWorkspaceFile(
@@ -31827,6 +31838,7 @@ test('Electron M5 retained profile and session boundaries are explicit', () => {
   assert.match(chromeSessionServiceWall, /SessionService\* SessionServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
   assert.match(chromeSessionServiceWall, /SessionService\* SessionServiceFactory::GetForProfileIfExisting[\s\S]*?return nullptr;/)
   assert.match(chromeSessionServiceWall, /SessionService\* SessionServiceFactory::GetForProfileForSessionRestore[\s\S]*?return nullptr;/)
+  assertIncludes(chromeSessionServiceWall, 'LogUnsupportedChromeSessionService(')
   assert.match(chromeSessionServiceWall, /AppSessionService\* AppSessionServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
   assert.match(chromeSessionServiceWall, /AppSessionService\* AppSessionServiceFactory::GetForProfileIfExisting[\s\S]*?return nullptr;/)
   assert.match(chromeSessionServiceWall, /AppSessionService\* AppSessionServiceFactory::GetForProfileForSessionRestore[\s\S]*?return nullptr;/)
@@ -31834,8 +31846,14 @@ test('Electron M5 retained profile and session boundaries are explicit', () => {
   assert.match(chromeSessionServiceWall, /SessionServiceBase\* GetAppropriateSessionServiceForProfile[\s\S]*?return nullptr;/)
   assert.match(chromeSessionServiceWall, /SessionServiceBase\* GetAppropriateSessionServiceForSessionRestore[\s\S]*?return nullptr;/)
   assert.match(chromeSessionServiceWall, /SessionServiceBase\* GetAppropriateSessionServiceIfExisting[\s\S]*?return nullptr;/)
-  assert.match(chromeSessionServiceWall, /sessions::TabRestoreService\* TabRestoreServiceFactory::GetForProfile[\s\S]*?return nullptr;/)
-  assert.match(chromeSessionServiceWall, /sessions::TabRestoreService\* TabRestoreServiceFactory::GetForProfileIfExisting[\s\S]*?return nullptr;/)
+  assert.match(
+    chromeSessionServiceWall,
+    /sessions::TabRestoreService\* TabRestoreServiceFactory::GetForProfile[\s\S]*?browser_context->GetTabRestoreService\(\)/,
+  )
+  assert.match(
+    chromeSessionServiceWall,
+    /sessions::TabRestoreService\* TabRestoreServiceFactory::GetForProfileIfExisting[\s\S]*?browser_context->GetTabRestoreServiceIfExists\(\)/,
+  )
   assertNotIncludes(chromeSessionServiceWall, 'RestoreWindowSession(')
   assertNotIncludes(chromeSessionServiceWall, 'ReadBrowserRecentlyClosedEntries(')
 
@@ -32037,4 +32055,128 @@ test('Electron M7 retained boundaries stay named and narrow', () => {
   assertIncludes(solMultitabBenchmark, 'run.budgetFailures = evaluateRunBudgets(run, args.budgets)')
   assertIncludes(solMultitabBenchmark, 'SOL_MULTITAB_BENCHMARK_BUDGET_FAILURES')
   assertIncludes(solMultitabBenchmark, 'process.exitCode = 1')
+})
+
+test('Sol TabStripModel migration lanes keep Chromium as the mutation authority', () => {
+  const holder = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
+  )
+  const holderHeader = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.h',
+  )
+  const service = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
+  )
+  const rendererApi = readWorkspaceFile(
+    'electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts',
+  )
+  const solRuntime = readWorkspaceFile(
+    'sol/src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
+  )
+  const chromiumTabStrip = readWorkspaceFile(
+    'electron-dev/src/chrome/browser/ui/tabs/tab_strip_model.cc',
+  )
+  const browserContext = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/electron_browser_context.cc',
+  )
+  const linkShims = readWorkspaceFile(
+    'electron-dev/src/electron/chromium_src/electron_browser_link_shims.cc',
+  )
+
+  const restore = sliceBetween(
+    holder,
+    'WebContentsHolder::RestoreWindowSession(',
+    'WebContentsHolder::ExtensionTabDetails BuildExtensionTabDetailsForHolder',
+  )
+  assertIncludes(restore, 'Resolve the model after registration')
+  assertIncludes(restore, 'GetAuthoritativeTabStripModelForEmbedder(embedder)')
+  assertNotIncludes(restore, 'WriteTabOrderFallbackForEmbedder(')
+
+  const nativeTransaction = sliceBetween(
+    service,
+    'void WebContentsServiceImpl::ApplyTabStripTransaction(',
+    'void WebContentsServiceImpl::SetPinnedStateAndOrder(',
+  )
+  assertIncludes(nativeTransaction, 'setPinnedStateAndOrder')
+  assertIncludes(nativeTransaction, 'activateTab')
+  assertIncludes(nativeTransaction, 'PushCurrentWindowNotificationSuppression(embedder)')
+  assertIncludes(nativeTransaction, 'rollback();')
+  assertIncludes(nativeTransaction, '/*increment_revision=*/false')
+
+  const nativePlan = sliceBetween(
+    rendererApi,
+    'function compileNativeTabStripTransactionPlan(',
+    'function liveHandles()',
+  )
+  assertIncludes(nativePlan, "operation.type === 'setPinned'")
+  assertIncludes(nativePlan, "operation.type === 'activateTab'")
+  assertIncludes(nativePlan, "type: 'setPinnedStateAndOrder'")
+  assertIncludes(nativePlan, "type: 'activateTab'")
+
+  const switchTab = sliceBetween(
+    solRuntime,
+    'const switchTab = React.useCallback(',
+    'const recentlyClosedTabRequestForHandle = React.useCallback(',
+  )
+  const nativeActivationIndex = switchTab.indexOf('getWebContentsNamespace().activateTab(targetHandle')
+  const reactCommitIndex = switchTab.indexOf('setActiveTabId(tabId)')
+  assert.notEqual(nativeActivationIndex, -1)
+  assert.notEqual(reactCommitIndex, -1)
+  assert.ok(nativeActivationIndex < reactCommitIndex)
+  assertNotIncludes(switchTab, 'setHighlighted(true)')
+
+  const duplicate = sliceBetween(
+    holder,
+    'int32_t WebContentsHolder::DuplicateWithTabStripModel(',
+    'bool WebContentsHolder::CreateTwoTabSplitWithTabStripModel(',
+  )
+  assertIncludes(duplicate, 'source->web_contents()->Clone()')
+  assertIncludes(duplicate, 'InsertHolderTabIntoModel(')
+  assertNotIncludes(duplicate, 'WriteTabOrderFallbackForEmbedder(')
+
+  const split = sliceBetween(
+    holder,
+    'bool WebContentsHolder::CreateTwoTabSplitWithTabStripModel(',
+    'bool WebContentsHolder::RemoveTabSplitWithTabStripModel(',
+  )
+  assertIncludes(split, 'tab_strip_model->AddToNewSplit(')
+  assertIncludes(split, 'tab_strip_model->ReverseTabsInSplit(split_id)')
+  assertNotIncludes(split, 'WriteTabOrderFallbackForEmbedder(')
+  const splitData = sliceBetween(
+    chromiumTabStrip,
+    'split_tabs::SplitTabData* TabStripModel::GetSplitData(',
+    'std::set<split_tabs::SplitTabId> TabStripModel::ListSplits() const',
+  )
+  assertIncludes(splitData, 'contents_data_->GetSplitTabCollection(split_id)')
+  assertNotIncludes(splitData, 'return nullptr')
+
+  const move = sliceBetween(
+    holder,
+    'bool WebContentsHolder::MoveToIndexWithTabStripModel(',
+    'bool WebContentsHolder::MoveTabsToIndexWithTabStripModel(',
+  )
+  const moveMany = sliceBetween(
+    holder,
+    'bool WebContentsHolder::MoveTabsToIndexWithTabStripModel(',
+    'bool WebContentsHolder::SetPinnedStateAndOrderWithTabStripModel(',
+  )
+  const pin = sliceBetween(
+    holder,
+    'bool WebContentsHolder::SetPinnedStateAndOrderWithTabStripModel(',
+    'bool WebContentsHolder::SetPinnedWithTabStripModel(',
+  )
+  assertNotIncludes(move, 'WriteTabOrderFallbackForEmbedder(')
+  assertNotIncludes(moveMany, 'WriteTabOrderFallbackForEmbedder(')
+  assertNotIncludes(pin, 'WriteTabOrderFallbackForEmbedder(')
+
+  assertIncludes(holderHeader, 'void RunDeferredLoad(int generation,\n                       GURL url,')
+  assertIncludes(holder, 'diagnostics.Set("deferredLoadPending"')
+  assertIncludes(holder, 'MaybeRunPendingDeferredLoad();')
+
+  assertIncludes(browserContext, 'std::make_unique<sessions::TabRestoreServiceImpl>')
+  assertIncludes(browserContext, 'if (IsOffTheRecord())\n    return nullptr;')
+  assertIncludes(linkShims, 'browser_context->GetTabRestoreService()')
+  assertIncludes(linkShims, 'browser_context->GetTabRestoreServiceIfExists()')
+  assertIncludes(linkShims, 'LogUnsupportedChromeSessionService(')
+  assertIncludes(linkShims, 'startup/window restore is owned by the Electron browser-tab')
 })

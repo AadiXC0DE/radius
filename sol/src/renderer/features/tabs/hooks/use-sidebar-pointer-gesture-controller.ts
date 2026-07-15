@@ -21,6 +21,23 @@ function captureSidebarPointerMoveFrame(event: PointerEvent): SidebarPointerMove
   }
 }
 
+function updateRendererDragGhostFromPointer(
+  event: PointerEvent,
+  context: SidebarPointerGestureFlowContext,
+): void {
+  const session = context.dragSessionRef.current
+  if (!session || session.pointerId !== event.pointerId) return
+  const ghost = context.readRendererDragGhost()
+  if (!ghost) return
+
+  const left = ghost.shape === 'pinned'
+    ? Math.round(event.clientX - ghost.width / 2)
+    : ghost.left
+  const top = event.clientY - ghost.grabOffsetY
+  if (left === ghost.left && top === ghost.top) return
+  context.setRendererDragGhost({ ...ghost, left, top })
+}
+
 export function useSidebarPointerGestureController(options: UseSidebarPointerGestureControllerOptions) {
   const pointerMoveFrameActiveRef = useRef(false)
   const pointerMoveFrameRafIdRef = useRef<number | null>(null)
@@ -117,6 +134,8 @@ export function useSidebarPointerGestureController(options: UseSidebarPointerGes
 
   const handleTrackedPointerMove = useCallback((event: PointerEvent) => {
     recordSidebarDragPerformanceCounter('pointerEvents')
+    const context = flowContextRef.current
+    if (context) updateRendererDragGhostFromPointer(event, context)
     pendingPointerMoveFrameRef.current = captureSidebarPointerMoveFrame(event)
     if (pointerMoveFrameRafIdRef.current !== null) return
     pointerMoveFrameRafIdRef.current = window.requestAnimationFrame(() => {

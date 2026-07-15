@@ -3,6 +3,8 @@ import { existsSync, readFileSync, unlinkSync } from 'fs'
 import {
   TAB_SESSION_LOAD_CHANNEL,
   TAB_SESSION_SAVE_CHANNEL,
+  browserShellProfileTabSessionSnapshotForNativeRestore,
+  browserShellTabSessionSnapshotForNativeRestore,
   normalizeBrowserShellProfileTabSessionSnapshot,
   normalizeBrowserShellTabSessionSnapshot,
   orderBrowserShellProfileWindowsForStartup,
@@ -140,6 +142,7 @@ function groupMetadataRecord(group: BrowserShellPersistedTabGroup): Record<strin
 
 function preservedEmptyGroupIdentityKeys(group: BrowserShellPersistedTabGroup): string[] {
   const keys = new Set<string>([`id:${group.id}`])
+  if (group.savedGroupId) keys.add(`saved:${group.savedGroupId}`)
   if (typeof group.nativeGroupId === 'number' && group.nativeGroupId > 0) {
     keys.add(`native:${group.nativeGroupId}`)
   }
@@ -161,6 +164,8 @@ function isPreservedEmptyGroup(group: BrowserShellPersistedTabGroup): boolean {
   const metadata = groupMetadataRecord(group)
   return metadata?.preserveWhenEmpty === true ||
     (
+      typeof group.savedGroupId === 'string' &&
+      group.savedGroupId.length > 0 &&
       metadata?.kind === 'project-chat' &&
       typeof metadata.projectId === 'string' &&
       metadata.projectId.length > 0
@@ -321,7 +326,9 @@ function writeProfileSnapshot(
   ) {
     let wroteNative = false
     try {
-      browserSession.setBrowserTabSession(normalized)
+      browserSession.setBrowserTabSession(
+        browserShellProfileTabSessionSnapshotForNativeRestore(normalized),
+      )
       wroteNative = true
     } catch (error) {
       console.warn('[browser-shell] failed to save native browser tab session snapshot', error)
@@ -401,11 +408,17 @@ function writeProfileWindowSnapshot(
   ) {
     let wroteNative = false
     try {
-      browserSession.setBrowserTabSessionWindow(windowSnapshot, {
-        active: options.active,
-        maxWindows: MAX_WINDOWS,
-        updatedAt,
-      })
+      browserSession.setBrowserTabSessionWindow(
+        {
+          ...windowSnapshot,
+          ...browserShellTabSessionSnapshotForNativeRestore(windowSnapshot),
+        },
+        {
+          active: options.active,
+          maxWindows: MAX_WINDOWS,
+          updatedAt,
+        },
+      )
       wroteNative = true
     } catch (error) {
       console.warn('[browser-shell] failed to save native browser tab session window', error)

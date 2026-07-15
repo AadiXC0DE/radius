@@ -24,6 +24,7 @@ export const TAB_GROUPS_STORAGE_KEY = 'browser-shell:tab-groups:v2'
 
 export type TabGroup = {
   id: string
+  savedGroupId?: string
   nativeGroupId?: number
   name: string
   tabIds: number[]
@@ -127,10 +128,13 @@ export function isProjectFolderTabGroup(group: Pick<
 }
 
 function normalizeEmptyProjectFolderTabGroup(group: TabGroup): TabGroup {
-  return {
+  const normalized: TabGroup = {
     ...group,
     tabIds: [],
   }
+  delete normalized.nativeGroupId
+  delete normalized.nativeOrderIndex
+  return normalized
 }
 
 function keepTabGroupAfterFiltering(group: TabGroup): boolean {
@@ -178,7 +182,7 @@ type SolNativeGroupMetadata = {
   sol?: {
     group?: Partial<Pick<
       TabGroup,
-      'id' | 'name' | 'pinned' | 'kind' | 'managed' | 'projectId' | 'workspaceKind' | 'createdAt' | 'emptyGroupOrderIndex'
+      'id' | 'savedGroupId' | 'name' | 'pinned' | 'kind' | 'managed' | 'projectId' | 'workspaceKind' | 'createdAt' | 'emptyGroupOrderIndex'
     >> & { preserveWhenEmpty?: boolean }
   }
 }
@@ -213,6 +217,9 @@ function groupMetadataFromNativeMetadata(metadata: unknown): SolNativeGroupResto
   const record = group as Record<string, unknown>
   return {
     ...(typeof record.id === 'string' && record.id.length > 0 ? { id: record.id } : {}),
+    ...(typeof record.savedGroupId === 'string' && record.savedGroupId.length > 0
+      ? { savedGroupId: record.savedGroupId }
+      : {}),
     ...(typeof record.name === 'string' && record.name.length > 0 ? { name: record.name } : {}),
     ...(record.pinned === true ? { pinned: true } : {}),
     ...(record.kind === 'user' || record.kind === 'project-chat' || record.kind === 'agent'
@@ -259,11 +266,11 @@ export function tabMetadataWithChatRestore(
 export function nativeMetadataForGroup(group: TabGroup): SolNativeGroupMetadata | undefined {
   const metadata = {
     id: group.id,
+    ...(group.savedGroupId ? { savedGroupId: group.savedGroupId } : {}),
     name: group.name,
     pinned: group.pinned === true,
     ...(group.kind ? { kind: group.kind } : {}),
     ...(group.managed ? { managed: true } : {}),
-    ...(isProjectFolderTabGroup(group) ? { preserveWhenEmpty: true } : {}),
     ...(group.projectId ? { projectId: group.projectId } : {}),
     ...(group.workspaceKind ? { workspaceKind: group.workspaceKind } : {}),
     ...(group.tabIds.length === 0 &&
@@ -335,6 +342,9 @@ export function buildTabGroupsFromNativeSnapshots(
       : nativeMetadata?.pinned === true
     return {
       id,
+      ...(nativeMetadata?.savedGroupId ?? previous?.savedGroupId
+        ? { savedGroupId: nativeMetadata?.savedGroupId ?? previous?.savedGroupId }
+        : {}),
       nativeGroupId,
       name: nativeMetadata?.name || nativeGroup?.title || previous?.name || `Group ${index + 1}`,
       tabIds,
@@ -875,6 +885,11 @@ export function reconcileProjectChatTabGroups(
     )
     nextGroups.push({
       id: existing?.id ?? projectChatGroupId(projectGroup.projectId),
+      ...(existing?.savedGroupId ? { savedGroupId: existing.savedGroupId } : {}),
+      ...(typeof existing?.nativeGroupId === 'number' ? { nativeGroupId: existing.nativeGroupId } : {}),
+      ...(typeof existing?.nativeOrderIndex === 'number'
+        ? { nativeOrderIndex: existing.nativeOrderIndex }
+        : {}),
       name: projectGroup.name,
       tabIds: orderedTabIds.filter((tabId) => projectGroup.tabIds.includes(tabId)),
       collapsed: existing?.collapsed ?? false,
@@ -897,6 +912,7 @@ function tabGroupsEqual(left: readonly TabGroup[], right: readonly TabGroup[]): 
     const rightGroup = right[index]
     return (
       leftGroup.id === rightGroup.id &&
+      leftGroup.savedGroupId === rightGroup.savedGroupId &&
       leftGroup.name === rightGroup.name &&
       leftGroup.nativeGroupId === rightGroup.nativeGroupId &&
       leftGroup.collapsed === rightGroup.collapsed &&
@@ -1821,12 +1837,12 @@ export function serializeTabGroupsSnapshot(
         const metadata = cloneJsonValue(nativeMetadataForGroup(persistedGroup))
         return {
           id: persistedGroup.id,
+          ...(persistedGroup.savedGroupId ? { savedGroupId: persistedGroup.savedGroupId } : {}),
           ...(typeof persistedGroup.nativeGroupId === 'number' ? { nativeGroupId: persistedGroup.nativeGroupId } : {}),
           name: persistedGroup.name,
           collapsed: persistedGroup.collapsed,
           ...(persistedGroup.color ? { color: persistedGroup.color } : {}),
           createdAt: persistedGroup.createdAt,
-          ...(isProjectFolderTabGroup(persistedGroup) ? { preserveWhenEmpty: true } : {}),
           ...(typeof persistedGroup.emptyGroupOrderIndex === 'number'
             ? { emptyGroupOrderIndex: persistedGroup.emptyGroupOrderIndex }
             : {}),
@@ -1884,6 +1900,7 @@ export function parseTabGroupsSnapshot(raw: string | null): PersistedTabGroupsSn
           const metadata = cloneJsonValue(group.metadata)
           return {
             id: group.id,
+            ...(typeof group.savedGroupId === 'string' ? { savedGroupId: group.savedGroupId } : {}),
             ...(typeof group.nativeGroupId === 'number' ? { nativeGroupId: group.nativeGroupId } : {}),
             name: group.name,
             collapsed: Boolean(group.collapsed),
@@ -1919,6 +1936,9 @@ export function restoreTabGroupsFromSnapshot(
       const metadata = groupMetadataFromNativeMetadata(group.metadata)
       return {
         id: metadata?.id ?? group.id,
+        ...(metadata?.savedGroupId ?? group.savedGroupId
+          ? { savedGroupId: metadata?.savedGroupId ?? group.savedGroupId }
+          : {}),
         ...(typeof group.nativeGroupId === 'number' ? { nativeGroupId: group.nativeGroupId } : {}),
         name: metadata?.name ?? group.name,
         collapsed: group.collapsed,

@@ -99,11 +99,34 @@ test('runtime installs the singleton keeper gated on fork API + chat newtab targ
   assert.match(effect, /parseSolCoreSurfaceUrl\(newtabTarget\)\?\.surfaceName !== 'chat'/)
   assert.match(effect, /new WarmNewtabSurfaceKeeper/)
   assert.match(effect, /keeper\.ensureWarmSurface\(\)/)
-  // Warm unavailable/timeout -> the unchanged immediate-load newtab create.
-  assert.match(effect, /warmNewtabDepsRef\.current\.createActiveTab\(''\)/)
+  // Warm unavailable/timeout -> the centralized create-or-adopt command uses
+  // the unchanged immediate-load newtab create.
+  assert.match(effect, /warmNewtabDepsRef\.current\.createOrAdoptActiveTab\(''/)
   // The renderer always confirms so main's safety timer stands down.
   assert.match(effect, /notifyAdoptResult/)
   assert.match(effect, /keeper\.dispose\(\)/)
+})
+
+test('ordinary renderer New Tab commands consume the same warm surface as Cmd+T', () => {
+  const source = readRepoFile('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const coordinator = sliceBetween(
+    source,
+    'const createOrAdoptActiveTab = React.useCallback',
+    '// Warm newtab surface keeper',
+  )
+  assert.match(coordinator, /const isBlankTabCreation = \(rawValue\?\.trim\(\) \?\? ''\)\.length === 0/)
+  assert.match(coordinator, /const keeper = isBlankTabCreation \? warmNewtabKeeperRef\.current : null/)
+  assert.match(coordinator, /if \(await keeper\.adopt\(\)\)/)
+  assert.match(coordinator, /const tabId = await createActiveTab\(rawValue\)/)
+  assert.match(coordinator, /options\.onOutcome\?\.\('created'\)[\s\S]*await createActiveTab/)
+
+  const addTab = sliceBetween(
+    source,
+    'const addTab = React.useCallback',
+    'const toggleTabGroupCollapsed = React.useCallback',
+  )
+  assert.match(addTab, /createOrAdoptActiveTab\(rawValue, \{ source: 'runtime\.add-tab' \}\)/)
+  assert.doesNotMatch(addTab, /createActiveTab\(rawValue\)/)
 })
 
 test('adopted surface presents like a native append create and focuses the REAL editor', () => {
@@ -161,7 +184,7 @@ test('adoption is one atomic native promote: no adopt-time unmute or metadata wr
   assert.match(adopt, /getWebContentsNamespace\(\)\.promoteDetachedTab/)
   assert.match(adopt, /active: true/)
   assert.match(adopt, /this\.attach\(handle, \{ active: true \}\)/)
-  assert.match(adopt, /syncLocalOrderFromNative/)
+  assert.match(adopt, /syncLocalOrderFromSnapshotIds\(state\.ids, \[handle\]\)/)
   // ONE native operation: presentation state (audio suppression clear +
   // highlight) is committed inside the promote before its single window
   // event; the renderer must not issue follow-up native writes that could

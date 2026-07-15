@@ -19,6 +19,10 @@ import type { BrowserTab } from '@renderer/features/tabs/hooks/use-contentview-r
 import type { TabSlotEntry } from '@renderer/features/tabs/lib/sidebar-tab-slot-entries'
 import { isTabSlotEntryVisiblyActive } from '@renderer/features/tabs/lib/tab-slot-active-state'
 import { buildSidebarPinnedSectionItems } from '@renderer/features/tabs/lib/sidebar-pinned-section-items'
+import {
+  isSidebarDragDebugAlwaysEnabled,
+  logSidebarDragDebugAlways,
+} from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
 
 type TabsSidebarPinnedSectionProps = {
   activeCellId: string | null
@@ -29,6 +33,7 @@ type TabsSidebarPinnedSectionProps = {
   draggedOutTabId: number | null
   isDropTargetActive: boolean
   isTabDragInProgress: boolean
+  onPinnedDragSettledLayout: () => void
   onPinnedTabPointerDown: (event: ReactPointerEvent<HTMLElement>, entry: TabSlotEntry) => void
   pinnedEntries: readonly TabSlotEntry[]
   previewInsertionIndex: number | null
@@ -101,6 +106,34 @@ function pinnedTileRect(element: HTMLElement): PinnedTileRect {
 function clearPinnedTileMotion(element: HTMLElement) {
   element.style.removeProperty('transform-origin')
   element.style.removeProperty('will-change')
+}
+
+function summarizePinnedTileMotionState(
+  elements: ReadonlyMap<string, HTMLElement>,
+  activeAnimations: ReadonlyMap<string, Animation>,
+) {
+  return [...elements].map(([slotId, element]) => {
+    const rect = element.getBoundingClientRect()
+    const animation = activeAnimations.get(slotId)
+    const currentTime = animation?.currentTime
+    return {
+      activeAnimationCurrentTime:
+        typeof currentTime === 'number' ? Math.round(currentTime * 100) / 100 : null,
+      activeAnimationPlayState: animation?.playState ?? null,
+      computedTransform: window.getComputedStyle(element).transform,
+      connected: element.isConnected,
+      inlineTransform: element.style.transform || null,
+      inlineTransition: element.style.transition || null,
+      rect: {
+        height: rect.height,
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+      },
+      runtimeTransform: element.dataset.sidebarPinnedRuntimeTransform === 'true',
+      slotId,
+    }
+  })
 }
 
 function loadFaviconImage(src: string): Promise<HTMLImageElement> {
@@ -291,6 +324,7 @@ function TabsSidebarPinnedSectionComponent({
   draggedOutTabId,
   isDropTargetActive,
   isTabDragInProgress,
+  onPinnedDragSettledLayout,
   onPinnedTabPointerDown,
   pinnedEntries,
   previewInsertionIndex,
@@ -391,6 +425,27 @@ function TabsSidebarPinnedSectionComponent({
     const nextRects = new Map<string, PinnedTileRect>()
     const activeAnimations = activePinnedAnimationsRef.current
     const skipLayoutAnimation = !isTabDragInProgress && wasTabDragInProgressRef.current
+    const traceCommitLayout = skipLayoutAnimation && isSidebarDragDebugAlwaysEnabled()
+    const beforeCleanup = traceCommitLayout
+      ? summarizePinnedTileMotionState(pinnedMotionElementsRef.current, activeAnimations)
+      : null
+
+    // The committed native order is now installed in the DOM. Drop the
+    // preview transforms before measuring it so they are not applied again
+    // relative to the new grid positions for one compositor frame.
+    if (skipLayoutAnimation) {
+      onPinnedDragSettledLayout()
+    }
+    if (traceCommitLayout) {
+      logSidebarDragDebugAlways('pinned-drag:commit-layout:preview-cleared', {
+        afterCleanup: summarizePinnedTileMotionState(
+          pinnedMotionElementsRef.current,
+          activeAnimations,
+        ),
+        beforeCleanup,
+        pinnedLayoutSignature,
+      })
+    }
 
     for (const [slotId, element] of pinnedMotionElementsRef.current) {
       if (!element.isConnected) {
@@ -463,7 +518,18 @@ function TabsSidebarPinnedSectionComponent({
 
     previousPinnedRectsRef.current = nextRects
     wasTabDragInProgressRef.current = isTabDragInProgress
-  }, [isTabDragInProgress, pinnedLayoutSignature])
+    if (traceCommitLayout) {
+      logSidebarDragDebugAlways('pinned-drag:commit-layout:measured', {
+        activeAnimationSlotIds: [...activeAnimations.keys()],
+        pinnedLayoutSignature,
+        rects: [...nextRects].map(([slotId, rect]) => ({ rect, slotId })),
+      })
+    }
+  }, [
+    isTabDragInProgress,
+    onPinnedDragSettledLayout,
+    pinnedLayoutSignature,
+  ])
 
   useLayoutEffect(() => {
     const pendingRemovals = pendingPinnedMotionRemovalsRef.current
@@ -561,6 +627,7 @@ function TabsSidebarPinnedSectionComponent({
                 data-hovered={!isTabDragInProgress && isVisuallyHovered ? 'true' : 'false'}
                 data-reordering={isReordering ? 'true' : 'false'}
                 data-switcher-highlighted={isSwitcherHighlighted ? 'true' : undefined}
+                data-tab-id={tab.tabId}
                 data-torn-out={isTornOut ? 'true' : 'false'}
                 aria-label={tabTitle}
                 title={tabTitle}

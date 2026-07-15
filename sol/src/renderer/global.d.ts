@@ -424,6 +424,7 @@ import type {
 } from '@shared/tabs/recently-closed'
 import type {
   BrowserShellSavedTabGroup,
+  BrowserShellSavedTabGroupEnsureRequest,
   BrowserShellSavedTabGroupOpenRequest,
   BrowserShellSavedTabGroupOpenResponse,
   BrowserShellSavedTabGroupRemoveRequest,
@@ -1165,6 +1166,10 @@ declare global {
         options?: BrowserShellElectronWebContentsSetTabPinnedOptions
       }
     | {
+        type: 'activateTab'
+        tab: BrowserShellElectronWebContentsTabTransactionRef
+      }
+    | {
         type: 'groupTabs'
         tabs: ReadonlyArray<BrowserShellElectronWebContentsTabTransactionRef>
         options?: BrowserShellElectronWebContentsTabGroupOptions
@@ -1224,6 +1229,15 @@ declare global {
   }
 
   interface BrowserShellElectronWebContentsMaterializeTabResult {
+    success: boolean
+    error?: string
+    handle: ElectronWebContents | null
+    snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
+    acceptedRevision: number
+    acceptedLayoutRevision: number
+  }
+
+  interface BrowserShellElectronWebContentsActivateTabResult {
     success: boolean
     error?: string
     handle: ElectronWebContents | null
@@ -1485,6 +1499,10 @@ declare global {
     onCurrentWindowSnapshotChanged(
       callback: (snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot) => void,
     ): () => void
+    activateTab(
+      tab: BrowserShellElectronWebContentsRef,
+      options?: { cause?: BrowserShellElectronWebContentsCurrentWindowOperationCauseInput },
+    ): BrowserShellElectronWebContentsActivateTabResult
     materializeTab(
       webContentsId: number,
     ): BrowserShellElectronWebContentsMaterializeTabResult
@@ -2017,6 +2035,9 @@ declare global {
       listSavedTabGroups: (
         request?: BrowserShellSavedTabGroupsListRequest,
       ) => Promise<BrowserShellSavedTabGroup[]>
+      ensureSavedTabGroup: (
+        request: BrowserShellSavedTabGroupEnsureRequest,
+      ) => Promise<BrowserShellSavedTabGroup | null>
       saveTabGroup: (
         request: BrowserShellSavedTabGroupSaveRequest,
       ) => Promise<BrowserShellSavedTabGroup | null>

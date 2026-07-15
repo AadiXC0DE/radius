@@ -4162,7 +4162,6 @@ html, body, #app {
     background-color var(--sidebar-motion-fast-duration) ease,
     border-color var(--sidebar-motion-fast-duration) ease,
     box-shadow 140ms ease,
-    opacity var(--sidebar-motion-fast-duration) var(--sidebar-motion-ease),
     transform 140ms var(--sidebar-motion-ease);
 }
 
@@ -4199,7 +4198,6 @@ html, body, #app {
   transition:
     border-color var(--sidebar-motion-fast-duration) ease,
     box-shadow 140ms ease,
-    opacity var(--sidebar-motion-fast-duration) var(--sidebar-motion-ease),
     transform 140ms var(--sidebar-motion-ease);
 }
 

@@ -1799,12 +1799,24 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
 
   const settleSidebarRuntimeReorderPreviewAfterCommit = useCallback(() => {
     cancelSidebarRuntimeReorderPreviewSettle()
+    if (isSidebarDragDebugAlwaysEnabled()) {
+      logSidebarDragDebugAlways('pinned-drag:commit-settle:entry', {
+        normalTransformCount: sidebarRuntimeTransformFrameRef.current.size,
+        pinnedTransformCount: sidebarPinnedRuntimeTransformFrameRef.current.size,
+      })
+    }
     if (
       sidebarRuntimeTransformFrameRef.current.size === 0 &&
       sidebarPinnedRuntimeTransformFrameRef.current.size === 0
     ) return
     sidebarRuntimeProjectionSettleRafRef.current.first = window.requestAnimationFrame(() => {
       sidebarRuntimeProjectionSettleRafRef.current.first = null
+      if (isSidebarDragDebugAlwaysEnabled()) {
+        logSidebarDragDebugAlways('pinned-drag:commit-settle:raf', {
+          normalTransformCount: sidebarRuntimeTransformFrameRef.current.size,
+          pinnedTransformCount: sidebarPinnedRuntimeTransformFrameRef.current.size,
+        })
+      }
       clearSidebarRuntimeTransformCommandFrame(
         sidebarRowElementRefs.current,
         sidebarRuntimeTransformFrameRef.current,
@@ -3449,6 +3461,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         draggingTabId={draggingTabId}
         isDropTargetActive={pinnedDropTargetActive}
         isTabDragInProgress={isTabDragInProgress}
+        onPinnedDragSettledLayout={clearSidebarPinnedRuntimePreview}
         onPinnedTabPointerDown={handlePinnedTabPointerDown}
         pinnedEntries={pinnedTabSlotEntries}
         agentClaimedTabIds={agentClaimedTabIds}

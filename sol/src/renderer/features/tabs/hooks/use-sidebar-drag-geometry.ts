@@ -624,10 +624,41 @@ export function useSidebarDragGeometry({
         missingKeys.push(key)
         return null
       }
+      let rect = toPreparedSidebarRect(readStableElementClientRect(element))
+      if (
+        slot.kind === 'group-title-slot' &&
+        slot.group.tabIds.length === 0 &&
+        isProjectFolderTabGroup(slot.group)
+      ) {
+        let emptyRow: HTMLElement | undefined
+        const groupRows = sidebarGroupRowElementRefs.current.get(slot.group.id)
+        if (groupRows) {
+          for (const candidate of groupRows) {
+            if (candidate.dataset.rowKind !== 'group-empty') continue
+            emptyRow = candidate
+            break
+          }
+        }
+        if (emptyRow) {
+          const emptyRect = toPreparedSidebarRect(readStableElementClientRect(emptyRow))
+          const left = Math.min(rect.left, emptyRect.left)
+          const top = Math.min(rect.top, emptyRect.top)
+          const right = Math.max(rect.right, emptyRect.right)
+          const bottom = Math.max(rect.bottom, emptyRect.bottom)
+          rect = {
+            bottom,
+            height: bottom - top,
+            left,
+            right,
+            top,
+            width: right - left,
+          }
+        }
+      }
       return {
         ...slot,
         key,
-        rect: toPreparedSidebarRect(readStableElementClientRect(element)),
+        rect,
         tabIds: getSidebarSlotTabIds(
           slot,
           (entry) => entry.leaves.map((leaf) => leaf.tabId),

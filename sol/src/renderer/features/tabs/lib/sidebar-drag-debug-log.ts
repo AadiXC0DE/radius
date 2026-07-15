@@ -1,3 +1,8 @@
+import {
+  enqueueRendererDebugLog,
+  serializeRendererDebugPayload,
+} from './renderer-debug-log-queue'
+
 const SIDEBAR_DRAG_DEBUG_ENDPOINT = 'http://127.0.0.1:7432/sidebar-drag'
 const SIDEBAR_PINNED_GROUP_DEBUG_RUN_ID = 'pinned-group-drag-r1'
 const SIDEBAR_DRAG_DEBUG_STORAGE_KEY = 'browser-shell:sidebar-drag-debug'
@@ -62,18 +67,32 @@ function writeSidebarDragDebug(event: string, data: Record<string, unknown> = {}
     wallTime: new Date().toISOString(),
   }
 
-  void (window as BrowserShellDebugLogWindow).browserShell?.debugLog?.({
-    runId: SIDEBAR_PINNED_GROUP_DEBUG_RUN_ID,
-    hypothesisId: 'H1',
-    location: event,
-    message: 'Sidebar pinned group drag debug event',
-    data: payload,
-  }).catch(() => undefined)
+  enqueueRendererDebugLog(() => {
+    const serialized = serializeRendererDebugPayload(payload)
+    if (!serialized) return
 
-  void fetch(SIDEBAR_DRAG_DEBUG_ENDPOINT, {
-    body: JSON.stringify(payload),
-    headers: { 'content-type': 'text/plain' },
-    keepalive: true,
-    method: 'POST',
-  }).catch(() => undefined)
+    try {
+      const request = (window as BrowserShellDebugLogWindow).browserShell?.debugLog?.({
+        runId: SIDEBAR_PINNED_GROUP_DEBUG_RUN_ID,
+        hypothesisId: 'H1',
+        location: event,
+        message: 'Sidebar pinned group drag debug event',
+        data: serialized.value as Record<string, unknown>,
+      })
+      void request?.catch(() => undefined)
+    } catch {
+      // IPC structured-clone failures must not escape into the drag commit.
+    }
+
+    try {
+      void fetch(SIDEBAR_DRAG_DEBUG_ENDPOINT, {
+        body: serialized.json,
+        headers: { 'content-type': 'text/plain' },
+        keepalive: true,
+        method: 'POST',
+      }).catch(() => undefined)
+    } catch {
+      // Debug transport failures are intentionally ignored.
+    }
+  })
 }

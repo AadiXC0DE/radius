@@ -85,7 +85,6 @@ import {
   findLeaf,
   findSlotContainingTab,
   findSlotContainingCell,
-  moveSlotContainingTab,
   removeTabFromSlots,
   setActiveCell,
   setActiveTab as setActiveTabSlot,
@@ -139,7 +138,6 @@ import {
   toggleTabGroupCollapsed as toggleTabGroupCollapsedModel,
   ungroupTab as ungroupTabModel,
   moveTabGroupMembershipBlock,
-  orderTabIdsForGroupMembershipInsertion,
   orderTabIdsForGroupTabIndex,
   type ReorderTabGroupOptions,
   type TabGroupMembershipTarget,
@@ -248,8 +246,11 @@ const DEFAULT_BROWSER_STATUS_PENDING: DefaultBrowserStatus = {
 }
 const SPLIT_MOVE_VIEWPORT_DEBUG_RUN_ID = 'split-tab-move-viewport-white-r1'
 const SPLIT_MOVE_VIEWPORT_DEBUG_ENDPOINT = 'http://127.0.0.1:3334/debug'
+const TAB_REORDER_NATIVE_DEBUG_RUN_ID = 'tab-reorder-native-r1'
+const TAB_REORDER_NATIVE_DEBUG_ENDPOINT = 'http://127.0.0.1:3334/debug'
 
 let splitMoveViewportDebugSeq = 0
+let tabReorderNativeDebugSeq = 0
 
 function orderedNumberListsEqual(
   left: readonly number[],
@@ -419,6 +420,169 @@ function logSplitMoveViewportDebug(
   }
 }
 
+function summarizeTabReorderHandles(handles: readonly WebContentsHandle[]): Record<string, unknown>[] {
+  return handles.map((handle, index) => ({
+    groupId: handle.groupId,
+    highlighted: handle.highlighted,
+    id: handle.id,
+    index,
+    isDestroyed: handle.isDestroyed,
+    pinned: handle.pinned,
+  }))
+}
+
+function summarizeTabReorderSnapshot(
+  snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot | null | undefined,
+): Record<string, unknown> | null {
+  if (!snapshot) return null
+  return {
+    groups: snapshot.groups.map((group) => ({
+      groupId: group.groupId ?? group.id,
+      id: group.id,
+      index: group.index,
+      title: group.title,
+    })),
+    ids: snapshot.ids,
+    layoutRevision: snapshot.layoutRevision,
+    revision: snapshot.revision,
+    states: snapshot.states.map((state, index) => ({
+      groupId: state.groupId,
+      highlighted: state.highlighted,
+      id: state.id,
+      index,
+      pinned: state.pinned,
+    })),
+  }
+}
+
+function summarizeTabReorderRef(ref: unknown): unknown {
+  if (typeof ref === 'number' || typeof ref === 'string' || ref === null || ref === undefined) return ref
+  if (typeof ref === 'object' && ref && 'id' in ref && typeof (ref as { id?: unknown }).id === 'number') {
+    return {
+      groupId: typeof (ref as { groupId?: unknown }).groupId === 'number'
+        ? (ref as { groupId: number }).groupId
+        : null,
+      id: (ref as { id: number }).id,
+      pinned: typeof (ref as { pinned?: unknown }).pinned === 'boolean'
+        ? (ref as { pinned: boolean }).pinned
+        : null,
+    }
+  }
+  return typeof ref
+}
+
+function summarizeTabReorderPlacement(placement: unknown): unknown {
+  if (
+    placement === null ||
+    placement === undefined ||
+    typeof placement === 'number' ||
+    typeof placement === 'string'
+  ) {
+    return placement
+  }
+  if (typeof placement !== 'object') return typeof placement
+  if ('before' in placement) {
+    return { before: summarizeTabReorderRef((placement as { before?: unknown }).before) }
+  }
+  if ('after' in placement) {
+    return { after: summarizeTabReorderRef((placement as { after?: unknown }).after) }
+  }
+  if ('group' in placement) {
+    const group = (placement as { group?: { id?: unknown; index?: unknown } }).group
+    return { group: { id: group?.id ?? null, index: group?.index ?? null } }
+  }
+  if ('index' in placement) {
+    return { index: (placement as { index?: unknown }).index }
+  }
+  return '[object]'
+}
+
+function summarizeTabReorderOperations(
+  operations: readonly BrowserShellElectronWebContentsTabTransactionOperation[] | undefined,
+): Record<string, unknown>[] {
+  return (operations ?? []).map((operation) => {
+    switch (operation.type) {
+      case 'moveTabs':
+        return {
+          groupIntent: operation.groupIntent ?? null,
+          placement: summarizeTabReorderPlacement(operation.placement),
+          tabs: operation.tabs.map(summarizeTabReorderRef),
+          type: operation.type,
+        }
+      case 'setPinned':
+        return {
+          options: operation.options
+            ? {
+                index: operation.options.index ?? null,
+                order: operation.options.order?.map(summarizeTabReorderRef) ?? null,
+                placement: summarizeTabReorderPlacement(operation.options.placement),
+                preserveOrder: operation.options.preserveOrder ?? null,
+              }
+            : null,
+          pinned: operation.pinned,
+          tab: summarizeTabReorderRef(operation.tab),
+          type: operation.type,
+        }
+      case 'groupTabs':
+      case 'ungroupTabs':
+        return {
+          tabs: operation.tabs.map(summarizeTabReorderRef),
+          type: operation.type,
+        }
+      case 'moveTabGroup':
+        return {
+          groupId: operation.groupId,
+          index: operation.index,
+          type: operation.type,
+        }
+      default:
+        return { type: operation.type }
+    }
+  })
+}
+
+function logTabReorderNativeDebug(
+  hypothesisId: 'H1' | 'H2' | 'H3',
+  event: string,
+  data: Record<string, unknown> = {},
+): void {
+  const payload = {
+    data,
+    event,
+    href: typeof window === 'undefined' ? null : window.location.href,
+    seq: ++tabReorderNativeDebugSeq,
+    time: typeof performance === 'undefined' ? Date.now() : performance.now(),
+    wallTime: new Date().toISOString(),
+  }
+  try {
+    console.info(`[CV][${hypothesisId}] tab-reorder-native`, JSON.stringify(payload))
+  } catch {
+    // Debug logging must not affect tab movement.
+  }
+  if (typeof window === 'undefined') return
+
+  const browserShell = (window as SplitMoveDebugWindow).browserShell
+  void browserShell?.debugLog?.({
+    runId: TAB_REORDER_NATIVE_DEBUG_RUN_ID,
+    hypothesisId,
+    location: `tabs.reorder.${event}`,
+    message: 'Tab reorder native debug event',
+    data: payload,
+  }).catch(() => undefined)
+
+  if (typeof fetch === 'function') {
+    void fetch(TAB_REORDER_NATIVE_DEBUG_ENDPOINT, {
+      body: JSON.stringify({
+        label: `[CV][${hypothesisId}] tabs.reorder.${event}`,
+        data: payload,
+      }),
+      headers: { 'content-type': 'application/json' },
+      keepalive: true,
+      method: 'POST',
+    }).catch(() => undefined)
+  }
+}
+
 function areTabGroupsEqual(left: readonly TabGroup[], right: readonly TabGroup[]): boolean {
   return JSON.stringify(left) === JSON.stringify(right)
 }
@@ -511,6 +675,7 @@ function summarizeRuntimeTabGroupsDetailed(groups: readonly TabGroup[]) {
     kind: group.kind ?? null,
     managed: group.managed ?? false,
     name: group.name,
+    savedGroupId: group.savedGroupId ?? null,
     nativeGroupId: group.nativeGroupId ?? null,
     nativeOrderIndex: group.nativeOrderIndex ?? null,
     emptyGroupOrderIndex: group.emptyGroupOrderIndex ?? null,
@@ -758,6 +923,9 @@ function resolveNativeTabGroupId(group: TabGroup | string | null | undefined): n
   if (typeof group !== 'string' && typeof group.nativeGroupId === 'number') {
     return group.nativeGroupId
   }
+  if (typeof group !== 'string' && isProjectFolderTabGroup(group)) {
+    return null
+  }
   return nativeIdFromTabGroupId(typeof group === 'string' ? group : group.id)
 }
 
@@ -784,10 +952,22 @@ function nativeTabGroupModelWithoutEmptyOrder(group: TabGroup, tabIds: readonly 
 function applyNativeTabTransaction(
   transaction: BrowserShellElectronWebContentsTabTransaction,
 ): BrowserShellElectronWebContentsTabTransactionResult {
-  return getWebContentsNamespace().applyTabTransaction({
+  logTabReorderNativeDebug('H1', 'runtime.apply-native-transaction:entry', {
+    label: transaction.label ?? null,
+    operations: summarizeTabReorderOperations(transaction.operations),
+    source: transaction.source ?? 'sol',
+  })
+  const result = getWebContentsNamespace().applyTabTransaction({
     source: 'sol',
     ...transaction,
   })
+  logTabReorderNativeDebug('H1', 'runtime.apply-native-transaction:result', {
+    acceptedLayoutRevision: result.acceptedLayoutRevision,
+    acceptedRevision: result.acceptedRevision,
+    label: transaction.label ?? null,
+    snapshot: summarizeTabReorderSnapshot(result.snapshot),
+  })
+  return result
 }
 
 function nativeGroupSnapshotFromTransaction(
@@ -850,6 +1030,16 @@ function createNativeTabGroupForExistingGroup(
   group: TabGroup,
   tabIds: readonly number[] = group.tabIds,
 ): number | null {
+  return createNativeTabGroupTransactionForExistingGroup(group, tabIds)?.nativeGroupId ?? null
+}
+
+function createNativeTabGroupTransactionForExistingGroup(
+  group: TabGroup,
+  tabIds: readonly number[] = group.tabIds,
+): {
+  nativeGroupId: number
+  result: BrowserShellElectronWebContentsTabTransactionResult
+} | null {
   if (tabIds.length === 0) return null
   const color = nativeTabGroupColorFor(group)
   try {
@@ -867,7 +1057,7 @@ function createNativeTabGroupForExistingGroup(
       }],
     })
     const nativeGroupId = result.groupIds.group ?? -1
-    return nativeGroupId > 0 ? nativeGroupId : null
+    return nativeGroupId > 0 ? { nativeGroupId, result } : null
   } catch (error) {
     console.warn('[browser-shell] failed to create native tab group', error)
     return null
@@ -888,6 +1078,12 @@ function deleteNativeTabGroupForGroup(group: TabGroup | string | null | undefine
 
 function restoreNativeTabGroupModels(restoredGroups: readonly TabGroup[]): TabGroup[] {
   return restoredGroups.map((group) => {
+    if (group.tabIds.length === 0 && isProjectFolderTabGroup(group)) {
+      const durableGroup = { ...group }
+      delete durableGroup.nativeGroupId
+      delete durableGroup.nativeOrderIndex
+      return durableGroup
+    }
     if (group.managed === true) {
       return group
     }
@@ -1588,6 +1784,8 @@ type WarmNewtabRuntimeHandle = WebContentsHandle & {
     postMessage?: (channel: string, payload?: unknown) => void
   }
 }
+
+type ActiveTabOpenOutcome = 'adopted' | 'created'
 const BLANK_TAB_ADDRESS_BAR_FOCUS_RETRY_DELAYS_MS = [0, 50, 150] as const
 
 function createInitialBrowserState(initialUrl: string): BrowserState {
@@ -2215,13 +2413,24 @@ function unionNativeSnapshotIdsWithManagerOrder(
  * available, else the given hand-maintained fallback ids (old forks / tests
  * without the store). The store is updated synchronously inside every ordered
  * current-window dispatch — events and sync command replies — before any
- * listener runs, so a read at sync time is always fresh; no React
- * subscription is needed because those same funnels already trigger syncTabs.
+ * listener runs. The minimum revision guard lets an accepted synchronous
+ * transaction snapshot win over an older async store mirror during the commit
+ * frame.
  */
-function nativeTabStripIds(fallbackIds: readonly number[]): readonly number[] {
+function nativeTabStripIds(
+  fallbackIds: readonly number[],
+  options: { minimumRevision?: number } = {},
+): readonly number[] {
   const store = typeof window === 'undefined' ? undefined : window.webContents?.tabStripStore
   if (store && typeof store.getSnapshot === 'function') {
-    return store.getSnapshot().ids
+    const snapshot = store.getSnapshot()
+    if (
+      typeof options.minimumRevision === 'number' &&
+      snapshot.revision < options.minimumRevision
+    ) {
+      return fallbackIds
+    }
+    return snapshot.ids
   }
   return fallbackIds
 }
@@ -2666,6 +2875,7 @@ export function useContentViewRuntime(options: {
   const [tabSlots, setTabSlots] = React.useState<TabSlotsState>(EMPTY_TAB_SLOTS)
   tabSlotsRef.current = tabSlots
   const [tabGroups, setTabGroups] = React.useState<TabGroup[]>([])
+  const savedProjectGroupSyncSignaturesRef = React.useRef<Map<string, string>>(new Map())
   const [pinnedTabIds, setPinnedTabIds] = React.useState<number[]>([])
   const pinnedTabIdSetRef = React.useRef<ReadonlySet<number>>(new Set())
   const [editingTabGroupId, setEditingTabGroupId] = React.useState<string | null>(null)
@@ -2679,7 +2889,6 @@ export function useContentViewRuntime(options: {
   const backgroundManagerSnapshotSyncTimerRef = React.useRef<number | null>(null)
   const nativeLayoutChangeSyncTimerRef = React.useRef<number | null>(null)
   const nativeHighlightSyncTimerRef = React.useRef<number | null>(null)
-  const postCommitNativeHighlightSyncTimerRef = React.useRef<number | null>(null)
   const activeTabNavigationHistoryRefreshTimerRef = React.useRef<number | null>(null)
   const lastKnownNavigationHistoryByTabIdRef = React.useRef<Map<number, BrowserShellPersistedNavigationHistory>>(
     new Map(),
@@ -2690,6 +2899,10 @@ export function useContentViewRuntime(options: {
   const splitLayoutMutationQuietUntilMsRef = React.useRef(0)
   const acceptedNativeTabRevisionRef = React.useRef(0)
   const acceptedNativeLayoutRevisionRef = React.useRef(0)
+  const nativeSnapshotObservedStatesByIdRef = React.useRef<Map<number, WebContentsObservedState>>(new Map())
+  const nativeSnapshotIdsRef = React.useRef<readonly number[]>([])
+  const nativeSnapshotRevisionRef = React.useRef(0)
+  const nativeSnapshotKnownRef = React.useRef(false)
   /**
    * Tabs detached by an in-flight tear-out commit. Reconciles must not
    * re-adopt ("resurrect") them into the source window while the target
@@ -2712,6 +2925,15 @@ export function useContentViewRuntime(options: {
   const noteAcceptedNativeTabTransaction = React.useCallback((
     result: BrowserShellElectronWebContentsTabTransactionResult,
   ) => {
+    nativeSnapshotKnownRef.current = true
+    nativeSnapshotIdsRef.current = result.snapshot.ids
+    nativeSnapshotRevisionRef.current = result.snapshot.revision
+    nativeSnapshotObservedStatesByIdRef.current = new Map(
+      result.snapshot.states.map((state) => [
+        state.id,
+        state as WebContentsObservedState,
+      ]),
+    )
     acceptedNativeTabRevisionRef.current = Math.max(
       acceptedNativeTabRevisionRef.current,
       result.acceptedRevision,
@@ -2723,9 +2945,6 @@ export function useContentViewRuntime(options: {
       result.snapshot.layoutRevision,
     )
   }, [])
-  const nativeSnapshotObservedStatesByIdRef = React.useRef<Map<number, WebContentsObservedState>>(new Map())
-  const nativeSnapshotIdsRef = React.useRef<readonly number[]>([])
-  const nativeSnapshotKnownRef = React.useRef(false)
   const activeGuestFocusRequestIdRef = React.useRef(0)
   const activeGuestFocusTimerIdsRef = React.useRef<number[]>([])
   const blankTabAddressBarFocusRequestIdRef = React.useRef(0)
@@ -3164,7 +3383,7 @@ export function useContentViewRuntime(options: {
     return true
   }, [manager])
 
-  const materializeDeferredNewtab = React.useCallback((
+  const prepareDeferredNewtabForNativeActivation = React.useCallback((
     wc: WebContentsHandle,
     reason: string,
     traceId?: string | null,
@@ -3172,25 +3391,14 @@ export function useContentViewRuntime(options: {
     if (wc.isDestroyed) return null
     const observedState = manager.observedState(wc)
     const currentMetadata = observedState?.metadata ?? (wc as BrowserWebContentsHandle).metadata
-    // Guarded read: only tabs still at the create placeholder (or already at
-    // the stamped target) may materialize. A stale stamp on a tab that has
-    // navigated elsewhere must never loadURL the newtab over the user's page.
     const rawUrl = observedState?.url ?? safeReadWebContentsString(wc, (typed) => typed.url)
     const deferredNewtab = readActiveDeferredNewtabMetadata(currentMetadata, rawUrl)
     if (!deferredNewtab) return null
 
     const targetUrl = resolveInternalPageAlias(deferredNewtab.targetUrl)
-    const materializeStartedAtMs = window.performance.now()
-    const cleared = clearDeferredNewtabForNavigation(wc, targetUrl, reason, traceId)
-    if (!cleared) return null
-    wc.loadURL(targetUrl)
-    recordBenchmarkDuration('deferredNewtab.materialize', materializeStartedAtMs, {
-      reason,
-      tabId: wc.id,
-      targetUrl,
-      ...(traceId ? { traceId } : {}),
-    })
-    return targetUrl
+    return clearDeferredNewtabForNavigation(wc, targetUrl, reason, traceId)
+      ? targetUrl
+      : null
   }, [clearDeferredNewtabForNavigation, manager])
 
   const runNativeHighlightSync = React.useCallback((reason: string) => {
@@ -3211,24 +3419,6 @@ export function useContentViewRuntime(options: {
       nativeHighlightSyncTimerRef.current = null
       runNativeHighlightSync(reason)
     }, ACTIVE_SWITCH_NATIVE_HIGHLIGHT_QUIET_MS)
-  }, [runNativeHighlightSync])
-
-  // Runs the native highlight sync in the next task instead of inline. The
-  // sync issues up to two synchronous `setHighlighted` mojo round trips;
-  // running them inline in the switch handler delays the React render task
-  // that actually swaps the visible tab. A zero-delay timer lands right after
-  // that render (and reads `activeTabIdRef` at fire time, so a burst of
-  // switches collapses to one sync against the final target), keeping native
-  // highlight staleness bounded to a few milliseconds instead of the
-  // 1500ms idle net.
-  const schedulePostCommitNativeHighlightSync = React.useCallback((reason: string) => {
-    if (postCommitNativeHighlightSyncTimerRef.current !== null) {
-      window.clearTimeout(postCommitNativeHighlightSyncTimerRef.current)
-    }
-    postCommitNativeHighlightSyncTimerRef.current = window.setTimeout(() => {
-      postCommitNativeHighlightSyncTimerRef.current = null
-      runNativeHighlightSync(reason)
-    }, 0)
   }, [runNativeHighlightSync])
 
   // Refreshes the active tab's navigation history off the switch commit path.
@@ -3359,6 +3549,7 @@ export function useContentViewRuntime(options: {
       if (syncOptions.nativeSnapshot) {
         nativeSnapshotKnownRef.current = true
         nativeSnapshotIdsRef.current = syncOptions.nativeSnapshot.ids
+        nativeSnapshotRevisionRef.current = syncOptions.nativeSnapshot.revision
         nativeSnapshotObservedStatesByIdRef.current = new Map(
           syncOptions.nativeSnapshot.states.map((state) => [
             state.id,
@@ -3377,8 +3568,15 @@ export function useContentViewRuntime(options: {
       // construction at syncTabs time; see nativeTabStripIds). The optimistic
       // -close filter and manager-order union below stay as the deliberate
       // local overlay on top of that source.
-      const rawDisplayIds = nativeSnapshotKnownRef.current
-        ? unionNativeSnapshotIdsWithManagerOrder(nativeTabStripIds(nativeSnapshotIdsRef.current), handleIds)
+      const rawNativeDisplayIds = syncOptions.nativeSnapshot
+        ? syncOptions.nativeSnapshot.ids
+        : nativeSnapshotKnownRef.current
+          ? nativeTabStripIds(nativeSnapshotIdsRef.current, {
+              minimumRevision: nativeSnapshotRevisionRef.current,
+            })
+          : handleIds
+      const rawDisplayIds = nativeSnapshotKnownRef.current || syncOptions.nativeSnapshot
+        ? unionNativeSnapshotIdsWithManagerOrder(rawNativeDisplayIds, handleIds)
         : handleIds
       const displayIds = pendingOptimisticCloseTabIds.size > 0
         ? rawDisplayIds.filter((tabId) => !pendingOptimisticCloseTabIds.has(tabId))
@@ -3679,6 +3877,10 @@ export function useContentViewRuntime(options: {
 
     nativeSnapshotKnownRef.current = true
     nativeSnapshotIdsRef.current = [...nativeIds]
+    nativeSnapshotRevisionRef.current = Math.max(
+      nativeSnapshotRevisionRef.current,
+      details?.revision ?? 0,
+    )
     const nativeIdSet = new Set(nativeIds)
     nativeSnapshotObservedStatesByIdRef.current = eventStatesById.size > 0
       ? new Map([...eventStatesById].filter(([tabId]) => nativeIdSet.has(tabId)))
@@ -4000,36 +4202,36 @@ export function useContentViewRuntime(options: {
     return true
   }, [getWebContentsById, manager])
 
-  const reorderManagerToTabIds = React.useCallback(
-    (orderedTabIds: readonly number[]) => {
-      const handleById = new Map(manager.list().map((handle) => [handle.id, handle]))
-      const orderedHandles: WebContentsHandle[] = []
-      for (const tabId of orderedTabIds) {
-        const handle = handleById.get(tabId)
-        if (handle) orderedHandles.push(handle)
-      }
-      manager.reorder(orderedHandles)
-    },
-    [manager],
-  )
-
   const reorderTab = React.useCallback(
     (tabId: number, newIndex: number) => {
       const wc = manager.list().find((candidate) => candidate.id === tabId)
       if (!wc) return
-      const slot = findSlotContainingTab(tabSlots, tabId)
-      const slotIndex = slot ? tabSlots.slots.findIndex((candidate) => candidate.id === slot.id) : -1
-      if (slot && slotIndex >= 0) {
-        const nextSlots = moveSlotContainingTab(tabSlots, tabId, newIndex)
-        setTabSlots(nextSlots)
-        const orderedSlotTabs = nextSlots.slots.flatMap((candidate) => visibleTabIds(candidate.root))
-        reorderManagerToTabIds(orderedSlotTabs)
-      } else {
-        manager.move(wc, newIndex)
-      }
-      syncTabs()
+      logTabReorderNativeDebug('H1', 'runtime.reorder-tab:start', {
+        handles: summarizeTabReorderHandles(manager.list()),
+        newIndex,
+        tabId,
+      })
+      const result = applyNativeTabTransaction({
+        label: 'runtime.reorder-tab',
+        operations: [{
+          type: 'moveTabs',
+          tabs: [wc],
+          placement: Math.max(0, Math.floor(newIndex)),
+        }],
+      })
+      noteAcceptedNativeTabTransaction(result)
+      manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [wc])
+      const committedOrder = manager.list().map((handle) => handle.id)
+      logTabReorderNativeDebug('H1', 'runtime.reorder-tab:committed', {
+        committedOrder,
+        snapshot: summarizeTabReorderSnapshot(result.snapshot),
+        tabId,
+      })
+      setTabSlots((prev) => orderTabSlotsByTabIds(prev, committedOrder))
+      setTabGroups((prev) => pruneTabGroups(prev, committedOrder))
+      syncTabs({}, undefined, { nativeSnapshot: result.snapshot })
     },
-    [manager, reorderManagerToTabIds, setTabSlots, syncTabs, tabSlots],
+    [manager, noteAcceptedNativeTabTransaction, setTabSlots, syncTabs],
   )
 
   const reorderTabBlock = React.useCallback(
@@ -4041,16 +4243,36 @@ export function useContentViewRuntime(options: {
       const blockTabIds = liveTabIds.filter((tabId) => uniqueTabIds.includes(tabId))
       if (blockTabIds.length === 0) return
 
-      const nextOrder = moveTabIdBlockInOrder(liveTabIds, blockTabIds, newIndex)
-
-      reorderManagerToTabIds(nextOrder)
+      const movingHandles = handles.filter((handle) => blockTabIds.includes(handle.id))
+      logTabReorderNativeDebug('H1', 'runtime.reorder-tab-block:start', {
+        blockTabIds,
+        handles: summarizeTabReorderHandles(handles),
+        liveTabIds,
+        newIndex,
+        uniqueTabIds,
+      })
+      const result = applyNativeTabTransaction({
+        label: 'runtime.reorder-tab-block',
+        operations: [{
+          type: 'moveTabs',
+          tabs: movingHandles,
+          placement: Math.max(0, Math.min(liveTabIds.length - blockTabIds.length, Math.floor(newIndex))),
+        }],
+      })
+      noteAcceptedNativeTabTransaction(result)
+      manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids, movingHandles)
       const committedOrder = manager.list().map((handle) => handle.id)
+      logTabReorderNativeDebug('H1', 'runtime.reorder-tab-block:committed', {
+        blockTabIds,
+        committedOrder,
+        snapshot: summarizeTabReorderSnapshot(result.snapshot),
+      })
 
       setTabSlots((prev) => orderTabSlotsByTabIds(prev, committedOrder))
       setTabGroups((prev) => pruneTabGroups(prev, committedOrder))
-      syncTabs()
+      syncTabs({}, undefined, { nativeSnapshot: result.snapshot })
     },
-    [manager, reorderManagerToTabIds, setTabSlots, syncTabs],
+    [manager, noteAcceptedNativeTabTransaction, setTabSlots, syncTabs],
   )
 
   /**
@@ -4237,40 +4459,40 @@ export function useContentViewRuntime(options: {
         nextOrder,
         tabGroups: summarizeRuntimeTabGroupsDetailed(tabGroups),
       })
-      const nativeGroupId = resolveNativeTabGroupId(group)
-      let movedNativeGroup = false
+      let nativeGroupId = resolveNativeTabGroupId(group)
       let nextNativeOrderIndex: number | undefined
-      if (nativeGroupId !== null) {
-        try {
-          const result = applyNativeTabTransaction({
-            label: 'runtime.reorder-tab-group.move',
-            operations: [{ type: 'moveTabGroup', groupId: nativeGroupId, index: newIndex }],
-          })
-          noteAcceptedNativeTabTransaction(result)
-          manager.syncLocalOrderFromNative()
-          nextNativeOrderIndex = nativeGroupIndexFromTransaction(result, nativeGroupId, newIndex)
-          movedNativeGroup = true
-        } catch (error) {
-          console.warn('[browser-shell] failed to move native tab group', error)
+      let committedNativeSnapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot | null = null
+      if (nativeGroupId === null || nativeGroupId <= 0) {
+        const createResult = createNativeTabGroupTransactionForExistingGroup(group, groupTabIds)
+        if (createResult) {
+          nativeGroupId = createResult.nativeGroupId
+          noteAcceptedNativeTabTransaction(createResult.result)
+          manager.syncLocalOrderFromSnapshotIds(createResult.result.snapshot.ids)
         }
       }
-      // After a native `moveTabGroup` (which snaps to group-run boundaries),
-      // the post-sync native order is authoritative — no local-prediction
-      // override. Only the non-native fallback still applies the locally
-      // computed order.
-      let committedOrder = nextOrder
-      if (movedNativeGroup) {
-        committedOrder = manager.list().map((handle) => handle.id)
-      } else {
-        reorderManagerToTabIds(nextOrder)
-        committedOrder = manager.list().map((handle) => handle.id)
+      if (nativeGroupId === null || nativeGroupId <= 0) {
+        console.warn('[browser-shell] cannot reorder tab group without a native tab group', { groupId })
+        return
       }
+      try {
+        const result = applyNativeTabTransaction({
+          label: 'runtime.reorder-tab-group.move',
+          operations: [{ type: 'moveTabGroup', groupId: nativeGroupId, index: newIndex }],
+        })
+        noteAcceptedNativeTabTransaction(result)
+        committedNativeSnapshot = result.snapshot
+        manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)
+        nextNativeOrderIndex = nativeGroupIndexFromTransaction(result, nativeGroupId, newIndex)
+      } catch (error) {
+        console.warn('[browser-shell] failed to move native tab group', error)
+        return
+      }
+      const committedOrder = manager.list().map((handle) => handle.id)
       logSidebarDragDebugAlways('runtime:reorder-tab-group:manager-updated', {
         committedOrder,
         groupId,
         liveTabIds,
         managerOrderAfter: manager.list().map((handle) => handle.id),
-        movedNativeGroup,
         nativeGroupId,
         newIndex,
         nextOrder,
@@ -4323,9 +4545,13 @@ export function useContentViewRuntime(options: {
           return nextGroup
         })
       })
-      syncTabs()
+      syncTabs(
+        {},
+        undefined,
+        committedNativeSnapshot ? { nativeSnapshot: committedNativeSnapshot } : {},
+      )
     },
-    [manager, noteAcceptedNativeTabTransaction, reorderManagerToTabIds, setTabSlots, syncTabs, tabGroups],
+    [manager, noteAcceptedNativeTabTransaction, setTabSlots, syncTabs, tabGroups],
   )
 
   const moveTabToSidebarSlot = React.useCallback(
@@ -4386,16 +4612,58 @@ export function useContentViewRuntime(options: {
           : null,
         uniqueTabIds,
       })
+      logTabReorderNativeDebug('H1', 'runtime.move-tab-to-sidebar-slot:start', {
+        anchorPosition: options.anchorPosition ?? null,
+        anchorTabId: anchorTabId ?? null,
+        blockTabIds,
+        handles: summarizeTabReorderHandles(handles),
+        liveTabIds,
+        liveTabIdsWithoutBlock,
+        newIndex,
+        nextOrder,
+        resolvedIndex,
+        targetGroup,
+        targetGroupRecord: targetGroupRecord
+          ? {
+              id: targetGroupRecord.id,
+              nativeGroupId: targetGroupRecord.nativeGroupId ?? null,
+              pinned: Boolean(targetGroupRecord.pinned),
+              tabIds: targetGroupRecord.tabIds,
+            }
+          : null,
+        uniqueTabIds,
+      })
 
       let nativeJoinMemberTabIds: number[] | null = null
+      let committedNativeSnapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot | null = null
+      let committedTargetNativeGroupId: number | null = null
+      let createdEmptyTargetGroupResult: BrowserShellElectronWebContentsTabTransactionResult | null = null
       try {
-        const nativeGroupId = resolveNativeTabGroupId(targetGroupRecord ?? targetGroup?.groupId ?? null)
-        if (targetGroup && nativeGroupId !== null) {
-          // Existing-group insert: a single JOIN placement reorders and tags
-          // atomically (one moveTabs op, group-relative clamped index). No
-          // renderer pre-reorder — the strip order between the two legacy
-          // ops (strip reorder, then groupTabs) could be observed/echoed.
-          const result = applyNativeTabTransaction({
+        let nativeGroupId = resolveNativeTabGroupId(targetGroupRecord ?? targetGroup?.groupId ?? null)
+        if (targetGroup && (nativeGroupId === null || nativeGroupId <= 0) && targetGroupRecord) {
+          const seedTabIds = targetGroupRecord.tabIds.length > 0 ? targetGroupRecord.tabIds : blockTabIds
+          const createResult = createNativeTabGroupTransactionForExistingGroup(targetGroupRecord, seedTabIds)
+          if (createResult) {
+            nativeGroupId = createResult.nativeGroupId
+            logTabReorderNativeDebug('H1', 'runtime.move-tab-to-sidebar-slot:created-native-group', {
+              nativeGroupId,
+              seedTabIds,
+              snapshot: summarizeTabReorderSnapshot(createResult.result.snapshot),
+              targetGroupId: targetGroupRecord.id,
+            })
+            noteAcceptedNativeTabTransaction(createResult.result)
+            manager.syncLocalOrderFromSnapshotIds(createResult.result.snapshot.ids)
+            if (targetGroupRecord.tabIds.length === 0) {
+              createdEmptyTargetGroupResult = createResult.result
+            }
+          }
+        }
+        if (targetGroup && nativeGroupId !== null && nativeGroupId > 0) {
+          // Creating the live group with the dropped block already commits the
+          // first-tab drop. Issuing a second JOIN for that complete one-block
+          // membership leaves Chromium with no non-moving destination child.
+          // Existing live groups still use one atomic JOIN placement.
+          const result = createdEmptyTargetGroupResult ?? applyNativeTabTransaction({
             label: 'runtime.sidebar-slot.join-group',
             operations: [{
               type: 'moveTabs',
@@ -4408,8 +4676,24 @@ export function useContentViewRuntime(options: {
               },
             }],
           })
-          noteAcceptedNativeTabTransaction(result)
-          manager.syncLocalOrderFromNative()
+          if (createdEmptyTargetGroupResult) {
+            logTabReorderNativeDebug('H1', 'runtime.move-tab-to-sidebar-slot:empty-group-materialized', {
+              nativeGroupId,
+              snapshot: summarizeTabReorderSnapshot(result.snapshot),
+              uniqueTabIds,
+            })
+          } else {
+            logTabReorderNativeDebug('H1', 'runtime.move-tab-to-sidebar-slot:join-result', {
+              nativeGroupId,
+              requestedGroupTabIndex: targetGroup.tabIndex ?? null,
+              snapshot: summarizeTabReorderSnapshot(result.snapshot),
+              uniqueTabIds,
+            })
+            noteAcceptedNativeTabTransaction(result)
+          }
+          committedNativeSnapshot = result.snapshot
+          committedTargetNativeGroupId = nativeGroupId
+          manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)
           nextOrder = manager.list().map((handle) => handle.id)
           // Read-your-writes for the group model: the fence above marks the
           // JOIN's own echo stale, so no reconcile re-derives membership from
@@ -4424,21 +4708,44 @@ export function useContentViewRuntime(options: {
           const orderedMemberTabIds = nextOrder.filter((tabId) => nativeMemberTabIds.has(tabId))
           nativeJoinMemberTabIds = orderedMemberTabIds.length > 0 ? orderedMemberTabIds : null
         } else if (!targetGroup) {
-          reorderManagerToTabIds(nextOrder)
+          const shouldUngroupBlock = blockTabIds.some((tabId) => {
+            const handle = handles.find((candidate) => candidate.id === tabId)
+            return typeof handle?.groupId === 'number' && handle.groupId > 0
+          })
+          const operations: BrowserShellElectronWebContentsTabTransactionOperation[] = [
+            ...(shouldUngroupBlock
+              ? [{ type: 'ungroupTabs' as const, tabs: uniqueTabIds }]
+              : []),
+            {
+              type: 'moveTabs',
+              tabs: uniqueTabIds,
+              placement: resolvedIndex,
+            },
+          ]
           const result = applyNativeTabTransaction({
             label: 'runtime.sidebar-slot.ungroup-tabs',
-            operations: [{ type: 'ungroupTabs', tabs: uniqueTabIds }],
+            operations,
+          })
+          logTabReorderNativeDebug('H1', 'runtime.move-tab-to-sidebar-slot:plain-result', {
+            operations,
+            resolvedIndex,
+            snapshot: summarizeTabReorderSnapshot(result.snapshot),
+            uniqueTabIds,
           })
           noteAcceptedNativeTabTransaction(result)
-          manager.syncLocalOrderFromNative()
+          committedNativeSnapshot = result.snapshot
+          manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)
           nextOrder = manager.list().map((handle) => handle.id)
         } else {
-          // Product-only group (no native group id): local reorder only.
-          reorderManagerToTabIds(nextOrder)
-          manager.syncLocalOrderFromNative()
+          console.warn('[browser-shell] cannot move tab into group without a native tab group', {
+            groupId: targetGroup.groupId,
+            tabIds: uniqueTabIds,
+          })
+          return
         }
       } catch (error) {
         console.warn('[browser-shell] failed to sync native sidebar tab grouping', error)
+        return
       }
 
       setTabSlots((prev) => orderTabSlotsByTabIds(prev, nextOrder))
@@ -4447,11 +4754,16 @@ export function useContentViewRuntime(options: {
         // Post-JOIN, the target group's membership comes from the committed
         // native snapshot (not just the optimistic insertion) so the rendered
         // group matches native immediately for single tabs and split blocks.
-        const next = nativeJoinMemberTabIds && targetGroup
+        let next = nativeJoinMemberTabIds && targetGroup
           ? optimistic.map((group) => group.id === targetGroup.groupId
               ? nativeTabGroupModelWithoutEmptyOrder(group, nativeJoinMemberTabIds)
               : group)
           : optimistic
+        if (targetGroup && committedTargetNativeGroupId !== null) {
+          next = next.map((group) => group.id === targetGroup.groupId
+            ? { ...group, nativeGroupId: committedTargetNativeGroupId }
+            : group)
+        }
         return preserveEmptyProjectFolderOrderAfterRemovingTabs(
           prev,
           next,
@@ -4459,9 +4771,24 @@ export function useContentViewRuntime(options: {
           uniqueTabIds,
         )
       })
-      syncTabs()
+      syncTabs(
+        {},
+        undefined,
+        committedNativeSnapshot ? { nativeSnapshot: committedNativeSnapshot } : {},
+      )
+      logTabReorderNativeDebug('H1', 'runtime.move-tab-to-sidebar-slot:state-applied', {
+        nextOrder,
+        snapshot: summarizeTabReorderSnapshot(committedNativeSnapshot),
+        tabGroups: tabGroups.map((group) => ({
+          id: group.id,
+          nativeGroupId: group.nativeGroupId ?? null,
+          pinned: Boolean(group.pinned),
+          tabIds: group.tabIds,
+        })),
+        uniqueTabIds,
+      })
     },
-    [manager, noteAcceptedNativeTabTransaction, reorderManagerToTabIds, setTabSlots, syncTabs, tabGroups],
+    [manager, noteAcceptedNativeTabTransaction, setTabSlots, syncTabs, tabGroups],
   )
 
   const captureActiveTab = React.useCallback(async () => {
@@ -4643,10 +4970,6 @@ export function useContentViewRuntime(options: {
       if (nativeHighlightSyncTimerRef.current !== null) {
         window.clearTimeout(nativeHighlightSyncTimerRef.current)
         nativeHighlightSyncTimerRef.current = null
-      }
-      if (postCommitNativeHighlightSyncTimerRef.current !== null) {
-        window.clearTimeout(postCommitNativeHighlightSyncTimerRef.current)
-        postCommitNativeHighlightSyncTimerRef.current = null
       }
       if (activeTabNavigationHistoryRefreshTimerRef.current !== null) {
         window.clearTimeout(activeTabNavigationHistoryRefreshTimerRef.current)
@@ -5699,7 +6022,7 @@ export function useContentViewRuntime(options: {
       // This window verifiably has tabs again (e.g. a failed handoff fell
       // back to the source); un-latch the pending source close.
       tearOutSourceClosePendingRef.current = false
-      manager.syncLocalOrderFromNative()
+      manager.syncLocalOrderFromSnapshotIds(snapshot.ids, snapshotHandles)
 
       const nextActiveTabId = activeTabIdFromNativeSnapshot(
         snapshot,
@@ -7017,6 +7340,10 @@ export function useContentViewRuntime(options: {
     // later syncs can never resolve display ids that omit the adopted tab.
     if (nativeSnapshotKnownRef.current && result.ids && result.ids.length > 0) {
       nativeSnapshotIdsRef.current = [...result.ids]
+      nativeSnapshotRevisionRef.current = Math.max(
+        nativeSnapshotRevisionRef.current,
+        result.acceptedRevision,
+      )
     }
     activeTabIdRef.current = handle.id
     setActiveTabId(handle.id)
@@ -7388,13 +7715,61 @@ export function useContentViewRuntime(options: {
     ],
   )
 
-  // Warm newtab surface keeper (Cmd+T primary path): one hidden, detached,
+  const warmNewtabKeeperRef = React.useRef<WarmNewtabSurfaceKeeper<WarmNewtabRuntimeHandle> | null>(null)
+  const createOrAdoptActiveTab = React.useCallback(
+    async (
+      rawValue?: string,
+      options: {
+        source?: string
+        onOutcome?: (outcome: ActiveTabOpenOutcome) => void
+      } = {},
+    ): Promise<{ outcome: ActiveTabOpenOutcome; tabId: number | null }> => {
+      const isBlankTabCreation = (rawValue?.trim() ?? '').length === 0
+      const keeper = isBlankTabCreation ? warmNewtabKeeperRef.current : null
+      recordBenchmarkEvent('warmNewtab.createOrAdopt.start', {
+        keeperReady: keeper?.isReady() === true,
+        source: options.source ?? 'runtime',
+      })
+
+      if (keeper) {
+        try {
+          if (await keeper.adopt()) {
+            const tabId = activeTabIdRef.current
+            options.onOutcome?.('adopted')
+            recordBenchmarkEvent('warmNewtab.createOrAdopt.complete', {
+              outcome: 'adopted',
+              source: options.source ?? 'runtime',
+              tabId,
+            })
+            return { outcome: 'adopted', tabId }
+          }
+        } catch (error) {
+          console.warn('[browser-shell] warm newtab adopt threw; using cold path', error)
+        }
+      }
+
+      // Announce the cold-path decision before awaiting native creation. The
+      // main-process Cmd+T safety timer must stand down once renderer fallback
+      // has begun, even if WebContents creation itself is temporarily slow.
+      options.onOutcome?.('created')
+      const tabId = await createActiveTab(rawValue)
+      recordBenchmarkEvent('warmNewtab.createOrAdopt.complete', {
+        outcome: 'created',
+        source: options.source ?? 'runtime',
+        tabId,
+      })
+      return { outcome: 'created', tabId }
+    },
+    [createActiveTab],
+  )
+
+  // Warm newtab surface keeper (blank-newtab primary path): one hidden, detached,
   // already-navigated + painted chat surface per window, adopted on the
-  // first press of a burst via the reset-identity handshake. Latest-ref the
+  // first request of a burst via the reset-identity handshake. Latest-ref the
   // volatile callbacks so the keeper's lifetime is the runtime's, not any
   // callback identity's.
-  const warmNewtabDepsRef = React.useRef({ adoptWarmNewtabSurfaceNow, createActiveTab })
-  warmNewtabDepsRef.current = { adoptWarmNewtabSurfaceNow, createActiveTab }
+  const warmNewtabDepsRef = React.useRef({ adoptWarmNewtabSurfaceNow, createOrAdoptActiveTab })
+  warmNewtabDepsRef.current = { adoptWarmNewtabSurfaceNow, createOrAdoptActiveTab }
   React.useEffect(() => {
     if (!enabled || !webContentsReady) return
     const warmSurfaceApi = window.browserShell?.warmNewtabSurface
@@ -7414,32 +7789,36 @@ export function useContentViewRuntime(options: {
       ),
       onAvailabilityChanged: (ready) => warmSurfaceApi.notifyAvailability?.(ready),
     })
+    warmNewtabKeeperRef.current = keeper
     keeper.ensureWarmSurface()
     const unsubscribeAdoptRequest = warmSurfaceApi.onAdoptRequest?.(async (request) => {
       recordBenchmarkEvent('warmNewtab.adoptRequest.received', {
         requestId: request?.requestId ?? null,
       })
-      let adopted = false
       try {
-        adopted = await keeper.adopt()
+        await warmNewtabDepsRef.current.createOrAdoptActiveTab('', {
+          source: 'main-shortcut',
+          onOutcome: (outcome) => {
+            const adopted = outcome === 'adopted'
+            warmSurfaceApi.notifyAdoptResult?.({
+              requestId: request?.requestId ?? '',
+              outcome: adopted ? 'adopted' : 'fallback',
+            })
+            recordBenchmarkEvent('warmNewtab.adoptRequest.handled', {
+              adopted,
+              requestId: request?.requestId ?? null,
+            })
+          },
+        })
       } catch (error) {
-        console.warn('[browser-shell] warm newtab adopt threw; using cold path', error)
+        console.warn('[browser-shell] warm newtab request failed after choosing its create path', error)
       }
-      if (!adopted) {
-        // Unchanged fallback: the immediate-load + boot-shell newtab create.
-        void warmNewtabDepsRef.current.createActiveTab('')
-      }
-      warmSurfaceApi.notifyAdoptResult?.({
-        requestId: request?.requestId ?? '',
-        outcome: adopted ? 'adopted' : 'fallback',
-      })
-      recordBenchmarkEvent('warmNewtab.adoptRequest.handled', {
-        adopted,
-        requestId: request?.requestId ?? null,
-      })
     })
     return () => {
       unsubscribeAdoptRequest?.()
+      if (warmNewtabKeeperRef.current === keeper) {
+        warmNewtabKeeperRef.current = null
+      }
       keeper.dispose()
     }
   }, [enabled, initialUrl, manager, webContentsReady])
@@ -7452,10 +7831,9 @@ export function useContentViewRuntime(options: {
       if (!target) return []
       const loadTarget = resolveInternalPageAlias(target)
       const nativeLoadTarget = DEFERRED_NEWTAB_PLACEHOLDER_URL
-      // Burst BACKGROUND tabs keep the deferred-newtab stamp: they stay at
-      // about:blank until a switch materializes them (materializeDeferredNewtab).
-      // Only the final chunk's highlighted tab loads natively — immediately
-      // (delay 0), gated by deferredLoadOnlyIfHighlighted.
+      // Every burst tab carries its native deferred target. Chromium keeps
+      // background tabs at about:blank and consumes that target on first
+      // activation; the final highlighted tab loads immediately.
       const deferredMetadata = metadataWithDeferredNewtab(undefined, loadTarget, window.performance.now())
       const deferredInitialObservedState = {
         url: loadTarget,
@@ -7497,11 +7875,9 @@ export function useContentViewRuntime(options: {
             cause: { source: 'sol', label: 'runtime.create-active-tabs', operationId: traceId },
             ...(deferredMetadata !== undefined ? { metadata: deferredMetadata } : {}),
             initialObservedState: deferredInitialObservedState,
-            ...(isFinalChunk ? {
-              deferredLoadUrl: loadTarget,
-              deferredLoadDelayMs: 0,
-              deferredLoadOnlyIfHighlighted: true,
-            } : {}),
+            deferredLoadUrl: loadTarget,
+            deferredLoadDelayMs: isFinalChunk ? 0 : ACTIVE_CREATE_SYNC_QUIET_MS,
+            deferredLoadOnlyIfHighlighted: true,
           },
         )
         lastResult = result
@@ -7753,17 +8129,43 @@ export function useContentViewRuntime(options: {
       // binding race into a one-switch recovery instead of a permanently
       // event-dead tab. No-ops when the pipe is already live.
       ensureTabEventClientBinding(targetHandle)
+      const deferredTargetUrl = prepareDeferredNewtabForNativeActivation(
+        targetHandle,
+        'switch-tab-native-activation',
+      )
       if (
         activeTabIdRef.current === tabId &&
         (requestedFocusedCellId === null || tabSlotsRef.current.focusedCellId === requestedFocusedCellId)
       ) {
-        const materializedTargetUrl = materializeDeferredNewtab(targetHandle, 'switch-tab-noop')
+        if (deferredTargetUrl !== null) {
+          const activation = getWebContentsNamespace().activateTab(targetHandle, {
+            cause: { source: 'sol', label: 'runtime.switch-tab-noop-materialize' },
+          })
+          if (!activation.success) {
+            console.warn('[browser-shell] failed to activate deferred native tab', {
+              error: activation.error,
+              tabId,
+            })
+            return
+          }
+          acceptedNativeTabRevisionRef.current = Math.max(
+            acceptedNativeTabRevisionRef.current,
+            activation.acceptedRevision,
+            activation.snapshot.revision,
+          )
+          acceptedNativeLayoutRevisionRef.current = Math.max(
+            acceptedNativeLayoutRevisionRef.current,
+            activation.acceptedLayoutRevision,
+            activation.snapshot.layoutRevision,
+          )
+          reconcileNativeWindowHandles(activation.snapshot.ids, activation.snapshot)
+        }
         if (options.forceFocus) {
           scheduleActiveContentViewFocus({
             focusMode: options.focus,
             reason: 'tab-switch',
             targetTabId: tabId,
-            targetUrl: materializedTargetUrl ?? targetHandle.url,
+            targetUrl: deferredTargetUrl ?? targetHandle.url,
           })
         }
         recordBenchmarkDuration('switchTab.noopActive', switchStartedAtMs, {
@@ -7778,6 +8180,42 @@ export function useContentViewRuntime(options: {
         activeSwitchSyncQuietUntilMsRef.current,
         switchStartedAtMs + ACTIVE_SWITCH_SYNC_QUIET_MS,
       )
+      const activationStartedAtMs = window.performance.now()
+      const activation = getWebContentsNamespace().activateTab(targetHandle, {
+        cause: { source: 'sol', label: 'runtime.switch-tab' },
+      })
+      recordBenchmarkDuration('switchTab.nativeActivation', activationStartedAtMs, {
+        acceptedRevision: activation.acceptedRevision,
+        success: activation.success,
+        tabId,
+      })
+      if (!activation.success) {
+        console.warn('[browser-shell] failed to activate native tab', {
+          error: activation.error,
+          tabId,
+        })
+        return
+      }
+      nativeSnapshotKnownRef.current = true
+      nativeSnapshotIdsRef.current = activation.snapshot.ids
+      nativeSnapshotRevisionRef.current = activation.snapshot.revision
+      nativeSnapshotObservedStatesByIdRef.current = new Map(
+        activation.snapshot.states.map((state) => [
+          state.id,
+          state as WebContentsObservedState,
+        ]),
+      )
+      acceptedNativeTabRevisionRef.current = Math.max(
+        acceptedNativeTabRevisionRef.current,
+        activation.acceptedRevision,
+        activation.snapshot.revision,
+      )
+      acceptedNativeLayoutRevisionRef.current = Math.max(
+        acceptedNativeLayoutRevisionRef.current,
+        activation.acceptedLayoutRevision,
+        activation.snapshot.layoutRevision,
+      )
+      reconcileNativeWindowHandles(activation.snapshot.ids, activation.snapshot)
       const currentLayout = tabSlotsRef.current
       const nextLayout = benchmarkTime('switchTab.setTabSlots.reducer', () => {
         if (requestedFocusedCellId !== null) {
@@ -7800,7 +8238,6 @@ export function useContentViewRuntime(options: {
         nextLayout: summarizeTabSlotsForFlickerDebug(nextLayout),
         tabId,
       })
-      const materializedTargetUrl = materializeDeferredNewtab(targetHandle, 'switch-tab')
       const projectedActiveTab = tabFromWebContents(
         targetHandle,
         tabId,
@@ -7841,18 +8278,11 @@ export function useContentViewRuntime(options: {
         reason: 'switch-tab-quiet-window',
         syncNativeHighlight: false,
       })
-      // Native highlight must never be stale after a user switch — closes and
-      // events resolve against it. The local commit (activeTabIdRef + React
-      // state) already happened above; push the highlight in the next task so
-      // its sync mojo round trips don't delay the React render that swaps the
-      // visible tab. The idle sync below stays as a dedupe-backed safety net.
-      schedulePostCommitNativeHighlightSync('switch-tab-immediate')
-      schedulePostInteractionNativeHighlightSync('switch-tab-native-highlight-idle')
       scheduleActiveContentViewFocus({
         focusMode: options.focus,
         reason: 'tab-switch',
         targetTabId: tabId,
-        targetUrl: materializedTargetUrl ?? targetHandle.url,
+        targetUrl: deferredTargetUrl ?? targetHandle.url,
       })
       recordBenchmarkDuration('switchTab.total', switchStartedAtMs, {
         focusedCellId: requestedFocusedCellId,
@@ -7864,13 +8294,11 @@ export function useContentViewRuntime(options: {
       activeContentViewRegistry,
       logTabSelectionDebug,
       manager,
-      materializeDeferredNewtab,
+      prepareDeferredNewtabForNativeActivation,
       reconcileNativeWindowHandles,
       scheduleActiveContentViewFocus,
       scheduleActiveTabNavigationHistoryRefresh,
       scheduleDeferredSyncTabs,
-      schedulePostCommitNativeHighlightSync,
-      schedulePostInteractionNativeHighlightSync,
       setTabSlots,
     ],
   )
@@ -8173,6 +8601,11 @@ export function useContentViewRuntime(options: {
       const orderedTabIdSet = new Set(orderedTabIds)
       nativeSnapshotKnownRef.current = true
       nativeSnapshotIdsRef.current = [...orderedTabIds]
+      nativeSnapshotRevisionRef.current = Math.max(
+        nativeSnapshotRevisionRef.current,
+        result.acceptedRevision,
+        snapshot?.revision ?? 0,
+      )
       nativeSnapshotObservedStatesByIdRef.current = snapshot
         ? new Map(
             snapshot.states.map((state) => [
@@ -9177,7 +9610,7 @@ export function useContentViewRuntime(options: {
       missingGroupTabIds.forEach((tabId, offset) => {
         nextGroupTabIds.splice(insertionIndex + offset, 0, tabId)
       })
-      applyNativeTabTransaction({
+      const result = applyNativeTabTransaction({
         label: 'runtime.add-split-pair-to-existing-group',
         operations: [
           {
@@ -9198,7 +9631,7 @@ export function useContentViewRuntime(options: {
           },
         ],
       })
-      manager.syncLocalOrderFromNative()
+      manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)
     } catch (error) {
       console.warn('[browser-shell] failed to add split pair to existing native group', error)
       return
@@ -9343,7 +9776,7 @@ export function useContentViewRuntime(options: {
         activeSplitTabId: number,
         result: BrowserShellElectronWebContentsTabTransactionResult,
       ) => {
-        manager.syncLocalOrderFromNative()
+        manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)
         const nextLayout = cloneTabSlotsState(result.snapshot.layout as TabSlotsState)
         acceptedNativeLayoutRevisionRef.current = Math.max(
           acceptedNativeLayoutRevisionRef.current,
@@ -9538,7 +9971,7 @@ export function useContentViewRuntime(options: {
           options: { closeEmptyWindow: false },
         }],
       })
-      manager.syncLocalOrderFromNative()
+      manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)
       const nativeLayout = cloneTabSlotsState(result.snapshot.layout as TabSlotsState)
       let nextLayout = setActiveTabSlot(nativeLayout, tabId)
       acceptedNativeLayoutRevisionRef.current = Math.max(
@@ -9781,10 +10214,24 @@ export function useContentViewRuntime(options: {
   const applyNativeTabTransactionAndSync = React.useCallback((
     transaction: BrowserShellElectronWebContentsTabTransaction,
   ) => {
+    logTabReorderNativeDebug('H1', 'runtime.apply-native-transaction-and-sync:entry', {
+    label: transaction.label ?? null,
+      operations: summarizeTabReorderOperations(transaction.operations),
+      source: transaction.source ?? 'sol',
+    })
     const result = getWebContentsNamespace().applyTabTransaction({
       source: 'sol',
       ...transaction,
     })
+    nativeSnapshotKnownRef.current = true
+    nativeSnapshotIdsRef.current = result.snapshot.ids
+    nativeSnapshotRevisionRef.current = result.snapshot.revision
+    nativeSnapshotObservedStatesByIdRef.current = new Map(
+      result.snapshot.states.map((state) => [
+        state.id,
+        state as WebContentsObservedState,
+      ]),
+    )
     acceptedNativeTabRevisionRef.current = Math.max(
       acceptedNativeTabRevisionRef.current,
       result.acceptedRevision,
@@ -9795,7 +10242,15 @@ export function useContentViewRuntime(options: {
       result.acceptedLayoutRevision,
       result.snapshot.layoutRevision,
     )
-    manager.syncLocalOrderFromNative()
+    manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)
+    logTabReorderNativeDebug('H1', 'runtime.apply-native-transaction-and-sync:result', {
+      acceptedLayoutRevision: result.acceptedLayoutRevision,
+      acceptedNativeLayoutRevision: acceptedNativeLayoutRevisionRef.current,
+      acceptedNativeTabRevision: acceptedNativeTabRevisionRef.current,
+      acceptedRevision: result.acceptedRevision,
+      label: transaction.label ?? null,
+      snapshot: summarizeTabReorderSnapshot(result.snapshot),
+    })
     return result
   }, [manager])
 
@@ -9814,6 +10269,86 @@ export function useContentViewRuntime(options: {
     },
     [applyNativeTabTransactionAndSync, setTabSlots, tabSlots],
   )
+
+  React.useEffect(() => {
+    const ensureSavedTabGroup = window.browserShell?.ensureSavedTabGroup
+    if (typeof ensureSavedTabGroup !== 'function') return
+
+    const projectGroups = tabGroups.filter(isProjectFolderTabGroup)
+    const liveProjectIds = new Set(projectGroups.map((group) => group.projectId))
+    for (const projectId of savedProjectGroupSyncSignaturesRef.current.keys()) {
+      if (!liveProjectIds.has(projectId)) {
+        savedProjectGroupSyncSignaturesRef.current.delete(projectId)
+      }
+    }
+
+    const pinnedProjectGroups = projectGroups.filter((group) => group.pinned === true)
+    projectGroups.forEach((group) => {
+      const position = pinnedProjectGroups.findIndex((candidate) => candidate.projectId === group.projectId)
+      const localGroupId = typeof group.nativeGroupId === 'number'
+        ? group.nativeGroupId
+        : group.tabIds.length === 0
+          ? null
+          : undefined
+      const request = {
+        ...(group.savedGroupId ? { id: group.savedGroupId } : {}),
+        projectId: group.projectId,
+        title: group.name,
+        ...(group.color ? { color: group.color } : {}),
+        pinned: group.pinned === true,
+        ...(position >= 0 ? { position } : {}),
+        ...(localGroupId !== undefined ? { localGroupId } : {}),
+      }
+      const signature = JSON.stringify(request)
+      if (savedProjectGroupSyncSignaturesRef.current.get(group.projectId) === signature) {
+        return
+      }
+      savedProjectGroupSyncSignaturesRef.current.set(group.projectId, signature)
+
+      void ensureSavedTabGroup(request).then((savedGroup) => {
+        if (!savedGroup) {
+          if (savedProjectGroupSyncSignaturesRef.current.get(group.projectId) === signature) {
+            savedProjectGroupSyncSignaturesRef.current.delete(group.projectId)
+          }
+          return
+        }
+
+        const linkedGroup = { ...group, savedGroupId: savedGroup.id }
+        setTabGroups((prev) => {
+          let changed = false
+          const next = prev.map((candidate) => {
+            if (!isProjectFolderTabGroup(candidate) || candidate.projectId !== group.projectId) {
+              return candidate
+            }
+            if (candidate.savedGroupId === savedGroup.id) return candidate
+            changed = true
+            return { ...candidate, savedGroupId: savedGroup.id }
+          })
+          return changed ? next : prev
+        })
+
+        if (typeof group.nativeGroupId === 'number' && group.savedGroupId !== savedGroup.id) {
+          try {
+            applyNativeTabTransactionAndSync({
+              label: 'runtime.link-project-saved-tab-group',
+              operations: [{
+                type: 'updateTabGroup',
+                groupId: group.nativeGroupId,
+                properties: nativeTabGroupTitleProperties(linkedGroup),
+              }],
+            })
+          } catch (error) {
+            console.warn('[browser-shell] failed to link native project group to saved group', error)
+          }
+        }
+      }).catch((error) => {
+        if (savedProjectGroupSyncSignaturesRef.current.get(group.projectId) === signature) {
+          savedProjectGroupSyncSignaturesRef.current.delete(group.projectId)
+        }
+        console.warn('[browser-shell] failed to sync project saved tab group', error)
+      })
+    })
+  }, [applyNativeTabTransactionAndSync, tabGroups])
 
   const createGroupWithTab = React.useCallback((tabId: number, options?: {
     name?: string
@@ -9951,25 +10486,18 @@ export function useContentViewRuntime(options: {
       tabId,
       tabIndex: tabIndex ?? null,
     })
-    if (existing) {
-      const nextOrder = orderTabIdsForGroupMembershipInsertion(
-        liveTabIds,
-        groupTabIds,
-        tabGroups,
-        groupId,
-        Array.from(pinnedTabIdSetRef.current),
-        tabIndex,
-      )
-      reorderManagerToTabIds(nextOrder)
-      const nextSlotsState = orderTabSlotsByTabIds(tabSlotsRef.current, nextOrder)
-      tabSlotsRef.current = nextSlotsState
-      setTabSlots(nextSlotsState)
-    }
     let nativeGroupId = resolveNativeTabGroupId(existing ?? groupId)
     let groupedMovingTabsWhileCreatingNativeGroup = false
+    let committedNativeSnapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot | null = null
     if ((nativeGroupId === null || nativeGroupId <= 0) && existing) {
       const nativeGroupSeedTabIds = existing.tabIds.length > 0 ? existing.tabIds : groupTabIds
-      nativeGroupId = createNativeTabGroupForExistingGroup(existing, nativeGroupSeedTabIds)
+      const createResult = createNativeTabGroupTransactionForExistingGroup(existing, nativeGroupSeedTabIds)
+      if (createResult) {
+        nativeGroupId = createResult.nativeGroupId
+        committedNativeSnapshot = createResult.result.snapshot
+        noteAcceptedNativeTabTransaction(createResult.result)
+        manager.syncLocalOrderFromSnapshotIds(createResult.result.snapshot.ids)
+      }
       groupedMovingTabsWhileCreatingNativeGroup = existing.tabIds.length === 0 && nativeGroupId !== null
     }
     logSidebarDragDebug('runtime:add-tab-to-group:native-target', {
@@ -10021,13 +10549,18 @@ export function useContentViewRuntime(options: {
           label: 'runtime.add-tab-to-group',
           operations,
         })
+        committedNativeSnapshot = result.snapshot
         logSidebarDragDebug('runtime:add-tab-to-group:native-complete', {
           groupId,
           groupTabIds,
           handlesAfterNativeGroup: summarizeTabHandlesForGroupDebug(manager, groupTabIds),
           nativeGroupId,
           nativeGroupsAfterNativeGroup: summarizeNativeTabGroupsForDebug(),
-          result: result ?? null,
+          result: {
+            acceptedLayoutRevision: result.acceptedLayoutRevision,
+            acceptedRevision: result.acceptedRevision,
+            snapshot: summarizeTabReorderSnapshot(result.snapshot),
+          },
           tabId,
           tabIndex: tabIndex ?? null,
         })
@@ -10044,6 +10577,10 @@ export function useContentViewRuntime(options: {
         return false
       }
     }
+    const committedOrder = manager.list().map((handle) => handle.id)
+    const nextSlotsState = orderTabSlotsByTabIds(tabSlotsRef.current, committedOrder)
+    tabSlotsRef.current = nextSlotsState
+    setTabSlots(nextSlotsState)
     setTabGroups((prev) => {
       let next = prev
       groupTabIds.forEach((memberTabId, memberIndex) => {
@@ -10075,7 +10612,11 @@ export function useContentViewRuntime(options: {
     if (emptiedSourceGroup) {
       setEditingTabGroupId((current) => (current === emptiedSourceGroup.id ? null : current))
     }
-    syncTabs()
+    syncTabs(
+      {},
+      undefined,
+      committedNativeSnapshot ? { nativeSnapshot: committedNativeSnapshot } : {},
+    )
     logSidebarDragDebug('runtime:add-tab-to-group:sync-requested', {
       groupId,
       groupTabIds,
@@ -10086,7 +10627,7 @@ export function useContentViewRuntime(options: {
       tabIndex: tabIndex ?? null,
     })
     return true
-  }, [applyNativeTabTransactionAndSync, manager, reorderManagerToTabIds, setTabSlots, syncTabs, tabGroups, tabSlots])
+  }, [applyNativeTabTransactionAndSync, manager, noteAcceptedNativeTabTransaction, setTabSlots, syncTabs, tabGroups, tabSlots])
 
   const addTabToGroupRight = React.useCallback(async (groupId: string): Promise<number | null> => {
     const group = tabGroups.find((candidate) => candidate.id === groupId)
@@ -10180,8 +10721,9 @@ export function useContentViewRuntime(options: {
   }, [addTabToGroup, createActiveTab, manager, setTabSlots, syncTabs, tabGroups])
 
   const addTab = React.useCallback(async (rawValue?: string): Promise<number | null> => {
-    return createActiveTab(rawValue)
-  }, [createActiveTab])
+    const result = await createOrAdoptActiveTab(rawValue, { source: 'runtime.add-tab' })
+    return result.tabId
+  }, [createOrAdoptActiveTab])
 
   const toggleTabGroupCollapsed = React.useCallback((groupId: string) => {
     const group = tabGroups.find((candidate) => candidate.id === groupId)
@@ -10422,7 +10964,13 @@ export function useContentViewRuntime(options: {
     (
       tabId: number,
       pinned: boolean,
-      options: { index?: number | null; order?: readonly number[]; preserveOrder?: boolean } = {},
+      options: {
+        anchorPosition?: 'after' | 'before'
+        anchorTabId?: number | null
+        index?: number | null
+        order?: readonly number[]
+        preserveOrder?: boolean
+      } = {},
     ) => {
       const handles = manager.list()
       const wc = handles.find((candidate) => candidate.id === tabId)
@@ -10437,16 +10985,6 @@ export function useContentViewRuntime(options: {
           (options.index !== null && options.index !== undefined) ||
           options.order !== undefined
         )
-      if (isPinned === pinned && !shouldReorderPinned) {
-        logSidebarDragDebug('runtime:set-tab-pinned:skip', {
-          isPinned,
-          options,
-          pinned,
-          tabId,
-        })
-        return
-      }
-
       const remainingPinnedTabIds = handles
         .map((handle) => handle.id)
         .filter((candidate) => candidate !== tabId && currentPinnedTabIds.has(candidate))
@@ -10457,7 +10995,29 @@ export function useContentViewRuntime(options: {
           Math.floor(options.index ?? remainingPinnedTabIds.length),
         ),
       )
-      const nextPinnedTabIds = (() => {
+      const pinnedGroupTabIds = new Set(
+        tabGroups
+          .filter((group) => group.pinned)
+          .flatMap((group) => group.tabIds),
+      )
+      const remainingPinnedAreaTabCount = handles.filter((handle) =>
+        handle.id !== tabId &&
+        (currentPinnedTabIds.has(handle.id) || pinnedGroupTabIds.has(handle.id)),
+      ).length
+      const targetNormalIndex = Math.max(
+        remainingPinnedAreaTabCount,
+        Math.min(
+          Math.max(0, handles.length - 1),
+          remainingPinnedAreaTabCount + Math.floor(options.index ?? 0),
+        ),
+      )
+      const anchorHandle = options.anchorTabId === null || options.anchorTabId === undefined
+        ? null
+        : handles.find((handle) => handle.id === options.anchorTabId) ?? null
+      const targetNormalPlacement = !pinned && anchorHandle && options.anchorPosition
+        ? { [options.anchorPosition]: anchorHandle }
+        : { index: targetNormalIndex }
+      const requestedPinnedTabIds = (() => {
         if (!pinned) return remainingPinnedTabIds
         if (!options.order) {
           return [
@@ -10489,45 +11049,94 @@ export function useContentViewRuntime(options: {
         }
         return nextIds
       })()
+      const currentPinnedOrder = handles
+        .map((handle) => handle.id)
+        .filter((candidate) => currentPinnedTabIds.has(candidate))
+      const pinnedOrderUnchanged =
+        pinned &&
+        requestedPinnedTabIds.length === currentPinnedOrder.length &&
+        requestedPinnedTabIds.every((candidate, index) => candidate === currentPinnedOrder[index])
+      if (isPinned === pinned && (!shouldReorderPinned || pinnedOrderUnchanged)) {
+        logSidebarDragDebug('runtime:set-tab-pinned:skip', {
+          currentPinnedOrder,
+          isPinned,
+          options,
+          pinned,
+          pinnedOrderUnchanged,
+          requestedPinnedTabIds,
+          tabId,
+        })
+        return
+      }
       logSidebarDragDebug('runtime:set-tab-pinned:apply', {
         currentPinnedTabIds: [...currentPinnedTabIds],
-        nextPinnedTabIds,
+        requestedPinnedTabIds,
         options,
         pinned,
         remainingPinnedTabIds,
         tabId,
+        targetNormalIndex,
         targetPinnedIndex,
       })
-      pinnedTabIdSetRef.current = new Set(nextPinnedTabIds)
-      setPinnedTabIds(nextPinnedTabIds)
+      logTabReorderNativeDebug('H1', 'runtime.set-tab-pinned:start', {
+        currentPinnedTabIds: [...currentPinnedTabIds],
+        handles: summarizeTabReorderHandles(handles),
+        isPinned,
+        options,
+        pinned,
+        requestedPinnedTabIds,
+        shouldReorderPinned,
+        tabId,
+        targetNormalIndex,
+        targetPinnedIndex,
+      })
 
+      const nativePinnedOrder = pinned ? requestedPinnedTabIds : options.order
+      let result: BrowserShellElectronWebContentsTabTransactionResult
+      try {
+        result = applyNativeTabTransactionAndSync({
+          label: 'runtime.set-tab-pinned',
+          operations: [{
+            type: 'setPinned',
+            tab: wc,
+            pinned,
+            options: {
+              placement: !options.preserveOrder && !nativePinnedOrder
+                ? pinned
+                  ? { index: targetPinnedIndex }
+                  : targetNormalPlacement
+                : undefined,
+              preserveOrder: options.preserveOrder || Boolean(nativePinnedOrder),
+              order: nativePinnedOrder,
+            },
+          }],
+        })
+      } catch (error) {
+        console.warn('[browser-shell] failed to sync native pinned tab state', error)
+        return
+      }
       if (pinned) {
         setTabGroups((prev) => ungroupTabModel(prev, tabId))
       }
-      applyNativeTabTransactionAndSync({
-        label: 'runtime.set-tab-pinned',
-        operations: [{
-          type: 'setPinned',
-          tab: wc,
-          pinned,
-          options: {
-            placement: !options.preserveOrder && !options.order
-              ? { index: pinned ? targetPinnedIndex : remainingPinnedTabIds.length }
-              : undefined,
-            preserveOrder: options.preserveOrder || Boolean(options.order),
-            order: options.order,
-          },
-        }],
-      })
       manager.updateObservedState(wc, { pinned })
+      const committedPinnedTabIds = pinnedTabIdsFromNativeSnapshot(result.snapshot)
+      pinnedTabIdSetRef.current = new Set(committedPinnedTabIds)
+      setPinnedTabIds(committedPinnedTabIds)
 
       const nextHandleOrder = manager.list().map((handle) => handle.id)
       setTabSlots((prev) => {
         return orderTabSlotsByTabIds(prev, nextHandleOrder)
       })
-      syncTabs()
+      syncTabs({}, undefined, { nativeSnapshot: result.snapshot })
+      logTabReorderNativeDebug('H1', 'runtime.set-tab-pinned:committed', {
+        committedPinnedTabIds,
+        nextHandleOrder,
+        pinned,
+        snapshot: summarizeTabReorderSnapshot(result.snapshot),
+        tabId,
+      })
     },
-    [applyNativeTabTransactionAndSync, manager, setTabSlots, syncTabs],
+    [applyNativeTabTransactionAndSync, manager, setTabSlots, syncTabs, tabGroups],
   )
 
   const setTabMuted = React.useCallback((tabId: number, muted: boolean) => {

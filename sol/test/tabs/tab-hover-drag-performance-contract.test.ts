@@ -32,6 +32,7 @@ const sidebarLayoutStatePath = join(solRoot, 'src/renderer/features/tabs/hooks/u
 const sidebarMotionControllerPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-motion-controller.ts')
 const sidebarPendingGroupDropPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-pending-group-drop.ts')
 const sidebarPinnedSectionLayoutPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-pinned-section-layout.ts')
+const sidebarPinnedSectionPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-pinned-section.tsx')
 const sidebarPinnedRuntimePreviewPath = join(solRoot, 'src/renderer/features/tabs/lib/sidebar-pinned-runtime-preview.ts')
 const sidebarRowTransformProjectionPath = join(solRoot, 'src/renderer/features/tabs/hooks/use-sidebar-row-transform-projection.ts')
 const tabsSidebarPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar.tsx')
@@ -405,6 +406,11 @@ test('sidebar drag pointermove is coalesced into one visual decision frame', asy
   )
   assert.match(
     sidebarPointerGestureController,
+    /updateRendererDragGhostFromPointer\(event, context\)[\s\S]*?pendingPointerMoveFrameRef\.current = captureSidebarPointerMoveFrame\(event\)/,
+    'the lightweight renderer ghost should follow each raw pointer sample before placement work is frame-coalesced',
+  )
+  assert.match(
+    sidebarPointerGestureController,
     /flushPendingPointerMoveFrame\(\)[\s\S]*?handleSidebarGroupPointerEnd/,
     'sidebar pointerup should flush the latest coalesced move before committing',
   )
@@ -422,6 +428,48 @@ test('sidebar drag pointermove is coalesced into one visual decision frame', asy
     sidebarTabPointerFlow,
     /if \(!updateSidebarRuntimeReorderPreview\(nextPendingGroupDrop\)\) \{[\s\S]*?updatePendingGroupDrop\(nextPendingGroupDrop\)/,
     'ordinary unpinned reorder crossings should use runtime transform projection before React state',
+  )
+})
+
+test('pinned reorder clears runtime transforms before measuring the committed grid', async () => {
+  const [pinnedSection, sidebarPinnedRuntimePreview, tabsSidebar] = await Promise.all([
+    readFile(sidebarPinnedSectionPath, 'utf8'),
+    readFile(sidebarPinnedRuntimePreviewPath, 'utf8'),
+    readFile(tabsSidebarPath, 'utf8'),
+  ])
+  const pinnedLayoutEffect = pinnedSection.slice(
+    pinnedSection.indexOf('useLayoutEffect(() => {'),
+    pinnedSection.indexOf('useLayoutEffect(() => {', pinnedSection.indexOf('useLayoutEffect(() => {') + 1),
+  )
+
+  assert.match(
+    pinnedLayoutEffect,
+    /if \(skipLayoutAnimation\) \{\s*onPinnedDragSettledLayout\(\)\s*\}/,
+    'committed pinned layout should clear the imperative preview during the pre-paint layout phase',
+  )
+  assert.ok(
+    pinnedLayoutEffect.indexOf('onPinnedDragSettledLayout()') < pinnedLayoutEffect.indexOf('pinnedTileRect(element)'),
+    'preview transforms must be removed before committed pinned rectangles are measured',
+  )
+  assert.match(
+    tabsSidebar,
+    /onPinnedDragSettledLayout=\{clearSidebarPinnedRuntimePreview\}/,
+    'the pinned section handoff should clear only the pinned runtime transform owner',
+  )
+  assert.match(
+    pinnedLayoutEffect,
+    /traceCommitLayout = skipLayoutAnimation && isSidebarDragDebugAlwaysEnabled\(\)/,
+    'extra pinned geometry measurements should remain debug-only',
+  )
+
+  const clearPinnedRuntimeTransform = sidebarPinnedRuntimePreview.slice(
+    sidebarPinnedRuntimePreview.indexOf('function clearPinnedRuntimeTransform'),
+    sidebarPinnedRuntimePreview.indexOf('function applyPinnedRuntimeTransform'),
+  )
+  assert.match(
+    clearPinnedRuntimeTransform,
+    /setProperty\('transition', 'none', 'important'\)[\s\S]*?removeProperty\('transform'\)[\s\S]*?getComputedStyle\(element\)\.transform[\s\S]*?removeProperty\('transition'\)/,
+    'commit cleanup should resolve transform:none before restoring stylesheet transition ownership',
   )
 })
 
@@ -1359,15 +1407,15 @@ test('bulk tab reorder does not move every native tab on each drag tick', async 
     /nextOrder\.forEach\([\s\S]*?manager\.move/,
     'block reorder should not call manager.move for every tab in the window',
   )
-  assert.match(
+  assert.doesNotMatch(
     contentviewRuntime,
     /const reorderManagerToTabIds = React\.useCallback\(/,
-    'tab-id reorder paths should share one native reorder helper',
+    'tab-id reorder paths should not retain a renderer-owned order helper',
   )
   assert.match(
     contentviewRuntime,
-    /manager\.reorder\(orderedHandles\)/,
-    'the shared reorder helper should hand the whole target order to TabManager',
+    /manager\.syncLocalOrderFromSnapshotIds\(result\.snapshot\.ids, movingHandles\)/,
+    'block reorder should fold the accepted native snapshot into TabManager',
   )
 
   const reorderMethod = tabManager.match(

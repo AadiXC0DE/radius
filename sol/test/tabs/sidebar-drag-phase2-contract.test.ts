@@ -18,6 +18,16 @@ function sliceBetween(source: string, startMarker: string, endMarker: string): s
 }
 
 const runtimeSource = readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+const browserShellStyles = readSource('src/renderer/shared/styles/browser-shell.css')
+const dragGeometrySource = readSource('src/renderer/features/tabs/hooks/use-sidebar-drag-geometry.ts')
+
+test('empty project rows extend the prepared pinned-group drop target', () => {
+  assert.match(dragGeometrySource, /slot\.group\.tabIds\.length === 0/)
+  assert.match(dragGeometrySource, /candidate\.dataset\.rowKind !== 'group-empty'/)
+  assert.match(dragGeometrySource, /for \(const candidate of groupRows\)/)
+  assert.doesNotMatch(dragGeometrySource, /sidebarGroupRowElementRefs\.current\.get\([^)]*\)\s*\?\.find/)
+  assert.match(dragGeometrySource, /bottom = Math\.max\(rect\.bottom, emptyRect\.bottom\)/)
+})
 
 test('existing-group sidebar inserts commit through a single JOIN moveTabs op', () => {
   const moveSource = sliceBetween(
@@ -39,6 +49,35 @@ test('existing-group sidebar inserts commit through a single JOIN moveTabs op', 
   assert.match(moveSource, /noteAcceptedNativeTabTransaction\(result\)/)
 })
 
+test('the first drop into an empty durable group commits its creation without a redundant JOIN', () => {
+  const moveSource = sliceBetween(
+    runtimeSource,
+    'const moveTabToSidebarSlot = React.useCallback',
+    'const captureActiveTab = React.useCallback',
+  )
+  assert.match(
+    moveSource,
+    /if \(targetGroupRecord\.tabIds\.length === 0\) \{\s*createdEmptyTargetGroupResult = createResult\.result\s*\}/,
+  )
+  assert.match(
+    moveSource,
+    /const result = createdEmptyTargetGroupResult \?\? applyNativeTabTransaction\(\{\s*label: 'runtime\.sidebar-slot\.join-group'/,
+  )
+  assert.match(moveSource, /runtime\.move-tab-to-sidebar-slot:empty-group-materialized/)
+})
+
+test('sidebar drops never apply local order after native transaction failure', () => {
+  const moveSource = sliceBetween(
+    runtimeSource,
+    'const moveTabToSidebarSlot = React.useCallback',
+    'const captureActiveTab = React.useCallback',
+  )
+  assert.match(
+    moveSource,
+    /catch \(error\) \{\s*console\.warn\('\[browser-shell\] failed to sync native sidebar tab grouping', error\)\s*return\s*\}/,
+  )
+})
+
 test('group reorder derives committed order from native instead of a local prediction override', () => {
   const reorderSource = sliceBetween(
     runtimeSource,
@@ -46,7 +85,8 @@ test('group reorder derives committed order from native instead of a local predi
     'const moveTabToSidebarSlot = React.useCallback',
   )
   assert.doesNotMatch(reorderSource, /manager\.reorderLocal\(/)
-  assert.match(reorderSource, /manager\.syncLocalOrderFromNative\(\)/)
+  assert.match(reorderSource, /manager\.syncLocalOrderFromSnapshotIds\(result\.snapshot\.ids\)/)
+  assert.doesNotMatch(reorderSource, /manager\.syncLocalOrderFromNative\(\)/)
   assert.match(reorderSource, /committedOrder = manager\.list\(\)\.map\(\(handle\) => handle\.id\)/)
   assert.match(reorderSource, /orderTabSlotsByTabIds\(tabSlotsRef\.current, committedOrder\)/)
   assert.match(reorderSource, /noteAcceptedNativeTabTransaction\(result\)/)
@@ -158,6 +198,57 @@ test('normal sidebar release batches commit and drag visual restoration', () => 
     normalReleaseSource,
     /flushSync\(\(\) => \{[\s\S]*?\}\)\s*settleSidebarRuntimeReorderPreviewAfterCommit\(\)/,
   )
+  assert.match(
+    normalReleaseSource,
+    /if \(releasePlan\.shouldUnpinSourcePinnedTab\) \{[\s\S]*?clearPendingGroupDrop\(\)[\s\S]*?setTabPinned\(current\.tabId, false, \{[\s\S]*?anchorPosition:[\s\S]*?index: targetOrderIndex,[\s\S]*?\}\)[\s\S]*?\} else \{\s*commitPendingGroupDrop\(current\.tabId\)/,
+  )
+})
+
+test('pinned release uses the existing atomic handoff without a second landing phase', () => {
+  const flowSource = readSource('src/renderer/features/tabs/hooks/sidebar-tab-pointer-flow.ts')
+  const pinnedReleaseSource = sliceBetween(
+    flowSource,
+    "if (releasePlan.kind === 'pinned-tab') {",
+    'if (releasePlan.holdNormalRowsForPinnedHandoff) {',
+  )
+  assert.match(pinnedReleaseSource, /flushSync\(\(\) => \{[\s\S]*?setReorderingTabId\(null\)/)
+  assert.match(pinnedReleaseSource, /flushSync\(\(\) => \{[\s\S]*?setRendererDragGhost\(null\)/)
+  assert.match(
+    pinnedReleaseSource,
+    /flushSync\(\(\) => \{[\s\S]*?\}\)\s*settleSidebarRuntimeReorderPreviewAfterCommit\(\)/,
+  )
+  assert.doesNotMatch(pinnedReleaseSource, /beginPinnedTabLanding|animation\.finished/)
+
+  const pinnedBaseStyle = sliceBetween(
+    browserShellStyles,
+    '.tabs-sidebar__pinned-tab {',
+    ':root.dark .tabs-sidebar__pinned-tab:not([data-active=',
+  )
+  const pinnedActiveStyle = sliceBetween(
+    browserShellStyles,
+    ".tabs-sidebar__pinned-tab[data-active='true'] {",
+    ":root.dark .tabs-sidebar__pinned-tab[data-active='true'] {",
+  )
+  assert.doesNotMatch(pinnedBaseStyle, /opacity\s+var\(/)
+  assert.doesNotMatch(pinnedActiveStyle, /opacity\s+var\(/)
+  assert.match(
+    browserShellStyles,
+    /\.tabs-sidebar__pinned-tab\[data-reordering='true'\],[\s\S]*?opacity:\s*0;/,
+  )
+})
+
+test('pinned-to-normal release delegates unpin and final placement to one native setPinned operation', () => {
+  const setPinnedSource = sliceBetween(
+    runtimeSource,
+    'const setTabPinned = React.useCallback',
+    'const setTabMuted = React.useCallback',
+  )
+  assert.match(setPinnedSource, /const targetNormalPlacement = !pinned && anchorHandle && options\.anchorPosition/)
+  assert.match(
+    setPinnedSource,
+    /type: 'setPinned',[\s\S]*?pinned,[\s\S]*?placement: !options\.preserveOrder && !nativePinnedOrder[\s\S]*?: targetNormalPlacement/,
+  )
+  assert.doesNotMatch(setPinnedSource, /moveTabs/)
 })
 
 test('grouped sidebar release commits before clearing runtime preview ownership', () => {

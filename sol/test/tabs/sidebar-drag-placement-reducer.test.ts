@@ -10,7 +10,10 @@ import type {
   SidebarDragPlacement,
   SidebarDragPlacementSlotRegion,
 } from '../../src/renderer/features/tabs/lib/sidebar-drag-placement.ts'
-import type { SidebarDropTarget } from '../../src/renderer/features/tabs/lib/sidebar-drag-model.ts'
+import type {
+  SidebarDropTarget,
+  SidebarPendingGroupDrop,
+} from '../../src/renderer/features/tabs/lib/sidebar-drag-model.ts'
 import {
   prepareSidebarDragRuntime,
 } from '../../src/renderer/features/tabs/lib/sidebar-drag-runtime.ts'
@@ -21,6 +24,7 @@ const SIDEBAR_DRAG_POLICY = {
   topEntryCenterInsetPx: -18,
   topExitCenterInsetPx: 17,
   topPassThroughExitCenterInsetPx: 17,
+  topReentryCenterInsetPx: 29,
 }
 
 function group(options: Partial<TabGroup> & { id: string; tabIds: number[] }): TabGroup {
@@ -188,4 +192,116 @@ test('placement reducer records bottom-exit memory when leaving a pending group'
     lastExitedGroupDirection: 'down',
     lastExitedGroupId: 'g',
   })
+})
+
+test('source-group top exit latches across a one-pixel reversal until the reentry line', () => {
+  const tabGroups = [group({ id: 'g', tabIds: [1, 2] })]
+  const runtime = prepareSidebarDragRuntime({
+    draggedTabIds: [1],
+    tabGroups,
+    tabs: [{ tabId: 1 }, { tabId: 2 }, { tabId: 3 }],
+  })
+  const outsideSlot = placementSlot(
+    { orderIndex: 0, targetGroup: null },
+    { kind: 'normal', orderIndex: 0 },
+  )
+  const groupSlot = placementSlot(
+    { orderIndex: 0, targetGroup: { groupId: 'g', tabIndex: 0 } },
+    { groupId: 'g', kind: 'group', orderIndex: 0, tabIndex: 0 },
+    'group-title',
+  )
+  const boundary = new Map([['g', { bottom: 220, top: 100 }]])
+  const sourcePending: SidebarPendingGroupDrop = {
+    sourceGroupId: 'g',
+    tabId: 1,
+    tabIds: [1],
+    targetGroupId: 'g',
+    targetGroupTabIndex: 0,
+    targetOrderIndex: 0,
+  }
+
+  const exited = resolveSidebarDragPlacementDecision({
+    currentGroupId: 'g',
+    direction: 'down',
+    draggedTabIds: [1],
+    geometry: {
+      groupBoundaries: boundary,
+      projectedDraggedTabBottom: 133,
+      projectedDraggedTabCenter: 116,
+      projectedDraggedTabTop: 99,
+    },
+    leadingEdgePlacementSlot: outsideSlot,
+    lookup: runtime,
+    memory: { lastExitedGroupDirection: null, lastExitedGroupId: null },
+    pendingMembership: sourcePending,
+    policy: SIDEBAR_DRAG_POLICY,
+    rawPlacementSlot: outsideSlot,
+    sourceGroupId: 'g',
+    tabGroups,
+    tabOrder: runtime.normalFrameTabIds,
+  })
+  assert.deepEqual(exited.placement, { kind: 'normal', orderIndex: 0 })
+  assert.deepEqual(exited.memory, {
+    lastExitedGroupDirection: 'up',
+    lastExitedGroupId: 'g',
+  })
+
+  const held = resolveSidebarDragPlacementDecision({
+    currentGroupId: 'g',
+    direction: 'down',
+    draggedTabIds: [1],
+    geometry: {
+      groupBoundaries: boundary,
+      projectedDraggedTabBottom: 135,
+      projectedDraggedTabCenter: 118,
+      projectedDraggedTabTop: 101,
+    },
+    leadingEdgePlacementSlot: groupSlot,
+    lookup: runtime,
+    memory: exited.memory,
+    pendingMembership: {
+      ...sourcePending,
+      targetGroupId: null,
+      targetGroupTabIndex: null,
+    },
+    policy: SIDEBAR_DRAG_POLICY,
+    rawPlacementSlot: groupSlot,
+    sourceGroupId: 'g',
+    tabGroups,
+    tabOrder: runtime.normalFrameTabIds,
+  })
+  assert.deepEqual(held.placement, { kind: 'normal', orderIndex: 0 })
+  assert.equal(held.memory.lastExitedGroupId, 'g')
+
+  const reentered = resolveSidebarDragPlacementDecision({
+    currentGroupId: 'g',
+    direction: 'down',
+    draggedTabIds: [1],
+    geometry: {
+      groupBoundaries: boundary,
+      projectedDraggedTabBottom: 147,
+      projectedDraggedTabCenter: 130,
+      projectedDraggedTabTop: 113,
+    },
+    leadingEdgePlacementSlot: groupSlot,
+    lookup: runtime,
+    memory: held.memory,
+    pendingMembership: {
+      ...sourcePending,
+      targetGroupId: null,
+      targetGroupTabIndex: null,
+    },
+    policy: SIDEBAR_DRAG_POLICY,
+    rawPlacementSlot: groupSlot,
+    sourceGroupId: 'g',
+    tabGroups,
+    tabOrder: runtime.normalFrameTabIds,
+  })
+  assert.deepEqual(reentered.placement, {
+    groupId: 'g',
+    kind: 'group',
+    orderIndex: 0,
+    tabIndex: 0,
+  })
+  assert.equal(reentered.memory.lastExitedGroupId, null)
 })

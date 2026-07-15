@@ -60,6 +60,7 @@ export type BrowserShellPersistedTabEntry = {
 
 export type BrowserShellPersistedTabGroup = {
   id: string
+  savedGroupId?: string
   nativeGroupId?: number
   name: string
   collapsed: boolean
@@ -178,7 +179,10 @@ function groupPreserveWhenEmpty(record: Record<string, unknown>, metadata: unkno
   if (recordValue(metadata)?.preserveWhenEmpty === true) return true
   const group = groupMetadataFromSessionMetadata(metadata)
   return group?.preserveWhenEmpty === true ||
-    Boolean(persistedProjectFolderIdFromGroupMetadata(metadata))
+    (
+      Boolean(stringValue(record['savedGroupId'])) &&
+      Boolean(persistedProjectFolderIdFromGroupMetadata(metadata))
+    )
 }
 
 export function normalizeBrowserShellNavigationHistory(
@@ -276,11 +280,13 @@ function normalizeGroup(
     ? persistedProjectFolderIdFromGroupMetadata(metadata)
     : null
   const nativeGroupId = numberValue(record['nativeGroupId'])
+  const savedGroupId = stringValue(record['savedGroupId'])
   const color = stringValue(record['color'])
   const orderIndex = nonNegativeIntegerValue(record['orderIndex'])
   const emptyGroupOrderIndex = nonNegativeIntegerValue(record['emptyGroupOrderIndex'])
   return {
     id: emptyProjectFolderId ? `project-chat:${emptyProjectFolderId}` : id,
+    ...(savedGroupId ? { savedGroupId } : {}),
     ...(nativeGroupId && nativeGroupId > 0 ? { nativeGroupId } : {}),
     name,
     collapsed: Boolean(record['collapsed']),
@@ -464,6 +470,49 @@ export function normalizeBrowserShellTabSessionSnapshot(
     activeTabId,
     ...(layout ? { layout } : {}),
     ...(window ? { window } : {}),
+  }
+}
+
+function metadataWithoutPreservedEmptyGroupPolicy(metadata: unknown): unknown | undefined {
+  const cloned = cloneJsonValue(metadata)
+  const root = recordValue(cloned)
+  const sol = recordValue(root?.sol)
+  const group = recordValue(sol?.group)
+  if (!root || !sol || !group) return cloned
+  delete group.preserveWhenEmpty
+  delete group.emptyGroupOrderIndex
+  return root
+}
+
+export function browserShellTabSessionSnapshotForNativeRestore(
+  snapshot: BrowserShellTabSessionSnapshot,
+): BrowserShellTabSessionSnapshot {
+  return {
+    ...snapshot,
+    groups: snapshot.groups
+      .filter((group) => group.tabIds.length > 0)
+      .map((group) => {
+        const liveGroup = { ...group }
+        delete liveGroup.preserveWhenEmpty
+        delete liveGroup.emptyGroupOrderIndex
+        const metadata = metadataWithoutPreservedEmptyGroupPolicy(group.metadata)
+        return {
+          ...liveGroup,
+          ...(metadata !== undefined ? { metadata } : {}),
+        }
+      }),
+  }
+}
+
+export function browserShellProfileTabSessionSnapshotForNativeRestore(
+  snapshot: BrowserShellProfileTabSessionSnapshot,
+): BrowserShellProfileTabSessionSnapshot {
+  return {
+    ...snapshot,
+    windows: snapshot.windows.map((window) => ({
+      ...window,
+      ...browserShellTabSessionSnapshotForNativeRestore(window),
+    })),
   }
 }
 

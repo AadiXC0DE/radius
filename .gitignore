@@ -50,6 +50,12 @@ Thumbs.db
 !.agents/skills/sol-chat-surface-bindings/**
 !.agents/skills/sol-agent-harnesses/
 !.agents/skills/sol-agent-harnesses/**
+!.agents/skills/macos-isolated-drag-capture/
+!.agents/skills/macos-isolated-drag-capture/**
+!.agents/skills/sol-tab-interaction-bug-resolver/
+!.agents/skills/sol-tab-interaction-bug-resolver/**
+!.agents/skills/sol-tabstrip-migration-resolver/
+!.agents/skills/sol-tabstrip-migration-resolver/**
 .claude/
 .codex/
 .gemini/

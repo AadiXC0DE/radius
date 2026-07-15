@@ -1233,7 +1233,7 @@ export class TabManager {
       initialObservedState,
       ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
     })
-    this.syncLocalOrderFromNative()
+    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [handle])
     return handle
   }
 
@@ -1317,9 +1317,9 @@ export class TabManager {
     // the promote; this guards attach reading a not-yet-hydrated handle.
     this.updateObservedStateInternal(handle, { highlighted: true })
     if (Array.isArray(state.ids) && state.ids.length > 0) {
-      this.syncLocalOrderFromNativeIds(state.ids, [handle])
+      this.syncLocalOrderFromSnapshotIds(state.ids, [handle])
     } else {
-      this.syncLocalOrderFromNative()
+      throw new Error('[tab-manager] promoted tab mutation returned no authoritative ids')
     }
     return {
       acceptedRevision: Number(state.revision ?? 0) || 0,
@@ -1379,7 +1379,7 @@ export class TabManager {
       initialObservedState,
       ...(nativeMetadata !== undefined ? { metadata: nativeMetadata } : {}),
     })
-    this.syncLocalOrderFromNative()
+    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [tab])
     return {
       tab,
       layout: result.snapshot.layout,
@@ -1400,7 +1400,7 @@ export class TabManager {
         options,
       }],
     })
-    this.syncLocalOrderFromNative()
+    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [tab])
     return {
       layout: result.snapshot.layout,
       snapshot: result.snapshot,
@@ -1435,7 +1435,7 @@ export class TabManager {
         ? (source as WebContentsHandle & { muted?: boolean }).muted
         : options.muted,
     })
-    this.syncLocalOrderFromNative()
+    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [handle])
     return handle
   }
 
@@ -1552,7 +1552,7 @@ export class TabManager {
       const handle = tabs.find((candidate) => candidate.id === id)
       if (handle) this.detach(handle)
     }
-    this.syncLocalOrderFromNative()
+    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids)
     return alreadyClosedIds.length === 0
       ? result
       : {
@@ -1645,11 +1645,11 @@ export class TabManager {
       if (closeResult.closedTabIds.length > 0) {
         const syncStartedAtMs = instrumentationNowMs()
         if (closeResult.ids && closeResult.ids.length > 0) {
-          this.syncLocalOrderFromNativeIds(closeResult.ids)
+          this.syncLocalOrderFromSnapshotIds(closeResult.ids)
         } else if (closeResult.snapshot) {
-          this.syncLocalOrderFromNativeIds(closeResult.snapshot.ids)
+          this.syncLocalOrderFromSnapshotIds(closeResult.snapshot.ids)
         } else {
-          this.syncLocalOrderFromNative()
+          throw new Error('[tab-manager] close mutation returned no authoritative snapshot')
         }
         recordBenchmarkDuration('tabManager.closeActiveTab.localOrderSync', syncStartedAtMs, {
           idsCount: closeResult.ids?.length ?? closeResult.snapshot?.ids.length ?? null,
@@ -1804,9 +1804,9 @@ export class TabManager {
     })
     const syncStartedAtMs = instrumentationNowMs()
     if (result.ids && result.ids.length > 0) {
-      this.syncLocalOrderFromNativeIds(result.ids, [result.tab])
+      this.syncLocalOrderFromSnapshotIds(result.ids, [result.tab])
     } else {
-      this.syncLocalOrderFromNative()
+      throw new Error('[tab-manager] create mutation returned no authoritative ids')
     }
     recordBenchmarkDuration('tabManager.createActiveTab.localOrderSync', syncStartedAtMs, {
       idsCount: result.ids?.length ?? null,
@@ -1966,7 +1966,7 @@ export class TabManager {
       ...(traceId ? { traceId } : {}),
     })
     const syncStartedAtMs = instrumentationNowMs()
-    this.syncLocalOrderFromNativeIds(result.snapshot.ids, createdTabs)
+    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, createdTabs)
     recordBenchmarkDuration('tabManager.createActiveTabs.localOrderSync', syncStartedAtMs, {
       idsCount: result.snapshot.ids.length,
       requestedCount: normalizedUrls.length,
@@ -2014,11 +2014,11 @@ export class TabManager {
     if (from < 0) return
     const target = Math.max(0, Math.min(this.tabs.length - 1, Math.floor(to)))
     if (target === from) return
-    this.applyNativeTabTransaction({
+    const result = this.applyNativeTabTransaction({
       label: 'tab-manager.move',
       operations: [{ type: 'moveTabs', tabs: [wc], placement: target }],
     })
-    this.syncLocalOrderFromNative()
+    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, [wc])
   }
 
   reorder(orderedHandles: readonly WebContentsHandle[]): void {
@@ -2050,13 +2050,15 @@ export class TabManager {
       current.splice(targetIndex, 0, targetHandle)
     }
     if (operations.length > 0) {
-      this.applyNativeTabTransaction({
+      const result = this.applyNativeTabTransaction({
         label: 'tab-manager.reorder',
         operations,
       })
+      this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, next)
+      return
     }
 
-    this.syncLocalOrderFromNative()
+    throw new Error('[tab-manager] failed to express requested reorder as native operations')
   }
 
   private applyContiguousBlockReorder(next: readonly WebContentsHandle[]): boolean {
@@ -2064,11 +2066,11 @@ export class TabManager {
     if (!move) return false
 
     const targetIndex = next.indexOf(move.handles[0])
-    this.applyNativeTabTransaction({
+    const result = this.applyNativeTabTransaction({
       label: 'tab-manager.reorder-block',
       operations: [{ type: 'moveTabs', tabs: move.handles, placement: targetIndex }],
     })
-    this.syncLocalOrderFromNative()
+    this.syncLocalOrderFromSnapshotIds(result.snapshot.ids, move.handles)
     return true
   }
 
@@ -2089,6 +2091,13 @@ export class TabManager {
     this.emit()
   }
 
+  syncLocalOrderFromSnapshotIds(
+    ids: readonly number[],
+    knownHandles: readonly WebContentsHandle[] = [],
+  ): void {
+    this.syncLocalOrderFromNativeIds(ids, knownHandles)
+  }
+
   private syncLocalOrderFromNativeIds(
     ids: readonly number[],
     knownHandles: readonly WebContentsHandle[] = [],
@@ -2105,8 +2114,7 @@ export class TabManager {
     for (const id of ids) {
       const handle = handleById.get(id)
       if (!handle) {
-        this.syncLocalOrderFromNative()
-        return
+        throw new Error(`[tab-manager] authoritative snapshot references unknown tab ${id}`)
       }
       orderedHandles.push(handle)
     }

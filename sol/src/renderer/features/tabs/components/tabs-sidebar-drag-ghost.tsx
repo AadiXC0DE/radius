@@ -61,6 +61,7 @@ export function TabsSidebarDragGhost({
       ref={dragGhostElementRef}
       className="tabs-sidebar__drag-ghost"
       data-shape={dragGhost.shape}
+      data-tab-id={dragGhost.tabId}
       aria-hidden="true"
       style={{
         '--tabs-sidebar-drag-x': `${dragGhost.left}px`,

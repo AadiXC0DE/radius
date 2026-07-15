@@ -26,6 +26,16 @@ function countMatches(source: string, pattern: RegExp): number {
   return source.match(pattern)?.length ?? 0
 }
 
+function assertOrder(source: string, markers: string[], message: string): void {
+  let previous = -1
+  for (const marker of markers) {
+    const index = source.indexOf(marker)
+    assert.notEqual(index, -1, `${message}: missing ${marker}`)
+    assert.ok(index > previous, `${message}: ${marker} is out of order`)
+    previous = index
+  }
+}
+
 function assertNoGenericTabGroupDetailsAvailableSource(header: string): void {
   assert.doesNotMatch(header, /ResolveUnsupportedLiveTabGroupDisplayFallbackEntryFromAvailableSource/)
   assert.doesNotMatch(header, /UnsupportedLiveTabGroupDisplayFallbackSourceKind/)
@@ -294,7 +304,18 @@ test('fork exposes the chrome-tuple tab-strip store with useSyncExternalStore se
     'function emitCurrentWindowSnapshot',
     'function clearDeferredCurrentWindowSnapshot',
   )
-  assert.match(emit, /updateTabStripStore\(\{/)
+  assert.match(emit, /updateTabStripStoreFromSnapshot\(snapshot\)/)
+
+  // Synchronous transaction replies are also authoritative TabStripModel
+  // snapshots. The store must publish them before Sol reads it to render the
+  // drop commit frame.
+  const transaction = sliceBetween(
+    source,
+    '  applyTabTransaction(transaction: WebContentsTabTransaction): WebContentsTabTransactionResult {',
+    '  getTabLayout(anchor?: WebContentsRef): WebContentsTabLayoutState {',
+  )
+  assert.match(transaction, /const snapshot = createCurrentWindowSnapshot\(anchor, \{ cause \}\)/)
+  assert.match(transaction, /updateTabStripStoreFromSnapshot\(snapshot\)/)
 })
 
 test('sol declares the tab-strip store on the webContents namespace', () => {
@@ -328,8 +349,12 @@ test('fork current-window active snapshots read native selection before holder h
   assert.doesNotMatch(currentActive, /highlighted\(\)/)
   assert.match(detailsBuilder, /prefer_model_selection/)
   assert.match(detailsBuilder, /GetTabStripSelectionSnapshotForEmbedder/)
-  assert.match(parity, /\/\*prefer_model_selection=\*\/false/)
-  assert.match(parity, /FallbackCurrentWindowActiveWcIdForEmbedder\(embedder\)/)
+  assert.match(
+    parity,
+    /\/\*prefer_model_selection=\*\/tab_strip_model_authoritative/,
+  )
+  assert.match(parity, /\? CurrentWindowActiveWcIdForEmbedder\(embedder\)/)
+  assert.match(parity, /: FallbackCurrentWindowActiveWcIdForEmbedder\(embedder\)/)
 })
 
 test('fork native transfers preserve supported selection from TabStripModel, not holder highlight', () => {
@@ -636,7 +661,7 @@ test('fork supported native mirrors do not refresh holder order fallback', () =>
   )
 })
 
-test('fork model-derived holder order fallback writes are centralized', () => {
+test('fork legacy holder-order writes are centralized outside authoritative reads', () => {
   const holder = readWorkspaceFile('electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
   const fallbackWriter = sliceBetween(
     holder,
@@ -656,6 +681,11 @@ test('fork model-derived holder order fallback writes are centralized', () => {
   const moveWithModel = sliceBetween(
     holder,
     'bool WebContentsHolder::MoveToIndexWithTabStripModel',
+    'bool WebContentsHolder::SetPinnedWithTabStripModel',
+  )
+  const pinWithModel = sliceBetween(
+    holder,
+    'bool WebContentsHolder::SetPinnedWithTabStripModel',
     'bool WebContentsHolder::ActivateWithTabStripModel',
   )
   const setPinnedInternal = sliceBetween(
@@ -682,13 +712,29 @@ test('fork model-derived holder order fallback writes are centralized', () => {
     0,
   )
 
-  assert.match(
+  assert.doesNotMatch(
     restore,
     /WriteTabOrderFallbackForEmbedder\(\s*embedder,\s*std::move\(model_transfer\.target_order\)\)/,
   )
   assert.match(
     moveWithModel,
-    /WriteTabOrderFallbackFromTabStripModelForEmbedder\(embedder\)/,
+    /MirrorTabStripModelStateToHolders\(/,
+  )
+  assert.doesNotMatch(
+    moveWithModel,
+    /WriteTabOrderFallbackForEmbedder\(\s*embedder,\s*std::move\(model_order_after_move\)\)/,
+  )
+  assert.match(
+    pinWithModel,
+    /tab_strip_model->SetTabPinned\(from_index, pinned\)/,
+  )
+  assert.match(
+    pinWithModel,
+    /MirrorTabStripModelStateToHolders\(/,
+  )
+  assert.doesNotMatch(
+    pinWithModel,
+    /WriteTabOrderFallbackForEmbedder\(\s*embedder,\s*std::move\(model_order_after_pin\)\)/,
   )
   assert.match(
     setPinnedInternal,
@@ -700,9 +746,228 @@ test('fork model-derived holder order fallback writes are centralized', () => {
     /TabOrderByEmbedder\(\)\[embedder\]\s*=/,
   )
   assert.doesNotMatch(
+    pinWithModel,
+    /TabOrderByEmbedder\(\)\[embedder\]\s*=/,
+  )
+  assert.doesNotMatch(
     setPinnedInternal,
     /TabOrderByEmbedder\(\)\[embedder\]\s*=/,
   )
+})
+
+test('registered Electron browser windows use TabStripModel as the sole tab-order authority', () => {
+  const holder = readWorkspaceFile('electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
+  const browser = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/browser_window/electron_browser_window_interface.cc',
+  )
+  const browserHeader = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/browser_window/electron_browser_window_interface.h',
+  )
+  const controller = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/extensions/electron_extension_window_controller.cc',
+  )
+
+  const getIds = sliceBetween(
+    holder,
+    'std::vector<int32_t> WebContentsHolder::GetIdsForEmbedder(',
+    'std::vector<WebContentsHolder::ExtensionTabDetails>',
+  )
+  assertOrder(
+    getIds,
+    [
+      'GetBrowserWindowInterfaceForEmbedder(embedder)',
+      'IsElectronBrowserWindowTabStripModelAuthoritative(',
+      'ComputeTabStripModelOrderForEmbedder(embedder)',
+      'return *model_order;',
+      'refusing holder-order fallback',
+      'return {};',
+      'return ComputeTabOrderForEmbedder(embedder);',
+    ],
+    'authoritative order read fails closed before the legacy bootstrap branch',
+  )
+
+  const modelOrder = sliceBetween(
+    holder,
+    'std::optional<std::vector<int32_t>> ComputeTabStripModelOrderForEmbedder(\n    content::WebContents* embedder) {',
+    'BrowserWindowInterface* GetBrowserWindowInterfaceForEmbedder',
+  )
+  assert.doesNotMatch(modelOrder, /CountLiveTabsForEmbedder\(embedder\)/)
+  const parity = sliceBetween(
+    holder,
+    'std::string WebContentsHolder::GetNativeTabModelParityJsonForEmbedder',
+    'std::vector<WebContentsHolder::ExtensionTabDetails>\nWebContentsHolder::GetSurfaceHostedExtensionTabDetailsForEmbedder',
+  )
+  assert.match(parity, /CountLiveTabsForEmbedder\(embedder\)/)
+  assert.match(parity, /"native-tab-model-count-mismatch"/)
+
+  const initializeAuthority = sliceBetween(
+    browser,
+    'void ElectronBrowserWindowInterface::InitializeHolderTabStripModelAuthority()',
+    'void ElectronBrowserWindowInterface::SyncShadowTabStripModel()',
+  )
+  assertOrder(
+    initializeAuthority,
+    ['SyncShadowTabStripModel();', 'holder_tab_strip_model_authoritative_ = true;'],
+    'one-time holder bootstrap precedes the permanent native authority flip',
+  )
+
+  const syncModel = sliceBetween(
+    browser,
+    'void ElectronBrowserWindowInterface::SyncShadowTabStripModel()',
+    'void ElectronBrowserWindowInterface::ClearShadowTabStripModel()',
+  )
+  assert.match(
+    syncModel,
+    /if \(!tab_strip_model_ \|\| holder_tab_strip_model_authoritative_ \|\|\s*syncing_shadow_tab_strip_model_\)/,
+  )
+  const getModel = sliceBetween(
+    browser,
+    'TabStripModel* ElectronBrowserWindowInterface::GetTabStripModel()',
+    'const TabStripModel* ElectronBrowserWindowInterface::GetTabStripModel() const',
+  )
+  assert.doesNotMatch(getModel, /SyncShadowTabStripModel/)
+
+  const controllerConstructor = sliceBetween(
+    controller,
+    'ElectronExtensionWindowController::ElectronExtensionWindowController(',
+    'ElectronExtensionWindowController::~ElectronExtensionWindowController()',
+  )
+  assertOrder(
+    controllerConstructor,
+    [
+      'AddExtensionWindow(this);',
+      'InitializeElectronBrowserWindowTabStripModelAuthority(',
+    ],
+    'window registration makes bootstrap enumeration available before authority flips',
+  )
+  assert.match(
+    browserHeader,
+    /void InitializeElectronBrowserWindowTabStripModelAuthority\(/,
+  )
+  assert.match(
+    browserHeader,
+    /bool IsElectronBrowserWindowTabStripModelAuthoritative\(/,
+  )
+
+  const create = sliceBetween(
+    holder,
+    'int32_t WebContentsHolder::Create(',
+    'WebContentsHolder::CreateDisplayMediaStreamUI(',
+  )
+  assert.match(
+    create,
+    /if \(authoritative_tab_strip_model\) \{[\s\S]*InsertHolderTabIntoModel\([\s\S]*MirrorTabStripModelStateToHolders\(/,
+  )
+  assert.match(
+    create,
+    /\} else \{\s*auto& order = ReconcileTabOrderForEmbedder\(embedder_web_contents\)/,
+  )
+
+  const restore = sliceBetween(
+    holder,
+    'WebContentsHolder::RestoreWindowSession(',
+    'WebContentsHolder::ExtensionTabDetails BuildExtensionTabDetailsForHolder',
+  )
+  assert.match(
+    restore,
+    /auto\* order = can_restore \? &ReconcileTabOrderForEmbedder\(embedder\) : nullptr/,
+  )
+  assert.match(
+    restore,
+    /Registry\(\)\[wc_id\] = std::move\(holder\);[\s\S]*?TabStripModel\* restore_tab_strip_model =\s*GetAuthoritativeTabStripModelForEmbedder\(embedder\);[\s\S]*?const bool restore_model_authoritative =\s*IsTabStripModelAuthoritativeForEmbedder\(embedder\);[\s\S]*?InsertHolderTabIntoModel\(/,
+    'constructor restore must resolve TabStripModel authority after each holder registration',
+  )
+  assert.match(
+    restore,
+    /if \(!restored_with_tab_strip_model && restore_model_authoritative\) \{[\s\S]*continue;/,
+  )
+
+  const moveGroup = sliceBetween(
+    holder,
+    'bool WebContentsHolder::MoveTabGroup(',
+    'bool WebContentsHolder::DeleteTabGroup(',
+  )
+  assertOrder(
+    moveGroup,
+    [
+      'IsTabStripModelAuthoritativeForEmbedder(embedder)',
+      'ComputeTabStripModelOrderForEmbedder(embedder)',
+      'tab_strip_model->MoveGroupTo(',
+    ],
+    'live group moves read native order before mutating the native group',
+  )
+  assert.match(
+    moveGroup,
+    /tab_strip_model->MoveGroupTo\([\s\S]*if \(tab_strip_model_authoritative\) \{[\s\S]*Failed to move group with authoritative TabStripModel[\s\S]*auto& order = TabOrderByEmbedder\(\)\[embedder\];/,
+  )
+
+  const moveGroupAcrossWindows = sliceBetween(
+    holder,
+    'bool WebContentsHolder::MoveTabGroupToEmbedder(',
+    'bool WebContentsHolder::GroupExtensionTabs(',
+  )
+  assertOrder(
+    moveGroupAcrossWindows,
+    [
+      'GetSupportedTabStripModelForEmbedder(source_embedder)',
+      'GetSupportedTabStripModelForEmbedder(target_embedder)',
+      'bool authoritative_model_involved =',
+      'Failed to move group with authoritative TabStripModel state',
+      'auto& target_order = TabOrderByEmbedder()[target_embedder];',
+    ],
+    'cross-window group moves fail closed before legacy order mutation',
+  )
+})
+
+test('fork applies pinned state and complete pinned order as one native model mutation', () => {
+  const mojom = readWorkspaceFile('electron-dev/src/electron/shell/common/api/electron_api_contents_view.mojom')
+  const holder = readWorkspaceFile('electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
+  const service = readWorkspaceFile('electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc')
+  const native = readWorkspaceFile('electron-dev/src/electron/shell/renderer/api/electron_api_web_contents_native.cc')
+  const renderer = readWorkspaceFile('electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts')
+  const runtime = readWorkspaceFile('sol/src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const mutation = sliceBetween(
+    holder,
+    'bool WebContentsHolder::SetPinnedStateAndOrderWithTabStripModel(',
+    'bool WebContentsHolder::SetPinnedWithTabStripModel',
+  )
+  const rendererSetPinned = sliceBetween(
+    renderer,
+    '  setTabPinned(tab: WebContentsRef, pinned: boolean',
+    '  getTabGroups(anchor?: WebContentsRef): WebContentsTabGroup[] {',
+  )
+
+  assert.match(
+    mojom,
+    /\[Sync\] SetPinnedStateAndOrder\([\s\S]*array<int32> pinned_wc_ids[\s\S]*bool success, bool changed, string error, array<int32> wc_ids[\s\S]*string tab_states_json/,
+  )
+  assert.match(native, /\.SetMethod\("setPinnedStateAndOrder",[\s\S]*SetPinnedStateAndOrder_\)/)
+  assert.match(service, /WebContentsHolder::SetPinnedStateAndOrderWithTabStripModel\(/)
+  assert.match(rendererSetPinned, /getBinding\(\)\.setPinnedStateAndOrder\(/)
+  assert.doesNotMatch(rendererSetPinned, /handle\.setPinned\(|moveTabsToIndex|webContents\.moveTabs/)
+
+  assertOrder(
+    mutation,
+    [
+      'if (!desired_pinned_wc_ids.insert(pinned_wc_id).second)',
+      'return fail("Pinned order contains duplicate tab ids");',
+      'if (desired_pinned_wc_ids != expected_pinned_wc_ids)',
+      '"Pinned order must contain every final pinned tab exactly once"',
+      'if (is_noop)',
+      'tab_strip_model->SetTabPinned(original_target_index, pinned);',
+      'tab_strip_model->MoveWebContentsAt(',
+      'MirrorTabStripModelStateToHolders(',
+    ],
+    'atomic pinned mutation validates completely before touching TabStripModel and mirrors holder state once after the final layout',
+  )
+  assert.equal(countMatches(mutation, /MirrorTabStripModelStateToHolders\(/g), 1)
+  assert.equal(countMatches(mutation, /WriteTabOrderFallbackForEmbedder\(/g), 0)
+  assert.match(
+    mutation,
+    /NotifyTabMoved\([\s\S]*old_index_it->second,[\s\S]*static_cast<int32_t>\(index\)/,
+  )
+  assert.match(runtime, /const nativePinnedOrder = pinned \? requestedPinnedTabIds : options\.order/)
+  assert.match(runtime, /order: nativePinnedOrder/)
 })
 
 test('fork lazy restore placeholders enter the model as deferred holders', () => {
@@ -714,7 +979,7 @@ test('fork lazy restore placeholders enter the model as deferred holders', () =>
   )
   const modelOrder = sliceBetween(
     holder,
-    'std::optional<std::vector<int32_t>> ComputeTabStripModelOrderForEmbedder',
+    'std::optional<std::vector<int32_t>> ComputeTabStripModelOrderForEmbedder(\n    content::WebContents* embedder) {',
     'BrowserWindowInterface* GetBrowserWindowInterfaceForEmbedder',
   )
   const materialize = sliceBetween(
@@ -751,16 +1016,50 @@ test('fork lazy restore placeholders enter the model as deferred holders', () =>
     restore,
     /tab_diagnostic\.Set\("modelRestoreError", model_transfer\.error\)/,
   )
-  assert.match(restore, /model_restore_skipped_reason = "deferredModelTab"/)
+  assert.doesNotMatch(restore, /model_restore_skipped_reason = "deferredModelTab"/)
   assert.match(restore, /model_restore_skipped_reason = "unsupportedTabStripModel"/)
   assert.match(restore, /model_restore_skipped_reason = "insertFailed"/)
+  assert.match(
+    restore,
+    /TabStripModel\* restore_tab_strip_model =\s*GetAuthoritativeTabStripModelForEmbedder\(embedder\)/,
+  )
+  assert.doesNotMatch(restore, /deferred_model_tab \? nullptr/)
   assert.match(restore, /tab_diagnostic\.Set\("lazyBrowserTab", deferred_model_tab\)/)
+  assert.doesNotMatch(modelOrder, /holder_order/)
+  assert.doesNotMatch(modelOrder, /ComputeTabOrderForEmbedder\(embedder\)/)
+  assert.match(modelOrder, /model_order\.reserve\(tab_strip_model->count\(\)\)/)
   assert.match(
     modelOrder,
-    /tab_strip_model->count\(\) != static_cast<int>\(holder_order\.size\(\)\)/,
+    /WebContentsHolder::FromWebContents\(tab_strip_model->GetWebContentsAt\(/,
   )
+  assert.match(modelOrder, /holder->embedder_web_contents\(\) != embedder/)
+  assert.doesNotMatch(modelOrder, /CountLiveTabsForEmbedder\(embedder\)/)
   assert.match(materialize, /if \(HolderIsLive\(FromId\(wc_id\)\)\)\s*return true/)
   assert.doesNotMatch(materialize, /std::make_unique<WebContentsHolder>/)
+})
+
+test('fork restore insertion reuses tabs already inserted by the shadow model', () => {
+  const holder = readWorkspaceFile('electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
+  const insertHolderTab = sliceBetween(
+    holder,
+    'int InsertHolderTabIntoModel(',
+    'bool GetSortedTabStripModelIndicesForHolderIds',
+  )
+  const existingIndexCheck = insertHolderTab.indexOf(
+    'int existing_index = target_model->GetIndexOfWebContents(',
+  )
+  const detachedTabCreation = insertHolderTab.indexOf(
+    'std::make_unique<tabs::TabModel>(holder->web_contents(), target_model)',
+  )
+
+  assert.notEqual(existingIndexCheck, -1)
+  assert.notEqual(detachedTabCreation, -1)
+  assert.ok(existingIndexCheck < detachedTabCreation)
+  assert.match(insertHolderTab, /if \(existing_index != TabStripModel::kNoTab\)/)
+  assert.match(insertHolderTab, /target_model->SetTabPinned\(updated_index, pinned\)/)
+  assert.match(insertHolderTab, /target_model->MoveWebContentsAt\(/)
+  assert.match(insertHolderTab, /target_model->ActivateTabAt\(updated_index\)/)
+  assert.match(insertHolderTab, /return updated_index/)
 })
 
 test('fork live tab group details read visual state and index from TabGroupModel', () => {
@@ -1178,7 +1477,7 @@ test('fork live tab group order persistence is model-first with empty sidecar fa
   const moveWithModel = sliceBetween(
     holder,
     'bool WebContentsHolder::MoveToIndexWithTabStripModel',
-    'bool WebContentsHolder::ActivateWithTabStripModel',
+    'bool WebContentsHolder::SetPinnedWithTabStripModel',
   )
   const groupTransfer = sliceBetween(
     holder,
@@ -1457,8 +1756,8 @@ test('fork live tab group order persistence is model-first with empty sidecar fa
   )
   assert.equal(
     countMatches(holder, /RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs\(/g),
-    7,
-    'unsupported-live order refresh should keep one definition plus create fallback and holder-fallback branch callers',
+    6,
+    'unsupported-live order refresh should keep one definition plus create fallback and remaining holder-fallback branch callers',
   )
   assert.doesNotMatch(unsupportedOrderRefresh, /ClearSupportedLiveTabGroupSidecarNonMetadataRecords|PruneSupportedLiveTabGroupSidecarNonMetadataRecords/)
   assert.doesNotMatch(
@@ -1590,7 +1889,6 @@ test('fork live tab group order persistence is model-first with empty sidecar fa
   assert.doesNotMatch(createTab, /RefreshMixedBoundaryTabGroupSidecarRecordsFromLiveTabs\(/)
   for (const [name, source] of [
     ['moveToIndex', moveToIndex],
-    ['moveWithModel', moveWithModel],
     ['groupTabs', groupTabs],
     ['ungroupTabs', ungroupTabs],
     ['stash', stash],
@@ -1606,6 +1904,11 @@ test('fork live tab group order persistence is model-first with empty sidecar fa
       `${name} fallback should prune supported live records before unsupported display-order refresh`,
     )
   }
+  assert.doesNotMatch(
+    moveWithModel,
+    /RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs\(/,
+    'model-backed tab moves should not refresh unsupported holder display-order fallback',
+  )
   assert.match(
     createEmptyGroup,
     /ApplyPreservedEmptyTabGroupSidecarOrderIndex\(\s*&metadata,\s*ResolveRequestedPreservedEmptyTabGroupOrderIndex\(/,
@@ -2036,8 +2339,8 @@ test('fork tab group sidecar stores only empty and unsupported visual state', ()
   )
   assert.equal(
     countMatches(holder, /RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs\(/g),
-    7,
-    'unsupported-live order refresh should keep one helper definition plus create fallback and holder-fallback branch callers',
+    6,
+    'unsupported-live order refresh should keep one helper definition plus create fallback and remaining holder-fallback branch callers',
   )
   assert.equal(
     countMatches(holder, /ClearSupportedLiveTabGroupSidecarNonMetadataRecords\(/g),
@@ -2068,8 +2371,8 @@ test('fork tab group sidecar stores only empty and unsupported visual state', ()
   )
   assert.equal(
     countMatches(holder, /PruneSupportedLiveTabGroupSidecarNonMetadataRecords\(/g),
-    17,
-    'supported-live prune should keep one definition plus model-mutation and holder-fallback callers',
+    22,
+    'supported-live prune should keep one definition plus model-backed create, duplicate, mutation, bulk-move, and holder-fallback callers',
   )
   assert.match(supportedLiveRecordPrune, /Boolean supported-live cleanup\/fallback decision boundary/)
   assert.match(supportedLiveRecordPrune, /model-mutation[\s\S]*holder-fallback callers/)
@@ -2085,12 +2388,22 @@ test('fork tab group sidecar stores only empty and unsupported visual state', ()
     /if \(!FirstLiveHolderForTabGroupFromSupportedModel\(group_id\)\)\s*return false;\s*ClearSupportedLiveTabGroupSidecarNonMetadataRecords\(group_id\);\s*return true;/,
   )
   assert.doesNotMatch(supportedLiveRecordPrune, /FindTabGroupSidecarEntry|entry->|StageUnsupported|preserved_empty_|unsupported_live_display_|removed_event_|metadata_json|Build[A-Za-z]*TabGroupDetails|GetSupportedTabStripModelForEmbedder|ChangeTabGroupVisuals/)
+  const bulkMoveTabs = sliceBetween(
+    holder,
+    'bool WebContentsHolder::MoveTabsToIndexWithTabStripModel(',
+    'bool WebContentsHolder::SetPinnedWithTabStripModel(',
+  )
+  assert.match(
+    bulkMoveTabs,
+    /for \(int32_t affected_group_id : affected_group_ids\)\s*PruneSupportedLiveTabGroupSidecarNonMetadataRecords\(affected_group_id\);/,
+    'bulk TabStripModel moves should prune supported-live sidecars after mirroring affected groups',
+  )
   assert.equal(
     countMatches(
       holder,
       /if \(!PruneSupportedLiveTabGroupSidecarNonMetadataRecords\(group_id\)\) \{\s*RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs\(\s*group_id/g,
     ),
-    5,
+    4,
     'holder-fallback callers should branch from supported prune into unsupported display-order refresh',
   )
 

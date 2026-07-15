@@ -86,7 +86,13 @@ function applyPinnedRuntimeSectionMinHeight(
 
 function clearPinnedRuntimeTransform(element: HTMLElement) {
   if (element.dataset.sidebarPinnedRuntimeTransform !== 'true') return
+  // Removing both inline properties at once exposes the tile's stylesheet
+  // transform transition, which keeps compositing the old drag translation
+  // against the newly committed grid position. Resolve the identity style
+  // with transitions disabled before returning transition ownership to CSS.
+  element.style.setProperty('transition', 'none', 'important')
   element.style.removeProperty('transform')
+  void window.getComputedStyle(element).transform
   element.style.removeProperty('transition')
   element.style.removeProperty('will-change')
   delete element.dataset.sidebarPinnedRuntimeCleanupToken

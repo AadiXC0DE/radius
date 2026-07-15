@@ -658,10 +658,12 @@ import {
 } from '@shared/tabs/recently-closed'
 import {
   SAVED_TAB_GROUPS_LIST_CHANNEL,
+  SAVED_TAB_GROUPS_ENSURE_CHANNEL,
   SAVED_TAB_GROUPS_OPEN_CHANNEL,
   SAVED_TAB_GROUPS_REMOVE_CHANNEL,
   SAVED_TAB_GROUPS_SAVE_CHANNEL,
   type BrowserShellSavedTabGroup,
+  type BrowserShellSavedTabGroupEnsureRequest,
   type BrowserShellSavedTabGroupOpenRequest,
   type BrowserShellSavedTabGroupOpenResponse,
   type BrowserShellSavedTabGroupRemoveRequest,
@@ -2206,6 +2208,12 @@ export const browserShell = {
       SAVED_TAB_GROUPS_LIST_CHANNEL,
       request,
     ) as Promise<BrowserShellSavedTabGroup[]>
+  },
+  ensureSavedTabGroup: (request: BrowserShellSavedTabGroupEnsureRequest) => {
+    return ipcRenderer.invoke(
+      SAVED_TAB_GROUPS_ENSURE_CHANNEL,
+      request,
+    ) as Promise<BrowserShellSavedTabGroup | null>
   },
   saveTabGroup: (request: BrowserShellSavedTabGroupSaveRequest) => {
     return ipcRenderer.invoke(

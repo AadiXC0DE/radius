@@ -10,6 +10,7 @@ import type {
   BrowserShellPersistedNavigationHistory,
   BrowserShellTabSessionSnapshot,
 } from '../../shared/tabs/tab-session.ts'
+import { browserShellTabSessionSnapshotForNativeRestore } from '../../shared/tabs/tab-session.ts'
 import {
   metadataWithSolCoreSurfaceInstanceForInternalPageUrl,
   resolveInternalPageAlias,
@@ -276,7 +277,9 @@ export function buildBrowserWindowOptions(
     } as WebPreferences,
   }
   if (resolvedBrowserTabSessionWindow?.tabs.length) {
-    options.browserTabSessionWindow = resolvedBrowserTabSessionWindow
+    options.browserTabSessionWindow = browserShellTabSessionSnapshotForNativeRestore(
+      resolvedBrowserTabSessionWindow,
+    )
     options.browserTabSessionOptions = {
       allowPopups: true,
       allowChromeHistory: true,
