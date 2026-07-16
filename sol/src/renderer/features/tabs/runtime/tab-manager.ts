@@ -2134,27 +2134,56 @@ export class TabManager {
     }
 
     const orderedHandles: WebContentsHandle[] = []
+    const adoptedHandles: WebContentsHandle[] = []
+    const unresolvedIds: number[] = []
     for (const id of ids) {
-      const handle = handleById.get(id)
+      let handle = handleById.get(id)
       if (!handle) {
-        throw new Error(`[tab-manager] authoritative snapshot references unknown tab ${id}`)
+        // The accepted snapshot is authoritative: an id Sol has not attached
+        // is a natively created tab (popup, extension, devtools) racing this
+        // transaction, not a contract violation. Adopt it like the event
+        // path does instead of failing the mutation.
+        const resolved = getWebContentsNamespace().fromId(id, { adopt: true })
+        if (resolved) {
+          handle = resolved
+          handleById.set(id, resolved)
+          adoptedHandles.push(resolved)
+        }
+      }
+      if (!handle) {
+        // Unresolvable ids are tabs destroyed between the accepted snapshot
+        // and this sync; the close event that follows reconciles them. An id
+        // that stays unresolvable across events would be a fork API defect.
+        unresolvedIds.push(id)
+        continue
       }
       orderedHandles.push(handle)
     }
-
-    const nativeIdSet = new Set(ids)
-    const next = [
-      ...orderedHandles,
-      ...this.tabs.filter((handle) => !nativeIdSet.has(handle.id)),
-    ]
-    if (
-      next.length === this.tabs.length &&
-      next.every((handle, index) => handle === this.tabs[index])
-    ) {
-      return
+    if (unresolvedIds.length > 0) {
+      console.error(
+        '[tab-manager] authoritative snapshot references unresolvable tabs; keeping prior projection entries',
+        { unresolvedIds },
+      )
     }
-    this.tabs = next
-    this.emit()
+
+    this.batch(() => {
+      for (const handle of adoptedHandles) {
+        this.adopt(handle)
+      }
+      const nativeIdSet = new Set(ids)
+      const next = [
+        ...orderedHandles,
+        ...this.tabs.filter((handle) => !nativeIdSet.has(handle.id)),
+      ]
+      if (
+        next.length === this.tabs.length &&
+        next.every((handle, index) => handle === this.tabs[index])
+      ) {
+        return
+      }
+      this.tabs = next
+      this.emit()
+    })
   }
 
   reorderLocal(orderedHandles: readonly WebContentsHandle[]): void {

@@ -730,3 +730,73 @@ test('TabManager reorder applies a long single-tab drag as one native move', () 
     restoreWindow()
   }
 })
+
+test('TabManager adopts natively created tabs referenced by an accepted snapshot', () => {
+  const { createNativeTab, restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const first = createNativeTab('https://one.example/')
+    const second = createNativeTab('https://two.example/')
+    manager.batch(() => {
+      manager.adopt(first)
+      manager.adopt(second)
+    })
+
+    // A popup/extension tab created natively between Sol transactions: it is
+    // in the native window (and therefore in accepted snapshots) but Sol has
+    // never attached it.
+    const popup = createNativeTab('https://popup.example/')
+
+    manager.move(second, 0)
+
+    const ids = manager.list().map((handle) => handle.id)
+    assert.deepEqual(
+      ids,
+      [second.id, first.id, popup.id],
+      'accepted snapshot order applies and the unknown native tab is adopted in place',
+    )
+    assert.equal(
+      manager.getSnapshot().observedStates.get(popup as unknown as WebContentsHandle)?.url,
+      'https://popup.example/',
+      'adopted tab seeds observed state from native',
+    )
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('TabManager keeps the prior projection when a snapshot id cannot be resolved', () => {
+  const { createNativeTab, restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const first = createNativeTab('https://one.example/')
+    const second = createNativeTab('https://two.example/')
+    manager.batch(() => {
+      manager.adopt(first)
+      manager.adopt(second)
+    })
+    const ghost = createNativeTab('https://ghost.example/')
+
+    // Simulate the tab dying between the accepted snapshot and the sync:
+    // the id is in the snapshot but no handle resolves any more.
+    const namespace = (globalThis as unknown as {
+      window: { webContents: { fromId: (id: number, options?: unknown) => unknown } }
+    }).window.webContents
+    const originalFromId = namespace.fromId
+    namespace.fromId = (id: number, options?: unknown) =>
+      id === ghost.id ? null : originalFromId(id, options)
+    try {
+      manager.move(second, 0)
+    } finally {
+      namespace.fromId = originalFromId
+    }
+
+    assert.deepEqual(
+      manager.list().map((handle) => handle.id),
+      [second.id, first.id],
+      'mutation commits with the resolvable snapshot ids and no throw',
+    )
+  } finally {
+    restoreWindow()
+  }
+})
