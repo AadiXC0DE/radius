@@ -393,6 +393,44 @@ test('TabManager skips identical observed-state updates', () => {
   }
 })
 
+test('TabManager folds native activation acknowledgements without publishing an echo render', async () => {
+  const { restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const first = manager.open() as unknown as FakeWebContents
+    const second = manager.open() as unknown as FakeWebContents
+    await waitForTabManagerSnapshotEmit()
+    manager.updateObservedState(first as unknown as WebContentsHandle, { highlighted: true })
+    manager.updateObservedState(second as unknown as WebContentsHandle, { highlighted: false })
+
+    let emitCount = 0
+    const unsubscribe = manager.subscribe(() => {
+      emitCount += 1
+    })
+    const before = manager.getSnapshot()
+
+    manager.foldNativeActivationAck(second.id)
+
+    assert.notEqual(manager.getSnapshot(), before)
+    assert.equal(manager.observedState(first as unknown as WebContentsHandle)?.highlighted, false)
+    assert.equal(manager.observedState(second as unknown as WebContentsHandle)?.highlighted, true)
+    assert.equal(emitCount, 0)
+
+    first.pushObservedState({ highlighted: false, topEdgeColor: null })
+    second.pushObservedState({ highlighted: true, frozen: false, topEdgeColor: '#ffffff' })
+    await waitForTabManagerSnapshotEmit()
+    unsubscribe()
+    assert.equal(emitCount, 0)
+    assert.equal(manager.observedState(second as unknown as WebContentsHandle)?.frozen, false)
+    assert.equal(
+      manager.observedState(second as unknown as WebContentsHandle)?.topEdgeColor,
+      '#ffffff',
+    )
+  } finally {
+    restoreWindow()
+  }
+})
+
 test('TabManager seeds initial native navigation state when a tab attaches', () => {
   const { restoreWindow } = installWebContentsCreate()
   try {

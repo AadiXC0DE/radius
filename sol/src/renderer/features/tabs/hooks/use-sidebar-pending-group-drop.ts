@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useReducer, useRef, useState } from 'react'
 
 import { logSidebarPreviewTransition } from '@renderer/features/tabs/lib/sidebar-drag-preview-log'
 import {
@@ -10,12 +10,17 @@ import { recordSidebarDragPerformanceCounter } from '@renderer/features/tabs/lib
 import {
   commitSidebarPendingGroupDrop,
 } from '@renderer/features/tabs/lib/sidebar-pending-group-drop-commit'
+import {
+  initialSidebarDragCommitLifecycle,
+  reduceSidebarDragCommitLifecycle,
+} from '@renderer/features/tabs/lib/sidebar-drag-commit-lifecycle'
 
 type MoveTabToSidebarSlot = (
   tabIds: number[],
   targetOrderIndex: number,
   targetGroup: { groupId: string; tabIndex?: number } | null,
-) => void
+  options?: { operationId?: string },
+) => { acceptedRevision: number } | null | Promise<{ acceptedRevision: number } | null>
 
 type UseSidebarPendingGroupDropOptions = {
   moveTabToSidebarSlot: MoveTabToSidebarSlot
@@ -26,6 +31,11 @@ export function useSidebarPendingGroupDrop({
 }: UseSidebarPendingGroupDropOptions) {
   const [pendingGroupDrop, setPendingGroupDrop] = useState<SidebarPendingGroupDropProjection | null>(null)
   const pendingGroupDropRef = useRef<SidebarPendingGroupDropProjection | null>(null)
+  const [commitLifecycle, dispatchCommitLifecycle] = useReducer(
+    reduceSidebarDragCommitLifecycle,
+    initialSidebarDragCommitLifecycle,
+  )
+  const commitSequenceRef = useRef(0)
 
   const updatePendingGroupDrop = useCallback(
     (next: SidebarPendingGroupDropProjection | null) => {
@@ -59,7 +69,7 @@ export function useSidebarPendingGroupDrop({
   }, [])
 
   const commitPendingGroupDrop = useCallback(
-    (tabId: number) => {
+    async (tabId: number): Promise<boolean> => {
       const pending = pendingGroupDropRef.current
       if (!pending || pending.tabId !== tabId) {
         logSidebarDragDebug('commit-pending-group-drop:skipped', {
@@ -74,7 +84,7 @@ export function useSidebarPendingGroupDrop({
             : null,
           tabId,
         })
-        return
+        return false
       }
       logSidebarDragDebug('commit-pending-group-drop', {
         pending: {
@@ -87,15 +97,40 @@ export function useSidebarPendingGroupDrop({
         },
         tabId,
       })
+      commitSequenceRef.current += 1
+      const operationId = `sidebar-drop-${tabId}-${commitSequenceRef.current}`
+      dispatchCommitLifecycle({ type: 'begin', operationId, tabId })
       recordSidebarDragPerformanceCounter('commitWrites')
       try {
-        commitSidebarPendingGroupDrop({
+        const result = await commitSidebarPendingGroupDrop({
           moveTabToSidebarSlot,
+          operationId,
           pendingGroupDrop: pending,
           tabId,
         })
+        if (!result) {
+          dispatchCommitLifecycle({ type: 'reject', operationId })
+          return false
+        }
+        dispatchCommitLifecycle({
+          type: 'accept',
+          acceptedRevision: result.acceptedRevision,
+          operationId,
+        })
+        return true
+      } catch (error) {
+        // A failed semantic commit must not strand the drag preview. Report the
+        // failure, then let the pointer-release path finish visual teardown.
+        console.error('[browser-shell] failed to commit sidebar pending group drop', error)
+        dispatchCommitLifecycle({ type: 'reject', operationId })
+        return false
       } finally {
-        clearPendingGroupDrop()
+        // A newer gesture may begin while this native commit is awaiting its
+        // reply. Never let the older operation clear the newer gesture's
+        // independently projected target.
+        if (pendingGroupDropRef.current === pending) {
+          clearPendingGroupDrop()
+        }
       }
     },
     [clearPendingGroupDrop, moveTabToSidebarSlot],
@@ -103,6 +138,7 @@ export function useSidebarPendingGroupDrop({
 
   return {
     clearPendingGroupDrop,
+    commitLifecycle,
     commitPendingGroupDrop,
     pendingGroupDrop,
     pendingGroupDropRef,

@@ -6,6 +6,7 @@ import {
   readPreparedSidebarDragScenePlacementTable,
   resolvePreparedSidebarDragScenePlacementSlot,
   resolvePreparedSidebarDragSceneTargetCommand,
+  sidebarDragScenePlacementGeometryKey,
   writePreparedSidebarDragScenePlacementTable,
 } from '../../src/renderer/features/tabs/lib/sidebar-drag-scene.ts'
 import {
@@ -64,6 +65,15 @@ test('prepared sidebar drag scene owns placement target tables', () => {
   assert.equal(readPreparedSidebarDragScenePlacementTable(scene, 'normal|drag-1'), table)
   assert.equal(resolvePreparedSidebarDragScenePlacementSlot(scene, 'normal|drag-1', 24), slot)
   assert.equal(resolvePreparedSidebarDragScenePlacementSlot(scene, 'normal|missing', 24), null)
+})
+
+test('prepared sidebar drag scene keeps placement geometry stable across preview reflows', () => {
+  const scene = prepareSidebarDragScene(emptyTransaction())
+
+  assert.equal(sidebarDragScenePlacementGeometryKey(scene, 4), 'gesture')
+  assert.equal(sidebarDragScenePlacementGeometryKey(scene, 5), 'gesture')
+  assert.equal(sidebarDragScenePlacementGeometryKey(null, 4), 'geometry:4')
+  assert.equal(sidebarDragScenePlacementGeometryKey(null, 5), 'geometry:5')
 })
 
 test('prepared sidebar drag scene owns transform command lookup', () => {

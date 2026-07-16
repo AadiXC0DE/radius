@@ -534,12 +534,18 @@ declare global {
     backgroundUrls?: string[]
     timeoutMs?: number
     forceNewActive?: boolean
+    permissionPolicy?: 'default' | 'block'
   }
 
   type BrowserShellBenchmarkOpenTabSetResponse = {
     activeTabId: number | null
     backgroundTabIds: number[]
     loadResults: BrowserShellBenchmarkTabLoadResult[]
+    permissionPolicy: {
+      policy: 'default' | 'block'
+      appliedTypes: string[]
+      verifiedTypes: string[]
+    }
     snapshot: BrowserShellBenchmarkTabSnapshot[]
   }
 
@@ -954,6 +960,10 @@ declare global {
     whenReady?: () => Promise<void>
     favicons?: ReadonlyArray<string>
     readonly metadata?: unknown
+    contentSettings?: {
+      setDefault(type: string, value: string): Promise<void>
+      getDefault(type: string): Promise<unknown>
+    }
   }
 
   type BrowserShellElectronWebContentsRef = number | ElectronWebContents
@@ -1212,6 +1222,7 @@ declare global {
       }
 
   interface BrowserShellElectronWebContentsTabTransaction {
+    expectedRevision?: number
     label?: string
     operationId?: string
     source?: BrowserShellElectronWebContentsCurrentWindowOperationSource
@@ -1241,7 +1252,7 @@ declare global {
     success: boolean
     error?: string
     handle: ElectronWebContents | null
-    snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
+    activeTabId: number | null
     acceptedRevision: number
     acceptedLayoutRevision: number
   }
@@ -1513,6 +1524,9 @@ declare global {
     applyTabTransaction(
       transaction: BrowserShellElectronWebContentsTabTransaction,
     ): BrowserShellElectronWebContentsTabTransactionResult
+    applyTabTransactionAsync(
+      transaction: BrowserShellElectronWebContentsTabTransaction,
+    ): Promise<BrowserShellElectronWebContentsTabTransactionResult>
     getTabLayoutSnapshot(
       anchor?: BrowserShellElectronWebContentsRef,
     ): BrowserShellElectronWebContentsTabLayoutSnapshot

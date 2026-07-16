@@ -48,6 +48,24 @@ test('Electron renderer webContents.getAll reuses existing handles without nativ
   )
 })
 
+test('Electron current-window snapshots trust the bulk native tuple without per-tab sync hydration', async () => {
+  const source = await readFile(webContentsSourcePath, 'utf8')
+  const snapshotStart = source.indexOf('function createCurrentWindowSnapshot(')
+  const snapshotEnd = source.indexOf('\nfunction emitCurrentWindowSnapshot(', snapshotStart)
+  const snapshotSource = source.slice(snapshotStart, snapshotEnd)
+
+  assert.match(
+    snapshotSource,
+    /if \(!nativeState\) \{[\s\S]*?handle\._hydrateFromBinding\(\)/,
+    'bulk native state should eliminate per-handle synchronous hydration',
+  )
+  assert.doesNotMatch(
+    snapshotSource,
+    /for \(const handle of currentHandles\) \{\s*handle\._hydrateFromBinding\(\);?\s*\}\s*const handleById/,
+    'snapshot construction must not unconditionally rehydrate every tab',
+  )
+})
+
 test('Electron renderer restore uses the native bulk restore path', async () => {
   const source = await readFile(webContentsSourcePath, 'utf8')
   const restoreStart = source.indexOf('  restoreWindowSession(\n    session: WebContentsRestoreWindowSession,')

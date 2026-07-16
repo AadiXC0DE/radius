@@ -70,7 +70,7 @@ export function useSidebarPointerGestureController(options: UseSidebarPointerGes
     const current = context.dragSessionRef.current
     context.dragSessionRef.current = null
     if (current) {
-      context.commitPendingGroupDrop(current.tabId)
+      await context.commitPendingGroupDrop(current.tabId)
     } else {
       context.clearPendingGroupDrop()
     }

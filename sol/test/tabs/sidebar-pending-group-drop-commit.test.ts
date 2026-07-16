@@ -6,15 +6,18 @@ import {
   resolveSidebarPendingGroupDropCommit,
 } from '../../src/renderer/features/tabs/lib/sidebar-pending-group-drop-commit.ts'
 
-test('simulation: committing the selected group pending drop moves the tab into the target group slot', () => {
+test('simulation: committing the selected group pending drop awaits the accepted native revision', async () => {
   const calls: Array<{
     tabIds: number[]
     targetGroup: { groupId: string; tabIndex?: number } | null
     targetOrderIndex: number
   }> = []
-  const didCommit = commitSidebarPendingGroupDrop({
-    moveTabToSidebarSlot: (tabIds, targetOrderIndex, targetGroup) => {
+  const result = await commitSidebarPendingGroupDrop({
+    operationId: 'drop-2',
+    moveTabToSidebarSlot: async (tabIds, targetOrderIndex, targetGroup, options) => {
       calls.push({ tabIds, targetGroup, targetOrderIndex })
+      assert.equal(options?.operationId, 'drop-2')
+      return { acceptedRevision: 41 }
     },
     pendingGroupDrop: {
       tabId: 2,
@@ -25,7 +28,7 @@ test('simulation: committing the selected group pending drop moves the tab into 
     tabId: 2,
   })
 
-  assert.equal(didCommit, true)
+  assert.deepEqual(result, { acceptedRevision: 41 })
   assert.deepEqual(calls, [
     {
       tabIds: [2],
@@ -35,9 +38,9 @@ test('simulation: committing the selected group pending drop moves the tab into 
   ])
 })
 
-test('pending group drop commit ignores a different dragged tab', () => {
+test('pending group drop commit ignores a different dragged tab', async () => {
   let callCount = 0
-  const didCommit = commitSidebarPendingGroupDrop({
+  const result = await commitSidebarPendingGroupDrop({
     moveTabToSidebarSlot: () => {
       callCount += 1
     },
@@ -50,7 +53,7 @@ test('pending group drop commit ignores a different dragged tab', () => {
     tabId: 2,
   })
 
-  assert.equal(didCommit, false)
+  assert.equal(result, null)
   assert.equal(callCount, 0)
 })
 

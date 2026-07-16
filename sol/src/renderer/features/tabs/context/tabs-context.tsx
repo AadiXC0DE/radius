@@ -4,6 +4,7 @@ import {
   type BrowserTab,
   type BrowserTabSelectionOptions,
   type MoveTabToSidebarSlotOptions,
+  type MoveTabToSidebarSlotResult,
   useContentViewRuntime,
 } from '@renderer/features/tabs/hooks/use-contentview-runtime'
 import type { WebContentsHandle } from '@renderer/features/tabs/runtime/tab-manager'
@@ -14,10 +15,12 @@ import type {
 } from '@renderer/features/tabs/groups/tab-groups'
 import type {
   SplitDirection,
+  TabSlotNode,
   TabSlotsState,
   TabSlotView,
 } from '@renderer/features/tabs/lib/tab-slots'
 import { flattenLeaves } from '@renderer/features/tabs/lib/tab-slots'
+import { applyBenchmarkPermissionPolicy } from '@renderer/features/tabs/lib/benchmark-permission-policy'
 import { useTabSwitcher } from '@renderer/features/tabs/hooks/use-tab-switcher'
 import { useCurrentProfile } from '@renderer/features/profiles/hooks/use-current-profile'
 import {
@@ -408,6 +411,17 @@ function useBrowserShellBenchmarkBridge(runtime: ContentViewRuntime): void {
           ? request.backgroundUrls.map((url) => url.trim()).filter(Boolean)
           : []
         const forceNewActive = request.forceNewActive === true
+        const permissionPolicy = request.permissionPolicy ?? 'default'
+
+        const permissionAnchorTab = runtime.browser.tabs.find((tab) => tab.active)
+          ?? runtime.browser.tabs[0]
+        const permissionAnchorWebContents = permissionAnchorTab
+          ? runtime.getWebContentsById(permissionAnchorTab.tabId)
+          : null
+        const permissionPolicyResult = await applyBenchmarkPermissionPolicy(
+          permissionAnchorWebContents,
+          permissionPolicy,
+        )
 
         let activeTabId = runtime.browser.tabs.find((tab) => tab.active)?.tabId ?? null
         if (activeUrl) {
@@ -440,6 +454,7 @@ function useBrowserShellBenchmarkBridge(runtime: ContentViewRuntime): void {
           activeTabId,
           backgroundTabIds,
           loadResults,
+          permissionPolicy: permissionPolicyResult,
           snapshot: benchmarkTabSnapshots(runtime),
         }
       },
@@ -660,7 +675,7 @@ interface TabsContextProps {
     newIndex: number,
     targetGroup: TabGroupMembershipTarget,
     options?: MoveTabToSidebarSlotOptions,
-  ) => void
+  ) => Promise<MoveTabToSidebarSlotResult | null>
   setActiveTab: (tabId: number, options?: BrowserTabSelectionOptions) => Promise<void>
   splitTabWithTab: (
     tabId: number,
@@ -809,6 +824,7 @@ type TabsBarContextProps = Pick<
   TabsContextProps,
   | 'tabs'
   | 'tabGroups'
+  | 'projectsById'
   | 'editingTabGroupId'
   | 'tabSlots'
   | 'activeTabId'
@@ -826,6 +842,7 @@ type TabsBarContextProps = Pick<
   | 'reorderTab'
   | 'reorderTabBlock'
   | 'reorderTabGroup'
+  | 'moveTabToSidebarSlot'
   | 'returnTabTearOutToDockedReplica'
   | 'setActiveTab'
   | 'setTabPinned'
@@ -844,6 +861,8 @@ type TabsBarContextProps = Pick<
   | 'addTabToGroup'
   | 'duplicateTab'
   | 'createWorktreeFromProjectGroup'
+  | 'createWorktreeFromProjectSection'
+  | 'creatingWorktreeRootPath'
   | 'deleteWorktreeFromProjectGroup'
   | 'setTabTitleOverride'
   | 'renameTabGroup'
@@ -860,6 +879,7 @@ type TabsBarContextProps = Pick<
   | 'updateTabTearOutPreview'
   | 'popoverPreviewTabId'
   | 'setPopoverPreviewTabId'
+  | 'tabSwitcherHighlightedTabId'
 >
 
 const TabsBarContext = createContext<TabsBarContextProps | undefined>(undefined)
@@ -867,11 +887,14 @@ type TabsBarContextStateProps = Pick<
   TabsBarContextProps,
   | 'tabs'
   | 'tabGroups'
+  | 'projectsById'
   | 'editingTabGroupId'
   | 'tabSlots'
   | 'activeTabId'
   | 'activeCellId'
+  | 'creatingWorktreeRootPath'
   | 'popoverPreviewTabId'
+  | 'tabSwitcherHighlightedTabId'
 >
 type TabsBarContextActionProps = Omit<TabsBarContextProps, keyof TabsBarContextStateProps>
 
@@ -932,6 +955,22 @@ type TabsFrameContextProps = Pick<
 const TabsFrameActionContext = createContext<TabsFrameActionContextProps | undefined>(undefined)
 const TabsFrameContext = createContext<TabsFrameContextProps | undefined>(undefined)
 
+function tabSlotNodesHaveSameTabsBarStructure(
+  left: TabSlotNode,
+  right: TabSlotNode,
+): boolean {
+  if (left.kind !== right.kind || left.id !== right.id) return false
+  if (left.kind === 'leaf' || right.kind === 'leaf') {
+    return left.kind === 'leaf' && right.kind === 'leaf' && left.tabId === right.tabId
+  }
+  return left.axis === right.axis &&
+    left.children.length === right.children.length &&
+    left.children.every((child, index) =>
+      tabSlotNodesHaveSameTabsBarStructure(child, right.children[index])) &&
+    (left.sizes?.length ?? 0) === (right.sizes?.length ?? 0) &&
+    (left.sizes ?? []).every((size, index) => size === right.sizes?.[index])
+}
+
 function tabSlotViewsHaveSameTabsBarStructure(
   left: readonly TabSlotView[],
   right: readonly TabSlotView[],
@@ -940,7 +979,7 @@ function tabSlotViewsHaveSameTabsBarStructure(
     left.every((slot, index) => {
       const other = right[index]
       return slot.slotId === other.slotId &&
-        slot.root === other.root &&
+        tabSlotNodesHaveSameTabsBarStructure(slot.root, other.root) &&
         slot.split === other.split &&
         slot.leaves.length === other.leaves.length &&
         slot.leaves.every((leaf, leafIndex) => {
@@ -956,6 +995,49 @@ function useStableTabsBarTabSlots(tabSlots: TabSlotView[]): TabSlotView[] {
     stableTabSlotsRef.current = tabSlots
   }
   return stableTabSlotsRef.current
+}
+
+function tabsHaveSameTabsBarPresentation(
+  left: readonly BrowserTab[],
+  right: readonly BrowserTab[],
+): boolean {
+  return left.length === right.length && left.every((tab, index) => {
+    const other = right[index]
+    return tab.tabId === other.tabId &&
+      tab.url === other.url &&
+      tab.title === other.title &&
+      tab.displayTitle === other.displayTitle &&
+      tab.displayTitleSource === other.displayTitleSource &&
+      tab.faviconStatus === other.faviconStatus &&
+      tab.hoverPreviewText === other.hoverPreviewText &&
+      tab.diffStats?.additions === other.diffStats?.additions &&
+      tab.diffStats?.deletions === other.diffStats?.deletions &&
+      tab.pinned === other.pinned &&
+      tab.groupId === other.groupId &&
+      tab.needsAttention === other.needsAttention &&
+      tab.audible === other.audible &&
+      tab.muted === other.muted &&
+      tab.materialized === other.materialized &&
+      tab.loading === other.loading &&
+      tab.loadProgress === other.loadProgress &&
+      tab.mediaCapture.capturingAudio === other.mediaCapture.capturingAudio &&
+      tab.mediaCapture.capturingVideo === other.mediaCapture.capturingVideo &&
+      tab.mediaCapture.capturingTab === other.mediaCapture.capturingTab &&
+      tab.mediaCapture.capturingWindow === other.mediaCapture.capturingWindow &&
+      tab.mediaCapture.capturingDisplay === other.mediaCapture.capturingDisplay &&
+      tab.mediaCapture.beingMirrored === other.mediaCapture.beingMirrored &&
+      tab.mediaCapture.beingCaptured === other.mediaCapture.beingCaptured &&
+      tab.favicons.length === other.favicons.length &&
+      tab.favicons.every((favicon, faviconIndex) => favicon === other.favicons[faviconIndex])
+  })
+}
+
+function useStableTabsBarTabs(tabs: BrowserTab[]): BrowserTab[] {
+  const stableTabsRef = React.useRef<BrowserTab[]>(tabs)
+  if (!tabsHaveSameTabsBarPresentation(stableTabsRef.current, tabs)) {
+    stableTabsRef.current = tabs
+  }
+  return stableTabsRef.current
 }
 
 function createBrowserViewContext(
@@ -2144,13 +2226,15 @@ export function TabsContextProvider({
       openAdvancedSettings: (...args) => currentActions().openAdvancedSettings(...args),
     }
   }, [])
+  const stableTabSlots = useStableTabsBarTabSlots(runtime.tabSlots)
+  const tabsBarTabs = useStableTabsBarTabs(runtime.browser.tabs)
 
   const tabsFrameContextValue = useMemo<TabsFrameContextProps>(() => ({
     browser: runtime.browser,
     tabs: runtime.browser.tabs,
     activeTabId,
     activeCellId: runtime.activeCellId,
-    tabSlots: runtime.tabSlots,
+    tabSlots: stableTabSlots,
     getWebContentsById: tabsFrameActions.getWebContentsById,
     bindContentView: tabsFrameActions.bindContentView,
     setActiveTab: tabsFrameActions.setActiveTab,
@@ -2168,10 +2252,9 @@ export function TabsContextProvider({
     activeTabId,
     runtime.activeCellId,
     runtime.browser,
-    runtime.tabSlots,
+    stableTabSlots,
     tabsFrameActions,
   ])
-  const tabsBarTabSlots = useStableTabsBarTabSlots(runtime.tabSlots)
 
   const tabsBarActionRef = React.useRef<TabsBarContextActionProps | null>(null)
   tabsBarActionRef.current = {
@@ -2188,6 +2271,7 @@ export function TabsContextProvider({
     reorderTab: runtime.reorderTab,
     reorderTabBlock: runtime.reorderTabBlock,
     reorderTabGroup: runtime.reorderTabGroup,
+    moveTabToSidebarSlot: runtime.moveTabToSidebarSlot,
     returnTabTearOutToDockedReplica: runtime.returnTabTearOutToDockedReplica,
     setActiveTab: runtime.switchTab,
     setTabPinned: runtime.setTabPinned,
@@ -2206,6 +2290,7 @@ export function TabsContextProvider({
     createGroupWithTab: runtime.createGroupWithTab,
     addTabToGroup: runtime.addTabToGroup,
     createWorktreeFromProjectGroup,
+    createWorktreeFromProjectSection,
     deleteWorktreeFromProjectGroup,
     setTabTitleOverride,
     duplicateTab: runtime.duplicateTab,
@@ -2246,6 +2331,7 @@ export function TabsContextProvider({
       reorderTab: (...args) => currentActions().reorderTab(...args),
       reorderTabBlock: (...args) => currentActions().reorderTabBlock(...args),
       reorderTabGroup: (...args) => currentActions().reorderTabGroup(...args),
+      moveTabToSidebarSlot: (...args) => currentActions().moveTabToSidebarSlot(...args),
       returnTabTearOutToDockedReplica: (...args) => currentActions().returnTabTearOutToDockedReplica(...args),
       setActiveTab: (...args) => currentActions().setActiveTab(...args),
       setTabPinned: (...args) => currentActions().setTabPinned(...args),
@@ -2264,6 +2350,7 @@ export function TabsContextProvider({
       addTabToGroup: (...args) => currentActions().addTabToGroup(...args),
       duplicateTab: (...args) => currentActions().duplicateTab(...args),
       createWorktreeFromProjectGroup: (...args) => currentActions().createWorktreeFromProjectGroup(...args),
+      createWorktreeFromProjectSection: (...args) => currentActions().createWorktreeFromProjectSection(...args),
       deleteWorktreeFromProjectGroup: (...args) => currentActions().deleteWorktreeFromProjectGroup(...args),
       setTabTitleOverride: (...args) => currentActions().setTabTitleOverride(...args),
       renameTabGroup: (...args) => currentActions().renameTabGroup(...args),
@@ -2283,23 +2370,29 @@ export function TabsContextProvider({
   }, [])
 
   const tabsBarContextValue = useMemo<TabsBarContextProps>(() => ({
-    tabs: runtime.browser.tabs,
+    tabs: tabsBarTabs,
     tabGroups: runtime.tabGroups,
+    projectsById,
     editingTabGroupId: runtime.editingTabGroupId,
-    tabSlots: tabsBarTabSlots,
+    tabSlots: stableTabSlots,
     activeTabId,
     activeCellId: runtime.activeCellId,
+    creatingWorktreeRootPath,
     ...tabsBarActions,
     popoverPreviewTabId,
+    tabSwitcherHighlightedTabId,
   }), [
     activeTabId,
+    creatingWorktreeRootPath,
     popoverPreviewTabId,
+    projectsById,
     runtime.activeCellId,
-    runtime.browser.tabs,
     runtime.editingTabGroupId,
     runtime.tabGroups,
-    tabsBarTabSlots,
+    tabSwitcherHighlightedTabId,
     tabsBarActions,
+    tabsBarTabs,
+    stableTabSlots,
   ])
 
   return (

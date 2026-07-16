@@ -270,6 +270,67 @@ async function waitFor(hostClient, expression, label, timeoutMs = 30_000) {
   throw new Error(`Timed out waiting for ${label}; last value: ${JSON.stringify(lastValue)}`)
 }
 
+async function waitForNativeGroupOrder(hostClient, groupId, expectedOrder, label, timeoutMs = 30_000) {
+  const startedAt = Date.now()
+  let actualOrder = []
+  while (Date.now() - startedAt < timeoutMs) {
+    actualOrder = await hostClient.evaluate(`window.webContents.getCurrentWindowSnapshot().states
+      .filter((state) => state.groupId === ${groupId})
+      .map((state) => state.id)`)
+    if (JSON.stringify(actualOrder) === JSON.stringify(expectedOrder)) return actualOrder
+    await sleep(100)
+  }
+  const rapidDebug = await hostClient.evaluate(`({
+    events: (window.__rapidPointerEvents ?? []).slice(-80),
+  })`)
+  throw new Error(
+    `Timed out waiting for ${label}; expected ${JSON.stringify(expectedOrder)}, got ${JSON.stringify(actualOrder)}; debug ${JSON.stringify(rapidDebug)}`,
+  )
+}
+
+async function waitForDomGroupOrder(hostClient, groupDomId, expectedOrder, label, timeoutMs = 30_000) {
+  const startedAt = Date.now()
+  let actualOrder = []
+  while (Date.now() - startedAt < timeoutMs) {
+    actualOrder = await hostClient.evaluate(`Array.from(document.querySelectorAll(
+      '.tabs-sidebar__pinned-groups-section '
+        + '.tabs-sidebar__group-row--tab[data-group-id="' + CSS.escape(${JSON.stringify(groupDomId)}) + '"] '
+        + '.tabs-sidebar__tab[data-tab-id]'
+    )).map((element) => Number(element.dataset.tabId))`)
+    if (JSON.stringify(actualOrder) === JSON.stringify(expectedOrder)) return actualOrder
+    await sleep(100)
+  }
+  throw new Error(
+    `Timed out waiting for ${label}; expected ${JSON.stringify(expectedOrder)}, got ${JSON.stringify(actualOrder)}`,
+  )
+}
+
+async function waitForStablePinnedGroupGeometry(hostClient, groupDomId) {
+  await hostClient.evaluate('delete window.__pinnedGroupGeometrySignature')
+  await waitFor(hostClient, `(() => {
+    const rows = Array.from(document.querySelectorAll(
+      '.tabs-sidebar__pinned-groups-section '
+        + '.tabs-sidebar__group-row--tab[data-group-id="' + CSS.escape(${JSON.stringify(groupDomId)}) + '"]',
+    )).filter((element) => {
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+    });
+    const section = rows[0]?.closest('.tabs-sidebar__pinned-groups-section');
+    if (!section) return false;
+    const rect = section.getBoundingClientRect();
+    const signature = JSON.stringify({
+      bottom: Math.round(rect.bottom * 10) / 10,
+      height: Math.round(rect.height * 10) / 10,
+      rowCount: rows.length,
+      top: Math.round(rect.top * 10) / 10,
+    });
+    const stable = window.__pinnedGroupGeometrySignature === signature;
+    window.__pinnedGroupGeometrySignature = signature;
+    return stable;
+  })()`, 'stable pinned group geometry')
+}
+
 function pageUrl(label) {
   return `data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><title>${label}</title><body>${label}</body>`)}`
 }
@@ -326,6 +387,20 @@ async function installProbe(hostClient) {
         document.querySelectorAll('.tabs-sidebar__pinned-tab[data-tab-id]'),
         (element) => Number(element.dataset.tabId),
       );
+      const groupOrder = (groupDomId) => groupDomId
+        ? Array.from(
+            document.querySelectorAll(
+              '.tabs-sidebar__pinned-groups-section '
+                + '.tabs-sidebar__group-row--tab[data-group-id="' + CSS.escape(groupDomId) + '"]',
+            ),
+          )
+            .filter((element) => {
+              const rect = element.getBoundingClientRect();
+              const style = getComputedStyle(element);
+              return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+            })
+            .map((element) => element.textContent.replace(/\\s+/g, ' ').trim())
+        : [];
       const snapshot = () => {
         if (!state) return;
         const sourceSelector = [
@@ -343,6 +418,7 @@ async function installProbe(hostClient) {
           sourceVisible: visible(source),
           ghostVisible: visible(ghost),
           ghostPresent: Boolean(ghost),
+          groupOrder: groupOrder(state.groupDomId),
           pinnedOrder: pinnedOrder(),
           pinned: pinned.map((element) => {
             const style = getComputedStyle(element);
@@ -359,9 +435,18 @@ async function installProbe(hostClient) {
         state.raf = requestAnimationFrame(snapshot);
       };
       return {
-        start(tabId) {
+        start(tabId, groupId = null, groupDomId = null) {
           if (state?.raf) cancelAnimationFrame(state.raf);
-          state = { tabId, frames: [], events: [], releaseAt: null, raf: 0, unsubscribe: null };
+          state = {
+            tabId,
+            groupId,
+            groupDomId,
+            frames: [],
+            events: [],
+            releaseAt: null,
+            raf: 0,
+            unsubscribe: null,
+          };
           state.unsubscribe = window.webContents.onCurrentWindowSnapshotChanged((next) => {
             state.events.push({
               at: performance.now(),
@@ -387,6 +472,10 @@ async function installProbe(hostClient) {
             frames: state.frames,
             events: state.events,
             releaseAt: state.releaseAt,
+            finalGroupDomOrder: groupOrder(state.groupDomId),
+            finalNativeGroupOrder: state.groupId === null
+              ? []
+              : native.states.filter((item) => item.groupId === state.groupId).map((item) => item.id),
             finalDomOrder: pinnedOrder(),
             finalNativeOrder: native.states.filter((item) => item.pinned).map((item) => item.id),
             finalHighlightedIds: native.states.filter((item) => item.highlighted).map((item) => item.id),
@@ -419,6 +508,182 @@ async function dragGeometry(hostClient, sourceId, targetId, direction) {
       },
     };
   })()`)
+}
+
+async function pinnedGroupBottomDragGeometry(hostClient, sourceId, groupDomId) {
+  return await hostClient.evaluate(`(() => {
+    const source = document.querySelector('[data-tab-id="${sourceId}"]:not(.tabs-sidebar__drag-ghost)');
+    const rows = Array.from(document.querySelectorAll(
+      '.tabs-sidebar__pinned-groups-section '
+        + '.tabs-sidebar__group-row--tab[data-group-id="' + CSS.escape(${JSON.stringify(groupDomId)}) + '"]',
+    )).filter((element) => {
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+    });
+    const target = rows.at(-1);
+    if (!source || !target) return null;
+    const sourceRect = source.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    return {
+      start: { x: sourceRect.left + sourceRect.width / 2, y: sourceRect.top + sourceRect.height / 2 },
+      end: { x: targetRect.left + targetRect.width / 2, y: targetRect.bottom - 2 },
+    };
+  })()`)
+}
+
+async function tabToTabDragGeometry(
+  hostClient,
+  sourceId,
+  targetId,
+  targetEdge = 'center',
+  sourceGroupDomId = null,
+  targetGroupDomId = null,
+) {
+  return await hostClient.evaluate(`(() => {
+    const groupTabSelector = (groupDomId, tabId) =>
+      '.tabs-sidebar__group-row--tab[data-group-id="' + CSS.escape(groupDomId) + '"] '
+        + '.tabs-sidebar__tab[data-tab-id="' + tabId + '"]';
+    const sourceGroupDomId = ${JSON.stringify(sourceGroupDomId)};
+    const targetGroupDomId = ${JSON.stringify(targetGroupDomId)};
+    const source = document.querySelector(sourceGroupDomId
+      ? groupTabSelector(sourceGroupDomId, ${sourceId})
+      : '.tabs-sidebar [data-tab-id="${sourceId}"]:not(.tabs-sidebar__drag-ghost)');
+    const target = document.querySelector(targetGroupDomId
+      ? groupTabSelector(targetGroupDomId, ${targetId})
+      : '.tabs-sidebar [data-tab-id="${targetId}"]:not(.tabs-sidebar__drag-ghost)');
+    if (!source || !target) return null;
+    const sourceRect = source.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const targetEdge = ${JSON.stringify(targetEdge)};
+    return {
+      start: { x: sourceRect.left + sourceRect.width / 2, y: sourceRect.top + sourceRect.height / 2 },
+      end: {
+        x: targetRect.left + targetRect.width / 2,
+        y: targetEdge === 'top'
+          ? targetRect.top + targetRect.height * 0.25
+          : targetEdge === 'bottom'
+            ? targetRect.bottom - targetRect.height * 0.25
+            : targetRect.top + targetRect.height / 2,
+      },
+    };
+  })()`)
+}
+
+async function runRapidGroupReorderAndExit(hostClient, {
+  groupDomId,
+  groupId,
+  groupTabIds,
+  normalTargetId,
+}) {
+  await hostClient.evaluate(`(() => {
+    window.__rapidPointerEvents = [];
+    for (const type of ['pointerdown', 'pointermove', 'pointerup']) {
+      window.addEventListener(type, (event) => {
+        const tab = event.target?.closest?.('[data-tab-id]');
+        window.__rapidPointerEvents.push({
+          at: performance.now(),
+          tabId: tab ? Number(tab.dataset.tabId) : null,
+          type,
+          x: event.clientX,
+          y: event.clientY,
+        });
+      }, { capture: true });
+    }
+    return true;
+  })()`)
+  let expectedGroupOrder = [...groupTabIds]
+  const sourceId = expectedGroupOrder[0]
+  for (let index = 0; index < 4; index += 1) {
+    const moveToBottom = index % 2 === 0
+    const targetId = moveToBottom ? expectedGroupOrder.at(-1) : expectedGroupOrder[0]
+    const geometry = await tabToTabDragGeometry(
+      hostClient,
+      sourceId,
+      targetId,
+      moveToBottom ? 'bottom' : 'top',
+      groupDomId,
+      groupDomId,
+    )
+    assert.ok(geometry, `missing rapid group reorder geometry for tab ${sourceId}`)
+    await dispatchDrag(hostClient, interpolate(geometry.start, geometry.end, 20))
+    expectedGroupOrder = moveToBottom
+      ? [...expectedGroupOrder.filter((id) => id !== sourceId), sourceId]
+      : [sourceId, ...expectedGroupOrder.filter((id) => id !== sourceId)]
+    await waitForNativeGroupOrder(
+      hostClient,
+      groupId,
+      expectedGroupOrder,
+      `rapid native group reorder ${index + 1}`,
+    )
+    await waitForDomGroupOrder(
+      hostClient,
+      groupDomId,
+      expectedGroupOrder,
+      `rapid DOM group reorder ${index + 1}`,
+    )
+    await waitFor(
+      hostClient,
+      `document.querySelectorAll('.tabs-sidebar__drag-ghost').length === 0 &&
+        document.querySelectorAll(
+          '[data-sidebar-runtime-projection-transform="true"], '
+            + '[data-sidebar-pinned-runtime-transform="true"], '
+            + '[data-reordering="true"]'
+        ).length === 0 &&
+        Array.from(document.querySelectorAll('.tabs-sidebar__group-row'))
+          .every((element) => element.getAnimations().length === 0)`,
+      `rapid group reorder handoff ${index + 1}`,
+    )
+    await sleep(8)
+  }
+
+  const exitGeometry = await tabToTabDragGeometry(
+    hostClient,
+    sourceId,
+    normalTargetId,
+    'top',
+    groupDomId,
+  )
+  assert.ok(exitGeometry, `missing group-exit geometry for tab ${sourceId}`)
+  await dispatchDrag(hostClient, interpolate(exitGeometry.start, exitGeometry.end, 32))
+  await waitFor(
+    hostClient,
+    `window.webContents.getCurrentWindowSnapshot().states
+      .find((state) => state.id === ${sourceId})?.groupId === -1`,
+    'grouped tab native exit',
+  )
+  await sleep(100)
+
+  const settled = await hostClient.evaluate(`(() => {
+    const rows = Array.from(document.querySelectorAll(
+      '.tabs-sidebar__pinned-groups-section '
+        + '.tabs-sidebar__group-row--tab[data-group-id="' + CSS.escape(${JSON.stringify(groupDomId)}) + '"]',
+    )).filter((element) => {
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+    });
+    const rects = rows.map((row) => row.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+    const gaps = rects.slice(1).map((rect, index) => rect.top - rects[index].bottom);
+    return {
+      ghostCount: document.querySelectorAll('.tabs-sidebar__drag-ghost').length,
+      groupIds: window.webContents.getCurrentWindowSnapshot().states
+        .filter((state) => state.groupId === ${groupId})
+        .map((state) => state.id),
+      maxGap: gaps.length > 0 ? Math.max(...gaps) : 0,
+      runtimeOwnerCount: document.querySelectorAll(
+        '[data-sidebar-runtime-projection-transform="true"], [data-sidebar-pinned-runtime-transform]',
+      ).length,
+    };
+  })()`)
+  assert.deepEqual(
+    settled.groupIds,
+    expectedGroupOrder.filter((id) => id !== sourceId),
+    'native group membership should exclude the exited tab',
+  )
+  assert.ok(settled.maxGap <= 6, `settled group rows must be compact: ${JSON.stringify(settled)}`)
+  assert.equal(settled.ghostCount, 0, `drag ghost must settle: ${JSON.stringify(settled)}`)
+  assert.equal(settled.runtimeOwnerCount, 0, `runtime transforms must settle: ${JSON.stringify(settled)}`)
 }
 
 function assertVisualHandoff(result, expectedOrder, initialOrder, { expectOrderChange }) {
@@ -497,6 +762,54 @@ async function runPinnedDrag(hostClient, { sourceId, targetIndex, noOp = false }
   return result
 }
 
+async function runNormalIntoPinnedGroupBottom(hostClient, {
+  groupDomId,
+  groupId,
+  initialGroupLabels,
+  initialGroupOrder,
+  sourceLabel,
+  sourceId,
+}) {
+  const geometry = await pinnedGroupBottomDragGeometry(hostClient, sourceId, groupDomId)
+  assert.ok(geometry, `missing pinned group drag geometry for ${sourceId} -> ${groupDomId}`)
+  const expectedLabels = [...initialGroupLabels, sourceLabel]
+  const expectedOrder = [...initialGroupOrder, sourceId]
+
+  await hostClient.evaluate(
+    `window.__pinnedReorderProbe.start(${sourceId}, ${groupId}, ${JSON.stringify(groupDomId)})`,
+  )
+  await dispatchDrag(hostClient, interpolate(geometry.start, geometry.end, 36))
+  await sleep(450)
+  const result = await hostClient.evaluate('window.__pinnedReorderProbe.stop()')
+  const groupOrderTransitions = []
+  for (const frame of result.frames) {
+    const previous = groupOrderTransitions.at(-1)
+    if (JSON.stringify(previous?.groupOrder) !== JSON.stringify(frame.groupOrder)) {
+      groupOrderTransitions.push({
+        groupOrder: frame.groupOrder,
+        released: frame.released,
+      })
+    }
+  }
+
+  const previewedBottom = result.frames.some((frame) => (
+    JSON.stringify(frame.groupOrder) === JSON.stringify(expectedLabels)
+  ))
+  assert.equal(
+    previewedBottom,
+    true,
+    `drag preview should expose the requested bottom group slot: ${JSON.stringify({
+      expectedLabels,
+      finalGroupDomOrder: result.finalGroupDomOrder,
+      finalNativeGroupOrder: result.finalNativeGroupOrder,
+      groupOrderTransitions,
+    })}`,
+  )
+  assert.deepEqual(result.finalGroupDomOrder, expectedLabels, 'renderer group order should match the preview')
+  assert.deepEqual(result.finalNativeGroupOrder, expectedOrder, 'TabStripModel group order should match the preview')
+  return result
+}
+
 test('pinned tab drag handoff never flashes, snaps back, or diverges from TabStripModel', {
   timeout: 240_000,
 }, async () => {
@@ -521,7 +834,19 @@ test('pinned tab drag handoff never flashes, snaps back, or diverges from TabStr
     await hostClient.send('Page.enable')
     await waitFor(hostClient, 'Boolean(window.__browserShellBenchmark && window.webContents)', 'Sol tab bridge')
 
-    const labels = ['Pinned A', 'Pinned B', 'Pinned C', 'Pinned D', 'Normal E']
+    const labels = [
+      'Pinned A',
+      'Pinned B',
+      'Pinned C',
+      'Pinned D',
+      'Normal E',
+      'Group A',
+      'Group B',
+      'Group C',
+      'Outside Group',
+      'Normal Exit Target A',
+      'Normal Exit Target B',
+    ]
     const opened = await hostClient.evaluate(
       `window.__browserShellBenchmark.openTabSet(${JSON.stringify({
         activeUrl: pageUrl(labels[0]),
@@ -561,6 +886,59 @@ test('pinned tab drag handoff never flashes, snaps back, or diverges from TabStr
     await runPinnedDrag(hostClient, { sourceId: pinnedIds[2], targetIndex: 0 })
     await runPinnedDrag(hostClient, { sourceId: pinnedIds[2], targetIndex: 0, noOp: true })
     await runPinnedDrag(hostClient, { sourceId: tabIds[4], targetIndex: 4 })
+
+    const pinnedGroupTabIds = tabIds.slice(5, 8)
+    const outsideGroupTabId = tabIds[8]
+    const groupDomId = 'e2e-pinned-group'
+    const groupId = await hostClient.evaluate(`(() => {
+      const desiredIds = ${JSON.stringify(pinnedGroupTabIds)};
+      const handles = window.webContents.getAll({ adopt: true });
+      const byId = new Map(handles.map((handle) => [handle.id, handle]));
+      const desired = desiredIds.map((id) => byId.get(id));
+      if (desired.some((handle) => !handle)) throw new Error('Missing pinned group tab handle');
+      return window.webContents.groupTabs(desired, {
+        color: 'blue',
+        title: 'Pinned Group',
+        metadata: {
+          sol: {
+            group: {
+              id: ${JSON.stringify(groupDomId)},
+              name: 'Pinned Group',
+              pinned: true,
+              createdAt: Date.now(),
+            },
+          },
+        },
+      });
+    })()`)
+    assert.ok(Number.isInteger(groupId) && groupId > 0, 'native pinned group should be created')
+    await waitFor(
+      hostClient,
+      `JSON.stringify(Array.from(document.querySelectorAll(
+        '.tabs-sidebar__pinned-groups-section '
+          + '.tabs-sidebar__group-row--tab[data-group-id="' + CSS.escape(${JSON.stringify(groupDomId)}) + '"]',
+      )).filter((element) => {
+        const rect = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+      }).map((element) => element.textContent.replace(/\\s+/g, ' ').trim())) === ${JSON.stringify(JSON.stringify(labels.slice(5, 8)))}`,
+      'initial pinned group renderer order',
+    )
+    await waitForStablePinnedGroupGeometry(hostClient, groupDomId)
+    await runNormalIntoPinnedGroupBottom(hostClient, {
+      groupDomId,
+      groupId,
+      initialGroupLabels: labels.slice(5, 8),
+      initialGroupOrder: pinnedGroupTabIds,
+      sourceLabel: labels[8],
+      sourceId: outsideGroupTabId,
+    })
+    await runRapidGroupReorderAndExit(hostClient, {
+      groupDomId,
+      groupId,
+      groupTabIds: [...pinnedGroupTabIds, outsideGroupTabId],
+      normalTargetId: tabIds[9],
+    })
   } catch (error) {
     if (hostClient) {
       artifactPath = join(userDataDir, 'pinned-reorder-regression.json')

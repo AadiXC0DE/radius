@@ -78,7 +78,7 @@ export type UseSidebarPointerGestureControllerOptions = {
     pointerId: number
     timeoutId: number
   } | null>
-  commitPendingGroupDrop: (tabId: number) => void
+  commitPendingGroupDrop: (tabId: number) => Promise<boolean>
   commitTabGroupTearOut: (previewSessionId: string, groupId: string) => Promise<void>
   commitTabTearOut: (previewSessionId: string, tabId: number) => Promise<void>
   computeSidebarBlockTargetIndex: (
@@ -123,6 +123,7 @@ export type UseSidebarPointerGestureControllerOptions = {
   discardTabTearOutPrime: () => Promise<void>
   holdNormalRowsForPinnedTabHandoff: () => void
   dragBoundaryLineCacheRef: MutableRef<Map<string, number>>
+  dragGestureGenerationRef: MutableRef<number>
   dragSessionRef: MutableRef<SidebarTabDragSession | null>
   findCollapsedGroupTitleAtPointer: (clientY: number) => string | null
   groupDragSessionRef: MutableRef<SidebarGroupDragSession | null>

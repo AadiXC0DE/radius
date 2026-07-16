@@ -20,6 +20,47 @@ function sliceBetween(source: string, startMarker: string, endMarker: string): s
 const runtimeSource = readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
 const browserShellStyles = readSource('src/renderer/shared/styles/browser-shell.css')
 const dragGeometrySource = readSource('src/renderer/features/tabs/hooks/use-sidebar-drag-geometry.ts')
+const tabsContextSource = readSource('src/renderer/features/tabs/context/tabs-context.tsx')
+const pendingGroupDropHookSource = readSource('src/renderer/features/tabs/hooks/use-sidebar-pending-group-drop.ts')
+
+test('the narrowed tabs-bar context exposes the native sidebar slot command', () => {
+  const contextTypeSource = sliceBetween(
+    tabsContextSource,
+    'type TabsBarContextProps = Pick<',
+    'const TabsBarContext = createContext',
+  )
+  assert.match(contextTypeSource, /\| 'moveTabToSidebarSlot'/)
+
+  const actionRefSource = sliceBetween(
+    tabsContextSource,
+    'tabsBarActionRef.current = {',
+    'const tabsBarActions = useMemo',
+  )
+  assert.match(actionRefSource, /moveTabToSidebarSlot: runtime\.moveTabToSidebarSlot/)
+
+  const stableActionsSource = sliceBetween(
+    tabsContextSource,
+    'const tabsBarActions = useMemo',
+    'const tabsBarContextValue = useMemo',
+  )
+  assert.match(
+    stableActionsSource,
+    /moveTabToSidebarSlot: \(\.\.\.args\) => currentActions\(\)\.moveTabToSidebarSlot\(\.\.\.args\)/,
+  )
+})
+
+test('a synchronous sidebar drop failure clears only its own pending visual projection', () => {
+  const commitSource = sliceBetween(
+    pendingGroupDropHookSource,
+    'const commitPendingGroupDrop = useCallback',
+    'return {',
+  )
+  assert.match(commitSource, /catch \(error\) \{[\s\S]*?failed to commit sidebar pending group drop/)
+  assert.match(
+    commitSource,
+    /finally \{[\s\S]*?if \(pendingGroupDropRef\.current === pending\) \{\s*clearPendingGroupDrop\(\)/,
+  )
+})
 
 test('empty project rows extend the prepared pinned-group drop target', () => {
   assert.match(dragGeometrySource, /slot\.group\.tabIds\.length === 0/)
@@ -61,9 +102,12 @@ test('the first drop into an empty durable group commits its creation without a 
   )
   assert.match(
     moveSource,
-    /const result = createdEmptyTargetGroupResult \?\? applyNativeTabTransaction\(\{\s*label: 'runtime\.sidebar-slot\.join-group'/,
+    /const result = createdEmptyTargetGroupResult \?\? await applyNativeTabTransactionAsync\(\{[\s\S]*?label: 'runtime\.sidebar-slot\.join-group'/,
   )
-  assert.match(moveSource, /runtime\.move-tab-to-sidebar-slot:empty-group-materialized/)
+  assert.match(
+    moveSource,
+    /if \(!createdEmptyTargetGroupResult\) \{\s*noteAcceptedNativeTabTransaction\(result\)\s*\}/,
+  )
 })
 
 test('sidebar drops never apply local order after native transaction failure', () => {
@@ -74,7 +118,7 @@ test('sidebar drops never apply local order after native transaction failure', (
   )
   assert.match(
     moveSource,
-    /catch \(error\) \{\s*console\.warn\('\[browser-shell\] failed to sync native sidebar tab grouping', error\)\s*return\s*\}/,
+    /catch \(error\) \{\s*console\.warn\('\[browser-shell\] failed to sync native sidebar tab grouping', error\)\s*return null\s*\}/,
   )
 })
 
@@ -183,14 +227,14 @@ test('multi-leaf split-row drags never commit onto the pinned drop surface', () 
   )
 })
 
-test('normal sidebar release batches commit and drag visual restoration', () => {
+test('normal sidebar release freezes preview until native commit and then restores visuals', () => {
   const flowSource = readSource('src/renderer/features/tabs/hooks/sidebar-tab-pointer-flow.ts')
   const normalReleaseSource = sliceBetween(
     flowSource,
     'if (releasePlan.holdNormalRowsForPinnedHandoff) {',
     'const stripRect = readSidebarListClientRect()',
   )
-  assert.match(normalReleaseSource, /flushSync\(\(\) => \{[\s\S]*?commitPendingGroupDrop\(current\.tabId\)/)
+  assert.match(normalReleaseSource, /await commitPendingGroupDrop\(current\.tabId\)[\s\S]*?flushSync\(\(\) => \{/)
   assert.match(normalReleaseSource, /flushSync\(\(\) => \{[\s\S]*?setDraggingTabId\(null\)/)
   assert.match(normalReleaseSource, /flushSync\(\(\) => \{[\s\S]*?setReorderingTabId\(null\)/)
   assert.match(normalReleaseSource, /flushSync\(\(\) => \{[\s\S]*?setRendererDragGhost\(null\)/)
@@ -200,8 +244,31 @@ test('normal sidebar release batches commit and drag visual restoration', () => 
   )
   assert.match(
     normalReleaseSource,
-    /if \(releasePlan\.shouldUnpinSourcePinnedTab\) \{[\s\S]*?clearPendingGroupDrop\(\)[\s\S]*?setTabPinned\(current\.tabId, false, \{[\s\S]*?anchorPosition:[\s\S]*?index: targetOrderIndex,[\s\S]*?\}\)[\s\S]*?\} else \{\s*commitPendingGroupDrop\(current\.tabId\)/,
+    /if \(releasePlan\.shouldUnpinSourcePinnedTab\) \{[\s\S]*?clearPendingGroupDrop\(\)[\s\S]*?setTabPinned\(current\.tabId, false, \{[\s\S]*?anchorPosition:[\s\S]*?index: targetOrderIndex,[\s\S]*?\}\)[\s\S]*?\} else \{\s*await commitPendingGroupDrop\(current\.tabId\)/,
   )
+})
+
+test('starting a new gesture synchronously clears an interrupted settle frame', () => {
+  const sidebarSource = readSource('src/renderer/features/tabs/components/tabs-sidebar.tsx')
+  const prepareSource = sliceBetween(
+    sidebarSource,
+    'const prepareSidebarDragTransactionForGesture = useCallback',
+    'const clearSidebarDragScene = useCallback',
+  )
+  assert.match(prepareSource, /cancelSidebarRuntimeReorderPreviewSettle\(\)/)
+  assert.match(prepareSource, /clearSidebarRuntimeTransformCommandFrame\(/)
+  assert.match(prepareSource, /clearSidebarPinnedRuntimeTransformCommandFrame\(/)
+  assert.match(prepareSource, /prepareSidebarDragScene\(/)
+})
+
+test('an older async release cannot tear down a newer sidebar gesture', () => {
+  const source = readFileSync(
+    resolve(repoRoot, 'src/renderer/features/tabs/hooks/sidebar-tab-pointer-flow.ts'),
+    'utf8',
+  )
+
+  assert.match(source, /const releaseGestureGeneration = dragGestureGenerationRef\.current/)
+  assert.match(source, /if \(releaseStillOwnsGlobalCleanup\(\)\) \{[\s\S]*clearSidebarDragScene\(\)/)
 })
 
 test('pinned release uses the existing atomic handoff without a second landing phase', () => {
@@ -260,7 +327,7 @@ test('grouped sidebar release commits before clearing runtime preview ownership'
   )
   assert.match(
     commitSource,
-    /try \{[\s\S]*?commitSidebarPendingGroupDrop\([\s\S]*?\)[\s\S]*?\} finally \{\s*clearPendingGroupDrop\(\)/,
+    /try \{[\s\S]*?commitSidebarPendingGroupDrop\([\s\S]*?\)[\s\S]*?\} finally \{[\s\S]*?pendingGroupDropRef\.current === pending[\s\S]*?clearPendingGroupDrop\(\)/,
   )
 
   const sidebarSource = readSource('src/renderer/features/tabs/components/tabs-sidebar.tsx')
@@ -269,9 +336,9 @@ test('grouped sidebar release commits before clearing runtime preview ownership'
     'const settleSidebarRuntimeReorderPreviewAfterCommit = useCallback',
     'const updateSidebarRuntimeDragProjectionPreview = useCallback',
   )
-  assert.match(settleSource, /first = window\.requestAnimationFrame\(\(\) => \{/)
+  assert.doesNotMatch(settleSource, /window\.requestAnimationFrame/)
   assert.match(settleSource, /clearSidebarRuntimeTransformCommandFrame\(/)
-  assert.doesNotMatch(settleSource, /second = window\.requestAnimationFrame/)
+  assert.match(settleSource, /clearSidebarPinnedRuntimeTransformCommandFrame\(/)
 
   const groupFlowSource = readSource('src/renderer/features/tabs/hooks/sidebar-group-pointer-flow.ts')
   const groupReleaseSource = sliceBetween(

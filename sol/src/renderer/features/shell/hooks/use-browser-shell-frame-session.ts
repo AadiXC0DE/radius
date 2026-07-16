@@ -128,7 +128,13 @@ export function useBrowserShellFrameSession({
   const chatPanelOpen = chatPanelMode !== 'closed'
   const [htmlFullscreenWebContentsId, setHtmlFullscreenWebContentsId] = React.useState<number | null>(null)
 
-  const activeSlot = tabSlots.find((slot) => slot.active) ?? tabSlots[0] ?? null
+  const activeSlot = (
+    activeTabId === null
+      ? null
+      : tabSlots.find((slot) =>
+          flattenLeaves(slot.root).some((leaf) => leaf.tabId === activeTabId),
+        )
+  ) ?? tabSlots.find((slot) => slot.active) ?? tabSlots[0] ?? null
   const visibleLeaves = React.useMemo<TabSlotLeaf[]>(
     () => (activeSlot ? flattenLeaves(activeSlot.root) : []),
     [activeSlot],

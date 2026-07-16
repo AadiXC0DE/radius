@@ -614,6 +614,28 @@ function observedStatesEqual(
   return true
 }
 
+const NATIVE_ACTIVATION_ECHO_FIELDS = new Set<keyof WebContentsObservedState>([
+  'highlighted',
+  'frozen',
+  'needsAttention',
+  'topEdgeColor',
+])
+
+function observedStatesEqualIgnoringNativeActivationEcho(
+  left: WebContentsObservedState | undefined,
+  right: WebContentsObservedState | undefined,
+): boolean {
+  const leftState = left ?? {}
+  const rightState = right ?? {}
+  const keys = new Set([...Object.keys(leftState), ...Object.keys(rightState)])
+  for (const key of keys) {
+    const typedKey = key as keyof WebContentsObservedState
+    if (NATIVE_ACTIVATION_ECHO_FIELDS.has(typedKey)) continue
+    if (!valuesEqual(leftState[typedKey], rightState[typedKey])) return false
+  }
+  return true
+}
+
 function getEventFavicons(event: Event): readonly string[] | undefined {
   const directFavicons = (event as Event & { favicons?: unknown }).favicons
   const detailFavicons = (event as CustomEvent<{ favicons?: unknown }>).detail?.favicons
@@ -1083,6 +1105,7 @@ export class TabManager {
   private popupOpenHandler: PopupOpenHandler | null = null
   private onChangeOpt?: (tabs: readonly WebContentsHandle[]) => void
   private emitScheduled = false
+  private nativeActivationEchoUntilMs = 0
   private batchDepth = 0
   private batchNeedsEmit = false
   private tabCommandQueue: Promise<void> = Promise.resolve()
@@ -2170,6 +2193,27 @@ export class TabManager {
     return this.observedStates.get(wc)
   }
 
+  foldNativeActivationAck(activeTabId: number): void {
+    this.nativeActivationEchoUntilMs = instrumentationNowMs() + 250
+    let changed = false
+    for (const handle of this.tabs) {
+      changed = this.updateObservedStateInternal(handle, {
+        highlighted: handle.id === activeTabId,
+        ...(handle.id === activeTabId ? { needsAttention: false } : {}),
+      }) || changed
+    }
+    if (!changed) return
+
+    // The native acknowledgement is authoritative, and switchTab schedules
+    // the React render that consumes this snapshot. Publishing to external
+    // store listeners here would add a duplicate render before the observer
+    // stream confirms the same selection.
+    this.snapshot = {
+      tabs: [...this.tabs],
+      observedStates: new Map(this.observedStates),
+    }
+  }
+
   getSnapshot = (): TabManagerSnapshot => {
     return this.snapshot
   }
@@ -2781,9 +2825,23 @@ export class TabManager {
     const observeStateStartedAtMs = instrumentationNowMs()
     cleanups.push(
       wc.observeState((state) => {
-        if (this.updateObservedStateInternal(wc, state)) {
-          emit()
+        const previous = this.observedStates.get(wc)
+        if (!this.updateObservedStateInternal(wc, state)) return
+        const next = this.observedStates.get(wc)
+        if (
+          instrumentationNowMs() < this.nativeActivationEchoUntilMs &&
+          observedStatesEqualIgnoringNativeActivationEcho(previous, next)
+        ) {
+          this.snapshot = {
+            tabs: [...this.tabs],
+            observedStates: new Map(this.observedStates),
+          }
+          recordBenchmarkEvent('tabManager.activationEcho.silentlyFolded', {
+            webContentsId: wc.id,
+          })
+          return
         }
+        emit()
       }),
     )
     recordBenchmarkDuration('tabManager.attach.observeState', observeStateStartedAtMs, {

@@ -37,6 +37,7 @@ import {
 import {
   readPreparedSidebarDragScenePlacementTable,
   resolvePreparedSidebarDragScenePlacementSlot,
+  sidebarDragScenePlacementGeometryKey,
   writePreparedSidebarDragScenePlacementTable,
   type PreparedSidebarDragScene,
 } from '@renderer/features/tabs/lib/sidebar-drag-scene'
@@ -1058,8 +1059,12 @@ export function useSidebarDragGeometry({
       }
     }
 
+    const scene = sidebarDragSceneRef.current
     const key = [
-      preparedSidebarDragGeometryVersionRef.current,
+      sidebarDragScenePlacementGeometryKey(
+        scene,
+        preparedSidebarDragGeometryVersionRef.current,
+      ),
       input.scope,
       input.draggedTabIds.join(','),
       input.options.allowedCollapsedGroupId ?? 'none',
@@ -1069,7 +1074,6 @@ export function useSidebarDragGeometry({
       input.options.draggedSlotBoundaryOffsetPx,
       input.options.groupTitleTopEntryInsetPx,
     ].join('|')
-    const scene = sidebarDragSceneRef.current
     const sceneTable = readPreparedSidebarDragScenePlacementTable(scene, key)
     if (sceneTable) return { key, table: sceneTable }
 

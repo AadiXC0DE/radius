@@ -52,6 +52,7 @@ import {
   isSidebarPinnedGroupSourceExitActive,
   resolveSidebarPinnedGroupReleasePendingDrop,
   resolveSidebarPinnedGroupBottomDropTarget,
+  shouldPreferSidebarPinnedGroupBottomDropTarget,
   shouldUseSidebarPinnedDropZoneRelease,
   stabilizeSidebarPinnedGroupDropTarget,
 } from '@renderer/features/tabs/lib/sidebar-pinned-section-layout'
@@ -910,15 +911,17 @@ export function handleSidebarTabPointerMove(
       let dropTarget = resolveSidebarPinnedGroupBottomDropTarget({
         dropTarget: rawDropTarget,
         pinnedGroupDropZoneRect,
-        preferBottomDropTarget:
-          !pendingMembership &&
-          !current.sourcePinned &&
-          !sourcePinnedGroup &&
-          current.lastMainAxisDirection === 'up',
+        preferBottomDropTarget: shouldPreferSidebarPinnedGroupBottomDropTarget({
+          direction: current.lastMainAxisDirection,
+          pendingTargetGroupId: pendingMembership?.targetGroupId ?? null,
+          sourcePinned: current.sourcePinned,
+          sourcePinnedGroup,
+        }),
         pointerClientY: event.clientY,
         tabGroups,
       })
       dropTarget = stabilizeSidebarPinnedGroupDropTarget({
+        direction: current.lastMainAxisDirection,
         dropTarget,
         isPinnedGroupId: (groupId) => isPreparedSidebarDragGroupPinned(dragRuntime, groupId),
         pendingMembership,
@@ -2053,6 +2056,7 @@ export async function handleSidebarTabPointerEnd(
     commitTabTearOut,
     computePinnedGroupSlotDropTarget,
     discardTabTearOutPrime,
+    dragGestureGenerationRef,
     dragSessionRef,
     pendingGroupDropRef,
     pinnedTabSlotEntriesLength,
@@ -2082,6 +2086,10 @@ export async function handleSidebarTabPointerEnd(
   if (!current || event.pointerId !== current.pointerId) {
     return false
   }
+  const releaseGestureGeneration = dragGestureGenerationRef.current
+  const releaseStillOwnsGlobalCleanup = () => (
+    dragGestureGenerationRef.current === releaseGestureGeneration
+  )
   const dragDebugEnabled = isSidebarDragDebugEnabled()
   const stageAtRelease = current.dragStage
   const releaseProjection = current.dragProjection
@@ -2277,15 +2285,17 @@ export async function handleSidebarTabPointerEnd(
     let dropTarget = resolveSidebarPinnedGroupBottomDropTarget({
       dropTarget: rawDropTarget,
       pinnedGroupDropZoneRect: releasedPinnedGroupDropZoneRect,
-      preferBottomDropTarget:
-        !pendingMembership &&
-        !current.sourcePinned &&
-        !releaseSourcePinnedGroup &&
-        current.lastMainAxisDirection === 'up',
+      preferBottomDropTarget: shouldPreferSidebarPinnedGroupBottomDropTarget({
+        direction: current.lastMainAxisDirection,
+        pendingTargetGroupId: pendingMembership?.targetGroupId ?? null,
+        sourcePinned: current.sourcePinned,
+        sourcePinnedGroup: releaseSourcePinnedGroup,
+      }),
       pointerClientY: event.clientY,
       tabGroups,
     })
     dropTarget = stabilizeSidebarPinnedGroupDropTarget({
+      direction: current.lastMainAxisDirection,
       dropTarget,
       isPinnedGroupId: (groupId) =>
         tabGroups.some((group) => group.id === groupId && group.pinned),
@@ -2451,21 +2461,23 @@ export async function handleSidebarTabPointerEnd(
 
   if (releasePlan.kind === 'pinned-group') {
     dragSessionRef.current = null
-    flushSync(() => {
-      updatePendingGroupDrop(releasePlan.pendingGroupDrop)
-      commitPendingGroupDrop(current.tabId)
-      setDraggingTabId(null)
-      setDragSourceGroupPlaceholder(null)
-      setPinnedDropPreviewIndex(null)
-      setPinnedDropTargetActive(false)
-      clearLocalHoverInsertionState()
-      setTornOutTabId(null)
-      setReorderingTabId(null)
-      setRendererDragGhost(null)
-    })
-    settleSidebarRuntimeReorderPreviewAfterCommit()
-    clearSidebarDragScene()
-    sourceHoverActiveRef.current = false
+    updatePendingGroupDrop(releasePlan.pendingGroupDrop)
+    await commitPendingGroupDrop(current.tabId)
+    if (releaseStillOwnsGlobalCleanup()) {
+      flushSync(() => {
+        setDraggingTabId(null)
+        setDragSourceGroupPlaceholder(null)
+        setPinnedDropPreviewIndex(null)
+        setPinnedDropTargetActive(false)
+        clearLocalHoverInsertionState()
+        setTornOutTabId(null)
+        setReorderingTabId(null)
+        setRendererDragGhost(null)
+      })
+      settleSidebarRuntimeReorderPreviewAfterCommit()
+      clearSidebarDragScene()
+      sourceHoverActiveRef.current = false
+    }
     if (current.previewSessionId) {
       void cancelTabTearOutPreview(current.previewSessionId, { mode: 'discard' })
     }
@@ -2485,8 +2497,8 @@ export async function handleSidebarTabPointerEnd(
     if (releasePlan.shouldPinTab || releasePlan.shouldReorderPinnedTab) {
       holdNormalRowsForPinnedTabHandoff()
     }
+    await commitPendingGroupDrop(current.tabId)
     flushSync(() => {
-      commitPendingGroupDrop(current.tabId)
       recordSidebarDragPerformanceCounter('commitWrites')
       const targetPinned = releasePlan.shouldPinTab || releasePlan.shouldReorderPinnedTab
       setTabPinned(current.tabId, targetPinned, {
@@ -2516,31 +2528,31 @@ export async function handleSidebarTabPointerEnd(
   }
 
   dragSessionRef.current = null
+  if (releasePlan.pendingGroupDrop) {
+    updatePendingGroupDrop(releasePlan.pendingGroupDrop)
+  }
+  if (releasePlan.shouldUnpinSourcePinnedTab) {
+    const normalFrameTabIds = current.preparedDragRuntime?.normalFrameTabIds ?? []
+    const targetOrderIndex = releasePlan.pendingGroupDrop?.targetOrderIndex ?? 0
+    const clampedTargetOrderIndex = Math.max(
+      0,
+      Math.min(normalFrameTabIds.length, Math.floor(targetOrderIndex)),
+    )
+    const beforeAnchorTabId = normalFrameTabIds[clampedTargetOrderIndex]
+    const afterAnchorTabId = normalFrameTabIds[normalFrameTabIds.length - 1]
+    clearPendingGroupDrop()
+    setTabPinned(current.tabId, false, {
+      ...(beforeAnchorTabId !== undefined
+        ? { anchorPosition: 'before' as const, anchorTabId: beforeAnchorTabId }
+        : afterAnchorTabId !== undefined
+          ? { anchorPosition: 'after' as const, anchorTabId: afterAnchorTabId }
+          : {}),
+      index: targetOrderIndex,
+    })
+  } else {
+    await commitPendingGroupDrop(current.tabId)
+  }
   flushSync(() => {
-    if (releasePlan.pendingGroupDrop) {
-      updatePendingGroupDrop(releasePlan.pendingGroupDrop)
-    }
-    if (releasePlan.shouldUnpinSourcePinnedTab) {
-      const normalFrameTabIds = current.preparedDragRuntime?.normalFrameTabIds ?? []
-      const targetOrderIndex = releasePlan.pendingGroupDrop?.targetOrderIndex ?? 0
-      const clampedTargetOrderIndex = Math.max(
-        0,
-        Math.min(normalFrameTabIds.length, Math.floor(targetOrderIndex)),
-      )
-      const beforeAnchorTabId = normalFrameTabIds[clampedTargetOrderIndex]
-      const afterAnchorTabId = normalFrameTabIds[normalFrameTabIds.length - 1]
-      clearPendingGroupDrop()
-      setTabPinned(current.tabId, false, {
-        ...(beforeAnchorTabId !== undefined
-          ? { anchorPosition: 'before' as const, anchorTabId: beforeAnchorTabId }
-          : afterAnchorTabId !== undefined
-            ? { anchorPosition: 'after' as const, anchorTabId: afterAnchorTabId }
-            : {}),
-        index: targetOrderIndex,
-      })
-    } else {
-      commitPendingGroupDrop(current.tabId)
-    }
     setDraggingTabId(null)
     setDragSourceGroupPlaceholder(null)
     setPinnedDropPreviewIndex(null)

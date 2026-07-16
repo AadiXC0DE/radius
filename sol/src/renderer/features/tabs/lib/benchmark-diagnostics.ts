@@ -87,6 +87,7 @@ function shouldRecordTabPerformanceDebugLog(name: string): boolean {
     name.startsWith('addressBar.') ||
     name.startsWith('contentViewport.') ||
     name.startsWith('contentViewportPane.') ||
+    name.startsWith('permissionPrompt.') ||
     name.startsWith('activeContentViewRegistry.') ||
     name.startsWith('newtabCommand.') ||
     name.startsWith('instantTabPreview.') ||

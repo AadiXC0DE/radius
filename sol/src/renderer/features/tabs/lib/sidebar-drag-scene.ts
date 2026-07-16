@@ -17,6 +17,13 @@ export type PreparedSidebarDragScene<TabEntry extends { slotId: string }> = {
   transaction: PreparedSidebarDragTransaction<TabEntry>
 }
 
+export function sidebarDragScenePlacementGeometryKey<TabEntry extends { slotId: string }>(
+  scene: PreparedSidebarDragScene<TabEntry> | null,
+  geometryVersion: number,
+): string {
+  return scene ? 'gesture' : `geometry:${geometryVersion}`
+}
+
 export function prepareSidebarDragScene<TabEntry extends { slotId: string }>(
   transaction: PreparedSidebarDragTransaction<TabEntry>,
 ): PreparedSidebarDragScene<TabEntry> {

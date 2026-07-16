@@ -4,6 +4,7 @@ import {
   type PointerEvent,
   type SetStateAction,
   type UIEvent,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -25,7 +26,7 @@ import {
 import { TabsSidebarPinnedSection } from '@renderer/features/tabs/components/tabs-sidebar-pinned-section'
 import { TabsSidebarSectionBoundary } from '@renderer/features/tabs/components/tabs-sidebar-section-boundary'
 import { useAgentClaimedTabIds } from '@renderer/features/tabs/agent-tabs/use-agent-claimed-tab-ids'
-import { useTabs } from '@renderer/features/tabs/context/tabs-context'
+import { useTabsBar } from '@renderer/features/tabs/context/tabs-context'
 import { useTabHoverCard } from '@renderer/features/tabs/hooks/use-tab-hover-card'
 import { useSidebarCollapsedGroupDwell } from '@renderer/features/tabs/hooks/use-sidebar-collapsed-group-dwell'
 import { useSidebarDragGeometry } from '@renderer/features/tabs/hooks/use-sidebar-drag-geometry'
@@ -509,6 +510,14 @@ function applyRendererDragGhostFrame(
   }
 }
 
+function cancelSidebarRowElementAnimations(rowElements: ReadonlyMap<string, HTMLElement>) {
+  for (const element of rowElements.values()) {
+    for (const animation of element.getAnimations?.() ?? []) {
+      animation.cancel()
+    }
+  }
+}
+
 type DraggingGroupOverlayRow = {
   baseRect: {
     height: number
@@ -827,7 +836,7 @@ interface TabsSidebarProps {
   collapsed?: boolean
 }
 
-export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
+function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
   const {
     tabs,
     tabGroups,
@@ -884,7 +893,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     popoverPreviewTabId,
     setPopoverPreviewTabId,
     tabSwitcherHighlightedTabId,
-  } = useTabs()
+  } = useTabsBar()
   const tabHoverCard = useTabHoverCard()
   // Project groups can be created pinned by explicit project attach actions
   // and render through the same pinned-groups section as user-pinned groups.
@@ -1090,12 +1099,14 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     [collapsedSectionIds, normalSidebarTabGroupsForSections, projectsById],
   )
   const [sidebarMotionSuppressed, setSidebarMotionSuppressed] = useState(false)
-  const sidebarDragVisualActive =
+  const sidebarTabDragVisualActive =
     draggingTabId !== null ||
-    draggingGroupVisual !== null ||
     reorderingTabId !== null ||
-    tornOutGroupId !== null ||
     tornOutTabId !== null
+  const sidebarDragVisualActive =
+    sidebarTabDragVisualActive ||
+    draggingGroupVisual !== null ||
+    tornOutGroupId !== null
   useEffect(() => {
     if (sidebarDragVisualActive) {
       recordSidebarDragPerformanceCounter('cssSuppressionFrames')
@@ -1742,16 +1753,48 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
       scheduled.second = null
     }
   }, [])
+  const dragGestureGenerationRef = useRef(0)
 
   const prepareSidebarDragTransactionForGesture = useCallback((options: {
     activeDrag?: SidebarDragTransactionActiveDrag
     dragSourceGroupPlaceholder?: SidebarSourceGroupPlaceholder | null
   } = {}) => {
+    dragGestureGenerationRef.current += 1
     cancelSidebarRuntimeReorderPreviewSettle()
+    cancelSidebarRowElementAnimations(sidebarRowElementRefs.current)
+    // A new gesture can interrupt the previous commit-settle RAF. Cancellation
+    // must also perform the cleanup that RAF owned, otherwise hit testing reads
+    // DOM geometry with stale transforms from the prior drag.
+    clearSidebarRuntimeTransformCommandFrame(
+      sidebarRowElementRefs.current,
+      sidebarRuntimeTransformFrameRef.current,
+    )
+    const runtimeGroupBackground = setRuntimePreviewGroupBackground(
+      sidebarRowElementRefs.current,
+      runtimePreviewGroupIdRef.current,
+      null,
+      runtimeSuppressedGroupIdRef.current,
+      null,
+      runtimePreviewGroupBackgroundIdsRef.current,
+      new Map(),
+    )
+    runtimePreviewGroupIdRef.current = runtimeGroupBackground.groupId
+    runtimePreviewGroupBackgroundIdsRef.current = runtimeGroupBackground.heightGroupIds
+    runtimeSuppressedGroupIdRef.current = runtimeGroupBackground.suppressedGroupId
+    clearSidebarPinnedRuntimeTransformCommandFrame(
+      sidebarItemElementRefs.current,
+      sidebarPinnedRuntimeTransformFrameRef.current,
+      pinnedSectionElementRef.current,
+    )
     sidebarDragSceneRef.current = prepareSidebarDragScene(
       prepareSidebarRuntimeDragTransaction(options),
     )
-  }, [cancelSidebarRuntimeReorderPreviewSettle, prepareSidebarRuntimeDragTransaction])
+  }, [
+    cancelSidebarRuntimeReorderPreviewSettle,
+    prepareSidebarRuntimeDragTransaction,
+    sidebarItemElementRefs,
+    sidebarRowElementRefs,
+  ])
   const clearSidebarDragScene = useCallback(() => {
     sidebarDragSceneRef.current = null
     clearSidebarBlockTargetGeometry()
@@ -1805,40 +1848,31 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
         pinnedTransformCount: sidebarPinnedRuntimeTransformFrameRef.current.size,
       })
     }
-    if (
-      sidebarRuntimeTransformFrameRef.current.size === 0 &&
-      sidebarPinnedRuntimeTransformFrameRef.current.size === 0
-    ) return
-    sidebarRuntimeProjectionSettleRafRef.current.first = window.requestAnimationFrame(() => {
-      sidebarRuntimeProjectionSettleRafRef.current.first = null
-      if (isSidebarDragDebugAlwaysEnabled()) {
-        logSidebarDragDebugAlways('pinned-drag:commit-settle:raf', {
-          normalTransformCount: sidebarRuntimeTransformFrameRef.current.size,
-          pinnedTransformCount: sidebarPinnedRuntimeTransformFrameRef.current.size,
-        })
-      }
-      clearSidebarRuntimeTransformCommandFrame(
-        sidebarRowElementRefs.current,
-        sidebarRuntimeTransformFrameRef.current,
-      )
-      const runtimeGroupBackground = setRuntimePreviewGroupBackground(
-        sidebarRowElementRefs.current,
-        runtimePreviewGroupIdRef.current,
-        null,
-        runtimeSuppressedGroupIdRef.current,
-        null,
-        runtimePreviewGroupBackgroundIdsRef.current,
-        new Map(),
-      )
-      runtimePreviewGroupIdRef.current = runtimeGroupBackground.groupId
-      runtimePreviewGroupBackgroundIdsRef.current = runtimeGroupBackground.heightGroupIds
-      runtimeSuppressedGroupIdRef.current = runtimeGroupBackground.suppressedGroupId
-      clearSidebarPinnedRuntimeTransformCommandFrame(
-        sidebarItemElementRefs.current,
-        sidebarPinnedRuntimeTransformFrameRef.current,
-        pinnedSectionElementRef.current,
-      )
-    })
+    cancelSidebarRowElementAnimations(sidebarRowElementRefs.current)
+    // The accepted native snapshot has already been folded synchronously.
+    // Leaving the FLIP transform alive for even one more frame makes hit
+    // testing use a different tab than the canonical DOM order at 100 Hz.
+    clearSidebarRuntimeTransformCommandFrame(
+      sidebarRowElementRefs.current,
+      sidebarRuntimeTransformFrameRef.current,
+    )
+    const runtimeGroupBackground = setRuntimePreviewGroupBackground(
+      sidebarRowElementRefs.current,
+      runtimePreviewGroupIdRef.current,
+      null,
+      runtimeSuppressedGroupIdRef.current,
+      null,
+      runtimePreviewGroupBackgroundIdsRef.current,
+      new Map(),
+    )
+    runtimePreviewGroupIdRef.current = runtimeGroupBackground.groupId
+    runtimePreviewGroupBackgroundIdsRef.current = runtimeGroupBackground.heightGroupIds
+    runtimeSuppressedGroupIdRef.current = runtimeGroupBackground.suppressedGroupId
+    clearSidebarPinnedRuntimeTransformCommandFrame(
+      sidebarItemElementRefs.current,
+      sidebarPinnedRuntimeTransformFrameRef.current,
+      pinnedSectionElementRef.current,
+    )
   }, [cancelSidebarRuntimeReorderPreviewSettle, sidebarItemElementRefs, sidebarRowElementRefs])
 
   const updateSidebarRuntimeDragProjectionPreview = useCallback((projection: SidebarDragProjection | null) => {
@@ -2929,6 +2963,7 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     createSidebarDragPreviewSnapshot,
     discardTabTearOutPrime,
     dragBoundaryLineCacheRef,
+    dragGestureGenerationRef,
     dragSessionRef,
     findCollapsedGroupTitleAtPointer,
     groupDragSessionRef,
@@ -3100,16 +3135,14 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     pinnedGroupMotionContext.activePreviewGroupId !== undefined &&
     pinnedGroupMotionContext.pendingPreviewTabId !== null &&
     pinnedGroupMotionContext.pendingPreviewTabId !== undefined
-  // The pinned controller needs the same latch: during pin/unpin previews it
-  // owns the rows inside the section, and a disabled controller both skips the
-  // return-move plans at exit and cancels in-flight animations mid-frame.
-  // Pinned-group tab reorders are also structurally projected in this section,
-  // so the controller must stay live while the dragged tab is previewed.
+  // Tab drags use the runtime projection as their sole visual owner. Keeping
+  // the generic pinned-group FLIP controller live here lets a native snapshot
+  // start a second, 200ms animation before the async commit callback resumes,
+  // leaving hit testing behind the accepted order. Whole-group previews still
+  // retain their one-render latch because they use the structural controller.
   const pinnedGroupSidebarMotionEnabled =
-    !sidebarMotionSuppressed ||
-    pinnedGroupReorderPreview !== null ||
-    groupDragPreviewRecentlyActive ||
-    pinnedGroupPendingDropActive
+    (!sidebarMotionSuppressed && !sidebarTabDragVisualActive) ||
+    groupDragPreviewRecentlyActive
   const effectivePinnedGroupMotionContext = useMemo(() => ({
     ...pinnedGroupMotionContext,
     animateRowsDuringGroupDrag:
@@ -3557,3 +3590,5 @@ export function TabsSidebar({ collapsed = false }: TabsSidebarProps = {}) {
     </aside>
   )
 }
+
+export const TabsSidebar = memo(TabsSidebarComponent)

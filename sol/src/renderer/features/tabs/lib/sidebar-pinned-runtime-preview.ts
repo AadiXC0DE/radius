@@ -90,6 +90,9 @@ function clearPinnedRuntimeTransform(element: HTMLElement) {
   // transform transition, which keeps compositing the old drag translation
   // against the newly committed grid position. Resolve the identity style
   // with transitions disabled before returning transition ownership to CSS.
+  for (const animation of element.getAnimations?.() ?? []) {
+    animation.cancel()
+  }
   element.style.setProperty('transition', 'none', 'important')
   element.style.removeProperty('transform')
   void window.getComputedStyle(element).transform

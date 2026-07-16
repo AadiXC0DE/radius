@@ -276,6 +276,165 @@ test('current-window snapshot listeners receive each committed native revision o
   )
 })
 
+test('tab activation returns a minimal native acknowledgement and leaves full publication to observers', () => {
+  const mojom = readWorkspaceFile(
+    'electron-dev/src/electron/shell/common/api/electron_api_contents_view.mojom',
+  )
+  const service = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
+  )
+  const native = readWorkspaceFile(
+    'electron-dev/src/electron/shell/renderer/api/electron_api_web_contents_native.cc',
+  )
+  const renderer = readWorkspaceFile(
+    'electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts',
+  )
+  const solRuntime = readWorkspaceFile(
+    'sol/src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
+  )
+
+  const mojoActivation = sliceBetween(
+    mojom,
+    '[Sync] SetHighlighted(',
+    '[Sync] SetFrozen(',
+  )
+  assertIncludes(mojoActivation, 'int32 active_wc_id')
+  assertIncludes(mojoActivation, 'uint64 revision')
+  assertIncludes(mojoActivation, 'uint64 layout_revision')
+  assertNotIncludes(mojoActivation, 'array<int32> wc_ids')
+  assertNotIncludes(mojoActivation, 'string tab_states_json')
+
+  const serviceActivation = sliceBetween(
+    service,
+    'void WebContentsServiceImpl::SetHighlighted(',
+    'void WebContentsServiceImpl::SetFrozen(',
+  )
+  assertIncludes(serviceActivation, 'WebContentsHolder::ActivateWithTabStripModel(wc_id)')
+  assertIncludes(serviceActivation, 'Activation already scheduled the TabStripModelObserver publication.')
+  assertIncludes(serviceActivation, '/*increment_revision=*/false')
+  assertIncludes(serviceActivation, 'std::move(callback).Run(success, error, active_after, revision,')
+  assertNotIncludes(serviceActivation, 'EmitCurrentWindowWebContentsChanged(')
+
+  const nativeActivation = sliceBetween(
+    native,
+    'v8::Local<v8::Object> SetHighlighted_(',
+    'bool SetFrozen_(',
+  )
+  assertIncludes(nativeActivation, 'dict.Set("activeTabId", active_wc_id);')
+  assertNotIncludes(nativeActivation, 'dict.Set("ids"')
+  assertNotIncludes(nativeActivation, 'dict.Set("tabStatesJson"')
+
+  const rendererActivation = sliceBetween(
+    renderer,
+    '  activateTab(',
+    '  materializeTab(',
+  )
+  assertIncludes(rendererActivation, 'const ack = getBinding().setHighlighted(wcId, true);')
+  assertIncludes(rendererActivation, 'activeTabId,')
+  assertIncludes(rendererActivation, 'acceptedRevision,')
+  assertNotIncludes(rendererActivation, 'emitCurrentWindowStateSnapshot(')
+  assertNotIncludes(rendererActivation, 'createCurrentWindowSnapshot(')
+
+  const switchTab = sliceBetween(
+    solRuntime,
+    'const switchTab = React.useCallback(',
+    'const recentlyClosedTabRequestForHandle = React.useCallback(',
+  )
+  assertIncludes(switchTab, 'if (activation.activeTabId !== tabId)')
+  assertIncludes(switchTab, 'pendingNativeActivationAckRef.current = {')
+  assertIncludes(switchTab, 'manager.foldNativeActivationAck(activation.activeTabId)')
+  assert.match(
+    switchTab,
+    /unstable_batchedUpdates\(\(\) => \{\s*activeContentViewRegistry\.setActiveCellId\(nextLayout\.focusedCellId\)[\s\S]*?setActiveTabId\(tabId\)/,
+  )
+  assertIncludes(switchTab, 'Native activation focuses the corresponding layout cell')
+  assertNotIncludes(switchTab, 'setNativeTabLayoutSnapshot(')
+  assertNotIncludes(switchTab, 'reconcileNativeWindowHandles(activation.snapshot.ids, activation.snapshot)')
+  assertNotIncludes(switchTab, 'activation.snapshot.revision')
+
+  const activeStateObserver = sliceBetween(
+    solRuntime,
+    'const unsubscribeState = activeWebContents.observeState((state) => {',
+    'const loadAddress = React.useCallback(',
+  )
+  assertOrder(
+    activeStateObserver,
+    [
+      'if (currentActiveTabId !== activeTabIdRef.current) {',
+      "recordBenchmarkEvent('activeWebContents.observeState.staleSkipped'",
+      'return',
+      "const observedUrl = state.url || ''",
+    ],
+    'stale active-state observer fence',
+  )
+  assertOrder(
+    activeStateObserver,
+    [
+      'const currentBrowser = browserDebugRef.current',
+      'if (!currentSummaryChanged && !currentTabChanged) {',
+      "recordBenchmarkEvent('activeWebContents.observeState.unchangedSkipped'",
+      'setBrowser((prev) =>',
+    ],
+    'unchanged active-state observer fence',
+  )
+
+  const currentWindowObserver = sliceBetween(
+    solRuntime,
+    'return getWebContentsNamespace().onCurrentWindowChanged((webContentsIds, details) => {',
+    'let reconcileScheduled = false',
+  )
+  const sameModelFastPath = sliceBetween(
+    currentWindowObserver,
+    'const currentIds = manager.list().map((handle) => handle.id)',
+    'if (isNativeTabMaterializedCause(details?.cause)) {',
+  )
+  assertOrder(
+    sameModelFastPath,
+    [
+      'const currentIds = manager.list().map((handle) => handle.id)',
+      'orderedNumberListsEqual(webContentsIds, currentIds)',
+      "recordBenchmarkEvent('nativeWindowChanged.sameModelSkipped'",
+      'return',
+    ],
+    'already-folded native model fast path',
+  )
+  assertIncludes(
+    currentWindowObserver,
+    'reconcileNativeWindowHandles(webContentsIds, undefined, details?.activeTabId ?? null)',
+  )
+
+  const snapshotObserver = sliceBetween(
+    solRuntime,
+    'let reconcileScheduled = false',
+    'return getWebContentsNamespace().onCurrentWindowLayoutChanged',
+  )
+  assertIncludes(snapshotObserver, 'const lastFoldedRevision = foldedNativeSnapshotRevisionRef.current')
+  assertIncludes(snapshotObserver, 'snapshot.revision <= lastFoldedRevision')
+  assertIncludes(snapshotObserver, "recordBenchmarkEvent('nativeWindowSnapshot.alreadyFoldedSkipped'")
+  assertNotIncludes(snapshotObserver, 'acceptedIdsEcho')
+  assertNotIncludes(snapshotObserver, 'solAuthoredConfirmation')
+  assertIncludes(snapshotObserver, 'const projectionUnchanged =')
+  assertIncludes(snapshotObserver, 'orderedNumberListsEqual(snapshot.ids, currentIds)')
+  assertIncludes(snapshotObserver, 'tabSlotsStateEqual(tabSlotsRef.current, projectedLayout)')
+  assertIncludes(snapshotObserver, 'areTabGroupsEqual(tabGroupsRef.current, projectedGroups)')
+  assertIncludes(snapshotObserver, "recordBenchmarkEvent('nativeWindowSnapshot.projectionUnchangedFolded'")
+  assertIncludes(snapshotObserver, 'window.queueMicrotask(() => {')
+  assertIncludes(snapshotObserver, "recordBenchmarkDuration('nativeWindowSnapshot.reconcileMicrotaskDelay'")
+  assertNotIncludes(snapshotObserver, 'window.setTimeout(')
+
+  const nativeSnapshotFold = sliceBetween(
+    solRuntime,
+    'const reconcileNativeWindowHandles = React.useCallback(',
+    'return getWebContentsNamespace().onCurrentWindowChanged',
+  )
+  assertIncludes(nativeSnapshotFold, 'const nativeGroups = nativeSnapshot?.groups ?? getNativeTabGroups')
+  assertIncludes(nativeSnapshotFold, 'buildTabGroupsFromNativeSnapshots(nativeSnapshots, nativeGroups, prev)')
+  assertIncludes(nativeSnapshotFold, 'tabSlotsStateEqual(tabSlotsRef.current, nextReconciledLayout)')
+  assertIncludes(nativeSnapshotFold, 'if (reconciledLayout !== tabSlotsRef.current) {')
+  assertIncludes(nativeSnapshotFold, 'foldedNativeSnapshotRevisionRef.current = Math.max(')
+  assertNotIncludes(solRuntime, "const browserTabIdentityKey = browser.tabs.map((tab) => tab.tabId).join(',')")
+})
+
 test('central current-window emitter preserves Sol payload shape and cancels observer echoes', () => {
   const service = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
@@ -311,6 +470,7 @@ test('central current-window emitter preserves Sol payload shape and cancels obs
       'WebContentsHolder::GetTabLayoutJsonForEmbedder(',
       'WebContentsHolder::PeekTabLayoutJsonForEmbedder(',
       'CurrentWindowTabStatesJson(embedder)',
+      'CurrentWindowTabGroupsJson(embedder)',
       'WebContentsHolder::CurrentWindowActiveWcIdForEmbedder(embedder)',
     ],
     'current-window payload collection',
@@ -323,7 +483,9 @@ test('central current-window emitter preserves Sol payload shape and cancels obs
       'CurrentWindowLayoutReadMode::kConsumeChangedEdge',
       'OnCurrentWindowWebContentsChanged(',
       'payload.wc_ids',
+      'payload.layout_json',
       'payload.tab_states_json',
+      'payload.tab_groups_json',
       'payload.active_wc_id',
     ],
     'current-window main event payload',
@@ -371,6 +533,88 @@ test('central current-window emitter preserves Sol payload shape and cancels obs
   assertIncludes(holderLookup, 'GetRequiredGlobalBrowserCollection()->ForEach(')
   assertIncludes(holderLookup, 'ElectronBrowserWindowInterface::Get(')
   assertIncludes(holderLookup, 'electron_browser->GetHolderEmbedderWebContents() == embedder')
+})
+
+test('layout-only native mutations publish one complete revisioned snapshot tuple', () => {
+  const service = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
+  )
+  const mojom = readWorkspaceFile(
+    'electron-dev/src/electron/shell/common/api/electron_api_contents_view.mojom',
+  )
+  const native = readWorkspaceFile(
+    'electron-dev/src/electron/shell/renderer/api/electron_api_web_contents_native.cc',
+  )
+  const renderer = readWorkspaceFile(
+    'electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts',
+  )
+
+  const layoutNotifier = sliceBetween(
+    service,
+    'void WebContentsServiceImpl::NotifyCurrentWindowTabLayoutChanged(',
+    'void WebContentsServiceImpl::PushCurrentWindowNotificationSuppression(',
+  )
+  assertIncludes(layoutNotifier, 'EmitCurrentWindowWebContentsChanged(')
+  assertNotIncludes(layoutNotifier, 'IncrementCurrentWindowRevisionForEmbedder(')
+  assertNotIncludes(layoutNotifier, 'OnCurrentWindowTabLayoutChanged(')
+
+  const eventContract = sliceBetween(
+    mojom,
+    'OnCurrentWindowWebContentsChanged(',
+    'OnCurrentWindowTabLayoutChanged(',
+  )
+  for (const field of ['string layout_json', 'string tab_states_json', 'string tab_groups_json']) {
+    assertIncludes(eventContract, field)
+  }
+
+  const nativeEvent = sliceBetween(
+    native,
+    'void OnCurrentWindowWebContentsChanged(',
+    'void OnCurrentWindowTabLayoutChanged(',
+  )
+  for (const field of ['detail.Set("layoutJson"', 'detail.Set("tabStatesJson"', 'detail.Set("tabGroupsJson"']) {
+    assertIncludes(nativeEvent, field)
+  }
+
+  const rendererEvent = sliceBetween(
+    renderer,
+    "if (event.type === 'current-window-webcontents-changed')",
+    "if (event.type === 'current-window-tab-layout-changed')",
+  )
+  assertIncludes(rendererEvent, "layoutJson: typeof event.layoutJson === 'string'")
+  assertIncludes(rendererEvent, "tabGroupsJson: typeof event.tabGroupsJson === 'string'")
+  assertIncludes(rendererEvent, 'activeTabIdFromCurrentWindowDispatchStates(states),\n        state')
+
+  const snapshotBuilder = sliceBetween(
+    renderer,
+    'function createCurrentWindowSnapshot(',
+    'function emitCurrentWindowSnapshot(',
+  )
+  assertIncludes(snapshotBuilder, 'const nativeGroups = parseCurrentWindowTabGroupsJson(nativeState?.tabGroupsJson);')
+  assertIncludes(snapshotBuilder, 'groups: nativeGroups ??')
+})
+
+test('frame activation uses the active id selector without invalidating stable slot structure', () => {
+  const tabsContext = readWorkspaceFile(
+    'sol/src/renderer/features/tabs/context/tabs-context.tsx',
+  )
+  const frameSession = readWorkspaceFile(
+    'sol/src/renderer/features/shell/hooks/use-browser-shell-frame-session.ts',
+  )
+
+  assertIncludes(tabsContext, 'const stableTabSlots = useStableTabsBarTabSlots(runtime.tabSlots)')
+  assertNotIncludes(
+    sliceBetween(tabsContext, 'function tabSlotViewsHaveSameTabsBarStructure(', 'function useStableTabsBarTabSlots('),
+    'slot.active',
+  )
+  const activeSlotSelector = sliceBetween(
+    frameSession,
+    'const activeSlot = (',
+    'const visibleLeaves = React.useMemo',
+  )
+  assertIncludes(activeSlotSelector, 'activeTabId === null')
+  assertIncludes(activeSlotSelector, 'leaf.tabId === activeTabId')
+  assertIncludes(activeSlotSelector, 'tabSlots.find((slot) => slot.active)')
 })
 
 test('fast-close replies are payload-only while native observer events dispatch authoritative tab states', () => {
@@ -845,7 +1089,8 @@ test('observer-covered renderer transactions skip explicit current-window commit
       "throw new Error('Pinned tab order contains a duplicate tab');",
       "throw new Error('Pinned tab order contains a tab outside the current window');",
       "throw new Error('Pinned tab order contains a tab outside the final pinned set');",
-      'const targetIndex = !pinned && shouldApplyPlacement',
+      'const targetIndex =',
+      '!pinned && shouldApplyPlacement',
       'const pinnedOrderChanged =',
     ],
     'pinned order planning rejects malformed input before the native mutation',
@@ -1322,7 +1567,7 @@ test('Sol tab transactions mirror accepted native snapshots', () => {
   assertOrder(
     sidebarMove,
     [
-      'createNativeTabGroupTransactionForExistingGroup(targetGroupRecord, seedTabIds)',
+      'createNativeTabGroupTransactionForExistingGroupAsync(',
       "label: 'runtime.sidebar-slot.join-group'",
       'committedNativeSnapshot = result.snapshot',
       'manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)',
