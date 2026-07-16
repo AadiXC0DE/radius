@@ -561,8 +561,8 @@ test('sidebar drag animation ownership stays in the runtime projection layer', a
   )
   assert.match(
     tabsSidebar,
-    /const pinnedGroupSidebarMotionEnabled =\s*!sidebarMotionSuppressed[\s\S]*?pinnedGroupReorderPreview !== null[\s\S]*?pinnedGroupPendingDropActive/,
-    'pinned-group row WAAPI motion should stay enabled for structurally projected pinned-group tab reorders',
+    /const pinnedGroupSidebarMotionEnabled =\s*\(!sidebarMotionSuppressed && !sidebarTabDragVisualActive\) \|\|\s*groupDragPreviewRecentlyActive/,
+    'tab drags should keep generic pinned-group FLIP disabled while runtime projection owns movement',
   )
   assert.match(
     tabsSidebar,
@@ -1419,7 +1419,7 @@ test('bulk tab reorder does not move every native tab on each drag tick', async 
   )
 
   const reorderMethod = tabManager.match(
-    /reorder\(orderedHandles: readonly WebContentsHandle\[\]\): void \{[\s\S]*?\n {2}\}\n\n {2}reorderLocal/,
+    /reorder\(orderedHandles: readonly WebContentsHandle\[\]\): void \{[\s\S]*?\n {2}\}\n\n {2}private applyContiguousBlockReorder/,
   )?.[0]
   assert.ok(reorderMethod, 'expected TabManager.reorder to exist')
   assert.match(

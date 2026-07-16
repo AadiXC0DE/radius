@@ -105,6 +105,21 @@ test('fork echo-state fold only applies browser-authoritative fields', () => {
   assert.doesNotMatch(applyStates, /_applyObservedStatePatch\(state\)/)
   assert.match(validator, /missing-highlighted-tab/)
   assert.doesNotMatch(validator, /multiple-highlighted-tabs/)
+
+  const dispatch = sliceBetween(
+    source,
+    'function dispatchCurrentWindowWebContentsListeners(',
+    'function makeCurrentWindowChangedDetails(',
+  )
+  assertOrder(
+    dispatch,
+    [
+      'applyCurrentWindowEventStates(details.states);',
+      'updateTabStripStore({',
+      'for (const listener of [...currentWindowWebContentsListeners]) {',
+    ],
+    'current-window state fold precedes every public revision observer',
+  )
 })
 
 test('browser tab-state serializer omits non-authoritative placeholder fields', () => {
@@ -143,6 +158,58 @@ test('browser tab-state serializer omits non-authoritative placeholder fields', 
       `CurrentWindowTabStateToValue must keep ${field}`,
     )
   }
+})
+
+test('holder-keyed snapshots do not mix extension tab ids into opener relationships', () => {
+  const service = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
+  )
+  const holder = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
+  )
+  const header = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.h',
+  )
+  const serializer = sliceBetween(
+    service,
+    'base::Value::Dict CurrentWindowTabStateToValue(',
+    'std::string CurrentWindowTabStatesJson(',
+  )
+  const detailsBuilder = sliceBetween(
+    holder,
+    'WebContentsHolder::ExtensionTabDetails BuildExtensionTabDetailsForHolder(',
+    'BuildExtensionTabDetailsForEmbedderOrder(',
+  )
+
+  assert.match(header, /int32_t opener_wc_id = -1;/)
+  assert.match(detailsBuilder, /details\.opener_wc_id = ResolveOpenerWebContentsIdForHolder\(holder\)/)
+  assert.match(detailsBuilder, /details\.opener_tab_id = ResolveOpenerExtensionTabIdForHolder\(holder\)/)
+  assert.match(serializer, /state\.Set\("openerTabId", details\.opener_wc_id\)/)
+  assert.doesNotMatch(serializer, /state\.Set\("openerTabId", details\.opener_tab_id\)/)
+})
+
+test('session persistence reads native navigation history outside the tab-switch hot path', () => {
+  const runtime = readWorkspaceFile(
+    'sol/src/renderer/features/tabs/hooks/use-contentview-runtime.ts',
+  )
+  const save = sliceBetween(
+    runtime,
+    'const saveCurrentTabSessionSnapshot = React.useCallback(',
+    'const scheduleTabSessionSnapshotSave = React.useCallback(',
+  )
+
+  assert.match(save, /getWebContentsNamespace\(\)\.getCurrentWindowSnapshot/)
+  assert.match(save, /new Map\(nativeSnapshot\.handles\.map/)
+  assert.match(save, /navigationHistorySnapshotForWebContents\(nativeHandle\)/)
+  assertOrder(
+    save,
+    [
+      'getWebContentsNamespace().getCurrentWindowSnapshot(',
+      'navigationHistorySnapshotForWebContents(nativeHandle)',
+      'projectNativeTabSessionSnapshot(',
+    ],
+    'persistence captures native history before projecting the saved session',
+  )
 })
 
 test('native tab-strip observer coalesces current-window events through the centralized emitter', () => {
@@ -343,9 +410,19 @@ test('tab activation returns a minimal native acknowledgement and leaves full pu
   assertIncludes(switchTab, 'if (activation.activeTabId !== tabId)')
   assertIncludes(switchTab, 'pendingNativeActivationAckRef.current = {')
   assertIncludes(switchTab, 'manager.foldNativeActivationAck(activation.activeTabId)')
+  assertOrder(
+    switchTab,
+    [
+      'const projectedBrowserState = browserStateWithProjectedActiveTab(',
+      'browserDebugRef.current = projectedBrowserState',
+      'unstable_batchedUpdates(() => {',
+      'setBrowser(projectedBrowserState)',
+    ],
+    'optimistic activation updates the synchronous snapshot comparison before React commits',
+  )
   assert.match(
     switchTab,
-    /unstable_batchedUpdates\(\(\) => \{\s*activeContentViewRegistry\.setActiveCellId\(nextLayout\.focusedCellId\)[\s\S]*?setActiveTabId\(tabId\)/,
+    /unstable_batchedUpdates\(\(\) => \{\s*activeContentViewRegistry\.setActiveCellId\(nextLayout\.focusedCellId,\s*\{\s*deferNotificationUntilBound: true,\s*\}\)[\s\S]*?setActiveTabId\(tabId\)/,
   )
   assertIncludes(switchTab, 'Native activation focuses the corresponding layout cell')
   assertNotIncludes(switchTab, 'setNativeTabLayoutSnapshot(')
@@ -383,25 +460,18 @@ test('tab activation returns a minimal native acknowledgement and leaves full pu
     'return getWebContentsNamespace().onCurrentWindowChanged((webContentsIds, details) => {',
     'let reconcileScheduled = false',
   )
-  const sameModelFastPath = sliceBetween(
-    currentWindowObserver,
-    'const currentIds = manager.list().map((handle) => handle.id)',
-    'if (isNativeTabMaterializedCause(details?.cause)) {',
-  )
   assertOrder(
-    sameModelFastPath,
-    [
-      'const currentIds = manager.list().map((handle) => handle.id)',
-      'orderedNumberListsEqual(webContentsIds, currentIds)',
-      "recordBenchmarkEvent('nativeWindowChanged.sameModelSkipped'",
-      'return',
-    ],
-    'already-folded native model fast path',
-  )
-  assertIncludes(
     currentWindowObserver,
-    'reconcileNativeWindowHandles(webContentsIds, undefined, details?.activeTabId ?? null)',
+    [
+      'const adoptedNewTabAppend = adoptNativeNewTabShortcutAppend(webContentsIds, details)',
+      'if (adoptedNewTabAppend) return',
+      "recordBenchmarkEvent('nativeWindowChanged.awaitingCompleteSnapshot'",
+    ],
+    'low-level current-window event waits for the complete snapshot',
   )
+  assertNotIncludes(currentWindowObserver, 'nativeWindowChanged.sameModelSkipped')
+  assertNotIncludes(currentWindowObserver, 'advanceHighWater')
+  assertNotIncludes(currentWindowObserver, 'reconcileNativeWindowHandles(')
 
   const snapshotObserver = sliceBetween(
     solRuntime,
@@ -414,9 +484,14 @@ test('tab activation returns a minimal native acknowledgement and leaves full pu
   assertNotIncludes(snapshotObserver, 'acceptedIdsEcho')
   assertNotIncludes(snapshotObserver, 'solAuthoredConfirmation')
   assertIncludes(snapshotObserver, 'const projectionUnchanged =')
+  assertIncludes(snapshotObserver, 'const structuralProjectionMatches =')
   assertIncludes(snapshotObserver, 'orderedNumberListsEqual(snapshot.ids, currentIds)')
   assertIncludes(snapshotObserver, 'tabSlotsStateEqual(tabSlotsRef.current, projectedLayout)')
   assertIncludes(snapshotObserver, 'areTabGroupsEqual(tabGroupsRef.current, projectedGroups)')
+  assertIncludes(snapshotObserver, 'pinnedProjectionMatches')
+  assertIncludes(snapshotObserver, 'activeContentViewCellMatches')
+  assertIncludes(snapshotObserver, 'manager.foldNativeSnapshotStates(snapshot.states, { notify: false })')
+  assertIncludes(snapshotObserver, "recordBenchmarkEvent('nativeWindowSnapshot.canonicalLifecycleFolded'")
   assertIncludes(snapshotObserver, "recordBenchmarkEvent('nativeWindowSnapshot.projectionUnchangedFolded'")
   assertIncludes(snapshotObserver, 'window.queueMicrotask(() => {')
   assertIncludes(snapshotObserver, "recordBenchmarkDuration('nativeWindowSnapshot.reconcileMicrotaskDelay'")
@@ -430,6 +505,8 @@ test('tab activation returns a minimal native acknowledgement and leaves full pu
   assertIncludes(nativeSnapshotFold, 'const nativeGroups = nativeSnapshot?.groups ?? getNativeTabGroups')
   assertIncludes(nativeSnapshotFold, 'buildTabGroupsFromNativeSnapshots(nativeSnapshots, nativeGroups, prev)')
   assertIncludes(nativeSnapshotFold, 'tabSlotsStateEqual(tabSlotsRef.current, nextReconciledLayout)')
+  assertIncludes(nativeSnapshotFold, 'manager.updateObservedState(handle, state)')
+  assertIncludes(nativeSnapshotFold, 'activeContentViewRegistry.setActiveCellId(reconciledLayout.focusedCellId)')
   assertIncludes(nativeSnapshotFold, 'if (reconciledLayout !== tabSlotsRef.current) {')
   assertIncludes(nativeSnapshotFold, 'foldedNativeSnapshotRevisionRef.current = Math.max(')
   assertNotIncludes(solRuntime, "const browserTabIdentityKey = browser.tabs.map((tab) => tab.tabId).join(',')")
@@ -918,22 +995,19 @@ test('observer-covered renderer transactions skip explicit current-window commit
     'forced commits still outrank observer-covered skips',
   )
 
-  const applyOrder = sliceBetween(
+  const nativeCompiler = sliceBetween(
     renderer,
-    'function applyCurrentWindowTabOrder(',
-    'function groupPlacementForIndex(',
+    'function compileNativeTabStripTransactionPlan(',
+    'function liveHandles()',
   )
   assertOrder(
-    applyOrder,
+    nativeCompiler,
     [
-      'let movedAny = false;',
-      'for (let target = next.length - 1; target >= 0; target -= 1) {',
-      'handle._moveToIndexRaw(target)',
-      'movedAny = true;',
-      'if (movedAny) {',
-      'markCurrentWindowTransactionObserverCovered();',
+      "if (operation.type === 'moveTabs') {",
+      "type: 'moveTabs',",
+      'applyStagedMove(stagedOrder, movingIds, toIndex, joinTarget?.id);',
     ],
-    'transactional native tab reorders are observer-covered',
+    'transactional tab reorders compile directly into the native plan',
   )
 
   const moveTabs = sliceBetween(
@@ -1243,10 +1317,11 @@ test('explicit renderer transaction commits remain required for create/layout co
   assertOrder(
     splitTabs,
     [
-      'applyCurrentWindowTabOrder(orderedHandles);',
-      'return webContents.setTabLayout(next, anchorTab);',
+      'const result = webContents.applyTabTransaction({',
+      "operations: [{ type: 'splitTabs', anchorTab, targetTab, options }]",
+      'return result.snapshot.layout;',
     ],
-    'split tab transactions may combine observer-covered reorders with layout writes',
+    'split tab commands use the native transaction compiler and committed layout snapshot',
   )
 
   const restoreWindowSession = sliceBetween(
@@ -1376,7 +1451,7 @@ test('Sol tab transactions mirror accepted native snapshots', () => {
   const blockReorder = sliceBetween(
     tabManager,
     '  private applyContiguousBlockReorder',
-    '  syncLocalOrderFromNative(): void {',
+    '  /** Fold one complete authoritative native snapshot',
   )
   assertOrder(
     blockReorder,
@@ -1420,17 +1495,33 @@ test('Sol tab transactions mirror accepted native snapshots', () => {
     runtimeTransaction,
     [
       'const result = getWebContentsNamespace().applyTabTransaction({',
-      'nativeSnapshotRevisionRef.current = result.snapshot.revision',
-      'manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)',
+      'foldCommittedNativeSnapshotRef.current(result.snapshot)',
+      'acceptedNativeTabRevisionRef.current = Math.max(',
       'return result',
     ],
-    'runtime transaction helper snapshot sync',
+    'runtime transaction helper folds the complete snapshot before accepting its revision',
   )
   assertNotIncludes(
     runtimeTransaction,
     'manager.syncLocalOrderFromNative()',
     'runtime transaction helper must not reread current-window order after the native transaction',
   )
+
+  const acceptedTransaction = sliceBetween(
+    contentviewRuntime,
+    '  const noteAcceptedNativeTabTransaction = React.useCallback((',
+    '  const activeGuestFocusRequestIdRef',
+  )
+  assertOrder(
+    acceptedTransaction,
+    [
+      'foldCommittedNativeSnapshotRef.current(result.snapshot)',
+      'acceptedNativeTabRevisionRef.current = Math.max(',
+      'acceptedNativeLayoutRevisionRef.current = Math.max(',
+    ],
+    'all Sol-authored native transactions fold before advancing acknowledgement fences',
+  )
+  assertNotIncludes(acceptedTransaction, 'foldedNativeSnapshotRevisionRef.current')
 
   const nativeTabStripIds = sliceBetween(
     contentviewRuntime,
@@ -1634,6 +1725,60 @@ test('Sol tab transactions mirror accepted native snapshots', () => {
     splitCommit,
     'manager.syncLocalOrderFromNative()',
     'split commit must not reread current-window order after the native transaction',
+  )
+})
+
+test('renderer tab transactions have no sequential JavaScript mutation fallback', () => {
+  const renderer = readWorkspaceFile(
+    'electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts',
+  )
+  const service = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
+  )
+  const compiler = sliceBetween(
+    renderer,
+    'function compileNativeTabStripTransactionPlan(',
+    'function liveHandles()',
+  )
+  const applyTransaction = sliceBetween(
+    renderer,
+    '  applyTabTransaction(transaction: WebContentsTabTransaction): WebContentsTabTransactionResult {',
+    '  async applyTabTransactionAsync(',
+  )
+
+  assertIncludes(compiler, "if (operation.type === 'groupTabs')")
+  assertIncludes(compiler, "type: 'setLayout'")
+  assertIncludes(compiler, "type: 'splitTabs'")
+  assertIncludes(compiler, "type: 'moveSplitTab'")
+  assertIncludes(compiler, "type: 'unsplitTab'")
+  assertIncludes(compiler, "if (operation.type === 'promoteDetachedTab')")
+  assertIncludes(applyTransaction, 'const preparedCreateSplit = prepareDetachedCreateSplitTransaction(operations);')
+  assertIncludes(applyTransaction, 'const nativePlan = compileNativeTabStripTransactionPlan(executableOperations);')
+  assertIncludes(
+    applyTransaction,
+    'Tab transaction is not representable as one native semantic command; no JavaScript mutation fallback is allowed',
+  )
+  assertNotIncludes(applyTransaction, 'for (const operation of operations)')
+  assertNotIncludes(applyTransaction, 'switch (operation.type)')
+
+  const nativeTransaction = sliceBetween(
+    service,
+    'void WebContentsServiceImpl::ApplyTabStripTransaction(',
+    'void WebContentsServiceImpl::MoveTabGroup(',
+  )
+  assertIncludes(nativeTransaction, 'content::BrowserContext* transaction_browser_context = nullptr;')
+  assertIncludes(
+    nativeTransaction,
+    'holder->web_contents()->GetBrowserContext() !=\n              transaction_browser_context',
+  )
+  assertNotIncludes(
+    sliceBetween(
+      nativeTransaction,
+      'auto validate_id =',
+      'auto validate_layout_json =',
+    ),
+    'embedder->GetBrowserContext()',
+    'transaction validation must compare tab profiles, not the shell embedder profile',
   )
 })
 

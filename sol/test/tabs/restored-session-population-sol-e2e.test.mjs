@@ -21,7 +21,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(__dirname, '../../..')
 const solRoot = join(repoRoot, 'sol')
 const APP_READY_TIMEOUT_MS = 180_000
-const COMMAND_TIMEOUT_MS = 30_000
+const COMMAND_TIMEOUT_MS = 120_000
 const TARGET_TAB_COUNT = 10
 const PERSIST_STABLE_POLLS = 4
 const PERSIST_TIMEOUT_MS = 60_000
@@ -295,19 +295,34 @@ function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
   }
 }
 
-async function stopSol(app) {
+async function waitForChildExit(child, timeoutMs) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return true
+  return await new Promise((resolveExit) => {
+    const timer = globalThis.setTimeout(() => {
+      child.off('exit', onExit)
+      resolveExit(false)
+    }, timeoutMs)
+    const onExit = () => {
+      globalThis.clearTimeout(timer)
+      resolveExit(true)
+    }
+    child.once('exit', onExit)
+  })
+}
+
+async function stopSol(app, options = {}) {
   if (!app?.child?.pid) return
+  const signal = options.force === true ? 'SIGKILL' : 'SIGTERM'
   try {
-    process.kill(-app.child.pid, 'SIGTERM')
+    process.kill(-app.child.pid, signal)
   } catch {
     try {
-      app.child.kill('SIGTERM')
+      app.child.kill(signal)
     } catch {
       // Already gone.
     }
   }
-  await sleep(4000)
-  if (app.child.killed) return
+  if (await waitForChildExit(app.child, options.force === true ? 10_000 : 4_000)) return
   try {
     process.kill(-app.child.pid, 'SIGKILL')
   } catch {
@@ -317,6 +332,7 @@ async function stopSol(app) {
       // Already gone.
     }
   }
+  await waitForChildExit(app.child, 10_000)
 }
 
 async function waitForCurrentWindowBridge(hostClient) {
@@ -352,12 +368,19 @@ async function connectToHostWindow(cdpPort, vitePort) {
 function snapshotSummaryScript() {
   return `(${() => {
     const snapshot = window.webContents.getCurrentWindowSnapshot()
+    const histories = snapshot.handles.map((handle) => ({
+      id: handle.id,
+      activeIndex: handle.navigationHistory.getActiveIndex(),
+      entries: handle.navigationHistory.getAllEntries().map((entry) => entry.url),
+    }))
     return {
       ids: [...snapshot.ids],
       revision: snapshot.revision,
       urls: snapshot.states.map((state) => state.url ?? null),
       pinnedCount: snapshot.states.filter((state) => state.pinned === true).length,
       groupedCount: snapshot.states.filter((state) => typeof state.groupId === 'number' && state.groupId > 0).length,
+      openerCount: snapshot.states.filter((state) => typeof state.openerTabId === 'number' && state.openerTabId > 0).length,
+      histories,
       activeIndex: snapshot.states.findIndex((state) => state.highlighted === true),
       validation: snapshot.validation,
     }
@@ -369,16 +392,34 @@ function seedSessionScript(scenario) {
     const ns = window.webContents
     const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
     const created = []
-    for (let attempt = 0; attempt < 60; attempt += 1) {
+    if (options.batchBlankTabs === true) {
+      for (;;) {
+        const snapshot = ns.getCurrentWindowSnapshot()
+        const remaining = options.targetCount - snapshot.ids.length
+        if (remaining <= 0) break
+        const chunkSize = Math.min(25, remaining)
+        const result = ns.applyTabTransaction({
+          label: 'restored-session-population-e2e.create-blank-batch',
+          operations: Array.from({ length: chunkSize }, () => ({
+            type: 'createTab',
+            options: { url: 'about:blank', active: false, reusePrewarmed: false },
+          })),
+        })
+        created.push(result?.snapshot?.ids?.length ?? null)
+        await sleep(100)
+      }
+    }
+    for (let attempt = 0; attempt < Math.max(60, options.targetCount + 10); attempt += 1) {
       const snapshot = ns.getCurrentWindowSnapshot()
       if (snapshot.ids.length >= options.targetCount) break
       const index = created.length
       const url = options.urls[index % options.urls.length].replace('{index}', String(index))
+      const opener = options.openerChain === true ? snapshot.ids[0] : undefined
       const result = ns.applyTabTransaction({
         label: 'restored-session-population-e2e.create-probe',
         operations: [{
           type: 'createTab',
-          options: { url, active: false },
+          options: { url, active: false, ...(opener ? { opener } : {}) },
         }],
       })
       created.push(result?.snapshot?.ids?.length ?? null)
@@ -409,14 +450,42 @@ function seedSessionScript(scenario) {
       await sleep(200)
       snapshot = ns.getCurrentWindowSnapshot()
     }
+    if (options.historyDepth > 1 && snapshot.handles.length > 0) {
+      const historyHandle = snapshot.handles[Math.min(1, snapshot.handles.length - 1)]
+      ns.applyTabTransaction({
+        label: 'restored-session-population-e2e.activate-history-tab',
+        operations: [{ type: 'activateTab', tab: historyHandle.id }],
+      })
+      for (let index = 0; index < options.historyDepth; index += 1) {
+        const previousLength = historyHandle.navigationHistory.getAllEntries().length
+        historyHandle.loadURL(`data:text/html,<title>restore-history-${index}</title><p>${index}</p>`)
+        for (let poll = 0; poll < 100; poll += 1) {
+          if (
+            historyHandle.navigationHistory.getAllEntries().length > previousLength &&
+            historyHandle.loading === false
+          ) break
+          await sleep(50)
+        }
+      }
+      snapshot = ns.getCurrentWindowSnapshot()
+    }
+    const histories = snapshot.handles.map((handle) => ({
+      id: handle.id,
+      activeIndex: handle.navigationHistory.getActiveIndex(),
+      entries: handle.navigationHistory.getAllEntries().map((entry) => entry.url),
+    }))
     return {
       created,
       ids: [...snapshot.ids],
       urls: snapshot.states.map((state) => state.url ?? null),
       pinnedCount: snapshot.states.filter((state) => state.pinned === true).length,
       groupedCount: snapshot.states.filter((state) => typeof state.groupId === 'number' && state.groupId > 0).length,
+      openerCount: snapshot.states.filter((state) => typeof state.openerTabId === 'number' && state.openerTabId > 0).length,
+      histories,
       activeIndex: snapshot.states.findIndex((state) => state.highlighted === true),
+      groups: snapshot.groups,
       revision: snapshot.revision,
+      validation: snapshot.validation,
     }
   }})(${JSON.stringify(scenario)})`
 }
@@ -462,6 +531,14 @@ function readPersistedWindows(userDataDir) {
           tabCount: Array.isArray(window?.tabs) ? window.tabs.length : 0,
           tabUrls: Array.isArray(window?.tabs) ? window.tabs.map((tab) => tab?.url ?? null) : [],
           tabGroupIds: Array.isArray(window?.tabs) ? window.tabs.map((tab) => tab?.groupId ?? null) : [],
+          openerCount: Array.isArray(window?.tabs)
+            ? window.tabs.filter((tab) => typeof tab?.openerTabId === 'string' && tab.openerTabId.length > 0).length
+            : 0,
+          historyDepths: Array.isArray(window?.tabs)
+            ? window.tabs.map((tab) => Array.isArray(tab?.navigationHistory?.entries)
+                ? tab.navigationHistory.entries.length
+                : 0)
+            : [],
           groups: Array.isArray(window?.groups)
             ? window.groups.map((group) => ({
                 id: group?.id ?? null,
@@ -493,7 +570,9 @@ function extractRestoreMarkers(output) {
       line.includes('main:restore-profile-windows') ||
       line.includes('native browser tab restore count mismatch') ||
       line.includes('native browser tab restore diagnostics') ||
-      line.includes('browser-window:options-resolved')
+      line.includes('browser-window:options-resolved') ||
+      line.includes('refused to persist') ||
+      line.includes('failed to persist tab session')
     ) {
       markers.push(line.trim())
     }
@@ -533,10 +612,10 @@ async function runRestoreScenario(scenario) {
     app = launchSol({ electronPath, userDataDir, cdpPort, vitePort })
     hostClient = await connectToHostWindow(cdpPort, vitePort)
   }
-  const shutdown = async () => {
+  const shutdown = async (force = false) => {
     hostClient?.close()
     hostClient = null
-    await stopSol(app)
+    await stopSol(app, { force })
     app = null
   }
 
@@ -560,6 +639,19 @@ async function runRestoreScenario(scenario) {
         `[${scenario.name}] seed run should group ${scenario.groupCount} tabs, got ${seeded.groupedCount}`,
       )
     }
+    if (scenario.openerChain === true) {
+      assert.ok(
+        seeded.openerCount >= scenario.targetCount - 1,
+        `[${scenario.name}] seed run should preserve an opener chain, got ${seeded.openerCount}: ${JSON.stringify(seeded)}`,
+      )
+    }
+    if (scenario.historyDepth > 1) {
+      const seededHistoryDepth = Math.max(0, ...seeded.histories.map((history) => history.entries.length))
+      assert.ok(
+        seededHistoryDepth >= scenario.historyDepth,
+        `[${scenario.name}] seed run should reach history depth ${scenario.historyDepth}, got ${seededHistoryDepth}: ${JSON.stringify(seeded)}`,
+      )
+    }
     let persistedTabCount = await waitForPersistedCount(userDataDir, scenario.targetCount)
     assert.ok(
       persistedTabCount >= scenario.targetCount,
@@ -567,11 +659,15 @@ async function runRestoreScenario(scenario) {
         `[${scenario.name}] session persistence should record ${scenario.targetCount} tabs before shutdown, got ${persistedTabCount}`,
         `seeded native tabs: ${JSON.stringify(seeded)}`,
         `persisted windows: ${JSON.stringify(readPersistedWindows(userDataDir), null, 2)}`,
+        'persistence markers:',
+        ...extractRestoreMarkers(app.output()),
       ].join('\n'),
     )
     const seededPinnedCount = seeded.pinnedCount
     const seededGroupedCount = seeded.groupedCount
-    await shutdown()
+    const seededOpenerCount = seeded.openerCount
+    const seededHistoryDepth = Math.max(0, ...seeded.histories.map((history) => history.entries.length))
+    await shutdown(scenario.crashAfterSeed === true)
 
     // Restore cycles: every relaunch must expose the full persisted session
     // through the native model, and re-persist it without loss.
@@ -612,6 +708,16 @@ async function runRestoreScenario(scenario) {
         seededGroupedCount,
         context(`restored group membership must match seed (expected ${seededGroupedCount}, actual ${restored.groupedCount})`),
       )
+      assert.equal(
+        restored.openerCount,
+        seededOpenerCount,
+        context(`restored opener relationships must match seed (expected ${seededOpenerCount}, actual ${restored.openerCount})`),
+      )
+      const restoredHistoryDepth = Math.max(0, ...restored.histories.map((history) => history.entries.length))
+      assert.ok(
+        restoredHistoryDepth >= seededHistoryDepth,
+        context(`restored navigation history must keep depth ${seededHistoryDepth}, actual ${restoredHistoryDepth}`),
+      )
 
       if (cycle < scenario.cycles) {
         // Let the restored session re-persist before the next cycle so a
@@ -640,6 +746,24 @@ async function runRestoreScenario(scenario) {
 
 const SCENARIOS = [
   {
+    name: 'single-tab',
+    targetCount: 1,
+    urls: ['about:blank?restore-probe-{index}'],
+    pinCount: 0,
+    groupCount: 0,
+    activateMiddle: false,
+    cycles: 1,
+  },
+  {
+    name: 'two-tabs',
+    targetCount: 2,
+    urls: ['about:blank?restore-probe-{index}'],
+    pinCount: 0,
+    groupCount: 0,
+    activateMiddle: false,
+    cycles: 1,
+  },
+  {
     name: 'plain',
     targetCount: TARGET_TAB_COUNT,
     urls: ['about:blank?restore-probe-{index}'],
@@ -667,11 +791,6 @@ const SCENARIOS = [
     cycles: 2,
   },
   {
-    // Known gap: a tab group created ONLY in the native model (raw groupTabs
-    // transaction, no Sol group record) never reaches Sol's persisted
-    // session — `groups` serializes from Sol's group model, so native-only
-    // membership is silently absent after restore. Real Sol flows create
-    // both records today; this documents the model-first persistence gap.
     name: 'native-group-membership',
     targetCount: TARGET_TAB_COUNT,
     urls: ['about:blank?restore-probe-{index}'],
@@ -679,14 +798,54 @@ const SCENARIOS = [
     groupCount: 3,
     activateMiddle: false,
     cycles: 1,
-    todo: 'native-only tab groups do not fold into Sol session persistence yet',
+  },
+  {
+    name: 'sigkill-restart',
+    targetCount: TARGET_TAB_COUNT,
+    urls: ['about:blank?restore-probe-{index}'],
+    pinCount: 2,
+    groupCount: 3,
+    activateMiddle: true,
+    crashAfterSeed: true,
+    cycles: 1,
+  },
+  {
+    name: 'opener-deep-history',
+    targetCount: 6,
+    urls: ['about:blank?restore-probe-{index}'],
+    pinCount: 0,
+    groupCount: 0,
+    activateMiddle: false,
+    openerChain: true,
+    historyDepth: 4,
+    cycles: 1,
+  },
+  {
+    name: 'hundred-tabs',
+    targetCount: 100,
+    urls: ['about:blank'],
+    pinCount: 5,
+    groupCount: 10,
+    activateMiddle: true,
+    batchBlankTabs: true,
+    cycles: 1,
   },
 ]
+
+const requestedScenarioNames = new Set(
+  String(process.env.SOL_RESTORE_E2E_SCENARIOS ?? '')
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean),
+)
+const selectedScenarios = requestedScenarioNames.size > 0
+  ? SCENARIOS.filter((scenario) => requestedScenarioNames.has(scenario.name))
+  : SCENARIOS
 
 if (process.platform !== 'darwin') {
   test('Sol restores every persisted tab into the native tab model', { skip: 'macOS local Electron smoke only' }, () => {})
 } else {
-  for (const scenario of SCENARIOS) {
+  for (const scenario of selectedScenarios) {
     const options = { timeout: 900_000, ...(scenario.todo ? { todo: scenario.todo } : {}) }
     test(`Sol restores every persisted tab into the native tab model (${scenario.name})`, options, async () => {
       await runRestoreScenario(scenario)

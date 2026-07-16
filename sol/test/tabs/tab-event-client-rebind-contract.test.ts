@@ -123,7 +123,8 @@ test('fork window-event folds re-arm the rebind for materialized tabs without a 
     'function dispatchCurrentWindowWebContentsListeners',
     'function makeCurrentWindowChangedDetails',
   )
-  assert.match(dispatch, /scheduleEventClientRebindsForEventStates\(details\.states\)/)
+  assert.match(dispatch, /applyCurrentWindowEventStates\(details\.states\)/)
+  assert.doesNotMatch(dispatch, /scheduleEventClientRebindsForEventStates\(details\.states\)/)
 
   // Legacy unmaterialized snapshot entries have no holder to bind; the scan
   // must skip them until a later native event re-schedules the rebind.

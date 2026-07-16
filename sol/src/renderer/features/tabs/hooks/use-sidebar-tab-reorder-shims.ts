@@ -30,7 +30,7 @@ interface UseSidebarTabReorderShimsArgs {
       anchorTabId?: number | null
       anchorPosition?: 'before' | 'after'
     },
-  ) => void
+  ) => Promise<{ acceptedRevision: number } | null> | { acceptedRevision: number } | null
   reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void
   reorderTabGroup: (groupId: string, newIndex: number, options?: ReorderTabGroupOptions) => void
 }
@@ -50,7 +50,7 @@ export interface SidebarTabReorderShims {
     tabIds: readonly number[],
     newIndex: number,
     targetGroup: TabGroupMembershipTarget,
-  ) => void
+  ) => Promise<{ acceptedRevision: number } | null> | { acceptedRevision: number } | null
   /** Reorder a block within the unpinned frame. */
   reorderUnpinnedTabBlock: (tabIds: readonly number[], newIndex: number) => void
   /** Reorder a full group within the unpinned frame. */
@@ -238,7 +238,7 @@ export function useSidebarTabReorderShims({
         targetGroup,
         targetPinnedGroup,
       })
-      moveTabToSidebarSlot(tabIds, absoluteIndex, targetGroup, anchorOptions)
+      return moveTabToSidebarSlot(tabIds, absoluteIndex, targetGroup, anchorOptions)
     },
     [
       moveTabToSidebarSlot,

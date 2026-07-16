@@ -17,6 +17,7 @@ import {
   orderTabIdsWithPinnedGroups,
   parseTabGroupsSnapshot,
   preserveEmptyProjectFolderOrderAfterRemovingTabs,
+  projectNativeTabSessionSnapshot,
   pruneTabGroups,
   pruneTabGroupsAfterRemovingTabs,
   reconcileProjectChatTabGroups,
@@ -716,7 +717,7 @@ test('native snapshot reconciliation keeps renderer-pinned group collapse state 
   assert.deepEqual(next[0]?.tabIds, [2, 3])
 })
 
-test('native snapshot reconciliation keeps live renderer pin state over stale native metadata', () => {
+test('native snapshot reconciliation ignores a deleted project group sidecar', () => {
   const previous: TabGroup[] = [
     {
       id: 'native-1',
@@ -748,8 +749,7 @@ test('native snapshot reconciliation keeps live renderer pin state over stale na
     previous,
   )
 
-  assert.equal(next[0]?.pinned, undefined)
-  assert.equal(next[0]?.emptyGroupOrderIndex, 4)
+  assert.deepEqual(next, [])
 })
 
 test('native snapshot reconciliation preserves native group index order after membership changes', () => {
@@ -783,7 +783,7 @@ test('native snapshot reconciliation preserves native group index order after me
   assert.deepEqual(next.map((group) => group.tabIds), [[1, 2], [4]])
 })
 
-test('native snapshot reconciliation keeps previous empty project folder insertion order', () => {
+test('native snapshot reconciliation does not restore an empty project from a former live id', () => {
   const previous: TabGroup[] = [
     {
       id: 'native-1',
@@ -815,10 +815,10 @@ test('native snapshot reconciliation keeps previous empty project folder inserti
     previous,
   )
 
-  assert.equal(next[0]?.emptyGroupOrderIndex, 2)
+  assert.deepEqual(next, [])
 })
 
-test('native snapshot reconciliation ignores stale native empty order when live state is newer', () => {
+test('native snapshot reconciliation ignores empty-order metadata without live membership', () => {
   const previous: TabGroup[] = [
     {
       id: 'native-1',
@@ -850,7 +850,7 @@ test('native snapshot reconciliation ignores stale native empty order when live 
     previous,
   )
 
-  assert.equal(next[0]?.emptyGroupOrderIndex, 5)
+  assert.deepEqual(next, [])
 })
 
 test('pinned tab reorder commits from pinned drop-zone release', () => {
@@ -1523,6 +1523,285 @@ test('native tab group merge preserves empty restored group insertion index', ()
     ),
     [1, 2, 3, 8, 5, 6, 7],
   )
+})
+
+test('native session projection persists exact Chromium membership with Sol metadata only', () => {
+  const projectGroup: TabGroup = {
+    id: 'project-chat:project:one',
+    savedGroupId: 'saved-project-one',
+    nativeGroupId: 7,
+    name: 'Stale Product Title',
+    tabIds: [1],
+    collapsed: false,
+    color: 'red',
+    createdAt: 10,
+    pinned: true,
+    kind: 'project-chat',
+    managed: true,
+    projectId: 'project:one',
+    workspaceKind: 'worktree',
+  }
+  const result = projectNativeTabSessionSnapshot(
+    {
+      ids: [1, 2],
+      states: [
+        { id: 1, url: 'https://one.example/', highlighted: true, groupId: -1 },
+        { id: 2, url: 'https://two.example/', highlighted: false, groupId: 7, openerTabId: 1 },
+      ],
+      groups: [{
+        id: 7,
+        title: 'Native Title',
+        collapsed: true,
+        color: 'blue',
+        index: 0,
+        metadata: {
+          sol: {
+            group: {
+              savedGroupId: projectGroup.savedGroupId,
+              kind: 'project-chat',
+              projectId: projectGroup.projectId,
+            },
+          },
+        },
+      }],
+      layout: {
+        slots: [
+          { id: 'slot-1', root: { kind: 'leaf', id: 'cell-1', tabId: 1 } },
+          { id: 'slot-2', root: { kind: 'leaf', id: 'cell-2', tabId: 2 } },
+        ],
+        activeSlotId: 'slot-1',
+        focusedCellId: 'cell-1',
+      },
+      validation: { valid: true },
+    },
+    [{
+      tabId: 2,
+      url: 'https://two.example/',
+      navigationHistory: {
+        activeIndex: 2,
+        entries: [
+          { url: 'https://two.example/first' },
+          { url: 'https://two.example/second' },
+          { url: 'https://two.example/' },
+        ],
+      },
+    }],
+    [projectGroup],
+  )
+
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.deepEqual(result.value.groups, [{
+    id: projectGroup.id,
+    savedGroupId: projectGroup.savedGroupId,
+    nativeGroupId: 7,
+    name: 'Native Title',
+    tabIds: [2],
+    collapsed: true,
+    color: 'blue',
+    createdAt: 10,
+    nativeOrderIndex: 0,
+    pinned: true,
+    kind: 'project-chat',
+    managed: true,
+    projectId: 'project:one',
+    workspaceKind: 'worktree',
+  }])
+
+  const persisted = serializeTabGroupsSnapshot(
+    result.value.tabs,
+    result.value.groups,
+    result.value.activeTabId,
+    { layout: result.value.layout },
+  )
+  assert.equal(persisted.tabs[0]?.groupId, undefined)
+  assert.equal(persisted.tabs[1]?.groupId, projectGroup.id)
+  assert.equal(persisted.tabs[1]?.openerTabId, 'tab-0')
+  assert.deepEqual(persisted.tabs[1]?.navigationHistory, {
+    activeIndex: 2,
+    entries: [
+      { url: 'https://two.example/first' },
+      { url: 'https://two.example/second' },
+      { url: 'https://two.example/' },
+    ],
+  })
+})
+
+test('native session projection includes groups created only in Chromium', () => {
+  const result = projectNativeTabSessionSnapshot(
+    {
+      ids: [1, 2],
+      states: [
+        { id: 1, url: 'https://one.example/', highlighted: true, groupId: 9 },
+        { id: 2, url: 'https://two.example/', highlighted: false, groupId: 9 },
+      ],
+      groups: [{ id: 9, title: 'Native Only', collapsed: false, color: 'green', index: 0 }],
+      layout: {
+        slots: [
+          { id: 'slot-1', root: { kind: 'leaf', id: 'cell-1', tabId: 1 } },
+          { id: 'slot-2', root: { kind: 'leaf', id: 'cell-2', tabId: 2 } },
+        ],
+        activeSlotId: 'slot-1',
+        focusedCellId: 'cell-1',
+      },
+      validation: { valid: true },
+    },
+    [],
+    [],
+  )
+
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.deepEqual(result.value.groups.map((group) => ({
+    id: group.id,
+    nativeGroupId: group.nativeGroupId,
+    name: group.name,
+    tabIds: group.tabIds,
+  })), [{
+    id: 'native-9',
+    nativeGroupId: 9,
+    name: 'Native Only',
+    tabIds: [1, 2],
+  }])
+})
+
+test('native session projection dematerializes a deleted live project group', () => {
+  const projectGroup: TabGroup = {
+    id: 'project-chat:project:empty',
+    savedGroupId: 'saved-project-empty',
+    nativeGroupId: 7,
+    nativeOrderIndex: 3,
+    name: 'Project',
+    tabIds: [1],
+    collapsed: false,
+    createdAt: 10,
+    kind: 'project-chat',
+    projectId: 'project:empty',
+  }
+  const result = projectNativeTabSessionSnapshot(
+    {
+      ids: [1],
+      states: [{ id: 1, url: 'https://one.example/', highlighted: true, groupId: -1 }],
+      groups: [],
+      layout: {
+        slots: [{ id: 'slot-1', root: { kind: 'leaf', id: 'cell-1', tabId: 1 } }],
+        activeSlotId: 'slot-1',
+        focusedCellId: 'cell-1',
+      },
+      validation: { valid: true },
+    },
+    [],
+    [projectGroup],
+  )
+
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.deepEqual(result.value.groups, [{
+    id: projectGroup.id,
+    savedGroupId: projectGroup.savedGroupId,
+    name: 'Project',
+    tabIds: [],
+    collapsed: false,
+    createdAt: 10,
+    kind: 'project-chat',
+    projectId: 'project:empty',
+    emptyGroupOrderIndex: 3,
+  }])
+})
+
+test('native session projection never attaches durable metadata through a recycled native group id', () => {
+  const staleProjectGroup: TabGroup = {
+    id: 'project-chat:project:stale',
+    savedGroupId: 'saved-project-stale',
+    nativeGroupId: 7,
+    name: 'Stale Project',
+    tabIds: [],
+    collapsed: false,
+    createdAt: 10,
+    kind: 'project-chat',
+    projectId: 'project:stale',
+  }
+  const result = projectNativeTabSessionSnapshot(
+    {
+      ids: [1],
+      states: [{ id: 1, url: 'https://one.example/', highlighted: true, groupId: 7 }],
+      groups: [{ id: 7, title: 'Unrelated Live Group', collapsed: false, index: 0 }],
+      layout: {
+        slots: [{ id: 'slot-1', root: { kind: 'leaf', id: 'cell-1', tabId: 1 } }],
+        activeSlotId: 'slot-1',
+        focusedCellId: 'cell-1',
+      },
+      validation: { valid: true },
+    },
+    [],
+    [staleProjectGroup],
+  )
+
+  assert.equal(result.ok, true)
+  if (!result.ok) return
+  assert.deepEqual(result.value.groups, [
+    {
+      id: 'native-7',
+      nativeGroupId: 7,
+      name: 'Unrelated Live Group',
+      tabIds: [1],
+      collapsed: false,
+      createdAt: result.value.groups[0]?.createdAt,
+      nativeOrderIndex: 0,
+    },
+    {
+      id: staleProjectGroup.id,
+      savedGroupId: staleProjectGroup.savedGroupId,
+      name: staleProjectGroup.name,
+      tabIds: [],
+      collapsed: false,
+      createdAt: staleProjectGroup.createdAt,
+      kind: 'project-chat',
+      projectId: staleProjectGroup.projectId,
+      emptyGroupOrderIndex: 0,
+    },
+  ])
+})
+
+test('native group projection ignores preserved-empty sidecars', () => {
+  const groups = buildTabGroupsFromNativeSnapshots(
+    [{ tabId: 1, groupId: -1 }],
+    [{
+      id: 42,
+      title: 'Deleted Live Group',
+      metadata: { sol: { group: { preserveWhenEmpty: true } } },
+    }],
+    [],
+  )
+
+  assert.deepEqual(groups, [])
+})
+
+test('native session projection fails closed for a url-less tab', () => {
+  const result = projectNativeTabSessionSnapshot(
+    {
+      ids: [1],
+      states: [{ id: 1, url: '', highlighted: true, groupId: -1 }],
+      groups: [],
+      layout: {
+        slots: [{ id: 'slot-1', root: { kind: 'leaf', id: 'cell-1', tabId: 1 } }],
+        activeSlotId: 'slot-1',
+        focusedCellId: 'cell-1',
+      },
+      validation: { valid: true },
+    },
+    [],
+    [],
+  )
+
+  assert.deepEqual(result, {
+    ok: false,
+    issues: [{
+      code: 'url-less-native-tab',
+      message: 'The native snapshot contains tabs without a restorable URL.',
+      tabIds: [1],
+    }],
+  })
 })
 
 test('render items place a group header before visible member tabs', () => {

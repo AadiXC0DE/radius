@@ -108,7 +108,7 @@ test('renderer active newtab creates load the target immediately with no stamp',
   // they stay at about:blank until a switch materializes them.
   assert.match(createBlankTabs, /metadataWithDeferredNewtab\(undefined, loadTarget/)
   assert.match(createBlankTabs, /deferredLoadOnlyIfHighlighted: true/)
-  assert.match(createBlankTabs, /deferredLoadDelayMs: 0/)
+  assert.match(createBlankTabs, /deferredLoadDelayMs: isFinalChunk \? 0 : ACTIVE_CREATE_SYNC_QUIET_MS/)
 })
 
 test('tab-manager stamps the surface instance for the deferred-load destination', () => {

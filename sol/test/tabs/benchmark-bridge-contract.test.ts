@@ -227,9 +227,13 @@ test('native new-tab shortcut paints from deferred native state without full sna
   assert.doesNotMatch(contentviewRuntimeSource, /for \(const id of webContentsIds\)[\s\S]{0,800}namespace\.fromId\(id/)
   assert.match(contentviewRuntimeSource, /isNativeTabMaterializedCause/)
   assert.match(contentviewRuntimeSource, /nativeWindowChanged\.event\.nativeTabMaterialized/)
-  assert.match(contentviewRuntimeSource, /reconcileNativeWindowHandles\(webContentsIds, undefined, details\?\.activeTabId \?\? null\)/)
   assert.match(contentviewRuntimeSource, /const adoptedNewTabAppend = adoptNativeNewTabShortcutAppend\(webContentsIds, details\)/)
-  assert.match(contentviewRuntimeSource, /if \(!adoptedNewTabAppend\) \{\s*reconcileNativeWindowHandles\(webContentsIds, undefined, details\?\.activeTabId \?\? null\)\s*\}/)
+  assert.match(contentviewRuntimeSource, /if \(adoptedNewTabAppend\) return/)
+  assert.match(contentviewRuntimeSource, /nativeWindowChanged\.awaitingCompleteSnapshot/)
+  assert.doesNotMatch(
+    contentviewRuntimeSource,
+    /if \(!adoptedNewTabAppend\) \{[\s\S]{0,400}reconcileNativeWindowHandles\(/,
+  )
   assert.match(contentviewRuntimeSource, /nativeWindowChanged\.fastNewTabAppend\.total/)
   assert.match(contentviewRuntimeSource, /flushSync\(\(\) => \{/)
   assert.match(contentviewRuntimeSource, /scheduleBlankTabAddressBarFocus\(nextActiveId, \{\s*immediate: true,/)

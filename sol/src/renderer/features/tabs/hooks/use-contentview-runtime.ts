@@ -99,7 +99,6 @@ import {
 import { syncSplitViewportRectsForLayout } from '@renderer/features/tabs/lib/split-viewport-sync'
 import {
   evaluateNativeTabLayoutEvent,
-  getNativeTabLayout as readNativeTabLayout,
   getNativeTabLayoutSnapshot as readNativeTabLayoutSnapshot,
   setNativeTabLayoutSnapshot as writeNativeTabLayoutSnapshot,
   type NativeTabLayoutSnapshot,
@@ -119,6 +118,7 @@ import {
   nativeIdFromTabGroupId,
   parseTabGroupsSnapshot,
   preserveEmptyProjectFolderOrderAfterRemovingTabs,
+  projectNativeTabSessionSnapshot,
   pruneTabGroups,
   pruneTabGroupsAfterRemovingTabs,
   renameTabGroup as renameTabGroupModel,
@@ -1115,6 +1115,7 @@ type BrowserWebContentsHandle = WebContentsHandle & {
   readonly pinned?: boolean
   readonly highlighted?: boolean
   readonly groupId?: number
+  readonly materialized?: boolean
   readonly muted?: boolean
   readonly frozen?: boolean
   readonly discarded?: boolean
@@ -2281,6 +2282,10 @@ function tabFromWebContents(
     typeof observedState?.frozen === 'boolean'
       ? observedState.frozen
       : readNativeBoolean(allowNativeRead, () => typed.frozen, false)
+  const materialized =
+    typeof observedState?.materialized === 'boolean'
+      ? observedState.materialized
+      : readNativeBoolean(allowNativeRead, () => typed.materialized, true)
   const discarded =
     typeof observedState?.discarded === 'boolean'
       ? observedState.discarded
@@ -2375,6 +2380,7 @@ function tabFromWebContents(
     audible,
     muted,
     mediaCapture,
+    materialized,
     loading: Boolean(loading),
     loadProgress,
     canGoBack: Boolean(observedState?.canGoBack ?? readNativeBoolean(allowNativeRead, () => webContents.canGoBack, false)),
@@ -2523,10 +2529,6 @@ function getWebContentsNamespace(): ElectronWebContentsNamespace {
   return namespace
 }
 
-function getNativeTabLayout(anchor?: BrowserShellElectronWebContentsRef | null): TabSlotsState {
-  return readNativeTabLayout(getWebContentsNamespace(), anchor)
-}
-
 function getNativeTabLayoutSnapshot(
   anchor?: BrowserShellElectronWebContentsRef | null,
 ): NativeTabLayoutSnapshot {
@@ -2670,6 +2672,9 @@ export function useContentViewRuntime(options: {
   const acceptedNativeLayoutRevisionRef = React.useRef(0)
   const foldedNativeSnapshotRevisionRef = React.useRef(0)
   const hasFoldedNativeSnapshotRef = React.useRef(false)
+  const foldCommittedNativeSnapshotRef = React.useRef<(
+    snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot,
+  ) => void>(() => {})
   const pendingNativeActivationAckRef = React.useRef<{
     activeTabId: number
     revision: number
@@ -2692,23 +2697,14 @@ export function useContentViewRuntime(options: {
     }, TEAR_OUT_IN_FLIGHT_CLEAR_MS)
   }, [])
   /**
-   * Bump the accepted-revision fences from a Sol-authored native tab
-   * transaction so the transaction's own async echo events are recognized
-   * as stale and do not re-enter the full reconcile path (e.g. after a
-   * drag-drop FLIP settles). Mirrors `applyNativeTabTransactionAndSync`.
+   * Fold a Sol-authored transaction's complete committed snapshot before
+   * advancing its acknowledgement fences. This keeps transaction replies and
+   * observer-originated revisions on the same authoritative reducer path.
    */
   const noteAcceptedNativeTabTransaction = React.useCallback((
     result: BrowserShellElectronWebContentsTabTransactionResult,
   ) => {
-    nativeSnapshotKnownRef.current = true
-    nativeSnapshotIdsRef.current = result.snapshot.ids
-    nativeSnapshotRevisionRef.current = result.snapshot.revision
-    nativeSnapshotObservedStatesByIdRef.current = new Map(
-      result.snapshot.states.map((state) => [
-        state.id,
-        state as WebContentsObservedState,
-      ]),
-    )
+    foldCommittedNativeSnapshotRef.current(result.snapshot)
     acceptedNativeTabRevisionRef.current = Math.max(
       acceptedNativeTabRevisionRef.current,
       result.acceptedRevision,
@@ -2719,11 +2715,6 @@ export function useContentViewRuntime(options: {
       result.acceptedLayoutRevision,
       result.snapshot.layoutRevision,
     )
-    foldedNativeSnapshotRevisionRef.current = Math.max(
-      foldedNativeSnapshotRevisionRef.current,
-      result.snapshot.revision,
-    )
-    hasFoldedNativeSnapshotRef.current = true
   }, [])
   const activeGuestFocusRequestIdRef = React.useRef(0)
   const activeGuestFocusTimerIdsRef = React.useRef<number[]>([])
@@ -3629,8 +3620,7 @@ export function useContentViewRuntime(options: {
           availableNativeHandlesInOrder.some((handle, index) => handle !== currentOrder[index])
         )
       if (orderChanged) {
-        manager.reorderLocal(availableNativeHandlesInOrder)
-        changed = true
+        changed = manager.syncLocalOrderFromSnapshotIds(nativeIds, nativeHandles) || changed
       }
     })
     const managerBatchMs = window.performance.now() - managerBatchStartedAtMs
@@ -4888,7 +4878,10 @@ export function useContentViewRuntime(options: {
             seedFromNative: !tab,
           })
         }
-        manager.reorderLocal(nativeWindowHandles)
+        manager.syncLocalOrderFromSnapshotIds(
+          nativeWindowHandles.map((handle) => handle.id),
+          nativeWindowHandles,
+        )
       })
       const restoredIds = nativeWindowHandles.map((handle) => handle.id)
       const restoredChatEntries = restoredIds.map((tabId, index): RestoredTabSnapshotEntry => {
@@ -5001,7 +4994,10 @@ export function useContentViewRuntime(options: {
             for (const handle of nativeHandles) {
               manager.adopt(handle, { seedFromNative: true })
             }
-            manager.reorderLocal(nativeHandles)
+            manager.syncLocalOrderFromSnapshotIds(
+              nativeHandles.map((handle) => handle.id),
+              nativeHandles,
+            )
           })
           const restoredIds = nativeHandles.map((handle) => handle.id)
           const nativeSnapshot = getWebContentsNamespace().getCurrentWindowSnapshot(nativeHandles[0])
@@ -5155,7 +5151,7 @@ export function useContentViewRuntime(options: {
               seedFromNative: false,
             })
           }
-          manager.reorderLocal(restored.handles)
+          manager.syncLocalOrderFromSnapshotIds(restored.snapshot.ids, restored.handles)
         })
         normalizeRestoredSplitBlockOrder(
           manager,
@@ -6137,8 +6133,7 @@ export function useContentViewRuntime(options: {
       orderedHandles.length !== currentOrder.length ||
       orderedHandles.some((handle, index) => handle !== currentOrder[index])
     if (orderChanged) {
-      manager.reorderLocal(orderedHandles)
-      changed = true
+      changed = manager.syncLocalOrderFromSnapshotIds(nativeIdList, nativeHandles) || changed
     }
 
     if (!changed && !nativeSnapshot) {
@@ -6189,6 +6184,16 @@ export function useContentViewRuntime(options: {
         state as WebContentsObservedState,
       ]) ?? [],
     )
+    if (snapshotStatesById.size > 0) {
+      manager.batch(() => {
+        for (const [tabId, state] of snapshotStatesById) {
+          const handle = nativeHandlesById.get(tabId)
+          if (handle && manager.has(handle)) {
+            manager.updateObservedState(handle, state)
+          }
+        }
+      })
+    }
     const observedStateForHandle = (handle: WebContentsHandle): WebContentsObservedState | undefined =>
       snapshotStatesById.get(handle.id) ?? manager.observedState(handle)
     const observedStateForId = (tabId: number): WebContentsObservedState | undefined => {
@@ -6265,6 +6270,7 @@ export function useContentViewRuntime(options: {
     const reconciledLayout = tabSlotsStateEqual(tabSlotsRef.current, nextReconciledLayout)
       ? tabSlotsRef.current
       : nextReconciledLayout
+    activeContentViewRegistry.setActiveCellId(reconciledLayout.focusedCellId)
     if (reconciledLayout !== tabSlotsRef.current) {
       tabSlotsRef.current = reconciledLayout
       setTabSlots(reconciledLayout)
@@ -6319,7 +6325,11 @@ export function useContentViewRuntime(options: {
       orderChanged,
       snapshotRevision: nativeSnapshot?.revision ?? null,
     })
-  }, [enabled, initialUrl, logTabSelectionDebug, manager, setTabSlots, syncTabs, webContentsReady])
+  }, [activeContentViewRegistry, enabled, initialUrl, logTabSelectionDebug, manager, setTabSlots, syncTabs, webContentsReady])
+
+  foldCommittedNativeSnapshotRef.current = (snapshot) => {
+    reconcileNativeWindowHandles(snapshot.ids, snapshot)
+  }
 
   React.useEffect(() => {
     if (
@@ -6407,50 +6417,24 @@ export function useContentViewRuntime(options: {
         })
         return
       }
-      // Advance the tab-revision high-water for reconciled events so later
-      // snapshots/echoes carrying this same revision are fenced (reconcile
-      // itself only advances when it receives a full snapshot).
-      const advanceHighWater = () => {
-        acceptedNativeTabRevisionRef.current = Math.max(
-          acceptedNativeTabRevisionRef.current,
-          eventRevision,
-        )
-        acceptedNativeLayoutRevisionRef.current = Math.max(
-          acceptedNativeLayoutRevisionRef.current,
-          eventLayoutRevision,
-        )
-      }
-      const currentIds = manager.list().map((handle) => handle.id)
-      const activeTabAlreadyFolded =
-        typeof details?.activeTabId !== 'number' ||
-        details.activeTabId === activeTabIdRef.current
-      if (
-        orderedNumberListsEqual(webContentsIds, currentIds) &&
-        activeTabAlreadyFolded
-      ) {
-        advanceHighWater()
-        recordBenchmarkEvent('nativeWindowChanged.sameModelSkipped', {
-          activeTabId: details?.activeTabId ?? null,
-          idsCount: webContentsIds.length,
-          layoutRevision: eventLayoutRevision,
-          revision: eventRevision,
-        })
-        return
-      }
-      if (isNativeTabMaterializedCause(details?.cause)) {
-        reconcileNativeWindowHandles(webContentsIds, undefined, details?.activeTabId ?? null)
-        advanceHighWater()
-        return
-      }
+      // This event is the low-level transport edge. The complete revisioned
+      // snapshot emitted immediately after it is the only general-purpose
+      // reducer input. Never accept a revision here based on ids/active alone:
+      // pinning, group membership/visuals, lifecycle state, or layout can
+      // change while those fields remain identical.
       const adoptedNewTabAppend = adoptNativeNewTabShortcutAppend(webContentsIds, details)
-      if (!adoptedNewTabAppend) {
-        reconcileNativeWindowHandles(webContentsIds, undefined, details?.activeTabId ?? null)
-      }
-      if (!adoptedNewTabAppend) {
-        advanceHighWater()
-      }
+      if (adoptedNewTabAppend) return
+      recordBenchmarkEvent('nativeWindowChanged.awaitingCompleteSnapshot', {
+        activeTabId: details?.activeTabId ?? null,
+        causeLabel: details?.cause?.label ?? null,
+        causeSource: details?.cause?.source ?? null,
+        idsCount: webContentsIds.length,
+        layoutRevision: eventLayoutRevision,
+        materialized: isNativeTabMaterializedCause(details?.cause),
+        revision: eventRevision,
+      })
     })
-  }, [adoptNativeNewTabShortcutAppend, enabled, manager, reconcileNativeWindowHandles, webContentsReady])
+  }, [adoptNativeNewTabShortcutAppend, enabled, webContentsReady])
 
   React.useEffect(() => {
     if (
@@ -6465,6 +6449,29 @@ export function useContentViewRuntime(options: {
     let reconcileScheduled = false
     let disposed = false
     let pendingSnapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot | null = null
+    const acceptSnapshotRevision = (
+      snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot,
+    ) => {
+      nativeSnapshotKnownRef.current = true
+      nativeSnapshotIdsRef.current = snapshot.ids
+      nativeSnapshotRevisionRef.current = snapshot.revision
+      nativeSnapshotObservedStatesByIdRef.current = new Map(
+        snapshot.states.map((state) => [state.id, state as WebContentsObservedState]),
+      )
+      acceptedNativeTabRevisionRef.current = Math.max(
+        acceptedNativeTabRevisionRef.current,
+        snapshot.revision,
+      )
+      acceptedNativeLayoutRevisionRef.current = Math.max(
+        acceptedNativeLayoutRevisionRef.current,
+        snapshot.layoutRevision,
+      )
+      foldedNativeSnapshotRevisionRef.current = Math.max(
+        foldedNativeSnapshotRevisionRef.current,
+        snapshot.revision,
+      )
+      hasFoldedNativeSnapshotRef.current = true
+    }
     const reconcile = (snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot) => {
       const acceptedTabRevision = acceptedNativeTabRevisionRef.current
       const acceptedLayoutRevision = acceptedNativeLayoutRevisionRef.current
@@ -6506,26 +6513,43 @@ export function useContentViewRuntime(options: {
       const projectedLayout = snapshotActiveTabId === null
         ? snapshot.layout as TabSlotsState
         : setActiveTabSlot(snapshot.layout as TabSlotsState, snapshotActiveTabId)
-      const authoritativeTabStateChanged = snapshot.states.some((state) => {
+      let authoritativeTabStateChanged = false
+      let renderedTabStateChanged = false
+      for (const state of snapshot.states) {
         const tab = currentTabsById.get(state.id)
-        if (!tab) return true
-        return tab.active !== (state.id === snapshotActiveTabId) ||
+        if (!tab) {
+          authoritativeTabStateChanged = true
+          renderedTabStateChanged = true
+          continue
+        }
+        const metadataChanged = state.metadata !== undefined &&
+          JSON.stringify(tab.metadata) !== JSON.stringify(state.metadata)
+        const lifecycleProjectionChanged =
+          tab.frozen !== state.frozen ||
+          tab.discarded !== state.discarded ||
+          tab.autoDiscardable !== state.autoDiscardable
+        const renderedProjectionChanged =
+          tab.active !== (state.id === snapshotActiveTabId) ||
           tab.highlighted !== state.highlighted ||
           tab.pinned !== state.pinned ||
           tab.groupId !== state.groupId ||
-          tab.frozen !== state.frozen ||
-          tab.discarded !== state.discarded ||
           tab.needsAttention !== state.needsAttention ||
-          tab.autoDiscardable !== state.autoDiscardable ||
           tab.audible !== state.audible ||
           tab.muted !== state.muted ||
           (tab.materialized ?? true) !== (state.materialized ?? true) ||
           tab.loading !== state.loading ||
+          tab.canGoBack !== state.canGoBack ||
+          tab.canGoForward !== state.canGoForward ||
+          tab.browserTabId !== state.browserTabId ||
+          tab.browserWindowId !== state.browserWindowId ||
+          tab.openerTabId !== state.openerTabId ||
           tab.url !== state.url ||
           tab.title !== state.title ||
-          (state.metadata !== undefined &&
-            JSON.stringify(tab.metadata) !== JSON.stringify(state.metadata))
-      })
+          metadataChanged
+        authoritativeTabStateChanged =
+          authoritativeTabStateChanged || lifecycleProjectionChanged || renderedProjectionChanged
+        renderedTabStateChanged = renderedTabStateChanged || renderedProjectionChanged
+      }
       const nativeGroupSnapshots = snapshot.states.map((state) => ({
         tabId: state.id,
         groupId: typeof state.groupId === 'number' ? state.groupId : -1,
@@ -6546,34 +6570,45 @@ export function useContentViewRuntime(options: {
       const activeMatches = snapshotActiveTabId === activeTabIdRef.current
       const layoutMatches = tabSlotsStateEqual(tabSlotsRef.current, projectedLayout)
       const groupsMatch = areTabGroupsEqual(tabGroupsRef.current, projectedGroups)
-      const projectionUnchanged =
+      const snapshotPinnedTabIds = snapshot.states
+        .filter((state) => state.pinned === true)
+        .map((state) => state.id)
+      const pinnedProjectionMatches = orderedNumberListsEqual(
+        snapshotPinnedTabIds,
+        Array.from(pinnedTabIdSetRef.current),
+      )
+      const activeContentViewCellMatches =
+        activeContentViewRegistry.getActiveCellId() === projectedLayout.focusedCellId
+      const structuralProjectionMatches =
         snapshot.validation.valid &&
         idsMatch &&
         activeMatches &&
-        !authoritativeTabStateChanged &&
         layoutMatches &&
-        groupsMatch
+        groupsMatch &&
+        pinnedProjectionMatches &&
+        activeContentViewCellMatches
+      const projectionUnchanged =
+        structuralProjectionMatches &&
+        !authoritativeTabStateChanged &&
+        !renderedTabStateChanged
       if (projectionUnchanged) {
-        nativeSnapshotKnownRef.current = true
-        nativeSnapshotIdsRef.current = snapshot.ids
-        nativeSnapshotRevisionRef.current = snapshot.revision
-        nativeSnapshotObservedStatesByIdRef.current = new Map(
-          snapshot.states.map((state) => [state.id, state as WebContentsObservedState]),
-        )
-        acceptedNativeTabRevisionRef.current = Math.max(
-          acceptedNativeTabRevisionRef.current,
-          snapshot.revision,
-        )
-        acceptedNativeLayoutRevisionRef.current = Math.max(
-          acceptedNativeLayoutRevisionRef.current,
-          snapshot.layoutRevision,
-        )
-        foldedNativeSnapshotRevisionRef.current = Math.max(
-          foldedNativeSnapshotRevisionRef.current,
-          snapshot.revision,
-        )
-        hasFoldedNativeSnapshotRef.current = true
+        manager.foldNativeSnapshotStates(snapshot.states, { notify: false })
+        acceptSnapshotRevision(snapshot)
         recordBenchmarkEvent('nativeWindowSnapshot.projectionUnchangedFolded', {
+          idsCount: snapshot.ids.length,
+          layoutRevision: snapshot.layoutRevision,
+          revision: snapshot.revision,
+        })
+        return
+      }
+      if (
+        structuralProjectionMatches &&
+        authoritativeTabStateChanged &&
+        !renderedTabStateChanged
+      ) {
+        manager.foldNativeSnapshotStates(snapshot.states, { notify: false })
+        acceptSnapshotRevision(snapshot)
+        recordBenchmarkEvent('nativeWindowSnapshot.canonicalLifecycleFolded', {
           idsCount: snapshot.ids.length,
           layoutRevision: snapshot.layoutRevision,
           revision: snapshot.revision,
@@ -6585,8 +6620,11 @@ export function useContentViewRuntime(options: {
         ['ids', !idsMatch],
         ['active', !activeMatches],
         ['tabs', authoritativeTabStateChanged],
+        ['renderedTabs', renderedTabStateChanged],
         ['layout', !layoutMatches],
         ['groups', !groupsMatch],
+        ['pinnedProjection', !pinnedProjectionMatches],
+        ['activeContentViewCell', !activeContentViewCellMatches],
       ] as const) {
         if (changed) {
           recordBenchmarkEvent(`nativeWindowSnapshot.projectionChanged.${reason}`, {
@@ -6634,7 +6672,7 @@ export function useContentViewRuntime(options: {
       pendingSnapshot = null
       unsubscribe()
     }
-  }, [enabled, logTabSelectionDebug, manager, reconcileNativeWindowHandles, webContentsReady])
+  }, [activeContentViewRegistry, enabled, logTabSelectionDebug, manager, reconcileNativeWindowHandles, webContentsReady])
 
   React.useEffect(() => {
     if (
@@ -6711,43 +6749,73 @@ export function useContentViewRuntime(options: {
 
   const saveCurrentTabSessionSnapshot = React.useCallback(async (): Promise<boolean> => {
     if (!browser.ready || offTheRecord || typeof window === 'undefined') return false
-    const nativeLayout = getNativeTabLayout(getActiveWebContents())
-    const chatRestoreByTabId = new Map<number, PersistedTabChatRestoreMetadata | undefined>()
-    const tabsForSnapshot = browser.tabs.map((tab) => {
+    let nativeSnapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot
+    try {
+      nativeSnapshot = getWebContentsNamespace().getCurrentWindowSnapshot(
+        getActiveWebContents() ?? undefined,
+      )
+    } catch (error) {
+      console.error('[browser-shell] refused to persist without a native tab snapshot', error)
+      return false
+    }
+    const nativeHandleById = new Map(nativeSnapshot.handles.map((handle) => [handle.id, handle]))
+    const productTabs = browser.tabs.map((tab) => {
       const chatRestore = getTabChatRestoreMetadata?.(tab) ?? undefined
-      chatRestoreByTabId.set(tab.tabId, chatRestore)
       const metadata = tabMetadataWithChatRestore(
         metadataWithoutDeferredNewtab(tab.metadata),
         chatRestore,
       )
+      const nativeHandle = nativeHandleById.get(tab.tabId)
+      // History is browser state, but it is intentionally not part of every
+      // current-window snapshot because serializing it would add synchronous
+      // Mojo work to tab switching and reorder. Persistence is already
+      // debounced and off the visual hot path, so read the authoritative
+      // NavigationController here instead of trusting the UI projection's
+      // last switch-time cache.
+      const navigationHistory = nativeHandle
+        ? navigationHistorySnapshotForWebContents(nativeHandle)
+        : tab.navigationHistory
       return {
         ...tab,
+        navigationHistory,
         metadata: metadataWithSolCoreSurfaceInstanceForInternalPageUrl(metadata, tab.url),
       }
     })
-    // Session normalization drops url-less tabs. The native model reports a
-    // deferred/pending target for unloaded tabs, so an empty url here means
-    // silent count loss on the next restore — surface it explicitly instead.
-    const urllessTabs = tabsForSnapshot.filter((tab) => !tab.url || tab.url.trim().length === 0)
-    if (urllessTabs.length > 0) {
-      console.warn('[browser-shell] session save is dropping url-less tabs', {
-        droppedTabIds: urllessTabs.map((tab) => tab.tabId),
-        tabCount: tabsForSnapshot.length,
-      })
-    }
-    const snapshot = serializeTabGroupsSnapshot(
-      tabsForSnapshot,
+
+    const excludedTabIds = agentTabsOwnershipStore.ownedTabIds()
+    const projection = projectNativeTabSessionSnapshot(
+      {
+        ids: nativeSnapshot.ids,
+        states: nativeSnapshot.states,
+        groups: nativeSnapshot.groups,
+        layout: nativeSnapshot.layout as TabSlotsState,
+        validation: nativeSnapshot.validation,
+      },
+      productTabs,
       tabGroups,
-      activeTabId,
+      { excludeTabIds: excludedTabIds },
+    )
+    if (!projection.ok) {
+      console.error('[browser-shell] refused to persist an incomplete native tab snapshot', {
+        issues: projection.issues,
+        revision: nativeSnapshot.revision,
+      })
+      return false
+    }
+
+    const snapshot = serializeTabGroupsSnapshot(
+      projection.value.tabs,
+      projection.value.groups,
+      projection.value.activeTabId,
       // Agent-owned pages belong to their conversation, not the window:
       // they never enter the restored session.
       {
-        excludeTabIds: agentTabsOwnershipStore.ownedTabIds(),
-        layout: nativeLayout,
+        excludeTabIds: excludedTabIds,
+        layout: projection.value.layout,
       },
     )
     return savePersistedTabGroupsSnapshot(snapshot)
-  }, [activeTabId, browser.ready, browser.tabs, getActiveWebContents, getTabChatRestoreMetadata, offTheRecord, tabGroups])
+  }, [browser.ready, browser.tabs, getActiveWebContents, getTabChatRestoreMetadata, offTheRecord, tabGroups])
 
   const scheduleTabSessionSnapshotSave = React.useCallback(() => {
     if (offTheRecord || typeof window === 'undefined') return
@@ -8099,13 +8167,24 @@ export function useContentViewRuntime(options: {
         // the tab-session save debounce fires.
         { suppliedNavigationHistory: { snapshot: lastKnownNavigationHistoryByTabIdRef.current.get(tabId) } },
       )
+      const projectedBrowserState = browserStateWithProjectedActiveTab(
+        browserDebugRef.current,
+        projectedActiveTab,
+      )
+      // Native activation can publish its committed snapshot before React
+      // renders this optimistic projection. Keep the synchronous comparison
+      // ref aligned so that confirmation is folded as an unchanged revision
+      // instead of scheduling a duplicate full tab/content-view commit.
+      browserDebugRef.current = projectedBrowserState
       unstable_batchedUpdates(() => {
-        activeContentViewRegistry.setActiveCellId(nextLayout.focusedCellId)
+        activeContentViewRegistry.setActiveCellId(nextLayout.focusedCellId, {
+          deferNotificationUntilBound: true,
+        })
         benchmarkTime('switchTab.setActiveTabId', () => {
           setActiveTabId(tabId)
         }, { tabId, tabCount: handles.length })
         setTabSlots(nextLayout)
-        setBrowser((prev) => browserStateWithProjectedActiveTab(prev, projectedActiveTab))
+        setBrowser(projectedBrowserState)
       })
       // Native activation focuses the corresponding layout cell through
       // FocusTabLayoutForEmbedder and publishes that revision through the
@@ -10018,15 +10097,7 @@ export function useContentViewRuntime(options: {
       source: 'sol',
       ...transaction,
     })
-    nativeSnapshotKnownRef.current = true
-    nativeSnapshotIdsRef.current = result.snapshot.ids
-    nativeSnapshotRevisionRef.current = result.snapshot.revision
-    nativeSnapshotObservedStatesByIdRef.current = new Map(
-      result.snapshot.states.map((state) => [
-        state.id,
-        state as WebContentsObservedState,
-      ]),
-    )
+    foldCommittedNativeSnapshotRef.current(result.snapshot)
     acceptedNativeTabRevisionRef.current = Math.max(
       acceptedNativeTabRevisionRef.current,
       result.acceptedRevision,
@@ -10037,9 +10108,8 @@ export function useContentViewRuntime(options: {
       result.acceptedLayoutRevision,
       result.snapshot.layoutRevision,
     )
-    manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)
     return result
-  }, [manager])
+  }, [])
 
   const setSplitSizes = React.useCallback(
     (splitId: string, sizes: readonly number[]) => {

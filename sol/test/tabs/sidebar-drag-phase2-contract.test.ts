@@ -159,7 +159,11 @@ test('anchor-tab commits re-resolve the drop index against the live order', () =
   const shimsSource = readSource('src/renderer/features/tabs/hooks/use-sidebar-tab-reorder-shims.ts')
   assert.match(shimsSource, /anchorTabId: beforeAnchorTabId, anchorPosition: 'before'/)
   assert.match(shimsSource, /anchorTabId: afterAnchorTabId, anchorPosition: 'after'/)
-  assert.match(shimsSource, /moveTabToSidebarSlot\(tabIds, absoluteIndex, targetGroup, anchorOptions\)/)
+  assert.match(
+    shimsSource,
+    /return moveTabToSidebarSlot\(tabIds, absoluteIndex, targetGroup, anchorOptions\)/,
+    'the sidebar shim must preserve the native commit Promise so release cleanup waits for Chromium',
+  )
 })
 
 test('split-row tear-out carries the whole block and re-splits on the target', () => {
@@ -203,16 +207,15 @@ test('reconciles cannot resurrect tabs with an in-flight tear-out commit', () =>
   )
 })
 
-test('current-window changed events are fenced and advance the tab-revision high-water', () => {
+test('current-window changed events fence stale echoes but leave acceptance to complete snapshots', () => {
   assert.match(runtimeSource, /nativeWindowChanged\.staleAcceptedSkipped/)
   assert.match(
     runtimeSource,
     /eventRevision <= acceptedNativeTabRevisionRef\.current &&\s*eventLayoutRevision <= acceptedNativeLayoutRevisionRef\.current/,
   )
-  assert.match(
-    runtimeSource,
-    /const advanceHighWater = \(\) => \{\s*acceptedNativeTabRevisionRef\.current = Math\.max\(/,
-  )
+  assert.match(runtimeSource, /nativeWindowChanged\.awaitingCompleteSnapshot/)
+  assert.doesNotMatch(runtimeSource, /const advanceHighWater = \(\) =>/)
+  assert.doesNotMatch(runtimeSource, /nativeWindowChanged\.sameModelSkipped/)
 })
 
 test('multi-leaf split-row drags never commit onto the pinned drop surface', () => {

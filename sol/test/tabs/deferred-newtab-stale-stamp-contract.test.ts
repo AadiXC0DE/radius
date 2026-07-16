@@ -133,9 +133,14 @@ test('runtime projections only apply the deferred-newtab stamp through the rawUr
   // Active-tab observeState projection guards with the observed URL.
   assert.match(source, /readActiveDeferredNewtabMetadata\(observedMetadata, observedUrl\)/)
 
-  // materializeDeferredNewtab must never loadURL over a navigated tab.
-  const materialize = sliceBetween(source, 'const materializeDeferredNewtab', 'const runNativeHighlightSync')
-  assert.match(materialize, /readActiveDeferredNewtabMetadata\(currentMetadata, rawUrl\)/)
+  // Native activation preparation must never replace a navigated tab with the
+  // deferred destination.
+  const activationPreparation = sliceBetween(
+    source,
+    'const prepareDeferredNewtabForNativeActivation',
+    'const runNativeHighlightSync',
+  )
+  assert.match(activationPreparation, /readActiveDeferredNewtabMetadata\(currentMetadata, rawUrl\)/)
 
   // The only unguarded read left is the explicit-navigation clear path.
   const unguardedReads = source.match(/readDeferredNewtabMetadata\(/g) ?? []
@@ -144,6 +149,10 @@ test('runtime projections only apply the deferred-newtab stamp through the rawUr
     1,
     'expected exactly clearDeferredNewtabForNavigation to use the unguarded read',
   )
-  const clearPath = sliceBetween(source, 'const clearDeferredNewtabForNavigation', 'const materializeDeferredNewtab')
+  const clearPath = sliceBetween(
+    source,
+    'const clearDeferredNewtabForNavigation',
+    'const prepareDeferredNewtabForNativeActivation',
+  )
   assert.match(clearPath, /readDeferredNewtabMetadata\(currentMetadata\)/)
 })

@@ -67,9 +67,14 @@ test('empty project folder groups use the native tab-session writer', () => {
     /windowHasEmptySolProjectFolderGroups|read-profile-using-file-empty-sol-project-groups|startup-windows-using-profile-empty-sol-project-groups/,
     'Sol should not keep the pre-fork fallback that bypassed native restore for empty project folders',
   )
+  const windowWriter = storeSource.slice(
+    storeSource.indexOf('function writeProfileWindowSnapshot('),
+    storeSource.indexOf('function readProfileSnapshot(', storeSource.indexOf('function writeProfileWindowSnapshot(')),
+  )
+  assert.match(windowWriter, /browserSession\.setBrowserTabSessionWindow\(/)
   assert.match(
-    storeSource,
-    /browserSession\.setBrowserTabSessionWindow\(windowSnapshot,[\s\S]*writeProfileSnapshotFile\(sessionPathsFor\(profileId\)\[0\], profileSnapshotForFile\)/,
+    windowWriter,
+    /if \(wroteNative\) \{\s*writeProfileSnapshotFile\(sessionPathsFor\(profileId\)\[0\], profileSnapshotForFile\)/,
     'successful native writes should still refresh the file snapshot for migration and fallback reads',
   )
 })

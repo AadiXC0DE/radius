@@ -431,6 +431,41 @@ test('TabManager folds native activation acknowledgements without publishing an 
   }
 })
 
+test('TabManager can fold canonical lifecycle snapshots without notifying render subscribers', async () => {
+  const { restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const tab = manager.open()
+    await waitForTabManagerSnapshotEmit()
+    let emitCount = 0
+    const unsubscribe = manager.subscribe(() => {
+      emitCount += 1
+    })
+    const before = manager.getSnapshot()
+
+    const changed = manager.foldNativeSnapshotStates([
+      {
+        id: tab.id,
+        frozen: true,
+        discarded: false,
+        autoDiscardable: true,
+        materialized: true,
+      },
+    ], { notify: false })
+
+    unsubscribe()
+    assert.equal(changed, true)
+    assert.equal(emitCount, 0)
+    assert.notEqual(manager.getSnapshot(), before)
+    assert.equal(manager.observedState(tab)?.frozen, true)
+    assert.equal(manager.observedState(tab)?.discarded, false)
+    assert.equal(manager.observedState(tab)?.autoDiscardable, true)
+    assert.equal(manager.observedState(tab)?.materialized, true)
+  } finally {
+    restoreWindow()
+  }
+})
+
 test('TabManager seeds initial native navigation state when a tab attaches', () => {
   const { restoreWindow } = installWebContentsCreate()
   try {
@@ -692,7 +727,10 @@ test('TabManager batch coalesces bulk restore emissions', async () => {
       for (const handle of restoredHandles) {
         manager.adopt(handle)
       }
-      manager.reorderLocal(restoredHandles)
+      manager.syncLocalOrderFromSnapshotIds(
+        restoredHandles.map((handle) => handle.id),
+        restoredHandles,
+      )
     })
 
     await waitForTabManagerSnapshotEmit()
@@ -775,6 +813,7 @@ test('TabManager keeps the prior projection when a snapshot id cannot be resolve
       manager.adopt(first)
       manager.adopt(second)
     })
+    const popup = createNativeTab('https://popup.example/')
     const ghost = createNativeTab('https://ghost.example/')
 
     // Simulate the tab dying between the accepted snapshot and the sync:
@@ -793,9 +832,35 @@ test('TabManager keeps the prior projection when a snapshot id cannot be resolve
 
     assert.deepEqual(
       manager.list().map((handle) => handle.id),
-      [second.id, first.id],
-      'mutation commits with the resolvable snapshot ids and no throw',
+      [first.id, second.id],
+      'an incomplete snapshot must not partially reorder or adopt tabs',
     )
+    assert.equal(
+      manager.getSnapshot().observedStates.has(popup as unknown as WebContentsHandle),
+      false,
+      'a handle resolved before the missing id must not be partially adopted',
+    )
+  } finally {
+    restoreWindow()
+  }
+})
+
+test('TabManager replaces its projection with the exact accepted native order', () => {
+  const { createNativeTab, restoreWindow } = installWebContentsCreate()
+  try {
+    const manager = new TabManager({ defaultUrl: 'sol://newtab' })
+    const staleLocal = createNativeTab('https://stale.example/')
+    const retained = createNativeTab('https://retained.example/')
+    manager.batch(() => {
+      manager.adopt(staleLocal)
+      manager.adopt(retained)
+    })
+
+    const applied = manager.syncLocalOrderFromSnapshotIds([retained.id], [retained])
+
+    assert.equal(applied, true)
+    assert.deepEqual(manager.list().map((handle) => handle.id), [retained.id])
+    assert.equal(manager.getSnapshot().observedStates.has(staleLocal), false)
   } finally {
     restoreWindow()
   }

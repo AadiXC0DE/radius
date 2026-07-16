@@ -2097,34 +2097,27 @@ export class TabManager {
     return true
   }
 
-  syncLocalOrderFromNative(): void {
-    const nativeHandles = getWebContentsNamespace().getAll({ adopt: true })
-    const nativeSet = new Set(nativeHandles)
-    const next = [
-      ...nativeHandles.filter((handle) => this.subs.has(handle)),
-      ...this.tabs.filter((handle) => !nativeSet.has(handle)),
-    ]
-    if (
-      next.length === this.tabs.length &&
-      next.every((handle, index) => handle === this.tabs[index])
-    ) {
-      return
-    }
-    this.tabs = next
-    this.emit()
-  }
-
+  /** Fold one complete authoritative native snapshot without retaining local-only entries. */
   syncLocalOrderFromSnapshotIds(
     ids: readonly number[],
     knownHandles: readonly WebContentsHandle[] = [],
-  ): void {
-    this.syncLocalOrderFromNativeIds(ids, knownHandles)
+  ): boolean {
+    return this.syncLocalOrderFromNativeIds(ids, knownHandles)
   }
 
   private syncLocalOrderFromNativeIds(
     ids: readonly number[],
     knownHandles: readonly WebContentsHandle[] = [],
-  ): void {
+  ): boolean {
+    const duplicateIds = ids.filter((id, index) => ids.indexOf(id) !== index)
+    if (duplicateIds.length > 0) {
+      console.error(
+        '[tab-manager] rejected authoritative snapshot with duplicate tab ids',
+        { duplicateIds: [...new Set(duplicateIds)] },
+      )
+      return false
+    }
+
     const handleById = new Map<number, WebContentsHandle>()
     for (const handle of this.tabs) {
       handleById.set(handle.id, handle)
@@ -2151,30 +2144,30 @@ export class TabManager {
         }
       }
       if (!handle) {
-        // Unresolvable ids are tabs destroyed between the accepted snapshot
-        // and this sync; the close event that follows reconciles them. An id
-        // that stays unresolvable across events would be a fork API defect.
         unresolvedIds.push(id)
-        continue
+      } else {
+        orderedHandles.push(handle)
       }
-      orderedHandles.push(handle)
     }
     if (unresolvedIds.length > 0) {
       console.error(
-        '[tab-manager] authoritative snapshot references unresolvable tabs; keeping prior projection entries',
+        '[tab-manager] rejected incomplete authoritative snapshot; keeping the prior projection unchanged',
         { unresolvedIds },
       )
+      return false
     }
 
     this.batch(() => {
+      const nativeIdSet = new Set(ids)
+      for (const handle of [...this.tabs]) {
+        if (!nativeIdSet.has(handle.id)) {
+          this.detach(handle)
+        }
+      }
       for (const handle of adoptedHandles) {
         this.adopt(handle)
       }
-      const nativeIdSet = new Set(ids)
-      const next = [
-        ...orderedHandles,
-        ...this.tabs.filter((handle) => !nativeIdSet.has(handle.id)),
-      ]
+      const next = [...orderedHandles]
       if (
         next.length === this.tabs.length &&
         next.every((handle, index) => handle === this.tabs[index])
@@ -2184,22 +2177,7 @@ export class TabManager {
       this.tabs = next
       this.emit()
     })
-  }
-
-  reorderLocal(orderedHandles: readonly WebContentsHandle[]): void {
-    const orderedSet = new Set(orderedHandles)
-    const next = [
-      ...orderedHandles.filter((handle) => this.subs.has(handle)),
-      ...this.tabs.filter((handle) => !orderedSet.has(handle)),
-    ]
-    if (
-      next.length === this.tabs.length &&
-      next.every((handle, index) => handle === this.tabs[index])
-    ) {
-      return
-    }
-    this.tabs = next
-    this.emit()
+    return true
   }
 
   list(): readonly WebContentsHandle[] {
@@ -2254,11 +2232,41 @@ export class TabManager {
     }
   }
 
+  /**
+   * Fold browser-authoritative snapshot fields into the canonical manager
+   * state. Callers may suppress subscriber notification when the changed
+   * fields do not affect the rendered tab projection (for example Chromium
+   * lifecycle bookkeeping during an already-projected activation).
+   */
+  foldNativeSnapshotStates(
+    states: readonly (WebContentsObservedState & { id: number })[],
+    options: { notify?: boolean } = {},
+  ): boolean {
+    const handlesById = new Map(this.tabs.map((handle) => [handle.id, handle]))
+    let changed = false
+    for (const state of states) {
+      const handle = handlesById.get(state.id)
+      if (!handle || !this.subs.has(handle)) continue
+      changed = this.updateObservedStateInternal(handle, state) || changed
+    }
+    if (!changed) return false
+    if (options.notify === false) {
+      this.snapshot = {
+        tabs: [...this.tabs],
+        observedStates: new Map(this.observedStates),
+      }
+      return true
+    }
+    this.emit()
+    return true
+  }
+
   private updateObservedStateInternal(wc: WebContentsHandle, state: WebContentsObservedState): boolean {
     const current = this.observedStates.get(wc)
     const next = { ...current }
     if (state.url !== undefined) next.url = toUserFacingInternalPageUrl(state.url)
     if (state.title !== undefined) next.title = state.title
+    if (state.materialized !== undefined) next.materialized = state.materialized
     if (state.loading !== undefined) next.loading = state.loading
     if (state.loadProgress !== undefined) next.loadProgress = state.loadProgress
     if (state.canGoBack !== undefined) next.canGoBack = state.canGoBack

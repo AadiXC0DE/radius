@@ -324,7 +324,7 @@ test('Electron profile keyed-service shims only route owned services', () => {
   const faviconFactory = sliceBetween(
     factoryShims,
     'favicon::FaviconService* FaviconServiceFactory::GetForProfile(',
-    'FaviconServiceFactory::TestingFactory FaviconServiceFactory::GetDefaultFactory()',
+    'FaviconServiceFactory::TestingFactory\nFaviconServiceFactory::GetDefaultFactory()',
   )
   assertIncludes(faviconFactory, 'ElectronBrowserContextFromProfile(profile)')
   assertIncludes(faviconFactory, 'GetFaviconService()')
@@ -396,7 +396,7 @@ test('Electron profile keyed-service shims only route owned services', () => {
 
   const bookmarkMergedSurfaceFactory = sliceBetween(
     bookmarkBridge,
-    'BookmarkMergedSurfaceService* BookmarkMergedSurfaceServiceFactory::GetForProfile(',
+    'BookmarkMergedSurfaceService*\nBookmarkMergedSurfaceServiceFactory::GetForProfile(',
     'BookmarkMergedSurfaceServiceFactory*\nBookmarkMergedSurfaceServiceFactory::GetInstance()',
   )
   assertIncludes(bookmarkMergedSurfaceFactory, 'BrowserContextFromProfile(profile)')
@@ -415,7 +415,7 @@ test('Electron profile keyed-service shims only route owned services', () => {
 
   const identityManagerFactory = sliceBetween(
     factoryShims,
-    'signin::IdentityManager* IdentityManagerFactory::GetForProfile(Profile* profile)',
+    'signin::IdentityManager* IdentityManagerFactory::GetForProfile(',
     'signin::IdentityManager* IdentityManagerFactory::GetForProfileIfExists(',
   )
   assert.match(identityManagerFactory, /{\s*return nullptr;\s*}/)
@@ -1431,8 +1431,9 @@ test('Electron keeps extension tab-util redirect and tri-source tab merge fork-o
   assertIncludes(holderBrowserContext, 'base::flat_map<int32_t, int32_t> window_indices;')
   assertIncludes(holderBrowserContext, 'std::set<int32_t> seen_holder_ids;')
   assertIncludes(holderBrowserContext, 'holder->stashed_for_live_restore()')
-  assertNotIncludes(holderBrowserContext, 'holder->surface_hosted()')
-  assertIncludes(holderBrowserContext, 'TabOrderByEmbedder()')
+  assertIncludes(holderBrowserContext, 'holder->surface_hosted()')
+  assertIncludes(holderBrowserContext, 'GetIdsForEmbedder(embedder)')
+  assertNotIncludes(holderBrowserContext, 'TabOrderByEmbedder()')
   assertIncludes(holderBrowserContext, 'tabs.push_back(BuildExtensionTabDetailsForHolder(holder, index));')
   assertIncludes(holderBrowserContext, 'for (auto& [wc_id, holder] : Registry())')
 
@@ -1703,7 +1704,10 @@ test('Electron keeps extension tabs index and event parity fork-owned', () => {
     'bool WebContentsHolder::MoveToIndexWithTabStripModel(',
     'bool WebContentsHolder::SetPinnedWithTabStripModel(',
   )
-  assertIncludes(holderModelMove, 'TabStripModel* tab_strip_model = GetSupportedTabStripModelForEmbedder(')
+  assert.match(
+    holderModelMove,
+    /TabStripModel\* tab_strip_model =\s*GetSupportedTabStripModelForEmbedder\(/,
+  )
   assertIncludes(holderModelMove, 'tab_strip_model->MoveWebContentsAt(')
   assertIncludes(holderModelMove, 'MirrorTabStripModelStateToHolders(')
   assertNotIncludes(holderModelMove, 'WriteTabOrderFallbackForEmbedder(embedder,')
@@ -2743,7 +2747,8 @@ test('Electron keeps Chrome shared-tab-group activity command split from saved-g
   )
   assertIncludes(savedGroupSessionApi, 'service->ReadAllGroups()')
   assertIncludes(savedGroupSessionApi, 'service->AddGroup(std::move(*saved_group))')
-  assertIncludes(savedGroupSessionApi, 'service->UpdateGroup(sync_id, pinned, position)')
+  assertIncludes(savedGroupSessionApi, 'service->UpdateGroup(sync_id, std::move(title), color,')
+  assertIncludes(savedGroupSessionApi, 'pinned, position, local_group_id)')
   assertIncludes(savedGroupSessionApi, 'service->RemoveGroup(sync_id)')
   assertIncludes(savedGroupSessionApi, 'service->OpenGroup(sync_id, browser_window)')
   assertNotIncludes(savedGroupSessionApi, 'ShowSharedTabGroupActivity')
@@ -4347,7 +4352,8 @@ test('Electron keeps Chrome tab group editor bubble UI on canonical tabstrip own
   )
   assertIncludes(savedGroupSessionApi, 'CreateSavedTabGroupFromLocalGroup(browser_context(), *local_group_id)')
   assertIncludes(savedGroupSessionApi, 'service->AddGroup(std::move(*saved_group));')
-  assertIncludes(savedGroupSessionApi, 'service->UpdateGroup(sync_id, pinned, position)')
+  assertIncludes(savedGroupSessionApi, 'service->UpdateGroup(sync_id, std::move(title), color,')
+  assertIncludes(savedGroupSessionApi, 'pinned, position, local_group_id)')
   assertIncludes(savedGroupSessionApi, 'service->RemoveGroup(sync_id)')
   assertIncludes(savedGroupSessionApi, 'service->OpenGroup(sync_id, browser_window)')
   assertNotIncludes(savedGroupSessionApi, 'TabGroupEditorBubbleView')
@@ -4673,7 +4679,8 @@ test('Electron keeps Chrome saved-tab-group everything menu split from local sav
     'v8::Local<v8::Promise> Session::GetBlobData(',
   )
   assertIncludes(savedGroupSessionApi, 'service->AddGroup(std::move(*saved_group));')
-  assertIncludes(savedGroupSessionApi, 'service->UpdateGroup(sync_id, pinned, position)')
+  assertIncludes(savedGroupSessionApi, 'service->UpdateGroup(sync_id, std::move(title), color,')
+  assertIncludes(savedGroupSessionApi, 'pinned, position, local_group_id)')
   assertIncludes(savedGroupSessionApi, 'service->RemoveGroup(sync_id)')
   assertIncludes(savedGroupSessionApi, 'service->OpenGroup(sync_id, browser_window)')
   assertNotIncludes(savedGroupSessionApi, 'STGEverythingMenu')
@@ -9666,7 +9673,10 @@ test('Electron keeps Chrome session-restore infobar manager on canonical tab own
     'base::FilePath ElectronBrowserContext::GetBrowserRecentlyClosedEntriesPath()',
     'bool ElectronBrowserContext::RemoveBrowserRecentlyClosedEntry(',
   )
-  assertIncludes(recentlyClosedOwner, 'ReadRecentlyClosedEntriesSnapshot(GetBrowserRecentlyClosedEntriesPath())')
+  assert.match(
+    recentlyClosedOwner,
+    /ReadRecentlyClosedEntriesSnapshot\(\s*GetBrowserRecentlyClosedEntriesPath\(\)\)/,
+  )
   assertNotIncludes(recentlyClosedOwner, 'SessionRestoreInfoBarManager')
 })
 
@@ -12490,7 +12500,10 @@ test('Electron keeps Chrome BrowserSyncedTabDelegate split from contentview sess
   )
   assertIncludes(recentlyClosedOwner, 'browser-shell')
   assertIncludes(recentlyClosedOwner, 'recently-closed-tabs.json')
-  assertIncludes(recentlyClosedOwner, 'ReadRecentlyClosedEntriesSnapshot(GetBrowserRecentlyClosedEntriesPath())')
+  assert.match(
+    recentlyClosedOwner,
+    /ReadRecentlyClosedEntriesSnapshot\(\s*GetBrowserRecentlyClosedEntriesPath\(\)\)/,
+  )
   assertIncludes(recentlyClosedOwner, 'ClearBrowserRecentlyClosedEntries()')
   assertIncludes(recentlyClosedOwner, 'WriteRecentlyClosedEntriesSnapshot(')
   assertNotIncludes(recentlyClosedOwner, 'BrowserSyncedTabDelegate')
@@ -24282,7 +24295,7 @@ test('Electron keeps Chrome history product services split from core history own
   const faviconFactory = sliceBetween(
     factoryShims,
     'favicon::FaviconService* FaviconServiceFactory::GetForProfile(',
-    'FaviconServiceFactory::TestingFactory FaviconServiceFactory::GetDefaultFactory()',
+    'FaviconServiceFactory::TestingFactory\nFaviconServiceFactory::GetDefaultFactory()',
   )
   assertIncludes(faviconFactory, 'ElectronBrowserContextFromProfile(profile)')
   assertIncludes(faviconFactory, 'GetFaviconService()')
@@ -25010,7 +25023,10 @@ test('Electron keeps Chrome recent-session and user-education UI helpers ownerle
     'base::FilePath ElectronBrowserContext::GetBrowserRecentlyClosedEntriesPath()',
     'bool ElectronBrowserContext::RemoveBrowserRecentlyClosedEntry(',
   )
-  assertIncludes(recentlyClosedOwner, 'ReadRecentlyClosedEntriesSnapshot(GetBrowserRecentlyClosedEntriesPath())')
+  assert.match(
+    recentlyClosedOwner,
+    /ReadRecentlyClosedEntriesSnapshot\(\s*GetBrowserRecentlyClosedEntriesPath\(\)\)/,
+  )
   assertIncludes(recentlyClosedOwner, 'ClearBrowserRecentlyClosedEntries()')
   assertNotIncludes(recentlyClosedOwner, 'RecentSessionObserver')
 
@@ -26847,7 +26863,10 @@ test('Electron keeps Chrome renderer prefs, discovery, and task helpers ownerles
     'base::FilePath ElectronBrowserContext::GetBrowserRecentlyClosedEntriesPath()',
     'bool ElectronBrowserContext::RemoveBrowserRecentlyClosedEntry(',
   )
-  assertIncludes(recentlyClosedOwner, 'ReadRecentlyClosedEntriesSnapshot(GetBrowserRecentlyClosedEntriesPath())')
+  assert.match(
+    recentlyClosedOwner,
+    /ReadRecentlyClosedEntriesSnapshot\(\s*GetBrowserRecentlyClosedEntriesPath\(\)\)/,
+  )
   assertIncludes(recentlyClosedOwner, 'base::DeleteFile(file_path)')
   assertNotIncludes(recentlyClosedOwner, 'TaskTabHelper')
   assertNotIncludes(recentlyClosedOwner, 'NavigationTaskId')
@@ -30183,14 +30202,14 @@ test('Electron keeps Chrome account data-sharing and plus-address services owner
   const tokenWebDataWall = sliceBetween(
     factoryShims,
     'scoped_refptr<TokenWebData> WebDataServiceFactory::GetTokenWebDataForProfile(',
-    'WebDataServiceFactory::TestingFactory WebDataServiceFactory::GetDefaultFactory()',
+    'WebDataServiceFactory::TestingFactory\nWebDataServiceFactory::GetDefaultFactory()',
   )
   assert.match(tokenWebDataWall, /GetTokenWebDataForProfile[\s\S]*?return nullptr;/)
   assertNotIncludes(tokenWebDataWall, 'ElectronBrowserContextFromProfile')
 
   const plusAddressSettingsWall = sliceBetween(
     factoryShims,
-    'PlusAddressSettingServiceFactory* PlusAddressSettingServiceFactory::GetInstance()',
+    'PlusAddressSettingServiceFactory*\nPlusAddressSettingServiceFactory::GetInstance()',
     'PasskeyModelFactory* PasskeyModelFactory::GetInstance()',
   )
   assert.match(plusAddressSettingsWall, /PlusAddressSettingServiceFactory::GetInstance[\s\S]*?return nullptr;/)
@@ -31767,7 +31786,10 @@ test('Electron M5 retained profile and session boundaries are explicit', () => {
   )
   assertIncludes(recentlyClosedOwner, 'IsOffTheRecord() || path_.empty()')
   assertIncludes(recentlyClosedOwner, 'recently-closed-tabs.json')
-  assertIncludes(recentlyClosedOwner, 'ReadRecentlyClosedEntriesSnapshot(GetBrowserRecentlyClosedEntriesPath())')
+  assert.match(
+    recentlyClosedOwner,
+    /ReadRecentlyClosedEntriesSnapshot\(\s*GetBrowserRecentlyClosedEntriesPath\(\)\)/,
+  )
   assertIncludes(recentlyClosedOwner, 'base::DeleteFile(file_path)')
 
   const tabSearchShim = readWorkspaceFile(
@@ -31960,7 +31982,7 @@ test('Electron M7 retained boundaries stay named and narrow', () => {
 
   const sidecarSource = sliceBetween(
     holderSource,
-    'bool WebContentsHolder::StageUnsupportedLiveTabGroupSidecarDisplayFallbackRecord(',
+    'bool WebContentsHolder::\n    StageUnsupportedLiveTabGroupSidecarDisplayFallbackRecord(',
     'void WebContentsHolder::EnsureTabGroup(',
   )
   assertIncludes(sidecarSource, 'CanStageUnsupportedLiveTabGroupSidecarRecordFromLiveHolder(group_id)')
@@ -32181,7 +32203,7 @@ test('Sol TabStripModel migration lanes keep Chromium as the mutation authority'
   assertNotIncludes(moveMany, 'WriteTabOrderFallbackForEmbedder(')
   assertNotIncludes(pin, 'WriteTabOrderFallbackForEmbedder(')
 
-  assertIncludes(holderHeader, 'void RunDeferredLoad(int generation,\n                       GURL url,')
+  assertIncludes(holderHeader, 'void RunDeferredLoad(int generation, GURL url, bool only_if_highlighted);')
   assertIncludes(holder, 'diagnostics.Set("deferredLoadPending"')
   assertIncludes(holder, 'MaybeRunPendingDeferredLoad();')
 

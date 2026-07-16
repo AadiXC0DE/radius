@@ -29,19 +29,21 @@ function sliceBetween(source: string, startMarker: string, endMarker: string): s
 test('fork splitTabs flattens the strip to slot-major order when a split forms', () => {
   const source = readWorkspaceFile('electron-dev/src/electron/lib/renderer/web-contents/web-contents.ts')
   const splitTabs = sliceBetween(source, '\n  splitTabs(', '\n  splitTabWithNewTab(')
+  const compiler = sliceBetween(
+    source,
+    'function compileNativeTabStripTransactionPlan(',
+    'function liveHandles()',
+  )
 
-  // The flatten runs inside a tab transaction so the reorder and the layout
-  // write announce as one operation.
-  assert.match(splitTabs, /runWebContentsTabTransaction\(\(\) => \{/)
-  // Same normalization moveSplitTab applies: strip order := slot-major
-  // flattening of the post-split layout.
-  assert.match(splitTabs, /tabIdsForLayout\(next\)/)
-  assert.match(splitTabs, /applyCurrentWindowTabOrder\(orderedHandles\)/)
-  // The reorder happens before the layout write (moveSplitTab template).
+  assert.match(splitTabs, /webContents\.applyTabTransaction\(\{/)
+  assert.match(splitTabs, /type: 'splitTabs'/)
+  assert.match(compiler, /stagedLayout = splitTabLayoutWithTab\(/)
+  assert.match(compiler, /type: 'splitTabs'/)
+  assert.match(compiler, /layoutJson: JSON\.stringify\(stagedLayout\)/)
   assert.ok(
-    splitTabs.indexOf('applyCurrentWindowTabOrder(orderedHandles)') <
-      splitTabs.indexOf('return webContents.setTabLayout(next, anchorTab)'),
-    'splitTabs must reorder the strip before committing the layout',
+    compiler.indexOf('stagedLayout = splitTabLayoutWithTab(') <
+      compiler.indexOf("type: 'splitTabs'"),
+    'splitTabs must stage slot-major layout before emitting the native command',
   )
 })
 
@@ -55,7 +57,7 @@ test('fork placements snap to split-block boundaries', () => {
   const resolvePlacement = sliceBetween(
     source,
     'function resolvePlacementIndex(',
-    'function applyCurrentWindowTabOrder(',
+    'function snapMoveToIndexTarget(',
   )
   // index / {index} placements snap forward past the block end.
   const indexSnaps = resolvePlacement.match(/snapPlacementIndexToSplitBlockBoundary\(/g) ?? []

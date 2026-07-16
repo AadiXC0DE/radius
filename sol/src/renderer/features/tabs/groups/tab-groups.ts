@@ -183,7 +183,7 @@ type SolNativeGroupMetadata = {
     group?: Partial<Pick<
       TabGroup,
       'id' | 'savedGroupId' | 'name' | 'pinned' | 'kind' | 'managed' | 'projectId' | 'workspaceKind' | 'createdAt' | 'emptyGroupOrderIndex'
-    >> & { preserveWhenEmpty?: boolean }
+    >>
   }
 }
 
@@ -226,7 +226,6 @@ function groupMetadataFromNativeMetadata(metadata: unknown): SolNativeGroupResto
       ? { kind: record.kind }
       : {}),
     ...(record.managed === true ? { managed: true } : {}),
-    ...(record.preserveWhenEmpty === true ? { preserveWhenEmpty: true } : {}),
     ...(typeof record.projectId === 'string' && record.projectId.length > 0 ? { projectId: record.projectId } : {}),
     ...(record.workspaceKind === 'project' || record.workspaceKind === 'worktree'
       ? { workspaceKind: record.workspaceKind }
@@ -317,8 +316,19 @@ export function buildTabGroupsFromNativeSnapshots(
   }
   const previousByNativeId = new Map(
     previousGroups
+      .filter((group) => !group.savedGroupId && !isProjectFolderTabGroup(group))
       .map((group) => [group.nativeGroupId ?? nativeIdFromTabGroupId(group.id), group] as const)
       .filter((entry): entry is readonly [number, TabGroup] => typeof entry[0] === 'number'),
+  )
+  const previousBySavedGroupId = new Map(
+    previousGroups
+      .filter((group): group is TabGroup & { savedGroupId: string } => Boolean(group.savedGroupId))
+      .map((group) => [group.savedGroupId, group]),
+  )
+  const previousProjectGroupsByProjectId = new Map(
+    previousGroups
+      .filter(isProjectFolderTabGroup)
+      .map((group) => [group.projectId, group]),
   )
 
   const buildGroup = (
@@ -328,7 +338,11 @@ export function buildTabGroupsFromNativeSnapshots(
   ): TabGroup => {
     const nativeGroup = nativeById.get(nativeGroupId)
     const nativeMetadata = groupMetadataFromNativeMetadata(nativeGroup?.metadata)
-    const previous = previousByNativeId.get(nativeGroupId)
+    const previous = nativeMetadata?.savedGroupId
+      ? previousBySavedGroupId.get(nativeMetadata.savedGroupId)
+      : nativeMetadata?.projectId
+        ? previousProjectGroupsByProjectId.get(nativeMetadata.projectId)
+        : previousByNativeId.get(nativeGroupId)
     const id = nativeMetadata?.id || tabGroupIdFromNativeId(nativeGroupId)
     const collapsed = previous?.pinned
       ? previous.collapsed
@@ -363,23 +377,6 @@ export function buildTabGroupsFromNativeSnapshots(
 
   const groups = Array.from(orderedGroupTabIds.entries()).map(([nativeGroupId, tabIds], index) =>
     buildGroup(nativeGroupId, tabIds, index))
-  const emittedNativeGroupIds = new Set(groups.map((group) => group.nativeGroupId))
-  for (const [emptyIndex, nativeGroup] of nativeGroups.entries()) {
-    const nativeGroupId = Number(nativeGroup.groupId ?? nativeGroup.id)
-    if (!Number.isInteger(nativeGroupId) || nativeGroupId <= 0 || emittedNativeGroupIds.has(nativeGroupId)) {
-      continue
-    }
-    const nativeMetadata = groupMetadataFromNativeMetadata(nativeGroup.metadata)
-    const previous = previousByNativeId.get(nativeGroupId)
-    const preservesEmptyGroup =
-      nativeMetadata?.preserveWhenEmpty === true ||
-      nativeMetadata?.kind === 'project-chat' ||
-      (previous ? isProjectFolderTabGroup(previous) : false)
-    if (!preservesEmptyGroup) continue
-    groups.push(buildGroup(nativeGroupId, [], nativeGroup.index ?? emptyIndex))
-    emittedNativeGroupIds.add(nativeGroupId)
-  }
-
   return groups
     .map((group, originalIndex) => ({
       group,
@@ -399,6 +396,285 @@ export function buildTabGroupsFromNativeSnapshots(
       return left.originalIndex - right.originalIndex
     })
     .map((entry) => entry.group)
+}
+
+export type NativeTabSessionStateSnapshot = {
+  id: number
+  url?: string
+  title?: string
+  favicons?: readonly unknown[]
+  openerTabId?: number
+  pinned?: boolean
+  highlighted?: boolean
+  groupId?: number
+  frozen?: boolean
+  discarded?: boolean
+  autoDiscardable?: boolean
+  muted?: boolean
+  metadata?: unknown
+}
+
+export type NativeTabSessionProductTab = {
+  tabId: number
+  favicons?: readonly string[]
+  navigationHistory?: BrowserShellPersistedNavigationHistory
+  metadata?: unknown
+}
+
+export type NativeTabSessionProjectionIssue = {
+  code: string
+  message: string
+  tabIds?: number[]
+}
+
+export type NativeTabSessionProjection = {
+  tabs: Array<{
+    tabId: number
+    url: string
+    title?: string
+    favicons?: readonly string[]
+    navigationHistory?: BrowserShellPersistedNavigationHistory
+    pinned?: boolean
+    muted?: boolean
+    frozen?: boolean
+    discarded?: boolean
+    autoDiscardable?: boolean
+    openerTabId?: number
+    metadata?: unknown
+  }>
+  groups: TabGroup[]
+  activeTabId: number | null
+  layout: TabSlotsState
+}
+
+export type NativeTabSessionProjectionResult =
+  | { ok: true; value: NativeTabSessionProjection }
+  | { ok: false; issues: NativeTabSessionProjectionIssue[] }
+
+function matchingProductGroup(
+  nativeGroup: TabGroup,
+  productGroups: readonly TabGroup[],
+): TabGroup | undefined {
+  const nativeGroupId = nativeGroup.nativeGroupId ?? nativeIdFromTabGroupId(nativeGroup.id)
+  return productGroups.find((group) => {
+    const productNativeGroupId = group.nativeGroupId ?? nativeIdFromTabGroupId(group.id)
+    if (nativeGroup.savedGroupId || group.savedGroupId) {
+      return Boolean(nativeGroup.savedGroupId) && nativeGroup.savedGroupId === group.savedGroupId
+    }
+    if (isProjectFolderTabGroup(nativeGroup) || isProjectFolderTabGroup(group)) {
+      return (
+        isProjectFolderTabGroup(nativeGroup) &&
+        isProjectFolderTabGroup(group) &&
+        nativeGroup.projectId === group.projectId
+      )
+    }
+    return (
+      (typeof nativeGroupId === 'number' && nativeGroupId === productNativeGroupId) ||
+      nativeGroup.id === group.id
+    )
+  })
+}
+
+function overlayProductMetadataOnNativeGroup(
+  nativeGroup: TabGroup,
+  nativeSnapshot: NativeTabGroupSnapshot | undefined,
+  productGroup: TabGroup | undefined,
+): TabGroup {
+  const pinned = productGroup?.pinned ?? nativeGroup.pinned
+  const kind = productGroup?.kind ?? nativeGroup.kind
+  const managed = productGroup?.managed ?? nativeGroup.managed
+  const projectId = productGroup?.projectId ?? nativeGroup.projectId
+  const workspaceKind = productGroup?.workspaceKind ?? nativeGroup.workspaceKind
+  const savedGroupId = productGroup?.savedGroupId ?? nativeGroup.savedGroupId
+  return {
+    id: productGroup?.id ?? nativeGroup.id,
+    ...(savedGroupId ? { savedGroupId } : {}),
+    ...(typeof nativeGroup.nativeGroupId === 'number'
+      ? { nativeGroupId: nativeGroup.nativeGroupId }
+      : {}),
+    name: typeof nativeSnapshot?.title === 'string' ? nativeSnapshot.title : nativeGroup.name,
+    tabIds: [...nativeGroup.tabIds],
+    collapsed: nativeSnapshot?.collapsed === true,
+    ...(nativeSnapshot?.color ? { color: nativeSnapshot.color } : {}),
+    createdAt: productGroup?.createdAt ?? nativeGroup.createdAt,
+    ...(typeof nativeGroup.nativeOrderIndex === 'number'
+      ? { nativeOrderIndex: nativeGroup.nativeOrderIndex }
+      : {}),
+    ...(pinned ? { pinned: true } : {}),
+    ...(kind ? { kind } : {}),
+    ...(managed ? { managed: true } : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(workspaceKind ? { workspaceKind } : {}),
+  }
+}
+
+/**
+ * Converts one coherent Chromium snapshot into restorable session state.
+ * Live order, selection, pinning, grouping, and group visuals come only from
+ * the native snapshot. Sol contributes product metadata and durable empty
+ * project groups, never alternate live membership.
+ */
+export function projectNativeTabSessionSnapshot(
+  snapshot: {
+    ids: readonly number[]
+    states: readonly NativeTabSessionStateSnapshot[]
+    groups: readonly NativeTabGroupSnapshot[]
+    layout: TabSlotsState
+    validation: { valid: boolean; issues?: readonly unknown[] }
+  },
+  productTabs: readonly NativeTabSessionProductTab[],
+  productGroups: readonly TabGroup[],
+  options: { excludeTabIds?: ReadonlySet<number> } = {},
+): NativeTabSessionProjectionResult {
+  const issues: NativeTabSessionProjectionIssue[] = []
+  if (!snapshot.validation.valid) {
+    issues.push({
+      code: 'invalid-native-snapshot',
+      message: 'Chromium rejected the current tab model snapshot.',
+    })
+  }
+
+  const duplicateIds = snapshot.ids.filter((id, index) => snapshot.ids.indexOf(id) !== index)
+  if (duplicateIds.length > 0) {
+    issues.push({
+      code: 'duplicate-native-tab-id',
+      message: 'The native snapshot contains duplicate tab ids.',
+      tabIds: [...new Set(duplicateIds)],
+    })
+  }
+
+  const stateIds = snapshot.states.map((state) => state.id)
+  if (
+    stateIds.length !== snapshot.ids.length ||
+    stateIds.some((id, index) => id !== snapshot.ids[index])
+  ) {
+    issues.push({
+      code: 'native-state-order-mismatch',
+      message: 'Native tab states do not exactly match the authoritative id order.',
+    })
+  }
+
+  const highlightedIds = snapshot.states
+    .filter((state) => state.highlighted === true)
+    .map((state) => state.id)
+  if (snapshot.ids.length > 0 && highlightedIds.length !== 1) {
+    issues.push({
+      code: 'invalid-native-active-tab',
+      message: 'A non-empty native snapshot must contain exactly one highlighted tab.',
+      tabIds: highlightedIds,
+    })
+  }
+
+  const excludeTabIds = options.excludeTabIds ?? new Set<number>()
+  const urlLessTabIds = snapshot.states
+    .filter((state) => !excludeTabIds.has(state.id))
+    .filter((state) => typeof state.url !== 'string' || state.url.trim().length === 0)
+    .map((state) => state.id)
+  if (urlLessTabIds.length > 0) {
+    issues.push({
+      code: 'url-less-native-tab',
+      message: 'The native snapshot contains tabs without a restorable URL.',
+      tabIds: urlLessTabIds,
+    })
+  }
+
+  const nativeGroupIds = new Set(
+    snapshot.groups
+      .map((group) => Number(group.groupId ?? group.id))
+      .filter((groupId) => Number.isInteger(groupId) && groupId > 0),
+  )
+  const missingGroupIds = [...new Set(
+    snapshot.states
+      .map((state) => state.groupId)
+      .filter((groupId): groupId is number => (
+        typeof groupId === 'number' && groupId > 0 && !nativeGroupIds.has(groupId)
+      )),
+  )]
+  if (missingGroupIds.length > 0) {
+    issues.push({
+      code: 'missing-native-group',
+      message: `Native tab states reference missing groups: ${missingGroupIds.join(', ')}.`,
+    })
+  }
+
+  if (issues.length > 0) return { ok: false, issues }
+
+  const productTabById = new Map(productTabs.map((tab) => [tab.tabId, tab]))
+  const tabs = snapshot.states.map((state) => {
+    const productTab = productTabById.get(state.id)
+    const nativeFavicons = state.favicons
+      ?.map((favicon) => typeof favicon === 'string' ? favicon : '')
+      .filter(Boolean)
+    const favicons = productTab?.favicons?.length ? productTab.favicons : nativeFavicons
+    const metadata = productTab?.metadata !== undefined ? productTab.metadata : state.metadata
+    return {
+      tabId: state.id,
+      url: state.url as string,
+      ...(state.title ? { title: state.title } : {}),
+      ...(favicons?.length ? { favicons } : {}),
+      ...(productTab?.navigationHistory ? { navigationHistory: productTab.navigationHistory } : {}),
+      ...(state.pinned === true ? { pinned: true } : {}),
+      ...(state.muted === true ? { muted: true } : {}),
+      ...(state.frozen === true ? { frozen: true } : {}),
+      ...(state.discarded === true ? { discarded: true } : {}),
+      ...(state.autoDiscardable === false ? { autoDiscardable: false } : {}),
+      ...(typeof state.openerTabId === 'number' && state.openerTabId > 0
+        ? { openerTabId: state.openerTabId }
+        : {}),
+      ...(metadata !== undefined ? { metadata } : {}),
+    }
+  })
+
+  const nativeGroupsById = new Map<number, NativeTabGroupSnapshot>()
+  for (const group of snapshot.groups) {
+    const nativeGroupId = Number(group.groupId ?? group.id)
+    if (Number.isInteger(nativeGroupId) && nativeGroupId > 0) {
+      nativeGroupsById.set(nativeGroupId, group)
+    }
+  }
+  const liveNativeGroups = buildTabGroupsFromNativeSnapshots(
+    snapshot.states.map((state) => ({
+      tabId: state.id,
+      groupId: typeof state.groupId === 'number' ? state.groupId : -1,
+    })),
+    snapshot.groups,
+    productGroups,
+  )
+    .filter((group) => group.tabIds.length > 0)
+    .map((group) => overlayProductMetadataOnNativeGroup(
+      group,
+      typeof group.nativeGroupId === 'number'
+        ? nativeGroupsById.get(group.nativeGroupId)
+        : undefined,
+      matchingProductGroup(group, productGroups),
+    ))
+
+  const durableEmptyProjectGroups = productGroups
+    .filter(isProjectFolderTabGroup)
+    .filter((group) => !liveNativeGroups.some((nativeGroup) => (
+      matchingProductGroup(nativeGroup, [group]) !== undefined
+    )))
+    .map((group, index) => {
+      const emptyGroupOrderIndex = group.emptyGroupOrderIndex ?? group.nativeOrderIndex ?? index
+      const emptyGroup = normalizeEmptyProjectFolderTabGroup(group)
+      return {
+        ...emptyGroup,
+        emptyGroupOrderIndex,
+      }
+    })
+
+  return {
+    ok: true,
+    value: {
+      tabs,
+      groups: removeDuplicateEmptyProjectFolderTabGroups([
+        ...liveNativeGroups,
+        ...durableEmptyProjectGroups,
+      ]),
+      activeTabId: highlightedIds[0] ?? null,
+      layout: snapshot.layout,
+    },
+  }
 }
 
 export function defaultTabGroupName(groups: readonly TabGroup[]): string {

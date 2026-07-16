@@ -593,6 +593,13 @@ async function runRapidGroupReorderAndExit(hostClient, {
     return true;
   })()`)
   let expectedGroupOrder = [...groupTabIds]
+  const groupLabelsById = new Map(await hostClient.evaluate(`Array.from(document.querySelectorAll(
+    '.tabs-sidebar__pinned-groups-section '
+      + '.tabs-sidebar__group-row--tab[data-group-id="' + CSS.escape(${JSON.stringify(groupDomId)}) + '"]',
+  )).map((row) => {
+    const tab = row.querySelector('.tabs-sidebar__tab[data-tab-id]');
+    return [Number(tab?.dataset.tabId), row.textContent.replace(/\\s+/g, ' ').trim()];
+  })`))
   const sourceId = expectedGroupOrder[0]
   for (let index = 0; index < 4; index += 1) {
     const moveToBottom = index % 2 === 0
@@ -606,6 +613,9 @@ async function runRapidGroupReorderAndExit(hostClient, {
       groupDomId,
     )
     assert.ok(geometry, `missing rapid group reorder geometry for tab ${sourceId}`)
+    await hostClient.evaluate(
+      `window.__pinnedReorderProbe.start(${sourceId}, ${groupId}, ${JSON.stringify(groupDomId)})`,
+    )
     await dispatchDrag(hostClient, interpolate(geometry.start, geometry.end, 20))
     expectedGroupOrder = moveToBottom
       ? [...expectedGroupOrder.filter((id) => id !== sourceId), sourceId]
@@ -633,6 +643,12 @@ async function runRapidGroupReorderAndExit(hostClient, {
         Array.from(document.querySelectorAll('.tabs-sidebar__group-row'))
           .every((element) => element.getAnimations().length === 0)`,
       `rapid group reorder handoff ${index + 1}`,
+    )
+    const result = await hostClient.evaluate('window.__pinnedReorderProbe.stop()')
+    assertGroupReleaseHandoff(
+      result,
+      expectedGroupOrder.map((tabId) => groupLabelsById.get(tabId)),
+      `rapid group reorder ${index + 1}`,
     )
     await sleep(8)
   }
@@ -684,6 +700,22 @@ async function runRapidGroupReorderAndExit(hostClient, {
   assert.ok(settled.maxGap <= 6, `settled group rows must be compact: ${JSON.stringify(settled)}`)
   assert.equal(settled.ghostCount, 0, `drag ghost must settle: ${JSON.stringify(settled)}`)
   assert.equal(settled.runtimeOwnerCount, 0, `runtime transforms must settle: ${JSON.stringify(settled)}`)
+}
+
+function assertGroupReleaseHandoff(result, expectedLabels, label) {
+  const prematureReleaseCleanup = result.frames.find((frame) => (
+    frame.released &&
+    !frame.ghostPresent &&
+    JSON.stringify(frame.groupOrder) !== JSON.stringify(expectedLabels)
+  ))
+  assert.equal(
+    prematureReleaseCleanup,
+    undefined,
+    `${label} preview must remain mounted until the committed DOM order is visible: ${JSON.stringify({
+      expectedLabels,
+      frame: prematureReleaseCleanup,
+    })}`,
+  )
 }
 
 function assertVisualHandoff(result, expectedOrder, initialOrder, { expectOrderChange }) {
@@ -805,6 +837,7 @@ async function runNormalIntoPinnedGroupBottom(hostClient, {
       groupOrderTransitions,
     })}`,
   )
+  assertGroupReleaseHandoff(result, expectedLabels, 'group insertion')
   assert.deepEqual(result.finalGroupDomOrder, expectedLabels, 'renderer group order should match the preview')
   assert.deepEqual(result.finalNativeGroupOrder, expectedOrder, 'TabStripModel group order should match the preview')
   return result

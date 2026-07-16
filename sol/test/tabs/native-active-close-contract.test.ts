@@ -140,7 +140,8 @@ test('runtime tab activation projects visible active state before deferred nativ
 
   assert.match(source, /function browserStateWithProjectedActiveTab\(prev: BrowserState, activeTab: BrowserTab\)/)
   assert.match(switchTab, /const projectedActiveTab = tabFromWebContents\(/)
-  assert.match(switchTab, /setBrowser\(\(prev\) => browserStateWithProjectedActiveTab\(prev, projectedActiveTab\)\)/)
+  assert.match(switchTab, /const projectedBrowserState = browserStateWithProjectedActiveTab\(/)
+  assert.match(switchTab, /setBrowser\(projectedBrowserState\)/)
   assert.match(switchTab, /scheduleDeferredSyncTabs\(ACTIVE_SWITCH_SYNC_QUIET_MS/)
   assert.match(focusSplitCell, /const projectedActiveTab = targetHandle/)
   assert.match(focusSplitCell, /setBrowser\(\(prev\) => browserStateWithProjectedActiveTab\(prev, projectedActiveTab\)\)/)
@@ -333,7 +334,7 @@ test('Electron fork exposes queued active create and close current-window primit
   assert.match(closeActive, /enqueueCurrentWindowTabCommand\(async \(releaseQueueSlot\) =>/)
   assert.match(closeActive, /currentWindowHandles\(\)/)
   assert.match(closeActive, /const requestedActiveTab = options\.activeTab/)
-  assert.match(closeActive, /const requestedActiveHandle = requestedActiveTab !== undefined/)
+  assert.match(closeActive, /const requestedActiveHandle =\s*requestedActiveTab !== undefined/)
   assert.match(closeActive, /handles\.find\(\(handle\) => handle\.id === wcIdFromRef\(requestedActiveTab\)\)/)
   assert.match(closeActive, /const activeHandle = requestedActiveHandle[\s\S]*handles\.find\(\(handle\) => handle\.highlighted\)/)
   assert.match(closeActive, /chromePhase === 'fast-if-no-beforeunload'/)

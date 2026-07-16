@@ -22,6 +22,14 @@ function sliceBetween(source: string, startMarker: string, endMarker: string): s
   return source.slice(start, end)
 }
 
+function sliceBetweenLast(source: string, startMarker: string, endMarker: string): string {
+  const start = source.lastIndexOf(startMarker)
+  assert.notEqual(start, -1, `missing start marker: ${startMarker}`)
+  const end = source.indexOf(endMarker, start)
+  assert.notEqual(end, -1, `missing end marker: ${endMarker}`)
+  return source.slice(start, end)
+}
+
 function countMatches(source: string, pattern: RegExp): number {
   return source.match(pattern)?.length ?? 0
 }
@@ -128,7 +136,7 @@ function assertUnsupportedLiveSidecarDetailsProjection(projection: string): void
   assert.match(projection, /sidecar_snapshot->unsupported_live_display_order_index/)
   assert.match(
     projection,
-    /details\.collapsed =[\s\S]*sidecar_snapshot->unsupported_live_display_collapsed\.value_or\(false\)/,
+    /details\.collapsed =[\s\S]*sidecar_snapshot->unsupported_live_display_collapsed\.value_or\(\s*false\)/,
   )
   assert.match(
     projection,
@@ -386,7 +394,7 @@ test('fork native transfers preserve supported selection from TabStripModel, not
   assert.doesNotMatch(nativeGroupMove, /holder->highlighted\(\)/)
 })
 
-test('fork supported selection side effects do not rewrite holder highlight', () => {
+test('fork supported selection side effects mirror native highlight without holder-first activation', () => {
   const holder = readWorkspaceFile('electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
   const activation = sliceBetween(
     holder,
@@ -424,7 +432,9 @@ test('fork supported selection side effects do not rewrite holder highlight', ()
   assert.match(sideEffects, /CancelBackgroundFreeze/)
   assert.match(sideEffects, /UpdateVisibleUnfocusedPriorityBudget/)
   assert.match(sideEffects, /PushBrowserTabState\(\)/)
-  assert.doesNotMatch(sideEffects, /highlighted_ =/)
+  assert.match(sideEffects, /bool state_changed = highlighted_ != selected/)
+  assert.match(sideEffects, /highlighted_ = selected/)
+  assert.doesNotMatch(sideEffects, /SetHighlighted\(selected\)/)
 })
 
 test('fork deferred newtab loads use native tab strip selection for highlighted gate', () => {
@@ -1030,7 +1040,7 @@ test('fork lazy restore placeholders enter the model as deferred holders', () =>
   assert.match(modelOrder, /model_order\.reserve\(tab_strip_model->count\(\)\)/)
   assert.match(
     modelOrder,
-    /WebContentsHolder::FromWebContents\(tab_strip_model->GetWebContentsAt\(/,
+    /WebContentsHolder::FromWebContents\(\s*tab_strip_model->GetWebContentsAt\(/,
   )
   assert.match(modelOrder, /holder->embedder_web_contents\(\) != embedder/)
   assert.doesNotMatch(modelOrder, /CountLiveTabsForEmbedder\(embedder\)/)
@@ -1040,13 +1050,13 @@ test('fork lazy restore placeholders enter the model as deferred holders', () =>
 
 test('fork restore insertion reuses tabs already inserted by the shadow model', () => {
   const holder = readWorkspaceFile('electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
-  const insertHolderTab = sliceBetween(
+  const insertHolderTab = sliceBetweenLast(
     holder,
     'int InsertHolderTabIntoModel(',
     'bool GetSortedTabStripModelIndicesForHolderIds',
   )
   const existingIndexCheck = insertHolderTab.indexOf(
-    'int existing_index = target_model->GetIndexOfWebContents(',
+    'target_model->GetIndexOfWebContents(',
   )
   const detachedTabCreation = insertHolderTab.indexOf(
     'std::make_unique<tabs::TabModel>(holder->web_contents(), target_model)',
@@ -1105,7 +1115,7 @@ test('fork live tab group details read visual state and index from TabGroupModel
   const supportedVisuals = sliceBetween(
     holder,
     'bool WebContentsHolder::ApplySupportedLiveTabGroupVisualsFromExtensionDetails',
-    'void WebContentsHolder::ClearTabGroupSidecarNonMetadataRecordsForSupportedLiveModel',
+    'ClearTabGroupSidecarNonMetadataRecordsForSupportedLiveModel(',
   )
   const groupTabs = sliceBetween(
     holder,
@@ -1372,11 +1382,11 @@ test('fork live tab group order persistence is model-first with empty sidecar fa
   const storeEmptyOrder = sliceBetween(
     holder,
     'void WebContentsHolder::StoreEmptyTabGroupSidecarFromLiveTabs',
-    'void WebContentsHolder::RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs',
+    'RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs(',
   )
   const unsupportedSidecarStageGate = sliceBetween(
     holder,
-    'bool WebContentsHolder::CanStageUnsupportedLiveTabGroupSidecarRecordFromLiveHolder',
+    'CanStageUnsupportedLiveTabGroupSidecarRecordFromLiveHolder(',
     'bool WebContentsHolder::StageUnsupportedLiveTabGroupSidecarRemovedEventPayload',
   )
   const unsupportedDisplayRecord = sliceBetween(
@@ -1951,12 +1961,12 @@ test('fork tab group sidecar stores only empty and unsupported visual state', ()
   const supportedVisuals = sliceBetween(
     holder,
     'bool WebContentsHolder::ApplySupportedLiveTabGroupVisualsFromExtensionDetails',
-    'void WebContentsHolder::ClearTabGroupSidecarNonMetadataRecordsForSupportedLiveModel',
+    'ClearTabGroupSidecarNonMetadataRecordsForSupportedLiveModel(',
   )
   const preservedVisuals = sliceBetween(
     holder,
     'void WebContentsHolder::StoreEmptyTabGroupSidecarFromLiveTabs',
-    'void WebContentsHolder::RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs',
+    'RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs(',
   )
   const preservedModelCapture = sliceBetween(
     preservedVisuals,
@@ -2121,7 +2131,7 @@ test('fork tab group sidecar stores only empty and unsupported visual state', ()
   assert.match(header, /supported-live cleanup[\s\S]*explicit cleanup/)
   assert.match(
     header,
-    /owns null guarding[\s\S]*clears only[\s\S]*unsupported-live display visual,[\s\S]*order,[\s\S]*display-record fields[\s\S]*preserving[\s\S]*Sol metadata,[\s\S]*preserved-empty,[\s\S]*removed-event payload,[\s\S]*details,[\s\S]*supported-model paths/i,
+    /null-guarded fanout[\s\S]*only preserved-empty,[\s\S]*unsupported-live display,[\s\S]*removed-event[\s\S]*Direct sidecar writes,[\s\S]*staging,[\s\S]*details,[\s\S]*supported-model writes stay outside it/i,
   )
   assert.match(header, /ClearTabGroupSidecarRemovedEventPayloadRecord/)
   assert.match(header, /Removed-event payload record clear boundary/)
@@ -2186,7 +2196,7 @@ test('fork tab group sidecar stores only empty and unsupported visual state', ()
   assert.match(supportedVisuals, /color && !color->empty\(\) \? \*color\s*: TabGroupColorIdToString\(visual_data\.color\(\)\)/)
   assert.match(supportedVisuals, /next_title = base::UTF16ToUTF8\(visual_data\.title\(\)\)/)
   assert.match(supportedVisuals, /tab_strip_model->ChangeTabGroupVisuals/)
-  assert.match(supportedVisuals, /TabGroupVisualDataFromExtensionDetails\(next_collapsed, next_color,\s*next_title\)/)
+  assert.match(supportedVisuals, /TabGroupVisualDataFromExtensionDetails\(\s*next_collapsed,\s*next_color,\s*next_title\)/)
   assert.match(supportedVisuals, /return true/)
   assert.doesNotMatch(
     supportedVisuals,
@@ -2194,6 +2204,14 @@ test('fork tab group sidecar stores only empty and unsupported visual state', ()
   )
 
   assert.match(preservedModelCapture, /FirstLiveHolderForTabGroupFromSupportedModel\(group_id\)/)
+  assert.match(
+    preservedModelCapture,
+    /IsTabStripModelAuthoritativeForEmbedder\(\s*live_holder->embedder_web_contents\(\)\)/,
+  )
+  assert.match(
+    preservedModelCapture,
+    /ClearTabGroupSidecarPreservedEmptyRecord\(entry\);\s*return;/,
+  )
   assert.match(
     preservedModelCapture,
     /GetSupportedTabStripModelForEmbedder\(\s*live_holder->embedder_web_contents\(\)\)/,
@@ -2223,8 +2241,8 @@ test('fork tab group sidecar stores only empty and unsupported visual state', ()
   assert.match(clearPreservedRecord, /entry->preserved_empty_browser_context = nullptr/)
   assert.equal(
     countMatches(holder, /ClearTabGroupSidecarPreservedEmptyRecord\(/g),
-    3,
-    'preserved-empty clear should keep one helper definition plus metadata-preserve and supported-live cleanup callers',
+    4,
+    'preserved-empty clear should include the authoritative-model rejection in addition to the existing cleanup callers',
   )
   assert.doesNotMatch(
     clearPreservedRecord,
@@ -2723,7 +2741,7 @@ test('fork tab group sidecar metadata and removed-event payload writes go throug
   )
   const unsupportedSidecarStageGate = sliceBetween(
     holder,
-    'bool WebContentsHolder::CanStageUnsupportedLiveTabGroupSidecarRecordFromLiveHolder',
+    'CanStageUnsupportedLiveTabGroupSidecarRecordFromLiveHolder(',
     'bool WebContentsHolder::StageUnsupportedLiveTabGroupSidecarRemovedEventPayload',
   )
   const unsupportedLiveOwner = sliceBetween(
@@ -2734,7 +2752,7 @@ test('fork tab group sidecar metadata and removed-event payload writes go throug
   const preservedVisuals = sliceBetween(
     holder,
     'Multi-caller preserved-empty optional visual boundary for restored empty',
-    'bool WebContentsHolder::StageUnsupportedLiveTabGroupSidecarDisplayFallbackRecord',
+    'StageUnsupportedLiveTabGroupSidecarDisplayFallbackRecord(',
   )
   const stagedRemovedEventPayload = unsupportedLiveOwner
   const metadataOrderDefault = sliceBetween(
@@ -2781,7 +2799,7 @@ test('fork tab group sidecar metadata and removed-event payload writes go throug
     preservedEmptyDetailsProjectionFromBuildGroupDetails(buildGroupDetails)
   const unsupportedOrderRefresh = sliceBetween(
     holder,
-    'void WebContentsHolder::RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs',
+    'RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs(',
     'bool WebContentsHolder::PruneSupportedLiveTabGroupSidecarNonMetadataRecords',
   )
   const createTab = sliceBetween(
@@ -2837,7 +2855,7 @@ test('fork tab group sidecar metadata and removed-event payload writes go throug
   const emptyCapture = sliceBetween(
     holder,
     'void WebContentsHolder::StoreEmptyTabGroupSidecarFromLiveTabs',
-    'void WebContentsHolder::RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs',
+    'RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs(',
   )
   const adoptModelTransfer = sliceBetween(
     adopt,
@@ -2927,7 +2945,7 @@ test('fork tab group sidecar metadata and removed-event payload writes go throug
   assert.match(header, /ApplyTabGroupSidecarPreservedEmptyVisuals/)
   assert.match(header, /Multi-caller preserved-empty optional visual boundary/)
   assert.match(header, /restored empty[\s\S]*groups,[\s\S]*explicit empty creation,[\s\S]*preserved-empty update callers/)
-  assert.match(header, /null guard,[\s\S]*optional[\s\S]*collapsed\/title writes,[\s\S]*non-empty color writes,[\s\S]*empty-color filtering/)
+  assert.match(header, /owns[\s\S]*null guard[\s\S]*optional[\s\S]*collapsed\/title writes,[\s\S]*non-empty color[\s\S]*writes,[\s\S]*empty-color filtering/)
   assert.match(
     header,
     /preserved-empty fields only\.[\s\S]*Supported-model[\s\S]*capture,[\s\S]*unsupported-live[\s\S]*removed-event payload,[\s\S]*owner,[\s\S]*order,[\s\S]*metadata,[\s\S]*details,[\s\S]*supported-model writes stay/,
@@ -3453,4 +3471,110 @@ test('fork tab group sidecar metadata and removed-event payload writes go throug
   )
   assert.match(groupTransferFallback, /StageUnsupportedLiveTabGroupSidecarRemovedEventPayload\(\s*group_id,\s*&metadata,\s*target_window_id/)
   assert.match(groupTransferFallback, /\/\*stage_visuals=\*\/false,\s*std::nullopt,\s*std::nullopt,\s*std::nullopt/)
+})
+
+test('authoritative Chromium windows reject empty live-group sidecars and deleted native ids', () => {
+  const holder = readWorkspaceFile(
+    'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc',
+  )
+  const buildDetails = sliceBetween(
+    holder,
+    'std::optional<WebContentsHolder::ExtensionTabGroupDetails>\nWebContentsHolder::BuildTabGroupDetails(int32_t group_id)',
+    '// static\nbase::Value::Dict WebContentsHolder::BuildTabGroupValue',
+  )
+  const preservedDetails = sliceBetween(
+    buildDetails,
+    'if (sidecar_snapshot) {\n    if (!TabGroupSidecarHasPreservedEmptyRecord',
+    '\n  }\n\n  return std::nullopt;',
+  )
+  assertOrder(
+    preservedDetails,
+    [
+      'TabGroupSidecarHasPreservedEmptyRecord(*sidecar_snapshot)',
+      'EmbedderForExtensionWindowId(',
+      'IsTabStripModelAuthoritativeForEmbedder(preserved_embedder)',
+    ],
+    'preserved empty details are hidden from authoritative windows',
+  )
+  assert.match(
+    preservedDetails,
+    /IsTabStripModelAuthoritativeForEmbedder\(preserved_embedder\)\) \{\s*return std::nullopt;/,
+  )
+
+  const captureEmpty = sliceBetween(
+    holder,
+    'void WebContentsHolder::StoreEmptyTabGroupSidecarFromLiveTabs(',
+    'void WebContentsHolder::\n    RefreshUnsupportedLiveTabGroupSidecarDisplayFallbackOrderFromLiveTabs',
+  )
+  assertOrder(
+    captureEmpty,
+    [
+      'FirstLiveHolderForTabGroupFromSupportedModel(group_id)',
+      'IsTabStripModelAuthoritativeForEmbedder(',
+      'ClearTabGroupSidecarPreservedEmptyRecord(entry);',
+    ],
+    'authoritative group deletion clears rather than captures a reusable live id',
+  )
+  assert.match(
+    captureEmpty,
+    /ClearTabGroupSidecarPreservedEmptyRecord\(entry\);\s*return;/,
+  )
+
+  const createEmpty = sliceBetween(
+    holder,
+    'bool WebContentsHolder::CreateEmptyTabGroup(',
+    '// static\nbool WebContentsHolder::UngroupTabs(',
+  )
+  assert.match(createEmpty, /IsTabStripModelAuthoritativeForEmbedder\(embedder\)/)
+  assert.match(createEmpty, /Authoritative Chromium tab groups cannot exist without tabs/)
+
+  const groupTabs = sliceBetween(
+    holder,
+    'bool WebContentsHolder::GroupTabs(',
+    '// static\nbool WebContentsHolder::CreateEmptyTabGroup(',
+  )
+  const nativeGroupCreation = sliceBetween(
+    groupTabs,
+    'if (tab_strip_model->group_model() &&\n            tab_strip_model->group_model()->ContainsTabGroup(',
+    '        if (tab_strip_model->group_model()->ContainsTabGroup(',
+  )
+  assertOrder(
+    nativeGroupCreation,
+    [
+      'ContainsTabGroup(',
+      '} else if (requested_group_id > 0) {',
+      'Target native tab group does not exist',
+      '} else {',
+      'tab_strip_model->AddToGroupForRestore',
+    ],
+    'only a newly allocated group may use the restore insertion primitive',
+  )
+
+  const createHolder = sliceBetween(
+    holder,
+    'int32_t WebContentsHolder::Create(',
+    '// static\nvoid WebContentsHolder::AddRef(',
+  )
+  assertOrder(
+    createHolder,
+    [
+      'content::BrowserContext* fallback_browser_context =',
+      'GetAuthoritativeTabStripModelForEmbedder(embedder_web_contents)',
+      'fallback_browser_context = current_tab->GetBrowserContext();',
+      'wc_id, detached ? nullptr : embedder_web_contents,',
+      'fallback_browser_context, std::move(params)',
+    ],
+    'partition-less creates inherit the current native tab profile',
+  )
+
+  const restore = sliceBetween(
+    holder,
+    'WebContentsHolder::RestoreWindowSession(',
+    '// static\nWebContentsHolder* WebContentsHolder::FromId(',
+  )
+  assert.match(restore, /emptyLiveGroupUnsupported/)
+  assert.match(
+    restore,
+    /const int32_t requested_group_id =\s*IsTabStripModelAuthoritativeForEmbedder\(embedder\)\s*\? -1/,
+  )
 })
