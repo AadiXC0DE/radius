@@ -1,0 +1,695 @@
+/* global process, window, setTimeout */
+
+// Route 1 (restored-model-population) repro + regression guard: a restored
+// launch must expose every persisted tab through the native TabStripModel
+// before Sol adopts handles. Regression under investigation: 10 persisted
+// tabs surfaced as 1 native tab (`expected: 10, actual: 1`).
+
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { readdirSync, readFileSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { Buffer } from 'node:buffer'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+
+import WebSocket from 'ws'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const repoRoot = resolve(__dirname, '../../..')
+const solRoot = join(repoRoot, 'sol')
+const APP_READY_TIMEOUT_MS = 180_000
+const COMMAND_TIMEOUT_MS = 30_000
+const TARGET_TAB_COUNT = 10
+const PERSIST_STABLE_POLLS = 4
+const PERSIST_TIMEOUT_MS = 60_000
+
+function sleep(ms) {
+  return new Promise((resolveSleep) => globalThis.setTimeout(resolveSleep, ms))
+}
+
+function parseMakeEnvOutput(output) {
+  const result = new Map()
+  for (const line of output.split(/\r?\n/)) {
+    const match = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim())
+    if (match) result.set(match[1], match[2])
+  }
+  return result
+}
+
+function discoverElectronPath() {
+  const envPath = process.env.SOL_ELECTRON_EXEC_PATH
+    || process.env.LOCAL_ELECTRON_EXEC_PATH
+    || process.env.ELECTRON_EXEC_PATH
+  if (envPath) return resolve(envPath)
+
+  const make = spawnSync('make', ['sol-electron-env'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  if (make.status === 0) {
+    const parsed = parseMakeEnvOutput(make.stdout)
+    const localPath = parsed.get('LOCAL_ELECTRON_EXEC_PATH')
+    if (localPath) return localPath
+  }
+
+  throw new Error(`Unable to discover local Electron path:\n${make.stderr || make.stdout}`)
+}
+
+async function fetchJson(url) {
+  const response = await globalThis.fetch(url)
+  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`)
+  return await response.json()
+}
+
+async function waitForTarget(cdpPort, predicate, timeoutMs, label = 'target') {
+  const startedAt = Date.now()
+  let lastTargets = []
+  while (Date.now() - startedAt < timeoutMs) {
+    try {
+      lastTargets = await fetchJson(`http://127.0.0.1:${cdpPort}/json/list`)
+      const target = lastTargets.find(predicate)
+      if (target?.webSocketDebuggerUrl) return target
+    } catch {
+      // CDP may still be booting.
+    }
+    await sleep(500)
+  }
+  throw new Error(`Timed out waiting for ${label}. Saw: ${lastTargets.map((target) => target.url).join(', ')}`)
+}
+
+class CdpClient {
+  constructor(wsUrl) {
+    this.nextId = 1
+    this.pending = new Map()
+    this.opened = new Promise((resolveOpened, rejectOpened) => {
+      this.ws = new WebSocket(wsUrl)
+      this.ws.once('open', resolveOpened)
+      this.ws.once('error', rejectOpened)
+      this.ws.on('message', (data) => this.handleMessage(data))
+    })
+  }
+
+  handleMessage(data) {
+    let message
+    try {
+      message = JSON.parse(String(data))
+    } catch {
+      return
+    }
+    if (!message.id) return
+    const pending = this.pending.get(message.id)
+    if (!pending) return
+    this.pending.delete(message.id)
+    if (message.error) {
+      pending.reject(new Error(message.error.message || JSON.stringify(message.error)))
+    } else {
+      pending.resolve(message.result ?? {})
+    }
+  }
+
+  async send(method, params = {}) {
+    await this.opened
+    const id = this.nextId
+    this.nextId += 1
+    return await new Promise((resolveSend, rejectSend) => {
+      const timer = globalThis.setTimeout(() => {
+        this.pending.delete(id)
+        rejectSend(new Error(`CDP command timed out: ${method}`))
+      }, COMMAND_TIMEOUT_MS)
+      this.pending.set(id, {
+        resolve: (value) => {
+          globalThis.clearTimeout(timer)
+          resolveSend(value)
+        },
+        reject: (error) => {
+          globalThis.clearTimeout(timer)
+          rejectSend(error)
+        },
+      })
+      this.ws.send(JSON.stringify({ id, method, params }))
+    })
+  }
+
+  async evaluate(expression, options = {}) {
+    const result = await this.send('Runtime.evaluate', {
+      expression,
+      awaitPromise: options.awaitPromise === true,
+      returnByValue: true,
+      userGesture: true,
+    })
+    if (result.exceptionDetails) {
+      throw new Error(
+        result.exceptionDetails.exception?.description
+          || result.exceptionDetails.exception?.value
+          || result.exceptionDetails.text
+          || JSON.stringify(result.exceptionDetails),
+      )
+    }
+    return result.result?.value
+  }
+
+  close() {
+    try {
+      this.ws.close()
+    } catch {
+      // Best effort.
+    }
+  }
+}
+
+function base64UrlJson(value) {
+  return Buffer.from(JSON.stringify(value)).toString('base64url')
+}
+
+function fakeWorkOSAccessToken(sessionId) {
+  return [
+    base64UrlJson({ alg: 'none', typ: 'JWT' }),
+    base64UrlJson({
+      exp: Math.floor(Date.now() / 1000) + 60 * 60,
+      sid: sessionId,
+    }),
+    'signature',
+  ].join('.')
+}
+
+async function seedAuthenticatedSolProfile(userDataDir, label) {
+  const now = Date.now()
+  const sessionId = `sess_${label}`
+  await writeFile(
+    join(userDataDir, 'native-nux-startup-state.json'),
+    JSON.stringify({
+      version: 1,
+      startedAtMs: now - 10_000,
+      completedAtMs: now - 9_000,
+    }),
+    'utf8',
+  )
+  await writeFile(
+    join(userDataDir, 'workos-auth-session.json'),
+    JSON.stringify({
+      session: {
+        accessToken: fakeWorkOSAccessToken(sessionId),
+        refreshToken: `refresh_${label}`,
+        user: {
+          id: `user_${label}`,
+          email: `${label}@example.test`,
+          firstName: 'Sol',
+          lastName: 'E2E',
+        },
+        sessionId,
+        expiresAt: now + 60 * 60 * 1000,
+      },
+      pkce: null,
+    }),
+    'utf8',
+  )
+}
+
+function discoverPnpmCommand() {
+  const candidates = [
+    process.env.PNPM,
+    '/opt/homebrew/bin/pnpm',
+    'pnpm',
+  ].filter(Boolean)
+  for (const candidate of candidates) {
+    const probe = spawnSync(candidate, ['--version'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    if (probe.status === 0) return candidate
+  }
+  return 'pnpm'
+}
+
+function launchSol({ electronPath, userDataDir, cdpPort, vitePort }) {
+  const earlySchemes = [
+    {
+      scheme: 'sol',
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+      },
+    },
+    {
+      scheme: 'browser-shell',
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+      },
+    },
+  ]
+  const env = {
+    ...process.env,
+    BROWSER_SHELL_USER_DATA_DIR: userDataDir,
+    BROWSER_SHELL_SKIP_STARTUP_NUX: '1',
+    BSHELL_TEST_BRIDGE: '1',
+    SOL_ELECTRON_EXEC_PATH: electronPath,
+    REMOTE_DEBUGGING_PORT: String(cdpPort),
+    ELECTRON_ENABLE_LOGGING: '1',
+    ELECTRON_CLI_ARGS: JSON.stringify([
+      `--remote-debugging-port=${cdpPort}`,
+      '--disable-features=CalculateNativeWinOcclusion',
+    ]),
+    ELECTRON_EARLY_REGISTER_SCHEMES: JSON.stringify(earlySchemes),
+    ELECTRON_OS_CRYPT_APP_NAME: 'Sol Dev',
+    VITE_DEV_PORT: String(vitePort),
+    VITE_DISABLE_RENDERER_INSTANT_TAB_PREVIEW: '1',
+    VITE_INSPECTOR_CHAT_BASE_URL: 'http://localhost:3090',
+    SOL_AUTH_BYPASS: process.env.SOL_AUTH_BYPASS || '1',
+    MAIN_VITE_WORKOS_CLIENT_ID: process.env.MAIN_VITE_WORKOS_CLIENT_ID || 'client_test_restored_session',
+    MAIN_VITE_INSPECTOR_API_BASE_URL: 'http://localhost:3090',
+    INSPECTOR_API_BASE_URL: 'http://localhost:3090',
+    INSPECTOR_ANTHROPIC_BASE_URL: 'http://localhost:3090/api/anthropic/v1',
+    INSPECTOR_CEREBRAS_BASE_URL: 'http://localhost:3090/api/cerebras/v1',
+    npm_config_confirm_modules_purge: 'false',
+    npm_config_minimum_release_age: '0',
+    npm_config_minimumReleaseAge: '0',
+    PNPM_CONFIG_CONFIRM_MODULES_PURGE: 'false',
+    PNPM_CONFIG_MINIMUM_RELEASE_AGE: '0',
+    PNPM_CONFIG_MINIMUMRELEASEAGE: '0',
+  }
+  delete env.ELECTRON_RUN_AS_NODE
+  delete env.ELECTRON_OVERRIDE_DIST_PATH
+
+  const child = spawn(discoverPnpmCommand(), ['dev'], {
+    cwd: solRoot,
+    env,
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let stdout = ''
+  let stderr = ''
+  child.stdout.on('data', (chunk) => { stdout += chunk.toString() })
+  child.stderr.on('data', (chunk) => { stderr += chunk.toString() })
+  return {
+    child,
+    output: () => ({ stdout, stderr }),
+  }
+}
+
+async function stopSol(app) {
+  if (!app?.child?.pid) return
+  try {
+    process.kill(-app.child.pid, 'SIGTERM')
+  } catch {
+    try {
+      app.child.kill('SIGTERM')
+    } catch {
+      // Already gone.
+    }
+  }
+  await sleep(4000)
+  if (app.child.killed) return
+  try {
+    process.kill(-app.child.pid, 'SIGKILL')
+  } catch {
+    try {
+      app.child.kill('SIGKILL')
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+async function waitForCurrentWindowBridge(hostClient) {
+  const startedAt = Date.now()
+  while (Date.now() - startedAt < APP_READY_TIMEOUT_MS) {
+    const ready = await hostClient.evaluate(`Boolean(
+      window.__browserShellBenchmark &&
+      window.webContents?.onCurrentWindowChanged &&
+      window.webContents?.getCurrentWindowSnapshot &&
+      window.webContents?.applyTabTransaction
+    )`)
+    if (ready) return
+    await sleep(250)
+  }
+  throw new Error('Sol current-window bridge did not become ready')
+}
+
+async function connectToHostWindow(cdpPort, vitePort) {
+  const hostTarget = await waitForTarget(
+    cdpPort,
+    (target) => target.type === 'page' && (
+      String(target.url).includes(`127.0.0.1:${vitePort}`) ||
+      String(target.url).includes(`localhost:${vitePort}`)
+    ),
+    APP_READY_TIMEOUT_MS,
+    'Sol host target',
+  )
+  const hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
+  await waitForCurrentWindowBridge(hostClient)
+  return hostClient
+}
+
+function snapshotSummaryScript() {
+  return `(${() => {
+    const snapshot = window.webContents.getCurrentWindowSnapshot()
+    return {
+      ids: [...snapshot.ids],
+      revision: snapshot.revision,
+      urls: snapshot.states.map((state) => state.url ?? null),
+      pinnedCount: snapshot.states.filter((state) => state.pinned === true).length,
+      groupedCount: snapshot.states.filter((state) => typeof state.groupId === 'number' && state.groupId > 0).length,
+      activeIndex: snapshot.states.findIndex((state) => state.highlighted === true),
+      validation: snapshot.validation,
+    }
+  }})()`
+}
+
+function seedSessionScript(scenario) {
+  return `(${async (options) => {
+    const ns = window.webContents
+    const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
+    const created = []
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      const snapshot = ns.getCurrentWindowSnapshot()
+      if (snapshot.ids.length >= options.targetCount) break
+      const index = created.length
+      const url = options.urls[index % options.urls.length].replace('{index}', String(index))
+      const result = ns.applyTabTransaction({
+        label: 'restored-session-population-e2e.create-probe',
+        operations: [{
+          type: 'createTab',
+          options: { url, active: false },
+        }],
+      })
+      created.push(result?.snapshot?.ids?.length ?? null)
+      await sleep(100)
+    }
+    let snapshot = ns.getCurrentWindowSnapshot()
+    if (options.pinCount > 0 || options.groupCount > 0 || options.activateMiddle) {
+      const ids = [...snapshot.ids]
+      const operations = []
+      for (let index = 0; index < options.pinCount && index < ids.length; index += 1) {
+        operations.push({ type: 'setPinned', tab: ids[index], pinned: true })
+      }
+      if (options.groupCount > 0) {
+        const groupStart = Math.max(options.pinCount, ids.length - options.groupCount - 1)
+        operations.push({
+          type: 'groupTabs',
+          tabs: ids.slice(groupStart, groupStart + options.groupCount),
+          options: { title: 'restore-probe-group', color: 'blue' },
+        })
+      }
+      if (options.activateMiddle) {
+        operations.push({ type: 'activateTab', tab: ids[Math.floor(ids.length / 2)] })
+      }
+      ns.applyTabTransaction({
+        label: 'restored-session-population-e2e.decorate',
+        operations,
+      })
+      await sleep(200)
+      snapshot = ns.getCurrentWindowSnapshot()
+    }
+    return {
+      created,
+      ids: [...snapshot.ids],
+      urls: snapshot.states.map((state) => state.url ?? null),
+      pinnedCount: snapshot.states.filter((state) => state.pinned === true).length,
+      groupedCount: snapshot.states.filter((state) => typeof state.groupId === 'number' && state.groupId > 0).length,
+      activeIndex: snapshot.states.findIndex((state) => state.highlighted === true),
+      revision: snapshot.revision,
+    }
+  }})(${JSON.stringify(scenario)})`
+}
+
+function findSessionFiles(userDataDir) {
+  const results = []
+  const queue = [userDataDir]
+  while (queue.length > 0) {
+    const dir = queue.pop()
+    let entries = []
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      const fullPath = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        // Session files live at most a few levels deep; skip heavyweight
+        // Chromium storage internals.
+        if (['Cache', 'Code Cache', 'GPUCache', 'blob_storage', 'IndexedDB', 'Service Worker'].includes(entry.name)) {
+          continue
+        }
+        queue.push(fullPath)
+      } else if (entry.name === 'tab-session.json' || dirname(fullPath).endsWith('tab-sessions')) {
+        results.push(fullPath)
+      }
+    }
+  }
+  return results
+}
+
+function readPersistedWindows(userDataDir) {
+  const windows = []
+  for (const filePath of findSessionFiles(userDataDir)) {
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8'))
+      const fileWindows = Array.isArray(parsed?.windows) ? parsed.windows : []
+      for (const window of fileWindows) {
+        windows.push({
+          filePath,
+          id: window?.id ?? null,
+          tabCount: Array.isArray(window?.tabs) ? window.tabs.length : 0,
+          tabUrls: Array.isArray(window?.tabs) ? window.tabs.map((tab) => tab?.url ?? null) : [],
+          tabGroupIds: Array.isArray(window?.tabs) ? window.tabs.map((tab) => tab?.groupId ?? null) : [],
+          groups: Array.isArray(window?.groups)
+            ? window.groups.map((group) => ({
+                id: group?.id ?? null,
+                name: group?.name ?? null,
+                nativeGroupId: group?.nativeGroupId ?? null,
+                tabIds: Array.isArray(group?.tabIds) ? group.tabIds : [],
+              }))
+            : [],
+          updatedAt: window?.updatedAt ?? 0,
+        })
+      }
+    } catch {
+      // Mid-write or non-snapshot file; the poll loop retries.
+    }
+  }
+  return windows
+}
+
+function maxPersistedTabCount(userDataDir) {
+  return readPersistedWindows(userDataDir).reduce((max, window) => Math.max(max, window.tabCount), 0)
+}
+
+function extractRestoreMarkers(output) {
+  const combined = `${output.stdout}\n${output.stderr}`
+  const markers = []
+  for (const line of combined.split(/\r?\n/)) {
+    if (
+      line.includes('main:restore-initial-windows') ||
+      line.includes('main:restore-profile-windows') ||
+      line.includes('native browser tab restore count mismatch') ||
+      line.includes('native browser tab restore diagnostics') ||
+      line.includes('browser-window:options-resolved')
+    ) {
+      markers.push(line.trim())
+    }
+  }
+  return markers
+}
+
+async function waitForPersistedCount(userDataDir, minimumCount) {
+  const persistDeadline = Date.now() + PERSIST_TIMEOUT_MS
+  let stablePolls = 0
+  let lastCount = -1
+  while (Date.now() < persistDeadline) {
+    const count = maxPersistedTabCount(userDataDir)
+    if (count === lastCount && count >= minimumCount) {
+      stablePolls += 1
+      if (stablePolls >= PERSIST_STABLE_POLLS) break
+    } else {
+      stablePolls = 0
+    }
+    lastCount = count
+    await sleep(500)
+  }
+  return maxPersistedTabCount(userDataDir)
+}
+
+async function runRestoreScenario(scenario) {
+  const electronPath = discoverElectronPath()
+  const userDataDir = await mkdtemp(join(tmpdir(), `sol-restored-session-e2e-${scenario.name}-`))
+  await seedAuthenticatedSolProfile(userDataDir, `restored_session_${scenario.name}`)
+
+  let app = null
+  let hostClient = null
+
+  const launchAndConnect = async () => {
+    const cdpPort = 24800 + Math.floor(Math.random() * 1200)
+    const vitePort = 52800 + Math.floor(Math.random() * 1200)
+    app = launchSol({ electronPath, userDataDir, cdpPort, vitePort })
+    hostClient = await connectToHostWindow(cdpPort, vitePort)
+  }
+  const shutdown = async () => {
+    hostClient?.close()
+    hostClient = null
+    await stopSol(app)
+    app = null
+  }
+
+  try {
+    // Seed run: build the session shape, wait for it to persist, quit.
+    await launchAndConnect()
+    const seeded = await hostClient.evaluate(seedSessionScript(scenario), { awaitPromise: true })
+    assert.ok(
+      seeded.ids.length >= scenario.targetCount,
+      `[${scenario.name}] seed run should reach ${scenario.targetCount} native tabs, got ${seeded.ids.length}: ${JSON.stringify(seeded)}`,
+    )
+    if (scenario.pinCount > 0) {
+      assert.ok(
+        seeded.pinnedCount >= scenario.pinCount,
+        `[${scenario.name}] seed run should pin ${scenario.pinCount} tabs, got ${seeded.pinnedCount}`,
+      )
+    }
+    if (scenario.groupCount > 0) {
+      assert.ok(
+        seeded.groupedCount >= scenario.groupCount,
+        `[${scenario.name}] seed run should group ${scenario.groupCount} tabs, got ${seeded.groupedCount}`,
+      )
+    }
+    let persistedTabCount = await waitForPersistedCount(userDataDir, scenario.targetCount)
+    assert.ok(
+      persistedTabCount >= scenario.targetCount,
+      [
+        `[${scenario.name}] session persistence should record ${scenario.targetCount} tabs before shutdown, got ${persistedTabCount}`,
+        `seeded native tabs: ${JSON.stringify(seeded)}`,
+        `persisted windows: ${JSON.stringify(readPersistedWindows(userDataDir), null, 2)}`,
+      ].join('\n'),
+    )
+    const seededPinnedCount = seeded.pinnedCount
+    const seededGroupedCount = seeded.groupedCount
+    await shutdown()
+
+    // Restore cycles: every relaunch must expose the full persisted session
+    // through the native model, and re-persist it without loss.
+    for (let cycle = 1; cycle <= scenario.cycles; cycle += 1) {
+      await launchAndConnect()
+
+      // The bridge is ready before restore adoption settles; give the model a
+      // bounded window to converge instead of asserting on the first read.
+      let restored = null
+      const restoreDeadline = Date.now() + 30_000
+      while (Date.now() < restoreDeadline) {
+        restored = await hostClient.evaluate(snapshotSummaryScript())
+        if (restored.ids.length >= persistedTabCount) break
+        await sleep(1000)
+      }
+
+      const markers = extractRestoreMarkers(app.output())
+      const context = (message) => [
+        `[${scenario.name}] cycle ${cycle}: ${message}`,
+        `snapshot: ${JSON.stringify(restored)}`,
+        `persisted windows: ${JSON.stringify(readPersistedWindows(userDataDir), null, 2)}`,
+        'restore markers:',
+        ...markers,
+      ].join('\n')
+
+      assert.equal(
+        restored.ids.length,
+        persistedTabCount,
+        context(`restored native tab count must match persisted session (expected ${persistedTabCount}, actual ${restored.ids.length})`),
+      )
+      assert.equal(
+        restored.pinnedCount,
+        seededPinnedCount,
+        context(`restored pinned partition must match seed (expected ${seededPinnedCount}, actual ${restored.pinnedCount})`),
+      )
+      assert.equal(
+        restored.groupedCount,
+        seededGroupedCount,
+        context(`restored group membership must match seed (expected ${seededGroupedCount}, actual ${restored.groupedCount})`),
+      )
+
+      if (cycle < scenario.cycles) {
+        // Let the restored session re-persist before the next cycle so a
+        // restore -> save round trip that drops tabs is caught.
+        persistedTabCount = await waitForPersistedCount(userDataDir, persistedTabCount)
+        assert.equal(
+          persistedTabCount,
+          restored.ids.length,
+          context(`re-persisted session must keep every restored tab (persisted ${persistedTabCount})`),
+        )
+      }
+      await shutdown()
+    }
+  } catch (error) {
+    if (app) {
+      const output = app.output()
+      error.message += `\n\n--- Sol stdout tail ---\n${output.stdout.slice(-12_000)}\n--- Sol stderr tail ---\n${output.stderr.slice(-12_000)}`
+    }
+    throw error
+  } finally {
+    hostClient?.close()
+    await stopSol(app)
+    await rm(userDataDir, { recursive: true, force: true })
+  }
+}
+
+const SCENARIOS = [
+  {
+    name: 'plain',
+    targetCount: TARGET_TAB_COUNT,
+    urls: ['about:blank?restore-probe-{index}'],
+    pinCount: 0,
+    groupCount: 0,
+    activateMiddle: false,
+    cycles: 1,
+  },
+  {
+    name: 'realistic-mixed',
+    targetCount: TARGET_TAB_COUNT,
+    urls: ['sol://chat/', 'about:blank?restore-probe-{index}', 'sol://chat/'],
+    pinCount: 2,
+    groupCount: 0,
+    activateMiddle: true,
+    cycles: 1,
+  },
+  {
+    name: 'double-cycle',
+    targetCount: TARGET_TAB_COUNT,
+    urls: ['about:blank?restore-probe-{index}'],
+    pinCount: 0,
+    groupCount: 0,
+    activateMiddle: false,
+    cycles: 2,
+  },
+  {
+    // Known gap: a tab group created ONLY in the native model (raw groupTabs
+    // transaction, no Sol group record) never reaches Sol's persisted
+    // session — `groups` serializes from Sol's group model, so native-only
+    // membership is silently absent after restore. Real Sol flows create
+    // both records today; this documents the model-first persistence gap.
+    name: 'native-group-membership',
+    targetCount: TARGET_TAB_COUNT,
+    urls: ['about:blank?restore-probe-{index}'],
+    pinCount: 0,
+    groupCount: 3,
+    activateMiddle: false,
+    cycles: 1,
+    todo: 'native-only tab groups do not fold into Sol session persistence yet',
+  },
+]
+
+if (process.platform !== 'darwin') {
+  test('Sol restores every persisted tab into the native tab model', { skip: 'macOS local Electron smoke only' }, () => {})
+} else {
+  for (const scenario of SCENARIOS) {
+    const options = { timeout: 900_000, ...(scenario.todo ? { todo: scenario.todo } : {}) }
+    test(`Sol restores every persisted tab into the native tab model (${scenario.name})`, options, async () => {
+      await runRestoreScenario(scenario)
+    })
+  }
+}

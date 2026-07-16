@@ -6725,6 +6725,16 @@ export function useContentViewRuntime(options: {
         metadata: metadataWithSolCoreSurfaceInstanceForInternalPageUrl(metadata, tab.url),
       }
     })
+    // Session normalization drops url-less tabs. The native model reports a
+    // deferred/pending target for unloaded tabs, so an empty url here means
+    // silent count loss on the next restore — surface it explicitly instead.
+    const urllessTabs = tabsForSnapshot.filter((tab) => !tab.url || tab.url.trim().length === 0)
+    if (urllessTabs.length > 0) {
+      console.warn('[browser-shell] session save is dropping url-less tabs', {
+        droppedTabIds: urllessTabs.map((tab) => tab.tabId),
+        tabCount: tabsForSnapshot.length,
+      })
+    }
     const snapshot = serializeTabGroupsSnapshot(
       tabsForSnapshot,
       tabGroups,
