@@ -20,6 +20,14 @@ import {
 import { getProfileRegistry } from '@main/features/profiles/registry/profile-registry'
 import { tabSessionCandidatePaths } from '@main/features/tabs/tab-session-paths'
 import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
+import {
+  resolveTabSessionReadMode,
+  selectTabSessionRead,
+  summarizeTabSessionSnapshot,
+  type TabSessionReadMode,
+  type TabSessionSnapshotComparison,
+  type TabSessionSnapshotSummary,
+} from '@main/features/tabs/tab-session-equivalence'
 
 type ResolveProfileId = (windowId: number) => string | null
 type RegisterTabSessionHandlersOptions = {
@@ -44,7 +52,28 @@ type BrowserWindowWithNormalBounds = BrowserWindow & {
 const MAX_TABS = 500
 const MAX_GROUPS = 200
 const MAX_WINDOWS = 50
+const MAX_ROUTE8_DIAGNOSTICS = 200
 const windowSessionIds = new Map<number, string>()
+let route8DiagnosticSequence = 0
+
+export type TabSessionRoute8Diagnostic = {
+  schemaVersion: 1
+  scenarioId: string
+  at: string
+  status: 'failed' | 'migration'
+  phase: 'shadow-comparison' | 'read-cutover' | 'write-mirror' | 'migration'
+  trigger: string
+  selectedRecoveryPath: 'legacy-file' | 'electron-native' | 'none'
+  readMode: TabSessionReadMode
+  profileId: string | null
+  sessionWindowId: string | null
+  nativeRevision: number | null
+  legacyRevision: number | null
+  nativeSummary: TabSessionSnapshotSummary | null
+  legacySummary: TabSessionSnapshotSummary | null
+  divergences: TabSessionSnapshotComparison['divergences']
+  error?: string
+}
 
 function normalizeSnapshot(value: unknown): BrowserShellTabSessionSnapshot | null {
   return normalizeBrowserShellTabSessionSnapshot(value, {
@@ -108,6 +137,86 @@ function sessionPathsFor(profileId: string | null): string[] {
     profileId,
     profileStoragePath: profileStoragePathFor(profileId),
   })
+}
+
+function route8DiagnosticsPathFor(profileId: string | null): string {
+  return `${sessionPathsFor(profileId)[0]}.route8-diagnostics.json`
+}
+
+export function readTabSessionRoute8Diagnostics(
+  profileId: string | null,
+): TabSessionRoute8Diagnostic[] {
+  const filePath = route8DiagnosticsPathFor(profileId)
+  if (!existsSync(filePath)) return []
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+    return Array.isArray(parsed)
+      ? parsed.filter((entry): entry is TabSessionRoute8Diagnostic => Boolean(
+        entry && typeof entry === 'object' && (entry as TabSessionRoute8Diagnostic).schemaVersion === 1,
+      ))
+      : []
+  } catch (error) {
+    console.warn('[browser-shell] failed to read route-8 tab session diagnostics', error)
+    return []
+  }
+}
+
+export function clearTabSessionRoute8Diagnostics(profileId: string | null): void {
+  const filePath = route8DiagnosticsPathFor(profileId)
+  if (!existsSync(filePath)) return
+  try {
+    unlinkSync(filePath)
+  } catch (error) {
+    console.warn('[browser-shell] failed to clear route-8 tab session diagnostics', error)
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function recordTabSessionRoute8Diagnostic(
+  profileId: string | null,
+  diagnostic: Omit<
+    TabSessionRoute8Diagnostic,
+    'schemaVersion' | 'scenarioId' | 'at' | 'profileId'
+  >,
+): void {
+  route8DiagnosticSequence += 1
+  const entry: TabSessionRoute8Diagnostic = {
+    schemaVersion: 1,
+    scenarioId: `${Date.now().toString(36)}-${process.pid}-${route8DiagnosticSequence}`,
+    at: new Date().toISOString(),
+    profileId,
+    ...diagnostic,
+  }
+  try {
+    const previous = readTabSessionRoute8Diagnostics(profileId)
+    const last = previous.at(-1)
+    if (
+      last &&
+      last.status === entry.status &&
+      last.phase === entry.phase &&
+      last.trigger === entry.trigger &&
+      last.selectedRecoveryPath === entry.selectedRecoveryPath &&
+      last.sessionWindowId === entry.sessionWindowId &&
+      last.nativeRevision === entry.nativeRevision &&
+      last.legacyRevision === entry.legacyRevision
+    ) {
+      return
+    }
+    writeJsonAtomic(
+      route8DiagnosticsPathFor(profileId),
+      [...previous, entry].slice(-MAX_ROUTE8_DIAGNOSTICS),
+      { space: 2 },
+    )
+  } catch (error) {
+    console.error('[browser-shell] failed to persist route-8 tab session diagnostic', {
+      diagnostic: entry,
+      error,
+    })
+  }
+  console.error('[browser-shell:tab-session-route8]', JSON.stringify(entry))
 }
 
 function writeProfileSnapshotFile(filePath: string, snapshot: BrowserShellProfileTabSessionSnapshot): void {
@@ -209,90 +318,26 @@ function mergePreservedEmptyGroupsIntoProfileSnapshot(
   }
 }
 
-function mergePreservedEmptyGroupsIntoTabSession(
-  nativeSnapshot: BrowserShellTabSessionSnapshot,
-  fallbackSnapshot: BrowserShellTabSessionSnapshot | null | undefined,
-): BrowserShellTabSessionSnapshot {
-  const groups = mergePreservedEmptyGroups(nativeSnapshot.groups, fallbackSnapshot?.groups)
-  return groups.length === nativeSnapshot.groups.length ? nativeSnapshot : { ...nativeSnapshot, groups }
+type NativeProfileSnapshotRead = {
+  apiAvailable: boolean
+  snapshot: BrowserShellProfileTabSessionSnapshot | null
+  error: unknown | null
 }
 
-function mergePreservedEmptyGroupsIntoStartupWindows(
-  nativeWindows: BrowserShellProfileWindowSession[],
-  fallbackSnapshot: BrowserShellProfileTabSessionSnapshot | null | undefined,
-): BrowserShellProfileWindowSession[] {
-  if (!fallbackSnapshot?.windows.length) return nativeWindows
-  if (nativeWindows.length === 0) {
-    return fallbackSnapshot.windows.some((window) => window.groups.some(isPreservedEmptyGroup))
-      ? fallbackSnapshot.windows
-      : nativeWindows
-  }
-  return nativeWindows.map((window, index) => {
-    const fallbackWindow =
-      fallbackSnapshot.windows.find((candidate) => candidate.id === window.id) ??
-      fallbackSnapshot.windows[index]
-    const groups = mergePreservedEmptyGroups(window.groups, fallbackWindow?.groups)
-    return groups.length === window.groups.length ? window : { ...window, groups }
-  })
-}
-
-function readNativeProfileSnapshot(profileId: string | null): BrowserShellProfileTabSessionSnapshot | null {
+function readNativeProfileSnapshot(profileId: string | null): NativeProfileSnapshotRead {
   const browserSession = profileSessionFor(profileId)
-  if (typeof browserSession?.getBrowserTabSession !== 'function') return null
+  if (typeof browserSession?.getBrowserTabSession !== 'function') {
+    return { apiAvailable: false, snapshot: null, error: null }
+  }
   try {
-    return normalizeProfileSnapshot(browserSession.getBrowserTabSession())
+    return {
+      apiAvailable: true,
+      snapshot: normalizeProfileSnapshot(browserSession.getBrowserTabSession()),
+      error: null,
+    }
   } catch (error) {
     console.warn('[browser-shell] failed to load native browser tab session snapshot', error)
-    return null
-  }
-}
-
-function readNativeWindowSnapshot(
-  profileId: string | null,
-  windowSessionId?: string | null,
-): BrowserShellTabSessionSnapshot | null {
-  const browserSession = profileSessionFor(profileId)
-  if (typeof browserSession?.getBrowserTabSessionWindow !== 'function') return null
-  try {
-    const windowSnapshot = browserSession.getBrowserTabSessionWindow(windowSessionId ?? undefined)
-    if (!windowSnapshot || typeof windowSnapshot !== 'object') return null
-    const profileSnapshot = normalizeProfileSnapshot({
-      version: 2,
-      windows: [windowSnapshot],
-      lastActiveWindowId: (windowSnapshot as BrowserShellProfileWindowSession).id,
-    })
-    return tabSessionSnapshotForProfileWindow(profileSnapshot)
-  } catch (error) {
-    console.warn('[browser-shell] failed to load native browser tab session window', error)
-    return null
-  }
-}
-
-function readNativeStartupWindows(profileId: string | null): BrowserShellProfileWindowSession[] | null {
-  const browserSession = profileSessionFor(profileId)
-  if (typeof browserSession?.getBrowserTabSessionWindows !== 'function') return null
-  try {
-    const result = browserSession.getBrowserTabSessionWindows({ maxWindows: MAX_WINDOWS })
-    if (!result || typeof result !== 'object') return null
-    const record = result as {
-      windows?: unknown
-      lastActiveWindowId?: unknown
-      diagnostics?: { hasSnapshot?: unknown }
-    }
-    const hasSnapshot = record.diagnostics?.hasSnapshot === true
-    if (!Array.isArray(record.windows) || record.windows.length === 0) {
-      return hasSnapshot ? [] : null
-    }
-    const profileSnapshot = normalizeProfileSnapshot({
-      version: 2,
-      windows: record.windows,
-      lastActiveWindowId: record.lastActiveWindowId,
-    })
-    if (!profileSnapshot) return hasSnapshot ? [] : null
-    return profileSnapshot.windows
-  } catch (error) {
-    console.warn('[browser-shell] failed to load native browser tab session windows', error)
-    return null
+    return { apiAvailable: true, snapshot: null, error }
   }
 }
 
@@ -318,27 +363,51 @@ function writeProfileSnapshot(
 ): boolean {
   const normalized = normalizeProfileSnapshot(snapshot)
   if (!normalized) return false
+  writeProfileSnapshotFile(sessionPathsFor(profileId)[0], normalized)
   const browserSession = profileSessionFor(profileId)
   const canWriteNative = canWriteProfileSnapshotToNative(normalized)
   if (
     canWriteNative &&
     typeof browserSession?.setBrowserTabSession === 'function'
   ) {
-    let wroteNative = false
     try {
       browserSession.setBrowserTabSession(
         browserShellProfileTabSessionSnapshotForNativeRestore(normalized),
       )
-      wroteNative = true
     } catch (error) {
       console.warn('[browser-shell] failed to save native browser tab session snapshot', error)
+      const legacySummary = summarizeTabSessionSnapshot(normalized)
+      recordTabSessionRoute8Diagnostic(profileId, {
+        status: 'failed',
+        phase: 'write-mirror',
+        trigger: 'native-profile-write-failed',
+        selectedRecoveryPath: 'legacy-file',
+        readMode: resolveTabSessionReadMode(),
+        sessionWindowId: normalized.lastActiveWindowId,
+        nativeRevision: null,
+        legacyRevision: legacySummary.revision,
+        nativeSummary: null,
+        legacySummary,
+        divergences: [],
+        error: errorMessage(error),
+      })
     }
-    if (wroteNative) {
-      writeProfileSnapshotFile(sessionPathsFor(profileId)[0], normalized)
-      return true
-    }
+  } else if (canWriteNative) {
+    const legacySummary = summarizeTabSessionSnapshot(normalized)
+    recordTabSessionRoute8Diagnostic(profileId, {
+      status: 'failed',
+      phase: 'write-mirror',
+      trigger: 'native-profile-write-api-unavailable',
+      selectedRecoveryPath: 'legacy-file',
+      readMode: resolveTabSessionReadMode(),
+      sessionWindowId: normalized.lastActiveWindowId,
+      nativeRevision: null,
+      legacyRevision: legacySummary.revision,
+      nativeSummary: null,
+      legacySummary,
+      divergences: [],
+    })
   }
-  writeProfileSnapshotFile(sessionPathsFor(profileId)[0], normalized)
   return true
 }
 
@@ -402,11 +471,11 @@ function writeProfileWindowSnapshot(
       updatedAt,
     },
   )
+  writeProfileSnapshotFile(sessionPathsFor(profileId)[0], profileSnapshotForFile)
   if (
     canWriteNative &&
     typeof browserSession?.setBrowserTabSessionWindow === 'function'
   ) {
-    let wroteNative = false
     try {
       browserSession.setBrowserTabSessionWindow(
         {
@@ -419,36 +488,144 @@ function writeProfileWindowSnapshot(
           updatedAt,
         },
       )
-      wroteNative = true
     } catch (error) {
       console.warn('[browser-shell] failed to save native browser tab session window', error)
+      const legacySummary = summarizeTabSessionSnapshot(profileSnapshotForFile)
+      recordTabSessionRoute8Diagnostic(profileId, {
+        status: 'failed',
+        phase: 'write-mirror',
+        trigger: 'native-window-write-failed',
+        selectedRecoveryPath: 'legacy-file',
+        readMode: resolveTabSessionReadMode(),
+        sessionWindowId: windowSessionId,
+        nativeRevision: null,
+        legacyRevision: legacySummary.revision,
+        nativeSummary: null,
+        legacySummary,
+        divergences: [],
+        error: errorMessage(error),
+      })
     }
-    if (wroteNative) {
-      writeProfileSnapshotFile(sessionPathsFor(profileId)[0], profileSnapshotForFile)
-      return true
-    }
+    return true
   }
-  return writeProfileSnapshot(profileId, profileSnapshotForFile)
+  if (canWriteNative) {
+    const legacySummary = summarizeTabSessionSnapshot(profileSnapshotForFile)
+    recordTabSessionRoute8Diagnostic(profileId, {
+      status: 'failed',
+      phase: 'write-mirror',
+      trigger: 'native-window-write-api-unavailable',
+      selectedRecoveryPath: 'legacy-file',
+      readMode: resolveTabSessionReadMode(),
+      sessionWindowId: windowSessionId,
+      nativeRevision: null,
+      legacyRevision: legacySummary.revision,
+      nativeSummary: null,
+      legacySummary,
+      divergences: [],
+    })
+  }
+  return true
 }
 
 function readProfileSnapshot(profileId: string | null): BrowserShellProfileTabSessionSnapshot | null {
-  const nativeSnapshot = readNativeProfileSnapshot(profileId)
+  const readMode = resolveTabSessionReadMode()
+  const nativeRead = readNativeProfileSnapshot(profileId)
   const fileRead = readProfileSnapshotFile(profileId)
-  if (nativeSnapshot) {
-    return mergePreservedEmptyGroupsIntoProfileSnapshot(nativeSnapshot, fileRead?.snapshot)
+  const legacySnapshot = fileRead?.snapshot ?? null
+  const nativeSnapshot = nativeRead.snapshot
+    ? mergePreservedEmptyGroupsIntoProfileSnapshot(nativeRead.snapshot, legacySnapshot)
+    : null
+  const selection = selectTabSessionRead({
+    mode: readMode,
+    nativeSnapshot,
+    legacySnapshot,
+  })
+
+  const recordSelectionFailure = (trigger: string, error?: unknown) => {
+    recordTabSessionRoute8Diagnostic(profileId, {
+      status: 'failed',
+      phase: readMode === 'shadow' ? 'shadow-comparison' : 'read-cutover',
+      trigger,
+      selectedRecoveryPath: selection.source === 'legacy'
+        ? 'legacy-file'
+        : selection.source === 'native'
+          ? 'electron-native'
+          : 'none',
+      readMode,
+      sessionWindowId: selection.snapshot?.lastActiveWindowId ?? null,
+      nativeRevision: selection.comparison?.nativeSummary.revision ?? (
+        nativeSnapshot ? summarizeTabSessionSnapshot(nativeSnapshot).revision : null
+      ),
+      legacyRevision: selection.comparison?.legacySummary.revision ?? (
+        legacySnapshot ? summarizeTabSessionSnapshot(legacySnapshot).revision : null
+      ),
+      nativeSummary: selection.comparison?.nativeSummary ?? (
+        nativeSnapshot ? summarizeTabSessionSnapshot(nativeSnapshot) : null
+      ),
+      legacySummary: selection.comparison?.legacySummary ?? (
+        legacySnapshot ? summarizeTabSessionSnapshot(legacySnapshot) : null
+      ),
+      divergences: selection.comparison?.divergences ?? [],
+      ...(error ? { error: errorMessage(error) } : {}),
+    })
   }
 
-  if (fileRead) {
+  if (nativeRead.error && legacySnapshot) {
+    recordSelectionFailure('native-read-failed', nativeRead.error)
+  } else if (!nativeRead.apiAvailable && legacySnapshot && readMode !== 'legacy') {
+    recordSelectionFailure('native-api-unavailable')
+  } else if (selection.trigger === 'shadow-divergence' || selection.fallback) {
+    recordSelectionFailure(selection.trigger ?? 'automatic-fallback')
+  }
+
+  if (legacySnapshot && !nativeSnapshot && nativeRead.apiAvailable) {
+    const browserSession = profileSessionFor(profileId)
     try {
-      if (fileRead.index > 0 || typeof profileSessionFor(profileId)?.setBrowserTabSession === 'function') {
-        writeProfileSnapshot(profileId, fileRead.snapshot)
+      if (typeof browserSession?.setBrowserTabSession === 'function') {
+        browserSession.setBrowserTabSession(
+          browserShellProfileTabSessionSnapshotForNativeRestore(legacySnapshot),
+        )
+        writeProfileSnapshotFile(sessionPathsFor(profileId)[0], legacySnapshot)
+        const legacySummary = summarizeTabSessionSnapshot(legacySnapshot)
+        recordTabSessionRoute8Diagnostic(profileId, {
+          status: 'migration',
+          phase: 'migration',
+          trigger: fileRead && fileRead.index > 0
+            ? 'legacy-path-migration'
+            : 'native-snapshot-bootstrap',
+          selectedRecoveryPath: 'legacy-file',
+          readMode,
+          sessionWindowId: legacySnapshot.lastActiveWindowId,
+          nativeRevision: legacySummary.revision,
+          legacyRevision: legacySummary.revision,
+          nativeSummary: legacySummary,
+          legacySummary,
+          divergences: [],
+        })
       }
     } catch (error) {
       console.warn('[browser-shell] failed to migrate tab session snapshot', error)
+      recordSelectionFailure('native-migration-write-failed', error)
     }
-    return fileRead.snapshot
+  } else if (nativeSnapshot && !legacySnapshot) {
+    writeProfileSnapshotFile(sessionPathsFor(profileId)[0], nativeSnapshot)
+    const nativeSummary = summarizeTabSessionSnapshot(nativeSnapshot)
+    recordTabSessionRoute8Diagnostic(profileId, {
+      status: 'migration',
+      phase: 'migration',
+      trigger: 'legacy-snapshot-bootstrap',
+      selectedRecoveryPath: 'electron-native',
+      readMode,
+      sessionWindowId: nativeSnapshot.lastActiveWindowId,
+      nativeRevision: nativeSummary.revision,
+      legacyRevision: nativeSummary.revision,
+      nativeSummary,
+      legacySummary: nativeSummary,
+      divergences: [],
+    })
   }
-  return null
+
+  return selection.snapshot
 }
 
 export function readTabSessionSnapshot(
@@ -456,13 +633,6 @@ export function readTabSessionSnapshot(
   windowSessionId?: string | null,
 ): BrowserShellTabSessionSnapshot | null {
   const profileSnapshot = readProfileSnapshot(profileId)
-  const nativeWindowSnapshot = readNativeWindowSnapshot(profileId, windowSessionId)
-  if (nativeWindowSnapshot) {
-    return mergePreservedEmptyGroupsIntoTabSession(
-      nativeWindowSnapshot,
-      tabSessionSnapshotForProfileWindow(profileSnapshot, windowSessionId),
-    )
-  }
   return tabSessionSnapshotForProfileWindow(profileSnapshot, windowSessionId)
 }
 
@@ -475,9 +645,6 @@ export function readTabSessionWindowState(
 
 export function readTabSessionWindows(profileId: string | null): BrowserShellProfileWindowSession[] {
   const profileSnapshot = readProfileSnapshot(profileId)
-  const nativeWindows = readNativeStartupWindows(profileId)
-  if (nativeWindows) return mergePreservedEmptyGroupsIntoStartupWindows(nativeWindows, profileSnapshot)
-
   if (!profileSnapshot) return []
   return orderBrowserShellProfileWindowsForStartup(
     profileSnapshot.windows,

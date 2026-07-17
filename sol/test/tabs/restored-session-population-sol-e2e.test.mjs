@@ -518,6 +518,38 @@ function findSessionFiles(userDataDir) {
   return results
 }
 
+function readFailedRoute8Diagnostics(userDataDir) {
+  const failures = []
+  const queue = [userDataDir]
+  while (queue.length > 0) {
+    const dir = queue.pop()
+    let entries = []
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      const fullPath = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (['Cache', 'Code Cache', 'GPUCache', 'blob_storage', 'IndexedDB', 'Service Worker'].includes(entry.name)) continue
+        queue.push(fullPath)
+        continue
+      }
+      if (!entry.name.endsWith('.route8-diagnostics.json')) continue
+      try {
+        const parsed = JSON.parse(readFileSync(fullPath, 'utf8'))
+        for (const diagnostic of Array.isArray(parsed) ? parsed : []) {
+          if (diagnostic?.status === 'failed') failures.push({ filePath: fullPath, ...diagnostic })
+        }
+      } catch {
+        failures.push({ filePath: fullPath, status: 'failed', trigger: 'diagnostic-file-unreadable' })
+      }
+    }
+  }
+  return failures
+}
+
 function readPersistedWindows(userDataDir) {
   const windows = []
   for (const filePath of findSessionFiles(userDataDir)) {
@@ -571,6 +603,7 @@ function extractRestoreMarkers(output) {
       line.includes('native browser tab restore count mismatch') ||
       line.includes('native browser tab restore diagnostics') ||
       line.includes('browser-window:options-resolved') ||
+      line.includes('browser-shell:tab-session-route8') ||
       line.includes('refused to persist') ||
       line.includes('failed to persist tab session')
     ) {
@@ -718,6 +751,11 @@ async function runRestoreScenario(scenario) {
         restoredHistoryDepth >= seededHistoryDepth,
         context(`restored navigation history must keep depth ${seededHistoryDepth}, actual ${restoredHistoryDepth}`),
       )
+      assert.deepEqual(
+        readFailedRoute8Diagnostics(userDataDir),
+        [],
+        context('route-8 bridge must not record divergence or automatic fallback'),
+      )
 
       if (cycle < scenario.cycles) {
         // Let the restored session re-persist before the next cycle so a
@@ -729,7 +767,7 @@ async function runRestoreScenario(scenario) {
           context(`re-persisted session must keep every restored tab (persisted ${persistedTabCount})`),
         )
       }
-      await shutdown()
+      await shutdown(scenario.crashEveryCycle === true && cycle < scenario.cycles)
     }
   } catch (error) {
     if (app) {
@@ -831,6 +869,16 @@ const SCENARIOS = [
     cycles: 1,
   },
 ]
+
+const route8HundredTabSoak = process.env.SOL_ROUTE8_HUNDRED_TAB_SOAK === '1'
+if (route8HundredTabSoak) {
+  const hundredTabs = SCENARIOS.find((scenario) => scenario.name === 'hundred-tabs')
+  if (hundredTabs) {
+    hundredTabs.cycles = 10
+    hundredTabs.crashAfterSeed = true
+    hundredTabs.crashEveryCycle = true
+  }
+}
 
 const requestedScenarioNames = new Set(
   String(process.env.SOL_RESTORE_E2E_SCENARIOS ?? '')
