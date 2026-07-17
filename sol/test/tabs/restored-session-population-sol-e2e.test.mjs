@@ -7,8 +7,8 @@
 
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { Buffer } from 'node:buffer'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -28,6 +28,15 @@ const PERSIST_TIMEOUT_MS = 60_000
 
 function sleep(ms) {
   return new Promise((resolveSleep) => globalThis.setTimeout(resolveSleep, ms))
+}
+
+async function removeTempDir(path) {
+  await rm(path, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 200,
+  })
 }
 
 function parseMakeEnvOutput(output) {
@@ -207,6 +216,28 @@ async function seedAuthenticatedSolProfile(userDataDir, label) {
     }),
     'utf8',
   )
+}
+
+async function seedLegacyTabSession(userDataDir, targetCount) {
+  const filePath = join(userDataDir, 'tab-sessions', 'default.json')
+  await mkdir(dirname(filePath), { recursive: true })
+  const tabs = Array.from({ length: targetCount }, (_, index) => ({
+    id: `legacy-tab-${index + 1}`,
+    url: `about:blank?legacy-migration-${index + 1}`,
+    ...(index === 0 ? { pinned: true } : {}),
+  }))
+  await writeFile(filePath, `${JSON.stringify({
+    version: 2,
+    windows: [{
+      id: 'legacy-window-1',
+      updatedAt: Date.now(),
+      tabs,
+      groups: [],
+      activeTabId: tabs.at(-1)?.id ?? null,
+    }],
+    lastActiveWindowId: 'legacy-window-1',
+  })}\n`, 'utf8')
+  return filePath
 }
 
 function discoverPnpmCommand() {
@@ -510,7 +541,11 @@ function findSessionFiles(userDataDir) {
           continue
         }
         queue.push(fullPath)
-      } else if (entry.name === 'tab-session.json' || dirname(fullPath).endsWith('tab-sessions')) {
+      } else if (
+        entry.name === 'BrowserTabSession.json' ||
+        entry.name === 'tab-session.json' ||
+        dirname(fullPath).endsWith('tab-sessions')
+      ) {
         results.push(fullPath)
       }
     }
@@ -635,6 +670,9 @@ async function runRestoreScenario(scenario) {
   const electronPath = discoverElectronPath()
   const userDataDir = await mkdtemp(join(tmpdir(), `sol-restored-session-e2e-${scenario.name}-`))
   await seedAuthenticatedSolProfile(userDataDir, `restored_session_${scenario.name}`)
+  const seededLegacyFile = scenario.preseedLegacy === true
+    ? await seedLegacyTabSession(userDataDir, scenario.targetCount)
+    : null
 
   let app = null
   let hostClient = null
@@ -696,6 +734,13 @@ async function runRestoreScenario(scenario) {
         ...extractRestoreMarkers(app.output()),
       ].join('\n'),
     )
+    if (seededLegacyFile) {
+      assert.equal(
+        existsSync(seededLegacyFile),
+        false,
+        `[${scenario.name}] equivalent native readback should retire the legacy session file`,
+      )
+    }
     const seededPinnedCount = seeded.pinnedCount
     const seededGroupedCount = seeded.groupedCount
     const seededOpenerCount = seeded.openerCount
@@ -778,11 +823,21 @@ async function runRestoreScenario(scenario) {
   } finally {
     hostClient?.close()
     await stopSol(app)
-    await rm(userDataDir, { recursive: true, force: true })
+    await removeTempDir(userDataDir)
   }
 }
 
 const SCENARIOS = [
+  {
+    name: 'legacy-migration',
+    targetCount: 3,
+    urls: ['about:blank?legacy-migration-{index}'],
+    pinCount: 1,
+    groupCount: 0,
+    activateMiddle: true,
+    cycles: 1,
+    preseedLegacy: true,
+  },
   {
     name: 'single-tab',
     targetCount: 1,

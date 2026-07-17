@@ -92,6 +92,14 @@ test('route-8 read cutover cannot conceal divergence or fallback', () => {
   assert.match(storeSource, /legacyRevision/)
   assert.match(storeSource, /divergences: selection\.comparison\?\.divergences \?\? \[\]/)
   assert.match(storeSource, /\.route8-diagnostics\.json/)
+  assert.match(storeSource, /const keepLegacyWriter = readMode !== 'bridge'/)
+  assert.match(storeSource, /if \(!keepLegacyWriter\) removeLegacySnapshotFiles\(profileId\)/)
+  assert.match(storeSource, /native-migration-readback-diverged/)
+  assert.match(
+    storeSource,
+    /compareTabSessionSnapshots\(migratedSnapshot, legacySnapshot\)[\s\S]*removeLegacySnapshotFiles\(profileId\)/,
+    'legacy files may be retired only after native readback is equivalent',
+  )
 })
 
 test('renderer startup and restored-tab bootstrap cannot strand the static splash', () => {

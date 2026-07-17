@@ -21,6 +21,7 @@ import { getProfileRegistry } from '@main/features/profiles/registry/profile-reg
 import { tabSessionCandidatePaths } from '@main/features/tabs/tab-session-paths'
 import { writeJsonAtomic } from '@main/lib/encoding/safe-utf8'
 import {
+  compareTabSessionSnapshots,
   resolveTabSessionReadMode,
   selectTabSessionRead,
   summarizeTabSessionSnapshot,
@@ -137,6 +138,20 @@ function sessionPathsFor(profileId: string | null): string[] {
     profileId,
     profileStoragePath: profileStoragePathFor(profileId),
   })
+}
+
+function removeLegacySnapshotFiles(profileId: string | null): void {
+  for (const filePath of sessionPathsFor(profileId)) {
+    if (!existsSync(filePath)) continue
+    try {
+      unlinkSync(filePath)
+    } catch (error) {
+      console.warn('[browser-shell] failed to retire legacy tab session snapshot', {
+        filePath,
+        error,
+      })
+    }
+  }
 }
 
 function route8DiagnosticsPathFor(profileId: string | null): string {
@@ -363,7 +378,11 @@ function writeProfileSnapshot(
 ): boolean {
   const normalized = normalizeProfileSnapshot(snapshot)
   if (!normalized) return false
-  writeProfileSnapshotFile(sessionPathsFor(profileId)[0], normalized)
+  const readMode = resolveTabSessionReadMode()
+  const keepLegacyWriter = readMode !== 'bridge'
+  if (keepLegacyWriter) {
+    writeProfileSnapshotFile(sessionPathsFor(profileId)[0], normalized)
+  }
   const browserSession = profileSessionFor(profileId)
   const canWriteNative = canWriteProfileSnapshotToNative(normalized)
   if (
@@ -374,15 +393,19 @@ function writeProfileSnapshot(
       browserSession.setBrowserTabSession(
         browserShellProfileTabSessionSnapshotForNativeRestore(normalized),
       )
+      if (!keepLegacyWriter) removeLegacySnapshotFiles(profileId)
     } catch (error) {
       console.warn('[browser-shell] failed to save native browser tab session snapshot', error)
+      if (!keepLegacyWriter) {
+        writeProfileSnapshotFile(sessionPathsFor(profileId)[0], normalized)
+      }
       const legacySummary = summarizeTabSessionSnapshot(normalized)
       recordTabSessionRoute8Diagnostic(profileId, {
         status: 'failed',
         phase: 'write-mirror',
         trigger: 'native-profile-write-failed',
         selectedRecoveryPath: 'legacy-file',
-        readMode: resolveTabSessionReadMode(),
+        readMode,
         sessionWindowId: normalized.lastActiveWindowId,
         nativeRevision: null,
         legacyRevision: legacySummary.revision,
@@ -393,13 +416,16 @@ function writeProfileSnapshot(
       })
     }
   } else if (canWriteNative) {
+    if (!keepLegacyWriter) {
+      writeProfileSnapshotFile(sessionPathsFor(profileId)[0], normalized)
+    }
     const legacySummary = summarizeTabSessionSnapshot(normalized)
     recordTabSessionRoute8Diagnostic(profileId, {
       status: 'failed',
       phase: 'write-mirror',
       trigger: 'native-profile-write-api-unavailable',
       selectedRecoveryPath: 'legacy-file',
-      readMode: resolveTabSessionReadMode(),
+      readMode,
       sessionWindowId: normalized.lastActiveWindowId,
       nativeRevision: null,
       legacyRevision: legacySummary.revision,
@@ -461,6 +487,8 @@ function writeProfileWindowSnapshot(
   }
   const browserSession = profileSessionFor(profileId)
   const canWriteNative = canWriteWindowSnapshotToNative(snapshot)
+  const readMode = resolveTabSessionReadMode()
+  const keepLegacyWriter = readMode !== 'bridge'
   const profileSnapshotForFile = upsertProfileWindowSession(
     readProfileSnapshot(profileId),
     windowSessionId,
@@ -471,7 +499,9 @@ function writeProfileWindowSnapshot(
       updatedAt,
     },
   )
-  writeProfileSnapshotFile(sessionPathsFor(profileId)[0], profileSnapshotForFile)
+  if (keepLegacyWriter) {
+    writeProfileSnapshotFile(sessionPathsFor(profileId)[0], profileSnapshotForFile)
+  }
   if (
     canWriteNative &&
     typeof browserSession?.setBrowserTabSessionWindow === 'function'
@@ -488,15 +518,19 @@ function writeProfileWindowSnapshot(
           updatedAt,
         },
       )
+      if (!keepLegacyWriter) removeLegacySnapshotFiles(profileId)
     } catch (error) {
       console.warn('[browser-shell] failed to save native browser tab session window', error)
+      if (!keepLegacyWriter) {
+        writeProfileSnapshotFile(sessionPathsFor(profileId)[0], profileSnapshotForFile)
+      }
       const legacySummary = summarizeTabSessionSnapshot(profileSnapshotForFile)
       recordTabSessionRoute8Diagnostic(profileId, {
         status: 'failed',
         phase: 'write-mirror',
         trigger: 'native-window-write-failed',
         selectedRecoveryPath: 'legacy-file',
-        readMode: resolveTabSessionReadMode(),
+        readMode,
         sessionWindowId: windowSessionId,
         nativeRevision: null,
         legacyRevision: legacySummary.revision,
@@ -509,13 +543,16 @@ function writeProfileWindowSnapshot(
     return true
   }
   if (canWriteNative) {
+    if (!keepLegacyWriter) {
+      writeProfileSnapshotFile(sessionPathsFor(profileId)[0], profileSnapshotForFile)
+    }
     const legacySummary = summarizeTabSessionSnapshot(profileSnapshotForFile)
     recordTabSessionRoute8Diagnostic(profileId, {
       status: 'failed',
       phase: 'write-mirror',
       trigger: 'native-window-write-api-unavailable',
       selectedRecoveryPath: 'legacy-file',
-      readMode: resolveTabSessionReadMode(),
+      readMode,
       sessionWindowId: windowSessionId,
       nativeRevision: null,
       legacyRevision: legacySummary.revision,
@@ -532,6 +569,100 @@ function readProfileSnapshot(profileId: string | null): BrowserShellProfileTabSe
   const nativeRead = readNativeProfileSnapshot(profileId)
   const fileRead = readProfileSnapshotFile(profileId)
   const legacySnapshot = fileRead?.snapshot ?? null
+
+  if (readMode === 'bridge') {
+    const recordBridgeFailure = (
+      trigger: string,
+      nativeSnapshot: BrowserShellProfileTabSessionSnapshot | null,
+      error?: unknown,
+    ) => {
+      const comparison = nativeSnapshot && legacySnapshot
+        ? compareTabSessionSnapshots(nativeSnapshot, legacySnapshot)
+        : null
+      recordTabSessionRoute8Diagnostic(profileId, {
+        status: 'failed',
+        phase: 'read-cutover',
+        trigger,
+        selectedRecoveryPath: legacySnapshot ? 'legacy-file' : 'none',
+        readMode,
+        sessionWindowId: legacySnapshot?.lastActiveWindowId ?? nativeSnapshot?.lastActiveWindowId ?? null,
+        nativeRevision: comparison?.nativeSummary.revision ?? (
+          nativeSnapshot ? summarizeTabSessionSnapshot(nativeSnapshot).revision : null
+        ),
+        legacyRevision: comparison?.legacySummary.revision ?? (
+          legacySnapshot ? summarizeTabSessionSnapshot(legacySnapshot).revision : null
+        ),
+        nativeSummary: comparison?.nativeSummary ?? (
+          nativeSnapshot ? summarizeTabSessionSnapshot(nativeSnapshot) : null
+        ),
+        legacySummary: comparison?.legacySummary ?? (
+          legacySnapshot ? summarizeTabSessionSnapshot(legacySnapshot) : null
+        ),
+        divergences: comparison?.divergences ?? [],
+        ...(error ? { error: errorMessage(error) } : {}),
+      })
+    }
+
+    if (!nativeRead.apiAvailable) {
+      if (legacySnapshot) recordBridgeFailure('native-api-unavailable', null)
+      return legacySnapshot
+    }
+    if (nativeRead.error) {
+      if (legacySnapshot) recordBridgeFailure('native-read-failed', null, nativeRead.error)
+      return legacySnapshot
+    }
+    if (!legacySnapshot) return nativeRead.snapshot
+
+    if (nativeRead.snapshot) {
+      const comparison = compareTabSessionSnapshots(nativeRead.snapshot, legacySnapshot)
+      if (comparison.equivalent) {
+        removeLegacySnapshotFiles(profileId)
+        return nativeRead.snapshot
+      }
+    }
+
+    const browserSession = profileSessionFor(profileId)
+    try {
+      if (typeof browserSession?.setBrowserTabSession !== 'function') {
+        recordBridgeFailure('native-migration-write-api-unavailable', nativeRead.snapshot)
+        return legacySnapshot
+      }
+      browserSession.setBrowserTabSession(
+        browserShellProfileTabSessionSnapshotForNativeRestore(legacySnapshot),
+      )
+      const migratedSnapshot = normalizeProfileSnapshot(browserSession.getBrowserTabSession?.())
+      if (!migratedSnapshot) {
+        recordBridgeFailure('native-migration-readback-missing', nativeRead.snapshot)
+        return legacySnapshot
+      }
+      const comparison = compareTabSessionSnapshots(migratedSnapshot, legacySnapshot)
+      if (!comparison.equivalent) {
+        recordBridgeFailure('native-migration-readback-diverged', migratedSnapshot)
+        return legacySnapshot
+      }
+      removeLegacySnapshotFiles(profileId)
+      const summary = summarizeTabSessionSnapshot(migratedSnapshot)
+      recordTabSessionRoute8Diagnostic(profileId, {
+        status: 'migration',
+        phase: 'migration',
+        trigger: nativeRead.snapshot ? 'legacy-equivalence-migration' : 'native-snapshot-bootstrap',
+        selectedRecoveryPath: 'electron-native',
+        readMode,
+        sessionWindowId: migratedSnapshot.lastActiveWindowId,
+        nativeRevision: summary.revision,
+        legacyRevision: summary.revision,
+        nativeSummary: summary,
+        legacySummary: summary,
+        divergences: [],
+      })
+      return migratedSnapshot
+    } catch (error) {
+      console.warn('[browser-shell] failed to migrate legacy tab session snapshot', error)
+      recordBridgeFailure('native-migration-write-failed', nativeRead.snapshot, error)
+      return legacySnapshot
+    }
+  }
+
   const nativeSnapshot = nativeRead.snapshot
     ? mergePreservedEmptyGroupsIntoProfileSnapshot(nativeRead.snapshot, legacySnapshot)
     : null

@@ -202,7 +202,7 @@ test('project group native metadata links the saved GUID without preserving a fa
   assert.equal(metadata?.sol?.group?.preserveWhenEmpty, undefined)
 })
 
-test('native session restore excludes durable empty project records', () => {
+test('native session restore preserves durable empty project records explicitly', () => {
   const snapshot = normalizeBrowserShellTabSessionSnapshot({
     version: 2,
     tabs: [{ id: 'tab-1', url: 'https://example.test' }],
@@ -231,7 +231,9 @@ test('native session restore excludes durable empty project records', () => {
   assert.equal(snapshot.groups[0].nativeGroupId, 52)
 
   const nativeSnapshot = browserShellTabSessionSnapshotForNativeRestore(snapshot)
-  assert.deepEqual(nativeSnapshot.groups, [])
+  assert.equal(nativeSnapshot.groups.length, 1)
+  assert.equal(nativeSnapshot.groups[0].preserveWhenEmpty, true)
+  assert.equal(nativeSnapshot.groups[0].emptyGroupOrderIndex, undefined)
 })
 
 test('adding the first tab to an empty unpinned project group honors its placeholder order', () => {

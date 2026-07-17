@@ -490,8 +490,13 @@ export function browserShellTabSessionSnapshotForNativeRestore(
   return {
     ...snapshot,
     groups: snapshot.groups
-      .filter((group) => group.tabIds.length > 0)
       .map((group) => {
+        if (group.tabIds.length === 0) {
+          return {
+            ...group,
+            preserveWhenEmpty: true,
+          }
+        }
         const liveGroup = { ...group }
         delete liveGroup.preserveWhenEmpty
         delete liveGroup.emptyGroupOrderIndex
