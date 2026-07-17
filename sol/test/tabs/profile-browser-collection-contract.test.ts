@@ -1434,7 +1434,8 @@ test('Electron keeps extension tab-util redirect and tri-source tab merge fork-o
   assertIncludes(holderBrowserContext, 'holder->surface_hosted()')
   assertIncludes(holderBrowserContext, 'GetIdsForEmbedder(embedder)')
   assertNotIncludes(holderBrowserContext, 'TabOrderByEmbedder()')
-  assertIncludes(holderBrowserContext, 'tabs.push_back(BuildExtensionTabDetailsForHolder(holder, index));')
+  assertIncludes(holderBrowserContext, 'GetTabStripSelectionSnapshotForEmbedder(embedder)')
+  assertIncludes(holderBrowserContext, 'selection_snapshot ? &*selection_snapshot : nullptr')
   assertIncludes(holderBrowserContext, 'for (auto& [wc_id, holder] : Registry())')
 
   const tabsApiResolution = sliceBetween(

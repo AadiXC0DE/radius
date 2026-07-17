@@ -365,6 +365,22 @@ test('fork current-window active snapshots read native selection before holder h
   assert.match(parity, /: FallbackCurrentWindowActiveWcIdForEmbedder\(embedder\)/)
 })
 
+test('native tab-group deletion publishes the final ungrouped window snapshot', () => {
+  const holder = readWorkspaceFile('electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
+  const deletion = sliceBetween(
+    holder,
+    'bool WebContentsHolder::DeleteTabGroup(',
+    '// static\ncontent::WebContents* WebContentsHolder::EmbedderForExtensionWindowId',
+  )
+
+  const nativeBranch = sliceBetween(
+    deletion,
+    'tab_strip_model->RemoveFromGroup(model_indices);',
+    'if (embedders.empty())',
+  )
+  assert.match(nativeBranch, /NotifyCurrentWindowWebContentsChanged\(embedder\)/)
+})
+
 test('fork native transfers preserve supported selection from TabStripModel, not holder highlight', () => {
   const holder = readWorkspaceFile('electron-dev/src/electron/shell/browser/api/electron_api_web_contents_holder.cc')
   const transfer = sliceBetween(

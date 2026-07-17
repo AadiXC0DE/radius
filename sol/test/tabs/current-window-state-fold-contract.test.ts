@@ -694,7 +694,7 @@ test('frame activation uses the active id selector without invalidating stable s
   assertIncludes(activeSlotSelector, 'tabSlots.find((slot) => slot.active)')
 })
 
-test('fast-close replies are payload-only while native observer events dispatch authoritative tab states', () => {
+test('successful fast-close calls publish one authoritative event while blocked calls remain read-only', () => {
   const service = readWorkspaceFile(
     'electron-dev/src/electron/shell/browser/api/electron_api_web_contents_service.cc',
   )
@@ -713,46 +713,22 @@ test('fast-close replies are payload-only while native observer events dispatch 
     'void WebContentsServiceImpl::CloseFastIfNoBeforeUnload(',
     'void WebContentsServiceImpl::CloseTabsFastIfNoBeforeUnload(',
   )
-  assertOrder(
-    singleClose,
-    [
-      'std::string tab_states_json;',
-      'CollectCurrentWindowWebContentsPayload(',
-      '/*increment_revision=*/false',
-      'CurrentWindowLayoutReadMode::kPeekOnly',
-      'AssignCurrentWindowWebContentsPayloadOutputs(',
-      'layout_revision, tab_states_json);',
-    ],
-    'single fast-close state payload',
-  )
-  assertNotIncludes(
-    singleClose,
-    'EmitCurrentWindowWebContentsChanged(',
-    'single fast-close success should leave current-window dispatch to the native observer',
-  )
+  assertIncludes(singleClose, 'if (closed) {')
+  assertIncludes(singleClose, 'EmitCurrentWindowWebContentsChanged(')
+  assertIncludes(singleClose, '/*honor_suppression=*/false')
+  assertIncludes(singleClose, '/*increment_revision=*/false')
+  assertIncludes(singleClose, 'CurrentWindowLayoutReadMode::kPeekOnly')
 
   const multiClose = sliceBetween(
     service,
     'void WebContentsServiceImpl::CloseTabsFastIfNoBeforeUnload(',
     'void WebContentsServiceImpl::AdoptIntoCurrentWindow(',
   )
-  assertOrder(
-    multiClose,
-    [
-      'std::string tab_states_json;',
-      'CollectCurrentWindowWebContentsPayload(',
-      '/*increment_revision=*/false',
-      'CurrentWindowLayoutReadMode::kPeekOnly',
-      'AssignCurrentWindowWebContentsPayloadOutputs(',
-      'layout_revision, tab_states_json);',
-    ],
-    'multi fast-close state payload',
-  )
-  assertNotIncludes(
-    multiClose,
-    'EmitCurrentWindowWebContentsChanged(',
-    'multi fast-close success should leave current-window dispatch to the native observer',
-  )
+  assertIncludes(multiClose, 'if (!closed_wc_ids.empty()) {')
+  assertIncludes(multiClose, 'EmitCurrentWindowWebContentsChanged(')
+  assertIncludes(multiClose, '/*honor_suppression=*/false')
+  assertIncludes(multiClose, '/*increment_revision=*/false')
+  assertIncludes(multiClose, 'CurrentWindowLayoutReadMode::kPeekOnly')
 
   const contract = sliceBetween(
     mojom,
@@ -1853,6 +1829,11 @@ test('model-first current-window mutations narrow observer-covered manual notifi
     'void WebContentsServiceImpl::SetPinned(',
   )
   assertIncludes(serviceMove, 'WebContentsHolder::MoveToIndexWithTabStripModel(wc_id, to_index)')
+  assert.equal(
+    countMatches(serviceMove, /NotifyCurrentWindowWebContentsChanged\(GetEmbedderWebContents\(\)\)/g),
+    2,
+    'renderer move entry points publish one authoritative snapshot and cancel their queued observer echo',
+  )
   assertNotIncludes(
     serviceMove,
     'WebContentsHolder::MoveToIndex(wc_id, to_index)',
@@ -2171,14 +2152,15 @@ test('model-first current-window mutations narrow observer-covered manual notifi
     [
       'plan.tab_strip_model->RemoveFromGroup(plan.indices);',
       'MirrorTabStripModelGroupStateToHolders(',
+      'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
       'return true;',
     ],
     'model-first tab ungrouping',
   )
-  assertNotIncludes(
+  assertIncludes(
     nativeUngroupTabs,
     'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'model-first tab ungrouping should rely on TabStripModelObserver',
+    'model-first tab ungrouping emits explicitly because RemoveFromGroup does not publish through the adapter observer',
   )
   const holderUngroupTabs = sliceBetween(
     ungroupTabs,
@@ -2246,10 +2228,10 @@ test('model-first current-window mutations narrow observer-covered manual notifi
     ],
     'model-first tab group delete',
   )
-  assertNotIncludes(
+  assertIncludes(
     nativeDeleteGroup,
     'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
-    'model-first tab group delete should rely on TabStripModelObserver',
+    'model-first tab group delete emits explicitly because RemoveFromGroup does not publish through the adapter observer',
   )
   const holderDeleteGroup = sliceBetween(
     deleteGroup,
@@ -2336,11 +2318,12 @@ test('model-first current-window mutations narrow observer-covered manual notifi
     updateGroup,
     [
       'const bool should_notify_current_window_manually',
-      '!has_supported_model_host || requested_sol_metadata;',
+      '!has_supported_model_host || wrote_supported_model_visuals ||',
+      'requested_sol_metadata;',
       'if (should_notify_current_window_manually) {',
       'WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged(embedder);',
     ],
-    'tab group update manual notification fallback',
+    'tab group update manual notification covers native visual writes and fallback ownership',
   )
 
   const pinFromTabInterface = sliceBetween(
@@ -2386,7 +2369,7 @@ test('remaining manual current-window notifications stay scoped to explicit non-
   const holderManualNotify = /WebContentsServiceImpl::NotifyCurrentWindowWebContentsChanged/g
   assert.equal(
     countMatches(holder, holderManualNotify),
-    20,
+    22,
     'remaining holder-level manual current-window notifications need an explicit taxonomy update',
   )
 
@@ -2428,10 +2411,10 @@ test('remaining manual current-window notifications stay scoped to explicit non-
       1,
     ],
     [
-      'holder fallback ungrouping',
+      'native and holder fallback ungrouping',
       'bool WebContentsHolder::UngroupTabs(',
       'std::vector<WebContentsHolder::ExtensionTabGroupDetails>',
-      1,
+      2,
     ],
     [
       'Sol metadata and unsupported-live group visual updates',
@@ -2446,10 +2429,10 @@ test('remaining manual current-window notifications stay scoped to explicit non-
       2,
     ],
     [
-      'holder fallback group delete',
+      'native and holder fallback group delete',
       'bool WebContentsHolder::DeleteTabGroup(',
       'content::WebContents* WebContentsHolder::EmbedderForExtensionWindowId(',
-      1,
+      2,
     ],
     [
       'holder fallback cross-window group transfer',

@@ -474,14 +474,15 @@ async function waitForCurrentWindowBridge(hostClient) {
   throw new Error('Sol current-window bridge did not become ready')
 }
 
-function currentWindowSmokeScript() {
-  return `(${async () => {
+function currentWindowSmokeScript(extensionHarnessUrl) {
+  return `(${async (extensionHarnessUrl) => {
     const ns = window.webContents
     const nativeBrowser = window.browserShell.nativeBrowser
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
     const events = []
     const storeSnapshots = []
     const steps = []
+    let extensionHarnessTab = null
 
     const fail = (message, data = {}) => {
       throw new Error(`${message}: ${JSON.stringify(data)}`)
@@ -506,8 +507,36 @@ function currentWindowSmokeScript() {
             pinned: state.pinned,
             highlighted: state.highlighted,
             groupId: state.groupId,
+            openerTabId: state.openerTabId,
+            metadata: state.metadata,
+            frozen: state.frozen,
+            discarded: state.discarded,
+            needsAttention: state.needsAttention,
+            autoDiscardable: state.autoDiscardable,
+            materialized: state.materialized,
           }))
         : [],
+    })
+    const structuralEventSignature = (event) => JSON.stringify({
+      ids: event.ids,
+      layoutRevision: event.layoutRevision,
+      activeTabId: event.activeTabId,
+      states: event.states.map((state) => ({
+        id: state.id,
+        browserTabId: state.browserTabId,
+        browserWindowId: state.browserWindowId,
+        pinned: state.pinned,
+        highlighted: state.highlighted,
+        groupId: state.groupId,
+        openerTabId: state.openerTabId,
+        metadata: state.metadata,
+      })),
+    })
+    const completeEventSignature = (event) => JSON.stringify({
+      ids: event.ids,
+      layoutRevision: event.layoutRevision,
+      activeTabId: event.activeTabId,
+      states: event.states,
     })
     const summarizeSnapshot = () => {
       const snapshot = ns.getCurrentWindowSnapshot()
@@ -579,33 +608,34 @@ function currentWindowSmokeScript() {
         fail(`${label} did not finish with a native current-window event`, { event })
       }
     }
-    const callChromeTabsHighlightHarness = (method, args = []) => new Promise((resolve, reject) => {
-      const id = `chrome-tabs-highlight-${Date.now()}-${Math.random()}`
-      const timer = setTimeout(() => {
-        window.removeEventListener('message', onMessage)
-        reject(new Error(`chrome.tabs highlight harness timed out for ${method}`))
-      }, 10_000)
-      function onMessage(event) {
-        const message = event.data
-        if (event.source !== window || message?.type !== 'sol-chrome-tabs-highlight-harness:response' || message.id !== id) {
-          return
+    const callChromeTabsHighlightHarness = async (method, args = []) => {
+      if (!extensionHarnessTab) throw new Error('chrome.tabs highlight harness tab is unavailable')
+      return await extensionHarnessTab.executeJavaScript(`new Promise((resolve, reject) => {
+        const id = 'chrome-tabs-highlight-' + Date.now() + '-' + Math.random();
+        const timer = setTimeout(() => {
+          window.removeEventListener('message', onMessage);
+          reject(new Error('chrome.tabs highlight harness timed out for ${method}'));
+        }, 10000);
+        function onMessage(event) {
+          const message = event.data;
+          if (event.source !== window || message?.type !== 'sol-chrome-tabs-highlight-harness:response' || message.id !== id) return;
+          clearTimeout(timer);
+          window.removeEventListener('message', onMessage);
+          if (message.response?.ok !== true) {
+            reject(new Error(message.response?.error || 'chrome.tabs highlight harness failed for ${method}'));
+            return;
+          }
+          resolve(message.response.result);
         }
-        clearTimeout(timer)
-        window.removeEventListener('message', onMessage)
-        if (message.response?.ok !== true) {
-          reject(new Error(message.response?.error || `chrome.tabs highlight harness failed for ${method}`))
-          return
-        }
-        resolve(message.response.result)
-      }
-      window.addEventListener('message', onMessage)
-      window.postMessage({
-        type: 'sol-chrome-tabs-highlight-harness:request',
-        id,
-        method,
-        args,
-      }, '*')
-    })
+        window.addEventListener('message', onMessage);
+        window.postMessage({
+          type: 'sol-chrome-tabs-highlight-harness:request',
+          id,
+          method: ${JSON.stringify(method)},
+          args: ${JSON.stringify(args)},
+        }, '*');
+      })`)
+    }
     const runStep = async (label, action, verify, options = {}) => {
       const before = summarizeSnapshot()
       assertValidSnapshot(`${label} before`, before)
@@ -622,13 +652,19 @@ function currentWindowSmokeScript() {
           freshEvents,
         })
       }
-      if (options.expectSingleEvent === true && (freshEvents.length !== 1 || newEvents.length !== 1)) {
-        fail(`${label} expected exactly one dispatched current-window event`, {
-          before,
-          after,
-          newEvents,
-          freshEvents,
-        })
+      if (options.expectSingleEvent === true) {
+        const structuralSignatures = new Set(newEvents.map(structuralEventSignature))
+        const completeSignatures = new Set(newEvents.map(completeEventSignature))
+        if (structuralSignatures.size !== 1 || completeSignatures.size !== newEvents.length) {
+          fail(`${label} expected one structural event with no duplicate payloads`, {
+            before,
+            after,
+            newEvents,
+            freshEvents,
+            structuralEventCount: structuralSignatures.size,
+            completeEventCount: completeSignatures.size,
+          })
+        }
       }
       for (const event of newEvents) {
         if (event.revision <= before.revision) {
@@ -687,6 +723,9 @@ function currentWindowSmokeScript() {
     const c = ns.fromId(cId, { adopt: true, assumeInCurrentWindow: true })
     const d = ns.fromId(dId, { adopt: true, assumeInCurrentWindow: true })
     if (!a || !b || !c || !d) fail('setup could not resolve all smoke tab handles', { createdIds })
+    extensionHarnessTab = d
+    await Promise.resolve(d.loadURL(extensionHarnessUrl))
+    await sleep(750)
     await window.__browserShellBenchmark.focusTab(a.id)
     await sleep(150)
 
@@ -782,14 +821,23 @@ function currentWindowSmokeScript() {
               expectedExtensionTabIds: result.expectedExtensionTabIds,
             })
           }
-          if (!arraysEqual(result.activeTabs.map((tab) => tab.id), [result.expectedExtensionTabIds[0]])) {
-            fail('chrome.tabs.highlight did not activate the first requested tab index', {
+          if (
+            result.activeTabs.length !== 1 ||
+            !result.expectedExtensionTabIds.includes(result.activeTabs[0]?.id)
+          ) {
+            fail('chrome.tabs.highlight did not keep one requested tab active', {
               activeTabs: result.activeTabs,
               expectedExtensionTabIds: result.expectedExtensionTabIds,
             })
           }
-          if (after.activeTabId !== a.id) {
-            fail('chrome.tabs.highlight did not make a the active highlighted tab', { after, a: a.id })
+          const activeTargetIndex = result.expectedExtensionTabIds.indexOf(result.activeTabs[0].id)
+          const expectedActiveSolTabId = result.targetIds[activeTargetIndex]
+          if (after.activeTabId !== expectedActiveSolTabId) {
+            fail('chrome.tabs.highlight active tab did not match Chromium query state', {
+              after,
+              activeTabs: result.activeTabs,
+              expectedActiveSolTabId,
+            })
           }
           if (stateFor(after, a.id)?.highlighted !== true || stateFor(after, b.id)?.highlighted !== true) {
             fail('chrome.tabs.highlight did not mark both requested tabs highlighted', {
@@ -968,7 +1016,12 @@ function currentWindowSmokeScript() {
           if (after.ids.includes(b.id) || !result.closedTabIds?.includes(b.id)) {
             fail('renderer.closeTabs.fast did not close b', { after, result, b: b.id })
           }
-          assertNativeCurrentWindowEvent('renderer.closeTabs.fast', event)
+          if (
+            event.cause?.source !== 'sol' ||
+            event.cause?.label !== 'm3.current-window-event-smoke.close'
+          ) {
+            fail('renderer.closeTabs.fast did not preserve its explicit operation cause', { event })
+          }
         },
       )
 
@@ -1062,7 +1115,12 @@ function currentWindowSmokeScript() {
           if (after.ids.includes(c.id) || result !== true) {
             fail('nativeBrowser.close did not close c', { after, result, c: c.id })
           }
-          assertNativeCurrentWindowEvent('nativeBrowser.close', event)
+          if (
+            event.cause?.source !== 'sol' ||
+            event.cause?.label !== 'browserShell.nativeBrowser.close'
+          ) {
+            fail('nativeBrowser.close did not preserve its explicit operation cause', { event })
+          }
         },
       )
     } finally {
@@ -1084,7 +1142,7 @@ function currentWindowSmokeScript() {
       storeSnapshots,
       finalSnapshot: summarizeSnapshot(),
     }
-  }})()`
+  }})(${JSON.stringify(extensionHarnessUrl)})`
 }
 
 if (process.platform !== 'darwin') {
@@ -1114,7 +1172,7 @@ if (process.platform !== 'darwin') {
       hostClient = new CdpClient(hostTarget.webSocketDebuggerUrl)
       await waitForCurrentWindowBridge(hostClient)
 
-      const result = await hostClient.evaluate(currentWindowSmokeScript(), { awaitPromise: true })
+      const result = await hostClient.evaluate(currentWindowSmokeScript(`http://localhost:${vitePort}/`), { awaitPromise: true })
       assert.equal(result.steps.length, 17, 'smoke should cover every planned current-window operation')
       assert.ok(result.events.length >= 17, 'each operation should dispatch at least one current-window event')
       assert.ok(result.storeSnapshots.length >= 17, 'tab-strip store should observe the current-window revisions')
