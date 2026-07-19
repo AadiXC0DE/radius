@@ -29,6 +29,8 @@ interface UseSidebarTabReorderShimsArgs {
     options?: {
       anchorTabId?: number | null
       anchorPosition?: 'before' | 'after'
+      operationId?: string
+      onBeforeAuthoritativeSnapshotFold?: () => void
     },
   ) => Promise<{ acceptedRevision: number } | null> | { acceptedRevision: number } | null
   reorderTabBlock: (tabIds: readonly number[], newIndex: number) => void
@@ -50,6 +52,10 @@ export interface SidebarTabReorderShims {
     tabIds: readonly number[],
     newIndex: number,
     targetGroup: TabGroupMembershipTarget,
+    options?: {
+      operationId?: string
+      onBeforeAuthoritativeSnapshotFold?: () => void
+    },
   ) => Promise<{ acceptedRevision: number } | null> | { acceptedRevision: number } | null
   /** Reorder a block within the unpinned frame. */
   reorderUnpinnedTabBlock: (tabIds: readonly number[], newIndex: number) => void
@@ -175,6 +181,10 @@ export function useSidebarTabReorderShims({
       tabIds: readonly number[],
       newIndex: number,
       targetGroup: TabGroupMembershipTarget,
+      options?: {
+        operationId?: string
+        onBeforeAuthoritativeSnapshotFold?: () => void
+      },
     ) => {
       const draggedTabIds = new Set(tabIds)
       const targetPinnedGroup = targetGroup
@@ -238,7 +248,10 @@ export function useSidebarTabReorderShims({
         targetGroup,
         targetPinnedGroup,
       })
-      return moveTabToSidebarSlot(tabIds, absoluteIndex, targetGroup, anchorOptions)
+      return moveTabToSidebarSlot(tabIds, absoluteIndex, targetGroup, {
+        ...anchorOptions,
+        ...options,
+      })
     },
     [
       moveTabToSidebarSlot,

@@ -12,9 +12,20 @@ import {
   endSidebarDragPerformanceSession,
   recordSidebarDragPerformanceCounter,
 } from '@renderer/features/tabs/lib/sidebar-drag-performance'
+import {
+  beginSidebarDragFrameBenchmarkDecision,
+  beginSidebarDragFrameBenchmarkPointerSample,
+  endSidebarDragFrameBenchmarkDecision,
+  resetSidebarDragFrameBenchmarkState,
+} from '@renderer/features/tabs/lib/sidebar-drag-frame-benchmark'
 
 function captureSidebarPointerMoveFrame(event: PointerEvent): SidebarPointerMoveFrame {
   return {
+    benchmarkSample: beginSidebarDragFrameBenchmarkPointerSample({
+      clientX: event.clientX,
+      clientY: event.clientY,
+      pointerId: event.pointerId,
+    }),
     clientX: event.clientX,
     clientY: event.clientY,
     pointerId: event.pointerId,
@@ -84,6 +95,7 @@ export function useSidebarPointerGestureController(options: UseSidebarPointerGes
     context.clearSidebarBlockReorderPreview()
     context.clearSidebarRuntimeReorderPreview()
     context.clearSidebarDragScene()
+    resetSidebarDragFrameBenchmarkState()
     context.setTornOutTabId(null)
     context.setReorderingTabId(null)
     endSidebarDragPerformanceSession('finish-drag-session')
@@ -97,12 +109,14 @@ export function useSidebarPointerGestureController(options: UseSidebarPointerGes
   const dispatchPointerMoveFrame = useCallback((frame: SidebarPointerMoveFrame) => {
     const context = flowContextRef.current
     if (!context) return
+    beginSidebarDragFrameBenchmarkDecision(frame.benchmarkSample)
     pointerMoveFrameActiveRef.current = true
     try {
       recordSidebarDragPerformanceCounter('visualFrames')
       if (handleSidebarGroupPointerMove(frame, context) !== false) return
       handleSidebarTabPointerMove(frame, context)
     } finally {
+      endSidebarDragFrameBenchmarkDecision()
       pointerMoveFrameActiveRef.current = false
     }
   }, [])

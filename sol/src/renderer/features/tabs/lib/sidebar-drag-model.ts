@@ -198,6 +198,32 @@ export function shouldHoldSidebarNormalPendingReorder(input: {
   return false
 }
 
+export function shouldHoldSidebarMembershipBoundaryTransition(input: {
+  acceptedClientY: number | null
+  candidateTarget: SidebarDropTarget
+  pendingTarget: SidebarDropTarget | null
+  pointerClientY: number
+  reverseHysteresisPx: number
+}): boolean {
+  if (
+    input.acceptedClientY === null ||
+    input.pendingTarget === null ||
+    input.reverseHysteresisPx <= 0 ||
+    input.candidateTarget.orderIndex !== input.pendingTarget.orderIndex
+  ) {
+    return false
+  }
+
+  const candidateGroupId = input.candidateTarget.targetGroup?.groupId ?? null
+  const pendingGroupId = input.pendingTarget.targetGroup?.groupId ?? null
+  const crossesGroupBoundary =
+    (candidateGroupId === null && pendingGroupId !== null) ||
+    (candidateGroupId !== null && pendingGroupId === null)
+  if (!crossesGroupBoundary) return false
+
+  return Math.abs(input.pointerClientY - input.acceptedClientY) < input.reverseHysteresisPx
+}
+
 export function resolveSidebarGroupAcceptedTargetReorder(input: {
   acceptedClientY: number | null
   acceptedTargetIndex: number | null

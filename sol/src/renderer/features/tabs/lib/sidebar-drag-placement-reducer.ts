@@ -23,6 +23,7 @@ export type SidebarDragPlacementReducerInput = {
   direction: SidebarDragDirection
   draggedTabIds: readonly number[]
   geometry: SidebarDragGeometry
+  holdPendingMembershipBoundary?: boolean
   leadingEdgePlacementSlot: PreparedSidebarDragPlacementSlot
   lookup?: SidebarDragPreparedLookup
   memory: SidebarDragMemory
@@ -145,6 +146,42 @@ export function resolveSidebarDragPlacementDecision(
 ): SidebarDragPlacementDecision {
   const rawDropTarget = input.rawPlacementSlot.dropTarget
   const leadingEdgeDropTarget = input.leadingEdgePlacementSlot.dropTarget
+  if (input.holdPendingMembershipBoundary && input.pendingMembership) {
+    const pendingDropTarget: SidebarDropTarget = {
+      orderIndex: input.pendingMembership.targetOrderIndex,
+      targetGroup: input.pendingMembership.targetGroupId
+        ? {
+            groupId: input.pendingMembership.targetGroupId,
+            tabIndex: input.pendingMembership.targetGroupTabIndex ?? undefined,
+          }
+        : null,
+    }
+    const placementSlot = placementSlotForDropTarget({
+      dropTarget: pendingDropTarget,
+      leadingEdgePlacementSlot: input.leadingEdgePlacementSlot,
+      rawPlacementSlot: input.rawPlacementSlot,
+    })
+    const placement = placementSlot?.placement ?? sidebarDragPlacementFromDropTarget({
+      dropTarget: pendingDropTarget,
+    })
+    const region = placementSlot?.region ?? (
+      placement.kind === 'group' || placement.kind === 'pinned-group'
+        ? {
+            groupId: placement.groupId,
+            kind: 'inside-group-index' as const,
+            tabIndex: placement.tabIndex,
+          }
+        : { kind: 'outside' as const }
+    )
+    return {
+      dropTarget: pendingDropTarget,
+      memory: { ...input.memory },
+      neutralReason: null,
+      placement,
+      placementSlot,
+      region,
+    }
+  }
   const rawDropTargetGroupId = rawDropTarget.targetGroup?.groupId ?? null
   const hasNoActivePendingGroup =
     input.pendingMembership === null ||
@@ -200,16 +237,24 @@ export function resolveSidebarDragPlacementDecision(
     leadingEdgeDropTarget.targetGroup?.groupId === input.pendingMembership.targetGroupId
       ? leadingEdgeDropTarget.targetGroup
       : null
+  const shouldUseRawExternalGroupPosition =
+    input.sourceGroupId === null &&
+    input.pendingMembership?.sourceGroupId === null &&
+    input.pendingMembership.targetGroupId !== null &&
+    rawDropTarget.targetGroup?.groupId === input.pendingMembership.targetGroupId &&
+    leadingEdgeDropTarget.targetGroup?.groupId === input.pendingMembership.targetGroupId
   const effectiveRawDropTarget = reconcileGroupDropTargetWithOrderIndex(input, {
     ...rawDropTarget,
-    orderIndex: isCrossGroupHandoff || shouldUseRawAfterCrossGroupExit
+    orderIndex: isCrossGroupHandoff || shouldUseRawAfterCrossGroupExit || shouldUseRawExternalGroupPosition
       ? rawDropTarget.orderIndex
       : leadingEdgeDropTarget.orderIndex,
-    targetGroup: leadingEdgeGroupTarget ??
-      pendingLeadingEdgeGroupTarget ??
-      (isCrossGroupHandoff
-        ? null
-        : rawDropTarget.targetGroup),
+    targetGroup: shouldUseRawExternalGroupPosition
+      ? rawDropTarget.targetGroup
+      : leadingEdgeGroupTarget ??
+        pendingLeadingEdgeGroupTarget ??
+        (isCrossGroupHandoff
+          ? null
+          : rawDropTarget.targetGroup),
   })
 
   const rawTargetGroupId = effectiveRawDropTarget.targetGroup?.groupId ?? null

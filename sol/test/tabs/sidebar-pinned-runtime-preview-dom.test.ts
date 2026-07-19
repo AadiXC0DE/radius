@@ -36,13 +36,15 @@ function makeRuntimeElement(document: Document, transform: string) {
   const element = document.createElement('button')
   element.dataset.sidebarPinnedRuntimeCleanupToken = 'stale-cleanup'
   element.dataset.sidebarPinnedRuntimeTransform = 'true'
-  element.style.setProperty('transform', transform)
-  element.style.setProperty(
+    element.style.setProperty('transform', transform)
+    element.style.setProperty('transform-origin', 'top left')
+    element.style.setProperty(
     'transition',
     'transform 150ms cubic-bezier(0.22, 1, 0.36, 1)',
     'important',
   )
-  element.style.setProperty('will-change', 'transform')
+    element.style.setProperty('will-change', 'transform')
+    element.style.setProperty('width', '52px')
   return element
 }
 
@@ -86,7 +88,9 @@ test('committed pinned layout clears every runtime transform without a transitio
     for (const element of [first, second]) {
       assert.equal(element.style.transform, '')
       assert.equal(element.style.transition, '')
+      assert.equal(element.style.transformOrigin, '')
       assert.equal(element.style.willChange, '')
+      assert.equal(element.style.width, '')
       assert.equal(element.dataset.sidebarPinnedRuntimeCleanupToken, undefined)
       assert.equal(element.dataset.sidebarPinnedRuntimeTransform, undefined)
     }

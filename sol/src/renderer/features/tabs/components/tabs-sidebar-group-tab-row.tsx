@@ -9,6 +9,7 @@ import {
 import { BrowserChromeTitleText } from '@renderer/features/tabs/components/browser-chrome-title-text'
 import { TabTitleInlineEditor } from '@renderer/features/tabs/components/tab-title-inline-editor'
 import { TabsSidebarSplitSegments } from '@renderer/features/tabs/components/tabs-sidebar-split-segments'
+import { TabsSidebarTabChromeLayout } from '@renderer/features/tabs/components/tabs-sidebar-tab-chrome-layout'
 import {
   getBrowserTabChromeDiffStats,
   getBrowserTabChromeTitle,
@@ -240,18 +241,19 @@ function TabsSidebarGroupTabRowComponent({
               editingTabTitle={derived.splitEditingTabTitle}
             />
           ) : (
-            <>
-              <span className="tabs-sidebar__favicon-cluster">
-                <SidebarFavicon src={groupFavicon} />
-                <SidebarAudioIndicator
-                  audible={groupTab.audible === true}
-                  muted={groupTab.muted === true}
-                  onToggleMuted={() => actions.toggleTabMuted(groupTab.tabId, groupTab.muted === true)}
-                />
-                <SidebarTerminalCommandIndicator tabId={groupTab.tabId} />
-              </span>
-              <span className="tabs-sidebar__title-cluster">
-                {derived.editingTitleValue !== null ? (
+            <TabsSidebarTabChromeLayout
+              leading={(
+                <>
+                  <SidebarFavicon src={groupFavicon} />
+                  <SidebarAudioIndicator
+                    audible={groupTab.audible === true}
+                    muted={groupTab.muted === true}
+                    onToggleMuted={() => actions.toggleTabMuted(groupTab.tabId, groupTab.muted === true)}
+                  />
+                  <SidebarTerminalCommandIndicator tabId={groupTab.tabId} />
+                </>
+              )}
+              title={derived.editingTitleValue !== null ? (
                   <TabTitleInlineEditor
                     ariaLabel="Tab name"
                     className="tabs-sidebar__title tabs-sidebar__title-input"
@@ -269,25 +271,22 @@ function TabsSidebarGroupTabRowComponent({
                     title={groupTabTitle}
                   />
                 )}
-              </span>
-            </>
-          )}
-          {!groupIsSplit && (
-            <span className="tabs-sidebar__trailing-status">
-              <button
-                type="button"
-                className="tabs-sidebar__close"
-                onPointerDown={(event) => {
-                  event.stopPropagation()
-                }}
-                onClick={(event) => {
-                  actions.closeTab(derived.closeTabId, event)
-                }}
-                aria-label="Close tab"
-              >
-                <SidebarCloseIcon />
-              </button>
-            </span>
+              trailing={(
+                <button
+                  type="button"
+                  className="tabs-sidebar__close"
+                  onPointerDown={(event) => {
+                    event.stopPropagation()
+                  }}
+                  onClick={(event) => {
+                    actions.closeTab(derived.closeTabId, event)
+                  }}
+                  aria-label="Close tab"
+                >
+                  <SidebarCloseIcon />
+                </button>
+              )}
+            />
           )}
         </div>
       )}

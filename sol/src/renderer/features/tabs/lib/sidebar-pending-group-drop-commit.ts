@@ -21,7 +21,10 @@ export type MoveSidebarPendingGroupDrop = (
   tabIds: number[],
   targetOrderIndex: number,
   targetGroup: SidebarPendingGroupDropMoveTarget,
-  options?: { operationId?: string },
+  options?: {
+    operationId?: string
+    onBeforeAuthoritativeSnapshotFold?: () => void
+  },
 ) => SidebarPendingGroupDropCommitResult | null | Promise<SidebarPendingGroupDropCommitResult | null>
 
 export type SidebarPendingGroupDropCommitResult = {
@@ -50,6 +53,7 @@ export function resolveSidebarPendingGroupDropCommit(input: {
 
 export async function commitSidebarPendingGroupDrop(input: {
   moveTabToSidebarSlot: MoveSidebarPendingGroupDrop
+  onBeforeAuthoritativeSnapshotFold?: () => void
   operationId?: string
   pendingGroupDrop: SidebarPendingGroupDropCommitSource | null
   tabId: number
@@ -64,6 +68,9 @@ export async function commitSidebarPendingGroupDrop(input: {
     commit.tabIds,
     commit.targetOrderIndex,
     commit.targetGroup,
-    { operationId: input.operationId },
+    {
+      operationId: input.operationId,
+      onBeforeAuthoritativeSnapshotFold: input.onBeforeAuthoritativeSnapshotFold,
+    },
   )
 }

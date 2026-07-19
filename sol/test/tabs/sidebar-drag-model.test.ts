@@ -28,6 +28,7 @@ import {
   resolveSidebarGroupTargetBandReverseDirection,
   resolveSidebarSlotMovementDirection,
   resolveSidebarSourceGroupPlaceholderSide,
+  shouldHoldSidebarMembershipBoundaryTransition,
   shouldHoldSidebarNormalPendingReorder,
   type SidebarDragDirection,
   type SidebarDragMemory,
@@ -374,6 +375,68 @@ test('normal pending preview does not hold after meaningful reverse travel', () 
       pointerClientY: 122.84,
       reverseHysteresisPx: 12,
       sourceOrderIndex: 5,
+    }),
+    false,
+  )
+})
+
+test('group membership boundary holds same-index group-to-normal jitter', () => {
+  const pendingTarget = {
+    orderIndex: 2,
+    targetGroup: { groupId: 'g', tabIndex: 2 },
+  }
+
+  assert.equal(
+    shouldHoldSidebarMembershipBoundaryTransition({
+      acceptedClientY: 694.96,
+      candidateTarget: { orderIndex: 2, targetGroup: null },
+      pendingTarget,
+      pointerClientY: 694.34,
+      reverseHysteresisPx: 12,
+    }),
+    true,
+  )
+  assert.equal(
+    shouldHoldSidebarMembershipBoundaryTransition({
+      acceptedClientY: 694.96,
+      candidateTarget: { orderIndex: 2, targetGroup: null },
+      pendingTarget,
+      pointerClientY: 707.1,
+      reverseHysteresisPx: 12,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldHoldSidebarMembershipBoundaryTransition({
+      acceptedClientY: 683.31,
+      candidateTarget: { orderIndex: 2, targetGroup: { groupId: 'g', tabIndex: 2 } },
+      pendingTarget: { orderIndex: 2, targetGroup: null },
+      pointerClientY: 679.94,
+      reverseHysteresisPx: 12,
+    }),
+    true,
+    'the reverse normal-to-group crossing uses the same latch',
+  )
+})
+
+test('group membership boundary does not hold ordinary reorder or group-index changes', () => {
+  assert.equal(
+    shouldHoldSidebarMembershipBoundaryTransition({
+      acceptedClientY: 100,
+      candidateTarget: { orderIndex: 3, targetGroup: null },
+      pendingTarget: { orderIndex: 2, targetGroup: null },
+      pointerClientY: 101,
+      reverseHysteresisPx: 12,
+    }),
+    false,
+  )
+  assert.equal(
+    shouldHoldSidebarMembershipBoundaryTransition({
+      acceptedClientY: 100,
+      candidateTarget: { orderIndex: 2, targetGroup: { groupId: 'g', tabIndex: 2 } },
+      pendingTarget: { orderIndex: 2, targetGroup: { groupId: 'g', tabIndex: 1 } },
+      pointerClientY: 101,
+      reverseHysteresisPx: 12,
     }),
     false,
   )

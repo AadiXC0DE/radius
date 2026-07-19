@@ -22,6 +22,10 @@ const browserShellStyles = readSource('src/renderer/shared/styles/browser-shell.
 const dragGeometrySource = readSource('src/renderer/features/tabs/hooks/use-sidebar-drag-geometry.ts')
 const tabsContextSource = readSource('src/renderer/features/tabs/context/tabs-context.tsx')
 const pendingGroupDropHookSource = readSource('src/renderer/features/tabs/hooks/use-sidebar-pending-group-drop.ts')
+const sidebarComponentSource = readSource('src/renderer/features/tabs/components/tabs-sidebar.tsx')
+const sidebarDebugLogSource = readSource('src/renderer/features/tabs/lib/sidebar-drag-debug-log.ts')
+const browserShortcutsSource = readSource('src/main/lib/browser-shortcuts.ts')
+const preloadSource = readSource('src/preload/lib/browser-shell.ts')
 
 test('the narrowed tabs-bar context exposes the native sidebar slot command', () => {
   const contextTypeSource = sliceBetween(
@@ -87,7 +91,10 @@ test('existing-group sidebar inserts commit through a single JOIN moveTabs op', 
     /reorderManagerToTabIds\(nextOrder\)[\s\S]*?runtime\.sidebar-slot\.join-group/,
   )
   // Sol-authored commits fence their own echoes.
-  assert.match(moveSource, /noteAcceptedNativeTabTransaction\(result\)/)
+  assert.match(
+    moveSource,
+    /flushSync\(\(\) => \{\s*options\.onBeforeAuthoritativeSnapshotFold\?\.\(\)\s*noteAcceptedNativeTabTransaction\(committedTransactionResult\)/,
+  )
 })
 
 test('the first drop into an empty durable group commits its creation without a redundant JOIN', () => {
@@ -104,10 +111,8 @@ test('the first drop into an empty durable group commits its creation without a 
     moveSource,
     /const result = createdEmptyTargetGroupResult \?\? await applyNativeTabTransactionAsync\(\{[\s\S]*?label: 'runtime\.sidebar-slot\.join-group'/,
   )
-  assert.match(
-    moveSource,
-    /if \(!createdEmptyTargetGroupResult\) \{\s*noteAcceptedNativeTabTransaction\(result\)\s*\}/,
-  )
+  assert.match(moveSource, /committedTransactionResult = result/)
+  assert.doesNotMatch(moveSource, /if \(!createdEmptyTargetGroupResult\)/)
 })
 
 test('sidebar drops never apply local order after native transaction failure', () => {
@@ -118,7 +123,7 @@ test('sidebar drops never apply local order after native transaction failure', (
   )
   assert.match(
     moveSource,
-    /catch \(error\) \{\s*console\.warn\('\[browser-shell\] failed to sync native sidebar tab grouping', error\)\s*return null\s*\}/,
+    /catch \(error\) \{\s*console\.warn\('\[browser-shell\] failed to sync native sidebar tab grouping', error\)\s*releaseFailedTransactionSnapshot\(\)\s*return null\s*\}/,
   )
 })
 
@@ -161,7 +166,7 @@ test('anchor-tab commits re-resolve the drop index against the live order', () =
   assert.match(shimsSource, /anchorTabId: afterAnchorTabId, anchorPosition: 'after'/)
   assert.match(
     shimsSource,
-    /return moveTabToSidebarSlot\(tabIds, absoluteIndex, targetGroup, anchorOptions\)/,
+    /return moveTabToSidebarSlot\(tabIds, absoluteIndex, targetGroup, \{\s*\.\.\.anchorOptions,\s*\.\.\.options,\s*\}\)/,
     'the sidebar shim must preserve the native commit Promise so release cleanup waits for Chromium',
   )
 })
@@ -230,25 +235,152 @@ test('multi-leaf split-row drags never commit onto the pinned drop surface', () 
   )
 })
 
-test('normal sidebar release freezes preview until native commit and then restores visuals', () => {
+test('normal sidebar release starts ghost landing before native commit and hands off atomically', () => {
   const flowSource = readSource('src/renderer/features/tabs/hooks/sidebar-tab-pointer-flow.ts')
   const normalReleaseSource = sliceBetween(
     flowSource,
     'if (releasePlan.holdNormalRowsForPinnedHandoff) {',
     'const stripRect = readSidebarListClientRect()',
   )
-  assert.match(normalReleaseSource, /await commitPendingGroupDrop\(current\.tabId\)[\s\S]*?flushSync\(\(\) => \{/)
-  assert.match(normalReleaseSource, /flushSync\(\(\) => \{[\s\S]*?setDraggingTabId\(null\)/)
-  assert.match(normalReleaseSource, /flushSync\(\(\) => \{[\s\S]*?setReorderingTabId\(null\)/)
-  assert.match(normalReleaseSource, /flushSync\(\(\) => \{[\s\S]*?setRendererDragGhost\(null\)/)
   assert.match(
     normalReleaseSource,
-    /flushSync\(\(\) => \{[\s\S]*?\}\)\s*settleSidebarRuntimeReorderPreviewAfterCommit\(\)/,
+    /const ghostLanding = settleSidebarDragGhostToTarget\([\s\S]*?const committed = await commitPendingGroupDrop\(current\.tabId, \{[\s\S]*?onBeforeAuthoritativeSnapshotFold:[\s\S]*?handOffCommittedSidebarPresentation\(\{[\s\S]*?preserveDragGhost: true/,
   )
   assert.match(
     normalReleaseSource,
-    /if \(releasePlan\.shouldUnpinSourcePinnedTab\) \{[\s\S]*?clearPendingGroupDrop\(\)[\s\S]*?setTabPinned\(current\.tabId, false, \{[\s\S]*?anchorPosition:[\s\S]*?index: targetOrderIndex,[\s\S]*?\}\)[\s\S]*?\} else \{\s*await commitPendingGroupDrop\(current\.tabId\)/,
+    /clearSidebarDragScene\(\)[\s\S]*?await finishCommittedSidebarGhostLanding\(ghostLanding\)/,
   )
+  assert.match(flowSource, /const handOffCommittedSidebarPresentation[\s\S]*?setDraggingTabId\(null\)/)
+  assert.match(flowSource, /const handOffCommittedSidebarPresentation[\s\S]*?setReorderingTabId\(null\)/)
+  assert.match(flowSource, /const handOffCommittedSidebarPresentation[\s\S]*?setRendererDragGhost\(null\)/)
+  assert.match(
+    flowSource,
+    /const finishCommittedSidebarGhostLanding[\s\S]*?await landing[\s\S]*?clearSidebarDragGhostLanding\(\)[\s\S]*?setReorderingTabId\(null\)[\s\S]*?setRendererDragGhost\(null\)/,
+  )
+  assert.match(
+    flowSource,
+    /handoff-opacity:before-reveal[\s\S]*?flushSync[\s\S]*?handoff-opacity:after-reveal[\s\S]*?requestAnimationFrame[\s\S]*?handoff-frame:first-frame-after-reveal/,
+  )
+  assert.match(
+    flowSource,
+    /handoff-opacity:before-reveal[\s\S]*?captureSidebarTabHandoffDebugState\(current\.tabId\)[\s\S]*?handoff-opacity:after-reveal[\s\S]*?captureSidebarTabHandoffDebugState\(current\.tabId\)/,
+  )
+  assert.match(
+    normalReleaseSource,
+    /if \(!authoritativePresentationHandoffApplied\) \{[\s\S]*?flushSync/,
+  )
+  assert.match(
+    normalReleaseSource,
+    /if \(releasePlan\.shouldUnpinSourcePinnedTab\) \{[\s\S]*?clearPendingGroupDrop\(\)[\s\S]*?setTabPinned\(current\.tabId, false, \{[\s\S]*?anchorPosition:[\s\S]*?index: targetOrderIndex,[\s\S]*?\}\)[\s\S]*?\} else \{\s*const ghostLanding = settleSidebarDragGhostToTarget/,
+  )
+})
+
+test('sidebar ghost landing releases generic drag suppression while preserving the hidden row', () => {
+  const sidebarSource = readSource('src/renderer/features/tabs/components/tabs-sidebar.tsx')
+  const sidebarTabStyle = sliceBetween(
+    browserShellStyles,
+    '.tabs-sidebar__tab {',
+    '.tabs-sidebar__tab::after',
+  )
+  const activeSidebarTabStyle = sliceBetween(
+    browserShellStyles,
+    ".tabs-sidebar__tab[data-active='true'] {",
+    ":root.dark .tabs-sidebar__tab[data-active='true']",
+  )
+  assert.match(
+    sidebarSource,
+    /const \[sidebarDragGhostLandingActive, setSidebarDragGhostLandingActive\] = useState\(false\)/,
+  )
+  assert.match(
+    sidebarSource,
+    /const sidebarTabDragVisualActive =[\s\S]*?\(reorderingTabId !== null && !sidebarDragGhostLandingActive\)/,
+  )
+  assert.match(
+    sidebarSource,
+    /const settleSidebarDragGhostToTarget[\s\S]*?planSidebarGhostMotion\([\s\S]*?durationMs: 180[\s\S]*?ghost\.animate\(/,
+  )
+  assert.match(
+    sidebarSource,
+    /data-tab-ghost-landing=\{sidebarDragGhostLandingActive \? 'true' : 'false'\}/,
+  )
+  assert.doesNotMatch(
+    sidebarTabStyle,
+    /opacity\s+var\(--sidebar-motion-fast-duration\)/,
+    'the authoritative row must reveal immediately when the landing ghost hands off',
+  )
+  assert.doesNotMatch(
+    activeSidebarTabStyle,
+    /opacity\s+var\(--sidebar-motion-fast-duration\)/,
+    'the active authoritative row must also reveal immediately when the landing ghost hands off',
+  )
+})
+
+test('pinned-group release uses the same immediate ghost landing handoff', () => {
+  const flowSource = readSource('src/renderer/features/tabs/hooks/sidebar-tab-pointer-flow.ts')
+  const pinnedGroupReleaseSource = sliceBetween(
+    flowSource,
+    "if (releasePlan.kind === 'pinned-group') {",
+    "if (releasePlan.kind === 'pinned-tab') {",
+  )
+  assert.match(
+    pinnedGroupReleaseSource,
+    /const ghostLanding = settleSidebarDragGhostToTarget\([\s\S]*?const committed = await commitPendingGroupDrop/,
+  )
+  assert.match(
+    pinnedGroupReleaseSource,
+    /preserveDragGhost: true[\s\S]*?clearSidebarDragScene\(\)[\s\S]*?await finishCommittedSidebarGhostLanding\(ghostLanding\)/,
+  )
+})
+
+test('event-before-reply snapshots are quarantined until atomic presentation handoff', () => {
+  const runtimeSource = readSource('src/renderer/features/tabs/hooks/use-contentview-runtime.ts')
+  const moveSource = sliceBetween(
+    runtimeSource,
+    'const moveTabToSidebarSlot = React.useCallback',
+    'const captureActiveTab = React.useCallback',
+  )
+  const snapshotSource = sliceBetween(
+    runtimeSource,
+    'const reconcile = (snapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot)',
+    'const unsubscribe = getWebContentsNamespace().onCurrentWindowSnapshotChanged(reconcile)',
+  )
+
+  assert.match(moveSource, /transactionSnapshotGate\.begin\(operationId\)[\s\S]*?applyNativeTabTransactionAsync/)
+  assert.match(snapshotSource, /sidebarNativeTransactionSnapshotGateRef\.current\.quarantine\(snapshot\)[\s\S]*?return/)
+  assert.match(
+    moveSource,
+    /flushSync\(\(\) => \{\s*options\.onBeforeAuthoritativeSnapshotFold\?\.\(\)\s*noteAcceptedNativeTabTransaction/,
+  )
+  assert.match(
+    moveSource,
+    /\}\)\s*const quarantinedCompletion = transactionSnapshotGate\.complete/,
+  )
+})
+
+test('debug Cmd+A produces a durable sidebar observation marker from native and renderer input paths', () => {
+  assert.match(browserShortcutsSource, /SOL_SIDEBAR_DRAG_DEBUG_MARKER/)
+  assert.match(browserShortcutsSource, /SIDEBAR_DRAG_DEBUG_MARKER_ACCELERATOR = 'CommandOrControl\+A'/)
+  assert.match(browserShortcutsSource, /webContents\.send\(SIDEBAR_DRAG_DEBUG_MARKER_CHANNEL, payload\)/)
+  assert.match(preloadSource, /onSidebarDragDebugMarker:/)
+  assert.match(sidebarComponentSource, /event\.metaKey[\s\S]*?event\.code === 'KeyA'/)
+  assert.match(sidebarComponentSource, /logSidebarDragDebugAlways\('user-marker:command-a'/)
+  assert.match(sidebarComponentSource, /captureSidebarVisualDebugSnapshot\(\)/)
+  assert.match(sidebarComponentSource, /captureSidebarPointerHitDebugState/)
+})
+
+test('sidebar drag logs classify hypotheses and retain boundary and overlap evidence', () => {
+  assert.match(sidebarDebugLogSource, /event\.startsWith\('user-marker:'\)\) return 'H0'/)
+  assert.match(sidebarDebugLogSource, /event\.includes\('placeholder'\)\) return 'H1'/)
+  assert.match(sidebarDebugLogSource, /event\.includes\('hysteresis'\)\) return 'H2'/)
+  assert.match(sidebarDebugLogSource, /return 'H3'/)
+  assert.match(sidebarDebugLogSource, /return 'H4'/)
+  assert.match(sidebarDebugLogSource, /return 'H5'/)
+  assert.match(sidebarDebugLogSource, /overlapPx/)
+  assert.match(sidebarDebugLogSource, /runtimeProjectionTransform/)
+  const pointerFlowSource = readSource('src/renderer/features/tabs/hooks/sidebar-tab-pointer-flow.ts')
+  assert.match(pointerFlowSource, /move:boundary-transition/)
+  assert.match(pointerFlowSource, /move:placeholder-transition/)
+  assert.match(pointerFlowSource, /move:visual-overlap-detected/)
 })
 
 test('starting a new gesture synchronously clears an interrupted settle frame', () => {

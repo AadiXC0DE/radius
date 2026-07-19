@@ -226,7 +226,7 @@ test('pinned section anchor margin keeps normal rows on the row-step grid with a
   assert.equal(resolveSidebarPinnedSectionAnchorMarginPx(2), -4)
 })
 
-test('pinned runtime preview falls back to structural layout for normal-to-pinned insertion', () => {
+test('pinned runtime preview projects normal-to-pinned insertion without structural fallback', () => {
   const currentTable = prepareSidebarPinnedTargetTable({
     metrics: {
       paddingLeft: 8,
@@ -263,7 +263,18 @@ test('pinned runtime preview falls back to structural layout for normal-to-pinne
     previewTable,
   })
 
-  assert.equal(command, null)
+  assert.ok(command)
+  assert.equal(command.sectionMarginBottomPx, -4)
+  assert.equal(command.sectionMinHeightPx, 56)
+  assert.deepEqual([...command.transforms], [
+    ['pinned:b', 'translate3d(39px, 0px, 0)'],
+    ['pinned:c', 'translate3d(20px, 0px, 0)'],
+  ])
+  assert.deepEqual([...command.widths], [
+    ['pinned:a', 52],
+    ['pinned:b', 52],
+    ['pinned:c', 52],
+  ])
 })
 
 test('pinned runtime preview precomputes source-pinned reorder shifts', () => {
@@ -300,9 +311,10 @@ test('pinned runtime preview precomputes source-pinned reorder shifts', () => {
     ['pinned:c', 'translate3d(-58px, 0px, 0)'],
     ['pinned:d', 'translate3d(-58px, 0px, 0)'],
   ])
+  assert.deepEqual([...command.widths], [])
 })
 
-test('pinned runtime preview falls back to structural layout when insertion needs a new pinned row', () => {
+test('pinned runtime preview reserves a new row without structural fallback', () => {
   const currentTable = prepareSidebarPinnedTargetTable({
     metrics: {
       paddingLeft: 8,
@@ -340,7 +352,11 @@ test('pinned runtime preview falls back to structural layout when insertion need
     previewTable,
   })
 
-  assert.equal(command, null)
+  assert.ok(command)
+  assert.equal(command.sectionMarginBottomPx, -4)
+  assert.equal(command.sectionMinHeightPx, 102)
+  assert.deepEqual([...command.transforms], [])
+  assert.deepEqual([...command.widths], [])
 })
 
 test('collapsed single pinned drag-out still leaves a pinned re-entry target', () => {

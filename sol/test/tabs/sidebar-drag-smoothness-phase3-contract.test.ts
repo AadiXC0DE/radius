@@ -4,6 +4,8 @@ import { resolve } from 'node:path'
 import test from 'node:test'
 
 import {
+  SIDEBAR_FOOTER_RUNTIME_ROW_KEY,
+  mergeSidebarRuntimeTransformCommands,
   prepareSidebarDragTransaction,
   resolvePreparedSidebarDragTargetCommand,
   resolveSidebarDragTransactionProjection,
@@ -13,6 +15,10 @@ import {
   buildSidebarLayoutSnapshot,
   buildSidebarSlotsWithPlaceholder,
 } from '../../src/renderer/features/tabs/lib/sidebar-layout-model.ts'
+import {
+  buildSidebarGroupSectionMap,
+  type SidebarGroupSectionModel,
+} from '../../src/renderer/features/tabs/lib/sidebar-sections.ts'
 import type { TabGroup } from '../../src/renderer/features/tabs/groups/tab-groups.ts'
 
 const repoRoot = resolve(import.meta.dirname, '../..')
@@ -41,7 +47,11 @@ function group(id: string, tabIds: number[]): TabGroup {
   } as unknown as TabGroup
 }
 
-function layout(entries: Entry[], groups: TabGroup[]) {
+function layout(
+  entries: Entry[],
+  groups: TabGroup[],
+  sectionByGroupId: ReadonlyMap<string, SidebarGroupSectionModel> = new Map(),
+) {
   const slots = buildSidebarSlotsWithPlaceholder(
     entries,
     groups,
@@ -53,7 +63,7 @@ function layout(entries: Entry[], groups: TabGroup[]) {
   return buildSidebarLayoutSnapshot({
     hoverInsertionState: null,
     pendingGroupDrop: null,
-    sectionByGroupId: new Map(),
+    sectionByGroupId,
     slots,
   })
 }
@@ -167,6 +177,408 @@ test('unenumerated targets still miss without leaking commands into the table', 
   assert.equal(transaction.targetTable.commands.size, 0)
 })
 
+test('pinned-group drag scene prepares transform-only group insertion targets', () => {
+  const pinned = { ...group('pinned', [2, 3]), pinned: true }
+  const baseEntries = [entry(2), entry(3)]
+  const transactionEntries = [...baseEntries, entry(1)]
+  const baseLayout = layout(baseEntries, [pinned])
+  const transaction = prepareSidebarDragTransaction({
+    activeDrag: {
+      draggedTabIds: [1],
+      sourceGroupId: null,
+    },
+    baseLayout,
+    dragSourceGroupPlaceholder: null,
+    entries: transactionEntries,
+    getEntryTabIds: (candidate: Entry) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate: Entry) => candidate.tabId,
+    hoverInsertionState: null,
+    layoutScope: 'pinned-groups',
+    normalGroups: [pinned],
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: false,
+    tabGroups: [pinned],
+  })
+  const target = {
+    kind: 'pending-drop' as const,
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'up' as const,
+        kind: 'insideGroup' as const,
+        sourceGroupId: null,
+        targetGroupId: 'pinned',
+        targetGroupTabIndex: 1,
+        targetOrderIndex: 1,
+      },
+      sourceGroupId: null,
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: 'pinned',
+      targetGroupTabIndex: 1,
+      targetOrderIndex: 1,
+    },
+  }
+
+  const command = resolvePreparedSidebarDragTargetCommand(transaction, target)
+
+  assert.ok(command)
+  assert.equal(command.runtimeCommand.containerHeightPx, baseLayout.totalHeight + 38)
+  assert.deepEqual(command.runtimeCommand.targetLayout, {
+    height: 34,
+    top: 84,
+  })
+  assert.ok(command.runtimeCommand.transforms.size > 0)
+})
+
+test('pinned project groups accept a validated section-aware live order index', () => {
+  const sol = {
+    ...group('sol', [1, 2, 3]),
+    kind: 'project-chat' as const,
+    pinned: true,
+    projectId: '/tmp/Sol',
+  }
+  const codex = {
+    ...group('codex', [4, 5]),
+    kind: 'project-chat' as const,
+    pinned: true,
+    projectId: '/tmp/Codex',
+  }
+  const entries = [entry(1), entry(2), entry(3), entry(4), entry(5)]
+  const transaction = prepareSidebarDragTransaction({
+    activeDrag: { draggedTabIds: [2], sourceGroupId: 'sol' },
+    baseLayout: layout(entries, [sol, codex]),
+    dragSourceGroupPlaceholder: null,
+    entries,
+    getEntryTabIds: (candidate: Entry) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate: Entry) => candidate.tabId,
+    hoverInsertionState: null,
+    layoutScope: 'pinned-groups',
+    normalGroups: [sol, codex],
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: true,
+    tabGroups: [sol, codex],
+  })
+  const target = {
+    kind: 'pending-drop' as const,
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'down' as const,
+        kind: 'insideGroup' as const,
+        sourceGroupId: 'sol',
+        targetGroupId: 'codex',
+        targetGroupTabIndex: 2,
+        targetOrderIndex: 5,
+      },
+      sourceGroupId: 'sol',
+      tabId: 2,
+      tabIds: [2],
+      targetGroupId: 'codex',
+      targetGroupTabIndex: 2,
+      targetOrderIndex: 5,
+    },
+  }
+
+  const command = resolvePreparedSidebarDragTargetCommand(transaction, target)
+
+  assert.ok(command)
+  assert.ok(command.runtimeCommand.targetLayout)
+  assert.equal(
+    transaction.targetTable.commands.get(sidebarDragTransactionTargetSignature(target)),
+    command,
+  )
+})
+
+test('external tab entering the first Codex position preserves the earlier Sol project block', () => {
+  const sol = {
+    ...group('sol', [1]),
+    kind: 'project-chat' as const,
+    pinned: true,
+    projectId: '/tmp/Sol',
+  }
+  const codex = {
+    ...group('codex', [2, 3]),
+    kind: 'project-chat' as const,
+    pinned: true,
+    projectId: '/tmp/Codex',
+  }
+  const sectionByGroupId = buildSidebarGroupSectionMap({
+    groups: [sol, codex],
+    projectsById: {
+      '/tmp/Sol': { id: '/tmp/Sol', label: 'Sol', rootPath: '/tmp/Sol' },
+      '/tmp/Codex': { id: '/tmp/Codex', label: 'Codex', rootPath: '/tmp/Codex' },
+    },
+  })
+  const baseEntries = [entry(1), entry(2), entry(3)]
+  const baseLayout = layout(baseEntries, [sol, codex], sectionByGroupId)
+  const codexFirstTab = baseLayout.rows.find((row) =>
+    row.kind === 'group-tab' && row.group.id === codex.id
+  )
+  assert.ok(codexFirstTab)
+
+  const transaction = prepareSidebarDragTransaction({
+    activeDrag: { draggedTabIds: [9], sourceGroupId: null },
+    baseLayout,
+    dragSourceGroupPlaceholder: null,
+    entries: [...baseEntries, entry(9)],
+    getEntryTabIds: (candidate: Entry) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate: Entry) => candidate.tabId,
+    hoverInsertionState: null,
+    layoutScope: 'pinned-groups',
+    normalGroups: [sol, codex],
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    sectionByGroupId,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: false,
+    tabGroups: [sol, codex],
+  })
+  const target = {
+    kind: 'pending-drop' as const,
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'up' as const,
+        kind: 'insideGroup' as const,
+        sourceGroupId: null,
+        targetGroupId: codex.id,
+        targetGroupTabIndex: 0,
+        targetOrderIndex: 0,
+      },
+      sourceGroupId: null,
+      tabId: 9,
+      tabIds: [9],
+      targetGroupId: codex.id,
+      targetGroupTabIndex: 0,
+      targetOrderIndex: 0,
+    },
+  }
+
+  const command = resolvePreparedSidebarDragTargetCommand(transaction, target)
+
+  assert.ok(command)
+  assert.deepEqual(command.runtimeCommand.targetLayout, codexFirstTab.layout)
+  assert.equal(
+    [...command.runtimeCommand.transforms.keys()].some((key) => key.startsWith('section-header:')),
+    false,
+  )
+  assert.equal(command.runtimeCommand.transforms.has(`group-header:${codex.id}`), false)
+  assert.equal(command.runtimeCommand.transforms.has(`group-header:${sol.id}`), false)
+})
+
+test('cross-section preview merges target insertion with source vacancy atomically', () => {
+  const normal = group('normal', [1, 2])
+  const pinned = { ...group('pinned', [3, 4]), pinned: true }
+  const target = {
+    kind: 'pending-drop' as const,
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'up' as const,
+        kind: 'insideGroup' as const,
+        sourceGroupId: 'normal',
+        targetGroupId: 'pinned',
+        targetGroupTabIndex: 1,
+        targetOrderIndex: 1,
+      },
+      sourceGroupId: 'normal',
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: 'pinned',
+      targetGroupTabIndex: 1,
+      targetOrderIndex: 1,
+    },
+  }
+  const normalBaseEntries = [entry(1), entry(2)]
+  const normalTransaction = prepareSidebarDragTransaction({
+    activeDrag: { draggedTabIds: [1], sourceGroupId: 'normal' },
+    baseLayout: layout(normalBaseEntries, [normal]),
+    dragSourceGroupPlaceholder: null,
+    entries: normalBaseEntries,
+    getEntryTabIds: (candidate: Entry) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate: Entry) => candidate.tabId,
+    hoverInsertionState: null,
+    normalGroups: [normal],
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: true,
+    tabGroups: [normal, pinned],
+  })
+  const pinnedBaseEntries = [entry(3), entry(4)]
+  const pinnedBaseLayout = layout(pinnedBaseEntries, [pinned])
+  const pinnedTransaction = prepareSidebarDragTransaction({
+    activeDrag: { draggedTabIds: [1], sourceGroupId: 'normal' },
+    baseLayout: pinnedBaseLayout,
+    dragSourceGroupPlaceholder: null,
+    entries: [...pinnedBaseEntries, entry(1)],
+    getEntryTabIds: (candidate: Entry) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate: Entry) => candidate.tabId,
+    hoverInsertionState: null,
+    layoutScope: 'pinned-groups',
+    normalGroups: [pinned],
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: false,
+    tabGroups: [normal, pinned],
+  })
+
+  const targetCommand = resolvePreparedSidebarDragTargetCommand(pinnedTransaction, target)
+  const sourceCommand = resolvePreparedSidebarDragTargetCommand(normalTransaction, target)
+
+  assert.ok(targetCommand)
+  assert.ok(sourceCommand)
+  assert.equal(sourceCommand.runtimeCommand.targetLayout, null)
+  assert.equal(
+    sourceCommand.runtimeCommand.transforms.get(SIDEBAR_FOOTER_RUNTIME_ROW_KEY),
+    'translate3d(0, -38px, 0)',
+  )
+  const merged = mergeSidebarRuntimeTransformCommands([
+    targetCommand.runtimeCommand,
+    sourceCommand.runtimeCommand,
+  ])
+  assert.equal(merged.containerHeightPx, pinnedBaseLayout.totalHeight + 38)
+  assert.deepEqual(merged.targetLayout, targetCommand.runtimeCommand.targetLayout)
+  assert.equal(merged.transforms.has(SIDEBAR_FOOTER_RUNTIME_ROW_KEY), false)
+})
+
+test('cross-section source shrink is projected from pinned groups into normal groups', () => {
+  const pinned = { ...group('pinned', [1, 2]), pinned: true }
+  const normal = group('normal', [3, 4])
+  const target = {
+    kind: 'pending-drop' as const,
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'down' as const,
+        kind: 'insideGroup' as const,
+        sourceGroupId: 'pinned',
+        targetGroupId: 'normal',
+        targetGroupTabIndex: 1,
+        targetOrderIndex: 1,
+      },
+      sourceGroupId: 'pinned',
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: 'normal',
+      targetGroupTabIndex: 1,
+      targetOrderIndex: 1,
+    },
+  }
+  const normalBaseEntries = [entry(3), entry(4)]
+  const normalTransaction = prepareSidebarDragTransaction({
+    activeDrag: { draggedTabIds: [1], sourceGroupId: 'pinned' },
+    baseLayout: layout(normalBaseEntries, [normal]),
+    dragSourceGroupPlaceholder: null,
+    entries: [...normalBaseEntries, entry(1)],
+    getEntryTabIds: (candidate: Entry) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate: Entry) => candidate.tabId,
+    hoverInsertionState: null,
+    normalGroups: [normal],
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: false,
+    tabGroups: [pinned, normal],
+  })
+  const pinnedBaseEntries = [entry(1), entry(2)]
+  const pinnedBaseLayout = layout(pinnedBaseEntries, [pinned])
+  const pinnedTransaction = prepareSidebarDragTransaction({
+    activeDrag: { draggedTabIds: [1], sourceGroupId: 'pinned' },
+    baseLayout: pinnedBaseLayout,
+    dragSourceGroupPlaceholder: null,
+    entries: pinnedBaseEntries,
+    getEntryTabIds: (candidate: Entry) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate: Entry) => candidate.tabId,
+    hoverInsertionState: null,
+    layoutScope: 'pinned-groups',
+    normalGroups: [pinned],
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: true,
+    tabGroups: [pinned, normal],
+  })
+
+  const targetCommand = resolvePreparedSidebarDragTargetCommand(normalTransaction, target)
+  const sourceCommand = resolvePreparedSidebarDragTargetCommand(pinnedTransaction, target)
+
+  assert.ok(targetCommand)
+  assert.ok(sourceCommand)
+  assert.equal(sourceCommand.runtimeCommand.containerHeightPx, pinnedBaseLayout.totalHeight - 38)
+  const merged = mergeSidebarRuntimeTransformCommands([
+    targetCommand.runtimeCommand,
+    sourceCommand.runtimeCommand,
+  ])
+  assert.equal(merged.containerHeightPx, pinnedBaseLayout.totalHeight - 38)
+  assert.deepEqual(merged.targetLayout, targetCommand.runtimeCommand.targetLayout)
+  assert.equal(merged.transforms.has(SIDEBAR_FOOTER_RUNTIME_ROW_KEY), false)
+})
+
+test('last-tab cross-section removal stays on the structural fallback', () => {
+  const normal = group('normal', [1])
+  const pinned = { ...group('pinned', [2, 3]), pinned: true }
+  const normalTransaction = prepareSidebarDragTransaction({
+    activeDrag: { draggedTabIds: [1], sourceGroupId: 'normal' },
+    baseLayout: layout([entry(1)], [normal]),
+    dragSourceGroupPlaceholder: null,
+    entries: [entry(1)],
+    getEntryTabIds: (candidate: Entry) => candidate.leaves.map((leaf) => leaf.tabId),
+    getTabId: (candidate: Entry) => candidate.tabId,
+    hoverInsertionState: null,
+    normalGroups: [normal],
+    pinningPreviewTabId: null,
+    pinningPreviewTabIsGrouped: false,
+    shouldUsePinnedPreviewPlaceholder: false,
+    sourceGroupBelongsToNormalLayout: true,
+    tabGroups: [normal, pinned],
+  })
+  const target = {
+    kind: 'pending-drop' as const,
+    pendingGroupDrop: {
+      previewState: {
+        direction: 'up' as const,
+        kind: 'insideGroup' as const,
+        sourceGroupId: 'normal',
+        targetGroupId: 'pinned',
+        targetGroupTabIndex: 1,
+        targetOrderIndex: 1,
+      },
+      sourceGroupId: 'normal',
+      tabId: 1,
+      tabIds: [1],
+      targetGroupId: 'pinned',
+      targetGroupTabIndex: 1,
+      targetOrderIndex: 1,
+    },
+  }
+
+  assert.equal(resolvePreparedSidebarDragTargetCommand(normalTransaction, target), null)
+})
+
+test('runtime ownership clears a stale structural fallback and updates the divider geometry', () => {
+  const pendingDropHook = readSource('src/renderer/features/tabs/hooks/use-sidebar-pending-group-drop.ts')
+  const tabsSidebar = readSource('src/renderer/features/tabs/components/tabs-sidebar.tsx')
+
+  assert.match(
+    pendingDropHook,
+    /updatePendingGroupDropCommitIntent[\s\S]{0,800}?setPendingGroupDrop\(null\)/,
+  )
+  assert.match(
+    tabsSidebar,
+    /applyPinnedGroupsRuntimeGeometry[\s\S]{0,1200}?--tabs-sidebar-section-boundary-y/,
+  )
+  assert.match(
+    tabsSidebar,
+    /setPinnedGroupsRuntimeGeometry[\s\S]{0,350}?applyPinnedGroupsRuntimeGeometry\(heightPx\)/,
+  )
+  assert.match(
+    tabsSidebar,
+    /mergeSidebarRuntimeTransformCommands\(preparedCommands\)/,
+  )
+})
+
 test('group-drag visual frames reuse a cached row order instead of re-sorting with rects', () => {
   const tabsSidebar = readSource('src/renderer/features/tabs/components/tabs-sidebar.tsx')
 
@@ -263,7 +675,7 @@ test('in-strip drag commits do not republish the tear-out target layout until re
   )
   assert.match(
     tabsSidebar,
-    /sidebarDragSceneRef\.current = null\s*\n\s*clearSidebarBlockTargetGeometry\(\)[\s\S]{0,200}?flushSuppressedTearOutLayoutPublish\(\)/,
+    /sidebarDragSceneRef\.current = null[\s\S]{0,240}?clearSidebarBlockTargetGeometry\(\)[\s\S]{0,200}?flushSuppressedTearOutLayoutPublish\(\)/,
     'clearing the drag scene on release should replay the skipped layout publish',
   )
 })

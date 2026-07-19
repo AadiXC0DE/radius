@@ -8,6 +8,7 @@ const tabsBarPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-ba
 const tabAudioIndicatorPath = join(solRoot, 'src/renderer/features/tabs/components/tab-audio-indicator.tsx')
 const sidebarPrimitivesPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-primitives.tsx')
 const sidebarSplitSegmentsPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-split-segments.tsx')
+const sidebarTabChromeLayoutPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-tab-chrome-layout.tsx')
 const sidebarUngroupedTabRowPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-ungrouped-tab-row.tsx')
 const sidebarGroupTabRowPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-group-tab-row.tsx')
 const sidebarRowsPath = join(solRoot, 'src/renderer/features/tabs/components/tabs-sidebar-rows.tsx')
@@ -75,6 +76,7 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
     tabAudioIndicator,
     sidebarPrimitives,
     sidebarSplitSegments,
+    sidebarTabChromeLayout,
     sidebarUngroupedTabRow,
     sidebarGroupTabRow,
     css,
@@ -83,6 +85,7 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
     readFile(tabAudioIndicatorPath, 'utf8'),
     readFile(sidebarPrimitivesPath, 'utf8'),
     readFile(sidebarSplitSegmentsPath, 'utf8'),
+    readFile(sidebarTabChromeLayoutPath, 'utf8'),
     readFile(sidebarUngroupedTabRowPath, 'utf8'),
     readFile(sidebarGroupTabRowPath, 'utf8'),
     readFile(browserShellCssPath, 'utf8'),
@@ -179,13 +182,18 @@ test('close buttons stay mounted and are revealed by CSS hover/focus selectors',
     'sidebar split tab children should show which split child is producing audio',
   )
   assert.match(
+    sidebarTabChromeLayout,
+    /className="tabs-sidebar__favicon-cluster"/,
+    'shared sidebar tab chrome should own the favicon/status cluster',
+  )
+  assert.match(
     sidebarUngroupedTabRow,
-    /className="tabs-sidebar__favicon-cluster"[\s\S]*<SidebarFavicon src=\{favicon\} \/>[\s\S]*<SidebarAudioIndicator[\s\S]*audible=\{tab\.audible === true\}[\s\S]*muted=\{tab\.muted === true\}/,
+    /TabsSidebarTabChromeLayout[\s\S]*leading=\{\([\s\S]*<SidebarFavicon src=\{favicon\} \/>[\s\S]*<SidebarAudioIndicator[\s\S]*audible=\{tab\.audible === true\}[\s\S]*muted=\{tab\.muted === true\}/,
     'ungrouped sidebar tabs should keep audio and mute state in the favicon/status cluster',
   )
   assert.match(
     sidebarGroupTabRow,
-    /className="tabs-sidebar__favicon-cluster"[\s\S]*<SidebarFavicon src=\{groupFavicon\} \/>[\s\S]*<SidebarAudioIndicator[\s\S]*audible=\{groupTab\.audible === true\}[\s\S]*muted=\{groupTab\.muted === true\}/,
+    /TabsSidebarTabChromeLayout[\s\S]*leading=\{\([\s\S]*<SidebarFavicon src=\{groupFavicon\} \/>[\s\S]*<SidebarAudioIndicator[\s\S]*audible=\{groupTab\.audible === true\}[\s\S]*muted=\{groupTab\.muted === true\}/,
     'grouped sidebar tabs should keep audio and mute state in the favicon/status cluster',
   )
   assert.match(
@@ -541,8 +549,18 @@ test('sidebar drag animation ownership stays in the runtime projection layer', a
   )
   assert.match(
     tabsSidebar,
-    /sidebarMotionSuppressed/,
-    'sidebar should hold motion suppression across the drag/release frame',
+    /const \[sidebarMotionReleaseHold, setSidebarMotionReleaseHold\] = useState\(false\)/,
+    'sidebar should retain a dedicated post-release motion suppression latch',
+  )
+  assert.match(
+    tabsSidebar,
+    /const sidebarMotionSuppressed =\s*sidebarDragVisualActive \|\| sidebarMotionReleaseHold/,
+    'active drag visuals should synchronously suppress motion before effects run',
+  )
+  assert.doesNotMatch(
+    tabsSidebar,
+    /const \[sidebarMotionSuppressed, setSidebarMotionSuppressed\] = useState/,
+    'motion suppression must not depend solely on an effect-updated state latch',
   )
   assert.match(
     tabsSidebar,

@@ -981,9 +981,12 @@ export function useSidebarDragGeometry({
       const listRect = sidebarDragGeometryRef.current.listRect
       if (!listRect) return null
       return {
-        x: Math.round(listRect.x + SIDEBAR_LAYOUT_METRICS.groupListPaddingX),
+        x: Math.round(listRect.x + SIDEBAR_LAYOUT_METRICS.normalLeftInset),
         y: Math.round(top ?? listRect.y),
-        width: Math.round(Math.max(1, listRect.width - SIDEBAR_LAYOUT_METRICS.groupListPaddingX * 2)),
+        width: Math.round(Math.max(
+          1,
+          listRect.width - SIDEBAR_LAYOUT_METRICS.normalLeftInset - SIDEBAR_LAYOUT_METRICS.normalRightInset,
+        )),
         height: SIDEBAR_LAYOUT_METRICS.normalHeight,
       }
     },

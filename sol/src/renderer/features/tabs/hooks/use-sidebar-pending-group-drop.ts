@@ -15,11 +15,18 @@ import {
   reduceSidebarDragCommitLifecycle,
 } from '@renderer/features/tabs/lib/sidebar-drag-commit-lifecycle'
 
+type SidebarPendingGroupDropCommitOptions = {
+  onBeforeAuthoritativeSnapshotFold?: () => void
+}
+
 type MoveTabToSidebarSlot = (
   tabIds: number[],
   targetOrderIndex: number,
   targetGroup: { groupId: string; tabIndex?: number } | null,
-  options?: { operationId?: string },
+  options?: {
+    operationId?: string
+    onBeforeAuthoritativeSnapshotFold?: () => void
+  },
 ) => { acceptedRevision: number } | null | Promise<{ acceptedRevision: number } | null>
 
 type UseSidebarPendingGroupDropOptions = {
@@ -54,11 +61,14 @@ export function useSidebarPendingGroupDrop({
   const updatePendingGroupDropCommitIntent = useCallback(
     (next: SidebarPendingGroupDropProjection | null) => {
       const current = pendingGroupDropRef.current
-      if (isSameSidebarPendingGroupDrop(current, next)) {
-        return
+      if (!isSameSidebarPendingGroupDrop(current, next)) {
+        pendingGroupDropRef.current = next
+        logSidebarPreviewTransition(current, next)
       }
-      pendingGroupDropRef.current = next
-      logSidebarPreviewTransition(current, next)
+      // Runtime transforms own the visual preview once their command resolves.
+      // Clear any earlier structural fallback even when the logical target is
+      // unchanged, otherwise both DOM structures can remain visible at once.
+      setPendingGroupDrop(null)
     },
     [],
   )
@@ -69,7 +79,10 @@ export function useSidebarPendingGroupDrop({
   }, [])
 
   const commitPendingGroupDrop = useCallback(
-    async (tabId: number): Promise<boolean> => {
+    async (
+      tabId: number,
+      options: SidebarPendingGroupDropCommitOptions = {},
+    ): Promise<boolean> => {
       const pending = pendingGroupDropRef.current
       if (!pending || pending.tabId !== tabId) {
         logSidebarDragDebug('commit-pending-group-drop:skipped', {
@@ -104,6 +117,7 @@ export function useSidebarPendingGroupDrop({
       try {
         const result = await commitSidebarPendingGroupDrop({
           moveTabToSidebarSlot,
+          onBeforeAuthoritativeSnapshotFold: options.onBeforeAuthoritativeSnapshotFold,
           operationId,
           pendingGroupDrop: pending,
           tabId,
