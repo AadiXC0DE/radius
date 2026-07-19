@@ -1595,7 +1595,7 @@ test('Sol tab transactions mirror accepted native snapshots', () => {
     "label: 'runtime.sidebar-slot.join-group'",
     "label: 'runtime.sidebar-slot.ungroup-tabs'",
   )
-  assertIncludes(sidebarJoin, 'manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)')
+  assertIncludes(sidebarJoin, 'nextOrder = [...result.snapshot.ids]')
   assertIncludes(sidebarJoin, 'committedNativeSnapshot = result.snapshot')
   assertNotIncludes(
     sidebarJoin,
@@ -1613,7 +1613,17 @@ test('Sol tab transactions mirror accepted native snapshots', () => {
     "type: 'moveTabs'",
     'sidebar outside drops must express reorder through native moveTabs',
   )
-  assertIncludes(sidebarUngroup, 'manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)')
+  const sidebarMove = sliceBetween(
+    contentviewRuntime,
+    '  const moveTabToSidebarSlot = React.useCallback(',
+    '  const captureActiveTab = React.useCallback(',
+  )
+  assertIncludes(
+    sidebarMove,
+    'manager.syncLocalOrderFromSnapshotIds(committedNativeSnapshot.ids)',
+    'sidebar drops fold the accepted native order during the atomic presentation handoff',
+  )
+  assertIncludes(sidebarUngroup, 'nextOrder = [...result.snapshot.ids]')
   assertIncludes(sidebarUngroup, 'committedNativeSnapshot = result.snapshot')
   assertNotIncludes(
     sidebarUngroup,
@@ -1626,18 +1636,13 @@ test('Sol tab transactions mirror accepted native snapshots', () => {
     'sidebar outside drops must not reread current-window order after the native transaction',
   )
 
-  const sidebarMove = sliceBetween(
-    contentviewRuntime,
-    '  const moveTabToSidebarSlot = React.useCallback(',
-    '  const captureActiveTab = React.useCallback(',
-  )
   assertOrder(
     sidebarMove,
     [
       'createNativeTabGroupTransactionForExistingGroupAsync(',
       "label: 'runtime.sidebar-slot.join-group'",
       'committedNativeSnapshot = result.snapshot',
-      'manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)',
+      'manager.syncLocalOrderFromSnapshotIds(committedNativeSnapshot.ids)',
     ],
     'sidebar group join mirrors Sol-only groups into native before rendering native snapshot',
   )

@@ -198,10 +198,12 @@ import type {
   BrowserShellRecentlyClosedTabRecordRequest,
 } from '@shared/tabs/recently-closed'
 import {
+  captureSidebarVisualDebugState,
   isSidebarDragDebugEnabled,
   logSidebarDragDebug,
   logSidebarDragDebugAlways,
 } from '@renderer/features/tabs/lib/sidebar-drag-debug-log'
+import { SidebarNativeTransactionSnapshotGate } from '@renderer/features/tabs/lib/sidebar-native-transaction-snapshot-gate'
 import {
   isTabFlickerDebugEnabled,
   logTabFlickerDebug,
@@ -713,13 +715,38 @@ function applyNativeTabTransaction(
 
 let sidebarTabTransactionSequence = 0
 
-function applyNativeTabTransactionAsync(
+async function applyNativeTabTransactionAsync(
   transaction: BrowserShellElectronWebContentsTabTransaction,
 ): Promise<BrowserShellElectronWebContentsTabTransactionResult> {
-  return getWebContentsNamespace().applyTabTransactionAsync({
-    source: 'sol',
-    ...transaction,
+  const operationId = transaction.operationId ?? null
+  logSidebarDragDebugAlways('native-transaction:dispatch', {
+    expectedRevision: transaction.expectedRevision ?? null,
+    label: transaction.label,
+    operationId,
+    operationTypes: transaction.operations.map((operation) => operation.type),
   })
+  try {
+    const result = await getWebContentsNamespace().applyTabTransactionAsync({
+      source: 'sol',
+      ...transaction,
+    })
+    logSidebarDragDebugAlways('native-transaction:reply', {
+      acceptedLayoutRevision: result.acceptedLayoutRevision,
+      acceptedRevision: result.acceptedRevision,
+      ids: result.snapshot.ids,
+      label: transaction.label,
+      operationId,
+      visualRows: captureSidebarVisualDebugState(),
+    })
+    return result
+  } catch (error) {
+    logSidebarDragDebugAlways('native-transaction:rejected', {
+      error: error instanceof Error ? error.message : String(error),
+      label: transaction.label,
+      operationId,
+    })
+    throw error
+  }
 }
 
 function nextSidebarTabTransactionOperationId(tabId: number): string {
@@ -1547,6 +1574,12 @@ export type BrowserTabSelectionOptions = {
 
 export type MoveTabToSidebarSlotOptions = {
   operationId?: string
+  /**
+   * Called inside the same flushSync that folds the accepted native snapshot.
+   * Sidebar drag callers use this to relinquish preview transforms before the
+   * committed DOM order becomes paintable.
+   */
+  onBeforeAuthoritativeSnapshotFold?: () => void
   /**
    * Tab the moving block should land next to, resolved at release time from
    * the same render-time frame that produced `newIndex`. When set, the
@@ -2683,6 +2716,9 @@ export function useContentViewRuntime(options: {
   const nativeSnapshotIdsRef = React.useRef<readonly number[]>([])
   const nativeSnapshotRevisionRef = React.useRef(0)
   const nativeSnapshotKnownRef = React.useRef(false)
+  const sidebarNativeTransactionSnapshotGateRef = React.useRef(
+    new SidebarNativeTransactionSnapshotGate<BrowserShellElectronWebContentsCurrentWindowSnapshot>(),
+  )
   /**
    * Tabs detached by an in-flight tear-out commit. Reconciles must not
    * re-adopt ("resurrect") them into the source window while the target
@@ -4305,7 +4341,13 @@ export function useContentViewRuntime(options: {
         committedNativeSnapshot ? { nativeSnapshot: committedNativeSnapshot } : {},
       )
     },
-    [manager, noteAcceptedNativeTabTransaction, setTabSlots, syncTabs, tabGroups],
+    [
+      manager,
+      noteAcceptedNativeTabTransaction,
+      setTabSlots,
+      syncTabs,
+      tabGroups,
+    ],
   )
 
   const moveTabToSidebarSlot = React.useCallback(
@@ -4327,6 +4369,22 @@ export function useContentViewRuntime(options: {
       const liveTabIds = handles.map((handle) => handle.id)
       const blockTabIds = liveTabIds.filter((tabId) => uniqueTabIds.includes(tabId))
       if (blockTabIds.length === 0) return null
+      const transactionSnapshotGate = sidebarNativeTransactionSnapshotGateRef.current
+      transactionSnapshotGate.begin(operationId)
+      const releaseFailedTransactionSnapshot = () => {
+        const quarantinedSnapshot = transactionSnapshotGate.fail(operationId)
+        if (!quarantinedSnapshot) return
+        recordBenchmarkEvent('nativeWindowSnapshot.transactionReplyFailedAfterEvent', {
+          operationId,
+          revision: quarantinedSnapshot.revision,
+        })
+        logSidebarDragDebugAlways('native-window-snapshot:released-after-transaction-failure', {
+          ids: quarantinedSnapshot.ids,
+          operationId,
+          revision: quarantinedSnapshot.revision,
+        })
+        foldCommittedNativeSnapshotRef.current(quarantinedSnapshot)
+      }
 
       const targetGroupRecord = targetGroup
         ? tabGroups.find((group) => group.id === targetGroup.groupId) ?? null
@@ -4373,8 +4431,10 @@ export function useContentViewRuntime(options: {
 
       let nativeJoinMemberTabIds: number[] | null = null
       let committedNativeSnapshot: BrowserShellElectronWebContentsCurrentWindowSnapshot | null = null
+      let committedTransactionResult: BrowserShellElectronWebContentsTabTransactionResult | null = null
       let committedTargetNativeGroupId: number | null = null
       let createdEmptyTargetGroupResult: BrowserShellElectronWebContentsTabTransactionResult | null = null
+      let transactionExpectedRevision = expectedRevision
       try {
         let nativeGroupId = resolveNativeTabGroupId(targetGroupRecord ?? targetGroup?.groupId ?? null)
         if (targetGroup && (nativeGroupId === null || nativeGroupId <= 0) && targetGroupRecord) {
@@ -4387,8 +4447,7 @@ export function useContentViewRuntime(options: {
           )
           if (createResult) {
             nativeGroupId = createResult.nativeGroupId
-            noteAcceptedNativeTabTransaction(createResult.result)
-            manager.syncLocalOrderFromSnapshotIds(createResult.result.snapshot.ids)
+            transactionExpectedRevision = createResult.result.acceptedRevision
             if (targetGroupRecord.tabIds.length === 0) {
               createdEmptyTargetGroupResult = createResult.result
             }
@@ -4400,7 +4459,9 @@ export function useContentViewRuntime(options: {
           // membership leaves Chromium with no non-moving destination child.
           // Existing live groups still use one atomic JOIN placement.
           const result = createdEmptyTargetGroupResult ?? await applyNativeTabTransactionAsync({
-            ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+            ...(transactionExpectedRevision !== undefined
+              ? { expectedRevision: transactionExpectedRevision }
+              : {}),
             label: 'runtime.sidebar-slot.join-group',
             operationId,
             operations: [{
@@ -4414,13 +4475,10 @@ export function useContentViewRuntime(options: {
               },
             }],
           })
-          if (!createdEmptyTargetGroupResult) {
-            noteAcceptedNativeTabTransaction(result)
-          }
+          committedTransactionResult = result
           committedNativeSnapshot = result.snapshot
           committedTargetNativeGroupId = nativeGroupId
-          manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)
-          nextOrder = manager.list().map((handle) => handle.id)
+          nextOrder = [...result.snapshot.ids]
           // Read-your-writes for the group model: the fence above marks the
           // JOIN's own echo stale, so no reconcile re-derives membership from
           // native afterwards (the legacy two-op path healed through its
@@ -4454,19 +4512,25 @@ export function useContentViewRuntime(options: {
             operationId,
             operations,
           })
-          noteAcceptedNativeTabTransaction(result)
+          committedTransactionResult = result
           committedNativeSnapshot = result.snapshot
-          manager.syncLocalOrderFromSnapshotIds(result.snapshot.ids)
-          nextOrder = manager.list().map((handle) => handle.id)
+          nextOrder = [...result.snapshot.ids]
         } else {
           console.warn('[browser-shell] cannot move tab into group without a native tab group', {
             groupId: targetGroup.groupId,
             tabIds: uniqueTabIds,
           })
+          releaseFailedTransactionSnapshot()
           return null
         }
       } catch (error) {
         console.warn('[browser-shell] failed to sync native sidebar tab grouping', error)
+        releaseFailedTransactionSnapshot()
+        return null
+      }
+
+      if (!committedNativeSnapshot || !committedTransactionResult) {
+        releaseFailedTransactionSnapshot()
         return null
       }
 
@@ -4474,6 +4538,9 @@ export function useContentViewRuntime(options: {
       // renderer-side handoff before resolving this semantic command so a
       // 100 Hz follow-up gesture cannot snapshot the pre-commit DOM order.
       flushSync(() => {
+        options.onBeforeAuthoritativeSnapshotFold?.()
+        noteAcceptedNativeTabTransaction(committedTransactionResult)
+        manager.syncLocalOrderFromSnapshotIds(committedNativeSnapshot.ids)
         setTabSlots((prev) => orderTabSlotsByTabIds(prev, nextOrder))
         setTabGroups((prev) => {
           const optimistic = pruneTabGroups(moveTabGroupMembershipBlock(prev, uniqueTabIds, targetGroup), nextOrder)
@@ -4503,6 +4570,38 @@ export function useContentViewRuntime(options: {
           committedNativeSnapshot ? { nativeSnapshot: committedNativeSnapshot } : {},
         )
       })
+      const quarantinedCompletion = transactionSnapshotGate.complete(
+        operationId,
+        committedNativeSnapshot,
+      )
+      recordBenchmarkEvent(
+        quarantinedCompletion.status === 'equivalent'
+          ? 'nativeWindowSnapshot.transactionEchoDeduped'
+          : quarantinedCompletion.status === 'diverged'
+            ? 'nativeWindowSnapshot.transactionEchoDiverged'
+            : 'nativeWindowSnapshot.transactionReplyWonRace',
+        {
+          operationId,
+          revision: committedNativeSnapshot.revision,
+        },
+      )
+      logSidebarDragDebugAlways('native-transaction:authoritative-presentation-folded', {
+        ids: committedNativeSnapshot.ids,
+        operationId,
+        quarantinedEventStatus: quarantinedCompletion.status,
+        revision: committedNativeSnapshot.revision,
+        visualRows: captureSidebarVisualDebugState(),
+      })
+      if (quarantinedCompletion.status === 'diverged') {
+        console.error('[browser-shell] sidebar transaction event/reply snapshots diverged', {
+          eventRevision: quarantinedCompletion.snapshot.revision,
+          operationId,
+          replyRevision: committedNativeSnapshot.revision,
+        })
+        if (quarantinedCompletion.snapshot.revision > committedNativeSnapshot.revision) {
+          foldCommittedNativeSnapshotRef.current(quarantinedCompletion.snapshot)
+        }
+      }
       return {
         acceptedRevision: committedNativeSnapshot?.revision ?? 0,
       }
@@ -6493,6 +6592,28 @@ export function useContentViewRuntime(options: {
         validationIssueCount: snapshot.validation.issues.length,
         valid: snapshot.validation.valid,
       })
+      logSidebarDragDebugAlways('native-window-snapshot:event', {
+        causeLabel: snapshot.cause?.label ?? null,
+        causeOperationId: snapshot.cause?.operationId ?? null,
+        causeSource: snapshot.cause?.source ?? null,
+        ids: snapshot.ids,
+        layoutRevision: snapshot.layoutRevision,
+        revision: snapshot.revision,
+        visualRows: captureSidebarVisualDebugState(),
+      })
+      if (sidebarNativeTransactionSnapshotGateRef.current.quarantine(snapshot)) {
+        recordBenchmarkEvent('nativeWindowSnapshot.transactionEventQuarantined', {
+          operationId: snapshot.cause?.operationId ?? null,
+          revision: snapshot.revision,
+        })
+        logSidebarDragDebugAlways('native-window-snapshot:quarantined', {
+          ids: snapshot.ids,
+          operationId: snapshot.cause?.operationId ?? null,
+          revision: snapshot.revision,
+          visualRows: captureSidebarVisualDebugState(),
+        })
+        return
+      }
       if (staleFoldedSnapshot || supersededPendingSnapshot) {
         recordBenchmarkEvent('nativeWindowSnapshot.alreadyFoldedSkipped', {
           causeLabel: snapshot.cause?.label ?? null,
@@ -6663,7 +6784,30 @@ export function useContentViewRuntime(options: {
         const snapshot = pendingSnapshot
         const ids = snapshot?.ids
         pendingSnapshot = null
+        logSidebarDragDebugAlways('native-window-snapshot:reconcile-start', {
+          causeLabel: snapshot?.cause?.label ?? null,
+          causeOperationId: snapshot?.cause?.operationId ?? null,
+          ids: ids ?? null,
+          revision: snapshot?.revision ?? null,
+          visualRows: captureSidebarVisualDebugState(),
+        })
         reconcileNativeWindowHandles(ids ?? undefined, snapshot ?? undefined)
+        logSidebarDragDebugAlways('native-window-snapshot:reconcile-returned', {
+          causeLabel: snapshot?.cause?.label ?? null,
+          causeOperationId: snapshot?.cause?.operationId ?? null,
+          ids: ids ?? null,
+          revision: snapshot?.revision ?? null,
+          visualRows: captureSidebarVisualDebugState(),
+        })
+        window.requestAnimationFrame(() => {
+          logSidebarDragDebugAlways('native-window-snapshot:animation-frame', {
+            causeLabel: snapshot?.cause?.label ?? null,
+            causeOperationId: snapshot?.cause?.operationId ?? null,
+            ids: ids ?? null,
+            revision: snapshot?.revision ?? null,
+            visualRows: captureSidebarVisualDebugState(),
+          })
+        })
       })
     }
     const unsubscribe = getWebContentsNamespace().onCurrentWindowSnapshotChanged(reconcile)
