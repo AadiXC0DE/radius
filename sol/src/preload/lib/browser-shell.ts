@@ -62,6 +62,10 @@ import type {
 } from '@shared/tabs/tab-switcher'
 import type { TabSwitcherInputEvent } from '@shared/tabs/tab-switcher'
 import {
+  SIDEBAR_DRAG_DEBUG_MARKER_CHANNEL,
+  type SidebarDragDebugMarkerEvent,
+} from '@shared/tabs/sidebar-drag-debug'
+import {
   TAB_SWITCHER_END_CHANNEL,
   TAB_SWITCHER_INPUT_EVENT,
   TAB_SWITCHER_RESOLVE_FAVICON_CHANNEL,
@@ -1315,6 +1319,13 @@ export const browserShell = {
   },
   debugLog: (payload: BrowserShellDebugLogPayload) => {
     return ipcRenderer.invoke(DEBUG_LOG_RECORD_CHANNEL, payload) as Promise<boolean>
+  },
+  onSidebarDragDebugMarker: (callback: (event: SidebarDragDebugMarkerEvent) => void) => {
+    const listener = (_event: IpcRendererEvent, payload: SidebarDragDebugMarkerEvent) => {
+      callback(payload)
+    }
+    ipcRenderer.on(SIDEBAR_DRAG_DEBUG_MARKER_CHANNEL, listener)
+    return () => ipcRenderer.removeListener(SIDEBAR_DRAG_DEBUG_MARKER_CHANNEL, listener)
   },
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   beginTabTearOutPreview: (request: BeginTearOutPreviewRequest) => {

@@ -790,6 +790,9 @@ declare global {
     __browserShellBenchmarkDebugLogEnabled?: boolean
     __browserShellBenchmarkDebugLogRunId?: string
     __browserShellBenchmarkProfilerEnabled?: boolean
+    __browserShellSidebarDragFrameBenchmarkEnabled?: boolean
+    __browserShellSidebarDragFrameBenchmarkIteration?: number
+    __browserShellSidebarDragFrameBenchmarkPinnedCount?: number
     __browserShellSplitDebugLogEnabled?: boolean
     __browserShellSplitDebugLogRunId?: string
   }
@@ -1725,6 +1728,9 @@ declare global {
         message: string
         data: Record<string, unknown>
       }) => Promise<boolean>
+      onSidebarDragDebugMarker: (
+        callback: (event: import('@shared/tabs/sidebar-drag-debug').SidebarDragDebugMarkerEvent) => void,
+      ) => () => void
       /**
        * Resolve a dropped/picked File to its absolute filesystem path via
        * webUtils.getPathForFile. Optional: absent when the page runs against

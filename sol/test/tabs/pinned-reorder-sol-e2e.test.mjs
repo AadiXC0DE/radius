@@ -989,6 +989,10 @@ test('pinned tab drag handoff never flashes, snaps back, or diverges from TabStr
     error.message += artifactPath ? `\nArtifacts: ${artifactPath}` : `\nApp output: ${JSON.stringify(app.output())}`
     throw error
   } finally {
+    const capturePostRollMs = Number(process.env.PINNED_REORDER_CAPTURE_POSTROLL_MS || 0)
+    if (Number.isFinite(capturePostRollMs) && capturePostRollMs > 0) {
+      await sleep(capturePostRollMs)
+    }
     hostClient?.close()
     await stopSol(app)
     if (!artifactPath) await rm(userDataDir, { recursive: true, force: true })

@@ -53,6 +53,8 @@ Thumbs.db
 !.agents/skills/sol-agent-harnesses/**
 !.agents/skills/macos-isolated-drag-capture/
 !.agents/skills/macos-isolated-drag-capture/**
+!.agents/skills/macos-tab-sidebar-correlated-capture/
+!.agents/skills/macos-tab-sidebar-correlated-capture/**
 !.agents/skills/macos-virtual-display-lab/
 !.agents/skills/macos-virtual-display-lab/**
 !.agents/skills/sol-tab-interaction-bug-resolver/

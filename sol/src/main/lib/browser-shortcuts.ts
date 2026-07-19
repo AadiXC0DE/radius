@@ -20,6 +20,10 @@ import {
 import { applyNativeSurfaceShortcutPolicy } from '@main/features/browser-surfaces/native-surface-shortcut-policy'
 import { logShortcutDebug, shouldLogShortcutDebug } from '@main/lib/shortcut-debug'
 import {
+  SIDEBAR_DRAG_DEBUG_MARKER_CHANNEL,
+  type SidebarDragDebugMarkerEvent,
+} from '@shared/tabs/sidebar-drag-debug'
+import {
   clearShortcutRegistrationStatuses,
   getEffectiveShortcutEntries,
   onKeybindingsChanged,
@@ -82,9 +86,11 @@ const registeredAccelerators = new Map<string, BrowserShortcutId>()
 const registeredExtensionAccelerators = new Set<string>()
 const CHAT_PANEL_ESCAPE_ACCELERATOR = 'Esc'
 const TERMINAL_TOGGLE_MAC_ALIAS_ACCELERATOR = 'Command+J'
+const SIDEBAR_DRAG_DEBUG_MARKER_ACCELERATOR = 'CommandOrControl+A'
 let chatPanelEscapeShortcutActive = false
 let chatPanelEscapeShortcutRegistered = false
 let terminalToggleMacAliasRegistered = false
+let sidebarDragDebugMarkerShortcutRegistered = false
 function getBrowserShortcutKeyboardScopeWindow(): BrowserWindow | null {
   return getFocusedBrowserShellWindow() ??
     (isNativeBrowserSurfaceKeyboardScopeActive()
@@ -185,6 +191,7 @@ function unregisterAll(): void {
   unsubscribeKeybindingsChanged = null
   unregisterChatPanelEscapeShortcut()
   unregisterTerminalToggleMacAliasShortcut()
+  unregisterSidebarDragDebugMarkerShortcut()
   unregisterExtensionCommandShortcuts()
   for (const accelerator of registeredAccelerators.keys()) {
     if (globalShortcut.isRegistered(accelerator)) {
@@ -193,6 +200,39 @@ function unregisterAll(): void {
   }
   registeredAccelerators.clear()
   clearShortcutRegistrationStatuses()
+}
+
+function sidebarDragDebugMarkerEnabled(): boolean {
+  return !app.isPackaged && process.env.SOL_SIDEBAR_DRAG_DEBUG_MARKER === '1'
+}
+
+function unregisterSidebarDragDebugMarkerShortcut(): void {
+  if (!sidebarDragDebugMarkerShortcutRegistered) return
+  if (globalShortcut.isRegistered(SIDEBAR_DRAG_DEBUG_MARKER_ACCELERATOR)) {
+    globalShortcut.unregister(SIDEBAR_DRAG_DEBUG_MARKER_ACCELERATOR)
+  }
+  sidebarDragDebugMarkerShortcutRegistered = false
+}
+
+function updateSidebarDragDebugMarkerShortcutRegistration(): void {
+  const target = getFocusedBrowserShellWindow()
+  if (!sidebarDragDebugMarkerEnabled() || !target) {
+    unregisterSidebarDragDebugMarkerShortcut()
+    return
+  }
+  if (sidebarDragDebugMarkerShortcutRegistered) return
+  if (globalShortcut.isRegistered(SIDEBAR_DRAG_DEBUG_MARKER_ACCELERATOR)) return
+  const registered = globalShortcut.register(SIDEBAR_DRAG_DEBUG_MARKER_ACCELERATOR, () => {
+    const focusedTarget = getFocusedBrowserShellWindow()
+    if (!focusedTarget || focusedTarget.isDestroyed()) return
+    const payload: SidebarDragDebugMarkerEvent = {
+      mainReceivedMonotonicNs: process.hrtime.bigint().toString(),
+      mainReceivedWallUnixMs: Date.now(),
+      source: 'global-shortcut',
+    }
+    focusedTarget.webContents.send(SIDEBAR_DRAG_DEBUG_MARKER_CHANNEL, payload)
+  })
+  sidebarDragDebugMarkerShortcutRegistered = registered
 }
 
 function isFocusedBrowserShellWindow(): boolean {
@@ -330,6 +370,7 @@ function updateRegistration(): void {
 
   unregisterExtensionCommandShortcuts()
   updateChatPanelEscapeShortcutRegistration()
+  updateSidebarDragDebugMarkerShortcutRegistration()
   if (!focusedIsBrowserShell) return
   const registrationStatuses = new Map<
     BrowserShortcutId,
