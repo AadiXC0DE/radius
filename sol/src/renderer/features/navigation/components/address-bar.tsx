@@ -20,6 +20,7 @@ import {
   indexSuggestionsByUrl,
   parseLocalOmnibarScopeInput,
 } from '@renderer/features/navigation/lib/omnibar-suggestions'
+import { createOmniboxBatchGate } from '@renderer/features/navigation/lib/omnibox-batch-gate'
 import {
   StaticUrlDisplay,
 } from '@renderer/features/navigation/components/address-bar-overlays'
@@ -66,7 +67,8 @@ import { isChatPageUrl } from '@shared/chat/chat-url'
 const OPEN_ACTIVE_SPLIT_MENU_EVENT = 'browser-shell:open-active-split-menu'
 const FOCUS_ACTIVE_ADDRESS_BAR_EVENT = 'browser-shell:focus-active-address-bar'
 const CANCEL_ACTIVE_ADDRESS_BAR_EVENT = 'browser-shell:cancel-active-address-bar'
-const MAX_OMNIBAR_SUGGESTION_ROWS = 6
+// Chromium desktop exposes eight matches per result set.
+const MAX_OMNIBAR_SUGGESTION_ROWS = 8
 const NATIVE_OMNIBOX_RESULT_BATCH_SIZE = 12
 const KEYWORD_SCOPE_PLACEHOLDER = 'Enter a word or two'
 const ADDRESS_BAR_INACTIVE_HOVER_STYLE = {
@@ -145,6 +147,8 @@ type OmniboxSuggestionResult = {
   input?: string
   done?: boolean
   defaultIndex?: number | null
+  defaultMatchChanged?: boolean
+  resultSeq?: number
   selection?: OmniboxSessionSelection | null
   keywordSpaceTriggeringEnabled?: boolean
   suggestions: Array<{
@@ -697,6 +701,13 @@ function keywordModeForValue(
   }
 }
 
+function omniboxCurrentPageUrl(rawUrl: string): string {
+  if (!rawUrl || isBlankUrl(rawUrl) || isNewtabUrl(rawUrl) || isChatPageUrl(rawUrl)) {
+    return ''
+  }
+  return rawUrl
+}
+
 function scopedQueryForInput(input: string, prefix: string): string {
   const normalizedPrefix = prefix.trim()
   if (!normalizedPrefix) return input
@@ -750,6 +761,7 @@ function overlayPayloadSignature(
   scope: OmnibarOverlayScope | null,
   selection: OmnibarOverlaySelection | null,
   defaultIndex: number | null,
+  defaultMatchChanged: boolean,
 ): string {
   return JSON.stringify({
     scope: scope
@@ -782,6 +794,7 @@ function overlayPayloadSignature(
         }
       : null,
     defaultIndex,
+    defaultMatchChanged,
   })
 }
 
@@ -1385,6 +1398,7 @@ function AddressBar({
   // title before the new debounced request lands. See the doc block on
   // `OmniboxCapableWebContents` above for why this workaround is needed.
   const latestQueryRef = useRef<string>('')
+  const omniboxBatchGateRef = useRef(createOmniboxBatchGate())
   const previousActiveTabIdRef = useRef(activeTabId)
   const readTabs = useCallback(
     () => getTabs?.() ?? tabs,
@@ -1520,6 +1534,7 @@ function AddressBar({
     metadata: {
       selection?: OmnibarOverlaySelection | null
       defaultIndex?: number | null
+      defaultMatchChanged?: boolean
     } = {},
   ): Promise<boolean> => {
     if ('selection' in metadata) {
@@ -1531,7 +1546,14 @@ function AddressBar({
     const scope = overlayScopeForKeywordMode(nativeKeywordModeRef.current)
     const selection = nativeOmniboxSelectionRef.current
     const defaultIndex = nativeOmniboxDefaultIndexRef.current
-    const signature = overlayPayloadSignature(suggestions, scope, selection, defaultIndex)
+    const defaultMatchChanged = metadata.defaultMatchChanged !== false
+    const signature = overlayPayloadSignature(
+      suggestions,
+      scope,
+      selection,
+      defaultIndex,
+      defaultMatchChanged,
+    )
     if (lastNativeOverlayPayloadSignatureRef.current === signature) {
       recordBenchmarkEvent('addressBar.nativeOmnibar.updateOverlay.skipped', {
         promptId,
@@ -1551,6 +1573,7 @@ function AddressBar({
       scope,
       selection,
       defaultIndex,
+      defaultMatchChanged,
     }).then((updated) => {
       recordBenchmarkDuration('addressBar.nativeOmnibar.updateOverlay.result', updateStartedAtMs, {
         promptId,
@@ -1604,6 +1627,7 @@ function AddressBar({
   }, [searchProvider.name])
 
   const clearNativeSuggestState = useCallback(() => {
+    omniboxBatchGateRef.current.reset()
     if (suggestDebounceRef.current !== null) {
       window.clearTimeout(suggestDebounceRef.current)
       suggestDebounceRef.current = null
@@ -1721,7 +1745,7 @@ function AddressBar({
     if (!omnibox?.startZeroSuggestPrefetch || !url || url === 'about:blank') {
       return
     }
-    omnibox.startZeroSuggestPrefetch({ currentUrl: url })
+    omnibox.startZeroSuggestPrefetch({ currentUrl: omniboxCurrentPageUrl(url) })
   }, [url, webContents])
 
   const segments = useMemo(() => parseUrlSegments(url), [url])
@@ -1763,7 +1787,7 @@ function AddressBar({
       input,
       cursorPosition: input.length,
       focusType,
-      currentUrl: url,
+      currentUrl: omniboxCurrentPageUrl(url),
       preventInlineAutocomplete:
         options.preventInlineAutocomplete === true || Boolean(keywordModeEntryMethod),
       preferKeyword,
@@ -2239,7 +2263,7 @@ function AddressBar({
       try {
         const nativeStartStartedAtMs = window.performance.now()
         const session = await startSession({
-          currentUrl: url,
+          currentUrl: omniboxCurrentPageUrl(url),
           maxResults: NATIVE_OMNIBOX_RESULT_BATCH_SIZE,
         })
         recordBenchmarkDuration('addressBar.nativeOmniboxSession.start.nativeResult', nativeStartStartedAtMs, {
@@ -2259,6 +2283,7 @@ function AddressBar({
           return
         }
         nativeOmniboxSessionIdRef.current = sessionId
+        omniboxBatchGateRef.current.reset()
         nativeOmnibarResultUnsubscribeRef.current?.()
         nativeOmnibarResultUnsubscribeRef.current = onResultChanged((event) => {
           if (event.sessionId !== sessionId) return
@@ -2278,6 +2303,10 @@ function AddressBar({
               })
               return
             }
+            const resultSeq = typeof event.result.resultSeq === 'number'
+              ? event.result.resultSeq
+              : null
+            omniboxBatchGateRef.current.noteReceived(resultInput, resultSeq)
             keywordSpaceTriggeringEnabledRef.current =
               event.result.keywordSpaceTriggeringEnabled !== false
             activeSuggestRequestRef.current = event.result.requestId || null
@@ -2326,6 +2355,15 @@ function AddressBar({
             ) {
               return
             }
+            if (!omniboxBatchGateRef.current.shouldApply(resultInput, resultSeq)) {
+              recordBenchmarkDuration('addressBar.nativeOmniboxSession.result.skipped', resultStartedAtMs, {
+                promptId,
+                reason: 'stale-result-sequence',
+                resultSeq,
+                sessionId,
+              })
+              return
+            }
             next = syncNativeKeywordModeFromSuggestions(resultInput, promptId, next)
             if (shouldProbeNativeSpaceKeywordMode(resultInput) || nativeKeywordModeRef.current) {
               logOmniboxKeywordDebug('address-bar.session-final-suggestions', 'mapped session suggestions ready for overlay', {
@@ -2341,6 +2379,7 @@ function AddressBar({
             await updateNativeOmnibarOverlay(promptId, next, {
               selection: overlaySelectionFromSessionResult(event.result.selection, next),
               defaultIndex: defaultIndexFromSessionResult(event.result.defaultIndex),
+              defaultMatchChanged: event.result.defaultMatchChanged !== false,
             })
             recordBenchmarkDuration('addressBar.nativeOmniboxSession.result.processed', resultStartedAtMs, {
               done: event.result.done,
@@ -2806,6 +2845,7 @@ function AddressBar({
       overlayScopeForKeywordMode(nativeKeywordModeRef.current),
       null,
       null,
+      true,
     )
     if (nativeOmnibarPromptRef.current !== promptId) {
       return true

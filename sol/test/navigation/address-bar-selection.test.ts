@@ -149,11 +149,11 @@ test('address bar does not portal a non-native suggestions dropdown', () => {
   assert.doesNotMatch(source, /SuggestionsDropdown/)
 })
 
-test('address bar sends up to six WebContents omnibox suggestions to native overlay', () => {
+test('address bar sends up to eight WebContents omnibox suggestions to native overlay', () => {
   const source = readAddressBarSource()
 
   assert.match(source, /webContents\?: WebContentsHandle \| null/)
-  assert.match(source, /MAX_OMNIBAR_SUGGESTION_ROWS = 6/)
+  assert.match(source, /MAX_OMNIBAR_SUGGESTION_ROWS = 8/)
   assert.match(source, /maxResults: MAX_OMNIBAR_SUGGESTION_ROWS/)
   assert.match(source, /preferKeyword/)
   assert.match(source, /allowExactKeywordMatch: true/)

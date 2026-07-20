@@ -117,6 +117,8 @@ export interface OmnibarOverlayUpdateRequest {
   scope?: OmnibarOverlayScope | null
   selection?: OmnibarOverlaySelection | null
   defaultIndex?: number | null
+  /** Whether Chromium changed the default inline-eligible match. */
+  defaultMatchChanged?: boolean
 }
 
 export interface OmnibarOverlayInputEvent {

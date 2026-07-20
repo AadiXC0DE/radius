@@ -40,6 +40,7 @@ export type NativeOmnibarOverlayBridge = {
       scope?: OmnibarOverlayScope | null
       selection?: OmnibarOverlaySelection | null
       defaultIndex?: number | null
+      defaultMatchChanged?: boolean
     },
   ) => boolean
   hideOmnibarOverlay: (promptId: string) => boolean
