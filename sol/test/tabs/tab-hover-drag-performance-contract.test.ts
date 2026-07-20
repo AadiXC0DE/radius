@@ -643,8 +643,8 @@ test('sidebar pinned group preview keeps section layout neutral while the divide
   )
   assert.match(
     css,
-    /\.tabs-sidebar__section-boundary\s*\{[\s\S]*?position:\s*absolute;[\s\S]*?top:\s*var\(--tabs-sidebar-section-boundary-y, 0\);/,
-    'section boundaries should be model-positioned overlays instead of flex-flow dividers',
+    /\.tabs-sidebar__section-boundary\s*\{[\s\S]*?position:\s*absolute;[\s\S]*?top:\s*var\(\s*--tabs-sidebar-section-boundary-runtime-y,\s*var\(--tabs-sidebar-section-boundary-y, 0\)\s*\);/,
+    'section boundaries should be model-positioned overlays with an isolated runtime override',
   )
   assert.match(
     css,

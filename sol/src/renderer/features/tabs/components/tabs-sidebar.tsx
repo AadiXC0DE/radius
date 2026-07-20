@@ -94,6 +94,12 @@ import {
   clearSidebarPinnedRuntimeTransformCommandFrame,
   type SidebarPinnedRuntimePreviewState,
 } from '@renderer/features/tabs/lib/sidebar-pinned-runtime-preview'
+import {
+  SIDEBAR_PINNED_GROUP_MODEL_HEIGHT_PROPERTY,
+  applySidebarPinnedGroupRuntimeGeometry,
+  resolveSidebarPinnedGroupGeometry,
+  type SidebarPinnedGroupModelGeometry,
+} from '@renderer/features/tabs/lib/sidebar-pinned-group-geometry'
 import { recordSidebarDragPerformanceCounter } from '@renderer/features/tabs/lib/sidebar-drag-performance'
 import {
   markSidebarDragFrameBenchmarkReactCommit,
@@ -1157,6 +1163,10 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
   const pinnedGroupsSectionRef = useRef<HTMLUListElement | null>(null)
   const pinnedGroupsBoundaryRef = useRef<HTMLDivElement | null>(null)
   const pinnedGroupsRuntimeHeightRef = useRef<number | null>(null)
+  const pinnedGroupsModelGeometryRef = useRef<SidebarPinnedGroupModelGeometry>({
+    heightPx: 0,
+    rowsLength: 0,
+  })
   const pinnedGroupSectionBoundaryModelStateRef = useRef({
     baseBoundaryTop: 0,
     currentBoundaryTop: 0,
@@ -2074,36 +2084,26 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
   ])
 
   const applyPinnedGroupsRuntimeGeometry = useCallback((heightPx: number | null) => {
-    const resolvedHeight = heightPx ?? (
-      pinnedGroupBaseLayout.rows.length > 0 ? pinnedGroupBaseLayout.totalHeight : 0
-    )
-    const roundedHeight = Math.round(resolvedHeight * 100) / 100
-    const boundaryTop = resolveSidebarPinnedGroupBoundaryTop({
-      pinnedGroupHeight: resolvedHeight,
-      pinnedGroupRowsLength:
-        heightPx !== null
-          ? resolvedHeight > 0 ? 1 : 0
-          : pinnedGroupBaseLayout.rows.length,
+    const geometry = applySidebarPinnedGroupRuntimeGeometry({
+      boundaryElement: pinnedGroupsBoundaryRef.current,
+      model: pinnedGroupsModelGeometryRef.current,
+      runtimeHeightPx: heightPx,
+      sectionElement: pinnedGroupsSectionRef.current,
     })
-    pinnedGroupsSectionRef.current?.style.setProperty('height', `${roundedHeight}px`)
-    pinnedGroupsBoundaryRef.current?.style.setProperty(
-      '--tabs-sidebar-section-boundary-y',
-      `${Math.round(boundaryTop * 100) / 100}px`,
-    )
     pinnedGroupSectionBoundaryModelStateRef.current = {
       ...pinnedGroupSectionBoundaryModelStateRef.current,
-      currentBoundaryTop: boundaryTop,
+      currentBoundaryTop: geometry.boundaryTop,
     }
-  }, [pinnedGroupBaseLayout.rows.length, pinnedGroupBaseLayout.totalHeight])
+  }, [])
 
   const setPinnedGroupsRuntimeGeometry = useCallback((heightPx: number | null) => {
     pinnedGroupsRuntimeHeightRef.current = heightPx
     applyPinnedGroupsRuntimeGeometry(heightPx)
   }, [applyPinnedGroupsRuntimeGeometry])
 
-  // Clearing a structural fallback causes a React commit with the canonical
-  // (pre-drop) height. Re-assert the runtime-owned geometry in the same layout
-  // phase so neither the section nor its absolute divider paints stale.
+  // A structural React commit can remount either geometry element while a
+  // transform-only preview still owns an override. Re-apply only the runtime
+  // variables; React's model variables remain untouched.
   useLayoutEffect(() => {
     if (pinnedGroupsRuntimeHeightRef.current === null) return
     applyPinnedGroupsRuntimeGeometry(pinnedGroupsRuntimeHeightRef.current)
@@ -2722,18 +2722,20 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
   // are computed from layout model heights, never from mid-transition DOM
   // rects, so preview-driven DOM mutations cannot flip drag decisions.
   const runtimePinnedGroupHeight = pinnedGroupsRuntimeHeightRef.current
+  pinnedGroupsModelGeometryRef.current = {
+    heightPx: pinnedGroupsSectionHeight,
+    rowsLength: pinnedGroupRows.length,
+  }
+  const resolvedPinnedGroupGeometry = resolveSidebarPinnedGroupGeometry({
+    model: pinnedGroupsModelGeometryRef.current,
+    runtimeHeightPx: runtimePinnedGroupHeight,
+  })
   pinnedGroupSectionBoundaryModelStateRef.current = {
     baseBoundaryTop: resolveSidebarPinnedGroupBoundaryTop({
       pinnedGroupHeight: pinnedGroupBaseSectionHeight,
       pinnedGroupRowsLength: pinnedGroupBaseLayout.rows.length,
     }),
-    currentBoundaryTop: resolveSidebarPinnedGroupBoundaryTop({
-      pinnedGroupHeight: runtimePinnedGroupHeight ?? pinnedGroupsSectionHeight,
-      pinnedGroupRowsLength:
-        runtimePinnedGroupHeight !== null
-          ? runtimePinnedGroupHeight > 0 ? 1 : 0
-          : pinnedGroupRows.length,
-    }),
+    currentBoundaryTop: resolvedPinnedGroupGeometry.boundaryTop,
   }
   const readPinnedGroupSectionBoundaryModelClientYs = useCallback(() => {
     const scrollArea = scrollAreaElementRef.current
@@ -3982,11 +3984,11 @@ function TabsSidebarComponent({ collapsed = false }: TabsSidebarProps = {}) {
     if (!shouldStartSidebarWindowDrag(event)) return
     handleSidebarWindowDragPointerDown(event)
   }, [handleSidebarWindowDragPointerDown])
-  const pinnedGroupsSectionStyle = useMemo<CSSProperties | undefined>(
+  const pinnedGroupsSectionStyle = useMemo<SidebarStyle | undefined>(
     () => {
       if (!shouldRenderPinnedGroupsSection) return undefined
       return {
-        height: `${pinnedGroupsSectionHeight}px`,
+        [SIDEBAR_PINNED_GROUP_MODEL_HEIGHT_PROPERTY]: `${pinnedGroupsSectionHeight}px`,
       }
     },
     [

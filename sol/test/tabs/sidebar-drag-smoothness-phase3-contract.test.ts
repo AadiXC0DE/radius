@@ -557,8 +557,11 @@ test('last-tab cross-section removal stays on the structural fallback', () => {
   assert.equal(resolvePreparedSidebarDragTargetCommand(normalTransaction, target), null)
 })
 
-test('runtime ownership clears a stale structural fallback and updates the divider geometry', () => {
+test('runtime ownership yields a stale structural fallback to current model geometry', () => {
   const pendingDropHook = readSource('src/renderer/features/tabs/hooks/use-sidebar-pending-group-drop.ts')
+  const pinnedGroupGeometry = readSource(
+    'src/renderer/features/tabs/lib/sidebar-pinned-group-geometry.ts',
+  )
   const tabsSidebar = readSource('src/renderer/features/tabs/components/tabs-sidebar.tsx')
 
   assert.match(
@@ -566,8 +569,14 @@ test('runtime ownership clears a stale structural fallback and updates the divid
     /updatePendingGroupDropCommitIntent[\s\S]{0,800}?setPendingGroupDrop\(null\)/,
   )
   assert.match(
-    tabsSidebar,
-    /applyPinnedGroupsRuntimeGeometry[\s\S]{0,1200}?--tabs-sidebar-section-boundary-y/,
+    pinnedGroupGeometry,
+    /runtimeHeightPx === null[\s\S]{0,500}?removeProperty\([\s\S]{0,160}?SIDEBAR_PINNED_GROUP_RUNTIME_HEIGHT_PROPERTY[\s\S]{0,300}?removeProperty\([\s\S]{0,160}?SIDEBAR_SECTION_BOUNDARY_RUNTIME_Y_PROPERTY/,
+    'clearing runtime projection should reveal React model geometry instead of overwriting it',
+  )
+  assert.doesNotMatch(
+    pinnedGroupGeometry,
+    /setProperty\(\s*['"](?:height|--tabs-sidebar-section-boundary-y)['"]/,
+    'runtime projection must not write model-owned section or divider properties',
   )
   assert.match(
     tabsSidebar,

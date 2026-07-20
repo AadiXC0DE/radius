@@ -4295,12 +4295,18 @@ html, body, #app {
 }
 
 .tabs-sidebar__pinned-groups-section {
+  --tabs-sidebar-pinned-groups-model-height: 0px;
+
   box-sizing: border-box;
   display: flex;
   position: relative;
   flex: 0 0 auto;
   flex-direction: column;
   gap: 4px;
+  height: var(
+    --tabs-sidebar-pinned-groups-runtime-height,
+    var(--tabs-sidebar-pinned-groups-model-height)
+  );
   min-height: 0;
   margin: 8px 0 0;
   padding: 0 var(--tabs-sidebar-row-right-inset) 8px var(--tabs-sidebar-row-left-inset);
@@ -4528,7 +4534,10 @@ html, body, #app {
 .tabs-sidebar__section-boundary {
   --tabs-sidebar-section-boundary-color: color-mix(in srgb, var(--theme-fg-primary) 10%, transparent);
   position: absolute;
-  top: var(--tabs-sidebar-section-boundary-y, 0);
+  top: var(
+    --tabs-sidebar-section-boundary-runtime-y,
+    var(--tabs-sidebar-section-boundary-y, 0)
+  );
   right: 0;
   left: 0;
   height: 0;
