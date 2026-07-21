@@ -13,6 +13,7 @@ const PRELOAD_SOURCE = source('src/preload/lib/browser-shell.ts')
 const TABS_CONTEXT_SOURCE = source('src/renderer/features/tabs/context/tabs-context.tsx')
 const CHAT_HOST_SOURCE = source('src/renderer/features/chat/host/browser-shell-chat-host.tsx')
 const CHAT_INDEX_SYNC_SOURCE = source('src/renderer/features/chat/host/chat-conversation-index-sync.ts')
+const CHAT_HISTORY_MENU_GROUPS_SOURCE = source('src/main/lib/chat/chat-history-menu-groups.ts')
 const HISTORY_CONTRACTS_SOURCE = source('src/shared/chat/history-contracts.ts')
 
 test('application menu exposes recent chat history from durable metadata only', () => {
@@ -22,9 +23,11 @@ test('application menu exposes recent chat history from durable metadata only', 
   assert.match(APPLICATION_MENU_SOURCE, /label:\s*'Recent Chats'/)
   assert.match(APPLICATION_MENU_SOURCE, /label:\s*'See More'/)
   assert.match(APPLICATION_MENU_SOURCE, /slice\(0,\s*RECENT_CHAT_MENU_LIMIT\)/)
-  assert.match(APPLICATION_MENU_SOURCE, /for \(const entry of recentChats\)/)
-  assert.match(APPLICATION_MENU_SOURCE, /dateMenuLabel\(entry\.createdAt\)/)
+  assert.match(APPLICATION_MENU_SOURCE, /groupChatHistoryEntriesByCreatedDate\(recentChats\)/)
+  assert.match(APPLICATION_MENU_SOURCE, /dateMenuLabel\(dayTimestamp\)/)
   assert.doesNotMatch(APPLICATION_MENU_SOURCE, /dateMenuLabel\(entry\.updatedAt\)/)
+  assert.match(CHAT_HISTORY_MENU_GROUPS_SOURCE, /localDayTimestamp\(entry\.createdAt\)/)
+  assert.match(CHAT_HISTORY_MENU_GROUPS_SOURCE, /sort\(\(left, right\) => right\.dayTimestamp - left\.dayTimestamp\)/)
 })
 
 test('main process backs the native chat menu with the shared SQLite index', () => {
