@@ -1,5 +1,5 @@
 import { Globe, Layers, LayoutGrid, Pencil, Search, SquareTerminal, } from 'lucide-react';
-import { isMcpTool, parseMcpToolIdentity } from '@inspector/chat-core';
+import { isMcpTool, isSubagentItem, parseMcpToolIdentity } from '@inspector/chat-core';
 import { titleCaseWords } from '../helpers/mcpDisplay';
 export function isToolVisible(tool) {
     if (tool.status === 'started') {
@@ -51,7 +51,7 @@ export function getExploreToolCategory(tool) {
     const label = (tool.label || '').toLowerCase();
     const toolName = (tool.toolName || '').toLowerCase();
     const kind = tool.tool?.kind;
-    if (toolName === 'skill')
+    if (kind === 'skill' || toolName === 'skill')
         return 'skill';
     if (isMcpToolItem(tool))
         return 'mcp';
@@ -109,7 +109,7 @@ function getExploreToolIcon(tool) {
     return getExploreCategoryIcon(getExploreToolCategory(tool));
 }
 export function getLastExploreToolIcon(tools) {
-    const lastTool = [...tools].reverse().find((tool) => tool.toolName?.toLowerCase() !== 'task');
+    const lastTool = [...tools].reverse().find((tool) => !isSubagentItem(tool.tool, tool.toolName));
     return lastTool ? getExploreToolIcon(lastTool) : null;
 }
 function getMcpStatusVerb(tool) {
@@ -233,7 +233,7 @@ export function getCompactNestedToolLabel(tool) {
     }
 }
 export function extractTaskDescription(items) {
-    const taskTool = items.find((item) => item.kind === 'tool' && item.toolName?.toLowerCase() === 'task');
+    const taskTool = items.find((item) => item.kind === 'tool' && isSubagentItem(item.tool, item.toolName));
     if (!taskTool)
         return null;
     const payload = taskTool.payload;
@@ -258,8 +258,7 @@ export function generateExploreSummary(items) {
     let skills = 0;
     let other = 0;
     for (const tool of tools) {
-        const toolName = (tool.toolName || '').toLowerCase();
-        if (toolName === 'task')
+        if (isSubagentItem(tool.tool, tool.toolName))
             continue;
         const category = getExploreToolCategory(tool);
         if (category === 'skill')

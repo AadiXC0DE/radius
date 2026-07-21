@@ -10,6 +10,7 @@ import {
 import { runBrowserShortcut } from '@main/lib/browser-shortcuts'
 import { getEffectiveShortcutEntries } from '@main/lib/keybindings/keybindings-store'
 import { buildReplayMenuItems } from '@main/lib/replay/replay-menu'
+import { groupChatHistoryEntriesByCreatedDate } from '@main/lib/chat/chat-history-menu-groups'
 
 export type DevNuxReplaySection =
   | 'splash'
@@ -90,11 +91,7 @@ function buildChatHistoryMenuItems(
       label: chatMenuLabel(entry),
       click: () => openRecentChat(entry),
     }))
-  const groupedHistoryItems = new Map<string, BrowserShellChatConversationIndexEntry[]>()
-  for (const entry of recentChats) {
-    const label = dateMenuLabel(entry.createdAt)
-    groupedHistoryItems.set(label, [...(groupedHistoryItems.get(label) ?? []), entry])
-  }
+  const groupedHistoryItems = groupChatHistoryEntriesByCreatedDate(recentChats)
 
   const menuItems: MenuItemConstructorOptions[] = [
     { label: 'Recent Chats', enabled: false },
@@ -108,8 +105,8 @@ function buildChatHistoryMenuItems(
       { type: 'separator' },
       {
         label: 'See More',
-        submenu: Array.from(groupedHistoryItems.entries()).map(([label, entries]) => ({
-          label,
+        submenu: groupedHistoryItems.map(({ dayTimestamp, entries }) => ({
+          label: dateMenuLabel(dayTimestamp),
           submenu: entries.map((entry) => ({
             label: chatMenuLabel(entry),
             click: () => openRecentChat(entry),

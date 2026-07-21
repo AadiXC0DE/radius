@@ -13,7 +13,10 @@ import { useTabFinderTargetState } from '@renderer/features/tabs/hooks/use-tab-f
 import { useTabHoverCardActions } from '@renderer/features/tabs/hooks/use-tab-hover-card-actions'
 import type { TabHoverCardPayload } from '@renderer/features/tabs/hooks/use-tab-hover-card'
 import { getBrowserTabChromeTitle } from '@renderer/features/tabs/lib/browser-tab-title'
-import { buildTabHoverCardPreviewItems } from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
+import {
+  buildTabHoverCardPreviewItems,
+  getTabHoverCardDisplayHost,
+} from '@renderer/features/tabs/lib/tab-hover-card-preview-items'
 import type { TabSlotView } from '@renderer/features/tabs/lib/tab-slots'
 import { getScreenPointFromMouse } from '@renderer/features/tabs/lib/sidebar-screen-geometry'
 import {
@@ -425,6 +428,7 @@ export function useSidebarRowActions({
         tabId: tab.tabId,
         title: getBrowserTabChromeTitle(tab),
         url: tab.url || '',
+        displayHost: isStackedPreview ? undefined : getTabHoverCardDisplayHost(tab),
         favicon: tab.favicons[0],
         items,
         ...actionPayload,

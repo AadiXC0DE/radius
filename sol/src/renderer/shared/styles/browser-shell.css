@@ -2527,6 +2527,10 @@ html, body, #app {
   transform: translateY(var(--internal-chat-start-input-translate-y));
 }
 
+.internal-chat-surface--start[data-browser-shell-chat-presentation='fullscreen'] [data-chat-input-accessory-placement='bottom-right'] {
+  transform: translateY(var(--internal-chat-start-input-translate-y));
+}
+
 .internal-chat-surface [data-chat-input-shell] button:not(:disabled):not([aria-label='Send message']):not([aria-label='Stop run']):hover,
 .internal-chat-surface [data-chat-input-shell] button:not(:disabled):not([aria-label='Send message']):not([aria-label='Stop run']):focus-visible {
   background: var(--newtab-control-hover-bg);
@@ -4728,8 +4732,8 @@ html, body, #app {
 }
 
 .tabs-sidebar__tab[data-in-group='true'] .tabs-sidebar__favicon img {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
 
 .tabs-sidebar:not([data-tab-dragging='true']) .tabs-sidebar__tab:not([data-active='true']):hover,
@@ -4934,8 +4938,8 @@ html, body, #app {
 }
 
 .tabs-sidebar__favicon img {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   object-fit: cover;
   border-radius: 3px;
   pointer-events: none;
@@ -6613,8 +6617,8 @@ html, body, #app {
 }
 
 .horizontal-pinned-tab__favicon img {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 4px;
   object-fit: cover;
   -webkit-user-drag: none;
@@ -9144,6 +9148,24 @@ button.tab-audio-indicator {
   white-space: nowrap;
 }
 
+/* Section headings render inside the scrollable list (the menu can hold a
+   "Commands" section above "Skills"); follow-on sections get breathing room. */
+.browser-shell-skill-menu-list .browser-shell-skill-menu-heading {
+  padding: 6px 6px 4px;
+}
+
+.browser-shell-skill-menu-list .browser-shell-skill-menu-heading.is-follow-on {
+  margin-top: 4px;
+}
+
+.browser-shell-skill-menu-item.is-disabled {
+  opacity: 0.45;
+}
+
+.browser-shell-skill-menu-item.is-disabled:hover {
+  background: transparent;
+}
+
 .browser-shell-skill-menu-empty {
   padding: 8px 6px;
   color: #9f9f9f;
@@ -9201,6 +9223,12 @@ button.tab-audio-indicator {
 :root[data-theme='dark'] .browser-shell-skill-menu-item.is-selected,
 .dark .browser-shell-skill-menu-item.is-selected {
   background: #171717;
+}
+
+:root.dark .browser-shell-skill-menu-item.is-disabled:hover,
+:root[data-theme='dark'] .browser-shell-skill-menu-item.is-disabled:hover,
+.dark .browser-shell-skill-menu-item.is-disabled:hover {
+  background: transparent;
 }
 
 :root.dark .browser-shell-skill-menu-fade,

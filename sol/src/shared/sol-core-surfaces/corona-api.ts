@@ -351,6 +351,9 @@ export const CORONA_DOMAIN_REGISTRY = {
       resumeTurn: 'agent.resumeTurn',
       activeTurnForConversation: 'agent.activeTurnForConversation',
       hydrateConversation: 'agent.hydrateConversation',
+      resumeAdvice: 'agent.resumeAdvice',
+      dismissResumeWarning: 'agent.dismissResumeWarning',
+      stopBackgroundTask: 'agent.stopBackgroundTask',
     },
     subscriptions: {
       turnEvents: 'agent.turnEvents',

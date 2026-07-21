@@ -34,11 +34,14 @@ import {
 import { useLatestRef } from '@renderer/shared/hooks/use-latest-ref'
 import { useSettingsPreferencesSnapshot } from '@renderer/features/settings/state/settings-preferences-store'
 import { debugHarnessSelection } from '@renderer/features/chat/debug/harness-selection-debug-log'
+import { warnChatSend } from '@renderer/features/chat/debug/chat-send-debug-log'
+import { BrowserShellStreamingSessionService } from '@renderer/features/chat/host/browser-shell-streaming-session'
 import {
   resolveBrowserShellRuntimeSelectionForModelSelection,
 } from '@renderer/features/chat/runtime/browser-shell-runtime-providers'
 
 import type { ActiveConversationIdentity } from '../../context/chat-conversations-context'
+import type { BrowserShellChatConversationLabelUpdateOptions } from '../../context/chat-conversations-state'
 import { buildAttachmentNote } from '../../components/chat-surface.helpers'
 import type { BrowserShellChatEditorHandle } from '../types'
 import type {
@@ -61,11 +64,22 @@ interface UseChatSendOptions {
   clearPageAttachments?: () => void
   persistInput: (value: string) => void
   resolveAttachedChatPages?: (pageReferences: readonly PageReferenceLike[]) => BrowserChatPageAttachmentSnapshot[]
-  updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
+  updateConversationLabel: (
+    scopeId: string,
+    conversationId: string,
+    label: string,
+    options?: BrowserShellChatConversationLabelUpdateOptions,
+  ) => void
   markConversationMessageActivity: (scopeId: string, conversationId: string) => void
   editorRef: React.RefObject<BrowserShellChatEditorHandle | null>
   clearEditorContent?: () => void
   prepareSend?: (request: PrepareSendRequest) => Promise<BrowserShellPreflightBodyPatch | void>
+  /**
+   * Pre-submit gate for interactive composer sends (e.g. the stale-resume
+   * warning). Resolving true means the send was held — the composer is left
+   * untouched and the gate's own UI re-dispatches or drops the prepared send.
+   */
+  preSendGate?: (prepared: PreparedChatSend) => Promise<boolean>
 }
 
 /**
@@ -339,6 +353,7 @@ export function useChatSend(options: UseChatSendOptions): {
             activeConversation.scopeId,
             activeConversation.conversation.id,
             title,
+            { source: 'sol-generated', replacePolicy: 'if-generic' },
           )
         },
       })
@@ -366,6 +381,7 @@ export function useChatSend(options: UseChatSendOptions): {
         hasPrepareSend: Boolean(prepareSend),
       })
       markConversationMessageActivity(activeConversation.scopeId, activeConversation.conversation.id)
+      const sendStartedAtMs = Date.now()
       if (prepareSend) {
         await sendMessageWithPreflight(input, {
           body: prepared.body,
@@ -373,6 +389,31 @@ export function useChatSend(options: UseChatSendOptions): {
         })
       } else {
         await sendMessage(input, { body: prepared.body })
+      }
+      // Post-send invariant: a resolved send must leave the transcript ending
+      // on agent output (the assistant message is only created once real
+      // chunks arrive). Ending on the just-sent user message is the field
+      // signature of "my message shows but nothing responded" — a turn that
+      // died without events, delivery that never reached this renderer, or a
+      // send that raced into a dying turn. A user stop before first output
+      // also lands here (elapsedMs disambiguates).
+      const messagesAfterSend = BrowserShellStreamingSessionService.getMessages(
+        chatContext.identity.scopeId,
+        chatContext.identity.sessionId,
+      )
+      const lastMessage = messagesAfterSend[messagesAfterSend.length - 1]
+      if (!lastMessage || lastMessage.role === 'user') {
+        warnChatSend('chat-send:completed-without-agent-output', {
+          scopeId: chatContext.identity.scopeId,
+          sessionId: chatContext.identity.sessionId,
+          conversationId: activeConversation.conversation.id,
+          provider: stampedRuntime.provider,
+          model: stampedRuntime.model,
+          messageCount: messagesAfterSend.length,
+          lastMessageRole: lastMessage?.role ?? null,
+          textLength: prepared.text.length,
+          elapsedMs: Date.now() - sendStartedAtMs,
+        })
       }
       return true
     },
@@ -422,6 +463,9 @@ export function useChatSend(options: UseChatSendOptions): {
 
       const prepared = await prepareSendText(text, mentionContexts, sendOptions)
       if (!prepared) return
+
+      // Held by a pre-submit gate (composer untouched); its card takes over.
+      if (opts.preSendGate && await opts.preSendGate(prepared).catch(() => false)) return
 
       persistInput('')
       clearEditorContent?.()

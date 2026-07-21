@@ -5,6 +5,15 @@ import type { SolAgentHostBrowserHarnessContext } from '@shared/agent-runtime/ag
 
 import { getBrowserPageSession } from '../page-session/index.ts'
 import { withTimeout } from '../operations/browser-harness-utils.ts'
+import { ExtendableCellDeadline, settleWithin } from './cell-deadline.ts'
+import { createCellGuard, guardTabLifecycleMethods, type CellGuard } from './cell-guard.ts'
+import { createConstraintStore } from './constraint-store.ts'
+import {
+  applyCheckpointToReleaseGuard,
+  installReleaseGate,
+  resetReleaseGuard,
+  type ReleaseGuardState,
+} from './release-gate.ts'
 import { normalizeBrowserRunErrorMessage } from './run-error-message.ts'
 
 import type {
@@ -31,6 +40,12 @@ import { createPlaywrightFacade } from './facades/playwright.ts'
 import { createBrowserRunQueryFacade } from './facades/query.ts'
 import { createSolwrightFacade } from './facades/solwright.ts'
 import { createBrowserRunStorageFacade } from './facades/storage.ts'
+import {
+  createVerifyFacade,
+  type BrowserRunVerificationEntry,
+  type BrowserRunVerificationRecorder,
+  type ConstraintStore,
+} from './facades/verify.ts'
 import {
   clampTimeout,
   parseBrowserRunNavigateInput,
@@ -76,8 +91,23 @@ export type BrowserRunRuntimeOptions = {
   actionTraceMode?: BrowserRunActionTraceMode
 }
 
+// Timeout semantics for a cell: deadline (extendable for checkpoint work, hard
+// capped) → natural settle grace → abort cooperative waiters → abort grace →
+// epoch fence for whatever still refuses to die.
+const CELL_DEADLINE_MAX_EXTENSION_MS = 20_000
+const CELL_TIMEOUT_NATURAL_GRACE_MS = 1_500
+const CELL_TIMEOUT_ABORT_GRACE_MS = 1_000
+
 type BrowserRuntimeApiOptions = BrowserRunRuntimeOptions & {
   recordAction?: BrowserRunActionTraceRecorder
+  recordCheckpoint?: BrowserRunVerificationRecorder
+  releaseGuard?: ReleaseGuardState
+  // Fired when the gate defers a release. User code routinely discards the
+  // release call's return value, so the runtime surfaces the deferral at the
+  // top of the browser_run result — the model must see the gate to act on it.
+  onReleaseDeferred?: (reason: string) => void
+  constraintStore?: ConstraintStore
+  cellGuard?: CellGuard
 }
 
 /**
@@ -154,6 +184,17 @@ function createBrowserRuntimeApi(
     captureScreenshot: options.captureScreenshot,
     recordAction: options.recordAction,
   })
+  const verify = options.recordCheckpoint
+    ? createVerifyFacade({
+        wc,
+        captureScreenshot: options.captureScreenshot,
+        compactObserve: () => getBrowserPageSession(wc).compactObserve(),
+        recordCheckpoint: options.recordCheckpoint,
+        constraintStore: options.constraintStore,
+        signal: options.cellGuard?.signal,
+        extendDeadline: options.cellGuard?.extendDeadline,
+      })
+    : undefined
   const tabCapabilities = BROWSER_RUN_TAB_CAPABILITIES
   const waitForLoad = playwright.waitForLoadState as (state?: 'load' | 'domcontentloaded', options?: { timeoutMs?: number }) => Promise<void>
   const loadUrlForRuntime = async (
@@ -307,6 +348,7 @@ function createBrowserRuntimeApi(
     autofill: autofillFacades.autofill,
     passwords: autofillFacades.passwords,
     clipboard: clipboardFacade,
+    ...(verify ? { expect: verify.expect, checkpoint: verify.checkpoint, constraints: verify.constraints } : {}),
   }
 
   // Playwright-shaped history aliases so `page.goBack()` / `page.reload()` resolve.
@@ -323,6 +365,27 @@ function createBrowserRuntimeApi(
     currentTab,
     agentTabs: options.agentTabs,
   })
+
+  // Release gate: the first release of a session is always deferred once, with a
+  // message keyed to the verification state. This forces the model to confront
+  // the task text and its ledger at teardown — the moment it has stopped
+  // re-reading the task — instead of ending the turn on "I saw the answer".
+  // One-shot: the second release call goes through, so a tab is never stranded.
+  const releaseGuard = options.releaseGuard
+  const cellGuard = options.cellGuard
+  const tabs = (browser as { tabs?: Record<string, unknown> & { release?: (input?: unknown) => Promise<unknown> } }).tabs
+  if (cellGuard && tabs) {
+    guardTabLifecycleMethods(tabs, cellGuard)
+  }
+  if (releaseGuard && tabs) {
+    installReleaseGate({
+      tabs,
+      releaseGuard,
+      cellGuard,
+      constraintStore: options.constraintStore,
+      onReleaseDeferred: options.onReleaseDeferred,
+    })
+  }
 
   return {
     agent,
@@ -380,9 +443,54 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     }
     actionTrace.push(traced)
   } : undefined
+  const verificationLedger: BrowserRunVerificationEntry[] = []
   const session = getBrowserRunSession(options.context)
   const sessionKey = browserRunSessionKey(options.context)
-  const api = createBrowserRuntimeApi({ ...options, recordAction }, timers.sleep)
+  let releaseGateNotice: string | null = null
+  // Verification gate shared across all cells of this session (not per-call): a
+  // failed *decisive* checkpoint means the agent's claimed end state is not
+  // actually true, so we must not let it tear the page down and end the turn on
+  // red — even when the release comes from a later browser_run call. A later
+  // green decisive checkpoint supersedes the red and stands the guard down.
+  const releaseGuard: ReleaseGuardState = session.releaseGuard
+  // The session outlives turns; re-arm the gate and reset the constraint
+  // checklist whenever a new turn starts so state consumed (or abandoned) in a
+  // previous turn cannot leak into this one. When there is no turnId we cannot
+  // scope a turn, so we reset every cell: that forfeits cross-cell gate
+  // persistence (unachievable without a turn identity anyway) but is the safe
+  // default — never let gateSatisfied/releaseDeferred or stale constraints from
+  // an earlier task carry into an unrelated one.
+  const currentTurnId = options.context?.controlLease?.turnId ?? null
+  if (!currentTurnId || session.guardTurnId !== currentTurnId) {
+    session.guardTurnId = currentTurnId
+    resetReleaseGuard(releaseGuard)
+    session.taskConstraints = []
+  }
+  // Fence for this cell's continuations: a newer cell's start marks this one
+  // stale, and the abort signal stops its assertion polling promptly.
+  const cellAbort = new AbortController()
+  const cellDeadline = new ExtendableCellDeadline(options.timeoutMs, CELL_DEADLINE_MAX_EXTENSION_MS)
+  const cellGuard = createCellGuard(session, cellDeadline, cellAbort.signal)
+  const constraintStore = createConstraintStore(session, cellGuard)
+  const recordCheckpoint: BrowserRunVerificationRecorder = (entry) => {
+    if (!cellGuard.isCurrent()) {
+      // A checkpoint that lands after its cell timed out must not satisfy (or
+      // trip) the release gate the current cell is negotiating with.
+      cellGuard.noteStale(`Blocked checkpoint "${entry.claim}" recorded by timed-out cell #${cellGuard.epoch}.`)
+      return
+    }
+    verificationLedger.push(entry)
+    applyCheckpointToReleaseGuard(releaseGuard, entry)
+  }
+  const api = createBrowserRuntimeApi({
+    ...options,
+    recordAction,
+    recordCheckpoint,
+    releaseGuard,
+    onReleaseDeferred: (reason) => { releaseGateNotice = reason },
+    constraintStore,
+    cellGuard,
+  }, timers.sleep)
   Object.assign(session.sandbox, {
     ...timers.sandboxTimers,
     ...createBrowserRunWebPrimitives(),
@@ -401,15 +509,56 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     ${options.code}
   })()`)
   let result: unknown
+  let lateCompletion: 'after-deadline' | 'after-abort' | null = null
   try {
     session.cellCount += 1
     session.lastUsedAt = Date.now()
-    result = await withTimeout(
-      Promise.resolve(script.runInContext(session.vmContext, { timeout: 1_000 })),
-      options.timeoutMs,
-      'browser_run',
-    )
+    // The vm timeout only bounds the synchronous pass; the async body races the
+    // extendable deadline. `expired()` re-arms across checkpoint extensions.
+    const cellPromise = Promise.resolve(script.runInContext(session.vmContext, { timeout: 1_000 }))
+    // Swallow late rejections of a promise we may stop awaiting below.
+    cellPromise.catch(() => undefined)
+    const TIMED_OUT = Symbol('browser_run-timed-out')
+    const raced = await Promise.race([
+      cellPromise,
+      cellDeadline.expired().then(() => TIMED_OUT),
+    ])
+    if (raced !== TIMED_OUT) {
+      result = raced
+    } else {
+      // Grace 1 — natural settle: a deliberate tail (a release, a click commit)
+      // usually lands within moments of the deadline. Effects that complete
+      // here are applied and reported truthfully instead of blocked-and-retried.
+      const natural = await settleWithin(cellPromise, CELL_TIMEOUT_NATURAL_GRACE_MS)
+      if (natural.settled === 'resolved') {
+        result = natural.value
+        lateCompletion = 'after-deadline'
+      } else if (natural.settled === 'rejected') {
+        // A real cell error that lost the race by a hair — surface it as such.
+        throw natural.error
+      } else {
+        // Still stuck: collapse cooperative waiters (assertion polling) and give
+        // the unwind a beat to finish deliberate work already past its await.
+        const timeoutError = new Error(
+          `browser_run timed out after ${options.timeoutMs}ms. In-flight work was aborted; anything it still attempts is blocked and will surface as staleCellEffects in your next cell result.`,
+        )
+        cellAbort.abort(timeoutError)
+        const afterAbort = await settleWithin(cellPromise, CELL_TIMEOUT_ABORT_GRACE_MS)
+        if (afterAbort.settled === 'resolved') {
+          result = afterAbort.value
+          lateCompletion = 'after-abort'
+        } else {
+          // A rejection here is almost always the abort unwinding, not new
+          // information — report the timeout. The epoch fence owns the rest.
+          throw timeoutError
+        }
+      }
+    }
   } catch (error) {
+    // The cell's promise cannot be canceled, but its cooperative waiters can:
+    // signal-aware loops (assertion polling) stop, and the epoch fence blocks
+    // any state mutation it attempts from here on.
+    cellAbort.abort(error instanceof Error ? error : new Error(String(error)))
     // Guarantee a textful failure so the cause always reaches the model and the
     // artifact log instead of collapsing to a generic "Tool failed". Errors
     // thrown by the locator/browser layers already carry rich messages — re-throw
@@ -418,13 +567,60 @@ export async function runBrowserHarnessCode(options: BrowserRunRuntimeOptions): 
     if (error instanceof Error && (error.message || '').trim()) throw error
     throw new Error(normalizeBrowserRunErrorMessage(error))
   } finally {
+    // A cell's authority ends the moment its result is delivered, on EVERY
+    // path — normal completion, grace-window late completion, or error. Without
+    // this, fire-and-forget work the cell launched (un-awaited checkpoints,
+    // releases) stays "current" until the next cell starts and can mutate the
+    // release state the model is about to reason over. No-op when the catch
+    // path already aborted.
+    cellAbort.abort(new Error('browser_run cell ended; post-completion work is fenced.'))
     timers.cleanup()
   }
+
+  // Surface a failed decisive checkpoint loudly at the top of the result so the
+  // model cannot miss it (the per-assertion detail lives in the ledger, which the
+  // redaction layer renders compactly). A red decisive checkpoint means the task
+  // is not done — the agent should keep acting, not stop here.
+  const failedDecisive = verificationLedger.filter((entry) => entry.decisive && !entry.ok)
+  const decisiveCheckpointFailed = failedDecisive.length > 0
+    ? {
+        passed: false,
+        message: 'A decisive checkpoint did not pass — the claimed end state is not verified. Do NOT stop; take the next action to satisfy the failed assertions, then re-verify.',
+        claims: failedDecisive.map((entry) => entry.claim),
+        failedAssertions: failedDecisive.flatMap((entry) => (entry.assertions ?? [])
+          .filter((assertion) => !assertion.ok)
+          .map((assertion) => ({ claim: entry.claim, matcher: assertion.matcher, target: assertion.target }))),
+        ...(releaseGuard.releaseDeferred ? { releaseDeferred: true } : {}),
+      }
+    : undefined
+
+  const staleCellEffects = session.staleCellNotices.splice(0, session.staleCellNotices.length)
 
   return {
     ok: true,
     result: serializeBrowserRunResult(result),
+    ...(lateCompletion
+      ? {
+          lateCompletion: {
+            message: lateCompletion === 'after-deadline'
+              ? 'This cell finished shortly AFTER its timeoutMs deadline. The result below is complete and its effects are applied — do NOT re-issue them. Budget more time or split the cell next time.'
+              : 'This cell finished after its deadline, after in-flight waits were aborted. The result below is what completed and its effects are applied — do NOT re-issue them; aborted assertions read as failed and should be re-run if still needed.',
+          },
+        }
+      : {}),
+    ...(staleCellEffects.length > 0
+      ? { staleCellEffects: { message: 'An earlier timed-out cell kept running and attempted the following; the runtime blocked them. Re-issue any that are still intended.', blocked: staleCellEffects } }
+      : {}),
     ...(shouldRecordActionTrace ? { actionTrace } : {}),
+    ...(verificationLedger.length > 0 ? { verificationLedger } : {}),
+    ...(decisiveCheckpointFailed ? { decisiveCheckpointFailed } : {}),
+    ...(releaseGateNotice ? { releaseGate: { released: false, message: releaseGateNotice } } : {}),
+    // Echo the constraint checklist every cell so it lives in context, not in
+    // the model's working memory (which demonstrably drops entries under load).
+    ...((() => {
+      const snapshot = constraintStore.snapshot()
+      return snapshot ? { taskConstraints: snapshot } : {}
+    })()),
     session: {
       key: sessionKey,
       cellCount: session.cellCount,

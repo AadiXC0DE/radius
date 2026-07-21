@@ -12,7 +12,7 @@ import {
   type ChatInputEditorContent,
   type ChatInputModelSelection,
 } from '@inspector/chat-ui'
-import { PermissionApprovalCard, PlanReplyCard } from '@inspector/chat-ui/tools'
+import { PermissionApprovalCard, PlanReplyCard, QuestionPromptCard } from '@inspector/chat-ui/tools'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { ChevronDown, GitBranch, Plus, X } from 'lucide-react'
@@ -41,6 +41,12 @@ import {
   sendChatSurfaceTerminalFocusChanged,
 } from '@shared/internal-pages/chat-surface-commands'
 import type {
+  BrowserShellChatResumeAdviceRequest,
+  BrowserShellChatResumeAdviceResponse,
+  BrowserShellChatResumeWarningDismissRequest,
+  BrowserShellChatBackgroundTaskStopRequest,
+  BrowserShellChatBackgroundTaskStopResponse,
+  BrowserShellChatResumeWarningDismissResponse,
   BrowserShellRuntimeSelection,
 } from '@shared/chat/contracts'
 import type {
@@ -56,7 +62,11 @@ import {
   isPiCodexSpeed,
 } from '@shared/pi/codex-runtime-settings'
 import { isBrowserShellPermissionMode } from '@shared/chat/agent-permission-settings'
-import { BROWSER_SHELL_CHAT_PERMISSION_OPTIONS } from '@renderer/features/chat/runtime/permission-options'
+import { permissionOptionsForRuntimeProvider } from '@renderer/features/chat/runtime/permission-options'
+import {
+  useStaleResumeGate,
+  type StaleResumeGate,
+} from '@renderer/features/chat/hooks/use-stale-resume-gate'
 import {
   permissionModeForProviderSwitch,
   resolveBrowserShellRuntimeSelection,
@@ -72,6 +82,7 @@ import {
 } from '@renderer/lib/internal-pages/theme'
 import { SentryErrorBoundary } from '@renderer/lib/observability/SentryErrorBoundary'
 import { BrowserShortcutsProvider } from '@renderer/lib/shortcuts/browser-shortcuts-provider'
+import { formatShortcutById } from '@shared/shortcuts/contracts'
 import { useDocumentPasteWithin } from '@renderer/shared/hooks/use-document-paste-within'
 import {
   ChatComposerCore,
@@ -127,8 +138,11 @@ import {
   intelligenceOptionsForRuntimeModel,
   isRuntimeProvider,
   modelGroupsForRuntimeModel,
+  modelGroupsWithProviderConnectionStatus,
+  modelOptionsWithProviderConnectionStatus,
   modelsForProvider,
   modelsForRuntimeModel,
+  useRuntimeProviderCatalogsVersion,
   providerForRuntimeModel,
   shouldShowIntelligenceControlForRuntimeModel,
   speedOptionsForRuntimeModel,
@@ -176,9 +190,16 @@ import '@renderer/shared/styles/browser-shell.css'
 const CHAT_ROUTE_REPLACED_EVENT = 'browser-shell:chat-route-replaced'
 const DEFAULT_INTERNAL_CHAT_ACCENT = '#8ddfba'
 const INTERNAL_CHAT_TERMINAL_HEIGHT_PX = 240
+// Long enough for slow turn starts (model spin-up, permission prompts); a
+// wedge only resolves this way when a drained send truly went nowhere.
+const QUEUED_DRAIN_WATCHDOG_MS = 30_000
 const EMPTY_CHAT_MESSAGES: readonly ChatMessage[] = []
 const EMPTY_AGENT_RUNS: AgentRunEntry[] = []
 const PROJECT_TRIGGER_LABEL_FALLBACK = 'Work in a project'
+const COMPOSER_FOCUS_HINT_DISPLAY = formatShortcutById('chat.focus-composer')
+const COMPOSER_FOCUS_HINT = COMPOSER_FOCUS_HINT_DISPLAY
+  ? `${COMPOSER_FOCUS_HINT_DISPLAY} to focus`
+  : undefined
 const BRANCH_TRIGGER_LABEL_FALLBACK = 'Choose a branch'
 const INTERNAL_CHAT_BACKGROUND_RENDER_WINDOW_TURNS = 8
 const INTERNAL_CHAT_BACKGROUND_AGENT_PLACEHOLDER_MIN_HEIGHT = '10rem'
@@ -192,6 +213,25 @@ interface PendingInternalChatBranchRequest {
   requestKind: ProjectGitRequestKind
   resolve: (response: ProjectGitStatusResponse) => void
   timeoutId: number
+}
+
+/**
+ * Queue-drain sentinel: parks the user's message while the stale-resume
+ * summarize-first flow runs its compact turn. Cleared when streaming starts
+ * (normal drain effect) or when the compact send fails.
+ */
+const STALE_RESUME_COMPACT_HOLD = 'stale-resume-compact-hold'
+
+/** A composer send held by the stale-resume gate, re-dispatchable verbatim. */
+type StaleHeldSubmit = {
+  content: ChatInputEditorContent
+  options: {
+    mentionContexts?: MentionContextDescriptor[]
+    imageAttachments?: ChatAttachment[]
+    htmlContent?: string
+    includeComposerAttachments?: boolean
+    clearComposerOnSend?: boolean
+  }
 }
 
 function internalChatBranchOperationFailure(
@@ -293,6 +333,12 @@ function summarizeChatCommand(command: ChatPageCommand): Record<string, unknown>
       filePaths: command.files.map((file) => file.path).slice(0, 25),
     }
   }
+  if (command.type === 'set-default-chat-model') {
+    return {
+      type: command.type,
+      model: command.model,
+    }
+  }
   if ('chatId' in command) {
     return {
       type: command.type,
@@ -371,6 +417,13 @@ function queuedMessagesFromPersisted(
 type SolCoreChatApi = {
   sendCommand(command: ChatPageCommand): void
   onSnapshot(listener: (snapshot: ChatPageSnapshot) => void): () => void
+  resumeAdvice?(request: BrowserShellChatResumeAdviceRequest): Promise<BrowserShellChatResumeAdviceResponse>
+  dismissResumeWarning?(
+    request: BrowserShellChatResumeWarningDismissRequest,
+  ): Promise<BrowserShellChatResumeWarningDismissResponse>
+  stopBackgroundTask?(
+    request: BrowserShellChatBackgroundTaskStopRequest,
+  ): Promise<BrowserShellChatBackgroundTaskStopResponse>
 }
 
 type BrowserShellTabMentionEditorHandle = BrowserShellChatEditorHandle & {
@@ -486,6 +539,13 @@ function buildTabAttachments(mentionContexts: readonly MentionContextDescriptor[
     .filter((attachment): attachment is BrowserTabAttachmentDescriptor => attachment !== null)
 }
 
+/**
+ * The start transition normally ends when the first-message lift animation
+ * lands (animationend); this timer is only the safety net for a transition
+ * where that animation never runs.
+ */
+const START_TRANSITION_FALLBACK_MS = 1500
+
 function tabIdToMentionNumber(tabId: string, fallback: number): number {
   const normalized = tabId.startsWith('tab:') ? tabId.slice('tab:'.length) : tabId
   const parsed = Number.parseInt(normalized, 10)
@@ -558,14 +618,17 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const [defaultBrowserPromptState, setDefaultBrowserPromptState] =
     React.useState<DefaultBrowserPromptState>('visible')
   const [isStartTransitioning, setIsStartTransitioning] = React.useState(false)
+  const [isStartSubmitPending, setIsStartSubmitPending] = React.useState(false)
   const [hostVisibilityState, setHostVisibilityState] =
     React.useState<ChatPageVisibilityStatePayload | null>(null)
   const dispatchedSeedRef = React.useRef<string | null>(null)
+  const startSubmitPendingRef = React.useRef(false)
   const draftHydratedRef = React.useRef(false)
   const didAutoFocusComposerRef = React.useRef(false)
-  const startTransitionTimerRef = React.useRef<number | null>(null)
+  const startTransitionCleanupRef = React.useRef<(() => void) | null>(null)
   const skipNextPageStatePersistRef = React.useRef(false)
   const drainingQueuedMessageRef = React.useRef<string | null>(null)
+  const staleResumeGateRef = React.useRef<StaleResumeGate<StaleHeldSubmit> | null>(null)
   const editorRef = React.useRef<BrowserShellChatEditorHandle | null>(null)
   const terminalDockRef = React.useRef<ProjectTerminalDockHandle | null>(null)
   const terminalFocusedRef = React.useRef(false)
@@ -629,7 +692,19 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const closeMenuRef = useLatestValue(closeMenu)
   const focusChatInputRef = useLatestValue(focusChatInput)
 
+  const focusComposerFromShortcut = React.useCallback(() => {
+    closeMenuRef.current()
+    focusChatInputRef.current()
+  }, [closeMenuRef, focusChatInputRef])
+  const focusComposerFromShortcutRef = useLatestValue(focusComposerFromShortcut)
+
   React.useEffect(() => {
+    // Fallback for the in-page case when the `chat.focus-composer`
+    // globalShortcut registration is unavailable (another app owns Cmd+E):
+    // with page focus the raw keydown still reaches this document. The
+    // primary delivery is the host's `newtab:focus-input` message, which
+    // works even when key focus is in the address bar or native omnibar —
+    // states this page's own key listeners can never observe.
     const handleFocusShortcut = (event: KeyboardEvent) => {
       if (
         event.key.toLowerCase() !== 'e' ||
@@ -644,15 +719,14 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
 
       event.preventDefault()
       event.stopPropagation()
-      closeMenuRef.current()
-      focusChatInputRef.current()
+      focusComposerFromShortcut()
     }
 
     document.addEventListener('keydown', handleFocusShortcut, true)
     return () => {
       document.removeEventListener('keydown', handleFocusShortcut, true)
     }
-  }, [closeMenuRef, focusChatInputRef])
+  }, [focusComposerFromShortcut])
 
   const requestTerminalFocus = React.useCallback(() => {
     const focus = () => terminalDockRef.current?.focusTerminal()
@@ -715,6 +789,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     },
     'newtab:toggle-terminal': (payload) => {
       toggleTerminalRef.current({ focusIfOpen: payload.focusIfOpen === true })
+    },
+    'newtab:focus-input': () => {
+      focusComposerFromShortcutRef.current()
     },
     'terminal:new-tab': () => {
       terminalDockRef.current?.newTerminal()
@@ -903,6 +980,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   React.useEffect(() => {
     const previousChatId = previousChatIdRef.current
     previousChatIdRef.current = chatId
+    if (chatId) {
+      startSubmitPendingRef.current = false
+      setIsStartSubmitPending(false)
+    }
     const isInitialResolvedChat = previousChatId === null && chatId !== null
     if (isInitialResolvedChat) {
       setShowMissingChat(false)
@@ -923,6 +1004,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     if (!chatApi) return undefined
     return chatApi.onSnapshot((payload) => {
       if (chatId && payload.route.chatId !== chatId) return
+      if (payload.route.chatId) {
+        startSubmitPendingRef.current = false
+        setIsStartSubmitPending(false)
+      }
       setSnapshot(payload)
       if (!draftHydratedRef.current && typeof payload.composer?.draft === 'string') {
         draftHydratedRef.current = true
@@ -932,9 +1017,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [chatId])
 
   React.useEffect(() => () => {
-    if (startTransitionTimerRef.current !== null) {
-      window.clearTimeout(startTransitionTimerRef.current)
-    }
+    startTransitionCleanupRef.current?.()
+    startTransitionCleanupRef.current = null
     document.documentElement.removeAttribute('data-internal-chat-start-transition')
     document.documentElement.style.removeProperty('--internal-chat-first-message-offset-y')
   }, [])
@@ -1064,6 +1148,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [resolvedChatId, snapshot?.runtime])
   const capabilities = context?.capabilities ?? capabilitiesForRuntimeProvider(runtime.provider)
   const confirmedMessages = snapshot?.session?.messages ?? EMPTY_CHAT_MESSAGES
+  // Host-owned queue: a host that projects composer.queuedMessages owns
+  // queueing end-to-end (one store + one drain for every surface, which keeps
+  // draining while this tab is backgrounded). The page renders chips from the
+  // projection and posts queue commands. Absence means an older host — the
+  // legacy page-local queue below stays active as a fallback.
+  const hostQueuedMessages = snapshot?.composer?.queuedMessages
+  const hostOwnsQueue = Array.isArray(hostQueuedMessages)
   const persistedComposerImageAttachments = React.useMemo(
     () => stripTransientAttachmentData(attachments.attachments.map((attachment) => attachment.metadata)),
     [attachments.attachments],
@@ -1156,18 +1247,30 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     return [...entries, ...pendingEntries]
   }, [confirmedMessages, confirmedClientMessageIds, pendingUserMessages, surfaceAgentRuns])
 
-  const modelOptions = React.useMemo(() => modelsForRuntimeModel(runtime.model), [runtime.model])
+  // These memos read the module-level catalog registry, which the async
+  // newtab snapshot mutates after first render — the version dep is what
+  // recomputes them when host catalogs (e.g. the fetched Cursor account
+  // model list) arrive without runtime.model/provider changing.
+  const runtimeCatalogsVersion = useRuntimeProviderCatalogsVersion()
+  const modelOptions = React.useMemo(
+    () => modelsForRuntimeModel(runtime.model),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runtime.model, runtimeCatalogsVersion],
+  )
   const modelGroups = React.useMemo(
     () => modelGroupsForRuntimeModel(runtime.model, runtime.provider),
-    [runtime.model, runtime.provider],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runtime.model, runtime.provider, runtimeCatalogsVersion],
   )
   const intelligenceOptions = React.useMemo(
     () => intelligenceOptionsForRuntimeModel(runtime.model),
-    [runtime.model],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runtime.model, runtimeCatalogsVersion],
   )
   const speedOptions = React.useMemo(
     () => speedOptionsForRuntimeModel(runtime.model),
-    [runtime.model],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [runtime.model, runtimeCatalogsVersion],
   )
   const showIntelligence = shouldShowIntelligenceControlForRuntimeModel(runtime.model)
   const showSpeed = speedOptions.some((option) => option.id === 'fast')
@@ -1220,7 +1323,18 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     : { placeholderMinHeight: INTERNAL_CHAT_BACKGROUND_AGENT_PLACEHOLDER_MIN_HEIGHT }
   const citationSources = useConversationSources(snapshot?.conversation?.id ?? resolvedChatId)
   const messageAttachmentPreviewUrls = useBrowserShellMessageAttachmentPreviews(confirmedMessages)
-  const providerConnectionStatus = React.useMemo(() => buildProviderConnectionStatus(null), [])
+  const providerConnectionStatus = React.useMemo(
+    () => buildProviderConnectionStatus(newtabGlobalSnapshot.agentAuthStatuses ?? null),
+    [newtabGlobalSnapshot.agentAuthStatuses],
+  )
+  const gatedModelGroups = React.useMemo(
+    () => modelGroupsWithProviderConnectionStatus(modelGroups, providerConnectionStatus),
+    [modelGroups, providerConnectionStatus],
+  )
+  const gatedModelOptions = React.useMemo(
+    () => modelOptionsWithProviderConnectionStatus(modelOptions, runtime.provider, providerConnectionStatus),
+    [modelOptions, providerConnectionStatus, runtime.provider],
+  )
   const visibleError = React.useMemo(() => {
     const errorMessage = snapshot?.session?.errorMessage?.trim()
     if (!errorMessage || dismissedErrorMessage === errorMessage) return null
@@ -1339,6 +1453,17 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     projectPath,
   ])
 
+  const handleStopBackgroundTask = React.useCallback(async (task: { taskId: string }): Promise<BrowserShellChatBackgroundTaskStopResponse['status']> => {
+    const chatApi = getSolCoreChatApi()
+    if (!conversationId || !chatApi?.stopBackgroundTask) return 'unreachable'
+    try {
+      const response = await chatApi.stopBackgroundTask({ conversationId, taskId: task.taskId })
+      return response?.status ?? 'unreachable'
+    } catch {
+      return 'unreachable'
+    }
+  }, [conversationId])
+
   const handleAttachProject = React.useCallback(() => {
     sendChatSurfaceAttachProject(post)
     closeMenu()
@@ -1393,6 +1518,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     }))
   }, [context?.currentBrowserTab?.tabId, context?.openBrowserTabs])
   const mentionTabsRef = useLatestValue(mentionTabs)
+  // Model-id-wins, matching the send path: the model prefix names the harness
+  // this send will actually reach; runtime.provider can lag it.
+  const runtimeProviderRef = useLatestValue(providerForRuntimeModel(runtime.model) ?? runtime.provider)
+  const isStreamingRef = useLatestValue(isStreaming)
+  // Assigned below once submitContent exists (the extensions memo only closes
+  // over the ref); dispatches a provider slash command as its own turn.
+  const runSlashCommandRef = React.useRef<(text: string) => void>(() => {})
   const handleMentionTabPreviewChange = React.useCallback((tabId: number | null) => {
     post('chat:command', { type: 'preview-tab', tabId })
   }, [post])
@@ -1400,8 +1532,13 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     () => createBrowserShellChatInputExtensions({
       getMentionTabs: () => mentionTabsRef.current,
       onMentionTabPreviewChange: handleMentionTabPreviewChange,
+      slashCommandOptions: {
+        getProvider: () => runtimeProviderRef.current,
+        getIsStreaming: () => isStreamingRef.current,
+        onRunSlashCommand: (text) => runSlashCommandRef.current(text),
+      },
     }),
-    [handleMentionTabPreviewChange, mentionTabsRef],
+    [handleMentionTabPreviewChange, isStreamingRef, mentionTabsRef, runtimeProviderRef],
   )
 
   const getMentionContexts = React.useCallback((): MentionContextDescriptor[] => {
@@ -1429,15 +1566,61 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     document.documentElement.style.setProperty('--internal-chat-first-message-offset-y', `${firstMessageOffsetY}px`)
     setIsStartTransitioning(true)
 
-    if (startTransitionTimerRef.current !== null) {
-      window.clearTimeout(startTransitionTimerRef.current)
-    }
-    startTransitionTimerRef.current = window.setTimeout(() => {
-      startTransitionTimerRef.current = null
+    // Disarm any prior end triggers without ending the transition just begun.
+    startTransitionCleanupRef.current?.()
+
+    const end = () => {
+      startTransitionCleanupRef.current?.()
+      startTransitionCleanupRef.current = null
       setIsStartTransitioning(false)
       document.documentElement.removeAttribute('data-internal-chat-start-transition')
       document.documentElement.style.removeProperty('--internal-chat-first-message-offset-y')
-    }, 700)
+    }
+    let cancelled = false
+    const finish = () => {
+      if (!cancelled) end()
+    }
+    // Resolve the transition from the actual first-bubble CSS animation. Give
+    // the browser one additional frame to register the animation after React
+    // commits the optimistic bubble; reduced-motion mode finishes immediately.
+    let frameId: number | null = null
+    const resolveFromLiftAnimation = (retry: boolean) => {
+      if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        finish()
+        return
+      }
+      const lifts = document.getAnimations().filter((animation) => (
+        (animation as CSSAnimation).animationName === 'internalChatFirstUserMessageLift'
+      ))
+      if (lifts.length > 0) {
+        void Promise.all(lifts.map((lift) => lift.finished.then(
+          () => true,
+          () => false,
+        ))).then((completionStates) => {
+          if (cancelled) return
+          if (completionStates.some(Boolean)) {
+            finish()
+            return
+          }
+          // Reconciliation can replace the optimistic bubble, cancelling its
+          // animation while a keyed host-owned bubble starts the same lift.
+          frameId = window.requestAnimationFrame(() => resolveFromLiftAnimation(true))
+        })
+        return
+      }
+      if (retry) {
+        finish()
+        return
+      }
+      frameId = window.requestAnimationFrame(() => resolveFromLiftAnimation(true))
+    }
+    frameId = window.requestAnimationFrame(() => resolveFromLiftAnimation(false))
+    const fallbackTimerId = window.setTimeout(end, START_TRANSITION_FALLBACK_MS)
+    startTransitionCleanupRef.current = () => {
+      cancelled = true
+      if (frameId !== null) window.cancelAnimationFrame(frameId)
+      window.clearTimeout(fallbackTimerId)
+    }
   }, [])
 
   const runtimeForModelSelection = React.useCallback((
@@ -1480,6 +1663,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       }
       includeComposerAttachments?: boolean
       clearComposerOnSend?: boolean
+      /** Set when re-dispatching a send the stale-resume card already vetted. */
+      skipStaleResumeGate?: boolean
     } = {},
   ): Promise<boolean> => {
     debugChatSend('internal-page:submit-content', {
@@ -1498,6 +1683,24 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         isStreaming,
       })
       return false
+    }
+    if (!resolvedChatId && startSubmitPendingRef.current) {
+      return false
+    }
+
+    // Pre-submit stale-resume gate: hold the send (composer untouched) when
+    // resuming this conversation would be expensive. Runs before any composer
+    // mutation so Cancel is a no-op.
+    if (!options.skipStaleResumeGate && !options.resubmit && resolvedChatId && content.text.trim()) {
+      const staleGate = staleResumeGateRef.current
+      const gateProvider = runtimeForModelSelection(content.modelSelection).provider
+      if (staleGate && await staleGate.gate({ content, options }, resolvedChatId, gateProvider)) {
+        debugChatSend('internal-page:submit-held-stale-resume', {
+          chatId: resolvedChatId,
+          provider: gateProvider,
+        })
+        return false
+      }
     }
 
     const trimmed = content.text.trim()
@@ -1535,6 +1738,24 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       if (isStartSurface) {
         beginStartTransition()
       }
+      // Local echo: render the first bubble immediately. The start-chat command
+      // carries the same clientMessageId into the host-owned queue, so routing
+      // and delivery no longer boomerang through a page-drained pending seed.
+      const clientMessageId = createClientMessageId()
+      startSubmitPendingRef.current = true
+      setIsStartSubmitPending(true)
+      setPendingUserMessages((current) => [
+        ...current,
+        {
+          clientMessageId,
+          displayText,
+          htmlContent,
+          createdAt: Date.now(),
+          imageAttachments: imageAttachmentMetadata,
+          providerId: sendRuntime.provider,
+          modelId: sendRuntime.model,
+        },
+      ])
       if (options.clearComposerOnSend !== false) {
         updateDraft('')
         clearEditorContent(editorRef.current)
@@ -1552,6 +1773,8 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       })
       post('newtab:start-chat', {
         prompt: combinedMessage,
+        clientMessageId,
+        displayText,
         runtime: {
           provider: sendRuntime.provider,
           model: sendRuntime.model,
@@ -1564,6 +1787,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         ...(mentionContexts.length ? { mentionContexts } : {}),
         ...(htmlContent ? { htmlContent } : {}),
         ...(imageAttachments.length ? { imageAttachments } : {}),
+        ...(tabAttachments.length ? { tabAttachments } : {}),
       })
       return true
     }
@@ -1644,6 +1868,23 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     runtimeForModelSelection,
     updateDraft,
   ])
+
+  // Latest-value assignment (same idiom as useLatestValue): the composer
+  // extensions memo above closes over this ref, but submitContent is only in
+  // scope here. A provider slash command (/compact) sends immediately as its
+  // own turn — no composer text, no attachments, and no stale-resume gate
+  // (compaction IS the gate's mitigation, re-prompting would loop).
+  runSlashCommandRef.current = (text: string) => {
+    void submitContent(
+      { text, html: '' },
+      {
+        mentionContexts: [],
+        includeComposerAttachments: false,
+        clearComposerOnSend: false,
+        skipStaleResumeGate: true,
+      },
+    )
+  }
 
   const submitText = React.useCallback((
     value: string,
@@ -1746,6 +1987,38 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     hostActions: planReplyHostActions,
   })
 
+  // Ship a queued message to the host-owned queue. Combines attachment notes
+  // into the send text the same way submitContent does, and echoes the raw
+  // inputText so the snapshot chip can edit-restore.
+  const postQueueCommand = React.useCallback((
+    queued: Omit<QueuedComposerMessage, 'id' | 'text'>,
+  ): boolean => {
+    if (!resolvedChatId) return false
+    const imageAttachmentMetadata = stripTransientAttachmentData(queued.imageAttachments)
+    const attachmentNote = buildAttachmentNote(imageAttachmentMetadata)
+    const combinedMessage = [queued.inputText, attachmentNote].filter(Boolean).join('\n\n')
+    if (!combinedMessage) return false
+    const tabAttachments = buildTabAttachments(queued.mentionContexts)
+    postChatCommand({
+      type: 'queue',
+      chatId: resolvedChatId,
+      clientMessageId: createClientMessageId(),
+      // Only stamp a runtime for an explicit per-message model pick. The host
+      // snapshots its session runtime at enqueue anyway; presence here is the
+      // marker that lets edit restore the pick and steer re-stamp it.
+      ...(queued.modelSelection
+        ? { runtime: runtimeCommandSnapshot(runtimeForModelSelection(queued.modelSelection)) }
+        : {}),
+      text: combinedMessage,
+      inputText: queued.inputText,
+      ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
+      ...(queued.mentionContexts.length ? { mentionContexts: queued.mentionContexts } : {}),
+      ...(queued.imageAttachments.length ? { imageAttachments: queued.imageAttachments } : {}),
+      ...(tabAttachments.length ? { tabAttachments } : {}),
+    })
+    return true
+  }, [postChatCommand, resolvedChatId, runtimeForModelSelection])
+
   const queueContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const inputText = content.text.trim()
     if (!inputText) return
@@ -1758,6 +2031,19 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       warnChatSend('internal-page:queue-materialize-attachments-failed', {
         message: error instanceof Error ? error.message : String(error),
       })
+      return
+    }
+
+    if (hostOwnsQueue && postQueueCommand({
+      inputText,
+      html: content.html,
+      ...(content.modelSelection ? { modelSelection: content.modelSelection } : {}),
+      mentionContexts,
+      imageAttachments,
+    })) {
+      updateDraft('')
+      clearEditorContent(editorRef.current)
+      attachments.clearAttachments()
       return
     }
 
@@ -1780,7 +2066,70 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     updateDraft('')
     clearEditorContent(editorRef.current)
     attachments.clearAttachments()
-  }, [attachments, getMentionContexts, updateDraft])
+  }, [attachments, getMentionContexts, hostOwnsQueue, postQueueCommand, updateDraft])
+
+  const requestStaleResumeAdvice = React.useCallback(async (request: BrowserShellChatResumeAdviceRequest) => {
+    const chatApi = getSolCoreChatApi()
+    if (!chatApi?.resumeAdvice) return { warn: false }
+    return await chatApi.resumeAdvice(request)
+  }, [])
+  const dismissStaleResumeWarning = React.useCallback(async (request: BrowserShellChatResumeWarningDismissRequest) => {
+    await getSolCoreChatApi()?.dismissResumeWarning?.(request)
+  }, [])
+  const proceedHeldStaleSubmit = React.useCallback((held: StaleHeldSubmit) => {
+    void submitContent(held.content, { ...held.options, skipStaleResumeGate: true }).catch(() => undefined)
+  }, [submitContent])
+  const summarizeThenSendHeldSubmit = React.useCallback((held: StaleHeldSubmit, summarizeCommand: string) => {
+    if (!held.content.text.trim()) {
+      proceedHeldStaleSubmit(held)
+      return
+    }
+    if (hostOwnsQueue && resolvedChatId) {
+      // Sequencing rides the host-owned queue: post the compact command ahead
+      // of the held message; the store drains in order, waiting for the
+      // compact turn to settle before delivering the message.
+      const compactPosted = postQueueCommand({
+        inputText: summarizeCommand,
+        html: '',
+        ...(held.content.modelSelection ? { modelSelection: held.content.modelSelection } : {}),
+        mentionContexts: [],
+        imageAttachments: [],
+      })
+      if (compactPosted) {
+        void queueContent(held.content)
+        return
+      }
+    }
+    // Legacy page-local queue: park the message behind a drain hold, run the
+    // compact command as its own turn, and let the drain effect deliver the
+    // message when compaction ends.
+    drainingQueuedMessageRef.current = STALE_RESUME_COMPACT_HOLD
+    const releaseHold = () => {
+      if (drainingQueuedMessageRef.current === STALE_RESUME_COMPACT_HOLD) {
+        drainingQueuedMessageRef.current = null
+      }
+    }
+    void queueContent(held.content)
+      .then(() => submitContent(
+        {
+          text: summarizeCommand,
+          html: '',
+          ...(held.content.modelSelection ? { modelSelection: held.content.modelSelection } : {}),
+        },
+        { skipStaleResumeGate: true, includeComposerAttachments: false, clearComposerOnSend: false },
+      ))
+      .then((sent) => {
+        if (!sent) releaseHold()
+      })
+      .catch(releaseHold)
+  }, [hostOwnsQueue, postQueueCommand, proceedHeldStaleSubmit, queueContent, resolvedChatId, submitContent])
+  const staleResumeGate = useStaleResumeGate<StaleHeldSubmit>({
+    requestAdvice: requestStaleResumeAdvice,
+    dismissWarning: dismissStaleResumeWarning,
+    onProceed: proceedHeldStaleSubmit,
+    onSummarizeFirst: summarizeThenSendHeldSubmit,
+  })
+  staleResumeGateRef.current = staleResumeGate
 
   const steerContent = React.useCallback(async (content: ChatInputEditorContent) => {
     const trimmed = content.text.trim()
@@ -1885,6 +2234,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   }, [])
 
   React.useEffect(() => {
+    // Host-owned queue mode: the host store drains; this legacy local drain
+    // only serves older hosts that don't project composer.queuedMessages.
+    if (hostOwnsQueue) return
     if (isStreaming) {
       drainingQueuedMessageRef.current = null
       return
@@ -1894,6 +2246,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     const next = queuedMessages[0]
     if (!next || drainingQueuedMessageRef.current) return
     drainingQueuedMessageRef.current = next.id
+    // Anti-wedge watchdog: the draining ref normally clears when the turn
+    // starts streaming. If the posted command dies in transit (a host bridge
+    // gap) no turn ever starts, the ref stays set, and the whole queue stalls
+    // permanently. Clear the ref (never restore the chip — a false positive
+    // on a slow turn start must not double-send) so later queued messages can
+    // still drain.
+    window.setTimeout(() => {
+      if (drainingQueuedMessageRef.current !== next.id) return
+      drainingQueuedMessageRef.current = null
+      warnChatSend('internal-page:queued-drain-watchdog-cleared', {
+        chatId: resolvedChatId,
+        queuedMessageId: next.id,
+        textLength: next.inputText.length,
+      })
+    }, QUEUED_DRAIN_WATCHDOG_MS)
     setQueuedMessages((current) => current[0]?.id === next.id ? current.slice(1) : current)
     void submitContent(
       {
@@ -1904,6 +2271,9 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       {
         mentionContexts: next.mentionContexts,
         imageAttachments: next.imageAttachments,
+        // Queued messages continue an active conversation; the just-finished
+        // turn makes it fresh, so the stale-resume gate never applies.
+        skipStaleResumeGate: true,
       },
     )
       .then((sent) => {
@@ -1913,7 +2283,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       .catch(() => {
         restoreQueuedMessageAfterFailedDrain(next)
       })
-  }, [isStreaming, queuedMessages, resolvedChatId, restoreQueuedMessageAfterFailedDrain, submitContent])
+  }, [hostOwnsQueue, isStreaming, queuedMessages, resolvedChatId, restoreQueuedMessageAfterFailedDrain, submitContent])
 
   const handleEditorReady = React.useCallback((ref: React.MutableRefObject<unknown>) => {
     editorRef.current = ref.current as BrowserShellChatEditorHandle | null
@@ -2012,6 +2382,12 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     runtime.provider,
     runtime.speed,
   ])
+
+  const handleDefaultModelChange = React.useCallback((nextModel: string) => {
+    const trimmedModel = nextModel.trim()
+    if (!trimmedModel) return
+    postChatCommand({ type: 'set-default-chat-model', model: trimmedModel })
+  }, [postChatCommand])
 
   const handleIntelligenceChange = React.useCallback((nextLevel: string) => {
     if (!isPiCodexIntelligenceLevel(nextLevel)) return
@@ -2127,14 +2503,24 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const modelsFeature = React.useMemo(
     () => runtimeIdentityReady ? ({
       value: runtime.model,
-      options: modelOptions,
-      groups: modelGroups,
+      defaultModel: newtabGlobalSnapshot.defaultRuntimeSelection.model,
+      options: gatedModelOptions,
+      groups: gatedModelGroups,
       onChange: handleModelChange,
+      onDefaultModelChange: handleDefaultModelChange,
       onOpenSettings: () => window.browserShell.openSettings({ section: 'chat' }),
       settingsLabel: 'Harnesses',
       openDirection: 'up' as const,
     }) : false,
-    [handleModelChange, modelGroups, modelOptions, runtime.model, runtimeIdentityReady],
+    [
+      gatedModelGroups,
+      gatedModelOptions,
+      handleDefaultModelChange,
+      handleModelChange,
+      newtabGlobalSnapshot.defaultRuntimeSelection.model,
+      runtime.model,
+      runtimeIdentityReady,
+    ],
   )
   const intelligenceFeature = React.useMemo(
     () => showIntelligence && runtimeIdentityReady ? ({
@@ -2155,14 +2541,15 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
   const permissionsFeature = React.useMemo(
     () => runtimeIdentityReady ? ({
       value: runtime.permissionMode ?? 'default',
-      options: BROWSER_SHELL_CHAT_PERMISSION_OPTIONS,
+      options: permissionOptionsForRuntimeProvider(runtime.provider),
       onChange: handlePermissionModeChange,
       openDirection: 'up' as const,
       // Badge-only trigger; the label slides open on hover (drawer reveal).
       hideText: true,
       revealTextOnHover: true,
     }) : false,
-    [handlePermissionModeChange, runtime.permissionMode, runtimeIdentityReady],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [handlePermissionModeChange, runtime.permissionMode, runtime.provider, runtimeCatalogsVersion, runtimeIdentityReady],
   )
   const projectContextFeature = React.useMemo(
     () => ({
@@ -2211,8 +2598,84 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       submitContent,
     ],
   )
-  const queueFeature = React.useMemo(
-    () => ({
+  const queueFeature = React.useMemo(() => {
+    if (hostOwnsQueue) {
+      // Host-owned queue: chips project the host store; every mutation is a
+      // command. Edits restore text/html into the composer (attachments and
+      // model picks stay host-side and deliver with the queued send).
+      return {
+        messages: (hostQueuedMessages ?? []).map((message) => ({
+          id: message.id,
+          text: message.text,
+        })),
+        onDelete: (id: string) => {
+          if (!resolvedChatId) return
+          postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
+        },
+        onEdit: (id: string) => {
+          const queued = hostQueuedMessages?.find((message) => message.id === id)
+          if (!queued || !resolvedChatId) return
+          postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
+          updateDraft(queued.inputText)
+          if (queued.runtime) {
+            // The message was queued with an explicit model pick — restore it
+            // to the picker so the edited resend keeps the chosen model.
+            handleModelChange(queued.runtime.model, {
+              model: queued.runtime.model,
+              provider: queued.runtime.provider,
+              ...(queued.runtime.credentialSource
+                ? { credentialSource: queued.runtime.credentialSource }
+                : {}),
+            })
+          }
+          window.requestAnimationFrame(() => {
+            const editor = editorRef.current as BrowserShellRichEditorHandle | null
+            editor?.commands?.setContent?.(queued.html || queued.inputText, { emitUpdate: true })
+            editor?.commands?.focus?.()
+          })
+        },
+        onSteer: (id: string) => {
+          const queued = hostQueuedMessages?.find((message) => message.id === id)
+          if (!queued || !resolvedChatId) return
+          if (isStreaming && !canSteerActiveTurn) {
+            // Turn is settling — leave it queued to drain as the next turn.
+            return
+          }
+          postChatCommand({ type: 'queue-remove', chatId: resolvedChatId, queuedMessageId: id })
+          if (!isStreaming) {
+            void submitContent({
+              text: queued.inputText,
+              html: queued.html,
+              ...(queued.runtime
+                ? {
+                    modelSelection: {
+                      model: queued.runtime.model,
+                      provider: queued.runtime.provider,
+                      ...(queued.runtime.credentialSource
+                        ? { credentialSource: queued.runtime.credentialSource }
+                        : {}),
+                    },
+                  }
+                : {}),
+            }).catch(() => {})
+            return
+          }
+          postChatCommand({
+            type: 'steer',
+            chatId: resolvedChatId,
+            clientMessageId: createClientMessageId(),
+            ...(queued.runtime ? { runtime: runtimeCommandSnapshot(queued.runtime) } : {}),
+            text: queued.inputText,
+            ...(queued.html.trim() ? { htmlContent: queued.html } : {}),
+          })
+        },
+        onTurnOffQueueing: () => {
+          if (!resolvedChatId) return
+          postChatCommand({ type: 'queue-clear', chatId: resolvedChatId })
+        },
+      }
+    }
+    return {
       messages: queuedMessages.map((message) => ({
         id: message.id,
         text: message.text,
@@ -2253,6 +2716,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
             {
               mentionContexts: queued.mentionContexts,
               imageAttachments: queued.imageAttachments,
+              skipStaleResumeGate: true,
             },
           ).catch(() => {})
           return
@@ -2277,20 +2741,21 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         })
       },
       onTurnOffQueueing: () => setQueuedMessages([]),
-    }),
-    [
-      attachments,
-      canSteerActiveTurn,
-      handleModelChange,
-      isStreaming,
-      postChatCommand,
-      queuedMessages,
-      resolvedChatId,
-      runtimeForModelSelection,
-      submitContent,
-      updateDraft,
-    ],
-  )
+    }
+  }, [
+    attachments,
+    canSteerActiveTurn,
+    handleModelChange,
+    hostOwnsQueue,
+    hostQueuedMessages,
+    isStreaming,
+    postChatCommand,
+    queuedMessages,
+    resolvedChatId,
+    runtimeForModelSelection,
+    submitContent,
+    updateDraft,
+  ])
 
   const composerController = React.useMemo<ChatComposerController>(() => ({
     input: draft,
@@ -2300,7 +2765,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
       if (!resolvedChatId) return
       postChatCommand({ type: 'cancel', chatId: resolvedChatId })
     },
-    sendDisabled: attachments.hasPendingAttachments,
+    sendDisabled: attachments.hasPendingAttachments || (!resolvedChatId && isStartSubmitPending),
     projectContext: projectContextFeature,
     permissions: permissionsFeature,
     providers: modesFeature,
@@ -2310,9 +2775,10 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     contextUsage: false,
     attachments: attachmentFeature,
     queue: queueFeature,
+    preSendNotice: staleResumeGate.notice,
     editor: editorFeature,
     shortcuts: undefined,
-    focusHint: '⌘E to focus',
+    focusHint: COMPOSER_FOCUS_HINT,
     showBranchDropdown: true,
     branchCopyToastContextKey: snapshot?.conversation?.browserTabId ?? resolvedChatId ?? 'new-chat',
     branchFallbackName: composerBranchName,
@@ -2328,6 +2794,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     editorFeature,
     intelligenceFeature,
     isStreaming,
+    isStartSubmitPending,
     modelsFeature,
     modesFeature,
     permissionsFeature,
@@ -2337,6 +2804,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     resolvedChatId,
     snapshot?.conversation?.browserTabId,
     speedFeature,
+    staleResumeGate.notice,
     updateDraft,
   ])
   const visibleComposerController = React.useMemo<ChatComposerController>(
@@ -2517,7 +2985,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         entry={entry}
         args={args}
         runtime={runtime}
-        modelOptions={modelOptions}
+        modelOptions={gatedModelOptions}
         providerConnectionStatus={providerConnectionStatus}
         refreshConnectionStatus={() => {}}
         workspacePath={context?.identity.cwdPath}
@@ -2526,7 +2994,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
     ),
     [
       context?.identity.cwdPath,
-      modelOptions,
+      gatedModelOptions,
       providerConnectionStatus,
       runtime,
       userMessageAdapters,
@@ -2620,6 +3088,7 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         visualStyle="inline-start"
         stickyUserMessage={false}
         onReviewFileChanges={canOpenReviewDiff ? handleReviewFileChanges : undefined}
+        onStopBackgroundTask={handleStopBackgroundTask}
         suppressAgentRunCopyButton={Boolean(activePlanReply)}
         suppressEmptyState
         scrollToBottomOnMount={isInternalChatPageVisible}
@@ -2710,12 +3179,19 @@ function ChatInternalPage({ chatId }: { chatId: string | null }) {
         compactInputGap: Boolean(activePlanReply),
         messagesContent: surfaceMessagesContent,
         permissionBanner: pendingPermissionSurface.pendingPermissionItem
-          ? (
-              <PermissionApprovalCard
-                key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
-                item={pendingPermissionSurface.pendingPermissionItem}
-              />
-            )
+          ? pendingPermissionSurface.pendingPermissionItem.permissionRequest?.kind === 'question'
+            ? (
+                <QuestionPromptCard
+                  key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
+                  item={pendingPermissionSurface.pendingPermissionItem}
+                />
+              )
+            : (
+                <PermissionApprovalCard
+                  key={pendingPermissionSurface.pendingPermissionItem.permissionRequest?.permissionId}
+                  item={pendingPermissionSurface.pendingPermissionItem}
+                />
+              )
           : null,
         authFallbackBanner: null,
         errorBanner: (

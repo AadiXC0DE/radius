@@ -9,7 +9,7 @@ import {
   agentTabsReplyChannel,
 } from '../../src/shared/tabs/agent-tabs.ts'
 import { parseBrowserClaimTabInput } from '../../src/main/features/browser-harness/operations/browser-harness-inputs.ts'
-import { prepareBrowserClaimTabArguments } from '../../src/main/lib/pi/runtime-extension/tools/prepare-arguments.ts'
+import { prepareBrowserClaimTabArguments } from '../../src/main/lib/browser-use/prepare-arguments.ts'
 import { AgentTabsRendererService } from '../../src/renderer/features/tabs/agent-tabs/agent-tabs-renderer-service.ts'
 import { AgentTabsOwnershipStore } from '../../src/renderer/features/tabs/agent-tabs/agent-tabs-ownership-store.ts'
 import type { BrowserTab } from '../../src/renderer/features/tabs/hooks/use-contentview-runtime.ts'

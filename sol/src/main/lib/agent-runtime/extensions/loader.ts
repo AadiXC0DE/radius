@@ -20,6 +20,7 @@ import type {
   AgentHarnessManifest,
   AgentHarnessPackageVerification,
   AgentHarnessPlatformSupport,
+  AgentHarnessTranscriptCapabilities,
   BundledAgentHarnessExtensionDefinition,
   InstalledAgentHarnessStatus,
 } from './plugin-types.ts'
@@ -199,6 +200,25 @@ function readOptionalRuntimeCatalog(
   return catalogs[provider]
 }
 
+function readOptionalTranscript(
+  runtime: Record<string, unknown>,
+  sourceLabel: string,
+): AgentHarnessTranscriptCapabilities | undefined {
+  const value = runtime.transcript
+  if (value === undefined || value === null) return undefined
+  if (!isRecord(value)) {
+    throw new Error(`Invalid agent harness manifest ${sourceLabel}: runtime.transcript must be an object.`)
+  }
+  const interleavedTools = value.interleavedTools
+  if (interleavedTools === undefined || interleavedTools === null) return {}
+  if (interleavedTools !== 'all' && interleavedTools !== 'explore-and-edits') {
+    throw new Error(
+      `Invalid agent harness manifest ${sourceLabel}: runtime.transcript.interleavedTools must be "all" or "explore-and-edits".`,
+    )
+  }
+  return { interleavedTools }
+}
+
 export function parseAgentHarnessManifest(yamlText: string, sourceLabel = 'inline'): AgentHarnessManifest {
   const parsed = parseYaml(yamlText)
   if (!isRecord(parsed)) {
@@ -216,6 +236,7 @@ export function parseAgentHarnessManifest(yamlText: string, sourceLabel = 'inlin
   }
   const provider = readRuntimeProvider(readNonEmptyString(runtime, 'provider', sourceLabel), sourceLabel)
   const activation = readOptionalActivation(parsed, sourceLabel)
+  const transcript = readOptionalTranscript(runtime, sourceLabel)
   return {
     schemaVersion: 1,
     id: readNonEmptyString(parsed, 'id', sourceLabel),
@@ -228,6 +249,7 @@ export function parseAgentHarnessManifest(yamlText: string, sourceLabel = 'inlin
       rawAdapter: readNonEmptyString(runtime, 'rawAdapter', sourceLabel) as RuntimeManagedAgentRawAdapter,
       label: readOptionalString(runtime, 'label', sourceLabel),
       harness: readOptionalString(runtime, 'harness', sourceLabel),
+      ...(transcript ? { transcript } : {}),
     },
     capabilities: readOptionalStringArray(parsed, 'capabilities', sourceLabel) as readonly AgentHarnessCapability[] | undefined,
     binaries: readOptionalBinaries(parsed, sourceLabel),

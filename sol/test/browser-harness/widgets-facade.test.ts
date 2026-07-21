@@ -1,0 +1,259 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import { createWidgetsFacade } from '../../src/main/features/browser-harness/user-runtime/facades/widgets.ts'
+
+// A scriptable locator stand-in. `value` is the committed value evaluate() reads;
+// actions mutate it the way the corresponding real primitive would.
+function makeInput(initial = '') {
+  const state = { value: initial, readonly: null as string | null, enabled: true, clicks: 0 }
+  const locator = {
+    state,
+    click: async () => { state.clicks += 1 },
+    fill: async (value: string) => { if (state.enabled && state.readonly == null) state.value = value },
+    clear: async () => { state.value = '' },
+    type: async (value: string) => { /* typing alone never commits a combobox */ void value },
+    press: async () => {},
+    isVisible: async () => true,
+    isEnabled: async () => state.enabled,
+    count: async () => 1,
+    getAttribute: async (name: string) => (name === 'readonly' ? state.readonly : null),
+    evaluate: async (fn: (node: unknown) => unknown) => fn({ value: state.value, getAttribute: () => null, textContent: state.value }),
+    first: () => locator,
+    all: async () => [locator],
+  }
+  return locator
+}
+
+function makeOption(text: string, onClick: () => void) {
+  const locator = {
+    click: async () => onClick(),
+    fill: async () => {},
+    clear: async () => {},
+    type: async () => {},
+    press: async () => {},
+    isVisible: async () => true,
+    isEnabled: async () => true,
+    count: async () => 1,
+    getAttribute: async () => null,
+    evaluate: async (fn: (node: unknown) => unknown) => fn({ innerText: text, textContent: text, getAttribute: () => null }),
+    first: () => locator,
+    all: async () => [locator],
+  }
+  return locator
+}
+
+function facadeWith(roots: Record<string, unknown>, wcUrl = 'https://site.test/') {
+  const actions: Array<Record<string, unknown>> = []
+  const facade = createWidgetsFacade({
+    wc: { getURL: () => wcUrl } as never,
+    roots: roots as never,
+    getObservation: async () => ({ url: wcUrl }),
+    recordAction: async (entry) => { actions.push(entry) },
+  })
+  return { facade, actions }
+}
+
+test('setCombobox commits by clicking the matching suggestion and re-reads the committed value', async () => {
+  const field = makeInput('')
+  // Selecting the option commits "Las Vegas (LAS)" into the field, as a real
+  // suggestion click would.
+  const option = makeOption('Las Vegas (LAS)', () => { field.state.value = 'Las Vegas (LAS)' })
+  const roots = {
+    locator: () => field,
+    getByRole: (role: string) => (role === 'option' ? { all: async () => [option], first: () => option } : field),
+    getByText: () => field,
+  }
+  const { facade } = facadeWith(roots)
+
+  const result = await (facade.setCombobox as (t: unknown, text: string, o?: unknown) => Promise<Record<string, unknown>>)(
+    field, 'Las Vegas', { choose: 'Las Vegas (LAS)' },
+  )
+  assert.equal(result.ok, true)
+  assert.equal(result.committed, 'Las Vegas (LAS)')
+  assert.equal(result.chosen, 'Las Vegas (LAS)')
+})
+
+test('setCombobox returns the observed option list when nothing commits', async () => {
+  const field = makeInput('SFO') // reverts to last valid value; never updates
+  // Options exist but none match the requested choice, and clicking does not
+  // commit — mirrors typing that never lands a suggestion.
+  const optionA = makeOption('San Francisco (SFO)', () => {})
+  const optionB = makeOption('San Jose (SJC)', () => {})
+  const roots = {
+    locator: () => field,
+    getByRole: (role: string) => (role === 'option'
+      ? { all: async () => [optionA, optionB], first: () => optionA }
+      : field),
+    getByText: () => field,
+  }
+  const { facade } = facadeWith(roots)
+
+  const result = await (facade.setCombobox as (t: unknown, text: string, o?: unknown) => Promise<Record<string, unknown>>)(
+    field, 'Las Vegas', { choose: 'Las Vegas', timeoutMs: 1_000 },
+  )
+  assert.equal(result.ok, false)
+  assert.deepEqual(result.availableOptions, ['San Francisco (SFO)', 'San Jose (SJC)'])
+  assert.match(String(result.error), /not set until an option is selected|No suggestion options/)
+})
+
+test('setDate uses a direct fill when the input accepts it', async () => {
+  const field = makeInput('')
+  const roots = { locator: () => field, getByRole: () => field, getByText: () => field }
+  const { facade } = facadeWith(roots)
+
+  const result = await (facade.setDate as (t: unknown, v: string, o?: unknown) => Promise<Record<string, unknown>>)(
+    field, '2026-03-15',
+  )
+  assert.equal(result.ok, true)
+  assert.equal(result.mode, 'fill')
+  assert.equal(result.committed, '2026-03-15')
+})
+
+test('setDate escalates to the picker when the input is readonly', async () => {
+  const field = makeInput('')
+  field.state.readonly = 'true' // fill is rejected; must drive the popup
+  const dayCell = makeOption('15', () => { field.state.value = '2026-03-15' })
+  const roots = {
+    locator: () => field,
+    getByRole: (role: string, opts?: { name?: unknown }) => {
+      if (role === 'gridcell' || role === 'button') {
+        const name = String(opts?.name ?? '')
+        if (name === '15') return { first: () => dayCell, isVisible: async () => true }
+        // The next-month button and others: present but harmless.
+        return { first: () => ({ ...dayCell, click: async () => {}, isVisible: async () => false }), isVisible: async () => false }
+      }
+      return field
+    },
+    getByText: () => field,
+  }
+  const { facade } = facadeWith(roots)
+
+  const result = await (facade.setDate as (t: unknown, v: string, o?: unknown) => Promise<Record<string, unknown>>)(
+    field, '2026-03-15', { dayName: '15' },
+  )
+  assert.equal(result.ok, true)
+  assert.equal(result.mode, 'picker')
+  assert.equal(result.committed, '2026-03-15')
+})
+
+test('setRange fills both custom fields, commits, and verifies committed values plus URL param', async () => {
+  const minField = makeInput('')
+  const maxField = makeInput('')
+  let applied = false
+  const applyButton = { ...makeOption('Apply', () => { applied = true }) }
+  const roots = { locator: () => minField, getByRole: () => minField, getByText: () => minField }
+  const { facade } = facadeWith(roots, 'https://shop.test/search?price_min=25&price_max=200')
+
+  const result = await (facade.setRange as (o: unknown) => Promise<Record<string, unknown>>)({
+    minField, maxField, min: 25, max: 200, apply: applyButton, verifyUrlParam: 'price_max=200',
+  })
+  assert.equal(applied, true)
+  assert.equal(result.ok, true)
+  assert.equal(result.committedMin, '25')
+  assert.equal(result.committedMax, '200')
+  assert.equal(result.urlParamPresent, true)
+})
+
+test('setRange reports failure when a committed value does not match the request', async () => {
+  const minField = makeInput('')
+  const maxField = makeInput('')
+  maxField.state.enabled = false // max never commits (e.g. wrong field targeted)
+  const roots = { locator: () => minField, getByRole: () => minField, getByText: () => minField }
+  const { facade } = facadeWith(roots, 'https://shop.test/search')
+
+  const result = await (facade.setRange as (o: unknown) => Promise<Record<string, unknown>>)({
+    minField, maxField, min: 25, max: 200,
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.committedMax, '')
+  assert.match(String(result.error), /did not commit/)
+})
+
+
+// --- #4: combobox scopes options to its aria-controls listbox ---
+
+test('setCombobox scopes suggestions to the field aria-controls listbox, not a sibling portal', async () => {
+  const field = makeInput('')
+  ;(field as { state: { value: string } }).state.value = ''
+  // The field owns listbox "lb-from"; a sibling autocomplete portal also has an
+  // option with the same text but must never be chosen.
+  const correct = makeOption('Las Vegas (LAS)', () => { field.state.value = 'Las Vegas (LAS)' })
+  const wrongSibling = makeOption('Las Vegas (LAS)', () => { field.state.value = 'WRONG SIBLING' })
+  // aria-controls read comes through evaluate on the field.
+  field.evaluate = async (fn: (node: unknown) => unknown) => fn({
+    value: field.state.value,
+    getAttribute: (name: string) => (name === 'aria-controls' || name === 'aria-owns' ? 'lb-from' : null),
+    textContent: field.state.value,
+  })
+  const roots = {
+    // Scoped selector query returns only the correct listbox's option.
+    locator: (selector: string) => (selector.includes('lb-from')
+      ? { all: async () => [correct], first: () => correct }
+      : field),
+    // Unscoped role query would return BOTH (sibling first) — must not be used.
+    getByRole: (role: string) => (role === 'option'
+      ? { all: async () => [wrongSibling, correct], first: () => wrongSibling }
+      : field),
+    getByText: () => field,
+  }
+  const { facade } = facadeWith(roots)
+
+  const result = await (facade.setCombobox as (t: unknown, text: string, o?: unknown) => Promise<Record<string, unknown>>)(
+    field, 'Las Vegas', { choose: 'Las Vegas (LAS)' },
+  )
+  assert.equal(result.ok, true)
+  assert.equal(result.committed, 'Las Vegas (LAS)')
+})
+
+// --- #5: setDate refuses to guess between multiple visible calendars ---
+
+test('setDate refuses a dual-calendar picker instead of clicking the wrong grid — even with monthName', async () => {
+  // monthName must NOT license guessing between two calendars: the day/next
+  // lookups are page-global, so a match could land in the wrong calendar.
+  for (const extra of [{ dayName: '15' }, { dayName: '15', monthName: 'March' }]) {
+    const field = makeInput('')
+    ;(field as { state: { readonly: string | null } }).state.readonly = 'true' // force picker escalation
+    const roots = {
+      locator: () => field,
+      getByRole: (role: string) => {
+        if (role === 'grid') return { count: async () => 2, first: () => field }
+        return { first: () => ({ isVisible: async () => false, isEnabled: async () => false, click: async () => {} }), isVisible: async () => false }
+      },
+      getByText: () => field,
+    }
+    const { facade } = facadeWith(roots)
+
+    const result = await (facade.setDate as (t: unknown, v: string, o?: unknown) => Promise<Record<string, unknown>>)(
+      field, '2026-03-15', extra,
+    )
+    assert.equal(result.ok, false, `monthName=${'monthName' in extra} should still refuse`)
+    assert.match(String(result.error), /2 calendars|will not guess/)
+  }
+})
+
+test('setCombobox refuses to click when options cannot be attributed to the field (multiple open portals)', async () => {
+  const field = makeInput('SFO')
+  // The field exposes no aria-controls, and two listboxes are visibly open, so
+  // the global option search cannot attribute a suggestion to THIS field.
+  const siblingOption = makeOption('Las Vegas (LAS)', () => { field.state.value = 'WRONG SIBLING' })
+  const visibleListbox = { isVisible: async () => true }
+  const roots = {
+    locator: () => field,
+    getByRole: (role: string) => {
+      if (role === 'listbox') return { all: async () => [visibleListbox, visibleListbox] }
+      if (role === 'option') return { all: async () => [siblingOption], first: () => siblingOption }
+      return field
+    },
+    getByText: () => field,
+  }
+  const { facade } = facadeWith(roots)
+
+  const result = await (facade.setCombobox as (t: unknown, text: string, o?: unknown) => Promise<Record<string, unknown>>)(
+    field, 'Las Vegas', { choose: 'Las Vegas (LAS)', timeoutMs: 1_000 },
+  )
+  assert.equal(result.ok, false)
+  // The sibling option's click sets "WRONG SIBLING"; refusing means it never fires.
+  assert.notEqual(field.state.value, 'WRONG SIBLING', 'no sibling option should have been clicked')
+  assert.match(String(result.error), /cannot be attributed|Multiple suggestion panels/)
+})

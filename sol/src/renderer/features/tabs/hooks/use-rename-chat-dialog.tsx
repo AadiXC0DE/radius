@@ -1,5 +1,6 @@
 import React from 'react'
 
+import type { BrowserShellChatConversationLabelUpdateOptions } from '@renderer/features/chat/context/chat-conversations-state'
 import { RenameChatModal } from '@renderer/features/tabs/components/rename-chat-modal'
 
 export type RenameChatDialogTarget = {
@@ -9,7 +10,12 @@ export type RenameChatDialogTarget = {
 }
 
 type UseRenameChatDialogOptions = {
-  updateConversationLabel: (scopeId: string, conversationId: string, label: string) => void
+  updateConversationLabel: (
+    scopeId: string,
+    conversationId: string,
+    label: string,
+    options?: BrowserShellChatConversationLabelUpdateOptions,
+  ) => void
 }
 
 type UseRenameChatDialogResult = {

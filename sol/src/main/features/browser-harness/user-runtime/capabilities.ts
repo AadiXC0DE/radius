@@ -14,8 +14,24 @@ export const BROWSER_RUN_TAB_CAPABILITIES = {
     'getAttribute', 'innerText', 'textContent', 'isVisible', 'isEnabled', 'focus', 'boundingBox',
     'count', 'all', 'first', 'last', 'nth', 'filter', 'scrollIntoViewIfNeeded', 'waitFor', 'evaluate', 'evaluateAll',
   ],
-  solwright: ['observe', 'controls', 'selectOption', 'expectPopup', 'dragAndDrop'],
+  solwright: ['observe', 'controls', 'selectOption', 'expectPopup', 'dragAndDrop', 'setCombobox', 'setDate', 'setRange'],
+  widgets: {
+    note: 'Composite setters for widgets that only change value through a commit protocol. Each re-reads the committed value and returns it; on failure it returns the observed options so your retry is informed. An autocomplete is not set until an option is selected — never press Enter to commit a suggestion.',
+    setCombobox: 'await tab.solwright.setCombobox(tab.solwright.getByRole("combobox", { name: "Flying from" }), "Las Vegas", { choose: "Las Vegas (LAS)" }) → { ok, committed, chosen } | { ok:false, availableOptions }',
+    setDate: 'await tab.solwright.setDate(tab.solwright.getByLabel("Start date"), "2026-03-15", { monthName: "March", dayName: "15" }) → fills directly, else drives the picker popup',
+    setRange: 'await tab.solwright.setRange({ minField: tab.solwright.getByPlaceholder("Min"), maxField: tab.solwright.getByPlaceholder("Max"), min: 25, max: 200, apply: tab.solwright.getByRole("button", { name: "Apply" }), verifyUrlParam: "price_max=200" })',
+  },
   network: ['startCapture', 'collect', 'stop', 'captureResponses'],
+  verification: {
+    note: 'Verify outcomes against live page state, not against what your code returned. tab.expect(...) re-reads the page; tab.checkpoint(...) records a falsifiable verification-ledger entry. Mark the final result state with { decisive: true } to capture a proof screenshot of the working tab.',
+    expect: [
+      'toBeVisible', 'toBeHidden', 'toBeEnabled', 'toBeChecked',
+      'toHaveCount', 'toHaveCountGreaterThan', 'toHaveCountAtLeast',
+      'toHaveText', 'toContainText', 'toHaveAttribute', 'toHaveURL', 'toHaveTitle',
+    ],
+    checkpoint: ['claim', 'assert', 'decisive', 'note'],
+    example: 'await tab.checkpoint({ claim: "price filter applied", assert: [tab.expect(tab.getByText(/under \\$50/)).toBeVisible(), tab.expect(tab.locator(".results .item")).toHaveCountGreaterThan(0), tab.expect(tab).toHaveURL(/price_max=50/)], decisive: true })',
+  },
   workbench: {
     note: 'The browser_run cell is a web-flavored JS workbench, not a Node REPL and not the page.',
     globals: [

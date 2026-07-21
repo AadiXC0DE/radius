@@ -6,12 +6,33 @@ import { BROWSER_RUN_SESSION_TTL_MS } from '../constants.ts'
 import { getBrowserHarnessWorkspaceKey } from '../../workspace/workspace.ts'
 
 import { createBrowserRunWebPrimitives } from './web-primitives.ts'
+import type { ReleaseGuardState } from '../release-gate.ts'
 
 export type BrowserRunSession = {
   sandbox: Record<string, unknown>
   vmContext: Context
   lastUsedAt: number
   cellCount: number
+  // Verification gate shared across the browser_run cells of one session: a red
+  // decisive checkpoint in one cell must still veto a release issued from a
+  // later cell, so the guard cannot be scoped to a single invocation.
+  releaseGuard: ReleaseGuardState
+  // Turn that last touched the guard. Sessions outlive turns (they are keyed by
+  // workspace), so without a per-turn reset a consumed deferral from one turn
+  // would leave the gate disarmed for every later turn in the same workspace.
+  guardTurnId: string | null
+  // Task-constraint checklist declared by the agent (tab.constraints), marked
+  // met by passing checkpoints. Turn-scoped: reset alongside the guard.
+  taskConstraints: Array<{ text: string; met: boolean }>
+  // Monotonic cell counter used to fence zombie continuations: a timed-out
+  // cell's promise keeps running after the tool call has returned, holding the
+  // same session objects as the next cell. State-mutating operations capture
+  // their cell's epoch and refuse to act once a newer cell has started.
+  cellEpoch: number
+  // Messages describing late effects that stale cells attempted (and the
+  // runtime blocked); drained into the next cell's result so the model can see
+  // what its timed-out code tried to do.
+  staleCellNotices: string[]
 }
 
 const browserRunSessions = new Map<string, BrowserRunSession>()
@@ -54,6 +75,11 @@ export function getBrowserRunSession(context: SolAgentHostBrowserHarnessContext 
     vmContext: createContext(sandbox),
     lastUsedAt: now,
     cellCount: 0,
+    releaseGuard: { decisiveFailed: false, releaseDeferred: false, decisivePassed: false, gateSatisfied: false },
+    guardTurnId: null,
+    taskConstraints: [],
+    cellEpoch: 0,
+    staleCellNotices: [],
   }
   browserRunSessions.set(key, session)
   return session

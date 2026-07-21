@@ -459,3 +459,520 @@ test('anchored subagent rows flip to past tense and carry authoritative labels',
   // row would read "Running subagent: …" forever after completion.
   assert.equal(settled[0].payload.labelAuthoritative, true)
 })
+
+test('hook_started opens a tool row and hook_response completes it with the outcome', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const started = normalizer.normalize(systemMessage({
+    subtype: 'hook_started',
+    hook_id: 'hook-1',
+    hook_name: 'notify-team',
+    hook_event: 'Stop',
+  }))
+  assert.equal(started.length, 1)
+  assert.equal(started[0].kind, 'tool.started')
+  assert.equal(started[0].payload.toolId, 'claude-hook-hook-1')
+  assert.equal(started[0].payload.label, 'Running Stop hook: notify-team')
+
+  // Progress frames keep the row live without repainting.
+  const progress = normalizer.normalize(systemMessage({
+    subtype: 'hook_progress',
+    hook_id: 'hook-1',
+    hook_name: 'notify-team',
+    hook_event: 'Stop',
+    stdout: 'posting…',
+  }))
+  assert.deepEqual(progress, [])
+
+  const done = normalizer.normalize(systemMessage({
+    subtype: 'hook_response',
+    hook_id: 'hook-1',
+    hook_name: 'notify-team',
+    hook_event: 'Stop',
+    outcome: 'success',
+    output: 'posted',
+    stdout: 'posted',
+    stderr: '',
+  }))
+  assert.equal(done.length, 1)
+  assert.equal(done[0].kind, 'tool.completed')
+  assert.equal(done[0].status, 'completed')
+  assert.equal(done[0].payload.toolId, 'claude-hook-hook-1')
+  assert.equal(done[0].payload.label, 'Ran Stop hook: notify-team')
+  const success = (done[0].payload.result as { success?: { text?: string } }).success
+  assert.equal(success?.text, 'posted')
+})
+
+test('a failing hook_response completes the row as failed with stderr', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(systemMessage({
+    subtype: 'hook_started', hook_id: 'hook-2', hook_name: 'lint-gate', hook_event: 'PostToolUse',
+  }))
+  const failed = normalizer.normalize(systemMessage({
+    subtype: 'hook_response',
+    hook_id: 'hook-2',
+    hook_name: 'lint-gate',
+    hook_event: 'PostToolUse',
+    outcome: 'error',
+    output: '',
+    stdout: '',
+    stderr: 'lint failed',
+    exit_code: 2,
+  }))
+  assert.equal(failed.length, 1)
+  assert.equal(failed[0].status, 'failed')
+  assert.equal(failed[0].payload.label, 'Hook failed: lint-gate')
+  const error = (failed[0].payload.result as { error?: { message?: string } }).error
+  assert.equal(error?.message, 'lint failed')
+})
+
+test('informational banners surface as notices except transcript-only info', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const silent = normalizer.normalize(systemMessage({
+    subtype: 'informational', content: 'ran 3 hooks', level: 'info',
+  }))
+  assert.deepEqual(silent, [])
+  const notice = normalizer.normalize(systemMessage({
+    subtype: 'informational', content: 'Stop hook prevented continuation', level: 'warning', prevent_continuation: true,
+  }))
+  assert.equal(notice.length, 1)
+  assert.equal(notice[0].kind, 'system.notice')
+  assert.equal(notice[0].payload.level, 'warning')
+  assert.equal(notice[0].payload.message, 'Stop hook prevented continuation')
+})
+
+test('notifications and compaction status surface; per-request status stays silent', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const notification = normalizer.normalize(systemMessage({
+    subtype: 'notification', key: 'k', text: 'Session will compact soon', priority: 'high',
+  }))
+  assert.equal(notification.length, 1)
+  assert.equal(notification[0].payload.level, 'warning')
+
+  const requesting = normalizer.normalize(systemMessage({ subtype: 'status', status: 'requesting' }))
+  assert.deepEqual(requesting, [])
+  const compacting = normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
+  assert.equal(compacting.length, 1)
+  assert.equal(compacting[0].kind, 'tool.started')
+  assert.equal(compacting[0].payload.toolName, 'Compaction')
+  const compactFailed = normalizer.normalize(systemMessage({
+    subtype: 'status', status: null, compact_result: 'failed', compact_error: 'too large',
+  }))
+  assert.equal(compactFailed.length, 1)
+  assert.equal(compactFailed[0].kind, 'tool.completed')
+  assert.equal(compactFailed[0].status, 'failed')
+})
+
+test('the background hold row names the tasks holding the turn open', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-h1', description: 'sleep then report' }))
+  const single = normalizer.beginBackgroundHold()
+  assert.equal(single.length, 1)
+  assert.equal(single[0].kind, 'tool.started')
+  assert.equal(single[0].payload.label, 'Waiting on background task: sleep then report')
+  assert.equal((single[0].payload.tool as { background?: boolean }).background, true)
+
+  normalizer.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-h2', description: 'watch the log' }))
+  const double = normalizer.beginBackgroundHold()
+  assert.equal(double.length, 1)
+  assert.equal(double[0].payload.label, 'Waiting on 2 background tasks')
+  // Idempotent: the second emit repaints the SAME row id.
+  assert.equal(double[0].payload.toolId, single[0].payload.toolId)
+})
+
+test('task settlement completes the wait row in place of the marker and re-arms for remaining tasks', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-w1', description: 'first job' }))
+  normalizer.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-w2', description: 'second job' }))
+  // Interim text streamed, which would normally produce a settled marker row.
+  normalizer.normalize({
+    type: 'assistant',
+    parent_tool_use_id: null,
+    message: { id: 'msg-hold', content: [{ type: 'text', text: 'Both jobs are running; I will report back.' }] },
+  } as unknown as SDKMessage)
+  const holdRow = normalizer.beginBackgroundHold()
+  const holdRowId = holdRow[0].payload.toolId
+
+  const settledFirst = normalizer.normalize(systemMessage({
+    subtype: 'task_notification', task_id: 'task-w1', status: 'completed', summary: 'first done',
+  }))
+  // Anchored row completes + wait row completes as the marker + a fresh wait
+  // row re-arms for the remaining task. No separate '-settled' marker row.
+  assert.equal(settledFirst.length, 3)
+  assert.equal(settledFirst[0].payload.toolId, 'claude-task-task-w1')
+  assert.equal(settledFirst[1].payload.toolId, holdRowId)
+  assert.equal(settledFirst[1].kind, 'tool.completed')
+  assert.equal(settledFirst[1].payload.label, 'Finished in background: first job')
+  assert.equal(settledFirst[2].kind, 'tool.started')
+  assert.equal(settledFirst[2].payload.label, 'Waiting on background task: second job')
+  assert.notEqual(settledFirst[2].payload.toolId, holdRowId)
+  assert.ok(!settledFirst.some((event) => String(event.payload.toolId).endsWith('-settled')))
+
+  const settledSecond = normalizer.normalize(systemMessage({
+    subtype: 'task_notification', task_id: 'task-w2', status: 'completed', summary: 'second done',
+  }))
+  assert.equal(settledSecond.length, 2)
+  assert.equal(settledSecond[1].kind, 'tool.completed')
+  assert.equal(settledSecond[1].payload.label, 'Finished in background: second job')
+
+  // The hold released via settlement: nothing left to close.
+  assert.deepEqual(normalizer.endBackgroundHold(), [])
+})
+
+test('endBackgroundHold closes a dangling wait row and user stop cancels it', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-e1', description: 'long job' }))
+  normalizer.beginBackgroundHold()
+  const released = normalizer.endBackgroundHold()
+  assert.equal(released.length, 1)
+  assert.equal(released[0].kind, 'tool.completed')
+  assert.equal(released[0].status, 'completed')
+  assert.equal(released[0].payload.label, 'Continuing in background')
+  assert.deepEqual(normalizer.endBackgroundHold(), [])
+
+  const normalizer2 = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer2.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-e2', description: 'doomed job' }))
+  normalizer2.beginBackgroundHold()
+  const cancelled = normalizer2.cancelRunningBackgroundTasks()
+  const waitRow = cancelled.find((event) => String(event.payload.toolId).startsWith('claude-bgwait-'))
+  assert.ok(waitRow, 'user stop closes the wait row')
+  assert.equal(waitRow?.status, 'cancelled')
+  assert.equal(waitRow?.payload.label, 'Stopped background tasks')
+})
+
+test('task_progress mirrors live activity onto an active wait row', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-p1', description: 'explore repo', task_type: 'local_agent', subagent_type: 'Explore' }))
+  normalizer.beginBackgroundHold()
+  const progress = normalizer.normalize(systemMessage({
+    subtype: 'task_progress',
+    task_id: 'task-p1',
+    description: 'explore repo',
+    summary: 'Reading reducer',
+    last_tool_name: 'Read',
+    usage: { total_tokens: 5, tool_uses: 3, duration_ms: 12_000 },
+  }))
+  assert.equal(progress.length, 2)
+  assert.equal(progress[1].payload.label, 'Waiting on: Reading reducer · Read · 3 tools · 12s')
+  assert.ok(String(progress[1].payload.toolId).startsWith('claude-bgwait-'))
+})
+
+test('the wait row carries the waited-on task list for the expandable UI', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-x1', description: 'first job' }))
+  normalizer.normalize(systemMessage({ subtype: 'task_started', task_id: 'task-x2', description: 'second job' }))
+
+  const hold = normalizer.beginBackgroundHold()
+  const holdArgs = hold[0].payload.args as { backgroundWait?: { tasks?: Array<{ id: string; description: string; activity?: string }> } }
+  assert.deepEqual(holdArgs.backgroundWait?.tasks?.map((task) => task.description), ['first job', 'second job'])
+
+  // Progress refreshes the activity on the carried task list.
+  const progress = normalizer.normalize(systemMessage({
+    subtype: 'task_progress',
+    task_id: 'task-x1',
+    description: 'first job',
+    summary: 'Compiling',
+    usage: { total_tokens: 1, tool_uses: 2, duration_ms: 8_000 },
+  }))
+  const mirror = progress.find((event) => String(event.payload.toolId).startsWith('claude-bgwait-'))
+  const mirrorArgs = mirror?.payload.args as { backgroundWait?: { tasks?: Array<{ description: string; activity?: string }> } }
+  assert.equal(mirrorArgs.backgroundWait?.tasks?.[0]?.activity, 'Compiling · 2 tools · 8s')
+
+  // Settlement stamps the settled task on the completed wait row.
+  const settled = normalizer.normalize(systemMessage({
+    subtype: 'task_notification', task_id: 'task-x1', status: 'completed', summary: 'done',
+  }))
+  const completedWait = settled.find((event) =>
+    event.kind === 'tool.completed' && String(event.payload.toolId).startsWith('claude-bgwait-'))
+  const completedArgs = completedWait?.payload.args as { backgroundWait?: { tasks?: Array<{ description: string }> } }
+  assert.deepEqual(completedArgs.backgroundWait?.tasks?.map((task) => task.description), ['first job'])
+  // ...and the re-armed row lists only what is still running.
+  const rearmed = settled.find((event) =>
+    event.kind === 'tool.started' && String(event.payload.toolId).startsWith('claude-bgwait-'))
+  const rearmedArgs = rearmed?.payload.args as { backgroundWait?: { tasks?: Array<{ description: string }> } }
+  assert.deepEqual(rearmedArgs.backgroundWait?.tasks?.map((task) => task.description), ['second job'])
+})
+
+function userToolResult(args: {
+  toolId: string
+  content?: unknown
+  toolUseResult?: unknown
+}): SDKMessage {
+  return {
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: args.toolId, content: args.content ?? 'ok' }] },
+    ...(args.toolUseResult !== undefined ? { tool_use_result: args.toolUseResult } : {}),
+  } as unknown as SDKMessage
+}
+
+test('Edit results with structuredPatch emit file.patch.updated with an exact unified patch', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'edit-1',
+    toolName: 'Edit',
+    input: { file_path: '/repo/src/app.ts', old_string: 'const a = 1', new_string: 'const a = 2' },
+  }))
+  const events = normalizer.normalize(userToolResult({
+    toolId: 'edit-1',
+    content: 'The file /repo/src/app.ts has been updated.',
+    toolUseResult: {
+      filePath: '/repo/src/app.ts',
+      oldString: 'const a = 1',
+      newString: 'const a = 2',
+      structuredPatch: [{
+        oldStart: 10,
+        oldLines: 3,
+        newStart: 10,
+        newLines: 3,
+        lines: [' before', '-const a = 1', '+const a = 2', ' after'],
+      }],
+      userModified: false,
+    },
+  }))
+
+  const completed = events.find((event) => event.kind === 'tool.completed')
+  assert.ok(completed)
+  const patchEvent = events.find((event) => event.kind === 'file.patch.updated')
+  assert.ok(patchEvent, 'expected a file.patch.updated event alongside the tool completion')
+  assert.equal(patchEvent.parentId, 'edit-1')
+  const file = patchEvent.payload.file as Record<string, unknown>
+  assert.equal(file.path, 'repo/src/app.ts')
+  assert.equal(file.kind, 'modify')
+  assert.equal(file.firstChangedLine, 11)
+  assert.equal(file.linesAdded, 1)
+  assert.equal(file.linesRemoved, 1)
+  assert.equal(file.patch, [
+    'diff --git a/repo/src/app.ts b/repo/src/app.ts',
+    '--- a/repo/src/app.ts',
+    '+++ b/repo/src/app.ts',
+    '@@ -10,3 +10,3 @@',
+    ' before',
+    '-const a = 1',
+    '+const a = 2',
+    ' after',
+    '',
+  ].join('\n'))
+})
+
+test('Edit results without structuredPatch still emit a renderable synthesized patch', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'edit-2',
+    toolName: 'Edit',
+    input: { file_path: '/repo/src/app.ts', old_string: 'old line', new_string: 'new line' },
+  }))
+  const events = normalizer.normalize(userToolResult({
+    toolId: 'edit-2',
+    content: 'The file /repo/src/app.ts has been updated.',
+  }))
+
+  const patchEvent = events.find((event) => event.kind === 'file.patch.updated')
+  assert.ok(patchEvent)
+  const file = patchEvent.payload.file as Record<string, unknown>
+  assert.equal(file.kind, 'modify')
+  // No line-number source, so the hunk anchors at line 1 — renderable, not exact.
+  assert.equal(file.patch, [
+    'diff --git a/repo/src/app.ts b/repo/src/app.ts',
+    '--- a/repo/src/app.ts',
+    '+++ b/repo/src/app.ts',
+    '@@ -1,1 +1,1 @@',
+    '-old line',
+    '+new line',
+    '',
+  ].join('\n'))
+})
+
+test('Write results emit file.patch.updated with a new-file patch', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'write-1',
+    toolName: 'Write',
+    input: { file_path: '/repo/src/new.ts', content: 'line one\nline two\n' },
+  }))
+  const events = normalizer.normalize(userToolResult({
+    toolId: 'write-1',
+    content: 'File created successfully at: /repo/src/new.ts',
+  }))
+
+  const patchEvent = events.find((event) => event.kind === 'file.patch.updated')
+  assert.ok(patchEvent)
+  const file = patchEvent.payload.file as Record<string, unknown>
+  assert.equal(file.path, 'repo/src/new.ts')
+  assert.equal(file.kind, 'add')
+  assert.equal(file.linesAdded, 2)
+  assert.equal(file.patch, [
+    'diff --git a/repo/src/new.ts b/repo/src/new.ts',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/repo/src/new.ts',
+    '@@ -0,0 +1,2 @@',
+    '+line one',
+    '+line two',
+    '',
+  ].join('\n'))
+})
+
+test('failed edit tool results do not emit file.patch.updated', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'edit-3',
+    toolName: 'Edit',
+    input: { file_path: '/repo/src/app.ts', old_string: 'a', new_string: 'b' },
+  }))
+  const events = normalizer.normalize({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: 'edit-3', content: 'String not found', is_error: true }] },
+  } as unknown as SDKMessage)
+
+  assert.equal(events.some((event) => event.kind === 'file.patch.updated'), false)
+})
+
+test('file paths inside the session cwd are reported relative', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1', false, '/repo')
+  normalizer.normalize(assistantToolUse({
+    toolId: 'edit-4',
+    toolName: 'Edit',
+    input: { file_path: '/repo/src/app.ts', old_string: 'a', new_string: 'b' },
+  }))
+  const events = normalizer.normalize(userToolResult({
+    toolId: 'edit-4',
+    content: 'The file /repo/src/app.ts has been updated.',
+    toolUseResult: {
+      filePath: '/repo/src/app.ts',
+      oldString: 'a',
+      newString: 'b',
+      structuredPatch: [{ oldStart: 5, oldLines: 1, newStart: 5, newLines: 1, lines: ['-a', '+b'] }],
+    },
+  }))
+
+  const completed = events.find((event) => event.kind === 'tool.completed')
+  assert.ok(completed)
+  const success = (completed.payload.result as { success: Record<string, unknown> }).success
+  assert.equal(success.path, 'src/app.ts')
+  const patchEvent = events.find((event) => event.kind === 'file.patch.updated')
+  assert.ok(patchEvent)
+  const file = patchEvent.payload.file as Record<string, unknown>
+  assert.equal(file.path, 'src/app.ts')
+  assert.match(String(file.patch), /^diff --git a\/src\/app\.ts b\/src\/app\.ts\n/)
+
+  // Files outside the cwd keep their absolute path.
+  normalizer.normalize(assistantToolUse({
+    toolId: 'edit-5',
+    toolName: 'Edit',
+    input: { file_path: '/home/user/.claude/memory.md', old_string: 'x', new_string: 'y' },
+  }))
+  const outside = normalizer.normalize(userToolResult({ toolId: 'edit-5', content: 'updated' }))
+  const outsideCompleted = outside.find((event) => event.kind === 'tool.completed')
+  assert.ok(outsideCompleted)
+  const outsideSuccess = (outsideCompleted.payload.result as { success: Record<string, unknown> }).success
+  assert.equal(outsideSuccess.path, '/home/user/.claude/memory.md')
+})
+
+test('compaction status frames open and fail the Compaction tool row', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+
+  const compacting = normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
+  assert.equal(compacting.length, 1)
+  assert.equal(compacting[0].kind, 'tool.started')
+  assert.equal(compacting[0].payload.toolName, 'Compaction')
+  assert.equal(compacting[0].payload.label, 'Compacting context')
+  const toolId = compacting[0].payload.toolId
+
+  const failed = normalizer.normalize(systemMessage({
+    subtype: 'status', status: null, compact_result: 'failed', compact_error: 'Not enough messages to compact.',
+  }))
+  assert.equal(failed.length, 1)
+  assert.equal(failed[0].kind, 'tool.completed')
+  assert.equal(failed[0].status, 'failed')
+  assert.equal(failed[0].payload.toolId, toolId)
+  assert.equal(failed[0].payload.label, 'Context compaction failed')
+  // CompactionTool reads `result.error` (a string) as the failure detail.
+  assert.deepEqual(failed[0].payload.result, { error: 'Not enough messages to compact.' })
+
+  // Success rides the compact_boundary that follows; the status frame is silent.
+  const success = normalizer.normalize(systemMessage({ subtype: 'status', status: null, compact_result: 'success' }))
+  assert.equal(success.length, 0)
+})
+
+test('the synthetic assistant echo of a compact error is swallowed once', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
+  normalizer.normalize(systemMessage({
+    subtype: 'status', status: null, compact_result: 'failed', compact_error: 'Not enough messages to compact.',
+  }))
+
+  // The failed row already carries this text; the assistant bubble would duplicate it.
+  const echo = normalizer.normalize({
+    type: 'assistant',
+    message: { id: 'msg-echo', content: [{ type: 'text', text: 'Not enough messages to compact.' }] },
+  } as never)
+  assert.deepEqual(echo, [])
+
+  // Only a one-shot: identical wording later renders normally.
+  const later = normalizer.normalize({
+    type: 'assistant',
+    message: { id: 'msg-later', content: [{ type: 'text', text: 'Not enough messages to compact.' }] },
+  } as never)
+  assert.equal(later.length, 1)
+  assert.equal(later[0].kind, 'message.completed')
+})
+
+test('compact_boundary completes the compaction row with Pi-shaped token stats', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const started = normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
+  const events = normalizer.normalize(systemMessage({
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger: 'manual', pre_tokens: 27346, post_tokens: 1452 },
+  }))
+  assert.equal(events.length, 1)
+  assert.equal(events[0].kind, 'tool.completed')
+  assert.equal(events[0].status, 'completed')
+  assert.equal(events[0].payload.toolId, started[0].payload.toolId)
+  assert.equal(events[0].payload.label, 'Compacted context')
+  // Same success contract as Pi's PiCompaction: tokensBefore drives the
+  // "summarized ~NK tokens" detail in chat-ui's CompactionTool renderer.
+  assert.deepEqual(events[0].payload.result, {
+    success: {
+      markdown: 'Summarized ~27.3K tokens of earlier conversation to free up context.',
+      title: 'Context compacted',
+      tokensBefore: 27346,
+    },
+  })
+})
+
+test('a compaction interrupted by a turn change never completes the stale row', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const started = normalizer.normalize(systemMessage({ subtype: 'status', status: 'compacting' }))
+
+  // Turn ends without a boundary (e.g. user Stop); the next turn attaches.
+  normalizer.setRunId('run-2')
+  const events = normalizer.normalize(systemMessage({
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger: 'auto', pre_tokens: 5000 },
+  }))
+  assert.equal(events.length, 2)
+  assert.equal(events[0].kind, 'tool.started')
+  assert.equal(events[1].kind, 'tool.completed')
+  assert.notEqual(events[1].payload.toolId, started[0].payload.toolId)
+})
+
+test('a bare compact_boundary synthesizes its own start row', () => {
+  const normalizer = new ClaudeCodeCanonicalEventNormalizer('run-1')
+  const events = normalizer.normalize(systemMessage({
+    subtype: 'compact_boundary',
+    compact_metadata: { trigger: 'auto', pre_tokens: 180000, post_tokens: 12000 },
+  }))
+  assert.equal(events.length, 2)
+  assert.equal(events[0].kind, 'tool.started')
+  assert.equal(events[1].kind, 'tool.completed')
+  assert.equal(events[0].payload.toolId, events[1].payload.toolId)
+  const success = (events[1].payload.result as { success: Record<string, unknown> }).success
+  assert.equal(success.tokensBefore, 180000)
+
+  // Missing token stats degrade to the generic summary line.
+  const bare = normalizer.normalize(systemMessage({ subtype: 'compact_boundary' }))
+  const bareSuccess = (bare[1].payload.result as { success: Record<string, unknown> }).success
+  assert.deepEqual(bareSuccess, {
+    markdown: 'Summarized earlier conversation to free up context.',
+    title: 'Context compacted',
+  })
+})

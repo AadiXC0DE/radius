@@ -137,7 +137,13 @@ import {
   type BrowserShellChooserDialogResponse,
 } from '@shared/choosers/contracts'
 import {
+  BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL,
+  BROWSER_SHELL_READ_TEXT_FILE_CHANNEL,
   FILE_DIALOG_SHOW_CHANNEL,
+  type BrowserShellListWorkspaceFilesRequest,
+  type BrowserShellListWorkspaceFilesResponse,
+  type BrowserShellReadTextFileRequest,
+  type BrowserShellReadTextFileResponse,
   type BrowserShellFileDialogRequest,
   type BrowserShellFileDialogResponse,
 } from '@shared/files/contracts'
@@ -306,12 +312,17 @@ import {
   CHAT_TURN_SUBSCRIBE_CHANNEL,
   CHAT_TURN_UNSUBSCRIBE_CHANNEL,
   CHAT_TURN_ACTIVE_FOR_CONVERSATION_CHANNEL,
+  CHAT_TURN_RESUME_ADVICE_CHANNEL,
+  CHAT_BACKGROUND_TASK_STOP_CHANNEL,
+  CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL,
+  CHAT_CONVERSATION_TITLE_UPDATED_EVENT,
   CHAT_TURN_START_CHANNEL,
   CHAT_TURN_STEER_CHANNEL,
   chatConversationTurnStartedChannel,
   chatTurnEndChannel,
   chatTurnEventsChannel,
   type BrowserShellChatAuthFallbackPayload,
+  type BrowserShellChatConversationTitleUpdatedPayload,
   type BrowserShellChatEndPayload,
   type BrowserShellChatTurnStartedPayload,
   type BrowserShellPermissionReplyPayload,
@@ -328,6 +339,12 @@ import {
   type BrowserShellChatTurnEventsPayload,
   type BrowserShellChatTurnHydrateRequest,
   type BrowserShellChatTurnHydrateResponse,
+  type BrowserShellChatResumeAdviceRequest,
+  type BrowserShellChatResumeAdviceResponse,
+  type BrowserShellChatBackgroundTaskStopRequest,
+  type BrowserShellChatBackgroundTaskStopResponse,
+  type BrowserShellChatResumeWarningDismissRequest,
+  type BrowserShellChatResumeWarningDismissResponse,
   type BrowserShellChatBlobGetRequest,
   type BrowserShellChatBlobGetResponse,
   type BrowserShellChatTurnResumeRequest,
@@ -1254,6 +1271,9 @@ export const browserShell = {
   updateSettingsPreferences: (updates: Record<string, unknown>) => {
     return ipcRenderer.invoke('browser-shell:settings:update-preferences', updates) as Promise<Record<string, unknown>>
   },
+  setDefaultChatModel: (model: string) => {
+    return ipcRenderer.invoke('browser-shell:settings:set-default-chat-model', model) as Promise<Record<string, unknown>>
+  },
   setTrafficLightsVisible: (visible: boolean) => {
     return ipcRenderer.invoke(
       WINDOW_CONTROLS_SET_TRAFFIC_LIGHTS_VISIBLE_CHANNEL,
@@ -2113,6 +2133,12 @@ export const browserShell = {
   saveTextFile: (request: BrowserShellSaveTextFileRequest) => {
     return ipcRenderer.invoke(BROWSER_SHELL_SAVE_TEXT_FILE_CHANNEL, request) as Promise<BrowserShellSaveTextFileResponse>
   },
+  readTextFile: (request: BrowserShellReadTextFileRequest) => {
+    return ipcRenderer.invoke(BROWSER_SHELL_READ_TEXT_FILE_CHANNEL, request) as Promise<BrowserShellReadTextFileResponse>
+  },
+  listWorkspaceFiles: (request: BrowserShellListWorkspaceFilesRequest) => {
+    return ipcRenderer.invoke(BROWSER_SHELL_LIST_WORKSPACE_FILES_CHANNEL, request) as Promise<BrowserShellListWorkspaceFilesResponse>
+  },
 
   loadChatHistory: (request: ChatHistoryLoadRequest) => {
     return ipcRenderer.invoke(CHAT_HISTORY_LOAD_CHANNEL, request) as Promise<BrowserShellPersistedChatSession>
@@ -2148,6 +2174,15 @@ export const browserShell = {
   },
   chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => {
     return ipcRenderer.invoke(CHAT_TURN_HYDRATE_CHANNEL, request) as Promise<BrowserShellChatTurnHydrateResponse>
+  },
+  chatTurnResumeAdvice: (request: BrowserShellChatResumeAdviceRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_RESUME_ADVICE_CHANNEL, request) as Promise<BrowserShellChatResumeAdviceResponse>
+  },
+  chatResumeWarningDismiss: (request: BrowserShellChatResumeWarningDismissRequest) => {
+    return ipcRenderer.invoke(CHAT_TURN_RESUME_WARNING_DISMISS_CHANNEL, request) as Promise<BrowserShellChatResumeWarningDismissResponse>
+  },
+  chatBackgroundTaskStop: (request: BrowserShellChatBackgroundTaskStopRequest) => {
+    return ipcRenderer.invoke(CHAT_BACKGROUND_TASK_STOP_CHANNEL, request) as Promise<BrowserShellChatBackgroundTaskStopResponse>
   },
   getChatBlob: (request: BrowserShellChatBlobGetRequest) => {
     return ipcRenderer.invoke(CHAT_BLOB_GET_CHANNEL, request) as Promise<BrowserShellChatBlobGetResponse>
@@ -2424,6 +2459,29 @@ export const browserShell = {
     ipcRenderer.on(channel, handler)
     return () => {
       ipcRenderer.removeListener(channel, handler)
+    }
+  },
+  onChatConversationTitleUpdated: (
+    callback: (payload: BrowserShellChatConversationTitleUpdatedPayload) => void,
+  ) => {
+    const handler = (_event: IpcRendererEvent, payload: BrowserShellChatConversationTitleUpdatedPayload) => {
+      console.info('[browser-shell:chat-title-debug]', JSON.stringify({
+        stage: 'preload:title-event-delivered',
+        atMs: Date.now(),
+        requestId: payload.requestId,
+        conversationId: payload.conversationId,
+        provider: payload.provider,
+        harnessId: payload.harnessId,
+        source: payload.source,
+        replacePolicy: payload.replacePolicy,
+        titleLength: payload.title.length,
+        titlePreview: payload.title.slice(0, 80),
+      }))
+      callback(payload)
+    }
+    ipcRenderer.on(CHAT_CONVERSATION_TITLE_UPDATED_EVENT, handler)
+    return () => {
+      ipcRenderer.removeListener(CHAT_CONVERSATION_TITLE_UPDATED_EVENT, handler)
     }
   },
 

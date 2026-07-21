@@ -4,6 +4,10 @@ import path from 'node:path'
 
 import { normalizeSqliteBindArgs } from '../encoding/safe-utf8.ts'
 
+// How long a write blocks waiting for another process/connection to release the
+// write lock before SQLite reports SQLITE_BUSY ("database is locked").
+const SQLITE_BUSY_TIMEOUT_MS = 5_000
+
 export interface StatementLike {
   run(...args: unknown[]): unknown
   get(...args: unknown[]): unknown
@@ -113,5 +117,12 @@ export function openSqliteDatabase(options: {
   const dbPath = options.dbPath ?? defaultUserDataSqlitePath(options.defaultFileName ?? 'agent-chat.sqlite')
   mkdirSync(path.dirname(dbPath), { recursive: true })
   const sqlite = requireNodeSqlite()
-  return new NodeSqliteDatabaseAdapter(new sqlite.DatabaseSync(dbPath))
+  const adapter = new NodeSqliteDatabaseAdapter(new sqlite.DatabaseSync(dbPath))
+  // Sol runs multiple instances against one shared ~/.sol/state DB (installed app +
+  // dev build, main process + agent-host). WAL permits concurrent writers, but the
+  // node:sqlite default busy_timeout is 0, so a write that hits a momentarily-held
+  // write lock throws "database is locked" instead of waiting. Give writers a window
+  // to serialize behind each other rather than fail the turn.
+  adapter.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS};`)
+  return adapter
 }

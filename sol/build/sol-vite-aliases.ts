@@ -72,6 +72,7 @@ export function buildSolViteAliases(input: {
     { find: '@inspector/profile-extractor', replacement: resolve(input.packagesDir, 'profile-extractor/src/index.ts') },
     { find: '@inspector/chat-agents', replacement: resolve(input.packagesDir, 'chat-agents/src/index.ts') },
     { find: '@inspector/chat-core/agent/browser-harness', replacement: resolve(input.packagesDir, 'chat-core/src/agent/browser-harness.ts') },
+    { find: '@inspector/chat-core/agent/canonical-sol-events', replacement: resolve(input.packagesDir, 'chat-core/src/agent/canonical-sol-events.ts') },
     { find: '@inspector/chat-core/agent/mcp', replacement: resolve(input.packagesDir, 'chat-core/src/agent/mcp.ts') },
     { find: '@inspector/chat-core/agent/shell-command-summary', replacement: resolve(input.packagesDir, 'chat-core/src/agent/shell-command-summary.ts') },
     { find: '@inspector/chat-core', replacement: resolve(input.packagesDir, 'chat-core/src/index.ts') },

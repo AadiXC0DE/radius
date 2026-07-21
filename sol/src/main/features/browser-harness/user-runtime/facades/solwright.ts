@@ -19,6 +19,7 @@ import {
 } from '../locators/descriptors.ts'
 import { sendDragToWebContents, type BrowserRunCursorMove } from '../native-input.ts'
 import { CONSENT_ROLE_NAMES, CONSENT_SELECTORS } from './consent-targets.ts'
+import { createWidgetsFacade } from './widgets.ts'
 import {
   descriptorTargetSummary,
   type BrowserRunActionTraceRecorder,
@@ -176,8 +177,22 @@ export function createSolwrightFacade(options: SolwrightFacadeOptions): Record<s
     return { dismissed: false }
   }
 
+  const widgets = createWidgetsFacade({
+    wc,
+    roots: {
+      locator: (selector: string) => rootLocator.locator(selector) as never,
+      getByRole: (role: string, roleOptions?: { name?: string | RegExp; exact?: boolean }) =>
+        rootLocator.getByRole(role, roleOptions ?? {}) as never,
+      getByText: (text: string | RegExp, textOptions?: { exact?: boolean }) =>
+        rootLocator.getByText(text, textOptions ?? {}) as never,
+    },
+    getObservation: options.getObservation,
+    recordAction: options.recordAction,
+  })
+
   return {
     ...rootLocator,
+    ...widgets,
     observe: (observeOptions: { compact?: boolean } = {}) => (
       observeOptions.compact ? getBrowserPageSession(wc).compactObserve() : options.getObservation()
     ),

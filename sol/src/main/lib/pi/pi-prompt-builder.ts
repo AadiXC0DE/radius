@@ -27,8 +27,6 @@ import {
 } from '../../../shared/chat/attachment-kinds.ts'
 import { getSkill } from '../skills/skills-service.ts'
 import { getTokenizerRegistry } from '../content-fetch/tokenizer.ts'
-import { solMemoryRoot } from '../memory/memory-config.ts'
-import { buildMemoryDeveloperInstructions } from '../memory/memory-prompts.ts'
 import { parseProjectGitDiffPageUrl } from '../../../shared/internal-pages/urls.ts'
 
 const MAX_MENTION_LINES = 120
@@ -64,13 +62,6 @@ export interface PreparedPiPrompt {
    */
   images: PreparedImageAttachment[]
   system: string
-  /**
-   * Memory-summary developer instructions, kept separate from `system` so they
-   * travel to the Pi runtime extension (via runtime options) and get injected
-   * once per conversation instead of being repeated in every turn's prompt.
-   * Undefined when no memory summary is available.
-   */
-  memoryContext?: string
   ignoredImageAttachmentCount: number
   ignoredFileAttachmentCount: number
 }
@@ -857,7 +848,6 @@ export async function preparePiPrompt(
   const mentionContexts = request.request.mentionContexts ?? []
   const fileMentionContexts = mentionContexts.filter(isFileMention)
   const selectedSkillContext = await buildSelectedSkillContext(mentionContexts)
-  const memoryContext = buildMemoryDeveloperInstructions(solMemoryRoot())
 
   const contexts = [
     buildSurfaceModeContext(request),
@@ -895,7 +885,6 @@ export async function preparePiPrompt(
     ],
     images: imageResult.images,
     system,
-    memoryContext: memoryContext?.trim() ? memoryContext : undefined,
     ignoredImageAttachmentCount: imageResult.ignoredCount,
     ignoredFileAttachmentCount: fileAttachmentResult.ignoredCount,
   }

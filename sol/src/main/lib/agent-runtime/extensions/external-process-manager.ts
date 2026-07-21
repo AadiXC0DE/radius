@@ -22,7 +22,11 @@ import type {
   AgentHarnessExtensionDescriptor,
   AgentHarnessExternalProcessActivation,
 } from './plugin-types.ts'
-import type { RuntimeAgentCanonicalEventInput, RuntimeAgentTurnSink } from './types.ts'
+import type {
+  RuntimeAgentCanonicalEventInput,
+  RuntimeAgentConversationTitleUpdate,
+  RuntimeAgentTurnSink,
+} from './types.ts'
 import { writeJsonLineToWritable } from '@main/lib/encoding/safe-utf8'
 import { debugHarnessRuntime, warnHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
 
@@ -78,6 +82,13 @@ function rpcError(message: string, code = -32000, data?: unknown): Error {
   Reflect.set(error, 'code', code)
   if (data !== undefined) Reflect.set(error, 'data', data)
   return error
+}
+
+function logHarnessTitleDebug(stage: string, detail: Record<string, unknown> = {}): void {
+  console.info('[browser-shell:chat-title-debug]', stage, {
+    atMs: Date.now(),
+    ...detail,
+  })
 }
 
 function substituteProcessToken(value: string, descriptor: AgentHarnessExtensionDescriptor): string {
@@ -433,6 +444,22 @@ export class ExternalAgentHarnessProcessManager {
           message.params.events as RuntimeAgentCanonicalEventInput[],
           message.params.modelId,
         )
+        return
+      }
+      case 'conversation/title': {
+        const pending = this.pendingTurns.get(message.params.requestId)
+        const { requestId: _requestId, ...update } = message.params
+        logHarnessTitleDebug('external-manager:title-notification-received', {
+          extensionId: this.descriptor.manifest.id,
+          provider: this.descriptor.manifest.runtime.provider,
+          requestId: message.params.requestId,
+          hasPendingTurn: Boolean(pending),
+          source: update.source ?? null,
+          replacePolicy: update.replacePolicy ?? null,
+          titleLength: update.title.length,
+          titlePreview: update.title.slice(0, 80),
+        })
+        pending?.sink.updateConversationTitle?.(update as RuntimeAgentConversationTitleUpdate)
         return
       }
       case 'auth/fallback': {

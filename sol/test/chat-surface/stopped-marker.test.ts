@@ -200,7 +200,7 @@ test('chat turn service replaces active turns for edit resubmits instead of stee
   const activeTurnBranchIndex = source.indexOf('if (existingActive) {')
   const replacementPolicyIndex = source.indexOf("request.request.restartPolicy === 'replace-active'", activeTurnBranchIndex)
   const replacementCancelIndex = source.indexOf('this.cancelActiveTurnForReplacement(existingActive, request.requestId)', replacementPolicyIndex)
-  const steerIndex = source.indexOf('return await this.steerActiveTurnFromStartRequest(existingActive, request)', replacementPolicyIndex)
+  const steerIndex = source.indexOf('await this.steerActiveTurnFromStartRequest(existingActive, request)', replacementPolicyIndex)
   const staleEventGuardIndex = source.indexOf("warnChatSendDebug('chat-turn-service:append-agent-event-disposed'")
 
   assert.ok(activeTurnBranchIndex > 0)

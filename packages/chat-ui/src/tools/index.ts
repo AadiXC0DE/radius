@@ -1,5 +1,6 @@
 export { ToolEventRenderer } from './ToolEventRenderer'
 export { PermissionApprovalCard } from './PermissionApproval'
+export { QuestionPromptCard } from './QuestionPrompt'
 export {
   ToolHostProvider,
   useDefaultInspectorScreenshotData,
@@ -164,8 +165,11 @@ export {
   isGenericFileWrite,
   isImageProcessingEdit,
   isMcpTool,
-  isPlanModeTool,
+  isPlanTool,
+  isQuestionTool,
   isSkillTool,
+  isSubagentTool,
+  isCompactionTool,
   isTaskTool,
   parseMcpToolName,
   parseScreenshotRef,

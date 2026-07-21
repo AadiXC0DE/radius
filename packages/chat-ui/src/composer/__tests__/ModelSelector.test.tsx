@@ -123,6 +123,51 @@ describe('ModelSelector', () => {
     })
   })
 
+  it('sets the grouped default model from a row star without selecting the model', async () => {
+    const onChange = vi.fn()
+    const onDefaultModelChange = vi.fn()
+
+    await act(async () => {
+      root.render(
+        <ModelSelector
+          value="opus-4.8"
+          defaultModel="opus-4.8"
+          options={[]}
+          groups={groupedModels}
+          onChange={onChange}
+          onDefaultModelChange={onDefaultModelChange}
+          enableShortcut={false}
+        />,
+      )
+    })
+
+    const button = container.querySelector<HTMLButtonElement>('button[aria-label="Select model"]')
+    expect(button).not.toBeNull()
+
+    await act(async () => {
+      button?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const starButton = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Set GPT-5.5 as default model"]',
+    )
+    expect(starButton).not.toBeNull()
+
+    await act(async () => {
+      starButton?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    })
+
+    expect(onDefaultModelChange).toHaveBeenCalledWith('gpt-5.5', {
+      model: 'gpt-5.5',
+      provider: 'codex',
+      credentialSource: undefined,
+      groupId: 'codex',
+    })
+    expect(onChange).not.toHaveBeenCalled()
+    expect(document.body.querySelector('#model-selector-dropdown')).not.toBeNull()
+    expect(document.body.querySelector('button[aria-label="GPT-5.5 is the default model"]')).not.toBeNull()
+  })
+
   it('keeps grouped menus inside the configured horizontal boundary', async () => {
     Object.defineProperty(window, 'innerWidth', {
       configurable: true,
@@ -242,8 +287,10 @@ describe('ModelSelector', () => {
       button?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
 
-    const detailRow = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button'))
+    const detailRowButton = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button'))
       .find((candidate) => candidate.textContent?.includes('GPT-5.5'))
+    expect(detailRowButton).not.toBeNull()
+    const detailRow = detailRowButton!.parentElement as HTMLElement | null
     expect(detailRow).not.toBeNull()
 
     vi.spyOn(detailRow!, 'getBoundingClientRect').mockReturnValue(createRect({

@@ -50,6 +50,9 @@ export const MemoizedMarkdownMessage = React.memo(
         ref={containerRef}
         data-streaming={isStreaming ? 'streaming' : 'settled'}
         className={cn(
+          // Break long unbreakable tokens (e.g. bare URLs) so they wrap
+          // instead of overflowing the transcript horizontally.
+          'break-words',
           variant === 'thinking'
             ? 'text-sm leading-relaxed text-(--chat-message-text)'
             : variant === 'compact'

@@ -203,6 +203,7 @@ export class SqliteChatHistoryStore {
   private readonly conversationIndex: SqliteChatConversationIndexStore
   private readonly selectSession: StatementLike
   private readonly selectMessages: StatementLike
+  private readonly selectMessagesJsonSize: StatementLike
   private readonly upsertSession: StatementLike
   private readonly deleteMessages: StatementLike
   private readonly insertMessage: StatementLike
@@ -223,6 +224,10 @@ export class SqliteChatHistoryStore {
       SELECT message_json FROM chat_messages
       WHERE scope_hash = ? AND session_hash = ?
       ORDER BY ordinal ASC
+    `)
+    this.selectMessagesJsonSize = this.db.prepare(`
+      SELECT SUM(LENGTH(message_json)) AS total_chars FROM chat_messages
+      WHERE scope_hash = ? AND session_hash = ?
     `)
     this.upsertSession = this.db.prepare(`
       INSERT INTO chat_sessions (
@@ -260,6 +265,20 @@ export class SqliteChatHistoryStore {
     this.writeTransaction = this.db.transaction((key: unknown, state: unknown) => {
       this.writeHistory(key as ChatHistoryKey, state as SqlitePersistedChatSession)
     }) as (key: ChatHistoryKey, state: SqlitePersistedChatSession) => void
+  }
+
+  /**
+   * Total serialized characters of a session's persisted messages, without
+   * deserializing them. One aggregate SQLite scan; used as a cheap token
+   * estimate (chars/4) by the stale-resume advisor.
+   */
+  estimateSessionJsonChars(request: SqliteChatHistoryLoadRequest): number {
+    const key = historyKey(request)
+    const row = this.selectMessagesJsonSize.get(key.scopeHash, key.sessionHash) as
+      | { total_chars: number | null }
+      | undefined
+    const total = Number(row?.total_chars)
+    return Number.isFinite(total) && total > 0 ? total : 0
   }
 
   async load(request: SqliteChatHistoryLoadRequest): Promise<SqlitePersistedChatSession> {

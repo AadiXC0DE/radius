@@ -8,6 +8,8 @@ runtime:
   rawAdapter: claude-code
   label: Claude Code Harness
   harness: claude agent sdk
+  transcript:
+    interleavedTools: all
 capabilities:
   - chat.turn.start
   - chat.turn.steer

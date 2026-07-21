@@ -208,6 +208,12 @@ import type { BrowserShellProfilesApi } from '@shared/profiles/contracts'
 import type { SettingsWindowShowOptions } from '@shared/settings/contracts'
 import type { OpenUrlInTabRequest } from '@shared/tabs/open-url-in-tab'
 import type {
+  BrowserShellListWorkspaceFilesRequest,
+  BrowserShellListWorkspaceFilesResponse,
+  BrowserShellReadTextFileRequest,
+  BrowserShellReadTextFileResponse,
+} from '@shared/files/contracts'
+import type {
   DownloadActionResponse,
   DownloadTestActionLogEntry,
   DownloadsEventPayload,
@@ -221,6 +227,7 @@ import type {
 import type { DownloadRecord } from '@shared/downloads/types'
 import type {
   BrowserShellChatAuthFallbackPayload,
+  BrowserShellChatConversationTitleUpdatedPayload,
   BrowserShellChatEndPayload,
   BrowserShellChatPrewarmRequest,
   BrowserShellChatPrewarmResponse,
@@ -236,6 +243,12 @@ import type {
   BrowserShellChatTurnEventsPayload,
   BrowserShellChatTurnHydrateRequest,
   BrowserShellChatTurnHydrateResponse,
+  BrowserShellChatResumeAdviceRequest,
+  BrowserShellChatResumeAdviceResponse,
+  BrowserShellChatBackgroundTaskStopRequest,
+  BrowserShellChatBackgroundTaskStopResponse,
+  BrowserShellChatResumeWarningDismissRequest,
+  BrowserShellChatResumeWarningDismissResponse,
   BrowserShellChatBlobGetRequest,
   BrowserShellChatBlobGetResponse,
   BrowserShellChatTurnResumeRequest,
@@ -1453,6 +1466,7 @@ declare global {
       getSettingsPreferences: () => Promise<Record<string, unknown>>
       getSettingsPreferencesSync: () => Record<string, unknown> | null
       updateSettingsPreferences: (updates: Record<string, unknown>) => Promise<Record<string, unknown>>
+      setDefaultChatModel: (model: string) => Promise<Record<string, unknown>>
       setTrafficLightsVisible: (visible: boolean) => Promise<boolean>
       onSettingsPreferencesUpdated: (callback: (preferences: Record<string, unknown>) => void) => () => void
       showAuthDialog: (
@@ -1785,6 +1799,8 @@ declare global {
       readClipboardText: () => Promise<string>
       writeClipboardText: (text: string) => Promise<boolean>
       saveTextFile: (request: BrowserShellSaveTextFileRequest) => Promise<BrowserShellSaveTextFileResponse>
+      readTextFile: (request: BrowserShellReadTextFileRequest) => Promise<BrowserShellReadTextFileResponse>
+      listWorkspaceFiles: (request: BrowserShellListWorkspaceFilesRequest) => Promise<BrowserShellListWorkspaceFilesResponse>
       loadChatHistory: (request: ChatHistoryLoadRequest) => Promise<BrowserShellPersistedChatSession>
       saveChatHistory: (request: ChatHistorySaveRequest) => Promise<void>
       upsertChatConversations: (
@@ -1802,6 +1818,9 @@ declare global {
       chatTurnUnsubscribe: (request: BrowserShellChatTurnSubscribeRequest) => void
       chatTurnActiveForConversation: (request: BrowserShellChatTurnActiveForConversationRequest) => Promise<BrowserShellChatTurnActiveForConversationResponse>
       chatTurnHydrate: (request: BrowserShellChatTurnHydrateRequest) => Promise<BrowserShellChatTurnHydrateResponse>
+      chatTurnResumeAdvice: (request: BrowserShellChatResumeAdviceRequest) => Promise<BrowserShellChatResumeAdviceResponse>
+      chatResumeWarningDismiss: (request: BrowserShellChatResumeWarningDismissRequest) => Promise<BrowserShellChatResumeWarningDismissResponse>
+      chatBackgroundTaskStop: (request: BrowserShellChatBackgroundTaskStopRequest) => Promise<BrowserShellChatBackgroundTaskStopResponse>
       getChatBlob: (request: BrowserShellChatBlobGetRequest) => Promise<BrowserShellChatBlobGetResponse>
       chatTurnCancel: (request: BrowserShellChatTurnCancelRequest) => void
       chatConversationCancel: (request: BrowserShellChatConversationCancelRequest) => void
@@ -1879,6 +1898,9 @@ declare global {
       onChatConversationTurnStarted: (
         conversationId: string,
         callback: (payload: import('@shared/chat/contracts').BrowserShellChatTurnStartedPayload) => void,
+      ) => () => void
+      onChatConversationTitleUpdated: (
+        callback: (payload: BrowserShellChatConversationTitleUpdatedPayload) => void,
       ) => () => void
 
       contentFetch: {

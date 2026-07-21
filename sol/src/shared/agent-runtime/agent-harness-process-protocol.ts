@@ -11,6 +11,7 @@ import type {
 } from '../agent-auth/contracts.ts'
 import type {
   SolAgentHostBrowserHarnessControlLease,
+  SolAgentHostBrowserHarnessRpcConfig,
   SolAgentHostImage,
 } from './agent-host-contracts.ts'
 
@@ -20,6 +21,24 @@ export type AgentHarnessProcessCanonicalEventInput = Omit<
 > & {
   runId?: string
   source?: CanonicalSolEventInput['source']
+}
+
+export type AgentHarnessProcessConversationTitleSource =
+  | 'harness-native'
+  | 'harness-generated'
+  | 'harness-preview'
+  | (string & {})
+
+export type AgentHarnessProcessConversationTitleReplacePolicy =
+  | 'if-generic'
+  | 'if-not-user'
+  | 'always'
+
+export type AgentHarnessProcessConversationTitleUpdate = {
+  title: string
+  source?: AgentHarnessProcessConversationTitleSource
+  replacePolicy?: AgentHarnessProcessConversationTitleReplacePolicy
+  raw?: unknown
 }
 
 export type AgentHarnessProcessJsonRpcId = string | number
@@ -40,6 +59,10 @@ export type AgentHarnessProcessTurnStartParams = {
   request: BrowserShellChatStartRequest
   runId?: string
   browserHarnessControlLease?: SolAgentHostBrowserHarnessControlLease
+  // Endpoint of main's browser-harness RPC server. External-process harnesses execute
+  // browser tools over this endpoint; the in-process service is unreachable from the
+  // worker (it imports electron).
+  browserHarnessRpc?: SolAgentHostBrowserHarnessRpcConfig
   secrets?: {
     env?: Record<string, string | undefined>
   }
@@ -136,6 +159,13 @@ export type AgentHarnessProcessNotification =
         modelId: string
         events: AgentHarnessProcessCanonicalEventInput[]
       }
+    }
+  | {
+      jsonrpc: '2.0'
+      method: 'conversation/title'
+      params: {
+        requestId: string
+      } & AgentHarnessProcessConversationTitleUpdate
     }
   | {
       jsonrpc: '2.0'

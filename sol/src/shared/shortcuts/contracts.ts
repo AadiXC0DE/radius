@@ -107,6 +107,7 @@ export type BrowserShortcutId =
   // Chat
   | 'chat.toggle-side-panel'
   | 'chat.close-side-panel'
+  | 'chat.focus-composer'
   | 'chat.attach-project'
   | 'chat.copy-branch'
   // Bookmarks
@@ -342,6 +343,14 @@ export const BROWSER_SHORTCUTS: readonly BrowserShortcutDefinition[] = [
     description: 'Open or close the side chat for the active tab.',
     category: 'view',
     menu: { menuId: 'view', order: 37 },
+  },
+  {
+    id: 'chat.focus-composer',
+    accelerator: 'CommandOrControl+E',
+    label: 'Focus Chat Input',
+    description: 'Focus the chat input on the active chat tab.',
+    category: 'view',
+    menu: { menuId: 'view', order: 38 },
   },
   {
     id: 'chat.copy-branch',

@@ -12,7 +12,7 @@ import type {
 import { debugHarnessRuntime } from '@main/lib/agent-runtime/harness-debug-log.ts'
 import { createCursorAgentModelCatalog } from '@shared/cursor/cursor-agent-model-catalog'
 import type { AgentHarnessRuntimeProviderModelCatalog } from '@shared/agent-runtime/harness-model-catalog'
-import type { CursorUserConfigStatus } from '../../../lib/cursor/user-config.ts'
+import type { CursorApiKeyResolution, CursorUserConfigStatus } from '../../../lib/cursor/user-config.ts'
 
 export interface CursorRuntimeExtensionDependencies {
   startTurn(input: RuntimeAgentTurnStartInput): Promise<void>
@@ -21,6 +21,7 @@ export interface CursorRuntimeExtensionDependencies {
   getAuthStatus(): Promise<CursorUserConfigStatus>
   saveApiKey(apiKey: string): Promise<void>
   clearApiKey(): Promise<void>
+  resolveApiKey(): Promise<CursorApiKeyResolution | null>
   fetchModelCatalog(apiKey: string): Promise<AgentHarnessRuntimeProviderModelCatalog>
 }
 
@@ -48,6 +49,10 @@ const defaultDependencies: CursorRuntimeExtensionDependencies = {
   clearApiKey: async () => {
     const { clearUserCursorApiKey } = await import('../../../lib/cursor/user-config.ts')
     await clearUserCursorApiKey()
+  },
+  resolveApiKey: async () => {
+    const { resolveCursorApiKey } = await import('../../../lib/cursor/user-config.ts')
+    return resolveCursorApiKey()
   },
   fetchModelCatalog: async (apiKey) => {
     const { fetchCursorAgentModelCatalog } = await import('../../../lib/cursor/user-config.ts')
@@ -115,6 +120,13 @@ export function createCursorRuntimeExtension(
     },
     models: {
       list: (input = {}) => createCursorAgentModelCatalog(input.preferences),
+      fetch: async () => {
+        const resolved = await dependencies.resolveApiKey()
+        if (!resolved) {
+          throw new Error('Cursor API key is not configured.')
+        }
+        return dependencies.fetchModelCatalog(resolved.apiKey)
+      },
     },
     settings,
     auth: {

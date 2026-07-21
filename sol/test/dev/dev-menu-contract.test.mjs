@@ -89,7 +89,14 @@ test('page zoom menu items route through browser shortcuts, not Electron host zo
   assert.match(tabsContextSource, /useBrowserShortcut\('page\.zoom-out'/)
   assert.match(tabsContextSource, /const activeWebContents = runtime\.activeWebContents/)
   assert.match(tabsContextSource, /targetKind: 'webContents-handle'/)
-  assert.doesNotMatch(tabsContextSource, /runtime\.getContentViewElement\(\)/)
+  // Zoom must target the webContents handle, never the contentview element.
+  // Scoped to the zoom block: other handlers (e.g. chat.focus-composer guest
+  // focus) legitimately use the active contentview element.
+  const pageZoomBlock = tabsContextSource.match(
+    /const runPageZoom = React\.useCallback\(([\s\S]*?)\n\s{2}\}, \[runtime\]\)/,
+  )
+  assert.ok(pageZoomBlock, 'runPageZoom callback should exist')
+  assert.doesNotMatch(pageZoomBlock[1], /getContentViewElement/)
   assert.doesNotMatch(tabsContextSource, /findContentViewElementForWebContents/)
   assert.doesNotMatch(tabsContextSource, /window\.browserShell\.applyPageZoom/)
   assert.doesNotMatch(tabsContextSource, /contentView \?\? activeWebContents/)

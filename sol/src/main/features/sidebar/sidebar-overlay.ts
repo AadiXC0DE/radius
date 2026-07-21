@@ -1,5 +1,6 @@
 import { BrowserWindow, ipcMain } from 'electron'
 
+import { isFocusModeTabsOverlayEnabled } from '@main/features/settings/feature-gates'
 import { getNativeSidebarOverlayBridge } from '@main/features/sidebar/native-sidebar-overlay-bridge'
 import {
   SIDEBAR_OVERLAY_HIDE_CHANNEL,
@@ -61,6 +62,7 @@ export function registerSidebarOverlayHandlers(): void {
     (event, rawRequest: SidebarOverlayShowRequest): boolean => {
       const sourceWindow = BrowserWindow.fromWebContents(event.sender)
       if (!sourceWindow || sourceWindow.isDestroyed()) return false
+      if (!isFocusModeTabsOverlayEnabled()) return false
       if (!bridge.isAvailable()) return false
 
       const request = sanitizeRequest(rawRequest)

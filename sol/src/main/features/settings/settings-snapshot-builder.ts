@@ -391,10 +391,10 @@ function buildDefaultChatModelMenu(
   const catalogs = selectableRuntimeCatalogs(runtimeCatalogs)
   const effectiveModelId = effectiveDefaultChatModelId(runtimeCatalogs, declaredModelId)
   let value = 'System default'
-  const menuOptions = catalogs.flatMap((catalog) =>
+  const menuOptions = catalogs.flatMap((catalog, catalogIndex) =>
     catalog.models
       .filter((model) => !model.disabled)
-      .map((model) => {
+      .map((model, modelIndex) => {
         const selected = model.id === effectiveModelId
         const label = `${catalog.shortLabel} · ${model.label}`
         if (selected) value = label
@@ -402,6 +402,9 @@ function buildDefaultChatModelMenu(
           id: model.id,
           label,
           selected,
+          // Separator line between provider groups so the long flat list
+          // reads as Claude Code / Codex / Cursor sections.
+          ...(catalogIndex > 0 && modelIndex === 0 ? { separatorBefore: true } : {}),
           actionPayload: { type: 'set-default-chat-model' as const, model: model.id },
         }
       }),

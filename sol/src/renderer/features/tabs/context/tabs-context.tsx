@@ -89,6 +89,7 @@ import {
 import { importedTabsSnapshotToTabSessionSnapshot } from '@shared/profiles/imported-tabs-session'
 import { isSolCoreExtensionSurfaceUrl } from '@shared/sol-core-surfaces'
 import { BROWSER_SHORTCUT_TRIGGER_CHANNEL } from '@shared/shortcuts/contracts'
+import { focusContentViewGuest } from '@renderer/features/tabs/lib/active-guest-focus'
 import {
   DEFAULT_CHAT_CHROME_TITLE,
   getBrowserTabChromeTitle,
@@ -1010,6 +1011,7 @@ export function TabsContextProvider({
   const {
     openChatSplit,
     openChatInCurrentTab,
+    startChatInCurrentTab,
     openChatInNewTab,
     openOrFocusChatTab,
     openChatPanelForActiveTab,
@@ -1398,6 +1400,7 @@ export function TabsContextProvider({
   useChatInternalPageBridge({
     activeTab,
     activeWebContents: runtime.activeWebContents,
+    tabs: runtime.browser.tabs,
     browserTabs: hostBrowserTabs,
     openChatSplit,
     openChatInCurrentTab,
@@ -1410,7 +1413,7 @@ export function TabsContextProvider({
     activeTabId,
     getWebContentsById: runtimeGetWebContentsById,
   })
-  useNewtabStartChatSubscription(openChatInCurrentTab)
+  useNewtabStartChatSubscription(startChatInCurrentTab)
   useNewtabAttachProjectSubscription(
     attachProjectToBrowserTabAndGroup,
     detachProjectFromBrowserTabAndGroup,
@@ -1523,6 +1526,37 @@ export function TabsContextProvider({
   useBrowserShortcut('chat.attach-project', () => {
     if (!activeTab || !isNewtabUrl(activeTab.url)) return
     dispatchNewtabAttachProject({ browserTabId: activeTab.tabId })
+  })
+  // Cmd+E lands here (globalShortcut) no matter which surface holds key
+  // focus — address bar, native omnibar, or the guest page. The chat page's
+  // own listeners can't see those keys, so hand key focus to the guest and
+  // ask the page to focus its composer. `newtab:focus-input` (not the raw
+  // shortcut trigger channel) is what the chat surface allowlists.
+  useBrowserShortcut('chat.focus-composer', () => {
+    if (!activeTab || !runtime.activeWebContents) return
+    if (!isNewtabUrl(activeTab.url) && parseChatPageUrl(activeTab.url) === null) return
+    const wc = runtime.activeWebContents as NewtabHostWebContents
+    const targetTabId = activeTab.tabId
+    // focusGuest can fail transiently (contentview not registered or bound
+    // yet right after a tab switch), so retry on the same short ladder the
+    // runtime uses for active-guest focus, re-asking the page each attempt.
+    // Bail once the guest took focus or the user moved to another tab.
+    let settled = false
+    const attempt = () => {
+      if (settled) return
+      const element = runtime.getContentViewElement()
+      const boundTabId = element?.getBoundWebContentsId?.()
+      if (boundTabId !== undefined && boundTabId !== targetTabId) {
+        settled = true
+        return
+      }
+      const focusedGuest = focusContentViewGuest(element)
+      fanOutInternalPageMessage(wc, 'newtab:focus-input', {})
+      if (focusedGuest) settled = true
+    }
+    for (const delayMs of [0, 50, 150]) {
+      window.setTimeout(attempt, delayMs)
+    }
   })
   useBrowserShortcut('tabs.reload', () => {
     runtime.reload()

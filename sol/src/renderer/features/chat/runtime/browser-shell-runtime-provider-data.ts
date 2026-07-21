@@ -28,6 +28,7 @@ import type {
 } from '@shared/chat/capabilities'
 import {
   PI_RUNTIME_PROVIDER_ID,
+  type BrowserShellPermissionMode,
   type BrowserShellRuntimeProvider,
 } from '@shared/chat/contracts'
 import {
@@ -116,6 +117,39 @@ const DEFAULT_AGENT_HARNESS_RUNTIME_CATALOGS: AgentHarnessRuntimeCatalogsByProvi
 
 let agentHarnessRuntimeCatalogs: AgentHarnessRuntimeCatalogsByProvider =
   DEFAULT_AGENT_HARNESS_RUNTIME_CATALOGS
+
+/**
+ * Version signal for the module-level catalog registry above. Every function
+ * in this module reads that hidden mutable state, so React memos keyed only
+ * on runtime.model/provider go stale when a catalog update lands after first
+ * render (the internal chat page always receives catalogs via an async
+ * snapshot push). Components include the version in their memo deps via
+ * `useRuntimeProviderCatalogsVersion` so catalog updates recompute them.
+ */
+let runtimeProviderCatalogsVersion = 0
+const runtimeProviderCatalogsListeners = new Set<() => void>()
+
+export function getRuntimeProviderCatalogsVersion(): number {
+  return runtimeProviderCatalogsVersion
+}
+
+export function subscribeToRuntimeProviderCatalogs(listener: () => void): () => void {
+  runtimeProviderCatalogsListeners.add(listener)
+  return () => {
+    runtimeProviderCatalogsListeners.delete(listener)
+  }
+}
+
+function notifyRuntimeProviderCatalogsChanged(): void {
+  runtimeProviderCatalogsVersion += 1
+  for (const listener of runtimeProviderCatalogsListeners) {
+    try {
+      listener()
+    } catch {
+      // Keep catalog notifications best-effort.
+    }
+  }
+}
 
 const DEFAULT_HIDDEN_INTELLIGENCE_OPTIONS = [{
   id: PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL,
@@ -369,6 +403,7 @@ export function applyRuntimeProviderModelsFromSettingsPreferences(
       chatModes: catalog.chatModes,
     })),
   })
+  notifyRuntimeProviderCatalogsChanged()
 }
 
 export function intelligenceOptionsForRuntimeModel(model: string) {
@@ -428,6 +463,21 @@ export function clampRuntimeIntelligenceLevelForRuntimeModel(
   }
   if (unavailableHarnessRuntimeModel(model)) return PI_CODEX_DEFAULT_INTELLIGENCE_LEVEL
   return clampPiCodexIntelligenceLevelForRuntimeModel(model, level)
+}
+
+/**
+ * Clamp a permission mode to what the provider's catalog can honor: modes the
+ * harness declares in `permissions.unsupportedModes` fall back to 'default'
+ * (e.g. cursor's 'ask' — no interactive approval round-trip). Mirrors the
+ * intelligence/speed clamps above so persisted or inherited selections never
+ * send a harness a mode it declared it cannot keep.
+ */
+export function clampPermissionModeForRuntimeProvider(
+  provider: BrowserShellRuntimeProvider | undefined,
+  mode: BrowserShellPermissionMode,
+): BrowserShellPermissionMode {
+  const unsupported = runtimeCatalogForProvider(provider)?.permissions?.unsupportedModes
+  return unsupported?.includes(mode) ? 'default' : mode
 }
 
 export function clampRuntimeSpeedForRuntimeModel(

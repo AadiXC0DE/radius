@@ -4,7 +4,7 @@
  * Pure predicates + classification utilities the shared `ToolEventRenderer`
  * uses to dispatch each `ToolItem` to the right specialized view.
  */
-import { isMcpTool, parseMcpToolIdentity, resolveMcpToolIdentity, } from '@inspector/chat-core';
+import { isCompactionItem, isMcpTool, isPlanItem, isQuestionItem, isSkillItem, isSubagentItem, parseMcpToolIdentity, resolveMcpToolIdentity, } from '@inspector/chat-core';
 export { isMcpTool };
 export { getDirectoryName, getDirectoryPath, getFileName, } from '../helpers/toolViewUtils';
 const LS_COMMAND_PATTERNS = [
@@ -117,22 +117,35 @@ export function isBashLsCommand(payload) {
     const command = extractInnerCommand(rawCommand);
     return /^\s*ls\b/.test(command);
 }
+/**
+ * QUARANTINED legacy check: rows literally named `task` (the pre-0.3.x
+ * Claude SDK / Pi subagent tool) keep the rich Task card. This is name-only
+ * on purpose — kind-declared subagents render the one-line row, and this
+ * check must run BEFORE the subagent routing so journaled Task cards never
+ * downgrade. Do not extend.
+ */
 export function isTaskTool(toolName) {
     return toolName?.toLowerCase() === 'task';
 }
-/** Claude Code's subagent tool (`Agent`, the SDK 0.3.x rename of `Task`). */
-export function isSubagentTool(toolName) {
-    return toolName?.toLowerCase() === 'agent';
+/**
+ * Kind-first routing predicates: declared `tool.kind` wins, with the
+ * quarantined legacy name table (chat-core `legacy-harness-compat`) as the
+ * fallback for events that never passed the hydration chokepoint.
+ */
+export function isSubagentTool(item) {
+    return isSubagentItem(item.tool, item.toolName);
 }
-export function isSkillTool(toolName) {
-    return toolName?.toLowerCase() === 'skill';
+export function isSkillTool(item) {
+    return isSkillItem(item.tool, item.toolName);
 }
-export function isCompactionTool(toolName) {
-    return toolName?.toLowerCase() === 'picompaction';
+export function isCompactionTool(item) {
+    return isCompactionItem(item.tool, item.toolName);
 }
-export function isPlanModeTool(toolName) {
-    const lower = toolName?.toLowerCase() ?? '';
-    return lower === 'enterplanmode' || lower === 'exitplanmode';
+export function isQuestionTool(item) {
+    return isQuestionItem(item.tool, item.toolName);
+}
+export function isPlanTool(item) {
+    return isPlanItem(item.tool, item.toolName);
 }
 export function getSkillDisplayName(skillId) {
     if (!skillId)
@@ -236,7 +249,27 @@ export function findMatchingPendingMcpToolCall(pendingToolCalls, toolName, paylo
         return serverMatch && toolMatch && runIdMatch;
     });
 }
-export function getCodexCommandViewKind(payload) {
+/**
+ * Which rich command view a command-execution row gets.
+ *
+ * Declared metadata first: a normalizer that sub-classified the command
+ * (codex stamps `read`/`ls`/`grep` + the command string) routes on its kind —
+ * `find` vs the grep search view is a presentational split made from the
+ * declared command, not a ToolKind. Rows declared plain `terminal` (claude,
+ * cursor — their normalizers don't sub-classify) and journaled events without
+ * a declared command fall back to the legacy payload sniff.
+ */
+export function getCodexCommandViewKind(item, payload) {
+    const declared = item.tool;
+    if (declared?.command) {
+        const inner = extractInnerCommand(declared.command);
+        if (declared.kind === 'grep')
+            return /^\s*find\b/.test(inner) ? 'find' : 'search';
+        if (declared.kind === 'ls')
+            return 'ls';
+        if (declared.kind === 'read')
+            return 'read';
+    }
     if (isCodexSearchCommand(payload))
         return 'search';
     if (isCodexFindCommand(payload))
@@ -333,6 +366,16 @@ export function detectToolTypeForItem(item) {
             return 'browser';
         case 'todos':
             return 'todos';
+        case 'skill':
+            return 'skill';
+        // Row-semantics kinds route to dedicated renderers before this dispatch
+        // runs (ToolEventRenderer checks them first); these cases only satisfy
+        // exhaustiveness for items that somehow reach the generic path.
+        case 'subagent':
+        case 'compaction':
+        case 'plan':
+        case 'question':
+            return 'unknown';
         case 'unknown':
         case undefined:
             return detectToolType(item.label, item.toolName);

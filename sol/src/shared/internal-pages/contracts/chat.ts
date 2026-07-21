@@ -21,11 +21,12 @@ import type {
   AgentHarnessModelCatalogsByProvider,
   AgentHarnessRuntimeCatalogsByProvider,
 } from '@shared/agent-runtime/harness-model-catalog'
+import type { BrowserShellAgentAuthStatuses } from '@shared/agent-auth/contracts'
 import {
   NEWTAB_AUTH_COMPLETED_CHANNEL,
   NEWTAB_GLOBAL_SNAPSHOT_CHANNEL,
   NEWTAB_TAB_SNAPSHOT_CHANNEL,
-  type NewtabStartChatRuntime,
+  type NewtabStartChatPayload,
 } from '../newtab-commands'
 import type { BrowserShellWorkspaceKind } from '@shared/worktrees/contracts'
 
@@ -60,6 +61,12 @@ export interface NewtabGlobalSnapshot {
   piRuntimeModelOverrides?: Record<string, unknown>
   agentHarnessRuntimeCatalogs?: AgentHarnessRuntimeCatalogsByProvider
   agentHarnessModelCatalogs?: AgentHarnessModelCatalogsByProvider
+  /**
+   * Host-fetched agent auth statuses so the page can grey out providers the
+   * user has not connected. Absent until the host's first fetch resolves;
+   * the page treats absence as optimistically connected.
+   */
+  agentAuthStatuses?: BrowserShellAgentAuthStatuses
 }
 
 export interface NewtabTabSnapshot {
@@ -131,9 +138,33 @@ export interface ChatPageSeedSnapshot {
   imageAttachments?: ChatAttachment[]
 }
 
+/**
+ * A host-queued composer message, projected for chip rendering and
+ * edit-restore. `text` is the chip display text; `inputText`/`html` restore
+ * the composer on edit. Attachments stay host-side (the queued send delivers
+ * them). `runtime` is present only when the message was queued with an
+ * explicit per-message model pick — edit restores it to the model picker and
+ * steer re-stamps it, so the pick survives leaving the queue.
+ */
+export interface ChatPageQueuedMessageSnapshot {
+  id: string
+  text: string
+  inputText: string
+  html: string
+  runtime?: BrowserShellRuntimeSelection
+}
+
 export interface ChatPageComposerSnapshot {
   draft: string
   pendingSeed?: ChatPageSeedSnapshot
+  /**
+   * Host-owned queued messages for this conversation. Present (possibly
+   * empty) whenever the host owns queueing — the page renders chips from
+   * this list and posts queue/queue-remove/queue-clear commands instead of
+   * keeping a local queue. Absent on older hosts, which tells the page to
+   * fall back to its legacy page-local queue.
+   */
+  queuedMessages?: ChatPageQueuedMessageSnapshot[]
 }
 
 export interface ChatPageProjectSnapshot {
@@ -218,11 +249,28 @@ export type ChatPageCommand =
       imageAttachments?: ChatAttachment[]
       tabAttachments?: BrowserTabAttachmentDescriptor[]
     }
+  | {
+      type: 'queue'
+      chatId: string
+      clientMessageId?: string
+      runtime?: Partial<BrowserShellRuntimeSelection>
+      /** Final send text (attachment notes already combined in). */
+      text: string
+      /** Raw composer text, echoed back in the snapshot for edit-restore. */
+      inputText?: string
+      htmlContent?: string
+      mentionContexts?: MentionContextDescriptor[]
+      imageAttachments?: ChatAttachment[]
+      tabAttachments?: BrowserTabAttachmentDescriptor[]
+    }
+  | { type: 'queue-remove'; chatId: string; queuedMessageId: string }
+  | { type: 'queue-clear'; chatId: string }
   | { type: 'cancel'; chatId: string }
   | { type: 'continue'; chatId: string }
   | { type: 'preview-tab'; tabId: number | null }
   | { type: 'select-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
   | { type: 'update-runtime'; chatId: string; runtime: Partial<BrowserShellRuntimeSelection> }
+  | { type: 'set-default-chat-model'; model: string }
   | { type: 'generate-title'; chatId: string; userMessage: string }
   | { type: 'set-draft'; chatId: string; value: string }
   | {
@@ -262,18 +310,13 @@ export const CHAT_PAGE = defineInternalPage({
     'newtab:ready': channel<{ url: string | null }>(),
     'newtab:clipboard-read-request': channel<{ requestId: string }>(),
     'newtab:open-url': channel<{ url: string; fullscreen?: boolean }>(),
+    'newtab:open-url-in-tab': channel<{ url: string }>(),
     'newtab:open-url-in-split': channel<{ url: string }>(),
     'terminal:focus-changed': channel<{ focused: boolean }>(),
     'terminal:command-running-changed': channel<{ running: boolean }>(),
     'terminal:display-changed': channel<{ title: string | null; cliAppId: string | null }>(),
     'terminal:close-browser-tab': channel<Record<string, never>>(),
-    'newtab:start-chat': channel<{
-      prompt: string
-      runtime?: NewtabStartChatRuntime
-      mentionContexts?: MentionContextDescriptor[]
-      htmlContent?: string
-      imageAttachments?: ChatAttachment[]
-    }>(),
+    'newtab:start-chat': channel<NewtabStartChatPayload>(),
     'newtab:attach-files': channel<Record<string, never>>(),
     'newtab:attach-project': channel<{ requestId: string }>(),
     'newtab:remove-project': channel<Record<string, never>>(),

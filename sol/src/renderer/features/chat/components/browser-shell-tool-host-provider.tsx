@@ -16,6 +16,13 @@ import { ExternalLink } from 'lucide-react'
 // chat-ui root barrel is reserved for cross-cutting starter symbols.
 import { ToolHostProvider, type OpenInEditor, type RenderOpenInEditor, type ToolHostContextValue } from '@inspector/chat-ui/tools'
 import { shimmerTextStyles } from '@inspector/chat-ui/styles'
+import {
+  buildSolCoreFileViewerPageUrl,
+  parseFileViewerPageUrl,
+  parseLocalFileReferenceUrl,
+} from '@shared/internal-pages/urls'
+import type { BrowserShellRuntimeProvider } from '@shared/chat/contracts'
+import { runtimeCatalogForProvider } from '../runtime/browser-shell-runtime-provider-data'
 import { useInspectorScreenshotData } from '../host/use-inspector-screenshot-data'
 
 // Resolve screenshots filed to disk at ingestion back to bytes on demand. Stable
@@ -24,6 +31,12 @@ import { useInspectorScreenshotData } from '../host/use-inspector-screenshot-dat
 const BROWSER_SHELL_INSPECTOR_TOOL_RENDERERS: ToolHostContextValue['inspector'] = {
   useInspectorScreenshotData,
 }
+
+// Brand id from the harness runtime catalog (settings preferences snapshot).
+// Module-level so the context value keeps a constant identity; the catalogs
+// object is module state read lazily per call.
+const brandForProvider: NonNullable<ToolHostContextValue['brandForProvider']> = (provider) =>
+  runtimeCatalogForProvider(provider as BrowserShellRuntimeProvider | undefined)?.brand
 
 interface BrowserShellToolHostProviderProps {
   isStreaming: boolean
@@ -94,15 +107,42 @@ export function BrowserShellToolHostProvider({
     )
   }, [openInEditor, workspacePath])
 
+  const normalizeMarkdownHref = React.useCallback((href: string) => {
+    const localFileReference = parseLocalFileReferenceUrl(href)
+    if (!localFileReference) return href
+    return buildSolCoreFileViewerPageUrl({
+      ...localFileReference,
+      workspacePath: localFileReference.workspacePath ?? workspacePath,
+    })
+  }, [workspacePath])
+
+  const fileLinkFromMarkdownHref = React.useCallback<NonNullable<ToolHostContextValue['fileLinkFromMarkdownHref']>>((
+    href,
+    normalizedHref,
+  ) => {
+    const fileReference =
+      parseLocalFileReferenceUrl(href) ??
+      parseFileViewerPageUrl(href) ??
+      parseFileViewerPageUrl(normalizedHref)
+    if (!fileReference) return null
+    return {
+      filePath: fileReference.filePath,
+      line: fileReference.line,
+    }
+  }, [])
+
   const value = React.useMemo<ToolHostContextValue>(
     () => ({
       isGlobalStreaming: isStreaming,
+      brandForProvider,
       shimmerStyle: shimmerTextStyles,
       pendingMcpToolCalls: [],
       approvalMode: 'run_everything',
       workspacePath,
       openInEditor,
       renderOpenInEditor,
+      normalizeMarkdownHref,
+      fileLinkFromMarkdownHref,
       onPermissionReply,
       onPlanReply,
       onPlanDismiss,
@@ -110,7 +150,9 @@ export function BrowserShellToolHostProvider({
     }),
     [
       isStreaming,
+      fileLinkFromMarkdownHref,
       onPermissionReply,
+      normalizeMarkdownHref,
       onPlanDismiss,
       onPlanReply,
       openInEditor,

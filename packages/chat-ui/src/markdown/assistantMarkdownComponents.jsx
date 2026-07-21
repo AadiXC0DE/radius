@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Check, Copy } from 'lucide-react';
 import { CodeBlock } from './CodeBlock';
 import { FileTreeView, isFileTreeContent } from '../agent-items/FileTreeView';
+import { getSetiIconData } from '../agent-items/setiFileIcon';
 import { parseCodeReferenceLanguage } from '../helpers/markdownHelpers';
 import { capOutputForDisplay } from '../tools/output-cap';
 // Large fenced code blocks in assistant messages (whole-file dumps, generated
@@ -163,6 +164,30 @@ function ShellMarkdownBlock({ code }) {
       <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-neutral-900 dark:text-neutral-100">{shellText}</pre>
     </div>);
 }
+function textFromReactNode(node) {
+    if (node === null || node === undefined || typeof node === 'boolean')
+        return '';
+    if (typeof node === 'string' || typeof node === 'number')
+        return String(node);
+    if (Array.isArray(node))
+        return node.map(textFromReactNode).join('');
+    if (React.isValidElement(node)) {
+        return textFromReactNode(node.props.children);
+    }
+    return '';
+}
+function AssistantFileLink({ children, fileLink, href, rest, }) {
+    const { component: Icon } = getSetiIconData(fileLink.filePath);
+    const childText = textFromReactNode(children);
+    const shouldAppendLine = Boolean(fileLink.line && !/\(\s*line\s+\d+\s*\)/iu.test(childText));
+    return (<a href={href} className="inline break-words text-[#339CFF] decoration-[#339CFF] underline-offset-2 no-underline hover:underline hover:decoration-dotted" target="_blank" rel="noopener noreferrer" data-chat-file-link="" {...rest}>
+      <span className="mr-1.5 inline-flex size-[1.1em] items-center justify-center align-middle text-current" data-chat-file-link-icon="" aria-hidden="true">
+        <Icon className="size-[1.1em]" color="currentColor" fontSize="1.45em"/>
+      </span>
+      {children}
+      {shouldAppendLine ? ` (line ${fileLink.line})` : null}
+    </a>);
+}
 export function createAssistantMarkdownComponents(options) {
     return {
         p({ node, children, ...props }) {
@@ -217,7 +242,18 @@ export function createAssistantMarkdownComponents(options) {
         },
         a(props) {
             const { href, children, ...rest } = props;
-            return (<a href={href} className="text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300" target="_blank" rel="noopener noreferrer" {...rest}>
+            const normalizedHref = typeof href === 'string' && options?.normalizeHref
+                ? options.normalizeHref(href)
+                : href;
+            const fileLink = typeof href === 'string' && typeof normalizedHref === 'string'
+                ? options?.fileLinkFromHref?.(href, normalizedHref) ?? null
+                : null;
+            if (fileLink) {
+                return (<AssistantFileLink href={normalizedHref} fileLink={fileLink} rest={rest}>
+            {children}
+          </AssistantFileLink>);
+            }
+            return (<a href={normalizedHref} className="break-words text-blue-600 underline hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300" target="_blank" rel="noopener noreferrer" {...rest}>
           {children}
         </a>);
         },

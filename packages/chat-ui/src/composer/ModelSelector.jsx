@@ -1,7 +1,7 @@
 'use client';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { Brain, Check, ChevronDown, ChevronRight, Zap } from 'lucide-react';
+import { Brain, Check, ChevronDown, ChevronRight, Star, Zap } from 'lucide-react';
 const MODEL_SELECTOR_DROPDOWN_Z_INDEX = 50;
 const MODEL_SELECTOR_SUBMENU_Z_INDEX = 51;
 const MODEL_SELECTOR_TOOLTIP_Z_INDEX = 52;
@@ -152,7 +152,14 @@ function ModelSelectorButtonTooltip({ id }) {
       <span className="chat-input-runtime-tooltip-shortcut text-white/60">{MODEL_SELECTOR_SHORTCUT}</span>
     </div>);
 }
-export function ModelSelector({ value, options, groups, disabled, onChange, onModelSelected, openDirection = 'up', menuBoundarySelector, onActivate, enableShortcut = true, compact = false, onOpenSettings, settingsLabel = 'Add Models', intelligence, speed, }) {
+function ModelDefaultStar({ label, isDefault, forceVisible, onClick, }) {
+    return (<button type="button" aria-label={isDefault ? `${label} is the default model` : `Set ${label} as default model`} aria-pressed={isDefault} tabIndex={isDefault || forceVisible ? 0 : -1} title={isDefault ? 'Default model' : 'Set as default model'} onClick={onClick} className={`flex size-6 shrink-0 items-center justify-center rounded-md text-neutral-400 transition hover:bg-black/5 hover:text-neutral-600 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-neutral-300 dark:text-neutral-500 dark:hover:bg-white/10 dark:hover:text-neutral-300 dark:focus-visible:ring-neutral-600 ${isDefault || forceVisible
+            ? 'opacity-100'
+            : 'pointer-events-none opacity-0 group-hover/model-row:pointer-events-auto group-hover/model-row:opacity-100 group-focus-within/model-row:pointer-events-auto group-focus-within/model-row:opacity-100'}`}>
+      <Star className={`size-3.5 ${isDefault ? 'fill-current text-neutral-500 dark:text-neutral-400' : ''}`} strokeWidth={1.9}/>
+    </button>);
+}
+export function ModelSelector({ value, options, groups, defaultModel, disabled, onChange, onDefaultModelChange, onModelSelected, openDirection = 'up', menuBoundarySelector, onActivate, enableShortcut = true, compact = false, onOpenSettings, settingsLabel = 'Add Models', intelligence, speed, }) {
     const [open, setOpen] = React.useState(false);
     const [searchQuery, setSearchQuery] = React.useState('');
     const [highlightedIndex, setHighlightedIndex] = React.useState(-1);
@@ -160,6 +167,7 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
     const [activeSubmenu, setActiveSubmenu] = React.useState(null);
     const [showOtherModels, setShowOtherModels] = React.useState(false);
     const [activeGroupedMoreMenu, setActiveGroupedMoreMenu] = React.useState(null);
+    const [optimisticDefaultModel, setOptimisticDefaultModel] = React.useState(null);
     const tooltipId = React.useId();
     const ref = React.useRef(null);
     const buttonRef = React.useRef(null);
@@ -198,9 +206,13 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
         ? activeGroupedMoreRow.entries[activeGroupedMoreEntryIndex] ?? null
         : null;
     const selectableOptions = useGroupedHarnessMenu ? groupedModelOptions : options;
+    const effectiveDefaultModel = optimisticDefaultModel ?? defaultModel;
     const selected = React.useMemo(() => {
         return selectableOptions.find((option) => option.id === value);
     }, [selectableOptions, value]);
+    React.useEffect(() => {
+        setOptimisticDefaultModel(null);
+    }, [defaultModel]);
     const selectedIntelligence = React.useMemo(() => intelligence?.options.find((option) => option.id === intelligence.value) ?? intelligence?.options[0], [intelligence]);
     const selectedModelLabel = compactModelLabel(selected?.label ?? value);
     const combinedSettingsMenu = Boolean(intelligence || speed) && !useGroupedHarnessMenu;
@@ -480,6 +492,20 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
             onModelSelected?.();
         }, 0);
     }, [closeGroupedMoreRow, onActivate, onChange, onModelSelected]);
+    const setDefaultModelOption = React.useCallback((event, option, selection) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (option.disabled || !onDefaultModelChange)
+            return;
+        onActivate?.();
+        setOptimisticDefaultModel(option.id);
+        onDefaultModelChange(option.id, {
+            model: option.id,
+            provider: option.provider ?? selection?.provider,
+            credentialSource: option.credentialSource ?? selection?.credentialSource,
+            groupId: selection?.groupId,
+        });
+    }, [onActivate, onDefaultModelChange]);
     const selectGroupedModelShortcut = React.useCallback((shortcutIndex) => {
         const modelRows = groupedModelMenuRows.filter((row) => row.kind === 'model');
         const row = modelRows[shortcutIndex];
@@ -836,17 +862,23 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
                         <div className="scrollbar-transparent overflow-y-auto" onMouseLeave={() => setHighlightedIndex(-1)} style={{ maxHeight: runtimeModelListMaxHeight }}>
                           {visibleRuntimeModelOptions.map((option, index) => {
                             const showFastIcon = fastSpeedEnabled && option.supportsPrioritySpeed === true;
-                            return (<button key={option.id} ref={(element) => {
+                            const selectedModel = option.id === value;
+                            const defaultModelSelected = option.id === effectiveDefaultModel;
+                            const showDefaultControl = Boolean(onDefaultModelChange) && !option.disabled;
+                            return (<div key={option.id} ref={(element) => {
                                     itemRefs.current[index] = element;
-                                }} type="button" disabled={option.disabled} onClick={() => selectModelOption(option)} onMouseEnter={() => setHighlightedIndex(index)} className={`flex w-full items-center justify-between rounded-[9px] px-3 py-[5px] text-[13px] leading-[18px] ${option.disabled
+                                }} onMouseEnter={() => setHighlightedIndex(index)} className={`group/model-row flex w-full items-center rounded-[9px] text-[13px] leading-[18px] ${option.disabled
                                     ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
                                     : `text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800 ${highlightedIndex === index ? 'bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:bg-neutral-800' : ''}`}`}>
-                                <span className="inline-flex min-w-0 items-center gap-2">
-                                  {showFastIcon ? (<Zap className="size-3.5 shrink-0 fill-current"/>) : null}
-                                  <span className="truncate">{option.label}</span>
-                                </span>
-                                {option.id === value ? (<Check className="size-3.5 shrink-0 text-neutral-500 dark:text-neutral-400"/>) : null}
-                              </button>);
+                                <button type="button" disabled={option.disabled} onClick={() => selectModelOption(option)} className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-[9px] py-[5px] pl-3 pr-1 text-left disabled:cursor-not-allowed">
+                                  <span className="inline-flex min-w-0 items-center gap-2">
+                                    {showFastIcon ? (<Zap className="size-3.5 shrink-0 fill-current"/>) : null}
+                                    <span className="truncate">{option.label}</span>
+                                  </span>
+                                  {selectedModel ? (<Check className="size-3.5 shrink-0 text-neutral-500 dark:text-neutral-400"/>) : null}
+                                </button>
+                                {showDefaultControl ? (<ModelDefaultStar label={option.label} isDefault={defaultModelSelected} forceVisible={highlightedIndex === index} onClick={(event) => setDefaultModelOption(event, option)}/>) : null}
+                              </div>);
                         })}
                         </div>
                         {!showOtherModels && otherModelOptions.length > 0 ? (<button type="button" onClick={() => {
@@ -919,10 +951,12 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
                         const groupRows = groupedModelMenuRows.filter((row) => row.group.id === group.id);
                         if (groupRows.length === 0)
                             return null;
+                        const groupFullyDisabled = group.options.length > 0 &&
+                            group.options.every((option) => option.disabled);
                         return (<div key={group.id}>
                             {groupIndex > 0 ? (<div className="mx-2 my-1 h-px bg-neutral-200/70 dark:bg-white/10"/>) : null}
                             <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-1.5 text-[12px] leading-4 text-neutral-400 dark:text-neutral-500">
-                              {group.icon ? (<span className="flex size-3.5 items-center justify-center text-neutral-400 dark:text-neutral-500">
+                              {group.icon ? (<span className={`flex size-3.5 items-center justify-center text-neutral-400 dark:text-neutral-500 ${groupFullyDisabled ? 'opacity-40' : ''}`}>
                                   {group.icon}
                                 </span>) : null}
                               <span className="truncate">{group.label}</span>
@@ -947,37 +981,54 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
                                     </button>);
                                 }
                                 const selectedModel = row.option.id === value;
+                                const defaultModelSelected = row.option.id === effectiveDefaultModel;
+                                const showDefaultControl = Boolean(onDefaultModelChange) && !row.option.disabled;
                                 const shortcutIndex = groupedModelMenuRows
                                     .slice(0, row.index + 1)
                                     .filter((candidate) => candidate.kind === 'model')
                                     .length;
-                                return (<button key={row.option.id} ref={(element) => {
+                                return (<div key={row.option.id} ref={(element) => {
                                         itemRefs.current[row.index] = element;
-                                    }} type="button" disabled={row.option.disabled} onClick={() => selectModelOption(row.option, {
-                                        provider: row.option.provider ?? group.id,
-                                        credentialSource: row.option.credentialSource,
-                                        groupId: group.id,
-                                    })} onMouseEnter={() => {
-                                        setHighlightedIndex(row.index);
+                                    }} 
+                                // aria-disabled instead of the native attribute: a disabled
+                                // button swallows mouse events, so hovering it would never
+                                // fire the onMouseEnter that collapses the More Models flyout.
+                                aria-disabled={row.option.disabled || undefined} onMouseEnter={() => {
+                                        // Disabled rows never take the highlight, but must clear a
+                                        // stale one so the previously hovered row doesn't stay dark.
+                                        setHighlightedIndex(row.option.disabled ? -1 : row.index);
                                         closeGroupedMoreRow();
-                                    }} className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-[13px] leading-[18px] ${row.option.disabled
+                                    }} className={`group/model-row flex h-9 w-full items-center rounded-lg text-[13px] leading-[18px] ${row.option.disabled
                                         ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
                                         : `text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800 ${highlightedIndex === row.index
                                             ? 'bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:bg-neutral-800'
                                             : ''}`}`}>
-                                    <span className="flex min-w-0 flex-1 items-center gap-2">
-                                      {row.option.icon ? (<span className="flex size-3.5 shrink-0 items-center justify-center text-neutral-500 dark:text-neutral-400">
-                                          {row.option.icon}
-                                        </span>) : null}
-                                      <span className="truncate text-left">{row.option.label}</span>
-                                    </span>
-                                    <span className="flex shrink-0 items-center gap-3">
+                                    <button type="button" disabled={row.option.disabled} onClick={() => {
+                                        if (row.option.disabled)
+                                            return;
+                                        selectModelOption(row.option, {
+                                            provider: row.option.provider ?? group.id,
+                                            credentialSource: row.option.credentialSource,
+                                            groupId: group.id,
+                                        });
+                                    }} className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 rounded-lg py-0 pl-2.5 pr-1 text-left disabled:cursor-not-allowed">
+                                      <span className="flex min-w-0 flex-1 items-center gap-2">
+                                        {row.option.icon ? (<span className={`flex size-3.5 shrink-0 items-center justify-center text-neutral-500 dark:text-neutral-400 ${row.option.disabled ? 'opacity-40' : ''}`}>
+                                            {row.option.icon}
+                                          </span>) : null}
+                                        <span className="truncate text-left">{row.option.label}</span>
+                                      </span>
                                       {selectedModel ? (<Check className="size-3.5 text-neutral-600 dark:text-neutral-300"/>) : null}
-                                      {shortcutIndex <= 9 ? (<span className="w-3 text-right text-[12px] leading-4 text-neutral-400 dark:text-neutral-500">
-                                          {shortcutIndex}
-                                        </span>) : null}
-                                    </span>
-                                  </button>);
+                                    </button>
+                                    {showDefaultControl ? (<ModelDefaultStar label={row.option.label} isDefault={defaultModelSelected} forceVisible={highlightedIndex === row.index} onClick={(event) => setDefaultModelOption(event, row.option, {
+                                            provider: row.option.provider ?? group.id,
+                                            credentialSource: row.option.credentialSource,
+                                            groupId: group.id,
+                                        })}/>) : null}
+                                    {shortcutIndex <= 9 ? (<span className="mr-2.5 w-3 shrink-0 text-right text-[12px] leading-4 text-neutral-400 dark:text-neutral-500">
+                                        {shortcutIndex}
+                                      </span>) : null}
+                                  </div>);
                             })}
                             </div>
                           </div>);
@@ -1015,27 +1066,36 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
                         <div className="scrollbar-transparent overflow-y-auto" style={{ maxHeight: activeGroupedMoreModelListMaxHeight }}>
                           {activeGroupedMoreRow.entries.map((entry, entryIndex) => {
                             const selectedModel = entry.option.id === value;
+                            const defaultModelSelected = entry.option.id === effectiveDefaultModel;
                             const activeMoreModel = activeGroupedMoreEntryIndex === entryIndex;
-                            return (<button key={entry.option.id} type="button" disabled={entry.option.disabled} onClick={() => selectModelOption(entry.option, {
-                                    provider: entry.option.provider ?? activeGroupedMoreRow.group.id,
-                                    credentialSource: entry.option.credentialSource,
-                                    groupId: activeGroupedMoreRow.group.id,
-                                })} onMouseEnter={() => {
+                            const showDefaultControl = Boolean(onDefaultModelChange) && !entry.option.disabled;
+                            return (<div key={entry.option.id} onMouseEnter={() => {
                                     setActiveGroupedMoreMenu({
                                         rowIndex: activeGroupedMoreRow.index,
                                         entryIndex,
                                     });
-                                }} className={`flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-[13px] leading-[18px] ${entry.option.disabled
+                                }} className={`group/model-row flex h-9 w-full items-center rounded-lg text-[13px] leading-[18px] ${entry.option.disabled
                                     ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
                                     : `text-neutral-800 hover:bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:text-neutral-100 dark:hover:bg-neutral-800 ${activeMoreModel ? 'bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:bg-neutral-800' : ''}`}`}>
-                                <span className="flex min-w-0 flex-1 items-center gap-2">
-                                  {entry.option.icon ? (<span className="flex size-3.5 shrink-0 items-center justify-center text-neutral-500 dark:text-neutral-400">
-                                      {entry.option.icon}
-                                    </span>) : null}
-                                  <span className="truncate text-left">{entry.option.label}</span>
-                                </span>
-                                {selectedModel ? (<Check className="size-3.5 shrink-0 text-neutral-600 dark:text-neutral-300"/>) : null}
-                              </button>);
+                                <button type="button" disabled={entry.option.disabled} onClick={() => selectModelOption(entry.option, {
+                                    provider: entry.option.provider ?? activeGroupedMoreRow.group.id,
+                                    credentialSource: entry.option.credentialSource,
+                                    groupId: activeGroupedMoreRow.group.id,
+                                })} className="flex h-full min-w-0 flex-1 items-center justify-between gap-2 rounded-lg py-0 pl-2.5 pr-1 text-left disabled:cursor-not-allowed">
+                                  <span className="flex min-w-0 flex-1 items-center gap-2">
+                                    {entry.option.icon ? (<span className={`flex size-3.5 shrink-0 items-center justify-center text-neutral-500 dark:text-neutral-400 ${entry.option.disabled ? 'opacity-40' : ''}`}>
+                                        {entry.option.icon}
+                                      </span>) : null}
+                                    <span className="truncate text-left">{entry.option.label}</span>
+                                  </span>
+                                  {selectedModel ? (<Check className="size-3.5 shrink-0 text-neutral-600 dark:text-neutral-300"/>) : null}
+                                </button>
+                                {showDefaultControl ? (<ModelDefaultStar label={entry.option.label} isDefault={defaultModelSelected} forceVisible={activeMoreModel} onClick={(event) => setDefaultModelOption(event, entry.option, {
+                                        provider: entry.option.provider ?? activeGroupedMoreRow.group.id,
+                                        credentialSource: entry.option.credentialSource,
+                                        groupId: activeGroupedMoreRow.group.id,
+                                    })}/>) : null}
+                              </div>);
                         })}
                         </div>
                       </div>
@@ -1072,32 +1132,40 @@ export function ModelSelector({ value, options, groups, disabled, onChange, onMo
                     </div>
 
                     <div className="scrollbar-transparent max-h-[280px] overflow-y-auto px-1 pb-1">
-                      {filteredOptions.map((option, index) => (<button key={option.id} ref={(element) => {
-                            itemRefs.current[index] = element;
-                        }} type="button" disabled={option.disabled} onClick={() => selectModelOption(option)} onMouseEnter={() => setHighlightedIndex(index)} className={`flex w-full items-center justify-between gap-1.5 rounded px-2 py-[5px] text-[13px] ${option.disabled
-                            ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
-                            : `text-neutral-700 dark:text-neutral-200 ${highlightedIndex === index ? 'bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:bg-neutral-800' : ''}`}`}>
-                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                            <span className="truncate text-left">{option.label}</span>
-                            {option.thinking ? (<Brain className="size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500"/>) : null}
-                          </div>
-                          {option.id === value ? (<Check className="size-3 flex-shrink-0 text-neutral-500 dark:text-neutral-400"/>) : null}
-                        </button>))}
+                      {filteredOptions.map((option, index) => {
+                        const selectedModel = option.id === value;
+                        const defaultModelSelected = option.id === effectiveDefaultModel;
+                        const showDefaultControl = Boolean(onDefaultModelChange) && !option.disabled;
+                        return (<div key={option.id} ref={(element) => {
+                                itemRefs.current[index] = element;
+                            }} onMouseEnter={() => setHighlightedIndex(index)} className={`group/model-row flex w-full items-center rounded text-[13px] ${option.disabled
+                                ? 'cursor-not-allowed text-neutral-400 dark:text-neutral-500'
+                                : `text-neutral-700 dark:text-neutral-200 ${highlightedIndex === index ? 'bg-[var(--chat-menu-hover-bg,var(--chat-surface-muted))] dark:bg-neutral-800' : ''}`}`}>
+                            <button type="button" disabled={option.disabled} onClick={() => selectModelOption(option)} className="flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded py-[5px] pl-2 pr-1 text-left disabled:cursor-not-allowed">
+                              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                                <span className="truncate text-left">{option.label}</span>
+                                {option.thinking ? (<Brain className="size-3 flex-shrink-0 text-neutral-400 dark:text-neutral-500"/>) : null}
+                              </span>
+                              {selectedModel ? (<Check className="size-3 flex-shrink-0 text-neutral-500 dark:text-neutral-400"/>) : null}
+                            </button>
+                            {showDefaultControl ? (<ModelDefaultStar label={option.label} isDefault={defaultModelSelected} forceVisible={highlightedIndex === index} onClick={(event) => setDefaultModelOption(event, option)}/>) : null}
+                          </div>);
+                    })}
                     </div>
 
                     {showAddModels ? (<>
-                    <div className="mx-2 h-px bg-neutral-200/60 dark:bg-white/10"/>
-                    <div className="px-1 pb-1 pt-1">
-                      <button ref={(element) => {
+                        <div className="mx-2 h-px bg-neutral-200/60 dark:bg-white/10"/>
+                        <div className="px-1 pb-1 pt-1">
+                          <button ref={(element) => {
                             itemRefs.current[addModelsIndex] = element;
                         }} type="button" onClick={onOpenSettings} onMouseEnter={() => setHighlightedIndex(addModelsIndex)} className={`flex w-full items-center justify-between rounded px-2 py-[5px] text-[13px] text-neutral-500 dark:text-neutral-400 ${highlightedIndex === addModelsIndex
                             ? 'bg-[#ECEDEF] text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200'
                             : ''}`}>
-                        <span>{settingsLabel}</span>
-                        <ChevronRight className="size-3 flex-shrink-0"/>
-                      </button>
-                    </div>
-                  </>) : null}
+                            <span>{settingsLabel}</span>
+                            <ChevronRight className="size-3 flex-shrink-0"/>
+                          </button>
+                        </div>
+                      </>) : null}
                   </div>
 
                   {highlightedOption && tooltipPos && (highlightedOption.description || highlightedOption.thinking || highlightedOption.rank) ? (<div id="model-selector-tooltip" className="fixed rounded-lg border border-neutral-200/50 bg-white p-2 shadow-lg dark:border-neutral-700/50 dark:bg-neutral-900" style={{

@@ -17,6 +17,34 @@ export const CODEX_BRIDGE_COMPOSER_CONTROLS: AgentHarnessRuntimeComposerControls
 
 export const CODEX_BRIDGE_HARNESS_MODELS: readonly AgentHarnessRuntimeModelOption[] = [
   {
+    id: codexBridgeRuntimeModelId('gpt-5.6-sol'),
+    label: 'GPT-5.6 Sol',
+    description: 'Use GPT-5.6 Sol through the Codex app-server with Codex-native auth and config.',
+    thinking: true,
+    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh'],
+    supportsPrioritySpeed: false,
+    rank: 'Featured',
+    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+  },
+  {
+    id: codexBridgeRuntimeModelId('gpt-5.6-luna'),
+    label: 'GPT-5.6 Luna',
+    description: 'Use GPT-5.6 Luna through the Codex app-server with Codex-native auth and config.',
+    thinking: true,
+    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh'],
+    supportsPrioritySpeed: false,
+    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+  },
+  {
+    id: codexBridgeRuntimeModelId('gpt-5.6-terra'),
+    label: 'GPT-5.6 Terra',
+    description: 'Use GPT-5.6 Terra through the Codex app-server with Codex-native auth and config.',
+    thinking: true,
+    supportedThinkingLevels: ['off', 'low', 'medium', 'high', 'xhigh'],
+    supportsPrioritySpeed: false,
+    credentialSource: CODEX_BRIDGE_CONFIG_CREDENTIAL_SOURCE,
+  },
+  {
     id: codexBridgeRuntimeModelId('gpt-5.5'),
     label: 'GPT-5.5',
     description: 'Use GPT-5.5 through the Codex app-server with Codex-native auth and config.',
@@ -65,6 +93,7 @@ export function createCodexBridgeModelCatalog(
     harnessId: 'codex',
     label: 'Codex',
     shortLabel: 'Codex',
+    brand: 'openai',
     defaultModel: CODEX_BRIDGE_DEFAULT_RUNTIME_MODEL_ID,
     chatModes: ['agent', 'plan'],
     composerControls: CODEX_BRIDGE_COMPOSER_CONTROLS,

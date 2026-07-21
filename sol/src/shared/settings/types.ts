@@ -208,6 +208,8 @@ export type NativeSettingsMenuOptionSnapshot = {
   iconPlateColor?: string
   systemSymbol?: string
   selected?: boolean
+  /** Render a menu separator line above this option (group boundary). */
+  separatorBefore?: boolean
   actionPayload: NativeSettingsAction
 }
 

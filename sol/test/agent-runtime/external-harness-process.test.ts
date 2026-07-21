@@ -98,6 +98,7 @@ function handle(message) {
     ${crash ? "process.exit(42)" : ""}
     response(message.id, { ok: true })
     send({ jsonrpc: '2.0', method: 'events/canonical', params: { requestId: message.params.requestId, modelId: 'fake-model', events: [{ kind: 'system.notice', payload: { message: 'hello' } }] } })
+    send({ jsonrpc: '2.0', method: 'conversation/title', params: { requestId: message.params.requestId, title: 'Fake process title', source: 'harness-generated', replacePolicy: 'if-generic' } })
     send({ jsonrpc: '2.0', method: 'turn/end', params: { requestId: message.params.requestId, payload: { ok: true, reason: 'completed' } } })
   } else if (message.method === 'turn/steer' || message.method === 'turn/abort' || message.method === 'shutdown') {
     response(message.id, { ok: true })
@@ -156,11 +157,15 @@ test('external harness process lists models and streams turn notifications', asy
   await manager.executeSettingsAction({ setupLaneId: 'fake-cli', actionId: 'fake.login' })
 
   const canonicalKinds: string[] = []
+  const titleUpdates: unknown[] = []
   let endPayload: unknown
   const sink: RuntimeAgentTurnSink = {
     emitEvent: () => {},
     emitCanonicalEvents: (events) => {
       canonicalKinds.push(...events.map((event) => event.kind))
+    },
+    updateConversationTitle: (update) => {
+      titleUpdates.push(update)
     },
     authFallback: () => {},
     end: (payload) => {
@@ -173,6 +178,11 @@ test('external harness process lists models and streams turn notifications', asy
   await manager.shutdown()
 
   assert.deepEqual(canonicalKinds, ['system.notice'])
+  assert.deepEqual(titleUpdates, [{
+    title: 'Fake process title',
+    source: 'harness-generated',
+    replacePolicy: 'if-generic',
+  }])
   assert.deepEqual(endPayload, { ok: true, reason: 'completed' })
 })
 

@@ -552,3 +552,87 @@ test('falls back to the hydrated end when there is no live turn', async () => {
   assert.deepEqual(snapshot.end, COMPLETED_END)
   assert.equal(snapshot.agentRuns.length, 1)
 })
+
+function hydratedTurnZero() {
+  return {
+    turnId: 'turn-0',
+    requestId: 'req-0',
+    status: 'completed' as const,
+    model: 'pi',
+    activeTurnIndex: 0,
+    createdAt: 1,
+    events: [
+      event('turn-0', 1, 'turn.started'),
+      event('turn-0', 2, 'message.completed', { itemId: 'assistant-0', text: 'earlier answer' }),
+      event('turn-0', 3, 'turn.completed', { exitCode: 0 }),
+    ],
+  }
+}
+
+async function streamAndEndLiveTurn(api: FakeChatTurnApi, runtime: SurfaceChatTurnRuntime): Promise<void> {
+  runtime.beginConversation('conversation-1')
+  runtime.setVolatileInputs(null, 'session-1')
+  await flush()
+
+  // The host snapshot names the live turn with its id AND index together (the
+  // sol turn store publishes them atomically while a turn is active).
+  runtime.setVolatileInputs('turn-live', 'session-1', 1)
+  assert.ok(api.isSubscribed('turn-live'))
+
+  api.emitEvents('turn-live', [
+    event('turn-live', 1, 'turn.started'),
+    event('turn-live', 2, 'message.completed', { itemId: 'assistant-live', text: 'streamed answer' }),
+    event('turn-live', 3, 'turn.completed', { exitCode: 0 }),
+  ])
+  await flushCoalescedCommit()
+  assert.equal(JSON.stringify(runtime.getSnapshot().agentRuns).includes('streamed answer'), true)
+
+  api.emitEnd('turn-live', COMPLETED_END)
+  await flush()
+}
+
+test('keeps the finished turn when the host clears both hints at turn end', async () => {
+  // The snapshot sequence the (gated) host emits across an ordinary turn's
+  // lifetime: (turn-live, 1) while streaming, then (null, null) once the sol
+  // turn store ends the turn — the store derives its index atomically from its
+  // id, and resolvePendingReplacementIndex never fills the index back in for a
+  // send. The finished turn must survive the hint clearing.
+  const api = new FakeChatTurnApi()
+  api.hydrateResponse = { ok: true, turns: [hydratedTurnZero()] }
+  api.activeResponse = { ok: true, turnId: null }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  await streamAndEndLiveTurn(api, runtime)
+
+  runtime.setVolatileInputs(null, 'session-1', null)
+  const serializedRuns = JSON.stringify(runtime.getSnapshot().agentRuns)
+  assert.equal(serializedRuns.includes('earlier answer'), true)
+  assert.equal(serializedRuns.includes('streamed answer'), true)
+
+  runtime.endConversation()
+})
+
+test('an index-only hint surviving past turn end destroys the finished turn', async () => {
+  // Pins WHY the host gates the pending index (resolvePendingReplacementIndex):
+  // `endTurn` nulls the store's activeTurnId while the legacy streaming-session
+  // lifecycle can still read 'streaming', and its activeTurnIndex names the turn
+  // that just finished. Un-gated, the snapshot emitted in that window was
+  // {activeTurnId: null, activeTurnIndex: K} — which this runtime interprets as
+  // a pending resubmit boundary and destructively prunes the finished turn (the
+  // "streamed message goes blank" bug). When turn replacement becomes an
+  // event-carried fact and this prune path is deleted, this hint must become
+  // inert and the pruned assertions below flip to survival.
+  const api = new FakeChatTurnApi()
+  api.hydrateResponse = { ok: true, turns: [hydratedTurnZero()] }
+  api.activeResponse = { ok: true, turnId: null }
+  const runtime = new SurfaceChatTurnRuntime(() => api)
+
+  await streamAndEndLiveTurn(api, runtime)
+
+  runtime.setVolatileInputs(null, 'session-1', 1)
+  const serializedRuns = JSON.stringify(runtime.getSnapshot().agentRuns)
+  assert.equal(serializedRuns.includes('earlier answer'), true)
+  assert.equal(serializedRuns.includes('streamed answer'), false)
+
+  runtime.endConversation()
+})
