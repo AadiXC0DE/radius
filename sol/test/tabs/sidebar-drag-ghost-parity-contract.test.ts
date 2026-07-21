@@ -90,10 +90,10 @@ test('normal drag preview geometry preserves the asymmetric real-list insets', (
   }
 })
 
-test('drag layout debugging exposes every box contributing to ghost width', () => {
+test('drag layout debugging logs geometry without rendering visual overlays', () => {
   assert.match(sidebar, /sidebar-drag:layout-contributors/)
   assert.match(sidebar, /clusters:[\s\S]*?favicon:[\s\S]*?title:[\s\S]*?trailing:/)
   assert.match(sidebar, /ghostModel:[\s\S]*?insets:[\s\S]*?list:[\s\S]*?sidebar:[\s\S]*?sourceTab:/)
-  assert.match(sidebar, /data-layout-debug=/)
-  assert.match(styles, /tabs-sidebar\[data-layout-debug='true'\][\s\S]*?tabs-sidebar__layout-debug-legend/)
+  assert.doesNotMatch(sidebar, /data-layout-debug=|tabs-sidebar__layout-debug-legend/)
+  assert.doesNotMatch(styles, /data-layout-debug|tabs-sidebar__layout-debug-legend/)
 })

@@ -35,7 +35,7 @@ export function createSolBrowserToolDefinitions(
   options?: SolBrowserToolDefinitionOptions,
 ): ToolDefinition[] {
   const executor = options?.rpc
-    ? createBrowserHarnessRpcExecutor(options.rpc, () => context as unknown as Record<string, unknown>)
+    ? createBrowserHarnessRpcExecutor(options.rpc, () => ({ ...context }))
     : executeBrowserHarnessToolWithContext(context)
   return [
     ...createBrowserHarnessToolDefinitions(executor),

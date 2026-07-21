@@ -9,10 +9,7 @@ const tabsContextSource = readFileSync(
 const packageJson = JSON.parse(
   readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
 )
-const tabsContextRuntimeSource = readFileSync(
-  new URL('../../src/renderer/features/tabs/context/tabs-context.jsx', import.meta.url),
-  'utf8',
-)
+const tabsContextRuntimeSource = tabsContextSource
 const globalsSource = readFileSync(
   new URL('../../src/renderer/global.d.ts', import.meta.url),
   'utf8',

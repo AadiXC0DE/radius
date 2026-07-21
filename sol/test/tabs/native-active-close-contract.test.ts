@@ -143,8 +143,12 @@ test('runtime tab activation projects visible active state before deferred nativ
   assert.match(switchTab, /const projectedBrowserState = browserStateWithProjectedActiveTab\(/)
   assert.match(switchTab, /setBrowser\(projectedBrowserState\)/)
   assert.match(switchTab, /scheduleDeferredSyncTabs\(ACTIVE_SWITCH_SYNC_QUIET_MS/)
-  assert.match(focusSplitCell, /const projectedActiveTab = targetHandle/)
-  assert.match(focusSplitCell, /setBrowser\(\(prev\) => browserStateWithProjectedActiveTab\(prev, projectedActiveTab\)\)/)
+  assert.match(focusSplitCell, /const projectedActiveTab = tabFromWebContents\(/)
+  assert.match(focusSplitCell, /getWebContentsNamespace\(\)\.activateTab\(targetHandle/)
+  assert.match(focusSplitCell, /pendingNativeActivationAckRef\.current =/)
+  assert.match(focusSplitCell, /manager\.foldNativeActivationAck\(activation\.activeTabId\)/)
+  assert.match(focusSplitCell, /setBrowser\(projectedBrowserState\)/)
+  assert.doesNotMatch(focusSplitCell, /setNativeTabLayoutSnapshot\(/)
 })
 
 test('TabManager creates active tabs through the native queued active-create primitive', () => {

@@ -1723,7 +1723,10 @@ test('Electron keeps extension tabs index and event parity fork-owned', () => {
   assertIncludes(holderSelection, 'tab_strip_model->ActivateTabAt(target_index);')
   assertIncludes(holderSelection, 'GetTabStripSelectionSnapshotForEmbedder(embedder)')
   assertIncludes(holderSelection, 'ScopedCurrentWindowNotificationSuppression suppress(embedder);')
-  assertIncludes(holderSelection, 'candidate_holder->ApplyTabStripModelSelectionSideEffects(selected);')
+  assert.match(
+    holderSelection,
+    /candidate_holder->ApplyTabStripModelSelectionSideEffects\(\s*selected,\s*selection_snapshot->active_wc_id == candidate_wc_id\);/,
+  )
   assertIncludes(holderSelection, 'tab_strip_model->SetSelectionFromModel(selection_model);')
   assertIncludes(holderSelection, 'selection_snapshot->selected_wc_ids != selected_wc_ids')
 
@@ -11824,7 +11827,10 @@ test('Electron keeps Chrome focus-after-navigation helper split from contentview
     'void WebContentsHolder::SetGroupId(int32_t group_id)',
   )
   assertIncludes(holderSelectionSideEffects, 'FocusTabLayoutForEmbedder(ResolveEmbedderWebContents(), wc_id_);')
-  assertIncludes(holderSelectionSideEffects, 'ApplyTabStripModelSelectionSideEffects(bool selected)')
+  assertIncludes(
+    holderSelectionSideEffects,
+    'ApplyTabStripModelSelectionSideEffects(bool selected,',
+  )
   assertIncludes(holderSelectionSideEffects, 'LoadRestoredNavigationIfNeeded();')
   assertIncludes(holderSelectionSideEffects, 'PushBrowserTabState();')
 
@@ -12073,7 +12079,10 @@ test('Electron keeps Chrome SearchTabHelper split from native omnibox owners', (
 
   const addressBar = readWorkspaceFile('sol/src/renderer/features/navigation/components/address-bar.tsx')
   assertIncludes(addressBar, '`cv.omnibox` (= `wc.omnibox`) is a thin request/response wrapper')
-  assertIncludes(addressBar, 'omnibox.startZeroSuggestPrefetch({ currentUrl: url })')
+  assertIncludes(
+    addressBar,
+    'omnibox.startZeroSuggestPrefetch({ currentUrl: omniboxCurrentPageUrl(url) })',
+  )
   assertIncludes(addressBar, 'omnibox?.suggest')
   assertIncludes(addressBar, 'omnibox?.startSession || !omnibox?.updateSessionInput || !omnibox?.onResultChanged')
   assertIncludes(addressBar, 'webContents?.ensureEventClientBinding?.()')
@@ -23333,7 +23342,7 @@ test('Electron keeps Chrome import-data command on Settings compatibility surfac
   assertIncludes(solProfileIpc, 'PROFILE_IMPORT_BROWSER_DISCOVER_CHANNEL')
   assertIncludes(solProfileIpc, 'PROFILE_IMPORT_BROWSER_CHANNEL')
   assertIncludes(solProfileIpc, 'PROFILE_IMPORT_BROWSER_RUN_CHANNEL')
-  assertIncludes(solProfileIpc, 'discoverBrowserImports()')
+  assertIncludes(solProfileIpc, 'discoverBrowserImportsInBackground()')
   assertIncludes(solProfileIpc, 'importBrowserProfile(input)')
   assertIncludes(solProfileIpc, 'runBrowserImport(input)')
 
@@ -23349,7 +23358,7 @@ test('Electron keeps Chrome import-data command on Settings compatibility surfac
   )
   assertIncludes(solImportDialog, 'runChromeBrowserImportWizard(')
   assertIncludes(solImportDialog, 'runBrowserImportWizard(')
-  assertIncludes(solImportDialog, 'const discovered = options.discovered ?? discoverBrowserImports()')
+  assertIncludes(solImportDialog, 'const discovered = options.discovered ?? await discoverBrowserImportsInBackground()')
   assertIncludes(solImportDialog, 'createMacNativeSettingsBridge()')
   assertIncludes(solImportDialog, 'runBrowserImport(')
 })
@@ -31826,7 +31835,7 @@ test('Electron M5 retained profile and session boundaries are explicit', () => {
   const restoreCause = sliceBetween(
     holderSource,
     'std::string CurrentWindowCauseJsonWithActiveWebContentsId(',
-    'constexpr char kOAuthPageIdentityProbe[]',
+    'void MaybeOpenCaptivePortalLoginTab()',
   )
   assertIncludes(restoreCause, 'cause.Set("source", "restore")')
   assertIncludes(restoreCause, 'cause.Set("activeWebContentsId", active_web_contents_id)')

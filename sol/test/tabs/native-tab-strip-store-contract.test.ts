@@ -428,8 +428,14 @@ test('fork supported selection side effects mirror native highlight without hold
     'void WebContentsHolder::SetGroupId',
   )
 
-  assert.match(activation, /ApplyTabStripModelSelectionSideEffects\(selected\)/)
-  assert.match(selection, /ApplyTabStripModelSelectionSideEffects\(selected\)/)
+  assert.match(
+    activation,
+    /ApplyTabStripModelSelectionSideEffects\(\s*selected,\s*selection_snapshot->active_wc_id == candidate_wc_id\)/,
+  )
+  assert.match(
+    selection,
+    /ApplyTabStripModelSelectionSideEffects\(\s*selected,\s*selection_snapshot->active_wc_id == candidate_wc_id\)/,
+  )
   assert.match(activation, /GetSupportedTabStripModelForEmbedder\(\s*embedder\)/)
   assert.match(selection, /GetSupportedTabStripModelForEmbedder\(\s*embedder\)/)
   assert.match(activation, /GetTabStripSelectionSnapshotForEmbedder\(embedder\)/)
@@ -532,7 +538,7 @@ test('fork native model mirrors selection side effects separately from holder fa
   )
   assert.match(
     sideEffectsCase,
-    /ApplyTabStripModelSelectionSideEffects\(\s*state\.highlighted\)/,
+    /ApplyTabStripModelSelectionSideEffects\(\s*state\.highlighted,\s*state\.active\)/,
   )
   assert.doesNotMatch(sideEffectsCase, /SetHighlighted/)
   assert.match(fallbackCase, /SetHighlighted\(state\.highlighted\)/)

@@ -630,7 +630,7 @@ test('Electron fork accepts browserProfilePath and has session password import',
     assert.match(profileImporter, /downloadHistory/)
     assert.match(profileImporter, /CountDownloadHistoryRows/)
     assert.match(profileImporter, /SELECT COUNT\(\*\) FROM downloads/)
-    assert.match(profileImporter, /AddCount\(&result, "downloadHistory"/)
+    assert.match(profileImporter, /AddCount\(\s*&result,\s*"downloadHistory"/)
   }
 
   assert.match(electronDts, /discoverBrowserImportSources/)
